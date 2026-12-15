@@ -1,0 +1,8 @@
+// ADR 0058 R1 D2: a defining `let` and the return of one item infer one hidden type.
+// rustc 1.98.1 --edition 2021, RUSTC_BOOTSTRAP=1, `#![feature(type_alias_impl_trait)]`: E0308.
+package tait_let_return_disagree_refused;
+use logos.std.fmt;
+type It = impl Debug;
+#[define_opaque(It)]
+fn mk() -> It { let _x: It = 6i64; 5i32 }
+fn main() { println!("{:?}", mk()); }

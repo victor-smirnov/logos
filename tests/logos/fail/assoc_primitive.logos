@@ -12,10 +12,10 @@ fn check_i32(val: i32::Item) -> bool {
     return val;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let b: bool = true;
     if check_i32(b) {
         return 0;
     }
     return 1;
-}
+} }

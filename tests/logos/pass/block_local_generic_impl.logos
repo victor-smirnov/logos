@@ -1,0 +1,14 @@
+package block_local_generic_impl;
+fn main() -> i32 {
+    struct Pt<T> { x: T, y: T }
+    impl<T: Copy> Pt<T> {
+        fn first(&self) -> T { return self.x; }
+        fn second(&self) -> T { return self.y; }
+    }
+    let p = Pt { x: 3, y: 4 };
+    if true {
+        let q = Pt { x: 10i64, y: 1i64 };
+        return p.first() + p.second() + (q.first() + q.second()) as i32;
+    }
+    return 0;
+}

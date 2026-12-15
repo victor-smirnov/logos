@@ -15,11 +15,11 @@ fn popcount(n: i32) -> i32 {
     return c;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: i32 = 12;
     let b: i32 = 10;
     printiii("%d %d %d\n", a & b, a | b, a ^ b);
     printii("%d %d\n", a << 2, a >> 1);
     printi("%d\n", popcount(255));
     return 0;
-}
+} }

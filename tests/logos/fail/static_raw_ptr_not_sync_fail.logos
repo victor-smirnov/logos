@@ -1,0 +1,8 @@
+// squeue static_non_sync_type_admitted, neighbour: a `static` of a raw pointer is refused: its type is
+// not `Sync`. rustc 1.98.1 --edition 2024: E0277, cannot be shared between threads safely.
+package static_raw_ptr_not_sync_fail;
+use logos.std.fmt;
+static GP: *mut i64 = 0 as *mut i64;
+fn main() {
+    println!("{}", (GP as usize) as i64);
+}

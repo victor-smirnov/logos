@@ -68,7 +68,7 @@ fn main() -> i64 {
     // other bytes appear verbatim. Verify the decoded bytes.
     {
         let s: &str = "a\\b\"c\n\r\t\0\x1Fz";
-        if s.len() != 11i64 { return 29; }
+        if s.len() != 11 { return 29; }
         let p: *const u8 = s.as_ptr();
         unsafe {
             if (p[0] as i64) != 97i64  { return 30; }   // 'a'

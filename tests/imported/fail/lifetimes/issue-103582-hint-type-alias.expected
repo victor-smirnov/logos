@@ -1,1 +1,1 @@
-error [fn Greetings__get]: coercion to `dyn Greeter0` requires `FixedGreeter<'_>: 'static` — lifetime `'_` may not live long enough (object lifetime bound)
+lifetime may not live long enough: the region of 'self' must outlive 'static

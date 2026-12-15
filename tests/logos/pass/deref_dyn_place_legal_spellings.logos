@@ -9,11 +9,11 @@ struct A { x: i64 }
 impl Sp for A { fn v(&self) -> i64 { return self.x; } }
 fn use_ref(r: &dyn Sp) -> i64 { return r.v(); }
 fn main() -> i32 {
-    let b: Box<dyn Sp> = box_new(A { x: 40i64 });
+    let b: Box<dyn Sp> = Box::new(A { x: 40i64 });
     let r1: &dyn Sp = &*b;
     let r2: &&dyn Sp = &r1;
     let s: &str = "ab";
     let ss: &&str = &s;
-    let n: i64 = use_ref(&*b) + use_ref(&**r2) - 40i64 + (*b).v() - 40i64 + (**ss).len();
+    let n: i64 = use_ref(&*b) + use_ref(&**r2) - 40i64 + (*b).v() - 40i64 + (**ss).len() as i64;
     return n as i32;
 }

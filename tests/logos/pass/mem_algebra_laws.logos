@@ -1,0 +1,205 @@
+package test;
+
+// mem_algebra_laws — ADR 0048 R1: the measure algebra of logos.mem.algebra.
+//   * every instance (Max, Count, SumU64, SumI64, Counts, a product) obeys
+//     the laws its traits claim, on samples: associativity, identity, and
+//     where declared commutativity, idempotence, inverse, order;
+//   * prefix_search gives, by hand-derived expectation: a key seek over Max,
+//     a gap seek over SumU64, select over Counts (rank/select of a symbol
+//     sequence), and a Group range sum as a difference of prefixes;
+//   * controls — the checks can say NO: subtraction is not associative and
+//     has no identity, a signed sum makes "prefix ≥ k" non-monotone, and a
+//     non-monotone predicate is caught (a law a type does not claim is a
+//     type error: `law_idempotent` over `Count` does not compile).
+
+use logos.lang.option;
+use logos.lang.clone;
+use logos.lang.cmp;
+use logos.mem.collections.vec;
+use logos.mem.algebra.measure;
+use logos.std.io;
+use logos.std.fmt;
+
+// ── a lawless "monoid", the control: subtraction ────────────────────────────
+struct Sub { s: i64 }
+impl Clone for Sub { fn clone(&self) -> Sub { return Sub { s: self.s }; } }
+impl PartialEq for Sub { fn eq(&self, o: &Sub) -> bool { return self.s == o.s; } }
+impl Monoid for Sub {
+    fn empty() -> Sub { return Sub { s: 0i64 }; }
+    fn combine(&self, o: &Sub) -> Sub { return Sub { s: self.s - o.s }; }
+}
+
+// ── predicates ──────────────────────────────────────────────────────────────
+struct KeyAtLeast { k: i64 }
+impl Predicate<Max<i64>> for KeyAtLeast {
+    fn holds(&self, acc: &Max<i64>) -> bool { return acc.v >= Option::Some(self.k); }
+}
+struct SumAtLeast { k: u64 }
+impl Predicate<SumU64> for SumAtLeast {
+    fn holds(&self, acc: &SumU64) -> bool { return acc.s >= self.k; }
+}
+struct SignedAtLeast { k: i64 }
+impl Predicate<SumI64> for SignedAtLeast {
+    fn holds(&self, acc: &SumI64) -> bool { return acc.s >= self.k; }
+}
+/// select_s(k): the k-th occurrence of symbol s.
+struct Select { s: usize, k: u64 }
+impl Predicate<Counts> for Select {
+    fn holds(&self, acc: &Counts) -> bool { return acc.of(self.s) >= self.k; }
+}
+/// The control: "the count is odd" flips back and forth.
+struct Odd { }
+impl Predicate<Count> for Odd {
+    fn holds(&self, acc: &Count) -> bool { return acc.n % 2u64 == 1u64; }
+}
+
+// ── the element map μ: symbol ↦ e_symbol ────────────────────────────────────
+struct SymbolCount { }
+impl Measure<usize> for SymbolCount {
+    type M = Counts;
+    fn measure(e: &usize) -> Counts { return Counts::unit(*e); }
+}
+
+fn mx(v: i64) -> Max<i64> { return Max::of(v); }
+fn cn(n: u64) -> Count { return Count { n: n }; }
+fn su(s: u64) -> SumU64 { return SumU64 { s: s }; }
+fn si(s: i64) -> SumI64 { return SumI64 { s: s }; }
+
+fn laws_max() -> i32 {
+    let xs: Vec<Max<i64>> = vec![Max::<i64>::empty(), mx(-7i64), mx(0i64), mx(3i64), mx(3i64), mx(42i64)];
+    let mut i: usize = 0;
+    while i < xs.len() {
+        if !law_identity(&xs[i]) { return 10i32; }
+        if !law_idempotent(&xs[i]) { return 11i32; }
+        let mut j: usize = 0;
+        while j < xs.len() {
+            if !law_commutative(&xs[i], &xs[j]) { return 12i32; }
+            if !law_ordered(&xs[i], &xs[j]) { return 13i32; }
+            let mut k: usize = 0;
+            while k < xs.len() { if !law_associative(&xs[i], &xs[j], &xs[k]) { return 14i32; } k = k + 1; }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return 0i32;
+}
+
+fn laws_sums() -> i32 {
+    let cs: Vec<Count> = vec![cn(0u64), cn(1u64), cn(5u64), cn(1000u64)];
+    let us: Vec<SumU64> = vec![su(0u64), su(4u64), su(7u64), su(18446744073709551615u64)];
+    let ss: Vec<SumI64> = vec![si(0i64), si(-3i64), si(8i64), si(9223372036854775807i64)];
+    let mut i: usize = 0;
+    while i < 4 {
+        if !law_identity(&cs[i]) || !law_inverse(&cs[i]) { return 20i32; }
+        if !law_identity(&us[i]) || !law_inverse(&us[i]) { return 21i32; }
+        if !law_identity(&ss[i]) || !law_inverse(&ss[i]) { return 22i32; }
+        let mut j: usize = 0;
+        while j < 4 {
+            if !law_commutative(&cs[i], &cs[j]) || !law_commutative(&us[i], &us[j]) || !law_commutative(&ss[i], &ss[j]) { return 23i32; }
+            // order holds while the sum does not wrap: the last sample is the wrap
+            if i < 3 && j < 3 && (!law_ordered(&cs[i], &cs[j]) || !law_ordered(&us[i], &us[j])) { return 24i32; }
+            let mut k: usize = 0;
+            while k < 4 {
+                if !law_associative(&cs[i], &cs[j], &cs[k]) || !law_associative(&us[i], &us[j], &us[k]) || !law_associative(&ss[i], &ss[j], &ss[k]) { return 25i32; }
+                k = k + 1;
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    // the wrap is where order ends: max ⊕ 4 = 3 < max
+    if law_ordered(&us[3], &us[1]) { return 26i32; }
+    return 0i32;
+}
+
+fn laws_counts_and_pairs() -> i32 {
+    let a: Counts = Counts::unit(2usize);
+    let b: Counts = Counts::unit(0usize).combine(&Counts::unit(0usize));
+    let c: Counts = Counts::unit(1usize).combine(&Counts::unit(3usize));
+    if !law_identity(&a) || !law_identity(&b) || !law_inverse(&c) { return 30i32; }
+    if !law_associative(&a, &b, &c) || !law_commutative(&a, &c) { return 31i32; }
+    // implicit trailing zeros: [2] equals [2, 0, 0]
+    if b != (Counts { c: vec![2u64, 0u64, 0u64] }) { return 32i32; }
+    if a.combine(&b).combine(&c).of(0usize) != 2u64 || a.combine(&c).of(3usize) != 1u64 || c.of(9usize) != 0u64 { return 33i32; }
+    let p: (Count, SumI64) = (cn(2u64), si(-5i64));
+    let q: (Count, SumI64) = (cn(3u64), si(11i64));
+    let r: (Count, SumI64) = (cn(0u64), si(1i64));
+    if !law_associative(&p, &q, &r) || !law_identity(&p) || !law_commutative(&p, &q) || !law_inverse(&q) { return 34i32; }
+    if p.combine(&q) != (cn(5u64), si(6i64)) { return 35i32; }
+    let m: (Max<i64>, Max<i64>) = (mx(1i64), mx(9i64));
+    let n: (Max<i64>, Max<i64>) = (mx(4i64), mx(2i64));
+    if !law_idempotent(&m) || m.combine(&n) != (mx(4i64), mx(9i64)) { return 36i32; }
+    return 0i32;
+}
+
+fn searches() -> i32 {
+    // key seek: sorted keys 3 5 9 12, first key ≥ k
+    let ks: Vec<Max<i64>> = vec![mx(3i64), mx(5i64), mx(9i64), mx(12i64)];
+    if prefix_search(ks.as_slice(), &KeyAtLeast { k: 9i64 }) != 2usize { return 40i32; }
+    if prefix_search(ks.as_slice(), &KeyAtLeast { k: 10i64 }) != 3usize { return 41i32; }
+    if prefix_search(ks.as_slice(), &KeyAtLeast { k: 13i64 }) != 4usize { return 42i32; }
+    if prefix_search(ks.as_slice(), &KeyAtLeast { k: -1i64 }) != 0usize { return 43i32; }
+    // gap seek: gaps 4 0 7 1 (positions 4 4 11 12), first position ≥ k
+    let gs: Vec<SumU64> = vec![su(4u64), su(0u64), su(7u64), su(1u64)];
+    if prefix_search(gs.as_slice(), &SumAtLeast { k: 4u64 }) != 0usize { return 44i32; }
+    if prefix_search(gs.as_slice(), &SumAtLeast { k: 5u64 }) != 2usize { return 45i32; }
+    if prefix_search(gs.as_slice(), &SumAtLeast { k: 12u64 }) != 3usize { return 46i32; }
+    // a Group range sum: Σ gs[1..=2] = prefix(2) ⊕ prefix(0)⁻¹ = 11 − 4
+    let p0: SumU64 = gs[0].clone();
+    let p2: SumU64 = gs[0].combine(&gs[1]).combine(&gs[2]);
+    if p2.combine(&p0.inverse()) != su(7u64) { return 47i32; }
+    // the symbol sequence 2 0 1 1 0 2 1 0 (σ = 3) through μ
+    let syms: Vec<usize> = vec![2usize, 0usize, 1usize, 1usize, 0usize, 2usize, 1usize, 0usize];
+    let mut ms: Vec<Counts> = Vec::<Counts>::new();
+    let mut i: usize = 0;
+    while i < syms.len() { ms.push(SymbolCount::measure(&syms[i])); i = i + 1; }
+    // select_1: the 1s sit at 2 3 6
+    if prefix_search(ms.as_slice(), &Select { s: 1usize, k: 1u64 }) != 2usize { return 48i32; }
+    if prefix_search(ms.as_slice(), &Select { s: 1usize, k: 3u64 }) != 6usize { return 49i32; }
+    if prefix_search(ms.as_slice(), &Select { s: 1usize, k: 4u64 }) != 8usize { return 50i32; }
+    // select_0(2) = 4; select_2(2) = 5
+    if prefix_search(ms.as_slice(), &Select { s: 0usize, k: 2u64 }) != 4usize { return 51i32; }
+    if prefix_search(ms.as_slice(), &Select { s: 2usize, k: 2u64 }) != 5usize { return 52i32; }
+    // rank: the summary of the whole sequence counts 3 3 2
+    let mut all: Counts = Counts::empty();
+    i = 0;
+    while i < ms.len() { all = all.combine(&ms[i]); i = i + 1; }
+    if all != (Counts { c: vec![3u64, 3u64, 2u64] }) { return 53i32; }
+    if !is_monotone(ms.as_slice(), &Select { s: 0usize, k: 2u64 }) || !is_monotone(gs.as_slice(), &SumAtLeast { k: 5u64 }) { return 54i32; }
+    return 0i32;
+}
+
+fn controls() -> i32 {
+    // subtraction: (5 − 3) − 1 = 1 but 5 − (3 − 1) = 3
+    if law_associative(&Sub { s: 5i64 }, &Sub { s: 3i64 }, &Sub { s: 1i64 }) { return 60i32; }
+    // nor is 0 a left identity of subtraction
+    if law_identity(&Sub { s: 5i64 }) { return 61i32; }
+    // a signed sum: prefixes 5 2 9 makes "≥ 4" true, false, true
+    let ss: Vec<SumI64> = vec![si(5i64), si(-3i64), si(7i64)];
+    if is_monotone(ss.as_slice(), &SignedAtLeast { k: 4i64 }) { return 63i32; }
+    // the first hit is still where a linear scan finds it — but no descent may use it
+    if prefix_search(ss.as_slice(), &SignedAtLeast { k: 4i64 }) != 0usize { return 64i32; }
+    // a non-monotone predicate over an ordered monoid: odd counts 1 2 3
+    let cs: Vec<Count> = vec![cn(1u64), cn(1u64), cn(1u64)];
+    if is_monotone(cs.as_slice(), &Odd { }) { return 65i32; }
+    return 0i32;
+}
+
+fn run_all() -> i32 {
+    let mut c: i32 = laws_max();
+    if c != 0i32 { return c; }
+    c = laws_sums();
+    if c != 0i32 { return c; }
+    c = laws_counts_and_pairs();
+    if c != 0i32 { return c; }
+    c = searches();
+    if c != 0i32 { return c; }
+    return controls();
+}
+
+fn main() -> i32 {
+    let c: i32 = run_all();
+    if c != 0i32 { println_string(&format!("FAIL mem_algebra_laws: diagnostic code {}", c)); return 1i32; }
+    println("algebra: laws of 6 instances, 4 searches, 5 controls");
+    return 0i32;
+}

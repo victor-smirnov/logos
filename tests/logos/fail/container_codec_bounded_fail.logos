@@ -1,0 +1,11 @@
+// ADR 0027 S5(e2d) — `codec` chooses the BTFL key column's form, so it applies to a `value unbounded` map only.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.mem.bt.keycodec;        // the codec types the `codec` clause names (ADR 0059 R3a)
+
+container Ages { kind ordered_map; entry { key: u64, val: u64 } codec OrdRow; measure max(key); }
+
+fn main() -> i32 {
+    return 0i32;
+}

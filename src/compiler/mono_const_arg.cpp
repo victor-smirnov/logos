@@ -36,16 +36,7 @@ std::vector<size_t> Mono::const_intrinsic_positions(const std::string& name) {
 }
 
 lir_view::FunctionView Mono::find_fn_def_by_base(const std::string& base) {
-    for (auto& f : in_.functions)
-        if (f && f.name() == base) return f;
-    for (auto& sd : in_.structs) {
-        lir_view::FunctionView found;
-        sd.each_method([&](lir_view::FunctionView m) {
-            if (!found.valid() && m && m.name() == base) found = m;
-        });
-        if (found.valid()) return found;
-    }
-    return {};
+    return in_fn_by_name_.find(in_, base);
 }
 
 namespace {

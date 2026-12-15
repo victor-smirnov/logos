@@ -1,0 +1,46 @@
+// A value of a capture-free closure's type coerces to a fn pointer wherever a
+// literal does — a binding, a field, a return, `as`, an argument, an if/else or
+// array element under an expected fn-pointer type — and stays callable as a
+// closure afterwards. Output is rustc's for the twin program.
+package closure_value_to_fn_pointer;
+use logos.std.fmt;
+struct P { a: i64, b: i64, c: i64 }
+struct H { f: fn(i32) -> i32 }
+fn apply(f: fn(i32) -> i32, x: i32) -> i32 { return f(x); }
+fn applyp(f: fn(P, i64) -> P, p: P) -> P { return f(p, 10); }
+fn get() -> fn(i32) -> i32 {
+    let c = |x: i32| -> i32 { x * 2 };
+    return c;
+}
+fn genf<T>(t: T) -> i32 {
+    let c = |x: i32| -> i32 { x + 100 };
+    let _k = t;
+    return apply(c, 1);
+}
+fn main() -> i32 {
+    let add_one = |x: i32| -> i32 { x + 1 };
+    let f: fn(i32) -> i32 = add_one;
+    println!("{}", f(1));
+    println!("{}", apply(add_one, 2) + add_one(3));
+    let h = H { f: add_one };
+    println!("{}", (h.f)(4));
+    println!("{}", get()(5));
+    let g = add_one as fn(i32) -> i32;
+    println!("{}", g(6));
+    let inf = |x| x + 7;
+    println!("{}", apply(inf, 1));
+    let mv = |p: P, k: i64| -> P { P { a: p.a + k, b: p.b * k, c: p.c - k } };
+    let q = applyp(mv, P { a: 1, b: 2, c: 3 });
+    println!("{} {} {}", q.a, q.b, q.c);
+    println!("{}", genf(5u8));
+    println!("{}", genf("s"));
+    let c1 = |x: i32| -> i32 { x - 1 };
+    let c2 = |x: i32| -> i32 { x - 2 };
+    for b in [true, false] {
+        let s: fn(i32) -> i32 = if b { c1 } else { c2 };
+        println!("{}", s(10));
+    }
+    let arr: [fn(i32) -> i32; 2] = [c1, c2];
+    println!("{}", arr[0](20) + arr[1](20));
+    return 0;
+}

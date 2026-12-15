@@ -4,8 +4,8 @@
 
 package main;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: i64 = 40i64;
     let b: i64 = 2i64;
     return (a + b) as i32;
-}
+} }

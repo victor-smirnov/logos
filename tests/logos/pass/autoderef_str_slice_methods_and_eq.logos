@@ -1,0 +1,11 @@
+// Method lookup autoderefs `String` to `str` and `Vec<T>` to `[T]` (rustc's probe steps); `&[T]` compares
+// with `[T; N]` and `&[T; N]` (rustc 1.98.1: "ab 3 true true").
+package autoderef_str_slice_methods_and_eq;
+use logos.std.fmt;
+use logos.mem.string;
+use logos.mem.collections.vec;
+use logos.lang.cmp;
+fn main() {
+    let s = String::from("  ab "); let v: Vec<i64> = vec![3, 1]; let a: [i64; 2] = [1, 2]; let r: &[i64] = &a;
+    println!("{} {} {} {}", s.trim(), *v.first().unwrap(), r == [1i64, 2], r == &[1i64, 2]);
+}

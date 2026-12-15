@@ -1,0 +1,14 @@
+// The inferred object lifetime of a body-local `Box<dyn Get>` (squeue dyn_trait_ref_type_arg_box_refused) is bounded by the borrow it holds: assigned a borrow of an inner-scope 'x' and used after the scope. rustc 1.98.1 refuses (E0597).
+package bc_objlt_body_inner_scope_fail;
+use logos.mem.boxed;
+trait Get { fn get(&self) -> i64; }
+struct S<'a> { r: &'a i64 }
+impl<'a> Get for S<'a> { fn get(&self) -> i64 { return *self.r; } }
+fn main() {
+    let b: Box<dyn Get>;
+    {
+        let x: i64 = 9;
+        b = Box::new(S { r: &x });
+    }
+    let _ = b.get();
+}

@@ -1,0 +1,4 @@
+package prelude_some_pattern_is_not_the_local_option;
+enum Option { Nothing, Some(u8) }
+fn f(o: Option) -> u8 { match o { Some(x) => x, _ => 0 } }
+fn main() -> i32 { f(Option::Nothing) as i32 }

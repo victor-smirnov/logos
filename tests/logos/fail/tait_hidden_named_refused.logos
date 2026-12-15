@@ -1,0 +1,8 @@
+// ADR 0058 R1 (lt10, lt15): the hidden type named at a use outside the defining item is a mismatch.
+// rustc 1.98.1 --edition 2021, RUSTC_BOOTSTRAP=1, `#![feature(type_alias_impl_trait)]`: E0308.
+package tait_hidden_named_refused;
+use logos.std.fmt;
+type B = impl Debug;
+#[define_opaque(B)]
+fn mkb() -> B { 5i32 }
+fn main() { let n: i32 = mkb(); println!("{}", n); }

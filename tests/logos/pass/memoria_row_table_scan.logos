@@ -1,0 +1,274 @@
+// row_table_scan — ADR 0027 S6/S7: a table's rows in key order. Each row of a
+// scan is a handle (the map and the key), read only when asked for. Checks:
+//   * a clustered table over a `value unbounded` map keyed by i64, 1500 rows
+//     over many leaves inserted in a scrambled order: every row in key order,
+//     the count, each row's columns; `rows_eq` hit and miss; `rows_ge` and
+//     `rows_le` at a key, between keys, below the first, past the last;
+//   * a heap table over a bounded map: 2000 rows, every seventh removed; OIDs
+//     ascending with the removed ones absent; `rows_ge` from a removed OID;
+//   * an empty table yields no row;
+//   * the same through Deem (D8): each table is an ordered map of row handles;
+//     a full scan, a range, >= and <= alone, an eq hit and miss, a strict bound.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.lcm.canon.rowtable;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.writ.table;
+use logos.lang.writ.objdata;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.row;
+use logos.lang.writ.wstring;
+use logos.mem.sync;
+use logos.mem.string;
+use logos.lang.str;
+use logos.lang.option;
+use logos.lang.result;
+use logos.lang.iter;
+use logos.mem.collections.vec;
+use logos.std.io;
+use logos.std.fmt;
+use logos.std.wql.wql;
+
+container Orders { kind ordered_map; entry { key: i64, val: WritObjectData } value unbounded; measure max(key); }
+container People { kind ordered_map; entry { key: u64, val: WritObjectData } measure max(key); }
+
+type OrdersH = <typeof(Orders) as CtrFamily>::Handle;
+type PeopleH = <typeof(People) as CtrFamily>::Handle;
+
+fn ser(v: WAny) -> WritObjectData {
+    return match wod_serialize(v) {
+        Result::Ok(d) => d,
+        Result::Err(_) => { panic("row_table_scan: serialize") }
+    };
+}
+
+// The row of key k: id (col 0) = k, name (col 1) = "n<k>" padded to `pad`
+// bytes, qty (col 2) = k * 7 - 3 unless k % 5 == 0 (absent).
+fn order_row(k: i64, pad: usize) -> WritObjectData {
+    let w: Writ = writ_new(4096i64 + pad as i64);
+    let mut b: WRowBuilder = w.row_builder(3i64);
+    b.set(0i64, k);
+    let mut n: String = String::new();
+    n.push_str("n");
+    n.push_i64(k);
+    while n.len() < pad { n.push_str("x"); }
+    b.set(1i64, n.as_str());
+    if k % 5i64 != 0i64 { b.set(2i64, k * 7i64 - 3i64); }
+    let r: &mut WRow = w.row_finish(&b);
+    return ser(WAny::from(&*r));
+}
+
+fn order_ok(r: &RowBuf, k: i64, pad: usize) -> bool {
+    if r.get(0i64).as_i64() != k { return false; }
+    let s: &str = r.get(1i64).as_wstr();
+    if s.len() < pad { return false; }
+    let mut n: String = String::new();
+    n.push_str("n");
+    n.push_i64(k);
+    if !s.starts_with(n.as_str()) { return false; }
+    if k % 5i64 == 0i64 { return !r.contains(2i64); }
+    return r.contains(2i64) && r.get(2i64).as_i64() == k * 7i64 - 3i64;
+}
+
+fn order_meta() -> TableMetadata {
+    let mut t: TableMetadata = TableMetadata::new(TableKind::Clustered);
+    let _ = t.add_column("id", ColType::Int, false);
+    let _ = t.add_column("name", ColType::String, false);
+    let _ = t.add_column("qty", ColType::Int, true);
+    return t;
+}
+
+fn refused<T>(r: Result<T, TableError>) -> bool {
+    return match r { Result::Ok(_) => false, Result::Err(_) => true };
+}
+
+// Keys 3j - 2000 for j in [0, 1500), inserted in the order j = 733 i mod 1500.
+const N: i64 = 1500i64;
+fn key_of(j: i64) -> i64 { return 3i64 * j - 2000i64; }
+// How many keys are >= lo / <= hi, from the model.
+fn n_ge(lo: i64) -> i64 {
+    let mut c: i64 = 0i64; let mut j: i64 = 0i64;
+    while j < N { if key_of(j) >= lo { c = c + 1i64; } j = j + 1i64; }
+    return c;
+}
+fn n_le(hi: i64) -> i64 {
+    let mut c: i64 = 0i64; let mut j: i64 = 0i64;
+    while j < N { if key_of(j) <= hi { c = c + 1i64; } j = j + 1i64; }
+    return c;
+}
+
+// The walk's keys: ascending, consecutive model keys from `first`, `want` of
+// them, each row's columns checked.
+fn walk(rs: TableRows<i64, OrdersH>, first: i64, want: i64) -> bool {
+    let mut it = rs;
+    let mut n: i64 = 0i64;
+    let mut expect: i64 = first;
+    loop {
+        match it.next() {
+            Option::Some(p) => {
+                if p.0 != expect || p.1.key() != expect { return false; }
+                if !order_ok(&p.1.row(), expect, 40) { return false; }
+                expect = expect + 3i64;
+                n = n + 1i64;
+            }
+            Option::None => { break; }
+        }
+    }
+    return n == want;
+}
+
+// The same rows through Deem: the table is an ordered map of row handles.
+pub deem ord_all(t: &ClusteredTable<i64, OrdersH>) { from t e select (e.key, e.val) }
+pub deem ord_between(t: &ClusteredTable<i64, OrdersH>, lo: i64, hi: i64) { from t e where e.key >= lo && e.key <= hi select (e.key, e.val) }
+pub deem ord_at(t: &ClusteredTable<i64, OrdersH>, k: i64) { from t e where e.key == k select e.val }
+pub deem ord_qty_over(t: &ClusteredTable<i64, OrdersH>, lo: i64) { from t e where e.key > lo select e.key }
+pub deem ord_from(t: &ClusteredTable<i64, OrdersH>, lo: i64) { from t e where e.key >= lo select (e.key, e.val) }
+pub deem ord_upto(t: &ClusteredTable<i64, OrdersH>, hi: i64) { from t e where e.key <= hi select (e.key, e.val) }
+pub deem heap_upto(h: &HeapTable<PeopleH>, hi: u64) { from h e where e.key <= hi select e.key }
+pub deem heap_from(h: &HeapTable<PeopleH>, lo: u64) { from h e where e.key >= lo select (e.key, e.val) }
+
+// (key, row) pairs: consecutive model keys from `first`, `want` of them.
+fn deem_walk(rs: &Vec<(i64, TableRow<i64, OrdersH>)>, first: i64, want: i64) -> bool {
+    if rs.len() as i64 != want { return false; }
+    let mut i: usize = 0;
+    while i < rs.len() {
+        let p = rs.get(i);
+        let k: i64 = first + 3i64 * i as i64;
+        if p.0 != k || p.1.key() != k || !order_ok(&p.1.row(), k, 40) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn through_deem(t: &ClusteredTable<i64, OrdersH>) -> i32 {
+    if !deem_walk(&ord_all(t).unwrap(), key_of(0i64), N) { return 25i32; }
+    let lo: i64 = key_of(400i64) - 1i64;
+    let hi: i64 = key_of(460i64) + 1i64;
+    if !deem_walk(&ord_between(t, lo, hi).unwrap(), key_of(400i64), 61i64) { return 26i32; }
+    let a = ord_at(t, key_of(1234i64)).unwrap();
+    if a.len() != 1 || !order_ok(&a.get(0).row(), key_of(1234i64), 40) { return 27i32; }
+    if ord_at(t, key_of(1234i64) + 1i64).unwrap().len() != 0 { return 28i32; }
+    let g: Vec<i64> = ord_qty_over(t, key_of(1490i64)).unwrap();   // strict: 1491..1499
+    if g.len() != 9 || g.get(0) != key_of(1491i64) || g.get(8) != key_of(1499i64) { return 29i32; }
+    if !deem_walk(&ord_from(t, key_of(1100i64) - 2i64).unwrap(), key_of(1100i64), N - 1100i64) { return 30i32; }
+    if !deem_walk(&ord_upto(t, key_of(250i64) + 1i64).unwrap(), key_of(0i64), 251i64) { return 31i32; }
+    return 0i32;
+}
+
+fn clustered(st: &mut Arc<MemoryStore>) -> i32 {
+    let s: Rc<dyn Snapshot> = store_fork_rc(st);
+    let mut t: ClusteredTable<i64, OrdersH> = match clustered_new::<i64, OrdersH>(create_ctr::<typeof(Orders)>(&s, 1u64).unwrap(), &order_meta()) {
+        Result::Ok(t) => t,
+        Result::Err(_) => { return 10i32; }
+    };
+    if t.rows().next().is_some() { return 11i32; }
+    let mut i: i64 = 0i64;
+    while i < N {
+        let k: i64 = key_of((i * 733i64) % N);
+        if refused(t.insert(k, &order_row(k, 40))) { return 12i32; }
+        i = i + 1i64;
+    }
+    if t.len() != (N as u64) { return 13i32; }
+    if !walk(t.rows(), key_of(0i64), N) { return 14i32; }
+    // eq: a key, a key between keys
+    if !walk(t.rows_eq(key_of(777i64)), key_of(777i64), 1i64) { return 15i32; }
+    if t.rows_eq(key_of(777i64) + 1i64).next().is_some() { return 16i32; }
+    // ge: at a key, between keys, below the first, past the last
+    if !walk(t.rows_ge(key_of(900i64)), key_of(900i64), n_ge(key_of(900i64))) { return 17i32; }
+    if !walk(t.rows_ge(key_of(900i64) - 1i64), key_of(900i64), n_ge(key_of(900i64) - 1i64)) { return 18i32; }
+    if !walk(t.rows_ge(-5000i64), key_of(0i64), N) { return 19i32; }
+    if t.rows_ge(key_of(N - 1i64) + 1i64).next().is_some() { return 20i32; }
+    // le: at a key, between keys, below the first, past the last
+    if !walk(t.rows_le(key_of(300i64)), key_of(0i64), n_le(key_of(300i64))) { return 21i32; }
+    if !walk(t.rows_le(key_of(300i64) + 2i64), key_of(0i64), n_le(key_of(300i64) + 2i64)) { return 22i32; }
+    if t.rows_le(key_of(0i64) - 1i64).next().is_some() { return 23i32; }
+    if !walk(t.rows_le(9000i64), key_of(0i64), N) { return 24i32; }
+    return through_deem(&t);
+}
+
+fn heap_meta() -> TableMetadata {
+    let mut t: TableMetadata = TableMetadata::new(TableKind::Heap);
+    let _ = t.add_column("id", ColType::Int, false);
+    let _ = t.add_column("name", ColType::String, false);
+    let _ = t.add_column("qty", ColType::Int, true);
+    return t;
+}
+
+// OIDs from `from` (1..=2000 less multiples of 7), each row's columns checked.
+fn heap_walk(rs: TableRows<u64, PeopleH>, from: u64) -> bool {
+    let mut it = rs;
+    let mut expect: u64 = from;
+    loop {
+        while expect % 7u64 == 0u64 { expect = expect + 1u64; }
+        match it.next() {
+            Option::Some(p) => {
+                if p.0 != expect { return false; }
+                if !order_ok(&p.1.row(), expect as i64, 8) { return false; }
+                expect = expect + 1u64;
+            }
+            Option::None => { break; }
+        }
+    }
+    return expect == 2001u64;
+}
+
+fn heap(st: &mut Arc<MemoryStore>) -> i32 {
+    let s: Rc<dyn Snapshot> = store_fork_rc(st);
+    let mut h: HeapTable<PeopleH> = match heap_new::<PeopleH>(create_ctr::<typeof(People)>(&s, 2u64).unwrap(), &heap_meta()) {
+        Result::Ok(t) => t,
+        Result::Err(_) => { return 30i32; }
+    };
+    if h.rows().next().is_some() { return 31i32; }
+    let mut i: i64 = 1i64;
+    while i <= 2000i64 {
+        match h.insert(&order_row(i, 8)) {
+            Result::Ok(o) => { if o != (i as u64) { return 32i32; } }
+            Result::Err(_) => { return 33i32; }
+        }
+        i = i + 1i64;
+    }
+    let mut o: u64 = 7u64;
+    while o <= 2000u64 { if !h.remove(o).unwrap() { return 34i32; } o = o + 7u64; }
+    if h.len() != 2000u64 - 285u64 { return 35i32; }
+    if !heap_walk(h.rows(), 1u64) { return 36i32; }
+    if !heap_walk(h.rows_ge(1400u64), 1400u64) { return 37i32; }   // 1400 = 7 * 200, removed
+    if h.rows_eq(700u64).next().is_some() { return 38i32; }
+    match h.rows_eq(701u64).next() {
+        Option::Some(p) => { if p.0 != 701u64 { return 39i32; } }
+        Option::None => { return 40i32; }
+    }
+    let mut c: i64 = 0i64;
+    let mut it = h.rows_le(20u64);
+    while it.next().is_some() { c = c + 1i64; }
+    if c != 18i64 { return 41i32; }   // 1..=20 less 7, 14
+    let u: Vec<u64> = heap_upto(&h, 20u64).unwrap();
+    if u.len() != 18 || u.get(0) != 1u64 || u.get(17) != 20u64 { return 42i32; }
+    let f = heap_from(&h, 1995u64).unwrap();   // 1995, 1996, 1997, 1999, 2000
+    if f.len() != 5 || f.get(3).0 != 1999u64 || !order_ok(&f.get(3).1.row(), 1999i64, 8) { return 43i32; }
+    return 0i32;
+}
+
+fn run_all() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let a: i32 = clustered(&mut st);
+    if a != 0i32 { return a; }
+    let b: i32 = heap(&mut st);
+    if b != 0i32 { return b; }
+    println("clustered: every row in key order over many leaves, eq / ge / le at, between, before and past the keys; the same through Deem");
+    println("heap: OIDs ascending with the removed ones absent, ge from a removed OID, eq hit and miss, le; the same through Deem");
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 { return 0i32; }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL row_table_scan: diagnostic code ");
+    msg.push_i64(code as i64);
+    println(msg.as_str());
+    return 1i32;
+}

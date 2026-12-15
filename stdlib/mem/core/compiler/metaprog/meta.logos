@@ -1,0 +1,352 @@
+// logos.std.compiler.metaprog.meta — B-side metafunctions over runtime Type lists.
+//
+// Pure Logos library on top of the introspection intrinsics
+// (`type_refs_of::<T...>()`, `type_of::<T>()`). Each function takes a
+// pack `<T...>` and a `fn(Type) -> ?` predicate / mapper, materializes
+// the pack as `[Type; N]`, and folds via index-based iteration bounded
+// by `sizeof...(T)`.
+//
+// Generic-N iteration uses `sizeof...(T)` as the loop bound rather than
+// a `[Type; N]`-method `len()` (fixed-size arrays don't carry a runtime
+// length API; the bound is a compile-time constant per instantiation).
+
+package logos.std.compiler.metaprog;
+
+// `kind_name` (a kind tag → a short printable name) is generated with the
+// TYPE_KIND_* constants in type_kind.logos.
+
+// ── Byte-slice equality (used by name lookups) ─────────────────────────
+//
+// Stand-alone so callers don't pull a heavier dep just for "is this
+// field named X". Bound to the specific shape (`a == b` byte-wise).
+/// Returns `true` iff names `a` and `b` have equal length and contents.
+pub fn name_eq(a: &str, b: &str) -> bool {
+    let na = a.len();
+    let nb = b.len();
+    if na != nb { return false; }
+    let mut i: usize = 0;
+    while i < na {
+        if a[i] != b[i] { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+// ── A-side typelist ops (length / head) ────────────────────────────────
+//
+// Free-fn wrappers exposing `length` / `head` directly over a `<T...>`
+// pack — the taxonomy calls these "A-layer" (structural) ops, in
+// contrast to the B-layer `count_if`/`all`/`any`/etc above which take a
+// runtime `[Type; N]` and a closure. Both layers coexist in the
+// Hana/MP11 design.
+//
+// Implementation: these wrap the B-side primitives `sizeof...(T)` and
+// `type_refs_of::<T...>()[0]` rather than the `typelist_*::<L>` keyword
+// intrinsics — pack-`T...` substitution into a nested generic position
+// (e.g. `typelist_len::<TypeList<T...>>()` inside a generic wrapper)
+// doesn't fully expand at the moment; the wrapper would see a 1-arg
+// TypeList. Closing that gap is a separate compiler fix; until then
+// these direct-pack wrappers are the stable A-side surface.
+//
+// `nth` is intentionally not wrapped: the keyword form
+// `typelist_nth::<L>(i)` requires `i` to be a *literal* int (a wrapper
+// parameter becomes a VarRef). `tail` is also not wrapped: its
+// return type `[Type; N-1]` is retyped at the call site by mono and
+// a free-fn signature would freeze it to a fixed-size placeholder.
+// Use the keyword forms directly for those.
+
+/// Returns the pack length (compile-time constant; folds to a `lit_int`).
+pub fn length<T...>() -> i64 {
+    return sizeof...(T) as i64;
+}
+
+/// Returns the first pack element.
+/// Calling on an empty pack hits the array out-of-range path of the B-side intrinsic.
+pub fn head<T...>() -> Type {
+    let arr = type_refs_of::<T...>();
+    // Read the first element via a raw pointer: `Type` is move-classified, so a
+    // safe `arr[0]` by-value return would be a move out of an array index
+    // (E0508). The raw read is the unsafe primitive that owns that.
+    unsafe {
+        let p: *const Type = (&arr) as *const Type;
+        return p[0];
+    }
+}
+
+// Map `f` over the pack and return the resulting `[Type; sizeof...(T)]`
+// array. The result-length parameter rides on the `sizeof...(T)` size
+// form admitted by `arr_type` (see memory feat_arr_type_sizeof_pack_gap),
+// so each instantiation gets a concrete-length array. Pairs naturally
+// with `type_refs_of` and the per-pack-element folds below.
+/// Applies `f` to each pack member and returns the mapped `[Type; sizeof...(T)]` array.
+pub fn transform<T...>(f: fn(Type) -> Type) -> [Type; sizeof...(T)] {
+    let mut arr: [Type; sizeof...(T)] = type_refs_of::<T...>();
+    let n: usize = sizeof...(T);
+    let mut i: usize = 0;
+    while i < n {
+        arr[i] = f(arr[i]);
+        i = i + 1;
+    }
+    return arr;
+}
+
+// Filter the pack by `pred`. The result length depends on the predicate
+// and isn't expressible as a `sizeof...(T)`-keyed array type, so we use
+// the upper-bound + count form: caller pre-allocates `[Type; sizeof...(T)]`
+// (e.g. via `type_refs_of`), passes its first-element pointer, and gets
+// the count of accepted elements packed into the front. Slots past the
+// returned count are left as the original pack contents and should be
+// ignored by the caller.
+/// Writes pack members satisfying `pred` front-packed into `out`; returns the accepted count.
+/// `out` must have room for `sizeof...(T)` elements; slots past the returned count are untouched.
+pub unsafe fn filter<T...>(pred: fn(Type) -> bool, out: *mut Type) -> i64 {
+    let src = type_refs_of::<T...>();
+    let n: usize = sizeof...(T);
+    let mut k: i64 = 0;
+    let mut i: usize = 0;
+    while i < n {
+        if pred(src[i]) {
+            unsafe { out[k] = src[i]; }
+            k = k + (1 as i64);
+        }
+        i = i + 1;
+    }
+    return k;
+}
+
+/// Left-folds `f` over the pack's `Type`s starting from `init`.
+pub fn fold_to_type<T...>(init: Type, f: fn(Type, Type) -> Type) -> Type {
+    let arr = type_refs_of::<T...>();
+    let n: usize = sizeof...(T);
+    let mut acc: Type = init;
+    let mut i: usize = 0;
+    while i < n {
+        acc = f(acc, arr[i]);
+        i = i + 1;
+    }
+    return acc;
+}
+
+// ── Kind predicates (over `t.kind()`) ────────────────────────────
+//
+// Over the TYPE_KIND_* constants generated from the compiler's LogosType::Kind
+// (type_kind.logos). Exposed as `fn(Type) -> bool` so user code can feed them
+// into any of the B-folds above.
+
+/// Returns `true` iff `t` is the `Void` kind.
+pub fn is_void(t: Type) -> bool { return t.kind() == TYPE_KIND_VOID; }
+
+/// Returns `true` iff `t` is the `bool` kind.
+pub fn is_bool_kind(t: Type) -> bool { return t.kind() == TYPE_KIND_BOOL; }
+
+/// Returns `true` iff `t` is any integer kind (signed/unsigned, every width, `usize`/`isize`).
+pub fn is_integer(t: Type) -> bool { return kind_is_signed_int(t.kind()) || kind_is_unsigned_int(t.kind()); }
+
+/// Returns `true` iff `t` is `f32` or `f64`.
+pub fn is_float_kind(t: Type) -> bool {
+    return t.kind() == TYPE_KIND_F64 || t.kind() == TYPE_KIND_F32;
+}
+
+/// Returns `true` iff `t` is a primitive scalar kind (integer, float, `bool` or `char`; not `Void`).
+pub fn is_primitive_kind(t: Type) -> bool { return is_integer(t) || is_float_kind(t) || is_bool_kind(t) || t.kind() == TYPE_KIND_CHAR; }
+
+/// Returns `true` iff `t` is a struct or zoned-struct kind.
+pub fn is_struct(t: Type) -> bool {
+    return t.kind() == TYPE_KIND_STRUCT || t.kind() == TYPE_KIND_ZONED_STRUCT;
+}
+
+/// Returns `true` iff `t` is the `Enum` kind.
+pub fn is_enum(t: Type) -> bool { return t.kind() == TYPE_KIND_ENUM; }
+
+/// Returns `true` iff `t` is `Ptr`, `Ref`, or `MutRef`.
+pub fn is_pointer(t: Type) -> bool {
+    return t.kind() == TYPE_KIND_PTR || t.kind() == TYPE_KIND_REF || t.kind() == TYPE_KIND_MUT_REF;
+}
+
+/// Returns `true` iff `t` is the `Array` kind.
+pub fn is_array(t: Type) -> bool { return t.kind() == TYPE_KIND_ARRAY; }
+
+/// Counts pack members for which `pred` returns `true`.
+pub fn count_if<T...>(pred: fn(Type) -> bool) -> i64 {
+    let arr = type_refs_of::<T...>();
+    let n: usize = sizeof...(T);
+    let mut c: i64 = 0;
+    let mut i: usize = 0;
+    while i < n {
+        if pred(arr[i]) { c = c + (1 as i64); }
+        i = i + 1;
+    }
+    return c;
+}
+
+/// Returns `true` iff every pack member satisfies `pred` (vacuously `true` on an empty pack).
+pub fn all<T...>(pred: fn(Type) -> bool) -> bool {
+    let arr = type_refs_of::<T...>();
+    let n: usize = sizeof...(T);
+    let mut i: usize = 0;
+    while i < n {
+        if !pred(arr[i]) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+/// Returns `true` iff any pack member satisfies `pred` (`false` on an empty pack).
+pub fn any<T...>(pred: fn(Type) -> bool) -> bool {
+    let arr = type_refs_of::<T...>();
+    let n: usize = sizeof...(T);
+    let mut i: usize = 0;
+    while i < n {
+        if pred(arr[i]) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+/// Returns the sum of `proj(t)` over the pack — handy for total size, alignment, etc.
+pub fn sum_by<T...>(proj: fn(Type) -> i64) -> i64 {
+    let arr = type_refs_of::<T...>();
+    let n: usize = sizeof...(T);
+    let mut s: i64 = 0;
+    let mut i: usize = 0;
+    while i < n {
+        s = s + proj(arr[i]);
+        i = i + 1;
+    }
+    return s;
+}
+
+/// Folds the pack into an `i64` accumulator via `step`, starting from `init`.
+/// Polymorphic-accumulator fold awaits closure-arg generics; `i64` covers the
+/// common cases (counts, sums, max, layout offsets) directly.
+pub fn fold_i64<T...>(init: i64, step: fn(i64, Type) -> i64) -> i64 {
+    let arr = type_refs_of::<T...>();
+    let n: usize = sizeof...(T);
+    let mut acc: i64 = init;
+    let mut i: usize = 0;
+    while i < n {
+        acc = step(acc, arr[i]);
+        i = i + 1;
+    }
+    return acc;
+}
+
+/// Returns the largest `proj(t)` over the pack (`i64::MIN` on an empty pack).
+pub fn max_by<T...>(proj: fn(Type) -> i64) -> i64 {
+    let arr = type_refs_of::<T...>();
+    let n: usize = sizeof...(T);
+    if n == 0 { return -9223372036854775808 as i64; }
+    let mut best: i64 = proj(arr[0]);
+    let mut i: usize = 1;
+    while i < n {
+        let v: i64 = proj(arr[i]);
+        if v > best { best = v; }
+        i = i + 1;
+    }
+    return best;
+}
+
+/// Returns the smallest `proj(t)` over the pack (`i64::MAX` on an empty pack).
+pub fn min_by<T...>(proj: fn(Type) -> i64) -> i64 {
+    let arr = type_refs_of::<T...>();
+    let n: usize = sizeof...(T);
+    if n == 0 { return 9223372036854775807 as i64; }
+    let mut best: i64 = proj(arr[0]);
+    let mut i: usize = 1;
+    while i < n {
+        let v: i64 = proj(arr[i]);
+        if v < best { best = v; }
+        i = i + 1;
+    }
+    return best;
+}
+
+/// Returns the index of the first pack member satisfying `pred`, or `-1` if none.
+pub fn find_index<T...>(pred: fn(Type) -> bool) -> i64 {
+    let arr = type_refs_of::<T...>();
+    let n: usize = sizeof...(T);
+    let mut i: usize = 0;
+    while i < n {
+        if pred(arr[i]) { return i as i64; }
+        i = i + 1;
+    }
+    return -1 as i64;
+}
+
+/// Returns the index of the pack member maximising `proj`, or `-1` on an empty pack.
+/// Ties resolve to the lowest index.
+pub fn argmax_by<T...>(proj: fn(Type) -> i64) -> i64 {
+    let arr = type_refs_of::<T...>();
+    let n: usize = sizeof...(T);
+    if n == 0 { return -1 as i64; }
+    let mut best: usize = 0;
+    let mut best_v: i64 = proj(arr[0]);
+    let mut i: usize = 1;
+    while i < n {
+        let v: i64 = proj(arr[i]);
+        if v > best_v { best_v = v; best = i; }
+        i = i + 1;
+    }
+    return best as i64;
+}
+
+/// Returns the index of the pack member minimising `proj`, or `-1` on an empty pack.
+/// Ties resolve to the lowest index.
+pub fn argmin_by<T...>(proj: fn(Type) -> i64) -> i64 {
+    let arr = type_refs_of::<T...>();
+    let n: usize = sizeof...(T);
+    if n == 0 { return -1 as i64; }
+    let mut best: usize = 0;
+    let mut best_v: i64 = proj(arr[0]);
+    let mut i: usize = 1;
+    while i < n {
+        let v: i64 = proj(arr[i]);
+        if v < best_v { best_v = v; best = i; }
+        i = i + 1;
+    }
+    return best as i64;
+}
+
+// ── Structural schema hash ────────────────────────────────────────────────
+// `schema_code::<T>()` — a layout-faithful structural hash of T's in-memory
+// schema, computed entirely in metaprog (no compiler intrinsic does the
+// recursion). It mixes each type's kind/size/align and, for an aggregate
+// (struct), RECURSES into its field types via the `$fs...` call-splice +
+// variadic head/tail fold. Two structurally identical layouts hash equal
+// regardless of names; any change to a field's type, order, size, or
+// alignment (incl. a nested type's layout) changes the code. Pointers are
+// opaque leaves — recursion stops there, which both matches "schema = the
+// block's own bytes" (a pointer is 8 bytes whatever it targets) and breaks
+// cycles on self-referential types.
+//
+// Intended use: a stable per-type code stamped into a serialized block and,
+// on load, mapped back to a reconstructed object (see `dyn_from_code`).
+fn schema_mix(h: u64, x: u64) -> u64 {
+    return wrapping_mul(h ^ x, 0x100000001b3 as u64);
+}
+
+// Fold `schema_code` over a component type-pack (base + head/tail recursion).
+/// Returns the FNV-1a offset basis — the empty-pack base case of the `schema_pack` fold.
+pub fn schema_pack() -> u64 { return 0xcbf29ce484222325 as u64; }   // FNV-1a offset
+/// Mixes `schema_code::<_H>()` into the fold over the tail pack (head/tail recursion).
+pub fn schema_pack<_H, T...>() -> u64 {   // _H: type-level only (schema_code::<_H>())
+    return schema_mix(schema_code::<_H>(), schema_pack::<T...>());
+}
+
+/// Returns a layout-faithful structural hash of `_T`'s in-memory schema.
+/// Mixes kind/size/align, recursing into struct field types; structurally identical
+/// layouts hash equal regardless of names. Pointers are opaque leaves — recursion
+/// stops there, breaking cycles on self-referential types.
+pub fn schema_code<_T>() -> u64 {   // _T: type-level only (type_of::<_T>())
+    let t: Type = type_of::<_T>();
+    let mut h: u64 = schema_mix(0x5c4 as u64, t.kind() as u64);
+    h = schema_mix(h, t.size() as u64);
+    h = schema_mix(h, t.align() as u64);
+    if t.is_struct() {
+        // Recurse into the field types (descend through the splice).
+        let fs = field_types_of::<_T>();
+        return schema_mix(h, schema_pack::<$fs...>());
+    }
+    // primitive / pointer / array / enum / tuple: kind+size+align leaf.
+    return h;
+}

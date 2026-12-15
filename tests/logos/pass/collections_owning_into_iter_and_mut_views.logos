@@ -22,12 +22,12 @@ fn main() -> i32 {
         (*pd).push_back(String::from("q")); (*pd).push_front(String::from("pp"));
     }
     let mut total: i64 = 0;
-    for (k, v) in m { total += k as i64 * v.len(); }
+    for (k, v) in m { total += k as i64 * v.len() as i64; }
     if total != 5 { return 1; }
     let mut order: i64 = 0;
     for (k, v) in b { order = order * 10 + k as i64; if k == 2 { break; } }
     if order != 12 { return 2; }
-    let mut first: i64 = 0;
+    let mut first: usize = 0;
     for s in d { first = s.len(); break; }
     if first != 2 { return 3; }
     let mut hs: HashSet<String> = HashSet::new();

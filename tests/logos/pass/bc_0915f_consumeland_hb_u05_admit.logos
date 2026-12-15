@@ -1,6 +1,6 @@
 // hand battery: round 2026-09-15f-consumeland, program u05 — caught: its destructor count moved to Rust's answer between base 7eb6735b16576c45 and the landing (a by-value operator / *Assign operand now marked moved)
 // legality: rustc 1.98.1 --edition 2024 on the twin src/compiler/probes/2026-09-15f-consumeland/rust/u05_neg_result_temp_field.rs: compiles, runs, stdout `r=1000 n=1001`
-package bc_0915f_consumeland_hb_u05_admit;
+package bc_0915f_consumeland_hb_u05_admit; use logos.lang.ops;
 extern fn printf(fmt: *const u8, ...) -> i32;
 struct D { v: i64, c: *mut i64 }
 impl Drop for D { fn drop(self: &mut D) { unsafe { *self.c = *self.c + self.v; } } }

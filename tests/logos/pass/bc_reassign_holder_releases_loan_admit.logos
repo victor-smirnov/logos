@@ -9,7 +9,7 @@
 // coercion, so both close together.
 // THE ALIASED CASE IS NOT RELEASED: fail/bc_reassign_holder_coholder_fail.
 package bc_reassign_holder_releases_loan_admit;
-fn sum(x: &mut [i64]) -> i64 { return x[0i64]; }
+fn sum(x: &mut [i64]) -> i64 { return x[0]; }
 fn slice_spelling() -> i64 {
     let mut a: [i64; 3] = [1i64, 2i64, 3i64];
     let mut sl: &mut [i64] = &mut a;
@@ -20,7 +20,7 @@ fn array_spelling() -> i64 {
     let mut a: [i64; 3] = [1i64, 2i64, 3i64];
     let mut ar: &mut [i64; 3] = &mut a;
     ar = &mut a;
-    return ar[0i64];
+    return ar[0];
 }
 fn main() -> i32 {
     if slice_spelling() != 1i64 { return 1i32; }

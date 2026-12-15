@@ -33,7 +33,7 @@ fn main() -> i32 {
         // .map<U>().fold<Acc>() — chain of two method-tparam methods
         // on Iterator. Equivalent: 0 + 2 + 4 + 6 + 8 = 20.
         let it = iter_copied::<SliceIter<i32>, i32>(iter_over_slice::<i32>(&arr));
-        let sum: i32 = it.map::<i32>(double).fold::<i32>(0i32, add);
+        let sum: i32 = it.map::<i32, _>(double).fold::<i32, _>(0i32, add);
         return sum;
     }
 }

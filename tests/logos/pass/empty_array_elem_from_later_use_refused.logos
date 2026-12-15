@@ -1,0 +1,11 @@
+// Closed squeue empty_array_elem_from_later_use_refused: an empty array literal `[]` with no expected type takes an
+// inference variable for its element, which a later use solves, as rustc does: `vec_from_arr([])` is `Vec<?T>`, and
+// `b.push(4i64)` solves ?T = i64. It was a warning and an error expression that reached mlir_gen.
+// rustc 1.98.1 --edition 2024 (`Vec::from([])`): exit 7.
+package empty_array_elem_from_later_use_refused;
+fn main() -> i32 {
+    let mut b = vec_from_arr([]);
+    b.push(4i64);
+    b.push(3i64);
+    return (b[0] + b[1]) as i32;
+}

@@ -1,0 +1,1 @@
+static 'X': interior mutable shared borrows of temporaries that have their lifetime extended are not allowed (E0492)

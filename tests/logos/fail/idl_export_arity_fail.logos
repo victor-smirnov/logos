@@ -1,0 +1,8 @@
+// ADR 0064 I3: an export gives every type argument of the interface.
+package test;
+use logos.lang.idl;
+use logos.lang.writ.wmap;
+#[interface]
+pub trait Bag<T: WritField> { fn put(&self, v: T) -> bool; }
+export Bag;
+fn main() -> i32 { return 0i32; }

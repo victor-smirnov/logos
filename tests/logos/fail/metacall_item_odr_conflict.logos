@@ -17,4 +17,4 @@ fn emit_b() -> QuoteItemBlob {
 metacall emit_a();
 metacall emit_b();
 
-unsafe fn main() -> i32 { return 0; }
+fn main() -> i32 { unsafe { return 0; } }

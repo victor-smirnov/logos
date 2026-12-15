@@ -1,0 +1,9 @@
+// Closed squeue dyn_trait_ref_type_arg_box_refused (tier 3): `let b: Box<dyn Get<&i64>> = Box::new(S { r: &x })`
+// with `S<'a>: Get<&'a i64>` was refused ("coercion to `dyn Get` requires `S<'_>: 'static`"). The elided object
+// lifetime of a type written in a fn body is an inference region in rustc, not 'static; signature positions keep
+// 'static (fail/bc_objlt_*, fail/bc_objlt_body_*). rustc 1.98.1 --edition 2024: exit 9.
+package dyn_trait_ref_type_arg_box_refused;
+trait Get<T> { fn get(&self) -> T; }
+struct S<'a> { r: &'a i64 }
+impl<'a> Get<&'a i64> for S<'a> { fn get(&self) -> &'a i64 { return self.r; } }
+fn main() -> i32 { let x: i64 = 9; let b: Box<dyn Get<&i64>> = Box::new(S { r: &x }); return *b.get() as i32; }

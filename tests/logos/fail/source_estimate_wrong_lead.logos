@@ -1,0 +1,31 @@
+// ADR 0048 R11.3: a column list follows only `estimate`: `agg entry(ts) = …` is not an aggregate.
+package test;
+use logos.std.wql.wql;
+use logos.mem.collections.vec;
+use logos.lang.result;
+
+pub struct Steps { pub n: i64 }
+pub trait StepSource { rel entry(key: i64, ts: i64); }
+pub fn steps_rows(s: &Steps) -> Vec<(i64, i64)> {
+    let mut out: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
+    let mut i: i64 = 0i64;
+    while i < s.n { out.push((i % 3i64, i)); i = i + 1i64; }
+    return out;
+}
+pub fn est3(s: &Steps, lo: i64, hi: i64) -> (u64, u64, u64) { return (0u64, 0u64, 0u64); }
+pub fn est5(s: &Steps, a: i64, b: i64, c: i64, d: i64) -> (u64, u64, u64) { return (0u64, 0u64, 0u64); }
+pub fn est_u64(s: &Steps, lo: i64, hi: i64) -> u64 { return 0u64; }
+pub fn est_pair(s: &Steps, lo: i64, hi: i64) -> (u64, u64) { return (0u64, 0u64); }
+pub fn est_signed(s: &Steps, lo: i64, hi: i64) -> (u64, i64, u64) { return (0u64, 0i64, 0u64); }
+impl StepSource for Steps {
+    rel entry = steps_rows;
+    agg entry(ts) = est3;
+}
+
+pub deem keyed(c: &Steps) { from c r where r.key == 1 select r.ts }
+
+fn main() -> i32 {
+    let s: Steps = Steps { n: 9i64 };
+    let v: Vec<i64> = match keyed(&s) { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
+    return v.len() as i32;
+}

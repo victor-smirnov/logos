@@ -6,9 +6,9 @@ fn main() -> i32 {
     let xs: [i32; 4] = [10i32, 20i32, 30i32, 40i32];
     unsafe {
         let it = iter_enumerate::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), 0i32);
-        let s: i64 = iter_fold::<EnumIter<CopiedIter<SliceIter<i32>, i32>, i32>, (i64, i32), i64, |i64, (i64, i32)| -> i64>(
-            it, 0i64, |a: i64, p: (i64, i32)| -> i64 { return a + p.0; });
-        if s != 6i64 { return 1i32; }
+        let s: usize = iter_fold(
+            it, 0, |a: usize, p: (usize, i32)| -> usize { return a + p.0; });
+        if s != 6 { return 1i32; }
     }
     return 0i32;
 }

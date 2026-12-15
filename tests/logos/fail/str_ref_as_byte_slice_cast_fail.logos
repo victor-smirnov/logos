@@ -1,0 +1,4 @@
+// `&str as &[u8]` is no cast (rustc 1.98.1 E0605; `s.as_bytes()` is the conversion). A `&str` is a
+// reference (ADR 0055 D1), and the custom-DST pointer rule admitted every cast of one.
+package str_ref_as_byte_slice_cast_fail;
+fn main() -> i32 { let t: &str = "x"; let b: &[u8] = t as &[u8]; return b.len() as i32; }

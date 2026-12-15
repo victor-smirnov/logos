@@ -10,7 +10,7 @@ enum Opt<T> { None, Some(T) }
 
 fn foo(c: Vec<i64>) {
     let a: i64 = 5i64;
-    let mut b: Vec<i64> = vec_new::<i64>();
+    let mut b: Vec<i64> = Vec::<i64>::new();
     match Opt::<i64>::None {
         Opt::Some(_) => {
             for _i in &c {
@@ -27,6 +27,6 @@ fn main() -> i32 {
     let x = 10i64;
     let x = x + 20i64;
     if x != 30i64 { return 1i32; }
-    foo(vec_new::<i64>());
+    foo(Vec::<i64>::new());
     return 0i32;
 }

@@ -1,0 +1,11 @@
+// Const arguments of the parameter's type are admitted in every slot: a usize const at a struct and a fn, a u8 const and
+// an untyped literal at `M: u8`, a const parameter forwarded. rustc: 9 9 3 7 4. Neighbour of the fail/const_generic_arg_* set.
+package const_generic_arg_matching_types;
+use logos.std.fmt;
+const L: usize = 9;
+const B: u8 = 3;
+struct W<const N: usize> { a: [u8; N] }
+fn f<const N: usize>() -> usize { return N; }
+fn g<const M: u8>() -> u8 { return M; }
+fn h<const K: usize>() -> usize { return f::<K>(); }
+fn main() { let w: W<L> = W { a: [0u8; 9] }; println!("{} {} {} {} {}", w.a.len(), f::<L>(), g::<B>(), g::<7>(), h::<4>()); }

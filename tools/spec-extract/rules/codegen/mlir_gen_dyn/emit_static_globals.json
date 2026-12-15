@@ -27,10 +27,10 @@
     {
       "id": "item.static.aggregate-init-by-copy",
       "domain": "item",
-      "title": "aggregate static initialized by value-copy",
-      "statement": "If a static's type is an aggregate (struct, zoned struct, tuple, array, slice, closure, or a tagged enum) and its initializer evaluates to a pointer to the value, the static is initialized by copying the full value (size = size_of(T)) into the static's storage; scalar (non-aggregate) statics are initialized by a single store.",
+      "title": "Aggregate static initialized by copying the value",
+      "statement": "If a static's type is an aggregate (struct, zoned struct, tuple, closure, array, or a tagged enum) or a fat pair (a slice or `str` reference, a trait-object handle, a non-`#[self_describing]` custom-DST reference: `fat_pair_value_`) and its initializer evaluates to a pointer to the value, the static is initialized by copying the full value (size = size_of(T)) into the static's storage; other statics are initialized by a single store.",
       "evidence": [
-        "src/compiler/mlir_gen_dyn.cpp#L741-L756"
+        "src/compiler/mlir_gen_dyn.cpp (MLIRGenImpl::emit_static_globals)"
       ]
     },
     {
@@ -107,10 +107,11 @@
     {
       "id": "intrinsic.drop.closure-env-drop-glue",
       "domain": "intrinsic",
-      "title": "closure drop glue drops captures then frees heap env",
-      "statement": "A closure's drop glue takes the env pointer and drops each owned droppable capture at env field i+1 (field 0 reserved for the function pointer); under RFC-2229 narrowing the dropped type is the captured narrow field type when present, else the root capture type. If the env is heap-allocated (escaping closure), the env block is freed after the captures are dropped.",
+      "title": "A closure type's drop glue drops its by-value fields",
+      "statement": "A closure type's drop glue drops each by-value capture field in field order (a precise capture drops its place's value); it frees nothing, since a closure owns no heap block of its own. It is keyed per closure type (`type_symbol_code`), so two literals of one signature never share a glue; a `dyn Fn*` vtable's `drop_in_place` is it.",
       "evidence": [
-        "src/compiler/mlir_gen_dyn.cpp#L1001-L1053"
+        "src/compiler/mlir_gen_stmt.cpp (MLIRGenImpl::gen_drop_value)",
+        "src/compiler/mlir_gen_dyn.cpp (MLIRGenImpl::fn_trait_shim_)"
       ]
     },
     {

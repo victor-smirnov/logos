@@ -11,11 +11,11 @@ struct Nested { p: Pair, k: i64 }
 fn main() -> i64 {
     let p: Pair = Pair { a: String::from("xy"), b: 3 };
     let Pair { a, b } = p;                 // a owns the String; p must not re-drop
-    if a.len() + b != 5 { return 1; }
+    if a.len() as i64 + b != 5 { return 1; }
 
     let q: Pair = Pair { a: String::from("abc"), b: 7 };
     let Pair { a: s, b: n } = q;            // rename
-    if s.len() + n != 10 { return 2; }
+    if s.len() as i64 + n != 10 { return 2; }
 
     return 0;
 }

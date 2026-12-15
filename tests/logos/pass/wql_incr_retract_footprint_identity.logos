@@ -1,63 +1,52 @@
 // ══════════════════════════════════════════════════════════════════════════════
-// WHAT A BARE-SCAN RETRACTION IS MATCHED ON — THE ROW, AND WHERE IT IS STILL
-// ONLY THE FOOTPRINT
+// WHAT A RETRACTION IS MATCHED ON — THE WHOLE ROW, AS A VALUE
 // ══════════════════════════════════════════════════════════════════════════════
 //
-// HISTORY. The 2026-08-08 slice that closed the shipping corruption in
-// `<q>_retract` (see `deem_incr_static_retract_e2e` block G3) gave a
-// retract-eligible BARE-SCAN query a Z-set of the fold's FOOTPRINT — the group
-// KEY followed by every aggregate ARGUMENT — and refused a retraction of a
-// footprint the handle did not hold. It did not store the ROW, because a `str`
-// field is a view of caller bytes and an `f64` field's `==` is not identity.
-// This file pinned what that left open, as three annotated defects:
-//   §1 two rows agreeing on (key, arguments) were one row to the handle, so a
-//      retraction of a row never inserted was ACCEPTED;
-//   §2 a `count` has no argument, its footprint was the key alone, and the
-//      handle then disagreed with `<q>()` over the true surviving multiset;
-//   §3 a multi-row `_apply` refused mid-way kept the rows before the refusal.
+// HISTORY. The compiled tier's `<q>_retract` first matched a retraction on the
+// fold's FOOTPRINT (the group key and the aggregate arguments), so two rows
+// agreeing there were one row to the handle and a retraction of a row never
+// inserted was accepted; it stored the whole row wherever the row
+// had a holdable identity and refused a retraction of a row it never held
+// (`RetractAbsent`), on a shadow copy so a refused multi-row call left the
+// handle as it was. A field of a NAMED type without `Eq` kept the footprint,
+// and its defect was pinned here.
 //
-// 2026-10-03, BOTH CLOSED. `<q>_apply` runs on a shadow copy of the handle and
-// commits only on `Ok` (§3). The sensor stores the WHOLE ROW wherever the row
-// has a holdable identity — every field a scalar, `str`, `String` or float: a
-// `str` is held as an owned `String`, a float by `f64_canon_bits` (all zeros one
-// value, all NaNs one value, the identity the multiplicity map keys floats on,
-// which inherits Victor's OPEN f64 key decision rather than answering it). The
-// plan names the choice: `retract identity -> row` or `-> footprint`.
+// ADR 0033 I2 (S6): the handle is the query's circuit. A Z-set row is a value
+// (D2), so the identity is the whole row by construction: a `str` field held
+// as its `String`, a float by `f64_canon_bits` (the zeros one value, the NaNs
+// one value), a named `Eq` field by value (`Copy`) or cloned (`Clone`). The
+// oracle reads every integrated input as a multiset (D9), so `step` refuses a
+// tick that takes a source row below zero with `RetractAbsent`, before any
+// state moves (it is transactional, D2). A row with a field that has no
+// identity cannot be a Z-set row: the circuit refuses it at translation
+// (`deem_circuit_row_noeq_fail`), where the compiled tier fell back to the
+// footprint.
 //
-// WHAT STAYS OPEN, PINNED IN §6: a row with a field of a NAMED type (here a
-// fieldless enum WITHOUT `Eq`) has no identity the store can hold, so it keeps
-// the footprint and §1's defect with it; with `Eq` and `Copy`/`Clone` it is part
-// of the identity (§7, §8). §6 asserts the ACCEPTED retraction on purpose.
-//
-// exit 0 = a retraction of a row the handle never held is refused (§1, §2, §5),
-//          the fields the fold reads are policed (§1b), a refused multi-row
-//          delta leaves the handle as it was (§3), the key is part of the
-//          identity (§4), a named Eq field is part of it (§7, §8), and the
-//          footprint fallback's defect is pinned (§6).
+// exit 0 = a retraction of a row the circuit never held is refused (§1, §2,
+//          §5), the fields the fold reads are part of the identity (§1b), a
+//          refused multi-row tick leaves the circuit as it was (§3), the key
+//          is part of the identity (§4), a named Eq field is part of it (§7,
+//          §8).
 package test;
 
 use logos.mem.collections.vec;
-use logos.mem.deem;
+use logos.mem.collections.zset;
 use logos.std.wql.wql;
-use logos.std.wql.ir;
 use logos.std.wql.el;
 use logos.std.fmt;
+use logos.mem.string;
 use logos.lang.result;
 use logos.lang.cmp;
 use logos.lang.hash;
-use logos.std.compiler.metaprog;
 
-// A row with a field the fold NEVER READS (`nm`, a `&'static str` — it once went
-// unstamped as a reference and silently left the row identity): the field that made
-// whole-row storage impossible before, and the one §1 retracts on.
+// A row with a field the fold NEVER READS (`nm`, a `&'static str`).
 struct S { pub g: i64, pub v: i64, pub nm: &'static str }
 
 pub deem sumq(rs: &[S]) { from rs r group by r.g aggregate s = sum(r.v) select (key, s) }
 pub deem cntq(rs: &[S]) { from rs r group by r.g aggregate n = count() select (key, n) }
 
 // A footprint with MORE THAN ONE COMPONENT beside the key and an aggregate
-// argument that is an EXPRESSION (`r.v * 2`). The row identity does not depend
-// on either, but §4's snapshot reads the expression's value.
+// argument that is an EXPRESSION (`r.v * 2`).
 pub deem twoq(rs: &[S]) { from rs r
       group by r.g
       aggregate n = count(), s = sum(r.v * 2)
@@ -67,26 +56,22 @@ pub deem twoq(rs: &[S]) { from rs r
 struct F { pub g: i64, pub v: i64, pub x: f64 }
 pub deem fltq(rs: &[F]) { from rs r group by r.g aggregate s = sum(r.v) select (key, s) }
 
-// §6: a field of a NAMED type — no holdable identity, so the footprint.
-enum Kind { A, B }
-struct N { pub g: i64, pub v: i64, pub k: Kind }
-pub deem namq(rs: &[N]) { from rs r group by r.g aggregate s = sum(r.v) select (key, s) }
-
-// §7/§8: a NAMED field whose type has `Eq` joins the identity — by value when
-// it is `Copy` (§7), cloned when it is only `Clone` (§8, which owns a String).
-#[derive_partial_eq] #[derive_eq] #[derive_copy] #[derive_clone]
+// §7/§8: a NAMED field whose type has `Eq` and `Hash` (a set element's bounds)
+// joins the identity — by value when it is `Copy` (§7), cloned when it is
+// only `Clone` (§8, which owns a String).
+#[derive_partial_eq] #[derive_eq] #[derive_hash] #[derive_copy] #[derive_clone]
 pub enum Kind2 { A, B }
 pub struct N2 { pub g: i64, pub v: i64, pub k: Kind2 }
 pub deem nm2q(rs: &[N2]) { from rs r group by r.g aggregate s = sum(r.v) select (key, s) }
-#[derive_partial_eq] #[derive_eq] #[derive_clone]
+#[derive_partial_eq] #[derive_eq] #[derive_hash] #[derive_clone]
 pub struct Tag { pub s: String }
 pub struct T { pub g: i64, pub v: i64, pub t: Tag }
 pub deem tagq(rs: &[T]) { from rs r group by r.g aggregate s = sum(r.v) select (key, s) }
 
 // THE CENSUS: `chk` counts predicates that executed, `rows` counts rows the
-// engine handed back, and `.expected` pins the printed line, so deleting an
+// circuits held, and `.expected` pins the printed line, so deleting an
 // assertion turns this file red instead of leaving it silently green.
-struct Tally { pub chk: i64, pub rows: i64 }
+struct Tally { pub chk: i64, pub rows: usize }
 fn bad(t: &mut Tally, c: bool) -> bool { t.chk = t.chk + 1i64; return c; }
 fn arm_ok(t: &mut Tally) { t.chk = t.chk + 1i64; }
 
@@ -97,6 +82,7 @@ fn absent(t: &mut Tally, e: ElError) -> bool {
         ElError::Overflow   => { println!("WRONG ARM: Overflow");   return false; }
         ElError::DivByZero  => { println!("WRONG ARM: DivByZero");  return false; }
         ElError::Parse      => { println!("WRONG ARM: Parse");  return false; }
+        ElError::Index      => { println!("WRONG ARM: Index");  return false; }
         ElError::SrcUnknown => { println!("WRONG ARM: SrcUnknown"); return false; }
     }
 }
@@ -105,195 +91,187 @@ fn checks(t: &mut Tally) -> i32 {
     // ══ §1. A FIELD THE FOLD DOES NOT READ IS PART OF THE IDENTITY ═══════════
     // Insert (1, 5, "y"). Retract (1, 5, "x"): a row that was NEVER inserted,
     // differing only in `nm`. Refused, and the group still holds its row.
-    let mut h1: SumqIncr = sumq_incremental();
-    let i1: [S; 1] = [S { g: 1i64, v: 5i64, nm: "y" }];
-    match sumq_epoch(&mut h1, &i1) { Result::Ok(_n) => {} Result::Err(_e) => { return 1i32; } }
-    let r1: [S; 1] = [S { g: 1i64, v: 5i64, nm: "x" }];
-    match sumq_retract(&mut h1, &r1) {
-        Result::Ok(_n)  => { println!("§1: a row never inserted was retracted (footprint identity)"); return 21i32; }
+    let mut h1: SumqCircuit = SumqCircuit::new();
+    let mut i1: SumqDeltaIn = SumqDeltaIn::new();
+    i1.rs.insert(sumq_row_rs(&S { g: 1i64, v: 5i64, nm: "y" }), 1i64);
+    match h1.step(&i1) { Result::Ok(_o) => {} Result::Err(_e) => { return 1i32; } }
+    let mut r1: SumqDeltaIn = SumqDeltaIn::new();
+    r1.rs.insert(sumq_row_rs(&S { g: 1i64, v: 5i64, nm: "x" }), -1i64);
+    match h1.step(&r1) {
+        Result::Ok(_o)  => { println!("§1: a row never inserted was retracted"); return 21i32; }
         Result::Err(e1) => { if !absent(t, e1) { return 21i32; } }
     }
-    let v1: Vec<(i64, i64)> = match sumq_snapshot(&h1) { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
-    t.rows = t.rows + v1.len();
-    if bad(t, v1.len() != 1i64 || v1.get(0i64).1 != 5i64) { println!("§1: rows {}", v1.len()); return 22i32; }
+    t.rows = t.rows + h1.snapshot().len();
+    if bad(t, h1.snapshot().len() != 1 || h1.snapshot().weight(&(1i64, 5i64)) != 1i64) { println!("§1: rows {}", h1.snapshot().len()); return 22i32; }
     // …and the row that WAS inserted retracts.
-    let r1b: [S; 1] = [S { g: 1i64, v: 5i64, nm: "y" }];
-    match sumq_retract(&mut h1, &r1b) {
-        Result::Ok(_n)  => { arm_ok(t); }
+    let mut r1b: SumqDeltaIn = SumqDeltaIn::new();
+    r1b.rs.insert(sumq_row_rs(&S { g: 1i64, v: 5i64, nm: "y" }), -1i64);
+    match h1.step(&r1b) {
+        Result::Ok(_o)  => { arm_ok(t); }
         Result::Err(_e) => { println!("§1: the inserted row was refused"); return 22i32; }
     }
-    let v1b: Vec<(i64, i64)> = match sumq_snapshot(&h1) { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
-    t.rows = t.rows + v1b.len();
-    if bad(t, v1b.len() != 0i64) { println!("§1: rows after {}", v1b.len()); return 22i32; }
+    if bad(t, h1.snapshot().len() != 0) { println!("§1: rows after {}", h1.snapshot().len()); return 22i32; }
 
-    // ══ §1b. THE FIELDS IT DOES READ ARE POLICED ═════════════════════════════
-    let mut h2: SumqIncr = sumq_incremental();
-    match sumq_epoch(&mut h2, &i1) { Result::Ok(_n) => {} Result::Err(_e) => { return 1i32; } }
-    let r2: [S; 1] = [S { g: 1i64, v: 6i64, nm: "y" }];
-    match sumq_retract(&mut h2, &r2) {
-        Result::Ok(_n)  => { println!("§1b: retracting a value never inserted was ACCEPTED"); return 23i32; }
+    // ══ §1b. THE FIELDS IT DOES READ ARE PART OF IT TOO ══════════════════════
+    let mut h2: SumqCircuit = SumqCircuit::new();
+    let mut i2: SumqDeltaIn = SumqDeltaIn::new();
+    i2.rs.insert(sumq_row_rs(&S { g: 1i64, v: 5i64, nm: "y" }), 1i64);
+    match h2.step(&i2) { Result::Ok(_o) => {} Result::Err(_e) => { return 2i32; } }
+    let mut r2: SumqDeltaIn = SumqDeltaIn::new();
+    r2.rs.insert(sumq_row_rs(&S { g: 1i64, v: 7i64, nm: "y" }), -1i64);
+    match h2.step(&r2) {
+        Result::Ok(_o)  => { println!("§1b: retracting a value never inserted was ACCEPTED"); return 23i32; }
         Result::Err(e2) => { if !absent(t, e2) { return 23i32; } }
     }
-    let v2: Vec<(i64, i64)> = match sumq_snapshot(&h2) { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
-    t.rows = t.rows + v2.len();
-    if bad(t, v2.len() != 1i64)      { println!("§1b: rows {}", v2.len());        return 24i32; }
-    if bad(t, v2.get(0i64).1 != 5i64) { println!("§1b: sum {}", v2.get(0i64).1); return 24i32; }
+    t.rows = t.rows + h2.snapshot().len();
+    if bad(t, h2.snapshot().len() != 1)                       { println!("§1b: rows {}", h2.snapshot().len()); return 24i32; }
+    if bad(t, h2.snapshot().weight(&(1i64, 5i64)) != 1i64)       { println!("§1b: the sum moved"); return 24i32; }
 
     // ══ §2. A `count` SEES THE ROW, NOT ONLY ITS GROUP ═══════════════════════
-    // Insert (1,10,"a") and (1,5,"b"); retract (1,999,"z"), a row that shares
-    // only the key with either. Refused, and the handle agrees with the batch fn
-    // over the true multiset (both rows): 2.
-    let mut h3: CntqIncr = cntq_incremental();
-    let i3: [S; 2] = [S { g: 1i64, v: 10i64, nm: "a" }, S { g: 1i64, v: 5i64, nm: "b" }];
-    match cntq_epoch(&mut h3, &i3) { Result::Ok(_n) => {} Result::Err(_e) => { return 2i32; } }
-    let r3: [S; 1] = [S { g: 1i64, v: 999i64, nm: "z" }];
-    match cntq_retract(&mut h3, &r3) {
-        Result::Ok(_n)  => { println!("§2: a count-only query retracted a row it never held"); return 25i32; }
+    // Insert (1,5,"a") and (1,6,"a"); retract (1,5,"b"): never inserted, though
+    // its group holds two rows. Refused; the count is the batch's.
+    let mut h3: CntqCircuit = CntqCircuit::new();
+    let mut i3: CntqDeltaIn = CntqDeltaIn::new();
+    i3.rs.insert(cntq_row_rs(&S { g: 1i64, v: 5i64, nm: "a" }), 1i64);
+    i3.rs.insert(cntq_row_rs(&S { g: 1i64, v: 6i64, nm: "a" }), 1i64);
+    match h3.step(&i3) { Result::Ok(_o) => {} Result::Err(_e) => { return 3i32; } }
+    let mut r3: CntqDeltaIn = CntqDeltaIn::new();
+    r3.rs.insert(cntq_row_rs(&S { g: 1i64, v: 5i64, nm: "b" }), -1i64);
+    match h3.step(&r3) {
+        Result::Ok(_o)  => { println!("§2: a count-only query retracted a row it never held"); return 25i32; }
         Result::Err(e3) => { if !absent(t, e3) { return 25i32; } }
     }
-    let v3: Vec<(i64, i64)> = match cntq_snapshot(&h3) { Result::Ok(v) => { v } Result::Err(_e) => { return 2i32; } };
-    t.rows = t.rows + v3.len();
-    let b3: Vec<(i64, i64)> = match cntq(&i3) { Result::Ok(v) => { v } Result::Err(_e) => { return 2i32; } };
-    t.rows = t.rows + b3.len();
-    if bad(t, v3.len() != 1i64 || v3.get(0i64).1 != 2i64) { println!("§2: count {}", v3.get(0i64).1); return 26i32; }
-    if bad(t, b3.get(0i64).1 != v3.get(0i64).1) { println!("§2: handle {} vs batch {}", v3.get(0i64).1, b3.get(0i64).1); return 27i32; }
+    let held: [S; 2] = [S { g: 1i64, v: 5i64, nm: "a" }, S { g: 1i64, v: 6i64, nm: "a" }];
+    let b3: Vec<(i64, i64)> = match cntq(&held) { Result::Ok(v) => { v } Result::Err(_e) => { return 3i32; } };
+    t.rows = t.rows + h3.snapshot().len();
+    if bad(t, h3.snapshot().weight(&(1i64, 2i64)) != 1i64) { println!("§2: the count moved"); return 26i32; }
+    if bad(t, b3.len() != 1 || h3.snapshot().weight(&b3.get(0)) != 1i64) { println!("§2: circuit vs batch"); return 27i32; }
 
-    // ══ §3. A MULTI-ROW `_apply` IS ATOMIC ═══════════════════════════════════
-    // Insert (1,10,"a") and (1,5,"b") → the group holds 15. Retract a TWO-ROW
-    // delta whose first row is legitimate (1,10,"a") and whose second was never
-    // inserted (1,999,"z"). `Err(RetractAbsent)`, and the first row, folded on
-    // the shadow copy, is discarded with it: 15. (Before 2026-10-03: 5.)
-    let mut h4: SumqIncr = sumq_incremental();
-    match sumq_epoch(&mut h4, &i3) { Result::Ok(_n) => {} Result::Err(_e) => { return 3i32; } }
-    let r4: [S; 2] = [S { g: 1i64, v: 10i64, nm: "a" }, S { g: 1i64, v: 999i64, nm: "z" }];
-    match sumq_retract(&mut h4, &r4) {
-        Result::Ok(_n)  => { println!("§3: a delta containing a never-inserted row was ACCEPTED"); return 28i32; }
+    // ══ §3. A MULTI-ROW TICK IS ATOMIC ═══════════════════════════════════════
+    // Insert (1,5,"a"), (1,10,"b"); then one tick retracting (1,10,"b") — held —
+    // and (1,99,"z") — never inserted. Refused whole: the sum is still 15.
+    let mut h4: SumqCircuit = SumqCircuit::new();
+    let mut i4: SumqDeltaIn = SumqDeltaIn::new();
+    i4.rs.insert(sumq_row_rs(&S { g: 1i64, v: 5i64, nm: "a" }), 1i64);
+    i4.rs.insert(sumq_row_rs(&S { g: 1i64, v: 10i64, nm: "b" }), 1i64);
+    match h4.step(&i4) { Result::Ok(_o) => {} Result::Err(_e) => { return 4i32; } }
+    let mut r4: SumqDeltaIn = SumqDeltaIn::new();
+    r4.rs.insert(sumq_row_rs(&S { g: 1i64, v: 10i64, nm: "b" }), -1i64);
+    r4.rs.insert(sumq_row_rs(&S { g: 1i64, v: 99i64, nm: "z" }), -1i64);
+    match h4.step(&r4) {
+        Result::Ok(_o)  => { println!("§3: a tick containing a never-inserted row was ACCEPTED"); return 28i32; }
         Result::Err(e4) => { if !absent(t, e4) { return 28i32; } }
     }
-    let v4: Vec<(i64, i64)> = match sumq_snapshot(&h4) { Result::Ok(v) => { v } Result::Err(_e) => { return 3i32; } };
-    t.rows = t.rows + v4.len();
-    if bad(t, v4.len() != 1i64) { println!("§3: rows {}", v4.len()); return 29i32; }
-    if bad(t, v4.get(0i64).1 != 15i64) { println!("§3: sum after a partly-refused delta {}", v4.get(0i64).1); return 29i32; }
-    // …and the handle is still usable: the legitimate row alone retracts.
-    let r4b: [S; 1] = [S { g: 1i64, v: 10i64, nm: "a" }];
-    match sumq_retract(&mut h4, &r4b) {
-        Result::Ok(_n)  => { arm_ok(t); }
-        Result::Err(_e) => { println!("§3: the handle after a refused delta refused a legal retraction"); return 29i32; }
+    t.rows = t.rows + h4.snapshot().len();
+    if bad(t, h4.snapshot().len() != 1)                 { println!("§3: rows {}", h4.snapshot().len()); return 29i32; }
+    if bad(t, h4.snapshot().weight(&(1i64, 15i64)) != 1i64) { println!("§3: the sum after a refused tick moved"); return 29i32; }
+    let mut r4b: SumqDeltaIn = SumqDeltaIn::new();
+    r4b.rs.insert(sumq_row_rs(&S { g: 1i64, v: 10i64, nm: "b" }), -1i64);
+    match h4.step(&r4b) {
+        Result::Ok(_o)  => { arm_ok(t); }
+        Result::Err(_e) => { println!("§3: the circuit after a refused tick refused a legal retraction"); return 29i32; }
     }
-    let v4b: Vec<(i64, i64)> = match sumq_snapshot(&h4) { Result::Ok(v) => { v } Result::Err(_e) => { return 3i32; } };
-    t.rows = t.rows + v4b.len();
-    if bad(t, v4b.len() != 1i64 || v4b.get(0i64).1 != 5i64) { println!("§3: sum after the legal retraction {}", v4b.get(0i64).1); return 29i32; }
+    if bad(t, h4.snapshot().len() != 1 || h4.snapshot().weight(&(1i64, 5i64)) != 1i64) { println!("§3: the sum after the legal retraction"); return 29i32; }
 
     // ══ §4. THE KEY IS PART OF THE IDENTITY ══════════════════════════════════
     // Insert (1,5,"a") and (2,5,"a") — two rows that differ ONLY in the key.
     //   (a) retract (1,5,"a"): legal, group 1 empties;
     //   (b) retract (1,5,"a") again: refused, although group 2 holds a row
     //       equal to it in every other field.
-    let mut h5: TwoqIncr = twoq_incremental();
-    let i5: [S; 2] = [S { g: 1i64, v: 5i64, nm: "a" }, S { g: 2i64, v: 5i64, nm: "a" }];
-    match twoq_epoch(&mut h5, &i5) { Result::Ok(_n) => {} Result::Err(_e) => { return 4i32; } }
-    let v5: Vec<(i64, i64, i64)> = match twoq_snapshot(&h5) { Result::Ok(v) => { v } Result::Err(_e) => { return 4i32; } };
-    t.rows = t.rows + v5.len();
-    if bad(t, v5.len() != 2i64) { println!("§4: rows {}", v5.len()); return 30i32; }
-    // the ARGUMENT is `r.v * 2`, so the group's sum is 10, not 5
-    if bad(t, v5.get(0i64).2 != 10i64) { println!("§4: sum {}", v5.get(0i64).2); return 30i32; }
-    let r5: [S; 1] = [S { g: 1i64, v: 5i64, nm: "a" }];
-    match twoq_retract(&mut h5, &r5) {
-        Result::Ok(_n)  => { arm_ok(t); }
+    let mut h5: TwoqCircuit = TwoqCircuit::new();
+    let mut i5: TwoqDeltaIn = TwoqDeltaIn::new();
+    i5.rs.insert(twoq_row_rs(&S { g: 1i64, v: 5i64, nm: "a" }), 1i64);
+    i5.rs.insert(twoq_row_rs(&S { g: 2i64, v: 5i64, nm: "a" }), 1i64);
+    match h5.step(&i5) { Result::Ok(_o) => {} Result::Err(_e) => { return 5i32; } }
+    t.rows = t.rows + h5.snapshot().len();
+    if bad(t, h5.snapshot().len() != 2) { println!("§4: rows {}", h5.snapshot().len()); return 30i32; }
+    // the ARGUMENT is `r.v * 2`, so each group's sum is 10, not 5
+    if bad(t, h5.snapshot().weight(&(1i64, 1i64, 10i64)) != 1i64) { println!("§4: the sum is not the argument's"); return 30i32; }
+    let mut r5: TwoqDeltaIn = TwoqDeltaIn::new();
+    r5.rs.insert(twoq_row_rs(&S { g: 1i64, v: 5i64, nm: "a" }), -1i64);
+    match h5.step(&r5) {
+        Result::Ok(_o)  => { arm_ok(t); }
         Result::Err(_e) => { println!("§4a: a LEGAL retraction was refused"); return 31i32; }
     }
-    match twoq_retract(&mut h5, &r5) {
-        Result::Ok(_n)   => { println!("§4b: the SECOND retraction was accepted — the KEY is not part of the identity"); return 32i32; }
+    match h5.step(&r5) {
+        Result::Ok(_o)   => { println!("§4b: the SECOND retraction was accepted — the KEY is not part of the identity"); return 32i32; }
         Result::Err(e5b) => { if !absent(t, e5b) { return 32i32; } }
     }
-    let w5: Vec<(i64, i64, i64)> = match twoq_snapshot(&h5) { Result::Ok(v) => { v } Result::Err(_e) => { return 4i32; } };
-    t.rows = t.rows + w5.len();
-    if bad(t, w5.len() != 1i64)        { println!("§4: rows after {}", w5.len());           return 33i32; }
-    if bad(t, w5.get(0i64).0 != 2i64)  { println!("§4: surviving key {}", w5.get(0i64).0);  return 33i32; }
-    if bad(t, w5.get(0i64).2 != 10i64) { println!("§4: surviving sum {}", w5.get(0i64).2);  return 33i32; }
+    t.rows = t.rows + h5.snapshot().len();
+    if bad(t, h5.snapshot().len() != 1)                         { println!("§4: rows after {}", h5.snapshot().len()); return 33i32; }
+    if bad(t, h5.snapshot().weight(&(2i64, 1i64, 10i64)) != 1i64)  { println!("§4: the surviving group"); return 33i32; }
 
     // ══ §5. A FLOAT FIELD IS HELD BY `f64_canon_bits` ════════════════════════
     // Insert (1,5,-0.0). Retract (1,5,1.0): a different float, refused. Retract
     // (1,5,+0.0): the zeros are one value under the canonical identity, so it is
-    // the row the handle holds, and the group empties.
-    let mut h6: FltqIncr = fltq_incremental();
-    let i6: [F; 1] = [F { g: 1i64, v: 5i64, x: -0.0 }];
-    match fltq_epoch(&mut h6, &i6) { Result::Ok(_n) => {} Result::Err(_e) => { return 5i32; } }
-    let r6: [F; 1] = [F { g: 1i64, v: 5i64, x: 1.0 }];
-    match fltq_retract(&mut h6, &r6) {
-        Result::Ok(_n)  => { println!("§5: a row with a float never inserted was retracted"); return 34i32; }
+    // the row the circuit holds, and the group empties.
+    let mut h6: FltqCircuit = FltqCircuit::new();
+    let mut i6: FltqDeltaIn = FltqDeltaIn::new();
+    i6.rs.insert(fltq_row_rs(&F { g: 1i64, v: 5i64, x: -0.0 }), 1i64);
+    match h6.step(&i6) { Result::Ok(_o) => {} Result::Err(_e) => { return 6i32; } }
+    let mut r6: FltqDeltaIn = FltqDeltaIn::new();
+    r6.rs.insert(fltq_row_rs(&F { g: 1i64, v: 5i64, x: 1.0 }), -1i64);
+    match h6.step(&r6) {
+        Result::Ok(_o)  => { println!("§5: a row with a float never inserted was retracted"); return 34i32; }
         Result::Err(e6) => { if !absent(t, e6) { return 34i32; } }
     }
-    let r6b: [F; 1] = [F { g: 1i64, v: 5i64, x: 0.0 }];
-    match fltq_retract(&mut h6, &r6b) {
-        Result::Ok(_n)  => { arm_ok(t); }
+    let mut r6b: FltqDeltaIn = FltqDeltaIn::new();
+    r6b.rs.insert(fltq_row_rs(&F { g: 1i64, v: 5i64, x: 0.0 }), -1i64);
+    match h6.step(&r6b) {
+        Result::Ok(_o)  => { arm_ok(t); }
         Result::Err(_e) => { println!("§5: +0.0 did not retract the -0.0 row (canonical identity)"); return 35i32; }
     }
-    let v6: Vec<(i64, i64)> = match fltq_snapshot(&h6) { Result::Ok(v) => { v } Result::Err(_e) => { return 5i32; } };
-    t.rows = t.rows + v6.len();
-    if bad(t, v6.len() != 0i64) { println!("§5: rows after {}", v6.len()); return 35i32; }
-
-    // ══ §6. THE FOOTPRINT FALLBACK, AND ITS DEFECT, PINNED ═══════════════════
-    // ⚠ GREEN AND WRONG, DELIBERATELY. `k: Kind` is a named type, so `namq`'s
-    // store is the footprint (key, v): insert (1,5,A), retract (1,5,B), a row
-    // never inserted — ACCEPTED, and the group empties. `Kind` has no `Eq`, so
-    // there is no identity to hold it by (§7 is the same row shape with one).
-    let mut h7: NamqIncr = namq_incremental();
-    let i7: [N; 1] = [N { g: 1i64, v: 5i64, k: Kind::A }];
-    match namq_epoch(&mut h7, &i7) { Result::Ok(_n) => {} Result::Err(_e) => { return 6i32; } }
-    let r7: [N; 1] = [N { g: 1i64, v: 5i64, k: Kind::B }];
-    match namq_retract(&mut h7, &r7) {
-        Result::Ok(_n)  => { arm_ok(t); }     // ⚠ THE DEFECT, PINNED
-        Result::Err(_e) => { println!("§6: a field with no Eq grew an identity"); return 36i32; }
-    }
-    let v7: Vec<(i64, i64)> = match namq_snapshot(&h7) { Result::Ok(v) => { v } Result::Err(_e) => { return 6i32; } };
-    t.rows = t.rows + v7.len();
-    if bad(t, v7.len() != 0i64) { println!("§6: rows after {}", v7.len()); return 37i32; }
+    t.rows = t.rows + h6.snapshot().len();
+    if bad(t, h6.snapshot().len() != 0) { println!("§5: rows after {}", h6.snapshot().len()); return 35i32; }
 
     // ══ §7. A NAMED `Copy` FIELD WITH `Eq` IS PART OF THE IDENTITY ═══════════
-    let mut h8: Nm2qIncr = nm2q_incremental();
-    let in8: [N2; 1] = [N2 { g: 1i64, v: 5i64, k: Kind2::A }];
-    match nm2q_epoch(&mut h8, &in8) { Result::Ok(_n) => {} Result::Err(_e) => { return 7i32; } }
-    let r8: [N2; 1] = [N2 { g: 1i64, v: 5i64, k: Kind2::B }];
-    match nm2q_retract(&mut h8, &r8) {
-        Result::Ok(_n)  => { println!("§7: a row differing in a named Eq field was retracted"); return 38i32; }
+    let mut h8: Nm2qCircuit = Nm2qCircuit::new();
+    let mut i8: Nm2qDeltaIn = Nm2qDeltaIn::new();
+    i8.rs.insert(nm2q_row_rs(&N2 { g: 1i64, v: 5i64, k: Kind2::A }), 1i64);
+    match h8.step(&i8) { Result::Ok(_o) => {} Result::Err(_e) => { return 7i32; } }
+    let mut r8: Nm2qDeltaIn = Nm2qDeltaIn::new();
+    r8.rs.insert(nm2q_row_rs(&N2 { g: 1i64, v: 5i64, k: Kind2::B }), -1i64);
+    match h8.step(&r8) {
+        Result::Ok(_o)  => { println!("§7: a row differing in a named Eq field was retracted"); return 38i32; }
         Result::Err(e8) => { if !absent(t, e8) { return 38i32; } }
     }
-    let r8b: [N2; 1] = [N2 { g: 1i64, v: 5i64, k: Kind2::A }];
-    match nm2q_retract(&mut h8, &r8b) {
-        Result::Ok(_n)  => { arm_ok(t); }
+    let mut r8b: Nm2qDeltaIn = Nm2qDeltaIn::new();
+    r8b.rs.insert(nm2q_row_rs(&N2 { g: 1i64, v: 5i64, k: Kind2::A }), -1i64);
+    match h8.step(&r8b) {
+        Result::Ok(_o)  => { arm_ok(t); }
         Result::Err(_e) => { println!("§7: the inserted row was refused"); return 39i32; }
     }
-    let v8: Vec<(i64, i64)> = match nm2q_snapshot(&h8) { Result::Ok(v) => { v } Result::Err(_e) => { return 7i32; } };
-    t.rows = t.rows + v8.len();
-    if bad(t, v8.len() != 0i64) { println!("§7: rows after {}", v8.len()); return 39i32; }
+    t.rows = t.rows + h8.snapshot().len();
+    if bad(t, h8.snapshot().len() != 0) { println!("§7: rows after {}", h8.snapshot().len()); return 39i32; }
 
     // ══ §8. A NAMED `Clone`-ONLY FIELD (OWNING A String) IS CLONED IN ════════
-    // Two retractions in one call, the second absent: the shadow copy clones
-    // the owned store, and the refused call leaves the held row in place.
-    let mut h9: TagqIncr = tagq_incremental();
-    let i9: [T; 1] = [T { g: 1i64, v: 5i64, t: Tag { s: "a".to_string() } }];
-    match tagq_epoch(&mut h9, &i9) { Result::Ok(_n) => {} Result::Err(_e) => { return 8i32; } }
-    let r9: [T; 2] = [T { g: 1i64, v: 5i64, t: Tag { s: "a".to_string() } },
-                      T { g: 1i64, v: 5i64, t: Tag { s: "b".to_string() } }];
-    match tagq_retract(&mut h9, &r9) {
-        Result::Ok(_n)  => { println!("§8: a row with a Tag never inserted was retracted"); return 40i32; }
+    // Two retractions in one tick, the second absent: refused whole, and the
+    // held row retracts afterwards.
+    let mut h9: TagqCircuit = TagqCircuit::new();
+    let mut i9: TagqDeltaIn = TagqDeltaIn::new();
+    i9.rs.insert(tagq_row_rs(&T { g: 1i64, v: 5i64, t: Tag { s: "a".to_string() } }), 1i64);
+    match h9.step(&i9) { Result::Ok(_o) => {} Result::Err(_e) => { return 8i32; } }
+    let mut r9: TagqDeltaIn = TagqDeltaIn::new();
+    r9.rs.insert(tagq_row_rs(&T { g: 1i64, v: 5i64, t: Tag { s: "a".to_string() } }), -1i64);
+    r9.rs.insert(tagq_row_rs(&T { g: 1i64, v: 5i64, t: Tag { s: "b".to_string() } }), -1i64);
+    match h9.step(&r9) {
+        Result::Ok(_o)  => { println!("§8: a row with a Tag never inserted was retracted"); return 40i32; }
         Result::Err(e9) => { if !absent(t, e9) { return 40i32; } }
     }
-    let r9b: [T; 1] = [T { g: 1i64, v: 5i64, t: Tag { s: "a".to_string() } }];
-    match tagq_retract(&mut h9, &r9b) {
-        Result::Ok(_n)  => { arm_ok(t); }
-        Result::Err(_e) => { println!("§8: the inserted row was refused after a refused call"); return 41i32; }
+    let mut r9b: TagqDeltaIn = TagqDeltaIn::new();
+    r9b.rs.insert(tagq_row_rs(&T { g: 1i64, v: 5i64, t: Tag { s: "a".to_string() } }), -1i64);
+    match h9.step(&r9b) {
+        Result::Ok(_o)  => { arm_ok(t); }
+        Result::Err(_e) => { println!("§8: the inserted row was refused after a refused tick"); return 41i32; }
     }
-    let v9: Vec<(i64, i64)> = match tagq_snapshot(&h9) { Result::Ok(v) => { v } Result::Err(_e) => { return 8i32; } };
-    t.rows = t.rows + v9.len();
-    if bad(t, v9.len() != 0i64) { println!("§8: rows after {}", v9.len()); return 41i32; }
+    t.rows = t.rows + h9.snapshot().len();
+    if bad(t, h9.snapshot().len() != 0) { println!("§8: rows after {}", h9.snapshot().len()); return 41i32; }
 
     return 0i32;
 }
 
 fn main() -> i32 {
-    let mut t: Tally = Tally { chk: 0i64, rows: 0i64 };
+    let mut t: Tally = Tally { chk: 0i64, rows: 0 };
     let r: i32 = checks(&mut t);
     if r != 0i32 { return r; }
     println!("footprint residue ok chk={} rows={}", t.chk, t.rows);

@@ -11,14 +11,14 @@
 // this fixture has no block and no nesting beyond the receiver.
 // TWIN: pass/bc_recv_reservation_disjoint_admit.
 package bc_recv_reservation_conflict_fail;
-struct V { a: [i64; 4], n: u64 }
+struct V { a: [i64; 4], n: usize }
 impl V {
-    fn bm(&mut self, i: u64) -> &mut i64 { return &mut self.a[i]; }
-    fn pushret(&mut self, x: i64) -> i64 { self.a[self.n] = x; self.n = self.n + 1u64; return 5i64; }
+    fn bm(&mut self, i: usize) -> &mut i64 { return &mut self.a[i]; }
+    fn pushret(&mut self, x: i64) -> i64 { self.a[self.n] = x; self.n = self.n + 1; return 5i64; }
 }
 fn app(p: &mut i64, v: i64) -> i64 { *p = v; return v; }
 fn main() -> i32 {
-    let mut v: V = V { a: [0i64, 0i64, 0i64, 0i64], n: 0u64 };
-    let r: i64 = app(v.bm(0u64), v.pushret(2i64));
+    let mut v: V = V { a: [0i64, 0i64, 0i64, 0i64], n: 0 };
+    let r: i64 = app(v.bm(0), v.pushret(2i64));
     return r as i32;
 }

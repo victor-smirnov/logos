@@ -1,0 +1,12 @@
+// The inferred object lifetime of a body-local `Box<dyn Get>` (squeue dyn_trait_ref_type_arg_box_refused) does not reach a signature's 'static: passing it to `keep(b: Box<dyn Get>)` requires the borrow of 'x' to be 'static. rustc 1.98.1 refuses (E0597).
+package bc_objlt_body_static_param_fail;
+use logos.mem.boxed;
+trait Get { fn get(&self) -> i64; }
+struct S<'a> { r: &'a i64 }
+impl<'a> Get for S<'a> { fn get(&self) -> i64 { return *self.r; } }
+fn keep(b: Box<dyn Get>) -> i64 { return b.get(); }
+fn main() {
+    let x: i64 = 9;
+    let b: Box<dyn Get> = Box::new(S { r: &x });
+    let _ = keep(b);
+}

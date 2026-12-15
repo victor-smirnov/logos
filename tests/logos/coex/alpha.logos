@@ -28,6 +28,13 @@ pub fn alpha_ping_tid() -> u64 { return type_id_of::<Ping>().lo; }
 // its OWN LIMIT (current-package-first).
 pub const LIMIT: i32 = 10;
 pub fn alpha_limit() -> i32 { return LIMIT; }
+// An array length naming WIDTH from another package (pass/array_len_imported_const_def_site)
+// reads its initializer HERE: SPAN is alpha's (private), not the importer's same-named const.
+const SPAN: usize = 3;
+pub const WIDTH: usize = SPAN + 2;
+// Same-named statics in two packages: each package reads its own.
+pub static COUNT: i32 = 3;
+pub fn alpha_count() -> i32 { return COUNT; }
 pub fn alpha_is_limit(x: i32) -> bool {
     match x {
         LIMIT => { return true; }
@@ -86,3 +93,21 @@ pub fn alpha_sack_trip(v: u8) -> i64 {
         Sack::Nul    => { return -1i64; }
     }
 }
+
+// ── coex_trait_homonym_bound carrier ───────────────────────────
+// alpha's half. beta declares a trait of the SAME NAME and implements it for
+// THIS `Tz` with the same method. A bound `T: Tg` is alpha's trait here, so
+// the generic call must reach alpha's impl (+1), never beta's (+1000).
+pub trait Tg { fn tg(&self) -> i64; }
+pub struct Tz { pub v: i64 }
+impl Tg for Tz { fn tg(&self) -> i64 { return self.v + 1; } }
+pub fn alpha_tg(z: &Tz) -> i64 { return z.tg(); }
+fn alpha_tg_gen<T: Tg>(t: &T) -> i64 { return t.tg(); }
+pub fn alpha_tg_via_gen(z: &Tz) -> i64 { return alpha_tg_gen(z); }
+// A `pub use` in a fn body exports nothing from `alpha`
+// (fail/block_local_pub_use_not_reexported_fail).
+pub fn alpha_block_pub_use() -> i32 { pub use beta.beta_only; return beta_only(); }
+
+// `X` in both packages, named as a stdlib struct's type parameter (`Flatten<I, X>`):
+// homonym_import_renamed_impls.
+pub struct X { pub n: i64 }

@@ -1,0 +1,33 @@
+// A computed const's (A2) `&dyn Tr` over a value that itself holds a `&str`, a `&[i64]` and a fn pointer
+// (`E1`); over a generic impl's type (`W<u16>`, `E3`); over an archive's impl (`impl Debug for i64`, `E4`);
+// and in a `&[&dyn Show]` over a struct holding a reference and over `W<u8>`, read through a 'static return.
+// The concrete type is the vtable's type document's uid (slot -1, ADR 0060 R7); the plan walks a pointee
+// of each non-generic impl's type that holds pointers, chosen by that uid.
+// rustc 1.98.1 --edition 2021 (`const fn`): prints `68 5`, exit 68.
+package const_dyn_pointee_walked_by_type_uid;
+use logos.std.fmt; use logos.mem.fmt.{Debug};
+pub trait Show { fn s(&self) -> i64; }
+pub struct N { t: &'static str, k: &'static [i64], f: fn(i64) -> i64 }
+impl Show for N { fn s(&self) -> i64 { return self.t.len() as i64 + self.k[1] + (self.f)(2); } }
+pub struct W<T> { v: T }
+impl<T: Copy + Into<i64>> Show for W<T> { fn s(&self) -> i64 { return 3 + self.v.into(); } }
+pub struct R { r: &'static i64 }
+impl Show for R { fn s(&self) -> i64 { return *self.r; } }
+fn dbl(x: i64) -> i64 { return x * 2; }
+fn e1() -> &'static dyn Show { return &N { t: "abc", k: &[5, 6], f: dbl }; }
+fn e3() -> &'static dyn Show { return &W { v: 2u16 }; }
+fn e4() -> &'static dyn Debug { return &5i64; }
+fn e5() -> &'static [&'static dyn Show] { return &[&R { r: &40 }, &W { v: 7u8 }]; }
+const E1: &dyn Show = e1();
+const E3: &dyn Show = e3();
+const E4: &dyn Debug = e4();
+const E5: &[&dyn Show] = e5();
+fn esc() -> &'static [&'static dyn Show] { return E5; }
+fn clobber(n: i64) -> i64 { let a = [n; 64]; return a[(n % 64) as usize]; }
+fn main() -> i32 {
+    let e = esc();
+    let c = clobber(9);
+    let n = E1.s() + E3.s() + e[0].s() + e[1].s() + c - 9;
+    println!("{} {:?}", n, E4);
+    return n as i32;
+}

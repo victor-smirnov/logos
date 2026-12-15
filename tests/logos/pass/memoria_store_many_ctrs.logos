@@ -32,23 +32,23 @@ fn run_all() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
 
     // ── v1: create N containers, one entry each, commit ──────────────────
-    let s1: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     {
         let mut id: u64 = 1u64;
         while id <= N {
-            let mut c = create_ctr::<typeof(Ledger)>(&s1, id);
-            c.insert(id, id * 10u64);         // key id → id*10
-            c.insert(id + 1000000u64, id);    // a second entry
+            let mut c = create_ctr::<typeof(Ledger)>(&s1, id).unwrap();
+            c.insert(id, id * 10u64).unwrap();         // key id → id*10
+            c.insert(id + 1000000u64, id).unwrap();    // a second entry
             id = id + 1u64;
         }
     }
-    s1.commit();
+    s1.commit().unwrap();
 
     // O(log D) lookups over the multi-level directory: sample across the range
     {
         let mut id: u64 = 1u64;
         while id <= N {
-            let mut c = open_ctr::<typeof(Ledger)>(&s1, id);
+            let mut c = open_ctr::<typeof(Ledger)>(&s1, id).unwrap();
             if c.get_or(id, 0xDEADu64) != id * 10u64 { return 1i32; }
             if c.get_or(id + 1000000u64, 0xDEADu64) != id { return 2i32; }
             if c.size() != 2u64 { return 3i32; }
@@ -58,37 +58,37 @@ fn run_all() -> i32 {
     // the directory registered exactly N containers
     {
         let msr: &MemorySnapshot = memory_snapshot_of(&*s1);
-        if msr.container_ids().len() != (N as i64) { return 4i32; }
+        if msr.container_ids().len() != (N as usize) { return 4i32; }
     }
 
     // ── v2: fork (O(1) — shares the directory tree), mutate a HANDFUL ─────
-    let s2: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let s2: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     {
-        let mut a = open_ctr::<typeof(Ledger)>(&s2, 5u64);
-        a.insert(5u64, 999u64);               // overwrite in v2 only
-        let mut b = open_ctr::<typeof(Ledger)>(&s2, 1500u64);
-        b.insert(1500u64, 888u64);
+        let mut a = open_ctr::<typeof(Ledger)>(&s2, 5u64).unwrap();
+        a.insert(5u64, 999u64).unwrap();               // overwrite in v2 only
+        let mut b = open_ctr::<typeof(Ledger)>(&s2, 1500u64).unwrap();
+        b.insert(1500u64, 888u64).unwrap();
     }
-    s2.commit();
+    s2.commit().unwrap();
 
     // isolation: v1 frozen, v2 sees the edits; untouched containers shared
     {
-        let a1 = open_ctr::<typeof(Ledger)>(&s1, 5u64);
-        let a2 = open_ctr::<typeof(Ledger)>(&s2, 5u64);
+        let a1 = open_ctr::<typeof(Ledger)>(&s1, 5u64).unwrap();
+        let a2 = open_ctr::<typeof(Ledger)>(&s2, 5u64).unwrap();
         if a1.get_or(5u64, 0u64) != 50u64 { return 5i32; }      // v1 original
         if a2.get_or(5u64, 0u64) != 999u64 { return 6i32; }     // v2 edit
-        let u1 = open_ctr::<typeof(Ledger)>(&s1, 900u64);
-        let u2 = open_ctr::<typeof(Ledger)>(&s2, 900u64);
+        let u1 = open_ctr::<typeof(Ledger)>(&s1, 900u64).unwrap();
+        let u2 = open_ctr::<typeof(Ledger)>(&s2, 900u64).unwrap();
         if u1.get_or(900u64, 0u64) != 9000u64 { return 7i32; }  // untouched, shared
         if u2.get_or(900u64, 0u64) != 9000u64 { return 8i32; }
     }
 
     // ── remove a container's entry at scale; its other entry survives ────
     // (in a fork of v2: a committed snapshot never changes, ADR 0039 law 1)
-    let s3: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let s3: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     {
-        let mut c = open_ctr::<typeof(Ledger)>(&s3, 1500u64);
-        if !c.remove(1500u64) { return 9i32; }
+        let mut c = open_ctr::<typeof(Ledger)>(&s3, 1500u64).unwrap();
+        if !c.remove(1500u64).unwrap() { return 9i32; }
         if c.get_or(1500u64, 0xDEADu64) != 0xDEADu64 { return 10i32; }
         if c.get_or(1001500u64, 0u64) != 1500u64 { return 11i32; }  // id+1000000, survives
         if c.size() != 1u64 { return 12i32; }

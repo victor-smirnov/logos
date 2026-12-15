@@ -1,0 +1,1 @@
+const_eval_panic_is_an_error.logos:7: error: the compile-time evaluation stopped on a panic

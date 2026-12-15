@@ -6,8 +6,8 @@ package writ_type_lit_parse;
 
 use logos.lang.writ.wstatic;
 
-pub unsafe fn main() -> i32 {
+pub fn main() -> i32 { unsafe {
     let _a = @{"key_ty": <type:i64>, "val_ty": <type:u32>};
     let _b = @[<type:i64>, <type:bool>];
     return 0;
-}
+} }

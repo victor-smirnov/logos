@@ -1,0 +1,18 @@
+// A `kind node` declaration emits a leaf node type, not a config document, so
+// `typeof` over it is refused. The kind list is the container handler's: the
+// refusal names the missing `<Name>Cfg`, not a compiler-side kind whitelist.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.lang.option;
+
+container N {
+    kind node;
+    entry { key: u64, val: u64 }
+}
+
+fn main() -> i32 {
+    let _t: Option<typeof(N)> = Option::None;
+    return 0i32;
+}

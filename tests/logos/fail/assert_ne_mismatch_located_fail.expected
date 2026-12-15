@@ -1,0 +1,1 @@
+assert_ne_mismatch_located_fail.logos:7:5: error [fn main]: operator '==': mismatched types — expected `usize`, found `i64` (E0308)

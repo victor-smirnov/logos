@@ -23,6 +23,7 @@ use logos.lang.rc;
 use logos.mem.string;
 use logos.lang.str;
 use logos.std.io;
+use logos.lang.ops;
 
 unsafe fn show(label: &str, root: WAny) {
     let s: String = stringify(root);
@@ -34,7 +35,7 @@ unsafe fn show(label: &str, root: WAny) {
 }
 
 unsafe fn root_of(hs: &WritStatic) -> WAny {
-    let base: *const u8 = hs.ptr;
+    let base: *const u8 = hs.as_ptr();
     let w: i64 = *(base as *const i64);
     if w == 0i64 { return WAny::null(); }
     if (w & 1i64) == 1i64 { return WAny::Pod(w as u64); }
@@ -51,7 +52,7 @@ unsafe fn classify(d: &WritStatic) -> &str {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // ── 1. Static @-literals ───────────────────────────────────────────────
     let cfg: WritStatic = @{"name": "widget", "tags": ["fast", "safe"], "n": 7};
     show("static", root_of(&cfg));
@@ -81,7 +82,7 @@ unsafe fn main() -> i32 {
     show("typed-map", mh.root());
 
     // ── 7. Live-container reads ───────────────────────────────────────────
-    let v0: WView2 = WView2 { base: 0 as *const u8 };
+    let v0: WView2 = unsafe { wview2_from_ptr(0 as *const u8) };
     let got: WAny = v0.map_get(h.root(), "label");
     if !got.is_string() { return 7; }
 
@@ -100,4 +101,4 @@ unsafe fn main() -> i32 {
     println(classify(&s42));
 
     return 0;
-}
+} }

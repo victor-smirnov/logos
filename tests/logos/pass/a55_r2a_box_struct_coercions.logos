@@ -1,0 +1,39 @@
+// ADR 0055 R2a: `Box<dyn Tr>`, `Box<[T]>` are the lang struct `Box<T>`; the shapes the collapsed form had
+// per-site arms for, now the struct's unsize: nested constructors at the expectation (`Rc::new(Rc::new(a))`
+// at `Rc<Rc<dyn Tr>>` was refused on main), an enum payload, a tuple / array / generic argument slot,
+// `Box<[u8]>` from an integer-literal array, an in-place call of a fresh `Box<dyn Fn>`, an impl for
+// `Box<dyn Sh>`, and `Box::from(..)` / `.into()` whose Self is the expectation.
+package a55_r2a_box_struct_coercions;
+use logos.mem.boxed; use logos.std.fmt; use logos.lang.rc; use logos.lang.cell; use logos.lang.option;
+trait Sh { fn area(&self) -> i64; }
+struct Sq { s: i64 }
+impl Sh for Sq { fn area(&self) -> i64 { self.s * self.s } }
+impl Drop for Sq { fn drop(&mut self) { println!("drop Sq{}", self.s); } }
+trait Nm { fn nm(&self) -> i64; }
+impl Nm for Box<dyn Sh> { fn nm(&self) -> i64 { self.area() + 100 } }
+struct Neg;
+impl Sh for Neg { fn area(&self) -> i64 { -1 } }
+impl From<Neg> for Box<dyn Sh> { fn from(n: Neg) -> Box<dyn Sh> { Box::new(n) } }
+fn mk(k: i64) -> Box<dyn Fn(i64) -> i64> { Box::new(move |x| x + k) }
+fn main() {
+    let r: Rc<Rc<dyn Sh>> = Rc::new(Rc::new(Sq { s: 1 }));
+    println!("r {}", r.area());
+    let bb: Box<Box<dyn Sh>> = Box::new(Box::new(Sq { s: 2 }));
+    println!("bb {}", bb.area());
+    let o: Option<Box<dyn Sh>> = Some(Box::new(Sq { s: 3 }));
+    if let Some(m) = &o { println!("o {}", m.area()); }
+    let t: (Box<dyn Sh>, i64) = (Box::new(Sq { s: 4 }), 7);
+    println!("t {} {}", t.0.area(), t.1);
+    let c: RefCell<Box<dyn Sh>> = RefCell::new(Box::new(Sq { s: 5 }));
+    println!("c {}", c.borrow().area());
+    let arr: [Box<dyn Sh>; 2] = [Box::new(Sq { s: 6 }), Box::new(Sq { s: 7 })];
+    println!("arr {}", arr[1].area());
+    let b: Box<[u8]> = Box::new([1, 2]);
+    println!("b {} {}", b.len(), b[1]);
+    println!("m {}", (mk(5))(3));
+    let bd: Box<dyn Sh> = Box::new(Sq { s: 8 });
+    println!("n {}", bd.nm());
+    let f: Box<dyn Sh> = Box::from(Neg);
+    let g: Box<dyn Sh> = Neg.into();
+    println!("f {} {}", f.area(), g.area());
+}

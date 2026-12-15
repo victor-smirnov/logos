@@ -1,0 +1,11 @@
+// ADR 0052 R5b, W6's neighbour: the same CoerceUnsized hole for a user trait, `Rc<dyn Tr + Send + Sync>` from a
+// struct holding an `Rc`; rustc 1.98.1 refuses the twin (E0277). Admitted before R5b.
+package a52_r5b_rc_dyn_trait_send_fail;
+ use logos.lang.rc;
+trait Tr { fn v(&self) -> i64; }
+struct S { r: Rc<i64> }
+impl Tr for S { fn v(&self) -> i64 { return *self.r; } }
+fn main() {
+    let a: Rc<dyn Tr + Send + Sync> = Rc::new(S { r: Rc::new(5i64) });
+    let _ = a.v();
+}

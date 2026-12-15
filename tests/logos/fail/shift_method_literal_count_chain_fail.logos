@@ -1,0 +1,5 @@
+// `a.shl(1).shr(0)` with a: u8: the result of `a.shl(1)` is the projection rustc keeps open until the literal
+// count falls back, so a method on it is E0282 (rustc 1.98.1 --edition 2021: E0282).
+package shift_method_literal_count_chain_fail;
+use logos.lang.ops;
+fn main() -> i32 { let a: u8 = 3; let b: u8 = a.shl(1).shr(0); return b as i32; }

@@ -1,0 +1,10 @@
+// Squeue range_index_past_end_unchecked's class: a range index clamped its bounds to the length (logos.lang.slice::
+// slice_get_range); each range shape now has a getter that panics as Rust's `SliceIndex`.
+// `&b[1..=3]` over a `Box<[i64]>` of length 3. rustc 1.98.1 --edition 2021: prints `b`, exit 101.
+package range_index_inclusive_past_end_panics;
+use logos.std.fmt; use logos.mem.boxed;
+fn k(x: usize) -> usize { return x; }
+fn run() -> i32 {
+    let b: Box<[i64]> = Box::new([1, 2, 3]); println!("b"); let r = &b[k(1)..=k(3)]; println!("{}", r.len()); return 8;
+}
+fn main() -> i32 { return run(); }

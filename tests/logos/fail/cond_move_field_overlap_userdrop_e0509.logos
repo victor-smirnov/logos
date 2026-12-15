@@ -39,8 +39,8 @@ fn ov_userdrop(c: bool) {
     if c { consume(o.i.p); } else { eatD(o.i); }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     ps("udrop+  "); ov_userdrop(true);      ps("\n");
     ps("udrop-  "); ov_userdrop(false);     ps("\n");
     return 0;
-}
+} }

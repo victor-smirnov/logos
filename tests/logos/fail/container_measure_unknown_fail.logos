@@ -1,0 +1,10 @@
+// ADR 0027 S14 — the known measures are `count`, `max(col)` and `sum(col)`; any other name is refused by Canon (ADR 0048 R6 moved the vocabulary out of sema).
+package test;
+
+use logos.lcm.canon.container_item;
+
+container Ages { kind ordered_map; entry { key: u64, val: u64 } measure avg(key); }
+
+fn main() -> i32 {
+    return 0i32;
+}

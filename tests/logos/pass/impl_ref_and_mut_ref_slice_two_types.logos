@@ -1,0 +1,37 @@
+// `&[T]` AND `&mut [T]` ARE TWO IMPL TARGETS (ADR 0030 Q1).
+//
+// Both impl targets were registered under one `$slice$<elem>` key, C-OBL's
+// unification of two slices ignored their mutability, the probe could not
+// tell the two impls' methods apart (each `&self` reads `&[T]`), and a slice's
+// symbol spelling (`slice_<elem>`) dropped it: `impl Tr for &[i64]` beside
+// `impl Tr for &mut [i64]` was refused (E0119), and a generic fn at
+// `T = &[i64]` and at `T = &mut [i64]` was ONE instance (the second call ran
+// the first's impl). Here both impls of one trait answer for their own type,
+// directly and through a bound, and `impl Tr for [i64]` still serves both
+// receivers (rustc's autoref at the `[i64]` step). rustc 1.98.1, the same
+// program: exit 0.
+package impl_ref_and_mut_ref_slice_two_types;
+
+trait Tr { fn g(&self) -> i64; }
+impl<'a> Tr for &'a [i64] { fn g(&self) -> i64 { return 1; } }
+impl<'a> Tr for &'a mut [i64] { fn g(&self) -> i64 { return 2; } }
+
+trait Un { fn u(&self) -> i64; }
+impl Un for [i64] { fn u(&self) -> i64 { return self.len() as i64; } }
+
+fn via<T: Tr>(t: &T) -> i64 { return t.g(); }
+
+fn main() -> i32 {
+    let mut a: [i64; 2] = [1, 2];
+    {
+        let b: &[i64] = &a;
+        if b.g() != 1 { return 1; }
+        if via(&b) != 1 { return 2; }
+        if b.u() != 2 { return 3; }
+    }
+    let mb: &mut [i64] = &mut a;
+    if mb.g() != 2 { return 4; }
+    if via(&mb) != 2 { return 5; }
+    if mb.u() != 2 { return 6; }
+    return 0;
+}

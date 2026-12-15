@@ -40,8 +40,8 @@ fn chain_b_hook(target_offset: u32) -> () {
 #[chain_a]
 struct Marker {}
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: ChainStep1 = ChainStep1 { v: 10 };
     let b: ChainStep2 = ChainStep2 { w: 32 };
     return a.v + b.w;
-}
+} }

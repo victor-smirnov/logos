@@ -6,7 +6,7 @@
 package fl_break_in_arg_position_it;
 
 fn main() -> i32 {
-    let mut v: Vec<i64> = vec_new::<i64>();
+    let mut v: Vec<i64> = Vec::<i64>::new();
     let mut count: i64 = 0i64;
     loop { count = count + 1i64; v.push(break); }
     if count != 1i64 { return 1i32; }

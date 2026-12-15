@@ -17,7 +17,7 @@ fn has_mut_vec(v: Vec<i64>) -> i64 {
 }
 
 fn main() -> i32 {
-    let mut x = vec_new::<i64>();
+    let mut x = Vec::<i64>::new();
     x.push(1i64);
     x.push(2i64);
     x.push(3i64);

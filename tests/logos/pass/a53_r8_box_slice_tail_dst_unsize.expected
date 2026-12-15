@@ -1,0 +1,9 @@
+exit: 0
+stdout:
+empty 0
+two 2 5
+prefix 7 3 3
+borrowed 2 17
+ds 2
+drop D1
+drop D2

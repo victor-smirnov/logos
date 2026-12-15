@@ -6,8 +6,8 @@ use logos.mem.collections.vec;
 struct P { k: i64 }
 fn main() -> i32 {
     let arr: [i64; 2] = [1, 2];
-    let lo: *const i64 = &arr[0u64] as *const i64;
-    let hi: *const i64 = &arr[1u64] as *const i64;
+    let lo: *const i64 = &arr[0] as *const i64;
+    let hi: *const i64 = &arr[1] as *const i64;
     let a: (*const i64, i64) = (lo, 5);
     let b: (*const i64, i64) = (lo, 7);
     let c: (*const i64, i64) = (hi, 0);

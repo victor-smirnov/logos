@@ -1,0 +1,21 @@
+// deem_dml_in_rel_fail — ADR 0020 §4.3: a statement is the program's last
+// item; a rel body is a query, never a write.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.std.wql.wql;
+use logos.std.wql.dml;
+use logos.mem.collections.vec;
+use logos.lang.result;
+
+container Stock { kind ordered_map; entry { key: i64, val: i64 } measure max(key); }
+
+pub deem bad(t: &mut <typeof(Stock) as CtrFamily>::Handle) {
+    rel r(k: i64) { delete from t e where e.val < 3; }
+    from r x select x.k
+}
+
+fn main() -> i32 { return 0i32; }

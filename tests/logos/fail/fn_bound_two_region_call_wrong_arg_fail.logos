@@ -1,0 +1,6 @@
+// `for<'b, 'c> Fn(&'b i64, &'c i64) -> &'c i64`: the result holds the SECOND argument's
+// region, here a local's borrow, so returning it is a dangling reference (rustc E0515),
+// in the generic body and in the closure's instance alike.
+package fn_bound_two_region_call_wrong_arg_fail;
+fn second<'x, F: for<'b, 'c> Fn(&'b i64, &'c i64) -> &'c i64>(f: F, a: &'x i64) -> &'x i64 { let l = 1i64; f(a, &l) }
+fn main() -> i32 { let p = 5i64; let r = second(|_a, c| c, &p); if *r == 1 { 0 } else { 1 } }

@@ -1,1 +1,1 @@
-error [fn h]: coercion to `dyn Xv` requires `Bv<'_>: 'static` — lifetime `'_` may not live long enough (object lifetime bound)
+cannot return reference to local variable 'c'

@@ -1,0 +1,14 @@
+// The admit twin of fail/unsized_tuple_elem_admitted_layout_abort: only the LAST element of a tuple may be unsized,
+// and such a tuple is a type behind a pointer (`Box<(usize, [u8])>`, a `?Sized` parameter); a tuple of `&str` is
+// Sized everywhere. rustc 1.98.1 --edition 2024: exit 7.
+package unsized_tuple_tail_behind_pointer;
+use logos.mem.boxed;
+use logos.lang.option;
+use logos.mem.collections.vec;
+fn main() -> i32 {
+    let b: Option<Box<(usize, [u8])>> = None;
+    let v: Vec<(&str, usize)> = vec_from_arr([("a", 3usize), ("bc", 4usize)]);
+    let mut n: usize = v[0].1 + v[1].1;
+    if b.is_none() { n = n + 0usize; } else { n = 0usize; }
+    return n as i32;
+}

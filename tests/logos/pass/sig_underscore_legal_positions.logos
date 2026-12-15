@@ -4,9 +4,9 @@
 package sig_underscore_legal_positions;
 
 fn main() -> i32 {
-    let v: Vec<_> = vec_new::<i32>();
+    let v: Vec<_> = Vec::<i32>::new();
     let x: _ = 5;
-    if v.len() != 0i64 { return 1i32; }
+    if v.len() != 0 { return 1i32; }
     if x != 5i32 { return 2i32; }
     return 0i32;
 }

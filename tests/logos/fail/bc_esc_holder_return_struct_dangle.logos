@@ -23,6 +23,6 @@ pub fn bad() -> W<'static> {
 }
 
 fn main() -> i32 {
-    if bad().v.len() == 5i64 { return 0i32; }
+    if bad().v.len() == 5 { return 0i32; }
     return 1i32;
 }

@@ -1,0 +1,6 @@
+// ADR 0055 R5c: the `+ 'b` bound of a `&mut dyn Tr` reached under an outer `&mut` is invariant;
+// rustc 1.98.1: "lifetime may not live long enough".
+package dyn_bound_invariant_under_outer_mut_refused;
+trait Tr { fn get(&self) -> i64; }
+fn t<'a>(p: &'a mut &'a mut (dyn Tr + 'static)) -> &'a mut &'a mut (dyn Tr + 'a) { return p; }
+fn main() {}

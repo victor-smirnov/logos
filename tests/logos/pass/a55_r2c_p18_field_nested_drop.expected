@@ -1,0 +1,13 @@
+exit: 0
+stdout:
+alloc 16
+q 1
+drop D1
+drop D2
+dealloc 16
+alloc 16
+x 3
+drop D3
+drop D4
+dealloc 16
+end

@@ -13,7 +13,9 @@
 #                    without ever looking at the change (observed repeatedly,
 #                    and the reason this script regenerates for you now).
 #   2. VERDICT     — qualify the change vs a base ref as ABI-preserving/breaking
-#                    (logosc --abi-diff; removals are BREAKING).
+#                    (logosc --abi-diff; removals are BREAKING; a changed
+#                    `wschema` record is judged by the schema evolution rules,
+#                    ADR 0065 W6: compatible unless schema_evolves refuses it).
 #   3. BUMP GATE   — if the ABI broke, the version (CMakeLists project VERSION)
 #                    must have a higher major or minor than the base; else fail.
 #   4. CLOSURE     — checks 1-3 all read the spec and can only speak about what
@@ -81,7 +83,7 @@ BASE="${1:-origin/main}"
 # ⚠ MIN_SYM LOWERED 12368 -> 12061 on 2026-08-09, DELIBERATELY, AND THIS IS THE
 # "say why" the paragraph above demands. P5 deleted the Deem interpreter and the
 # DBSP incremental engine — seven stdlib files, 7199 lines
-# (`stdlib/mem/deem/{check,exec,query,incr,incr_rec,mapping_state}.logos`,
+# (`stdlib/mem/wql/deem/{check,exec,query,incr,incr_rec,mapping_state}.logos`,
 # `stdlib/lcm/deem/facthistory.logos`) — so the emitted spec legitimately lost
 # 307 `sym` records. The floor is a "this is not a blob" bound, not a coverage
 # claim: it exists so that a spec emitted from a broken or empty build cannot
@@ -92,7 +94,7 @@ BASE="${1:-origin/main}"
 # others to go silent.
 # ⚠ MIN_SYM LOWERED 12061 -> 12058 on 2026-08-09, and this is its "say why".
 # TASK 24 removed the three erased/virtual `QEnv` binds — `bind_node_erased`,
-# `bind_source_erased`, `bind_source_tree` (`stdlib/mem/deem/deem.logos`) — which
+# `bind_source_erased`, `bind_source_tree` (`stdlib/mem/wql/deem/deem.logos`) — which
 # were exported, had ZERO callers anywhere in the tree, and were the only writers
 # of the kind codes their `tpl.logos` reader arms switched on (census §5 C3). The
 # emitted spec therefore loses exactly 3 `sym` records, MEASURED, one per removed
@@ -100,7 +102,15 @@ BASE="${1:-origin/main}"
 # the P5 lowering recorded just above: this floor is a "this is not a blob" bound, not a
 # coverage claim, and it is set to the value measured on the tree that carries
 # the deliberate removal — not rounded down, so it still refuses anything thinner.
-MIN_SYM=12058
+# ⚠ MIN_SYM LOWERED 12058 -> 9040 and this is its "say why".
+# cc10a212c (ADR 0046 R6) roots a library build's mono at its own
+# items: no generic instance is emitted into an archive any more, and the
+# committed spec lost 16,697 instance `sym` records by design (25,778 -> 9,081).
+# The floor was not lowered with it, so this gate refused at the floor on every
+# run from cc10a212c to here (found by the ADR 0059 R1c agent, base fails alike):
+# ten days in which its bump gate below gave no verdict. Set to the value
+# MEASURED on 9f295a36e, not rounded down; type/vtable/schema are above theirs.
+MIN_SYM=9040
 MIN_TYPE=359
 MIN_VTABLE=115
 MIN_SCHEMA=2
@@ -144,8 +154,8 @@ spec_floor() {   # spec_floor <file> <what-it-is>
 # ── 0. build age ──────────────────────────────────────────────────────────────
 # An archive older than logosc means the build did not catch up with the
 # compiler; the spec emitted from it is the old surface wearing a new name.
-for a in "$LIB_DIR"/liblogos-lang.a "$LIB_DIR"/liblogos-mem.a \
-         "$LIB_DIR"/liblogos-lcm.a  "$LIB_DIR"/liblogos-std.a; do
+for a in "$LIB_DIR"/liblogos-lang.a "$LIB_DIR"/liblogos-mem-core.a "$LIB_DIR"/liblogos-mem-bt.a "$LIB_DIR"/liblogos-mem-wql.a \
+         "$LIB_DIR"/liblogos-lcm-rt.a "$LIB_DIR"/liblogos-lcm-canon.a "$LIB_DIR"/liblogos-std.a; do
     [ -f "$a" ] || { echo "abi-check: missing archive $a — build first"; exit 2; }
     if [ "$LOGOSC" -nt "$a" ]; then
         echo "::error:: $a is older than $LOGOSC — the spec would describe the"
@@ -260,8 +270,38 @@ if [ "$canary_same" != 0 ]; then
     echo "          GATE BROKEN, not the tree."
     exit 1
 fi
+# (c)/(d) ADR 0065 W6: A SCHEMA'S EVOLUTION IS JUDGED BY ITS RULES, not as a
+#     layout change, through the same `--abi-diff`. (c) a base whose first
+#     `wschema` record has one more REQUIRED field (code 51) than this build: the
+#     build dropped a required field without #[retired] -> BREAKING. (d) a base
+#     whose first `wschema` record with a field that is not required lacks that
+#     field: the build ADDED an optional field -> PRESERVING. Without (d), a differ
+#     that read every changed schema as breaking would satisfy (c).
+awk 'BEGIN{FS=OFS="\t"} /^wschema\t/ && !done {$3 = $3 "|__abi_canary@51:0:i64"; done=1} {print}' \
+    "$SPEC" > "$workdir/canary_schema_break.abi"
+awk 'BEGIN{FS=OFS="\t"} /^wschema\t/ && !done && $3 ~ /\|[^|]*@[0-9]+:[123]:[^|]*/ {
+         sub(/\|[^|]*@[0-9]+:[123]:[^|]*/, "", $3); done=1 } {print}' \
+    "$SPEC" > "$workdir/canary_schema_add.abi"
+if cmp -s "$workdir/canary_schema_break.abi" "$SPEC" || cmp -s "$workdir/canary_schema_add.abi" "$SPEC"; then
+    echo "::error:: CANARY 'schema' could not be BUILT — no wschema record (or none with a"
+    echo "          field that is not required) to derive it from. GATE BROKEN."
+    exit 1
+fi
+"$LOGOSC" --abi-diff "$workdir/canary_schema_break.abi" "$SPEC" > "$workdir/canary_schema_break.out" 2>&1
+canary_schema_break=$?
+"$LOGOSC" --abi-diff "$workdir/canary_schema_add.abi" "$SPEC" > "$workdir/canary_schema_add.out" 2>&1
+canary_schema_add=$?
+if [ "$canary_schema_break" != 1 ] || ! grep -q 'was dropped' "$workdir/canary_schema_break.out" \
+   || [ "$canary_schema_add" != 0 ]; then
+    echo "::error:: CANARY 'schema' NOT CAUGHT — a dropped required field came back"
+    echo "          verdict=$canary_schema_break, an added optional field verdict=$canary_schema_add:"
+    sed -n '1,12p' "$workdir/canary_schema_break.out" "$workdir/canary_schema_add.out"
+    echo "          --abi-diff does not judge schema evolution. GATE BROKEN, not the tree."
+    exit 1
+fi
 echo "abi-check: canaries caught — a planted removal reads BREAKING(1), an"
-echo "           identical surface reads PRESERVING(0); the differ is live."
+echo "           identical surface reads PRESERVING(0), a dropped required schema field"
+echo "           BREAKING(1), an added optional one PRESERVING(0); the differ is live."
 
 "$LOGOSC" --abi-diff "$base_spec" "$SPEC"
 verdict=$?

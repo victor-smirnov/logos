@@ -21,27 +21,27 @@ impl Greet for World {
 }
 
 unsafe fn dispatch(p: *mut dyn Greet) -> i32 {
-    return p.hi();
+    return (*p).hi();
 }
 
 // Field-of-`*mut dyn Trait` in a struct — load + dispatch.
 pub struct Holder { pub g: *mut dyn Greet }
 
 unsafe fn holder_hi(h: *mut Holder) -> i32 {
-    return h.g.hi();
+    return (*h.g).hi();
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut h: Hello = Hello { v: 7 };
     let hp: *mut Hello = &mut h as *mut Hello;
     let dh: *mut dyn Greet = hp as *mut dyn Greet;
-    if dh.hi() != 7 { return 1; }
+    if (*dh).hi() != 7 { return 1; }
     if dispatch(dh) != 7 { return 2; }
 
     let mut w: World = World { w: 5 };
     let wp: *mut World = &mut w as *mut World;
     let dw: *mut dyn Greet = wp as *mut dyn Greet;
-    if dw.hi() != 50 { return 3; }
+    if (*dw).hi() != 50 { return 3; }
     if dispatch(dw) != 50 { return 4; }
 
     // Struct holding a *mut dyn Trait field — load through the field
@@ -54,4 +54,4 @@ unsafe fn main() -> i32 {
     if holder_hi(hp) != 50 { return 6; }
 
     return 0;
-}
+} }

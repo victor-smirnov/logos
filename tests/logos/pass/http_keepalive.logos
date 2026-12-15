@@ -35,7 +35,7 @@ fn server_fiber(arg: i64) {
 // of non-overlapping occurrences.
 fn count_200(buf: *const u8, n: i64) -> i64 {
     let needle: &str = "HTTP/1.1 200";
-    let nlen: i64 = needle.len();
+    let nlen: i64 = needle.len() as i64;
     let np: *const u8 = needle.as_ptr();
     let mut i: i64 = 0 as i64;
     let mut hits: i64 = 0 as i64;
@@ -61,7 +61,7 @@ fn client_fiber(arg: i64) {
 
     // Request 1 — bare GET, expects keep-alive (HTTP/1.1 default).
     let r1: &str = "GET /one HTTP/1.1\r\nHost: x\r\n\r\n";
-    let _: i64 = (&s).async_send(r1.as_ptr(), r1.len());
+    let _: i64 = unsafe { (&s).async_send(r1.as_ptr(), r1.len() as i64) };
 
     // Read response 1 — known size: "HTTP/1.1 200 OK\r\n..." ending after
     // the 2-byte body "OK".  Keep reading until we see the first CRLFCRLF
@@ -71,17 +71,17 @@ fn client_fiber(arg: i64) {
     let mut seen1: bool = false;
     while !seen1 && got < 1024 as i64 {
         let dst: *mut u8 = (&mut rx[0] as *mut u8 as i64 + got) as *mut u8;
-        let n: i64 = (&s).async_recv(dst, 1024 as i64 - got);
+        let n: i64 = unsafe { (&s).async_recv(dst, 1024 as i64 - got) };
         if n <= 0 as i64 { unsafe { *rp = 2; } s.close(); return; }
         got = got + n;
         // Look for end of headers (CRLFCRLF) and then 2 body bytes.
-        let mut i: i64 = 0 as i64;
+        let mut i: usize = 0;
         unsafe {
-            while i + 3 < got {
+            while i + 3 < got as usize {
                 if rx[i] == 13 as u8 && rx[i + 1] == 10 as u8 &&
                    rx[i + 2] == 13 as u8 && rx[i + 3] == 10 as u8 {
-                    if got >= i + 4 + 2 { seen1 = true; }
-                    i = got;
+                    if got as usize >= i + 4 + 2 { seen1 = true; }
+                    i = got as usize;
                 } else { i = i + 1; }
             }
         }
@@ -92,14 +92,14 @@ fn client_fiber(arg: i64) {
 
     // Request 2 — Connection: close, server should answer then close.
     let r2: &str = "GET /two HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
-    let _: i64 = (&s).async_send(r2.as_ptr(), r2.len());
+    let _: i64 = unsafe { (&s).async_send(r2.as_ptr(), r2.len() as i64) };
 
     // Read remainder until EOF.
     let mut got2: i64 = 0 as i64;
     let mut rx2: [u8; 1024] = [0 as u8; 1024];
     loop {
         let dst: *mut u8 = (&mut rx2[0] as *mut u8 as i64 + got2) as *mut u8;
-        let n: i64 = (&s).async_recv(dst, 1024 as i64 - got2);
+        let n: i64 = unsafe { (&s).async_recv(dst, 1024 as i64 - got2) };
         if n < 0 as i64 { unsafe { *rp = 5; } s.close(); return; }
         if n == 0 as i64 { break; }
         got2 = got2 + n;
@@ -112,7 +112,7 @@ fn client_fiber(arg: i64) {
     unsafe { *rp = 42; }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let s: *mut Scheduler = sched_new();
     sched_set_current(s);
     let r: *mut Reactor = reactor_new(64);
@@ -128,4 +128,4 @@ unsafe fn main() -> i32 {
     reactor_free(r);
     sched_free(s);
     return result;
-}
+} }

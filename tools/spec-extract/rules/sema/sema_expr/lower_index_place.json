@@ -101,11 +101,10 @@
       "id": "expr.index.range-slice",
       "domain": "expr",
       "title": "Range indexing produces a sub-slice",
-      "statement": "A range index `recv[lo..hi]`, `recv[lo..]`, `recv[..hi]`, `recv[..]`, or inclusive `recv[lo..=hi]` produces a sub-slice `&[T]` via `slice_get_range(recv, lo, hi)`. The receiver must be a slice, array (decayed to `&[T]` via addr-of + slice-coercion), or reference-to-slice; otherwise an error is reported. Missing `lo` defaults to 0; missing `hi` defaults to INT64_MAX (clamped to len); an inclusive upper bound is lowered as `hi+1`. Bounds are widened to i64. `slice_get_range` must be in scope (`use logos.lang.slice`).",
+      "statement": "A range index `recv[lo..hi]`, `recv[lo..]`, `recv[..hi]`, `recv[..]`, `recv[lo..=hi]` or `recv[..=hi]` produces a sub-slice `&[T]` (`&mut [T]` in a mutable use) through the getter of its shape: `slice_get_range(recv, lo, hi)` (a missing `lo` is 0), `slice_get_range_from(recv, lo)` (`..` is `0..`), `slice_get_range_incl(recv, lo, hi)`, each with a `_mut` twin, named by path in `logos.lang.slice`; a `str` receiver takes `str_get_range`, `str_get_range_from`, `str_get_range_incl` of `logos.lang.str`. The receiver must be a slice, array (decayed to `&[T]` via addr-of + slice-coercion), or reference-to-slice; otherwise an error is reported. The bounds are `usize`. Each getter panics as Rust's `SliceIndex`: `lo > hi`, an end past the length, a start past the length, an inclusive end of `usize::MAX`, and for a `str` a bound that is not a char boundary.",
       "evidence": [
         "src/compiler/sema_expr.cpp#L10328-L10389"
-      ],
-      "divergence": "Range-slicing relies on stdlib `slice_get_range`; open/inclusive ends are clamped to length rather than panicking on out-of-range as Rust does."
+      ]
     },
     {
       "id": "expr.arr-lit.empty-needs-hint",

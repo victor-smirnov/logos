@@ -1,0 +1,15 @@
+// A block `use beta.Ping;` shadows the module's `use alpha.Ping;` inside the block,
+// for a type written in the block's nested fn too; outside, `Ping` is alpha's.
+package block_local_use_shadows_import;
+use alpha.Ping;
+fn sum(p: &Ping) -> i32 { return p.a; }
+fn main() -> i32 {
+    let q = Ping { a: 5 };
+    let v = {
+        use beta.Ping;
+        fn mk() -> Ping { return Ping { x: 30, y: 4 }; }
+        let p: Ping = mk();
+        p.x + p.y
+    };
+    return sum(&q) + v as i32;
+}

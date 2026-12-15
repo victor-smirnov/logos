@@ -1,0 +1,210 @@
+# failures.ledger — every generated program that does NOT agree with rustc today.
+# Format: <program-id> <verdict> <class>   (classes: README "Classes"; ADR 0055 §Rows)
+# program-id: axis values joined by `_` (t op ctx wrap), or `neg_<template>` for the refuse tier.
+# One ledger serves all three tiers; a tier checks the rows naming its own programs (full is the
+# whole product, so it contains smoke).
+# The gate (run_gate.sh) is red on: a failure not listed (NEW), a listed program that now agrees
+# (CLOSED: delete the row in the fixing commit), a changed verdict, a row naming no program.
+# THIS FILE IS MEANT TO SHRINK TO NOTHING (ADR 0055 acceptance).
+# ADR 0055 R0, rustc 1.98.1 (48a229cea). The generator compiles under rustc for every
+# cell but the intended negative ones (T without the trait: eq/ord/clone/debug/display/default; `&Box<dyn Tr>`
+# to `&dyn Tr`): full 2504 = rustc compiles 2182 (all exit 0), refuses 322.
+# Measured on main 79f6448d3 (logosc 0.141.0-preview g79f6448d): full = ADMITS 9, AGREE 1194, BOTH_REFUSE 297, CRASH 8, DIFFERS 9, ICE 23, REFUSES 964; refuse 27 = ADMITS 3, BOTH_REFUSE 24.
+# The R0 slice comparison closes 40: TRAITS 9, ADMIT 28, WRONG 3. Full = AGREE 1206, BOTH_REFUSE 322, CRASH 8, DIFFERS 6, ICE 7, REFUSES 955; refuse 27 = BOTH_REFUSE 27.
+# Rows after R0: GENERIC 774, TRAITS 50, MOVE 42, PLACE 36, METHOD 27, CAPTURE 18, WRONG 14, DROP 13, COERCE 2 = 976.
+# ADR 0055 R2a (Box is the lang struct for every T) closes 809: GENERIC 682, PLACE 36, TRAITS 24, CAPTURE 18,
+# METHOD 15, WRONG 14, DROP 12, MOVE 6, COERCE 2; every ICE, CRASH and DIFFERS cell agrees. Full = AGREE 2015,
+# BOTH_REFUSE 322, REFUSES 167; refuse 27 = BOTH_REFUSE 27.
+# Rows: GENERIC 92, MOVE 36, TRAITS 26, METHOD 12, DROP 1 = 167.
+# ADR 0055 row "logos_31 invalidation axis": the `inv_*` family (README) adds 7546 programs to full
+# (smoke 126). rustc's verdict equals the hand-written inv_expect() in all 7546: compiles 3004, refuses 4542
+# (E0505 1764, E0506 1014, E0502 768, E0597 588, E0499 408). The class INVAL (a disagreement that depends on the
+# kill: owner invalidation vs a loan through an owning deref) is 0 over the 3794 MEASURABLE refusals (748 MASKED are not claimed: METHOD 658, GENERIC 90), 0 kill-dependent
+# over-refusals after the fix in the same commit (`q.tag = ..` on `Box<Box<S<dyn Tr>>>` was a `deref_mut` call, a
+# reborrow of the whole inner box: emit_generic_deref_step now takes the box's own place). Full = AGREE 4690,
+# BOTH_REFUSE 4116, MASKED 748, REFUSES 363, ICE 70, CRASH 55, DIFFERS 8; refuse 27 = BOTH_REFUSE 27.
+# MASKED: rustc refuses, Logos refuses, but the `keep` twin does not compile, so the refusal is the twin's defect and
+# the invalidation rule is unmeasured there; the row closes with the twin's class.
+# inv rows by class: METHOD 908 (user-Deref autoderef in places; `as_ref` through `&`/`&mut` Box: mono ICE; `look()`
+# on `dyn Tr` / a `&mut` DST receiver), GENERIC 106 (`r.poke()` on `&mut T`, T: ?Sized), WRONG 63 (the unsized tail
+# field `q.t` of `Box<S<T>>` read in a generic body at T = dyn / [i64]: wrong metadata, size_of_val 0 or garbage,
+# a method call segfaults) = 1077. Rows: 167 + 1077 = 1244.
+# ADR 0055 R1 (D2 pointee_meta): the `tail_*` family (README) adds 204 programs to full (smoke 34): every producer
+# of a struct tail's metadata (`&q.t`, size_of_val / align_of_val of the tail and of `*q`, a method on the tail, a
+# `&self -> &U` method, a closure capture, a generic unsize) x tail (sized, dyn, [i64], nested O<dyn>, O<[i64]>)
+# x conc / gen x local / struct field / call; rustc compiles and runs all 204. On main c2b2a3c42 110 failed
+# (CRASH 72, DIFFERS 24, ICE 12, REFUSES 2); after R1 all 204 agree. R1 closes 343 rows: WRONG 63 (CRASH 55,
+# DIFFERS 8: the generic tail `q.t` of `Box<S<T>>`), METHOD 280 (MASKED 250 and ICE 30 whose `keep` twin, a method
+# on the unsized tail in a generic body, now compiles). Full = AGREE 4987, BOTH_REFUSE 4366, MASKED 498,
+# REFUSES 363, ICE 40; refuse 27 = BOTH_REFUSE 27. Rows: METHOD 640, GENERIC 198, MOVE 36, TRAITS 26, DROP 1 = 901.
+# R1's loan axis (the `inv_*` family, README): the loan is any reference whose provenance is the Box's content, by
+# producer: `q.as_ref()`; the autoderef'd receiver of a trait method (`q.me()`, `q.me_m()`); an inherent method into
+# the prefix or the tail (`pre`, `pre_m`, `tl`, `tl_m`); a generic fn (`idr(&*q)`, `idr_m(&mut *q)`); a closure
+# (`(|| &*q)()`). +12281 programs (inv 7546 -> 19827), rustc as expected in all. Before R1's BIR fix 504 of them were
+# INVAL ADMITS (a use after free / assign under the loan: the receiver `cast(q.ptr)` of `Box<S<dyn Tr>>` copied as a
+# pointer, no loan of `*q`); after it INVAL 0. Their open rows (3696, NEW): legal programs refused through the
+# `&mut` receiver of `Box<S<dyn Tr>>` ("cannot move out of `_t`", R3), the user-`Deref` owner (METHOD, R6), and
+# `&mut X` at `X = [i64]` / generic (GENERIC, R5b), and the refusals they mask (MASKED 2424). The original loans'
+# MASKED fell 748 -> 498. Full = AGREE 8354, BOTH_REFUSE 9584, MASKED 2922, REFUSES 1635, ICE 40 (22535).
+# Rows: 4597 (901 + 3696).
+# ADR 0055 R3 (D4 builtin_deref, `*b` of a Box a place for every pointee): new producers of the place, rustc decides
+# each: `if let ref r = *b` (iflet), `*b == *n` (cmpref), and inside a `U: ?Sized` body `match **b { ref r => r }`
+# (gmatch), `&mut **b` (gwr), a closure over `&**b` (gcap), `*b` moved out at `U: Sized` (gmv), `**b == **b` (gcmp):
+# full 22535 -> 23116, smoke 740 -> 823. R3 closes 2860 rows (PLACE 888 -> 0, METHOD 2356 -> 1582, GENERIC 1290 -> 100);
+# 14 NEW, all one fact: no `PartialEq` for `[i64]` / `Box<[i64]>` (gcmp; R5b/R7, squeue generic_unsized_ref_eq_refused).
+# Full = AGREE 9664, BOTH_REFUSE 11701, MASKED 966, REFUSES 745, ICE 40 (23116); INVAL 0.
+# Rows: 1751.
+# ADR 0056 R3: `Box::leak` is a method over `Box<T, A>` (rustc's), so the 84 `leak` rows CLOSE (GENERIC 48, MOVE 36). Full = AGREE 9748, BOTH_REFUSE 11701, MASKED 966, REFUSES 661, ICE 40 (23116). Rows: 1667.
+# (ADR 0057 R2's neighbours): 1296 rows CLOSED (METHOD: MASKED 756, REFUSES 536, and 4 that briefly
+# CRASHED in the work), none NEW. (1) An impl that spells a trait parameter only as an associated type in its body
+# (`impl<T: ?Sized> Deref for D<T> { type Target = T; }`, no argument in the header) now has that trait argument:
+# the mapping ran only when the header named one, so a generic user `Deref`'s Target was read off `deref`'s return,
+# at the impl's own `T`, and every `inv_dimpl_*` step through it refused. (2) `(*r).f` reads through the borrow `r`
+# when the pointee has the field, as `r.f` does, and so does the autoderef step of a user `Deref` (`q.t` of
+# `D<S<T>>`): the place `*r` lost an unsized tail's metadata in a generic body (`size_of_val(&(*s).t)` garbage /
+# SIGSEGV at T = dyn Tr, on main too). Full = AGREE 10288, BOTH_REFUSE 12457, REFUSES 121, MASKED 210, ICE 40.
+# Rows: METHOD 286, GENERIC 52, TRAITS 32, DROP 1 = 371.
+# The method autoderef steps a borrowed fat reference to its place (squeue trait_default_mut_self_ret_dyn_impl_refused,
+#) closes 178 METHOD: MASKED -> BOTH_REFUSE 154, REFUSES -> AGREE 24 (the `dyn Tr` / `S<dyn Tr>` receivers of
+# `allm` / `fldm` / `gfnm` / `rcvm`). Full = AGREE 10341, BOTH_REFUSE 12611, REFUSES 68, MASKED 56, ICE 40.
+# Rows: METHOD 108, GENERIC 36, TRAITS 19, DROP 1 = 164.
+# ADR 0055 R5a (a pointer to a custom DST is `Ref`/`MutRef`/`Ptr` of its struct; `Rc`/`Arc`/`Weak`
+# covariant in T as rustc's `NonNull`) closes 28: the `sdyn_*` / `sslice_*` `poke` / `usert` cells (REFUSES -> AGREE:
+# METHOD 12, GENERIC 16). Full = AGREE 10369, BOTH_REFUSE 12611, REFUSES 40, MASKED 56, ICE 40.
+# Rows: METHOD 96, GENERIC 20, TRAITS 19, DROP 1 = 136.
+arr_default_conc_bare REFUSES TRAITS
+arr_eq_conc_bare REFUSES TRAITS
+arr_eq_conc_opt REFUSES TRAITS
+arr_eq_conc_vec REFUSES TRAITS
+arr_eq_gfn_bare REFUSES GENERIC
+arr_eq_gfn_opt REFUSES GENERIC
+arr_eq_gst_bare REFUSES GENERIC
+arr_eq_gst_opt REFUSES GENERIC
+arr_ord_conc_bare REFUSES TRAITS
+arr_ord_conc_opt REFUSES TRAITS
+arr_ord_conc_vec REFUSES TRAITS
+arr_ord_gfn_bare REFUSES GENERIC
+arr_ord_gfn_opt REFUSES GENERIC
+arr_ord_gst_bare REFUSES GENERIC
+arr_ord_gst_opt REFUSES GENERIC
+bbdyn_reasg_conc_vec REFUSES DROP
+bbslice_eq_conc_bare REFUSES TRAITS
+bbslice_eq_conc_opt REFUSES TRAITS
+bbslice_eq_conc_vec REFUSES TRAITS
+bbslice_eq_gfn_bare REFUSES GENERIC
+bbslice_eq_gfn_opt REFUSES GENERIC
+bbslice_eq_gst_bare REFUSES GENERIC
+bbslice_eq_gst_opt REFUSES GENERIC
+bbslice_gcmp_conc_bare REFUSES TRAITS
+bbslice_gcmp_conc_opt REFUSES TRAITS
+bbslice_gcmp_conc_vec REFUSES TRAITS
+bbslice_gcmp_gfn_bare REFUSES GENERIC
+bbslice_gcmp_gfn_opt REFUSES GENERIC
+bbslice_gcmp_gst_bare REFUSES GENERIC
+bbslice_gcmp_gst_opt REFUSES GENERIC
+bbslice_ord_conc_bare REFUSES TRAITS
+bbslice_ord_conc_opt REFUSES TRAITS
+bbslice_ord_conc_vec REFUSES TRAITS
+bbslice_ord_gfn_bare REFUSES GENERIC
+bbslice_ord_gfn_opt REFUSES GENERIC
+bbslice_ord_gst_bare REFUSES GENERIC
+bbslice_ord_gst_opt REFUSES GENERIC
+inv_viamut_meth_asg_dyn_gen_meth MASKED METHOD
+inv_viamut_meth_asg_dyn_gen_none ICE METHOD
+inv_viamut_meth_asg_dyn_gen_rd MASKED METHOD
+inv_viamut_meth_asg_sized_gen_meth MASKED METHOD
+inv_viamut_meth_asg_sized_gen_none ICE METHOD
+inv_viamut_meth_asg_sized_gen_rd MASKED METHOD
+inv_viamut_meth_asg_slice_gen_meth MASKED METHOD
+inv_viamut_meth_asg_slice_gen_none ICE METHOD
+inv_viamut_meth_asg_slice_gen_rd MASKED METHOD
+inv_viamut_meth_asg_str_gen_meth MASKED METHOD
+inv_viamut_meth_asg_str_gen_none ICE METHOD
+inv_viamut_meth_asg_str_gen_rd MASKED METHOD
+inv_viamut_meth_drop_dyn_gen_meth MASKED METHOD
+inv_viamut_meth_drop_dyn_gen_none ICE METHOD
+inv_viamut_meth_drop_dyn_gen_rd MASKED METHOD
+inv_viamut_meth_drop_sized_gen_meth MASKED METHOD
+inv_viamut_meth_drop_sized_gen_none ICE METHOD
+inv_viamut_meth_drop_sized_gen_rd MASKED METHOD
+inv_viamut_meth_drop_slice_gen_meth MASKED METHOD
+inv_viamut_meth_drop_slice_gen_none ICE METHOD
+inv_viamut_meth_drop_slice_gen_rd MASKED METHOD
+inv_viamut_meth_drop_str_gen_meth MASKED METHOD
+inv_viamut_meth_drop_str_gen_none ICE METHOD
+inv_viamut_meth_drop_str_gen_rd MASKED METHOD
+inv_viamut_meth_eat_dyn_gen_meth MASKED METHOD
+inv_viamut_meth_eat_dyn_gen_none ICE METHOD
+inv_viamut_meth_eat_dyn_gen_rd MASKED METHOD
+inv_viamut_meth_eat_sized_gen_meth MASKED METHOD
+inv_viamut_meth_eat_sized_gen_none ICE METHOD
+inv_viamut_meth_eat_sized_gen_rd MASKED METHOD
+inv_viamut_meth_eat_slice_gen_meth MASKED METHOD
+inv_viamut_meth_eat_slice_gen_none ICE METHOD
+inv_viamut_meth_eat_slice_gen_rd MASKED METHOD
+inv_viamut_meth_eat_str_gen_meth MASKED METHOD
+inv_viamut_meth_eat_str_gen_none ICE METHOD
+inv_viamut_meth_eat_str_gen_rd MASKED METHOD
+inv_viamut_meth_keep_dyn_gen_meth ICE METHOD
+inv_viamut_meth_keep_dyn_gen_none ICE METHOD
+inv_viamut_meth_keep_dyn_gen_rd ICE METHOD
+inv_viamut_meth_keep_sized_gen_meth ICE METHOD
+inv_viamut_meth_keep_sized_gen_none ICE METHOD
+inv_viamut_meth_keep_sized_gen_rd ICE METHOD
+inv_viamut_meth_keep_slice_gen_meth ICE METHOD
+inv_viamut_meth_keep_slice_gen_none ICE METHOD
+inv_viamut_meth_keep_slice_gen_rd ICE METHOD
+inv_viamut_meth_keep_str_gen_meth ICE METHOD
+inv_viamut_meth_keep_str_gen_none ICE METHOD
+inv_viamut_meth_keep_str_gen_rd ICE METHOD
+inv_viamut_meth_mv_dyn_gen_meth MASKED METHOD
+inv_viamut_meth_mv_dyn_gen_none ICE METHOD
+inv_viamut_meth_mv_dyn_gen_rd MASKED METHOD
+inv_viamut_meth_mv_sized_gen_meth MASKED METHOD
+inv_viamut_meth_mv_sized_gen_none ICE METHOD
+inv_viamut_meth_mv_sized_gen_rd MASKED METHOD
+inv_viamut_meth_mv_slice_gen_meth MASKED METHOD
+inv_viamut_meth_mv_slice_gen_none ICE METHOD
+inv_viamut_meth_mv_slice_gen_rd MASKED METHOD
+inv_viamut_meth_mv_str_gen_meth MASKED METHOD
+inv_viamut_meth_mv_str_gen_none ICE METHOD
+inv_viamut_meth_mv_str_gen_rd MASKED METHOD
+inv_viamut_meth_repl_dyn_gen_meth MASKED METHOD
+inv_viamut_meth_repl_dyn_gen_none ICE METHOD
+inv_viamut_meth_repl_dyn_gen_rd MASKED METHOD
+inv_viamut_meth_repl_sized_gen_meth MASKED METHOD
+inv_viamut_meth_repl_sized_gen_none ICE METHOD
+inv_viamut_meth_repl_sized_gen_rd MASKED METHOD
+inv_viamut_meth_repl_slice_gen_meth MASKED METHOD
+inv_viamut_meth_repl_slice_gen_none ICE METHOD
+inv_viamut_meth_repl_slice_gen_rd MASKED METHOD
+inv_viamut_meth_repl_str_gen_meth MASKED METHOD
+inv_viamut_meth_repl_str_gen_none ICE METHOD
+inv_viamut_meth_repl_str_gen_rd MASKED METHOD
+inv_viamut_meth_scope_dyn_gen_meth MASKED METHOD
+inv_viamut_meth_scope_dyn_gen_none ICE METHOD
+inv_viamut_meth_scope_dyn_gen_rd MASKED METHOD
+inv_viamut_meth_scope_sized_gen_meth MASKED METHOD
+inv_viamut_meth_scope_sized_gen_none ICE METHOD
+inv_viamut_meth_scope_sized_gen_rd MASKED METHOD
+inv_viamut_meth_scope_slice_gen_meth MASKED METHOD
+inv_viamut_meth_scope_slice_gen_none ICE METHOD
+inv_viamut_meth_scope_slice_gen_rd MASKED METHOD
+inv_viamut_meth_scope_str_gen_meth MASKED METHOD
+inv_viamut_meth_scope_str_gen_none ICE METHOD
+inv_viamut_meth_scope_str_gen_rd MASKED METHOD
+inv_viamut_meth_swap_dyn_gen_meth MASKED METHOD
+inv_viamut_meth_swap_dyn_gen_none ICE METHOD
+inv_viamut_meth_swap_dyn_gen_rd MASKED METHOD
+inv_viamut_meth_swap_sized_gen_meth MASKED METHOD
+inv_viamut_meth_swap_sized_gen_none ICE METHOD
+inv_viamut_meth_swap_sized_gen_rd MASKED METHOD
+inv_viamut_meth_swap_slice_gen_meth MASKED METHOD
+inv_viamut_meth_swap_slice_gen_none ICE METHOD
+inv_viamut_meth_swap_slice_gen_rd MASKED METHOD
+inv_viamut_meth_swap_str_gen_meth MASKED METHOD
+inv_viamut_meth_swap_str_gen_none ICE METHOD
+inv_viamut_meth_swap_str_gen_rd MASKED METHOD
+slicea_default_conc_bare REFUSES TRAITS
+slice_default_conc_bare REFUSES TRAITS
+str_default_conc_bare REFUSES TRAITS

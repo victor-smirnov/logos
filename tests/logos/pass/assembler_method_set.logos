@@ -58,7 +58,7 @@ fn dele_count<P: HasCount>() -> i64 { return P::count(); }
 
 fn assemble<const CFG: WritStatic>() -> QuoteItemBlob {
     unsafe {
-        let v: WView2 = wview2_from_ptr(CFG.ptr);
+        let v: WView2 = wview2_from_ptr(CFG.as_ptr());
         let arr: WAny = v.map_get(v.root(), "parts");
         let n: u64 = v.array_len(arr);
 
@@ -67,9 +67,9 @@ fn assemble<const CFG: WritStatic>() -> QuoteItemBlob {
         // JIT scope. So we open-code the (method-name → last part) walk
         // three times. Repetitive but JIT-safe; a stdlib helper will
         // fold the duplication once we package metaprog-from-stdlib.
-        let mut id_part:    Ident = Ident { ptr: 0 as *const u8, len: 0u64 };
-        let mut name_part:  Ident = Ident { ptr: 0 as *const u8, len: 0u64 };
-        let mut count_part: Ident = Ident { ptr: 0 as *const u8, len: 0u64 };
+        let mut id_part:    Ident = Ident::new("");
+        let mut name_part:  Ident = Ident::new("");
+        let mut count_part: Ident = Ident::new("");
         let mut i: i64 = (n as i64) - 1i64;
         while i >= 0i64 {
             let part: WAny = v.array_get(arr, i as u64);
@@ -78,34 +78,34 @@ fn assemble<const CFG: WritStatic>() -> QuoteItemBlob {
                 let m: u64 = v.array_len(methods);
                 let pt: WAny = v.map_get(part, "type");
                 let pt_sv: SView2 = v.get_str_view(pt);
-                let pt_id: Ident = Ident { ptr: pt_sv.ptr, len: pt_sv.len };
+                let pt_id: Ident = Ident::from_raw(pt_sv.as_ptr(), pt_sv.len());
                 let mut j: u64 = 0u64;
                 while j < m {
                     let mn: WAny = v.array_get(methods, j);
                     let mn_sv: SView2 = v.get_str_view(mn);
                     // Reverse-walk + first-match = last-wins.
-                    if mn_sv.len == 2u64
-                        && *((mn_sv.ptr as i64 + 0i64) as *const u8) == 105u8
-                        && *((mn_sv.ptr as i64 + 1i64) as *const u8) == 100u8 {
+                    if mn_sv.len() == 2u64
+                        && *((mn_sv.as_ptr() as i64 + 0i64) as *const u8) == 105u8
+                        && *((mn_sv.as_ptr() as i64 + 1i64) as *const u8) == 100u8 {
                         // "id"
-                        if id_part.len == 0u64 { id_part = pt_id; }
+                        if id_part.len() == 0u64 { id_part = pt_id; }
                     }
-                    if mn_sv.len == 4u64
-                        && *((mn_sv.ptr as i64 + 0i64) as *const u8) == 110u8
-                        && *((mn_sv.ptr as i64 + 1i64) as *const u8) == 97u8
-                        && *((mn_sv.ptr as i64 + 2i64) as *const u8) == 109u8
-                        && *((mn_sv.ptr as i64 + 3i64) as *const u8) == 101u8 {
+                    if mn_sv.len() == 4u64
+                        && *((mn_sv.as_ptr() as i64 + 0i64) as *const u8) == 110u8
+                        && *((mn_sv.as_ptr() as i64 + 1i64) as *const u8) == 97u8
+                        && *((mn_sv.as_ptr() as i64 + 2i64) as *const u8) == 109u8
+                        && *((mn_sv.as_ptr() as i64 + 3i64) as *const u8) == 101u8 {
                         // "name"
-                        if name_part.len == 0u64 { name_part = pt_id; }
+                        if name_part.len() == 0u64 { name_part = pt_id; }
                     }
-                    if mn_sv.len == 5u64
-                        && *((mn_sv.ptr as i64 + 0i64) as *const u8) == 99u8
-                        && *((mn_sv.ptr as i64 + 1i64) as *const u8) == 111u8
-                        && *((mn_sv.ptr as i64 + 2i64) as *const u8) == 117u8
-                        && *((mn_sv.ptr as i64 + 3i64) as *const u8) == 110u8
-                        && *((mn_sv.ptr as i64 + 4i64) as *const u8) == 116u8 {
+                    if mn_sv.len() == 5u64
+                        && *((mn_sv.as_ptr() as i64 + 0i64) as *const u8) == 99u8
+                        && *((mn_sv.as_ptr() as i64 + 1i64) as *const u8) == 111u8
+                        && *((mn_sv.as_ptr() as i64 + 2i64) as *const u8) == 117u8
+                        && *((mn_sv.as_ptr() as i64 + 3i64) as *const u8) == 110u8
+                        && *((mn_sv.as_ptr() as i64 + 4i64) as *const u8) == 116u8 {
                         // "count"
-                        if count_part.len == 0u64 { count_part = pt_id; }
+                        if count_part.len() == 0u64 { count_part = pt_id; }
                     }
                     j = j + 1u64;
                 }
@@ -131,10 +131,10 @@ metacall assemble::<@{
     ],
 }>();
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     if Assembled::id()    != 1i64 { return 1; }   // from PartA
     if Assembled::count() != 7i64 { return 2; }   // from PartB
     let nm: &str = Assembled::name();              // last-wins: PartB → "beta-b"
-    if nm.len() != 6i64 { return 3; }
+    if nm.len() != 6 { return 3; }
     return 0;
-}
+} }

@@ -1,0 +1,123 @@
+// ctr_point_landing_local — ADR 0020 §10 step 3 (the parity gate's price): a
+// POINT landing (`leaf_batches_at(k)`, the `where e.key == k` door) no longer
+// computes the row's ORDINAL. Its walk keeps LEAF-LOCAL coordinates with an
+// unresolved offset; the ordinal is paid for (one rank descent) only when a
+// re-landing needs it. These are the paths that READ the coordinates, each
+// against a hand-derived count over keys 0, 2, …, 1998 (val = 5·key, 8 leaves):
+//   A  forward point, first / mid / last key — 1 row, val 5k, size 1
+//   B  a missing key inside a leaf (701) and past the last key (5000) — 0 rows
+//   C  BACKWARD over a point (`land_end` + `prev_batch`) — the one row, then None
+//   D  re-land BELOW the point (`Landed::seek_key(900)` after `at(998)`) — the
+//      keys 900..998, 50 rows, val sum 5·47450; the bound is the point's ordinal
+//   E  re-land after a missing key inside a leaf (`at(701)`, then 601) — 602..700
+//   F  re-land after a key past the end (`at(5000)`, then 1990) — 1990..1998
+//   G  re-land PAST the point (`at(998)`, then 1000) — 0 rows
+//   H  the deem query, ascending and `desc` — the point's one value
+// CONTROLS (run, then reverted): an offset resolved without `- pidx` reds D
+// (exit 6); a backward pull that seeks by the local coordinate (no offset)
+// reds C (exit 5). Dropping the backward pull's landed-leaf shortcut is a COST
+// change, not a wrong answer — logos_09_ctr_leaf_descent reds on it (8 vs 7).
+package ctr_point_landing_local;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.lang.stream;
+use logos.lang.option;
+use logos.lang.result;
+use logos.mem.bt.batch;
+use logos.std.wql.wql;
+use logos.mem.collections.vec;
+
+pub container Led {
+    kind ordered_map;
+    entry { key: u64, val: u64 }
+    measure count;
+    measure max(key);
+}
+
+pub deem at_asc(m: &<typeof(Led) as CtrFamily>::Handle, k: u64) {
+    from m e where e.key == k select e.val
+}
+pub deem at_desc(m: &<typeof(Led) as CtrFamily>::Handle, k: u64) {
+    from m e where e.key == k select e.val order by e.key desc
+}
+
+const N: u64 = 1000u64;
+
+fn main() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64).unwrap();
+    let mut i: u64 = 0u64;
+    while i < N { c.insert(i * 2u64, i * 10u64).unwrap(); i = i + 1u64; }
+
+    // A
+    let ks: [u64; 3] = [0u64, 998u64, 1998u64];
+    let mut q: usize = 0;
+    while q < 3 {
+        let k: u64 = ks[q];
+        let mut s = c.leaf_batches_at(k);
+        if s.size() != 1u64 { return 1i32; }
+        let mut rows: u64 = 0u64; let mut v: u64 = 0u64;
+        loop {
+            let ob = s.next_batch();
+            if ob.is_some() { { let b = ob.unwrap(); let vc: PdtCol = b.vals(); let mut j: u64 = 0u64;
+                while j < b.len() { v = vc.at(j); rows = rows + 1u64; j = j + 1u64; } } } else { break; }
+        }
+        if rows != 1u64 || v != 5u64 * k { return 2i32; }
+        q = q + 1;
+    }
+    // B
+    let ms: [u64; 2] = [701u64, 5000u64];
+    q = 0;
+    while q < 2 {
+        let mut s = c.leaf_batches_at(ms[q]);
+        if s.size() != 0u64 { return 3i32; }
+        let mut rows: u64 = 0u64;
+        loop { let ob = s.next_batch(); if ob.is_some() { { let b = ob.unwrap(); rows = rows + b.len(); } } else { break; } }
+        if rows != 0u64 { return 4i32; }
+        q = q + 1;
+    }
+    // C
+    {
+        let mut s = c.leaf_batches_at(998u64);
+        s.land_end();
+        let mut rows: u64 = 0u64; let mut v: u64 = 0u64; let mut pulls: u64 = 0u64;
+        loop {
+            let ob = s.prev_batch();
+            if ob.is_some() { { pulls = pulls + 1u64; let b = ob.unwrap(); let vc: PdtCol = b.vals(); let mut j: u64 = 0u64;
+                while j < b.len() { v = vc.at(j); rows = rows + 1u64; j = j + 1u64; } } } else { break; }
+        }
+        if rows != 1u64 || v != 4990u64 || pulls != 1u64 { return 5i32; }
+    }
+    // D, E, F, G: (point, re-land key, expected rows, expected val sum)
+    let pt: [u64; 4] = [998u64, 701u64, 5000u64, 998u64];
+    let rl: [u64; 4] = [900u64, 601u64, 1990u64, 1000u64];
+    let er: [u64; 4] = [50u64, 50u64, 5u64, 0u64];
+    // 5·(900+…+998) = 5·47450; 5·(602+…+700) = 5·32550; 5·(1990+…+1998) = 5·9970
+    let ev: [u64; 4] = [237250u64, 162750u64, 49850u64, 0u64];
+    q = 0;
+    while q < 4 {
+        let mut s = c.leaf_batches_at(pt[q]);
+        s.seek_key(rl[q]);
+        if s.size() != er[q] { return 6i32 + (q as i32) * 10i32; }
+        let mut rows: u64 = 0u64; let mut vs: u64 = 0u64;
+        loop {
+            let ob = s.next_batch();
+            if ob.is_some() { { let b = ob.unwrap(); let vc: PdtCol = b.vals(); let mut j: u64 = 0u64;
+                while j < b.len() { vs = vs + vc.at(j); rows = rows + 1u64; j = j + 1u64; } } } else { break; }
+        }
+        if rows != er[q] || vs != ev[q] { return 7i32 + (q as i32) * 10i32; }
+        q = q + 1;
+    }
+    // H
+    let a: Vec<u64> = match at_asc(&c, 998u64) { Result::Ok(v) => { v } Result::Err(_e) => { return 50i32; } };
+    if a.len() != 1 || a.get(0) != 4990u64 { return 51i32; }
+    let d: Vec<u64> = match at_desc(&c, 998u64) { Result::Ok(v) => { v } Result::Err(_e) => { return 50i32; } };
+    if d.len() != 1 || d.get(0) != 4990u64 { return 52i32; }
+    let z: Vec<u64> = match at_desc(&c, 701u64) { Result::Ok(v) => { v } Result::Err(_e) => { return 50i32; } };
+    if z.len() != 0 { return 53i32; }
+    return 0i32;
+}

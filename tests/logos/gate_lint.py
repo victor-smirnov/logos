@@ -213,17 +213,26 @@ NOT_GATES = {
     "deem_fn_sig.sh":          "a sourced bash LIBRARY (the Deem-generated fn "
                                "head spelling, no main); the Deem gates that "
                                "source it are registered",
+    "build-jobserver.sh":      "a build entry point (ADR 0051 D8.0: `cmake --build` "
+                               "under `logosc --jobserver`); it asserts nothing. "
+                               "What it runs is gated: logos_09_jobserver (v) and "
+                               "logos_09_jobserver_stdlib",
+    "stdlib_modules.sh":       "a sourced bash LIBRARY (ADR 0050: the stdlib "
+                               "module list and each one's --extern list, no "
+                               "main); the gates that source it are registered",
     "facts_fold.sh":           "a sourced bash LIBRARY (one function, no main); "
                                "its verdict is pronounced by the three "
                                "logos_09_* census gates that source it",
-    # ADR 0028's shadow MEASUREMENT loop, not a gate. `rerun.sh` compiles a list
-    # of inputs with LOGOS_DL_SHADOW=bc and appends a census; it asserts nothing
-    # and has no pass/fail — the numbers are read by summ.py/top.py and quoted in
-    # a commit. Registering it would be a ctest test that takes ~28 minutes over
-    # 11k inputs and always exits 0. Same ground as tools/dlog's rules: it grades
-    # a measurement, not the tree.
-    "rerun.sh":                "ADR 0028 shadow-census driver: appends a census "
-                               "over an input list, asserts nothing",
+    # ADR 0048 R3: an A/B between TWO compilers (the previous commit's copy and
+    # this build). ctest has one build and no previous commit, so it cannot
+    # run it; each R3 step runs it by hand and records the result in the ADR.
+    "canon-emit-ab.sh":        "a hand-run A/B tool over two compiler copies "
+                               "(ADR 0048 R3 acceptance); ctest has no "
+                               "baseline compiler to give it",
+    # docs/perf/largelib-build-cost.md: a MEASUREMENT, not a verdict. Its
+    # callgrind pass takes hours on mem, and a timing gate was ruled out.
+    "bench-largelib.sh":       "a hand-run measurement (build cost of the large "
+                               "libraries, Ir and wall); it asserts nothing",
     # THE TWO POPULATIONS `ceiling-probe.sh` COULD NOT SEE, added 2026-08-30.
     # Same ground as ceiling-probe.sh itself: each prices ONE hypothesis over a
     # population that exists only while a probe is armed, so there is nothing
@@ -238,6 +247,11 @@ NOT_GATES = {
     "fail_text_oracle.py":     "records rc/stderr-SHA/.expected-match for the "
                                "`-L bc -L fail` fixtures under one armed probe; "
                                "the unarmed run is a baseline, not a verdict",
+    "dep_scaling.sh":          "ADR 0046 R1's scaling MEASUREMENT: builds up to "
+                               "100 synthetic archives (minutes at -j32) and prints "
+                               "Ir/ms slopes against N; it pronounces no verdict "
+                               "until ADR 0046 Rn fixes the per-archive constant "
+                               "it would gate",
     "workflow-audit.py":       "grades a workflow RUN from its transcript "
                                "(builds, poll loops, gate repeats) — it asserts "
                                "nothing about the tree",
@@ -345,8 +359,6 @@ NOT_GATES = {
     "run_wql.sh":              "peg_gen_cpp WQL cross-backend oracle; same",
     "regen.sh":                "REGENERATES the checked-in WQL/Trama parsers; a "
                                "producer, not a verdict",
-    "trama_run.sh":            "peg_gen_logos Trama behaviour oracle; same as "
-                               "run.sh",
     # Measurement instruments. They REPORT a number that is expected to move; the
     # properties of theirs that do NOT move are asserted inside them (exit 2).
     "criterion1_materialization_instrument.sh":

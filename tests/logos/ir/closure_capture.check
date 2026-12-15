@@ -1,22 +1,30 @@
-; FileCheck spec for closure_capture.logos.
+; FileCheck spec for closure_capture.logos (ADR 0053 R5, D1/D3).
 ;
-; Asserts the closure-capture lowering invariants:
-;   1. apply() takes a fat pair { fn-ptr, env-ptr } as its first argument.
-;   2. main packs both into the pair and stores the captured `offset` into
-;      the environment struct.
-;   3. A synthetic `__closure_<n>` function is emitted with the closure body,
-;      reading the captured value from the env-ptr (not as a constant).
-
-; CHECK-LABEL: define {{.*}}i32 @{{(\")?[^(]*apply[^(]*(\")?}}(ptr
-; CHECK: getelementptr { ptr, ptr }
-; CHECK: call i32 {{.*}}(ptr {{.*}}, i32
+; Asserts the closure lowering:
+;   1. main builds the closure as the struct of its captures: `offset` is read
+;      by reference, so the struct is `{ ptr }` holding the slot's address
+;      (no `{fn, env}` pair, no env cell, no drop-glue field).
+;   2. apply()'s instance (an `impl Fn` parameter, one per closure type) takes
+;      the struct by pointer and calls the type's body DIRECTLY.
+;   3. The body `__closure$<type>` takes `self` and reads the captured value
+;      through its field (not as a constant).
+;   Control: on the R4 base main stores `@__closure_<n>` into a `{ ptr, ptr }`
+;   pair and apply loads the fn pointer from it.
 
 ; CHECK-LABEL: define {{.*}}i32 @main()
-; CHECK: store i32 37, ptr
-; CHECK: store ptr @__closure_{{[0-9]+}}, ptr
+; CHECK-NOT: { ptr, ptr }
+; CHECK: store i32 37, ptr [[OFF:%[0-9]+]]
+; CHECK: getelementptr { ptr }, ptr {{%[0-9]+}}, i32 0, i32 0
+; CHECK: store ptr [[OFF]], ptr
 ; CHECK: call i32 @{{(\")?[^(]*apply[^(]*(\")?}}(ptr
 
-; CHECK-LABEL: define private {{.*}}i32 @__closure_{{[0-9]+}}(ptr
+; CHECK-LABEL: define {{.*}}i32 @{{(\")?[^(]*apply[^(]*(\")?}}(ptr
+; CHECK-NOT: getelementptr { ptr, ptr }
+; CHECK: call i32 @"__closure$cl_main$0${{[^"]*}}"(ptr %0, i32
+
+; CHECK-LABEL: define weak_odr {{.*}}i32 @"__closure$cl_main$0${{[^"]*}}"(ptr
+; CHECK: getelementptr { ptr }, ptr %0, i32 0, i32 0
+; CHECK: load ptr, ptr
 ; CHECK: load i32, ptr
 ; B-ex-01: integer + lowers to llvm.sadd.with.overflow + trap.
 ; CHECK: call {{.*}} @llvm.sadd.with.overflow.i32

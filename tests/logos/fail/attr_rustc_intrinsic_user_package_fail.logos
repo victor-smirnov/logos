@@ -1,0 +1,6 @@
+package attr_rustc_intrinsic_user_package_fail;
+// `#[rustc_intrinsic]` is internal to rustc's library (feature `intrinsics`, E0658). Logos admits it only in
+// logos.lang.*, whose wrapping arithmetic codegen expands at the call (ADR 0044 D7 reads the bit).
+#[rustc_intrinsic]
+pub fn my_add(a: i64, b: i64) -> i64 { return a; }
+fn main() -> i32 { return my_add(1, 2) as i32; }

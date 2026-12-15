@@ -1,0 +1,10 @@
+// Closed squeue row range_index_past_end_unchecked (tier 1): `&s[..i]` with `i = 4` over a slice of length 3 did not
+// panic and yielded length 3 (slice_get_range clamped `hi` to the length). Now it panics ("range end index out of
+// range for slice"). rustc 1.98.1 --edition 2021: prints `b`, panics, exit 101 (Logos: abort, 134).
+package range_index_past_end_unchecked;
+use logos.std.fmt;
+fn k(x: usize) -> usize { return x; }
+fn run() -> i32 {
+    let a: [i64; 3] = [1, 2, 3]; let s: &[i64] = &a; println!("b"); let r = &s[..k(4)]; println!("{}", r.len()); return 3;
+}
+fn main() -> i32 { return run(); }

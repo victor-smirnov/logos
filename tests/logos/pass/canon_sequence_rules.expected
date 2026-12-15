@@ -1,0 +1,36 @@
+Dna props: positional, alphabet(sym, 4), fixed_width(sym)
+Dna hir: form sequence; implicit counts(sym); search seek(counts(sym)), rank(counts(sym)), select(counts(sym)); enc sym ssrle
+Dna: sequence, sequence
+  col sym: u8 symbol ssrle
+  measure counts(sym) = Counts (implicit): commutative group ordered
+  search seek(counts(sym)) monotone single
+  search rank(counts(sym)) monotone single
+  search select(counts(sym)) monotone single
+  cfg {"kind":"sequence","alphabet":"4","symbol":<type:u8>}
+  lir family: ssrle_seq key_code=none
+  lir leaf: cow 4096 split=btfl slots=sym:ssrle kernel=ssrle4 cmp=none insert=generic
+  lir branch: cow 2048 split=btfl slots=counts:cnt,child:child kernel=cnt4,child
+Bits props: positional, alphabet(b, 2), fixed_width(b)
+Bits hir: form sequence; implicit counts(b); search seek(counts(b)), rank(counts(b)), select(counts(b)); enc b ssrle
+Bits: sequence, sequence
+  col b: u8 symbol ssrle
+  measure counts(b) = Counts (implicit): commutative group ordered
+  search seek(counts(b)) monotone single
+  search rank(counts(b)) monotone single
+  search select(counts(b)) monotone single
+  cfg {"kind":"sequence","alphabet":"2","symbol":<type:u8>}
+  lir family: ssrle_seq key_code=none
+  lir leaf: cow 4096 split=btfl slots=b:ssrle kernel=ssrle2 cmp=none insert=generic
+  lir branch: cow 2048 split=btfl slots=counts:cnt,child:child kernel=cnt2,child
+Bytes props: positional, alphabet(c, 256), fixed_width(c)
+Bytes hir: form sequence; implicit counts(c); search seek(counts(c)), rank(counts(c)), select(counts(c)); enc c ssrle
+Bytes: sequence, sequence
+  col c: u16 symbol ssrle
+  measure counts(c) = Counts (implicit): commutative group ordered
+  search seek(counts(c)) monotone single
+  search rank(counts(c)) monotone single
+  search select(counts(c)) monotone single
+  cfg {"kind":"sequence","alphabet":"256","symbol":<type:u16>}
+  lir family: ssrle_seq key_code=none
+  lir leaf: cow 4096 split=btfl slots=c:ssrle kernel=ssrle256 cmp=none insert=generic
+  lir branch: cow 2048 split=btfl slots=counts:cnt,child:child kernel=cnt256,child

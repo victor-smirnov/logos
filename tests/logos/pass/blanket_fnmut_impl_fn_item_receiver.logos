@@ -1,0 +1,12 @@
+// A blanket impl over closures and fns (`impl<F: FnMut(char) -> bool> M for F`) whose method is
+// called on a stored fn ITEM (`S { c: isa }`, `self.c.m('a')`): the receiver `&mut fn ITEM<isa>` is a
+// fn value like `&mut fn(char) -> bool` and a closure, and the call goes to the resolved symbol. It
+// reached the struct path instead (mlir_gen: "reached the struct path without a struct").
+// rustc 1.98.1: exit 3.
+package blanket_fnmut_impl_fn_item_receiver;
+trait M { fn m(&mut self, c: char) -> bool; }
+impl<F: FnMut(char) -> bool> M for F { fn m(&mut self, c: char) -> bool { return (*self)(c); } }
+struct S<C: M> { c: C }
+impl<C: M> S<C> { fn go(&mut self) -> bool { return self.c.m('a'); } }
+fn isa(c: char) -> bool { return c == 'a'; }
+fn main() -> i32 { let mut s = S { c: isa }; if s.go() { return 3; } return 1; }

@@ -72,8 +72,9 @@
 
 package logos.lang.writ.row;
 
+use logos.lang.marker;   // PhantomData (WRowBuilder<'a>)
 use logos.lang.writ.container;   // Writ, alloc_tagged, make_int, box_f64
-use logos.lang.writ.allocator;   // Allocator, allocator_alloc
+use logos.lang.writ.allocator;   // WritZone, allocator_alloc
 use logos.lang.writ.anyval;      // WAny, W_ROW, w_type_code
 use logos.lang.writ.wstring;     // WString, wstring_in_alloc — for the str column
 use logos.lang.str;              // str
@@ -81,6 +82,7 @@ use logos.lang.panic;            // panic — a wrong-type resolve is a type vio
 use logos.lang.writ.objdata;     // wod_serialize / materialize — the assembly path (S3)
 use logos.lang.writ.compactify;  // CloneRefusal — named in to_buf's signature
 use logos.lang.result;           // Result
+use logos.lang.option;           // Option — from_obj
 
 // Atom 0's low 48 bits are the presence bitmap; bits[48:63] are the span.
 const WROW_BITMAP0_MASK: u64 = 0x0000FFFFFFFFFFFFu64;
@@ -219,7 +221,8 @@ impl WRow {
 /// Scratch lives in the target arena and is indexed BY COLUMN ID; `row_finish`
 /// compacts it. Values are held in VALUE form (absolute Refs) and are lowered to
 /// at-rest form when they land in the row.
-pub struct WRowBuilder {
+/// Borrows its container for `'a`: the scratch lives in that arena.
+pub struct WRowBuilder<'a> {
     // Presence atoms in the row's OWN bit layout (48 in atom 0, 64 after), so
     // emitting them is a copy rather than a re-mapping.
     atoms: *mut u64,
@@ -228,7 +231,8 @@ pub struct WRowBuilder {
     vals: *mut WAny,
     max_span: i64,
     span: i64,
-    alloc: *mut Allocator,
+    alloc: *mut WritZone,
+    _w: PhantomData<&'a Writ>,
 }
 
 impl Writ {
@@ -236,16 +240,16 @@ impl Writ {
     /// it allocates is proportional to `max_span`, not to the number of columns
     /// actually set, and is left dead in the arena once the row is emitted.
     /// PANICS if `max_span` exceeds the 16-bit span field.
-    pub fn row_builder(self: &Writ, max_span: i64) -> WRowBuilder {
+    pub fn row_builder(self: &Writ, max_span: i64) -> WRowBuilder<'_> {
         if max_span < 0i64 || max_span > WROW_MAX_SPAN { panic("WRowBuilder: max_span outside the 16-bit column span a row can record"); }
         unsafe {
-            let a: *mut Allocator = self.allocator.get();
+            let a: *mut WritZone = self.allocator.get();
             let na: i64 = row_atoms_for_span(max_span);
             let atoms: *mut u64 = allocator_alloc(a, na * 8i64, 8i64) as *mut u64;
             let vals: *mut WAny = allocator_alloc(a, max_span * (sizeof::<WAny>() as i64), 8i64) as *mut WAny;
             let mut k: i64 = 0i64;
-            while k < na { *(atoms.add(k)) = 0u64; k = k + 1i64; }
-            return WRowBuilder { atoms: atoms, vals: vals, max_span: max_span, span: 0i64, alloc: a };
+            while k < na { *(atoms.add(k as usize)) = 0u64; k = k + 1i64; }
+            return WRowBuilder { atoms: atoms, vals: vals, max_span: max_span, span: 0i64, alloc: a, _w: PhantomData };
         }
     }
 
@@ -258,13 +262,13 @@ impl Writ {
             // Count before allocating: the object's size IS a function of the bitmap.
             let mut n: i64 = 0i64;
             let mut k: i64 = 0i64;
-            while k < m { n = n + (popcount_u64(*(b.atoms.add(k))) as i64); k = k + 1i64; }
+            while k < m { n = n + (popcount_u64(*(b.atoms.add(k as usize))) as i64); k = k + 1i64; }
             let r: *mut WRow =
                 alloc_tagged(self.allocator.get(), 8i64 * (m + n), W_ROW) as *mut WRow;
             // Atoms, with the span folded into atom 0's high 16 bits.
             k = 0i64;
             while k < m {
-                let w: u64 = *(b.atoms.add(k));
+                let w: u64 = *(b.atoms.add(k as usize));
                 *(((r as i64) + k * 8i64) as *mut u64) =
                     if k == 0i64 { (w & WROW_BITMAP0_MASK) | ((b.span as u64) << 48u64) } else { w };
                 k = k + 1i64;
@@ -275,8 +279,8 @@ impl Writ {
             let mut pos: i64 = 0i64;
             let mut col: i64 = 0i64;
             while col < b.span {
-                if (*(b.atoms.add(row_atom_of(col))) & row_bit_of(col)) != 0u64 {
-                    *(row_slot(r as *const WRow, pos)) = *(b.vals.add(col));
+                if (*(b.atoms.add(row_atom_of(col) as usize)) & row_bit_of(col)) != 0u64 {
+                    *(row_slot(r as *const WRow, pos)) = *(b.vals.add(col as usize));
                     pos = pos + 1i64;
                 }
                 col = col + 1i64;
@@ -305,35 +309,35 @@ impl Writ {
     }
 }
 
-impl WRowBuilder {
+impl WRowBuilder<'_> {
     /// Sets column `col` to `v`, extending the row's span when `col` is its new
     /// maximum. Setting the same column twice keeps the last value. A null `v` is
     /// stored as a PRESENT null — use it deliberately; simply not setting a
     /// column is what makes it absent, and absent costs nothing.
     /// PANICS when `col` is outside the builder's declared span.
-    pub fn set(self: &mut WRowBuilder, col: i64, v: WAny) {
+    pub fn set(&mut self, col: i64, v: WAny) {
         if col < 0i64 || col >= self.max_span { panic("WRowBuilder::set: column ID outside the builder's declared max_span"); }
         unsafe {
             let k: i64 = row_atom_of(col);
-            *(self.atoms.add(k)) = *(self.atoms.add(k)) | row_bit_of(col);
-            *(self.vals.add(col)) = v;
+            *(self.atoms.add(k as usize)) = *(self.atoms.add(k as usize)) | row_bit_of(col);
+            *(self.vals.add(col as usize)) = v;
         }
         if col + 1i64 > self.span { self.span = col + 1i64; }
     }
 
     /// Sets column `col` to an integer (inline Pod when it fits i56, else boxed).
-    pub fn set(self: &mut WRowBuilder, col: i64, v: i64) { unsafe { let z: *mut Allocator = self.alloc; self.set(col, make_int(z, v)); } }
+    pub fn set(&mut self, col: i64, v: i64) { unsafe { let z: *mut WritZone = self.alloc; self.set(col, make_int(z, v)); } }
     /// Sets column `col` to a boolean (inline Pod).
-    pub fn set(self: &mut WRowBuilder, col: i64, v: bool) { self.set(col, WAny::from(v)); }
+    pub fn set(&mut self, col: i64, v: bool) { self.set(col, WAny::from(v)); }
     /// Sets column `col` to an `f64`, boxed into the row's arena.
-    pub fn set(self: &mut WRowBuilder, col: i64, v: f64) { unsafe { let z: *mut Allocator = self.alloc; self.set(col, box_f64(z, v)); } }
+    pub fn set(&mut self, col: i64, v: f64) { unsafe { let z: *mut WritZone = self.alloc; self.set(col, box_f64(z, v)); } }
     /// Sets column `col` to a string, interned into the row's arena.
-    pub fn set(self: &mut WRowBuilder, col: i64, v: &str) {
-        unsafe { let z: *mut Allocator = self.alloc; self.set(col, WAny::ref_to(wstring_in_alloc(z, v) as *const u8)); }
+    pub fn set(&mut self, col: i64, v: &str) {
+        unsafe { let z: *mut WritZone = self.alloc; self.set(col, WAny::ref_to(wstring_in_alloc(z, v) as *const u8)); }
     }
 
     /// Returns the span accumulated so far (highest column set + 1).
-    pub fn span(self: &WRowBuilder) -> i64 { return self.span; }
+    pub fn span(&self) -> i64 { return self.span; }
 }
 
 impl WAny {
@@ -345,7 +349,7 @@ impl WAny {
 
     /// Resolves a Ref `WAny` to a borrowed `&WRow`. Check `is_row()` first.
     /// PANICS if this is not a Ref to a `W_ROW` object.
-    pub fn as_row<'a>(self: WAny) -> &'a WRow {
+    pub fn as_row<'a>(self: WAny<'a>) -> &'a WRow {
         if !self.is_row() { panic("WAny::as_row: the WAny is not a Ref to a W_ROW object — check is_row() first"); }
         return unsafe { &*(self.resolve() as *const WRow) };
     }
@@ -405,8 +409,8 @@ pub struct RowRef<'a> {
 /// same reason and recomputes its pointer in `as_ptr`; this follows it.
 ///
 /// The offset is stable: segments are heap blocks reached through the
-/// `Allocator`, so moving the `Writ` VALUE does not move the bytes. Dropping a
-/// `RowBuf` drops its `Writ`, whose `Allocator` frees every segment (measured
+/// `WritZone`, so moving the `Writ` VALUE does not move the bytes. Dropping a
+/// `RowBuf` drops its `Writ`, whose `WritZone` frees every segment (measured
 /// under valgrind: an arena built and dropped with no explicit free leaks
 /// nothing, while a deliberate leak in the same build IS reported, so the
 /// instrument was not merely silent).
@@ -461,7 +465,7 @@ impl<'a> RowRef<'a> {
                 // (`od.len() + 64`) is meant to make this unreachable; the check
                 // is here because "meant to" is not a measurement.
                 unsafe {
-                    let a: *mut Allocator = d.allocator.get();
+                    let a: *mut WritZone = d.allocator.get();
                     if (*a).head != (*a).current { panic("RowBuf::to_buf: the assembled row did not fit one segment — the offset would not address it"); }
                 }
                 return Result::Ok(RowBuf { doc: d, off: off });
@@ -469,6 +473,10 @@ impl<'a> RowRef<'a> {
         }
     }
 }
+
+/// A row read in place at `p`, the root of a row object in a tagless run
+/// (a container cell). The caller vouches that the bytes live for `'a`.
+pub unsafe fn row_ref_at<'a>(p: *const u8) -> RowRef<'a> { return RowRef { r: &*(p as *const WRow) }; }
 
 impl RowBuf {
     /// The owned row, resolved from the arena base and this buffer's offset —
@@ -489,4 +497,13 @@ impl RowBuf {
     /// Borrows this owned row back as a `RowRef` — the direction that costs
     /// nothing, and the reason the two types share every accessor name.
     pub fn as_ref(self: &RowBuf) -> RowRef { return RowRef { r: self.row() }; }
+
+    /// The owning form of a row read out of a container (ADR 0027 S6/S7): the
+    /// object's arena becomes this buffer's, no copy. None when the object is
+    /// not a row.
+    pub static fn from_obj(od: WritObjectData) -> Option<RowBuf> {
+        if od.tag() != W_ROW { return Option::None; }
+        let (d, off) = od.into_arena();
+        return Option::Some(RowBuf { doc: d, off: off });
+    }
 }

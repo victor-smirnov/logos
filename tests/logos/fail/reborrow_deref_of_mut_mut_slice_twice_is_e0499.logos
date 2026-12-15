@@ -1,0 +1,23 @@
+// `*m` at `m: &mut &mut [i64]` / `&mut &mut dyn Tr` is reborrowed at a `&mut [i64]` / `&mut dyn Tr`
+// formal, so two of them in one call are two live `&mut` onto one place (E0499), and a write
+// through `m` while the first is live is refused (E0503). rustc 1.98.1 refuses all three.
+package reborrow_deref_of_mut_mut_slice_twice_is_e0499;
+pub trait Tr { fn bump(&mut self); }
+impl Tr for i64 { fn bump(&mut self) { *self += 1; } }
+fn two(a: &mut [i64], b: &mut [i64]) { a[0] += b[0]; }
+fn twod(a: &mut dyn Tr, b: &mut dyn Tr) { a.bump(); b.bump(); }
+fn one(a: &mut [i64]) -> &mut i64 { return &mut a[0]; }
+fn main() -> i32 {
+    let mut a = [1i64, 2];
+    let mut s: &mut [i64] = &mut a;
+    let m = &mut s;
+    two(*m, *m);
+    let mut x = 5i64;
+    let mut d: &mut dyn Tr = &mut x;
+    let md = &mut d;
+    twod(*md, *md);
+    let r = one(*m);
+    m[1] = 0;
+    *r += 1;
+    return 0;
+}

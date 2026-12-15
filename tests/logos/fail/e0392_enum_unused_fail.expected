@@ -1,0 +1,1 @@
+[enum E]: type parameter `T` is never used (E0392)

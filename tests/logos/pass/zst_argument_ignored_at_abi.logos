@@ -1,0 +1,10 @@
+// A zero-sized argument is ignored at the ABI (rustc's PassMode::Ignore): `fn take_g(_g: G, x: i64)` with
+// `struct G;` is `(i64 %x)`, no parameter for `G` (ADR 0056 R3, D7 (c); was squeue zst_argument_passed_as_ptr_ir).
+// rustc 1.98.1 --edition 2021: exit 0.
+package zst_argument_ignored_at_abi;
+struct G;
+fn take_g(_g: G, x: i64) -> i64 { x + 1 }
+fn main() -> i32 {
+    if take_g(G, 4) != 5 { return 1; }
+    return 0;
+}

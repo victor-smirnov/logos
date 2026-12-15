@@ -1,0 +1,51 @@
+// A factory family named only by a library alias: `logos.lcm.canon.queue`
+// declares `pub type QueueLog = CtrClass<@{ … }>`, and this unit — which
+// spells no `@{ … }` of its own — creates it. The consumer's factory drain
+// needs the alias's CFG document and the type of its `<type:i64>` slot, both
+// written by the library's compile; before, the first was dropped by a
+// metaprog round's loan of the sema cache ("no captured CFG document") and
+// the second never reached the archive (Canon's MIR read `<type:>`).
+//
+// Expected by hand: Q = QueueClass<QueueLog, u64>; batch 1 = {+7, +9},
+// batch 2 = {-7}; version 2, since 1 = {7:-1}. A raw QueueLog container is
+// created beside it, and Q's format is QueueLog's.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.lcm.canon.queue;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.lang.rc;
+use logos.lang.result;
+use logos.mem.string;
+use logos.mem.collections.zset;
+use logos.std.io;
+
+type Q = QueueClass<QueueLog, u64>;
+
+fn z(rows: &[(u64, i64)]) -> Delta<u64> {
+    let mut d: Delta<u64> = ZSet::<u64>::new();
+    for r in rows { d.insert(r.0, r.1); }
+    return d;
+}
+
+fn run_all() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let s: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut q = create_ctr::<Q>(&s, 1u64).unwrap();
+    if q.push_batch(&z(&[(7u64, 1i64), (9u64, 1i64)])).unwrap() != 1u64 { return 2i32; }
+    if q.push_batch(&z(&[(7u64, -1i64)])).unwrap() != 2u64 { return 3i32; }
+    if q.version() != 2u64 || !q.delta_since(1u64).eq_zset(&z(&[(7u64, -1i64)])) { return 4i32; }
+    let _log = create_ctr::<QueueLog>(&s, 2u64).unwrap();
+    if <Q as CtrFamily>::format_hash() != <QueueLog as CtrFamily>::format_hash() { return 5i32; }
+    println_string(&String::from("Q at 2, since 1 = {7:-1}; a raw QueueLog beside it; one format"));
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let rc: i32 = run_all();
+    if rc != 0i32 { eprintln_string(&String::from("FAIL ctr_family_alias_from_library")); return 1i32; }
+    return 0i32;
+}

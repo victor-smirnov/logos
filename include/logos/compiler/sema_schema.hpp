@@ -72,6 +72,15 @@ inline constexpr Key TYPE_UID          {"TYPE_UID",        20}; // TypeUID datat
 // "this type has no known env" apart from "its env is empty".
 inline constexpr Key CLOSURE_CAPTURES  {"CLOSURE_CAPTURES", 21}; // Array<RelPtr<LogosType>>
 
+// ADR 0045 R5j: an archive type's index in its archive's type table (LR_TYPES).
+inline constexpr Key TYPE_RID          {"TYPE_RID",        22}; // i64
+
+// A type of another archive (schema CAT_TYPE_IMPORT): its home and its TYPE_RID there.
+namespace type_import {
+inline constexpr Key MODULE            {"MODULE",           0}; // Varchar
+inline constexpr Key RID               {"RID",              1}; // i64
+}
+
 // ── TraitBound keys ────────────────────────────────────────────────────────
 //
 // TraitBound lives in its own TinyObjectMap with schema_type_code derived from

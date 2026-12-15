@@ -1,0 +1,13 @@
+// ADR 0059 X4 / ADR 0062 R7e-2b-2: an EL string literal in a trama! template
+// whose escape is outside Rust's set (`\q`) is refused at the template,
+// positioned; the Writ/C++ interpreter refuses the same literal at render
+// (writ_exerciser_trama_render).
+package test;
+use logos.std.wql.trama_render;
+use logos.std.wql.el;
+use logos.mem.string;
+use logos.lang.str;
+use logos.lang.result;
+struct S { pub n: i64 }
+resource r = trama!(s: &S){`{{ "a\qb" }} {{ s.n }}`};
+fn main() -> i32 { return 0i32; }

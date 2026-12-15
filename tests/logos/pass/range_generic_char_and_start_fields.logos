@@ -1,0 +1,15 @@
+// Ranges are Rust's generic Range<T> over any Step type: char bounds (`'a'..='e'`, `('a'..'d').rev()`), the pub
+// `start` / `end` fields, RangeInclusive's `start()` / `end()`; rustc runs the twin and exits 26.
+package range_generic_char_and_start_fields;
+fn main() -> i32 {
+    let mut n: i32 = 0;
+    for c in 'a'..='e' { n = n + 1; }
+    let r = 3u32..9u32;
+    let s = r.start + r.end;
+    let ri = 2i64..=7i64;
+    let t = *ri.start() + *ri.end();
+    let mut back: u32 = 0;
+    for c in ('a'..'d').rev() { back = back * 10 + (c as u32 - 96); }
+    if !('a'..'z').contains(&'q') { return 99; }
+    return n + s as i32 + t as i32 + back as i32 - 321;
+}

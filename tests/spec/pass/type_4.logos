@@ -174,15 +174,15 @@ fn main() -> i64 {
     // @rule type.ptr.dyn-is-fat
     // `*const dyn Tr` (immediate dyn pointee) canonicalises to the inline fat
     // {data,vtable} TraitObject — 16 bytes, like `&dyn Tr`.
-    if sizeof::<*const dyn Tr>() != 16i64 { return 18; }
-    if sizeof::<*mut dyn Tr>() != 16i64 { return 19; }
+    if sizeof::<*const dyn Tr>() != 16 { return 18; }
+    if sizeof::<*mut dyn Tr>() != 16 { return 19; }
 
     // @rule type.ref.canonicalize-unsized-pointee
     // `&[U]` folds to a fat Slice {data,len} (16B) and `&str` (str pointee) is
     // treated as `&[u8]`, also folding to a 16B Slice; `&i64` stays a thin 8B ref.
-    if sizeof::<&[i64]>() != 16i64 { return 20; }
-    if sizeof::<&str>() != 16i64 { return 21; }
-    if sizeof::<&i64>() != 8i64 { return 22; }
+    if sizeof::<&[i64]>() != 16 { return 20; }
+    if sizeof::<&str>() != 16 { return 21; }
+    if sizeof::<&i64>() != 8 { return 22; }
 
     return 0;
 }

@@ -1,0 +1,5 @@
+// `<Vec<i64> as Nope>::nope()`: the self type must implement the named trait (rustc E0277).
+package qualified_path_generic_self_type_unimpl_fail;
+use logos.mem.collections.vec;
+trait Nope { fn nope() -> i64; }
+fn main() -> i32 { return <Vec<i64> as Nope>::nope() as i32; }

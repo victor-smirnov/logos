@@ -1,0 +1,13 @@
+// ADR 0066 R4: `PdtHolder` owns its block (Drop frees it), and its buffer is handed out borrowed —
+// `view(&self) -> PdtBuf<'_>`. It was a `pub buf: PdtBuf` field (PdtBuf is Copy), so safe code could keep a copy
+// past the holder's drop. A view returned past the holder is refused (rustc E0515 shape).
+package pdt_holder_buffer_outlives_holder_fail;
+use logos.mem.pkd.pdtbuf;
+use logos.mem.collections.vec;
+fn mk() -> PdtBuf<'static> {
+    let d: PdtDescr = pdt_descr_fse(1u32, 8u32, 0u32, false);
+    let none: Vec<u64> = Vec::<u64>::new();
+    let h: PdtHolder = pdt_holder_create(&d, 4u64, &none);
+    return h.view();
+}
+fn main() -> i32 { let b: PdtBuf = mk(); return b.size() as i32; }

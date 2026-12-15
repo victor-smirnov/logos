@@ -25,6 +25,8 @@ inline constexpr uint64_t CAT_LIR_STMT = 0x0004ULL << CATEGORY_SHIFT;
 inline constexpr uint64_t CAT_LIR_PAT  = 0x0005ULL << CATEGORY_SHIFT;
 inline constexpr uint64_t CAT_SYMBOLS  = 0x0006ULL << CATEGORY_SHIFT;
 inline constexpr uint64_t CAT_DIAG     = 0x0007ULL << CATEGORY_SHIFT;
+inline constexpr uint64_t CAT_TYPE_IMPORT = 0x0008ULL << CATEGORY_SHIFT;   // a type whose home is another archive
+inline constexpr uint64_t CAT_COMMAND  = 0x0009ULL << CATEGORY_SHIFT;   // an interface method's command (ADR 0064 I2)
 
 constexpr uint64_t ast(int32_t code)       { return CAT_AST      | uint64_t(uint32_t(code)); }
 constexpr uint64_t type(int32_t kind)      { return CAT_TYPE     | uint64_t(uint32_t(kind)); }

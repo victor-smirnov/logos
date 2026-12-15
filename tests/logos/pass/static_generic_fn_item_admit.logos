@@ -1,0 +1,27 @@
+// A generic fn item in a const or static initializer is its instance (rustc): turbofish or inferred from the
+// declared fn-pointer type, two instances of one fn, an associated fn of a generic type, a bound-carrying fn,
+// an array of them, a trait-dispatching instance, several type arguments. rustc 1.98.1 --edition 2021: stdout below.
+package static_generic_fn_item_admit;
+use logos.std.fmt; use logos.lang.ops;
+fn idf<T>(t: T) -> T { return t; }
+fn dbl<T: Copy + Add<Output = T>>(t: T) -> T { return t + t; }
+fn pick<T, U>(t: T, _u: U) -> T { return t; }
+struct Wr<T> { t: T }
+impl<T> Wr<T> { fn mk(t: T) -> Wr<T> { return Wr { t: t }; } }
+trait Tr { fn f(x: i64) -> i64; }
+struct A;
+impl Tr for A { fn f(x: i64) -> i64 { return x + 1; } }
+fn call<T: Tr>(x: i64) -> i64 { return T::f(x); }
+static F: fn(i64) -> i64 = idf::<i64>;
+const G: fn(i64) -> i64 = idf::<i64>;
+static H: fn(i64) -> i64 = idf;
+static I32: fn(i32) -> i32 = idf::<i32>;
+static MK: fn(i64) -> Wr<i64> = Wr::<i64>::mk;
+static FS: [fn(i64) -> i64; 2] = [idf::<i64>, dbl::<i64>];
+static CA: fn(i64) -> i64 = call::<A>;
+static PK: fn(i64, bool) -> i64 = pick::<i64, bool>;
+fn main() {
+    let g = G;
+    println!("{} {} {} {} {}", F(11), G(12), g(13), H(14), I32(15));
+    println!("{} {} {} {} {}", MK(16).t, FS[0](3), FS[1](7), CA(17), PK(21, true));
+}

@@ -1,0 +1,1 @@
+array_len: `[u8]` is a slice: it has no static length

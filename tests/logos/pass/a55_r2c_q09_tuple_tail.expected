@@ -1,0 +1,6 @@
+exit: 0
+stdout:
+alloc 8
+dealloc 8
+got 1 5
+drop D1

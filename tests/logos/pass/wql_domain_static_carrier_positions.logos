@@ -136,9 +136,9 @@ fn main() -> i32 {
     // 2 → NO row clears it and the answer is EMPTY.
     let a: Vec<i64> = match pos_where(&rs[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 10i32; } };
-    if a.len() != 2i64    { return 11i32; }
-    if a.get(0i64) != 1i64 { return 12i32; }
-    if a.get(1i64) != 2i64 { return 13i32; }
+    if a.len() != 2    { return 11i32; }
+    if a.get(0) != 1i64 { return 12i32; }
+    if a.get(1) != 2i64 { return 13i32; }
 
     // ══ C. THE COMPUTED GROUP KEY ═══════════════════════════════════════════
     // Three one-row groups either way, so the COUNT proves nothing and the
@@ -151,10 +151,10 @@ fn main() -> i32 {
     // values by the three comparisons.
     let c: Vec<u64> = match pos_gkey(&rs[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 20i32; } };
-    if c.len() != 3i64                       { return 21i32; }
-    if c.get(0i64) != 2u64                   { return 22i32; }
-    if c.get(1i64) != 3074457345618258602u64 { return 23i32; }
-    if c.get(2i64) != 6148914691236517205u64 { return 24i32; }
+    if c.len() != 3                       { return 21i32; }
+    if c.get(0) != 2u64                   { return 22i32; }
+    if c.get(1) != 3074457345618258602u64 { return 23i32; }
+    if c.get(2) != 6148914691236517205u64 { return 24i32; }
 
     // ══ D. `having` OVER AN AGGREGATE OF A COMPUTED ARGUMENT ════════════════
     // One group. 6148914691236517205 + 3074457345618258602 + 2
@@ -165,8 +165,8 @@ fn main() -> i32 {
     // reading sums to −3074457345618258600, fails `> 1e18`, and answers EMPTY.
     let d: Vec<u64> = match pos_having(&rs[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 30i32; } };
-    if d.len() != 1i64                       { return 31i32; }
-    if d.get(0i64) != 9223372036854775809u64 { return 32i32; }
+    if d.len() != 1                       { return 31i32; }
+    if d.get(0) != 9223372036854775809u64 { return 32i32; }
 
     // ══ E. A TERNARY IN A PROJECTION ════════════════════════════════════════
     // `p` is 1 on rows 1 and 2 (then-branch, the quotient) and 0 on row 3
@@ -174,10 +174,10 @@ fn main() -> i32 {
     // is not a disguised one-armed expression.
     let e: Vec<u64> = match pos_tern(&rs[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 40i32; } };
-    if e.len() != 3i64                       { return 41i32; }
-    if e.get(0i64) != 6148914691236517205u64 { return 42i32; }   // signed: 0
-    if e.get(1i64) != 3074457345618258602u64 { return 43i32; }   // signed: negative
-    if e.get(2i64) != 7u64                   { return 44i32; }
+    if e.len() != 3                       { return 41i32; }
+    if e.get(0) != 6148914691236517205u64 { return 42i32; }   // signed: 0
+    if e.get(1) != 3074457345618258602u64 { return 43i32; }   // signed: negative
+    if e.get(2) != 7u64                   { return 44i32; }
 
     // ══ F. A BOOL CELL IN A PROJECTION ══════════════════════════════════════
     // The compare is the SAME one block A's filter uses, read out as a value
@@ -185,10 +185,10 @@ fn main() -> i32 {
     // shape asked of the two consumers that could disagree.
     let f: Vec<bool> = match pos_bool(&rs[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 50i32; } };
-    if f.len() != 3i64 { return 51i32; }
-    if !f.get(0i64)    { return 52i32; }    // signed: false
-    if !f.get(1i64)    { return 53i32; }    // signed: false
-    if f.get(2i64)     { return 54i32; }    // 2 > 1e18 is false under BOTH
+    if f.len() != 3 { return 51i32; }
+    if !f.get(0)    { return 52i32; }    // signed: false
+    if !f.get(1)    { return 53i32; }    // signed: false
+    if f.get(2)     { return 54i32; }    // 2 > 1e18 is false under BOTH
 
     // ══ H. THE COMPUTED JOIN KEY ════════════════════════════════════════════
     // ⚠ THE DECOY IS WHAT MAKES THIS A MEASUREMENT. `y.k = 0` is what row 1's
@@ -201,8 +201,8 @@ fn main() -> i32 {
     ];
     let h: Vec<(i64, i64)> = match pos_join(&rs[..], &ys[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 60i32; } };
-    if h.len() != 1i64 { return 61i32; }
-    let h0: (i64, i64) = h.get(0i64);
+    if h.len() != 1 { return 61i32; }
+    let h0: (i64, i64) = h.get(0);
     if h0.0 != 1i64  { return 62i32; }
     if h0.1 != 77i64 { return 63i32; }
 
@@ -213,10 +213,10 @@ fn main() -> i32 {
     // −3074457345618258602 and 2 and every answer is 0.
     let i: Vec<i64> = match pos_udfarg(&rs[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 64i32; } };
-    if i.len() != 3i64     { return 65i32; }
-    if i.get(0i64) != 1i64 { return 66i32; }
-    if i.get(1i64) != 1i64 { return 67i32; }
-    if i.get(2i64) != 0i64 { return 68i32; }
+    if i.len() != 3     { return 65i32; }
+    if i.get(0) != 1i64 { return 66i32; }
+    if i.get(1) != 1i64 { return 67i32; }
+    if i.get(2) != 0i64 { return 68i32; }
 
     // ══ M. DEDUP OVER A COMPUTED KEY ════════════════════════════════════════
     // The bit-exact tier: equality and dedup do not consult an ORDER, so this
@@ -232,31 +232,31 @@ fn main() -> i32 {
     ];
     let m: Vec<u64> = match pos_dist(&rd[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 70i32; } };
-    if m.len() != 3i64                       { return 71i32; }
-    if m.get(0i64) != 6148914691236517205u64 { return 72i32; }
-    if m.get(1i64) != 3074457345618258602u64 { return 73i32; }
-    if m.get(2i64) != 2u64                   { return 74i32; }
+    if m.len() != 3                       { return 71i32; }
+    if m.get(0) != 6148914691236517205u64 { return 72i32; }
+    if m.get(1) != 3074457345618258602u64 { return 73i32; }
+    if m.get(2) != 2u64                   { return 74i32; }
 
     // ══ X. THE SIGNED CONTROLS — the same 64 bits, the other tower ══════════
     // If the wrapped key were applied to the integer CLASS rather than per
     // type, every one of these would move. `v` holds exactly the bits `u` does.
     let x1: Vec<i64> = match sgn_where(&rs[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 80i32; } };
-    if x1.len() != 0i64 { return 81i32; }   // no signed quotient clears 1e18
+    if x1.len() != 0 { return 81i32; }   // no signed quotient clears 1e18
 
     let x2: Vec<i64> = match sgn_gkey(&rs[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 82i32; } };
-    if x2.len() != 3i64                        { return 83i32; }
-    if x2.get(0i64) != -3074457345618258602i64 { return 84i32; }
-    if x2.get(1i64) != 0i64                    { return 85i32; }
-    if x2.get(2i64) != 2i64                    { return 86i32; }
+    if x2.len() != 3                        { return 83i32; }
+    if x2.get(0) != -3074457345618258602i64 { return 84i32; }
+    if x2.get(1) != 0i64                    { return 85i32; }
+    if x2.get(2) != 2i64                    { return 86i32; }
 
     let x3: Vec<bool> = match sgn_bool(&rs[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 87i32; } };
-    if x3.len() != 3i64 { return 88i32; }
-    if x3.get(0i64)     { return 89i32; }
-    if x3.get(1i64)     { return 90i32; }
-    if x3.get(2i64)     { return 91i32; }
+    if x3.len() != 3 { return 88i32; }
+    if x3.get(0)     { return 89i32; }
+    if x3.get(1)     { return 90i32; }
+    if x3.get(2)     { return 91i32; }
 
     return 0i32;
 }

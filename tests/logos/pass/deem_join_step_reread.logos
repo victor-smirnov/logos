@@ -85,7 +85,7 @@ pub deem q_selfstep(xs: &[Bound], d: &Dup) {
 
 fn main() -> i32 {
     let d: Dup = Dup { n: 5i64 };
-    let mut xs: Vec<Bound> = vec_new::<Bound>();
+    let mut xs: Vec<Bound> = Vec::<Bound>::new();
     xs.push(Bound { k: 1i64 });
     xs.push(Bound { k: 2i64 });
     xs.push(Bound { k: 1i64 });     // asks for key 1 a SECOND time
@@ -95,28 +95,28 @@ fn main() -> i32 {
     let r: Vec<(i64, i64)> = match q_dup(xs.as_slice(), &d)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
     // x.k=1 → 10,11,12 · x.k=2 → 20 · x.k=1 → 10,11,12
-    if r.len() != 7i64 { return 2i32; }
-    if r.get(0i64).1 != 10i64 { return 3i32; }
-    if r.get(1i64).1 != 11i64 { return 4i32; }
-    if r.get(2i64).1 != 12i64 { return 5i32; }
-    if r.get(3i64).1 != 20i64 { return 6i32; }
-    if r.get(4i64).1 != 10i64 { return 7i32; }
-    if r.get(5i64).1 != 11i64 { return 8i32; }
-    if r.get(6i64).1 != 12i64 { return 9i32; }
+    if r.len() != 7 { return 2i32; }
+    if r.get(0).1 != 10i64 { return 3i32; }
+    if r.get(1).1 != 11i64 { return 4i32; }
+    if r.get(2).1 != 12i64 { return 5i32; }
+    if r.get(3).1 != 20i64 { return 6i32; }
+    if r.get(4).1 != 10i64 { return 7i32; }
+    if r.get(5).1 != 11i64 { return 8i32; }
+    if r.get(6).1 != 12i64 { return 9i32; }
     // ONE pass, for three bound rows.
     unsafe { if PULLED != 5i64 { return 10i32; } }
 
     // ── The same rel named by TWO steps ─────────────────────────────────────
-    let mut ys: Vec<Bound> = vec_new::<Bound>();
+    let mut ys: Vec<Bound> = Vec::<Bound>::new();
     ys.push(Bound { k: 1i64 });
     unsafe { PULLED = 0i64; }
     let r2: Vec<(i64, i64)> = match q_selfstep(ys.as_slice(), &d)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 11i32; } };
     // Key 1 has three rows on each side ⇒ nine pairs. A streamed step here
     // would give ZERO — the second build reads an iterator the first spent.
-    if r2.len() != 9i64 { return 12i32; }
-    if r2.get(0i64).0 != 10i64 || r2.get(0i64).1 != 10i64 { return 13i32; }
-    if r2.get(8i64).0 != 12i64 || r2.get(8i64).1 != 12i64 { return 14i32; }
+    if r2.len() != 9 { return 12i32; }
+    if r2.get(0).0 != 10i64 || r2.get(0).1 != 10i64 { return 13i32; }
+    if r2.get(8).0 != 12i64 || r2.get(8).1 != 12i64 { return 14i32; }
     // Drained ONCE into the landing; both indexes are built over that landing.
     // (S3b made the landing a `Buffer<(i64, i64)>` rather than a `Vec` — this
     // count is about the SOURCE being pulled once, so it does not move with the

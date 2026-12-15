@@ -36,14 +36,14 @@ fn main() -> i32 {
     ];
 
     let s: Vec<i64> = senior(&emps[..], &depts[..]).unwrap();
-    if s.len() != 2i64      { return 1i32; }
-    if s.get(0i64) != 50i64 { return 2i32; }
-    if s.get(1i64) != 70i64 { return 3i32; }
+    if s.len() != 2      { return 1i32; }
+    if s.get(0) != 50i64 { return 2i32; }
+    if s.get(1) != 70i64 { return 3i32; }
 
     // Complement via the anti tier: exactly the non-senior salaries.
     let u: Vec<i64> = unranked(&emps[..], &depts[..]).unwrap();
-    if u.len() != 2i64      { return 4i32; }
-    if u.get(0i64) != 60i64 { return 5i32; }
-    if u.get(1i64) != 99i64 { return 6i32; }
+    if u.len() != 2      { return 4i32; }
+    if u.get(0) != 60i64 { return 5i32; }
+    if u.get(1) != 99i64 { return 6i32; }
     return 0i32;
 }

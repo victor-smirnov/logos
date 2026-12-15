@@ -25,27 +25,30 @@ fn main() -> i32 {
     let h: *mut u8 = s1.node_alloc(4096u32, 2u32);
     if unsafe { node_snapshot(h) } != 1u64 { return 2i32; }   // stamps the skip key
     if unsafe { node_rc(h) } != 1u32 { return 3i32; }          // alloc = one parent ref
-    if s1.inc_rc(h) != 2u32 { return 4i32; }
-    if s1.dec_rc(h) != 1u32 { return 5i32; }
-    if s1.child_ref_of(h) != (h as u64) { return 6i32; }       // u64 child ref = address
-    if s1.get_child(s1.child_ref_of(h)) != h { return 7i32; }  // roundtrips
-    if s1.cow_needed(h) { return 8i32; }                       // stamped with s1 → no clone
+    if unsafe { s1.inc_rc(h) } != 2u32 { return 4i32; }
+    if unsafe { s1.dec_rc(h) } != 1u32 { return 5i32; }
+    if unsafe { s1.child_ref_of(h) } == 0u64 { return 6i32; }             // a u64 child ref (a cell, not an address)
+    if unsafe { s1.get_child(unsafe { s1.child_ref_of(h) }) } != h { return 7i32; }  // roundtrips
+    if unsafe { s1.cow_needed(h) } { return 8i32; }                       // stamped with s1 → no clone
 
+    // The fork is a quiescent point (ADR 0040 D6): keep h's id across it, not
+    // its address.
+    let hc: u64 = unsafe { s1.child_ref_of(h) };
     let mut s2: MemorySnapshot = store_fork(&mut store);
     if s2.snapshot_id() != 2u64 { return 9i32; }
-    if !s2.cow_needed(h) { return 10i32; }                     // h frozen for s2 → must clone
-    s1.node_free(h);
+    if !unsafe { s2.cow_needed(s1.get_child(hc)) } { return 10i32; }      // h frozen for s2 → must clone
+    unsafe { s1.node_free(s1.get_child(hc)) };
 
     // ── (2) directory + multi-container fork/commit refcounting ───────────
     let mut s0: MemorySnapshot = store_fork(&mut store);                 // id 3, empty dir
     let a: *mut u8 = s0.node_alloc(4096u32, 2u32);             // container 7 root (leaf)
     let b: *mut u8 = s0.node_alloc(4096u32, 2u32);             // container 9 root (leaf)
-    s0.set_root(7u64, a, 0u32);
-    s0.set_root(9u64, b, 0u32);
+    unsafe { s0.set_root(7u64, a, 0u32) };
+    unsafe { s0.set_root(9u64, b, 0u32) };
     if !s0.has_ctr(7u64) || !s0.has_ctr(9u64) { return 11i32; }
     if s0.root_of(7u64).root != a || s0.root_of(9u64).level != 0u32 { return 12i32; }
 
-    s0.commit();                                         // master tip → s0; NO tree transfer
+    s0.commit().unwrap();                                         // master tip → s0; NO tree transfer
     if unsafe { node_rc(a) } != 1u32 { return 13i32; }         // the directory leaf owns a alone
     if unsafe { node_rc(b) } != 1u32 { return 14i32; }
 
@@ -54,7 +57,9 @@ fn main() -> i32 {
     // The directory is a CoW container now: fork SHARES it (one inc_rc on the
     // dir_root), so the container roots are NOT bumped — a stays rc 1. The share
     // is realized lazily (per touched leaf) only when sf mutates the directory.
-    if unsafe { node_rc(a) } != 1u32 { return 16i32; }
+    // The fork is a quiescent point (ADR 0040 D6): `a` is not held across it,
+    // so the root is found again through the directory.
+    if unsafe { node_rc(sf.root_of(7u64).root) } != 1u32 { return 16i32; }
     // Drop model: sf's dir_root share returns when its WRAPPER closes; s0 is
     // committed, released at store EOL — ONE tree_release(dir_root) cascades to
     // a and b. valgrind's zero-leak verdict pins the balance.
@@ -97,11 +102,11 @@ fn main() -> i32 {
             Result::Err(_e) => { return 20i32; }
         };
         let mut cb2: PdtBuf = pdtbuf_adopt((*pa).get::<u8>(2u32));
-        let mut row: Vec<u64> = vec_new::<u64>();
-        row.push(leaf as u64);                                 // br adopts leaf (leaf's rc 1 = this ref)
+        let mut row: Vec<u64> = Vec::<u64>::new();
+        row.push(s.child_ref_of(leaf));                        // br adopts leaf (leaf's rc 1 = this ref)
         cb2.commit_insert(&us, &row);
     }
-    s.set_root(5u64, br, 1u32);
+    unsafe { s.set_root(5u64, br, 1u32) };
     // wrapper Drop walks the declared child slot → tree_release(leaf,0) → free both
     return 0i32;
 }

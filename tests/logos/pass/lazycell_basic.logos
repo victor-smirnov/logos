@@ -5,16 +5,16 @@ use logos.lang.cell;
 
 fn make_value() -> i32 { return 1234; }
 
-unsafe fn main() -> i32 {
-    let lc = lazy_cell_new::<i32>(make_value);
+fn main() -> i32 { unsafe {
+    let lc = LazyCell::new(make_value);
 
     // first force runs init
-    let r1 = lc.force();
+    let r1 = LazyCell::force(&lc);
     if *r1 != 1234 { return 1; }
 
     // second force returns cached value
-    let r2 = lc.force();
+    let r2 = LazyCell::force(&lc);
     if *r2 != 1234 { return 2; }
 
     return 42;
-}
+} }

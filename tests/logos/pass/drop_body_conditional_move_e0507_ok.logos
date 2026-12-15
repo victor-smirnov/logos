@@ -16,7 +16,7 @@ impl Drop for N { fn drop(self: &mut Self) { unsafe { self.c[0] = self.c[0] + se
 struct G { armed: bool, f: N }
 impl Drop for G { fn drop(self: &mut Self) { if self.armed { } } }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let c: *mut i64 = malloc(8) as *mut i64;
 
     c[0] = 0i64;
@@ -30,4 +30,4 @@ unsafe fn main() -> i32 {
     if c[0] != 7i64 { return 2i32; }
 
     return 0i32;
-}
+} }

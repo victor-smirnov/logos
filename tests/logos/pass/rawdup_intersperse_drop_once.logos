@@ -19,11 +19,11 @@ impl Drop for Inner { fn drop(self: &mut Inner) { println!("DROP n={}", self.n);
 // Without the tag this fixture does not discriminate: the pre-#112 body handed out a
 // bitwise copy of `sep` / `peeked_val`, and copy-plus-original destroys the same NUMBER
 // of times as clone-plus-original — the control revert measured that and passed.
-impl Clone for Inner { fn clone(self: &Inner) -> Inner { let mut v: Vec<i64> = vec_new::<i64>(); v.push(self.n + 100i64); return Inner { n: self.n + 100i64, v: v }; } }
-fn mk(n: i64) -> Inner { let mut v: Vec<i64> = vec_new::<i64>(); v.push(n); return Inner { n: n, v: v }; }
+impl Clone for Inner { fn clone(self: &Inner) -> Inner { let mut v: Vec<i64> = Vec::<i64>::new(); v.push(self.n + 100i64); return Inner { n: self.n + 100i64, v: v }; } }
+fn mk(n: i64) -> Inner { let mut v: Vec<i64> = Vec::<i64>::new(); v.push(n); return Inner { n: n, v: v }; }
 
 fn main() -> i32 {
-    let mut s: Vec<Inner> = vec_new::<Inner>();
+    let mut s: Vec<Inner> = Vec::<Inner>::new();
     s.push(mk(1i64)); s.push(mk(2i64));
     let it: IntersperseIter<VecIntoIter<Inner>, Inner> =
         iter_intersperse::<VecIntoIter<Inner>, Inner>(s.into_iter(), mk(8i64), mk(0i64));

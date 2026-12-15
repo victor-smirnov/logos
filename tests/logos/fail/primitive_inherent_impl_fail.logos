@@ -1,0 +1,10 @@
+// An inherent impl of a primitive, a slice, a reference, a tuple or a raw pointer outside the library that
+// defines the language is refused, as rustc's E0390 (each impl below is refused on its own).
+package primitive_inherent_impl_fail;
+struct L { n: i64 }
+impl i64 { fn z(self) -> i64 { self } }
+impl [i64] { fn z(&self) -> usize { 0 } }
+impl &L { fn z(&self) -> i64 { 1 } }
+impl (i64, i64) { fn z(&self) -> i64 { 1 } }
+impl *const i64 { fn z(self) -> i64 { 1 } }
+fn main() -> i32 { return 0; }

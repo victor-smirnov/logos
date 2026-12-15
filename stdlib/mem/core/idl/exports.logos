@@ -1,0 +1,339 @@
+// logos.mem.idl — the object tables of one side of a session (ADR 0064 D7,
+// row I6), as Cap'n Proto's.
+//
+// The export table holds the objects this side serves. Each has an id: word 0
+// is its number in the table (from 1), words 1..3 are the session's nonce. A
+// `Ref<dyn I>` is that id. Per object, the table keeps:
+//   - the object itself (`Rc<dyn Any>`), so a Ref passed back as an argument
+//     resolves to it (`resolve`, then a downcast to the object's type);
+//   - how a command reaches it: its interface's `I__serve` at the object's type;
+//   - the references counted to it.
+//
+// Exporting an object already in the table (the same Rc allocation) answers
+// its id and counts one more reference. `Release { count }`, a command sent to
+// the object itself, drops `count` references; the last removes the object,
+// and a later command finds no object. `close` (the session's end) releases
+// everything.
+//
+// The import table counts the references this side received, per id. When the
+// side is done with one, `drop_ref` answers the count to send in one
+// `Release`, as Cap'n Proto's `Release { id, referenceCount }`.
+//
+// A session's export table is `Rc<RefCell<Exports>>`. An object that exports
+// (a result `Ref<dyn J>`) or resolves (a `Ref` argument) holds it by `Weak`,
+// so the table and its objects form no cycle. A command runs with the table
+// not borrowed (`call`), and a removed object is dropped after the borrow ends,
+// so its Drop may use the table.
+package logos.mem.idl;
+
+use logos.lang.idl;
+use logos.lang.rc;
+use logos.lang.cell.RefCell as RefCell;
+use logos.lang.any;
+use logos.lang.option;
+use logos.lang.result;
+use logos.lang.mem;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+use logos.mem.collections.hashmap;
+use logos.mem.collections.vec;
+use logos.lang.writ.compactify;
+
+/// The command that releases `count` references to the object it is sent to.
+/// Its code is fixed: category COMMAND, variant 0. Variants 0..15 are this
+/// runtime's (Release, Pipeline): a derived command code (CAT_COMMAND | FNV of
+/// its path) whose variant falls there (probability 2^-44) takes 16 more.
+pub schema Release : code(0x0009_0000_0000_0000) {
+    #[default(1)] count: u64 = 0,
+}
+
+/// A pipeline (ADR 0064 D7, I7): steps run in order in one round trip, each a
+/// command whose target, and any of whose arguments, may be an earlier step's
+/// result (a promise is a step index). The reply is the last step's value.
+pub schema Pipeline : code(0x0009_0000_0000_0001) {
+    steps: WSeq<Step> = 0,
+}
+
+/// One step: `cmd` sent to the object `to`, or, when `on` is a step index, to
+/// the object whose Ref that step answered. `promises` are pairs (field key,
+/// step index): the command's field takes that step's value. A promised field
+/// need not be written in `cmd`.
+pub schema Step : code(0x0009_0000_0000_0002) {
+    cmd: WAny = 0,
+    #[default(-1)] on: i64 = 1,
+    to: Option<Ref<dyn Any>> = 2,
+    promises: Option<WSeq<i64>> = 3,
+}
+
+/// Why a command reached no method.
+pub enum CallError {
+    /// No object of that id in the table: never exported, released, or another
+    /// session's id.
+    NoObject,
+    /// The object's interface has no command of that schema.
+    NoCommand,
+    /// A pipeline that does not run: a promise of a step not yet run, a target
+    /// step whose value is no Ref, a promised key out of range, or a command
+    /// that is no schema document.
+    BadPipeline,
+}
+
+/// How a command reaches an exported object: `I__serve::<P.., O>`, the
+/// interface's dispatcher at the object's type `O`.
+pub type Serve = for<'h> fn(&dyn Any, WAny, &'h Writ) -> Option<WAny<'h>>;
+
+/// One object of an export table (its fields are the table's).
+pub struct Exported {
+    id: [u64; 4],
+    refs: u64,
+    addr: u64,
+    obj: Rc<dyn Any>,
+    serve: Serve,
+}
+
+/// The export table of one side of a session.
+pub struct Exports {
+    nonce: [u64; 3],
+    next: u64,
+    objs: HashMap<u64, Exported>,
+    // An exported object's address (its Rc allocation, unique while it lives)
+    // to its number.
+    by_addr: HashMap<u64, u64>,
+}
+
+impl Exports {
+    /// An empty table whose ids carry `nonce` in words 1..3.
+    pub static fn new(nonce: [u64; 3]) -> Exports {
+        return Exports { nonce: nonce, next: 1u64, objs: HashMap::<u64, Exported>::new(), by_addr: HashMap::<u64, u64>::new() };
+    }
+
+    /// Exports `obj`, served through `serve` (`I__serve::<.., O>`), and answers
+    /// its reference. An object already in the table answers the same id, with
+    /// one more reference counted.
+    pub fn export<I: ?Sized, O>(&mut self, obj: Rc<O>, serve: Serve) -> Ref<I> {
+        let addr: u64 = (&*obj as *const O) as u64;
+        let n: u64 = match self.by_addr.get(&addr) { Option::Some(n) => *n, Option::None => 0u64 };
+        if n != 0u64 {
+            let e: &mut Exported = self.objs.get_mut(&n).unwrap();
+            e.refs = e.refs + 1u64;
+            return Ref::<I>::from_id(e.id);
+        }
+        let n: u64 = self.next;
+        self.next = n + 1u64;
+        let id: [u64; 4] = [n, self.nonce[0], self.nonce[1], self.nonce[2]];
+        let any: Rc<dyn Any> = obj;
+        self.objs.insert(n, Exported { id: id, refs: 1u64, addr: addr, obj: any, serve: serve });
+        self.by_addr.insert(addr, n);
+        return Ref::<I>::from_id(id);
+    }
+
+    fn entry(&self, id: [u64; 4]) -> Option<&Exported> {
+        match self.objs.get(&id[0]) {
+            Option::Some(e) => {
+                if e.id[1] == id[1] && e.id[2] == id[2] && e.id[3] == id[3] { return Option::Some(e); }
+                return Option::None;
+            }
+            Option::None => { return Option::None; }
+        }
+    }
+
+    /// The object a reference names (a `Ref` passed back as an argument), to
+    /// downcast to its type; None when the table has no such object.
+    pub fn resolve<I: ?Sized>(&self, r: &Ref<I>) -> Option<Rc<dyn Any>> {
+        match self.entry(r.id) { Option::Some(e) => { return Option::Some(e.obj.clone()); } Option::None => { return Option::None; } }
+    }
+
+    // Drops `count` references to `id`. Answers the entry the last one removes,
+    // for the caller to drop outside any borrow of the table, or NoObject.
+    fn take_release(&mut self, id: [u64; 4], count: u64) -> Result<Option<Exported>, CallError> {
+        let refs: u64 = match self.entry(id) { Option::Some(e) => e.refs, Option::None => { return Result::Err(CallError::NoObject); } };
+        if refs > count {
+            let e: &mut Exported = self.objs.get_mut(&id[0]).unwrap();
+            e.refs = refs - count;
+            return Result::Ok(Option::None);
+        }
+        let e: Exported = self.objs.remove(&id[0]).unwrap();
+        self.by_addr.remove(&e.addr);
+        return Result::Ok(Option::Some(e));
+    }
+
+    /// The number of objects in the table.
+    pub fn len(&self) -> u64 { return self.objs.len() as u64; }
+
+    /// The references counted to the object `id` (0: none in the table).
+    pub fn refs(&self, id: [u64; 4]) -> u64 {
+        match self.entry(id) { Option::Some(e) => { return e.refs; } Option::None => { return 0u64; } }
+    }
+}
+
+/// Drops `count` references to the object `id` of `table`; the last removes it,
+/// dropped after the table's borrow ends. False when the table has no such object.
+pub fn release(table: &RefCell<Exports>, id: [u64; 4], count: u64) -> bool {
+    let gone: Result<Option<Exported>, CallError> = table.borrow_mut().take_release(id, count);
+    match gone { Result::Ok(_) => { return true; } Result::Err(_) => { return false; } }
+}
+
+/// The session's end: every object leaves `table`, each dropped after the
+/// table's borrow ends.
+pub fn close(table: &RefCell<Exports>) {
+    let gone: HashMap<u64, Exported> = {
+        let mut t = table.borrow_mut();
+        t.by_addr.clear();
+        replace(&mut t.objs, HashMap::<u64, Exported>::new())
+    };
+    drop(gone);
+}
+
+/// Sends the command `cmd` to the object `id` of `table`, and answers its reply
+/// value, written into `h`. The table is borrowed only to find the object, never
+/// while its method runs. `Release` is answered here, with a null value.
+pub fn call<'r>(table: &RefCell<Exports>, id: [u64; 4], cmd: WAny, h: &'r Writ) -> Result<WAny<'r>, CallError> {
+    // A pipeline names its own targets: the id it is sent to is not read.
+    match cmd.view_checked::<Pipeline>() {
+        Option::Some(p) => { return run_pipeline(table, p, h); }
+        Option::None => {}
+    }
+    match cmd.view_checked::<Release>() {
+        Option::Some(rel) => {
+            if release(table, id, rel.count) { return Result::Ok(WAny::null()); }
+            return Result::Err(CallError::NoObject);
+        }
+        Option::None => {}
+    }
+    let (obj, serve): (Rc<dyn Any>, Serve) = match table.borrow().entry(id) {
+        Option::Some(e) => (e.obj.clone(), e.serve),
+        Option::None => { return Result::Err(CallError::NoObject); }
+    };
+    match serve(&*obj, cmd, h) {
+        Option::Some(v) => { return Result::Ok(v); }
+        Option::None => { return Result::Err(CallError::NoCommand); }
+    }
+}
+
+/// One id of an import table (its fields are the table's).
+pub struct Imported {
+    id: [u64; 4],
+    received: u64,
+}
+
+/// The import table of one side of a session: the references it received, per
+/// id.
+pub struct Imports {
+    held: HashMap<u64, Imported>,
+}
+
+impl Imports {
+    pub static fn new() -> Imports { return Imports { held: HashMap::<u64, Imported>::new() }; }
+
+    /// Counts one more reference received (a `Ref` in a reply).
+    pub fn note<I: ?Sized>(&mut self, r: &Ref<I>) {
+        match self.held.get_mut(&r.id[0]) {
+            Option::Some(e) => {
+                if e.id[1] == r.id[1] && e.id[2] == r.id[2] && e.id[3] == r.id[3] { e.received = e.received + 1u64; return; }
+            }
+            Option::None => {}
+        }
+        self.held.insert(r.id[0], Imported { id: r.id, received: 1u64 });
+    }
+
+    /// This side is done with `r`: the entry leaves the table, and the answer is
+    /// the count of the one `Release` to send. None when `r` was never received.
+    pub fn drop_ref<I: ?Sized>(&mut self, r: &Ref<I>) -> Option<u64> {
+        let hit: bool = match self.held.get(&r.id[0]) {
+            Option::Some(e) => e.id[1] == r.id[1] && e.id[2] == r.id[2] && e.id[3] == r.id[3],
+            Option::None => false,
+        };
+        if !hit { return Option::None; }
+        return Option::Some(self.held.remove(&r.id[0]).unwrap().received);
+    }
+
+    /// The references received to `id` and not yet released (0: none).
+    pub fn received(&self, id: [u64; 4]) -> u64 {
+        match self.held.get(&id[0]) {
+            Option::Some(e) => { if e.id[1] == id[1] && e.id[2] == id[2] && e.id[3] == id[3] { return e.received; } return 0u64; }
+            Option::None => { return 0u64; }
+        }
+    }
+}
+
+/// The object reference a reply value carries (a method's `Ref<dyn I>` result),
+/// to `note` in the import table and to send commands to.
+pub fn reply_ref<I: ?Sized>(v: WAny) -> Ref<I> {
+    // The id is copied out of the document: the reference outlives the reply.
+    return <Ref<I>>::from_slot(unsafe { WSlot::assume(v) });
+}
+
+/// The command that releases `count` references to the object it is sent to,
+/// written into `h`. A count of 1 is the field's default, so it is not stored.
+pub fn release_cmd(h: &Writ, count: u64) -> WAny {
+    let rel = h.make::<Release>();
+    if count != 1u64 { rel.count = count; }
+    return WAny::from(rel.m);
+}
+
+// A step's value as a target: the id of the Ref it is (a 32-byte array).
+fn step_target(v: WAny) -> Option<[u64; 4]> {
+    if v.is_null() { return Option::None; }
+    let b: &[u8] = <&[u8]>::from_slot(unsafe { WSlot::assume(v) });
+    if b.len() != 32 { return Option::None; }
+    return Option::Some(reply_ref::<dyn Any>(v).id);
+}
+
+// The command of a step, in `h`: the fields of `cmd` copied, then each promised
+// key set to its step's value (also in `h`).
+fn step_command<'r>(cmd: WAny, promises: Option<WSeq<i64>>, done: &Vec<WAny<'r>>, h: &'r Writ) -> Option<WAny<'r>> {
+    if !cmd.is_tinymap() { return Option::None; }
+    let src: &WMap<Wu6, WAny> = cmd.schema_map();
+    let mut set: u64 = 0u64;
+    let mut k: u8 = 0u8;
+    while k < 52u8 { if src.contains(k) { set = set | (1u64 << (k as u64)); } k = k + 1u8; }
+    let n: i64 = match promises { Option::Some(ps) => ps.len(), Option::None => 0i64 };
+    let mut i: i64 = 0i64;
+    while i + 1i64 < n {
+        let ps: WSeq<i64> = promises.unwrap();
+        let key: i64 = ps.get(i);
+        let at: i64 = ps.get(i + 1i64);
+        if key < 0i64 || key >= 52i64 || at < 0i64 || (at as usize) >= done.len() { return Option::None; }
+        set = set | (1u64 << (key as u64));
+        i = i + 2i64;
+    }
+    let m: &mut WMap<Wu6, WAny> = h.tinymap(set.count_ones() as i64);
+    m.set_schema_type_code(src.schema_type_code());
+    k = 0u8;
+    while k < 52u8 { if src.contains(k) { m.set(k, compactify(h, src.get(k))); } k = k + 1u8; }
+    i = 0i64;
+    while i + 1i64 < n {
+        let ps: WSeq<i64> = promises.unwrap();
+        m.set(ps.get(i) as u8, done.get(ps.get(i + 1i64) as usize));
+        i = i + 2i64;
+    }
+    let fin: &WMap<Wu6, WAny> = m;
+    return Option::Some(WAny::from(fin));
+}
+
+/// Runs the pipeline `p` against `table`: each step's command, its target and
+/// promised arguments filled from earlier steps, sent through `call`. Answers
+/// the last step's value; the first step that fails ends the run with its error.
+pub fn run_pipeline<'r>(table: &RefCell<Exports>, p: Pipeline, h: &'r Writ) -> Result<WAny<'r>, CallError> {
+    let steps: WSeq<Step> = p.steps;
+    let mut done: Vec<WAny<'r>> = Vec::<WAny<'r>>::new();
+    let mut i: i64 = 0i64;
+    while i < steps.len() {
+        let s: Step = steps.get(i);
+        let target: [u64; 4] = if s.on >= 0i64 {
+            if (s.on as usize) >= done.len() { return Result::Err(CallError::BadPipeline); }
+            match step_target(done.get(s.on as usize)) { Option::Some(id) => id, Option::None => { return Result::Err(CallError::BadPipeline); } }
+        } else {
+            match s.to { Option::Some(r) => r.id, Option::None => { return Result::Err(CallError::BadPipeline); } }
+        };
+        let c: WAny = match step_command(s.cmd, s.promises, &done, h) { Option::Some(c) => c, Option::None => { return Result::Err(CallError::BadPipeline); } };
+        match call(table, target, c, h) {
+            Result::Ok(v) => { done.push(v); }
+            Result::Err(e) => { return Result::Err(e); }
+        }
+        i = i + 1i64;
+    }
+    if done.len() == 0usize { return Result::Err(CallError::BadPipeline); }
+    return Result::Ok(done.get(done.len() - 1usize));
+}

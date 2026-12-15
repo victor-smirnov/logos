@@ -1,0 +1,15 @@
+// Neighbour of closed squeue row int_literal_operator_later_fix_refused: `D + x` over `Add<u8>` (`Output = i64`)
+// and `Add<u16>` (`Output = i32`) waits for x; `let k: i64 = r` fixes the result before `let _z: u16 = x` selects
+// `Add<u16>`, whose `Output` is i32. rustc 1.98.1 --edition 2021: error[E0308] mismatched types.
+package int_literal_operator_output_mismatch_fail;
+use logos.lang.ops;
+struct D;
+impl Add<u8> for D { type Output = i64; fn add(self, x: u8) -> i64 { x as i64 + 100 } }
+impl Add<u16> for D { type Output = i32; fn add(self, x: u16) -> i32 { x as i32 + 200 } }
+fn main() -> i32 {
+    let x = 3;
+    let r = D + x;
+    let k: i64 = r;
+    let _z: u16 = x;
+    return k as i32;
+}

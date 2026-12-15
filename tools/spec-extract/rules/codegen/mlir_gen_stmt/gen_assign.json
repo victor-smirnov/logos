@@ -55,9 +55,11 @@
     {
       "id": "layout.fatptr.assign-pair-copy",
       "domain": "layout",
-      "title": "Slice/Closure/TraitObject-valued assignment copies the full 16-byte fat pair",
-      "statement": "Slice (`&[T]`), Closure, and TraitObject values are represented as a 16-byte `{data, len|vtable}` pair. Assigning such a value to a place of that type copies both words (memcpy of 16 bytes); a plain pointer store would leave the second word (len/vtable) stale.",
-      "evidence": ["src/compiler/mlir_gen_stmt.cpp#L2120-L2135"],
+      "title": "Slice/TraitObject-valued assignment copies the full 16-byte fat pair",
+      "statement": "Slice (`&[T]`) and TraitObject values are represented as a 16-byte `{data, len|vtable}` pair. Assigning such a value to a place of that type copies both words (memcpy of 16 bytes); a plain pointer store would leave the second word (len/vtable) stale. A closure is assigned as the aggregate it is: its capture struct is copied by its size.",
+      "evidence": [
+        "src/compiler/mlir_gen_stmt.cpp (MLIRGenImpl::gen_assign)"
+      ],
       "testability": "behavioral"
     },
     {
@@ -159,9 +161,11 @@
     {
       "id": "layout.array.elem-inline-storage",
       "domain": "layout",
-      "title": "Struct/tuple/fat-typed elements are stored inline in array/slice/Vec buffers",
-      "statement": "Struct- and tuple-typed elements of an array, slice, or Vec buffer are stored INLINE (the full aggregate embedded contiguously in the buffer), not as pointers to separately-allocated storage; TraitObject/Closure/Slice-typed elements are likewise stored inline as their 16-byte fat pair. Element iteration strides by the element's full in-buffer footprint accordingly (`sizeof` the struct/tuple/fat-pair), not by a collapsed pointer width.",
-      "evidence": ["src/compiler/mlir_gen_stmt.cpp#L2594-L2622", "src/compiler/mlir_gen_stmt.cpp#L2745-L2769"],
+      "title": "Struct/tuple/closure/fat-typed elements are stored inline in array/slice/Vec buffers",
+      "statement": "Struct-, tuple- and closure-typed elements of an array, slice, or Vec buffer are stored INLINE (the full aggregate embedded contiguously in the buffer), not as pointers to separately-allocated storage; TraitObject/Slice-typed elements are likewise stored inline as their 16-byte fat pair. Element iteration strides by the element's full in-buffer footprint accordingly (`sizeof` the struct/tuple/closure/fat-pair), not by a collapsed pointer width.",
+      "evidence": [
+        "src/compiler/mlir_gen_expr.cpp (MLIRGenImpl::place_slot_type)"
+      ],
       "testability": "transitive"
     },
     {

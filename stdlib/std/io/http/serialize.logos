@@ -7,8 +7,8 @@ use logos.lcm.io.write;
 
 fn write_str_bytes(s: &str, out: &mut Vec<u8>) {
     let p: *const u8 = s.as_ptr();
-    let n: i64 = s.len();
-    let mut i: i64 = 0;
+    let n: usize = s.len();
+    let mut i: usize = 0;
     unsafe {
         while i < n { vec_push_u8(out, p[i]); i = i + 1; }
     }
@@ -20,7 +20,7 @@ pub fn write_i64_decimal(v: i64, out: &mut Vec<u8>) {
     if v == 0 { vec_push_u8(out, 48 as u8); return; }
     let mut buf: [u8; 24] = [0 as u8; 24];
     let mut n: i64 = v;
-    let mut k: i64 = 0;
+    let mut k: usize = 0;
     while n > 0 {
         buf[k] = ((n % 10) + 48) as u8;
         n = n / 10;
@@ -35,12 +35,12 @@ pub fn write_i64_decimal(v: i64, out: &mut Vec<u8>) {
 fn write_headers(h: &Headers, out: &mut Vec<u8>) {
     unsafe {
         let ep: *mut Vec<Header> = &h.entries as *const Vec<Header> as *mut Vec<Header>;
-        let total: i64 = (*ep).length();
-        let mut i: i64 = 0;
+        let total: usize = (*ep).length();
+        let mut i: usize = 0;
         while i < total {
-            let e: Header = (*ep).get(i);
-            let np: *const u8 = (&h.buf).as_ptr().byte_add(e.name_off as i64);
-            let vp: *const u8 = (&h.buf).as_ptr().byte_add(e.value_off as i64);
+            let e: Header = (&*ep).get(i);
+            let np: *const u8 = (&h.buf).as_ptr().byte_add(e.name_off as usize);
+            let vp: *const u8 = (&h.buf).as_ptr().byte_add(e.value_off as usize);
             let mut k: i64 = 0;
             while k < e.name_len as i64  { vec_push_u8(out, np[k]); k = k + 1; }
             vec_push_u8(out, 58 as u8); vec_push_u8(out, 32 as u8);    // ": "
@@ -108,23 +108,21 @@ pub fn serialize_response(resp: &Response, out: &mut Vec<u8>) {
 /// Serializes the full request into one buffer and writes it to `w` via a single `write_all`.
 /// Returns `0` on success, negative `errno` on error.
 pub fn serialize_request_stream<W: Write>(req: &Request, w: &mut W) -> i64 {
-    let mut buf: Vec<u8> = vec_new::<u8>();
+    let mut buf: Vec<u8> = Vec::<u8>::new();
     serialize_request(req, &mut buf);
     let n: i64 = vec_len_u8(&buf);
     if n == 0 as i64 { return 0 as i64; }
-    let p: *const u8 = vec_at_const_u8(&buf, 0 as i64);
-    return write_all::<W>(w, p, n);
+    return write_all::<W>(w, buf.as_slice());
 }
 
 /// Serializes the full response into one buffer and writes it to `w` via a single `write_all`.
 /// Returns `0` on success, negative `errno` on error.
 pub fn serialize_response_stream<W: Write>(resp: &Response, w: &mut W) -> i64 {
-    let mut buf: Vec<u8> = vec_new::<u8>();
+    let mut buf: Vec<u8> = Vec::<u8>::new();
     serialize_response(resp, &mut buf);
     let n: i64 = vec_len_u8(&buf);
     if n == 0 as i64 { return 0 as i64; }
-    let p: *const u8 = vec_at_const_u8(&buf, 0 as i64);
-    return write_all::<W>(w, p, n);
+    return write_all::<W>(w, buf.as_slice());
 }
 
 /// Writes only the response head — status-line, headers, terminator CRLF — to `w`.
@@ -132,7 +130,7 @@ pub fn serialize_response_stream<W: Write>(resp: &Response, w: &mut W) -> i64 {
 /// file, ...); the caller writes the body afterwards through the same writer.
 /// Returns `0` on success, negative `errno` on error.
 pub fn serialize_response_head_stream<W: Write>(resp: &Response, w: &mut W) -> i64 {
-    let mut buf: Vec<u8> = vec_new::<u8>();
+    let mut buf: Vec<u8> = Vec::<u8>::new();
     write_str_bytes("HTTP/1.1 ", &mut buf);
     write_i64_decimal(resp.status as i64, &mut buf);
     vec_push_u8(&mut buf, 32 as u8);
@@ -141,15 +139,14 @@ pub fn serialize_response_head_stream<W: Write>(resp: &Response, w: &mut W) -> i
     write_headers(&resp.headers, &mut buf);
     let n: i64 = vec_len_u8(&buf);
     if n == 0 as i64 { return 0 as i64; }
-    let p: *const u8 = vec_at_const_u8(&buf, 0 as i64);
-    return write_all::<W>(w, p, n);
+    return write_all::<W>(w, buf.as_slice());
 }
 
 /// Writes only the request head — request-line, headers, terminator CRLF — to `w`.
 /// Request counterpart of `serialize_response_head_stream`; the caller writes the body afterwards.
 /// Returns `0` on success, negative `errno` on error.
 pub fn serialize_request_head_stream<W: Write>(req: &Request, w: &mut W) -> i64 {
-    let mut buf: Vec<u8> = vec_new::<u8>();
+    let mut buf: Vec<u8> = Vec::<u8>::new();
     write_str_bytes(s2str(&req.method.name), &mut buf);
     vec_push_u8(&mut buf, 32 as u8);
     if (&req.url.path).len() == 0 {
@@ -167,6 +164,5 @@ pub fn serialize_request_head_stream<W: Write>(req: &Request, w: &mut W) -> i64 
     write_headers(&req.headers, &mut buf);
     let n: i64 = vec_len_u8(&buf);
     if n == 0 as i64 { return 0 as i64; }
-    let p: *const u8 = vec_at_const_u8(&buf, 0 as i64);
-    return write_all::<W>(w, p, n);
+    return write_all::<W>(w, buf.as_slice());
 }

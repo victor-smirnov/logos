@@ -1,0 +1,4 @@
+package enum_fn_payload_contravariant_fail;
+enum Sink<T> { S(fn(T) -> i64) }
+fn bad<'long: 'short, 'short>(s: Sink<&'long i64>) -> Sink<&'short i64> { return s; }
+fn main() {}

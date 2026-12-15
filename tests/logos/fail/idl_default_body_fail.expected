@@ -1,0 +1,1 @@
+interface 'Counter': method 'get' has a default body: an interface is a specification its implementations meet (ADR 0064 D4)

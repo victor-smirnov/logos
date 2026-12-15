@@ -1,0 +1,31 @@
+// ctr_unbounded_value_eq_fail — ADR 0027 S5(d2): the value column of a
+// `value unbounded;` map is a lazy handle with no `==`; comparing two values
+// is refused at the clause (the bytes are read only through the handle).
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.lcm.canon.writcell;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.mem.collections.vec;
+use logos.mem.string;
+use logos.lang.writ.objdata;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wstring;
+use logos.lang.rc;
+use logos.lang.str;
+use logos.lang.result;
+use logos.lang.option;
+use logos.std.io;
+use logos.std.fmt;
+
+container Blobs { kind ordered_map; entry { key: u64, val: str } value unbounded; measure max(key); }
+container Docs { kind ordered_map; entry { key: u64, val: WritObjectData } value unbounded; measure max(key); }
+pub deem same_val(m: &<typeof(Blobs) as CtrFamily>::Handle, k: u64) {
+    from m e join m f on e.val == f.val where e.key == k select f.key
+}
+fn main() -> i32 { return 0i32; }

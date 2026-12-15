@@ -1,0 +1,15 @@
+// An inner doc comment at a block's start (`//!`, `/*! */`) documents the enclosing fn
+// (rustc). It was a syntax error. Stdout from rustc 1.98.1.
+package inner_doc_in_fn_body;
+use logos.std.fmt;
+fn foo() -> i32 {
+    //! The answer, inner-documented.
+    40
+}
+fn bar() -> i32 {
+    /*! A block inner doc. */
+    2
+}
+fn main() {
+    println!("{}", foo() + bar());
+}

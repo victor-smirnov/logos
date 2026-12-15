@@ -7,9 +7,9 @@ fn main() -> i32 {
     let o: Option<&str> = unsafe { make_some() };
     match o {
         Option::Some(v) => {
-            if v.len() != 5 as i64 { return 1; }
+            if v.len() != 5 { return 1; }
             unsafe {
-                if v.as_ptr()[0 as i64] != 104 as u8 { return 2; }   // 'h'
+                if v.as_ptr()[0] != 104 as u8 { return 2; }   // 'h'
                 if v.as_ptr()[4 as i64] != 111 as u8 { return 3; }   // 'o'
             }
             return 0;

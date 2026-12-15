@@ -1,0 +1,215 @@
+// Logos standard library — std.deque
+//
+// VecDeque<T> — double-ended queue backed by a ring buffer.
+// Capacity is always a power of two so masking replaces modulo.
+//
+// Layout:
+//   buf[head]                   = front element
+//   buf[(head + len - 1) & mask] = back element
+//
+// Invariant: 0 <= len <= cap; head < cap (always masked).
+
+package logos.mem.collections.deque;
+
+use logos.lang.mem;
+use logos.lang.alloc;
+use logos.lang.option;
+use logos.lang.iter;
+use logos.lang.default;
+use logos.lang.clone;
+use logos.lang.result;
+use logos.mem.fmt;
+
+/// Double-ended queue backed by a power-of-two-capacity ring buffer.
+pub struct VecDeque<T> {
+    buf:  *mut T,
+    head: usize,
+    len:  usize,
+    cap:  usize,   // always a power of two
+}
+
+/// Creates an empty `VecDeque` with an initial capacity of 8.
+pub fn vecdeque_new<T>() -> VecDeque<T> {
+    let init_cap: usize = 8;
+    let raw: *mut u8 = unsafe { alloc(Layout::from_size_align_unchecked(init_cap * sizeof::<T>(), align_of::<T>())) };
+    return VecDeque {
+        buf:  raw as *mut T,
+        head: 0,
+        len:  0,
+        cap:  init_cap,
+    };
+}
+
+impl<T> VecDeque<T> {
+    /// Returns the number of elements currently stored.
+    pub fn len(&self) -> usize { return self.len; }
+
+    /// Returns `true` if the deque holds no elements.
+    pub fn is_empty(&self) -> bool { return self.len == 0; }
+
+    /// Returns the element at logical index `i` (0 = front), by value.
+    /// Does not bounds-check `i` against `len`; out-of-range `i` reads stale/foreign slots.
+    pub unsafe fn get(&self, i: usize) -> T {
+        let mask: usize = self.cap - 1;
+        return self.buf[(self.head + i) & mask];
+    }
+
+    /// Appends `val` to the back, growing the ring buffer (doubling capacity) if full.
+    pub fn push_back(&mut self, val: T) {
+        if self.len == self.cap { unsafe { self.grow(); } }
+        let mask: usize = self.cap - 1;
+        let idx: usize = (self.head + self.len) & mask;
+        unsafe { logos.lang.ptr::write(self.buf.add(idx), val); }
+        self.len = self.len + 1;
+    }
+
+    /// Prepends `val` to the front, growing the ring buffer (doubling capacity) if full.
+    pub fn push_front(&mut self, val: T) {
+        if self.len == self.cap { unsafe { self.grow(); } }
+        let mask: usize = self.cap - 1;
+        self.head = (self.head + self.cap - 1) & mask;
+        unsafe { logos.lang.ptr::write(self.buf.add(self.head), val); }
+        self.len = self.len + 1;
+    }
+
+    /// Removes and returns the front element, or `Option::None` if the deque is empty.
+    pub fn pop_front(&mut self) -> Option<T> {
+        if self.len == 0 { return Option::None; }
+        let mask: usize = self.cap - 1;
+        let val: T = unsafe { self.buf[self.head] };
+        self.head = (self.head + 1) & mask;
+        self.len = self.len - 1;
+        return Option::Some(val);
+    }
+
+    /// Removes and returns the back element, or `Option::None` if the deque is empty.
+    pub fn pop_back(&mut self) -> Option<T> {
+        if self.len == 0 { return Option::None; }
+        let mask: usize = self.cap - 1;
+        let back_idx: usize = (self.head + self.len - 1) & mask;
+        let val: T = unsafe { self.buf[back_idx] };
+        self.len = self.len - 1;
+        return Option::Some(val);
+    }
+
+    // Linearise the ring into a fresh 2× buffer.
+    unsafe fn grow(&mut self) {
+        let new_cap: usize = self.cap * 2;
+        let new_raw: *mut u8 = alloc(Layout::from_size_align_unchecked(new_cap * sizeof::<T>(), align_of::<T>()));
+        let new_buf: *mut T = new_raw as *mut T;
+        let mask: usize = self.cap - 1;
+        let mut i: usize = 0;
+        while i < self.len {
+            logos.lang.ptr::write(new_buf.add(i), self.buf[(self.head + i) & mask]);
+            i = i + 1;
+        }
+        dealloc(self.buf as *mut u8, Layout::from_size_align_unchecked(self.cap * sizeof::<T>(), align_of::<T>()));
+        self.buf  = new_buf;
+        self.head = 0;
+        self.cap  = new_cap;
+    }
+}
+
+// Auto-Drop (Rust parity, mirrors Vec). On scope exit each live element
+// [head .. head+len) in the ring is moved out and dropped (firing T's Drop if it
+// has one; no-op for POD/Copy T), then the ring buffer is freed. No manual free.
+impl<T> Drop for VecDeque<T> {
+    fn drop(self: &mut VecDeque<T>) {
+        unsafe {
+            let p: *mut T = self.buf;
+            if p != 0 as *mut T {
+                let mask: usize = self.cap - 1;
+                let mut i: usize = 0;
+                while i < self.len {
+                    let _x: T = p[(self.head + i) & mask];   // move-and-drop
+                    i = i + 1;
+                }
+                dealloc(p as *mut u8, Layout::from_size_align_unchecked(self.cap * sizeof::<T>(), align_of::<T>()));
+            }
+        }
+    }
+}
+
+impl<T> VecDeque<T> {
+    /// Creates an empty deque (Rust's `VecDeque::new`).
+    pub fn new() -> VecDeque<T> { return vecdeque_new::<T>(); }
+}
+
+/// Owning iterator over a `VecDeque` (`for x in deque`), front to back; the
+/// un-yielded elements drop with it.
+pub struct VecDequeIntoIter<T> {
+    dq: VecDeque<T>,
+}
+
+impl<T> Iterator for VecDequeIntoIter<T> {
+    type Item = T;
+    fn next(self: &mut VecDequeIntoIter<T>) -> Option<T> {
+        unsafe {
+            let p: *mut VecDeque<T> = &mut self.dq as *mut VecDeque<T>;
+            return (*p).pop_front();
+        }
+    }
+}
+
+// Yielding pops the element OUT of `dq` (pop_front / pop_back), so what the
+// deque still holds is exactly the un-yielded tail; the field glue after this
+// Drop drops `dq`, and with it that tail, once.
+impl<T> Drop for VecDequeIntoIter<T> {
+    fn drop(self: &mut VecDequeIntoIter<T>) { }
+}
+
+impl<T> DoubleEndedIterator for VecDequeIntoIter<T> {
+    fn next_back(self: &mut VecDequeIntoIter<T>) -> Option<T> {
+        unsafe {
+            let p: *mut VecDeque<T> = &mut self.dq as *mut VecDeque<T>;
+            return (*p).pop_back();
+        }
+    }
+}
+
+impl<T> IntoIterator for VecDeque<T> {
+    type Item = T;
+    type IntoIter = VecDequeIntoIter<T>;
+    fn into_iter(self: VecDeque<T>) -> VecDequeIntoIter<T> { return VecDequeIntoIter { dq: self }; }
+}
+
+impl<T> Default for VecDeque<T> {
+    fn default() -> VecDeque<T> { return vecdeque_new::<T>(); }
+}
+
+// Rust's `VecDeque<T>` owns its ring: Send at `T: Send`, Sync at `T: Sync`. Its IntoIter follows from the field.
+unsafe impl<T: Send> Send for VecDeque<T> {}
+unsafe impl<T: Sync> Sync for VecDeque<T> {}
+
+impl<T> VecDeque<T> {
+    // The element at logical index `i` (0 = front), `i < len`.
+    fn at(&self, i: usize) -> &T { unsafe { return &*self.buf.add((self.head + i) & (self.cap - 1)); } }
+}
+
+impl<T: Clone> Clone for VecDeque<T> {
+    fn clone(&self) -> VecDeque<T> {
+        let mut out: VecDeque<T> = vecdeque_new::<T>();
+        let mut i: usize = 0;
+        while i < self.len { out.push_back(self.at(i).clone()); i = i + 1; }
+        return out;
+    }
+}
+
+// Rust: `[1, 2]`, front to back.
+impl<T: Debug> Debug for VecDeque<T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        let mut l: DebugList = f.debug_list();
+        let mut i: usize = 0;
+        while i < self.len { let _ = l.entry(self.at(i)); i = i + 1; }
+        return l.finish();
+    }
+}
+
+impl<T: Clone> Clone for VecDequeIntoIter<T> {
+    fn clone(&self) -> VecDequeIntoIter<T> { return VecDequeIntoIter { dq: self.dq.clone() }; }
+}
+
+// Rust: `IntoIter([1, 2])`.
+impl<T: Debug> Debug for VecDequeIntoIter<T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_tuple("IntoIter").field(&self.dq).finish(); }
+}

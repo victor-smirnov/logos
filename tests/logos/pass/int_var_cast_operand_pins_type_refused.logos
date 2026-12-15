@@ -1,0 +1,12 @@
+// Closed squeue row int_var_cast_operand_pins_type_refused (tier 3): `let i = 2;` used as `arr[i as usize]` and
+// then in `n + i` with `n: i64` was refused, the cast had typed `i` as usize. A cast gives its operand's variable
+// no type (only a literal operand takes the cast's); `n + i` makes it i64. rustc 1.98.1 --edition 2021: exit 7.
+package int_var_cast_operand_pins_type_refused;
+fn main() -> i32 {
+    let n: i64 = 5;
+    let arr: [i64; 4] = [1, 2, 3, 4];
+    let i = 2;
+    let x = arr[i as usize];
+    let y = n + i;
+    return (x + y - 3) as i32;
+}

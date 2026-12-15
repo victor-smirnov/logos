@@ -1,3 +1,6 @@
+// (squeue cell_types_not_debug_refused): OnceCell is Rust's `UnsafeCell<Option<T>>` and LazyCell
+// Rust's `Uninit(F) | Init(T) | Poisoned` — an unset cell holds NO seed, so the seed's `DROP n=0` lines and
+// their k counts are gone; every value still dies exactly once. The history below describes the seeded design.
 // `OnceCell::into_inner` destroys the stored value EXACTLY ONCE — set, set with
 // the result discarded, and unset.
 //
@@ -27,31 +30,31 @@ use logos.mem.collections.vec;
 struct Inner { pub n: i64, pub v: Vec<i64> }
 impl Drop for Inner { fn drop(self: &mut Inner) { println!("DROP n={}", self.n); } }
 impl Default for Inner {
-    fn default() -> Inner { let mut v: Vec<i64> = vec_new::<i64>(); v.push(0i64); return Inner { n: 0i64, v: v }; }
+    fn default() -> Inner { let mut v: Vec<i64> = Vec::<i64>::new(); v.push(0i64); return Inner { n: 0i64, v: v }; }
 }
-fn mk(n: i64) -> Inner { let mut v: Vec<i64> = vec_new::<i64>(); v.push(n); return Inner { n: n, v: v }; }
+fn mk(n: i64) -> Inner { let mut v: Vec<i64> = Vec::<i64>::new(); v.push(n); return Inner { n: n, v: v }; }
 
-// 5 values constructed below (3 seeds + 2 set values); 5 destructor lines pinned.
+// 2 values constructed below (the 2 set values); 2 destructor lines pinned.
 fn main() -> i32 {
-    println!("-- A set, into_inner, result bound. k=2");
+    println!("-- A set, into_inner, result bound. k=1");
     {
-        let c: OnceCell<Inner> = once_cell_new::<Inner>();
+        let c: OnceCell<Inner> = OnceCell::<Inner>::new();
         let _r = c.set(mk(1i64));
         match c.into_inner() {
             Option::Some(x) => { println!("got {}", x.n); }
             Option::None    => { println!("none"); }
         }
     }
-    println!("-- B set, into_inner, result DISCARDED. k=2");
+    println!("-- B set, into_inner, result DISCARDED. k=1");
     {
-        let c: OnceCell<Inner> = once_cell_new::<Inner>();
+        let c: OnceCell<Inner> = OnceCell::<Inner>::new();
         let _r = c.set(mk(2i64));
         let _o: Option<Inner> = c.into_inner();
         println!("discarded");
     }
-    println!("-- C into_inner on an UNSET cell: None, and the seed dies once. k=1");
+    println!("-- C into_inner on an UNSET cell: None, and nothing dies. k=0");
     {
-        let c: OnceCell<Inner> = once_cell_new::<Inner>();
+        let c: OnceCell<Inner> = OnceCell::<Inner>::new();
         match c.into_inner() {
             Option::Some(x) => { println!("got {}", x.n); }
             Option::None    => { println!("none"); }

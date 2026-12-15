@@ -1,4 +1,4 @@
-package gap1001_array_len_and_index_operand_admit;
+package gap1001_array_len_and_index_operand_admit; use logos.lang.ops;
 // Admit twins of gap1001_partial_move_array_len_accepted / gap1001_user_index_operand_unchecked:
 // `arr.len()` BEFORE the move is a use of a live array; an integer index operand is judged and accepted.
 use logos.std.fmt;

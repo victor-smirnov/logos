@@ -15,12 +15,12 @@ use logos.lang.clone;
 #[metaprog_handler("derive_clone_q")]
 fn derive_clone_q_hook(target_offset: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
 
     let item: WAny = view.node_at(target_offset);
     let nm_sv: SView = view.ast_node_name(item);
-    if nm_sv.len == (0 as u64) { return; }
-    let nm: Ident = Ident { ptr: nm_sv.ptr, len: nm_sv.len };
+    if nm_sv.len() == (0 as u64) { return; }
+    let nm: Ident = Ident::from_view(nm_sv);
 
     let nf: u64 = view.ast_struct_field_count(item);
     let mut fnames: Vec<Ident> = Vec::<Ident>::new();
@@ -28,7 +28,7 @@ fn derive_clone_q_hook(target_offset: u32) -> () {
     while i < nf {
         let fld: WAny = view.ast_struct_field(item, i);
         let fsv: SView = view.ast_field_name(fld);
-        fnames.push(Ident { ptr: fsv.ptr, len: fsv.len });
+        fnames.push(Ident::from_view(fsv));
         i = i + (1 as u64);
     }
 
@@ -49,10 +49,10 @@ fn derive_clone_q_hook(target_offset: u32) -> () {
 #[derive_clone_q]
 struct PairQ { a: i32, b: i64 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let p: PairQ = PairQ { a: 7, b: 100 };
     let q: PairQ = p.clone();
     if q.a != 7 { return 11; }
     if q.b != (100 as i64) { return 12; }
     return 0;
-}
+} }

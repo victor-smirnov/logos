@@ -1,0 +1,21 @@
+// c1: an enum named like a stdlib one; the lookup must pick THIS package's.
+// Before the fix the enum was found by bare name and the stdlib Ordering answered
+// (rc 1). Expected by hand: rc 0 — 2 variants, counts [1,2], types u32,u16,u16.
+package meta_variant_enum_by_pkg;
+use logos.std.compiler.metaprog;
+use logos.lang.cmp;
+
+pub enum Ordering { Lt(u32), Gt(u16, u16), }
+
+fn main() -> i32 {
+    let o = 1i64.cmp(&2i64);   // the stdlib Ordering is in the program
+    if variant_count_of::<Ordering>() != 2 { return 1; }
+    let c = variant_payload_counts_of::<Ordering>();
+    if c[0] != 1 { return 2; }
+    if c[1] != 2 { return 3; }
+    let p = variant_payload_types_flat_of::<Ordering>();
+    if p[0].uid() != type_of::<u32>().uid() { return 4; }
+    if p[2].uid() != type_of::<u16>().uid() { return 5; }
+    if variant_count_of::<logos.lang.cmp.Ordering>() != 3 { return 6; }
+    return 0;
+}

@@ -1,0 +1,20 @@
+// A call through a vtable borrows what the trait's declaration says, not what a same-named method of another
+// trait does: `impl Tk for S { fn lk(&'a self) -> &'a i64 }` made `t.lk()` at `t: &dyn Tk7` borrow `t`. rustc 1.98.1
+// prints the same.
+package dyn_method_call_not_summarised_by_namesake;
+use logos.std.fmt;
+static G: i64 = 7;
+trait Tk7 { fn lk<'a>(&self) -> &'a i64 where Self: 'a; }
+struct W { a: i64 }
+impl Tk7 for W { fn lk<'a>(&self) -> &'a i64 where Self: 'a { &G } }
+trait Tk { fn lk<'a>(&'a self) -> &'a i64; }
+struct S { v: i64 }
+impl Tk for S { fn lk<'a>(&'a self) -> &'a i64 { &self.v } }
+fn go(t: &(dyn Tk7 + 'static)) -> &'static i64 { t.lk() }
+fn go_s(t: &dyn Tk) -> i64 { *t.lk() }
+fn main() {
+    let r: &i64;
+    { let w = W { a: 1 }; r = go(&w); }
+    let s = S { v: 4 };
+    println!("{} {}", *r, go_s(&s));
+}

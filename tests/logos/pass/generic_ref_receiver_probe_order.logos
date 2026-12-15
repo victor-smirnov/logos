@@ -1,0 +1,60 @@
+// Closed squeue generic_mut_ref_forwarding_impl_skipped_run: the method probe in a generic body is
+// rustc's — at each autoderef step by value, `&`, `&mut`, a bound's method being an inherent candidate
+// at the step its declared self names. `t: &mut T` meets `impl Tr for &mut U` at `&&mut T` (4011), `t: &T`
+// meets `T::get(&self)` by value at `&T` (11, before `impl Tr for &U`), a forwarding impl whose bound
+// the scope does not prove is not a candidate (`T: A` alone skips `impl<U: B> B for &mut U`), and the
+// same through a projection (`&mut G::X`) and a struct field (`self.t: &mut T`); `a < b` over `T: Ord`
+// (also `&T`) is the bound's `cmp`, by its trait's identity. rustc 1.98.1 stdout.
+package generic_ref_receiver_probe_order;
+use logos.std.fmt; use logos.mem.boxed; use logos.lang.cmp;
+trait A { fn get(&self) -> i64; }
+trait B { fn get(&self) -> i64; }
+trait C { fn put(&mut self) -> i64; }
+trait D { fn dget(&self) -> i64; }
+trait Has { type X: A + C + D; }
+struct S { n: i64 }
+struct H;
+impl Has for H { type X = S; }
+impl A for S { fn get(&self) -> i64 { return self.n; } }
+impl B for S { fn get(&self) -> i64 { return self.n; } }
+impl D for S { fn dget(&self) -> i64 { return self.n + 50; } }
+impl C for S { fn put(&mut self) -> i64 { self.n = self.n + 1; return self.n; } }
+impl<U: A + ?Sized> A for &mut U { fn get(&self) -> i64 { return (**self).get() + 4000; } }
+impl<U: B + ?Sized> B for &mut U { fn get(&self) -> i64 { return (**self).get() + 4000; } }
+impl<U: B + ?Sized> B for &U { fn get(&self) -> i64 { return (**self).get() + 20000; } }
+impl<U: B + ?Sized> B for Box<U> { fn get(&self) -> i64 { return (**self).get() + 100; } }
+impl<U: D + ?Sized> D for &mut U { fn dget(&self) -> i64 { return (**self).dget() + 4000; } }
+impl<U: C + ?Sized> C for &mut U { fn put(&mut self) -> i64 { return (**self).put() + 4000; } }
+fn a_mut<T: A>(t: &mut T) -> i64 { return t.get(); }
+fn a_ref<T: A>(t: &T) -> i64 { return t.get(); }
+fn b_mut<T: B>(t: &mut T) -> i64 { return t.get(); }
+fn b_ref<T: B>(t: &T) -> i64 { return t.get(); }
+fn b_refref<T: B>(t: &&T) -> i64 { return t.get(); }
+fn b_box<T: B>(t: Box<T>) -> i64 { return t.get(); }
+fn b_val<T: B>(t: T) -> i64 { return t.get(); }
+fn c_mut<T: C>(t: &mut T) -> i64 { return t.put(); }
+fn c_mutmut<T: C>(mut t: &mut T) -> i64 { let p: &mut &mut T = &mut t; return p.put(); }
+fn d_assoc<G: Has>(t: &mut G::X) -> i64 { return t.dget(); }
+fn a_assoc_ref<G: Has>(t: &G::X) -> i64 { return t.get(); }
+fn c_assoc<G: Has>(t: &mut G::X) -> i64 { return t.put(); }
+struct W<'a, T: A> { t: &'a mut T }
+impl<'a, T: A> W<'a, T> { fn call(&mut self) -> i64 { return self.t.get(); } }
+struct R { k: i64 }
+impl PartialEq for R { fn eq(&self, o: &R) -> bool { return self.k == o.k; } }
+impl Eq for R {}
+impl PartialOrd for R { fn partial_cmp(&self, o: &R) -> Option<Ordering> { return Some(self.cmp(o)); } }
+impl Ord for R { fn cmp(&self, o: &R) -> Ordering { return o.k.cmp(&self.k); } }
+fn lt_v<T: Ord>(a: T, b: T) -> bool { return a < b; }
+fn lt_r<T: Ord>(a: &T, b: &T) -> bool { return a < b; }
+fn main() {
+    let mut s = S { n: 11 };
+    println!("{} {}", a_mut(&mut s), a_ref(&s));
+    println!("{} {} {}", b_mut(&mut s), b_ref(&s), b_refref(&&s));
+    println!("{} {}", b_box(Box::new(S { n: 12 })), b_val(&mut s));
+    println!("{}", c_mut(&mut s));
+    println!("{}", c_mutmut(&mut s));
+    println!("{} {} {}", d_assoc::<H>(&mut s), a_assoc_ref::<H>(&s), c_assoc::<H>(&mut s));
+    let mut w = W { t: &mut s };
+    println!("{}", w.call());
+    println!("{} {} {} {}", lt_v(R { k: 1 }, R { k: 2 }), lt_r(&R { k: 1 }, &R { k: 2 }), lt_v(1i64, 2i64), lt_r(&&R { k: 1 }, &&R { k: 2 }));
+}

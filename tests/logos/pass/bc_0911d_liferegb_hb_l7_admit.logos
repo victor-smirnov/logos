@@ -11,7 +11,7 @@ package bc_0911d_liferegb_hb_l7_admit;
 // type of `y`" (MEASURED 2026-09-21 on the sibling l5b, same shape).
 fn f<'a>(x: &'a i64, y: &'a i64) -> &'a i64 {
   let mut arr: [&i64; 2] = [x, x];
-  arr[1u64] = y;
-  return arr[0u64];
+  arr[1] = y;
+  return arr[0];
 }
 fn main() -> i32 { return 0i32; }

@@ -1,0 +1,18 @@
+// A container's client document read in place borrows the snapshot: `ctr_meta_get(&'s MemorySnapshot, id)
+// -> CtrMetaDoc<'s>` (ADR 0066 D4). Returning one past the snapshot (here a local) is refused: its `ptr`
+// lies in the container's root block or a nested leaf, and the safe `owned()` / `view()` read it.
+// Rust: a value that borrows its owner (E0515). squeue memoria_bt_column_views_and_cursors_without_snapshot_lifetime_admits.
+package ctrmeta_doc_outlives_snapshot_fail;
+use logos.mem.bt.memstore;
+use logos.mem.bt.ctrmeta;
+use logos.mem.sync;
+fn mk(st: &mut Arc<MemoryStore>) -> CtrMetaDoc {
+    let snap: MemorySnapshot = store_fork(st);
+    return ctr_meta_get(&snap, 1u64);
+}
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let d: CtrMetaDoc = mk(&mut st);
+    let o: CtrMetaDoc = d.owned();
+    return o.len() as i32;
+}

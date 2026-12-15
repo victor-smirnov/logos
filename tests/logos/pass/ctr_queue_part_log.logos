@@ -1,0 +1,68 @@
+// ADR 0020 §5 C2–C4: a part named by its declaration. `part log Store;` makes
+// the queue's log the declared map `Store` — Canon judges that `Store` can
+// serve (an ordered_map of exactly (str, i64): `z_store`), and the queue is
+// `QueueClass<Store, Row>`: its bytes are Store's, so one container opens as
+// either.
+//
+// Expected by hand. Events: batch 1 = {+(1,10), +(2,20)}, batch 2 =
+// {-(1,10)}; since 0 = {(2,20)}, since 1 = {(1,10):-1}. Store, opened on the
+// same container after a commit: 4 rows (three batch rows, batch 2's -(1,10)
+// under its own key, and the version row), the version row's weight 2.
+// Events' format is Store's.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.lcm.canon.queue;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.lang.rc;
+use logos.lang.result;
+use logos.lang.option;
+use logos.lang.slice;
+use logos.mem.string;
+use logos.mem.collections.vec;
+use logos.mem.collections.zset;
+use logos.mem.collections.rowkey;
+use logos.std.io;
+
+container Store { kind ordered_map; entry { row: str, w: i64 } measure max(row); }
+container Events { kind queue; entry { id: u64, amt: i64 } part log Store; }
+
+fn d(rows: &Vec<(u64, i64, i64)>) -> Delta<(u64, i64)> {
+    let mut z: Delta<(u64, i64)> = ZSet::<(u64, i64)>::new();
+    let mut i: usize = 0;
+    while i < rows.len() { z.insert((rows[i].0, rows[i].1), rows[i].2); i = i + 1; }
+    return z;
+}
+
+fn run_all() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut ev = create_ctr::<Events>(&s1, 1u64).unwrap();
+    let mut b1: Vec<(u64, i64, i64)> = Vec::new(); b1.push((1u64, 10i64, 1i64)); b1.push((2u64, 20i64, 1i64));
+    let mut b2: Vec<(u64, i64, i64)> = Vec::new(); b2.push((1u64, 10i64, -1i64));
+    if ev.push_batch(&d(&b1)).unwrap() != 1u64 { return 2i32; }
+    if ev.push_batch(&d(&b2)).unwrap() != 2u64 { return 3i32; }
+    let mut e0: Vec<(u64, i64, i64)> = Vec::new(); e0.push((2u64, 20i64, 1i64));
+    if !ev.delta_since(0u64).eq_zset(&d(&e0)) { return 4i32; }
+    if !ev.delta_since(1u64).eq_zset(&d(&b2)) { return 5i32; }
+    println_string(&String::from("Events at 2: since 0 = {(2,20)}, since 1 = {(1,10):-1}"));
+
+    drop(ev);
+    s1.commit().unwrap();
+    let s2: Rc<dyn Snapshot> = match store_fork_from(&mut store, s1.snapshot_id()) { Option::Some(s) => s, Option::None => { return 6i32; } };
+    let m = open_ctr::<typeof(Store)>(&s2, 1u64).unwrap();
+    if m.size() != 4u64 { return 7i32; }
+    if m.z_weight(row_bytes::<u64>(&0u64).as_slice()) != 2i64 { return 8i32; }
+    if <Events as CtrFamily>::format_hash() != <typeof(Store) as CtrFamily>::format_hash() { return 9i32; }
+    println_string(&String::from("Store on the same container: 4 rows, version 2; one format"));
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let rc: i32 = run_all();
+    if rc != 0i32 { eprintln_string(&String::from("FAIL ctr_queue_part_log")); return 1i32; }
+    return 0i32;
+}

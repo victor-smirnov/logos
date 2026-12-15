@@ -7,9 +7,9 @@ extern fn printf(fmt: *const u8, ...) -> i32;
 fn main() -> i32 {
     let mut a: [[i64; 2]; 2] = [[1i64, 2i64], [3i64, 4i64]];
     let q: &mut [[i64; 2]; 2] = &mut a;
-    q[1i64][0i64] = 77i64;
-    unsafe { printf("a10=%ld a11=%ld\n".as_ptr(), a[1i64][0i64], a[1i64][1i64]); }
-    if a[1i64][0i64] != 77i64 { return 1i32; }
-    if a[0i64][0i64] != 1i64 { return 2i32; }
+    q[1][0] = 77i64;
+    unsafe { printf("a10=%ld a11=%ld\n".as_ptr(), a[1][0], a[1][1]); }
+    if a[1][0] != 77i64 { return 1i32; }
+    if a[0][0] != 1i64 { return 2i32; }
     return 0i32;
 }

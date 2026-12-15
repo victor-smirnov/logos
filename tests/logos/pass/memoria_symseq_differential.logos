@@ -1,0 +1,170 @@
+// symseq_differential — ADR 0048 R6.2: the symbol sequence tree against a
+// naive Vec<u64>. For σ ∈ {2, 4, 256}, an LCG drives random inserts (runs of
+// a repeated symbol, so SSRLE packs them) and range removes across leaf and
+// branch splits and leaf merges; after every op the size and symseq_check
+// (every branch row = its child's per-symbol counts) hold, and every 100 ops
+// (and at the end) every position's access, the rank of every symbol at
+// sampled positions, every symbol's count and a select of each sampled
+// occurrence are compared with the model. Then the sequence is drained.
+// The expected sizes come from an independent model of the same LCG and
+// op mix (/home/logos/sandbox/r6/symseq_model.py), written before the tree.
+package test;
+
+use logos.mem.bt.symseq;
+use logos.mem.bt.symwalk;
+use logos.mem.bt.node;   // CowProfile
+use logos.mem.bt.memstore;
+use logos.lang.arith;
+use logos.mem.collections.vec;
+use logos.std.io;
+use logos.std.fmt;
+
+struct Lcg { s: u64 }
+
+impl Lcg {
+    fn next(self: &mut Lcg) -> u64 {
+        self.s = wrapping_add::<u64>(wrapping_mul::<u64>(self.s, 6364136223846793005u64), 1442695040888963407u64);
+        return self.s >> 33u64;
+    }
+}
+
+// The model's answers.
+fn m_rank(m: &Vec<u64>, pos: u64, sym: u64) -> u64 {
+    let mut r: u64 = 0u64;
+    let mut i: u64 = 0u64;
+    while i < pos { if m.get(i as usize) == sym { r = r + 1u64; } i = i + 1u64; }
+    return r;
+}
+
+fn m_select(m: &Vec<u64>, sym: u64, rank: u64) -> u64 {
+    let mut r: u64 = 0u64;
+    let mut i: u64 = 0u64;
+    while i < (m.len() as u64) {
+        if m.get(i as usize) == sym {
+            if r == rank { return i; }
+            r = r + 1u64;
+        }
+        i = i + 1u64;
+    }
+    return m.len() as u64;
+}
+
+// Full comparison: returns the number of disagreements.
+fn verify(snap: &MemorySnapshot, t: &SymSeq<CowProfile>, m: &Vec<u64>, sigma: u64, lcg: &mut Lcg) -> u64 {
+    let mut bad: u64 = 0u64;
+    let n: u64 = m.len() as u64;
+    if symseq_size::<CowProfile>(t) != n { bad = bad + 1u64; }
+    let mut i: u64 = 0u64;
+    while i < n {
+        if symseq_access::<CowProfile>(snap, t, i) != m.get(i as usize) { bad = bad + 1u64; }
+        i = i + 1u64;
+    }
+    // every symbol of a small alphabet; eight sampled ones of a large one
+    let mut k: u64 = 0u64;
+    let kn: u64 = if sigma <= 4u64 { sigma } else { 8u64 };
+    while k < kn {
+        let sym: u64 = if sigma <= 4u64 { k } else { lcg.next() % sigma };
+        let cnt: u64 = m_rank(m, n, sym);
+        if symseq_count::<CowProfile>(t, sym) != cnt { bad = bad + 1u64; }
+        let mut j: u64 = 0u64;
+        while j < 6u64 {
+            let pos: u64 = if j == 5u64 { n } else { lcg.next() % (n + 1u64) };
+            if symseq_rank::<CowProfile>(snap, t, pos, sym) != m_rank(m, pos, sym) { bad = bad + 1u64; }
+            let rank: u64 = if cnt == 0u64 { 0u64 } else { lcg.next() % (cnt + 1u64) };
+            let l: SymLoc = symseq_select::<CowProfile>(snap, t, sym, rank);
+            let want: u64 = m_select(m, sym, rank);
+            if l.found() != (want < n) || l.pos() != want { bad = bad + 1u64; }
+            j = j + 1u64;
+        }
+        k = k + 1u64;
+    }
+    return bad;
+}
+
+fn run(sigma: u64, seed: u64, leaf: u32, branch: u32, ops: u64) -> i32 {
+    let snap: MemorySnapshot = MemorySnapshot::with_id(77u64);
+    let mut t: SymSeq<CowProfile> = symseq_create::<CowProfile>(&snap, leaf, branch, sigma as u32);
+    let mut m: Vec<u64> = Vec::<u64>::new();
+    let mut lcg: Lcg = Lcg { s: seed };
+    let mut vlcg: Lcg = Lcg { s: seed + 1u64 };
+    let mut bad: u64 = 0u64;
+    let mut checks: u64 = 0u64;
+    let mut top: u32 = 0u32;
+    let mut ins: u64 = 0u64;
+    let mut rem: u64 = 0u64;
+    let mut op: u64 = 0u64;
+    while op < ops {
+        let r: u64 = lcg.next() % 10u64;
+        let n: u64 = m.len() as u64;
+        if r < 7u64 || n == 0u64 {
+            let pos: u64 = lcg.next() % (n + 1u64);
+            let runs: u64 = 1u64 + lcg.next() % 6u64;
+            let mut syms: Vec<u64> = Vec::<u64>::new();
+            let mut q: u64 = 0u64;
+            while q < runs {
+                let s: u64 = lcg.next() % sigma;
+                let len: u64 = 1u64 + lcg.next() % 9u64;
+                let mut z: u64 = 0u64;
+                while z < len { syms.push(s); z = z + 1u64; }
+                q = q + 1u64;
+            }
+            symseq_insert::<CowProfile>(&snap, &mut t, pos, &syms);
+            let mut mm: Vec<u64> = Vec::<u64>::new();
+            let mut i: u64 = 0u64;
+            while i < pos { mm.push(m.get(i as usize)); i = i + 1u64; }
+            i = 0u64;
+            while i < (syms.len() as u64) { mm.push(syms.get(i as usize)); i = i + 1u64; }
+            i = pos;
+            while i < n { mm.push(m.get(i as usize)); i = i + 1u64; }
+            m = mm;
+            ins = ins + (syms.len() as u64);
+        } else {
+            let from: u64 = lcg.next() % n;
+            let room: u64 = n - from;
+            let k: u64 = 1u64 + lcg.next() % (if room < 60u64 { room } else { 60u64 });
+            symseq_remove::<CowProfile>(&snap, &mut t, from, from + k);
+            let mut mm: Vec<u64> = Vec::<u64>::new();
+            let mut i: u64 = 0u64;
+            while i < n { if i < from || i >= from + k { mm.push(m.get(i as usize)); } i = i + 1u64; }
+            m = mm;
+            rem = rem + k;
+        }
+        if symseq_size::<CowProfile>(&t) != (m.len() as u64) { bad = bad + 1u64; }
+        if symseq_check::<CowProfile>(&snap, &t) { checks = checks + 1u64; }
+        if t.level() > top { top = t.level(); }
+        op = op + 1u64;
+        if op % 100u64 == 0u64 || op == ops {
+            bad = bad + verify(&snap, &t, &m, sigma, &mut vlcg);
+        }
+    }
+    println!("sigma {}: {} ops, {} inserted, {} removed, size {}, {} mismatches, check {}/{}, branched {}",
+             sigma, ops, ins, rem, m.len(), bad, checks, ops, if top >= 2u32 { "twice" } else if top == 1u32 { "once" } else { "never" });
+    // drain from the front in uneven bites
+    let mut dbad: u64 = 0u64;
+    while symseq_size::<CowProfile>(&t) > 0u64 {
+        let n: u64 = symseq_size::<CowProfile>(&t);
+        let k: u64 = if n < 97u64 { n } else { 97u64 };
+        symseq_remove::<CowProfile>(&snap, &mut t, 0u64, k);
+        if !symseq_check::<CowProfile>(&snap, &t) { dbad = dbad + 1u64; }
+    }
+    println!("sigma {}: drained, level {}, {} bad checks", sigma, t.level(), dbad);
+    symseq_drop::<CowProfile>(&snap, &t);
+    return if bad == 0u64 && dbad == 0u64 && checks == ops { 0i32 } else { 1i32 };
+}
+
+fn run_all() -> i32 {
+    let mut rc: i32 = 0i32;
+    rc = rc + run(2u64, 0x5e02u64, 512u32, 384u32, 3000u64);
+    rc = rc + run(4u64, 0x5e04u64, 512u32, 448u32, 3000u64);
+    rc = rc + run(256u64, 0x5e100u64, 1024u32, 8192u32, 2000u64);
+    return rc;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 {
+        return 0i32;
+    }
+    eprintln!("FAIL memoria_symseq_differential: diagnostic code {}", code);
+    return 1i32;
+}

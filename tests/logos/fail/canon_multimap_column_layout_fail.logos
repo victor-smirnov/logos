@@ -1,0 +1,24 @@
+// A multimap column is a u64 cell (BTFL v0). An i64 or struct column is refused at the
+// declaration with `column_layout`; before, the factory refused it at the first `create_ctr`
+// ("BTFL v0 generates u64 column streams only"), away from the declaration, and only when
+// instantiated. Logos design (Canon). Expected by hand: two column_layout errors.
+package test;
+
+use logos.lcm.canon.container_item;
+
+pub struct K { pub a: u64 }
+
+container TI {
+    kind multimap;
+    stream keys { entry { key: i64 } measure max(key); ops { seek(max(key)); insert; remove; } }
+    stream values { entry { val: u64 } measure count; ops { select(count); scan(val); bulk_append; } }
+}
+container TS {
+    kind multimap;
+    stream keys { entry { key: u64 } measure max(key); ops { seek(max(key)); insert; remove; } }
+    stream values { entry { val: K } measure count; ops { select(count); scan(val); bulk_append; } }
+}
+
+fn main() -> i32 {
+    return 0i32;
+}

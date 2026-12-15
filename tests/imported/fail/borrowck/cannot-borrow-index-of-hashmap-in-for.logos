@@ -7,7 +7,7 @@
 // Semantic port: Logos's HashMap has no Index impl, so a user container with
 // `impl Index` (shared indexing only) stands in. Calling a `&mut self` method on
 // the indexed place must be refused (E0596: cannot borrow data in an index of ...).
-package cannot_borrow_index_of_hashmap_in_for;
+package cannot_borrow_index_of_hashmap_in_for; use logos.lang.ops;
 struct Elem { n: i64 }
 impl Elem { fn bump(self: &mut Elem) { self.n = self.n + 1i64; } }
 struct Table { e: Elem }

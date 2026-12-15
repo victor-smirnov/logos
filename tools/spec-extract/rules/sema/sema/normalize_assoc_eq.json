@@ -28,9 +28,10 @@
       "id": "type.copy.field-kinds",
       "domain": "type",
       "title": "Copy field-type classification",
-      "statement": "For auto-Copy, a field type counts as Copy iff it is: a primitive integer/float/bool/char/usize/isize; a raw pointer (`*const`/`*mut`); a shared reference (`&T`); a function pointer or fn-item; a payload-less enum (no variant carries a payload and the enum has no `impl Drop`); a non-owning slice (`&[T]`); a struct already classified Copy; or a tuple all of whose elements are Copy. A `&mut T` exclusive reference is NOT Copy (move-only). Owning slices `Box<[T]>`, arrays, closures, type-vars, trait-objects, and payload-bearing enums are not Copy.",
+      "statement": "For a struct's auto-Copy, a field type counts as Copy iff it is: a primitive integer/float/bool/char/usize/isize; a raw pointer (`*const`/`*mut`); a shared reference (`&T`); a function pointer or fn-item; a payload-less enum (no variant carries a payload and the enum has no `impl Drop`); a non-owning slice (`&[T]`); a struct already classified Copy; or a tuple all of whose elements are Copy. A `&mut T` exclusive reference is NOT Copy (move-only). Owning slices `Box<[T]>`, arrays, closure-typed fields, type-vars, trait-objects, and payload-bearing enums block a struct's auto-Copy. A closure value itself is `Copy` / `Clone` iff every capture field is (`type.closure.fat-fn-env-repr`; a `&mut T` field makes it move-only), as rustc.",
       "evidence": [
-        "src/compiler/sema.cpp#L2883-L2953"
+        "src/compiler/sema.cpp (SemaChecker::compute_auto_copy_types)",
+        "src/compiler/obligation.cpp (Solver::builtin)"
       ]
     },
     {
@@ -139,11 +140,11 @@
     {
       "id": "type.drop.move-closure-captures",
       "domain": "type",
-      "title": "Captures moved into a move-closure still drop, at the closure binding's slot",
-      "statement": "A variable moved into a `move` closure remains use-after-move-checked, but its destructor still runs (the closure only borrows its storage): such captures drop at their owning closure binding's slot, in capture order, even if the binding's own drop was skipped — same-frame owners only. A `return` inside a closure body drops only the closure's own frames, never the enclosing function's captured locals.",
+      "title": "A capture moved into a closure drops with the closure",
+      "statement": "A place captured by value (`move`, or consumed in the body) is moved into the closure's field: the source is use-after-move-checked and does not drop it; the closure value owns it and drops it when the closure is dropped, wherever the value has gone. A partially moved variable (a precise capture `a.d` by value) drops its uncaptured rest at its own scope end. A `return` inside a closure body drops only the closure's own frames, never the enclosing function's locals.",
       "evidence": [
-        "src/compiler/sema.cpp#L3205-L3240",
-        "src/compiler/sema.cpp#L3254-L3258"
+        "src/compiler/sema_expr.cpp (SemaChecker::lower_closure_expr)",
+        "src/compiler/sema.cpp (SemaChecker::has_droppable_fields)"
       ]
     }
   ]

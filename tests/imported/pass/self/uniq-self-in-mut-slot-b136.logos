@@ -1,6 +1,6 @@
 // Imported from rust-lang/rust@4b0c9d76ae7d387229caea55cfa73c280b08b8a7
 // Original path: tests/ui/self/uniq-self-in-mut-slot.rs
-// Modifications: isize→i64; `Box<Self>`/`Box<X>` receiver+return → by-value
+// Modifications (the trait declares rustc's receiver again; a declared `self: <type>` there is E0307): isize→i64; `Box<Self>`/`Box<X>` receiver+return → by-value
 //   `mut self: X` / `-> X` (Box → stack); assert_eq!→return code.
 // Tests a `mut self: X` trait method that mutates a field of the moved
 // (owning) receiver and returns it, dispatched through a `Changer` trait.
@@ -11,7 +11,7 @@ struct X {
 }
 
 trait Changer {
-    fn change(mut self: X) -> X;
+    fn change(self) -> Self;
 }
 
 impl Changer for X {

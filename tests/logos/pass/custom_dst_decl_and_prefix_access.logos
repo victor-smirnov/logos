@@ -30,4 +30,4 @@ struct Foo {
 // access lowers through the raw-pointer path and requires `unsafe`.
 unsafe fn get_header(f: &Foo) -> i64 { return f.header; }
 
-unsafe fn main() -> i32 { return 0; }
+fn main() -> i32 { unsafe { return 0; } }

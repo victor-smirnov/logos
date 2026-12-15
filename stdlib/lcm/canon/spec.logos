@@ -1,10 +1,11 @@
 // logos.lcm.canon.spec — the container DECLARATION, parsed, and the FACT
 // document built from it. Canon's SUPPLIER half (ADR 0020 §5, ADR 0024).
 //
-// A `container` declaration is serialized by the compiler (sema
-// lower_container_def) to a one-line spec string; this module is the only
-// reader of that format, and the only writer of the fact Writ doc the Canon
-// rules are evaluated over. It DECIDES nothing and EMITS nothing.
+// A `container` declaration reaches Canon as a spec document: built from the
+// compiler's declaration document (`spec_doc_of_decl`, ADR 0059 D3), or by the
+// factory drain from a CFG document's `k=v|…` text (`spec_doc_in`). This
+// module is the only writer of the fact Writ doc the Canon rules are
+// evaluated over. It DECIDES nothing and EMITS nothing.
 //
 // It is a module of its own because it has two consumers that must not depend
 // on each other: `logos.lcm.canon.container_item`, which builds the container
@@ -15,13 +16,10 @@
 // declaring unit reach the binder runs container_item → deem_bind → spec, and
 // a back-edge from here would close that into a cycle.
 //
-// The spec string (compiler → handler): one line, `|`-separated `k=v` in fixed
-// key order, values never containing `|`:
-//
-//   pub=1|generics=<T>|gnames=T|backing=VecCtr<T>|backing_pkg=|kind=vector|entry=elem:T:1|measures=count
-//
-// entry cols = comma-separated `name:ty:is_param(0|1)`; measures =
-// comma-separated `mfn` or `mfn(arg)`.
+// The factory's spec text: `|`-separated `k=v`, values never containing `|`,
+// e.g. `pub=1|generics=|gnames=|kind=vector|entry=val:u64:0|pkg=p`; entry cols
+// = comma-separated `[stream.]name:ty:is_param(0|1)`; measures =
+// comma-separated `[stream.]mfn` or `mfn(arg)`.
 package logos.lcm.canon.spec;
 
 use logos.lang.writ.container;     // Writ, writ_new
@@ -31,14 +29,22 @@ use logos.lang.writ.anyval;        // WAny
 use logos.lang.writ.wstring;       // WString
 use logos.lang.str;                // str_byte_at, str_eq, str_from_raw
 use logos.lcm.canon.vocab;         // the shared fact vocabulary (no bare strings)
+use logos.lang.writ.type_doc;      // TypeDoc, a column type's document (ADR 0060 D4)
+use logos.lang.writ.static_view;   // wview2_from_ptr
+use logos.lang.writ.wstatic;       // WritStatic
+use logos.lang.writ.compactify;    // clone, a column's document into the facts
+use logos.std.compiler.metaprog;   // TypeH, type_doc_in: a compile-time spec document
+use logos.mem.collections.vec;     // Vec<TypeH>
+use logos.lcm.canon.tydoc;         // a column type's questions, of its document
+use logos.mem.string;              // String
 
 pub unsafe fn cf_sub(s: &str, a: i64, b: i64) -> &str {
     let l: i64 = if b > a { b - a } else { 0i64 };
-    return str_from_raw((s.as_ptr() as i64 + a) as *const u8, l);
+    return str_from_raw((s.as_ptr() as i64 + a) as *const u8, l as usize);
 }
 
 pub fn cf_find(s: &str, from: i64, c: u8) -> i64 {
-    let n: i64 = s.len();
+    let n: i64 = s.len() as i64;
     let mut i: i64 = from;
     while i < n {
         if str_byte_at(s, i) == c {
@@ -75,86 +81,229 @@ pub struct ContainerSpec<'d> {
     pub is_pub:      bool,
     pub generics:    &'d str,   // "<T>" verbatim (bounds included), "" = concrete
     pub gnames:      &'d str,   // "T" / "K,V"
-    pub backing:     &'d str,   // "VecCtr<T>" (syntactic)
-    pub backing_pkg: &'d str,   // defining package of the backing base type, or ""
     pub kind:        &'d str,   // "vector" | "ordered_map" | "node" | "branch" | "multimap"
-    pub entry:       &'d str,   // raw "name:ty:p,…"; stream-qualified "keys.key:K:1,…" for a multistream decl
     pub measures:    &'d str,   // raw "count,max(key)"; stream-qualified "keys.max(key),values.count"
     pub pkg:         &'d str,   // declaring package (ADR 0021 CFG-doc emission), "" if absent
     pub streams:     &'d str,   // BTFL 8b: "keys,values" in declaration order; "" = BTSS sugar (one anonymous stream)
     pub ops:         &'d str,   // BTFL 8b: "keys.seek(max(key)),keys.insert,values.scan(val),…"; unqualified for BTSS sugar; "" = none
+    pub value:       &'d str,   // ADR 0027 S5: "unbounded" (`value unbounded;`); "" = the value fits a block
+    pub codec:       &'d str,   // ADR 0027 S5(e2d): the key codec (`codec OrdRow;`); "" = the key type's default
+    pub alphabet:    &'d str,   // ADR 0048 R6: a sequence's σ as written (`alphabet 4;`); "" = absent
+    pub encoding:    &'d str,   // ADR 0048 R6b: "louds" for a tree the encoding rule took; "" otherwise
+    pub statistics:  &'d str,   // ADR 0048 R11.2: `statistics (c1, …);` as "c1,c2"; "" = absent
+    pub cols:        WAny,      // ADR 0060 D4: a spec document's `entry`, rows { name, stream?, type }; null from a line
+    pub labelc:      WAny,      // ADR 0060 D4: a labelled tree's label column, a row of `entry`; null = none
+    pub rowkeys:     WAny,      // ADR 0060 D4: `rowkey` of a spec document, an array of type documents
 }
 
 pub fn container_spec_new<'d>() -> ContainerSpec<'d> {
     return ContainerSpec {
-        is_pub: false, generics: "", gnames: "", backing: "",
-        backing_pkg: "", kind: "", entry: "", measures: "", pkg: "",
-        streams: "", ops: "",
+        is_pub: false, generics: "", gnames: "", kind: "", measures: "", pkg: "",
+        streams: "", ops: "", value: "", codec: "", alphabet: "", encoding: "",
+        statistics: "", cols: WAny::null(), labelc: WAny::null(), rowkeys: WAny::null(),
     };
 }
 
-/// Parses the compiler's spec line. Returns false on any shape violation
-/// (unknown key, missing segment, empty kind/entry) — the caller diagnoses.
-pub fn parse_container_spec(spec: &str, out: &mut ContainerSpec) -> bool {
-    let n: i64 = spec.len();
+/// Reads a spec DOCUMENT (ADR 0060 D4): the line's segments as text under the
+/// line's keys (`pub` a bool), and `entry` an array of { name, stream?, type },
+/// each type a type document (`<type:T>`) or a parameter marker {"param": i}.
+/// False on a shape violation: not a map, no kind, no entry array.
+pub fn parse_spec_doc<'d>(spec: WAny, out: &mut ContainerSpec<'d>) -> bool {
+    if !spec.is_map() { return false; }
+    let m: &WMap<WString, WAny> = spec.as_map();
+    out.is_pub = m.get("pub").as_bool();
+    out.generics = sd_s(m, "generics");
+    out.gnames = sd_s(m, "gnames");
+    out.kind = sd_s(m, "kind");
+    out.measures = sd_s(m, "measures");
+    out.pkg = sd_s(m, "pkg");
+    out.streams = sd_s(m, "streams");
+    out.ops = sd_s(m, "ops");
+    out.value = sd_s(m, "value");
+    out.codec = sd_s(m, "codec");
+    out.alphabet = sd_s(m, "alphabet");
+    out.statistics = sd_s(m, "statistics");
+    out.rowkeys = m.get("rowkey");
+    out.cols = m.get("entry");
+    if out.kind.len() == 0 || !out.cols.is_array() { return false; }
+    // R6b over documents: a tree with no clauses of its own is the LOUDS sequence.
+    if str_eq(out.kind, KIND_TREE) && out.measures.len() == 0 && out.alphabet.len() == 0
+       && out.cols.as_array().len() <= 1i64 {
+        if out.cols.as_array().len() == 1i64 { out.labelc = out.cols.as_array().get(0i64); }
+        let louds: WritStatic = @[ { "name": "louds", "type": <type:u8> } ];
+        out.cols = unsafe { wview2_from_ptr(louds.as_ptr()) }.root();
+        out.alphabet = "2";
+        out.encoding = ENCODING_LOUDS;
+    }
+    return true;
+}
+
+/// A spec line as a spec document (ADR 0060 D4), built in `doc`: its segments as
+/// text under their keys (`pub` a bool), its `entry` columns typed by `tys`, one
+/// handle per column in order (a parameter's handle gives its marker), and
+/// `rowkey` the documents of `rk` (ADR 0048 R22's `RowKey` types). Compile
+/// time only, since the handles are the compiler's. Null when the line is
+/// malformed or its columns and `tys` differ in number.
+pub fn spec_doc_in(doc: &Writ, line: &str, tys: &Vec<TypeH>, rk: &Vec<TypeH>) -> WAny {
+    let m: &mut WMap<WString, WAny> = doc.map(20i64);
+    let n: i64 = line.len() as i64;
     let mut pos: i64 = 0i64;
-    let mut seen: i64 = 0i64;
     while pos < n {
-        let mut end: i64 = cf_find(spec, pos, 124u8);   // '|'
-        if end < 0i64 {
-            end = n;
-        }
-        let eq: i64 = cf_find(spec, pos, 61u8);          // '='
-        if eq < 0i64 || eq >= end {
-            return false;
-        }
-        let key: &str = unsafe { cf_sub(spec, pos, eq) };
-        let val: &str = unsafe { cf_sub(spec, eq + 1i64, end) };
+        let mut end: i64 = cf_find(line, pos, 124u8);   // '|'
+        if end < 0i64 { end = n; }
+        let eq: i64 = cf_find(line, pos, 61u8);         // '='
+        if eq < 0i64 || eq >= end { return WAny::null(); }
+        let key: &str = unsafe { cf_sub(line, pos, eq) };
+        let val: &str = unsafe { cf_sub(line, eq + 1i64, end) };
         if str_eq(key, "pub") {
-            out.is_pub = str_eq(val, "1");
+            m.set("pub", str_eq(val, "1"));
+        } else if str_eq(key, "entry") {
+            let a: &mut WArray<WAny> = doc.array(8i64);
+            let ve: i64 = val.len() as i64;
+            let mut x: i64 = 0i64;
+            let mut i: usize = 0;
+            while x < ve {
+                let b: i64 = cf_next_comma(val, x, ve);
+                let c1: i64 = cf_find(val, x, 58u8);    // ':' after the name
+                if c1 < 0i64 || c1 >= b || i >= tys.len() { return WAny::null(); }
+                let dot: i64 = cf_dot(val, x, c1);
+                let r: &mut WMap<WString, WAny> = doc.map(3i64);
+                if dot >= 0i64 { r.set(K_STREAM, unsafe { cf_sub(val, x, dot) }); }
+                r.set(K_NAME, unsafe { cf_sub(val, if dot >= 0i64 { dot + 1i64 } else { x }, c1) });
+                r.set(K_TYPE, type_doc_in(doc, tys.get(i)));
+                a.push(WAny::from(&*r));
+                i = i + 1;
+                x = b + 1i64;
+            }
+            if i != tys.len() { return WAny::null(); }
+            m.set("entry", &*a);
+        } else {
+            m.set(key, val);
         }
-        else if str_eq(key, "generics") {
-            out.generics = val;
-        }
-        else if str_eq(key, "gnames") {
-            out.gnames = val;
-        }
-        else if str_eq(key, "backing") {
-            out.backing = val;
-        }
-        else if str_eq(key, "backing_pkg") {
-            out.backing_pkg = val;
-        }
-        else if str_eq(key, "kind") {
-            out.kind = val;
-        }
-        else if str_eq(key, "entry") {
-            out.entry = val;
-        }
-        else if str_eq(key, "measures") {
-            out.measures = val;
-        }
-        else if str_eq(key, "pkg") {
-            out.pkg = val;
-        }
-        else if str_eq(key, "streams") {
-            out.streams = val;
-        }
-        else if str_eq(key, "ops") {
-            out.ops = val;
-        }
-        else {
-            return false;
-        }
-        seen = seen + 1i64;
         pos = end + 1i64;
     }
-    // 8 = legacy/hand-built spec (canon_container_facts); 9 = compiler seam
-    // with the ADR-0021 `pkg=` segment; +streams/+ops = the BTFL 8b
-    // multistream segments (emitted only when present, so BTSS-sugar spec
-    // lines stay byte-identical). kind+entry are the load-bearing fields.
-    return seen >= 8i64 && seen <= 11i64 && out.kind.len() > 0i64 && out.entry.len() > 0i64;
+    let ra: &mut WArray<WAny> = doc.array(rk.len() as i64 + 1i64);
+    let mut i: usize = 0;
+    while i < rk.len() { ra.push(type_doc_in(doc, rk.get(i))); i = i + 1; }
+    m.set("rowkey", &*ra);
+    return WAny::from(&*m);
 }
+
+/// The spec document of a declaration document (`container_decl`, ADR 0059 D3), built
+/// in `doc`: its scalar clauses as text under their keys (`pub` a bool), its lists
+/// spelled as `decl_list_text` spells them, its columns typed by their handles (a
+/// parameter's handle gives its marker), and `rowkey` the documents of `rk`.
+pub fn spec_doc_of_decl(doc: &Writ, dk: &Writ, rk: &Vec<TypeH>) -> WAny {
+    let r: &WMap<WString, WAny> = dk.root().as_map();
+    let m: &mut WMap<WString, WAny> = doc.map(20i64);
+    m.set("pub", r.get("pub").as_bool());
+    m.set("generics", r.get("generics").as_wstr());
+    m.set("kind", r.get("kind").as_wstr());
+    m.set("pkg", r.get("pkg").as_wstr());
+    m.set("value", r.get("value").as_wstr());
+    m.set("codec", r.get("codec").as_wstr());
+    m.set("alphabet", r.get("alphabet").as_wstr());
+    m.set("gnames", decl_list_text(r, "gnames", "", "name", "", "").as_str());
+    m.set("streams", decl_list_text(r, "streams", "", "name", "", "").as_str());
+    m.set("statistics", decl_list_text(r, "statistics", "", "name", "", "").as_str());
+    m.set("measures", decl_list_text(r, "measures", "stream", "mfn", "arg", "").as_str());
+    m.set("ops", decl_list_text(r, "ops", "stream", "verb", "ahead", "ainner").as_str());
+    // ADR 0020 §5 C2: `part <role> <Name>;` as `role(Name)`, `,`-joined.
+    m.set("parts", decl_list_text(r, "parts", "", "role", "name", "").as_str());
+    let cols: &WArray<WAny> = r.get("cols").as_array();
+    let a: &mut WArray<WAny> = doc.array(cols.len() + 1i64);
+    let mut i: i64 = 0i64;
+    while i < cols.len() {
+        let c: &WMap<WString, WAny> = cols.get(i).as_map();
+        let e: &mut WMap<WString, WAny> = doc.map(3i64);
+        if c.get("stream").as_wstr().len() > 0 { e.set(K_STREAM, c.get("stream").as_wstr()); }
+        e.set(K_NAME, c.get("name").as_wstr());
+        e.set(K_TYPE, type_doc_in(doc, decl_col_type(dk, i)));
+        a.push(WAny::from(&*e));
+        i = i + 1i64;
+    }
+    m.set("entry", &*a);
+    let ra: &mut WArray<WAny> = doc.array(rk.len() as i64 + 1i64);
+    let mut j: usize = 0;
+    while j < rk.len() { ra.push(type_doc_in(doc, rk.get(j))); j = j + 1; }
+    m.set("rowkey", &*ra);
+    return WAny::from(&*m);
+}
+
+/// The rows of list `key` of a declaration document as a spec spells them,
+/// `,`-joined: `stream.` before a non-empty stream, `(a)` / `(a(b))` after a
+/// non-empty argument.
+pub fn decl_list_text(r: &WMap<WString, WAny>, key: &str, ks: &str, kh: &str, ka: &str, ki: &str) -> String {
+    let a: &WArray<WAny> = r.get(key).as_array();
+    let mut s: String = String::new();
+    let mut i: i64 = 0i64;
+    while i < a.len() {
+        let m: &WMap<WString, WAny> = a.get(i).as_map();
+        if i > 0i64 { s.push_str(","); }
+        if ks.len() > 0 && m.get(ks).as_wstr().len() > 0 { s.push_str(m.get(ks).as_wstr()); s.push_str("."); }
+        s.push_str(m.get(kh).as_wstr());
+        if ka.len() > 0 && m.get(ka).as_wstr().len() > 0 {
+            s.push_str("("); s.push_str(m.get(ka).as_wstr());
+            if ki.len() > 0 && m.get(ki).as_wstr().len() > 0 { s.push_str("("); s.push_str(m.get(ki).as_wstr()); s.push_str(")"); }
+            s.push_str(")");
+        }
+        i = i + 1i64;
+    }
+    return s;
+}
+
+/// The column types of a declaration document (`container_decl`), in order.
+pub fn decl_col_types(dk: &Writ) -> Vec<TypeH> {
+    let mut v: Vec<TypeH> = Vec::<TypeH>::new();
+    let n: i64 = dk.root().as_map().get("cols").as_array().len();
+    let mut i: i64 = 0i64;
+    while i < n { v.push(decl_col_type(dk, i)); i = i + 1i64; }
+    return v;
+}
+
+fn sd_s<'d>(m: &'d WMap<WString, WAny>, k: &str) -> &'d str {
+    let v: WAny = m.get(k);
+    return if v.is_string() { v.as_wstr() } else { "" };
+}
+
+/// Column `c`'s name (a row of a spec document's `entry`).
+pub fn col_name<'d>(c: WAny<'d>) -> &'d str { return sd_s(c.as_map(), K_NAME); }
+/// Column `c`'s stream, "" for the anonymous one.
+pub fn col_stream<'d>(c: WAny<'d>) -> &'d str { return sd_s(c.as_map(), K_STREAM); }
+/// Column `c`'s type: its document, or a parameter marker {"param": i}.
+pub fn col_type(c: WAny) -> WAny { return c.as_map().get("type"); }
+/// Column `c` is typed by one of the container's parameters.
+pub fn col_is_param(c: WAny) -> bool { return !col_type(c).is_tinymap(); }
+/// Column `c`'s type spelled: its document's name, or its parameter's name in
+/// `gnames` ("K,V").
+pub fn col_ty_text<'d>(c: WAny, gnames: &'d str) -> &'d str {
+    let t: WAny = col_type(c);
+    if t.is_tinymap() { return TypeDoc::of(t).name(); }
+    let mut i: i64 = t.as_map().get("param").as_i64();
+    let n: i64 = gnames.len() as i64;
+    let mut a: i64 = 0i64;
+    while i > 0i64 && a <= n {
+        let b: i64 = cf_find(gnames, a, 44u8);
+        if b < 0i64 { return ""; }
+        a = b + 1i64;
+        i = i - 1i64;
+    }
+    let mut b: i64 = cf_find(gnames, a, 44u8);
+    if b < 0i64 { b = n; }
+    return unsafe { cf_sub(gnames, a, b) };
+}
+
+/// The number of declared columns of `cs` (its spec document's `entry`).
+pub fn cs_ncols(cs: &ContainerSpec) -> i64 { return if cs.cols.is_array() { cs.cols.as_array().len() } else { 0i64 }; }
+/// Column `i`'s name, stream and type spelling (`col_ty_text`).
+pub fn cs_col_name<'d>(cs: &ContainerSpec<'d>, i: i64) -> &'d str { return col_name(cs.cols.as_array().get(i)); }
+pub fn cs_col_stream<'d>(cs: &ContainerSpec<'d>, i: i64) -> &'d str { return col_stream(cs.cols.as_array().get(i)); }
+pub fn cs_col_ty<'d>(cs: &ContainerSpec<'d>, i: i64) -> &'d str { return col_ty_text(cs.cols.as_array().get(i), cs.gnames); }
+/// A labelled tree's label type spelling, "" without a label.
+pub fn cs_label_ty<'d>(cs: &ContainerSpec<'d>) -> &'d str {
+    return if cs.labelc.is_null() { "" } else { col_ty_text(cs.labelc, cs.gnames) };
+}
+
 
 // Index of the '.' splitting a stream-qualified name in s[from, to), or -1
 // (BTFL 8b: `keys.key` / `keys.max` / `keys.seek` spec segments; a BTSS-sugar
@@ -174,7 +323,7 @@ pub fn cf_dot(s: &str, from: i64, to: i64) -> i64 {
 /// accumulation) — the ADR 0020 §5 fact vocabulary restricted to wave-0 +
 /// the BTFL 8b stream/ops sections:
 ///
-///   { containers: [ { name, pub, generics, backing, kind } ],
+///   { containers: [ { name, pub, generics, kind } ],
 ///     cols:       [ { ctr, idx, name, ty, param, stream } … ],
 ///     measures:   [ { ctr, mfn, arg, stream } … ],
 ///     streams:    [ { ctr, idx, name } … ],
@@ -184,10 +333,10 @@ pub fn cf_dot(s: &str, from: i64, to: i64) -> i64 {
 /// deem-over-&Writ graph source: top-level WMap, arrays of FLAT maps, scalar
 /// leaves only. A malformed spec yields a doc with a NULL root — the caller
 /// diagnoses.
-pub fn container_facts(name: &str, spec: &str) -> Writ {
+pub fn container_facts(name: &str, spec: WAny) -> Writ {
     let doc: Writ = writ_new(65536i64);
     let mut cs: ContainerSpec = container_spec_new();
-    if !parse_container_spec(spec, &mut cs) {
+    if !parse_spec_doc(spec, &mut cs) {
         return doc;
     }
 
@@ -195,58 +344,51 @@ pub fn container_facts(name: &str, spec: &str) -> Writ {
 
     let ctrs: &mut WArray<WAny> = doc.array(1i64);
     {
-        let c0: &mut WMap<WString, WAny> = doc.map(8i64);
+        let lc: bool = !cs.labelc.is_null();
+        let c0: &mut WMap<WString, WAny> = doc.map(10i64);
         c0.set(K_NAME, name);
         c0.set("pub", cs.is_pub);
         c0.set("generics", cs.gnames);
-        c0.set("backing", cs.backing);
         c0.set(K_KIND, cs.kind);
+        c0.set(K_ALPHABET, cs.alphabet);
+        c0.set(K_ENCODING, cs.encoding);
+        c0.set(K_LABEL, if lc { col_name(cs.labelc) } else { "" });
+        c0.set(K_LABEL_TY, if lc { col_ty_text(cs.labelc, cs.gnames) } else { "" });
+        if lc { c0.set(K_LABEL_TYPE, clone(&doc, col_type(cs.labelc))); }
+        c0.set(K_STATISTICS, cs.statistics);
         ctrs.push(WAny::from(&*c0));
     }
     root.set(SEC_CONTAINERS, &*ctrs);
 
+    // A column carries its type's document (or its parameter marker) and, for
+    // the rules that still read text (ADR 0060 R4), that document's name.
     let cols: &mut WArray<WAny> = doc.array(4i64);
     {
-        let ce: i64 = cs.entry.len();
-        let mut a: i64 = 0i64;
+        let ea: &WArray<WAny> = cs.cols.as_array();
         let mut idx: i64 = 0i64;
-        while a < ce {
-            let b: i64 = cf_next_comma(cs.entry, a, ce);
-            // `name:ty:p` — name up to the FIRST ':', flag after the LAST
-            // (the type may itself contain `:` never, but generic commas do
-            // occur — hence the depth-aware outer split).
-            let c1: i64 = cf_find(cs.entry, a, 58u8);        // ':'
-            let mut c2: i64 = b - 1i64;
-            while c2 > a && str_byte_at(cs.entry, c2) != 58u8 {
-                c2 = c2 - 1i64;
-            }
-            if c1 < 0i64 || c1 >= b || c2 <= c1 {
-                return writ_new(64i64);
-            }
+        while idx < ea.len() {
+            let c: WAny = ea.get(idx);
+            if !c.is_map() || !col_type(c).is_ref() { return writ_new(64i64); }
             let r: &mut WMap<WString, WAny> = doc.map(8i64);
             r.set(K_CTR, name);
             r.set(K_IDX, idx);
-            // `keys.key` = stream-qualified (BTFL 8b); bare = the "" stream.
-            let dot: i64 = cf_dot(cs.entry, a, c1);
-            if dot >= 0i64 {
-                r.set(K_STREAM, unsafe { cf_sub(cs.entry, a, dot) });
-                r.set(K_NAME, unsafe { cf_sub(cs.entry, dot + 1i64, c1) });
-            } else {
-                r.set(K_STREAM, "");
-                r.set(K_NAME, unsafe { cf_sub(cs.entry, a, c1) });
+            r.set(K_STREAM, col_stream(c));
+            r.set(K_NAME, col_name(c));
+            r.set(K_TY, col_ty_text(c, cs.gnames));
+            r.set(K_TYPE, clone(&doc, col_type(c)));
+            r.set(K_PARAM, col_is_param(c));
+            if idx == 0i64 && str_eq(cs.kind, KIND_ORDERED_MAP) {
+                r.set(K_ROWKEY, if cs.rowkeys.is_array() { clone(&doc, cs.rowkeys) } else { WAny::from(&*doc.array(1i64)) });
             }
-            r.set(K_TY, unsafe { cf_sub(cs.entry, c1 + 1i64, c2) });
-            r.set(K_PARAM, str_eq(unsafe { cf_sub(cs.entry, c2 + 1i64, b) }, "1"));
             cols.push(WAny::from(&*r));
             idx = idx + 1i64;
-            a = b + 1i64;
         }
     }
     root.set(SEC_COLS, &*cols);
 
     let meas: &mut WArray<WAny> = doc.array(4i64);
     {
-        let cm: i64 = cs.measures.len();
+        let cm: i64 = cs.measures.len() as i64;
         let mut a: i64 = 0i64;
         while a < cm {
             let b: i64 = cf_next_comma(cs.measures, a, cm);
@@ -280,7 +422,7 @@ pub fn container_facts(name: &str, spec: &str) -> Writ {
     // ── BTFL 8b: stream + ops fact rows ─────────────────────────────────────
     let strs: &mut WArray<WAny> = doc.array(4i64);
     {
-        let cn: i64 = cs.streams.len();
+        let cn: i64 = cs.streams.len() as i64;
         let mut a: i64 = 0i64;
         let mut idx: i64 = 0i64;
         while a < cn {
@@ -300,7 +442,7 @@ pub fn container_facts(name: &str, spec: &str) -> Writ {
     {
         // `keys.seek(max(key))` / `keys.insert` / `scan(val)` (unqualified =
         // the "" stream) → { ctr, stream, verb, ahead, ainner }.
-        let cn: i64 = cs.ops.len();
+        let cn: i64 = cs.ops.len() as i64;
         let mut a: i64 = 0i64;
         while a < cn {
             let b: i64 = cf_next_comma(cs.ops, a, cn);
@@ -341,7 +483,200 @@ pub fn container_facts(name: &str, spec: &str) -> Writ {
         }
     }
     root.set(SEC_OPS, &*opsa);
+    let props: &mut WArray<WAny> = doc.array(8i64);
+    hir_desugar(&doc, props, name, &cs, cols);
+    root.set(SEC_PROPS, &*props);
 
     doc.set_root(WAny::from(&*root));
     return doc;
 }
+
+/// σ of `alphabet N;`: N for a plain decimal, -1 for anything else (a
+/// suffix, a sign, a non-digit), 0 when absent. Capped so it cannot overflow.
+pub fn alphabet_of(s: &str) -> i64 {
+    let n: i64 = s.len() as i64;
+    let mut v: i64 = 0i64;
+    let mut i: i64 = 0i64;
+    while i < n {
+        let b: u8 = str_byte_at(s, i);
+        if b < 48u8 || b > 57u8 { return -1i64; }
+        v = v * 10i64 + ((b - 48u8) as i64);
+        if v > 1000000i64 { v = 1000000i64; }
+        i = i + 1i64;
+    }
+    return v;
+}
+
+fn push_prop(doc: &Writ, props: &mut WArray<WAny>, name: &str, prop: &str, stream: &str, arg: &str) {
+    let r: &mut WMap<WString, WAny> = doc.map(4i64);
+    r.set(K_CTR, name);
+    r.set(K_PROP, prop);
+    r.set(K_STREAM, stream);
+    r.set(K_ARG, arg);
+    props.push(WAny::from(&*r));
+}
+
+fn row_s<'a>(r: &'a WMap<WString, WAny>, k: &str) -> &'a str {
+    let v: WAny = r.get(k);
+    return if v.is_string() { v.as_wstr() } else { "" };
+}
+
+// ADR 0048 R4: today's clauses as HIR words, by table. `kind` gives the
+// container's words, `value unbounded` the spanning value, and each column's
+// type its width word. A multimap's key is the first stream's column.
+fn hir_desugar<'d>(doc: &Writ, props: &mut WArray<WAny>, name: &str, cs: &ContainerSpec<'d>,
+                   cols: &WArray<WAny>) {
+    let map_k: bool = str_eq(cs.kind, KIND_ORDERED_MAP);
+    let mm_k: bool = str_eq(cs.kind, KIND_MULTIMAP);
+    let n: i64 = cols.len();
+    if str_eq(cs.kind, KIND_VECTOR) {
+        push_prop(doc, props, name, P_POSITIONAL, "", "");
+        hir_native_props(doc, props, cols);
+    }
+    if (map_k || mm_k) && n > 0i64 {
+        let k: &WMap<WString, WAny> = cols.get(0i64).as_map();
+        push_prop(doc, props, name, P_ORDERED_BY, row_s(k, K_STREAM), row_s(k, K_NAME));
+        if map_k {
+            push_prop(doc, props, name, P_UNIQUE_BY, row_s(k, K_STREAM), row_s(k, K_NAME));
+        } else {
+            push_prop(doc, props, name, P_MANY_PER_KEY, row_s(k, K_STREAM), row_s(k, K_NAME));
+        }
+    }
+    // A sequence (ADR 0048 R6) is positional over its symbol column, whose
+    // alphabet is σ; σ's range is a verdict, so the word carries what was written.
+    let tree_k: bool = str_eq(cs.encoding, ENCODING_LOUDS);
+    if tree_k { push_prop(doc, props, name, P_ORDERED_TREE, "", ""); }
+    if str_eq(cs.kind, KIND_SEQUENCE) || tree_k {
+        push_prop(doc, props, name, P_POSITIONAL, "", "");
+        if n > 0i64 && cs.alphabet.len() > 0 {
+            let c: &WMap<WString, WAny> = cols.get(0i64).as_map();
+            let r: &mut WMap<WString, WAny> = doc.map(5i64);
+            r.set(K_CTR, name);
+            r.set(K_PROP, P_ALPHABET);
+            r.set(K_STREAM, row_s(c, K_STREAM));
+            r.set(K_ARG, row_s(c, K_NAME));
+            r.set(K_ALPHABET, alphabet_of(cs.alphabet));
+            props.push(WAny::from(&*r));
+        }
+    }
+    if map_k && str_eq(cs.value, "unbounded") && n > 1i64 {
+        let v: &WMap<WString, WAny> = cols.get(1i64).as_map();
+        push_prop(doc, props, name, P_VALUE_SPANS, row_s(v, K_STREAM), row_s(v, K_NAME));
+    }
+    hir_width_props(doc, props, cols);
+    if !cs.labelc.is_null() { push_prop(doc, props, name, P_LABEL, "", col_name(cs.labelc)); }
+}
+
+/// A labelled tree's label column (R8), from the raw `name:ty:p`: its name,
+/// or with `ty` its type; "" when the tree has no label.
+pub fn label_part<'d>(raw: &'d str, ty: bool) -> &'d str {
+    let n: i64 = raw.len() as i64;
+    if n == 0i64 { return ""; }
+    let c1: i64 = cf_find(raw, 0i64, 58u8);
+    let mut c2: i64 = n - 1i64;
+    while c2 > c1 && str_byte_at(raw, c2) != 58u8 { c2 = c2 - 1i64; }
+    if c1 < 0i64 || c2 <= c1 { return ""; }
+    return unsafe { if ty { cf_sub(raw, c1 + 1i64, c2) } else { cf_sub(raw, 0i64, c1) } };
+}
+
+// ADR 0048 R7: a tuple type's components. `ty` without its outer parens is
+// split at the top-level commas, each part trimmed. -1 when `ty` is not a
+// tuple (no outer parens, or the unit `()`).
+pub fn ty_tuple_arity(ty: &str) -> i64 {
+    let n: i64 = ty.len() as i64;
+    if n < 3i64 || str_byte_at(ty, 0i64) != 40u8 || str_byte_at(ty, n - 1i64) != 41u8 { return -1i64; }
+    if cf_next_comma(ty, 0i64, n) != n { return -1i64; }   // `(a), (b)` is not one tuple
+    let mut k: i64 = 0i64;
+    let mut a: i64 = 1i64;
+    while a < n - 1i64 {
+        let b: i64 = cf_next_comma(ty, a, n - 1i64);
+        k = k + 1i64;
+        a = b + 1i64;
+    }
+    return k;
+}
+
+
+
+
+// ADR 0048 R18: a decimal tuple index; -1 unless `s` is all digits.
+pub fn cf_parse_index(s: &str) -> i64 {
+    let n: i64 = s.len() as i64;
+    if n == 0i64 || n > 3i64 { return -1i64; }
+    let mut v: i64 = 0i64;
+    let mut i: i64 = 0i64;
+    while i < n {
+        let c: u8 = str_byte_at(s, i);
+        if c < 48u8 || c > 57u8 { return -1i64; }
+        v = v * 10i64 + ((c - 48u8) as i64);
+        i = i + 1i64;
+    }
+    return v;
+}
+
+// ADR 0048 R18: component `k` of a tuple type, trimmed; "" when `ty` is not
+// a tuple or has no component `k`.
+pub fn ty_tuple_comp<'d>(ty: &'d str, k: i64) -> &'d str {
+    let n: i64 = ty.len() as i64;
+    if ty_tuple_arity(ty) <= k || k < 0i64 { return ""; }
+    let mut a: i64 = 1i64;
+    let mut i: i64 = 0i64;
+    while i < k { a = cf_next_comma(ty, a, n - 1i64) + 1i64; i = i + 1i64; }
+    return ty_trim(ty, a, cf_next_comma(ty, a, n - 1i64));
+}
+
+fn ty_trim<'d>(ty: &'d str, a: i64, b: i64) -> &'d str {
+    let mut x: i64 = a;
+    let mut y: i64 = b;
+    while x < y && str_byte_at(ty, x) == 32u8 { x = x + 1i64; }
+    while y > x && str_byte_at(ty, y - 1i64) == 32u8 { y = y - 1i64; }
+    return unsafe { cf_sub(ty, x, y) };
+}
+
+/// `rel_native` for each `cols` row a rel reads as is: `str` (by view) or
+/// `bool`. A vector's word (the projection rules); also the HIR of facts built by hand.
+pub fn hir_native_props(doc: &Writ, props: &mut WArray<WAny>, cols: &WArray<WAny>) {
+    let mut i: i64 = 0i64;
+    while i < cols.len() {
+        let c: &WMap<WString, WAny> = cols.get(i).as_map();
+        let t: WAny = c.get(K_TYPE);
+        if td_str(t) || td_kind(t) == TYPE_KIND_BOOL {
+            push_prop(doc, props, row_s(c, K_CTR), P_REL_NATIVE, row_s(c, K_STREAM), row_s(c, K_NAME));
+        }
+        i = i + 1i64;
+    }
+}
+
+/// The width word of each `cols` row: unit, fixed_width (a type parameter or
+/// a fixed primitive) or variable_width. Also the HIR of facts built by hand.
+pub fn hir_width_props(doc: &Writ, props: &mut WArray<WAny>, cols: &WArray<WAny>) {
+    let mut i: i64 = 0i64;
+    while i < cols.len() {
+        let c: &WMap<WString, WAny> = cols.get(i).as_map();
+        let t: WAny = c.get(K_TYPE);
+        let word: &str = if td_unit(t) { P_UNIT } else if td_fixed_width(t) { P_FIXED_WIDTH } else { P_VARIABLE_WIDTH };
+        push_prop(doc, props, row_s(c, K_CTR), word, row_s(c, K_STREAM), row_s(c, K_NAME));
+        let ar: i64 = td_tuple_arity(t);
+        if ar > 0i64 {
+            let r: &mut WMap<WString, WAny> = doc.map(5i64);
+            r.set(K_CTR, row_s(c, K_CTR));
+            r.set(K_PROP, P_TUPLE);
+            r.set(K_STREAM, row_s(c, K_STREAM));
+            r.set(K_ARG, row_s(c, K_NAME));
+            r.set(K_ARITY, ar);
+            props.push(WAny::from(&*r));
+            if !td_key_ordered(t, c.get(K_ROWKEY)) {
+                push_prop(doc, props, row_s(c, K_CTR), P_UNORDERED, row_s(c, K_STREAM), row_s(c, K_NAME));
+            }
+        } else if td_named(t) && c.get(K_ROWKEY).is_array() {
+            // ADR 0048 R22: a user type orders the tree only through its `RowKey`.
+            let w: &str = if td_listed(c.get(K_ROWKEY), t) { P_ROWKEY_TYPE } else { P_UNORDERED };
+            push_prop(doc, props, row_s(c, K_CTR), w, row_s(c, K_STREAM), row_s(c, K_NAME));
+        }
+        if td_has_float(t) {
+            push_prop(doc, props, row_s(c, K_CTR), P_FLOAT_BEARING, row_s(c, K_STREAM), row_s(c, K_NAME));
+        }
+        i = i + 1i64;
+    }
+}
+

@@ -1,0 +1,6 @@
+// An `impl` of an operator trait names it, so the file imports it (rustc E0405: cannot find trait `Add`); only the
+// operator itself resolves its lang item without an import.
+package ops_impl_trait_without_import_fail;
+struct P { x: i64 }
+impl Add for P { type Output = P; fn add(self, o: P) -> P { return P { x: self.x + o.x }; } }
+fn main() -> i32 { let p = P { x: 2 } + P { x: 3 }; return p.x as i32; }

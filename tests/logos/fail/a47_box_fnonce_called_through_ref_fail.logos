@@ -1,0 +1,9 @@
+// ADR 0047 R6a (A05): an `FnOnce` callable reached through a borrow is not called (rustc E0161 / E0507).
+package t;
+use logos.mem.boxed; use logos.std.fmt;
+fn main() {
+    let f = move |x: i64| -> i64 { return x; };
+    let b: Box<dyn FnOnce(i64) -> i64> = Box::new(f);
+    let r = &b;
+    println!("{}", r(1));
+}

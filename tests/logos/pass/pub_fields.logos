@@ -23,7 +23,7 @@ impl Counter {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let p = Point { x: 3, y: 4 };
     printii("%d %d\n", p.x, p.y);
 
@@ -33,4 +33,4 @@ unsafe fn main() -> i32 {
     printi("%d\n", c.value);   // 10
 
     return 0;
-}
+} }

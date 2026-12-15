@@ -1,0 +1,41 @@
+// Closed squeue projection_forwarding_impl_other_trait_skipped_run: a projection receiver meets the forwarding
+// impls its bounds prove, and no others. The bound comes from the declaration (`type X: A`), from a
+// where-clause (`where G::X: A`), from a supertrait (`type X: Sup`, `Sup: A`), or from a nested projection
+// (`<P::In as Has>::X`). Receivers `&mut`, `&`, `&mut &mut`, `&&`, with an unrelated trait `B`'s `&U` /
+// `&mut U` impls beside them. rustc 1.98.1 stdout.
+package projection_forwarding_impl_probe;
+use logos.std.fmt;
+trait A { fn get(&self) -> i64; }
+trait B { fn get(&self) -> i64; }
+trait Sup: A {}
+trait Has { type X: A; }
+trait HasW { type X; }
+trait HasS { type X: Sup; }
+trait Outer { type In: Has; }
+struct S { n: i64 }
+struct H;
+struct O;
+impl Has for H { type X = S; }
+impl HasW for H { type X = S; }
+impl HasS for H { type X = S; }
+impl Outer for O { type In = H; }
+impl A for S { fn get(&self) -> i64 { return self.n; } }
+impl Sup for S {}
+impl<U: A + ?Sized> A for &mut U { fn get(&self) -> i64 { return (**self).get() + 4000; } }
+impl<U: A + ?Sized> A for &U { fn get(&self) -> i64 { return (**self).get() + 20000; } }
+impl<U: B + ?Sized> B for &mut U { fn get(&self) -> i64 { return (**self).get() + 300000; } }
+impl<U: B + ?Sized> B for &U { fn get(&self) -> i64 { return (**self).get() + 5000000; } }
+fn decl_mut<G: Has>(t: &mut G::X) -> i64 { return t.get(); }
+fn decl_ref<G: Has>(t: &G::X) -> i64 { return t.get(); }
+fn decl_mm<G: Has>(t: &mut &mut G::X) -> i64 { return t.get(); }
+fn decl_rr<G: Has>(t: &&G::X) -> i64 { return t.get(); }
+fn wher_mut<G: HasW>(t: &mut G::X) -> i64 where G::X: A { return t.get(); }
+fn sup_mut<G: HasS>(t: &mut G::X) -> i64 { return t.get(); }
+fn nest_mut<P: Outer>(t: &mut <P::In as Has>::X) -> i64 { return t.get(); }
+fn main() {
+    let mut s = S { n: 11 };
+    println!("{} {}", decl_mut::<H>(&mut s), decl_ref::<H>(&s));
+    println!("{} {}", decl_mm::<H>(&mut &mut s), decl_rr::<H>(&&s));
+    println!("{} {}", wher_mut::<H>(&mut s), sup_mut::<H>(&mut s));
+    println!("{}", nest_mut::<O>(&mut s));
+}

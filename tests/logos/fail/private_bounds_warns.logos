@@ -1,0 +1,10 @@
+// rustc's private_bounds lint (warn by default, ADR 0054 D6): a `pub` fn bounded by a private trait;
+// the dropped `Result` makes the compile fail so the warning can be asserted.
+// rustc 1.98.1 --edition 2021: warning: trait `Pt` is more private than the item `g`, note: function `g` is
+// reachable at visibility `pub`, note: but trait `Pt` is only usable at visibility `pub(self)`.
+package private_bounds_warns;
+trait Pt { fn t(&self) -> i32; }
+impl Pt for i32 { fn t(&self) -> i32 { *self } }
+pub fn g<X: Pt>(x: X) -> i32 { x.t() }
+fn r(x: i32) -> Result<i32, i32> { if x > 0 { return Ok(x); } return Err(x); }
+fn main() -> i32 { r(g(1i32)); return 0; }

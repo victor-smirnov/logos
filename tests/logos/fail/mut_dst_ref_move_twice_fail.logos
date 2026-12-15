@@ -1,0 +1,16 @@
+// A `&mut S<dyn Tr>` passed by value to a generic identity twice. rustc 1.98.1: E0382 use of moved value.
+package mut_dst_ref_move_twice_fail;
+use logos.std.fmt;
+trait Tr { fn get(&self) -> i64; fn set(&mut self, v: i64); }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } fn set(&mut self, v: i64) { self.k = v; } }
+struct S<T: ?Sized> { a: i64, t: T }
+fn take<X>(x: X) -> X { return x; }
+fn main() -> i32 {
+    let mut x = S { a: 1, t: D { k: 2 } };
+    let a: &mut S<dyn Tr> = &mut x;
+    let b = take(a);
+    let c = take(a);
+    println!("{} {}", b.a, c.a);
+    return 0;
+}

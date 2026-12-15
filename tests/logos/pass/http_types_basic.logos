@@ -26,19 +26,19 @@ fn main() -> i32 {
 
     // Headers: append / set / contains / remove
     let mut h: Headers = Headers::new();
-    if h.len() != 0 as i64        { return 10; }
+    if h.len() != 0        { return 10; }
     h.append("Host", "example.com");
     h.append("X-Trace", "abc");
-    if h.len() != 2 as i64        { return 11; }
+    if h.len() != 2        { return 11; }
     if !h.contains("host")        { return 12; }  // case-insensitive
     if h.contains("Missing")      { return 13; }
 
     h.set("host", "new.host");                    // replaces first
-    if h.len() != 2 as i64        { return 14; }
+    if h.len() != 2        { return 14; }
 
     let nrm: i64 = h.remove("X-TRACE");
     if nrm != 1 as i64            { return 15; }
-    if h.len() != 1 as i64        { return 16; }
+    if h.len() != 1        { return 16; }
 
     // Request construction
     match url_parse("http://example.com/a") {
@@ -46,7 +46,7 @@ fn main() -> i32 {
             let req: Request = Request::new(Method::get(), u);
             if req.method.code != 0        { return 20; }
             if !(&req.url.host).eq_str("example.com") { return 21; }
-            if (&req.headers).len() != 0 as i64 { return 22; }
+            if (&req.headers).len() != 0 { return 22; }
         }
         Option::None => { return 23; }
     }

@@ -1,6 +1,6 @@
 // Arena-layer exerciser on writ (successor of the legacy ex_arena):
 // self-relative links, WAny wire encodings, vlen datatag raw byte layout.
-package writ_ex_arena;
+package writ_ex_arena; use logos.lang.ops;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
 use logos.mem.writ.tag_system;
@@ -8,7 +8,7 @@ use logos.lang.rc;
 
 struct Slot { pub val: i32 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let rc: Rc<Writ> = writ_rc(8192);
     let h: &Writ = rc.deref();
     let hp: *mut Writ = h as *const Writ as *mut Writ;
@@ -54,4 +54,4 @@ unsafe fn main() -> i32 {
     if w_tag_size(2107u64) != 3i64                             { return 16; }
 
     return 42;
-}
+} }

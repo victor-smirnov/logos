@@ -1,0 +1,22 @@
+// A computed const (A2) `&[&dyn Tr]` whose pointees are instances of generic impls holding pointers:
+// `W<u8>`, `W<i64>` (`impl<T> Tr for W<T>`, a `&[T]` inside) and `N<u8>` (a `&str` inside). A pointee
+// is walked by its type, told by the vtable's type document uid; a generic impl's instance had no
+// walk and the const was refused. Each concrete type of the compile that a generic impl's Self
+// pattern matches gets one.
+// rustc 1.98.1 --edition 2021 (`const fn`): prints `154`, exit 154.
+package const_dyn_generic_impl_pointee_walked;
+use logos.std.fmt;
+pub trait Tr { fn v(&self) -> i64; }
+pub struct W<T: 'static> { r: &'static [T] }
+pub struct N<T> { s: &'static str, t: T }
+impl<T: 'static> Tr for W<T> { fn v(&self) -> i64 { return self.r.len() as i64 * 10; } }
+impl<T: Copy + Into<i64>> Tr for N<T> { fn v(&self) -> i64 { return self.s.len() as i64 + self.t.into(); } }
+fn mk() -> &'static [&'static dyn Tr] { return &[&W { r: &[1u8, 2] }, &W { r: &[1i64, 2, 3] }, &N { s: "abcd", t: 100u8 }]; }
+const D: &[&dyn Tr] = mk();
+fn clobber(n: i64) -> i64 { let a = [n; 64]; return a[(n % 64) as usize]; }
+fn main() -> i32 {
+    let z = clobber(5) - 5;
+    let n = D[0].v() + D[1].v() + D[2].v() + z;
+    println!("{}", n);
+    return n as i32;
+}

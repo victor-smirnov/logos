@@ -1,0 +1,13 @@
+// ADR 0053 R8b N15: a closure holding `&mut (*r).a` and `&mut (*r).b`, then a use of the SAME field `r.a` before the
+// closure's last call: rustc 1.98.1 E0503 (cannot use `r.a` because it was mutably borrowed).
+package a53_r8b_mut_ref_field_places_use_fail;
+use logos.std.fmt; use logos.lang.mem;
+struct S { a: i64, b: i64, c: i64 }
+fn main() {
+    let mut s = S { a: 1, b: 2, c: 3 };
+    let r = &mut s;
+    let mut c = || { r.a += 1; r.b += 1; };
+    r.a += 1;
+    c();
+    println!("{}", s.c);
+}

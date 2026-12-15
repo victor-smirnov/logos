@@ -1,0 +1,78 @@
+// ADR 0059 R1a D1: TypeH::has_trait answers from the candidate set consteval
+// has_trait::<T, Tr>() and method dispatch use: a blanket impl, a generic impl's
+// own bound (not the asked trait), a where-clause, an auto trait, a negative impl.
+// The hook's answers (report) and consteval's (main) are printed side by side;
+// rustc agrees on every row but `neg` (negative impls are unstable in Rust).
+package metaprog_typeh_has_trait;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.anyval;
+use logos.mem.string;
+use logos.lang.str;
+use logos.lang.marker;
+extern fn printf(fmt: *const u8, ...) -> i32;
+
+pub trait Mark {}
+impl<T: Copy> Mark for T {}
+pub trait Tag {}
+pub struct W<T> { pub v: T }
+impl<T: Copy> Tag for W<T> {}
+pub struct V<T> { pub v: T }
+impl<T> Tag for V<T> where T: Copy {}
+pub struct P { pub a: i64 }
+impl Tag for P {}
+// Not Copy (else `W<P>: Tag`): a struct of Copy fields without `Drop` is structurally Copy (DIVERGENCES A16).
+impl Drop for P { fn drop(&mut self) {} }
+pub struct N { pub a: i64 }
+impl !Send for N {}
+pub struct RawP { pub p: *const u8 }
+
+fn show_b(em: &mut Emitter, tag: &str, b: bool) {
+    em.buf.push_str("    printf(\"");
+    em.buf.push_str(tag);
+    em.buf.push_str(if b { "=[1]\\n\".as_ptr());\n" } else { "=[0]\\n\".as_ptr());\n" });
+}
+
+#[metaprog_handler("ht")]
+fn ht_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder() == (0 as *mut u8) { return; }
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    em.buf.push_str("pub fn report() { unsafe {\n");
+    let q: TypeH = target_type();
+    show_b(&mut em, "mark_i64", q.field_type(5u64).has_trait("Mark"));
+    show_b(&mut em, "mark_string", q.field_type(6u64).has_trait("Mark"));
+    show_b(&mut em, "tag_w_i64", q.field_type(0u64).has_trait("Tag"));
+    show_b(&mut em, "tag_w_p", q.field_type(1u64).has_trait("Tag"));
+    show_b(&mut em, "tag_v_i64", q.field_type(2u64).has_trait("Tag"));
+    show_b(&mut em, "tag_v_string", q.field_type(3u64).has_trait("Tag"));
+    show_b(&mut em, "tag_p", type_named("P", target_offset).has_trait("metaprog_typeh_has_trait::Tag"));
+    show_b(&mut em, "send_i64", q.field_type(5u64).has_trait("logos.lang.marker::Send"));
+    show_b(&mut em, "send_neg", q.field_type(4u64).has_trait("Send"));
+    show_b(&mut em, "send_rawp", q.field_type(7u64).has_trait("Send"));
+    em.buf.push_str("} }\n");
+    em.commit();
+    return;
+}
+
+#[ht]
+pub struct Q { pub a: W<i64>, pub b: W<P>, pub c: V<i64>, pub d: V<String>, pub e: N, pub f: i64, pub g: String, pub h: RawP }
+
+fn ce(tag: &str, b: bool) {
+    unsafe { printf("ce_%s=[%d]\n".as_ptr(), tag.as_ptr(), if b { 1i32 } else { 0i32 }); }
+}
+
+fn main() -> i32 {
+    report();
+    ce("mark_i64\0", has_trait::<i64, Mark>());
+    ce("mark_string\0", has_trait::<String, Mark>());
+    ce("tag_w_i64\0", has_trait::<W<i64>, Tag>());
+    ce("tag_w_p\0", has_trait::<W<P>, Tag>());
+    ce("tag_v_i64\0", has_trait::<V<i64>, Tag>());
+    ce("tag_v_string\0", has_trait::<V<String>, Tag>());
+    ce("tag_p\0", has_trait::<P, Tag>());
+    ce("send_i64\0", has_trait::<i64, Send>());
+    ce("send_neg\0", has_trait::<N, Send>());
+    ce("send_rawp\0", has_trait::<RawP, Send>());
+    return 0;
+}

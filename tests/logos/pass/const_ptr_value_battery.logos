@@ -1,0 +1,40 @@
+// A const whose initializer runs code (evaluated at compile time, A2) may hold a
+// raw pointer that no allocation stands behind, as rustc's const keeps a
+// dangling `NonNull`: `Vec::new()` / `String::new()` (pointer = align_of), a
+// null raw pointer, an array of empty Vecs. Each read is a fresh value, so two
+// copies of V grow apart. usize / char / isize freeze as the scalars they are
+// (they were refused as "holding a pointer"). An explicit `metacall` of a Vec
+// (no rustc counterpart) moves out of the frozen bytes as a const read does.
+// rustc twin (const fn): prints `2 10 122 -3 17`, exit 14.
+package const_ptr_value_battery;
+use logos.std.fmt;
+use logos.mem.collections.vec;
+use logos.mem.string;
+use logos.lang.ptr;
+fn mk() -> Vec<i64> { return Vec::new(); }
+fn sz() -> (usize, char, isize) { return (7, 'z', -3); }
+struct Raw { p: *const i64, n: usize }
+fn raw() -> Raw { return Raw { p: null::<i64>(), n: 2 }; }
+fn three() -> [Vec<i64>; 3] { return [Vec::new(), Vec::new(), Vec::new()]; }
+fn st() -> String { return String::new(); }
+const V: Vec<i64> = mk();
+const T: (usize, char, isize) = sz();
+const R: Raw = raw();
+const A: [Vec<i64>; 3] = three();
+const S: String = st();
+fn main() -> i32 {
+    let mut e: Vec<i64> = metacall mk();
+    e.push(8);
+    if e.len() != 1 || e[0] != 8 { return 99; }
+    let mut a = V;
+    a.push(1); a.push(2);
+    let mut b = V;
+    b.push(10);
+    let mut arr = A;
+    arr[1].push(5);
+    let mut s = S;
+    s.push_str("hey");
+    let n = a.len() + b.len() + arr[1].len() + arr[0].len() + s.len() + T.0 + R.n + (R.p.is_null() as usize);
+    println!("{} {} {} {} {}", a.len(), b[0], T.1 as u32, T.2, n);
+    return (n as i32) + (T.2 as i32);
+}

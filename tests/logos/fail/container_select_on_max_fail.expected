@@ -1,0 +1,1 @@
+search_measure_class: select(max(key)) on stream 'keys' needs an ordered group measure (count, sum): `max` is not one

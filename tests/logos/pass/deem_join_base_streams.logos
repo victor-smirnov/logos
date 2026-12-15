@@ -63,7 +63,7 @@ impl OrderedMapSource<i64, i64> for Steps {
 // sources therefore stream here, by two DIFFERENT proofs — the base by the
 // nest's structure, the step by its chosen strategy.
 pub struct Probe { pub xs: Vec<(i64, i64)> }
-pub struct ProbeIter { pub p: *const Probe, pub i: i64 }
+pub struct ProbeIter { pub p: *const Probe, pub i: usize }
 
 impl Iterator for ProbeIter {
     type Item = (i64, i64);
@@ -72,14 +72,14 @@ impl Iterator for ProbeIter {
             let src: &Probe = &*self.p;
             if self.i >= src.xs.len() { return Option::None; }
             let v: (i64, i64) = src.xs.get(self.i);
-            self.i = self.i + 1i64;
+            self.i = self.i + 1;
             return Option::Some(v);
         }
     }
 }
 
 pub fn probe_rows(p: &Probe) -> ProbeIter {
-    return ProbeIter { p: p as *const Probe, i: 0i64 };
+    return ProbeIter { p: p as *const Probe, i: 0 };
 }
 
 impl MapSource<i64, i64> for Probe {
@@ -95,16 +95,16 @@ pub deem first_match(s: &Steps, p: &Probe) {
 
 fn main() -> i32 {
     let s: Steps = Steps { n: 200i64 };
-    let mut p: Probe = Probe { xs: vec_new::<(i64, i64)>() };
+    let mut p: Probe = Probe { xs: Vec::<(i64, i64)>::new() };
     p.xs.push((191i64, 7i64));
     p.xs.push((195i64, 8i64));
     p.xs.push((5i64,   9i64));   // the FIRST match in base order
 
     let r: Vec<(i64, i64)> = match first_match(&s, &p)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
-    if r.len() != 1i64 { return 2i32; }
+    if r.len() != 1 { return 2i32; }
     // The base walks in key order, so the first match is key 5, not 191.
-    if r.get(0i64).0 != 5i64 || r.get(0i64).1 != 9i64 { return 3i32; }
+    if r.get(0).0 != 5i64 || r.get(0).1 != 9i64 { return 3i32; }
 
     // Six pulls to reach key 5 and one more for the limit check to fire. A
     // materialized base would read all 200 before the join saw a row.

@@ -7,7 +7,7 @@ use logos.mem.writ.tag_system;
 extern fn malloc(size: i64) -> *mut u8;
 extern fn free(ptr: *mut u8);
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // --- Canonical writ type_code constants ---
     if W_STRING  != 130u64 { return 1; }
     if W_TINYMAP != 98u64  { return 2; }
@@ -32,4 +32,4 @@ unsafe fn main() -> i32 {
 
     free(buf);
     return 42;
-}
+} }

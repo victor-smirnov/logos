@@ -1,0 +1,77 @@
+// ADR 0048 R24b (OQ36): the sequence as a Deem DML target, positional like the
+// vector. A symbol at or above σ does not fit and refuses the statement before
+// any write; an update is a remove and an insert at each position. 3000
+// symbols (i·7919 % 10007) % 5 into alphabet 5; a delete by symbol, a delete of
+// positions 100..=1099, an update by symbol, an insert reading its own target,
+// a refused insert (a symbol 5), a delete with no predicate. Expected from
+// /home/logos/sandbox/r24/sdml_model.py, a Python list.
+package test;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.std.wql.dml;
+use logos.mem.collections.vec;
+use logos.lang.result;
+use logos.std.io;
+use logos.std.fmt;
+
+container S { kind sequence; entry { sym: u8 } alphabet 5; }
+pub struct Src { pub x: u8 }
+
+pub deem add(s: &mut <typeof(S) as CtrFamily>::Handle, src: &[Src]) { insert into s from src a select a.x }
+pub deem drop0(s: &mut <typeof(S) as CtrFamily>::Handle) { delete from s e where e.sym == 0 }
+pub deem cut(s: &mut <typeof(S) as CtrFamily>::Handle, lo: i64, hi: i64) { delete from s e where e.pos >= lo && e.pos <= hi }
+pub deem lift(s: &mut <typeof(S) as CtrFamily>::Handle) { update s e set sym = e.sym + 2 where e.sym < 3 && e.pos % 4 == 1 }
+pub deem dup(s: &mut <typeof(S) as CtrFamily>::Handle) { insert into s from s e where e.pos < 40 select e.sym }
+pub deem over(s: &mut <typeof(S) as CtrFamily>::Handle) { insert into s from s e where e.pos < 10 select e.sym + 1 }
+pub deem clear(s: &mut <typeof(S) as CtrFamily>::Handle) { delete from s e }
+pub deem syms(s: &<typeof(S) as CtrFamily>::Handle) { from s e select e.sym }
+
+fn list(xs: &Vec<u8>, from: usize, to: usize) -> String {
+    let mut s: String = String::from("[");
+    let mut i: usize = from;
+    while i < to { if i > from { s.push_str(", "); } s.push_str(format!("{}", xs[i]).as_str()); i = i + 1; }
+    s.push_str("]");
+    return s;
+}
+fn summ(tag: &str, s: &<typeof(S) as CtrFamily>::Handle) {
+    let xs: Vec<u8> = syms(s).unwrap();
+    let mut sum: u64 = 0u64;
+    let mut c: [u64; 5] = [0u64; 5];
+    let mut i: usize = 0;
+    while i < xs.len() { sum = sum + (xs[i] as u64) * ((i as u64) % 97u64 + 1u64); c[xs[i] as usize] = c[xs[i] as usize] + 1u64; i = i + 1; }
+    let n: usize = xs.len();
+    let f: usize = if n < 8 { n } else { 8 };
+    let l: usize = if n < 4 { 0 } else { n - 4 };
+    println_string(&format!("{}: n={} size={} wsum={} counts=[{}, {}, {}, {}, {}] first={} last={}", tag, n, s.size(), sum, c[0], c[1], c[2], c[3], c[4], list(&xs, 0, f), list(&xs, l, n)));
+}
+fn kind(e: &DmlError) -> &str {
+    match &e.kind { DmlErrorKind::QueryFailed(_q) => "query", DmlErrorKind::KeyPresent => "key present", DmlErrorKind::KeyRepeated => "key repeated", DmlErrorKind::TooLarge => "too large", DmlErrorKind::Store(_s) => "store", DmlErrorKind::NoParent => "no parent", DmlErrorKind::HasChildren => "has children", DmlErrorKind::Create(_c) => "create" }
+}
+
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let mut s = create_ctr::<typeof(S)>(&s1, 2u64).unwrap();
+    let mut src: Vec<Src> = Vec::new();
+    let mut i: u64 = 0u64;
+    while i < 3000u64 { src.push(Src { x: (((i * 7919u64) % 10007u64) % 5u64) as u8 }); i = i + 1u64; }
+    println_string(&format!("add {}", add(&mut s, src.as_slice()).unwrap()));
+    summ("after add", &s);
+    println_string(&format!("drop0 {}", drop0(&mut s).unwrap()));
+    summ("after drop0", &s);
+    println_string(&format!("cut {}", cut(&mut s, 100i64, 1099i64).unwrap()));
+    summ("after cut", &s);
+    println_string(&format!("lift {}", lift(&mut s).unwrap()));
+    summ("after lift", &s);
+    println_string(&format!("dup {}", dup(&mut s).unwrap()));
+    summ("after dup", &s);
+    match over(&mut s) { Result::Ok(n) => { println_string(&format!("over {}", n)); } Result::Err(e) => { println_string(&format!("over refused: {}", kind(&e))); } }
+    summ("after over", &s);
+    println_string(&format!("clear {}", clear(&mut s).unwrap()));
+    summ("after clear", &s);
+    return 0i32;
+}

@@ -1,0 +1,35 @@
+// ADR 0059 gap (b): `x.#i` with an unsigned integer value is a tuple index (as
+// Rust's `syn::Index`), through quote_item!, quote_expr! and a spliced receiver
+// `#(r).#i`; an Ident selector `x.#f` still names a field. Every element differs
+// in value, so a wrong index reads back a different number.
+package quote_tuple_index_antiquote;
+use logos.std.compiler.metaprog;
+pub struct P { pub lo: i64, pub hi: i64 }
+#[metaprog_handler("ti")]
+fn ti_hook(t: u32) -> () {
+    let i: usize = 2;
+    let a: QuoteItemBlob = quote_item! { fn fa(p: (i64, u8, i64)) -> i64 { return p.#i; } };
+    unsafe { logos_emit_item_blob_subst(&a); }
+    let j: u32 = 1u32;
+    let e: ExprBlob = quote_expr! { p.#j };
+    let b: QuoteItemBlob = quote_item! { fn fb(p: (i64, u8, i64)) -> i64 { return #(e) as i64; } };
+    unsafe { logos_emit_item_blob_subst(&b); }
+    let r: ExprBlob = quote_expr! { q.1 };
+    let k: u64 = 0u64;
+    let f: ExprBlob = quote_expr! { #(r).#k };
+    let c: QuoteItemBlob = quote_item! { fn fc(q: (i64, (i64, i64))) -> i64 { return #(f); } };
+    unsafe { logos_emit_item_blob_subst(&c); }
+    let hi: Ident = Ident::new("hi");
+    let d: QuoteItemBlob = quote_item! { fn fd(p: P) -> i64 { return p.#hi; } };
+    unsafe { logos_emit_item_blob_subst(&d); }
+    return;
+}
+#[ti]
+pub struct Anchor { pub a: i64 }
+fn main() -> i32 {
+    if fa((10i64, 20u8, 30i64)) != 30i64 { return 1i32; }
+    if fb((10i64, 20u8, 30i64)) != 20i64 { return 2i32; }
+    if fc((1i64, (40i64, 50i64))) != 40i64 { return 3i32; }
+    if fd(P { lo: 5i64, hi: 6i64 }) != 6i64 { return 4i32; }
+    return 0i32;
+}

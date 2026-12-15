@@ -1,0 +1,1 @@
+deem: `upsert into` replaces the value at a key, and a tree has none — insert adds a leaf, update sets a node's label (ADR 0048 R25)

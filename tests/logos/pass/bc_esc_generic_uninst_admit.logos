@@ -16,14 +16,14 @@ use logos.mem.string;
 
 pub trait Tr {
     fn pick(&self, probe: &str) -> &str;
-    fn keep(&self, s: String) -> i64;
+    fn keep(&self, s: String) -> usize;
 }
 
 pub struct K { pub s: &'static str }
 
 impl Tr for K {
     fn pick(&self, probe: &str) -> &str { return self.s; }
-    fn keep(&self, s: String) -> i64 { return s.len(); }
+    fn keep(&self, s: String) -> usize { return s.len(); }
 }
 
 pub struct H<T> { pub t: T }
@@ -33,7 +33,7 @@ pub fn field_self_sourced<T: Tr>(h: &H<T>) -> &str {
     return h.t.pick(o.as_str());
 }
 
-pub fn field_owned_arg<T: Tr>(h: &H<T>) -> i64 {
+pub fn field_owned_arg<T: Tr>(h: &H<T>) -> usize {
     let o: String = String::from("hello");
     return h.t.keep(o);
 }

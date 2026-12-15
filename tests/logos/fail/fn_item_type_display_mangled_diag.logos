@@ -1,0 +1,10 @@
+// Closed squeue fn_item_type_display_mangled_diag (tier 4, diag). A fn item at a mismatched fn-pointer type was named by
+// its mangled symbol, "got fn ITEM<..mem$replace__g__refmut_T__T::<i64>>". It is now rustc's form, "fn(&mut i64, i64) ->
+// i64 {replace::<i64>}". rustc 1.98.1 --edition 2021: error[E0308], found fn item `fn(&mut i64, i64) -> i64 {replace::<i64>}`.
+package fn_item_type_display_mangled_diag;
+use logos.lang.mem;
+fn main() -> i32 {
+    let f: fn(&mut i32, i32) -> i32 = logos.lang.mem::replace::<i64>;
+    let mut a: i32 = 1;
+    return f(&mut a, 0);
+}

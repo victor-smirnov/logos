@@ -1,0 +1,53 @@
+// The const-evaluable initializer shapes of squeue static_{fn_item,closure,variant_ctor,ctor_call}_init_refused:
+// a fn item, a non-capturing closure (as a fn pointer and as `&dyn Fn`), a tuple-struct and a variant constructor
+// (nested, in an array, in a tuple, borrowed), a constructor named as a fn pointer, a static's fn call, a static of
+// an interior-mutable type, a forward reference, a unit variant; each as a static and as a const. Each line is
+// rustc 1.98.1 --edition 2021's (a `const fn` where Logos has a plain fn, DIVERGENCES A2).
+package static_const_init_values_admit;
+use logos.lang.cell;
+use logos.lang.atomic;
+use logos.std.fmt;
+fn add3(x: i64) -> i64 { return x + 3; }
+fn mk(v: i64) -> W { return W(v); }
+struct W(i64);
+static SF: fn(i64) -> i64 = add3;
+const CF: fn(i64) -> i64 = add3;
+static SD: &(dyn Fn(i64) -> i64 + Sync) = &add3;
+const CD: &(dyn Fn(i64) -> i64 + Sync) = &add3;
+static SC: fn(i64) -> i64 = |x: i64| -> i64 { return x * 2; };
+const CC: fn(i64) -> i64 = |x: i64| -> i64 { return x * 3; };
+static SDC: &(dyn Fn(i64) -> i64 + Sync) = &|x: i64| -> i64 { return x * 4; };
+const CDC: &(dyn Fn(i64) -> i64 + Sync) = &|x: i64| -> i64 { return x * 5; };
+static SO: Option<i64> = Some(5);
+const CO: Option<&[i64]> = Some(&[11, 22, 33]);
+static SW: W = W(6);
+const CN: Option<W> = Some(W(9));
+static SA: [Option<i64>; 2] = [None, Some(3)];
+const CT: (fn(i64) -> i64, i64) = (add3, 5);
+static SR: &Option<i64> = &Some(12);
+const CR: &W = &W(13);
+static SV: fn(i64) -> Option<i64> = Some;
+const CV: fn(i64) -> W = W;
+static SM: W = mk(14);
+static mut SCELL: Cell<i64> = Cell::new(15);
+static SAT: AtomicI64 = atomic_i64_new(16);
+const CFWD: i64 = CLATER + 1;
+const CLATER: i64 = 16;
+static SNONE: Option<i64> = None;
+fn main() -> i32 {
+    println!("{} {} {} {}", SF(1), CF(2), SD(3), CD(4));
+    println!("{} {} {} {}", SC(1), CC(1), SDC(1), CDC(1));
+    let o = match SO { Some(v) => v, None => 0 };
+    let s = match CO { Some(s) => s[1], None => 0 };
+    let n = match CN { Some(w) => w.0, None => 0 };
+    let a = match SA[1] { Some(v) => v, None => 0 };
+    println!("{} {} {} {} {}", o, s, SW.0, n, a);
+    let r = match *SR { Some(v) => v, None => 0 };
+    let v = match SV(17) { Some(v) => v, None => 0 };
+    println!("{} {} {} {} {}", (CT.0)(CT.1), r, CR.0, v, CV(18).0);
+    unsafe { SCELL.set(SCELL.get() + 1); }
+    SAT.fetch_add(1);
+    let z = match SNONE { Some(v) => v, None => -1 };
+    println!("{} {} {} {} {}", SM.0, unsafe { SCELL.get() }, SAT.load(), CFWD, z);
+    return 0;
+}

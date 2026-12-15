@@ -1,0 +1,120 @@
+// calc_value.peg: value mode over every item kind. An expression language with
+// lets, calls and lists, evaluated while it is parsed.
+//   x? / x* / x+ / ( a / b ) / &x / !x / "literal" / a recognizer rule /
+//   an action that fails its alternative / ordered choice with backtracking.
+
+%meta {
+    name:      "calcv"
+    namespace: "peg_value_test"
+    output:    "calc_value_parser"
+    quiet:     "true"
+    mode:      "value"
+    state:     "CalcEnv"
+}
+
+%header {
+#include <cstdint>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+struct CalcEnv {
+    std::map<std::string, int64_t, std::less<>> vars;
+};
+inline int64_t calc_int(std::string_view s) {
+    int64_t v = 0;
+    for (char c : s) v = v * 10 + (c - '0');
+    return v;
+}
+}
+
+%export { program }
+
+%tokens {
+    LET     = "let"
+    SUM     = "sum"
+    MAX     = "max"
+    PLUS    = "+"
+    MINUS   = "-"
+    STAR    = "*"
+    SLASH   = "/"
+    LPAREN  = "("
+    RPAREN  = ")"
+    LBRACK  = "["
+    RBRACK  = "]"
+    COMMA   = ","
+    ASSIGN  = "="
+    SEMI    = ";"
+    BANG    = "!"
+    INT     = /[0-9]+/
+    IDENT   = /[a-zA-Z_][a-zA-Z0-9_]*/
+    %skip   = /[ \t\n\r]+/
+}
+
+%rules {
+    // program: lets, then one expression; `;` separated.
+    program -> int64_t <- (let SEMI)* expr SEMI? => { return $2; }
+
+    // A recognizer: its action writes the caller's state and returns bool.
+    let <- LET IDENT ASSIGN expr => { state.vars[std::string($2)] = $4; }
+
+    expr -> int64_t <- term addop_term* => {
+        int64_t v = $1;
+        for (auto& [op, t] : $2) v = op == "+" ? v + t : v - t;
+        return v;
+    }
+    addop_term -> std::pair<std::string_view, int64_t> <- addop term => { return std::pair{$1, $2}; }
+    addop -> std::string_view <- (PLUS / MINUS)
+
+    term -> int64_t <- unary mulop_unary* => {
+        int64_t v = $1;
+        for (auto& [op, u] : $2) {
+            if (op == "*") v *= u;
+            else { if (u == 0) return std::nullopt; v /= u; }   // division by zero: no parse
+        }
+        return v;
+    }
+    mulop_unary -> std::pair<std::string_view, int64_t> <- (STAR / SLASH) unary => { return std::pair{$1, $2}; }
+
+    unary -> int64_t <- MINUS unary      => { return -$2; }
+                      / BANG BANG atom   => { return $3 != 0 ? 1 : 0; }
+                      / atom
+
+    atom -> int64_t <- INT               => { return calc_int($1); }
+                     / call
+                     / IDENT !LPAREN     => {
+                           auto it = state.vars.find($1);
+                           if (it == state.vars.end()) return std::nullopt;   // unbound: the next alternative
+                           return it->second;
+                       }
+                     / constant
+                     / LPAREN expr RPAREN => { return $2; }
+
+    // sum[1, 2, 3] / max[4, 5] / max(4, 5). `&LBRACK` picks the list form.
+    call -> int64_t <- fname &LBRACK list => {
+                           if ($1 == "sum") { int64_t v = 0; for (int64_t x : $3) v += x; return v; }
+                           if ($3.empty()) return std::nullopt;
+                           int64_t v = $3[0];
+                           for (int64_t x : $3) v = x > v ? x : v;
+                           return v;
+                       }
+                     / MAX LPAREN expr COMMA expr RPAREN => { return $3 > $5 ? $3 : $5; }
+    fname -> std::string_view <- SUM / MAX
+    // A built-in name, when no `let` bound it.
+    constant -> int64_t <- IDENT => {
+        if ($1 == "ten") return 10;
+        return std::nullopt;
+    }
+
+    list -> std::vector<int64_t> <- LBRACK items? RBRACK => {
+        if (!$2) return std::vector<int64_t>{};
+        return std::move(*$2);
+    }
+    items -> std::vector<int64_t> <- expr comma_expr* COMMA? => {
+        std::vector<int64_t> out{$1};
+        out.insert(out.end(), $2.begin(), $2.end());
+        return out;
+    }
+    comma_expr -> int64_t <- COMMA expr => { return $2; }
+}

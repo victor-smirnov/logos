@@ -1,0 +1,4 @@
+exit: 0
+stdout:
+5 5 10 in 7 end
+drop 7

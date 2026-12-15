@@ -9,6 +9,6 @@ use logos.mem.collections.vec;
 fn main() -> i32 {
     let mut v: Vec<i64> = Vec::new();
     v.push(0i64);
-    v[v.len() - 1i64] = 123i64;
+    v[v.len() - 1] = 123i64;
     return 0i32;
 }

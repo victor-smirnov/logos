@@ -1,0 +1,8 @@
+// ADR 0048 R12 — Canon: a statistic belongs to the vector and the ordered map (a sequence has none).
+package test;
+
+use logos.lcm.canon.container_item;
+
+container S { kind sequence; entry { sym: u8 } alphabet 4; statistics (pos); }
+
+fn main() -> i32 { return 0i32; }

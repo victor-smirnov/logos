@@ -1,0 +1,9 @@
+// Twin of structlit_local_region_meets_impl_region: the binding is ANNOTATED `Two<'c>`, so the
+// literal's region is the impl's `'c` and `&local` must outlive it. rustc 1.98.1: E0597.
+package structlit_local_region_annotated_impl_region_fail;
+struct Two<'p> { a: &'p i32, b: &'p i32 }
+struct Holder<'c> { x: &'c i32 }
+impl<'c> Holder<'c> {
+    fn pinned(&self) -> i32 { let local: i32 = 5; let p: Two<'c> = Two { a: &local, b: self.x }; return *p.a + *p.b; }
+}
+fn main() -> i32 { let v = 3; let h = Holder { x: &v }; return h.pinned(); }

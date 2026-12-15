@@ -1,0 +1,8 @@
+// ADR 0043 R5: `&a` as `&(dyn Sp + Sync)` with a non-Sync `A` reports the auto trait, not `Sp` (which `A` implements).
+// rustc 1.98.1: E0277 "`Cell<i64>` cannot be shared between threads safely".
+package t;
+use logos.lang.cell;
+trait Sp { fn v(&self) -> i64; }
+struct A { c: Cell<i64> }
+impl Sp for A { fn v(&self) -> i64 { return self.c.get(); } }
+fn main() -> i32 { let a = A { c: Cell::new(3) }; let r: &(dyn Sp + Sync) = &a; return r.v() as i32; }

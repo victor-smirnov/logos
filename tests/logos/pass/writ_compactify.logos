@@ -1,7 +1,7 @@
 // Compactify = clone of the live set into a right-sized container (writ:
 // writ_clone IS the compactor — dead source space is dropped by walking
 // only reachable objects). Successor of the legacy compactify test.
-package writ_compactify;
+package writ_compactify; use logos.lang.ops;
 use logos.lang.writ.wstatic;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
@@ -14,7 +14,7 @@ use logos.lang.rc;
 use logos.mem.string;
 use logos.lang.str;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // 1. Null root: compactify of an empty container.
     let e: Rc<Writ> = writ_rc(4096);
     let eh: &Writ = e.deref();
@@ -38,11 +38,11 @@ unsafe fn main() -> i32 {
     let ph: &Writ = packed.deref();
     if !writ_equal(h.root(), ph.root()) { return 2; }
     let t2: String = stringify(ph.root());
-    if t2.len() != 21i64 { return 3; }   // {"k": "live", "n": 7}
+    if t2.len() != 21 { return 3; }   // {"k": "live", "n": 7}
 
     // 3. Static blob roundtrip through compactify.
     let s: WritStatic = @{"deep": [1, {"x": true}]};
-    let base: *const u8 = s.ptr;
+    let base: *const u8 = s.as_ptr();
     let w: i64 = *(base as *const i64);
     let sroot: WAny = unsafe { WAny::ref_to((base as i64 + w) as *const u8) };
     let p3: Rc<Writ> = writ_clone(sroot);
@@ -50,4 +50,4 @@ unsafe fn main() -> i32 {
     if !writ_equal(sroot, p3h.root()) { return 4; }
 
     return 0;
-}
+} }

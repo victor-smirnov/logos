@@ -1,0 +1,20 @@
+exit: 0
+stdout:
+sl arr 31 24 tu 24 hs 24 cs 24 3 en 24 vec 31 24 na 24 ha 24 ae 24
+sl size 32 24 24 32 48
+st arr 3 5 tu 5 hs 5 cs 5 3 en 5 vec 3 5 na 5 ha 5 ae 5
+st size 32 24 24 32 48
+dy arr 1 2 tu 2 hs 2 cs 2 3 en 2 vec 1 2 na 2 ha 2 ae 2
+dy size 32 24 24 32 48
+rdy arr 1 2 tu 2 hs 2 cs 2 3 en 2 vec 1 2 na 2 ha 2 ae 2
+rdy size 32 24 24 32 48
+ds arr 106 207 tu 207 hs 207 cs 207 3 en 207 vec 106 207 na 207 ha 207 ae 207
+ds size 32 24 24 32 48
+rds arr 106 207 tu 207 hs 207 cs 207 3 en 207 vec 106 207 na 207 ha 207 ae 207
+rds size 32 24 24 32 48
+fnr arr 11 20 tu 20 hs 20 cs 20 3 en 20 vec 11 20 na 20 ha 20 ae 20
+fnr size 32 24 24 32 48
+bx arr 1 2 tu 2 hs 2 cs 2 3 en 2 vec 1 2 na 2 ha 2 ae 2
+bx size 32 24 24 32 48
+bds arr 101 202 tu 202 hs 202 cs 202 3 en 202 vec 101 202 na 202 ha 202 ae 202
+bds size 32 24 24 32 48

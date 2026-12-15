@@ -4,9 +4,9 @@
 package mut_array_element_write_av;
 fn main() -> i32 {
     let mut a: [i64; 3] = [0i64, 0i64, 0i64];
-    a[0i64] = 5i64;
-    a[2i64] = 7i64;
-    if a[0i64] + a[2i64] != 12i64 { return 1; }
-    if a[1i64] != 0i64 { return 2; }
+    a[0] = 5i64;
+    a[2] = 7i64;
+    if a[0] + a[2] != 12i64 { return 1; }
+    if a[1] != 0i64 { return 2; }
     return 0;
 }

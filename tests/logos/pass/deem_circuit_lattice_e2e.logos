@@ -1,0 +1,222 @@
+// deem_circuit_lattice_e2e — ADR 0033 I7: lattice recursion (a recursive
+// min / max) maintained by nested time with per-key candidate traces (D4). A
+// lattice rel's rule heads are candidates (key, value); the member's set keeps
+// per key the best value present at each round, so a retracted best falls back
+// to the next candidate through the rounds. Covers multi-source shortest
+// distances by a recursive min, a budget left by a recursive max (decreasing
+// along a path, so no cycle mints), and distances keyed by (source, node).
+// Random ticks over a small node domain (cycles, parallel edges, retractions):
+// after every tick each maintained output equals an independent Bellman-Ford
+// over the integrated inputs and the one-shot query, and step(Δ) then step(-Δ)
+// is the identity. Hand checks pin a distance that falls back when its
+// shortcut is retracted and returns when it comes back, and a node that loses
+// its last path and leaves the relation.
+package test;
+
+use logos.std.wql.wql;
+use logos.std.wql.el;
+use logos.mem.collections.vec;
+use logos.mem.collections.zset;
+use logos.lang.option;
+use logos.lang.result;
+
+pub struct Edge { src: i64, dst: i64, c: i64 }
+pub struct Node { id: i64 }
+
+// shortest distances from every node in `ns`
+pub deem s1(ns: &[Node], es: &[Edge]) {
+    rel d(n: i64, c: i64) {
+        from ns s select (s.id, 0);
+        from d x join es e on e.src == x.n group by e.dst aggregate m = min(x.c + e.c) select (key, m);
+    }
+    from d x select x.n * 1000 + x.c
+}
+
+// the budget left on arrival, from 100 at every node in `ns`
+pub deem s2(ns: &[Node], es: &[Edge]) {
+    rel b(n: i64, v: i64) {
+        from ns s select (s.id, 100);
+        from b x join es e on e.src == x.n group by e.dst aggregate m = max(x.v - e.c) select (key, m);
+    }
+    from b x select x.n * 1000 + x.v
+}
+
+// distances keyed by (source, node)
+pub deem s3(ns: &[Node], es: &[Edge]) {
+    rel p(s: i64, n: i64, c: i64) {
+        from ns s select (s.id, s.id, 0);
+        from p x join es e on e.src == x.n group by (x.s, e.dst) aggregate m = min(x.c + e.c) select (x.s, e.dst, m);
+    }
+    from p x select (x.s * 10 + x.n) * 1000 + x.c
+}
+
+struct Lcg { s: u64 }
+impl Lcg {
+    fn next(self: &mut Lcg) -> u64 { self.s = self.s.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64); return self.s >> 33u64; }
+}
+
+fn same(a: &ZSet<i64>, b: &ZSet<i64>) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut it = a.iter();
+    loop {
+        match it.next() {
+            Option::Some(kw) => { if b.weight(kw.0) != kw.1 { return false; } }
+            Option::None => { break; }
+        }
+    }
+    return true;
+}
+
+fn zi(v: &Vec<i64>) -> ZSet<i64> {
+    let mut z: ZSet<i64> = ZSet::new();
+    let mut i: usize = 0;
+    while i < v.len() { z.insert(v[i], 1i64); i = i + 1; }
+    return z;
+}
+
+const NN: i64 = 6;
+const INF: i64 = 1000000;
+
+// Bellman-Ford from the sources `src` (one entry per node, true = a source):
+// dist[v] = least path cost, INF when unreachable
+fn bf(src: &Vec<bool>, es: &Vec<Edge>) -> Vec<i64> {
+    let mut d: Vec<i64> = Vec::new();
+    let mut v: i64 = 0i64;
+    while v < NN { d.push(if src[v as usize] { 0i64 } else { INF }); v = v + 1i64; }
+    let mut round: i64 = 0i64;
+    while round < NN {
+        let mut j: usize = 0;
+        while j < es.len() {
+            let a: i64 = es[j].src; let b: i64 = es[j].dst;
+            if d[a as usize] < INF && d[a as usize] + es[j].c < d[b as usize] { d.set(b as usize, d[a as usize] + es[j].c); }
+            j = j + 1;
+        }
+        round = round + 1i64;
+    }
+    return d;
+}
+
+fn has(ns: &Vec<Node>, v: i64) -> bool {
+    let mut i: usize = 0;
+    while i < ns.len() { if ns[i].id == v { return true; } i = i + 1; }
+    return false;
+}
+
+fn oracle1(ns: &Vec<Node>, es: &Vec<Edge>) -> ZSet<i64> {
+    let mut src: Vec<bool> = Vec::new();
+    let mut v: i64 = 0i64;
+    while v < NN { src.push(has(ns, v)); v = v + 1i64; }
+    let d: Vec<i64> = bf(&src, es);
+    let mut z: ZSet<i64> = ZSet::new();
+    v = 0i64;
+    while v < NN { if d[v as usize] < INF { z.insert(v * 1000i64 + d[v as usize], 1i64); } v = v + 1i64; }
+    return z;
+}
+
+fn oracle2(ns: &Vec<Node>, es: &Vec<Edge>) -> ZSet<i64> {
+    let mut src: Vec<bool> = Vec::new();
+    let mut v: i64 = 0i64;
+    while v < NN { src.push(has(ns, v)); v = v + 1i64; }
+    let d: Vec<i64> = bf(&src, es);
+    let mut z: ZSet<i64> = ZSet::new();
+    v = 0i64;
+    while v < NN { if d[v as usize] < INF { z.insert(v * 1000i64 + 100i64 - d[v as usize], 1i64); } v = v + 1i64; }
+    return z;
+}
+
+fn oracle3(ns: &Vec<Node>, es: &Vec<Edge>) -> ZSet<i64> {
+    let mut z: ZSet<i64> = ZSet::new();
+    let mut s: i64 = 0i64;
+    while s < NN {
+        if has(ns, s) {
+            let mut src: Vec<bool> = Vec::new();
+            let mut v: i64 = 0i64;
+            while v < NN { src.push(v == s); v = v + 1i64; }
+            let d: Vec<i64> = bf(&src, es);
+            v = 0i64;
+            while v < NN { if d[v as usize] < INF { z.insert((s * 10i64 + v) * 1000i64 + d[v as usize], 1i64); } v = v + 1i64; }
+        }
+        s = s + 1i64;
+    }
+    return z;
+}
+
+fn ed1(c: &mut S1Circuit, s: i64, d: i64, cost: i64, w: i64) -> i64 {
+    let mut x: S1DeltaIn = S1DeltaIn::new();
+    x.es.insert(s1_row_es(&Edge { src: s, dst: d, c: cost }), w);
+    match c.step(&x) { Result::Ok(_o) => { return 0i64; } Result::Err(_) => { return 1i64; } }
+}
+
+fn main() -> i32 {
+    let mut rng: Lcg = Lcg { s: 23u64 };
+    let mut c1: S1Circuit = S1Circuit::new();
+    let mut c2: S2Circuit = S2Circuit::new();
+    let mut c3: S3Circuit = S3Circuit::new();
+    let mut es: Vec<Edge> = Vec::new();
+    let mut ns: Vec<Node> = Vec::new();
+    let mut tick: i64 = 0i64;
+    while tick < 80i64 {
+        let mut e1: S1DeltaIn = S1DeltaIn::new();
+        let mut e2: S2DeltaIn = S2DeltaIn::new();
+        let mut e3: S3DeltaIn = S3DeltaIn::new();
+        let n: u64 = 1u64 + rng.next() % 3u64;
+        let mut i: u64 = 0u64;
+        while i < n {
+            let pick: u64 = rng.next() % 6u64;
+            let del: bool = rng.next() % 5u64 < 2u64;
+            if pick < 5u64 {
+                let mut e: Edge = Edge { src: (rng.next() % 6u64) as i64, dst: (rng.next() % 6u64) as i64, c: 1i64 + (rng.next() % 4u64) as i64 };
+                let mut w: i64 = 1i64;
+                if del && es.len() > 0 { e = es.remove((rng.next() % (es.len() as u64)) as usize); w = -1i64; }
+                e1.es.insert(s1_row_es(&e), w); e2.es.insert(s2_row_es(&e), w); e3.es.insert(s3_row_es(&e), w);
+                if w > 0i64 { es.push(e); }
+            } else {
+                let mut m: Node = Node { id: (rng.next() % 6u64) as i64 };
+                let mut w: i64 = 1i64;
+                if del && ns.len() > 0 { m = ns.remove((rng.next() % (ns.len() as u64)) as usize); w = -1i64; }
+                e1.ns.insert(s1_row_ns(&m), w); e2.ns.insert(s2_row_ns(&m), w); e3.ns.insert(s3_row_ns(&m), w);
+                if w > 0i64 { ns.push(m); }
+            }
+            i = i + 1u64;
+        }
+        match c1.step(&e1) { Result::Ok(_o) => {} Result::Err(_) => { return 1i32; } }
+        match c2.step(&e2) { Result::Ok(_o) => {} Result::Err(_) => { return 2i32; } }
+        match c3.step(&e3) { Result::Ok(_o) => {} Result::Err(_) => { return 3i32; } }
+        // the independent Bellman-Ford
+        if !same(c1.snapshot(), &oracle1(&ns, &es)) { return 11i32; }
+        if !same(c2.snapshot(), &oracle2(&ns, &es)) { return 12i32; }
+        if !same(c3.snapshot(), &oracle3(&ns, &es)) { return 13i32; }
+        // the one-shot query
+        match s1(ns.as_slice(), es.as_slice()) { Result::Ok(v) => { if !same(c1.snapshot(), &zi(&v)) { return 21i32; } } Result::Err(_) => { return 31i32; } }
+        match s2(ns.as_slice(), es.as_slice()) { Result::Ok(v) => { if !same(c2.snapshot(), &zi(&v)) { return 22i32; } } Result::Err(_) => { return 32i32; } }
+        match s3(ns.as_slice(), es.as_slice()) { Result::Ok(v) => { if !same(c3.snapshot(), &zi(&v)) { return 23i32; } } Result::Err(_) => { return 33i32; } }
+        // metamorphic: Δ then -Δ is the identity
+        let b1: ZSet<i64> = c1.snapshot().clone_zset();
+        let mut n1: S1DeltaIn = S1DeltaIn::new();
+        n1.es = e1.es.negated(); n1.ns = e1.ns.negated();
+        match c1.step(&n1) { Result::Ok(_o) => {} Result::Err(_) => { return 4i32; } }
+        match c1.step(&e1) { Result::Ok(_o) => {} Result::Err(_) => { return 4i32; } }
+        if !same(c1.snapshot(), &b1) { return 14i32; }
+        tick = tick + 1i64;
+    }
+    // ── hand checks ──
+    // from 0: 0→1 at 5, 0→2 at 1, 2→1 at 1 — d(1) is 2 through 2
+    let mut h: S1Circuit = S1Circuit::new();
+    let mut s0: S1DeltaIn = S1DeltaIn::new();
+    s0.ns.insert(s1_row_ns(&Node { id: 0 }), 1i64);
+    match h.step(&s0) { Result::Ok(_o) => {} Result::Err(_) => { return 40i32; } }
+    if ed1(&mut h, 0i64, 1i64, 5i64, 1i64) + ed1(&mut h, 0i64, 2i64, 1i64, 1i64) + ed1(&mut h, 2i64, 1i64, 1i64, 1i64) != 0i64 { return 41i32; }
+    if h.snapshot().weight(&1002i64) != 1i64 || h.snapshot().weight(&2001i64) != 1i64 || h.snapshot().weight(&0i64) != 1i64 || h.snapshot().len() != 3 { return 42i32; }
+    // the shortcut goes: d(1) falls back to 5; it comes back: 2 again
+    if ed1(&mut h, 2i64, 1i64, 1i64, -1i64) != 0i64 { return 43i32; }
+    if h.snapshot().weight(&1005i64) != 1i64 || h.snapshot().weight(&1002i64) != 0i64 || h.snapshot().len() != 3 { return 44i32; }
+    if ed1(&mut h, 2i64, 1i64, 1i64, 1i64) != 0i64 { return 45i32; }
+    if h.snapshot().weight(&1002i64) != 1i64 || h.snapshot().weight(&1005i64) != 0i64 { return 46i32; }
+    // 1 loses both paths (0→1 and 2→1 go): it leaves the relation; a cycle
+    // 1⇄3 hanging off it does not keep it alive
+    if ed1(&mut h, 1i64, 3i64, 1i64, 1i64) + ed1(&mut h, 3i64, 1i64, 1i64, 1i64) != 0i64 { return 47i32; }
+    if h.snapshot().weight(&3003i64) != 1i64 || h.snapshot().len() != 4 { return 48i32; }
+    if ed1(&mut h, 0i64, 1i64, 5i64, -1i64) + ed1(&mut h, 2i64, 1i64, 1i64, -1i64) != 0i64 { return 49i32; }
+    if h.snapshot().weight(&0i64) != 1i64 || h.snapshot().weight(&2001i64) != 1i64 || h.snapshot().len() != 2 { return 50i32; }
+    return 0i32;
+}

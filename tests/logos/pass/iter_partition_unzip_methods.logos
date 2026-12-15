@@ -13,7 +13,7 @@ fn main() -> i32 {
     if evens[0] != 2 || odds[2] != 5 { return 2; }
     let mut words: Vec<String> = Vec::<String>::new();
     words.push(String::from("a")); words.push(String::from("bcd")); words.push(String::from("ef"));
-    let (long, short): (Vec<String>, Vec<String>) = words.into_iter().partition(|s| s.len() > 1i64);
+    let (long, short): (Vec<String>, Vec<String>) = words.into_iter().partition(|s| s.len() > 1);
     if long.len() != 2 || short.len() != 1 { return 3; }
     let pairs: Vec<(i32, i64)> = vec![(1, 10i64), (2, 20i64), (3, 30i64)];
     let (a, b): (Vec<i32>, Vec<i64>) = pairs.into_iter().unzip();

@@ -1,0 +1,6 @@
+// Control of const_static_elided_region_and_return_arm: an arm borrowing a local does not reach the
+// `&'static str` return (rustc 1.98.1 E0515).
+package return_if_arm_local_borrow_fail;
+use logos.mem.string;
+fn pick(h: &'static str) -> &'static str { let s = String::from("x"); return if h.len() > 0 { h } else { s.as_str() }; }
+fn main() -> i32 { return 0; }

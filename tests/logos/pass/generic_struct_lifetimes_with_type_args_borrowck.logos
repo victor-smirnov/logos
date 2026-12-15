@@ -1,0 +1,35 @@
+// Generic structs with lifetimes AND type / const parameters (`S2<'a, 'b, const N>(In<'a, &'b [u8; N]>)`,
+// `S3<'a, 'b, T>(In<'a, &'b T>)`), built and cloned through generic callees. The borrow checker read
+// such a struct's fields only from an INSTANCE; a generic body has the template's view, so its regions
+// went unmapped ("lifetime may not live long enough" on `mk`), and a generic callee's result / argument
+// took no labels at a call whose types still hold type variables (`S3(In::new(c, h))`, `self.0.clone()`).
+// rustc 1.98.1: prints `9`, exit 9.
+package generic_struct_lifetimes_with_type_args_borrowck;
+use logos.std.fmt;
+pub struct In<'a, C> { pub c: C, pub h: &'a str }
+impl<'a, C> In<'a, C> {
+    fn new(c: C, h: &'a str) -> In<'a, C> { return In { c: c, h: h }; }
+}
+impl<'a, C: Clone> Clone for In<'a, C> { fn clone(&self) -> In<'a, C> { return In { c: self.c.clone(), h: self.h }; } }
+// Lifetimes plus a const parameter: a field's region reached through the inner struct's type argument.
+pub struct S2<'a, 'b, const N: usize>(pub In<'a, &'b [u8; N]>);
+impl<'a, 'b, const N: usize> S2<'a, 'b, N> {
+    fn hay(&self) -> &'a str { return self.0.h; }
+    fn arr(&self) -> &'b [u8; N] { return self.0.c; }
+}
+fn mk<'a, 'b, const N: usize>(h: &'a str, c: &'b [u8; N]) -> S2<'a, 'b, N> { return S2(In { c: c, h: h }); }
+// Lifetimes plus a type parameter, built and cloned through generic callees.
+pub struct S3<'a, 'b, T>(pub In<'a, &'b T>);
+impl<'a, 'b, T> Clone for S3<'a, 'b, T> {
+    fn clone(&self) -> S3<'a, 'b, T> { return S3(self.0.clone()); }
+}
+fn mk3<'a, 'b, T>(h: &'a str, c: &'b T) -> S3<'a, 'b, T> { return S3(In::new(c, h)); }
+fn main() -> i32 {
+    let arr: [u8; 2] = [1u8, 2u8];
+    let s = mk("xy", &arr);
+    let t = mk3("abc", &arr);
+    let u = t.clone();
+    let n = s.hay().len() + s.arr().len() + u.0.h.len() + u.0.c.len();
+    println!("{}", n);
+    return n as i32;
+}

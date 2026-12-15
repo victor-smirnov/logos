@@ -1,0 +1,1 @@
+a closure type cannot be written; use Box<dyn Fn(i64) -> i64>, impl Fn(i64) -> i64 or a generic F: Fn(i64) -> i64

@@ -19,13 +19,13 @@ struct Slot4 { data: [i32; 4] }
 
 impl Index<i32, i32> for Slot4 {
     fn index(&self, idx: i32) -> &i32 {
-        return &self.data[idx as i64];
+        return &self.data[idx as usize];
     }
 }
 
 impl IndexMut<i32, i32> for Slot4 {
     fn index_mut(&mut self, idx: i32) -> &mut i32 {
-        return &mut self.data[idx as i64];
+        return &mut self.data[idx as usize];
     }
 }
 

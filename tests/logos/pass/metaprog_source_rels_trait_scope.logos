@@ -1,0 +1,31 @@
+// ADR 0059 R3b: a source trait's columns resolve in the trait's own file scope (its package AND imports), so
+// `note: Option<i64>` names the prelude's Option. Before, source_rels resolved them with the package only and
+// no imports: `unknown generic type 'Option'`, and deem R5's census saw no rels (pass/deem_source_option_col_e2e).
+// A private struct and a pub one, both with the rel: probe() == 1*10 + 1 -> exit 11 (computed by hand).
+package metaprog_source_rels_trait_scope;
+use logos.std.compiler.metaprog;
+use logos.mem.collections.vec;
+use logos.lang.option;
+pub trait NoteSource { rel entry(id: i64, note: Option<i64>); }
+struct Notes { pub rows: Vec<(i64, Option<i64>)> }
+pub fn notes_rows(n: &Notes) -> Vec<(i64, Option<i64>)> { return Vec::<(i64, Option<i64>)>::new(); }
+impl NoteSource for Notes { rel entry = notes_rows; }
+pub struct PNotes { pub rows: Vec<(i64, Option<i64>)> }
+pub fn pnotes_rows(n: &PNotes) -> Vec<(i64, Option<i64>)> { return Vec::<(i64, Option<i64>)>::new(); }
+impl NoteSource for PNotes { rel entry = pnotes_rows; }
+#[metaprog_handler("zz")]
+fn zz_hook(t: u32) -> () {
+    let mut em: Emitter = Emitter::new();
+    let view: OView = oview_module_ast();
+    em.emit_target_pkg(&view);
+    let a: u32 = unsafe { logos_metaprog_src_open(type_named("Notes", t).ix) };
+    let b: u32 = unsafe { logos_metaprog_src_open(type_named("PNotes", t).ix) };
+    em.buf.push_str("pub fn probe() -> i64 { return ");
+    em.buf.push_i64(unsafe { logos_metaprog_src_query(a, 0u32, 0u64, 0u64) } * 10i64 + unsafe { logos_metaprog_src_query(b, 0u32, 0u64, 0u64) });
+    em.buf.push_str("i64; }");
+    em.commit();
+    return;
+}
+#[zz]
+pub struct A { pub a: i64 }
+fn main() -> i32 { return probe() as i32; }

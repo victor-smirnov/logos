@@ -1,4 +1,4 @@
-// The ADMIT twin of fail/mono_trap_stub_final_round_fail: the same program
+// The ADMIT twin of fail/mono_trap_stub_final_round_fail's first witness (now pass/mono_trap_stub_turbofish_slot_admitted): the same program
 // without the turbofish. It compiled and ran correctly before the fix and must
 // keep doing so — the refusal is about a trap stub reaching the final round,
 // not about `Option::and`.

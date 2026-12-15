@@ -1,0 +1,12 @@
+// ADR 0048 R25: upsert replaces the value at a key; a tree has no key.
+package test;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.std.wql.wql;
+use logos.std.wql.dml;
+use logos.mem.collections.vec;
+use logos.lang.result;
+container T { kind tree; entry { tag: u32 } }
+pub struct Src { pub p: i64, pub l: u32 }
+pub deem up(t: &mut <typeof(T) as CtrFamily>::Handle, src: &[Src]) { upsert into t from src a select (a.p, a.l) }
+fn main() -> i32 { return 0i32; }

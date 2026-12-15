@@ -1,0 +1,31 @@
+// ADR 0060 refusal twin of pass/metaprog_cfg_slot_type: a uid no `<type:..>` slot of a WritStatic value AST
+// carried (i16's) is a compile error at the hook, never a look-alike handle.
+package metaprog_cfg_slot_type_unknown_fail;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.wstatic;
+
+pub const C: WritStatic = @{ "key": <type:(str, i64)>, "q": <type:logos.lang.cmp.Ordering>, "v": <type:u64> };
+
+fn check(off: u32) -> i64 {
+    let s: TypeH = type_named("i16", off);   // no slot carries i16
+    if cfg_slot_type(s.doc_uid() as u64).ix == s.ix { return 1i64; }
+    return 0i64;
+}
+
+#[metaprog_handler("cst")]
+fn cst_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder() == (0 as *mut u8) { return; }
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    em.buf.push_str("pub fn probe() -> i64 { return ");
+    em.buf.push_i64(check(target_offset));
+    em.buf.push_str("i64; }");
+    em.commit();
+    return;
+}
+
+#[cst]
+pub struct Anchor { pub a: i64 }
+
+fn main() -> i32 { return probe() as i32; }

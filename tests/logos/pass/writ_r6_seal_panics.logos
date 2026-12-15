@@ -1,0 +1,19 @@
+// ADR 0062 R6: an allocation in a sealed Writ container panics (Writ/C++ asserts
+// WRIT-ARENA-002), never a quiet null read as out of memory.
+package writ_r6_seal_panics; use logos.lang.ops;
+use logos.std.fmt;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wstring;
+use logos.lang.rc;
+
+fn main() -> i32 {
+    let rc: Rc<Writ> = writ_rc(8192);
+    let h: &Writ = rc.deref();
+    let _a: WAny = WAny::from(h.wstring("before"));
+    h.seal();
+    println!("sealed");
+    let _b: WAny = WAny::from(h.wstring("after"));
+    println!("unreachable");
+    return 0;
+}

@@ -7,5 +7,5 @@ fn smash() -> i64 { let a: i64 = 111i64; let b: i64 = 222i64; return a + b; }
 fn main() -> i32 {
   let s = function(1i64);
   let junk = smash();
-  return s[0u64] as i32;
+  return s[0] as i32;
 }

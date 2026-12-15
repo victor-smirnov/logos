@@ -9,9 +9,9 @@ impl<'a, 'b> Tr for W<'a> {
     type Item = W<'a>;
     fn go(self: Self) -> i64 { return 4i64; }
 }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let n: i64 = 38i64;
     let w = W { r: &n };
     printf("e0207f %d\n".as_ptr(), (w.go() + 38i64) as i32);
     return 0i32;
-}
+} }

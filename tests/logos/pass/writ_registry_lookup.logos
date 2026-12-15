@@ -17,13 +17,13 @@ pub trait Describe {
 #[datatype] struct Imp { v: i32 }
 
 impl Describe for Imp {
-    pub unsafe fn describe(self: *const Imp) -> i32 { return self.v + 1; }
+    unsafe fn describe(self: *const Imp) -> i32 { return self.v + 1; }
 }
 
 extern fn __logos_dispatch_lookup__DataTypeTagSystem__Describe__describe(
     code: u64) -> *const u8;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let tc: u64 = type_code_of::<Imp>();
     if tc < 129u64 { return 1; }
 
@@ -47,4 +47,4 @@ unsafe fn main() -> i32 {
     free(buf);
     if got != 42 { return 4; }
     return 0;
-}
+} }

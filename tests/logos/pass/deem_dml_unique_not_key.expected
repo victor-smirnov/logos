@@ -1,0 +1,7 @@
+exit: 0
+stdout:
+fill 2
+refill -1
+bump 1
+drop 1
+rows 2:21

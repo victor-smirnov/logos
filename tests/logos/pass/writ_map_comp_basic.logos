@@ -1,6 +1,6 @@
 // Writ map comprehension: fixed key per iteration (put path, last-write-wins)
 // + guard. writ Rc<Writ> builder.
-package writ_map_comp_basic;
+package writ_map_comp_basic; use logos.lang.ops;
 
 use logos.lang.writ.comp_builder;
 use logos.lang.writ.container;
@@ -18,7 +18,7 @@ fn main() -> i32 {
     let doc2: Rc<Writ> = @{"k": x * 2 for x in arr if (x % 20) == 0};
 
     unsafe {
-        let v0: WView2 = WView2 { base: 0 as *const u8 };
+        let v0: WView2 = unsafe { wview2_from_ptr(0 as *const u8) };
         let h1: &Writ = doc.deref();
         let r1: WAny = h1.root();
         if !r1.is_map() { return 1; }

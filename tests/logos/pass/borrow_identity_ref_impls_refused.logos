@@ -1,0 +1,12 @@
+// Closed squeue row borrow_identity_ref_impls_refused (tier 3): `bi(&x)` with `fn bi<T: Borrow<i64>>(t: T)` was
+// refused, the stdlib lacked rustc's `Borrow<T>` for `T` / `&T` / `&mut T` / `Box<T>`. Adding them had hijacked
+// inherent `.borrow()` calls in files that do not import the trait: the prelude re-exported all of
+// logos.lang.convert (rustc's prelude has AsRef/AsMut/From/Into/TryFrom/TryInto only) and a blanket impl's method
+// was a candidate with its trait out of scope. rustc 1.98.1 --edition 2021: exit 4.
+package borrow_identity_ref_impls_refused;
+use logos.lang.convert;
+fn bi<T: Borrow<i64>>(t: T) -> i64 { return *t.borrow(); }
+fn main() -> i32 {
+    let x: i64 = 4;
+    return bi(&x) as i32;
+}

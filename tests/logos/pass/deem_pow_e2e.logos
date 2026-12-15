@@ -40,6 +40,7 @@ fn fault_of(b: i64, e: i64) -> i32 {
             match e {
                 ElError::Overflow      => { return 2i32; }
                 ElError::Parse         => { return 3i32; }
+                ElError::Index         => { return 3i32; }
                 ElError::DivByZero     => { return 3i32; }
                 ElError::Underflow     => { return 3i32; }
                 ElError::RetractAbsent => { return 3i32; }
@@ -58,11 +59,11 @@ fn main() -> i32 {
         T { b: -1i64, e: 4294967295i64, id: 8i64 },
     ];
     let a: Vec<i64> = pows(&ts[..]).unwrap();
-    if a.len() != 8i64 { return 1i32; }
-    if a.get(0i64) != 1024i64 || a.get(1i64) != -27i64 || a.get(2i64) != 81i64 { return 2i32; }
-    if a.get(3i64) != 1i64 || a.get(4i64) != 7i64 { return 3i32; }
-    if a.get(5i64) != 4611686018427387904i64 || a.get(6i64) != (-9223372036854775807i64 - 1i64) { return 4i32; }
-    if a.get(7i64) != -1i64 { return 5i32; }
+    if a.len() != 8 { return 1i32; }
+    if a.get(0) != 1024i64 || a.get(1) != -27i64 || a.get(2) != 81i64 { return 2i32; }
+    if a.get(3) != 1i64 || a.get(4) != 7i64 { return 3i32; }
+    if a.get(5) != 4611686018427387904i64 || a.get(6) != (-9223372036854775807i64 - 1i64) { return 4i32; }
+    if a.get(7) != -1i64 { return 5i32; }
     // (b)
     if fault_of(2i64, 63i64) != 2i32 { return 6i32; }
     if fault_of(2i64, -1i64) != 2i32 { return 7i32; }
@@ -70,12 +71,12 @@ fn main() -> i32 {
     if fault_of(3i64, 40i64) != 2i32 { return 9i32; }
     // (c) over the first five rows: 1024 and 81 exceed 50
     let c: Vec<i64> = big(&ts[0..5]).unwrap();
-    if c.len() != 2i64 || c.get(0i64) != 1i64 || c.get(1i64) != 3i64 { return 10i32; }
+    if c.len() != 2 || c.get(0) != 1i64 || c.get(1) != 3i64 { return 10i32; }
     let ks: [K; 3] = [K { k: 81i64, v: 30i64 }, K { k: 1024i64, v: 420i64 }, K { k: 5i64, v: 50i64 }];
     let j: Vec<i64> = joined(&ts[0..5], &ks[..]).unwrap();
-    if j.len() != 2i64 || j.get(0i64) != 30i64 || j.get(1i64) != 420i64 { return 11i32; }
+    if j.len() != 2 || j.get(0) != 30i64 || j.get(1) != 420i64 { return 11i32; }
     // (d) the clean twin answers; the faulting one returns the fault
-    if pow_dead(&ts[0..5], &ks[..]).unwrap().len() != 3i64 { return 12i32; }
+    if pow_dead(&ts[0..5], &ks[..]).unwrap().len() != 3 { return 12i32; }
     let bad: [T; 2] = [T { b: 2i64, e: 3i64, id: 1i64 }, T { b: 10i64, e: 19i64, id: 2i64 }];
     match pow_dead(&bad[..], &ks[..]) {
         Result::Ok(_v) => { return 13i32; }

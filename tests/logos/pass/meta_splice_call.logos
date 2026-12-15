@@ -10,7 +10,7 @@ use logos.std.compiler.metaprog;
 
 fn leaf<T>() -> u64 {
     let t: Type = type_of::<T>();
-    return (t.kind as u64) + (1 as u64);
+    return (t.kind() as u64) + (1 as u64);
 }
 
 // variadic head/tail fold + 0-arg base case
@@ -26,7 +26,7 @@ fn fold_fields<T>() -> u64 {
     return sfold::<$fs...>();
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // Triple fields i32(1), i64(2), bool(5): leaf 2,3,6; 2^3^6^1 = 6.
     if fold_fields::<Triple>() != (6 as u64) { return 1; }
     // One field u8(6): leaf 7; 7^1 = 6.
@@ -34,4 +34,4 @@ unsafe fn main() -> i32 {
     // Splice also works directly off `args_of` (generic args as the pack).
     if sfold::<i32, i64>() != (2 ^ 3 ^ (1 as u64)) { return 3; }
     return 0;
-}
+} }

@@ -1,0 +1,17 @@
+// ADR 0055 R2c: a move out of `*b` and its re-initialisation (the `*b` move battery, p19_tuple_field_param). Expected stdout: rustc 1.98.1 (RUSTC_BOOTSTRAP=1, allocator_api).
+package a55_r2c_p19_tuple_field_param;
+use logos.mem.boxed; use logos.std.fmt; use logos.lang.alloc; use logos.lang.ptr;
+struct Pr;
+unsafe impl Allocator for Pr {
+    fn allocate(&self, l: Layout) -> Result<NonNull<[u8]>, AllocError> { println!("alloc {}", l.size()); Global.allocate(l) }
+    unsafe fn deallocate(&self, p: NonNull<u8>, l: Layout) { println!("dealloc {}", l.size()); unsafe { Global.deallocate(p, l) } }
+}
+struct D { n: i64 }
+impl Drop for D { fn drop(&mut self) { println!("drop D{}", self.n); } }
+struct E { n: i64, m: i64 }
+impl Drop for E { fn drop(&mut self) { println!("drop E{}", self.n); } }
+fn bx(n: i64) -> Box<D, Pr> { Box::new_in(D { n: n }, Pr) }
+fn f(t: (Box<D, Pr>, i64)) -> D { *t.0 }
+struct W { b: Box<D, Pr> }
+fn g(w: W) -> D { *w.b }
+fn main() { let x = f((bx(1), 0)); println!("got {}", x.n); let y = g(W { b: bx(2) }); println!("got {}", y.n); }

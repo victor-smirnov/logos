@@ -17,7 +17,7 @@ impl<S> ERef<S> {
 }
 impl<S> WritField for ERef<S> {
     fn from_wany(v: WAny) -> Self { return ERef::<S> { h: v }; }
-    fn to_wany(self: Self, z: *mut Allocator) -> WAny { return self.h; }
+    fn to_wany(self: Self, z: *mut WritZone) -> WAny { return self.h; }
 }
 
 pub schema ELit : code(0x0020_0000_0000_0000) { val: WAny = 0 }

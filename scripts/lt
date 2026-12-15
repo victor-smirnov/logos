@@ -28,7 +28,8 @@ tests/groups.rules (committed) and may overlap; levels never do.
                                        a NEW L0 red (not red at an earlier head) stops
                                        the sample; pre-existing reds are listed and the
                                        exit code stays red (--keep-going: never stop)
-  lt run --group G... [--except G...]  run groups (or --all [--except G...])
+  lt run --group G... [--except G...]  run groups (or --all [--except G...]); G may be an
+                                       @scope (a union of groups, tests/groups.rules)
   lt run --failed                      rerun what failed in the last run
   lt run --same-as RUN                 rerun exactly the tests of run RUN (before/after)
   lt run NAME... | -k REGEX            run named tests / a name regex
@@ -57,7 +58,7 @@ On a series branch `run --all` and `run --level 2` refuse: that is `series close
 Options for run: -j N (default $CTEST_PARALLEL_LEVEL, else 12), --build DIR,
 --env K=V (extra environment for every test, repeatable).
 """
-import argparse, datetime, json, os, re, signal, sqlite3, subprocess, sys, threading, time, zlib
+import argparse, atexit, datetime, json, os, re, signal, sqlite3, subprocess, sys, threading, time, zlib
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -66,9 +67,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ACTIVE = set()
 ACTIVE_LOCK = threading.Lock()
 STOPPING = threading.Event()
+POOLS = set()   # the runs' token fifos (ADR 0051 R6), removed on any exit
 
 def _on_signal(signum, frame):
     STOPPING.set()
+    for p in list(POOLS):
+        try: os.unlink(p)
+        except OSError: pass
     with ACTIVE_LOCK:
         for pgid in list(ACTIVE):
             try:
@@ -103,8 +108,12 @@ CREATE TABLE IF NOT EXISTS series_closes(series TEXT, run INTEGER, head TEXT, re
 CREATE TABLE IF NOT EXISTS series_waivers(series TEXT, test TEXT, why TEXT, PRIMARY KEY(series, test));
 """
 
+DB_BUSY_TIMEOUT = 600.0
+
 def db_open(build):
-    con = sqlite3.connect(os.path.join(build, "testdb.sqlite"), check_same_thread=False)
+    # A worker's read waits out the runner's commit (every 200 results) on a
+    # loaded box: sqlite's default 5 s busy timeout killed a 12k-test run.
+    con = sqlite3.connect(os.path.join(build, "testdb.sqlite"), check_same_thread=False, timeout=DB_BUSY_TIMEOUT)
     con.executescript(SCHEMA)
     return con
 
@@ -138,7 +147,11 @@ def load_rules():
         if len(parts) != 2:
             sys.exit(f"lt: {RULES}:{ln}: expected `group<TAB>pattern`")
         grp, pat = parts[0].strip(), parts[1].strip()
-        if pat.startswith("="):
+        if grp.startswith("@"):
+            # a SCOPE: a named union of groups, expanded by `--group`/`--except`
+            # only; it is no group itself, so it never widens a task's L1
+            rules.append((grp, "scope", pat.split()))
+        elif pat.startswith("="):
             rules.append((grp, "exact", pat[1:]))
         elif pat.startswith("label:"):
             rules.append((grp, "label", pat[6:]))
@@ -193,17 +206,26 @@ def ensure_synced(build, con):
 
 # ── selection ────────────────────────────────────────────────────────────────
 
-def all_tests(con):
-    return [r[0] for r in con.execute("SELECT name FROM tests WHERE present=1")]
+# A `tier_explicit` test (the Soufflé oracle shards: ~20 min each) is in no
+# level, group run or /regex/ selection; it runs only when named exactly.
+EXPLICIT_LABEL = '"tier_explicit"'
+
+def all_tests(con, explicit=False):
+    q = "SELECT name FROM tests WHERE present=1"
+    if not explicit:
+        q += " AND instr(labels, ?) = 0"
+        return [r[0] for r in con.execute(q, (EXPLICIT_LABEL,))]
+    return [r[0] for r in con.execute(q)]
 
 def resolve_sel(con, sels):
     names = set(all_tests(con))
+    named = set(all_tests(con, explicit=True))
     out = []
     for s in sels:
         if s.startswith("/") and s.endswith("/") and len(s) > 2:
             rx = re.compile(s[1:-1])
             out += sorted(n for n in names if rx.search(n))
-        elif s in names:
+        elif s in named:
             out.append(s)
         else:
             sys.exit(f"lt: no such test: {s}  (use /regex/ for a pattern)")
@@ -333,7 +355,8 @@ class Runner:
     def con_local(self):
         c = getattr(self._tls, "con", None)
         if c is None:
-            c = sqlite3.connect(os.path.join(self.build, "testdb.sqlite"), check_same_thread=False)
+            c = sqlite3.connect(os.path.join(self.build, "testdb.sqlite"), check_same_thread=False,
+                                timeout=DB_BUSY_TIMEOUT)
             self._tls.con = c
         return c
 
@@ -372,6 +395,16 @@ def run_set(con, build, names, args, task, label):
     print(f"lt: run {run_id} — {label}: {len(sel)} tests, -j{jobs}")
     r = Runner(con, build, jobs, run_id, args.verbose)
     r.extra_env = list(args.env or [])
+    # The run's token pool (ADR 0051 R6): N - 1 tokens; every test's logosc/lforge draws
+    # its extra threads from it instead of each starting its own. lt's slots stay as
+    # they are, so the bound is the tests running plus N - 1.
+    pool = os.path.join(build, f"lt-pool.{os.getpid()}.{run_id}")   # unique per tree, process and run
+    os.mkfifo(pool, 0o600)
+    POOLS.add(pool)
+    atexit.register(lambda: os.path.exists(pool) and os.unlink(pool))
+    pool_fd = os.open(pool, os.O_RDWR | os.O_NONBLOCK)
+    os.write(pool_fd, b"+" * (jobs - 1))
+    r.extra_env.append(f"LFORGE_MAKEFLAGS=-j{jobs} --jobserver-auth=fifo:{pool}")
     # history-informed order: longest first, so the tail does not wait on one slow test
     dur = dict(con.execute("SELECT test, AVG(seconds) FROM results WHERE status IN ('passed','failed') GROUP BY test"))
     ready = [n for n in sel if not req.get(n, ([], []))[0] and not req.get(n, ([], []))[1]]
@@ -390,7 +423,10 @@ def run_set(con, build, names, args, task, label):
         r.one(n, len(sel))
     with ThreadPoolExecutor(max_workers=jobs) as ex:
         list(ex.map(lambda n: r.one(n, len(sel)), ready))
-    for n in later:   # fixture / DEPENDS consumers: after everything they could need
+    # Fixture / DEPENDS consumers: after everything they could need, in waves —
+    # each wave the consumers whose setups and DEPENDS (when selected) all have
+    # a status, run in parallel (one at a time, they were ~10% of a full run).
+    def run_later(n):
         fx, dep = req[n]
         blocked = [s for f in fx for s in setups.get(f, []) if r.status.get(s) not in ("passed", "skipped", "disabled")]
         blocked += [d for d in dep if d in r.status and r.status[d] not in ("passed", "skipped", "disabled")]
@@ -398,7 +434,24 @@ def run_set(con, build, names, args, task, label):
             r.record(n, "notrun", None, 0.0, ("required setup failed: " + ", ".join(blocked[:5])).encode(), len(sel))
         else:
             r.one(n, len(sel))
+    pending = list(later)
+    while pending:
+        waiting = set(pending)
+        wave = [n for n in pending
+                if not any(s in waiting for f in req[n][0] for s in setups.get(f, []))
+                and not any(d in waiting for d in req[n][1])]
+        if not wave: wave = pending[:1]   # a cycle: one at a time, as before
+        with ThreadPoolExecutor(max_workers=jobs) as ex:
+            list(ex.map(run_later, wave))
+        pending = [n for n in pending if n not in set(wave)]
     secs = time.monotonic() - t0
+    back = 0
+    try:
+        while os.read(pool_fd, 1): back += 1
+    except BlockingIOError: pass
+    os.close(pool_fd); os.unlink(pool); POOLS.discard(pool)
+    print(f"lt: pool {back} of {jobs - 1} tokens back" + ("" if back == jobs - 1 else
+          f" ({jobs - 1 - back} lost: a test killed while holding them)" if back < jobs - 1 else " (more than served)"))
     con.execute("UPDATE runs SET finished=?, failed=?, seconds=? WHERE id=?",
                 (datetime.datetime.now().isoformat(timespec="seconds"), len(r.failed), secs, run_id))
     con.commit()
@@ -688,7 +741,10 @@ def cmd_run(con, build, args):
     names = set()
     if args.all:
         names = set(everything)
-    for g in args.group or []:
+    scopes = {g: p for g, kind, p in load_rules() if kind == "scope"}
+    picked = [x for s in args.group or [] for x in scopes.get(s, [s])]
+    minus = [x[1:] for x in picked if x.startswith("-")]   # `-G` in a scope: subtract G
+    for g in [x for x in picked if not x.startswith("-")]:
         mem = {r[0] for r in con.execute("SELECT test FROM groups WHERE grp=?", (g,))}
         if not mem:
             sys.exit(f"lt: no such group (or empty): {g}")
@@ -701,11 +757,11 @@ def cmd_run(con, build, args):
     if args.ungrouped:
         grouped = {r[0] for r in con.execute("SELECT DISTINCT test FROM groups")}
         names |= everything - grouped
-    for g in args.except_ or []:
+    for g in minus + [x for s in args.except_ or [] for x in scopes.get(s, [s])]:
         names -= {r[0] for r in con.execute("SELECT test FROM groups WHERE grp=?", (g,))}
     if not names:
         sys.exit("lt run: nothing selected (see `lt --help`)")
-    return run_set(con, build, names & everything, args, None, "selection")
+    return run_set(con, build, names & set(all_tests(con, explicit=True)), args, None, "selection")
 
 def cmd_task(con, build, args):
     ensure_synced(build, con)
@@ -824,7 +880,7 @@ def main():
     r.add_argument("--force", action="store_true", help="on a series branch: allow --all / --level 2")
     r.add_argument("--keep-going", action="store_true", help="with --plus: run the sample even if L0 is red")
     r.add_argument("--env", action="append", metavar="K=V",
-                   help="extra environment for every test (e.g. LOGOS_DL_SHADOW=bc); repeatable")
+                   help="extra environment for every test (e.g. LOGOS_BC_SLOW=50); repeatable")
     r.add_argument("--group", nargs="+"); r.add_argument("--except", dest="except_", nargs="+")
     r.add_argument("--all", action="store_true"); r.add_argument("--failed", action="store_true")
     r.add_argument("--ungrouped", action="store_true")

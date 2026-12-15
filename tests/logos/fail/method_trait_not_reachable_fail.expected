@@ -1,0 +1,1 @@
+no method named `describe` found for type `Gadget` in the current scope (E0599): trait `mylib::Describe` which provides `describe` is implemented but not reachable

@@ -1,0 +1,30 @@
+// Receivers that reach `Self` (rustc admits each, `arbitrary_self_types` on): through `&`, `Box`, `Rc`,
+// `&Box`, `Pin<&mut _>`, a user `Deref`, a user `Receiver` that cannot deref (called as a path), and a
+// trait's `self: Box<Self>`.
+#![feature(arbitrary_self_types)]
+package receiver_chain_valid_receivers;
+use logos.mem.boxed; use logos.std.fmt; use logos.lang.rc; use logos.lang.pin; use logos.lang.ops;
+struct S { n: i64 }
+struct D<T: ?Sized> { v: Box<T> }
+impl<T: ?Sized> Deref for D<T> { type Target = T; fn deref(&self) -> &T { &*self.v } }
+struct H<X: ?Sized> { v: Box<X> }
+impl<X: ?Sized> Receiver for H<X> { type Target = X; }
+impl S {
+    fn a(self: &Self) -> i64 { self.n }
+    fn b(self: Box<Self>) -> i64 { self.n + 1 }
+    fn c(self: Rc<Self>) -> i64 { self.n + 2 }
+    fn d(self: &Box<Self>) -> i64 { self.n + 3 }
+    fn e(self: Pin<&mut Self>) -> i64 { 4 }
+    fn f(self: D<Self>) -> i64 { self.n + 5 }
+    fn g(self: H<Self>) -> i64 { 6 }
+}
+trait Tr { fn t(self: Box<Self>) -> i64; }
+impl Tr for S { fn t(self: Box<Self>) -> i64 { self.n + 7 } }
+fn main() {
+    let s = S { n: 10 };
+    let bx = Box::new(S { n: 10 });
+    let mut p = S { n: 10 };
+    println!("{} {} {} {} {} {} {} {}", s.a(), Box::new(S { n: 10 }).b(), Rc::new(S { n: 10 }).c(), (&bx).d(),
+             unsafe { Pin::new_unchecked(&mut p) }.e(), D { v: Box::new(S { n: 10 }) }.f(),
+             S::g(H { v: Box::new(S { n: 10 }) }), Box::new(S { n: 10 }).t());
+}

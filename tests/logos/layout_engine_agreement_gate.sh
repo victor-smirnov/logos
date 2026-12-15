@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# layout_engine_agreement_gate.sh LOGOSC LIB_DIR
+# layout_engine_agreement_gate.sh LOGOSC LIB_DIR PART
+#   PART = scan (0, 0b) | census (1..2b) | run (3, 4) | all. Each part is its own
+#   lt test (one_scheduler_lint: lt runs them at once); the parts share nothing
+#   but the selftested parser, and each floors the canaries it fires.
 #
 # THE ENGINES THAT SIZE A VALUE MUST AGREE — ALL OF THEM — AND THE CHECK MUST
 # PROVE, IN THE SAME RUN, THAT IT COULD STILL SEE A DISAGREEMENT.
@@ -248,6 +251,9 @@ set -euo pipefail
 
 LOGOSC="${1:?logosc path}"
 LIB_DIR="${2:?lib dir}"
+PART="${3:?part: scan|census|run|all}"
+case "$PART" in scan|census|run|all) ;; *) echo "FAIL: unknown part $PART"; exit 1;; esac
+in_part() { [ "$PART" = all ] || [ "$PART" = "$1" ]; }
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 # ── FLOORS: MEASURED VALUES, WITH THE MEASUREMENT ────────────────────────────
@@ -268,18 +274,24 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # 10280 entries, 2570 distinct LLVM types, on the empty program). It now walks
 # each type once. Empty program 2570/5290/2570, stdlib 4244/9441/4238: the same
 # populations, counted once.
-MIN_BASELINE_TYPES=2570
+# ⚠ RE-MEASURED: Iterator::filter / take_while / skip_while / inspect became
+# generic over FnMut(&Item). Their default-method instances over a fn pointer were minted
+# for every Iterator impl and left with it: empty program 2685/5516/2685 -> 1341/2446/1341,
+# stdlib 5174/11653/5168 -> 3170/6969/3164. ATTRIBUTED by the same commit's abi/ diff:
+# 2728 removed records, every one a filter/take_while/skip_while/inspect instance or one of
+# those four adapter types; no other record left.
+MIN_BASELINE_TYPES=1341
 # ⚠ RE-MEASURED 2026-09-26, the audit std merge: empty-program reference 4668 struct types, 9604 fields.
 # ATTRIBUTED BY CONTROL, per branch in its own worktree + build: audit/std-strings 3900/10418,
 # audit/std-coll 3678/9812, audit/std-iter 4400/9048 — the iterator branch alone crosses the floor.
 # It turns the `enumerate` / `zip` items into TUPLES (EnumPair gone) and instantiates the new
 # Iterator default methods over tuple items: more types, fewer STRUCT fields (a tuple's
 # elements are not struct fields). Types rose 3676 -> 4668 over the same span.
-MIN_BASELINE_FIELDS=5290
+MIN_BASELINE_FIELDS=2446
 # `defs` is the A-vs-C arm's own population — the types on which `layout_of` was
 # actually asked. It was parsed and never asserted, so the gate was green with
 # it at 0: the whole A arm could go silent behind B's number.
-MIN_BASELINE_DEFS=2570
+MIN_BASELINE_DEFS=1341
 # ⚠ AND THE ARM THOSE THREE WERE MEASURED ON IMPORTS NOTHING (see §1). The
 # STDLIB baseline — every `package` declared under `stdlib/`, DERIVED from the
 # tree at run time — is the population that actually has types in it. MEASURED
@@ -315,9 +327,10 @@ MIN_BASELINE_DEFS=2570
 # the post-cut tree, not a fraction of them; a floor set to a fraction is the
 # hole documented for MIN_LATTICE_DELTA below.
 # (re-derived 2026-10-07, see MIN_BASELINE_TYPES)
-MIN_STDLIB_TYPES=4244
-MIN_STDLIB_FIELDS=9441
-MIN_STDLIB_DEFS=4238
+# (re-measured, see MIN_BASELINE_TYPES)
+MIN_STDLIB_TYPES=3170
+MIN_STDLIB_FIELDS=6969
+MIN_STDLIB_DEFS=3164
 # The DERIVATION's own floor: how many `package` declarations the stdlib tree
 # yields. MEASURED 2026-08-01: 188. An empty or truncated list gives back the
 # empty program, whose clean report reads identically.
@@ -327,12 +340,15 @@ MIN_STDLIB_PKGS=188
 # it as the floor is exactly the "half the measured value" hole — two of the six
 # composition shapes could be removed and this stayed green at 560 >= 202.
 # (re-derived 2026-10-07, see MIN_BASELINE_TYPES: 660 was the doubled count)
-MIN_LATTICE_DELTA=342
+# (re-measured, see MIN_BASELINE_TYPES: 344 -> 320 with the generator still at 252
+# shapes — the lattice program no longer mints the fn-pointer adapter instances either)
+MIN_LATTICE_DELTA=320
 MIN_GENERATED_TYPES=252
 # PER-ENGINE, on the lattice. There is deliberately NO total: a total lets one
 # engine hide behind another's number.
 MIN_SEMA_CHECKED=343
-MIN_MONO_CHECKED=2235
+# (re-measured, see MIN_BASELINE_TYPES: 2235 -> 1759, the instances mono no longer mints)
+MIN_MONO_CHECKED=1759
 # The RUN oracle's own population, read back from the generator.
 MIN_ORACLE_PREFIXES=59
 MIN_ORACLE_OFFSETS=54
@@ -352,10 +368,14 @@ MIN_ORACLE_DSTREF=12
 # enums of sema's share a key with the other two. That is why the lattice now
 # carries `E2` and `ORef` — an authored tagged enum and an authored niche enum
 # with no type parameters. Their cells are 1 each and a 1 is a floor.
-MIN_LO_PRODUCT=2162 ; MIN_LO_UNION=3 ; MIN_LO_TRANSPARENT=2
-MIN_LO_CLIKE=31     ; MIN_LO_TAGGED=55 ; MIN_LO_NICHE=5
-MIN_MO_PRODUCT=2163 ; MIN_MO_UNION=3 ; MIN_MO_TRANSPARENT=2
-MIN_MO_CLIKE=27     ; MIN_MO_TAGGED=36 ; MIN_MO_NICHE=4
+# (re-measured, see MIN_BASELINE_TYPES: product 3024 -> 1656 in both engines; the other cells unchanged)
+# (E0392: the lattice's generic backed enums `GB_w<T>` carry their
+# parameter in a `Z(PhantomData<T>)` variant, so they are TAGGED now, not c-like:
+# c-like 31 -> 20 (layout_of), 27 -> 17 (mono_abi_layout); tagged rose.)
+MIN_LO_PRODUCT=1656 ; MIN_LO_UNION=3 ; MIN_LO_TRANSPARENT=2
+MIN_LO_CLIKE=20     ; MIN_LO_TAGGED=55 ; MIN_LO_NICHE=5
+MIN_MO_PRODUCT=1656 ; MIN_MO_UNION=3 ; MIN_MO_TRANSPARENT=2
+MIN_MO_CLIKE=17     ; MIN_MO_TAGGED=36 ; MIN_MO_NICHE=4
 MIN_SE_PRODUCT=321  ; MIN_SE_UNION=3 ; MIN_SE_TRANSPARENT=2
 MIN_SE_CLIKE=15     ; MIN_SE_TAGGED=1  ; MIN_SE_NICHE=1
 MIN_ENUM_TYPES=91
@@ -378,9 +398,12 @@ VERDICT_KEYS='struct_types,fields,defs,enum_types,unmatched,declined,disagreemen
 # that stops firing already fails the gate at its own site, and one that is
 # DELETED drops the tally under this floor.
 # MEASURED 2026-08-01: dl-reach 4, engines 4, rule-selector 1, declined 1, enum
-# rows 1, inverted run-oracle probe 1 = 12.
+# rows 1, inverted run-oracle probe 1 = 12. Per part: scan 5, census 6, run 1.
 MIN_DLREACH_CANARIES=4
-MIN_CANARIES=12
+MIN_CANARIES=0
+in_part scan   && MIN_CANARIES=$((MIN_CANARIES + 5))
+in_part census && MIN_CANARIES=$((MIN_CANARIES + 6))
+in_part run    && MIN_CANARIES=$((MIN_CANARIES + 1))
 N_CANARIES=0
 CANARY_NAMES=()
 caught() {   # caught <name> <detail…> — THE ONLY WAY TO ANNOUNCE A CAUGHT CANARY
@@ -457,7 +480,12 @@ census_raw() {   # census_raw <src> [canary-engine]; sets RC and, when the verdi
     # shell's "Aborted (core dumped)" job report goes to that shell's stderr and
     # not into this gate's output, where it would read as a finding. logosc's own
     # stderr still lands in $TMPD/err, which is the only thing read below.
-    env LOGOS_VERIFY_LAYOUT=1 ${canary:+LOGOS_LAYOUT_CANARY="$canary"} \
+    # LOGOS_MONO_ALL_ROOTS=1: every function of the program and of what it
+    # imports is a mono root, as before ADR 0045 D3. The verifier's population
+    # is what mono materialises; from the program's roots an importer of every
+    # stdlib package materialises 840 of its 3170 struct types (MEASURED
+    #), and the floors below are over the whole population.
+    env LOGOS_VERIFY_LAYOUT=1 LOGOS_MONO_ALL_ROOTS=1 ${canary:+LOGOS_LAYOUT_CANARY="$canary"} \
         bash -c '"$0" "$1" -o "$2" >"$3" 2>"$4"' \
         "$LOGOSC" "$src" "$TMPD/x.o" "$TMPD/out" "$TMPD/err" 2>/dev/null
     RC=$?
@@ -546,6 +574,30 @@ canary() {   # the SAME path with one engine moved by one byte: the census MUST
     caught "$engine" "$N_BAD disagreement(s), e.g. $(grep -m1 -- "$engine says" "$TMPD/err" | sed 's/^ *//')"
 }
 
+floor() {   # floor <what> <got> <want>
+    # ⚠ THE NON-NUMBER IS CHECKED FIRST, EXPLICITLY. `[ "$got" -lt N ]` on
+    # anything that is not an integer exits 2 with "integer expression expected"
+    # and `if` reads a non-zero status as FALSE — the floor then never fires.
+    # That is exactly how this gate stayed green with `defs` unparsed. Every
+    # value reaching here now comes from verdict.py and IS an integer; this
+    # guard is so that a future arithmetic path cannot re-open the hole.
+    case "$2" in
+        ''|*[!0-9-]*)
+            echo "FAIL: $1 — the measured value is '$2', which is NOT A NUMBER."
+            echo "       A floor cannot be applied to it, and a floor that cannot"
+            echo "       be applied must never read as a floor that held."
+            exit 1 ;;
+    esac
+    if [ "$2" -lt "$3" ]; then
+        echo "FAIL: $1 — observed $2, floor $3 (MEASURED)."
+        echo "       A floor here is the value this gate actually saw, not a"
+        echo "       fraction of it. If the drop is deliberate, edit the floor and"
+        echo "       put its ground in the commit message."
+        exit 1
+    fi
+}
+
+if in_part scan; then
 # ── 0. WHO CAN REACH AN llvm::DataLayout — ASKED OF THE BUILD ────────────────
 # `mlir::DataLayout` accumulates a struct's members at their STORE size while
 # `llvm::StructLayout` — the layout the object is emitted with — accumulates
@@ -697,6 +749,8 @@ echo "[layout-gate] the rule selectors (Uni / niche_enum / tagged_enum) are name
 echo "              ONLY by layout_law.hpp"
 caught "rule-selector scan" "the planted TU naming lay::Uni and both enum rules"
 
+fi
+if in_part census; then
 # ── 1. THE BASELINE, AND ITS POPULATION IS DERIVED FROM THE STDLIB TREE ──────
 #
 # ⚠⚠ THE PREVIOUS BASELINE IMPORTED NOTHING, AND ITS ZERO SAID SO.
@@ -766,28 +820,6 @@ EOF
 census "$TMPD/base.logos"
 BASE_TYPES=$N_TYPES; BASE_FIELDS=$N_FIELDS; BASE_DEFS=$N_DEFS
 echo "[layout-gate] empty-program reference: $BASE_TYPES struct types, $BASE_FIELDS fields, $BASE_DEFS defs"
-floor() {   # floor <what> <got> <want>
-    # ⚠ THE NON-NUMBER IS CHECKED FIRST, EXPLICITLY. `[ "$got" -lt N ]` on
-    # anything that is not an integer exits 2 with "integer expression expected"
-    # and `if` reads a non-zero status as FALSE — the floor then never fires.
-    # That is exactly how this gate stayed green with `defs` unparsed. Every
-    # value reaching here now comes from verdict.py and IS an integer; this
-    # guard is so that a future arithmetic path cannot re-open the hole.
-    case "$2" in
-        ''|*[!0-9-]*)
-            echo "FAIL: $1 — the measured value is '$2', which is NOT A NUMBER."
-            echo "       A floor cannot be applied to it, and a floor that cannot"
-            echo "       be applied must never read as a floor that held."
-            exit 1 ;;
-    esac
-    if [ "$2" -lt "$3" ]; then
-        echo "FAIL: $1 — observed $2, floor $3 (MEASURED 2026-08-01)."
-        echo "       A floor here is the value this gate actually saw, not a"
-        echo "       fraction of it. If the drop is deliberate, edit the floor and"
-        echo "       put its ground in the commit message."
-        exit 1
-    fi
-}
 floor "baseline struct types the verifier walked" "$BASE_TYPES"  "$MIN_BASELINE_TYPES"
 floor "baseline fields compared (B vs C)"         "$BASE_FIELDS" "$MIN_BASELINE_FIELDS"
 floor "baseline defs compared (A vs C)"           "$BASE_DEFS"   "$MIN_BASELINE_DEFS"
@@ -963,6 +995,8 @@ if ! grep -qE 'layout_gate_lattice\.(EB_|GB_)[a-z0-9]+:' "$TMPD/err"; then
 fi
 caught "enum rows reach the comparison" "e.g. $(grep -m1 -E 'layout_gate_lattice\.(EB_|GB_)' "$TMPD/err" | sed 's/^ *//')"
 
+fi
+if in_part run; then
 # ── 3. the RUN oracle: measured tail offsets and measured field offsets ──────
 # `size_of` is a CLAIM. Where the tail lands is a FACT: the program writes
 # through the fat pointer and scans the allocation for the byte it wrote.
@@ -1094,6 +1128,9 @@ for f in layout_adjacent_narrow_fields layout_zero_size_enum_payload \
     echo "[layout-gate] $f: exit 0, $N_TYPES struct types verified"
 done
 floor "authored layout fixtures run" "$NFIX" 4
+fi
+
+if in_part census; then
 
 echo "[layout-gate] OK — stdlib baseline $STD_TYPES/$STD_FIELDS/$STD_DEFS over"
 echo "              $N_PKGS packages DERIVED from the stdlib tree (nobody maintains"
@@ -1107,6 +1144,7 @@ echo "              WAS READ BY verdict.py OUT OF A JSON VERDICT — no sed on"
 echo "              prose, no grep -c as a measurement — and the parser passed"
 echo "              its own selftest first — whose case count it PRINTS, so no"
 echo "              number here restates a measurement nothing pins."
+fi
 # ⚠ AND NEITHER DOES THIS ONE. Both the count and the list are what `caught`
 # accumulated during THIS run; the floor is the only maintained number, and a
 # canary that was deleted rather than fixed lands under it.

@@ -24,7 +24,7 @@ impl Drop for Owner { fn drop(self: &mut Self) { unsafe { *self.i += 1i64; } } }
 #[self_describing]
 struct Buf { count: i64, data: [i32] }
 impl SelfDescribing for Buf {
-    fn dst_len(self: *const Buf) -> i64 { return unsafe { (*self).count }; }
+    unsafe fn dst_len(self: *const Buf) -> i64 { return unsafe { (*self).count }; }
 }
 
 // --- fat-pointer custom-DST tail ---
@@ -61,9 +61,9 @@ fn main() -> i64 {
         if cbr_p.x != 11i64 { return 3; }
 
         let mut cbr_a: [i64; 2] = [0i64, 0i64];
-        let mut widx = |v: i64| { cbr_a[0u64] = v; };   // write-only target captured
+        let mut widx = |v: i64| { cbr_a[0] = v; };   // write-only target captured
         widx(7i64);
-        if cbr_a[0u64] != 7i64 { return 4; }
+        if cbr_a[0] != 7i64 { return 4; }
     }
 
     // @rule expr.closure.capture-borrow-of-var
@@ -156,7 +156,7 @@ fn main() -> i64 {
         let p: *mut Buf = mem as *mut Buf;
         p.count = 3i64;
         p.data[0] = 10i32; p.data[1] = 20i32; p.data[2] = 30i32;   // typed tail write
-        if p.data.len() != 3i64 { return 15; }                     // len via dst_len
+        if p.data.len() != 3 { return 15; }                     // len via dst_len
         if p.data[2] != 30i32 { return 16; }                       // typed tail read
     }
 
@@ -169,7 +169,7 @@ fn main() -> i64 {
         let raw: *const u8 = &dbuf as *const [u8] as *const u8;
         let ff: &Foo = dst_from_raw_parts::<Foo>(raw, 4i64);
         let s: &[u8] = ff.tail;
-        if s.len() != 4i64 { return 17; }
+        if s.len() != 4 { return 17; }
         let pp: *const u8 = s.as_ptr();
         if *((pp as i64 + 0i64) as *const u8) != 1u8 { return 18; }
         if *((pp as i64 + 3i64) as *const u8) != 4u8 { return 19; }

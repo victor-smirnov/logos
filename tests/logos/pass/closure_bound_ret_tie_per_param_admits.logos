@@ -1,0 +1,25 @@
+// A closure checked against an `Fn*` bound may return what the bound ties its
+// result to: the tied parameter (`for<'a> Fn(&'a i64, &i64) -> &'a i64` ties
+// only the first), a 'static capture, or — when the bound's region is an
+// outer one — a capture of that region. rustc 1.98.1 --edition 2024: legal,
+// exit 12. Twins: bc_closbnd_ret_wrong_region_fail, bc_closbnd_elided_capture_fail,
+// return-wrong-bound-region (fail).
+package closure_bound_ret_tie_per_param_admits;
+static K: i64 = 4i64;
+fn expect_sig<F>(f: F) -> i64 where F: for<'a> Fn(&'a i64, &i64) -> &'a i64 {
+    let x: i64 = 1i64;
+    let y: i64 = 2i64;
+    return *f(&x, &y);
+}
+fn apply<F>(f: F, v: &i64) -> i64 where F: Fn(&i64) -> &i64 { return *f(v); }
+fn ap<'t, F>(f: F) -> i64 where F: Fn(&i64) -> &'t i64 { let z: i64 = 0i64; return *f(&z); }
+fn outer_early<'s>(s: &'s i64) -> i64 { return ap(|p: &i64| -> &'s i64 { return s; }); }
+fn main() -> i32 {
+    let a: i64 = expect_sig(|a: &i64, b: &i64| -> &i64 { return a; });
+    let k: &'static i64 = &K;
+    let b: i64 = apply(move |p| { return k; }, &3i64);
+    let c: i64 = apply(|p| { return p; }, &5i64);
+    let w: i64 = 2i64;
+    let d: i64 = outer_early(&w);
+    return (a + b + c + d) as i32;
+}

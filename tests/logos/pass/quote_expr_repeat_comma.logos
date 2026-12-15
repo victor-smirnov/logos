@@ -27,10 +27,10 @@ fn build_expr() -> ExprBlob {
     return quote_expr! { add3(#(#xs),*) };
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: i32 = 2;
     let b: i32 = 3;
     let c: i32 = 7;
     let r: i32 = metacall build_expr();
     return r - 5;
-}
+} }

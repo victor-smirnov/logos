@@ -10,7 +10,7 @@ struct declarations with a raw-pointer field and an allocating constructor:
     value-returning ctor  -> drop glue applies  -> CLASS
       1. BufWriter    stdlib/std/io/buffered/buffered.logos:51    close()
       2. BufReader    stdlib/std/io/buffered/buffered.logos:148   close()
-      3. BTreeMap     stdlib/mem/collections/btree/btree.logos:27 btreemap_free()
+      3. BTreeMap     stdlib/mem/core/collections/btree/btree.logos:27 btreemap_free()
 
     `*mut T`-returning ctor -> NO drop glue exists to hook -> NOT the class
       Chan, FutureSlot, Scheduler, SpscRing, ThreadPool  (5)

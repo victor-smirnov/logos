@@ -148,7 +148,7 @@ the by-value receiver in place.
 
 ## 8. THE STDLIB `DropGuard` — THE PROMPT'S STEP 1 IS NOT A BLOCKER, MEASURED
 
-`stdlib/mem/manually_drop/manually_drop.logos` has TWO E0509 sites, not one:
+`stdlib/mem/core/manually_drop/manually_drop.logos` has TWO E0509 sites, not one:
 
     line 158  `drop_guard_disarm_into<F>(g: DropGuard<F>) -> F { return g.f; }`
     line 164  `impl<F> Drop for DropGuard<F> { fn drop(self){ if self.armed { let f = self.f; … } } }`

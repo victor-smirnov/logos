@@ -1,0 +1,4 @@
+modes: 3992 bytes inline, 1048344 in one nested leaf, 3012200 across leaves; the fork replaced both, its parent kept its own
+blocks: every live block is reachable, every counter matches
+reopened: both snapshots read their documents
+loaded: both snapshots read their documents

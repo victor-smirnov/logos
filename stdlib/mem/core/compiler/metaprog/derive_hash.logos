@@ -1,0 +1,100 @@
+// logos.std.compiler.metaprog — derive(Hash).
+//
+// Hook for `#[derive_hash]`. Emits rustc's expansion shape: an enum first
+// feeds which variant it is, then every payload field in declaration order; a
+// struct feeds its fields in declaration order.
+//
+//   impl<const N: usize, T: Hash> Hash for Name<N, T> {
+//       fn hash<H: Hasher>(&self, state: &mut H) {
+//           match self {
+//               Self::T(__self_0) => { (1i64 as isize).hash(state); __self_0.hash(state); }
+//               Name { x: __self_0 } => { __self_0.hash(state); }
+//               …
+//           }
+//       }
+//   }
+//
+// The variant is identified by its discriminant as an `isize`, as rustc feeds
+// it: the declaration's own value (an explicit `= N` included), read from the
+// target's type handle (ADR 0059 R6) and spliced as a literal.
+// Shapes: see derive_shape.logos.
+
+package logos.std.compiler.metaprog;
+
+use logos.mem.collections.vec;
+use logos.lang.writ.anyval;
+use logos.lang.hash;
+
+// `(<discriminant> as isize)` of each variant in `vs`, by the target's handle.
+fn dh_discs(tt: TypeH, vs: &Vec<Ident>) -> Vec<ExprBlob> {
+    let mut out: Vec<ExprBlob> = Vec::<ExprBlob>::new();
+    let mut k: usize = 0;
+    while k < vs.len() {
+        let nm: &str = unsafe { str_from_raw(vs[k].ptr, vs[k].len as usize) };
+        let mut i: u64 = 0u64;
+        while i < tt.variant_count() && !str_eq(tt.variant_name(i), nm) { i = i + 1u64; }
+        assert(i < tt.variant_count(), "derive_hash: a variant the target's type handle does not list");
+        let d: i64 = tt.variant_disc(i);
+        out.push(quote_expr! { (#d as isize) });
+        k = k + 1;
+    }
+    return out;
+}
+
+#[metaprog_handler("derive_hash", "logos.lang.hash::Hash")]
+fn derive_hash_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder == (0 as *mut u8) { return; }
+
+    let item: WAny = view.node_at(target_offset);
+    if view.ast_node_name(item).len == (0 as u64) { return; }
+    let sh: DeriveShape = derive_shape_of(&view, item);
+    let nm: Ident = sh.nm;
+    let lparams: Vec<Ident> = sh.lparams;
+    let tparams: Vec<Ident> = sh.tparams;
+    let cparams: Vec<Ident> = sh.cparams;
+    let ctypes: Vec<Ident> = sh.ctypes;
+    let gargs: Vec<Ident> = sh.gargs;
+    let unit_v: Vec<Ident> = sh.unit_v;
+    let tup_v: Vec<Ident> = sh.tup_v;
+    let tup_a: Vec<Vec<Ident>> = sh.tup_a;
+    let st_v: Vec<Ident> = sh.st_v;
+    let st_f: Vec<Vec<Ident>> = sh.st_f;
+    let st_a: Vec<Vec<Ident>> = sh.st_a;
+    let sn: Vec<Ident> = sh.sn;
+    let sn_f: Vec<Vec<Ident>> = sh.sn_f;
+    let sn_a: Vec<Vec<Ident>> = sh.sn_a;
+    let tn: Vec<Ident> = sh.tn;
+    let tn_a: Vec<Vec<Ident>> = sh.tn_a;
+    let tt: TypeH = target_type();
+    let enm: bool = tt.kind() == TYPE_KIND_ENUM;
+    let unit_d: Vec<ExprBlob> = if enm { dh_discs(tt, &unit_v) } else { Vec::<ExprBlob>::new() };
+    let tup_d: Vec<ExprBlob> = dh_discs(tt, &tup_v);
+    let st_d: Vec<ExprBlob> = if enm { dh_discs(tt, &st_v) } else { Vec::<ExprBlob>::new() };
+
+    let blob: QuoteItemBlob = quote_item! {
+        impl<#( #lparams ),*, #( const #cparams: #ctypes ),*, #( #tparams: Hash ),*> Hash for #nm<#( #gargs ),*> {
+            fn hash<H: Hasher>(&self, state: &mut H) {
+                match self {
+                    #( Self::#unit_v => { #unit_d.hash(state); } )*
+                    #( Self::#tup_v( #( #tup_a ),* ) => {
+                        #tup_d.hash(state);
+                        #( #tup_a.hash(state); )*
+                    } )*
+                    #( Self::#st_v { #( #st_f: #st_a ),* } => {
+                        #st_d.hash(state);
+                        #( #st_a.hash(state); )*
+                    } )*
+                    #( #sn { #( #sn_f: #sn_a ),* } => {
+                        #( #sn_a.hash(state); )*
+                    } )*
+                    #( #tn( #( #tn_a ),* ) => {
+                        #( #tn_a.hash(state); )*
+                    } )*
+                }
+            }
+        }
+    };
+    unsafe { logos_emit_item_blob_subst(&blob); }
+    return;
+}

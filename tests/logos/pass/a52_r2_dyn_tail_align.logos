@@ -1,0 +1,45 @@
+// ADR 0052 R2 (D2): the value in RcInner<dyn Tr> / ArcInner<dyn Tr> sits at the offset the vtable's align gives.
+// Implementors of align 1, 8 and 16 (u128); clone, downgrade, upgrade before and after the last strong drop,
+// a Vec and an Option of the handle. Expected output: rustc 1.98.1 --edition 2024 on the twin below.
+package a52_r2_dyn_tail_align;
+use logos.lang.rc; use logos.mem.sync; use logos.std.fmt; use logos.mem.collections.vec; use logos.lang.option;
+trait Tr { fn get(&self) -> u64; }
+struct A1 { x: u8 }
+struct A8 { x: u64 }
+struct W { x: u128 }
+impl Tr for A1 { fn get(&self) -> u64 { return self.x as u64; } }
+impl Tr for A8 { fn get(&self) -> u64 { return self.x; } }
+impl Tr for W { fn get(&self) -> u64 { return self.x as u64; } }
+impl Drop for A1 { fn drop(&mut self) { println!("drop A1 {}", self.x); } }
+impl Drop for A8 { fn drop(&mut self) { println!("drop A8 {}", self.x); } }
+impl Drop for W { fn drop(&mut self) { println!("drop W {}", self.x as u64); } }
+fn rc_case(r: Rc<dyn Tr>, tag: u64) {
+    let c = r.clone();
+    println!("rc{} get={} clone={} strong={}", tag, r.get(), c.get(), Rc::strong_count(&r));
+    let w = Rc::downgrade(&r);
+    match w.upgrade() { Some(x) => { println!("rc{} up={}", tag, x.get()); } None => { println!("rc{} up=none", tag); } }
+    drop(r); drop(c);
+    match w.upgrade() { Some(x) => { println!("rc{} up2={}", tag, x.get()); } None => { println!("rc{} up2=none", tag); } }
+}
+fn arc_case(r: Arc<dyn Tr>, tag: u64) {
+    let c = r.clone();
+    println!("arc{} get={} clone={}", tag, r.get(), c.get());
+    let w = Arc::downgrade(&r);
+    match w.upgrade() { Some(x) => { println!("arc{} up={}", tag, x.get()); } None => { println!("arc{} up=none", tag); } }
+    drop(r); drop(c);
+    match w.upgrade() { Some(x) => { println!("arc{} up2={}", tag, x.get()); } None => { println!("arc{} up2=none", tag); } }
+}
+fn main() {
+    rc_case(Rc::new(A1 { x: 11 }), 1);
+    rc_case(Rc::new(A8 { x: 88 }), 8);
+    rc_case(Rc::new(W { x: 77 }), 16);
+    arc_case(Arc::new(A1 { x: 12 }), 1);
+    arc_case(Arc::new(A8 { x: 89 }), 8);
+    arc_case(Arc::new(W { x: 78 }), 16);
+    let v: Vec<Rc<dyn Tr>> = vec![Rc::new(W { x: 5 }), Rc::new(A1 { x: 6 }), Rc::new(W { x: 7 })];
+    let mut sum: u64 = 0;
+    for r in v.iter() { sum = sum * 10 + r.get(); }
+    println!("vec {}", sum);
+    let o: Option<Arc<dyn Tr>> = Some(Arc::new(W { x: 9 }));
+    match &o { Some(a) => { println!("opt {}", a.get()); } None => { println!("opt none"); } }
+}

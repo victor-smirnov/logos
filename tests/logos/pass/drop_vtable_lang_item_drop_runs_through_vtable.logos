@@ -21,7 +21,7 @@ impl Drop  for Tracked { fn drop(self: &mut Tracked) { unsafe { N = N + 1i64; } 
 
 fn main() -> i32 {
     {
-        let b: Box<dyn Speak> = box_new(Tracked { v: 5i64 });
+        let b: Box<dyn Speak> = Box::new(Tracked { v: 5i64 });
         if b.say() != 5i64 { return 99i32; }
     }
     unsafe {

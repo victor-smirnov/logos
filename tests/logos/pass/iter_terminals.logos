@@ -25,7 +25,7 @@ fn main() -> i32 {
         if iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&arr)).any(is_neg)  { return 2i32; }
         if !iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&arr)).all(is_pos) { return 3i32; }
 
-        match iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&arr)).nth(2i64) {
+        match iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&arr)).nth(2) {
             Some(v) => { if v != 3i32 { return 4i32; } }
             None    => { return 5i32; }
         }

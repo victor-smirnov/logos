@@ -1,0 +1,41 @@
+// A package path heads a struct literal, a struct / tuple-struct / variant
+// pattern (Rust: `m::S { .. }`, `m::S(x)`, `m::E::V(x)`), beside local
+// homonyms; a renamed import heads the same positions and a tuple-struct
+// constructor. The bindings take the matched struct's field types.
+package qualified_pattern_and_struct_literal_heads;
+
+use logos.lang.any.TypeId as Tid;
+use logos.lang.cmp.Reverse as Rev;
+
+struct TypeId { lo: bool, hi: bool }
+struct Reverse<T>(T);
+enum Option<T> { Some(T), None }
+
+fn main() -> i32 {
+    let t = logos.lang.any.TypeId { lo: 1, hi: 2 };
+    let logos.lang.any.TypeId { lo, hi } = t;
+    if lo + hi != 3 { return 1; }
+    let u = logos.lang.any.TypeId { lo: 5, ..t };
+    match u { logos.lang.any.TypeId { lo: 5, .. } => {} _ => { return 2; } }
+    let w: Tid = Tid { lo: 7, hi: 8 };
+    match w { Tid { lo, hi: _ } => { if lo != 7 { return 3; } } }
+    let local = TypeId { lo: true, hi: false };
+    match local { TypeId { lo, hi } => { if !lo || hi { return 4; } } }
+    let o: Option<i64> = Option::Some(3);
+    match o { Option::Some(k) => { if k != 3 { return 5; } } Option::None => { return 6; } }
+    let s: logos.lang.option.Option<logos.lang.any.TypeId> = logos.lang.option.Option::Some(t);
+    match s {
+        logos.lang.option.Option::Some(logos.lang.any.TypeId { lo: 1, hi }) => { if hi != 2 { return 7; } }
+        logos.lang.option.Option::Some(_) => { return 8; }
+        logos.lang.option.Option::None => { return 9; }
+    }
+    let r = Rev(11);
+    let Rev(a) = r;
+    if a != 11 { return 10; }
+    let logos.lang.cmp.Reverse(b) = r;
+    if b != 11 { return 11; }
+    let l = Reverse(true);
+    let Reverse(c) = l;
+    if !c { return 12; }
+    0
+}

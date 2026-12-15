@@ -1,0 +1,1 @@
+expected &dyn Su, got Box<dyn Sb>

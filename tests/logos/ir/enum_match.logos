@@ -6,7 +6,7 @@ package main;
 
 enum Color { Red, Green, Blue }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let c: Color = Color::Green;
     let n: i32 = match c {
         Color::Red   => 1i32,
@@ -14,4 +14,4 @@ unsafe fn main() -> i32 {
         Color::Blue  => 3i32,
     };
     return n;
-}
+} }

@@ -1,0 +1,8 @@
+// ADR 0048 R6b.1 — tree_alphabet.
+package test;
+
+use logos.lcm.canon.container_item;
+
+container T { kind tree; alphabet 4; }
+
+fn main() -> i32 { return 0i32; }

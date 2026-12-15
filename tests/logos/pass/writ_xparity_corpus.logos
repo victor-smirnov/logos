@@ -1,0 +1,587 @@
+// ADR 0062 R1-R3: the Writ cross-implementation corpus. Each line is
+// `<id>\t<kind>\t<text>\t<hex>\t<hash>\t<eq>\t<rank>\t<check>\t<image>`: a value, its kind,
+// its Writ/Logos text (`mem.writ.stringify`), its Writ binary bytes (`mem.writ.wbs`,
+// the format Writ/C++ binary_codec shares, ADR 0062 D2), its `writ_hash`, the index
+// of the first corpus value `writ_equal` to it (its own when none before), its rank
+// under `writ_value_order` among the orderable values (`-` for a map or other
+// unordered value, or an array holding one), `writ_check`, and its document image
+// (`wimage_write`, the Writ/C++ arena image format, ADR 0062 R4c) as hex. The JSON core (null, bool, int,
+// f64, string, array, string-keyed map) comes first, then kinds only the binary
+// format carries today (decimal, tiny map, typed array, parameter, typed value). The .expected IS the committed corpus; the C++ side
+// (tools/writ_xparity) parses each text and stringifies it back, and the gate
+// writ_xparity_text compares (tests/writ_xparity/expected_red.txt lists every
+// known difference). After the values, `<id>\tREFUSE\t<text>\t<pos>\t<msg>` lines
+// (ADR 0062 R4b): a malformed text, the byte where `writ_parse` refuses it and why;
+// Writ/C++ text_parse must refuse it at the same byte for the same reason. Then
+// `<id>\tPARSE\t<source hex>\t<pos>\t<result>`: a text given by its bytes (it may
+// hold tabs and newlines), here texts with comments; `-` and its stringify when
+// `writ_parse` accepts it, else the byte and the reason; Writ/C++ text_parse must
+// agree. Then
+// `<id>\tTYPEDOC\t<facts>` (R5): a corpus type document's facts through TypeDoc,
+// which Writ/C++ TypeDoc must read the same from the value's image. Then
+// `<a>\tSCHEMAEVO\t<b>\t<compat>\t<evolves>` (ADR 0065 W6): schema_compat and schema_evolves of two
+// corpus schema documents, the reasons joined by " | " ("ok" for none), which Writ/C++
+// logos/writ/schema_evo.hpp must give the same from the two images.
+package writ_xparity_corpus; use logos.lang.ops;
+use logos.std.fmt;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.array;
+use logos.lang.writ.wmap;
+use logos.lang.writ.wstring;
+use logos.mem.writ.stringify;
+use logos.mem.writ.wbs;
+use logos.mem.writ.equal;
+use logos.mem.writ.order;
+use logos.mem.writ.hashing;
+use logos.mem.writ.check;
+use logos.mem.writ.parser;
+use logos.lang.writ.decimal;
+use logos.lang.writ.parameter;
+use logos.lang.writ.typed_value;
+use logos.lang.writ.row;
+use logos.lang.writ.ordmap;
+use logos.lang.writ.allocator;
+use logos.lang.writ.type_doc;
+use logos.lang.writ.objdata;      // wimage_write, wimage_root
+use logos.lang.writ.compactify;   // try_clone
+use logos.mem.writ.image_check;   // check_image
+use logos.mem.writ.schema_evo;    // schema_compat, schema_evolves (ADR 0065 W6)
+use logos.lang.ptr;
+use logos.lang.rtti;
+use logos.mem.collections.vec;
+use logos.lang.rc;
+use logos.mem.string;
+use logos.lang.str;
+
+// The value's kind as both sides name it: null bool int float string array map.
+fn kind(v: WAny) -> &'static str {
+    if v.is_null() { return "null"; }
+    if v.is_bool() { return "bool"; }
+    if v.is_int() { return "int"; }
+    if v.is_float() { return "float"; }
+    if v.is_string() { return "string"; }
+    if v.is_array() { return "array"; }
+    if v.is_map() { return "map"; }
+    return "other";
+}
+
+fn hex(b: &Vec<u8>) -> String {
+    let digits: &str = "0123456789abcdef";
+    let mut out: String = String::new();
+    let mut i: usize = 0;
+    while i < b.len() {
+        let x: u8 = b.get(i);
+        out.push_u8(str_byte_at(digits, (x >> 4u8) as i64));
+        out.push_u8(str_byte_at(digits, (x & 15u8) as i64));
+        i = i + 1;
+    }
+    return out;
+}
+
+struct Corpus { ids: Vec<&'static str>, vs: Vec<WAny> }
+
+fn emit(c: &mut Corpus, id: &'static str, v: WAny) { c.ids.push(id); c.vs.push(v); }
+
+// Comparable under the Writ order without a panic: not of the unordered class, and
+// an array only of comparable values.
+fn orderable(v: WAny) -> bool {
+    if v.is_null() || v.is_bool() || v.is_int() || v.is_float() || v.is_string() { return true; }
+    if v.is_ref() && unsafe { w_type_code(v.resolve()) } == W_DECIMAL { return true; }
+    if !v.is_array() { return false; }
+    let a: &WArray<WAny> = v.as_array();
+    let mut i: i64 = 0i64;
+    while i < a.len() { if !orderable(a.get(i)) { return false; } i = i + 1i64; }
+    return true;
+}
+
+fn hex64(x: u64) -> String {
+    let digits: &str = "0123456789abcdef";
+    let mut out: String = String::new();
+    let mut i: u64 = 0u64;
+    while i < 16u64 { out.push_u8(str_byte_at(digits, ((x >> ((15u64 - i) * 4u64)) & 15u64) as i64)); i = i + 1u64; }
+    return out;
+}
+
+// The value's document image (ADR 0062 R4c, `wimage_write`) as hex — or `refused`,
+// or `self` when Writ/Logos does not read its own image back to the same text.
+fn image_hex(v: WAny, text: &str) -> String {
+    let digits: &str = "0123456789abcdef";
+    let mut out: String = String::new();
+    match wimage_write(v) {
+        Result::Err(_) => { out.push_str("refused"); }
+        Result::Ok(img) => {
+            let p: *const u8 = img.as_ptr();
+            if !stringify(unsafe { wimage_root(p) }).eq_str(text) { out.push_str("self"); return out; }
+            let mut i: i64 = 0i64;
+            while i < img.len() {
+                let x: u8 = unsafe { *p.byte_add(i as usize) };
+                out.push_u8(str_byte_at(digits, (x >> 4u8) as i64));
+                out.push_u8(str_byte_at(digits, (x & 15u8) as i64));
+                i = i + 1i64;
+            }
+        }
+    }
+    return out;
+}
+
+fn print_all(c: &Corpus) {
+    let n: usize = c.vs.len();
+    let mut i: usize = 0;
+    while i < n {
+        let v: WAny = c.vs.get(i);
+        let t: String = stringify(v);
+        let b: String = hex(&wbs_write(v));
+        let hs: String = hex64(writ_hash(v));
+        let mut eq: usize = i;
+        let mut j: usize = 0;
+        while j < i { if writ_equal(c.vs.get(j), v) { eq = j; break; } j = j + 1; }
+        let mut rank: String = String::new();
+        if orderable(v) {
+            let mut r: i64 = 0i64;
+            let mut k: usize = 0;
+            while k < n {
+                if orderable(c.vs.get(k)) && writ_value_order(c.vs.get(k), v) < 0 { r = r + 1i64; }
+                k = k + 1;
+            }
+            rank.push_i64(r);
+        } else { rank.push_str("-"); }
+        let ck: &str = if writ_check(v) { "1" } else { "0" };
+        let im: String = image_hex(v, t.as_str());
+        println!("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", c.ids.get(i), kind(v), t.as_str(), b.as_str(), hs.as_str(), eq as i64, rank.as_str(), ck, im.as_str());
+        i = i + 1;
+    }
+    // R7c: `<id>\tPRETTY\t<hex>` — the pretty text (indent 2) as hex, since it spans lines.
+    i = 0;
+    while i < n {
+        let p: String = stringify_pretty(c.vs.get(i), 2i64);
+        let mut bytes: Vec<u8> = Vec::new();
+        let mut k: i64 = 0i64;
+        while k < (p.as_str().len() as i64) { bytes.push(str_byte_at(p.as_str(), k)); k = k + 1i64; }
+        println!("{}\tPRETTY\t{}", c.ids.get(i), hex(&bytes).as_str());
+        i = i + 1;
+    }
+}
+
+fn s(h: &Writ, x: &str) -> WAny { return WAny::from(h.wstring(x)); }
+
+// R7f: values every recursive walker must survive — a cycle (legal since R6b) and a
+// chain past the 4096 walk bound. They have no text or wbs form, so a line of their
+// own: `EDGE\t<id>\t<text len>\t<text head>\t<text tail>\t<hash>\t<check>\t<equal
+// self>\t<equal clone>\t<equal ring>\t<image>`. The text is the bounded stringify (a
+// subtree past the bound renders `null`); the clone is try_clone into another
+// document (`-` when it refuses); `equal ring` compares with the first EDGE value.
+fn edge(id: &str, v: WAny, ring: WAny) {
+    let t: String = stringify(v);
+    let n: i64 = t.as_str().len() as i64;
+    let k: i64 = if n < 48i64 { n } else { 48i64 };
+    let head: &str = unsafe { str_from_raw(t.as_str().as_ptr(), k as usize) };
+    let tail: &str = unsafe { str_from_raw(t.as_str().as_ptr().byte_add((n - k) as usize), k as usize) };
+    let other: Writ = writ_new(65536i64);
+    let eq_clone: &str = match try_clone(&other, v) {
+        Result::Ok(c) => if writ_equal(v, c) { "1" } else { "0" },
+        Result::Err(_) => "-",
+    };
+    let im: String = image_hex(v, t.as_str());
+    println!("EDGE\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", id, n, head, tail, hex64(writ_hash(v)).as_str(),
+             if writ_check(v) { "1" } else { "0" }, if writ_equal(v, v) { "1" } else { "0" }, eq_clone,
+             if writ_equal(v, ring) { "1" } else { "0" }, im.as_str());
+}
+
+// R7f: each value's image corrupted one word at a time, three ways (the word + 64:
+// a shifted Ref or length; bit 40 flipped: a far Ref or a huge count; + 4: a misaligned Ref),
+// checked by mem.writ.image_check. A fault prints `MUT\t<id>\t<word>\t<way>\t<path>\t<what>`;
+// Writ/C++ check_image must give the same fault for the same bytes, and pass the rest.
+fn print_mutations(c: &Corpus) {
+    let n: usize = c.vs.len();
+    let mut total: i64 = 0i64;
+    let mut faults: i64 = 0i64;
+    let mut i: usize = 0;
+    while i < n {
+        match wimage_write(c.vs.get(i)) {
+            Result::Err(_) => { }
+            Result::Ok(img) => {
+                let p: *const u8 = img.as_ptr();
+                let len: i64 = img.len();
+                let mut buf: Vec<u8> = Vec::new();
+                let mut k: i64 = 0i64;
+                while k < len { buf.push(unsafe { *p.byte_add(k as usize) }); k = k + 1i64; }
+                if !check_image(buf.as_slice()).is_none() { println!("MUT\t{}\t-\t-\tsound image refused", c.ids.get(i)); }
+                let mut w: i64 = 0i64;
+                while w < len / 8i64 {
+                    let mut way: i64 = 0i64;
+                    while way < 3i64 {
+                        let mut orig: u64 = 0u64;
+                        let mut b: i64 = 7i64;
+                        while b >= 0i64 { orig = (orig << 8u64) | (buf.get((w * 8i64 + b) as usize) as u64); b = b - 1i64; }
+                        let m: u64 = if way == 0i64 { orig.wrapping_add(64u64) } else if way == 1i64 { orig ^ (1u64 << 40u64) } else { orig.wrapping_add(4u64) };
+                        b = 0i64;
+                        while b < 8i64 { buf.set((w * 8i64 + b) as usize, ((m >> ((b * 8i64) as u64)) & 255u64) as u8); b = b + 1i64; }
+                        match check_image(buf.as_slice()) {
+                            Option::None => { }
+                            Option::Some(f) => {
+                                println!("MUT\t{}\t{}\t{}\t{}\t{}", c.ids.get(i), w, way, f.path.as_str(), f.what);
+                                faults = faults + 1i64;
+                            }
+                        }
+                        b = 0i64;
+                        while b < 8i64 { buf.set((w * 8i64 + b) as usize, ((orig >> ((b * 8i64) as u64)) & 255u64) as u8); b = b + 1i64; }
+                        total = total + 1i64;
+                        way = way + 1i64;
+                    }
+                    w = w + 1i64;
+                }
+            }
+        }
+        i = i + 1;
+    }
+    println!("MUTS\t{}\t{}", total, faults);
+}
+
+fn print_edges(h: &Writ) {
+    // ring = [1, ring]
+    let ring: &mut WArray<WAny> = h.array(2i64);
+    ring.push(1i64);
+    let ring_v: WAny = unsafe { WAny::ref_to(&*ring as *const WArray<WAny> as *const u8) };
+    ring.push(ring_v);
+    // ring2 = [2, ring2]: the same shape, another value
+    let ring2: &mut WArray<WAny> = h.array(2i64);
+    ring2.push(2i64);
+    let ring2_v: WAny = unsafe { WAny::ref_to(&*ring2 as *const WArray<WAny> as *const u8) };
+    ring2.push(ring2_v);
+    // selfmap = {"self": selfmap, "v": 2}
+    let m: &mut WMap<WString, WAny> = h.map(4i64);
+    let m_v: WAny = unsafe { WAny::ref_to(&*m as *const WMap<WString, WAny> as *const u8) };
+    m.set("self", m_v);
+    m.set("v", 2i64);
+    // deep_5000 = [[...[1]...]], 5000 arrays
+    let first: &mut WArray<WAny> = h.array(1i64);
+    first.push(1i64);
+    let mut cur: WAny = unsafe { WAny::ref_to(&*first as *const WArray<WAny> as *const u8) };
+    let mut d: i64 = 1i64;
+    while d < 5000i64 {
+        let a: &mut WArray<WAny> = h.array(1i64);
+        a.push(cur);
+        cur = unsafe { WAny::ref_to(&*a as *const WArray<WAny> as *const u8) };
+        d = d + 1i64;
+    }
+    edge("ring", ring_v, ring_v);
+    edge("ring2", ring2_v, ring_v);
+    edge("selfmap", m_v, ring_v);
+    edge("deep_5000", cur, ring_v);
+}
+
+fn main() -> i32 { unsafe {
+    let rc: Rc<Writ> = writ_rc(65536);
+    let h: &Writ = rc.deref();
+    let mut cc: Corpus = Corpus { ids: Vec::new(), vs: Vec::new() };
+    let c: &mut Corpus = &mut cc;
+
+    emit(c, "null", WAny::null());
+    emit(c, "bool_true", WAny::from(true));
+    emit(c, "bool_false", WAny::from(false));
+
+    emit(c, "int_zero", h.int(0i64));
+    emit(c, "int_neg_one", h.int(-1i64));
+    emit(c, "int_i56_max", h.int(36028797018963967i64));
+    emit(c, "int_i56_min", h.int(-36028797018963968i64));
+    emit(c, "int_boxed_above_i56", h.int(36028797018963968i64));
+    emit(c, "int_i64_max", h.int(9223372036854775807i64));
+    emit(c, "int_i64_min", h.int(-9223372036854775807i64 - 1i64));
+
+    emit(c, "float_half", h.float(0.5f64));
+    emit(c, "float_tenth", h.float(0.1f64));
+    emit(c, "float_three", h.float(3.0f64));
+    emit(c, "float_neg_zero", h.float(-0.0f64));
+    emit(c, "float_big", h.float(1e300f64));
+    emit(c, "float_small", h.float(1.5e-300f64));
+    emit(c, "float_seven_digits", h.float(1234567.0f64));
+    emit(c, "float_many_digits", h.float(0.123456789012f64));
+
+    emit(c, "str_empty", s(h, ""));
+    emit(c, "str_word", s(h, "hello"));
+    emit(c, "str_escapes", s(h, "q\"b\\n\nt\tr\r"));
+    emit(c, "str_control", s(h, "\u{1}x\u{1f}"));
+    emit(c, "str_utf8", s(h, "привет ∑"));
+
+    let a0: &mut WArray<WAny> = h.array(0i64);
+    emit(c, "arr_empty", WAny::from(&*a0));
+    let a1: &mut WArray<WAny> = h.array(4i64);
+    a1.push(h.int(1i64)); a1.push(s(h, "x")); a1.push(WAny::null()); a1.push(WAny::from(true));
+    emit(c, "arr_mixed", WAny::from(&*a1));
+    let inner: &mut WArray<WAny> = h.array(1i64);
+    inner.push(h.int(1i64));
+    let empty: &mut WArray<WAny> = h.array(0i64);
+    let mid: &mut WArray<WAny> = h.array(1i64);
+    mid.push(WAny::from(&*empty));
+    let a2: &mut WArray<WAny> = h.array(2i64);
+    a2.push(WAny::from(&*inner)); a2.push(WAny::from(&*mid));
+    emit(c, "arr_nested", WAny::from(&*a2));
+
+    let m0: &mut WMap<WString, WAny> = h.map(1i64);
+    emit(c, "map_empty", WAny::from(&*m0));
+    let m1: &mut WMap<WString, WAny> = h.map(2i64);
+    m1.set("k", 1i64);
+    emit(c, "map_one", WAny::from(&*m1));
+    let m3: &mut WMap<WString, WAny> = h.map(4i64);
+    m3.set("c", 3i64); m3.set("a", 1i64); m3.set("b", 2i64);
+    emit(c, "map_three_keys", WAny::from(&*m3));
+    let y: &mut WArray<WAny> = h.array(2i64);
+    y.push(h.int(1i64)); y.push(h.float(2.5f64));
+    let mx: &mut WMap<WString, WAny> = h.map(2i64);
+    mx.set("y", &*y);
+    let mn: &mut WMap<WString, WAny> = h.map(2i64);
+    mn.set("x", WAny::from(&*mx));
+    emit(c, "map_nested", WAny::from(&*mn));
+
+    emit(c, "dec_one_point_five", h.decimal(15u64, 1u32, false));
+    emit(c, "dec_neg", h.decimal(12345u64, 3u32, true));
+    let tm: &mut WMap<Wu6, WAny> = h.tinymap(4i64);
+    tm.set_schema_type_code(7u64);
+    tm.set(0u8, h.int(5i64)); tm.set(3u8, s(h, "t"));
+    emit(c, "tinymap_schema7", WAny::from(&*tm));
+    emit(c, "typed_arr_i32", parse(h, "<I32> [1, -2, 3]"));
+    emit(c, "typed_arr_f64", parse(h, "<F64> [1.5, -0.25]"));
+    emit(c, "typed_map_i64", parse(h, "<I64, AnyVal> {5: 50, 6: \"x\"}"));
+    emit(c, "param", h.parameter("p", h.int(9i64)));
+    emit(c, "typed_value", h.typed_value("Point", parse(h, "[1, 2]"), h.int(3i64)));
+    // R7c layout edges: brackets, commas and quotes inside strings stay; a typed value's
+    // parameters stay on its line while its init value is laid out.
+    emit(c, "pretty_str_brackets", parse(h, "[\"a, [b]\", {\"k}\": \"{,}\"}]"));
+    emit(c, "pretty_tv_nested", h.typed_value("Box", parse(h, "[[1, 2], {\"a\": 3}]"), parse(h, "{\"v\": [4, 5]}")));
+    let mut rb: WRowBuilder = h.row_builder(128i64);
+    rb.set(0i64, 7i64); rb.set(50i64, "r"); rb.set(70i64, WAny::null());
+    emit(c, "row_sparse", WAny::from(&*h.row_finish(&rb)));
+    emit(c, "type_doc", type_of::<(u8, bool)>().doc().v);
+    emit(c, "type_doc_struct", type_of::<Pt>().doc().v);
+    emit(c, "type_doc_array", type_of::<[u16; 3]>().doc().v);
+    emit(c, "schema_v0", type_of::<SchV0>().doc().v);       // ADR 0065 W6: schema documents (key 11)
+    emit(c, "schema_v1", type_of::<SchV1>().doc().v);
+    emit(c, "schema_req", type_of::<SchReq>().doc().v);
+    emit(c, "schema_drop", type_of::<SchDrop>().doc().v);
+    emit(c, "schema_retype", type_of::<SchRetype>().doc().v);
+
+    // R3 probes: one value in several forms, and values one bit pattern apart.
+    let ap: *mut WritZone = h.allocator.get();
+    emit(c, "int_u64_2p63", box_u64(ap, 9223372036854775808u64));
+    emit(c, "int_one", h.int(1i64));
+    emit(c, "dec_one_point_zero", h.decimal(10u64, 1u32, false));
+    emit(c, "dec_one_point_zerozero", h.decimal(100u64, 2u32, false));
+    emit(c, "float_one", h.float(1.0f64));
+    emit(c, "float32_one", box_f32(ap, 1.0f32));
+    emit(c, "float_pos_zero", h.float(0.0f64));
+    emit(c, "float_nan", h.float(0.0f64 / 0.0f64));
+    emit(c, "float_neg_inf", h.float(-1.0f64 / 0.0f64));
+    emit(c, "str_hello_again", s(h, "hello"));
+    let tm2: &mut WMap<Wu6, WAny> = h.tinymap(4i64);
+    tm2.set_schema_type_code(7u64);
+    tm2.set(3u8, s(h, "t")); tm2.set(0u8, h.int(5i64));
+    emit(c, "tinymap_schema7_again", WAny::from(&*tm2));
+    let m3b: &mut WMap<WString, WAny> = h.map(8i64);
+    m3b.set("b", 2i64); m3b.set("a", 1i64); m3b.set("c", 3i64);
+    emit(c, "map_three_keys_again", WAny::from(&*m3b));
+    // R5 probes: a row's atom boundaries (atom 0 holds columns 0..47, then 64 each).
+    let re: WRowBuilder = h.row_builder(4i64);
+    emit(c, "row_empty", WAny::from(&*h.row_finish(&re)));
+    let mut rw: WRowBuilder = h.row_builder(256i64);
+    rw.set(47i64, "a"); rw.set(48i64, 2i64); rw.set(111i64, WAny::null()); rw.set(112i64, 1.5f64);
+    rw.set(200i64, "far");
+    emit(c, "row_wide", WAny::from(&*h.row_finish(&rw)));
+    emit(c, "ext_ref", WAny::external_ref(7u32, 42u32));
+    emit(c, "ext_ref_max", WAny::external_ref(16777215u32, 4294967295u32));   // every id bit set
+    let xa: &mut WArray<WAny> = h.array(2i64);
+    xa.push(WAny::external_ref(0u32, 0u32)); xa.push(WAny::external_ref(1u32, 2u32));
+    emit(c, "ext_ref_in_array", WAny::from(&*xa));
+    // Ordered maps (tc 103, WOrdMap): stored order is the value — text, bytes, hash and
+    // equality follow it; `pg` keeps jsonb's key order (length, then bytes).
+    emit(c, "ord_given", parse(h, "<Ordered> {\"b\": 1, \"a\": [2, 3], \"c\": null}"));
+    emit(c, "ord_swapped", parse(h, "<Ordered> {\"a\": [2, 3], \"b\": 1, \"c\": null}"));
+    let og: &mut WOrdMap = h.ordmap(2i64, false);
+    og.set("b", 1i64); og.set("a", parse(h, "[2, 3]")); og.set("c", WAny::null());
+    emit(c, "ord_given_again", WAny::from(&*og));
+    emit(c, "ord_pg", parse(h, "<Ordered pg> {\"bb\": 1, \"a\": 2, \"bb\": 3, \"c\": {\"x\": 1}}"));
+    let op: &mut WOrdMap = h.ordmap(1i64, true);
+    op.set("c", parse(h, "{\"x\": 1}")); op.set("bb", 3i64); op.set("a", 2i64);
+    emit(c, "ord_pg_again", WAny::from(&*op));
+    emit(c, "ord_empty", parse(h, "<Ordered> {}"));
+    emit(c, "ord_nested", parse(h, "<Ordered> {\"z\": <Ordered pg> {\"\": true, \"y\": \"s\"}, \"m\": {\"k\": 1}}"));
+    print_all(c);
+    print_mutations(c);
+    print_edges(h);
+
+    // R5: type documents read through TypeDoc.
+    typedoc("type_doc", type_of::<(u8, bool)>().doc().v);
+    typedoc("type_doc_struct", type_of::<Pt>().doc().v);
+    typedoc("type_doc_array", type_of::<[u16; 3]>().doc().v);
+    typedoc("schema_v0", type_of::<SchV0>().doc().v);
+    typedoc("schema_req", type_of::<SchReq>().doc().v);
+
+    // ADR 0065 W6: evolution verdicts over pairs of schema documents.
+    schemaevo("schema_v0", type_of::<SchV0>().doc(), "schema_v1", type_of::<SchV1>().doc());
+    schemaevo("schema_v0", type_of::<SchV0>().doc(), "schema_req", type_of::<SchReq>().doc());
+    schemaevo("schema_v0", type_of::<SchV0>().doc(), "schema_drop", type_of::<SchDrop>().doc());
+    schemaevo("schema_v0", type_of::<SchV0>().doc(), "schema_retype", type_of::<SchRetype>().doc());
+    schemaevo("schema_v0", type_of::<SchV0>().doc(), "type_doc_struct", type_of::<Pt>().doc());
+
+    // R4b: malformed texts, one per refusal arm of the grammar.
+    refuse(h, "empty", "");
+    refuse(h, "unclosed_array", "[1, 2");
+    refuse(h, "array_trailing_comma", "[1,]");
+    refuse(h, "map_key_twice", "{\"a\": 1, \"a\": 2}");
+    refuse(h, "map_no_colon", "{a 1}");
+    refuse(h, "map_trailing_comma", "{\"a\": 1,}");
+    refuse(h, "str_unterminated", "\"abc");
+    refuse(h, "str_bad_escape", "\"a\\qb\"");
+    refuse(h, "str_short_u", "\"\\u12\"");
+    refuse(h, "str_high_alone", "\"\\ud800x\"");
+    refuse(h, "str_low_alone", "\"\\udc00\"");
+    refuse(h, "num_dot", "1.");
+    refuse(h, "num_exp", "1e");
+    refuse(h, "num_suffix", "12abc");
+    refuse(h, "dec_exp", "1.5e3m");
+    refuse(h, "word", "tru");
+    refuse(h, "after_value", "null null");
+    refuse(h, "i8_range", "<I8> [128]");
+    refuse(h, "u8_neg", "<U8> [-1]");
+    refuse(h, "i32_float", "<I32> [1.5]");
+    refuse(h, "f64_suffix", "<F64> [1.0f32]");
+    refuse(h, "elem_type", "<Q8> [1]");
+    refuse(h, "map_key_type", "<F32, AnyVal> {}");
+    refuse(h, "tmap_key_twice", "<I32, AnyVal> {1: 1, 1: 2}");
+    refuse(h, "tiny_key_range", "<Tiny> {52: 1}");
+    refuse(h, "tv_no_eq", "@I64 42");
+    refuse(h, "tv_decimal_scale", "@Decimal(2, 3) = \"1\"");
+    refuse(h, "param_no_name", "$ = 1");
+    refuse(h, "extref_arena_wide", "<ExtRef> [16777216, 0]");
+    refuse(h, "extref_obj_wide", "<ExtRef> [0, 4294967296]");
+    refuse(h, "extref_one_id", "<ExtRef> [1]");
+    refuse(h, "extref_no_bracket", "<ExtRef> 1");
+    refuse(h, "ordered_key_twice", "<Ordered> {\"a\": 1, \"b\": 2, \"a\": 3}");
+    refuse(h, "ordered_no_brace", "<Ordered> [1]");
+    refuse(h, "ordered_bad_mode", "<Ordered jsonb> {}");
+    let mut deep: String = String::new();
+    let mut i: i64 = 0i64;
+    while i < 600i64 { deep.push_str("["); i = i + 1i64; }
+    refuse(h, "nest_600", deep.as_str());
+
+    // Comments (writ.peg %skip): `// ..` to the end of the line, `/* .. */`, wherever
+    // whitespace may stand; none inside a string.
+    parses(h, "cm_line_in_map", "{ // c\n a: 1 }");
+    parses(h, "cm_around_colon", "{\"a\" /* k */ : /* v */ 1, b // k\n : // v\n 2}");
+    parses(h, "cm_in_array", "[1, /* x */ 2 // y\n, 3 /* z */]");
+    parses(h, "cm_before_after", "/* head */ // line\n[1] // tail");
+    parses(h, "cm_block_lines", "[1, /* a\n b * / c / * d */ 2]");
+    parses(h, "cm_no_space", "[null/**/,true//x\n,1/**/,\"s\"/**/]");
+    parses(h, "cm_in_string", "{u: \"http://x/*y*/\"} // z");
+    parses(h, "cm_typed", "<I32> [1, // c\n 2] /* t */");
+    parses(h, "cm_tiny", "<Tiny> { /* k */ 0 /* : */ : 1 }");
+    parses(h, "cm_tmap", "<I64, AnyVal> { 1: /* v */ \"a\" }");
+    parses(h, "cm_param", "$p /* n */ = // v\n 1");
+    parses(h, "cm_tvalue", "@I64 /* c */ = 42");
+    parses(h, "cm_crlf", "[1, // c\r\n 2]");
+    parses(h, "cm_only", "// nothing");
+    parses(h, "cm_empty_block", "/**/");
+    parses(h, "cm_unclosed", "[1, /* x");
+    parses(h, "cm_unclosed_after", "1 /* x */ /* y");
+    parses(h, "cm_unclosed_star", "[1] /*/");
+    parses(h, "cm_slash_alone", "[1 / 2]");
+    parses(h, "cm_slash_end", "1 /");
+    parses(h, "cm_nested", "[1 /* a /* b */ c */]");
+    return 0;
+} }
+
+// A type document's facts through TypeDoc (R5): Writ/C++ TypeDoc must read the same
+// facts from the value's document image.
+struct Pt { x: i32, y: u8 }
+// ADR 0065 W6: versions of one schema (one code).
+schema SchV0 : code(0x0005000000000000) { id: i64 = 0, note: Option<&str> = 1, #[default(3)] n: i64 = 2 }
+schema SchV1 : code(0x0005000000000000) { id: i64 = 0, note: Option<&str> = 1, #[default(3)] n: i64 = 2, tag: Option<i64> = 3 }
+schema SchReq : code(0x0005000000000000) { id: i64 = 0, note: Option<&str> = 1, n: i64 = 2, k: i64 = 4 }
+schema SchDrop : code(0x0005000000000000) { id: i64 = 0, #[default(3)] n: i64 = 2 }
+schema SchRetype : code(0x0005000000000000) { id: u64 = 0, note: Option<&str> = 1, #[retired] n: i64 = 2 }
+
+fn td_names(out: &mut String, d: TypeDoc, n: u64, args: bool) {
+    out.push_str("[");
+    let mut i: u64 = 0u64;
+    while i < n {
+        if i > 0u64 { out.push_str(","); }
+        out.push_str(if args { d.arg(i).name() } else { d.elem(i).name() });
+        i = i + 1u64;
+    }
+    out.push_str("]");
+}
+
+fn typedoc(id: &str, v: WAny) {
+    let d: TypeDoc = TypeDoc::of(v);
+    let mut o: String = String::new();
+    o.push_str("kind="); o.push_i64(d.kind() as i64);
+    o.push_str(" uid="); o.push_str(hex64((d.uid() >> 64u32) as u64).as_str()); o.push_str(":");
+    o.push_str(hex64(d.uid() as u64).as_str());
+    o.push_str(" name="); o.push_str(d.name());
+    if d.is_sized() {
+        o.push_str(" size="); o.push_i64(d.size() as i64);
+        o.push_str(" align="); o.push_i64(d.align() as i64);
+    }
+    o.push_str(" elems="); td_names(&mut o, d, d.elem_count(), false);
+    o.push_str(" args="); td_names(&mut o, d, d.arg_count(), true);
+    if d.has_len() { o.push_str(" len="); o.push_i64(d.len() as i64); }
+    o.push_str(" fields=[");
+    let mut i: u64 = 0u64;
+    while i < d.field_count() {
+        if i > 0u64 { o.push_str(","); }
+        o.push_str(d.field_name(i)); o.push_str(":");
+        o.push_str(hex64((d.field_type_uid(i) >> 64u32) as u64).as_str()); o.push_str(":");
+        o.push_str(hex64(d.field_type_uid(i) as u64).as_str());
+        i = i + 1u64;
+    }
+    o.push_str("] ann="); o.push_i64(d.annotation_count() as i64);
+    if d.is_schema() {
+        o.push_str(" schema="); o.push_u64(d.schema_code()); o.push_str("[");
+        let mut j: u64 = 0u64;
+        while j < d.schema_field_count() {
+            if j > 0u64 { o.push_str(","); }
+            o.push_str(d.schema_field_name(j)); o.push_str(":");
+            o.push_u64(d.schema_field_key(j) as u64); o.push_str(":");
+            o.push_u64(d.schema_field_presence(j) as u64); o.push_str(":");
+            o.push_str(d.schema_field_type_name(j));
+            j = j + 1u64;
+        }
+        o.push_str("]");
+    }
+    println!("{}\tTYPEDOC\t{}", id, o.as_str());
+}
+
+fn reasons(v: Vec<String>) -> String {
+    let mut s: String = String::new();
+    if v.len() == 0 { s.push_str("ok"); return s; }
+    let mut i: usize = 0;
+    while i < v.len() {
+        if i > 0 { s.push_str(" | "); }
+        s.push_str(v.borrow(i).as_str());
+        i = i + 1;
+    }
+    return s;
+}
+
+fn schemaevo(ida: &str, a: TypeDoc, idb: &str, b: TypeDoc) {
+    let c: String = reasons(schema_compat(a, b));
+    let e: String = reasons(schema_evolves(a, b));
+    println!("{}\tSCHEMAEVO\t{}\t{}\t{}", ida, idb, c.as_str(), e.as_str());
+}
+
+fn parses(h: &Writ, id: &str, text: &str) {
+    let mut b: Vec<u8> = Vec::<u8>::new();
+    let mut i: i64 = 0i64;
+    while i < text.len() as i64 { b.push(str_byte_at(text, i)); i = i + 1i64; }
+    match writ_parse(h, text) {
+        Result::Ok(v) => { println!("{}\tPARSE\t{}\t-\t{}", id, hex(&b), stringify(v)); }
+        Result::Err(e) => { println!("{}\tPARSE\t{}\t{}\t{}", id, hex(&b), e.pos as i64, e.msg); }
+    }
+}
+
+fn refuse(h: &Writ, id: &str, text: &str) {
+    match writ_parse(h, text) {
+        Result::Ok(_) => { println!("{}\tREFUSE\t{}\t-\taccepted", id, text); }
+        Result::Err(e) => { println!("{}\tREFUSE\t{}\t{}\t{}", id, text, e.pos as i64, e.msg); }
+    }
+}

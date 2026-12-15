@@ -1,0 +1,79 @@
+// ADR 0053 R6 (D6, W5): a closure is Clone iff every capture field is and Copy iff every field is Copy; its clone is
+// built field-wise (rustc's builtin impl): a clone owning a String outlives the original, a captured D is cloned once
+// and both drop; `T: Clone` / `T: Copy` bounds, `Box<F>` and `Vec<F>` clones, a closure capturing a closure, an
+// `impl Fn + Clone` return, `Clone::clone(&c)`, `T::clone(t)` and a call receiver (evaluated once). Fn items and fn
+// pointers are Clone (N2). Send / Sync follow the captures.
+// rustc 1.98.1 --edition 2024 prints the .expected stdout (the Rust twin is this text without the package and use lines).
+package a53_r6_closure_copy_clone;
+use logos.std.fmt; use logos.mem.string; use logos.mem.boxed; use logos.mem.collections.vec;
+struct D { n: i64 }
+impl Drop for D { fn drop(&mut self) { println!("drop D{}", self.n); } }
+impl Clone for D { fn clone(&self) -> D { println!("clone D{}", self.n); D { n: self.n + 10 } } }
+fn mks(n: i64) -> String { let mut s = String::new(); let mut j = 0; while j < n { s.push('a'); j += 1; } s }
+fn cl<T: Clone>(t: &T) -> T { t.clone() }
+fn dup<T: Copy>(t: &T) -> T { *t }
+fn need_send<T: Send>(_t: &T) -> i64 { 1 }
+fn need_sync<T: Sync>(_t: &T) -> i64 { 2 }
+fn mk(k: i64) -> impl Fn(i64) -> i64 + Clone { let s = mks(k); move |x: i64| -> i64 { x + (s.len() as i64) } }
+fn twice(x: i64) -> i64 { x * 2 }
+fn ucl<T: Clone>(t: &T) -> T { T::clone(t) }
+fn mk3(k: i64) -> impl Fn(i64) -> i64 + Clone {
+    println!("mk3 {}", k);
+    let s = mks(k); let e = D { n: k }; let t = mks(k + 1);
+    move |x: i64| -> i64 { let r = &e; x + (s.len() as i64) + r.n + (t.len() as i64) }
+}
+fn main() {
+    // a closure owning a String: the clone outlives the original
+    let a = mks(3);
+    let c = move |x: i64| -> i64 { x + (a.len() as i64) };
+    let d = c.clone();
+    drop(c);
+    println!("string clone {}", d(10));
+    // a closure owning a D: field-wise clone, two drops
+    {
+        let e = D { n: 1 };
+        let f = move |x: i64| -> i64 { let r = &e; x + r.n };
+        let g = f.clone();
+        drop(f);
+        println!("d clone {}", g(1));
+    }
+    println!("after d");
+    // through a `T: Clone` bound, a Box, a Vec, and a nested closure capture
+    let h = cl(&d);
+    println!("bound {}", h(20));
+    let mut k: i64 = 3;
+    let bx = Box::new(move |x: i64| -> i64 { k += 1; x + k });
+    let mut by = bx.clone();
+    println!("box {} {}", (*by)(10), (*by)(10));
+    let mut v = Vec::new();
+    v.push(move |x: i64| -> i64 { x + 100 });
+    let w = v.clone();
+    println!("vec {} {}", v[0](1), w[0](2));
+    let outer = move |x: i64| -> i64 { h(x) + 1000 };
+    let outer2 = outer.clone();
+    drop(outer);
+    println!("nested {}", outer2(1));
+    // a Copy closure: `T: Copy`, the copies independent
+    let m: i64 = 5;
+    let r = &m;
+    let p = move |x: i64| -> i64 { x + m + *r };
+    let q = dup(&p);
+    let p2 = p;
+    println!("copy {} {} {}", p(1), q(2), p2(3));
+    // `impl Fn + Clone` returned, fn item and fn pointer
+    let o = mk(4);
+    let o2 = o.clone();
+    drop(o);
+    println!("opaque {}", o2(1));
+    let fi = twice;
+    let fp: fn(i64) -> i64 = twice;
+    println!("fn {} {}", fi.clone()(3), fp.clone()(4));
+    // the trait item by path, and a receiver that is a call (evaluated once)
+    let u1 = Clone::clone(&d);
+    let u2 = ucl(&d);
+    println!("path {} {}", u1(1), u2(2));
+    let once = mk3(2).clone();
+    println!("once {}", once(0));
+    // Send / Sync follow the captures
+    println!("auto {} {}", need_send(&p), need_sync(&d));
+}

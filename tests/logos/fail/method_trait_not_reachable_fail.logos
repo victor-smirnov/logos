@@ -1,0 +1,11 @@
+// ADR 0054 R3: a method only a trait out of scope provides is rustc's E0599,
+// naming the trait, not "receiver is not a struct". mylib's Describe is
+// implemented for Gadget; only Gadget is imported here.
+package method_trait_not_reachable_fail;
+
+use mylib.Gadget;
+
+fn main() -> i32 {
+    let g = Gadget { g: 3 };
+    return g.describe();
+}

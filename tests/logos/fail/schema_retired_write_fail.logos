@@ -1,0 +1,8 @@
+// ADR 0065 W6: a #[retired] field is never written.
+package test;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+
+schema P : code(0x0005000000000000) { x: i64 = 0, #[retired] old: i64 = 1 }
+fn main() -> i32 { let h: Writ = writ_new(256i64); let p = h.make::<P>(); p.old = 3; return 0i32; }

@@ -1,0 +1,8 @@
+// The null block handle is made only under `unsafe` (`block_null` is `unsafe fn`): its readers dereference the
+// address, so safe code must not hold one it can read. squeue memoria_bt_block_handle_forged_from_integer_admits.
+package memoria_block_null_handle_read_fail;
+use logos.mem.bt.blockptr;
+fn main() -> i32 {
+    let b: MemBlockPtr = block_null();
+    return b.block_size() as i32;
+}

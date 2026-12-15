@@ -1,0 +1,11 @@
+// A closure's result `mk(&t)` (`fn mk<'x, U: 'x>(_u: &U) -> &'x i64`) leaves through `*out`: the closure's return
+// region is the parent's, so `T: '_` is required where the parent calls it.
+// rustc 1.98.1 --edition 2021: error[E0311] the parameter type `T` may not live long enough.
+// The borrow checker's type test at a call, propagated from the closure body to its parent (ClosureTyReqs).
+package tparam_outlives_closure_return_fail;
+use logos.std.fmt;
+static mut G: i64 = 7;
+fn g<'a>() -> &'a i64 { unsafe { &*(&raw const G) } }
+fn mk<'x, U: 'x>(_u: &U) -> &'x i64 { g() }
+fn go<T>(t: T, out: &mut &i64) { let f = move || mk(&t); *out = f(); }
+fn main() { let p = 5i64; let pp = &p; let mut r: &i64 = &p; go(pp, &mut r); println!("{}", *r); }

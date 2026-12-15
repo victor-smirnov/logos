@@ -1,7 +1,7 @@
 // Imported from rust-lang/rust@4b0c9d76ae7d387229caea55cfa73c280b08b8a7:
 //   library/alloctests/tests/arc.rs (strong-count / shared-data subset).
 //
-// Logos's `Arc<T>` (stdlib/mem/sync) is the thread-safe analogue of `Rc<T>`:
+// Logos's `Arc<T>` (stdlib/mem/core/sync) is the thread-safe analogue of `Rc<T>`:
 // `arc_new::<T: Send + Sync>(v)`, handles via `*mut Arc<T>`, `clone_arc`
 // (count++), `drop_arc` (count--, free at zero), `strong_count` / `get`.
 //

@@ -1,0 +1,14 @@
+// ADR 0053 R6: a closure type's loans are its captures' (BIR); a `Box<F>` clone of a closure borrowing `x` cannot
+// outlive `x` (rustc 1.98.1 E0597 on the twin). The admit side is `box` in pass/a53_r6_closure_copy_clone.
+package a53_r6_box_clone_outlives_fail;
+use logos.std.fmt; use logos.mem.boxed;
+fn main() {
+    let r;
+    {
+        let x: i64 = 5;
+        let c = || -> i64 { x + 1 };
+        let b = Box::new(c);
+        r = b.clone();
+    }
+    println!("{}", r());
+}

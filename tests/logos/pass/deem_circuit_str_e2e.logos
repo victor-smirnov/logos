@@ -1,0 +1,245 @@
+// deem_circuit_str_e2e — ADR 0033 I2: borrowed text in a circuit. A Z-set row
+// is a value (D2), so text a circuit holds is owned: a `str` group key is kept
+// as its `String` and read back as `&str` past the group, and an output
+// element's `str` components are `String`s. Inside a step a row with a `str`
+// field is rebuilt from a `&` into the step's Z-sets, never from a local copy.
+// Covers a `str` key with an integer output, the key selected, a tuple key
+// with a `str` component, a `str` output under a `where`, a bare `str` output,
+// a `str` column carried through a join, a left join, an anti join, a
+// distinct, a group over a join, and traversals (linear, anti, outer) of rows
+// that carry `str` (an element struct with a `&'static str` field waits on a
+// checker fix: its generated row fn's return is read as borrowing the row).
+// Random ticks of inserts and retractions, duplicates included; after
+// every tick each maintained output equals its one-shot query over the
+// integrated inputs, as multisets, and step(Δ) then step(-Δ) is the identity.
+package test;
+
+use logos.std.wql.wql;
+use logos.std.wql.el;
+use logos.mem.collections.vec;
+use logos.mem.collections.zset;
+use logos.mem.string;
+use logos.lang.option;
+use logos.lang.result;
+use logos.lang.hash;
+use logos.lang.cmp;
+
+pub struct S { nm: &'static str, g: i64, v: i64 }
+pub struct T { g: i64, w: i64 }
+#[derive_clone]
+#[derive_partial_eq]
+#[derive_eq]
+#[derive_hash]
+pub struct P { a: i64, q: i64, t: &'static str }
+#[derive_clone]
+pub struct B { nm: &'static str, k: i64, ks: Vec<i64>, ps: Vec<P> }
+
+pub deem s1(ss: &[S]) { from ss s group by s.nm aggregate t = sum(s.v) select t }
+pub deem s2(ss: &[S]) { from ss s group by s.nm aggregate n = count(), t = sum(s.v) select (key, n, t) }
+pub deem s3(ss: &[S]) { from ss s group by (s.nm, s.g) aggregate t = sum(s.v) select (key, t) }
+pub deem s4(ss: &[S]) { from ss s where s.v > 0 select (s.nm, s.g) }
+pub deem s5(ss: &[S]) { from ss s select s.nm }
+pub deem s6(ss: &[S], ts: &[T]) { from ss s join ts t on t.g == s.g select (s.nm, t.w) }
+pub deem s7(ss: &[S], ts: &[T]) { from ss s left join ts t on t.g == s.g select (s.nm, unwrap_or(t.w, 9)) }
+pub deem s8(ss: &[S], ts: &[T]) { from ss s anti join ts t on t.g == s.g select s.nm }
+pub deem s9(ss: &[S]) { from ss s select distinct s.nm }
+pub deem s10(ss: &[S], ts: &[T]) { from ss s join ts t on t.g == s.g group by s.nm aggregate n = count() select (key, n) }
+pub deem s11(bs: &[B]) { from bs b join b.ks y select (b.nm, y) }
+pub deem s12(bs: &[B]) { from bs b join b.ps p where p.a > b.k select (p.t, p.q) }
+pub deem s13(bs: &[B]) { from bs b anti join b.ps p on p.a == b.k select b.nm }
+pub deem s14(bs: &[B]) { from bs b left join b.ps p on p.a > b.k select (b.nm, unwrap_or(p.a, 9)) }
+
+struct Lcg { s: u64 }
+impl Lcg {
+    fn next(self: &mut Lcg) -> u64 { self.s = self.s.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64); return self.s >> 33u64; }
+}
+
+fn same<K: Eq + Hash + Clone>(a: &ZSet<K>, b: &ZSet<K>) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut it = a.iter();
+    loop {
+        match it.next() {
+            Option::Some(kw) => { if b.weight(kw.0) != kw.1 { return false; } }
+            Option::None => { break; }
+        }
+    }
+    return true;
+}
+
+fn z1(v: &Vec<i64>) -> ZSet<i64> {
+    let mut z: ZSet<i64> = ZSet::new();
+    let mut i: usize = 0;
+    while i < v.len() { z.insert(v[i], 1i64); i = i + 1; }
+    return z;
+}
+fn z2(v: &Vec<(&str, i64, i64)>) -> ZSet<(String, i64, i64)> {
+    let mut z: ZSet<(String, i64, i64)> = ZSet::new();
+    let mut i: usize = 0;
+    while i < v.len() { let e: (&str, i64, i64) = v[i]; z.insert((e.0.to_string(), e.1, e.2), 1i64); i = i + 1; }
+    return z;
+}
+fn z3(v: &Vec<((&str, i64), i64)>) -> ZSet<((String, i64), i64)> {
+    let mut z: ZSet<((String, i64), i64)> = ZSet::new();
+    let mut i: usize = 0;
+    while i < v.len() { let e: ((&str, i64), i64) = v[i]; z.insert((((e.0).0.to_string(), (e.0).1), e.1), 1i64); i = i + 1; }
+    return z;
+}
+fn z4(v: &Vec<(&str, i64)>) -> ZSet<(String, i64)> {
+    let mut z: ZSet<(String, i64)> = ZSet::new();
+    let mut i: usize = 0;
+    while i < v.len() { let e: (&str, i64) = v[i]; z.insert((e.0.to_string(), e.1), 1i64); i = i + 1; }
+    return z;
+}
+fn z5(v: &Vec<&str>) -> ZSet<String> {
+    let mut z: ZSet<String> = ZSet::new();
+    let mut i: usize = 0;
+    while i < v.len() { z.insert(v[i].to_string(), 1i64); i = i + 1; }
+    return z;
+}
+
+fn gen_b(rng: &mut Lcg) -> B {
+    let mut ks: Vec<i64> = Vec::new();
+    let mut ps: Vec<P> = Vec::new();
+    let nk: u64 = rng.next() % 3u64;
+    let mut i: u64 = 0u64;
+    while i < nk { ks.push((rng.next() % 3u64) as i64); i = i + 1u64; }
+    let np: u64 = rng.next() % 3u64;
+    i = 0u64;
+    while i < np { ps.push(P { a: (rng.next() % 4u64) as i64, q: (rng.next() % 3u64) as i64, t: name(rng.next() % 4u64) }); i = i + 1u64; }
+    return B { nm: name(rng.next() % 4u64), k: (rng.next() % 3u64) as i64, ks: ks, ps: ps };
+}
+
+fn name(k: u64) -> &'static str {
+    if k == 0u64 { return "ann"; }
+    if k == 1u64 { return "bo"; }
+    if k == 2u64 { return ""; }
+    return "an";
+}
+
+fn main() -> i32 {
+    let mut rng: Lcg = Lcg { s: 77u64 };
+    let mut c1: S1Circuit = S1Circuit::new();
+    let mut c2: S2Circuit = S2Circuit::new();
+    let mut c3: S3Circuit = S3Circuit::new();
+    let mut c4: S4Circuit = S4Circuit::new();
+    let mut c5: S5Circuit = S5Circuit::new();
+    let mut c6: S6Circuit = S6Circuit::new();
+    let mut c7: S7Circuit = S7Circuit::new();
+    let mut c8: S8Circuit = S8Circuit::new();
+    let mut c9: S9Circuit = S9Circuit::new();
+    let mut c10: S10Circuit = S10Circuit::new();
+    let mut c11: S11Circuit = S11Circuit::new();
+    let mut c12: S12Circuit = S12Circuit::new();
+    let mut c13: S13Circuit = S13Circuit::new();
+    let mut c14: S14Circuit = S14Circuit::new();
+    let mut bs: Vec<B> = Vec::new();
+    let mut ss: Vec<S> = Vec::new();
+    let mut ts: Vec<T> = Vec::new();
+    let mut tick: i64 = 0i64;
+    while tick < 60i64 {
+        let mut e1: S1DeltaIn = S1DeltaIn::new();
+        let mut e2: S2DeltaIn = S2DeltaIn::new();
+        let mut e3: S3DeltaIn = S3DeltaIn::new();
+        let mut e4: S4DeltaIn = S4DeltaIn::new();
+        let mut e5: S5DeltaIn = S5DeltaIn::new();
+        let mut e6: S6DeltaIn = S6DeltaIn::new();
+        let mut e7: S7DeltaIn = S7DeltaIn::new();
+        let mut e8: S8DeltaIn = S8DeltaIn::new();
+        let mut e9: S9DeltaIn = S9DeltaIn::new();
+        let mut e10: S10DeltaIn = S10DeltaIn::new();
+        let mut e11: S11DeltaIn = S11DeltaIn::new();
+        let mut e12: S12DeltaIn = S12DeltaIn::new();
+        let mut e13: S13DeltaIn = S13DeltaIn::new();
+        let mut e14: S14DeltaIn = S14DeltaIn::new();
+        let n: u64 = 1u64 + rng.next() % 4u64;
+        let mut i: u64 = 0u64;
+        while i < n {
+            let pick: u64 = rng.next() % 4u64;
+            let del: bool = rng.next() % 3u64 == 0u64;
+            if pick < 2u64 {
+                let mut s: S = S { nm: name(rng.next() % 4u64), g: (rng.next() % 3u64) as i64, v: (rng.next() % 5u64) as i64 - 1i64 };
+                let mut w: i64 = 1i64;
+                if del && ss.len() > 0 { s = ss.remove((rng.next() % (ss.len() as u64)) as usize); w = -1i64; }
+                e1.ss.insert(s1_row_ss(&s), w); e2.ss.insert(s2_row_ss(&s), w); e3.ss.insert(s3_row_ss(&s), w);
+                e4.ss.insert(s4_row_ss(&s), w); e5.ss.insert(s5_row_ss(&s), w); e6.ss.insert(s6_row_ss(&s), w);
+                e7.ss.insert(s7_row_ss(&s), w); e8.ss.insert(s8_row_ss(&s), w); e9.ss.insert(s9_row_ss(&s), w);
+                e10.ss.insert(s10_row_ss(&s), w);
+                if w > 0i64 { ss.push(s); }
+            } else if pick == 3u64 {
+                let mut b: B = gen_b(&mut rng);
+                let mut w: i64 = 1i64;
+                if del && bs.len() > 0 { b = bs.remove((rng.next() % (bs.len() as u64)) as usize); w = -1i64; }
+                e11.bs.insert(s11_row_bs(&b), w); e12.bs.insert(s12_row_bs(&b), w);
+                e13.bs.insert(s13_row_bs(&b), w); e14.bs.insert(s14_row_bs(&b), w);
+                if w > 0i64 { bs.push(b); }
+            } else {
+                let mut t: T = T { g: (rng.next() % 3u64) as i64, w: (rng.next() % 4u64) as i64 };
+                let mut w: i64 = 1i64;
+                if del && ts.len() > 0 { t = ts.remove((rng.next() % (ts.len() as u64)) as usize); w = -1i64; }
+                e6.ts.insert(s6_row_ts(&t), w); e7.ts.insert(s7_row_ts(&t), w); e8.ts.insert(s8_row_ts(&t), w);
+                e10.ts.insert(s10_row_ts(&t), w);
+                if w > 0i64 { ts.push(t); }
+            }
+            i = i + 1u64;
+        }
+        match c1.step(&e1) { Result::Ok(_o) => {} Result::Err(_) => { return 1i32; } }
+        match c2.step(&e2) { Result::Ok(_o) => {} Result::Err(_) => { return 2i32; } }
+        match c3.step(&e3) { Result::Ok(_o) => {} Result::Err(_) => { return 3i32; } }
+        match c4.step(&e4) { Result::Ok(_o) => {} Result::Err(_) => { return 4i32; } }
+        match c5.step(&e5) { Result::Ok(_o) => {} Result::Err(_) => { return 5i32; } }
+        match c6.step(&e6) { Result::Ok(_o) => {} Result::Err(_) => { return 6i32; } }
+        match c7.step(&e7) { Result::Ok(_o) => {} Result::Err(_) => { return 41i32; } }
+        match c8.step(&e8) { Result::Ok(_o) => {} Result::Err(_) => { return 42i32; } }
+        match c9.step(&e9) { Result::Ok(_o) => {} Result::Err(_) => { return 43i32; } }
+        match c10.step(&e10) { Result::Ok(_o) => {} Result::Err(_) => { return 44i32; } }
+        match c11.step(&e11) { Result::Ok(_o) => {} Result::Err(_) => { return 45i32; } }
+        match c12.step(&e12) { Result::Ok(_o) => {} Result::Err(_) => { return 46i32; } }
+        match c13.step(&e13) { Result::Ok(_o) => {} Result::Err(_) => { return 47i32; } }
+        match c14.step(&e14) { Result::Ok(_o) => {} Result::Err(_) => { return 48i32; } }
+        match s1(ss.as_slice()) { Result::Ok(v) => { if !same(c1.snapshot(), &z1(&v)) { return 11i32; } } Result::Err(_) => { return 21i32; } }
+        match s2(ss.as_slice()) { Result::Ok(v) => { if !same(c2.snapshot(), &z2(&v)) { return 12i32; } } Result::Err(_) => { return 22i32; } }
+        match s3(ss.as_slice()) { Result::Ok(v) => { if !same(c3.snapshot(), &z3(&v)) { return 13i32; } } Result::Err(_) => { return 23i32; } }
+        match s4(ss.as_slice()) { Result::Ok(v) => { if !same(c4.snapshot(), &z4(&v)) { return 14i32; } } Result::Err(_) => { return 24i32; } }
+        match s5(ss.as_slice()) { Result::Ok(v) => { if !same(c5.snapshot(), &z5(&v)) { return 15i32; } } Result::Err(_) => { return 25i32; } }
+        match s6(ss.as_slice(), ts.as_slice()) { Result::Ok(v) => { if !same(c6.snapshot(), &z4(&v)) { return 16i32; } } Result::Err(_) => { return 26i32; } }
+        match s7(ss.as_slice(), ts.as_slice()) { Result::Ok(v) => { if !same(c7.snapshot(), &z4(&v)) { return 51i32; } } Result::Err(_) => { return 61i32; } }
+        match s8(ss.as_slice(), ts.as_slice()) { Result::Ok(v) => { if !same(c8.snapshot(), &z5(&v)) { return 52i32; } } Result::Err(_) => { return 62i32; } }
+        match s9(ss.as_slice()) { Result::Ok(v) => { if !same(c9.snapshot(), &z5(&v)) { return 53i32; } } Result::Err(_) => { return 63i32; } }
+        match s10(ss.as_slice(), ts.as_slice()) { Result::Ok(v) => { if !same(c10.snapshot(), &z4(&v)) { return 54i32; } } Result::Err(_) => { return 64i32; } }
+        match s11(bs.as_slice()) { Result::Ok(v) => { if !same(c11.snapshot(), &z4(&v)) { return 55i32; } } Result::Err(_) => { return 65i32; } }
+        match s12(bs.as_slice()) { Result::Ok(v) => { if !same(c12.snapshot(), &z4(&v)) { return 56i32; } } Result::Err(_) => { return 66i32; } }
+        match s13(bs.as_slice()) { Result::Ok(v) => { if !same(c13.snapshot(), &z5(&v)) { return 57i32; } } Result::Err(_) => { return 67i32; } }
+        match s14(bs.as_slice()) { Result::Ok(v) => { if !same(c14.snapshot(), &z4(&v)) { return 58i32; } } Result::Err(_) => { return 68i32; } }
+        // metamorphic: Δ then -Δ is the identity on the selected key and the tuple key
+        let b2: ZSet<(String, i64, i64)> = c2.snapshot().clone_zset();
+        let b3: ZSet<((String, i64), i64)> = c3.snapshot().clone_zset();
+        let mut n2: S2DeltaIn = S2DeltaIn::new();
+        n2.ss = e2.ss.negated();
+        let mut n3: S3DeltaIn = S3DeltaIn::new();
+        n3.ss = e3.ss.negated();
+        match c2.step(&n2) { Result::Ok(_o) => {} Result::Err(_) => { return 7i32; } }
+        match c2.step(&e2) { Result::Ok(_o) => {} Result::Err(_) => { return 7i32; } }
+        match c3.step(&n3) { Result::Ok(_o) => {} Result::Err(_) => { return 8i32; } }
+        match c3.step(&e3) { Result::Ok(_o) => {} Result::Err(_) => { return 8i32; } }
+        if !same(c2.snapshot(), &b2) { return 17i32; }
+        if !same(c3.snapshot(), &b3) { return 18i32; }
+        tick = tick + 1i64;
+    }
+
+    // by hand: "an" and "ann" are two keys, "" is a key, and a key's last
+    // row retracted takes its group away
+    let mut o: S2Circuit = S2Circuit::new();
+    let mut g1: S2DeltaIn = S2DeltaIn::new();
+    g1.ss.insert(s2_row_ss(&S { nm: "an", g: 0, v: 3 }), 1i64);
+    g1.ss.insert(s2_row_ss(&S { nm: "ann", g: 0, v: 4 }), 1i64);
+    g1.ss.insert(s2_row_ss(&S { nm: "", g: 1, v: 5 }), 2i64);
+    match o.step(&g1) { Result::Ok(_o) => {} Result::Err(_) => { return 30i32; } }
+    if o.snapshot().len() != 3 { return 31i32; }
+    if o.snapshot().weight(&(String::from("an"), 1i64, 3i64)) != 1i64 { return 32i32; }
+    if o.snapshot().weight(&(String::from(""), 2i64, 10i64)) != 1i64 { return 33i32; }
+    let mut g2: S2DeltaIn = S2DeltaIn::new();
+    g2.ss.insert(s2_row_ss(&S { nm: "an", g: 0, v: 3 }), -1i64);
+    match o.step(&g2) { Result::Ok(_o) => {} Result::Err(_) => { return 34i32; } }
+    if o.snapshot().len() != 2 || o.snapshot().weight(&(String::from("ann"), 1i64, 4i64)) != 1i64 { return 35i32; }
+    return 0i32;
+}

@@ -1,0 +1,4 @@
+exit: 0
+stdout:
+4 0 0 5 6 1 7 -1 12
+4 true

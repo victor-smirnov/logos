@@ -1,0 +1,36 @@
+exit: 0
+stdout:
+n_move_box_meth
+30
+n_move_box_pass
+150
+n_move_box_read
+40
+n_move_msdyn_meth
+30
+n_move_pdyn_meth
+30
+n_move_pdyn_pass
+550
+n_move_sdyn_meth
+30
+n_move_sdyn_pass
+150
+n_mut_pdyn_meth
+31
+41 7
+n_mut_pdyn_pass
+564
+41 7
+n_mut_pdyn_read
+41
+41 7
+n_mut_sdyn_meth
+31
+41 7
+n_mut_sdyn_pass
+154
+41 7
+n_mut_sdyn_read
+41
+41 7

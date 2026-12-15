@@ -1,0 +1,13 @@
+// Logos lang-tier standard library — logos.lang.arch
+//
+// What `asm!` expands to (Rust `core::arch::asm`): the HIR turns the macro
+// into a call of the `inline_asm` lang item, and codegen emits the inline
+// assembly in its place; the function is never called.
+
+package logos.lang.arch;
+
+// Compiler hook for `asm!`: the LLVM template, the constraint string and the
+// shape (options and outputs), the inputs, then the output places, which only
+// type the result: the outputs' values (one, or a tuple), which the expansion assigns.
+#[lang = "inline_asm"]
+pub extern fn __logos_asm(tpl: &'static str, constraints: &'static str, shape: &'static str, ...) -> ();

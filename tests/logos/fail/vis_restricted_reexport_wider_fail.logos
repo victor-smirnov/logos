@@ -1,0 +1,10 @@
+// ADR 0054 R4 neighbour (D4): a restricted re-export may not reach wider than the
+// item: `pub(crate) use` of a private fn is E0364 (rustc: `pub(crate) use
+// self::h;` in a module whose `h` is private).
+package vis_restricted_reexport_wider_fail;
+
+pub(crate) use vis_restricted_reexport_wider_fail.h;
+
+fn h() -> i32 { 1 }
+
+fn main() -> i32 { h() }

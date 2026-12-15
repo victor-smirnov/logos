@@ -154,18 +154,18 @@ fn main() -> i32 {
                               S_i8 { x: -1i8, id: 3i64 }];
     let v_i8: Vec<i8> = match sel_i8(&rows_i8[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 20i32; } };
-    if v_i8.len() != 4i64 { return 21i32; }
-    if v_i8.get(1i64) != -128i8 { return 22i32; }
-    if v_i8.get(2i64) != 127i8 { return 23i32; }
-    if v_i8.get(0i64) != 1i8 { return 24i32; }
-    if v_i8.get(3i64) != -1i8 { return 24i32; }
+    if v_i8.len() != 4 { return 21i32; }
+    if v_i8.get(1) != -128i8 { return 22i32; }
+    if v_i8.get(2) != 127i8 { return 23i32; }
+    if v_i8.get(0) != 1i8 { return 24i32; }
+    if v_i8.get(3) != -1i8 { return 24i32; }
     let o_i8: Vec<i64> = match ord_i8(&rows_i8[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 25i32; } };
-    if o_i8.len() != 4i64 { return 25i32; }
-    if o_i8.get(0i64) != 1i64 { return 25i32; }
-    if o_i8.get(1i64) != 3i64 { return 25i32; }
-    if o_i8.get(2i64) != 0i64 { return 25i32; }
-    if o_i8.get(3i64) != 2i64 { return 25i32; }
+    if o_i8.len() != 4 { return 25i32; }
+    if o_i8.get(0) != 1i64 { return 25i32; }
+    if o_i8.get(1) != 3i64 { return 25i32; }
+    if o_i8.get(2) != 0i64 { return 25i32; }
+    if o_i8.get(3) != 2i64 { return 25i32; }
 
     // ── i16 ── codes 26..31
     let rows_i16: [S_i16; 4] = [S_i16 { x: 1i16, id: 0i64 },
@@ -174,18 +174,18 @@ fn main() -> i32 {
                                 S_i16 { x: -1i16, id: 3i64 }];
     let v_i16: Vec<i16> = match sel_i16(&rows_i16[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 26i32; } };
-    if v_i16.len() != 4i64 { return 27i32; }
-    if v_i16.get(1i64) != -32768i16 { return 28i32; }
-    if v_i16.get(2i64) != 32767i16 { return 29i32; }
-    if v_i16.get(0i64) != 1i16 { return 30i32; }
-    if v_i16.get(3i64) != -1i16 { return 30i32; }
+    if v_i16.len() != 4 { return 27i32; }
+    if v_i16.get(1) != -32768i16 { return 28i32; }
+    if v_i16.get(2) != 32767i16 { return 29i32; }
+    if v_i16.get(0) != 1i16 { return 30i32; }
+    if v_i16.get(3) != -1i16 { return 30i32; }
     let o_i16: Vec<i64> = match ord_i16(&rows_i16[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 31i32; } };
-    if o_i16.len() != 4i64 { return 31i32; }
-    if o_i16.get(0i64) != 1i64 { return 31i32; }
-    if o_i16.get(1i64) != 3i64 { return 31i32; }
-    if o_i16.get(2i64) != 0i64 { return 31i32; }
-    if o_i16.get(3i64) != 2i64 { return 31i32; }
+    if o_i16.len() != 4 { return 31i32; }
+    if o_i16.get(0) != 1i64 { return 31i32; }
+    if o_i16.get(1) != 3i64 { return 31i32; }
+    if o_i16.get(2) != 0i64 { return 31i32; }
+    if o_i16.get(3) != 2i64 { return 31i32; }
 
     // ── i32 ── codes 32..37
     let rows_i32: [S_i32; 4] = [S_i32 { x: 1i32, id: 0i64 },
@@ -194,18 +194,18 @@ fn main() -> i32 {
                                 S_i32 { x: -1i32, id: 3i64 }];
     let v_i32: Vec<i32> = match sel_i32(&rows_i32[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 32i32; } };
-    if v_i32.len() != 4i64 { return 33i32; }
-    if v_i32.get(1i64) != -2147483648i32 { return 34i32; }
-    if v_i32.get(2i64) != 2147483647i32 { return 35i32; }
-    if v_i32.get(0i64) != 1i32 { return 36i32; }
-    if v_i32.get(3i64) != -1i32 { return 36i32; }
+    if v_i32.len() != 4 { return 33i32; }
+    if v_i32.get(1) != -2147483648i32 { return 34i32; }
+    if v_i32.get(2) != 2147483647i32 { return 35i32; }
+    if v_i32.get(0) != 1i32 { return 36i32; }
+    if v_i32.get(3) != -1i32 { return 36i32; }
     let o_i32: Vec<i64> = match ord_i32(&rows_i32[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 37i32; } };
-    if o_i32.len() != 4i64 { return 37i32; }
-    if o_i32.get(0i64) != 1i64 { return 37i32; }
-    if o_i32.get(1i64) != 3i64 { return 37i32; }
-    if o_i32.get(2i64) != 0i64 { return 37i32; }
-    if o_i32.get(3i64) != 2i64 { return 37i32; }
+    if o_i32.len() != 4 { return 37i32; }
+    if o_i32.get(0) != 1i64 { return 37i32; }
+    if o_i32.get(1) != 3i64 { return 37i32; }
+    if o_i32.get(2) != 0i64 { return 37i32; }
+    if o_i32.get(3) != 2i64 { return 37i32; }
 
     // ── i64 ── codes 38..43
     let rows_i64: [S_i64; 4] = [S_i64 { x: 1i64, id: 0i64 },
@@ -214,18 +214,18 @@ fn main() -> i32 {
                                 S_i64 { x: -1i64, id: 3i64 }];
     let v_i64: Vec<i64> = match sel_i64(&rows_i64[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 38i32; } };
-    if v_i64.len() != 4i64 { return 39i32; }
-    if v_i64.get(1i64) != -9223372036854775808i64 { return 40i32; }
-    if v_i64.get(2i64) != 9223372036854775807i64 { return 41i32; }
-    if v_i64.get(0i64) != 1i64 { return 42i32; }
-    if v_i64.get(3i64) != -1i64 { return 42i32; }
+    if v_i64.len() != 4 { return 39i32; }
+    if v_i64.get(1) != -9223372036854775808i64 { return 40i32; }
+    if v_i64.get(2) != 9223372036854775807i64 { return 41i32; }
+    if v_i64.get(0) != 1i64 { return 42i32; }
+    if v_i64.get(3) != -1i64 { return 42i32; }
     let o_i64: Vec<i64> = match ord_i64(&rows_i64[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 43i32; } };
-    if o_i64.len() != 4i64 { return 43i32; }
-    if o_i64.get(0i64) != 1i64 { return 43i32; }
-    if o_i64.get(1i64) != 3i64 { return 43i32; }
-    if o_i64.get(2i64) != 0i64 { return 43i32; }
-    if o_i64.get(3i64) != 2i64 { return 43i32; }
+    if o_i64.len() != 4 { return 43i32; }
+    if o_i64.get(0) != 1i64 { return 43i32; }
+    if o_i64.get(1) != 3i64 { return 43i32; }
+    if o_i64.get(2) != 0i64 { return 43i32; }
+    if o_i64.get(3) != 2i64 { return 43i32; }
 
     // ── i128 ── codes 44..49
     let rows_i128: [S_i128; 4] = [S_i128 { x: 1i128, id: 0i64 },
@@ -234,18 +234,18 @@ fn main() -> i32 {
                                   S_i128 { x: -1i128, id: 3i64 }];
     let v_i128: Vec<i128> = match sel_i128(&rows_i128[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 44i32; } };
-    if v_i128.len() != 4i64 { return 45i32; }
-    if v_i128.get(1i64) != -170141183460469231731687303715884105728i128 { return 46i32; }
-    if v_i128.get(2i64) != 170141183460469231731687303715884105727i128 { return 47i32; }
-    if v_i128.get(0i64) != 1i128 { return 48i32; }
-    if v_i128.get(3i64) != -1i128 { return 48i32; }
+    if v_i128.len() != 4 { return 45i32; }
+    if v_i128.get(1) != -170141183460469231731687303715884105728i128 { return 46i32; }
+    if v_i128.get(2) != 170141183460469231731687303715884105727i128 { return 47i32; }
+    if v_i128.get(0) != 1i128 { return 48i32; }
+    if v_i128.get(3) != -1i128 { return 48i32; }
     let o_i128: Vec<i64> = match ord_i128(&rows_i128[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 49i32; } };
-    if o_i128.len() != 4i64 { return 49i32; }
-    if o_i128.get(0i64) != 1i64 { return 49i32; }
-    if o_i128.get(1i64) != 3i64 { return 49i32; }
-    if o_i128.get(2i64) != 0i64 { return 49i32; }
-    if o_i128.get(3i64) != 2i64 { return 49i32; }
+    if o_i128.len() != 4 { return 49i32; }
+    if o_i128.get(0) != 1i64 { return 49i32; }
+    if o_i128.get(1) != 3i64 { return 49i32; }
+    if o_i128.get(2) != 0i64 { return 49i32; }
+    if o_i128.get(3) != 2i64 { return 49i32; }
 
     // ── isize ── codes 50..55
     let rows_isize: [S_isize; 4] = [S_isize { x: 1isize, id: 0i64 },
@@ -254,18 +254,18 @@ fn main() -> i32 {
                                     S_isize { x: -1isize, id: 3i64 }];
     let v_isize: Vec<isize> = match sel_isize(&rows_isize[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 50i32; } };
-    if v_isize.len() != 4i64 { return 51i32; }
-    if v_isize.get(1i64) != -9223372036854775808isize { return 52i32; }
-    if v_isize.get(2i64) != 9223372036854775807isize { return 53i32; }
-    if v_isize.get(0i64) != 1isize { return 54i32; }
-    if v_isize.get(3i64) != -1isize { return 54i32; }
+    if v_isize.len() != 4 { return 51i32; }
+    if v_isize.get(1) != -9223372036854775808isize { return 52i32; }
+    if v_isize.get(2) != 9223372036854775807isize { return 53i32; }
+    if v_isize.get(0) != 1isize { return 54i32; }
+    if v_isize.get(3) != -1isize { return 54i32; }
     let o_isize: Vec<i64> = match ord_isize(&rows_isize[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 55i32; } };
-    if o_isize.len() != 4i64 { return 55i32; }
-    if o_isize.get(0i64) != 1i64 { return 55i32; }
-    if o_isize.get(1i64) != 3i64 { return 55i32; }
-    if o_isize.get(2i64) != 0i64 { return 55i32; }
-    if o_isize.get(3i64) != 2i64 { return 55i32; }
+    if o_isize.len() != 4 { return 55i32; }
+    if o_isize.get(0) != 1i64 { return 55i32; }
+    if o_isize.get(1) != 3i64 { return 55i32; }
+    if o_isize.get(2) != 0i64 { return 55i32; }
+    if o_isize.get(3) != 2i64 { return 55i32; }
 
     // ── i24 ── codes 56..61
     let rows_i24: [S_i24; 4] = [S_i24 { x: 1i24, id: 0i64 },
@@ -274,18 +274,18 @@ fn main() -> i32 {
                                 S_i24 { x: -1i24, id: 3i64 }];
     let v_i24: Vec<i24> = match sel_i24(&rows_i24[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 56i32; } };
-    if v_i24.len() != 4i64 { return 57i32; }
-    if v_i24.get(1i64) != -8388608i24 { return 58i32; }
-    if v_i24.get(2i64) != 8388607i24 { return 59i32; }
-    if v_i24.get(0i64) != 1i24 { return 60i32; }
-    if v_i24.get(3i64) != -1i24 { return 60i32; }
+    if v_i24.len() != 4 { return 57i32; }
+    if v_i24.get(1) != -8388608i24 { return 58i32; }
+    if v_i24.get(2) != 8388607i24 { return 59i32; }
+    if v_i24.get(0) != 1i24 { return 60i32; }
+    if v_i24.get(3) != -1i24 { return 60i32; }
     let o_i24: Vec<i64> = match ord_i24(&rows_i24[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 61i32; } };
-    if o_i24.len() != 4i64 { return 61i32; }
-    if o_i24.get(0i64) != 1i64 { return 61i32; }
-    if o_i24.get(1i64) != 3i64 { return 61i32; }
-    if o_i24.get(2i64) != 0i64 { return 61i32; }
-    if o_i24.get(3i64) != 2i64 { return 61i32; }
+    if o_i24.len() != 4 { return 61i32; }
+    if o_i24.get(0) != 1i64 { return 61i32; }
+    if o_i24.get(1) != 3i64 { return 61i32; }
+    if o_i24.get(2) != 0i64 { return 61i32; }
+    if o_i24.get(3) != 2i64 { return 61i32; }
 
     // ── i56 ── codes 62..67
     let rows_i56: [S_i56; 4] = [S_i56 { x: 1i56, id: 0i64 },
@@ -294,18 +294,18 @@ fn main() -> i32 {
                                 S_i56 { x: -1i56, id: 3i64 }];
     let v_i56: Vec<i56> = match sel_i56(&rows_i56[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 62i32; } };
-    if v_i56.len() != 4i64 { return 63i32; }
-    if v_i56.get(1i64) != -36028797018963968i56 { return 64i32; }
-    if v_i56.get(2i64) != 36028797018963967i56 { return 65i32; }
-    if v_i56.get(0i64) != 1i56 { return 66i32; }
-    if v_i56.get(3i64) != -1i56 { return 66i32; }
+    if v_i56.len() != 4 { return 63i32; }
+    if v_i56.get(1) != -36028797018963968i56 { return 64i32; }
+    if v_i56.get(2) != 36028797018963967i56 { return 65i32; }
+    if v_i56.get(0) != 1i56 { return 66i32; }
+    if v_i56.get(3) != -1i56 { return 66i32; }
     let o_i56: Vec<i64> = match ord_i56(&rows_i56[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 67i32; } };
-    if o_i56.len() != 4i64 { return 67i32; }
-    if o_i56.get(0i64) != 1i64 { return 67i32; }
-    if o_i56.get(1i64) != 3i64 { return 67i32; }
-    if o_i56.get(2i64) != 0i64 { return 67i32; }
-    if o_i56.get(3i64) != 2i64 { return 67i32; }
+    if o_i56.len() != 4 { return 67i32; }
+    if o_i56.get(0) != 1i64 { return 67i32; }
+    if o_i56.get(1) != 3i64 { return 67i32; }
+    if o_i56.get(2) != 0i64 { return 67i32; }
+    if o_i56.get(3) != 2i64 { return 67i32; }
 
     // ── u8 ── codes 68..73
     let rows_u8: [S_u8; 4] = [S_u8 { x: 128u8, id: 0i64 },
@@ -314,18 +314,18 @@ fn main() -> i32 {
                               S_u8 { x: 1u8, id: 3i64 }];
     let v_u8: Vec<u8> = match sel_u8(&rows_u8[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 68i32; } };
-    if v_u8.len() != 4i64 { return 69i32; }
-    if v_u8.get(1i64) != 0u8 { return 70i32; }
-    if v_u8.get(2i64) != 255u8 { return 71i32; }
-    if v_u8.get(0i64) != 128u8 { return 72i32; }
-    if v_u8.get(3i64) != 1u8 { return 72i32; }
+    if v_u8.len() != 4 { return 69i32; }
+    if v_u8.get(1) != 0u8 { return 70i32; }
+    if v_u8.get(2) != 255u8 { return 71i32; }
+    if v_u8.get(0) != 128u8 { return 72i32; }
+    if v_u8.get(3) != 1u8 { return 72i32; }
     let o_u8: Vec<i64> = match ord_u8(&rows_u8[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 73i32; } };
-    if o_u8.len() != 4i64 { return 73i32; }
-    if o_u8.get(0i64) != 1i64 { return 73i32; }
-    if o_u8.get(1i64) != 3i64 { return 73i32; }
-    if o_u8.get(2i64) != 0i64 { return 73i32; }
-    if o_u8.get(3i64) != 2i64 { return 73i32; }
+    if o_u8.len() != 4 { return 73i32; }
+    if o_u8.get(0) != 1i64 { return 73i32; }
+    if o_u8.get(1) != 3i64 { return 73i32; }
+    if o_u8.get(2) != 0i64 { return 73i32; }
+    if o_u8.get(3) != 2i64 { return 73i32; }
 
     // ── u16 ── codes 74..79
     let rows_u16: [S_u16; 4] = [S_u16 { x: 32768u16, id: 0i64 },
@@ -334,18 +334,18 @@ fn main() -> i32 {
                                 S_u16 { x: 1u16, id: 3i64 }];
     let v_u16: Vec<u16> = match sel_u16(&rows_u16[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 74i32; } };
-    if v_u16.len() != 4i64 { return 75i32; }
-    if v_u16.get(1i64) != 0u16 { return 76i32; }
-    if v_u16.get(2i64) != 65535u16 { return 77i32; }
-    if v_u16.get(0i64) != 32768u16 { return 78i32; }
-    if v_u16.get(3i64) != 1u16 { return 78i32; }
+    if v_u16.len() != 4 { return 75i32; }
+    if v_u16.get(1) != 0u16 { return 76i32; }
+    if v_u16.get(2) != 65535u16 { return 77i32; }
+    if v_u16.get(0) != 32768u16 { return 78i32; }
+    if v_u16.get(3) != 1u16 { return 78i32; }
     let o_u16: Vec<i64> = match ord_u16(&rows_u16[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 79i32; } };
-    if o_u16.len() != 4i64 { return 79i32; }
-    if o_u16.get(0i64) != 1i64 { return 79i32; }
-    if o_u16.get(1i64) != 3i64 { return 79i32; }
-    if o_u16.get(2i64) != 0i64 { return 79i32; }
-    if o_u16.get(3i64) != 2i64 { return 79i32; }
+    if o_u16.len() != 4 { return 79i32; }
+    if o_u16.get(0) != 1i64 { return 79i32; }
+    if o_u16.get(1) != 3i64 { return 79i32; }
+    if o_u16.get(2) != 0i64 { return 79i32; }
+    if o_u16.get(3) != 2i64 { return 79i32; }
 
     // ── u32 ── codes 80..85
     let rows_u32: [S_u32; 4] = [S_u32 { x: 2147483648u32, id: 0i64 },
@@ -354,18 +354,18 @@ fn main() -> i32 {
                                 S_u32 { x: 1u32, id: 3i64 }];
     let v_u32: Vec<u32> = match sel_u32(&rows_u32[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 80i32; } };
-    if v_u32.len() != 4i64 { return 81i32; }
-    if v_u32.get(1i64) != 0u32 { return 82i32; }
-    if v_u32.get(2i64) != 4294967295u32 { return 83i32; }
-    if v_u32.get(0i64) != 2147483648u32 { return 84i32; }
-    if v_u32.get(3i64) != 1u32 { return 84i32; }
+    if v_u32.len() != 4 { return 81i32; }
+    if v_u32.get(1) != 0u32 { return 82i32; }
+    if v_u32.get(2) != 4294967295u32 { return 83i32; }
+    if v_u32.get(0) != 2147483648u32 { return 84i32; }
+    if v_u32.get(3) != 1u32 { return 84i32; }
     let o_u32: Vec<i64> = match ord_u32(&rows_u32[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 85i32; } };
-    if o_u32.len() != 4i64 { return 85i32; }
-    if o_u32.get(0i64) != 1i64 { return 85i32; }
-    if o_u32.get(1i64) != 3i64 { return 85i32; }
-    if o_u32.get(2i64) != 0i64 { return 85i32; }
-    if o_u32.get(3i64) != 2i64 { return 85i32; }
+    if o_u32.len() != 4 { return 85i32; }
+    if o_u32.get(0) != 1i64 { return 85i32; }
+    if o_u32.get(1) != 3i64 { return 85i32; }
+    if o_u32.get(2) != 0i64 { return 85i32; }
+    if o_u32.get(3) != 2i64 { return 85i32; }
 
     // ── u64 ── codes 86..91
     let rows_u64: [S_u64; 4] = [S_u64 { x: 9223372036854775808u64, id: 0i64 },
@@ -374,18 +374,18 @@ fn main() -> i32 {
                                 S_u64 { x: 1u64, id: 3i64 }];
     let v_u64: Vec<u64> = match sel_u64(&rows_u64[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 86i32; } };
-    if v_u64.len() != 4i64 { return 87i32; }
-    if v_u64.get(1i64) != 0u64 { return 88i32; }
-    if v_u64.get(2i64) != 18446744073709551615u64 { return 89i32; }
-    if v_u64.get(0i64) != 9223372036854775808u64 { return 90i32; }
-    if v_u64.get(3i64) != 1u64 { return 90i32; }
+    if v_u64.len() != 4 { return 87i32; }
+    if v_u64.get(1) != 0u64 { return 88i32; }
+    if v_u64.get(2) != 18446744073709551615u64 { return 89i32; }
+    if v_u64.get(0) != 9223372036854775808u64 { return 90i32; }
+    if v_u64.get(3) != 1u64 { return 90i32; }
     let o_u64: Vec<i64> = match ord_u64(&rows_u64[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 91i32; } };
-    if o_u64.len() != 4i64 { return 91i32; }
-    if o_u64.get(0i64) != 1i64 { return 91i32; }
-    if o_u64.get(1i64) != 3i64 { return 91i32; }
-    if o_u64.get(2i64) != 0i64 { return 91i32; }
-    if o_u64.get(3i64) != 2i64 { return 91i32; }
+    if o_u64.len() != 4 { return 91i32; }
+    if o_u64.get(0) != 1i64 { return 91i32; }
+    if o_u64.get(1) != 3i64 { return 91i32; }
+    if o_u64.get(2) != 0i64 { return 91i32; }
+    if o_u64.get(3) != 2i64 { return 91i32; }
 
     // ── u128 ── codes 92..97
     let rows_u128: [S_u128; 4] = [S_u128 { x: 170141183460469231731687303715884105728u128, id: 0i64 },
@@ -394,18 +394,18 @@ fn main() -> i32 {
                                   S_u128 { x: 1u128, id: 3i64 }];
     let v_u128: Vec<u128> = match sel_u128(&rows_u128[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 92i32; } };
-    if v_u128.len() != 4i64 { return 93i32; }
-    if v_u128.get(1i64) != 0u128 { return 94i32; }
-    if v_u128.get(2i64) != 340282366920938463463374607431768211455u128 { return 95i32; }
-    if v_u128.get(0i64) != 170141183460469231731687303715884105728u128 { return 96i32; }
-    if v_u128.get(3i64) != 1u128 { return 96i32; }
+    if v_u128.len() != 4 { return 93i32; }
+    if v_u128.get(1) != 0u128 { return 94i32; }
+    if v_u128.get(2) != 340282366920938463463374607431768211455u128 { return 95i32; }
+    if v_u128.get(0) != 170141183460469231731687303715884105728u128 { return 96i32; }
+    if v_u128.get(3) != 1u128 { return 96i32; }
     let o_u128: Vec<i64> = match ord_u128(&rows_u128[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 97i32; } };
-    if o_u128.len() != 4i64 { return 97i32; }
-    if o_u128.get(0i64) != 1i64 { return 97i32; }
-    if o_u128.get(1i64) != 3i64 { return 97i32; }
-    if o_u128.get(2i64) != 0i64 { return 97i32; }
-    if o_u128.get(3i64) != 2i64 { return 97i32; }
+    if o_u128.len() != 4 { return 97i32; }
+    if o_u128.get(0) != 1i64 { return 97i32; }
+    if o_u128.get(1) != 3i64 { return 97i32; }
+    if o_u128.get(2) != 0i64 { return 97i32; }
+    if o_u128.get(3) != 2i64 { return 97i32; }
 
     // ── usize ── codes 98..103
     let rows_usize: [S_usize; 4] = [S_usize { x: 9223372036854775808usize, id: 0i64 },
@@ -414,18 +414,18 @@ fn main() -> i32 {
                                     S_usize { x: 1usize, id: 3i64 }];
     let v_usize: Vec<usize> = match sel_usize(&rows_usize[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 98i32; } };
-    if v_usize.len() != 4i64 { return 99i32; }
-    if v_usize.get(1i64) != 0usize { return 100i32; }
-    if v_usize.get(2i64) != 18446744073709551615usize { return 101i32; }
-    if v_usize.get(0i64) != 9223372036854775808usize { return 102i32; }
-    if v_usize.get(3i64) != 1usize { return 102i32; }
+    if v_usize.len() != 4 { return 99i32; }
+    if v_usize.get(1) != 0usize { return 100i32; }
+    if v_usize.get(2) != 18446744073709551615usize { return 101i32; }
+    if v_usize.get(0) != 9223372036854775808usize { return 102i32; }
+    if v_usize.get(3) != 1usize { return 102i32; }
     let o_usize: Vec<i64> = match ord_usize(&rows_usize[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 103i32; } };
-    if o_usize.len() != 4i64 { return 103i32; }
-    if o_usize.get(0i64) != 1i64 { return 103i32; }
-    if o_usize.get(1i64) != 3i64 { return 103i32; }
-    if o_usize.get(2i64) != 0i64 { return 103i32; }
-    if o_usize.get(3i64) != 2i64 { return 103i32; }
+    if o_usize.len() != 4 { return 103i32; }
+    if o_usize.get(0) != 1i64 { return 103i32; }
+    if o_usize.get(1) != 3i64 { return 103i32; }
+    if o_usize.get(2) != 0i64 { return 103i32; }
+    if o_usize.get(3) != 2i64 { return 103i32; }
 
     // ── u24 ── codes 104..109
     let rows_u24: [S_u24; 4] = [S_u24 { x: 8388608u24, id: 0i64 },
@@ -434,18 +434,18 @@ fn main() -> i32 {
                                 S_u24 { x: 1u24, id: 3i64 }];
     let v_u24: Vec<u24> = match sel_u24(&rows_u24[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 104i32; } };
-    if v_u24.len() != 4i64 { return 105i32; }
-    if v_u24.get(1i64) != 0u24 { return 106i32; }
-    if v_u24.get(2i64) != 16777215u24 { return 107i32; }
-    if v_u24.get(0i64) != 8388608u24 { return 108i32; }
-    if v_u24.get(3i64) != 1u24 { return 108i32; }
+    if v_u24.len() != 4 { return 105i32; }
+    if v_u24.get(1) != 0u24 { return 106i32; }
+    if v_u24.get(2) != 16777215u24 { return 107i32; }
+    if v_u24.get(0) != 8388608u24 { return 108i32; }
+    if v_u24.get(3) != 1u24 { return 108i32; }
     let o_u24: Vec<i64> = match ord_u24(&rows_u24[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 109i32; } };
-    if o_u24.len() != 4i64 { return 109i32; }
-    if o_u24.get(0i64) != 1i64 { return 109i32; }
-    if o_u24.get(1i64) != 3i64 { return 109i32; }
-    if o_u24.get(2i64) != 0i64 { return 109i32; }
-    if o_u24.get(3i64) != 2i64 { return 109i32; }
+    if o_u24.len() != 4 { return 109i32; }
+    if o_u24.get(0) != 1i64 { return 109i32; }
+    if o_u24.get(1) != 3i64 { return 109i32; }
+    if o_u24.get(2) != 0i64 { return 109i32; }
+    if o_u24.get(3) != 2i64 { return 109i32; }
 
     // ── u56 ── codes 110..115
     let rows_u56: [S_u56; 4] = [S_u56 { x: 36028797018963968u56, id: 0i64 },
@@ -454,18 +454,18 @@ fn main() -> i32 {
                                 S_u56 { x: 1u56, id: 3i64 }];
     let v_u56: Vec<u56> = match sel_u56(&rows_u56[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 110i32; } };
-    if v_u56.len() != 4i64 { return 111i32; }
-    if v_u56.get(1i64) != 0u56 { return 112i32; }
-    if v_u56.get(2i64) != 72057594037927935u56 { return 113i32; }
-    if v_u56.get(0i64) != 36028797018963968u56 { return 114i32; }
-    if v_u56.get(3i64) != 1u56 { return 114i32; }
+    if v_u56.len() != 4 { return 111i32; }
+    if v_u56.get(1) != 0u56 { return 112i32; }
+    if v_u56.get(2) != 72057594037927935u56 { return 113i32; }
+    if v_u56.get(0) != 36028797018963968u56 { return 114i32; }
+    if v_u56.get(3) != 1u56 { return 114i32; }
     let o_u56: Vec<i64> = match ord_u56(&rows_u56[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 115i32; } };
-    if o_u56.len() != 4i64 { return 115i32; }
-    if o_u56.get(0i64) != 1i64 { return 115i32; }
-    if o_u56.get(1i64) != 3i64 { return 115i32; }
-    if o_u56.get(2i64) != 0i64 { return 115i32; }
-    if o_u56.get(3i64) != 2i64 { return 115i32; }
+    if o_u56.len() != 4 { return 115i32; }
+    if o_u56.get(0) != 1i64 { return 115i32; }
+    if o_u56.get(1) != 3i64 { return 115i32; }
+    if o_u56.get(2) != 0i64 { return 115i32; }
+    if o_u56.get(3) != 2i64 { return 115i32; }
 
     // ── f32 ── codes 116..121
     let rows_f32: [S_f32; 4] = [S_f32 { x: 0.1f32, id: 0i64 },
@@ -474,18 +474,18 @@ fn main() -> i32 {
                                 S_f32 { x: -1.5f32, id: 3i64 }];
     let v_f32: Vec<f32> = match sel_f32(&rows_f32[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 116i32; } };
-    if v_f32.len() != 4i64 { return 117i32; }
-    if v_f32.get(1i64) != -1048576.5f32 { return 118i32; }
-    if v_f32.get(2i64) != 1048576.5f32 { return 119i32; }
-    if v_f32.get(0i64) != 0.1f32 { return 120i32; }
-    if v_f32.get(3i64) != -1.5f32 { return 120i32; }
+    if v_f32.len() != 4 { return 117i32; }
+    if v_f32.get(1) != -1048576.5f32 { return 118i32; }
+    if v_f32.get(2) != 1048576.5f32 { return 119i32; }
+    if v_f32.get(0) != 0.1f32 { return 120i32; }
+    if v_f32.get(3) != -1.5f32 { return 120i32; }
     let o_f32: Vec<i64> = match ord_f32(&rows_f32[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 121i32; } };
-    if o_f32.len() != 4i64 { return 121i32; }
-    if o_f32.get(0i64) != 1i64 { return 121i32; }
-    if o_f32.get(1i64) != 3i64 { return 121i32; }
-    if o_f32.get(2i64) != 0i64 { return 121i32; }
-    if o_f32.get(3i64) != 2i64 { return 121i32; }
+    if o_f32.len() != 4 { return 121i32; }
+    if o_f32.get(0) != 1i64 { return 121i32; }
+    if o_f32.get(1) != 3i64 { return 121i32; }
+    if o_f32.get(2) != 0i64 { return 121i32; }
+    if o_f32.get(3) != 2i64 { return 121i32; }
 
     // ── f64 ── codes 122..127
     let rows_f64: [S_f64; 4] = [S_f64 { x: 0.1f64, id: 0i64 },
@@ -494,18 +494,18 @@ fn main() -> i32 {
                                 S_f64 { x: -1.5f64, id: 3i64 }];
     let v_f64: Vec<f64> = match sel_f64(&rows_f64[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 122i32; } };
-    if v_f64.len() != 4i64 { return 123i32; }
-    if v_f64.get(1i64) != -1.0e300f64 { return 124i32; }
-    if v_f64.get(2i64) != 1.0e300f64 { return 125i32; }
-    if v_f64.get(0i64) != 0.1f64 { return 126i32; }
-    if v_f64.get(3i64) != -1.5f64 { return 126i32; }
+    if v_f64.len() != 4 { return 123i32; }
+    if v_f64.get(1) != -1.0e300f64 { return 124i32; }
+    if v_f64.get(2) != 1.0e300f64 { return 125i32; }
+    if v_f64.get(0) != 0.1f64 { return 126i32; }
+    if v_f64.get(3) != -1.5f64 { return 126i32; }
     let o_f64: Vec<i64> = match ord_f64(&rows_f64[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 127i32; } };
-    if o_f64.len() != 4i64 { return 127i32; }
-    if o_f64.get(0i64) != 1i64 { return 127i32; }
-    if o_f64.get(1i64) != 3i64 { return 127i32; }
-    if o_f64.get(2i64) != 0i64 { return 127i32; }
-    if o_f64.get(3i64) != 2i64 { return 127i32; }
+    if o_f64.len() != 4 { return 127i32; }
+    if o_f64.get(0) != 1i64 { return 127i32; }
+    if o_f64.get(1) != 3i64 { return 127i32; }
+    if o_f64.get(2) != 0i64 { return 127i32; }
+    if o_f64.get(3) != 2i64 { return 127i32; }
 
     // ── str ── codes 128..133
     let rows_str: [S_str; 4] = [S_str { x: "ccc", id: 0i64 },
@@ -514,18 +514,18 @@ fn main() -> i32 {
                                 S_str { x: "bbb", id: 3i64 }];
     let v_str: Vec<&str> = match sel_str(&rows_str[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 128i32; } };
-    if v_str.len() != 4i64 { return 129i32; }
-    if !str_eq(v_str.get(1i64), "aaa") { return 130i32; }
-    if !str_eq(v_str.get(2i64), "ddd") { return 131i32; }
-    if !str_eq(v_str.get(0i64), "ccc") { return 132i32; }
-    if !str_eq(v_str.get(3i64), "bbb") { return 132i32; }
+    if v_str.len() != 4 { return 129i32; }
+    if !str_eq(v_str.get(1), "aaa") { return 130i32; }
+    if !str_eq(v_str.get(2), "ddd") { return 131i32; }
+    if !str_eq(v_str.get(0), "ccc") { return 132i32; }
+    if !str_eq(v_str.get(3), "bbb") { return 132i32; }
     let o_str: Vec<i64> = match ord_str(&rows_str[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 133i32; } };
-    if o_str.len() != 4i64 { return 133i32; }
-    if o_str.get(0i64) != 1i64 { return 133i32; }
-    if o_str.get(1i64) != 3i64 { return 133i32; }
-    if o_str.get(2i64) != 0i64 { return 133i32; }
-    if o_str.get(3i64) != 2i64 { return 133i32; }
+    if o_str.len() != 4 { return 133i32; }
+    if o_str.get(0) != 1i64 { return 133i32; }
+    if o_str.get(1) != 3i64 { return 133i32; }
+    if o_str.get(2) != 0i64 { return 133i32; }
+    if o_str.get(3) != 2i64 { return 133i32; }
 
     // ── bool ── codes 134..139
     let rows_bool: [S_bool; 4] = [S_bool { x: true, id: 0i64 },
@@ -534,15 +534,15 @@ fn main() -> i32 {
                                   S_bool { x: false, id: 3i64 }];
     let v_bool: Vec<bool> = match sel_bool(&rows_bool[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 134i32; } };
-    if v_bool.len() != 4i64 { return 135i32; }
-    if v_bool.get(1i64) != false { return 136i32; }
-    if v_bool.get(0i64) != true  { return 137i32; }
-    if v_bool.get(2i64) != true  { return 138i32; }
-    if v_bool.get(3i64) != false { return 138i32; }
+    if v_bool.len() != 4 { return 135i32; }
+    if v_bool.get(1) != false { return 136i32; }
+    if v_bool.get(0) != true  { return 137i32; }
+    if v_bool.get(2) != true  { return 138i32; }
+    if v_bool.get(3) != false { return 138i32; }
     let o_bool: Vec<i64> = match ord_bool(&rows_bool[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 139i32; } };
-    if o_bool.len() != 4i64 { return 139i32; }
-    if o_bool.get(0i64) + o_bool.get(1i64) != 4i64 { return 139i32; }
-    if o_bool.get(2i64) + o_bool.get(3i64) != 2i64 { return 139i32; }
+    if o_bool.len() != 4 { return 139i32; }
+    if o_bool.get(0) + o_bool.get(1) != 4i64 { return 139i32; }
+    if o_bool.get(2) + o_bool.get(3) != 2i64 { return 139i32; }
     return 0i32;
 }

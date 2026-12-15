@@ -18,7 +18,7 @@ fn main() -> i32 {
     let mut n = 0;
     for w in v.windows(2) { if w.len() == 2 { n += 1; } }
     if n != 3 { return 2; }
-    let mut c: i64 = 0;
+    let mut c: usize = 0;
     for ch in v.chunks(3) { c += ch.len(); }
     if c != 4 { return 3; }
     let mut sum: i64 = 0;

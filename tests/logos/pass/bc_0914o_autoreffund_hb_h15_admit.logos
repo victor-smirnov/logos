@@ -11,7 +11,7 @@ fn mk(v: i64, c: *mut i64) -> D { return D { v: v, c: c }; }
 
 fn body(p: *mut i64) -> i64 {
     let arr: [D; 2] = [D { v: 1i64, c: p }, D { v: 10i64, c: p }];
-    if !(arr[0i64] == D { v: 1000i64, c: p }) { return 3i64; }
+    if !(arr[0] == D { v: 1000i64, c: p }) { return 3i64; }
     return 0i64;
 }
 

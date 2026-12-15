@@ -1,0 +1,11 @@
+package exit_value_block_tail_borrow_outlives_fail;
+// A block's tail value whose destructor reads `x` leaves `x`'s block past a
+// Drop local of that block; rustc 1.98.1: E0597.
+struct W<'a> { r: &'a i64 }
+impl<'a> Drop for W<'a> { fn drop(self: &mut W<'a>) { let v: i64 = *self.r; } }
+struct G { n: i64 }
+impl Drop for G { fn drop(self: &mut G) { } }
+fn main() -> i32 {
+    let w: W = { let x: i64 = 5i64; let g: G = G { n: 1i64 }; W { r: &x } };
+    return 0i32;
+}

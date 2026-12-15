@@ -47,8 +47,8 @@ fn main() -> i64 {
     // Payload enum = {i32 disc, payload}; align = max(4, payload_align). For an
     // i64 payload the align is 8 and the payload sits at offset 8 (disc+pad),
     // so the whole enum is 16 bytes and align 8. Round-trip preserves the value.
-    if sizeof::<Tagged>() != 16i64 { return 1; }
-    if align_of::<Tagged>() != 8i64 { return 2; }
+    if sizeof::<Tagged>() != 16 { return 1; }
+    if align_of::<Tagged>() != 8 { return 2; }
     {
         let t: Tagged = Tagged::A(777i64);
         match t { Tagged::A(n) => { if n != 777i64 { return 3; } } Tagged::B => { return 4; } }
@@ -114,7 +114,7 @@ fn main() -> i64 {
     // A PhantomData<!> field is zero-size and uninhabited: it adds no storage, so
     // a struct carrying it has the same size as its single i64 field (8 bytes),
     // and the live field is still readable (its init was not displaced).
-    if sizeof::<WithNever>() != 8i64 { return 40; }
+    if sizeof::<WithNever>() != 8 { return 40; }
     {
         let wn: WithNever = WithNever { n: 123i64, _t: PhantomData::<!> {} };
         if wn.n != 123i64 { return 41; }
@@ -122,12 +122,12 @@ fn main() -> i64 {
 
     // @rule layout.dyn.fat-pointer-two-word
     // A &dyn value is a two-word {data,vtable} fat pointer (16 bytes).
-    if sizeof::<&dyn Animal>() != 16i64 { return 15; }
+    if sizeof::<&dyn Animal>() != 16 { return 15; }
 
     // @rule layout.dyn.fat-pointer-data-vtable-pair
     // &dyn / Box<dyn> share the 16-byte {data_ptr, vtable_ptr} representation;
     // data_ptr is the concrete value's address so dispatch reaches its fields.
-    if sizeof::<Box<dyn Animal>>() != 16i64 { return 16; }
+    if sizeof::<Box<dyn Animal>>() != 16 { return 16; }
     {
         let c: Concrete = Concrete { x: 31i64, y: 32i64 };
         if call_base(&c) != 31i64 { return 17; }   // data_ptr → concrete's x
@@ -147,7 +147,7 @@ fn main() -> i64 {
     // owning Box<dyn> run through a by-value param drops via vtable[0] (the
     // Tracked.String is freed) and the trait method still dispatches.
     {
-        let r: i64 = take_box(box_new(Tracked { name: String::from("zz"), v: 64i64 }));
+        let r: i64 = take_box(Box::new(Tracked { name: String::from("zz"), v: 64i64 }));
         if r != 64i64 { return 20; }
     }
 
@@ -166,7 +166,7 @@ fn main() -> i64 {
     // yields a usable fat value (len recovered), distinct from a scalar field.
     {
         let h: Holder = Holder { tag: 5i64, sl: "abcd" };
-        if h.sl.len() != 4i64 { return 22; }
+        if h.sl.len() != 4 { return 22; }
     }
 
     // @rule layout.field.scalar-loaded-by-value
@@ -179,7 +179,7 @@ fn main() -> i64 {
     // @rule layout.index.inline-aggregate-element
     // Array elements of struct type are stored inline (sizeof(elem) per slot);
     // indexing strides by the inline footprint and yields the element's address.
-    if sizeof::<[Concrete; 3]>() != (3i64 * sizeof::<Concrete>()) { return 24; }
+    if sizeof::<[Concrete; 3]>() != (3 * sizeof::<Concrete>()) { return 24; }
     {
         let arr: [Concrete; 2] = [Concrete { x: 1i64, y: 2i64 }, Concrete { x: 3i64, y: 4i64 }];
         if arr[0].x != 1i64 { return 25; }
@@ -217,9 +217,9 @@ fn main() -> i64 {
     // @rule layout.ref.repr-kinds
     // FatDyn = {data,vtable} 16B; FatSlice = {data,len} 16B; ThinPtr = 8B. The
     // representation widths are observable via sizeof.
-    if sizeof::<&i64>() != 8i64 { return 33; }        // ThinPtr
-    if sizeof::<&str>() != 16i64 { return 34; }       // FatSlice {data,len}
-    if sizeof::<&dyn Animal>() != 16i64 { return 35; }  // FatDyn {data,vtable}
+    if sizeof::<&i64>() != 8 { return 33; }        // ThinPtr
+    if sizeof::<&str>() != 16 { return 34; }       // FatSlice {data,len}
+    if sizeof::<&dyn Animal>() != 16 { return 35; }  // FatDyn {data,vtable}
 
     // @rule layout.ref.fat-lower-memcpy-16
     // Lowering a fat slice reference copies the full 16-byte {data,len} pair: a
@@ -228,7 +228,7 @@ fn main() -> i64 {
     {
         let s: &str = "hello";
         let rs: &str = s;                       // fat 16-byte store
-        if rs.len() != 5i64 { return 36; }     // length half intact
+        if rs.len() != 5 { return 36; }     // length half intact
         if rs != "hello" { return 37; }        // data half intact (content compare)
     }
 

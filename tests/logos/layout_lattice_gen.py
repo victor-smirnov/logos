@@ -121,7 +121,7 @@ enum E2 { A(i32), B(i64) }
 enum EC { X, Y, Z }
 enum ORef { N, S(&'static i64) }
 """ + "".join(f"enum EB_{w} : {w} {{ X, Y, Z }}\n" for w in BACKINGS) \
-    + "".join(f"enum GB_{w}<T> : {w} {{ X, Y, Z }}\n" for w in BACKINGS) + """
+    + "".join(f"enum GB_{w}<T> : {w} {{ X, Y, Z(PhantomData<T>) }}\n" for w in BACKINGS) + """
 union UBig { bytes: [u8; 12], big: i64 }
 union UNarrow { x: i32, y: u8 }
 union UAlign { w: i128, b: [u8; 4] }
@@ -155,7 +155,7 @@ static NINE: i64 = 9i64;
 # canary. `write(2)` and not a buffered stream, so a report is never lost to an
 # unflushed exit.
 REPORT_HELPERS = """
-unsafe fn pb(buf: *mut u8, n: i64, c: u8) -> i64 { *(buf.add(n)) = c; return n + 1i64; }
+unsafe fn pb(buf: *mut u8, n: i64, c: u8) -> i64 { *(buf.add(n as usize)) = c; return n + 1i64; }
 unsafe fn pnum(buf: *mut u8, n0: i64, v: i64) -> i64 {
     let mut n: i64 = n0;
     if v == 0i64 { return pb(buf, n, 48u8); }
@@ -303,7 +303,7 @@ def gen_lattice(path):
             probe = "n" if sh == "narrow" else "id"
             acc = ".inner.n" if (sh == "nest" and probe == "n") else "." + probe
             mains.append(f"    {{ let a: [{sn}; 2] = [{init}, {init}]; "
-                         f"if a[1i64]{acc} != a[0i64]{acc} {{ return 1; }} }}")
+                         f"if a[1]{acc} != a[0]{acc} {{ return 1; }} }}")
 
     # The composition block: each axis becomes a struct with the shape BEFORE a
     # wide field and a struct with it AFTER, so the padding it induces is
@@ -322,10 +322,10 @@ def gen_lattice(path):
             n += 1
 
     out.append("")
-    out.append("unsafe fn main() -> i64 {")
+    out.append("fn main() -> i64 { unsafe {")
     out.extend(mains)
     out.append("    return 0;")
-    out.append("}")
+    out.append("} }")
     open(path, "w").write("\n".join(out) + "\n")
     sys.stderr.write(f"[layout-gate] lattice generated: {n} types\n")
     # A STRUCTURED verdict: the gate reads this with tests/logos/verdict.py, not
@@ -367,11 +367,11 @@ def gen_oracle(path, canary=False):
         out.append(f"""unsafe fn tail_at_{tag}(cap: i64) -> i64 {{
     let raw: *mut u8 = malloc(256 + cap);
     let mut i: i64 = 0;
-    while i < 256 + cap {{ *(raw.add(i)) = 0u8; i = i + 1; }}
+    while i < 256 + cap {{ *(raw.add(i as usize)) = 0u8; i = i + 1; }}
     let s: &mut Seg_{tag} = dst_from_raw_parts_mut::<Seg_{tag}>(raw, cap);
     s.data[0] = 171u8;
     i = 0;
-    while i < 256 + cap {{ if *(raw.add(i)) == 171u8 {{ return i; }} i = i + 1; }}
+    while i < 256 + cap {{ if *(raw.add(i as usize)) == 171u8 {{ return i; }} i = i + 1; }}
     return -1;
 }}""")
 
@@ -406,12 +406,12 @@ impl QTr for QA { fn v(&self) -> i64 { return self.x; } }
 unsafe fn qzero(n: i64) -> *mut u8 {
     let raw: *mut u8 = malloc(n);
     let mut i: i64 = 0;
-    while i < n { *(raw.add(i)) = 0u8; i = i + 1; }
+    while i < n { *(raw.add(i as usize)) = 0u8; i = i + 1; }
     return raw;
 }
 unsafe fn qscan(raw: *mut u8, n: i64) -> i64 {
     let mut i: i64 = 0;
-    while i < n { if *(raw.add(i)) == 171u8 { return i; } i = i + 1; }
+    while i < n { if *(raw.add(i as usize)) == 171u8 { return i; } i = i + 1; }
     return -1;
 }""")
     for w in BACKINGS:
@@ -450,7 +450,7 @@ unsafe fn gk_{w}() -> i64 {{
     out.append("")
     out.append(gen_report_fn())
     out.append("")
-    out.append("unsafe fn main() -> i32 {")
+    out.append("fn main() -> i32 { unsafe {")
     out.append("    let mut probes: i64 = 0i64;")
     out.append("    let mut failures: i64 = 0i64;")
     out.append("    let mut first: i64 = 0i64;")
@@ -508,7 +508,7 @@ unsafe fn gk_{w}() -> i64 {{
     out.append("    if short != 0i64 { return 1i32; }")
     out.append("    if failures != 0i64 { return 1i32; }")
     out.append("    return 0i32;")
-    out.append("}")
+    out.append("} }")
     src = "\n".join(out) + "\n"
     _audit_emitted_codes(src, codes.n)
     open(path, "w").write(src)

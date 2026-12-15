@@ -48,20 +48,20 @@ fn make_dyn_speak(c: &Cat) -> i32 {
     return 0i32;
 }
 
-unsafe fn main() -> i64 {
+fn main() -> i64 { unsafe {
     // ===================================================================
     // intrinsic.sizeof.unified-layout-size
     // sizeof includes inter-field + trailing alignment padding.
     // @rule intrinsic.sizeof.unified-layout-size
-    if sizeof::<(i32, i64)>() != 16i64 { return 1i64; }
+    if sizeof::<(i32, i64)>() != 16 { return 1i64; }
 
     // ===================================================================
     // intrinsic.alignof.unified-layout-align
     // alignof from the same unified layout; {i32,i64} aligns to 8.
     // @rule intrinsic.alignof.unified-layout-align
-    if align_of::<(i32, i64)>() != 8i64 { return 2i64; }
+    if align_of::<(i32, i64)>() != 8 { return 2i64; }
     // @rule intrinsic.alignof.unified-layout-align
-    if align_of::<i8>() != 1i64 { return 3i64; }
+    if align_of::<i8>() != 1 { return 3i64; }
 
     // ===================================================================
     // intrinsic.ptr-arith.element-vs-byte-scaling
@@ -70,11 +70,11 @@ unsafe fn main() -> i64 {
     let base: *const i64 = &arr[0] as *const i64;
     // @rule intrinsic.ptr-arith.element-vs-byte-scaling
     {
-        let elt2: *const i64 = base.add(2i64);          // base + 2 elements
+        let elt2: *const i64 = base.add(2);          // base + 2 elements
         if *elt2 != 30i64 { return 4i64; }
-        let byte8: *const i64 = base.byte_add(8i64);    // base + 8 bytes = 1 elem
+        let byte8: *const i64 = base.byte_add(8);    // base + 8 bytes = 1 elem
         if *byte8 != 20i64 { return 5i64; }
-        let back: *const i64 = elt2.sub(1i64);          // back one element
+        let back: *const i64 = elt2.sub(1);          // back one element
         if *back != 20i64 { return 6i64; }
     }
 
@@ -85,8 +85,8 @@ unsafe fn main() -> i64 {
     {
         let p0: *const i64 = &arr[0] as *const i64;
         let p3: *const i64 = &arr[3] as *const i64;
-        if p3.offset_from(p0) != 3i64 { return 7i64; }
-        if p3.byte_offset_from(p0) != 24i64 { return 8i64; }
+        if p3.offset_from(p0) != 3 { return 7i64; }
+        if p3.byte_offset_from(p0) != 24 { return 8i64; }
     }
 
     // ===================================================================
@@ -126,8 +126,8 @@ unsafe fn main() -> i64 {
     // @rule intrinsic.str.from-raw-fatptr
     {
         let src: &str = "hello world";
-        let s: &str = str_from_raw(src.as_ptr(), 5i64);
-        if s.len() != 5i64 { return 16i64; }
+        let s: &str = str_from_raw(src.as_ptr(), 5);
+        if s.len() != 5 { return 16i64; }
     }
 
     // ===================================================================
@@ -276,4 +276,4 @@ unsafe fn main() -> i64 {
     }
 
     return 0i64;
-}
+} }

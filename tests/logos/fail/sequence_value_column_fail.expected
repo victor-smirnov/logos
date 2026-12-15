@@ -1,0 +1,1 @@
+container S: sequence_value_column: a sequence stores its one symbol column; `val` is a second column (a sequence has no values)

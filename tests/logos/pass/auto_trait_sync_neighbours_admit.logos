@@ -1,0 +1,51 @@
+// squeue static_non_sync_type_admitted, the predicate's neighbours through a `T: Sync` / `T: Send` bound: each type here
+// is Send / Sync in Rust and was refused by the auto-trait engine before the fix. `dyn TrS` with `trait TrS: Sync` (and
+// a sub-trait of it) is Sync by its supertrait; `Option<i64>` / `GO<i64>` asked their payload unsubstituted; `usize` and
+// `char` were not scalars to it; `&S<dyn TrS>` (a DstRef) and bare `[i64]` had no rule; the atomics had no
+// `unsafe impl Sync`. Expected = the stdout of rustc 1.98.1 --edition 2024.
+package auto_trait_sync_neighbours_admit;
+use logos.std.fmt;
+use logos.mem.sync;
+use logos.mem.boxed;
+use logos.lang.atomic;
+use logos.lang.marker;
+trait TrS: Sync { fn get2(&self) -> i64; }
+trait TrSS: TrS { fn get3(&self) -> i64; }
+struct D { k: i64 }
+impl TrS for D { fn get2(&self) -> i64 { return self.k * 2; } }
+impl TrSS for D { fn get3(&self) -> i64 { return self.k * 3; } }
+struct GO<T> { o: Option<T> }
+struct S<T: ?Sized> { a: i64, t: T }
+fn need_sync<T: Sync + ?Sized>(_t: &T) -> i64 { return 1; }
+fn need_send<T: Send + ?Sized>(_t: &T) -> i64 { return 10; }
+fn c1(x: &&dyn TrS) -> i64 { return need_sync(x) + need_send(x); }
+fn c2(x: &&dyn TrSS) -> i64 { return need_sync(x) + need_send(x); }
+fn c3(x: &Option<i64>) -> i64 { return need_sync(x) + need_send(x); }
+fn c4(x: &GO<i64>) -> i64 { return need_sync(x) + need_send(x); }
+fn c5(x: &usize) -> i64 { return need_sync(x) + need_send(x); }
+fn c6(x: &char) -> i64 { return need_sync(x) + need_send(x); }
+fn c7(x: &&S<dyn TrS>) -> i64 { return need_sync(x) + need_send(x); }
+fn c8(x: &[i64]) -> i64 { return need_sync(x) + need_send(x); }
+fn c9(x: &AtomicI64) -> i64 { return need_sync(x) + need_send(x); }
+fn d1(x: &AtomicBool) -> i64 { return need_sync(x) + need_send(x); }
+fn d2(x: &AtomicPtr<i64>) -> i64 { return need_sync(x) + need_send(x); }
+fn d3(x: &PhantomData<i64>) -> i64 { return need_sync(x) + need_send(x); }
+fn d4(x: &Option<Arc<i64>>) -> i64 { return need_sync(x) + need_send(x); }
+fn d5(x: &Box<dyn TrS + Send>) -> i64 { return need_sync(x) + need_send(x); }
+fn main() {
+    let d = D { k: 2 };
+    let r: &dyn TrS = &d;
+    let r2: &dyn TrSS = &d;
+    let s = S { a: 1, t: D { k: 3 } };
+    let rs: &S<dyn TrS> = &s;
+    let a = atomic_i64_new(4);
+    let b = atomic_bool_new(true);
+    let p = atomic_ptr_new::<i64>(0 as *mut i64);
+    let ph: PhantomData<i64> = PhantomData {};
+    let bx: Box<dyn TrS + Send> = Box::new(D { k: 5 });
+    println!("{} {} {} {}", c1(&r), c2(&r2), c3(&Option::Some(7)), c4(&GO { o: Option::None }));
+    println!("{} {} {} {}", c5(&8), c6(&'z'), c7(&rs), c8(&[1, 2]));
+    println!("{} {} {} {}", c9(&a), d1(&b), d2(&p), d3(&ph));
+    println!("{} {}", d4(&Option::None), d5(&bx));
+    println!("{} {} {} {}", r.get2(), r2.get3(), rs.a + rs.t.get2(), a.load());
+}

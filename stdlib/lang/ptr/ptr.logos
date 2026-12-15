@@ -33,6 +33,9 @@ package logos.lang.ptr;
 use logos.lang.option;
 use logos.lang.clone;
 use logos.lang.mem;
+use logos.lang.alloc;
+use logos.lang.ops;
+use logos.lang.marker;
 
 // ───────────────────────────────────────────────────────────────────
 // Free fns
@@ -75,58 +78,31 @@ pub unsafe fn read<T>(src: *const T) -> T {
 /// Writes `src` to `dst` without reading or dropping the previous pointee.
 ///
 /// Safe to use on uninitialized destinations (`MaybeUninit` / collection internals).
+#[lang = "ptr_write"]
 pub unsafe fn write<T>(dst: *mut T, src: T) {
-    unsafe { dst[0] = src; }
+    unsafe { write(dst, src); }
 }
 
 /// Copies `count` elements from `src` to `dst`; the regions may overlap.
 ///
 /// `memmove` semantics — the copy direction is chosen to handle overlap correctly.
-// Memmove-style copy (overlapping allowed). Currently routed through
-// the per-element `src[i] = …` loop; future revision will lean on the
-// `memmove` runtime intrinsic via `mem/mem::move_bytes` once Logos
-// supports a `count: usize` parameter on the slice copy primitives
-// without per-arch lowering.
-pub unsafe fn copy<T: Copy>(src: *const T, dst: *mut T, count: i64) {
-    unsafe {
-        // If source < destination, copy backwards to handle overlap.
-        let dp: i64 = dst as i64;
-        let sp: i64 = src as i64;
-        if dp > sp && dp < sp + count * (sizeof::<T>() as i64) {
-            let mut i: i64 = count;
-            while i > 0i64 {
-                i = i - 1i64;
-                dst[i] = src[i];
-            }
-        } else {
-            let mut i: i64 = 0i64;
-            while i < count {
-                dst[i] = src[i];
-                i = i + 1i64;
-            }
-        }
-    }
+pub unsafe fn copy<T: Copy>(src: *const T, dst: *mut T, count: usize) {
+    unsafe { move_bytes(dst as *mut u8, src as *const u8, count * sizeof::<T>()); }
 }
 
 /// Copies `count` elements from `src` to `dst`; the regions must not overlap.
 ///
 /// Cheaper than `copy` — no overlap direction check. Overlapping regions are UB.
-pub unsafe fn copy_nonoverlapping<T: Copy>(src: *const T, dst: *mut T, count: i64) {
-    unsafe {
-        let mut i: i64 = 0i64;
-        while i < count {
-            dst[i] = src[i];
-            i = i + 1i64;
-        }
-    }
+pub unsafe fn copy_nonoverlapping<T: Copy>(src: *const T, dst: *mut T, count: usize) {
+    unsafe { copy_bytes(dst as *mut u8, src as *const u8, count * sizeof::<T>()); }
 }
 
 /// Swaps the values at `x` and `y`.
 pub unsafe fn swap<T>(x: *mut T, y: *mut T) {
     unsafe {
         let tmp: T = x[0];
-        x[0] = y[0];
-        y[0] = tmp;
+        write(x, y[0]);
+        write(y, tmp);
     }
 }
 
@@ -134,7 +110,7 @@ pub unsafe fn swap<T>(x: *mut T, y: *mut T) {
 pub unsafe fn replace<T>(dst: *mut T, src: T) -> T {
     unsafe {
         let old: T = dst[0];
-        dst[0] = src;
+        write(dst, src);
         return old;
     }
 }
@@ -169,18 +145,10 @@ pub unsafe fn replace<T>(dst: *mut T, src: T) -> T {
 /// the wrapper's whole job is to have suppressed the automatic owner, and
 /// `OnceCell::{set, get_or_init}`, where the destroyed slot is overwritten by
 /// the very next statement.
-// Lowers to a regular `let _v: T = *p;` so the borrow checker triggers the
-// drop at the end of the statement — equivalent observable effect, which is
-// also why the recursion is total: it is the ordinary local-drop path.
-// `T: ?Sized` (#463): an unsized pointee — `dyn Trait`, a slice — is moved out
-// through the FAT pointer and dropped by its own glue (a trait object's vtable
-// slot 0), exactly as `Rc<dyn Trait>` drops its value. A deref, not `p[0]`,
-// for the reason `read` gives.
+// The compiler's drop glue of `*p` (ADR 0055 D6): by the pointee's metadata, a sized value's
+// destructor, a slice's elements, a `dyn`'s vtable slot 0, a custom DST's fields and tail.
 pub unsafe fn drop_in_place<T: ?Sized>(p: *mut T) {
-    unsafe {
-        let _v: T = *p;
-        // _v falls out of scope → Drop fires.
-    }
+    drop_in_place_glue(p);
 }
 
 /// Returns `true` if `a` and `b` have the same address (pointee values ignored).
@@ -222,7 +190,7 @@ pub unsafe fn read_volatile<T>(src: *const T) -> T {
 ///
 /// Currently a plain store — the backend has no volatile op yet (see section note).
 pub unsafe fn write_volatile<T>(dst: *mut T, src: T) {
-    unsafe { dst[0] = src; }
+    unsafe { write(dst, src); }
 }
 
 /// Reads the `T` at `src` without an alignment requirement.
@@ -236,25 +204,29 @@ pub unsafe fn read_unaligned<T>(src: *const T) -> T {
 ///
 /// Plain store today; x86-64 tolerates unaligned scalar access (see section note).
 pub unsafe fn write_unaligned<T>(dst: *mut T, src: T) {
-    unsafe { dst[0] = src; }
+    unsafe { write(dst, src); }
 }
 
 // ───────────────────────────────────────────────────────────────────
 // NonNull<T>
 // ───────────────────────────────────────────────────────────────────
 
-/// A `*mut T` that is guaranteed non-null.
+/// A `*mut T` that is guaranteed non-null; COVARIANT in `T` (it holds a
+/// `*const T`, as Rust's), which is what makes `Box`/`Vec` covariant.
 ///
 /// Type-level "never null" invariant used inside smart pointers (`Box`, `Rc`,
 /// `Arc`, `Vec`). Construct via `new` (checked) or `new_unchecked` (unsafe).
-pub struct NonNull<T> {
-    ptr: *mut T,
+#[non_null]
+pub struct NonNull<T: ?Sized> {
+    ptr: *const T,
 }
+impl<T: ?Sized, U: ?Sized> DispatchFromDyn<NonNull<U>> for NonNull<T> {}
+impl<T: ?Sized + Unsize<U>, U: ?Sized> CoerceUnsized<NonNull<U>> for NonNull<T> {}
 
-impl<T> NonNull<T> {
+impl<T: ?Sized> NonNull<T> {
     /// Creates a `NonNull` from `ptr`; returns `None` if `ptr` is null.
     pub fn new(ptr: *mut T) -> Option<NonNull<T>> {
-        if (ptr as i64) == 0i64 {
+        if (ptr as *const u8 as i64) == 0i64 {
             return Option::None;
         }
         return Option::Some(NonNull { ptr: ptr });
@@ -263,14 +235,6 @@ impl<T> NonNull<T> {
     /// Creates a `NonNull` without checking; the caller guarantees `ptr` is non-null.
     pub unsafe fn new_unchecked(ptr: *mut T) -> NonNull<T> {
         return NonNull { ptr: ptr };
-    }
-
-    /// Returns a non-null, well-aligned sentinel pointer that owns no storage.
-    ///
-    /// The address equals `align_of::<T>()`; used for empty / zero-capacity
-    /// collections. Never dereference it.
-    pub fn dangling() -> NonNull<T> {
-        return NonNull { ptr: align_of::<T>() as *mut T };
     }
 
     /// Creates a `NonNull` from a shared reference (always non-null).
@@ -285,7 +249,7 @@ impl<T> NonNull<T> {
 
     /// Returns the raw `*mut T`; non-null, but dereferencing it still requires `unsafe`.
     pub fn as_ptr(self: NonNull<T>) -> *mut T {
-        return self.ptr;
+        return self.ptr as *mut T;
     }
 
     /// Reborrows the pointee as `&T`.
@@ -293,45 +257,64 @@ impl<T> NonNull<T> {
     /// The caller guarantees the pointee is initialized, aliasing rules hold,
     /// and the borrow does not outlive the storage.
     pub unsafe fn as_ref(&self) -> &T {
-        unsafe { return &(self.ptr)[0]; }
+        unsafe { return &*self.ptr; }
     }
 
     /// Reborrows the pointee as `&mut T`.
     ///
     /// Same contract as `as_ref`, plus the usual `&mut` exclusivity.
     pub unsafe fn as_mut(self: &mut NonNull<T>) -> &mut T {
-        unsafe { return &mut (self.ptr)[0]; }
+        unsafe { return &mut *(self.ptr as *mut T); }
     }
 
     /// Reinterprets the pointer as `NonNull<U>`, preserving the address.
     ///
     /// No alignment or validity check; bare reinterpret without provenance tracking.
     pub fn cast<U>(self: NonNull<T>) -> NonNull<U> {
-        return NonNull { ptr: self.ptr as *mut U };
+        return NonNull { ptr: self.ptr as *const u8 as *const U };
+    }
+}
+
+impl<T> NonNull<T> {
+    /// Returns a non-null, well-aligned sentinel pointer that owns no storage.
+    ///
+    /// The address equals `align_of::<T>()`; used for empty / zero-capacity
+    /// collections. Never dereference it.
+    pub fn dangling() -> NonNull<T> {
+        return NonNull { ptr: align_of::<T>() as *mut T };
     }
 
     /// Returns the pointer advanced by `count` elements (`count * sizeof::<T>()` bytes).
     ///
-    /// `count` may be negative; `add`/`sub`/`offset` mirror Rust's pointer arithmetic.
-    pub unsafe fn add(self: NonNull<T>, count: i64) -> NonNull<T> {
-        unsafe {
-            let new_ptr: *mut T = ((self.ptr as i64) + count * (sizeof::<T>() as i64)) as *mut T;
-            return NonNull { ptr: new_ptr };
-        }
+    /// `add`/`sub`/`offset` mirror Rust's pointer arithmetic.
+    pub unsafe fn add(self: NonNull<T>, count: usize) -> NonNull<T> {
+        unsafe { return NonNull { ptr: self.ptr.add(count) }; }
     }
 
     /// Returns the pointer moved back by `count` elements (`count * sizeof::<T>()` bytes).
-    pub unsafe fn sub(self: NonNull<T>, count: i64) -> NonNull<T> {
-        unsafe {
-            let new_ptr: *mut T = ((self.ptr as i64) - count * (sizeof::<T>() as i64)) as *mut T;
-            return NonNull { ptr: new_ptr };
-        }
+    pub unsafe fn sub(self: NonNull<T>, count: usize) -> NonNull<T> {
+        unsafe { return NonNull { ptr: self.ptr.sub(count) }; }
     }
 
-    /// Returns the pointer offset by `count` elements; alias of `add`.
-    pub unsafe fn offset(self: NonNull<T>, count: i64) -> NonNull<T> {
-        unsafe { return self.add(count); }
+    /// Returns the pointer offset by `count` elements (`count` may be negative).
+    pub unsafe fn offset(self: NonNull<T>, count: isize) -> NonNull<T> {
+        unsafe { return NonNull { ptr: self.ptr.offset(count) }; }
     }
+}
+
+impl<T> NonNull<[T]> {
+    /// A non-null slice pointer from a data pointer and a length (Rust's `slice_from_raw_parts`).
+    pub fn slice_from_raw_parts(data: NonNull<T>, len: usize) -> NonNull<[T]> {
+        unsafe { return NonNull { ptr: logos.lang.slice::slice_from_raw_mut::<T>(data.as_ptr(), len) as *mut [T] }; }
+    }
+
+    /// The length of the slice this points to.
+    pub fn len(self: NonNull<[T]>) -> usize {
+        unsafe { return (&*self.ptr).len(); }
+    }
+
+    /// Whether the slice this points to is empty.
+    pub fn is_empty(self: NonNull<[T]>) -> bool { return self.len() == 0; }
 }
 
 // Rust's `impl<T: Clone, const N: usize> Clone for [T; N]`: each element's own clone,
@@ -340,16 +323,15 @@ impl<T> NonNull<T> {
 impl<T: Clone, const N: usize> Clone for [T; N] {
     fn clone(&self) -> [T; N] {
         unsafe {
-            let sz: i64 = sizeof::<[T; N]>();
-            let raw: *mut u8 = logos.lang.mem::alloc(if sz > 0i64 { sz } else { 1i64 });
+            let raw: *mut u8 = logos.lang.alloc::alloc(Layout::new::<[T; N]>());
             let p: *mut T = raw as *mut T;
             let mut i: usize = 0usize;
             while i < N {
-                write::<T>(&mut p[i as i64] as *mut T, self[i].clone());
+                write::<T>(&mut p[i] as *mut T, self[i].clone());
                 i = i + 1usize;
             }
             let out: [T; N] = read::<[T; N]>(raw as *const [T; N]);
-            logos.lang.mem::dealloc(raw);
+            logos.lang.alloc::dealloc(raw, Layout::new::<[T; N]>());
             return out;
         }
     }

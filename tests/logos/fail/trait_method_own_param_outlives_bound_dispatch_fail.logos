@@ -1,0 +1,13 @@
+// A trait method's own `X: 'a`, called through a type parameter's bound, needs `B: 'a` of the caller.
+// rustc 1.98.1 --edition 2021: error[E0309].
+package trait_method_own_param_outlives_bound_dispatch_fail;
+use logos.std.fmt;
+static mut G: i64 = 7;
+static P: i64 = 5;
+fn g<'a>() -> &'a i64 { unsafe { &*(&raw const G) } }
+struct W<A> { a: A }
+struct S;
+trait Tk2 { fn lk<'a, X: 'a>(self, x: X) -> &'a i64; }
+impl Tk2 for S { fn lk<'a, X: 'a>(self, x: X) -> &'a i64 { g() } }
+fn go<'a, T: Tk2, B>(t: T, b: B) -> &'a i64 { t.lk(b) }
+fn main() { let p = 5i64; let r = go(S, &p); println!("{}", *r); }

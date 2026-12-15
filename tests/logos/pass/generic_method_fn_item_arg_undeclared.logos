@@ -1,0 +1,8 @@
+// Closed squeue generic_method_fn_item_arg_undeclared: a method instance whose owner is not yet
+// registered is deferred WHOLE and split by the registry once it exists (a fn item spells `__` in its owner).
+// rustc 1.98.1 --edition 2024: exit 8.
+package generic_method_fn_item_arg_undeclared;
+struct W<T> { v: T }
+impl<T> W<T> { fn new(v: T) -> W<T> { return W { v: v }; } }
+fn dbl(x: i64) -> i64 { return x * 2; }
+fn main() -> i32 { let w = W::new(dbl); return (w.v)(4) as i32; }

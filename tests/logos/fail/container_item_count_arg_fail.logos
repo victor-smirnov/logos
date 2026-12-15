@@ -1,8 +1,9 @@
-// ADR 0020 wave-0 — sema clause validation: `measure count` is nullary; an
-// argument form must be rejected at the ITEM (reconstruct_container_def),
-// naming the container. (Completeness — ordered_map requiring max(key) — is
-// Canon's verdict, a separate diagnostic; this one is pure shape.)
+// ADR 0020 wave-0 — `measure count` is nullary; an argument form must be
+// rejected at the item, naming the container. Since ADR 0048 R6 the measure
+// arity is Canon's verdict (sema records the clause's shape only).
 package test;
+
+use logos.lcm.canon.container_item;
 
 pub container Vector<T> {
     kind vector;

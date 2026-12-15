@@ -26,9 +26,10 @@
 #   `unknown tagged enum '<name>__<args>'` — the `<error>` residue was an enum
 #   argument no ctor fixed; local type inference now solves it from a later use
 #   or refuses it (E0282, as rustc does for `match Ok(..)` with no `E`).
-# res-and-or-comb-or
-#   the same, plus the `let` that consumed the missing instance being dropped.
-#   `Result__i32__F` — `F` is an unsubstituted fn-type param.
+# res-and-or-comb-or — ROW DELETED. `Result__i32__F`: a method
+#   argument's shape carried the callee's own unfixed `F` (`b.or(Ok(9))` built
+#   `Result<i32, F>`); the shape now holes it (formal_shape_), so the argument's
+#   `E` is an inference variable the expected type solves, as rustc.
 # pat_6 — ROW DELETED 2026-08-20 (#60). The cause was the bare-name struct
 #   lookup: `struct_types_.find(ps.struct_name())` keyed on `GPair`, while a
 #   generic instance is registered under `GPair$G2$u8$u16`, so the lookup MISSED
@@ -53,4 +54,3 @@
 #   KIND LIST (Void, Never). `()` is a zero-arity Tuple and an empty struct is
 #   a Struct — both zero-width. The predicate is now the structural one its
 #   sibling guard already used (`logos_to_mlir(ty)` non-null).
-res-and-or-comb-or                   4 tests/imported/pass/option-result/res-and-or-comb-or

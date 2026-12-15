@@ -17,10 +17,10 @@ fn main() -> i32 {
     rs.push(R { k: 9223372036854775808u64, n: 2i64 });
     rs.push(R { k: 5u64, n: 3i64 });
     let t: Vec<i64> = tops(rs.as_slice()).unwrap();
-    if t.len() != 1i64 || t.get(0i64) != 1i64 { return 1i32; }
+    if t.len() != 1 || t.get(0) != 1i64 { return 1i32; }
     let h: Vec<i64> = high(rs.as_slice()).unwrap();
-    if h.len() != 2i64 || h.get(0i64) != 1i64 || h.get(1i64) != 2i64 { return 2i32; }
+    if h.len() != 2 || h.get(0) != 1i64 || h.get(1) != 2i64 { return 2i32; }
     let m: Vec<u64> = seeded(rs.as_slice()).unwrap();
-    if m.len() != 3i64 || m.get(2i64) != 18446744073709551615u64 { return 3i32; }
+    if m.len() != 3 || m.get(2) != 18446744073709551615u64 { return 3i32; }
     return 0i32;
 }

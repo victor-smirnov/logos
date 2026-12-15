@@ -1,0 +1,459 @@
+// btfl_spanning — ADR 0027 S5(a): a key's value run continues across leaves.
+// A key fits a leaf; its run does not have to: rows appended past a leaf's
+// room go to leaves that hold no key, and the parent row of such a leaf has
+// CNT0 = 0 with its MAX the fill (the previous row's MAX). Checked against a
+// model (sorted keys + run lengths; value j of key k is val(k, j)) after EVERY
+// mutation:
+//   * btfl_check (fills, counts, global key order, leaf starts);
+//   * per-symbol totals; every key: find = its whole run, seek rank,
+//     select(0, i) = i + values before key i;
+//   * VLE: every row of every run read back through the global select.
+// Sections:
+//   fse     appends of runs many leaves long onto random keys, mixed with new
+//           keys (between spanning keys, and past the last key, where the
+//           descent ends in the trailing keyless leaves), batches, removals
+//           of spanning keys;
+//   edge    key 0 and key u64::MAX carry spanning runs; append to a missing
+//           key is refused; removing every key empties the tree;
+//   vle     the same over a VLE value stream (byte spans);
+//   wide    a run a hundred leaves long, removed in one call.
+package test;
+
+use logos.mem.bt.btfl;
+use logos.mem.bt.node;   // CowProfile — the node profile
+use logos.mem.pkd;
+use logos.mem.pkd.pdtbuf;
+use logos.mem.bt.memstore;
+use logos.lang.arith;
+use logos.lang.result;
+use logos.mem.collections.vec;
+use logos.mem.string;
+use logos.std.io;
+use logos.std.fmt;
+
+struct Lcg {
+    s: u64,
+}
+
+impl Lcg {
+    fn next(self: &mut Lcg) -> u64 {
+        self.s = wrapping_add::<u64>(
+            wrapping_mul::<u64>(self.s, 6364136223846793005u64),
+            1442695040888963407u64);
+        return self.s >> 33u64;
+    }
+}
+
+fn val(k: u64, j: u64) -> u64 {
+    return wrapping_add::<u64>(wrapping_mul::<u64>(k, 1000003u64), j);
+}
+
+fn span_len(k: u64, j: u64) -> u64 {
+    return 1u64 + (wrapping_add::<u64>(k, j * 7u64) % 23u64);
+}
+
+fn span_byte(k: u64, j: u64, i: u64) -> u8 {
+    return (wrapping_add::<u64>(wrapping_mul::<u64>(k, 31u64), j * 17u64 + i) % 251u64) as u8;
+}
+
+// ── the model: sorted keys, run lengths ─────────────────────────────────────
+
+struct Model {
+    mk: Vec<u64>,
+    ml: Vec<u64>,
+}
+
+fn model_find(md: &Model, k: u64) -> i64 {
+    let mut i: usize = 0;
+    while i < md.mk.len() {
+        if md.mk.get(i) == k {
+            return i as i64;
+        }
+        i = i + 1;
+    }
+    return -1i64;
+}
+
+fn model_insert(md: &mut Model, k: u64, m: u64) {
+    let n: usize = md.mk.len();
+    let mut pos: usize = 0;
+    while pos < n && md.mk.get(pos) < k {
+        pos = pos + 1;
+    }
+    let mut nk: Vec<u64> = Vec::<u64>::new();
+    let mut nl: Vec<u64> = Vec::<u64>::new();
+    let mut i: usize = 0;
+    while i < n {
+        if i == pos {
+            nk.push(k);
+            nl.push(m);
+        }
+        nk.push(md.mk.get(i));
+        nl.push(md.ml.get(i));
+        i = i + 1;
+    }
+    if pos == n {
+        nk.push(k);
+        nl.push(m);
+    }
+    md.mk = nk;
+    md.ml = nl;
+}
+
+fn model_remove(md: &mut Model, i: usize) {
+    let mut nk: Vec<u64> = Vec::<u64>::new();
+    let mut nl: Vec<u64> = Vec::<u64>::new();
+    let mut q: usize = 0;
+    while q < md.mk.len() {
+        if q != i {
+            nk.push(md.mk.get(q));
+            nl.push(md.ml.get(q));
+        }
+        q = q + 1;
+    }
+    md.mk = nk;
+    md.ml = nl;
+}
+
+fn model_longest(md: &Model) -> u64 {
+    let mut b: u64 = 0u64;
+    let mut i: usize = 0;
+    while i < md.ml.len() {
+        if md.ml.get(i) > b {
+            b = md.ml.get(i);
+        }
+        i = i + 1;
+    }
+    return b;
+}
+
+// ── tree operations in the model's terms ────────────────────────────────────
+
+fn fse_rows(k: u64, from: u64, m: u64) -> Vec<u64> {
+    let mut v: Vec<u64> = Vec::<u64>::new();
+    let mut j: u64 = 0u64;
+    while j < m {
+        v.push(val(k, from + j));
+        j = j + 1u64;
+    }
+    return v;
+}
+
+fn vle_rows(k: u64, from: u64, m: u64) -> PdtVals {
+    let mut sp: PdtVals = pdt_vals_new();
+    let mut j: u64 = 0u64;
+    while j < m {
+        let mut bytes: Vec<u8> = Vec::<u8>::new();
+        let mut b: u64 = 0u64;
+        while b < span_len(k, from + j) {
+            bytes.push(span_byte(k, from + j, b));
+            b = b + 1u64;
+        }
+        sp.push_span(bytes.as_slice());
+        j = j + 1u64;
+    }
+    return sp;
+}
+
+fn t_insert(snap: &MemorySnapshot, t: &mut Btfl<2, CowProfile>, vle: bool, k: u64, m: u64) -> bool {
+    let mut lens: Vec<u64> = Vec::<u64>::new();
+    lens.push(m);
+    if vle {
+        let none: Vec<u64> = Vec::<u64>::new();
+        return btfl_insert_entry::<2, CowProfile>(snap, t, k, &none, &lens, &vle_rows(k, 0u64, m));
+    }
+    return btfl_insert_n::<2, CowProfile>(snap, t, k, &fse_rows(k, 0u64, m), &lens);
+}
+
+fn t_append(snap: &MemorySnapshot, t: &mut Btfl<2, CowProfile>, vle: bool, k: u64, from: u64, m: u64) -> bool {
+    if vle {
+        let none: Vec<u64> = Vec::<u64>::new();
+        return btfl_append_rows::<2, CowProfile>(snap, t, k, 1u32, &none, &vle_rows(k, from, m));
+    }
+    return btfl_append_rows::<2, CowProfile>(snap, t, k, 1u32, &fse_rows(k, from, m), &pdt_vals_new());
+}
+
+// ── the check ───────────────────────────────────────────────────────────────
+
+fn check_full(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model, vle: bool) -> i32 {
+    let n: usize = md.mk.len();
+    let mut total: u64 = 0u64;
+    let mut q: usize = 0;
+    while q < n {
+        total = total + md.ml.get(q);
+        q = q + 1;
+    }
+    if btfl_count::<2, CowProfile>(t, 0u64) != n as u64 {
+        return 1i32;
+    }
+    if btfl_count::<2, CowProfile>(t, 1u64) != total {
+        return 2i32;
+    }
+    if !btfl_check::<2, CowProfile>(snap, t) {
+        return 3i32;
+    }
+    let mut before: u64 = 0u64;
+    let mut i: usize = 0;
+    while i < n {
+        let k: u64 = md.mk.get(i);
+        let len: u64 = md.ml.get(i);
+        let sk: BtflSeek = btfl_seek::<2, CowProfile>(snap, t, k);
+        if !sk.found() || sk.rank() != i as u64 {
+            return 4i32;
+        }
+        let sel: BtflLoc = btfl_select::<2, CowProfile>(snap, t, 0u64, i as u64);
+        if !sel.found() || sel.pos() != (i as u64) + before {
+            return 5i32;
+        }
+        if vle {
+            let mut j: u64 = 0u64;
+            while j < len {
+                let loc: BtflLoc = btfl_select::<2, CowProfile>(snap, t, 1u64, before + j);
+                if !loc.found() || loc.pos() != (i as u64) + 1u64 + before + j {
+                    return 6i32;
+                }
+                let row: u64 = unsafe { btfl_leaf_rank::<2, CowProfile>(loc.leaf(), loc.idx(), 1u64) };
+                if unsafe { btfl_leaf_stream_span_len::<2, CowProfile>(loc.leaf(), 1u32, row) } != span_len(k, j) {
+                    return 7i32;
+                }
+                let mut b: u64 = 0u64;
+                while b < span_len(k, j) {
+                    if unsafe { btfl_leaf_stream_span_at::<2, CowProfile>(loc.leaf(), 1u32, row, b) } != span_byte(k, j, b) {
+                        return 8i32;
+                    }
+                    b = b + 1u64;
+                }
+                j = j + 1u64;
+            }
+        } else {
+            let mut got: Vec<u64> = Vec::<u64>::new();
+            if !btfl_key_stream::<2, CowProfile>(snap, t, k, 1u32, &mut got) {
+                return 9i32;
+            }
+            if got.len() as u64 != len {
+                return 10i32;
+            }
+            let mut j: u64 = 0u64;
+            while j < len {
+                if got.get(j as usize) != val(k, j) {
+                    return 11i32;
+                }
+                j = j + 1u64;
+            }
+        }
+        before = before + len;
+        i = i + 1;
+    }
+    return 0i32;
+}
+
+// ── the randomized driver ───────────────────────────────────────────────────
+
+// One step: 0..4 append onto an existing key (runs grow past leaves), 5..6 a
+// new key with a short run, 7 a key past the last one, 8 a removal, 9 a batch
+// of two entries (FSE only; a VLE step appends instead).
+fn step(snap: &MemorySnapshot, t: &mut Btfl<2, CowProfile>, md: &mut Model, lcg: &mut Lcg,
+        vle: bool, span: u64, amax: u64) -> i32 {
+    let op: u64 = lcg.next() % 10u64;
+    let n: usize = md.mk.len();
+    if (op <= 4u64 || (op == 9u64 && vle)) && n > 0 {
+        let i: usize = (lcg.next() % (n as u64)) as usize;
+        let k: u64 = md.mk.get(i);
+        let m: u64 = 1u64 + lcg.next() % amax;
+        if !t_append(snap, t, vle, k, md.ml.get(i), m) {
+            return 31i32;
+        }
+        md.ml.set(i, md.ml.get(i) + m);
+        return 0i32;
+    }
+    if op == 8u64 && n > 0 {
+        let i: usize = (lcg.next() % (n as u64)) as usize;
+        if !btfl_remove::<2, CowProfile>(snap, t, md.mk.get(i)) {
+            return 32i32;
+        }
+        model_remove(md, i);
+        return 0i32;
+    }
+    if op == 9u64 {
+        // two adjacent odd keys between existing keys (or anywhere when sparse)
+        let k: u64 = (lcg.next() % span) * 4u64 + 1u64;
+        if model_find(md, k) >= 0i64 || model_find(md, k + 2u64) >= 0i64 {
+            return 0i32;
+        }
+        let mut buf: BtflBuf = btfl_buf_new();
+        buf.push_entry(k, &fse_rows(k, 0u64, 2u64));
+        buf.push_entry(k + 2u64, &fse_rows(k + 2u64, 0u64, 1u64));
+        if btfl_batch_insert::<CowProfile>(snap, t, &buf) == BTFL_BATCH_LANDED {
+            model_insert(md, k, 2u64);
+            model_insert(md, k + 2u64, 1u64);
+        }
+        return 0i32;
+    }
+    let mut k: u64 = (lcg.next() % span) * 2u64;
+    if op == 7u64 && n > 0 {
+        k = md.mk.get(n - 1) + 2u64;
+    }
+    let m: u64 = lcg.next() % 4u64;
+    let ok: bool = t_insert(snap, t, vle, k, m);
+    if ok == (model_find(md, k) >= 0i64) {
+        return 33i32;
+    }
+    if ok {
+        model_insert(md, k, m);
+    }
+    return 0i32;
+}
+
+fn drive(snap: &MemorySnapshot, t: &mut Btfl<2, CowProfile>, md: &mut Model, lcg: &mut Lcg,
+         vle: bool, steps: i64, span: u64, amax: u64) -> i32 {
+    let mut s: i64 = 0i64;
+    while s < steps {
+        let rc: i32 = step(snap, t, md, lcg, vle, span, amax);
+        if rc != 0i32 {
+            return rc;
+        }
+        let c: i32 = check_full(snap, t, md, vle);
+        if c != 0i32 {
+            return c;
+        }
+        s = s + 1i64;
+    }
+    return 0i32;
+}
+
+fn report(name: &str, t: &Btfl<2, CowProfile>, md: &Model) {
+    println!("{}: keys {} values {} longest run {} level {}", name, md.mk.len(),
+             btfl_count::<2, CowProfile>(t, 1u64), model_longest(md), t.level());
+}
+
+fn run_all() -> i32 {
+    let snap: MemorySnapshot = MemorySnapshot::with_id(79u64);
+
+    // fse: 768-byte leaves hold well under a hundred values; appends add up
+    // to 300 at a time
+    {
+        let mut t: Btfl<2, CowProfile> = btfl_create::<2, CowProfile>(&snap, 768u32, 1024u32);
+        let mut md: Model = Model { mk: Vec::<u64>::new(), ml: Vec::<u64>::new() };
+        let mut lcg: Lcg = Lcg { s: 0x5A11u64 };
+        let rc: i32 = drive(&snap, &mut t, &mut md, &mut lcg, false, 600i64, 400u64, 300u64);
+        if rc != 0i32 {
+            return 100i32 + rc;
+        }
+        report("fse", &t, &md);
+        btfl_drop::<2, CowProfile>(&snap, &t);
+    }
+
+    // edge: the end keys, the refusal, emptying
+    {
+        let mut t: Btfl<2, CowProfile> = btfl_create::<2, CowProfile>(&snap, 768u32, 1024u32);
+        let mut md: Model = Model { mk: Vec::<u64>::new(), ml: Vec::<u64>::new() };
+        let top: u64 = 18446744073709551615u64;
+        println!("edge: append to a missing key {}", t_append(&snap, &mut t, false, 5u64, 0u64, 3u64));
+        let ks: [u64; 3] = [0u64, 1000u64, top];
+        let mut q: usize = 0;
+        while q < 3 {
+            if !t_insert(&snap, &mut t, false, ks[q], 1u64) {
+                return 201i32;
+            }
+            model_insert(&mut md, ks[q], 1u64);
+            q = q + 1;
+        }
+        q = 0;
+        while q < 6 {
+            let i: usize = q % 3;
+            if !t_append(&snap, &mut t, false, md.mk.get(i), md.ml.get(i), 250u64) {
+                return 202i32;
+            }
+            md.ml.set(i, md.ml.get(i) + 250u64);
+            let c: i32 = check_full(&snap, &t, &md, false);
+            if c != 0i32 {
+                return 210i32 + c;
+            }
+            q = q + 1;
+        }
+        // a key between 1000 and u64::MAX lands after 1000's run
+        if !t_insert(&snap, &mut t, false, 2000u64, 2u64) {
+            return 203i32;
+        }
+        model_insert(&mut md, 2000u64, 2u64);
+        let c2: i32 = check_full(&snap, &t, &md, false);
+        if c2 != 0i32 {
+            return 230i32 + c2;
+        }
+        report("edge", &t, &md);
+        while md.mk.len() > 0 {
+            if !btfl_remove::<2, CowProfile>(&snap, &mut t, md.mk.get(0)) {
+                return 204i32;
+            }
+            model_remove(&mut md, 0);
+            let c3: i32 = check_full(&snap, &t, &md, false);
+            if c3 != 0i32 {
+                return 250i32 + c3;
+            }
+        }
+        println!("edge: emptied level {} symbols {}", t.level(), btfl_count::<2, CowProfile>(&t, 0u64) + btfl_count::<2, CowProfile>(&t, 1u64));
+        btfl_drop::<2, CowProfile>(&snap, &t);
+    }
+
+    // vle: byte spans, 832-byte leaves
+    {
+        let mut codes: Vec<u64> = Vec::<u64>::new();
+        codes.push(BTFL_KIND_VLE);
+        let mut t: Btfl<2, CowProfile> = btfl_create_shaped::<2, CowProfile>(&snap, 832u32, 1024u32, &codes);
+        let mut md: Model = Model { mk: Vec::<u64>::new(), ml: Vec::<u64>::new() };
+        let mut lcg: Lcg = Lcg { s: 0xB17Eu64 };
+        let rc: i32 = drive(&snap, &mut t, &mut md, &mut lcg, true, 250i64, 300u64, 120u64);
+        if rc != 0i32 {
+            return 300i32 + rc;
+        }
+        report("vle", &t, &md);
+        btfl_drop::<2, CowProfile>(&snap, &t);
+    }
+
+    // wide: one run a hundred leaves long between two keys, then removed
+    {
+        let mut t: Btfl<2, CowProfile> = btfl_create::<2, CowProfile>(&snap, 768u32, 1024u32);
+        let mut md: Model = Model { mk: Vec::<u64>::new(), ml: Vec::<u64>::new() };
+        let ks: [u64; 3] = [10u64, 20u64, 30u64];
+        let mut q: usize = 0;
+        while q < 3 {
+            if !t_insert(&snap, &mut t, false, ks[q], 0u64) {
+                return 401i32;
+            }
+            model_insert(&mut md, ks[q], 0u64);
+            q = q + 1;
+        }
+        if !t_append(&snap, &mut t, false, 20u64, 0u64, 8000u64) {
+            return 402i32;
+        }
+        md.ml.set(1, 8000u64);
+        let c: i32 = check_full(&snap, &t, &md, false);
+        if c != 0i32 {
+            return 410i32 + c;
+        }
+        report("wide", &t, &md);
+        if !btfl_remove::<2, CowProfile>(&snap, &mut t, 20u64) {
+            return 403i32;
+        }
+        model_remove(&mut md, 1);
+        let c2: i32 = check_full(&snap, &t, &md, false);
+        if c2 != 0i32 {
+            return 430i32 + c2;
+        }
+        report("wide removed", &t, &md);
+        btfl_drop::<2, CowProfile>(&snap, &t);
+    }
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 {
+        return 0i32;
+    }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL btfl_spanning: diagnostic code ");
+    msg.push_i64(code as i64);
+    eprintln_string(&msg);
+    return 1i32;
+}

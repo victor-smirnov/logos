@@ -152,7 +152,7 @@ fn main() -> i64 {
         let arr2: [i64; 3] = [4i64, 5i64, 6i64];
         let mut s: &[i64] = &arr1[0..2];   // len 2
         s = &arr2[0..3];                   // rebind: len 3, new data
-        if s.len() != 3i64 { return 19; }  // len half updated
+        if s.len() != 3 { return 19; }  // len half updated
         if s[0] != 4i64 { return 20; }     // data half updated
         if s[2] != 6i64 { return 21; }
     }

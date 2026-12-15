@@ -10,4 +10,4 @@
 package k_ZqNonce9;
 struct ZqNonce9 { pub zz: i64 }
 pub const SHAPE: ZqNonce9 = @{"x": 1};
-unsafe fn main() -> i32 { let s: ZqNonce9 = SHAPE; if s.zz != 0i64 { return 2; } return 0; }
+fn main() -> i32 { unsafe { let s: ZqNonce9 = SHAPE; if s.zz != 0i64 { return 2; } return 0; } }

@@ -1,0 +1,18 @@
+// `type B = [i64]` names the unsized slice; `impl Tr for B` is `impl Tr for [i64]`
+// (rustc 1.98.1: exit 3). Data where a wrong instance differs: len*10 + first.
+package impl_for_unsized_slice_alias;
+
+type B = [i64];
+trait Tr { fn g(&self) -> i64; }
+impl Tr for B { fn g(&self) -> i64 { self.len() as i64 * 10 + self[0] } }
+fn h(x: &B) -> i64 { x.g() + x[1] }
+fn first<T: Tr + ?Sized>(x: &T) -> i64 { x.g() }
+
+fn main() -> i32 {
+    let v = [3i64, 4, 5];
+    let s: &[i64] = &v;
+    let a = s.g();
+    let b = h(&v);
+    let c = first(s);
+    (a + b + c - 100) as i32
+}

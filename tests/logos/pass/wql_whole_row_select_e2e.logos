@@ -17,13 +17,13 @@ pub deem adults(ps: &[Person]) { from ps p where p.age >= 18 select p }
 fn main() -> i32 {
     let pts: [Pt; 3] = [ Pt { x: 3i64, y: 1i64 }, Pt { x: 1i64, y: 9i64 }, Pt { x: 2i64, y: 5i64 } ];
     let f: Vec<Pt> = far(&pts[..]).unwrap();
-    if f.len() != 2i64 || f.get(0i64).x != 2i64 || f.get(1i64).x != 3i64 { return 1i32; }
+    if f.len() != 2 || f.get(0).x != 2i64 || f.get(1).x != 3i64 { return 1i32; }
     let g: Option<Pt> = first_far(&pts[..]).unwrap();
     match g { Option::Some(p) => { if p.y != 9i64 { return 2i32; } } Option::None => { return 3i32; } }
     let mut ps: Vec<Person> = Vec::<Person>::new();
     ps.push(Person { name: String::from_str("ann"), age: 30i64 });
     ps.push(Person { name: String::from_str("bob"), age: 12i64 });
     let a: Vec<Person> = adults(ps.as_slice()).unwrap();
-    if a.len() != 1i64 || !(a.borrow(0i64).name.as_str() == "ann") { return 4i32; }
+    if a.len() != 1 || !(a.borrow(0).name.as_str() == "ann") { return 4i32; }
     return 0i32;
 }

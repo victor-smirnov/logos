@@ -1,0 +1,10 @@
+// ADR 0054 R4 (D5): a pattern binding whose type is private to another package
+// (the pub field `s` of a pub struct) is refused, as rustc's type privacy does.
+package vis_type_private_binding_fail;
+
+use mylib;
+
+fn main() -> i32 {
+    let mylib.Holder { s, .. } = mylib::make_holder();
+    0
+}

@@ -23,16 +23,18 @@ bool MLIRGenImpl::ref_bind_kind(TypeRef binding_type, TypeRef payload_type,
     if (!binding_type) return false;
     // `ref v` makes sema wrap the payload in one extra Ref → count the
     // binding type's ref layers.
+    // A reference to a custom DST is one value, the {data, meta} pair (ADR 0055 D1): its layer is the
+    // payload's own, not one `ref` added (`Some(x)` of an `Option<&&S<dyn Tr>>` is a by-value binding).
     int binding_depth = 0;
     for (TypeRef w = binding_type;
          w && (w.kind() == LogosType::Kind::Ref ||
-               w.kind() == LogosType::Kind::MutRef) && w.pointee();
+               w.kind() == LogosType::Kind::MutRef) && w.pointee() && !fat_dst_(w);
          w = w.pointee())
         ++binding_depth;
     if (binding_depth == 0) return false;
     bool payload_is_ref = payload_type &&
         (payload_type.kind() == LogosType::Kind::Ref ||
-         payload_type.kind() == LogosType::Kind::MutRef);
+         payload_type.kind() == LogosType::Kind::MutRef) && !fat_dst_(payload_type);
     // A thin-ref payload folds its OWN `&` into the binding type (`ref v`
     // over `&i32` ⇒ `&&i32`); subtract those layers so only the indirection
     // ADDED by `ref` remains. Fat-ref payloads contribute 0 here and are
@@ -91,19 +93,35 @@ void MLIRGenImpl::bind_enum_payload(mlir::Value enum_ptr,
     auto evict_shapes = [&](const std::string& n) { evict_var_shapes(n); };
 
     const auto subs = pvd.subs();   // ADR 0030 S3: payload sub-patterns
-    for (size_t bi = 0; bi < bindings.size() && bi < vp->field_types.size(); ++bi) {
+    // Bindings are by payload POSITION; a `()` position has no field
+    // (field_at < 0). There a by-value binder binds nothing (a unit has no
+    // value) and a by-reference one (`ref v`, or `v` under a `&` scrutinee)
+    // refers to a zero-size place of its own.
+    for (size_t bi = 0; bi < bindings.size(); ++bi) {
+        const int fidx = vp->field_at(bi);
+        if (fidx >= int(vp->field_types.size())) break;
         if (bi < subs.size() && subs[bi]) {
-            // A position with a sub-pattern binds its names from the field's place.
-            llvm::SmallVector<mlir::LLVM::GEPArg> sfi{int32_t(0), int32_t(bi)};
+            // A position with a sub-pattern binds its names from the field's
+            // place; a `()` position has no field and its sub binds no value.
+            if (fidx < 0) continue;
+            llvm::SmallVector<mlir::LLVM::GEPArg> sfi{int32_t(0), vp->field_base + int32_t(fidx)};
             auto sfp = builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), pay_struct, pay_ptr, sfi);
-            pat_bind(subs[bi], sfp, bi < vp->logos_types.size() ? vp->logos_types[bi] : TypeRef{}, shared);
+            pat_bind(subs[bi], sfp, vp->logos_types[fidx], shared);
             continue;
         }
         if (bindings[bi] == "_") continue;
-        llvm::SmallVector<mlir::LLVM::GEPArg> fi{int32_t(0), int32_t(bi)};
-        auto fp = builder_.create<mlir::LLVM::GEPOp>(
-            loc_, ptr_type(), pay_struct, pay_ptr, fi);
-        TypeRef lt = bi < vp->logos_types.size() ? vp->logos_types[bi] : nullptr;
+        TypeRef lt = fidx >= 0 ? vp->logos_types[fidx] : TypeRef{};
+        mlir::Value fp;
+        if (fidx < 0) {
+            int unit_depth = 0;
+            if (bi >= pvd_binding_types.size() ||
+                !ref_bind_kind(TypeRef(pvd_binding_types[bi]), lt, unit_depth))
+                continue;
+            fp = create_entry_alloca(builder_.getI8Type());
+        } else {
+            llvm::SmallVector<mlir::LLVM::GEPArg> fi{int32_t(0), vp->field_base + int32_t(fidx)};
+            fp = builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), pay_struct, pay_ptr, fi);
+        }
 
         // `ref v` / `ref mut v` — sema wraps pvd_binding_types[bi] in
         // Ref/MutRef while the payload type stays bare. Bind the GEP address.
@@ -189,7 +207,7 @@ void MLIRGenImpl::bind_enum_payload(mlir::Value enum_ptr,
         if (TypeRef plt = lt ? TypeRef(lt) : TypeRef{};
             plt && (plt.kind() == LogosType::Kind::Ref ||
                     plt.kind() == LogosType::Kind::MutRef) &&
-            plt.pointee() &&
+            plt.pointee() && !fat_dst_(plt) &&
             (TypeRef(plt.pointee()).kind() == LogosType::Kind::Struct ||
              TypeRef(plt.pointee()).kind() == LogosType::Kind::ZonedStruct)) {
             auto pv = builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(), fp);
@@ -242,7 +260,7 @@ void MLIRGenImpl::bind_enum_payload(mlir::Value enum_ptr,
         // and bound `kv` to THAT — `kv.N` then read the pointer's bytes as tuple
         // data: correct for scalar elements (u64) but garbage for aggregate
         // elements (a struct field), the Option<(Struct, …)> mis-read.
-        if (lt && TypeRef(lt).kind() == LogosType::Kind::Tuple) {
+        if (tuple_like_(lt)) {
             mlir::Value bind_ptr = fp;
             {   // Copy types too, as the inline-struct case above.
                 auto tty = tuple_llvm_type(lt);
@@ -289,12 +307,11 @@ void MLIRGenImpl::bind_enum_payload(mlir::Value enum_ptr,
             added.push_back(bindings[bi]);
             continue;
         }
-        // A fat SLICE / CLOSURE payload (`Some(s)` of an `Option<&[T]>` or
+        // A fat SLICE payload (`Some(s)` of an `Option<&[T]>` or
         // `Option<&str>`) bound by value: the one binder a local of that kind
         // uses — it took the payload's ADDRESS as the value (`x` printed empty,
         // `s[0]` read a pointer).
-        if (lt && (TypeRef(lt).kind() == LogosType::Kind::Slice ||
-                   TypeRef(lt).kind() == LogosType::Kind::Closure)) {
+        if (lt && fat_dst_(lt)) {
             evict_shapes(bindings[bi]);
             bind_name_at_slot(bindings[bi], fp, lt, shared);
             added.push_back(bindings[bi]);
@@ -306,21 +323,19 @@ void MLIRGenImpl::bind_enum_payload(mlir::Value enum_ptr,
             (TypeRef(lt).kind() == LogosType::Kind::Ref ||
              TypeRef(lt).kind() == LogosType::Kind::MutRef ||
              TypeRef(lt).kind() == LogosType::Kind::Ptr) &&
-            TypeRef(lt).pointee() &&
-            TypeRef(TypeRef(lt).pointee()).kind() == LogosType::Kind::TraitObject;
-        bool is_bare_trait = lt &&
-            TypeRef(lt).kind() == LogosType::Kind::TraitObject;
+            TypeRef(lt).pointee() && dyn_pointee_of(TypeRef(lt).pointee());
+        bool is_bare_trait = lt && dyn_pointee_of(lt);
         // Inline aggregate payload (Tuple): the bytes live in
         // the payload area; the slot ADDRESS is the value (no load — loading
         // would read the first 8 bytes as the value). Mirrors the match-stmt
         // extract_payload convention.
-        bool is_inline_aggregate = lt && TypeRef(lt).kind() == LogosType::Kind::Tuple;
+        bool is_inline_aggregate = tuple_like_(lt);
         mlir::Value bound_val;
         if (is_inline_aggregate || is_bare_trait) {
             bound_val = fp;
         } else {
             bound_val = builder_.create<mlir::LLVM::LoadOp>(
-                loc_, vp->field_types[bi], fp);
+                loc_, vp->field_types[fidx], fp);
         }
         if (is_bare_trait || is_ref_to_trait) {
             TypeRef trait_t = is_bare_trait ? lt : TypeRef(lt).pointee();
@@ -333,18 +348,18 @@ void MLIRGenImpl::bind_enum_payload(mlir::Value enum_ptr,
         }
         mlir::Value alloca;
         if (shared) { auto it = shared->find(bindings[bi]); if (it != shared->end()) alloca = it->second; }
-        if (!alloca) alloca = create_entry_alloca(vp->field_types[bi]);
+        if (!alloca) alloca = create_entry_alloca(vp->field_types[fidx]);
         builder_.create<mlir::LLVM::StoreOp>(loc_, bound_val, alloca);
         evict_shapes(bindings[bi]);
         scope_[bindings[bi]] = alloca;
         let_vars_.insert(bindings[bi]);
-        var_elem_types_[bindings[bi]] = vp->field_types[bi];
+        var_elem_types_[bindings[bi]] = vp->field_types[fidx];
         // A thin `&T` payload bound by value: the slot HOLDS the reference, as
         // a `let r: &T` local's does (rule expr.place.ref-local-slot-load), so
         // a place built on the name starts at the loaded pointer. Unmarked,
         // `row[2]` over `Some(row)` of an `Option<&[i64; 4]>` indexed the slot.
         if (lt && (TypeRef(lt).kind() == LogosType::Kind::Ref || TypeRef(lt).kind() == LogosType::Kind::MutRef) &&
-            vp->field_types[bi] == ptr_type() && ref_repr_of(TypeRef(lt)) == RefReprKind::ThinPtr)
+            vp->field_types[fidx] == ptr_type() && ref_repr_of(TypeRef(lt)) == RefReprKind::ThinPtr)
             ref_slot_vars_.insert(bindings[bi]);
         added.push_back(bindings[bi]);
     }
@@ -376,6 +391,8 @@ void MLIRGenImpl::gen_stmt(lir_view::StmtRef sr) {
     // with the current fn's DISubprogram). No-op / unknown loc when debug is off.
     // Not restored afterwards — locations are hints; the next stmt re-stamps.
     if (debug_info_ && di_subprogram_) loc_ = dbg_loc(sr.line());
+    struct LineScope { uint32_t& l; uint32_t saved; ~LineScope() { l = saved; } } line_scope{cur_stmt_line_, cur_stmt_line_};
+    if (sr.line()) cur_stmt_line_ = sr.line();
     using C = lir_schema::stmt::Code;
     switch (sr.kind()) {
     case C::Let:             gen_stmt_kind(lir_view::SLetView{sr}); return;
@@ -425,7 +442,7 @@ void MLIRGenImpl::gen_stmt_kind(lir_view::SChainFieldWriteView v) { gen_chain_fi
 void MLIRGenImpl::gen_stmt_kind(lir_view::SIndexWriteView v)      { gen_index_write(v); }
 void MLIRGenImpl::gen_stmt_kind(lir_view::SFieldIndexWriteView v) { gen_field_index_write(v); }
 void MLIRGenImpl::gen_stmt_kind(lir_view::SExprStmtView v) {
-    if (!v.expr()) return;
+    if (!v.expr()) return lir_missing_("expression statement");
     // Silent-drop guard (mlir-gen hardening). An expression evaluated purely
     // for effect is the ONLY place where a null gen_expr result is discarded
     // wholesale. That discard silently swallowed two miscompiles this week
@@ -580,15 +597,17 @@ void MLIRGenImpl::index_bounds_check(mlir::Value idx, TypeRef idx_t, mlir::Value
     builder_.setInsertionPointToStart(cont_block);
 }
 
-mlir::Value MLIRGenImpl::array_len_of_type(TypeRef t) {
+mlir::Value MLIRGenImpl::array_len_of_type(TypeRef t, mlir::Value storage) {
     if (!t) return nullptr;
     TypeRef a(t);
     if ((a.kind() == LogosType::Kind::Ref || a.kind() == LogosType::Kind::MutRef) && a.pointee())
         a = a.pointee();
-    // A length of 0 is also the intrinsics' "retyped by mono" placeholder
-    // (field_types_of / args_of build `[Type; 0]` and the local keeps it), so
-    // it states no bound.
-    if (a.kind() != LogosType::Kind::Array || !a.arr_size_var().empty() || a.arr_size() == 0) return nullptr;
+    if (a.kind() != LogosType::Kind::Array) return nullptr;
+    // The storage's own extent first: a metaprogram intrinsic's result is typed
+    // `[Type; 0]` until mono sizes the value, and the local keeps that type
+    // while its slot holds the real elements.
+    if (auto n = array_len_of_alloca(storage)) return n;
+    if (!a.arr_size_var().empty()) return nullptr;
     return builder_.create<mlir::arith::ConstantIntOp>(loc_, (int64_t)a.arr_size(), 64);
 }
 
@@ -604,7 +623,7 @@ mlir::Value MLIRGenImpl::array_len_of_alloca(mlir::Value base) {
     auto al = base.getDefiningOp<mlir::LLVM::AllocaOp>();
     if (!al) return nullptr;
     auto at = mlir::dyn_cast<mlir::LLVM::LLVMArrayType>(al.getElemType());
-    if (!at || at.getNumElements() == 0) return nullptr;
+    if (!at) return nullptr;
     return builder_.create<mlir::arith::ConstantIntOp>(loc_, (int64_t)at.getNumElements(), 64);
 }
 
@@ -613,17 +632,6 @@ bool MLIRGenImpl::value_needs_drop(TypeRef ty) {
     if (!ty) return false;
     auto k = TypeRef(ty).kind();
     if (k == K::Ref || k == K::MutRef || k == K::Ptr) return false;
-    // An owning Box<dyn Trait> (value fat-pair, heap-owned data) is droppable;
-    // a borrowed &dyn is not. Distinguished by the type's owning bit.
-    if (k == K::TraitObject) return TypeRef(ty).owning_trait_object();
-    // An owning `Box<[T]>` slice owns its heap buffer (free it; drop elements);
-    // a borrowed `&[T]` is not droppable. Distinguished by the slice owning bit.
-    if (k == K::Slice) return TypeRef(ty).owning_slice();
-    // An owning `Box<Foo>` custom-DST owns its heap block; a borrowed `&Foo` not.
-    if (k == K::DstRef) return TypeRef(ty).owning_dst();
-    // A closure value that owns its heap env (a returned `impl Fn*`): its env
-    // glue drops the captures and frees the env.
-    if (k == K::Closure && TypeRef(ty).closure_owns_env()) return true;
     if (k == K::Struct || k == K::ZonedStruct) {
         std::string name = concrete_struct_name(ty);
         // #123 — `#[no_auto_drop]` MEANS NO AUTO DROP AT ANY STORAGE SITE, and
@@ -665,339 +673,122 @@ bool MLIRGenImpl::value_needs_drop(TypeRef ty) {
                 if (value_needs_drop(f.type(pool_impl()))) return true;
         return false;
     }
-    if (k == K::Tuple) {
-        for (auto e : TypeRef(ty).tuple_elems()) if (value_needs_drop(e)) return true;
+    if (k == K::Tuple || k == K::Closure) {   // ADR 0053 D5: a closure owns its by-value fields
+        for (auto e : tuple_like_elems_(ty)) if (value_needs_drop(e)) return true;
         return false;
     }
     if (k == K::Enum) {
         std::string ename(TypeRef(ty).enum_name());
-        if (!resolve_drop_symbol(ename, TypeRef(ty).pkg_name()).empty()) return true;
+        if (!resolve_drop_symbol(enum_drop_key_(ty), TypeRef(ty).pkg_name()).empty()) return true;
         if (auto* te = resolve_tagged_enum(ename, ty))
             for (auto& vp : te->variants)
                 for (auto ft : vp.logos_types) if (value_needs_drop(ft)) return true;
         return false;
     }
     if (k == K::Array) return value_needs_drop(TypeRef(ty).elem());
-    // NOTE: Closure is deliberately NOT reported as needs-drop here. A closure
-    // value held in a struct field / iterator adapter (MapIter etc.) is stored
-    // BY POINTER (one indirection), so a recursive struct-field drop would
-    // misinterpret the 8-byte pointer slot as a {fn,env} pair and crash. The
-    // closure drop is driven NARROWLY: only the owning `Box<Closure>` path
-    // (Box<T>::drop's `let _inner: T = p[0]`, T=Closure, where _inner's value
-    // is a direct pointer to the {fn,env} pair) invokes gen_drop_value(Closure)
-    // — see mono_clone's __typevar_pending__drop Closure branch + SDrop.
     return false;
 }
 
-void MLIRGenImpl::gen_drop_dyn_in_place(mlir::Value fat_ptr) {
-    if (!fat_ptr) return;
-    auto dyn_struct = dyn_llvm_type();
-    if (fat_ptr.getType() == dyn_struct) fat_ptr = spill_to_alloca(fat_ptr);
-    if (fat_ptr.getType() != ptr_type()) return;
-    auto void_t = mlir::LLVM::LLVMVoidType::get(builder_.getContext());
-    auto fn_t   = mlir::LLVM::LLVMFunctionType::get(void_t, {ptr_type()});
-    // data = pair->field0, vtable = pair->field1
-    llvm::SmallVector<mlir::LLVM::GEPArg> di{int32_t(0), int32_t(0)};
-    auto dpp  = builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), dyn_struct, fat_ptr, di);
-    auto data = builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(), dpp);
-    // Null-guard (a moved-from / zeroed handle).
-    auto null = builder_.create<mlir::LLVM::ZeroOp>(loc_, ptr_type());
-    auto nn = builder_.create<mlir::LLVM::ICmpOp>(
-        loc_, mlir::LLVM::ICmpPredicate::ne, data, null);
-    auto* region = builder_.getBlock()->getParent();
-    auto* then_blk = new mlir::Block();
-    auto* cont_blk = new mlir::Block();
-    region->push_back(then_blk);
-    region->push_back(cont_blk);
-    builder_.create<mlir::cf::CondBranchOp>(loc_, nn, then_blk, cont_blk);
-    builder_.setInsertionPointToStart(then_blk);
-    llvm::SmallVector<mlir::LLVM::GEPArg> vi{int32_t(0), int32_t(1)};
-    auto vpp    = builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), dyn_struct, fat_ptr, vi);
-    auto vtable = builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(), vpp);
-    auto slot0  = builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(), vtable);
-    llvm::SmallVector<mlir::Value> ops{slot0, data};
-    builder_.create<mlir::LLVM::CallOp>(loc_, fn_t, mlir::FlatSymbolRefAttr{},
-                                        mlir::ValueRange(ops));
-    builder_.create<mlir::cf::BranchOp>(loc_, cont_blk);
-    builder_.setInsertionPointToStart(cont_blk);
+static bool split_skip_paths(const std::set<std::string>* paths, const std::string& seg,
+                             std::set<std::string>& child_out);
+
+bool MLIRGenImpl::value_needs_drop_in_place_(TypeRef t) {
+    using K = LogosType::Kind;
+    const K k = t ? t.kind() : K::Void;
+    if (k == K::UnsizedDyn) return true;
+    if (is_len_pointee(t)) return seq_elem_of(t) && value_needs_drop(seq_elem_of(t));
+    if (pointee_meta_(t) == logos::compiler::layout::Meta::Thin) return value_needs_drop(t);
+    auto sv = struct_instance_(t);
+    if (!sv.valid() || sv.fields().empty()) return true;
+    auto fs = sv.fields();
+    for (size_t f = 0; f + 1 < fs.size(); ++f) if (value_needs_drop(TypeRef(fs[f].type(pool_impl())))) return true;
+    return value_needs_drop_in_place_(TypeRef(fs.back().type(pool_impl())));
 }
 
-void MLIRGenImpl::gen_drop_owning_dyn_handle(mlir::Value fat_ptr,
-                                             TypeRef::OwningKind kind) {
-    if (!fat_ptr) return;
-    // Owning smart-pointer dyn = VALUE fat-pair {data,vtable} stored INLINE;
-    // `fat_ptr` points at that 16-byte pair. vtable[0]=drop_in_place(T),
-    // vtable[1]=size_of_T, vtable[2]=align_of_T (ptr-encoded). Release is
-    // kind-specific:
-    //   Box → drop_in_place(data) + free(data).
-    //   Rc/Arc → recover RcInner = data − round_up(4, align); decrement strong
-    //     (Arc: atomic); at the last reference → drop_in_place(data) + free(RcInner).
-    auto dyn_struct = dyn_llvm_type();
-    // The binding may be a POINTER to the inline fat pair or the fat-pair VALUE
-    // in SSA (`let b = make()` returning {data,vtable} by value) — spill so the
-    // GEP-based field reads work uniformly.
-    if (fat_ptr.getType() == dyn_struct)
-        fat_ptr = spill_to_alloca(fat_ptr);
-    if (fat_ptr.getType() != ptr_type()) return;
-
-    auto i32_t  = builder_.getI32Type();
-    auto i64_t  = builder_.getI64Type();
-    auto void_t = mlir::LLVM::LLVMVoidType::get(builder_.getContext());
-    auto fn_t   = mlir::LLVM::LLVMFunctionType::get(void_t, {ptr_type()});
-
-    // data = pair->field0, vtable = pair->field1
-    llvm::SmallVector<mlir::LLVM::GEPArg> di{int32_t(0), int32_t(0)};
-    auto dpp = builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), dyn_struct, fat_ptr, di);
-    auto data = builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(), dpp);
-
-    // Null-guard data (a moved-from handle is null).
-    auto null = builder_.create<mlir::LLVM::ZeroOp>(loc_, ptr_type());
-    auto nn = builder_.create<mlir::LLVM::ICmpOp>(
-        loc_, mlir::LLVM::ICmpPredicate::ne, data, null);
-    auto* region = builder_.getBlock()->getParent();
-    auto* then_blk = new mlir::Block();
-    auto* cont_blk = new mlir::Block();
-    region->push_back(then_blk);
-    region->push_back(cont_blk);
-    builder_.create<mlir::cf::CondBranchOp>(loc_, nn, then_blk, cont_blk);
-    builder_.setInsertionPointToStart(then_blk);
-
-    llvm::SmallVector<mlir::LLVM::GEPArg> vi{int32_t(0), int32_t(1)};
-    auto vpp = builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), dyn_struct, fat_ptr, vi);
-    auto vtable = builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(), vpp);
-
-    // drop_in_place(data) — the concrete destructor (vtable slot 0).
-    auto run_drop_in_place = [&]() {
-        auto slot0 = builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(), vtable);
-        llvm::SmallVector<mlir::Value> ops{slot0, data};
-        builder_.create<mlir::LLVM::CallOp>(loc_, fn_t, mlir::FlatSymbolRefAttr{},
-                                            mlir::ValueRange(ops));
-    };
-
-    if (kind == TypeRef::OwningKind::Box) {
-        run_drop_in_place();
-        call_free(data);                  // single heap block = the boxed concrete
-        builder_.create<mlir::cf::BranchOp>(loc_, cont_blk);
-        builder_.setInsertionPointToStart(cont_blk);
+// ADR 0055 D6, rustc's `drop_in_place` by `pointee_meta`: drop the place of type `t` at `data` (`meta`, the i64
+// metadata of an unsized `t`): a sized value's glue; a slice's elements; a `dyn`'s vtable slot 0; a custom DST's
+// prefix fields, then its tail at the tail's alignment (run time for a `dyn` tail), recursively. `skips`: the paths
+// moved out of the place. Frees nothing: a Box's `Drop` frees.
+void MLIRGenImpl::gen_drop_in_place_(mlir::Value data, TypeRef t, mlir::Value meta, const std::set<std::string>* skips) {
+    using K = LogosType::Kind;
+    if (!data || !t) return;
+    const K k = t.kind();
+    auto i64t = builder_.getI64Type();
+    auto c = [&](int64_t n) -> mlir::Value { return builder_.create<mlir::arith::ConstantIntOp>(loc_, n, 64); };
+    if (!meta) { gen_drop_value(data, t, /*run_user_drop=*/true, skips); return; }
+    if (meta.getType() == ptr_type()) meta = builder_.create<mlir::LLVM::PtrToIntOp>(loc_, i64t, meta);
+    if (k == K::UnsizedDyn) {
+        auto vt = builder_.create<mlir::LLVM::IntToPtrOp>(loc_, ptr_type(), meta);
+        auto fn_t = mlir::LLVM::LLVMFunctionType::get(mlir::LLVM::LLVMVoidType::get(builder_.getContext()), {ptr_type()});
+        llvm::SmallVector<mlir::Value> ops{builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(), vt), data};
+        builder_.create<mlir::LLVM::CallOp>(loc_, fn_t, mlir::FlatSymbolRefAttr{}, mlir::ValueRange(ops));
         return;
     }
-
-    // Rc/Arc: RcInner = { i32/AtomicI32 strong, i32/AtomicI32 weak, T val }. val
-    // sits at offsetof = round_up(8, align(T)) (two counters); recover the block
-    // start from data. align = vtable[2] (ptr-encoded usize) → ptrtoint.
-    // NOTE: this Rc<dyn>/Arc<dyn> path frees on strong==0 (no weak bookkeeping);
-    // Weak<dyn Trait> is a bounded follow-up — Weak is fully supported for
-    // concrete Rc<T>/Arc<T>.
-    llvm::SmallVector<mlir::LLVM::GEPArg> ai{int32_t(2)};
-    auto app   = builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), ptr_type(), vtable, ai);
-    auto alignp = builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(), app);
-    auto align  = builder_.create<mlir::LLVM::PtrToIntOp>(loc_, i64_t, alignp);
-    // off = (8 + align - 1) & ~(align - 1) = (7 + align) & ~(align - 1)
-    auto c3   = builder_.create<mlir::arith::ConstantIntOp>(loc_, 7, 64);
-    auto cN1  = builder_.create<mlir::arith::ConstantIntOp>(loc_, -1, 64);
-    auto a3   = builder_.create<mlir::arith::AddIOp>(loc_, align, c3);
-    auto am1  = builder_.create<mlir::arith::AddIOp>(loc_, align, cN1);
-    auto mask = builder_.create<mlir::arith::XOrIOp>(loc_, am1, cN1);  // ~(align-1)
-    auto off  = builder_.create<mlir::arith::AndIOp>(loc_, a3, mask);
-    mlir::Value data_i = builder_.create<mlir::LLVM::PtrToIntOp>(loc_, i64_t, data);
-    mlir::Value inner_i = builder_.create<mlir::arith::SubIOp>(loc_, data_i, off);
-    mlir::Value inner = builder_.create<mlir::LLVM::IntToPtrOp>(loc_, ptr_type(), inner_i);
-
-    // Decrement strong (i32 at inner, offset 0). is_last = reached zero.
-    mlir::Value is_last;
-    if (kind == TypeRef::OwningKind::Arc) {
-        auto one32 = builder_.create<mlir::arith::ConstantIntOp>(loc_, 1, 32);
-        auto prev = builder_.create<mlir::LLVM::AtomicRMWOp>(
-            loc_, mlir::LLVM::AtomicBinOp::sub, inner, one32,
-            mlir::LLVM::AtomicOrdering::seq_cst);
-        auto one32b = builder_.create<mlir::arith::ConstantIntOp>(loc_, 1, 32);
-        is_last = builder_.create<mlir::LLVM::ICmpOp>(
-            loc_, mlir::LLVM::ICmpPredicate::eq, prev, one32b);  // old == 1 → now 0
-    } else {
-        auto cur = builder_.create<mlir::LLVM::LoadOp>(loc_, i32_t, inner);
-        auto one32 = builder_.create<mlir::arith::ConstantIntOp>(loc_, 1, 32);
-        auto dec = builder_.create<mlir::arith::SubIOp>(loc_, cur, one32);
-        builder_.create<mlir::LLVM::StoreOp>(loc_, dec, inner);
-        auto zero32 = builder_.create<mlir::arith::ConstantIntOp>(loc_, 0, 32);
-        is_last = builder_.create<mlir::LLVM::ICmpOp>(
-            loc_, mlir::LLVM::ICmpPredicate::eq, dec, zero32);
-    }
-
-    auto* last_blk = new mlir::Block();
-    region->push_back(last_blk);
-    builder_.create<mlir::cf::CondBranchOp>(loc_, is_last, last_blk, cont_blk);
-    builder_.setInsertionPointToStart(last_blk);
-    run_drop_in_place();   // drop T
-    call_free(inner);      // free the whole RcInner block
-    builder_.create<mlir::cf::BranchOp>(loc_, cont_blk);
-    builder_.setInsertionPointToStart(cont_blk);
-}
-
-void MLIRGenImpl::gen_drop_owning_dst(mlir::Value dst_ptr, TypeRef ty) {
-    using K = LogosType::Kind;
-    if (!dst_ptr) return;
-    auto stype = slice_llvm_type();   // DstRef value = {data, len} (slice repr)
-    // A DstRef local is an alloca-binding (logos_to_mlir(DstRef)=ptr): `dst_ptr`
-    // is an alloca holding the DstRef VALUE, which is a pointer to the 16-byte
-    // {data,len} storage. Load once to reach that storage. (A by-VALUE fat pair
-    // in SSA is spilled instead.)
-    if (dst_ptr.getType() == stype) {
-        dst_ptr = spill_to_alloca(dst_ptr);
-    } else if (dst_ptr.getType() == ptr_type()) {
-        dst_ptr = builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(), dst_ptr);
-    }
-    if (dst_ptr.getType() != ptr_type()) return;
-    auto i64_t = builder_.getI64Type();
-    llvm::SmallVector<mlir::LLVM::GEPArg> i0{int32_t(0), int32_t(0)};
-    llvm::SmallVector<mlir::LLVM::GEPArg> i1{int32_t(0), int32_t(1)};
-    auto data = builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(),
-        builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), stype, dst_ptr, i0));
-    auto len = builder_.create<mlir::LLVM::LoadOp>(loc_, i64_t,
-        builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), stype, dst_ptr, i1));
-    auto null = builder_.create<mlir::LLVM::ZeroOp>(loc_, ptr_type());
-    auto nn = builder_.create<mlir::LLVM::ICmpOp>(
-        loc_, mlir::LLVM::ICmpPredicate::ne, data, null);
-    auto* region   = builder_.getBlock()->getParent();
-    auto* then_blk = new mlir::Block();   // data != null: drop members
-    auto* free_blk = new mlir::Block();   // free the heap block
-    auto* cont_blk = new mlir::Block();
-    region->push_back(then_blk);
-    region->push_back(free_blk);
-    region->push_back(cont_blk);
-    builder_.create<mlir::cf::CondBranchOp>(loc_, nn, then_blk, cont_blk);
-    builder_.setInsertionPointToStart(then_blk);
-
-    // `data` points at the struct base (prefix fields at their layout offsets,
-    // the tail slice at the last field). Drop droppable prefix fields + tail
-    // elements; control then reaches free_blk which releases the whole block.
-    // #60: `struct_name()` is the BARE, UNFOLDED base name — it drops the pkg,
-    // the `$M<fp>` ambiguous-name fold AND the `$G<n>$…` generic-instance
-    // suffix, so this drop glue could pick a same-named foreign struct's field
-    // list (wrong droppable set). Qualified first, bare last (find_struct_*_it).
-    std::string name(TypeRef(ty).struct_name());
-    auto sdit = find_struct_def_it(ty);
-    if (sdit == all_struct_defs_.end()) sdit = all_struct_defs_.find(name);
-    auto sit  = find_struct_it(ty);
-    if (sit == struct_types_.end()) sit = struct_types_.find(name);
-    if (sdit != all_struct_defs_.end() && sit != struct_types_.end() &&
-        !sdit->second.fields().empty()) {
-        auto def   = sdit->second;
-        auto fields = def.fields();
-        auto& info = sit->second;
-        size_t last = fields.size() - 1;
-        for (size_t i = 0; i < last; ++i) {
-            TypeRef ft(fields[i].type(pool_impl()));
-            if (!ft) continue;
-            auto fk = TypeRef(ft).kind();
-            if (fk == K::Ref || fk == K::MutRef || fk == K::Ptr) continue;
-            if (!value_needs_drop(ft)) continue;
-            if (auto fp = gep_field(data, info, std::string(fields[i].name())))
-                gen_drop_value(fp, ft);
-        }
-        // Tail: last field is the unsized slice; drop its elements (runtime len).
-        TypeRef tailt(fields[last].type(pool_impl()));
-        TypeRef et = tailt ? TypeRef(tailt).elem() : TypeRef{};
-        if (et && value_needs_drop(et)) {
-            if (auto base = gep_field(data, info, std::string(fields[last].name()))) {
-                uint64_t stride = layout_of(et).size; if (!stride) stride = 1;
-                auto strideC = builder_.create<mlir::arith::ConstantIntOp>(loc_, (int64_t)stride, 64);
-                auto* cond_blk = new mlir::Block();
-                auto* body_blk = new mlir::Block();
-                cond_blk->addArgument(i64_t, loc_);
-                region->push_back(cond_blk);
-                region->push_back(body_blk);
-                auto zero = builder_.create<mlir::arith::ConstantIntOp>(loc_, 0, 64);
-                builder_.create<mlir::cf::BranchOp>(loc_, cond_blk, mlir::ValueRange{zero});
-                builder_.setInsertionPointToStart(cond_blk);
-                auto iv = cond_blk->getArgument(0);
-                auto ltc = builder_.create<mlir::LLVM::ICmpOp>(
-                    loc_, mlir::LLVM::ICmpPredicate::slt, iv, len);
-                builder_.create<mlir::cf::CondBranchOp>(
-                    loc_, ltc, body_blk, mlir::ValueRange{}, free_blk, mlir::ValueRange{});
-                builder_.setInsertionPointToStart(body_blk);
-                auto off = builder_.create<mlir::arith::MulIOp>(loc_, iv, strideC);
-                llvm::SmallVector<mlir::LLVM::GEPArg> ei{off.getResult()};
-                auto ep = builder_.create<mlir::LLVM::GEPOp>(
-                    loc_, ptr_type(), builder_.getI8Type(), base, ei);
-                gen_drop_value(ep, et);
-                auto one = builder_.create<mlir::arith::ConstantIntOp>(loc_, 1, 64);
-                auto inc = builder_.create<mlir::arith::AddIOp>(loc_, iv, one);
-                builder_.create<mlir::cf::BranchOp>(loc_, cond_blk, mlir::ValueRange{inc.getResult()});
-            }
-        }
-    }
-    // Whatever member-drop path we took, fall through to free (unless the tail
-    // loop already wired its exit straight to free_blk).
-    if (!is_terminated(builder_.getBlock()))
-        builder_.create<mlir::cf::BranchOp>(loc_, free_blk);
-    builder_.setInsertionPointToStart(free_blk);
-    call_free(data);
-    builder_.create<mlir::cf::BranchOp>(loc_, cont_blk);
-    builder_.setInsertionPointToStart(cont_blk);
-}
-
-void MLIRGenImpl::gen_drop_owning_slice(mlir::Value slice_ptr, TypeRef ty) {
-    if (!slice_ptr) return;
-    auto stype = slice_llvm_type();   // { ptr, i64 }
-    if (slice_ptr.getType() == stype) slice_ptr = spill_to_alloca(slice_ptr);
-    if (slice_ptr.getType() != ptr_type()) return;
-    auto i64_t = builder_.getI64Type();
-    // data = field0, len = field1.
-    llvm::SmallVector<mlir::LLVM::GEPArg> i0{int32_t(0), int32_t(0)};
-    llvm::SmallVector<mlir::LLVM::GEPArg> i1{int32_t(0), int32_t(1)};
-    auto data = builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(),
-        builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), stype, slice_ptr, i0));
-    auto len = builder_.create<mlir::LLVM::LoadOp>(loc_, i64_t,
-        builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), stype, slice_ptr, i1));
-    // Null-guard (a moved-from slice is null).
-    auto null = builder_.create<mlir::LLVM::ZeroOp>(loc_, ptr_type());
-    auto nn = builder_.create<mlir::LLVM::ICmpOp>(
-        loc_, mlir::LLVM::ICmpPredicate::ne, data, null);
-    auto* region = builder_.getBlock()->getParent();
-    auto* then_blk = new mlir::Block();
-    auto* cont_blk = new mlir::Block();
-    region->push_back(then_blk);
-    region->push_back(cont_blk);
-    builder_.create<mlir::cf::CondBranchOp>(loc_, nn, then_blk, cont_blk);
-    builder_.setInsertionPointToStart(then_blk);
-
-    TypeRef et = TypeRef(ty).elem();
-    if (et && value_needs_drop(et)) {
-        // Runtime loop: for i in [0,len) drop element at data + i*stride.
+    if (is_len_pointee(t)) {
+        TypeRef et = seq_elem_of(t);
+        if (!et || !value_needs_drop(et)) return;
         uint64_t stride = layout_of(et).size; if (!stride) stride = 1;
-        auto strideC = builder_.create<mlir::arith::ConstantIntOp>(loc_, (int64_t)stride, 64);
+        auto* region = builder_.getBlock()->getParent();
         auto* cond_blk = new mlir::Block();
         auto* body_blk = new mlir::Block();
         auto* exit_blk = new mlir::Block();
-        cond_blk->addArgument(i64_t, loc_);
+        cond_blk->addArgument(i64t, loc_);
         region->push_back(cond_blk);
         region->push_back(body_blk);
         region->push_back(exit_blk);
-        auto zero = builder_.create<mlir::arith::ConstantIntOp>(loc_, 0, 64);
-        builder_.create<mlir::cf::BranchOp>(loc_, cond_blk, mlir::ValueRange{zero});
+        builder_.create<mlir::cf::BranchOp>(loc_, cond_blk, mlir::ValueRange{c(0)});
         builder_.setInsertionPointToStart(cond_blk);
         auto iv = cond_blk->getArgument(0);
-        auto lt = builder_.create<mlir::LLVM::ICmpOp>(
-            loc_, mlir::LLVM::ICmpPredicate::slt, iv, len);
-        builder_.create<mlir::cf::CondBranchOp>(
-            loc_, lt, body_blk, mlir::ValueRange{}, exit_blk, mlir::ValueRange{});
+        auto lt = builder_.create<mlir::LLVM::ICmpOp>(loc_, mlir::LLVM::ICmpPredicate::slt, iv, meta);
+        builder_.create<mlir::cf::CondBranchOp>(loc_, lt, body_blk, mlir::ValueRange{}, exit_blk, mlir::ValueRange{});
         builder_.setInsertionPointToStart(body_blk);
-        auto off = builder_.create<mlir::arith::MulIOp>(loc_, iv, strideC);
-        llvm::SmallVector<mlir::LLVM::GEPArg> ei{off.getResult()};
-        auto ep = builder_.create<mlir::LLVM::GEPOp>(
-            loc_, ptr_type(), builder_.getI8Type(), data, ei);
-        gen_drop_value(ep, et);
-        auto one = builder_.create<mlir::arith::ConstantIntOp>(loc_, 1, 64);
-        auto inc = builder_.create<mlir::arith::AddIOp>(loc_, iv, one);
-        builder_.create<mlir::cf::BranchOp>(loc_, cond_blk, mlir::ValueRange{inc.getResult()});
+        llvm::SmallVector<mlir::LLVM::GEPArg> ei{builder_.create<mlir::arith::MulIOp>(loc_, iv, c(int64_t(stride))).getResult()};
+        gen_drop_value(builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), builder_.getI8Type(), data, ei), et);
+        builder_.create<mlir::cf::BranchOp>(loc_, cond_blk, mlir::ValueRange{builder_.create<mlir::arith::AddIOp>(loc_, iv, c(1)).getResult()});
         builder_.setInsertionPointToStart(exit_blk);
-        call_free(data);
-        builder_.create<mlir::cf::BranchOp>(loc_, cont_blk);
-    } else {
-        call_free(data);
-        builder_.create<mlir::cf::BranchOp>(loc_, cont_blk);
+        return;
     }
-    builder_.setInsertionPointToStart(cont_blk);
+    auto sv = struct_instance_(t);
+    if (!sv.valid() || sv.fields().empty()) { bug_printf("drop_in_place: no instance of `%s`", type_str(t).c_str()); return; }
+    // The struct's own `Drop::drop` first, its `&mut self` the {data, meta} pair, as a sized struct's glue.
+    auto ta = t.type_args();
+    if (auto ds = resolve_drop_symbol(concrete_struct_name_raw(t.struct_name(), std::vector<TypeRef>(ta.begin(), ta.end()),
+                                                               std::string(t.pkg_name())), t.pkg_name()); !ds.empty())
+        if (auto fn = find_func_op(builder_.getBlock()->getParent()->getParentOfType<mlir::ModuleOp>(), ds)) {
+            auto st = slice_llvm_type();
+            auto pair = create_entry_alloca(st);
+            llvm::SmallVector<mlir::LLVM::GEPArg> p0{int32_t(0), int32_t(0)}, p1{int32_t(0), int32_t(1)};
+            builder_.create<mlir::LLVM::StoreOp>(loc_, data, builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), st, pair, p0));
+            builder_.create<mlir::LLVM::StoreOp>(loc_, meta, builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), st, pair, p1));
+            builder_.create<mlir::func::CallOp>(loc_, fn, mlir::ValueRange{pair});
+        }
+    auto fs = sv.fields();
+    std::vector<Layout> ml;
+    for (size_t f = 0; f + 1 < fs.size(); ++f) ml.push_back(layout_of(TypeRef(fs[f].type(pool_impl()))));
+    namespace lay = logos::compiler::layout;
+    const auto shape = lay::agg_shape(sv.repr_transparent(), sv.is_union(), fs.size());
+    std::vector<uint64_t> offs(ml.size(), 0);
+    lay::aggregate_layout(shape, std::span<const Layout>(ml), offs);
+    for (size_t f = 0; f + 1 < fs.size(); ++f) {
+        TypeRef ft(fs[f].type(pool_impl()));
+        std::set<std::string> child;
+        if (!value_needs_drop(ft) || split_skip_paths(skips, std::string(fs[f].name()), child)) continue;
+        llvm::SmallVector<mlir::LLVM::GEPArg> fi{int32_t(offs[f])};
+        gen_drop_value(builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), builder_.getI8Type(), data, fi), ft,
+                       /*run_user_drop=*/true, child.empty() ? nullptr : &child);
+    }
+    TypeRef tail(fs.back().type(pool_impl()));
+    std::set<std::string> child;
+    if (split_skip_paths(skips, std::string(fs.back().name()), child)) return;
+    auto sa = size_align_of_val_(tail, meta);
+    if (!sa) { bug_printf("drop_in_place: no layout for `%s`", type_str(tail).c_str()); return; }
+    const uint64_t end = lay::member_offset_after(shape, std::span<const Layout>(ml), {0, 1});
+    auto off = builder_.create<mlir::arith::AndIOp>(loc_,
+        builder_.create<mlir::arith::AddIOp>(loc_, c(int64_t(end) - 1), sa->second),
+        builder_.create<mlir::arith::SubIOp>(loc_, c(0), sa->second));
+    llvm::SmallVector<mlir::LLVM::GEPArg> ti{off.getResult()};
+    gen_drop_in_place_(builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), builder_.getI8Type(), data, ti), tail, meta,
+                       child.empty() ? nullptr : &child);
 }
 
 // (Removed gen_clone_owning_dyn: the B3 stage-2b flip made Rc<dyn>/Arc<dyn>
@@ -1021,54 +812,13 @@ static bool split_skip_paths(const std::set<std::string>* paths,
     return false;
 }
 
-bool MLIRGenImpl::gen_drop_box_after_deref_move(mlir::Value box_slot, TypeRef ty,
-                                                const std::set<std::string>& paths) {
-    if (!is_stdlib_box(ty) || TypeRef(ty).type_args().size() != 1) return false;
-    std::set<std::string> under;
-    bool whole = false;
-    for (auto& p : paths) {
-        if (p == "*") whole = true;
-        else if (p.size() > 2 && p.compare(0, 2, "*.") == 0) under.emplace(p.substr(2));
-    }
-    if (!whole && under.empty()) return false;
-    mlir::Value heap = builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(), box_slot);
-    if (!whole) gen_drop_value(heap, TypeRef(ty).type_args()[0], /*run_user_drop=*/true, &under);
-    ensure_malloc_free(builder_.getBlock()->getParent()->getParentOfType<mlir::ModuleOp>());
-    call_free(heap);
-    return true;
-}
-
 void MLIRGenImpl::gen_drop_value(mlir::Value value_ptr, TypeRef ty, bool run_user_drop,
                                  const std::set<std::string>* skip_paths) {
     using K = LogosType::Kind;
     if (!value_ptr || !ty) return;
     auto k = TypeRef(ty).kind();
     if (k == K::Ref || k == K::MutRef || k == K::Ptr) return;
-    // Owning Box<dyn Trait> (value fat-pair): value_ptr points at the inline
-    // {data,vtable} pair. Run vtable[0] drop_in_place(data) + free(data). This
-    // is what makes the Box<dyn> drop UNIFORM across every storage site —
-    // struct field, return temp, Vec element, tuple/array — via the normal
-    // aggregate field-recursion, not just a tagged top-level local.
-    if (k == K::TraitObject) {
-        if (TypeRef(ty).owning_trait_object())
-            gen_drop_owning_dyn_handle(value_ptr, TypeRef(ty).trait_owning_kind());
-        return;
-    }
-    // Owning `Box<[T]>` fat slice: drop elements (if droppable) + free buffer.
-    if (k == K::Slice) {
-        if (TypeRef(ty).owning_slice())
-            gen_drop_owning_slice(value_ptr, ty);
-        return;
-    }
-    // Owning `Box<Foo>` custom-DST: drop prefix fields + tail elements + free.
-    if (k == K::DstRef) {
-        if (TypeRef(ty).owning_dst())
-            gen_drop_owning_dst(value_ptr, ty);
-        return;
-    }
-    // Closure drop is driven explicitly (Box<Closure>), not via value_needs_drop
-    // (which reports false for Closure to avoid struct-field over-recursion).
-    if (k != K::Closure && !value_needs_drop(ty)) return;
+    if (!value_needs_drop(ty)) return;
     // Drop glue takes the value's ADDRESS (`Drop::drop(&mut self)`). A value
     // that lives in no slot — a C-like / uninhabited enum parameter is its bare
     // i32 discriminant — is spilled first, or the call passed the i32.
@@ -1086,8 +836,24 @@ void MLIRGenImpl::gen_drop_value(mlir::Value value_ptr, TypeRef ty, bool run_use
         llvm::SmallVector<mlir::LLVM::GEPArg> gi{int32_t(0), int32_t(idx)};
         return builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), agg_ty, agg, gi);
     };
-    // A Box field / element whose content was moved out (`w.inner.*`).
-    if (skip_paths && gen_drop_box_after_deref_move(value_ptr, ty, *skip_paths)) return;
+    // ADR 0055 D6: a Box drops its place `*b` (what was not moved out of it: rustc's `drop_in_place::<T>`, out of
+    // line, so a recursive type's glue ends), then its `Drop` frees, then its fields.
+    if (is_box(ty)) {
+        std::set<std::string> under;
+        if (!split_skip_paths(skip_paths, "*", under)) {
+            TypeRef pt = TypeRef(ty).type_args()[0];
+            llvm::SmallVector<mlir::Value> args{builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(), value_ptr)};
+            if (pointee_meta_(pt) != logos::compiler::layout::Meta::Thin) {
+                llvm::SmallVector<mlir::LLVM::GEPArg> i1{int32_t(0), int32_t(1)};
+                args.push_back(builder_.create<mlir::LLVM::LoadOp>(loc_, builder_.getI64Type(),
+                    builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), slice_llvm_type(), value_ptr, i1)));
+            }
+            if (!under.empty()) gen_drop_in_place_(args[0], pt, args.size() > 1 ? args[1] : mlir::Value{}, &under);
+            else if (value_needs_drop_in_place_(pt))
+                if (auto fn = mod.lookupSymbol<mlir::func::FuncOp>(emit_drop_in_place_glue("$box" + type_symbol_code(pt), pt)))
+                    builder_.create<mlir::func::CallOp>(loc_, fn, mlir::ValueRange(args));
+        }
+    }
     if (k == K::Struct || k == K::ZonedStruct) {
         std::string name = concrete_struct_name(ty);
         // DROP GLUE IS: RUN `Drop::drop`, THEN DROP THE FIELDS — AT EVERY DEPTH.
@@ -1140,11 +906,12 @@ void MLIRGenImpl::gen_drop_value(mlir::Value value_ptr, TypeRef ty, bool run_use
         }
         return;
     }
-    if (k == K::Tuple) {
+    if (k == K::Tuple || k == K::Closure) {
         auto ttype = tuple_llvm_type(ty);
-        auto elems = TypeRef(ty).tuple_elems();
+        auto elems = tuple_like_elems_(ty);
         if (ttype)
-            // Rust: tuple elements drop in INDEX order (.0, .1, .2).
+            // Rust: tuple elements drop in INDEX order (.0, .1, .2); a closure's
+            // by-value captures in field (capture) order (ADR 0053 D5).
             // @rule expr.drop.tuple-array-index-order
             for (int i = 0; i < (int)elems.size(); ++i) {
                 TypeRef et(elems[i]);
@@ -1168,7 +935,7 @@ void MLIRGenImpl::gen_drop_value(mlir::Value value_ptr, TypeRef ty, bool run_use
         // otherwise fall straight through to the variant-switched payload
         // recursion (G158-4 fix).
         if (run_user_drop)
-            if (auto ds = resolve_drop_symbol(ename, TypeRef(ty).pkg_name()); !ds.empty())
+            if (auto ds = resolve_drop_symbol(enum_drop_key_(ty), TypeRef(ty).pkg_name()); !ds.empty())
                 if (auto fn = find_func_op(mod, ds))  // chokepoint: bare→qualified
                     builder_.create<mlir::func::CallOp>(loc_, fn, mlir::ValueRange{value_ptr});
         auto* te = resolve_tagged_enum(ename, ty);
@@ -1189,7 +956,8 @@ void MLIRGenImpl::gen_drop_value(mlir::Value value_ptr, TypeRef ty, bool run_use
             std::set<std::string> variant_skips;
             if (split_skip_paths(skip_paths, "#" + std::to_string(vp->disc), variant_skips)) continue;
             auto pay = variant_payload_struct(*vp);
-            auto dc = builder_.create<mlir::arith::ConstantIntOp>(loc_, vp->disc, 32);
+            auto dc = builder_.create<mlir::arith::ConstantIntOp>(
+                loc_, vp->disc, disc.getType().getIntOrFloatBitWidth());
             auto eq = builder_.create<mlir::arith::CmpIOp>(
                 loc_, mlir::arith::CmpIPredicate::eq, disc, dc);
             auto* then_blk = new mlir::Block();
@@ -1205,7 +973,7 @@ void MLIRGenImpl::gen_drop_value(mlir::Value value_ptr, TypeRef ty, bool run_use
                 if (!value_needs_drop(ft)) continue;
                 std::set<std::string> child_skips;
                 if (split_skip_paths(&variant_skips, std::to_string(fi), child_skips)) continue;
-                gen_drop_value(child_value_ptr(pay_ptr, pay, (int)fi, fk), ft, /*run_user_drop=*/true,
+                gen_drop_value(child_value_ptr(pay_ptr, pay, vp->field_base + (int)fi, fk), ft, /*run_user_drop=*/true,
                                child_skips.empty() ? nullptr : &child_skips);
             }
             builder_.create<mlir::cf::BranchOp>(loc_, cont_blk);
@@ -1245,45 +1013,6 @@ void MLIRGenImpl::gen_drop_value(mlir::Value value_ptr, TypeRef ty, bool run_use
                 gen_drop_value(child_value_ptr(value_ptr, atype, (int)i, ek), et,
                                /*run_user_drop=*/true,
                                units[u].skips.empty() ? nullptr : &units[u].skips);
-        return;
-    }
-    if (k == K::Closure) {
-        // value_ptr → 16-byte {fn, env}. Drop = run the env's drop glue.
-        //   env = closure[1]; if (env != null) { g = env[0];
-        //                                         if (g != null) g(env); }
-        auto ctype = closure_llvm_type();
-        llvm::SmallVector<mlir::LLVM::GEPArg> ei{int32_t(0), int32_t(1)};
-        auto ep = builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), ctype, value_ptr, ei);
-        auto env = builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(), ep);
-        auto null = builder_.create<mlir::LLVM::ZeroOp>(loc_, ptr_type());
-        auto env_nn = builder_.create<mlir::LLVM::ICmpOp>(
-            loc_, mlir::LLVM::ICmpPredicate::ne, env, null);
-        auto* region = builder_.getBlock()->getParent();
-        auto* e_then = new mlir::Block();
-        auto* e_cont = new mlir::Block();
-        region->push_back(e_then);
-        region->push_back(e_cont);
-        builder_.create<mlir::cf::CondBranchOp>(loc_, env_nn, e_then, e_cont);
-        builder_.setInsertionPointToStart(e_then);
-        // glue = env[0]
-        auto glue = builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(), env);
-        auto g_nn = builder_.create<mlir::LLVM::ICmpOp>(
-            loc_, mlir::LLVM::ICmpPredicate::ne, glue, null);
-        auto* g_then = new mlir::Block();
-        auto* g_cont = new mlir::Block();
-        region->push_back(g_then);
-        region->push_back(g_cont);
-        builder_.create<mlir::cf::CondBranchOp>(loc_, g_nn, g_then, g_cont);
-        builder_.setInsertionPointToStart(g_then);
-        auto void_t = mlir::LLVM::LLVMVoidType::get(builder_.getContext());
-        auto fn_t = mlir::LLVM::LLVMFunctionType::get(void_t, {ptr_type()}, false);
-        llvm::SmallVector<mlir::Value> ops{glue, env};
-        builder_.create<mlir::LLVM::CallOp>(loc_, fn_t, mlir::FlatSymbolRefAttr{},
-                                            mlir::ValueRange(ops));
-        builder_.create<mlir::cf::BranchOp>(loc_, g_cont);
-        builder_.setInsertionPointToStart(g_cont);
-        builder_.create<mlir::cf::BranchOp>(loc_, e_cont);
-        builder_.setInsertionPointToStart(e_cont);
         return;
     }
 }
@@ -1357,11 +1086,21 @@ void MLIRGenImpl::gen_stmt_kind(lir_view::SDropView v) {
     auto it = scope_.find(var_name);
     if (it == scope_.end()) return;
     // Resolve the binding by slot for the duration of this drop; restore the name on every exit.
+    // A shadowed binding's drop also reads its own SHAPE (var_tuple_ / let_vars_), not the later binding's.
     struct ShadowRestore {
-        std::unordered_map<std::string, mlir::Value>& m; std::string n; mlir::Value v;
-        ~ShadowRestore() { m[n] = v; }
-    } shadow_restore{scope_, var_name, it->second};
+        MLIRGenImpl& g; std::string n; mlir::Value v; bool tup, let;
+        ~ShadowRestore() {
+            g.scope_[n] = v;
+            if (tup) g.var_tuple_.insert(n); else g.var_tuple_.erase(n);
+            if (let) g.let_vars_.insert(n); else g.let_vars_.erase(n);
+        }
+    } shadow_restore{*this, var_name, it->second, var_tuple_.count(var_name) != 0, let_vars_.count(var_name) != 0};
     it->second = shadow_resolve_drop(v.var_slot(), var_name, it->second);
+    if (it->second != shadow_restore.v)
+        if (auto sh = shadow_slot_shape_.find(v.var_slot()); sh != shadow_slot_shape_.end()) {
+            if (sh->second.first) var_tuple_.insert(var_name); else var_tuple_.erase(var_name);
+            if (sh->second.second) let_vars_.insert(var_name); else let_vars_.erase(var_name);
+        }
     // #123 — `#[no_auto_drop]`: EMIT NOTHING. THE LAST GATE, and the one the
     // generic containers walk through. `value_needs_drop` gates the FIELD
     // recursion (step 2) but is never asked about the var's OWN type, and step
@@ -1378,146 +1117,22 @@ void MLIRGenImpl::gen_stmt_kind(lir_view::SDropView v) {
     auto emit_body = [&]() {
     auto mod = builder_.getBlock()->getParent()->getParentOfType<mlir::ModuleOp>();
 
-    // 0. Owning smart-pointer dyn (sema sentinel `__box_dyn__drop`): the
-    //    binding stores a VALUE fat pair {data,vtable}. Release is kind-specific
-    //    (Box→free data; Rc/Arc→dec strong + free RcInner at the last ref);
-    //    the kind is read from the binding's TraitObject type.
-    if (std::string(v.drop_fn()) == "__box_dyn__drop") {
-        gen_drop_owning_dyn_handle(it->second, v.type(pool_impl()).trait_owning_kind());
-        return;
-    }
-    // Move-out drop of an unsized `dyn` tail (`let _v: T = self.inner.val`,
-    // T = dyn): the binding holds a `&dyn` handle (ptr to the {data,vtable}
-    // pair). Run the concrete Drop via vtable[0](data) only — NO free (the
-    // enclosing block is freed separately by drop_rc's `free(self.inner)`).
-    if (std::string(v.drop_fn()) == "__dyn_drop_in_place__") {
-        mlir::Value fp = it->second;
-        // Representation split for the moved-out dyn tail:
-        //   • T = UnsizedDyn  → `_v` holds a POINTER to the {data,vtable} pair
-        //     (UnsizedDyn lowers to a single ptr); load it to reach the pair.
-        //   • T = TraitObject → `_v` IS the 16-byte fat pair stored INLINE in its
-        //     alloca; `it->second` already points at the pair — loading would
-        //     read only the data half and gen_drop_dyn_in_place would then
-        //     misread the node's first word as the vtable (→ wild vtable[0]
-        //     call). So skip the load for the inline-pair representation.
-        auto bt = v.type(pool_impl());
-        bool inline_pair = bt && TypeRef(bt).kind() == LogosType::Kind::TraitObject;
-        if (!inline_pair && let_vars_.count(var_name))
-            fp = builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(), it->second);
-        gen_drop_dyn_in_place(fp);
-        return;
-    }
-
-    // Box DerefMove (ADR 0028): `let v = (*bx).s` (moved path `*.s`) or `*bx`.
-    if (TypeRef bt = v.type(pool_impl()); is_stdlib_box(bt)) {
+    // ADR 0055 D6: a Box drops its content (what was not moved out of `*b`), then its `Drop` frees, then its fields.
+    if (TypeRef bt = v.type(pool_impl()); is_box(bt)) {
         std::set<std::string> moved;
         v.each_moved_field([&](std::string_view p) { moved.emplace(p); });
-        if (gen_drop_box_after_deref_move(it->second, bt, moved)) return;
+        gen_drop_value(it->second, bt, /*run_user_drop=*/true, moved.empty() ? nullptr : &moved);
+        return;
     }
 
-    // 1. Call user's explicit drop function (if any).
-    //    mono_clone re-mangles drop_fn to the bare `<concrete>__drop` form;
-    //    after unconditional pkg-mangling the actual symbol is
-    //    `pkg.<concrete>__drop__[fg]__sig`. Bridge via resolve_method_symbol.
+    // 1. Call the value's own destructor, if it has one. mono selected it by
+    //    identity (ADR 0030 S9b, drop_symbol_); a name no function defines is
+    //    a malfunction (UNRESOLVED ⇒ ICE).
     std::string drop_fn(v.drop_fn());
-    // ⚠ THE DROP SYMBOL IS INVENTED, NOT LOOKED UP. For a `let _x: T = p[i]`
-    // move-and-drop inside a monomorphised generic body (Vec::drop, Vec::clear,
-    // VecIntoIter::drop — the stdlib's element-drop idiom), mono_clone's
-    // `__typevar_pending__drop` arm writes `drop_fn = concrete_struct_name(ty)
-    // + "__drop"` UNCONDITIONALLY: it never asks whether the substituted type
-    // has a Drop impl, and the name it writes is BARE. find_func_op's canonical
-    // fallback then strips the package off both sides (ffo_canonical) and binds
-    // that bare name to whatever package defines one — so a user
-    // `struct String { a: i64 }` in a `Vec<String>` had its elements dropped by
-    // `logos.mem.string.String__drop__f__String`, which read the i64 as a heap
-    // pointer and called free() on it. MEASURED SIGSEGV, 5 lines, no unsafe
-    // (fixture mlirgen_odr_drop_glue_homonym; gdb: `__GI___libc_free(mem=0x5)`).
-    //
-    // The var's TypeRef carries the package the invented symbol dropped, so ask
-    // resolve_method_symbol PACKAGE-SCOPED before the pkg-blind chokepoint runs.
-    // Its `owns` out-param is the authoritative negative: the package really
-    // defines this struct and it really has no drop → emit NO call. Every other
-    // answer (no package in hand, package doesn't define it, a drop found) falls
-    // through to the historic path unchanged, so this cannot silence a
-    // destructor that used to run for a type that actually has one.
     if (!drop_fn.empty()) {
-        TypeRef vt = v.type(pool_impl());
-        auto vk = vt ? TypeRef(vt).kind() : LogosType::Kind::Error;
-        if (vt && (vk == LogosType::Kind::Struct || vk == LogosType::Kind::ZonedStruct) &&
-            !TypeRef(vt).pkg_name().empty()) {
-            std::string_view dfn = drop_fn;
-            if (auto dot = dfn.rfind('.'); dot != std::string_view::npos)
-                dfn = dfn.substr(dot + 1);
-            // S9b row 3: mono's identity-selected destructor, when it has one
-            // for this struct ("" = none) — the name protocol below otherwise.
-            const std::string* tab = nullptr;
-            if (auto p = dfn.find("__drop"); p != std::string_view::npos)
-                tab = drop_table_lookup_(dfn.substr(0, p), TypeRef(vt).pkg_name());
-            if (tab) {
-                drop_fn = *tab;
-            } else if (auto p = dfn.find("__drop"); p != std::string_view::npos) {
-                bool owns = false;
-                auto rs = resolve_method_symbol(dfn.substr(0, p), "drop",
-                                                TypeRef(vt).pkg_name(), &owns);
-                if (owns && rs != std::string(dfn.substr(0, p)) + "__drop") {
-                    // The package's own struct DOES have a drop — use its real
-                    // (possibly `__f__sig`-mangled) symbol rather than the
-                    // invented convention name.
-                    drop_fn = rs;
-                } else if (owns) {
-                    // No drop in the owning package. Whatever the pkg-blind
-                    // chokepoint would bind the invented bare name to is, by
-                    // construction, some OTHER package's method — check, and
-                    // if so emit nothing. (A def that carries no package, or
-                    // one in this same package, is left alone: this arm only
-                    // refuses a cross-package bind.)
-                    if (auto other = find_func_op(mod, drop_fn)) {
-                        std::string_view onm = other.getName();
-                        if (auto dd = onm.rfind('.'); dd != std::string_view::npos) {
-                            std::string_view opkg = onm.substr(0, dd);
-                            if (auto mm = opkg.rfind(".."); mm != std::string_view::npos)
-                                opkg = opkg.substr(mm + 2);
-                            if (!opkg.empty() && opkg != TypeRef(vt).pkg_name())
-                                drop_fn.clear();
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if (!drop_fn.empty()) {
-        // find_func_op (THE chokepoint) resolves the module-qualified link form:
-        // drop_fn is the LIR's bare-pkg symbol, but the drop FuncOp is emitted
-        // module-qualified, so a direct lookupSymbol(bare) would miss and SKIP
-        // the destructor entirely (Rc/Box/RAII scope-drop holes under modules).
         auto fn = find_func_op(mod, drop_fn);
-        if (!fn) {
-            std::string_view dfn = drop_fn;
-            // Strip a `pkg.` prefix if present, then `__drop[__...]`. The
-            // stripped prefix IS the owning package of the struct whose drop
-            // this is, so hand it to resolve_method_symbol as the qualified
-            // key — without it the re-resolution is package-blind and a
-            // homonym in another package can answer (see the note there).
-            std::string_view dpkg;
-            if (auto dot = dfn.rfind('.'); dot != std::string_view::npos) {
-                dpkg = dfn.substr(0, dot);
-                dfn  = dfn.substr(dot + 1);
-            }
-            if (auto p = dfn.find("__drop"); p != std::string_view::npos) {
-                // TAKE THE AUTHORITATIVE NEGATIVE, as the pass above does.
-                bool owns2 = false;
-                std::string resolved;
-                if (const std::string* tab = drop_table_lookup_(dfn.substr(0, p), dpkg)) {
-                    resolved = *tab;   // S9b row 3: by identity
-                } else {
-                    resolved = resolve_method_symbol(dfn.substr(0, p), "drop", dpkg, &owns2);
-                    if (owns2 && resolved == std::string(dfn.substr(0, p)) + "__drop")
-                        resolved.clear();
-                }
-                if (!resolved.empty())
-                    fn = find_func_op(mod, resolved);
-            }
-        }
+        if (!fn)
+            bug("drop of '{}' names destructor '{}', which no function defines", var_name, drop_fn);
         if (fn) {
             // `Drop::drop(&mut self)` takes the ADDRESS; a var with no slot (a
             // C-like / uninhabited enum parameter is its bare discriminant)
@@ -1547,7 +1162,7 @@ void MLIRGenImpl::gen_stmt_kind(lir_view::SDropView v) {
         std::set<std::string> moved;
         v.each_moved_field([&](std::string_view fn){ moved.emplace(fn); });
         auto k = st.kind();
-        if (k == K::Struct || k == K::ZonedStruct || k == K::Tuple) {
+        if (k == K::Struct || k == K::ZonedStruct || k == K::Tuple || k == K::Closure) {
             // The fields / elements, in declaration / index order — gen_drop_value's
             // own walk (qualified-first def lookup, the moved paths skipped), not
             // the value's own user drop: step 1 above ran it. This used to be a
@@ -1577,18 +1192,6 @@ void MLIRGenImpl::gen_stmt_kind(lir_view::SDropView v) {
             // branch did) made the whole-array drop blind to a per-element move.
             gen_drop_value(it->second, st, /*run_user_drop=*/true,
                            moved.empty() ? nullptr : &moved);
-        } else if (k == K::Closure) {
-            // Owned closure value: it->second points at the {fn, env} pair.
-            // gen_drop_value runs the env's drop glue (null-guarded no-op for
-            // non-owning closures).
-            gen_drop_value(it->second, st);
-        } else if (k == K::Slice && st.owning_slice()) {
-            // Owning `Box<[T]>` fat slice: it->second points at {data,len}.
-            // Drop elements (if droppable) + free the heap buffer.
-            gen_drop_owning_slice(it->second, st);
-        } else if (k == K::DstRef && st.owning_dst()) {
-            // Owning `Box<Foo>` custom-DST: drop prefix fields + tail + free.
-            gen_drop_owning_dst(it->second, st);
         }
     }
     };  // end emit_body
@@ -1599,7 +1202,7 @@ void MLIRGenImpl::gen_stmt_kind(lir_view::SDropView v) {
 }
 
 void MLIRGenImpl::gen_stmt_kind(lir_view::SDerefWriteView v) {
-    if (!v.ptr() || !v.value()) return;
+    if (!v.ptr() || !v.value()) return lir_missing_("`*p = v` write");
     TypeRef ptr_ty = v.ptr().type(pool_impl());
     TypeRef val_ty = v.value().type(pool_impl());
     // `place = value` evaluates the VALUE first, then the place (Rust
@@ -1607,6 +1210,10 @@ void MLIRGenImpl::gen_stmt_kind(lir_view::SDerefWriteView v) {
     // `a[t(1)] = t(2)` calls t(2) first.
     auto val = gen_expr(v.value());
     auto ptr = gen_expr(v.ptr());
+    // `*p = ()` / `ptr::write(p, ())`: a zero-sized store writes nothing.
+    if (TypeRef(ptr_ty) && TypeRef(ptr_ty).pointee() &&
+        TypeRef(TypeRef(ptr_ty).pointee()).kind() == LogosType::Kind::Void)
+        return;
     if (!ptr || !val) return;
     // T1.5: field-level drop-before-replace — run the OLD value's
     // destructor before overwriting. Sema gates v.drop_old() to live owned
@@ -1677,8 +1284,7 @@ void MLIRGenImpl::gen_stmt_kind(lir_view::SDerefWriteView v) {
     // Tuple pointee (`*&s.t = (..)` / `*p = tuple`): the tuple is stored INLINE
     // by value; logos_to_mlir(Tuple) collapses to an 8-byte ptr so the aggregate
     // branch below misses it — memcpy the full tuple footprint here.
-    if (pointee_t && TypeRef(pointee_t).kind() == LogosType::Kind::Tuple &&
-        val.getType() == ptr_type()) {
+    if (tuple_like_(pointee_t) && val.getType() == ptr_type()) {
         builder_.create<mlir::LLVM::MemcpyOp>(loc_, ptr, val, size_const(pointee_t), /*isVolatile=*/false);
         return;
     }
@@ -1695,12 +1301,7 @@ void MLIRGenImpl::gen_stmt_kind(lir_view::SDerefWriteView v) {
         builder_.create<mlir::LLVM::MemcpyOp>(loc_, ptr, val, sz, /*isVolatile=*/false);
         return;
     }
-    // Closure value store-by-value: a closure passes by pointer at the ABI but
-    // its backing storage is a 16-byte fat handle ({fnptr, env}). A deref-write
-    // of a closure (e.g. the place-path `p[0] = cl` in Box::box_new once
-    // index_write is retired) must memcpy 16 bytes, else only the fnptr half is
-    // copied and the box holds a dangling stack pointer → call SIGSEGV.
-    // Closure AND Slice: a slice is now stored INLINE as a 16-byte {ptr,len}
+    // A slice is stored INLINE as a 16-byte {ptr,len}
     // fat pair everywhere (fields/locals/elements), so a deref-write to a
     // slice place (`self.rest = <slice>`, lowered via the place path to
     // `*&self.rest = v`) must memcpy all 16 bytes — a plain 8-byte store of
@@ -1711,37 +1312,17 @@ void MLIRGenImpl::gen_stmt_kind(lir_view::SDerefWriteView v) {
     // still an 8-byte slot (not yet migrated) whose place pointee is NOT a bare
     // TraitObject — memcpy-16 there reads OOB past the 8-byte source and
     // corrupts neighbours (the b167/b168 dyn regressions).
-    bool dst_is_fat_dyn = pointee_t &&
-        TypeRef(pointee_t).kind() == LogosType::Kind::TraitObject;
-    // A custom-DST ref (`&Foo`/`&mut Foo`, Foo has a `[T]` tail) is a 16-byte
-    // {data,len} fat slot when the DESTINATION place pointee is itself a bare
-    // DstRef field — reassigning it (`h.r = other`) must copy all 16 bytes, else
-    // only the 8-byte data ptr lands and `len` stays stale (a garbage tail
-    // length on the next read). Gated on the dest like dst_is_fat_dyn: a thin
-    // self_describing `*mut Self` is a Ptr (not DstRef) and never reaches here.
-    // A custom-DST ref is genuinely a 16-byte {data,len} fat slot ONLY when its
-    // pointee has a literal `[T]` slice tail (the len is carried inline) — e.g.
-    // `&Foo`, Foo = {a, [u8]}. A `dyn`-tail DST ref (`&RcInner<dyn>`, the tail
-    // type-param bound to `dyn`) is physically THIN: the vtable lives in the
-    // heap object and is recovered there, so the ref is an 8-byte handle (this
-    // is why sizeof(Rc<dyn>) == 8). memcpy-16 of such a handle reads OOB past
-    // its 8-byte source → SIGSEGV (the rc_arc_dyn crash). Gate on the slice tail,
-    // mirroring the dyn-tail/escape exclusion that dst_is_fat_dyn applies to a
-    // bare TraitObject place.
-    // A #[self_describing] DstRef is physically THIN (8B ptr to the header; tail
-    // length recovered in-band) even though it has a `[T]` tail — exclude it from
-    // the 16-byte fat copy, else memcpy-16 reads OOB past the 8-byte handle.
-    bool dst_is_fat_dst = pointee_t &&
-        TypeRef(pointee_t).kind() == LogosType::Kind::DstRef &&
-        dstref_has_slice_tail(pointee_t) &&
-        !dstref_pointee_self_describing(pointee_t);
+    bool dst_is_fat_dyn = pointee_t && dyn_pointee_of(pointee_t);
+    // A custom-DST reference (`&Foo`, `*const S<dyn Tr>`, the `inner` of an
+    // `Rc<dyn Tr>`) is a 16-byte {data, len-or-vtable} slot: reassigning it copies
+    // both halves. ADR 0052 W3: the test was "has a `[T]` tail", which sent a
+    // `dyn` tail to the 8-byte store of the pair's address. Only a
+    // `#[self_describing]` one is thin (ref_repr_of: ThinPtr).
+    bool dst_is_fat_dst = pointee_t && fat_dst_(pointee_t);
     if (val.getType() == ptr_type() && val_ty &&
-        (TypeRef(val_ty).kind() == LogosType::Kind::Closure ||
-         TypeRef(val_ty).kind() == LogosType::Kind::Slice ||
-         (TypeRef(val_ty).kind() == LogosType::Kind::TraitObject &&
-          dst_is_fat_dyn) ||
-         (TypeRef(val_ty).kind() == LogosType::Kind::DstRef &&
-          dst_is_fat_dst))) {
+        (slice_pointee_of(val_ty) ||
+         (dyn_pointee_of(val_ty) && dst_is_fat_dyn) ||
+         (fat_dst_(val_ty) && dst_is_fat_dst))) {
         // RefRepr (Phase 3): the compute->storage conversion for a fat reference
         // value is repr_lower (memcpy the 16-byte pair). The TraitObject /
         // custom-DST cases stay gated on the destination being a bare fat slot
@@ -1926,17 +1507,13 @@ mlir::Value MLIRGenImpl::declare_local_place(const std::string& nm, TypeRef ty) 
     };
     auto k = t.kind();
     // ── Fat by-value places: the slot IS the value ───────────────────────────
-    // Mirrors the `let` Slice / Closure / TupleLit arms (`var_tuple_` ⇒ EVarRef
-    // returns the slot pointer directly) — 16-byte {ptr,len} / {fn,env} pairs.
-    if (k == LogosType::Kind::Slice) {
+    // Mirrors the `let` Slice / TupleLit arms (`var_tuple_` ⇒ EVarRef returns
+    // the slot pointer directly) — the 16-byte {ptr,len} pair, the aggregate.
+    if (fat_dst_(t)) {   // `&[T]`, `&str`, a custom DST's (ADR 0052 W3, ADR 0055 D1)
         if (auto a = bind(slice_llvm_type())) { var_tuple_.insert(nm); return a; }
         return nullptr;
     }
-    if (k == LogosType::Kind::Closure) {
-        if (auto a = bind(closure_llvm_type())) { var_tuple_.insert(nm); return a; }
-        return nullptr;
-    }
-    if (k == LogosType::Kind::Tuple) {
+    if (k == LogosType::Kind::Tuple || k == LogosType::Kind::Closure) {
         if (auto a = bind(tuple_llvm_type(t))) { var_tuple_.insert(nm); return a; }
         return nullptr;
     }
@@ -1949,12 +1526,11 @@ mlir::Value MLIRGenImpl::declare_local_place(const std::string& nm, TypeRef ty) 
         TypeRef dt = t;
         if ((dt.kind() == LogosType::Kind::Ref ||
              dt.kind() == LogosType::Kind::MutRef) &&
-            dt.pointee() &&
-            TypeRef(dt.pointee()).kind() == LogosType::Kind::TraitObject)
+            dt.pointee() && dyn_pointee_of(dt.pointee()))
             dt = dt.pointee();
-        if (dt && dt.kind() == LogosType::Kind::TraitObject) {
+        if (TypeRef dobj = dt ? dyn_pointee_of(dt) : TypeRef{}) {
             if (auto a = bind(dyn_llvm_type())) {
-                var_dyn_trait_[nm] = std::string(dt.trait_name());
+                var_dyn_trait_[nm] = std::string(dobj.trait_name());
                 return a;
             }
             return nullptr;
@@ -1997,7 +1573,7 @@ mlir::Value MLIRGenImpl::declare_local_place(const std::string& nm, TypeRef ty) 
     // mut spelling — never the immutable arm's alias-the-pointee fast path,
     // which has no slot for the later assignment to write.
     if ((k == LogosType::Kind::Ref || k == LogosType::Kind::MutRef) &&
-        t.pointee() &&
+        t.pointee() && !fat_dst_(t) &&
         (TypeRef(t.pointee()).kind() == LogosType::Kind::Struct ||
          TypeRef(t.pointee()).kind() == LogosType::Kind::ZonedStruct)) {
         if (auto a = bind(ptr_type())) {
@@ -2055,7 +1631,8 @@ void MLIRGenImpl::gen_let_inner(lir_view::SLetView v) {
     if (val_code == lir_schema::expr::Code::StructLit) {
         lir_view::EStructLitView lit{s.value};
         auto alloca = gen_struct_lit(lit);
-        if (!alloca) return;
+        if (!alloca) return bug("`let {}` struct literal lowered to no value in '{}' at line {} — "
+                                "the `let` would be silently dropped", s.name, cur_fn_name_, cur_stmt_line_);
         evict_var_shapes(s.name);
         scope_[s.name] = alloca;
         let_vars_.insert(s.name);
@@ -2086,7 +1663,8 @@ void MLIRGenImpl::gen_let_inner(lir_view::SLetView v) {
         if (!elem_type) elem_type = builder_.getI32Type();
         auto alloca = gen_arr_lit(lit, elem_type,
                                   s.type ? TypeRef(s.type).elem() : TypeRef(nullptr));
-        if (!alloca) return;
+        if (!alloca) return bug("`let {}` array literal lowered to no value in '{}' at line {} — "
+                                "the `let` would be silently dropped", s.name, cur_fn_name_, cur_stmt_line_);
         evict_var_shapes(s.name);
         scope_[s.name] = alloca;
         let_vars_.insert(s.name);
@@ -2112,7 +1690,7 @@ void MLIRGenImpl::gen_let_inner(lir_view::SLetView v) {
     // storage (a variable, a field, an element) is COPIED into it. Binding
     // that pointer directly aliased the source — `let x = t; t = (1, 10);`
     // then read 1 through `x`. Mirrors the slice / struct `let` arms.
-    if (s.type && TypeRef(s.type).kind() == LogosType::Kind::Tuple) {
+    if (tuple_like_(s.type)) {   // ADR 0053 D1: a closure value too
         auto val = gen_expr(s.value);
         if (!val) return;
         auto stype = tuple_llvm_type(s.type);
@@ -2132,35 +1710,23 @@ void MLIRGenImpl::gen_let_inner(lir_view::SLetView v) {
         return;
     }
 
-    // ── Closure value ─────────────────────────────────────────
-    if (s.type && TypeRef(s.type).kind() == LogosType::Kind::Closure) {
-        auto val = gen_expr(s.value);
-        if (!val) return;
-        evict_var_shapes(s.name);
-        scope_[s.name] = val;
-        let_vars_.insert(s.name);
-        var_tuple_.insert(s.name);  // return ptr directly
-        return;
-    }
-
     // ── FnPtr value (fn(T) -> R) ──────────────────────────────
-    // logos-core 1.4: FnItem (the per-instantiation ZST produced at bare-fn
-    // refs) lowers identically to FnPtr at codegen — same ptr representation.
+    // A fn item (ADR 0053 D4) binds the same way, its value zero bytes.
     if (s.type && LogosType::is_fn_value_kind(TypeRef(s.type).kind())) {
         auto val = gen_expr(s.value);
         if (!val) return;
-        // Store as a let-bound scalar (alloca holding a ptr).
-        auto alloca = create_entry_alloca(ptr_type());
+        // Store as a let-bound scalar (alloca holding a ptr; a fn item's zero bytes).
+        auto alloca = create_entry_alloca(val.getType());
         builder_.create<mlir::LLVM::StoreOp>(loc_, val, alloca);
         evict_var_shapes(s.name);
         scope_[s.name]          = alloca;
         let_vars_.insert(s.name);
-        var_elem_types_[s.name] = ptr_type();
+        var_elem_types_[s.name] = val.getType();
         return;
     }
 
     // ── Slice / str value ────────────────────────────────────
-    if (s.type && TypeRef(s.type).kind() == LogosType::Kind::Slice) {
+    if (slice_pointee_of(s.type)) {
         auto val = gen_expr(s.value);
         if (!val) return;
         // Slice-return-by-value: a 16-byte {ptr,len} struct value (e.g. a call
@@ -2272,7 +1838,7 @@ void MLIRGenImpl::gen_let_inner(lir_view::SLetView v) {
     // The value is a pointer to the struct; register in var_struct_ for field access.
     if (TypeRef st(s.type);
         st && (st.kind() == LogosType::Kind::Ref ||
-               st.kind() == LogosType::Kind::MutRef) &&
+               st.kind() == LogosType::Kind::MutRef) && !fat_dst_(st) &&
         st.pointee() && (st.pointee().kind() == LogosType::Kind::Struct ||
                          st.pointee().kind() == LogosType::Kind::ZonedStruct)) {
         auto val = gen_expr(s.value);
@@ -2311,17 +1877,16 @@ void MLIRGenImpl::gen_let_inner(lir_view::SLetView v) {
         (_peeled_st.kind() == LogosType::Kind::Ptr ||
          _peeled_st.kind() == LogosType::Kind::Ref ||
          _peeled_st.kind() == LogosType::Kind::MutRef) &&
-        TypeRef(_peeled_st.pointee()).kind() == LogosType::Kind::TraitObject) {
+        dyn_pointee_of(_peeled_st.pointee())) {
         _peeled_st = _peeled_st.pointee();
     }
-    if (TypeRef st(_peeled_st); st && st.kind() == LogosType::Kind::TraitObject) {
+    if (TypeRef st(_peeled_st); st && dyn_pointee_of(st)) {
         // Is the declared type a RAW pointer to dyn (`*const/*mut dyn Trait` =
         // Ptr<TraitObject>)? Only these are subject to a later `*z` deref, and
         // only these need the handle-vs-ptr-to-handle provenance bookkeeping.
         bool is_raw_ptr_dyn =
             TypeRef(s.type) && TypeRef(s.type).kind() == LogosType::Kind::Ptr &&
-            TypeRef(s.type).pointee() &&
-            TypeRef(TypeRef(s.type).pointee()).kind() == LogosType::Kind::TraitObject;
+            TypeRef(s.type).pointee() && dyn_pointee_of(TypeRef(s.type).pointee());
         auto data_ptr = gen_expr(s.value);
         if (!data_ptr) return;
         mlir::Value alloca;
@@ -2335,15 +1900,14 @@ void MLIRGenImpl::gen_let_inner(lir_view::SLetView v) {
         if (src_vt && (src_vt.kind() == LogosType::Kind::Ptr ||
                        src_vt.kind() == LogosType::Kind::Ref ||
                        src_vt.kind() == LogosType::Kind::MutRef) &&
-            src_vt.pointee() &&
-            TypeRef(src_vt.pointee()).kind() == LogosType::Kind::TraitObject) {
+            src_vt.pointee() && dyn_pointee_of(src_vt.pointee())) {
             // `&dyn`/`&Box<dyn>` (Box<dyn> collapses to TraitObject) from
             // `Vec::borrow(i)` — the value already IS a pointer to a 16-byte fat
             // slot; peel to TraitObject so the "already fat" shortcut stores it
             // directly (NOT rebuild a fat pair from the slot-pointer).
             src_vt = src_vt.pointee();
         }
-        if (src_vt && src_vt.kind() == LogosType::Kind::TraitObject) {
+        if (src_vt && dyn_pointee_of(src_vt)) {
             // RHS is already a fat pointer (e.g., returned from a Box<dyn T>
             // function) — no need to rebuild the fat struct. But when it is a
             // POINTER to an existing fat PLACE (`let mut y: &dyn T = x;`,
@@ -2361,7 +1925,8 @@ void MLIRGenImpl::gen_let_inner(lir_view::SLetView v) {
             // `Some(&copy)`, a dangling pointer the caller dispatched through).
             const bool is_ref_to_fat =
                 TypeRef(s.type) && (TypeRef(s.type).kind() == LogosType::Kind::Ref ||
-                                    TypeRef(s.type).kind() == LogosType::Kind::MutRef);
+                                    TypeRef(s.type).kind() == LogosType::Kind::MutRef) &&
+                dyn_pointee_of(TypeRef(s.type).pointee());
             // A `let mut` reference to a fat value can be RE-SEATED
             // (`r = &other`): it needs a slot holding the pointer. As an alias
             // of the referent's pair, the assignment's 16-byte pair copy wrote
@@ -2392,7 +1957,7 @@ void MLIRGenImpl::gen_let_inner(lir_view::SLetView v) {
             // Concrete type → build fat pointer from scratch (shared coercion
             // helper — the same path serves dyn REBINDS in gen_assign).
             alloca = coerce_concrete_source_to_dyn(data_ptr, s_val_ty,
-                                                   st.trait_name());
+                                                   dyn_pointee_of(st).trait_name());
         }
         // Provenance bookkeeping for raw `*const/*mut dyn` (Ptr<TraitObject>):
         // a `*const dyn` returned by a CONTAINER ACCESSOR (`HashMap::get →
@@ -2409,25 +1974,43 @@ void MLIRGenImpl::gen_let_inner(lir_view::SLetView v) {
             auto sv_ref = s.value;
             if (sv_ref.kind() == lir_schema::expr::Code::MethodCall) {
                 src_is_accessor_ret = true;
-            } else if (sv_ref.kind() == lir_schema::expr::Code::VarRef) {
-                lir_view::EVarRefView vr(sv_ref);
+            } else if (bool(var_name_of_(sv_ref))) {
                 src_is_accessor_ret =
-                    dyn_ptr_to_handle_vars_.count(std::string(vr.name())) > 0;
+                    dyn_ptr_to_handle_vars_.count(*var_name_of_(sv_ref)) > 0;
             }
         }
         evict_var_shapes(s.name);
         scope_[s.name] = alloca;
         let_vars_.insert(s.name);
-        var_dyn_trait_[s.name] = std::string(st.trait_name());
+        var_dyn_trait_[s.name] = std::string(dyn_pointee_of(st).trait_name());
         if (is_raw_ptr_dyn) var_raw_dyn_.insert(s.name);
         if (src_is_accessor_ret)
             dyn_ptr_to_handle_vars_.insert(s.name);
         return;
     }
 
+    // ── Custom-DST reference (ADR 0052 W3) ────────────────────
+    // `&Foo`, `*const S<dyn Tr>`, `Box<S<dyn Tr>>`: the slot IS the 16-byte pair, as for a
+    // slice, so `&mut q` is the pair's address and `*r = p` writes both halves. It held a
+    // pointer to the initialiser's pair, which `*r = p` overran and `let q2 = q` shared.
+    if (TypeRef st(s.type); fat_dst_(st)) {
+        auto val = gen_expr(s.value);
+        if (!val) return;
+        if (mlir::isa<mlir::LLVM::LLVMStructType>(val.getType())) val = spill_to_alloca(val);   // `{data, len}` / `{data, vtable}`
+        if (val.getType() != ptr_type()) return;
+        auto slot = create_entry_alloca(slice_llvm_type());
+        auto sz = builder_.create<mlir::LLVM::ConstantOp>(loc_, builder_.getI64Type(), builder_.getI64IntegerAttr(16));
+        builder_.create<mlir::LLVM::MemcpyOp>(loc_, slot, val, sz, /*isVolatile=*/false);
+        evict_var_shapes(s.name);
+        scope_[s.name] = slot;
+        let_vars_.insert(s.name);
+        var_tuple_.insert(s.name);
+        return;
+    }
+
     // ── Pointer to struct/datatype ────────────────────────────
     if (TypeRef st(s.type);
-        st && st.kind() == LogosType::Kind::Ptr && st.pointee() &&
+        st && st.kind() == LogosType::Kind::Ptr && st.pointee() && !fat_dst_(st) &&
         (st.pointee().kind() == LogosType::Kind::Struct ||
          st.pointee().kind() == LogosType::Kind::ZonedStruct)) {
         auto val = gen_expr(s.value);
@@ -2560,8 +2143,7 @@ mlir::Value MLIRGenImpl::coerce_concrete_source_to_dyn(
     // sequence frees a real heap block (a stack fat pair would invalid-
     // free). A `&Concrete` borrow source stays a stack fat pair.
     bool src_is_owning_box =
-        is_stdlib_box(src_logos_type) &&
-        TypeRef(src_logos_type).type_args().size() == 1;
+        is_box(src_logos_type);
     if (src_is_owning_box) {
         src_logos_type = TypeRef(src_logos_type).type_args()[0];
         // The Box VALUE arrives as `{ptr}` from a call, but as the ADDRESS of
@@ -2594,7 +2176,7 @@ mlir::Value MLIRGenImpl::coerce_concrete_source_to_dyn(
 // ---------------------------------------------------------------------------
 
 void MLIRGenImpl::gen_assign(lir_view::SAssignView v) {
-    if (!v.value()) return;
+    if (!v.value()) return lir_missing_("assignment");
     TypeRef val_ty = v.value().type(pool_impl());
     auto val = gen_expr(v.value());
     if (!val) return;
@@ -2671,7 +2253,7 @@ void MLIRGenImpl::gen_assign(lir_view::SAssignView v) {
             src_peeled.pointee())
             src_peeled = src_peeled.pointee();
         mlir::Value fat;
-        if (TypeRef(src_peeled).kind() == LogosType::Kind::TraitObject) {
+        if (dyn_pointee_of(val_t) || dyn_pointee_of(src_peeled)) {
             fat = val;  // already a pointer to a fat pair — copy it below
         } else {
             fat = coerce_concrete_source_to_dyn(val, val_t, dt->second);
@@ -2685,16 +2267,15 @@ void MLIRGenImpl::gen_assign(lir_view::SAssignView v) {
             return;
         }
     }
-    // Fat-pointer-valued rebind (Slice / Closure / TraitObject): backing
+    // Fat-pointer-valued rebind (Slice / TraitObject): backing
     // storage is 16 bytes ({data, len|vtable}). A plain StoreOp would
     // overwrite only the first 8 bytes with the source data-ptr, leaving
     // len/vtable stale — exactly the bug behind `let mut z: &[T] = ...;
     // z = x;` where z[i] reads garbage. Mirrors the same memcpy path
     // already in gen_index_write (line ~1591).
     if (val_t && val.getType() == ptr_type() &&
-        (TypeRef(val_t).kind() == LogosType::Kind::Slice ||
-         TypeRef(val_t).kind() == LogosType::Kind::Closure ||
-         TypeRef(val_t).kind() == LogosType::Kind::TraitObject)) {
+        (slice_pointee_of(val_t) || dyn_pointee_of(val_t) ||
+         (dst_ptr_(val_t) && var_tuple_.count(name)))) {
         auto sz = builder_.create<mlir::LLVM::ConstantOp>(
             loc_, builder_.getI64Type(),
             builder_.getI64IntegerAttr(16));
@@ -2710,8 +2291,7 @@ void MLIRGenImpl::gen_assign(lir_view::SAssignView v) {
     // was itself 8 bytes and merely ALIASED the source (#80: the slot and the
     // RHS temporary were the same storage), which is exactly the aliasing the
     // struct/enum/slice `let` arms each copy away from. Mirrors them.
-    if (val_t && TypeRef(val_t).kind() == LogosType::Kind::Tuple &&
-        var_tuple_.count(name)) {
+    if (tuple_like_(val_t) && var_tuple_.count(name)) {
         val = spill_to_alloca(val);
         if (val.getType() == ptr_type()) {
             check_slot_fits(it->second, layout_of(val_t).size, "a tuple value", name);
@@ -2810,9 +2390,7 @@ void MLIRGenImpl::gen_return(lir_view::SReturnView v) {
         };
         // Box<dyn Trait> / &dyn Trait return: coerce concrete type to heap fat pointer.
         if (cur_fn_ret_logos_type_ &&
-            TypeRef(cur_fn_ret_logos_type_).kind() == LogosType::Kind::TraitObject &&
-            s_val_ty &&
-            TypeRef(s_val_ty).kind() != LogosType::Kind::TraitObject) {
+            dyn_pointee_of(cur_fn_ret_logos_type_) && s_val_ty && !dyn_pointee_of(s_val_ty)) {
             auto val = gen_expr(val_er);
             if (!val) { ret_dropped("dyn coercion source"); return; }
             TypeRef src_lt = s_val_ty;
@@ -2834,8 +2412,8 @@ void MLIRGenImpl::gen_return(lir_view::SReturnView v) {
             // sema's lower_return, so they arrive here already a TraitObject and
             // take the load-fat-pair branch below, not this one.)
             auto fat_ptr = coerce_to_dyn(val,
-                std::string(TypeRef(cur_fn_ret_logos_type_).trait_name()),
-                type_str(src_lt), {}, TypeRef(cur_fn_ret_logos_type_).pkg_name());
+                std::string(dyn_pointee_of(cur_fn_ret_logos_type_).trait_name()),
+                type_str(src_lt), {}, dyn_pointee_of(cur_fn_ret_logos_type_).pkg_name());
             if (!fat_ptr) { ret_dropped("dyn coercion"); return; }
             auto dyn_struct = dyn_llvm_type();
             auto fat_val = builder_.create<mlir::LLVM::LoadOp>(loc_, dyn_struct, fat_ptr);
@@ -2871,7 +2449,7 @@ void MLIRGenImpl::gen_return(lir_view::SReturnView v) {
 // ---------------------------------------------------------------------------
 
 void MLIRGenImpl::gen_if(lir_view::SIfView v) {
-    if (!v.cond() || !v.then_block()) return;
+    if (!v.cond() || !v.then_block()) return lir_missing_("`if`");
     auto cond = gen_expr(v.cond());
     // A condition that lowered to nothing in a live block is a dropped `if`, not
     // a dead instantiation: the statement is there to be executed (ADR 0030 S9
@@ -2923,7 +2501,7 @@ void MLIRGenImpl::gen_if(lir_view::SIfView v) {
 // ---------------------------------------------------------------------------
 
 void MLIRGenImpl::gen_loop(lir_view::SLoopView v) {
-    if (!v.body()) return;
+    if (!v.body()) return lir_missing_("`loop`");
     std::string break_slot_name(v.break_slot());
     std::string label(v.label());
     TypeRef result_type = v.result_type(pool_impl());
@@ -3009,7 +2587,7 @@ void MLIRGenImpl::gen_continue() {
 void MLIRGenImpl::gen_field_write(lir_view::SFieldWriteView v) {
     std::string receiver(v.receiver());
     std::string field(v.field());
-    if (!v.value()) return;
+    if (!v.value()) return lir_missing_("field write");
     TypeRef val_ty = v.value().type(pool_impl());
 
     mlir::Value ptr;
@@ -3060,36 +2638,13 @@ void MLIRGenImpl::gen_field_write(lir_view::SFieldWriteView v) {
     if (!gep) return;
     auto val = gen_expr(v.value());
     if (!val) return;
-    // Heap-promote Enum values before storing into a struct field that uses
-    // Logos's heap-ptr Enum convention (field type is ptr_type). gen_expr
-    // for a let-bound Enum returns its alloca pointer — that alloca lives
-    // on the *current* fn's stack, so if the containing struct outlives the
-    // fn the field would dangle. Likewise fn-call returns spill the
-    // aggregate to a fresh stack alloca. Copy contents into a heap region
-    // so the field stays valid past return.
-    {
-        TypeRef val_lt(val_ty);
-        if (val_lt && val_lt.kind() == LogosType::Kind::Enum &&
-            val.getType() == ptr_type()) {
-            auto* te = resolve_tagged_enum(std::string(val_lt.enum_name()), val_lt);
-            if (te) {
-                bool field_is_enum_slot = false;
-                for (auto& f : info.fields)
-                    if (f.name == field && f.type == ptr_type()) {
-                        field_is_enum_slot = true;
-                        break;
-                    }
-                if (field_is_enum_slot) {
-                    auto size = size_const(val_lt);
-                    auto heap = call_malloc(size);
-                    if (heap) {
-                        builder_.create<mlir::LLVM::MemcpyOp>(loc_, heap, val, size, false);
-                        val = heap;
-                    }
-                }
-            }
-        }
-    }
+    // A tagged enum field is embedded inline (register_struct); a pointer-typed slot for one is a lost layout,
+    // not a value to heap-promote (ADR 0056 D3: the compiler allocates no block of its own).
+    if (TypeRef vt(val_ty); vt && vt.kind() == LogosType::Kind::Enum && val.getType() == ptr_type() &&
+        resolve_tagged_enum(std::string(vt.enum_name()), vt))
+        for (auto& f : info.fields)
+            if (f.name == field && f.type == ptr_type())
+                return bug_printf("field write: tagged enum `%s` into the pointer slot '%s'", type_str(vt).c_str(), field.c_str());
     // #[rel_ptr] field: lower the absolute ptr value to a self-relative i64
     // offset stored AT the field slot (`gep` is the anchor). RefRepr RelOffset.
     {
@@ -3120,7 +2675,7 @@ void MLIRGenImpl::gen_deref_field_write(lir_view::SDerefFieldWriteView v) {
     std::string receiver(v.receiver());
     std::string type_name(v.type_name());
     std::string field(v.field());
-    if (!v.value()) return;
+    if (!v.value()) return lir_missing_("`(*p).f = v` write");
 
     auto it = scope_.find(receiver);
     if (it == scope_.end()) {
@@ -3202,7 +2757,7 @@ void MLIRGenImpl::gen_chain_field_write(lir_view::SChainFieldWriteView v) {
     std::string receiver(v.receiver());
     std::string mid_field(v.mid_field());
     std::string field(v.field());
-    if (!v.value()) return;
+    if (!v.value()) return lir_missing_("chained field write");
 
     // Build the full path: [mid_field, extras..., field] (≥2 segments).
     std::vector<std::string> path;
@@ -3333,7 +2888,7 @@ void MLIRGenImpl::gen_tuple_write(lir_view::STupleWriteView v) {
                      receiver.c_str());
         return;
     }
-    if (!v.value()) return;
+    if (!v.value()) return lir_missing_("tuple-field write");
     mlir::Value base_ptr = it->second;
     auto val = gen_expr(v.value());
     if (!val) return;
@@ -3375,11 +2930,13 @@ void MLIRGenImpl::gen_index_write(lir_view::SIndexWriteView v) {
         elem_type = subscript_elem_type(arr);
     }
 
-    if (!v.index() || !v.value()) return;
+    if (!v.index() || !v.value()) return lir_missing_("index write");
     TypeRef idx_ty = v.index().type(pool_impl());
     TypeRef val_ty = v.value().type(pool_impl());
-    auto idx = gen_expr(v.index());
+    // `place = value`: the value first, then the place (rustc; FLS
+    // assignment expressions) — `a[f()] = g()` calls g before f.
     auto val = gen_expr(v.value());
+    auto idx = gen_expr(v.index());
     if (!idx || !val) return;
     // Bounds: a slice's {ptr, len} pair, or the array slot's LLVM array type.
     {
@@ -3417,21 +2974,17 @@ void MLIRGenImpl::gen_index_write(lir_view::SIndexWriteView v) {
             return;
         }
     }
-    // Tuple element — stored INLINE by value; memcpy the full footprint.
-    if (val_t && TypeRef(val_t).kind() == LogosType::Kind::Tuple &&
-        val.getType() == ptr_type()) {
+    // Tuple / closure element — stored INLINE by value; memcpy the full footprint.
+    if (tuple_like_(val_t) && val.getType() == ptr_type()) {
         builder_.create<mlir::LLVM::MemcpyOp>(loc_, gep, val, size_const(val_t), /*isVolatile=*/false);
         return;
     }
-    // C5-cl-04 follow-up: fat-pointer-valued rvalues (Closure / Slice /
-    // TraitObject) pass by pointer at the ABI but their backing storage is
-    // 16 bytes ({ptr, ptr}). `p[0] = val` over such a type must memcpy 16
-    // bytes, not store the 8-byte ptr itself — otherwise Box<dyn FnMut(…)>'s
-    // `box_new(cl)` only copies half the fat pointer.
+    // C5-cl-04 follow-up: fat-pointer-valued rvalues (Slice / TraitObject)
+    // pass by pointer at the ABI but their backing storage is 16 bytes
+    // ({ptr, ptr}). `p[0] = val` over such a type must memcpy 16 bytes, not
+    // store the 8-byte ptr itself.
     if (val_t && val.getType() == ptr_type() &&
-        (TypeRef(val_t).kind() == LogosType::Kind::Closure ||
-         TypeRef(val_t).kind() == LogosType::Kind::Slice ||
-         TypeRef(val_t).kind() == LogosType::Kind::TraitObject)) {
+        (slice_pointee_of(val_t) || dyn_pointee_of(val_t))) {
         auto sz = builder_.create<mlir::LLVM::ConstantOp>(
             loc_, builder_.getI64Type(),
             builder_.getI64IntegerAttr(16));
@@ -3445,7 +2998,7 @@ void MLIRGenImpl::gen_index_write(lir_view::SIndexWriteView v) {
 void MLIRGenImpl::gen_field_index_write(lir_view::SFieldIndexWriteView v) {
     std::string receiver(v.receiver());
     std::string field(v.field());
-    if (!v.index() || !v.value()) return;
+    if (!v.index() || !v.value()) return lir_missing_("field-index write");
     TypeRef idx_ty = v.index().type(pool_impl());
     TypeRef val_ty = v.value().type(pool_impl());
 
@@ -3481,8 +3034,10 @@ void MLIRGenImpl::gen_field_index_write(lir_view::SFieldIndexWriteView v) {
     mlir::Type val_type = val_ty ? logos_to_mlir(val_ty) : builder_.getI32Type();
     if (!val_type) val_type = builder_.getI32Type();
 
-    auto idx = gen_expr(v.index());
+    // `place = value`: the value first, then the place (rustc; FLS
+    // assignment expressions) — `a[f()] = g()` calls g before f.
     auto val = gen_expr(v.value());
+    auto idx = gen_expr(v.index());
     if (!idx || !val) return;
     val = coerce_int(val, val_type);
     // Bounds: an inline array field's LLVM length.
@@ -3519,7 +3074,7 @@ void MLIRGenImpl::gen_field_index_write(lir_view::SFieldIndexWriteView v) {
         // For struct-typed values, val_type is ptr (structs are passed by ref);
         // GEP stride must use the concrete struct LLVM type, not ptr_type (8B).
         // Stride MUST be the inline slot footprint: a concrete struct's LLVM
-        // type, a 16-byte fat pair for dyn/closure/slice — NOT logos_to_mlir's
+        // type, a 16-byte fat pair for dyn/slice, a closure's capture struct — NOT logos_to_mlir's
         // collapsed 8-byte ptr (which would overlap adjacent buffer elements).
         TypeRef vt = val_ty;
         mlir::Type gep_elem = vt ? place_slot_type(vt) : val_type;
@@ -3545,18 +3100,15 @@ void MLIRGenImpl::gen_field_index_write(lir_view::SFieldIndexWriteView v) {
     }
     // Tuple element assignment — stored INLINE by value; memcpy the full tuple
     // footprint (`Vec<(i64,i64)>::push`), not an 8-byte ptr store.
-    if (val_t && TypeRef(val_t).kind() == LogosType::Kind::Tuple &&
-        val.getType() == ptr_type()) {
+    if (tuple_like_(val_t) && val.getType() == ptr_type()) {
         builder_.create<mlir::LLVM::MemcpyOp>(loc_, base_ptr, val, size_const(val_t), /*isVolatile=*/false);
         return;
     }
-    // Fat-pointer element (dyn/closure/slice): 16-byte {ptr,ptr}/{ptr,len} pair
+    // Fat-pointer element (dyn/slice): 16-byte {ptr,ptr}/{ptr,len} pair
     // stored INLINE — memcpy all 16 bytes (an 8-byte store leaves the second
     // half stale → bad dispatch / stale len). Mirrors gen_index_write.
     if (val_t && val.getType() == ptr_type() &&
-        (TypeRef(val_t).kind() == LogosType::Kind::Closure ||
-         TypeRef(val_t).kind() == LogosType::Kind::Slice ||
-         TypeRef(val_t).kind() == LogosType::Kind::TraitObject)) {
+        (slice_pointee_of(val_t) || dyn_pointee_of(val_t))) {
         auto sz = builder_.create<mlir::LLVM::ConstantOp>(
             loc_, builder_.getI64Type(), builder_.getI64IntegerAttr(16));
         builder_.create<mlir::LLVM::MemcpyOp>(loc_, base_ptr, val, sz, /*isVolatile=*/false);
@@ -3739,11 +3291,14 @@ mlir::Value MLIRGenImpl::variant_subs_test(lir_view::PatVariantDataView pvd, mli
     auto pay_ptr = enum_payload_ptr(enum_ptr, *te);
     auto pay_struct = variant_payload_struct(*vp);
     mlir::Value cond = builder_.create<mlir::arith::ConstantIntOp>(loc_, 1, 1);
-    for (size_t i = 0; i < subs.size() && i < vp->field_types.size(); ++i) {
+    for (size_t i = 0; i < subs.size(); ++i) {
         if (!subs[i]) continue;
-        llvm::SmallVector<mlir::LLVM::GEPArg> fi{int32_t(0), int32_t(i)};
+        const int fidx = vp->field_at(i);    // payload position -> field
+        if (fidx < 0) continue;              // a `()` position: every unit pattern matches
+        if (fidx >= int(vp->field_types.size())) break;
+        llvm::SmallVector<mlir::LLVM::GEPArg> fi{int32_t(0), vp->field_base + int32_t(fidx)};
         mlir::Value fp = builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), pay_struct, pay_ptr, fi);
-        TypeRef lt = i < vp->logos_types.size() ? vp->logos_types[i] : TypeRef{};
+        TypeRef lt = vp->logos_types[fidx];
         cond = builder_.create<mlir::arith::AndIOp>(loc_, cond, pat_test(subs[i], fp, lt));
     }
     return cond;
@@ -3756,7 +3311,8 @@ mlir::Value MLIRGenImpl::pat_test(lir_view::PatRef pat, mlir::Value slot_ptr, Ty
     // A literal / range over a place of REFERENCE type tests the referent
     // (RFC 2005: a non-reference pattern against `&T` derefs) — `Some(7)` over
     // `Option<&i64>`. The slot holds the reference: load once per layer.
-    if (pat.kind() == pc::Code::Int || pat.kind() == pc::Code::Bool || pat.kind() == pc::Code::Range) {
+    if (pat.kind() == pc::Code::Int || pat.kind() == pc::Code::Bool || pat.kind() == pc::Code::Range ||
+        pat.kind() == pc::Code::FloatRange) {
         while (ty && (TypeRef(ty).kind() == LogosType::Kind::Ref ||
                       TypeRef(ty).kind() == LogosType::Kind::MutRef) && TypeRef(ty).pointee() &&
                ref_repr_of(TypeRef(ty)) == RefReprKind::ThinPtr) {
@@ -3783,6 +3339,22 @@ mlir::Value MLIRGenImpl::pat_test(lir_view::PatRef pat, mlir::Value slot_ptr, Ty
         lir_view::PatRangeView pr{pat};
         auto ev = builder_.create<mlir::LLVM::LoadOp>(loc_, elem_mlir, slot_ptr);
         return emit_range_test(ev, ty, pr.lo(), pr.hi());
+    }
+    case pc::Code::FloatRange: {
+        // `lo <= x && x <= hi` (`x < hi` when exclusive), ORDERED compares in
+        // f64 (an f32 widens exactly): NaN matches nothing, -0.0 == 0.0.
+        if (!elem_mlir || !mlir::isa<mlir::FloatType>(elem_mlir)) return true_c();
+        lir_view::PatFloatRangeView fr{pat};
+        mlir::Value ev = builder_.create<mlir::LLVM::LoadOp>(loc_, elem_mlir, slot_ptr);
+        auto f64 = builder_.getF64Type();
+        if (elem_mlir != f64) ev = builder_.create<mlir::arith::ExtFOp>(loc_, f64, ev);
+        auto cst = [&](double d) {
+            return builder_.create<mlir::arith::ConstantOp>(loc_, f64, builder_.getF64FloatAttr(d)).getResult();
+        };
+        using P = mlir::arith::CmpFPredicate;
+        auto ge = builder_.create<mlir::arith::CmpFOp>(loc_, P::OGE, ev, cst(fr.lo()));
+        auto le = builder_.create<mlir::arith::CmpFOp>(loc_, fr.hi_excl() ? P::OLT : P::OLE, ev, cst(fr.hi()));
+        return builder_.create<mlir::arith::AndIOp>(loc_, ge, le);
     }
     case pc::Code::Tuple: {
         // A `&(..)` slot holds a pointer to the tuple: load once per layer.
@@ -3841,13 +3413,20 @@ mlir::Value MLIRGenImpl::pat_test(lir_view::PatRef pat, mlir::Value slot_ptr, Ty
         auto* te = resolve_tagged_enum(ename, via_ref_enum ? enum_ty : ty);
         if (!te) {
             // C-like enum (all-nullary, no TaggedEnumInfo): the value IS the
-            // i32 discriminant — there is no heap struct. Peel arbitrary-depth
-            // refs by chaining LoadOps before loading the disc.
+            // discriminant, at its declared width (`#[repr(u8)]` is one byte;
+            // an i32 read takes the next three bytes with it) — there is no
+            // heap struct. Peel arbitrary-depth refs by chaining LoadOps
+            // before loading the disc.
             mlir::Value base = slot_ptr;
             for (int li = 0; li < enum_ref_depth; ++li)
                 base = builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(), base);
-            auto dv = builder_.create<mlir::LLVM::LoadOp>(loc_, builder_.getI32Type(), base);
-            auto dc = builder_.create<mlir::arith::ConstantIntOp>(loc_, disc, 32);
+            mlir::Type dt = builder_.getI32Type();
+            if (auto et = logos_to_mlir(via_ref_enum ? enum_ty : ty);
+                et && mlir::isa<mlir::IntegerType>(et))
+                dt = et;
+            auto dv = builder_.create<mlir::LLVM::LoadOp>(loc_, dt, base);
+            auto dc = builder_.create<mlir::arith::ConstantIntOp>(
+                loc_, disc, dt.getIntOrFloatBitWidth());
             return builder_.create<mlir::arith::CmpIOp>(
                 loc_, mlir::arith::CmpIPredicate::eq, dv, dc);
         }
@@ -3859,7 +3438,8 @@ mlir::Value MLIRGenImpl::pat_test(lir_view::PatRef pat, mlir::Value slot_ptr, Ty
         for (int li = 0; li < enum_ref_depth; ++li)
             enum_ptr = builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(), enum_ptr);
         auto dv = enum_load_disc(enum_ptr, *te);
-        auto dc = builder_.create<mlir::arith::ConstantIntOp>(loc_, disc, 32);
+        auto dc = builder_.create<mlir::arith::ConstantIntOp>(
+            loc_, disc, dv.getType().getIntOrFloatBitWidth());
         mlir::Value eq = builder_.create<mlir::arith::CmpIOp>(loc_, mlir::arith::CmpIPredicate::eq, dv, dc);
         // Payload sub-patterns (ADR 0030 S3) are tested only once the disc
         // matched: another variant's payload bytes are not this one's fields.
@@ -3990,9 +3570,9 @@ mlir::Value MLIRGenImpl::pat_test(lir_view::PatRef pat, mlir::Value slot_ptr, Ty
             sv.each_suffix([&](lir_view::PatRef sp){ at_idx(sp, sidx++); });
             return cond;  // array length is fixed — no length gate
         }
-        if (ak == LogosType::Kind::Slice && TypeRef(aty).elem()) {
+        if (TypeRef asp = slice_pointee_of(aty); asp && asp.elem()) {
             auto sdtype = slice_llvm_type();
-            TypeRef elem_t = TypeRef(aty).elem();
+            TypeRef elem_t = asp.elem();
             size_t pre_n = sv.prefix_count(), suf_n = sv.suffix_count();
             bool has_rest = (bool)sv.rest();
             llvm::SmallVector<mlir::LLVM::GEPArg> li{int32_t(0), int32_t(1)};
@@ -4188,7 +3768,7 @@ void MLIRGenImpl::bind_name_at_slot(const std::string& name, mlir::Value slot_pt
             }
         bool is_struct = ty && (TypeRef(ty).kind() == LogosType::Kind::Struct ||
             TypeRef(ty).kind() == LogosType::Kind::ZonedStruct);
-        bool aggregate = is_struct || (ty && TypeRef(ty).kind() == LogosType::Kind::Tuple);
+        bool aggregate = is_struct || tuple_like_(ty);
         if (aggregate) {
             // A BY-VALUE binding is a COPY of the matched place, never an alias
             // of it: `match a { [_, y] => { a[1].v = 50; y.v } }` over a Copy
@@ -4227,7 +3807,7 @@ void MLIRGenImpl::bind_name_at_slot(const std::string& name, mlir::Value slot_pt
             else           var_tuple_.insert(name);
             return;
         }
-        // Slice/Closure are inline 16-byte fat pairs; their value convention is
+        // Slice/dyn are inline 16-byte fat pairs; their value convention is
         // a POINTER to the storage, i.e. `slot_ptr` itself. Bind it like a
         // pointer-valued scalar (alloca holding slot_ptr, var_elem_types_=ptr)
         // so `var_ref(name)` loads it back uniformly — same indirection a
@@ -4235,9 +3815,7 @@ void MLIRGenImpl::bind_name_at_slot(const std::string& name, mlir::Value slot_pt
         // (no var_elem_types_) is read inconsistently by some var_ref sites
         // (the str-literal-tuple guard regression).
         bool slice_closure = ty &&
-            (TypeRef(ty).kind() == LogosType::Kind::Slice ||
-             TypeRef(ty).kind() == LogosType::Kind::Closure ||
-             TypeRef(ty).kind() == LogosType::Kind::TraitObject);
+            (fat_dst_(ty) || dyn_pointee_of(ty));
         // Unshared: the binder is a LOCAL of that kind, so it takes the local's
         // own slot and shape (declare_local_place — the pair storage, with
         // var_tuple_ / var_dyn_trait_), and the pair is copied in. The
@@ -4342,7 +3920,7 @@ void MLIRGenImpl::bind_ref_name(const std::string& name, mlir::Value slot_ptr, T
          TypeRef(ty).kind() == LogosType::Kind::ZonedStruct);
     // The tuple is the SECOND aggregate shape; without it `p.0` GEPs
     // through the alloca-wrap and the write lands nowhere. 2026-09-06j.
-    bool ref_to_tuple = !shared_slot && ty && TypeRef(ty).kind() == LogosType::Kind::Tuple;
+    bool ref_to_tuple = !shared_slot && tuple_like_(ty);
     if (ref_to_struct) {
         scope_[name] = slot_ptr;
         let_vars_.insert(name);
@@ -4357,7 +3935,7 @@ void MLIRGenImpl::bind_ref_name(const std::string& name, mlir::Value slot_ptr, T
         let_vars_.insert(name);
         const bool agg_struct = ty && (TypeRef(ty).kind() == LogosType::Kind::Struct ||
                                        TypeRef(ty).kind() == LogosType::Kind::ZonedStruct);
-        if (agg_struct || (ty && TypeRef(ty).kind() == LogosType::Kind::Tuple)) {
+        if (agg_struct || tuple_like_(ty)) {
             scope_[name] = slot_ptr;
             if (agg_struct) var_struct_[name] = mlir_struct_key(ty); else var_tuple_.insert(name);
         } else {
@@ -4384,7 +3962,7 @@ void MLIRGenImpl::bind_ref_name(const std::string& name, mlir::Value slot_ptr, T
 // data[len - suf + i], each through pat_bind (every sub-pattern kind), and a
 // named rest as the sub-slice {data + pre, len - pre - suf} — a first-class
 // `&[T]` PLACE (var_slice_), so `rest.len()` / re-matching `rest` work.
-void MLIRGenImpl::bind_dyn_slice_elems(lir_view::PatRef pat, mlir::Value sptr, TypeRef slice_ty,
+void MLIRGenImpl::bind_dyn_slice_elems(lir_view::PatRef pat, mlir::Value sptr, TypeRef slice_ty,   // `[T]`
                                        const std::unordered_map<std::string, mlir::Value>* shared) {
     TypeRef elem_t = TypeRef(slice_ty).elem();
     // The element STRIDE is the element's slot type: logos_to_mlir collapses a
@@ -4599,8 +4177,8 @@ void MLIRGenImpl::pat_bind(lir_view::PatRef pat, mlir::Value slot_ptr, TypeRef t
             if (!sub) {
                 // Shorthand `{x}` binds the field BY VALUE under its own name —
                 // the canonical binder, as a Wild rename does: an aggregate is
-                // copied with its shape, an array keeps its stride, a slice /
-                // closure / `&dyn` fat pair binds at its address (loading it as
+                // copied with its shape (a closure's capture struct too), an array
+                // keeps its stride, a slice / `&dyn` fat pair binds at its address (loading it as
                 // a scalar kept only the data word: `let H { s, n } = h; s[2]`
                 // crashed), a scalar loads.
                 bind_name_at_slot(fname, fp, fty, shared);
@@ -4618,8 +4196,8 @@ void MLIRGenImpl::pat_bind(lir_view::PatRef pat, mlir::Value slot_ptr, TypeRef t
         TypeRef aty = ty;
         const bool array_by_value = ty && TypeRef(ty).kind() == LogosType::Kind::Array;
         peel_thin_ref_slots(slot_ptr, aty);
-        if (aty && TypeRef(aty).kind() == LogosType::Kind::Slice && TypeRef(aty).elem()) {
-            bind_dyn_slice_elems(pat, slot_ptr, aty, shared);   // a dynamic `&[T]`
+        if (TypeRef asp = slice_pointee_of(aty); asp && asp.elem()) {
+            bind_dyn_slice_elems(pat, slot_ptr, asp, shared);   // a dynamic `&[T]`: its `[T]`
             break;
         }
         if (!aty || TypeRef(aty).kind() != LogosType::Kind::Array || !TypeRef(aty).elem()) break;
@@ -4705,8 +4283,8 @@ mlir::Value MLIRGenImpl::match_scrut_place(lir_view::ExprRef e, mlir::Value v, T
         bool by_ptr = false;
         if (t) switch (TypeRef(t).kind()) {
             case K::Struct: case K::ZonedStruct: case K::Tuple: case K::Array:
-            case K::Slice: case K::Closure: case K::TraitObject:
-            case K::Ref: case K::MutRef:                     // a fat reference
+            case K::Closure:
+            case K::Ref: case K::MutRef: case K::Ptr:        // a fat reference / pointer (a custom DST's)
                 by_ptr = true; break;
             case K::Enum:
                 by_ptr = resolve_tagged_enum(std::string(TypeRef(t).enum_name()), t) != nullptr;
@@ -4734,17 +4312,17 @@ bool MLIRGenImpl::match_arms_cover(const std::vector<lir_view::EMatchArmRef>& ar
         t = TypeRef(t).pointee();
     if (!t) return false;
     bool has_true = false, has_false = false;
-    std::set<int32_t> covered;
+    std::set<int64_t> covered;
     std::function<void(lir_view::PatRef)> cover = [&](lir_view::PatRef p) {
         if (!p) return;
         switch (p.kind()) {
         case pc::Code::Bool: (lir_view::PatBoolView{p}.value() ? has_true : has_false) = true; break;
-        case pc::Code::Variant: covered.insert((int32_t)lir_view::PatVariantView{p}.disc()); break;
+        case pc::Code::Variant: covered.insert(lir_view::PatVariantView{p}.disc()); break;
         case pc::Code::VariantData: {
             lir_view::PatVariantDataView pv{p};
             for (auto s : pv.subs())
                 if (s && !lir_view::is_irrefutable_pattern(s)) return;
-            covered.insert((int32_t)pv.disc());
+            covered.insert(pv.disc());
             break;
         }
         case pc::Code::RefPat: cover(lir_view::PatRefPatView{p}.inner()); break;
@@ -4789,6 +4367,11 @@ mlir::Value MLIRGenImpl::gen_match_door(lir_view::ExprRef scrut_e,
     auto* region = builder_.getBlock()->getParent();
     TypeRef scrut_ty = scrut_e.type(pool_impl());
     mlir::Value scrut = gen_expr(scrut_e);
+    // A `()` scrutinee has no value, but its match still runs an arm: the
+    // scrutinee is a zero-size place, which every unit pattern matches.
+    if (!scrut && scrut_ty && scrut_ty.kind() == LogosType::Kind::Void &&
+        !is_terminated(builder_.getBlock()))
+        scrut = create_entry_alloca(builder_.getI8Type());
     // G160-10: a diverging scrutinee (`match return x { … }`) already emitted a
     // terminator — the arms are dead.
     if (!scrut || is_terminated(builder_.getBlock())) {
@@ -4914,7 +4497,7 @@ mlir::Value MLIRGenImpl::shared_binding_alloca(TypeRef bty) {
     if (bty && (TypeRef(bty).kind() == LogosType::Kind::Struct || TypeRef(bty).kind() == LogosType::Kind::ZonedStruct)) {
         auto sit = find_struct_it(bty);
         if (sit != struct_types_.end()) em = sit->second.llvm_type;
-    } else if (bty && TypeRef(bty).kind() == LogosType::Kind::Tuple) {
+    } else if (tuple_like_(bty)) {
         em = tuple_llvm_type(bty);
     } else if (bty && TypeRef(bty).kind() == LogosType::Kind::Enum) {
         if (auto* te = resolve_tagged_enum(std::string(TypeRef(bty).enum_name()), bty)) em = te->llvm_type;
@@ -4937,7 +4520,7 @@ void MLIRGenImpl::register_shared_binding(const std::string& nm, mlir::Value slo
     };
     const bool is_ref = t && (t.kind() == LogosType::Kind::Ref || t.kind() == LogosType::Kind::MutRef);
     const TypeRef pt = is_ref && t.pointee() ? TypeRef(t.pointee()) : TypeRef{};
-    if (is_struct(t) || (t && t.kind() == LogosType::Kind::Tuple)) {
+    if (is_struct(t) || tuple_like_(t)) {
         scope_[nm] = slot;
         if (is_struct(t)) var_struct_[nm] = mlir_struct_key(t); else var_tuple_.insert(nm);
         return;
@@ -4947,7 +4530,7 @@ void MLIRGenImpl::register_shared_binding(const std::string& nm, mlir::Value slo
         var_tagged_enum_.insert(nm);
         return;
     }
-    if (is_ref && ref_repr_of(t) == RefReprKind::ThinPtr && (is_struct(pt) || (pt && pt.kind() == LogosType::Kind::Tuple))) {
+    if (is_ref && ref_repr_of(t) == RefReprKind::ThinPtr && (is_struct(pt) || tuple_like_(pt))) {
         scope_[nm] = builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(), slot);
         if (is_struct(pt)) var_struct_[nm] = mlir_struct_key(pt); else var_tuple_.insert(nm);
         return;
@@ -5022,7 +4605,7 @@ mlir::Value MLIRGenImpl::store_arm_result(mlir::Value val, mlir::Type rt) {
 // scrutinee's place (match_scrut_place), `pat_test`, the else block on a miss
 // (it must diverge), then `pat_bind`.
 void MLIRGenImpl::gen_stmt_kind(lir_view::SLetElseView v) {
-    if (!v.scrut() || !v.else_block()) return;
+    if (!v.scrut() || !v.else_block()) return lir_missing_("`let … else`");
     auto pat = v.pat();
     struct ShadowLetElseReg {  // every exit: the pattern's bindings are in scope_ by then
         MLIRGenImpl* g; lir_view::PatRef p;

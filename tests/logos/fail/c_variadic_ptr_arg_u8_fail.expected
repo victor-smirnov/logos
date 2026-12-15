@@ -1,0 +1,1 @@
+can't pass `u8` to variadic function (E0617) in 'fn-ptr call'

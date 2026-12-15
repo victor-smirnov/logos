@@ -1,0 +1,44 @@
+// Two columns `ElTypes::class_of_name` used to read as INT:
+//  - `k: K` where `type K = Layout;` is a NON-GENERIC alias of an imported
+//    struct: the class is the alias TARGET's (`type_alias_target`), NAMED;
+//  - `o: Ordering` (`logos.lang.cmp`), an imported enum, now `Copy` as in Rust,
+//    so a query may copy it out of its row.
+// Distinct exit codes per check.
+package test;
+
+use logos.std.wql.wql;
+use logos.lang.cmp;
+use logos.lang.alloc;
+use logos.mem.collections.vec;
+
+type K = Layout;
+type K2 = K;
+
+struct Row {
+    pub k: K2,
+    pub o: Ordering,
+    pub v: i64,
+}
+
+pub deem keys(rows: &[Row]) { from rows r where r.v > 1 select (r.k, r.v) }
+pub deem ords(rows: &[Row]) { from rows r where r.v != 2 select (r.o, r.v) }
+
+fn main() -> i32 {
+    let rows: [Row; 3] = [
+        Row { k: Layout::from_size_align(8usize, 8usize).unwrap(),  o: Ordering::Less,    v: 1i64 },
+        Row { k: Layout::from_size_align(16usize, 4usize).unwrap(), o: Ordering::Equal,   v: 2i64 },
+        Row { k: Layout::from_size_align(4usize, 2usize).unwrap(),  o: Ordering::Greater, v: 3i64 },
+    ];
+    let a: Vec<(K2, i64)> = keys(&rows[..]).unwrap();
+    if a.len() != 2 { return 11i32; }
+    if a[0].0.size() != 16usize { return 12i32; }
+    if a[1].0.align() != 2usize { return 13i32; }
+    let b: Vec<(Ordering, i64)> = ords(&rows[..]).unwrap();
+    if b.len() != 2 { return 21i32; }
+    if b[0].0 != Ordering::Less { return 22i32; }
+    if b[1].0 != Ordering::Greater { return 23i32; }
+    if !(b[0].0 < b[1].0) { return 24i32; }
+    let c: Ordering = b[1].0;
+    if c.cmp(&Ordering::Equal) != Ordering::Greater { return 25i32; }
+    return 43i32;
+}

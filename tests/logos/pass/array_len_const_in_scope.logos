@@ -1,0 +1,24 @@
+// An array length names the const in scope, as a value path does: a glob-imported const of another
+// package bare (`WG_BATCH_CAP` after `use logos.std.wql.writ_graph;`) and qualified
+// (`logos.std.wql.writ_graph::WG_BATCH_CAP`), in the type, the fill and a struct field; this package's
+// const and a block-local const beside them. rustc (the import a `mod`): 64 64 64 64 64 / 9 4 / 65.
+package array_len_const_in_scope;
+use logos.std.fmt;
+use logos.std.wql.writ_graph;
+const L: usize = 9;
+const M: usize = WG_BATCH_CAP + 1;
+struct S { a: [i32; WG_BATCH_CAP] }
+fn main() {
+    let a = [7i32; WG_BATCH_CAP];
+    let b: [i32; WG_BATCH_CAP] = [1i32; 64];
+    let c = [7i32; logos.std.wql.writ_graph::WG_BATCH_CAP];
+    let d: [i32; logos.std.wql.writ_graph::WG_BATCH_CAP] = [2i32; 64];
+    let s = S { a: [3i32; 64] };
+    println!("{} {} {} {} {}", a.len(), b.len(), c.len(), d.len(), s.a.len());
+    const K: usize = 4;
+    let e = [0u8; L];
+    let f = [0u8; K];
+    println!("{} {}", e.len(), f.len());
+    let g = [0u8; M];
+    println!("{}", g.len());
+}

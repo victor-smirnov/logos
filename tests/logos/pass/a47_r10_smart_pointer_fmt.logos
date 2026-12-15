@@ -1,0 +1,25 @@
+package a47_r10_smart_pointer_fmt;
+use logos.mem.boxed; use logos.std.fmt; use logos.mem.collections.vec;
+use logos.lang.rc; use logos.mem.sync; use logos.mem.string;
+trait Tr: Debug { fn get(&self) -> i64; }
+struct P { v: i64 }
+impl Tr for P { fn get(&self) -> i64 { return self.v; } }
+impl Debug for P { fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return write!(f, "P{}", self.v); } }
+impl Display for P { fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return write!(f, "p{}", self.v); } }
+fn show<T: Display + Debug + ?Sized>(t: &T) -> String { return format!("{}|{:?}", t, t); }
+fn main() {
+    let a: Arc<dyn Display> = Arc::new(5i64);
+    let b: Arc<dyn Debug> = Arc::new(String::from("s"));
+    let c: Arc<dyn Tr> = Arc::new(P { v: 3 });
+    let d: Arc<P> = Arc::new(P { v: 4 });
+    let e: Arc<String> = Arc::new(String::from("t"));
+    println!("{} {:?} {:?} {} {:?} {} {:?}", a, b, c, d, d, e, e);
+    let r: Rc<dyn Display> = Rc::new(6i64);
+    let x: Box<dyn Debug> = Box::new(7i64);
+    println!("{} {:?}", r, x);
+    let n: Arc<Box<dyn Display>> = Arc::new(Box::new(P { v: 8 }));
+    let m: Rc<Arc<P>> = Rc::new(Arc::new(P { v: 9 }));
+    println!("{} {} {}", n, show(&m), show(&d));
+    let v: Vec<Arc<dyn Tr>> = vec![c.clone(), Arc::new(P { v: 10 })];
+    println!("{:?} {}", v, c.get());
+}

@@ -1,0 +1,9 @@
+package struct_lit_uninferable_param_e0282_fail;
+// Nothing fixes `T`: no field reaches it, no annotation, no turbofish.
+// rustc 1.98.1: E0282 "type annotations needed for `G<_>`". The literal used
+// to reach the backend as `G<error>` (an internal "unknown struct").
+struct G<T> { v: i64, _t: PhantomData<T> }
+fn main() -> i32 {
+    let p = G { v: 1i64, _t: PhantomData {} };
+    return (p.v - 1i64) as i32;
+}

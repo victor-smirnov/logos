@@ -1,0 +1,56 @@
+// The `[T]` sort family as Rust's (squeue slice_sort_missing_refused, closed): `sort`, `sort_by`, `sort_by_key`
+// (stable), `sort_by_cached_key`, `sort_unstable`, `sort_unstable_by`, `sort_unstable_by_key`, over an array, a range,
+// a `&mut [T]` parameter, a `Box<[T]>`, a Vec and its range; a `String` element; a Drop element (each dropped once,
+// after the sort); empty and one-element slices. rustc 1.98.1 --edition 2021 twin: the same stdout, exit 0.
+package slice_sort_admit;
+use logos.std.fmt; use logos.mem.boxed;
+struct D { k: i64 }
+impl Drop for D { fn drop(&mut self) { println!("drop {}", self.k); } }
+fn srt(s: &mut [i64]) { s.sort(); }
+fn show(s: &[i64]) { let mut o = String::new(); for x in s.iter() { o.push_str(&format!("{} ", x)); } println!("{}", o); }
+fn run() -> i32 {
+    let mut a: [i64; 6] = [3, 1, 2, 0, 9, 4];
+    a[..3].sort();
+    show(&a);
+    srt(&mut a);
+    show(&a);
+    a.sort_by(|x, y| y.cmp(x));
+    show(&a);
+    a.sort_unstable();
+    show(&a);
+    a.sort_unstable_by(|x, y| y.cmp(x));
+    show(&a);
+    a.sort_unstable_by_key(|x| (*x - 3) * (*x - 3));
+    println!("{} {}", a[0], a[5]);
+    a.sort_by_cached_key(|x| -*x);
+    show(&a);
+    let mut p: [(i64, i64); 5] = [(2, 1), (1, 2), (2, 3), (1, 4), (0, 5)];
+    p.sort_by_key(|e| e.0);
+    println!("{} {} {} {} {}", p[0].1, p[1].1, p[2].1, p[3].1, p[4].1);
+    p.sort_by_cached_key(|e| e.0 * 0 - e.0);
+    println!("{} {} {} {} {}", p[0].1, p[1].1, p[2].1, p[3].1, p[4].1);
+    let mut b: Box<[i64]> = Box::new([5, 3, 4]);
+    b.sort();
+    show(&b);
+    let mut v: Vec<i64> = vec![5, 3, 9, 1];
+    v.sort();
+    v[..2].sort_by(|x, y| y.cmp(x));
+    show(&v);
+    let mut st: [String; 3] = [String::from("c"), String::from("a"), String::from("b")];
+    st.sort();
+    println!("{}{}{}", st[0], st[1], st[2]);
+    let mut e: [i64; 0] = [];
+    e.sort();
+    e.sort_unstable();
+    let mut o: [i64; 1] = [10];
+    o.sort_by_key(|x| *x);
+    println!("{} {}", e.len(), o[0]);
+    {
+        let mut ds: [D; 3] = [D { k: 3 }, D { k: 1 }, D { k: 2 }];
+        ds.sort_by_key(|d| d.k);
+        ds.sort_unstable_by_key(|d| -d.k);
+        println!("{} {} {}", ds[0].k, ds[1].k, ds[2].k);
+    }
+    return 0;
+}
+fn main() -> i32 { return run(); }

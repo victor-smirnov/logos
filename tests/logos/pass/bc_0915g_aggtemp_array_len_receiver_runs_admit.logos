@@ -13,8 +13,8 @@ fn main() -> i32 {
     let mut n: i64 = 0i64;
     let p: *mut i64 = &mut n;
     {
-        let k: i64 = mkarr(p).len();
-        if k != 2i64 { return 3i32; }
+        let k: usize = mkarr(p).len();
+        if k != 2 { return 3i32; }
     }
     let got: i64 = unsafe { n };
     unsafe { printf("n=%ld\n".as_ptr(), got); }

@@ -9,6 +9,6 @@ fn arr() -> [String; 3] { return [String::from("a"), String::from("b"), String::
 fn main() -> i32 {
     let mut a: [String; 3] = arr();
     match a { [_, _, x] => { let _n = x.len(); } }
-    a[2u64] = String::from("z");    // ERROR E0382: assign to moved-out element
+    a[2] = String::from("z");    // ERROR E0382: assign to moved-out element
     return 0i32;
 }

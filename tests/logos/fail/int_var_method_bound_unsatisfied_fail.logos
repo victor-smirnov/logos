@@ -1,0 +1,14 @@
+// `let x = 63; x.t()` with `impl Pt` for i32 and i64 takes `Pt::t` with Self the variable; a later
+// `let y: u8 = x;` fixes it to u8, which has no impl: rustc E0277 "the trait bound `u8: Pt` is not
+// satisfied" (rustc 1.98.1 --edition 2021). The obligation waits for the variable (squeue
+// int_var_receiver_method_fallback_refused).
+package int_var_method_bound_unsatisfied_fail;
+trait Pt { fn t(&self) -> i32; }
+impl Pt for i64 { fn t(&self) -> i32 { *self as i32 } }
+impl Pt for i32 { fn t(&self) -> i32 { *self + 100 } }
+fn main() -> i32 {
+    let x = 63;
+    let r = x.t();
+    let y: u8 = x;
+    return r + y as i32;
+}

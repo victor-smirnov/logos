@@ -1,0 +1,1 @@
+can't call method `t` on ambiguous numeric type `{integer}` (E0689)

@@ -16,37 +16,48 @@ package logos.lang.str;
 use logos.lang.iter;
 use logos.lang.option;
 use logos.lang.ops;
+use logos.lang.clone;
+use logos.lang.char;
+// The char escapes str's escape iterators walk; they share Rust's names with str's own.
+use logos.lang.char.EscapeDebug as CharEscapeDebug;
+use logos.lang.char.EscapeDefault as CharEscapeDefault;
+use logos.lang.char.EscapeUnicode as CharEscapeUnicode;
 
 /// Yields substrings of the input separated by a fixed multi-byte `str` separator.
 ///
 /// Segments are sub-`str` views into the original buffer, which must outlive iteration.
 pub struct Splitter<'a> {
-    rest: &'a str,  // remaining input
-    sep: &'a str,   // separator
-    done: bool,     // true after final segment yielded
+    pub(crate) rest: &'a str,  // remaining input
+    pub(crate) sep: &'a str,   // separator
+    pub(crate) done: bool,     // true after final segment yielded
+}
+
+// Rust's `str::Split` and its kin are Clone (at a Clone pattern).
+impl<'a> Clone for Splitter<'a> {
+    fn clone(&self) -> Splitter<'a> { return Splitter { rest: self.rest, sep: self.sep, done: self.done }; }
 }
 
 impl<'a> Iterator for Splitter<'a> {
     type Item = &'a str;
     fn next(self: &mut Splitter<'a>) -> Option<&'a str> {
         if self.done { return Option::None; }
-        let n: i64 = self.rest.len();
-        let sn: i64 = self.sep.len();
-        if sn == 0 as i64 {
+        let n: usize = self.rest.len();
+        let sn: usize = self.sep.len();
+        if sn == 0 {
             // Empty separator: yield whole rest once.
             self.done = true;
             return Option::Some(self.rest);
         }
-        let idx: i64 = str_index_of(self.rest, self.sep);
-        if idx < 0 as i64 {
-            self.done = true;
-            return Option::Some(self.rest);
-        }
+        let idx: usize = match self.rest.find(self.sep) {
+            Option::Some(i) => i,
+            Option::None => {
+                self.done = true;
+                return Option::Some(self.rest);
+            }
+        };
         unsafe {
             let head: &str = str_from_raw(self.rest.as_ptr(), idx);
-            let tail_ptr: *const u8 = (self.rest.as_ptr() as i64 + idx + sn) as *const u8;
-            let tail_len: i64 = n - idx - sn;
-            self.rest = str_from_raw(tail_ptr, tail_len);
+            self.rest = str_from_raw(self.rest.as_ptr().add(idx + sn), n - idx - sn);
             return Option::Some(head);
         }
     }
@@ -64,27 +75,30 @@ pub fn split<'a>(s: &'a str, sep: &'a str) -> Splitter<'a> {
 /// Common fast path for `','`, `'/'`, etc. Segments are sub-`str` views into the
 /// original buffer, which must outlive iteration.
 pub struct ByteSplitter<'a> {
-    rest: &'a str,
-    sep: u8,
-    done: bool,
+    pub(crate) rest: &'a str,
+    pub(crate) sep: u8,
+    pub(crate) done: bool,
+}
+
+impl<'a> Clone for ByteSplitter<'a> {
+    fn clone(&self) -> ByteSplitter<'a> { return ByteSplitter { rest: self.rest, sep: self.sep, done: self.done }; }
 }
 
 impl<'a> Iterator for ByteSplitter<'a> {
     type Item = &'a str;
     fn next(self: &mut ByteSplitter<'a>) -> Option<&'a str> {
         if self.done { return Option::None; }
-        let n: i64 = self.rest.len();
+        let n: usize = self.rest.len();
         let sp: *const u8 = self.rest.as_ptr();
-        let mut i: i64 = 0 as i64;
+        let mut i: usize = 0;
         unsafe {
             while i < n {
-                if (*((sp as i64 + i) as *const u8)) == self.sep {
+                if sp[i] == self.sep {
                     let head: &str = str_from_raw(sp, i);
-                    let tail_ptr: *const u8 = (sp as i64 + i + 1 as i64) as *const u8;
-                    self.rest = str_from_raw(tail_ptr, n - i - 1 as i64);
+                    self.rest = str_from_raw(sp.add(i + 1), n - i - 1);
                     return Option::Some(head);
                 }
-                i = i + 1 as i64;
+                i = i + 1;
             }
         }
         self.done = true;
@@ -97,52 +111,742 @@ pub fn split_byte<'a>(s: &'a str, sep: u8) -> ByteSplitter<'a> {
     return ByteSplitter { rest: s, sep: sep, done: false };
 }
 
-// ── Pattern-driven Splitter ─────────────────────────────────────────────
+// ── The pattern iterators (Rust's `core::str::iter`) ────────────────────
 //
-// Mirrors `str::split(P)` where P: Pattern. Generic over the pattern
-// type, so str / u8 / u32-codepoint all work through one type.
-//
-// Behaviour matches the byte/str splitters above:
-//   * empty haystack → one empty-str yield
-//   * pattern at start/end → empty segments
-//   * non-overlapping matches drive the split
+// `SplitInternal` is the one state machine behind `split` / `rsplit` /
+// `split_terminator` / `rsplit_terminator` / `splitn` / `rsplitn` /
+// `split_inclusive` / `lines`; `MatchesInternal` / `MatchIndicesInternal`
+// behind the match iterators. The public types wrap them as Rust's do, so
+// their Debug output (logos.mem.fmt) is Rust's.
 
-/// Generic pattern-driven splitter over a `str`, parameterized by any `Pattern` type.
-///
-/// Segments are sub-`str` views into the original buffer, which must outlive iteration.
-pub struct SplitPat<'a, P> {
-    haystack: &'a str,
-    pat:      P,
-    pos:      i64,
-    done:     bool,
+/// The state of a pattern split: the unsplit range `start..end` and the searcher.
+pub struct SplitInternal<'a, P: Pattern> {
+    start: usize,
+    end: usize,
+    matcher: P::Searcher<'a>,
+    allow_trailing_empty: bool,
+    finished: bool,
 }
 
-/// Splits `s` on each match of pattern `p`, yielding sub-`str` views into `s`.
-pub fn str_split_pat<'a, P: Pattern>(s: &'a str, p: P) -> SplitPat<'a, P> {
-    return SplitPat::<P> { haystack: s, pat: p, pos: 0i64, done: false };
+impl<'a, P: Pattern> Clone for SplitInternal<'a, P> where P::Searcher<'a>: Clone {
+    fn clone(&self) -> SplitInternal<'a, P> {
+        return SplitInternal { start: self.start, end: self.end, matcher: self.matcher.clone(),
+                               allow_trailing_empty: self.allow_trailing_empty, finished: self.finished };
+    }
 }
 
-impl<'a, P: Pattern + Copy> Iterator for SplitPat<'a, P> {
-    type Item = &'a str;
-    fn next(self: &mut SplitPat<'a, P>) -> Option<&'a str> {
-        if self.done { return Option::None; }
-        // Mirror Matches's "advancing pos over immutable haystack" shape
-        // — mutating `rest` between calls hits a generic-struct-field
-        // staleness in mono dispatch.
-        let idx: i64 = self.pat.find_in(self.haystack, self.pos);
-        let total: i64 = self.haystack.len();
-        unsafe {
-            let base: *const u8 = self.haystack.as_ptr();
-            if idx < 0i64 {
-                self.done = true;
-                let tail_ptr: *const u8 = (base as i64 + self.pos) as *const u8;
-                return Option::Some(str_from_raw(tail_ptr, total - self.pos));
+impl<'a, P: Pattern> SplitInternal<'a, P> {
+    /// The fields, read-only, for `Debug` (logos.mem.fmt, another module, formats this type).
+    pub fn debug_parts(&self) -> (usize, usize, &P::Searcher<'a>, bool, bool) {
+        return (self.start, self.end, &self.matcher, self.allow_trailing_empty, self.finished);
+    }
+    fn new(haystack: &'a str, pat: P, allow_trailing_empty: bool) -> SplitInternal<'a, P> {
+        return SplitInternal { start: 0, end: haystack.len(), matcher: pat.into_searcher(haystack),
+                               allow_trailing_empty: allow_trailing_empty, finished: false };
+    }
+
+    fn get_end(&mut self) -> Option<&'a str> {
+        if !self.finished {
+            self.finished = true;
+            if self.allow_trailing_empty || self.end - self.start > 0 {
+                unsafe { return Option::Some(str_slice_unchecked(self.matcher.haystack(), self.start, self.end)); }
             }
-            let mlen: i64 = self.pat.match_len();
-            let head_ptr: *const u8 = (base as i64 + self.pos) as *const u8;
-            let head_len: i64 = idx - self.pos;
-            self.pos = idx + mlen;
-            return Option::Some(str_from_raw(head_ptr, head_len));
+        }
+        return Option::None;
+    }
+
+    fn next(&mut self) -> Option<&'a str> {
+        if self.finished { return Option::None; }
+        let haystack: &'a str = self.matcher.haystack();
+        match self.matcher.next_match() {
+            // SAFETY: `Searcher` guarantees that `a` and `b` lie on unicode boundaries.
+            Option::Some((a, b)) => {
+                unsafe {
+                    let elt: &'a str = str_slice_unchecked(haystack, self.start, a);
+                    self.start = b;
+                    return Option::Some(elt);
+                }
+            }
+            Option::None => { return self.get_end(); }
         }
     }
+
+    fn next_inclusive(&mut self) -> Option<&'a str> {
+        if self.finished { return Option::None; }
+        let haystack: &'a str = self.matcher.haystack();
+        match self.matcher.next_match() {
+            // SAFETY: `Searcher` guarantees that `b` lies on unicode boundary,
+            // and self.start is either the start of the original string,
+            // or `b` was assigned to it, so it also lies on unicode boundary.
+            Option::Some((_, b)) => {
+                unsafe {
+                    let elt: &'a str = str_slice_unchecked(haystack, self.start, b);
+                    self.start = b;
+                    return Option::Some(elt);
+                }
+            }
+            Option::None => { return self.get_end(); }
+        }
+    }
+
+    fn next_back(&mut self) -> Option<&'a str> where P::Searcher<'a>: ReverseSearcher<'a> {
+        if self.finished { return Option::None; }
+        if !self.allow_trailing_empty {
+            self.allow_trailing_empty = true;
+            match self.next_back() {
+                Option::Some(elt) => { if elt.len() != 0 { return Option::Some(elt); } }
+                Option::None => {}
+            }
+            if self.finished { return Option::None; }
+        }
+        let haystack: &'a str = self.matcher.haystack();
+        match self.matcher.next_match_back() {
+            // SAFETY: `Searcher` guarantees that `a` and `b` lie on unicode boundaries.
+            Option::Some((a, b)) => {
+                unsafe {
+                    let elt: &'a str = str_slice_unchecked(haystack, b, self.end);
+                    self.end = a;
+                    return Option::Some(elt);
+                }
+            }
+            // SAFETY: `self.start` and `self.end` always lie on unicode boundaries.
+            Option::None => {
+                self.finished = true;
+                unsafe { return Option::Some(str_slice_unchecked(haystack, self.start, self.end)); }
+            }
+        }
+    }
+
+    fn next_back_inclusive(&mut self) -> Option<&'a str> where P::Searcher<'a>: ReverseSearcher<'a> {
+        if self.finished { return Option::None; }
+        if !self.allow_trailing_empty {
+            self.allow_trailing_empty = true;
+            match self.next_back_inclusive() {
+                Option::Some(elt) => { if elt.len() != 0 { return Option::Some(elt); } }
+                Option::None => {}
+            }
+            if self.finished { return Option::None; }
+        }
+        let haystack: &'a str = self.matcher.haystack();
+        match self.matcher.next_match_back() {
+            // SAFETY: `Searcher` guarantees that `b` lies on unicode boundary,
+            // and self.end is either the end of the original string,
+            // or `b` was assigned to it, so it also lies on unicode boundary.
+            Option::Some((_, b)) => {
+                unsafe {
+                    let elt: &'a str = str_slice_unchecked(haystack, b, self.end);
+                    self.end = b;
+                    return Option::Some(elt);
+                }
+            }
+            // SAFETY: self.start is either the start of the original string,
+            // or start of a substring that represents the part of the string that hasn't
+            // iterated yet. Either way, it is guaranteed to lie on unicode boundary.
+            // self.end is either the end of the original string,
+            // or `b` was assigned to it, so it also lies on unicode boundary.
+            Option::None => {
+                self.finished = true;
+                unsafe { return Option::Some(str_slice_unchecked(haystack, self.start, self.end)); }
+            }
+        }
+    }
+}
+
+/// An iterator over the substrings of a string separated by a pattern (`str::split`).
+pub struct Split<'a, P: Pattern>(SplitInternal<'a, P>);
+/// `str::split`, from the back (`str::rsplit`).
+pub struct RSplit<'a, P: Pattern>(SplitInternal<'a, P>);
+/// `str::split_terminator`: a trailing empty substring is skipped.
+pub struct SplitTerminator<'a, P: Pattern>(SplitInternal<'a, P>);
+/// `str::rsplit_terminator`.
+pub struct RSplitTerminator<'a, P: Pattern>(SplitInternal<'a, P>);
+/// `str::split_inclusive`: each substring keeps its terminating match.
+pub struct SplitInclusive<'a, P: Pattern>(SplitInternal<'a, P>);
+
+/// The state of `splitn` / `rsplitn`: a split and the substrings left to yield.
+pub struct SplitNInternal<'a, P: Pattern> {
+    iter: SplitInternal<'a, P>,
+    // The number of splits remaining
+    count: usize,
+}
+/// `str::splitn`: at most `n` substrings, the last one the rest.
+pub struct SplitN<'a, P: Pattern>(SplitNInternal<'a, P>);
+/// `str::rsplitn`.
+pub struct RSplitN<'a, P: Pattern>(SplitNInternal<'a, P>);
+
+impl<'a, P: Pattern> SplitNInternal<'a, P> {
+    /// The fields, read-only, for `Debug` (logos.mem.fmt, another module, formats this type).
+    pub fn debug_parts(&self) -> (&SplitInternal<'a, P>, usize) { return (&self.iter, self.count); }
+    fn next(&mut self) -> Option<&'a str> {
+        if self.count == 0 { return Option::None; }
+        if self.count == 1 { self.count = 0; return self.iter.get_end(); }
+        self.count = self.count - 1;
+        return self.iter.next();
+    }
+    fn next_back(&mut self) -> Option<&'a str> where P::Searcher<'a>: ReverseSearcher<'a> {
+        if self.count == 0 { return Option::None; }
+        if self.count == 1 { self.count = 0; return self.iter.get_end(); }
+        self.count = self.count - 1;
+        return self.iter.next_back();
+    }
+}
+
+/// The searcher of `matches` / `rmatches`.
+pub struct MatchesInternal<'a, P: Pattern>(P::Searcher<'a>);
+/// The searcher of `match_indices` / `rmatch_indices`.
+pub struct MatchIndicesInternal<'a, P: Pattern>(P::Searcher<'a>);
+/// `str::matches`: the matches of a pattern.
+pub struct Matches<'a, P: Pattern>(MatchesInternal<'a, P>);
+/// `str::rmatches`.
+pub struct RMatches<'a, P: Pattern>(MatchesInternal<'a, P>);
+/// `str::match_indices`: the matches of a pattern with their byte offsets.
+pub struct MatchIndices<'a, P: Pattern>(MatchIndicesInternal<'a, P>);
+/// `str::rmatch_indices`.
+pub struct RMatchIndices<'a, P: Pattern>(MatchIndicesInternal<'a, P>);
+
+impl<'a, P: Pattern> MatchesInternal<'a, P> {
+    fn next(&mut self) -> Option<&'a str> {
+        // SAFETY: `Searcher` guarantees that `start` and `end` lie on unicode boundaries.
+        match self.0.next_match() {
+            Option::Some((a, b)) => { unsafe { return Option::Some(str_slice_unchecked(self.0.haystack(), a, b)); } }
+            Option::None => { return Option::None; }
+        }
+    }
+    fn next_back(&mut self) -> Option<&'a str> where P::Searcher<'a>: ReverseSearcher<'a> {
+        match self.0.next_match_back() {
+            Option::Some((a, b)) => { unsafe { return Option::Some(str_slice_unchecked(self.0.haystack(), a, b)); } }
+            Option::None => { return Option::None; }
+        }
+    }
+}
+impl<'a, P: Pattern> MatchIndicesInternal<'a, P> {
+    fn next(&mut self) -> Option<(usize, &'a str)> {
+        match self.0.next_match() {
+            Option::Some((a, b)) => { unsafe { return Option::Some((a, str_slice_unchecked(self.0.haystack(), a, b))); } }
+            Option::None => { return Option::None; }
+        }
+    }
+    fn next_back(&mut self) -> Option<(usize, &'a str)> where P::Searcher<'a>: ReverseSearcher<'a> {
+        match self.0.next_match_back() {
+            Option::Some((a, b)) => { unsafe { return Option::Some((a, str_slice_unchecked(self.0.haystack(), a, b))); } }
+            Option::None => { return Option::None; }
+        }
+    }
+}
+
+// Clone, as Rust's: where the searcher is.
+impl<'a, P: Pattern> Clone for Split<'a, P> where P::Searcher<'a>: Clone {
+    fn clone(&self) -> Split<'a, P> { return Split(self.0.clone()); }
+}
+impl<'a, P: Pattern> Clone for RSplit<'a, P> where P::Searcher<'a>: Clone {
+    fn clone(&self) -> RSplit<'a, P> { return RSplit(self.0.clone()); }
+}
+impl<'a, P: Pattern> Clone for SplitTerminator<'a, P> where P::Searcher<'a>: Clone {
+    fn clone(&self) -> SplitTerminator<'a, P> { return SplitTerminator(self.0.clone()); }
+}
+impl<'a, P: Pattern> Clone for RSplitTerminator<'a, P> where P::Searcher<'a>: Clone {
+    fn clone(&self) -> RSplitTerminator<'a, P> { return RSplitTerminator(self.0.clone()); }
+}
+impl<'a, P: Pattern> Clone for SplitInclusive<'a, P> where P::Searcher<'a>: Clone {
+    fn clone(&self) -> SplitInclusive<'a, P> { return SplitInclusive(self.0.clone()); }
+}
+impl<'a, P: Pattern> Clone for SplitNInternal<'a, P> where P::Searcher<'a>: Clone {
+    fn clone(&self) -> SplitNInternal<'a, P> { return SplitNInternal { iter: self.iter.clone(), count: self.count }; }
+}
+impl<'a, P: Pattern> Clone for SplitN<'a, P> where P::Searcher<'a>: Clone {
+    fn clone(&self) -> SplitN<'a, P> { return SplitN(self.0.clone()); }
+}
+impl<'a, P: Pattern> Clone for RSplitN<'a, P> where P::Searcher<'a>: Clone {
+    fn clone(&self) -> RSplitN<'a, P> { return RSplitN(self.0.clone()); }
+}
+impl<'a, P: Pattern> Clone for MatchesInternal<'a, P> where P::Searcher<'a>: Clone {
+    fn clone(&self) -> MatchesInternal<'a, P> { return MatchesInternal(self.0.clone()); }
+}
+impl<'a, P: Pattern> Clone for MatchIndicesInternal<'a, P> where P::Searcher<'a>: Clone {
+    fn clone(&self) -> MatchIndicesInternal<'a, P> { return MatchIndicesInternal(self.0.clone()); }
+}
+impl<'a, P: Pattern> Clone for Matches<'a, P> where P::Searcher<'a>: Clone {
+    fn clone(&self) -> Matches<'a, P> { return Matches(self.0.clone()); }
+}
+impl<'a, P: Pattern> Clone for RMatches<'a, P> where P::Searcher<'a>: Clone {
+    fn clone(&self) -> RMatches<'a, P> { return RMatches(self.0.clone()); }
+}
+impl<'a, P: Pattern> Clone for MatchIndices<'a, P> where P::Searcher<'a>: Clone {
+    fn clone(&self) -> MatchIndices<'a, P> { return MatchIndices(self.0.clone()); }
+}
+impl<'a, P: Pattern> Clone for RMatchIndices<'a, P> where P::Searcher<'a>: Clone {
+    fn clone(&self) -> RMatchIndices<'a, P> { return RMatchIndices(self.0.clone()); }
+}
+
+// Forward iterators; the reverse ones need a `ReverseSearcher`; both are double-ended where the searcher is
+// (Rust's `generate_pattern_iterators!`).
+impl<'a, P: Pattern> Iterator for Split<'a, P> {
+    type Item = &'a str;
+    fn next(&mut self) -> Option<&'a str> { return self.0.next(); }
+}
+impl<'a, P: Pattern> DoubleEndedIterator for Split<'a, P> where P::Searcher<'a>: DoubleEndedSearcher<'a> {
+    fn next_back(&mut self) -> Option<&'a str> { return self.0.next_back(); }
+}
+impl<'a, P: Pattern> FusedIterator for Split<'a, P> {}
+impl<'a, P: Pattern> Iterator for RSplit<'a, P> where P::Searcher<'a>: ReverseSearcher<'a> {
+    type Item = &'a str;
+    fn next(&mut self) -> Option<&'a str> { return self.0.next_back(); }
+}
+impl<'a, P: Pattern> DoubleEndedIterator for RSplit<'a, P> where P::Searcher<'a>: DoubleEndedSearcher<'a> {
+    fn next_back(&mut self) -> Option<&'a str> { return self.0.next(); }
+}
+impl<'a, P: Pattern> FusedIterator for RSplit<'a, P> where P::Searcher<'a>: ReverseSearcher<'a> {}
+
+impl<'a, P: Pattern> Iterator for SplitTerminator<'a, P> {
+    type Item = &'a str;
+    fn next(&mut self) -> Option<&'a str> { return self.0.next(); }
+}
+impl<'a, P: Pattern> DoubleEndedIterator for SplitTerminator<'a, P> where P::Searcher<'a>: DoubleEndedSearcher<'a> {
+    fn next_back(&mut self) -> Option<&'a str> { return self.0.next_back(); }
+}
+impl<'a, P: Pattern> FusedIterator for SplitTerminator<'a, P> {}
+impl<'a, P: Pattern> Iterator for RSplitTerminator<'a, P> where P::Searcher<'a>: ReverseSearcher<'a> {
+    type Item = &'a str;
+    fn next(&mut self) -> Option<&'a str> { return self.0.next_back(); }
+}
+impl<'a, P: Pattern> DoubleEndedIterator for RSplitTerminator<'a, P> where P::Searcher<'a>: DoubleEndedSearcher<'a> {
+    fn next_back(&mut self) -> Option<&'a str> { return self.0.next(); }
+}
+impl<'a, P: Pattern> FusedIterator for RSplitTerminator<'a, P> where P::Searcher<'a>: ReverseSearcher<'a> {}
+
+impl<'a, P: Pattern> Iterator for SplitN<'a, P> {
+    type Item = &'a str;
+    fn next(&mut self) -> Option<&'a str> { return self.0.next(); }
+}
+impl<'a, P: Pattern> FusedIterator for SplitN<'a, P> {}
+impl<'a, P: Pattern> Iterator for RSplitN<'a, P> where P::Searcher<'a>: ReverseSearcher<'a> {
+    type Item = &'a str;
+    fn next(&mut self) -> Option<&'a str> { return self.0.next_back(); }
+}
+impl<'a, P: Pattern> FusedIterator for RSplitN<'a, P> where P::Searcher<'a>: ReverseSearcher<'a> {}
+
+impl<'a, P: Pattern> Iterator for SplitInclusive<'a, P> {
+    type Item = &'a str;
+    fn next(&mut self) -> Option<&'a str> { return self.0.next_inclusive(); }
+}
+impl<'a, P: Pattern> DoubleEndedIterator for SplitInclusive<'a, P> where P::Searcher<'a>: DoubleEndedSearcher<'a> {
+    fn next_back(&mut self) -> Option<&'a str> { return self.0.next_back_inclusive(); }
+}
+impl<'a, P: Pattern> FusedIterator for SplitInclusive<'a, P> {}
+
+impl<'a, P: Pattern> Iterator for Matches<'a, P> {
+    type Item = &'a str;
+    fn next(&mut self) -> Option<&'a str> { return self.0.next(); }
+}
+impl<'a, P: Pattern> DoubleEndedIterator for Matches<'a, P> where P::Searcher<'a>: DoubleEndedSearcher<'a> {
+    fn next_back(&mut self) -> Option<&'a str> { return self.0.next_back(); }
+}
+impl<'a, P: Pattern> FusedIterator for Matches<'a, P> {}
+impl<'a, P: Pattern> Iterator for RMatches<'a, P> where P::Searcher<'a>: ReverseSearcher<'a> {
+    type Item = &'a str;
+    fn next(&mut self) -> Option<&'a str> { return self.0.next_back(); }
+}
+impl<'a, P: Pattern> DoubleEndedIterator for RMatches<'a, P> where P::Searcher<'a>: DoubleEndedSearcher<'a> {
+    fn next_back(&mut self) -> Option<&'a str> { return self.0.next(); }
+}
+impl<'a, P: Pattern> FusedIterator for RMatches<'a, P> where P::Searcher<'a>: ReverseSearcher<'a> {}
+
+impl<'a, P: Pattern> Iterator for MatchIndices<'a, P> {
+    type Item = (usize, &'a str);
+    fn next(&mut self) -> Option<(usize, &'a str)> { return self.0.next(); }
+}
+impl<'a, P: Pattern> DoubleEndedIterator for MatchIndices<'a, P> where P::Searcher<'a>: DoubleEndedSearcher<'a> {
+    fn next_back(&mut self) -> Option<(usize, &'a str)> { return self.0.next_back(); }
+}
+impl<'a, P: Pattern> FusedIterator for MatchIndices<'a, P> {}
+impl<'a, P: Pattern> Iterator for RMatchIndices<'a, P> where P::Searcher<'a>: ReverseSearcher<'a> {
+    type Item = (usize, &'a str);
+    fn next(&mut self) -> Option<(usize, &'a str)> { return self.0.next_back(); }
+}
+impl<'a, P: Pattern> DoubleEndedIterator for RMatchIndices<'a, P> where P::Searcher<'a>: DoubleEndedSearcher<'a> {
+    fn next_back(&mut self) -> Option<(usize, &'a str)> { return self.0.next(); }
+}
+impl<'a, P: Pattern> FusedIterator for RMatchIndices<'a, P> where P::Searcher<'a>: ReverseSearcher<'a> {}
+
+// ── lines, whitespace ────────────────────────────────────────────────────
+
+/// `str::lines`: the lines of a string, `\n` or `\r\n` stripped (Rust's `Lines(Map<SplitInclusive<'a, char>, _>)`).
+pub struct Lines<'a>(SplitInclusive<'a, char>);
+
+// Rust's `LinesMap`: a line without its `\n`, then without a `\r` before it.
+fn lines_map<'a>(line: &'a str) -> &'a str {
+    let n: usize = line.len();
+    unsafe {
+        let p: *const u8 = line.as_ptr();
+        if n == 0 || p[n - 1] != 10u8 { return line; }
+        if n >= 2 && p[n - 2] == 13u8 { return str_slice_unchecked(line, 0, n - 2); }
+        return str_slice_unchecked(line, 0, n - 1);
+    }
+}
+
+impl<'a> Clone for Lines<'a> { fn clone(&self) -> Lines<'a> { return Lines(self.0.clone()); } }
+impl<'a> Iterator for Lines<'a> {
+    type Item = &'a str;
+    fn next(&mut self) -> Option<&'a str> {
+        match self.0.next() { Option::Some(l) => { return Option::Some(lines_map(l)); } Option::None => { return Option::None; } }
+    }
+}
+impl<'a> DoubleEndedIterator for Lines<'a> {
+    fn next_back(&mut self) -> Option<&'a str> {
+        match self.0.next_back() { Option::Some(l) => { return Option::Some(lines_map(l)); } Option::None => { return Option::None; } }
+    }
+}
+impl<'a> FusedIterator for Lines<'a> {}
+
+/// Rust's deprecated `str::lines_any`: `lines`.
+pub struct LinesAny<'a>(Lines<'a>);
+impl<'a> Clone for LinesAny<'a> { fn clone(&self) -> LinesAny<'a> { return LinesAny(self.0.clone()); } }
+impl<'a> Iterator for LinesAny<'a> {
+    type Item = &'a str;
+    fn next(&mut self) -> Option<&'a str> { return self.0.next(); }
+}
+impl<'a> DoubleEndedIterator for LinesAny<'a> {
+    fn next_back(&mut self) -> Option<&'a str> { return self.0.next_back(); }
+}
+impl<'a> FusedIterator for LinesAny<'a> {}
+
+// Rust's `IsWhitespace`.
+fn is_whitespace_char(c: char) -> bool { return c.is_whitespace(); }
+
+/// `str::split_whitespace`: the non-empty substrings between Unicode whitespace
+/// (Rust's `Filter<Split<'a, IsWhitespace>, IsNotEmpty>`).
+pub struct SplitWhitespace<'a> {
+    inner: Split<'a, fn(char) -> bool>,
+}
+impl<'a> Clone for SplitWhitespace<'a> { fn clone(&self) -> SplitWhitespace<'a> { return SplitWhitespace { inner: self.inner.clone() }; } }
+impl<'a> Iterator for SplitWhitespace<'a> {
+    type Item = &'a str;
+    fn next(&mut self) -> Option<&'a str> {
+        loop {
+            match self.inner.next() {
+                Option::Some(s) => { if s.len() != 0 { return Option::Some(s); } }
+                Option::None => { return Option::None; }
+            }
+        }
+    }
+}
+impl<'a> DoubleEndedIterator for SplitWhitespace<'a> {
+    fn next_back(&mut self) -> Option<&'a str> {
+        loop {
+            match self.inner.next_back() {
+                Option::Some(s) => { if s.len() != 0 { return Option::Some(s); } }
+                Option::None => { return Option::None; }
+            }
+        }
+    }
+}
+impl<'a> FusedIterator for SplitWhitespace<'a> {}
+
+/// `str::split_ascii_whitespace`: the non-empty substrings between ASCII whitespace
+/// (Rust's `Map<Filter<slice::Split<'a, u8, IsAsciiWhitespace>, BytesIsNotEmpty>, UnsafeBytesToStr>`;
+/// `v` is the slice's unsplit rest, `finished` its end).
+pub struct SplitAsciiWhitespace<'a> {
+    v: &'a str,
+    finished: bool,
+}
+impl<'a> Clone for SplitAsciiWhitespace<'a> {
+    fn clone(&self) -> SplitAsciiWhitespace<'a> { return SplitAsciiWhitespace { v: self.v, finished: self.finished }; }
+}
+
+fn is_ascii_ws(b: u8) -> bool { return b == 32u8 || b == 9u8 || b == 10u8 || b == 12u8 || b == 13u8; }
+
+impl<'a> SplitAsciiWhitespace<'a> {
+    // Rust's `slice::Split::next` over the bytes.
+    fn piece(&mut self) -> Option<&'a str> {
+        if self.finished { return Option::None; }
+        let n: usize = self.v.len();
+        let mut i: usize = 0;
+        unsafe {
+            let p: *const u8 = self.v.as_ptr();
+            while i < n && !is_ascii_ws(p[i]) { i = i + 1; }
+            if i == n { self.finished = true; return Option::Some(self.v); }
+            let left: &'a str = str_slice_unchecked(self.v, 0, i);
+            self.v = str_slice_unchecked(self.v, i + 1, n);
+            return Option::Some(left);
+        }
+    }
+    // Rust's `slice::Split::next_back`.
+    fn piece_back(&mut self) -> Option<&'a str> {
+        if self.finished { return Option::None; }
+        let n: usize = self.v.len();
+        let mut i: usize = n;
+        unsafe {
+            let p: *const u8 = self.v.as_ptr();
+            while i > 0 && !is_ascii_ws(p[i - 1]) { i = i - 1; }
+            if i == 0 { self.finished = true; return Option::Some(self.v); }
+            let right: &'a str = str_slice_unchecked(self.v, i, n);
+            self.v = str_slice_unchecked(self.v, 0, i - 1);
+            return Option::Some(right);
+        }
+    }
+}
+impl<'a> Iterator for SplitAsciiWhitespace<'a> {
+    type Item = &'a str;
+    fn next(&mut self) -> Option<&'a str> {
+        loop {
+            match self.piece() {
+                Option::Some(s) => { if s.len() != 0 { return Option::Some(s); } }
+                Option::None => { return Option::None; }
+            }
+        }
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        if self.finished { return (0, Option::Some(0)); }
+        return (0, Option::Some(self.v.len() + 1));
+    }
+}
+impl<'a> DoubleEndedIterator for SplitAsciiWhitespace<'a> {
+    fn next_back(&mut self) -> Option<&'a str> {
+        loop {
+            match self.piece_back() {
+                Option::Some(s) => { if s.len() != 0 { return Option::Some(s); } }
+                Option::None => { return Option::None; }
+            }
+        }
+    }
+}
+impl<'a> FusedIterator for SplitAsciiWhitespace<'a> {}
+
+// ── UTF-16 ───────────────────────────────────────────────────────────────
+
+/// `str::encode_utf16`: the string's UTF-16 code units.
+pub struct EncodeUtf16<'a> {
+    chars: Chars<'a>,
+    // The low surrogate of a pair whose high one was yielded, or 0.
+    extra: u16,
+}
+impl<'a> Clone for EncodeUtf16<'a> {
+    fn clone(&self) -> EncodeUtf16<'a> { return EncodeUtf16 { chars: self.chars.clone(), extra: self.extra }; }
+}
+impl<'a> Iterator for EncodeUtf16<'a> {
+    type Item = u16;
+    fn next(&mut self) -> Option<u16> {
+        if self.extra != 0u16 {
+            let tmp: u16 = self.extra;
+            self.extra = 0u16;
+            return Option::Some(tmp);
+        }
+        match self.chars.next() {
+            Option::Some(ch) => {
+                let c: u32 = ch as u32;
+                if c < 0x10000u32 { return Option::Some(c as u16); }
+                let v: u32 = c - 0x10000u32;
+                self.extra = (0xDC00u32 | (v & 0x3FFu32)) as u16;
+                return Option::Some((0xD800u32 | (v >> 10)) as u16);
+            }
+            Option::None => { return Option::None; }
+        }
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let len: usize = self.chars.as_str().len();
+        // The highest bytes:code units ratio occurs for 3-byte sequences,
+        // since a 4-byte sequence results in 2 code units. The lower bound
+        // is therefore determined by assuming the remaining bytes contain as
+        // many 3-byte sequences as possible. The highest bytes:code units
+        // ratio is for 1-byte sequences, so use this for the upper bound.
+        if self.extra == 0u16 { return ((len + 2) / 3, Option::Some(len)); }
+        // We're in the middle of a surrogate pair, so add the remaining
+        // surrogate to the bounds.
+        return ((len + 2) / 3 + 1, Option::Some(len + 1));
+    }
+}
+impl<'a> FusedIterator for EncodeUtf16<'a> {}
+
+// ── escapes ──────────────────────────────────────────────────────────────
+//
+// Rust's `str::EscapeDebug` is `Chain<Flatten<option::IntoIter<char::EscapeDebug>>, FlatMap<Chars,
+// char::EscapeDebug, _>>` (the first char escapes a grapheme extender, the rest do not), `EscapeDefault` /
+// `EscapeUnicode` a `FlatMap<Chars, char::Escape.., _>`. The fields hold those adapters' state (a frontiter
+// is dropped once spent, a Chain's first half once exhausted) so that Debug shows it as Rust's does.
+
+/// `str::escape_debug`: the string's chars through `char::escape_debug` (a grapheme extender escaped only first).
+pub struct EscapeDebug<'a> {
+    // The Chain's first half (the first char's escape) is still live.
+    first_live: bool,
+    // Its `option::IntoIter`'s item, and its Flatten's frontiter.
+    first: Option<CharEscapeDebug>,
+    first_front: Option<CharEscapeDebug>,
+    // The second half: the rest of the chars and the FlatMap's frontiter.
+    chars: Chars<'a>,
+    front: Option<CharEscapeDebug>,
+}
+/// `str::escape_default`: the string's chars through `char::escape_default`.
+pub struct EscapeDefault<'a> {
+    chars: Chars<'a>,
+    front: Option<CharEscapeDefault>,
+}
+/// `str::escape_unicode`: the string's chars through `char::escape_unicode`.
+pub struct EscapeUnicode<'a> {
+    chars: Chars<'a>,
+    front: Option<CharEscapeUnicode>,
+}
+
+// The escape of a char after the first: quotes escaped, a grapheme extender not.
+fn escape_debug_rest(c: char) -> CharEscapeDebug {
+    return c.escape_debug_ext(EscapeDebugExtArgs { escape_grapheme_extended: false, escape_single_quote: true,
+                                                   escape_double_quote: true });
+}
+
+// `FlattenCompat::size_hint` over chars (`n` bytes left) with a frontiter of `front` chars left.
+fn flat_hint(front: usize, n: usize) -> (usize, Option<usize>) {
+    if n == 0 { return (front, Option::Some(front)); }
+    return (front, Option::None);
+}
+
+impl<'a> EscapeDebug<'a> {
+    fn new(s: &'a str) -> EscapeDebug<'a> {
+        let mut chars: Chars<'a> = s.chars();
+        let first: Option<CharEscapeDebug> = match chars.next() {
+            Option::Some(c) => Option::Some(c.escape_debug_ext(EscapeDebugExtArgs::ESCAPE_ALL)),
+            Option::None => Option::None,
+        };
+        return EscapeDebug { first_live: true, first: first, first_front: Option::None, chars: chars, front: Option::None };
+    }
+}
+impl<'a> Clone for EscapeDebug<'a> {
+    fn clone(&self) -> EscapeDebug<'a> {
+        return EscapeDebug { first_live: self.first_live, first: self.first.clone(), first_front: self.first_front.clone(),
+                             chars: self.chars.clone(), front: self.front.clone() };
+    }
+}
+impl<'a> Iterator for EscapeDebug<'a> {
+    type Item = char;
+    fn next(&mut self) -> Option<char> {
+        if self.first_live {
+            loop {
+                let mut spent: bool = false;
+                match &mut self.first_front {
+                    Option::Some(e) => {
+                        match e.next() { Option::Some(c) => { return Option::Some(c); } Option::None => { spent = true; } }
+                    }
+                    Option::None => {}
+                }
+                if spent { self.first_front = Option::None; }
+                match self.first.take() {
+                    Option::Some(e) => { self.first_front = Option::Some(e); }
+                    Option::None => { break; }
+                }
+            }
+            self.first_live = false;
+        }
+        loop {
+            let mut spent: bool = false;
+            match &mut self.front {
+                Option::Some(e) => {
+                    match e.next() { Option::Some(c) => { return Option::Some(c); } Option::None => { spent = true; } }
+                }
+                Option::None => {}
+            }
+            if spent { self.front = Option::None; }
+            match self.chars.next() {
+                Option::Some(c) => { self.front = Option::Some(escape_debug_rest(c)); }
+                Option::None => { return Option::None; }
+            }
+        }
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let bf: usize = match &self.front { Option::Some(e) => e.len(), Option::None => 0 };
+        let (blo, bhi) = flat_hint(bf, self.chars.as_str().len());
+        if !self.first_live { return (blo, bhi); }
+        let af: usize = match &self.first_front { Option::Some(e) => e.len(), Option::None => 0 };
+        let mut alo: usize = af;
+        let mut ahi: Option<usize> = Option::Some(af);
+        if self.first.is_some() { ahi = Option::None; }
+        match (ahi, bhi) {
+            (Option::Some(x), Option::Some(y)) => { return (alo + blo, Option::Some(x + y)); }
+            _ => { alo = alo + blo; return (alo, Option::None); }
+        }
+    }
+}
+impl<'a> FusedIterator for EscapeDebug<'a> {}
+
+impl<'a> Clone for EscapeDefault<'a> {
+    fn clone(&self) -> EscapeDefault<'a> { return EscapeDefault { chars: self.chars.clone(), front: self.front.clone() }; }
+}
+impl<'a> Iterator for EscapeDefault<'a> {
+    type Item = char;
+    fn next(&mut self) -> Option<char> {
+        loop {
+            let mut spent: bool = false;
+            match &mut self.front {
+                Option::Some(e) => {
+                    match e.next() { Option::Some(c) => { return Option::Some(c); } Option::None => { spent = true; } }
+                }
+                Option::None => {}
+            }
+            if spent { self.front = Option::None; }
+            match self.chars.next() {
+                Option::Some(c) => { self.front = Option::Some(c.escape_default()); }
+                Option::None => { return Option::None; }
+            }
+        }
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let f: usize = match &self.front { Option::Some(e) => e.len(), Option::None => 0 };
+        return flat_hint(f, self.chars.as_str().len());
+    }
+}
+impl<'a> FusedIterator for EscapeDefault<'a> {}
+
+impl<'a> Clone for EscapeUnicode<'a> {
+    fn clone(&self) -> EscapeUnicode<'a> { return EscapeUnicode { chars: self.chars.clone(), front: self.front.clone() }; }
+}
+impl<'a> Iterator for EscapeUnicode<'a> {
+    type Item = char;
+    fn next(&mut self) -> Option<char> {
+        loop {
+            let mut spent: bool = false;
+            match &mut self.front {
+                Option::Some(e) => {
+                    match e.next() { Option::Some(c) => { return Option::Some(c); } Option::None => { spent = true; } }
+                }
+                Option::None => {}
+            }
+            if spent { self.front = Option::None; }
+            match self.chars.next() {
+                Option::Some(c) => { self.front = Option::Some(c.escape_unicode()); }
+                Option::None => { return Option::None; }
+            }
+        }
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let f: usize = match &self.front { Option::Some(e) => e.len(), Option::None => 0 };
+        return flat_hint(f, self.chars.as_str().len());
+    }
+}
+impl<'a> FusedIterator for EscapeUnicode<'a> {}
+
+// The wrapped state, read-only, for `Debug` (logos.mem.fmt, another module, formats these types).
+impl<'a, P: Pattern> Split<'a, P> { pub fn debug_inner(&self) -> &SplitInternal<'a, P> { return &self.0; } }
+impl<'a, P: Pattern> RSplit<'a, P> { pub fn debug_inner(&self) -> &SplitInternal<'a, P> { return &self.0; } }
+impl<'a, P: Pattern> SplitTerminator<'a, P> { pub fn debug_inner(&self) -> &SplitInternal<'a, P> { return &self.0; } }
+impl<'a, P: Pattern> RSplitTerminator<'a, P> { pub fn debug_inner(&self) -> &SplitInternal<'a, P> { return &self.0; } }
+impl<'a, P: Pattern> SplitInclusive<'a, P> { pub fn debug_inner(&self) -> &SplitInternal<'a, P> { return &self.0; } }
+impl<'a, P: Pattern> SplitN<'a, P> { pub fn debug_inner(&self) -> &SplitNInternal<'a, P> { return &self.0; } }
+impl<'a, P: Pattern> RSplitN<'a, P> { pub fn debug_inner(&self) -> &SplitNInternal<'a, P> { return &self.0; } }
+impl<'a, P: Pattern> MatchesInternal<'a, P> { pub fn debug_inner(&self) -> &P::Searcher<'a> { return &self.0; } }
+impl<'a, P: Pattern> MatchIndicesInternal<'a, P> { pub fn debug_inner(&self) -> &P::Searcher<'a> { return &self.0; } }
+impl<'a, P: Pattern> Matches<'a, P> { pub fn debug_inner(&self) -> &MatchesInternal<'a, P> { return &self.0; } }
+impl<'a, P: Pattern> RMatches<'a, P> { pub fn debug_inner(&self) -> &MatchesInternal<'a, P> { return &self.0; } }
+impl<'a, P: Pattern> MatchIndices<'a, P> { pub fn debug_inner(&self) -> &MatchIndicesInternal<'a, P> { return &self.0; } }
+impl<'a, P: Pattern> RMatchIndices<'a, P> { pub fn debug_inner(&self) -> &MatchIndicesInternal<'a, P> { return &self.0; } }
+impl<'a> Lines<'a> { pub fn debug_inner(&self) -> &SplitInclusive<'a, char> { return &self.0; } }
+impl<'a> LinesAny<'a> { pub fn debug_inner(&self) -> &Lines<'a> { return &self.0; } }
+impl<'a> SplitWhitespace<'a> { pub fn debug_inner(&self) -> &Split<'a, fn(char) -> bool> { return &self.inner; } }
+impl<'a> SplitAsciiWhitespace<'a> { pub fn debug_parts(&self) -> (&'a str, bool) { return (self.v, self.finished); } }
+impl<'a> EscapeDebug<'a> {
+    pub fn debug_parts(&self) -> (bool, &Option<CharEscapeDebug>, &Option<CharEscapeDebug>, &Chars<'a>, &Option<CharEscapeDebug>) {
+        return (self.first_live, &self.first, &self.first_front, &self.chars, &self.front);
+    }
+}
+impl<'a> EscapeDefault<'a> {
+    pub fn debug_parts(&self) -> (&Chars<'a>, &Option<CharEscapeDefault>) { return (&self.chars, &self.front); }
+}
+impl<'a> EscapeUnicode<'a> {
+    pub fn debug_parts(&self) -> (&Chars<'a>, &Option<CharEscapeUnicode>) { return (&self.chars, &self.front); }
 }

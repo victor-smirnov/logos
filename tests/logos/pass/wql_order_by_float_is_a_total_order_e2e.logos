@@ -64,8 +64,8 @@ fn rows() -> [S; 8] {
 
 fn eq(got: &Vec<i64>, want: &[i64]) -> bool {
     if got.len() != want.len() { return false; }
-    let mut i: i64 = 0i64;
-    while i < want.len() { if got.get(i) != want[i] { return false; } i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < want.len() { if got.get(i) != want[i] { return false; } i = i + 1; }
     return true;
 }
 

@@ -16,6 +16,6 @@ impl Tc for bool {
 fn main() -> i32 {
     let t: bool = true;
     let arr: &[&dyn Tc] = &[&t];
-    if arr[0i64].id() != 1i64 { return 1i32; }
+    if arr[0].id() != 1i64 { return 1i32; }
     return 0i32;
 }

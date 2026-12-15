@@ -1,0 +1,10 @@
+// Neighbour of closed squeue row from_int_literal_first_impl_admitted: `S.mk(3)` over `Mk<u8>` and `Mk<u16>`. rustc 1.98.1 --edition 2021:
+// error[E0277] the trait bound `S: Mk<i32>` is not satisfied.
+package int_literal_trait_method_two_impls_fail;
+trait Mk<X> { fn mk(&self, x: X) -> i32; }
+struct S;
+impl Mk<u8> for S { fn mk(&self, x: u8) -> i32 { x as i32 + 100 } }
+impl Mk<u16> for S { fn mk(&self, x: u16) -> i32 { x as i32 + 200 } }
+fn main() -> i32 {
+    return S.mk(3);
+}

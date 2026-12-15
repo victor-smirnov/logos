@@ -6,5 +6,5 @@ use logos.std.fmt;
 use logos.mem.collections.vec;
 pub type Row<'a> = (i64, &'a str);
 fn fill(out: &mut Vec<Row>, k: i64) { out.push((k, "x")); }
-fn count(rows: &Vec<Row>) -> i64 { return rows.len(); }
+fn count(rows: &Vec<Row>) -> usize { return rows.len(); }
 fn main() -> i32 { let mut v: Vec<Row> = Vec::new(); fill(&mut v, 1); println!("{} {}", count(&v), v.get(0).1); return 0; }

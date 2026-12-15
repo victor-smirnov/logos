@@ -1,0 +1,33 @@
+// `place op= v` evaluates the place ONCE (Rust): an index / deref operand with effects that is no call
+// (`a[{ i += 1; i }]`, `v[(i += 1, i).1]`, `*{ ..; &mut x }`) ran twice under the read-twice desugar —
+// wrong element written, effects doubled, and a second index past the end trapped. A base that is an
+// rvalue reference (`(&mut p).x`, `(if c {..} else {..})[i]`, `{ &mut p }.x`) was refused.
+// rustc 1.98.1 --edition 2021: prints `10 21 30 1`, `6 1`, `1 12 3 1`, `11 22 7 4 1 12`.
+package compound_assign_place_effects_once;
+use logos.std.fmt;
+pub struct P { x: i64, y: [i64; 2] }
+fn main() -> i32 {
+    let mut a = [10i64, 20, 30];
+    let mut i = 0usize;
+    a[{ i += 1; i }] += 1;
+    println!("{} {} {} {}", a[0], a[1], a[2], i);
+    let mut x = 5i64;
+    let mut j = 0i64;
+    *{ j += 1; &mut x } += 1;
+    println!("{} {}", x, j);
+    let mut v = vec![1i64, 2, 3];
+    let mut k = 0usize;
+    v[(k += 1, k).1] += 10;
+    println!("{} {} {} {}", v[0], v[1], v[2], k);
+    let mut b = [1i64, 2, 3];
+    let mut p = P { x: 1, y: [5, 6] };
+    let c = 1;
+    (&mut b)[0] += 10;
+    { &mut p }.x += 3;
+    (match c { 1 => &mut b, _ => &mut b })[1] += 20;
+    (&mut p).y[1] *= 2;
+    (if c == 1 { &mut p } else { &mut p }).y[0] -= 4;
+    (&mut b)[2] = 7;
+    println!("{} {} {} {} {} {}", b[0], b[1], b[2], p.x, p.y[0], p.y[1]);
+    return 0;
+}

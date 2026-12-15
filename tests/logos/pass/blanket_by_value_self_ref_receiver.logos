@@ -1,0 +1,24 @@
+package blanket_by_value_self_ref_receiver;
+use logos.std.fmt;
+// rustc's probe at a `&T` receiver: a by-value `self` method of a blanket impl
+// that holds at the reference takes `Self = &T`; past it the receiver is `*r`.
+trait Ts { fn ts(self) -> String; }
+impl<T: Display> Ts for T { fn ts(self) -> String { return format!("<{}>", self); } }
+trait Z { fn z(self) -> u64; }
+impl<T: Default + Copy + Into<u64>> Z for T { fn z(self) -> u64 { let d: T = T::default(); return self.into() + d.into() + 1; } }
+trait K { fn k(self) -> usize; }
+impl<T: Sized> K for T { fn k(self) -> usize { return logos.lang.mem::size_of::<T>(); } }
+fn g<T: Display>(x: &T) -> String { return x.ts(); }
+fn main() {
+    let s = String::from("ab");
+    let r = &s;
+    println!("{} {}", r.ts(), s.ts());
+    let mut t = String::from("cd");
+    { let m = &mut t; println!("{}", m.ts()); }
+    let n: u32 = 7; let rn = &n;
+    println!("{} {} {}", rn.ts(), rn.z(), n.z());
+    println!("{} {} {}", rn.k(), n.k(), (&&n).k());
+    println!("{}", g(&t));
+    let v = vec![1u8, 2]; let rv = &v;
+    println!("{} {}", rv.k(), (&v[..]).k());
+}

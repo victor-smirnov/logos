@@ -54,33 +54,33 @@ pub deem bag_flags(g: &Bag) {
 // Rows whose `kind` column is `k`.
 fn n_kind(rows: &Vec<WritEdgeRow>, k: &str) -> i64 {
     let mut c: i64 = 0i64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < rows.len() {
         let r: WritEdgeRow = rows.get(i);
         if str_eq(r.4, k) { c = c + 1i64; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return c;
 }
 
 // `vi` of the first row keyed `key` (the leaf fields are uniquely keyed).
 fn vi_of(rows: &Vec<WritEdgeRow>, key: &str) -> i64 {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < rows.len() {
         let r: WritEdgeRow = rows.get(i);
         if str_eq(r.1, key) { return r.6; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return -999i64;
 }
 
 // The node id of the "arr" row keyed `key` — a Vec field's own node.
 fn arr_id(rows: &Vec<WritEdgeRow>, key: &str) -> i64 {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < rows.len() {
         let r: WritEdgeRow = rows.get(i);
         if str_eq(r.4, "arr") && str_eq(r.1, key) { return r.3; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return 0i64;
 }
@@ -89,23 +89,23 @@ fn arr_id(rows: &Vec<WritEdgeRow>, key: &str) -> i64 {
 // The result is a CELL of a stored row, so its region is the cells' (`'a`), not
 // the `k` we searched by. Two region inputs and an elided output is E0106.
 fn vs_at<'a>(rows: &Vec<(i64, &'a str, i64, i64, &'a str, i64, i64, &'a str)>, par: i64, k: &str, idx: i64) -> &'a str {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < rows.len() {
         let r: WritEdgeRow = rows.get(i);
         if r.0 == par && r.2 == idx && str_eq(r.4, k) { return r.7; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return "";
 }
 
 fn main() -> i32 {
-    let mut tags: Vec<&str> = vec_new::<&str>();
+    let mut tags: Vec<&str> = Vec::<&str>::new();
     tags.push("alpha");
     tags.push("beta");
-    let mut nums: Vec<i64> = vec_new::<i64>();
+    let mut nums: Vec<i64> = Vec::<i64>::new();
     nums.push(7i64);
     nums.push(8i64);
-    let mut kids: Vec<Leaf> = vec_new::<Leaf>();
+    let mut kids: Vec<Leaf> = Vec::<Leaf>::new();
     kids.push(Leaf { id: 11i64 });
     kids.push(Leaf { id: 22i64 });
     let b: Bag = Bag { on: true, off: false, tags: tags, nums: nums, kids: kids };
@@ -135,20 +135,20 @@ fn main() -> i32 {
     if n_kind(&rows, "struct") != 3i64 { return 10i32; }
     let mut kid_rows: i64 = 0i64;
     let mut kid_ids: i64 = 0i64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < rows.len() {
         let r: WritEdgeRow = rows.get(i);
         if r.0 == ka && str_eq(r.4, "struct") {
             kid_rows = kid_rows + 1i64;
             // The kid's own i64 field, parented on the kid's node id.
-            let mut j: i64 = 0i64;
+            let mut j: usize = 0;
             while j < rows.len() {
                 let q: WritEdgeRow = rows.get(j);
                 if q.0 == r.3 && str_eq(q.1, "id") { kid_ids = kid_ids + q.6; }
-                j = j + 1i64;
+                j = j + 1;
             }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     if kid_rows != 2i64 { return 11i32; }
     if kid_ids != 33i64 { return 12i32; }
@@ -160,13 +160,13 @@ fn main() -> i32 {
     //    query side too ──
     let qn: Vec<i64> = match bag_nums(&b)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 14i32; } };
-    if qn.len() != 2i64 { return 15i32; }
-    if qn.get(0i64) + qn.get(1i64) != 15i64 { return 16i32; }
+    if qn.len() != 2 { return 15i32; }
+    if qn.get(0) + qn.get(1) != 15i64 { return 16i32; }
 
     let qf: Vec<i64> = match bag_flags(&b)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 17i32; } };
-    if qf.len() != 2i64 { return 18i32; }
-    if qf.get(0i64) + qf.get(1i64) != 1i64 { return 19i32; }
+    if qf.len() != 2 { return 18i32; }
+    if qf.get(0) + qf.get(1) != 1i64 { return 19i32; }
 
     return 0i32;
 }

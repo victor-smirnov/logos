@@ -1,0 +1,24 @@
+// Neighbours of pass/unique_borrow_capture_needs_mut_binding: the unique borrow of a captured `&mut` reached by an
+// implicit reborrow at a call (`bump(y)`), in an FnMut passed to a generic, in a closure whose borrow ends before `*y`
+// is written again, and through a struct field (`h.r`, `h` not `mut`). rustc 1.98.1 --edition 2024: exit 138.
+package unique_borrow_capture_every_use;
+struct H<'a> { r: &'a mut i64 }
+fn bump(r: &mut i64) { *r = *r + 3; }
+fn call<F: FnMut()>(mut f: F) { f(); f(); }
+fn main() -> i32 {
+    let mut a = 1i64;
+    let y: &mut i64 = &mut a;
+    let mut d = || { bump(y); };
+    d(); d();
+    call(|| { let r: &mut i64 = y; *r = *r * 2; });
+    {
+        let mut e = || { let r: &mut i64 = y; *r = *r + 1; };
+        e();
+    }
+    *y = *y + 100;
+    let mut b = 1i64;
+    let h = H { r: &mut b };
+    let mut g = || { let r: &mut i64 = h.r; *r = *r + 4; };
+    g(); g();
+    return (a + b) as i32;
+}

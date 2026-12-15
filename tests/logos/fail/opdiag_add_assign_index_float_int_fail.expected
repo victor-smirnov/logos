@@ -1,0 +1,1 @@
+compound assignment to 'a[i]': cannot add-assign `{integer}` to `f64` (E0277)

@@ -1,0 +1,12 @@
+exit: 0
+stdout:
+generic 18 29 100603
+mutref 15
+box 9 60
+boxptr 29
+dyn 16 24
+dynvec 10 3
+ret 10 15 44
+vec 2 12 1
+ptr 10 6 24 12 19 33 11 6
+addr true

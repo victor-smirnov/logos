@@ -1,0 +1,15 @@
+// An operator through a where-clause predicate on a concrete subject: a struct (`S: Add<C>`, `S: BitOr<C>`) and a
+// primitive (`i64: Shl<C>`, `i64: Add<C>`), the trait's impl chosen at the instance. rustc: 207 48 1024 / 14 6 -6.
+package where_clause_concrete_self_operator_battery;
+use logos.std.fmt; use logos.lang.ops;
+struct S { k: i64 }
+impl Add<u8> for S { type Output = i64; fn add(self, x: u8) -> i64 { return self.k * 100 + x as i64; } }
+impl BitOr<bool> for S { type Output = i64; fn bitor(self, b: bool) -> i64 { return if b { self.k } else { -self.k }; } }
+fn ad<C>(x: S, c: C) -> i64 where S: Add<C, Output = i64> { return x + c; }
+fn sh<C>(x: i64, c: C) -> i64 where i64: Shl<C, Output = i64> { return x << c; }
+fn np<C>(x: i64, c: C) -> i64 where i64: Add<C, Output = i64> { return x + c; }
+fn bo<C>(x: S, c: C) -> i64 where S: BitOr<C, Output = i64> { return x | c; }
+fn main() {
+    println!("{} {} {}", ad(S { k: 2 }, 7u8), sh(3i64, 4u8), sh(1i64, 10u32));
+    println!("{} {} {}", np(5i64, 9i64), bo(S { k: 6 }, true), bo(S { k: 6 }, false));
+}

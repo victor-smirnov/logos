@@ -1,0 +1,1 @@
+read of mutable static `N` requires `unsafe` block

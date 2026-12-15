@@ -1,0 +1,15 @@
+exit: 0
+stdout:
+p1=[i64]
+p1_is_i64=[1]
+p2_is_i64=[1]
+t1=[(i64,)]
+t1_len=[1]
+t1_elem_i64=[1]
+t2=[(i64, u8)]
+t2_len=[2]
+u_is_unit=[1]
+r=[&str]
+r_is_ref=[1]
+w=[W<(i64, u8)>]
+w_is_w=[1]

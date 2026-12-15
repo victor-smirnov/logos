@@ -1,0 +1,8 @@
+﻿#!/usr/bin/env logosc
+// A leading UTF-8 BOM and a first-line shebang (not `#![`) are ignored, as in Rust.
+package source_bom_shebang;
+use logos.std.fmt;
+fn main() -> i32 {
+    println!("{}", 7);
+    return 0;
+}

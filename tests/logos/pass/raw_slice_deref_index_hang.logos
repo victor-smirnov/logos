@@ -1,0 +1,10 @@
+// Closed squeue row raw_slice_deref_index_hang (tier 3): `(*y)[0]` with `y: *const [i64]` never finished compiling.
+// The BIR checker's place walk (place_origins) erased the borrow region of a `[T]` behind a deref; a raw slice
+// pointer lays out none, so it erased from an empty list and the next loop over that list did not end.
+// rustc 1.98.1 --edition 2024: compiles, exit 11.
+package raw_slice_deref_index_hang;
+fn first(y: *const [i64]) -> i64 { unsafe { return (*y)[0]; } }
+fn main() -> i32 {
+    let a: [i64; 3] = [11, 22, 33];
+    return first(&a) as i32;
+}

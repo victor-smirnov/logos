@@ -1,0 +1,6 @@
+package enum_wide_discriminant_match;
+enum Big : u64 { A = 1099511627776, B = 2199023255552 }
+fn f(b: Big) -> i32 { match b { Big::A => 1, Big::B => 2 } }
+fn main() -> i32 {
+    return f(Big::A) * 10 + f(Big::B);
+}

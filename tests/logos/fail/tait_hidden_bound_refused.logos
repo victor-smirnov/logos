@@ -1,0 +1,9 @@
+// ADR 0058 R1 D2: the hidden type satisfies the alias's bounds.
+// rustc 1.98.1 --edition 2021, RUSTC_BOOTSTRAP=1, `#![feature(type_alias_impl_trait)]`: E0277 (`S` doesn't implement `Debug`).
+package tait_hidden_bound_refused;
+use logos.std.fmt;
+struct S;
+type It = impl Debug;
+#[define_opaque(It)]
+fn mk() -> It { S }
+fn main() { println!("{:?}", mk()); }

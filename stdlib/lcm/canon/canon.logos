@@ -20,10 +20,16 @@
 //   missing_measure  ← kind(C, ordered_map) ∧ ¬measure(C, max, first key col)
 //                      (first key col = entry col idx 0 — wave-0 positional
 //                      convention; stratified negation)
+//   float_key        ← seek measure(C, max|sum, col) ∧ float_bearing(col)
+//                      (ADR 0048 OQ16: as Rust's Ord, a float has no total
+//                      order; a DView key orders floats as data)
+//   key_order        ← seek measure(C, max|sum, col) ∧ unordered(col)
+//                      (ADR 0048 R7: a tuple key with a component Canon sees
+//                      no order for; user types are OQ27)
 //
 // Fact doc shape (flat rows, scalar leaves — the deem-over-&Writ convenience
 // shape):
-//   { containers: [ { name, pub, generics, backing, kind } ],
+//   { containers: [ { name, pub, generics, kind } ],
 //     cols:       [ { ctr, idx, name, ty, param } … ],
 //     measures:   [ { ctr, mfn, arg } … ] }
 //
@@ -50,6 +56,10 @@ use logos.mem.collections.vec;
 use logos.std.wql.wql;
 use logos.std.wql.mapping_item;
 use logos.lcm.canon.vocab;   // the shared Canon vocabulary (no bare strings)
+use logos.lcm.canon.spec;    // alphabet_of
+use logos.lcm.canon.tydoc;   // a column type's questions, of its document (ADR 0060 D4)
+use logos.lang.writ.type_doc;
+use logos.std.compiler.metaprog;   // TYPE_KIND_*
 
 // ── CanonCol — the by_value → i64 column projection used by generated scan
 // materializers (design §f). Unsigned wide types project by BIT
@@ -108,24 +118,47 @@ mapping CanonFacts(g: &Writ) {
         select (c.vs, f.vs, a.vs);
     }
 
-    // by_value: type param (monomorphized later — wave-0 treats it as small)
-    // or a member of the fixed primitive list. (The primitive-name list is a
-    // local value enumeration — a wave-0 approximation of Fst ∧ sizeof ≤ 32B,
-    // replaced by real layout facts later — not a builder seam, so it stays
-    // literal.)
+    // by_value: the HIR word fixed_width (ADR 0048 R4) — a type parameter
+    // (monomorphized later) or a fixed primitive (tydoc.logos:td_fixed_width,
+    // a wave-0 approximation of Fst ∧ sizeof ≤ 32B until real layout facts).
     pub rel mode_value(ctr: str, col: str) {
-        from col_fact c
-        where c.prm == 1
-           || c.ty == "i8"  || c.ty == "i16" || c.ty == "i32" || c.ty == "i64"
-           || c.ty == "u8"  || c.ty == "u16" || c.ty == "u32" || c.ty == "u64"
-           || c.ty == "usize" || c.ty == "isize"
-           || c.ty == "bool"  || c.ty == "f32" || c.ty == "f64" || c.ty == "char"
-        select (c.ctr, c.col);
+        from att c join att p on p.row == c.row
+            join att a on a.row == c.row
+        where c.sec == SEC_PROPS && c.k == K_CTR && p.k == K_PROP && p.vs == P_FIXED_WIDTH
+              && a.k == K_ARG
+        select (c.vs, a.vs);
     }
-    // Declared max-measures — the RHS of both can_seek and the completeness
-    // negation.
-    pub rel max_meas(ctr: str, col: str) {
-        from meas_fact m where m.mfn == MFN_MAX select (m.ctr, m.arg);
+    // rel_native: a vector column a rel reads as is, `str` (by view) or `bool`.
+    pub rel native_col(ctr: str, col: str) {
+        from att c join att p on p.row == c.row
+            join att a on a.row == c.row
+        where c.sec == SEC_PROPS && c.k == K_CTR && p.k == K_PROP && p.vs == P_REL_NATIVE
+              && a.k == K_ARG
+        select (c.vs, a.vs);
+    }
+    // float_bearing: the column's type holds f32/f64 (tydoc.logos:td_has_float).
+    pub rel float_col(ctr: str, col: str) {
+        from att c join att p on p.row == c.row
+            join att a on a.row == c.row
+        where c.sec == SEC_PROPS && c.k == K_CTR && p.k == K_PROP && p.vs == P_FLOAT_BEARING
+              && a.k == K_ARG
+        select (c.vs, a.vs);
+    }
+    // unordered: a tuple column with a component Canon sees no order for (R7).
+    pub rel unordered_col(ctr: str, col: str) {
+        from att c join att p on p.row == c.row
+            join att a on a.row == c.row
+        where c.sec == SEC_PROPS && c.k == K_CTR && p.k == K_PROP && p.vs == P_UNORDERED
+              && a.k == K_ARG
+        select (c.vs, a.vs);
+    }
+    // Declared seek measures — `max`, or `sum` over the first key column (SUM
+    // keys, ADR 0027 S14; a `sum` over another column is a weight, §4.1) — the
+    // RHS of both can_seek and the completeness negation.
+    pub rel seek_meas(ctr: str, col: str) {
+        from meas_fact m join col_fact c on c.ctr == m.ctr && c.col == m.arg
+        where m.mfn == MFN_MAX || (m.mfn == MFN_SUM && c.idx == 0)
+        select (m.ctr, m.arg);
     }
 
     // Nodes (kind=node) with at least one VLE (by_view) column — a column not in
@@ -290,11 +323,38 @@ deem canon_can_scan(w: CanonFacts) {
     from ctr_kind k where k.kind == KIND_VECTOR || k.kind == KIND_ORDERED_MAP
     select k.ctr : str
 }
+// ADR 0020 §4: a queue is not a rel (no can_scan above) but a delta source.
+deem canon_can_delta(w: CanonFacts) {
+    from ctr_kind k where k.kind == KIND_QUEUE
+    select k.ctr : str
+}
+// A queue stores each row as order-preserving bytes (RowKey): every column needs an order.
+deem canon_queue_float(w: CanonFacts) {
+    from ctr_kind x join col_fact c on c.ctr == x.ctr
+         join float_col f on f.ctr == c.ctr && f.col == c.col
+    where x.kind == KIND_QUEUE
+    select (c.ctr, c.col, c.ty)
+}
+deem canon_queue_unordered(w: CanonFacts) {
+    from ctr_kind x join col_fact c on c.ctr == x.ctr
+         join unordered_col u on u.ctr == c.ctr && u.col == c.col
+    where x.kind == KIND_QUEUE
+    select (c.ctr, c.col, c.ty)
+}
+// ADR 0020 §4.1: `measure sum(w)` over a map's non-key column is a weight —
+// the branch keeps each subtree's sum, and a draw descends by it. The weight
+// is an unsigned integer (judged where the rows are assembled).
+deem canon_weight(w: CanonFacts) {
+    from ctr_kind x join meas_fact m on m.ctr == x.ctr
+         join col_fact c on c.ctr == m.ctr && c.col == m.arg
+    where x.kind == KIND_ORDERED_MAP && m.mfn == MFN_SUM && c.idx != 0
+    select (c.ctr, c.col, c.ty)
+}
 deem canon_can_rank(w: CanonFacts) {
     from meas_fact m where m.mfn == MFN_COUNT select m.ctr : str
 }
 deem canon_can_seek(w: CanonFacts) {
-    from ctr_kind x join max_meas m on m.ctr == x.ctr
+    from ctr_kind x join seek_meas m on m.ctr == x.ctr
     where x.kind == KIND_ORDERED_MAP
     select (x.ctr, m.col)
 }
@@ -305,13 +365,27 @@ deem canon_mode_view(w: CanonFacts) {
     from col_fact c anti join mode_value v on v.ctr == c.ctr && v.col == c.col
     select (c.ctr, c.col)
 }
-// Completeness: an ordered_map must declare `measure max(<first key col>)` —
-// the seek measure over the key column (idx 0 by the wave-0 convention).
+// Completeness: an ordered_map must declare `measure max(<first key col>)`
+// or `measure sum(..)` — the seek measure over the key column (idx 0 by the
+// wave-0 convention).
 deem canon_missing_max(w: CanonFacts) {
     from ctr_kind x join col_fact c on c.ctr == x.ctr
-         anti join max_meas m on m.ctr == x.ctr && m.col == c.col
+         anti join seek_meas m on m.ctr == x.ctr && m.col == c.col
     where x.kind == KIND_ORDERED_MAP && c.idx == 0
     select (x.ctr, c.col)
+}
+// A seek column orders the tree, so its type needs a total order. A float has
+// none (as in Rust, f32/f64 are not `Ord`): refused at the declaration (OQ16).
+deem canon_float_key(w: CanonFacts) {
+    from col_fact c join seek_meas m on m.ctr == c.ctr && m.col == c.col
+         join float_col f on f.ctr == c.ctr && f.col == c.col
+    select (c.ctr, c.col, c.ty)
+}
+// A tuple seek column needs an order for every component (ADR 0048 R7).
+deem canon_key_order(w: CanonFacts) {
+    from col_fact c join seek_meas m on m.ctr == c.ctr && m.col == c.col
+         join unordered_col u on u.ctr == c.ctr && u.col == c.col
+    select (c.ctr, c.col, c.ty)
 }
 // Wave-0 scan-projection verdicts, per VECTOR column (the handler consumes
 // these rows verbatim — it holds NO type vocabulary of its own; ADR 0020 §5).
@@ -320,13 +394,15 @@ deem canon_missing_max(w: CanonFacts) {
 // to i64 through CanonCol.
 deem canon_proj_direct(w: CanonFacts) {
     from ctr_kind x join col_fact c on c.ctr == x.ctr
-    where x.kind == KIND_VECTOR && (c.ty == TY_STR || c.ty == TY_BOOL)
+         join native_col n on n.ctr == c.ctr && n.col == c.col
+    where x.kind == KIND_VECTOR
     select (c.ctr, c.col, c.ty)
 }
 deem canon_proj_canoncol(w: CanonFacts) {
     from ctr_kind x join col_fact c on c.ctr == x.ctr
          join mode_value v on v.ctr == c.ctr && v.col == c.col
-    where x.kind == KIND_VECTOR && c.ty != TY_STR && c.ty != TY_BOOL
+         anti join native_col n on n.ctr == c.ctr && n.col == c.col
+    where x.kind == KIND_VECTOR
     select (c.ctr, c.col)
 }
 // Split policy (kind=node): the leaf's split algorithm is a FUNCTION of its
@@ -365,7 +441,8 @@ deem canon_map_fast(w: CanonFacts) {
 deem canon_unprojectable(w: CanonFacts) {
     from ctr_kind x join col_fact c on c.ctr == x.ctr
          anti join mode_value v on v.ctr == c.ctr && v.col == c.col
-    where x.kind == KIND_VECTOR && c.ty != TY_STR
+         anti join native_col n on n.ctr == c.ctr && n.col == c.col
+    where x.kind == KIND_VECTOR
     select (c.ctr, c.col, c.ty)
 }
 deem canon_multi_entry(w: CanonFacts) {
@@ -418,6 +495,348 @@ fn cv_push_shape_aspect(doc: &Writ, arr: &mut WArray<WAny>, ctr: &str, aspect: &
 // branch, a tree assembly, CoW versioning, and the subtree_size rank measure.
 // FIXED shape today; the point is the DECISION lives in Canon — richer rules
 // (Index/AM2, non-versioned maps, extra measures) extend HERE, not the handler.
+fn cv_err(doc: &Writ, errs: &mut WArray<WAny>, ctr: &str, code: &str, detail: &str, reason: &str) {
+    let m: &mut WMap<WString, WAny> = doc.map(4i64);
+    m.set(K_CTR, ctr);
+    m.set(K_CODE, code);
+    m.set(K_DETAIL, detail);
+    m.set(K_REASON, reason);
+    errs.push(WAny::from(&*m));
+}
+
+fn cv_s<'a>(r: &'a WMap<WString, WAny>, k: &str) -> &'a str {
+    let v: WAny = r.get(k);
+    return if v.is_string() { v.as_wstr() } else { "" };
+}
+
+fn cv_has(facts: &Writ, sec: &str) -> bool {
+    let r: WAny = facts.root();
+    return r.is_map() && r.as_map().get(sec).is_array();
+}
+
+fn cv_rows<'a>(facts: &'a Writ, sec: &str) -> &'a WArray<WAny> {
+    return facts.root().as_map().get(sec).as_array();
+}
+
+// A column position holds only the types it has a cell for, refused here,
+// before emission, never as a type error in generated code: a bounded
+// ordered map's or node's value (an integer, bool, char, a float, str, (),
+// DView, WritObjectData, or a parameter, refused again at its instance), and
+// a multimap column (u64: BTFL v0). The vector element, tree label, sequence
+// symbol and map key have their own rules.
+fn cv_layout(doc: &Writ, errs: &mut WArray<WAny>, facts: &Writ, name: &str, kind: &str) {
+    let cols: &WArray<WAny> = cv_rows(facts, SEC_COLS);
+    let map: bool = str_eq(kind, KIND_ORDERED_MAP) || str_eq(kind, KIND_NODE);
+    let mm: bool = str_eq(kind, KIND_MULTIMAP);
+    if !map && !mm { return; }
+    let mut i: i64 = 0i64;
+    while i < cols.len() {
+        let c: &WMap<WString, WAny> = cols.get(i).as_map();
+        let t: WAny = c.get(K_TYPE);
+        let col: &str = cv_s(c, K_NAME);
+        let val: bool = map && c.get(K_IDX).as_i64() == 1i64 && !cv_spans(facts, col);
+        let held: bool = if mm { td_kind(t) == TYPE_KIND_PARAM || td_kind(t) == TYPE_KIND_U64 }
+                         else { td_fixed_width(t) || td_str(t) || td_unit(t) || td_is(t, "DView") || td_is(t, "WritObjectData") || td_data_float(t) != 0 };
+        if (val || mm) && !held {
+            let mut r: String = String::from(if mm { "the multimap column `" } else { "the value `" });
+            r.push_str(col);
+            r.push_str(": ");
+            r.push_str(cv_s(c, K_TY));
+            r.push_str(if mm { "` has no cell layout: a multimap column holds `u64` (BTFL v0)" }
+                       else { "` has no cell layout in a bounded map: a value is an integer, `bool`, `char`, a float, `str`, `()`, `DView` or `WritObjectData` (a struct, enum, tuple, `String`, `Option` or array value has none yet)" });
+            cv_err(doc, errs, name, ERR_COLUMN_LAYOUT, col, r.as_str());
+        }
+        i = i + 1i64;
+    }
+}
+
+// `col` is the spanning value of a `value unbounded` map (its own rule).
+fn cv_spans(facts: &Writ, col: &str) -> bool {
+    if !cv_has(facts, SEC_PROPS) { return false; }
+    let ps: &WArray<WAny> = cv_rows(facts, SEC_PROPS);
+    let mut i: i64 = 0i64;
+    while i < ps.len() {
+        let p: &WMap<WString, WAny> = ps.get(i).as_map();
+        if str_eq(cv_s(p, K_PROP), P_VALUE_SPANS) && str_eq(cv_s(p, K_ARG), col) { return true; }
+        i = i + 1i64;
+    }
+    return false;
+}
+
+// ADR 0020 §5 C1: a persistent Z-set (`impl ZStore`) is an `ordered_map` whose
+// entry is exactly (str, i64) — a row is its bytes, its weight signed. The
+// premises that fail, one reason each; none ⇒ the `z_store` capability.
+// The reasons are the derivation a part's refusal quotes (C3).
+pub fn canon_z_lacks(facts: &Writ, ctr: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::<String>::new();
+    if !cv_has(facts, SEC_CONTAINERS) || !cv_has(facts, SEC_COLS) {
+        out.push(String::from_str("its facts carry no entry"));
+        return out;
+    }
+    let cr: &WArray<WAny> = cv_rows(facts, SEC_CONTAINERS);
+    let mut c: i64 = 0i64;
+    while c < cr.len() {
+        let r: &WMap<WString, WAny> = cr.get(c).as_map();
+        if str_eq(cv_s(r, K_NAME), ctr) && !str_eq(cv_s(r, K_KIND), KIND_ORDERED_MAP) {
+            let mut m: String = String::new();
+            m.push_str("it is a `"); m.push_str(cv_s(r, K_KIND)); m.push_str("`, not an `ordered_map`");
+            out.push(m);
+            return out;
+        }
+        c = c + 1i64;
+    }
+    let cols: &WArray<WAny> = cv_rows(facts, SEC_COLS);
+    let mut n: i64 = 0i64;
+    let mut i: i64 = 0i64;
+    while i < cols.len() {
+        let r: &WMap<WString, WAny> = cols.get(i).as_map();
+        if str_eq(cv_s(r, K_CTR), ctr) {
+            let idx: i64 = r.get(K_IDX).as_i64();
+            let want: &str = if idx == 0i64 { "str" } else { "i64" };
+            if idx < 2i64 && !str_eq(cv_s(r, K_TY), want) {
+                let mut m: String = String::new();
+                m.push_str(if idx == 0i64 { "its key `" } else { "its value `" });
+                m.push_str(cv_s(r, K_NAME)); m.push_str("` is `"); m.push_str(cv_s(r, K_TY));
+                m.push_str(if idx == 0i64 { "`; a Z-set row is its bytes, a `str`" } else { "`; a Z-set weight is `i64`" });
+                out.push(m);
+            }
+            if idx == 1i64 && cv_spans(facts, cv_s(r, K_NAME)) {
+                let mut m: String = String::new();
+                m.push_str("its value `"); m.push_str(cv_s(r, K_NAME)); m.push_str("` is `unbounded`");
+                out.push(m);
+            }
+            n = n + 1i64;
+        }
+        i = i + 1i64;
+    }
+    if n != 2i64 {
+        let mut m: String = String::new();
+        m.push_str("its entry has "); m.push_i64(n); m.push_str(" columns, not (row, weight)");
+        out.push(m);
+    }
+    return out;
+}
+
+// ADR 0020 §5 C3: a part named by its declaration, judged by the part's own
+// facts. A role is data: (role, owner kind, the capability its part needs) —
+// one row today, (log, queue, z_store). A refusal is a derivation: each
+// premise of the capability the part fails, as its reason. Verdict doc shape:
+// { ok, errors: [ { ctr, code, detail, reason } ] }, codes part_role |
+// part_missing.
+pub fn canon_part_verdicts(owner: &str, okind: &str, role: &str, part: &str, pfacts: &Writ) -> Writ {
+    let doc: Writ = writ_new(8192i64);
+    let root: &mut WMap<WString, WAny> = doc.map(2i64);
+    let errs: &mut WArray<WAny> = doc.array(4i64);
+    if !str_eq(role, ROLE_LOG) {
+        let mut m: String = String::new();
+        m.push_str("no part role `"); m.push_str(role); m.push_str("` (a `queue` takes `part log <map>;`)");
+        cv_err(&doc, errs, owner, "part_role", role, m.as_str());
+    } else if !str_eq(okind, KIND_QUEUE) {
+        let mut m: String = String::new();
+        m.push_str("a `log` part belongs to a `queue`, not to kind `"); m.push_str(okind); m.push_str("`");
+        cv_err(&doc, errs, owner, "part_role", role, m.as_str());
+    } else {
+        let mut why: Vec<String> = canon_z_lacks(pfacts, part);
+        if cv_has(pfacts, SEC_CONTAINERS) {
+            let cr: &WArray<WAny> = cv_rows(pfacts, SEC_CONTAINERS);
+            if cr.len() > 0i64 && cr.get(0i64).as_map().get("generics").as_wstr().len() > 0 {
+                why.push(String::from_str("it is generic; a part is one family"));
+            }
+        }
+        let mut i: usize = 0;
+        while i < why.len() {
+            let mut m: String = String::new();
+            m.push_str("`"); m.push_str(part); m.push_str("` cannot serve as the `log`: it has no `z_store` because ");
+            m.push_str(why.borrow(i).as_str());
+            cv_err(&doc, errs, owner, "part_missing", part, m.as_str());
+            i = i + 1;
+        }
+    }
+    root.set("ok", errs.len() == 0i64);
+    root.set(V_ERRORS, &*errs);
+    doc.set_root(WAny::from(&*root));
+    return doc;
+}
+
+// ADR 0048 R6: the vocabulary verdicts sema used to give (which kinds and
+// measures exist, each measure's arity), and the symbol sequence's shape:
+// σ declared and in 2..=256, one unsigned-integer symbol column. Returns
+// the number of error rows pushed.
+fn cv_vocab(doc: &Writ, errs: &mut WArray<WAny>, facts: &Writ) -> i64 {
+    let n0: i64 = errs.len();
+    // Facts built by hand (fixtures) may omit sections; judge what is there.
+    if !cv_has(facts, SEC_CONTAINERS) || !cv_has(facts, SEC_MEASURES) || !cv_has(facts, SEC_COLS) {
+        return 0i64;
+    }
+    let ctrs: &WArray<WAny> = cv_rows(facts, SEC_CONTAINERS);
+    if ctrs.len() != 1i64 { return 0i64; }
+    let c: &WMap<WString, WAny> = ctrs.get(0i64).as_map();
+    let name: &str = cv_s(c, K_NAME);
+    let kind: &str = cv_s(c, K_KIND);
+    let alpha: &str = cv_s(c, K_ALPHABET);
+    let seq: bool = str_eq(kind, KIND_SEQUENCE);
+    let tree: bool = str_eq(kind, KIND_TREE);
+    // A tree the encoding rule took is a σ = 2 sequence from here on (spec.logos:tree_encoding).
+    let louds: bool = str_eq(cv_s(c, K_ENCODING), ENCODING_LOUDS);
+    let queue: bool = str_eq(kind, KIND_QUEUE);
+    if !(str_eq(kind, KIND_VECTOR) || str_eq(kind, KIND_ORDERED_MAP) || str_eq(kind, KIND_NODE)
+         || str_eq(kind, KIND_BRANCH) || str_eq(kind, KIND_MULTIMAP) || seq || tree || queue) {
+        let mut r: String = String::from("unknown kind '");
+        r.push_str(kind);
+        r.push_str("' — known kinds are `vector`, `ordered_map`, `node`, `branch`, `multimap`, `sequence`, `tree` and `queue`");
+        cv_err(doc, errs, name, ERR_UNKNOWN_KIND, kind, r.as_str());
+    }
+    let ms: &WArray<WAny> = cv_rows(facts, SEC_MEASURES);
+    if queue && (ms.len() > 0i64 || (cv_has(facts, SEC_STREAMS) && cv_rows(facts, SEC_STREAMS).len() > 0i64)) {
+        cv_err(doc, errs, name, ERR_QUEUE_STATE, "",
+               "a queue declares `entry { … }` alone: it is not a rel but a log of Z-set batches, read as the change since a version, so it has no state to measure, seek or scan (ADR 0020 §4)");
+    }
+    let ncols: i64 = cv_rows(facts, SEC_COLS).len();
+    if tree && !louds && ms.len() > 0i64 {
+        cv_err(doc, errs, name, ERR_TREE_MEASURE, "",
+               "a tree declares no `measure`: its measures are the counts of its LOUDS bit sequence");
+    } else if tree && !louds && ncols > 1i64 {
+        let mut r: String = String::from("a tree's `entry` declares one label column, and this one declares ");
+        r.push_i64(ncols);
+        cv_err(doc, errs, name, ERR_TREE_LABEL_ARITY, "", r.as_str());
+    }
+    let lty: &str = cv_s(c, K_LABEL_TY);
+    if louds && lty.len() > 0 && !td_fixed_width(c.get(K_LABEL_TYPE)) {
+        let mut r: String = String::from("the label `");
+        r.push_str(cv_s(c, K_LABEL));
+        r.push_str(": ");
+        r.push_str(lty);
+        r.push_str("` is not a fixed-width scalar (an integer, a float, `bool` or `char`)");
+        cv_err(doc, errs, name, ERR_TREE_LABEL_WIDTH, lty, r.as_str());
+    }
+    cv_layout(doc, errs, facts, name, kind);
+    if !tree && ncols == 0i64 {
+        let mut r: String = String::from("kind=");
+        r.push_str(kind);
+        r.push_str(" needs `entry { col: ty, … }`");
+        cv_err(doc, errs, name, ERR_MISSING_ENTRY, "", r.as_str());
+        return errs.len() - n0;
+    }
+    let mut i: i64 = 0i64;
+    while i < ms.len() {
+        let m: &WMap<WString, WAny> = ms.get(i).as_map();
+        let mfn: &str = cv_s(m, K_MFN);
+        let has_arg: bool = cv_s(m, K_ARG).len() > 0;
+        if str_eq(mfn, MFN_COUNT) {
+            if has_arg {
+                cv_err(doc, errs, name, ERR_MEASURE_ARITY, mfn, "`measure count` takes no argument");
+            }
+        } else if str_eq(mfn, MFN_MAX) || str_eq(mfn, MFN_SUM) {
+            if !has_arg {
+                let mut r: String = String::from("`measure ");
+                r.push_str(mfn);
+                r.push_str("` requires a column argument (`measure ");
+                r.push_str(mfn);
+                r.push_str("(key);`)");
+                cv_err(doc, errs, name, ERR_MEASURE_ARITY, mfn, r.as_str());
+            }
+        } else {
+            let mut r: String = String::from("unknown measure '");
+            r.push_str(mfn);
+            r.push_str("' — known measures are `count`, `max(col)` and `sum(col)`");
+            cv_err(doc, errs, name, ERR_UNKNOWN_MEASURE, mfn, r.as_str());
+        }
+        i = i + 1i64;
+    }
+    // ADR 0048 R11.2/R12: a statistic is over columns of the family's rel,
+    // each an integer (its key is order-preserving): the vector's
+    // `row(pos, val)`, the ordered map's `entry(key, val)`. A `str`, tuple,
+    // DView or unit column fails the integer test, with its type named.
+    let stats: &str = cv_s(c, K_STATISTICS);
+    // R16: the multimap's rel is `entry(key, val)` too, its columns the two
+    // streams' first columns.
+    let smm: bool = str_eq(kind, KIND_MULTIMAP);
+    let smap: bool = str_eq(kind, KIND_ORDERED_MAP) || smm;
+    if stats.len() > 0 && !str_eq(kind, KIND_VECTOR) && !smap {
+        cv_err(doc, errs, name, ERR_STATISTICS_KIND, stats,
+               "`statistics` applies to `kind vector`, `kind ordered_map` and `kind multimap` (ADR 0048 R11.2, R12, R16: the other families have no statistic yet)");
+    } else if stats.len() > 0 {
+        let scols: &WArray<WAny> = cv_rows(facts, SEC_COLS);
+        let c0: &str = if smap { "key" } else { "pos" };
+        let rel: &str = if smm { "the multimap's rel `entry(key, val)`" } else if smap { "the ordered map's rel `entry(key, val)`" } else { "the vector's rel `row(pos, val)`" };
+        let kty: &str = cv_s(scols.get(0i64).as_map(), K_TY);
+        let kd: WAny = scols.get(0i64).as_map().get(K_TYPE);
+        let vd: WAny = if smap { if scols.len() > 1i64 { scols.get(1i64).as_map().get(K_TYPE) } else { WAny::null() } } else { kd };
+        let n: i64 = stats.len() as i64;
+        let mut a: i64 = 0i64;
+        while a < n {
+            let mut b: i64 = cf_find(stats, a, 44u8);   // ','
+            if b < 0i64 { b = n; }
+            let col: &str = unsafe { cf_sub(stats, a, b) };
+            // A vector's `pos` is its i64 position.
+            let pos: bool = !smap && !str_eq(col, "val");
+            let mut ct: WAny = if str_eq(col, "val") { vd } else { kd };
+            // R18: `key.N`, component N of an ordered map's tuple key.
+            let kc: bool = smap && !smm && col.len() > 4 && str_eq(unsafe { cf_sub(col, 0i64, 4i64) }, "key.");
+            let ki: i64 = if kc { cf_parse_index(unsafe { cf_sub(col, 4i64, col.len() as i64) }) } else { -1i64 };
+            let kbad: bool = kc && (ki < 0i64 || ki >= td_tuple_arity(kd));
+            if kc && !kbad { ct = td_elem(kd, ki); }
+            let cty: &str = if pos { "i64" } else if td_doc(ct) { TypeDoc::of(ct).name() } else { "" };
+            if kbad {
+                let mut r: String = String::from("`statistics`: '");
+                r.push_str(col);
+                r.push_str("' names no component of the key `");
+                r.push_str(kty);
+                r.push_str("` (`key.N` takes a component of a tuple key)");
+                cv_err(doc, errs, name, ERR_STATISTICS_COL, col, r.as_str());
+            } else if !kc && !str_eq(col, c0) && !str_eq(col, "val") {
+                let mut r: String = String::from("`statistics`: '");
+                r.push_str(col);
+                r.push_str("' is not a column of ");
+                r.push_str(rel);
+                cv_err(doc, errs, name, ERR_STATISTICS_COL, col, r.as_str());
+            } else if !pos && !td_integer(ct) && !(smap && !str_eq(col, "val") && td_data_float(ct) != 0) {
+                let mut r: String = String::from("`statistics`: the column `");
+                r.push_str(col);
+                r.push_str("` is `");
+                r.push_str(cty);
+                r.push_str("`; a statistic column is an integer (`u8`..`u64`, `i8`..`i64`), or an ordered map's `F64Data`/`F32Data` key or key component (ADR 0048 R23c)");
+                cv_err(doc, errs, name, ERR_STATISTICS_TYPE, cty, r.as_str());
+            }
+            a = b + 1i64;
+        }
+    }
+    if alpha.len() > 0 && !seq && !louds {
+        cv_err(doc, errs, name, ERR_ALPHABET_KIND, alpha, "`alphabet` applies to `kind sequence` only");
+    }
+    if seq {
+        let sigma: i64 = alphabet_of(alpha);
+        if alpha.len() == 0 {
+            cv_err(doc, errs, name, ERR_SEQ_NO_ALPHABET, "",
+                   "kind=sequence needs `alphabet N;`, the number of distinct symbols (2 ≤ N ≤ 256)");
+        } else if sigma < 2i64 || sigma > 256i64 {
+            let mut r: String = String::from("`alphabet ");
+            r.push_str(alpha);
+            r.push_str("` is outside 2 ≤ N ≤ 256 (a plain decimal count of distinct symbols)");
+            cv_err(doc, errs, name, ERR_ALPHABET_RANGE, alpha, r.as_str());
+        }
+        let cols: &WArray<WAny> = cv_rows(facts, SEC_COLS);
+        if cols.len() > 1i64 {
+            let v: &str = cv_s(cols.get(1i64).as_map(), K_NAME);
+            let mut r: String = String::from("a sequence stores its one symbol column; `");
+            r.push_str(v);
+            r.push_str("` is a second column (a sequence has no values)");
+            cv_err(doc, errs, name, ERR_SEQ_VALUE_COL, v, r.as_str());
+        }
+        if cols.len() > 0i64 {
+            let ty: &str = cv_s(cols.get(0i64).as_map(), K_TY);
+            let sk: u32 = td_kind(cols.get(0i64).as_map().get(K_TYPE));
+            if !(sk == TYPE_KIND_U8 || sk == TYPE_KIND_U16 || sk == TYPE_KIND_U32 || sk == TYPE_KIND_U64) {
+                let mut r: String = String::from("the symbol column is `");
+                r.push_str(ty);
+                r.push_str("`; a symbol is an unsigned integer below σ (`u8`, `u16`, `u32` or `u64`)");
+                cv_err(doc, errs, name, ERR_SEQ_SYMBOL, ty, r.as_str());
+            }
+        }
+    }
+    return errs.len() - n0;
+}
+
 fn cv_push_map_shape(doc: &Writ, arr: &mut WArray<WAny>, ctr: &str, leaf_policy: &str) {
     cv_push_shape_node(doc, arr, ctr, ROLE_LEAF, leaf_policy);
     cv_push_shape_node(doc, arr, ctr, ROLE_BRANCH, "");
@@ -429,10 +848,23 @@ fn cv_push_map_shape(doc: &Writ, arr: &mut WArray<WAny>, ctr: &str, leaf_policy:
 /// Runs the Canon wave-0 rules over one fact doc and returns the verdict doc
 /// (owned). An engine failure yields a NULL-root doc — the caller diagnoses
 /// (the same convention as a malformed spec in container_facts).
+// A weight's type: an unsigned integer, spelled.
+fn cv_unsigned(ty: &str) -> bool {
+    return str_eq(ty, "u8") || str_eq(ty, "u16") || str_eq(ty, "u32") || str_eq(ty, "u64") || str_eq(ty, "usize");
+}
+
 pub fn canon_verdicts(facts: &Writ) -> Writ {
     let doc: Writ = writ_new(65536i64);
 
     let scan: Vec<&str> = match canon_can_scan(facts)
+    { Result::Ok(v) => { v } Result::Err(_e) => { return doc; } };
+    let delta: Vec<&str> = match canon_can_delta(facts)
+    { Result::Ok(v) => { v } Result::Err(_e) => { return doc; } };
+    let qfl: Vec<(&str, &str, &str)> = match canon_queue_float(facts)
+    { Result::Ok(v) => { v } Result::Err(_e) => { return doc; } };
+    let qun: Vec<(&str, &str, &str)> = match canon_queue_unordered(facts)
+    { Result::Ok(v) => { v } Result::Err(_e) => { return doc; } };
+    let wgt: Vec<(&str, &str, &str)> = match canon_weight(facts)
     { Result::Ok(v) => { v } Result::Err(_e) => { return doc; } };
     let rank: Vec<&str> = match canon_can_rank(facts)
     { Result::Ok(v) => { v } Result::Err(_e) => { return doc; } };
@@ -473,6 +905,10 @@ pub fn canon_verdicts(facts: &Writ) -> Writ {
     { Result::Ok(v) => { v } Result::Err(_e) => { return doc; } };
     let mmseek: Vec<(&str, &str)> = match canon_mm_seek(facts)
     { Result::Ok(v) => { v } Result::Err(_e) => { return doc; } };
+    let fkey: Vec<(&str, &str, &str)> = match canon_float_key(facts)
+    { Result::Ok(v) => { v } Result::Err(_e) => { return doc; } };
+    let kord: Vec<(&str, &str, &str)> = match canon_key_order(facts)
+    { Result::Ok(v) => { v } Result::Err(_e) => { return doc; } };
     let sdom: Vec<(&str, &str)> = match canon_streams(facts)
     { Result::Ok(v) => { v } Result::Err(_e) => { return doc; } };
     let sscan: Vec<(&str, &str)> = match canon_stream_scan(facts)
@@ -480,58 +916,75 @@ pub fn canon_verdicts(facts: &Writ) -> Writ {
 
     let root: &mut WMap<WString, WAny> = doc.map(8i64);
 
-    let caps: &mut WArray<WAny> = doc.array(scan.len() + rank.len() + seek.len());
-    let mut i: i64 = 0i64;
-    while i < scan.len()  { cv_push_cap(&doc, caps, scan.get(i), CAP_SCAN, ""); i = i + 1i64; }
-    i = 0i64;
-    while i < rank.len()  { cv_push_cap(&doc, caps, rank.get(i), CAP_RANK, ""); i = i + 1i64; }
-    i = 0i64;
+    let caps: &mut WArray<WAny> = doc.array((scan.len() + rank.len() + seek.len() + delta.len()) as i64);
+    let mut i: usize = 0;
+    while i < scan.len()  { cv_push_cap(&doc, caps, scan.get(i), CAP_SCAN, ""); i = i + 1; }
+    i = 0;
+    while i < delta.len() { cv_push_cap(&doc, caps, delta.get(i), CAP_DELTA, ""); i = i + 1; }
+    i = 0;
+    while i < rank.len()  { cv_push_cap(&doc, caps, rank.get(i), CAP_RANK, ""); i = i + 1; }
+    i = 0;
+    while i < wgt.len() {
+        let r: (&str, &str, &str) = wgt.get(i);
+        if cv_unsigned(r.2) { cv_push_cap(&doc, caps, r.0, CAP_SAMPLE, r.1); }
+        i = i + 1;
+    }
+    i = 0;
     while i < seek.len() {
         let s: (&str, &str) = seek.get(i);
         cv_push_cap(&doc, caps, s.0, CAP_SEEK, s.1);
-        i = i + 1i64;
+        i = i + 1;
+    }
+    if cv_has(facts, SEC_CONTAINERS) {
+        let cr: &WArray<WAny> = cv_rows(facts, SEC_CONTAINERS);
+        let mut c: i64 = 0i64;
+        while c < cr.len() {
+            let nm: &str = cv_s(cr.get(c).as_map(), K_NAME);
+            if canon_z_lacks(facts, nm).len() == 0 { cv_push_cap(&doc, caps, nm, CAP_Z_STORE, ""); }
+            c = c + 1i64;
+        }
     }
     root.set(V_CAPS, &*caps);
 
-    let modes: &mut WArray<WAny> = doc.array(mval.len() + mview.len());
-    i = 0i64;
+    let modes: &mut WArray<WAny> = doc.array((mval.len() + mview.len()) as i64);
+    i = 0;
     while i < mval.len() {
         let r: (&str, &str) = mval.get(i);
         cv_push_mode(&doc, modes, r.0, r.1, MODE_BY_VALUE);
-        i = i + 1i64;
+        i = i + 1;
     }
-    i = 0i64;
+    i = 0;
     while i < mview.len() {
         let r: (&str, &str) = mview.get(i);
         cv_push_mode(&doc, modes, r.0, r.1, MODE_BY_VIEW);
-        i = i + 1i64;
+        i = i + 1;
     }
     root.set(V_COL_MODES, &*modes);
 
     // Split policy per node (kind=node): volume when any column is VLE, else
     // fast. Drives the generated leaf's split_into body (Canon decides, the
     // metaprog emitter reproduces LeafKV's volume search vs LeafU64's count/2).
-    let splits: &mut WArray<WAny> = doc.array(svol.len() + sfast.len());
-    i = 0i64;
-    while i < svol.len()  { cv_push_split(&doc, splits, svol.get(i),  SPLIT_VOLUME); i = i + 1i64; }
-    i = 0i64;
-    while i < sfast.len() { cv_push_split(&doc, splits, sfast.get(i), SPLIT_FAST);   i = i + 1i64; }
+    let splits: &mut WArray<WAny> = doc.array((svol.len() + sfast.len()) as i64);
+    i = 0;
+    while i < svol.len()  { cv_push_split(&doc, splits, svol.get(i),  SPLIT_VOLUME); i = i + 1; }
+    i = 0;
+    while i < sfast.len() { cv_push_split(&doc, splits, sfast.get(i), SPLIT_FAST);   i = i + 1; }
     root.set(V_SPLIT, &*splits);
 
     // container_shape: the whole-stack plan per ordered_map (leaf policy from
     // the VLE partition, then the fixed branch/tree/cow/subtree_size aspects).
     // Five rows per map; the handler realizes exactly this plan.
-    let shape: &mut WArray<WAny> = doc.array((mvol.len() + mfast.len()) * 5i64);
-    i = 0i64;
-    while i < mvol.len()  { cv_push_map_shape(&doc, shape, mvol.get(i),  SPLIT_VOLUME); i = i + 1i64; }
-    i = 0i64;
-    while i < mfast.len() { cv_push_map_shape(&doc, shape, mfast.get(i), SPLIT_FAST);   i = i + 1i64; }
+    let shape: &mut WArray<WAny> = doc.array(((mvol.len() + mfast.len()) * 5) as i64);
+    i = 0;
+    while i < mvol.len()  { cv_push_map_shape(&doc, shape, mvol.get(i),  SPLIT_VOLUME); i = i + 1; }
+    i = 0;
+    while i < mfast.len() { cv_push_map_shape(&doc, shape, mfast.get(i), SPLIT_FAST);   i = i + 1; }
     root.set(V_SHAPE, &*shape);
 
     // Per-column scan projections (kind=vector): the handler's ENTIRE column
     // vocabulary — relty + proj come from these rows, never re-derived.
-    let projs: &mut WArray<WAny> = doc.array(pdir.len() + pcol.len());
-    i = 0i64;
+    let projs: &mut WArray<WAny> = doc.array((pdir.len() + pcol.len()) as i64);
+    i = 0;
     while i < pdir.len() {
         let r: (&str, &str, &str) = pdir.get(i);
         let m: &mut WMap<WString, WAny> = doc.map(4i64);
@@ -540,9 +993,9 @@ pub fn canon_verdicts(facts: &Writ) -> Writ {
         m.set(K_RELTY, r.2);
         m.set(K_PROJ, PROJ_DIRECT);
         projs.push(WAny::from(&*m));
-        i = i + 1i64;
+        i = i + 1;
     }
-    i = 0i64;
+    i = 0;
     while i < pcol.len() {
         let r: (&str, &str) = pcol.get(i);
         let m: &mut WMap<WString, WAny> = doc.map(4i64);
@@ -551,7 +1004,7 @@ pub fn canon_verdicts(facts: &Writ) -> Writ {
         m.set(K_RELTY, "i64");
         m.set(K_PROJ, PROJ_CANON_COL);
         projs.push(WAny::from(&*m));
-        i = i + 1i64;
+        i = i + 1;
     }
     root.set(V_COL_PROJS, &*projs);
 
@@ -562,32 +1015,32 @@ pub fn canon_verdicts(facts: &Writ) -> Writ {
     // DESIGN DECISION (the cfg carries it), and the physical divergence
     // engages when multi-column entries arrive. More specialized rules
     // (density/width thresholds) layer on later.
-    let lays: &mut WArray<WAny> = doc.array(sdom.len() + 1i64);
-    i = 0i64;
+    let lays: &mut WArray<WAny> = doc.array((sdom.len() + 1) as i64);
+    i = 0;
     while i < sdom.len() {
         let r: (&str, &str) = sdom.get(i);
         let mut l: &str = LAYOUT_ROW;
-        let mut q: i64 = 0i64;
+        let mut q: usize = 0;
         while q < sscan.len() {
             let sc: (&str, &str) = sscan.get(q);
             if str_eq(sc.0, r.0) && str_eq(sc.1, r.1) {
                 l = LAYOUT_COL;
             }
-            q = q + 1i64;
+            q = q + 1;
         }
         let m: &mut WMap<WString, WAny> = doc.map(4i64);
         m.set(K_CTR, r.0);
         m.set(K_STREAM, r.1);
         m.set(K_LAYOUT, l);
         lays.push(WAny::from(&*m));
-        i = i + 1i64;
+        i = i + 1;
     }
     root.set(V_LAYOUTS, &*lays);
 
-    let errs: &mut WArray<WAny> = doc.array(missing.len() + unpr.len() + multi.len()
+    let errs: &mut WArray<WAny> = doc.array((missing.len() + unpr.len() + multi.len()
         + opunk.len() + opbad.len() + opmref.len() + opcref.len()
-        + mmstr.len() + mmseek.len());
-    i = 0i64;
+        + mmstr.len() + mmseek.len() + fkey.len() + kord.len()) as i64);
+    i = 0;
     while i < missing.len() {
         let r: (&str, &str) = missing.get(i);
         let mut detail: String = String::new();
@@ -604,9 +1057,9 @@ pub fn canon_verdicts(facts: &Writ) -> Writ {
         m.set(K_DETAIL, detail.as_str());
         m.set(K_REASON, reason.as_str());
         errs.push(WAny::from(&*m));
-        i = i + 1i64;
+        i = i + 1;
     }
-    i = 0i64;
+    i = 0;
     while i < unpr.len() {
         let r: (&str, &str, &str) = unpr.get(i);
         let mut detail: String = String::new();
@@ -625,9 +1078,9 @@ pub fn canon_verdicts(facts: &Writ) -> Writ {
         m.set(K_DETAIL, detail.as_str());
         m.set(K_REASON, reason.as_str());
         errs.push(WAny::from(&*m));
-        i = i + 1i64;
+        i = i + 1;
     }
-    i = 0i64;
+    i = 0;
     while i < multi.len() {
         let m: &mut WMap<WString, WAny> = doc.map(4i64);
         m.set(K_CTR, multi.get(i));
@@ -635,10 +1088,10 @@ pub fn canon_verdicts(facts: &Writ) -> Writ {
         m.set(K_DETAIL, "entry");
         m.set(K_REASON, "wave-0 `kind vector;` emission supports exactly one entry column");
         errs.push(WAny::from(&*m));
-        i = i + 1i64;
+        i = i + 1;
     }
     // ── BTFL 8b decl-time ops/multimap error rows ───────────────────────────
-    i = 0i64;
+    i = 0;
     while i < opunk.len() {
         let r: (&str, &str, &str) = opunk.get(i);
         let mut detail: String = String::new();
@@ -657,9 +1110,9 @@ pub fn canon_verdicts(facts: &Writ) -> Writ {
         m.set(K_DETAIL, detail.as_str());
         m.set(K_REASON, reason.as_str());
         errs.push(WAny::from(&*m));
-        i = i + 1i64;
+        i = i + 1;
     }
-    i = 0i64;
+    i = 0;
     while i < opbad.len() {
         let r: (&str, &str, &str) = opbad.get(i);
         let mut detail: String = String::new();
@@ -678,14 +1131,14 @@ pub fn canon_verdicts(facts: &Writ) -> Writ {
         m.set(K_DETAIL, detail.as_str());
         m.set(K_REASON, reason.as_str());
         errs.push(WAny::from(&*m));
-        i = i + 1i64;
+        i = i + 1;
     }
-    i = 0i64;
+    i = 0;
     while i < opmref.len() {
         let r: (&str, &str, &str, &str, &str) = opmref.get(i);
         let mut detail: String = String::new();
         detail.push_str(r.3);
-        if r.4.len() > 0i64 {
+        if r.4.len() > 0 {
             detail.push_str("(");
             detail.push_str(r.4);
             detail.push_str(")");
@@ -704,9 +1157,9 @@ pub fn canon_verdicts(facts: &Writ) -> Writ {
         m.set(K_DETAIL, detail.as_str());
         m.set(K_REASON, reason.as_str());
         errs.push(WAny::from(&*m));
-        i = i + 1i64;
+        i = i + 1;
     }
-    i = 0i64;
+    i = 0;
     while i < opcref.len() {
         let r: (&str, &str, &str) = opcref.get(i);
         let mut reason: String = String::new();
@@ -721,9 +1174,9 @@ pub fn canon_verdicts(facts: &Writ) -> Writ {
         m.set(K_DETAIL, r.2);
         m.set(K_REASON, reason.as_str());
         errs.push(WAny::from(&*m));
-        i = i + 1i64;
+        i = i + 1;
     }
-    i = 0i64;
+    i = 0;
     while i < mmstr.len() {
         let m: &mut WMap<WString, WAny> = doc.map(4i64);
         m.set(K_CTR, mmstr.get(i));
@@ -731,9 +1184,9 @@ pub fn canon_verdicts(facts: &Writ) -> Writ {
         m.set(K_DETAIL, "streams");
         m.set(K_REASON, "kind=multimap needs at least two `stream` blocks (the structure stream is derived, never declared)");
         errs.push(WAny::from(&*m));
-        i = i + 1i64;
+        i = i + 1;
     }
-    i = 0i64;
+    i = 0;
     while i < mmseek.len() {
         let r: (&str, &str) = mmseek.get(i);
         let mut reason: String = String::new();
@@ -746,12 +1199,85 @@ pub fn canon_verdicts(facts: &Writ) -> Writ {
         m.set(K_DETAIL, r.1);
         m.set(K_REASON, reason.as_str());
         errs.push(WAny::from(&*m));
-        i = i + 1i64;
+        i = i + 1;
     }
+    i = 0;
+    while i < fkey.len() {
+        let r: (&str, &str, &str) = fkey.get(i);
+        let mut reason: String = String::new();
+        reason.push_str("the key `");
+        reason.push_str(r.1);
+        reason.push_str(": ");
+        reason.push_str(r.2);
+        reason.push_str("` orders the tree, and a float has no total order (as in Rust, f32 and f64 are not `Ord`, nor a tuple or array holding one) — key by integers or decimals, or by a `DView`, whose Writ order treats floats as data");
+        let m: &mut WMap<WString, WAny> = doc.map(4i64);
+        m.set(K_CTR, r.0);
+        m.set(K_CODE, ERR_FLOAT_KEY);
+        m.set(K_DETAIL, r.1);
+        m.set(K_REASON, reason.as_str());
+        errs.push(WAny::from(&*m));
+        i = i + 1;
+    }
+    i = 0;
+    while i < qfl.len() + qun.len() {
+        let r: (&str, &str, &str) = if i < qfl.len() { qfl.get(i) } else { qun.get(i - qfl.len()) };
+        let mut reason: String = String::new();
+        reason.push_str("the queue column `");
+        reason.push_str(r.1);
+        reason.push_str(": ");
+        reason.push_str(r.2);
+        reason.push_str("` has no order: a queue stores each row as order-preserving bytes (`RowKey`), so a row column is an integer, bool, char, str, a tuple of these, or a type with a `RowKey` impl (as in Rust, f32 and f64 are not `Ord`)");
+        let m: &mut WMap<WString, WAny> = doc.map(4i64);
+        m.set(K_CTR, r.0);
+        m.set(K_CODE, ERR_QUEUE_ROW);
+        m.set(K_DETAIL, r.1);
+        m.set(K_REASON, reason.as_str());
+        errs.push(WAny::from(&*m));
+        i = i + 1;
+    }
+    i = 0;
+    while i < wgt.len() {
+        let r: (&str, &str, &str) = wgt.get(i);
+        if !cv_unsigned(r.2) {
+            let mut reason: String = String::from("the weight `");
+            reason.push_str(r.1);
+            reason.push_str(": ");
+            reason.push_str(r.2);
+            reason.push_str("` (`measure sum(");
+            reason.push_str(r.1);
+            reason.push_str(")`, a column that is not the key) is drawn by cumulative sum, so it is an unsigned integer (`u8` … `u64`, `usize`): a negative or fractional weight has no draw (ADR 0020 §4.1)");
+            let m: &mut WMap<WString, WAny> = doc.map(4i64);
+            m.set(K_CTR, r.0);
+            m.set(K_CODE, ERR_SAMPLE_WEIGHT);
+            m.set(K_DETAIL, r.1);
+            m.set(K_REASON, reason.as_str());
+            errs.push(WAny::from(&*m));
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < kord.len() {
+        let r: (&str, &str, &str) = kord.get(i);
+        let mut reason: String = String::new();
+        reason.push_str("the key `");
+        reason.push_str(r.1);
+        reason.push_str(": ");
+        reason.push_str(r.2);
+        reason.push_str("` orders the tree, and it or a component has no order Canon can see (an integer, bool, char, str, a tuple of these, or a type with a `RowKey` impl, which `#[derive_row_key]` writes in field order; ADR 0048 R22)");
+        let m: &mut WMap<WString, WAny> = doc.map(4i64);
+        m.set(K_CTR, r.0);
+        m.set(K_CODE, ERR_KEY_ORDER);
+        m.set(K_DETAIL, r.1);
+        m.set(K_REASON, reason.as_str());
+        errs.push(WAny::from(&*m));
+        i = i + 1;
+    }
+    let nvocab: i64 = cv_vocab(&doc, errs, facts);
     root.set(V_ERRORS, &*errs);
-    root.set("ok", missing.len() == 0i64 && unpr.len() == 0i64 && multi.len() == 0i64
-        && opunk.len() == 0i64 && opbad.len() == 0i64 && opmref.len() == 0i64
-        && opcref.len() == 0i64 && mmstr.len() == 0i64 && mmseek.len() == 0i64);
+    root.set("ok", nvocab == 0i64 && missing.len() == 0 && unpr.len() == 0 && multi.len() == 0
+        && opunk.len() == 0 && opbad.len() == 0 && opmref.len() == 0
+        && opcref.len() == 0 && mmstr.len() == 0 && mmseek.len() == 0 && fkey.len() == 0
+        && kord.len() == 0);
 
     doc.set_root(WAny::from(&*root));
     return doc;

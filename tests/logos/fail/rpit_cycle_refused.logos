@@ -1,0 +1,6 @@
+// ADR 0041 D4 neighbour, closed with ADR 0058 R1: an RPIT whose hidden type contains it compiled (and recursed).
+// rustc 1.98.1 --edition 2021: E0720 "cannot resolve opaque type".
+package rpit_cycle_refused;
+use logos.std.fmt;
+fn mk() -> impl Debug { (mk(),) }
+fn main() { let _ = mk(); }

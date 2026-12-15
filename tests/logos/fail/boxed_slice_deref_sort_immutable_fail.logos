@@ -1,0 +1,4 @@
+// `(*b).sort()` over an immutable `Box<[i64]>` borrows `*b` mutably: rustc E0596.
+package boxed_slice_deref_sort_immutable_fail;
+use logos.mem.collections.vec;
+fn main() -> i32 { let b: Box<[i64]> = vec![3i64, 1].into_boxed_slice(); (*b).sort(); return b[0] as i32; }

@@ -9,7 +9,7 @@ unsafe fn read(b: &Buf) -> i32 {
     while i < s.len() { acc = acc + (s[i] as i32); i = i + 1; }
     return acc;
 }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let raw: *mut u8 = alloc(4 + 4) as *mut u8;
     raw[0] = 50u8; raw[1] = 0u8; raw[2] = 0u8; raw[3] = 0u8;
     raw[4] = 1u8; raw[5] = 2u8; raw[6] = 3u8; raw[7] = 4u8;
@@ -20,4 +20,4 @@ unsafe fn main() -> i32 {
         if r != 60 { return 99i32; }
     }
     return 0i32;
-}
+} }

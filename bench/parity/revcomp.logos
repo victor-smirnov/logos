@@ -1,5 +1,6 @@
 package b_revcomp;
 extern fn logos_argc() -> i32;
+extern fn printf(fmt: *const u8, ...) -> i32;
 extern fn logos_argv() -> *const *const u8;
 fn reps() -> i64 {
     unsafe {
@@ -17,24 +18,29 @@ fn kernel(r: i64) -> i64 {
     let n: i64 = 16384i64;
     let mut comp: [u8; 256] = [0u8; 256];
     let mut i: i64 = 0;
-    while i < 256i64 { comp[i] = i as u8; i = i + 1; }
-    comp[65i64] = 84u8; comp[84i64] = 65u8;   // A<->T
-    comp[67i64] = 71u8; comp[71i64] = 67u8;   // C<->G
+    while i < 256i64 { comp[i as usize] = i as u8; i = i + 1; }
+    comp[65] = 84u8; comp[84] = 65u8;   // A<->T
+    comp[67] = 71u8; comp[71] = 67u8;   // C<->G
     let mut buf: [u8; 16384] = [0u8; 16384];
     let bases: [u8; 4] = [65u8, 67u8, 71u8, 84u8];
-    i = 0; while i < n { buf[i] = bases[i & 3i64]; i = i + 1; }
+    i = 0; while i < n { buf[i as usize] = bases[(i & 3i64) as usize]; i = i + 1; }
     let mut acc: i64 = 0; let mut k: i64 = 0;
     while k < r {
         let mut lo: i64 = 0; let mut hi: i64 = n - 1i64;
         while lo < hi {
-            let a: u8 = comp[buf[lo] as i64];
-            let b: u8 = comp[buf[hi] as i64];
-            buf[lo] = b; buf[hi] = a;
+            let a: u8 = comp[buf[lo as usize] as usize];
+            let b: u8 = comp[buf[hi as usize] as usize];
+            buf[lo as usize] = b; buf[hi as usize] = a;
             lo = lo + 1i64; hi = hi - 1i64;
         }
-        acc = acc + (buf[0] as i64) + (buf[n - 1i64] as i64);
+        acc = acc + (buf[0] as i64) + (buf[(n - 1i64) as usize] as i64);
         k = k + 1i64;
     }
     return acc;
 }
-fn main() -> i32 { return (kernel(reps()) & 1i64) as i32; }
+fn main() -> i32 {
+    let v: i64 = kernel(reps());
+    let f: &str = "%ld\n";
+    unsafe { printf(f.as_ptr(), v); }
+    return 0;
+}

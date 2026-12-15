@@ -1,0 +1,13 @@
+// CLOSED by ADR 0055 R4a (`Pin<P>` coerces by its `CoerceUnsized` impl); was SOUNDNESS QUEUE row
+// pin_box_unsize_coercion_refused (tier 3, `refuses`). `Pin<Box<S>>` does not coerce to
+// `Pin<Box<dyn Tr>>` (`let b: Pin<Box<dyn Tr>> = Box::pin(S { .. })`): "type mismatch"; rustc unsizes through
+// `impl<P: CoerceUnsized<U>, U> CoerceUnsized<Pin<U>> for Pin<P>`.
+// rustc 1.98.1 --edition 2021: compiles, prints `4`, exit 0.
+// Found by ADR 0057 R1's battery (b28, `Box::pin` into `Pin<Box<dyn Tr>>`; R1 adds `Box::pin`, main
+// e089e3c36 has none); rowed with reason 2, doors in series: ADR 0055 R4 (D5 one `unsize`, CoerceUnsized by impl).
+package pin_box_unsize_coercion_refused;
+use logos.mem.boxed; use logos.std.fmt; use logos.lang.pin;
+trait Tr { fn m(&self) -> i64; }
+struct S { a: i64 }
+impl Tr for S { fn m(&self) -> i64 { self.a } }
+fn main() { let b: Pin<Box<dyn Tr>> = Box::pin(S { a: 4 }); println!("{}", b.m()); }

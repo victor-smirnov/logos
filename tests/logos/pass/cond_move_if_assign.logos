@@ -47,7 +47,7 @@ fn cellJ(c: bool, d: bool) {
     pr("k=%ld ", k.n);
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     ps("A+ "); cellA(true);        ps("\n");
     ps("A- "); cellA(false);       ps("\n");
     ps("C+ "); cellC(true);        ps("\n");
@@ -56,4 +56,4 @@ unsafe fn main() -> i32 {
     ps("J+- "); cellJ(true, false);  ps("\n");
     ps("J- "); cellJ(false, true);  ps("\n");
     return 0;
-}
+} }

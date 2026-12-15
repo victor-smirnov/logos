@@ -1,0 +1,11 @@
+// `let x = 63; x.q()` where only i64 implements `Q`: the one impl fixes the variable to i64 at the
+// call, so a later `let y: i32 = x;` is E0308 in rustc 1.98.1 --edition 2021 (mismatched types).
+package int_var_single_impl_method_fixes_fail;
+trait Q { fn q(&self) -> i32; }
+impl Q for i64 { fn q(&self) -> i32 { *self as i32 } }
+fn main() -> i32 {
+    let x = 63;
+    let r = x.q();
+    let y: i32 = x;
+    return r + y;
+}

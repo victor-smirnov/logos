@@ -1,0 +1,19 @@
+// ADR 0047 R9: an FnOnce closure owns its environment, so it may return the `&mut`
+// it captured; a shared capture is copied out at its own region (rustc 1.98.1).
+package a47_r9_fnonce_closure_returns_captured_mut;
+use logos.mem.boxed; use logos.std.fmt; use logos.mem.collections.vec;
+use logos.lang.rc; use logos.mem.sync; use logos.lang.mem;
+trait Tr { fn bump(&mut self); fn get(&self) -> i64; }
+struct S { n: i64 }
+impl Tr for S { fn bump(&mut self) { self.n = self.n + 1; } fn get(&self) -> i64 { return self.n; } }
+fn main() {
+    let mut s = S { n: 1 };
+    let x: &mut dyn Tr = &mut s;
+    let c = move || -> &mut dyn Tr { let y = x; return y; };
+    let y = c();
+    y.bump();
+    let t = S { n: 9 };
+    let r: &dyn Tr = &t;
+    let d = move || -> &dyn Tr { return r; };
+    println!("{} {}", y.get(), d().get());
+}

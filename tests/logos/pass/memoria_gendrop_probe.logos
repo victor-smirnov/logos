@@ -3,6 +3,7 @@ use logos.mem.pkd;
 use logos.mem.pkd.pdtbuf;
 use logos.mem.collections.vec;
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.lang.result;
 use logos.lang.marker;
 use logos.mem.string;
@@ -11,9 +12,9 @@ use logos.std.io;
 // Minimal generic columnar wrapper — the shape that dropped the VLE method
 // call. Concrete Node is what we ship; this probe reproduces the compiler gap.
 #[self_describing]
-pub struct GLeaf<K: ?Sized> { alc: PkdAlloc }
+pub struct GLeaf<K: ?Sized> { alc: PkdAlloc, _t: PhantomData<K> }
 impl<K: ?Sized> SelfDescribing for GLeaf<K> {
-    fn dst_len(self: *const GLeaf<K>) -> i64 { return unsafe { (&(*self).alc as *const PkdAlloc).dst_len() }; }
+    unsafe fn dst_len(self: *const GLeaf<K>) -> i64 { return unsafe { (&(*self).alc as *const PkdAlloc).dst_len() }; }
 }
 impl<K: ?Sized> GLeaf<K> {
     pub unsafe fn format(alc: *mut PkdAlloc, idx: u32) -> Result<*mut GLeaf<K>, PkdError> {
@@ -43,13 +44,13 @@ impl<K: ?Sized> GLeaf<K> {
 
 fn run_all() -> i32 {
     unsafe {
-        let m: *mut u8 = alloc(512i64);
+        let m: *mut u8 = alloc(Layout::from_size_align_unchecked(512, 8));
         let a: *mut PkdAlloc = pkd_format(m, 512u32, 1u32);
         let g: *mut GLeaf<str> = match GLeaf::<str>::format(a, 0u32) {
             Result::Ok(p) => p, Result::Err(_e) => { return 1i32; }
         };
         if (*g).count() != 0u32 { return 2i32; }
-        dealloc(m);
+        dealloc(m, Layout::from_size_align_unchecked(512, 8));
     }
     return 0i32;
 }

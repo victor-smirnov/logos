@@ -1,0 +1,10 @@
+exit: 4
+stdout:
+W { u: 0 } 0
+22 6
+105
+[2, 4]
+2
+1 2
+LazyCell(<uninit>)
+LazyCell(W { u: 0 })

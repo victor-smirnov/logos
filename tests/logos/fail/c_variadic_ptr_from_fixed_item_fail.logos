@@ -1,0 +1,4 @@
+package c_variadic_ptr_from_fixed_item_fail;
+// The `...` is part of the signature: a fixed-arity item is not a C-variadic pointer.
+extern fn puts(s: *const u8) -> i32;
+fn main() { let f: unsafe extern "C" fn(*const u8, ...) -> i32 = puts; }

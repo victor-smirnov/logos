@@ -1,1 +1,1 @@
-[fn return_it]: return type mismatch: the elided lifetime of closure parameter 'o' is a region distinct from 'a, and no bound relates them — name it 'a
+lifetime may not live long enough: returning this value requires that the region of 'o' outlives the closure's return

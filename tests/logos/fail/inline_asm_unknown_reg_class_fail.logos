@@ -1,0 +1,6 @@
+package inline_asm_unknown_reg_class_fail;
+// An unknown register class (rustc 1.98.1: "invalid register class `foo`: unknown register class").
+fn main() {
+    let mut x: i64 = 1;
+    unsafe { asm!("add {0}, {0}", inout(foo) x); }
+}

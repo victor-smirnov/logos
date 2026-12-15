@@ -1,0 +1,11 @@
+// Closed squeue row (tier 2): a `static` whose type is not `Sync` is refused. `static GD: &dyn Tr` with a `trait Tr`
+// that has no `Sync` supertrait was admitted; no sema check asked a static's type for `Sync`.
+// rustc 1.98.1 --edition 2024: E0277, `(dyn Tr + 'static)` cannot be shared between threads safely.
+package static_non_sync_type_admitted;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+static GD: &dyn Tr = &D { k: 5 };
+fn main() -> i32 {
+    return GD.get() as i32;
+}

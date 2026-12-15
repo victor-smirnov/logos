@@ -17,8 +17,8 @@ impl Vec2 {
     }
 }
 
-trait Mul<Rhs> { type Output; fn mul(self: Vec2, rhs: Rhs) -> Self::Output; }
-trait RhsOfVec2Mul { type Result; fn mul_vec2_by(self: &f64, lhs: &Vec2) -> Self::Result; }
+trait Mul<Rhs> { type Output; fn mul(self, rhs: Rhs) -> Self::Output; }
+trait RhsOfVec2Mul { type Result; fn mul_vec2_by(&self, lhs: &Vec2) -> Self::Result; }
 
 impl Mul<f64> for Vec2 {
     type Output = Vec2;

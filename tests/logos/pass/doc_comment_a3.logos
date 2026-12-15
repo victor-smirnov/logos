@@ -27,7 +27,7 @@ impl T for Foo {
     fn id(&self) -> i64 { self.x }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let f = Foo { x: 0 };
     return f.id() as i32;
-}
+} }

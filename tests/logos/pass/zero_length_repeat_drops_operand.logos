@@ -1,0 +1,9 @@
+// `[x; 0]` evaluates its operand and drops it at once (found closing squeue zero_length_array_const_index_admitted:
+// the operand was built into a one-element literal and never dropped). rustc 1.98.1 --edition 2021 twin: the same
+// stdout, exit 0.
+package zero_length_repeat_drops_operand;
+use logos.std.fmt;
+struct D { v: i64 }
+impl Drop for D { fn drop(&mut self) { println!("d{}", self.v); } }
+fn run() -> i32 { let a: [D; 0] = [D { v: 1 }; 0]; println!("b {}", a.len()); let d = D { v: 2 }; let c: [D; 0] = [d; 0]; println!("c {}", c.len()); return 0; }
+fn main() -> i32 { return run(); }

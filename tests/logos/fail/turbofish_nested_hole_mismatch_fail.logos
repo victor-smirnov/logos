@@ -1,0 +1,12 @@
+// The written parts of a partially-holed type argument are kept: W<i64, _> is not
+// the argument's W<i32, F> (rustc E0308).
+package turbofish_nested_hole_mismatch_fail;
+pub struct W<T, F> { pub t: T, pub f: F }
+fn mk<T, F: Fn(T) -> T>(t: T, f: F) -> W<T, F> { return W { t: t, f: f }; }
+trait Tag { fn tag(self: &Self) -> i32; }
+impl<T, F> Tag for W<T, F> { fn tag(self: &Self) -> i32 { return 10; } }
+fn take<X: Tag>(x: X) -> i32 { return x.tag(); }
+fn main() -> i32 {
+    let w2 = mk(5, |x: i32| -> i32 { return x * 2; });
+    return take::<W<i64, _>>(w2) - 10;
+}

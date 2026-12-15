@@ -28,7 +28,7 @@ fn test_zip_nth() {
         // .nth(0): first pair is (0, 10).
         let mut it0 = iter_zip::<CopiedIter<SliceIter<i32>, i32>, CopiedIter<SliceIter<i32>, i32>, i32, i32>(
             iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&ys)), 0i32, 0i32);
-        match it0.nth(0i64) {
+        match it0.nth(0) {
             Option::Some(p) => {
                 assert_eq!(p.0,  0i32);
                 assert_eq!(p.1, 10i32);
@@ -38,7 +38,7 @@ fn test_zip_nth() {
         // Fresh iter, .nth(1): pair at index 1 is (1, 11).
         let mut it1 = iter_zip::<CopiedIter<SliceIter<i32>, i32>, CopiedIter<SliceIter<i32>, i32>, i32, i32>(
             iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&ys)), 0i32, 0i32);
-        match it1.nth(1i64) {
+        match it1.nth(1) {
             Option::Some(p) => {
                 assert_eq!(p.0,  1i32);
                 assert_eq!(p.1, 11i32);
@@ -48,7 +48,7 @@ fn test_zip_nth() {
         // .nth(2): pair at index 2 is (2, 12).
         let mut it2 = iter_zip::<CopiedIter<SliceIter<i32>, i32>, CopiedIter<SliceIter<i32>, i32>, i32, i32>(
             iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&ys)), 0i32, 0i32);
-        match it2.nth(2i64) {
+        match it2.nth(2) {
             Option::Some(p) => {
                 assert_eq!(p.0,  2i32);
                 assert_eq!(p.1, 12i32);
@@ -58,7 +58,7 @@ fn test_zip_nth() {
         // .nth(3) past the shorter (ys = length 3) iter → None.
         let mut it3 = iter_zip::<CopiedIter<SliceIter<i32>, i32>, CopiedIter<SliceIter<i32>, i32>, i32, i32>(
             iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&ys)), 0i32, 0i32);
-        match it3.nth(3i64) {
+        match it3.nth(3) {
             Option::Some(_) => { assert_eq!(true, false); }
             Option::None    => { }
         }

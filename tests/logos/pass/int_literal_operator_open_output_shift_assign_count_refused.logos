@@ -1,0 +1,18 @@
+// Closed squeue row int_literal_operator_open_output_shift_assign_count_refused (tier 3): a compound shift on a
+// deferred operator's open `Output` with a count of another integer type (`r <<= n`, n: i32, r = i64 once x is
+// fixed) was refused E0277: the stdlib had `ShlAssign<Self>` only. It has every integer count now (`Shl`,
+// `ShlAssign`, `Shr`, `ShrAssign`), and the open-`Output` judge takes any integer count.
+// rustc 1.98.1 --edition 2021: exit 150.
+package int_literal_operator_open_output_shift_assign_count_refused;
+use logos.lang.ops;
+struct S;
+impl Add<u8> for S { type Output = i64; fn add(self, x: u8) -> i64 { x as i64 + 100 } }
+impl Add<u16> for S { type Output = i64; fn add(self, x: u16) -> i64 { x as i64 + 200 } }
+fn main() -> i32 {
+    let x = 3;
+    let mut r = S + x;
+    let n: i32 = 1;
+    r <<= n;
+    let _z: u16 = x;
+    return r as i32;
+}

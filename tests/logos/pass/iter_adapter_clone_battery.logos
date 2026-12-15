@@ -1,0 +1,47 @@
+// Every std iterator adapter is Clone at a Clone inner iterator and closure, as Rust's derive: each is walked twice (the clone,
+// then the original), a peeked Peekable and a part-walked Fuse clone their state. rustc 1.98.1 --edition 2021 (the twin with
+// `.filter_map` / `.scan` for iter_filter_map / iter_scan) prints `364` and the FilterMap / Scan lines, exit 7.
+// Battery of squeue row iter_adapter_clone_debug_refused.
+package iter_adapter_clone_battery;
+use logos.std.fmt;
+use logos.mem.collections.vec;
+use logos.lang.iter;
+fn v() -> VecIntoIter<i64> { return vec![1i64, 2, 3].into_iter(); }
+fn half(x: i64) -> Option<i64> { if x % 2 == 0 { return Option::Some(x / 2); } return Option::None; }
+fn acc(s: &mut i64, x: i64) -> Option<i64> { *s = *s + x; return Option::Some(*s); }
+fn sum<I: Iterator<Item = i64> + Clone>(it: I) -> i64 { let c = it.clone(); let mut t: i64 = 0; for x in c { t = t + x; } for x in it { t = t + x; } return t; }
+fn main() -> i32 {
+    let a = [4i64, 5];
+    let mut t: i64 = 0;
+    t = t + sum(v().map(|x| x + 1));
+    t = t + sum(v().filter(|x| *x > 1));
+    t = t + sum(iter_filter_map(v(), half));
+    t = t + sum(iter_scan(v(), 0i64, acc));
+    t = t + sum(v().skip(1));
+    t = t + sum(v().take(2));
+    t = t + sum(v().skip_while(|x| *x < 2));
+    t = t + sum(v().take_while(|x| *x < 2));
+    t = t + sum(v().step_by(2));
+    t = t + sum(v().inspect(|_| {}));
+    t = t + sum(v().peekable());
+    t = t + sum(v().fuse());
+    t = t + sum(v().rev());
+    t = t + sum(v().chain(v()));
+    t = t + sum(v().cycle().take(5));
+    t = t + sum(a.iter().copied());
+    t = t + sum(a.iter().cloned());
+    t = t + sum(vec![vec![1i64, 2]].into_iter().flatten());
+    t = t + sum(once(7i64));
+    t = t + sum(empty::<i64>());
+    t = t + sum(repeat(7i64).take(2));
+    t = t + sum(repeat_n(7i64, 2));
+    t = t + sum(Option::Some(7i64).into_iter());
+    t = t + sum(v().zip(v()).map(|p| p.0 * p.1));
+    t = t + sum(v().enumerate().map(|p| p.1));
+    let mut pk = v().peekable(); pk.peek(); let pk2 = pk.clone(); t = t + sum(pk2);
+    let mut fz = v().fuse(); fz.next(); t = t + sum(fz.clone());
+    println!("{}", t);
+    println!("{:?}", iter_filter_map(v(), half));
+    println!("{:?}", iter_scan(v(), 0i64, acc));
+    return 7;
+}

@@ -1,0 +1,38 @@
+// ADR 0065 W2: an `Option<T>` field. Absent reads as None; Some(v) stores v; a
+// write of None removes the key (presence is the key itself, protobuf 3
+// `optional`). A generic schema field instantiated at an Option is optional too.
+package test;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wstring;
+use logos.lang.writ.wmap;
+use logos.lang.str;
+
+schema Cmd : code(0x0005000000000000) { id: i64 = 0, limit: Option<i64> = 1, tag: Option<&str> = 2 }
+schema Box<T: WritField> : code(0x0006000000000000) { val: T = 0 }
+
+fn main() -> i32 {
+    let h: Writ = writ_new(256i64);
+    let c: Cmd = h.make::<Cmd>();
+    c.id = 7i64;
+    if c.limit.is_some() { return 1i32; }
+    if c.tag.is_some() { return 2i32; }
+    c.limit = Option::Some(10i64);
+    c.tag = Option::Some("hot");
+    match c.limit { Option::Some(n) => { if n != 10i64 { return 3i32; } }, Option::None => { return 4i32; } }
+    match c.tag { Option::Some(t) => { if !str_eq(t, "hot") { return 5i32; } }, Option::None => { return 6i32; } }
+    c.limit = Option::None;
+    if c.limit.is_some() { return 7i32; }
+    if c.m.contains(1u8) { return 8i32; }            // None removed the key
+    if !c.m.contains(2u8) { return 9i32; }
+    // A missing Option field does not stop view_checked.
+    let d: Cmd = h.make::<Cmd>();
+    d.id = 1i64;
+    if d.m.view_checked::<Cmd>().is_none() { return 10i32; }
+    let b: Box<Option<i64>> = h.make::<Box<Option<i64>>>();
+    if b.val.is_some() { return 11i32; }
+    b.val = Option::Some(5i64);
+    if b.val.unwrap() != 5i64 { return 12i32; }
+    if b.m.view_checked::<Box<Option<i64>>>().is_none() { return 13i32; }
+    return 0i32;
+}

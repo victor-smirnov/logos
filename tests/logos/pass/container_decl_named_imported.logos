@@ -1,0 +1,51 @@
+// ADR 0060 Q4: `container_decl_named` answers for a container an IMPORTED archive declares (ctr_mod's `Boxes<V>`),
+// its record built on demand from the archive's declaration node, resolved in its own package. Before, only a
+// container declared in this compile had a record ("no container `ctr_mod::Boxes` was declared in this compile").
+// Expected by hand: name Boxes, pkg ctr_mod, kind vector, public, one column `elem` that is the parameter V
+// (TYPE_KIND_PARAM), generics `<V>` -> probe() == 0 -> exit 0. Each check has its own code (1..8).
+package container_decl_named_imported;
+use ctr_mod;
+use logos.std.compiler.metaprog;
+use logos.lcm.canon.container_item;
+use logos.mem.string;
+use logos.lang.str;
+use logos.lang.writ.container;
+use logos.lang.writ.wmap;
+use logos.lang.writ.array;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wstring;
+
+fn txt(m: &WMap<WString, WAny>, k: &str) -> &'static str { return unsafe { str_from_raw(m.get(k).as_wstr().as_ptr(), m.get(k).as_wstr().len()) }; }
+
+fn check() -> i64 {
+    let d: Writ = container_decl_named("ctr_mod::Boxes");
+    let r: &WMap<WString, WAny> = d.root().as_map();
+    if !str_eq(txt(r, "name"), "Boxes") { return 1i64; }
+    if !str_eq(txt(r, "pkg"), "ctr_mod") { return 2i64; }
+    if !str_eq(txt(r, "kind"), "vector") { return 3i64; }
+    if !r.get("pub").as_bool() { return 4i64; }
+    if r.get("cols").as_array().len() != 1i64 { return 5i64; }
+    let c0: &WMap<WString, WAny> = r.get("cols").as_array().get(0i64).as_map();
+    if !str_eq(txt(c0, "name"), "elem") || !c0.get("param").as_bool() { return 6i64; }
+    if decl_col_type(&d, 0i64).kind() != TYPE_KIND_PARAM { return 7i64; }
+    if !str_eq(txt(r, "generics"), "<V>") { return 8i64; }
+    return 0i64;
+}
+
+#[metaprog_handler("cdi")]
+fn cdi_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder() == (0 as *mut u8) { return; }
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    em.buf.push_str("pub fn probe() -> i64 { return ");
+    em.buf.push_i64(check());
+    em.buf.push_str("i64; }");
+    em.commit();
+    return;
+}
+
+#[cdi]
+pub struct Anchor { pub a: i64 }
+
+fn main() -> i32 { return probe() as i32; }

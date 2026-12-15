@@ -1,0 +1,67 @@
+// deem_circuit_matrix — ADR 0033 I2 (S1): the incremental circuit translated
+// from each query's planned core. The circuits are pinned by
+// circuit_shape_gate.sh (LOGOS_DEEM_DUMP=circuit) against a hand-written
+// expectation; this program only checks the batch answers it compiles.
+package test;
+
+use logos.std.wql.wql;
+use logos.std.wql.el;
+use logos.lang.result;
+use logos.mem.collections.vec;
+
+pub struct R { k: i64, v: i64, f: f64 }
+pub struct S { k: i64, w: i64 }
+pub struct E { a: i64, b: i64 }
+pub struct T { k: i64, ks: Vec<i64>, es: Vec<E> }
+
+pub deem q_lin(rs: &[R]) { from rs r where r.v > 0 select (r.k, r.v) }
+pub deem q_join(rs: &[R], ss: &[S]) { from rs r join ss s on r.k == s.k select (r.v, s.w) }
+pub deem q_anti(rs: &[R], ss: &[S]) { from rs r anti join ss s on s.k == r.k select r.v }
+pub deem q_dist(rs: &[R]) { from rs r select distinct r.k }
+pub deem q_grp(rs: &[R]) { from rs r group by r.k aggregate c = count(), t = sum(r.v) having c > 1 select (key, c, t) }
+pub deem q_env(rs: &[R]) { from rs r select r.v order by r.v limit 3 }
+pub deem q_lim(rs: &[R]) { from rs r select r.v limit 2 }
+pub deem q_dord(rs: &[R]) { from rs r select distinct r.k order by r.k }
+pub deem q_rel(rs: &[R], ss: &[S]) {
+    rel u(a: i64) {
+        from rs r select r.k;
+        from ss s select s.k;
+    }
+    from u x select x.a
+}
+pub deem q_rec(es: &[E]) {
+    rel path(a: i64, b: i64) {
+        from es e select (e.a, e.b);
+        from path p join es e on p.b == e.a select (p.a, e.b);
+    }
+    from path p select (p.a, p.b)
+}
+pub deem q_min(rs: &[R]) { from rs r group by r.k aggregate m = min(r.v) select (key, m) }
+pub deem q_fsum(rs: &[R]) { from rs r group by r.k aggregate t = sum(r.f) select (key, t) }
+pub deem q_left(rs: &[R], ss: &[S]) { from rs r left join ss s on s.k == r.k select (r.v, unwrap_or(s.w, 0)) }
+pub deem q_full(rs: &[R], ss: &[S]) { from rs r full join ss s on s.k == r.k select (unwrap_or(r.v, 0), unwrap_or(s.w, 0)) }
+pub deem q_lrel(rs: &[R], ss: &[S]) {
+    rel u(a: i64) { from ss s select s.k; }
+    from rs r left join u x on x.a == r.k select (r.v, unwrap_or(x.a, 0))
+}
+pub deem q_trav(ts: &[T]) { from ts t join t.ks y where y > t.k select y }
+pub deem q_atrav(ts: &[T]) { from ts t anti join t.ks y on y == t.k select t.k }
+pub deem q_otrav(ts: &[T]) { from ts t left join t.es e on e.a > t.k select (t.k, unwrap_or(e.b, 0)) }
+
+fn main() -> i32 {
+    let mut rs: Vec<R> = Vec::new();
+    rs.push(R { k: 1, v: 5, f: 0.5 });
+    rs.push(R { k: 1, v: 7, f: 1.5 });
+    rs.push(R { k: 2, v: -1, f: 2.0 });
+    let mut ss: Vec<S> = Vec::new();
+    ss.push(S { k: 1, w: 10 });
+    let lc: QLinCircuit = QLinCircuit::new();   // a use of the circuit type: q_lin's is emitted (O1)
+    if lc.snapshot().len() != 0 { return 30i32; }
+    let jc: QJoinCircuit = QJoinCircuit::new();   // and q_join's
+    if jc.snapshot().len() != 0 { return 31i32; }
+    match q_lin(rs.as_slice()) { Result::Ok(v) => { if v.len() != 2 { return 1i32; } } Result::Err(_) => { return 2i32; } }
+    match q_join(rs.as_slice(), ss.as_slice()) { Result::Ok(v) => { if v.len() != 2 { return 3i32; } } Result::Err(_) => { return 4i32; } }
+    match q_anti(rs.as_slice(), ss.as_slice()) { Result::Ok(v) => { if v.len() != 1 { return 5i32; } } Result::Err(_) => { return 6i32; } }
+    match q_grp(rs.as_slice()) { Result::Ok(v) => { if v.len() != 1 { return 7i32; } } Result::Err(_) => { return 8i32; } }
+    return 0i32;
+}

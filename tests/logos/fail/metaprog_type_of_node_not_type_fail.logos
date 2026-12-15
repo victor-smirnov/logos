@@ -1,0 +1,19 @@
+// ADR 0059 R1b (D2/D6): type_of_node asks a TYPE node only. The hook's target
+// itself (a struct item) is no type node: a compile error at the hook, never a
+// null handle or an expression type.
+package metaprog_type_of_node_not_type_fail;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.anyval;
+use logos.lang.str;
+
+#[metaprog_handler("q")]
+fn q_hook(target_offset: u32) -> () {
+    let h: TypeH = type_of_node(target_offset);
+    if h.ix == 99u32 { return; }
+    return;
+}
+
+#[q]
+pub struct Anchor { pub a: i64 }
+
+fn main() -> i32 { return 0; }

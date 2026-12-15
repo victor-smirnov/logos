@@ -1,0 +1,23 @@
+package prelude_variants_not_the_local_homonym;
+// A local `enum Option` / `enum Result` shadows the type NAME only: the
+// prelude's `Some` / `None` / `Ok` / `Err` stay logos.lang's (as in Rust).
+enum Option { Nothing, Some(u8) }
+enum Result { Ok(u8), Bad }
+fn local(o: Option) -> u8 { match o { Option::Nothing => 1, Option::Some(x) => x } }
+fn q(r: logos.lang.result.Result<u8, bool>) -> logos.lang.result.Result<u8, bool> { let v = r?; Ok(v + 1) }
+fn pick(o: logos.lang.option.Option<u8>) -> u8 { match o { Some(x) => x, None => 0 } }
+fn main() -> i32 {
+    let a = Some(2 as u8);
+    let b = Some::<u8>(3);
+    let w: Vec<u8> = vec![4 as u8];
+    let v: Vec<logos.lang.option.Option<u8>> = w.into_iter().map(Some).collect();
+    let mut acc: u8 = a.unwrap() + b.unwrap_or(0) + pick(v[0]);
+    acc = acc + match q(Ok(5)) { Ok(x) => x, Err(_) => 100 };
+    acc = acc + match q(Err(true)) { Ok(_) => 100, Err(_) => 7 };
+    acc = acc + local(Option::Some(8)) + local(Option::Nothing);
+    let n: logos.lang.option.Option<u8> = None;
+    if let None = n { acc = acc + 10; }
+    match n { Some(_) => { acc = acc + 100; } None => {} }
+    let _ = Result::Bad;
+    acc as i32
+}

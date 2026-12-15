@@ -1,0 +1,19 @@
+package ug.show;
+
+use ug.zb;
+
+pub trait Show { fn show(&self) -> i64; }
+
+impl Show for i64 { fn show(&self) -> i64 { return *self; } }
+impl Show for u8 { fn show(&self) -> i64 { return *self as i64; } }
+
+impl<T: Show> Show for Bx<T> {
+    fn show(&self) -> i64 { return self.get().show() + 100; }
+}
+
+pub fn show_of<X: Show>(x: &X) -> i64 { return x.show(); }
+
+pub fn show_total() -> i64 {
+    let b: Bx<u8> = Bx { v: 7u8 };
+    return show_of(&b);
+}

@@ -1,0 +1,6 @@
+package block_local_const_duplicate_fail;
+fn main() -> i32 {
+    const K: i32 = 1;
+    const K: i32 = 2;
+    return K;
+}

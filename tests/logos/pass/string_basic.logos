@@ -7,7 +7,7 @@ use logos.std.io;
 
 extern fn strlen(s: *const u8) -> i64;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // from_cstr
     let mut s: String = String::from_cstr("hello".as_ptr());
     if s.len() != 5 {
@@ -22,7 +22,7 @@ unsafe fn main() -> i32 {
 
     // null-terminator: strlen should agree with len()
     let clen: i64 = strlen(s.as_ptr());
-    if clen != s.len() {
+    if clen != s.len() as i64 {
         return 3;
     }
 
@@ -47,4 +47,4 @@ unsafe fn main() -> i32 {
 
     // s goes out of scope — Drop frees the buffer
     return 42;
-}
+} }

@@ -1,0 +1,21 @@
+// A method with its own type parameters on an impl whose self type fixes a struct or enum argument: two impls of one
+// method on F<A, i32> / F<A, i64>, a fixed FIRST argument (`impl<B> F<u8, B>`) with two own parameters and a turbofish,
+// an enum `impl<T> E<T, bool>`, a generic caller. rustc: 11 206 3021 / 3065 13 / 10 4 19.
+package generic_method_on_fixed_self_arg_battery;
+use logos.std.fmt; use logos.lang.convert;
+struct F<A, B> { a: A, b: B }
+impl<A> F<A, i32> { fn pick<S: Into<i64>>(&self, s: S) -> i64 { return s.into() + self.b as i64; } }
+impl<A> F<A, i64> { fn pick<S: Into<i64>>(&self, s: S) -> i64 { return s.into() * 100 + self.b; } }
+impl<B: Copy + Into<i64>> F<u8, B> { fn two<S: Into<i64>, R: Into<i64>>(&self, s: S, r: R) -> i64 { return s.into() + r.into() * 10 + self.b.into() * 1000; } }
+enum E<T, U> { L(T), R(U) }
+impl<T: Copy + Into<i64>> E<T, bool> { fn val<S: Into<i64>>(&self, s: S) -> i64 { match self { E::L(t) => (*t).into() + s.into(), E::R(b) => if *b { s.into() } else { 0 } } } }
+fn gen<A: Copy>(f: &F<A, i32>, k: u16) -> i64 { return f.pick(k) + f.pick(1u8); }
+fn main() {
+    let f: F<u8, i32> = F { a: 1u8, b: 4i32 };
+    let g: F<bool, i64> = F { a: true, b: 6i64 };
+    let h: F<u8, u16> = F { a: 0u8, b: 3u16 };
+    println!("{} {} {}", f.pick(7u16), g.pick(2u8), h.two(1u8, 2i32));
+    println!("{} {}", h.two::<i16, u32>(5i16, 6u32), f.pick::<i64>(9i64));
+    let e: E<i32, bool> = E::L(7i32); let e2: E<i32, bool> = E::R(true);
+    println!("{} {} {}", e.val(3u8), e2.val(4i32), gen(&f, 10u16));
+}

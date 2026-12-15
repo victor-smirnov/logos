@@ -1,0 +1,8 @@
+// `WArray::get_mut(i)` with `i` past `len()`: the cursor's slot pointed past the buffer, and its reads / `set` went
+// out of bounds in safe code ("No bounds check"). It now panics, as Rust's `index_mut`; so do `WArray::get`,
+// `WMap::get_mut` on an absent key, `OView::array_get`, `Buffer::get`, `PrimVec::get`.
+package writ_anymut_get_mut_out_of_bounds_panics;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.array;
+fn main() -> i32 { let h: Writ = writ_new(256i64); let r: &mut WArray<WAny> = h.array(2i64); r.push(1i64); let c: WAnyMut = r.get_mut(5i64); return c.as_i56() as i32; }

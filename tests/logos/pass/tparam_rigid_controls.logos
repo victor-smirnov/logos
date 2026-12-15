@@ -1,0 +1,43 @@
+// Over-refusal controls for the rigid-type-parameter rule (rustc 1.98.1 admits every one): a
+// callee's same-named or other-named parameter inferred from an argument, inference holes
+// (`Vec::new()`, `Ok(t)`, `None` in `W::new`), `Self`, nested generic calls. Exit and stdout below.
+package tparam_rigid_controls;
+use logos.lang.iter;
+use logos.std.fmt;
+struct W<T> { a: Option<T> }
+impl<T> W<T> {
+    fn new() -> W<T> { W { a: None } }
+    fn mk(a: Option<T>) -> Self { Self { a } }
+}
+struct S<T> { a: T, b: i64 }
+fn h<T>(x: Option<T>) -> i64 { return match x { Some(_) => 1, None => 2 }; }
+fn hu<U>(x: Option<U>) -> i64 { return match x { Some(_) => 3, None => 4 }; }
+fn c_callsame<T>(v: Option<i64>) -> i64 { return h(v); }
+fn c_callgen<T>(v: Option<i64>, w: Option<T>) -> i64 { return hu(v) + hu(w); }
+fn c_push<T>(v: Vec<T>, t: T) -> Vec<T> { let mut v = v; v.push(t); return v; }
+fn c_wrap<T>(t: T) -> Option<Box<T>> { return Some(Box::new(t)); }
+fn c_iter<T: Copy>(v: Vec<T>) -> Vec<T> { let mut o = Vec::new(); for x in v { o.push(x); } return o; }
+fn id<U>(u: Option<U>) -> Option<U> { u }
+fn c_retcall<T>(t: T) -> Option<T> { return id(Some(t)); }
+fn c_tu<T, U>(t: T, u: U) -> (Option<U>, Option<T>) { return (Some(u), Some(t)); }
+fn c_user<T>(t: T) -> S<T> { let s = S { a: t, b: 2 }; return s; }
+fn c_ok<T>(t: T) -> Result<T, i64> { let r = Ok(t); return r; }
+fn c_same<T>(v: Option<T>) -> Option<T> { return v; }
+fn main() -> i32 {
+    let mut s: i64 = 0;
+    s = s * 10 + c_callsame::<bool>(Some(5));
+    s = s * 10 + c_callgen::<bool>(Some(5), None);
+    s = s * 10 + c_push::<i64>(Vec::new(), 4).len() as i64;
+    s = s * 10 + match c_wrap::<i64>(6) { Some(b) => *b, None => 0 };
+    s = s * 10 + c_iter::<i64>(vec![1, 2]).len() as i64;
+    s = s * 10 + match c_retcall::<i64>(3) { Some(n) => n, None => 0 };
+    s = s * 10 + match c_tu::<i64, i64>(4, 5).0 { Some(n) => n, None => 0 };
+    s = s * 10 + c_user::<i64>(6).a;
+    s = s * 10 + match c_ok::<i64>(7) { Ok(n) => n, Err(_) => 0 };
+    s = s * 10 + match c_same::<i64>(Some(8)) { Some(n) => n, None => 0 };
+    let w = W::<i64>::new();
+    let v = W::<i64>::mk(Some(9));
+    s = s * 10 + h(w.a) + match v.a { Some(n) => n, None => 0 } - 2;
+    println!("{}", s);
+    return (s % 199) as i32;
+}

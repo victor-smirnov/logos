@@ -1,0 +1,28 @@
+// `#[allow(unused_must_use)]` and its kin, as rustc: on a fn, an impl, an impl member, a statement, a block
+// statement, inner at a fn's and a block's start (the `unused` group too); `warn` warns, `expect` suppresses.
+// rustc 1.98.1 --edition 2024 under `#![deny(unused_must_use)]`: one warning (`warned`), exit 0, the output below.
+package must_use_lint_levels;
+use logos.std.fmt;
+fn r(x: i32) -> Result<i32, i32> { if x > 0 { return Ok(x); } return Err(x); }
+#[must_use]
+fn pick() -> i32 { return 3; }
+#[allow(unused_must_use)]
+fn on_fn() -> i32 { r(1); return 1; }
+fn inner_fn() -> i32 { #![allow(unused_must_use)] r(2); return 2; }
+fn on_stmt() -> i32 { #[allow(unused_must_use)] r(3); return 3; }
+fn on_block() -> i32 { #[allow(unused_must_use)] { r(4); pick(); } { #![allow(unused)] r(5); } return 4; }
+fn warned() -> i32 { #[warn(unused_must_use)] r(6); return 5; }
+fn expected() -> i32 { #[expect(unused_must_use)] r(7); return 6; }
+struct S { v: i32 }
+#[allow(unused_must_use)]
+impl S { fn m(&self) -> i32 { r(self.v); return self.v; } }
+trait T { fn t(&self) -> i32; }
+impl T for S {
+    #[allow(unused_must_use)]
+    fn t(&self) -> i32 { pick(); return 7; }
+}
+fn main() -> i32 {
+    let s = S { v: 8 };
+    println!("{} {} {} {} {} {} {} {}", on_fn(), inner_fn(), on_stmt(), on_block(), warned(), expected(), s.m(), s.t());
+    return 0;
+}

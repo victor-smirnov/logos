@@ -1,1 +1,1 @@
-struct literal 'H' field 'f': expected || -> String, got || -> String {FnOnce closure
+the trait bound `|| -> String: Fn` is not satisfied — required for the unsize from `Box<|| -> String>` to `Box<dyn Fn() -> String>` (E0277)

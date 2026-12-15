@@ -17,6 +17,6 @@ fn make_val() -> impl Valueable {
 }
 
 fn main() -> i32 {
-    let v: impl Valueable = make_val();
+    let v = make_val();
     return v.value();
 }

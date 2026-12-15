@@ -1,0 +1,12 @@
+// `C { e: Box::new(W { r: &zz }), .. }` with `e: Box<dyn Tr>` ('static) in `struct C<'a>` is refused (trait-object lifetime class of squeue box_dyn_field_of_lifetime_struct_refused /
+// closure_body_dyn_local_object_lifetime_refused). rustc E0597.
+package objlt_box_dyn_field_init_borrow_fail;
+use logos.mem.boxed;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+struct S<T: ?Sized> { a: i64, t: T }
+struct C<'a> { e: Box<dyn Tr>, z: &'a i64 }
+struct W<'b> { r: &'b i64 }
+impl<'b> Tr for W<'b> { fn get(&self) -> i64 { return *self.r; } }
+fn main() -> i32 { let zz: i64 = 3; let cs: C = C { e: Box::new(W { r: &zz }), z: &zz }; return cs.e.get() as i32; }

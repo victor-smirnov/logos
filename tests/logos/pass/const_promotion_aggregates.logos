@@ -27,6 +27,6 @@ fn main() -> i32 {
     if u.0 != 7i64 || (u.1).0 != 8u8 || !(u.1).1 { return 2i32; }
     if w.p.a != 1u8 || w.p.b != 2i64 || !w.p.c || w.xs[2] != 5i32 || w.t.0 != 6u8 || w.t.1 != 7.5 { return 3i32; }
     if k.p.b != 10i64 || k.xs[0] != 11i32 || k.t.1 != 0.5 { return 4i32; }
-    if (*sa).len() != 3i64 || sb.0 != 5i64 || sb.1.len() != 2i64 { return 5i32; }
+    if (*sa).len() != 3 || sb.0 != 5i64 || sb.1.len() != 2 { return 5i32; }
     return (s - 77i64) as i32;
 }

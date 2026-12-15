@@ -1,0 +1,25 @@
+// A fn item coerces to a fn pointer only of its own ABI, as rustc's (the ABI is part
+// of the fn-pointer type): a Rust fn, `extern "C"`, `extern "system"`, a bare
+// `extern` ("C"), a safe `extern "C"` fn to an `unsafe extern "C"` pointer, and
+// extern-block declarations (an `extern "C"` and an `extern "system"` block) to
+// `unsafe extern` pointers of their block's ABI. Exit 187 = (1+2+3+4+2)*100 + 5 + 6
+// mod 256, the rustc 1.98.1 twin's. Refusals: fail/fn_item_abi_*_fail.
+package fn_item_abi_coercion;
+extern "C" { fn abs(x: i32) -> i32; }
+extern "system" { fn labs(x: i64) -> i64; }
+fn rust_abi(a: i64) -> i64 { return a + 1i64; }
+extern "C" fn c_abi(a: i64) -> i64 { return a + 2i64; }
+extern "system" fn sys_abi(a: i64) -> i64 { return a + 3i64; }
+extern fn bare_c(a: i64) -> i64 { return a + 4i64; }
+fn main() -> i32 {
+    let f: fn(i64) -> i64 = rust_abi;
+    let g: extern "C" fn(i64) -> i64 = c_abi;
+    let h: extern "system" fn(i64) -> i64 = sys_abi;
+    let b: extern "C" fn(i64) -> i64 = bare_c;
+    let u: unsafe extern "C" fn(i64) -> i64 = c_abi;
+    let x: unsafe extern "C" fn(i32) -> i32 = abs;
+    let y: unsafe extern "system" fn(i64) -> i64 = labs;
+    let n: i64 = f(0i64) + g(0i64) + h(0i64) + b(0i64) + unsafe { u(0i64) };
+    let m: i64 = unsafe { x(-5i32) } as i64 + unsafe { y(-6i64) };
+    return (n * 100i64 + m) as i32;
+}

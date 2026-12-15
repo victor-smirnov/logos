@@ -1,0 +1,8 @@
+// A right operand the where-clause predicate does not name (`S: Add<C>`, `x + 5u16`) is refused (rustc E0277).
+// Neighbour of pass/where_clause_concrete_self_operator.
+package where_clause_concrete_self_operator_rhs_fail;
+use logos.lang.ops;
+struct S { k: i64 }
+impl Add<u8> for S { type Output = i64; fn add(self, x: u8) -> i64 { return x as i64; } }
+fn ad<C>(x: S, c: C) -> i64 where S: Add<C, Output = i64> { return x + 5u16; }
+fn main() -> i32 { return ad(S { k: 1 }, 3u8) as i32; }

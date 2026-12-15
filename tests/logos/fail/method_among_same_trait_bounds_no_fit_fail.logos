@@ -1,0 +1,5 @@
+// An argument no bound of the trait takes is refused (rustc E0308). Neighbour of pass/method_among_same_trait_bounds.
+package method_among_same_trait_bounds_no_fit_fail;
+trait Mix<R> { type Out; fn mix(&self, r: R) -> Self::Out; }
+fn one<T: Mix<i64, Out = i64> + Mix<bool, Out = bool>>(t: &T) -> i64 { return t.mix(2.5f64); }
+fn main() -> i32 { return 0; }

@@ -1,0 +1,163 @@
+// deem_circuit_recompute_e2e — ADR 0033 I6: an SCC without a Δ-rule in the
+// circuit (a subsumptive rel, a recursive aggregate) translates to RECOMPUTE
+// (D3 / D4): a tick that moves a source re-runs the one-shot's own fixpoint
+// over the integrated slices and emits the new set minus the held one. Covers
+// a Pareto front by subsumption, shortest distances by a recursive min over
+// two sources, and the same rel joined with a source in the entry. Random
+// ticks over a small node domain (cycles, duplicate edges, retractions): after
+// every tick each maintained output equals its one-shot query over the
+// integrated inputs, as multisets, and step(Δ) then step(-Δ) is the identity.
+// Hand checks pin a distance that falls back when its shortcut is retracted
+// and returns when it comes back, a front that loses a point and gains it
+// back, and a retraction of an absent row refused with the state unchanged.
+package test;
+
+use logos.std.wql.wql;
+use logos.std.wql.el;
+use logos.mem.collections.vec;
+use logos.mem.collections.zset;
+use logos.lang.option;
+use logos.lang.result;
+
+pub struct Edge { src: i64, dst: i64, c: i64, t: i64 }
+pub struct Node { id: i64 }
+
+// a Pareto front over (cost, time) by subsumption
+pub deem p1(es: &[Edge]) {
+    rel p(src: i64, dst: i64, c: i64, t: i64) {
+        from es e select (e.src, e.dst, e.c, e.t);
+        from p x join es e on x.dst == e.src select (x.src, e.dst, x.c + e.c, x.t + e.t);
+        subsume a by b where a.src == b.src && a.dst == b.dst && b.c <= a.c && b.t <= a.t;
+    }
+    from p x select ((x.src * 10 + x.dst) * 1000 + x.c) * 1000 + x.t
+}
+
+// shortest distances from the sources in `ns`: a recursive min
+pub deem p2(ns: &[Node], es: &[Edge]) {
+    rel d(n: i64, c: i64) {
+        from ns s select (s.id, 0);
+        from d x join es e on e.src == x.n group by e.dst aggregate m = min(x.c + e.c) select (key, m);
+    }
+    from d x select x.n * 1000 + x.c
+}
+
+// the same rel joined with a source in the entry
+pub deem p3(ns: &[Node], es: &[Edge]) {
+    rel d(n: i64, c: i64) {
+        from ns s select (s.id, 0);
+        from d x join es e on e.src == x.n group by e.dst aggregate m = min(x.c + e.c) select (key, m);
+    }
+    from d x join es e on e.src == x.n select (x.n * 10 + e.dst) * 1000 + x.c + e.c
+}
+
+struct Lcg { s: u64 }
+impl Lcg {
+    fn next(self: &mut Lcg) -> u64 { self.s = self.s.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64); return self.s >> 33u64; }
+}
+
+fn same(a: &ZSet<i64>, b: &ZSet<i64>) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut it = a.iter();
+    loop {
+        match it.next() {
+            Option::Some(kw) => { if b.weight(kw.0) != kw.1 { return false; } }
+            Option::None => { break; }
+        }
+    }
+    return true;
+}
+
+fn zi(v: &Vec<i64>) -> ZSet<i64> {
+    let mut z: ZSet<i64> = ZSet::new();
+    let mut i: usize = 0;
+    while i < v.len() { z.insert(v[i], 1i64); i = i + 1; }
+    return z;
+}
+
+fn ed2(c: &mut P2Circuit, s: i64, d: i64, cost: i64, w: i64) -> i64 {
+    let mut x: P2DeltaIn = P2DeltaIn::new();
+    x.es.insert(p2_row_es(&Edge { src: s, dst: d, c: cost, t: 1 }), w);
+    match c.step(&x) { Result::Ok(_o) => { return 0i64; } Result::Err(_) => { return 1i64; } }
+}
+
+fn ed1(c: &mut P1Circuit, s: i64, d: i64, cost: i64, t: i64, w: i64) -> i64 {
+    let mut x: P1DeltaIn = P1DeltaIn::new();
+    x.es.insert(p1_row_es(&Edge { src: s, dst: d, c: cost, t: t }), w);
+    match c.step(&x) { Result::Ok(_o) => { return 0i64; } Result::Err(_) => { return 1i64; } }
+}
+
+fn main() -> i32 {
+    let mut rng: Lcg = Lcg { s: 11u64 };
+    let mut c1: P1Circuit = P1Circuit::new();
+    let mut c2: P2Circuit = P2Circuit::new();
+    let mut c3: P3Circuit = P3Circuit::new();
+    let mut es: Vec<Edge> = Vec::new();
+    let mut ns: Vec<Node> = Vec::new();
+    let mut tick: i64 = 0i64;
+    while tick < 60i64 {
+        let mut e1: P1DeltaIn = P1DeltaIn::new();
+        let mut e2: P2DeltaIn = P2DeltaIn::new();
+        let mut e3: P3DeltaIn = P3DeltaIn::new();
+        let n: u64 = 1u64 + rng.next() % 3u64;
+        let mut i: u64 = 0u64;
+        while i < n {
+            let pick: u64 = rng.next() % 5u64;
+            let del: bool = rng.next() % 5u64 < 2u64;
+            if pick < 4u64 {
+                let mut e: Edge = Edge { src: (rng.next() % 5u64) as i64, dst: (rng.next() % 5u64) as i64,
+                                         c: 1i64 + (rng.next() % 3u64) as i64, t: 1i64 + (rng.next() % 3u64) as i64 };
+                let mut w: i64 = 1i64;
+                if del && es.len() > 0 { e = es.remove((rng.next() % (es.len() as u64)) as usize); w = -1i64; }
+                e1.es.insert(p1_row_es(&e), w); e2.es.insert(p2_row_es(&e), w); e3.es.insert(p3_row_es(&e), w);
+                if w > 0i64 { es.push(e); }
+            } else {
+                let mut m: Node = Node { id: (rng.next() % 5u64) as i64 };
+                let mut w: i64 = 1i64;
+                if del && ns.len() > 0 { m = ns.remove((rng.next() % (ns.len() as u64)) as usize); w = -1i64; }
+                e2.ns.insert(p2_row_ns(&m), w); e3.ns.insert(p3_row_ns(&m), w);
+                if w > 0i64 { ns.push(m); }
+            }
+            i = i + 1u64;
+        }
+        match c1.step(&e1) { Result::Ok(_o) => {} Result::Err(_) => { return 1i32; } }
+        match c2.step(&e2) { Result::Ok(_o) => {} Result::Err(_) => { return 2i32; } }
+        match c3.step(&e3) { Result::Ok(_o) => {} Result::Err(_) => { return 3i32; } }
+        match p1(es.as_slice()) { Result::Ok(v) => { if !same(c1.snapshot(), &zi(&v)) { return 11i32; } } Result::Err(_) => { return 21i32; } }
+        match p2(ns.as_slice(), es.as_slice()) { Result::Ok(v) => { if !same(c2.snapshot(), &zi(&v)) { return 12i32; } } Result::Err(_) => { return 22i32; } }
+        match p3(ns.as_slice(), es.as_slice()) { Result::Ok(v) => { if !same(c3.snapshot(), &zi(&v)) { return 13i32; } } Result::Err(_) => { return 23i32; } }
+        // metamorphic: Δ then -Δ is the identity through the recompute
+        let b2: ZSet<i64> = c2.snapshot().clone_zset();
+        let mut n2: P2DeltaIn = P2DeltaIn::new();
+        n2.es = e2.es.negated(); n2.ns = e2.ns.negated();
+        match c2.step(&n2) { Result::Ok(_o) => {} Result::Err(_) => { return 4i32; } }
+        match c2.step(&e2) { Result::Ok(_o) => {} Result::Err(_) => { return 4i32; } }
+        if !same(c2.snapshot(), &b2) { return 14i32; }
+        tick = tick + 1i64;
+    }
+    // ── hand checks ──
+    // distances from 0: 0→1 at 5, 0→2 at 1, 2→1 at 1 — d(1) is 2 through 2
+    let mut h: P2Circuit = P2Circuit::new();
+    let mut s0: P2DeltaIn = P2DeltaIn::new();
+    s0.ns.insert(p2_row_ns(&Node { id: 0 }), 1i64);
+    match h.step(&s0) { Result::Ok(_o) => {} Result::Err(_) => { return 30i32; } }
+    if ed2(&mut h, 0i64, 1i64, 5i64, 1i64) + ed2(&mut h, 0i64, 2i64, 1i64, 1i64) + ed2(&mut h, 2i64, 1i64, 1i64, 1i64) != 0i64 { return 31i32; }
+    if h.snapshot().weight(&1002i64) != 1i64 || h.snapshot().weight(&2001i64) != 1i64 || h.snapshot().weight(&0i64) != 1i64 || h.snapshot().len() != 3 { return 32i32; }
+    // the shortcut goes: d(1) falls back to 5; it comes back: 2 again
+    if ed2(&mut h, 2i64, 1i64, 1i64, -1i64) != 0i64 { return 33i32; }
+    if h.snapshot().weight(&1005i64) != 1i64 || h.snapshot().weight(&1002i64) != 0i64 || h.snapshot().len() != 3 { return 34i32; }
+    if ed2(&mut h, 2i64, 1i64, 1i64, 1i64) != 0i64 { return 35i32; }
+    if h.snapshot().weight(&1002i64) != 1i64 || h.snapshot().weight(&1005i64) != 0i64 { return 36i32; }
+    // a retraction of an edge never added: RetractAbsent, the state unchanged
+    if ed2(&mut h, 3i64, 4i64, 1i64, -1i64) != 1i64 { return 37i32; }
+    if h.snapshot().weight(&1002i64) != 1i64 || h.snapshot().len() != 3 { return 38i32; }
+    // a front: 1→2 (1, 5), 1→3 (2, 1), 3→2 (1, 1) — 1 reaches 2 at (1, 5) and
+    // (3, 2), neither dominating; 3→2 goes: only (1, 5) is left; it comes back
+    let mut f: P1Circuit = P1Circuit::new();
+    if ed1(&mut f, 1i64, 2i64, 1i64, 5i64, 1i64) + ed1(&mut f, 1i64, 3i64, 2i64, 1i64, 1i64) + ed1(&mut f, 3i64, 2i64, 1i64, 1i64, 1i64) != 0i64 { return 40i32; }
+    if f.snapshot().weight(&12001005i64) != 1i64 || f.snapshot().weight(&12003002i64) != 1i64 || f.snapshot().len() != 4 { return 41i32; }
+    if ed1(&mut f, 3i64, 2i64, 1i64, 1i64, -1i64) != 0i64 { return 42i32; }
+    if f.snapshot().weight(&12001005i64) != 1i64 || f.snapshot().weight(&12003002i64) != 0i64 || f.snapshot().len() != 2 { return 43i32; }
+    if ed1(&mut f, 3i64, 2i64, 1i64, 1i64, 1i64) != 0i64 { return 44i32; }
+    if f.snapshot().weight(&12003002i64) != 1i64 || f.snapshot().len() != 4 { return 45i32; }
+    return 0i32;
+}

@@ -11,7 +11,7 @@ enum Wrap<'a> { Some(&'a i64), None }
 fn wrap<'r>(x: &'r i64) -> Wrap<'r> { return Wrap::Some(x); }
 fn mk() -> i64 { return 7i64; }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let v: i64 = mk();
     let w = wrap(&v);
     match w {
@@ -22,4 +22,4 @@ unsafe fn main() -> i32 {
         },
         Wrap::None => { return 1i32; }
     }
-}
+} }

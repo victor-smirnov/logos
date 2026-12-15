@@ -7,7 +7,7 @@ use logos.std.fmt;
 fn f<T>(x: Vec<T>) -> T { return x.into_iter().next().unwrap(); }
 fn first<T: Copy>(x: &[T]) -> T { return x[0]; }
 fn g<F: FnOnce(Vec<i64>) -> i64>(act: F) -> i64 {
-    let mut v: Vec<i64> = vec_new::<i64>();
+    let mut v: Vec<i64> = Vec::<i64>::new();
     v.push(7i64); v.push(2i64);
     return act(v);
 }

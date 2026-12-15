@@ -1,0 +1,10 @@
+// A tuple-struct field's type is its declaration's, found by the type's identity: `r.0` of
+// `logos.lang.cmp.Reverse<i32>` is an i32 though a local `struct Reverse(u8)` shares the name
+// (it was typed u8, and `r.0 - 290` refused 290 as out of range for u8).
+package tuple_struct_field_type_by_identity;
+struct Reverse(u8);
+fn main() -> i32 {
+    let r: logos.lang.cmp.Reverse<i32> = logos.lang.cmp::Reverse(300);
+    let l = Reverse(1);
+    return r.0 - 290 + (l.0 as i32) - 1;
+}

@@ -40,6 +40,30 @@ inline size_t sig_boundary(std::string_view name, size_t from) noexcept {
     return std::min(pf, pg);
 }
 
+// The declared name of a free fn of package `pkg`: `[<module>.]<pkg>$<base>[__f__…|__g__…]`.
+inline std::string_view pkg_fn_base(std::string_view nm, std::string_view pkg) noexcept {
+    for (size_t at = nm.find(pkg); at != std::string_view::npos; at = nm.find(pkg, at + 1)) {
+        if (at != 0 && nm[at - 1] != '.') continue;
+        size_t from = at + pkg.size();
+        if (from >= nm.size() || nm[from] != '$') continue;
+        std::string_view rest = nm.substr(from + 1);
+        return rest.substr(0, sig_boundary(rest, 0));
+    }
+    return nm.substr(0, sig_boundary(nm, 0));  // a bare declared name
+}
+
+inline bool is_pkg_fn(std::string_view nm, std::string_view pkg, std::string_view base) noexcept {
+    return pkg_fn_base(nm, pkg) == base;
+}
+
+// `<TagSystem>::read_tag`, the method a `#[tag_dispatch]` call reads the type code
+// with: `[pkg.]<sys>__read_tag[__f__…|__g__…]`.
+inline bool is_tag_read_fn(std::string_view nm, std::string_view sys) noexcept {
+    const std::string base = std::string(sys) + "__read_tag";
+    return nm == base || nm.find(base + "__f__") != std::string_view::npos ||
+           nm.find(base + "__g__") != std::string_view::npos;
+}
+
 struct OwnerMethod {
     std::string_view pkg;     // "" when the name is unqualified
     std::string_view owner;   // the carried / registry-matched owner

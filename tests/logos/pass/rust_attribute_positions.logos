@@ -1,13 +1,23 @@
-// Outer attributes on statements, blocks, match arms, fields, variants and parameters, inner attributes at a
+// Outer attributes on statements, blocks, match arms, fields (named, tuple, a struct variant's), variants and parameters, inner attributes at a
 // block's start, tool-path attributes (`#[rustfmt::skip]`). A false `#[cfg(..)]` drops the construct it
-// precedes (statement, arm, field, variant); every other attribute there is inert.
+// precedes (statement, arm, field — named, tuple, a struct variant's —, variant, parameter); every other attribute there is inert.
 package rust_attribute_positions;
 use logos.std.fmt;
 #![allow(dead_code)]
 
+#[rustfmt::skip]
 struct S { a: i64, #[cfg(any())] gone: i64, #[allow(unused)] b: i64 }
 enum E { A, #[cfg(any())] Gone, #[allow(dead_code)] B }
+struct T(#[allow(unused)] i64, pub i64);
+enum V { P { #[allow(unused)] x: i64, y: i64 } }
+fn v(e: V) -> i64 { match e { V::P { x, y } => x * y } }
 fn k(e: E) -> i64 { match e { E::A => 1, #[cfg(any())] E::Gone => 9, #[allow(unreachable_patterns)] E::B => 2 } }
+struct U(i64, #[cfg(any())] i64, i64);
+enum W { Q { #[cfg(any())] x: i64, y: i64 } }
+fn w(e: W) -> i64 { match e { W::Q { y } => y } }
+fn g(a: i64, #[cfg(any())] b: i64, #[cfg(all())] c: i64) -> i64 { a * 10 + c }
+trait Tr { fn m(&self, #[cfg(any())] z: i64, q: i64) -> i64; }
+impl Tr for S { fn m(&self, #[cfg(any())] z: i64, q: i64) -> i64 { self.a + q } }
 fn f(#[allow(unused)] x: i64) -> i64 {
     #![allow(unused_mut)]
     let mut t = x;
@@ -23,5 +33,8 @@ fn f(#[allow(unused)] x: i64) -> i64 {
 }
 fn main() {
     let s = S { a: 1, b: 2 };
-    println!("{} {} {} {}", f(10), s.a + s.b, k(E::A), k(E::B));
+    let t = T(4, 5);
+    println!("{} {} {} {} {}", f(10), s.a + s.b, k(E::A), k(E::B), t.0 + t.1 + v(V::P { x: 2, y: 3 }));
+    let u = U(3, 4);
+    println!("{} {} {} {}", g(1, 2), u.0 + u.1, w(W::Q { y: 5 }), s.m(40));
 }

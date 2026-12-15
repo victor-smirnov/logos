@@ -1,0 +1,8 @@
+// ADR 0064 I3: `export` is a contextual word; any other word before a type is
+// no item.
+package test;
+use logos.lang.idl;
+#[interface]
+pub trait Store { fn ping(&self) -> bool; }
+exprot Store;
+fn main() -> i32 { return 0i32; }

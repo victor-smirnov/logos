@@ -15,7 +15,7 @@ use logos.mem.collections.vec;
 // this family is the EXACT set of destructor lines — "it stopped crashing" is not it.
 struct Inner { pub n: i64, pub v: Vec<i64> }
 impl Drop for Inner { fn drop(self: &mut Inner) { println!("DROP n={}", self.n); } }
-fn mk(n: i64) -> Inner { let mut v: Vec<i64> = vec_new::<i64>(); v.push(n); return Inner { n: n, v: v }; }
+fn mk(n: i64) -> Inner { let mut v: Vec<i64> = Vec::<i64>::new(); v.push(n); return Inner { n: n, v: v }; }
 
 fn keep(x: &Inner) -> bool { return x.n > 5i64; }
 

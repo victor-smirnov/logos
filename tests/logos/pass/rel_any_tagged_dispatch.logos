@@ -12,18 +12,18 @@ extern fn malloc(size: i64) -> *mut u8;
 #[rel_ptr] struct RelAny { _o: i64 }
 
 // ── Writ never-move arena ──────────────────────────────────────────────────
-struct Arena { base: *mut u8, used: i64 }
-unsafe fn arena_new(cap: i64) -> Arena { return Arena { base: malloc(cap), used: 0i64 }; }
-unsafe fn arena_alloc(a: *mut Arena, bytes: i64) -> *mut u8 {
-    let aligned: i64 = (a.used + 7i64) / 8i64 * 8i64;
+struct Arena { base: *mut u8, used: usize }
+unsafe fn arena_new(cap: i64) -> Arena { return Arena { base: malloc(cap), used: 0 }; }
+unsafe fn arena_alloc(a: *mut Arena, bytes: usize) -> *mut u8 {
+    let aligned: usize = (a.used + 7) / 8 * 8;
     let p: *mut u8 = a.base.byte_add(aligned);     // never moves
     a.used = aligned + bytes;
     return p;
 }
 // allocate a tagged object: [1B tag][object], return obj ptr (codes < 223 → 1B).
-unsafe fn arena_alloc_tagged(a: *mut Arena, size: i64, code: u64) -> *mut u8 {
-    let p: *mut u8 = arena_alloc(a, 8i64 + size);  // 8B header room, keep 8-align
-    let obj: *mut u8 = p.byte_add(8i64);
+unsafe fn arena_alloc_tagged(a: *mut Arena, size: usize, code: u64) -> *mut u8 {
+    let p: *mut u8 = arena_alloc(a, 8 + size);  // 8B header room, keep 8-align
+    let obj: *mut u8 = p.byte_add(8);
     write_tag(obj, code);                          // writes vlen header ending at obj[-1]
     return obj;
 }
@@ -32,8 +32,8 @@ unsafe fn arena_alloc_tagged(a: *mut Arena, size: i64, code: u64) -> *mut u8 {
 #[tag_dispatch(DataTypeTagSystem)] trait Checksum { unsafe fn checksum(self: *const Self) -> i32; }
 #[type_code=151] #[datatype] struct Point { x: i32, y: i32 }
 #[type_code=152] #[datatype] struct Color { r: u8, g: u8, b: u8, a: u8 }
-impl Checksum for Point { pub unsafe fn checksum(self: *const Point) -> i32 { return self.x + self.y; } }
-impl Checksum for Color { pub unsafe fn checksum(self: *const Color) -> i32 { return self.r as i32 + self.g as i32 + self.b as i32 + self.a as i32; } }
+impl Checksum for Point { unsafe fn checksum(self: *const Point) -> i32 { return self.x + self.y; } }
+impl Checksum for Color { unsafe fn checksum(self: *const Color) -> i32 { return self.r as i32 + self.g as i32 + self.b as i32 + self.a as i32; } }
 
 // ── a Writ container holding a self-relative any_object_ptr (pin: in arena) ──
 struct Holder { any: RelAny }
@@ -43,11 +43,11 @@ unsafe fn dispatch(o: *const u8) -> i32 {
     return t.checksum();
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut ar: Arena = arena_new(4096i64);
     // Holder lives IN the arena (pin); point it at a Point, self-relatively.
-    let h: *mut Holder = arena_alloc(&mut ar as *mut Arena, 8i64) as *mut Holder;
-    let p_obj: *mut u8 = arena_alloc_tagged(&mut ar as *mut Arena, 8i64, type_code_of::<Point>());
+    let h: *mut Holder = arena_alloc(&mut ar as *mut Arena, 8) as *mut Holder;
+    let p_obj: *mut u8 = arena_alloc_tagged(&mut ar as *mut Arena, 8, type_code_of::<Point>());
     let p: *mut Point = p_obj as *mut Point;  p.x = 10i32;  p.y = 32i32;
     h.any = p_obj as *const u8;               // lower: store (p_obj − &h.any)
 
@@ -55,10 +55,10 @@ unsafe fn main() -> i32 {
     if dispatch(o1) != 42i32 { return 1i32; } // dispatch via self-relative tagged ptr
 
     // re-point the SAME field at a Color — dispatch resolves the new type by tag.
-    let c_obj: *mut u8 = arena_alloc_tagged(&mut ar as *mut Arena, 4i64, type_code_of::<Color>());
+    let c_obj: *mut u8 = arena_alloc_tagged(&mut ar as *mut Arena, 4, type_code_of::<Color>());
     let c: *mut Color = c_obj as *mut Color;  c.r = 1u8; c.g = 2u8; c.b = 3u8; c.a = 4u8;
     h.any = c_obj as *const u8;
     let o2: *const u8 = h.any;
     if dispatch(o2) != 10i32 { return 2i32; }
     return 0i32;
-}
+} }

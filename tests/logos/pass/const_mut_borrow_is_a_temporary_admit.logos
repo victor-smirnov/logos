@@ -1,0 +1,5 @@
+// Each `&mut K` of a const item borrows its OWN temporary holding the value (Rust); writes through one are not
+// seen by the other or by `K`. rustc 1.98.1 --edition 2024: exit 44.
+package const_mut_borrow_is_a_temporary_admit;
+const A: [i64; 3] = [1i64, 2i64, 3i64];
+fn main() -> i32 { let r = &mut A; r[0] = 40i64; let s = &mut A; s[1] += 1i64; return (r[0] + s[1] + A[0]) as i32; }

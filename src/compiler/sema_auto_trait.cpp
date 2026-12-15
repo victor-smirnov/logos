@@ -10,10 +10,12 @@
 //   &mut T:         Send iff T: Send;  Sync iff T: Sync.
 //   Struct/ZonedStruct: explicit unsafe impl  OR  every field satisfies.
 //   Enum:           explicit unsafe impl  OR  every variant field satisfies.
-//   Array/Slice:    element type must satisfy.
+//   Array / [T]:    element type must satisfy (`&[T]` is a Ref).
 //   Tuple:          every element must satisfy.
 //   TypeVar:        satisfied iff bounds contain the trait name.
-//   Other (TraitObject, Closure, ...): conservative false.
+//   TraitObject / UnsizedDyn: trait_object_auto (the `+ Send` / `+ Sync` bits,
+//                   or the trait's supertraits).
+//   Other (Closure, ...): conservative false.
 
 #include "sema_impl.hpp"
 
@@ -27,6 +29,17 @@ using Kind = LogosType::Kind;
 // stdlib, to a root id the same call produces for the bound's spelling), so a
 // user's own `auto trait Send` gets the structural rule and none of the
 // reference/pointer rules written for the marker.
+void SemaChecker::check_deferred_opaque_auto_() {
+    auto pending = std::move(deferred_opaque_auto_);
+    deferred_opaque_auto_.clear();
+    for (auto& d : pending) {
+        StrSet visited;
+        TypeRef h = reveal_opaque_(d.opaque);
+        if (!h || is_auto_trait_satisfied(h, d.trait, visited)) continue;
+        result_.diags.push_back(std::move(d.diag));
+    }
+}
+
 bool SemaChecker::is_auto_trait_satisfied(
     TypeRef tv,
     std::string_view trait_name,
@@ -45,22 +58,23 @@ bool SemaChecker::is_auto_trait_satisfied(
     auto cycle_key = type_str(tv) + "::" + std::to_string(auto_trait_id.v);
     if (visited.count(cycle_key)) return true;
     visited.insert(cycle_key);
-    auto find_impl = [&](const std::string& name) -> const SemaImplInfo* {
-        auto it = impls_.find(ImplKey{auto_trait_id, name});
-        return it == impls_.end() ? nullptr : &it->second;
+    // ADR 0030 S9b row 2: the impl of this auto trait for `ty` by the owner's
+    // identity — an exact Self first, else a Self pattern (`impl<T> Send for
+    // W<T>`); a negative impl answers too.
+    auto find_impl = [&](TypeRef ty) -> const SemaImplInfo* {
+        const SemaImplInfo* by_pattern = nullptr;
+        for (auto* info : impls_for_(trait_name, ty)) {
+            TypeRef st = info->self_type ? info->self_type : info->target_typeref;
+            if (!st) continue;
+            if (types_equal(st, ty)) return info;
+            if (!by_pattern && self_pattern_match_(st, ty)) by_pattern = info;
+        }
+        return by_pattern;
     };
     // Check explicit impl (positive or negative) for one of the candidate keys.
     // Returns: 1 = positive (accept), 0 = no match, -1 = negative (reject).
     auto check_impl_for_struct = [&](TypeRef ty) -> int {
-        std::string mangled = (ty.kind() == Kind::Struct || ty.kind() == Kind::ZonedStruct)
-                            ? concrete_struct_name(ty) : std::string{};
-        std::string base = (ty.kind() == Kind::Struct || ty.kind() == Kind::ZonedStruct)
-                         ? std::string(ty.struct_name())
-                         : (ty.kind() == Kind::Enum ? std::string(ty.enum_name()) : std::string{});
-        const SemaImplInfo* info = nullptr;
-        if (!mangled.empty()) info = find_impl(mangled);
-        if (!info) info = find_impl(type_str(ty));
-        if (!info && !base.empty()) info = find_impl(base);
+        const SemaImplInfo* info = find_impl(ty);
         if (!info) return 0;
         if (info->is_negative) return -1;
         // Positive impl. If it's a generic-target impl with type params, honour
@@ -95,6 +109,26 @@ bool SemaChecker::is_auto_trait_satisfied(
         return 1;
     };
 
+    // A generic ADT instance's parameter -> argument map (`Option<i64>`: T -> i64).
+    auto instance_subst = [&](const std::vector<TypeParam>& tps) {
+        SemaSubst m;
+        auto args = tv.type_args();
+        for (size_t j = 0; j < std::min(args.size(), tps.size()); ++j) m[tps[j].name] = args[j];
+        return m;
+    };
+    // `trait Tr: Sync` makes `dyn Tr` Sync: the object's trait reaches the marker
+    // through its supertraits (the obligation env's `dyn Tr: Tr` rule).
+    bool sup_send = false, sup_sync = false;
+    if (tv.kind() == Kind::UnsizedDyn) {
+        TypeRef ud = tv;
+        const obl::Env& e = obl_env_();
+        sup_send = kSend && e.object_implements(ud, defs_.path(kSend));
+        sup_sync = kSync && e.object_implements(ud, defs_.path(kSync));
+    }
+    if (auto o = trait_object_auto(tv, auto_trait_id == kSend ? "Send" : auto_trait_id == kSync ? "Sync"
+                                       : auto_trait_id == kUnpin ? "Unpin" : auto_trait_id == kFst ? "Fst" : "",
+                                   sup_send, sup_sync))
+        return *o;
     switch (tv.kind()) {
     // ── Scalars and fn-ptr: always Send + Sync ─────────────────────────────
     case Kind::Void:
@@ -104,6 +138,7 @@ bool SemaChecker::is_auto_trait_satisfied(
     case Kind::U8:  case Kind::U16:  case Kind::U32:  case Kind::U64:
     case Kind::I24: case Kind::U24:  case Kind::I56:  case Kind::U56:
     case Kind::I128: case Kind::U128:
+    case Kind::Usize: case Kind::Isize: case Kind::Char:
     case Kind::F32: case Kind::F64:
     case Kind::IntLit: case Kind::FloatLit:
         return true;
@@ -123,12 +158,11 @@ bool SemaChecker::is_auto_trait_satisfied(
     // Send/Sync-shaped cases below.
     case Kind::Ptr: {
         if (auto_trait_id == kUnpin) {
-            auto* info0 = find_impl(type_str(tv));
+            auto* info0 = find_impl(tv);
             if (info0 && info0->is_negative) return false;
             return true;
         }
-        std::string tstr = type_str(tv);
-        auto* info = find_impl(tstr);
+        auto* info = find_impl(tv);
         if (info) return !info->is_negative;
         return false;
     }
@@ -162,6 +196,17 @@ bool SemaChecker::is_auto_trait_satisfied(
                 if (bid == auto_trait_id) return true;
             }
         }
+        // ADR 0041 D3: an opaque type's auto traits are its hidden type's (Rust leaks them).
+        if (is_opaque_(tv)) {
+            if (TypeRef h = reveal_opaque_(tv)) return is_auto_trait_satisfied(h, trait_name, visited);
+            if (!bounds_probe_)
+                deferred_opaque_auto_.push_back({tv, std::string(trait_name),
+                    Diag{Diag::Level::Error, ctx_,
+                         std::format("type '{}' does not satisfy auto trait '{}': its hidden type does not",
+                                     type_display(tv), trait_name),
+                         file_, node_line_, node_col_()}});
+            return true;
+        }
         return false;
     }
 
@@ -192,6 +237,9 @@ bool SemaChecker::is_auto_trait_satisfied(
                 return is_auto_trait_satisfied(tv.type_args()[0], "Send", visited);
             return false;
         }
+        // `PhantomData<T>` is Send / Sync iff T is (Rust): it stands for a T.
+        if ((auto_trait_id == kSend || auto_trait_id == kSync) && type_is_lang_item_exact(tv, "phantom_data"))
+            return tv.type_args().empty() || is_auto_trait_satisfied(tv.type_args()[0], trait_name, visited);
         // Unpin structural opt-outs: PhantomPinned is the canonical !Unpin
         // marker; #[pinned] arena residents have no value form, so pin-ness
         // is moot for them — treat as !Unpin for parity with their intent.
@@ -207,21 +255,11 @@ bool SemaChecker::is_auto_trait_satisfied(
             if (!si) return true; // unknown struct — be lenient
         }
         if (auto_trait_id == kUnpin && si->pinned) return false;   // #[pinned] => !Unpin
-        // Bug 3 fix: build substitution map from generic type args so that
-        // TypeVar fields in generic struct instantiations (e.g. Vec<i32>
-        // has field `data: TypeVar("T")`) are replaced with concrete types.
-        StrMap<TypeRef> subst;
-        if (!tv.type_args().empty() && !si->type_params.empty()) {
-            size_t n = std::min(tv.type_args().size(), si->type_params.size());
-            for (size_t j = 0; j < n; ++j)
-                subst[si->type_params[j].name] = tv.type_args()[j];
-        }
+        // Bug 3 fix: a field's type under the instance's type arguments, at any
+        // depth (`data: T`, `o: Option<T>`, `p: *mut T`).
+        const SemaSubst subst = instance_subst(si->type_params);
         for (auto& f : si->fields) {
-            TypeRef ftype = f.type;
-            if (ftype && TypeRef(ftype).kind() == Kind::TypeVar && !subst.empty()) {
-                auto sit = subst.find(std::string(TypeRef(ftype).type_var_name()));
-                if (sit != subst.end()) ftype = sit->second;
-            }
+            TypeRef ftype = subst.empty() || !f.type ? f.type : subst_type_sema(f.type, subst);
             if (!is_auto_trait_satisfied(ftype, trait_name, visited)) {
                 if (last_offender_.field_name.empty())
                     last_offender_ = {std::string(f.name), ftype};
@@ -234,10 +272,10 @@ bool SemaChecker::is_auto_trait_satisfied(
     // ── Enum: explicit impl OR every variant payload satisfied ──────────────
     case Kind::UnsizedSlice:
         // Bare `[E]` (the VALUE, not the fat &[E] carrier): its bytes are the
-        // elements' bytes — Fst iff E is Fst. Other auto traits keep the
-        // conservative default (fall through to the bottom).
-        if (auto_trait_id == kFst)
-            return tv.elem() ? is_auto_trait_satisfied(tv.elem(), "Fst", visited) : true;
+        // elements' bytes — Fst iff E is Fst; Send / Sync iff E is (Rust).
+        // Unpin keeps the conservative default.
+        if (auto_trait_id == kFst || auto_trait_id == kSend || auto_trait_id == kSync)
+            return tv.elem() ? is_auto_trait_satisfied(tv.elem(), trait_name, visited) : true;
         return false;
 
     case Kind::Enum: {
@@ -247,8 +285,10 @@ bool SemaChecker::is_auto_trait_satisfied(
         if (verdict == -1) return false;
         auto* ei = get_enum_si(tv);
         if (!ei) return true; // unknown enum — be lenient
+        const SemaSubst subst = instance_subst(ei->type_params);
         for (auto& v : ei->variants) {
-            for (auto pt : v.payload_types) {
+            for (auto pt0 : v.payload_types) {
+                TypeRef pt = subst.empty() || !pt0 ? pt0 : subst_type_sema(pt0, subst);
                 if (!is_auto_trait_satisfied(pt, trait_name, visited)) {
                     if (last_offender_.field_name.empty())
                         last_offender_ = {std::string(v.name), pt};
@@ -262,12 +302,6 @@ bool SemaChecker::is_auto_trait_satisfied(
     // ── Array: element must satisfy ─────────────────────────────────────────
     case Kind::Array:
         return tv.elem() ? is_auto_trait_satisfied(tv.elem(), trait_name, visited) : true;
-
-    // ── Slice &[T]: like &T, both Send and Sync require the element to be Sync ─
-    // Bug 2 fix: &[T] is a shared reference; must check T: Sync, not T: trait_name.
-    case Kind::Slice:
-        if (auto_trait_id == kFst) return false;    // a fat reference — never
-        return tv.elem() ? is_auto_trait_satisfied(tv.elem(), "Sync", visited) : true;
 
     // ── Tuple: every element must satisfy ───────────────────────────────────
     case Kind::Tuple:

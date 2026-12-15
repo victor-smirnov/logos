@@ -72,7 +72,7 @@
       "id": "intrinsic.generic-of.value",
       "domain": "intrinsic",
       "title": "generic_of yields a Type descriptor",
-      "statement": "`generic_of::<X>()` evaluates to a `Type` struct literal with kind = Generic, name = X, size = X's type-parameter arity (count of declared type params), align = 0, and a uid = FNV-1a hash of \"generic:\" ++ X.",
+      "statement": "`generic_of::<X>()` evaluates to a `Type` value viewing the document { kind = Generic, name = X, len = X's type-parameter arity (count of declared type params), uid = FNV-1a hash of \"generic:\" ++ X }, no size or align: `arity()` answers the arity, `size()` and `align()` 0.",
       "evidence": [
         "src/compiler/sema_expr.cpp#L4552-L4573"
       ]
@@ -171,8 +171,8 @@
     {
       "id": "intrinsic.reflect.writ-trait",
       "domain": "intrinsic",
-      "title": "reflect on a writ trait registers a reflect request",
-      "statement": "`reflect::<Tr>()` where Tr names a writ trait (is_writ) registers a reflect request for `pkg::Tr` and evaluates to a `WritStatic` reflection of that trait/datatype.",
+      "title": "reflect on a writ trait (removed)",
+      "statement": "Removed by ADR 0060 R6 S3: a trait is no type and has no type document; `reflect::<Tr>()` takes a type argument as `type_of` does (intrinsic.reflect.datatype).",
       "evidence": [
         "src/compiler/sema_expr.cpp#L4851-L4876"
       ],
@@ -181,8 +181,8 @@
     {
       "id": "intrinsic.reflect.datatype",
       "domain": "intrinsic",
-      "title": "reflect on a concrete datatype",
-      "statement": "`reflect::<T>()` requires exactly one type argument. A bare TypeVar T is deferred to mono. Otherwise T must be a concrete (non-generic, no type-args) ZonedStruct datatype; it registers a reflect request for `pkg::T` and yields a `WritStatic`.",
+      "title": "reflect answers T's type document",
+      "statement": "`reflect::<T>()` requires exactly one type argument and yields a `WritStatic` over T's type document, the one `<type:T>` and `type_of::<T>()` answer (ADR 0060 D7), with a struct's fields and annotations (intrinsic.reflect.typeinfo-rodata). Any type is accepted; a type parameter is substituted by mono, so in a generic body each instance gets its instance's document.",
       "evidence": [
         "src/compiler/sema_expr.cpp#L4877-L4899"
       ]

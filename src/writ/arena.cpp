@@ -5,14 +5,39 @@
 #include <logos/verification/assert.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 
 namespace logos::writ {
 
+// --- memory resource ---
+
+namespace {
+std::atomic<std::pmr::memory_resource*> g_default{nullptr};
+}
+
+std::pmr::memory_resource* default_memory_resource() noexcept {
+    auto* r = g_default.load(std::memory_order_acquire);
+    return r ? r : std::pmr::new_delete_resource();
+}
+
+std::pmr::memory_resource* set_default_memory_resource(std::pmr::memory_resource* r) noexcept {
+    auto* prev = g_default.exchange(r, std::memory_order_acq_rel);
+    return prev ? prev : std::pmr::new_delete_resource();
+}
+
+uint8_t* resource_allocate(std::pmr::memory_resource* r, size_t size, size_t align) noexcept {
+    try {
+        return static_cast<uint8_t*>(r->allocate(size, align));
+    } catch (...) {
+        return nullptr;
+    }
+}
+
 // --- Chunk ---
 
-logos::expected<Chunk> Chunk::make(size_t cap) noexcept {
-    auto* mem = new (std::nothrow) uint8_t[cap];
+logos::expected<Chunk> Chunk::make(size_t cap, std::pmr::memory_resource* res, size_t front) noexcept {
+    auto* mem = resource_allocate(res, cap + front);
     if (!mem) [[unlikely]]
         return std::unexpected(logos::err(ErrCode::out_of_memory));
 
@@ -22,45 +47,83 @@ logos::expected<Chunk> Chunk::make(size_t cap) noexcept {
     // so it never reallocs (a realloc would dangle the live container `this` ptrs).
 
     Chunk c;
-    c.memory.reset(mem);
+    c.memory = std::unique_ptr<uint8_t[], ChunkFree>(mem, ChunkFree{res, cap + front});
+    if (front) std::memset(mem, 0, front);
     c.capacity = cap;
     c.used     = 0;
+    c.front    = front;
     return c;
+}
+
+namespace {
+// Appends a chunk to the table; the table's own growth goes through the resource
+// and may be refused.
+bool push_chunk(std::pmr::vector<Chunk>& chunks, Chunk&& c) noexcept {
+    try {
+        chunks.push_back(std::move(c));
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
 }
 
 // --- Arena ---
 
-Arena::Arena(logos::InitTag& tag, ArenaMode mode, size_t initial_capacity) noexcept
-    : mode_(mode)
+Arena::Arena(logos::InitTag& tag, ArenaMode mode, size_t initial_capacity,
+             std::pmr::memory_resource* res, size_t front) noexcept
+    : mode_(mode), res_(res ? res : default_memory_resource()), chunks_(res_)
 {
-    auto chunk_exp = Chunk::make(initial_capacity);
+    auto chunk_exp = Chunk::make(initial_capacity, res_, front);
     if (!chunk_exp) [[unlikely]] {
         tag.fail(std::move(chunk_exp.error()));
         return;
     }
-
-    chunks_.push_back(std::move(*chunk_exp));
+    if (!push_chunk(chunks_, std::move(*chunk_exp))) [[unlikely]]
+        tag.fail(logos::err(ErrCode::out_of_memory));
 }
 
-logos::expected<Arena> Arena::make(ArenaMode mode, size_t initial_capacity) noexcept {
+logos::expected<Arena> Arena::make(ArenaMode mode, size_t initial_capacity,
+                                   std::pmr::memory_resource* res, size_t front) noexcept {
     logos::InitTag tag;
-    Arena arena(tag, mode, initial_capacity);
+    Arena arena(tag, mode, initial_capacity, res, front);
     if (!tag.ok())
         return std::unexpected(std::move(tag.err));
     return arena;
 }
 
-logos::expected<Arena> Arena::from_bytes(const void* data, size_t size) noexcept {
-    auto chunk_exp = Chunk::make(size ? size : 1);
+logos::expected<Arena> Arena::from_bytes(const void* data, size_t size, ArenaMode mode,
+                                         std::pmr::memory_resource* res) noexcept {
+    Arena arena(mode, res ? res : default_memory_resource());
+    auto chunk_exp = Chunk::make(size ? size : 1, arena.res_);
     if (!chunk_exp) [[unlikely]]
         return std::unexpected(std::move(chunk_exp.error()));
     std::memcpy(chunk_exp->data(), data, size);
     chunk_exp->used = size;
-
-    Arena arena;
-    arena.mode_ = ArenaMode::GrowableSingleChunk;
-    arena.chunks_.push_back(std::move(*chunk_exp));
+    if (!push_chunk(arena.chunks_, std::move(*chunk_exp))) [[unlikely]]
+        return std::unexpected(logos::err(ErrCode::out_of_memory));
     return arena;
+}
+
+logos::expected<Arena> Arena::over_bytes(const void* data, size_t size, std::shared_ptr<const void> keep,
+                                         ArenaMode mode, std::pmr::memory_resource* res) noexcept {
+    Arena arena(mode, res ? res : default_memory_resource());
+    Chunk c;
+    c.memory = std::unique_ptr<uint8_t[], ChunkFree>(static_cast<uint8_t*>(const_cast<void*>(data)), ChunkFree{});
+    c.keep = std::move(keep);
+    c.borrowed = true;
+    c.capacity = c.used = size;
+    if (!push_chunk(arena.chunks_, std::move(c))) [[unlikely]]
+        return std::unexpected(logos::err(ErrCode::out_of_memory));
+    return arena;
+}
+
+logos::expected<void> Arena::pad_to_word() noexcept {
+    const size_t pad = (8 - head().used % 8) % 8;
+    if (pad == 0) return {};
+    LOGOS_TRY(auto* p, allocate_raw(pad, 1));
+    (void)p;                                       // allocate_raw zeroes what it hands out
+    return {};
 }
 
 void Arena::rollback(size_t pos) noexcept {
@@ -77,7 +140,7 @@ void Arena::seal() noexcept {
 }
 
 logos::expected<void*>
-Arena::allocate(size_t size, size_t alignment, TypeTag tag) noexcept {
+Arena::allocate_slow(size_t size, size_t alignment, TypeTag tag, bool zero) noexcept {
     LOGOS_ASSERT(!is_sealed(), "WRIT-ARENA-002",
         "Arena::allocate() called on a sealed arena");
     LOGOS_ASSERT(alignment >= 2, "WRIT-ARENA-001",
@@ -104,7 +167,7 @@ Arena::allocate(size_t size, size_t alignment, TypeTag tag) noexcept {
     // Zero the freshly-claimed region (alignment padding + tag gap + object), then
     // write the tag (after the memset, which would clobber it). Chunk memory is no
     // longer pre-zeroed — this keeps a large pre-sized chunk lazy.
-    std::memset(chunk.data() + chunk.used, 0, end - chunk.used);
+    std::memset(chunk.data() + chunk.used, 0, (zero ? end : offset_in_chunk) - chunk.used);
     tag.write_before(addr);
     chunk.used = end;
 
@@ -112,7 +175,7 @@ Arena::allocate(size_t size, size_t alignment, TypeTag tag) noexcept {
 }
 
 logos::expected<void*>
-Arena::allocate_raw(size_t size, size_t alignment) noexcept {
+Arena::allocate_raw_slow(size_t size, size_t alignment, bool zero) noexcept {
     LOGOS_ASSERT(!is_sealed(), "WRIT-ARENA-002",
         "Arena::allocate_raw() called on a sealed arena");
     uint8_t* addr = try_allocate_in_tail(size, alignment, 0);
@@ -128,7 +191,7 @@ Arena::allocate_raw(size_t size, size_t alignment) noexcept {
     Chunk& chunk = tail();
     size_t offset_in_chunk = static_cast<size_t>(addr - chunk.data());
     size_t end = offset_in_chunk + size;
-    std::memset(chunk.data() + chunk.used, 0, end - chunk.used);   // lazy zero (see allocate)
+    std::memset(chunk.data() + chunk.used, 0, (zero ? end : offset_in_chunk) - chunk.used);   // lazy zero (see allocate)
     chunk.used = end;
 
     return addr;
@@ -181,15 +244,17 @@ logos::expected<void> Arena::grow(size_t needed) noexcept {
             new_cap *= 2;
         }
 
-        auto* new_mem = new (std::nothrow) uint8_t[new_cap];
+        auto* new_mem = resource_allocate(res_, new_cap + chunk.front);
         if (!new_mem) [[unlikely]]
             return std::unexpected(logos::err(ErrCode::out_of_memory));
 
         // Not zeroed — per-allocation memset handles [old_used, new_used). Only the
-        // copied live prefix matters; the tail commits lazily as it's allocated into.
-        std::memcpy(new_mem, chunk.data(), chunk.used);
+        // copied live prefix (the front with it) matters; the tail commits lazily.
+        std::memcpy(new_mem, chunk.framed(), chunk.front + chunk.used);
 
-        chunk.memory.reset(new_mem);
+        chunk.memory = std::unique_ptr<uint8_t[], ChunkFree>(new_mem, ChunkFree{res_, new_cap + chunk.front});
+        chunk.keep.reset();
+        chunk.borrowed = false;
         chunk.capacity = new_cap;
     } else {
         // MultiChunk: append a new chunk (existing chunks never move). Size it to
@@ -199,20 +264,14 @@ logos::expected<void> Arena::grow(size_t needed) noexcept {
         // allocation via `needed`.
         size_t cap = std::max(needed, chunks_.back().capacity);
 
-        auto* new_mem = new (std::nothrow) uint8_t[cap];
-        if (!new_mem) [[unlikely]]
-            return std::unexpected(logos::err(ErrCode::out_of_memory));
-
         // Not zeroed up front — allocate()/allocate_raw() zero each
         // [old_used, new_used) region on demand, so a large appended chunk stays
         // lazily paged (only touched pages commit).
-
-        Chunk chunk;
-        chunk.memory.reset(new_mem);
-        chunk.capacity = cap;
-        chunk.used     = 0;
-
-        chunks_.push_back(std::move(chunk));
+        auto chunk_exp = Chunk::make(cap, res_);
+        if (!chunk_exp) [[unlikely]]
+            return std::unexpected(std::move(chunk_exp.error()));
+        if (!push_chunk(chunks_, std::move(*chunk_exp))) [[unlikely]]
+            return std::unexpected(logos::err(ErrCode::out_of_memory));
     }
 
     return {};

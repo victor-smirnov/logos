@@ -125,7 +125,7 @@ Each premise turns into a requirement and a mechanism. The last column names the
 
 | Premise | Requirement | Mechanism in Logos | Chapter |
 |---|---|---|---|
-| asymmetry; complexity budget set by the model (§2.2) | no feature withheld for being hard for humans | type-level computation as ordinary Logos via [metacall](../../../stdlib/mem/compiler/metaprog/); structured const generics; type packs | 2.5 |
+| asymmetry; complexity budget set by the model (§2.2) | no feature withheld for being hard for humans | type-level computation as ordinary Logos via [metacall](../../../stdlib/mem/core/compiler/metaprog/); structured const generics; type packs | 2.5 |
 | model InD = described material (§2.1) | start from semantics that are worked out and densely described | Rust as the bootstrap language, chosen for its worked-out affine types; full compatibility kept in phase 1 so that rustc stays an oracle; phase 2 revises, extent open; differences registered in [DIVERGENCES.md](../../DIVERGENCES.md) | 2.1 |
 | offload widens near-OOD (§2.4) | reasoners inside the language, not beside it | [Deem](../../../stdlib/mem/wql/) as the declarative plane; the borrow checker as Datalog rules ([borrow_bir.inc](../../../src/compiler/borrow_bir.inc)); SMT and Lean proposed ([ADR 0037](../../adr/0037-specifications-and-smt.md), [ADR 0038](../../adr/0038-lean-integration.md)) | 2.3, 4.2-4.5, 7.3-7.4 |
 | reasoner output must return as data (§2.4) | justifications and diagnostics as structured values | unmet demands reported as [`Pending`](../../../include/logos/compiler/lir.hpp) records; compiler facts as Deem relations ([ADR 0032](../../adr/0032-logos-core-composition.md) D6) | 3.1 |

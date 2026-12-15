@@ -1,0 +1,8 @@
+// An array length that is a local binding is not a constant (rustc E0435). It
+// was carried symbolically and aborted the backend (LLVM ERROR).
+package array_nonconst_length_fail;
+fn main() -> i32 {
+    let n: i32 = 3;
+    let a: [i32; n];
+    return 0;
+}

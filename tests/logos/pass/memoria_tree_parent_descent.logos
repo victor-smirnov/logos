@@ -1,0 +1,129 @@
+// memoria_tree_parent_descent — ADR 0048 R10.2: `parent == v` over a tree
+// source costs two `select0` and one `rank1` whatever the size, and its count
+// two `select0` (one `rank1` more when a child bound cuts it). Two families
+// with the same declaration hold 2000 and 20000 nodes; each runs the same
+// queries: the children of the root and of the first node with 100 or more
+// children, and their counts. The answers are checked against an independent
+// model (sandbox/r10/descent_model.py); the cost is asserted by
+// tree_parent_descent_gate.sh from callgrind's call edges.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.mem.collections.vec;
+use logos.lang.option;
+use logos.lang.result;
+use logos.lang.arith;
+use logos.lang.panic;
+use logos.mem.string;
+use logos.std.io;
+use logos.std.fmt;
+
+pub container TreeSmall {
+    kind tree;
+}
+
+pub container TreeLarge {
+    kind tree;
+}
+
+pub deem s_kids(t: TreeSmall, v: i64)        { from t e where e.parent == v select (e.parent, e.child) }
+pub deem s_fan(t: TreeSmall, v: i64)         { from t e where e.parent == v group by 0i64 aggregate n = count() select n }
+pub deem s_fanc(t: TreeSmall, v: i64, c: i64) { from t e where e.parent == v && e.child <= c group by 0i64 aggregate n = count() select n }
+pub deem l_kids(t: TreeLarge, v: i64)        { from t e where e.parent == v select (e.parent, e.child) }
+pub deem l_fan(t: TreeLarge, v: i64)         { from t e where e.parent == v group by 0i64 aggregate n = count() select n }
+pub deem l_fanc(t: TreeLarge, v: i64, c: i64) { from t e where e.parent == v && e.child <= c group by 0i64 aggregate n = count() select n }
+
+struct Lcg { s: u64 }
+impl Lcg {
+    fn next(self: &mut Lcg) -> u64 {
+        self.s = wrapping_add::<u64>(wrapping_mul::<u64>(self.s, 6364136223846793005u64), 1442695040888963407u64);
+        return self.s >> 33u64;
+    }
+}
+
+fn rows<T, E>(r: Result<Vec<T>, E>) -> Vec<T> {
+    return match r { Result::Ok(v) => v, Result::Err(_e) => { panic("deem query failed"); } };
+}
+
+fn one(v: &Vec<i64>) -> String {
+    if v.len() == 0 { return String::from("none"); }
+    if v.len() != 1 { panic("a constant-key count gave more than one row"); }
+    return format!("{}", v.get(0usize));
+}
+
+fn cs(v: &Vec<(i64, i64)>, n: i64) -> String {
+    let mut acc: i64 = 0i64;
+    let mut i: usize = 0usize;
+    while i < v.len() { let r: (i64, i64) = v.get(i); acc = acc + r.0 * n + r.1; i = i + 1usize; }
+    return format!("{} {}", v.len(), acc);
+}
+
+/// The degrees of the BFS bulk load (as memoria_deem_tree_source's).
+fn degs(r: &mut Lcg, n: u64) -> Vec<u64> {
+    let mut out: Vec<u64> = Vec::<u64>::new();
+    let mut total: u64 = 1u64;
+    let mut i: u64 = 0u64;
+    while i < total {
+        let x: u64 = r.next();
+        let mut d: u64 = if (x >> 10u64) % 997u64 == 0u64 { 500u64 } else { x % 9u64 };
+        if d == 0u64 && i + 1u64 == total && total < n { d = 1u64; }
+        if total + d > n { d = n - total; }
+        out.push(d);
+        total = total + d;
+        i = i + 1u64;
+    }
+    return out;
+}
+
+fn wide_of(ds: &Vec<u64>) -> u64 {
+    let mut v: usize = 0usize;
+    while v < ds.len() { if ds.get(v) >= 100u64 { return v as u64; } v = v + 1usize; }
+    return 0u64;
+}
+
+fn small(snap: &Rc<dyn Snapshot>) {
+    let mut r: Lcg = Lcg { s: 45u64 };
+    let ds: Vec<u64> = degs(&mut r, 2000u64);
+    let mut t = create_ctr::<typeof(TreeSmall)>(snap, 1u64).unwrap();
+    let mut i: usize = 0usize;
+    while i < ds.len() { t.append_node(ds.get(i)).unwrap(); i = i + 1usize; }
+    let n: i64 = t.nodes() as i64;
+    let w: i64 = wide_of(&ds) as i64;
+    let mid: i64 = (t.first_child(w as u64).unwrap() + t.child_count(w as u64) / 2u64) as i64;
+    println!("s nodes {} wide {}", n, w);
+    println!("s kids 0: {}", cs(&rows(s_kids(&t, 0i64)), n));
+    println!("s kids {}: {}", w, cs(&rows(s_kids(&t, w)), n));
+    println!("s fan 0: {}", one(&rows(s_fan(&t, 0i64))));
+    println!("s fan {}: {}", w, one(&rows(s_fan(&t, w))));
+    println!("s fan {} child<= {}: {}", w, mid, one(&rows(s_fanc(&t, w, mid))));
+}
+
+fn large(snap: &Rc<dyn Snapshot>) {
+    let mut r: Lcg = Lcg { s: 43u64 };
+    let ds: Vec<u64> = degs(&mut r, 20000u64);
+    let mut t = create_ctr::<typeof(TreeLarge)>(snap, 2u64).unwrap();
+    let mut i: usize = 0usize;
+    while i < ds.len() { t.append_node(ds.get(i)).unwrap(); i = i + 1usize; }
+    let n: i64 = t.nodes() as i64;
+    let w: i64 = wide_of(&ds) as i64;
+    let mid: i64 = (t.first_child(w as u64).unwrap() + t.child_count(w as u64) / 2u64) as i64;
+    println!("l nodes {} wide {}", n, w);
+    println!("l kids 0: {}", cs(&rows(l_kids(&t, 0i64)), n));
+    println!("l kids {}: {}", w, cs(&rows(l_kids(&t, w)), n));
+    println!("l fan 0: {}", one(&rows(l_fan(&t, 0i64))));
+    println!("l fan {}: {}", w, one(&rows(l_fan(&t, w))));
+    println!("l fan {} child<= {}: {}", w, mid, one(&rows(l_fanc(&t, w, mid))));
+}
+
+fn main() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    small(&snap);
+    large(&snap);
+    return 0i32;
+}

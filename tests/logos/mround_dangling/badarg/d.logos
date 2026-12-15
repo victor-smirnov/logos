@@ -1,0 +1,12 @@
+package mround_dangling_badarg;
+use logos.std.compiler.metaprog;
+#[derive_copy]
+struct Pair { a: i64, b: i64 }
+impl Pair { fn add(&self, x: i64) -> i64 { return self.a + x; } fn put(&mut self, x: String) { self.b = x.len() as i64; } }
+fn g(x: i64) -> i64 { return x; }
+fn f1(a: i64) -> String { let mut s = String::new(); s.push_str(no_such1(a)); s.push_str("!"); return s; }
+fn f2(a: i64) -> i64 { return g(no_such2(a)); }
+fn f3(a: i64) -> i64 { let p = Pair { a: 1, b: 2 }; let r = p.add(no_such3(a)); return r; }
+fn f4(a: i64) -> i64 { let mut p = Pair { a: 1, b: 2 }; p.put(no_such4(a)); return p.b; }
+fn f5(a: i64) -> i64 { return no_such5(a).len() as i64; }
+pub fn entry() -> i64 { return f1(0).len() as i64 + f2(0) + f3(0) + f4(0) + f5(0); }

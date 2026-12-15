@@ -20,9 +20,9 @@ impl Range {
     }
 
 }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut sum = 0;
     for x in Range::make(0, 4) { sum = sum + x; }
     printi("%d\n", sum);
     return 0;
-}
+} }

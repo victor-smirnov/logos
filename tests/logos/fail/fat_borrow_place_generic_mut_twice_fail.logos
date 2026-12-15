@@ -1,0 +1,12 @@
+// A `&mut dyn Tr` place given to `fn keep_mut<T: ?Sized>(&mut T) -> &mut T` in a generic caller is reborrowed:
+// using `r` while the result lives is refused (rustc E0499). Neighbour of pass/fat_borrow_place_to_ref_param_generic.
+package fat_borrow_place_generic_mut_twice_fail;
+use logos.std.fmt;
+use logos.mem.string;
+trait Ts { fn v(&self) -> i64; fn inc(&mut self); }
+struct S { a: String }
+impl Ts for S { fn v(&self) -> i64 { self.a.len() as i64 } fn inc(&mut self) { self.a.push_str("y"); } }
+fn keep<T: ?Sized>(x: &T) -> &T { x }
+fn keep_mut<T: ?Sized>(x: &mut T) -> &mut T { x }
+fn f<U>(_u: U) -> i64 { let mut s = S { a: String::from("ab") }; let r: &mut dyn Ts = &mut s; let k = keep_mut(r); r.inc(); return k.v(); }
+fn main() { println!("{}", f(1i32)); }

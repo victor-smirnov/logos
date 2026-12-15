@@ -1,0 +1,12 @@
+// Closed squeue row boxed_str_method_refused (tier 3): a method declared on `Box<str>` (the stdlib's
+// `into_string`, a user trait's) was never found on a `Box<str>` receiver, "slice has no method". The
+// concrete `impl Box<str>` had no Self and no identity; the probe matched any slice self at any slice step.
+// A `Box<str>` / `Box<[T]>` receiver now walks the autoderef chain as rustc's: the box, then `str` / `[T]`.
+// rustc 1.98.1 --edition 2021: exit 5.
+package boxed_str_method_refused;
+fn main() -> i32 {
+    let b: Box<str> = String::from("abc").into_boxed_str();
+    let mut s: String = b.into_string();
+    s.push_str("de");
+    return s.len() as i32;
+}

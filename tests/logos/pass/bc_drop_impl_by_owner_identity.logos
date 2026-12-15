@@ -1,0 +1,19 @@
+// The borrow checker's has-`Drop` set was keyed by the BARE type name, so a user
+// `struct String` with no Drop impl took the stdlib `String`'s destructor: `g`
+// borrowing a shorter-lived local was refused by dropck ("'short' does not live
+// long enough" / "binding 'g' has a `Drop` impl") — a refusal rustc does not
+// make, since dropping a Drop-less `String<'a>` uses no borrow. Asked by identity
+// (`pkg::Name`) now; the stdlib String beside it still drops.
+// rustc twin: exit 7.
+package bc_drop_impl_by_owner_identity;
+use logos.mem.string;
+struct String<'a> { r: &'a i64 }
+fn main() -> i32 {
+    let g: String;
+    {
+        let short: i64 = 2;
+        g = String { r: &short };
+    }
+    let h: logos.mem.string.String = logos.mem.string.String::from("x");
+    return h.len() as i32 + 6;
+}

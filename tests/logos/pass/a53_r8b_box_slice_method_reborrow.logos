@@ -1,0 +1,16 @@
+// ADR 0053 R8b N19: a `Box<[T]>` receiver of a `&self` / `&mut self` slice method is reborrowed (`&*b`, `&mut *b`),
+// as rustc's autoderef + autoref; it was moved into the call, so `for x in b.iter()` leaked the box (valgrind 24
+// bytes) and a second use of `b` was refused "use of moved value". Gate: valgrind, 0 errors, 0 lost.
+// rustc 1.98.1 --edition 2024 prints the .expected stdout (the Rust twin is this text without the package and use lines).
+package a53_r8b_box_slice_method_reborrow;
+use logos.std.fmt; use logos.lang.mem;
+fn main() {
+    let b: Box<[i64]> = Box::new([1, 2, 3]);
+    let mut s = 0;
+    for x in b.iter() { s += *x; }
+    let mut c: Box<[i64]> = Box::new([4, 5]);
+    for x in c.iter_mut() { *x += 10; }
+    for x in c.iter() { s += *x; }
+    c.reverse();
+    println!("{} {} {} {:?}", s, b.len(), c[0], b.first());
+}

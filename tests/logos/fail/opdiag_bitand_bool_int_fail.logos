@@ -1,0 +1,5 @@
+// NEIGHBOUR of squeue float_int_operator_wrong_diag (closed in the same commit): on the base this program was an
+// internal error of mlir_gen ("operator '&' over i1 and i32: sema owes the operand's width"): BitAnd is `bool & bool` or
+// an integer pair, never mixed. rustc 1.98.1 --edition 2021: E0277 no implementation for `bool & {integer}`.
+package opdiag_bitand_bool_int_fail;
+fn main() -> i32 { let mut x: f64 = 2.0; let mut y: i32 = 3; let z: i64 = 4; let mut b: bool = true; let r = b & 1; return 0; }

@@ -1,0 +1,8 @@
+// An array length in a body that names nothing — no const parameter, no const in scope — is rustc E0425.
+// It was carried symbolically as an unbound const parameter and aborted mono ("array fill literal reached
+// emission with an unbound length"). rustc 1.98.1: error[E0425]: cannot find value `NOPE` in this scope.
+package array_len_unknown_name_fail;
+fn main() -> i32 {
+    let x = [1i32; NOPE];
+    return x.len() as i32;
+}

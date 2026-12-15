@@ -1,0 +1,32 @@
+// ADR 0048 R18 (OQ46): `c.N` over a column whose type is a TRAIT PARAMETER. The
+// stdlib `OrderedMapSource<K, V>` declares `rel entry(key: K, val: V)`; at an
+// impl with K = (i64, u64) the column `key` is a 2-tuple, so `key.0`/`key.1` are
+// its components. Compiling is the check; the run checks the reporter.
+package test;
+use logos.std.wql.source;      // trait OrderedMapSource
+use logos.mem.collections.vec;
+
+pub struct Hs { pub n: i64 }
+pub fn hs_rows(s: &Hs) -> Vec<((i64, u64), u64)> {
+    let mut out: Vec<((i64, u64), u64)> = Vec::<((i64, u64), u64)>::new();
+    let mut i: i64 = 0i64;
+    while i < s.n { out.push(((i % 3i64, 7u64), 1u64)); i = i + 1i64; }
+    return out;
+}
+pub fn hs_box(s: &Hs, alo: i64, ahi: i64, blo: u64, bhi: u64) -> (u64, u64, u64) {
+    let mut c: u64 = 0u64;
+    let mut i: i64 = 0i64;
+    while i < s.n { if i % 3i64 >= alo && i % 3i64 <= ahi && 7u64 >= blo && 7u64 <= bhi { c = c + 1u64; } i = i + 1i64; }
+    return (c, c, c);
+}
+impl OrderedMapSource<(i64, u64), u64> for Hs {
+    rel entry = hs_rows;
+    estimate entry(key.0, key.1) = hs_box;
+}
+
+fn main() -> i32 {
+    let s: Hs = Hs { n: 9i64 };
+    let (lo, pt, hi) = hs_box(&s, 1i64, 1i64, 0u64, 9u64);
+    if lo != 3u64 || pt != 3u64 || hi != 3u64 { return 2i32; }
+    return 0i32;
+}

@@ -1,0 +1,26 @@
+// `!=` on a type parameter bounded by PartialEq (directly, through `&T`, or
+// through Eq): `ne`, the trait's PROVIDED method, is dispatched through the bound
+// like `eq` (it was an internal compiler error in the borrow checker).
+package generic_ne_through_bound;
+use logos.std.fmt;
+use logos.mem.collections.vec;
+struct P { a: i64, b: i64 }
+impl PartialEq for P { fn eq(&self, o: &P) -> bool { return self.a == o.a; } }
+fn same<T: PartialEq>(a: &Vec<T>, b: &Vec<T>) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut i: usize = 0;
+    while i < a.len() { if a[i] != b[i] { return false; } i = i + 1; }
+    return true;
+}
+fn differ_ref<T: PartialEq>(x: &T, y: &T) -> bool { return x != y; }
+fn differ_eq<T: Eq>(x: T, y: T) -> bool { return x != y; }
+fn main() -> i32 {
+    let mut a: Vec<i64> = Vec::new(); a.push(1i64); a.push(2i64);
+    let mut b: Vec<i64> = Vec::new(); b.push(1i64); b.push(2i64);
+    let mut c: Vec<i64> = Vec::new(); c.push(1i64); c.push(3i64);
+    let mut p: Vec<P> = Vec::new(); p.push(P { a: 1, b: 9 });
+    let mut q: Vec<P> = Vec::new(); q.push(P { a: 1, b: 8 });
+    println!("{} {} {} {} {} {}", same(&a, &b), same(&a, &c), same(&p, &q),
+             differ_ref(&P { a: 1, b: 0 }, &P { a: 2, b: 0 }), differ_eq(4i64, 4i64), differ_eq(4i64, 5i64));
+    return 0;
+}

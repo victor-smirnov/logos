@@ -67,7 +67,7 @@ fn id_name(i: i32) -> &'static str {
     return "UNNAMED";
 }
 
-fn dash(s: &str) -> &str { if s.len() == 0i64 { return "-"; } return s; }
+fn dash(s: &str) -> &str { if s.len() == 0 { return "-"; } return s; }
 
 fn row(name: &str) {
     let t: ElTy = el_ty(name);

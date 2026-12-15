@@ -16,8 +16,8 @@ fn main() -> i32 {
     // sizeof(Wrapper) == sizeof(i64) under the transparent layout
     // contract. The runtime sizeof intrinsic uses the same layout_of
     // path, so this verifies the consumer end-to-end.
-    let ws: i64 = sizeof::<Wrapper>();
-    let is: i64 = sizeof::<i64>();
+    let ws: usize = sizeof::<Wrapper>();
+    let is: usize = sizeof::<i64>();
     if ws != is { return 1i32; }
     if w.v != 42i64 { return 2i32; }
     return 0i32;

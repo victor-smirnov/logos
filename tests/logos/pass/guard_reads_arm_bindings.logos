@@ -1,0 +1,20 @@
+// A guard that only READS its arm's bindings (`ref s`, a by-value `s` moved in the arm
+// body, a closure borrowing `ref mut foo`) is legal; rustc 1.98.1 exits 12.
+package guard_reads_arm_bindings;
+use logos.lang.option;
+use logos.mem.string;
+fn main() -> i32 {
+    let q: Option<String> = Option::Some(String::new());
+    let mut n: i64 = 0i64;
+    match q {
+        Option::Some(ref s) if s.len() > 0 => { n = 1i64; }
+        Option::Some(s) if s.len() == 0 => { let t = s; n = 2i64 + t.len() as i64; }
+        _ => { }
+    }
+    let mut o: Option<i64> = Option::Some(4i64);
+    match o {
+        ref mut foo if { let c = || -> bool { return foo.is_some(); }; c() } => { n = n + 10i64; }
+        _ => { }
+    }
+    return n as i32;
+}

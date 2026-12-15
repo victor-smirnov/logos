@@ -1,0 +1,3 @@
+exit: 3
+stdout:
+IntoIter([1, 2, 3])

@@ -116,22 +116,22 @@ pub deem w_unproven(xs: &[Bag], s: &Steps) {
     from xs x where x.k > 0 select x.k
 }
 
-fn bag(k: i64) -> Bag { return Bag { k: k, ks: vec_new::<i64>() }; }
+fn bag(k: i64) -> Bag { return Bag { k: k, ks: Vec::<i64>::new() }; }
 
 fn main() -> i32 {
     let s: Steps = Steps { n: 6i64 };          // keys 0..5, vals key*10
 
     // ── MG_REL_BLOCK: rows, and the drain that the rel block forces ─────────
-    let mut xs1: Vec<Bag> = vec_new::<Bag>();
+    let mut xs1: Vec<Bag> = Vec::<Bag>::new();
     xs1.push(bag(0i64));                        // filtered out by the rel body
     xs1.push(bag(2i64));
     xs1.push(bag(4i64));
     unsafe { PULLED = 0i64; }
     let r1: Vec<i64> = match w_rel_block(&s, xs1.as_slice())
     { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
-    if r1.len() != 2i64 { return 2i32; }
-    if r1.get(0i64) != 20i64 { return 3i32; }
-    if r1.get(1i64) != 40i64 { return 4i32; }
+    if r1.len() != 2 { return 2i32; }
+    if r1.get(0) != 20i64 { return 3i32; }
+    if r1.get(1) != 40i64 { return 4i32; }
     // Drained exactly once — the rel block forbids proving a single read, it does
     // not cause a second one.
     unsafe { if PULLED != 6i64 { return 5i32; } }
@@ -141,7 +141,7 @@ fn main() -> i32 {
     // allowed to consume `s` in place, element 1 would answer and element 3
     // would find an exhausted iterator — rows, not a crash, which is why the
     // second row is the assertion that matters.
-    let mut xs2: Vec<Bag> = vec_new::<Bag>();
+    let mut xs2: Vec<Bag> = Vec::<Bag>::new();
     let mut b2: Bag = bag(7i64);
     b2.ks.push(1i64);
     b2.ks.push(3i64);
@@ -149,22 +149,22 @@ fn main() -> i32 {
     unsafe { PULLED = 0i64; }
     let r2: Vec<i64> = match w_undecided(xs2.as_slice(), &s)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 6i32; } };
-    if r2.len() != 2i64 { return 7i32; }
-    if r2.get(0i64) != 10i64 { return 8i32; }
-    if r2.get(1i64) != 30i64 { return 9i32; }
+    if r2.len() != 2 { return 7i32; }
+    if r2.get(0) != 10i64 { return 8i32; }
+    if r2.get(1) != 30i64 { return 9i32; }
     unsafe { if PULLED < 6i64 { return 10i32; } }
 
     // ── MG_UNPROVEN: a source the query never names is drained anyway ───────
-    let mut xs3: Vec<Bag> = vec_new::<Bag>();
+    let mut xs3: Vec<Bag> = Vec::<Bag>::new();
     xs3.push(bag(0i64));
     xs3.push(bag(5i64));
     xs3.push(bag(8i64));
     unsafe { PULLED = 0i64; }
     let r3: Vec<i64> = match w_unproven(xs3.as_slice(), &s)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 11i32; } };
-    if r3.len() != 2i64 { return 12i32; }
-    if r3.get(0i64) != 5i64 { return 13i32; }
-    if r3.get(1i64) != 8i64 { return 14i32; }
+    if r3.len() != 2 { return 12i32; }
+    if r3.get(0) != 5i64 { return 13i32; }
+    if r3.get(1) != 8i64 { return 14i32; }
     // THE ASSERTION THIS FIXTURE EXISTS FOR: six rows pulled out of a source the
     // query does not mention. A plan that stopped draining unnamed sources would
     // read 0 here — and that is a WIN which must move this number deliberately,

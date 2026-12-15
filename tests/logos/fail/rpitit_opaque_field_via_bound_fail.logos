@@ -1,0 +1,9 @@
+// ADR 0041 D6: through a bound `M: Maker`, `m.make()` is the trait's opaque type: no field of any impl's hidden
+// type is visible. rustc 1.98.1 --edition 2024: E0609.
+package rpitit_opaque_field_via_bound_fail;
+trait Area { fn area(&self) -> i64; }
+struct Rect { w: i64 }
+impl Area for Rect { fn area(&self) -> i64 { return self.w; } }
+trait Maker { fn make(&self) -> impl Area; }
+fn via<M: Maker>(m: &M) -> i64 { return m.make().w; }
+fn main() -> i32 { return 0i32; }

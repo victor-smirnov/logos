@@ -8,7 +8,7 @@ use logos.mem.string;
 struct Pair { a: String, b: i64 }
 
 fn sum(p: &Pair) -> i64 {
-    match p { Pair { a, b } => { return a.len() + *b; } }   // a: &String, b: i64
+    match p { Pair { a, b } => { return a.len() as i64 + *b; } }   // a: &String, b: i64
 }
 
 fn main() -> i64 {

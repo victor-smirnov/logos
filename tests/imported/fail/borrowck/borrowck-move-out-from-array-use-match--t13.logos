@@ -27,7 +27,7 @@
 //   · `[(String, String); 3]` -> `[String; 3]` (no tuple element; the moved thing
 //     still has a destructor and is still not Copy, which is what the rule reads)
 //   · `Default::default()` -> `String::from(..)` (no Default trait bound here)
-//   · `a[0]` -> `a[0u64]` (index type)
+//   · `a[0]` kept (a usize index, as upstream)
 //   · assert -> exit code: `fn main() -> i32`
 package borrowck_move_out_from_array_use_match_t13;
 use logos.mem.string;
@@ -35,6 +35,6 @@ fn arr() -> [String; 3] { return [String::from("a"), String::from("b"), String::
 fn main() -> i32 {
     let mut a: [String; 3] = arr();
     match a { [_, _, _x @ ..] => { } }
-    a[0u64] = String::from("z");     // ERROR E0382: the subslice moved a.2
+    a[0] = String::from("z");     // ERROR E0382: the subslice moved a.2
     return 0i32;
 }

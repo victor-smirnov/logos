@@ -38,8 +38,7 @@ fn main() -> i32 {
     let err_r: Result<i32, i32> = Result::<i32, i32>::Err(99);
     let r = check(fmt_debug_to_string::<Result<i32, i32>>(&err_r), "Err(99)", 44); if r != 0 { return r; }
 
-    // Unit `()` Display + Debug.
-    let r = check(fmt_display_to_string::<()>(&()), "()", 45); if r != 0 { return r; }
+    // Unit `()`: Debug only, as Rust (no Display — fail/unit_display_fail).
     let r = check(fmt_debug_to_string::<()>(&()),   "()", 46); if r != 0 { return r; }
 
     // Vec Debug.
@@ -89,7 +88,7 @@ fn main() -> i32 {
     // Alt form (#) applied via Formatter.alternate flag.
     let mut alt_buf: String = String::new();
     let mut alt_f: Formatter = formatter_for(&mut alt_buf);
-    alt_f.alternate = true;
+    alt_f.set_spec(32u8, 0u8, false, true, false, -1i64, -1i64);
     let _ = fmt_lower_hex(&255u32, &mut alt_f);
     if !str_eq(alt_buf.as_str(), "0xff") { return 14; }
 

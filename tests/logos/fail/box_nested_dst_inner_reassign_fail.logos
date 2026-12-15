@@ -1,0 +1,14 @@
+// The kill twin of pass/box_nested_dst_disjoint_field_write: `*q = Box::new(..)` frees the inner box
+// a held `&q.t` points into (rustc 1.98.1: E0506).
+package t;
+use logos.std.fmt; use logos.mem.boxed;
+trait Tr { fn get(&self) -> i64; }
+struct A { x: i64 }
+impl Tr for A { fn get(&self) -> i64 { self.x } }
+struct S<T: ?Sized> { tag: i64, t: T }
+fn main() {
+    let mut q: Box<Box<S<dyn Tr>>> = Box::new(Box::new(S { tag: 1, t: A { x: 3 } }));
+    let r = &q.t;
+    *q = Box::new(S { tag: 2, t: A { x: 4 } });
+    println!("{}", r.get());
+}

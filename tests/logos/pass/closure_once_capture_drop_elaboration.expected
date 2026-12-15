@@ -1,0 +1,257 @@
+exit: 0
+stdout:
+c01
+drop 1
+after
+eat 1
+drop 1
+after
+c02
+drop 1
+after
+eat 1
+drop 1
+after
+c03
+in 2
+drop 2
+end
+c04
+drop 1
+after
+drop 2
+eat 1
+drop 1
+t 2
+after
+drop 2
+c05
+eat 1
+drop 1
+after
+one
+drop 1
+after
+x 1
+drop 1
+after
+c06
+eat 1
+drop 1
+loop out
+after
+loop out
+drop 1
+after
+c07
+r 5
+drop 1
+after
+drop 5
+r 5
+eat 1
+drop 1
+after
+drop 5
+c08
+drop 1
+after
+drop 2
+eat 1
+drop 1
+after
+drop 2
+c09
+b 2
+drop 1
+after
+drop 2
+eat 1
+drop 1
+b 2
+after
+drop 2
+c10
+drop 1
+inner done
+after
+eat 1
+drop 1
+inner done
+after
+c11
+not called
+drop 1
+c12
+drop 1
+after
+eat 1
+drop 1
+after
+c13
+drop 1
+set
+drop 9
+after
+eat 1
+drop 1
+set
+drop 9
+after
+c14
+drop 3
+after
+in 3
+drop 3
+after
+c15
+drop 1
+drop 2
+after
+len 2
+drop 1
+drop 2
+after
+c16
+see 1
+after
+drop 1
+c17
+see 1
+after
+drop 1
+c18
+drop 1
+4
+eat 1
+drop 1
+7
+c19
+drop 4
+after
+t hi
+drop 4
+after
+c20
+shadow 8
+drop 8
+drop 1
+after
+eat 1
+drop 1
+shadow 8
+drop 8
+after
+c21
+drop 1
+after
+eat 1
+drop 1
+after
+c22
+eat 1
+drop 1
+drop 2
+after
+eat 2
+drop 2
+drop 1
+after
+eat 1
+drop 1
+eat 2
+drop 2
+after
+c23
+drop 1
+after
+drop 2
+eat 1
+drop 1
+after
+drop 2
+c24
+drop 1
+after
+eat 1
+drop 1
+after
+c25
+drop 1
+after
+eat 1
+drop 1
+after
+c26
+drop 2
+s 1
+after
+drop 1
+eat 2
+drop 2
+s 1
+after
+drop 1
+c27
+s 1
+drop 2
+drop 1
+after
+eat 2
+drop 2
+s 1
+drop 1
+after
+c28
+a 3
+drop 3
+drop 1
+drop 2
+after
+eat 1
+drop 1
+a 3
+drop 3
+drop 2
+after
+c29
+drop 1
+after
+took
+drop 2
+after
+c30
+drop 3
+after
+eat 3
+drop 3
+after
+c31
+drop 1
+after
+eat 1
+drop 1
+after
+c32
+drop 1
+after
+boxed 1
+drop 1
+after
+c33
+drop 1
+0
+eat 1
+drop 1
+1
+drop 1
+2
+c34
+eat 2
+drop 2
+drop 1
+after
+eat 1
+drop 1
+drop 2
+after

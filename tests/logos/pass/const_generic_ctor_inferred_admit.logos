@@ -1,0 +1,31 @@
+// A const-generic unit struct's value and a tuple struct's constructor take the arguments no field names from
+// the expectation (squeue const_generic_unit_struct_value_refused, closed): `let n: N<1> = N;`, `f(N)` against
+// `N<3>`, `[N, N]` against `[N<1>; 2]`, a struct field, a return value; `let t: T<2> = T(5);`, `T` as a
+// `fn(i64) -> T<4>`. Base: `N` was "undefined variable", `T(5)` left `K` unbound (mlir_gen "unknown struct").
+// Rust twin (same lines) checked with rustc 1.98.1 --edition 2021.
+package const_generic_ctor_inferred_admit;
+use logos.std.fmt;
+
+struct N<const K: i64>;
+impl<const K: i64> N<K> { fn k(&self) -> i64 { K } }
+struct U<const A: i64, const B: usize>;
+impl<const A: i64, const B: usize> U<A, B> { fn s(&self) -> i64 { A + B as i64 } }
+struct T<const K: i64>(i64);
+impl<const K: i64> T<K> { fn k(&self) -> i64 { K * 10 + self.0 } }
+struct W { n: N<5> }
+
+fn f(n: N<3>) -> i64 { n.k() }
+fn mk() -> N<4> { N }
+fn ft(t: T<3>) -> i64 { t.k() }
+
+fn main() -> i32 {
+    let n: N<1> = N;
+    let a: [N<2>; 2] = [N, N];
+    let w = W { n: N };
+    let u: U<3, 4> = U;
+    println!("{} {} {} {} {} {}", n.k(), f(N), mk().k(), a[0].k() + a[1].k(), w.n.k(), u.s());
+    let t: T<2> = T(5);
+    let g: fn(i64) -> T<4> = T;
+    println!("{} {} {}", t.k(), ft(T(6)), g(7).k());
+    return 0;
+}

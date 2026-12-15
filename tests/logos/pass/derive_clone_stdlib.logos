@@ -16,7 +16,7 @@ struct TripS { x: i32, y: i32, z: i32 }
 #[derive_clone]
 struct GenPairS<T> { x: T, y: T }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let p: PairS = PairS { a: 7, b: 100 };
     let q: PairS = p.clone();
     if q.a != 7 { return 11; }
@@ -33,4 +33,4 @@ unsafe fn main() -> i32 {
     if h.x != 41 { return 31; }
     if h.y != 42 { return 32; }
     return 0;
-}
+} }

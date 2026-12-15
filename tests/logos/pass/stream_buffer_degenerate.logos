@@ -44,10 +44,10 @@ fn drain_and_check(b: &mut Buffer<i64>, code: i32) -> i32 {
     if !ob.is_some() { return code; }
     {
         let s: &[i64] = ob.unwrap();
-        if s.len() != 3i64 { return code + 1i32; }
-        if s[0i64] != 11i64 { return code + 2i32; }
-        if s[1i64] != 22i64 { return code + 3i32; }
-        if s[2i64] != 33i64 { return code + 4i32; }
+        if s.len() != 3 { return code + 1i32; }
+        if s[0] != 11i64 { return code + 2i32; }
+        if s[1] != 22i64 { return code + 3i32; }
+        if s[2] != 33i64 { return code + 4i32; }
     }
     // …and EXACTLY one packet: the second pull is the end, not another window.
     let ob2 = b.next();
@@ -80,7 +80,7 @@ fn main() -> i32 {
     if !oe.is_some() { return 4i32; }        // NOT None — the tick must exist
     {
         let es: &[i64] = oe.unwrap();
-        if es.len() != 0i64 { return 5i32; }
+        if es.len() != 0 { return 5i32; }
     }
     let oe2 = e.next();
     if oe2.is_some() { return 6i32; }

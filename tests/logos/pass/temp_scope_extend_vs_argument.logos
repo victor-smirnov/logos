@@ -50,7 +50,7 @@ impl Getter for R {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // ── A. argument position: drops at the end of each statement ──────────
     let mut i: i32 = 0i32;
     let mut acc: i32 = 0i32;
@@ -94,4 +94,4 @@ unsafe fn main() -> i32 {
     }
 
     return 42i32;
-}
+} }

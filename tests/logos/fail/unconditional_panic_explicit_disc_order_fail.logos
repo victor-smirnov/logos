@@ -1,0 +1,17 @@
+// An enum with explicit discriminants `A = 5, B = 1`: rustc's SwitchInt lists the variants in DECLARATION
+// order, so `B` (declared last) is walked first and its out-of-bounds index is reported; the walk ordered
+// the arms by the discriminant VALUE and took `A => return` first, whose path killed the locals.
+// rustc 1.98.1 --edition 2021: error, unconditional_panic (the base compiled it).
+package unconditional_panic_explicit_disc_order_fail;
+use logos.std.fmt;
+#[allow(dead_code)]
+enum E { A = 5, B = 1 }
+fn e() -> E { E::A }
+fn k() -> usize { 9 }
+fn f() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match e() { E::A => return 1, E::B => { let _x = a[i]; } }
+    return 7;
+}
+fn main() -> i32 { println!("{}", f()); let _ = k(); return 0; }

@@ -1,0 +1,177 @@
+// memoria_join_multimap_estimate — ADR 0048 R16.2: a multimap with a statistic
+// declares `estimate entry(key, val)`, so a join prices the multimap's position
+// by the box its filter draws over (key, val). Big, a multimap whose key 3·i
+// (i < 40000) holds 1 + i % 4 values (i·7919 + j·1237) % 5000 (100000 rows),
+// with `statistics (key, val)`, joins Small (1000) on the value, and Small
+// joins Tag (3000) on its position (a deem binds one container class, so Small
+// and Tag are hand-written). Before R16 a filter with a value conjunct priced
+// Big at 100000. R13's preference holds: `boxed` (a value conjunct, even a
+// trivial one) is priced by the estimate; `keyed` (key conjuncts only) is
+// priced exactly by R14's count reporter, and its line prints the estimate it
+// did not use; `plain` (no filter) at the whole size. Sizes, the four
+// admissible orders' costs (sorted: their numbering is the planner's) and the
+// rows from an independent model (sandbox/r16/joinmm_model.py: the zhist as
+// nested dicts, the cost formula as join_cost.logos documents it, rows by
+// comprehension).
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.std.wql.source;
+use logos.mem.collections.vec;
+use logos.lang.option;
+use logos.lang.result;
+use logos.lang.panic;
+use logos.mem.string;
+use logos.std.io;
+use logos.std.fmt;
+
+pub container Big {
+    kind multimap;
+    stream keys {
+        entry { key: u64 }
+        measure max(key);
+        ops { seek(max(key)); insert; remove; }
+    }
+    stream values {
+        entry { val: u64 }
+        measure count;
+        ops { select(count); scan(val); bulk_append; }
+    }
+    statistics (key, val);
+}
+
+pub struct SmallT { pub v: Vec<u64> }
+pub fn small_rows(t: &SmallT) -> Vec<(i64, u64)> {
+    let mut out: Vec<(i64, u64)> = Vec::<(i64, u64)>::new();
+    let mut i: usize = 0usize;
+    while i < t.v.len() { out.push((i as i64, t.v.get(i))); i = i + 1usize; }
+    return out;
+}
+pub fn small_len(t: &SmallT) -> u64 { return t.v.len() as u64; }
+impl PositionalSource<u64> for SmallT {
+    rel row = small_rows;
+    size row = small_len;
+}
+
+pub struct TagT { pub n: i64 }
+pub trait TagSource { rel ent(k: i64, t: u64); }
+pub fn tag_rows(t: &TagT) -> Vec<(i64, u64)> {
+    let mut out: Vec<(i64, u64)> = Vec::<(i64, u64)>::new();
+    let mut m: i64 = 0i64;
+    while m < t.n { out.push((m % 1000i64, m as u64)); m = m + 1i64; }
+    return out;
+}
+pub fn tag_len(t: &TagT) -> u64 { return t.n as u64; }
+impl TagSource for TagT {
+    rel ent = tag_rows;
+    size ent = tag_len;
+}
+
+pub deem boxed(b: Big, s: &SmallT, t: &TagT, kl: u64, kh: u64, vl: u64, vh: u64) {
+    from b x join s y on y.val == x.val join t z on z.k == y.pos
+    where x.key >= kl && x.key <= kh && x.val >= vl && x.val <= vh
+    select (x.key, y.pos, z.t) order by x.key
+}
+
+pub deem keyed(b: Big, s: &SmallT, t: &TagT, kl: u64, kh: u64) {
+    from b x join s y on y.val == x.val join t z on z.k == y.pos
+    where x.key >= kl && x.key <= kh
+    select (x.key, y.pos, z.t) order by x.key
+}
+
+pub deem plain(b: Big, s: &SmallT, t: &TagT) {
+    from b x join s y on y.val == x.val join t z on z.k == y.pos
+    select (x.key, y.pos, z.t) order by x.key
+}
+
+fn cs(v: &Vec<(u64, i64, u64)>) -> String {
+    let mut acc: u64 = 0u64;
+    let mut i: usize = 0usize;
+    while i < v.len() { let r: (u64, i64, u64) = v.get(i); acc = acc + r.0 * 1000000u64 + (r.1 as u64) * 1000u64 + r.2 % 1000u64; i = i + 1usize; }
+    return format!("{} {}", v.len(), acc);
+}
+
+fn rows<T, E>(r: Result<Vec<T>, E>) -> Vec<T> {
+    return match r { Result::Ok(v) => v, Result::Err(_e) => { panic("deem query failed"); } };
+}
+
+/// The costs of the considered orders, ascending, and whether the chosen one is the least.
+fn costs(k: i64, ix: i64, c: &Vec<i64>) -> String {
+    let mut v: Vec<i64> = Vec::<i64>::new();
+    let mut i: usize = 0usize;
+    while i < c.len() {
+        let x: i64 = c.get(i);
+        let mut j: usize = v.len();
+        v.push(x);
+        while j > 0usize && v.get(j - 1usize) > x { v.set(j, v.get(j - 1usize)); j = j - 1usize; }
+        v.set(j, x);
+        i = i + 1usize;
+    }
+    let mut s: String = format!("considered {}, costs", k);
+    i = 0usize;
+    while i < v.len() { s.push_str(format!(" {}", v.get(i)).as_str()); i = i + 1usize; }
+    s.push_str(if c.get(ix as usize) == v.get(0usize) { ", min ok" } else { ", min WRONG" });
+    return s;
+}
+
+fn lab(x: u64) -> String { return if x == 0xFFFFFFFFFFFFFFFFu64 { String::from("max") } else { format!("{}", x) }; }
+
+fn main() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut b = create_ctr::<typeof(Big)>(&snap, 1u64).unwrap();
+    let mut s: SmallT = SmallT { v: Vec::<u64>::new() };
+    let t: TagT = TagT { n: 3000i64 };
+    let mut i: u64 = 0u64;
+    while i < 40000u64 {
+        let mut vals: Vec<u64> = Vec::<u64>::new();
+        let mut j: u64 = 0u64;
+        while j < 1u64 + i % 4u64 { vals.push((i * 7919u64 + j * 1237u64) % 5000u64); j = j + 1u64; }
+        if !b.insert(3u64 * i, &vals).unwrap() { panic("insert refused"); }
+        i = i + 1u64;
+    }
+    let mut j: u64 = 0u64;
+    while j < 1000u64 { s.v.push(j * 5u64); j = j + 1u64; }
+    b.analyze().unwrap();
+    let mx: u64 = 0xFFFFFFFFFFFFFFFFu64;
+    let kls: [u64; 3] = [0u64, 0u64, 0u64];
+    let khs: [u64; 3] = [mx, 29999u64, 2999u64];
+    let vls: [u64; 3] = [100u64, 100u64, 0u64];
+    let vhs: [u64; 3] = [149u64, 149u64, mx];
+    let mut k: usize = 0usize;
+    while k < 3usize {
+        let p: BoxedPlan = boxed_prepare(&b, &s, &t, kls[k], khs[k], vls[k], vhs[k]);
+        let mut c: Vec<i64> = Vec::<i64>::new();
+        let mut q: i64 = 0i64;
+        while q < p.considered() { c.push(p.cost_of(q)); q = q + 1i64; }
+        println!("boxed key {}..{} val {}..{}: n {} {} {}, {}, rows {}", kls[k], lab(khs[k]), vls[k], lab(vhs[k]),
+                 p.base_n, p.step_n, p.n2, costs(p.considered(), p.order_ix, &c),
+                 cs(&rows(boxed(&b, &s, &t, kls[k], khs[k], vls[k], vhs[k]))));
+        k = k + 1usize;
+    }
+    let kkl: [u64; 2] = [0u64, 30000u64];
+    let kkh: [u64; 2] = [2999u64, 59999u64];
+    k = 0usize;
+    while k < 2usize {
+        let p: KeyedPlan = keyed_prepare(&b, &s, &t, kkl[k], kkh[k]);
+        let mut c: Vec<i64> = Vec::<i64>::new();
+        let mut q: i64 = 0i64;
+        while q < p.considered() { c.push(p.cost_of(q)); q = q + 1i64; }
+        println!("keyed {}..{}: n {} {} {}, {}, rows {}  [estimate would be {}]", kkl[k], kkh[k],
+                 p.base_n, p.step_n, p.n2, costs(p.considered(), p.order_ix, &c),
+                 cs(&rows(keyed(&b, &s, &t, kkl[k], kkh[k]))), b.estimate(kkl[k], kkh[k], 0u64, mx).1);
+        k = k + 1usize;
+    }
+    let p: PlainPlan = plain_prepare(&b, &s, &t);
+    let mut c: Vec<i64> = Vec::<i64>::new();
+    let mut q: i64 = 0i64;
+    while q < p.considered() { c.push(p.cost_of(q)); q = q + 1i64; }
+    println!("all: n {} {} {}, {}, rows {}", p.base_n, p.step_n, p.n2, costs(p.considered(), p.order_ix, &c),
+             cs(&rows(plain(&b, &s, &t))));
+    return 0i32;
+}

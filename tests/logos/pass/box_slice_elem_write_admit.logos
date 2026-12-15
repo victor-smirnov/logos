@@ -1,0 +1,12 @@
+// A `Box<[T]>` element is a place writable as its binding (`let mut b`, a `&mut Box<[T]>`, a field of a `mut`
+// struct): `b[i] = v`, `b[i] += v`, `&mut b[i]` were refused "cannot write through a shared `&[T]` slice" (found by
+// the battery of squeue zero_length_array_index_unchecked). rustc 1.98.1 --edition 2021 twin: the same stdout, exit 0.
+package box_slice_elem_write_admit;
+use logos.std.fmt; use logos.mem.boxed;
+fn k(x: usize) -> usize { return x; }
+struct H { b: Box<[i64]> }
+fn f(b: &mut Box<[i64]>, i: usize) { b[i] = 8; }
+fn run() -> i32 {
+    let mut b: Box<[i64]> = Box::new([1, 2, 3]); b[k(0)] = 5; b[k(1)] += 5; { let r = &mut b[k(2)]; *r = 9; } let mut h = H { b: Box::new([1, 2, 3]) }; h.b[k(2)] = 6; f(&mut h.b, k(0)); println!("{} {} {} {} {}", b[0], b[1], b[2], h.b[0], h.b[2]); return 0;
+}
+fn main() -> i32 { return run(); }

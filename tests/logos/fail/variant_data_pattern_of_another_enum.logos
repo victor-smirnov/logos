@@ -1,0 +1,9 @@
+// A tuple-shape variant of another enum is refused over the scrutinee (rustc E0308);
+// only the unit form was checked.
+package variant_data_pattern_of_another_enum;
+enum E { A(i64), B }
+fn main() -> i32 {
+    let o: Option<i64> = Some(1);
+    match o { E::A(k) => { } _ => { } }
+    0
+}

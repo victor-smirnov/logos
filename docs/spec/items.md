@@ -12,15 +12,13 @@ Evidence: `tools/peg_gen_cpp/grammars/logos.peg#L535`
 
 ## Visibility
 
-### `item.visibility.pub-module` — Visibility marker pub / pub(module)
+### `item.visibility.pub-module` — Visibility marker pub / pub(crate|super|self|in path)
 
-Item visibility is `pub` (fully exported) or `pub(IDENT)` where IDENT is a contextual keyword validated == "module" in sema, meaning module-linkage: visible to other packages of the SAME module but not exported to consumers.
+Item visibility is `pub` (fully exported) or `pub(W)` with W one of Rust's `crate` / `super` / `self` / `in path`, resolved as rustc's `ty::Visibility`: Public, or Restricted to a package and its descendants within the item's module (ADR 0054 D2). `pub(module)` is not recognised.
 
 ```logos
-pub(module) fn helper() {}
+pub(crate) fn helper() {}
 ```
-
-**Divergence:** Logos uses `pub(module)` for module-linkage; Rust uses `pub(crate)`/path-restricted visibilities.
 
 Evidence: `tools/peg_gen_cpp/grammars/logos.peg#L1273-L1284`
 
@@ -78,7 +76,7 @@ Evidence: `tools/peg_gen_cpp/grammars/logos.peg#L1286-L1335`
 
 ### `item.fn.antiquot-name` — Function with antiquoted name
 
-`[pub] [unsafe] fn #(expr) [<type-params>] ( [params] ) [-> T] block` carries an expr-TOM name (NAME_VAR), valid only inside a quote body; these alts omit the where-clause because NAME_VAR and WHERE share a slot.
+`[pub] [unsafe] fn #(expr) [<type-params>] ( [params] ) [-> T] [where ...] block` carries an expr-TOM name (NAME_VAR), valid only inside a quote body.
 
 **Divergence:** A6
 
@@ -133,7 +131,7 @@ Evidence: `tools/peg_gen_cpp/grammars/logos.peg#L1266-L1267`
 
 ### `item.fn.def-forms` — Function definition forms
 
-A [pub] function definition takes one of: an antiquote-name form `fn #(expr)(...)` / `fn #IDENT(...)` (NAME_VAR, no where-clause slot, valid only inside quote_item!-style contexts); or `[unsafe] fn NAME[<TypeParams>](params) [-> RetType] [where ...] { body }` where NAME may be a plain identifier or the contextual names `new`/`null`. unsafe, return-type, and where-clause are each independently optional.
+A [pub] function definition takes one of: an antiquote-name form `fn #(expr)(...)` / `fn #IDENT(...)` (NAME_VAR, valid only inside quote_item!-style contexts); or `[unsafe] fn NAME[<TypeParams>](params) [-> RetType] [where ...] { body }` where NAME may be a plain identifier or the contextual names `new`/`null`. unsafe, return-type, and where-clause are each independently optional.
 
 Evidence: `tools/peg_gen_cpp/grammars/logos.peg#L1333-L1395`
 
@@ -391,7 +389,7 @@ Evidence: `tools/peg_gen_cpp/grammars/logos.peg#L1151-L1152`, `tools/peg_gen_cpp
 
 ### `item.struct.where-clause-named-only` — Where-clause only on IDENT-name struct alternatives
 
-A struct/enum definition where-clause is accepted only on the IDENT-NAME alternatives, not on the antiquot (NAME_VAR / `#`-prefixed) alternatives, because WHERE and NAME_VAR share an AST slot.
+A struct/enum definition where-clause is accepted on the IDENT-NAME alternatives and on the antiquot (NAME_VAR / `#`-prefixed) ones; an enum's antiquote name is `#IDENT` or `#(expr)`, as a struct's.
 
 **Uncertainty:** Slot-sharing is an implementation constraint surfaced as a grammar restriction.
 
@@ -453,7 +451,7 @@ Evidence: `src/compiler/sema_collect.cpp#L1604-L1631`
 
 ### `item.struct.attr-flags` — structural struct attribute flags
 
-Recognised structural struct attributes set (OR-accumulate) per-struct SemaStructInfo bit flags: no_auto_drop, self_describing, rel_ptr, pinned, zone_mut, zoned (zoned2), borrow_carrying, non_null.
+Recognised structural struct attributes set (OR-accumulate) per-struct SemaStructInfo bit flags: no_auto_drop, self_describing, rel_ptr, pinned, zone_mut, zoned (zoned2), borrow_carrying, non_null, non_exhaustive. `#[non_exhaustive]` (Rust; on a struct or an enum) acts across modules — the crate boundary: another module cannot build the struct with a literal (E0639) nor match the enum without a catch-all arm (E0004); its own module may do both. (A struct pattern without `..` across modules, Rust's E0638, is not yet checked.)
 
 **Divergence:** A6: these are Logos-only zone/memory-model struct attributes with no Rust counterpart.
 
@@ -916,9 +914,9 @@ Evidence: `src/compiler/sema_expr.cpp` (`SemaChecker::reconstruct_mapping_def`: 
 
 A rel without `pub` is an INTERNAL of the vocabulary (other rels of the same mapping may reference it); `pub rel` marks the rels a consumer is meant to query. Enforced at the consumption seam: a consumer in another package whose query or rels name a non-`pub` rel of a fused mapping is refused, naming the rel and the mapping (the package boundary, as for the mapping's own visibility; within the mapping's package every rel is visible).
 
-### `item.mapping.visibility` — three-tier visibility, incl. across binary modules
+### `item.mapping.visibility` — Rust visibility, incl. across binary modules
 
-`mapping M` is private to its package; `pub(module) mapping M` is visible to every package of its own module and nowhere else; `pub mapping M` is consumable anywhere — including from another module compiled against this module's archive (the consumed item survives the metacall flip as MAPPING_DEF_DONE with its identity intact, so consumers register its rules from the archived AST). Violations are named errors stating the tier and the fix.
+`mapping M` is private to its package and its descendants; `pub(crate) mapping M` is visible to every package of its own module and nowhere else (one visibility value and predicate, as every item, ADR 0054 D2); `pub mapping M` is consumable anywhere — including from another module compiled against this module's archive (the consumed item survives the metacall flip as MAPPING_DEF_DONE with its identity intact, so consumers register its rules from the archived AST). Violations are named errors stating the tier and the fix.
 
 Evidence: `tests/logos/pass/wql_mapping_cross_module_e2e.logos`, `tests/logos/fail/wql_mapping_cross_module_{priv,modvis}_fail.logos`, `tests/logos/wql_map_lib/`
 
@@ -1029,17 +1027,23 @@ Storage for an immutable (non-`mut`) `static` is NOT a read-only constant; it is
 
 Evidence: `src/compiler/mlir_gen_dyn.cpp#L702-L708`
 
-### `item.static.aggregate-init-by-copy` — aggregate static initialized by value-copy
+### `item.static.aggregate-init-by-copy` — Aggregate static initialized by copying the value
 
-If a static's type is an aggregate (struct, zoned struct, tuple, array, slice, closure, or a tagged enum) and its initializer evaluates to a pointer to the value, the static is initialized by copying the full value (size = size_of(T)) into the static's storage; scalar (non-aggregate) statics are initialized by a single store.
+If a static's type is an aggregate (struct, zoned struct, tuple, closure, array, or a tagged enum) or a fat pair (a slice or `str` reference, a trait-object handle, a non-`#[self_describing]` custom-DST reference: `fat_pair_value_`) and its initializer evaluates to a pointer to the value, the static is initialized by copying the full value (size = size_of(T)) into the static's storage; other statics are initialized by a single store.
 
-Evidence: `src/compiler/mlir_gen_dyn.cpp#L741-L756`
+Evidence: `MLIRGenImpl::emit_static_globals` (`src/compiler/mlir_gen_dyn.cpp`)
 
 ### `item.static.global-storage-and-mut-safety` — static: one true global per item; mut requires unsafe
 
 `static [mut] NAME: T = expr;` (STATIC_DEF) emits one `llvm.mlir.global` per item with a stable address (`&STATIC` has stable identity). The `mut` form additionally requires `unsafe` at every read and write. Omitting `= expr` declares an extern-linkage global (extern-block declaration).
 
 Evidence: `tools/peg_gen_cpp/grammars/logos.peg#L323`
+
+### `item.static.type-must-be-sync` — A static's type must be `Sync`
+
+The type of a `static` that is neither `static mut` nor an extern-block static must be `Sync` (E0277, naming the offending field when there is one), as rustc: `static GD: &dyn Tr = &D { .. };` is refused unless `Tr: Sync` (or the object is `dyn Tr + Sync`); a raw pointer, `Cell`, `Rc` or a struct holding one is refused. The question is the engine every `T: Sync` bound asks (`trait.auto.trait-object`, `trait.auto.slice-via-sync`).
+
+Evidence: `SemaChecker::lower_const_def`, `SemaChecker::is_auto_trait_satisfied`
 
 ### `item.static.def` — Module-level static definition
 
@@ -1093,9 +1097,9 @@ Every `static [mut]` item has link symbol `<pkg>$<NAME>` (extern-block-declared 
 
 Evidence: `src/compiler/sema_impl.hpp#L2910-L2916`, `src/compiler/sema_impl.hpp#L2929-L2934`
 
-### `item.static.shadowing-by-binding` — Local/param binding shadows a module static
+### `item.static.shadowing-by-binding` — A binding may not shadow a module static
 
-A module static name is treated as a static reference only when not shadowed by an in-scope local binding or a type/const-generic parameter of the same name.
+A `let`, parameter or pattern binding named like an in-scope module static is refused (E0530, "bindings cannot shadow statics", as rustc). A const-generic parameter of the same name does shadow it: inside its fn the name is the parameter, not the static.
 
 Evidence: `src/compiler/sema_impl.hpp#L2918-L2927`
 
@@ -1210,7 +1214,7 @@ Evidence: `tools/peg_gen_cpp/grammars/logos.peg#L1209-L1216`, `tools/peg_gen_cpp
 
 ### `item.extern.abi-whitelist` — extern ABI string whitelist
 
-The ABI string of an `extern "ABI" { … }` block or an `extern "ABI" fn …` item must be one of "C", "C-unwind", "system", or "Rust" (enclosing quotes optional-stripped); any other string is rejected.
+The ABI string of an `extern "ABI" { … }` block or an `extern "ABI" fn …` item must be one of "C", "C-unwind", "system", "system-unwind", or "Rust" (enclosing quotes optional-stripped); any other string is rejected. A DEFINED fn keeps its qualifier (`extern fn` alone is "C"); an unknown string there is E0703, and `main` must be a "Rust" fn (`extern "C" fn main` is E0580).
 
 ```logos
 extern "C" { fn puts(s: *const u8) -> i32; }
@@ -1293,8 +1297,8 @@ Evidence: `tools/peg_gen_cpp/grammars/logos.peg#L261-L263`
 An attribute is `#[ NAME (args) ]`, `#[ NAME = val ]`, or `#[ NAME ]`. The `= val` form admits an enum-literal value `IDENT::IDENT` or an integer.
 
 ```logos
-#[derive(Debug)]
-#[repr = 8]
+#[repr(C)]
+#[doc = "a doc string"]
 #[inline]
 ```
 
@@ -1316,8 +1320,8 @@ Within an attribute's argument list, an argument is one of: `IDENT(args)` (neste
 
 ```logos
 #[cfg(target = "x86")]
-#[align(8)]
-#[list([1, 2, 3])]
+#[doc(8)]
+#[doc([1, 2, 3])]
 ```
 
 Evidence: `tools/peg_gen_cpp/grammars/logos.peg#L671-L700`
@@ -1338,9 +1342,9 @@ A struct-syntax item annotated `#[datatype]` or `#[annotation]` is treated as a 
 
 Evidence: `src/compiler/sema_collect.cpp#L367-L373`, `src/compiler/sema_collect.cpp#L374`, `src/compiler/sema_collect.cpp#L435`
 
-### `item.attr.unknown-warn` — unknown attribute is warned
+### `item.attr.unknown-error` — unknown attribute is an error
 
-A top-level user `#[name]` attribute that is neither a builtin attribute target, a registered metaprog-handler trigger, nor the name of an `#[annotation]` datatype is a warning (likely typo, missing import, or removed handler). Evaluated only after all modules are collected, so the handler/annotation-type registries are complete.
+A user `#[name]` attribute that is neither a builtin attribute target, a registered metaprog-handler trigger, nor the name of an `#[annotation]` datatype is an error, as rustc's "cannot find attribute" (likely a typo, or a missing `use` of the package that registers the handler). A Rust attribute whose effect Logos does not implement — `link`, `link_name`, `link_section`, `export_name` — is an error too ("not supported"): compiling without its effect would compile a different program. `#[global_allocator] static G: T` (T: GlobalAlloc) is rustc's: the module gets strong `__logos_alloc` / `__logos_dealloc` / `__logos_alloc_zeroed` / `__logos_realloc` definitions calling G's methods, which replace logos.lang.mem's weak ones; a static in a fn body gets them in its block, as rustc's expansion; on an item that is not a static, at a non-GlobalAlloc type and twice in the crate graph it is refused with rustc's texts (ADR 0056 R2c). Evaluated only after all modules are collected, so the handler/annotation-type registries are complete.
 
 Evidence: `src/compiler/sema_collect.cpp#L628-L686`
 

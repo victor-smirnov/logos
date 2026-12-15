@@ -5,11 +5,11 @@
 // return. A rule that refused every slice element or sub-range would satisfy
 // both refuse fixtures and be wrong.
 package bc_slice_borrow_param_admit;
-fn first(a: &[i64]) -> &i64 { return &a[0u64]; }
+fn first(a: &[i64]) -> &i64 { return &a[0]; }
 fn head2(a: &[i64]) -> &[i64] { return &a[0..2]; }
 fn nested(a: &[i64]) -> &[i64] { return &head2(a)[0..1]; }
 struct H { v: [i64; 3] }
-impl H { fn elem(self: &Self) -> &i64 { return &self.v[1u64]; } }
+impl H { fn elem(self: &Self) -> &i64 { return &self.v[1]; } }
 fn main() -> i32 {
     let arr: [i64; 3] = [4i64, 5i64, 6i64];
     let s: &[i64] = &arr;

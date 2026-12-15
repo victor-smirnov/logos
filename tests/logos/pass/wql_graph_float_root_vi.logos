@@ -32,7 +32,7 @@ use logos.lang.writ.anyval;
 use logos.lang.writ.array;
 use logos.lang.writ.wmap;
 use logos.lang.writ.wstring;
-use logos.std.wql.ir;
+use logos.mem.writ.el_ir;
 use logos.std.wql.wql;
 use logos.mem.deem;
 use logos.lang.result;
@@ -50,12 +50,12 @@ pub deem root_kind(g: &Writ) { from g e where e.parent == 0 select e.kind : str 
 //
 // ⚠ THE DYNAMIC HALF NO LONGER GOES THROUGH THE QUERY INTERPRETER (2026-08-09).
 // It used to be `QEnv::bind_source_tree` + `Query::compile`/`Query::run`, and
-// both `QEnv` and `Query` live in stdlib/mem/deem/query.logos, on the P5
+// both `QEnv` and `Query` live in stdlib/mem/wql/deem/query.logos, on the P5
 // deletion list, while the walker's only caller was the QB_TSRC arm of
 // `exec_rexpr` (exec.logos, also cut). So the parity this file asserts was held
 // by the INTERPRETER: after the cut nothing would ever have disagreed with
 // `writ_graph_edges` again and this file would have compared the static walker
-// with itself. `dyn_graph_edge_rows` (stdlib/mem/deem/graphsrc.logos) is the
+// with itself. `dyn_graph_edge_rows` (stdlib/mem/wql/deem/graphsrc.logos) is the
 // surviving route — the walk materialized as named-column rows — and a `deem`
 // over that slice keeps the FILTER a query rather than an `if`.
 pub deem root_vi_dyn(edges: &[DynEdge]) { from edges e where e.parent == 0 select e.vi }
@@ -66,7 +66,7 @@ fn dyn_root_vi(root: WAny, scratch: &Writ) -> Vec<i64> {
     let rows: Vec<DynEdge> = dyn_graph_edge_rows(root, scratch);
     match root_vi_dyn(rows.as_slice()) {
         Result::Ok(v)   => { return v; }
-        Result::Err(_e) => { return vec_new::<i64>(); }
+        Result::Err(_e) => { return Vec::<i64>::new(); }
     }
 }
 
@@ -82,13 +82,13 @@ fn main() -> i32 {
 
     let sv: Vec<i64> = match root_vi(&d)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
-    if sv.len() != 1i64 { return 2i32; }
-    if sv.get(0i64) != bits_2p5 { return 3i32; }
-    if f64_from_bits(sv.get(0i64) as u64) != 2.5f64 { return 4i32; }
+    if sv.len() != 1 { return 2i32; }
+    if sv.get(0) != bits_2p5 { return 3i32; }
+    if f64_from_bits(sv.get(0) as u64) != 2.5f64 { return 4i32; }
 
     let dv: Vec<i64> = dyn_root_vi(fv, &d);
-    if dv.len() != 1i64 { return 5i32; }
-    if dv.get(0i64) != bits_2p5 { return 6i32; }
+    if dv.len() != 1 { return 5i32; }
+    if dv.get(0) != bits_2p5 { return 6i32; }
 
     // ── (2) root = -0.0: the stored value must come back BIT-EXACT ─────────
     let d2: Writ = writ_new(65536i64);
@@ -100,22 +100,22 @@ fn main() -> i32 {
 
     let sv2: Vec<i64> = match root_vi(&d2)
     { Result::Ok(v) => { v } Result::Err(_e3) => { return 7i32; } };
-    if sv2.len() != 1i64 { return 8i32; }
-    if sv2.get(0i64) != bits_neg0 { return 9i32; }
+    if sv2.len() != 1 { return 8i32; }
+    if sv2.get(0) != bits_neg0 { return 9i32; }
     // it is a zero ...
-    if f64_from_bits(sv2.get(0i64) as u64) != 0.0f64 { return 10i32; }
+    if f64_from_bits(sv2.get(0) as u64) != 0.0f64 { return 10i32; }
     // ... and specifically a NEGATIVE zero, not the +0.0 a dropped value gives
-    if (f64_to_bits(f64_from_bits(sv2.get(0i64) as u64)) as i64) != bits_neg0 { return 11i32; }
+    if (f64_to_bits(f64_from_bits(sv2.get(0) as u64)) as i64) != bits_neg0 { return 11i32; }
 
     let dv2: Vec<i64> = dyn_root_vi(nz, &d2);
-    if dv2.len() != 1i64 { return 12i32; }
-    if dv2.get(0i64) != bits_neg0 { return 13i32; }
+    if dv2.len() != 1 { return 12i32; }
+    if dv2.get(0) != bits_neg0 { return 13i32; }
 
     // ── (3) `kind` still names the payload the consumer must reinterpret ────
     let sk: Vec<&str> = match root_kind(&d)
     { Result::Ok(v) => { v } Result::Err(_e4) => { return 14i32; } };
-    if sk.len() != 1i64 { return 15i32; }
-    if !str_eq(sk.get(0i64), "f64") { return 16i32; }
+    if sk.len() != 1 { return 15i32; }
+    if !str_eq(sk.get(0), "f64") { return 16i32; }
 
     return 0i32;
 }

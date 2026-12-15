@@ -1,0 +1,271 @@
+// Logos standard library — std.box
+//
+// Box<T> — sole-ownership heap allocation (Rust parity: move-only, RAII).
+// On scope exit the boxed value's destructor runs and the heap block is freed
+// (`impl Drop` below). No manual free — like Rust, a Box just drops.
+
+package logos.mem.boxed;
+
+use logos.lang.mem;
+use logos.lang.alloc;
+use logos.lang.marker;
+use logos.lang.ops;
+use logos.lang.default;
+use logos.lang.convert;
+use logos.lang.clone;
+use logos.lang.error;
+use logos.lang.iter;
+use logos.mem.manually_drop;
+use logos.lang.ptr;
+use logos.lang.slice;
+use logos.lang.str;
+
+/// Owns a heap-allocated `T` exclusively, allocated by `A` (rustc's `Box<T, A>`, ADR 0056 D4); move-only,
+/// drops the value and frees the block on scope exit (no manual free).
+#[non_null]
+#[lang = "owned_box"]
+pub struct Box<T: ?Sized, A: Allocator = Global> {
+    ptr: *const T,
+    alloc: A,
+}
+
+// Box owns its allocation exclusively — Send/Sync follow the pointee and the allocator.
+unsafe impl<T: ?Sized + Send, A: Allocator + Send> Send for Box<T, A> {}
+unsafe impl<T: ?Sized + Sync, A: Allocator + Sync> Sync for Box<T, A> {}
+impl<T: ?Sized, U: ?Sized> DispatchFromDyn<Box<U>> for Box<T> {}
+impl<T: ?Sized + Unsize<U>, U: ?Sized, A: Allocator> CoerceUnsized<Box<U, A>> for Box<T, A> {}
+
+
+/// Reconstitutes a `Box` from a raw pointer previously produced by `Box::into_raw`
+/// (or any pointer to a heap block allocated with the matching layout).
+/// The `Box` re-takes ownership: its `Drop` will run `T`'s destructor and free the block.
+/// Unsafe — caller guarantees `raw` is a live, uniquely-owned allocation of `T`.
+pub unsafe fn box_from_raw<T: ?Sized>(raw: *mut T) -> Box<T> {
+    return Box { ptr: raw, alloc: Global };
+}
+
+impl<T, A: Allocator> Box<T, A> {
+    /// Allocates a block for `x` with `alloc` and moves `x` into it (rustc's `Box::new_in`); a zero-sized `T`
+    /// allocates nothing. An allocation failure is `handle_alloc_error`.
+    pub fn new_in(x: T, alloc: A) -> Box<T, A> {
+        let p: *mut T = Box::<T, A>::block_in(&alloc);
+        unsafe { logos.lang.ptr::write(p, x); }
+        return Box { ptr: p, alloc: alloc };
+    }
+
+    /// A block for one `T` from `alloc` (none for a zero-sized `T`); a failure is `handle_alloc_error`.
+    fn block_in(alloc: &A) -> *mut T {
+        let layout: Layout = Layout::new::<T>();
+        if sizeof::<T>() == 0 { return align_of::<T>() as *mut T; }
+        match alloc.allocate(layout) {
+            Result::Ok(nn) => { return nn.as_ptr() as *mut u8 as *mut T; }
+            Result::Err(_e) => { handle_alloc_error(layout); }
+        }
+    }
+}
+
+impl<T: ?Sized, A: Allocator> Box<T, A> {
+    /// Consumes the `Box` and leaks its contents (rustc's `Box::leak`): a `&mut T` for the rest of the
+    /// program; neither the block nor the allocator is ever dropped.
+    pub fn leak<'a>(b: Box<T, A>) -> &'a mut T where A: 'a {
+        let md: ManuallyDrop<Box<T, A>> = manually_drop_new::<Box<T, A>>(b);
+        unsafe { return &mut *(md.value.ptr as *mut T); }
+    }
+}
+
+impl<T> Box<T> {
+    /// Creates a new `Box` holding `val`, allocated by `Global`. A zero-sized `T` allocates nothing: the
+    /// pointer is `align_of::<T>()` (Rust's `NonNull::dangling`).
+    pub fn new(val: T) -> Box<T> {
+        let p: *mut T = if sizeof::<T>() == 0 { align_of::<T>() as *mut T } else { unsafe { alloc(Layout::new::<T>()) as *mut T } };
+        unsafe { logos.lang.ptr::write(p, val); }
+        return Box { ptr: p, alloc: Global };
+    }
+
+    /// Consumes the `Box` and returns its raw heap pointer without running `Box`'s `Drop`
+    /// (rustc's `Box::into_raw`): the block is the caller's, to `box_from_raw` or free.
+    pub fn into_raw(b: Box<T>) -> *mut T {
+        let md: ManuallyDrop<Box<T>> = manually_drop_new::<Box<T>>(b);
+        return md.value.ptr as *mut T;
+    }
+
+
+    /// Returns a `*const T` to the boxed value.
+    pub unsafe fn get(self: *mut Box<T>) -> *const T {
+        return self.ptr as *const T;
+    }
+
+    /// Returns a `*mut T` to the boxed value.
+    pub unsafe fn get_mut(self: *mut Box<T>) -> *mut T {
+        return self.ptr as *mut T;
+    }
+    /// Returns a `*const T` to the boxed value (Rust's `Box::as_ptr`): an
+    /// ASSOCIATED function, `Box::as_ptr(&b)`, so it never shadows a method of
+    /// the boxed value at `b.m()`.
+    pub fn as_ptr(b: &Box<T>) -> *const T {
+        return b.ptr as *const T;
+    }
+
+    /// Returns a `*mut T` to the boxed value (Rust's `Box::as_mut_ptr`), as an
+    /// associated function for the same reason.
+    pub fn as_mut_ptr(b: &mut Box<T>) -> *mut T {
+        return b.ptr as *mut T;
+    }
+}
+
+// Deref / DerefMut (Rust parity): `*b`, and auto-deref `b.field` / `b.method()`
+// route through these. Box hides the unsafe raw-pointer load behind the trait,
+// so use sites need no `unsafe`. Same surface as Rc/Arc — the compiler's deref
+// machinery dispatches uniformly (no Box-specific path).
+// Rust's `impl<T: Default> Default for Box<T>`: a box of `T::default()`.
+/// Any error boxes into a `Box<dyn Error>` — what `?` uses to convert a concrete
+/// error into a fn's `Result<_, Box<dyn Error>>`.
+impl<'a, E: Error + 'a> From<E> for Box<dyn Error + 'a> {
+    fn from(err: E) -> Box<dyn Error + 'a> { return Box::new(err); }
+}
+
+impl<T: Default> Default for Box<T> {
+    fn default() -> Box<T> { return Box::new(T::default()); }
+}
+
+// Rust's `impl<T: Clone, A: Allocator + Clone> Clone for Box<T, A>`: the allocator's clone, a block from it,
+// then the pointee's clone written into it.
+impl<T: Clone, A: Allocator + Clone> Clone for Box<T, A> {
+    fn clone(&self) -> Box<T, A> {
+        let a: A = self.alloc.clone();
+        let p: *mut T = Box::<T, A>::block_in(&a);
+        unsafe { logos.lang.ptr::write(p, (**self).clone()); }
+        return Box { ptr: p, alloc: a };
+    }
+}
+// A block for `n` values of `T` from `alloc`, for a `Box<[T]>` / `Box<str>` (none when it would be empty:
+// the pointer is `align_of::<T>()`, and `Drop` frees nothing for a zero-sized value).
+fn unsized_block_in<T, A: Allocator>(n: usize, alloc: &A) -> *mut T {
+    if n == 0 || sizeof::<T>() == 0 { return align_of::<T>() as *mut T; }
+    let layout: Layout = unsafe { Layout::from_size_align_unchecked(n * sizeof::<T>(), align_of::<T>()) };
+    match alloc.allocate(layout) {
+        Result::Ok(nn) => { return nn.as_ptr() as *mut u8 as *mut T; }
+        Result::Err(_e) => { handle_alloc_error(layout); }
+    }
+}
+
+// Rust's `impl<T: Clone, A: Allocator + Clone> Clone for Box<[T], A>`: the elements' clones in a block from the
+// allocator's clone.
+impl<T: Clone, A: Allocator + Clone> Clone for Box<[T], A> {
+    fn clone(&self) -> Box<[T], A> {
+        let a: A = self.alloc.clone();
+        let src: &[T] = &**self;
+        let n: usize = src.len();
+        let p: *mut T = unsized_block_in::<T, A>(n, &a);
+        let mut i: usize = 0;
+        while i < n {
+            unsafe { logos.lang.ptr::write(p.add(i), src[i].clone()); }
+            i = i + 1;
+        }
+        let s: &mut [T] = unsafe { slice_from_raw_mut::<T>(p, n) };
+        return Box { ptr: s as *mut [T] as *const [T], alloc: a };
+    }
+}
+
+// Rust's `impl<A: Allocator + Clone> Clone for Box<str, A>`: the bytes, copied into a block from the
+// allocator's clone.
+impl<A: Allocator + Clone> Clone for Box<str, A> {
+    fn clone(&self) -> Box<str, A> {
+        let a: A = self.alloc.clone();
+        let src: &str = &**self;
+        let n: usize = src.len();
+        let p: *mut u8 = unsized_block_in::<u8, A>(n, &a);
+        unsafe {
+            if n != 0 { logos.lang.ptr::copy_nonoverlapping::<u8>(src as *const str as *const u8, p, n); }
+            let s: &mut str = str_from_raw_mut(p, n);
+            return Box { ptr: s as *mut str as *const str, alloc: a };
+        }
+    }
+}
+
+// Rust's `impl<T: Clone> From<&[T]> for Box<[T]>`: the slice's clone, boxed.
+impl<T: Clone> From<&[T]> for Box<[T]> {
+    fn from(src: &[T]) -> Box<[T]> {
+        let n: usize = src.len();
+        let p: *mut T = unsized_block_in::<T, Global>(n, &Global);
+        let mut i: usize = 0;
+        while i < n {
+            unsafe { logos.lang.ptr::write(p.add(i), src[i].clone()); }
+            i = i + 1;
+        }
+        let s: &mut [T] = unsafe { slice_from_raw_mut::<T>(p, n) };
+        return Box { ptr: s as *mut [T] as *const [T], alloc: Global };
+    }
+}
+
+// Rust's `impl From<&str> for Box<str>`: the bytes, boxed.
+impl From<&str> for Box<str> {
+    fn from(src: &str) -> Box<str> {
+        let n: usize = src.len();
+        let p: *mut u8 = unsized_block_in::<u8, Global>(n, &Global);
+        unsafe {
+            if n != 0 { logos.lang.ptr::copy_nonoverlapping::<u8>(src as *const str as *const u8, p, n); }
+            let s: &mut str = str_from_raw_mut(p, n);
+            return Box { ptr: s as *mut str as *const str, alloc: Global };
+        }
+    }
+}
+
+// Rust's `impl<T> Default for Box<[T]>` and `impl Default for Box<str>`: empty, no block.
+impl<T> Default for Box<[T]> {
+    fn default() -> Box<[T]> {
+        let s: &mut [T] = unsafe { slice_from_raw_mut::<T>(align_of::<T>() as *mut T, 0) };
+        return Box { ptr: s as *mut [T] as *const [T], alloc: Global };
+    }
+}
+impl Default for Box<str> {
+    fn default() -> Box<str> {
+        let s: &mut str = unsafe { str_from_raw_mut(1 as *mut u8, 0) };
+        return Box { ptr: s as *mut str as *const str, alloc: Global };
+    }
+}
+
+// Rust's `AsRef<T>` / `AsMut<T>` for `Box<T>`.
+impl<T: ?Sized, A: Allocator> Borrow<T> for Box<T, A> {
+    fn borrow(&self) -> &T { return &**self; }
+}
+impl<T: ?Sized, A: Allocator> BorrowMut<T> for Box<T, A> {
+    fn borrow_mut(&mut self) -> &mut T { return &mut **self; }
+}
+impl<E: ?Sized, A: Allocator> AsRef<E> for Box<E, A> {
+    fn as_ref(&self) -> &E { return &**self; }
+}
+impl<E: ?Sized, A: Allocator> AsMut<E> for Box<E, A> {
+    fn as_mut(&mut self) -> &mut E { return &mut **self; }
+}
+
+// Rust's `impl<I: Iterator + ?Sized, A: Allocator> Iterator for Box<I, A>`: a boxed iterator, `Box<dyn Iterator>` too, is one.
+impl<I: Iterator + ?Sized, A: Allocator> Iterator for Box<I, A> {
+    type Item = I::Item;
+    fn next(&mut self) -> Option<I::Item> { return (**self).next(); }
+    fn nth(&mut self, n: usize) -> Option<I::Item> { return (**self).nth(n); }
+}
+
+impl<T: ?Sized, A: Allocator> Deref<T> for Box<T, A> {
+    fn deref(&self) -> &T {
+        unsafe { return &*self.ptr; }
+    }
+}
+
+impl<T: ?Sized, A: Allocator> DerefMut<T> for Box<T, A> {
+    fn deref_mut(&mut self) -> &mut T {
+        unsafe { return &mut *(self.ptr as *mut T); }
+    }
+}
+
+// Rust's `Drop for Box<T, A>` (ADR 0055 D6, ADR 0056 D5): drop elaboration has dropped `*self` (what was not
+// moved out of it); this only frees the block with the allocator, `size_of_val` bytes, none for a zero-sized
+// value. The allocator drops after, as a field.
+impl<T: ?Sized, A: Allocator> Drop for Box<T, A> {
+    fn drop(self: &mut Box<T, A>) {
+        unsafe {
+            let layout: Layout = Layout::for_value::<T>(&*self.ptr);
+            if layout.size() != 0 { self.alloc.deallocate(NonNull::new_unchecked(self.ptr as *mut u8), layout); }
+        }
+    }
+}

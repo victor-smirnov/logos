@@ -1,0 +1,9 @@
+// Closed squeue row float_range_pattern_refused (tier 3): a float range PATTERN (`1.0f32..=2.0f32 =>`) was a
+// syntax error. Float literal / range patterns are tested with ordered compares, as rustc.
+// rustc 1.98.1 --edition 2021: exit 1.
+package float_range_pattern_refused;
+fn main() -> i32 {
+    let x: f32 = 1.5f32;
+    let r: i32 = match x { 1.0f32..=2.0f32 => 1i32, _ => 0i32 };
+    return r;
+}

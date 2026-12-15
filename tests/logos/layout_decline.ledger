@@ -22,14 +22,6 @@
 #
 # ── ENTRIES ──────────────────────────────────────────────────────────────────
 #
-# zone_zvec_two_zones — the fully concrete instance `ZVec$G2$i64$Writ` carries a
-# field still typed `HRel<T>` with T unbound: the GAT `Z::Ptr<T>` resolved its
-# constructor without substituting its argument. `layout_of` is handed a type
-# that has NO INSTANCE ANYWHERE, and "no layout exists" is the correct answer —
-# the defect is mono's GAT substitution, one phase earlier, and fixing it here
-# would mean inventing a number. `{8,8}` happens to be right for this struct
-# (`HRel` is a single `i64`), which is exactly why nothing had ever noticed and
-# exactly why the entry is not "harmless".
-# 2 -> 1 (2026-10-07): the count was the verifier visiting one type under two
-# alias keys (bare and pkg-qualified); it now visits each type once.
-zone_zvec_two_zones 1 zvec.HRel$G1$T
+# (none) — zone_zvec_two_zones closed by 86541d5f5 (mono hands a GAT
+# projection's own arguments to the impl's item, so `Z::Ptr<T>` at Writ is
+# `HRel<i64>`, not `HRel<U>`); the program is verified with the rest of the corpus.

@@ -1,0 +1,57 @@
+// ADR 0064 I1: an `#[interface]` trait — each method a command sent to an
+// object. Parameters and results cross the wire (WritField types, Option/Result
+// of them, Ref<dyn I>, the call's channels In<T>/Out<T>); a type parameter or a
+// projection is decided per instantiation; `#[command(S)]` binds a method to a
+// schema whose fields are its parameters. As a trait, an interface is
+// implemented locally too (a mock, an in-process object).
+package test;
+use logos.lang.idl;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+use logos.lang.str;
+
+pub trait CtrSpec { type Key; type Value; }
+
+schema Scan : code(0x0008000000000201) { from: i64 = 1, limit: u32 = 2, reverse: bool = 3 }
+
+#[interface]
+pub trait Snapshot {
+    fn container(&self, name: &str) -> Ref<dyn Store>;
+    fn commit(&self) -> Result<u64, i64>;
+}
+
+#[interface]
+pub trait Store {
+    fn find(&self, k: i64) -> Option<i64>;
+    fn upsert(&self, k: i64, v: i64) -> bool;
+    #[command(Scan)]
+    fn scan(&self, from: i64, limit: u32, reverse: bool, out: Out<i64>) -> u64;
+}
+
+#[interface]
+pub trait Container<C: CtrSpec> {
+    fn get(&self, k: C::Key) -> Option<C::Value>;
+    fn feed(&self, rows: In<C::Value>) -> u64;
+}
+
+struct Local { base: i64 }
+impl Snapshot for Local {
+    fn container(&self, name: &str) -> Ref<dyn Store> { return Ref::<dyn Store>::from_id([name.len() as u64, 0u64, 0u64, 0u64]); }
+    fn commit(&self) -> Result<u64, i64> { return Result::Ok(self.base as u64); }
+}
+impl Store for Local {
+    fn find(&self, k: i64) -> Option<i64> { return if k == 1i64 { Option::Some(self.base) } else { Option::None }; }
+    fn upsert(&self, k: i64, v: i64) -> bool { return k == v; }
+    fn scan(&self, from: i64, limit: u32, reverse: bool, out: Out<i64>) -> u64 { return (from as u64) + (limit as u64); }
+}
+
+fn main() -> i32 {
+    let l: Local = Local { base: 40i64 };
+    let r: Ref<dyn Store> = l.container("users");
+    if r.id[0] != 5u64 { return 1i32; }
+    match l.commit() { Result::Ok(v) => { if v != 40u64 { return 2i32; } }, Result::Err(e) => { return 3i32; } }
+    match l.find(1i64) { Option::Some(v) => { if v != 40i64 { return 4i32; } }, Option::None => { return 5i32; } }
+    if !l.upsert(2i64, 2i64) { return 6i32; }
+    return 0i32;
+}

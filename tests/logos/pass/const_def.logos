@@ -12,10 +12,10 @@ fn mul_consts() -> i32 {
     return FACTOR_A * FACTOR_B;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let result: i32 = mul_consts();
     if result == ANSWER {
         return result;
     }
     return 0;
-}
+} }

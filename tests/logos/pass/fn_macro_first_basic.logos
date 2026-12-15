@@ -8,7 +8,7 @@ use logos.mem.collections.vec;
 
 #[fn_macro]
 pub fn first_macro(elems: Vec<ExprBlob>) -> ExprBlob {
-    return elems.get(0i64);
+    return elems.get(0);
 }
 
 fn main() -> i32 {

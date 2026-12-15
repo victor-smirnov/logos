@@ -1,0 +1,13 @@
+// A struct const in a pattern needs a structurally comparable type: rustc wants #[derive(PartialEq)], Logos an impl of PartialEq.
+package struct_const_pattern_no_partialeq_fail;
+
+struct Point { x: i32, y: i32 }
+const P: Point = Point { x: 1, y: 2 };
+
+fn main() -> i32 {
+    let pt = Point { x: 1, y: 2 };
+    match pt {
+        P => 1,
+        _ => 2,
+    }
+}

@@ -1,0 +1,6 @@
+exit: 0
+stdout:
+add 3
+cut 1
+scale 1
+vals 50 7

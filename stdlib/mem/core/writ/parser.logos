@@ -1,0 +1,784 @@
+// Logos Writ stdlib — mem.writ.parser
+//
+// Text → document: the SDN reader, the inverse of `mem.writ.stringify`, and the
+// same grammar Writ/C++ `text_parse` reads (ADR 0062 D1, U3, U5). STRICT: a
+// malformed text is an error with its byte position, never a partial document.
+//
+//   value  := 'null' | 'true' | 'false' | number | string | array | map
+//           | typed | tvalue | param
+//   number := '-'? ( digits ['.' digits] [exp] | 'NaN' | 'inf' ) [suffix]
+//             suffix `m` → decimal (no exponent; the fraction digits are the scale),
+//             `f32` → boxed f32; no '.', exponent or suffix → an integer: i64
+//             (inline when it fits i56), else u64 when non-negative, else f64 (as serde_json)
+//   string := JSON string: escapes \" \\ \/ \n \t \r \b \f \uXXXX (surrogate pairs);
+//             another escape or a raw control byte is an error
+//   array  := '[' [value (',' value)*] ']'
+//   map    := '{' [key ':' value (',' key ':' value)*] '}'   key := string | ident;
+//             a key twice is an error
+//   typed  := '<' T '>' '[' numbers ']'                  T in U8..U64 I8..I64 F32 F64
+//           | '<' K [', AnyVal'] '>' '{' int ':' value .. '}'  K in I32 U32 I64 U64
+//           | '<Varchar[, AnyVal]>' map
+//           | '<Tiny' [schema] '>' '{' key<52 ':' value .. '}'
+//           | '<Row>' '{' column ':' value .. '}' | '<ExtRef>' '[' arena ',' object ']'
+//           | '<Ordered' ['pg'] '>' map   (the text's order, or jsonb's with pg)
+//             elements and keys range-checked; a key twice is an error
+//   tvalue := '@' name ['(' [value (',' value)*] ')'] '=' value     name := ident | string
+//           | string '@' name ['(' .. ')']                (the older postfix form)
+//   param  := '$' name ['=' value]
+// The whole text is one value between whitespace: space, tab, CR, LF, a `// ..`
+// comment to the end of the line, a `/* .. */` comment (not nested; unterminated
+// is an error at its `/*`). Nesting past 512 levels is an error.
+
+package logos.mem.writ.parser;
+
+use logos.lang.writ.allocator;   // WritZone
+use logos.lang.writ.container;   // Writ, alloc_tagged, writ_alloc_bytes, box_u64, box_f32
+use logos.lang.writ.anyval;      // WAny, WA_I56
+use logos.lang.writ.array;       // WArray<WAny>
+use logos.lang.writ.wmap;        // WMap<WString, WAny>, WMap<Wu6, WAny>
+use logos.lang.writ.wstring;     // WString
+use logos.lang.writ.typed_value; // WTypedValue (@Type annotations)
+use logos.lang.writ.decimal;     // @Decimal validation, decimal objects
+use logos.lang.writ.parameter;   // parameters
+use logos.lang.writ.row;         // rows
+use logos.lang.writ.ordmap;      // ordered maps
+use logos.lang.str;                 // str
+use logos.lang.cell;
+use logos.lang.ptr;                 // byte_add
+use logos.lang.result;
+use logos.lang.num.parse;           // f64_from_str, f32_from_str
+use logos.mem.string;               // String (escape-decoded scratch, the error message)
+use logos.mem.collections.vec;      // Vec — a container's entries before it is laid out
+
+const WRIT_PARSE_MAX_DEPTH: i64 = 512i64;
+
+/// A text `writ_parse` refuses: the byte offset where it stopped and why.
+pub struct WritParseError { pub pos: usize, pub msg: &'static str }
+
+// Parser cursor over the source bytes; the first error sticks.
+struct P { data: *const u8, len: usize, pos: usize, err: bool, epos: usize, emsg: &'static str }
+
+unsafe fn fail(p: *mut P, msg: &'static str) -> WAny {
+    if !(*p).err { (*p).err = true; (*p).epos = (*p).pos; (*p).emsg = msg; }
+    return WAny::null();
+}
+unsafe fn peek(p: *mut P) -> u8 {
+    if (*p).pos >= (*p).len { return 0u8; }
+    return *(*p).data.byte_add((*p).pos);
+}
+unsafe fn peek_at(p: *mut P, k: usize) -> u8 {
+    if (*p).pos + k >= (*p).len { return 0u8; }
+    return *(*p).data.byte_add((*p).pos + k);
+}
+unsafe fn advance(p: *mut P) -> u8 { let c: u8 = peek(p); (*p).pos = (*p).pos + 1; return c; }
+// Whitespace and comments (writ.peg %skip): `// ..` to the end of the line, `/* .. */`
+// (not nested). An unterminated block comment fails at its `/*`.
+unsafe fn skip_ws(p: *mut P) {
+    loop {
+        let mut c: u8 = peek(p);
+        while c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8 { advance(p); c = peek(p); }
+        if c != 47u8 { return; }
+        let n: u8 = peek_at(p, 1usize);
+        if n == 47u8 {
+            while !at_end(p) && peek(p) != 10u8 { advance(p); }
+        } else if n == 42u8 {
+            let open: usize = (*p).pos;
+            (*p).pos = (*p).pos + 2;
+            while !at_end(p) && !(peek(p) == 42u8 && peek_at(p, 1usize) == 47u8) { advance(p); }
+            if at_end(p) { (*p).pos = open; let _ = fail(p, "an unterminated comment"); (*p).pos = (*p).len; return; }
+            (*p).pos = (*p).pos + 2;
+        } else {
+            return;
+        }
+    }
+}
+unsafe fn at_end(p: *mut P) -> bool { return (*p).pos >= (*p).len; }
+fn is_digit(c: u8) -> bool { return c >= 48u8 && c <= 57u8; }
+fn is_ident_start(c: u8) -> bool { return (c >= 97u8 && c <= 122u8) || (c >= 65u8 && c <= 90u8) || c == 95u8; }
+fn is_ident_char(c: u8) -> bool { return is_ident_start(c) || is_digit(c); }
+
+// Match a keyword at the cursor (not followed by an identifier byte); advances past it.
+unsafe fn kw(p: *mut P, s: &str) -> bool {
+    let n: usize = s.len();
+    if (*p).pos + n > (*p).len { return false; }
+    let mut i: usize = 0;
+    while i < n {
+        if *(*p).data.byte_add((*p).pos + i) != *s.as_ptr().byte_add(i) { return false; }
+        i = i + 1;
+    }
+    if is_ident_char(peek_at(p, n)) { return false; }
+    (*p).pos = (*p).pos + n;
+    return true;
+}
+unsafe fn expect(p: *mut P, c: u8, msg: &'static str) -> bool {
+    skip_ws(p);
+    if peek(p) != c { let _ = fail(p, msg); return false; }
+    advance(p);
+    return true;
+}
+
+unsafe fn hex_digit(c: u8) -> i64 {
+    if c >= 48u8 && c <= 57u8 { return (c - 48u8) as i64; }
+    if c >= 97u8 && c <= 102u8 { return (c - 87u8) as i64; }
+    if c >= 65u8 && c <= 70u8 { return (c - 55u8) as i64; }
+    return -1i64;
+}
+unsafe fn hex4(p: *mut P) -> i64 {
+    let mut v: i64 = 0i64;
+    let mut i: i64 = 0i64;
+    while i < 4i64 {
+        let d: i64 = hex_digit(peek(p));
+        if d < 0i64 { let _ = fail(p, "a \\u escape needs four hex digits"); return -1i64; }
+        advance(p);
+        v = v * 16i64 + d;
+        i = i + 1i64;
+    }
+    return v;
+}
+unsafe fn push_utf8(s: &mut String, cp: i64) {
+    if cp < 0x80i64 { s.push_u8(cp as u8); }
+    else if cp < 0x800i64 { s.push_u8((0xC0i64 | (cp >> 6i64)) as u8); s.push_u8((0x80i64 | (cp & 0x3Fi64)) as u8); }
+    else if cp < 0x10000i64 {
+        s.push_u8((0xE0i64 | (cp >> 12i64)) as u8); s.push_u8((0x80i64 | ((cp >> 6i64) & 0x3Fi64)) as u8);
+        s.push_u8((0x80i64 | (cp & 0x3Fi64)) as u8);
+    } else {
+        s.push_u8((0xF0i64 | (cp >> 18i64)) as u8); s.push_u8((0x80i64 | ((cp >> 12i64) & 0x3Fi64)) as u8);
+        s.push_u8((0x80i64 | ((cp >> 6i64) & 0x3Fi64)) as u8); s.push_u8((0x80i64 | (cp & 0x3Fi64)) as u8);
+    }
+}
+
+// A quoted string, escapes decoded; the cursor is on the opening quote.
+unsafe fn parse_str_raw(p: *mut P) -> String {
+    advance(p);                                  // opening "
+    let mut s: String = String::new();
+    loop {
+        if at_end(p) { let _ = fail(p, "an unterminated string"); return s; }
+        let c: u8 = advance(p);
+        if c == 34u8 { return s; }
+        if c < 32u8 { (*p).pos = (*p).pos - 1; let _ = fail(p, "a raw control byte in a string"); return s; }
+        if c != 92u8 { s.push_u8(c); continue; }
+        let e: u8 = advance(p);
+        if e == 34u8 || e == 92u8 || e == 47u8 { s.push_u8(e); }
+        else if e == 110u8 { s.push_u8(10u8); }
+        else if e == 116u8 { s.push_u8(9u8); }
+        else if e == 114u8 { s.push_u8(13u8); }
+        else if e == 98u8 { s.push_u8(8u8); }
+        else if e == 102u8 { s.push_u8(12u8); }
+        else if e == 117u8 {
+            let mut cp: i64 = hex4(p);
+            if cp < 0i64 { return s; }
+            if cp >= 0xD800i64 && cp < 0xDC00i64 {
+                if peek(p) != 92u8 || peek_at(p, 1) != 117u8 { let _ = fail(p, "a high surrogate without its low half"); return s; }
+                advance(p); advance(p);
+                let lo: i64 = hex4(p);
+                if lo < 0xDC00i64 || lo >= 0xE000i64 { let _ = fail(p, "a high surrogate without its low half"); return s; }
+                cp = 0x10000i64 + ((cp - 0xD800i64) << 10i64) + (lo - 0xDC00i64);
+            } else if cp >= 0xDC00i64 && cp < 0xE000i64 { let _ = fail(p, "a lone low surrogate"); return s; }
+            push_utf8(&mut s, cp);
+        }
+        else { (*p).pos = (*p).pos - 1; let _ = fail(p, "an unknown escape"); return s; }
+    }
+}
+
+// A bare identifier as a span of the input (no escapes, so nothing to decode).
+unsafe fn parse_ident_span<'a>(p: *mut P) -> &'a str {
+    let start: usize = (*p).pos;
+    if is_ident_start(peek(p)) { while is_ident_char(peek(p)) { advance(p); } }
+    return str_from_raw((*p).data.byte_add(start), (*p).pos - start);
+}
+// A name (`@Name`, `$p`, a map key): an identifier or a quoted string.
+unsafe fn parse_name(p: *mut P) -> String {
+    if peek(p) == 34u8 { return parse_str_raw(p); }
+    let sp: &str = parse_ident_span(p);
+    let mut s: String = String::new();
+    if sp.len() == 0 { let _ = fail(p, "a name expected"); return s; }
+    s.push_str(sp);
+    return s;
+}
+
+// The one place this module takes the container's allocator through a shared
+// reference: the arena allocates behind `&Writ` (its zone is a Cell), so the
+// pointer is only used to reach `allocator` and `writ_alloc_bytes`.
+unsafe fn writ_mut(h: &Writ) -> *mut Writ { return h as *const Writ as *mut Writ; }
+
+// ── numbers ──────────────────────────────────────────────────────────────────
+// A number token's shape, then its value: the token is scanned once and converted
+// by kind (integer / float / decimal / f32).
+struct Num { neg: bool, start: usize, end: usize, int_end: usize, frac_digits: usize,
+             has_dot: bool, has_exp: bool, special: i32, suffix: i32 }
+// special: 0 digits, 1 NaN, 2 inf; suffix: 0 none, 1 m, 2 f32
+
+unsafe fn scan_number(p: *mut P) -> Num {
+    let mut n: Num = Num { neg: false, start: (*p).pos, end: 0, int_end: 0, frac_digits: 0,
+                           has_dot: false, has_exp: false, special: 0, suffix: 0 };
+    if peek(p) == 45u8 { n.neg = true; advance(p); }
+    if kw(p, "NaN") { n.special = 1; }
+    else if kw(p, "inf") { n.special = 2; }
+    else {
+        if !is_digit(peek(p)) { let _ = fail(p, "a value expected"); return n; }
+        while is_digit(peek(p)) { advance(p); }
+        n.int_end = (*p).pos;
+        if peek(p) == 46u8 {
+            n.has_dot = true; advance(p);
+            if !is_digit(peek(p)) { let _ = fail(p, "a digit after the decimal point"); return n; }
+            while is_digit(peek(p)) { advance(p); n.frac_digits = n.frac_digits + 1; }
+        }
+        if peek(p) == 101u8 || peek(p) == 69u8 {
+            n.has_exp = true; advance(p);
+            if peek(p) == 43u8 || peek(p) == 45u8 { advance(p); }
+            if !is_digit(peek(p)) { let _ = fail(p, "a digit in the exponent"); return n; }
+            while is_digit(peek(p)) { advance(p); }
+        }
+    }
+    n.end = (*p).pos;
+    if peek(p) == 109u8 && !is_ident_char(peek_at(p, 1)) { advance(p); n.suffix = 1; }
+    else if peek(p) == 102u8 && peek_at(p, 1) == 51u8 && peek_at(p, 2) == 50u8 && !is_ident_char(peek_at(p, 3)) {
+        advance(p); advance(p); advance(p); n.suffix = 2;
+    }
+    if is_ident_char(peek(p)) { let _ = fail(p, "an unknown number suffix"); }
+    return n;
+}
+
+// The magnitude of the digits in [from, to), skipping a '.', or None past u64.
+unsafe fn digits_u64(p: *mut P, from: usize, to: usize) -> Option<u64> {
+    let mut v: u64 = 0u64;
+    let mut i: usize = from;
+    while i < to {
+        let c: u8 = *(*p).data.byte_add(i);
+        if c != 46u8 {
+            let d: u64 = (c - 48u8) as u64;
+            if v > (18446744073709551615u64 - d) / 10u64 { return Option::None; }
+            v = v * 10u64 + d;
+        }
+        i = i + 1;
+    }
+    return Option::Some(v);
+}
+
+unsafe fn num_f64(p: *mut P, n: &Num) -> f64 {
+    if n.special == 1 { return 0.0f64 / 0.0f64; }
+    if n.special == 2 { return if n.neg { -1.0f64 / 0.0f64 } else { 1.0f64 / 0.0f64 }; }
+    let tok: &str = str_from_raw((*p).data.byte_add(n.start), n.end - n.start);
+    return f64_from_str(tok).unwrap_or(0.0f64);
+}
+unsafe fn num_f32(p: *mut P, n: &Num) -> f32 {
+    if n.special != 0 { return num_f64(p, n) as f32; }
+    let tok: &str = str_from_raw((*p).data.byte_add(n.start), n.end - n.start);
+    return f32_from_str(tok).unwrap_or(0.0f32);
+}
+
+// An integer token as a signed value in [-2^63, 2^64): (negative?, magnitude).
+// `ok` false past that range.
+struct IntVal { ok: bool, neg: bool, mag: u64 }
+unsafe fn num_int(p: *mut P, n: &Num) -> IntVal {
+    let digits_from: usize = if n.neg { n.start + 1 } else { n.start };
+    match digits_u64(p, digits_from, n.end) {
+        Option::None => { return IntVal { ok: false, neg: n.neg, mag: 0u64 }; }
+        Option::Some(m) => {
+            if n.neg && m > 9223372036854775808u64 { return IntVal { ok: false, neg: true, mag: m }; }
+            return IntVal { ok: true, neg: n.neg && m != 0u64, mag: m };
+        }
+    }
+}
+fn is_integer(n: &Num) -> bool { return n.special == 0 && !n.has_dot && !n.has_exp && n.suffix == 0; }
+
+unsafe fn parse_number(h: &Writ, p: *mut P) -> WAny {
+    let n: Num = scan_number(p);
+    if (*p).err { return WAny::null(); }
+    let hp: *mut Writ = writ_mut(h);
+    let ap: *mut WritZone = hp.allocator.get();
+    if n.suffix == 1 {                                     // decimal
+        if n.special != 0 || n.has_exp { return fail(p, "a decimal has digits only, no exponent"); }
+        let digits_from: usize = if n.neg { n.start + 1 } else { n.start };
+        match digits_u64(p, digits_from, n.end) {
+            Option::None => { return fail(p, "a decimal coefficient past u64"); }
+            Option::Some(c) => {
+                if n.frac_digits > 4095 { return fail(p, "a decimal scale past 4095"); }
+                return h.decimal(c, n.frac_digits as u32, n.neg);
+            }
+        }
+    }
+    if n.suffix == 2 { return box_f32(ap, num_f32(p, &n)); }
+    if !is_integer(&n) { return h.float(num_f64(p, &n)); }
+    let iv: IntVal = num_int(p, &n);
+    if !iv.ok { return h.float(num_f64(p, &n)); }   // past i64 and u64: an f64, as serde_json
+    if iv.neg {
+        if iv.mag == 9223372036854775808u64 { return h.int(-9223372036854775807i64 - 1i64); }
+        return h.int(0i64 - (iv.mag as i64));
+    }
+    if iv.mag <= 9223372036854775807u64 { return h.int(iv.mag as i64); }
+    return box_u64(ap, iv.mag);
+}
+
+// ── typed containers ─────────────────────────────────────────────────────────
+fn elem_width(tc: u64) -> i64 {
+    if tc == 2101u64 || tc == 2105u64 { return 1i64; }
+    if tc == 2102u64 || tc == 2106u64 { return 2i64; }
+    if tc == 2103u64 || tc == 2107u64 || tc == 2109u64 { return 4i64; }
+    return 8i64;
+}
+// The range of an integer element or key type: [lo_neg-mag .. hi].
+fn type_hi(tc: u64) -> u64 {
+    if tc == 2101u64 { return 255u64; } if tc == 2102u64 { return 65535u64; }
+    if tc == 2103u64 || tc == 3102u64 { return 4294967295u64; } if tc == 2104u64 || tc == 3104u64 { return 18446744073709551615u64; }
+    if tc == 2105u64 { return 127u64; } if tc == 2106u64 { return 32767u64; }
+    if tc == 2107u64 || tc == 3101u64 { return 2147483647u64; }
+    return 9223372036854775807u64;
+}
+fn type_neg_mag(tc: u64) -> u64 {
+    if tc == 2105u64 { return 128u64; } if tc == 2106u64 { return 32768u64; }
+    if tc == 2107u64 || tc == 3101u64 { return 2147483648u64; }
+    if tc == 2108u64 || tc == 3103u64 { return 9223372036854775808u64; }
+    return 0u64;
+}
+// An integer token checked against type `tc`, as its two's-complement u64 word.
+unsafe fn typed_int(p: *mut P, tc: u64) -> u64 {
+    skip_ws(p);
+    let n: Num = scan_number(p);
+    if (*p).err { return 0u64; }
+    if !is_integer(&n) { let _ = fail(p, "an integer expected"); return 0u64; }
+    let iv: IntVal = num_int(p, &n);
+    if !iv.ok || (iv.neg && iv.mag > type_neg_mag(tc)) || (!iv.neg && iv.mag > type_hi(tc)) {
+        let _ = fail(p, "an integer outside its type's range"); return 0u64;
+    }
+    return if iv.neg { (!iv.mag) + 1u64 } else { iv.mag };   // two's complement, no overflow
+}
+
+unsafe fn typed_type(p: *mut P) -> u64 {
+    if kw(p, "I8") { return 2105u64; } if kw(p, "U8") { return 2101u64; }
+    if kw(p, "I16") { return 2106u64; } if kw(p, "U16") { return 2102u64; }
+    if kw(p, "I32") { return 2107u64; } if kw(p, "U32") { return 2103u64; }
+    if kw(p, "I64") { return 2108u64; } if kw(p, "U64") { return 2104u64; }
+    if kw(p, "F32") { return 2109u64; } if kw(p, "F64") { return 2110u64; }
+    return 0u64;
+}
+
+unsafe fn store_word(slot: i64, val: WAny) {
+    let w: i64 = val.raw();
+    if w == 0i64 || (w & 1i64) == 1i64 { *(slot as *mut i64) = w; } else { *(slot as *mut i64) = w - slot; }
+}
+
+unsafe fn parse_typed_array(h: &Writ, p: *mut P, tc: u64) -> WAny {
+    let hp: *mut Writ = writ_mut(h);
+    let ap: *mut WritZone = hp.allocator.get();
+    if !expect(p, 91u8, "a '[' after the element type") { return WAny::null(); }
+    let mut words: Vec<u64> = Vec::new();
+    skip_ws(p);
+    if peek(p) != 93u8 {
+        loop {
+            if tc == 2109u64 || tc == 2110u64 {
+                skip_ws(p);
+                let n: Num = scan_number(p);
+                if (*p).err { return WAny::null(); }
+                if n.suffix != 0 { return fail(p, "an element of a float array has no suffix"); }
+                if tc == 2109u64 { words.push(f32_to_bits(num_f32(p, &n)) as u64); }
+                else { words.push(f64_to_bits(num_f64(p, &n))); }
+            } else {
+                let w: u64 = typed_int(p, tc);
+                if (*p).err { return WAny::null(); }
+                words.push(w);
+            }
+            skip_ws(p);
+            if peek(p) == 44u8 { advance(p); continue; }
+            break;
+        }
+    }
+    if !expect(p, 93u8, "a ',' or ']' in a typed array") { return WAny::null(); }
+    let n2: i64 = words.len() as i64;
+    let w2: i64 = elem_width(tc);
+    let mut buf: i64 = 0i64;
+    if n2 > 0i64 {
+        buf = writ_alloc_bytes(hp, n2 * w2) as i64;
+        let mut i: i64 = 0i64;
+        while i < n2 {
+            let x: u64 = words.get(i as usize);
+            if w2 == 1i64 { *((buf + i) as *mut u8) = x as u8; }
+            else if w2 == 2i64 { *((buf + i * 2i64) as *mut u16) = x as u16; }
+            else if w2 == 4i64 { *((buf + i * 4i64) as *mut u32) = x as u32; }
+            else { *((buf + i * 8i64) as *mut u64) = x; }
+            i = i + 1i64;
+        }
+    }
+    let hdr: *mut u8 = alloc_tagged(ap, 24i64, tc);
+    *(hdr as *mut u64) = n2 as u64;
+    *(((hdr as i64) + 8i64) as *mut u64) = n2 as u64;
+    let df: i64 = (hdr as i64) + 16i64;
+    if buf == 0i64 { *(df as *mut i64) = 0i64; } else { *(df as *mut i64) = buf - df; }
+    return WAny::ref_to(hdr as *const u8);
+}
+
+unsafe fn parse_typed_map(h: &Writ, p: *mut P, mtc: u64, depth: i64) -> WAny {
+    let hp: *mut Writ = writ_mut(h);
+    let ap: *mut WritZone = hp.allocator.get();
+    if !expect(p, 123u8, "a '{' after the key type") { return WAny::null(); }
+    let mut keys: Vec<u64> = Vec::new();
+    let mut vals: Vec<WAny> = Vec::new();
+    skip_ws(p);
+    if peek(p) != 125u8 {
+        loop {
+            let k: u64 = typed_int(p, mtc);
+            if (*p).err { return WAny::null(); }
+            let mut j: usize = 0;
+            while j < keys.len() { if keys.get(j) == k { return fail(p, "a key twice"); } j = j + 1; }
+            if !expect(p, 58u8, "a ':' after the key") { return WAny::null(); }
+            let v: WAny = parse_value(h, p, depth + 1i64);
+            if (*p).err { return WAny::null(); }
+            keys.push(k); vals.push(v);
+            skip_ws(p);
+            if peek(p) == 44u8 { advance(p); continue; }
+            break;
+        }
+    }
+    if !expect(p, 125u8, "a ',' or '}' in a typed map") { return WAny::null(); }
+    let n: i64 = keys.len() as i64;
+    let kwid: i64 = if mtc == 3101u64 || mtc == 3102u64 { 4i64 } else { 8i64 };
+    let mut kbuf: i64 = 0i64;
+    let mut vbuf: i64 = 0i64;
+    if n > 0i64 {
+        kbuf = writ_alloc_bytes(hp, n * kwid) as i64;
+        vbuf = writ_alloc_bytes(hp, n * 8i64) as i64;
+        let mut i: i64 = 0i64;
+        while i < n {
+            if kwid == 4i64 { *((kbuf + i * 4i64) as *mut u32) = keys.get(i as usize) as u32; }
+            else { *((kbuf + i * 8i64) as *mut u64) = keys.get(i as usize); }
+            store_word(vbuf + i * 8i64, vals.get(i as usize));
+            i = i + 1i64;
+        }
+    }
+    let hdr: *mut u8 = alloc_tagged(ap, 32i64, mtc);
+    *(hdr as *mut i64) = n;
+    *(((hdr as i64) + 8i64) as *mut i64) = n;
+    let kf: i64 = (hdr as i64) + 16i64;
+    let vf: i64 = (hdr as i64) + 24i64;
+    if kbuf == 0i64 { *(kf as *mut i64) = 0i64; *(vf as *mut i64) = 0i64; }
+    else { *(kf as *mut i64) = kbuf - kf; *(vf as *mut i64) = vbuf - vf; }
+    return WAny::ref_to(hdr as *const u8);
+}
+
+// `{k: v, ..}` with small integer keys below `limit`: a tiny map's or a row's body.
+unsafe fn parse_int_keyed(h: &Writ, p: *mut P, depth: i64, limit: u64, keys: &mut Vec<u64>, vals: &mut Vec<WAny>) {
+    if !expect(p, 123u8, "a '{'") { return; }
+    skip_ws(p);
+    if peek(p) == 125u8 { advance(p); return; }
+    loop {
+        let k: u64 = typed_int(p, 2104u64);
+        if (*p).err { return; }
+        if k >= limit { let _ = fail(p, "a key outside its range"); return; }
+        let mut j: usize = 0;
+        while j < keys.len() { if keys.get(j) == k { let _ = fail(p, "a key twice"); return; } j = j + 1; }
+        if !expect(p, 58u8, "a ':' after the key") { return; }
+        let v: WAny = parse_value(h, p, depth + 1i64);
+        if (*p).err { return; }
+        keys.push(k); vals.push(v);
+        skip_ws(p);
+        if peek(p) == 44u8 { advance(p); continue; }
+        break;
+    }
+    let _ = expect(p, 125u8, "a ',' or '}'");
+}
+
+unsafe fn parse_typed(h: &Writ, p: *mut P, depth: i64) -> WAny {
+    advance(p);                                   // '<'
+    skip_ws(p);
+    if kw(p, "Varchar") {
+        skip_ws(p);
+        if peek(p) == 44u8 { advance(p); skip_ws(p); if !kw(p, "AnyVal") { return fail(p, "AnyVal expected"); } }
+        if !expect(p, 62u8, "a '>'") { return WAny::null(); }
+        skip_ws(p);
+        if peek(p) != 123u8 { return fail(p, "a '{' after <Varchar>"); }
+        return parse_value(h, p, depth + 1i64);
+    }
+    if kw(p, "Tiny") {
+        skip_ws(p);
+        let mut scode: u64 = 0u64;
+        if is_digit(peek(p)) { scode = typed_int(p, 2104u64); if (*p).err { return WAny::null(); } }
+        if !expect(p, 62u8, "a '>' after the scode code") { return WAny::null(); }
+        let mut keys: Vec<u64> = Vec::new();
+        let mut vals: Vec<WAny> = Vec::new();
+        parse_int_keyed(h, p, depth, 52u64, &mut keys, &mut vals);
+        if (*p).err { return WAny::null(); }
+        let t: &mut WMap<Wu6, WAny> = h.tinymap(if keys.len() == 0 { 1i64 } else { keys.len() as i64 });
+        t.set_schema_type_code(scode);
+        let mut i: usize = 0;
+        while i < keys.len() { t.set(keys.get(i) as u8, vals.get(i)); i = i + 1; }
+        return WAny::from(&*t);
+    }
+    if kw(p, "Ordered") {                         // `<Ordered> {..}` / `<Ordered pg> {..}` (WOrdMap)
+        skip_ws(p);
+        let pg: bool = kw(p, "pg");
+        if !expect(p, 62u8, "a '>' after Ordered") { return WAny::null(); }
+        skip_ws(p);
+        if peek(p) != 123u8 { return fail(p, "a '{' after <Ordered>"); }
+        advance(p);
+        // The text's order, a key twice refused right after its value; with pg, jsonb's
+        // order (each key at its place, the last of a key wins).
+        let m: &mut WOrdMap = h.ordmap(4i64, pg);
+        skip_ws(p);
+        if peek(p) != 125u8 {
+            loop {
+                skip_ws(p);
+                let key: String = parse_name(p);
+                if (*p).err { return WAny::null(); }
+                if !expect(p, 58u8, "a ':' after the key") { return WAny::null(); }
+                let val: WAny = parse_value(h, p, depth + 1i64);
+                if (*p).err { return WAny::null(); }
+                if !pg && m.contains(key.as_str()) { return fail(p, "a key twice"); }
+                m.set(key.as_str(), val);
+                skip_ws(p);
+                if peek(p) == 44u8 { advance(p); continue; }
+                break;
+            }
+        }
+        if !expect(p, 125u8, "a ',' or '}' in a map") { return WAny::null(); }
+        return WAny::from(&*m);
+    }
+    if kw(p, "ExtRef") {                          // `<ExtRef> [arena, object]` (ADR 0062 U9)
+        if !expect(p, 62u8, "a '>' after ExtRef") { return WAny::null(); }
+        if !expect(p, 91u8, "a '[' after <ExtRef>") { return WAny::null(); }
+        let aid: u64 = typed_int(p, 2103u64);
+        if (*p).err { return WAny::null(); }
+        if aid > 0xFFFFFFu64 { return fail(p, "an external ref's arena id is 24 bits"); }
+        if !expect(p, 44u8, "a ','") { return WAny::null(); }
+        let oid: u64 = typed_int(p, 2103u64);
+        if (*p).err { return WAny::null(); }
+        if !expect(p, 93u8, "a ']'") { return WAny::null(); }
+        return WAny::external_ref(aid as u32, oid as u32);
+    }
+    if kw(p, "Row") {
+        if !expect(p, 62u8, "a '>' after Row") { return WAny::null(); }
+        let mut keys: Vec<u64> = Vec::new();
+        let mut vals: Vec<WAny> = Vec::new();
+        parse_int_keyed(h, p, depth, 65535u64, &mut keys, &mut vals);
+        if (*p).err { return WAny::null(); }
+        let mut span: i64 = 0i64;
+        let mut i: usize = 0;
+        while i < keys.len() { if (keys.get(i) as i64) + 1i64 > span { span = (keys.get(i) as i64) + 1i64; } i = i + 1; }
+        let mut b: WRowBuilder = h.row_builder(span);
+        i = 0;
+        while i < keys.len() { b.set(keys.get(i) as i64, vals.get(i)); i = i + 1; }
+        return WAny::from(&*h.row_finish(&b));
+    }
+    let tc: u64 = typed_type(p);
+    if tc == 0u64 { return fail(p, "an element type expected"); }
+    skip_ws(p);
+    if peek(p) == 44u8 {                          // ', AnyVal' — a typed map
+        advance(p); skip_ws(p);
+        if !kw(p, "AnyVal") { return fail(p, "AnyVal expected"); }
+        if !expect(p, 62u8, "a '>'") { return WAny::null(); }
+        let mtc: u64 = if tc == 2107u64 { 3101u64 } else if tc == 2103u64 { 3102u64 }
+                       else if tc == 2108u64 { 3103u64 } else if tc == 2104u64 { 3104u64 } else { 0u64 };
+        if mtc == 0u64 { return fail(p, "a typed map's key is I32, U32, I64 or U64"); }
+        return parse_typed_map(h, p, mtc, depth);
+    }
+    if !expect(p, 62u8, "a '>'") { return WAny::null(); }
+    skip_ws(p);
+    if peek(p) == 123u8 {                         // `<K> {..}`: the short spelling of `<K, AnyVal> {..}`
+        let mtc2: u64 = if tc == 2107u64 { 3101u64 } else if tc == 2103u64 { 3102u64 }
+                        else if tc == 2108u64 { 3103u64 } else if tc == 2104u64 { 3104u64 } else { 0u64 };
+        if mtc2 == 0u64 { return fail(p, "a typed map's key is I32, U32, I64 or U64"); }
+        return parse_typed_map(h, p, mtc2, depth);
+    }
+    return parse_typed_array(h, p, tc);
+}
+
+// `@Name(params)? = value`: the cursor is on '@'.
+unsafe fn parse_tv_prefix(h: &Writ, p: *mut P, depth: i64) -> WAny {
+    advance(p);                                   // '@'
+    let name: String = parse_name(p);
+    if (*p).err { return WAny::null(); }
+    let mut params_arr: [i64; 32] = [0; 32];
+    let mut n_params: usize = 0;
+    let had_parens: bool = parse_params(h, p, depth, &mut params_arr, &mut n_params);
+    if (*p).err { return WAny::null(); }
+    if !expect(p, 61u8, "a '=' and the typed value's init") { return WAny::null(); }
+    let init: WAny = parse_value(h, p, depth + 1i64);
+    if (*p).err { return WAny::null(); }
+    let v: WAny = tv_build(h, name.as_str(), params_arr, n_params, had_parens, init);
+    if v.is_null() { return fail(p, "a typed value its type refuses"); }
+    return v;
+}
+
+// `(v, ..)` after a typed value's name; false when there are no parentheses.
+unsafe fn parse_params(h: &Writ, p: *mut P, depth: i64, arr: &mut [i64; 32], n: &mut usize) -> bool {
+    skip_ws(p);
+    if peek(p) != 40u8 { return false; }
+    advance(p);
+    skip_ws(p);
+    if peek(p) == 41u8 { advance(p); return true; }
+    loop {
+        let v: WAny = parse_value(h, p, depth + 1i64);
+        if (*p).err { return true; }
+        if *n >= 32 { let _ = fail(p, "more than 32 parameters"); return true; }
+        arr[*n] = v.raw();
+        *n = *n + 1;
+        skip_ws(p);
+        if peek(p) == 44u8 { advance(p); continue; }
+        break;
+    }
+    let _ = expect(p, 41u8, "a ',' or ')' in the parameters");
+    return true;
+}
+
+// Build + validate the WTypedValue (shared by prefix and postfix forms).
+unsafe fn tv_build(h: &Writ, name: &str, params_arr: [i64; 32], n_params: usize,
+                   had_parens: bool, init: WAny) -> WAny {
+    // @Decimal(P,S): exactly two canonical ints, S <= P, string init that
+    // parses as a decimal with digits <= P and scale <= S.
+    if str_eq(name, "Decimal") {
+        if n_params != 2 { return WAny::ref_to(0i64 as *const u8); }
+        let pv: WAny = WAny::Pod(params_arr[0] as u64);
+        let sv: WAny = WAny::Pod(params_arr[1] as u64);
+        if (params_arr[0] & 1i64) != 1i64 || (params_arr[1] & 1i64) != 1i64 {
+            return WAny::ref_to(0i64 as *const u8);    // non-inline-int params
+        }
+        if !pv.is_int() || !sv.is_int() { return WAny::ref_to(0i64 as *const u8); }
+        let prec: i64 = pv.as_i64();
+        let scl:  i64 = sv.as_i64();
+        if prec <= 0i64 || scl < 0i64 || scl > prec { return WAny::ref_to(0i64 as *const u8); }
+        if !init.is_string() { return WAny::ref_to(0i64 as *const u8); }
+        let istr: &WString = &*(init.resolve() as *const WString);
+        let d: WAny = hdec_from_str(h, istr.as_str());
+        if d.is_null() { return WAny::ref_to(0i64 as *const u8); }
+        if (d.as_decimal().scale() as i64) > scl { return WAny::ref_to(0i64 as *const u8); }
+    }
+    let mut params: WAny = WAny::ref_to(0i64 as *const u8);
+    if n_params > 0 {
+        let pa: &mut WArray<WAny> = h.array(if n_params < 8 { 8i64 } else { n_params as i64 });
+        let mut i: usize = 0;
+        while i < n_params {
+            let w: i64 = params_arr[i];
+            let hv: WAny = if w == 0i64 { WAny::ref_to(0i64 as *const u8) }
+                           else if (w & 1i64) == 1i64 { WAny::Pod(w as u64) }
+                           else { unsafe { WAny::ref_to(w as *const u8) } };
+            pa.push(hv);
+            i = i + 1;
+        }
+        let pap: *const WArray<WAny> = pa as *const WArray<WAny>;
+        params = WAny::ref_to(pap as *const u8);
+    }
+    return h.typed_value(name, params, init);
+}
+
+unsafe fn parse_value(h: &Writ, p: *mut P, depth: i64) -> WAny {
+    skip_ws(p);
+    if depth > WRIT_PARSE_MAX_DEPTH { return fail(p, "nesting deeper than 512"); }
+    let c: u8 = peek(p);
+    if at_end(p) { return fail(p, "a value expected"); }
+    if c == 60u8 { return parse_typed(h, p, depth); }      // <
+    if c == 64u8 { return parse_tv_prefix(h, p, depth); }  // @
+    if c == 36u8 {                                          // $  parameter
+        advance(p);
+        let name: String = parse_name(p);
+        if (*p).err { return WAny::null(); }
+        skip_ws(p);
+        let mut val: WAny = WAny::null();
+        if peek(p) == 61u8 {
+            advance(p);
+            val = parse_value(h, p, depth + 1i64);
+            if (*p).err { return WAny::null(); }
+        }
+        return h.parameter(name.as_str(), val);
+    }
+    if c == 123u8 {                                         // {  map
+        advance(p);
+        let m: &mut WMap<WString, WAny> = h.map(8i64);
+        skip_ws(p);
+        if peek(p) == 125u8 { advance(p); return WAny::from(&*m); }
+        loop {
+            skip_ws(p);
+            let key: String = parse_name(p);
+            if (*p).err { return WAny::null(); }
+            if !expect(p, 58u8, "a ':' after the key") { return WAny::null(); }
+            let val: WAny = parse_value(h, p, depth + 1i64);
+            if (*p).err { return WAny::null(); }
+            let before: i64 = m.len();
+            m.set(key.as_str(), val);
+            if m.len() != before + 1i64 { return fail(p, "a key twice"); }
+            skip_ws(p);
+            if peek(p) == 44u8 { advance(p); continue; }
+            break;
+        }
+        if !expect(p, 125u8, "a ',' or '}' in a map") { return WAny::null(); }
+        return WAny::from(&*m);
+    }
+    if c == 91u8 {                                          // [  array
+        advance(p);
+        let a: &mut WArray<WAny> = h.array(8i64);
+        skip_ws(p);
+        if peek(p) == 93u8 { advance(p); return WAny::from(&*a); }
+        loop {
+            let val: WAny = parse_value(h, p, depth + 1i64);
+            if (*p).err { return WAny::null(); }
+            a.push(val);
+            skip_ws(p);
+            if peek(p) == 44u8 { advance(p); continue; }
+            break;
+        }
+        if !expect(p, 93u8, "a ',' or ']' in an array") { return WAny::null(); }
+        return WAny::from(&*a);
+    }
+    if c == 34u8 {                                          // "  string
+        let s: String = parse_str_raw(p);
+        if (*p).err { return WAny::null(); }
+        let sval: WAny = WAny::from(h.wstring(s.as_str()));
+        skip_ws(p);
+        if peek(p) == 64u8 {                                // "init"@Type(params): the older postfix form
+            advance(p);
+            let name: String = parse_name(p);
+            if (*p).err { return WAny::null(); }
+            let mut params_arr: [i64; 32] = [0; 32];
+            let mut n_params: usize = 0;
+            let had_parens: bool = parse_params(h, p, depth, &mut params_arr, &mut n_params);
+            if (*p).err { return WAny::null(); }
+            let v: WAny = tv_build(h, name.as_str(), params_arr, n_params, had_parens, sval);
+            if v.is_null() { return fail(p, "a typed value its type refuses"); }
+            return v;
+        }
+        return sval;
+    }
+    if kw(p, "true") { return WAny::from(true); }
+    if kw(p, "false") { return WAny::from(false); }
+    if kw(p, "null") { return WAny::null(); }
+    return parse_number(h, p);
+}
+
+/// Parses SDN `text` into a document rooted in `h`, or the position and reason it
+/// is refused. Strict: one value, nothing after it but whitespace.
+pub fn writ_parse(h: &Writ, text: &str) -> Result<WAny, WritParseError> {
+    unsafe {
+        let mut p: P = P { data: text.as_ptr(), len: text.len(), pos: 0, err: false, epos: 0, emsg: "" };
+        let pp: *mut P = &mut p as *mut P;
+        let v: WAny = parse_value(h, pp, 0i64);
+        if !p.err { skip_ws(pp); if !at_end(pp) { let _ = fail(pp, "text after the value"); } }
+        if p.err { return Result::Err(WritParseError { pos: p.epos, msg: p.emsg }); }
+        return Result::Ok(v);
+    }
+}
+
+/// Parses SDN `text` into a document rooted in `h`. Panics with the position and
+/// reason on a malformed text; `writ_parse` returns them instead.
+pub fn parse(h: &Writ, text: &str) -> WAny {
+    match writ_parse(h, text) {
+        Result::Ok(v) => { return v; }
+        Result::Err(e) => {
+            let mut m: String = String::new();
+            m.push_str("mem.writ.parse: ");
+            m.push_str(e.msg);
+            m.push_str(" at byte ");
+            m.push_str(e.pos.to_string().as_str());
+            panic(m.as_str());
+        }
+    }
+}
+
+/// Parses `text` into a fresh, OWNED `Writ` container and stamps it as the root.
+/// On a malformed text the root is null: check `h.root().is_null()` (or call
+/// `writ_parse` for the position and reason).
+pub fn parse_writ(text: &str) -> Writ {
+    let h: Writ = writ_new(4096i64);
+    match writ_parse(&h, text) {
+        Result::Ok(root) => { h.set_root(root); }
+        Result::Err(_) => {}
+    }
+    return h;
+}

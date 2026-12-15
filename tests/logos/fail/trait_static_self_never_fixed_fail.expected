@@ -1,0 +1,1 @@
+cannot call associated function `RowKey::rk_decode` on trait without specifying the corresponding `impl` type (E0790)

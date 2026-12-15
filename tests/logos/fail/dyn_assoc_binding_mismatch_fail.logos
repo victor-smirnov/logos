@@ -1,0 +1,7 @@
+// `&C` at `&dyn P<Out = i32>` with `C::Out = i64`: rustc E0271 (it was admitted, and read an i64 as an i32).
+package dyn_assoc_binding_mismatch_fail;
+trait P { type Out; fn get(&self) -> Self::Out; }
+struct C { n: i64 }
+impl P for C { type Out = i64; fn get(&self) -> i64 { return self.n; } }
+fn one(p: &dyn P<Out = i32>) -> i32 { return p.get(); }
+fn main() -> i32 { let c = C { n: 2 }; return one(&c); }

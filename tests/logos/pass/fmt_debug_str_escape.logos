@@ -9,15 +9,15 @@ use logos.lang.str;
 
 fn scan(out: &String) -> i32 {
     let p: *const u8 = out.as_str().as_ptr();
-    let n: i64 = out.len();
+    let n: usize = out.len();
     let mut has_backslash: bool = false;
     let mut has_raw_nl: bool = false;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < n {
         let c: u8 = unsafe { *(p.add(i)) };
         if c == 92u8 { has_backslash = true; }   // '\'
         if c == 10u8 { has_raw_nl = true; }       // raw newline
-        i = i + 1i64;
+        i = i + 1;
     }
     if !has_backslash { return 1i32; }   // must have escaped the newline
     if has_raw_nl     { return 2i32; }   // must not contain a raw newline

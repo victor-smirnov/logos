@@ -13,7 +13,7 @@
 //   only the read-modify-write compound path through a conditional index_mut
 //   return mis-targets. Silent. Intersection: operator-overload Index/IndexMut
 //   × compound-assign × conditional-return place.
-package t08_index_compound_assign;
+package t08_index_compound_assign; use logos.lang.ops;
 
 struct Grid { a: i64, b: i64 }
 

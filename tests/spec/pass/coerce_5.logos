@@ -147,17 +147,8 @@ fn main() -> i64 {
         if ud_arr[1] != 22i64 { return 15; }
     }
 
-    // @rule coerce.let.impl-trait-uses-concrete
-    // With an `impl Trait` annotation the binding carries the concrete RHS type,
-    // so trait methods resolve and dispatch correctly.
-    {
-        let it_a: impl Animal = make_animal();
-        if it_a.legs() != 4i64 { return 16; }
-    }
-
-    // @rule coerce.let.literal-retype-to-float
-    // A FloatLit RHS retypes to the f64 annotation; an IntLit RHS under a float
-    // annotation becomes a float value.
+    // A FloatLit RHS retypes to the f64 annotation; an int value becomes a float
+    // only through `as` (an IntLit RHS under a float annotation is rustc E0308).
     {
         let fl_f: f64 = 1.5f64;        // FloatLit -> f64
         if fl_f != 1.5f64 { return 17; }

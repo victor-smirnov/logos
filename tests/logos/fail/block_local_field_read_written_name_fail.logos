@@ -1,0 +1,7 @@
+package block_local_field_read_written_name_fail;
+fn main() -> i32 {
+    struct W { x: i32 }
+    let w = W { x: 1 };
+    let y: i32 = w.zz;
+    return y;
+}

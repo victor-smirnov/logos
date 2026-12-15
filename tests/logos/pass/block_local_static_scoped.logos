@@ -1,0 +1,20 @@
+package block_local_static_scoped;
+fn count<T>(x: T) -> i32 {
+    static mut C: i32 = 0;
+    unsafe { C += 1; return C; }
+}
+fn other() -> i32 {
+    static mut C: i32 = 100;
+    unsafe { C += 1; return C; }
+}
+fn main() -> i32 {
+    count(1);
+    count(true);
+    let a = count(2u8);
+    let b = other();
+    if true {
+        static mut C: i32 = 10;
+        unsafe { C += 5; return a + b + C; }
+    }
+    return 0;
+}

@@ -12,10 +12,10 @@ fn main() -> i32 {
     let a: Sq = Sq { s: 3i64 };
     let b: Sq = Sq { s: 4i64 };
     let arr: [&dyn Sh; 2] = [&a, &b];
-    if arr[0i64].area() + arr[1i64].area() != 25i64 { return 1i32; }
+    if arr[0].area() + arr[1].area() != 25i64 { return 1i32; }
     let r1: Rect = Rect { w: 2i64, h: 5i64 };
     let r2: Rect = Rect { w: 3i64, h: 3i64 };
     let arr2: [&dyn Sh; 2] = [&r1, &r2];
-    if arr2[0i64].area() + arr2[1i64].area() != 19i64 { return 2i32; }
+    if arr2[0].area() + arr2[1].area() != 19i64 { return 2i32; }
     return 0i32;
 }

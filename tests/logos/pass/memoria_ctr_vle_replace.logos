@@ -1,0 +1,141 @@
+// ctr_vle_replace — ADR 0027 S11: a value of a bounded map's variable-length
+// column is replaced in its leaf by ONE sized update, priced net of the bytes
+// it replaces, not by a removal and an insert priced as if nothing left. Checks:
+//   * a leaf filled until the next value would split it: each value replaced by
+//     one of the same length, then a shorter one, then grown back, and the tree
+//     stays one leaf (the removal-and-insert price split it at the first);
+//   * 3000 keys over many leaves, 20000 replacements of lengths 1 to 400 against
+//     a model: every value, the count, the tree's own invariants;
+//   * a fork replaces its copy; the frozen parent keeps its values.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.mem.string;
+use logos.mem.collections.vec;
+use logos.lang.option;
+use logos.std.io;
+use logos.std.fmt;
+
+container Vols { kind ordered_map; entry { key: u64, val: str } measure max(key); }
+
+fn ms_of(s: &Rc<dyn Snapshot>) -> &MemorySnapshot { return memory_snapshot_of(&**s); }
+
+fn need(o: Option<Rc<dyn Snapshot>>) -> Rc<dyn Snapshot> {
+    return match o {
+        Option::Some(s) => s,
+        Option::None => { panic("ctr_vle_replace: snapshot not found") }
+    };
+}
+
+// A value of `len` bytes whose content depends on the key and a generation.
+fn val(k: u64, gen: u64, len: u64) -> String {
+    let mut s: String = String::new();
+    let mut i: u64 = 0u64;
+    while i < len { s.push_u8(97u8 + ((k * 31u64 + i * 7u64 + gen * 13u64) % 26u64) as u8); i = i + 1u64; }
+    return s;
+}
+fn val_ok(b: &[u8], k: u64, gen: u64, len: u64) -> bool {
+    if b.len() as u64 != len { return false; }
+    let mut i: u64 = 0u64;
+    while i < len { if b[i as usize] != 97u8 + ((k * 31u64 + i * 7u64 + gen * 13u64) % 26u64) as u8 { return false; } i = i + 1u64; }
+    return true;
+}
+
+fn one_leaf(st: &mut Arc<MemoryStore>) -> i32 {
+    let s: Rc<dyn Snapshot> = store_fork_rc(st);
+    let ms: &MemorySnapshot = ms_of(&s);
+    // how many 200-byte values one leaf holds
+    let mut n: u64 = 0u64;
+    {
+        let mut p = create_ctr::<typeof(Vols)>(&s, 1u64).unwrap();
+        while ms.root_of(1u64).level == 0u32 { n = n + 1u64; p.insert(n, val(n, 0u64, 200u64).as_str()).unwrap(); }
+        n = n - 1u64;
+    }
+    if n < 4u64 { return 10i32; }
+    let mut m = create_ctr::<typeof(Vols)>(&s, 2u64).unwrap();
+    let mut k: u64 = 1u64;
+    while k <= n { m.insert(k, val(k, 0u64, 200u64).as_str()).unwrap(); k = k + 1u64; }
+    if ms.root_of(2u64).level != 0u32 { return 11i32; }
+    // same length
+    k = 1u64;
+    while k <= n { m.insert(k, val(k, 1u64, 200u64).as_str()).unwrap(); k = k + 1u64; }
+    if ms.root_of(2u64).level != 0u32 { return 12i32; }
+    // shorter
+    k = 1u64;
+    while k <= n { m.insert(k, val(k, 2u64, 150u64).as_str()).unwrap(); k = k + 1u64; }
+    if ms.root_of(2u64).level != 0u32 { return 13i32; }
+    // grown back
+    k = 1u64;
+    while k <= n { m.insert(k, val(k, 3u64, 200u64).as_str()).unwrap(); k = k + 1u64; }
+    if ms.root_of(2u64).level != 0u32 || m.size() != n { return 14i32; }
+    k = 1u64;
+    while k <= n { if !val_ok(m.get_or(k), k, 3u64, 200u64) { return 15i32; } k = k + 1u64; }
+    if ms.check_ctr_count(2u64) != 0u64 { return 16i32; }
+    return 0i32;
+}
+
+fn churn(st: &mut Arc<MemoryStore>) -> i32 {
+    let s: Rc<dyn Snapshot> = store_fork_rc(st);
+    let ms: &MemorySnapshot = ms_of(&s);
+    let mut m = create_ctr::<typeof(Vols)>(&s, 3u64).unwrap();
+    let mut gen: Vec<u64> = Vec::new();
+    let mut len: Vec<u64> = Vec::new();
+    let mut k: u64 = 0u64;
+    while k < 3000u64 {
+        let l: u64 = 1u64 + (k * 7919u64) % 400u64;
+        m.insert(k, val(k, 0u64, l).as_str()).unwrap();
+        gen.push(0u64); len.push(l);
+        k = k + 1u64;
+    }
+    let mut i: u64 = 0u64;
+    while i < 20000u64 {
+        let kk: u64 = (i * 2654435761u64) % 3000u64;
+        let l: u64 = 1u64 + (i * 104729u64 + kk) % 400u64;
+        m.insert(kk, val(kk, i + 1u64, l).as_str()).unwrap();
+        gen.set(kk as usize, i + 1u64); len.set(kk as usize, l);
+        i = i + 1u64;
+    }
+    if m.size() != 3000u64 { return 20i32; }
+    k = 0u64;
+    while k < 3000u64 { if !val_ok(m.get_or(k), k, gen.get(k as usize), len.get(k as usize)) { return 21i32; } k = k + 1u64; }
+    if ms.check_ctr_count(3u64) != 0u64 { return 22i32; }
+    // a fork replaces its copy; the frozen parent keeps its values
+    s.commit().unwrap();
+    let v1: u64 = s.snapshot_id();
+    {
+        let f: Rc<dyn Snapshot> = need(store_fork_from(st, v1));
+        let mut fm = open_ctr::<typeof(Vols)>(&f, 3u64).unwrap();
+        k = 0u64;
+        while k < 3000u64 { fm.insert(k, val(k, 99999u64, 37u64).as_str()).unwrap(); k = k + 7u64; }
+        k = 0u64;
+        while k < 3000u64 { if !val_ok(fm.get_or(k), k, 99999u64, 37u64) { return 23i32; } k = k + 7u64; }
+        if ms_of(&f).check_ctr_count(3u64) != 0u64 { return 24i32; }
+    }
+    k = 0u64;
+    while k < 3000u64 { if !val_ok(m.get_or(k), k, gen.get(k as usize), len.get(k as usize)) { return 25i32; } k = k + 1u64; }
+    return 0i32;
+}
+
+fn run_all() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let a: i32 = one_leaf(&mut st);
+    if a != 0i32 { return a; }
+    let b: i32 = churn(&mut st);
+    if b != 0i32 { return b; }
+    println("one full leaf: same, shorter and longer replacements keep one leaf; 20000 replacements over many leaves match the model; a fork's replacements leave its parent alone");
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 { return 0i32; }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL ctr_vle_replace: diagnostic code ");
+    msg.push_i64(code as i64);
+    println(msg.as_str());
+    return 1i32;
+}

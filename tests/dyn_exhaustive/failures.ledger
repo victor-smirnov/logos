@@ -1,0 +1,17 @@
+# failures.ledger — every generated program that does NOT agree with rustc today.
+# Format: <program-id> <verdict> <cluster>   (clusters: CENSUS.md for ADR 0047; F5, N7, W1, W13 are ADR 0052's)
+# program-id: axis values joined by `_` (handle pos mark trait impl origin op),
+# or `neg_<template>` for the refuse tier. One ledger serves all three tiers; a
+# tier checks the rows naming its own programs (full contains smoke).
+# The gate (run_gate.sh) is red on: a failure not listed (NEW), a listed program
+# that now agrees (CLOSED: delete the row in the fixing commit), a changed
+# verdict, a row naming no program. THIS FILE IS MEANT TO SHRINK TO NOTHING.
+# ADR 0052 R1 added impl align16/fnitem/fnptr and op weak/raw/size. Measured on
+# logosc 0.127.0-preview+worktree-agent-a21a4c43c138a3f35-gcc10a212, rustc 1.98.1 (48a229cea):
+# full 1439/1803 agree, refuse 81/81 refused; 364 failures: W1 99, W13 99, F5 60, N7 106. The W1 programs read
+# uninitialised padding (their verdict flips between DIFFERS and CRASH run to run), so R1 lands with R2, which
+# closes all 99: full 1538/1803. R3 W13 closes its 99: full 1637/1803. Rows: F5 60 (R5b), N7 106 (R7).
+# ADR 0052 R5b: dyn Fn* is a trait object; the F5 cluster is closed (37 rows agree), its 23
+# remaining `_size` rows differ only in Option<handle> (16 vs 24): the niche, N7 (R7). full 1674/1803.
+# ADR 0052 R7: Option of a fat pointer is 16 bytes (the null niche of its never-null word); N7 closed, 129 rows. full 1803/1803.
+# ADR 0053 R1: impl gains cl0/clref/clstr (closures as implementors), a set of their own beside the unchanged pre-R1 corpus: smoke 203+112, full 1803+512. Measured on logosc 0.129.0-preview+worktree-agent-a098d66171753b7cf-gd0b06faf: full 2315/2315 agree, refuse 81/81. No rows.

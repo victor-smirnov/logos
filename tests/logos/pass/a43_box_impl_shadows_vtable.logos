@@ -1,0 +1,17 @@
+// ADR 0043 R2: a `Box<T>` impl's method shadows the vtable's on `Box<dyn Tr>` (Rust's probe meets
+// the box before `dyn Tr`), directly and through a bound; `*b` is `dyn Tr` and calls the vtable.
+package t;
+use logos.mem.boxed; use logos.std.fmt;
+trait Sp { fn v(&self) -> i64; }
+struct A { x: i64 }
+impl Sp for A { fn v(&self) -> i64 { return self.x; } }
+impl<T: Sp + ?Sized> Sp for Box<T> { fn v(&self) -> i64 { return (**self).v() + 1; } }
+fn g<T: Sp>(t: &T) -> i64 { return t.v(); }
+fn h<T: Sp + ?Sized>(t: &T) -> i64 { return t.v(); }
+fn main() {
+    let b: Box<dyn Sp> = Box::new(A { x: 5 });
+    let r: &dyn Sp = &*b;
+    println!("{} {} {} {} {}", b.v(), (*b).v(), r.v(), g(&b), h(r));
+    let bb: Box<Box<dyn Sp>> = Box::new(b);
+    println!("{}", bb.v());
+}

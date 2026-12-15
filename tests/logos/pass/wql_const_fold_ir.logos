@@ -14,7 +14,7 @@ package test;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
 use logos.lang.writ.wmap;
-use logos.std.wql.ir;
+use logos.mem.writ.el_ir;
 use logos.std.wql.el;         // OP_* operator ids
 use logos.std.wql.optimize;   // simplify_sexpr
 use logos.lang.str;           // str_eq

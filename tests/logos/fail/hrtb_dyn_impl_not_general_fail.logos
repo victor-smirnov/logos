@@ -1,0 +1,9 @@
+// `impl Keep<'static> for S` holds for one region; `&dyn for<'a> Keep<'a>` needs every one, so the
+// unsize is refused (rustc: "implementation of `Keep` is not general enough"). Admitted, `d.keep(&l)`
+// returned a local's borrow as `&'static i64` (closes squeue hrtb_bound_impl_not_general_admitted).
+package hrtb_dyn_impl_not_general_fail;
+trait Keep<'a> { fn keep(&self, x: &'a i64) -> &'static i64; }
+struct S;
+impl Keep<'static> for S { fn keep(&self, x: &'static i64) -> &'static i64 { return x; } }
+fn mk() -> &'static i64 { let d: &dyn for<'a> Keep<'a> = &S; let l = 41i64; return d.keep(&l); }
+fn main() -> i32 { return *mk() as i32; }

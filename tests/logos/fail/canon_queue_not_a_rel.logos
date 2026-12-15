@@ -1,0 +1,20 @@
+// ADR 0020 §4: a queue is not a rel. Its handle implements no source trait,
+// so a Deem query cannot scan it — it is read as a delta (`Versioned`).
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.lcm.canon.queue;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.lang.rc;
+use logos.lang.result;
+
+use logos.std.wql.wql;
+
+container Events { kind queue; entry { id: u64, amt: i64 } }
+
+pub deem ids(q: &<Events as CtrFamily>::Handle) { from q e select e.id }
+
+fn main() -> i32 { return 0i32; }

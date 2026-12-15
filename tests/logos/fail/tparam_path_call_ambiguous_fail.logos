@@ -1,0 +1,10 @@
+// `T::lk(t)` with `T: A + B`, both declaring `lk`: the path names neither (rustc E0034). It took the first bound's.
+package tparam_path_call_ambiguous_fail;
+use logos.std.fmt;
+trait A { fn lk(&self) -> i64; }
+trait B { fn lk(&self) -> i64; }
+struct S;
+impl A for S { fn lk(&self) -> i64 { 1 } }
+impl B for S { fn lk(&self) -> i64 { 2 } }
+fn go<T: A + B>(t: T) -> i64 { T::lk(&t) }
+fn main() { println!("{}", go(S)); }

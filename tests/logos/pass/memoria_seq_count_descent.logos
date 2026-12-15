@@ -1,0 +1,101 @@
+// memoria_seq_count_descent — ADR 0048 R9.3b: a `count()` answered by the
+// sequence's count reporter costs two ranks whatever the length. Two families
+// with the same declaration hold 12000 and 120000 symbols (σ = 5); each runs
+// the same six count queries (count, rank, range for a frequent and a rare
+// symbol). The answers are checked against an independent model
+// (sandbox/r9/descent_model.py); the cost is asserted by
+// seq_count_descent_gate.sh from callgrind's call edges: per family 12 calls
+// `__seq_count_* -> rank`, and no row producer is entered.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.mem.collections.vec;
+use logos.lang.option;
+use logos.lang.result;
+use logos.lang.arith;
+use logos.lang.panic;
+use logos.mem.string;
+use logos.std.io;
+use logos.std.fmt;
+
+pub container SeqSmall {
+    kind sequence;
+    entry { sym: u8 }
+    alphabet 5;
+}
+
+pub container SeqLarge {
+    kind sequence;
+    entry { sym: u8 }
+    alphabet 5;
+}
+
+pub deem s_count(s: SeqSmall, k: u8)                 { from s r where r.sym == k group by 0i64 aggregate c = count() select c }
+pub deem s_rank(s: SeqSmall, k: u8, p: i64)          { from s r where r.sym == k && r.pos < p group by 0i64 aggregate c = count() select c }
+pub deem s_range(s: SeqSmall, k: u8, a: i64, b: i64) { from s r where r.sym == k && r.pos >= a && r.pos <= b group by 0i64 aggregate c = count() select c }
+pub deem l_count(s: SeqLarge, k: u8)                 { from s r where r.sym == k group by 0i64 aggregate c = count() select c }
+pub deem l_rank(s: SeqLarge, k: u8, p: i64)          { from s r where r.sym == k && r.pos < p group by 0i64 aggregate c = count() select c }
+pub deem l_range(s: SeqLarge, k: u8, a: i64, b: i64) { from s r where r.sym == k && r.pos >= a && r.pos <= b group by 0i64 aggregate c = count() select c }
+
+struct Lcg { s: u64 }
+impl Lcg {
+    fn next(self: &mut Lcg) -> u64 {
+        self.s = wrapping_add::<u64>(wrapping_mul::<u64>(self.s, 6364136223846793005u64), 1442695040888963407u64);
+        return self.s >> 33u64;
+    }
+}
+
+fn gen_sym(x: u64, sigma: u64) -> u64 {
+    if (x >> 10u64) % 500u64 == 0u64 { return sigma - 2u64; }
+    return x % (sigma - 2u64);
+}
+
+fn load(seed: u64, n: u64) -> Vec<u8> {
+    let mut r: Lcg = Lcg { s: seed };
+    let mut v: Vec<u8> = Vec::<u8>::new();
+    let mut i: u64 = 0u64;
+    while i < n { v.push(gen_sym(r.next(), 5u64) as u8); i = i + 1u64; }
+    return v;
+}
+
+fn rows<T, E>(r: Result<Vec<T>, E>) -> Vec<T> {
+    return match r { Result::Ok(v) => v, Result::Err(_e) => { panic("deem query failed"); } };
+}
+
+fn one(v: &Vec<i64>) -> String {
+    if v.len() == 0 { return String::from("none"); }
+    if v.len() != 1 { panic("a constant-key count gave more than one row"); }
+    return format!("{}", v.get(0usize));
+}
+
+fn main() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut a = create_ctr::<typeof(SeqSmall)>(&snap, 1u64).unwrap();
+    a.insert(0u64, &load(31u64, 12000u64)).unwrap();
+    let mut b = create_ctr::<typeof(SeqLarge)>(&snap, 2u64).unwrap();
+    b.insert(0u64, &load(37u64, 120000u64)).unwrap();
+    let ks: [u8; 2] = [0u8, 3u8];
+    let na: i64 = a.size() as i64;
+    let mut q: usize = 0usize;
+    while q < 2usize {
+        let k: u8 = ks[q];
+        println!("small {}: count {} rank {} range {}", k, one(&rows(s_count(&a, k))),
+                 one(&rows(s_rank(&a, k, na / 2i64))), one(&rows(s_range(&a, k, na / 3i64, 2i64 * na / 3i64))));
+        q = q + 1usize;
+    }
+    let nb: i64 = b.size() as i64;
+    q = 0usize;
+    while q < 2usize {
+        let k: u8 = ks[q];
+        println!("large {}: count {} rank {} range {}", k, one(&rows(l_count(&b, k))),
+                 one(&rows(l_rank(&b, k, nb / 2i64))), one(&rows(l_range(&b, k, nb / 3i64, 2i64 * nb / 3i64))));
+        q = q + 1usize;
+    }
+    return 0i32;
+}

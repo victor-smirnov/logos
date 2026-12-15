@@ -29,8 +29,8 @@ impl K {
 
 pub fn ok<'a>(k: &K, p: &'a str) -> &'a str {
     let o: String = String::from("hello");
-    let n: i64 = o.len();
-    if n == 0i64 { return ""; }
+    let n: usize = o.len();
+    if n == 0 { return ""; }
     return k.thru(p);
 }
 
@@ -47,7 +47,7 @@ pub fn view() -> &'static str {
 
 fn main() -> i32 {
     let k: K = K { z: 1i64 };
-    if ok(&k, "xyz").len() != 3i64 { return 1i32; }
-    if view().len() != 4i64 { return 2i32; }
+    if ok(&k, "xyz").len() != 3 { return 1i32; }
+    if view().len() != 4 { return 2i32; }
     return 0i32;
 }

@@ -6,10 +6,10 @@ fn classify(n: i32) -> i32 {
     if n < 10 { return 1; }
     return 2;
 }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: i32 = classify(-5);   // -1
     let b: i32 = classify(0);    //  0
     let c: i32 = classify(7);    //  1
     let d: i32 = classify(100);  //  2
     return a + b + c + d + 40;   // -1+0+1+2+40 = 42
-}
+} }

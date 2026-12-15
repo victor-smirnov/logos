@@ -1,0 +1,11 @@
+// squeue static_non_sync_type_admitted, neighbour through a bound: `PhantomData<*mut i64>` is not `Send`, its Send /
+// Sync are its argument's (it was a field-less struct to the auto-trait engine, so always both).
+// rustc 1.98.1 --edition 2024: E0277, `*mut i64` cannot be sent between threads safely.
+package phantom_raw_not_send_bound_fail;
+use logos.std.fmt;
+use logos.lang.marker;
+fn need_send<T: Send>(_t: &T) -> i64 { return 1; }
+fn main() {
+    let ph: PhantomData<*mut i64> = PhantomData {};
+    println!("{}", need_send(&ph));
+}

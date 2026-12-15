@@ -18,10 +18,10 @@ impl BoxLike for Box<i64> {
     fn weight(self: Box<i64>) -> i64 { return self.v; }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let user_b: Box<i64> = Box::<i64> { v: 13i64 };
-    let mut std_b = box_new::<i64>(29i64);
+    let mut std_b = logos.mem.boxed.Box::new(29i64);
     let user_w: i64 = user_b.weight();
     let std_w: i64 = *std_b;
     return (user_w + std_w) as i32;
-}
+} }

@@ -1,0 +1,6 @@
+// unconditional_panic: `i8::MIN % -1` overflows. rustc 1.98.1 --edition 2021: error.
+package unconditional_panic_min_rem_fail;
+fn main() -> i32 {
+    let t: i8 = -128;
+    return (t % -1) as i32;
+}

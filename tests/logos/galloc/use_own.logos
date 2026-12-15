@@ -1,0 +1,15 @@
+package galloc_use_own;
+use logos.std.fmt;
+use galloc_a;
+use logos.lang.alloc;
+use logos.std.alloc;
+pub struct Countingo;
+pub static mut COUNT_O: usize = 0;
+unsafe impl GlobalAlloc for Countingo {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 { unsafe { COUNT_O += 1; System.alloc(l) } }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { unsafe { System.dealloc(p, l) } }
+}
+#[global_allocator]
+static GA_O: Countingo = Countingo;
+pub fn allocations_o() -> usize { unsafe { return COUNT_O; } }
+fn main() { println!("{}", allocations_a()); }

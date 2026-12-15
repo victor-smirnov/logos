@@ -1,0 +1,88 @@
+// deem_direct_stream_reads_params — the direct `_stream` door holds the query
+// parameters its `select` / `where` read. Before, the residual clause was
+// spliced into the state struct's `next_batch` with the parameters as free
+// names and the door did not compile (`where e.key >= lo && e.key <= hi`, the
+// second bound residual; found by ADR 0027 S5(d2)). Checked against the
+// container's own cursor: rows and key sum of the stream door, of the Vec
+// surface, and of a second `where` that reads two parameters.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.mem.collections.vec;
+use logos.lang.result;
+use logos.lang.option;
+use logos.lang.stream;
+
+pub container Drp { kind ordered_map; entry { key: u64, val: u64 } measure count; measure max(key); }
+
+pub deem key_span(m: &<typeof(Drp) as CtrFamily>::Handle, lo: u64, hi: u64) {
+    from m e where e.key >= lo && e.key <= hi select e.val
+}
+pub deem keys_not_val(m: &<typeof(Drp) as CtrFamily>::Handle, lo: u64, k: u64) {
+    from m e where e.key >= lo && e.val != k select e.key
+}
+
+fn main() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut c = create_ctr::<typeof(Drp)>(&snap, 1u64).unwrap();
+    let mut i: u64 = 0u64;
+    while i < 3000u64 { c.insert(i * 3u64, i * 10u64).unwrap(); i = i + 1u64; }
+    let lo: u64 = 301u64;
+    let hi: u64 = 6200u64;
+
+    // the oracle: the container's own cursor
+    let mut rows_o: u64 = 0u64;
+    let mut vsum_o: u64 = 0u64;
+    {
+        let mut cu = c.seek(0u64);
+        while cu.valid() {
+            if cu.key() >= lo && cu.key() <= hi { vsum_o = vsum_o + cu.value(); rows_o = rows_o + 1u64; }
+            cu = c.next(&cu);
+        }
+    }
+    if rows_o < 1000u64 { return 1i32; }
+
+    // the direct door, several packets
+    let mut ds = match key_span_stream(&c, lo, hi) { Result::Ok(v) => { v } Result::Err(_e) => { return 2i32; } };
+    let mut pk: u64 = 0u64;
+    let mut rows_d: u64 = 0u64;
+    let mut vsum_d: u64 = 0u64;
+    loop {
+        let ob = ds.next_batch();
+        if ob.is_none() { break; }
+        let bb = ob.unwrap();
+        let mut j: usize = 0;
+        while j < bb.len() { vsum_d = vsum_d + bb[j]; rows_d = rows_d + 1u64; j = j + 1; }
+        pk = pk + 1u64;
+    }
+    if pk < 2u64 { return 3i32; }
+    if rows_d != rows_o || vsum_d != vsum_o { return 4i32; }
+
+    // the Vec surface
+    let a: Vec<u64> = match key_span(&c, lo, hi) { Result::Ok(v) => { v } Result::Err(_e) => { return 5i32; } };
+    if a.len() as u64 != rows_o { return 6i32; }
+
+    // a projection and a where that read parameters
+    let k: u64 = 20000u64;    // key 6000's value: excluded
+    let mut ts = match keys_not_val_stream(&c, 5997u64, k) { Result::Ok(v) => { v } Result::Err(_e) => { return 7i32; } };
+    let mut n: u64 = 0u64;
+    loop {
+        let ob = ts.next_batch();
+        if ob.is_none() { break; }
+        let bb = ob.unwrap();
+        let mut j: usize = 0;
+        while j < bb.len() {
+            if bb[j] == 6000u64 { return 8i32; }
+            n = n + 1u64;
+            j = j + 1;
+        }
+    }
+    if n != 1000u64 { return 9i32; }   // keys 5997 … 8997 (1001), minus 6000
+    return 0i32;
+}

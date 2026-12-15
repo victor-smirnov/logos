@@ -1,0 +1,30 @@
+// ADR 0043 R1: `Box<dyn Tr>` meets `impl<T: ?Sized> X for Box<T>` at T = `dyn Tr`,
+// `Rc<dyn Tr>` its `Rc<T>` impl, and the `+ Send` / `+ Sync` bits answer auto traits.
+package t;
+use logos.mem.boxed; use logos.lang.rc; use logos.mem.sync; use logos.std.fmt;
+trait Sp { fn v(&self) -> i64; }
+struct A { x: i64 }
+impl Sp for A { fn v(&self) -> i64 { return self.x; } }
+fn show<T: Display>(t: &T) { println!("{}", t); }
+fn need<T: Send>(t: T) -> T { return t; }
+fn main() {
+    let b: Box<dyn Display> = Box::new(7i64);
+    println!("{}", b);
+    show(&b);
+    let d: Box<dyn Debug> = Box::new(8i64);
+    println!("{:?}", d);
+    let r: Rc<dyn Display> = rc_new(9i64);
+    println!("{}", r);
+    let rd: Rc<dyn Debug> = rc_new(10i64);
+    println!("{:?}", rd);
+    let s: Box<dyn Sp + Send> = Box::new(A { x: 11 });
+    println!("{}", need(s).v());
+    let w: Arc<dyn Sp + Send + Sync> = arc_new(A { x: 12 });
+    println!("{}", need(w).v());
+    let a = A { x: 13 };
+    let q: &(dyn Sp + Sync) = &a;
+    println!("{}", need(q).v());
+    let mut m = A { x: 14 };
+    let mq: &mut (dyn Sp + Send) = &mut m;
+    println!("{}", need(mq).v());
+}

@@ -1,0 +1,72 @@
+// logos.mem.writ.el_lit — the EL literal core shared by every EL evaluator
+// (ADR 0062 R7e-2b-2): the VALUE of a string literal from its spelling. Writ
+// path search (`a["k"]`) and the Deem/wql evaluators (re-exported by
+// logos.std.wql.el) read it from here; Writ/C++ has its twin in src/writ/el_ir.hpp.
+
+package logos.mem.writ.el_lit;
+
+use logos.mem.string;
+use logos.lang.str;
+
+// ── A STRING LITERAL'S VALUE ─────────────────────────────────────────────
+pub fn el_hex_digit(c: u8) -> i64 {
+    if c >= 48u8 && c <= 57u8  { return (c as i64) - 48i64; }
+    if c >= 97u8 && c <= 102u8 { return (c as i64) - 87i64; }
+    if c >= 65u8 && c <= 70u8  { return (c as i64) - 55i64; }
+    return -1i64;
+}
+
+/// The VALUE of an EL string literal from its SPELLING (the text between the
+/// quotes, which is what both generated EL parsers store: they process no
+/// escapes). Rust's escape set: `\n \r \t \\ \0 \' \"`, `\xHH` (≤ 0x7F) and
+/// `\u{H…}`. An escape outside the set is kept as written, backslash and all,
+/// and the answer is `false`: true iff every escape is in Rust's set — the one
+/// place that set is written (a checker calls it with a scratch String).
+/// Code generation re-emits the spelling (`codegen::emit_str_spelling`); this is
+/// for the evaluators that need the value itself.
+pub fn el_str_unescape(s: &str, out: &mut String) -> bool {
+    let mut ok: bool = true;
+    let sb: &[u8] = s.as_bytes();
+    let n: usize = s.len();
+    let mut i: usize = 0;
+    while i < n {
+        let c: u8 = sb[i];
+        if c != 92u8 { out.push_u8(c); i = i + 1; continue; }
+        if i + 1 >= n { out.push_u8(c); ok = false; i = i + 1; continue; }
+        let e: u8 = sb[i + 1];
+        if e == 110u8 { out.push_u8(10u8); i = i + 2; continue; }   // \n
+        if e == 114u8 { out.push_u8(13u8); i = i + 2; continue; }   // \r
+        if e == 116u8 { out.push_u8(9u8);  i = i + 2; continue; }   // \t
+        if e == 48u8  { out.push_u8(0u8);  i = i + 2; continue; }   // \0
+        if e == 92u8 || e == 39u8 || e == 34u8 { out.push_u8(e); i = i + 2; continue; }
+        if e == 120u8 && i + 3 < n {                                 // \xHH
+            let h1: i64 = el_hex_digit(sb[i + 2]);
+            let h2: i64 = el_hex_digit(sb[i + 3]);
+            if h1 >= 0i64 && h2 >= 0i64 && h1 * 16i64 + h2 <= 127i64 {
+                out.push_u8((h1 * 16i64 + h2) as u8);
+                i = i + 4;
+                continue;
+            }
+        }
+        if e == 117u8 && i + 2 < n && sb[i + 2] == 123u8 {   // \u{…}
+            let mut j: usize = i + 3;
+            let mut cp: i64 = 0i64;
+            let mut nd: i64 = 0i64;
+            while j < n && el_hex_digit(sb[j]) >= 0i64 && nd < 6i64 {
+                cp = cp * 16i64 + el_hex_digit(sb[j]);
+                nd = nd + 1i64;
+                j = j + 1;
+            }
+            if nd > 0i64 && j < n && sb[j] == 125u8 && cp <= 1114111i64
+               && (cp < 55296i64 || cp > 57343i64) {
+                out.push_char(cp as u32);
+                i = j + 1;
+                continue;
+            }
+        }
+        out.push_u8(c);   // an escape outside the set: kept as written
+        ok = false;
+        i = i + 1;
+    }
+    return ok;
+}

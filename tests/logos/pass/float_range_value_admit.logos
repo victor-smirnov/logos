@@ -1,0 +1,35 @@
+// A range of floats is a value as rustc's `Range<f64>` (squeue float_range_refused, closed): `contains`,
+// `is_empty`, the bounds, `..=`, `..hi`, `lo..`, an f32 range, and `{:?}` of every range type. Base: "range
+// start must be integer"; `{:?}` of any range was refused (no `Debug`).
+// Rust twin (same lines) checked with rustc 1.98.1 --edition 2021.
+package float_range_value_admit;
+use logos.lang.ops;
+use logos.std.fmt;
+use logos.lang.cmp;
+
+fn m() -> i32 {
+    let r = 0.0..1.5;
+    let a = r.contains(&1.2);
+    let b = (0.0..1.5).contains(&1.5);
+    let c = (0.0..=1.5).contains(&1.5);
+    let w = 0.5..2.5;
+    let d = w.start + w.end;
+    let e = (2.0..1.0).is_empty();
+    let f = (..1.5).contains(&1.0);
+    let g = (1.5..).contains(&2.0);
+    let x = 1.0f32;
+    let h = (x..2.0).contains(&1.5);
+    let q = 0.0..2.0;
+    let y: f32 = 1.0;
+    let i = q.contains(&y);
+    let ri = 1.0..=2.0;
+    let j = *ri.start() + *ri.end();
+    let k = (-1.5..1.5).contains(&-1.0);
+    let l = (0..5).contains(&3);
+    let n = (3..).contains(&2);
+    let o = (..=5).contains(&5);
+    println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {}", a, b, c, d, e, f, g, h, i, j, k, l, n, o);
+    println!("{:?} {:?} {:?} {:?} {:?} {:?} {:?}", 0.5..1.5, 0..5, 1..=5, 2.5.., ..5, ..=7u8, 'a'..'c');
+    return 0;
+}
+fn main() -> i32 { return m(); }

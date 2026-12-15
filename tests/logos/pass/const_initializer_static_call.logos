@@ -1,0 +1,7 @@
+// `Type::f(..)` in a const initializer is a static call, evaluated at compile time (A2). rustc 1.98.1
+// (`const fn`): exit 1.
+package const_initializer_static_call;
+struct Cfg { }
+impl Cfg { fn f(x: i32) -> i32 { return x; } }
+const X: i32 = Cfg::f(1i32);
+fn main() -> i32 { return X; }

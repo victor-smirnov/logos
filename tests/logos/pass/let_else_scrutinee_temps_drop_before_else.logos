@@ -1,0 +1,30 @@
+// `let PAT = e else { .. };`: the scrutinee's temporaries drop BEFORE the else block runs (`drop 1`
+// then `else1`); they dropped at the else's `return` / `continue`, after its body. The success path
+// drops them at the statement's end. rustc 1.98.1 --edition 2024 output.
+package let_else_scrutinee_temps_drop_before_else;
+use logos.std.fmt;
+pub struct D(i64);
+impl Drop for D { fn drop(&mut self) { println!("drop {}", self.0); } }
+impl D { fn opt(&self, c: bool) -> Option<i64> { if c { return Some(self.0); } return None; } }
+fn pair(a: &D, b: &D) -> Option<i64> { if a.0 > b.0 { return Some(a.0); } return None; }
+fn run(c: bool) -> i64 {
+    let _o = D(100);
+    let Some(v) = D(1).opt(c) else { println!("else1"); return -1; };
+    println!("v {}", v);
+    let Some(w) = pair(&D(3), &D(2)) else { println!("else2"); return -2; };
+    println!("w {}", w);
+    return v + w;
+}
+fn main() -> i32 {
+    println!("r {}", run(true));
+    println!("r {}", run(false));
+    let mut i = 0;
+    loop {
+        i += 1;
+        let _l = D(200 + i);
+        let Some(_x) = D(300 + i).opt(i > 2) else { println!("cont"); if i < 2 { continue; } break; };
+        break;
+    }
+    println!("end");
+    return 0;
+}

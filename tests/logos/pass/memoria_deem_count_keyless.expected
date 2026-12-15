@@ -1,0 +1,14 @@
+vec all: 5000
+vec range 100..199: 100
+vec range 4990..9000: 10
+vec range -5..3: 4
+vec gt 10: 4989
+vec gt last: none
+vec gt max: none
+vec lt 7: 7
+vec lt min: none
+vec val > 100: 4966
+vec empty all: none
+seq all: 30000
+seq range 1000..1999: 1000
+seq sym 0 range 1000..1999: 352

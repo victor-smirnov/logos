@@ -18,7 +18,7 @@ impl Iterator for Range {
 }
 
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // break: stop at first value >= 3  → sum = 0+1+2 = 3
     let mut r = Range { current: 0, end: 10 };
     let mut sum = 0;
@@ -37,4 +37,4 @@ unsafe fn main() -> i32 {
     }
     printi("%d\n", sum2);  // 0+1+2+3+4 = 10 (continue never triggers)
     return 0;
-}
+} }

@@ -1,0 +1,11 @@
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.lcm.canon.queue;
+
+// ADR 0020 §5 C3: a log part needs z_store — a vector is no ordered_map.
+container Store { kind vector; entry { v: i64 } }
+container Events { kind queue; entry { id: u64 } part log Store; }
+
+fn main() -> i32 { return 0i32; }

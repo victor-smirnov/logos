@@ -1,0 +1,8 @@
+// A qualified variant pattern names the package's enum, not the scrutinee's local homonym (rustc E0308).
+package qualified_variant_pattern_not_the_local_homonym;
+enum Option<T> { Some(T), None }
+fn main() -> i32 {
+    let o: Option<i64> = Option::Some(1);
+    match o { logos.lang.option.Option::Some(k) => { } _ => { } }
+    0
+}

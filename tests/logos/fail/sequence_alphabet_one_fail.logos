@@ -1,0 +1,8 @@
+// ADR 0048 R6.1 — σ = 1 is no alphabet: one symbol carries nothing to rank.
+package test;
+
+use logos.lcm.canon.container_item;
+
+container S { kind sequence; entry { sym: u8 } alphabet 1; }
+
+fn main() -> i32 { return 0i32; }

@@ -1,0 +1,11 @@
+// Closed squeue row qualified_call_static_arg_refused: a static method call in the argument list of a
+// package-qualified call resolves where the call is written, not in the callee's package:
+// `logos.lang.mem::replace(&mut h, i64::from(5i32))`. Exit 6, as rustc 1.98.1 --edition 2024 (`std::mem::replace`).
+// Every form: pass/qualified_call_static_arg_every_form.
+package qualified_call_static_arg_refused;
+use logos.lang.mem;
+fn main() -> i32 {
+    let mut h: i64 = 1;
+    let old = logos.lang.mem::replace(&mut h, i64::from(5i32));
+    return (old + h) as i32;
+}

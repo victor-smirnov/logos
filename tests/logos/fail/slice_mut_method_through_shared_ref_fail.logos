@@ -1,0 +1,5 @@
+// `s.swap(0, 1)` on `s: &[i64]` needs `&mut [i64]` behind a `&` (rustc 1.98.1 E0596). Autoderef reaches
+// the `[T]` step and its `&mut` autoref, which a shared reference cannot give.
+package slice_mut_method_through_shared_ref_fail;
+use logos.mem.collections.vec;
+fn main() -> i32 { let v: Vec<i64> = vec![3, 1, 2]; let s: &[i64] = v.as_slice(); s.swap(0, 1); return 0; }

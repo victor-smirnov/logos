@@ -1,0 +1,54 @@
+// canon_tree_label_rules — ADR 0048 R8.1: the labelled ordered tree. A
+// `kind tree` that declares one fixed-width column takes it as the node
+// label; the tree is still LOUDS over the bit sequence, and the label is a
+// second positional stream, a vector part of the container. The expected
+// text was written from the rule before the code ran:
+//   * the HIR words are R6b's, then label(tag);
+//   * the form, measures, searches and the bit column's encoding are R6b's;
+//     the HIR adds the part labels(tag) as a vector;
+//   * MIR: family tree, the part printed after the columns; the CFG adds the
+//     label's type;
+//   * LIR: the bit sequence as in R6b, then the part's one fse slot.
+// An unlabelled tree prints exactly as in canon_tree_rules.
+package test;
+
+use logos.lang.writ.anyval;
+use logos.lang.writ.static_view;
+use logos.lang.writ.wstatic;
+use logos.lcm.canon.spec;
+use logos.lcm.canon.canon;
+use logos.lcm.canon.hir;
+use logos.lcm.canon.mir;
+use logos.lcm.canon.lir;
+use logos.lcm.canon.container_item;
+use logos.lang.writ.container;
+use logos.lang.result;
+use logos.mem.string;
+use logos.std.io;
+
+container Lbl {
+    kind tree;
+    entry { tag: u32 }
+}
+
+
+// ADR 0060 D4: a spec literal's document.
+fn sd(d: WritStatic) -> WAny { return unsafe { wview2_from_ptr(d.as_ptr()) }.root(); }
+
+fn show(name: &str, spec: WAny) {
+    let facts: Writ = container_facts(name, spec);
+    match hir_derive(&facts) {
+        Result::Ok(d) => { print_string(&hir_print(name, &facts, &d)); }
+        Result::Err(e) => { print_string(&e); print("\n"); }
+    }
+    let verd: Writ = canon_verdicts(&facts);
+    let mir: Writ = mir_of(name, spec, WAny::null(), &verd);
+    print_string(&mir_print(&mir));
+    print_string(&lir_print(&lir_of(&mir, "fast", true, 4096i64, 2048i64)));
+}
+
+fn main() -> i32 {
+    show("Lbl", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "tree", "entry": [{ "name": "tag", "type": <type:u32> }], "measures": "", "pkg": "p" }));
+    show("Dom", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "tree", "entry": [], "measures": "", "pkg": "p" }));
+    return 0i32;
+}

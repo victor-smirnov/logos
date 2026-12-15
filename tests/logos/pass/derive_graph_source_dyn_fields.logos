@@ -1,0 +1,76 @@
+// derive_graph_source_dyn_fields — ADR 0016 M4, the dyn half: a native object
+// graph walked THROUGH ITS VTABLE. A `Box<dyn GraphWalk>` field and a
+// `Vec<Box<dyn GraphWalk>>` field hold two concrete derived types; each child is
+// walked by `GraphWalk::gs_walk` (emitted by the derive), and its `struct` row
+// carries tag = the low half of its TypeId, so a query tells the two apart
+// without tags in the objects. A statically typed child keeps tag 0.
+//
+// THE CONTROL the tag assertions need: the two concrete types must DIFFER in
+// tag and each must equal `type_id_of::<T>().lo` (a constant tag, e.g. 0 for
+// both, fails exit 4/5), and the path assertions must find rows UNDER a dyn
+// child (a walk that stops at the Box fails exit 2/3/6).
+package test;
+use logos.std.compiler.metaprog;
+use logos.std.wql.wql;
+use logos.std.wql.writ_graph;
+use logos.lang.writ.container;
+use logos.mem.collections.vec;
+use logos.mem.boxed;
+use logos.lang.any;
+use logos.lang.str;
+use logos.mem.deem;
+
+#[derive_graph_source]
+pub struct Num { pub n: i64 }
+
+#[derive_graph_source]
+pub struct Word { pub w: &'static str, pub len: i64 }
+
+#[derive_graph_source]
+pub struct Plain { pub p: i64 }
+
+#[derive_graph_source]
+pub struct Root {
+    pub head: Box<dyn GraphWalk>,
+    pub items: Vec<Box<dyn GraphWalk>>,
+    pub fixed: Plain,
+}
+
+// every i64 leaf under `.items`, through the dyn elements
+pub deem item_ints(g: &Root) { from g .items [*] ** x {i64} select x.vi }
+
+// the tag of each struct row (dyn children carry their TypeId)
+pub deem struct_tags(g: &Root) { from g ** s {struct} select s.tag }
+
+fn main() -> i32 {
+    let mut r: Root = Root { head: Box::new(Num { n: 7i64 }), items: Vec::new(), fixed: Plain { p: 1i64 } };
+    r.items.push(Box::new(Word { w: "abc", len: 3i64 }));
+    r.items.push(Box::new(Num { n: 9i64 }));
+
+    let rows: Vec<WritEdgeRow> = __gs_edges_Root(&r);
+    // root struct + head struct + head.n + items arr + Word struct + w + len
+    // + Num struct + n + fixed struct + fixed.p = 11
+    if rows.len() != 11 { return 1i32; }
+
+    let ints: Vec<i64> = match item_ints(&r) { Result::Ok(v) => { v } Result::Err(_e) => { return 2i32; } };
+    let mut sum: i64 = 0i64;
+    let mut i: usize = 0;
+    while i < ints.len() { sum = sum + ints.get(i); i = i + 1; }
+    if ints.len() != 2 || sum != 12i64 { return 3i32; }
+
+    let tn: i64 = type_id_of::<Num>().lo as i64;
+    let tw: i64 = type_id_of::<Word>().lo as i64;
+    if tn == tw { return 4i32; }
+    let tags: Vec<i64> = match struct_tags(&r) { Result::Ok(v) => { v } Result::Err(_e) => { return 6i32; } };
+    let mut c_num: i64 = 0i64; let mut c_word: i64 = 0i64; let mut c_zero: i64 = 0i64;
+    i = 0;
+    while i < tags.len() {
+        let t: i64 = tags.get(i);
+        if t == tn { c_num = c_num + 1i64; } else if t == tw { c_word = c_word + 1i64; } else if t == 0i64 { c_zero = c_zero + 1i64; }
+        i = i + 1;
+    }
+    // `**` yields descendants, not the root: two Num (head, items[1]), one
+    // Word, and the statically typed `fixed` at tag 0
+    if tags.len() != 4 || c_num != 2i64 || c_word != 1i64 || c_zero != 1i64 { return 5i32; }
+    return 0i32;
+}

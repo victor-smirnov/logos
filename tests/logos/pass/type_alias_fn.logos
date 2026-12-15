@@ -11,8 +11,8 @@ fn sum_counts(a: Count, b: Count) -> Count {
     return a + b;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let c: Count = sum_counts(10, 11);  // 21
     let v: Value = make_value(c);        // 42
     return v as i32;
-}
+} }

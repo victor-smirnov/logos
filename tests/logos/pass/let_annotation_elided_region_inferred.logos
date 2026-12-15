@@ -1,0 +1,7 @@
+// An elided region a `let` annotation leaves (`let s: &str`, `let t: (&str, i64)`) is an inference
+// variable (rustc), not the empty "body" region: the value is `'static` and fills a `&'static str` field
+// (rustc 1.98.1: "x y"). Control: let_annotation_local_borrow_to_static_fail.
+package let_annotation_elided_region_inferred;
+use logos.std.fmt;
+struct C { n: &'static str }
+fn main() { let s: &str = "x"; let t: (&str, i64) = ("y", 1); let c = C { n: s }; let d = C { n: t.0 }; println!("{} {}", c.n, d.n); }

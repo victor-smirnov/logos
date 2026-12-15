@@ -10,3 +10,7 @@
 # NEGATIVE — that type has no such method — and [the caller] must not go on to
 # resolve `base` through any package-blind channel."
 resolve_method_symbol 3
+#
+#: resolve_method_symbol is DELETED (its last caller, SDrop's name
+# protocol, gave way to mono's identity-selected drop_fn, ADR 0030 S9b); the
+# entry above names no live callee.

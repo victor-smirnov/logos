@@ -116,7 +116,7 @@ A schema field write `p.f = v` desugars to `self.m.set(KEY, T::to_wany(v, z))`: 
 
 ### `writ.schema.writfield-trait` — WritField is the WAny↔T field conversion seam
 
-Field conversions go through `trait WritField { fn from_wany(v: WAny) -> Self; fn to_wany(self: Self, z: *mut Allocator) -> WAny; }`. Stdlib impls cover `bool`, `str`, `WAny` (identity), all integer widths (i8..i64/u8..u64/i24/i56/u24/u56/isize/usize), and floats (f32/f64). Inline-fitting values ignore `z`; wide/boxing values (i32/u32/u56/u64/isize/usize/f32/f64) allocate through it; `str` interns via `wstring_in_alloc(z, …)`. A user type becomes schema-storable by implementing `WritField`.
+Field conversions go through `trait WritField { fn from_wany(v: WAny) -> Self; fn to_wany(self: Self, z: *mut WritZone) -> WAny; }`. Stdlib impls cover `bool`, `str`, `WAny` (identity), all integer widths (i8..i64/u8..u64/i24/i56/u24/u56/isize/usize), and floats (f32/f64). Inline-fitting values ignore `z`; wide/boxing values (i32/u32/u56/u64/isize/usize/f32/f64) allocate through it; `str` interns via `wstring_in_alloc(z, …)`. A user type becomes schema-storable by implementing `WritField`.
 
 *Divergence:* EXTENSION — a serde-`Serialize`/`Deserialize`-shaped seam specialised to the `WAny` slot; extensible per type.
 
@@ -218,19 +218,19 @@ Whether `schema_type_code` is verified follows from the access's static type: an
 
 *Divergence:* EXTENSION — a typed pointer into a Writ graph (Cap'n-Proto struct-pointer-shaped); the type is phantom, no Rust equivalent.
 
-*Evidence:* `stdlib/mem/wql/ir.logos#L29-L43`
+*Evidence:* `stdlib/mem/core/writ/el_ir.logos#L29-L43`
 
 ### `writ.edge.wref-writfield` — `WRef<S>` is a schema field via identity WritField
 
 `impl<S> WritField for WRef<S>` is the identity over the underlying `WAny`: `from_wany(v) = WRef { h: v }`, `to_wany(self) = self.h`. A `lhs: WRef<S>` schema field therefore stores/loads exactly like any other field with zero conversion — the edge value is the target's raw `WAny` ref. `writfield_type_name` routes a struct field type through its BARE template name (`WRef`), which mono retargets to the concrete `WRef$G1$S__from_wany`/`__to_wany` at the call.
 
-*Evidence:* `stdlib/mem/wql/ir.logos#L45-L49`; `src/compiler/sema_expr.cpp#L9358-L9373` (`writfield_type_name` struct case)
+*Evidence:* `stdlib/mem/core/writ/el_ir.logos#L45-L49`; `src/compiler/sema_expr.cpp#L9358-L9373` (`writfield_type_name` struct case)
 
 ### `writ.edge.resolve-view` — Consume a `WRef<S>` via `.any().view::<S>()`
 
 A consumer resolves an edge to a concrete view with `r.any().view::<S>()` — take the erased `WAny`, then trusted-bind it to `S` (the child type is statically the edge target, so no code check). The producer wires an edge by writing the target node's raw `WAny` ref straight into the parent's map slot (`b.lhs = WRef::<S>::from_any(child.as_ref())`), often with no `WRef` value materialised at all. A node's `as_ref()` yields `WAny::ref_to((self.m as i64) as *const u8)` — the arena TOM outlives the local view, so the ref is not dangling (provenance laundered through `i64`).
 
-*Evidence:* `stdlib/mem/wql/ir.logos#L80-L89`, `stdlib/mem/wql/ir.logos#L149-L166`
+*Evidence:* `stdlib/mem/core/writ/el_ir.logos#L80-L89`, `stdlib/mem/core/writ/el_ir.logos#L149-L166`
 
 ### `writ.edge.readonly-mono-seam` — A read-only `WRef<S>` field forces its generic methods to be cloned
 
@@ -282,7 +282,7 @@ A `WritStatic` blob is read with `WView2` (`static_view`): `wview2_from_ptr(hs.p
 
 ### `writ.container.writ-root` — Writ is the owned never-move root container
 
-`Writ` is the owned, mutable root container (Vec/Box-like) for a never-move zoned document: it owns an `Allocator` (a segment arena) by value and places typed objects into it. A placed object never moves, so a pointer to it — and any self-relative zoned ref into it — stays valid for the container's lifetime; growth appends a fresh segment rather than reallocating. Both fields are `UnsafeCell` (interior-mutable, non-Freeze) so a shared `&Writ` may mutate the arena and root word. `writ_new(seg_size)` builds one (RAII-freed on drop); `set_root`/`root` hold the top-level `WAny` as a raw 8-byte word (0 = unset).
+`Writ` is the owned, mutable root container (Vec/Box-like) for a never-move zoned document: it owns an `WritZone` (a segment arena) by value and places typed objects into it. A placed object never moves, so a pointer to it — and any self-relative zoned ref into it — stays valid for the container's lifetime; growth appends a fresh segment rather than reallocating. Both fields are `UnsafeCell` (interior-mutable, non-Freeze) so a shared `&Writ` may mutate the arena and root word. `writ_new(seg_size)` builds one (RAII-freed on drop); `set_root`/`root` hold the top-level `WAny` as a raw 8-byte word (0 = unset).
 
 *Divergence:* EXTENSION — an arena/document root (bump-region owner); adjacent to a typed_arena, no direct Rust std analog.
 
@@ -336,4 +336,4 @@ Calling a `WAny` accessor as a `method_call` on a `&WAny` (enum) receiver return
 
 A node's `as_ref()` returns `WAny::ref_to((self.m as i64) as *const u8)`: the cast through `i64` launders the pointer provenance. The `WAny` ref targets the TOM in the Writ arena (which outlives the local view), so the returned ref is NOT a dangling reference to the temporary view — without the launder the borrow checker conservatively rejects the escaping raw ptr. Use this idiom (mirrored across every IR node's `as_ref` and `arg_any`) when a view method must yield an edge handle that outlives the view.
 
-*Evidence:* `stdlib/mem/wql/ir.logos#L149-L166`, `stdlib/mem/wql/ir.logos#L91-L104`
+*Evidence:* `stdlib/mem/core/writ/el_ir.logos#L149-L166`, `stdlib/mem/core/writ/el_ir.logos#L91-L104`

@@ -16,7 +16,7 @@
 //
 // Every plan node is a first-class Writ schema view (no plain Logos structs/enums
 // for plan nodes — SCHEMA MANDATE). The embedded EL clause bodies (where / select
-// / on / group-key / aggregate-args) are the SExpr IR (`logos.std.wql.ir`),
+// / on / group-key / aggregate-args) are the SExpr IR (`logos.mem.writ.el_ir`),
 // referenced through `WRef<SExpr>` edges — the exact edge primitive ir.logos uses,
 // resolved by the walker via `.any().view::<SExpr>()`.
 //
@@ -38,7 +38,7 @@ use logos.lang.writ.allocator;
 use logos.lang.writ.anyval;
 use logos.lang.writ.wmap;
 use logos.lang.writ.array;
-use logos.std.wql.ir;      // SExpr, WRef<S>, the embedded-EL edges
+use logos.mem.writ.el_ir;      // SExpr, WRef<S>, the embedded-EL edges
 
 // ── Aggregate column — one `name = fn(arg)` item of a `group by` query ────────
 // `fn_name` is the aggregate function NAME (count/sum/min/max/avg — self-describing,
@@ -52,10 +52,10 @@ pub schema RQAgg : code(0x0012_0000_0000_0010) {
     has_arg: bool         = 3,
 }
 
-impl RQAgg {
+impl RQAgg<'_> {
     // The inner argument expression as an SExpr view (only valid when has_arg).
-    pub fn arg_expr(self: RQAgg) -> SExpr { return self.arg.any().view::<SExpr>(); }
-    pub fn as_ref(self: RQAgg) -> WAny { return unsafe { WAny::ref_to((self.m as i64) as *const u8) }; }
+    pub fn arg_expr(self: Self) -> SExpr { return self.arg.any().view::<SExpr>(); }
+    pub fn as_ref(self: Self) -> WAny { return unsafe { WAny::ref_to((self.m as *const WMap<Wu6, WAny> as i64) as *const u8) }; }
 }
 
 // The materialized aggregate-column list — the RQAgg
@@ -69,20 +69,20 @@ pub schema RQAggArr : code(0x0012_0000_0000_0011) {
 }
 
 
-impl RQAggArr {
-    pub fn len(self: &RQAggArr) -> i64 { return self.count as i64; }
+impl RQAggArr<'_> {
+    pub fn len(self: &Self) -> i64 { return self.count as i64; }
 
-    pub fn agg_at(self: RQAggArr, i: i64) -> RQAgg {
+    pub fn agg_at(self: Self, i: i64) -> RQAgg {
         return list_get(self.aggs, i).view::<RQAgg>();
     }
 
-    pub fn set_agg(self: &mut RQAggArr, i: i64, h: WAny) {
-        let z: *mut u8 = unsafe { (*(self as *const RQAggArr as *const WSchemaH)).z };
-        self.aggs = list_set(self.aggs, z, i, h);
+    pub fn set_agg(self: &mut Self, i: i64, h: WAny) {
+        let z: *mut u8 = unsafe { (*(self as *const RQAggArr as *const WSchemaH)).zone() };
+        self.aggs = unsafe { list_set(self.aggs, z, i, h) };
     }
 
-    pub fn set_len(self: &mut RQAggArr, n: i64) { self.count = n as i32; }
-    pub fn as_ref(self: RQAggArr) -> WAny { return unsafe { WAny::ref_to((self.m as i64) as *const u8) }; }
+    pub fn set_len(self: &mut Self, n: i64) { self.count = n as i32; }
+    pub fn as_ref(self: Self) -> WAny { return unsafe { WAny::ref_to((self.m as *const WMap<Wu6, WAny> as i64) as *const u8) }; }
 }
 
 // ── RQSimple — scan / filter / project (the simple query shape) ───────────────
@@ -162,10 +162,10 @@ pub schema RQJoinStep : code(0x0012_0000_0000_0012) {
     outer:    i32          = 9,
 }
 
-impl RQJoinStep {
-    pub fn on_expr(self: RQJoinStep) -> SExpr { return self.on.any().view::<SExpr>(); }
-    pub fn path_arr(self: RQJoinStep) -> RQPathSegArr { return self.path.any().view::<RQPathSegArr>(); }
-    pub fn as_ref(self: RQJoinStep) -> WAny { return unsafe { WAny::ref_to((self.m as i64) as *const u8) }; }
+impl RQJoinStep<'_> {
+    pub fn on_expr(self: Self) -> SExpr { return self.on.any().view::<SExpr>(); }
+    pub fn path_arr(self: Self) -> RQPathSegArr { return self.path.any().view::<RQPathSegArr>(); }
+    pub fn as_ref(self: Self) -> WAny { return unsafe { WAny::ref_to((self.m as *const WMap<Wu6, WAny> as i64) as *const u8) }; }
 }
 
 // ── RQPathSeg — one `.field` segment of a traversal step's field path ─────────
@@ -173,8 +173,8 @@ pub schema RQPathSeg : code(0x0012_0000_0000_001A) {
     name: &str = 0,
 }
 
-impl RQPathSeg {
-    pub fn as_ref(self: RQPathSeg) -> WAny { return unsafe { WAny::ref_to((self.m as i64) as *const u8) }; }
+impl RQPathSeg<'_> {
+    pub fn as_ref(self: Self) -> WAny { return unsafe { WAny::ref_to((self.m as *const WMap<Wu6, WAny> as i64) as *const u8) }; }
 }
 
 // The materialized segment list — the RQPathSeg edges
@@ -188,20 +188,20 @@ pub schema RQPathSegArr : code(0x0012_0000_0000_001B) {
 }
 
 
-impl RQPathSegArr {
-    pub fn len(self: &RQPathSegArr) -> i64 { return self.count as i64; }
+impl RQPathSegArr<'_> {
+    pub fn len(self: &Self) -> i64 { return self.count as i64; }
 
-    pub fn seg_at(self: RQPathSegArr, i: i64) -> RQPathSeg {
+    pub fn seg_at(self: Self, i: i64) -> RQPathSeg {
         return list_get(self.segs, i).view::<RQPathSeg>();
     }
 
-    pub fn set_seg(self: &mut RQPathSegArr, i: i64, h: WAny) {
-        let z: *mut u8 = unsafe { (*(self as *const RQPathSegArr as *const WSchemaH)).z };
-        self.segs = list_set(self.segs, z, i, h);
+    pub fn set_seg(self: &mut Self, i: i64, h: WAny) {
+        let z: *mut u8 = unsafe { (*(self as *const RQPathSegArr as *const WSchemaH)).zone() };
+        self.segs = unsafe { list_set(self.segs, z, i, h) };
     }
 
-    pub fn set_len(self: &mut RQPathSegArr, n: i64) { self.count = n as i32; }
-    pub fn as_ref(self: RQPathSegArr) -> WAny { return unsafe { WAny::ref_to((self.m as i64) as *const u8) }; }
+    pub fn set_len(self: &mut Self, n: i64) { self.count = n as i32; }
+    pub fn as_ref(self: Self) -> WAny { return unsafe { WAny::ref_to((self.m as *const WMap<Wu6, WAny> as i64) as *const u8) }; }
 }
 
 // ── RQGStep — one GRAPH-PATH step (ADR 0016 M2a) ──────────────────────────────
@@ -227,8 +227,8 @@ pub schema RQGStep : code(0x0012_0000_0000_001C) {
     has_binder: bool = 9,
 }
 
-impl RQGStep {
-    pub fn as_ref(self: RQGStep) -> WAny { return unsafe { WAny::ref_to((self.m as i64) as *const u8) }; }
+impl RQGStep<'_> {
+    pub fn as_ref(self: Self) -> WAny { return unsafe { WAny::ref_to((self.m as *const WMap<Wu6, WAny> as i64) as *const u8) }; }
 }
 
 // The materialized graph-step list (the RQPathSegArr pattern).
@@ -241,20 +241,20 @@ pub schema RQGStepArr : code(0x0012_0000_0000_001D) {
 }
 
 
-impl RQGStepArr {
-    pub fn len(self: &RQGStepArr) -> i64 { return self.count as i64; }
+impl RQGStepArr<'_> {
+    pub fn len(self: &Self) -> i64 { return self.count as i64; }
 
-    pub fn gstep_at(self: RQGStepArr, i: i64) -> RQGStep {
+    pub fn gstep_at(self: Self, i: i64) -> RQGStep {
         return list_get(self.steps, i).view::<RQGStep>();
     }
 
-    pub fn set_gstep(self: &mut RQGStepArr, i: i64, h: WAny) {
-        let z: *mut u8 = unsafe { (*(self as *const RQGStepArr as *const WSchemaH)).z };
-        self.steps = list_set(self.steps, z, i, h);
+    pub fn set_gstep(self: &mut Self, i: i64, h: WAny) {
+        let z: *mut u8 = unsafe { (*(self as *const RQGStepArr as *const WSchemaH)).zone() };
+        self.steps = unsafe { list_set(self.steps, z, i, h) };
     }
 
-    pub fn set_len(self: &mut RQGStepArr, n: i64) { self.count = n as i32; }
-    pub fn as_ref(self: RQGStepArr) -> WAny { return unsafe { WAny::ref_to((self.m as i64) as *const u8) }; }
+    pub fn set_len(self: &mut Self, n: i64) { self.count = n as i32; }
+    pub fn as_ref(self: Self) -> WAny { return unsafe { WAny::ref_to((self.m as *const WMap<Wu6, WAny> as i64) as *const u8) }; }
 }
 
 // The materialized join-step list — the RQJoinStep
@@ -268,28 +268,28 @@ pub schema RQJoinStepArr : code(0x0012_0000_0000_0013) {
 }
 
 
-impl RQJoinStepArr {
-    pub fn len(self: &RQJoinStepArr) -> i64 { return self.count as i64; }
+impl RQJoinStepArr<'_> {
+    pub fn len(self: &Self) -> i64 { return self.count as i64; }
 
     // The i-th step's raw edge handle (feeds the walker's allocator-carrying
     // fat-view rewrap for the handler's row_ty stamp). The raw()/ref_to round
     // trip launders the field-temp provenance (the WAny targets the step's TOM
     // in the arena, which outlives the view — the as_ref idiom).
-    pub fn step_any(self: RQJoinStepArr, i: i64) -> WAny {
+    pub fn step_any(self: Self, i: i64) -> WAny {
         return unsafe { WAny::ref_to(list_get(self.steps, i).raw() as *const u8) };
     }
 
-    pub fn step_at(self: RQJoinStepArr, i: i64) -> RQJoinStep {
+    pub fn step_at(self: Self, i: i64) -> RQJoinStep {
         return list_get(self.steps, i).view::<RQJoinStep>();
     }
 
-    pub fn set_step(self: &mut RQJoinStepArr, i: i64, h: WAny) {
-        let z: *mut u8 = unsafe { (*(self as *const RQJoinStepArr as *const WSchemaH)).z };
-        self.steps = list_set(self.steps, z, i, h);
+    pub fn set_step(self: &mut Self, i: i64, h: WAny) {
+        let z: *mut u8 = unsafe { (*(self as *const RQJoinStepArr as *const WSchemaH)).zone() };
+        self.steps = unsafe { list_set(self.steps, z, i, h) };
     }
 
-    pub fn set_len(self: &mut RQJoinStepArr, n: i64) { self.count = n as i32; }
-    pub fn as_ref(self: RQJoinStepArr) -> WAny { return unsafe { WAny::ref_to((self.m as i64) as *const u8) }; }
+    pub fn set_len(self: &mut Self, n: i64) { self.count = n as i32; }
+    pub fn as_ref(self: Self) -> WAny { return unsafe { WAny::ref_to((self.m as *const WMap<Wu6, WAny> as i64) as *const u8) }; }
 }
 
 // ── RQJoin — an N-way join CHAIN over a base source ───────────────────────────
@@ -411,9 +411,9 @@ pub schema RQTy : code(0x0012_0000_0000_0020) {
     tuple: bool = 2,
 }
 
-impl RQTy {
-    pub fn as_ref(self: RQTy) -> WAny { return unsafe { WAny::ref_to((self.m as i64) as *const u8) }; }
-    pub fn args_arr(self: RQTy) -> RQTyArr { return self.args.any().view::<RQTyArr>(); }
+impl RQTy<'_> {
+    pub fn as_ref(self: Self) -> WAny { return unsafe { WAny::ref_to((self.m as *const WMap<Wu6, WAny> as i64) as *const u8) }; }
+    pub fn args_arr(self: Self) -> RQTyArr { return self.args.any().view::<RQTyArr>(); }
 }
 
 pub schema RQTyArr : code(0x0012_0000_0000_0021) {
@@ -421,19 +421,19 @@ pub schema RQTyArr : code(0x0012_0000_0000_0021) {
     items: WAny = 1,
 }
 
-impl RQTyArr {
-    pub fn len(self: &RQTyArr) -> i64 { return self.count as i64; }
-    pub fn item_at(self: RQTyArr, i: i64) -> RQTy { return list_get(self.items, i).view::<RQTy>(); }
-    pub fn set_item(self: &mut RQTyArr, i: i64, h: WAny) {
-        let z: *mut u8 = unsafe { (*(self as *const RQTyArr as *const WSchemaH)).z };
-        self.items = list_set(self.items, z, i, h);
+impl RQTyArr<'_> {
+    pub fn len(self: &Self) -> i64 { return self.count as i64; }
+    pub fn item_at(self: Self, i: i64) -> RQTy { return list_get(self.items, i).view::<RQTy>(); }
+    pub fn set_item(self: &mut Self, i: i64, h: WAny) {
+        let z: *mut u8 = unsafe { (*(self as *const RQTyArr as *const WSchemaH)).zone() };
+        self.items = unsafe { list_set(self.items, z, i, h) };
     }
-    pub fn set_len(self: &mut RQTyArr, n: i64) { self.count = n as i32; }
-    pub fn as_ref(self: RQTyArr) -> WAny { return unsafe { WAny::ref_to((self.m as i64) as *const u8) }; }
+    pub fn set_len(self: &mut Self, n: i64) { self.count = n as i32; }
+    pub fn as_ref(self: Self) -> WAny { return unsafe { WAny::ref_to((self.m as *const WMap<Wu6, WAny> as i64) as *const u8) }; }
 }
 
-impl RQRelCol {
-    pub fn as_ref(self: RQRelCol) -> WAny { return unsafe { WAny::ref_to((self.m as i64) as *const u8) }; }
+impl RQRelCol<'_> {
+    pub fn as_ref(self: Self) -> WAny { return unsafe { WAny::ref_to((self.m as *const WMap<Wu6, WAny> as i64) as *const u8) }; }
 }
 
 // The materialized column list — the RQRelCol edges.
@@ -446,20 +446,20 @@ pub schema RQRelColArr : code(0x0012_0000_0000_0015) {
 }
 
 
-impl RQRelColArr {
-    pub fn len(self: &RQRelColArr) -> i64 { return self.count as i64; }
+impl RQRelColArr<'_> {
+    pub fn len(self: &Self) -> i64 { return self.count as i64; }
 
-    pub fn col_at(self: RQRelColArr, i: i64) -> RQRelCol {
+    pub fn col_at(self: Self, i: i64) -> RQRelCol {
         return list_get(self.cols, i).view::<RQRelCol>();
     }
 
-    pub fn set_col(self: &mut RQRelColArr, i: i64, h: WAny) {
-        let z: *mut u8 = unsafe { (*(self as *const RQRelColArr as *const WSchemaH)).z };
-        self.cols = list_set(self.cols, z, i, h);
+    pub fn set_col(self: &mut Self, i: i64, h: WAny) {
+        let z: *mut u8 = unsafe { (*(self as *const RQRelColArr as *const WSchemaH)).zone() };
+        self.cols = unsafe { list_set(self.cols, z, i, h) };
     }
 
-    pub fn set_len(self: &mut RQRelColArr, n: i64) { self.count = n as i32; }
-    pub fn as_ref(self: RQRelColArr) -> WAny { return unsafe { WAny::ref_to((self.m as i64) as *const u8) }; }
+    pub fn set_len(self: &mut Self, n: i64) { self.count = n as i32; }
+    pub fn as_ref(self: Self) -> WAny { return unsafe { WAny::ref_to((self.m as *const WMap<Wu6, WAny> as i64) as *const u8) }; }
 }
 
 // The materialized body list — the RQuery edges (each
@@ -473,22 +473,22 @@ pub schema RQBodyArr : code(0x0012_0000_0000_0018) {
 }
 
 
-impl RQBodyArr {
-    pub fn len(self: &RQBodyArr) -> i64 { return self.count as i64; }
+impl RQBodyArr<'_> {
+    pub fn len(self: &Self) -> i64 { return self.count as i64; }
 
     // The i-th body's raw edge handle (raw()/ref_to provenance laundering —
     // the step_any idiom; feeds the walker's fat-view rewrap for stamping).
-    pub fn body_any(self: RQBodyArr, i: i64) -> WAny {
+    pub fn body_any(self: Self, i: i64) -> WAny {
         return unsafe { WAny::ref_to(list_get(self.bodies, i).raw() as *const u8) };
     }
 
-    pub fn set_body(self: &mut RQBodyArr, i: i64, h: WAny) {
-        let z: *mut u8 = unsafe { (*(self as *const RQBodyArr as *const WSchemaH)).z };
-        self.bodies = list_set(self.bodies, z, i, h);
+    pub fn set_body(self: &mut Self, i: i64, h: WAny) {
+        let z: *mut u8 = unsafe { (*(self as *const RQBodyArr as *const WSchemaH)).zone() };
+        self.bodies = unsafe { list_set(self.bodies, z, i, h) };
     }
 
-    pub fn set_len(self: &mut RQBodyArr, n: i64) { self.count = n as i32; }
-    pub fn as_ref(self: RQBodyArr) -> WAny { return unsafe { WAny::ref_to((self.m as i64) as *const u8) }; }
+    pub fn set_len(self: &mut Self, n: i64) { self.count = n as i32; }
+    pub fn as_ref(self: Self) -> WAny { return unsafe { WAny::ref_to((self.m as *const WMap<Wu6, WAny> as i64) as *const u8) }; }
 }
 
 // One rel block: name + declared columns + producing bodies.
@@ -508,14 +508,14 @@ pub schema RQSubsume : code(0x0012_0000_0000_0022) {
     pred: WRef<SExpr>  = 2,
 }
 
-impl RQSubsume {
-    pub fn as_ref(self: RQSubsume) -> WAny { return unsafe { WAny::ref_to((self.m as i64) as *const u8) }; }
+impl RQSubsume<'_> {
+    pub fn as_ref(self: Self) -> WAny { return unsafe { WAny::ref_to((self.m as *const WMap<Wu6, WAny> as i64) as *const u8) }; }
 }
 
-impl RQRel {
-    pub fn cols_arr(self: RQRel) -> RQRelColArr { return self.cols.any().view::<RQRelColArr>(); }
-    pub fn bodies_arr(self: RQRel) -> RQBodyArr   { return self.bodies.any().view::<RQBodyArr>(); }
-    pub fn as_ref(self: RQRel) -> WAny { return unsafe { WAny::ref_to((self.m as i64) as *const u8) }; }
+impl RQRel<'_> {
+    pub fn cols_arr(self: Self) -> RQRelColArr { return self.cols.any().view::<RQRelColArr>(); }
+    pub fn bodies_arr(self: Self) -> RQBodyArr   { return self.bodies.any().view::<RQBodyArr>(); }
+    pub fn as_ref(self: Self) -> WAny { return unsafe { WAny::ref_to((self.m as *const WMap<Wu6, WAny> as i64) as *const u8) }; }
 }
 
 // The materialized rel list — a list of RQRel edges,
@@ -531,29 +531,29 @@ pub schema RQRelArr : code(0x0012_0000_0000_0017) {
 // No cap (2026-10-05): the parser's rel list, the rel registry and the rel
 // sets are all dynamic.
 
-impl RQRelArr {
-    pub fn len(self: &RQRelArr) -> i64 { return self.count as i64; }
+impl RQRelArr<'_> {
+    pub fn len(self: &Self) -> i64 { return self.count as i64; }
 
     // Raw WORD, not WAny: the provenance-laundering idiom (M2a) — returning
     // the borrow-carrying handle ties it to the receiver and trips the
     // dangling-reference rule; the caller re-wraps via WAny::ref_to.
-    pub fn rel_raw(self: &RQRelArr, i: i64) -> i64 {
+    pub fn rel_raw(self: &Self, i: i64) -> i64 {
         return list_get(self.rels, i).raw() as i64;
     }
 
 
 
-    pub fn rel_at(self: RQRelArr, i: i64) -> RQRel {
+    pub fn rel_at(self: Self, i: i64) -> RQRel {
         return list_get(self.rels, i).view::<RQRel>();
     }
 
-    pub fn set_rel(self: &mut RQRelArr, i: i64, h: WAny) {
-        let z: *mut u8 = unsafe { (*(self as *const RQRelArr as *const WSchemaH)).z };
-        self.rels = list_set(self.rels, z, i, h);
+    pub fn set_rel(self: &mut Self, i: i64, h: WAny) {
+        let z: *mut u8 = unsafe { (*(self as *const RQRelArr as *const WSchemaH)).zone() };
+        self.rels = unsafe { list_set(self.rels, z, i, h) };
     }
 
-    pub fn set_len(self: &mut RQRelArr, n: i64) { self.count = n as i32; }
-    pub fn as_ref(self: RQRelArr) -> WAny { return unsafe { WAny::ref_to((self.m as i64) as *const u8) }; }
+    pub fn set_len(self: &mut Self, n: i64) { self.count = n as i32; }
+    pub fn as_ref(self: Self) -> WAny { return unsafe { WAny::ref_to((self.m as *const WMap<Wu6, WAny> as i64) as *const u8) }; }
 }
 
 // ── RQProgram — the program ENVELOPE the parser export returns ────────────────
@@ -576,6 +576,53 @@ pub schema RQProgram : code(0x0012_0000_0000_0019) {
     // own right rather than a fragment whose position only the compiler can
     // interpret.
     src_text: &str            = 5,
+    // A DML statement (ADR 0020 §4.3) in place of the entry query; null otherwise.
+    dml:      WRef<RQDml>     = 6,
+}
+
+// ── RQDml — `insert into T Q` / `delete from T v where P` / `update T v set …`
+// kind: `core::DML_*` (1 insert, 2 delete, 3 update). `query` is an insert's; the
+// var, predicate and sets are a delete's or an update's.
+pub schema RQDml : code(0x0012_0000_0000_0023) {
+    kind:       i32           = 0,
+    target:     &str          = 1,
+    var_name:   &str          = 2,
+    query:      WRef<RQuery>  = 3,
+    has_where:  bool          = 4,
+    where_pred: WRef<SExpr>   = 5,
+    sets:       WRef<RQSetArr> = 6,
+}
+
+// One `col = E` of an update's `set`.
+pub schema RQSet : code(0x0012_0000_0000_0024) {
+    col:  &str        = 0,
+    expr: WRef<SExpr> = 1,
+}
+
+pub schema RQSetArr : code(0x0012_0000_0000_0025) {
+    count: i32 = 0,
+    items: WAny = 1,
+}
+
+impl RQDml<'_> {
+    pub fn query_any(self: Self) -> WAny { return unsafe { WAny::ref_to(self.query.any().raw() as *const u8) }; }
+    pub fn sets_arr(self: Self) -> RQSetArr { return self.sets.any().view::<RQSetArr>(); }
+    pub fn as_ref(self: Self) -> WAny { return unsafe { WAny::ref_to((self.m as *const WMap<Wu6, WAny> as i64) as *const u8) }; }
+}
+
+impl RQSet<'_> {
+    pub fn as_ref(self: Self) -> WAny { return unsafe { WAny::ref_to((self.m as *const WMap<Wu6, WAny> as i64) as *const u8) }; }
+}
+
+impl RQSetArr<'_> {
+    pub fn len(self: &Self) -> i64 { return self.count as i64; }
+    pub fn item_at(self: Self, i: i64) -> RQSet { return list_get(self.items, i).view::<RQSet>(); }
+    pub fn set_item(self: &mut Self, i: i64, h: WAny) {
+        let z: *mut u8 = unsafe { (*(self as *const RQSetArr as *const WSchemaH)).zone() };
+        self.items = unsafe { list_set(self.items, z, i, h) };
+    }
+    pub fn set_len(self: &mut Self, n: i64) { self.count = n as i32; }
+    pub fn as_ref(self: Self) -> WAny { return unsafe { WAny::ref_to((self.m as *const WMap<Wu6, WAny> as i64) as *const u8) }; }
 }
 
 // One PREPENDED segment of the fused query text. `enrich_deem_params` splices
@@ -602,13 +649,13 @@ pub schema RQSrcSegArr : code(0x0012_0000_0000_001F) {
 }
 
 
-impl RQSrcSeg {
-    pub fn as_ref(self: RQSrcSeg) -> WAny { return unsafe { WAny::ref_to((self.m as i64) as *const u8) }; }
+impl RQSrcSeg<'_> {
+    pub fn as_ref(self: Self) -> WAny { return unsafe { WAny::ref_to((self.m as *const WMap<Wu6, WAny> as i64) as *const u8) }; }
 }
 
-impl RQSrcSegArr {
-    pub fn len(self: &RQSrcSegArr) -> i64 { return self.count as i64; }
-    pub fn seg_at(self: RQSrcSegArr, i: i64) -> RQSrcSeg {
+impl RQSrcSegArr<'_> {
+    pub fn len(self: &Self) -> i64 { return self.count as i64; }
+    pub fn seg_at(self: Self, i: i64) -> RQSrcSeg {
         if i == 0i64 { return self.a0.any().view::<RQSrcSeg>(); }
         if i == 1i64 { return self.a1.any().view::<RQSrcSeg>(); }
         if i == 2i64 { return self.a2.any().view::<RQSrcSeg>(); }
@@ -618,7 +665,7 @@ impl RQSrcSegArr {
         if i == 6i64 { return self.a6.any().view::<RQSrcSeg>(); }
         return self.a7.any().view::<RQSrcSeg>();
     }
-    pub fn set_seg(self: &mut RQSrcSegArr, i: i64, h: WAny) {
+    pub fn set_seg(self: &mut Self, i: i64, h: WAny) {
         let r: WRef<RQSrcSeg> = WRef::<RQSrcSeg>::from_any(h);
         if i == 0i64 { self.a0 = r; return; }
         if i == 1i64 { self.a1 = r; return; }
@@ -629,18 +676,19 @@ impl RQSrcSegArr {
         if i == 6i64 { self.a6 = r; return; }
         self.a7 = r;
     }
-    pub fn set_len(self: &mut RQSrcSegArr, n: i64) { self.count = n as i32; }
-    pub fn as_ref(self: RQSrcSegArr) -> WAny { return unsafe { WAny::ref_to((self.m as i64) as *const u8) }; }
+    pub fn set_len(self: &mut Self, n: i64) { self.count = n as i32; }
+    pub fn as_ref(self: Self) -> WAny { return unsafe { WAny::ref_to((self.m as *const WMap<Wu6, WAny> as i64) as *const u8) }; }
 }
 
-impl RQProgram {
+impl RQProgram<'_> {
     // True iff the block declared ≥ 1 rel (the rels edge is non-null).
-    pub fn has_rels(self: &RQProgram) -> bool { return !self.rels.any().is_null(); }
-    pub fn rels_arr(self: RQProgram) -> RQRelArr { return self.rels.any().view::<RQRelArr>(); }
+    pub fn has_rels(self: &Self) -> bool { return !self.rels.any().is_null(); }
+    pub fn has_dml(self: &Self) -> bool { return !self.dml.any().is_null(); }
+    pub fn rels_arr(self: Self) -> RQRelArr { return self.rels.any().view::<RQRelArr>(); }
     // The entry query's raw edge handle (provenance-laundered — the walker
     // fat-wraps it per shape for the fn_name / row_ty stamps).
-    pub fn entry_any(self: RQProgram) -> WAny { return unsafe { WAny::ref_to(self.entry.any().raw() as *const u8) }; }
-    pub fn as_ref(self: RQProgram) -> WAny { return unsafe { WAny::ref_to((self.m as i64) as *const u8) }; }
+    pub fn entry_any(self: Self) -> WAny { return unsafe { WAny::ref_to(self.entry.any().raw() as *const u8) }; }
+    pub fn as_ref(self: Self) -> WAny { return unsafe { WAny::ref_to((self.m as *const WMap<Wu6, WAny> as i64) as *const u8) }; }
 }
 
 // ── Fat (allocator-carrying) view wrappers ────────────────────────────────────
@@ -652,71 +700,71 @@ impl RQProgram {
 // transmute to the concrete variant view is sound. Shared by the program
 // walker (fn_name / row_ty / src_name stamping) and the semi-naïve emitter
 // (per-delta-variant src_name rewrites).
-pub fn rq_fat_simple(node: WAny, h: &Writ) -> RQSimple {
-    let hh: WSchemaH = WSchemaH { m: node.resolve() as *const WMap<Wu6, WAny>, z: h.allocator.get() as *mut u8 };
-    return unsafe { *(&hh as *const WSchemaH as *const RQSimple) };
+pub fn rq_fat_simple<'w>(node: WAny, h: &'w Writ) -> RQSimple<'w> {
+    let hh: WSchemaH<'w> = unsafe { WSchemaH::from_raw(&*(node.resolve() as *const WMap<Wu6, WAny>), h.allocator.get() as *mut u8) };
+    return unsafe { *(&hh as *const WSchemaH<'w> as *const RQSimple<'w>) };
 }
-pub fn rq_fat_join(node: WAny, h: &Writ) -> RQJoin {
-    let hh: WSchemaH = WSchemaH { m: node.resolve() as *const WMap<Wu6, WAny>, z: h.allocator.get() as *mut u8 };
-    return unsafe { *(&hh as *const WSchemaH as *const RQJoin) };
+pub fn rq_fat_join<'w>(node: WAny, h: &'w Writ) -> RQJoin<'w> {
+    let hh: WSchemaH<'w> = unsafe { WSchemaH::from_raw(&*(node.resolve() as *const WMap<Wu6, WAny>), h.allocator.get() as *mut u8) };
+    return unsafe { *(&hh as *const WSchemaH<'w> as *const RQJoin<'w>) };
 }
-pub fn rq_fat_aggr(node: WAny, h: &Writ) -> RQAggr {
-    let hh: WSchemaH = WSchemaH { m: node.resolve() as *const WMap<Wu6, WAny>, z: h.allocator.get() as *mut u8 };
-    return unsafe { *(&hh as *const WSchemaH as *const RQAggr) };
+pub fn rq_fat_aggr<'w>(node: WAny, h: &'w Writ) -> RQAggr<'w> {
+    let hh: WSchemaH<'w> = unsafe { WSchemaH::from_raw(&*(node.resolve() as *const WMap<Wu6, WAny>), h.allocator.get() as *mut u8) };
+    return unsafe { *(&hh as *const WSchemaH<'w> as *const RQAggr<'w>) };
 }
-pub fn rq_fat_find(node: WAny, h: &Writ) -> RQFind {
-    let hh: WSchemaH = WSchemaH { m: node.resolve() as *const WMap<Wu6, WAny>, z: h.allocator.get() as *mut u8 };
-    return unsafe { *(&hh as *const WSchemaH as *const RQFind) };
+pub fn rq_fat_find<'w>(node: WAny, h: &'w Writ) -> RQFind<'w> {
+    let hh: WSchemaH<'w> = unsafe { WSchemaH::from_raw(&*(node.resolve() as *const WMap<Wu6, WAny>), h.allocator.get() as *mut u8) };
+    return unsafe { *(&hh as *const WSchemaH<'w> as *const RQFind<'w>) };
 }
-pub fn rq_fat_step(node: WAny, h: &Writ) -> RQJoinStep {
-    let hh: WSchemaH = WSchemaH { m: node.resolve() as *const WMap<Wu6, WAny>, z: h.allocator.get() as *mut u8 };
-    return unsafe { *(&hh as *const WSchemaH as *const RQJoinStep) };
+pub fn rq_fat_step<'w>(node: WAny, h: &'w Writ) -> RQJoinStep<'w> {
+    let hh: WSchemaH<'w> = unsafe { WSchemaH::from_raw(&*(node.resolve() as *const WMap<Wu6, WAny>), h.allocator.get() as *mut u8) };
+    return unsafe { *(&hh as *const WSchemaH<'w> as *const RQJoinStep<'w>) };
 }
-pub fn rq_fat_program(node: WAny, h: &Writ) -> RQProgram {
-    let hh: WSchemaH = WSchemaH { m: node.resolve() as *const WMap<Wu6, WAny>, z: h.allocator.get() as *mut u8 };
-    return unsafe { *(&hh as *const WSchemaH as *const RQProgram) };
+pub fn rq_fat_program<'w>(node: WAny, h: &'w Writ) -> RQProgram<'w> {
+    let hh: WSchemaH<'w> = unsafe { WSchemaH::from_raw(&*(node.resolve() as *const WMap<Wu6, WAny>), h.allocator.get() as *mut u8) };
+    return unsafe { *(&hh as *const WSchemaH<'w> as *const RQProgram<'w>) };
 }
-pub fn rq_fat_bodies(node: WAny, h: &Writ) -> RQBodyArr {
-    let hh: WSchemaH = WSchemaH { m: node.resolve() as *const WMap<Wu6, WAny>, z: h.allocator.get() as *mut u8 };
-    return unsafe { *(&hh as *const WSchemaH as *const RQBodyArr) };
+pub fn rq_fat_bodies<'w>(node: WAny, h: &'w Writ) -> RQBodyArr<'w> {
+    let hh: WSchemaH<'w> = unsafe { WSchemaH::from_raw(&*(node.resolve() as *const WMap<Wu6, WAny>), h.allocator.get() as *mut u8) };
+    return unsafe { *(&hh as *const WSchemaH<'w> as *const RQBodyArr<'w>) };
 }
-pub fn rq_fat_rels(node: WAny, h: &Writ) -> RQRelArr {
-    let hh: WSchemaH = WSchemaH { m: node.resolve() as *const WMap<Wu6, WAny>, z: h.allocator.get() as *mut u8 };
-    return unsafe { *(&hh as *const WSchemaH as *const RQRelArr) };
+pub fn rq_fat_rels<'w>(node: WAny, h: &'w Writ) -> RQRelArr<'w> {
+    let hh: WSchemaH<'w> = unsafe { WSchemaH::from_raw(&*(node.resolve() as *const WMap<Wu6, WAny>), h.allocator.get() as *mut u8) };
+    return unsafe { *(&hh as *const WSchemaH<'w> as *const RQRelArr<'w>) };
 }
 
 // ── Edge handles (same provenance-laundering rationale as ir.logos) ───────────
-impl RQSimple { pub fn as_ref(self: RQSimple) -> WAny { return unsafe { WAny::ref_to((self.m as i64) as *const u8) }; } }
-impl RQJoin   { pub fn as_ref(self: RQJoin) -> WAny { return unsafe { WAny::ref_to((self.m as i64) as *const u8) }; } }
-impl RQAggr   { pub fn as_ref(self: RQAggr) -> WAny { return unsafe { WAny::ref_to((self.m as i64) as *const u8) }; } }
-impl RQFind   { pub fn as_ref(self: RQFind) -> WAny { return unsafe { WAny::ref_to((self.m as i64) as *const u8) }; } }
+impl RQSimple<'_> { pub fn as_ref(self: Self) -> WAny { return unsafe { WAny::ref_to((self.m as *const WMap<Wu6, WAny> as i64) as *const u8) }; } }
+impl RQJoin<'_>   { pub fn as_ref(self: Self) -> WAny { return unsafe { WAny::ref_to((self.m as *const WMap<Wu6, WAny> as i64) as *const u8) }; } }
+impl RQAggr<'_>   { pub fn as_ref(self: Self) -> WAny { return unsafe { WAny::ref_to((self.m as *const WMap<Wu6, WAny> as i64) as *const u8) }; } }
+impl RQFind<'_>   { pub fn as_ref(self: Self) -> WAny { return unsafe { WAny::ref_to((self.m as *const WMap<Wu6, WAny> as i64) as *const u8) }; } }
 
 // ── Typed edge RESOLVERS (the walker's convenience API) ───────────────────────
-impl RQSimple {
-    pub fn gpath_arr(self: RQSimple) -> RQGStepArr { return self.gpath.any().view::<RQGStepArr>(); }
-    pub fn where_expr(self: RQSimple) -> SExpr { return self.where_pred.any().view::<SExpr>(); }
-    pub fn select_expr(self: RQSimple) -> SExpr { return self.select.any().view::<SExpr>(); }
-    pub fn order_expr(self: RQSimple) -> SExpr { return self.order_key.any().view::<SExpr>(); }
+impl RQSimple<'_> {
+    pub fn gpath_arr(self: Self) -> RQGStepArr { return self.gpath.any().view::<RQGStepArr>(); }
+    pub fn where_expr(self: Self) -> SExpr { return self.where_pred.any().view::<SExpr>(); }
+    pub fn select_expr(self: Self) -> SExpr { return self.select.any().view::<SExpr>(); }
+    pub fn order_expr(self: Self) -> SExpr { return self.order_key.any().view::<SExpr>(); }
 }
-impl RQJoin {
-    pub fn gpath_arr(self: RQJoin) -> RQGStepArr { return self.gpath.any().view::<RQGStepArr>(); }
-    pub fn steps_arr(self: RQJoin) -> RQJoinStepArr { return self.steps.any().view::<RQJoinStepArr>(); }
-    pub fn where_expr(self: RQJoin) -> SExpr { return self.where_pred.any().view::<SExpr>(); }
-    pub fn select_expr(self: RQJoin) -> SExpr { return self.select.any().view::<SExpr>(); }
-    pub fn order_expr(self: RQJoin) -> SExpr { return self.order_key.any().view::<SExpr>(); }
+impl RQJoin<'_> {
+    pub fn gpath_arr(self: Self) -> RQGStepArr { return self.gpath.any().view::<RQGStepArr>(); }
+    pub fn steps_arr(self: Self) -> RQJoinStepArr { return self.steps.any().view::<RQJoinStepArr>(); }
+    pub fn where_expr(self: Self) -> SExpr { return self.where_pred.any().view::<SExpr>(); }
+    pub fn select_expr(self: Self) -> SExpr { return self.select.any().view::<SExpr>(); }
+    pub fn order_expr(self: Self) -> SExpr { return self.order_key.any().view::<SExpr>(); }
 }
-impl RQFind {
-    pub fn pred_expr(self: RQFind) -> SExpr { return self.pred.any().view::<SExpr>(); }
+impl RQFind<'_> {
+    pub fn pred_expr(self: Self) -> SExpr { return self.pred.any().view::<SExpr>(); }
 }
-impl RQAggr {
-    pub fn gpath_arr(self: RQAggr) -> RQGStepArr { return self.gpath.any().view::<RQGStepArr>(); }
-    pub fn where_expr(self: RQAggr) -> SExpr { return self.where_pred.any().view::<SExpr>(); }
-    pub fn key_expr(self: RQAggr) -> SExpr { return self.key.any().view::<SExpr>(); }
-    pub fn aggs_arr(self: RQAggr) -> RQAggArr { return self.aggs.any().view::<RQAggArr>(); }
-    pub fn select_expr(self: RQAggr) -> SExpr { return self.select.any().view::<SExpr>(); }
-    pub fn order_expr(self: RQAggr) -> SExpr { return self.order_key.any().view::<SExpr>(); }
-    pub fn having_expr(self: RQAggr) -> SExpr { return self.having_pred.any().view::<SExpr>(); }
+impl RQAggr<'_> {
+    pub fn gpath_arr(self: Self) -> RQGStepArr { return self.gpath.any().view::<RQGStepArr>(); }
+    pub fn where_expr(self: Self) -> SExpr { return self.where_pred.any().view::<SExpr>(); }
+    pub fn key_expr(self: Self) -> SExpr { return self.key.any().view::<SExpr>(); }
+    pub fn aggs_arr(self: Self) -> RQAggArr { return self.aggs.any().view::<RQAggArr>(); }
+    pub fn select_expr(self: Self) -> SExpr { return self.select.any().view::<SExpr>(); }
+    pub fn order_expr(self: Self) -> SExpr { return self.order_key.any().view::<SExpr>(); }
+    pub fn having_expr(self: Self) -> SExpr { return self.having_pred.any().view::<SExpr>(); }
     // True iff the aggregate ranges over a JOINED stream (`steps` edge non-null).
-    pub fn has_steps(self: &RQAggr)   -> bool { return !self.steps.any().is_null(); }
-    pub fn steps_arr(self: RQAggr) -> RQJoinStepArr { return self.steps.any().view::<RQJoinStepArr>(); }
+    pub fn has_steps(self: &Self)   -> bool { return !self.steps.any().is_null(); }
+    pub fn steps_arr(self: Self) -> RQJoinStepArr { return self.steps.any().view::<RQJoinStepArr>(); }
 }

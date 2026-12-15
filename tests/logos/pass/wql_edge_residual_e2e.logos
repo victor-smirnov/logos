@@ -22,8 +22,8 @@ pub deem eng_skills(depts: &[Dept], banned: &str) {
 
 fn mk_emp(name: &'static str, s1: &'static str, s2: &'static str) -> Emp {
     let mut sk: Vec<&str> = Vec::<&str>::new();
-    if s1.len() > 0i64 { sk.push(s1); }
-    if s2.len() > 0i64 { sk.push(s2); }
+    if s1.len() > 0 { sk.push(s1); }
+    if s2.len() > 0 { sk.push(s2); }
     return Emp { name: name, skills: sk };
 }
 
@@ -38,7 +38,7 @@ fn main() -> i32 {
     depts.push(Dept { dname: "ops", emps: ops_emps });
 
     let rows: Vec<&str> = eng_skills(depts.as_slice(), "none").unwrap();
-    if rows.len() != 1i64 { return 1i32; }
-    if !str_eq(rows.get(0i64), "rust") { return 2i32; }
+    if rows.len() != 1 { return 1i32; }
+    if !str_eq(rows.get(0), "rust") { return 2i32; }
     return 0i32;
 }

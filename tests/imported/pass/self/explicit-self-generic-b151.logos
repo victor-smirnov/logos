@@ -17,7 +17,7 @@ enum HashMap<K, V> {
 }
 
 fn linear_map<K, V>() -> HashMap<K, V> {
-    return HashMap::Inner(LM { resize_at: 32i64, size: 0i64 }, vec_new::<(K, V)>());
+    return HashMap::Inner(LM { resize_at: 32i64, size: 0i64 }, Vec::<(K, V)>::new());
 }
 
 impl<K, V> HashMap<K, V> {

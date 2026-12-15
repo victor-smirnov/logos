@@ -1,0 +1,196 @@
+//
+// Typed views over a type's document, as `reflect::<T>()` answers it (ADR 0060 D1/D7: the one document
+// `<type:T>` and `type_of::<T>()` answer too): kind, uid, name, fields and annotations.
+//
+// Usage:
+//   let info: TypeInfo = TypeInfo::make::<MyPoint>();
+//   let fields: FieldsView = info.fields();
+//   let i: u64 = 0;
+//   while i < fields.len() {
+//       let f: FieldInfo = fields.get(i);   // f.name(), f.type_uid() (logos.lang.rtti type_by_uid gets its document)
+//       i = i + 1;
+//   }
+//
+// The node handles are stashed in the view structs as the raw WAny word (i64), a plain value the borrow checker
+// does not read as a borrow of a local, and rebuilt via wany_from_word on use.
+
+package logos.mem.any;
+
+use logos.lang.writ.wstatic;     // WritStatic (reflect::<T>() return type), StringView
+use logos.lang.writ.static_view;  // WView2 / wview2_from_ptr / wany_from_word / SView2
+use logos.lang.writ.anyval;       // WAny
+use logos.lang.str;
+use logos.std.compiler.metaprog;  // TYPE_KIND_ZONED_STRUCT, the document's kind codes
+
+// Convert a writ SView2 to the public StringView (same {ptr,len} shape).
+fn sview2_to_stringview(sv: SView2) -> StringView {
+    return unsafe { StringView::from_raw(sv.as_ptr(), sv.len()) };
+}
+
+// ── TypeInfo ─────────────────────────────────────────────────────────────────
+
+/// Typed view over the type document `reflect::<T>()` answers.
+pub struct TypeInfo {
+    inner: WritStatic,
+}
+
+impl TypeInfo {
+    /// Creates the `TypeInfo` for type `_T` via `reflect::<_T>()`.
+    // T appears only in the `reflect::<T>()` body call (turbofish), which
+    // the unused-tparam check doesn't follow. Rename to `_T` to opt out.
+    pub fn make<_T>() -> TypeInfo {
+        return TypeInfo { inner: reflect::<_T>() };
+    }
+
+    fn key(self: &TypeInfo, k: u8) -> WAny {
+        let v: WView2 = unsafe { wview2_from_ptr(self.inner.as_ptr()) };
+        return v.tiny_map_get(v.root(), k);
+    }
+
+    /// Returns the type's name in rustc display form, a nominal type by its qualified path.
+    pub fn name(self: &TypeInfo) -> StringView {
+        return sview2_to_stringview(unsafe { wview2_from_ptr(self.inner.as_ptr()) }.get_str_view(self.key(2u8)));
+    }
+
+    /// Returns the type's 128-bit uid, the one `type_of::<T>().uid()` and `TypeId` carry.
+    pub fn uid(self: &TypeInfo) -> u128 {
+        let v: WView2 = unsafe { wview2_from_ptr(self.inner.as_ptr()) };
+        return ((v.get_u64(self.key(10u8)) as u128) << 64u32) | (v.get_u64(self.key(1u8)) as u128);
+    }
+
+    /// Returns the type-kind code, `TYPE_KIND_*`.
+    pub fn kind(self: &TypeInfo) -> u32 {
+        return unsafe { wview2_from_ptr(self.inner.as_ptr()) }.get_u64(self.key(0u8)) as u32;
+    }
+
+    /// Returns `true` if the reflected type is a datatype (zoned struct).
+    pub fn is_datatype(self: &TypeInfo) -> bool {
+        return self.kind() == TYPE_KIND_ZONED_STRUCT;
+    }
+
+    /// Returns a view over the type's fields (empty for a type with none).
+    pub fn fields(self: &TypeInfo) -> FieldsView {
+        return FieldsView { info: self.inner, arr_bits: self.key(8u8).raw() };
+    }
+
+    /// Returns a view over the annotation instances attached to the type.
+    pub fn annotations(self: &TypeInfo) -> AnnotationsView {
+        return AnnotationsView { info: self.inner, arr_bits: self.key(9u8).raw() };
+    }
+
+    /// Returns the number of fields, without constructing a `FieldsView`.
+    pub fn field_count(self: &TypeInfo) -> u64 {
+        return unsafe { wview2_from_ptr(self.inner.as_ptr()) }.array_len(self.key(8u8));
+    }
+
+    /// Returns the number of annotation instances, without constructing an `AnnotationsView`.
+    pub fn annotation_count(self: &TypeInfo) -> u64 {
+        return unsafe { wview2_from_ptr(self.inner.as_ptr()) }.array_len(self.key(9u8));
+    }
+}
+
+// ── FieldsView ────────────────────────────────────────────────────────────────
+//
+// The array node is stashed as the raw WAny word (i64) and rebuilt on use.
+
+/// Array view over a `TypeInfo`'s field descriptors, obtained via `TypeInfo::fields`.
+pub struct FieldsView {
+    info:     WritStatic,
+    arr_bits: i64,
+}
+
+impl FieldsView {
+    /// Returns the number of field descriptors.
+    pub fn len(self: &FieldsView) -> u64 {
+        let v: WView2 = unsafe { wview2_from_ptr(self.info.as_ptr()) };
+        return v.array_len(wany_from_word(self.arr_bits));
+    }
+
+    /// Returns the field descriptor at index `idx`.
+    pub fn get(self: &FieldsView, idx: u64) -> FieldInfo {
+        let v: WView2 = unsafe { wview2_from_ptr(self.info.as_ptr()) };
+        let elem: WAny = v.array_get(wany_from_word(self.arr_bits), idx);
+        return FieldInfo { info: self.info, map_bits: elem.raw() };
+    }
+}
+
+// ── FieldInfo ─────────────────────────────────────────────────────────────────
+
+/// Descriptor of a single struct field: its name and its type's uid.
+pub struct FieldInfo {
+    info:     WritStatic,
+    map_bits: i64,
+}
+
+impl FieldInfo {
+    /// Returns the field's name.
+    pub fn name(self: &FieldInfo) -> StringView {
+        let v: WView2 = unsafe { wview2_from_ptr(self.info.as_ptr()) };
+        let av: WAny = v.tiny_map_get(wany_from_word(self.map_bits), 0u8);
+        return sview2_to_stringview(v.get_str_view(av));
+    }
+
+    /// Returns the uid of the field's type: a reference, whose document `type_by_uid` answers.
+    pub fn type_uid(self: &FieldInfo) -> u128 {
+        let v: WView2 = unsafe { wview2_from_ptr(self.info.as_ptr()) };
+        let f: WAny = wany_from_word(self.map_bits);
+        return ((v.get_u64(v.tiny_map_get(f, 2u8)) as u128) << 64u32) | (v.get_u64(v.tiny_map_get(f, 1u8)) as u128);
+    }
+}
+
+// ── AnnotationsView ───────────────────────────────────────────────────────────
+
+/// Array view over a `TypeInfo`'s annotation instances, obtained via `TypeInfo::annotations`.
+pub struct AnnotationsView {
+    info:     WritStatic,
+    arr_bits: i64,
+}
+
+impl AnnotationsView {
+    /// Returns the number of annotation instances.
+    pub fn len(self: &AnnotationsView) -> u64 {
+        let v: WView2 = unsafe { wview2_from_ptr(self.info.as_ptr()) };
+        return v.array_len(wany_from_word(self.arr_bits));
+    }
+
+    /// Returns the annotation descriptor at index `idx`.
+    pub fn get(self: &AnnotationsView, idx: u64) -> AnnotationInfo {
+        let v: WView2 = unsafe { wview2_from_ptr(self.info.as_ptr()) };
+        let elem: WAny = v.array_get(wany_from_word(self.arr_bits), idx);
+        return AnnotationInfo { info: self.info, map_bits: elem.raw() };
+    }
+}
+
+// ── AnnotationInfo ────────────────────────────────────────────────────────────
+
+/// Descriptor of a single annotation instance: its type name plus key/value arguments.
+pub struct AnnotationInfo {
+    info:     WritStatic,
+    map_bits: i64,
+}
+
+impl AnnotationInfo {
+    /// Returns the fully-qualified annotation type name (e.g. `"reflect_basic::Deprecated"`).
+    pub fn type_name(self: &AnnotationInfo) -> StringView {
+        let v: WView2 = unsafe { wview2_from_ptr(self.info.as_ptr()) };
+        let av: WAny = v.map_get(wany_from_word(self.map_bits), "type");
+        return sview2_to_stringview(v.get_str_view(av));
+    }
+
+    /// Reads a string argument of the annotation by key; returns an empty view if absent.
+    pub fn get_str(self: &AnnotationInfo, key: &str) -> StringView {
+        let v: WView2 = unsafe { wview2_from_ptr(self.info.as_ptr()) };
+        let av: WAny = v.map_get(wany_from_word(self.map_bits), key);
+        if av.is_null() {
+            return unsafe { StringView::from_raw(0 as *const u8, 0) };
+        }
+        return sview2_to_stringview(v.get_str_view(av));
+    }
+
+    /// Reads an integer argument of the annotation by key; returns `0` if absent or non-integer.
+    pub fn get_int(self: &AnnotationInfo, key: &str) -> i64 {
+        let v: WView2 = unsafe { wview2_from_ptr(self.info.as_ptr()) };
+        let av: WAny = v.map_get(wany_from_word(self.map_bits), key);
+        return v.get_int(av);
+    }
+}

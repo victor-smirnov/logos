@@ -1,0 +1,19 @@
+// ADR 0048 R19 (OQ57): a trait-parameter column is judged at the impl's trait argument:
+// `OrderedMapSource<i64, u64>` makes `key` an i64, so `op entry.key.0` is refused.
+package test;
+use logos.std.wql.source;      // trait OrderedMapSource
+use logos.mem.collections.vec;
+
+pub struct Hs { pub n: i64 }
+pub fn hs_rows(s: &Hs) -> Vec<(i64, u64)> {
+    let mut out: Vec<(i64, u64)> = Vec::<(i64, u64)>::new();
+    out.push((s.n, 1u64));
+    return out;
+}
+pub fn hs_at(s: &Hs, a: i64) -> Vec<(i64, u64)> { return hs_rows(s); }
+impl OrderedMapSource<i64, u64> for Hs {
+    rel entry = hs_rows;
+    op entry.key.0 eq = hs_at exact;
+}
+
+fn main() -> i32 { return 0i32; }

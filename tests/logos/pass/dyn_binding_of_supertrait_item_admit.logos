@@ -1,0 +1,11 @@
+// SOUNDNESS QUEUE row dyn_binding_of_supertrait_item_refused, closed (ADR 0047 D6): `dyn Tr<Out = i64>` binds
+// an associated type of Tr's supertrait closure (`dyn_assoc_items_`), as rustc's E0220 / E0191 do.
+// rustc 1.98.1 --edition 2024: compiles, exit 4.
+package dyn_binding_of_supertrait_item_admit;
+use logos.mem.boxed;
+trait Sup { type Out; fn get(&self) -> Self::Out; }
+trait Tr: Sup { fn tag(&self) -> i64; }
+struct S { n: i64 }
+impl Sup for S { type Out = i64; fn get(&self) -> i64 { return self.n; } }
+impl Tr for S { fn tag(&self) -> i64 { return 7; } }
+fn main() -> i32 { let b: Box<dyn Tr<Out = i64>> = Box::new(S { n: 4 }); return b.get() as i32; }

@@ -17,7 +17,7 @@ fn main() -> i32 {
     let b: Box<&'static i64> = Box::new(&G);
     let p: *const Vec<&i64> = vp(&v);
     let q: *const Box<&i64> = bp(&b);
-    let n: i64 = unsafe { (*p).len() } + vr(&mut v).len();
-    show("n=%lld", n);
+    let n: usize = unsafe { (*p).len() } + vr(&mut v).len();
+    show("n=%lld", n as i64);
     return n as i32;
 }

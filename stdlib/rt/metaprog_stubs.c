@@ -132,11 +132,10 @@ const uint8_t* logos_metaprog_gensym(const uint8_t* pref, uint64_t pref_len,
     metaprog_unavailable("logos_metaprog_gensym");
 }
 
+// ADR 0059 D2: the scope a hook's own type text resolves at.
 __attribute__((weak))
-int32_t logos_metaprog_has_impl(const uint8_t* trait, uint64_t trait_len,
-                                const uint8_t* ty, uint64_t ty_len) {
-    (void)trait; (void)trait_len; (void)ty; (void)ty_len;
-    metaprog_unavailable("logos_metaprog_has_impl");
+uint32_t logos_metaprog_target_scope(void) {
+    metaprog_unavailable("logos_metaprog_target_scope");
 }
 
 // #729: the value-name table a query handler consults. JIT-bound in the
@@ -169,9 +168,119 @@ int64_t logos_metaprog_struct_field_count(const uint8_t* ty, uint64_t ty_len) {
 }
 
 __attribute__((weak))
+int32_t logos_metaprog_type_decl_kind(const uint8_t* ty, uint64_t ty_len) {
+    (void)ty; (void)ty_len;
+    metaprog_unavailable("logos_metaprog_type_decl_kind");
+}
+
+__attribute__((weak))
+const uint8_t* logos_metaprog_type_alias_target(const uint8_t* ty, uint64_t ty_len, uint64_t* out_len) {
+    (void)ty; (void)ty_len; (void)out_len;
+    metaprog_unavailable("logos_metaprog_type_alias_target");
+}
+
+__attribute__((weak))
 const uint8_t* logos_metaprog_struct_field_name(const uint8_t* ty, uint64_t ty_len, int64_t i, uint64_t* out_len) {
     (void)ty; (void)ty_len; (void)i; (void)out_len;
     metaprog_unavailable("logos_metaprog_struct_field_name");
+}
+
+// ADR 0059 type handles (TypeH): JIT-bound in the compiler; dead in a linked binary.
+__attribute__((weak))
+uint32_t logos_metaprog_target_type(void) { metaprog_unavailable("logos_metaprog_target_type"); }
+
+__attribute__((weak))
+uint32_t logos_metaprog_type_of_node(uint32_t node) { (void)node; metaprog_unavailable("logos_metaprog_type_of_node"); }
+
+__attribute__((weak))
+uint32_t logos_metaprog_fn_open(const uint8_t* p, uint64_t len) {
+    (void)p; (void)len;
+    metaprog_unavailable("logos_metaprog_fn_open");
+}
+
+__attribute__((weak))
+uint32_t logos_metaprog_method_open(uint32_t h, const uint8_t* p, uint64_t len) {
+    (void)h; (void)p; (void)len;
+    metaprog_unavailable("logos_metaprog_method_open");
+}
+
+__attribute__((weak))
+int64_t logos_metaprog_fn_query(uint32_t rec, uint32_t op, uint64_t i) {
+    (void)rec; (void)op; (void)i;
+    metaprog_unavailable("logos_metaprog_fn_query");
+}
+
+__attribute__((weak))
+const uint8_t* logos_metaprog_fn_text(uint32_t rec, uint32_t op, uint64_t i, uint64_t j, uint64_t* out_len) {
+    (void)rec; (void)op; (void)i; (void)j; (void)out_len;
+    metaprog_unavailable("logos_metaprog_fn_text");
+}
+
+__attribute__((weak))
+uint32_t logos_metaprog_slot_type(uint64_t uid) {
+    (void)uid;
+    metaprog_unavailable("logos_metaprog_slot_type");
+}
+
+__attribute__((weak))
+uint32_t logos_metaprog_type_named(const uint8_t* p, uint64_t len, uint32_t scope_node) {
+    (void)p; (void)len; (void)scope_node;
+    metaprog_unavailable("logos_metaprog_type_named");
+}
+
+__attribute__((weak))
+int32_t logos_metaprog_type_has_trait_args(uint32_t h, const uint8_t* p, uint64_t len,
+                                           const uint32_t* args, uint64_t n) {
+    (void)h; (void)p; (void)len; (void)args; (void)n;
+    metaprog_unavailable("logos_metaprog_type_has_trait_args");
+}
+
+__attribute__((weak))
+int32_t logos_metaprog_type_has_trait(uint32_t h, const uint8_t* p, uint64_t len) {
+    (void)h; (void)p; (void)len;
+    metaprog_unavailable("logos_metaprog_type_has_trait");
+}
+
+__attribute__((weak))
+int64_t logos_metaprog_type_query(uint32_t op, uint32_t h, uint64_t i, uint64_t j) {
+    (void)op; (void)h; (void)i; (void)j;
+    metaprog_unavailable("logos_metaprog_type_query");
+}
+
+__attribute__((weak))
+const uint8_t* logos_metaprog_type_text(uint32_t op, uint32_t h, uint64_t i, uint64_t j, uint64_t* out_len) {
+    (void)op; (void)h; (void)i; (void)j; (void)out_len;
+    metaprog_unavailable("logos_metaprog_type_text");
+}
+
+__attribute__((weak))
+uint32_t logos_metaprog_ctr_open(const uint8_t* p, uint64_t len) { (void)p; (void)len; metaprog_unavailable("logos_metaprog_ctr_open"); }
+
+__attribute__((weak))
+int64_t logos_metaprog_ctr_query(uint32_t rec, uint32_t op, uint64_t i) {
+    (void)rec; (void)op; (void)i;
+    metaprog_unavailable("logos_metaprog_ctr_query");
+}
+
+__attribute__((weak))
+const uint8_t* logos_metaprog_ctr_text(uint32_t rec, uint32_t op, uint64_t i, uint64_t* out_len) {
+    (void)rec; (void)op; (void)i; (void)out_len;
+    metaprog_unavailable("logos_metaprog_ctr_text");
+}
+
+__attribute__((weak))
+uint32_t logos_metaprog_src_open(uint32_t h) { (void)h; metaprog_unavailable("logos_metaprog_src_open"); }
+
+__attribute__((weak))
+int64_t logos_metaprog_src_query(uint32_t rec, uint32_t op, uint64_t rel, uint64_t i) {
+    (void)rec; (void)op; (void)rel; (void)i;
+    metaprog_unavailable("logos_metaprog_src_query");
+}
+
+__attribute__((weak))
+const uint8_t* logos_metaprog_src_text(uint32_t rec, uint32_t op, uint64_t rel, uint64_t i, uint64_t* out_len) {
+    (void)rec; (void)op; (void)rel; (void)i; (void)out_len;
+    metaprog_unavailable("logos_metaprog_src_text");
 }
 
 __attribute__((weak))
@@ -188,6 +297,14 @@ __attribute__((weak))
 const uint8_t* logos_rule_ir(uint64_t site_id) {
     (void)site_id;
     metaprog_unavailable("logos_rule_ir");
+}
+
+// CFG-document handoff for the container factory (ADR 0030 R0 M6). The
+// factory's thunk body references it; dead in a compiled binary.
+__attribute__((weak))
+const uint8_t* logos_wstatic_cfg(const uint8_t* hash_hex, uint64_t len) {
+    (void)hash_hex; (void)len;
+    metaprog_unavailable("logos_wstatic_cfg");
 }
 
 __attribute__((weak))
@@ -230,6 +347,12 @@ __attribute__((weak))
 const uint8_t* logos_qib_pack_cursors(const void* const* arr, uint64_t n) {
     (void)arr; (void)n;
     metaprog_unavailable("logos_qib_pack_cursors");
+}
+
+__attribute__((weak))
+const uint8_t* logos_qib_pack_values(const void* const* arr, const uint8_t* tags, uint64_t n) {
+    (void)arr; (void)tags; (void)n;
+    metaprog_unavailable("logos_qib_pack_values");
 }
 
 __attribute__((weak))

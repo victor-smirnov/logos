@@ -15,7 +15,7 @@ enum Shape { Circle(i64), Rect { w: i64, h: i64 } }
 enum Void {}
 
 // helper re-matching a sub-slice bound by `xs @ ..`
-fn slice_len(xs: &[i64]) -> i64 { return xs.len(); }
+fn slice_len(xs: &[i64]) -> usize { return xs.len(); }
 
 // f over an uninhabited scrutinee: a bare `match v {}` is exhaustive.
 fn never_match(v: Void) -> i64 { match v {} }
@@ -56,7 +56,7 @@ fn main() -> i64 {
             [head, mid @ .., tail] => {
                 if *head != 1i64 { return 4; }           // prefix elem (T)
                 if *tail != 5i64 { return 5; }           // suffix elem (T)
-                if slice_len(mid) != 3i64 { return 6; }  // rest is &[T], len 3
+                if slice_len(mid) != 3 { return 6; }  // rest is &[T], len 3
             }
             _ => { return 9; }   // lengths 0 and 1: rustc requires the arm (E0004)
         }

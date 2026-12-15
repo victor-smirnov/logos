@@ -1,0 +1,14 @@
+// Neighbour of closed squeue row int_literal_operator_later_fix_refused: `S + x` over `Add<u8>`, `Add<u16>` waits
+// for x, and `let _z: u32 = x` fixes it to a type no impl takes. rustc 1.98.1 --edition 2021: error[E0277]
+// cannot add `u32` to `S`.
+package int_literal_operator_later_fix_no_impl_fail;
+use logos.lang.ops;
+struct S;
+impl Add<u8> for S { type Output = i32; fn add(self, x: u8) -> i32 { x as i32 + 100 } }
+impl Add<u16> for S { type Output = i32; fn add(self, x: u16) -> i32 { x as i32 + 200 } }
+fn main() -> i32 {
+    let x = 3;
+    let r = S + x;
+    let _z: u32 = x;
+    return r;
+}

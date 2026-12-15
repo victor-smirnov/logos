@@ -1,1 +1,1 @@
-call to 'invoke2': the parameter type 'T' may not live long enough — 'T' requires `T: 'a` and the caller does not declare it
+call to 'invoke2': the parameter type `T` may not live long enough — 'invoke2' requires `T: 'a`

@@ -1,0 +1,11 @@
+exit: 0
+stdout:
+2
+2
+drop 2
+11
+true
+11
+true
+drop 11
+end

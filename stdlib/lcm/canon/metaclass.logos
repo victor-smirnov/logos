@@ -22,8 +22,13 @@ package logos.lcm.canon.metaclass;
 use logos.lang.writ.wstatic;
 use logos.lang.rc;                // Rc — the thread-local container handle plane
 use logos.lang.cell;              // RefCell — the handle's `&mut self` surface behind Rc
-use logos.mem.sync;               // Arc — the snapshot parent-hold plane
+use logos.mem.sync;               // Arc — the store
 use logos.mem.bt.map;             // trait Snapshot — the erased public snapshot tier
+use logos.mem.bt.resolution;      // StoreError — ZStore::z_set's refusal (ADR 0042 Q2)
+use logos.lang.result;            // create / open answer Result<_, CtrError>
+use logos.lang.ops;               // Deref — CtrRead lends &H (ADR 0042 E4)
+use logos.mem.collections.vec;    // ZStore::z_entries
+use logos.std.wql.dml;            // DmlError — ctas's refusal (ADR 0020 §4.3 CREATE FROM SELECT)
 // The factory-generated VECTOR family delegates into the btvec positional
 // prototype, and a metaprog-emitted `use` cannot itself LOAD a module — the
 // same hub rule as logos.mem.bt.map's node/btss edges. Every create_ctr
@@ -33,14 +38,23 @@ use logos.mem.bt.btvec;
 // Same hub rule for the batch machinery (BtssBuf / btss_batch_insert) the
 // generated map families delegate into.
 use logos.mem.bt.pack;
+// ADR 0064 I5: the container interface every fixed-width ordered_map family
+// implements (emit_ordered_map_interface) — the same hub rule.
+use logos.lcm.canon.idl;
 
-/// Why an insert was refused: the key or the value has another (tag, meta)
-/// than a DView map's first insert fixed, or the entry is over the
-/// container's frame limit (`frame_limit()`, ADR 0039 M1w).
-pub enum InsertError {
-    KeyType,
-    ValueType,
-    FrameLimit,
+/// A persistent Z-set (ADR 0039 M9): rows as order-preserving bytes, each with
+/// a nonzero weight. Canon implements it for every `entry { key: str, val: i64 }`
+/// ordered_map; the row codec and `apply_delta` live in lcm.canon.zset.
+pub trait ZStore {
+    /// The row's weight; 0 when the row is absent.
+    fn z_weight(self: &Self, row: &[u8]) -> i64;
+    /// Sets the row's weight; 0 removes the row.
+    fn z_set(self: &mut Self, row: &[u8], w: i64) -> Result<(), StoreError>;
+    /// Appends every (row bytes, weight), in row order.
+    fn z_entries(self: &Self, out: &mut Vec<(Vec<u8>, i64)>);
+    /// Appends every (row bytes, weight) whose bytes are `>= lo`, in row
+    /// order: one descent, then the rows (a queue's `delta_since`).
+    fn z_entries_from(self: &Self, lo: &[u8], out: &mut Vec<(Vec<u8>, i64)>);
 }
 
 /// Typed wrapper over a container configuration document. Zero-field: the
@@ -48,7 +62,7 @@ pub enum InsertError {
 pub struct CtrClass<const CFG: WritStatic> {}
 
 /// The container-family protocol (ADR 0021 Phase 4a). The snapshot arrives
-/// ERASED as `Arc<dyn Snapshot>` — the public tier. Erasure unifies every
+/// ERASED as `Rc<dyn Snapshot>` — the public tier. Erasure unifies every
 /// store behind one public snapshot type, so the family binds per CFG alone
 /// (no `<S>` parameter): a second store presents the SAME `dyn Snapshot` and
 /// its generated container recovers its own concrete internally. The metaclass
@@ -57,8 +71,8 @@ pub struct CtrClass<const CFG: WritStatic> {}
 ///     impl CtrFamily for CtrClass<CFG> {
 ///         type Handle = Hs<hex>;
 ///         fn family_id() -> u64 { ... }
-///         fn create(snap, ctr_id) -> Hs<hex> { return Hs<hex>::create(snap, ctr_id); }
-///         fn open(snap, ctr_id)   -> Hs<hex> { return Hs<hex>::open(snap, ctr_id); }
+///         fn create(snap, ctr_id) -> Result<Hs<hex>, CtrError> { return Hs<hex>::create(snap, ctr_id); }
+///         fn open(snap, ctr_id)   -> Result<Hs<hex>, CtrError> { return Hs<hex>::open(snap, ctr_id); }
 ///     }
 ///
 /// with the demand's CFG document spliced verbatim as the const type-arg —
@@ -70,11 +84,37 @@ pub struct CtrClass<const CFG: WritStatic> {}
 pub trait CtrFamily {
     type Handle;
     fn family_id() -> u64;
-    /// The snapshot arrives ERASED as `&Arc<dyn Snapshot>`: the handle CLONES
-    /// the Arc — a container holds its PARENT snapshot alive (the ownership
-    /// chain Ctr ──Arc→ Snapshot ──Arc→ Store).
-    fn create(snap: &Arc<dyn Snapshot>, ctr_id: u64) -> Self::Handle;
-    fn open(snap: &Arc<dyn Snapshot>, ctr_id: u64) -> Self::Handle;
+    /// The format hash of the schema document the family writes into every
+    /// root (ADR 0020 §7) — `MemorySnapshot::ctr_format_hash` of a container
+    /// it made. `family_id` hashes the declaration, this the stored bytes.
+    fn format_hash() -> u64;
+    /// The snapshot arrives ERASED as `&Rc<dyn Snapshot>`: the handle CLONES
+    /// the Rc — a container holds its PARENT snapshot alive (the ownership
+    /// chain Ctr ──Rc→ Snapshot ──Arc→ Store).
+    /// Err(WrongModel) when `snap` is not of the family's memory model.
+    fn create(snap: &Rc<dyn Snapshot>, ctr_id: u64) -> Result<Self::Handle, CtrError>;
+    /// Err(WrongModel) as `create`; Err(NotFound) when `snap` has no
+    /// container `ctr_id`.
+    fn open(snap: &Rc<dyn Snapshot>, ctr_id: u64) -> Result<Self::Handle, CtrError>;
+    /// A shared, read-only handle (ADR 0042 E4). Err(InUse) while an
+    /// exclusive handle (create / open) holds `ctr_id` in this snapshot
+    /// wrapper; `open` is refused in turn while a reader lives.
+    fn open_read(snap: &Rc<dyn Snapshot>, ctr_id: u64) -> Result<CtrRead<Self::Handle>, CtrError>;
+}
+
+/// A READ-ONLY container handle (ADR 0042 E4): the handles of one container
+/// in one snapshot wrapper are counted like a RefCell — one exclusive
+/// (`create` / `open`, which write) or any number of these. It lends `&H`
+/// only, so the handle's `&mut self` writers are unreachable through it; the
+/// inner handle's Drop releases the shared hold.
+pub struct CtrRead<H> { h: H }
+impl<H> CtrRead<H> {
+    pub static fn new(h: H) -> CtrRead<H> { return CtrRead::<H> { h: h }; }
+    /// The handle, still read-only in the hold it was opened under (its Drop releases it).
+    pub fn into_inner(self) -> H { return self.h; }
+}
+impl<H> Deref<H> for CtrRead<H> {
+    fn deref(&self) -> &H { return &self.h; }
 }
 
 /// The LEAF-BATCH face of a container family (ADR 0025 §5, S1): the two generated
@@ -104,18 +144,19 @@ pub trait CtrFamily {
 /// the projection is refused at the call site instead of breaking the family's own
 /// emission. Pinned in BOTH directions (`pass/ctr_leaf_family_spelling` admits for
 /// ordered_map and `pass/ctr_vec_leaf_family_spelling` for vector,
-/// `fail/ctr_leaf_family_volume_refused` refuses for the VOLUME arm — S1b gave
-/// the vector arm a producer, so the refusal moved to a family that still has
-/// none rather than being dropped).
+/// `fail/ctr_leaf_family_str_key_refused` refuses for a `str`-keyed map — S1b
+/// gave the vector arm a producer and ADR 0027 S5(d3) the volume arm, so each
+/// time the refusal moved to a family that still has none rather than being
+/// dropped).
 ///
-/// NO BOUND IS DECLARED ON `LeafWalk` (`type LeafWalk: BatchStream<Self::LeafBatch>`
-/// would state §1's protocol at the trait, and it does compile). It is left off ON
+/// NO BOUND IS DECLARED ON `LeafWalk` (`type LeafWalk: for<'a> BatchStream<Batch<'a> = Self::LeafBatch>`
+/// would state §1's protocol at the trait). It is left off ON
 /// PURPOSE: the bound needs `use logos.lang.stream;` HERE, and every `create_ctr`
 /// consumer imports this module — which would hub `BatchStream::next` into all of them
 /// and make `it.next()` ambiguous against `Iterator::next` for every iterator in the
 /// tree. That is the precise hazard `logos.lang.stream`'s own header records as the
 /// reason it is not in the prelude, and it is not worth re-opening for a restatement:
-/// the emitted `impl BatchStream<{N}LeafBatch> for {N}LeafWalk` is the fact, and the
+/// the emitted `impl BatchStream for {N}LeafWalk` (`type Batch<'a> = {N}LeafBatch`) is the fact, and the
 /// capability query (`has_trait`) is how the planner asks for it.
 pub trait CtrLeafFamily: CtrFamily {
     /// One leaf's row window — the columnar batch of ADR §2, as the family emits it.
@@ -126,7 +167,7 @@ pub trait CtrLeafFamily: CtrFamily {
 
 /// The single container-instantiation surface (ADR 0021 §4):
 ///
-///     let m = create_ctr::<typeof(Map::<u64, u64>)>(&mut snap, ctr_id);
+///     let m = create_ctr::<typeof(Map::<u64, u64>)>(&snap, ctr_id)?;
 ///
 /// `typeof` over a container declaration yields its `CtrClass<CFG>`
 /// wrapper; naming it here fires the mono demand, the factory generates the
@@ -139,37 +180,65 @@ pub trait CtrLeafFamily: CtrFamily {
 /// NB (ADR 0021 §5): logos.lcm.deem's ADR-0017 `create_ctr`/`open_ctr` still
 /// exist; these are package-scoped here — a unit importing BOTH modules would
 /// collide (no unit does today; the deem pair retires with the memoria port).
-pub fn create_ctr<C: CtrFamily>(snap: &Arc<dyn Snapshot>, ctr_id: u64) -> C::Handle {
+pub fn create_ctr<C: CtrFamily>(snap: &Rc<dyn Snapshot>, ctr_id: u64) -> Result<C::Handle, CtrError> {
     return C::create(snap, ctr_id);
 }
 
-/// Open an existing container `ctr_id` in `snap` through its family handle.
-/// Existence is not checked here (wave-parity with the generated handle's
-/// `open`); `try_open_ctr` is the form that asks.
-pub fn open_ctr<C: CtrFamily>(snap: &Arc<dyn Snapshot>, ctr_id: u64) -> C::Handle {
+/// CREATE FROM SELECT (ADR 0020 §4.3, §4.4): makes container `ctr_id` of
+/// family `C` in `snap` and fills it by `fill` — a statement over the new
+/// handle, typically a `deem` with `insert into` — as one step. On a refusal
+/// the container is removed again, so the snapshot holds it exactly when it
+/// holds the rows; the refusal then answers Retry. An id `snap` already holds
+/// is refused (`Create(Exists)`), never appended to.
+pub fn ctas<C: CtrFamily, F: FnOnce(&mut C::Handle) -> Result<u64, DmlError>>(snap: &Rc<dyn Snapshot>, ctr_id: u64, fill: F) -> Result<C::Handle, DmlError> {
+    let mut h: C::Handle = match C::create(snap, ctr_id) {
+        Result::Ok(h) => h,
+        Result::Err(e) => { return Result::Err(dml_refused(DmlErrorKind::Create(e))); }
+    };
+    match fill(&mut h) {
+        Result::Ok(_n) => { return Result::Ok(h); }
+        Result::Err(e) => {
+            drop(h);   // its hold: remove_container refuses a held container
+            return match snap.remove_container(ctr_id) {
+                Result::Ok(_u) => Result::Err(dml_refused(e.kind)),
+                Result::Err(_r) => Result::Err(e),
+            };
+        }
+    }
+}
+
+/// Open an existing container `ctr_id` in `snap` through its family handle:
+/// Err(NotFound) when the snapshot has no such container.
+pub fn open_ctr<C: CtrFamily>(snap: &Rc<dyn Snapshot>, ctr_id: u64) -> Result<C::Handle, CtrError> {
     return C::open(snap, ctr_id);
 }
 
-/// `open_ctr` that answers None when `snap` has no container `ctr_id`.
-pub fn try_open_ctr<C: CtrFamily>(snap: &Arc<dyn Snapshot>, ctr_id: u64) -> Option<C::Handle> {
-    if !snap.has_container(ctr_id) { return Option::None; }
-    return Option::Some(C::open(snap, ctr_id));
+/// Open a shared, read-only handle of `ctr_id` (ADR 0042 E4).
+pub fn open_ctr_read<C: CtrFamily>(snap: &Rc<dyn Snapshot>, ctr_id: u64) -> Result<CtrRead<C::Handle>, CtrError> {
+    return C::open_read(snap, ctr_id);
 }
 
 // ── the Rc plane (S3 Store-dyn design) ──────────────────────────────────────
 // A container handle is STRICTLY THREAD-LOCAL — it rides Rc (non-atomic),
-// while Store/Snapshot ride Arc (cross-thread). Rc hands out `&` only, so the
+// as does the snapshot (single-threaded; another thread opens its own
+// wrapper), while the Store rides Arc. Rc hands out `&` only, so the
 // handle's `&mut self` surface is reached through a RefCell (`h.borrow_mut()`),
 // as in Rust. v1 allocates plainly; the design destination is a pool of ready
 // handles inside the snapshot (Drop → pool — open question), which these
 // signatures already permit.
 
 /// Creates the container and hands the handle out on the thread-local Rc plane.
-pub fn create_ctr_rc<C: CtrFamily>(snap: &Arc<dyn Snapshot>, ctr_id: u64) -> Rc<RefCell<C::Handle>> {
-    return rc_new::<RefCell<C::Handle>>(RefCell::new(C::create(snap, ctr_id)));
+pub fn create_ctr_rc<C: CtrFamily>(snap: &Rc<dyn Snapshot>, ctr_id: u64) -> Result<Rc<RefCell<C::Handle>>, CtrError> {
+    match C::create(snap, ctr_id) {
+        Result::Ok(h) => { return Result::Ok(rc_new::<RefCell<C::Handle>>(RefCell::new(h))); }
+        Result::Err(e) => { return Result::Err(e); }
+    }
 }
 
 /// Opens an existing container on the thread-local Rc plane.
-pub fn open_ctr_rc<C: CtrFamily>(snap: &Arc<dyn Snapshot>, ctr_id: u64) -> Rc<RefCell<C::Handle>> {
-    return rc_new::<RefCell<C::Handle>>(RefCell::new(C::open(snap, ctr_id)));
+pub fn open_ctr_rc<C: CtrFamily>(snap: &Rc<dyn Snapshot>, ctr_id: u64) -> Result<Rc<RefCell<C::Handle>>, CtrError> {
+    match C::open(snap, ctr_id) {
+        Result::Ok(h) => { return Result::Ok(rc_new::<RefCell<C::Handle>>(RefCell::new(h))); }
+        Result::Err(e) => { return Result::Err(e); }
+    }
 }

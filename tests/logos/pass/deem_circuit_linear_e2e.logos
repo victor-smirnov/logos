@@ -1,0 +1,133 @@
+// deem_circuit_linear_e2e — ADR 0033 I2 (S2): the circuit of a linear query
+// (one slice source, `where`, `select`) under the D9 oracle. 60 ticks of random
+// deltas (inserts and retractions of rows the integrated input holds); after
+// every tick the maintained output equals the one-shot query over the
+// integrated input, as multisets. Metamorphic: step(Δ) then step(-Δ) returns
+// the pre-state. A tick whose `select` overflows is Err and changes nothing.
+package test;
+
+use logos.std.wql.wql;
+use logos.std.wql.el;
+use logos.mem.collections.vec;
+use logos.mem.collections.zset;
+use logos.mem.string;
+use logos.lang.arith;
+use logos.lang.option;
+use logos.lang.result;
+use logos.std.io;
+
+pub struct R { k: i64, v: i64, f: f64 }
+
+pub deem q(rs: &[R]) { from rs r where r.v > 0 && r.k != 3 select (r.k, r.v * 2) }
+pub deem big(rs: &[R]) { from rs r where r.v > 0 select r.v * 4611686018427387904 }
+pub struct S { x: i64 }
+pub struct G { g: f32, n: i24 }
+// a scalar parameter, a one-field row, an f32 and an i24 column
+pub deem qp(ss: &[S], m: i64) { from ss s where s.x > m select s.x + m }
+pub deem qf(gs: &[G]) { from gs t where t.g > 0.5 select t.n as i64 }
+
+struct Lcg { s: u64 }
+impl Lcg {
+    fn next(self: &mut Lcg) -> u64 { self.s = self.s.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64); return self.s >> 33u64; }
+}
+
+// The one-shot answer as a Z-set (each row at weight 1).
+fn oracle(rows: &Vec<R>) -> ZSet<(i64, i64)> {
+    let mut z: ZSet<(i64, i64)> = ZSet::new();
+    match q(rows.as_slice()) {
+        Result::Ok(v) => { let mut i: usize = 0; while i < v.len() { z.insert(v[i], 1i64); i = i + 1; } }
+        Result::Err(_) => { assert(false, "one-shot failed"); }
+    }
+    return z;
+}
+
+fn same(a: &ZSet<(i64, i64)>, b: &ZSet<(i64, i64)>) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut it = a.iter();
+    loop {
+        match it.next() {
+            Option::Some(kw) => { if b.weight(kw.0) != kw.1 { return false; } }
+            Option::None => { break; }
+        }
+    }
+    return true;
+}
+
+fn run_all() -> i32 {
+    let mut rng: Lcg = Lcg { s: 17u64 };
+    let mut c: QCircuit = QCircuit::new();
+    let mut held: Vec<R> = Vec::new();
+    let mut tick: i64 = 0i64;
+    while tick < 60i64 {
+        let mut d: QDeltaIn = QDeltaIn::new();
+        let n: u64 = 1u64 + rng.next() % 6u64;
+        let mut i: u64 = 0u64;
+        while i < n {
+            if held.len() > 0 && rng.next() % 3u64 == 0u64 {
+                let at: usize = (rng.next() % (held.len() as u64)) as usize;
+                let r: R = held.remove(at);
+                d.rs.insert(q_row_rs(&r), 0i64 - 1i64);
+            } else {
+                let r: R = R { k: (rng.next() % 6u64) as i64, v: (rng.next() % 9u64) as i64 - 3i64, f: 0.5 };
+                d.rs.insert(q_row_rs(&r), 1i64);
+                held.push(r);
+            }
+            i = i + 1u64;
+        }
+        let before: ZSet<(i64, i64)> = c.snapshot().clone_zset();
+        match c.step(&d) { Result::Ok(_o) => {} Result::Err(_) => { return 1i32; } }
+        if !same(c.snapshot(), &oracle(&held)) { return 2i32; }
+        // metamorphic: Δ then -Δ is the identity on the state
+        let mut nd: QDeltaIn = QDeltaIn::new();
+        nd.rs = d.rs.negated();
+        match c.step(&nd) { Result::Ok(_o) => {} Result::Err(_) => { return 3i32; } }
+        if !same(c.snapshot(), &before) { return 4i32; }
+        match c.step(&d) { Result::Ok(_o) => {} Result::Err(_) => { return 5i32; } }
+        tick = tick + 1i64;
+    }
+
+    // a tick that overflows is Err and leaves the state as it was
+    let mut b: BigCircuit = BigCircuit::new();
+    let mut d1: BigDeltaIn = BigDeltaIn::new();
+    d1.rs.insert(big_row_rs(&R { k: 1, v: 0, f: 0.0 }), 1i64);
+    match b.step(&d1) { Result::Ok(_o) => {} Result::Err(_) => { return 10i32; } }
+    let mut d2: BigDeltaIn = BigDeltaIn::new();
+    let mut kk: i64 = 2i64;
+    while kk < 10i64 { d2.rs.insert(big_row_rs(&R { k: kk, v: 1, f: 0.0 }), 1i64); kk = kk + 1i64; }   // fit: 2^62
+    d2.rs.insert(big_row_rs(&R { k: 20, v: 5, f: 0.0 }), 1i64);                                         // overflows
+    match b.step(&d2) { Result::Ok(_o) => { return 11i32; } Result::Err(_) => {} }
+    if b.snapshot().len() != 0 { return 12i32; }
+
+    // m = 2: rows 1, 3, 3, 5 → 5 (weight 2), 7; then retract one 3
+    let mut p: QpCircuit = QpCircuit::new(2i64);
+    let mut dp: QpDeltaIn = QpDeltaIn::new();
+    dp.ss.insert(qp_row_ss(&S { x: 1 }), 1i64);
+    dp.ss.insert(qp_row_ss(&S { x: 3 }), 2i64);
+    dp.ss.insert(qp_row_ss(&S { x: 5 }), 1i64);
+    match p.step(&dp) { Result::Ok(_o) => {} Result::Err(_) => { return 20i32; } }
+    if p.snapshot().len() != 2 || p.snapshot().weight(&5i64) != 2i64 || p.snapshot().weight(&7i64) != 1i64 { return 21i32; }
+    let mut dq: QpDeltaIn = QpDeltaIn::new();
+    dq.ss.insert(qp_row_ss(&S { x: 3 }), 0i64 - 1i64);
+    match p.step(&dq) { Result::Ok(_o) => {} Result::Err(_) => { return 22i32; } }
+    if p.snapshot().weight(&5i64) != 1i64 { return 23i32; }
+
+    // g > 0.5 keeps n = -7 and n = 9 (0.25 is filtered)
+    let mut f: QfCircuit = QfCircuit::new();
+    let mut df: QfDeltaIn = QfDeltaIn::new();
+    df.gs.insert(qf_row_gs(&G { g: 0.75f32, n: -7i24 }), 1i64);
+    df.gs.insert(qf_row_gs(&G { g: 0.25f32, n: 4i24 }), 1i64);
+    df.gs.insert(qf_row_gs(&G { g: 1.5f32, n: 9i24 }), 1i64);
+    match f.step(&df) { Result::Ok(_o) => {} Result::Err(_) => { return 30i32; } }
+    if f.snapshot().len() != 2 || f.snapshot().weight(&(0i64 - 7i64)) != 1i64 || f.snapshot().weight(&9i64) != 1i64 { return 31i32; }
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 { return 0i32; }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL circuit_linear: diagnostic code ");
+    msg.push_i64(code as i64);
+    eprintln_string(&msg);
+    return 1i32;
+}

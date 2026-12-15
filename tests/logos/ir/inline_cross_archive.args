@@ -1,0 +1,1 @@
+--emit-llvm-opt -O2 -l {tbin}/libinline_lib.a

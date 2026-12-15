@@ -1,0 +1,43 @@
+exit: 0
+stdout:
+call 8
+after drop
+scope end
+drop D4
+call 3
+drop D2
+after drop
+drop D1
+drop D3
+call 54
+drop D14
+drop D16
+drop D11
+drop D12
+scope end
+drop D15
+drop D13
+drop D23
+eat 33
+scope end
+drop D21
+drop D22
+call 65
+scope end
+drop D31
+drop D33
+drop D32
+loop 41 43 45
+drop D40
+drop D41
+drop D42
+after drop
+call 58
+drop D52
+after drop
+drop D51
+call 62
+drop S62
+drop D61
+after drop
+end

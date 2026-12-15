@@ -76,17 +76,21 @@
     {
       "id": "stmt.let.closure-binds-pointer",
       "domain": "stmt",
-      "title": "Closure-typed let binds the closure pointer directly",
-      "statement": "`let name: <closure type> = expr;` binds `name` directly to the pointer value produced by closure codegen, tracked as a tuple-like place binding.",
-      "evidence": ["src/compiler/mlir_gen_stmt.cpp#L1540-L1547"],
+      "title": "Closure-typed let binds the closure's storage",
+      "statement": "`let name = <closure>;` binds `name` to the closure's capture-struct storage, tracked as a tuple-like place binding (as a tuple local): a later copy or move copies the struct by its size.",
+      "evidence": [
+        "src/compiler/mlir_gen_stmt.cpp (MLIRGenImpl::gen_let_inner)"
+      ],
       "testability": "behavioral"
     },
     {
       "id": "stmt.let.fnptr-scalar-slot",
       "domain": "stmt",
       "title": "Function-pointer-typed let stores into a dedicated scalar slot",
-      "statement": "`let name: fn(T) -> R = expr;` stores the function-pointer value into a dedicated pointer-sized scalar alloca; `name` is a plain scalar (pointer-typed) binding. A bare function-item reference (the per-instantiation zero-sized value produced by referencing a plain fn) lowers identically to a function pointer at this site — same representation, same binding path.",
-      "evidence": ["src/compiler/mlir_gen_stmt.cpp#L1549-L1561"],
+      "statement": "`let name: fn(T) -> R = expr;` stores the function-pointer value into a dedicated pointer-sized scalar alloca; `name` is a plain scalar (pointer-typed) binding. A bare function-item reference at this site coerces to the pointer (`coerce.fn.fnitem-to-fnptr`): the item's address is materialised here. Without the annotation the binding is the zero-sized fn item itself.",
+      "evidence": [
+        "src/compiler/mlir_gen_stmt.cpp (MLIRGenImpl::gen_let_inner)"
+      ],
       "testability": "behavioral"
     },
     {

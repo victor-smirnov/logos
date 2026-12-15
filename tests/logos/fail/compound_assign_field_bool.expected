@@ -1,1 +1,1 @@
-compound assignment to 'p.x': type mismatch — expected i32, got bool
+compound assignment to 'p.x': cannot add-assign `bool` to `i32` (E0277) — expected i32, got bool

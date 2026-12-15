@@ -1,0 +1,65 @@
+// ADR 0059 R5 (main side): the deem hook's last two args. `param_uids` carries, per param in order, the uid of
+// the param's type with its reference dropped, as sema resolved it in the item's scope; cfg_slot_type(uid)
+// answers the TypeH (the TypeId uid, ADR 0060 R6 S0). `param_srcs` carries the param's #[deem_source] fn as
+// `pkg::name` ("" = none), so fn_sig takes it. A local `deem` token macro stands in for the stdlib handler
+// (same 7-arg shape) and reports what it was handed through an emitted `probe()`.
+// Expected by hand: the three params are `&P` -> P, `u64`, `&Vec<u64>` -> Vec<u64>; only `w` has an
+// override, `load_p` in this package, whose ret is u64. All checks hold -> probe() == 0 -> exit 0.
+package metaprog_deem_hook_param_uids;
+use logos.std.compiler.metaprog;
+use logos.mem.collections.vec;
+use logos.lang.str;
+
+pub struct P { pub a: u64 }
+pub fn load_p(p: &P) -> u64 { return p.a; }
+
+fn field(s: &str, k: u64) -> &str {   // the k-th comma-separated field
+    let b: &[u8] = s.as_bytes();
+    let mut i: usize = 0usize;
+    let mut start: usize = 0usize;
+    let mut n: u64 = 0u64;
+    while i <= b.len() {
+        if i == b.len() || b[i] == 44u8 {
+            if n == k { return unsafe { str_from_raw((s.as_ptr() as usize + start) as *const u8, i - start) }; }
+            n = n + 1u64;
+            start = i + 1usize;
+        }
+        i = i + 1usize;
+    }
+    return "";
+}
+fn to_u64(s: &str) -> u64 {
+    let b: &[u8] = s.as_bytes();
+    let mut v: u64 = 0u64;
+    let mut i: usize = 0usize;
+    while i < b.len() { v = v * 10u64 + (b[i] - 48u8) as u64; i = i + 1usize; }
+    return v;
+}
+
+fn check(uids: &str, srcs: &str) -> i64 {
+    let w: TypeH = cfg_slot_type(to_u64(field(uids, 0u64)));
+    if w.ix != type_named("metaprog_deem_hook_param_uids.P", 0u32).ix { return 1i64; }
+    if cfg_slot_type(to_u64(field(uids, 1u64))).ix != type_named("u64", 0u32).ix { return 2i64; }
+    let v: TypeH = cfg_slot_type(to_u64(field(uids, 2u64)));
+    if v.arg_count() != 1u64 || v.arg(0u64).ix != type_named("u64", 0u32).ix { return 3i64; }
+    if !str_eq(field(srcs, 0u64), "metaprog_deem_hook_param_uids::load_p") { return 4i64; }
+    if field(srcs, 1u64).len() != 0usize || field(srcs, 2u64).len() != 0usize { return 5i64; }
+    if fn_sig(field(srcs, 0u64)).ret().ix != type_named("u64", 0u32).ix { return 6i64; }
+    return 0i64;
+}
+
+#[token_macro]
+pub fn deem<'d>(name: &'d str, params: &'d str, enrich: &'d str, tparams: &'d str,
+                ir: *const u8, param_uids: &'d str, param_srcs: &'d str) -> ItemList {
+    let mut em: Emitter = Emitter::new();
+    em.buf.push_str("package metaprog_deem_hook_param_uids; pub fn probe() -> i64 { return ");
+    em.buf.push_i64(check(param_uids, param_srcs));
+    em.buf.push_str("i64; }");
+    em.commit();
+    return item_list_new();
+}
+
+#[deem_source(w = "load_p")]
+pub deem q(w: &P, n: u64, v: &Vec<u64>) { from v x select x }
+
+fn main() -> i32 { return probe() as i32; }

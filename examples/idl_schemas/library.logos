@@ -1,0 +1,291 @@
+// The IDL of the schemas demo, and its Logos server (ADR 0064 over ADR 0065).
+//
+// A library catalog. What travels is structured data, described by schemas:
+//
+//   - `Book` nests a `Date`, holds a sequence of authors, an optional ISBN and
+//     a field with a default;
+//   - `Query` is a command argument whose every field may be left out;
+//   - `Stats` answers a string-keyed map (`WDict`).
+//
+// A schema is a Writ document: a tiny map tagged with the schema's code, each
+// field under its key (`= N`). The wire knows keys, not names. A field is
+// required unless it is an `Option`, has a `#[default]`, or is retired.
+//
+// This is version 2 of the IDL. library_v1.logos is version 1, from which the
+// old client is generated: v2 added `Book.subtitle` (an `Option`, on a new key)
+// and `Query.title_has` (the same), and retired `Book.shelf`. Both changes are
+// compatible, so a v1 client works against this v2 server (see the README).
+//
+//   - `logosc --emit-idl --cxx library.logos` writes library.hpp (`lib::Book`,
+//     `lib::Library`, ...);
+//   - `logosc library.logos -o library.o` compiles the server, which
+//     ../idl_hrpc/server.cpp hosts behind an HRPC session.
+#![no_main]
+package lib;
+use logos.lang.idl;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+use logos.lang.writ.objdata;
+use logos.lang.str;
+use logos.lang.slice;
+use logos.lang.ptr;
+use logos.lang.cell.Cell as Cell;
+use logos.lang.cell.RefCell as RefCell;
+use logos.lang.rc;
+use logos.lang.any;
+use logos.lang.option;
+use logos.lang.result;
+use logos.mem.collections.vec;
+use logos.mem.string;
+use logos.mem.idl;
+
+pub schema Date : code(0x0d0c_0000_0000_0001) {
+    year: i64 = 0,
+    #[default(1)] month: i64 = 1,
+}
+
+pub schema Book : code(0x0d0c_0000_0000_0002) {
+    title: &str = 0,
+    authors: WSeq<&str> = 1,
+    published: Date = 2,
+    isbn: Option<&str> = 3,
+    // How many copies the library holds; absent means one.
+    #[default(1)] copies: i64 = 4,
+    // v1's shelf number. Retired in v2: the key stays taken, nothing reads it.
+    #[retired] shelf: i64 = 5,
+    // New in v2.
+    subtitle: Option<&str> = 6,
+}
+
+pub schema Query : code(0x0d0c_0000_0000_0003) {
+    author: Option<&str> = 0,
+    from_year: Option<i64> = 1,
+    #[default(10)] limit: i64 = 2,
+    // New in v2: a substring of the title.
+    title_has: Option<&str> = 3,
+}
+
+pub schema Stats : code(0x0d0c_0000_0000_0004) {
+    books: i64 = 0,
+    copies: i64 = 1,
+    // Books per author.
+    by_author: WDict<i64> = 2,
+}
+
+#[interface]
+pub trait Library {
+    /// Adds a book; answers its id (from 0).
+    fn add(&self, b: Book) -> i64;
+    /// The book of that id, if there is one.
+    fn get(&self, id: i64) -> Option<Book>;
+    /// The books matching every field the query gives, in the order they were
+    /// added, at most `limit` of them.
+    fn search(&self, q: Query) -> WSeq<Book>;
+    fn stats(&self) -> Stats;
+}
+
+export Library;
+
+// The server's own model: plain Logos values. The schemas are only the wire.
+struct Rec {
+    title: String,
+    authors: Vec<String>,
+    year: i64,
+    month: i64,
+    isbn: Option<String>,
+    copies: i64,
+    subtitle: Option<String>,
+}
+
+fn owned(s: Option<&str>) -> Option<String> {
+    return match s { Option::Some(x) => Option::Some(String::from(x)), Option::None => Option::None };
+}
+
+fn contains(hay: &str, needle: &str) -> bool {
+    let h: &[u8] = hay.as_bytes();
+    let n: &[u8] = needle.as_bytes();
+    if n.len() > h.len() { return false; }
+    let mut i: usize = 0usize;
+    while i + n.len() <= h.len() {
+        let mut j: usize = 0usize;
+        while j < n.len() && h[i + j] == n[j] { j = j + 1usize; }
+        if j == n.len() { return true; }
+        i = i + 1usize;
+    }
+    return false;
+}
+
+struct Shelves {
+    recs: RefCell<Vec<Rec>>,
+    // The documents answers are built in: a view the method returns must outlive
+    // it, so it lives here until dispatch copies it into the reply.
+    out: Writ,
+}
+
+impl Shelves {
+    // A record as a `Book` document in `out`.
+    fn book(&self, r: &Rec) -> Book {
+        let b = self.out.make::<Book>();
+        b.title = r.title.as_str();
+        let a: WSeq<&str> = self.out.seq::<&str>(r.authors.len() as i64);
+        let mut i: usize = 0usize;
+        while i < r.authors.len() { a.push(r.authors.borrow(i).as_str()); i = i + 1usize; }
+        b.authors = a;
+        let d = self.out.make::<Date>();
+        d.year = r.year;
+        if r.month != 1i64 { d.month = r.month; }
+        b.published = d;
+        match &r.isbn { Option::Some(s) => { b.isbn = Option::Some(s.as_str()); } Option::None => {} }
+        if r.copies != 1i64 { b.copies = r.copies; }
+        match &r.subtitle { Option::Some(s) => { b.subtitle = Option::Some(s.as_str()); } Option::None => {} }
+        return b;
+    }
+
+    fn matches(&self, r: &Rec, q: &Query) -> bool {
+        match q.author {
+            Option::Some(a) => {
+                let mut hit: bool = false;
+                let mut i: usize = 0usize;
+                while i < r.authors.len() { if r.authors.borrow(i).as_str() == a { hit = true; } i = i + 1usize; }
+                if !hit { return false; }
+            }
+            Option::None => {}
+        }
+        match q.from_year { Option::Some(y) => { if r.year < y { return false; } } Option::None => {} }
+        match q.title_has { Option::Some(t) => { if !contains(r.title.as_str(), t) { return false; } } Option::None => {} }
+        return true;
+    }
+}
+
+impl Library for Shelves {
+    fn add(&self, b: Book) -> i64 {
+        let mut authors: Vec<String> = Vec::<String>::new();
+        let mut i: i64 = 0i64;
+        while i < b.authors.len() { authors.push(String::from(b.authors.get(i))); i = i + 1i64; }
+        let r: Rec = Rec {
+            title: String::from(b.title),
+            authors: authors,
+            year: b.published.year,
+            month: b.published.month,
+            isbn: owned(b.isbn),
+            copies: b.copies,
+            subtitle: owned(b.subtitle),
+        };
+        self.recs.borrow_mut().push(r);
+        return (self.recs.borrow().len() as i64) - 1i64;
+    }
+    fn get(&self, id: i64) -> Option<Book> {
+        let recs = self.recs.borrow();
+        if id < 0i64 || id >= recs.len() as i64 { return Option::None; }
+        return Option::Some(self.book(recs.borrow(id as usize)));
+    }
+    fn search(&self, q: Query) -> WSeq<Book> {
+        let recs = self.recs.borrow();
+        let out: WSeq<Book> = self.out.seq::<Book>(4i64);
+        let mut i: usize = 0usize;
+        while i < recs.len() && out.len() < q.limit {
+            if self.matches(recs.borrow(i), &q) { out.push(self.book(recs.borrow(i))); }
+            i = i + 1usize;
+        }
+        return out;
+    }
+    fn stats(&self) -> Stats {
+        let recs = self.recs.borrow();
+        let s = self.out.make::<Stats>();
+        let by: WDict<i64> = self.out.dict::<i64>(8i64);
+        let mut copies: i64 = 0i64;
+        let mut i: usize = 0usize;
+        while i < recs.len() {
+            let r: &Rec = recs.borrow(i);
+            copies = copies + r.copies;
+            let mut j: usize = 0usize;
+            while j < r.authors.len() {
+                let a: &str = r.authors.borrow(j).as_str();
+                let n: i64 = match by.get(a) { Option::Some(n) => n, Option::None => 0i64 };
+                by.set(a, n + 1i64);
+                j = j + 1usize;
+            }
+            i = i + 1usize;
+        }
+        s.books = recs.len() as i64;
+        s.copies = copies;
+        s.by_author = by;
+        return s;
+    }
+}
+
+struct Server { t: Rc<RefCell<Exports>>, lib: [u64; 4] }
+
+static mut SRV: *mut Server = 0 as *mut Server;
+static mut SESSION: u64 = 1u64;
+
+// One catalog for the server's life: a second session (the v1 client) sees what
+// the first one added.
+static mut SHELVES: *mut Rc<Shelves> = 0 as *mut Rc<Shelves>;
+
+fn shelves() -> Rc<Shelves> {
+    unsafe {
+        if SHELVES.is_null() {
+            let s: Rc<Shelves> = Rc::new(Shelves { recs: RefCell::new(Vec::<Rec>::new()), out: writ_new(4096i64) });
+            SHELVES = Box::into_raw(Box::new(s));
+        }
+        return (*SHELVES).clone();
+    }
+}
+
+fn srv() -> &'static Server {
+    unsafe {
+        if SRV.is_null() {
+            let t: Rc<RefCell<Exports>> = Rc::new(RefCell::new(Exports::new([0x11b2u64, SESSION, 0xb00cu64])));
+            let r: Ref<dyn Library> = t.borrow_mut().export::<dyn Library, Shelves>(shelves(), Library__serve::<Shelves>);
+            let b: Box<Server> = Box::new(Server { t: t, lib: r.id });
+            SRV = Box::into_raw(b);
+        }
+        return &*SRV;
+    }
+}
+
+// The host's C entries (../idl_hrpc/server.cpp).
+
+/// The library's id, four words into `out`: the bootstrap object.
+#[no_mangle]
+pub unsafe extern "C" fn demo_bootstrap(out: *mut u64) {
+    let id: [u64; 4] = srv().lib;
+    *out = id[0];
+    *out.add(1usize) = id[1];
+    *out.add(2usize) = id[2];
+    *out.add(3usize) = id[3];
+}
+
+/// One command image to the object `obj`; the reply image into `out`. Returns
+/// its length, or -1 no such command, -2 no such object, -3 the reply does not
+/// fit, -4 not an image, -5 a pipeline that does not run.
+#[no_mangle]
+pub unsafe extern "C" fn demo_serve(obj: *const u64, cmd: *const u8, len: usize, out: *mut u8, cap: usize) -> i64 {
+    let req: Writ = match writ_from_bytes(slice_from_raw::<u8>(cmd, len)) { Option::Some(w) => w, Option::None => { return -4i64; } };
+    let h: Writ = writ_new(1024i64);
+    let id: [u64; 4] = [*obj, *obj.add(1usize), *obj.add(2usize), *obj.add(3usize)];
+    let v: WAny = match call(&*srv().t, id, req.root(), &h) {
+        Result::Ok(v) => v,
+        Result::Err(CallError::NoCommand) => { return -1i64; }
+        Result::Err(CallError::NoObject) => { return -2i64; }
+        Result::Err(CallError::BadPipeline) => { return -5i64; }
+    };
+    let img: WritImage = match wimage_write(v) { Result::Ok(i) => i, Result::Err(_) => { return -3i64; } };
+    if (img.len() as usize) > cap { return -3i64; }
+    copy_nonoverlapping(img.as_ptr(), out, img.len() as usize);
+    return img.len();
+}
+
+/// The objects the server's export table holds now.
+#[no_mangle]
+pub unsafe extern "C" fn demo_objects() -> u64 { return srv().t.borrow().len(); }
+
+/// The session's end: the session's table is closed; the catalog stays.
+#[no_mangle]
+pub unsafe extern "C" fn demo_end_session() {
+    close(&*srv().t);
+    SRV = 0 as *mut Server;
+    SESSION = SESSION + 1u64;
+}

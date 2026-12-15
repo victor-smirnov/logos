@@ -1,0 +1,8 @@
+// A BLOCK-LOCAL TYPE'S ATTRIBUTE IS CHECKED like a module type's:
+// `#[repr(transparent)]` over two non-zero-sized fields is refused (rustc: E0690).
+package block_local_repr_transparent_fail;
+fn main() -> i32 {
+    #[repr(transparent)]
+    struct W { v: i64, w: i64 }
+    return (W { v: 1, w: 2 }).v as i32;
+}

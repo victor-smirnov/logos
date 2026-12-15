@@ -1,0 +1,11 @@
+// ADR 0054 R3: mylib's TwinA and TwinB both give Twins a `twin`; the second is
+// filed under a trait-qualified base and must still take its trait's (pub)
+// visibility (it was left private: "'mylib.Twins__TwinB__twin__…' is private").
+package trait_impl_twin_method_vis;
+
+use mylib;
+
+fn main() -> i32 {
+    let t = Twins { v: 2 };
+    return <Twins as TwinA>::twin(&t) + <Twins as TwinB>::twin(&t) + 20;   // 2 + 20 + 20
+}

@@ -1,0 +1,12 @@
+// #730: an index write through a `&mut [T; N]` struct FIELD past N traps (Rust panics; Logos traps per A13/A7). Before: the place path (`h.r[i]` lowered as `*&h.r[i]`) indexed the loaded field pointer unchecked.
+package index_oob_array_ref_field_write_traps;
+struct H<'a> { r: &'a mut [i64; 4] }
+fn at(x: usize) -> usize { return x; }
+fn main() -> i32 {
+    let mut a: [i64; 4] = [0i64; 4];
+    { let h = H { r: &mut a }; h.r[at(3)] = 6; }
+    if a[3] != 6 { return 1; }
+    let h = H { r: &mut a };
+    h.r[at(4)] = 5;
+    return 0;
+}

@@ -1,0 +1,17 @@
+package ug.aa;
+
+use ug.zb;
+
+pub trait Mo: Clone { fn empty() -> Self; }
+pub struct Cn { pub n: u64 }
+impl Clone for Cn { fn clone(&self) -> Cn { return Cn { n: self.n }; } }
+impl Mo for Cn { fn empty() -> Cn { return Cn { n: 0u64 }; } }
+impl<A: Mo, B: Mo> Mo for (A, B) {
+    fn empty() -> (A, B) { return (A::empty(), B::empty()); }
+}
+pub fn aa_n() -> u64 {
+    let p: (Cn, Cn) = mk::<(Cn, Cn)>();
+    let b: Bx<u64> = Bx { v: 1u64 };
+    return p.0.n + p.1.n + *b.get();
+}
+pub fn mk<M: Mo>() -> M { return M::empty(); }

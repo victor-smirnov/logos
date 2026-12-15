@@ -1,0 +1,1 @@
+expected fn(&mut i32, i32) -> i32, got fn(&mut i64, i64) -> i64 {replace::<i64>}

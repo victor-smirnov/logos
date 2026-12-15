@@ -1,0 +1,7 @@
+exit: 0
+stdout:
+step 11
+get 22
+drop W 22
+slice 13 2
+end

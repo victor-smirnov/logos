@@ -35,6 +35,7 @@ use logos.mem.pkd.sseq;
 use logos.mem.pkd;
 use logos.lang.arith;
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.lang.result;
 use logos.lang.str;
 use logos.mem.collections.vec;
@@ -55,16 +56,16 @@ fn hex_val(b: u8) -> u64 {
     return ((b - 97u8) as u64) + 10u64;
 }
 
-fn next_tok(s: &str, pos: &mut i64) -> u64 {
-    let n: i64 = s.len();
-    let mut i: i64 = *pos;
+fn next_tok(s: &str, pos: &mut usize) -> u64 {
+    let n: usize = s.len();
+    let mut i: usize = *pos;
     while i < n && is_ws(s[i]) {
-        i = i + 1i64;
+        i = i + 1;
     }
     let mut v: u64 = 0u64;
     while i < n && !is_ws(s[i]) {
         v = v * 16u64 + hex_val(s[i]);
-        i = i + 1i64;
+        i = i + 1;
     }
     *pos = i;
     return v;
@@ -94,7 +95,7 @@ fn rand_run(bps: u32, st: &mut u64, rl_cap: u64) -> SsrleRun {
 }
 
 fn rand_runs(bps: u32, st: &mut u64, n: i64, rl_cap: u64) -> Vec<SsrleRun> {
-    let mut v: Vec<SsrleRun> = vec_new::<SsrleRun>();
+    let mut v: Vec<SsrleRun> = Vec::<SsrleRun>::new();
     let mut i: i64 = 0i64;
     while i < n {
         v.push(rand_run(bps, st, rl_cap));
@@ -126,25 +127,25 @@ fn check_select_vs_vec_at(seq: &PkdSsrle, runs: &Vec<SsrleRun>, rank: u64, sym: 
 
 // ── one fixture case ────────────────────────────────────────────────────────
 
-fn check_fixture_case(bps: u32, runs: &Vec<SsrleRun>, nunits: u64, s: &str, pos: &mut i64) -> i32 {
+fn check_fixture_case(bps: u32, runs: &Vec<SsrleRun>, nunits: u64, s: &str, pos: &mut usize) -> i32 {
     let alphabet: u32 = 1u32 << bps;
     let block_size: u32 = pkd_ssrle_block_size(alphabet, nunits);
     unsafe {
-        let mem: *mut u8 = alloc(block_size as i64);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(block_size as usize, 8));
         let seq: PkdSsrle = match pkd_ssrle_create(mem, block_size, alphabet, runs) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(block_size as usize, 8));
                 return 10i32;
             }
         };
         let rc: i32 = check_fixture_body(&seq, bps, runs, nunits, s, pos);
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(block_size as usize, 8));
         return rc;
     }
 }
 
-fn check_fixture_body(seq: &PkdSsrle, bps: u32, runs: &Vec<SsrleRun>, nunits: u64, s: &str, pos: &mut i64) -> i32 {
+fn check_fixture_body(seq: &PkdSsrle, bps: u32, runs: &Vec<SsrleRun>, nunits: u64, s: &str, pos: &mut usize) -> i32 {
     // 10.. — metadata + slot byte identity + decode roundtrip
     if seq.code_units() != nunits {
         return 11i32;
@@ -168,12 +169,12 @@ fn check_fixture_body(seq: &PkdSsrle, bps: u32, runs: &Vec<SsrleRun>, nunits: u6
     if decoded.length() != runs.length() {
         return 15i32;
     }
-    let mut k: i64 = 0i64;
+    let mut k: usize = 0;
     while k < runs.length() {
         if !decoded.borrow(k).eq(runs.borrow(k)) {
             return 16i32;
         }
-        k = k + 1i64;
+        k = k + 1;
     }
     // increment 5: indexes exist exactly when the stream crosses the
     // threshold, and always as a pair
@@ -189,22 +190,22 @@ fn check_fixture_body(seq: &PkdSsrle, bps: u32, runs: &Vec<SsrleRun>, nunits: u6
     }
     // 20.. — boundary access + rank/select vs the vector algebra
     if size > 0u64 {
-        let first: &SsrleRun = runs.borrow(0i64);
+        let first: &SsrleRun = runs.borrow(0);
         if seq.access(0u64) != first.symbol(bps, 0u64) {
             return 20i32;
         }
-        let last: &SsrleRun = runs.borrow(runs.length() - 1i64);
+        let last: &SsrleRun = runs.borrow(runs.length() - 1);
         if seq.access(size - 1u64) != last.symbol(bps, last.full_run_length() - 1u64) {
             return 21i32;
         }
     }
-    let mut syms: Vec<u64> = vec_new::<u64>();
+    let mut syms: Vec<u64> = Vec::<u64>::new();
     syms.push(0u64);
     syms.push((1u64 << bps) - 1u64);
-    if runs.length() > 0i64 {
-        syms.push(runs.borrow(0i64).symbol(bps, 0u64));
+    if runs.length() > 0 {
+        syms.push(runs.borrow(0).symbol(bps, 0u64));
     }
-    let mut positions: Vec<u64> = vec_new::<u64>();
+    let mut positions: Vec<u64> = Vec::<u64>::new();
     positions.push(0u64);
     positions.push(size);
     if size > 0u64 {
@@ -212,39 +213,39 @@ fn check_fixture_body(seq: &PkdSsrle, bps: u32, runs: &Vec<SsrleRun>, nunits: u6
         positions.push(size / 2u64);
         positions.push(size - 1u64);
     }
-    let mut si: i64 = 0i64;
+    let mut si: usize = 0;
     while si < syms.length() {
         let sym: u64 = syms.get(si);
-        let mut pi: i64 = 0i64;
+        let mut pi: usize = 0;
         while pi < positions.length() {
             if check_pkd_vs_vec_at(seq, runs, positions.get(pi), sym) != 0i32 {
                 return 22i32;
             }
-            pi = pi + 1i64;
+            pi = pi + 1;
         }
         let total: u64 = ssrle_rank_eq(bps, runs, size, sym);
         if seq.rank_eq_all(sym) != total {
             return 23i32;
         }
-        let mut ranks: Vec<u64> = vec_new::<u64>();
+        let mut ranks: Vec<u64> = Vec::<u64>::new();
         ranks.push(0u64);
         if total > 0u64 {
             ranks.push(total / 2u64);
             ranks.push(total - 1u64);
         }
-        let mut ri: i64 = 0i64;
+        let mut ri: usize = 0;
         while ri < ranks.length() {
             if check_select_vs_vec_at(seq, runs, ranks.get(ri), sym) != 0i32 {
                 return 24i32;
             }
-            ri = ri + 1i64;
+            ri = ri + 1;
         }
         // beyond-total select = {size, total} (C++ SelectResult not-found)
         let nf: SsrleSelect = seq.select_fw_eq(total, sym);
         if nf.idx != size || nf.rank != total {
             return 25i32;
         }
-        si = si + 1i64;
+        si = si + 1;
     }
     return 0i32;
 }
@@ -259,16 +260,16 @@ fn check_seeded(bps: u32, st: &mut u64) -> i32 {
     let nunits: u64 = ssrle_compute_size(bps, &runs, 0u64);
     let block_size: u32 = pkd_ssrle_block_size(alphabet, nunits);
     unsafe {
-        let mem: *mut u8 = alloc(block_size as i64);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(block_size as usize, 8));
         let seq: PkdSsrle = match pkd_ssrle_create(mem, block_size, alphabet, &runs) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(block_size as usize, 8));
                 return 30i32;
             }
         };
         let rc: i32 = check_seeded_body(&seq, bps, &runs, &stream, size);
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(block_size as usize, 8));
         return rc;
     }
 }
@@ -280,13 +281,13 @@ fn check_seeded_body(seq: &PkdSsrle, bps: u32, runs: &Vec<SsrleRun>, stream: &Ve
     // exhaustive access vs the materialized oracle
     let mut p: u64 = 0u64;
     while p < size {
-        if seq.access(p) != stream.get(p as i64) {
+        if seq.access(p) != stream.get(p as usize) {
             return 32i32;
         }
         p = p + 1u64;
     }
     // symbols under test: full alphabet for bps <= 3, edges + present else
-    let mut syms: Vec<u64> = vec_new::<u64>();
+    let mut syms: Vec<u64> = Vec::<u64>::new();
     if bps <= 3u32 {
         let mut sv: u64 = 0u64;
         while sv < (1u64 << bps) {
@@ -296,10 +297,10 @@ fn check_seeded_body(seq: &PkdSsrle, bps: u32, runs: &Vec<SsrleRun>, stream: &Ve
     } else {
         syms.push(0u64);
         syms.push((1u64 << bps) - 1u64);
-        syms.push(stream.get(0i64));
-        syms.push(stream.get((size as i64) / 2i64));
+        syms.push(stream.get(0));
+        syms.push(stream.get((size as usize) / 2));
     }
-    let mut si: i64 = 0i64;
+    let mut si: usize = 0;
     while si < syms.length() {
         let sym: u64 = syms.get(si);
         // rank: exhaustive vs naive count AND the vector algebra
@@ -312,7 +313,7 @@ fn check_seeded_body(seq: &PkdSsrle, bps: u32, runs: &Vec<SsrleRun>, stream: &Ve
             if seq.rank_eq(p, sym) != ssrle_rank_eq(bps, runs, p, sym) {
                 return 34i32;
             }
-            if p < size && stream.get(p as i64) == sym {
+            if p < size && stream.get(p as usize) == sym {
                 naive = naive + 1u64;
             }
             p = p + 1u64;
@@ -323,7 +324,7 @@ fn check_seeded_body(seq: &PkdSsrle, bps: u32, runs: &Vec<SsrleRun>, stream: &Ve
         let mut expect_pos: u64 = 0u64;
         p = 0u64;
         while p < size {
-            if stream.get(p as i64) == sym {
+            if stream.get(p as usize) == sym {
                 let got: SsrleSelect = seq.select_fw_eq(r, sym);
                 if got.idx != p {
                     return 35i32;
@@ -350,7 +351,7 @@ fn check_seeded_body(seq: &PkdSsrle, bps: u32, runs: &Vec<SsrleRun>, stream: &Ve
             return 40i32;
         }
         let _ = expect_pos;
-        si = si + 1i64;
+        si = si + 1;
     }
     return 0i32;
 }
@@ -360,12 +361,12 @@ fn check_seeded_body(seq: &PkdSsrle, bps: u32, runs: &Vec<SsrleRun>, stream: &Ve
 fn check_empty() -> i32 {
     let block_size: u32 = pkd_ssrle_block_size(4u32, 0u64);
     unsafe {
-        let mem: *mut u8 = alloc(block_size as i64);
-        let empty: Vec<SsrleRun> = vec_new::<SsrleRun>();
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(block_size as usize, 8));
+        let empty: Vec<SsrleRun> = Vec::<SsrleRun>::new();
         let seq: PkdSsrle = match pkd_ssrle_create(mem, block_size, 4u32, &empty) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(block_size as usize, 8));
                 return 50i32;
             }
         };
@@ -386,11 +387,11 @@ fn check_empty() -> i32 {
             // bound, not a temporary receiver: rvalue receivers are never
             // dropped (compiler drop gap, see the increment-3 report)
             let rr: Vec<SsrleRun> = seq.as_runs();
-            if rr.length() != 0i64 {
+            if rr.length() != 0 {
                 rc = 54i32;
             }
         }
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(block_size as usize, 8));
         return rc;
     }
 }
@@ -400,7 +401,7 @@ fn check_oom() -> i32 {
     // create must fail cleanly through the resize protocol.
     let block_size: u32 = pkd_ssrle_empty_size() + 8u32;
     unsafe {
-        let mem: *mut u8 = alloc(block_size as i64);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(block_size as usize, 8));
         let mut st: u64 = 7u64;
         let runs: Vec<SsrleRun> = rand_runs(2u32, &mut st, 64i64, 6u64);
         let mut rc: i32 = 0i32;
@@ -410,7 +411,7 @@ fn check_oom() -> i32 {
             }
             Result::Err(_) => {}
         }
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(block_size as usize, 8));
         return rc;
     }
 }
@@ -502,7 +503,7 @@ fn run_all() -> i32 {
         Result::Err(_) => { return 100i32; }
     };
     let s: &str = content.as_str();
-    let mut pos: i64 = 0i64;
+    let mut pos: usize = 0;
     let mut cases: i64 = 0i64;
     let mut going: bool = true;
     while going {
@@ -513,7 +514,7 @@ fn run_all() -> i32 {
             let cbps: u32 = bps64 as u32;
             let nruns: i64 = next_tok(s, &mut pos) as i64;
             let nunits: u64 = next_tok(s, &mut pos);
-            let mut runs: Vec<SsrleRun> = vec_new::<SsrleRun>();
+            let mut runs: Vec<SsrleRun> = Vec::<SsrleRun>::new();
             let mut i: i64 = 0i64;
             while i < nruns {
                 let plen: u64 = next_tok(s, &mut pos);

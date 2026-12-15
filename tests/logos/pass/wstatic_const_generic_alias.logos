@@ -36,27 +36,27 @@ pub type FooA = Foo<CfgA>;
 pub type FooB = Foo<CfgB>;
 
 unsafe fn read_k<const CFG: WritStatic>() -> i64 {
-    let v: WView2 = wview2_from_ptr(CFG.ptr);
+    let v: WView2 = wview2_from_ptr(CFG.as_ptr());
     let av: WAny = v.map_get(v.root(), "k");
     if av.is_null() { return -1i64; }
     return av.as_i64();
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // Bare-alias type identity ≡ inline-literal form.
     let ta:  Type = type_of::<FooA>();
     let ta2: Type = type_of::<Foo<CfgA>>();
     let ta3: Type = type_of::<Foo<@{"k": 17}>>();
-    if ta.uid == 0 as u64 { return 1; }
-    if ta.uid != ta2.uid  { return 2; }
-    if ta.uid != ta3.uid  { return 3; }
+    if ta.uid() == 0u128 { return 1; }
+    if ta.uid() != ta2.uid()  { return 2; }
+    if ta.uid() != ta3.uid()  { return 3; }
 
     // Two distinct cfgs ⇒ two distinct types via alias.
     let tb: Type = type_of::<FooB>();
-    if ta.uid == tb.uid   { return 4; }
+    if ta.uid() == tb.uid()   { return 4; }
 
     // Runtime extraction works through alias.
     if read_k::<CfgA>() != 17 { return 5; }
     if read_k::<CfgB>() != 99 { return 6; }
     return 0;
-}
+} }

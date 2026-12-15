@@ -1,0 +1,28 @@
+// A generic fn writes through its `&mut [T]` parameter: mono substituted the slice element and dropped
+// the `mut` (and a `Box<[T]>`'s ownership) of every non-raw slice type, so the instance was refused
+// ("written behind a `&` reference"). Instances over i64 / a tuple / a Drop element.
+// rustc 1.98.1 --edition 2021 (-A static_mut_refs): prints `2 105 9 2 30`.
+package generic_mut_slice_param_write;
+use logos.std.fmt;
+use logos.lang.ops; use logos.mem.boxed; use logos.mem.collections.vec;
+pub struct D { k: i64 }
+static mut DROPS: i64 = 0;
+impl Drop for D { fn drop(&mut self) { unsafe { DROPS += self.k; } } }
+fn put<T>(m: &mut [T], v: T) { m[0] = v; }
+fn sw<T>(m: &mut [T]) { m.swap(0, 1); }
+fn second<T>(m: &mut [(T, T)], v: T) { m[1].0 = v; }
+fn bump<T: Copy + Add<Output = T>>(m: &mut [T], d: T) { let r = &mut m[1]; *r = *r + d; }
+fn take<T>(b: Box<[T]>) -> usize { return b.len(); }
+fn main() -> i32 {
+    let mut g = [1i64, 2];
+    put(&mut g, 5i64);
+    sw(&mut g);
+    let mut t = [(1i64, 2i64), (3, 4)];
+    second(&mut t, 9i64);
+    bump(&mut g, 100i64);
+    let b: Box<[D]> = vec![D { k: 10 }, D { k: 20 }].into_boxed_slice();
+    let n = take(b);
+    let dr = unsafe { DROPS };
+    println!("{} {} {} {} {}", g[0], g[1], t[1].0, n, dr);
+    return 0;
+}

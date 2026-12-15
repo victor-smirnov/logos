@@ -5,7 +5,7 @@ package wrapping_arith;
 
 use logos.lang.arith;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // Wrap is intentional here — wrapping_add gives silent two's-complement.
     let a: i32 = 2147483647;            // INT_MAX
     let w: i32 = wrapping_add(a, 1i32);  // wraps to INT_MIN
@@ -22,4 +22,4 @@ unsafe fn main() -> i32 {
     if s != 255u8 { return 3; }
 
     return 0;
-}
+} }

@@ -1,0 +1,189 @@
+// deem_circuit_trav_e2e — ADR 0033 I2: the circuits of traversal steps
+// (`join b.ks y`) under the D9 oracle. A traversal is linear: each row of its
+// input's Δ with each element its collection field holds, at the row's
+// weight, so the row carries the collection. Covers scalar elements (a
+// repeated element counts twice), struct elements under a fused `where`, a
+// traversal feeding an inner join, a group over a traversal, a traversal of a
+// traversed struct's own collection, and two traversals of one row joined by
+// an `on`, an anti traversal and an outer one. Random ticks of inserts and retractions, duplicates included;
+// after every tick each maintained output equals its one-shot query over the
+// integrated inputs, as multisets, and step(Δ) then step(-Δ) is the identity.
+package test;
+
+use logos.std.wql.wql;
+use logos.std.wql.el;
+use logos.mem.collections.vec;
+use logos.mem.collections.zset;
+use logos.mem.string;
+use logos.lang.option;
+use logos.lang.result;
+use logos.lang.hash;
+use logos.std.io;
+
+#[derive_clone]
+#[derive_partial_eq]
+#[derive_eq]
+#[derive_hash]
+pub struct P { a: i64, b: i64, qs: Vec<i64> }
+#[derive_clone]
+pub struct B { k: i64, ks: Vec<i64>, ps: Vec<P> }
+pub struct S { k: i64, w: i64 }
+
+pub deem t1(bs: &[B]) { from bs b join b.ks y select b.k * 100 + y }
+pub deem t2(bs: &[B]) { from bs b join b.ps p where p.a > b.k select p.a * 10 + p.b }
+pub deem t3(bs: &[B], ss: &[S]) { from bs b join b.ks y join ss s on s.k == y select b.k * 100 + s.w }
+pub deem t4(bs: &[B]) { from bs b join b.ks y group by y aggregate c = count(), t = sum(b.k) select key * 10000 + c * 100 + t }
+pub deem t5(bs: &[B]) { from bs b join b.ps p join p.qs q select b.k * 10000 + p.a * 100 + q }
+pub deem t6(bs: &[B]) { from bs b join b.ks y join b.ks z on z == y + 1 select y * 10 + z }
+pub deem t7(bs: &[B]) { from bs b anti join b.ps p on p.a == b.k select b.k }
+pub deem t8(bs: &[B]) { from bs b left join b.ps p on p.a > b.k select b.k * 1000 + unwrap_or(p.a, 9) * 10 + unwrap_or(p.b, 9) }
+
+struct Lcg { s: u64 }
+impl Lcg {
+    fn next(self: &mut Lcg) -> u64 { self.s = self.s.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64); return self.s >> 33u64; }
+}
+
+fn zs(v: &Vec<i64>) -> ZSet<i64> {
+    let mut z: ZSet<i64> = ZSet::new();
+    let mut i: usize = 0;
+    while i < v.len() { z.insert(v[i], 1i64); i = i + 1; }
+    return z;
+}
+
+fn same(a: &ZSet<i64>, b: &ZSet<i64>) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut it = a.iter();
+    loop {
+        match it.next() {
+            Option::Some(kw) => { if b.weight(kw.0) != kw.1 { return false; } }
+            Option::None => { break; }
+        }
+    }
+    return true;
+}
+
+fn ints(rng: &mut Lcg, n: u64, m: u64) -> Vec<i64> {
+    let mut v: Vec<i64> = Vec::new();
+    let c: u64 = rng.next() % n;
+    let mut i: u64 = 0u64;
+    while i < c { v.push((rng.next() % m) as i64); i = i + 1u64; }
+    return v;
+}
+
+fn gen_b(rng: &mut Lcg) -> B {
+    let mut ps: Vec<P> = Vec::new();
+    let np: u64 = rng.next() % 3u64;
+    let mut i: u64 = 0u64;
+    while i < np {
+        let a: i64 = (rng.next() % 4u64) as i64;
+        let b: i64 = (rng.next() % 3u64) as i64;
+        let qs: Vec<i64> = ints(rng, 3u64, 3u64);
+        ps.push(P { a: a, b: b, qs: qs });
+        i = i + 1u64;
+    }
+    let k: i64 = (rng.next() % 3u64) as i64;
+    let ks: Vec<i64> = ints(rng, 4u64, 4u64);
+    return B { k: k, ks: ks, ps: ps };
+}
+
+fn run_all() -> i32 {
+    let mut rng: Lcg = Lcg { s: 29u64 };
+    let mut c1: T1Circuit = T1Circuit::new();
+    let mut c2: T2Circuit = T2Circuit::new();
+    let mut c3: T3Circuit = T3Circuit::new();
+    let mut c4: T4Circuit = T4Circuit::new();
+    let mut c5: T5Circuit = T5Circuit::new();
+    let mut c6: T6Circuit = T6Circuit::new();
+    let mut c7: T7Circuit = T7Circuit::new();
+    let mut c8: T8Circuit = T8Circuit::new();
+    let mut bs: Vec<B> = Vec::new();
+    let mut ss: Vec<S> = Vec::new();
+    let mut tick: i64 = 0i64;
+    while tick < 60i64 {
+        let mut e1: T1DeltaIn = T1DeltaIn::new();
+        let mut e2: T2DeltaIn = T2DeltaIn::new();
+        let mut e3: T3DeltaIn = T3DeltaIn::new();
+        let mut e4: T4DeltaIn = T4DeltaIn::new();
+        let mut e5: T5DeltaIn = T5DeltaIn::new();
+        let mut e6: T6DeltaIn = T6DeltaIn::new();
+        let mut e7: T7DeltaIn = T7DeltaIn::new();
+        let mut e8: T8DeltaIn = T8DeltaIn::new();
+        let n: u64 = 1u64 + rng.next() % 4u64;
+        let mut i: u64 = 0u64;
+        while i < n {
+            let pick: u64 = rng.next() % 3u64;
+            let del: bool = rng.next() % 3u64 == 0u64;
+            if pick < 2u64 {
+                let mut b: B = gen_b(&mut rng);
+                let mut w: i64 = 1i64;
+                if del && bs.len() > 0 { b = bs.remove((rng.next() % (bs.len() as u64)) as usize); w = -1i64; }
+                e1.bs.insert(t1_row_bs(&b), w); e2.bs.insert(t2_row_bs(&b), w); e3.bs.insert(t3_row_bs(&b), w);
+                e4.bs.insert(t4_row_bs(&b), w); e5.bs.insert(t5_row_bs(&b), w); e6.bs.insert(t6_row_bs(&b), w);
+                e7.bs.insert(t7_row_bs(&b), w); e8.bs.insert(t8_row_bs(&b), w);
+                if w > 0i64 { bs.push(b); }
+            } else {
+                let mut s: S = S { k: (rng.next() % 4u64) as i64, w: (rng.next() % 4u64) as i64 };
+                let mut w: i64 = 1i64;
+                if del && ss.len() > 0 { s = ss.remove((rng.next() % (ss.len() as u64)) as usize); w = -1i64; }
+                e3.ss.insert(t3_row_ss(&s), w);
+                if w > 0i64 { ss.push(s); }
+            }
+            i = i + 1u64;
+        }
+        match c1.step(&e1) { Result::Ok(_o) => {} Result::Err(_) => { return 1i32; } }
+        match c2.step(&e2) { Result::Ok(_o) => {} Result::Err(_) => { return 2i32; } }
+        match c3.step(&e3) { Result::Ok(_o) => {} Result::Err(_) => { return 3i32; } }
+        match c4.step(&e4) { Result::Ok(_o) => {} Result::Err(_) => { return 4i32; } }
+        match c5.step(&e5) { Result::Ok(_o) => {} Result::Err(_) => { return 5i32; } }
+        match c6.step(&e6) { Result::Ok(_o) => {} Result::Err(_) => { return 6i32; } }
+        match c7.step(&e7) { Result::Ok(_o) => {} Result::Err(_) => { return 9i32; } }
+        match c8.step(&e8) { Result::Ok(_o) => {} Result::Err(_) => { return 10i32; } }
+        match t1(bs.as_slice()) { Result::Ok(v) => { if !same(c1.snapshot(), &zs(&v)) { return 11i32; } } Result::Err(_) => { return 21i32; } }
+        match t2(bs.as_slice()) { Result::Ok(v) => { if !same(c2.snapshot(), &zs(&v)) { return 12i32; } } Result::Err(_) => { return 22i32; } }
+        match t3(bs.as_slice(), ss.as_slice()) { Result::Ok(v) => { if !same(c3.snapshot(), &zs(&v)) { return 13i32; } } Result::Err(_) => { return 23i32; } }
+        match t4(bs.as_slice()) { Result::Ok(v) => { if !same(c4.snapshot(), &zs(&v)) { return 14i32; } } Result::Err(_) => { return 24i32; } }
+        match t5(bs.as_slice()) { Result::Ok(v) => { if !same(c5.snapshot(), &zs(&v)) { return 15i32; } } Result::Err(_) => { return 25i32; } }
+        match t6(bs.as_slice()) { Result::Ok(v) => { if !same(c6.snapshot(), &zs(&v)) { return 16i32; } } Result::Err(_) => { return 26i32; } }
+        match t7(bs.as_slice()) { Result::Ok(v) => { if !same(c7.snapshot(), &zs(&v)) { return 19i32; } } Result::Err(_) => { return 27i32; } }
+        match t8(bs.as_slice()) { Result::Ok(v) => { if !same(c8.snapshot(), &zs(&v)) { return 20i32; } } Result::Err(_) => { return 28i32; } }
+        // metamorphic: Δ then -Δ is the identity on the scalar and the nested traversal
+        let b1: ZSet<i64> = c1.snapshot().clone_zset();
+        let b5: ZSet<i64> = c5.snapshot().clone_zset();
+        let mut n1: T1DeltaIn = T1DeltaIn::new();
+        n1.bs = e1.bs.negated();
+        let mut n5: T5DeltaIn = T5DeltaIn::new();
+        n5.bs = e5.bs.negated();
+        match c1.step(&n1) { Result::Ok(_o) => {} Result::Err(_) => { return 7i32; } }
+        match c1.step(&e1) { Result::Ok(_o) => {} Result::Err(_) => { return 7i32; } }
+        match c5.step(&n5) { Result::Ok(_o) => {} Result::Err(_) => { return 8i32; } }
+        match c5.step(&e5) { Result::Ok(_o) => {} Result::Err(_) => { return 8i32; } }
+        if !same(c1.snapshot(), &b1) { return 17i32; }
+        if !same(c5.snapshot(), &b5) { return 18i32; }
+        tick = tick + 1i64;
+    }
+
+    // by hand: a row's repeated element is out twice; its retraction takes
+    // both away, and a row with an empty collection is out nowhere
+    let mut o: T1Circuit = T1Circuit::new();
+    let x: B = B { k: 3, ks: vec![2, 2, 5], ps: Vec::new() };
+    let mut g1: T1DeltaIn = T1DeltaIn::new();
+    g1.bs.insert(t1_row_bs(&x), 1i64);
+    g1.bs.insert(t1_row_bs(&B { k: 4, ks: Vec::new(), ps: Vec::new() }), 1i64);
+    match o.step(&g1) { Result::Ok(_o) => {} Result::Err(_) => { return 30i32; } }
+    if o.snapshot().len() != 2 || o.snapshot().weight(&302i64) != 2i64 || o.snapshot().weight(&305i64) != 1i64 { return 31i32; }
+    let mut g2: T1DeltaIn = T1DeltaIn::new();
+    g2.bs.insert(t1_row_bs(&x), -1i64);
+    match o.step(&g2) { Result::Ok(_o) => {} Result::Err(_) => { return 32i32; } }
+    if o.snapshot().len() != 0 { return 33i32; }
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 { return 0i32; }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL circuit_trav: diagnostic code ");
+    msg.push_i64(code as i64);
+    eprintln_string(&msg);
+    return 1i32;
+}

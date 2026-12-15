@@ -1,0 +1,13 @@
+// `|| { o.r = Some(q); }` stores a reborrow of the captured `q: &mut i64` into a field of a captured struct. rustc 1.98.1: E0521 borrowed data escapes outside of closure.
+package closure_mut_ref_store_field_fail;
+use logos.std.fmt; use logos.mem.collections.vec;
+struct H<T> { r: Option<T> }
+fn main() -> i32 {
+    let mut x1: i64 = 40;
+    let q: &mut i64 = &mut x1;
+    let mut o: H<&mut i64> = H { r: None };
+    let mut c = || { o.r = Some(q); };
+    c();
+    match o.r { Some(r) => { println!("{}", *r); } None => {} }
+    return 0;
+}

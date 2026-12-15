@@ -24,6 +24,6 @@ pub fn ok<'a>(t: &dyn Tr, s: &'a str) -> &'a str {
 fn main() -> i32 {
     let k: K = K { z: 1i64 };
     let o: String = String::from("hello");
-    if ok(&k, o.as_str()).len() == 5i64 { return 0i32; }
+    if ok(&k, o.as_str()).len() == 5 { return 0i32; }
     return 1i32;
 }

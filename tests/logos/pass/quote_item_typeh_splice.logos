@@ -1,0 +1,94 @@
+// ADR 0059 R2 (D5): `#ty` splices a type handle into a type position of a quote
+// as tokens: an absolute path rooted at the declaring package, arguments spliced
+// recursively, so the quote stays serializable and re-resolves to exactly the
+// handle's type. Acceptance: a tuple-of-alias key and an unsized tuple key.
+// By hand, the handles and what main computes from the emitted items:
+//   k: (K, Id)     — K = the PRIVATE struct Key of this package, Id = i64: D5a
+//                    emits into this package, so a private key type works;
+//                    key(3, 4) = (Key { a: 3 }, 4) -> 3 + 4 = 7;
+//   o: Option<K>   — a generic instance across packages: Some(Key { a: 5 }) -> 5;
+//   r: &'a [Id; 2] — a reference to an array: [10, 20] -> 30;
+//   s: &'a str     — the string slice: "abcd" -> 4;
+//   un: (usize, [u8]) — the unsized tuple, behind Box: none_key() is None -> 0;
+//   Wrap<T>.v: T   — a type parameter, declared by the emitted `impl<T>`:
+//                    Wrap { v: 9 }.get() -> 9;
+//   d: &'a dyn Tr, b: Box<dyn Tr>, f: fn(i64) -> i64 — a trait object by
+//                    reference and owned, and a fn pointer:
+//                    call(&Key { a: 6 }, Box::new(Key { a: 1 }), dbl) = 6 + 1 + dbl(2) = 11.
+// 7 + 5 + 30 + 4 + 0 + 9 + 11 = 66.
+package quote_typeh.splice;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.anyval;
+use logos.lang.option;
+use logos.mem.boxed;
+
+trait Tr { fn v(&self) -> i64; }
+
+type Id = i64;
+struct Key { a: i64 }
+impl Tr for Key { fn v(&self) -> i64 { return self.a; } }
+fn dbl(x: i64) -> i64 { return x * 2; }
+type K = Key;
+
+fn field_type(view: &OView, item: WAny, i: u64) -> TypeH {
+    let tn: WAny = view.ast_type_child(view.ast_struct_field(item, i));
+    return type_of_node((tn.raw() - view.base_ptr() as i64) as u32);
+}
+
+#[metaprog_handler("keys")]
+fn keys_hook(t: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder() == (0 as *mut u8) { return; }
+    let item: WAny = view.node_at(t);
+    let tk: TypeH = field_type(&view, item, 0u64);
+    let to: TypeH = field_type(&view, item, 1u64);
+    let tr: TypeH = field_type(&view, item, 2u64);
+    let ts: TypeH = field_type(&view, item, 3u64);
+    let td: TypeH = field_type(&view, item, 4u64);
+    let tb: TypeH = field_type(&view, item, 5u64);
+    let tf: TypeH = field_type(&view, item, 6u64);
+    let un: TypeH = type_named("(usize, [u8])", t);
+    let blob: QuoteItemBlob = quote_item! {
+        fn key(a: i64, b: i64) -> #tk { return (Key { a: a }, b); }
+        fn sum(o: #to, r: #tr, s: #ts) -> i64 {
+            let x: i64 = match o { Some(k) => k.a, None => 0 };
+            return x + r[0] + r[1] + s.len() as i64;
+        }
+        fn none_key() -> Option<Box<#un>> { return None; }
+        fn call(d: #td, b: #tb, f: #tf) -> i64 { return d.v() + b.v() + f(2); }
+    };
+    unsafe { logos_emit_item_blob_subst(&blob); }
+    return;
+}
+
+#[metaprog_handler("wrap_get")]
+fn wrap_hook(t: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder() == (0 as *mut u8) { return; }
+    let tv: TypeH = field_type(&view, view.node_at(t), 0u64);
+    let blob: QuoteItemBlob = quote_item! {
+        impl<T> Wrap<T> { pub fn get(self) -> #tv { return self.v; } }
+    };
+    unsafe { logos_emit_item_blob_subst(&blob); }
+    return;
+}
+
+#[keys]
+struct Row<'a> {
+    k: (K, Id), o: Option<K>, r: &'a [Id; 2], s: &'a str,
+    d: &'a dyn Tr, b: Box<dyn Tr>, f: fn(i64) -> i64,
+}
+
+#[wrap_get]
+pub struct Wrap<T> { pub v: T }
+
+fn main() -> i32 {
+    let k: (Key, i64) = key(3, 4);
+    let arr: [i64; 2] = [10, 20];
+    let mut n: i64 = k.0.a + k.1 + sum(Some(Key { a: 5 }), &arr, "abcd");
+    if none_key().is_some() { n = n + 100; }
+    n = n + Wrap { v: 9i64 }.get();
+    let bx: Box<dyn Tr> = Box::new(Key { a: 1 });
+    n = n + call(&Key { a: 6 }, bx, dbl);
+    return n as i32;
+}

@@ -46,7 +46,7 @@
       "id": "layout.field-align.unsized-tail",
       "domain": "layout",
       "title": "Alignment of unsized tail fields",
-      "statement": "Field alignment is min(byte_size,8) for sized fields (treating size-0 as align 1); an unsized `[T]` slice tail aligns to min(sizeof(T),8); an unsized `dyn` tail aligns to 8 (pointer width).",
+      "statement": "Field alignment is min(byte_size,8) for sized fields (treating size-0 as align 1); an unsized `[T]` slice tail aligns to min(sizeof(T),8); an unsized `dyn` tail has no static alignment: its offset is rounded to the vtable's align at run time (`layout.dst.prefix-field-offset`).",
       "evidence": [
         "src/compiler/sema_expr.cpp#L17666-L17675"
       ],
@@ -65,7 +65,7 @@
       "id": "intrinsic.vec.builtin-macro",
       "domain": "intrinsic",
       "title": "vec! is a compiler builtin list-literal macro",
-      "statement": "`vec!(a, b, c)` / `vec![a, b, c]` constructs a `Vec` of its elements. A user-defined `vec` fn_macro/token_macro in scope overrides the builtin. With a known renderable element type E (from a `let v: Vec<E>` annotation), it lowers to a push-block `{ let mut __v: Vec<E> = vec_new::<E>(); __v.push(e0); …; __v }` (no Copy bound). Otherwise it lowers to `vec_from_arr([…])` (Copy-bound, inference-driven); `vec!()` empty lowers to `vec_new::<_>()`.",
+      "statement": "`vec!(a, b, c)` / `vec![a, b, c]` constructs a `Vec` of its elements. A user-defined `vec` fn_macro/token_macro in scope overrides the builtin. With a known renderable element type E (from a `let v: Vec<E>` annotation), it lowers to a push-block `{ let mut __v: Vec<E> = Vec::<E>::new(); __v.push(e0); …; __v }` (no Copy bound). Otherwise it lowers to `vec_from_arr([…])` (Copy-bound, inference-driven); `vec!()` empty lowers to `Vec::new()`.",
       "evidence": [
         "src/compiler/sema_expr.cpp#L18134-L18213"
       ]
@@ -135,7 +135,7 @@
       "id": "intrinsic.concat-bytes.macro",
       "domain": "intrinsic",
       "title": "concat_bytes! byte-array concatenation",
-      "statement": "`concat_bytes!(…)` concatenates byte-string literals (`b\"…\"`), byte-char literals (`b'X'`), and integer literals in range 0..=255 (decimal/0x/0o/0b, suffix-allowed) at compile time, yielding a `[u8; N]` array literal. Out-of-range integers, dangling/unknown escapes, and unsupported args are compile errors.",
+      "statement": "`concat_bytes!(…)` concatenates byte-string literals (`b\"…\"`), byte-char literals (`b'X'`), and integer literals in range 0..=255 (decimal/0x/0o/0b, suffix-allowed) at compile time, yielding a `&'static [u8; N]` (Rust), a promoted borrow of the array literal. Out-of-range integers, dangling/unknown escapes, and unsupported args are compile errors.",
       "evidence": [
         "src/compiler/sema_expr.cpp#L18326-L18331",
         "src/compiler/sema_expr.cpp#L17922-L18084"

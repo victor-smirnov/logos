@@ -1,0 +1,26 @@
+// The other side of gat_static_projection_result_unborrowed: `DT::View<'_>` borrows `&self`, so the view
+// cannot outlive the buffer. rustc 1.98.1: E0515.
+package gat_elided_projection_result_outlives_fail;
+use logos.mem.string;
+use logos.lang.str;
+pub trait Cont {
+    type Store;
+    type View<'s>;
+    fn new_store() -> Self::Store;
+    fn store_get<'s>(s: &'s Self::Store) -> Self::View<'s>;
+}
+pub struct Buf<DT: Cont> { st: DT::Store }
+impl<DT: Cont> Buf<DT> {
+    pub static fn new() -> Buf<DT> { return Buf { st: DT::new_store() }; }
+    pub fn view(&self) -> DT::View<'_> { return DT::store_get(&self.st); }
+}
+pub struct Own {}
+impl Cont for Own {
+    type Store = String;
+    type View<'s> = &'s str;
+    fn new_store() -> String { return String::from("abc"); }
+    fn store_get<'s>(s: &'s String) -> &'s str { return s.as_str(); }
+}
+fn through<DT: Cont>(b: &Buf<DT>) -> DT::View<'_> { return b.view(); }
+fn mk<'x>() -> &'x str { let b: Buf<Own> = Buf::<Own>::new(); return through::<Own>(&b); }
+fn main() -> i32 { return mk().len() as i32; }

@@ -1,0 +1,14 @@
+// The clone of a `&str` carries the borrow's region: it cannot outlive the
+// String it borrows (rustc E0597). The refusing twin of
+// pass/clone_of_fat_borrow_receiver (#731).
+package clone_of_str_borrow_outlives_owner;
+use logos.mem.string;
+
+fn main() -> i32 {
+    let r: &str;
+    {
+        let s: String = String::from("hello");
+        r = s.as_str().clone();
+    }
+    return r.len() as i32;
+}

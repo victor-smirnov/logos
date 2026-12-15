@@ -11,26 +11,26 @@
 // alternate statements, and a base reached through a reference.
 package bc_idxbase_read_in_index;
 
-fn self_read(a: [u64; 3]) -> u64 { return a[a[0u64]]; }
+fn self_read(a: [usize; 3]) -> usize { return a[a[0]]; }
 
-fn nested(a: [[i64; 2]; 2]) -> i64 { return a[0u64][1u64]; }
+fn nested(a: [[i64; 2]; 2]) -> i64 { return a[0][1]; }
 
-fn block_index(a: [i64; 3]) -> i64 { return a[{ let k: u64 = 1u64; k + 1u64 }]; }
+fn block_index(a: [i64; 3]) -> i64 { return a[{ let k: usize = 1; k + 1 }]; }
 
 fn other_root_written(a: [i64; 3]) -> i64 {
     let mut b: [i64; 3] = [0i64, 0i64, 0i64];
-    let z: i64 = a[{ b[0u64] = 1i64; 2u64 }];
-    return z + b[0u64];
+    let z: i64 = a[{ b[0] = 1i64; 2 }];
+    return z + b[0];
 }
 
 fn read_then_write() -> i64 {
     let mut a: [i64; 3] = [1i64, 2i64, 3i64];
-    let mut i: u64 = 0u64;
+    let mut i: usize = 0;
     let mut s: i64 = 0i64;
-    while i < 3u64 {
+    while i < 3 {
         s = s + a[i];
         a[i] = s;
-        i = i + 1u64;
+        i = i + 1;
     }
     return s;
 }
@@ -38,27 +38,27 @@ fn read_then_write() -> i64 {
 fn through_ref() -> i64 {
     let a: [i64; 3] = [1i64, 2i64, 3i64];
     let r: &[i64; 3] = &a;
-    return r[1u64];
+    return r[1];
 }
 
 fn assign_base_after() -> i64 {
     let mut a: [i64; 3] = [1i64, 2i64, 3i64];
-    let z: i64 = a[1u64];
+    let z: i64 = a[1];
     a = [4i64, 5i64, 6i64];
-    a[0u64] = 9i64;
-    return z + a[0u64];
+    a[0] = 9i64;
+    return z + a[0];
 }
 
 fn main() -> i32 {
-    let a3: [u64; 3] = [0u64, 1u64, 2u64];
-    let n1: u64 = self_read(a3);
+    let a3: [usize; 3] = [0, 1, 2];
+    let n1: usize = self_read(a3);
     let n2: i64 = nested([[1i64, 2i64], [3i64, 4i64]]);
     let n3: i64 = block_index([1i64, 2i64, 3i64]);
     let n4: i64 = other_root_written([1i64, 2i64, 3i64]);
     let n5: i64 = read_then_write();
     let n6: i64 = through_ref();
     let n7: i64 = assign_base_after();
-    if n1 != 0u64 { return 1i32; }
+    if n1 != 0 { return 1i32; }
     if n2 != 2i64 { return 2i32; }
     if n3 != 3i64 { return 3i32; }
     if n4 != 4i64 { return 4i32; }

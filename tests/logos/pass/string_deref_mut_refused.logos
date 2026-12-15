@@ -1,0 +1,12 @@
+// Closed squeue row string_deref_mut_refused (tier 3): `&mut st[1..]` with `st: String` was refused "'String'
+// implements `Deref` but not `DerefMut`": the stdlib had no `DerefMut<str> for String`, no `String::as_mut_str`, no
+// `str::make_ascii_uppercase`, and a `&mut str` range index went to the slice getter without the char-boundary
+// checks. rustc 1.98.1 --edition 2021: exit 5.
+package string_deref_mut_refused;
+use logos.mem.string;
+fn main() -> i32 {
+    let mut st: String = String::from("abc");
+    let r: &mut str = &mut st[1..];
+    r.make_ascii_uppercase();
+    return (r.len() + st.len()) as i32;
+}

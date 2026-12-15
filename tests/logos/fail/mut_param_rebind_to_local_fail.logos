@@ -1,0 +1,6 @@
+// A `mut` reference parameter keeps the caller's region: rebinding it to a
+// local's borrow needs the local to outlive the call (rustc 1.98.1 --edition
+// 2024: E0597). Twin: pass/mut_param_binding_regions_admits.
+package mut_param_rebind_to_local_fail;
+fn q(mut r: &u64) -> u64 { let z: u64 = 5u64; r = &z; return *r; }
+fn main() -> i32 { let a: u64 = 1u64; return q(&a) as i32; }

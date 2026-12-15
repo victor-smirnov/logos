@@ -1,0 +1,16 @@
+{
+    model: "lcm",
+    levels: [
+        { name: "local", addressing: "byte", domain: "xpu", coherence: "coherent",
+          agents: "group", visible: "immediate", volatile: true, atomicity: "line",
+          latency: "ns", bandwidth: "GB/s" },
+        { name: "distributed", addressing: "key", domain: "cluster", coherence: "incoherent",
+          agents: "all", visible: "commit", volatile: true, atomicity: "object",
+          latency: "us", bandwidth: "GB/s" }
+    ],
+    edges: [
+        { from: "local", to: "local", movement: "message", guarantee: "atomic-unit" },
+        { from: "local", to: "distributed", movement: "publication", guarantee: "transactional" },
+        { from: "distributed", to: "local", movement: "fill", guarantee: "atomic-unit" }
+    ]
+}

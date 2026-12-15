@@ -8,12 +8,12 @@ use logos.mem.string;
 struct F { s: String }
 
 impl F {
-    fn eat(self: &F) -> i64 { return self.s.len(); }
+    fn eat(self: &F) -> usize { return self.s.len(); }
 }
 
 fn main() -> i32 {
     let f = F { s: String::from("hi") };
     let r = &f;
     let n = (*r).eat();
-    return (n - 2i64) as i32;
+    return (n as i32) - 2i32;
 }

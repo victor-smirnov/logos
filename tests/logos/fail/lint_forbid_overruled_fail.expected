@@ -1,0 +1,1 @@
+lint_forbid_overruled_fail.logos:6:9: error [#[allow]]: allow(unused_must_use) incompatible with previous forbid (E0453)

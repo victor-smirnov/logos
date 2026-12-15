@@ -1,0 +1,22 @@
+// ADR 0065 W1b: a view bound from a WAny (`a.view::<P>()`) takes the region the WAny carries;
+// a field read through it does not outlive the Writ the WAny was read from.
+package test;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+
+schema P : code(0x0005000000000000) { name: &str = 0 }
+
+// W1b hole: a view bound from the document's root WAny. The read's `&str`
+// outlives the Writ it points into.
+fn leak() -> &'static str {
+    let h: Writ = writ_new(256i64);
+    let p = h.make::<P>();
+    p.name = "bob";
+    h.set_root(unsafe { WAny::ref_to(p.m as *const WMap<Wu6, WAny> as *const u8) });
+    let a: WAny = h.root();
+    let v: P = a.view::<P>();
+    return v.name;
+}
+
+fn main() -> i32 { let s = leak(); return 0i32; }

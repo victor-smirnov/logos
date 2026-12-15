@@ -1,0 +1,362 @@
+memoria::AllocationMap	memoria::AllocationMap	memoria::AllocationMap
+memoria::BigInt	memoria::BigInt	memoria::BigInt
+memoria::Boolean	memoria::Boolean	memoria::Boolean
+memoria::Double	memoria::Double	memoria::Double
+memoria::Hermes	memoria::Hermes	memoria::Hermes
+memoria::Integer	memoria::Integer	memoria::Integer
+memoria::Map<memoria::BigInt, memoria::BigInt>	memoria::Map<memoria::BigInt,memoria::BigInt>	memoria::Map<memoria::BigInt, memoria::BigInt>
+memoria::Map<memoria::BigInt, memoria::Varchar>	memoria::Map<memoria::BigInt,memoria::Varchar>	memoria::Map<memoria::BigInt, memoria::Varchar>
+memoria::Map<memoria::UID256, memoria::CowBlockID<memoria::UID256> >	memoria::Map<memoria::UID256,memoria::CowBlockID<memoria::UID256>>	memoria::Map<memoria::UID256, memoria::CowBlockID<memoria::UID256>>
+memoria::Map<memoria::UID256, memoria::CowBlockID<memoria::UID256>>	memoria::Map<memoria::UID256,memoria::CowBlockID<memoria::UID256>>	memoria::Map<memoria::UID256, memoria::CowBlockID<memoria::UID256>>
+memoria::Map<memoria::UID256, memoria::CowBlockID<memoria::UID64> >	memoria::Map<memoria::UID256,memoria::CowBlockID<memoria::UID64>>	memoria::Map<memoria::UID256, memoria::CowBlockID<memoria::UID64>>
+memoria::Map<memoria::UID256, memoria::CowBlockID<memoria::UID64>>	memoria::Map<memoria::UID256,memoria::CowBlockID<memoria::UID64>>	memoria::Map<memoria::UID256, memoria::CowBlockID<memoria::UID64>>
+memoria::Map<memoria::UID256, memoria::SnapshotMetadataDT<memoria::CoreApiProfileDT> >	memoria::Map<memoria::UID256,memoria::SnapshotMetadataDT<memoria::CoreApiProfileDT>>	memoria::Map<memoria::UID256, memoria::SnapshotMetadataDT<memoria::CoreApiProfileDT>>
+memoria::Map<memoria::UID256, memoria::SnapshotMetadataDT<memoria::CoreApiProfileDT>>	memoria::Map<memoria::UID256,memoria::SnapshotMetadataDT<memoria::CoreApiProfileDT>>	memoria::Map<memoria::UID256, memoria::SnapshotMetadataDT<memoria::CoreApiProfileDT>>
+memoria::Map<memoria::UID256, memoria::UID256>	memoria::Map<memoria::UID256,memoria::UID256>	memoria::Map<memoria::UID256, memoria::UID256>
+memoria::Map<memoria::UID256, memoria::UID64>	memoria::Map<memoria::UID256,memoria::UID64>	memoria::Map<memoria::UID256, memoria::UID64>
+memoria::Map<memoria::Varchar, memoria::Varchar>	memoria::Map<memoria::Varchar,memoria::Varchar>	memoria::Map<memoria::Varchar, memoria::Varchar>
+memoria::Multimap<memoria::BigInt, memoria::UTinyInt>	memoria::Multimap<memoria::BigInt,memoria::UTinyInt>	memoria::Multimap<memoria::BigInt, memoria::UTinyInt>
+memoria::Multimap<memoria::UBigInt, memoria::UBigInt>	memoria::Multimap<memoria::UBigInt,memoria::UBigInt>	memoria::Multimap<memoria::UBigInt, memoria::UBigInt>
+memoria::Multimap<memoria::UUID, memoria::UTinyInt>	memoria::Multimap<memoria::UUID,memoria::UTinyInt>	memoria::Multimap<memoria::UUID, memoria::UTinyInt>
+memoria::Multimap<memoria::Varchar, memoria::Varchar>	memoria::Multimap<memoria::Varchar,memoria::Varchar>	memoria::Multimap<memoria::Varchar, memoria::Varchar>
+memoria::Own<memoria::hermes::ArrayView<memoria::BigInt>, (memoria::OwningKind)3>	memoria::Own<memoria::hermes::ArrayView<memoria::BigInt>,3>	memoria::Own<memoria::hermes::ArrayView<memoria::BigInt>, 3>
+memoria::Own<memoria::hermes::ArrayView<memoria::Double>, (memoria::OwningKind)3>	memoria::Own<memoria::hermes::ArrayView<memoria::Double>,3>	memoria::Own<memoria::hermes::ArrayView<memoria::Double>, 3>
+memoria::Own<memoria::hermes::ArrayView<memoria::Integer>, (memoria::OwningKind)3>	memoria::Own<memoria::hermes::ArrayView<memoria::Integer>,3>	memoria::Own<memoria::hermes::ArrayView<memoria::Integer>, 3>
+memoria::Own<memoria::hermes::ArrayView<memoria::Own<memoria::hermes::ObjectView, (memoria::OwningKind)4> >, (memoria::OwningKind)3>	memoria::Own<memoria::hermes::ArrayView<memoria::Own<memoria::hermes::ObjectView,4>>,3>	memoria::Own<memoria::hermes::ArrayView<memoria::Own<memoria::hermes::ObjectView, 4>>, 3>
+memoria::Own<memoria::hermes::ArrayView<memoria::Real>, (memoria::OwningKind)3>	memoria::Own<memoria::hermes::ArrayView<memoria::Real>,3>	memoria::Own<memoria::hermes::ArrayView<memoria::Real>, 3>
+memoria::Own<memoria::hermes::ArrayView<memoria::SmallInt>, (memoria::OwningKind)3>	memoria::Own<memoria::hermes::ArrayView<memoria::SmallInt>,3>	memoria::Own<memoria::hermes::ArrayView<memoria::SmallInt>, 3>
+memoria::Own<memoria::hermes::ArrayView<memoria::TinyInt>, (memoria::OwningKind)3>	memoria::Own<memoria::hermes::ArrayView<memoria::TinyInt>,3>	memoria::Own<memoria::hermes::ArrayView<memoria::TinyInt>, 3>
+memoria::Own<memoria::hermes::ArrayView<memoria::UBigInt>, (memoria::OwningKind)3>	memoria::Own<memoria::hermes::ArrayView<memoria::UBigInt>,3>	memoria::Own<memoria::hermes::ArrayView<memoria::UBigInt>, 3>
+memoria::Own<memoria::hermes::ArrayView<memoria::UInteger>, (memoria::OwningKind)3>	memoria::Own<memoria::hermes::ArrayView<memoria::UInteger>,3>	memoria::Own<memoria::hermes::ArrayView<memoria::UInteger>, 3>
+memoria::Own<memoria::hermes::ArrayView<memoria::USmallInt>, (memoria::OwningKind)3>	memoria::Own<memoria::hermes::ArrayView<memoria::USmallInt>,3>	memoria::Own<memoria::hermes::ArrayView<memoria::USmallInt>, 3>
+memoria::Own<memoria::hermes::ArrayView<memoria::UTinyInt>, (memoria::OwningKind)3>	memoria::Own<memoria::hermes::ArrayView<memoria::UTinyInt>,3>	memoria::Own<memoria::hermes::ArrayView<memoria::UTinyInt>, 3>
+memoria::Own<memoria::hermes::DatatypeView, (memoria::OwningKind)3>	memoria::Own<memoria::hermes::DatatypeView,3>	memoria::Own<memoria::hermes::DatatypeView, 3>
+memoria::Own<memoria::hermes::MapView<memoria::BigInt, memoria::Own<memoria::hermes::ObjectView, (memoria::OwningKind)4> >, (memoria::OwningKind)3>	memoria::Own<memoria::hermes::MapView<memoria::BigInt,memoria::Own<memoria::hermes::ObjectView,4>>,3>	memoria::Own<memoria::hermes::MapView<memoria::BigInt, memoria::Own<memoria::hermes::ObjectView, 4>>, 3>
+memoria::Own<memoria::hermes::MapView<memoria::Double, memoria::Own<memoria::hermes::ObjectView, (memoria::OwningKind)4> >, (memoria::OwningKind)3>	memoria::Own<memoria::hermes::MapView<memoria::Double,memoria::Own<memoria::hermes::ObjectView,4>>,3>	memoria::Own<memoria::hermes::MapView<memoria::Double, memoria::Own<memoria::hermes::ObjectView, 4>>, 3>
+memoria::Own<memoria::hermes::MapView<memoria::Integer, memoria::Own<memoria::hermes::ObjectView, (memoria::OwningKind)4> >, (memoria::OwningKind)3>	memoria::Own<memoria::hermes::MapView<memoria::Integer,memoria::Own<memoria::hermes::ObjectView,4>>,3>	memoria::Own<memoria::hermes::MapView<memoria::Integer, memoria::Own<memoria::hermes::ObjectView, 4>>, 3>
+memoria::Own<memoria::hermes::MapView<memoria::Real, memoria::Own<memoria::hermes::ObjectView, (memoria::OwningKind)4> >, (memoria::OwningKind)3>	memoria::Own<memoria::hermes::MapView<memoria::Real,memoria::Own<memoria::hermes::ObjectView,4>>,3>	memoria::Own<memoria::hermes::MapView<memoria::Real, memoria::Own<memoria::hermes::ObjectView, 4>>, 3>
+memoria::Own<memoria::hermes::MapView<memoria::UBigInt, memoria::Own<memoria::hermes::ObjectView, (memoria::OwningKind)4> >, (memoria::OwningKind)3>	memoria::Own<memoria::hermes::MapView<memoria::UBigInt,memoria::Own<memoria::hermes::ObjectView,4>>,3>	memoria::Own<memoria::hermes::MapView<memoria::UBigInt, memoria::Own<memoria::hermes::ObjectView, 4>>, 3>
+memoria::Own<memoria::hermes::MapView<memoria::UTinyInt, memoria::Own<memoria::hermes::ObjectView, (memoria::OwningKind)4> >, (memoria::OwningKind)3>	memoria::Own<memoria::hermes::MapView<memoria::UTinyInt,memoria::Own<memoria::hermes::ObjectView,4>>,3>	memoria::Own<memoria::hermes::MapView<memoria::UTinyInt, memoria::Own<memoria::hermes::ObjectView, 4>>, 3>
+memoria::Own<memoria::hermes::MapView<memoria::Varchar, memoria::Own<memoria::hermes::ObjectView, (memoria::OwningKind)4> >, (memoria::OwningKind)3>	memoria::Own<memoria::hermes::MapView<memoria::Varchar,memoria::Own<memoria::hermes::ObjectView,4>>,3>	memoria::Own<memoria::hermes::MapView<memoria::Varchar, memoria::Own<memoria::hermes::ObjectView, 4>>, 3>
+memoria::Own<memoria::hermes::ParameterView, (memoria::OwningKind)3>	memoria::Own<memoria::hermes::ParameterView,3>	memoria::Own<memoria::hermes::ParameterView, 3>
+memoria::Own<memoria::hermes::TypedValueView, (memoria::OwningKind)3>	memoria::Own<memoria::hermes::TypedValueView,3>	memoria::Own<memoria::hermes::TypedValueView, 3>
+memoria::Real	memoria::Real	memoria::Real
+memoria::Sequence<2ull>	memoria::Sequence<2ull>	memoria::Sequence<2ull>
+memoria::Sequence<2ul>	memoria::Sequence<2ull>	memoria::Sequence<2ull>
+memoria::Sequence<4ull>	memoria::Sequence<4ull>	memoria::Sequence<4ull>
+memoria::Sequence<4ul>	memoria::Sequence<4ull>	memoria::Sequence<4ull>
+memoria::Set<memoria::FixedArray<16> >	memoria::Set<memoria::FixedArray<16>>	memoria::Set<memoria::FixedArray<16>>
+memoria::Set<memoria::UUID>	memoria::Set<memoria::UUID>	memoria::Set<memoria::UUID>
+memoria::Set<memoria::Varchar>	memoria::Set<memoria::Varchar>	memoria::Set<memoria::Varchar>
+memoria::SmallInt	memoria::SmallInt	memoria::SmallInt
+memoria::TinyInt	memoria::TinyInt	memoria::TinyInt
+memoria::UBigInt	memoria::UBigInt	memoria::UBigInt
+memoria::Uid256	memoria::Uid256	memoria::Uid256
+memoria::Uid64	memoria::Uid64	memoria::Uid64
+memoria::UInteger	memoria::UInteger	memoria::UInteger
+memoria::USmallInt	memoria::USmallInt	memoria::USmallInt
+memoria::UTinyInt	memoria::UTinyInt	memoria::UTinyInt
+memoria::Varchar	memoria::Varchar	memoria::Varchar
+memoria::Vector<memoria::UTinyInt>	memoria::Vector<memoria::UTinyInt>	memoria::Vector<memoria::UTinyInt>
+memoria::Vector<memoria::Varchar>	memoria::Vector<memoria::Varchar>	memoria::Vector<memoria::Varchar>
+long double	long double	long double
+unsigned long int	unsigned long	unsigned long
+unsigned long long	unsigned long long	unsigned long long
+unsigned long	unsigned long	unsigned long
+unsigned int	unsigned int	unsigned int
+unsigned short int	unsigned short	unsigned short
+unsigned short	unsigned short	unsigned short
+unsigned char	unsigned char	unsigned char
+unsigned	unsigned int	unsigned int
+signed long long	long long	long long
+signed long int	long	long
+signed long	long	long
+signed int	int	int
+signed short int	short	short
+signed short	short	short
+signed char	char	char
+signed	int	int
+char	char	char
+short int	short	short
+short	short	short
+int	int	int
+long int	long	long
+long long	long long	long long
+long	long	long
+double	double	double
+float	float	float
+bool	bool	bool
+A	A	A
+memoria::A	memoria::A	memoria::A
+a::b::C	a::b::C	a::b::C
+_x9	_x9	_x9
+struct A	A	A
+class a::B	a::B	a::B
+union U	U	U
+Varchar	Varchar	Varchar
+memoria::Map	memoria::Map	memoria::Map
+T<true>	T<true>	T<true>
+T<false>	T<false>	T<false>
+T<5>	T<5>	T<5>
+T<5u>	T<5u>	T<5u>
+T<5ul>	T<5ull>	T<5ull>
+T<5ull>	T<5ull>	T<5ull>
+T<5ll>	T<5ll>	T<5ll>
+T<5_u8>	T<5_u8>	T<5_u8>
+T<5_u16>	T<5_u16>	T<5_u16>
+T<5_u32>	T<5u>	T<5u>
+T<5_u64>	T<5ull>	T<5ull>
+T<5_s8>	T<5_s8>	T<5_s8>
+T<5_s16>	T<5_s16>	T<5_s16>
+T<5_s32>	T<5>	T<5>
+T<5_s64>	T<5ll>	T<5ll>
+T<0>	T<0>	T<0>
+T<0u>	T<0u>	T<0u>
+T<0ul>	T<0ull>	T<0ull>
+T<0ull>	T<0ull>	T<0ull>
+T<0ll>	T<0ll>	T<0ll>
+T<0_u8>	T<0_u8>	T<0_u8>
+T<0_u16>	T<0_u16>	T<0_u16>
+T<0_u32>	T<0u>	T<0u>
+T<0_u64>	T<0ull>	T<0ull>
+T<0_s8>	T<0_s8>	T<0_s8>
+T<0_s16>	T<0_s16>	T<0_s16>
+T<0_s32>	T<0>	T<0>
+T<0_s64>	T<0ll>	T<0ll>
+T<123>	T<123>	T<123>
+T<123u>	T<123u>	T<123u>
+T<123ul>	T<123ull>	T<123ull>
+T<123ull>	T<123ull>	T<123ull>
+T<123ll>	T<123ll>	T<123ll>
+T<123_u8>	T<123_u8>	T<123_u8>
+T<123_u16>	T<123_u16>	T<123_u16>
+T<123_u32>	T<123u>	T<123u>
+T<123_u64>	T<123ull>	T<123ull>
+T<123_s8>	T<123_s8>	T<123_s8>
+T<123_s16>	T<123_s16>	T<123_s16>
+T<123_s32>	T<123>	T<123>
+T<123_s64>	T<123ll>	T<123ll>
+T<0x1F>	ERROR	Parse error in Hermes document, line 1:4, pos: 3, at: x1F>
+T<0x1Fu>	T<31u>	T<31u>
+T<0x1Ful>	T<31ull>	T<31ull>
+T<0x1Full>	T<31ull>	T<31ull>
+T<0x1Fll>	ERROR	Parse error in Hermes document, line 1:4, pos: 3, at: x1Fll>
+T<0x1F_u8>	T<31_u8>	T<31_u8>
+T<0x1F_u16>	T<31_u16>	T<31_u16>
+T<0x1F_u32>	T<31u>	T<31u>
+T<0x1F_u64>	T<31ull>	T<31ull>
+T<0x1F_s8>	ERROR	Parse error in Hermes document, line 1:4, pos: 3, at: x1F_s8>
+T<0x1F_s16>	ERROR	Parse error in Hermes document, line 1:4, pos: 3, at: x1F_s16>
+T<0x1F_s32>	ERROR	Parse error in Hermes document, line 1:4, pos: 3, at: x1F_s32>
+T<0x1F_s64>	ERROR	Parse error in Hermes document, line 1:4, pos: 3, at: x1F_s64>
+T<0b101>	ERROR	Parse error in Hermes document, line 1:4, pos: 3, at: b101>
+T<0b101u>	T<5u>	T<5u>
+T<0b101ul>	T<5ull>	T<5ull>
+T<0b101ull>	T<5ull>	T<5ull>
+T<0b101ll>	ERROR	Parse error in Hermes document, line 1:4, pos: 3, at: b101ll>
+T<0b101_u8>	T<5_u8>	T<5_u8>
+T<0b101_u16>	T<5_u16>	T<5_u16>
+T<0b101_u32>	T<5u>	T<5u>
+T<0b101_u64>	T<5ull>	T<5ull>
+T<0b101_s8>	ERROR	Parse error in Hermes document, line 1:4, pos: 3, at: b101_s8>
+T<0b101_s16>	ERROR	Parse error in Hermes document, line 1:4, pos: 3, at: b101_s16>
+T<0b101_s32>	ERROR	Parse error in Hermes document, line 1:4, pos: 3, at: b101_s32>
+T<0b101_s64>	ERROR	Parse error in Hermes document, line 1:4, pos: 3, at: b101_s64>
+T<017>	T<17>	T<17>
+T<017u>	T<15u>	T<15u>
+T<017ul>	T<15ull>	T<15ull>
+T<017ull>	T<15ull>	T<15ull>
+T<017ll>	T<17ll>	T<17ll>
+T<017_u8>	T<15_u8>	T<15_u8>
+T<017_u16>	T<15_u16>	T<15_u16>
+T<017_u32>	T<15u>	T<15u>
+T<017_u64>	T<15ull>	T<15ull>
+T<017_s8>	T<17_s8>	T<17_s8>
+T<017_s16>	T<17_s16>	T<17_s16>
+T<017_s32>	T<17>	T<17>
+T<017_s64>	T<17ll>	T<17ll>
+T<-5>	T<-5>	T<-5>
+T<-5ll>	T<-5ll>	T<-5ll>
+T<-5_s8>	T<-5_s8>	T<-5_s8>
+T<-5_s16>	T<-5_s16>	T<-5_s16>
+T<-5_s32>	T<-5>	T<-5>
+T<-5_s64>	T<-5ll>	T<-5ll>
+T<4294967295u>	T<4294967295u>	T<4294967295u>
+T<4294967296u>	ERROR	Parse error in Hermes document, line 1:2, pos: 1, at: <4294967296u>
+T<255_u8>	T<255_u8>	T<255_u8>
+T<256_u8>	ERROR	Parse error in Hermes document, line 1:6, pos: 5, at: _u8>
+T<18446744073709551615ull>	T<18446744073709551615ull>	T<18446744073709551615ull>
+T<(int)4>	T<4>	T<4>
+T<(memoria::OwningKind)3>	T<3>	T<3>
+T<(unsigned long)7>	T<7>	T<7>
+T<(A)5u>	T<5u>	T<5u>
+T<( int )4>	T<4>	T<4>
+T<B>	T<B>	T<B>
+T<a::B>	T<a::B>	T<a::B>
+T<B<C>>	T<B<C>>	T<B<C>>
+T<B<C<D>>>	T<B<C<D>>>	T<B<C<D>>>
+T<B<C<D> >>	T<B<C<D>>>	T<B<C<D>>>
+T<unsigned long>	T<unsigned long>	T<unsigned long>
+T<#ref>	ERROR	No datatype with reference 'ref' in the registry
+T<A, B>	T<A,B>	T<A, B>
+T<A,B>	T<A,B>	T<A, B>
+T< A , B >	T<A,B>	T<A, B>
+T<A,true,5u,(int)3>	T<A,true,5u,3>	T<A, true, 5u, 3>
+T<>	ERROR	Parse error in Hermes document, line 1:2, pos: 1, at: <>
+T<A,>	ERROR	Parse error in Hermes document, line 1:4, pos: 3, at: ,>
+T< >	ERROR	Parse error in Hermes document, line 1:2, pos: 1, at: < >
+D(10)	D(10)	D
+D(10, 2)	D(10,2)	D
+D("s")	D('s')	D	refused
+D('s')	D('s')	D	refused
+D(1.5)	D(1.5)	D	refused
+D(1.5d)	D(1.5d)	D	refused
+D(1.5f)	D(1.5)	D	refused
+D(true)	D(true)	D
+D(null)	CRASH	terminate called after throwing an instance of 'std::bad_optional_access'
+D([1, 2])	D([1,2])	D	refused
+D({a: 1})	D({'a':1})	D	refused
+D({"a": 1})	D({'a':1})	D	refused
+D(-3)	D(-3)	D
+D(5u)	D(5u)	D
+D(A)	D(A)	D	refused
+D(@A = 1)	D(@A=1)	D	refused
+D(?p)	D(?p)	D	refused
+D(x)	D(x)	D	refused
+D()	D	D
+D( )	D	D
+T<A>(1)	T<A>(1)	T<A>
+T<A>(1) const	ERROR	Parse error in Hermes document, line 1:9, pos: 8, at: const
+D(1)*	ERROR	Parse error in Hermes document, line 1:5, pos: 4, at: *
+A*	A*	A*
+A *	A*	A*
+T<A*>	T<A*>	T<A*>
+A**	A**	A**
+A **	A**	A**
+T<A**>	T<A**>	T<A**>
+Aconst*	Aconst*	Aconst*
+A const*	A const*	A const*
+T<Aconst*>	T<Aconst*>	T<Aconst*>
+A* const	ERROR	Parse error in Hermes document, line 1:4, pos: 3, at: const
+A * const	ERROR	Parse error in Hermes document, line 1:5, pos: 4, at: const
+T<A* const>	ERROR	Parse error in Hermes document, line 1:6, pos: 5, at: const>
+Aconst	Aconst	Aconst
+A const	ERROR	Parse error in Hermes document, line 1:3, pos: 2, at: const
+T<Aconst>	T<Aconst>	T<Aconst>
+Avolatile	Avolatile	Avolatile
+A volatile	ERROR	Parse error in Hermes document, line 1:3, pos: 2, at: volatile
+T<Avolatile>	T<Avolatile>	T<Avolatile>
+Aconst volatile	ERROR	Parse error in Hermes document, line 1:8, pos: 7, at: volatile
+A const volatile	ERROR	Parse error in Hermes document, line 1:3, pos: 2, at: const volatile
+T<Aconst volatile>	ERROR	Parse error in Hermes document, line 1:10, pos: 9, at: volatile>
+Avolatile const	ERROR	Parse error in Hermes document, line 1:11, pos: 10, at: const
+A volatile const	ERROR	Parse error in Hermes document, line 1:3, pos: 2, at: volatile const
+T<Avolatile const>	ERROR	Parse error in Hermes document, line 1:13, pos: 12, at: const>
+A&	A&	A&
+A &	A&	A&
+T<A&>	T<A&>	T<A&>
+A&&	A&&	A&&
+A &&	A&&	A&&
+T<A&&>	T<A&&>	T<A&&>
+Aconst&	Aconst&	Aconst&
+A const&	A const&	A const&
+T<Aconst&>	T<Aconst&>	T<Aconst&>
+A*&	A*&	A*&
+A *&	A*&	A*&
+T<A*&>	T<A*&>	T<A*&>
+A* const volatile *	A* const volatile*	A* const volatile*
+A * const volatile *	A* const volatile*	A* const volatile*
+T<A* const volatile *>	T<A* const volatile*>	T<A* const volatile*>
+Aconst volatile&&	Aconst volatile&&	Aconst volatile&&
+A const volatile&&	A const volatile&&	A const volatile&&
+T<Aconst volatile&&>	T<Aconst volatile&&>	T<Aconst volatile&&>
+A&&&	ERROR	Parse error in Hermes document, line 1:4, pos: 3, at: &
+A &&&	ERROR	Parse error in Hermes document, line 1:5, pos: 4, at: &
+T<A&&&>	ERROR	Parse error in Hermes document, line 1:6, pos: 5, at: &>
+  A  	A	A
+A ::B	A::B	A::B
+A:: B	A::B	A::B
+A<B>  	A<B>	A<B>
+A /* c */	ERROR	Parse error in Hermes document, line 1:3, pos: 2, at: /* c */
+A // c	A	A
+Ä	Ä	Ä	refused
+1A	ERROR	Hermes datatype parse failure
+A-B	ERROR	Parse error in Hermes document, line 1:2, pos: 1, at: -B
+A<B	ERROR	Invalid UTF-8 sequence encountered while trying to encode UTF-32 character
+A>	ERROR	Parse error in Hermes document, line 1:2, pos: 1, at: >
+::A	ERROR	Hermes datatype parse failure
+A::	ERROR	Parse error in Hermes document, line 1:2, pos: 1, at: ::
+std::vector<unsigned long>	std::vector<unsigned long>	std::vector<unsigned long>
+std::map<int, std::basic_string<char>>	std::map<int,std::basic_string<char>>	std::map<int, std::basic_string<char>>
+Foo<(bool)1>	Foo<1>	Foo<1>
+Foo<true>(false)	Foo<true>(false)	Foo<true>
+T<+5>	T<5>	T<5>	refused
+T<+5ll>	T<5ll>	T<5ll>	refused
+T<-5u>	ERROR	Parse error in Hermes document, line 1:5, pos: 4, at: u>
+T<+5u>	ERROR	Parse error in Hermes document, line 1:5, pos: 4, at: u>
+T<-5ull>	ERROR	Parse error in Hermes document, line 1:5, pos: 4, at: ull>
+T<4294967296>	ERROR	Parse error in Hermes document, line 1:2, pos: 1, at: <4294967296>
+T<2147483647>	T<2147483647>	T<2147483647>
+T<2147483648>	ERROR	Parse error in Hermes document, line 1:2, pos: 1, at: <2147483648>
+T<-2147483648>	T<-2147483648>	T<-2147483648>
+T<-2147483649>	ERROR	Parse error in Hermes document, line 1:2, pos: 1, at: <-2147483649>
+T<9223372036854775807ll>	T<9223372036854775807ll>	T<9223372036854775807ll>
+T<9223372036854775808ll>	ERROR	Parse error in Hermes document, line 1:2, pos: 1, at: <9223372036854775808ll>
+T<-9223372036854775808ll>	T<-9223372036854775808ll>	T<-9223372036854775808ll>
+T<18446744073709551616ull>	ERROR	Parse error in Hermes document, line 1:2, pos: 1, at: <18446744073709551616ull>
+T<08u>	ERROR	Parse error in Hermes document, line 1:5, pos: 4, at: u>
+T<08>	T<8>	T<8>
+T<00u>	T<0u>	T<0u>
+T<00>	T<0>	T<0>
+T<-0>	T<0>	T<0>
+T<-017>	T<-17>	T<-17>
+T<0x>	ERROR	Parse error in Hermes document, line 1:4, pos: 3, at: x>
+T<0xu>	ERROR	Parse error in Hermes document, line 1:4, pos: 3, at: xu>
+T<0x100_u8>	ERROR	Parse error in Hermes document, line 1:4, pos: 3, at: x100_u8>
+T<0xFFFF_u16>	T<65535_u16>	T<65535_u16>
+T<0x10000_u16>	ERROR	Parse error in Hermes document, line 1:4, pos: 3, at: x10000_u16>
+T<127_s8>	T<127_s8>	T<127_s8>
+T<128_s8>	ERROR	Parse error in Hermes document, line 1:6, pos: 5, at: _s8>
+T<-128_s8>	T<-128_s8>	T<-128_s8>
+T<32768_s16>	ERROR	Parse error in Hermes document, line 1:8, pos: 7, at: _s16>
+T<0b2u>	ERROR	Parse error in Hermes document, line 1:4, pos: 3, at: b2u>
+T<0B1u>	ERROR	Parse error in Hermes document, line 1:4, pos: 3, at: B1u>
+T<0X1Fu>	ERROR	Parse error in Hermes document, line 1:4, pos: 3, at: X1Fu>
+T<0x1fu>	T<31u>	T<31u>
+T<5U>	ERROR	Parse error in Hermes document, line 1:4, pos: 3, at: U>
+T<5ULL>	ERROR	Parse error in Hermes document, line 1:4, pos: 3, at: ULL>
+T<5_u7>	ERROR	Parse error in Hermes document, line 1:4, pos: 3, at: _u7>
+long long int	ERROR	Parse error in Hermes document, line 1:11, pos: 10, at: int
+unsigned long long int	int	int	refused
+long unsigned int	ERROR	Parse error in Hermes document, line 1:6, pos: 5, at: unsigned int
+unsigned int long	long	long	refused
+short unsigned	ERROR	Parse error in Hermes document, line 1:7, pos: 6, at: unsigned
+long long long	long	long	refused
+int int	ERROR	Parse error in Hermes document, line 1:5, pos: 4, at: int
+unsignedlong	unsigned long	unsigned long	unsignedlong	unsignedlong
+longint	long	long	longint	longint
+intx	ERROR	Parse error in Hermes document, line 1:4, pos: 3, at: x	intx	intx
+D(1.0)	D(1)	D	refused
+D(1.50)	D(1.5)	D	refused
+D(1e5)	D(100000)	D	refused
+D(1.5e3)	D(1500)	D	refused
+D(1.5e3d)	D(1500d)	D	refused
+D(-1.5)	D(-1.5)	D	refused
+D(+1.5)	D(1.5)	D	refused
+D(.5)	D(0.5)	D	refused
+D(1.)	D(1)	D	refused
+D(1.5D)	ERROR	Parse error in Hermes document, line 1:6, pos: 5, at: D)
+D(0.1)	D(0.100000001)	D	refused
+D(0.1d)	D(0.10000000000000001d)	D	refused
+D(3.14159265358979)	D(3.1415925)	D	refused
+D(3.14159265358979d)	D(3.14159265358979d)	D	refused
+D("a\"b")	D('a"b')	D	refused
+D('a\'b')	D('a\'b')	D	refused
+D("ä")	D('ä')	D	refused
+D("")	ERROR	Parse error in Hermes document, line 1:3, pos: 2, at: "")
+D("a b")	D('a b')	D	refused
+D(true, false)	D(true,false)	D
+D(1,)	ERROR	Parse error in Hermes document, line 1:4, pos: 3, at: ,)
+D(,1)	ERROR	Parse error in Hermes document, line 1:3, pos: 2, at: ,1)
+T<A> (1)	T<A>(1)	T<A>
+A<B<C>>()	A<B<C>>	A<B<C>>

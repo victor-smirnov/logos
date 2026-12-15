@@ -1,0 +1,8 @@
+// squeue static_non_sync_type_admitted, neighbour: a `static` of a raw fat pointer `*const [i64]` is refused: its type is
+// not `Sync`. rustc 1.98.1 --edition 2024: E0277, cannot be shared between threads safely.
+package static_raw_slice_not_sync_fail;
+use logos.std.fmt;
+static GQ: *const [i64] = &[1i64, 2, 3] as *const [i64];
+fn main() {
+    println!("{}", unsafe { (&*GQ).len() as i64 });
+}

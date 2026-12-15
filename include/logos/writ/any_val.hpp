@@ -112,13 +112,13 @@ public:
     // ── Ref access ──────────────────────────────────────────────────────────────
     // Lower an absolute pointer into this slot's self-relative Ref (absolute → rel).
     void set_ref(const void* target) noexcept {
-        word_ = target ? (reinterpret_cast<const uint8_t*>(target) - my_addr()) : 0;
+        word_ = target ? static_cast<int64_t>(reinterpret_cast<uintptr_t>(target) - my_int()) : 0;
     }
     void set_null() noexcept { word_ = 0; }
 
     // Resolve a Ref to its absolute target (relative → absolute). Null/Pod → nullptr.
     const uint8_t* resolve() const noexcept {
-        return is_ref() ? (my_addr() + word_) : nullptr;
+        return is_ref() ? reinterpret_cast<const uint8_t*>(my_int() + static_cast<uintptr_t>(word_)) : nullptr;
     }
 
     // Native typed pointer to the Ref target (NO base — self-relative resolves in
@@ -155,13 +155,16 @@ private:
         if ((o.word_ & 1) == 1 || o.word_ == 0) {
             word_ = o.word_;                       // Pod or null: position-independent
         } else {
-            const uint8_t* target = o.my_addr() + o.word_;   // resolve at source
-            word_ = target - my_addr();                      // re-lower at destination
+            const uintptr_t target = o.my_int() + static_cast<uintptr_t>(o.word_);   // resolve at source
+            word_ = static_cast<int64_t>(target - my_int());                         // re-lower at destination
         }
     }
-    uint8_t* my_addr() const noexcept {
-        return const_cast<uint8_t*>(reinterpret_cast<const uint8_t*>(this));
-    }
+    // Self-relative arithmetic goes through integers: `this + word` as pointer
+    // arithmetic derives the target from THIS object (8 bytes), so for a local copy
+    // the optimizer may treat any read of the target past those 8 bytes as out of
+    // bounds and drop it (clang did, ADR 0062 R11g). An integer-to-pointer cast
+    // carries no such provenance.
+    uintptr_t my_int() const noexcept { return reinterpret_cast<uintptr_t>(this); }
 };
 
 static_assert(sizeof(AnyVal) == 8);

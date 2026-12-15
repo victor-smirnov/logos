@@ -1,0 +1,868 @@
+// squeue closure_byref_capture_dst_ref_crash, the census of whole-binding closure captures of a fat pair: capture
+// mode (by `&`, by `&mut` with the binding reassigned in the body, `move`, `move` + FnMut reassignment called twice)
+// x captured form (`&[i64]`, `&str`, `&S<dyn Tr>`, `*const S<dyn Tr>`, `*const [i64]`, `&mut S<dyn Tr>`,
+// `Box<S<dyn Tr>>`, `Box<[i64]>`) x use (field / element read, a method through the dyn tail, returned, passed on)
+// x source (a `let` local, a fn parameter). Each cell is one the compiler got wrong before the fix (a segfault, a
+// wrong value, or a pointer to the creator's pair escaping with a `move` closure); cells it already got right are in
+// the battery, not here. Expected = the stdout of rustc 1.98.1 --edition 2024.
+package closure_fat_capture_modes;
+use logos.std.fmt;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+struct S<T: ?Sized> { a: i64, t: T }
+fn rdv(y: &S<dyn Tr>) -> i64 { return y.a * 3 + y.t.get(); }
+fn rsl(y: &[i64]) -> i64 { return y[0] * 5 + y.len() as i64; }
+fn rst(y: &str) -> i64 { return y.len() as i64 * 7; }
+fn rdy(y: &dyn Tr) -> i64 { return y.get() * 11; }
+fn rpt(y: *const S<dyn Tr>) -> i64 { unsafe { return (*y).a * 13 + (*y).t.get(); } }
+fn rfn(y: &dyn Fn(i64) -> i64) -> i64 { return y(9) * 17; }
+fn rps(y: *const [i64]) -> i64 { unsafe { let s: &[i64] = &*y; return s[0] * 5 + s.len() as i64; } }
+fn el(y: *const [i64]) -> i64 { unsafe { let s: &[i64] = &*y; return s[1]; } }
+fn rmu(y: &mut S<dyn Tr>) -> i64 { y.a = y.a + 1; return y.a * 19; }
+fn t_0() {
+    
+    
+    let q: Box<S<dyn Tr>> = Box::new(S { a: 40, t: D { k: 30 } });
+    let q2: Box<S<dyn Tr>> = Box::new(S { a: 41, t: D { k: 31 } });
+    let c = move || -> i64 { return q.t.get(); };
+    println!("{}", c());
+}
+fn run_1<'a>(q: Box<S<dyn Tr>>, q2: Box<S<dyn Tr>>) {
+    let c = move || -> i64 { return q.t.get(); };
+    println!("{}", c());
+}
+fn t_1() {
+    
+    
+    run_1(Box::new(S { a: 40, t: D { k: 30 } }), Box::new(S { a: 41, t: D { k: 31 } }));
+}
+fn t_2() {
+    
+    
+    let q: Box<S<dyn Tr>> = Box::new(S { a: 40, t: D { k: 30 } });
+    let q2: Box<S<dyn Tr>> = Box::new(S { a: 41, t: D { k: 31 } });
+    let c = move || -> i64 { return q.a; };
+    println!("{}", c());
+}
+fn run_3<'a>(q: Box<S<dyn Tr>>, q2: Box<S<dyn Tr>>) {
+    let c = move || -> i64 { return q.a; };
+    println!("{}", c());
+}
+fn t_3() {
+    
+    
+    run_3(Box::new(S { a: 40, t: D { k: 30 } }), Box::new(S { a: 41, t: D { k: 31 } }));
+}
+fn t_4() {
+    
+    
+    let q: Box<[i64]> = Box::new([11i64, 22, 33]) as Box<[i64]>;
+    let q2: Box<[i64]> = Box::new([44i64, 55, 66, 77]) as Box<[i64]>;
+    let c = move || -> i64 { return (q.len() as i64); };
+    println!("{}", c());
+}
+fn run_5<'a>(q: Box<[i64]>, q2: Box<[i64]>) {
+    let c = move || -> i64 { return (q.len() as i64); };
+    println!("{}", c());
+}
+fn t_5() {
+    
+    
+    run_5(Box::new([11i64, 22, 33]) as Box<[i64]>, Box::new([44i64, 55, 66, 77]) as Box<[i64]>);
+}
+fn t_6() {
+    
+    
+    let q: Box<[i64]> = Box::new([11i64, 22, 33]) as Box<[i64]>;
+    let q2: Box<[i64]> = Box::new([44i64, 55, 66, 77]) as Box<[i64]>;
+    let c = move || -> i64 { return rsl(&q); };
+    println!("{}", c());
+}
+fn run_7<'a>(q: Box<[i64]>, q2: Box<[i64]>) {
+    let c = move || -> i64 { return rsl(&q); };
+    println!("{}", c());
+}
+fn t_7() {
+    
+    
+    run_7(Box::new([11i64, 22, 33]) as Box<[i64]>, Box::new([44i64, 55, 66, 77]) as Box<[i64]>);
+}
+fn t_8() {
+    
+    
+    let q: Box<[i64]> = Box::new([11i64, 22, 33]) as Box<[i64]>;
+    let q2: Box<[i64]> = Box::new([44i64, 55, 66, 77]) as Box<[i64]>;
+    let c = move || -> i64 { return q[1]; };
+    println!("{}", c());
+}
+fn run_9<'a>(q: Box<[i64]>, q2: Box<[i64]>) {
+    let c = move || -> i64 { return q[1]; };
+    println!("{}", c());
+}
+fn t_9() {
+    
+    
+    run_9(Box::new([11i64, 22, 33]) as Box<[i64]>, Box::new([44i64, 55, 66, 77]) as Box<[i64]>);
+}
+fn t_10() {
+    let arr1: [i64; 3] = [11, 22, 33];
+    let arr2: [i64; 4] = [44, 55, 66, 77];
+    let mut q: &[i64] = &arr1;
+    let q2: &[i64] = &arr2;
+    let mut c = move || -> i64 { let r = (q.len() as i64); q = q2; return r; };
+    let x = c(); let y = c(); println!("{} {}", x, y);
+}
+fn run_11<'a>(mut q: &'a [i64], q2: &'a [i64]) {
+    let mut c = move || -> i64 { let r = (q.len() as i64); q = q2; return r; };
+    let x = c(); let y = c(); println!("{} {}", x, y);
+}
+fn t_11() {
+    let arr1: [i64; 3] = [11, 22, 33];
+    let arr2: [i64; 4] = [44, 55, 66, 77];
+    run_11(&arr1, &arr2);
+}
+fn t_12() {
+    let arr1: [i64; 3] = [11, 22, 33];
+    let arr2: [i64; 4] = [44, 55, 66, 77];
+    let mut q: &[i64] = &arr1;
+    let q2: &[i64] = &arr2;
+    let mut c = move || -> i64 { let r = rsl(q); q = q2; return r; };
+    let x = c(); let y = c(); println!("{} {}", x, y);
+}
+fn run_13<'a>(mut q: &'a [i64], q2: &'a [i64]) {
+    let mut c = move || -> i64 { let r = rsl(q); q = q2; return r; };
+    let x = c(); let y = c(); println!("{} {}", x, y);
+}
+fn t_13() {
+    let arr1: [i64; 3] = [11, 22, 33];
+    let arr2: [i64; 4] = [44, 55, 66, 77];
+    run_13(&arr1, &arr2);
+}
+fn t_14() {
+    let arr1: [i64; 3] = [11, 22, 33];
+    let arr2: [i64; 4] = [44, 55, 66, 77];
+    let mut q: &[i64] = &arr1;
+    let q2: &[i64] = &arr2;
+    let mut c = move || -> i64 { let r = q[1]; q = q2; return r; };
+    let x = c(); let y = c(); println!("{} {}", x, y);
+}
+fn run_15<'a>(mut q: &'a [i64], q2: &'a [i64]) {
+    let mut c = move || -> i64 { let r = q[1]; q = q2; return r; };
+    let x = c(); let y = c(); println!("{} {}", x, y);
+}
+fn t_15() {
+    let arr1: [i64; 3] = [11, 22, 33];
+    let arr2: [i64; 4] = [44, 55, 66, 77];
+    run_15(&arr1, &arr2);
+}
+fn t_16() {
+    
+    
+    let mut q: &str = "hello";
+    let q2: &str = "worlds!";
+    let mut c = move || -> i64 { let r = (q.len() as i64 + 100); q = q2; return r; };
+    let x = c(); let y = c(); println!("{} {}", x, y);
+}
+fn run_17<'a>(mut q: &'a str, q2: &'a str) {
+    let mut c = move || -> i64 { let r = (q.len() as i64 + 100); q = q2; return r; };
+    let x = c(); let y = c(); println!("{} {}", x, y);
+}
+fn t_17() {
+    
+    
+    run_17("hello", "worlds!");
+}
+fn t_18() {
+    
+    
+    let mut q: &str = "hello";
+    let q2: &str = "worlds!";
+    let mut c = move || -> i64 { let r = rst(q); q = q2; return r; };
+    let x = c(); let y = c(); println!("{} {}", x, y);
+}
+fn run_19<'a>(mut q: &'a str, q2: &'a str) {
+    let mut c = move || -> i64 { let r = rst(q); q = q2; return r; };
+    let x = c(); let y = c(); println!("{} {}", x, y);
+}
+fn t_19() {
+    
+    
+    run_19("hello", "worlds!");
+}
+fn t_20() {
+    
+    
+    let mut q: &str = "hello";
+    let q2: &str = "worlds!";
+    let mut c = move || -> i64 { let r = (q.len() as i64); q = q2; return r; };
+    let x = c(); let y = c(); println!("{} {}", x, y);
+}
+fn run_21<'a>(mut q: &'a str, q2: &'a str) {
+    let mut c = move || -> i64 { let r = (q.len() as i64); q = q2; return r; };
+    let x = c(); let y = c(); println!("{} {}", x, y);
+}
+fn t_21() {
+    
+    
+    run_21("hello", "worlds!");
+}
+fn t_22() {
+    
+    
+    let mut q: Box<S<dyn Tr>> = Box::new(S { a: 40, t: D { k: 30 } });
+    let q2: Box<S<dyn Tr>> = Box::new(S { a: 41, t: D { k: 31 } });
+    let mut c = || -> i64 { q = q2; return q.t.get(); };
+    println!("{}", c()); println!("{}", q.a);
+}
+fn run_23<'a>(mut q: Box<S<dyn Tr>>, q2: Box<S<dyn Tr>>) {
+    let mut c = || -> i64 { q = q2; return q.t.get(); };
+    println!("{}", c()); println!("{}", q.a);
+}
+fn t_23() {
+    
+    
+    run_23(Box::new(S { a: 40, t: D { k: 30 } }), Box::new(S { a: 41, t: D { k: 31 } }));
+}
+fn t_24() {
+    
+    
+    let mut q: Box<S<dyn Tr>> = Box::new(S { a: 40, t: D { k: 30 } });
+    let q2: Box<S<dyn Tr>> = Box::new(S { a: 41, t: D { k: 31 } });
+    let mut c = || -> i64 { q = q2; return q.a; };
+    println!("{}", c()); println!("{}", q.a);
+}
+fn run_25<'a>(mut q: Box<S<dyn Tr>>, q2: Box<S<dyn Tr>>) {
+    let mut c = || -> i64 { q = q2; return q.a; };
+    println!("{}", c()); println!("{}", q.a);
+}
+fn t_25() {
+    
+    
+    run_25(Box::new(S { a: 40, t: D { k: 30 } }), Box::new(S { a: 41, t: D { k: 31 } }));
+}
+fn t_26() {
+    
+    
+    let mut q: Box<[i64]> = Box::new([11i64, 22, 33]) as Box<[i64]>;
+    let q2: Box<[i64]> = Box::new([44i64, 55, 66, 77]) as Box<[i64]>;
+    let mut c = || -> i64 { q = q2; return (q.len() as i64); };
+    println!("{}", c()); println!("{}", q[1]);
+}
+fn run_27<'a>(mut q: Box<[i64]>, q2: Box<[i64]>) {
+    let mut c = || -> i64 { q = q2; return (q.len() as i64); };
+    println!("{}", c()); println!("{}", q[1]);
+}
+fn t_27() {
+    
+    
+    run_27(Box::new([11i64, 22, 33]) as Box<[i64]>, Box::new([44i64, 55, 66, 77]) as Box<[i64]>);
+}
+fn t_28() {
+    
+    
+    let mut q: Box<[i64]> = Box::new([11i64, 22, 33]) as Box<[i64]>;
+    let q2: Box<[i64]> = Box::new([44i64, 55, 66, 77]) as Box<[i64]>;
+    let mut c = || -> i64 { q = q2; return q[1]; };
+    println!("{}", c()); println!("{}", q[1]);
+}
+fn run_29<'a>(mut q: Box<[i64]>, q2: Box<[i64]>) {
+    let mut c = || -> i64 { q = q2; return q[1]; };
+    println!("{}", c()); println!("{}", q[1]);
+}
+fn t_29() {
+    
+    
+    run_29(Box::new([11i64, 22, 33]) as Box<[i64]>, Box::new([44i64, 55, 66, 77]) as Box<[i64]>);
+}
+fn t_30() {
+    let s1 = S { a: 40, t: D { k: 30 } };
+    let s2 = S { a: 41, t: D { k: 31 } };
+    let mut q: *const S<dyn Tr> = &s1;
+    let q2: *const S<dyn Tr> = &s2;
+    let mut c = || -> i64 { q = q2; return unsafe { (*q).t.get() }; };
+    println!("{}", c()); println!("{}", unsafe { (*q).a });
+}
+fn run_31<'a>(mut q: *const S<dyn Tr>, q2: *const S<dyn Tr>) {
+    let mut c = || -> i64 { q = q2; return unsafe { (*q).t.get() }; };
+    println!("{}", c()); println!("{}", unsafe { (*q).a });
+}
+fn t_31() {
+    let s1 = S { a: 40, t: D { k: 30 } };
+    let s2 = S { a: 41, t: D { k: 31 } };
+    run_31(&s1, &s2);
+}
+fn t_32() {
+    let s1 = S { a: 40, t: D { k: 30 } };
+    let s2 = S { a: 41, t: D { k: 31 } };
+    let mut q: *const S<dyn Tr> = &s1;
+    let q2: *const S<dyn Tr> = &s2;
+    let mut c = || -> i64 { q = q2; return rpt(q); };
+    println!("{}", c()); println!("{}", unsafe { (*q).a });
+}
+fn run_33<'a>(mut q: *const S<dyn Tr>, q2: *const S<dyn Tr>) {
+    let mut c = || -> i64 { q = q2; return rpt(q); };
+    println!("{}", c()); println!("{}", unsafe { (*q).a });
+}
+fn t_33() {
+    let s1 = S { a: 40, t: D { k: 30 } };
+    let s2 = S { a: 41, t: D { k: 31 } };
+    run_33(&s1, &s2);
+}
+fn t_34() {
+    let s1 = S { a: 40, t: D { k: 30 } };
+    let s2 = S { a: 41, t: D { k: 31 } };
+    let mut q: *const S<dyn Tr> = &s1;
+    let q2: *const S<dyn Tr> = &s2;
+    let mut c = || -> i64 { q = q2; return unsafe { (*q).a }; };
+    println!("{}", c()); println!("{}", unsafe { (*q).a });
+}
+fn run_35<'a>(mut q: *const S<dyn Tr>, q2: *const S<dyn Tr>) {
+    let mut c = || -> i64 { q = q2; return unsafe { (*q).a }; };
+    println!("{}", c()); println!("{}", unsafe { (*q).a });
+}
+fn t_35() {
+    let s1 = S { a: 40, t: D { k: 30 } };
+    let s2 = S { a: 41, t: D { k: 31 } };
+    run_35(&s1, &s2);
+}
+fn t_36() {
+    let s1 = S { a: 40, t: D { k: 30 } };
+    let s2 = S { a: 41, t: D { k: 31 } };
+    let mut q: *const S<dyn Tr> = &s1;
+    let q2: *const S<dyn Tr> = &s2;
+    let mut c = || -> *const S<dyn Tr> { q = q2; return q; };
+    let r = c(); println!("{}", unsafe { (*r).a });
+}
+fn run_37<'a>(mut q: *const S<dyn Tr>, q2: *const S<dyn Tr>) {
+    let mut c = || -> *const S<dyn Tr> { q = q2; return q; };
+    let r = c(); println!("{}", unsafe { (*r).a });
+}
+fn t_37() {
+    let s1 = S { a: 40, t: D { k: 30 } };
+    let s2 = S { a: 41, t: D { k: 31 } };
+    run_37(&s1, &s2);
+}
+fn t_38() {
+    let arr1: [i64; 3] = [11, 22, 33];
+    let arr2: [i64; 4] = [44, 55, 66, 77];
+    let mut q: *const [i64] = &arr1;
+    let q2: *const [i64] = &arr2;
+    let mut c = || -> i64 { q = q2; return rps(q); };
+    println!("{}", c()); println!("{}", el(q));
+}
+fn run_39<'a>(mut q: *const [i64], q2: *const [i64]) {
+    let mut c = || -> i64 { q = q2; return rps(q); };
+    println!("{}", c()); println!("{}", el(q));
+}
+fn t_39() {
+    let arr1: [i64; 3] = [11, 22, 33];
+    let arr2: [i64; 4] = [44, 55, 66, 77];
+    run_39(&arr1, &arr2);
+}
+fn t_40() {
+    let arr1: [i64; 3] = [11, 22, 33];
+    let arr2: [i64; 4] = [44, 55, 66, 77];
+    let mut q: *const [i64] = &arr1;
+    let q2: *const [i64] = &arr2;
+    let mut c = || -> i64 { q = q2; return el(q); };
+    println!("{}", c()); println!("{}", el(q));
+}
+fn run_41<'a>(mut q: *const [i64], q2: *const [i64]) {
+    let mut c = || -> i64 { q = q2; return el(q); };
+    println!("{}", c()); println!("{}", el(q));
+}
+fn t_41() {
+    let arr1: [i64; 3] = [11, 22, 33];
+    let arr2: [i64; 4] = [44, 55, 66, 77];
+    run_41(&arr1, &arr2);
+}
+fn t_42() {
+    let arr1: [i64; 3] = [11, 22, 33];
+    let arr2: [i64; 4] = [44, 55, 66, 77];
+    let mut q: *const [i64] = &arr1;
+    let q2: *const [i64] = &arr2;
+    let mut c = || -> *const [i64] { q = q2; return q; };
+    let r = c(); println!("{}", el(r));
+}
+fn run_43<'a>(mut q: *const [i64], q2: *const [i64]) {
+    let mut c = || -> *const [i64] { q = q2; return q; };
+    let r = c(); println!("{}", el(r));
+}
+fn t_43() {
+    let arr1: [i64; 3] = [11, 22, 33];
+    let arr2: [i64; 4] = [44, 55, 66, 77];
+    run_43(&arr1, &arr2);
+}
+fn t_44() {
+    let s1 = S { a: 40, t: D { k: 30 } };
+    let s2 = S { a: 41, t: D { k: 31 } };
+    let mut q: &S<dyn Tr> = &s1;
+    let q2: &S<dyn Tr> = &s2;
+    let mut c = || -> i64 { q = q2; return q.t.get(); };
+    println!("{}", c()); println!("{}", q.a);
+}
+fn run_45<'a>(mut q: &'a S<dyn Tr>, q2: &'a S<dyn Tr>) {
+    let mut c = || -> i64 { q = q2; return q.t.get(); };
+    println!("{}", c()); println!("{}", q.a);
+}
+fn t_45() {
+    let s1 = S { a: 40, t: D { k: 30 } };
+    let s2 = S { a: 41, t: D { k: 31 } };
+    run_45(&s1, &s2);
+}
+fn t_46() {
+    let s1 = S { a: 40, t: D { k: 30 } };
+    let s2 = S { a: 41, t: D { k: 31 } };
+    let mut q: &S<dyn Tr> = &s1;
+    let q2: &S<dyn Tr> = &s2;
+    let mut c = || -> i64 { q = q2; return rdv(q); };
+    println!("{}", c()); println!("{}", q.a);
+}
+fn run_47<'a>(mut q: &'a S<dyn Tr>, q2: &'a S<dyn Tr>) {
+    let mut c = || -> i64 { q = q2; return rdv(q); };
+    println!("{}", c()); println!("{}", q.a);
+}
+fn t_47() {
+    let s1 = S { a: 40, t: D { k: 30 } };
+    let s2 = S { a: 41, t: D { k: 31 } };
+    run_47(&s1, &s2);
+}
+fn t_48() {
+    let s1 = S { a: 40, t: D { k: 30 } };
+    let s2 = S { a: 41, t: D { k: 31 } };
+    let mut q: &S<dyn Tr> = &s1;
+    let q2: &S<dyn Tr> = &s2;
+    let mut c = || -> i64 { q = q2; return q.a; };
+    println!("{}", c()); println!("{}", q.a);
+}
+fn run_49<'a>(mut q: &'a S<dyn Tr>, q2: &'a S<dyn Tr>) {
+    let mut c = || -> i64 { q = q2; return q.a; };
+    println!("{}", c()); println!("{}", q.a);
+}
+fn t_49() {
+    let s1 = S { a: 40, t: D { k: 30 } };
+    let s2 = S { a: 41, t: D { k: 31 } };
+    run_49(&s1, &s2);
+}
+fn t_50() {
+    let s1 = S { a: 40, t: D { k: 30 } };
+    let s2 = S { a: 41, t: D { k: 31 } };
+    let mut q: &S<dyn Tr> = &s1;
+    let q2: &S<dyn Tr> = &s2;
+    let mut c = || -> &S<dyn Tr> { q = q2; return q; };
+    let r = c(); println!("{}", r.a);
+}
+fn run_51<'a>(mut q: &'a S<dyn Tr>, q2: &'a S<dyn Tr>) {
+    let mut c = || -> &S<dyn Tr> { q = q2; return q; };
+    let r = c(); println!("{}", r.a);
+}
+fn t_51() {
+    let s1 = S { a: 40, t: D { k: 30 } };
+    let s2 = S { a: 41, t: D { k: 31 } };
+    run_51(&s1, &s2);
+}
+fn t_52() {
+    let arr1: [i64; 3] = [11, 22, 33];
+    let arr2: [i64; 4] = [44, 55, 66, 77];
+    let mut q: &[i64] = &arr1;
+    let q2: &[i64] = &arr2;
+    let mut c = || -> i64 { q = q2; return (q.len() as i64); };
+    println!("{}", c()); println!("{}", q[1]);
+}
+fn run_53<'a>(mut q: &'a [i64], q2: &'a [i64]) {
+    let mut c = || -> i64 { q = q2; return (q.len() as i64); };
+    println!("{}", c()); println!("{}", q[1]);
+}
+fn t_53() {
+    let arr1: [i64; 3] = [11, 22, 33];
+    let arr2: [i64; 4] = [44, 55, 66, 77];
+    run_53(&arr1, &arr2);
+}
+fn t_54() {
+    let arr1: [i64; 3] = [11, 22, 33];
+    let arr2: [i64; 4] = [44, 55, 66, 77];
+    let mut q: &[i64] = &arr1;
+    let q2: &[i64] = &arr2;
+    let mut c = || -> i64 { q = q2; return rsl(q); };
+    println!("{}", c()); println!("{}", q[1]);
+}
+fn run_55<'a>(mut q: &'a [i64], q2: &'a [i64]) {
+    let mut c = || -> i64 { q = q2; return rsl(q); };
+    println!("{}", c()); println!("{}", q[1]);
+}
+fn t_55() {
+    let arr1: [i64; 3] = [11, 22, 33];
+    let arr2: [i64; 4] = [44, 55, 66, 77];
+    run_55(&arr1, &arr2);
+}
+fn t_56() {
+    let arr1: [i64; 3] = [11, 22, 33];
+    let arr2: [i64; 4] = [44, 55, 66, 77];
+    let mut q: &[i64] = &arr1;
+    let q2: &[i64] = &arr2;
+    let mut c = || -> i64 { q = q2; return q[1]; };
+    println!("{}", c()); println!("{}", q[1]);
+}
+fn run_57<'a>(mut q: &'a [i64], q2: &'a [i64]) {
+    let mut c = || -> i64 { q = q2; return q[1]; };
+    println!("{}", c()); println!("{}", q[1]);
+}
+fn t_57() {
+    let arr1: [i64; 3] = [11, 22, 33];
+    let arr2: [i64; 4] = [44, 55, 66, 77];
+    run_57(&arr1, &arr2);
+}
+fn t_58() {
+    let arr1: [i64; 3] = [11, 22, 33];
+    let arr2: [i64; 4] = [44, 55, 66, 77];
+    let mut q: &[i64] = &arr1;
+    let q2: &[i64] = &arr2;
+    let mut c = || -> &[i64] { q = q2; return q; };
+    let r = c(); println!("{}", r[1]);
+}
+fn run_59<'a>(mut q: &'a [i64], q2: &'a [i64]) {
+    let mut c = || -> &[i64] { q = q2; return q; };
+    let r = c(); println!("{}", r[1]);
+}
+fn t_59() {
+    let arr1: [i64; 3] = [11, 22, 33];
+    let arr2: [i64; 4] = [44, 55, 66, 77];
+    run_59(&arr1, &arr2);
+}
+fn t_60() {
+    
+    
+    let mut q: &str = "hello";
+    let q2: &str = "worlds!";
+    let mut c = || -> i64 { q = q2; return (q.len() as i64 + 100); };
+    println!("{}", c()); println!("{}", (q.len() as i64));
+}
+fn run_61<'a>(mut q: &'a str, q2: &'a str) {
+    let mut c = || -> i64 { q = q2; return (q.len() as i64 + 100); };
+    println!("{}", c()); println!("{}", (q.len() as i64));
+}
+fn t_61() {
+    
+    
+    run_61("hello", "worlds!");
+}
+fn t_62() {
+    
+    
+    let mut q: &str = "hello";
+    let q2: &str = "worlds!";
+    let mut c = || -> i64 { q = q2; return rst(q); };
+    println!("{}", c()); println!("{}", (q.len() as i64));
+}
+fn run_63<'a>(mut q: &'a str, q2: &'a str) {
+    let mut c = || -> i64 { q = q2; return rst(q); };
+    println!("{}", c()); println!("{}", (q.len() as i64));
+}
+fn t_63() {
+    
+    
+    run_63("hello", "worlds!");
+}
+fn t_64() {
+    
+    
+    let mut q: &str = "hello";
+    let q2: &str = "worlds!";
+    let mut c = || -> i64 { q = q2; return (q.len() as i64); };
+    println!("{}", c()); println!("{}", (q.len() as i64));
+}
+fn run_65<'a>(mut q: &'a str, q2: &'a str) {
+    let mut c = || -> i64 { q = q2; return (q.len() as i64); };
+    println!("{}", c()); println!("{}", (q.len() as i64));
+}
+fn t_65() {
+    
+    
+    run_65("hello", "worlds!");
+}
+fn t_66() {
+    
+    
+    let mut q: &str = "hello";
+    let q2: &str = "worlds!";
+    let mut c = || -> &str { q = q2; return q; };
+    let r = c(); println!("{}", (r.len() as i64));
+}
+fn run_67<'a>(mut q: &'a str, q2: &'a str) {
+    let mut c = || -> &str { q = q2; return q; };
+    let r = c(); println!("{}", (r.len() as i64));
+}
+fn t_67() {
+    
+    
+    run_67("hello", "worlds!");
+}
+fn t_68() {
+    
+    
+    let q: Box<S<dyn Tr>> = Box::new(S { a: 40, t: D { k: 30 } });
+    let q2: Box<S<dyn Tr>> = Box::new(S { a: 41, t: D { k: 31 } });
+    let c = || -> i64 { return q.t.get(); };
+    println!("{}", c());
+}
+fn t_69() {
+    
+    
+    let q: Box<S<dyn Tr>> = Box::new(S { a: 40, t: D { k: 30 } });
+    let q2: Box<S<dyn Tr>> = Box::new(S { a: 41, t: D { k: 31 } });
+    let c = || -> i64 { return q.a; };
+    println!("{}", c());
+}
+fn t_70() {
+    let mut s1 = S { a: 40, t: D { k: 30 } };
+    let mut s2 = S { a: 41, t: D { k: 31 } };
+    let q: &mut S<dyn Tr> = &mut s1;
+    let q2: &mut S<dyn Tr> = &mut s2;
+    let mut c = || -> i64 { return q.t.get(); };
+    println!("{}", c());
+}
+fn t_71() {
+    let mut s1 = S { a: 40, t: D { k: 30 } };
+    let mut s2 = S { a: 41, t: D { k: 31 } };
+    let q: &mut S<dyn Tr> = &mut s1;
+    let q2: &mut S<dyn Tr> = &mut s2;
+    let mut c = || -> i64 { return rmu(q); };
+    println!("{}", c());
+}
+fn t_72() {
+    let mut s1 = S { a: 40, t: D { k: 30 } };
+    let mut s2 = S { a: 41, t: D { k: 31 } };
+    let q: &mut S<dyn Tr> = &mut s1;
+    let q2: &mut S<dyn Tr> = &mut s2;
+    let mut c = || -> i64 { return q.a; };
+    println!("{}", c());
+}
+fn t_73() {
+    let s1 = S { a: 40, t: D { k: 30 } };
+    let s2 = S { a: 41, t: D { k: 31 } };
+    let q: *const S<dyn Tr> = &s1;
+    let q2: *const S<dyn Tr> = &s2;
+    let c = || -> i64 { return unsafe { (*q).t.get() }; };
+    println!("{}", c());
+}
+fn t_74() {
+    let s1 = S { a: 40, t: D { k: 30 } };
+    let s2 = S { a: 41, t: D { k: 31 } };
+    let q: *const S<dyn Tr> = &s1;
+    let q2: *const S<dyn Tr> = &s2;
+    let c = || -> i64 { return rpt(q); };
+    println!("{}", c());
+}
+fn t_75() {
+    let s1 = S { a: 40, t: D { k: 30 } };
+    let s2 = S { a: 41, t: D { k: 31 } };
+    let q: *const S<dyn Tr> = &s1;
+    let q2: *const S<dyn Tr> = &s2;
+    let c = || -> i64 { return unsafe { (*q).a }; };
+    println!("{}", c());
+}
+fn t_76() {
+    let s1 = S { a: 40, t: D { k: 30 } };
+    let s2 = S { a: 41, t: D { k: 31 } };
+    let q: *const S<dyn Tr> = &s1;
+    let q2: *const S<dyn Tr> = &s2;
+    let c = || -> *const S<dyn Tr> { return q; };
+    let r = c(); println!("{}", unsafe { (*r).a });
+}
+fn t_77() {
+    let s1 = S { a: 40, t: D { k: 30 } };
+    let s2 = S { a: 41, t: D { k: 31 } };
+    let q: &S<dyn Tr> = &s1;
+    let q2: &S<dyn Tr> = &s2;
+    let c = || -> i64 { return q.t.get(); };
+    println!("{}", c());
+}
+fn t_78() {
+    let s1 = S { a: 40, t: D { k: 30 } };
+    let s2 = S { a: 41, t: D { k: 31 } };
+    let q: &S<dyn Tr> = &s1;
+    let q2: &S<dyn Tr> = &s2;
+    let c = || -> i64 { return rdv(q); };
+    println!("{}", c());
+}
+fn t_79() {
+    let s1 = S { a: 40, t: D { k: 30 } };
+    let s2 = S { a: 41, t: D { k: 31 } };
+    let q: &S<dyn Tr> = &s1;
+    let q2: &S<dyn Tr> = &s2;
+    let c = || -> i64 { return q.a; };
+    println!("{}", c());
+}
+fn t_80() {
+    let s1 = S { a: 40, t: D { k: 30 } };
+    let s2 = S { a: 41, t: D { k: 31 } };
+    let q: &S<dyn Tr> = &s1;
+    let q2: &S<dyn Tr> = &s2;
+    let c = || -> &S<dyn Tr> { return q; };
+    let r = c(); println!("{}", r.a);
+}
+fn main() {
+    println!("c_move_box_meth_local");
+    t_0();
+    println!("c_move_box_meth_param");
+    t_1();
+    println!("c_move_box_read_local");
+    t_2();
+    println!("c_move_box_read_param");
+    t_3();
+    println!("c_move_bsl_meth_local");
+    t_4();
+    println!("c_move_bsl_meth_param");
+    t_5();
+    println!("c_move_bsl_pass_local");
+    t_6();
+    println!("c_move_bsl_pass_param");
+    t_7();
+    println!("c_move_bsl_read_local");
+    t_8();
+    println!("c_move_bsl_read_param");
+    t_9();
+    println!("c_movemut_sl_meth_local");
+    t_10();
+    println!("c_movemut_sl_meth_param");
+    t_11();
+    println!("c_movemut_sl_pass_local");
+    t_12();
+    println!("c_movemut_sl_pass_param");
+    t_13();
+    println!("c_movemut_sl_read_local");
+    t_14();
+    println!("c_movemut_sl_read_param");
+    t_15();
+    println!("c_movemut_str_meth_local");
+    t_16();
+    println!("c_movemut_str_meth_param");
+    t_17();
+    println!("c_movemut_str_pass_local");
+    t_18();
+    println!("c_movemut_str_pass_param");
+    t_19();
+    println!("c_movemut_str_read_local");
+    t_20();
+    println!("c_movemut_str_read_param");
+    t_21();
+    println!("c_mut_box_meth_local");
+    t_22();
+    println!("c_mut_box_meth_param");
+    t_23();
+    println!("c_mut_box_read_local");
+    t_24();
+    println!("c_mut_box_read_param");
+    t_25();
+    println!("c_mut_bsl_meth_local");
+    t_26();
+    println!("c_mut_bsl_meth_param");
+    t_27();
+    println!("c_mut_bsl_read_local");
+    t_28();
+    println!("c_mut_bsl_read_param");
+    t_29();
+    println!("c_mut_pdyn_meth_local");
+    t_30();
+    println!("c_mut_pdyn_meth_param");
+    t_31();
+    println!("c_mut_pdyn_pass_local");
+    t_32();
+    println!("c_mut_pdyn_pass_param");
+    t_33();
+    println!("c_mut_pdyn_read_local");
+    t_34();
+    println!("c_mut_pdyn_read_param");
+    t_35();
+    println!("c_mut_pdyn_ret_local");
+    t_36();
+    println!("c_mut_pdyn_ret_param");
+    t_37();
+    println!("c_mut_psl_pass_local");
+    t_38();
+    println!("c_mut_psl_pass_param");
+    t_39();
+    println!("c_mut_psl_read_local");
+    t_40();
+    println!("c_mut_psl_read_param");
+    t_41();
+    println!("c_mut_psl_ret_local");
+    t_42();
+    println!("c_mut_psl_ret_param");
+    t_43();
+    println!("c_mut_sdyn_meth_local");
+    t_44();
+    println!("c_mut_sdyn_meth_param");
+    t_45();
+    println!("c_mut_sdyn_pass_local");
+    t_46();
+    println!("c_mut_sdyn_pass_param");
+    t_47();
+    println!("c_mut_sdyn_read_local");
+    t_48();
+    println!("c_mut_sdyn_read_param");
+    t_49();
+    println!("c_mut_sdyn_ret_local");
+    t_50();
+    println!("c_mut_sdyn_ret_param");
+    t_51();
+    println!("c_mut_sl_meth_local");
+    t_52();
+    println!("c_mut_sl_meth_param");
+    t_53();
+    println!("c_mut_sl_pass_local");
+    t_54();
+    println!("c_mut_sl_pass_param");
+    t_55();
+    println!("c_mut_sl_read_local");
+    t_56();
+    println!("c_mut_sl_read_param");
+    t_57();
+    println!("c_mut_sl_ret_local");
+    t_58();
+    println!("c_mut_sl_ret_param");
+    t_59();
+    println!("c_mut_str_meth_local");
+    t_60();
+    println!("c_mut_str_meth_param");
+    t_61();
+    println!("c_mut_str_pass_local");
+    t_62();
+    println!("c_mut_str_pass_param");
+    t_63();
+    println!("c_mut_str_read_local");
+    t_64();
+    println!("c_mut_str_read_param");
+    t_65();
+    println!("c_mut_str_ret_local");
+    t_66();
+    println!("c_mut_str_ret_param");
+    t_67();
+    println!("c_ref_box_meth_local");
+    t_68();
+    println!("c_ref_box_read_local");
+    t_69();
+    println!("c_ref_msdyn_meth_local");
+    t_70();
+    println!("c_ref_msdyn_pass_local");
+    t_71();
+    println!("c_ref_msdyn_read_local");
+    t_72();
+    println!("c_ref_pdyn_meth_local");
+    t_73();
+    println!("c_ref_pdyn_pass_local");
+    t_74();
+    println!("c_ref_pdyn_read_local");
+    t_75();
+    println!("c_ref_pdyn_ret_local");
+    t_76();
+    println!("c_ref_sdyn_meth_local");
+    t_77();
+    println!("c_ref_sdyn_pass_local");
+    t_78();
+    println!("c_ref_sdyn_read_local");
+    t_79();
+    println!("c_ref_sdyn_ret_local");
+    t_80();
+}

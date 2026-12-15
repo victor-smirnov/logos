@@ -13,8 +13,8 @@ use logos.lang.str;
 pub const ARR: [i32; 6] = [42i32, 43i32, 44i32, 45i32, 46i32, 47i32];
 
 fn main() -> i32 {
-    assert_eq!(ARR[3i64], 45i32);
-    assert_eq!(ARR[0i64], 42i32);
-    assert_eq!(ARR[5i64], 47i32);
+    assert_eq!(ARR[3], 45i32);
+    assert_eq!(ARR[0], 42i32);
+    assert_eq!(ARR[5], 47i32);
     return 0;
 }

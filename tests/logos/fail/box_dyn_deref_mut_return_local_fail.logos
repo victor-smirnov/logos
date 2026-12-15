@@ -1,0 +1,16 @@
+// `return &mut *q;` of a local `Box<dyn Tr>` as `&'static mut dyn Tr`. rustc 1.98.1: E0515.
+package box_dyn_deref_mut_return_local_fail;
+use logos.std.fmt; use logos.mem.boxed;
+trait Tr { fn get(&self) -> i64; fn set(&mut self, v: i64); }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } fn set(&mut self, v: i64) { self.k = v; } }
+struct S<T: ?Sized> { a: i64, t: T }
+fn mk() -> &'static mut dyn Tr {
+    let mut q: Box<dyn Tr> = Box::new(D { k: 30 });
+    return &mut *q;
+}
+fn main() -> i32 {
+    let r = mk();
+    println!("{}", r.get());
+    return 0;
+}

@@ -1,0 +1,10 @@
+// `Tw::tw(&e)`, `D::Elem::tw(&e)`, `<D::Elem as Tw>::tw(&e)` with `e: D::Elem`: Self is the argument's projection
+// (the candidate search minted a TypeVar named "D::Elem" that mono could not normalize). rustc: exit 16 / 16.
+package ufcs_trait_call_on_projection_value;
+trait Tw { fn tw(&self) -> i64; fn mk() -> Self; }
+impl Tw for i64 { fn tw(&self) -> i64 { return *self * 2; } fn mk() -> i64 { return 4; } }
+trait Dim { type Elem: Tw; }
+struct D2;
+impl Dim for D2 { type Elem = i64; }
+fn z<D: Dim>() -> i64 { let e: D::Elem = D::Elem::mk(); return D::Elem::tw(&e) + <D::Elem as Tw>::tw(&e); }
+fn main() -> i32 { return z::<D2>() as i32; }

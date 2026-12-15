@@ -1,0 +1,236 @@
+// memoria_deem_sequence_rank — ADR 0048 R9.3: rank, select and count over a
+// sequence family through Deem, answered from the prefix sums. The rows carry
+// `rk`, the occurrence rank among their symbol; `sym == k && rk == j` is
+// select(k, j), and `count()` under `sym == k` and a `pos` range is a rank
+// difference with no rows read (a declared `agg` reporter). The data are
+// memoria_deem_sequence's: Seq5 (σ = 5, 30000 symbols, seed 11) and Bytes
+// (σ = 256, 12000 symbols, seed 23), each after the same 200 edits. Expected
+// text from an independent model of the list (sandbox/r9/rank_model.py),
+// written before the reporter existed. An empty count prints `none`: a group
+// with no rows is no group.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.mem.collections.vec;
+use logos.lang.option;
+use logos.lang.result;
+use logos.lang.arith;
+use logos.lang.panic;
+use logos.mem.string;
+use logos.std.io;
+use logos.std.fmt;
+
+pub container Seq5 {
+    kind sequence;
+    entry { sym: u8 }
+    alphabet 5;
+}
+
+pub container Bytes {
+    kind sequence;
+    entry { sym: u8 }
+    alphabet 256;
+}
+
+pub deem f_count(s: Seq5, k: u8)                { from s r where r.sym == k group by 0i64 aggregate c = count() select c }
+pub deem f_rank(s: Seq5, k: u8, p: i64)         { from s r where r.sym == k && r.pos < p group by 0i64 aggregate c = count() select c }
+pub deem f_range(s: Seq5, k: u8, a: i64, b: i64) { from s r where r.sym == k && r.pos >= a && r.pos <= b group by 0i64 aggregate c = count() select c }
+pub deem f_select(s: Seq5, k: u8, j: i64)       { from s r where r.sym == k && r.rk == j select r.pos }
+pub deem f_rksym(s: Seq5, k: u8)                { from s r where r.sym == k select (r.pos, r.rk) }
+pub deem f_rkfrom(s: Seq5, p: i64)              { from s r where r.pos >= p select (r.pos, r.sym, r.rk) }
+pub deem f_gt(s: Seq5, k: u8, p: i64)           { from s r where r.sym == k && r.pos > p group by 0i64 aggregate c = count() select c }
+pub deem f_bysym(s: Seq5)                       { from s r group by r.sym aggregate c = count() select (key, c) }
+
+pub deem b_count(s: Bytes, k: u8)                { from s r where r.sym == k group by 0i64 aggregate c = count() select c }
+pub deem b_rank(s: Bytes, k: u8, p: i64)         { from s r where r.sym == k && r.pos < p group by 0i64 aggregate c = count() select c }
+pub deem b_range(s: Bytes, k: u8, a: i64, b: i64) { from s r where r.sym == k && r.pos >= a && r.pos <= b group by 0i64 aggregate c = count() select c }
+pub deem b_select(s: Bytes, k: u8, j: i64)       { from s r where r.sym == k && r.rk == j select r.pos }
+pub deem b_rksym(s: Bytes, k: u8)                { from s r where r.sym == k select (r.pos, r.rk) }
+pub deem b_rkfrom(s: Bytes, p: i64)              { from s r where r.pos >= p select (r.pos, r.sym, r.rk) }
+
+struct Lcg { s: u64 }
+impl Lcg {
+    fn next(self: &mut Lcg) -> u64 {
+        self.s = wrapping_add::<u64>(wrapping_mul::<u64>(self.s, 6364136223846793005u64), 1442695040888963407u64);
+        return self.s >> 33u64;
+    }
+}
+
+fn gen_sym(x: u64, sigma: u64) -> u64 {
+    if (x >> 10u64) % 500u64 == 0u64 { return sigma - 2u64; }
+    return x % (sigma - 2u64);
+}
+
+fn rows<T, E>(r: Result<Vec<T>, E>) -> Vec<T> {
+    return match r { Result::Ok(v) => v, Result::Err(_e) => { panic("deem query failed"); } };
+}
+
+fn one(v: &Vec<i64>) -> String {
+    if v.len() == 0 { return String::from("none"); }
+    if v.len() != 1 { panic("a constant-key count gave more than one row"); }
+    return format!("{}", v.get(0usize));
+}
+
+fn list(v: &Vec<i64>) -> String {
+    if v.len() == 0 { return String::from("none"); }
+    let mut s: String = String::new();
+    let mut i: usize = 0usize;
+    while i < v.len() { if i > 0usize { s.push_str(" "); } s.push_str(format!("{}", v.get(i)).as_str()); i = i + 1usize; }
+    return s;
+}
+
+fn cs_rk(v: &Vec<(i64, i64)>) -> String {
+    let mut acc: i64 = 0i64;
+    let mut i: usize = 0usize;
+    while i < v.len() { let r: (i64, i64) = v.get(i); acc = acc + r.1 * (r.0 + 1i64); i = i + 1usize; }
+    return format!("{} {}", v.len(), acc);
+}
+
+fn cs_rk3(v: &Vec<(i64, u8, i64)>) -> String {
+    let mut acc: i64 = 0i64;
+    let mut i: usize = 0usize;
+    while i < v.len() { let r: (i64, u8, i64) = v.get(i); acc = acc + r.2 * (r.0 + 1i64) + (r.1 as i64); i = i + 1usize; }
+    return format!("{} {}", v.len(), acc);
+}
+
+/// The load and the 200 edits of memoria_deem_sequence.
+fn build(r: &mut Lcg, n: u64, sigma: u64) -> Vec<u8> {
+    let mut v: Vec<u8> = Vec::<u8>::new();
+    let mut i: u64 = 0u64;
+    while i < n { v.push(gen_sym(r.next(), sigma) as u8); i = i + 1u64; }
+    return v;
+}
+
+fn edit5(r: &mut Lcg, c: &mut <typeof(Seq5) as CtrFamily>::Handle) {
+    let mut k: u64 = 0u64;
+    while k < 200u64 {
+        let x: u64 = r.next();
+        let sz: u64 = c.size();
+        if x % 3u64 == 0u64 && sz > 0u64 {
+            let p: u64 = (x >> 8u64) % sz;
+            let mut e: u64 = p + 1u64 + (x >> 30u64) % 50u64;
+            if e > sz { e = sz; }
+            c.remove(p, e).unwrap();
+        } else {
+            let p: u64 = (x >> 8u64) % (sz + 1u64);
+            let len: u64 = 1u64 + (x >> 30u64) % 40u64;
+            let s: u8 = gen_sym(r.next(), 5u64) as u8;
+            let mut run: Vec<u8> = Vec::<u8>::new();
+            let mut t: u64 = 0u64;
+            while t < len { run.push(s); t = t + 1u64; }
+            c.insert(p, &run).unwrap();
+        }
+        k = k + 1u64;
+    }
+}
+
+fn editb(r: &mut Lcg, c: &mut <typeof(Bytes) as CtrFamily>::Handle) {
+    let mut k: u64 = 0u64;
+    while k < 200u64 {
+        let x: u64 = r.next();
+        let sz: u64 = c.size();
+        if x % 3u64 == 0u64 && sz > 0u64 {
+            let p: u64 = (x >> 8u64) % sz;
+            let mut e: u64 = p + 1u64 + (x >> 30u64) % 50u64;
+            if e > sz { e = sz; }
+            c.remove(p, e).unwrap();
+        } else {
+            let p: u64 = (x >> 8u64) % (sz + 1u64);
+            let len: u64 = 1u64 + (x >> 30u64) % 40u64;
+            let s: u8 = gen_sym(r.next(), 256u64) as u8;
+            let mut run: Vec<u8> = Vec::<u8>::new();
+            let mut t: u64 = 0u64;
+            while t < len { run.push(s); t = t + 1u64; }
+            c.insert(p, &run).unwrap();
+        }
+        k = k + 1u64;
+    }
+}
+
+fn s5(snap: &Rc<dyn Snapshot>) {
+    let mut r: Lcg = Lcg { s: 11u64 };
+    let v: Vec<u8> = build(&mut r, 30000u64, 5u64);
+    let mut c = create_ctr::<typeof(Seq5)>(snap, 1u64).unwrap();
+    c.insert(0u64, &v).unwrap();
+    edit5(&mut r, &mut c);
+    let n: i64 = c.size() as i64;
+    let ks: [u8; 3] = [0u8, 3u8, 4u8];
+    let mut q: usize = 0usize;
+    while q < 3usize {
+        let k: u8 = ks[q];
+        let cnt: Vec<i64> = rows(f_count(&c, k));
+        println!("s5 count {}: {}", k, one(&cnt));
+        println!("s5 rank {} {}: {}", k, n / 2i64, one(&rows(f_rank(&c, k, n / 2i64))));
+        println!("s5 range {} {}..{}: {}", k, n / 3i64, 2i64 * n / 3i64, one(&rows(f_range(&c, k, n / 3i64, 2i64 * n / 3i64))));
+        let cv: i64 = if cnt.len() == 0 { 0i64 } else { cnt.get(0usize) };
+        let js: [i64; 4] = [0i64, cv / 2i64, cv - 1i64, cv];
+        let mut t: usize = 0usize;
+        while t < 4usize {
+            if js[t] >= 0i64 { println!("s5 select {} {}: {}", k, js[t], list(&rows(f_select(&c, k, js[t])))); }
+            t = t + 1usize;
+        }
+        println!("s5 rk by sym {}: {}", k, cs_rk(&rows(f_rksym(&c, k))));
+        q = q + 1usize;
+    }
+    println!("s5 rk from {}: {}", n / 2i64, cs_rk3(&rows(f_rkfrom(&c, n / 2i64))));
+    // A group's order is the hash table's: print the groups by symbol.
+    let g: Vec<(u8, i64)> = rows(f_bysym(&c));
+    let mut s: String = String::new();
+    let mut sym: u32 = 0u32;
+    while sym < 5u32 {
+        let mut i: usize = 0usize;
+        while i < g.len() {
+            let e: (u8, i64) = g.get(i);
+            if (e.0 as u32) == sym { if s.len() > 0usize { s.push_str(" "); } s.push_str(format!("{}:{}", e.0, e.1).as_str()); }
+            i = i + 1usize;
+        }
+        sym = sym + 1u32;
+    }
+    println!("s5 count by sym: {}", s);
+    // A strict bound steps the reporter's inclusive bound by one; at the end of
+    // i64 it admits no row and the reporter is not called.
+    println!("s5 gt 0 {}: {}", n / 2i64, one(&rows(f_gt(&c, 0u8, n / 2i64))));
+    println!("s5 gt max 0: {}", one(&rows(f_gt(&c, 0u8, 9223372036854775807i64))));
+    println!("s5 lt min 0: {}", one(&rows(f_rank(&c, 0u8, -9223372036854775807i64 - 1i64))));
+}
+
+fn s256(snap: &Rc<dyn Snapshot>) {
+    let mut r: Lcg = Lcg { s: 23u64 };
+    let v: Vec<u8> = build(&mut r, 12000u64, 256u64);
+    let mut c = create_ctr::<typeof(Bytes)>(snap, 2u64).unwrap();
+    c.insert(0u64, &v).unwrap();
+    editb(&mut r, &mut c);
+    let n: i64 = c.size() as i64;
+    let ks: [u8; 3] = [0u8, 254u8, 255u8];
+    let mut q: usize = 0usize;
+    while q < 3usize {
+        let k: u8 = ks[q];
+        let cnt: Vec<i64> = rows(b_count(&c, k));
+        println!("s256 count {}: {}", k, one(&cnt));
+        println!("s256 rank {} {}: {}", k, n / 2i64, one(&rows(b_rank(&c, k, n / 2i64))));
+        println!("s256 range {} {}..{}: {}", k, n / 3i64, 2i64 * n / 3i64, one(&rows(b_range(&c, k, n / 3i64, 2i64 * n / 3i64))));
+        let cv: i64 = if cnt.len() == 0 { 0i64 } else { cnt.get(0usize) };
+        let js: [i64; 4] = [0i64, cv / 2i64, cv - 1i64, cv];
+        let mut t: usize = 0usize;
+        while t < 4usize {
+            if js[t] >= 0i64 { println!("s256 select {} {}: {}", k, js[t], list(&rows(b_select(&c, k, js[t])))); }
+            t = t + 1usize;
+        }
+        println!("s256 rk by sym {}: {}", k, cs_rk(&rows(b_rksym(&c, k))));
+        q = q + 1usize;
+    }
+    println!("s256 rk from {}: {}", n / 2i64, cs_rk3(&rows(b_rkfrom(&c, n / 2i64))));
+}
+
+fn main() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    s5(&snap);
+    s256(&snap);
+    return 0i32;
+}

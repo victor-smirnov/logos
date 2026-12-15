@@ -1,0 +1,1 @@
+the `#[rustc_intrinsic]` attribute is used to declare intrinsics as function items (E0658)

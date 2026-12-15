@@ -7,8 +7,8 @@ package slice_elem_literal_adoption;
 
 fn sum(s: &[i64]) -> i64 {
     let mut t = 0i64;
-    let mut i = 0i64;
-    while i < s.len() { t = t + s[i]; i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < s.len() { t = t + s[i]; i = i + 1; }
     t
 }
 

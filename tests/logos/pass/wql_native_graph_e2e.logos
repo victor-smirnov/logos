@@ -27,6 +27,8 @@ use logos.lang.writ.anyval;
 use logos.lang.writ.array;
 use logos.lang.writ.wstring;
 use logos.std.io;
+use logos.lang.any;
+use logos.lang.arith;
 
 #[derive_graph_source]
 pub struct Db { pub host: &'static str, pub port: i64, pub load: f64 }
@@ -48,45 +50,45 @@ pub deem loads(g: &Cfg) {
 
 
 fn main() -> i32 {
-    let mut reps: Vec<i64> = vec_new::<i64>();
+    let mut reps: Vec<i64> = Vec::<i64>::new();
     reps.push(9001i64); reps.push(9002i64);
     let cfg: Cfg = Cfg { name: "prod", db: Db { host: "h1", port: 5432i64, load: 0.75f64 }, replicas: reps };
 
     let p: Vec<i64> = match ports(&cfg)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
-    if p.len() != 1i64 { return 2i32; }
-    if p.get(0i64) != 5432i64 { return 3i32; }
+    if p.len() != 1 { return 2i32; }
+    if p.get(0) != 5432i64 { return 3i32; }
 
     let r: Vec<i64> = match all_replicas(&cfg)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 4i32; } };
-    if r.len() != 2i64 { return 5i32; }
+    if r.len() != 2 { return 5i32; }
 
     // f64 leaf: vi carries the IEEE bits (kind "f64") — exact, and
     // recoverable via f64_from_bits after the query.
     let l: Vec<i64> = match loads(&cfg)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 6i32; } };
-    if l.len() != 1i64 { return 7i32; }
-    let lf: f64 = f64_from_bits(l.get(0i64) as u64);
+    if l.len() != 1 { return 7i32; }
+    let lf: f64 = f64_from_bits(l.get(0) as u64);
     if !(lf > 0.74f64 && lf < 0.76f64) { return 8i32; }
 
     // ── the materializer's OWN rows, read directly ──
     // P5 deleted the dynamic executor, so `__gs_edges_Cfg`'s rows can no longer
     // be re-asked as a query. They are still the thing under test and they are
     // still read HERE, against the eight-column vocabulary by INDEX (key = col 1,
-    // vi = col 6, `stdlib/mem/wql/writ_graph.logos`'s `WritEdgeRow`): the same
+    // vi = col 6, `stdlib/mem/core/wql/writ_graph.logos`'s `WritEdgeRow`): the same
     // fact the dynamic arm asserted, one binding time short of it. What is lost
     // is that the derive's rows were legible to a SECOND consumer; the columns
     // themselves are still pinned, and by position, which the query text was not.
     let rows: Vec<WritEdgeRow> = __gs_edges_Cfg(&cfg);
     let mut nport: i64 = 0i64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < rows.len() {
         let row: WritEdgeRow = rows.get(i);
         if str_eq(row.1, "port") {
             nport = nport + 1i64;
             if row.6 != 5432i64 { return 12i32; }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     if nport != 1i64 { return 11i32; }
 
@@ -102,7 +104,7 @@ fn main() -> i32 {
     //
     // `expect_rows` is that oracle. It reaches NOTHING in logos.std.wql,
     // logos.mem.deem or the emitted engine: every column is either a literal
-    // written here or an address this fixture takes itself. Taking an address
+    // written here or an address this fixture takes itself (hashed with a salt by its own FNV loop, `nid`). Taking an address
     // is not an algorithm — there is no second implementation of `&x` to share
     // — so `&c.db as *const Db` spelled here and spelled in
     // `derive_graph_source_hook` are the same fact arrived at independently,
@@ -121,7 +123,7 @@ fn main() -> i32 {
     //
     // MEASURED BITE, on a defect NOTHING ELSE IN THE TREE SEES. Control:
     // in `derive_graph_source_hook`'s `str` branch
-    // (stdlib/mem/compiler/metaprog/derive_graph_source.logos) the `vs` column
+    // (stdlib/mem/core/compiler/metaprog/derive_graph_source.logos) the `vs` column
     // `v.#f` -> `""`. PREDICTED exit 22 (expected row 1, `name`, vs "prod",
     // finds no partner) with codes 1..12 silent, since no query here selects a
     // `str` leaf and the `rows` loop above reads only columns 1 and 6.
@@ -131,30 +133,30 @@ fn main() -> i32 {
     // is one string column of one row, and it is a VALUE catch, not a count.
     let exp: Vec<WritEdgeRow> = expect_rows(&cfg);
     if rows.len() != exp.len() { return 20i32; }
-    let mut used: Vec<i64> = vec_new::<i64>();
-    let mut z: i64 = 0i64;
-    while z < rows.len() { used.push(0i64); z = z + 1i64; }
-    let mut e: i64 = 0i64;
+    let mut used: Vec<i64> = Vec::<i64>::new();
+    let mut z: usize = 0;
+    while z < rows.len() { used.push(0i64); z = z + 1; }
+    let mut e: usize = 0;
     while e < exp.len() {
         let want: WritEdgeRow = exp.get(e);
         let mut hit: bool = false;
-        let mut a: i64 = 0i64;
+        let mut a: usize = 0;
         while a < rows.len() {
             if used.get(a) == 0i64 && row_eq(rows.get(a), want) {
                 used.set(a, 1i64);
                 hit = true;
                 break;
             }
-            a = a + 1i64;
+            a = a + 1;
         }
         if !hit { return 21i32 + (e as i32); }
-        e = e + 1i64;
+        e = e + 1;
     }
     return 0i32;
 }
 
 // All eight columns, by position, of the row vocabulary `WritEdgeRow` names
-// (`stdlib/mem/wql/writ_graph.logos`): (parent, key, idx, child, kind, tag,
+// (`stdlib/mem/core/wql/writ_graph.logos`): (parent, key, idx, child, kind, tag,
 // vi, vs). Three of them are `str` and compare through `str_eq` — a wrong byte
 // in `kind` or `vs` is a miss, not a rounding.
 fn row_eq(a: WritEdgeRow, b: WritEdgeRow) -> bool {
@@ -169,22 +171,32 @@ fn row_eq(a: WritEdgeRow, b: WritEdgeRow) -> bool {
 //   Cfg  -> replicas (kind "arr", a NODE) -> two i64 elements at idx 0 and 1
 // Scalar leaves carry idx -1; Vec elements carry their POSITION and an empty
 // key. Both facts are asserted here and by nothing else in the tree.
+// Node ids: FNV-1a over (address, salt), folded HERE by its own loop — salt =
+// the struct's TypeId low half, 1 for a scalar leaf, 2 for a Vec node. The
+// address alone is not an id: `name` sits at Cfg's address and `host` at Db's.
+fn nid(a: i64, salt: i64) -> i64 {
+    let mut h: u64 = 14695981039346656037u64;
+    h = wrapping_mul(h ^ (a as u64), 1099511628211u64);
+    h = wrapping_mul(h ^ (salt as u64), 1099511628211u64);
+    return h as i64;
+}
+
 fn expect_rows(c: &Cfg) -> Vec<WritEdgeRow> {
-    let idc: i64 = (c as *const Cfg) as i64;
-    let idd: i64 = (&c.db as *const Db) as i64;
-    let vid: i64 = (&c.replicas as *const Vec<i64>) as i64;
+    let idc: i64 = nid((c as *const Cfg) as i64, type_id_of::<Cfg>().lo as i64);
+    let idd: i64 = nid((&c.db as *const Db) as i64, type_id_of::<Db>().lo as i64);
+    let vid: i64 = nid((&c.replicas as *const Vec<i64>) as i64, 2i64);
     let s = c.replicas.as_slice();
-    let mut e: Vec<WritEdgeRow> = vec_new::<WritEdgeRow>();
+    let mut e: Vec<WritEdgeRow> = Vec::<WritEdgeRow>::new();
     e.push((0i64, "", -1i64, idc, "struct", 0i64, 0i64, ""));
-    e.push((idc, "name", -1i64, (&c.name as *const &str) as i64, "str", 0i64, 0i64, "prod"));
+    e.push((idc, "name", -1i64, nid((&c.name as *const &str) as i64, 1i64), "str", 0i64, 0i64, "prod"));
     e.push((idc, "db", -1i64, idd, "struct", 0i64, 0i64, ""));
-    e.push((idd, "host", -1i64, (&c.db.host as *const &str) as i64, "str", 0i64, 0i64, "h1"));
-    e.push((idd, "port", -1i64, (&c.db.port as *const i64) as i64, "i64", 0i64, 5432i64, ""));
+    e.push((idd, "host", -1i64, nid((&c.db.host as *const &str) as i64, 1i64), "str", 0i64, 0i64, "h1"));
+    e.push((idd, "port", -1i64, nid((&c.db.port as *const i64) as i64, 1i64), "i64", 0i64, 5432i64, ""));
     // 0.75f64 == 0x3FE8000000000000.
-    e.push((idd, "load", -1i64, (&c.db.load as *const f64) as i64, "f64", 0i64,
+    e.push((idd, "load", -1i64, nid((&c.db.load as *const f64) as i64, 1i64), "f64", 0i64,
             4604930618986332160i64, ""));
     e.push((idc, "replicas", -1i64, vid, "arr", 0i64, 0i64, ""));
-    e.push((vid, "", 0i64, (&s[0i64] as *const i64) as i64, "i64", 0i64, 9001i64, ""));
-    e.push((vid, "", 1i64, (&s[1i64] as *const i64) as i64, "i64", 0i64, 9002i64, ""));
+    e.push((vid, "", 0i64, nid((&s[0] as *const i64) as i64, 1i64), "i64", 0i64, 9001i64, ""));
+    e.push((vid, "", 1i64, nid((&s[1] as *const i64) as i64, 1i64), "i64", 0i64, 9002i64, ""));
     return e;
 }

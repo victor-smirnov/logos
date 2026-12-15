@@ -14,7 +14,7 @@ fn dbg_to<T: Debug>(v: &T, buf: &mut String) {
     buf.push_u8(32 as u8);
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut s: String = String::new();
     let a: i32 = 0 - 7;
     dbg_to::<i32>(&a, &mut s);
@@ -26,4 +26,4 @@ unsafe fn main() -> i32 {
     dbg_to::<i64>(&n, &mut s);
     println_string(&s);
     return 42;
-}
+} }

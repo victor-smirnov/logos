@@ -14,7 +14,7 @@ use logos.lang.writ.wstatic;
 #[fn_macro]
 pub fn emit_stepper(args: Vec<ExprBlob>) -> ItemList {
     let mut out: ItemList = item_list_new();
-    let mut frags: Vec<ExprBlob> = vec_new::<ExprBlob>();
+    let mut frags: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     frags.push(parse_expr("{ t = t + 5i64; }"));
     frags.push(parse_expr("{ t = t * 3i64; }"));
     frags.push(parse_expr("{ t = t - 4i64; }"));
@@ -35,7 +35,7 @@ pub fn emit_stepper(args: Vec<ExprBlob>) -> ItemList {
 pub fn emit_summer(args: Vec<ExprBlob>) -> ItemList {
     let mut out: ItemList = item_list_new();
     let nm: Ident = Ident::new("summer");
-    let mut vals: Vec<ExprBlob> = vec_new::<ExprBlob>();
+    let mut vals: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     vals.push(parse_expr("7i64"));
     vals.push(parse_expr("(2i64 * 5i64)"));
     vals.push(parse_expr("{ let k: i64 = 3i64; k * k }"));
@@ -76,7 +76,7 @@ emit_stepper!{}
 emit_summer!{}
 emit_caller!{}
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // stepper: ((1 + 5) * 3) - 4 = 14
     if stepper() != 14i64 { return 1; }
     // summer: 7 + 10 + 9 = 26
@@ -84,4 +84,4 @@ unsafe fn main() -> i32 {
     // caller3: take3i(7,8,9) = 789
     if caller3() != 789i64 { return 3; }
     return 0;
-}
+} }

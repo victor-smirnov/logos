@@ -1,0 +1,1 @@
+method 'first' does not match the trait declaration: the return type is declared '&'_ X' and the impl declares '&X' (the trait's region is the impl header's, the impl's is the borrow of `self`)

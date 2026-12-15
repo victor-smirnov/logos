@@ -52,10 +52,37 @@ inline DefNs def_ns(DefKind k) noexcept {
     }
 }
 
+// rustc's ty::Visibility (ADR 0054 D2): Public, or Restricted to `scope` and its
+// descendant packages within the item's module. Private and `pub(self)` are the
+// own package; `pub(crate)` is "" (the module root, every package's ancestor).
+struct Visibility {
+    bool        is_public = false;
+    std::string scope;
+};
+
+// D1: `pkg` is `anc` or a descendant of it, segment-wise (`ab` is not under `a`).
+inline bool pkg_within(std::string_view pkg, std::string_view anc) noexcept {
+    return anc.empty() || (pkg.starts_with(anc) && (pkg.size() == anc.size() || pkg[anc.size()] == '.'));
+}
+
+// D2: the one visibility predicate. Packages of different modules are never related.
+inline bool is_accessible_from(const Visibility& v, std::string_view def_module,
+                               std::string_view from_pkg, std::string_view from_module) noexcept {
+    return v.is_public || (def_module == from_module && pkg_within(from_pkg, v.scope));
+}
+
+// A re-export, `pub use p.Item [as A];` or `pub use p;` (`item` empty), with its own
+// visibility: `pub(crate|super|in ..) use` reaches only its scope (ADR 0054 D4).
+struct Reexport {
+    std::string pkg, item;
+    Visibility  vis;
+};
+
 struct DefEntry {
     DefKind     kind{};
     std::string package;   // empty: a package-less file (the root)
     std::string name;
+    Visibility  vis;       // recorded for consts and statics
 };
 
 class DefTable {
@@ -76,12 +103,18 @@ public:
         DefId id = hash_of(ns, package, name);
         return entries_.count(id.v) ? id : DefId{};
     }
+    void set_vis(DefId id, Visibility vis) {
+        if (auto it = entries_.find(id.v); it != entries_.end()) it->second.vis = std::move(vis);
+    }
     const DefEntry& operator[](DefId id) const {
         static const DefEntry kNone{};
         auto it = entries_.find(id.v);
         return it == entries_.end() ? kNone : it->second;
     }
     size_t size() const noexcept { return entries_.size(); }
+    // ADR 0045 R4b: the snapshot codec writes and restores the entries as they are.
+    const std::unordered_map<uint64_t, DefEntry>& entries() const noexcept { return entries_; }
+    void restore(uint64_t id, DefEntry e) { entries_.emplace(id, std::move(e)); }
 
     // `package::name`, or `name` for the root: the spelling a diagnostic and
     // the L-IR's identity fields use.

@@ -262,7 +262,7 @@ new archives stand up alongside the current `liblstdlib.a`.
   `sema_lower`.
 - **Three layer manifests** (placeholder content):
   - `stdlib/lang/logos.module` — `module logos-lang`, `tier lang`
-  - `stdlib/mem/logos.module` — `module logos-mem`, `tier mem`,
+  - `stdlib/mem/core/logos.module` — `module logos-mem`, `tier mem`,
     `depends logos-lang`
   - `stdlib/std-new/logos.module` — `module logos-std`, `tier std`,
     `depends logos-mem`, `depends logos-lang`

@@ -1,0 +1,7 @@
+// Closed squeue row auto_copy_struct_fails_copy_bound_refused: an A16 auto-Copy struct failed a `T: Copy`
+// bound ("type 'V' does not implement trait 'Copy'") though `let w = v;` copied it: the bound asked the impl table only.
+// C-OBL's Copy rule now asks the move classifier's verdict (obl::Env::nominal_copy). Exit 4 (rustc, with derive: 4).
+package auto_copy_struct_satisfies_copy_bound;
+struct V { x: i64 }
+fn c<T: Copy>(t: T) -> T { return t; }
+fn main() -> i32 { let v = V { x: 4 }; let w = v; return c(v).x as i32 + w.x as i32 - 4; }

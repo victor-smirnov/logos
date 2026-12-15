@@ -57,59 +57,68 @@ pub const GPREFIX:    u8 = 24u8;  // META_INFO: prefix for module-GLOBAL emitted
 // them and stays the single source of truth.
 pub const FKEY:       u8 = 25u8;  // SCHEMA_FIELD: explicit TOM key (`field: "ty" = N`)
 pub const TYPE_CODE:  u8 = 26u8;  // SCHEMA_DECL: ADR-0011 `code(0x…)` type code
+pub const QUIET:      u8 = 29u8;
+pub const ARENA_INITIAL: u8 = 30u8;  // META_INFO: the C++ backend's first document chunk (`arena_initial: "4096"`); unused here
+// Value mode is the C++ backend's (`%meta mode: "value"`, C++ actions); keys kept aligned, unused here.
+pub const MODE: u8 = 31u8;
+pub const RTYPE: u8 = 32u8;
+pub const CODE_TEXT: u8 = 33u8;
+pub const CODE_LINE: u8 = 34u8;
+pub const STATE: u8 = 35u8;
+pub const LEXER: u8 = 36u8;  // the C++ backend's `%meta lexer: "dfa"`; unused here
 
 // ---------------------------------------------------------------------------
 // Node type discriminants  (stored as value of CODE field)
 // ---------------------------------------------------------------------------
 
 // Grammar sections
-pub const META_INFO:  i32 = 0i32;
-pub const IMPORT:     i32 = 1i32;
-pub const NAME_DECL:  i32 = 2i32;  // %fields / %nodes entry
-pub const GROUP_DECL: i32 = 7i32;  // %fields group block
-pub const TOKEN_DECL: i32 = 3i32;
-pub const PREC_LEVEL: i32 = 4i32;
-pub const RULE:       i32 = 5i32;
-pub const ALT:        i32 = 6i32;
+pub const META_INFO:  i64 = 0i64;
+pub const IMPORT:     i64 = 1i64;
+pub const NAME_DECL:  i64 = 2i64;  // %fields / %nodes entry
+pub const GROUP_DECL: i64 = 7i64;  // %fields group block
+pub const TOKEN_DECL: i64 = 3i64;
+pub const PREC_LEVEL: i64 = 4i64;
+pub const RULE:       i64 = 5i64;
+pub const ALT:        i64 = 6i64;
 // %schema — SCHEMA-EMISSION mode (ADR 0012 peg-frontend). A SCHEMA_DECL names a
 // grammar node whose action builds a first-class Writ SCHEMA view
 // (`h.make::<S>()` + typed field writes) rather than a raw TOM tinymap. Each
 // carries an array of SCHEMA_FIELD entries (NAME = schema field, FTYPE = its
 // Logos field type). Presence of a `%schema` block turns on schema-emission
 // mode; the schema-node NAME is the schema type, its code is `S::CODE`.
-pub const SCHEMA_DECL:  i32 = 8i32;   // one `S { field: "type", ... }` entry
-pub const SCHEMA_FIELD: i32 = 9i32;   // one `field: "type"` entry inside a SCHEMA_DECL
+pub const SCHEMA_DECL:  i64 = 8i64;   // one `S { field: "type", ... }` entry
+pub const SCHEMA_FIELD: i64 = 9i64;   // one `field: "type"` entry inside a SCHEMA_DECL
 
 // Item kinds
-pub const RULE_REF:   i32 = 10i32;
-pub const TOKEN_REF:  i32 = 11i32;
-pub const LITERAL:    i32 = 12i32;
-pub const OPT:        i32 = 13i32;  // ?
-pub const REP:        i32 = 14i32;  // * or +
-pub const GROUP:      i32 = 15i32;  // ( ... )
-pub const LOOKAHEAD:  i32 = 16i32;  // &
-pub const NEG_AHEAD:  i32 = 17i32;  // !
+pub const RULE_REF:   i64 = 10i64;
+pub const TOKEN_REF:  i64 = 11i64;
+pub const LITERAL:    i64 = 12i64;
+pub const OPT:        i64 = 13i64;  // ?
+pub const REP:        i64 = 14i64;  // * or +
+pub const GROUP:      i64 = 15i64;  // ( ... )
+pub const LOOKAHEAD:  i64 = 16i64;  // &
+pub const NEG_AHEAD:  i64 = 17i64;  // !
 
 // Action expression kinds
-pub const CAPTURE:       i32 = 20i32;  // $n  (n >= 1)
-pub const ARRAY_CAPTURE: i32 = 21i32;  // $...
-pub const BOOL_LIT:      i32 = 22i32;
-pub const INT_LIT:       i32 = 23i32;
-pub const STR_LIT:       i32 = 24i32;
-pub const FOLD_CAPTURE:  i32 = 25i32;  // $0  (fold accumulator)
+pub const CAPTURE:       i64 = 20i64;  // $n  (n >= 1)
+pub const ARRAY_CAPTURE: i64 = 21i64;  // $...
+pub const BOOL_LIT:      i64 = 22i64;
+pub const INT_LIT:       i64 = 23i64;
+pub const STR_LIT:       i64 = 24i64;
+pub const FOLD_CAPTURE:  i64 = 25i64;  // $0  (fold accumulator)
 
 // ---------------------------------------------------------------------------
 // Token kind values  (stored as value of KIND field in TokenDecl)
 // ---------------------------------------------------------------------------
 
-pub const TOKEN_LITERAL: i32 = 30i32;  // "keyword"
-pub const TOKEN_REGEX:   i32 = 31i32;  // /pattern/
-pub const TOKEN_SKIP:    i32 = 32i32;  // %skip
+pub const TOKEN_LITERAL: i64 = 30i64;  // "keyword"
+pub const TOKEN_REGEX:   i64 = 31i64;  // /pattern/
+pub const TOKEN_SKIP:    i64 = 32i64;  // %skip
 
 // ---------------------------------------------------------------------------
 // Associativity values  (stored as value of ASSOC field in PrecLevel)
 // ---------------------------------------------------------------------------
 
-pub const ASSOC_LEFT:  i32 = 40i32;
-pub const ASSOC_RIGHT: i32 = 41i32;
-pub const ASSOC_NONE:  i32 = 42i32;
+pub const ASSOC_LEFT:  i64 = 40i64;
+pub const ASSOC_RIGHT: i64 = 41i64;
+pub const ASSOC_NONE:  i64 = 42i64;

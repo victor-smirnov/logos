@@ -9,18 +9,18 @@
 // a sibling field handed to a call.
 package bc_idxbase_disjoint_field;
 
-struct S { arr: [i64; 3], n: u64, k: u64 }
+struct S { arr: [i64; 3], n: usize, k: usize }
 
-fn bump(p: &mut u64) -> u64 { *p = *p + 1u64; return *p - 1u64; }
+fn bump(p: &mut usize) -> usize { *p = *p + 1; return *p - 1; }
 
 fn sibling_write() -> i64 {
-    let mut s: S = S { arr: [1i64, 2i64, 3i64], n: 1u64, k: 0u64 };
-    let z: i64 = s.arr[{ s.k = 7u64; s.n }];
+    let mut s: S = S { arr: [1i64, 2i64, 3i64], n: 1, k: 0 };
+    let z: i64 = s.arr[{ s.k = 7; s.n }];
     return z + (s.k as i64);
 }
 
 fn sibling_mut_ref() -> i64 {
-    let mut s: S = S { arr: [1i64, 2i64, 3i64], n: 1u64, k: 0u64 };
+    let mut s: S = S { arr: [1i64, 2i64, 3i64], n: 1, k: 0 };
     let z: i64 = s.arr[bump(&mut s.n)];
     return z + (s.n as i64);
 }

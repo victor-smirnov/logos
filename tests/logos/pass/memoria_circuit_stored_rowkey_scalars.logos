@@ -1,0 +1,74 @@
+// memoria_circuit_stored_rowkey_scalars — ADR 0039 M8 / ADR 0059 R5: a circuit
+// is stored when its rows have a row codec, asked as `RowKey` (the codec's own
+// impls), not a list of names. Rows of u8, u16 and isize, which the codec
+// encodes and the old name list left out, and an f64 (held F64Data): the
+// circuit ticks in a heap store,
+// and a new circuit opened from the last snapshot equals the plain circuit.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.lcm.canon.zset;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.boxed;
+use logos.mem.sync;
+use logos.mem.string;
+use logos.mem.collections.vec;
+use logos.mem.collections.zset;
+use logos.mem.collections.rowkey;
+use logos.std.wql.wql;
+use logos.std.wql.el;
+use logos.lang.option;
+use logos.lang.result;
+use logos.std.io;
+use logos.std.fmt;
+
+container ZRows { kind ordered_map; entry { key: str, val: i64 } measure max(key); }
+
+pub struct W { a: u8, b: u16, c: isize, f: f64 }
+
+pub deem w(ws: &[W]) { from ws r where r.b > 1u16 select (r.a, r.b, r.c, r.f) }
+
+fn step_in<C: StoredCircuit>(s: &Rc<dyn Snapshot>, first: bool, c: &mut C, d: &C::Tick) -> bool {
+    if first {
+        let mut z = create_ctr::<typeof(ZRows)>(s, 1u64).unwrap();
+        return match circuit_tick::<C, _>(c, d, &mut z) { Result::Ok(_) => true, Result::Err(_) => false };
+    }
+    let mut z = open_ctr::<typeof(ZRows)>(s, 1u64).unwrap();
+    return match circuit_tick::<C, _>(c, d, &mut z) { Result::Ok(_) => true, Result::Err(_) => false };
+}
+
+fn delta(i: u64) -> WDeltaIn {
+    let mut d: WDeltaIn = WDeltaIn::new();
+    let r: W = W { a: (i * 7u64 % 256u64) as u8, b: (i % 5u64) as u16, c: (i as isize) - 3isize, f: (i as f64) * 0.5f64 };
+    d.ws.insert(w_row_ws(&r), 1i64);
+    if i > 2u64 {
+        let o: W = W { a: ((i - 2u64) * 7u64 % 256u64) as u8, b: ((i - 2u64) % 5u64) as u16, c: ((i - 2u64) as isize) - 3isize, f: ((i - 2u64) as f64) * 0.5f64 };
+        d.ws.insert(w_row_ws(&o), -1i64);
+    }
+    return d;
+}
+
+fn main() -> i32 {
+    let mut plain: WCircuit = WCircuit::new();
+    let mut held: WCircuit = WCircuit::new();
+    let mut st: Arc<MemoryStore> = store_new();
+    let mut ok: bool = true;
+    let mut i: u64 = 0u64;
+    while i < 8u64 {
+        match plain.step(&delta(i)) { Result::Ok(_) => { } Result::Err(_) => { println!("plain step failed"); return 1i32; } }
+        let s: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+        if !step_in::<WCircuit>(&s, i == 0u64, &mut held, &delta(i)) { ok = false; }
+        s.commit().unwrap();
+        i = i + 1u64;
+    }
+    let head: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let z = open_ctr::<typeof(ZRows)>(&head, 1u64).unwrap();
+    let mut fresh: WCircuit = WCircuit::new();
+    let opened: bool = match circuit_open::<WCircuit, _>(&mut fresh, &z) { Result::Ok(b) => b, Result::Err(_) => false };
+    println!("ticks {}", ok && held.snapshot().eq_zset(plain.snapshot()));
+    println!("opened {} {}", opened, fresh.snapshot().eq_zset(plain.snapshot()));
+    println!("rows {}", plain.snapshot().len());
+    return 0i32;
+}

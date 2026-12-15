@@ -1,0 +1,20 @@
+// Closed squeue let_trait_static_return_not_inferred_from_use (tier 3, rowed by ADR 0059 R6).
+// Was: (tier 3, `diag`). An untyped `let` bound to a trait's static constructor (`let b = Dk::dk(6i64);`, `Self`-returning) is not typed by its later use: `Self::A(a, b)` with A's second field `u8` is refused "E::A arg 1: expected u8, got i64". rustc 1.98.1 accepts the program (inference from the use site) and it exits 0.
+// Fixed: a receiver-less trait item's Self is the expectation, else an inference variable a later use solves, never the first argument's type nor a guess at the one bounded type parameter; with Self = T each argument is checked and coerced at its parameter (a `&mut` reborrowed). rustc 1.98.1: exit 0.
+package let_trait_static_return_not_inferred_from_use;
+pub trait Dk { fn dk(n: i64) -> Self; }
+impl Dk for i64 { fn dk(n: i64) -> i64 { return n; } }
+impl Dk for u8 { fn dk(n: i64) -> u8 { return n as u8; } }
+pub enum E { A(i64, u8) }
+impl E {
+    fn mk() -> E {
+        let a = Dk::dk(5i64);
+        let b = Dk::dk(6i64);
+        return Self::A(a, b);
+    }
+}
+fn main() -> i32 {
+    let e: E = E::mk();
+    match e { E::A(a, b) => { if a != 5i64 || b != 6u8 { return 1i32; } } }
+    return 0i32;
+}

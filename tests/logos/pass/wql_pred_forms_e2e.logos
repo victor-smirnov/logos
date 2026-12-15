@@ -21,13 +21,13 @@ pub deem eng_or_idle_ops(ps: &[Person]) { from ps p where p.dept == "eng" || (p.
 pub deem active_name_len(ps: &[Person]) { from ps p where p.active select (p.id, len(p.name)) order by p.id }
 
 fn show(v: &Vec<i64>) {
-    let mut i: i64 = 0i64;
-    while i < v.len() { if i > 0i64 { print!(" "); } print!("{}", v.get(i)); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < v.len() { if i > 0 { print!(" "); } print!("{}", v.get(i)); i = i + 1; }
     println!("");
 }
 fn show2(v: &Vec<(i64, i64)>) {
-    let mut i: i64 = 0i64;
-    while i < v.len() { if i > 0i64 { print!(" "); } print!("{}:{}", v.get(i).0, v.get(i).1); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < v.len() { if i > 0 { print!(" "); } print!("{}:{}", v.get(i).0, v.get(i).1); i = i + 1; }
     println!("");
 }
 fn main() -> i32 {

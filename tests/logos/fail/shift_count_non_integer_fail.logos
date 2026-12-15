@@ -1,0 +1,5 @@
+// A shift count of a non-integer type through the trait method: rustc's on_unimplemented sentence
+// (rustc 1.98.1 --edition 2021: E0277 "no implementation for `i64 << {float}`").
+package shift_count_non_integer_fail;
+use logos.lang.ops;
+fn main() -> i32 { let a: i64 = 5; let b = a.shl(1.0); return b as i32; }

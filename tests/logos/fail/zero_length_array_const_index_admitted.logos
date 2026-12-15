@@ -1,0 +1,9 @@
+// Closed squeue row zero_length_array_const_index_admitted (tier 2): `a[0]` with `a: [i64; 0]` compiled and trapped
+// at run time; the known-panics lint skipped every length 0, which is also a metaprogram intrinsic's unsized result.
+// rustc refuses it (unconditional_panic, deny by default). rustc 1.98.1 --edition 2021: error.
+package zero_length_array_const_index_admitted;
+fn main() -> i32 {
+    let a: [i64; 0] = [];
+    let x = a[0];
+    return x as i32 + 7;
+}

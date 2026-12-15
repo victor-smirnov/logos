@@ -1,0 +1,14 @@
+// Not E0453, as rustc: `deny` and `forbid` under a `forbid`, a level of another lint, and a level under a group's
+// `forbid` (a warning, and it applies). rustc 1.98.1 --edition 2024 under `#![deny(unused_must_use)]`: compiles
+// (two forbidden_lint_groups warnings), exit 0, the output below.
+#![forbid(unused_must_use)]
+package lint_forbid_controls;
+use logos.std.fmt;
+fn r(x: i32) -> Result<i32, i32> { if x > 0 { return Ok(x); } return Err(x); }
+#[deny(unused_must_use)]
+fn a() -> i32 { let _ = r(1); return 1; }
+#[forbid(unused_must_use, unused)]
+fn b() -> i32 { #[allow(dead_code)] let x = 2; return x; }
+#[forbid(nonstandard_style)]
+fn c() -> i32 { #[allow(non_snake_case)] let X = 3; return X; }
+fn main() -> i32 { println!("{} {} {}", a(), b(), c()); return 0; }

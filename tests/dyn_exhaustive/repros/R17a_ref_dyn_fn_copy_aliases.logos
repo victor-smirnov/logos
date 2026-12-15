@@ -1,0 +1,13 @@
+package dynx;
+use logos.mem.boxed; use logos.std.fmt; use logos.mem.collections.vec;
+use logos.lang.rc; use logos.mem.sync; use logos.lang.mem; use logos.mem.string;
+use logos.lang.option; use logos.lang.iter;
+fn main() {
+    let a = 1i64; let b = 2i64;
+    let c1 = move |x: i64| -> i64 { return x + a; };
+    let c2 = move |x: i64| -> i64 { return x + b; };
+    let mut h: &dyn Fn(i64) -> i64 = &c1;
+    let old = h;
+    h = &c2;
+    println!("{} {}", old(10), h(10));
+}

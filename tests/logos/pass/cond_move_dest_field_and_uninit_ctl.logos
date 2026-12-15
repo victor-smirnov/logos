@@ -37,8 +37,8 @@ fn ctlUninit() {
     k = a;
     pr("k=%ld ", k.n);
 }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     ps("F "); ctlField();  ps("\n");
     ps("U "); ctlUninit(); ps("\n");
     return 0;
-}
+} }

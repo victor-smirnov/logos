@@ -76,6 +76,8 @@ struct Keep { inner: Manual }
 // ── module static used to demonstrate shadowing-by-binding ─────────────────
 static SHADOW: i64 = 100i64;
 
+fn shadow_param<const SHADOW: i64>() -> i64 { return SHADOW; }
+
 fn main() -> i64 {
 
     // @rule item.fn.param-drop-epilogue
@@ -126,7 +128,7 @@ fn main() -> i64 {
     // @rule item.union.max-of-fields-layout-unsafe-read
     // Union layout = round_up(max field size, max align) = 8; a field read
     // requires an enclosing `unsafe`.
-    if sizeof::<U>() != 8i64 { return 12; }
+    if sizeof::<U>() != 8 { return 12; }
     let u: U = U { b: 42i64 };
     if unsafe { u.b } != 42i64 { return 13; }
 
@@ -157,10 +159,9 @@ fn main() -> i64 {
     if unsafe { DROPS } != 6i64 { return 19; }
 
     // @rule item.static.shadowing-by-binding
-    // A local binding of the same name shadows the module static: SHADOW
-    // here refers to the local (200), not the static (100).
-    let SHADOW: i64 = 200i64;
-    if SHADOW != 200i64 { return 20; }
+    // A `let SHADOW` is refused (E0530, as rustc); a const-generic parameter
+    // of the same name shadows the module static inside its fn.
+    if shadow_param::<200i64>() != 200i64 { return 20; }
 
     return 0;
 }

@@ -1,0 +1,22 @@
+// A `let` annotated `'static` takes 'static data (rustc): literals, a
+// static, another 'static place. The refused twins store a parameter's
+// borrow (fail/static_annotated_{local,tup,arr}_store_fail). A named
+// region (`&'a str`) takes the parameter. Stdout from rustc 1.98.1.
+package static_annotated_local_takes_static;
+use logos.std.fmt;
+use logos.mem.string;
+
+static GREETING: &str = "hello";
+fn pick<'a>(s: &'a String) -> &'a str { let x: &'a str = s.as_str(); return x; }
+
+fn main() {
+    let x: &'static str = "lit";
+    let mut t: (i64, &'static str) = (1, "");
+    t.1 = GREETING;
+    let mut a: [&'static str; 2] = ["", ""];
+    a[0] = x;
+    a[1] = t.1;
+    let s = String::from("owned");
+    let p = pick(&s);
+    println!("{} {} {} {} {}", x, t.1, a[0], a[1], p);
+}

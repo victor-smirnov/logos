@@ -1,0 +1,16 @@
+// ADR 0056 R2a: the stdlib's `#[linkage = "weak"]` shims are admitted (logos.lang.mem), and a user
+// package reaches them through logos.lang.alloc's free fns; the twin of
+// fail/attr_linkage_user_package_fail, which writes the attribute itself. Expected stdout is rustc 1.98.1's.
+package attr_linkage_stdlib_shims_admit;
+use logos.std.fmt;
+use logos.lang.alloc;
+
+fn main() {
+    unsafe {
+        let l = Layout::from_size_align(24, 8).unwrap();
+        let p = alloc_zeroed(l) as *mut u64;
+        *p.add(2) = 41;
+        println!("{} {}", *p.add(0), *p.add(2) + 1);
+        dealloc(p as *mut u8, l);
+    }
+}

@@ -6,35 +6,35 @@
 package method_where_bound_body;
 
 pub trait ByteView {
-    fn view_len(self: &Self) -> i64;
+    fn view_len(self: &Self) -> usize;
 }
 impl ByteView for str {
-    fn view_len(self: &str) -> i64 { return self.len(); }
+    fn view_len(self: &str) -> usize { return self.len(); }
 }
 impl<E: Copy> ByteView for [E] {
-    fn view_len(self: &[E]) -> i64 { return self.len() * sizeof::<E>(); }
+    fn view_len(self: &[E]) -> usize { return self.len() * sizeof::<E>(); }
 }
 
-pub struct Holder<T: ?Sized> { total: i64 }
+pub struct Holder<T: ?Sized> { total: usize, _t: PhantomData<T> }
 
 impl<T: ?Sized> Holder<T> {
-    pub fn add(self: &mut Holder<T>, src: &T) -> i64 where T: ByteView {
+    pub fn add(self: &mut Holder<T>, src: &T) -> usize where T: ByteView {
         self.total = self.total + src.view_len();   // trait method on &T
         return self.total;
     }
     /// A method WITHOUT the where-bound coexists (no bleed-through).
-    pub fn total(self: &Holder<T>) -> i64 { return self.total; }
+    pub fn total(self: &Holder<T>) -> usize { return self.total; }
 }
 
 fn main() -> i32 {
-    let mut hs: Holder<str> = Holder::<str> { total: 0i64 };
-    if hs.add("hello") != 5i64 { return 1i32; }
-    if hs.add("ab") != 7i64 { return 2i32; }
-    if hs.total() != 7i64 { return 3i32; }
+    let mut hs: Holder<str> = Holder::<str> { total: 0, _t: PhantomData {} };
+    if hs.add("hello") != 5 { return 1i32; }
+    if hs.add("ab") != 7 { return 2i32; }
+    if hs.total() != 7 { return 3i32; }
 
     let arr: [u32; 3] = [1u32, 2u32, 3u32];
     let sl: &[u32] = &arr;
-    let mut hb: Holder<[u32]> = Holder::<[u32]> { total: 0i64 };
-    if hb.add(sl) != 12i64 { return 4i32; }
+    let mut hb: Holder<[u32]> = Holder::<[u32]> { total: 0, _t: PhantomData {} };
+    if hb.add(sl) != 12 { return 4i32; }
     return 0i32;
 }

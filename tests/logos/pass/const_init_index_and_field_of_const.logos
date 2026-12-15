@@ -1,0 +1,23 @@
+// A const's initializer reads a place off another const: an index (`T[1]`, `A[I]` by a const usize,
+// `TU.1[1]`), a field (`PP.a`, `PP.b`), a tuple element. Was refused as no constant expression. An
+// index runs at compile time (`metacall`): a bounds failure is an error of the const's evaluation.
+// rustc 1.98.1 --edition 2021: prints `bcd xyz 78`, exit 78.
+package const_init_index_and_field_of_const;
+use logos.std.fmt;
+pub struct P { a: i64, b: &'static str }
+const T: &[&str] = &["a", "bcd", "ef"];
+const A: [i64; 3] = [5, 6, 7];
+const I: usize = 2;
+const PP: P = P { a: 40, b: "xyz" };
+const TU: (i64, [u8; 2]) = (8, [9, 10]);
+const W: &str = T[1];
+const X: i64 = A[I] + A[0];
+const Y: i64 = PP.a;
+const Z: &str = PP.b;
+const V: u8 = TU.1[1];
+const N: usize = T[2].len();
+fn main() -> i32 {
+    let n = W.len() as i64 + X + Y + Z.len() as i64 + V as i64 + N as i64 + TU.0;
+    println!("{} {} {}", W, Z, n);
+    return n as i32;
+}

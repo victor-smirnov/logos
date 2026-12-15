@@ -1,0 +1,1 @@
+compound assignment to 'b': binary assignment operation `+=` cannot be applied to type `bool` (E0368)

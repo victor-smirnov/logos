@@ -18,7 +18,7 @@ unsafe fn new_node(val: i32, next: *mut Node) -> *mut Node {
     return n;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let n3: *mut Node = new_node(3, 0 as *mut Node);
     let n2: *mut Node = new_node(2, n3);
     let n1: *mut Node = new_node(1, n2);
@@ -33,4 +33,4 @@ unsafe fn main() -> i32 {
     free(n2 as *mut u8);
     free(n1 as *mut u8);
     return 0;
-}
+} }

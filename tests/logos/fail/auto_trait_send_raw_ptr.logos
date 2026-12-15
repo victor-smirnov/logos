@@ -13,7 +13,7 @@ fn transfer<T: Send>(val: T) -> i32 {
     return 42;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let ns: NotSend = NotSend { ptr: 0 as *mut i32 };
     return transfer::<NotSend>(ns);
-}
+} }

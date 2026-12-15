@@ -1,6 +1,6 @@
 // Owned holder handle (writ successor of DataOwn): the Held<T> couples the
 // object's lifetime to the holder Rc; reads stay valid as handles move around.
-package datatype_own;
+package datatype_own; use logos.lang.ops;
 use logos.lang.writ.container;
 use logos.lang.rc;
 
@@ -11,7 +11,7 @@ unsafe fn read_pt(held: &Held<Point>) -> i32 {
     return r.x + r.y;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let rc: Rc<Writ> = writ_rc(4096);
     let h: &Writ = rc.deref();
     let hp: *mut Writ = h as *const Writ as *mut Writ;
@@ -25,4 +25,4 @@ unsafe fn main() -> i32 {
     // Move the handle; the never-move object stays put.
     let own2: Held<Point> = own;
     return read_pt(&own2);   // 33
-}
+} }

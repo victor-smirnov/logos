@@ -8,7 +8,7 @@ fn main() -> i32 {
     let v: Vec<String> = vec![String::from("a"), String::from("bc")];
     if v.len() != 2 { return 1; }
     if v[1] != String::from("bc") { return 2; }
-    let n: i64 = 3;
+    let n: usize = 3;
     let r: Vec<String> = vec![String::from("z"); n];
     if r.len() != 3 { return 3; }
     if r[2] != String::from("z") { return 4; }

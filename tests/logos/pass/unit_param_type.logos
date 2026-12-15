@@ -1,0 +1,27 @@
+// `()` is a first-class value type, as in Rust: a unit parameter, return and
+// local are zero-size. The parameter takes no LLVM argument, so the ones
+// after it bind (and are passed) by the shifted slot. The calls below must
+// not be dropped: each one is observed through its effect.
+package unit_param_type;
+use logos.std.io;
+use logos.std.fmt;
+struct S { n: i32 }
+impl S { fn put(self: &mut S, _u: (), by: i32) { self.n = self.n + by; } }
+fn helper(x: ()) -> () { return x; }
+fn mid(a: i32, u: (), b: i32) -> i32 { let _v: () = u; return a * 10 + b; }
+fn id<T>(x: T) -> T { return x; }
+fn bump(n: &mut i32, _u: ()) { *n = *n + 10i32; }
+fn main() -> i32 {
+    helper(());
+    let r: () = helper(());
+    let r2 = id(r);
+    let _r3: () = id::<()>(r2);
+    let mut s = S { n: 0i32 };
+    s.put((), 3i32);
+    s.put(r, 4i32);
+    let mut k = 0i32;
+    bump(&mut k, ());
+    bump(&mut k, helper(()));
+    println!("{} {} {}", mid(4i32, (), 2i32), s.n, k);
+    return 7i32;
+}

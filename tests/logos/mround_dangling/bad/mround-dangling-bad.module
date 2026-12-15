@@ -1,0 +1,8 @@
+module mround-dangling-bad
+id mround_dangling_bad_fixture
+version 0.1
+root tests/logos/mround_dangling/bad/
+depends logos-lang
+depends logos-mem
+depends logos-lcm
+depends logos-std

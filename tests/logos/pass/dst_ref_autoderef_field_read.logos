@@ -1,0 +1,34 @@
+// squeue dst_unsize_in_some_arg_refused, found by its battery: a field read through a reference to a custom-DST
+// reference — `x.a` with `x: &&S<dyn Tr>`, `&&&S<dyn Tr>`, `&Box<S<dyn Tr>>`, `&mut &mut S<dyn Tr>` and
+// `&mut Box<S<dyn Tr>>` (written, and `x.t.set(..)` through it), a Vec element in a closure, an `Option` binder
+// of `&o` — was refused ("field read: receiver is not a struct (got &&S<dyn Tr>)"); Rust autoderefs to the
+// place. Expected = the stdout of rustc 1.98.1 --edition 2024.
+package dst_ref_autoderef_field_read;
+use logos.std.fmt; use logos.mem.collections.vec; use logos.mem.boxed;
+trait Tr { fn get(&self) -> i64; fn set(&mut self, k: i64); }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } fn set(&mut self, k: i64) { self.k = k; } }
+struct S<T: ?Sized> { a: i64, t: T }
+fn rr(x: &&S<dyn Tr>) -> i64 { return x.a + x.t.get(); }
+fn rrr(x: &&&S<dyn Tr>) -> i64 { return x.a + x.t.get(); }
+fn rb(x: &Box<S<dyn Tr>>) -> i64 { return x.a + x.t.get(); }
+fn rm(x: &mut &mut S<dyn Tr>) { x.a = x.a + 1000; x.t.set(9); }
+fn rbm(x: &mut Box<S<dyn Tr>>) { x.a = x.a + 2000; x.t.set(8); }
+fn main() {
+    let s1 = S { a: 100, t: D { k: 6 } };
+    let r1: &S<dyn Tr> = &s1;
+    let rr1 = &r1;
+    println!("rr {} {} {}", rr(&r1), rrr(&rr1), rr1.a);
+    let mut b: Box<S<dyn Tr>> = Box::new(S { a: 200, t: D { k: 7 } });
+    println!("rb {}", b.a);
+    rbm(&mut b);
+    println!("rbm {} {}", b.a, b.t.get());
+    let mut s2 = S { a: 300, t: D { k: 1 } };
+    let mut m: &mut S<dyn Tr> = &mut s2;
+    rm(&mut m);
+    println!("rm {} {}", m.a, m.t.get());
+    let v: Vec<&S<dyn Tr>> = vec![r1, r1];
+    println!("vec {} {}", v[0].a, v.iter().map(|x| x.a).sum::<i64>());
+    let o: Option<&S<dyn Tr>> = Some(r1);
+    if let Some(x) = &o { println!("opt {}", x.a + x.t.get()); }
+}

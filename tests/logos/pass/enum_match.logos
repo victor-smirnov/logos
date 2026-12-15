@@ -18,7 +18,7 @@ fn color_code(c: i32) -> i32 {
     return result;
 }
 
-pub unsafe fn main() -> i32 {
+pub fn main() -> i32 { unsafe {
     // A fieldless enum's discriminant is read with `as` (Rust: no implicit coercion)
     let n: i32 = Direction::North as i32;
     let s: i32 = Direction::South as i32;
@@ -41,4 +41,4 @@ pub unsafe fn main() -> i32 {
 
     // ok=1, ccode=2 → return 3
     return ok + ccode;
-}
+} }

@@ -1,0 +1,27 @@
+// ADR 0047 R9: an indexed trait-object element is a mutable use (IndexMut) when its
+// method takes `&mut self` or when it is called as `FnMut` (rustc 1.98.1).
+package a47_r9_index_mut_dyn_element;
+use logos.mem.boxed; use logos.std.fmt; use logos.mem.collections.vec;
+use logos.lang.rc; use logos.mem.sync; use logos.lang.mem;
+trait Tr { fn bump(&mut self) -> i64; }
+struct S { n: i64 }
+impl Tr for S { fn bump(&mut self) -> i64 { self.n = self.n + 1; return self.n; } }
+struct W<'a> { h: &'a mut dyn FnMut(i64) -> i64 }
+fn main() {
+    let mut s1 = S { n: 1 };
+    let mut s2 = S { n: 10 };
+    let mut v: Vec<&mut dyn Tr> = vec![&mut s1, &mut s2];
+    println!("{} {}", v[0].bump(), v[1].bump());
+    let mut a: [&mut dyn Tr; 1] = [v.pop().unwrap()];
+    println!("{}", a[0].bump());
+    let mut k = 0i64;
+    let mut c1 = move |x: i64| -> i64 { k = k + 1; return x + k; };
+    let mut fs: Vec<&mut dyn FnMut(i64) -> i64> = vec![&mut c1];
+    println!("{} {}", (fs[0])(3), (fs[0])(3));
+    let mut bs: Vec<Box<dyn FnMut(i64) -> i64>> = vec![Box::new(move |x: i64| -> i64 { k = k + 10; return x + k; })];
+    println!("{} {}", (bs[0])(1), (bs[0])(1));
+    let mut j = 0i64;
+    let mut c2 = move |x: i64| -> i64 { j = j + 100; return x + j; };
+    let mut ws: Vec<W> = vec![W { h: &mut c2 }];
+    println!("{} {}", (ws[0].h)(1), (ws[0].h)(1));
+}

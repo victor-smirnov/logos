@@ -1,0 +1,10 @@
+dna: size 7, counts 3 2 1 1
+dna: access(4) 0, rank(5, 0) 2, select(1, 1) 6, select(3, 1) -1
+dna: count(3) 3, select(3, 2) 5
+dna: size 6, access(0) 3, rank(6, 0) 2, check true
+dna: reopened read-only, size 6
+bytes: size 20000, count(0) 79, count(1) 78, select(0, 78) 19968, rank(20000, 0) 79, branched true
+bytes: 300 edits, 0 mismatches
+revert: written in the fork, size 5, count(3) 2
+revert: back to the parent, size 7, count(3) 3, access(2) 2, check true
+revert: created in the fork, reverted: size 0, then 1

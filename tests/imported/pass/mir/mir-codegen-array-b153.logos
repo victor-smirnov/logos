@@ -12,10 +12,10 @@ fn into_inner() -> [u64; 8] {
 
 fn main() -> i32 {
     let a = into_inner();
-    let mut i: u64 = 0u64;
-    while i < 8u64 {
+    let mut i: usize = 0;
+    while i < 8 {
         if a[i] != 30u64 { return 1; }
-        i = i + 1u64;
+        i = i + 1;
     }
     return 0;
 }

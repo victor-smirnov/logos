@@ -1,0 +1,9 @@
+// Closed squeue row float_literal_variable_refused (tier 3): `let x = 4.5; let y: f32 = x;` was refused "expected
+// f32, got f64". An unsuffixed float literal is a `{float}` variable, solved by f32 / f64 only and f64 at the end
+// of the fn; the later use makes it f32. rustc 1.98.1 --edition 2021: exit 4.
+package float_literal_variable_refused;
+fn main() -> i32 {
+    let x = 4.5;
+    let y: f32 = x;
+    return y as i32;
+}

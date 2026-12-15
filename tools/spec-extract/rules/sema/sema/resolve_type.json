@@ -120,12 +120,11 @@
     {
       "id": "type.dyn.fn-family-is-closure",
       "domain": "type",
-      "title": "dyn Fn/FnMut/FnOnce resolves to Closure",
-      "statement": "`dyn Fn(P...) -> R`, `dyn FnMut(...)`, `dyn FnOnce(...)` resolve directly to the Closure type {fn_ptr, env_ptr}; there is no distinct Fn-trait-object vtable layer.",
+      "title": "dyn Fn/FnMut/FnOnce is a trait object of the Fn traits",
+      "statement": "`dyn Fn(P...) -> R`, `dyn FnMut(...)`, `dyn FnOnce(...)` resolve to the trait object (`TraitObject`; `UnsizedDyn` as a bare pointee) of the lang trait `Fn<P...>` / `FnMut<P...>` / `FnOnce<P...>` with the binding `Output = R` (`Output` is `FnOnce`'s), as Rust's `dyn Fn<(P...,), Output = R>`. Every handle of one (`&`, `&mut`, `*const`, `*mut`, `Box`, and the `inner` of `Rc`/`Arc`) is the 16-byte `{data, vtable}` pair; the vtable has Rust's header and the Fn-family methods (`layout.dyn.vtable-header-drop-size-align`). Closure literals, fn items and fn pointers are its implementors (`trait.closure.fn-family-auto-impl`); a call through the object goes through its vtable slot, and a `Box<dyn FnOnce>` is consumed by the call for every receiver form. `+ Send` / `+ Sync` are the object's bits, checked at the unsize as for any trait object. The id is historical: until ADR 0052 R5b the object was the closure pair.",
       "evidence": [
         "src/compiler/sema.cpp#L5928-L5952"
-      ],
-      "divergence": "A10"
+      ]
     },
     {
       "id": "type.dyn.unknown-trait-error",
@@ -189,8 +188,8 @@
     {
       "id": "type.closure-type.params-ret",
       "domain": "type",
-      "title": "Closure type literal",
-      "statement": "A closure type literal resolves to Closure with the listed parameter types and a return type defaulting to unit/void when absent.",
+      "title": "Closure type literal (refused)",
+      "statement": "The written closure type `|T, ..| -> R` parses (the grammar is a superset of Rust's) and is refused, as in Rust, which has no such type: the diagnostic names `Box<dyn Fn(T, ..) -> R>`, `impl Fn(T, ..) -> R` and a generic `F: Fn(T, ..) -> R` (ADR 0052 D7).",
       "evidence": [
         "src/compiler/sema.cpp#L6067-L6082"
       ]

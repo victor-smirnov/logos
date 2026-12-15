@@ -1,0 +1,84 @@
+// logos.mem.bt.device — the DEVICE layer of the block level (ADR 0040 layer 5):
+// blocks in and out by POSITION, and a durability barrier. A device knows
+// nothing of blocks, ids, snapshots or allocation: those are the store's
+// (layer 3). It assumes no OS (E3): a RAM region is one device, an LCM device
+// with no OS another; the file device (B3) is std's, beside the OS file it
+// wraps (`logos.std.io.fs`, FileDevice).
+//
+// Residency is not the device's: the store's cache (layer 4, B4) holds the
+// copies of the blocks in memory and moves them in and out through `read`
+// and `write`.
+package logos.mem.bt.device;
+
+use logos.lang.mem;              // copy_bytes — the segments
+use logos.lang.alloc;
+use logos.mem.collections.vec;   // Vec — the segment table
+
+/// A block device: a growable array of bytes addressed by position, made of
+/// SEGMENTS of `segment()` bytes. Nothing the store places crosses a segment
+/// boundary.
+pub trait BlockDevice {
+    /// The segment size in bytes (a power of two).
+    fn segment(self: &Self) -> u64;
+    /// The device size in bytes (a whole number of segments).
+    fn size(self: &Self) -> u64;
+    /// Append one segment; false when the device cannot grow.
+    fn grow(self: &mut Self) -> bool;
+    /// Copy `len` bytes at `pos` into `dst` (within one segment).
+    fn read(self: &mut Self, pos: u64, dst: &mut [u8]) -> bool;
+    /// Copy `len` bytes from `src` to `pos` (within one segment).
+    fn write(self: &mut Self, pos: u64, src: &[u8]) -> bool;
+    /// Every write issued before the barrier is durable before any write
+    /// issued after it.
+    fn barrier(self: &mut Self) -> bool;
+}
+
+/// The RAM device: segments of heap memory. Its barrier orders nothing because
+/// nothing outlives the process.
+pub struct RamDevice {
+    seg: u64,
+    segs: Vec<u64>,      // segment base addresses, in position order
+}
+
+pub fn ram_device_new(segment: u64) -> RamDevice {
+    return RamDevice { seg: segment, segs: Vec::<u64>::new() };
+}
+
+impl BlockDevice for RamDevice {
+    fn segment(self: &RamDevice) -> u64 { return self.seg; }
+    fn size(self: &RamDevice) -> u64 { return (self.segs.len() as u64) * self.seg; }
+    fn grow(self: &mut RamDevice) -> bool {
+        let p: *mut u8 = unsafe { alloc(ram_segment_layout(self.seg)) };
+        if p == (0 as *mut u8) { return false; }
+        self.segs.push(p as u64);
+        return true;
+    }
+    fn read(self: &mut RamDevice, pos: u64, dst_s: &mut [u8]) -> bool { let dst: *mut u8 = dst_s.as_mut_ptr(); let len: u64 = dst_s.len() as u64;
+        if pos + len > self.size() { return false; }
+        unsafe { copy_bytes(dst, ram_at(self, pos) as *const u8, len as usize); }
+        return true;
+    }
+    fn write(self: &mut RamDevice, pos: u64, src_s: &[u8]) -> bool { let src: *const u8 = src_s.as_ptr(); let len: u64 = src_s.len() as u64;
+        if pos + len > self.size() { return false; }
+        unsafe { copy_bytes(ram_at(self, pos), src, len as usize); }
+        return true;
+    }
+    fn barrier(self: &mut RamDevice) -> bool { return true; }
+}
+
+// A segment: `segment` bytes at malloc's alignment, which the blocks in it rely on.
+fn ram_segment_layout(segment: u64) -> Layout {
+    unsafe { return Layout::from_size_align_unchecked(segment as usize, 16); }
+}
+
+fn ram_at(d: &RamDevice, pos: u64) -> *mut u8 {
+    return (d.segs.get((pos / d.seg) as usize) + pos % d.seg) as *mut u8;
+}
+
+impl Drop for RamDevice {
+    fn drop(self: &mut RamDevice) {
+        let n: usize = self.segs.len();
+        let mut i: usize = 0;
+        while i < n { unsafe { dealloc(self.segs.get(i) as *mut u8, ram_segment_layout(self.seg)); } i = i + 1; }
+    }
+}

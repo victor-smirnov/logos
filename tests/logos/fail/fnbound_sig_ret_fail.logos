@@ -10,9 +10,9 @@ use logos.mem.collections.vec;
 
 fn wrong_ret(x: &i64) -> i64 { return *x; }
 
-unsafe fn main() -> i32 {
-    let mut s: Vec<i64> = vec_new::<i64>();
+fn main() -> i32 { unsafe {
+    let mut s: Vec<i64> = Vec::<i64>::new();
     let mut it: VecIntoIter<i64> = s.into_iter();
     let m: Option<i64> = it.find::<fn(&i64) -> i64>(wrong_ret);
     return 0i32;
-}
+} }

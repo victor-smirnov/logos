@@ -1,0 +1,10 @@
+package dynx;
+use logos.mem.boxed; use logos.std.fmt; use logos.mem.collections.vec;
+use logos.lang.rc; use logos.mem.sync; use logos.lang.mem; use logos.mem.string;
+use logos.lang.option; use logos.lang.iter;
+trait Tr { type Out; fn get(&self) -> Self::Out; }
+struct S { n: i64 }
+impl Tr for S { type Out = i64; fn get(&self) -> i64 { return self.n; } }
+impl<T: Tr<Out = i64> + ?Sized> Tr for Box<T> { type Out = i64; fn get(&self) -> i64 { return (**self).get() + 1000; } }
+fn g2<T: Tr<Out = i64>>(t: &T) -> i64 { return t.get(); }
+fn main() { let b: Box<dyn Tr<Out = i64>> = Box::new(S { n: 1 }); println!("{}", g2(&b)); }

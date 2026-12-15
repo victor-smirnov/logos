@@ -21,10 +21,10 @@ pub type Legend = CtrClass<LegendCfg>;
 
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let mut s0: Arc<dyn Snapshot> = store_fork_arc(&mut store);
-    let mut m = create_ctr::<Legend>(&mut s0, 1u64);
+    let mut s0: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut m = create_ctr::<Legend>(&mut s0, 1u64).unwrap();
     let mut k: u64 = 0u64;
-    while k < 1000u64 { m.insert(k, k + 7u64); k = k + 1u64; }
+    while k < 1000u64 { m.insert(k, k + 7u64).unwrap(); k = k + 1u64; }
     let mut bad: u64 = 0u64;
     k = 0u64;
     while k < 1000u64 {
@@ -45,9 +45,9 @@ fn main() -> i32 {
         k = k + 250u64;
     }
     if m.seek(1000u64).valid() { bad = bad + 1u64; }   // past the end: invalid, no trap
-    s0.commit();
+    s0.commit().unwrap();
     // open_ctr on the same snapshot sees the same container.
-    let m2 = open_ctr::<Legend>(&mut s0, 1u64);
+    let m2 = open_ctr::<Legend>(&mut s0, 1u64).unwrap();
     if m2.size() != 1000u64 { bad = bad + 1u64; }
     if m2.get_or(999u64, 0u64) != 999u64 + 7u64 { bad = bad + 1u64; }
     if bad != 0u64 { return 1i32; }

@@ -39,25 +39,25 @@ fn main() -> i32 {
         R { a: -8i64, b: 5i64, f: 1u8, s: 7i32, id: 2i64 },
     ];
     let a: Vec<(i64, i64, i64, i64, i64)> = ops(&rs[..]).unwrap();
-    if a.len() != 2i64 { return 1i32; }
-    let a0: (i64, i64, i64, i64, i64) = a.get(0i64);
+    if a.len() != 2 { return 1i32; }
+    let a0: (i64, i64, i64, i64, i64) = a.get(0);
     if a0.0 != 8i64 || a0.1 != 14i64 || a0.2 != 6i64 || a0.3 != 48i64 || a0.4 != 6i64 { return 2i32; }
-    let a1: (i64, i64, i64, i64, i64) = a.get(1i64);
+    let a1: (i64, i64, i64, i64, i64) = a.get(1);
     if a1.0 != 0i64 || a1.1 != -3i64 || a1.2 != -3i64 || a1.3 != -32i64 || a1.4 != -4i64 { return 3i32; }
     let b: Vec<i64> = prec(&rs[..]).unwrap();
     // 12 & 12 = 12, | 1 = 13;  -8 & 12 = 8, | 1 = 9
-    if b.len() != 2i64 || b.get(0i64) != 13i64 || b.get(1i64) != 9i64 { return 4i32; }
+    if b.len() != 2 || b.get(0) != 13i64 || b.get(1) != 9i64 { return 4i32; }
     let c: Vec<(u8, u8)> = bytes(&rs[..]).unwrap();
-    if c.len() != 2i64 || c.get(0i64).0 != 0xB0u8 || c.get(0i64).1 != 0x0Au8 || c.get(1i64).0 != 16u8 || c.get(1i64).1 != 0u8 { return 5i32; }
+    if c.len() != 2 || c.get(0).0 != 0xB0u8 || c.get(0).1 != 0x0Au8 || c.get(1).0 != 16u8 || c.get(1).1 != 0u8 { return 5i32; }
     let d: Vec<i32> = comp(&rs[..]).unwrap();
-    if d.len() != 2i64 || d.get(0i64) != -1i32 || d.get(1i64) != -8i32 { return 6i32; }
+    if d.len() != 2 || d.get(0) != -1i32 || d.get(1) != -8i32 { return 6i32; }
     let e: Vec<i64> = flagged(&rs[..]).unwrap();
-    if e.len() != 1i64 || e.get(0i64) != 2i64 { return 7i32; }
+    if e.len() != 1 || e.get(0) != 2i64 { return 7i32; }
     match wide(&rs[..], 64i64) { Result::Ok(_v) => { return 8i32; } Result::Err(_x) => { } }
     match wide(&rs[..], -1i64) { Result::Ok(_v) => { return 9i32; } Result::Err(_x) => { } }
     let f: Vec<i64> = wide(&rs[..], 63i64).unwrap();
-    if f.len() != 2i64 || f.get(0i64) != 0i64 { return 10i32; }
+    if f.len() != 2 || f.get(0) != 0i64 { return 10i32; }
     let g: Vec<i32> = signwrap(&rs[..]).unwrap();
-    if g.len() != 2i64 || g.get(0i64) != 0i32 || g.get(1i64) != -536870912i32 { return 11i32; }
+    if g.len() != 2 || g.get(0) != 0i32 || g.get(1) != -536870912i32 { return 11i32; }
     return 0i32;
 }

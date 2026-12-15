@@ -1,0 +1,11 @@
+// `&&dyn Sb` at `&dyn Su` is not an upcast (that is `&dyn Sb -> &dyn Su`): the
+// implementor is `&dyn Sb`, and nothing implements Su for it (rustc 1.98.1 E0277).
+// Logos admitted it as a supertrait upcast.
+package a47_ref_ref_dyn_not_upcast_fail;
+use logos.std.fmt; use logos.lang.rc; use logos.mem.sync; use logos.mem.boxed; use logos.mem.collections.vec;
+trait Su { fn a(&self) -> i64; }
+trait Sb: Su { fn b(&self) -> i64; }
+struct A { x: i64 }
+impl Su for A { fn a(&self) -> i64 { return self.x; } }
+impl Sb for A { fn b(&self) -> i64 { return 2; } }
+fn main() { let a = A { x: 1 }; let r: &dyn Sb = &a; let u: &dyn Su = &r; let _x = u.a(); }

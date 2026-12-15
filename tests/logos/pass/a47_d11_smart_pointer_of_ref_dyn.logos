@@ -1,0 +1,53 @@
+// ADR 0047 D11: a borrowed object as T in Box / Rc / Arc and as a ?Sized struct's last
+// field is a sized reference, never the unsized `dyn` tail: `Box::new(x)` at `Box<&dyn Tr>`
+// does not collapse to `Box<dyn Tr>`, `Rc<&dyn Tr>` / `Arc<&dyn Tr>` drop the reference
+// (not the referent), `W<&dyn Tr>` is not a DST (segfaulted). rustc 1.98.1 stdout.
+package a47_d11_smart_pointer_of_ref_dyn;
+use logos.std.fmt; use logos.lang.rc; use logos.mem.sync; use logos.mem.boxed; use logos.mem.collections.vec;
+trait Tr { fn get(&self) -> i64; fn bump(&mut self); }
+struct S { n: i64 }
+impl Tr for S { fn get(&self) -> i64 { return self.n; } fn bump(&mut self) { self.n = self.n + 1; } }
+impl Drop for S { fn drop(&mut self) { println!("drop S{}", self.n); } }
+struct W<T: ?Sized> { k: i64, t: T }
+fn wrap<T>(t: T) -> Box<T> { return Box::new(t); }
+fn wrap_rc<T>(t: T) -> Rc<T> { return Rc::new(t); }
+fn get_of<T: Tr + ?Sized>(t: &T) -> i64 { return t.get(); }
+fn main() {
+    let mut s = S { n: 7 };
+    {
+        let x: &dyn Tr = &s;
+        let b: Box<&dyn Tr> = Box::new(x);
+        let c = b.clone();
+        let r: Rc<&dyn Tr> = Rc::new(x);
+        let r2 = r.clone();
+        let a: Arc<&dyn Tr> = Arc::new(x);
+        println!("{} {} {} {} {} {}", b.get(), (**c).get(), r2.get(), Rc::strong_count(&r), a.get(), (**a).get());
+        let g = wrap(x);
+        let gr = wrap_rc(x);
+        let g2: Box<&dyn Tr> = wrap::<&dyn Tr>(x);
+        println!("{} {} {}", g.get(), get_of(&**gr), get_of(*g2));
+        let w: W<&dyn Tr> = W { k: 1, t: x };
+        let bw: Box<W<&dyn Tr>> = Box::new(W { k: 2, t: x });
+        let rw: Rc<W<&dyn Tr>> = Rc::new(W { k: 3, t: x });
+        println!("{} {} {}", w.t.get() + w.k, bw.t.get() + bw.k, rw.t.get() + rw.k);
+    }
+    {
+        let m: &mut dyn Tr = &mut s;
+        let mut bm: Box<&mut dyn Tr> = Box::new(m);
+        bm.bump();
+        (**bm).bump();
+        println!("{}", bm.get());
+    }
+    {
+        let m: &mut dyn Tr = &mut s;
+        let rm: Rc<&mut dyn Tr> = Rc::new(m);
+        println!("{}", rm.get());
+    }
+    {
+        let o: Box<dyn Tr> = Box::new(S { n: 3 });
+        let ro: Rc<Box<dyn Tr>> = Rc::new(o);
+        let ao: Arc<Box<dyn Tr>> = Arc::new(Box::new(S { n: 4 }));
+        println!("{} {}", ro.clone().get(), ao.get());
+    }
+    println!("end {}", s.n);
+}

@@ -26,7 +26,7 @@ fn divide(a: i32, b: i32) -> GRes<i32, i32> {
     return GRes::Ok(a / b);
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let r1 = divide(10, 2);
     let r2 = divide(10, 0);
     printi("%d\n", r1.unwrap_or(0));    // 5
@@ -34,4 +34,4 @@ unsafe fn main() -> i32 {
     if r1.is_ok() { print("ok\n"); }   // ok
     if !r2.is_ok() { print("err\n"); } // err
     return 0;
-}
+} }

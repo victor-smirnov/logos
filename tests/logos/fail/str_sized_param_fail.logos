@@ -1,0 +1,6 @@
+// Control for ADR 0055 R5b step 3: a type parameter binds `str` now, and an implicitly Sized one refuses it. rustc 1.98.1: E0277.
+package str_sized_param_fail;
+trait Nm { fn nm(&self) -> i64; }
+impl Nm for str { fn nm(&self) -> i64 { return 1; } }
+fn by_ref<T: Nm>(t: &T) -> i64 { return t.nm(); }
+fn main() { let s: &str = "abc"; let _n = by_ref(s); }

@@ -1,0 +1,23 @@
+// A promoted enum value whose payload is a fn pointer: `&Some(t)` (`Option<fn() -> i32>`, null niche), a
+// `&[E]` of a tagged enum with a fn variant, and the same in a computed const (A2). The enum's static
+// image lays its payload's words by byte; a fn item's address (`func.constant` cast to a pointer) was no
+// word the image took, and the promotion failed as an internal error.
+// rustc 1.98.1 --edition 2021: prints `7 15 7`, exit 29.
+package promoted_enum_fn_payload;
+use logos.std.fmt;
+fn t() -> i32 { return 7; }
+fn u(x: i32) -> i32 { return x * 3; }
+pub enum E { F(fn(i32) -> i32), N(i64), S(&'static str) }
+fn mk() -> &'static Option<fn() -> i32> { return &Some(t); }
+fn me() -> &'static [E] { return &[E::F(u), E::N(5), E::S("abcd")]; }
+fn mc() -> &'static [E] { return &[E::N(1), E::F(u)]; }
+const C: &[E] = mc();
+fn ev(e: &E) -> i64 { return match e { E::F(f) => f(2) as i64, E::N(n) => *n, E::S(s) => s.len() as i64 }; }
+fn main() -> i32 {
+    let a = match mk() { Some(f) => f() as i64, None => 9 };
+    let m = me();
+    let b = ev(&m[0]) + ev(&m[1]) + ev(&m[2]);
+    let c = ev(&C[0]) + ev(&C[1]);
+    println!("{} {} {}", a, b, c);
+    return (a + b + c) as i32;
+}

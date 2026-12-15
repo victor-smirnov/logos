@@ -1,0 +1,326 @@
+// logos.mem.writ.image_check — structural check of a Writ document image (ADR 0062
+// R7f; Writ/C++ writ::check_image, Hermes HermesCtr::check). The bytes may come from
+// anywhere — writ_from_bytes / writ_over_bytes say they are not validated — so every
+// read is bounds-checked before it is made. Checked: whole words; every Ref inside
+// the image past its type tag, 8-aligned unless a string; each object's body and out-of-line buffer
+// inside; size <= capacity; map keys and parameter names are strings; Pod codes
+// known; nesting within 4096 (shared objects and cycles legal, checked once). A type
+// code no layout here knows (a user datatype) goes to the hook, or is opaque and
+// legal. The fault — a path from the root `$` and a reason — is the one Writ/C++ gives
+// for the same bytes; the path steps are `[i]` array, `.key` map, `<k>` tiny map,
+// `(c)` row, `{i}` typed map, `.type`/`.params`/`.init`, `.name`/`.value`.
+
+package logos.mem.writ.image_check;
+
+use logos.lang.writ.anyval;     // WAny
+use logos.lang.ptr;             // byte_add
+use logos.lang.str;             // str_from_raw
+use logos.lang.option;
+use logos.lang.cmp;             // count_ones
+use logos.mem.string;           // String
+use logos.mem.collections.set;  // HashSet — objects already checked
+use logos.mem.writ.check;       // writ_check — Pod codes
+
+pub struct CheckFault { pub path: String, pub what: &'static str }
+
+// A user datatype's check: its type code, its first byte, the image bytes from it on;
+// Some(reason) refuses it.
+pub type TypeCheckHook = fn(u64, *const u8, i64) -> Option<&'static str>;
+
+const IC_MAX_DEPTH: i64 = 4096i64;
+const IC_NONE: i64 = -1i64;
+
+struct Ic {
+    base: *const u8,
+    size: i64,
+    hook: Option<TypeCheckHook>,
+    seen: HashSet<u64>,
+    path: String,
+    fault: Option<CheckFault>,
+}
+
+fn ic_u64(c: &Ic, off: i64) -> u64 {
+    let mut w: u64 = 0u64;
+    let mut i: i64 = 7i64;
+    while i >= 0i64 { w = (w << 8u64) | (unsafe { *c.base.byte_add((off + i) as usize) } as u64); i = i - 1i64; }
+    return w;
+}
+fn ic_byte(c: &Ic, off: i64) -> u8 { return unsafe { *c.base.byte_add(off as usize) }; }
+fn ic_in(c: &Ic, off: i64, n: u64) -> bool { return off >= 0i64 && off <= c.size && n <= ((c.size - off) as u64); }
+fn ic_target(c: &Ic, slot: i64, rel: i64) -> i64 {
+    let t: i64 = slot.wrapping_add(rel);
+    if t < 0i64 || t >= c.size { return IC_NONE; }
+    return t;
+}
+fn ic_fail(c: &mut Ic, what: &'static str) -> bool {
+    if c.fault.is_none() {
+        let mut p: String = String::new();
+        p.push_str("$");
+        p.push_str(c.path.as_str());
+        c.fault = Option::Some(CheckFault { path: p, what: what });
+    }
+    return false;
+}
+fn ic_body(c: &mut Ic, obj: i64, n: u64) -> bool { if ic_in(c, obj, n) { return true; } return ic_fail(c, "body out of bounds"); }
+// An out-of-line buffer: the relative pointer at `field`, `n` bytes; its offset, or IC_NONE after a fault.
+fn ic_buffer(c: &mut Ic, field: i64, n: u64) -> i64 {
+    if n == 0u64 { return 0i64; }
+    let rel: i64 = ic_u64(c, field) as i64;
+    if rel == 0i64 { ic_fail(c, "buffer out of bounds"); return IC_NONE; }
+    let t: i64 = ic_target(c, field, rel);
+    if t == IC_NONE || !ic_in(c, t, n) { ic_fail(c, "buffer out of bounds"); return IC_NONE; }
+    return t;
+}
+fn ic_child(c: &mut Ic, slot: i64, depth: i64, step: &str, num: i64) -> bool {
+    let keep: usize = c.path.len();
+    c.path.push_str(step);
+    if num >= 0i64 {
+        c.path.push_i64(num);
+        c.path.push_str(match step { "[" => "]", "<" => ">", "(" => ")", _ => "}" });
+    }
+    let ok: bool = ic_value(c, slot, depth + 1i64);
+    c.path.truncate(keep);
+    return ok;
+}
+// The length and the text offset of the string at `obj` (bounds already checked).
+fn ic_str_len(c: &Ic, obj: i64) -> (i64, u64) {
+    let first: u8 = ic_byte(c, obj);
+    if first < 249u8 { return (1i64, first as u64); }
+    let vl: i64 = 1i64 + ((first - 248u8) as i64);
+    let mut len: u64 = 0u64;
+    let mut i: i64 = 1i64;
+    while i < vl { len = len | ((ic_byte(c, obj + i) as u64) << (((i - 1i64) * 8i64) as u64)); i = i + 1i64; }
+    return (vl, len);
+}
+fn ic_is_string_at(c: &Ic, slot: i64) -> i64 {
+    let w: u64 = ic_u64(c, slot);
+    if w == 0u64 || (w & 1u64) == 1u64 { return IC_NONE; }
+    let t: i64 = ic_target(c, slot, w as i64);
+    if t == IC_NONE || t < 9i64 || ic_byte(c, t - 1i64) != 130u8 { return IC_NONE; }
+    return t;
+}
+
+fn ic_value(c: &mut Ic, slot: i64, depth: i64) -> bool {
+    let w: u64 = ic_u64(c, slot);
+    if w == 0u64 { return true; }
+    if (w & 1u64) == 1u64 {
+        if writ_check(WAny::Pod(w)) { return true; }
+        return ic_fail(c, "unknown pod code");
+    }
+    let t: i64 = ic_target(c, slot, w as i64);
+    if t == IC_NONE { return ic_fail(c, "ref out of bounds"); }
+    return ic_object(c, t, depth);
+}
+
+fn ic_object(c: &mut Ic, obj: i64, depth: i64) -> bool {
+    if depth > IC_MAX_DEPTH { return ic_fail(c, "nesting deeper than 4096"); }
+    if obj < 9i64 { return ic_fail(c, "tag out of bounds"); }
+    let b: u8 = ic_byte(c, obj - 1i64);
+    if b == 0u8 || b > 230u8 { return ic_fail(c, "unknown type code"); }
+    let mut code: u64 = b as u64;
+    if b > 222u8 {
+        let n: i64 = (b as i64) - 222i64;
+        if obj < 9i64 + n { return ic_fail(c, "tag out of bounds"); }
+        code = 0u64;
+        let mut i: i64 = 0i64;
+        while i < n { code = code | ((ic_byte(c, obj - 2i64 - i) as u64) << ((i * 8i64) as u64)); i = i + 1i64; }
+    }
+    if code != 130u64 && obj % 8i64 != 0i64 { return ic_fail(c, "misaligned ref"); }   // a string may sit at any byte
+    if !c.seen.insert(obj as u64) { return true; }             // shared or cyclic: checked once
+
+    if code == 130u64 {                                        // string
+        if !ic_in(c, obj, 1u64) { return ic_fail(c, "body out of bounds"); }
+        let first: u8 = ic_byte(c, obj);
+        if first >= 249u8 {
+            let vl: i64 = 1i64 + ((first - 248u8) as i64);
+            if vl > 9i64 || !ic_in(c, obj, vl as u64) { return ic_fail(c, "body out of bounds"); }
+        }
+        let (vl, len): (i64, u64) = ic_str_len(c, obj);
+        return ic_body(c, obj + vl, len);
+    }
+    if code == 26u64 || code == 27u64 || code == 30u64 || code == 31u64 { return ic_body(c, obj, 8u64); }
+    if code == 102u64 { return ic_body(c, obj, 16u64); }      // decimal
+    if code == 100u64 {                                        // array
+        if !ic_body(c, obj, 24u64) { return false; }
+        let n: u64 = ic_u64(c, obj);
+        let cap: u64 = ic_u64(c, obj + 8i64);
+        if n > cap { return ic_fail(c, "size past capacity"); }
+        if cap > (c.size as u64) / 8u64 { return ic_fail(c, "buffer out of bounds"); }
+        let d: i64 = ic_buffer(c, obj + 16i64, cap * 8u64);
+        if d == IC_NONE { return false; }
+        let mut i: u64 = 0u64;
+        while i < n { if !ic_child(c, d + (i as i64) * 8i64, depth, "[", i as i64) { return false; } i = i + 1u64; }
+        return true;
+    }
+    if code == 101u64 {                                        // map
+        if !ic_body(c, obj, 24u64) { return false; }
+        let n: i64 = ic_u64(c, obj) as i64;
+        let cap: i64 = ic_u64(c, obj + 8i64) as i64;
+        if n < 0i64 || cap < 0i64 || n > cap { return ic_fail(c, "size past capacity"); }
+        if (cap as u64) > (c.size as u64) / 16u64 { return ic_fail(c, "buffer out of bounds"); }
+        let d: i64 = ic_buffer(c, obj + 16i64, (cap as u64) * 16u64);
+        if d == IC_NONE { return false; }
+        let mut i: i64 = 0i64;
+        while i < cap {
+            let ks: i64 = d + i * 16i64;
+            if ic_u64(c, ks) != 0u64 {
+                let kt: i64 = ic_is_string_at(c, ks);
+                if kt == IC_NONE { return ic_fail(c, "map key not a string"); }
+                if !ic_object(c, kt, depth + 1i64) { return false; }
+                let (vl, len): (i64, u64) = ic_str_len(c, kt);
+                let key: &str = unsafe { str_from_raw(c.base.byte_add((kt + vl) as usize), len as usize) };
+                let mut step: String = String::new();
+                step.push_str(".");
+                step.push_str(key);
+                if !ic_child(c, ks + 8i64, depth, step.as_str(), -1i64) { return false; }
+            }
+            i = i + 1i64;
+        }
+        return true;
+    }
+    if code == 103u64 {                                        // ordered map
+        if !ic_body(c, obj, 32u64) { return false; }
+        let n: i64 = ic_u64(c, obj) as i64;
+        let cap: i64 = ic_u64(c, obj + 8i64) as i64;
+        if n < 0i64 || cap < 0i64 || n > cap { return ic_fail(c, "size past capacity"); }
+        if (cap as u64) > (c.size as u64) / 16u64 { return ic_fail(c, "buffer out of bounds"); }
+        let fl: u64 = ic_u64(c, obj + 24i64);
+        if fl > 1u64 { return ic_fail(c, "unknown ordered map flags"); }
+        let d: i64 = ic_buffer(c, obj + 16i64, (cap as u64) * 16u64);
+        if d == IC_NONE { return false; }
+        let mut pk: i64 = -1i64;        // the previous key's text offset and length
+        let mut pl: u64 = 0u64;
+        let mut i: i64 = 0i64;
+        while i < n {
+            let ks: i64 = d + i * 16i64;
+            if ic_u64(c, ks) == 0u64 { return ic_fail(c, "map key not a string"); }
+            let kt: i64 = ic_is_string_at(c, ks);
+            if kt == IC_NONE { return ic_fail(c, "map key not a string"); }
+            if !ic_object(c, kt, depth + 1i64) { return false; }
+            let (vl, len): (i64, u64) = ic_str_len(c, kt);
+            let key: &str = unsafe { str_from_raw(c.base.byte_add((kt + vl) as usize), len as usize) };
+            if (fl & 1u64) != 0u64 && pk >= 0i64 {
+                let prev: &str = unsafe { str_from_raw(c.base.byte_add(pk as usize), pl as usize) };
+                if prev.len() > key.len() || (prev.len() == key.len() && str_cmp(prev, key) >= 0i32) {
+                    return ic_fail(c, "ordered map keys not in jsonb order");
+                }
+            }
+            pk = kt + vl; pl = len;
+            let mut step: String = String::new();
+            step.push_str(".");
+            step.push_str(key);
+            if !ic_child(c, ks + 8i64, depth, step.as_str(), -1i64) { return false; }
+            i = i + 1i64;
+        }
+        return true;
+    }
+    if code == 98u64 {                                         // tiny map
+        if !ic_body(c, obj, 24u64) { return false; }
+        let h: u64 = ic_u64(c, obj);
+        let bm: u64 = h & ((1u64 << 52u64) - 1u64);
+        let cap: u64 = (h >> 52u64) & 63u64;
+        let n: u64 = (h >> 58u64) & 63u64;
+        if n > cap || (bm.count_ones() as u64) != n { return ic_fail(c, "size past capacity"); }
+        let d: i64 = ic_buffer(c, obj + 16i64, cap * 8u64);
+        if d == IC_NONE { return false; }
+        let mut pos: i64 = 0i64;
+        let mut k: u64 = 0u64;
+        while k < 52u64 {
+            if (bm & (1u64 << k)) != 0u64 {
+                if !ic_child(c, d + pos * 8i64, depth, "<", k as i64) { return false; }
+                pos = pos + 1i64;
+            }
+            k = k + 1u64;
+        }
+        return true;
+    }
+    if code >= 2101u64 && code <= 2110u64 {                    // typed array
+        if !ic_body(c, obj, 24u64) { return false; }
+        let n: u64 = ic_u64(c, obj);
+        let cap: u64 = ic_u64(c, obj + 8i64);
+        if n > cap { return ic_fail(c, "size past capacity"); }
+        let w: u64 = if code == 2101u64 || code == 2105u64 { 1u64 }
+                     else if code == 2102u64 || code == 2106u64 { 2u64 }
+                     else if code == 2103u64 || code == 2107u64 || code == 2109u64 { 4u64 } else { 8u64 };
+        if cap > (c.size as u64) / w { return ic_fail(c, "buffer out of bounds"); }
+        return ic_buffer(c, obj + 16i64, cap * w) != IC_NONE;
+    }
+    if code >= 3101u64 && code <= 3104u64 {                    // typed map
+        if !ic_body(c, obj, 32u64) { return false; }
+        let n: i64 = ic_u64(c, obj) as i64;
+        let cap: i64 = ic_u64(c, obj + 8i64) as i64;
+        if n < 0i64 || cap < 0i64 || n > cap { return ic_fail(c, "size past capacity"); }
+        let kw: u64 = if code == 3101u64 || code == 3102u64 { 4u64 } else { 8u64 };
+        if (cap as u64) > (c.size as u64) / 8u64 { return ic_fail(c, "buffer out of bounds"); }
+        if ic_buffer(c, obj + 16i64, (cap as u64) * kw) == IC_NONE { return false; }
+        let dv: i64 = ic_buffer(c, obj + 24i64, (cap as u64) * 8u64);
+        if dv == IC_NONE { return false; }
+        let mut i: i64 = 0i64;
+        while i < n { if !ic_child(c, dv + i * 8i64, depth, "{", i) { return false; } i = i + 1i64; }
+        return true;
+    }
+    if code == 4115u64 {                                       // typed value
+        if !ic_body(c, obj, 24u64) { return false; }
+        return ic_child(c, obj, depth, ".type", -1i64) && ic_child(c, obj + 8i64, depth, ".params", -1i64)
+            && ic_child(c, obj + 16i64, depth, ".init", -1i64);
+    }
+    if code == 127u64 {                                        // parameter
+        if !ic_body(c, obj, 16u64) { return false; }
+        if ic_is_string_at(c, obj) == IC_NONE {
+            c.path.push_str(".name");
+            return ic_fail(c, "parameter name not a string");
+        }
+        return ic_child(c, obj, depth, ".name", -1i64) && ic_child(c, obj + 8i64, depth, ".value", -1i64);
+    }
+    if code == 97u64 {                                         // row
+        if !ic_body(c, obj, 8u64) { return false; }
+        let a0: u64 = ic_u64(c, obj);
+        let span: i64 = ((a0 >> 48u64) & 65535u64) as i64;
+        let atoms: i64 = if span <= 48i64 { 1i64 } else { 1i64 + ((span - 48i64) + 63i64) / 64i64 };
+        if !ic_body(c, obj, (atoms * 8i64) as u64) { return false; }
+        let mut count: i64 = (a0 & 0x0000FFFFFFFFFFFFu64).count_ones() as i64;
+        let mut k: i64 = 1i64;
+        while k < atoms { count = count + (ic_u64(c, obj + k * 8i64).count_ones() as i64); k = k + 1i64; }
+        if !ic_body(c, obj, ((atoms + count) * 8i64) as u64) { return false; }
+        let mut pos: i64 = 0i64;
+        let mut col: i64 = 0i64;
+        while col < span {
+            let ak: i64 = if col < 48i64 { 0i64 } else { 1i64 + (col - 48i64) / 64i64 };
+            let bit: u64 = 1u64 << ((if col < 48i64 { col } else { (col - 48i64) % 64i64 }) as u64);
+            if (ic_u64(c, obj + ak * 8i64) & bit) != 0u64 {
+                if !ic_child(c, obj + (atoms + pos) * 8i64, depth, "(", col) { return false; }
+                pos = pos + 1i64;
+            }
+            col = col + 1i64;
+        }
+        return true;
+    }
+    if code >= 129u64 {                                        // a user datatype: the hook, or opaque
+        match c.hook {
+            Option::None => { return true; }
+            Option::Some(h) => {
+                match h(code, unsafe { c.base.byte_add(obj as usize) }, c.size - obj) {
+                    Option::None => { return true; }
+                    Option::Some(why) => { return ic_fail(c, why); }
+                }
+            }
+        }
+    }
+    return ic_fail(c, "unknown type code");
+}
+
+/// Checks a document image; None when it is sound, else where and why it is not.
+pub fn check_image(bytes: &[u8]) -> Option<CheckFault> { return check_image_hooked(bytes, Option::None); }
+
+/// The same, with a check for user datatypes (type codes no layout here knows).
+pub fn check_image_hooked(bytes: &[u8], hook: Option<TypeCheckHook>) -> Option<CheckFault> {
+    let n: i64 = bytes.len() as i64;
+    if n < 8i64 || n % 8i64 != 0i64 {
+        let mut p: String = String::new();
+        p.push_str("$");
+        return Option::Some(CheckFault { path: p, what: "image not whole words" });
+    }
+    let mut c: Ic = Ic { base: bytes.as_ptr(), size: n, hook: hook, seen: HashSet::new(), path: String::new(), fault: Option::None };
+    ic_value(&mut c, 0i64, 0i64);
+    return c.fault;
+}

@@ -29,7 +29,7 @@ pub fn wql_oracle_open(path: &str) -> i32 {
 
 fn wql_oracle_bytes(fd: i32, s: &str) {
     if fd < 0i32 { return; }
-    unsafe { write(fd, s.as_ptr(), s.len()); }
+    unsafe { write(fd, s.as_ptr(), s.len() as i64); }
 }
 
 pub fn wql_oracle_i64(fd: i32, v: i64) {
@@ -51,8 +51,8 @@ pub fn wql_oracle_u128(fd: i32, v: u128) {
     if x == 0u128 { d.push(48u8); }
     while x > 0u128 { d.push(48u8 + ((x % 10u128) as u8)); x = x / 10u128; }
     let mut b: String = String::new();
-    let mut i: i64 = d.len() - 1i64;
-    while i >= 0i64 { b.push_u8(d.get(i)); i = i - 1i64; }
+    let mut i: usize = d.len();
+    while i > 0 { i = i - 1; b.push_u8(d.get(i)); }
     wql_oracle_bytes(fd, unsafe { str_from_raw(b.as_ptr(), b.len()) });
 }
 
@@ -172,24 +172,4 @@ pub fn wql_oracle_newid(dir: &str) -> i64 {
     wql_oracle_bytes(fd, "x");
     wql_oracle_close(fd);
     return k;
-}
-
-// One dump cell as generated source: `wql_oracle_<k>(__od, <expr>);` for dump
-// kind `kind` ('i' integer as i64, 'b' bool, 'S' a String through `as_str`,
-// 'f' an f32 by its canonical bits, 'u' a u64 bit-cast, 'U' a u64, 'F' an f64,
-// 'z' an opaque 0, anything else a `str`). Written by the exporter's dumps
-// (`dl_export::dx_cell`) and by an oracle build's UDF call log
-// (`codegen::emit_udf_call`).
-pub fn oracle_cell_text(out: &mut String, kind: &str, expr: &str) {
-    if str_eq(kind, "i") { out.push_str("wql_oracle_i64(__od, (("); out.push_str(expr); out.push_str(") as i64)); "); }
-    else if str_eq(kind, "b") { out.push_str("wql_oracle_bool(__od, "); out.push_str(expr); out.push_str("); "); }
-    else if str_eq(kind, "S") { out.push_str("wql_oracle_str(__od, ("); out.push_str(expr); out.push_str(").as_str()); "); }
-    else if str_eq(kind, "f") { out.push_str("wql_oracle_i64(__od, f64_canon_bits(("); out.push_str(expr); out.push_str(") as f64) as i64); "); }
-    else if str_eq(kind, "u") { out.push_str("wql_oracle_i64(__od, ("); out.push_str(expr); out.push_str(") as i64); "); }
-    else if str_eq(kind, "U") { out.push_str("wql_oracle_u64(__od, ("); out.push_str(expr); out.push_str(") as u64); "); }
-    else if str_eq(kind, "F") { out.push_str("wql_oracle_f64(__od, ("); out.push_str(expr); out.push_str(") as f64); "); }
-    else if str_eq(kind, "W") { out.push_str("wql_oracle_i128(__od, ("); out.push_str(expr); out.push_str(") as i128); "); }
-    else if str_eq(kind, "V") { out.push_str("wql_oracle_u128(__od, ("); out.push_str(expr); out.push_str(") as u128); "); }
-    else if str_eq(kind, "z") { out.push_str("wql_oracle_str(__od, \"0\"); "); }
-    else { out.push_str("wql_oracle_str(__od, "); out.push_str(expr); out.push_str("); "); }
 }

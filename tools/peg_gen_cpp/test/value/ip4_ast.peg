@@ -1,0 +1,37 @@
+// ip4_ast.peg: the IPv4 grammar of ip4_value.peg in the AST mode (Memoria's
+// ip_address.peg, ADR 0062 R12): the A/B twin for value_test --bench.
+
+%meta {
+    name:      "ip4a"
+    version:   "1.0"
+    namespace: "peg_value_test"
+    output:    "ip4_ast_parser"
+    prefix:    "Ip4a"
+    quiet:     "true"
+}
+
+%export { ipv4 }
+
+%fields {
+    CODE        = 0
+    ITEMS       = 1
+    VALUE       = 2
+    SRC_LINE    = 3
+}
+
+%nodes {
+    IPV4        = 0     // ITEMS: four OCTET nodes
+    OCTET       = 1     // VALUE: the digits
+}
+
+%tokens {
+    DOT         = "."
+    DIGITS      = /[0-9]+/
+}
+
+%rules {
+    ipv4 <- octet DOT octet DOT octet DOT octet
+         => { CODE: IPV4, ITEMS: $... }
+
+    octet <- DIGITS                     => { CODE: OCTET, VALUE: $1 }
+}

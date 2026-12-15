@@ -1,0 +1,8 @@
+// ADR 0048 R12 — Canon: a set (a unit value) has no value column to keep a statistic on.
+package test;
+
+use logos.lcm.canon.container_item;
+
+container S { kind ordered_map; entry { key: u64, val: () } measure max(key); statistics (key, val); }
+
+fn main() -> i32 { return 0i32; }

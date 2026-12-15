@@ -1,0 +1,663 @@
+// logos.std.wql.dml — the write half of a DML statement (ADR 0020 §4.3).
+//
+// A statement is a pure query and a write. The `deem` handler lowers
+// `insert into t …`, `delete from t e …` and `update t e set …` to a query fn
+// over `&t` and a fn that hands the query's rows to one of the three writes
+// here. Each write checks the whole statement before its first change, so a
+// refused statement leaves the target as it was. The commit is the caller's.
+package logos.std.wql.dml;
+
+use logos.lang.result;
+use logos.lang.option;
+use logos.lang.cmp;
+use logos.lang.clone;
+use logos.mem.collections.vec;
+use logos.lang.ptr;
+use logos.lang.mem;
+use logos.std.wql.el;
+use logos.mem.bt.resolution;     // Resolution — a refusal's way forward (ADR 0042)
+
+/// Why a statement wrote nothing.
+pub enum DmlErrorKind {
+    /// The statement's query failed.
+    QueryFailed(ElError),
+    /// An insert names a key the target already holds, as SQL's unique
+    /// violation: replacing a row is an update.
+    KeyPresent,
+    /// The statement writes one key twice.
+    KeyRepeated,
+    /// A row the target cannot hold (over its frame limit).
+    TooLarge,
+    /// The target's store refused a write (ADR 0042 Q2), e.g. a committed or
+    /// rollback-only snapshot.
+    Store(StoreError),
+    /// A tree insert names a parent that is no node (ADR 0048 R25).
+    NoParent,
+    /// A tree delete finds a node and not every child of it (ADR 0048 R25).
+    HasChildren,
+    /// `ctas` could not create its container (`CtrError::Exists`: the id is
+    /// held; the statement never appends to a container it did not make).
+    Create(CtrError),
+}
+
+/// A refused statement: what went wrong, and what the caller does about it
+/// (ADR 0042 §1). The resolution is a field because one kind can come with
+/// either: refused before the first write it is `Retry`, after one it is not.
+pub struct DmlError {
+    pub kind: DmlErrorKind,
+    pub resolution: Resolution,
+}
+
+/// A refusal found before the statement wrote anything.
+pub fn dml_refused(kind: DmlErrorKind) -> DmlError {
+    return DmlError { kind: kind, resolution: Resolution::Retry };
+}
+
+/// `e` from the target's store; `wrote`: this statement already wrote, so a
+/// refusal that left the container as it was still leaves the statement half
+/// done (RevertContainer). A RollbackSnapshot stays one.
+pub fn dml_store_error(e: StoreError, wrote: bool) -> DmlError {
+    let r: Resolution = e.resolution();
+    let res: Resolution = if wrote && r.code() == 0u32 { Resolution::RevertContainer } else { r };
+    return DmlError { kind: DmlErrorKind::Store(e), resolution: res };
+}
+
+/// A target with one value per key: what a statement writes.
+pub trait DmlMap<K, V> {
+    fn dml_has(self: &Self, k: &K) -> bool;
+    /// Whether the target can hold the entry; checked before the first write.
+    fn dml_fits(self: &Self, k: &K, v: &V) -> bool;
+    /// Writes `v` at `k`, replacing a value there.
+    fn dml_put(self: &mut Self, k: &K, v: &V) -> Result<(), StoreError>;
+    /// Removes `k`; false if it was absent.
+    fn dml_del(self: &mut Self, k: &K) -> Result<bool, StoreError>;
+    /// Writes the rows in the order `ord` (an empty `ord`: the rows' own
+    /// order), strictly ascending by key, each
+    /// fitting the target, in one bulk build. False when the run does not land
+    /// whole between two adjacent keys of the target, or the target has no
+    /// bulk builder; the target is then unchanged.
+    fn dml_put_run(self: &mut Self, rows: &Vec<(K, V)>, ord: &Vec<usize>) -> Result<bool, StoreError>;
+}
+
+/// A query row's column as the write takes it: owning its bytes. A key or a
+/// value the query read from the target borrows it, and the write needs it
+/// mutably.
+pub trait DmlOwn {
+    type Owned;
+    fn dml_own(self: &Self) -> Self::Owned;
+    /// True only when `Owned` is `Self`: an owned row is already what the
+    /// write takes, and a `Vec` of them is adopted whole.
+    fn dml_owned() -> bool { return false; }
+}
+impl DmlOwn for i64 { type Owned = i64; fn dml_own(self: &i64) -> i64 { return *self; }  fn dml_owned() -> bool { return true; } }
+impl DmlOwn for u64 { type Owned = u64; fn dml_own(self: &u64) -> u64 { return *self; }  fn dml_owned() -> bool { return true; } }
+impl DmlOwn for i32 { type Owned = i32; fn dml_own(self: &i32) -> i32 { return *self; }  fn dml_owned() -> bool { return true; } }
+impl DmlOwn for u32 { type Owned = u32; fn dml_own(self: &u32) -> u32 { return *self; }  fn dml_owned() -> bool { return true; } }
+impl DmlOwn for i16 { type Owned = i16; fn dml_own(self: &i16) -> i16 { return *self; }  fn dml_owned() -> bool { return true; } }
+impl DmlOwn for u16 { type Owned = u16; fn dml_own(self: &u16) -> u16 { return *self; }  fn dml_owned() -> bool { return true; } }
+impl DmlOwn for i8 { type Owned = i8; fn dml_own(self: &i8) -> i8 { return *self; }  fn dml_owned() -> bool { return true; } }
+impl DmlOwn for u8 { type Owned = u8; fn dml_own(self: &u8) -> u8 { return *self; }  fn dml_owned() -> bool { return true; } }
+impl DmlOwn for bool { type Owned = bool; fn dml_own(self: &bool) -> bool { return *self; }  fn dml_owned() -> bool { return true; } }
+impl DmlOwn for f64 { type Owned = f64; fn dml_own(self: &f64) -> f64 { return *self; }  fn dml_owned() -> bool { return true; } }
+impl DmlOwn for f32 { type Owned = f32; fn dml_own(self: &f32) -> f32 { return *self; }  fn dml_owned() -> bool { return true; } }
+impl DmlOwn for () { type Owned = (); fn dml_own(self: &()) -> () { return (); }  fn dml_owned() -> bool { return true; } }   // a set's value
+impl<A: DmlOwn, B: DmlOwn> DmlOwn for (A, B) {   // a tuple key (ADR 0048 R7.2)
+    type Owned = (A::Owned, B::Owned);
+    fn dml_own(self: &(A, B)) -> (A::Owned, B::Owned) { return (self.0.dml_own(), self.1.dml_own()); }
+}
+impl DmlOwn for String { type Owned = String; fn dml_own(self: &String) -> String { return self.clone(); }  fn dml_owned() -> bool { return true; } }
+impl<'s> DmlOwn for &'s str { type Owned = String; fn dml_own(self: &&'s str) -> String { return String::from_str(*self); } }
+
+/// A delete's keys, owned.
+pub fn dml_own_keys<K: DmlOwn>(rows: &Vec<K>) -> Vec<<K as DmlOwn>::Owned> {
+    let rs: &[K] = rows.as_slice();
+    let mut out: Vec<<K as DmlOwn>::Owned> = Vec::<<K as DmlOwn>::Owned>::with_capacity(rs.len());
+    unsafe {
+        let op: *mut <K as DmlOwn>::Owned = out.as_mut_ptr();
+        let mut i: usize = 0;
+        while i < rs.len() { write(op.add(i), rs[i].dml_own()); i = i + 1; }
+        out.set_len(rs.len());
+    }
+    return out;
+}
+/// An insert's rows, owned.
+pub fn dml_own_pairs<K: DmlOwn, R: DmlOwn>(rows: &Vec<(K, R)>) -> Vec<(<K as DmlOwn>::Owned, <R as DmlOwn>::Owned)> {
+    let rs: &[(K, R)] = rows.as_slice();
+    let mut out: Vec<(<K as DmlOwn>::Owned, <R as DmlOwn>::Owned)> = Vec::<(<K as DmlOwn>::Owned, <R as DmlOwn>::Owned)>::with_capacity(rs.len());
+    unsafe {
+        let op: *mut (<K as DmlOwn>::Owned, <R as DmlOwn>::Owned) = out.as_mut_ptr();
+        let mut i: usize = 0;
+        while i < rs.len() { write(op.add(i), (rs[i].0.dml_own(), rs[i].1.dml_own())); i = i + 1; }
+        out.set_len(rs.len());
+    }
+    return out;
+}
+/// An insert's rows, owned, taking the query's `Vec`: adopted whole when
+/// both columns are already owned, copied otherwise.
+pub fn dml_own_pairs_into<K: DmlOwn, R: DmlOwn>(rows: Vec<(K, R)>) -> Vec<(<K as DmlOwn>::Owned, <R as DmlOwn>::Owned)> {
+    if K::dml_owned() && R::dml_owned() {
+        unsafe {
+            let out: Vec<(<K as DmlOwn>::Owned, <R as DmlOwn>::Owned)> =
+                read(&rows as *const Vec<(K, R)> as *const Vec<(<K as DmlOwn>::Owned, <R as DmlOwn>::Owned)>);
+            forget(rows);
+            return out;
+        }
+    }
+    return dml_own_pairs(&rows);
+}
+/// An update's rows, owned: (old key, new key, new value).
+pub fn dml_own_triples<K: DmlOwn, L: DmlOwn, R: DmlOwn>(rows: &Vec<(K, L, R)>)
+        -> Vec<(<K as DmlOwn>::Owned, <L as DmlOwn>::Owned, <R as DmlOwn>::Owned)> {
+    let mut out: Vec<(<K as DmlOwn>::Owned, <L as DmlOwn>::Owned, <R as DmlOwn>::Owned)> = Vec::<(<K as DmlOwn>::Owned, <L as DmlOwn>::Owned, <R as DmlOwn>::Owned)>::new();
+    let mut i: usize = 0;
+    while i < rows.len() { out.push((rows[i].0.dml_own(), rows[i].1.dml_own(), rows[i].2.dml_own())); i = i + 1; }
+    return out;
+}
+
+// The keys, sorted: a key written twice is adjacent to its repeat.
+fn keys_repeat<K: Ord>(ks: &mut Vec<K>) -> bool {
+    ks.sort();
+    let mut i: usize = 1;
+    while i < ks.len() {
+        if ks[i - 1] == ks[i] { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+/// `insert into t …`: every row's key must be absent from `t` and appear once.
+/// The rows, in key order, go to the bulk builder first: a run that lands
+/// whole has no key in the target, so it needs no per-row lookup. A statement
+/// with a repeated key or an entry that does not fit, or whose run the
+/// builder refuses, takes the per-row path in the query's row order.
+pub fn dml_insert<K: Ord + Clone, V, M: DmlMap<K, V>>(t: &mut M, rows: &Vec<(K, V)>) -> Result<u64, DmlError> {
+    // An empty order from dml_key_order is rows in key order with a repeat.
+    let strict: bool = dml_ascends_strictly(rows);
+    let ord: Vec<usize> = if strict { Vec::<usize>::new() } else { dml_key_order(rows) };
+    if (strict || ord.len() > 0) && dml_run_ascends(t, rows, &ord) {
+        match t.dml_put_run(rows, &ord) {
+            Result::Ok(landed) => { if landed { return Result::Ok(rows.len() as u64); } }
+            Result::Err(e) => { return Result::Err(dml_store_error(e, false)); }
+        }
+    }
+    let mut ks: Vec<K> = Vec::<K>::new();
+    let mut i: usize = 0;
+    while i < rows.len() {
+        if t.dml_has(&rows[i].0) { return Result::Err(dml_refused(DmlErrorKind::KeyPresent)); }
+        if !t.dml_fits(&rows[i].0, &rows[i].1) { return Result::Err(dml_refused(DmlErrorKind::TooLarge)); }
+        ks.push(rows[i].0.clone());
+        i = i + 1;
+    }
+    if keys_repeat(&mut ks) { return Result::Err(dml_refused(DmlErrorKind::KeyRepeated)); }
+    i = 0;
+    while i < rows.len() {
+        match t.dml_put(&rows[i].0, &rows[i].1) { Result::Ok(_) => {} Result::Err(e) => { return Result::Err(dml_store_error(e, i > 0)); } }
+        i = i + 1;
+    }
+    return Result::Ok(rows.len() as u64);
+}
+
+/// The rows' positions in key order; rows with equal keys keep the query's
+/// order (a stable sort). Rows already in key order give an empty order: the
+/// rows' own.
+pub fn dml_key_order<K: Ord, V>(rows: &Vec<(K, V)>) -> Vec<usize> {
+    let n: usize = rows.len();
+    let rs: &[(K, V)] = rows.as_slice();
+    let mut i: usize = 1;
+    while i < n && !(rs[i].0 < rs[i - 1].0) { i = i + 1; }
+    if i >= n { return Vec::<usize>::new(); }
+    let mut ord: Vec<usize> = Vec::<usize>::with_capacity(n);
+    unsafe {
+        let op: *mut usize = ord.as_mut_ptr();
+        let mut j: usize = 0;
+        while j < n { *op.add(j) = j; j = j + 1; }
+        ord.set_len(n);
+    }
+    ord.sort_by(|a: &usize, b: &usize| -> Ordering { return rows[*a].0.cmp(&rows[*b].0); });
+    return ord;
+}
+
+fn dml_ascends_strictly<K: Ord, V>(rows: &Vec<(K, V)>) -> bool {
+    let rs: &[(K, V)] = rows.as_slice();
+    let mut i: usize = 1;
+    while i < rs.len() && rs[i - 1].0 < rs[i].0 { i = i + 1; }
+    return i >= rs.len();
+}
+
+// Whether the rows in the order `ord` ascend strictly and each fits `t`. An
+// empty `ord` here means rows already known to ascend strictly: only the fit
+// is checked.
+fn dml_run_ascends<K: Ord, V, M: DmlMap<K, V>>(t: &M, rows: &Vec<(K, V)>, ord: &Vec<usize>) -> bool {
+    let os: &[usize] = ord.as_slice();
+    let rs: &[(K, V)] = rows.as_slice();
+    let mut i: usize = 0;
+    if os.len() == 0 {
+        // Its own loop: for a fixed-width entry `dml_fits` is a constant and
+        // the loop folds away.
+        while i < rs.len() {
+            if !t.dml_fits(&rs[i].0, &rs[i].1) { return false; }
+            i = i + 1;
+        }
+        return true;
+    }
+    let mut p: usize = 0;
+    while i < rs.len() {
+        let r: usize = os[i];
+        if i > 0 && !(rs[p].0 < rs[r].0) { return false; }
+        if !t.dml_fits(&rs[r].0, &rs[r].1) { return false; }
+        p = r;
+        i = i + 1;
+    }
+    return true;
+}
+
+/// `upsert into t …`: a present key's value is replaced; a key must still
+/// appear once, so the statement does not depend on the order of its rows.
+pub fn dml_upsert<K: Ord + Clone, V, M: DmlMap<K, V>>(t: &mut M, rows: &Vec<(K, V)>) -> Result<u64, DmlError> {
+    let mut ks: Vec<K> = Vec::<K>::new();
+    let mut i: usize = 0;
+    while i < rows.len() {
+        if !t.dml_fits(&rows[i].0, &rows[i].1) { return Result::Err(dml_refused(DmlErrorKind::TooLarge)); }
+        ks.push(rows[i].0.clone());
+        i = i + 1;
+    }
+    if keys_repeat(&mut ks) { return Result::Err(dml_refused(DmlErrorKind::KeyRepeated)); }
+    i = 0;
+    while i < rows.len() {
+        match t.dml_put(&rows[i].0, &rows[i].1) { Result::Ok(_) => {} Result::Err(e) => { return Result::Err(dml_store_error(e, i > 0)); } }
+        i = i + 1;
+    }
+    return Result::Ok(rows.len() as u64);
+}
+
+/// `delete from t e where P`: the keys of the rows the query found.
+pub fn dml_delete<K, V, M: DmlMap<K, V>>(t: &mut M, keys: &Vec<K>) -> Result<u64, DmlError> {
+    let mut n: u64 = 0u64;
+    let mut i: usize = 0;
+    while i < keys.len() {
+        match t.dml_del(&keys[i]) {
+            Result::Ok(hit) => { if hit { n = n + 1u64; } }
+            Result::Err(e) => { return Result::Err(dml_store_error(e, i > 0)); }
+        }
+        i = i + 1;
+    }
+    return Result::Ok(n);
+}
+
+/// `update t e set … where P`: each row is (old key, new key, new value). The
+/// new keys appear once, and none is held by a row the statement leaves alone.
+pub fn dml_update<K: Ord + Clone, V, M: DmlMap<K, V>>(t: &mut M, rows: &Vec<(K, K, V)>) -> Result<u64, DmlError> {
+    let mut olds: Vec<K> = Vec::<K>::new();
+    let mut news: Vec<K> = Vec::<K>::new();
+    let mut i: usize = 0;
+    while i < rows.len() { olds.push(rows[i].0.clone()); news.push(rows[i].1.clone()); i = i + 1; }
+    if keys_repeat(&mut news) { return Result::Err(dml_refused(DmlErrorKind::KeyRepeated)); }
+    olds.sort();
+    i = 0;
+    while i < rows.len() {
+        let k: &K = &rows[i].1;
+        if *k != rows[i].0 && t.dml_has(k) && !sorted_has(&olds, k) { return Result::Err(dml_refused(DmlErrorKind::KeyPresent)); }
+        if !t.dml_fits(k, &rows[i].2) { return Result::Err(dml_refused(DmlErrorKind::TooLarge)); }
+        i = i + 1;
+    }
+    let mut w: bool = false;
+    i = 0;
+    while i < rows.len() {
+        if rows[i].0 != rows[i].1 {
+            match t.dml_del(&rows[i].0) { Result::Ok(_) => { w = true; } Result::Err(e) => { return Result::Err(dml_store_error(e, w)); } }
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < rows.len() {
+        match t.dml_put(&rows[i].1, &rows[i].2) { Result::Ok(_) => { w = true; } Result::Err(e) => { return Result::Err(dml_store_error(e, w)); } }
+        i = i + 1;
+    }
+    return Result::Ok(rows.len() as u64);
+}
+
+// Binary search in a sorted key list.
+fn sorted_has<K: Ord>(ks: &Vec<K>, k: &K) -> bool {
+    let mut lo: usize = 0;
+    let mut hi: usize = ks.len();
+    while lo < hi {
+        let mid: usize = lo + (hi - lo) / 2;
+        if ks[mid] < *k { lo = mid + 1; } else { hi = mid; }
+    }
+    return lo < ks.len() && ks[lo] == *k;
+}
+
+/// A target with many values per key (a multimap): a row is one (key, value)
+/// pair, and a pair may repeat. A statement's row is one occurrence.
+pub trait DmlBag<K, V> {
+    /// Whether the target can hold the pair; checked before the first write.
+    fn dml_fits(self: &Self, k: &K, v: &V) -> bool;
+    /// Adds one occurrence of the pair after the key's values.
+    fn dml_add(self: &mut Self, k: &K, v: &V) -> Result<(), StoreError>;
+    /// Removes one occurrence of the pair; false if there is none.
+    fn dml_take(self: &mut Self, k: &K, v: &V) -> Result<bool, StoreError>;
+    /// Adds the pairs in the order `ord` (by key, a key's values in row
+    /// order; an empty `ord`: the rows' own order) in one bulk build. False when a key of the run is in the
+    /// target or the target has no bulk builder; the target is then unchanged.
+    fn dml_add_run(self: &mut Self, rows: &Vec<(K, V)>, ord: &Vec<usize>) -> Result<bool, StoreError>;
+}
+
+/// An update's rows on a multimap, owned: (old key, old value, new key, new
+/// value).
+pub fn dml_own_quads<K: DmlOwn, R: DmlOwn, L: DmlOwn, S: DmlOwn>(rows: &Vec<(K, R, L, S)>)
+        -> Vec<(<K as DmlOwn>::Owned, <R as DmlOwn>::Owned, <L as DmlOwn>::Owned, <S as DmlOwn>::Owned)> {
+    let mut out: Vec<(<K as DmlOwn>::Owned, <R as DmlOwn>::Owned, <L as DmlOwn>::Owned, <S as DmlOwn>::Owned)> = Vec::<(<K as DmlOwn>::Owned, <R as DmlOwn>::Owned, <L as DmlOwn>::Owned, <S as DmlOwn>::Owned)>::new();
+    let mut i: usize = 0;
+    while i < rows.len() { out.push((rows[i].0.dml_own(), rows[i].1.dml_own(), rows[i].2.dml_own(), rows[i].3.dml_own())); i = i + 1; }
+    return out;
+}
+
+/// `insert into t …` on a multimap: each row adds a pair; a present key or
+/// pair is not refused.
+pub fn dml_bag_insert<K: Ord, V, M: DmlBag<K, V>>(t: &mut M, rows: &Vec<(K, V)>) -> Result<u64, DmlError> {
+    let mut i: usize = 0;
+    while i < rows.len() {
+        if !t.dml_fits(&rows[i].0, &rows[i].1) { return Result::Err(dml_refused(DmlErrorKind::TooLarge)); }
+        i = i + 1;
+    }
+    match t.dml_add_run(rows, &dml_key_order(rows)) {
+        Result::Ok(landed) => { if landed { return Result::Ok(rows.len() as u64); } }
+        Result::Err(e) => { return Result::Err(dml_store_error(e, false)); }
+    }
+    i = 0;
+    while i < rows.len() {
+        match t.dml_add(&rows[i].0, &rows[i].1) { Result::Ok(_) => {} Result::Err(e) => { return Result::Err(dml_store_error(e, i > 0)); } }
+        i = i + 1;
+    }
+    return Result::Ok(rows.len() as u64);
+}
+
+/// `delete from t e where P` on a multimap: the pairs the query found, one
+/// occurrence a row.
+pub fn dml_bag_delete<K, V, M: DmlBag<K, V>>(t: &mut M, rows: &Vec<(K, V)>) -> Result<u64, DmlError> {
+    let mut i: usize = 0;
+    while i < rows.len() {
+        match t.dml_take(&rows[i].0, &rows[i].1) {
+            // A pair the scan found that the key search misses: the target's
+            // keys are out of order (ADR 0042 §0) — refused, never an abort.
+            Result::Ok(hit) => { if !hit { return Result::Err(dml_store_error(StoreError::refused(StoreErrorKind::KeyOrder), i > 0)); } }
+            Result::Err(e) => { return Result::Err(dml_store_error(e, i > 0)); }
+        }
+        i = i + 1;
+    }
+    return Result::Ok(rows.len() as u64);
+}
+
+/// `update t e set … where P` on a multimap: each row takes its old pair and
+/// adds its new one; every old pair goes before the first new one comes.
+pub fn dml_bag_update<K, V, M: DmlBag<K, V>>(t: &mut M, rows: &Vec<(K, V, K, V)>) -> Result<u64, DmlError> {
+    let mut i: usize = 0;
+    while i < rows.len() {
+        if !t.dml_fits(&rows[i].2, &rows[i].3) { return Result::Err(dml_refused(DmlErrorKind::TooLarge)); }
+        i = i + 1;
+    }
+    i = 0;
+    while i < rows.len() {
+        match t.dml_take(&rows[i].0, &rows[i].1) {
+            Result::Ok(hit) => { if !hit { return Result::Err(dml_store_error(StoreError::refused(StoreErrorKind::KeyOrder), i > 0)); } }
+            Result::Err(e) => { return Result::Err(dml_store_error(e, i > 0)); }
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < rows.len() {
+        match t.dml_add(&rows[i].2, &rows[i].3) { Result::Ok(_) => {} Result::Err(e) => { return Result::Err(dml_store_error(e, true)); } }
+        i = i + 1;
+    }
+    return Result::Ok(rows.len() as u64);
+}
+
+// ── ADR 0042 E3: the streaming statement's packets ──────────────────────────
+// A statement whose query streams writes it packet by packet. Each packet is
+// checked whole before it writes, as a buffered statement is; a refusal after
+// an earlier packet wrote answers RevertContainer: the target holds part of
+// the statement (User: no statement rollback — the caller drops
+// the snapshot or reverts the container). `wrote` is "an earlier packet wrote".
+
+/// `e` found after an earlier packet of its statement wrote.
+pub fn dml_after_write(e: DmlError) -> DmlError {
+    return DmlError { kind: e.kind, resolution: Resolution::RevertContainer };
+}
+
+fn dml_packet_rows<K: Clone, V: Clone>(rows: &[(K, V)]) -> Vec<(K, V)> {
+    let mut own: Vec<(K, V)> = Vec::<(K, V)>::new();
+    let mut i: usize = 0;
+    while i < rows.len() { own.push((rows[i].0.clone(), rows[i].1.clone())); i = i + 1; }
+    return own;
+}
+
+fn dml_packet_done(r: Result<u64, DmlError>, wrote: &mut bool) -> Result<u64, DmlError> {
+    match r {
+        Result::Ok(n) => { if n > 0u64 { *wrote = true; } return Result::Ok(n); }
+        Result::Err(e) => { if *wrote { return Result::Err(dml_after_write(e)); } return Result::Err(e); }
+    }
+}
+
+/// One packet of a streaming `insert into` a unique-key target.
+pub fn dml_insert_packet<K: Ord + Clone, V: Clone, M: DmlMap<K, V>>(t: &mut M, rows: &[(K, V)], wrote: &mut bool) -> Result<u64, DmlError> {
+    return dml_packet_done(dml_insert(t, &dml_packet_rows(rows)), wrote);
+}
+
+/// One packet of a streaming `upsert into`.
+pub fn dml_upsert_packet<K: Ord + Clone, V: Clone, M: DmlMap<K, V>>(t: &mut M, rows: &[(K, V)], wrote: &mut bool) -> Result<u64, DmlError> {
+    return dml_packet_done(dml_upsert(t, &dml_packet_rows(rows)), wrote);
+}
+
+/// One packet of a streaming `insert into` a multimap.
+pub fn dml_bag_insert_packet<K: Ord + Clone, V: Clone, M: DmlBag<K, V>>(t: &mut M, rows: &[(K, V)], wrote: &mut bool) -> Result<u64, DmlError> {
+    return dml_packet_done(dml_bag_insert(t, &dml_packet_rows(rows)), wrote);
+}
+
+// ── ADR 0048 R24: a POSITIONAL target (a vector, a sequence) ─────────────────
+//
+// Rows are values at positions 0..size, and a statement names them by
+// position: an insert appends its query's values in query order, a delete
+// removes the positions its query found, an update sets them. Every position
+// is the snapshot's before the statement: the query runs whole first, a delete
+// removes from the highest run down (a lower position does not move), and an
+// update does not shift. A streaming insert does not read its target (E3).
+
+/// A target whose rows are values at positions.
+pub trait DmlSeq<V> {
+    fn dml_size(self: &Self) -> u64;
+    /// Whether the target can hold the value; checked before the first write.
+    fn dml_fits(self: &Self, v: &V) -> bool;
+    /// Appends the values in order.
+    fn dml_append_run(self: &mut Self, vals: &Vec<V>) -> Result<(), StoreError>;
+    /// Removes the positions `from..to`.
+    fn dml_remove_range(self: &mut Self, from: u64, to: u64) -> Result<(), StoreError>;
+    /// Sets the value at `pos`.
+    fn dml_set(self: &mut Self, pos: u64, v: &V) -> Result<(), StoreError>;
+}
+
+/// `insert into s …` on a positional target: the rows, appended in query order.
+pub fn dml_seq_insert<V, M: DmlSeq<V>>(t: &mut M, rows: &Vec<V>) -> Result<u64, DmlError> {
+    let mut i: usize = 0;
+    while i < rows.len() {
+        if !t.dml_fits(&rows[i]) { return Result::Err(dml_refused(DmlErrorKind::TooLarge)); }
+        i = i + 1;
+    }
+    if rows.len() == 0 { return Result::Ok(0u64); }
+    match t.dml_append_run(rows) { Result::Ok(_) => {} Result::Err(e) => { return Result::Err(dml_store_error(e, false)); } }
+    return Result::Ok(rows.len() as u64);
+}
+
+/// One packet of a streaming `insert into` a positional target.
+pub fn dml_seq_insert_packet<V: Clone, M: DmlSeq<V>>(t: &mut M, rows: &[V], wrote: &mut bool) -> Result<u64, DmlError> {
+    let mut own: Vec<V> = Vec::<V>::new();
+    let mut i: usize = 0;
+    while i < rows.len() { own.push(rows[i].clone()); i = i + 1; }
+    return dml_packet_done(dml_seq_insert(t, &own), wrote);
+}
+
+// The positions in ascending order, as u64. A position the statement's own
+// scan produced is in 0..size; one outside is a lowering defect, not data.
+fn dml_seq_positions(ps: &Vec<i64>, size: u64) -> Vec<u64> {
+    let mut out: Vec<u64> = Vec::<u64>::new();
+    let mut i: usize = 0;
+    while i < ps.len() {
+        assert(ps[i] >= 0i64 && (ps[i] as u64) < size, "deem: a positional statement named a position outside its target (ICE)");
+        out.push(ps[i] as u64);
+        i = i + 1;
+    }
+    out.sort();
+    return out;
+}
+
+/// `delete from s e where P` on a positional target: the positions the query
+/// found, removed in maximal runs from the highest down. A position found twice
+/// is removed once.
+pub fn dml_seq_delete<V, M: DmlSeq<V>>(t: &mut M, pos: &Vec<i64>) -> Result<u64, DmlError> {
+    let ps: Vec<u64> = dml_seq_positions(pos, t.dml_size());
+    let mut n: u64 = 0u64;
+    let mut w: bool = false;
+    let mut j: usize = ps.len();
+    while j > 0 {
+        let hi: u64 = ps[j - 1];
+        let mut lo: u64 = hi;
+        j = j - 1;
+        while j > 0 && (ps[j - 1] == lo || ps[j - 1] + 1u64 == lo) { lo = ps[j - 1]; j = j - 1; }
+        match t.dml_remove_range(lo, hi + 1u64) { Result::Ok(_) => { w = true; } Result::Err(e) => { return Result::Err(dml_store_error(e, w)); } }
+        n = n + (hi + 1u64 - lo);
+    }
+    return Result::Ok(n);
+}
+
+/// `update s e set val = E where P` on a positional target: each row is
+/// (position, new value). A position appears once.
+pub fn dml_seq_update<V, M: DmlSeq<V>>(t: &mut M, rows: &Vec<(i64, V)>) -> Result<u64, DmlError> {
+    let mut pv: Vec<i64> = Vec::<i64>::new();
+    let mut i: usize = 0;
+    while i < rows.len() {
+        if !t.dml_fits(&rows[i].1) { return Result::Err(dml_refused(DmlErrorKind::TooLarge)); }
+        pv.push(rows[i].0);
+        i = i + 1;
+    }
+    let ps: Vec<u64> = dml_seq_positions(&pv, t.dml_size());
+    i = 1;
+    while i < ps.len() { if ps[i] == ps[i - 1] { return Result::Err(dml_refused(DmlErrorKind::KeyRepeated)); } i = i + 1; }
+    let mut w: bool = false;
+    i = 0;
+    while i < rows.len() {
+        match t.dml_set(rows[i].0 as u64, &rows[i].1) { Result::Ok(_) => { w = true; } Result::Err(e) => { return Result::Err(dml_store_error(e, w)); } }
+        i = i + 1;
+    }
+    return Result::Ok(rows.len() as u64);
+}
+
+// ── ADR 0048 R25: the tree as a DML target. A row is a node, named by its id
+// (its BFS rank) in the snapshot before the statement. An unlabelled tree is
+// `DmlTree<()>`.
+pub trait DmlTree<L> {
+    fn dml_nodes(self: &Self) -> u64;
+    fn dml_children(self: &Self, v: u64) -> Vec<u64>;
+    /// A new leaf labelled `l`, the last child of `v`.
+    fn dml_add_leaf(self: &mut Self, v: u64, l: &L) -> Result<(), StoreError>;
+    fn dml_remove_leaf(self: &mut Self, v: u64) -> Result<(), StoreError>;
+    fn dml_set_label(self: &mut Self, v: u64, l: &L) -> Result<(), StoreError>;
+}
+
+/// An unlabelled tree's insert rows, parents only, as `(parent, ())`.
+pub fn dml_tree_unit_rows(ps: &Vec<i64>) -> Vec<(i64, ())> {
+    let mut out: Vec<(i64, ())> = Vec::<(i64, ())>::new();
+    let mut i: usize = 0;
+    while i < ps.len() { out.push((ps[i], ())); i = i + 1; }
+    return out;
+}
+
+/// `insert into t <query>` on a tree: each row (parent, label) adds a leaf as
+/// the last child of its parent, the leaves of one parent in query order. The
+/// rows go by descending parent: a new child of p has an id above p, so it
+/// shifts no parent still to come.
+pub fn dml_tree_insert<L, M: DmlTree<L>>(t: &mut M, rows: &Vec<(i64, L)>) -> Result<u64, DmlError> {
+    let n: u64 = t.dml_nodes();
+    let mut ord: Vec<(u64, u64)> = Vec::<(u64, u64)>::new();
+    let mut i: usize = 0;
+    while i < rows.len() {
+        let p: i64 = rows[i].0;
+        if p < 0i64 || (p as u64) >= n { return Result::Err(dml_refused(DmlErrorKind::NoParent)); }
+        ord.push((n - 1u64 - (p as u64), i as u64));
+        i = i + 1;
+    }
+    ord.sort();
+    let mut w: bool = false;
+    i = 0;
+    while i < ord.len() {
+        let r: usize = ord[i].1 as usize;
+        match t.dml_add_leaf(rows[r].0 as u64, &rows[r].1) { Result::Ok(_) => { w = true; } Result::Err(e) => { return Result::Err(dml_store_error(e, w)); } }
+        i = i + 1;
+    }
+    return Result::Ok(rows.len() as u64);
+}
+
+// The ids a delete or an update found, ascending, each once. An id outside the
+// tree is an ICE: the statement's own scan produced it.
+fn dml_tree_ids(cs: &Vec<i64>, n: u64, repeat: &mut bool) -> Vec<u64> {
+    let mut ids: Vec<u64> = Vec::<u64>::new();
+    let mut i: usize = 0;
+    while i < cs.len() {
+        assert(cs[i] >= 0i64 && (cs[i] as u64) < n, "deem: a tree statement named a node outside its target (ICE)");
+        ids.push(cs[i] as u64);
+        i = i + 1;
+    }
+    ids.sort();
+    let mut out: Vec<u64> = Vec::<u64>::new();
+    i = 0;
+    while i < ids.len() {
+        if out.len() > 0 && out[out.len() - 1] == ids[i] { *repeat = true; } else { out.push(ids[i]); }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn dml_ids_has(ids: &Vec<u64>, v: u64) -> bool {
+    let mut lo: usize = 0;
+    let mut hi: usize = ids.len();
+    while lo < hi { let m: usize = (lo + hi) / 2; if ids[m] < v { lo = m + 1; } else { hi = m; } }
+    return lo < ids.len() && ids[lo] == v;
+}
+
+/// `delete from t e where P` on a tree: the nodes found, each with all its
+/// children found too, removed by descending id, so each goes as a leaf and
+/// shifts only ids already removed.
+pub fn dml_tree_delete<L, M: DmlTree<L>>(t: &mut M, cs: &Vec<i64>) -> Result<u64, DmlError> {
+    let mut rep: bool = false;
+    let ids: Vec<u64> = dml_tree_ids(cs, t.dml_nodes(), &mut rep);
+    let mut i: usize = 0;
+    while i < ids.len() {
+        let ch: Vec<u64> = t.dml_children(ids[i]);
+        let mut j: usize = 0;
+        while j < ch.len() { if !dml_ids_has(&ids, ch[j]) { return Result::Err(dml_refused(DmlErrorKind::HasChildren)); } j = j + 1; }
+        i = i + 1;
+    }
+    let mut w: bool = false;
+    i = ids.len();
+    while i > 0 {
+        i = i - 1;
+        match t.dml_remove_leaf(ids[i]) { Result::Ok(_) => { w = true; } Result::Err(e) => { return Result::Err(dml_store_error(e, w)); } }
+    }
+    return Result::Ok(ids.len() as u64);
+}
+
+/// `update t e set label = E where P` on a labelled tree: each row is
+/// (node, new label); a node appears once.
+pub fn dml_tree_update<L, M: DmlTree<L>>(t: &mut M, rows: &Vec<(i64, L)>) -> Result<u64, DmlError> {
+    let mut cs: Vec<i64> = Vec::<i64>::new();
+    let mut i: usize = 0;
+    while i < rows.len() { cs.push(rows[i].0); i = i + 1; }
+    let mut rep: bool = false;
+    let _ids: Vec<u64> = dml_tree_ids(&cs, t.dml_nodes(), &mut rep);
+    if rep { return Result::Err(dml_refused(DmlErrorKind::KeyRepeated)); }
+    let mut w: bool = false;
+    i = 0;
+    while i < rows.len() {
+        match t.dml_set_label(rows[i].0 as u64, &rows[i].1) { Result::Ok(_) => { w = true; } Result::Err(e) => { return Result::Err(dml_store_error(e, w)); } }
+        i = i + 1;
+    }
+    return Result::Ok(rows.len() as u64);
+}

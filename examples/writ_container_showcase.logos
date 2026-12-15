@@ -53,7 +53,7 @@ fn yn(label: &str, b: bool) {
 // ── a tagged, dispatchable object that lives IN the arena ─────────────────────
 #[tag_dispatch(WritTagSystem)] trait Area { unsafe fn area(self: *const Self) -> i64; }
 #[type_code=170] #[datatype] struct Rect { w: i64, h: i64 }
-impl Area for Rect { pub unsafe fn area(self: *const Rect) -> i64 { return self.w * self.h; } }
+impl Area for Rect { unsafe fn area(self: *const Rect) -> i64 { return self.w * self.h; } }
 
 // Resolve a Ref WAny to a tagged object and dispatch through WritTagSystem.
 unsafe fn dispatch_area(e: WAny) -> i64 {
@@ -139,7 +139,7 @@ fn main() -> i32 {
     unsafe {
         let hraw: *mut Writ = &h as *const Writ as *mut Writ;
         let obj: *mut u8 = writ_alloc_bytes(hraw, 8i64 + 16i64);
-        let at: *mut u8 = obj.byte_add(8i64);
+        let at: *mut u8 = obj.byte_add(8);
         write_tag(at, type_code_of::<Rect>());
         let rp: *mut Rect = at as *mut Rect;  rp.w = 6i64;  rp.h = 7i64;
         shapes.push(WAny::ref_to(at as *const u8));
@@ -190,9 +190,9 @@ fn main() -> i32 {
     print("   parsed   = "); let st: String = stringify(doc); println_string(&st);
 
     let blob: Vec<u8> = wbs_write(doc);
-    say("HBS bytes", blob.len());
+    say("HBS bytes", blob.len() as i64);
     let arena2: Writ = writ_new(4096i64);
-    let back: WAny = wbs_read(&arena2, blob.as_slice().as_ptr(), blob.len());
+    let back: WAny = unsafe { wbs_read(&arena2, blob.as_slice().as_ptr(), blob.len() as i64) }.unwrap();
     yn("HBS round-trips (equal)", equal(doc, back));
 
     let arena3: Writ = writ_new(4096i64);             // one big segment

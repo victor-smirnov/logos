@@ -1,0 +1,17 @@
+package closure_capture_pair_and_reborrow;
+fn apply_twice(f: impl Fn(i64) -> i64, x: i64) -> i64 {
+    let g = || -> i64 { return f(f(x)); };
+    return g();
+}
+fn main() -> i32 {
+    let add = |a: i64| -> i64 { return a + 3; };
+    let twice = || -> i64 { return add(add(1)); };
+    let mut v: i64 = 10;
+    {
+        let foo: &mut i64 = &mut v;
+        let mut bump = || { *foo += 7; };
+        bump();
+        bump();
+    }
+    return (twice() + apply_twice(add, 2) + v) as i32;
+}

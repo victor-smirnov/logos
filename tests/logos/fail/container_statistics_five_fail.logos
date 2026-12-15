@@ -1,0 +1,8 @@
+// ADR 0048 R11.2 — `statistics` takes at most 4 columns.
+package test;
+
+use logos.lcm.canon.container_item;
+
+container M { kind ordered_map; entry { key: u64, val: u64 } measure count; statistics (key, val, a, b, c); }
+
+fn main() -> i32 { return 0i32; }

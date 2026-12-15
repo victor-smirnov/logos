@@ -1,0 +1,13 @@
+// ADR 0048 OQ16: a key whose type holds a float — here a tuple — is refused at
+// the declaration, as the float itself is (canon_float_key_fail). As in Rust, a
+// tuple is Ord only when its elements are, and f64 is not. Before, this map was
+// accepted without a word.
+package test;
+
+use logos.lcm.canon.container_item;
+
+container Points { kind ordered_map; entry { key: (i64, f64), val: u64 } measure max(key); }
+
+fn main() -> i32 {
+    return 0i32;
+}

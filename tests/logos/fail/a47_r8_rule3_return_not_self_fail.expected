@@ -1,0 +1,1 @@
+return type mismatch: variance mismatch — expected &'1 dyn Tr, got &'2 dyn Tr

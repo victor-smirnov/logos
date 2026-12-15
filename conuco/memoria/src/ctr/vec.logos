@@ -11,10 +11,12 @@
 // (the pkd_arr idiom).
 package memoria.ctr.vec;
 
+use logos.lang.marker;
 use logos.mem.pkd;          // pkd_format, PkdAlloc, PkdError
 use logos.mem.pkd.pdtbuf;   // PdtBuf — the element column (PkdArray retirement)
 use logos.mem.collections.vec;  // Vec — the two-phase cell carrier
-use logos.lang.mem;       // alloc / dealloc
+use logos.lang.mem;       // copy_bytes and friends; the heap is logos.lang.alloc
+use logos.lang.alloc;
 use logos.lang.result;
 use logos.std.wql.wql;               // native-source machinery for the projection
 use logos.lcm.canon.container_item;  // the `container` item handler
@@ -34,16 +36,18 @@ pub container Vector<V> {
 pub struct VecCtr<T: Copy + Fst + StableLayout> {
     mem: *mut u8,
     cap: u32,
+    /// Mentions the parameters no other field reaches (E0392; their variance).
+    _t: PhantomData<T>,
 }
 
 impl<T: Copy + Fst + StableLayout> VecCtr<T> {
     /// Fresh vector over one owned block of `cap_bytes` (slot 0 = elements).
     pub static fn new(cap_bytes: u32) -> VecCtr<T> {
         unsafe {
-            let mem: *mut u8 = alloc(cap_bytes as i64);
+            let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(cap_bytes as usize, 8));
             let a: *mut PkdAlloc = pkd_format(mem, cap_bytes, 1u32);
             VecCtr::<T>::fmt_col(a);
-            return VecCtr { mem: mem, cap: cap_bytes };
+            return VecCtr { mem: mem, cap: cap_bytes, _t: PhantomData {} };
         }
     }
 
@@ -100,9 +104,9 @@ impl<T: Copy + Fst + StableLayout> VecCtr<T> {
                 return false;
             }
             let mut cell: u64 = 0u64;
-            *((&mut cell) as *mut u64 as *mut T) = v;
+            logos.lang.ptr::write((&mut cell) as *mut u64 as *mut T, v);
             let mut b2: PdtBuf = self.vb();
-            let mut row: Vec<u64> = vec_new::<u64>();
+            let mut row: Vec<u64> = Vec::<u64>::new();
             row.push(cell);
             b2.commit_insert(&us, &row);
             return true;
@@ -126,7 +130,7 @@ impl<T: Copy + Fst + StableLayout> VecCtr<T> {
     fn grow(self: &mut VecCtr<T>) {
         unsafe {
             let new_cap: u32 = self.cap * 2u32;
-            let nmem: *mut u8 = alloc(new_cap as i64);
+            let nmem: *mut u8 = alloc(Layout::from_size_align_unchecked(new_cap as usize, 8));
             let na: *mut PkdAlloc = pkd_format(nmem, new_cap, 1u32);
             VecCtr::<T>::fmt_col(na);
             // ONE two-phase bulk copy: all old cells into the fresh column.
@@ -138,7 +142,7 @@ impl<T: Copy + Fst + StableLayout> VecCtr<T> {
                     Result::Ok(u) => u,
                     Result::Err(_e) => { assert(false, "VecCtr::grow: copy prepare"); return; }
                 };
-                let mut cells: Vec<u64> = vec_new::<u64>();
+                let mut cells: Vec<u64> = Vec::<u64>::new();
                 let mut i: u64 = 0u64;
                 while i < n {
                     cells.push(ob.get(0u32, i));
@@ -147,7 +151,7 @@ impl<T: Copy + Fst + StableLayout> VecCtr<T> {
                 let mut nb2: PdtBuf = pdtbuf_adopt((*na).get::<u8>(0u32));
                 nb2.commit_insert(&us, &cells);
             }
-            dealloc(self.mem);
+            dealloc(self.mem, Layout::from_size_align_unchecked(self.cap as usize, 8));
             self.mem = nmem;
             self.cap = new_cap;
         }
@@ -156,6 +160,6 @@ impl<T: Copy + Fst + StableLayout> VecCtr<T> {
 
 impl<T: Copy + Fst + StableLayout> Drop for VecCtr<T> {
     fn drop(self: &mut VecCtr<T>) {
-        unsafe { dealloc(self.mem); }
+        unsafe { dealloc(self.mem, Layout::from_size_align_unchecked(self.cap as usize, 8)); }
     }
 }

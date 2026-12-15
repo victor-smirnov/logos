@@ -13,7 +13,7 @@ unsafe fn kind(d: &WritStatic) -> i32 {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: WritStatic = @[1, 2, 3];
     let b: WritStatic = @{"k": 1};
     let c: WritStatic = @<I32>[1, 2];
@@ -21,4 +21,4 @@ unsafe fn main() -> i32 {
     let e: WritStatic = @42;
     // 1 + 1 + 2 + 2 + 0 = 6
     return kind(&a) + kind(&b) + kind(&c) + kind(&d) + kind(&e) + 100;
-}
+} }

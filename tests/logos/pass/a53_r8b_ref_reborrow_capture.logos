@@ -1,0 +1,17 @@
+// ADR 0053 R8b N12: a shared reference a closure body uses is captured as rustc's adjustments say, not as the
+// L-IR spells the use: a typed `let t: &str = b` is a coercion site that reborrows `*b` (the reference held, 16),
+// `b == "x"` autorefs `b` itself (`&&str`, 8), an untyped `let t = b` copies the place `b` (`&&str`, 8), `b.len()`
+// reads through it (16); a body doing both is one capture of `b` (8).
+// rustc 1.98.1 --edition 2024 prints the .expected stdout (the Rust twin is this text without the package and use lines).
+package a53_r8b_ref_reborrow_capture;
+use logos.std.fmt; use logos.lang.mem;
+fn main() {
+    let b: &str = "xyz";
+    let c1 = || -> usize { let t: &str = b; t.len() };
+    let c2 = || -> bool { b == "x" };
+    let c3 = || -> usize { let t = b; t.len() };
+    let c4 = || -> usize { b.len() };
+    let c5 = || -> bool { let t: &str = b; t == "xyz" && b != "q" };
+    println!("{} {} {} {} {}", size_of_val(&c1), size_of_val(&c2), size_of_val(&c3), size_of_val(&c4), size_of_val(&c5));
+    println!("{} {} {} {} {}", c1(), c2(), c3(), c4(), c5());
+}

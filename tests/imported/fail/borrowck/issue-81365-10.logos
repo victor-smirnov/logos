@@ -3,7 +3,10 @@
 // shelf: fail — REFUSED since 2026-08-29 (was root bck.B: a place reached
 //   through a reference-returning CALL recorded no loan, because the walker
 //   stopped at the call and `bp.root` stayed empty)
-package issue_81365_10;
+// ADR 0055 R4a: `self.deref()` at `self: &mut Container` is `<&mut Container as Deref>::deref`
+//   (core's impl for &mut T, the autoref step; rustc types it `&Container`), so the loan is on the local `self`;
+//   the refusal stands (E0506), the place named is `self`.
+package issue_81365_10; use logos.lang.ops;
 struct DerefTarget { target_field: bool }
 struct Container { target: DerefTarget, container_field: bool }
 impl Deref for Container {

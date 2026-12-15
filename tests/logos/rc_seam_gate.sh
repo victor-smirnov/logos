@@ -7,7 +7,7 @@
 # data-access paths BC alone carries memory safety.» Operationally, on the
 # artifact: NO reference-count operation and NO atomic read-modify-write is
 # reachable from an emitted query's per-row code. Setup may hold an `Arc` — the
-# handle IS `{snap: Arc<dyn Snapshot>, ctr_id}` (req. 2 / §7b) — the criterion is
+# handle IS `{snap: Rc<dyn Snapshot>, ctr_id}` (req. 2 / §7b) — the criterion is
 # about where the counting HAPPENS, not about whether a count exists.
 #
 # ── WHY THIS SCRIPT EXISTS: THE S5 AUDIT'S FINDING, VERBATIM ────────────────
@@ -48,7 +48,7 @@
 #                 against the emitter.
 #
 # ⚠ THE CLOSURE CANNOT FOLLOW A `dyn` CALL, and the hot path deliberately makes
-#   them (`Arc<dyn Snapshot>` is the store boundary). A closure-only reading
+#   them (`Rc<dyn Snapshot>` is the store boundary). A closure-only reading
 #   would therefore have a hole exactly where the criterion is most interesting.
 #   It is closed by a SECOND, dispatch-proof reading of the same object: an RC
 #   or atomic site outside the SETUP classifier (`main`, `*__create__*`,
@@ -66,7 +66,7 @@
 #   V1  the evidence fixture's object must contain >= 1 RC and >= 1 atomic call
 #       site overall (measured: 113 RC, 95 atomic, almost all `Arc::drop` in
 #       `main`). The derivation itself carries canaries (`Arc::clone_arc`,
-#       `Rc::clone_rc`, `Weak::upgrade`, `node_inc_rc`, `MemBlockPtr::inc_rc`,
+#       `Rc::clone_rc`, `Weak::upgrade`, `node_inc_rc`, `MemBlocks::share` (the store's lifetime event, ADR 0040 D2),
 #       atomic `Arc::drop_arc`): a seed the source no longer matches is exit 2. This is the sensitivity control: the
 #       reading "0 in the hot set" is a comparison, not an absence of data.
 #   V2  the hot closure must contain a container descent symbol
@@ -166,7 +166,7 @@ COUNT  = closure(re.compile(r'\.(strong|weak)\s*=[^=]|\.(strong|weak)\)\.fetch_\
 ATOMIC = closure(re.compile(r'\b(' + '|'.join(rmw) + r')\(')) if rmw else set()
 # canaries: the derivation reaches every owner, or it measures nothing
 for want, st in ((('Arc', 'clone_arc'), COUNT), (('Rc', 'clone_rc'), COUNT), (('Weak', 'upgrade'), COUNT),
-                 ((None, 'node_inc_rc'), COUNT), (('MemBlockPtr', 'inc_rc'), COUNT), (('Arc', 'drop_arc'), ATOMIC)):
+                 ((None, 'node_inc_rc'), COUNT), (('MemBlocks', 'share'), COUNT), (('Arc', 'drop_arc'), ATOMIC)):
     if want not in st:
         print(f"FAIL(2): the counting derivation lost its canary {want} — the source moved; re-derive the seeds")
         sys.exit(2)
@@ -220,12 +220,12 @@ def data_escapes(path):
 def entries(funcs):
     names = set()
     for f in funcs:
-        m = re.search(r'\$([A-Za-z_0-9]+)_run__f', f)
+        m = re.search(r'(?<!\$)\$([A-Za-z_0-9]+)_run__f', f)   # a free fn: a method's owner follows `$$` (ADR 0044 D6)
         if m: names.add(m.group(1))
     ents = []
     for f in funcs:
         for n in names:
-            if re.search(r'\$' + re.escape(n) + r'(_prepare|_run|_stream)?__f', f):
+            if re.search(r'(?<!\$)\$' + re.escape(n) + r'(_prepare|_run|_stream)?__f', f):
                 ents.append(f); break
     return names, ents
 

@@ -108,7 +108,7 @@ pub deem selfstep(xs: &[Bound], s: &Src) {
 }
 
 fn main() -> i32 {
-    let mut xs: Vec<Bound> = vec_new::<Bound>();
+    let mut xs: Vec<Bound> = Vec::<Bound>::new();
     xs.push(Bound { k: 1i64 });
 
     // ── EMPTY LANDING: built, never pushed to, read by index ────────────────
@@ -116,7 +116,7 @@ fn main() -> i32 {
     unsafe { TICKS = 0i64; PULLED = 0i64; }
     let r0: Vec<(i64, i64)> = match selfstep(xs.as_slice(), &e0)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
-    if r0.len() != 0i64 { return 2i32; }
+    if r0.len() != 0 { return 2i32; }
     // The source WAS consulted, exactly once, and answered `None`. 0 would mean
     // the query never touched it; 2 would mean the landing was built once per
     // naming. It does NOT say a landing exists — see the header's measured
@@ -132,9 +132,9 @@ fn main() -> i32 {
     // Every row carries key 1, so the self-join over the single bound row is
     // the full 3x3 product — and it is a product of the LANDING with itself,
     // which is only spellable because the rows were kept.
-    if r3.len() != 9i64 { return 6i32; }
-    if r3.get(0i64).0 != 10i64 || r3.get(0i64).1 != 10i64 { return 7i32; }
-    if r3.get(8i64).0 != 30i64 || r3.get(8i64).1 != 30i64 { return 8i32; }
+    if r3.len() != 9 { return 6i32; }
+    if r3.get(0).0 != 10i64 || r3.get(0).1 != 10i64 { return 7i32; }
+    if r3.get(8).0 != 30i64 || r3.get(8).1 != 30i64 { return 8i32; }
     // Three rows and the `None`, ONCE — both indexes are built over the landing,
     // not by re-pulling a source the first build spent.
     unsafe { if TICKS  != 4i64 { return 9i32; } }

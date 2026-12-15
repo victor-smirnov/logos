@@ -1,0 +1,6 @@
+// A `T: Shl<f32>` bound at i64: rustc's on_unimplemented sentence (rustc 1.98.1 --edition 2021: E0277
+// "no implementation for `i64 << f32`").
+package shift_bound_non_integer_count_fail;
+use logos.lang.ops;
+fn f<T: Shl<f32, Output = T>>(x: T) -> T { return x; }
+fn main() -> i32 { return f(3i64) as i32; }

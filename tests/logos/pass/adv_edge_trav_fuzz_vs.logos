@@ -89,24 +89,24 @@ impl Rng {
 
 // ── multiset compare of two Vec<i64> ─────────────────────────────────────────
 fn isort(v: &mut Vec<i64>) {
-    let n: i64 = v.len(); let mut i: i64 = 0i64;
+    let n: usize = v.len(); let mut i: usize = 0;
     while i < n {
-        let mut m: i64 = i; let mut j: i64 = i + 1i64;
-        while j < n { if v.get(j) < v.get(m) { m = j; } j = j + 1i64; }
+        let mut m: usize = i; let mut j: usize = i + 1;
+        while j < n { if v.get(j) < v.get(m) { m = j; } j = j + 1; }
         if m != i { let t: i64 = v.get(i); v.set(i, v.get(m)); v.set(m, t); }
-        i = i + 1i64;
+        i = i + 1;
     }
 }
 fn ms_eq(a: &mut Vec<i64>, b: &mut Vec<i64>) -> bool {
     if a.len() != b.len() { return false; }
     isort(a); isort(b);
-    let mut i: i64 = 0i64;
-    while i < a.len() { if a.get(i) != b.get(i) { return false; } i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < a.len() { if a.get(i) != b.get(i) { return false; } i = i + 1; }
     return true;
 }
 fn ic(v: &Vec<i64>, x: i64) -> bool {
-    let mut i: i64 = 0i64;
-    while i < v.len() { if v.get(i) == x { return true; } i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < v.len() { if v.get(i) == x { return true; } i = i + 1; }
     return false;
 }
 
@@ -152,71 +152,71 @@ fn gen_nodes(rng: &mut Rng) -> Vec<Node> {
 // ── naive oracles ────────────────────────────────────────────────────────────
 fn nv_flat(depts: &Vec<Dept>) -> Vec<i64> {
     let mut out: Vec<i64> = Vec::<i64>::new();
-    let mut di: i64 = 0i64;
+    let mut di: usize = 0;
     while di < depts.len() {
         let d: &Dept = depts.borrow(di);
-        let mut ei: i64 = 0i64;
+        let mut ei: usize = 0;
         while ei < d.emps.len() {
             let e: &Emp = d.emps.borrow(ei);
-            let mut si: i64 = 0i64;
+            let mut si: usize = 0;
             while si < e.skills.len() {
                 out.push(d.did * 10000i64 + e.eid * 100i64 + e.skills.get(si));
-                si = si + 1i64;
+                si = si + 1;
             }
-            ei = ei + 1i64;
+            ei = ei + 1;
         }
-        di = di + 1i64;
+        di = di + 1;
     }
     return out;
 }
 fn nv_resid(depts: &Vec<Dept>, p1: i64, p2: i64, p3: i64) -> Vec<i64> {
     let mut out: Vec<i64> = Vec::<i64>::new();
-    let mut di: i64 = 0i64;
+    let mut di: usize = 0;
     while di < depts.len() {
         let d: &Dept = depts.borrow(di);
         if d.did != p3 {
-            let mut ei: i64 = 0i64;
+            let mut ei: usize = 0;
             while ei < d.emps.len() {
                 let e: &Emp = d.emps.borrow(ei);
                 if e.eid != p1 {
-                    let mut si: i64 = 0i64;
+                    let mut si: usize = 0;
                     while si < e.skills.len() {
                         let s: i64 = e.skills.get(si);
                         if s > p2 { out.push(d.did * 10000i64 + e.eid * 100i64 + s); }
-                        si = si + 1i64;
+                        si = si + 1;
                     }
                 }
-                ei = ei + 1i64;
+                ei = ei + 1;
             }
         }
-        di = di + 1i64;
+        di = di + 1;
     }
     return out;
 }
 fn nv_empty(depts: &Vec<Dept>) -> Vec<i64> {
     let mut out: Vec<i64> = Vec::<i64>::new();
-    let mut di: i64 = 0i64;
+    let mut di: usize = 0;
     while di < depts.len() {
         let d: &Dept = depts.borrow(di);
-        if d.emps.len() == 0i64 { out.push(d.did); }
-        di = di + 1i64;
+        if d.emps.len() == 0 { out.push(d.did); }
+        di = di + 1;
     }
     return out;
 }
 fn nv_norsk(depts: &Vec<Dept>, target: i64) -> Vec<i64> {
     let mut out: Vec<i64> = Vec::<i64>::new();
-    let mut di: i64 = 0i64;
+    let mut di: usize = 0;
     while di < depts.len() {
         let d: &Dept = depts.borrow(di);
-        let mut ei: i64 = 0i64;
+        let mut ei: usize = 0;
         while ei < d.emps.len() {
             let e: &Emp = d.emps.borrow(ei);
-            let mut hit: bool = false; let mut si: i64 = 0i64;
-            while si < e.skills.len() { if e.skills.get(si) == target { hit = true; } si = si + 1i64; }
+            let mut hit: bool = false; let mut si: usize = 0;
+            while si < e.skills.len() { if e.skills.get(si) == target { hit = true; } si = si + 1; }
             if !hit { out.push(e.eid); }
-            ei = ei + 1i64;
+            ei = ei + 1;
         }
-        di = di + 1i64;
+        di = di + 1;
     }
     return out;
 }
@@ -224,118 +224,118 @@ fn nv_cnt(depts: &Vec<Dept>) -> Vec<i64> {
     // count flattened (d,e,s) rows per DISTINCT did (collisions merge across depts)
     let mut keys: Vec<i64> = Vec::<i64>::new();
     let mut cnts: Vec<i64> = Vec::<i64>::new();
-    let mut di: i64 = 0i64;
+    let mut di: usize = 0;
     while di < depts.len() {
         let d: &Dept = depts.borrow(di);
-        let mut ei: i64 = 0i64;
+        let mut ei: usize = 0;
         while ei < d.emps.len() {
             let e: &Emp = d.emps.borrow(ei);
-            let n: i64 = e.skills.len();
+            let n: i64 = e.skills.len() as i64;
             if n > 0i64 {
                 // find key slot
-                let mut idx: i64 = -1i64; let mut ki: i64 = 0i64;
-                while ki < keys.len() { if keys.get(ki) == d.did { idx = ki; } ki = ki + 1i64; }
+                let mut idx: i64 = -1i64; let mut ki: usize = 0;
+                while ki < keys.len() { if keys.get(ki) == d.did { idx = ki as i64; } ki = ki + 1; }
                 if idx < 0i64 { keys.push(d.did); cnts.push(n); }
-                else { cnts.set(idx, cnts.get(idx) + n); }
+                else { cnts.set(idx as usize, cnts.get(idx as usize) + n); }
             }
-            ei = ei + 1i64;
+            ei = ei + 1;
         }
-        di = di + 1i64;
+        di = di + 1;
     }
     let mut out: Vec<i64> = Vec::<i64>::new();
-    let mut i: i64 = 0i64;
-    while i < keys.len() { out.push(keys.get(i) * 100i64 + cnts.get(i)); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < keys.len() { out.push(keys.get(i) * 100i64 + cnts.get(i)); i = i + 1; }
     return out;
 }
 fn nv_rout(depts: &Vec<Dept>) -> Vec<i64> {
     let mut out: Vec<i64> = Vec::<i64>::new();
-    let mut di: i64 = 0i64;
+    let mut di: usize = 0;
     while di < depts.len() {
         let d: &Dept = depts.borrow(di);
-        let mut ei: i64 = 0i64;
+        let mut ei: usize = 0;
         while ei < d.emps.len() {
             let e: &Emp = d.emps.borrow(ei);
-            let mut si: i64 = 0i64;
+            let mut si: usize = 0;
             while si < e.skills.len() {
                 let s: i64 = e.skills.get(si);
                 if s >= d.did { out.push(d.did * 10000i64 + e.eid * 100i64 + s); }
-                si = si + 1i64;
+                si = si + 1;
             }
-            ei = ei + 1i64;
+            ei = ei + 1;
         }
-        di = di + 1i64;
+        di = di + 1;
     }
     return out;
 }
 fn nv_gleaf(depts: &Vec<Dept>) -> Vec<i64> {
     let mut keys: Vec<i64> = Vec::<i64>::new();
     let mut cnts: Vec<i64> = Vec::<i64>::new();
-    let mut di: i64 = 0i64;
+    let mut di: usize = 0;
     while di < depts.len() {
         let d: &Dept = depts.borrow(di);
-        let mut ei: i64 = 0i64;
+        let mut ei: usize = 0;
         while ei < d.emps.len() {
             let e: &Emp = d.emps.borrow(ei);
-            let mut si: i64 = 0i64;
+            let mut si: usize = 0;
             while si < e.skills.len() {
                 let s: i64 = e.skills.get(si);
-                let mut idx: i64 = -1i64; let mut ki: i64 = 0i64;
-                while ki < keys.len() { if keys.get(ki) == s { idx = ki; } ki = ki + 1i64; }
-                if idx < 0i64 { keys.push(s); cnts.push(1i64); } else { cnts.set(idx, cnts.get(idx) + 1i64); }
-                si = si + 1i64;
+                let mut idx: i64 = -1i64; let mut ki: usize = 0;
+                while ki < keys.len() { if keys.get(ki) == s { idx = ki as i64; } ki = ki + 1; }
+                if idx < 0i64 { keys.push(s); cnts.push(1i64); } else { cnts.set(idx as usize, cnts.get(idx as usize) + 1i64); }
+                si = si + 1;
             }
-            ei = ei + 1i64;
+            ei = ei + 1;
         }
-        di = di + 1i64;
+        di = di + 1;
     }
     let mut out: Vec<i64> = Vec::<i64>::new();
-    let mut i: i64 = 0i64;
-    while i < keys.len() { out.push(keys.get(i) * 100i64 + cnts.get(i)); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < keys.len() { out.push(keys.get(i) * 100i64 + cnts.get(i)); i = i + 1; }
     return out;
 }
 fn nv_seid(depts: &Vec<Dept>) -> Vec<i64> {
     let mut keys: Vec<i64> = Vec::<i64>::new();
     let mut sums: Vec<i64> = Vec::<i64>::new();
-    let mut di: i64 = 0i64;
+    let mut di: usize = 0;
     while di < depts.len() {
         let d: &Dept = depts.borrow(di);
-        let mut ei: i64 = 0i64;
+        let mut ei: usize = 0;
         while ei < d.emps.len() {
             let e: &Emp = d.emps.borrow(ei);
-            let mut si: i64 = 0i64;
+            let mut si: usize = 0;
             while si < e.skills.len() {
                 let s: i64 = e.skills.get(si);
-                let mut idx: i64 = -1i64; let mut ki: i64 = 0i64;
-                while ki < keys.len() { if keys.get(ki) == e.eid { idx = ki; } ki = ki + 1i64; }
-                if idx < 0i64 { keys.push(e.eid); sums.push(s); } else { sums.set(idx, sums.get(idx) + s); }
-                si = si + 1i64;
+                let mut idx: i64 = -1i64; let mut ki: usize = 0;
+                while ki < keys.len() { if keys.get(ki) == e.eid { idx = ki as i64; } ki = ki + 1; }
+                if idx < 0i64 { keys.push(e.eid); sums.push(s); } else { sums.set(idx as usize, sums.get(idx as usize) + s); }
+                si = si + 1;
             }
-            ei = ei + 1i64;
+            ei = ei + 1;
         }
-        di = di + 1i64;
+        di = di + 1;
     }
     let mut out: Vec<i64> = Vec::<i64>::new();
-    let mut i: i64 = 0i64;
-    while i < keys.len() { out.push(keys.get(i) * 10000i64 + sums.get(i)); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < keys.len() { out.push(keys.get(i) * 10000i64 + sums.get(i)); i = i + 1; }
     return out;
 }
 fn nv_mixed(orgs: &Vec<Org>, depts: &Vec<DeptT>) -> Vec<i64> {
     let mut out: Vec<i64> = Vec::<i64>::new();
-    let mut oi: i64 = 0i64;
+    let mut oi: usize = 0;
     while oi < orgs.len() {
         let o: &Org = orgs.borrow(oi);
-        let mut ei: i64 = 0i64;
+        let mut ei: usize = 0;
         while ei < o.emps.len() {
             let e: &Emp2 = o.emps.borrow(ei);
-            let mut ddi: i64 = 0i64;
+            let mut ddi: usize = 0;
             while ddi < depts.len() {
                 let d: &DeptT = depts.borrow(ddi);
                 if e.dept == d.id { out.push(o.oid * 10000i64 + e.eid * 100i64 + d.val); }
-                ddi = ddi + 1i64;
+                ddi = ddi + 1;
             }
-            ei = ei + 1i64;
+            ei = ei + 1;
         }
-        oi = oi + 1i64;
+        oi = oi + 1;
     }
     return out;
 }
@@ -356,26 +356,26 @@ fn gen_orgs(rng: &mut Rng) -> Vec<Org> {
 }
 fn nv_deep(cos: &Vec<Co>) -> Vec<i64> {
     let mut out: Vec<i64> = Vec::<i64>::new();
-    let mut ci: i64 = 0i64;
+    let mut ci: usize = 0;
     while ci < cos.len() {
         let c: &Co = cos.borrow(ci);
-        let mut di: i64 = 0i64;
+        let mut di: usize = 0;
         while di < c.depts.len() {
             let d: &Dept = c.depts.borrow(di);
-            let mut ei: i64 = 0i64;
+            let mut ei: usize = 0;
             while ei < d.emps.len() {
                 let e: &Emp = d.emps.borrow(ei);
-                let mut si: i64 = 0i64;
+                let mut si: usize = 0;
                 while si < e.skills.len() {
                     let s: i64 = e.skills.get(si);
                     if s != c.cid { out.push(c.cid * 1000000i64 + d.did * 10000i64 + e.eid * 100i64 + s); }
-                    si = si + 1i64;
+                    si = si + 1;
                 }
-                ei = ei + 1i64;
+                ei = ei + 1;
             }
-            di = di + 1i64;
+            di = di + 1;
         }
-        ci = ci + 1i64;
+        ci = ci + 1;
     }
     return out;
 }
@@ -420,36 +420,36 @@ fn gen_deptt(rng: &mut Rng) -> Vec<DeptT> {
 fn nv_reach(nodes: &Vec<Node>, root: i64) -> Vec<i64> {
     let mut seen: Vec<i64> = Vec::<i64>::new();
     // seed: kids of every node whose id == root
-    let mut ni: i64 = 0i64;
+    let mut ni: usize = 0;
     while ni < nodes.len() {
         let n: &Node = nodes.borrow(ni);
         if n.id == root {
-            let mut ki: i64 = 0i64;
-            while ki < n.kids.len() { let k: i64 = n.kids.get(ki); if !ic(&seen, k) { seen.push(k); } ki = ki + 1i64; }
+            let mut ki: usize = 0;
+            while ki < n.kids.len() { let k: i64 = n.kids.get(ki); if !ic(&seen, k) { seen.push(k); } ki = ki + 1; }
         }
-        ni = ni + 1i64;
+        ni = ni + 1;
     }
     // fixpoint expansion
     let mut changed: bool = true;
     while changed {
         changed = false;
-        let mut xi: i64 = 0i64;
+        let mut xi: usize = 0;
         while xi < seen.len() {
             let x: i64 = seen.get(xi);
-            let mut nj: i64 = 0i64;
+            let mut nj: usize = 0;
             while nj < nodes.len() {
                 let n: &Node = nodes.borrow(nj);
                 if n.id == x {
-                    let mut ki: i64 = 0i64;
+                    let mut ki: usize = 0;
                     while ki < n.kids.len() {
                         let k: i64 = n.kids.get(ki);
                         if !ic(&seen, k) { seen.push(k); changed = true; }
-                        ki = ki + 1i64;
+                        ki = ki + 1;
                     }
                 }
-                nj = nj + 1i64;
+                nj = nj + 1;
             }
-            xi = xi + 1i64;
+            xi = xi + 1;
         }
     }
     return seen;

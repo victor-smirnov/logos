@@ -53,7 +53,7 @@
 // (loop/set var type names from `TVarTys`).
 //
 // The template is parsed by the peg_gen_logos-GENERATED parser
-// (`logos.std.wql.trama_parser::parse_tpl`), which yields the `tpl` as a WArray of
+// (`logos.mem.writ.trama_parser::parse_tpl`), which yields the `tpl` as a WArray of
 // TStmt handles; the handler stitches the `next`-linked chain the renderer walks
 // (the T3 post-pass `chain_array`, below). The hand-written Trama parser is retired.
 package logos.std.wql.trama_render;
@@ -67,11 +67,11 @@ use logos.lang.writ.anyval;
 use logos.lang.writ.wmap;
 use logos.lang.writ.wstring;
 use logos.lang.writ.array;        // WArray — the generated `tpl` statement array
-use logos.std.wql.ir;
+use logos.mem.writ.el_ir;
 use logos.std.wql.el;             // ElTypes / el_types_new / el_ty_of_name / EL_TY_* (type dict)
 use logos.std.wql.params;         // MacroParams / parse_macro_params — SHARED with wql!
-use logos.std.wql.trama;          // TStmt schema family (TText/TVar/TFor/TIf/TSet)
-use logos.std.wql.trama_parser;   // parse_tpl — the GENERATED Trama parser (self-describing IR)
+use logos.mem.writ.trama;          // TStmt schema family (TText/TVar/TFor/TIf/TSet)
+use logos.mem.writ.trama_parser;   // parse_tpl — the GENERATED Trama parser (self-describing IR)
 use logos.std.wql.codegen;
 use logos.std.wql.optimize;  // simplify_sexpr / sexpr_const — IR→IR const-fold + dead-branch
 use logos.std.wql.reflect;   // stamp_types_from_schema — context field-type reflection
@@ -81,16 +81,16 @@ use logos.lang.str;
 // ── Surface lexer (clause carving) ─────────────────────────────────────────
 struct TLexer<'d> {
     src: &'d str,
-    pos: i64,
-    len: i64,
+    pos: usize,
+    len: usize,
 }
 
 // A lattice type name parsed as the Logos type it is emitted as: `str` is
 // spelled `&str` (`push_logos_col_ty`).
-fn parse_lty(t: &str) -> ExprBlob {
+fn lty(t: &str) -> TypeH {
     let mut lt: String = String::new();
     push_logos_col_ty(&mut lt, t);
-    return parse_type(lt.as_str());
+    return cty(lt.as_str());
 }
 
 fn tl_is_space(c: u8) -> bool { return c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8; }
@@ -98,9 +98,9 @@ fn tl_is_space(c: u8) -> bool { return c == 32u8 || c == 9u8 || c == 10u8 || c =
 impl TLexer<'_> {
     fn cur(self: &Self) -> u8 {
         if self.pos >= self.len { return 0u8; }
-        return str_byte_at(self.src, self.pos);
+        return str_byte_at(self.src, self.pos as i64);
     }
-    fn bump(self: &mut Self) { self.pos = self.pos + 1i64; }
+    fn bump(self: &mut Self) { self.pos = self.pos + 1; }
     fn skip_ws(self: &mut Self) {
         while self.pos < self.len && tl_is_space(self.cur()) { self.bump(); }
     }
@@ -120,59 +120,56 @@ impl TLexer<'_> {
         // Template escapes (`\{` `\}` `` \` `` `\\`) are decoded downstream by the
         // escape-aware parser + `emit_escaped`, so a stray brace is `\{`-escaped.
         if delim != 34u8 && delim != 96u8 {
-            let s0: i64 = self.pos;
-            let mut e0: i64 = self.len;
-            while e0 > s0 && tl_is_space(str_byte_at(self.src, e0 - 1i64)) { e0 = e0 - 1i64; }
+            let s0: usize = self.pos;
+            let mut e0: usize = self.len;
+            while e0 > s0 && tl_is_space(str_byte_at(self.src, (e0 - 1) as i64)) { e0 = e0 - 1; }
             self.pos = self.len;
             if e0 <= s0 { return ""; }
             return unsafe { tl_str_range(self.src, s0, e0 - s0) };
         }
         self.bump();
-        let start: i64 = self.pos;
-        while self.pos < self.len && self.cur() != delim { self.bump(); }
-        let end: i64 = self.pos;
+        let start: usize = self.pos;
+        // An escape (`\{` `\}` `` \` `` `\\`) is one char of the body: an escaped
+        // backtick does not close it (the raw-body capture skips it the same way).
+        while self.pos < self.len && self.cur() != delim {
+            if self.cur() == 92u8 && self.pos + 1 < self.len {
+                let e: u8 = str_byte_at(self.src, (self.pos + 1) as i64);
+                if e == 123u8 || e == 125u8 || e == 96u8 || e == 92u8 { self.bump(); }
+            }
+            self.bump();
+        }
+        let end: usize = self.pos;
         if self.cur() == delim { self.bump(); }
         return unsafe { tl_str_range(self.src, start, end - start) };
     }
 }
 
-unsafe fn tl_str_range(src: &str, start: i64, len: i64) -> &str {
-    let l: i64 = if len < 0i64 { 0i64 } else { len };
-    return str_from_raw((src.as_ptr() as i64 + start) as *const u8, l);
+unsafe fn tl_str_range(src: &str, start: usize, len: usize) -> &str {
+    return str_from_raw(src.as_ptr().add(start), len);
 }
 
-// ── Text-run escaping ──────────────────────────────────────────────────────
-// A literal text run as a Logos STRING LITERAL (quotes included), escaping `"`,
-// `\` and control bytes — the text `parse_expr` reifies into the `push_str`
-// argument of the run's statement.
-fn lit_of_text(s: &str) -> String {
+// ── Text-run unescaping ────────────────────────────────────────────────────
+// A literal text run's VALUE: the template's backslash escapes (`\{`, `\}`,
+// `` \` ``, `\\`) — preserved by the raw-body capture and the Trama lexer —
+// decoded to the bare char. The run is spliced as a string value antiquote, so
+// the literal's own escaping is the quote's.
+fn text_of_run(s: &str) -> String {
     let mut out: String = String::new();
-    out.push_str("\"");
-    let n: i64 = s.len();
+    let n: i64 = s.len() as i64;
     let mut i: i64 = 0i64;
     while i < n {
         let c: u8 = str_byte_at(s, i);
-        // Template BACKSLASH ESCAPE (`\{`, `\}`, `` \` ``, `\\`): the raw-body
-        // capture + Trama lexer preserved the backslash; DE-ESCAPE it here to the
-        // bare char so the template renders the literal `{`/`}`/`` ` ``/`\`. The
-        // bare char is then re-escaped below as needed for the Logos string body.
         if c == 92u8 && i + 1i64 < n {
             let e: u8 = str_byte_at(s, i + 1i64);
             if e == 123u8 || e == 125u8 || e == 96u8 || e == 92u8 {
-                if e == 92u8 { out.push_str("\\\\"); } else { out.push_u8(e); }
+                out.push_u8(e);
                 i = i + 2i64;
                 continue;
             }
         }
-        if c == 34u8 { out.push_str("\\\""); }
-        else if c == 92u8 { out.push_str("\\\\"); }
-        else if c == 10u8 { out.push_str("\\n"); }
-        else if c == 13u8 { out.push_str("\\r"); }
-        else if c == 9u8  { out.push_str("\\t"); }
-        else { out.push_u8(c); }
+        out.push_u8(c);
         i = i + 1i64;
     }
-    out.push_str("\"");
     return out;
 }
 
@@ -183,22 +180,22 @@ fn lit_of_text(s: &str) -> String {
 struct TVarTys<'d> {
     names: Vec<&'d str>,
     tys:   Vec<&'d str>,
-    n:     i64,
+    n:     usize,
 }
 fn tvartys_new<'a>() -> TVarTys<'a> {
     return TVarTys {
         names: Vec::<&str>::new(),
         tys:   Vec::<&str>::new(),
-        n: 0i64,
+        n: 0,
     };
 }
 impl<'d> TVarTys<'d> {
     fn declare(self: &mut Self, name: &'d str, ty: &'d str) {
-        self.names.push(name); self.tys.push(ty); self.n = self.n + 1i64;
+        self.names.push(name); self.tys.push(ty); self.n = self.n + 1;
     }
     fn ty_name(self: &Self, name: &str) -> &str {
-        let mut i: i64 = 0i64;
-        while i < self.n { if str_eq(self.names[i], name) { return self.tys[i]; } i = i + 1i64; }
+        let mut i: usize = 0;
+        while i < self.n { if str_eq(self.names[i], name) { return self.tys[i]; } i = i + 1; }
         return "";
     }
 }
@@ -214,26 +211,26 @@ impl<'d> TVarTys<'d> {
 struct StructEnv<'d> {
     names: Vec<&'d str>,
     tys:   Vec<&'d str>,
-    n:     i64,
+    n:     usize,
 }
 fn struct_env_new<'a>() -> StructEnv<'a> {
     return StructEnv {
         names: Vec::<&str>::new(),
         tys:   Vec::<&str>::new(),
-        n: 0i64,
+        n: 0,
     };
 }
 impl<'d> StructEnv<'d> {
     fn bind(self: &mut Self, name: &'d str, ty: &'d str) {
         // Last write wins (a nested loop var can shadow, though names are unique
         // in practice); overwrite an existing binding by name.
-        let mut i: i64 = 0i64;
-        while i < self.n { if str_eq(self.names[i], name) { self.tys[i] = ty; return; } i = i + 1i64; }
-        self.names.push(name); self.tys.push(ty); self.n = self.n + 1i64;
+        let mut i: usize = 0;
+        while i < self.n { if str_eq(self.names[i], name) { self.tys[i] = ty; return; } i = i + 1; }
+        self.names.push(name); self.tys.push(ty); self.n = self.n + 1;
     }
-    fn type_of(self: &Self, name: &str) -> &str {
-        let mut i: i64 = 0i64;
-        while i < self.n { if str_eq(self.names[i], name) { return self.tys[i]; } i = i + 1i64; }
+    fn type_of(self: &Self, name: &str) -> &'d str {
+        let mut i: usize = 0;
+        while i < self.n { if str_eq(self.names[i], name) { return self.tys[i]; } i = i + 1; }
         return "";
     }
 }
@@ -244,7 +241,7 @@ impl<'d> StructEnv<'d> {
 // STEP (`SField{name=f, base=B}`) is field `f`'s declared type WITHIN the struct
 // `B` resolves to. Anything else (or an unknown/absent field) is "" (unresolvable
 // — the loop var then falls back to the `with` override / the i64 baseline).
-fn resolve_struct_type<'a>(view: &'a OView, e: SExpr, env: &'a StructEnv) -> &'a str {
+fn resolve_struct_type<'d>(view: &'d OView, e: SExpr, env: &StructEnv<'d>) -> &'d str {
     match e {
         SExpr::Field(f) => {
             let fname: &str = f.name;
@@ -255,14 +252,38 @@ fn resolve_struct_type<'a>(view: &'a OView, e: SExpr, env: &'a StructEnv) -> &'a
             }
             let be: SExpr = f.base_expr();
             let bt: &str = resolve_struct_type(view, be, env);
-            if bt.len() == 0i64 { return ""; }
+            if bt.len() == 0 { return ""; }
             // ⚠ THE BASE TYPE IS A SPELLING. `find_struct_decl` resolves it through
             // the module's aliases and requires a schema back, so a ctx field declared
             // with an aliased struct type still reflects its members.
             let decl: WAny = find_struct_decl(view, bt);
             return field_type_name(view, decl, fname);
         }
+        // `xs[i]`: the element type of the collection `xs` denotes — a loop var
+        // binds a collection's ELEMENT type, a field step its declared type.
+        SExpr::Index(ix) => { return resolve_index_elem_type(view, ix.base_expr(), env); }
         SExpr::Var(v) => { let vn: &str = v.name; return env.type_of(vn); }
+        _ => { return ""; }
+    }
+}
+
+// The ELEMENT type of the collection a field step denotes (`o.items` → `Item`),
+// what `o.items[i]` is. A bare name is a slice param, which the env already
+// binds to its element (`xs: &[Line]` → `Line`). An array or slice field's
+// element comes from its type node (the type dict does not spell compounds);
+// a `Vec<T>` field is spelled, and `index_elem_ty` takes `T` out of it.
+fn resolve_index_elem_type<'d>(view: &'d OView, e: SExpr, env: &StructEnv<'d>) -> &'d str {
+    match e {
+        SExpr::Field(f) => {
+            let base_ref: WRef<SExpr> = f.base;
+            if base_ref.any().is_null() { return env.type_of(f.name); }
+            let bt: &str = resolve_struct_type(view, f.base_expr(), env);
+            if bt.len() == 0 { return ""; }
+            let decl: WAny = find_struct_decl(view, bt);
+            let el: &str = field_element_type_name(view, decl, f.name);
+            if el.len() > 0 { return el; }
+            return index_elem_ty(field_type_name(view, decl, f.name));
+        }
         _ => { return ""; }
     }
 }
@@ -273,7 +294,7 @@ fn resolve_struct_type<'a>(view: &'a OView, e: SExpr, env: &'a StructEnv) -> &'a
 //   • `SField{name=f, base=B}` → element type of field `f` in struct(B);
 //   • a bare root that is itself a collection VAR → env[X] (already an element ty).
 // "" when unresolvable.
-fn resolve_for_element_type<'a>(view: &'a OView, e: SExpr, env: &'a StructEnv) -> &'a str {
+fn resolve_for_element_type<'d>(view: &'d OView, e: SExpr, env: &StructEnv<'d>) -> &'d str {
     match e {
         SExpr::Field(f) => {
             let fname: &str = f.name;
@@ -287,13 +308,58 @@ fn resolve_for_element_type<'a>(view: &'a OView, e: SExpr, env: &'a StructEnv) -
             }
             let be: SExpr = f.base_expr();
             let bt: &str = resolve_struct_type(view, be, env);
-            if bt.len() == 0i64 { return ""; }
+            if bt.len() == 0 { return ""; }
             let decl: WAny = find_struct_decl(view, bt);
             return field_element_type_name(view, decl, fname);
         }
         SExpr::Var(v) => { let vn: &str = v.name; return env.type_of(vn); }
         _ => { return ""; }
     }
+}
+
+// ── Collection fields for indexing (ADR 0062 R7e-2) ───────────────────────
+// The type dict records a field's type only when it is not compound (`sig_text`
+// spells no array, slice or reference), so `o.items[1]` would find no type for
+// `o.items`. Each struct reachable from a param records its ARRAY/SLICE fields
+// as `[E]` (E the element spelling) under the struct's name, and under the row
+// var for the param's own struct; `index_elem_ty` takes E back out. A `Vec<T>`
+// field is already spelled. Walk once per struct (cycle-safe by `seen`).
+fn leak_str(s: String) -> &'static str {
+    let p: *const u8 = s.as_ptr(); let n: usize = s.len();
+    logos.lang.mem::forget::<String>(s);
+    return unsafe { str_from_raw(p, n) };
+}
+
+fn stamp_collection_fields<'d>(view: &'d OView, ty: &mut ElTypes<'d>, sname: &'d str, row_var: &'d str, seen: &mut Vec<&'d str>) {
+    let decl: WAny = find_struct_decl(view, sname);
+    if decl.is_null() { return; }
+    let nf: u64 = view.ast_struct_field_count(decl);
+    let mut i: u64 = 0 as u64;
+    while i < nf {
+        let fld: WAny = view.ast_struct_field(decl, i);
+        let fnm: &'d str = reflect_field_name(view, fld);
+        let elem: &'d str = field_element_type_name(view, decl, fnm);
+        if fnm.len() > 0 && elem.len() > 0 {
+            let mut sp: String = String::new();
+            sp.push_str("["); sp.push_str(elem); sp.push_str("]");
+            let spelled: &'static str = leak_str(sp);
+            ty.type_bind_named(sname, fnm, spelled);
+            if row_var.len() > 0 { ty.field_bind_named(row_var, fnm, spelled); }
+            stamp_collection_struct(view, ty, elem, seen);
+        } else if fnm.len() > 0 {
+            let ft: &'d str = field_type_name(view, decl, fnm);
+            if ft.len() > 0 && !find_struct_decl(view, ft).is_null() { stamp_collection_struct(view, ty, ft, seen); }
+        }
+        i = i + (1 as u64);
+    }
+}
+
+fn stamp_collection_struct<'d>(view: &'d OView, ty: &mut ElTypes<'d>, sname: &'d str, seen: &mut Vec<&'d str>) {
+    let mut k: usize = 0;
+    while k < seen.len() { if str_eq(seen[k], sname) { return; } k = k + 1; }
+    seen.push(sname);
+    if !ty.type_stamped(sname) { stamp_types_from_schema(view, ty, sname, ""); }
+    stamp_collection_fields(view, ty, sname, "", seen);
 }
 
 // ── Recursive loop-var reflection (Phase 2) ────────────────────────────────
@@ -305,7 +371,7 @@ fn resolve_for_element_type<'a>(view: &'a OView, e: SExpr, env: &'a StructEnv) -
 // NO `with` clause needed. Recurses into for-bodies (with the extended env) and
 // if-bodies/else (env unchanged). Idempotent-friendly: `with` is applied AFTER
 // this, so an explicit declaration still OVERRIDES an inferred one.
-fn reflect_loops(view: &OView, head: i64, ty: &mut ElTypes, vtys: &mut TVarTys, env: &StructEnv) {
+fn reflect_loops<'d>(view: &'d OView, head: i64, ty: &mut ElTypes<'d>, vtys: &mut TVarTys<'d>, env: &StructEnv<'d>) {
     let mut cur: i64 = head;
     while cur != 0i64 {
         let e: TStmt = unsafe { WAny::ref_to(cur as *const u8) }.view::<TStmt>();
@@ -317,7 +383,7 @@ fn reflect_loops(view: &OView, head: i64, ty: &mut ElTypes, vtys: &mut TVarTys, 
                 // type (empty binding is harmless — resolves to "" downstream).
                 let mut inner: StructEnv = struct_env_new();
                 copy_env(&mut inner, env);
-                if elem_ty.len() > 0i64 {
+                if elem_ty.len() > 0 {
                     inner.bind(f.var, elem_ty);
                     vtys.declare(f.var, elem_ty);
                     // Value-type the loop VAR itself off its element type, so a
@@ -385,14 +451,14 @@ fn reflect_loops(view: &OView, head: i64, ty: &mut ElTypes, vtys: &mut TVarTys, 
 
 // Copy `src`'s bindings into `dst` (the body env starts as a snapshot of the
 // enclosing scope, then adds the loop var — Logos has no clone/derive here).
-fn copy_env(dst: &mut StructEnv, src: &StructEnv) {
-    let mut i: i64 = 0i64;
-    while i < src.n { dst.bind(src.names[i], src.tys[i]); i = i + 1i64; }
+fn copy_env<'d>(dst: &mut StructEnv<'d>, src: &StructEnv<'d>) {
+    let mut i: usize = 0;
+    while i < src.n { dst.bind(src.names[i], src.tys[i]); i = i + 1; }
 }
 
 // The chain-stitch (T3 post-pass `chain_array`) + chain-walk primitives
 // (`next_of_stmt` / `next_word` / `body_word` / `alt_word` / `ttext_str`) now
-// live in logos.std.wql.trama — the ONE mechanism shared with the DYNAMIC
+// live in logos.mem.writ.trama — the ONE mechanism shared with the DYNAMIC
 // `Tpl::compile` runtime (logos.std.deem), which must not import metaprog.
 
 // ── Trama AST → render-fn body, as QUOTES (#370) ──────────────────────────
@@ -405,9 +471,8 @@ fn copy_env(dst: &mut StructEnv, src: &StructEnv) {
 // statement shape is its own nesting, a runtime depth, so no fixed quote spells
 // the whole body — but each statement IS a fixed shape, and a nested body is a
 // block value spliced into its parent's quote (`#(body)`), the way the query
-// emitter composes its join nests. Only the EL expressions inside a statement
-// arrive as text (the shared clause writers `emit_sexpr`/`emit_truthy` are
-// text-shaped) and are reified one expression at a time (`parse_expr`).
+// emitter composes its join nests. The EL expressions inside a statement are
+// fragments from the shared clause writers (`emit_sexpr`/`emit_truthy`).
 fn emit_stmts(head: i64, ty: &ElTypes, vtys: &TVarTys, ctx: &str, depth: i64, h: &Writ) -> ExprBlob {
     let mut acc: ExprBlob = quote_block! { };
     let mut cur: i64 = head;
@@ -421,20 +486,15 @@ fn emit_stmts(head: i64, ty: &ElTypes, vtys: &TVarTys, ctx: &str, depth: i64, h:
     return acc;
 }
 
-fn sexpr_blob(se: SExpr, ty: &ElTypes, ctx: &str) -> ExprBlob {
-    let mut t: String = String::new();
-    emit_sexpr(&mut t, se, ty, ctx);
-    return parse_expr(t.as_str());
-}
+fn sexpr_blob(se: SExpr, ty: &ElTypes, ctx: &str) -> ExprBlob { return emit_sexpr(se, ty, ctx); }
 
 // Emit ONE statement into `st`; return the `next`-link word (0 = end of chain).
 fn emit_one(e: TStmt, ty: &ElTypes, vtys: &TVarTys, ctx: &str, depth: i64, h: &Writ,
             st: &mut ExprBlob) -> i64 {
     match e {
         TStmt::Text(t) => {
-            let lit: String = lit_of_text(ttext_str(&t));
-            let lf: ExprBlob = parse_expr(lit.as_str());
-            *st = quote_block! { __out.push_str(#(lf)); };
+            let run: String = text_of_run(ttext_str(&t));
+            *st = quote_block! { __out.push_str(#run); };
             return next_word(&t.next);
         }
         TStmt::Var(v) => {
@@ -449,13 +509,12 @@ fn emit_one(e: TStmt, ty: &ElTypes, vtys: &TVarTys, ctx: &str, depth: i64, h: &W
             if !check_calls(se, ty, "trama!") { }
             let vt: i32 = infer_ty(se, ty);
             if vt == EL_TY_STR() {
-                // The shared writer emits one or more `__out.push_str(…);`
-                // statements (a concat is flattened); reified as one block.
-                let mut tmp: String = String::new();
-                tmp.push_str("{\n");
-                emit_push_str(&mut tmp, "    ", "__out", se, ty, ctx);
-                tmp.push_str("}\n");
-                let blk: ExprBlob = parse_block(tmp.as_str());
+                // The shared writer gives one or more `__out.push_str(…)`
+                // statements (a concat is flattened), spliced as one block.
+                let mut xs: Vec<ExprBlob> = Vec::<ExprBlob>::new();
+                let mut fx: ElFx = el_fx_new();
+                emit_push_str(&mut xs, Ident::new("__out"), se, ty, ctx, &mut fx);
+                let blk: ExprBlob = quote_block! { #( #xs; )* };
                 *st = quote_block! { #(blk); };
             } else if vt == EL_TY_BOOL() {
                 let ef: ExprBlob = sexpr_blob(se, ty, ctx);
@@ -492,7 +551,7 @@ fn emit_one(e: TStmt, ty: &ElTypes, vtys: &TVarTys, ctx: &str, depth: i64, h: &W
             if !check_calls(se, ty, "trama!") { }
             let vt: i32 = infer_ty(se, ty);
             let tn: &str = if vt == EL_TY_STR() { "str" } else { infer_emit_ty(se, ty) };
-            let tf: ExprBlob = parse_lty(tn);
+            let tf: TypeH = lty(tn);
             let ef: ExprBlob = sexpr_blob(se, ty, ctx);
             *st = quote_block! { let #vname: #(tf) = #(ef); };
             return next_word(&s.next);
@@ -523,9 +582,8 @@ fn emit_one(e: TStmt, ty: &ElTypes, vtys: &TVarTys, ctx: &str, depth: i64, h: &W
                 }
                 return next_word(&i.next);
             }
-            let mut cond: String = String::new();
-            emit_truthy(&mut cond, se, ty, ctx);
-            let cf: ExprBlob = parse_expr(cond.as_str());
+            let mut fx: ElFx = el_fx_new();
+            let cf: ExprBlob = emit_truthy(se, ty, ctx, &mut fx);
             let tb2: ExprBlob = emit_stmts(body_word(&i.body), ty, vtys, ctx, depth + 1i64, h);
             let altw: i64 = alt_word(&i.alt);
             if altw != 0i64 {
@@ -553,26 +611,26 @@ fn emit_one(e: TStmt, ty: &ElTypes, vtys: &TVarTys, ctx: &str, depth: i64, h: &W
             // WITHOUT moving the element out of an index (E0507); a scalar element
             // (Copy) is bound by value.
             let vty: &str = vtys.ty_name(f.var);
-            let by_ref: bool = vty.len() > 0i64 && !is_primitive_ty(vty);
+            let by_ref: bool = vty.len() > 0 && !is_primitive_ty(vty);
             let body: ExprBlob = emit_stmts(body_word(&f.body), ty, vtys, ctx, depth + 1i64, h);
             if by_ref {
-                let vt: ExprBlob = parse_lty(vty);
+                let vt: TypeH = lty(vty);
                 *st = quote_block! {
-                    let mut #ni: i64 = 0i64;
+                    let mut #ni: usize = 0;
                     while #ni < (#(itf)).len() {
                         let #vname: &#(vt) = &(#(itf2))[#ni];
                         #(body);
-                        #ni = #ni + 1i64;
+                        #ni = #ni + 1;
                     }
                 };
             } else {
-                let vt2: ExprBlob = parse_lty(if vty.len() > 0i64 { vty } else { "i64" });
+                let vt2: TypeH = lty(if vty.len() > 0 { vty } else { "i64" });
                 *st = quote_block! {
-                    let mut #ni: i64 = 0i64;
+                    let mut #ni: usize = 0;
                     while #ni < (#(itf)).len() {
                         let #vname: #(vt2) = (#(itf2))[#ni];
                         #(body);
-                        #ni = #ni + 1i64;
+                        #ni = #ni + 1;
                     }
                 };
             }
@@ -622,9 +680,16 @@ fn is_primitive_ty(name: &str) -> bool {
 /// input: the binding name, the parameter-list text, and the raw brace body.
 #[token_macro]
 pub fn trama<'d>(name: &'d str, params: &'d str, s: &'d str) -> ItemList {
+    // The params and the value types keep names read off the module AST, so the
+    // view is created here and outlives them (`trama_in`'s 'd).
+    let view: OView = oview_module_ast();
+    return trama_in(&view, name, params, s);
+}
+
+fn trama_in<'d>(view: &'d OView, name: &'d str, params: &'d str, s: &'d str) -> ItemList {
     let out: ItemList = item_list_new();
 
-    if name.len() == 0i64 {
+    if name.len() == 0 {
         error("trama!: needs a binding name — write `resource <name> = trama!(<params>){ \"template\" }`");
         return out;
     }
@@ -636,18 +701,18 @@ pub fn trama<'d>(name: &'d str, params: &'d str, s: &'d str) -> ItemList {
     // The params are re-emitted VERBATIM below as the generated fn signature (so
     // the compiler parses + type-checks them); here we ALSO parse them locally
     // to drive schema reflection + value-typing.
-    let mut prm: MacroParams = macro_params_new("");
+    let mut prm: MacroParams<'d> = macro_params_new(view, "");
     parse_macro_params(params, &mut prm);
-    if prm.n == 0i64 {
+    if prm.names.len() == 0 {
         error("trama!: needs at least one parameter — write `resource <name> = trama!(o: &Ty){ … }`");
         return out;
     }
 
-    let mut lx: TLexer = TLexer { src: s, pos: 0i64, len: s.len() };
+    let mut lx: TLexer = TLexer { src: s, pos: 0, len: s.len() };
 
     // " template "
     let tmpl: &str = lx.scan_template();
-    if tmpl.len() == 0i64 { error("trama!: empty or missing \"template\""); return out; }
+    if tmpl.len() == 0 { error("trama!: empty or missing \"template\""); return out; }
 
     // ── Parse the template → Trama AST via the GENERATED parser ──────────
     // `parse_tpl` yields the `tpl` as a WArray of per-statement TStmt handles
@@ -671,29 +736,38 @@ pub fn trama<'d>(name: &'d str, params: &'d str, s: &'d str) -> ItemList {
     // bare `{{ greeting }}` renders with the right push (str vs i64/bool). No
     // `with`/`data` clause exists any more — the params ARE the type source.
     let mut ty: ElTypes = el_types_new();
-    let view: OView = oview_module_ast();
     let mut env0: StructEnv = struct_env_new();
-    let mut pi: i64 = 0i64;
-    while pi < prm.n {
+    let mut pi: usize = 0;
+    while pi < prm.names.len() {
         let pnm: &str = prm.names[pi];
         let pty: &str = prm.tys[pi];
         // Scalar/str value-type for the bare-param render path.
-        ty.set_ty_named(pnm, resolve_alias_name(&view, pty));
+        ty.set_ty_named(pnm, resolve_alias_name(view, pty));
         // If the core type names a schema struct, reflect its fields + bind the
         // env; a non-struct name (str/i64/…) is a no-op reflect + harmless bind.
         // A param type is a spelling too: `p: Prec` with `type Prec = Rec;` names a
         // schema, and the raw lookup would answer with the alias and reflect nothing.
-        let decl: WAny = find_struct_decl(&view, pty);
+        let decl: WAny = find_struct_decl(view, pty);
         if !decl.is_null() {
-            stamp_types_from_schema(&view, &mut ty, pty, pnm);
+            stamp_types_from_schema(view, &mut ty, pty, pnm);
             env0.bind(pnm, pty);
+            let mut seen: Vec<&str> = Vec::new();
+            seen.push(pty);
+            stamp_collection_fields(view, &mut ty, pty, pnm, &mut seen);
         }
-        pi = pi + 1i64;
+        // A slice param (`xs: &[Line]`) is typed by its ELEMENT (the core type,
+        // what a `for v in xs` binds); indexing it needs the collection: `[Line]`.
+        if prm.is_slice[pi] {
+            let mut sp: String = String::new();
+            sp.push_str("["); sp.push_str(pty); sp.push_str("]");
+            ty.set_ty_named(pnm, sp.as_str());
+        }
+        pi = pi + 1;
     }
     // Register the module's top-level fns as UDFs — `{{ myfn(o.total) }}` /
     // `{% if myfn(x) %}` route through the SHARED emit_call path (zero
     // trama-specific lowering; builtins shadow same-named user fns).
-    stamp_udfs_from_module(&view, &mut ty);
+    stamp_udfs_from_module(view, &mut ty);
 
     // ── RECURSIVE loop-var reflection (ADR 0012 Phase 2) ─────────────────────
     // FOLLOW loop variables: `{% for v in o.field %}` where `o.field` is a
@@ -701,10 +775,10 @@ pub fn trama<'d>(name: &'d str, params: &'d str, s: &'d str) -> ItemList {
     // reflects T's fields so `v.member` types automatically, and recurses into
     // NESTED loops — so a schema struct param needs NO annotation.
     let mut vtys: TVarTys = tvartys_new();
-    reflect_loops(&view, head_word, &mut ty, &mut vtys, &env0);
+    reflect_loops(view, head_word, &mut ty, &mut vtys, &env0);
 
     // The empty-Var-name fallback `ctx` for the codegen: the FIRST param name.
-    let ctx0: &str = prm.names[0i64];
+    let ctx0: &str = prm.names[0];
 
     // ── Emit the render function, as a QUOTE (ADR 0024 S5, #370) ────────────
     // The whole fn is structure now: the HEAD (visibility, name, the surface

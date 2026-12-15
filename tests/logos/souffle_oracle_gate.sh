@@ -65,16 +65,17 @@ SOUFFLE="${SOUFFLE:-/usr/bin/souffle}"
 COMPARED_FLOORS=(11 23 30 21 35 30 32 25 80 4 24 55 55 22 35 32)  # 2026-10-13 run 532: + subsume (8 deems), 128-bit columns as symbols (7), predicates as values (3): compared 514, rows 3399. Earlier: 2026-10-13 RE-SHARDED 4 -> 16 (the shard count is the gate's parallelism; wall 13-18 min -> 7): the 16 sums equal the 4-shard totals of run 517 — compared 495, rows 3345, limited 35, isnap 226. Before, 4 shards: 2026-10-12 ADR 0026 F6, -4 on shard 2: BTreeMap's doors return the `BTreeRows` iterator, and a stream producer is not drained a second time (deem_btreemap_source's 4 range scans; their rows stay pinned by the fixture). Earlier (176 72 116 129), + an outer join under group by (an __ab clause per kept side, tagged, the absent side filled): 493 compared in all (earlier: 170 72 116 127, + full joins in rel bodies: 485 compared in all (earlier: 170 72 114 127, + left joins in rel bodies, unwrap_or / is_some / is_none over an Option column: 483 compared in all (earlier: 170 72 110 124, + an anti join on more than equalities (an auxiliary relation of the rows that match): 476 compared in all (earlier: 169 72 109 124, + a whole row (`select p`, `find P`): 474 compared in all (earlier: 168 69 109 124, + `||` / `!` / bool columns / contains / starts_with / strlen / `c ? a : b`: 470 compared in all (earlier: 165 67 97 121, + UDF calls read as the relation of the calls an oracle build logged: 450 compared in all (earlier 2026-10-11: 155 65 75 118, + one outer join per entry (left / full, Option as Soufflé's ADT) and Option<T> columns: 413 compared in all (2026-10-09: 150 62 68 106, + tuple group keys / `key.N` / stratified aggregate rels in the export: 386 compared in all (2026-10-04: 142 55 47 91)
 ROWS_FLOORS=(1814 82 79 105 100 125 169 45 212 12 101 153 169 49 97 87)   # 2026-10-13 run 532: + subsume (8 deems), 128-bit columns as symbols (7), predicates as values (3): compared 514, rows 3399. Earlier: 2026-10-13 RE-SHARDED 4 -> 16 (the shard count is the gate's parallelism; wall 13-18 min -> 7): the 16 sums equal the 4-shard totals of run 517 — compared 495, rows 3345, limited 35, isnap 226. Before, 4 shards: 2026-10-12 F6: the same 4 deems, 7 rows (outer join under group by (rel full joins: 2262 250 408 377; rel left joins: 2262 250 399 377; non-equality anti joins: 2262 250 324 363; whole rows: 2260 250 322 363; predicate forms: 2258 243 321 363; UDF: 2250 240 288 353; outer join: 2195 210 179 348; 2026-10-09: 2175 197 156 311; 2026-10-04: 2159 177 119 254)
 LIMITED_FLOORS=(0 2 2 0 5 3 8 0 0 1 2 3 6 1 1 1)    # 2026-10-13 RE-SHARDED 4 -> 16 (the shard count is the gate's parallelism; wall 13-18 min -> 7): the 16 sums equal the 4-shard totals of run 517 — compared 495, rows 3345, limited 35, isnap 226. Before, 4 shards: first/limit/find checked as subsets, 35 in all (2026-10-11: + find)
-ISNAP_FLOORS=(10 0 21 0 42 9 0 0 50 0 2 55 0 20 13 4)    # 2026-10-13 RE-SHARDED 4 -> 16 (the shard count is the gate's parallelism; wall 13-18 min -> 7): the 16 sums equal the 4-shard totals of run 517 — compared 495, rows 3345, limited 35, isnap 226. Before, 4 shards: incremental snapshots, 225 in all
+# CIRCUIT_FLOORS: ADR 0033 I5 run 1755 (4960b4f8e): the compiled tier is deleted, so every logged snapshot is a circuit tick (D9); re-derived to the measured counts — the I5 ports and deem_circuit_rederived_refusals_e2e log circuits where their handles logged (shards 4, 6, 7, 8, 11, 12, 13, 15 up; none down). Renamed from the handle-era name. PREVIOUSLY ADR 0033 I4 run 1000: the mutual-recursion ports log one snapshot fewer each, an empty-delta epoch their handle ran and their circuit has no call for (no input rows; measured on the oracle builds of the pre-port and ported versions: 9 -> 8, 9 -> 8, 12 -> 11): shard 2 169 -> 168 (wql_incr_mutrec_retract_surface_odd), 5 9 -> 8 (_even), 14 13 -> 12 (wql_incr_rel_dred_driver_mutrec). The same run: a circuit's log opens each tick with `c`, replayed as a bag (D9) where a handle of a rel-declaring program was presence-gated; deem_circuit_rec_e2e (shard 8) disagreed 93 times under the handle algebra and agrees under the bag one. run 987: shard 2 189 -> 169, 20 snapshots moved to "over a bag skipped" (9 -> 29; 198 in all both runs) when deem_circuit_str_e2e took gen_b(&mut rng) again and its random stream changed. ADR 0033 I2 S6 run 980: circuits log each tick (a weight other than +-1 as one `*` line): shards 1 0 -> 26, 2 9 -> 189, 7 0 -> 59, 11 55 -> 58, 12 0 -> 40, 14 12 -> 13. Before, the same day: fixtures ported to step log no handle snapshots: shard 2 21 -> 9 (wql_incr_retract_footprint_identity), shard 14 13 -> 12 (deem_local_item_e2e); the other ports (wql_group_tuple_key_e2e shard 6, wql_agg_wide_int_arg_e2e shard 11) sat above their floors. Earlier: RE-SHARDED 4 -> 16 (the shard count is the gate's parallelism; wall 13-18 min -> 7): the 16 sums equal the 4-shard totals of run 517 — compared 495, rows 3345, limited 35, isnap 226. Before, 4 shards: incremental snapshots, 225 in all
+CIRCUIT_FLOORS=(18 26 168 0 55 8 98 159 250 0 5 95 90 38 12 45)
 # a floor table measured for another shard count pins the wrong fixtures
-for fl in ${#COMPARED_FLOORS[@]} ${#ROWS_FLOORS[@]} ${#LIMITED_FLOORS[@]} ${#ISNAP_FLOORS[@]}; do
+for fl in ${#COMPARED_FLOORS[@]} ${#ROWS_FLOORS[@]} ${#LIMITED_FLOORS[@]} ${#CIRCUIT_FLOORS[@]}; do
     if [ "$NSHARDS" -gt 1 ] && [ "$fl" -ne "$NSHARDS" ]; then
         echo "FAIL: a floor table holds $fl shard(s), the registry runs $NSHARDS (SOUFFLE_SHARDS in tests/lt_registry.py) — re-measure every floor"
         exit 1
     fi
 done
 COMPARED_FLOOR="${COMPARED_FLOORS[$SHARD]:-0}"
-ISNAP_FLOOR="${ISNAP_FLOORS[$SHARD]:-0}"
+CIRCUIT_FLOOR="${CIRCUIT_FLOORS[$SHARD]:-0}"
 ROWS_FLOOR="${ROWS_FLOORS[$SHARD]:-0}"
 LIMITED_FLOOR="${LIMITED_FLOORS[$SHARD]:-0}"
 # ── KNOWN INCREMENTAL DISAGREEMENTS, checked BOTH WAYS ──────────────────────
@@ -85,12 +86,11 @@ LIMITED_FLOOR="${LIMITED_FLOORS[$SHARD]:-0}"
 # The three wql_incr_retract_footprint_identity pairs it held until 2026-10-03
 # (footprint identity, `count`'s empty footprint, non-atomic `_apply`) agree
 # now that the sensor matches whole rows and `_apply` commits on Ok.
+# Its §6 (a row with an enum field without `Eq` kept the FOOTPRINT identity and
+# accepted a retraction of a row never inserted) left with ADR 0033 S6: the
+# fixture runs on circuits, and that row is refused at translation
+# (deem_circuit_row_noeq_fail).
 declare -A KNOWN_INC=(
-    # §6 of that fixture, pinned there on purpose: a row with an enum field that
-    # has no `Eq` keeps the FOOTPRINT identity, so a retraction of a row never
-    # inserted (differing only in that field) is accepted. Visible to the
-    # oracle since a fieldless enum column is exported as its discriminant.
-    [wql_incr_retract_footprint_identity:namq]=1
 )
 declare -A SEEN_INC=()
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -208,14 +208,21 @@ for log in sorted(glob.glob(d + '/h*.log')):
     lines = open(log).read().splitlines()
     if '?' in lines:   # a delta on a second source: not one input's history
         skip += sum(1 for l in lines if l.startswith('=')); continue
+    # a circuit's log (`c` per tick) integrates its input as a bag (D9),
+    # whatever its program declares; only a handle's log is rel-backed
+    rb = relbacked and 'c' not in lines
     for line in lines:
         if not line: continue
         op, rest = line[0], line[2:]
         if op in '+-': rest = inorm(rest)
         if op == '+':
-            cnt[rest] = 1 if relbacked else cnt.get(rest, 0) + 1
+            cnt[rest] = 1 if rb else cnt.get(rest, 0) + 1
         elif op == '-':
-            cnt[rest] = 0 if relbacked else cnt.get(rest, 0) - 1
+            cnt[rest] = 0 if rb else cnt.get(rest, 0) - 1
+        elif op == '*':   # a circuit's weight other than +-1, one line
+            w, _, rest = rest.partition('\t')
+            rest = inorm(rest)
+            cnt[rest] = (1 if int(w) > 0 else 0) if rb else cnt.get(rest, 0) + int(w)
         elif op == '=' and n + skip < 25:
             snap = stem + '.s' + rest
             neg = [r for r, c in cnt.items() if c < 0]
@@ -254,7 +261,7 @@ PY
                     iknown=$((iknown + 1))
                 fi
             elif [ "${rm:-1}" != "0" ]; then
-                echo "FAIL: [$b] $q — an incremental snapshot disagrees with Soufflé over the replayed input:"
+                echo "FAIL: [$b] $q — a circuit snapshot disagrees with Soufflé over the replayed input:"
                 head -4 "$o/$q/inc.log" | sed 's/^/    /'
                 imis=$((imis + ${rm:-1}))
             fi
@@ -347,8 +354,8 @@ if [ "$limited" -lt "$LIMITED_FLOOR" ]; then
     echo "FAIL: $limited first/limit deem(s) checked, floor $LIMITED_FLOOR — programs left the fragment"
     fail=1
 fi
-if [ "$isnap" -lt "$ISNAP_FLOOR" ]; then
-    echo "FAIL: $isnap incremental snapshot(s) compared, floor $ISNAP_FLOOR — handles stopped logging"
+if [ "$isnap" -lt "$CIRCUIT_FLOOR" ]; then
+    echo "FAIL: $isnap circuit snapshot(s) compared, floor $CIRCUIT_FLOOR — circuits stopped logging"
     fail=1
 fi
 if [ "$compared" -lt "$COMPARED_FLOOR" ]; then

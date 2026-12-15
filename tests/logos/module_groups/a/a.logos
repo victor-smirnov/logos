@@ -1,0 +1,5 @@
+package mg.a;
+
+pub fn fa() -> i64 { return 40; }
+
+pub fn keep<T>(x: T) -> T { return x; }

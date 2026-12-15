@@ -15,7 +15,7 @@ fn main() -> i32 {
     match *bar {
         Option::Some(ref mut baz) => {
             let moved: Option<String> = foo;
-            let _n: i64 = baz.len();
+            let _n: usize = baz.len();
         }
         Option::None => { }
     }

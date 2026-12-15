@@ -1,0 +1,27 @@
+// A result of a type parameter that no parameter mentions and no bound
+// relates (`export<I: ?Sized>(&mut self) -> R<I>`) holds nothing of the
+// arguments. Its regions are the caller's choice (rustc: a fresh region
+// variable), so `R<dyn A>` minted through a temporary `RefMut` outlives it.
+// rustc 1.98 accepts the same program. Before: "temporary value dropped while
+// borrowed", the `dyn A` region tied to the receiver (ADR 0064 I6: an export
+// table behind a RefCell). A bound that relates the parameter
+// (`collect<C: FromIterator<..>>`) still lets every argument region in.
+package test;
+use logos.lang.cell.RefCell as RefCell;
+use logos.lang.marker;
+
+pub struct R<I: ?Sized> { pub id: u64, _i: PhantomData<I> }
+pub struct E { n: u64 }
+impl E {
+    pub fn export<I: ?Sized>(&mut self) -> R<I> { self.n = self.n + 1u64; return R::<I> { id: self.n, _i: PhantomData::<I> {} }; }
+}
+trait A { fn d(&self) -> i64; }
+struct S {}
+fn mk_dyn(t: &RefCell<E>) -> R<dyn A> { return t.borrow_mut().export::<dyn A>(); }
+fn mk_s(t: &RefCell<E>) -> R<S> { return t.borrow_mut().export::<S>(); }
+fn main() -> i32 {
+    let t: RefCell<E> = RefCell::new(E { n: 0u64 });
+    let a: R<dyn A> = t.borrow_mut().export::<dyn A>();
+    let b: R<S> = t.borrow_mut().export::<S>();
+    return (a.id + b.id + mk_dyn(&t).id + mk_s(&t).id) as i32 - 10i32;
+}

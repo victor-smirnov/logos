@@ -10,7 +10,7 @@ use logos.lang.ptr;
 
 #[tag_dispatch(WritTagSystem)] trait Sum2 { unsafe fn s(self: *const Self) -> i64; }
 #[type_code=161] #[datatype] struct Pair { a: i64, b: i64 }
-impl Sum2 for Pair { pub unsafe fn s(self: *const Pair) -> i64 { return self.a + self.b; } }
+impl Sum2 for Pair { unsafe fn s(self: *const Pair) -> i64 { return self.a + self.b; } }
 
 unsafe fn dispatch(za: WAny) -> i64 {
     let t: &tagged<WritTagSystem> Sum2 = za.resolve();
@@ -26,13 +26,13 @@ fn main() -> i32 {
         // a tagged Pair object in the arena (raw) + a Ref element to it
         let hraw: *mut Writ = &h as *const Writ as *mut Writ;
         let pobj: *mut u8 = writ_alloc_bytes(hraw, 8i64 + 16i64);
-        let pair_at: *mut u8 = pobj.byte_add(8i64);
+        let pair_at: *mut u8 = pobj.byte_add(8);
         write_tag(pair_at, type_code_of::<Pair>());
         let p: *mut Pair = pair_at as *mut Pair;  p.a = 30i64;  p.b = 12i64;
         arr.push(unsafe { WAny::ref_to(pair_at as *const u8) });   // forces grow
         arr.push(WAny::from(99));
 
-        if arr.len() != 4i64 { return 1; }
+        if arr.len() != 4 { return 1; }
         let e0: WAny = arr.get(0i64);
         let e2: WAny = arr.get(2i64);
         let e3: WAny = arr.get(3i64);

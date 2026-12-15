@@ -1,0 +1,10 @@
+// Closed squeue row box_slice_field_deref_coerce_refused (tier 3): `rsl(&h.f)` with a field `f: Box<[i64]>` at
+// `fn rsl(y: &[i64])` was refused "cannot move out of '_t…', which is behind a reference": the deref coercion of a
+// `&Box<[T]>` read the box out of the reference. It is the reborrow `&**e`. rustc 1.98.1 --edition 2021: exit 58.
+package box_slice_field_deref_coerce_refused;
+fn rsl(y: &[i64]) -> i64 { return y[0] * 5 + y.len() as i64; }
+struct H { x: i64, f: Box<[i64]>, y: i64 }
+fn main() -> i32 {
+    let h = H { x: 3, f: Box::new([11i64, 22, 33]) as Box<[i64]>, y: 4 };
+    return rsl(&h.f) as i32;
+}

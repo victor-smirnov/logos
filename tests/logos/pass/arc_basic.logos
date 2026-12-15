@@ -25,7 +25,7 @@ fn main() -> i32 {
         // ── drop one ─────────────────────────────────────────────────────────
         pa3.drop_arc();
         if (*pa1).strong_count() != 2 { return 7; }
-        if !pa3.is_null() { return 8; }
+        if !pa3.inner_is_null() { return 8; }
 
         // ── drop second ──────────────────────────────────────────────────────
         pa2.drop_arc();
@@ -33,7 +33,7 @@ fn main() -> i32 {
 
         // ── last drop frees ───────────────────────────────────────────────────
         pa1.drop_arc();
-        if !pa1.is_null() { return 10; }
+        if !pa1.inner_is_null() { return 10; }
 
         // ── Arc<i64> — larger T ──────────────────────────────────────────────
         let mut b1: Arc<i64> = arc_new::<i64>(999 as i64);

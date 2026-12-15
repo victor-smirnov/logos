@@ -1,0 +1,7 @@
+// A QUALIFIED GENERIC IMPL TARGET THE PACKAGE DOES NOT DECLARE is E0412 (rustc:
+// `cannot find type `Nope` in module `std::boxed``), said at the target.
+package qualified_generic_impl_target_unknown_fail;
+use logos.mem.boxed;
+trait Tr { fn g(&self) -> i64; }
+impl<T> Tr for logos.mem.boxed.Nope<T> { fn g(&self) -> i64 { return 1; } }
+fn main() -> i32 { return 0; }

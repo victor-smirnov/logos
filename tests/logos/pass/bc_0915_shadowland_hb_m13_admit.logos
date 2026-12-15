@@ -6,7 +6,7 @@ use logos.lang.str;
 fn s1() -> String { return String::from("abcdefgh"); }
 // m13 = m5: two `String` method-receiver temporaries, the first at slot 0. valgrind is the oracle.
 fn main() -> i32 {
-    if s1().len() < 6i64 { return 1i32; }
-    if s1().len() < 6i64 { return 2i32; }
+    if s1().len() < 6 { return 1i32; }
+    if s1().len() < 6 { return 2i32; }
     return 0i32;
 }

@@ -1,0 +1,15 @@
+// `Buffer<StrDt>::get(&self, i)` used to answer a `StringView` with no borrow of the buffer, so an element
+// view outlived the store that owns its bytes (`mk` returned it; the read saw freed memory, rc 164 not 97).
+// fabric's `Container` now has Rust's GAT shape: `type ViewInStore<'s>`, `store_get<'s>(&'s Store) ->
+// ViewInStore<'s>`, and `Buffer::get(&self) -> DT::ViewInStore<'_>`; a string element reads back as `&'s str`
+// (a `ByRef<DT>` element as `&'s DT`). Closed squeue row container_element_views_without_store_lifetime_admits
+// (tier 1). rustc 1.98.1: E0515.
+package buffer_element_view_outlives_buffer_fail;
+use logos.lang.fabric;
+use logos.lang.fabric.string_store;
+fn mk<'x>() -> &'x str {
+    let mut b: Buffer<StrDt> = Buffer::<StrDt>::new();
+    b.push("a string the buffer copies");
+    return b.get(0u64);
+}
+fn main() -> i32 { let v: &str = mk(); return v.len() as i32; }

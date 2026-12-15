@@ -15,7 +15,7 @@
 //   1. rel COLUMNS      — the Logos type + a `Hash` trait query (ADR 0024 S1/S2);
 //   2. EXPRESSIONS      — `el_ty_stored` in stdlib/mem/wql/el.logos, 21 rows
 //                         keyed on the type NAME;
-//   3. THE RUNTIME      — `enum RtVal` in stdlib/mem/deem/deem.logos — no widths,
+//   3. THE RUNTIME      — `enum RtVal` in stdlib/mem/wql/deem/deem.logos — no widths,
 //                         no user types, ONE float arm. The `RtVal` TYPE survives
 //                         P5; its two consumers do not.
 // Everything below is a CONSEQUENCE of (3) having been narrower than (1) and (2),
@@ -109,15 +109,15 @@ fn main() -> i32 {
                        SU { x: 18446744073709551615u64, id: 1i64 },
                        SU { x: 9223372036854775808u64,  id: 2i64 }];
     let so: Vec<i64> = su_order(&us[..]).unwrap();
-    if so.len() != 3i64     { return 20i32; }
-    if so.get(0i64) != 0i64 { return 21i32; }   // 5
-    if so.get(1i64) != 2i64 { return 22i32; }   // 2^63
-    if so.get(2i64) != 1i64 { return 23i32; }   // 2^64-1
+    if so.len() != 3     { return 20i32; }
+    if so.get(0) != 0i64 { return 21i32; }   // 5
+    if so.get(1) != 2i64 { return 22i32; }   // 2^63
+    if so.get(2) != 1i64 { return 23i32; }   // 2^64-1
 
     let gs: [SG; 1] = [SG { y: 0.1f32, id: 0i64 }];
     let sg: Vec<f32> = sg_sel(&gs[..]).unwrap();
-    if sg.len() != 1i64                        { return 24i32; }
-    if f32_to_bits(sg.get(0i64)) != 0x3DCCCCCDu32 { return 25i32; }
+    if sg.len() != 1                        { return 24i32; }
+    if f32_to_bits(sg.get(0)) != 0x3DCCCCCDu32 { return 25i32; }
 
     return 0i32;
 }

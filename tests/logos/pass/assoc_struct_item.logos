@@ -21,8 +21,8 @@ fn build<T: Maker>(factory: T) -> T::Product {
     return factory.make();
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let f: PairFactory = PairFactory { x: 19, y: 23 };
     let p: Pair = build::<PairFactory>(f);
     return p.a + p.b;
-}
+} }

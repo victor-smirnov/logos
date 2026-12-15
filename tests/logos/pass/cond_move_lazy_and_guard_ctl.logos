@@ -42,7 +42,7 @@ fn guard_skipped(n: i64) -> i64 {
     return a.n;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     ps("and+   "); pr("r=%ld ", and_rhs(true));        ps("\n");
     ps("and-   "); pr("r=%ld ", and_rhs(false));       ps("\n");
     ps("or+    "); pr("r=%ld ", or_rhs(true));         ps("\n");
@@ -55,4 +55,4 @@ unsafe fn main() -> i32 {
     ps("gskip  "); pr("r=%ld ", guard_skipped(0));     ps("\n");
     ps("gskip2 "); pr("r=%ld ", guard_skipped(1));     ps("\n");
     return 0;
-}
+} }

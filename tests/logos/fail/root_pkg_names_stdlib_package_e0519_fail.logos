@@ -1,0 +1,8 @@
+// The root declares a package a loaded stdlib archive also provides (the prelude loads
+// `logos.lang.option`). rustc 1.98.1: a root crate indistinguishable from a loaded dependency
+// is E0519.
+package logos.lang.option;
+
+fn main() -> i32 {
+    return 0;
+}

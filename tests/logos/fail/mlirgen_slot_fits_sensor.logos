@@ -22,10 +22,10 @@
 // runner reds it; if `check_slot_fits`'s report is deleted, the same.
 package mlirgen_slot_fits_sensor;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let __slotfit_canary_v: &str;
     let n1: i64 = 111i64;
     __slotfit_canary_v = "abcde";
     if n1 != 111i64 { return 1; }
     return 0;
-}
+} }

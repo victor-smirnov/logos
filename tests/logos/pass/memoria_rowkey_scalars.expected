@@ -1,0 +1,8 @@
+char a<é -1
+char €>é 1
+usize 7<300 -1
+isize -5<3 -1
+isize -5>-9 1
+back € 300 -5
+tuple -9 z
+tuple order -1

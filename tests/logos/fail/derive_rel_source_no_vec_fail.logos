@@ -1,0 +1,10 @@
+// #[derive_rel_source] projects a relation from each Vec field; a struct with
+// none has nothing to project, and the derive says so.
+package test;
+
+use logos.std.compiler.metaprog;
+
+#[derive_rel_source]
+struct Point { pub x: i64, pub y: i64 }
+
+fn main() -> i32 { return 0; }

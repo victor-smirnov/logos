@@ -1,0 +1,33 @@
+// ADR 0061 in stdlib: `[T] == [T]` at a `BytewiseEq` element (integers, `bool`, `char`) is one
+// memcmp (Rust's SlicePartialEq); any other element compares element by element, so the floats
+// keep `NaN != NaN` and `0.0 == -0.0`, through a direct `==` and a generic `T: PartialEq` caller
+// alike. `str` / `[u8]` equality and ordering go through memcmp too. Output is rustc 1.98's.
+package impl_spec_slice_bytewise_eq;
+use logos.std.fmt;
+
+struct M { a: u32 }
+impl PartialEq for M { fn eq(&self, o: &M) -> bool { return self.a == o.a; } }
+
+fn same<T: PartialEq>(a: &[T], b: &[T]) -> bool { return a == b; }
+
+fn main() {
+    let a: [u64; 3] = [1u64, 2u64, 3u64]; let b: [u64; 3] = [1u64, 2u64, 3u64]; let c: [u64; 3] = [1u64, 2u64, 4u64];
+    let e: Vec<u64> = Vec::<u64>::new();
+    let (sa, sb, sc): (&[u64], &[u64], &[u64]) = (&a, &b, &c);
+    println!("{} {} {} {} {}", sa == sb, sa == sc, e.as_slice() == e.as_slice(), sa == e.as_slice(), same(sa, sc));
+    let n: f64 = 0.0f64 / 0.0f64;
+    let f1: [f64; 2] = [n, 1.0f64]; let f2: [f64; 2] = [n, 1.0f64]; let z1: [f64; 1] = [0.0f64]; let z2: [f64; 1] = [-0.0f64];
+    let (g1, g2, y1, y2): (&[f64], &[f64], &[f64], &[f64]) = (&f1, &f2, &z1, &z2);
+    println!("{} {} {}", g1 == g2, y1 == y2, same(y1, y2));
+    let bs1: [bool; 2] = [true, false]; let bs2: [bool; 2] = [true, false];
+    let cs1: [char; 2] = ['a', 'ж']; let cs2: [char; 2] = ['a', 'ж'];
+    let i1: [i32; 2] = [-1i32, 7i32]; let i2: [i32; 2] = [-1i32, 8i32];
+    let (p1, p2, q1, q2, r1, r2): (&[bool], &[bool], &[char], &[char], &[i32], &[i32]) = (&bs1, &bs2, &cs1, &cs2, &i1, &i2);
+    println!("{} {} {} {}", p1 == p2, q1 == q2, r1 == r2, same(q1, q2));
+    let m1: [M; 1] = [M { a: 1u32 }]; let m2: [M; 1] = [M { a: 1u32 }];
+    let (n1, n2): (&[M], &[M]) = (&m1, &m2);
+    println!("{}", n1 == n2);
+    let u1: &[u8] = "hello".as_bytes(); let u2: &[u8] = "hellp".as_bytes();
+    println!("{} {} {}", u1 == u1, u1 == u2, "abc" == "abc");
+    println!("{} {} {} {} {} {}", "abc" < "abd", "ab" < "abc", "abc" < "ab", "" < "a", "b" > "abc", "abc" <= "abc");
+}

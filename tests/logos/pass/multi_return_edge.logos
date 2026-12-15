@@ -15,7 +15,7 @@ fn process(x: i32) -> i32 {
     return r;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: i32 = process(-5);     // 0
     let b: i32 = process(0);      // 1
     let c: i32 = process(200);    // 100
@@ -29,4 +29,4 @@ unsafe fn main() -> i32 {
     // b + d + c - c + 5 = 1 + 36 + 5 = 42!
     let e: i32 = process(9);      // 0+1+2+3+4+5+6+7+8=36
     return b + e + 5;             // 1+36+5 = 42
-}
+} }

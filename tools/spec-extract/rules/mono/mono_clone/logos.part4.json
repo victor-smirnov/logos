@@ -8,7 +8,7 @@
       "id": "intrinsic.reflect.has-trait-of",
       "domain": "intrinsic",
       "title": "has_trait_of::<Trait>(t: Type) -> bool folds at monomorphization",
-      "statement": "`has_trait_of::<Trait>(t)` (callee __has_trait_of__) folds to a `bool` literal during monomorphization. The concrete type T is recovered from t's `Type` struct-literal `uid` field, which must be a `__type_uid_of__::<T>()` call; T is substituted with the active type substitution. The result is `true` iff T (named by its concrete struct name, enum name, or type_str, truncated at any `$G` generic-instantiation suffix) has an impl of Trait, computed recursively over concrete and blanket impls (mono_has_impl_recursive); absent T or an empty trait name yields `false`.",
+      "statement": "`has_trait_of::<Trait>(t)` (callee __has_trait_of__) folds to a `bool` literal during monomorphization. The concrete type T is recovered from t's producer, which must be `__type_value_of__::<T>()` (or a typelist pack element); T is substituted with the active type substitution. The result is `true` iff T has an impl of Trait, computed recursively over concrete and blanket impls; absent T or an empty trait name yields `false`.",
       "evidence": ["src/compiler/mono_clone.cpp#L1617-L1652"],
       "divergence": "A6",
       "testability": "behavioral"
@@ -25,8 +25,8 @@
     {
       "id": "intrinsic.reflect.typelist-head-nth",
       "domain": "intrinsic",
-      "title": "typelist_head/nth::<L>(i) -> Type folds to a Type struct literal",
-      "statement": "`typelist_head::<L>()` and `typelist_nth::<L>(i)` (callees __typelist_head__/__typelist_nth__) fold to a single `Type { kind, name, size, align, uid }` struct literal (intrinsic.reflect.type-struct-shape) describing element idx of L's type-arg pack: head uses idx=0; nth requires its argument to be a literal int. A missing type argument, a non-literal nth index, or an index outside `[0, pack.size())` is a fatal compile-time error (abort with diagnostic).",
+      "title": "typelist_head/nth::<L>(i) -> Type folds to a Type value",
+      "statement": "`typelist_head::<L>()` and `typelist_nth::<L>(i)` (callees __typelist_head__/__typelist_nth__) fold to one `Type` value (intrinsic.reflect.type-struct-shape) viewing element idx of L's type-arg pack: head uses idx=0; nth requires its argument to be a literal int. A missing type argument, a non-literal nth index, or an index outside `[0, pack.size())` is a fatal compile-time error (abort with diagnostic).",
       "evidence": ["src/compiler/mono_clone.cpp#L1672-L1731"],
       "divergence": "A6",
       "testability": "diagnostic",
@@ -35,8 +35,8 @@
     {
       "id": "intrinsic.reflect.type-struct-shape",
       "domain": "intrinsic",
-      "title": "Reflected Type value layout {kind,name,size,align,uid}",
-      "statement": "A reflected `Type` value materialized by a folding reflection intrinsic is the struct literal `Type { kind: u32, name: &[u8], size: i64, align: i64, uid: u64 }`: `kind` = the TypeRef's `LogosType::Kind` discriminant, `name` = its canonical type string, `size`/`align` = its target layout (`size_of`/`align_of`), and `uid` = `type_hash_64bit(type_hash_23(type_id_canon(T)))`. Producing `uid` also registers `uid -> T` in a mono-wide table so a later `__type_uid_of__`-keyed lookup can recover T from the uid.",
+      "title": "Reflected Type value: a view of the type's document",
+      "statement": "A `Type` value is `Type { d: *const u8 }`, the address of T's type document (ADR 0060 D1/D7: the schema-107 map `<type:T>` lowers to, also in the program's registry), written `__type_value_of__::<T>()` in LIR; mono substitutes T and mlir-gen emits the document. `kind()`, `uid()`, `name()`, `size()`, `align()`, `arity()` read the document (keys 0, 1, 2, 3, 4, 7); `size()`/`align()` answer 0 for an unsized type, `name()` is the resolved type in rustc display form. A generic constructor (`generic_of`) is `__generic_value_of__(name, arity)`: a document { kind Generic, uid, name, len = arity }. A null `d` (`type_from_anyval` of a non-document) answers 0/empty.",
       "evidence": [
         "src/compiler/mono_clone.cpp#L1716-L1730",
         "src/compiler/mono_clone.cpp#L1810-L1833",
@@ -53,7 +53,7 @@
       "id": "intrinsic.reflect.reify-type",
       "domain": "intrinsic",
       "title": "reify_type(t: Type) -> Type recovers a source TypeRef and re-emits Type",
-      "statement": "`reify_type(t)` (callee __reify_type__) recovers a concrete TypeRef from a direct Type-producer argument and re-emits a fresh `Type` struct literal for it. Supported argument shapes, after chasing a VarRef argument through recorded let-initializers (mono.reflect.varref-let-chase): (1) a `Call` to `__typelist_head__`/`__typelist_nth__` — the indexed pack element becomes T (same index rules as intrinsic.reflect.typelist-head-nth); (2) a `StructLit` whose `uid` field is a call to `__type_uid_of__::<T>()` — T is substituted directly. A missing argument, or any other (unsupported) shape, is a fatal compile-time error naming the accepted producer forms.",
+      "statement": "`reify_type(t)` (callee __reify_type__) recovers a concrete TypeRef from a direct Type-producer argument and re-emits a fresh `Type` value for it. Supported argument shapes, after chasing a VarRef argument through recorded let-initializers (mono.reflect.varref-let-chase): (1) a `Call` to `__typelist_head__`/`__typelist_nth__` — the indexed pack element becomes T (same index rules as intrinsic.reflect.typelist-head-nth); (2) a `__type_value_of__::<T>()` call — T is substituted directly. A missing argument, or any other (unsupported) shape, is a fatal compile-time error naming the accepted producer forms.",
       "evidence": ["src/compiler/mono_clone.cpp#L1741-L1835"],
       "divergence": "A6",
       "testability": "diagnostic",
@@ -89,7 +89,7 @@
       "id": "intrinsic.reflect.apply-generic",
       "domain": "intrinsic",
       "title": "apply_generic(g: Type, args) instantiates a generic constructor",
-      "statement": "`__apply_generic__(g, args)` instantiates the generic constructor described by Type value `g` (produced by `generic_of`) applying `args`, routed through the same struct-allocation path as intrinsic.reflect.type-apply. The template name is recovered from g's `Type` struct-literal `name` field, which must be a (possibly-quoted) string literal; both `g` and `args` are first chased through VarRef let-bindings (mono.reflect.varref-let-chase). `g` not resolving to such a StructLit, or `args` not being an ArrLit, is a fatal compile-time error.",
+      "statement": "`__apply_generic__(g, args)` instantiates the generic constructor described by Type value `g` (produced by `generic_of`) applying `args`, routed through the same struct-allocation path as intrinsic.reflect.type-apply. The template name is the first argument of g's producer `__generic_value_of__(name, arity)`, a (possibly-quoted) string literal; both `g` and `args` are first chased through VarRef let-bindings (mono.reflect.varref-let-chase). `g` not resolving to such a call, or `args` not being an ArrLit, is a fatal compile-time error.",
       "evidence": ["src/compiler/mono_clone.cpp#L2090-L2151"],
       "divergence": "A6",
       "uncertainty": "Unit ends at L2151 mid-function (inside the args-element `recover` lambda); the element-recovery/instantiation tail is only partially visible in this slice and continues in the following unit.",

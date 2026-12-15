@@ -21,7 +21,7 @@ pub deem down(xs: &[A], ys: &[B]) {
 pub deem top2(xs: &[A], ys: &[B]) {
     from xs a join ys b on a.k < b.m select (a.v, b.m) order by a.k limit 2 }
 
-fn row(r: &Vec<(i64, i64)>, i: i64, v: i64, m: i64) -> bool {
+fn row(r: &Vec<(i64, i64)>, i: usize, v: i64, m: i64) -> bool {
     return r.get(i).0 == v && r.get(i).1 == m;
 }
 
@@ -30,13 +30,13 @@ fn main() -> i32 {
     let ys: [B; 3] = [B { m: 2i64 }, B { m: 3i64 }, B { m: 0i64 }];
     // matches: k2 < 3 → (20,3); k1 < 2 → (10,2); k1 < 3 → (10,3); k3 matches none
     let u: Vec<(i64, i64)> = up(&xs[..], &ys[..]).unwrap();
-    if u.len() != 3i64 { return 1i32; }
-    if !row(&u, 0i64, 10i64, 2i64) || !row(&u, 1i64, 10i64, 3i64) || !row(&u, 2i64, 20i64, 3i64) { return 2i32; }
+    if u.len() != 3 { return 1i32; }
+    if !row(&u, 0, 10i64, 2i64) || !row(&u, 1, 10i64, 3i64) || !row(&u, 2, 20i64, 3i64) { return 2i32; }
     let d: Vec<(i64, i64)> = down(&xs[..], &ys[..]).unwrap();
-    if d.len() != 3i64 { return 3i32; }
-    if !row(&d, 0i64, 20i64, 3i64) { return 4i32; }
+    if d.len() != 3 { return 3i32; }
+    if !row(&d, 0, 20i64, 3i64) { return 4i32; }
     let t: Vec<(i64, i64)> = top2(&xs[..], &ys[..]).unwrap();
-    if t.len() != 2i64 { return 5i32; }
-    if !row(&t, 0i64, 10i64, 2i64) || !row(&t, 1i64, 10i64, 3i64) { return 6i32; }
+    if t.len() != 2 { return 5i32; }
+    if !row(&t, 0, 10i64, 2i64) || !row(&t, 1, 10i64, 3i64) { return 6i32; }
     return 0i32;
 }

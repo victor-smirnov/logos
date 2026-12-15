@@ -3,7 +3,7 @@
 // leaving other instances picking up the blanket body.
 package generic_inherent_spec;
 
-pub struct Foo<T> { pub x: i32 }
+pub struct Foo<T> { pub x: i32, _t: PhantomData<T> }
 
 impl<T> Foo<T> {
     pub fn tag(&self) -> i32 { return 1; }
@@ -14,8 +14,8 @@ impl Foo<i32> {
 }
 
 fn main() -> i32 {
-    let a: Foo<i32>  = Foo::<i32>  { x: 0 };
-    let b: Foo<bool> = Foo::<bool> { x: 0 };
+    let a: Foo<i32>  = Foo::<i32>  { x: 0, _t: PhantomData {} };
+    let b: Foo<bool> = Foo::<bool> { x: 0, _t: PhantomData {} };
     if a.tag() != 42 as i32 { return 1; }
     if b.tag() != 1  as i32 { return 2; }
     return 0;

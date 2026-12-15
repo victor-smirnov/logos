@@ -1,0 +1,18 @@
+// A block is an operand of a condition (`if` / `while` / `match` scrutinee / `for` iterable), where
+// a struct literal is not parsed: `if { c += 1; c > 0 } {..}` was a syntax error.
+// rustc 1.98.1 --edition 2021: prints `4 1109 1`.
+package if_condition_block_operand;
+use logos.std.fmt;
+pub struct P { x: i64 }
+fn main() -> i32 {
+    let mut c = 0i64;
+    let mut n = 0i64;
+    while { c += 1; c < 4 } { n += c; }
+    let k = match { let t = n * 2; t } { 12 => 1, _ => 2 };
+    let p = P { x: 3 };
+    if p.x == 3 { n += 100; }
+    if { p.x } > 2 && { c } == 4 { n += 1000; }
+    for i in { let e = 3; 0..e } { n += i; }
+    println!("{} {} {}", c, n, k);
+    return 0;
+}

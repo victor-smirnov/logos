@@ -1,0 +1,6 @@
+package block_local_struct_out_of_block_fail;
+fn main() -> i32 {
+    if true { struct A { v: i32 } }
+    let a = A { v: 3 };
+    return a.v;
+}

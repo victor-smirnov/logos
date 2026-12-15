@@ -38,19 +38,19 @@ fn printi(fmt: &str, v: i32) { unsafe { printf(fmt.as_ptr(), v); } }
 #[metaprog_handler("mhdtq")]
 fn mhdtq_hook(target_offset: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
     let item: WAny = view.node_at(target_offset);
     let name: SView = view.ast_node_name(item);
-    if name.len == (0 as u64) { return; }
+    if name.len() == (0 as u64) { return; }
 
     // The handler holds the target's name as RUNTIME TEXT and nothing else.
     // It emits a query about that name rather than performing one.
     let mut em: Emitter = Emitter::new();
     em.emit_target_pkg(&view);
     em.buf.push_str("use logos.lang.clone; pub fn cap_");
-    unsafe { em.buf.push_bytes(name.ptr, name.len as i64); }
+    unsafe { em.buf.push_bytes(name.ptr(), name.len() as usize); }
     em.buf.push_str("() -> i32 { if has_trait::<");
-    unsafe { em.buf.push_bytes(name.ptr, name.len as i64); }
+    unsafe { em.buf.push_bytes(name.ptr(), name.len() as usize); }
     em.buf.push_str(", Clone>() { return 1i32; } return 0i32; }");
     em.commit();
     return;
@@ -65,11 +65,11 @@ impl Clone for AlphaHas { fn clone(&self) -> AlphaHas { return AlphaHas { a: sel
 #[mhdtq]
 pub struct BetaLacks { pub a: i32, }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     printi("cap_AlphaHas=%d\n",  cap_AlphaHas());
     printi("cap_BetaLacks=%d\n", cap_BetaLacks());
 
     if cap_AlphaHas()  != 1i32 { return 41; }
     if cap_BetaLacks() != 0i32 { return 42; }
     return 0i32;
-}
+} }

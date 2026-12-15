@@ -1,0 +1,26 @@
+// An expansion's `#[cfg_attr(p, global_allocator)]` static stays refused: its doc has no source text for the guard, so the shims cannot be guarded as module_loader guards a source static's. rustc accepts it (the cfg decides); this is a refusal, never an attribute accepted without its effect.
+package main;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.wstatic;
+use logos.lang.alloc;
+use logos.std.alloc;
+use logos.std.fmt;
+pub static mut N: usize = 0;
+pub struct C;
+unsafe impl GlobalAlloc for C {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 { unsafe { N += 1; System.alloc(l) } }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { unsafe { System.dealloc(p, l) } }
+}
+fn emit_ga() -> QuoteItemBlob {
+    return quote_item! {
+        #[cfg_attr(unix, global_allocator)]
+        static Q: C = C;
+    };
+}
+metacall emit_ga();
+fn main() -> i32 {
+    let n = unsafe { N };
+    let b = Box::new(1i64);
+    println!("{}", unsafe { N } > n);
+    return 3;
+}

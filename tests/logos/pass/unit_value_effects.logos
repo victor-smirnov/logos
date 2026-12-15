@@ -1,0 +1,25 @@
+// An expression of type `()` has no value but keeps its effects in every
+// value position: an enum payload, a struct field, a tuple element, an array
+// element, a call argument, a `let` and an assignment, a returned call.
+package unit_value_effects;
+use logos.std.io;
+use logos.std.fmt;
+use logos.lang.option;
+struct S { a: i32, u: () }
+fn eff(c: &mut i32) { *c = *c + 1i32; }
+fn take(_u: (), k: i32) -> i32 { return k; }
+fn pass_on(c: &mut i32) -> () { return eff(c); }
+fn main() -> i32 {
+    let mut c = 0i32;
+    let o: Option<()> = Option::Some(eff(&mut c));
+    let s = S { a: 1i32, u: eff(&mut c) };
+    let t = (eff(&mut c), 2i32);
+    let arr: [(); 2] = [eff(&mut c), eff(&mut c)];
+    let k = take(eff(&mut c), 3i32);
+    let mut u: () = eff(&mut c);
+    u = eff(&mut c);
+    pass_on(&mut c);
+    let _z = (o, s.a, s.u, t.1, arr.len(), k, u);
+    println!("{}", c);
+    return c;
+}

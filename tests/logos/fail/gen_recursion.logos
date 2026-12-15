@@ -1,10 +1,10 @@
 package recursion_repro;
 
 struct S<T> {
-    val: *mut S<S<T> >,
+    val: *mut S<S<T> >, _t: PhantomData<T>,
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let s: *mut S<i32> = 0 as *mut S<i32>;
     return 0;
-}
+} }

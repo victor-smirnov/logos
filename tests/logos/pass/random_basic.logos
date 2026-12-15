@@ -53,10 +53,10 @@ fn main() -> i32 {
         let n: i64 = os_random(&mut buf[0], 8 as i64);
         if n != 8 as i64 { return 7; }
         let mut any_nonzero: bool = false;
-        let mut i: i64 = 0 as i64;
-        while i < 8 as i64 {
+        let mut i: usize = 0;
+        while i < 8 {
             if buf[i] != 0 as u8 { any_nonzero = true; }
-            i = i + 1 as i64;
+            i = i + 1;
         }
         if !any_nonzero { return 8; }
     }

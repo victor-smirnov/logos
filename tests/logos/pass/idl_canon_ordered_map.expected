@@ -1,0 +1,12 @@
+size 0
+upsert 7 none
+upsert 7 70
+find 7 71
+find 8 none
+upsert 9 none
+size 2
+remove 7 71
+remove 7 none
+size 1
+direct 9 90
+foreign none

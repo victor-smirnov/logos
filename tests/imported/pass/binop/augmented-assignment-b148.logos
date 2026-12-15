@@ -5,7 +5,7 @@
 //   facet dropped (same-trait-two-type-args collision is known-open, G147-2); assert_eq!→nonzero return.
 // Tests user compound-assignment operator overloading via the *Assign traits: `+=` (AddAssign),
 //   `-=` (SubAssign), `*=` (MulAssign), `/=` (DivAssign), `%=` (RemAssign), `&=`/`|=`/`^=` (Bit*Assign).
-package augmented_assignment_b148;
+package augmented_assignment_b148; use logos.lang.ops;
 
 struct Int { v: i32 }
 

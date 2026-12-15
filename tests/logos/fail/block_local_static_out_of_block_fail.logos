@@ -1,0 +1,7 @@
+package block_local_static_out_of_block_fail;
+fn main() -> i32 {
+    if true {
+        static S: i32 = 3;
+    }
+    return S;
+}

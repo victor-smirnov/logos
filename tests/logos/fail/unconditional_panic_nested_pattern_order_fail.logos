@@ -1,0 +1,17 @@
+// `Some(E::A) => return` written before `Some(E::B) => a[i]`: the payload's test runs inside the `Some`
+// target, its variants last first, so rustc walks `Some(E::B)` first; the walk keyed both arms by `Some`
+// alone and kept the written order.
+// rustc 1.98.1 --edition 2021: error, unconditional_panic (the base compiled it).
+package unconditional_panic_nested_pattern_order_fail;
+use logos.std.fmt;
+#[allow(dead_code)]
+enum E { A, B }
+fn e() -> E { E::A }
+fn k() -> usize { 9 }
+fn f() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match Some(e()) { Some(E::A) => return 1, Some(E::B) => { let _x = a[i]; } None => return 2, }
+    return 7;
+}
+fn main() -> i32 { println!("{}", f()); let _ = k(); return 0; }

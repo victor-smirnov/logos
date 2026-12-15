@@ -18,8 +18,8 @@ fn put<T: Container>(c: T, item: T::Item) -> i32 {
     return c.store(item);
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let bag: NumBag = NumBag { val: 20 };
     // T inferred as NumBag from first arg, T::Item = i32 for second arg
     return put(bag, 22);
-}
+} }

@@ -1,0 +1,1 @@
+`#[command(S)]` binds a command schema to a method of an `#[interface]` trait

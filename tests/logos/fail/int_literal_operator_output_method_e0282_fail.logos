@@ -1,0 +1,18 @@
+// A method on a deferred operator's open `Output` before its operand variable is fixed is E0282 as rustc's, even
+// where every candidate gives one `Output` (squeue int_literal_operator_output_method_admitted, narrowed).
+// Base admitted it. rustc 1.98.1: error[E0282] type annotations needed.
+package int_literal_operator_output_method_e0282_fail;
+use logos.lang.ops;
+use logos.std.fmt;
+use logos.lang.cmp;
+struct S;
+impl Add<u8> for S { type Output = i32; fn add(self, x: u8) -> i32 { x as i32 + 100 } }
+impl Add<u16> for S { type Output = i32; fn add(self, x: u16) -> i32 { x as i32 + 200 } }
+fn m() -> i32 {
+    let x = 3;
+    let r = S + x;
+    let q = r.pow(1);
+    let _z: u16 = x;
+    return q;
+}
+fn main() -> i32 { return m(); }

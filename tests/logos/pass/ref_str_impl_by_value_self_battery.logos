@@ -1,0 +1,26 @@
+// `Self` in `impl Tr for &str` / `for &[T]` is the reference: `self` by value, `&self`, `&mut self` re-pointing it,
+// `fn mk() -> Self`, `<&str as T>::mk()`, a generic `X: T` at `X = &str`, `o: Self`. rustc: 2 20 xyzzy made 9 / 7 301.
+package ref_str_impl_by_value_self_battery;
+use logos.std.fmt;
+trait T { fn m(self) -> i64; fn r(&self) -> i64; fn mk() -> Self; fn re(&mut self); }
+impl T for &'static str {
+    fn m(self) -> i64 { return self.len() as i64; }
+    fn r(&self) -> i64 { return self.len() as i64 * 10; }
+    fn mk() -> Self { return "made"; }
+    fn re(&mut self) { *self = "xyzzy"; }
+}
+trait U { fn head(self) -> i64; fn pair(self, o: Self) -> i64; }
+impl<'a> U for &'a [i64] {
+    fn head(self) -> i64 { return self[0]; }
+    fn pair(self, o: Self) -> i64 { return self.len() as i64 * 100 + o.len() as i64; }
+}
+fn via<X: T>(x: X) -> i64 { return x.m() + X::mk().m(); }
+fn main() {
+    let mut s: &'static str = "ab";
+    let a = s.m(); let b = s.r(); s.re();
+    let made: &str = <&'static str as T>::mk();
+    println!("{} {} {} {} {}", a, b, s, made, via(s));
+    let v = [7i64, 8, 9]; let w = [1i64];
+    let sl: &[i64] = &v; let sw: &[i64] = &w;
+    println!("{} {}", sl.head(), sl.pair(sw));
+}

@@ -1,0 +1,41 @@
+// ADR 0043 R2: an owning `Box<dyn Tr>` meets the methods of its `Box<T>` impls (T `?Sized`):
+// by `&`, `&mut` and by value, generic, defaults (`Self: Sized` too), through a bound, and Box's own Deref / AsRef.
+package t;
+use logos.mem.boxed; use logos.std.fmt; use logos.lang.ops; use logos.lang.convert;
+trait Sp { fn v(&self) -> i64; fn bump(&mut self); }
+trait Name { fn name(&self) -> i64; }
+trait Tw { fn one(&self) -> i64; fn twice(self) -> i64 where Self: Sized { return self.one() * 2; } }
+trait Con { fn eat(self) -> i64; }
+trait Ad { fn add<U: Sp>(&self, u: &U) -> i64; fn add_one(&self) -> i64 { let a = A { x: 1 }; return self.add(&a); } }
+trait Inc { fn inc(&mut self) -> i64; }
+struct A { x: i64 }
+impl Drop for A { fn drop(&mut self) { println!("drop {}", self.x); } }
+impl Sp for A { fn v(&self) -> i64 { return self.x; } fn bump(&mut self) { self.x = self.x + 1; } }
+impl Name for A { fn name(&self) -> i64 { return self.x + 1000; } }
+impl<T: Sp + ?Sized> Name for Box<T> { fn name(&self) -> i64 { return (**self).v() + 100; } }
+impl<T: Sp + ?Sized> Tw for Box<T> { fn one(&self) -> i64 { return (**self).v(); } }
+impl<T: Sp + ?Sized> Con for Box<T> { fn eat(self) -> i64 { return (*self).v() + 1; } }
+impl<T: Sp + ?Sized> Ad for Box<T> { fn add<U: Sp>(&self, u: &U) -> i64 { return (**self).v() + u.v(); } }
+impl<T: Sp + ?Sized> Inc for Box<T> { fn inc(&mut self) -> i64 { (**self).bump(); return (**self).v(); } }
+trait Ex { fn ex(self) -> i64; fn ex2(self) -> i64 where Self: Sized { return self.ex() * 10; } }
+impl Ex for Box<dyn Name> { fn ex(self) -> i64 { return self.name(); } }
+fn by_ref(r: &Box<dyn Sp>) -> i64 { return r.name(); }
+fn by_bound<T: Tw>(t: T) -> i64 { return t.twice(); }
+fn get<B: AsRef<dyn Sp>>(b: &B) -> i64 { return b.as_ref().v(); }
+fn main() {
+    let mut b: Box<dyn Sp> = Box::new(A { x: 5 });
+    println!("{} {} {}", b.name(), by_ref(&b), (&b).name());
+    println!("{} {}", b.add(&A { x: 7 }), b.add_one());
+    println!("{} {}", b.inc(), (&mut b).inc());
+    b.deref_mut().bump();
+    b.as_mut().bump();
+    println!("{} {} {}", b.deref().v(), b.as_ref().v(), get(&b));
+    println!("{}", b.twice());
+    let c: Box<dyn Sp + Send> = Box::new(A { x: 20 });
+    println!("{}", by_bound(c));
+    let d: Box<dyn Sp> = Box::new(A { x: 30 });
+    println!("{}", d.eat());
+    let n: Box<dyn Name> = Box::new(A { x: 40 });
+    println!("{}", n.ex2());
+    println!("end");
+}

@@ -1,0 +1,9 @@
+// AN ATTRIBUTE ON A BLOCK-LOCAL IMPL is accepted as on a module impl (one
+// Logos does not know warns, as there). rustc 1.98.1 accepts the twin (exit 2).
+package block_local_impl_attribute;
+fn main() -> i32 {
+    struct S { a: i32 }
+    #[allow(dead_code)]
+    impl S { fn a(&self) -> i32 { return self.a; } }
+    return S { a: 2 }.a();
+}

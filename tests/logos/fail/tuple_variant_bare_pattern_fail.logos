@@ -1,0 +1,12 @@
+// A tuple variant named bare in a pattern matches no value (rustc E0532: write `Opt::Some(_)`).
+package tuple_variant_bare_pattern_fail;
+
+enum Opt { Some(i32), None }
+
+fn main() -> i32 {
+    let x = Opt::Some(5);
+    match x {
+        Opt::Some => 1,
+        Opt::None => 2,
+    }
+}

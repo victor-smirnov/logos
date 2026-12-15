@@ -1,0 +1,20 @@
+// A struct const whose initializer is a struct literal of constants (literals,
+// a negative integer, a nested struct literal, another const) matches
+// structurally, field by field, as rustc matches a `#[derive(PartialEq, Eq)]`
+// const. Logos has no derive: the type must implement PartialEq. Output is
+// rustc's for the twin.
+package struct_const_pattern;
+use logos.std.fmt;
+struct Inner { k: i8 }
+impl PartialEq for Inner { fn eq(&self, o: &Inner) -> bool { return self.k == o.k; } }
+struct Point { x: i32, y: i32, on: bool, i: Inner }
+impl PartialEq for Point { fn eq(&self, o: &Point) -> bool { return self.x == o.x && self.y == o.y && self.on == o.on && self.i == o.i; } }
+const ORIGIN_Y: i32 = 2;
+const P: Point = Point { x: 1, y: ORIGIN_Y, on: true, i: Inner { k: -3 } };
+fn classify(p: Point) -> i32 { match p { P => 1, Point { x: 1, .. } => 2, _ => 3 } }
+fn main() -> i32 {
+    println!("{} {} {}", classify(Point { x: 1, y: 2, on: true, i: Inner { k: -3 } }),
+             classify(Point { x: 1, y: 2, on: true, i: Inner { k: 3 } }),
+             classify(Point { x: 0, y: 2, on: true, i: Inner { k: -3 } }));
+    return 0;
+}

@@ -116,6 +116,23 @@ if ! grep -qF -- "self-diagnosed malfunction(s) — COMPILE FAILED" "$TMPD/s.err
     rc_gate=1
 fi
 
+# ── PART 1b — THE VALUE WITNESS ─────────────────────────────────────────────
+# A value of a real type that lowers to nothing was read as "nothing to do" by
+# its consumer: `a = s as f64` vanished and the program ran on. gen_expr's
+# witness reports it. Probe `mlirvaluedrop` loses the cast's value; without the
+# witness the assignment is dropped and the compile exits 0 with an object.
+OBJ2="$TMPD/witness.o"
+set +e
+LOGOS_PROBE=mlirvaluedrop "$LOGOSC" "$CTRL" -o "$OBJ2" >"$TMPD/w.out" 2>"$TMPD/w.err"
+wit_rc=$?
+set -e
+if [ "$wit_rc" -eq 0 ] || [ -e "$OBJ2" ] || ! grep -qF -- "lowered to no value" "$TMPD/w.err"; then
+    echo "FAIL: a cast whose value was lost (probe mlirvaluedrop) did not fail the"
+    echo "      compile through the value witness: rc=$wit_rc, object $([ -e "$OBJ2" ] && echo written || echo absent). stderr:"
+    cat "$TMPD/w.err"
+    rc_gate=1
+fi
+
 # ═══════════════════════════════════════════════════════════════════════════
 # PART 2 — THE POPULATION, NOT THE SPECIMEN  (#103)
 # ═══════════════════════════════════════════════════════════════════════════
@@ -202,8 +219,7 @@ I  |mlir_gen.cpp|lazy reach = %zu/%zu kept (%zu pruned)
 I  |mlir_gen.cpp|LEDGERED (%s) — compile CONTINUES; the ledger suspends
 II |mlir_gen.cpp|module verification failed
 I  |mlir_gen.cpp|module written to %s (%zu lines) — 
-III|mlir_gen.cpp|warning: undefined '%s'
-III|mlir_gen.cpp|warning: undefined '%s'
+III|mlir_gen.cpp|warning: metaprog round — deferred to a trap: %s
 I  |mlir_gen.cpp|%zu functions total, %zu binary-skip
 I  |mlir_gen.cpp|%zu self-diagnosed malfunction(s) — COMPILE FAILED
 I  |mlir_gen_expr.cpp|method '%s' not found
@@ -221,17 +237,17 @@ ROSTER
 )
 # Per-row ground, one line each. Cell I = not a report; II = fatal at the site;
 # III = continues on purpose, ground written at the site and MEASURED:
-#   mlir_gen.cpp  warning: undefined '%s'          — get_struct_ptr / get_subscript_ptr;
-#       0 firings over the 2275-fixture pass corpus AND over the whole stdlib
-#       build (2026-08-22). Un-guarded rather than deleted: the arm's `return
-#       nullptr` is still reachable, and deleting the only REPORT of a
-#       malfunction is the one direction #103 forbids.
 #   mlir_gen_expr.cpp warning: undefined '%s' in fn — stale VarRefs from mono's
 #       void-payload specs; 8 firings across 4 GREEN fixtures, measured with the
 #       old env guard forced on.
 #   mlir_gen_impl.hpp warning: metaprog round       — struct_reg_fail; a metaprog
 #       fixpoint round is a SNAPSHOT (#61) and the FINAL gen re-measures. In all
 #       four fixtures that emit it the final round answers clean, 0 lines.
+#   mlir_gen.cpp  warning: metaprog round — deferred to a trap — a func.call no
+#       symbol declares, in a metaprog round only (its sema defers "undefined
+#       function"); the FINAL pass refuses the call with its location and the
+#       final gen counts the same shape in the sink. Locked by
+#       logos_09_mround_dangling.
 #   mlir_gen_types.cpp warning: no MLIR type for …  — logos_to_mlir is a TOTAL
 #       QUERY; nullptr is its ANSWER, and the caller that needed a type reports
 #       (register_struct now routes through struct_reg_fail → the sink).
@@ -337,12 +353,82 @@ fi
 # receiver reaches the struct path with no struct now reports (bug_null) where
 # it returned null and the call vanished with its statement (a blanket impl's
 # method on `&mut <closure>`, exit 0). mlir_gen_expr.cpp 16 -> 17.
+#, moved DELIBERATELY in the ADDING direction: a func.call no symbol
+# of the module declares now reports in the final gen (bug_raw) where it reached
+# the verifier with no location; in a metaprog round it is a loud trap (cell III
+# row above). mlir_gen.cpp 5 -> 6.
+#, moved DELIBERATELY in the ADDING direction: an env projection
+# (`EnvField{i}`, ADR 0029 S3.2) met outside the closure body whose env it
+# indexes now reports (bug_printf) where it would have lowered to nothing.
+# mlir_gen_expr.cpp 17 -> 18.
+#, moved DELIBERATELY in the ADDING direction: a closure value cast to
+# a fn pointer (closure_fnptr_thunk_) reports (bug_null) when no capture-free
+# literal of its type was emitted, or when the thunk's and the literal's
+# signatures disagree, where it would have produced no value. mlir_gen_dyn.cpp 1 -> 3.
+#, ADDING direction: get_struct_ptr / get_subscript_ptr finding no
+# slot report through the sink (bug_printf) where they printed `warning:` and the
+# compile continued; the place probe (gen_lvalue_addr_named) no longer reaches
+# them for a slot-less name (a const, a zero-size binding). mlir_gen.cpp 6 -> 8.
+#, ADDING direction (ADR 0047 R6c): the unsize of a generic `F` into a
+# `dyn Fn*` object reports (bug_null) when `F` is a fn item or pointer, which has
+# no object representation yet (D2), where it would have produced no value.
+# mlir_gen_expr.cpp 18 -> 19.
+#, ADDING direction (ADR 0047 R7): `fn_value_as_dyn_callable_` (a fn
+# item / pointer as a `dyn Fn*` {thunk, env} pair) reports a thunk signature that
+# disagrees and a failed malloc (twice: env and Box cell). mlir_gen_dyn.cpp 3 -> 6.
+# mlir_gen_expr.cpp 19 -> 21.
+#, ADDING direction (ADR 0052 R4): the smart-pointer `as dyn` cast reports an
+# Rc/Arc source (that unsize is the struct rebuild, ADR 0047), and the int -> ptr cast reports
+# a wide custom-DST target (sema refuses it, E0606). mlir_gen_stmt.cpp's `bug(` is not counted.
+#, DELETING direction with the code it guarded (ADR 0052 R5b): `dyn Fn*` is a trait
+# object, so `fn_value_as_dyn_callable_` (3 reports) and the R6c `dyn Fn*` cast arm (1) are
+# deleted, not quietened: no path builds a {thunk, env} pair any more. ADDED: `call_fn_object_`
+# reports an object whose trait has no slot for the call's method. mlir_gen_dyn.cpp 6 -> 4,
+# mlir_gen_expr.cpp 21 -> 20.
+#, ADDING direction (ADR 0053 R3): `fn_item_addr_` reports a fn item whose
+# type names no function of the module (a fn item's value is zero bytes, D4, so its
+# address comes from the item its type names). mlir_gen_expr.cpp 20 -> 21.
+#, both directions (ADR 0053 R5, a closure is the struct of its captures):
+# `gen_closure`'s two stderr+abort ICEs (no field record, no readable source) become reports,
+# and it reports a literal without a closure type and a type whose field count is not the
+# literal's capture count; `closure_body_decl_` reports a body met with two signatures;
+# `closure_fnptr_thunk_` reports a cast of a capturing type and loses the "no capture-free
+# literal emitted" report (the thunk is built from the type). mlir_gen_dyn.cpp 4 -> 8.
+# `gen_var_named` reports a fn named at a closure type (its {fn, null} pair is gone), and the
+# closure call reports a callee that is neither a closure nor a consumed `Box` (twice: the
+# fn-value arm and the closure arm). mlir_gen_expr.cpp 21 -> 24.
+#, added (ADR 0053 R6b, precise capture places): `gen_closure` reports a narrow
+# capture whose place has no address under its root binding. mlir_gen_dyn.cpp 8 -> 9.
+#, added (ADR 0053 R8 N1): `size_of_val` / `align_of_val` report a custom-DST reference whose
+# unsized instance has no struct record (mono demands it at the call). mlir_gen_expr.cpp 24 -> 25.
+#, deleted with its path (ADR 0055 R2a, Box never collapses): the `Box<T> as Box<dyn Tr>`
+# owning-object cast and its "a {Rc|Arc} source reached the Box<dyn> cast" report — no type is an
+# owning object any more, `box as Box<dyn>` is the struct unsize sema rebuilds. mlir_gen_expr.cpp 25 -> 24.
+#, added (ADR 0057 R1, a vtable slot in its receiver's ABI): `gen_dyn_dispatch` reports a
+# by-value handle receiver (`self: Box<Self>`) whose type is not passed by pointer, where the data
+# pointer is spilled for the callee. mlir_gen_dyn.cpp 9 -> 10.
+#, added (ADR 0056 R2b, the free carries its layout): `free_box_block_` reports an unsized
+# pointee with no layout under its metadata (mlir_gen_fn.cpp 0 -> 1); `gen_field_write` reports a tagged
+# enum written into a pointer-typed slot, where it heap-promoted the value with malloc (mlir_gen_stmt.cpp
+# 15 -> 16).
+#, added (ADR 0055 R2b, D6 drop): `gen_drop_in_place_` reports a custom-DST pointee with no struct
+# instance and an unsized tail with no layout under its metadata. The owning-handle drop arms it replaces
+# (gen_drop_owning_dyn_handle / _slice / _dst, gen_drop_box_after_deref_move) held no report.
+# mlir_gen_stmt.cpp 16 -> 18.
+#, added (ADR 0056 R3, a struct unsize copies its other fields): `gen_cast_value_` reports a
+# Struct -> Struct cast whose source or target has no instance or layout. mlir_gen_expr.cpp 24 -> 25.
+#, added (ADR 0060 R6 S2, a Type value is its document's address): `type_value_` reports a `Type`
+# struct with no layout or no field `d`; the `__type_value_of__` / `__generic_value_of__` intercepts report a
+# call without its type argument or without its (name, arity) literals. mlir_gen_expr.cpp 25 -> 29.
+#, added (ADR 0060 R7, `type_of_val`): the `typeof_val` intercept reports a `Type` struct with no
+# layout or no field `d`. mlir_gen_expr.cpp 29 -> 31.
 REPORT_PIN=$(cat <<'REPORTS'
-mlir_gen.cpp 5
-mlir_gen_dyn.cpp 1
-mlir_gen_expr.cpp 17
+mlir_gen.cpp 8
+mlir_gen_dyn.cpp 10
+mlir_gen_expr.cpp 31
+mlir_gen_fn.cpp 1
 mlir_gen_impl.hpp 11
-mlir_gen_stmt.cpp 15
+mlir_gen_stmt.cpp 18
 mlir_gen_types.cpp 5
 REPORTS
 )

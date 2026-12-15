@@ -7,12 +7,12 @@ extern fn printf(fmt: *const u8, ...) -> i32;
 fn main() -> i32 {
     let mut a: [i64; 3] = [1i64, 2i64, 3i64];
     let q: &mut [i64; 3] = &mut a;
-    let mut i: i64 = 0i64;
-    while i < 3i64 {
-        q[i] = i * 10i64;
-        i = i + 1i64;
+    let mut i: usize = 0;
+    while i < 3 {
+        q[i] = i as i64 * 10i64;
+        i = i + 1;
     }
-    unsafe { printf("a=%ld %ld %ld\n".as_ptr(), a[0i64], a[1i64], a[2i64]); }
-    if a[2i64] != 20i64 { return 1i32; }
+    unsafe { printf("a=%ld %ld %ld\n".as_ptr(), a[0], a[1], a[2]); }
+    if a[2] != 20i64 { return 1i32; }
     return 0i32;
 }

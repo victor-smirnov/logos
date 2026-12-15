@@ -1,0 +1,291 @@
+// memoria_louds_differential — ADR 0048 R6b.2: the ordered tree as LOUDS
+// over the σ = 2 symbol sequence (logos.mem.bt.louds).
+//
+// Hand cases first, their answers worked out on paper from the trees' shapes:
+// the root alone, a path, a star, a complete binary tree with one insert
+// and one remove, and an emptied tree.
+//
+// Then two random runs against a model that knows nothing of LOUDS: the
+// tree's BFS parent array (par[v] for v ≥ 1, nondecreasing). An LCG drives
+// a bulk load by degrees in BFS order, then leaf inserts at random child
+// positions and removes of a random leaf. The model's answers drive the op
+// stream; every 250 ops and at the end, every node's parent, child count,
+// first child, last child and siblings are compared, and louds_check holds
+// after every op. The counts and the parent checksum in the expected text
+// come from an independent pointer-tree model of the same LCG
+// (/home/logos/sandbox/r6b/louds_model.py), written before the tree ran.
+package test;
+
+use logos.mem.bt.louds;
+use logos.mem.bt.symseq;
+use logos.mem.bt.node;   // CowProfile
+use logos.mem.bt.memstore;
+use logos.lang.arith;
+use logos.lang.option;
+use logos.mem.collections.vec;
+use logos.mem.string;
+use logos.std.io;
+use logos.std.fmt;
+
+const NONE: u64 = 0xFFFFFFFFFFFFFFFFu64;
+
+struct Lcg { s: u64 }
+
+impl Lcg {
+    fn next(self: &mut Lcg) -> u64 {
+        self.s = wrapping_add::<u64>(wrapping_mul::<u64>(self.s, 6364136223846793005u64), 1442695040888963407u64);
+        return self.s >> 33u64;
+    }
+}
+
+fn opt(o: Option<u64>) -> u64 {
+    return match o { Option::Some(v) => v, Option::None => NONE };
+}
+
+fn show(o: Option<u64>) -> String {
+    return match o { Option::Some(v) => format!("{}", v), Option::None => String::from("none") };
+}
+
+fn show_vec(v: &Vec<u64>) -> String {
+    let mut s: String = String::from("[");
+    let mut i: usize = 0usize;
+    while i < v.len() {
+        if i > 0usize { s.push_str(", "); }
+        s.push_str(format!("{}", v.get(i)).as_str());
+        i = i + 1usize;
+    }
+    s.push_str("]");
+    return s;
+}
+
+fn load(snap: &MemorySnapshot, t: &mut SymSeq<CowProfile>, degs: &Vec<u64>) {
+    let mut i: usize = 0usize;
+    while i < degs.len() { louds_append_node::<CowProfile>(snap, t, degs.get(i)); i = i + 1usize; }
+}
+
+fn degs(a: &[u64]) -> Vec<u64> {
+    let mut v: Vec<u64> = Vec::<u64>::new();
+    let mut i: usize = 0usize;
+    while i < a.len() { v.push(a[i]); i = i + 1usize; }
+    return v;
+}
+
+fn hand() -> i32 {
+    let snap: MemorySnapshot = MemorySnapshot::with_id(91u64);
+    let mut bad: i32 = 0i32;
+    {
+        let mut t: SymSeq<CowProfile> = louds_create::<CowProfile>(&snap, 512u32, 384u32);
+        load(&snap, &mut t, &degs(&[0u64]));
+        println!("root: nodes {}, parent(0) {}, child_count(0) {}, first_child(0) {}, check {}",
+                 louds_nodes::<CowProfile>(&t), show(louds_parent::<CowProfile>(&snap, &t, 0u64)),
+                 louds_child_count::<CowProfile>(&snap, &t, 0u64),
+                 show(louds_first_child::<CowProfile>(&snap, &t, 0u64)), louds_check::<CowProfile>(&snap, &t));
+        symseq_drop::<CowProfile>(&snap, &t);
+    }
+    {
+        let mut t: SymSeq<CowProfile> = louds_create::<CowProfile>(&snap, 512u32, 384u32);
+        load(&snap, &mut t, &degs(&[1u64, 1u64, 1u64, 0u64]));
+        println!("path: nodes {}, parent(3) {}, child_count(1) {}, first_child(2) {}, next_sibling(1) {}, check {}",
+                 louds_nodes::<CowProfile>(&t), show(louds_parent::<CowProfile>(&snap, &t, 3u64)),
+                 louds_child_count::<CowProfile>(&snap, &t, 1u64),
+                 show(louds_first_child::<CowProfile>(&snap, &t, 2u64)),
+                 show(louds_next_sibling::<CowProfile>(&snap, &t, 1u64)), louds_check::<CowProfile>(&snap, &t));
+        symseq_drop::<CowProfile>(&snap, &t);
+    }
+    {
+        let mut t: SymSeq<CowProfile> = louds_create::<CowProfile>(&snap, 512u32, 384u32);
+        load(&snap, &mut t, &degs(&[4u64, 0u64, 0u64, 0u64, 0u64]));
+        println!("star: nodes {}, children(0) {}, next_sibling(1) {}, prev_sibling(1) {}, next_sibling(4) {}, parent(3) {}, last_child(0) {}, check {}",
+                 louds_nodes::<CowProfile>(&t), show_vec(&louds_children::<CowProfile>(&snap, &t, 0u64)),
+                 show(louds_next_sibling::<CowProfile>(&snap, &t, 1u64)),
+                 show(louds_prev_sibling::<CowProfile>(&snap, &t, 1u64)),
+                 show(louds_next_sibling::<CowProfile>(&snap, &t, 4u64)),
+                 show(louds_parent::<CowProfile>(&snap, &t, 3u64)),
+                 show(louds_last_child::<CowProfile>(&snap, &t, 0u64)), louds_check::<CowProfile>(&snap, &t));
+        symseq_drop::<CowProfile>(&snap, &t);
+    }
+    {
+        let mut t: SymSeq<CowProfile> = louds_create::<CowProfile>(&snap, 512u32, 384u32);
+        load(&snap, &mut t, &degs(&[2u64, 2u64, 2u64, 0u64, 0u64, 0u64, 0u64]));
+        println!("binary: nodes {}, children(1) {}, children(2) {}, parent(6) {}, next_sibling(4) {}, prev_sibling(6) {}, check {}",
+                 louds_nodes::<CowProfile>(&t), show_vec(&louds_children::<CowProfile>(&snap, &t, 1u64)),
+                 show_vec(&louds_children::<CowProfile>(&snap, &t, 2u64)),
+                 show(louds_parent::<CowProfile>(&snap, &t, 6u64)),
+                 show(louds_next_sibling::<CowProfile>(&snap, &t, 4u64)),
+                 show(louds_prev_sibling::<CowProfile>(&snap, &t, 6u64)), louds_check::<CowProfile>(&snap, &t));
+        let c: u64 = louds_insert_leaf::<CowProfile>(&snap, &mut t, 2u64, 1u64);
+        println!("binary insert_leaf(2, 1) = {}: nodes {}, children(2) {}, parent(7) {}, child_count(6) {}, check {}",
+                 c, louds_nodes::<CowProfile>(&t), show_vec(&louds_children::<CowProfile>(&snap, &t, 2u64)),
+                 show(louds_parent::<CowProfile>(&snap, &t, 7u64)),
+                 louds_child_count::<CowProfile>(&snap, &t, 6u64), louds_check::<CowProfile>(&snap, &t));
+        louds_remove_leaf::<CowProfile>(&snap, &mut t, 3u64);
+        println!("binary remove_leaf(3): nodes {}, children(1) {}, children(2) {}, parent(3) {}, check {}",
+                 louds_nodes::<CowProfile>(&t), show_vec(&louds_children::<CowProfile>(&snap, &t, 1u64)),
+                 show_vec(&louds_children::<CowProfile>(&snap, &t, 2u64)),
+                 show(louds_parent::<CowProfile>(&snap, &t, 3u64)), louds_check::<CowProfile>(&snap, &t));
+        symseq_drop::<CowProfile>(&snap, &t);
+    }
+    {
+        let mut t: SymSeq<CowProfile> = louds_create::<CowProfile>(&snap, 512u32, 384u32);
+        let r: u64 = louds_insert_leaf::<CowProfile>(&snap, &mut t, 0u64, 0u64);
+        let n1: u64 = louds_nodes::<CowProfile>(&t);
+        louds_remove_leaf::<CowProfile>(&snap, &mut t, 0u64);
+        println!("empty: insert_leaf = {}, nodes {}, then remove_leaf(0): nodes {}, size {}, check {}",
+                 r, n1, louds_nodes::<CowProfile>(&t), symseq_size::<CowProfile>(&t), louds_check::<CowProfile>(&snap, &t));
+        if symseq_size::<CowProfile>(&t) != 0u64 { bad = bad + 1i32; }
+        symseq_drop::<CowProfile>(&snap, &t);
+    }
+    return bad;
+}
+
+// ── the model: the BFS parent array ────────────────────────────────────────
+
+fn m_child_count(par: &Vec<u64>, v: u64) -> u64 {
+    let mut c: u64 = 0u64;
+    let mut u: usize = 1usize;
+    while u < par.len() { if par.get(u) == v { c = c + 1u64; } u = u + 1usize; }
+    return c;
+}
+
+// v's children are the run of par == v; the new i-th child lands at c.
+fn m_insert(par: &Vec<u64>, v: u64, i: u64) -> Vec<u64> {
+    let mut before: u64 = 0u64;
+    let mut u: usize = 1usize;
+    while u < par.len() { if par.get(u) < v { before = before + 1u64; } u = u + 1usize; }
+    let c: u64 = 1u64 + before + i;
+    let mut out: Vec<u64> = Vec::<u64>::new();
+    u = 0usize;
+    while u < par.len() {
+        if (u as u64) == c { out.push(v); }
+        let p: u64 = par.get(u);
+        out.push(if u > 0usize && p >= c { p + 1u64 } else { p });
+        u = u + 1usize;
+    }
+    if (par.len() as u64) == c { out.push(v); }
+    return out;
+}
+
+fn m_remove(par: &Vec<u64>, w: u64) -> Vec<u64> {
+    let mut out: Vec<u64> = Vec::<u64>::new();
+    let mut u: usize = 0usize;
+    while u < par.len() {
+        if (u as u64) != w {
+            let p: u64 = par.get(u);
+            out.push(if u > 0usize && p > w { p - 1u64 } else { p });
+        }
+        u = u + 1usize;
+    }
+    return out;
+}
+
+fn verify(snap: &MemorySnapshot, t: &SymSeq<CowProfile>, par: &Vec<u64>) -> u64 {
+    let n: u64 = par.len() as u64;
+    let mut bad: u64 = 0u64;
+    if louds_nodes::<CowProfile>(t) != n { return 1u64; }
+    // per node: child count, first and last child, from one pass
+    let mut cc: Vec<u64> = Vec::<u64>::new();
+    let mut first: Vec<u64> = Vec::<u64>::new();
+    let mut last: Vec<u64> = Vec::<u64>::new();
+    let mut u: u64 = 0u64;
+    while u < n { cc.push(0u64); first.push(NONE); last.push(NONE); u = u + 1u64; }
+    u = 1u64;
+    while u < n {
+        let p: usize = par.get(u as usize) as usize;
+        cc.set(p, cc.get(p) + 1u64);
+        if first.get(p) == NONE { first.set(p, u); }
+        last.set(p, u);
+        u = u + 1u64;
+    }
+    let mut v: u64 = 0u64;
+    while v < n {
+        let pv: u64 = par.get(v as usize);
+        if opt(louds_parent::<CowProfile>(snap, t, v)) != pv { bad = bad + 1u64; }
+        if louds_child_count::<CowProfile>(snap, t, v) != cc.get(v as usize) { bad = bad + 1u64; }
+        if opt(louds_first_child::<CowProfile>(snap, t, v)) != first.get(v as usize) { bad = bad + 1u64; }
+        if opt(louds_last_child::<CowProfile>(snap, t, v)) != last.get(v as usize) { bad = bad + 1u64; }
+        let ns: u64 = if v > 0u64 && v + 1u64 < n && par.get((v + 1u64) as usize) == pv { v + 1u64 } else { NONE };
+        let ps: u64 = if v > 1u64 && par.get((v - 1u64) as usize) == pv { v - 1u64 } else { NONE };
+        if opt(louds_next_sibling::<CowProfile>(snap, t, v)) != ns { bad = bad + 1u64; }
+        if opt(louds_prev_sibling::<CowProfile>(snap, t, v)) != ps { bad = bad + 1u64; }
+        v = v + 1u64;
+    }
+    return bad;
+}
+
+fn run(label: &str, seed: u64, n0: u64, ops: u64, leaf: u32) -> i32 {
+    let snap: MemorySnapshot = MemorySnapshot::with_id(92u64);
+    let mut t: SymSeq<CowProfile> = louds_create::<CowProfile>(&snap, leaf, 384u32);
+    let mut g: Lcg = Lcg { s: seed };
+    let mut par: Vec<u64> = Vec::<u64>::new();
+    par.push(NONE);
+    // the bulk load, in BFS order
+    let mut created: u64 = 1u64;
+    let mut u: u64 = 0u64;
+    while u < created {
+        let mut d: u64 = 0u64;
+        if created < n0 {
+            d = g.next() % 4u64;
+            if u == created - 1u64 && d == 0u64 { d = 1u64; }
+            if created + d > n0 { d = n0 - created; }
+        }
+        louds_append_node::<CowProfile>(&snap, &mut t, d);
+        let mut k: u64 = 0u64;
+        while k < d { par.push(u); k = k + 1u64; }
+        created = created + d;
+        u = u + 1u64;
+    }
+    let mut bad: u64 = verify(&snap, &t, &par);
+    let mut checks: u64 = 0u64;
+    let mut top: u32 = t.level();
+    let mut ins: u64 = 0u64;
+    let mut rem: u64 = 0u64;
+    let mut op: u64 = 0u64;
+    while op < ops {
+        let n: u64 = par.len() as u64;
+        let r: u64 = g.next() % 10u64;
+        if r < 6u64 || n <= 1u64 {
+            let v: u64 = g.next() % n;
+            let i: u64 = g.next() % (m_child_count(&par, v) + 1u64);
+            let _c: u64 = louds_insert_leaf::<CowProfile>(&snap, &mut t, v, i);
+            par = m_insert(&par, v, i);
+            ins = ins + 1u64;
+        } else {
+            let mut w: u64 = g.next() % n;
+            while w == 0u64 || m_child_count(&par, w) > 0u64 { w = (w + 1u64) % n; }
+            louds_remove_leaf::<CowProfile>(&snap, &mut t, w);
+            par = m_remove(&par, w);
+            rem = rem + 1u64;
+        }
+        if louds_check::<CowProfile>(&snap, &t) { checks = checks + 1u64; }
+        if t.level() > top { top = t.level(); }
+        op = op + 1u64;
+        if op % 250u64 == 0u64 || op == ops { bad = bad + verify(&snap, &t, &par); }
+    }
+    let n: u64 = par.len() as u64;
+    let mut h: u64 = 0u64;
+    let mut v: u64 = 1u64;
+    while v < n {
+        h = wrapping_add::<u64>(wrapping_mul::<u64>(h, 1000003u64), opt(louds_parent::<CowProfile>(&snap, &t, v)));
+        v = v + 1u64;
+    }
+    println!("{}: start {} nodes, {} ops, {} inserts, {} removes, nodes {}, parents {}", label, n0, ops, ins, rem, n, h);
+    println!("{}: {} mismatches, check {}/{}, branched {}", label, bad, checks, ops, if top >= 1u32 { "yes" } else { "no" });
+    symseq_drop::<CowProfile>(&snap, &t);
+    return if bad == 0u64 && checks == ops && top >= 1u32 { 0i32 } else { 1i32 };
+}
+
+fn run_all() -> i32 {
+    let mut rc: i32 = hand();
+    rc = rc + run("loaded", 0x1d05u64, 4000u64, 3000u64, 512u32);
+    rc = rc + run("grown", 0x1d06u64, 1u64, 2500u64, 256u32);
+    return rc;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 {
+        return 0i32;
+    }
+    eprintln!("FAIL memoria_louds_differential: diagnostic code {}", code);
+    return 1i32;
+}

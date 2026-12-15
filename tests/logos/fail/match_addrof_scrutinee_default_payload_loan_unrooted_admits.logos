@@ -13,7 +13,7 @@ fn main() -> i32 {
     match &mut foo {
         Option::Some(baz) => {
             let _t: Option<String> = foo.take();
-            let _n: i64 = baz.len();
+            let _n: usize = baz.len();
         }
         Option::None => { }
     }

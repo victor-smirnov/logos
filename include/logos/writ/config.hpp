@@ -18,7 +18,32 @@ enum class ErrCode : uint64_t {
     field_dropped  = 0x0001'0004,  // TinyObjectMap::put could not store the field
                                    // (key past the bitmap, or map at capacity).
                                    // Previously reported as SUCCESS.
+    unencodable    = 0x0001'0005,  // binary_encode: a kind the binary format has no
+                                   // body for, or nesting past the depth bound
+    bad_image      = 0x0001'0006,  // a document image shorter than its header, or
+                                   // not 8-aligned (WritCtr::from_buffer)
+    too_deep       = 0x0001'0007,  // a copy nested past DeepCopyState::kCopyMaxDepth,
+                                   // or an object it could not copy
+    unknown_type   = 0x0001'0008,  // a user datatype code nobody registered
+                                   // (user_datatype.hpp, ADR 0062 R11g)
+    read_only      = 0x0001'0009,  // a write into a BORROWED chunk's object (Arena::over_bytes,
+                                   // WritCtr::over_bytes / from_buffer): bytes another owner holds
+    duplicate_key  = 0x0001'000A,  // OrderedMap::build(AS_GIVEN): a key twice
+    invalid_value  = 0x0001'000B,  // new_user_value: a length its type does not take
 };
+
+// Feature probe: a mutator refuses to write an object in a borrowed chunk (ErrCode::read_only;
+// a void mutator terminates), and Arena::is_borrowed(const void*) answers the question.
+#define LOGOS_WRIT_BORROWED_READ_ONLY 1
+
+// Feature probe: the ORDERED map kind (OrderedMap, tc::ORDMAP; ordered_map.hpp): stored order
+// is the meaning (BSON field order, jsonb's canonical order under SORTED_PG).
+#define LOGOS_WRIT_ORDERED_MAP 1
+
+// Feature probe: user datatypes of VARIABLE size (UserDatatype::size 0; each value's length
+// kept by Writ) and every callback taking the value's length; the optional `hash`; equality
+// by `compare` when given (user_datatype.hpp).
+#define LOGOS_WRIT_VARIABLE_USER_DATATYPES 1
 
 // Strong offset type — kept for SERIALIZATION (a compacted single-segment blob is
 // a rigid relocatable block addressed by within-blob offsets). The LIVE form of a

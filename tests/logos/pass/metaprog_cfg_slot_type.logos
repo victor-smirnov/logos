@@ -1,0 +1,37 @@
+// ADR 0060 (deem R3): `cfg_slot_type(uid)` gives the TypeH of a `<type:..>` slot of a WritStatic value AST (the
+// CFG document as the container factory reads it, by its packed node's SLOT_UID). The const C's slots are
+// resolved by sema (resolve_wstatic_value) by the slot rule; a slot's uid is its type document's (doc_uid).
+// Refusal twin: fail/metaprog_cfg_slot_type_unknown_fail.
+// Expected by hand: the slots of `logos.lang.cmp.Ordering` and of `u64` map back to those types (equal handles)
+// -> probe() == 0 -> exit 0.
+package metaprog_cfg_slot_type;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.wstatic;
+
+pub const C: WritStatic = @{ "key": <type:(str, i64)>, "q": <type:logos.lang.cmp.Ordering>, "v": <type:u64> };
+
+fn check(off: u32) -> i64 {
+    let o: TypeH = type_named("logos.lang.cmp.Ordering", off);
+    if cfg_slot_type(o.doc_uid() as u64).ix != o.ix { return 1i64; }
+    let u: TypeH = type_named("u64", off);
+    if cfg_slot_type(u.doc_uid() as u64).ix != u.ix { return 2i64; }
+    return 0i64;
+}
+
+#[metaprog_handler("cst")]
+fn cst_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder() == (0 as *mut u8) { return; }
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    em.buf.push_str("pub fn probe() -> i64 { return ");
+    em.buf.push_i64(check(target_offset));
+    em.buf.push_str("i64; }");
+    em.commit();
+    return;
+}
+
+#[cst]
+pub struct Anchor { pub a: i64 }
+
+fn main() -> i32 { let c: WritStatic = C; return probe() as i32; }

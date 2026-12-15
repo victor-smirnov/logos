@@ -1,0 +1,46 @@
+// ADR 0059 D5: `quote_type! { T }` is a TYPE fragment for codegen (an ExprBlob spliced
+// as `#(t)` at a type position), the type-position twin of quote_expr! / quote_block!.
+// One variable holds either form a template needs: a reference with the template's
+// lifetime (`&'k str`, which a lifetime-erased TypeH cannot carry) or a handle by
+// value (`#kh`). The sizes differ between the forms (16 for `&str`, 2 for i16), so a
+// wrong form spliced reads back as a different code. Not `quote_ty!`, which is a
+// runtime `Type` value. Logos design (ADR 0059); precedent C++26 P2996 `typename [: r :]`.
+package quote_type_fragment;
+use logos.std.compiler.metaprog;
+use logos.lang.mem;
+
+fn key_form(by_ref: bool, kh: TypeH) -> ExprBlob {
+    return if by_ref { quote_type! { &'k str } } else { quote_type! { #kh } };
+}
+
+#[metaprog_handler("pk")]
+fn pk_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder() == (0 as *mut u8) { return; }
+    let kh: TypeH = type_named("i16", 0u32);
+    let r: ExprBlob = key_form(true, kh);
+    let v: ExprBlob = key_form(false, kh);
+    let b: QuoteItemBlob = quote_item! {
+        pub struct WR<'k> { pub s: #(r) }
+        pub struct WV { pub s: #(v) }
+        fn get_r<'k>(w: &WR<'k>) -> #(r) { return w.s; }
+        fn get_v(w: &WV) -> #(v) { return w.s; }
+        fn sizes() -> (u64, u64) { return (size_of::<WR>() as u64, size_of::<WV>() as u64); }
+    };
+    unsafe { logos_emit_item_blob_subst(&b); }
+    return;
+}
+
+#[pk]
+pub struct Anchor { pub a: i64 }
+
+fn main() -> i32 {
+    let (sr, sv) = sizes();
+    if sr != 16u64 { return 1; }
+    if sv != 2u64 { return 2; }
+    let w: WR = WR { s: "abc" };
+    if get_r(&w).len() != 3 { return 3; }
+    let x: WV = WV { s: -300i16 };
+    if get_v(&x) != -300i16 { return 4; }
+    return 0;
+}

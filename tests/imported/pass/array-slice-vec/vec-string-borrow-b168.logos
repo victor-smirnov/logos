@@ -7,11 +7,11 @@ package vec_string_borrow_b168;
 use logos.mem.collections.vec;
 use logos.mem.string;
 fn main() -> i32 {
-    let mut v: Vec<String> = vec_new::<String>();
+    let mut v: Vec<String> = Vec::<String>::new();
     v.push(String::from("hello"));
     v.push(String::from("hi"));
-    let a: &String = v.borrow(0i64);
-    let b: &String = v.borrow(1i64);
-    if a.len() + b.len() != 7i64 { return 1i32; }
+    let a: &String = v.borrow(0);
+    let b: &String = v.borrow(1);
+    if a.len() + b.len() != 7 { return 1i32; }
     return 0i32;
 }

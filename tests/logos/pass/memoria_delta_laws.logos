@@ -32,7 +32,7 @@ container Ledger {
 }
 
 const L: u64 = 1u64;
-const D: i64 = 30000i64;           // key domain
+const D: usize = 30000;           // key domain
 const N: i64 = 20000i64;           // initial entries
 
 struct Lcg { s: u64 }
@@ -42,16 +42,16 @@ impl Lcg {
 
 fn model_copy(m: &Vec<i64>) -> Vec<i64> {
     let mut c: Vec<i64> = Vec::new();
-    let mut i: i64 = 0i64;
-    while i < m.len() { c.push(m.get(i)); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < m.len() { c.push(m.get(i)); i = i + 1; }
     return c;
 }
 
 // Apply a delta to a model; false if a removal names an entry the model lacks.
 fn apply(m: &mut Vec<i64>, d: &BtDelta<u64, u64>) -> bool {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < d.keys.len() {
-        let k: i64 = d.keys.get(i) as i64;
+        let k: usize = d.keys.get(i) as usize;
         let v: i64 = d.vals.get(i) as i64;
         if d.weights.get(i) < 0i64 {
             if m.get(k) != v { return false; }
@@ -60,26 +60,26 @@ fn apply(m: &mut Vec<i64>, d: &BtDelta<u64, u64>) -> bool {
             if m.get(k) != -1i64 { return false; }
             m.set(k, v);
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return true;
 }
 
 fn same(a: &Vec<i64>, b: &Vec<i64>) -> bool {
-    let mut i: i64 = 0i64;
-    while i < a.len() { if a.get(i) != b.get(i) { return false; } i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < a.len() { if a.get(i) != b.get(i) { return false; } i = i + 1; }
     return true;
 }
 
 // Add a delta into a Z-set keyed by the packed (key, value).
 fn zadd(z: &mut HashMap<u64, i64>, d: &BtDelta<u64, u64>) {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < d.keys.len() {
         let pk: u64 = (d.keys.get(i) << 20u64) | d.vals.get(i);
         let w: i64 = d.weights.get(i);
         let cur: i64 = match z.get(&pk) { Option::Some(c) => { *c } Option::None => { 0i64 } };
         z.insert(pk, cur + w);
-        i = i + 1i64;
+        i = i + 1;
     }
 }
 
@@ -111,112 +111,112 @@ fn zsame(a: &HashMap<u64, i64>, b: &HashMap<u64, i64>) -> bool {
 fn run_all() -> i32 {
     let mut rng: Lcg = Lcg { s: 12345u64 };
     let mut model: Vec<i64> = Vec::new();
-    let mut i: i64 = 0i64;
-    while i < D { model.push(-1i64); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < D { model.push(-1i64); i = i + 1; }
     let mut store: Arc<MemoryStore> = store_new();
 
     // s0: N random entries
-    let s0: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let s0: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     {
-        let mut m = create_ctr::<typeof(Ledger)>(&s0, L);
+        let mut m = create_ctr::<typeof(Ledger)>(&s0, L).unwrap();
         let mut n: i64 = 0i64;
         while n < N {
-            let k: i64 = (rng.next() % (D as u64)) as i64;
+            let k: usize = (rng.next() % (D as u64)) as usize;
             let v: i64 = (rng.next() % 1000000u64) as i64;
             if model.get(k) == -1i64 { n = n + 1i64; }
             model.set(k, v);
-            m.insert(k as u64, v as u64);
+            m.insert(k as u64, v as u64).unwrap();
         }
     }
-    s0.commit();
+    s0.commit().unwrap();
     let m0: Vec<i64> = model_copy(&model);
 
     // s1, s2, s3: each a fork of the previous with random inserts / replaces / removes
-    let mut snaps: Vec<Arc<dyn Snapshot>> = Vec::new();
+    let mut snaps: Vec<Rc<dyn Snapshot>> = Vec::new();
     snaps.push(s0);
     let mut models: Vec<Vec<i64>> = Vec::new();
     models.push(m0);
     let mut step: i64 = 1i64;
     while step <= 3i64 {
         let ops: i64 = if step == 3i64 { 5i64 } else { 300i64 };
-        let s: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+        let s: Rc<dyn Snapshot> = store_fork_rc(&mut store);
         {
-            let mut m = open_ctr::<typeof(Ledger)>(&s, L);
+            let mut m = open_ctr::<typeof(Ledger)>(&s, L).unwrap();
             let mut o: i64 = 0i64;
             while o < ops {
-                let k: i64 = (rng.next() % (D as u64)) as i64;
+                let k: usize = (rng.next() % (D as u64)) as usize;
                 let r: u64 = rng.next() % 3u64;
                 if r == 0u64 && model.get(k) != -1i64 {
                     let _ = m.remove(k as u64);
                     model.set(k, -1i64);
                 } else {
                     let v: i64 = (rng.next() % 1000000u64) as i64;
-                    m.insert(k as u64, v as u64);
+                    m.insert(k as u64, v as u64).unwrap();
                     model.set(k, v);
                 }
                 o = o + 1i64;
             }
         }
-        s.commit();
+        s.commit().unwrap();
         snaps.push(s);
         models.push(model_copy(&model));
         step = step + 1i64;
     }
 
     // law 4 and law 3 for every ordered pair (v <= w)
-    let mut v: i64 = 0i64;
-    while v < 4i64 {
-        let mut w: i64 = v;
-        while w < 4i64 {
-            let hv = open_ctr::<typeof(Ledger)>(snaps.borrow(v), L);
-            let hw = open_ctr::<typeof(Ledger)>(snaps.borrow(w), L);
+    let mut v: usize = 0;
+    while v < 4 {
+        let mut w: usize = v;
+        while w < 4 {
+            let hv = open_ctr::<typeof(Ledger)>(snaps.borrow(v), L).unwrap();
+            let hw = open_ctr::<typeof(Ledger)>(snaps.borrow(w), L).unwrap();
             let d: BtDelta<u64, u64> = hw.delta_from(&hv);
-            if v == w && d.keys.len() != 0i64 { return 10i32; }             // law 4
+            if v == w && d.keys.len() != 0 { return 10i32; }             // law 4
             let mut mm: Vec<i64> = model_copy(models.borrow(v));
             if !apply(&mut mm, &d) { return 11i32; }                          // law 3: removals named held entries
             if !same(&mm, models.borrow(w)) { return 12i32; }                 // law 3: the result is w's state
-            w = w + 1i64;
+            w = w + 1;
         }
-        v = v + 1i64;
+        v = v + 1;
     }
 
     // law 5 for every u <= v <= w
-    let mut u: i64 = 0i64;
-    while u < 4i64 {
-        let mut v2: i64 = u;
-        while v2 < 4i64 {
-            let mut w2: i64 = v2;
-            while w2 < 4i64 {
-                let hu = open_ctr::<typeof(Ledger)>(snaps.borrow(u), L);
-                let hv = open_ctr::<typeof(Ledger)>(snaps.borrow(v2), L);
-                let hw = open_ctr::<typeof(Ledger)>(snaps.borrow(w2), L);
+    let mut u: usize = 0;
+    while u < 4 {
+        let mut v2: usize = u;
+        while v2 < 4 {
+            let mut w2: usize = v2;
+            while w2 < 4 {
+                let hu = open_ctr::<typeof(Ledger)>(snaps.borrow(u), L).unwrap();
+                let hv = open_ctr::<typeof(Ledger)>(snaps.borrow(v2), L).unwrap();
+                let hw = open_ctr::<typeof(Ledger)>(snaps.borrow(w2), L).unwrap();
                 let mut zl: HashMap<u64, i64> = HashMap::new();
                 zadd(&mut zl, &hw.delta_from(&hu));
                 let mut zr: HashMap<u64, i64> = HashMap::new();
                 zadd(&mut zr, &hv.delta_from(&hu));
                 zadd(&mut zr, &hw.delta_from(&hv));
                 if !zsame(&zl, &zr) { return 20i32; }
-                w2 = w2 + 1i64;
+                w2 = w2 + 1;
             }
-            v2 = v2 + 1i64;
+            v2 = v2 + 1;
         }
-        u = u + 1i64;
+        u = u + 1;
     }
 
     // cost: s2 -> s3 is five point changes over ~20000 entries
-    let h2 = open_ctr::<typeof(Ledger)>(snaps.borrow(2i64), L);
-    let h3 = open_ctr::<typeof(Ledger)>(snaps.borrow(3i64), L);
+    let h2 = open_ctr::<typeof(Ledger)>(snaps.borrow(2), L).unwrap();
+    let h3 = open_ctr::<typeof(Ledger)>(snaps.borrow(3), L).unwrap();
     let d23: BtDelta<u64, u64> = h3.delta_from(&h2);
     if d23.visited > 60u64 { return 30i32; }
     // from an absent base (container 2 is in no cut) the delta is the whole state, all +1
-    let hb = open_ctr::<typeof(Ledger)>(snaps.borrow(0i64), 2u64);
-    let full: BtDelta<u64, u64> = h3.delta_from(&hb);
-    let mut live: i64 = 0i64;
-    let mut q: i64 = 0i64;
-    while q < D { if models.borrow(3i64).get(q) != -1i64 { live = live + 1i64; } q = q + 1i64; }
+    if open_ctr::<typeof(Ledger)>(snaps.borrow(0), 2u64).is_ok() { return 33i32; }
+    let full: BtDelta<u64, u64> = h3.delta_from_cut(&**snaps.borrow(0), 2u64);
+    let mut live: usize = 0;
+    let mut q: usize = 0;
+    while q < D { if models.borrow(3).get(q) != -1i64 { live = live + 1; } q = q + 1; }
     if full.keys.len() != live { return 31i32; }
-    let mut z: i64 = 0i64;
-    while z < full.weights.len() { if full.weights.get(z) != 1i64 { return 32i32; } z = z + 1i64; }
+    let mut z: usize = 0;
+    while z < full.weights.len() { if full.weights.get(z) != 1i64 { return 32i32; } z = z + 1; }
     return 0i32;
 }
 

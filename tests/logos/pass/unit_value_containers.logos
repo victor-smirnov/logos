@@ -1,0 +1,36 @@
+// `()` as a container's element / value type, as in Rust: Vec<()>, a map at
+// `V = ()` (the set-as-map shape), Option<()> / Result<(), E> payload methods,
+// `[(); N]` arrays and `(i32, (), i32)` tuples.
+package unit_value_containers;
+use logos.std.io;
+use logos.std.fmt;
+use logos.mem.collections.vec;
+use logos.mem.collections.hashmap;
+use logos.mem.collections.btree;
+use logos.lang.option;
+use logos.lang.result;
+struct W<V> { a: i32, v: V, b: i32 }
+fn ok_unit(fail: bool) -> Result<(), i32> { if fail { return Result::Err(3i32); } return Result::Ok(()); }
+fn main() -> i32 {
+    let mut v: Vec<()> = Vec::new();
+    v.push(()); v.push(()); v.push(());
+    let p = v.pop();
+    let mut n = 0i32;
+    for _x in v.iter() { n = n + 1i32; }
+    let mut h: HashMap<i32, ()> = HashMap::new();
+    h.insert(1i32, ()); h.insert(2i32, ()); h.insert(1i32, ());
+    let mut b: BTreeMap<i32, ()> = BTreeMap::new();
+    b.insert(7i32, ()); b.insert(3i32, ());
+    let o: Option<()> = Option::Some(());
+    let un: () = o.unwrap();
+    let none: Option<()> = Option::None;
+    let w0: () = none.unwrap_or(());
+    let arr: [(); 3] = [(); 3];
+    let arr2: [(); 2] = [(), un];
+    let _e: () = arr[1];
+    let w: W<()> = W { a: 11i32, v: w0, b: 13i32 };
+    let t: (i32, (), i32) = (1i32, (), 2i32);
+    println!("{} {} {} {} {} {} {} {:?} {:?}", v.len(), n, h.len(), b.len(), b.contains_key(&3i32), p.is_some(), none.is_none(), ok_unit(false), ok_unit(true));
+    println!("{} {} {} {:?}", arr.len() * 10 + arr2.len(), w.a + w.b, t.0 + t.2, w.v);
+    return 5i32;
+}

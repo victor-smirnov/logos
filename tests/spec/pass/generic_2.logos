@@ -14,7 +14,7 @@ impl Marker for i32 { fn m(&self) -> i64 { return 1i64; } }
 struct Wc<T> { p: *const T }              // raw-ptr-bearing wrapper
 struct Holder<T> { v: T }                 // plain ADT (covariant by table default)
 enum Opt<T> { Some(T), None }             // enum (covariant in payload)
-struct LtMarker<'a> { p: i64 }            // lifetime never used in a field
+struct LtMarker<'a> { p: i64, _t: PhantomData<&'a ()> } // the lifetime rides PhantomData
 
 // ── variance helpers (compile-locks; called from main so they are checked) ────
 
@@ -59,7 +59,7 @@ fn v_fn_ret<'short, 'long>(f: fn() -> &'long i32) -> fn() -> &'short i32
 // @rule generic.variance.unknown-type-bivariant
 // A type that never mentions the param contributes BiVar (identity for meet):
 // the unused lifetime imposes no constraint, so any instantiation flows freely.
-fn v_bivariant<'short, 'long>(v: LtMarker<'long>) -> LtMarker<'short> { return v; }
+fn v_bivariant<'short, 'long>(v: LtMarker<'long>) -> LtMarker<'short> where 'long: 'short { return v; }
 
 // ── specialization-dispatch helpers (observable return values) ────────────────
 
@@ -123,8 +123,8 @@ fn main() -> i64 {
 
     // @rule generic.variance.unknown-type-bivariant
     {
-        let lm: LtMarker = LtMarker { p: 7i64 };
-        let _lm: LtMarker = v_bivariant(lm);             // unused lifetime → BiVar, no constraint
+        let lm: LtMarker = LtMarker { p: 7i64, _t: PhantomData {} };
+        let _lm: LtMarker = v_bivariant(lm);             // PhantomData<&'a ()> → Co (E0392: never unused)
     }
 
     // @rule generic.spec.bare-ident-resolution

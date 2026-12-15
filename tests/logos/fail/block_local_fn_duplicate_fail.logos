@@ -1,0 +1,6 @@
+package block_local_fn_duplicate_fail;
+fn main() -> i32 {
+    fn f() -> i32 { return 1; }
+    fn f() -> i32 { return 2; }
+    return f();
+}

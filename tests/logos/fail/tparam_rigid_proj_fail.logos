@@ -1,0 +1,6 @@
+// A type parameter is RIGID inside its own body at every depth of type arguments:
+// an unbound projection `Option<I::Item>` returned as `Option<T>`. rustc 1.98.1: error[E0308]. Base admitted it and ran with garbage.
+package tparam_rigid_proj_fail;
+use logos.lang.iter;
+fn g<I: Iterator, T>(mut i: I) -> Option<T> { return i.next(); }
+fn main() -> i32 { return 0; }

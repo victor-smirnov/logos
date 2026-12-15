@@ -1,0 +1,23 @@
+// A lifetime-free struct holding `G<'static>` carries no loan: the borrow checker read `G`'s fields with its `'s`
+// unsubstituted and tied the returned `Snap` to the caller's `&mut st` ("cannot return reference to local variable
+// 'st'"). rustc accepts this program. Its twin fail/struct_static_lifetime_arg_type_arg_loan_refused keeps a loan
+// carried by a type argument next to a 'static lifetime argument.
+package struct_static_lifetime_arg_field_not_a_loan;
+use logos.lang.marker;
+struct G<'s> { r: &'s u8 }
+struct H<'s> { a: u64, _s: PhantomData<&'s u8> }
+struct Snap { d: G<'static>, h: H<'static>, n: u64 }
+struct Store { n: u64 }
+static ONE: u8 = 1u8;
+fn fork(st: &mut Store) -> Snap {
+    st.n = st.n + 1u64;
+    return Snap { d: G { r: &ONE }, h: H { a: 2u64, _s: PhantomData }, n: st.n };
+}
+fn with_id() -> Snap {
+    let mut st: Store = Store { n: 4u64 };
+    return fork(&mut st);
+}
+fn main() -> i32 {
+    let s: Snap = with_id();
+    return (*s.d.r as u64 + s.h.a + s.n) as i32;
+}

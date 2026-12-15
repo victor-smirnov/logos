@@ -12,15 +12,15 @@ fn area(s: Shape<i64>) -> i64 {
     }
 }
 fn main() -> i32 {
-    let mut v: Vec<Shape<i64>> = vec_new::<Shape<i64>>();
+    let mut v: Vec<Shape<i64>> = Vec::<Shape<i64>>::new();
     v.push(Shape::Sq { side: 3i64 });
     v.push(Shape::Pt);
     v.push(Shape::Sq { side: 4i64 });
     let mut total: i64 = 0i64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < v.length() {
         total += area(v.get(i));
-        i += 1i64;
+        i += 1;
     }
     if total == 25i64 { return 0i32; }
     return 1i32;

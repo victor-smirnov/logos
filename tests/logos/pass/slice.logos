@@ -2,7 +2,7 @@ package slice;
 
 fn sum(s: &[i32]) -> i32 {
     let mut total: i32 = 0;
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < s.len() {
         total = total + s[i];
         i = i + 1;
@@ -10,8 +10,8 @@ fn sum(s: &[i32]) -> i32 {
     return total;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: [i32; 4] = [10, 11, 12, 9];
     let s: &[i32] = &a;
     return sum(s);
-}
+} }

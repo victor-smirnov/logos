@@ -1,0 +1,4 @@
+// Operator-trait refusal, named as rustc's core::ops on_unimplemented table names it (squeue
+// float_int_operator_wrong_diag, closed). rustc 1.98.1 --edition 2021: E0369 no implementation for `f64 << {integer}`.
+package opdiag_shl_float_int_fail;
+fn main() -> i32 { let mut x: f64 = 2.0; let mut y: i32 = 3; let z: i64 = 4; let mut b: bool = true; let r = x << 1; return 0; }

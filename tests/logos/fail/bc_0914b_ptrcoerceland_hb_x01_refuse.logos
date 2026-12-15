@@ -5,7 +5,7 @@ package bc_0914b_ptrcoerceland_hb_x01_refuse;
 fn main() -> i32 {
     let mut v: Vec<i64> = Vec::new();
     v.push(1i64);
-    let e: &i64 = &v[0u64];
+    let e: &i64 = &v[0];
     (&mut v).push(4i64);
     let k: i64 = *e;
     return k as i32;

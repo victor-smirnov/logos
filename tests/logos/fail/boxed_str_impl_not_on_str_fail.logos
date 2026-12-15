@@ -1,0 +1,7 @@
+// A `Box<str>` impl's method is not `str`'s: a `&str` receiver never steps to `Box<str>`.
+// rustc 1.98.1 --edition 2021: E0599.
+package boxed_str_impl_not_on_str_fail;
+use logos.mem.string;
+trait T { fn m(&self) -> i32; }
+impl T for Box<str> { fn m(&self) -> i32 { return 1; } }
+fn main() -> i32 { let s: &str = "ab"; return s.m(); }

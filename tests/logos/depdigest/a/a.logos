@@ -1,0 +1,21 @@
+package dd.a;
+
+pub struct Pair { pub x: i64, pub y: i64 }
+
+pub enum Shape { Dot, Line(i64) }
+
+pub fn weight(p: &Pair) -> i64 {
+    return p.x * 10 + p.y;
+}
+
+pub fn pick<T>(a: T, b: T, first: bool) -> T {
+    if first { return a; }
+    return b;
+}
+
+pub fn shape_len(s: &Shape) -> i64 {
+    match s {
+        Shape::Dot => 0i64,
+        Shape::Line(n) => *n,
+    }
+}

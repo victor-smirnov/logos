@@ -17,8 +17,8 @@ impl Bag<i32> for IntBag {
     unsafe fn count(self: *const IntBag) -> u64 { return self.n; }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let c: u64 = type_code_of::<IntBag>();
     if c != 200 as u64 { return 1; }
     return 0;
-}
+} }

@@ -1,16 +1,16 @@
-// metacall returning a struct: M.1 only supports primitive scalar returns.
+// metacall returning a value whose pointer has an allocation behind it (a `Vec`'s
+// filled buffer): that memory ends with the compile-time run, so the value is
+// refused. An empty Vec's dangling pointer is carried (pass/const_ptr_value_battery);
+// a struct of scalars is frozen (pass/metacall_aggregate_return).
 package metacall_non_primitive;
 
-struct Pair {
-    a: i64,
-    b: i64,
+fn make_vec() -> Vec<i64> {
+    let mut v: Vec<i64> = Vec::new();
+    v.push(4);
+    return v;
 }
 
-fn make_pair() -> Pair {
-    return Pair { a: 1, b: 2 };
-}
-
-unsafe fn main() -> i32 {
-    let p: Pair = metacall make_pair();
+fn main() -> i32 { unsafe {
+    let v: Vec<i64> = metacall make_vec();
     return 0;
-}
+} }

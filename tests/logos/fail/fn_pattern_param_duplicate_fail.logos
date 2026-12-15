@@ -1,0 +1,4 @@
+// A pattern parameter and a plain one binding one name (rustc E0415).
+package fn_pattern_param_duplicate_fail;
+fn g((a, b): (i32, i32), a: i32) -> i32 { return a + b; }
+fn main() -> i32 { let h = |(c, d): (i32, i32), e: i32| c + d + e; return g((1, 2), 3) + h((1, 2), 3); }

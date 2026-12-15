@@ -1,0 +1,7 @@
+// The same unsize into `Box<dyn for<'a> Keep<'a>>` (rustc: not general enough).
+package hrtb_dyn_box_impl_not_general_fail;
+use logos.mem.boxed;
+trait Keep<'a> { fn keep(&self, x: &'a i64) -> &'static i64; }
+struct S;
+impl Keep<'static> for S { fn keep(&self, x: &'static i64) -> &'static i64 { return x; } }
+fn main() -> i32 { let d: Box<dyn for<'a> Keep<'a>> = Box::new(S); return 0; }

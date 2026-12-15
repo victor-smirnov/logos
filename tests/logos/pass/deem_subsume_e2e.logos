@@ -60,21 +60,21 @@ fn main() -> i32 {
         Offer { id: 7i64, price: 9i64, rating: 2i64 },
     ];
     let a: Vec<i64> = front(&os[..]).unwrap();
-    if a.len() != 3i64 || a.get(0i64) != 1i64 || a.get(1i64) != 2i64 || a.get(2i64) != 4i64 { return 1i32; }
+    if a.len() != 3 || a.get(0) != 1i64 || a.get(1) != 2i64 || a.get(2) != 4i64 { return 1i32; }
     let cs: [Cost; 6] = [
         Cost { node: 1i64, cost: 7i64 }, Cost { node: 1i64, cost: 3i64 }, Cost { node: 2i64, cost: 5i64 },
         Cost { node: 1i64, cost: 4i64 }, Cost { node: 3i64, cost: 9i64 }, Cost { node: 3i64, cost: 9i64 },
     ];
     let b: Vec<(i64, i64)> = cheapest(&cs[..]).unwrap();
-    if b.len() != 3i64 { return 2i32; }
-    if b.get(0i64).0 != 1i64 || b.get(0i64).1 != 3i64 { return 3i32; }
-    if b.get(1i64).0 != 2i64 || b.get(1i64).1 != 5i64 { return 4i32; }
-    if b.get(2i64).0 != 3i64 || b.get(2i64).1 != 9i64 { return 5i32; }
+    if b.len() != 3 { return 2i32; }
+    if b.get(0).0 != 1i64 || b.get(0).1 != 3i64 { return 3i32; }
+    if b.get(1).0 != 2i64 || b.get(1).1 != 5i64 { return 4i32; }
+    if b.get(2).0 != 3i64 || b.get(2).1 != 9i64 { return 5i32; }
     // (c) margin 2: node 1 keeps 3 and 4 (7 is dominated by 3 and 4? 3+2<=7 yes), 4 not (3+2>4)
     let c: Vec<i64> = margin(&cs[..], 2i64).unwrap();
-    if c.len() != 4i64 || c.get(0i64) != 1003i64 || c.get(1i64) != 1004i64 || c.get(2i64) != 2005i64 || c.get(3i64) != 3009i64 { return 6i32; }
+    if c.len() != 4 || c.get(0) != 1003i64 || c.get(1) != 1004i64 || c.get(2) != 2005i64 || c.get(3) != 3009i64 { return 6i32; }
     // (d) the front's rating >= 4: offer 2 only
     let d: Vec<i64> = rated(&os[..]).unwrap();
-    if d.len() != 1i64 || d.get(0i64) != 12i64 { return 7i32; }
+    if d.len() != 1 || d.get(0) != 12i64 { return 7i32; }
     return 0i32;
 }

@@ -1,0 +1,4 @@
+package c_variadic_arg_f32_fail;
+// E0617: an f32 in a C-variadic position (C promotes it to double; Rust asks for the cast).
+extern fn printf(fmt: *const u8, ...) -> i32;
+fn main() { unsafe { printf("%f\n\0".as_ptr(), 1.5f32); } }

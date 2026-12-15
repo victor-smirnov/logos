@@ -1,0 +1,6 @@
+// `dyn for<'a> Keep<'a>`'s binder is instantiated at each call from its arguments: `d.keep(&l)` holds
+// `l`'s loan, and returning it is a dangling reference (rustc E0515).
+package dyn_binder_call_local_returned_fail;
+trait Keep<'a> { fn keep(&self, x: &'a i64) -> &'a i64; }
+fn bad<'x>(d: &dyn for<'a> Keep<'a>, _x: &'x i64) -> &'x i64 { let l = 1i64; return d.keep(&l); }
+fn main() -> i32 { return 0; }

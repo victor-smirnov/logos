@@ -20,11 +20,13 @@
 package logos.std.wql.params;
 
 use logos.lang.str;
+use logos.std.compiler.metaprog;   // OView — the module AST the names are read off
 use logos.lang.writ.anyval;   // WAny — the parsed query root (ADR 0024 S0)
 use logos.mem.string;   // String — native_use_text builds the chunk's use-decl text
 use logos.mem.collections.vec;   // per-module use-decl dedup
 use logos.std.wql.core;          // the planned core the emitters read (ADR 0031 R5)
 use logos.std.wql.el;          // string_as_str
+use logos.lang.cell;           // Cell — dx_door, written through `&MacroParams`
 
 fn mp_is_space(c: u8) -> bool { return c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8; }
 fn mp_is_alpha(c: u8) -> bool {
@@ -35,7 +37,7 @@ fn mp_is_alnum(c: u8) -> bool { return mp_is_alpha(c) || mp_is_digit(c); }
 
 unsafe fn mp_str_range(src: &str, start: i64, len: i64) -> &str {
     let l: i64 = if len < 0i64 { 0i64 } else { len };
-    return str_from_raw((src.as_ptr() as i64 + start) as *const u8, l);
+    return str_from_raw((src.as_ptr() as i64 + start) as *const u8, l as usize);
 }
 
 // ── ADR 0016: generated-fn visibility marker ────────────────────────────────
@@ -50,11 +52,11 @@ unsafe fn mp_str_range(src: &str, start: i64, len: i64) -> &str {
 // ADR 0024 S5 the visibility of a generated item is decided in exactly one
 // place.
 pub fn vis_is_priv(fn_name: &str) -> bool {
-    return fn_name.len() > 0i64 && str_byte_at(fn_name, 0i64) == 45u8;
+    return fn_name.len() > 0 && str_byte_at(fn_name, 0i64) == 45u8;
 }
 pub fn vis_strip(fn_name: &str) -> &str {
     if vis_is_priv(fn_name) {
-        return unsafe { mp_str_range(fn_name, 1i64, fn_name.len() - 1i64) };
+        return unsafe { mp_str_range(fn_name, 1i64, (fn_name.len() - 1) as i64) };
     }
     return fn_name;
 }
@@ -66,35 +68,41 @@ pub fn vis_strip(fn_name: &str) -> &str {
 // added later, e.g. a magic rel), and a reader asks `covers` before `has`.
 pub struct RelSet { pub w: Vec<i64>, pub n: i64 }
 
+/// ADR 0059 X12 — a chosen narrowing's constants (`lo[, hi]`, a key and a bound:
+/// at most three), as code. Filled by plan_walker's access decision; spliced after
+/// the source param by `rexpr_walk::mat_call_e`.
+pub struct NarrowArgs { pub n: i64, pub e: [ExprBlob; 3] }
+pub fn narrow_none() -> NarrowArgs { let z: ExprBlob = quote_expr! { () }; return NarrowArgs { n: 0i64, e: [z, z, z] }; }
+
 pub fn relset_new(n: i64) -> RelSet { return RelSet { w: Vec::<i64>::new(), n: n }; }
 
 impl RelSet {
     pub fn has(self: &RelSet, i: i64) -> bool {
         if i < 0i64 { return false; }
-        let k: i64 = i / 64i64;
+        let k: usize = (i / 64i64) as usize;
         if k >= self.w.len() { return false; }
         return (self.w[k] & (1i64 << (i % 64i64))) != 0i64;
     }
     pub fn covers(self: &RelSet, i: i64) -> bool { return i >= 0i64 && i < self.n; }
     pub fn add(self: &mut RelSet, i: i64) {
         if i < 0i64 { return; }
-        let k: i64 = i / 64i64;
+        let k: usize = (i / 64i64) as usize;
         while self.w.len() <= k { self.w.push(0i64); }
         self.w[k] = self.w[k] | (1i64 << (i % 64i64));
         if i >= self.n { self.n = i + 1i64; }
     }
     pub fn union_with(self: &mut RelSet, o: &RelSet) {
-        let mut k: i64 = 0i64;
+        let mut k: usize = 0;
         while k < o.w.len() {
             while self.w.len() <= k { self.w.push(0i64); }
             self.w[k] = self.w[k] | o.w[k];
-            k = k + 1i64;
+            k = k + 1;
         }
         if o.n > self.n { self.n = o.n; }
     }
     pub fn is_empty(self: &RelSet) -> bool {
-        let mut k: i64 = 0i64;
-        while k < self.w.len() { if self.w[k] != 0i64 { return false; } k = k + 1i64; }
+        let mut k: usize = 0;
+        while k < self.w.len() { if self.w[k] != 0i64 { return false; } k = k + 1; }
         return true;
     }
 }
@@ -113,9 +121,14 @@ impl RelSet {
 // text (`(i64, str)` / scalar `i64` for a 1-column rel), and the column
 // window [coff, coff+ccnt) into the flat relc_* arrays.
 pub struct MacroParams<'d> {
+    // The §12 door the query's instances took: 0 none decided, 1 every instance
+    // emitted a `direct` door, -1 one did not. A statement streams its query
+    // only at 1 (ADR 0042 E3); set where the scan emitter decides `dx_on`.
+    pub dx_door: Cell<i32>,
     pub names:    Vec<&'d str>,
     pub tys:      Vec<&'d str>,     // CORE type name (deref/slice-stripped)
     pub is_slice: Vec<bool>,    // `&[T]`-family — a query SOURCE param
+    pub by_val:   Vec<bool>,    // the type is a bare name held by value (no `&`, no compound)
     pub n:        i64,
     // ── rel registry (wql! rel blocks — slices B/C) ──
     pub rel_names: Vec<&'d str>,    // declared rel name ("step")
@@ -149,31 +162,6 @@ pub struct MacroParams<'d> {
     // an earlier stratum only). Each body folds its groups and pushes one row
     // per group into the rel's set, like any other body.
     pub rel_is_group: Vec<bool>,
-    // ── THE REL'S SCC, FLATTENED ONTO THE REGISTRY (P3b) ──────────────────
-    // `RelScc` is computed by the program walker and threaded to the WALKER's
-    // emitters, but `emit_incremental` is reached from the ENTRY query's
-    // lowering and never sees it — the blocker P3b's scope stage named. Two
-    // rel-registry FACTS close it without threading a sixth signature: the
-    // rel's SCC id (which names the emitted fixpoint fn) and one derived
-    // predicate saying whether that SCC has the shape whose CROSS-EPOCH driver
-    // is emitted at all.
-    //
-    // ⚠ `rel_incr_ok` IS A DERIVATION WITH ONE HOME, and that is the point: the
-    // fn-emission side (`emit_rel_fns`) and the admission side
-    // (`incr_eligible`) must not answer it twice. `stamp_rel_incr_shape` writes
-    // it once, right where `compute_rel_scc` returns; a rel whose flag is false
-    // has NO `_i` fn in the artifact, so an admission that disagreed would name
-    // a function that does not exist and fail to compile rather than answer.
-    ///
-    /// ⚠ `rel_incr_why` IS PART OF THE SAME WRITE, not a second opinion about
-    /// it. The admission site needs a GROUND that names the antecedent that
-    /// actually failed — a refusal reworded into "not supported yet" is the one
-    /// nobody revisits — and re-deriving that ground beside the flag is exactly
-    /// the "one cell, two opinions" shape this file has been bitten by. One
-    /// loop writes the flag and the sentence that explains it; `""` ⇔ admitted.
-    pub rel_sccid: Vec<i64>,
-    pub rel_incr_ok: Vec<bool>,
-    pub rel_incr_why: Vec<&'d str>,
     // ── NATIVE rels (ADR 0016 M1a): sources with an ENGINE-SUPPLIED
     // materialization instead of query bodies. Today: `<p>: &Writ` params —
     // the generic graph-edge relation (writ_graph_edges). A native rel has
@@ -220,13 +208,17 @@ pub struct MacroParams<'d> {
     /// return type implements `logos.lang.stream::RowMajor`.
     ///
     /// Only meaningful where `rel_batch[r]` is true — a non-batch producer has
-    /// no batch whose layout could be asked. Read ONLY by `batch_row_text` and
-    /// `batch_len_text`, which is the §2 rule made structural: a layout is a
+    /// no batch whose layout could be asked. Read ONLY by `batch_row_e` and
+    /// `batch_len_e`, which is the §2 rule made structural: a layout is a
     /// ROW IN THOSE TWO FUNCTIONS, never a branch in a consumer.
     pub rel_rowmaj: Vec<bool>,
     /// ADR 0031 R5.1 — the plan retired the entry's whole `where` (an exact
     /// access op answers it); the entry's lowering builds no filter.
     pub plan_where_retired: bool,
+    /// ADR 0048 R9.3 — the entry aggregate is answered by ONE reporter call:
+    /// its call (`<fn>(<src>, k, lo, hi)`), held iff `plan_agg_has`; else fold the rows as usual.
+    pub plan_agg_call: ExprBlob,
+    pub plan_agg_has: bool,
     /// ADR 0031 R5.1 — the entry aggregate's group frame is PURE (`dplan::plan_group_pure`).
     pub plan_group_pure: bool,
     /// ADR 0031 R5 — the PLANNED core: the program the walker emits, lowered
@@ -255,9 +247,9 @@ pub struct MacroParams<'d> {
     /// The producer's return type implements `OrderedBy<K>` — the rows arrive
     /// sorted. Says nothing about BY WHICH COLUMN; that is `rel_ordcol`.
     pub rel_ordered: Vec<bool>,
-    /// `Bidirectional<B>` — batches can be pulled backward (`prev_batch`).
+    /// `Bidirectional` — batches can be pulled backward (`prev_batch`).
     pub rel_bidir: Vec<bool>,
-    /// `RandomAccess<B>` — `seek_nth(n)`, one descent to an ordinal.
+    /// `RandomAccess` — `seek_nth(n)`, one descent to an ordinal.
     pub rel_randacc: Vec<bool>,
     /// WHICH column the rows are sorted by, from the source's `order <rel> =
     /// <col>;` declaration. Empty = the source declared none, and an `order by`
@@ -265,6 +257,10 @@ pub struct MacroParams<'d> {
     /// compiler refuses the declaration when the type disagrees — so a reader
     /// may test this field alone for "is there a usable order fact here".
     pub rel_ordcol: Vec<&'d str>,
+    /// ADR 0048 R11.3: the source's declared box estimate — its columns
+    /// ("c1,c2") and reporter fn; "" = none.
+    pub rel_est_cols: Vec<&'d str>,
+    pub rel_est_fn: Vec<&'d str>,
     /// ADR 0025 S3 — THE PLAN'S ANSWER, not a fact about the source: this
     /// query's `order by` is already true of this rel's rows, so the emitter
     /// must not build the sort phase. Written by `plan_apply_access` from
@@ -306,9 +302,7 @@ pub struct MacroParams<'d> {
     /// Empty for the plain full-scan binding. The capability belongs to the
     /// FAMILY, which publishes one narrowing producer per shape; a plan only
     /// chooses which and supplies the constant.
-    pub rel_marg2: Vec<String>, // OWNED — fed from the AccessPlan, a frame
-                                // value; a view here would make the registry
-                                // borrow the plan it outlives.
+    pub rel_marg2: Vec<NarrowArgs>, // fed from the AccessPlan (ADR 0059 X12: code, not text)
     pub rel_mod: Vec<&'d str>,
     // ── the item's TYPE-PARAM list, verbatim (`<V: Bound, …>`; "" = concrete) ──
     // A generic `deem q<V: …>(…)` re-emits it onto EVERY generated fn head; the
@@ -357,6 +351,14 @@ pub struct MacroParams<'d> {
     pub ndvc_fn: Vec<&'d str>,
     pub ndvc_ty: Vec<&'d str>,
     pub ndv_n:    i64,
+    /// ADR 0048 R9.3 — declared aggregate reporters (`agg <rel>.<col> count = <fn>`),
+    /// per rel, laid out as the ndv table.
+    pub agg_off: Vec<i64>,
+    pub agg_cnt: Vec<i64>,
+    pub aggc_col: Vec<&'d str>,
+    pub aggc_fn: Vec<&'d str>,
+    pub aggc_ty: Vec<&'d str>,
+    pub agg_n:    i64,
     pub op_off: Vec<i64>,
     pub op_cnt: Vec<i64>,
     pub opc_col: Vec<&'d str>,
@@ -372,36 +374,41 @@ pub struct MacroParams<'d> {
     pub opc_itty: Vec<&'d str>,
     pub op_n:     i64,
     pub tparams:     &'d str,
+    // The module AST view. Type names read off it are kept in the params, the
+    // core and the plan, so it is created by the macro entry and outlives them.
+    pub view:        &'d OView,
     // ── the query as a SOURCE (ADR 0024 S0) ──────────────────────────────
     // The parsed root, carried so that ANY diagnostic reached from the walk can
     // locate itself. A position is useless if it is only available where it was
     // produced; the walker's context is what every check already has in hand.
     // Null for surfaces that have no query root (trama!/catalog).
-    pub src_root:    WAny,
+    pub src_root:    WAny<'d>,
     // ── the Soufflé oracle (LOGOS_DEEM_ORACLE builds only) ───────────────
     // The statements the facade runs after `_run` to dump the query's inputs
     // and its answer for `/usr/bin/souffle` (`dl_export::dl_export` builds them
     // beside the `.dl` text). Empty in every ordinary build, and then nothing
     // is emitted and `native_use_at` lists no oracle module.
-    pub oracle_dump: String,
+    pub oracle_dump: Vec<ExprBlob>,
     // The incremental tier's log (an oracle build of a deem with ONE slice
     // param): the directory, the statements that write the param's rows to
     // `__od` each prefixed by `__osg` ("+" / "-"), and those that write a
     // snapshot `__ov`'s rows. Empty otherwise.
     pub oracle_dir: String,
-    pub oracle_inc_rows: String,
-    pub oracle_inc_snap: String,
+    pub oracle_inc_rows: Vec<ExprBlob>,
+    pub oracle_inc_snap: Vec<ExprBlob>,
     // An oracle build at all (set by `dl_export` whether or not the program is
     // in the fragment): the emitted UDF calls log what they answered.
     pub oracle_on: bool,
 }
 
-pub fn macro_params_new<'d>(tparams: &'d str) -> MacroParams<'d> {
+pub fn macro_params_new<'d>(view: &'d OView, tparams: &'d str) -> MacroParams<'d> {
     let nul: WAny = WAny::null();
     return MacroParams {
+        dx_door: Cell::new(0i32),
         names: Vec::<&str>::new(),
         tys:   Vec::<&str>::new(),
         is_slice: Vec::<bool>::new(),
+        by_val: Vec::<bool>::new(),
         n: 0i64,
         rel_names: Vec::<&str>::new(),
         rel_srcs:  Vec::<String>::new(),
@@ -416,9 +423,6 @@ pub fn macro_params_new<'d>(tparams: &'d str) -> MacroParams<'d> {
         rel_is_agg:  Vec::<bool>::new(),
         rel_is_group: Vec::<bool>::new(),
         rel_agg_dir: Vec::<i32>::new(),
-        rel_sccid:   Vec::<i64>::new(),
-        rel_incr_ok: Vec::<bool>::new(),
-        rel_incr_why: Vec::<&str>::new(),
         rel_native:  Vec::<bool>::new(),
         rel_iter:    Vec::<bool>::new(),
         rel_stream:  Vec::<bool>::new(),
@@ -429,6 +433,8 @@ pub fn macro_params_new<'d>(tparams: &'d str) -> MacroParams<'d> {
         rel_batch:   Vec::<bool>::new(),
         rel_rowmaj:  Vec::<bool>::new(),
         plan_where_retired: false,
+        plan_agg_call: quote_expr! { () },
+        plan_agg_has: false,
         plan_group_pure: false,
         plan_core: core_empty(),
         plan_tys:    Vec::<ElTypes>::new(),
@@ -438,12 +444,14 @@ pub fn macro_params_new<'d>(tparams: &'d str) -> MacroParams<'d> {
         rel_bidir:   Vec::<bool>::new(),
         rel_randacc: Vec::<bool>::new(),
         rel_ordcol:  Vec::<&str>::new(),
+        rel_est_cols: Vec::<&str>::new(),
+        rel_est_fn:  Vec::<&str>::new(),
         rel_ord_noop: Vec::<bool>::new(),
         rel_ord_rev:  Vec::<bool>::new(),
         rel_ssrc:    Vec::<String>::new(),
         rel_mat:     Vec::<String>::new(),
         rel_marg:    Vec::<&str>::new(),
-        rel_marg2:   Vec::<String>::new(),
+        rel_marg2:   Vec::<NarrowArgs>::new(),
         rel_mod:     Vec::<&str>::new(),
         rel_size_fn: Vec::<&str>::new(),
         rel_size_ty: Vec::<&str>::new(),
@@ -457,6 +465,12 @@ pub fn macro_params_new<'d>(tparams: &'d str) -> MacroParams<'d> {
         ndvc_fn:  Vec::<&str>::new(),
         ndvc_ty:  Vec::<&str>::new(),
         ndv_n:    0i64,
+        agg_off:  Vec::<i64>::new(),
+        agg_cnt:  Vec::<i64>::new(),
+        aggc_col: Vec::<&str>::new(),
+        aggc_fn:  Vec::<&str>::new(),
+        aggc_ty:  Vec::<&str>::new(),
+        agg_n:    0i64,
         op_off:   Vec::<i64>::new(),
         op_cnt:   Vec::<i64>::new(),
         opc_col:  Vec::<&str>::new(),
@@ -468,11 +482,12 @@ pub fn macro_params_new<'d>(tparams: &'d str) -> MacroParams<'d> {
         opc_itty: Vec::<&str>::new(),
         op_n:     0i64,
         tparams:     tparams,
+        view:        view,
         src_root:    nul,
-        oracle_dump: String::new(),
+        oracle_dump: Vec::<ExprBlob>::new(),
         oracle_dir: String::new(),
-        oracle_inc_rows: String::new(),
-        oracle_inc_snap: String::new(),
+        oracle_inc_rows: Vec::<ExprBlob>::new(),
+        oracle_inc_snap: Vec::<ExprBlob>::new(),
         oracle_on: false,
     };
 }
@@ -482,7 +497,7 @@ impl<'d> MacroParams<'d> {
     pub fn index_of(self: &Self, name: &str) -> i64 {
         let mut i: i64 = 0i64;
         while i < self.n {
-            if str_eq(self.names[i], name) { return i; }
+            if str_eq(self.names[i as usize], name) { return i; }
             i = i + 1i64;
         }
         return -1i64;
@@ -492,14 +507,14 @@ impl<'d> MacroParams<'d> {
     pub fn is_source(self: &Self, name: &str) -> bool {
         let i: i64 = self.index_of(name);
         if i < 0i64 { return false; }
-        return self.is_slice[i];
+        return self.is_slice[i as usize];
     }
 
     // Is `name` a declared SCALAR (non-slice) param?
     pub fn is_scalar(self: &Self, name: &str) -> bool {
         let i: i64 = self.index_of(name);
         if i < 0i64 { return false; }
-        return !self.is_slice[i];
+        return !self.is_slice[i as usize];
     }
 
     // ⚠ THIS COMMENT NAMED A CAPABILITY THAT NO LONGER EXISTS, AND IT WAS ALSO
@@ -525,11 +540,11 @@ impl<'d> MacroParams<'d> {
     pub fn native_use_at(self: &Self, k: i64) -> &str {
         let mut seen: i64 = 0i64;
         let mut emitted: Vec<&str> = Vec::<&str>::new();
-        let mut i: i64 = 0i64;
-        while i < self.rel_n {
-            if self.rel_native[i] && self.rel_mod[i].len() > 0i64 {
+        let mut i: usize = 0;
+        while i < self.rel_n as usize {
+            if self.rel_native[i] && self.rel_mod[i].len() > 0 {
                 let m: &str = self.rel_mod[i];
-                let ml: i64 = m.len();
+                let ml: i64 = m.len() as i64;
                 let mut a: i64 = 0i64;
                 while a < ml {
                     let mut b: i64 = a;
@@ -537,13 +552,13 @@ impl<'d> MacroParams<'d> {
                     if b > a {
                         let one: &str = unsafe {
                             str_from_raw(((m.as_ptr() as i64) + a) as *const u8,
-                                         b - a)
+                                         (b - a) as usize)
                         };
                         let mut dup: bool = false;
-                        let mut j: i64 = 0i64;
+                        let mut j: usize = 0;
                         while j < emitted.len() {
                             if str_eq(emitted.get(j), one) { dup = true; break; }
-                            j = j + 1i64;
+                            j = j + 1;
                         }
                         if !dup {
                             if seen == k { return one; }
@@ -554,7 +569,7 @@ impl<'d> MacroParams<'d> {
                     a = b + 1i64;
                 }
             }
-            i = i + 1i64;
+            i = i + 1;
         }
         // A streaming or drained source calls `next()`, which is a TRAIT
         // method: without the trait in scope the generated fn cannot resolve
@@ -570,13 +585,13 @@ impl<'d> MacroParams<'d> {
         // says "streaming or drained".
         let mut it: i64 = 0i64;
         while it < self.rel_n {
-            if self.rel_iter[it] {
+            if self.rel_iter[it as usize] {
                 let iter_mod: &str = "logos.lang.iter";
                 let mut dup2: bool = false;
-                let mut j2: i64 = 0i64;
+                let mut j2: usize = 0;
                 while j2 < emitted.len() {
                     if str_eq(emitted.get(j2), iter_mod) { dup2 = true; break; }
-                    j2 = j2 + 1i64;
+                    j2 = j2 + 1;
                 }
                 if !dup2 {
                     if seen == k { return iter_mod; }
@@ -586,7 +601,7 @@ impl<'d> MacroParams<'d> {
             } else { it = it + 1i64; }
         }
         // The oracle's runtime helpers, last, and only in an oracle build.
-        if (self.oracle_dump.len() > 0i64 || self.oracle_on) && seen == k { return "logos.std.wql.oracle_rt"; }
+        if (self.oracle_dump.len() > 0 || self.oracle_on) && seen == k { return "logos.std.wql.oracle_rt"; }
         return "";
     }
 
@@ -599,7 +614,7 @@ impl<'d> MacroParams<'d> {
         let mut k: i64 = 0i64;
         loop {
             let one: &str = self.native_use_at(k);
-            if one.len() == 0i64 { break; }
+            if one.len() == 0 { break; }
             out.push_str("use ");
             out.push_str(one);
             out.push_str("; ");
@@ -611,14 +626,14 @@ impl<'d> MacroParams<'d> {
     pub fn ty_of(self: &Self, name: &str) -> &str {
         let i: i64 = self.index_of(name);
         if i < 0i64 { return ""; }
-        return self.tys[i];
+        return self.tys[i as usize];
     }
 
     // ── rel registry (filled by the wql! program walker; slices B/C) ────────
 
     // Register a rel (declaration order). Returns the rel index (-1 = full).
     pub fn rel_add(self: &mut Self, name: &'d str, src: &str, dsrc: &str, rowty: &str) -> i64 {
-        let i: i64 = self.rel_n;
+        let i: usize = self.rel_n as usize;
         // One entry per rel in every per-rel registry (`AD_NONE` for the node).
         self.rel_names.push("");
         self.rel_srcs.push(String::new());
@@ -629,9 +644,6 @@ impl<'d> MacroParams<'d> {
         self.rel_is_agg.push(false);
         self.rel_is_group.push(false);
         self.rel_agg_dir.push(0i32);
-        self.rel_sccid.push(0i64);
-        self.rel_incr_ok.push(false);
-        self.rel_incr_why.push("");
         self.rel_native.push(false);
         self.rel_iter.push(false);
         self.rel_stream.push(false);
@@ -643,18 +655,22 @@ impl<'d> MacroParams<'d> {
         self.rel_bidir.push(false);
         self.rel_randacc.push(false);
         self.rel_ordcol.push("");
+        self.rel_est_cols.push("");
+        self.rel_est_fn.push("");
         self.rel_ord_noop.push(false);
         self.rel_ord_rev.push(false);
         self.rel_ssrc.push(String::new());
         self.rel_mat.push(String::new());
         self.rel_marg.push("");
-        self.rel_marg2.push(String::new());
+        self.rel_marg2.push(narrow_none());
         self.rel_mod.push("");
         self.rel_size_fn.push("");
         self.rel_size_ty.push("");
         self.rel_size_at.push(String::new());
         self.ndv_off.push(0i64);
         self.ndv_cnt.push(0i64);
+        self.agg_off.push(0i64);
+        self.agg_cnt.push(0i64);
         self.op_off.push(0i64);
         self.op_cnt.push(0i64);
         self.rel_names[i] = name;
@@ -666,27 +682,27 @@ impl<'d> MacroParams<'d> {
         push_logos_col_ty(&mut self.rel_rowty[i], rowty);
         // Columns append at the current flat top.
         let mut off: i64 = 0i64;
-        if i > 0i64 { off = self.rel_coff[i - 1i64] + self.rel_ccnt[i - 1i64]; }
+        if i > 0 { off = self.rel_coff[i - 1] + self.rel_ccnt[i - 1]; }
         self.rel_coff[i] = off;
         self.rel_ccnt[i] = 0i64;
-        self.rel_n = i + 1i64;
-        return i;
+        self.rel_n = (i + 1) as i64;
+        return i as i64;
     }
 
     // Mark registry position `i` as a rel of the fused mapping `m` (written
     // before the walk registers the rels, so the lists grow to reach `i`).
     pub fn set_fused(self: &mut Self, i: i64, m: &'d str, hidden: bool) {
-        while self.fused_mapping.len() <= i { self.fused_mapping.push(""); self.fused_hidden.push(false); }
-        self.fused_mapping[i] = m;
-        self.fused_hidden[i] = hidden;
+        while self.fused_mapping.len() <= i as usize { self.fused_mapping.push(""); self.fused_hidden.push(false); }
+        self.fused_mapping[i as usize] = m;
+        self.fused_hidden[i as usize] = hidden;
     }
 
     // Append one column to the LAST registered rel.
     /// Record one declared operation for the rel most recently registered.
     /// Record a distinct-value reporter for a column of the LAST registered rel (#726).
     pub fn rel_add_ndv(self: &mut Self, col: &'d str, fn_name: &'d str, ty: &'d str) {
-        let r: i64 = self.rel_n - 1i64;
-        if r < 0i64 { return; }
+        if self.rel_n <= 0i64 { return; }
+        let r: usize = (self.rel_n - 1i64) as usize;
         if self.ndv_cnt[r] == 0i64 { self.ndv_off[r] = self.ndv_n; }
         self.ndvc_col.push(col);
         self.ndvc_fn.push(fn_name);
@@ -698,19 +714,43 @@ impl<'d> MacroParams<'d> {
     /// The distinct-value reporter rel `r` declared for column `col`, "" = none (#726).
     pub fn rel_ndv_fn(self: &Self, r: i64, col: &str) -> &str {
         if r < 0i64 || r >= self.rel_n { return ""; }
-        let mut k: i64 = self.ndv_off[r];
-        let end: i64 = self.ndv_off[r] + self.ndv_cnt[r];
+        let mut k: usize = self.ndv_off[r as usize] as usize;
+        let end: usize = k + self.ndv_cnt[r as usize] as usize;
         while k < end {
             if str_eq(self.ndvc_col[k], col) { return self.ndvc_fn[k]; }
-            k = k + 1i64;
+            k = k + 1;
+        }
+        return "";
+    }
+
+    /// Record a `count` reporter for a column of the LAST registered rel (ADR 0048 R9.3).
+    pub fn rel_add_agg(self: &mut Self, col: &'d str, fn_name: &'d str, ty: &'d str) {
+        if self.rel_n <= 0i64 { return; }
+        let r: usize = (self.rel_n - 1i64) as usize;
+        if self.agg_cnt[r] == 0i64 { self.agg_off[r] = self.agg_n; }
+        self.aggc_col.push(col);
+        self.aggc_fn.push(fn_name);
+        self.aggc_ty.push(ty);
+        self.agg_n = self.agg_n + 1i64;
+        self.agg_cnt[r] = self.agg_cnt[r] + 1i64;
+    }
+
+    /// The `count` reporter rel `r` declared for column `col`, "" = none.
+    pub fn rel_agg_fn(self: &Self, r: i64, col: &str) -> &str {
+        if r < 0i64 || r >= self.rel_n { return ""; }
+        let mut k: usize = self.agg_off[r as usize] as usize;
+        let end: usize = k + self.agg_cnt[r as usize] as usize;
+        while k < end {
+            if str_eq(self.aggc_col[k], col) { return self.aggc_fn[k]; }
+            k = k + 1;
         }
         return "";
     }
 
     pub fn rel_add_op(self: &mut Self, col: &'d str, cmp: &'d str, fn_name: &'d str,
                       exact: bool, iter: bool, batch: bool, ity: &'d str) {
-        let r: i64 = self.rel_n - 1i64;
-        if r < 0i64 { return; }
+        if self.rel_n <= 0i64 { return; }
+        let r: usize = (self.rel_n - 1i64) as usize;
         if self.op_cnt[r] == 0i64 { self.op_off[r] = self.op_n; }
         self.opc_col.push(col);
         self.opc_cmp.push(cmp);
@@ -723,21 +763,20 @@ impl<'d> MacroParams<'d> {
         self.op_cnt[r] = self.op_cnt[r] + 1i64;
     }
 
-    /// Does the source EMITTED under this name stream? Safe for a name that is
-    /// no rel at all (a slice param), which is why the emitters ask this rather
-    /// than indexing `rel_stream` by a lookup that can return -1.
-    pub fn rel_src_streams(self: &Self, src: &str) -> bool {
-        let i: i64 = self.rel_find_src(src);
+    /// Does registry source `i` stream? Safe for `i = -1` (a slice param, no
+    /// rel), which is why the emitters ask this rather than indexing `rel_stream`.
+    /// The index is the one the plan carries (`CAtom.reg`, ADR 0025 F9), never
+    /// one found again from the emitted name.
+    pub fn ri_streams(self: &Self, i: i64) -> bool {
         if i < 0i64 { return false; }
-        return self.rel_stream[i];
+        return self.rel_stream[i as usize];
     }
 
-    /// ADR 0025 S2f — THE MATERIALIZATION NODE over the source EMITTED under
-    /// this name, for the emitters that key on a source's TEXT rather than on a
-    /// registry index. Same lookup as `rel_src_streams`, answering with the
-    /// plan's node instead of the plan's boolean.
+    /// ADR 0025 S2f — THE MATERIALIZATION NODE over registry source `i`. Same
+    /// question as `ri_streams`, answering with the plan's node instead of the
+    /// plan's boolean.
     ///
-    /// ⚠ A NAME THAT IS NO REL ANSWERS `AD_BUFFER`, NOT `AD_NONE`. A slice
+    /// ⚠ `i = -1` (NO REL) ANSWERS `AD_BUFFER`, NOT `AD_NONE`. A slice
     /// param IS a buffer — the caller handed one in and the plan built nothing
     /// — so "no rel here" is the container absence, never the streamed one.
     /// `AD_NONE` from this fn means the PLAN said the rows stream; that is the
@@ -749,19 +788,18 @@ impl<'d> MacroParams<'d> {
     /// `ap.n == prm.rel_n` (`plan_walker:1890`, `access_plan_new(prm.rel_n)`),
     /// runs on EVERY emission path after the last `rel_add`, and writes
     /// `rel_node[ri] = AD_NONE()` under exactly the `ap.stream[ri]` that also
-    /// sets `rel_stream[ri] = true`. So `rel_src_node(s) == AD_NONE()` and
-    /// `rel_src_streams(s)` are the same predicate over every rel a plan
-    /// registered — and they differ on a name that is no rel, where the node is
+    /// sets `rel_stream[ri] = true`. So `ri_node(i) == AD_NONE()` and
+    /// `ri_streams(i)` are the same predicate over every rel a plan
+    /// registered — and they differ on `i = -1`, where the node is
     /// the honest answer and the boolean's `false` was an accident of the
     /// default.
     ///
     /// The `-2` is spelled, not called: same reason as the `-1i32`
     /// initializer above — `params.logos` must not depend on
     /// `access_plan.logos`, which reads THIS. `AD_BUFFER()` is that literal.
-    pub fn rel_src_node(self: &Self, src: &str) -> i32 {
-        let i: i64 = self.rel_find_src(src);
+    pub fn ri_node(self: &Self, i: i64) -> i32 {
         if i < 0i64 { return -2i32; }
-        return self.rel_node[i];
+        return self.rel_node[i as usize];
     }
 
     /// THE SCAN ARM, as a question about the PLAN: did the plan put NO
@@ -777,38 +815,31 @@ impl<'d> MacroParams<'d> {
     /// 159 corpus dumps and +85,994 bytes, all of them one added use-decl line).
     /// A text-preserving stage may not add an import to an emitter module, so
     /// the node question is asked through the registry that owns the field.
-    pub fn rel_src_unmaterialized(self: &Self, src: &str) -> bool {
-        return self.rel_src_node(src) == -1i32;
+    pub fn ri_unmaterialized(self: &Self, i: i64) -> bool {
+        return self.ri_node(i) == -1i32;
     }
 
     /// ADR 0025 S3 — did the plan ELIDE this query's sort over this source?
     ///
-    /// Asked by SOURCE BINDING, like `rel_src_node`, because that is the name
-    /// the emitter holds: the walk keys its decision by rel index, and by the
-    /// time `emit_simple` runs it has `RScan.src_name`, which is the emitted
-    /// binding. The lookup lives here for the reason `rel_src_unmaterialized`
-    /// does — an emitter module may not gain an import (measured: adding one
-    /// moved 156 of 159 corpus dumps).
+    /// Asked here for the reason `ri_unmaterialized` is — an emitter module may
+    /// not gain an import (measured: adding one moved 156 of 159 corpus dumps).
     ///
-    /// A name that is no rel answers `false`, which is the safe direction: the
+    /// `i = -1` answers `false`, which is the safe direction: the
     /// sort is emitted.
-    pub fn rel_src_ord_noop(self: &Self, src: &str) -> bool {
-        let i: i64 = self.rel_find_src(src);
+    pub fn ri_ord_noop(self: &Self, i: i64) -> bool {
         if i < 0i64 { return false; }
-        return self.rel_ord_noop[i];
+        return self.rel_ord_noop[i as usize];
     }
 
     /// ADR 0025 S3-desc — does the elided order run BACKWARD over this source?
     ///
-    /// Asked by source binding for the same reason `rel_src_ord_noop` is, and
-    /// answering `false` for a name that is no rel is the safe direction here
+    /// Answering `false` for `i = -1` is the safe direction here
     /// too: a forward walk under a `desc` query that was never admitted as a
     /// no-op cannot happen, because the emitter only asks this AFTER
-    /// `rel_src_ord_noop` said yes.
-    pub fn rel_src_ord_rev(self: &Self, src: &str) -> bool {
-        let i: i64 = self.rel_find_src(src);
+    /// `ri_ord_noop` said yes.
+    pub fn ri_ord_rev(self: &Self, i: i64) -> bool {
         if i < 0i64 { return false; }
-        return self.rel_ord_rev[i];
+        return self.rel_ord_rev[i as usize];
     }
 
     // The op that answers a demand is no longer FOUND here. A search whose
@@ -822,16 +853,16 @@ impl<'d> MacroParams<'d> {
     /// what keeps the answer correct.
     pub fn rel_op_is_exact(self: &Self, oi: i64, cmp: &str) -> bool {
         if oi < 0i64 || oi >= self.op_n { return false; }
-        if !self.opc_exact[oi] { return false; }
-        return str_eq(self.opc_cmp[oi], cmp);
+        if !self.opc_exact[oi as usize] { return false; }
+        return str_eq(self.opc_cmp[oi as usize], cmp);
     }
 
     pub fn rel_add_col(self: &mut Self, col_name: &'d str, col_ty: &'d str) {
         if self.rel_n == 0i64 { return; }
-        let i: i64 = self.rel_n - 1i64;
+        let i: usize = (self.rel_n - 1i64) as usize;
         let k: i64 = self.rel_coff[i] + self.rel_ccnt[i];
         // Columns append at the flat top: `k` is the table's length.
-        if k != self.relc_name.len() { logos.lang.panic::panic("wql!: a rel column appended away from the flat table's top"); }
+        if k != self.relc_name.len() as i64 { logos.lang.panic::panic("wql!: a rel column appended away from the flat table's top"); }
         self.relc_name.push(col_name);
         self.relc_ty.push(col_ty);
         self.relc_uniq.push(false);
@@ -841,11 +872,12 @@ impl<'d> MacroParams<'d> {
     /// Mark column `col` of the LAST registered rel unique (false: no such column).
     pub fn rel_set_unique(self: &mut Self, col: &str) -> bool {
         if self.rel_n == 0i64 { return false; }
-        let i: i64 = self.rel_n - 1i64;
-        let mut c: i64 = 0i64;
-        while c < self.rel_ccnt[i] {
-            if str_eq(self.relc_name[self.rel_coff[i] + c], col) { self.relc_uniq[self.rel_coff[i] + c] = true; return true; }
-            c = c + 1i64;
+        let i: usize = (self.rel_n - 1i64) as usize;
+        let off: usize = self.rel_coff[i] as usize;
+        let mut c: usize = 0;
+        while c < self.rel_ccnt[i] as usize {
+            if str_eq(self.relc_name[off + c], col) { self.relc_uniq[off + c] = true; return true; }
+            c = c + 1;
         }
         return false;
     }
@@ -853,10 +885,11 @@ impl<'d> MacroParams<'d> {
     /// Rel `ri`'s column `col` is declared unique.
     pub fn rel_col_unique(self: &Self, ri: i64, col: &str) -> bool {
         if ri < 0i64 || ri >= self.rel_n { return false; }
-        let mut c: i64 = 0i64;
-        while c < self.rel_ccnt[ri] {
-            if str_eq(self.relc_name[self.rel_coff[ri] + c], col) { return self.relc_uniq[self.rel_coff[ri] + c]; }
-            c = c + 1i64;
+        let off: usize = self.rel_coff[ri as usize] as usize;
+        let mut c: usize = 0;
+        while c < self.rel_ccnt[ri as usize] as usize {
+            if str_eq(self.relc_name[off + c], col) { return self.relc_uniq[off + c]; }
+            c = c + 1;
         }
         return false;
     }
@@ -865,60 +898,17 @@ impl<'d> MacroParams<'d> {
     pub fn rel_find_name(self: &Self, name: &str) -> i64 {
         let mut i: i64 = 0i64;
         while i < self.rel_n {
-            if str_eq(self.rel_names[i], name) { return i; }
+            if str_eq(self.rel_names[i as usize], name) { return i; }
             i = i + 1i64;
         }
         return -1i64;
     }
 
-    // Rel index by EMITTED source name ("__rel_step_sl") OR delta source name
-    // ("__dl_step_sl"), or -1 — the emit-side lookup (plan nodes' src_name is
-    // rewritten to the emitted name; the semi-naïve delta-variant emission
-    // temporarily rewrites an in-SCC occurrence to the delta name, and the
-    // column stamping must resolve BOTH spellings to the same rel).
-    pub fn rel_find_src(self: &Self, src: &str) -> i64 {
-        let mut i: i64 = 0i64;
-        while i < self.rel_n {
-            if str_eq(string_as_str(&self.rel_srcs[i]), src) { return i; }
-            if str_eq(string_as_str(&self.rel_dsrcs[i]), src) { return i; }
-            i = i + 1i64;
-        }
-        return -1i64;
-    }
-}
-
-/// `let <size_at>: <size_ty> = <size_fn>(<marg>);` — the rel's SIZE, obtained
-/// ONCE (ADR 0024 S4g). Nothing when the source declared no reporter.
-///
-/// ⚠ ONE COPY, because the statement is now needed in TWO bodies: the query's
-/// own prelude (plan_walker) and the PREPARE fn's measurement (rexpr_walk,
-/// S4i) — and a prepared plan that spelled the reporter call differently from
-/// the query would compare a number to one obtained another way. It lives here
-/// for the same reason `RelScc` does: params.logos is the module both sides
-/// already share.
-///
-/// ⚠ ANNOTATED from the DECLARED return type, inferred only when none
-/// travelled: the reporter of a factory-generated family lands in the same
-/// round its query lowers, and an inferred `let` then carries an unresolved
-/// type var out of the prelude.
-pub fn size_binding_text(out: &mut String, prm: &MacroParams, r: i64) {
-    if prm.rel_size_fn[r].len() == 0i64 { return; }
-    out.push_str("    let ");
-    out.push_str(string_as_str(&prm.rel_size_at[r]));
-    if prm.rel_size_ty[r].len() > 0i64 {
-        out.push_str(": ");
-        out.push_str(prm.rel_size_ty[r]);
-    }
-    out.push_str(" = ");
-    out.push_str(prm.rel_size_fn[r]);
-    out.push_str("(");
-    out.push_str(prm.rel_marg[r]);
-    out.push_str(");\n");
 }
 
 /// ADR 0025 §1/§2 — THE ROW, SPELLED OFF A BATCH. One copy, here, because BOTH
-/// consumers of a batch producer need it: the §1 scan shape (`rexpr_walk`,
-/// quoted) and the DRAIN prelude (`plan_walker`, text). Two spellings of the
+/// consumers of a batch producer need it: the §1 scan shape (`rexpr_walk`) and
+/// the DRAIN prelude (`plan_walker`), both quoted. Two spellings of the
 /// row projection is exactly how a drained relation would come to differ from
 /// a scanned one — the defect class this whole audit keeps finding.
 ///
@@ -928,7 +918,7 @@ pub fn size_binding_text(out: &mut String, prm: &MacroParams, r: i64) {
 /// emitter stays declaration-driven and knows no source type — a third layout
 /// is a row in this function, not a branch in every consumer. The point-read
 /// cell is read through the column's HOISTED view, `<bvar>_c<k>.at(i)`, bound
-/// above the row loop by `batch_hoist_text_at` from the family's `col_<c>()` —
+/// above the row loop by `batch_hoist_e` from the family's `col_<c>()` —
 /// §2's resolve-once (#341): one slot resolve per column per BATCH, not per
 /// cell. A caller that spells this row text must spell that hoist in the same
 /// batch scope; a missing hoist is an unknown name at compile time, not a
@@ -937,121 +927,82 @@ pub fn size_binding_text(out: &mut String, prm: &MacroParams, r: i64) {
 /// A single-column rel's row is the BARE value, not a 1-tuple — the same rule
 /// `register_native_rels` applies when it builds `rel_rowty`.
 ///
-/// ⚠ TWO ENTRY POINTS, ONE BODY (R-A). `batch_row_text` reads the layout off the
-/// REL REGISTRY (`rel_rowmaj[r]`), which every batch producer has because the
+/// ⚠ THE LAYOUT IS AN ARGUMENT (R-A). A rel-keyed caller passes the REL
+/// REGISTRY's (`rel_rowmaj[r]`), which every batch producer has because the
 /// natspec gave it one. A `SliceStream` wrap over a `deem` SLICE PARAM has NO
-/// rel index at all (`rel_find_src` → −1: no `impl Src`, no natspec, no rel),
+/// rel index at all (registry index −1: no `impl Src`, no natspec, no rel),
 /// and its layout is nevertheless KNOWN STATICALLY — `SliceStream<R>`
 /// implements `RowMajor` by construction. So the layout arrives as an ARGUMENT
-/// through `batch_row_text_at`, and the two entry points share this body. NOT a
+/// as `rowmaj`, and every caller shares this body. NOT a
 /// second copy of the row spelling: §2's rule is that a layout is a row in ONE
 /// function, and it still is — `r` is simply not consulted on the row-major arm,
 /// which is why `r = -1` is legal there and only there.
-pub fn batch_row_text_at(out: &mut String, prm: &MacroParams, r: i64,
-                         rowmaj: bool, bvar: &str, ivar: &str) {
-    // ── ROW-MAJOR (ADR 0025 §2, S6): the batch IS the rows. ────────────────
-    // `RowsBatch<R>` = `&[R]`, so the row is one index and the column names are
-    // not spelled at all — the projection back out of the row is the caller's
-    // ordinary tuple access, exactly as it is on the slice path. THE INDEX IS
-    // CAST: the pull counter is `u64` (one counter for both layouts, because
-    // `ColsBatch::len` is `u64`) while slice indexing takes `i64`.
-    //
-    // This arm is the whole reason `Buffer`-shaped sources can be scanned. The
-    // columnar arm below emitted `bb.<col>_at(j)` unconditionally, which on a
-    // slice batch is `slice has no method 'a_at'` — measured, on the probe that
-    // opened S6.
+pub fn batch_row_e(prm: &MacroParams, r: i64, rowmaj: bool, bvar: &str, ivar: &str) -> ExprBlob {
     if rowmaj {
-        out.push_str("(");
-        out.push_str(bvar);
-        out.push_str(")[");
-        out.push_str(ivar);
-        out.push_str(" as i64]");
-        return;
+        let b: Ident = Ident::new(bvar); let i: Ident = Ident::new(ivar);
+        return quote_expr! { (#b)[#i as usize] };
     }
-    // Columnar: the rel index is REQUIRED here and only here — and that is an
-    // ASSERTED precondition, not a doc sentence. The direct round (#74's
-    // measurement) reached this arm with r = -1 from a caller that had no rel,
-    // and the result was a SILENTLY EMPTY row expression
-    // (`let __brow0: (u64,u64) = ();`) — a permissive defect invisible to a
-    // green corpus. The doc comment above says "-1 is legal there and only
-    // there"; this is the "only there" made loud (verify miss M5).
     if r < 0i64 {
-        logos.lang.panic::panic("wql!: batch_row_text_at reached the COLUMNAR arm with a rel-less source (r = -1) — only the row-major arm may take r = -1; a -1 here renders an empty row expression silently");
+        logos.lang.panic::panic("wql!: batch_row_e reached the COLUMNAR arm with a rel-less source (r = -1) — only the row-major arm may take r = -1; a -1 here renders an empty row expression silently");
     }
-    let off: i64 = prm.rel_coff[r];
-    let nc: i64  = prm.rel_ccnt[r];
-    if nc != 1i64 { out.push_str("("); }
+    let nc: i64 = prm.rel_ccnt[r as usize];
+    let mut keep: Vec<String> = Vec::<String>::new();
     let mut c: i64 = 0i64;
-    while c < nc {
-        if c > 0i64 { out.push_str(", "); }
-        out.push_str(bvar);
-        out.push_str("_c");
-        out.push_i64(c);
-        out.push_str(".at(");
-        out.push_str(ivar);
-        out.push_str(")");
-        c = c + 1i64;
+    while c < nc { keep.push(batch_col_var(bvar, c)); c = c + 1i64; }
+    let mut cs: Vec<ExprBlob> = Vec::<ExprBlob>::new();
+    let mut k: usize = 0;
+    while k < keep.len() {
+        let cv: Ident = Ident::new(keep[k].as_str()); let i: Ident = Ident::new(ivar);
+        cs.push(quote_expr! { #cv.at(#i) });
+        k = k + 1;
     }
-    if nc != 1i64 { out.push_str(")"); }
+    return quote_expr! { ( #(#cs),* ) };
+}
+
+/// `<bvar>_c<k>`: a hoisted column of a columnar batch.
+pub fn batch_col_var(bvar: &str, c: i64) -> String {
+    let mut t: String = String::from(bvar); t.push_str("_c"); t.push_i64(c);
+    return t;
 }
 
 /// ADR 0025 §2 (#341) — THE COLUMN HOIST of a columnar batch: one statement per
-/// declared column, `let <bvar>_c<k> = <bvar>.col_<c>();`, spelled where the
-/// batch is bound and BEFORE its row loop; `batch_row_text_at` reads the cells
-/// through these. Empty on the row-major arm, whose row is one index.
-pub fn batch_hoist_text_at(out: &mut String, prm: &MacroParams, r: i64,
-                           rowmaj: bool, bvar: &str) {
-    if rowmaj { return; }
+/// declared column, `let <bvar>_c<k> = <bvar>.col_<c>();`, spliced where the
+/// batch is bound and BEFORE its row loop (`#(f);` inlines its `let`s into the
+/// enclosing scope); `batch_row_e` reads the cells through these. Empty on the
+/// row-major arm, whose row is one index.
+pub fn batch_hoist_e(prm: &MacroParams, r: i64, rowmaj: bool, bvar: &str) -> ExprBlob {
+    if rowmaj { return quote_block! { }; }
     if r < 0i64 {
-        logos.lang.panic::panic("wql!: batch_hoist_text_at reached the COLUMNAR arm with a rel-less source (r = -1)");
+        logos.lang.panic::panic("wql!: batch_hoist_e reached the COLUMNAR arm with a rel-less source (r = -1)");
     }
-    let off: i64 = prm.rel_coff[r];
-    let nc: i64  = prm.rel_ccnt[r];
+    let off: i64 = prm.rel_coff[r as usize];
+    let nc: i64 = prm.rel_ccnt[r as usize];
+    let mut keep: Vec<String> = Vec::<String>::new();
     let mut c: i64 = 0i64;
     while c < nc {
-        out.push_str("let ");
-        out.push_str(bvar);
-        out.push_str("_c");
-        out.push_i64(c);
-        out.push_str(" = ");
-        out.push_str(bvar);
-        out.push_str(".col_");
-        out.push_str(prm.relc_name[off + c]);
-        out.push_str("(); ");
+        keep.push(batch_col_var(bvar, c));
+        let mut cf: String = String::from("col_"); cf.push_str(prm.relc_name[(off + c) as usize]);
+        keep.push(cf);
         c = c + 1i64;
     }
+    let mut cvs: Vec<Ident> = Vec::<Ident>::new();
+    let mut cfs: Vec<Ident> = Vec::<Ident>::new();
+    let mut bs: Vec<Ident> = Vec::<Ident>::new();
+    let mut k: usize = 0;
+    while k < keep.len() {
+        cvs.push(Ident::new(keep[k].as_str())); cfs.push(Ident::new(keep[k + 1].as_str())); bs.push(Ident::new(bvar));
+        k = k + 2;
+    }
+    return quote_block! { #( let #cvs = #bs.#cfs(); )* };
 }
 
-/// The REL-KEYED entry point (see `batch_row_text`).
-pub fn batch_hoist_text(out: &mut String, prm: &MacroParams, r: i64, bvar: &str) {
-    batch_hoist_text_at(out, prm, r, prm.rel_rowmaj[r], bvar);
-}
-
-/// The REL-KEYED entry point: the layout is the registry's (`rel_rowmaj[r]`).
-/// `r` must be a real rel index — every caller that has one uses this.
-pub fn batch_row_text(out: &mut String, prm: &MacroParams, r: i64,
-                      bvar: &str, ivar: &str) {
-    batch_row_text_at(out, prm, r, prm.rel_rowmaj[r], bvar, ivar);
-}
-
-/// ADR 0025 §2/S6 — THE BATCH'S LENGTH, spelled per LAYOUT. The pull counter is
-/// `u64` in all three emitters (`batch_scan_frag`, `batch_scan_rev_frag`, the
-/// DRAIN prelude) because that is what `ColsBatch::len` returns; a row-major
-/// batch is a slice, whose `len()` is `i64`. One cast, in the one place the
-/// layout is known, rather than a `u64`/`i64` question at three quote sites —
-/// the same rule as `batch_row_text`, whose companion this is.
-///
-/// ⚠ Same TWO-ENTRY-POINT split as `batch_row_text_at`, and for the same
-/// reason: a `SliceStream` wrap has no rel index to read the layout from.
-pub fn batch_len_text_at(out: &mut String, rowmaj: bool, bvar: &str) {
-    out.push_str(bvar);
-    out.push_str(".len()");
-    if rowmaj { out.push_str(" as u64"); }
-}
-
-/// The REL-KEYED entry point (see `batch_row_text`).
-pub fn batch_len_text(out: &mut String, prm: &MacroParams, r: i64, bvar: &str) {
-    batch_len_text_at(out, prm.rel_rowmaj[r], bvar);
+/// ADR 0025 §2/S6 — THE BATCH'S LENGTH, per LAYOUT. The pull counter is `u64`
+/// in every emitter (the scans and the DRAIN prelude) because that is what
+/// `ColsBatch::len` returns; a row-major batch is a slice, whose `len()` is
+/// `usize`. One cast, in the one place the layout is known.
+pub fn batch_len_e(rowmaj: bool, bvar: &str) -> ExprBlob {
+    let b: Ident = Ident::new(bvar);
+    return if rowmaj { quote_expr! { #b.len() as u64 } } else { quote_expr! { #b.len() } };
 }
 
 // ── RelScc — the rel dependency CONDENSATION (slice C — recursive rels) ──────
@@ -1078,154 +1029,7 @@ pub struct RelScc {
     pub dep_mask: Vec<RelSet>,
 }
 
-/// P3b — FLATTEN the condensation onto the rel registry, and DERIVE, once, the
-/// one predicate both the fn-emission side and the admission side ask.
-///
-/// `rel_incr_ok[r]` = "rel `r`'s SCC has a CROSS-EPOCH semi-naïve driver". Every
-/// clause names the piece that is missing rather than saying "not yet", and the
-/// narrowness is deliberate: this is the FIRST slice in which a handle owns a
-/// whole derived relation, so the shape it owns is the one shape a fixture in
-/// this slice runs at every epoch on cyclic data.
-///
-///   • RECURSIVE — a NON-recursive rel materializes through the one-shot helper
-///     (`__wql_<q>_rel_<r>`), which has no total to extend and no shadow set to
-///     seed; its epoch would have to CLEAR and re-fold the group state, a
-///     different mechanism with its own failure modes. It keeps its refusal, and
-///     the second measured wrong answer (a rel is a SET; the same edge twice
-///     counted twice) stays REFUSED rather than becoming wrong.
-///   • NO AGGREGATE MEMBER — a recursive min/max member's state is a
-///     best-per-key MAP plus a distinct-key roster plus a round counter, and its
-///     total is MATERIALIZED after the loop rather than appended during it, so
-///     "the rows added this epoch" is not a suffix of the total. That is a
-///     strictly harder promotion and it is not this slice's.
-///   • NO OUT-OF-SCC REL DEPENDENCY (`dep_mask == 0`) — a lower-stratum rel is
-///     itself derived, so maintaining this one across epochs means maintaining
-///     THAT one too, and the entry query would need both totals on the handle.
-///   • NO NATIVE / NO STREAMING MEMBER — a native rel is a pure function of a
-///     caller-owned `&Writ` with no parse-side bodies at all, and a streaming
-///     rel is bound to an iterator rather than to a slice the driver can total.
-///   • EVERY REL IN THE PROGRAM IS A MEMBER OF THIS SCC — with a rel OUTSIDE it
-///     the entry prelude has more than one materialization step and `<q>_epoch`
-///     would have to reproduce the ORDER of them; one SCC covering the whole
-///     registry makes the epoch body derivable from the registry alone, which is
-///     what removes the threaded second prelude.
-///
-/// ══ P3c — THE CLAUSES ARE PER-SCC, NOT PER-REL, AND THAT IS THE WIDENING ═══
-///
-/// P3b asked every clause of the rel `r` ALONE, which was indistinguishable from
-/// asking it of the SCC because `nmem != 1` had already refused everything else.
-/// Widening to mutual recursion makes the difference load-bearing: the `_i`
-/// driver emitted for an SCC contains the state of EVERY member, so an SCC whose
-/// members are {plain, aggregate} would get a driver in which one member's total
-/// is appended during the loop and the other's is MATERIALIZED after it — and
-/// the `_i` seeding path (`__rs_<m>` walked out of `__tot_<m>`) exists only on
-/// the plain branch, so the aggregate member would enter every epoch after the
-/// first with an EMPTY best-per-key map and re-derive its extremum from the
-/// delta alone. Hence `any_agg`, `any_native`, `any_stream` and the UNION of the
-/// dep masks: a clause that held for the selected member but not for its
-/// co-member would have admitted exactly that.
-///
-/// ⚠ NO CAPACITY CLAUSE, and the reason is a bound rather than an oversight:
-/// `rel_add` refuses past 8 (`rel_n >= 8` → -1), so `nmem <= rel_n <= 8` and
-/// `emit_scc_fn`'s `mem` list and the handle's total-name
-/// array cannot be overrun. If `rel_add`'s bound ever moves, both move with it.
-pub fn stamp_rel_incr_shape(prm: &mut MacroParams, scc: &RelScc, pc: &CProgram) {
-    let mut r: i64 = 0i64;
-    while r < prm.rel_n {
-        let c: i64 = scc.comp[r];
-        prm.rel_sccid[r] = c;
-        let mut nmem: i64 = 0i64;
-        // ── THE SCC'S PROPERTIES, NOT THE REL'S — see the P3c note above ────
-        let mut any_agg:    bool = false;
-        let mut any_native: bool = false;
-        let mut any_stream: bool = false;
-        let mut any_neg:    bool = false;
-        let mut any_sub:    bool = false;
-        let mut mask_u:     RelSet = relset_new(0i64);
-        let mut k: i64 = 0i64;
-        while k < prm.rel_n {
-            if scc.comp[k] == c {
-                nmem = nmem + 1i64;
-                if prm.rel_is_agg[k] { any_agg = true; }
-                if prm.rel_native[k] { any_native = true; }
-                // ⚠ A SURVIVOR OF ADR 0025 S2f/S2g/S2h — a DECISION, not a shape.
-                // S1's gate correction: this asks whether any member of the SCC
-                // is a source the caller could not re-present across epochs, and
-                // both halves are needed — `rel_iter` is the offer (an iterator
-                // yields once whatever the plan does with it) and `rel_stream` is
-                // the plan's verdict. The emitted scan's shape is not the
-                // question, so this does not follow the readings that moved to
-                // `rel_src_unmaterialized`.
-                if prm.rel_iter[k] || prm.rel_stream[k] { any_stream = true; }
-                if rel_body_negates(pc, prm.rel_names[k]) { any_neg = true; }
-                if k < pc.rels.len() && pc.rels.as_slice()[k].dom >= 0i64 { any_sub = true; }
-                mask_u.union_with(&scc.dep_mask[k]);
-            }
-            k = k + 1i64;
-        }
-        // ⚠ ORDER MATTERS ONLY FOR THE SENTENCE, NOT FOR THE FLAG: the flag is
-        // the conjunction and is written last, from the same `why`. A clause
-        // added to one and not the other cannot happen — there is one `if`.
-        let mut why: &str = "";
-        if !scc.rec[c] {
-            why = "the source is a NON-RECURSIVE declared `rel` — it materializes through the one-shot helper, which has no fixpoint TOTAL to extend and no shadow set to seed, so maintaining it across epochs means CLEARING and re-folding the group state rather than extending it (the dedup defect this refusal closes is still real: a rel is a SET and the same fact twice is one row)";
-        } else if nmem != prm.rel_n {
-            // ⚠ P3c REPLACED `prm.rel_n != 1` WITH THIS, AND THE OLD CLAUSE'S
-            // GROUND IS WHY. That ground was "the entry prelude then has several
-            // materialization steps in a condensation order". It evaporates
-            // exactly when EVERY declared rel is a member of THIS SCC:
-            // `emit_prelude_scc` then emits ONE step and there is no order to
-            // reproduce. It does NOT evaporate for a rel outside the SCC, and
-            // that is the case this clause still refuses — which is also the
-            // `dep_mask` clause's neighbour, but not its duplicate: a rel
-            // outside the SCC that this SCC does NOT scan still has to be
-            // materialized by the entry, in an order `<q>_epoch` cannot derive.
-            why = "the program declares a `rel` OUTSIDE this recursive SCC — the entry prelude then has several materialization steps in a condensation order, and `<q>_epoch` would have to reproduce that order rather than derive its whole body from the registry";
-        } else if any_agg {
-            why = "a member of the recursive SCC is an AGGREGATE rel (a min/max semilattice head) — its state is a best-per-key MAP plus a distinct-key roster plus a convergence counter, and its total is MATERIALIZED after the loop rather than appended during it, so `the rows added this epoch` is not a suffix of the total; the `_i` variant seeds a shadow set from the total and there is no such seeding for a map";
-        } else if any_sub {
-            why = "a member of the recursive SCC has `subsume` — its promote DELETES the rows a new row dominates, so the total is not monotone and `the rows added this epoch` is not a suffix of it; `<q>_epoch` only EXTENDS the fixpoint total";
-        } else if any_native {
-            why = "a member of the SCC is NATIVE (`&Writ`) — it has no parse-side bodies and no fixpoint at all; it is a pure function of one caller-owned container";
-        } else if any_stream {
-            why = "a member of the SCC STREAMS — it is bound to an iterator rather than to a slice, and a total the handle owns must be a materialized Vec";
-        } else if any_neg {
-            why = "a member body of the recursive SCC has an ANTI or OUTER join — non-monotone in its negated side (a row arriving there retracts a derived row, or an absent-side row), and `<q>_epoch` only EXTENDS the fixpoint total";
-        } else if !mask_u.is_empty() {
-            why = "the recursive SCC DEPENDS ON A LOWER-STRATUM `rel` — that rel is itself derived, so maintaining this one across epochs means maintaining that one too and the handle would have to own both totals";
-        }
-        prm.rel_incr_why[r] = why;
-        prm.rel_incr_ok[r]  = why.len() == 0i64;
-        r = r + 1i64;
-    }
-}
 
-// Does a body of rel `name` hold an anti join or an outer join?
-fn rel_body_negates(pc: &CProgram, name: &str) -> bool {
-    let rels: &[CRel] = pc.rels.as_slice();
-    let mut r: i64 = 0i64;
-    while r < pc.rels.len() {
-        if str_eq(rels[r].name, name) {
-            let rs: &[CRule] = rels[r].rules.as_slice();
-            let mut b: i64 = 0i64;
-            while b < rels[r].rules.len() {
-                let bs: &[CLit] = rs[b].clause.body.as_slice();
-                let mut i: i64 = 0i64;
-                while i < rs[b].clause.body.len() {
-                    match &bs[i] {
-                        CLit::Atom(a) => { if a.neg || a.outer != 0i32 { return true; } }
-                        CLit::Trav(t) => { if t.neg || t.outer != 0i32 { return true; } }
-                        CLit::Cond(_c) => { }
-                    }
-                    i = i + 1i64;
-                }
-                b = b + 1i64;
-            }
-        }
-        r = r + 1i64;
-    }
-    return false;
-}
 
 pub fn rel_scc_new() -> RelScc {
     return RelScc {
@@ -1302,14 +1106,14 @@ impl RelDeps {
     // stratification check to classify the cycle. Idempotent per rel.
     pub fn set_head_agg_dir(self: &mut RelDeps, f: i64, dir: i32) {
         if f < 0i64 { return; }
-        while self.head_agg_dir.len() <= f { self.head_agg_dir.push(0i32); }
-        self.head_agg_dir[f] = dir;
+        while self.head_agg_dir.len() <= f as usize { self.head_agg_dir.push(0i32); }
+        self.head_agg_dir[f as usize] = dir;
     }
 
     // The recursive-aggregate direction recorded for rel `f` (0 = none).
     pub fn head_agg_dir_of(self: &RelDeps, f: i64) -> i32 {
-        if f < 0i64 || f >= self.head_agg_dir.len() { return 0i32; }
-        return self.head_agg_dir[f];
+        if f < 0i64 || f as usize >= self.head_agg_dir.len() { return 0i32; }
+        return self.head_agg_dir[f as usize];
     }
 }
 
@@ -1326,98 +1130,99 @@ impl RelDeps {
 //                 set; in-SCC edges are the fixpoint's own state).
 pub fn compute_rel_scc(deps: &RelDeps, nr: i64) -> RelScc {
     let mut scc: RelScc = rel_scc_new();
+    let n: usize = nr as usize;
     // One entry per rel (`order`/`rec` are indexed by SCC, at most nr).
-    let mut z: i64 = 0i64;
-    while z < nr {
+    let mut z: usize = 0;
+    while z < n {
         scc.comp.push(-1i64); scc.rec.push(false); scc.order.push(0i64); scc.dep_mask.push(relset_new(nr));
-        z = z + 1i64;
+        z = z + 1;
     }
     // Transitive closure (flat nr×nr; reach[i*nr+j] ⇔ a path of length ≥ 1).
     let mut reach: Vec<bool> = Vec::<bool>::new();
-    let mut zr: i64 = 0i64;
-    while zr < nr * nr { reach.push(false); zr = zr + 1i64; }
-    let mut e: i64 = 0i64;
-    while e < deps.n {
-        reach[deps.efrom[e] * nr + deps.eto[e]] = true;
-        e = e + 1i64;
+    let mut zr: usize = 0;
+    while zr < n * n { reach.push(false); zr = zr + 1; }
+    let mut e: usize = 0;
+    while e < deps.n as usize {
+        reach[deps.efrom[e] as usize * n + deps.eto[e] as usize] = true;
+        e = e + 1;
     }
-    let mut k: i64 = 0i64;
-    while k < nr {
-        let mut i: i64 = 0i64;
-        while i < nr {
-            if reach[i * nr + k] {
-                let mut j: i64 = 0i64;
-                while j < nr {
-                    if reach[k * nr + j] { reach[i * nr + j] = true; }
-                    j = j + 1i64;
+    let mut k: usize = 0;
+    while k < n {
+        let mut i: usize = 0;
+        while i < n {
+            if reach[i * n + k] {
+                let mut j: usize = 0;
+                while j < n {
+                    if reach[k * n + j] { reach[i * n + j] = true; }
+                    j = j + 1;
                 }
             }
-            i = i + 1i64;
+            i = i + 1;
         }
-        k = k + 1i64;
+        k = k + 1;
     }
     // Components (mutual reachability), ids in declaration order.
-    let mut i0: i64 = 0i64;
-    while i0 < nr { scc.comp[i0] = -1i64; i0 = i0 + 1i64; }
+    let mut i0: usize = 0;
+    while i0 < n { scc.comp[i0] = -1i64; i0 = i0 + 1; }
     let mut nscc: i64 = 0i64;
-    let mut a: i64 = 0i64;
-    while a < nr {
+    let mut a: usize = 0;
+    while a < n {
         if scc.comp[a] < 0i64 {
             let c: i64 = nscc;
             nscc = nscc + 1i64;
             scc.comp[a] = c;
-            let mut sz: i64 = 1i64;
-            let mut b: i64 = a + 1i64;
-            while b < nr {
-                if scc.comp[b] < 0i64 && reach[a * nr + b] && reach[b * nr + a] {
+            let mut sz: usize = 1;
+            let mut b: usize = a + 1;
+            while b < n {
+                if scc.comp[b] < 0i64 && reach[a * n + b] && reach[b * n + a] {
                     scc.comp[b] = c;
-                    sz = sz + 1i64;
+                    sz = sz + 1;
                 }
-                b = b + 1i64;
+                b = b + 1;
             }
-            if sz > 1i64 || reach[a * nr + a] { scc.rec[c] = true; }
+            if sz > 1 || reach[a * n + a] { scc.rec[c as usize] = true; }
         }
-        a = a + 1i64;
+        a = a + 1;
     }
     scc.nscc = nscc;
     // Direct out-of-SCC dependency masks.
-    let mut e2: i64 = 0i64;
-    while e2 < deps.n {
+    let mut e2: usize = 0;
+    while e2 < deps.n as usize {
         let f: i64 = deps.efrom[e2];
         let t: i64 = deps.eto[e2];
-        if scc.comp[f] != scc.comp[t] {
-            scc.dep_mask[f].add(t);
+        if scc.comp[f as usize] != scc.comp[t as usize] {
+            scc.dep_mask[f as usize].add(t);
         }
-        e2 = e2 + 1i64;
+        e2 = e2 + 1;
     }
     // Kahn over the condensation (a DAG by construction — the inner scan
     // always finds a placeable SCC).
     let mut placed: Vec<bool> = Vec::<bool>::new();
     let mut zp: i64 = 0i64;
     while zp < nscc { placed.push(false); zp = zp + 1i64; }
-    let mut pos: i64 = 0i64;
-    while pos < nscc {
+    let mut pos: usize = 0;
+    while pos < nscc as usize {
         let mut c2: i64 = 0i64;
         while c2 < nscc {
-            if !placed[c2] {
+            if !placed[c2 as usize] {
                 let mut okc: bool = true;
-                let mut e3: i64 = 0i64;
-                while e3 < deps.n {
-                    if scc.comp[deps.efrom[e3]] == c2 {
-                        let tc: i64 = scc.comp[deps.eto[e3]];
-                        if tc != c2 && !placed[tc] { okc = false; }
+                let mut e3: usize = 0;
+                while e3 < deps.n as usize {
+                    if scc.comp[deps.efrom[e3] as usize] == c2 {
+                        let tc: i64 = scc.comp[deps.eto[e3] as usize];
+                        if tc != c2 && !placed[tc as usize] { okc = false; }
                     }
-                    e3 = e3 + 1i64;
+                    e3 = e3 + 1;
                 }
                 if okc {
                     scc.order[pos] = c2;
-                    placed[c2] = true;
+                    placed[c2 as usize] = true;
                     break;
                 }
             }
             c2 = c2 + 1i64;
         }
-        pos = pos + 1i64;
+        pos = pos + 1;
     }
     return scc;
 }
@@ -1432,7 +1237,7 @@ pub fn compute_rel_scc(deps: &RelDeps, nr: i64) -> RelScc {
 // Empty `p` = zero params. A malformed param stops the scan (the compiler
 // re-reports on the verbatim re-emit).
 pub fn parse_macro_params<'d>(p: &'d str, out: &mut MacroParams<'d>) {
-    let len: i64 = p.len();
+    let len: i64 = p.len() as i64;
     let mut pos: i64 = 0i64;
     loop {
         while pos < len && mp_is_space(str_byte_at(p, pos)) { pos = pos + 1i64; }
@@ -1447,6 +1252,7 @@ pub fn parse_macro_params<'d>(p: &'d str, out: &mut MacroParams<'d>) {
         pos = pos + 1i64;
         while pos < len && mp_is_space(str_byte_at(p, pos)) { pos = pos + 1i64; }
         // Leading reference marker: `&mut ` or `&`.
+        let is_rf: bool = pos < len && str_byte_at(p, pos) == 38u8;
         if pos < len && str_byte_at(p, pos) == 38u8 {             // '&'
             pos = pos + 1i64;
             while pos < len && mp_is_space(str_byte_at(p, pos)) { pos = pos + 1i64; }
@@ -1470,12 +1276,27 @@ pub fn parse_macro_params<'d>(p: &'d str, out: &mut MacroParams<'d>) {
         }
         // The core type name = the identifier head of the (possibly compound)
         // type — enough for scalar/schema classification + el_ty_of_name.
+        // A tuple type has no identifier head: it is kept whole, `(A, B)`.
         let tstart: i64 = pos;
-        while pos < len && mp_is_alnum(str_byte_at(p, pos)) { pos = pos + 1i64; }
+        let tuple: bool = pos < len && str_byte_at(p, pos) == 40u8;      // '('
+        if tuple {
+            let mut d: i64 = 0i64;
+            while pos < len {
+                let c: u8 = str_byte_at(p, pos);
+                if c == 40u8 || c == 91u8 || c == 60u8 { d = d + 1i64; }
+                else if c == 41u8 || c == 93u8 || c == 62u8 { d = d - 1i64; if d == 0i64 { pos = pos + 1i64; break; } }
+                pos = pos + 1i64;
+            }
+        } else {
+            while pos < len && mp_is_alnum(str_byte_at(p, pos)) { pos = pos + 1i64; }
+        }
         let ty: &str = unsafe { mp_str_range(p, tstart, pos - tstart) };
         out.names.push(nm);
         out.tys.push(ty);
         out.is_slice.push(is_sl);
+        let mut pk: i64 = pos;
+        while pk < len && mp_is_space(str_byte_at(p, pk)) { pk = pk + 1i64; }
+        out.by_val.push(!is_rf && !is_sl && ty.len() > 0 && (pk >= len || str_byte_at(p, pk) == 44u8));
         out.n = out.n + 1i64;
         // Advance past the rest of this param's type to the next top-level comma,
         // honoring bracket/paren/angle nesting so compound types don't mis-split.
@@ -1493,3 +1314,4 @@ pub fn parse_macro_params<'d>(p: &'d str, out: &mut MacroParams<'d>) {
         break;
     }
 }
+

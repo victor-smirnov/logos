@@ -1,0 +1,5 @@
+// A fn item is displayed in rustc's source form `fn(..) -> R {name}` (squeue fn_item_type_display_mangled_diag, closed).
+// rustc 1.98.1 --edition 2021: E0308 found fn item `unsafe fn() -> i32 {u}`.
+package opdiag_fn_item_display_unsafe_fail;
+unsafe fn u() -> i32 { return 1; }
+fn main() -> i32 { let f: fn() -> i32 = u; return f(); }

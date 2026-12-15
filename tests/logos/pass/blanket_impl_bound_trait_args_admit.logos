@@ -1,0 +1,28 @@
+// The blanket impls of squeue blanket_impl_into_bound_method_ice's battery: a bound with trait arguments
+// (`Into<i64>`) in either order, in a `where` clause, beside `Clone`, at u8 / i16 / i32 / a user type with
+// `From`, and through `&dyn Pt`. Mono instantiates the blanket only at a type meeting every bound with its
+// arguments. rustc 1.98.1 --edition 2021 twin: the same stdout.
+package blanket_impl_bound_trait_args_admit;
+use logos.std.fmt;
+trait Pt { fn t(&self) -> i32; }
+impl<T: Into<i64> + Copy> Pt for T { fn t(&self) -> i32 { let v: i64 = (*self).into(); return v as i32; } }
+trait Qt { fn q(&self) -> i32; }
+impl<T> Qt for T where T: Copy + Into<i64> { fn q(&self) -> i32 { let v: i64 = (*self).into(); return v as i32 + 1; } }
+trait Ct { fn c(&self) -> i64; }
+impl<T: Into<i64> + Clone> Ct for T { fn c(&self) -> i64 { return self.clone().into(); } }
+struct W(i32);
+impl Clone for W { fn clone(&self) -> W { return W(self.0); } }
+impl Copy for W {}
+impl From<W> for i64 { fn from(w: W) -> i64 { return w.0 as i64 * 2; } }
+fn main() -> i32 {
+    let a: i32 = 75;
+    let b: u8 = 76;
+    let c: i16 = 1;
+    println!("{} {} {}", a.t(), a.q(), a.c());
+    println!("{}", b.t() + c.t());
+    let d: &dyn Pt = &a;
+    println!("{}", d.t());
+    let w = W(40);
+    println!("{} {} {}", w.t(), w.q(), w.c());
+    return 0;
+}

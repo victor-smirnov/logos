@@ -49,7 +49,7 @@ fn main() -> i32 {
     unsafe {
         let mut buf: i32 = 0x12345678;
         let ptr: *mut u8 = &mut buf as *mut i32 as *mut u8;
-        zero_bytes(ptr, 4 as i64);
+        zero_bytes(ptr, 4);
         if buf != 0 { return 11; }
     }
 

@@ -1,0 +1,168 @@
+// row_index — ADR 0027 S12(a): the two index shapes (User): the
+// unique one over a bounded tuple-keyed set (ADR 0048 R7.3), the non-unique
+// one over an unbounded map with a codec key. Checks:
+//   * a UNIQUE index (a set of (value, identity)) on an i64 column with u64
+//     identities: 1500 values added scrambled, negatives and the extremes
+//     included; lookup hit; a miss between two present values; a second
+//     identity for a held value refused with the set unchanged; the same pair
+//     again admitted as a no-op; remove, then the value given to another row;
+//   * a unique index on a str column with i64 identities: a value that is a
+//     prefix of a present one is not found;
+//   * a NON-UNIQUE index (value -> run of identities) on an i64 column: 400
+//     values, one of them held by 3000 rows (its run spans leaves); every
+//     value's identities against a model, in the order added; a repeated add
+//     is a no-op; removal from the middle, the value gone with its last row;
+//   * a non-unique index on a str column; a fork's changes leave its frozen
+//     parent alone.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.lcm.canon.rowindex;
+use logos.mem.writ.table;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.mem.string;
+use logos.mem.collections.vec;
+use logos.lang.option;
+use logos.lang.result;
+use logos.std.io;
+use logos.std.fmt;
+
+container UQty { kind ordered_map; entry { key: (i64, u64), val: () } measure max(key); }
+container UName { kind ordered_map; entry { key: (str, i64), val: () } measure max(key); }
+container MQty { kind ordered_map; entry { key: i64, val: str } value unbounded; measure max(key); }
+container MName { kind ordered_map; entry { key: str, val: str } value unbounded; measure max(key); }
+
+type UQtyH = <typeof(UQty) as CtrFamily>::Handle;
+type UNameH = <typeof(UName) as CtrFamily>::Handle;
+type MQtyH = <typeof(MQty) as CtrFamily>::Handle;
+type MNameH = <typeof(MName) as CtrFamily>::Handle;
+
+fn need(o: Option<Rc<dyn Snapshot>>) -> Rc<dyn Snapshot> {
+    return match o {
+        Option::Some(s) => s,
+        Option::None => { panic("row_index: snapshot not found") }
+    };
+}
+fn refused<T>(r: Result<T, TableError>) -> bool {
+    return match r { Result::Ok(_) => false, Result::Err(_) => true };
+}
+
+// Value j of the unique set: 7j - 5000, and the extremes at j = 0 and 1.
+fn uval(j: i64) -> i64 {
+    if j == 0i64 { return -9223372036854775807i64 - 1i64; }
+    if j == 1i64 { return 9223372036854775807i64; }
+    return 7i64 * j - 5000i64;
+}
+
+fn unique(st: &mut Arc<MemoryStore>) -> i32 {
+    let s: Rc<dyn Snapshot> = store_fork_rc(st);
+    let mut u: UniqueIndex<i64, u64, UQtyH> = unique_index::<i64, u64, UQtyH>(create_ctr::<typeof(UQty)>(&s, 1u64).unwrap(), 2i64);
+    let mut i: i64 = 0i64;
+    while i < 1500i64 {
+        let j: i64 = (i * 733i64) % 1500i64;
+        if refused(u.add(uval(j), (j as u64) + 100u64)) { return 10i32; }
+        i = i + 1i64;
+    }
+    if u.len() != 1500u64 || u.col() != 2i64 { return 11i32; }
+    i = 0i64;
+    while i < 1500i64 {
+        match u.lookup(uval(i)) { Option::Some(id) => { if id != (i as u64) + 100u64 { return 12i32; } } Option::None => { return 13i32; } }
+        i = i + 1i64;
+    }
+    // a miss between two present values
+    if u.lookup(uval(500i64) + 1i64).is_some() { return 14i32; }
+    // a second identity refused; the same pair a no-op
+    if !refused(u.add(uval(500i64), 9u64)) { return 15i32; }
+    if refused(u.add(uval(500i64), 600u64)) { return 16i32; }
+    if u.len() != 1500u64 || u.lookup(uval(500i64)) != Option::Some(600u64) { return 17i32; }
+    // removed, then given to another row
+    if !u.remove(uval(500i64), 600u64).unwrap() || u.remove(uval(500i64), 600u64).unwrap() { return 18i32; }
+    if u.lookup(uval(500i64)).is_some() { return 19i32; }
+    if refused(u.add(uval(500i64), 77u64)) || u.lookup(uval(500i64)) != Option::Some(77u64) { return 20i32; }
+
+    // a str column: a prefix of a present value is not found
+    let mut n: UniqueIndex<String, i64, UNameH> = unique_index::<String, i64, UNameH>(create_ctr::<typeof(UName)>(&s, 2u64).unwrap(), 1i64);
+    if refused(n.add(String::from_str("abc"), -4i64)) || refused(n.add(String::from_str("abd"), 5i64)) { return 21i32; }
+    if n.lookup(String::from_str("ab")).is_some() { return 22i32; }
+    if n.lookup(String::from_str("abc")) != Option::Some(-4i64) || n.lookup(String::from_str("abd")) != Option::Some(5i64) { return 23i32; }
+    if !refused(n.add(String::from_str("abc"), 6i64)) { return 24i32; }
+    return 0i32;
+}
+
+// Identity k of value v in the non-unique model: value v = k % 400, except
+// that every k divisible by 3 holds value 7.
+fn mval(k: u64) -> i64 { return if k % 3u64 == 0u64 { 7i64 } else { ((k % 400u64) as i64) - 200i64 }; }
+
+fn multi(st: &mut Arc<MemoryStore>) -> i32 {
+    let s: Rc<dyn Snapshot> = store_fork_rc(st);
+    let mut m: MultiIndex<i64, u64, MQtyH> = multi_index::<i64, u64, MQtyH>(create_ctr::<typeof(MQty)>(&s, 3u64).unwrap(), 3i64);
+    let mut k: u64 = 0u64;
+    while k < 9000u64 { m.add(mval(k), k).unwrap(); k = k + 1u64; }
+    m.add(mval(5u64), 5u64).unwrap();   // a repeat: no-op
+    // every value's identities, in the order added
+    let mut v: i64 = -200i64;
+    while v < 200i64 {
+        let ids: Vec<u64> = m.lookup(v);
+        let mut want: Vec<u64> = Vec::new();
+        k = 0u64;
+        while k < 9000u64 { if mval(k) == v { want.push(k); } k = k + 1u64; }
+        if ids.len() != want.len() { return 30i32; }
+        let mut t: usize = 0;
+        while t < ids.len() { if ids.get(t) != want.get(t) { return 31i32; } t = t + 1; }
+        v = v + 1i64;
+    }
+    // value 7: every third identity, and those with k % 400 == 207
+    if m.count(7i64) != m.lookup(7i64).len() as u64 || m.count(7i64) <= 3000u64 { return 32i32; }
+    if m.lookup(5000i64).len() != 0 { return 33i32; }
+    // removal from the middle; the value goes with its last identity
+    if !m.remove(7i64, 4500u64).unwrap() || m.remove(7i64, 4500u64).unwrap() { return 34i32; }
+    let after: Vec<u64> = m.lookup(7i64);
+    let mut t: usize = 0;
+    while t < after.len() { if after.get(t) == 4500u64 { return 35i32; } t = t + 1; }
+    let vals: u64 = m.values();
+    let lone: i64 = mval(1u64);   // held by identities k % 400 == 1, k % 3 != 0
+    let ids: Vec<u64> = m.lookup(lone);
+    t = 0;
+    while t < ids.len() { if !m.remove(lone, ids.get(t)).unwrap() { return 36i32; } t = t + 1; }
+    if m.count(lone) != 0u64 || m.values() != vals - 1u64 { return 37i32; }
+
+    // a str column; a fork's changes leave the parent alone
+    let mut nm: MultiIndex<String, i64, MNameH> = multi_index::<String, i64, MNameH>(create_ctr::<typeof(MName)>(&s, 4u64).unwrap(), 1i64);
+    nm.add(String::from_str("x"), 1i64).unwrap(); nm.add(String::from_str("x"), -2i64).unwrap(); nm.add(String::from_str("xy"), 3i64).unwrap();
+    s.commit().unwrap();
+    let v1: u64 = s.snapshot_id();
+    {
+        let f: Rc<dyn Snapshot> = need(store_fork_from(st, v1));
+        let mut fm: MultiIndex<String, i64, MNameH> = multi_index::<String, i64, MNameH>(open_ctr::<typeof(MName)>(&f, 4u64).unwrap(), 1i64);
+        fm.add(String::from_str("x"), 9i64).unwrap();
+        if !fm.remove(String::from_str("xy"), 3i64).unwrap() { return 38i32; }
+        if fm.count(String::from_str("x")) != 3u64 || fm.values() != 1u64 { return 39i32; }
+    }
+    let xs: Vec<i64> = nm.lookup(String::from_str("x"));
+    if xs.len() != 2 || xs.get(0) != 1i64 || xs.get(1) != -2i64 || nm.count(String::from_str("xy")) != 1u64 { return 40i32; }
+    return 0i32;
+}
+
+fn run_all() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let a: i32 = unique(&mut st);
+    if a != 0i32 { return a; }
+    let b: i32 = multi(&mut st);
+    if b != 0i32 { return b; }
+    println("unique: a set of (value, identity), one identity per value, misses between and under a prefix, refusal, no-op repeat, remove and reuse");
+    println("non-unique: value -> run of identities in order, a run past 3000 rows, no-op repeat, removal, the value gone with its last row, a fork apart");
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 { return 0i32; }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL row_index: diagnostic code ");
+    msg.push_i64(code as i64);
+    println(msg.as_str());
+    return 1i32;
+}

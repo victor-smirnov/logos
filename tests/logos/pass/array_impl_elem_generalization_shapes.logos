@@ -6,7 +6,7 @@ impl<T, const N: usize> Tr for [Result<Vec<T>, bool>; N] {
     fn n(&self) -> i64 {
         let mut c: i64 = 0i64;
         let mut i: usize = 0usize;
-        while i < N { match &self[i] { Result::Ok(v) => { c = c + v.len(); } Result::Err(_) => { c = c + 100i64; } } i = i + 1usize; }
+        while i < N { match &self[i] { Result::Ok(v) => { c = c + v.len() as i64; } Result::Err(_) => { c = c + 100i64; } } i = i + 1usize; }
         return c;
     }
 }

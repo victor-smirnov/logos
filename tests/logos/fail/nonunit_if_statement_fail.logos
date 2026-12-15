@@ -1,0 +1,13 @@
+// An `if` that is not its block's last statement is a statement: its
+// branches must be `()` (rustc E0308). Their tails were read as the fn's
+// implicit return, so `return 0;` never ran.
+package nonunit_if_statement_fail;
+
+fn main() -> i32 {
+    if true {
+        1
+    } else {
+        2
+    }
+    return 0;
+}

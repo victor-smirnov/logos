@@ -1,0 +1,36 @@
+// Polonius's LOCATION-INSENSITIVE loan analysis (needs polonius_base.dl) —
+// the pre-pass of ADR 0028 O1. A loan flows into every origin its origin
+// reaches through subset_base at ANY point, so `potential_errors` /
+// `potential_subset_errors` are a SUPERSET of polonius_loans.dl's `errors` /
+// `subset_errors`: when both are empty the precise analysis — the per-point
+// subset closure, the measured cost (1.6M rows on the worst corpus function) —
+// cannot find an error and is not run. Measured over the corpus at c5b867cd5:
+// 98% of functions (88,531 of 90,214) and 98.5% of the subset rows skip it, and
+// no function with an error has an empty pre-pass.
+
+.decl ocl_ins(o: Origin, l: Loan)
+ocl_ins(O, L) :- loan_issued_at(O, L, _).
+ocl_ins(O, L) :- placeholder(O, L).
+ocl_ins(O2, L) :- ocl_ins(O1, L), subset_base(O1, O2, _).
+
+.decl potential_errors(l: Loan, p: Point)
+.output potential_errors
+potential_errors(L, P) :- loan_invalidated_at(L, P), ocl_ins(O, L), origin_live_on_entry(O, P).
+
+.decl known_subset(o1: Origin, o2: Origin)
+known_subset(O1, O2) :- known_placeholder_subset(O1, O2).
+known_subset(O1, O3) :- known_subset(O1, O2), known_placeholder_subset(O2, O3).
+
+.decl potential_subset_errors(o1: Origin, o2: Origin)
+.output potential_subset_errors
+potential_subset_errors(O1, O2) :-
+    ocl_ins(O2, L1), placeholder(O1, L1), placeholder(O2, _), O1 != O2, !known_subset(O1, O2).
+
+// The precise analysis' relations, declared so a reader of either program
+// finds them; never derived here (empty when the pre-pass decides alone).
+.decl subset(o1: Origin, o2: Origin, p: Point)
+.decl origin_contains_loan_on_entry(o: Origin, l: Loan, p: Point)
+.decl errors(l: Loan, p: Point)
+.output errors
+.decl subset_errors(o1: Origin, o2: Origin, p: Point)
+.output subset_errors

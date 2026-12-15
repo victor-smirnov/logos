@@ -30,6 +30,9 @@ struct CallObserver {
     void* ctx = nullptr;
     void (*on_call)(void* ctx, std::string_view callee, std::string_view method,
                     std::string_view owner, TypeRef callee_type, bool is_method) = nullptr;
+    // The slot of the binding `name` denotes in the scope being lowered
+    // (0xFFFFFFFF: none) — stamped on a string-rooted write (ROOT_SLOT).
+    uint32_t (*slot_of)(void* ctx, std::string_view name) = nullptr;
 };
 
 class LirBuilder {
@@ -52,7 +55,8 @@ public:
     lir_view::ExprRef align_of  (TypeRef elem_type, TypeRef ty);
     lir_view::ExprRef generic_ref(std::string name,
                               std::vector<TypeRef> type_args,
-                              TypeRef ty);
+                              TypeRef ty,
+                              const lir::TraitItemRef* trait_item = nullptr);
     lir_view::ExprRef type_code_of(TypeRef elem_type, TypeRef ty);
     lir_view::ExprRef reflect_of(TypeRef elem_type, TypeRef ty);
 
@@ -63,11 +67,13 @@ public:
                             lir_view::ExprRef rhs,
                             TypeRef ty);
     lir_view::ExprRef unary    (std::string op, lir_view::ExprRef operand, TypeRef ty);
-    lir_view::ExprRef deref    (lir_view::ExprRef operand, TypeRef ty);
+    // dst_field: the custom-DST field this deref / slice_lit projects (lir_schema DST_FIELD).
+    lir_view::ExprRef deref    (lir_view::ExprRef operand, TypeRef ty, std::string_view dst_field = {});
     lir_view::ExprRef cast     (lir_view::ExprRef operand, TypeRef ty);
     lir_view::ExprRef field_read(lir_view::ExprRef receiver, std::string field, TypeRef ty);
     lir_view::ExprRef index_read(lir_view::ExprRef receiver, lir_view::ExprRef index, TypeRef ty);
     lir_view::ExprRef tuple_index(lir_view::ExprRef receiver, uint32_t index, TypeRef ty);
+    lir_view::ExprRef env_field(uint32_t index, TypeRef ty);   // ADR 0029 S3.2
     lir_view::ExprRef slice_index(lir_view::ExprRef slice, lir_view::ExprRef index, TypeRef ty);
     lir_view::ExprRef arr_lit  (std::vector<lir_view::ExprRef> elems, TypeRef ty);
     lir_view::ExprRef tuple_lit(std::vector<lir_view::ExprRef> elems, TypeRef ty);
@@ -146,13 +152,17 @@ public:
     // needed) or has no pointee (degenerate); callers can ignore the
     // distinction and always wrap.
     lir_view::ExprRef reuse_mut_ref(const lir_view::ExprRef& orig);
-    lir_view::ExprRef slice_lit(lir_view::ExprRef base, lir_view::ExprRef len, TypeRef ty);
+    lir_view::ExprRef slice_lit(lir_view::ExprRef base, lir_view::ExprRef len, TypeRef ty, std::string_view dst_field = {});
     lir_view::ExprRef slice_len(lir_view::ExprRef slice, TypeRef ty);
     lir_view::ExprRef slice_ptr(lir_view::ExprRef slice, TypeRef ty);
     lir_view::ExprRef ptr_arith(lir::EPtrArith::Op op, lir_view::ExprRef lhs,
                             lir_view::ExprRef rhs, TypeRef ty);
     lir_view::ExprRef ptr_diff(bool by_byte, lir_view::ExprRef lhs,
                            lir_view::ExprRef rhs, TypeRef ty);
+    // ADR 0052 D2: the address of the `dyn` tail of a custom DST behind the wide
+    // pointer `fat` {data, vtable}: data + round_up(prefix_end, align), the align
+    // read from the vtable header (slot 2), as Rust's `Layout::extend`.
+    lir_view::ExprRef dyn_tail_addr(lir_view::ExprRef fat, uint64_t prefix_end, TypeRef u8p);
     lir_view::ExprRef enum_lit_data(std::string enum_name, std::string variant,
                                 int64_t disc,
                                 std::vector<lir_view::ExprRef> payload,

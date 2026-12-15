@@ -1,0 +1,12 @@
+// ADR 0054 D3: a container carries its visibility; a `pub(crate)` one of the
+// ctr_mod archive is not named from another module (`typeof(C)` is a use).
+package container_private_from_module_fail;
+
+use ctr_mod;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+
+fn main() -> i32 {
+    let n: usize = sizeof::<typeof(Crates::<u64>)>();
+    return n as i32;
+}

@@ -1,0 +1,11 @@
+// ADR 0054 D3: the items of a trait impl take the trait's visibility; `pub` on one
+// is rustc E0449, a `pub const` as a `pub fn`.
+package vis_trait_impl_item_pub_fail;
+
+pub trait Tr { const K: i32; fn t(&self) -> i32; }
+impl Tr for i32 {
+    pub const K: i32 = 1i32;
+    fn t(&self) -> i32 { return *self; }
+}
+
+fn main() -> i32 { let x: i32 = 2i32; return x.t() + i32::K; }

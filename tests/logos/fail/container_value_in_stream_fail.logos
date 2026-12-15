@@ -1,0 +1,22 @@
+// ADR 0027 S5(b) — `value` is a clause of the container body, not of a
+// stream block.
+package test;
+
+use logos.lcm.canon.container_item;
+
+container Runs {
+    kind multimap;
+    stream keys {
+        entry { key: u64 }
+        measure max(key);
+    }
+    stream values {
+        entry { val: u64 }
+        value unbounded;
+        measure count;
+    }
+}
+
+fn main() -> i32 {
+    return 0i32;
+}

@@ -1,0 +1,38 @@
+// #[derive_default] built every struct as MaybeUninit::zeroed(): a field whose
+// own Default is not all-zero bits came out 0, and a Vec/String field null. As
+// rustc's derive: each field is its own Default::default() — named, tuple and
+// unit structs, and a generic one bounded T: Default. Each check has its own exit.
+package derive_default_field_defaults;
+
+use logos.std.compiler.metaprog;
+use logos.lang.default;
+use logos.mem.collections.vec;
+use logos.mem.string;
+
+pub struct Seven { pub v: i32 }
+impl Default for Seven { fn default() -> Seven { return Seven { v: 7i32 }; } }
+
+#[derive_default]
+pub struct Named { pub a: i32, pub s: Seven, pub xs: Vec<i64>, pub t: String }
+#[derive_default]
+pub struct Tup(pub Seven, pub u8);
+#[derive_default]
+pub struct Unit;
+#[derive_default]
+pub struct Gen<T> { pub g: T, pub s: Seven }
+
+fn main() -> i32 {
+    let n: Named = Named::default();
+    if n.a != 0i32 { return 1; }
+    if n.s.v != 7i32 { return 2; }
+    if n.xs.len() != 0 { return 3; }
+    if n.t.len() != 0 { return 4; }
+    let t: Tup = Tup::default();
+    if t.0.v != 7i32 { return 5; }
+    if t.1 != 0u8 { return 6; }
+    let _u: Unit = Unit::default();
+    let g: Gen<Seven> = Gen::default();
+    if g.g.v != 7i32 { return 7; }
+    if g.s.v != 7i32 { return 8; }
+    return 0;
+}

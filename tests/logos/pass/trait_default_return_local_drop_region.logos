@@ -1,0 +1,28 @@
+package trait_default_return_local_drop_region;
+// A trait default returns a local whose type, under this impl, has a Drop impl
+// and a region: the value goes to the caller, the scope's other locals drop
+// first. rustc 1.98.1 exits 7.
+struct Child { n: i64 }
+struct Cr<'a> { raw: &'a mut Child }
+impl<'a> Drop for Cr<'a> { fn drop(self: &mut Cr<'a>) { self.raw.n = self.raw.n + 1i64; } }
+trait Take {
+    type Item;
+    fn one(self: &mut Self) -> Option<Self::Item>;
+    fn keep(self: Self) -> Option<Self::Item> {
+        let mut it: Self = self;
+        let acc: Option<Self::Item> = it.one();
+        return acc;
+    }
+}
+struct Src<'a> { c: Option<Cr<'a>> }
+impl<'a> Take for Src<'a> {
+    type Item = Cr<'a>;
+    fn one(self: &mut Src<'a>) -> Option<Cr<'a>> { return self.c.take(); }
+}
+fn main() -> i32 {
+    let mut ch: Child = Child { n: 5i64 };
+    let got: Option<Cr> = (Src { c: Option::Some(Cr { raw: &mut ch }) }).keep();
+    let alive: bool = got.is_some();
+    drop(got);
+    return if alive { (ch.n + 1i64) as i32 } else { 1i32 };
+}

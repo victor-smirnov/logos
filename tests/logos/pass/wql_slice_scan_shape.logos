@@ -41,15 +41,15 @@ fn main() -> i32 {
         Row { k: 5u64, v: 50u64 },
     ];
     let out: Vec<u64> = slice_scan(&rs[..], 3u64).unwrap();
-    if out.len() != 3i64 { return 1i32; }
-    if out.get(0i64) != 30u64 { return 2i32; }
-    if out.get(1i64) != 40u64 { return 3i32; }
-    if out.get(2i64) != 50u64 { return 4i32; }
+    if out.len() != 3 { return 1i32; }
+    if out.get(0) != 30u64 { return 2i32; }
+    if out.get(1) != 40u64 { return 3i32; }
+    if out.get(2) != 50u64 { return 4i32; }
     // The bound is not a constant folded away: an empty answer and a full one
     // both come out of the same emitted loop.
     let none: Vec<u64> = slice_scan(&rs[..], 99u64).unwrap();
-    if none.len() != 0i64 { return 5i32; }
+    if none.len() != 0 { return 5i32; }
     let all: Vec<u64> = slice_scan(&rs[..], 0u64).unwrap();
-    if all.len() != 5i64 { return 6i32; }
+    if all.len() != 5 { return 6i32; }
     return 0i32;
 }

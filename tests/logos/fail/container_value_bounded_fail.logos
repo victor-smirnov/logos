@@ -1,0 +1,10 @@
+// ADR 0027 S5(b) — `value` takes the one word `unbounded`.
+package test;
+
+use logos.lcm.canon.container_item;
+
+container Docs { kind ordered_map; entry { key: u64, val: str } value bounded; measure max(key); }
+
+fn main() -> i32 {
+    return 0i32;
+}

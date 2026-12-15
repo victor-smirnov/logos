@@ -15,6 +15,7 @@ use logos.mem.pkd.ssrle;
 use logos.mem.collections.vec;
 use logos.mem.string;
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.lang.result;
 use logos.lang.panic;
 use logos.std.io;
@@ -31,7 +32,7 @@ fn mm_datum(key: u64, vals: i64, tag: u8) -> LeafBatchDatum {
     let mut cv: DatumCol = datum_col_new();
     let mut i: i64 = 0i64;
     while i < vals {
-        let mut vb: Vec<u8> = vec_new::<u8>();
+        let mut vb: Vec<u8> = Vec::<u8>::new();
         vb.push(tag);
         vb.push(i as u8);
         cv.spans.push_span(vb.as_slice());
@@ -49,7 +50,7 @@ fn mm_set_datum(vals: i64, tag: u8) -> LeafBatchDatum {
     let mut cv: DatumCol = datum_col_new();
     let mut i: i64 = 0i64;
     while i < vals {
-        let mut vb: Vec<u8> = vec_new::<u8>();
+        let mut vb: Vec<u8> = Vec::<u8>::new();
         vb.push(tag);
         vb.push((0x10i64 + i) as u8);
         vb.push(i as u8);
@@ -78,10 +79,10 @@ unsafe fn mm_agree(x: *mut PkdAlloc, y: *mut PkdAlloc) -> bool {
         let sx: &[u8] = vx.row_span(0u32, 0u32, r);
         let sy: &[u8] = vy.row_span(0u32, 0u32, r);
         if sx.len() != sy.len() { return false; }
-        let mut b: i64 = 0i64;
+        let mut b: usize = 0;
         while b < sx.len() {
             if sx[b] != sy[b] { return false; }
-            b = b + 1i64;
+            b = b + 1;
         }
         r = r + 1u64;
     }
@@ -103,10 +104,10 @@ fn run_all() -> i32 {
         sch.streams.push(sd_fse(8u32, true));
         sch.streams.push(sd_vle());
         sch.streams.push(sd_ssrle(2u32));
-        let ma: *mut u8 = alloc(4096i64);
+        let ma: *mut u8 = alloc(Layout::from_size_align_unchecked(4096, 8));
         let ka: *mut PkdAlloc = pkd_format(ma, 4096u32, 3u32);
         alg_fmt_node(ka, &sch);
-        let mb: *mut u8 = alloc(4096i64);
+        let mb: *mut u8 = alloc(Layout::from_size_align_unchecked(4096, 8));
         let ib: *mut PkdAlloc = pkd_format(mb, 4096u32, 3u32);
         alg_fmt_node(ib, &sch);
 
@@ -148,17 +149,17 @@ fn run_all() -> i32 {
         if !FmK_entry_del(ka, 0u64, &mm_set_datum(0i64, 0u8)) { return 10i32; }
         if !alg_entry_del(ib, &sch, 0u64) { return 11i32; }
         if !mm_agree(ka, ib) { return 12i32; }
-        dealloc(ma);
-        dealloc(mb);
+        dealloc(ma, Layout::from_size_align_unchecked(4096, 8));
+        dealloc(mb, Layout::from_size_align_unchecked(4096, 8));
 
         // ── the fused WITH_ENTRY quad on the FSE map shape ──
         let mut msch: NodeSchema = node_schema_new();
         msch.streams.push(sd_fse(8u32, true));
         msch.streams.push(sd_fse(8u32, false));
-        let mc: *mut u8 = alloc(4096i64);
+        let mc: *mut u8 = alloc(Layout::from_size_align_unchecked(4096, 8));
         let kc: *mut PkdAlloc = pkd_format(mc, 4096u32, 2u32);
         alg_fmt_node(kc, &msch);
-        let md: *mut u8 = alloc(4096i64);
+        let md: *mut u8 = alloc(Layout::from_size_align_unchecked(4096, 8));
         let id: *mut PkdAlloc = pkd_format(md, 4096u32, 2u32);
         alg_fmt_node(id, &msch);
 
@@ -224,8 +225,8 @@ fn run_all() -> i32 {
             if kx.get(0u32, 0u64) != 20u64 { return 24i32; }
             if vx.get(0u32, 0u64) != 999u64 { return 25i32; }
         }
-        dealloc(mc);
-        dealloc(md);
+        dealloc(mc, Layout::from_size_align_unchecked(4096, 8));
+        dealloc(md, Layout::from_size_align_unchecked(4096, 8));
     }
     return 0i32;
 }

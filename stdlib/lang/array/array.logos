@@ -13,6 +13,11 @@ package logos.lang.array;
 use logos.lang.option;
 use logos.lang.iter;
 use logos.lang.ops;
+use logos.lang.mem;
+use logos.lang.alloc;
+use logos.lang.ptr;
+use logos.lang.clone;
+use logos.lang.slice;
 
 // ── ArrayIntoIter<T, const N> — owned-array iterator ─────────────────────
 
@@ -51,7 +56,7 @@ use logos.lang.ops;
 // `field 'a' is private`. Nameable, not buildable — which is the whole
 // property, because the leak needs a construction, not a mention.
 #[no_auto_drop]
-pub struct ArrayIntoIterBuf<T, const N: i64> {
+pub struct ArrayIntoIterBuf<T, const N: usize> {
     /// The array being consumed. Elements `[0, idx)` have been yielded and are
     /// owned by the consumer; `[idx, N)` are still owned by the iterator.
     a: [T; N],
@@ -59,22 +64,22 @@ pub struct ArrayIntoIterBuf<T, const N: i64> {
 
 /// Owned-array iterator; yields the elements of `[T; N]` by value.
 /// On drop, the un-yielded tail `[idx, N)` is dropped and nothing else is.
-pub struct ArrayIntoIter<T, const N: i64> {
+pub struct ArrayIntoIter<T, const N: usize> {
     /// The array being consumed (drop-glue-suppressed; see `Drop` below).
     pub buf: ArrayIntoIterBuf<T, N>,
     /// Index of the next element to yield.
-    pub idx: i64,
+    pub idx: usize,
 }
 
 /// Converts an owned `[T; N]` array into an iterator that yields its elements by value.
-pub fn array_into_iter<T, const N: i64>(buf: [T; N]) -> ArrayIntoIter<T, N> {
+pub fn array_into_iter<T, const N: usize>(buf: [T; N]) -> ArrayIntoIter<T, N> {
     return ArrayIntoIter::<T, N> {
         buf: ArrayIntoIterBuf::<T, N> { a: buf },
-        idx: 0i64,
+        idx: 0,
     };
 }
 
-impl<T, const N: i64> Drop for ArrayIntoIter<T, N> {
+impl<T, const N: usize> Drop for ArrayIntoIter<T, N> {
     fn drop(self: &mut ArrayIntoIter<T, N>) {
         // BOTH DIRECTIONS. Exactly the un-yielded tail: `[0, idx)` already
         // belongs to the consumer (dropping it here would be the double free
@@ -83,18 +88,19 @@ impl<T, const N: i64> Drop for ArrayIntoIter<T, N> {
         // walk idempotent if the destructor is ever reached twice.
         unsafe {
             let base: *const T = (&self.buf.a) as *const T;
-            let mut i: i64 = self.idx;
+            let mut i: usize = self.idx;
             while i < N {
                 let _tail: T = base[i];   // move-and-drop on scope exit
-                i = i + 1i64;
+                i = i + 1;
             }
             self.idx = N;
         }
     }
 }
 
-impl<T, const N: i64> Iterator for ArrayIntoIter<T, N> {
+impl<T, const N: usize> Iterator for ArrayIntoIter<T, N> {
     type Item = T;
+    fn size_hint(&self) -> (usize, Option<usize>) { let n: usize = self.len(); return (n, Option::Some(n)); }
     fn next(self: &mut ArrayIntoIter<T, N>) -> Option<T> {
         if self.idx >= N { return Option::<T>::None; }
         // Move the element out via a raw-pointer read (Rust's array IntoIter
@@ -105,20 +111,46 @@ impl<T, const N: i64> Iterator for ArrayIntoIter<T, N> {
         unsafe {
             let base: *const T = (&self.buf.a) as *const T;
             let v: T = base[self.idx];
-            self.idx = self.idx + 1i64;
+            self.idx = self.idx + 1;
             return Option::<T>::Some(v);
         }
     }
 }
 
-impl<T, const N: i64> ExactSizeIterator for ArrayIntoIter<T, N> {
-    fn len(&self) -> i64 {
-        if self.idx >= N { return 0i64; }
+impl<T, const N: usize> ExactSizeIterator for ArrayIntoIter<T, N> {
+    fn len(&self) -> usize {
+        if self.idx >= N { return 0; }
         return N - self.idx;
     }
 }
 
-impl<T, const N: i64> FusedIterator for ArrayIntoIter<T, N> {}
+impl<T, const N: usize> FusedIterator for ArrayIntoIter<T, N> {}
+
+impl<T, const N: usize> ArrayIntoIter<T, N> {
+    /// The elements not yet yielded (Rust's `array::IntoIter::as_slice`).
+    pub fn as_slice(&self) -> &[T] {
+        unsafe {
+            let base: *const T = (&self.buf.a) as *const T;
+            return slice_from_raw::<T>(&base[self.idx] as *const T, N - self.idx);
+        }
+    }
+}
+
+// Rust's `impl<T: Clone, const N: usize> Clone for array::IntoIter<T, N>`: the remaining elements' clones.
+impl<T: Clone, const N: usize> Clone for ArrayIntoIter<T, N> {
+    fn clone(&self) -> ArrayIntoIter<T, N> {
+        unsafe {
+            // The slots before `idx` belong to neither iterator (Drop walks `[idx, N)` only),
+            // so the bitwise copy there is inert; every slot from `idx` gets a clone.
+            let mut out: ArrayIntoIter<T, N> = read::<ArrayIntoIter<T, N>>(self as *const ArrayIntoIter<T, N>);
+            let src: *const T = (&self.buf.a) as *const T;
+            let dst: *mut T = (&mut out.buf.a) as *mut [T; N] as *mut T;
+            let mut i: usize = self.idx;
+            while i < N { write::<T>(&mut dst[i] as *mut T, src[i].clone()); i = i + 1; }
+            return out;
+        }
+    }
+}
 
 // ── from_ref / from_mut ─────────────────────────────────────────────────
 //
@@ -144,8 +176,37 @@ pub fn array_from_mut<T>(t: &mut T) -> &mut [T; 1] {
 
 // `for x in arr` (Rust's array IntoIterator): the owned array yields its
 // elements by value (`&arr` / `&mut arr`: lang.slice).
-impl<T, const N: i64> IntoIterator for [T; N] {
+impl<T, const N: usize> IntoIterator for [T; N] {
     type Item = T;
     type IntoIter = ArrayIntoIter<T, N>;
     fn into_iter(self: [T; N]) -> ArrayIntoIter<T, N> { return array_into_iter::<T, N>(self); }
+}
+
+// ── map: Rust's inherent `[T; N]::map` ──────────────────────────────────
+//
+// Logos has no inherent impl on a primitive type, so the method lives on a
+// trait the prelude brings into scope: `[1, 2].map(|x| x * 2)` reads as in
+// Rust. Each element moves out of the source exactly once (through
+// `ArrayIntoIter`, which owns the elements not yet taken), and each result is
+// written into storage that is read out whole as the new array; the storage
+// is freed without dropping, since its elements moved into the result.
+
+/// Rust's `[T; N]::map`: an array of `f` applied to each element, in order.
+pub trait ArrayMap<T, const N: usize> {
+    fn map<U, F: FnMut(T) -> U>(self, f: F) -> [U; N];
+}
+
+impl<T, const N: usize> ArrayMap<T, N> for [T; N] {
+    fn map<U, F: FnMut(T) -> U>(self: [T; N], mut f: F) -> [U; N] {
+        let buf: *mut U = unsafe { alloc(Layout::new::<[U; N]>()) } as *mut U;
+        let mut it = array_into_iter::<T, N>(self);
+        let mut i: usize = 0;
+        while let Some(x) = it.next() {
+            unsafe { write(buf.add(i), f(x)); }
+            i = i + 1;
+        }
+        let out: [U; N] = unsafe { read(buf as *const [U; N]) };
+        unsafe { dealloc(buf as *mut u8, Layout::new::<[U; N]>()); }
+        return out;
+    }
 }

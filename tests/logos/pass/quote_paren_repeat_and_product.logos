@@ -1,0 +1,57 @@
+// Quote grammar: `#(a) * #(b)` is a product, and `( #(#xs),* )` is Rust's
+// `( $($x),* )` — `()` for no item, the item itself for one, a tuple for two or
+// more; `( #(#xs),*, )` stays a tuple for any count. The squeue rows
+// quote_antiquote_times_antiquote_refused / quote_paren_repeat_tuple_refused
+// closed with this fixture. Every claim exits with its own code.
+package quote_paren_repeat_and_product;
+use logos.std.compiler.metaprog;
+use logos.mem.collections.vec;
+
+fn items(n: i64) -> Vec<ExprBlob> {
+    let mut xs: Vec<ExprBlob> = Vec::<ExprBlob>::new();
+    if n > 0 { xs.push(quote_expr! { 5i64 }); }
+    if n > 1 { xs.push(quote_expr! { 20i64 }); }
+    if n > 2 { xs.push(quote_expr! { 300i64 }); }
+    return xs;
+}
+
+#[metaprog_handler("ex")]
+fn ex_hook(t: u32) -> () {
+    let a: ExprBlob = quote_expr! { 6i64 };
+    let b: ExprBlob = quote_expr! { 7i64 };
+    let p2: ExprBlob = quote_expr! { #(a) * #(b) };
+    let p3: ExprBlob = quote_expr! { #(a) * 2i64 * #(b) };
+    let x0: Vec<ExprBlob> = items(0);
+    let x1: Vec<ExprBlob> = items(1);
+    let x2: Vec<ExprBlob> = items(2);
+    let x3: Vec<ExprBlob> = items(3);
+    let t0: ExprBlob = quote_expr! { ( #(#x0),* ) };
+    let t1: ExprBlob = quote_expr! { ( #(#x1),* ) + 1i64 };
+    let t2: ExprBlob = quote_expr! { ( #(#x2),* ).1 };
+    let t3: ExprBlob = quote_expr! { ( #(#x3),* ).2 };
+    let k1: ExprBlob = quote_expr! { ( #(#x1),*, ).0 };
+    let blob: QuoteItemBlob = quote_item! {
+        fn got_p2() -> i64 { return #(p2); }
+        fn got_p3() -> i64 { return #(p3); }
+        fn got_t0() -> () { return #(t0); }
+        fn got_t1() -> i64 { return #(t1); }
+        fn got_t2() -> i64 { return #(t2); }
+        fn got_t3() -> i64 { return #(t3); }
+        fn got_k1() -> i64 { return #(k1); }
+    };
+    unsafe { logos_emit_item_blob_subst(&blob); }
+    return;
+}
+#[ex]
+struct Anchor;
+
+fn main() -> i32 {
+    if got_p2() != 42i64 { return 1; }
+    if got_p3() != 84i64 { return 2; }
+    let u: () = got_t0();
+    if got_t1() != 6i64 { return 3; }
+    if got_t2() != 20i64 { return 4; }
+    if got_t3() != 300i64 { return 5; }
+    if got_k1() != 5i64 { return 6; }
+    return 0;
+}

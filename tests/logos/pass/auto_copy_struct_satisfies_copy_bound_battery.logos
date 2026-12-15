@@ -1,0 +1,18 @@
+// A `T: Copy` bound at A16 auto-Copy types: a plain struct, a nested one with a tuple and a `&str`, a generic instance
+// `G<i64>` (Copy exactly when its fields at the arguments are, as a move judges it), a payload-free enum. rustc (derive):
+// 6 16 4 7 q 10 3 true.
+package auto_copy_struct_satisfies_copy_bound_battery;
+use logos.std.fmt;
+struct P { x: i64, y: i32 }
+struct Q { p: P, t: (u8, bool), r: &'static str }
+struct G<T> { v: T }
+enum E { A, B }
+fn dup<T: Copy>(t: T) -> (T, T) { return (t, t); }
+fn main() {
+    let (a, b) = dup(P { x: 3, y: 4 });
+    let (c, d) = dup(Q { p: P { x: 1, y: 2 }, t: (7u8, true), r: "q" });
+    let (g, h) = dup(G { v: 5i64 });
+    let (e, f) = dup(E::B);
+    let m = match e { E::A => 0, E::B => 1 } + match f { E::A => 0, E::B => 2 };
+    println!("{} {} {} {} {} {} {} {}", a.x + b.x, a.y * b.y, c.p.y + d.p.y, c.t.0, d.r, g.v + h.v, m, c.t.1);
+}

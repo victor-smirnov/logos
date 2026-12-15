@@ -1,0 +1,6 @@
+// Control of let_annotation_elided_region_inferred: the annotation's inferred region is the local
+// String's, which does not reach a `&'static str` field (rustc 1.98.1 E0597).
+package let_annotation_local_borrow_to_static_fail;
+use logos.mem.string;
+struct C { n: &'static str }
+fn main() -> i32 { let o = String::from("x"); let s: &str = o.as_str(); let c = C { n: s }; return c.n.len() as i32; }

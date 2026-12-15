@@ -1,0 +1,8 @@
+// ADR 0048 R11.2 — Canon: a statistic column is an integer (its key must preserve the order).
+package test;
+
+use logos.lcm.canon.container_item;
+
+container V { kind vector; entry { val: f64 } statistics (val); }
+
+fn main() -> i32 { return 0i32; }

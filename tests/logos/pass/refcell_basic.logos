@@ -4,7 +4,7 @@ package refcell_basic_test;
 use logos.lang.cell;
 use logos.lang.result;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let c = RefCell::new(10i32);
 
     // try_borrow succeeds when unborrowed; guard Drop fires at arm end.
@@ -62,4 +62,4 @@ unsafe fn main() -> i32 {
     if inner != 123 { return 10; }
 
     return 42;
-}
+} }

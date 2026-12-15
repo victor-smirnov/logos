@@ -1,0 +1,77 @@
+// The admit twins of tests/logos/fail/tparam_rigid_*_fail: every position and depth with the
+// types agreeing, plus inference holes (`None`, `Vec::new()`, an inferred callee parameter) and
+// projections an equality bound (or a subtrait's) fixes. rustc 1.98.1: exit and stdout below.
+package tparam_rigid_admits;
+use logos.lang.iter;
+use logos.std.fmt;
+struct S<T> { a: T, b: i64 }
+struct W<T> { a: Option<T> }
+impl<T> W<T> {
+    fn put(&mut self, x: Option<T>) { self.a = x; }
+    fn g(&mut self, v: Option<T>) { self.put(v); }
+    fn set(&mut self, v: Option<T>) { self.a = v; }
+    fn mk(v: Option<T>) -> W<T> { return W { a: v }; }
+}
+fn h<T>(x: Option<T>) -> i64 { return match x { Some(_) => 10, None => 20 }; }
+fn r_ret<T>(v: Option<T>) -> Option<T> { return v; }
+fn r_tail<T>(v: Option<T>) -> Option<T> { v }
+fn r_let<T>(v: Option<T>) -> i64 { let x: Option<T> = v; return h(x); }
+fn r_call<T>(v: Option<T>) -> i64 { return h::<T>(v); }
+fn r_field<T>(v: Option<T>) -> W<T> { return W::<T> { a: v }; }
+fn r_assign<T>(v: Option<T>, mut x: Option<T>) -> Option<T> { x = v; return x; }
+fn r_match<T>(c: bool, a: Option<T>, b: Option<T>) -> Option<T> { let r = match c { true => a, false => b }; return r; }
+fn r_if<T>(c: bool, a: Option<T>, b: Option<T>) -> Option<T> { let r = if c { a } else { b }; return r; }
+fn r_vec<T>(v: Vec<T>) -> Vec<T> { return v; }
+fn r_box<T>(v: Box<T>) -> Box<T> { return v; }
+fn r_result<T>(v: Result<T, i64>) -> Result<T, i64> { return v; }
+fn r_user<T>(t: T) -> S<T> { let s = S { a: t, b: 2 }; return s; }
+fn r_nested<T>(v: Option<Option<T>>) -> Option<Option<T>> { return v; }
+fn r_vecopt<T>(v: Vec<Option<T>>) -> Vec<Option<T>> { return v; }
+fn r_refopt<T>(v: &Option<T>) -> &Option<T> { return v; }
+fn r_arropt<T>(v: [Option<T>; 1]) -> [Option<T>; 1] { return v; }
+fn r_tupopt<T>(v: (Option<T>, i64)) -> (Option<T>, i64) { return v; }
+fn r_other<T, U>(v: Option<U>) -> Option<U> { return v; }
+fn r_none<T>() -> Option<T> { let x = None; return x; }
+fn r_vecnew<T>() -> Vec<T> { let v = Vec::new(); return v; }
+fn r_inferred_call<T>(v: Option<i64>) -> i64 { return h(v); }
+fn r_proj<I: Iterator<Item = T>, T>(mut i: I) -> Option<T> { return i.next(); }
+fn r_projsuper<I: DoubleEndedIterator<Item = T>, T>(mut i: I) -> Option<T> { return i.next(); }
+fn r_projvec<I: Iterator<Item = T>, T>(mut i: I) -> Vec<T> { let mut o = Vec::new(); match i.next() { Some(x) => o.push(x), None => {} } return o; }
+fn some(n: i64) -> Option<i64> { return Some(n); }
+fn val(o: Option<i64>) -> i64 { return match o { Some(n) => n, None => 0 }; }
+fn main() -> i32 {
+    let mut s: i64 = 0;
+    s = s + val(r_ret(some(1)));
+    s = s + val(r_tail(some(2)));
+    s = s + r_let(some(3));
+    s = s + r_call(some(4));
+    s = s + val(r_field(some(5)).a);
+    s = s + val(r_assign(some(6), None));
+    s = s + val(r_match(false, None, some(7)));
+    s = s + val(r_if(false, None, some(8)));
+    let mut w: W<i64> = W::<i64>::mk(None);
+    w.g(some(9));
+    s = s + val(w.a);
+    w.set(some(10));
+    s = s + val(w.a);
+    s = s + r_vec(vec![11i64])[0];
+    s = s + *r_box(Box::new(12i64));
+    s = s + match r_result::<i64>(Ok(13)) { Ok(n) => n, Err(_) => 0 };
+    s = s + r_user(14i64).a;
+    s = s + match r_nested(Some(some(15))) { Some(o) => val(o), None => 0 };
+    s = s + val(r_vecopt(vec![some(16)])[0]);
+    let o = some(17);
+    s = s + val(*r_refopt(&o));
+    s = s + val(r_arropt([some(18)])[0]);
+    s = s + val(r_tupopt((some(19), 0)).0);
+    s = s + val(r_other::<bool, i64>(some(20)));
+    s = s + val(r_none::<i64>());
+    s = s + r_vecnew::<i64>().len() as i64;
+    s = s + r_inferred_call::<bool>(some(21));
+    let v: Vec<i64> = vec![22, 23];
+    s = s + val(r_proj(v.clone().into_iter()));
+    s = s + val(r_projsuper(v.clone().into_iter()));
+    s = s + r_projvec(v.into_iter())[0];
+    println!("{}", s);
+    return (s % 200) as i32;
+}

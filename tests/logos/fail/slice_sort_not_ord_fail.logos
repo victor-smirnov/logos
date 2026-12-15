@@ -1,0 +1,4 @@
+// `a.sort()` over `[f64; 2]`: `sort` needs `T: Ord`. rustc 1.98.1: E0277.
+package slice_sort_not_ord_fail;
+use logos.mem.boxed;
+fn main() -> i32 { let mut a: [f64; 2] = [2.0, 1.0]; a.sort(); return 0; }

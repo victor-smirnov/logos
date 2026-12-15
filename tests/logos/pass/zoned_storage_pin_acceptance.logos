@@ -21,7 +21,7 @@ use logos.lang.writ.wstatic;
 // exercises the PIN mechanics, not Writ reads).
 struct WritView<'a> {
     base: *const u8,
-    size: u64,
+    size: u64, _t: PhantomData<&'a ()>,
 }
 
 extern fn malloc(n: i64) -> *mut u8;
@@ -68,7 +68,7 @@ struct Handle {
 
 impl Handle {
     fn view<'a>(self: &'a Handle) -> WritView<'a> {
-        return WritView { base: self.pin.base(), size: self.pin.size() };
+        return WritView { base: self.pin.base(), size: self.pin.size(), _t: PhantomData {} };
     }
 }
 
@@ -78,12 +78,12 @@ struct Storage {
 }
 
 impl Storage {
-    fn get(&self, i: i64) -> Handle {
+    fn get(&self, i: usize) -> Handle {
         return Handle { pin: self.blocks.borrow(i).clone() };   // share the pin
     }
     // Evict: drop Storage's own Rc for block i. Frees the memory ONLY if no
     // client handle still pins it (strong count must reach 0).
-    fn evict(&mut self, i: i64) {
+    fn evict(&mut self, i: usize) {
         let dropped: Rc<dyn Resident> = self.blocks.remove(i);
         // `dropped` drops at end of scope → strong--.
     }

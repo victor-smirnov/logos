@@ -1,0 +1,24 @@
+// an owning `Box<Dst>` with a field moved out cannot be borrowed whole. rustc 1.98.1: E0382.
+// Found by the battery of squeue box_dst_field_move_out_refused / dst_field_closure_capture_whole_refused (closed).
+package box_dst_partially_moved_borrow_fail;
+use logos.mem.boxed; use logos.std.fmt;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+impl Drop for D { fn drop(&mut self) { println!("dropD {}", self.k); } }
+struct N { v: i64 }
+impl Drop for N { fn drop(&mut self) { println!("dropN {}", self.v); } }
+struct S<T: ?Sized> { a: i64, n: N, t: T }
+struct M<T: ?Sized> { s: N, u: N, t: T }
+struct P { x: N, y: N }
+struct M2<T: ?Sized> { p: P, t: T }
+struct C<T: ?Sized> { a: i64, b: i64, t: T }
+fn mks(v: i64) -> Box<S<[i64]>> { let b: Box<S<[i64]>> = Box::new(S { a: v, n: N { v: v }, t: [1i64, 2, 3] }); return b; }
+fn mkd(v: i64) -> Box<S<dyn Tr>> { return Box::new(S { a: v, n: N { v: v }, t: D { k: v + 100 } }); }
+fn mkn(v: i64) -> Box<S<[N]>> { let b: Box<S<[N]>> = Box::new(S { a: v, n: N { v: v }, t: [N { v: 7 }, N { v: 8 }] }); return b; }
+fn mmd() -> Box<M<dyn Tr>> { return Box::new(M { s: N { v: 1 }, u: N { v: 2 }, t: D { k: 3 } }); }
+fn mms() -> Box<M<[N]>> { let b: Box<M<[N]>> = Box::new(M { s: N { v: 1 }, u: N { v: 2 }, t: [N { v: 7 }, N { v: 8 }] }); return b; }
+fn mcd() -> Box<C<dyn Tr>> { return Box::new(C { a: 4, b: 5, t: D { k: 3 } }); }
+fn mcs() -> Box<C<[i64]>> { let b: Box<C<[i64]>> = Box::new(C { a: 4, b: 5, t: [1i64, 2, 3] }); return b; }
+fn run() -> i32 { let q = mmd(); let b = q.s; let r = &q; return 0; }
+fn main() -> i32 { return run(); }

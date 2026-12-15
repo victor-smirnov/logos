@@ -1,1 +1,1 @@
-compound assignment to 'x': type mismatch
+compound assignment to 'x': cannot add-assign `bool` to `i32` (E0277)

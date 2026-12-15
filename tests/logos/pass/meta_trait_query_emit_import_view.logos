@@ -34,10 +34,10 @@ pub struct Plain { pub a: i32, }
 #[metaprog_handler("mtqiv")]
 fn mtqiv_hook(target_offset: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
     let item: WAny = view.node_at(target_offset);
     let name: SView = view.ast_node_name(item);
-    if name.len == (0 as u64) { return; }
+    if name.len() == (0 as u64) { return; }
 
     // CHUNK A — the emitted module DOES import the trait.
     let mut ea: Emitter = Emitter::new();
@@ -59,7 +59,7 @@ fn mtqiv_hook(target_offset: u32) -> () {
 #[mtqiv]
 pub struct Anchor { pub z: i32, }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     printi("iv_with_yes=%d\n",    iv_with_yes());
     printi("iv_with_no=%d\n",     iv_with_no());
     printi("iv_without_yes=%d\n", iv_without_yes());
@@ -70,4 +70,4 @@ unsafe fn main() -> i32 {
     if iv_with_yes()    != 1i32 { return 51; }
     if iv_with_no()     != 0i32 { return 52; }
     return 0i32;
-}
+} }

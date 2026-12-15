@@ -1,7 +1,8 @@
-# ⚠ GENERATED FROM THE GITHUB ISSUES — DO NOT EDIT BY HAND.
-# The issues are the source of truth (2026-09-17). Regenerate with
-#   scripts/issues-to-ledger.py --list backlog --write
-# and check for drift with `--check`. A hand edit here is lost at the next pull.
+# ⚠ HAND-MAINTAINED (the public issues are frozen; User: keep the
+# ledger instead of issues, sync later). Edit the rows, record each edit in
+# tests/logos/ledger_issue_sync.pending, then
+#   scripts/issues-to-ledger.py --list backlog --restamp
+# `--write` (a pull from the issues) refuses while that file lists edits.
 
 # unrowed_backlog.ledger — FINDINGS THAT ARE NOT YET ROWS, AND WHAT EACH NEEDS TO BECOME ONE.
 #
@@ -53,7 +54,7 @@ lt_turbofish_absent        defect     2  tests/imported/admit/regions/multiple-s
     # the invariant form is a re-port (it is not — it substitutes the construct) or its own
     # finding, and if the latter, write it as a native fixture with its own root.
 
-const_expr_array_len_absent defect     1  tests/imported/admit/lifetimes/issue-64173-unused-lifetimes
+const_expr_array_len_absent defect     1  tests/imported/fail/lifetimes/issue-64173-unused-lifetimes
     # 2026-09-07 — MISSING FEATURE, blocking a re-port. An array length must be a literal:
     # `struct Foo<'s> { array: [i64; size_of_t::<i64>()] }` reports "syntax error near
     # 'struct'". Upstream's test is `[(); size_of::<&Self>()]` / `[(); foo::<&'a ()>()]`,
@@ -308,44 +309,6 @@ e0713_mutref_past_destructor_needs_a_new_carrier carrier 2 tests/imported/fail/n
     # only two observations of another. A row's program is its instrument, and a stronger
     # rule upstream of it can silently retire the instrument while leaving the defect.
 
-dyn_vtable_bare_key_miscompile  defect     2  src/compiler/mlir_gen_dyn.cpp:962,982
-    # 2026-09-11 — A CONFIRMED MISCOMPILE WITH NO ROW, BECAUSE ITS CARRIER CANNOT BE
-    # WRITTEN UNDER THE CURRENT GATE. `dyn_vtable_methods_` keys on
-    # `td.name() + "::" + ib.target_type()` — BARE — while the LIR carries
-    # `ImplView::identity_trait()`. Measured by census over 4342 compiles:
-    # 7 413 092 registrations, 413 603 DUPLICATE KEYS (5.58%; 5.80% on the 5288-file
-    # population a day earlier, so the ratio is stable). A duplicate key overwrites a
-    # vtable's method vector with a different one.
-    # ⚠ CORRECTED 2026-09-11, and the correction is mine: "no multi-module carrier
-    # exists" was FALSE OF THE TREE and true only of `soundness_queue_gate.sh`, which
-    # compiles ONE FILE. The corpus already carries the scaffolding —
-    # `tests/logos/trait_ident_chain/{lhom,hmid}` with `.module` manifests, wired by
-    # `LOCAL_TRAIT_IDENT_CHAIN_USERS`, and its consumer `pass/trait_ident_pkg_chain`
-    # exists for THIS VERY CLASS: "the consumer links both and must NOT see lhom's
-    # `Hash` impls through the bare registry slot". Also present: `coex_from_a/b` (two
-    # modules both declaring `widgets::Widget`) and the G156-1 `cross_pkg_*` set.
-    # So the carrier belongs in the ORDINARY pass/fail corpus, not in the soundness
-    # queue, and the same goes for the `type_aliases_` cross-package read of
-    # 2026-09-11i. ⚠ A "cannot be written" recorded without grepping the tree is a
-    # claim about my attention, not about the tree.
-    # ⚠ NOT a row moved and not a defect closed: the defect is measured and standing.
-    # ⚠ 2026-09-11, CARRIER WRITTEN AND RED — `tests/logos/pass/coex_dyn_bare_key`, on
-    # the EXISTING `coex` mechanism (one module, two packages, `coex_binary`, a GLOB),
-    # 12 lines appended to each of `coex/{alpha,beta}.logos` and one word of cmake.
-    # On the unmodified compiler at build hash cccc3157d76a7856: `beta_dyn_mark=1005`,
-    # rc 11, expected 0 — beta dispatched through ALPHA's method. The 09-10g scratch
-    # repro on today's binary loses the OPPOSITE side (`alpha=2005`), so which
-    # registration wins the key is collection order: EVERY first-wins repair is this
-    # defect with a different victim, now measured in both directions and not argued.
-    # ⚠ THE ENTRY IS STILL NOT A ROW, AND WHAT IT NEEDS HAS CHANGED: not a carrier
-    # (it has one) but a decision on the SECOND repair arm — key the registration on
-    # the QUALIFIED target (`ImplView::target_typeref` -> `concrete_struct_name`, the
-    # `$M`-spelling `ensure_vtable_global` ALREADY probes first), additive at
-    # mlir_gen_dyn.cpp:962/982. It closes the cross-package half only; the 834
-    # `rekey.diff` events of 09-10g collide on the TRAIT axis with the same target
-    # and still need the trait-plane change. The number that partitions them is one
-    # bucket on 09-10g's own probe (do the two registrations' `concrete_struct_name`
-    # differ?) and has NOT been run. See PROBES.md 2026-09-11 §5.
 
 typeof_proj_second_fn_round_order  defect  1  probes /home/logos/sandbox/deem-measure-2026-09-17-2zKwKf/logos/{m3_run_byvalue,v5_inline_keys}
     # 2026-09-17 — TWO projection-typed fns in ONE module make the FIRST one fail sema:
@@ -409,8 +372,8 @@ stream_plane_batch_region_unnamed  defect  2  ADR 0028 blocker, priced 2026-09-2
     # the alias (`pub type RowsBatch<'a, R> = &'a [R];`) makes EVERY mention of it
     # require a lifetime argument, which forces `'a` into every enclosing signature and
     # type — `Buffer<R>`, `WritWalk`, `DeltaBatch<R>` and their users in turn. 37 alias
-    # mentions and 64 `SliceStream` mentions across stdlib/lang/stream, stdlib/mem/stream,
-    # stdlib/mem/wql/{writ_graph,params,rexpr_walk}. A first attempt was made and
+    # mentions and 64 `SliceStream` mentions across stdlib/lang/stream, stdlib/mem/core/stream,
+    # stdlib/mem/core/wql/writ_graph, stdlib/mem/wql/{params,rexpr_walk}. A first attempt was made and
     # REVERTED at the first build: the shape is mechanical but it cascades, and a
     # half-threaded region is worse than none.
     # WHAT IT NEEDS TO BECOME A ROUND: thread `'a` through the stream plane in one pass,
@@ -439,7 +402,7 @@ e0106_hidden_result_regions  defect  2  ADR 0028 — E0106 does not see a HIDDEN
     # and every call through it falls back to "?", which matches every source.
     # ORDER: align an ADT's region LAYOUT between declaration and instance; then
     # E0106 over hidden result regions; then `QFn` names its two and the laundering
-    # in stdlib/mem/deem/tpl.logos comes out.
+    # in stdlib/mem/wql/deem/tpl.logos comes out.
 
 e0373_closure_may_outlive_borrowed_local 2026-09-22 diagnostics tests/imported/fail/regions/regions-nested-fns
 
@@ -453,5 +416,29 @@ fnptr_coercion_not_general_enough_admitted 2026-09-23 types tests/logos/fail/bc_
 
 boxed_dyn_drop_is_not_a_use_of_its_region 2026-09-23 borrow-check tests/logos/pass/bc_d1r2_dyn_erasure_admits
 
-# TOTAL 26
-# SYNC-HASH d77391361465f5241cc7fe7d5b4054a7
+
+emit_module_user_derive_emitted_twice  defect  1  scratch module, binary 0.81.0-preview+main-g41259ef8-dirty.caf8463c783b
+    # — a USER module built with --emit-module (depends logos-lang/mem/lcm/std) whose
+    # struct carries #[derive_partial_eq] / #[derive_debug] / #[derive_hash] fails with
+    # "duplicate function 'Pair__eq'" + "conflicting implementations ... (E0119)" from
+    # <metaprog-blob-subst>; #[derive_copy] / #[derive_default] build. The same file as a program
+    # (logosc x.logos) builds. Seen writing tests/logos/mround_dangling. Measure: how many times
+    # the dispatch appends the derive's synth doc in emit_module vs the program path.
+
+emit_module_unimported_type_resolves  defect  1  stdlib/mem with ctrmeta lacking `use logos.mem.bt.map;`, binary 0.90.0-preview+main-g79b75914c
+    # — reported by the deem session (S8 step B). Under `logosc --emit-module`, a file
+    # naming `DirEntry` (logos.mem.bt.map) WITHOUT importing that package passes sema; mlir_gen then
+    # drops `let nid = user_meta_spill(e.root)` and its dependents ("initializer produced no value",
+    # "undefined 'nid'") and exits 1. The same shape in a program is "unknown type 'DirEntry'".
+    # Suspect: a module compile resolves the name through another file's imports (cur_imports_ not
+    # the lowered body's own), so the type resolves, but to a key mlir cannot lay out. Repro: copy
+    # stdlib/mem into a scratch tree, drop that `use`, run the --emit-module command from build.ninja.
+
+link_attr_absent  feature    1  tests/logos/fail/attr_link_unsupported_fail
+    # — `#[link(name = ..)]` (also link_name / link_section / export_name)
+    # is refused as not supported (squeue link_attr_ignored_admitted). Needs a
+    # toolchain choice: logosc links executables itself (as rustc), or the build links
+    # with lld and logosc emits `.deplibs` (GNU ld ignores it).
+
+# TOTAL 28
+# SYNC-HASH df0694575b1897a3762f71dda04c8aae

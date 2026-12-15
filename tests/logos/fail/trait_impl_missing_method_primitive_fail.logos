@@ -1,0 +1,10 @@
+// An impl must declare every required trait method itself: the completeness
+// check reads THIS impl's items, so a same-named method elsewhere on the
+// target does not answer it (ADR 0030 S9b row 2; rustc: E0046).
+// Variant: a primitive target, another trait's method.
+package trait_impl_missing_method_primitive_fail;
+trait Tr { fn foo(&self) -> i32; }
+trait Other { fn foo(&self) -> i32; }
+impl Other for i32 { fn foo(&self) -> i32 { *self } }
+impl Tr for i32 {}
+fn main() -> i32 { 0 }

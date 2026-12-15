@@ -1,0 +1,26 @@
+// Indexing through more than one reference to a slice: `c[i]` with `c: &&&[T]` read, and through
+// `&mut &mut &mut [T]` written. The peeled receiver (a deref-load of the `&[T]`) was retyped to the
+// slice, and the slice's place loads nothing: one level was lost and the read took the outer pointer
+// as the {data, len} pair.
+// rustc 1.98.1 --edition 2021: prints `3578 88`, exit 82.
+package index_through_nested_refs_to_slice;
+use logos.std.fmt;
+fn main() -> i32 {
+    let a: &[i64] = &[3, 5];
+    let b: &&[i64] = &a;
+    let c: &&&[i64] = &b;
+    let w = [7i64, 8];
+    let d: &&[i64; 2] = &&w;
+    let e: &&&[i64; 2] = &d;
+    let x = b[0] * 1000 + c[1] * 100 + d[0] * 10 + e[1];
+    let mut v = [1i64, 2, 3];
+    let mut s: &mut [i64] = &mut v;
+    let mut t: &mut &mut [i64] = &mut s;
+    let m: &mut &mut &mut [i64] = &mut t;
+    m[1] = 40;
+    let r = m[1] + m[2];
+    let f = &&&&a;
+    let y = r + f[1] + v[1];
+    println!("{} {}", x, y);
+    return ((x + y) % 256) as i32;
+}

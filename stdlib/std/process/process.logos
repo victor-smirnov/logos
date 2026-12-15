@@ -5,6 +5,7 @@
 
 package logos.std.process;
 use logos.lang.mem;
+use logos.lang.alloc;
 
 use logos.std.io.pipe;
 use logos.mem.string;
@@ -12,6 +13,7 @@ use logos.lang.str;
 use logos.lang.option;
 use logos.lang.iter;
 use logos.lang.ops;
+use logos.mem.collections.vec;
 
 extern fn fork() -> i32;
 extern fn execvp(file: *const u8, argv: *const *const u8) -> i32;
@@ -21,6 +23,10 @@ extern fn dup2(oldfd: i32, newfd: i32) -> i32;
 extern fn close(fd: i32) -> i32;
 extern fn write(fd: i32, buf: *const u8, n: i64) -> i64;
 extern fn read(fd: i32, buf: *mut u8, n: i64) -> i64;
+extern fn pidfd_open(pid: i32, flags: u32) -> i32;
+extern fn poll(fds: *mut u8, nfds: u64, timeout: i32) -> i32;
+extern fn mkfifo(path: *const u8, mode: u32) -> i32;
+extern fn open(path: *const u8, flags: i32, mode: i32) -> i32;
 
 // ---- ExitStatus -------------------------------------------------------------
 
@@ -70,7 +76,7 @@ impl Child {
 
     /// Writes up to `len` bytes from `buf` to the child's stdin pipe.
     /// Returns bytes written, or -1 if stdin was not piped at spawn time.
-    pub fn write_stdin(self: &Child, buf: *const u8, len: i64) -> i64 {
+    pub unsafe fn write_stdin(self: &Child, buf: *const u8, len: i64) -> i64 {
         unsafe {
             if self.stdin < 0 { return 0 - 1 as i64; }
             return write(self.stdin, buf, len);
@@ -79,7 +85,7 @@ impl Child {
 
     /// Reads up to `len` bytes from the child's stdout pipe into `buf`.
     /// Returns bytes read (0 at EOF), or -1 if stdout was not piped at spawn time.
-    pub fn read_stdout(self: &Child, buf: *mut u8, len: i64) -> i64 {
+    pub unsafe fn read_stdout(self: &Child, buf: *mut u8, len: i64) -> i64 {
         unsafe {
             if self.stdout < 0 { return 0 - 1 as i64; }
             return read(self.stdout, buf, len);
@@ -107,6 +113,26 @@ impl Child {
         }
     }
 
+    /// The read end of the child's stdout pipe (-1 if not piped), for a poll.
+    pub fn stdout_fd(self: &Child) -> i32 { return self.stdout; }
+
+    /// A pidfd for the child (close-on-exec; readable once it exits), or -1. The caller closes it.
+    pub fn pidfd(self: &Child) -> i32 {
+        unsafe { return pidfd_open(self.pid, 0 as u32); }
+    }
+
+    /// The child's `ExitStatus` if it has exited (reaping it), else `None`. Never blocks.
+    pub fn try_wait(self: &mut Child) -> Option<ExitStatus> {
+        unsafe {
+            let mut status: i32 = 0;
+            if waitpid(self.pid, &mut status, 1) != self.pid { return Option::None; }   // WNOHANG
+            self.close_stdin();
+            self.close_stdout();
+            self.close_stderr();
+            return Option::Some(ExitStatus { raw: status });
+        }
+    }
+
     /// Blocks until the child exits and returns its `ExitStatus`.
     /// Closes any still-open stdin/stdout/stderr pipes before returning.
     pub fn wait(self: &mut Child) -> ExitStatus {
@@ -121,13 +147,70 @@ impl Child {
     }
 }
 
+// ---- waiting on several fds, fifos -------------------------------------------
+
+/// Blocks until one of `fds` is readable (or hung up) or `timeout_ms` passes (-1: no
+/// timeout); entry i says whether `fds[i]` is. All false on timeout or EINTR.
+pub fn poll_readable(fds: &Vec<i32>, timeout_ms: i32) -> Vec<bool> {
+    let n: usize = fds.length();
+    let mut pfd: Vec<i64> = Vec::<i64>::new();      // struct pollfd: fd i32, events i16, revents i16
+    let mut i: usize = 0;
+    while i < n { pfd.push((*fds.borrow(i) as i64 & 4294967295 as i64) | (1 as i64 << 32)); i = i + 1; }
+    let mut out: Vec<bool> = Vec::<bool>::new();
+    unsafe {
+        let rc: i32 = poll(pfd.as_mut_ptr() as *mut u8, n as u64, timeout_ms);
+        i = 0;
+        while i < n {
+            let revents: i64 = (*pfd.borrow(i) >> 48) & 65535 as i64;
+            out.push(rc > 0 && revents != 0 as i64);   // POLLIN, POLLHUP, POLLERR
+            i = i + 1;
+        }
+    }
+    return out;
+}
+
+/// Makes a fifo (named pipe) at `path`, mode 0600. Returns 0, or -1 on error.
+pub fn fifo_create(path: &str) -> i32 {
+    let mut c: String = String::new();
+    c.push_str(path);
+    c.push_u8(0 as u8);
+    unsafe { return if mkfifo(c.as_ptr(), 384 as u32) == 0 { 0 } else { 0 - 1 }; }
+}
+
+/// Opens the fifo at `path` read-write, non-blocking and close-on-exec (read-write so
+/// that the open never waits for a peer). Returns the fd, or -1.
+pub fn fifo_open(path: &str) -> i32 {
+    let mut c: String = String::new();
+    c.push_str(path);
+    c.push_u8(0 as u8);
+    unsafe { return open(c.as_ptr(), 2 | 2048 | 524288, 0); }   // O_RDWR | O_NONBLOCK | O_CLOEXEC
+}
+
+/// Reads one byte from a non-blocking fd: the byte, or -1 if none is there.
+pub fn fd_read_byte(fd: i32) -> i32 {
+    let mut b: [u8; 1] = [0 as u8];
+    unsafe { if read(fd, &mut b[0], 1 as i64) != 1 as i64 { return 0 - 1; } }
+    return b[0] as i32;
+}
+
+/// Writes one byte to `fd`; true when it was written.
+pub fn fd_write_byte(fd: i32, b: u8) -> bool {
+    let buf: [u8; 1] = [b];
+    unsafe { return write(fd, &buf[0], 1 as i64) == 1 as i64; }
+}
+
+/// Closes `fd`.
+pub fn fd_close(fd: i32) {
+    unsafe { close(fd); }
+}
+
 // ---- spawn ------------------------------------------------------------------
 
 /// Spawns a child process via `fork` + `execvp`.
 /// `argv` must be a null-terminated array of NUL-terminated C strings; `argv[0]` is the program.
 /// Each `pipe_*` flag redirects that child fd through a pipe held open on the returned `Child`.
 /// On fork failure returns a `Child` with pid -1; if exec fails the child exits with code 127.
-pub fn spawn(argv: *const *const u8,
+pub unsafe fn spawn(argv: *const *const u8,
              pipe_stdin: bool, pipe_stdout: bool, pipe_stderr: bool) -> Child {
     unsafe {
         // Create pipes as needed before fork.
@@ -183,7 +266,7 @@ pub fn spawn(argv: *const *const u8,
 }
 
 /// Spawns a child with no pipes; the child inherits the parent's stdio fds.
-pub fn spawn_simple(argv: *const *const u8) -> Child {
+pub unsafe fn spawn_simple(argv: *const *const u8) -> Child {
     return spawn(argv, false, false, false);
 }
 
@@ -223,7 +306,7 @@ impl Iterator for LineReader {
                         let mut s: String = String::new();
                         if line_len > 0 as i64 {
                             let p: *const u8 = (self.buf as i64 + self.head) as *const u8;
-                            s.push_bytes(p, line_len);
+                            s.push_bytes(p, line_len as usize);
                         }
                         self.head = i + 1 as i64;
                         return Option::Some(s);
@@ -236,7 +319,7 @@ impl Iterator for LineReader {
                     if rem <= 0 as i64 { return Option::None; }
                     let mut s: String = String::new();
                     let p: *const u8 = (self.buf as i64 + self.head) as *const u8;
-                    s.push_bytes(p, rem);
+                    s.push_bytes(p, rem as usize);
                     self.head = self.tail;
                     return Option::Some(s);
                 }
@@ -254,7 +337,7 @@ impl Iterator for LineReader {
                 // Grow if buffer is full (long line, no newline yet).
                 if self.tail >= self.cap {
                     let new_cap: i64 = self.cap * 2 as i64;
-                    let new_buf: *mut u8 = realloc_buf(self.buf, new_cap);
+                    let new_buf: *mut u8 = realloc(self.buf, Layout::from_size_align_unchecked(self.cap as usize, 1), new_cap as usize);
                     if new_buf == 0 as *mut u8 {
                         // Allocation failed: treat as EOF, surface what we have.
                         self.eof = true;
@@ -281,14 +364,14 @@ impl Iterator for LineReader {
 impl Drop for LineReader {
     fn drop(self: &mut LineReader) {
         if self.buf != 0 as *mut u8 {
-            unsafe { dealloc(self.buf); }
+            unsafe { dealloc(self.buf, Layout::from_size_align_unchecked(self.cap as usize, 1)); }
         }
     }
 }
 
 fn line_reader_new(fd: i32) -> LineReader {
     let cap: i64 = 4096 as i64;
-    let buf: *mut u8 = unsafe { alloc(cap) };
+    let buf: *mut u8 = unsafe { alloc(Layout::from_size_align_unchecked(cap as usize, 1)) };
     return LineReader { fd: fd, buf: buf, cap: cap, head: 0 as i64, tail: 0 as i64, eof: false };
 }
 

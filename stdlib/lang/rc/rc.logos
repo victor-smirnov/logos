@@ -6,7 +6,8 @@
 // Single allocation: the strong counter and the T value live in one
 // heap block (`RcInner<T>` — like std::make_shared's control block).
 // Layout:
-//   strong: i32
+//   strong: usize
+//   weak:   usize
 //   val:    T
 //
 // `Rc<T>` is a single fat pointer over `RcInner<T>`. Cloning and
@@ -16,11 +17,15 @@
 package logos.lang.rc;
 
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.lang.drop;
 use logos.lang.clone;
 use logos.lang.ops;
+use logos.lang.marker;
 use logos.lang.option;
 use logos.lang.result;
+use logos.lang.pin;
+use logos.lang.any;
 
 // Control block (Rust parity — `RcBox`): strong + weak counters precede the
 // value in one heap block. `weak` counts the live Weak handles PLUS one
@@ -29,14 +34,14 @@ use logos.lang.result;
 // the block alive (so `upgrade` can test liveness) WITHOUT keeping T alive —
 // this is how reference cycles are broken. The header layout MUST match
 // ArcInner's so the compiler's Rc/Arc<dyn> unsize + drop recover `val` at one
-// uniform offset (round_up(8, align(T)) — two i32 counters).
+// uniform offset (round_up(16, align(T)) — two usize counters).
 /// Heap control block for `Rc`/`Weak`: counters followed by the value, in one allocation.
 /// `val` is dropped when `strong` reaches 0; the block is freed when `weak` reaches 0.
 pub struct RcInner<T: ?Sized> {
     /// Count of live `Rc` handles; `val` is dropped when it reaches 0.
-    pub strong: i32,
+    pub strong: usize,
     /// Count of live `Weak` handles plus one implicit weak held collectively by strong handles.
-    pub weak:   i32,
+    pub weak:   usize,
     /// The stored value.
     pub val:    T,
 }
@@ -46,23 +51,28 @@ pub struct RcInner<T: ?Sized> {
 #[non_null]
 #[lang = "rc"]
 pub struct Rc<T: ?Sized> {
-    inner: *mut RcInner<T>,
+    inner: *const RcInner<T>,
 }
 
 /// Non-owning handle to an `Rc` allocation; does not keep `T` alive.
 /// `upgrade()` returns `Some(Rc)` only while a strong reference still exists, else `None`.
 /// Use to break `Rc` cycles (e.g. a child's back-pointer to its parent).
+#[non_null]
 pub struct Weak<T: ?Sized> {
-    inner: *mut RcInner<T>,
+    inner: *const RcInner<T>,
 }
+impl<T: ?Sized, U: ?Sized> DispatchFromDyn<Rc<U>> for Rc<T> {}
+impl<T: ?Sized, U: ?Sized> DispatchFromDyn<Weak<U>> for Weak<T> {}
+impl<T: ?Sized + Unsize<U>, U: ?Sized> CoerceUnsized<Rc<U>> for Rc<T> {}
+impl<T: ?Sized + Unsize<U>, U: ?Sized> CoerceUnsized<Weak<U>> for Weak<T> {}
 
 /// Creates a new `Rc<T>` owning `val` in a fresh single-block heap allocation (strong = 1).
 pub fn rc_new<T>(val: T) -> Rc<T> {
-    let p: *mut RcInner<T> = alloc(sizeof::<RcInner<T>>()) as *mut RcInner<T>;
+    let p: *mut RcInner<T> = unsafe { alloc(Layout::new::<RcInner<T>>()) } as *mut RcInner<T>;
     unsafe {
         p.strong = 1;
         p.weak   = 1;   // the implicit weak held collectively by the strong refs
-        p.val    = val;
+        logos.lang.ptr::write(&mut p.val as *mut T, val);
     }
     return Rc { inner: p };
 }
@@ -76,7 +86,7 @@ impl<T: ?Sized> Rc<T> {
     /// Returns a raw mutable pointer to the stored value.
     /// No uniqueness check (the checked form is `Rc::get_mut`); caller must ensure exclusive access.
     pub unsafe fn get_mut_raw(self: *mut Rc<T>) -> *mut T {
-        return &mut self.inner.val as *mut T;
+        return &mut (*(self.inner as *mut RcInner<T>)).val as *mut T;
     }
 
     // Reference-returning accessors. The inner block is heap-stable
@@ -91,8 +101,8 @@ impl<T: ?Sized> Rc<T> {
     }
 
     /// The number of live strong (`Rc`) handles to the allocation (Rust's `Rc::strong_count`).
-    pub fn strong_count(this: &Rc<T>) -> i64 {
-        unsafe { return this.inner.strong as i64; }
+    pub fn strong_count(this: &Rc<T>) -> usize {
+        unsafe { return this.inner.strong; }
     }
 
     /// `true` if both handles point at the same allocation (Rust's `Rc::ptr_eq`).
@@ -105,18 +115,18 @@ impl<T: ?Sized> Rc<T> {
     pub fn get_mut(this: &mut Rc<T>) -> Option<&mut T> {
         unsafe {
             if this.inner.strong != 1 || this.inner.weak != 1 { return Option::None; }
-            return Option::Some(&mut this.inner.val);
+            return Option::Some(&mut (*(this.inner as *mut RcInner<T>)).val);
         }
     }
 
     /// Returns `true` if this handle's inner pointer is null (e.g. after `drop_rc`).
-    pub unsafe fn is_null(self: *mut Rc<T>) -> bool {
-        return self.inner == 0 as *mut RcInner<T>;
+    pub unsafe fn inner_is_null(self: *mut Rc<T>) -> bool {
+        return (self.inner as *mut u8) == (0 as *mut u8);
     }
 
     /// Increments the strong count and returns a second handle to the same allocation.
     pub unsafe fn clone_rc(self: *mut Rc<T>) -> Rc<T> {
-        self.inner.strong = self.inner.strong + 1;
+        (*(self.inner as *mut RcInner<T>)).strong = self.inner.strong + 1;
         return Rc { inner: self.inner };
     }
 
@@ -131,30 +141,30 @@ impl<T: ?Sized> Rc<T> {
     }
 
     /// The number of live `Weak` handles, excluding the implicit weak (Rust's `Rc::weak_count`).
-    pub fn weak_count(this: &Rc<T>) -> i64 {
-        unsafe { return (this.inner.weak - 1) as i64; }
+    pub fn weak_count(this: &Rc<T>) -> usize {
+        unsafe { return this.inner.weak - 1; }
     }
 
     /// Decrements the strong count; at the last strong reference runs `T`'s destructor,
     /// then releases the implicit weak, freeing the block only once no `Weak` remains.
     /// Nulls this handle afterwards; a no-op on an already-null handle.
     pub unsafe fn drop_rc(self: *mut Rc<T>) {
-        if self.inner == 0 as *mut RcInner<T> { return; }
-        self.inner.strong = self.inner.strong - 1;
+        if (self.inner as *mut u8) == (0 as *mut u8) { return; }
+        (*(self.inner as *mut RcInner<T>)).strong = self.inner.strong - 1;
         if self.inner.strong == 0 {
-            logos.lang.ptr::drop_in_place((&mut self.inner.val) as *mut T);   // fires T's Drop; T may be unsized (#463)
+            logos.lang.ptr::drop_in_place((&mut (*(self.inner as *mut RcInner<T>)).val) as *mut T);   // fires T's Drop; T may be unsized (#463)
             // Release the collective implicit weak; free if it was the last.
-            self.inner.weak = self.inner.weak - 1;
+            (*(self.inner as *mut RcInner<T>)).weak = self.inner.weak - 1;
             if self.inner.weak == 0 {
-                dealloc(self.inner as *mut u8);
+                dealloc(self.inner as *mut u8, Layout::for_value_raw::<RcInner<T>>(self.inner as *const RcInner<T>));
             }
         }
-        self.inner = 0 as *mut RcInner<T>;
+        *((&mut self.inner) as *mut *const RcInner<T> as *mut *mut u8) = 0 as *mut u8;
     }
 
     /// Creates a non-owning `Weak` handle (bumps the weak count); Rust `Rc::downgrade`.
     pub unsafe fn downgrade_rc(self: *mut Rc<T>) -> Weak<T> {
-        self.inner.weak = self.inner.weak + 1;
+        (*(self.inner as *mut RcInner<T>)).weak = self.inner.weak + 1;
         return Weak { inner: self.inner };
     }
     /// Creates a non-owning `Weak` handle; safe wrapper over `downgrade_rc`.
@@ -169,17 +179,19 @@ impl<T: ?Sized> Rc<T> {
 impl<T> Rc<T> {
     /// Creates a new `Rc` owning `val` (Rust's `Rc::new`).
     pub fn new(val: T) -> Rc<T> { return rc_new::<T>(val); }
+    /// Pins a new `Rc` owning `val` (Rust's `Rc::pin`): an `Rc` never moves its value.
+    pub fn pin(val: T) -> Pin<Rc<T>> { return unsafe { Pin::new_unchecked(rc_new::<T>(val)) }; }
 
     /// The value, if this is the only strong handle; else the handle back (Rust's
     /// `Rc::try_unwrap`). Outstanding `Weak`s then fail to upgrade.
     pub fn try_unwrap(this: Rc<T>) -> Result<T, Rc<T>> {
         unsafe {
             if this.inner.strong != 1 { return Result::Err(this); }
-            let p: *mut RcInner<T> = this.inner;
+            let p: *mut RcInner<T> = this.inner as *mut RcInner<T>;
             let v: T = logos.lang.ptr::read(&p.val as *const T);
             p.strong = 0;
             p.weak = p.weak - 1;   // the implicit weak of the strong handles
-            if p.weak == 0 { dealloc(p as *mut u8); }
+            if p.weak == 0 { dealloc(p as *mut u8, Layout::new::<RcInner<T>>()); }
             logos.lang.mem::forget::<Rc<T>>(this);
             return Result::Ok(v);
         }
@@ -195,6 +207,23 @@ impl<T> Rc<T> {
     }
 }
 
+impl Rc<dyn Any> {
+    /// The handle as an `Rc<U>` when the value is a `U`, else the handle back
+    /// (Rust's `Rc::downcast`, there `<T>`). No count changes: the same
+    /// allocation, retyped. The parameter is `U`: a method's own parameter of the
+    /// name of `Rc<T>`'s is refused (E0107) — mono keys an instance's
+    /// substitution by name, so the struct's `T` would shadow it.
+    pub fn downcast<U>(self) -> Result<Rc<U>, Rc<dyn Any>> {
+        let v: &dyn Any = &*self;
+        if !v.is::<U>() { return Result::Err(self); }
+        unsafe {
+            let p: *mut RcInner<U> = self.inner as *mut RcInner<U>;
+            logos.lang.mem::forget::<Rc<dyn Any>>(self);
+            return Result::Ok(Rc::<U> { inner: p });
+        }
+    }
+}
+
 impl<T: Clone> Rc<T> {
     /// `&mut` to the value, cloning it into a fresh allocation first when other
     /// `Rc`s share it; when only `Weak`s remain, the value moves to a fresh
@@ -205,28 +234,28 @@ impl<T: Clone> Rc<T> {
                 let fresh: Rc<T> = rc_new::<T>((&this.inner.val).clone());
                 *this = fresh;
             } else if this.inner.weak != 1 {
-                let p: *mut RcInner<T> = this.inner;
+                let p: *mut RcInner<T> = this.inner as *mut RcInner<T>;
                 let v: T = logos.lang.ptr::read(&p.val as *const T);
                 p.strong = 0;
                 p.weak = p.weak - 1;   // the implicit weak; live Weaks keep the block
                 logos.lang.ptr::write(this as *mut Rc<T>, rc_new::<T>(v));
             }
-            return &mut this.inner.val;
+            return &mut (*(this.inner as *mut RcInner<T>)).val;
         }
     }
 }
 
 impl<T> Weak<T> {
     /// A `Weak` pointing at nothing: `upgrade` always returns `None` (Rust's `Weak::new`).
-    pub fn new() -> Weak<T> { return Weak { inner: 0 as *mut RcInner<T> }; }
+    pub fn new() -> Weak<T> { return Weak { inner: usize::MAX as *const RcInner<T> }; }
 }
 
 impl<T: ?Sized> Weak<T> {
     /// The number of strong handles to the allocation (0 for `Weak::new`).
-    pub fn strong_count(&self) -> i64 {
+    pub fn strong_count(&self) -> usize {
         unsafe {
-            if (self.inner as *mut u8) == (0 as *mut u8) { return 0; }
-            return self.inner.strong as i64;
+            if (self.inner as *mut u8) as usize == usize::MAX { return 0; }
+            return self.inner.strong;
         }
     }
 
@@ -235,22 +264,22 @@ impl<T: ?Sized> Weak<T> {
     pub fn upgrade(&self) -> Option<Rc<T>> {
         unsafe {
             let p: *mut Weak<T> = self as *const Weak<T> as *mut Weak<T>;
-            if p.inner == 0 as *mut RcInner<T> { return Option::<Rc<T>>::None; }
+            if (p.inner as *mut u8) as usize == usize::MAX { return Option::<Rc<T>>::None; }
             if p.inner.strong == 0 { return Option::<Rc<T>>::None; }
-            p.inner.strong = p.inner.strong + 1;
+            (*(p.inner as *mut RcInner<T>)).strong = p.inner.strong + 1;
             return Option::<Rc<T>>::Some(Rc { inner: p.inner });
         }
     }
 
     /// Decrements the weak count; frees the block once both strong and weak are exhausted
-    /// (the value was already dropped when `strong` hit zero). Nulls this handle.
+    /// (the value was already dropped when `strong` hit zero). Leaves this handle dangling.
     pub unsafe fn drop_weak(self: *mut Weak<T>) {
-        if self.inner == 0 as *mut RcInner<T> { return; }
-        self.inner.weak = self.inner.weak - 1;
+        if (self.inner as *mut u8) as usize == usize::MAX { return; }
+        (*(self.inner as *mut RcInner<T>)).weak = self.inner.weak - 1;
         if self.inner.weak == 0 {
-            dealloc(self.inner as *mut u8);
+            dealloc(self.inner as *mut u8, Layout::for_value_raw::<RcInner<T>>(self.inner as *const RcInner<T>));
         }
-        self.inner = 0 as *mut RcInner<T>;
+        *((&mut self.inner) as *mut *const RcInner<T> as *mut *mut u8) = usize::MAX as *mut u8;
     }
 }
 
@@ -270,8 +299,8 @@ impl<T: ?Sized> Clone for Weak<T> {
     fn clone(&self) -> Weak<T> {
         unsafe {
             let p: *mut Weak<T> = self as *const Weak<T> as *mut Weak<T>;
-            if p.inner != 0 as *mut RcInner<T> {
-                p.inner.weak = p.inner.weak + 1;
+            if (p.inner as *mut u8) as usize != usize::MAX {
+                (*(p.inner as *mut RcInner<T>)).weak = p.inner.weak + 1;
             }
             return Weak { inner: p.inner };
         }

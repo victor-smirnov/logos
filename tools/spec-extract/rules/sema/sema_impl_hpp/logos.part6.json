@@ -247,23 +247,12 @@
     {
       "id": "module.visibility.pub-module-scope",
       "domain": "module",
-      "title": "pub(module) items are module-private across module boundaries",
-      "statement": "A type/enum/trait/struct marked module-only-public, resolved through an imported package, is checked against the accessing site's owning module: if the item's owning module differs from the accessing module, resolution reports a module-private diagnostic even though the item is otherwise `pub`.",
+      "title": "Restricted types are checked against the accessing package and module",
+      "statement": "A type/enum/trait/struct resolved through an imported package is checked with `is_accessible_from` against the accessing package and module: a `pub(crate)` item reached from another module, or a restricted item reached from outside its scope package, reports a privacy diagnostic.",
       "evidence": [
         "src/compiler/sema_impl.hpp#L3143-L3153"
       ],
       "testability": "diagnostic"
-    },
-    {
-      "id": "module.visibility.trait-lookup-deferred",
-      "domain": "module",
-      "title": "Trait name lookup does not enforce pub-visibility",
-      "statement": "Resolving a trait name does not run the pub-access check that struct/datatype/enum lookup runs; a private/foreign trait name still resolves at general reference sites (bound checks, fallback probes). Visibility for a foreign trait is instead enforced explicitly at the site that introduces it into an impl.",
-      "evidence": [
-        "src/compiler/sema_impl.hpp#L3202-L3209"
-      ],
-      "testability": "diagnostic",
-      "uncertainty": "The enforcement site (collect_impl) is outside this slice; only the deferral is directly observed here."
     },
     {
       "id": "layout.visibility.repr-query-no-pub-check",
@@ -274,6 +263,59 @@
         "src/compiler/sema_impl.hpp#L3180-L3195"
       ],
       "testability": "transitive"
+    },
+    {
+      "id": "module.visibility.import-scope",
+      "domain": "module",
+      "title": "An import brings in only what is visible, and re-exports no wider than the item",
+      "statement": "A named `use p.Item;` of an item not accessible from the importing package is an error at the `use` (E0603), used or not. A `pub use` / `pub(W) use` may not re-export an item more widely than the item is visible: a `pub(crate)` item re-exported `pub` is \"only public within its module, and cannot be re-exported outside\" (E0364), a private or narrower restricted item \"is private, and cannot be re-exported\" (E0364). A restricted re-export reaches its own scope only. A glob `use p;` brings in only the items of `p` accessible from the importing package, in every namespace: an inaccessible `f` neither shadows nor makes ambiguous an accessible one (ADR 0054 D4).",
+      "evidence": [
+        "src/compiler/sema_impl.hpp#L3622-L3644"
+      ],
+      "testability": "diagnostic",
+      "related": [
+        "module.visibility.pub-module-only"
+      ]
+    },
+    {
+      "id": "module.visibility.type-privacy",
+      "domain": "module",
+      "title": "A value's type names no type or trait inaccessible at the site",
+      "statement": "As rustc's type-privacy pass: a binding's or an expression's type, and a called method's receiver and signature, may not name a type or trait not accessible at the site, though the value is reached through public items (a pub fn's result of a private type): \"type 'P' is private to package 'p'\". The walk covers type arguments, pointees, elements, tuple elements and a fn type's signature; not fields, not an opaque type's hidden type (ADR 0054 D5).",
+      "evidence": [
+        "src/compiler/sema_impl.hpp#L8347-L8357"
+      ],
+      "testability": "diagnostic",
+      "related": [
+        "module.visibility.private-interfaces-lint"
+      ]
+    },
+    {
+      "id": "module.visibility.private-interfaces-lint",
+      "domain": "module",
+      "title": "private_interfaces: an item reachable more widely than a type its interface names",
+      "statement": "rustc's `private_interfaces` lint, warn by default (`#[allow]` / `#[deny]` / `#[expect]` apply): an item whose type names a type or trait of the same module usable only more narrowly than the item is reachable warns \"type `P` is more private than the item `f`: function `f` is reachable at visibility `pub`, but type `P` is only usable at visibility `pub(self)`\". The interface is a fn's parameter and result types (free, inherent, extern, trait methods; an inherent method is reachable as its type at most), a field's type (named, tuple, enum variant; reachable as its struct or enum at most), a type alias, a const or static, and an `impl Trait` result's or `dyn Trait`'s trait; walking type arguments, pointees, elements, tuple elements and fn-pointer signatures. A private item, a private field and the items of a trait impl are not linted, nor items a metaprogram handler emits (rustc does not report it in an external macro's expansion) (ADR 0054 D6).",
+      "evidence": [
+        "src/compiler/sema_impl.hpp#L8405-L8436"
+      ],
+      "testability": "diagnostic",
+      "related": [
+        "module.visibility.private-bounds-lint",
+        "module.visibility.type-privacy"
+      ]
+    },
+    {
+      "id": "module.visibility.private-bounds-lint",
+      "domain": "module",
+      "title": "private_bounds: an item reachable more widely than a trait or type its bounds name",
+      "statement": "rustc's `private_bounds` lint, warn by default: as `private_interfaces`, for the bounds of an item's type parameters and where clauses, a trait's supertraits, an associated type's bounds, an `impl Trait` argument's trait, a bound's type arguments (`T: Tg<P>`) and an inherent impl's header bounds (the item \"implementation `G<T>`\", reachable as its self type) (ADR 0054 D6).",
+      "evidence": [
+        "src/compiler/sema_impl.hpp#L8437-L8441"
+      ],
+      "testability": "diagnostic",
+      "related": [
+        "module.visibility.private-interfaces-lint"
+      ]
     }
   ]
 }

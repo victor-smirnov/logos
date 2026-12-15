@@ -1,0 +1,30 @@
+exit: 0
+stdout:
+EscapeDebug(EscapeIterInner('\n')) EscapeDebug(EscapeIterInner('a')) EscapeDebug(EscapeIterInner('\u{301}'))
+EscapeDefault(EscapeIterInner('a')) EscapeUnicode(EscapeIterInner('\u{e9}')) EscapeDefault(EscapeIterInner('\u{1}'))
+EscapeUnicode(EscapeIterInner('{e9}')) {e9} 4
+EscapeDebug(EscapeIterInner('n')) 1
+"a\u{301}\u{301}\\u{1}\\'\\\""
+"\\u{301}x"
+"a\u{301}\u{1}'\u{200b}" '\u{301}'
+EscapeDefault { inner: FlatMap { inner: FlattenCompat { iter: Fuse { iter: Some(Map { iter: Chars(['a', 'b']) }) }, frontiter: None, backiter: None } } }
+EscapeUnicode { inner: FlatMap { inner: FlattenCompat { iter: Fuse { iter: Some(Map { iter: Chars(['a', 'b']) }) }, frontiter: None, backiter: None } } }
+EscapeDebug { inner: Chain { a: Some(Flatten { inner: FlattenCompat { iter: Fuse { iter: Some(IntoIter { inner: Item { opt: None } }) }, frontiter: Some(EscapeDebug(EscapeIterInner('a'))), backiter: None } }), b: Some(FlatMap { inner: FlattenCompat { iter: Fuse { iter: Some(Map { iter: Chars(['b']) }) }, frontiter: None, backiter: None } }) } }
+EscapeDebug { inner: Chain { a: Some(Flatten { inner: FlattenCompat { iter: Fuse { iter: Some(IntoIter { inner: Item { opt: None } }) }, frontiter: None, backiter: None } }), b: Some(FlatMap { inner: FlattenCompat { iter: Fuse { iter: Some(Map { iter: Chars([]) }) }, frontiter: None, backiter: None } }) } }
+EncodeUtf16 { .. }
+SplitAsciiWhitespace { inner: Map { iter: Filter { iter: Split { v: [97, 32, 98], finished: false } } } }
+Matches(MatchesInternal(StrSearcher { haystack: "a b", needle: "b", searcher: TwoWay(TwoWaySearcher { crit_pos: 0, crit_pos_back: 1, period: 1, byteset: 17179869184, position: 0, end: 3, memory: 0, memory_back: 1 }) }))
+MatchIndices(MatchIndicesInternal(CharPredicateSearcher { haystack: "a b", char_indices: CharIndices { front_offset: 0, iter: Chars(['a', ' ', 'b']) } }))
+Split(SplitInternal { start: 0, end: 3, matcher: CharArraySearcher(MultiCharEqSearcher { char_eq: ['a', 'b'], haystack: "a b", char_indices: CharIndices { front_offset: 0, iter: Chars(['a', ' ', 'b']) } }), allow_trailing_empty: true, finished: false })
+Split(SplitInternal { start: 0, end: 3, matcher: CharSliceSearcher(MultiCharEqSearcher { char_eq: ['a', 'b'], haystack: "a b", char_indices: CharIndices { front_offset: 0, iter: Chars(['a', ' ', 'b']) } }), allow_trailing_empty: true, finished: false })
+Split(SplitInternal { start: 0, end: 3, matcher: CharArrayRefSearcher(MultiCharEqSearcher { char_eq: ['a', 'b'], haystack: "a b", char_indices: CharIndices { front_offset: 0, iter: Chars(['a', ' ', 'b']) } }), allow_trailing_empty: true, finished: false })
+Split(SplitInternal { start: 0, end: 3, matcher: StrSearcher { haystack: "a b", needle: "", searcher: Empty(EmptyNeedle { position: 0, end: 3, is_match_fw: true, is_match_bw: true, is_finished: false }) }, allow_trailing_empty: true, finished: false })
+RSplitN(SplitNInternal { iter: SplitInternal { start: 0, end: 3, matcher: CharSearcher { haystack: "a b", finger: 0, finger_back: 3, needle: ' ', utf8_size: 1, utf8_encoded: [32, 0, 0, 0] }, allow_trailing_empty: true, finished: false }, count: 2 })
+SplitTerminator(SplitInternal { start: 0, end: 3, matcher: CharSearcher { haystack: "a b", finger: 0, finger_back: 3, needle: ' ', utf8_size: 1, utf8_encoded: [32, 0, 0, 0] }, allow_trailing_empty: false, finished: false })
+RSplitTerminator(SplitInternal { start: 0, end: 3, matcher: CharSearcher { haystack: "a b", finger: 0, finger_back: 3, needle: ' ', utf8_size: 1, utf8_encoded: [32, 0, 0, 0] }, allow_trailing_empty: false, finished: false })
+RMatches(MatchesInternal(CharSearcher { haystack: "a b", finger: 0, finger_back: 3, needle: ' ', utf8_size: 1, utf8_encoded: [32, 0, 0, 0] }))
+RMatchIndices(MatchIndicesInternal(CharSearcher { haystack: "a b", finger: 0, finger_back: 3, needle: ' ', utf8_size: 1, utf8_encoded: [32, 0, 0, 0] }))
+[(2, 'b'), (1, ' '), (0, 'a')]
+LinesAny(Lines(Map { iter: SplitInclusive { 0: SplitInternal { start: 0, end: 3, matcher: CharSearcher { haystack: "a\nb", finger: 0, finger_back: 3, needle: '\n', utf8_size: 1, utf8_encoded: [10, 0, 0, 0] }, allow_trailing_empty: false, finished: false } } }))
+Split(SplitInternal { start: 2, end: 5, matcher: CharSearcher { haystack: "a,b,c", finger: 2, finger_back: 5, needle: ',', utf8_size: 1, utf8_encoded: [44, 0, 0, 0] }, allow_trailing_empty: true, finished: false })
+SplitWhitespace { inner: Filter { iter: Split(SplitInternal { start: 3, end: 6, matcher: CharPredicateSearcher { haystack: " a  b ", char_indices: CharIndices { front_offset: 3, iter: Chars([' ', 'b', ' ']) } }, allow_trailing_empty: true, finished: false }) } } ["b"]

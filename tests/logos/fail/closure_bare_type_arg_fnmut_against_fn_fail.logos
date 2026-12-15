@@ -1,0 +1,7 @@
+package closure_bare_type_arg_fnmut_against_fn_fail;
+fn apply<F: Fn() -> i64>(f: F) -> i64 { return f(); }
+fn main() -> i32 {
+    let mut c: i64 = 0;
+    let bump = || -> i64 { c += 1; return c; };
+    return apply(bump) as i32;
+}

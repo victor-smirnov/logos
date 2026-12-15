@@ -5,6 +5,6 @@
 package bad_drop_side_effects;
 trait B { type C; }
 impl B for &Missing { type C = i64; }
-struct E<T> { g: i64 }
+struct E<T> { g: i64, _t: PhantomData<T> }
 fn h(i: E<i64>) -> i64 { return i.g; }
 fn main() -> i32 { return 0i32; }

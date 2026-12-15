@@ -1,6 +1,6 @@
 package arith_i64;
 // F02: i64 arithmetic edge cases
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // --- original ---
     let a: i64 = 1000000000;
     let b: i64 = 2;
@@ -27,4 +27,4 @@ unsafe fn main() -> i32 {
 
     // combine: neg_div(-2) + wide(46) - 2 + big_mod(0) = 42
     return (neg_div + wide - 2 + big_mod) as i32;
-}
+} }

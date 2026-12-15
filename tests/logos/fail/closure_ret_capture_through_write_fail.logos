@@ -1,0 +1,7 @@
+// A closure passed for `F: Fn() -> &'x i64` stores its capture's loan through a `&mut` to a local it then returns: the capture reaches the result.
+// rustc 1.98.1 --edition 2021: E0373.
+package closure_ret_capture_through_write_fail;
+static G: i64 = 5;
+fn apply<'x, F: Fn() -> &'x i64>(f: F) -> &'x i64 { f() }
+fn get<'a>(_q: &'a i64) -> &'a i64 { let l = 5i64; apply(|| { let mut r: &i64 = &G; let p = &mut r; *p = &l; r }) }
+fn main() -> i32 { let p = 9i64; if *get(&p) == 9 { 0 } else { 1 } }

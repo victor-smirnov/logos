@@ -6,7 +6,7 @@
 // separate gap; would need a slice-Ord-like trait). The slice
 // creation itself (`&[1,2,3,…]` from a bare array literal) was the
 // initial trip-up — closed 2026-05-11 (`&<arr_lit>` now lowers to a
-// slice value via SliceLit). Original `usize` index → `i64`.
+// slice value via SliceLit). Original `usize` index kept.
 // Slice fat-ptr reassignment (`z = x;`) closed 2026-05-13 — gen_assign
 // now memcpys the 16-byte fat-pointer payload for Slice/Closure/
 // TraitObject-typed rebinds.
@@ -20,7 +20,7 @@ fn main() -> i32 {
     let x: &[isize]     = &[1isize, 2isize, 3isize, 4isize, 5isize];
     let mut z: &[isize] = &[1isize, 2isize, 3isize, 4isize, 5isize];
     z = x;
-    assert_eq!(z[0i64], 1isize);
-    assert_eq!(z[4i64], 5isize);
+    assert_eq!(z[0], 1isize);
+    assert_eq!(z[4], 5isize);
     return 0;
 }

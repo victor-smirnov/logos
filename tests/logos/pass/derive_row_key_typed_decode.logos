@@ -1,0 +1,73 @@
+// derive_row_key_typed_decode — ADR 0059 R6: `#[derive_row_key]` decodes each
+// tuple-variant payload into a local of the payload's declared type (a TypeH
+// from the target's handle), not a local whose type is left to inference from
+// its later use. Payloads mix widths and a type parameter, so a local inferred
+// as its neighbour's type decodes the wrong bytes.
+// Expected by hand: every value round-trips to itself (checks 1..6), and the
+// decoded payloads are exactly the written ones (checks 7..9); a generic
+// struct, struct variant and tuple struct round-trip too (checks 10..12).
+package test;
+use logos.mem.collections.rowkey;
+use logos.mem.collections.vec;
+use logos.std.compiler.metaprog;
+use logos.lang.cmp;
+use logos.std.io;
+use logos.mem.string;
+
+#[derive_row_key] #[derive_eq] #[derive_partial_eq]
+pub enum G<T> { P(T, u8), Q(i64, T, u16), R }
+
+#[derive_row_key] #[derive_eq] #[derive_partial_eq]
+pub struct S<T> { pub a: T, pub b: u8 }
+
+#[derive_row_key] #[derive_eq] #[derive_partial_eq]
+pub struct TS<T>(pub u8, pub T);
+
+#[derive_row_key] #[derive_eq] #[derive_partial_eq]
+pub enum V<T> { W { x: u8, y: T } }
+
+#[derive_row_key] #[derive_eq] #[derive_partial_eq]
+pub enum H { A(u8, i64), B(i32, u8, i64) }
+
+fn rt<T: RowKey + PartialEq>(x: &T) -> bool { return row_of::<T>(row_bytes::<T>(x).as_slice()) == *x; }
+
+fn fail(n: i64) -> i32 {
+    let mut msg: String = String::from("FAIL derive_row_key_typed_decode: check ");
+    msg.push_i64(n);
+    eprintln_string(&msg);
+    return 1i32;
+}
+
+fn main() -> i32 {
+    let p: G<i32> = G::P(-7i32, 200u8);
+    let q: G<u8> = G::Q(-300i64, 9u8, 65000u16);
+    let r: G<i64> = G::R;
+    let a: H = H::A(255u8, -1i64);
+    let b: H = H::B(-2i32, 3u8, 1i64 << 40);
+    let c: G<H> = G::P(H::A(1u8, 2i64), 4u8);
+    if !rt(&p) { return fail(1i64); }
+    if !rt(&q) { return fail(2i64); }
+    if !rt(&r) { return fail(3i64); }
+    if !rt(&a) { return fail(4i64); }
+    if !rt(&b) { return fail(5i64); }
+    if !rt(&c) { return fail(6i64); }
+    match row_of::<G<u8>>(row_bytes::<G<u8>>(&q).as_slice()) {
+        G::Q(x, y, z) => { if x != -300i64 || y != 9u8 || z != 65000u16 { return fail(7i64); } }
+        _ => { return fail(7i64); }
+    }
+    match row_of::<H>(row_bytes::<H>(&b).as_slice()) {
+        H::B(x, y, z) => { if x != -2i32 || y != 3u8 || z != (1i64 << 40) { return fail(8i64); } }
+        _ => { return fail(8i64); }
+    }
+    match row_of::<G<H>>(row_bytes::<G<H>>(&c).as_slice()) {
+        G::P(H::A(x, y), z) => { if x != 1u8 || y != 2i64 || z != 4u8 { return fail(9i64); } }
+        _ => { return fail(9i64); }
+    }
+    let s: S<i64> = S { a: -5i64, b: 6u8 };
+    if !rt(&s) { return fail(10i64); }
+    let w: V<i32> = V::W { x: 8u8, y: -9i32 };
+    if !rt(&w) { return fail(11i64); }
+    let ts: TS<i64> = TS(3u8, -4i64);
+    if !rt(&ts) { return fail(12i64); }
+    return 0i32;
+}

@@ -59,7 +59,7 @@ impl JoinHandle {
 /// `start` must be a function pointer with signature `fn(*mut u8) -> *mut u8`
 /// (cast from a concrete Logos fn using `as *const u8`); `arg` is passed through unchanged.
 /// On failure returns a `JoinHandle` with `tid == -1`, already marked joined.
-pub fn thread_spawn(start: *const u8, arg: *mut u8) -> JoinHandle {
+pub unsafe fn thread_spawn(start: *const u8, arg: *mut u8) -> JoinHandle {
     unsafe {
         let mut tid: i64 = 0;
         let rc: i32 = pthread_create(&mut tid, 0 as *const u8, start, arg);

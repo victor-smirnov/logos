@@ -56,7 +56,7 @@ fn print_int(n: i32) {
 }
 
 // ── main ─────────────────────────────────────────────────────────────────
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let arr: [i32; 9] = [5, 2, 8, 1, 9, 3, 7, 4, 6];
     unsafe { qsort(arr, 0, 8); }
     print_int(arr[0]);
@@ -70,4 +70,4 @@ unsafe fn main() -> i32 {
     print_int(arr[8]);
     emit(10);   // newline
     return 0;
-}
+} }

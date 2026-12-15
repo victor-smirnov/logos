@@ -1,0 +1,13 @@
+exit: 0
+stdout:
+oracle true
+heap ticks true
+heap checkpoint true
+heap replay true true
+heap fork true true
+device ticks true
+device checkpoint true
+device replay true true
+device fork true true
+device restart true true
+tampered true

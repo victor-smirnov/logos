@@ -1,0 +1,4 @@
+package extern_block_private_cross_pkg;
+// A `fn` inside an extern block without `pub` is private to its package.
+use myffi;
+fn main() -> i32 { unsafe { toupper(97) } }

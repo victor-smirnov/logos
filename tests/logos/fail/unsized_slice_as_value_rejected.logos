@@ -11,6 +11,6 @@ fn takes_unsized(xs: [i32]) -> i32 {
     return 0;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     return 0;
-}
+} }

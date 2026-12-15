@@ -1,0 +1,40 @@
+// A `()` scrutinee runs its arm, and a `()` enum payload keeps its POSITION:
+// `V(i32, ())`, `W((), i64)` and a generic `P<A, B>` at `A = ()` bind the
+// fields beside it; under a `&` scrutinee a unit payload binds `&()`.
+package unit_value_patterns;
+use logos.std.io;
+use logos.std.fmt;
+use logos.lang.option;
+enum E { V(i32, ()), W((), i64), N }
+enum P<A, B> { Two(A, B), Zero }
+fn take<A>(p: P<A, i64>) -> i64 { match p { P::Two(_a, b) => { return b; } P::Zero => { return 0i64; } } }
+fn addr_of(r: &()) -> i32 { let _p = r; return 3i32; }
+fn unit() -> () { }
+fn main() -> i32 {
+    let mut k = 0i32;
+    let x = ();
+    match x { () => { k = k + 1i32; } }
+    match () { () => { k = k + 10i32; } }
+    match unit() { _ => { k = k + 100i32; } }
+    let y: i32 = match x { () => 5i32 };
+    if let () = x { k = k + 1000i32; }
+    let () = x;
+    match x { () if k > 5000i32 => { k = k + 90000i32; } u => { let _w: () = u; k = k + 10000i32; } }
+    let tp = (x, 3i32);
+    match tp { ((), n) => { k = k + n * 100000i32; } }
+    println!("{} {}", k, y);
+    let o: Option<()> = Option::Some(());
+    let mut r = 0i32;
+    match &o { Option::Some(v) => { r = addr_of(v); } Option::None => {} }
+    match o { Option::Some(ref w) => { r = r + addr_of(w) * 10i32; } Option::None => {} }
+    if let Option::Some(z) = o { let _zz: () = z; r = r + 300i32; }
+    let e = E::V(7i32, ());
+    let wv = E::W((), 9i64);
+    match e { E::V(a, u) => { let _uu: () = u; r = r + a * 1000i32; } E::W(_, b) => { r = r + b as i32; } E::N => {} }
+    match &wv { E::V(a, _) => { r = r + *a; } E::W(u, b) => { let _q: &() = u; r = r + (*b as i32) * 10000i32; } E::N => {} }
+    match E::V(2i32, ()) { E::V(a, ()) => { r = r + a * 100000i32; } _ => {} }
+    let p: P<(), i64> = P::Two((), 41i64);
+    let q: P<(), i64> = P::Two((), 1i64);
+    println!("{} {}", r, take(p) + take(q));
+    return 6i32;
+}

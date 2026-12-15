@@ -1,0 +1,69 @@
+// deem_ingest_dense — ADR 0020 §10 step 4, the ingestion gate's program
+// (logos_09_ctr_ingest_dense). Dense i64 -> i64 rows, ascending keys
+// (2k -> k), into an EMPTY ordered_map through `insert into`, the bulk path:
+// the same data and order as C++ Memoria's `examples/ingest_map.cpp`
+// (`Map<BigInt, BigInt>::append`), the gate's baseline. The gate reads N and
+// rewrites it to measure the per-row cost as a difference of two sizes.
+// Checked: the statement's row count, the size, every 997th key found with
+// its value (as ingest_map's verify), and an odd key absent. Expected, by
+// hand for N = 200000: 201 probes (k = 0, 997, …, 199400), their values sum
+// to 997 · (0 + 1 + … + 200) = 997 · 20100 = 20039700.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.std.wql.dml;
+use logos.mem.collections.vec;
+use logos.lang.result;
+use logos.lang.option;
+use logos.std.io;
+use logos.std.fmt;
+
+const N: u64 = 200000u64;
+const STEP: u64 = 997u64;
+
+container Stock { kind ordered_map; entry { key: i64, val: i64 } measure max(key); }
+
+pub struct Arrival { pub sku: i64, pub qty: i64 }
+
+// The gate prices this call's inclusive cost: kept out of line so the profile shows it.
+#[inline(never)]
+pub deem restock(t: &mut <typeof(Stock) as CtrFamily>::Handle, src: &[Arrival]) {
+    insert into t from src a select (a.sku, a.qty)
+}
+
+fn main() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut t = create_ctr::<typeof(Stock)>(&snap, 1u64).unwrap();
+    let mut a: Vec<Arrival> = Vec::<Arrival>::new();
+    let mut k: i64 = 0i64;
+    while k < (N as i64) { a.push(Arrival { sku: k * 2i64, qty: k }); k = k + 1i64; }
+    match restock(&mut t, a.as_slice()) {
+        Result::Ok(n) => { if n != N { return 2i32; } }
+        Result::Err(_e) => { return 3i32; }
+    }
+    if t.size() != N { return 4i32; }
+    let mut probes: u64 = 0u64;
+    let mut sum: i64 = 0i64;
+    let mut j: u64 = 0u64;
+    while j < N {
+        match t.find((j as i64) * 2i64) {
+            Option::Some(v) => { if v != (j as i64) { return 5i32; } sum = sum + v; }
+            Option::None => { return 6i32; }
+        }
+        probes = probes + 1u64;
+        j = j + STEP;
+    }
+    if t.find(1i64).is_some() { return 7i32; }
+    if N == 200000u64 {
+        if probes != 201u64 { return 8i32; }
+        if sum != 20039700i64 { return 9i32; }
+    }
+    println!("ingested {} rows, verified {}", N, probes);
+    return 0i32;
+}

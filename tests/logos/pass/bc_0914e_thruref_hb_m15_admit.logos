@@ -5,7 +5,7 @@ package bc_0914e_thruref_hb_m15_admit;
 use logos.mem.boxed;
 struct N { v: i64, nx: Option<Box<N>> }
 fn main() -> i32 {
-    let n: N = N { v: 1i64, nx: Option::Some(box_new(N { v: 5i64, nx: Option::None })) };
+    let n: N = N { v: 1i64, nx: Option::Some(Box::new(N { v: 5i64, nx: Option::None })) };
     let mut cur: &N = &n;
     let mut s: i64 = 0i64;
     while let Option::Some(b) = &cur.nx {

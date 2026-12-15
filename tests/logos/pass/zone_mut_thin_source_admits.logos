@@ -27,7 +27,7 @@ fn reads(r: &Box2) -> i64 { return r.v; }
 struct Plain { v: i64 }
 fn takes_thin(r: &mut Plain) -> i64 { return r.v; }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let p: *mut Box2 = malloc(8i64) as *mut Box2;
     (*p).v = 42i64;
 
@@ -66,4 +66,4 @@ unsafe fn main() -> i32 {
     let mut loc: Plain = Plain { v: 6i64 };
     if takes_thin(&mut loc) != 6i64 { return 14; }
     return 0;
-}
+} }

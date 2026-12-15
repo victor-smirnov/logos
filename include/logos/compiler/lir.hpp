@@ -22,6 +22,7 @@
 #include <logos/writ/compat.hpp>  // ExternalRef, resolve_external_ref (cross-arena body refs)
 #include <unordered_set>
 #include <string>
+#include <cctype>
 #include <set>
 
 #include <array>
@@ -179,6 +180,7 @@ struct WVType {
     uint32_t    kind;
     uint64_t    uid;   // first 8 bytes of full 32-byte type UID
     std::string name;
+    TypeRef     type = nullptr;   // the resolved type (ADR 0060 D1); null when it did not resolve
 };
 
 struct WritVal {
@@ -208,6 +210,7 @@ struct EWritLit {
     // [u64 size][bytes] and returns WritStatic{ptr=global+8}. `root` and
     // capture-related fields are ignored on this path.
     std::string                              static_blob;
+    uint8_t                                  frag = 0;   // ADR 0059 D5: an ExprBlob's fragment kind, the top byte of the blob's size prefix
 };
 
 // ── Expression node payloads ──────────────────────────────────────────────
@@ -499,6 +502,8 @@ struct SLet {
     bool             destructure_tmp = false;
     // The written annotation names a lifetime (see stmt_keys::ANNOT_LIFETIME).
     bool             annot_lifetime = false;
+    // An exit's value bound ahead of the scope's drops (see stmt_keys::EXIT_VALUE).
+    bool             exit_value = false;
 };
 
 struct SAssign    { std::string name; lir_view::ExprRef value; };
@@ -609,13 +614,11 @@ struct LParam {
     std::string      name;
     TypeRef type;
     bool             is_variadic = false;  // variadic pack parameter
-    // A by-value `Box<dyn Trait>` param: the type collapses to a bare
-    // TraitObject, but the callee OWNS the heap handle (frees it via
-    // __box_dyn__drop). Call sites must coerce the arg to a HEAP fat handle
-    // (not a stack fat pair) so the callee's free() is valid.
-    bool             owning_box_dyn = false;
     uint32_t         slot = 0xFFFFFFFFu;   // Phase-1: dense var slot (sema-assigned)
     TypeRef          decl_type;            // declared type before mono substitution (sparse)
+    int              capture_mode = -1;    // ADR 0029 S3.1: a closure body's capture (0/1/2), else -1
+    int              capture_repr = -1;    // ADR 0029 S3.2: what its env field holds (0/1/2), else -1
+    bool             is_env = false;       // ADR 0029 S3.2 R3: a closure body's env parameter
 };
 
 // EClosure — defined after LParam and LBlock (both needed).
@@ -626,6 +629,8 @@ struct EClosure {
     lir_view::BlockRef              body;
     bool                            is_move = false;
     bool                            ret_tied = false;   // CL_RET_TIED
+    uint8_t                         ret_tied_mask = 0;  // CL_RET_TIED_MASK: which params (bit i); 0 = all
+    bool                            once_bound = false; // CL_ONCE_BOUND
     std::vector<std::string>        captures;
     std::vector<TypeRef>   capture_types;
     // C5-cl-08: per-capture flag — set when the closure body mutates the
@@ -639,43 +644,34 @@ struct EClosure {
     // `||p.x`     → captures=["p"], capture_paths=["p.x"];
     // `||p`       → captures=["p"], capture_paths=["p"];
     // `||p.x.y`   → captures=["p"], capture_paths=["p.x.y"].
-    // Env layout + codegen keep capturing the WHOLE root variable (no behaviour
-    // change at runtime — non-move closures stay correct, sequential). But
-    // borrow-check uses the path to register a borrow on the precise field —
-    // RFC-2229 disjoint-sibling exclusivity (`&mut p.x` while a `||p.x` closure
-    // is live is rejected; disjoint `&mut p.y` is allowed). When multiple paths
-    // off the same root are read, the recorded path is their lowest common
-    // ancestor (still sound; widening allows disjoint where Rust does).
+    // Each captured place is its own entry (ADR 0053 R6b: rustc's min-captures,
+    // no lowest-common-ancestor widening): the closure's field holds that place,
+    // and borrow-check registers the borrow or move on it (RFC-2229 disjoint
+    // siblings: `&mut p.y` beside a live `||p.x` is allowed).
     std::vector<std::string>        capture_paths;
     // RFC-2229 phase-2 (move-precision): for a narrow capture path (e.g. "p.x"),
     // the TYPE of the path itself (the field) — distinct from capture_types[i]
-    // which is the ROOT type. When set, the env-slot for this capture is
-    // field-sized (not root-sized), the env-fill reads from the outer struct's
-    // FIELD slot (move only `p.x`, leave `p.y` intact), and the body's unpack
-    // materialises a fake root struct populated only at this field path so the
-    // body's FieldRead(root, …) chain works. nullptr (default) = whole-root
-    // capture, current behaviour. Parallel to `captures`.
+    // which is the ROOT type. When set, the closure's field for this capture is
+    // the place's type, built from the place itself (move only `p.x`, leave
+    // `p.y` intact), and the body reads it as that place (ADR 0053 R6b).
+    // nullptr (default) = whole-root capture. Parallel to `captures`.
     std::vector<TypeRef>            capture_field_types;
     // ADR 0028: per-capture MODE (0 ImmBorrow, 1 MutBorrow, 2 ByValue) and the
     // bit saying the recorded path is an LCA widening. Parallel to `captures`.
     std::vector<uint8_t>            capture_modes;
     std::vector<uint8_t>            capture_widened;
+    // ADR 0029 S3.2: per-capture env field representation (CAPTURE_FIELD_REPRS).
+    std::vector<uint8_t>            capture_field_reprs;
+    std::vector<uint8_t>            capture_binding_stored;   // CAPTURE_BINDING_STORED
+    std::vector<lir_view::ExprRef>  capture_sources;          // CAPTURE_SOURCES (R0)
     // Per-parameter binding slot, parallel to `params` (CL_PARAM_SLOTS).
     std::vector<uint32_t>           param_slots;
     // When true: non-capturing closure coerced to fn ptr; emitted without env_ptr.
     bool                            as_fn_ptr = false;
-    // G167-3b: the closure value escapes its creating frame (it is BOXED —
-    // lowered where the expected type is `Box<…Fn…>`). Its captured-env must
-    // be HEAP-allocated rather than stack-`alloca`'d, else the env pointer
-    // dangles once the creating fn returns (boxing gives the closure heap
-    // lifetime). Non-escaping closures (iterator-adapter args, locals) keep
-    // the cheap stack env.
-    bool                            escapes = false;
     // The literal is `FnOnce` (its body moves a capture out) and, per capture,
-    // whether the BODY moves it out. A heap-env FnOnce closure's call is
-    // Rust's `call_once(self)`: the body drops what it did not move and frees
-    // the env (mlir-gen's once-epilogue), so the consuming call frees nothing
-    // but the box that held the callable.
+    // whether the BODY moves it out. An FnOnce closure's call is Rust's
+    // `call_once(self)`: the body drops the fields it did not move out
+    // (mlir-gen's once-epilogue), so the consuming call drops nothing.
     bool                            fn_once = false;
     std::vector<uint8_t>            capture_body_moved;
 };
@@ -686,6 +682,10 @@ struct LField {
     TypeRef type;
     bool             is_variadic = false;
     std::string      doc;     // Phase A.2: outer `///` doc-comment
+    // ADR 0054 D2 visibility (ADR 0059 R1a reads it): restricted to `vis_scope`
+    // ("" = the module root, `pub(crate)`) unless public.
+    bool             vis_restricted = false;
+    std::string      vis_scope;
 };
 
 // User annotation (Java-like). Values are literal-only (variant a of the plan):
@@ -757,9 +757,9 @@ struct LAnnotationInstance {
 // program graph point into type_pool or into the string arena — do not
 // outlive LProgram.
 
-// LInstAnnotation / LDispatchEntry / LReflectGlobal: Stage E — migrated to
-// Writ mirrors. See lir_view::InstAnnotView / DispatchEntryView /
-// ReflectGlobalView (built via DeclBuilder). The C++ structs are gone.
+// LInstAnnotation / LDispatchEntry: Stage E — migrated to Writ mirrors. See
+// lir_view::InstAnnotView / DispatchEntryView (built via DeclBuilder). The C++
+// structs are gone.
 
 } // namespace logos::compiler::lir
 namespace logos::compiler { struct LirMirrorTable; }
@@ -789,6 +789,12 @@ struct LProgram {
     // later use fixed it (`v.push(4u8)`). mono substitutes them like any type
     // argument when it clones the function, which rewrites every node's type.
     std::unordered_map<std::string, std::vector<std::pair<std::string, TypeRef>>> infer_substs;
+    // ADR 0041 D4: opaque type key -> (the defining fn's type parameters, the hidden type over them).
+    std::unordered_map<std::string, std::pair<std::vector<std::string>, TypeRef>> opaque_hidden;
+    // ADR 0041 D6: a trait method's opaque key -> each impl's Self pattern and the impl
+    // method's opaque key (its params: the impl's, then the method's).
+    struct OpaqueImpl { TypeRef self; std::string impl_key; uint32_t impl_params = 0; uint32_t trait_params = 0; };
+    std::unordered_map<std::string, std::vector<OpaqueImpl>> opaque_impls;
 
     // ADR 0030 S9 row 8 (mono → mlir, in-process): the vtable of every
     // (trait, Self) a dyn coercion names, by vtable_key: the function each
@@ -799,6 +805,9 @@ struct LProgram {
     // destructor — the `Drop` lang item's `drop` mono selects by identity —
     // keyed `pkg \x1f emitted-name`; "" = no `Drop` impl.
     std::unordered_map<std::string, std::string> drop_symbols;
+    // The same for every emitted `#[self_describing]` struct: the
+    // `SelfDescribing` lang item's `dst_len` mono selects; "" = no impl.
+    std::unordered_map<std::string, std::string> dst_len_symbols;
 
     // ADR 0007 slice 1c: pools for WritVal / EClosure. Append-only,
     // lifetime = LProgram. shared_ptr so multiple LPrograms can share the SAME
@@ -830,6 +839,11 @@ struct LProgram {
     // pattern free). The borrow checker reads a call's signature from one when
     // mono left the call's instance to codegen.
     std::vector<LFunctionPtr>    method_templates;
+    // ADR 0029 S3.1: one function per closure literal (decl CLOSURE_OF), its
+    // body the literal's block. Not in `functions`: a closure body is reached
+    // through its literal, which is where codegen emits it and where the
+    // borrow checker checks it with its parent.
+    std::vector<LFunctionPtr>    closure_bodies;
     std::vector<lir_view::ImplView> impls;
     std::vector<lir_view::InstAnnotView> inst_annotations; // explicit instantiation declarations (Stage E: decl mirrors)
     std::vector<lir_view::DispatchEntryView> dispatch_entries; // tag-dispatch table entries (Stage E: decl mirrors)
@@ -838,12 +852,6 @@ struct LProgram {
     // Each entry: { source_file, joined_doc_text }. Append-only; downstream
     // rustdoc-style tooling consumes this directly. (Stage E: decl mirrors)
     std::vector<lir_view::ModuleInnerDocView> module_inner_docs;
-
-    // Populated by sema when reflect::<T>() is lowered; consumed by reflection_emit pass.
-    lir_view::ObjectMapRef reflect_requests; // Stage E: fqn-set as ObjectMap (null values)
-
-    // Populated by reflection_emit pass; consumed by mlir_gen.
-    std::vector<lir_view::ReflectGlobalView> reflection_globals;  // Stage E: decl mirrors
 
     // Phase 7 slice 12: trigger-name → handler-fn-name. Hook fns annotated
     // `#[metaprog_handler("trigger")]` register here; user items carrying
@@ -951,11 +959,10 @@ struct LProgram {
         std::string class_args;  // its type args as written ("K, V"; "" = none)
         std::string param_name;  // the source parameter's name
         std::string tparams;     // the item's own type-param list, verbatim
-        std::string params_text; // the full parameter list, canonical syntax
+        std::vector<std::pair<std::string, std::string>> params;  // (name, type src), in order
         std::string query_text;  // the raw query body
-        std::string class_spec;  // the class DECLARATION, serialized — the
-                                 // binding needs its facts, and through them
-                                 // Canon's verdicts, at instantiation
+        std::string class_path;  // the class declaration's path, `pkg::Name`:
+                                 // its column types are handles (ADR 0060 R3)
         bool        is_pub = false;
         std::string file; int line = 0;   // the site, for diagnostics
     };
@@ -989,10 +996,12 @@ struct LProgram {
     // instantiation it may owe is discovered in a body.
     bool deferred_plan_work = false;
 
-    // ADR 0021 §3: WritStatic docs as SOURCE TEXT, keyed by the same content
-    // hash as wstatic_registry_. Sema fills at resolve_wstatic_value; the
-    // factory drain renders `metacall <factory>("@{…}")` chunks from it.
-    std::unordered_map<uint64_t, std::string> wstatic_sources;
+    // ADR 0021 §3 / ADR 0030 R0 M6: WritStatic docs as AST, keyed by the same
+    // content hash as wstatic_registry_. Each value is a compacted Writ doc whose
+    // root is LIT_WSTATIC over the CANONICAL copy of the literal (type slots
+    // resolved, see SemaChecker::wstatic_cfg_doc_). Sema fills at
+    // resolve_wstatic_value; the factory reads it via logos_wstatic_cfg.
+    std::unordered_map<uint64_t, std::string> wstatic_cfgs;
 
     // Function-style macro arg blobs (slice 1.3b of fn-macros).
     //
@@ -1015,8 +1024,11 @@ struct LProgram {
     // Symbol names present in binary archives on the search path.
     // mlir_gen skips functions whose mangled name is in this set (they're
     // already compiled and will be found by the linker in the .a).
-    // Stage E: heap-free — membership ObjectMap (null values).
-    lir_view::ObjectMapRef binary_symbols;
+    SharedStrSet binary_symbols;
+    // rustc `share_generics()`: true below the Speed objective (-O0). False: a generic
+    // instance an archive defines is still cloned with its body and emitted
+    // available_externally, as rustc instantiates it locally (ADR 0050 D9).
+    bool share_generics = true;
 
     // Deferred-emission poison guard (transient, mono → mlir_gen): link names
     // of fns whose bodies reference types that are still UNRESOLVED (typically
@@ -1025,6 +1037,47 @@ struct LProgram {
     // ever is, and — unlike a declaration — it can't be satisfied by a STALE
     // same-named symbol from a prior build's archive on the JIT search path.
     std::set<std::string> poisoned_fns;
+    // A metaprog round's deferred "call to undefined function" diagnostics per
+    // function (sema defers them: a later round may emit the callee). Sema keys
+    // them by decl, the driver by link name (mono carries that map). mlir_gen
+    // reports those of every body the round's JIT closure reaches: it runs this
+    // round, so no later round can supply its callee.
+    std::unordered_map<const uint8_t*, std::vector<Diag>> metaprog_deferred_by_decl;
+    std::unordered_map<std::string, std::vector<Diag>> metaprog_deferred_diags;
+
+    // ADR 0064 I3: the description of the program's `export I<A..>;`
+    // instantiations, closed over every interface a `Ref<dyn J<..>>` in them
+    // names, in the order sema reached them; every type concrete (D5). Read by
+    // `logosc --emit-idl` before mono_pass (mono does not carry it).
+    struct IdlMethod {
+        std::string name;
+        std::vector<std::pair<std::string, TypeRef>> params;          // after the receiver, the channels aside
+        std::vector<std::pair<std::string, TypeRef>> inputs, outputs; // the channels `In<T>`/`Out<T>`: their T
+        TypeRef ret = nullptr;                                        // unit when written without
+        TypeRef command = nullptr;                                    // the command schema at the instance
+        uint64_t command_code = 0;                                    // its wire code
+        std::vector<std::pair<std::string, TypeRef>> command_fields;  // its fields' types at the instance
+    };
+    struct IdlInterface {
+        std::string pkg, name;
+        std::vector<TypeRef> args;
+        std::vector<IdlMethod> methods;                               // in declaration order
+    };
+    std::vector<IdlInterface> idl_described;
+    // A program object with no Logos entry (Rust `#![no_main]`): it owns its
+    // statics and their initialization like an executable, though no `main`
+    // calls the initializer (an ELF constructor does), unlike a library build
+    // (`--emit-module`), whose statics the executable linking it owns.
+    bool no_main = false;
+    // ADR 0064 I4: every schema a command's field, a result or a channel names
+    // (nested, through type arguments and fields), commands aside: its type at
+    // the instance, the code it writes, its fields' types at the instance.
+    struct IdlSchema {
+        TypeRef type = nullptr;
+        uint64_t code = 0;
+        std::vector<std::pair<std::string, TypeRef>> fields;
+    };
+    std::vector<IdlSchema> idl_schemas;
     // ADR 0030 S8 row 6: trait items mono found no impl for (a `T::m(..)` at a
     // concrete Self). Left here — not reported — when the driver will run
     // another mono round (MonoOpts::defer_trait_item_misses); the driver reports
@@ -1164,23 +1217,18 @@ struct Sym {
     bool is_extern  = false; // C ABI: no pkg/module qualification
 };
 
-// Build the canonical link symbol. Encoding:
-//   [ [<module_id>] [.<pkg> | <pkg>] {$ (free) | . (method)} ] base {__f__|__g__} sig
-// extern → no pkg/module prefix (but still carries __f__/sig as today).
-//
-// MODULE POLICY lives HERE (the single flip point): module-id is prepended to
-// the package segment when the symbol is non-extern and — for now — NOT a method
-// (methods exempt pending the bridge-free rewrite, see the doc). Flip = drop the
-// `!s.is_method` term.
+// The canonical symbol of a function. ADR 0044 D6: a LINK symbol is `[<module>..]<pkg>$<item>` — `..` ends the
+// module (a package segment is never empty), `$` ends the package (a package segment has none); a method's item
+// starts with a second `$`. A free fn's name
+// already IS its link symbol. A method's NAME is `<pkg>.<item>` (sema and mono key methods on it) and link_symbol
+// below turns it into the link form at the emission boundary. extern → the bare C name (plus __f__/sig as today).
 inline std::string mangle(const Sym& s) {
     bool with_pkg = !s.package.empty() && !s.is_extern;
     bool with_mod = !s.module_id.empty() && !s.is_extern && !s.is_method;
     std::string out;
     if (with_pkg || with_mod) {
-        std::string seg;
-        if (with_mod) seg = s.module_id;
-        if (with_pkg) { if (!seg.empty()) seg += '.'; seg += s.package; }
-        out = std::move(seg);
+        if (with_mod) { out = s.module_id; if (with_pkg) out += ".."; }
+        if (with_pkg) out += s.package;
         out += s.is_method ? '.' : '$';
     }
     out += s.base;
@@ -1196,29 +1244,72 @@ inline std::string mangle(const Sym& s) {
 // already carry the module) → unchanged. THE SINGLE definition used by both
 // mlir-gen (FuncOp names / is_binary_skip) AND the metaprog-dispatch emitted-set
 // tracking, so the two can never desync. `Fn` is FunctionDraft (has .package/.name).
-template <class Fn>
-inline std::string link_name(const Fn& fn,
-                             const lir_view::ObjectMapRef& pkg_module_ids) {
-    if (fn.package.empty()) return fn.name;
-    std::string_view mid = pkg_module_ids.get_str(fn.package);
-    if (mid.empty()) return fn.name;
-    std::string prefix = fn.package + ".";
-    if (fn.name.rfind(prefix, 0) == 0) return std::string(mid) + ".." + fn.name;
-    return fn.name;
+// ADR 0044 D6: the link symbol of the fn `name` of package `pkg` in module `mid` (empty: none). A method name
+// `<pkg>.<Owner>__<m>` becomes `[<mid>..]<pkg>$$<Owner>__<m>`: the second `$` marks a method, so `impl a { fn b }`
+// never meets a free fn spelled `a__b` (an identifier never starts with `$`). Any other name is already its symbol.
+inline std::string link_symbol(std::string_view name, std::string_view pkg, std::string_view mid) {
+    if (pkg.empty() || name.size() <= pkg.size() || name.compare(0, pkg.size(), pkg) != 0 ||
+        name[pkg.size()] != '.')
+        return std::string(name);
+    std::string r;
+    if (!mid.empty()) { r = mid; r += ".."; }
+    r += pkg;
+    r += "$$";
+    // An owner keyed by its display (`*mut T`, `$slice$&str`): a byte outside [A-Za-z0-9_$.] is `$_XX` (hex).
+    static constexpr char hex[] = "0123456789abcdef";
+    for (unsigned char ch : name.substr(pkg.size() + 1)) {
+        if (std::isalnum(ch) || ch == '_' || ch == '$' || ch == '.') { r += char(ch); continue; }
+        r += "$_"; r += hex[ch >> 4]; r += hex[ch & 15];
+    }
+    return r;
 }
 
-// FunctionView overload (Stage E: FunctionDraft storage is a Writ mirror View).
-// String fields are method-accessed; same logic as the struct template above.
+// The link symbol of the non-extern fn `name` of package `pkg`; `mid_of(p)` is p's module id (empty: none).
+// - A blanket-impl instance is named under its TYPE's package (`<tpkg>.<T>__m`), not the template's `pkg`: its
+//   package is the longest dotted prefix of the name's head (before the first `$` / `__`) with a module.
+// - A mangled name whose head has no package at all (`u8__to_string__g__T`, `Chars$M…__max`: an instance on a
+//   primitive or a package-less owner) takes `pkg`, the package that defines the item.
+template <class MidOf>
+inline std::string link_symbol_by(std::string_view name, std::string_view pkg, const MidOf& mid_of) {
+    std::string r = link_symbol(name, pkg, mid_of(pkg));
+    if (r != name || pkg.empty() || name.find("..") != std::string_view::npos) return r;
+    if (name.size() > pkg.size() && name.compare(0, pkg.size(), pkg) == 0 && name[pkg.size()] == '$') return r;
+    std::string_view head = name.substr(0, std::min(name.find('$'), name.find("__")));
+    if (head.empty()) return r;
+    if (head.find('.') == std::string_view::npos) {
+        if (name.find("__") == std::string_view::npos && name.find('$') == std::string_view::npos) return r;
+        std::string_view mid = mid_of(pkg);
+        std::string q;
+        if (!mid.empty()) { q = mid; q += ".."; }
+        q += pkg;
+        q += '$';
+        q += name;
+        return q;
+    }
+    for (size_t dot = head.rfind('.'); dot != std::string_view::npos && dot > 0; dot = head.rfind('.', dot - 1)) {
+        std::string_view cand = head.substr(0, dot);
+        if (std::string_view mid = mid_of(cand); !mid.empty()) return link_symbol(name, cand, mid);
+    }
+    // No module anywhere: a method's owner (`<pkg>.<Owner>__m`, `<Owner>$M…` / `$G…`) has no dot of its own.
+    const std::string_view tail = name.substr(head.size());
+    if (tail.starts_with("__") || tail.starts_with("$M") || tail.starts_with("$G"))
+        return link_symbol(name, head.substr(0, head.rfind('.')), {});
+    return r;
+}
+inline std::string link_symbol_of(std::string_view name, std::string_view pkg,
+                                  const lir_view::ObjectMapRef& pkg_module_ids) {
+    return link_symbol_by(name, pkg, [&](std::string_view p) { return pkg_module_ids.get_str(p); });
+}
+
+// A metacall thunk: compile-time scaffolding the metaprog JIT calls; no object
+// file carries one (its body names JIT-only host shims).
+inline bool is_metacall_thunk(std::string_view name) { return name.starts_with("__metacall_thunk_"); }
+
+// FunctionView: the emission boundary's one name → link symbol (mlir_gen, mono, emit_module, unit_graph).
 inline std::string link_name(lir_view::FunctionView fn,
                              const lir_view::ObjectMapRef& pkg_module_ids) {
-    std::string pkg(fn.package());
-    std::string nm(fn.name());
-    if (pkg.empty()) return nm;
-    std::string_view mid = pkg_module_ids.get_str(pkg);
-    if (mid.empty()) return nm;
-    std::string prefix = pkg + ".";
-    if (nm.rfind(prefix, 0) == 0) return std::string(mid) + ".." + nm;
-    return nm;
+    if (fn.is_extern()) return std::string(fn.name());
+    return link_symbol_of(fn.name(), std::string(fn.package()), pkg_module_ids);
 }
 
 } // namespace sym
@@ -1247,9 +1338,15 @@ namespace logos::compiler {
 // M5: opaque pointer to the sema cache shared across multiple sema_lower
 // invocations in one compile session (defined in sema.hpp).
 class SemaCache;
+class SemaResolver;
 
 struct SemaOptions {
     bool metaprog_mode = false;
+    // The -O level: at 1+ a small leaf body of an archive fn is lowered in the consumer
+    // and emitted available_externally, as rustc's `cross_crate_inlinable` (ADR 0044 D7).
+    int opt_level = 0;
+    // `--test`: the program is a test harness build (its `#[test]` fns are run).
+    bool test_harness = false;
     size_t entry_ast_idx = static_cast<size_t>(-1);
     // MC1.2: in metaprog_mode, the bodies of non-handler entry-file fns are
     // normally skipped. Names listed here are treated like handlers for the
@@ -1283,7 +1380,7 @@ struct SemaOptions {
     // template names and non-generic methods of generic structs are NOT
     // concrete .o symbols, so they're absent here and keep local bodies
     // (lowered for consumer-side instantiation).
-    StrSet binary_symbols;
+    SharedStrSet binary_symbols;
 
     // Three-layer split Phase 3.4: dotted package name to inject as an
     // implicit wildcard import for every NON-binary AST in this run that
@@ -1312,6 +1409,70 @@ struct SemaOptions {
     // sema-lowered function is stamped with the resulting key, so the partition
     // is CARRIED from the producer rather than recovered from mangled names.
     std::vector<std::string> ast_unit_key;
+    // Per-AST, parallel to asts: for a doc a metaprog handler emitted for a
+    // BLOCK-LOCAL target, that target as "<ast idx>:<item offset>" (its items
+    // are items of that block); empty otherwise. Indices past the end read empty.
+    std::vector<std::string> ast_home;
+    // ADR 0059 R1c: when set, sema_lower keeps its checker there for the round's type queries.
+    std::unique_ptr<SemaResolver>* resolver_out = nullptr;
+};
+
+// ADR 0059 R1c: a round's checker, kept after sema_lower for its metaprogram's type queries: a name
+// resolves as written code at that point resolves it (Logos design, ADR 0059 D2; the precedent is
+// C++26 P2996, whose `^^T` names T in the reflecting context). Queries run on the creating thread.
+// ADR 0059 R3: one relation a source type offers (stdlib metaprog source_rels), its facts with the
+// types resolved: column types and reporters' return types at the source
+// type the question names. A null `ret` = the fn does not resolve.
+struct SourceRelRec {
+    struct Fn  { std::string fn; TypeRef ret = nullptr; bool iter = false, batch = false; };
+    struct Col { std::string name; TypeRef ty = nullptr; };
+    struct Op  { std::string col, cmp; bool exact = false; Fn f; };
+    struct Rep { std::string col; Fn f; };
+    std::string rel, trait, module, ord;
+    Fn mat, size, est;
+    bool ordered = false, bidir = false, randacc = false, rowmajor = false;
+    std::vector<Col> cols;
+    std::vector<Op> ops;
+    std::vector<std::string> uniq, est_cols;
+    std::vector<Rep> ndv, aggs;
+};
+
+// ADR 0059 R3: a fn's signature as sema checked it (stdlib metaprog fn_sig / method_sig).
+struct FnSigRec {
+    std::string pkg, name;                       // the fn's package and declared name
+    bool is_method = false;
+    std::vector<TypeRef> params;                 // a method's receiver first
+    TypeRef ret = nullptr;
+    std::vector<std::pair<std::string, std::vector<std::string>>> generics;   // name, bound trait identities
+    std::vector<std::pair<TypeRef, std::string>> where;                       // a concrete subject's bound
+};
+struct ContainerDeclRec;
+class SemaResolver {
+public:
+    struct Impl;
+    explicit SemaResolver(std::unique_ptr<Impl> impl);
+    ~SemaResolver();
+    // A TYPE node's type as written in the file zone `file` (null: the root scope, pub items and no
+    // imports), `tparams` in scope as type variables; sema's errors go to `errs`.
+    TypeRef type_at(writ::TinyMapView node, const writ::MemHolder* file, const std::vector<std::string>& tparams,
+                    const lir_view::ObjectMapRef* lang, std::vector<std::string>& errs);
+    // The identity (`pkg::Name`) of the trait `path` (`Ord`, `pkg::Ord`, `pkg.Ord`) names there; "" after an error.
+    // `arity`, when given, receives the trait's type-parameter count.
+    std::string trait_at(std::string_view path, const writ::MemHolder* file, std::vector<std::string>& errs,
+                         size_t* arity = nullptr);
+    // The declaration (`pkg::Name`) the path `node` names there, an alias itself (not its target): a type,
+    // trait or alias, or with `value` a const or static; "" after an error.
+    std::string item_at(writ::TinyMapView node, const writ::MemHolder* file, bool value, std::vector<std::string>& errs);
+    // The relations the source type `site` offers; empty when it implements no source trait.
+    // `refused`: a declaration its types refuse (left out of the record, which stays sound).
+    std::vector<SourceRelRec> source_rels(TypeRef site, std::vector<std::string>& errs, std::vector<std::string>& refused);
+    // ADR 0060 Q4: the declaration record of the container `pkg::Name` an import declares (its columns resolved
+    // in the declaring package); false after an error.
+    bool container_decl(const std::string& key, ContainerDeclRec& out, std::vector<std::string>& errs);
+    // ADR 0059 R3: the free fn `pkg::name` (`self` null), or the method `name` of the type `self`; false after an error.
+    bool fn_sig(const std::string& path, TypeRef self, FnSigRec& out, std::vector<std::string>& errs);
+private:
+    std::unique_ptr<Impl> impl_;
 };
 
 // Run semantic analysis and produce L-IR from all parsed module ASTs.
@@ -1329,9 +1490,5 @@ lir::LProgram sema_lower(const std::vector<writ::Writ>& asts,
                           SemaOptions opts = {},
                           const std::vector<bool>& is_lazy = {},
                           const std::vector<std::string>& module_ids = {});
-
-// Build TypeInfo rodata blobs for types in reflect_requests and annotated datatypes.
-// Populates prog.reflection_globals with LReflectGlobal entries.
-lir::LProgram reflection_emit(lir::LProgram prog);
 
 } // namespace logos::compiler

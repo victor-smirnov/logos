@@ -1,0 +1,7 @@
+// arithmetic_overflow: a shift by the operand's width. rustc 1.98.1 --edition 2021: error.
+package arithmetic_overflow_shift_fail;
+fn main() -> i32 {
+    let k: i64 = 100;
+    let s: i32 = 64;
+    return (k << s) as i32;
+}

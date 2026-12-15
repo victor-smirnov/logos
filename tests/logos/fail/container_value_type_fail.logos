@@ -1,0 +1,11 @@
+// ADR 0027 S5(b) — an unbounded value is a byte string: `str` or
+// `WritObjectData`; a fixed-size value is always bounded.
+package test;
+
+use logos.lcm.canon.container_item;
+
+container Nums { kind ordered_map; entry { key: u64, val: u64 } value unbounded; measure max(key); }
+
+fn main() -> i32 {
+    return 0i32;
+}

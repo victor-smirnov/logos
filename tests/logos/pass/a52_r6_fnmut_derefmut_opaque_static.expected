@@ -1,0 +1,7 @@
+exit: 0
+stdout:
+cell 101
+cell 103
+fn 8
+mut 4 9
+bb 8

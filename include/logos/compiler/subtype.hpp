@@ -72,6 +72,7 @@ inline bool types_equal_with_lifetimes(TypeRef a, TypeRef b,
         // (rustc: an inference region), not a name (#465).
         if (x == "'_") x = {};
         if (y == "'_") y = {};
+        if (lt_is_call_inst(x) || lt_is_call_inst(y)) return true;   // instantiated by the call (outlives.hpp)
         // A MINTED REGION IS AN INFERENCE VARIABLE (probe ltregall /
         // ltregallany — see probe.hpp). Unarmed both sides here are "" and
         // this lambda returns TRUE; the mint replaced "" with two distinct
@@ -163,15 +164,7 @@ inline bool types_equal_with_lifetimes(TypeRef a, TypeRef b,
             return true;
         }
         case K::Array:
-        case K::Slice:
-            // PROBES ltsliceeq / ltslicelt — `&[T]` is its OWN KIND carrying
-            // its own region, and this arm has only ever compared the ELEMENT
-            // type. TWIN of the Slice arm in `subtype` (rule 18) and it runs
-            // FIRST: subtype's head calls this, so an arm added there alone is
-            // never reached.
-            if ((logos::probe::on("ltsliceeq") || logos::probe::on("ltslicelt")) &&
-                a.kind() == K::Slice && !lt_eq(a.lifetime(), b.lifetime()))
-                return false;
+        case K::UnsizedSlice:   // `&[T]`'s region is its Ref's (ADR 0055 D1)
             return types_equal_with_lifetimes(a.elem(), b.elem(), adj, permissive_minted);
         case K::AssocType: {
             // B88: AssocType (e.g. T::Item<'a>) — compare trait/name/base
@@ -252,8 +245,20 @@ inline bool types_equal_with_lifetimes(TypeRef a, TypeRef b,
                 if (!lt_eq(alts[i], blts[i])) return false;
             return true;
         }
-        case K::TraitObject:
-        case K::DstRef:
+        case K::UnsizedDyn:
+            // A trait object is INVARIANT in its trait's arguments and bindings
+            // (`dyn Fn(&'a T) -> &'b U`, `dyn Tr<&'a T>`), as rustc has it.
+            if (b.kind() == a.kind()) {
+                auto inv = [&](const std::vector<TypeRef>& x, const std::vector<TypeRef>& y) {
+                    if (x.size() != y.size()) return true;   // the shape is types_equal's below
+                    for (size_t i = 0; i < x.size(); ++i)
+                        if (!types_equal_with_lifetimes(x[i], y[i], adj, permissive_minted) ||
+                            !types_equal_with_lifetimes(y[i], x[i], adj, permissive_minted)) return false;
+                    return true;
+                };
+                if (!inv(a.type_args(), b.type_args()) || !inv(a.gat_args(), b.gat_args())) return false;
+                if (a.kind() == K::UnsizedDyn) return types_equal(a, b);
+            }
             // PROBES ltdyneq / ltdynlt — `&dyn Tr` and `&DstStruct` are their
             // own KINDS carrying their own region and have never had an arm
             // here: they fall to lifetime-ERASED TypeUID identity. TWIN of the
@@ -354,14 +359,14 @@ inline bool names_generic_struct(TypeRef t, int depth = 0) {
     switch (t.kind()) {
         case K::Struct: case K::ZonedStruct: return !t.type_args().empty();
         case K::Ref: case K::MutRef: case K::Ptr: return names_generic_struct(t.pointee(), depth + 1);
-        case K::Array: case K::Slice: return names_generic_struct(t.elem(), depth + 1);
+        case K::Array: case K::UnsizedSlice: return names_generic_struct(t.elem(), depth + 1);
         case K::Tuple:
             for (auto x : t.tuple_elems()) if (names_generic_struct(x, depth + 1)) return true;
             return false;
         case K::Enum:
             for (auto x : t.type_args()) if (names_generic_struct(x, depth + 1)) return true;
             return false;
-        case K::FnPtr: case K::FnItem: case K::Closure: case K::TraitObject: return true;
+        case K::FnPtr: case K::FnItem: case K::Closure: case K::UnsizedDyn: return true;
         default: return false;
     }
 }
@@ -460,17 +465,7 @@ inline bool subtype(TypeRef sub, TypeRef sup,
             return true;
         }
         case K::Array:
-        case K::Slice:
-            // PROBES ltslicevar / ltslicelt — the variance half of the same
-            // missing observation: the Slice's own region is never compared.
-            if ((logos::probe::on("ltslicevar") || logos::probe::on("ltslicelt")) &&
-                sub.kind() == K::Slice &&
-                !detail::lifetime_at(Variance::Co, sub.lifetime(), sup.lifetime(),
-                                     adj, permissive_empty))
-                return false;
-            // `&mut [T]` is invariant in T, as `&mut T` is.
-            if (sup.kind() == K::Slice && sup.mut_ptr())
-                return detail::types_equal_with_lifetimes(sub.elem(), sup.elem(), &adj, permissive_empty);
+        case K::UnsizedSlice:   // `&[T]` / `&mut [T]`: region and invariance are the Ref's / MutRef's (ADR 0055 D1)
             return subtype(sub.elem(), sup.elem(), adj, vars, depth + 1, permissive_empty);
         case K::Struct:
         case K::ZonedStruct: {
@@ -520,15 +515,23 @@ inline bool subtype(TypeRef sub, TypeRef sup,
         case K::Enum: {
             if (sub.enum_name() != sup.enum_name()) return true;
             if (sub.pkg_name() != sup.pkg_name()) return true;
+            // Per declared parameter, as for a struct: an enum whose payload
+            // holds `&mut T` is invariant in T.
+            std::string key = std::string(sub.pkg_name()) + (sub.pkg_name().empty() ? "" : ".")
+                            + std::string(sub.enum_name());
+            auto vit = vars.find(key);
+            const VarianceMap* vm = (vit == vars.end()) ? nullptr : &vit->second;
+            auto var_for = [&](size_t i, bool is_lifetime) -> Variance {
+                if (!vm) return Variance::Co;
+                auto it = vm->find((is_lifetime ? "@" : "#") + std::to_string(i));
+                return it != vm->end() ? it->second : Variance::Co;
+            };
             auto sta = sub.type_args();
             auto pta = sup.type_args();
             if (sta.size() != pta.size()) return true;
-            // B81: enum is currently treated as Co in every type-arg + lt-arg
-            // position. Variance-table per enum def isn't wired up yet (same
-            // as Struct, conservatively: fall back to Co — matches the
-            // Co-shape of Option/Result/Box). Lifetime arg variance follows.
             for (size_t i = 0; i < sta.size(); ++i)
-                if (!subtype(sta[i], pta[i], adj, vars, depth + 1, permissive_empty)) return false;
+                if (!detail::subtype_at(var_for(i, false), sta[i], pta[i], adj, vars, depth + 1, permissive_empty))
+                    return false;
             auto sl = sub.lifetime_args();
             auto pl = sup.lifetime_args();
             if (sl.empty() && !pl.empty()) {
@@ -546,7 +549,7 @@ inline bool subtype(TypeRef sub, TypeRef sup,
             }
             if (sl.size() != pl.size()) return true;
             for (size_t i = 0; i < sl.size(); ++i)
-                if (!detail::lifetime_at(Variance::Co, sl[i], pl[i], adj, permissive_empty))
+                if (!detail::lifetime_at(var_for(i, true), sl[i], pl[i], adj, permissive_empty))
                     return false;
             return true;
         }
@@ -583,8 +586,15 @@ inline bool subtype(TypeRef sub, TypeRef sup,
                     return false;
             return true;
         }
-        case K::TraitObject:
-        case K::DstRef: {
+        case K::UnsizedDyn: {
+            // The trait's arguments and bindings: invariant (detail::types_equal_with_lifetimes).
+            if (sub.kind() == sup.kind()) {
+                auto ta = sub.type_args(), pa = sup.type_args(), tg = sub.gat_args(), pg = sup.gat_args();
+                for (size_t i = 0; i < ta.size() && i < pa.size(); ++i)
+                    if (!detail::subtype_at(Variance::Inv, ta[i], pa[i], adj, vars, depth, permissive_empty)) return false;
+                for (size_t i = 0; i < tg.size() && i < pg.size(); ++i)
+                    if (!detail::subtype_at(Variance::Inv, tg[i], pg[i], adj, vars, depth, permissive_empty)) return false;
+            }
             // PROBES ltdynvar / ltdynlt — variance half; both kinds fall to
             // `default: true` today, so `&'static dyn Tr` accepts any region.
             if ((logos::probe::on("ltdynvar") || logos::probe::on("ltdynlt")) &&

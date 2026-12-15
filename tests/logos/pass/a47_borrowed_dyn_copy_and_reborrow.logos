@@ -1,0 +1,26 @@
+// ADR 0047 R1 (D4): `&dyn Tr` is Copy (it and a tuple of it are copied, both copies
+// usable); `&mut dyn Tr` is reborrowed at a method receiver and at `&mut *x`.
+package t;
+use logos.mem.boxed; use logos.std.fmt; use logos.mem.collections.vec;
+trait Tr { fn get(&self) -> i64; fn bump(&mut self); }
+struct S { n: i64 }
+impl Drop for S { fn drop(&mut self) { println!("drop S{}", self.n); } }
+impl Tr for S { fn get(&self) -> i64 { return self.n; } fn bump(&mut self) { self.n = self.n + 1; } }
+fn bump_twice(x: &mut dyn Tr) { x.bump(); x.bump(); }
+fn main() {
+    let mut s = S { n: 1 };
+    {
+        let x: &mut dyn Tr = &mut s;
+        x.bump();
+        bump_twice(&mut *x);
+        x.bump();
+        println!("{}", x.get());
+    }
+    let r: &dyn Tr = &s;
+    let a = r;
+    let b = r;
+    let t = (r, 7);
+    let u = t;
+    let v = t;
+    println!("{} {} {} {}", a.get(), b.get(), u.0.get() + u.1, v.0.get());
+}

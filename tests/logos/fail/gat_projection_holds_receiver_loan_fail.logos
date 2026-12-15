@@ -1,0 +1,6 @@
+// A generic associated type's lifetime argument is a region of the projected type: `S::Batch<'_>` from
+// `next(&mut self)` holds the `&mut *s` loan in a generic body (rustc E0499).
+package gat_projection_holds_receiver_loan_fail;
+trait BatchStream { type Batch<'a> where Self: 'a; fn next(self: &mut Self) -> Option<Self::Batch<'_>>; fn get(self: &mut Self) -> Self::Batch<'_>; }
+fn two<S: BatchStream>(s: &mut S) { let a = s.next(); let b = s.next(); drop(a); drop(b); }
+fn main() -> i32 { return 0; }

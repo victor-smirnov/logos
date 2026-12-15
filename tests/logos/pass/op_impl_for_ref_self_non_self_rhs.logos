@@ -1,5 +1,5 @@
 // `impl Mul<i64> for &P` / `impl Neg for &P`: `&p * 3` and `-&p` call them; the literal takes the impl's Rhs.
-package o6;
+package o6; use logos.lang.ops;
 struct P { x: i64 }
 impl Mul<i64> for &P { type Output = i64; fn mul(self, k: i64) -> i64 { self.x * k } }
 impl Neg for &P { type Output = i64; fn neg(self) -> i64 { 0 - self.x } }

@@ -1,6 +1,6 @@
 # ADR 0023 — Node stream-CRUD algebra + fused-kernel metaprogramming
 
-Status: PARTIALLY IMPLEMENTED (checked 2026-10-11). Design pinned 2026-07-24 (Victor + Claude pair). S1–S3 landed (`a581a0964` `logos.mem.bt.alg`, `885ef3a4f` `logos.mem.bt.interp`, `546808d2c`/`8c009a4b9` `logos.lcm.canon.alg_kernel`; fixtures `tests/logos/pass/memoria_alg_*`); S4 landed for the ordered_map plane (`8e7afe269`, `16dd8edb0`; `btss_upsert_*` deleted, `stdlib/mem/bt/btss.logos`). Open: the btfl multimap step (`btfl_step`, `stdlib/mem/bt/btfl.logos`, still a hand runtime step), split/merge, the container-API / Deem co-design stage.
+Status: IMPLEMENTED for S1–S4 (checked). Design pinned (User + Claude pair). S1–S3 landed (`a581a0964` `logos.mem.bt.alg`, `885ef3a4f` `logos.mem.bt.interp`, `546808d2c`/`8c009a4b9` `logos.lcm.canon.alg_kernel`; fixtures `tests/logos/pass/memoria_alg_*`); S4 landed for the ordered_map plane (`8e7afe269`, `16dd8edb0`; `btss_upsert_*` deleted, `stdlib/mem/bt/btss.logos`). The btfl step LANDED (690697875 remove path `const N`, 50085ca2c run placement = RUN_INS, 94d4f5ed7 leaf remove = RANGE_DEL, node DEL `PDT_CAP_EXACT`): btfl's leaf placement and leaf remove execute through the interpreter; kernels for the factory shapes wait on a measured cost (A/B +0.4% insert, +1.2% remove). Open: split/merge (a non-goal here), the container-API / Deem co-design stage.
 Scope: the node-level mutation machinery of Memoria/Logos (leaf AND branch);
 the metaprogramming plane that compiles it per schema.
 
@@ -187,11 +187,24 @@ disagrees, the legacy is discarded, not emulated.
   (Canon verdict → wire spelling), generated try_insert/with_entry ride
   them, btss_upsert_* are DELETED; bt_cow_with_entry twins the CoW walk;
   the handle's with_entry(key, f) is the boundary form (f = fn-ptr there;
-  splice-fusion is the metaprogram tier's form). REMAINING: the btfl
-  multimap step (btfl_step → kernels) — deliberately deferred INTO the
-  btfl 8a2/8c re-generalization arc: replacing the 2-stream-hardwired
-  runtime pays for itself when N and per-stream kinds generalize, not
-  before.
+  splice-fusion is the metaprogram tier's form). The btfl step: the run
+  placement (`btfl_leaf_place_n` — entry insert, run continuation, the dry
+  probe of the spanning bisection) executes as the algebra's RUN_INS through
+  the interpreter (`alg_run_ins`; `alg_entry_ins` is its with-key case,
+  `alg_fits` the price-only probe, `alg_apply` commits the structure plan it
+  priced). A/B on 300k inserts + 6000 run appends: neutral (3.860 s vs
+  3.876 s). The remove path is `const N` (690697875); its leaf part
+  (`bf_remove_rec`) is the algebra's RANGE_DEL (`alg_range_del`;
+  `alg_entry_del` is its whole-entry case). Node DEL is `PDT_CAP_EXACT` in the
+  interpreter and the generated kernels (it was KEEP: a removed row's bytes
+  stayed with its stream), and a batch is priced in commit order — a DEL's
+  released bytes serve the atoms after it (`alg_price`'s peak; the kernel
+  driver folds the same peak). A/B with 300k removes added: base 11.068 s,
+  new 11.205 s user (+1.2%; the second prepare per removed stream).
+  REMAINING: kernels for the factory shapes only if a measurement shows the
+  interpreter's cost. The batch/bulk staging
+  (`BtflBuf`, `BtflStage`, the splice) stays 2-stream: no N != 2 consumer,
+  and its own cost is unpriced.
 
 Non-goals here: split/merge (separate task), cross-node composition (stays
 in the BT protocol skeleton, which sequences node-local batches).

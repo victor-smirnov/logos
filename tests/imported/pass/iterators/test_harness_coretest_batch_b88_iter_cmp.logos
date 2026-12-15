@@ -103,14 +103,14 @@ fn test_iter_cmp_length() {
 fn test_iter_cmp_empty_vs_nonempty() {
     let xs: [i32; 3] = [1i32, 2i32, 3i32];
     unsafe {
-        let empty1 = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), 0i64, 0i32);
-        let empty2 = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), 0i64, 0i32);
+        let empty1 = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), 0, 0i32);
+        let empty2 = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), 0, 0i32);
         match iter_cmp::<TakeIter<CopiedIter<SliceIter<i32>, i32>, i32>, TakeIter<CopiedIter<SliceIter<i32>, i32>, i32>, i32>(
             empty1, empty2) {
             Ordering::Equal => { }
             _               => { assert_eq!(true, false); }
         }
-        let empty3 = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), 0i64, 0i32);
+        let empty3 = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), 0, 0i32);
         match iter_cmp::<TakeIter<CopiedIter<SliceIter<i32>, i32>, i32>, CopiedIter<SliceIter<i32>, i32>, i32>(
             empty3, iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs))) {
             Ordering::Less => { }

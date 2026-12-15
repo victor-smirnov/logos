@@ -1,0 +1,25 @@
+// Destructuring assignment into any place (RFC 2909): array elements and fields,
+// nested tuples, `_` and `..`, a tuple struct's fields, and `_ = e`. The value is
+// evaluated first, then the places left to right. Only bare names were accepted
+// ("invalid assignment target"). Stdout from rustc 1.98.1.
+package destructuring_assign_places;
+use logos.std.fmt;
+struct S { f: i32, g: (i32, i32) }
+struct P(i32, i32);
+fn side(t: usize) -> usize { print!("i{} ", t); return t; }
+fn pair() -> (i32, i32) { print!("rhs "); return (7, 8); }
+fn main() {
+    let mut arr = [0i32; 3];
+    let mut s = S { f: 0, g: (0, 0) };
+    let mut x = 0;
+    (arr[side(0)], arr[side(2)]) = pair();
+    (s.f, x) = (3, 4);
+    [s.g.0, s.g.1] = [5, 6];
+    (arr[1], (s.f, _)) = (9, (10, 11));
+    _ = pair();
+    (x, ..) = (12, 13, 14);
+    let mut b = 0;
+    P(s.g.1, b) = P(15, 16);
+    println!();
+    println!("{:?} {} {:?} {} {}", arr, s.f, s.g, x, b);
+}

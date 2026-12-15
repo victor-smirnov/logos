@@ -1,0 +1,9 @@
+// `Tk::st(t)` at `t: &'b (dyn Tk + 'b)` returned as `&'static`: the item's `'a` is instantiated at the call and bounded by `Self: 'a` = `'b` (rustc: lifetime may not live long enough).
+package trait_path_call_dyn_region_short_fail;
+use logos.std.fmt;
+static G: i64 = 7;
+trait Tk { fn st<'a>(&self) -> &'a i64 where Self: 'a; }
+struct S;
+impl Tk for S { fn st<'a>(&self) -> &'a i64 where Self: 'a { &G } }
+fn go<'b>(t: &'b (dyn Tk + 'b)) -> &'static i64 { Tk::st(t) }
+fn main() { let s = S; println!("{}", *go(&s)); }

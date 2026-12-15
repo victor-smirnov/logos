@@ -1,0 +1,7 @@
+// ADR 0061 D1: `default` marks an item a more specific impl of the same trait
+// may override, so it belongs to a trait impl only (as rustc). Twin:
+// pass/impl_spec_default_lead.logos (the same lead on a trait impl).
+package main;
+struct S { v: i64 }
+impl S { default fn f(&self) -> i64 { self.v } }
+fn main() { let s = S { v: 1 }; let _ = s.f(); }

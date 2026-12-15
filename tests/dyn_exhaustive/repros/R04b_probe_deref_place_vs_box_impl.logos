@@ -1,0 +1,16 @@
+package dynx;
+use logos.mem.boxed; use logos.std.fmt; use logos.mem.collections.vec;
+use logos.lang.rc; use logos.mem.sync; use logos.lang.mem; use logos.mem.string;
+use logos.lang.option; use logos.lang.iter;
+trait Tr { fn get(&self) -> i64; }
+struct S { n: i64 }
+impl Tr for S { fn get(&self) -> i64 { return self.n; } }
+impl Drop for S { fn drop(&mut self) { println!("drop S{}", self.n); } }
+impl<T: Tr + ?Sized> Tr for Box<T> { fn get(&self) -> i64 { return (**self).get() + 1000; } }
+fn main() {
+    let mut o: Option<Box<dyn Tr>> = Some(Box::new(S { n: 1 }));
+    if let Some(p) = &mut o { println!("{} {}", (*p).get(), p.get()); }
+    let b: Box<dyn Tr> = Box::new(S { n: 2 });
+    let r = &b;
+    println!("{} {}", b.get(), (*r).get());
+}

@@ -1,0 +1,8 @@
+// ADR 0041 D3: the opaque type is not its hidden type: `let r: Rect = mk()`. rustc 1.98.1 --edition 2024: E0308.
+package rpit_opaque_names_hidden_type_fail;
+trait Area { fn area(&self) -> i64; }
+struct Rect { w: i64 }
+impl Rect { fn side(&self) -> i64 { return self.w; } }
+impl Area for Rect { fn area(&self) -> i64 { return self.w; } }
+fn mk() -> impl Area { return Rect { w: 1i64 }; }
+fn main() -> i32 { let r: Rect = mk(); return r.area() as i32; }

@@ -1,0 +1,47 @@
+// lex_value.peg: the value-mode lexer (one DFA over all tokens) against an
+// independent tokenizer, std::regex, in value_test. Each rule alternative reports
+// a token's index and text; `toks` collects them until a token fails to lex.
+
+%meta {
+    name:      "lexv"
+    namespace: "peg_value_test"
+    output:    "lex_value_parser"
+    quiet:     "true"
+    mode:      "value"
+}
+
+%header {
+#include <string_view>
+#include <utility>
+#include <vector>
+using LexTok = std::pair<int, std::string_view>;
+}
+
+%export { toks }
+
+%tokens {
+    IF      = "if"
+    EQEQ    = "=="
+    EQ      = "="
+    SLASH   = "/"
+    STAR    = "*"
+    HEX     = /0x[0-9a-fA-F]+/
+    NUM     = /[0-9]+(\.[0-9]+)?/
+    IDENT   = /[a-zA-Z_][a-zA-Z0-9_]*/
+    STR     = /"([^"\\]|\\.)*"/
+    %skip   = /[ \t\n]+/
+    %skip   = /\/\*[\s\S]*?\*\//
+}
+
+%rules {
+    toks -> std::vector<LexTok> <- tok*
+    tok -> LexTok <- IF    => { return LexTok{0, $1}; }
+                   / EQEQ  => { return LexTok{1, $1}; }
+                   / EQ    => { return LexTok{2, $1}; }
+                   / SLASH => { return LexTok{3, $1}; }
+                   / STAR  => { return LexTok{4, $1}; }
+                   / HEX   => { return LexTok{5, $1}; }
+                   / NUM   => { return LexTok{6, $1}; }
+                   / IDENT => { return LexTok{7, $1}; }
+                   / STR   => { return LexTok{8, $1}; }
+}

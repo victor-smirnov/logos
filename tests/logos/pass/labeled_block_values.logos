@@ -1,0 +1,26 @@
+// Labeled block expressions (rustc): a value through `break 'b v`, an early exit beside
+// a tail, and a statement block left by `break 'outer`. A block ending in `break 'b v;`
+// got a unit break appended ("loop break mixes value and no-value breaks").
+// Stdout from rustc 1.98.1.
+package labeled_block_values;
+use logos.std.fmt;
+fn pick(c: i32) -> i32 {
+    let v = 'b: {
+        if c == 0 { break 'b 10; }
+        if c == 1 { break 'b 20; }
+        30
+    };
+    v
+}
+fn main() {
+    let x = 'blk: {
+        break 'blk 42;
+    };
+    let mut n = 0;
+    'outer: {
+        n += 1;
+        if n > 0 { break 'outer; }
+        n += 100;
+    }
+    println!("{} {} {} {} {}", x, pick(0), pick(1), pick(2), n);
+}

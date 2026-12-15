@@ -20,7 +20,7 @@
 // Case 6 pins the ASSEMBLY PATH (ADR 0027 S3): a row survives serialize →
 // materialize into a DIFFERENT arena, Ref column included. It used to pin the
 // refusal instead; the W_ROW arm in compactify_obj re-priced it.
-package writ_row_format;
+package writ_row_format; use logos.lang.ops;
 use logos.lang.writ.wstring;
 use logos.lang.writ.row;
 use logos.lang.writ.container;
@@ -42,7 +42,7 @@ fn present_below(r: &WRow, col: i64) -> i64 {
     return n;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let src: Rc<Writ> = writ_rc(8192);
     let h: &Writ = src.deref();
 
@@ -236,4 +236,4 @@ unsafe fn main() -> i32 {
     if (r6 as *const WRow as i64) == (r1 as *const WRow as i64) { return 99; }
 
     return 0;
-}
+} }

@@ -1,0 +1,96 @@
+// derive_graph_source_alias_fields — ADR 0059 R6: #[derive_graph_source] picks
+// each field's class from the field's TYPE, not from its written name. Every
+// field here is declared through an alias: `Num` = i64, `Flag` = bool,
+// `Txt` = &str, `Kid` = Leaf (as a field and as a Vec element). Read by
+// spelling, `n: Num` was "another struct" and the derive called a walker
+// `__gs_walk_Num` nobody emitted; by type, each alias is its target's class
+// and a struct is walked by its declared name (`__gs_walk_Leaf`).
+//
+// Expected rows for Rec { n: 5, f: true, t: "x", kids: [Leaf 1, Leaf 2], one: Leaf 4 },
+// counted by hand from the derive's row vocabulary:
+//   struct: the Rec root, the two kids, `one`          = 4
+//   i64:    n, the two kids' id, one.id                = 4, vi sum 5+1+2+4 = 12
+//   bool:   f, vi 1                                    = 1
+//   str:    t, vs "x"                                  = 1
+//   arr:    kids                                       = 1
+package test;
+use logos.std.compiler.metaprog;
+use logos.std.wql.wql;
+use logos.std.wql.writ_graph;
+use logos.mem.collections.vec;
+use logos.mem.string;
+use logos.lang.str;
+use logos.std.io;
+
+type Num = i64;
+type Flag = bool;
+type Txt = &'static str;
+type Kid = Leaf;
+
+#[derive_graph_source]
+pub struct Leaf { pub id: i64 }
+
+#[derive_graph_source]
+pub struct Rec {
+    pub n: Num,
+    pub f: Flag,
+    pub t: Txt,
+    pub kids: Vec<Kid>,
+    pub one: Kid,
+}
+
+fn n_kind(rows: &Vec<WritEdgeRow>, k: &str) -> i64 {
+    let mut c: i64 = 0i64;
+    let mut i: usize = 0;
+    while i < rows.len() {
+        let r: WritEdgeRow = rows.get(i);
+        if str_eq(r.4, k) { c = c + 1i64; }
+        i = i + 1;
+    }
+    return c;
+}
+
+fn vi_sum(rows: &Vec<WritEdgeRow>, k: &str) -> i64 {
+    let mut c: i64 = 0i64;
+    let mut i: usize = 0;
+    while i < rows.len() {
+        let r: WritEdgeRow = rows.get(i);
+        if str_eq(r.4, k) { c = c + r.6; }
+        i = i + 1;
+    }
+    return c;
+}
+
+fn vs_first(rows: &Vec<WritEdgeRow>, k: &str) -> String {
+    let mut i: usize = 0;
+    while i < rows.len() {
+        let r: WritEdgeRow = rows.get(i);
+        if str_eq(r.4, k) { return String::from(r.7); }
+        i = i + 1;
+    }
+    return String::new();
+}
+
+fn fail(n: i64) -> i32 {
+    let mut msg: String = String::from("FAIL derive_graph_source_alias_fields: check ");
+    msg.push_i64(n);
+    eprintln_string(&msg);
+    return 1i32;
+}
+
+fn main() -> i32 {
+    let mut kids: Vec<Leaf> = Vec::<Leaf>::new();
+    kids.push(Leaf { id: 1i64 });
+    kids.push(Leaf { id: 2i64 });
+    let r: Rec = Rec { n: 5i64, f: true, t: "x", kids: kids, one: Leaf { id: 4i64 } };
+    let rows: Vec<WritEdgeRow> = __gs_edges_Rec(&r);
+    if n_kind(&rows, "struct") != 4i64 { return fail(1i64); }
+    if n_kind(&rows, "i64") != 4i64 { return fail(2i64); }
+    if vi_sum(&rows, "i64") != 12i64 { return fail(3i64); }
+    if n_kind(&rows, "bool") != 1i64 { return fail(4i64); }
+    if vi_sum(&rows, "bool") != 1i64 { return fail(5i64); }
+    if n_kind(&rows, "str") != 1i64 { return fail(6i64); }
+    if !str_eq(vs_first(&rows, "str").as_str(), "x") { return fail(7i64); }
+    if n_kind(&rows, "arr") != 1i64 { return fail(8i64); }
+    return 0i32;
+}

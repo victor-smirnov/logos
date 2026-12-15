@@ -4,13 +4,14 @@
 package rc_drop_inner;
 use logos.lang.rc;
 use logos.lang.mem;
+use logos.lang.alloc;
 struct Noisy { counter: *mut i64, }
 impl Drop for Noisy {
     fn drop(self: &mut Noisy) { unsafe { self.counter[0] = self.counter[0] + 1i64; } }
 }
 fn main() -> i32 {
     unsafe {
-        let c: *mut i64 = alloc(sizeof::<i64>()) as *mut i64;
+        let c: *mut i64 = alloc(Layout::new::<i64>()) as *mut i64;
         c[0] = 0i64;
         {
             let mut a: Rc<Noisy> = rc_new::<Noisy>(Noisy { counter: c });
@@ -21,7 +22,7 @@ fn main() -> i32 {
             if c[0] != 0i64 { return 2i32; }
         }
         if c[0] != 1i64 { return 3i32; }
-        dealloc(c as *mut u8);
+        dealloc(c as *mut u8, Layout::new::<i64>());
     }
     return 42i32;
 }

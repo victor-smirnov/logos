@@ -1,0 +1,21 @@
+// The forward-ref operator impls over every operand form: `T op &T`, `&T op T`, `&T op &T` of the arithmetic, bit and
+// shift traits (a count by reference), `op_assign(&T)` and `x op= &y` at a variable, a field, an element, a `*r`, `-&x`,
+// `!&x`, f64 and bool, a generic `for<'x> AddAssign<&'x T>` body, the builtin `a + &b` beside them. Output = rustc's.
+package ob;
+use logos.std.fmt; use logos.lang.ops;
+fn acc<T: Copy + for<'x> AddAssign<&'x T>>(mut a: T, xs: &[T]) -> T { for x in xs { a += x; } return a; }
+fn main() {
+    let a: i64 = 30; let b: i64 = 4; let n: i32 = 2; let un: u8 = 1;
+    println!("{} {} {} {}", a.add(&b), (&a).sub(b), (&a).mul(&b), a.div(&b));
+    println!("{} {} {} {}", (&a).rem(&b), a.shl(&n), (&a).shr(un), (&a).shl(&un));
+    let mut m: i64 = 5; m.add_assign(&b); m.mul_assign(&b); m.shl_assign(&n); m.sub_assign(&b);
+    println!("{} {} {}", m, (&a).neg(), (&b).not());
+    let x: f64 = 1.5; let y: f64 = 2.25;
+    println!("{} {} {}", x.add(&y), (&x).mul(y), (&y).neg());
+    let t = true; let f = false;
+    println!("{} {} {} {}", t.bitand(&f), (&t).bitor(f), (&t).bitxor(&t), (&f).not());
+    let u: u32 = 0xF0; let w: u32 = 0x3C;
+    println!("{} {} {}", u.bitand(&w), (&u).bitor(&w), (&u).bitxor(w));
+    println!("{}", acc(1u64, &[2u64, 3u64, 4u64]));
+    println!("{} {} {}", a + &b, &a * &b, 1 + &b);
+}

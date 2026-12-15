@@ -94,11 +94,11 @@ impl MapDelta for LossySnap {
     fn delta_since(self: &LossySnap, base: &LossySnap) -> Vec<(u64, u64, i64)> {
         let d: Vec<(u64, u64, i64)> = self.inner.delta_since(&base.inner);
         let mut out: Vec<(u64, u64, i64)> = Vec::new();
-        let mut i: i64 = 0i64;
+        let mut i: usize = 0;
         while i < d.len() {
-            let replaced: bool = (i + 1i64 < d.len() && d[i + 1i64].0 == d[i].0) || (i > 0i64 && d[i - 1i64].0 == d[i].0);
+            let replaced: bool = (i + 1 < d.len() && d[i + 1].0 == d[i].0) || (i > 0 && d[i - 1].0 == d[i].0);
             if !replaced { out.push(d[i]); }
-            i = i + 1i64;
+            i = i + 1;
         }
         return out;
     }

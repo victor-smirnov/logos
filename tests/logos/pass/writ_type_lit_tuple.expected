@@ -1,0 +1,5 @@
+pair = (i64, u64)
+one = (u8,)
+nested = ((u8, bool), i32)
+vec = logos.mem.collections.vec.Vec<(i64, u64)>
+scalar = u64

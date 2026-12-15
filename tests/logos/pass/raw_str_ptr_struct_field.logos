@@ -1,0 +1,21 @@
+// A written `*const str` / `*mut str` is the raw fat slice pointer, the one representation a
+// substituted `*const T` at `T = str` has: `P::<str> { p: s as *const str }` was "expected *const str,
+// got *const str" (a thin `Ptr` to an unsized slice against the fat one). Found by
+// `Box<str>`'s `From<&str>`. rustc 1.98.1 --edition 2021: exit 240 (5104 % 256).
+package raw_str_ptr_struct_field;
+use logos.lang.str;
+struct P<T: ?Sized> { p: *const T }
+fn first(q: &P<str>) -> u8 { let r: &str = unsafe { &*q.p }; return r.as_bytes()[0]; }
+fn main() -> i32 {
+    let s: &str = "hey";
+    let a: *const str = s as *const str;
+    let q: P<str> = P { p: a };
+    let m: *mut str = a as *mut str;
+    let q2: P<str> = P { p: m as *const str };
+    let r: &str = unsafe { &*q2.p };
+    let v: [i64; 2] = [1, 2];
+    let qs: P<[i64]> = P { p: &v[..] as *const [i64] };
+    let rs: &[i64] = unsafe { &*qs.p };
+    let n: i64 = (r.len() + rs.len()) as i64 * 1000 + first(&q) as i64;
+    return (n % 256) as i32;
+}

@@ -1,0 +1,29 @@
+// A lifetime argument written in an expression path is the region it binds, `'static` and `'_` among them: a static
+// call on the type (`W::<'static, i64>::from(&G)`), a struct literal, enum variants, a fn turbofish and a fn value
+// (`chk::<'static, i64>`), a trait path (`Mk::<'static>::put`) and a qualified one (`<W<'static, i64> as Mk<'static>>`).
+// The refusals of each form at a local's borrow are fail/lifetime_arg_*_fail.
+// rustc 1.98.1 --edition 2021: prints `3347`, exit 47.
+package generic_arg_lifetime_static_and_inferred;
+use logos.std.fmt;
+struct W<'a, T> { r: Option<&'a T> }
+impl<'a, T> W<'a, T> { fn from(x: &'a T) -> W<'a, T> { return W { r: Option::Some(x) }; } fn n(&self) -> usize { if self.r.is_some() { return 1; } return 0; } }
+enum E<'a, T> { A(&'a T), B }
+fn chk<'a, T: 'a>(x: &'a T) -> usize { let _u = x; return 1; }
+trait Mk<'a> { fn put(x: &'a i64) -> Self; }
+impl<'a> Mk<'a> for W<'a, i64> { fn put(x: &'a i64) -> Self { return W { r: Option::Some(x) }; } }
+static G: i64 = 5;
+fn keep() -> W<'static, i64> { return W::<'static, i64>::from(&G); }
+fn f() -> usize {
+    let l = 1i64;
+    let a = keep();
+    let b = W::<'_, i64>::from(&l);
+    let c = W::<'static, i64> { r: Option::Some(&G) };
+    let d = E::<'static, i64>::A(&G);
+    let e: E<'_, i64> = E::<'_, i64>::B;
+    let g = chk::<'static, i64>;
+    let h: W<'static, i64> = Mk::<'static>::put(&G);
+    let k = <W<'static, i64> as Mk<'static>>::put(&G);
+    let n = match d { E::A(x) => *x as usize, E::B => 0 } + match e { E::A(_) => 1, E::B => 0 };
+    return a.n() + b.n() * 2 + c.n() * 4 + n * 8 + chk::<'static, i64>(&G) * 100 + g(&G) * 200 + h.n() * 1000 + k.n() * 2000;
+}
+fn main() -> i32 { let r = f(); println!("{}", r); return (r % 100) as i32; }

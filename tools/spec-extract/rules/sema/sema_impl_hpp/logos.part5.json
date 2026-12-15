@@ -171,7 +171,7 @@
       "id": "layout.non-null.option-nullptr-niche",
       "domain": "layout",
       "title": "#[non_null] enables Option NullPtr niche",
-      "statement": "A `#[non_null]` struct is a single 8-byte pointer wrapper whose pointer is guaranteed non-null (Box/Rc/Arc shape), letting `Option<ThisStruct>` use the NullPtr niche (None = null pointer, pointer-sized enum). It is an opt-in soundness contract asserted by the author.",
+      "statement": "A `#[non_null]` struct is a pointer wrapper whose first word is never null: thin, 8 bytes (`Box<T>`, `Rc<T>`, `Arc<T>`, `Weak<T>`, `NonNull<T>` at a sized `T`), or fat, 16 bytes (`Rc<dyn Tr>`, `Weak<dyn Tr>`) (`lay::nonnull_wrapper_size`). `Option<ThisStruct>` uses that word as the NullPtr niche (None = null), so it has the struct's size: `Option<Weak<i64>>` and `Option<NonNull<i64>>` are 8, `Option<Weak<dyn Tr>>` 16, as rustc. `rc::Weak` and `sync::Weak` qualify because a dangling `Weak` holds the address `usize::MAX`, never null (`layout.rc.inner-struct-layout`). It is an opt-in soundness contract asserted by the author.",
       "evidence": [
         "src/compiler/sema_impl.hpp#L2481-L2487"
       ]
@@ -318,8 +318,8 @@
     {
       "id": "module.visibility.pub-module-only",
       "domain": "module",
-      "title": "pub(module) exports within the owning module only",
-      "statement": "An item marked `pub(module)` is exported within its owning module only (module-linkage: visibility crosses package boundaries inside the same module) but is not visible to external consumers; `pub(module)` implies `pub` at the package level.",
+      "title": "Restricted items are visible in their scope package and its descendants",
+      "statement": "A restricted item (`pub(crate)`, `pub(super)`, `pub(in path)`) is visible from its scope package and every descendant of it in the item's own module, and from nowhere else; one predicate, `is_accessible_from`, decides every check (ADR 0054 D2).",
       "evidence": [
         "src/compiler/sema_impl.hpp#L2428",
         "src/compiler/sema_impl.hpp#L2548-L2551"
@@ -332,7 +332,7 @@
       "id": "trait.writ-tag.type-code-routes-reflect",
       "domain": "trait",
       "title": "#[type_code] trait tags a Writ-tagged datatype family",
-      "statement": "A trait annotated `#[type_code]` is a Writ-tagged datatype family (is_writ); `reflect::<T>()` for such a trait routes through the Writ reflection path instead of the plain trait path.",
+      "statement": "A trait annotated `#[type_code]` is a Writ-tagged datatype family (is_writ); a trait is no type, so `reflect::<T>()` does not take one (ADR 0060 R6 S3).",
       "evidence": [
         "src/compiler/sema_impl.hpp#L2671-L2674"
       ],

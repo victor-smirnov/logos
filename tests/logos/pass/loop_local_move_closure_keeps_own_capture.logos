@@ -1,0 +1,21 @@
+// A `move` closure built in a loop keeps its own copy of the loop-local it
+// captures: `a` sees iteration 0, `b` iteration 1 (rustc: a=0 b=10). Was squeue
+// row loop_local_move_closure_shares_slot_wrong (audit: both saw 10);
+// that row's `run 0` oracle compared only the exit code, so the stdout here is
+// the lock.
+package loop_local_move_closure_keeps_own_capture;
+use logos.mem.boxed;
+extern fn printf(fmt: *const u8, ...) -> i32;
+fn main() -> i32 {
+    let mut a: Box<dyn Fn() -> i64> = Box::new(|| -> i64 { return -1i64; });
+    let mut b: Box<dyn Fn() -> i64> = Box::new(|| -> i64 { return -1i64; });
+    let mut i: i64 = 0;
+    while i < 2i64 {
+        let captured = i * 10i64;
+        let cl: Box<dyn Fn() -> i64> = Box::new(move || -> i64 { return captured; });
+        if i == 0i64 { a = cl; } else { b = cl; }
+        i += 1i64;
+    }
+    unsafe { printf("a=%lld b=%lld\n".as_ptr(), a(), b()); }
+    return 0;
+}

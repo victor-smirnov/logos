@@ -33,12 +33,12 @@ fn main() -> i32 {
         let mut got: [u8; 13] = [0 as u8, 0 as u8, 0 as u8, 0 as u8,
                                  0 as u8, 0 as u8, 0 as u8, 0 as u8,
                                  0 as u8, 0 as u8, 0 as u8, 0 as u8, 0 as u8];
-        let mut count: i64 = 0 as i64;
-        while count < 13 as i64 {
+        let mut count: usize = 0;
+        while count < 13 {
             let b: i32 = outer.read_byte();
             if b < 0 { return 3; }
             got[count] = b as u8;
-            count = count + 1 as i64;
+            count = count + 1;
         }
         let eof: i32 = outer.read_byte();
         if eof >= 0 { return 4; }

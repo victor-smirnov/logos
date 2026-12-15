@@ -95,7 +95,7 @@ pub deem q_loop(xs: &[Bound], s: &Steps) {
 
 fn main() -> i32 {
     let s: Steps = Steps { n: 6i64 };          // keys 0..5, vals key*10
-    let mut xs: Vec<Bound> = vec_new::<Bound>();
+    let mut xs: Vec<Bound> = Vec::<Bound>::new();
     xs.push(Bound { k: 2i64, tag: 1i64 });
     xs.push(Bound { k: 4i64, tag: 2i64 });
     xs.push(Bound { k: 9i64, tag: 3i64 });     // no match at all
@@ -104,9 +104,9 @@ fn main() -> i32 {
     unsafe { PULLED = 0i64; }
     let rh: Vec<(i64, i64)> = match q_hash(xs.as_slice(), &s)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
-    if rh.len() != 2i64 { return 2i32; }
-    if rh.get(0i64).0 != 2i64 || rh.get(0i64).1 != 20i64 { return 3i32; }
-    if rh.get(1i64).0 != 4i64 || rh.get(1i64).1 != 40i64 { return 4i32; }
+    if rh.len() != 2 { return 2i32; }
+    if rh.get(0).0 != 2i64 || rh.get(0).1 != 20i64 { return 3i32; }
+    if rh.get(1).0 != 4i64 || rh.get(1).1 != 40i64 { return 4i32; }
     // ONE pass: six rows pulled for three bound rows. A rescanning strategy
     // over a slice would have read the source three times.
     unsafe { if PULLED != 6i64 { return 5i32; } }
@@ -116,11 +116,11 @@ fn main() -> i32 {
     let rl: Vec<(i64, i64)> = match q_loop(xs.as_slice(), &s)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 6i32; } };
     // x.k=2 → keys 3,4,5 · x.k=4 → key 5 · x.k=9 → none.
-    if rl.len() != 4i64 { return 7i32; }
-    if rl.get(0i64).0 != 2i64 || rl.get(0i64).1 != 30i64 { return 8i32; }
-    if rl.get(1i64).0 != 2i64 || rl.get(1i64).1 != 40i64 { return 9i32; }
-    if rl.get(2i64).0 != 2i64 || rl.get(2i64).1 != 50i64 { return 10i32; }
-    if rl.get(3i64).0 != 4i64 || rl.get(3i64).1 != 50i64 { return 11i32; }
+    if rl.len() != 4 { return 7i32; }
+    if rl.get(0).0 != 2i64 || rl.get(0).1 != 30i64 { return 8i32; }
+    if rl.get(1).0 != 2i64 || rl.get(1).1 != 40i64 { return 9i32; }
+    if rl.get(2).0 != 2i64 || rl.get(2).1 != 50i64 { return 10i32; }
+    if rl.get(3).0 != 4i64 || rl.get(3).1 != 50i64 { return 11i32; }
     // The iterator was drained ONCE into a Vec and the loop rescanned the Vec;
     // had the plan streamed it, bound rows two and three would have found an
     // empty source and the row count above would be one, not four.

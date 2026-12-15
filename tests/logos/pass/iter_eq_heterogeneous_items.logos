@@ -1,0 +1,24 @@
+// `Iterator::eq` / `ne` compare items of two types, Rust's `Self::Item: PartialEq<O::Item>`: `&A == &B` through Rust's
+// `impl<A: PartialEq<B>, B> PartialEq<&B> for &A`, and `&str` against `&str` from another iterable. rustc 1.98.1 --edition
+// 2021 prints `true true false true`, exit 6. Found closing squeue row iter_trait_surface_gaps_refused.
+package iter_eq_heterogeneous_items;
+use logos.std.fmt;
+use logos.mem.collections.vec;
+use logos.mem.string;
+use logos.lang.iter;
+use logos.lang.cmp;
+struct A { v: i64 }
+struct B { w: i64 }
+impl PartialEq<B> for A { fn eq(&self, o: &B) -> bool { return self.v == o.w; } }
+fn main() -> i32 {
+    let xs = vec![A { v: 1 }, A { v: 2 }];
+    let ys = vec![B { w: 1 }, B { w: 2 }];
+    let zs = vec![B { w: 1 }, B { w: 3 }];
+    let a = xs.iter().eq(ys.iter());
+    let b = xs.iter().ne(zs.iter());
+    let c = xs.iter().eq(ys.iter().take(1));
+    let s = vec![String::from("a"), String::from("b")];
+    let d = s.iter().map(|x| x.as_str()).eq(["a", "b"]);
+    println!("{} {} {} {}", a, b, c, d);
+    return if a && b && !c && d { 6 } else { 1 };
+}

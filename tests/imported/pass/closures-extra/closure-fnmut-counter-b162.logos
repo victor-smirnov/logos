@@ -24,7 +24,7 @@ fn main() -> i32 {
         count = count + 1i64;
         return count;
     };
-    let final_val: i64 = apply_n::<|| -> i64>(bump, 5i64);
+    let final_val: i64 = apply_n(bump, 5i64);
     if final_val != 5i64 { return 1i32; }
     if count != 5i64 { return 2i32; }
     return 0i32;

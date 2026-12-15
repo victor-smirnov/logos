@@ -1,0 +1,17 @@
+// `|| { o = wrap(q); }` with `fn wrap<T>(t: T) -> Option<T>`, `o: Option<&mut i64>`.
+// rustc 1.98.1 --edition 2024: E0521 borrowed data escapes outside of closure. Battery of squeue generic_arg_return_hint_reborrow_admitted.
+package generic_arg_known_formal_wrap_store_fail;
+use logos.std.fmt;
+fn wrap<T>(t: T) -> Option<T> { return Some(t); }
+trait Tr { fn get(&self) -> i64; fn set(&mut self, v: i64); }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } fn set(&mut self, v: i64) { self.k = v; } }
+
+fn main() -> i32 {
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    let mut o: Option<&mut i64> = None;
+    { let mut c = || { o = wrap(q); }; c(); }
+    match o { Some(z) => { *z += 1; } None => {} }
+    println!("{}", *q);
+    return 0;
+}

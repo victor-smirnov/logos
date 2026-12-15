@@ -1,0 +1,136 @@
+// memoria_vector_statistics — ADR 0048 R11.2: `statistics (c…);` on a vector
+// gives its family a multiscale count tree over the declared columns of
+// `row(pos, val)`: analyze(), estimate(lo, hi, …) -> (lo, point, hi), and
+// quantile_<col>. Pts: 40000 rows, val i64 rising with pos (negative below
+// row 20000), statistics (pos, val). Before analyze() the estimate is
+// (0, size, size); after 1000 appended rows it is stale until the next
+// analyze() (OQ43); a reopened handle reads the same statistic (the parts are
+// the container's). Ups: 20000 random u32 values, statistics (val).
+// Expected text from an independent model (sandbox/r112/vstat_model.py over the
+// nested-dict zhist of sandbox/r11/zhist_model.py), written before the code.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.mem.collections.vec;
+use logos.lang.option;
+use logos.lang.result;
+use logos.lang.arith;
+use logos.mem.string;
+use logos.std.io;
+use logos.std.fmt;
+
+pub container Pts {
+    kind vector;
+    entry { val: i64 }
+    statistics (pos, val);
+}
+
+pub container Ups {
+    kind vector;
+    entry { val: u32 }
+    statistics (val);
+}
+
+const IMIN: i64 = -9223372036854775807i64 - 1i64;
+const IMAX: i64 = 9223372036854775807i64;
+
+struct Lcg { s: u64 }
+impl Lcg {
+    fn next(self: &mut Lcg) -> u64 {
+        self.s = wrapping_add::<u64>(wrapping_mul::<u64>(self.s, 6364136223846793005u64), 1442695040888963407u64);
+        return self.s >> 33u64;
+    }
+}
+
+fn opt<T: Display>(o: Option<T>) -> String {
+    return match o { Option::Some(v) => format!("{}", v), Option::None => String::from("none") };
+}
+
+fn truth(vals: &Vec<i64>, pl: i64, ph: i64, vl: i64, vh: i64) -> u64 {
+    let mut t: u64 = 0u64;
+    let mut p: usize = 0usize;
+    while p < vals.len() {
+        let v: i64 = vals.get(p);
+        if (p as i64) >= pl && (p as i64) <= ph && v >= vl && v <= vh { t = t + 1u64; }
+        p = p + 1usize;
+    }
+    return t;
+}
+
+fn line(tag: &str, name: &str, e: (u64, u64, u64), t: u64) {
+    println!("{}{}: {} {} {} true {} {}", tag, name, e.0, e.1, e.2, t, if e.0 <= t && t <= e.2 { "ok" } else { "BAD" });
+}
+
+fn pts(snap: &Rc<dyn Snapshot>) {
+    let mut vals: Vec<i64> = Vec::<i64>::new();
+    let mut r: Lcg = Lcg { s: 17u64 };
+    let mut p: i64 = 0i64;
+    while p < 40000i64 { vals.push(p * 50i64 - 1000000i64 + ((r.next() % 2001u64) as i64) - 1000i64); p = p + 1i64; }
+    {
+        let mut c = create_ctr::<typeof(Pts)>(snap, 1u64).unwrap();
+        let mut i: usize = 0usize;
+        while i < vals.len() { c.append(vals.get(i)).unwrap(); i = i + 1usize; }
+        let e0: (u64, u64, u64) = c.estimate(0i64, 9999i64, IMIN, IMAX);
+        println!("pts before: {} {} {}, q pos {}", e0.0, e0.1, e0.2, opt(c.quantile_pos(1u64, 10u64)));
+        c.analyze().unwrap();
+        line("pts ", "first quarter", c.estimate(0i64, 9999i64, IMIN, IMAX), truth(&vals, 0i64, 9999i64, IMIN, IMAX));
+        line("pts ", "negative vals", c.estimate(IMIN, IMAX, IMIN, -1i64), truth(&vals, IMIN, IMAX, IMIN, -1i64));
+        line("pts ", "off-diagonal", c.estimate(0i64, 9999i64, 500000i64, IMAX), truth(&vals, 0i64, 9999i64, 500000i64, IMAX));
+        line("pts ", "band", c.estimate(10000i64, 19999i64, -500000i64, -250000i64), truth(&vals, 10000i64, 19999i64, -500000i64, -250000i64));
+        line("pts ", "empty", c.estimate(5i64, 4i64, IMIN, IMAX), 0u64);
+        let nums: [u64; 3] = [1u64, 5u64, 9u64];
+        let mut j: usize = 0usize;
+        while j < 3usize { println!("pts q pos {}/10: {}", nums[j], opt(c.quantile_pos(nums[j], 10u64))); j = j + 1usize; }
+        j = 0usize;
+        while j < 3usize { println!("pts q val {}/10: {}", nums[j], opt(c.quantile_val(nums[j], 10u64))); j = j + 1usize; }
+        let mut m: Lcg = Lcg { s: 99u64 };
+        let mut k: u64 = 0u64;
+        while k < 1000u64 { let v: i64 = 1000000i64 + ((m.next() % 1000u64) as i64); vals.push(v); c.append(v).unwrap(); k = k + 1u64; }
+        line("pts stale ", "tail", c.estimate(40000i64, 40999i64, IMIN, IMAX), truth(&vals, 40000i64, 40999i64, IMIN, IMAX));
+        c.analyze().unwrap();
+        line("pts again ", "tail", c.estimate(40000i64, 40999i64, IMIN, IMAX), truth(&vals, 40000i64, 40999i64, IMIN, IMAX));
+    }
+    let c2 = open_ctr::<typeof(Pts)>(snap, 1u64).unwrap();
+    line("pts reopened ", "tail", c2.estimate(40000i64, 40999i64, IMIN, IMAX), truth(&vals, 40000i64, 40999i64, IMIN, IMAX));
+}
+
+fn ups(snap: &Rc<dyn Snapshot>) {
+    let mut r: Lcg = Lcg { s: 23u64 };
+    let mut us: Vec<u32> = Vec::<u32>::new();
+    let mut c = create_ctr::<typeof(Ups)>(snap, 2u64).unwrap();
+    let mut i: u64 = 0u64;
+    while i < 20000u64 {
+        let a: u64 = r.next();
+        let b: u64 = r.next();
+        let u: u32 = (((a << 1u64) ^ b) & 0xFFFFFFFFu64) as u32;
+        us.push(u); c.append(u).unwrap();
+        i = i + 1u64;
+    }
+    c.analyze().unwrap();
+    let los: [u32; 3] = [0u32, 1000000u32, 0u32];
+    let his: [u32; 3] = [0x7FFFFFFFu32, 50000000u32, 0xFFFFFFFFu32];
+    let names: [&str; 3] = ["low half", "narrow", "all"];
+    let mut k: usize = 0usize;
+    while k < 3usize {
+        let mut t: u64 = 0u64;
+        let mut j: usize = 0usize;
+        while j < us.len() { let u: u32 = us.get(j); if u >= los[k] && u <= his[k] { t = t + 1u64; } j = j + 1usize; }
+        line("ups ", names[k], c.estimate(los[k], his[k]), t);
+        k = k + 1usize;
+    }
+    let nums: [u64; 3] = [1u64, 5u64, 9u64];
+    let mut q: usize = 0usize;
+    while q < 3usize { println!("ups q val {}/10: {}", nums[q], opt(c.quantile_val(nums[q], 10u64))); q = q + 1usize; }
+}
+
+fn main() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    pts(&snap);
+    ups(&snap);
+    return 0i32;
+}

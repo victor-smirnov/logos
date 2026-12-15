@@ -9,10 +9,10 @@ extern fn printf(fmt: *const u8, ...) -> i32;
 fn main() -> i32 {
     let a: [i64; 2] = [1i64, 2i64];
     let q: &mut [i64; 2] = &mut a;
-    q[0i64] = 77i64;
-    let k: i64 = q[0i64];
+    q[0] = 77i64;
+    let k: i64 = q[0];
     unsafe { printf("q0=%ld\n".as_ptr(), k); }
-    if a[0i64] != 77i64 { return 1i32; }
-    if a[1i64] != 2i64 { return 2i32; }
+    if a[0] != 77i64 { return 1i32; }
+    if a[1] != 2i64 { return 2i32; }
     return 0i32;
 }

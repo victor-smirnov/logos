@@ -6,9 +6,9 @@ fn main() -> i32 {
     let mut w: Vec<i64> = Vec::new();
     v.push(1i64); v.push(2i64);
     w.push(3i64); w.push(4i64);
-    let e: &i64 = &w[0u64];
-    v[1u64] = 4i64;
-    let k: i64 = *e + v[1u64];
+    let e: &i64 = &w[0];
+    v[1] = 4i64;
+    let k: i64 = *e + v[1];
     show("k=%lld", k);
     return k as i32;
 }

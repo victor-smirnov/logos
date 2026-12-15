@@ -1,0 +1,38 @@
+// `asm!` outputs into a struct field, an array element and through a raw
+// pointer; asm in a generic fn (mono); `asm!` as a `()` expression; and
+// `options(noreturn)` ending the process with explicit-register inputs; as
+// rustc 1.98.1 --edition 2024 prints and exits.
+package inline_asm_places_noreturn;
+use logos.std.fmt;
+
+struct P { a: u64, b: u32 }
+
+fn twice<T: Copy>(v: T, n: u64) -> u64 {
+    let _ = v;
+    let r: u64;
+    unsafe { asm!("lea {0}, [{1} + {1}]", out(reg) r, in(reg) n); }
+    return r;
+}
+
+fn exit_with(code: u32) -> ! {
+    unsafe {
+        asm!("syscall", in("rax") 60u64, in("rdi") code as u64, options(noreturn, nostack));
+    }
+}
+
+fn main() {
+    let mut p = P { a: 0, b: 0 };
+    let mut arr = [0u64; 3];
+    let mut cell: u64 = 5;
+    let q: *mut u64 = &mut cell;
+    unsafe {
+        asm!("mov {0}, 9", "mov {1:e}, 8", out(reg) p.a, out(reg) p.b);
+        asm!("mov {0}, 7", out(reg) arr[1]);
+        asm!("add {0}, 10", inout(reg) *q);
+    }
+    println!("{} {} {:?} {}", p.a, p.b, arr, cell);
+    println!("{} {}", twice(1u8, 21), twice("s", 50));
+    let unit: () = unsafe { asm!("nop", options(nomem, nostack, preserves_flags)) };
+    let _ = unit;
+    exit_with(3);
+}

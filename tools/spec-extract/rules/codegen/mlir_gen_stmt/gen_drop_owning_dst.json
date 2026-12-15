@@ -88,11 +88,10 @@
     {
       "id": "expr.drop.closure-env-glue",
       "domain": "expr",
-      "title": "Closure drop runs the captured environment's drop glue",
-      "statement": "Dropping a closure value ({fn, env} 16-byte handle) loads env = handle[1]; if env != null, loads glue = env[0]; if glue != null, calls glue(env). A non-owning closure has a null env (or null glue) so its drop is a guarded no-op. Closures are not auto-recursed via the needs-drop predicate; their drop is driven explicitly.",
+      "title": "Closure drop runs its capture struct's drop glue",
+      "statement": "Dropping a closure value drops its by-value capture fields in field order, as a tuple's elements; a closure with no field needing drop has a no-op drop. Moving the closure moves the obligation with it. The id is historical.",
       "evidence": [
-        "src/compiler/mlir_gen_stmt.cpp#L868-L869",
-        "src/compiler/mlir_gen_stmt.cpp#L996-L1034"
+        "src/compiler/mlir_gen_stmt.cpp (MLIRGenImpl::gen_drop_value)"
       ]
     },
     {
@@ -139,22 +138,20 @@
       "id": "expr.deref-write.aggregate-by-value-copy",
       "domain": "expr",
       "title": "Deref-write of an aggregate/fat value copies the full footprint by value",
-      "statement": "A deref/place write `*p = v` where v is an aggregate or fat value copies the full value footprint, not an 8-byte pointer: a struct/zoned-struct, tuple, embedded datatype, or fixed-array pointee is memcpy'd by size; a closure or slice value copies its 16-byte fat pair; a bare fat `dyn` (TraitObject) or slice-tailed custom-DST destination copies 16 bytes via the reference repr. An enum pointee copies its inline {disc,payload} footprint (this is how `Option::take`/`*self = None` mutate through inline storage); a C-like (discriminant-only) enum falls to a scalar store.",
+      "statement": "A deref/place write `*p = v` where v is an aggregate or fat value copies the full value footprint, not an 8-byte pointer: a struct/zoned-struct, tuple, closure (its capture struct), embedded datatype, or fixed-array pointee is memcpy'd by size; a slice value copies its 16-byte fat pair; a bare fat `dyn` (TraitObject) or slice-tailed custom-DST destination copies 16 bytes via the reference repr. An enum pointee copies its inline {disc,payload} footprint (this is how `Option::take`/`*self = None` mutate through inline storage); a C-like (discriminant-only) enum falls to a scalar store.",
       "evidence": [
-        "src/compiler/mlir_gen_stmt.cpp#L1281-L1311",
-        "src/compiler/mlir_gen_stmt.cpp#L1312-L1366",
-        "src/compiler/mlir_gen_stmt.cpp#L1367-L1386"
+        "src/compiler/mlir_gen_stmt.cpp (gen_stmt_kind SDerefWriteView)"
       ]
     },
     {
       "id": "layout.dstref.fat-only-with-slice-tail",
       "domain": "layout",
-      "title": "Custom-DST reference is a 16-byte fat slot only with a literal slice tail",
-      "statement": "A custom-DST reference (&Foo/&mut Foo where Foo has a tail) is a 16-byte {data,len} fat pointer ONLY when the pointee has a literal `[T]` slice tail (len carried inline) and is not #[self_describing]. A `dyn`-tail DST ref or a #[self_describing] DST is physically THIN (8-byte pointer; tail length recovered in-band, e.g. sizeof(Rc<dyn>)==8) and is not copied as a 16-byte fat slot.",
+      "title": "Custom-DST reference is a 16-byte fat slot unless #[self_describing]",
+      "statement": "A custom-DST reference (`&Foo`, `&mut Foo`, `*const Foo`, `*mut Foo`, `Box<Foo>`, the `inner` of `Rc<Foo>`/`Arc<Foo>`/`Weak<Foo>`) is a 16-byte `{data, meta}` fat pointer, stored and copied as its pair wherever it is stored (a local, a field, an element, an enum payload, a closure capture, a static): `meta` is the tail length for a `[T]` tail and the vtable for a `dyn` tail, also when the tail is reached through a nested struct (`Rc<S<dyn Tr>>`). `size_of::<Rc<dyn Tr>>()` and `size_of::<&S<dyn Tr>>()` are 16, as rustc. Only a `#[self_describing]` DST is physically thin (8-byte pointer; tail length recovered in-band). The id is historical: until ADR 0052 R3 a `dyn`-tail reference was stored as 8 bytes.",
       "evidence": [
         "src/compiler/mlir_gen_stmt.cpp#L1330-L1351"
       ],
-      "divergence": "Logos custom-DST representation split (slice-tail fat vs dyn-tail/self-describing thin)."
+      "divergence": "Logos `#[self_describing]` custom DST: its reference is thin."
     }
   ]
 }

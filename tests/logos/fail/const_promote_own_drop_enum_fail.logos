@@ -1,0 +1,7 @@
+// `&DR::A` for an enum with its OWN `Drop` impl is a temporary, not a promoted constant (rustc's NeedsDrop
+// qualif: the type's destructor refuses whatever the value). rustc 1.98.1: E0515.
+package const_promote_own_drop_enum_fail;
+enum DR { A }
+impl Drop for DR { fn drop(&mut self) { } }
+fn g() -> &'static DR { return &DR::A; }
+fn main() { let _r = g(); }

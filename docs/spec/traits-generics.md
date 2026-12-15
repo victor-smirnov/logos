@@ -107,11 +107,10 @@ Satisfying `Concrete<A..>: Trait` for a Struct/ZonedStruct/Enum/Tuple concrete r
 
 *Source:* `src/compiler/mono_clone.cpp#L5200-L5253`, `src/compiler/mono_clone.cpp#L5130-L5199`
 
-### `trait.bound.hrtb-erased` — HRTB binder is parsed and semantically discarded
+### `trait.bound.hrtb-erased` — HRTB binders: instantiated per call; impls must be general
 
-`for<'a, 'b, ...> Trait<...>` (HRTB) is accepted as a bound prefix on every trait_bound alternative, but Logos does not track lifetimes structurally: the binder is parsed into a disposable head and dropped, so `for<'a> Fn(&'a T)` is semantically identical to `Fn(&T)`.
+`for<'a, 'b, ...> Trait<...>` (HRTB) is accepted as a bound prefix on every trait_bound alternative, and its binders are kept (HRTB_BINDERS). An Fn-family bound's binders are instantiated at each call of the bounded value from its arguments, as rustc's: under `F: for<'b> Fn(&'b i64) -> &'b i64`, `f(a)` has `a`'s region. The borrow checker relates a call of a value bounded `Fn*(A, B) -> R` to the arguments whose regions R names (`for<'b, 'c> Fn(&'b i64, &'c i64) -> &'b i64` takes the first), in the generic body and in each instance. A higher-ranked bound or object holds only by an impl general in its binders, as rustc's: `T: for<'a> Tr<'a>` met by `impl Tr<'static> for i64`, and `S` unsized to `&dyn for<'a> Keep<'a>` / `Box<..>` / `*const dyn ..` (or `dyn for<'a> Tr<&'a i64>`) by `impl Keep<'static> for S`, are refused ("implementation of `Keep` is not general enough"). A trait object's binders are its own regions, instantiated at each method call from its arguments; a named `dyn Keep<'x>` call takes the trait's `'a` as 'x.
 
-**Divergence.** Rust's HRTB binder affects variance/soundness checking; Logos parses the syntax for source compatibility but erases it semantically (no lifetime-parametric trait-bound checking) — no existing DIVERGENCES.md tag covers this; noted here as a one-line divergence.
 
 *Source:* `tools/peg_gen_cpp/grammars/logos.peg#L3137-L3150`, `tools/peg_gen_cpp/grammars/logos.peg#L3157-L3168`
 
@@ -492,9 +491,9 @@ When checking an impl's supertrait obligations, the trait definition consulted i
 
 *Source:* `src/compiler/sema_collect.cpp#L5175-L5181`
 
-### `trait.impl.default-method-visibility` — Default trait methods inherit trait visibility
+### `trait.impl.default-method-visibility` — Default trait methods take the trait's visibility
 
-A default trait method registered into an impl is marked public (inheriting trait accessibility); all newly-registered overloads of that method are marked pub, not only the first.
+A default trait method registered into an impl takes the trait's visibility (ADR 0054 D3); every newly-registered overload of that method does, not only the first.
 
 *Source:* `src/compiler/sema_collect.cpp#L3601-L3608`
 
@@ -516,9 +515,9 @@ An impl targeting an fn-pointer value type (`fn(A,B)->C`) is looked up under key
 
 *Source:* `src/compiler/mono_clone.cpp#L5109-L5113`
 
-### `trait.impl.foreign-private-trait-error` — impl of a foreign private trait is an error
+### `trait.impl.foreign-private-trait-error` — a trait named where it is not accessible is an error
 
-In `impl Trait for T`, if `Trait` resolves to a trait that is not accessible from the impl site (not pub, or module-only and outside its module), the impl is rejected (privacy error). The check fires at the impl site that introduces the foreign trait name.
+A trait is checked with `is_accessible_from` wherever it is named (ADR 0054 D3): an impl header, a bound, `dyn Trait`, `impl Trait` and the trait of a qualified call `<T as Tr>::m` naming an inaccessible trait report "'Tr' is private to package 'p'"; a method call finds no method of an inaccessible trait (rustc E0599).
 
 **Divergence.** Note: §4 module/package visibility model; trait must be pub-accessible to be implemented across package boundaries.
 
@@ -560,9 +559,9 @@ An impl method's `unsafe` qualifier must match the trait method's: a safe trait 
 
 *Source:* `src/compiler/sema_collect.cpp#L3495-L3501`
 
-### `trait.impl.method-visibility-inherits-trait` — trait-impl methods inherit trait accessibility
+### `trait.impl.method-visibility-inherits-trait` — trait-impl items take the trait's visibility; `pub` on one is E0449
 
-Methods in a trait impl take their accessibility from the trait: if the trait is reachable, its impl methods are public (forced is_pub). `pub fn` is disallowed inside trait/trait-impl blocks. Methods of an inherent impl (no trait) keep their explicit pub/private status.
+The items of a trait impl take the trait's visibility (ADR 0054 D3). A visibility marker on one (`pub fn`, `pub const`, `pub(crate) fn`) is refused: "visibility qualifiers are not permitted here (E0449)". Methods of an inherent impl (no trait) keep their own visibility.
 
 *Source:* `src/compiler/sema_collect.cpp#L3175-L3212`
 
@@ -817,7 +816,7 @@ environment.
 
 ### `trait.resolve.derivation-modes` — Trait satisfaction derivation modes
 
-`Self: Trait<A…>` holds iff one derivation succeeds: (I) an impl whose pattern unifies with Self and the arguments and whose own bounds hold at that substitution; (B) a compiler rule — `Sized` (every type but `[T]` / `dyn Tr`), `Copy` (scalars, shared references, raw and fn pointers, tuples and arrays of `Copy`), the Fn family (fn items, fn pointers, closures by their family and call shape, `&F` / `&mut F`), a trait object implementing its trait and its supertraits, an auto trait's structural rule; (P) a bound of the enclosing generic scope; (D) Self still carries an open inference variable — the answer waits. A negative impl that unifies refutes (I).
+`Self: Trait<A…>` holds iff one derivation succeeds: (I) an impl whose pattern unifies with Self and the arguments and whose own bounds hold at that substitution; (B) a compiler rule — `Sized` (every type but `[T]` / `dyn Tr`), `Copy` (scalars, shared references, raw and fn pointers, tuples and arrays of `Copy`), the Fn family (fn items, fn pointers, closures by their family and call shape, `&F` / `&mut F`), a trait object implementing its trait and its supertraits, an auto trait's structural rule; (P) a bound of the enclosing generic scope; (D) Self still carries an open inference variable — the answer waits. A trait method called on an `{integer}` / `{float}` variable that several types of its class implement waits the same way: the call dispatches through the variable and `Self: Trait` is checked when the function ends (`let x = 63; x.t()` with impls for i32 and i64 calls i32's; a later `let _: i64 = x;` calls i64's; a later `let _: u8 = x;` with no u8 impl is E0277). One implementing type fixes the variable at the call. A negative impl that unifies refutes (I).
 
 *Source:* `src/compiler/obligation.cpp`, `src/compiler/obligation.hpp`
 
@@ -833,11 +832,47 @@ A blanket impl `impl<S: B1 + ... + Bn> T for S` makes T hold for a type S iff S 
 
 *Source:* `src/compiler/obligation.cpp`
 
-### `trait.resolve.overlap-refused` — Two impls that may apply to one type are refused (E0119)
+### `trait.resolve.overlap-refused` — Two impls that may apply to one type are refused unless one specializes the other (E0119)
 
-After collection, every pair of impls of one trait is checked: they overlap when their heads (Self and the trait's arguments, omitted ones read as the trait's defaults) unify and no bound of either is provably false at that unifier — a bound on a concrete type that does not hold, a bound on a type no impl of the bound's trait can match, or an unsized type for a generic that is implicitly `Sized`. Two blankets whose bounds merely differ overlap, as in rustc (no specialization). The later impl is refused. Logos's `impl Tr for str` facts are exempt (Rust's `str` is a type of its own beside `[u8]`). Trait-qualified calls `Trait::<A>::m(x)` call the item of the impl selected for (x's type, A).
+After collection, every pair of impls of one trait is checked: they overlap when their heads (Self and the trait's arguments, omitted ones read as the trait's defaults) unify and no bound of either is provably false at that unifier — a bound on a concrete type that does not hold, a bound on a type no impl of the bound's trait can match, or an unsized type for a generic that is implicitly `Sized`. Two overlapping impls are admitted when one specializes the other (`trait.spec.order`); otherwise the later impl is refused with E0119, whose note says neither specializes the other. Logos's `impl Tr for str` facts about the `&str` value are exempt (`trait.spec.str-value-fact-last`). Trait-qualified calls `Trait::<A>::m(x)` call the item of the impl selected for (x's type, A).
 
 *Source:* `src/compiler/sema_collect.cpp`, `src/compiler/obligation.cpp`
+
+### `trait.spec.default-item` — `default` marks an impl item a more specific impl may override (E0520)
+
+In an impl, `default fn`, `default type` and `default const` are overridable; an item without `default` is final. An impl that specializes another (`trait.spec.order`) and defines an item the less specific impl has as final is refused with E0520, an item that impl inherits from the trait's own default body included. A specializing impl may omit an item: it takes it from the nearest less specific impl that defines it. `default` is a contextual keyword and stays usable as an identifier. ADR 0061 D1.
+
+*Source:* `src/compiler/sema_collect.cpp`
+
+### `trait.spec.order` — Specialization order: one-way head match, then the bounds
+
+Impl B specializes impl A when a substitution of A's generics alone makes A's head (Self and the trait's arguments) equal to B's, and under it every bound of A holds assuming B's bounds, and not conversely. The impls of one trait that apply to some type form a chain in this order. ADR 0061 D2.
+
+*Source:* `src/compiler/obligation.cpp`
+
+### `trait.spec.region-blind` — A specializing impl does not depend on regions (D3)
+
+Selection ignores regions, so impl B may specialize impl A only if B is region-blind relative to A: (1) B's head names no `'static` and no lifetime twice; (2) no type parameter of B appears twice in its head; (3) B adds no outlives bound; (4) every trait bound B adds is on a region-blind trait, one whose every impl meets 1–3, computed over the impl table. A refused B gets an error naming the clause: "`impl X for Y` cannot specialize `impl X for Z`: … (ADR 0061 D3: selection is region-blind)". ADR 0061 D3.
+
+*Source:* `src/compiler/sema_collect.cpp`
+
+### `trait.spec.default-type-opaque` — A `default type` projects only at a closed head
+
+`<S as Tr>::Out` taken from a `default type` normalizes only when S and the trait's arguments contain no type variable, projection or inference hole; at an open head it stays a projection, of which only the trait's declared bounds are known. This holds inside the same impl's own default bodies. A non-`default` associated type normalizes as any. ADR 0061 D4.
+
+*Source:* `src/compiler/obligation.cpp`, `src/compiler/sema_collect.cpp`
+
+### `trait.spec.most-specific-answers` — The most specific applicable impl answers
+
+At a concrete Self and trait arguments, selection takes the chain's most specific applicable impl; an item comes from the most specific impl that defines it. A call made in generic code, or from a `default fn` body to a sibling item, resolves through the trait item and is retargeted at mono to the instance's most specific impl; `dyn Tr` vtables take the same items. ADR 0061 D5.
+
+*Source:* `src/compiler/obligation.cpp`, `src/compiler/mono_clone.cpp`
+
+### `trait.spec.str-value-fact-last` — `impl Tr for str` answers for the `&str` value last
+
+`impl Tr for str` is two facts: one about the unsized `str` (through which `impl<T: Tr + ?Sized> Tr for &T` reaches `&str`, as in Rust), and one about the `&str` value that Logos's bare `str` names, which answers only when no other impl does. The second is not a specialization: it never enters a chain and is skipped by the overlap check. For `Copy` and `Clone`, which need `Sized`, only the `&str` value fact exists. ADR 0061 R5.
+
+*Source:* `src/compiler/obligation.cpp`, `src/compiler/sema_collect.cpp`, `src/compiler/mono_clone.cpp`
 
 ### `trait.resolve.orphan-rule` — An impl's trait or a type of its header is the impl's module's (E0117 / E0210)
 
@@ -1567,11 +1602,11 @@ When two distinct traits define a same-named method with the same signature on o
 
 ## `trait.closure`
 
-### `trait.closure.fn-family-auto-impl` — Closure types automatically satisfy Fn/FnMut/FnOnce
+### `trait.closure.fn-family-auto-impl` — Closures, fn items and fn pointers implement the Fn family
 
-Every closure type (canonical type name beginning with `|`, i.e. `|T1,...| -> R`) is treated by the trait engine as satisfying Fn, FnMut, and FnOnce via a shape-auto rule, without requiring any explicit `impl Fn for <closure>` to be registered.
+The Fn traits are declared as `core::ops`: `Fn<A...>: FnMut<A...>`, `FnMut<A...>: FnOnce<A...>`, `type Output` on `FnOnce` only; a hand-written `impl Fn` needs `impl FnMut` and `impl FnOnce`, and an impl naming an associated type its trait does not declare (`type Output` in `impl Fn`) is E0437. Closure literals (by their family and call shape), fn items and fn pointers implement the family through built-in rules, without a registered impl, projecting `Output` to their return type; `&F` / `&mut F` / `Box<F>` forward. A `dyn Fn*` object implements its trait and the supertraits (`type.dyn.fn-family-is-closure`).
 
-*Source:* `src/compiler/mono_clone.cpp#L5016-L5027`
+*Source:* `stdlib/lang/ops/ops.logos`, `src/compiler/obligation.cpp`, `src/compiler/sema_collect.cpp` (`check_impl_members_`)
 
 ## `trait.genos`
 
@@ -1597,21 +1632,27 @@ An array type [T; N] satisfies auto trait A iff its element type T satisfies A; 
 
 ### `trait.auto.closure-over-captures` — Closure auto-trait membership is computed over capture types
 
-A closure type's auto-trait (Send/Sync) membership is determined by its captured values' types, not its parameter types. By-reference captures enter as `&T`/`&mut T` (so the reference auto-trait rules apply: `&T: Send` iff `T: Sync`); owned (move) captures enter as `T`; narrow captures use the captured field's type. Since closure types intern by signature, the recorded capture set is the union across all same-signature literals, so the type is `!Send`/`!Sync` if any such literal captures a `!Send`/`!Sync` value.
+A closure type's auto-trait (Send/Sync) membership is determined by its capture fields' types, not its parameter types. By-reference captures enter as `&T`/`&mut T` (so the reference auto-trait rules apply: `&T: Send` iff `T: Sync`); owned (move) captures enter as `T`; precise captures use the captured place's type. Each literal is its own type with its own captures, so one literal's `!Send` capture does not affect another's.
 
-*Source:* `src/compiler/sema_expr.cpp#L14900-L14925`
+*Source:* `SemaChecker::is_auto_trait_satisfied` (`src/compiler/sema_auto_trait.cpp`)
 
 ### `trait.auto.closure-via-captures` — Closure auto trait follows its captured types
 
-A closure type satisfies auto trait A iff every captured value's type satisfies A (by-ref captures recorded as &/&mut so reference rules apply). A closure type with no recorded capture set (e.g. a bare dyn Fn annotation without + Send) does not satisfy. Auto-trait satisfaction is computed over captures, not parameter types.
+A closure type satisfies auto trait A iff every captured value's type satisfies A (by-ref captures recorded as &/&mut so reference rules apply). A closure type with no recorded capture set (a signature sema synthesises) does not satisfy. Auto-trait satisfaction is computed over captures, not parameter types. A `dyn Fn*` object is a trait object and answers by `trait.auto.trait-object`.
 
 *Source:* `src/compiler/sema_auto_trait.cpp#L246-L252`
 
 ### `trait.auto.conservative-false` — Other types conservatively fail auto traits
 
-Any type kind not otherwise handled (e.g. trait objects) is conservatively treated as not satisfying any auto trait.
+Any type kind not otherwise handled is conservatively treated as not satisfying any auto trait. Trait objects have their own rule (`trait.auto.trait-object`).
 
 *Source:* `src/compiler/sema_auto_trait.cpp#L254-L256`
+
+### `trait.auto.trait-object` — A trait object's Send/Sync come from its bounds and supertraits, by handle
+
+A trait object (`dyn Tr`, `dyn Fn*` included) is `Send` / `Sync` when its `+ Send` / `+ Sync` bit is written or its trait has `Send` / `Sync` as a supertrait (`trait Tr: Sync` makes `dyn Tr` Sync). By handle: a bare `dyn Tr`, `Box<dyn Tr>` and `&mut dyn Tr` answer the object's own bit; `&dyn Tr` is Send and Sync iff the object is Sync; a raw `*const/*mut dyn Tr` is neither; `Rc`/`Arc` of `dyn Tr` answer through their struct fields. A `Box<dyn Fn() -> i64 + Send>` built from a closure capturing an `Rc` is refused at the unsize (E0277), as rustc. `Unpin` holds for every handle, not for a bare `dyn Tr`; `Fst` never.
+
+*Source:* `trait_object_auto` (`src/compiler/sema.cpp`)
 
 ### `trait.auto.cycle-guard` — Recursive types terminate as satisfied
 
@@ -1699,7 +1740,7 @@ A type satisfies an auto trait (e.g. `Send`/`Sync`) iff, recursively and structu
 
 ### `trait.auto.scalars-and-fnptr` — Scalars and function pointers satisfy all auto traits
 
-Every scalar type (bool, unit/void, iN/uN incl. i24/u24/i56/u56/i128/u128, f32/f64, integer/float literal types), function items, and function pointers satisfy every auto trait unconditionally.
+Every scalar type (bool, unit/void, iN/uN incl. i24/u24/i56/u56/i128/u128, usize/isize, char, f32/f64, integer/float literal types), function items, and function pointers satisfy every auto trait unconditionally.
 
 *Source:* `src/compiler/sema_auto_trait.cpp#L89-L99`
 
@@ -1715,17 +1756,17 @@ For a shared reference &T, both Send and Sync are satisfied iff T: Sync. (Send(&
 
 *Source:* `src/compiler/sema_auto_trait.cpp#L120-L122`
 
-### `trait.auto.slice-send-iff-elem-sync` — Slice auto-trait delegates to element Sync; array preserves the trait
+### `trait.auto.slice-send-iff-elem-sync` — A fat pointer's auto trait follows its pointer form; array preserves the trait
 
-[T] (slice) auto-satisfies the queried trait iff T: Sync (slice behaves like &-borrowed element storage). [T; N] (array) auto-satisfies the queried trait iff T satisfies that same trait.
+A fat pointer to a slice or a custom DST (`&[T]`, `&mut [T]`, `Box<[T]>`, `&S<dyn Tr>`, `Box<S<[T]>>`) answers Send/Sync by its pointer form over the pointee: `&` asks the pointee's Sync, `&mut` and `Box` the queried trait, `Arc` both, `Rc` and a raw fat pointer neither. [T; N] (array) auto-satisfies the queried trait iff T satisfies that same trait. Mono's mirror of `trait.auto.slice-via-sync`.
 
 *Source:* `src/compiler/mono_clone.cpp#L232-L235`
 
-### `trait.auto.slice-via-sync` — Slice auto-trait reduces to element Sync
+### `trait.auto.slice-via-sync` — A fat pointer's auto trait follows its pointer form over the pointee
 
-A slice type [T] (a shared-reference-shaped view) satisfies Send and Sync iff its element type T satisfies Sync (not the queried trait); an empty-element slice vacuously satisfies.
+A fat pointer to a slice or a custom DST answers Send/Sync by its pointer form over the pointee (`fat_ptr_auto`): `&[T]` / `&S<dyn Tr>` ask the pointee's Sync; `&mut` and `Box` the queried trait; `Arc` both; `Rc` and a raw fat pointer (`*const [T]`) neither. A bare `[T]` is `T`'s answer; an empty-element slice vacuously satisfies.
 
-*Source:* `src/compiler/sema_auto_trait.cpp#L224-L227`
+*Source:* `src/compiler/sema_auto_trait.cpp` (`fat_ptr_auto`, the `Slice` and `DstRef` arms)
 
 ### `trait.auto.struct-all-fields` — Struct satisfies auto trait iff all fields do
 
@@ -1823,7 +1864,7 @@ A `Copy` bound is satisfied without an explicit `impl Copy` for the bitwise-copy
 
 ### `trait.writ.type-code-marks-writ-family` — #[type_code] on trait marks Writ-datatype family
 
-A `#[type_code]` annotation pending on a trait item flags the trait `is_writ` at collection, identifying it as part of the Writ-datatype family that `reflect::<T>()` and reflection emission consult.
+A `#[type_code]` annotation pending on a trait item flags the trait `is_writ` at collection, identifying it as part of the Writ-datatype family.
 
 **Divergence.** A6: Writ reflection fabric, Logos-only.
 
@@ -1833,7 +1874,7 @@ A `#[type_code]` annotation pending on a trait item flags the trait `is_writ` at
 
 ### `trait.writ-tag.type-code-routes-reflect` — #[type_code] trait tags a Writ-tagged datatype family
 
-A trait annotated `#[type_code]` is a Writ-tagged datatype family (is_writ); `reflect::<T>()` for such a trait routes through the Writ reflection path instead of the plain trait path.
+A trait annotated `#[type_code]` is a Writ-tagged datatype family (is_writ); a trait is no type, so `reflect::<T>()` does not take one (ADR 0060 R6 S3).
 
 *Source:* `src/compiler/sema_impl.hpp#L2671-L2674`
 
@@ -2137,7 +2178,7 @@ A `where C::Item<T>: Bound` clause whose subject is an associated-type projectio
 
 ### `generic.where.ref-subject` — Reference-typed where-clause subject
 
-A where-clause predicate's subject may be a reference type: `&T: Bound (+ Bound)*`, `&mut T: Bound (+ Bound)*`, or `for<'a> &'a T: Bound (+ Bound)*` (an associated-type subject `T::Item: Bound` is likewise accepted syntactically). Such a predicate is parsed as a TYPE_PARAM node carrying a TYPE field (the `&T`/`&mut T`/assoc-type node) instead of a NAME field, distinguishing it from the plain `T: Bound` form which falls through to the ordinary type_param rule. Sema's where-clause walker resolves the TYPE node; for a `&T`/`&mut T` subject over a type-param T, it records the listed bound(s) on the underlying type-param T, flagging each as `on_ref_subject` (with `is_ref_mut` set for `&mut`), so the method resolver applies these bounds only to a receiver of the matching (shared vs. mutable) reference kind. An associated-type projection subject is accepted and parsed but only parse-and-skipped semantically (not yet enforced); full projection-bound checking is a separate, unimplemented feature.
+A where-clause predicate's subject may be a reference type: `&T: Bound (+ Bound)*`, `&mut T: Bound (+ Bound)*`, or `for<'a> &'a T: Bound (+ Bound)*` (an associated-type subject `T::Item: Bound` is likewise accepted). Any predicate may carry Rust's `for<'a, ...>` binder before its subject (`for<'a> S::Batch<'a>: Rows`, `for<'a> T: Tr<'a>`), recorded as HRTB_BINDERS on the predicate; a named subject's bounds take the binder's lifetimes. Such a predicate is parsed as a TYPE_PARAM node carrying a TYPE field (the `&T`/`&mut T`/assoc-type node) instead of a NAME field, distinguishing it from the plain `T: Bound` form which falls through to the ordinary type_param rule. Sema's where-clause walker resolves the TYPE node; for a `&T`/`&mut T` subject over a type-param T, it records the listed bound(s) on the underlying type-param T, flagging each as `on_ref_subject` (with `is_ref_mut` set for `&mut`), so the method resolver applies these bounds only to a receiver of the matching (shared vs. mutable) reference kind. An associated-type projection subject `T::A: B` on a parameter of the list joins T's bound on the trait declaring A, as `T: Tr<A: B>` (checked in the body and at each call, E0277); a generic associated type's projection folds the same way when its arguments are lifetimes only (`for<'a> S::Batch<'a>: Rows`), regions erased as in every type sema reads. A binding `Tr<A<'a> = X>` likewise takes lifetime arguments only; one with a type argument is refused as unsupported.
 
 *Source:* `tools/peg_gen_cpp/grammars/logos.peg#L1321-L1330`, `src/compiler/sema.cpp#L4210-L4259`
 
@@ -2221,7 +2262,7 @@ During unification an actual operand of type IntLit defaults to i32 and FloatLit
 
 ### `generic.infer.never-fallback` — Unbound type-param falls back to ! for diverging callees
 
-If a non-variadic type-parameter remains unbound after inference, it is an error (ambiguous) UNLESS the callee's body is statically known to always diverge (panic/loop/never-returning tail), in which case the parameter falls back to the never type `!`. The discriminator is the callee body, not the surrounding callsite divergence: `fn f<T>()->T { return 0; }` errors as ambiguous while `fn f<T>()->T { panic(); }` resolves T = `!`.
+If a non-variadic type-parameter remains unbound after inference (the arguments, the expectation, and any later use of the result — see `expr.call.generic-inference-from-args`), it is an error (E0282, ambiguous) UNLESS the callee's body is statically known to always diverge (panic/loop/never-returning tail), in which case the parameter falls back to the never type `!`. The discriminator is the callee body, not the surrounding callsite divergence: `fn f<T>()->T { return 0; }` errors as ambiguous while `fn f<T>()->T { panic(); }` resolves T = `!`.
 
 **Divergence.** A7 — abort-only panic; `!`-fallback for diverging bodies follows Rust-2024 inference.
 
@@ -2291,7 +2332,7 @@ If any argument is a pack expansion or has a TypeVar/AssocType type (partially-s
 
 ### `expr.call.generic-inference-from-args` — Type arguments of a generic call are inferred from argument types
 
-When a callee is generic and the call is not in a generic/pack-expansion context, type arguments are inferred from the actual argument types; if not all can be inferred it is an error directing the user to explicit `f::<T>(...)` syntax.
+When a callee is generic and the call is not in a generic/pack-expansion context, type arguments are inferred from the actual argument types and the expected type. Inside a fn body, a type argument neither fixes and no parameter type mentions (only the return type does) is an inference variable that a later use fixes, as rustc's (`let o = mk(); return o;` under `-> Vec<T>`; the callee's bounds are checked on the type it is fixed to); one still unsolved at the body's end is E0282 "type annotations needed: cannot infer the type argument `T` of `f`". Outside a fn body (a const or static initializer) nothing fixes it later: an error directing the user to explicit `f::<T>(...)` syntax.
 
 *Source:* `src/compiler/sema_expr.cpp#L3413-L3457`
 
@@ -2563,7 +2604,7 @@ When the context hint for type-param T is `&U`/`&mut U` and inference produced b
 
 ### `generic.enum-lit.intlit-payload-pin` — Integer/float-literal payload type-param resolution
 
-When a variant payload whose formal is a type-param T receives an unresolved integer- or float-literal argument, T is bound to the type the surrounding hint pins for T (widening the literal accordingly) if available; otherwise T defaults to i32 for an integer literal and f64 for a float literal.
+When a variant payload whose formal is a type-param T receives an unresolved integer- or float-literal argument, T is bound to the type the surrounding hint pins for T (widening the literal accordingly) if available; otherwise T is the literal's `{integer}` / `{float}` variable in a function body (a later use solves it, i32 / f64 at the end of the function) and defaults to i32 / f64 outside one.
 
 *Source:* `src/compiler/sema_expr.cpp#L12407-L12427`
 

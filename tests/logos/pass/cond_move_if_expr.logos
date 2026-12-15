@@ -59,7 +59,7 @@ fn cellO(c: bool) {
     pr("k=%ld ", h.p.n);
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     ps("B+ "); cellB(true);  ps("\n");
     ps("B- "); cellB(false); ps("\n");
     ps("R++ "); cellR(true, true);  ps("\n");
@@ -70,4 +70,4 @@ unsafe fn main() -> i32 {
     ps("O+ "); cellO(true);  ps("\n");
     ps("O- "); cellO(false); ps("\n");
     return 0;
-}
+} }

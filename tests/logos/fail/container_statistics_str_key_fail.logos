@@ -1,0 +1,8 @@
+// ADR 0048 R12 — Canon: a statistic column is an integer: a `str` key has no order-preserving u64 key.
+package test;
+
+use logos.lcm.canon.container_item;
+
+container M { kind ordered_map; entry { key: str, val: u64 } measure max(key); statistics (key); }
+
+fn main() -> i32 { return 0i32; }

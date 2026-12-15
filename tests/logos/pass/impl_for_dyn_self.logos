@@ -11,8 +11,8 @@ impl Tag for dyn Area {
     fn name_id(self: &Self) -> i32 { return 42; }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let sq: Square = Square { s: 4 };
     let obj: &dyn Area = &sq;
     return obj.name_id() - 42;
-}
+} }

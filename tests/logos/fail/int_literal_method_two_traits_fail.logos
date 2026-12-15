@@ -1,0 +1,9 @@
+// `83.t()` where `t` is a method of two traits, one implemented for i32 and one for i64: rustc probes the
+// literal's class and finds both, E0034 "multiple applicable items in scope" (rustc 1.98.1 --edition 2021).
+// The receiver-class probe (squeue int_literal_trait_method_receiver_refused) must not pick one of them.
+package int_literal_method_two_traits_fail;
+trait Pt { fn t(&self) -> i32; }
+trait Qt { fn t(&self) -> i32; }
+impl Pt for i32 { fn t(&self) -> i32 { *self } }
+impl Qt for i64 { fn t(&self) -> i32 { *self as i32 } }
+fn main() -> i32 { return 83.t(); }

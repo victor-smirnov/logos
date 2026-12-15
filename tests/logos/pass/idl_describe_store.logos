@@ -1,0 +1,56 @@
+// ADR 0064 I3: a small store / snapshot / container API. `export` lists the
+// instantiation the clients use; the description (`logos-idl`, checked by
+// tests/logos/idl_describe_gate.sh against tests/logos/idl/idl_describe_store.desc)
+// closes it over every interface a `Ref<dyn ..>` reaches (Snapshot,
+// Container<UsersCfg>), each method's command at the instance, projections
+// reduced (`C::Key` -> i64). An IDL file is ordinary Logos: compiled as a
+// program, `main` prints the code `make` writes for each command, in the
+// description's order; the gate checks the description carries the same codes.
+package idl_store;
+use logos.lang.idl;
+use logos.lang.writ.container;
+use logos.lang.writ.wmap;
+use logos.mem.string;
+use logos.std.io;
+
+pub trait CtrSpec { type Key; type Value; }
+pub struct UsersCfg { }
+impl CtrSpec for UsersCfg { type Key = i64; type Value = &'static str; }
+
+pub schema Scan<C: CtrSpec> : code(0x0005000000000101) { from: C::Key = 1, limit: u32 = 2, reverse: bool = 3 }
+
+#[interface]
+pub trait Store {
+    fn snapshot(&self, id: u64) -> Ref<dyn Snapshot>;
+    fn latest(&self) -> Option<u64>;
+}
+
+#[interface]
+pub trait Snapshot {
+    fn users(&self) -> Ref<dyn Container<UsersCfg>>;
+    fn commit(&self) -> Result<u64, i64>;
+}
+
+#[interface]
+pub trait Container<C: CtrSpec> {
+    fn find(&self, k: C::Key) -> Option<C::Value>;
+    fn upsert(&self, k: C::Key, v: C::Value) -> bool;
+    #[command(Scan)]
+    fn scan(&self, from: C::Key, limit: u32, reverse: bool, out: Out<C::Key>) -> u64;
+}
+
+export Store;
+
+fn code(c: u64) { let mut o: String = String::new(); o.push_u64(c); println(o.as_str()); }
+
+fn main() -> i32 {
+    let h: Writ = writ_new(256i64);
+    code(h.make::<Store__snapshot>().m.schema_type_code());
+    code(h.make::<Store__latest>().m.schema_type_code());
+    code(h.make::<Snapshot__users>().m.schema_type_code());
+    code(h.make::<Snapshot__commit>().m.schema_type_code());
+    code(h.make::<Container__find<UsersCfg>>().m.schema_type_code());
+    code(h.make::<Container__upsert<UsersCfg>>().m.schema_type_code());
+    code(h.make::<Scan<UsersCfg>>().m.schema_type_code());
+    return 0i32;
+}

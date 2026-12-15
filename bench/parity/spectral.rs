@@ -18,4 +18,4 @@ fn kernel(r:i64)->i64 {
         acc^=(v[0]*1000000.0) as i64; k+=1;
     } acc }
 fn main(){ let r:i64=env::args().nth(1).unwrap_or("1".into()).parse().unwrap();
-    std::process::exit((kernel(r)&1) as i32); }
+    println!("{}", kernel(r)); }

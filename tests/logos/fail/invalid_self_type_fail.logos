@@ -1,0 +1,9 @@
+// A receiver type that does not reach `Self` through `Receiver` (`self: D<i32>` in `impl S`) is rustc's E0307.
+// Closed squeue row invalid_self_type_admitted: ADR 0057 R2, D2 validity at collection.
+package invalid_self_type_fail;
+use logos.mem.boxed; use logos.std.fmt; use logos.lang.ops;
+struct D<T: ?Sized> { v: Box<T> }
+impl<T: ?Sized> Deref for D<T> { type Target = T; fn deref(&self) -> &T { &*self.v } }
+struct S { n: i64 }
+impl S { fn m(self: D<i32>) -> i64 { 1 } }
+fn main() { println!("{}", S::m(D { v: Box::new(5i32) })); }

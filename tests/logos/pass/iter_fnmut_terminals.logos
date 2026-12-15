@@ -14,7 +14,7 @@ use logos.lang.range;
 use logos.lang.iter;
 use logos.lang.option;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // fold with capturing closure (bias is captured).
     let bias = 100;
     let s = range_i32(1, 5).fold(0, |acc: i32, x: i32| -> i32 {
@@ -59,7 +59,7 @@ unsafe fn main() -> i32 {
     let mut it_pos = range_i32(0, 10);
     unsafe {
         match it_pos.position(|x: i32| -> bool { return x == target; }) {
-            Option::Some(idx) => { if idx != 5 as i64 { return 7; } }
+            Option::Some(idx) => { if idx != 5 { return 7; } }
             Option::None      => { return 8; }
         }
     }
@@ -72,4 +72,4 @@ unsafe fn main() -> i32 {
     }
 
     return 42;
-}
+} }

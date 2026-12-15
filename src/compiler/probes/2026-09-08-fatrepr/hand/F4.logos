@@ -5,7 +5,7 @@ package f4;
 extern fn malloc(n: i64) -> *mut u8;
 #[zone_mut] struct Box2 { v: i64 }
 enum E { N, S(&mut Box2) }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let p: *mut Box2 = malloc(8i64) as *mut Box2;
     (*p).v = 21i64;
     let r: &mut Box2 = zone_mut_ref::<Box2>(p, 777i64 as *mut u8);
@@ -18,4 +18,4 @@ unsafe fn main() -> i32 {
         }
     }
     return 0i32;
-}
+} }

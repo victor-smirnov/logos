@@ -4,5 +4,5 @@ struct S { v: Vec<i64> }
 fn main() -> i32 {
     let mut s: S = S { v: Vec::new() };
     s.v.push(3i64);
-    return (s.v[0u64] - 3i64) as i32;
+    return (s.v[0] - 3i64) as i32;
 }

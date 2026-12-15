@@ -1,0 +1,8 @@
+// `S { ref A }` with A a const: rustc E0530. It crashed MLIR verification.
+package ref_shorthand_shadows_const_fail;
+struct S { A: i32 }
+const A: i32 = 5;
+fn main() -> i32 {
+    let s = S { A: 1 };
+    match s { S { ref A } => *A, }
+}

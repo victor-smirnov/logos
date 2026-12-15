@@ -1,0 +1,8 @@
+// A const's compile-time run that panics (an index out of bounds behind a call, not foldable): an
+// error of the const's evaluation (rustc E0080 "index out of bounds: the length is 2 but the index is
+// 7"), at the const. The trap killed the compiler (SIGILL) before.
+package const_eval_panic_is_an_error;
+const A: [i64; 2] = [5, 6];
+fn k() -> usize { return 7; }
+const W: i64 = A[k()];
+fn main() -> i32 { return W as i32; }

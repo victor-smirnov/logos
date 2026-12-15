@@ -35,7 +35,7 @@ fn first_three<'a>(s: &'a [i32]) -> &'a [i32] { return s; }
 
 fn sum_slice(s: &[i32]) -> i32 {
     let mut t: i32 = 0;
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < s.len() { t = t + s[i]; i = i + 1; }
     return t;
 }
@@ -111,7 +111,7 @@ fn main() -> i64 {
     {
         let arr: [i32; 3] = [4i32, 5i32, 6i32];
         let sl: &[i32] = first_three(&arr);
-        if sl.len() != 3i64 { return 14; }
+        if sl.len() != 3 { return 14; }
         if sum_slice(sl) != 15i32 { return 15; }
     }
 
@@ -119,8 +119,8 @@ fn main() -> i64 {
     // Box<[T]> shares the {data,len} fat layout of &[T]: len and indexed reads
     // round-trip and it derefs to &[T].
     {
-        let b: Box<[i32]> = box_new::<[i32; 4]>([1i32, 2i32, 3i32, 4i32]) as Box<[i32]>;
-        if b.len() != 4i64 { return 16; }
+        let b: Box<[i32]> = Box::<[i32; 4]>::new([1i32, 2i32, 3i32, 4i32]) as Box<[i32]>;
+        if b.len() != 4 { return 16; }
         if sum_slice(&b) != 10i32 { return 17; }
     }
 
@@ -140,8 +140,8 @@ fn main() -> i64 {
     {
         let a: [i64; 5] = [10i64, 20i64, 30i64, 40i64, 50i64];
         let mut acc: i64 = 0i64;
-        let mut i: i64 = 0i64;
-        while i < 5i64 { acc = acc + a[i]; i = i + 1i64; }
+        let mut i: usize = 0;
+        while i < 5 { acc = acc + a[i]; i = i + 1; }
         if acc != 150i64 { return 21; }
     }
 

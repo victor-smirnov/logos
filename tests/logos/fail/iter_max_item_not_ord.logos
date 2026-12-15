@@ -1,0 +1,15 @@
+// `Iterator::max` requires `Self::Item: Ord`; an f64 item does not meet it. rustc 1.98.1: E0277 at the call.
+package iter_max_item_not_ord;
+struct F { n: i32 }
+impl Iterator for F {
+    type Item = f64;
+    fn next(&mut self) -> Option<f64> {
+        if self.n == 0 { return None; }
+        self.n = self.n - 1;
+        return Some(self.n as f64);
+    }
+}
+fn main() -> i32 {
+    let m = F { n: 3 }.max();
+    return match m { Some(_) => 1, None => 0 };
+}

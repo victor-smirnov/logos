@@ -1,0 +1,15 @@
+// quote_enum_variant_repeat — closed squeue quote_enum_variant_repeat_refused (tier 3, refuses): the `#(...)*` group was a syntax error at this item-list position; Rust's quote! repeats it. Fixed by a group rule at the position and `name_slot` (IDENT or `#name`, spread into the item's map). Expected exit 1, rustc's (the original row's oracle).
+// SOUNDNESS QUEUE row quote_enum_variant_repeat_refused (tier 3, `refuses`). A quote_item! repetition over enum variants, `enum E { #( #f ),* }`, is a syntax error: variant_def has neither a name antiquote (`#f`) nor a group rule. Rust's quote! repeats any token run there (a derive's one-variant-per-element).
+// Rust (quote! semantics): emits `enum E { a, bb }`; exit 1.
+// Found by the quote group sequence audit (every item-list position). Rowed with reason 3, its own cost: a `#name` twin of every variant_def alternative (unit, tuple, struct, discriminant) before a group rule means anything.
+package quote_enum_variant_repeat;
+use logos.std.compiler.metaprog;
+use logos.mem.collections.vec;
+fn gen() -> QuoteItemBlob {
+    let mut f: Vec<Ident> = Vec::<Ident>::new(); f.push(Ident::new("a")); f.push(Ident::new("bb"));
+    return quote_item! {
+        enum E { #( #f ),* }
+    };
+}
+metacall gen();
+fn main() -> i32 { return E::bb as i32; }

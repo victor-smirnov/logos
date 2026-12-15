@@ -1,0 +1,7 @@
+// A const whose initializer runs code may not hold a `Box` (rustc E0015: `Box::new` is no const fn): its
+// pointer is into memory the compile-time run allocated. The refusal names that; the thunk that computes
+// the value spells `Box<i64>` as written, not with its defaulted allocator (`Global`, not in scope here).
+package const_box_value_refused;
+fn b1() -> Box<i64> { return Box::new(4i64); }
+const B1: Box<i64> = b1();
+fn main() -> i32 { return 0; }

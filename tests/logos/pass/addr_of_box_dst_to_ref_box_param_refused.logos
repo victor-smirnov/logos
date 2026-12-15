@@ -1,0 +1,15 @@
+// Closed squeue row addr_of_box_dst_to_ref_box_param_refused (tier 3): `rb(&b)` with `b: Box<S<dyn Tr>>` and
+// `fn rb(x: &Box<S<dyn Tr>>)` was refused "expected &&S<dyn Tr>, got &S<dyn Tr>": `&b` of an owning custom DST was
+// re-typed at the borrow as the deref coercion `&S<dyn Tr>`. `&b` is `&Box<S<dyn Tr>>`; the deref coercion is the
+// coercion site's. rustc 1.98.1 --edition 2021: exit 27.
+package addr_of_box_dst_to_ref_box_param_refused;
+use logos.mem.boxed;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+struct S<T: ?Sized> { a: i64, t: T }
+fn rb(x: &Box<S<dyn Tr>>) -> i64 { return x.a + x.t.get(); }
+fn main() -> i32 {
+    let b: Box<S<dyn Tr>> = Box::new(S { a: 20, t: D { k: 7 } });
+    return rb(&b) as i32;
+}

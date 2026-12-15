@@ -1,0 +1,17 @@
+package phantom_data_and_projection_use_params;
+// A parameter reached through `PhantomData<T>` (covariant, as Rust's), through
+// a projection `X::IntoIter`, or a const generic is not E0392; PhantomData<T>
+// lets `Co<&'static i64>` shrink to `Co<&'a i64>`. rustc 1.98.1 prints "3 true 2".
+use logos.std.fmt;
+use logos.lang.marker;
+struct Co<T> { n: i64, _m: PhantomData<T> }
+fn shrink<'a>(x: Co<&'static i64>) -> Co<&'a i64> { return x; }
+struct P<X: IntoIterator> { cur: Option<X::IntoIter> }
+struct K<const N: usize> { n: i64 }
+fn main() {
+    let i: Co<&'static i64> = Co { n: 3i64, _m: PhantomData {} };
+    let j: Co<&i64> = shrink(i);
+    let p: P<Vec<i64>> = P { cur: Option::None };
+    let k: K<4> = K { n: 2i64 };
+    println!("{} {} {}", j.n, p.cur.is_none(), k.n);
+}

@@ -28,45 +28,45 @@ fn get(i: i32) -> &'static str {
 }
 
 fn is_flag_like(s: &str) -> bool {
-    if s.len() < 2 as i64 { return false; }
-    unsafe { return s.as_ptr()[0 as i64] == 45 as u8; }   // '-'
+    if s.len() < 2 { return false; }
+    unsafe { return s.as_ptr()[0] == 45 as u8; }   // '-'
 }
 
 fn is_long(s: &str) -> bool {
-    if s.len() < 3 as i64 { return false; }
+    if s.len() < 3 { return false; }
     unsafe {
-        return s.as_ptr()[0 as i64] == 45 as u8
-            && s.as_ptr()[1 as i64] == 45 as u8;          // "--"
+        return s.as_ptr()[0] == 45 as u8
+            && s.as_ptr()[1] == 45 as u8;          // "--"
     }
 }
 
 // "--" exactly
 fn is_dash_dash(s: &str) -> bool {
-    if s.len() != 2 as i64 { return false; }
+    if s.len() != 2 { return false; }
     unsafe {
-        return s.as_ptr()[0 as i64] == 45 as u8
-            && s.as_ptr()[1 as i64] == 45 as u8;
+        return s.as_ptr()[0] == 45 as u8
+            && s.as_ptr()[1] == 45 as u8;
     }
 }
 
 // Prefix-compare: does str `s` start with str `prefix`?
 fn starts_with(s: &str, prefix: &str) -> bool {
     if s.len() < prefix.len() { return false; }
-    let n: i64 = prefix.len();
-    let mut i: i64 = 0 as i64;
+    let n: usize = prefix.len();
+    let mut i: usize = 0;
     unsafe {
         while i < n {
             if s.as_ptr()[i] != prefix.as_ptr()[i] { return false; }
-            i = i + 1 as i64;
+            i = i + 1;
         }
     }
     return true;
 }
 
 // Return substring (fat pointer) of `s` starting at byte offset `off`.
-unsafe fn slice_from(s: &str, off: i64) -> &str {
-    let p: *const u8 = (s.as_ptr() as i64 + off) as *const u8;
-    let n: i64 = s.len() - off;
+unsafe fn slice_from(s: &str, off: usize) -> &str {
+    let p: *const u8 = s.as_ptr().add(off);
+    let n: usize = s.len() - off;
     return str_from_raw(p, n);
 }
 
@@ -81,19 +81,19 @@ pub fn has_flag(long_name: &str, short_name: &str) -> bool {
         let a: &str = get(i);
         if is_dash_dash(a) { return false; }
         if is_long(a) {
-            let body: &str = unsafe { slice_from(a, 2 as i64) };
+            let body: &str = unsafe { slice_from(a, 2) };
             if str_eq(body, long_name) { return true; }
-        } else if is_flag_like(a) && short_name.len() > 0 as i64 {
+        } else if is_flag_like(a) && short_name.len() > 0 {
             // -x or clustered -xyz.  Accept if short_name char appears.
-            let body: &str = unsafe { slice_from(a, 1 as i64) };
-            let mut j: i64 = 0 as i64;
+            let body: &str = unsafe { slice_from(a, 1) };
+            let mut j: usize = 0;
             unsafe {
                 while j < body.len() {
-                    if short_name.len() == 1 as i64
-                       && body.as_ptr()[j] == short_name.as_ptr()[0 as i64] {
+                    if short_name.len() == 1
+                       && body.as_ptr()[j] == short_name.as_ptr()[0] {
                         return true;
                     }
-                    j = j + 1 as i64;
+                    j = j + 1;
                 }
             }
         }
@@ -113,20 +113,20 @@ pub fn get_option(long_name: &str, short_name: &str) -> Option<&'static str> {
         if is_dash_dash(a) { return Option::None; }
         if is_long(a) {
             // Try --long=VAL first.
-            let body: &str = unsafe { slice_from(a, 2 as i64) };
+            let body: &str = unsafe { slice_from(a, 2) };
             // Find '='.
-            let mut eq: i64 = 0 - 1 as i64;
-            let mut j: i64 = 0 as i64;
+            let mut eq: Option<usize> = Option::None;
+            let mut j: usize = 0;
             unsafe {
                 while j < body.len() {
-                    if body.as_ptr()[j] == 61 as u8 { eq = j; break; }
-                    j = j + 1 as i64;
+                    if body.as_ptr()[j] == 61 as u8 { eq = Option::Some(j); break; }
+                    j = j + 1;
                 }
             }
-            if eq >= 0 as i64 {
-                let key: &str = unsafe { str_from_raw(body.as_ptr(), eq) };
+            if let Option::Some(e) = eq {
+                let key: &str = unsafe { str_from_raw(body.as_ptr(), e) };
                 if str_eq(key, long_name) {
-                    let val: &str = unsafe { slice_from(body, eq + 1 as i64) };
+                    let val: &str = unsafe { slice_from(body, e + 1) };
                     return Option::Some(val);
                 }
             } else if str_eq(body, long_name) {
@@ -135,10 +135,10 @@ pub fn get_option(long_name: &str, short_name: &str) -> Option<&'static str> {
                 }
                 return Option::None;
             }
-        } else if is_flag_like(a) && short_name.len() == 1 as i64 {
-            let body: &str = unsafe { slice_from(a, 1 as i64) };
-            if body.len() == 1 as i64
-               && unsafe { body.as_ptr()[0 as i64] == short_name.as_ptr()[0 as i64] } {
+        } else if is_flag_like(a) && short_name.len() == 1 {
+            let body: &str = unsafe { slice_from(a, 1) };
+            if body.len() == 1
+               && unsafe { body.as_ptr()[0] == short_name.as_ptr()[0] } {
                 if (i + 1) < n {
                     return Option::Some(get(i + 1));
                 }

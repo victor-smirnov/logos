@@ -1,0 +1,9 @@
+// A tuple whose LAST element is unsized is itself unsized, so it cannot be the argument of an implicitly Sized type
+// parameter: `S<(usize, str)>` is E0277 (rustc 1.98.1 --edition 2024), as `S<str>` is. Neighbour of
+// fail/unsized_tuple_elem_admitted_layout_abort; the admit twin is pass/unsized_tuple_tail_behind_pointer.
+package unsized_tuple_tail_sized_type_arg_fail;
+struct S<T> { v: T }
+fn main() -> i32 {
+    let p: *mut S<(usize, str)> = 0 as *mut S<(usize, str)>;
+    return 0;
+}

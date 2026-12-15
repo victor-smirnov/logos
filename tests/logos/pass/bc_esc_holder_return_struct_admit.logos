@@ -15,6 +15,6 @@ pub fn ok<'a>(s: &'a str) -> W<'a> {
 
 fn main() -> i32 {
     let o: String = String::from("hello");
-    if ok(o.as_str()).v.len() == 5i64 { return 0i32; }
+    if ok(o.as_str()).v.len() == 5 { return 0i32; }
     return 1i32;
 }

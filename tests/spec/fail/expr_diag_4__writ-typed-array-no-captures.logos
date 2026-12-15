@@ -6,8 +6,8 @@ use logos.lang.writ.tmpl;
 use logos.lang.writ.container;
 use logos.lang.rc;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let x: i32 = 5;
     let arr: Rc<Writ> = @<I32>[$x, 2, 3];
     return 0;
-}
+} }

@@ -32,7 +32,7 @@ bc_admits.ledger with root `bck.NEW-A16`.
 ## COST PREDICTED — ZERO, and the two things that would have cost
 
   · `tests/spec/pass/intrinsic_1.logos` — retired in commit 0e8f1cc97.
-  · `stdlib/mem/manually_drop`'s `DropGuard` — repaired in commit 0e8f1cc97,
+  · `stdlib/mem/core/manually_drop`'s `DropGuard` — repaired in commit 0e8f1cc97,
     and `tests/logos/pass/drop_guard_instantiated` is the fixture that makes
     the repair checkable at all. If that repair were wrong the stdlib would
     not compile, and `stdlib-cost.sh`'s four layers is the oracle.

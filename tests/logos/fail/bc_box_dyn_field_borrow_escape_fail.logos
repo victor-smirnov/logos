@@ -1,0 +1,13 @@
+// A BORROW OF A LOCAL DOES NOT ESCAPE THROUGH A LIFETIME-FREE STRUCT'S `Box<dyn>` FIELD.
+//
+// Twin of pass/bc_box_dyn_field_static_bound_admits: that field is `+ 'static`,
+// which is why the checker may treat the struct as loan-free — and why this
+// coercion, boxing a `W<'_>` that borrows `x`, must be refused where it is
+// written. rustc 1.98.1: E0597 (`x` does not live long enough).
+package bc_box_dyn_field_borrow_escape_fail;
+trait Tr { fn g(self: &Self) -> i64; }
+struct W<'a> { r: &'a i64 }
+impl<'a> Tr for W<'a> { fn g(self: &Self) -> i64 { return *self.r; } }
+struct S { d: Box<dyn Tr> }
+fn mk() -> S { let x: i64 = 5; return S { d: Box::new(W { r: &x }) }; }
+fn main() -> i32 { let s = mk(); return s.d.g() as i32; }

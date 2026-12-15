@@ -54,7 +54,7 @@ fn printi(fmt: &str, v: i32) { unsafe { printf(fmt.as_ptr(), v); } }
 pub struct Marked { pub a: i32, }
 impl Clone for Marked { fn clone(&self) -> Marked { return Marked { a: self.a }; } }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let h0: Type = type_of::<Marked>();
     let h1: Type = h0;  let h2: Type = h1;  let h3: Type = h2;
     let h4: Type = h3;  let h5: Type = h4;  let h6: Type = h5;
@@ -92,4 +92,4 @@ unsafe fn main() -> i32 {
     if a9  != 0i32 { return 48; }
     if a10 != 0i32 { return 49; }
     return 0i32;
-}
+} }

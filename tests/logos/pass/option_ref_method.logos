@@ -1,8 +1,11 @@
 package option_ref_method;
 use logos.lang.option;
 
-impl<T> Option<T> {
-    pub fn refcheck(self: &Option<T>) -> bool {
+// A method of `&Option<T>` the program writes: an extension trait, as in Rust (an inherent
+// `impl<T> Option<T>` outside the library that defines Option is E0116).
+trait RefCheck { fn refcheck(self: &Self) -> bool; }
+impl<T> RefCheck for Option<T> {
+    fn refcheck(self: &Option<T>) -> bool {
         match self {
             Option::Some(_) => { return true; }
             Option::None    => { return false; }

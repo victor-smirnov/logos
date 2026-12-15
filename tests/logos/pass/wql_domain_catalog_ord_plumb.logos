@@ -14,7 +14,7 @@
 //
 // ⚠ THAT CONCLUSION WAS WRONG, AND THE MEASUREMENT IS ONE GREP. `SchemaCatalog`
 // and `SchemaCatalog::field_ord_wrap` did NOT die with the interpreter: they
-// live in `stdlib/mem/deem/deem.logos`, which survives P5, and `field_ord_wrap`
+// live in `stdlib/mem/wql/deem/deem.logos`, which survives P5, and `field_ord_wrap`
 // is `pub` — its own docstring says it is public "so a fixture can pin that the
 // fact REACHED the runtime catalog, separately from anything that consumes it".
 // So the plumb was never a lost capability; it was an unasked question about a

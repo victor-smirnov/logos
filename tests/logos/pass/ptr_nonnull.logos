@@ -27,11 +27,11 @@ fn main() -> i32 {
         if (nn.as_ref())[0] != 10i32 { return 3i32; }
 
         // add: advance to arr[2]
-        let nn2: NonNull<i32> = nn.add(2i64);
+        let nn2: NonNull<i32> = nn.add(2);
         if (nn2.as_ref())[0] != 30i32 { return 4i32; }
 
         // sub: back to arr[1]
-        let nn1: NonNull<i32> = nn2.sub(1i64);
+        let nn1: NonNull<i32> = nn2.sub(1);
         if (nn1.as_ref())[0] != 20i32 { return 5i32; }
 
         // cast: reinterpret as u32 (same bytes)

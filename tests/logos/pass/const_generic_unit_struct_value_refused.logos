@@ -1,0 +1,10 @@
+// Closed squeue row const_generic_unit_struct_value_refused (tier 3): `let n: N<1> = N;` for
+// `struct N<const K: i64>;` was refused "undefined variable 'N'". The value of a generic unit struct is the
+// literal `N {}`, its arguments from the expectation. rustc 1.98.1 --edition 2021: exit 6.
+package const_generic_unit_struct_value_refused;
+struct N<const K: i64>;
+impl<const K: i64> N<K> { fn k(&self) -> i64 { K } }
+fn main() -> i32 {
+    let n: N<1> = N;
+    return (n.k() + 5) as i32;
+}

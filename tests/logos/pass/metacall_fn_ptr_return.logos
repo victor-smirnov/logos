@@ -1,0 +1,10 @@
+// metacall returning a fn pointer: the word points into the compile-time JIT's code; it is
+// relocated to the emitted fn by its symbol (was refused ). Exit 7, as rustc's
+// `const F: fn() -> i64 = pick();` with `const fn pick`.
+package metacall_fn_ptr_return_fail;
+fn seven() -> i64 { return 7; }
+fn pick() -> fn() -> i64 { return seven; }
+fn main() -> i32 {
+    let f: fn() -> i64 = metacall pick();
+    return f() as i32;
+}

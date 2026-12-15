@@ -8,6 +8,7 @@
 // b8_uninit_drop_matrix) catch under-drop (leak) AND over-drop (double free).
 package field_reassign_drops_old;
 use logos.lang.mem;
+use logos.lang.alloc;
 
 struct Noisy { c: *mut i64 }
 impl Drop for Noisy {
@@ -23,7 +24,7 @@ impl Holder {
 
 fn main() -> i32 {
     unsafe {
-        let c: *mut i64 = alloc(sizeof::<i64>()) as *mut i64;
+        let c: *mut i64 = alloc(Layout::new::<i64>()) as *mut i64;
 
         // (1) one reassign through &mut: old n dropped at set (+1), current n
         // dropped at scope end (+1) = 2.
@@ -53,7 +54,7 @@ fn main() -> i32 {
         }                                                     // +1 final = 6
         if c[0] != 6i64 { return 4i32; }
 
-        dealloc(c as *mut u8);
+        dealloc(c as *mut u8, Layout::new::<i64>());
     }
     return 0i32;
 }

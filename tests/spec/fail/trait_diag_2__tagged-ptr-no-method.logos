@@ -13,6 +13,6 @@ unsafe fn dispatch(obj: &tagged<DataTypeTagSystem> Checksum) -> i32 {
     return obj.nonexistent();
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     return 0i32;
-}
+} }

@@ -1,0 +1,13 @@
+// ADR 0059 X4: an EL string literal's escape outside Rust's set (`\q`) is
+// refused at the query, positioned. Before, its spelling was re-emitted and
+// the host compiler refused it inside a generated chunk.
+package test;
+
+use logos.std.wql.wql;
+use logos.mem.collections.vec;
+
+struct P { pub a: i64, pub s: String }
+
+pub deem bad(ps: &[P]) { from ps p where p.s == "a\qb" select p.a }
+
+fn main() -> i32 { return 0i32; }

@@ -1,8 +1,8 @@
 // `rt_eq`'s FLOAT ARM, through the only position that still reaches it.
 //
 // ⚠ WHY THIS FILE EXISTS. `fn rt_eq` lives in the surviving
-// `stdlib/mem/deem/deem.logos`; after P5 its only call sites in the whole tree
-// are `stdlib/mem/deem/tpl.logos`'s `OP_EQ()`/`OP_NE()` arms, reached through
+// `stdlib/mem/wql/deem/deem.logos`; after P5 its only call sites in the whole tree
+// are `stdlib/mem/wql/deem/tpl.logos`'s `OP_EQ()`/`OP_NE()` arms, reached through
 // `Tpl::compile` + `Tpl::render`. The fixture that pinned this arm —
 // `tests/logos/pass/vfy_nan_key_probe.logos`, census row 59 — was deleted with
 // the interpreter, and the census priced that row for its OTHER half (the
@@ -39,6 +39,7 @@ use logos.lang.result;
 use logos.mem.string;
 use logos.lang.str;
 use logos.lang.num.float;          // f64_from_bits / f64_to_bits / f64_canon_bits
+use logos.lang.writ.wmap;
 
 pub schema Pair : code(0x0A02_0000_0000_0031) {
     a: f64 = 0,
@@ -46,7 +47,7 @@ pub schema Pair : code(0x0A02_0000_0000_0031) {
     n: i64 = 2,
 }
 
-impl Pair { pub fn as_any(self: &Pair) -> WAny { return unsafe { WAny::ref_to((self.m as i64) as *const u8) }; } }
+impl Pair<'_> { pub fn as_any(self: Self) -> WAny { return unsafe { WAny::ref_to((self.m as *const WMap<Wu6, WAny> as i64) as *const u8) }; } }
 
 resource cat = schema_catalog!{ Pair };
 

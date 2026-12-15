@@ -9,13 +9,15 @@ use logos.lang.hash;
 use logos.lang.cmp;
 
 struct W<T> { pub v: T }
+// Not Copy: a struct of Copy fields without `Drop` is structurally Copy (DIVERGENCES A16).
+impl<T> Drop for W<T> { fn drop(&mut self) {} }
 impl<T: Hash> Hash for W<T> { fn hash<H: Hasher>(&self, state: &mut H) { self.v.hash(state); } }
 impl<T: PartialEq> PartialEq for W<T> { fn eq(self: &Self, other: &Self) -> bool { return self.v == other.v; } }
 impl<T: Eq> Eq for W<T> {}
 
 pub trait WSource { rel entry(id: i64, w: W<i64>); }
 struct Ws { pub n: i64 }
-pub fn ws_rows(s: &Ws) -> Vec<(i64, W<i64>)> { return vec_new::<(i64, W<i64>)>(); }
+pub fn ws_rows(s: &Ws) -> Vec<(i64, W<i64>)> { return Vec::<(i64, W<i64>)>::new(); }
 impl WSource for Ws { rel entry = ws_rows; }
 
 pub deem all(s: &Ws) { from s e select (e.id, e.w) }

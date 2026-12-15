@@ -21,8 +21,8 @@ pub deem skills_per_dept(depts: &[Dept]) {
 
 fn mk_emp(name: &'static str, s1: &'static str, s2: &'static str) -> Emp {
     let mut sk: Vec<&str> = Vec::<&str>::new();
-    if s1.len() > 0i64 { sk.push(s1); }
-    if s2.len() > 0i64 { sk.push(s2); }
+    if s1.len() > 0 { sk.push(s1); }
+    if s2.len() > 0 { sk.push(s2); }
     return Emp { name: name, skills: sk };
 }
 
@@ -38,8 +38,8 @@ fn main() -> i32 {
     depts.push(Dept { did: 3i64, emps: Vec::<Emp>::new() });   // no rows → no group
 
     let rows: Vec<i64> = skills_per_dept(depts.as_slice()).unwrap();
-    if rows.len() != 2i64 { return 1i32; }
-    if rows.get(0i64) != 13i64 { return 2i32; }   // dept 1: 3 skills
-    if rows.get(1i64) != 21i64 { return 3i32; }   // dept 2: 1 skill
+    if rows.len() != 2 { return 1i32; }
+    if rows.get(0) != 13i64 { return 2i32; }   // dept 1: 3 skills
+    if rows.get(1) != 21i64 { return 3i32; }   // dept 2: 1 skill
     return 0i32;
 }

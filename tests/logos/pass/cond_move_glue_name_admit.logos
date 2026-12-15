@@ -37,9 +37,9 @@ fn real_glue(c: bool) {
     match c { true => { consume(h.p); }, false => { ps("f "); } }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     ps("user  "); user_named_glue(); ps("\n");
     ps("glue+ "); real_glue(true);   ps("\n");
     ps("glue- "); real_glue(false);  ps("\n");
     return 0;
-}
+} }

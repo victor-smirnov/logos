@@ -1,0 +1,9 @@
+// `&b[2..]` over a `Box<[D]>` no longer moves the box into the getter, which left it undropped: each element drops
+// once, at the box's scope end (squeue box_slice_range_index_moves_refused's battery). rustc 1.98.1 --edition 2021
+// twin: the same stdout, exit 0.
+package box_slice_range_drops_once;
+use logos.std.fmt; use logos.mem.boxed;
+struct D { v: i64 }
+impl Drop for D { fn drop(&mut self) { println!("d{}", self.v); } }
+fn run() -> i32 { { let b: Box<[D]> = Box::new([D { v: 1 }, D { v: 2 }, D { v: 3 }]); let r = &b[2..]; println!("{} {}", r.len(), r[0].v); } println!("e"); return 0; }
+fn main() -> i32 { return run(); }

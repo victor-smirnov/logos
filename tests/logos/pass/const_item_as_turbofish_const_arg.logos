@@ -1,0 +1,8 @@
+// Closed squeue row const_item_as_turbofish_const_arg_refused: a const item as a turbofish const
+// argument, `f::<L>()`, was refused "unknown type 'L'": the call resolved its arguments as types only. Every
+// generic-argument slot now reads a const item as the const argument it denotes (resolve_type_arg_).
+// rustc 1.98.1 --edition 2021: exit 9.
+package const_item_as_turbofish_const_arg;
+const L: usize = 9;
+fn f<const N: usize>() -> usize { return N; }
+fn main() -> i32 { return f::<L>() as i32; }

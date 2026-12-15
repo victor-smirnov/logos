@@ -1,0 +1,85 @@
+// ADR 0048 R23 (option A): a float keys an ordered map as DATA, spelled
+// `F64Data`/`F32Data`, alone or in a tuple. The tree orders the keys as
+// `F64Data`'s `Ord` does (PostgreSQL semantics): every NaN is one value and the
+// greatest, -0.0 == +0.0, IEEE order otherwise. An insert of an equal key
+// replaces the value; a key reads back as its class's canonical member (+0.0,
+// the quiet NaN), printed here as its bits. Bare `f64` stays refused
+// (`canon_float_key_fail`).
+// Expected output: /home/logos/sandbox/r23/f64key_model.py, from the rule.
+package test;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.mem.collections.vec;
+use logos.mem.collections.rowkey;
+use logos.lang.num.float;
+use logos.std.wql.wql;
+use logos.lang.result;
+use logos.std.io;
+use logos.std.fmt;
+
+container MF { kind ordered_map; entry { key: F64Data, val: u64 } measure max(key); }
+container MG { kind ordered_map; entry { key: F32Data, val: u64 } measure max(key); }
+container MT { kind ordered_map; entry { key: (F64Data, i64), val: u64 } measure max(key); }
+
+pub deem f_all(t: &<typeof(MF) as CtrFamily>::Handle) { from t e select (e.key, e.val) }
+pub deem f_eq(t: &<typeof(MF) as CtrFamily>::Handle, k: F64Data) { from t e where e.key == k select e.val }
+pub deem f_ge(t: &<typeof(MF) as CtrFamily>::Handle, lo: F64Data) { from t e where e.key >= lo select e.val }
+pub deem f_le(t: &<typeof(MF) as CtrFamily>::Handle, hi: F64Data) { from t e where e.key <= hi select e.val }
+pub deem f_btw(t: &<typeof(MF) as CtrFamily>::Handle, lo: F64Data, hi: F64Data) { from t e where e.key >= lo && e.key <= hi select e.val }
+pub deem f_lt(t: &<typeof(MF) as CtrFamily>::Handle, hi: F64Data) { from t e where e.key < hi select e.val }
+pub deem g_all(t: &<typeof(MG) as CtrFamily>::Handle) { from t e select (e.key, e.val) }
+pub deem g_ge(t: &<typeof(MG) as CtrFamily>::Handle, lo: F32Data) { from t e where e.key >= lo select e.val }
+pub deem t_all(t: &<typeof(MT) as CtrFamily>::Handle) { from t e select (e.key, e.val) }
+pub deem t_ge(t: &<typeof(MT) as CtrFamily>::Handle, lo: (F64Data, i64)) { from t e where e.key >= lo select e.val }
+
+fn vals(tag: &str, v: &Vec<u64>) {
+    let mut s: String = String::new();
+    s.push_str(tag);
+    let mut i: usize = 0usize;
+    while i < v.len() { s.push_str(" "); s.push_str(format!("{}", v[i]).as_str()); i = i + 1usize; }
+    println_string(&s);
+}
+fn fb(b: u64) -> F64Data { return F64Data(f64_from_bits(b)); }
+
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let mut mf = create_ctr::<typeof(MF)>(&s1, 2u64).unwrap();
+    mf.insert(fb(0xFFF0000000000000u64), 1u64).unwrap(); mf.insert(F64Data(1.5f64), 2u64).unwrap();
+    mf.insert(F64Data(-0.0f64), 3u64).unwrap(); mf.insert(fb(0x7FF8000000000000u64), 4u64).unwrap();
+    mf.insert(fb(1u64), 5u64).unwrap(); mf.insert(F64Data(-1.5f64), 6u64).unwrap();
+    mf.insert(F64Data(0.0f64), 7u64).unwrap(); mf.insert(fb(0x8000000000000001u64), 8u64).unwrap();
+    mf.insert(fb(0x7FF0000000000000u64), 9u64).unwrap(); mf.insert(fb(0xFFF8000000000001u64), 10u64).unwrap();
+    mf.insert(F64Data(-1e308f64), 11u64).unwrap();
+    let fa: Vec<(F64Data, u64)> = f_all(&mf).unwrap();
+    let mut i: usize = 0usize;
+    while i < fa.len() { println_string(&format!("f {} {}", f64_to_bits(fa[i].0.0), fa[i].1)); i = i + 1usize; }
+    vals("f eq(-0.0)", &f_eq(&mf, F64Data(-0.0f64)).unwrap());
+    vals("f eq(nan)", &f_eq(&mf, F64Data(0.0f64 / 0.0f64)).unwrap());
+    vals("f ge(-0.0)", &f_ge(&mf, F64Data(-0.0f64)).unwrap());
+    vals("f le(-1.5)", &f_le(&mf, F64Data(-1.5f64)).unwrap());
+    vals("f btw(-min,min)", &f_btw(&mf, fb(0x8000000000000001u64), fb(1u64)).unwrap());
+    vals("f ge(inf)", &f_ge(&mf, fb(0x7FF0000000000000u64)).unwrap());
+    vals("f lt(-inf)", &f_lt(&mf, fb(0xFFF0000000000000u64)).unwrap());
+
+    let mut mg = create_ctr::<typeof(MG)>(&s1, 3u64).unwrap();
+    mg.insert(F32Data(2.5f32), 1u64).unwrap(); mg.insert(F32Data(-0.0f32), 2u64).unwrap(); mg.insert(F32Data(-2.5f32), 3u64).unwrap();
+    mg.insert(F32Data(0.0f32 / 0.0f32), 4u64).unwrap(); mg.insert(F32Data(0.0f32), 5u64).unwrap();
+    let ga: Vec<(F32Data, u64)> = g_all(&mg).unwrap();
+    i = 0usize;
+    while i < ga.len() { println_string(&format!("g {} {}", f32_to_bits(ga[i].0.0), ga[i].1)); i = i + 1usize; }
+    vals("g ge(0.0)", &g_ge(&mg, F32Data(0.0f32)).unwrap());
+
+    let mut mt = create_ctr::<typeof(MT)>(&s1, 4u64).unwrap();
+    mt.insert((F64Data(1.5f64), 2i64), 1u64).unwrap(); mt.insert((F64Data(1.5f64), -1i64), 2u64).unwrap();
+    mt.insert((F64Data(-0.0f64), 5i64), 3u64).unwrap(); mt.insert((F64Data(0.0f64), 5i64), 4u64).unwrap();
+    mt.insert((F64Data(0.0f64 / 0.0f64), 0i64), 5u64).unwrap(); mt.insert((F64Data(-1.5f64), 9i64), 6u64).unwrap();
+    let ta: Vec<((F64Data, i64), u64)> = t_all(&mt).unwrap();
+    i = 0usize;
+    while i < ta.len() { println_string(&format!("t {} {} {}", f64_to_bits((ta[i].0).0.0), (ta[i].0).1, ta[i].1)); i = i + 1usize; }
+    vals("t ge((0.0,0))", &t_ge(&mt, (F64Data(0.0f64), 0i64)).unwrap());
+    return 0i32;
+}

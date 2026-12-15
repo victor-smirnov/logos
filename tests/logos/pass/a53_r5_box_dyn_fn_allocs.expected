@@ -1,0 +1,7 @@
+exit: 0
+stdout:
+box 32 8
+call 0
+impl 0 15
+two 64 32
+byvalue 0 43

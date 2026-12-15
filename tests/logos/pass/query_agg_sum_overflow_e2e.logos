@@ -27,8 +27,8 @@ fn main() -> i32 {
     // ── VALID: small values → exact total ────────────────────────────────────
     let good: [SA; 2] = [ SA{g:1i64,v:10i64}, SA{g:1i64,v:32i64} ];
     let sv: Vec<i64> = match s_sum(&good[..]) { Result::Ok(v) => { v } Result::Err(_e) => { return 4i32; } };
-    if sv.len() != 1i64 { return 5i32; }
-    if sv.get(0i64) != 142i64 { return 6i32; }   // key(1)*100 + sum(42) = 142
+    if sv.len() != 1 { return 5i32; }
+    if sv.get(0) != 142i64 { return 6i32; }   // key(1)*100 + sum(42) = 142
 
     return 0i32;
 }

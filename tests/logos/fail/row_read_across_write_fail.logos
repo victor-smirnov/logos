@@ -1,0 +1,83 @@
+// row_read_across_write_fail — ADR 0048 R5e: a row read in place borrows its
+// table, so a write while the read lives is refused (E0502), as Rust refuses a
+// `&mut` while a `&` into the same map lives. Twin: pass/memoria_row_read_in_place.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.lcm.canon.rowtable;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.writ.table;
+use logos.lang.writ.objdata;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.row;
+use logos.lang.writ.wstring;
+use logos.lang.writ.array;
+use logos.mem.sync;
+use logos.mem.string;
+use logos.lang.str;
+use logos.lang.option;
+use logos.lang.result;
+use logos.mem.collections.vec;
+use logos.std.io;
+use logos.std.fmt;
+
+
+container Small { kind ordered_map; entry { key: i64, val: WritObjectData } measure max(key); }
+container Orders { kind ordered_map; entry { key: i64, val: WritObjectData } value unbounded; measure max(key); }
+
+type SmallH = <typeof(Small) as CtrFamily>::Handle;
+type OrdersH = <typeof(Orders) as CtrFamily>::Handle;
+
+fn need(o: Option<Rc<dyn Snapshot>>) -> Rc<dyn Snapshot> {
+    return match o {
+        Option::Some(s) => s,
+        Option::None => { panic("row_tables: snapshot not found") }
+    };
+}
+
+fn ser(v: WAny) -> WritObjectData {
+    return match wod_serialize(v) {
+        Result::Ok(d) => d,
+        Result::Err(_) => { panic("row_tables: serialize") }
+    };
+}
+
+// The row of key k: id (col 0) = k, name (col 1) = "n<k>" padded to `pad`
+// bytes, qty (col 2) = k * 7 - 3 unless k % 5 == 0 (absent).
+fn order_row(k: i64, pad: usize) -> WritObjectData {
+    let w: Writ = writ_new(4096i64 + pad as i64);
+    let mut b: WRowBuilder = w.row_builder(3i64);
+    b.set(0i64, k);
+    let mut n: String = String::new();
+    n.push_str("n");
+    n.push_i64(k);
+    while n.len() < pad { n.push_str("x"); }
+    b.set(1i64, n.as_str());
+    if k % 5i64 != 0i64 { b.set(2i64, k * 7i64 - 3i64); }
+    let r: &mut WRow = w.row_finish(&b);
+    return ser(WAny::from(&*r));
+}
+
+fn order_meta(kind: TableKind) -> TableMetadata {
+    let mut t: TableMetadata = TableMetadata::new(kind);
+    let _ = t.add_column("id", ColType::Int, false);
+    let _ = t.add_column("name", ColType::String, false);
+    let _ = t.add_column("qty", ColType::Int, true);
+    return t;
+}
+
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let s: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let mut t: ClusteredTable<i64, SmallH> = match clustered_new::<i64, SmallH>(create_ctr::<typeof(Small)>(&s, 1u64).unwrap(), &order_meta(TableKind::Clustered)) {
+        Result::Ok(t) => t,
+        Result::Err(_) => { return 10i32; }
+    };
+    let _ = t.insert(1i64, &order_row(1i64, 0));
+    let r: RowRead = match t.get_ref(1i64) { Option::Some(r) => r, Option::None => { return 11i32; } };
+    let _ = t.insert(2i64, &order_row(2i64, 0));
+    return r.get(0i64).as_i64() as i32;
+}

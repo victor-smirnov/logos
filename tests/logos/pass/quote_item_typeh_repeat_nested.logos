@@ -1,0 +1,62 @@
+// ADR 0059 R2b: a Vec<Vec<TypeH>> is a depth-2 repetition source in a TYPE
+// position of quote_item!: the outer `#( … )*` pins each inner list, the inner
+// `#( … )*` splices its handles as type trees (the scalar `#ty` builder).
+// Logos design (ADR 0059); precedent C++26 P2996 (splicing a range of
+// reflections), not Rust. Ragged: tss = [[u8, i16], [Key, u8, i64]], beside a
+// Vec<Vec<Ident>> ps = [[p, q], [r, s, u]] in the same groups. Each let's type
+// is observed at RUN by a trait whose impls differ per type (u8 -> 1, i16 -> 20,
+// Key -> 300, i64 -> 4000); the outer step shifts by 10000, so a type spliced
+// from the wrong inner list, or the wrong slot, prints another number.
+// By hand: outer 0: 0 * 10000 + 1 + 20 = 21; outer 1: 21 * 10000 + 300 + 1 + 4000 = 214301.
+package quote_typeh.repeat_nested;
+use logos.std.compiler.metaprog;
+use logos.mem.collections.vec;
+use logos.std.fmt;
+
+trait Tag { fn tag(&self) -> i64; }
+trait Mk { fn mk() -> Self; }
+impl Tag for u8 { fn tag(&self) -> i64 { return 1; } }
+impl Mk for u8 { fn mk() -> u8 { return 0u8; } }
+impl Tag for i16 { fn tag(&self) -> i64 { return 20; } }
+impl Mk for i16 { fn mk() -> i16 { return 0i16; } }
+impl Tag for i64 { fn tag(&self) -> i64 { return 4000; } }
+impl Mk for i64 { fn mk() -> i64 { return 0; } }
+struct Key { a: i64 }
+impl Tag for Key { fn tag(&self) -> i64 { return 300; } }
+impl Mk for Key { fn mk() -> Key { return Key { a: 0 }; } }
+fn zero<T: Mk>() -> T { return T::mk(); }
+
+fn id(s: &str) -> Ident { return Ident::new(s); }
+
+#[metaprog_handler("nest")]
+fn nest_hook(t: u32) -> () {
+    let mut t0: Vec<TypeH> = Vec::<TypeH>::new();
+    t0.push(type_named("u8", t)); t0.push(type_named("i16", t));
+    let mut t1: Vec<TypeH> = Vec::<TypeH>::new();
+    t1.push(type_named("Key", t)); t1.push(type_named("u8", t)); t1.push(type_named("i64", t));
+    let mut tss: Vec<Vec<TypeH>> = Vec::<Vec<TypeH>>::new();
+    tss.push(t0); tss.push(t1);
+    let mut p0: Vec<Ident> = Vec::<Ident>::new();
+    p0.push(id("p")); p0.push(id("q"));
+    let mut p1: Vec<Ident> = Vec::<Ident>::new();
+    p1.push(id("r")); p1.push(id("s")); p1.push(id("u"));
+    let mut ps: Vec<Vec<Ident>> = Vec::<Vec<Ident>>::new();
+    ps.push(p0); ps.push(p1);
+    let blob: QuoteItemBlob = quote_item! {
+        fn nest() -> i64 {
+            let mut n: i64 = 0;
+            #( n = n * 10000; #( let #ps: #tss = zero(); n = n + #ps.tag(); )* )*
+            return n;
+        }
+    };
+    unsafe { logos_emit_item_blob_subst(&blob); }
+    return;
+}
+
+#[nest]
+struct S {}
+
+fn main() -> i32 {
+    println!("{}", nest());
+    return 0;
+}

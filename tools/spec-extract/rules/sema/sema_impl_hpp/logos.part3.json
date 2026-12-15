@@ -152,16 +152,16 @@
     {
       "id": "module.visibility.pub-marker-only-module",
       "domain": "module",
-      "title": "Restricted-visibility marker accepts only pub(module)",
-      "statement": "An item's restricted-visibility marker `pub(W)` is accepted only when W is the contextual word `module` (module-linkage). Plain `pub` and no marker are non-module. Any other word (e.g. `pub(crate)`, `pub(super)`, `pub(in path)`) is rejected with the diagnostic \"unsupported visibility `pub(W)` — only `pub(module)` is recognised\".",
+      "title": "Restricted-visibility markers: Rust's forms",
+      "statement": "An item's restricted-visibility marker `pub(W)` is accepted when W is one of Rust's `crate` / `super` / `self` / `in path`. `pub(super)` in a package with no parent names the module root; at the root itself it is an error (\"too many leading `super` keywords\", E0433). The path of `pub(in path)` must resolve to a package of the module (E0433 otherwise) and name the item's own package or an ancestor (E0742 otherwise). Any other word, `module` included, is rejected with the diagnostic \"unsupported visibility `pub(W)` — …\". A named or tuple field, an inherent associated const and a type alias take the same markers and the same scope (ADR 0054 D3): a field read, literal, pattern or tuple constructor outside it is refused, an associated const read is \"associated constant `X` is private (E0624)\", a glob import does not bring an inaccessible alias in and a path to one is refused.",
       "evidence": [
         "src/compiler/sema_impl.hpp#L1176-L1191"
       ],
       "examples": [
-        "pub(module) fn f() {}",
-        "pub(crate) fn g() {} // error"
+        "pub(crate) fn g() {}",
+        "pub(in a.b) fn h() {}",
+        "pub(banana) fn h() {} // error"
       ],
-      "divergence": "Logos has only `pub` and `pub(module)`; Rust's `pub(crate)`/`pub(super)`/`pub(in path)` are not recognised.",
       "related": [
         "module.visibility.pub-module-only"
       ]

@@ -312,14 +312,16 @@ class EnumPrinter:
                         return "%s(%s)" % (v["n"], ", ".join(self._payload(addr, off, f)))
                 return "<%s #%d>" % (self.val.type.tag or "enum", disc)
             if kind == "niche_nullptr":
-                word = _read_uint(addr, 8)
+                word = _read_uint(addr + self.meta.get("null_off", 0), 8)
                 if word == 0:
                     return self.meta["none"]
                 f = self.meta.get("some_f", [])
-                if f:
+                if len(f) == 1:
                     pv = _cast_at(addr, f[0])
                     if pv is not None:
                         return "%s(%s)" % (self.meta["some"], str(pv))
+                if f:
+                    return "%s(%s)" % (self.meta["some"], ", ".join(self._payload(addr, 0, f)))
                 return "%s(0x%x)" % (self.meta["some"], word)
             if kind == "niche_lowbit":
                 word = _read_uint(addr, 8)

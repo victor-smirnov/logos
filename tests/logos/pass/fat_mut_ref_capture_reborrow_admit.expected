@@ -1,0 +1,10 @@
+exit: 0
+stdout:
+slice use 7 7
+dst use 37 37
+slice reborrow 7 9 7 7
+dst reborrow 20 4 24
+slice once 13
+dst once 45
+dst shared 63
+box shared 83

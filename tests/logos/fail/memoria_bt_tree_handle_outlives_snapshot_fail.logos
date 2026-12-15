@@ -1,0 +1,22 @@
+// ADR 0066 R6 / D5: `btvec_create(&'s P::Store, ..) -> Btvec<'s, P>` — a tree handle borrows the snapshot whose
+// blocks hold its root. The squeue row memoria_bt_column_views_and_cursors_without_snapshot_lifetime_admits' last
+// program: `mk` returned a handle into a dropped snapshot and `btvec_seek` under another snapshot walked the freed
+// root (valgrind: 25 invalid reads). Refused (rustc E0515).
+package memoria_bt_tree_handle_outlives_snapshot_fail;
+use logos.mem.bt.memstore;
+use logos.mem.bt.node;
+use logos.mem.bt.btvec;
+use logos.mem.sync;
+fn mk(st: &mut Arc<MemoryStore>) -> Btvec<'static, CowProfile> {
+    let snap: MemorySnapshot = store_fork(st);
+    let mut t: Btvec<CowProfile> = btvec_create::<CowProfile>(&snap, 4096u32, 4096u32);
+    btvec_append::<CowProfile>(&snap, &mut t, 7u64);
+    return t;
+}
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let t: Btvec<CowProfile> = mk(&mut st);
+    let snap2: MemorySnapshot = store_fork(&mut st);
+    let c: BtvecCur = btvec_seek::<CowProfile>(&snap2, &t, 0u64);
+    return btvec_cur_value::<CowProfile>(&c) as i32;
+}

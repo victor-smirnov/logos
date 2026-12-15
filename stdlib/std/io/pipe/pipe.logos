@@ -86,27 +86,27 @@ impl Pipe {
     /// Performs a vectored write (`writev`) to the pipe's write end.
     /// Returns total bytes written (>= 0) or negative on error.
     /// `IoSlice` layout matches `struct iovec`.
-    pub fn write_vectored(self: &mut Pipe,
+    pub unsafe fn write_vectored(self: &mut Pipe,
                           iovs: *const IoSlice, nvecs: i32) -> i64 {
         unsafe { return writev(self.write_fd, iovs as *const u8, nvecs); }
     }
 
     /// Performs a vectored read (`readv`) from the pipe's read end.
     /// Returns bytes read (0 = EOF) or negative on error.
-    pub fn read_vectored(self: &mut Pipe,
+    pub unsafe fn read_vectored(self: &mut Pipe,
                          iovs: *mut IoSlice, nvecs: i32) -> i64 {
         unsafe { return readv(self.read_fd, iovs as *mut u8, nvecs); }
     }
 }
 
 impl Read for Pipe {
-    fn read(self: &mut Pipe, buf: *mut u8, len: i64) -> i64 {
+    fn read(self: &mut Pipe, buf_s: &mut [u8]) -> i64 { let buf: *mut u8 = buf_s.as_mut_ptr(); let len: i64 = buf_s.len() as i64;
         unsafe { return read(self.read_fd, buf, len); }
     }
 }
 
 impl Write for Pipe {
-    fn write(self: &mut Pipe, buf: *const u8, len: i64) -> i64 {
+    fn write(self: &mut Pipe, buf_s: &[u8]) -> i64 { let buf: *const u8 = buf_s.as_ptr(); let len: i64 = buf_s.len() as i64;
         unsafe { return write(self.write_fd, buf, len); }
     }
     fn flush(self: &mut Pipe) -> i64 { return 0; }

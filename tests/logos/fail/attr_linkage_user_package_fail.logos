@@ -1,0 +1,7 @@
+package attr_linkage_user_package_fail;
+// `#[linkage]` is nightly-only in rustc (feature `linkage`, E0658). Logos admits it only in the
+// stdlib's packages (logos.lang.*, logos.std.*), for the global allocator's weak shims (ADR 0056 R2a).
+#[no_mangle]
+#[linkage = "weak"]
+pub fn my_hook() -> i32 { return 1i32; }
+fn main() -> i32 { return my_hook(); }

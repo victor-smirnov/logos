@@ -1,0 +1,18 @@
+// ADR 0066 R3: the btfl seeks answer cursors that borrow the snapshot — `btfl_seek` -> BtflSeek<'s>,
+// `btfl_seek_nth` -> BtflEntryCur<'s>, `btfl_walk_pairs` -> BtflPairWalk<'s>, `btfl_select` -> BtflLoc<'s>,
+// `btfl_row_at` -> BtflValCur<'s>. A cursor returned past its snapshot held a leaf the snapshot's drop frees.
+package memoria_btfl_cursor_outlives_snapshot_fail;
+use logos.mem.bt.memstore;
+use logos.mem.bt.node;
+use logos.mem.bt.btfl;
+use logos.mem.sync;
+fn mk(st: &mut Arc<MemoryStore>) -> BtflEntryCur {
+    let snap: MemorySnapshot = store_fork(st);
+    let t: Btfl<2, CowProfile> = btfl_create::<2, CowProfile>(&snap, 4096u32, 4096u32);
+    return btfl_seek_nth::<2, CowProfile>(&snap, &t, 0u64);
+}
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let c: BtflEntryCur = mk(&mut st);
+    return c.kidx() as i32;
+}

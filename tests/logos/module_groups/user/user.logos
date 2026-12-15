@@ -1,0 +1,6 @@
+package mg.user;
+
+use mg.a;
+use mg.b;
+
+pub fn fu() -> i64 { return fa() + fb(); }

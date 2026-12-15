@@ -1,0 +1,268 @@
+// row_indexed_table — ADR 0027 S12(b): a table keeps its indexes. Checks, on a
+// clustered table (i64 key, an unbounded map) and a heap table (OIDs):
+//   * an index added over rows present is filled from them: a unique index on
+//     a string column, a non-unique one on a nullable int column (a null or
+//     absent cell is not indexed); every lookup against a model;
+//   * a row whose value a unique index holds for another row is refused before
+//     anything is written: the row, the table length and the indexes unchanged;
+//     on a heap table the OID is not taken;
+//   * replace, update, set_col, clear_col and remove move the row's entries;
+//   * refused definitions: a unique index over duplicate values (its container
+//     left empty, nothing recorded), an index reading another type than its
+//     column's; an indexed column cannot be dropped;
+//   * after open, every write refuses until the defined indexes are attached;
+//     an attach that does not match its definition is refused; a fork's writes
+//     leave its frozen parent's indexes alone.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.lcm.canon.rowtable;
+use logos.lcm.canon.rowindex;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.writ.table;
+use logos.mem.boxed;
+use logos.lang.writ.objdata;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.row;
+use logos.lang.writ.wstring;
+use logos.mem.sync;
+use logos.mem.string;
+use logos.lang.str;
+use logos.lang.option;
+use logos.lang.result;
+use logos.mem.collections.vec;
+use logos.std.io;
+use logos.std.fmt;
+
+container Orders { kind ordered_map; entry { key: i64, val: WritObjectData } value unbounded; measure max(key); }
+container People { kind ordered_map; entry { key: u64, val: WritObjectData } measure max(key); }
+container UEmail { kind ordered_map; entry { key: (str, i64), val: () } measure max(key); }
+container MQty { kind ordered_map; entry { key: i64, val: str } value unbounded; measure max(key); }
+container UGrp { kind ordered_map; entry { key: (i64, i64), val: () } measure max(key); }
+container UBadge { kind ordered_map; entry { key: (i64, u64), val: () } measure max(key); }
+container MName { kind ordered_map; entry { key: str, val: str } value unbounded; measure max(key); }
+
+type OrdersH = <typeof(Orders) as CtrFamily>::Handle;
+type PeopleH = <typeof(People) as CtrFamily>::Handle;
+type UEmailH = <typeof(UEmail) as CtrFamily>::Handle;
+type MQtyH = <typeof(MQty) as CtrFamily>::Handle;
+type UGrpH = <typeof(UGrp) as CtrFamily>::Handle;
+type UBadgeH = <typeof(UBadge) as CtrFamily>::Handle;
+type MNameH = <typeof(MName) as CtrFamily>::Handle;
+
+fn need(o: Option<Rc<dyn Snapshot>>) -> Rc<dyn Snapshot> {
+    return match o { Option::Some(s) => s, Option::None => { panic("row_indexed_table: snapshot not found") } };
+}
+fn ser(v: WAny) -> WritObjectData {
+    return match wod_serialize(v) { Result::Ok(d) => d, Result::Err(_) => { panic("row_indexed_table: serialize") } };
+}
+fn refused<T>(r: Result<T, TableError>) -> bool {
+    return match r { Result::Ok(_) => false, Result::Err(_) => true };
+}
+fn str_of(p: &str, k: i64) -> String {
+    let mut n: String = String::new();
+    n.push_str(p);
+    n.push_i64(k);
+    return n;
+}
+fn ws(w: &Writ, p: &str, k: i64) -> WAny { return WAny::from(w.wstring(str_of(p, k).as_str())); }
+fn same<T: PartialEq>(a: &Vec<T>, b: &Vec<T>) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut i: usize = 0;
+    while i < a.len() { if a[i] != b[i] { return false; } i = i + 1; }
+    return true;
+}
+fn has<T: PartialEq>(a: &Vec<T>, x: T) -> bool {
+    let mut i: usize = 0;
+    while i < a.len() { if a[i] == x { return true; } i = i + 1; }
+    return false;
+}
+fn keys(r: Result<Vec<i64>, TableError>) -> Vec<i64> {
+    return match r { Result::Ok(v) => v, Result::Err(_) => { panic("row_indexed_table: no index on the column") } };
+}
+fn oids(r: Result<Vec<u64>, TableError>) -> Vec<u64> {
+    return match r { Result::Ok(v) => v, Result::Err(_) => { panic("row_indexed_table: no index on the column") } };
+}
+fn one(k: i64) -> Vec<i64> { let mut v: Vec<i64> = Vec::new(); v.push(k); return v; }
+
+// ── the clustered table ─────────────────────────────────────────────────────
+
+// Row k: id (0) = k, email (1) = "e<e>", qty (2) = q when present, grp (3) = k % 3.
+fn order_row(k: i64, e: i64, q: Option<i64>) -> WritObjectData {
+    let w: Writ = writ_new(4096i64);
+    let mut b: WRowBuilder = w.row_builder(4i64);
+    b.set(0i64, k);
+    b.set(1i64, str_of("e", e).as_str());
+    match q { Option::Some(x) => { b.set(2i64, x); } Option::None => {} }
+    b.set(3i64, k % 3i64);
+    let r: &mut WRow = w.row_finish(&b);
+    return ser(WAny::from(&*r));
+}
+fn qty_of(k: i64) -> Option<i64> { return if k % 5i64 == 0i64 { Option::None } else { Option::Some(k % 7i64) }; }
+
+fn order_meta() -> TableMetadata {
+    let mut t: TableMetadata = TableMetadata::new(TableKind::Clustered);
+    let _ = t.add_column("id", ColType::Int, false);
+    let _ = t.add_column("email", ColType::String, false);
+    let _ = t.add_column("qty", ColType::Int, true);
+    let _ = t.add_column("grp", ColType::Int, false);
+    return t;
+}
+
+fn ix_email(h: UEmailH) -> Box<dyn RowIndex<i64>> {
+    let b: Box<dyn RowIndex<i64>> = Box::new(unique_index::<String, i64, UEmailH>(h, 1i64));
+    return b;
+}
+fn ix_qty(h: MQtyH, col: i64) -> Box<dyn RowIndex<i64>> {
+    let b: Box<dyn RowIndex<i64>> = Box::new(multi_index::<i64, i64, MQtyH>(h, col));
+    return b;
+}
+
+fn clustered(st: &mut Arc<MemoryStore>) -> i32 {
+    let s: Rc<dyn Snapshot> = store_fork_rc(st);
+    let mut t: ClusteredTable<i64, OrdersH> = match clustered_new::<i64, OrdersH>(create_ctr::<typeof(Orders)>(&s, 1u64).unwrap(), &order_meta()) {
+        Result::Ok(x) => x,
+        Result::Err(_) => { return 9i32; }
+    };
+    let mut k: i64 = 0i64;
+    while k < 300i64 { if refused(t.insert(k, &order_row(k, k, qty_of(k)))) { return 10i32; } k = k + 1i64; }
+    // added over the rows present: filled from them
+    if refused(t.add_index(ix_email(create_ctr::<typeof(UEmail)>(&s, 2u64).unwrap()))) { return 11i32; }
+    if refused(t.add_index(ix_qty(create_ctr::<typeof(MQty)>(&s, 3u64).unwrap(), 2i64))) { return 12i32; }
+    if t.index_len(1i64) != Option::Some(300u64) || t.index_len(2i64) != Option::Some(7u64) { return 13i32; }
+    let w: Writ = writ_new(65536i64);
+    k = 0i64;
+    while k < 300i64 { if !same(&keys(t.lookup(1i64, ws(&w, "e", k))), &one(k)) { return 14i32; } k = k + 1i64; }
+    let mut v: i64 = 0i64;
+    while v < 7i64 {
+        let mut want: Vec<i64> = Vec::new();
+        k = 0i64;
+        while k < 300i64 { if qty_of(k) == Option::Some(v) { want.push(k); } k = k + 1i64; }
+        if !same(&keys(t.lookup(2i64, w.int(v))), &want) { return 15i32; }
+        v = v + 1i64;
+    }
+    // a unique value held by another row: refused before anything is written
+    if !refused(t.insert(1000i64, &order_row(1000i64, 5i64, Option::Some(1i64)))) { return 16i32; }
+    if t.len() != 300u64 || t.get(1000i64).is_some() || t.index_len(1i64) != Option::Some(300u64) || has(&keys(t.lookup(2i64, w.int(1i64))), 1000i64) { return 17i32; }
+    // a replace moves both entries (key 10 had no qty)
+    let n6: usize = keys(t.lookup(2, w.int(6))).len();
+    if refused(t.insert(10i64, &order_row(10i64, 10000i64, Option::Some(6i64)))) { return 18i32; }
+    if keys(t.lookup(1i64, ws(&w, "e", 10i64))).len() != 0 || !same(&keys(t.lookup(1i64, ws(&w, "e", 10000i64))), &one(10i64)) { return 19i32; }
+    let q6: Vec<i64> = keys(t.lookup(2i64, w.int(6i64)));
+    if q6.len() != n6 + 1 || q6[q6.len() - 1] != 10i64 { return 20i32; }
+    // set_col: a held value refused, a free one moves the entry
+    if !refused(t.set_col(11i64, 1i64, ws(&w, "e", 12i64))) { return 21i32; }
+    if !same(&keys(t.lookup(1i64, ws(&w, "e", 11i64))), &one(11i64)) { return 22i32; }
+    if refused(t.set_col(11i64, 1i64, ws(&w, "e", 5000i64))) { return 23i32; }
+    if keys(t.lookup(1i64, ws(&w, "e", 11i64))).len() != 0 || !same(&keys(t.lookup(1i64, ws(&w, "e", 5000i64))), &one(11i64)) { return 23i32; }
+    // clear_col: a null is not indexed
+    if refused(t.clear_col(12i64, 2i64)) || has(&keys(t.lookup(2i64, w.int(5i64))), 12i64) { return 24i32; }
+    // remove drops both entries
+    if !t.remove(13i64).unwrap() { return 25i32; }
+    if keys(t.lookup(1i64, ws(&w, "e", 13i64))).len() != 0 || has(&keys(t.lookup(2i64, w.int(6i64))), 13i64) || t.index_len(1i64) != Option::Some(299u64) { return 25i32; }
+    // refused definitions
+    let gb: Box<dyn RowIndex<i64>> = Box::new(unique_index::<i64, i64, UGrpH>(create_ctr::<typeof(UGrp)>(&s, 4u64).unwrap(), 3i64));
+    if !refused(t.add_index(gb)) { return 26i32; }
+    if open_ctr::<typeof(UGrp)>(&s, 4u64).unwrap().len() != 0u64 { return 27i32; }
+    if t.meta().get().indexes().len() != 2 { return 28i32; }
+    if !refused(t.add_index(ix_qty(create_ctr::<typeof(MQty)>(&s, 5u64).unwrap(), 1i64))) { return 29i32; }
+    if !refused(t.drop_column(1i64)) { return 30i32; }
+    // after open: writes refuse until the defined indexes are attached
+    s.commit().unwrap();
+    let v1: u64 = s.snapshot_id();
+    {
+        let f: Rc<dyn Snapshot> = need(store_fork_from(st, v1));
+        let mut t2: ClusteredTable<i64, OrdersH> = match clustered_open::<i64, OrdersH>(open_ctr::<typeof(Orders)>(&f, 1u64).unwrap()) {
+            Result::Ok(x) => x,
+            Result::Err(_) => { return 31i32; }
+        };
+        if !refused(t2.insert(2000i64, &order_row(2000i64, 2000i64, Option::None))) || t2.len() != 299u64 { return 31i32; }
+        if !refused(t2.attach_index(ix_qty(open_ctr::<typeof(MQty)>(&f, 3u64).unwrap(), 3i64))) { return 32i32; }
+        if refused(t2.attach_index(ix_email(open_ctr::<typeof(UEmail)>(&f, 2u64).unwrap()))) { return 33i32; }
+        if !refused(t2.insert(2000i64, &order_row(2000i64, 2000i64, Option::None))) { return 33i32; }
+        if refused(t2.attach_index(ix_qty(open_ctr::<typeof(MQty)>(&f, 3u64).unwrap(), 2i64))) { return 33i32; }
+        if refused(t2.insert(2000i64, &order_row(2000i64, 2000i64, Option::Some(3i64)))) { return 34i32; }
+        if !same(&keys(t2.lookup(1i64, ws(&w, "e", 2000i64))), &one(2000i64)) || !has(&keys(t2.lookup(2i64, w.int(3i64))), 2000i64) { return 34i32; }
+        if !refused(t2.insert(2001i64, &order_row(2001i64, 5000i64, Option::None))) { return 35i32; }
+    }
+    if keys(t.lookup(1i64, ws(&w, "e", 2000i64))).len() != 0 || has(&keys(t.lookup(2i64, w.int(3i64))), 2000i64) { return 36i32; }
+    return 0i32;
+}
+
+// ── the heap table ──────────────────────────────────────────────────────────
+
+// name (0) = "p<o % 10>", badge (1) = b when present.
+fn person(o: u64, b: Option<i64>) -> WritObjectData {
+    let w: Writ = writ_new(4096i64);
+    let mut rb: WRowBuilder = w.row_builder(2i64);
+    rb.set(0i64, str_of("p", (o % 10u64) as i64).as_str());
+    match b { Option::Some(x) => { rb.set(1i64, x); } Option::None => {} }
+    let r: &mut WRow = w.row_finish(&rb);
+    return ser(WAny::from(&*r));
+}
+
+// ids 11..13: the head already holds clustered()'s 1..5 (create refuses a present id)
+fn heap(st: &mut Arc<MemoryStore>) -> i32 {
+    let s: Rc<dyn Snapshot> = store_fork_rc(st);
+    let mut pm: TableMetadata = TableMetadata::new(TableKind::Heap);
+    let _ = pm.add_column("name", ColType::String, false);
+    let _ = pm.add_column("badge", ColType::Int, true);
+    let mut h: HeapTable<PeopleH> = match heap_new::<PeopleH>(create_ctr::<typeof(People)>(&s, 11u64).unwrap(), &pm) {
+        Result::Ok(x) => x,
+        Result::Err(_) => { return 39i32; }
+    };
+    let ub: Box<dyn RowIndex<u64>> = Box::new(unique_index::<i64, u64, UBadgeH>(create_ctr::<typeof(UBadge)>(&s, 12u64).unwrap(), 1i64));
+    let mn: Box<dyn RowIndex<u64>> = Box::new(multi_index::<String, u64, MNameH>(create_ctr::<typeof(MName)>(&s, 13u64).unwrap(), 0i64));
+    if refused(h.add_index(ub)) || refused(h.add_index(mn)) { return 40i32; }
+    let mut o: u64 = 1u64;
+    while o <= 200u64 {
+        match h.insert(&person(o, Option::Some((o as i64) * 3i64))) { Result::Ok(x) => { if x != o { return 41i32; } } Result::Err(_) => { return 41i32; } }
+        o = o + 1u64;
+    }
+    let w: Writ = writ_new(4096i64);
+    let mut want3: Vec<u64> = Vec::new();
+    o = 1u64;
+    while o <= 200u64 { if o % 10u64 == 3u64 { want3.push(o); } o = o + 1u64; }
+    if oids(h.lookup(1i64, w.int(30i64))).len() != 1 || oids(h.lookup(1i64, w.int(30i64)))[0] != 10u64 || !same(&oids(h.lookup(0i64, ws(&w, "p", 3i64))), &want3) { return 42i32; }
+    // a held badge: refused, and the OID is not taken
+    if !refused(h.insert(&person(201u64, Option::Some(30i64)))) { return 43i32; }
+    match h.insert(&person(201u64, Option::Some(9000i64))) { Result::Ok(x) => { if x != 201u64 { return 44i32; } } Result::Err(_) => { return 44i32; } }
+    // update moves both entries: oid 10 to name p3, badge 9999
+    let w10: Writ = writ_new(4096i64);
+    let mut rb: WRowBuilder = w10.row_builder(2i64);
+    rb.set(0i64, "p3");
+    rb.set(1i64, 9999i64);
+    let r10: &mut WRow = w10.row_finish(&rb);
+    if refused(h.update(10u64, &ser(WAny::from(&*r10)))) { return 45i32; }
+    let p3: Vec<u64> = oids(h.lookup(0i64, ws(&w, "p", 3i64)));
+    if oids(h.lookup(1i64, w.int(30i64))).len() != 0 || oids(h.lookup(1i64, w.int(9999i64))).len() != 1 || has(&oids(h.lookup(0i64, ws(&w, "p", 0i64))), 10u64) || p3[p3.len() - 1] != 10u64 { return 45i32; }
+    // remove; a row without a badge is not in the badge index
+    if !h.remove(20u64).unwrap() || oids(h.lookup(1i64, w.int(60i64))).len() != 0 || has(&oids(h.lookup(0i64, ws(&w, "p", 0i64))), 20u64) { return 46i32; }
+    let nb: u64 = match h.index_len(1i64) { Option::Some(x) => x, Option::None => { return 47i32; } };
+    if refused(h.insert(&person(202u64, Option::None))) || h.index_len(1i64) != Option::Some(nb) { return 47i32; }
+    return 0i32;
+}
+
+fn run_all() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let a: i32 = clustered(&mut st);
+    if a != 0i32 { return a; }
+    let b: i32 = heap(&mut st);
+    if b != 0i32 { return b; }
+    println("clustered: indexes filled from present rows, unique refusal before the write, replace/set/clear/remove kept in step, bad definitions refused, attach after open, a fork apart");
+    println("heap: unique and non-unique indexes on insert/update/remove, a refused row takes no OID, a missing value is not indexed");
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 { return 0i32; }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL row_indexed_table: diagnostic code ");
+    msg.push_i64(code as i64);
+    println(msg.as_str());
+    return 1i32;
+}

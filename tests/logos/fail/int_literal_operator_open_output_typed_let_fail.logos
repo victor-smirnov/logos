@@ -1,0 +1,16 @@
+// An operator over a deferred operator's open `Output` takes the selected impl's `Output` once the operand is
+// fixed: `let q: i64 = r + 1` with r = i32 (x is u16) is a mismatch (rustc E0271, the projection's). Base
+// admitted it (the candidates' common `Output` met the annotation before x was fixed).
+// rustc 1.98.1 --edition 2021: error[E0271] type mismatch resolving `<i32 as Add<{integer}>>::Output == i64`.
+package int_literal_operator_open_output_typed_let_fail;
+use logos.lang.ops;
+struct S;
+impl Add<u8> for S { type Output = i32; fn add(self, x: u8) -> i32 { x as i32 + 100 } }
+impl Add<u16> for S { type Output = i32; fn add(self, x: u16) -> i32 { x as i32 + 200 } }
+fn main() -> i32 {
+    let x = 3;
+    let r = S + x;
+    let q: i64 = r + 1;
+    let _z: u16 = x;
+    return q as i32;
+}

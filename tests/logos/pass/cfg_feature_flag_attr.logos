@@ -10,7 +10,7 @@ fn alloc_present() -> i32 { return 999; }
 #[cfg(not_a_feature_we_set)]
 fn random_absent() -> i32 { return 999; }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // Both gated fns are absent — no calls.
     return 0;
-}
+} }

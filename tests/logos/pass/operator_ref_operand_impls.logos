@@ -1,0 +1,14 @@
+// Closed squeue row operator_ref_operand_impls_refused: the trait forms of the primitive operators over
+// a reference operand (`a.add(&b)`, `a.shl(&n)`) were refused: the stdlib had the by-value impls only. It now has
+// core's forward-ref impls (`Add<&i64> for i64`, `Add<i64> for &i64`, `&i64 + &i64`, `AddAssign<&i64>`, `-&x`,
+// `!&x`, a shift count by reference). rustc 1.98.1 --edition 2021: exit 13.
+package operator_ref_operand_impls;
+use logos.lang.ops;
+fn main() -> i32 {
+    let a: i64 = 3;
+    let b: i64 = 4;
+    let n: i32 = 1;
+    let c = a.add(&b);
+    let d = a.shl(&n);
+    return (c + d) as i32;
+}

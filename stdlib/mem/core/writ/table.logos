@@ -1,0 +1,365 @@
+// Logos Writ stdlib — mem.writ.table
+//
+// TableMetadata (ADR 0027 D2/D3, slice S2): the schema a table's rows (`WRow`)
+// are read through. A column's ID is its index; IDs only grow and are never
+// reused, so a dropped column stays as a dead entry and a type change allocates
+// a new ID (D3). The persisted form is a Writ document
+//
+//     { table: "clustered" | "heap", next_oid: <int>,
+//       columns: [ { name, type, nullable, live } ... ],
+//       indexes: [ { col, unique, ctr } ... ] }     (absent: no indexes)
+//
+// which `blob` writes in the store's `[u64 size][bytes]` currency
+// (`MemorySnapshot::set_ctr_user_meta`) and `from_writ` reads back from any
+// document root, a container's metadata view included. A document is refused,
+// not read in part.
+
+package logos.mem.writ.table;
+
+use logos.lang.option;
+use logos.lang.result;
+use logos.lang.str;
+use logos.mem.string;
+use logos.mem.collections.vec;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+use logos.lang.writ.wstring;
+use logos.lang.writ.array;
+use logos.lang.writ.row;
+use logos.lang.writ.objdata;
+
+pub enum TableKind { Clustered, Heap }
+/// A column's value domain. A domain, not a Writ type code: an `int` value is an
+/// inline i56 or a boxed i64/u64, a `float` a boxed f32/f64.
+pub enum ColType { Int, Bool, Float, String, Array, Map, Row }
+
+impl TableKind {
+    pub fn name(self: &TableKind) -> &'static str {
+        match self { TableKind::Clustered => "clustered", TableKind::Heap => "heap" }
+    }
+}
+impl ColType {
+    pub fn name(self: &ColType) -> &'static str {
+        match self {
+            ColType::Int => "int", ColType::Bool => "bool", ColType::Float => "float", ColType::String => "string",
+            ColType::Array => "array", ColType::Map => "map", ColType::Row => "row"
+        }
+    }
+    /// Does non-null `v` belong to this domain?
+    pub fn holds(self: &ColType, v: WAny) -> bool {
+        match self {
+            ColType::Int => { return v.is_int(); }
+            ColType::Bool => { return v.is_bool(); }
+            ColType::Float => { return v.is_float(); }
+            ColType::String => { return v.is_string(); }
+            ColType::Array => { return v.is_array(); }
+            ColType::Map => { return v.is_map(); }
+            ColType::Row => { return v.is_row(); }
+        }
+    }
+    fn copy(self: &ColType) -> ColType {
+        match self {
+            ColType::Int => ColType::Int, ColType::Bool => ColType::Bool, ColType::Float => ColType::Float, ColType::String => ColType::String,
+            ColType::Array => ColType::Array, ColType::Map => ColType::Map, ColType::Row => ColType::Row
+        }
+    }
+}
+
+pub struct Column {
+    pub name: String,
+    pub ty: ColType,
+    pub nullable: bool,
+    pub live: bool,
+}
+
+/// A secondary index of the table (ADR 0027 S12): column `col`, unique or not,
+/// kept in the container `ctr`.
+pub struct IndexDef {
+    pub col: i64,
+    pub unique: bool,
+    pub ctr: u64,
+}
+
+pub struct TableError {
+    pub message: String,
+}
+
+pub struct TableMetadata {
+    pub kind: TableKind,
+    columns: Vec<Column>,
+    next_oid: u64,
+    indexes: Vec<IndexDef>,
+}
+
+fn terr(what: &str, arg: &str) -> TableError {
+    let mut m: String = String::new();
+    m.push_str("table: ");
+    m.push_str(what);
+    if arg.len() > 0 { m.push_str(" '"); m.push_str(arg); m.push_str("'"); }
+    return TableError { message: m };
+}
+
+fn terr_id(what: &str, id: i64) -> TableError {
+    let mut m: String = String::new();
+    m.push_str("table: ");
+    m.push_str(what);
+    m.push_str(" ");
+    m.push_str(id.to_string().as_str());
+    return TableError { message: m };
+}
+
+impl TableMetadata {
+    pub fn new(kind: TableKind) -> TableMetadata {
+        return TableMetadata { kind: kind, columns: Vec::new(), next_oid: 1u64, indexes: Vec::new() };
+    }
+
+    /// The column ID space: every ID ever allocated, dead ones included.
+    pub fn id_span(self: &TableMetadata) -> i64 { return self.columns.len() as i64; }
+
+    pub fn column(self: &TableMetadata, id: i64) -> Option<&Column> {
+        if id < 0i64 || id >= self.columns.len() as i64 { return Option::None; }
+        return Option::Some(&self.columns[id as usize]);
+    }
+
+    /// The live column named `name`.
+    pub fn id_of(self: &TableMetadata, name: &str) -> Option<i64> {
+        let mut i: usize = 0;
+        while i < self.columns.len() {
+            if self.columns[i].live && self.columns[i].name.as_str() == name { return Option::Some(i as i64); }
+            i = i + 1;
+        }
+        return Option::None;
+    }
+
+    /// Allocates the next column ID.
+    pub fn add_column(self: &mut TableMetadata, name: &str, ty: ColType, nullable: bool) -> Result<i64, TableError> {
+        if name.len() == 0 { return Result::Err(terr("a column needs a name", "")); }
+        if self.id_of(name).is_some() { return Result::Err(terr("duplicate live column", name)); }
+        if self.columns.len() >= 65535 { return Result::Err(terr("column ID space exhausted", name)); }
+        let mut n: String = String::new();
+        n.push_str(name);
+        self.columns.push(Column { name: n, ty: ty, nullable: nullable, live: true });
+        return Result::Ok((self.columns.len() - 1) as i64);
+    }
+
+    /// Marks column `id` dead; its ID is never reused and its stale row bits are ignored.
+    /// An indexed column is refused.
+    pub fn drop_column(self: &mut TableMetadata, id: i64) -> Result<(), TableError> {
+        if id < 0i64 || id >= self.columns.len() as i64 { return Result::Err(terr_id("no column", id)); }
+        if !self.columns[id as usize].live { return Result::Err(terr_id("column already dropped:", id)); }
+        if self.index_on(id) { return Result::Err(terr_id("an index is defined on column", id)); }
+        self.columns[id as usize].live = false;
+        return Result::Ok(());
+    }
+
+    /// A type change: column `id` dies and its name gets a NEW ID (D3).
+    pub fn retype(self: &mut TableMetadata, id: i64, ty: ColType, nullable: bool) -> Result<i64, TableError> {
+        self.drop_column(id)?;
+        let mut n: String = String::new();
+        n.push_str(self.columns[id as usize].name.as_str());
+        return self.add_column(n.as_str(), ty, nullable);
+    }
+
+    /// Column `id`'s value in `row`: null when the column is dead, unknown, or
+    /// absent from the row.
+    pub fn get(self: &TableMetadata, row: &WRow, id: i64) -> WAny {
+        if id < 0i64 || id >= self.columns.len() as i64 || !self.columns[id as usize].live { return WAny::null(); }
+        return row.get(id);
+    }
+
+    /// The INSERT gate: every present live column holds a value of its domain,
+    /// a present null only where the column is nullable, and no bit lies past the
+    /// ID space. Bits of dead columns are ignored.
+    pub fn check(self: &TableMetadata, row: &WRow) -> Result<(), TableError> {
+        let mut id: i64 = 0i64;
+        while id < row.span() {
+            if row.contains(id) {
+                if id >= self.columns.len() as i64 { return Result::Err(terr_id("row holds a column the table never allocated:", id)); }
+                let c: &Column = &self.columns[id as usize];
+                if c.live {
+                    let v: WAny = row.get(id);
+                    if v.is_null() {
+                        if !c.nullable { return Result::Err(terr("null in a non-nullable column", c.name.as_str())); }
+                    } else if !c.ty.holds(v) {
+                        return Result::Err(terr("value outside the column's type:", c.name.as_str()));
+                    }
+                }
+            }
+            id = id + 1i64;
+        }
+        return Result::Ok(());
+    }
+
+    /// A heap table's next row identity (D1): monotone, kept here so deleting the
+    /// last row does not restart the sequence.
+    pub fn take_oid(self: &mut TableMetadata) -> Result<u64, TableError> {
+        match self.kind { TableKind::Heap => {} TableKind::Clustered => { return Result::Err(terr("a clustered table's identity is its key", "")); } }
+        let o: u64 = self.next_oid;
+        self.next_oid = self.next_oid + 1u64;
+        return Result::Ok(o);
+    }
+
+    /// The secondary indexes, in the order they were defined.
+    pub fn indexes(self: &TableMetadata) -> &Vec<IndexDef> { return &self.indexes; }
+
+    fn index_on(self: &TableMetadata, col: i64) -> bool {
+        let mut i: usize = 0;
+        while i < self.indexes.len() { if self.indexes[i].col == col { return true; } i = i + 1; }
+        return false;
+    }
+
+    /// Defines an index on live column `col` kept in container `ctr`; a
+    /// container already holding an index is refused.
+    pub fn add_index(self: &mut TableMetadata, col: i64, unique: bool, ctr: u64) -> Result<(), TableError> {
+        match self.column(col) {
+            Option::Some(c) => { if !c.live { return Result::Err(terr_id("an index on a dropped column", col)); } }
+            Option::None => { return Result::Err(terr_id("an index on no column", col)); }
+        }
+        let mut i: usize = 0;
+        while i < self.indexes.len() {
+            if self.indexes[i].ctr == ctr { return Result::Err(terr_id("a container already holds an index:", ctr as i64)); }
+            i = i + 1;
+        }
+        self.indexes.push(IndexDef { col: col, unique: unique, ctr: ctr });
+        return Result::Ok(());
+    }
+
+    /// The document, built in `h`.
+    pub fn to_writ(self: &TableMetadata, h: &Writ) -> WAny {
+        let cols: &mut WArray<WAny> = h.array(self.columns.len() as i64);
+        let mut i: usize = 0;
+        while i < self.columns.len() {
+            let c: &Column = &self.columns[i];
+            let m: &mut WMap<WString, WAny> = h.map(4i64);
+            m.set("name", c.name.as_str());
+            m.set("type", c.ty.name());
+            m.set("nullable", c.nullable);
+            m.set("live", c.live);
+            cols.push(WAny::from(&*m));
+            i = i + 1;
+        }
+        // A table without indexes writes no `indexes` field: its document is
+        // the one written before S12.
+        let d: &mut WMap<WString, WAny> = h.map(if self.indexes.len() > 0 { 4i64 } else { 3i64 });
+        d.set("table", self.kind.name());
+        d.set("next_oid", self.next_oid as i64);
+        d.set("columns", &*cols);
+        if self.indexes.len() > 0 {
+            let ixs: &mut WArray<WAny> = h.array(self.indexes.len() as i64);
+            i = 0;
+            while i < self.indexes.len() {
+                let x: &IndexDef = &self.indexes[i];
+                let m: &mut WMap<WString, WAny> = h.map(3i64);
+                m.set("col", x.col);
+                m.set("unique", x.unique);
+                m.set("ctr", x.ctr as i64);
+                ixs.push(WAny::from(&*m));
+                i = i + 1;
+            }
+            d.set("indexes", &*ixs);
+        }
+        return WAny::from(&*d);
+    }
+
+    /// The document as a store blob: `[u64 size][root word][tag slot][object run]`;
+    /// pass `as_ptr() + 8` (past the size) to `set_ctr_user_meta`.
+    pub fn blob(self: &TableMetadata) -> Result<Vec<u8>, TableError> {
+        let h: Writ = writ_new(4096i64);
+        let run: WritObjectData = match wod_serialize(self.to_writ(&h)) {
+            Result::Ok(r) => r,
+            Result::Err(_) => { return Result::Err(terr("document does not serialize", "")); }
+        };
+        let n: i64 = run.len();
+        let mut out: Vec<u8> = Vec::new();
+        let mut i: i64 = 0i64;
+        while i < 24i64 + n { out.push(0u8); i = i + 1i64; }
+        unsafe {
+            let base: *mut u8 = out.as_mut_ptr();
+            *(base as *mut u64) = (16i64 + n) as u64;
+            *(((base as i64) + 8i64) as *mut i64) = 16i64;
+            let obj: *mut u8 = ((base as i64) + 24i64) as *mut u8;
+            w_write_tag(obj, run.tag());
+            let src: *const u8 = run.as_ptr();
+            let mut k: i64 = 0i64;
+            while k < n { *(((obj as i64) + k) as *mut u8) = *(((src as i64) + k) as *const u8); k = k + 1i64; }
+        }
+        return Result::Ok(out);
+    }
+}
+
+fn need(m: &WMap<WString, WAny>, key: &str) -> Result<WAny, TableError> {
+    let v: WAny = m.get(key);
+    if v.is_null() { return Result::Err(terr("missing field", key)); }
+    return Result::Ok(v);
+}
+
+fn need_str(m: &WMap<WString, WAny>, key: &str) -> Result<String, TableError> {
+    let v: WAny = need(m, key)?;
+    if !v.is_string() { return Result::Err(terr("not a string:", key)); }
+    let mut s: String = String::new();
+    s.push_str(v.as_string().as_str());
+    return Result::Ok(s);
+}
+
+fn need_bool(m: &WMap<WString, WAny>, key: &str) -> Result<bool, TableError> {
+    let v: WAny = need(m, key)?;
+    if !v.is_bool() { return Result::Err(terr("not a bool:", key)); }
+    return Result::Ok(v.as_bool());
+}
+
+fn col_type(s: &str) -> Result<ColType, TableError> {
+    if s == ColType::Int.name() { return Result::Ok(ColType::Int); }
+    if s == ColType::Bool.name() { return Result::Ok(ColType::Bool); }
+    if s == ColType::Float.name() { return Result::Ok(ColType::Float); }
+    if s == ColType::String.name() { return Result::Ok(ColType::String); }
+    if s == ColType::Array.name() { return Result::Ok(ColType::Array); }
+    if s == ColType::Map.name() { return Result::Ok(ColType::Map); }
+    if s == ColType::Row.name() { return Result::Ok(ColType::Row); }
+    return Result::Err(terr("no such column type", s));
+}
+
+/// Reads a table document from its root.
+pub fn from_writ(root: WAny) -> Result<TableMetadata, TableError> {
+    if !root.is_map() { return Result::Err(terr("the document is not a map", "")); }
+    let d: &WMap<WString, WAny> = root.as_map();
+    let k: String = need_str(d, "table")?;
+    let mut t: TableMetadata = TableMetadata::new(TableKind::Clustered);
+    if k.as_str() == TableKind::Heap.name() { t.kind = TableKind::Heap; }
+    else if k.as_str() != TableKind::Clustered.name() { return Result::Err(terr("no such table kind", k.as_str())); }
+    let o: WAny = need(d, "next_oid")?;
+    if !o.is_int() || o.as_i64() < 1i64 { return Result::Err(terr("not a positive int:", "next_oid")); }
+    t.next_oid = o.as_i64() as u64;
+    let cv: WAny = need(d, "columns")?;
+    if !cv.is_array() { return Result::Err(terr("not an array:", "columns")); }
+    let cs: &WArray<WAny> = cv.as_array();
+    let mut i: i64 = 0i64;
+    while i < cs.len() {
+        let e: WAny = cs.get(i);
+        if !e.is_map() { return Result::Err(terr_id("column is not a map:", i)); }
+        let m: &WMap<WString, WAny> = e.as_map();
+        let name: String = need_str(m, "name")?;
+        let ts: String = need_str(m, "type")?;
+        let live: bool = need_bool(m, "live")?;
+        if live && t.id_of(name.as_str()).is_some() { return Result::Err(terr("duplicate live column", name.as_str())); }
+        t.columns.push(Column { name: name, ty: col_type(ts.as_str())?, nullable: need_bool(m, "nullable")?, live: live });
+        i = i + 1i64;
+    }
+    // A document written before S12 has no indexes.
+    let xv: WAny = d.get("indexes");
+    if xv.is_null() { return Result::Ok(t); }
+    if !xv.is_array() { return Result::Err(terr("not an array:", "indexes")); }
+    let xs: &WArray<WAny> = xv.as_array();
+    i = 0i64;
+    while i < xs.len() {
+        let e: WAny = xs.get(i);
+        if !e.is_map() { return Result::Err(terr_id("index is not a map:", i)); }
+        let m: &WMap<WString, WAny> = e.as_map();
+        let c: WAny = need(m, "col")?;
+        let k: WAny = need(m, "ctr")?;
+        if !c.is_int() || !k.is_int() { return Result::Err(terr_id("index col / ctr is not an int:", i)); }
+        t.add_index(c.as_i64(), need_bool(m, "unique")?, k.as_i64() as u64)?;
+        i = i + 1i64;
+    }
+    return Result::Ok(t);
+}

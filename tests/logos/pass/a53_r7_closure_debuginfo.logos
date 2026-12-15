@@ -1,0 +1,38 @@
+// ADR 0053 R7 (D9): with -g a closure type is a DWARF structure `{closure_env#N}` with a member per capture
+// field, named as rustc names an upvar (`_ref__p__v__n` for a place captured by a borrow, `q__v__m` by value),
+// at the field's offset, of the closure's size; a capture-free closure is an empty structure. The gate
+// `logos_09_a53_r7_closure_dwarf` reads them back with llvm-dwarfdump against closure_dwarf_gate.expect, written
+// from rustc 1.98.1's debuginfo of the twin. rustc 1.98.1 --edition 2024 prints the .expected stdout (the Rust
+// twin is this text without the package and use lines, `std::mem::size_of_val` for `size_of_val`).
+package a53_r7_closure_debuginfo;
+use logos.std.fmt; use logos.lang.mem; use logos.mem.string;
+struct Q { n: i64, m: i64 }
+struct P { u: i64, v: Q }
+fn apply<F: Fn(i64) -> i64>(f: F, x: i64) -> i64 { f(x) }
+fn seven(x: i64) -> i64 { x + 7 }
+fn main() {
+    let a: i64 = 1;
+    let y: i32 = 2;
+    let p = P { u: 3, v: Q { n: 4, m: 5 } };
+    let s = String::from("hello");
+    let q = P { u: 6, v: Q { n: 7, m: 8 } };
+    let t = (10i64, 20i64, 30i64);
+    let mut z = 0i64;
+    let r = &p;
+    let c0 = |x: i64| -> i64 { x + 7 };
+    let c1 = |x: i64| -> i64 { x + a };
+    let c2 = move |x: i64| -> i64 { x + a + y as i64 };
+    let c3 = |x: i64| -> i64 { x + p.u + p.v.n };
+    let c4 = move |x: i64| -> i64 { x + s.len() as i64 };
+    let mut c5 = |x: i64| -> i64 { z += x; z };
+    let c6 = move |x: i64| -> i64 { x + q.v.m + q.u };
+    let c7 = |x: i64| -> i64 { x + t.0 + t.2 };
+    let c8 = |x: i64| -> i64 { x + r.u + r.v.m };
+    let c9 = |x: i64| -> i64 { x * 2 };
+    let g: fn(i64) -> i64 = c9;
+    let f = seven;
+    println!("{} {} {} {} {} {} {} {} {} {}", c0(1), c1(1), c2(1), c3(1), c4(1), c5(1), c6(1), c7(1), c8(1), f(1));
+    println!("{}", g(21));
+    println!("{} {} {}", apply(c1, 2), apply(c3, 2), apply(f, 2));
+    println!("{} {}", size_of_val(&c0), size_of_val(&f));
+}

@@ -1,12 +1,12 @@
 package expr_bug_return_intlit_float;
-// Bug fix: return IntLit expr from float-returning function
+// A float-literal expression returned from a float-returning function (an `{integer}` is rustc E0308)
 
 fn compute_f32() -> f32 {
-    return 21 * 2;
+    return 21.0 * 2.0;
 }
 
 fn compute_f64() -> f64 {
-    return 10 + 5;
+    return 10.0 + 5.0;
 }
 
 fn main() -> i32 {

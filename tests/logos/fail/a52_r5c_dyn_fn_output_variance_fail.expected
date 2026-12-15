@@ -1,0 +1,1 @@
+variance mismatch — expected Box<dyn Fn() -> &'static i64>, got Box<dyn Fn() -> &'a i64>

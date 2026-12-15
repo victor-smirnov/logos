@@ -183,62 +183,62 @@ pub deem iter_step(ls: &[L], s: &Steps) {
 // surviving `(k, v)` pair in the data below is distinct, so the rel's own dedup
 // removes nothing and this walk is its exact content.
 fn oracle_rel(ls: &[L], rs: &[R], out: &mut Vec<i64>) {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < ls.len() {
         if ls[i].v > 0i64 {
-            let mut j: i64 = 0i64;
+            let mut j: usize = 0;
             while j < rs.len() {
                 if ls[i].k == rs[j].k { out.push(ls[i].v * 100i64 + rs[j].w); }
-                j = j + 1i64;
+                j = j + 1;
             }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
 }
 
 // The ORACLE for `via_rel3`: the same filtered rel, then a plain three-deep nested
 // loop in QUERY order. Every carried order must reproduce this sequence.
 fn oracle_rel3(ls: &[L], rs: &[R], ts: &[T], out: &mut Vec<i64>) {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < ls.len() {
         if ls[i].v > 0i64 {
-            let mut j: i64 = 0i64;
+            let mut j: usize = 0;
             while j < rs.len() {
                 if ls[i].k == rs[j].k {
-                    let mut n: i64 = 0i64;
+                    let mut n: usize = 0;
                     while n < ts.len() {
                         if rs[j].w == ts[n].w {
                             out.push(ls[i].v * 1000i64 + rs[j].w * 10i64 + ts[n].z);
                         }
-                        n = n + 1i64;
+                        n = n + 1;
                     }
                 }
-                j = j + 1i64;
+                j = j + 1;
             }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
 }
 
 // The ORACLE for the prepared contrast: no filter, otherwise the same walk.
 fn oracle_all(ls: &[L], rs: &[R], out: &mut Vec<i64>) {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < ls.len() {
-        let mut j: i64 = 0i64;
+        let mut j: usize = 0;
         while j < rs.len() {
             if ls[i].k == rs[j].k { out.push(ls[i].v * 100i64 + rs[j].w); }
-            j = j + 1i64;
+            j = j + 1;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
 }
 
 fn same(got: &Vec<i64>, want: &Vec<i64>) -> bool {
     if got.len() != want.len() { return false; }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < got.len() {
         if got.get(i) != want.get(i) { return false; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return true;
 }
@@ -278,7 +278,7 @@ fn main() -> i32 {
     if p.settled()        { return 4i32; }   // and the plan SAYS it is not settled
     if p.base_n != -1i64  { return 5i32; }   // -1 is "not asked", not "empty"
     if p.step_n != -1i64  { return 6i32; }
-    if p.explain().len() == 0i64 { return 8i32; }
+    if p.explain().len() == 0 { return 8i32; }
 
     // ── THE EXCLUDED MEMBERS ANSWER "I CANNOT" (ADR 0024 S4m) ─────────────
     // S4k added `order_ix` and `cost_of` to the plan surface and left S4j's
@@ -379,15 +379,15 @@ fn main() -> i32 {
     // construction, so a fixture that observed the choice FIRST stopped there and
     // its rows were never reached under forcing. The row block is the part that gate
     // exists to exercise, so it goes first.
-    if g_small.len() != 8i64  { return 13i32; }   // 2 rel rows × 4 matching rs
+    if g_small.len() != 8  { return 13i32; }   // 2 rel rows × 4 matching rs
     if !same(&g_small, &w_small) { return 14i32; }
-    if g_big.len() != 28i64   { return 15i32; }   // 7 rel rows × 4 matching rs
+    if g_big.len() != 28   { return 15i32; }   // 7 rel rows × 4 matching rs
     if !same(&g_big, &w_big)  { return 16i32; }
     // The first pair pins the MAJOR order outright: 101 then 102 is base-major.
-    if g_small.get(0i64) != 101i64 { return 17i32; }
-    if g_small.get(1i64) != 102i64 { return 18i32; }
-    if g_big.get(0i64) != 101i64   { return 19i32; }
-    if g_big.get(1i64) != 102i64   { return 20i32; }
+    if g_small.get(0) != 101i64 { return 17i32; }
+    if g_small.get(1) != 102i64 { return 18i32; }
+    if g_big.get(0) != 101i64   { return 19i32; }
+    if g_big.get(1) != 102i64   { return 20i32; }
 
     // Each side is walked once whichever nest ran, so no count distinguishes them
     // — which is why the log had to record an ORDER.
@@ -446,8 +446,8 @@ fn main() -> i32 {
     if qf_big != qf_small { return 35i32; }  // the PLAN's nest, both times
     if !same(&s_small, &w_all_s) { return 36i32; }
     if !same(&s_big, &w_all_b)   { return 37i32; }
-    if s_small.len() != 36i64 { return 38i32; }   // 9 × 4 matching rs
-    if s_big.len() != 36i64   { return 39i32; }
+    if s_small.len() != 36 { return 38i32; }   // 9 × 4 matching rs
+    if s_big.len() != 36   { return 39i32; }
 
     // A prepared plan CAN go stale, and `agrees` is how a caller finds out — the
     // half a deferred plan has nothing to say about.
@@ -465,18 +465,18 @@ fn main() -> i32 {
     if sp.dyn_order   { return 41i32; }
     if !sp.defer_order { return 42i32; }
     if sp.settled()   { return 43i32; }
-    if sp.explain().len() == 0i64 { return 44i32; }
+    if sp.explain().len() == 0 { return 44i32; }
 
     unsafe { PULLED = 0i64; }
     let sr: Vec<i64> = iter_step_run(&sp, &ls_small[..], &st).unwrap();
     unsafe { if PULLED != 6i64 { return 45i32; } }
     // `ls_small` is nine rows all with k == 1, and the stream's key 1 carries val
     // 10 — so every input row matches exactly once, in input order.
-    if sr.len() != 9i64 { return 46i32; }
-    let mut si: i64 = 0i64;
+    if sr.len() != 9 { return 46i32; }
+    let mut si: usize = 0;
     while si < sr.len() {
         if sr.get(si) != ls_small[si].v * 100i64 + 10i64 { return 47i32; }
-        si = si + 1i64;
+        si = si + 1;
     }
 
     // The mirror on this query too: `n == 20` makes the drained side the LARGER
@@ -516,13 +516,13 @@ fn main() -> i32 {
     let mut w3a: Vec<i64> = Vec::new();
     oracle_rel3(&ls_small[..], &rs[..], &ts_s[..], &mut w3a);
     let g3a: Vec<i64> = via_rel3_run(&p3, &ls_small[..], &rs[..], &ts_s[..]).unwrap();
-    if g3a.len() != 6i64 { return 81i32; }     // 2 rel rows × 3 matching (r, t) pairs
+    if g3a.len() != 6 { return 81i32; }     // 2 rel rows × 3 matching (r, t) pairs
     if !same(&g3a, &w3a) { return 82i32; }
 
     let mut w3b: Vec<i64> = Vec::new();
     oracle_rel3(&ls_big[..], &rs[..], &ts_s[..], &mut w3b);
     let g3b: Vec<i64> = via_rel3_run(&p3, &ls_big[..], &rs[..], &ts_s[..]).unwrap();
-    if g3b.len() != 21i64 { return 83i32; }    // 7 rel rows × 3
+    if g3b.len() != 21 { return 83i32; }    // 7 rel rows × 3
     if !same(&g3b, &w3b) { return 84i32; }
 
     let mut w3c: Vec<i64> = Vec::new();

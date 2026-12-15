@@ -1,0 +1,11 @@
+// ADR 0058 R1: a generic alias, two defining items over their own parameters, and a non-defining use at `It<u8>`.
+// rustc 1.98.1 --edition 2021, RUSTC_BOOTSTRAP=1, `#![feature(type_alias_impl_trait)]`: `3 4`, exit 0.
+package taitg_two_defs_agree;
+use logos.std.fmt;
+type It<T: Debug> = impl Debug;
+#[define_opaque(It)]
+fn mk<T: Debug>(t: T) -> It<T> { t }
+#[define_opaque(It)]
+fn mk2<U: Debug>(u: U) -> It<U> { u }
+fn thru() -> It<u8> { mk(3u8) }
+fn main() { println!("{:?} {:?}", thru(), mk2(4i32)); }

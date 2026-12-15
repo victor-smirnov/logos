@@ -1,0 +1,26 @@
+// ADR 0052 R5c: the borrow and lifetime rules of a `dyn Fn*` object, as rustc 1.98.1 --edition 2024 has them
+// (twin exit 4). The sugar's elided slots are its own (`&dyn Fn(&C) -> i64` is higher-ranked), a fn item with
+// elided regions implements `Fn(&'a C) -> B<'a>`, and the result of a call is related by the written signature,
+// never by the object's own region (`&dyn ..` or `+ 'a`). Each was refused after R5b's representation change.
+package a52_r5c_dyn_fn_regions;
+use logos.mem.boxed; use logos.mem.collections.vec;
+struct B<'a> { p: &'a i64 }
+struct C { v: i64 }
+fn mkd(c: &C) -> B { return B { p: &c.v }; }
+fn via<'a>(g: &dyn Fn(&'a C) -> B<'a>, c: &'a C, vs: &mut Vec<B<'a>>) { vs.push(g(c)); }
+fn hr(g: &dyn Fn(&C) -> i64, c: &C) -> i64 { return g(c); }
+fn val(c: &C) -> i64 { return c.v; }
+fn v1<'a>(g: &dyn Fn(&'a C) -> &'a i64, c: &'a C) -> &'a i64 { return g(c); }
+fn v3<'a>(g: Box<dyn Fn(&'a C) -> &'a i64 + 'a>, c: &'a C) -> &'a i64 { return g(c); }
+fn field(c: &C) -> &i64 { return &c.v; }
+fn main() -> i32 {
+    let c: C = C { v: 1i64 };
+    let mut vs: Vec<B> = Vec::new();
+    via(&mkd, &c, &mut vs);
+    let k = hr(&val, &c);
+    let cl = |x: &C| -> i64 { return x.v + 1; };
+    let k2 = hr(&cl, &c);
+    let r1 = v1(&field, &c);
+    let r3 = v3(Box::new(field), &c);
+    return (*vs[0].p + k + k2 + *r1 + *r3 - 2) as i32;
+}

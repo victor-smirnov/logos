@@ -1,0 +1,13 @@
+// `-x` on i32::MIN overflows, as `0 - x` does: it traps (rustc panics
+// "attempt to negate with overflow"; Logos's overflow trap is SIGILL, exit
+// 132). It wrapped silently. Stdout before the trap: the literals spelled
+// with a minus (folded, never negated at run time) and `-(MIN + 1)`.
+package unary_neg_min_traps;
+use logos.std.fmt;
+fn neg(x: i32) -> i32 { return -x; }
+fn main() {
+    let a: i32 = -2147483648i32;
+    let c: i8 = -128i8;
+    println!("{} {} {}", a, c, neg(a + 1));
+    println!("{}", neg(a));
+}

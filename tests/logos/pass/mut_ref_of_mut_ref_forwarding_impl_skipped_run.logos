@@ -1,0 +1,16 @@
+// Closed squeue mut_ref_of_mut_ref_forwarding_impl_skipped_run: `q.get()` over `q: &mut &mut S`
+// with `impl<U: Tr + ?Sized> Tr for &mut U` is `<&mut &mut S as Tr>::get` at the autoref step `&&mut &mut S`
+// (U := `&mut S`), 4000 + 4000 + 11: probe_self_head_match_ lets a parameter under an indirection take a
+// reference. rustc 1.98.1 --edition 2024 (twin with `std::process::exit`): exit 75 (8011 % 256).
+package mut_ref_of_mut_ref_forwarding_impl_skipped_run;
+trait Tr { fn get(&self) -> i64; }
+struct S { n: i64 }
+impl Tr for S { fn get(&self) -> i64 { return self.n; } }
+impl<U: Tr + ?Sized> Tr for &mut U { fn get(&self) -> i64 { return (**self).get() + 4000; } }
+fn main() -> i32 {
+    let mut s = S { n: 11 };
+    let mut p: &mut S = &mut s;
+    let q: &mut &mut S = &mut p;
+    let v: i64 = q.get();
+    return (v % 256) as i32;
+}

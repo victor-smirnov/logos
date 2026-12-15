@@ -1,0 +1,10 @@
+exit: 0
+stdout:
+1002
+2
+box bump
+3011
+3020 3020 20
+drop S20
+drop S11
+drop S2

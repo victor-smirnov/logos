@@ -34,16 +34,16 @@ pub deem above<V>(s: Series<V>) {
 
 fn run_all() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let snap: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
 
     // Two containers of the same class at different element types — two
     // generated families, neither named here.
-    let mut a = create_ctr::<typeof(Series::<u64>)>(&snap, 1u64);
-    let mut b = create_ctr::<typeof(Series::<i64>)>(&snap, 2u64);
+    let mut a = create_ctr::<typeof(Series::<u64>)>(&snap, 1u64).unwrap();
+    let mut b = create_ctr::<typeof(Series::<i64>)>(&snap, 2u64).unwrap();
     let mut i: i64 = 0i64;
     while i < 16i64 {                        // 10, 20, … 160 — past a leaf split
-        a.append(((i + 1i64) * 10i64) as u64);
-        b.append((i + 1i64) * 10i64);
+        a.append(((i + 1i64) * 10i64) as u64).unwrap();
+        b.append((i + 1i64) * 10i64).unwrap();
         i = i + 1i64;
     }
 
@@ -63,16 +63,16 @@ fn run_all() -> i32 {
     report("Series<i64>", &rb);
 
     // values above 100 are positions 10..15, each val == (pos + 1) * 10
-    if ra.len() != 6i64 || rb.len() != 6i64 { return 3i32; }
-    let mut k: i64 = 0i64;
-    while k < 6i64 {
+    if ra.len() != 6 || rb.len() != 6 { return 3i32; }
+    let mut k: usize = 0;
+    while k < 6 {
         let r: (i64, u64) = ra.get(k);
         if r.1 != (((r.0 + 1i64) * 10i64) as u64) { return 4i32; }
         // One query, two families — and now two row types, each the
         // container's own. Compared per component for exactly that reason.
         if ra.get(k).0 != rb.get(k).0            { return 5i32; }
         if ra.get(k).1 != (rb.get(k).1 as u64)   { return 5i32; }
-        k = k + 1i64;
+        k = k + 1;
     }
     return 0i32;
 }
@@ -90,9 +90,9 @@ fn report<K: Display + Copy, V: Display + Copy>(label: &str, rows: &Vec<(K, V)>)
     line.push_str("  ");
     line.push_str(label);
     line.push_str(" -> ");
-    line.push_i64(rows.len());
+    line.push_i64(rows.len() as i64);
     line.push_str(" row(s):");
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < rows.len() {
         let r: (K, V) = rows.get(i);
         line.push_str(" (");
@@ -100,7 +100,7 @@ fn report<K: Display + Copy, V: Display + Copy>(label: &str, rows: &Vec<(K, V)>)
         line.push_str(",");
         line.push_str(r.1.to_string().as_str());
         line.push_str(")");
-        i = i + 1i64;
+        i = i + 1;
     }
     println_string(&line);
 }

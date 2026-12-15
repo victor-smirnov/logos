@@ -1,0 +1,17 @@
+// ADR 0033 I2 (S6): a Z-set row is a value (D2), so every field of a source row
+// a circuit carries needs an identity: here `Kind` has no `Eq`, so the row
+// cannot be a Z-set row and naming the circuit is refused at translation. The
+// compiled tier fell back to the fold's footprint and accepted a retraction of
+// a row it never held (the defect wql_incr_retract_footprint_identity pinned
+// in its §6 until S6).
+package test;
+use logos.std.wql.wql;
+use logos.mem.collections.vec;
+use logos.lang.result;
+enum Kind { A, B }
+struct N { pub g: i64, pub v: i64, pub k: Kind }
+pub deem namq(rs: &[N]) { from rs r group by r.g aggregate s = sum(r.v) select (key, s) }
+fn main() -> i32 {
+    let h: NamqCircuit = NamqCircuit::new();
+    return 0i32;
+}

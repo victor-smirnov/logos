@@ -1,0 +1,16 @@
+// logos_28 P02: `t.get()` over `t: Box<&mut &mut S>` with `fn get(&mut self)` takes the `&mut S`
+// at `**t` by value and REBORROWS it (`&mut ***t`): rustc 1.98.1 --edition 2024 prints `5` / `drop 5`.
+// Logos refused it, "cannot move out of 't.*', which is behind a reference": the non-struct receiver arm of
+// the probe's selection tracked the move but never reborrowed, the one receiver binder (bind_method_receiver)
+// it skipped. A generic method (`get2::<X>`) through the same receiver goes by finish_generic_call.
+package probe_mut_ref_place_receiver_reborrow;
+use logos.std.fmt; use logos.mem.boxed;
+trait Tr { fn get(&mut self) -> i64; fn get2<X>(&mut self, x: X) -> i64; }
+struct S { n: i64 }
+impl Drop for S { fn drop(&mut self) { println!("drop {}", self.n); } }
+impl Tr for S {
+    fn get(&mut self) -> i64 { self.n }
+    fn get2<X>(&mut self, x: X) -> i64 { self.n += 1; self.n }
+}
+fn via(mut t: Box<&mut &mut S>) -> i64 { t.get() + 10 * (t.get2(1u8) + t.get2(2u8)) + t.get() }
+fn main() { let mut s = S { n: 5 }; let v: i64 = via(Box::new(&mut &mut s)); println!("{}", v); }

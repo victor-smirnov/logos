@@ -1,0 +1,4 @@
+// A closure parameter named like a const: rustc E0005.
+package const_shadow_closure_param_fail;
+const ZERO: i32 = 0;
+fn main() -> i32 { let f = |ZERO: i32| 1; return f(2); }

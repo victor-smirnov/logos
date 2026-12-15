@@ -1,0 +1,9 @@
+// Closed squeue float_int_operator_wrong_diag (tier 4, diag). `x + 1` with `x: f64` was refused "operator '+': type
+// mismatch (f64 vs {integer})". It now names the missing operator impl as rustc does, E0277 "cannot add `{integer}` to
+// `f64`"; every operator trait follows rustc's table (fail/opdiag_*). rustc 1.98.1 --edition 2021: error[E0277].
+package float_int_operator_wrong_diag;
+fn main() -> i32 {
+    let x: f64 = 2.0;
+    let y = x + 1;
+    return y as i32;
+}

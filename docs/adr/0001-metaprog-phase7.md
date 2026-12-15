@@ -79,11 +79,13 @@ to be configurable, and we may want per-hook fixpoint diagnostics
 ### 4. Snapshot semantics between iters
 
 Each iter re-runs `sema_lower` from scratch on the current `asts`
-vector. Hooks always see a fully-typed AST that includes everything
+vector. Hooks always see the parsed surface AST (untyped; types reach a hook
+only through the host queries — `has_impl`, `value_type`, `field_type`, …;
+corrected, ADR 0030 Q5) that includes everything
 emitted in *prior* iters. They never see a half-finished sema state from
 the same iter (hooks for iter K cannot observe siblings from iter K).
 This matches the user's "two-level metaprogramming" model in the master
-plan: post-sema hooks always read consistent typed AST.
+plan: post-sema hooks always read a consistent AST.
 
 ### 5. JIT capability surface
 

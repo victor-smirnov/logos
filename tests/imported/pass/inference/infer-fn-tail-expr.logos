@@ -9,7 +9,7 @@ use logos.lang.str;
 use logos.lang.option;
 use logos.mem.collections.vec;
 
-fn f() -> Vec<i64> { return vec_new::<i64>(); }
+fn f() -> Vec<i64> { return Vec::<i64>::new(); }
 
 fn main() -> i32 {
     let _ = f();

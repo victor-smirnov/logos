@@ -13,7 +13,7 @@ extern fn free(p: *mut u8);
 struct Buf { count: i64, tail: [i64] }
 
 impl SelfDescribing for Buf {
-    fn dst_len(self: *const Buf) -> i64 { return unsafe { (*self).count }; }
+    unsafe fn dst_len(self: *const Buf) -> i64 { return unsafe { (*self).count }; }
 }
 
 unsafe fn mk<'a>(raw: *mut Buf) -> &'a Buf { return &*raw; }
@@ -27,7 +27,7 @@ unsafe fn sum(b: &Buf) -> i64 {
     return b.tail[0] + b.tail[1] + b.tail[2];
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let raw: *mut u8 = malloc(8i64 + 3i64 * 8i64);
     let b: *mut Buf = raw as *mut Buf;
     (*b).count = 3i64;
@@ -41,4 +41,4 @@ unsafe fn main() -> i32 {
     if sum(f) != 42i64 { free(raw); return 1i32; }
     free(raw);
     return 0i32;
-}
+} }

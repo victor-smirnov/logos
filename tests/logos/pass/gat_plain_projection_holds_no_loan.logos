@@ -1,0 +1,9 @@
+// A plain projection (`Self::Item`, no lifetime argument) holds no loan of the receiver: two results of
+// `next(&mut self)` live at once (rustc accepts; exit 13). Neighbour of gat_projection_holds_receiver_loan_fail.
+package gat_plain_projection_holds_no_loan;
+trait Src { type Item; fn next(self: &mut Self) -> Option<Self::Item>; }
+struct Cnt { n: i64 }
+impl Src for Cnt { type Item = i64; fn next(self: &mut Self) -> Option<i64> { self.n += 1; return Some(self.n); } }
+fn two<S: Src<Item = i64>>(s: &mut S) -> i64 { let a = s.next(); let b = s.next(); return a.unwrap() * 10 + b.unwrap(); }
+fn three<S: Src>(s: &mut S) -> i32 { let a = s.next(); let b = s.next(); drop(a); drop(b); return 1; }
+fn main() -> i32 { let mut c = Cnt { n: 0 }; return two(&mut c) as i32 + three(&mut c); }

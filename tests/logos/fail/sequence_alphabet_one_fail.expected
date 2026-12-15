@@ -1,0 +1,1 @@
+container S: alphabet_range: `alphabet 1` is outside 2 ≤ N ≤ 256 (a plain decimal count of distinct symbols)

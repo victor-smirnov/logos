@@ -1,7 +1,7 @@
 // Container RAII (writ successor of the MemHolder custom-destroyer test):
 // a Writ container owns its arena; values live until the holder drops at
 // scope end (RAII Drop), including through an Rc share.
-package mem_holder_custom_destroyer;
+package mem_holder_custom_destroyer; use logos.lang.ops;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
 use logos.lang.rc;
@@ -18,7 +18,7 @@ unsafe fn sum_in(c: &Rc<Writ>) -> i64 {
     return b.n + 1;   // 42
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // Inner scope: container + share are created and dropped (RAII).
     let mut got: i64 = 0;
     {
@@ -28,4 +28,4 @@ unsafe fn main() -> i32 {
     }   // both handles drop -> arena freed exactly once (valgrind-clean suite)
     if got != 42 { return 1; }
     return 0;
-}
+} }

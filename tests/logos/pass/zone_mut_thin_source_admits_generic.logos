@@ -20,14 +20,14 @@ impl Plain { fn bump(&mut self) -> i64 { self.v = self.v + 1i64; return self.v; 
 
 fn greborrow<T>(r: &mut T) -> &mut T { return &mut *r; }
 
-struct Holder<T> { n: i64 }
+struct Holder<T> { n: i64, _t: PhantomData<T> }
 impl<T> Holder<T> {
     fn pass<'b>(&mut self, r: &'b mut T) -> &'b mut T { return &mut *r; }
 }
 
 unsafe fn gmint<'a, T>(p: *mut T) -> &'a mut T { return &mut *p; }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let p: *mut Box2 = malloc(8i64) as *mut Box2;
     (*p).v = 42i64;
     let fat: &mut Box2 = zone_mut_ref::<Box2>(p, 12345i64 as *mut u8);
@@ -38,7 +38,7 @@ unsafe fn main() -> i32 {
     if (zone_of(r) as i64) != 12345i64 { return 2; }
 
     // 2. the same through a generic struct's method
-    let mut h: Holder<Box2> = Holder::<Box2> { n: 0i64 };
+    let mut h: Holder<Box2> = Holder::<Box2> { n: 0i64, _t: PhantomData {} };
     let r2: &mut Box2 = h.pass(r);
     if r2.v != 42i64 { return 3; }
     if (zone_of(r2) as i64) != 12345i64 { return 4; }
@@ -55,4 +55,4 @@ unsafe fn main() -> i32 {
     let mut b: Box<Plain> = Box::new(Plain { v: 7i64 });
     if b.bump() != 8i64 { return 7; }
     return 0;
-}
+} }

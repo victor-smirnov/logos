@@ -4,8 +4,8 @@
 package mutable_alias_vec_av;
 fn grow(v: &mut Vec<i64>) { v.push(1i64); }
 fn main() -> i32 {
-    let mut v = vec_new::<i64>();
+    let mut v = Vec::<i64>::new();
     grow(&mut v); grow(&mut v); grow(&mut v);
-    if v.length() != 3i64 { return 1; }
+    if v.length() != 3 { return 1; }
     return 0;
 }

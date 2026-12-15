@@ -1,0 +1,10 @@
+// The invariant offer decides the binder ('a, from `out`); `k: &'b str` must
+// then outlive 'a, and nothing says `'b: 'a` (rustc: lifetime may not live
+// long enough). Admit twin: pass/call_binder_invariant_offer_decides.
+package call_binder_covariant_offer_shorter_fail;
+use logos.mem.collections.vec;
+struct Leaf { n: i64 }
+type Row<'a> = (&'a str, i64);
+fn walk_leaf<'a>(key: &'a str, v: &'a Leaf, out: &mut Vec<Row<'a>>) { out.push((key, v.n)); }
+fn bad<'a, 'b>(k: &'b str, v: &'a Leaf, out: &mut Vec<Row<'a>>) { walk_leaf(k, v, out); }
+fn main() -> i32 { return 0i32; }

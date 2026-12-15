@@ -1,0 +1,22 @@
+; FileCheck spec for fn_hints.logos (ADR 0044 D1).
+
+; CHECK: define noundef i64 @"fn_hints$a__f__i64"(i64 %0) #[[INL:[0-9]+]]
+; CHECK: define noundef i64 @"fn_hints$b__f__i64"(i64 %0) #[[ALW:[0-9]+]]
+; CHECK: define noundef i64 @"fn_hints$c__f__i64"(i64 %0) #[[NEV:[0-9]+]]
+; CHECK: define noundef i64 @"fn_hints$d__f__i64"(i64 %0) #[[COLD:[0-9]+]]
+; CHECK: define void @"fn_hints$die__f__void"() #[[NORET:[0-9]+]]
+; CHECK: call void @"logos_lang..logos.lang.panic$panic__f__slice_str"
+; CHECK-NEXT: unreachable
+; CHECK: define {{.*}}@"fn_hints$$S$M{{[0-9a-f]+}}__get__{{.*}} #[[INL]]
+; CHECK: define {{.*}}@"fn_hints$$S$M{{[0-9a-f]+}}__tw__{{.*}} #[[INL]]
+; CHECK: define noundef i32 @main()
+; CHECK: call void @"fn_hints$die__f__void"()
+; CHECK-NEXT: unreachable
+; A binary fn is declared when reached (ADR 0045 D3): after the program's own roots.
+; CHECK: declare void @"logos_lang..logos.lang.panic$panic__f__slice_str"(ptr) #[[PANIC:[0-9]+]]
+; CHECK-DAG: attributes #[[NORET]] = { noreturn }
+; CHECK-DAG: attributes #[[PANIC]] = { cold noreturn }
+; CHECK-DAG: attributes #[[INL]] = { inlinehint }
+; CHECK-DAG: attributes #[[ALW]] = { alwaysinline }
+; CHECK-DAG: attributes #[[NEV]] = { noinline }
+; CHECK-DAG: attributes #[[COLD]] = { cold }

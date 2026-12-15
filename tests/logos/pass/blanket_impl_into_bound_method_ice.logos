@@ -1,0 +1,11 @@
+// Closed squeue row blanket_impl_into_bound_method_ice (tier 3): a blanket impl whose body calls its bound's
+// method, `impl<T: Copy + Into<i64>> Pt for T { .. (*self).into() .. }`, called on an `i32`, aborted in mono:
+// the eager blanket instantiation took every type with an `Into` impl, `DView` among them, without the bound's
+// trait argument. rustc 1.98.1 --edition 2021: exit 75.
+package blanket_impl_into_bound_method_ice;
+trait Pt { fn t(&self) -> i32; }
+impl<T: Copy + Into<i64>> Pt for T { fn t(&self) -> i32 { let v: i64 = (*self).into(); v as i32 } }
+fn main() -> i32 {
+    let a: i32 = 75;
+    return a.t();
+}

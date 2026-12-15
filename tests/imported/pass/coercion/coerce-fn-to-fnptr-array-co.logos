@@ -7,8 +7,8 @@ fn foo() -> i32 { return 10i32; }
 fn bar() -> i32 { return 20i32; }
 fn main() -> i32 {
     let arr: [fn() -> i32; 2] = [foo, bar];
-    let f0: fn() -> i32 = arr[0i64];
-    let f1: fn() -> i32 = arr[1i64];
+    let f0: fn() -> i32 = arr[0];
+    let f1: fn() -> i32 = arr[1];
     if f0() == 10i32 && f1() == 20i32 { return 0i32; }
     return 1i32;
 }

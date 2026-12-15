@@ -1,0 +1,242 @@
+// memoria_disordered_keys — ADR 0042 E7 (§0): a broken DATA invariant (keys
+// out of order) crashes nothing. Two keys of a leaf are swapped in place, as
+// a client's unsorted run would leave them; check() names it as the data kind
+// (RevertContainer). The container then still takes every operation:
+//   * an ordered map (BTSS): point finds, inserts and removals around the
+//     swapped keys, positional removal, a full scan and a key-bounded scan,
+//     a sorted batch, and DML insert / delete / update of values and keys;
+//   * a multimap (BTFL): appends, inserts, takes, a batch, a full scan, DML
+//     insert and delete.
+// Each operation returns a result or a refusal (StoreErrorKind::KeyOrder for
+// a key search that disagrees with the contents; a DML refusal such as a
+// repeated key, since a missed search can write a key twice); none aborts. revert_updates
+// then restores the parent's container, clean.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.bt.node;
+use logos.mem.bt.blockptr;
+use logos.mem.bt.check;
+use logos.mem.bt.resolution;
+use logos.mem.pkd;
+use logos.mem.pkd.pdtbuf;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.std.wql.dml;
+use logos.mem.collections.vec;
+use logos.mem.string;
+use logos.lang.option;
+use logos.lang.result;
+use logos.std.io;
+use logos.std.fmt;
+
+container Stock { kind ordered_map; entry { key: i64, val: i64 } measure max(key); }
+container Tags {
+    kind multimap;
+    stream keys {
+        entry { key: u64 }
+        measure max(key);
+        ops { seek(max(key)); insert; remove; }
+    }
+    stream values {
+        entry { val: u64 }
+        measure count;
+        ops { select(count); scan(val); bulk_append; }
+    }
+}
+
+pub struct Arrival { pub sku: i64, pub qty: i64 }
+pub struct Pair { pub k: u64, pub v: u64 }
+
+pub deem dump(t: &<typeof(Stock) as CtrFamily>::Handle) {
+    from t e select (e.key, e.val)
+}
+pub deem window(t: &<typeof(Stock) as CtrFamily>::Handle, lo: i64, hi: i64) {
+    from t e where e.key >= lo && e.key < hi select (e.key, e.val)
+}
+pub deem restock(t: &mut <typeof(Stock) as CtrFamily>::Handle, src: &[Arrival]) {
+    insert into t from src a select (a.sku, a.qty)
+}
+pub deem purge(t: &mut <typeof(Stock) as CtrFamily>::Handle, lo: i64, hi: i64) {
+    delete from t e where e.key >= lo && e.key < hi
+}
+pub deem bump(t: &mut <typeof(Stock) as CtrFamily>::Handle, lo: i64, hi: i64) {
+    update t e set val = e.val + 1 where e.key >= lo && e.key < hi
+}
+pub deem rekey(t: &mut <typeof(Stock) as CtrFamily>::Handle, lo: i64, hi: i64) {
+    update t e set key = e.key + 100000 where e.key >= lo && e.key < hi
+}
+pub deem tag(t: &mut <typeof(Tags) as CtrFamily>::Handle, src: &[Pair]) {
+    insert into t from src a select (a.k, a.v)
+}
+pub deem untag(t: &mut <typeof(Tags) as CtrFamily>::Handle, lo: u64, hi: u64) {
+    delete from t e where e.key >= lo && e.key < hi
+}
+pub deem tags(t: &<typeof(Tags) as CtrFamily>::Handle) {
+    from t e select (e.key, e.val)
+}
+
+unsafe fn col<'a>(node: *mut u8, slot: u32) -> PdtBuf<'a> { return pdtbuf_adopt((*node_pkd(node)).get::<u8>(slot)); }
+
+unsafe fn child(ms: &MemorySnapshot, node: *mut u8, i: u64) -> *mut u8 {
+    return ms.blocks().resolve_at(col(node, node_child_slot(node)).get(0u32, i)).ptr();
+}
+
+unsafe fn swap_cells(node: *mut u8, i: u64, j: u64) {
+    let mut b: PdtBuf = col(node, 0u32);
+    let x: u64 = b.get(0u32, i);
+    b.set(0u32, i, b.get(0u32, j));
+    b.set(0u32, j, x);
+    b.reindex();
+}
+
+// A refusal of the kinds a disordered container may answer with: the key
+// search disagreed with the contents.
+fn key_order(e: &StoreError) -> bool {
+    return match e.kind { StoreErrorKind::KeyOrder => true, _ => false };
+}
+
+// A statement over a disordered target ends: rows, or a refusal (a search
+// may miss a present key, so a key can be written twice and a later
+// statement refuses it as repeated). Only an abort is wrong.
+fn dml_ok_or_key_order<T>(r: Result<T, DmlError>) -> bool {
+    return match r {
+        Result::Ok(_n) => true,
+        Result::Err(e) => match e.kind { DmlErrorKind::QueryFailed(_q) => false, _ => true },
+    };
+}
+
+fn run_all() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    {
+        let s0: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+        let mut a = create_ctr::<typeof(Stock)>(&s0, 5u64).unwrap();
+        let mut k: i64 = 0i64;
+        while k < 3000i64 { a.insert(k * 10i64, k).unwrap(); k = k + 1i64; }
+        let t = create_ctr::<typeof(Tags)>(&s0, 7u64).unwrap();
+        let mut q: u64 = 0u64;
+        while q < 1500u64 {
+            let mut vs: Vec<u64> = Vec::new();
+            vs.push(q); vs.push(q + 1u64);
+            t.insert(q * 10u64, &vs).unwrap();
+            q = q + 1u64;
+        }
+        drop(a); drop(t);
+        s0.commit().unwrap();
+    }
+    let s: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let ms: &MemorySnapshot = memory_snapshot_of(&*s);
+    let mut w = open_ctr::<typeof(Stock)>(&s, 5u64).unwrap();
+    let mut t = open_ctr::<typeof(Tags)>(&s, 7u64).unwrap();
+
+    // ── disorder: a written leaf in the middle of each tree, rows 3 and 4 swapped
+    let mut lo: i64 = 0i64;
+    let mut hi: i64 = 0i64;
+    let mut tlo: u64 = 0u64;
+    let mut thi: u64 = 0u64;
+    unsafe {
+        let e: DirEntry = ms.root_of(5u64);
+        if e.level != 1u32 { return 10i32; }
+        let mid: u64 = col(e.root, 0u32).size() / 2u64;
+        let k0: i64 = col(child(ms, e.root, mid), 0u32).get(0u32, 3u64) as i64;
+        w.insert(k0 + 1i64, -1i64).unwrap();                 // owns the leaf's path
+        let lf: *mut u8 = child(ms, ms.root_of(5u64).root, mid);
+        lo = col(lf, 0u32).get(0u32, 0u64) as i64;
+        hi = col(lf, 0u32).get(0u32, col(lf, 0u32).size() - 1u64) as i64;
+        swap_cells(lf, 3u64, 4u64);
+        let et: DirEntry = ms.root_of(7u64);
+        if et.level != 1u32 { return 11i32; }
+        let tm: u64 = col(et.root, 0u32).size() / 2u64;
+        let mut one: Vec<u64> = Vec::new();
+        one.push(7u64);
+        let tk: u64 = col(child(ms, et.root, tm), 0u32).get(0u32, 3u64);
+        if !t.append(tk, &one).unwrap() { return 12i32; }
+        let tl: *mut u8 = child(ms, ms.root_of(7u64).root, tm);
+        tlo = col(tl, 0u32).get(0u32, 0u64);
+        thi = col(tl, 0u32).get(0u32, col(tl, 0u32).size() - 1u64);
+        swap_cells(tl, 3u64, 4u64);
+    }
+    let r0: CheckReport = w.check(CheckMode::Snapshot);
+    let r1: CheckReport = t.check(CheckMode::Snapshot);
+    if !r0.has(ViolationKind::KeyOrder) || r0.structural() || !r1.has(ViolationKind::KeyOrder) || r1.structural() {
+        eprintln_string(&r0.render()); eprintln_string(&r1.render()); return 13i32;
+    }
+    println!("disordered: check names {} in both trees, resolution {}", ViolationKind::KeyOrder.name(),
+             r0.resolution().unwrap().name());
+
+    // ── the ordered map takes every operation
+    let n0: u64 = w.size();
+    let mut k: i64 = lo;
+    while k <= hi { let _f: Option<i64> = w.find(k); k = k + 5i64; }
+    k = lo + 3i64;
+    while k < hi {
+        match w.insert(k, 1i64) { Result::Ok(_u) => {} Result::Err(e) => { if !key_order(&e) { return 20i32; } } }
+        k = k + 20i64;
+    }
+    k = lo;
+    while k <= hi {
+        match w.remove(k) { Result::Ok(_b) => {} Result::Err(e) => { if !key_order(&e) { return 21i32; } } }
+        k = k + 30i64;
+    }
+    let all: Vec<(i64, i64)> = match dump(&w) { Result::Ok(v) => v, Result::Err(_e) => { return 22i32; } };
+    if all.len() as u64 != w.size() { return 23i32; }
+    match window(&w, lo, hi) { Result::Ok(_v) => {} Result::Err(_e) => { return 24i32; } }
+    let mut src: Vec<Arrival> = Vec::new();
+    src.push(Arrival { sku: lo + 7i64, qty: 1i64 });
+    src.push(Arrival { sku: hi + 7i64, qty: 1i64 });
+    if !dml_ok_or_key_order(restock(&mut w, src.as_slice())) { return 25i32; }
+    if !dml_ok_or_key_order(bump(&mut w, lo, hi)) { return 26i32; }
+    if !dml_ok_or_key_order(rekey(&mut w, lo, lo + 40i64)) { return 27i32; }
+    if !dml_ok_or_key_order(purge(&mut w, lo, hi)) { return 28i32; }
+    match w.remove_range(10u64, 20u64) { Result::Ok(_b) => {} Result::Err(_e) => { return 29i32; } }
+    if n0 == 0u64 || w.size() == 0u64 { return 39i32; }
+    println!("ordered map: finds, inserts, removals, scans, DML and a positional removal ran");
+
+    // ── the multimap takes every operation
+    let m0: u64 = t.count(0u64);
+    let mut q: u64 = tlo;
+    let mut one: Vec<u64> = Vec::new();
+    one.push(1u64);
+    while q <= thi {
+        match t.append(q, &one) { Result::Ok(_b) => {} Result::Err(e) => { if !key_order(&e) { return 30i32; } } }
+        match t.insert(q + 3u64, &one) { Result::Ok(_b) => {} Result::Err(e) => { if !key_order(&e) { return 31i32; } } }
+        match t.take(q, 1u64) { Result::Ok(_b) => {} Result::Err(e) => { if !key_order(&e) { return 32i32; } } }
+        q = q + 20u64;
+    }
+    let mut buf = t.make_buffer();
+    buf.push(tlo + 1u64, &one);
+    buf.push(tlo + 2u64, &one);
+    match t.insert_batch(&buf) { Result::Ok(_b) => {} Result::Err(e) => { if !key_order(&e) { return 36i32; } } }
+    let mut ps: Vec<Pair> = Vec::new();
+    ps.push(Pair { k: tlo + 5u64, v: 3u64 });
+    ps.push(Pair { k: thi, v: 3u64 });
+    if !dml_ok_or_key_order(tag(&mut t, ps.as_slice())) { return 33i32; }
+    match tags(&t) { Result::Ok(_v) => {} Result::Err(_e) => { return 34i32; } }
+    // the scan finds a pair the key search misses: refused, not aborted
+    match untag(&mut t, tlo, thi) {
+        Result::Ok(_n) => { return 35i32; }
+        Result::Err(e) => {
+            match e.kind { DmlErrorKind::Store(x) => { if !key_order(&x) { return 37i32; } } _ => { return 38i32; } }
+            println!("multimap: appends, inserts, takes, a batch, a scan and DML ran; a delete refused: {}, {}",
+                     StoreError::refused(StoreErrorKind::KeyOrder).name(), e.resolution.name());
+        }
+    }
+    if m0 == 0u64 { return 39i32; }
+
+    // ── the client reverts both containers: the parent's, clean
+    w.revert_updates().unwrap();
+    t.revert_updates().unwrap();
+    if w.size() != 3000u64 || t.count(0u64) != 1500u64 { return 40i32; }
+    if !w.check(CheckMode::Full).is_clean() || !t.check(CheckMode::Full).is_clean() { return 41i32; }
+    println!("reverted: 3000 and 1500 keys, both clean");
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let r: i32 = run_all();
+    if r != 0i32 { println!("FAIL memoria_disordered_keys: diagnostic code {}", r); return 1i32; }
+    return 0i32;
+}

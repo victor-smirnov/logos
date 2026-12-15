@@ -1,5 +1,5 @@
 // A schema field of a NON-generic user type implementing WritField (`c: Cnt`): the field-read sugar asks the
-// type's `from_wany`. Asked by the type's identity (ADR 0030 S9b row 2); the bare spelled key missed the
+// type's `from_slot`. Asked by the type's identity (ADR 0030 S9b row 2); the bare spelled key missed the
 // folded registration and the field was refused as "not a WritField".
 package schema_field_user_writfield;
 use logos.lang.writ.container;
@@ -7,9 +7,9 @@ use logos.lang.writ.anyval;
 use logos.lang.writ.wmap;
 use logos.lang.writ.allocator;
 struct Cnt { n: i64 }
-impl WritField for Cnt {
-    fn from_wany(v: WAny) -> Cnt { return Cnt { n: v.as_i64() }; }
-    fn to_wany(self: Cnt, z: *mut Allocator) -> WAny { return WAny::from(self.n as i56); }
+impl<'w> WritField<'w> for Cnt {
+    fn from_slot(s: WSlot<'w>) -> Cnt { return Cnt { n: s.value().as_i64() }; }
+    unsafe fn to_wany(self: Cnt, z: *mut WritZone) -> WAny { return WAny::from(self.n as i56); }
 }
 schema P : code(0x0044000000000201) { c: Cnt = 0, }
 fn main() -> i32 {

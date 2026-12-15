@@ -15,7 +15,7 @@ impl Point {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let p: Point = Point::create(10, 32);
     return p.sum();
-}
+} }

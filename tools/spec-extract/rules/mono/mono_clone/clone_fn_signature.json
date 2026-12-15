@@ -26,8 +26,8 @@
     {
       "id": "trait.closure.fn-family-auto-impl",
       "domain": "trait",
-      "title": "Closure types automatically satisfy Fn/FnMut/FnOnce",
-      "statement": "Every closure type (canonical type name beginning with `|`, i.e. `|T1,...| -> R`) is treated by the trait engine as satisfying Fn, FnMut, and FnOnce via a shape-auto rule, without requiring any explicit `impl Fn for <closure>` to be registered.",
+      "title": "Closures, fn items and fn pointers implement the Fn family",
+      "statement": "The Fn traits are declared as `core::ops`: `Fn<A...>: FnMut<A...>`, `FnMut<A...>: FnOnce<A...>`, `type Output` on `FnOnce` only; a hand-written `impl Fn` needs `impl FnMut` and `impl FnOnce`, and an impl naming an associated type its trait does not declare (`type Output` in `impl Fn`) is E0437. Closure literals (by their family and call shape), fn items and fn pointers implement the family through built-in rules, without a registered impl, projecting `Output` to their return type; `&F` / `&mut F` / `Box<F>` forward. A `dyn Fn*` object implements its trait and the supertraits (`type.dyn.fn-family-is-closure`).",
       "evidence": ["src/compiler/mono_clone.cpp#L5016-L5027"]
     },
     {

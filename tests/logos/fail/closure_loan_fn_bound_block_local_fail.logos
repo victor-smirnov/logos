@@ -1,0 +1,6 @@
+// A closure passed for a generic `F: Fn*() -> &'x i64` bound returns a borrow of its capture `l`; the bound ties
+// that to the callee's 'x, and so to the result, which outlives `l`. Form: the result kept past the captured local's block.
+// rustc 1.98.1 --edition 2021: error[E0597] `l` does not live long enough.
+package closure_loan_fn_bound_block_local_fail;
+fn apply<'x, F: Fn() -> &'x i64>(f: F) -> &'x i64 { f() }
+fn main() -> i32 { let r: &i64; { let l = 5i64; r = apply(|| &l); } if *r == 5 { 0 } else { 1 } }

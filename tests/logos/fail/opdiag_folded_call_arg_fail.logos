@@ -1,0 +1,6 @@
+// A folded literal out of range names its operation or operand, as rustc's arithmetic_overflow / overflowing_literals
+// (squeue folded_literal_overflow_wrong_diag, closed). rustc 1.98.1 --edition 2021: arithmetic_overflow: attempt to
+// compute `u8::MAX + 1_u8`, which would overflow.
+package opdiag_folded_call_arg_fail;
+fn f(a: u8) -> i32 { return a as i32; }
+fn main() -> i32 { return f(255 + 1); }

@@ -1,0 +1,81 @@
+// ADR 0059 R3b: `source_rels(h)` gives a metaprogram a source type's relations as a Writ document whose types are
+// TypeH (Logos design, ADR 0059 D3), the facts the natspec spells as text. Three sources:
+// - `HashMap<i64, u64>`: a generic impl `impl<K, V> MapSource<K, V> for HashMap<K, V>`; its columns are the trait
+//   parameters, bound through the impl's parameters from the asked type (key i64, val u64), with an exact `eq` op,
+//   a size reporter and a unique key.
+// - `Ledger`: a hub trait `Rows<K, V>` with concrete trait arguments (`Rows<i64, u32>`) and a concrete column
+//   (`tag: str`), its materialiser's return type `Vec<(i64, u32, &str)>`.
+// - `Plain`: no source impl, so no rels.
+// Expected by hand: every check holds -> probe() == 0 -> exit 0. Each check has its own code (1..19).
+package metaprog_source_rels_doc;
+use logos.std.compiler.metaprog;
+use logos.mem.collections.hashmap;
+use logos.mem.collections.vec;
+use logos.mem.string;
+use logos.lang.str;
+use logos.lang.writ.container;
+use logos.lang.writ.wmap;
+use logos.lang.writ.array;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wstring;
+
+pub trait Rows<K, V> { rel item(k: K, v: V, tag: str); }
+pub struct Ledger { pub xs: Vec<(i64, u32)> }
+pub fn ledger_items(l: &Ledger) -> Vec<(i64, u32, &'static str)> {
+    let mut out: Vec<(i64, u32, &'static str)> = Vec::<(i64, u32, &'static str)>::new();
+    let mut i: usize = 0;
+    while i < l.xs.len() { out.push((l.xs.get(i).0, l.xs.get(i).1, "t")); i = i + 1; }
+    return out;
+}
+impl Rows<i64, u32> for Ledger { rel item = ledger_items; }
+pub struct Plain { pub a: i64 }
+
+fn txt(m: &WMap<WString, WAny>, k: &str) -> &'static str { return unsafe { str_from_raw(m.get(k).as_wstr().as_ptr(), m.get(k).as_wstr().len()) }; }
+fn col_ty(rel: &WMap<WString, WAny>, i: i64) -> u32 { return rel.get("cols").as_array().get(i).as_map().get("ty").as_i64() as u32; }
+
+fn check(off: u32) -> i64 {
+    let d: Writ = source_rels(type_named("HashMap<i64, u64>", off));
+    let rels: &WArray<WAny> = d.root().as_map().get("rels").as_array();
+    if rels.len() != 1i64 { return 1i64; }
+    let e: &WMap<WString, WAny> = rels.get(0i64).as_map();
+    if !str_eq(txt(e, "rel"), "entry") { return 2i64; }
+    if e.get("cols").as_array().len() != 2i64 { return 3i64; }
+    if col_ty(e, 0i64) != type_named("i64", off).ix { return 4i64; }
+    if col_ty(e, 1i64) != type_named("u64", off).ix { return 5i64; }
+    if !str_eq(txt(e.get("mat").as_map(), "fn"), "hashmap_rows") { return 6i64; }
+    if e.get("mat").as_map().get("ret").as_i64() == 0i64 { return 7i64; }
+    let op: &WMap<WString, WAny> = e.get("ops").as_array().get(0i64).as_map();
+    if !str_eq(txt(op, "col"), "key") || !str_eq(txt(op, "cmp"), "eq") || !op.get("exact").as_bool() { return 8i64; }
+    if !str_eq(txt(op.get("f").as_map(), "fn"), "hashmap_at") { return 9i64; }
+    if !str_eq(txt(e.get("size").as_map(), "fn"), "hashmap_len") { return 10i64; }
+    if e.get("size").as_map().get("ret").as_i64() == 0i64 { return 11i64; }
+    if !str_eq(txt(e.get("uniq").as_array().get(0i64).as_map(), "name"), "key") { return 12i64; }
+    if e.get("ordered").as_bool() { return 13i64; }
+    let l: Writ = source_rels(type_named("Ledger", off));
+    let lr: &WMap<WString, WAny> = l.root().as_map().get("rels").as_array().get(0i64).as_map();
+    if !str_eq(txt(lr, "rel"), "item") || lr.get("cols").as_array().len() != 3i64 { return 14i64; }
+    if col_ty(lr, 0i64) != type_named("i64", off).ix || col_ty(lr, 1i64) != type_named("u32", off).ix { return 15i64; }
+    if col_ty(lr, 2i64) != type_named("str", off).ix { return 16i64; }
+    if lr.get("mat").as_map().get("ret").as_i64() != type_named("Vec<(i64, u32, &'static str)>", off).ix as i64 { return 17i64; }
+    if !str_eq(txt(lr, "module"), "metaprog_source_rels_doc") { return 18i64; }
+    if source_rels(type_named("Plain", off)).root().as_map().get("rels").as_array().len() != 0i64 { return 19i64; }
+    return 0i64;
+}
+
+#[metaprog_handler("srb")]
+fn srb_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder() == (0 as *mut u8) { return; }
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    em.buf.push_str("pub fn probe() -> i64 { return ");
+    em.buf.push_i64(check(target_offset));
+    em.buf.push_str("i64; }");
+    em.commit();
+    return;
+}
+
+#[srb]
+pub struct Anchor { pub a: i64 }
+
+fn main() -> i32 { return probe() as i32; }

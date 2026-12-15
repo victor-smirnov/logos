@@ -112,7 +112,7 @@ struct FlowSummary {
     //
     // For the RETURN-escape channel it is not. MEASURED on the stdlib build:
     // `fn intern(scratch: &Writ, s: &String) -> str { let ws =
-    // scratch.wstring(sstr(s)); return ws.as_str(); }` (stdlib/mem/deem/
+    // scratch.wstring(sstr(s)); return ws.as_str(); }` (stdlib/mem/wql/deem/
     // deem.logos:1062) summarises `result<-0x3` — it claims to retain `s` —
     // ONLY because `Writ::wstring` lives in logos_lang and is UNAVAILABLE
     // here. `wstring` copies the bytes into the arena (copy_bytes, wstring.
@@ -521,8 +521,7 @@ private:
         // and `is_ref_kind` says no to the OWNING forms (`Box<dyn Fn>`'s
         // payload). Measured: without Closure here, `Box$G1$|| -> i64__new`
         // summarised `result<-0` and f4_closure_leak stayed rc=0.
-        if (k == LogosType::Kind::Closure || k == LogosType::Kind::TraitObject ||
-            k == LogosType::Kind::UnsizedDyn || k == LogosType::Kind::DstRef)
+        if (k == LogosType::Kind::Closure || k == LogosType::Kind::UnsizedDyn || dyn_pointee_of(t))
             return true;
         // ── D1 round 11 / X2: AN AGGREGATE THAT HOLDS A `&mut` CAN CARRY ───
         //
@@ -777,6 +776,22 @@ private:
         });
     }
 
+    // A `&mut` value that is a reborrow of places only (`o`, `&mut *o`, `&mut x.f`), each one an alias
+    // edge's source: its loans are those places', reached through the edge.
+    bool rebinds_to_places_(lir_view::ExprRef val) const {
+        if (!val) return false;
+        const auto* pool = prog_.type_pool.impl();
+        if (!is_mut_ref(val.type(pool))) return false;
+        std::vector<std::string> srcs;
+        ref_source_places(val, pool, srcs);
+        if (srcs.empty()) return false;
+        for (auto& p : srcs) {
+            std::string r = ref_place_root(p);
+            if (r.empty() || r == "_" || is_materialized_temp_name(r)) return false;
+        }
+        return true;
+    }
+
     // `name` and every place it reborrows, transitively — RefGraph::each_root,
     // the one resolve shared with the checker.
     template <class F>
@@ -834,6 +849,45 @@ private:
         return {};
     }
 
+    // Raw-pointer locals that point at storage a parameter OWNS (a call's or a
+    // field's pointer), not at the parameter's own referent (`a as *mut T`):
+    // the summary has no levels, so `*pa = *pb` through the latter would charge
+    // the caller's `&mut` loan itself.
+    std::set<std::string> buffer_ptrs_;
+    void note_buffer_ptr_(const std::string& name, lir_view::ExprRef val) {
+        using Code = lir_schema::expr::Code;
+        if (!val) return;
+        TypeRef t = val.type(prog_.type_pool.impl());
+        if (!t || TypeRef(t).kind() != LogosType::Kind::Ptr) return;
+        for (;;) {   // `a as *mut T`, `&mut *a as *mut T`: the parameter's referent
+            if (!val) return;
+            if (val.kind() == Code::Cast) val = lir_view::ECastView{val}.operand();
+            else if (val.kind() == Code::AddrOfTemp) val = lir_view::EAddrOfTempView{val}.inner();
+            else if (val.kind() == Code::Deref) val = lir_view::EDerefView{val}.operand();
+            else break;
+        }
+        if (val.kind() != Code::VarRef && val.kind() != Code::AddrOf) buffer_ptrs_.insert(name);
+    }
+    // The type of the variable root_of finds, when a VarRef names it.
+    TypeRef root_var_type_(lir_view::ExprRef e) const {
+        using namespace lir_view;
+        using Code = lir_schema::expr::Code;
+        const auto* pool = prog_.type_pool.impl();
+        while (e) {
+            switch (e.kind()) {
+                case Code::VarRef:     return e.type(pool);
+                case Code::AddrOfTemp: e = EAddrOfTempView{e}.inner();      continue;
+                case Code::FieldRead:  e = EFieldReadView{e}.receiver();    continue;
+                case Code::TupleIndex: e = ETupleIndexView{e}.receiver();   continue;
+                case Code::IndexRead:  e = EIndexReadView{e}.receiver();    continue;
+                case Code::SliceIndex: e = ESliceIndexView{e}.slice();      continue;
+                case Code::Deref:      e = EDerefView{e}.operand();         continue;
+                case Code::Cast:       e = ECastView{e}.operand();          continue;
+                default: return {};
+            }
+        }
+        return {};
+    }
     // X3: the DOTTED destination place a write names ("h.i.r"), falling back
     // to the root whenever the shape walker cannot name one (an index or a
     // tuple step makes the rest unnameable, and `ref_source_places` says so by
@@ -1021,9 +1075,18 @@ private:
                 return m;
             }
             case Code::ClosureBox: {
-                uint64_t m = 0;
-                EClosureBoxView{e}.each_capture_name([&](std::string_view cap){
-                    m |= taint_of_name(std::string(cap));
+                // R0: each capture's taint is its source place's.
+                EClosureBoxView cv{e};
+                uint64_t m = 0, i = 0;
+                // ADR 0053 R8b: a narrow capture's source is its place; the env holds what its root does.
+                cv.each_capture_name([&](std::string_view cap){
+                    auto src = cv.capture_source(i);
+                    while (src && cv.capture_field_type(prog_.type_pool.impl(), i) &&
+                           (src.kind() == Code::FieldRead || src.kind() == Code::TupleIndex || src.kind() == Code::Deref))
+                        src = src.kind() == Code::FieldRead ? EFieldReadView{src}.receiver()
+                            : src.kind() == Code::TupleIndex ? ETupleIndexView{src}.receiver() : EDerefView{src}.operand();
+                    ++i;
+                    m |= src ? taint_of(src) : taint_of_name(std::string(cap));
                 });
                 return m;
             }
@@ -1088,7 +1151,9 @@ private:
                 // #77 round 2: neither a fn pointer nor a closure VALUE —
                 // an indirect callee this walker cannot name at all. Silence
                 // here is a guess in the permissive direction; say so.
-                if (!ct || ct.kind() != LogosType::Kind::Closure) return 0;
+                // A `dyn Fn*` object (ADR 0052 D5) is called like the closure it erases.
+                if (!ct || (ct.kind() != LogosType::Kind::Closure &&
+                            ct.handle_kind().fn == TypeRef::FnFamily::Unstated)) return 0;
                 if (!can_carry(t)) return 0;
                 uint64_t m = taint_of(callee);
                 auto add_arg = [&](ExprRef a) {
@@ -1338,9 +1403,9 @@ private:
     // underneath was already wrong. The isolating shape manufactures the
     // `Wrap` INSIDE the callee.
     //
-    // ENUMERATED FROM THE SCHEMA (pat::Code::Count == 14), not guessed, and
-    // written as an exhaustive switch WITHOUT a default: the five kinds that
-    // legitimately bind nothing are explicit no-op arms, so a future 14th kind
+    // ENUMERATED FROM THE SCHEMA (pat::Code::Count == 15), not guessed, and
+    // written as an exhaustive switch WITHOUT a default: the six kinds that
+    // legitimately bind nothing are explicit no-op arms, so a future 16th kind
     // is a compile-time hole rather than another silent permissive default.
     // Three carrier mechanisms: a BINDINGS string array (VariantData, Tuple),
     // a NAME (Wild, At, RefBind, PatFieldBinding's shorthand), and SUB-PATTERNS
@@ -1356,7 +1421,7 @@ private:
         };
         switch (pr.kind()) {
             // Bind nothing — the only five, stated rather than defaulted.
-            case PC::Variant: case PC::Int: case PC::Bool: case PC::Range: case PC::Str:
+            case PC::Variant: case PC::Int: case PC::Bool: case PC::Range: case PC::Str: case PC::FloatRange:
                 return;
             case PC::Wild:
                 bind_name(PatWildView{pr}.name());
@@ -1420,8 +1485,10 @@ private:
         switch (sr.kind()) {
             case Code::Let: {
                 SLetView v{sr};
+                note_buffer_ptr_(std::string(v.name()), v.value());
                 note_alias(std::string(v.name()), v.value());   // H0, before the deposit
-                add_taint(std::string(v.name()), taint_of(v.value()));
+                // A reborrow of places binds an alias (its loans are read through the edge): see Assign.
+                if (!rebinds_to_places_(v.value())) add_taint(std::string(v.name()), taint_of(v.value()));
                 call_effects(v.value());
                 break;
             }
@@ -1435,8 +1502,13 @@ private:
             }
             case Code::Assign: {
                 SAssignView v{sr};
+                note_buffer_ptr_(std::string(v.name()), v.value());
                 note_alias(std::string(v.name()), v.value());   // H0, before the deposit
-                add_taint(std::string(v.name()), taint_of(v.value()));
+                // `p = o` REBINDS a `&mut` local to another place: nothing is written through `p`, and what `o`
+                // holds is read through the alias edge note_alias just added. A deposit here charged `o`'s loans
+                // to every earlier referent of `p` (a parameter: `out0<-0x2`, rustc admits). A value with no
+                // place source (a call's result) still deposits, the conservative direction.
+                if (!rebinds_to_places_(v.value())) add_taint(std::string(v.name()), taint_of(v.value()));
                 call_effects(v.value());
                 break;
             }
@@ -1536,6 +1608,21 @@ private:
                 // are not paid until a witness shows OVER-refusal.
                 SDerefWriteView v{sr};
                 std::string dw_dst = dest_place_of(v.ptr());        // X3
+                // A RAW pointer is no alias (note_alias keeps `&mut` only), so
+                // a write through a BUFFER pointer (`let p = self.ptr_w(); p[i] =
+                // v`, storage a parameter owns) lands in the parameters it was
+                // derived from — as `self.ptr[i] = v` through a field does. A raw
+                // pointer that names no root (`ptr::write(self.ptr_w().add(i), v)`)
+                // is the same buffer pointer, unbound.
+                const std::string dw_root = root_of(v.ptr());
+                TypeRef dw_pt = dw_root.empty() ? v.ptr().type(prog_.type_pool.impl()) : root_var_type_(v.ptr());
+                if (dw_pt && TypeRef(dw_pt).kind() == LogosType::Kind::Ptr &&
+                    (dw_root.empty() || buffer_ptrs_.count(dw_root))) {
+                    const uint64_t via = taint_of(v.ptr()), val = taint_of(v.value());
+                    for (uint32_t j = 0; j < pnames_.size() && j < 64; ++j)
+                        if (via & (1ull << j)) add_taint(pnames_[j], val);
+                }
+                if (dw_dst.empty()) { call_effects(v.ptr()); call_effects(v.value()); break; }
                 note_alias(dw_dst, v.value());                     // r10 / 1c
                 add_taint(dw_dst, taint_of(v.value()));
                 call_effects(v.value());
@@ -1621,6 +1708,7 @@ private:
         auto params = f.params();
         taint_.clear();
         alias_.clear();
+        buffer_ptrs_.clear();
         loop_slots_.clear();          // A1: per-function, like taint_
         result_taint_ = 0;
         body_over_approx_ = false;      // #77
@@ -1701,7 +1789,13 @@ private:
             // place under it contributes. The precision the keying buys is not
             // lost by this: what a SIBLING place holds no longer reaches the
             // other's referent, which is the false `out1<-0x4` X3 names.
-            uint64_t held = taint_of_name(pnames_[j]);
+            // The parameter's OWN slot, not its alias edges: an edge out of the parameter's name is a
+            // REBINDING of that name (`p = o`, or a `let mut p = p;` that shadows it), and what the new
+            // referent holds is not deposited in the caller's `*p` (rustc admits). A deposit through any
+            // reborrow of the parameter lands on this slot (add_taint walks every root, the parameter's
+            // included).
+            uint64_t held = 0;
+            if (auto it = taint_.find(pnames_[j]); it != taint_.end()) held = it->second;
             {
                 std::string pfx = pnames_[j] + ".";
                 for (auto& [n, m] : taint_)

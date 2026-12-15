@@ -19,7 +19,7 @@
 //
 // THE NAME-KEYED FORM EXISTS (#340). `join_key_caps_named(name: str)` — the
 // seam the ADR names — holds a type NAME (`StepKey.ktn`, a `str` carried on
-// the IR node), not a type; it asks metaprog's `has_trait_named(trait, name)`,
+// the IR node), not a type; it asks metaprog's `type_named(name, target_scope()).has_trait(trait)`,
 // answered from the compiler's impl facts at metaprog run time. This fixture
 // stays on the mono-time `has_trait` fold, the layer for a spelled type.
 //
@@ -77,10 +77,10 @@ impl Rewind for Replayer {
 
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let snap: Arc<dyn Snapshot> = store_fork_arc(&mut store);
-    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64);
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64).unwrap();
     let mut i: u64 = 0u64;
-    while i < N { c.insert(i * 2u64, i * 10u64); i = i + 1u64; }
+    while i < N { c.insert(i * 2u64, i * 10u64).unwrap(); i = i + 1u64; }
 
     let mut s = c.leaf_batches();
 

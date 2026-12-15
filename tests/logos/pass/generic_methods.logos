@@ -13,8 +13,8 @@ fn make<T: Copy>(a: T, b: T) -> Pair<T> {
     return Pair { first: a, second: b };
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let p: Pair<i32> = make::<i32>(3, 7);
     let q: Pair<i32> = p.swap();
     return q.first;
-}
+} }

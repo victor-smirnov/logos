@@ -28,17 +28,17 @@ use logos.lang.writ.wstatic;
 
 pub struct Foo<const CFG: WritStatic> { pub x: i32, }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: Type = type_of::<Foo<@{"k": 1}>>();
     let b: Type = type_of::<Foo<@{"k": 1}>>();   // identical bytes → same uid
     let c: Type = type_of::<Foo<@{"k": 2}>>();   // different value → different uid
     let d: Type = type_of::<Foo<@{"k2": 1}>>();  // different key   → different uid
 
-    if a.uid == 0 as u64 { return 1; }
-    if a.uid != b.uid    { return 2; }
-    if a.uid == c.uid    { return 3; }
-    if a.uid == d.uid    { return 4; }
-    if c.uid == d.uid    { return 5; }
+    if a.uid() == 0u128 { return 1; }
+    if a.uid() != b.uid()    { return 2; }
+    if a.uid() == c.uid()    { return 3; }
+    if a.uid() == d.uid()    { return 4; }
+    if c.uid() == d.uid()    { return 5; }
 
     // Construct an instance and round-trip the field — proves codegen
     // didn't reject the new kind on the construction path.
@@ -46,4 +46,4 @@ unsafe fn main() -> i32 {
     if f.x != 7 { return 6; }
 
     return 0;
-}
+} }

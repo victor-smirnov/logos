@@ -1,0 +1,9 @@
+// Closed squeue row qualified_fn_path_value_refused (tier 3): `let f: fn() -> i32 = logos.std.os::ppid;` was
+// read as a type path, "cannot find type `os`"; a package-qualified fn in value position is the fn item.
+// rustc 1.98.1 --edition 2021 twin (`let f: fn() -> u32 = std::process::id;`): exit 7.
+package qualified_fn_path_value_refused;
+use logos.std.os;
+fn main() -> i32 {
+    let f: fn() -> i32 = logos.std.os::ppid;
+    return 7;
+}

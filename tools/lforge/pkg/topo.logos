@@ -4,6 +4,7 @@
 
 package lforge.topo;
 use logos.lang.mem;
+use logos.lang.alloc;
 
 use logos.mem.string;
 use logos.lang.str;
@@ -14,22 +15,22 @@ use lforge.schema_types;
 use lforge.util;
 
 pub fn find_target_index(targets: &Vec<Target>, name: &str) -> i64 {
-    let n: i64 = targets.length();
-    let mut i: i64 = 0;
+    let n: usize = targets.length();
+    let mut i: usize = 0;
     while i < n {
         let t: &Target = targets.borrow(i);
-        if str_eq_local(t.name.as_str(), name) { return i; }
+        if str_eq_local(t.name.as_str(), name) { return i as i64; }
         i = i + 1;
     }
     return 0 - 1;
 }
 
 pub fn external_lookup(externals: &Vec<ExternalLib>, name: &str) -> i64 {
-    let n: i64 = externals.length();
-    let mut i: i64 = 0;
+    let n: usize = externals.length();
+    let mut i: usize = 0;
     while i < n {
         let lb: &ExternalLib = externals.borrow(i);
-        if str_eq_local(lb.name.as_str(), name) { return i; }
+        if str_eq_local(lb.name.as_str(), name) { return i as i64; }
         i = i + 1;
     }
     return 0 - 1;
@@ -38,54 +39,54 @@ pub fn external_lookup(externals: &Vec<ExternalLib>, name: &str) -> i64 {
 // Returns an order of indices into `targets` such that for any i in the
 // order, all of targets[i].deps appear before i. Errors out on cycles or
 // unknown dep names.
-pub fn topo_order(targets: &Vec<Target>, externals: &Vec<ExternalLib>) -> Result<Vec<i64>, ManifestError> {
+pub fn topo_order(targets: &Vec<Target>, externals: &Vec<ExternalLib>) -> Result<Vec<usize>, ManifestError> {
     unsafe {
-        let n: i64 = targets.length();
+        let n: usize = targets.length();
 
     // state: 0 = unvisited, 1 = visiting (on stack), 2 = done.
-    let state: *mut u8 = alloc(n);
-    let mut s_init: i64 = 0 as i64;
-    while s_init < n { state[s_init] = 0 as u8; s_init = s_init + 1 as i64; }
+    let state: *mut u8 = alloc(Layout::from_size_align_unchecked(n, 8));
+    let mut s_init: usize = 0;
+    while s_init < n { state[s_init] = 0 as u8; s_init = s_init + 1; }
 
-    let mut order: Vec<i64> = vec_new::<i64>();
+    let mut order: Vec<usize> = Vec::<usize>::new();
 
     // Recursion helper. Returns Err on cycle / unknown.
     let mut err_buf: String = String::new();
     let mut have_err: bool = false;
     // Iterative DFS using an explicit stack of (target_idx, dep_cursor).
-    let mut work_idx: *mut i64 = alloc(n * 8 as i64) as *mut i64;
-    let mut work_cur: *mut i64 = alloc(n * 8 as i64) as *mut i64;
-    let mut top: i64 = 0 as i64;
+    let mut work_idx: *mut usize = alloc(Layout::from_size_align_unchecked(n * 8, 8)) as *mut usize;
+    let mut work_cur: *mut usize = alloc(Layout::from_size_align_unchecked(n * 8, 8)) as *mut usize;
+    let mut top: usize = 0;
 
-    let mut start: i64 = 0 as i64;
+    let mut start: usize = 0;
     while start < n && !have_err {
         if state[start] != 0 as u8 {
-            start = start + 1 as i64;
+            start = start + 1;
             continue;
         }
         work_idx[top] = start;
-        work_cur[top] = 0 as i64;
+        work_cur[top] = 0;
         state[start] = 1 as u8;
-        top = top + 1 as i64;
-        while top > 0 as i64 && !have_err {
-            let cur: i64 = work_idx[top - 1 as i64];
-            let cur_dep: i64 = work_cur[top - 1 as i64];
+        top = top + 1;
+        while top > 0 && !have_err {
+            let cur: usize = work_idx[top - 1];
+            let cur_dep: usize = work_cur[top - 1];
             let t: &Target = targets.borrow(cur);
-            let dn: i64 = t.deps.length();
+            let dn: usize = t.deps.length();
             if cur_dep < dn {
                 let dp: &Vec<String> = &t.deps;
                 let dnm: &String = dp.borrow(cur_dep);
                 let dnms: &str = dnm.as_str();
                 // Inline resolve dep name → target index.
                 let mut didx: i64 = 0 as i64 - 1 as i64;
-                let mut ri: i64 = 0 as i64;
+                let mut ri: usize = 0;
                 while ri < n {
                     let rt: &Target = targets.borrow(ri);
                     let rtnm: &str = rt.name.as_str();
-                    if str_eq_local(rtnm, dnms) { didx = ri; ri = n; }
-                    else { ri = ri + 1 as i64; }
+                    if str_eq_local(rtnm, dnms) { didx = ri as i64; ri = n; }
+                    else { ri = ri + 1; }
                 }
-                work_cur[top - 1 as i64] = cur_dep + 1 as i64;
+                work_cur[top - 1] = cur_dep + 1;
                 if didx < 0 as i64 {
                     // External-dep name? Treat as edge to nothing (already
                     // built before topo_order is called).
@@ -103,23 +104,23 @@ pub fn topo_order(targets: &Vec<Target>, externals: &Vec<ExternalLib>) -> Result
                     err_buf.push_str(t.name.as_str());
                     err_buf.push_str("'");
                 } else if state[didx] == 0 as u8 {
-                    work_idx[top] = didx;
-                    work_cur[top] = 0 as i64;
+                    work_idx[top] = didx as usize;
+                    work_cur[top] = 0;
                     state[didx] = 1 as u8;
-                    top = top + 1 as i64;
+                    top = top + 1;
                 }
             } else {
                 state[cur] = 2 as u8;
                 order.push(cur);
-                top = top - 1 as i64;
+                top = top - 1;
             }
         }
-        start = start + 1 as i64;
+        start = start + 1;
     }
 
-    dealloc(state);
-    dealloc(work_idx as *mut u8);
-    dealloc(work_cur as *mut u8);
+    dealloc(state, Layout::from_size_align_unchecked(n, 8));
+    dealloc(work_idx as *mut u8, Layout::from_size_align_unchecked(n * 8, 8));
+    dealloc(work_cur as *mut u8, Layout::from_size_align_unchecked(n * 8, 8));
     if have_err {
         return Result::Err(ManifestError { message: err_buf });
     }

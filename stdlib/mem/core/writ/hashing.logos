@@ -1,0 +1,223 @@
+// logos.mem.writ.hashing — structural FNV-1a hashing over writ documents.
+//
+// writ_hash(v) folds the VALUE-SEMANTIC content of the tree (the same
+// equivalence classes as mem.writ.equal: inline and boxed ints hash alike;
+// map entry order does not matter — entries are XOR-folded). Equal documents
+// hash equal; the converse is best-effort (FNV).
+//
+// Direct-walker foundation shared with stringify/equal (legacy's
+// tag_dispatch WritHash table is retired).
+
+package logos.mem.writ.hashing;
+
+use logos.lang.writ.anyval;     // WAny, w_type_code
+use logos.lang.writ.array;      // WArray<WAny>
+use logos.lang.writ.wmap;       // WMap<WString, WAny>, WMap<Wu6, WAny>
+use logos.lang.writ.ordmap;     // WOrdMap
+use logos.lang.writ.wstring;    // WString
+use logos.lang.str;
+use logos.lang.arith;          // wrapping_mul (FNV intentionally wraps)
+use logos.lang.num.float;      // f64_to_bits
+use logos.lang.writ.decimal;    // WDecimal
+use logos.lang.writ.row;        // WRow
+
+/// Returns the FNV-1a 64-bit offset basis, the initial hash state.
+pub fn fnv_init() -> u64 { return 14695981039346656037u64; }
+
+/// Mixes 8-byte value `v` into hash state `h`, one byte at a time (FNV-1a).
+pub fn fnv_mix_u64(h: u64, v: u64) -> u64 {
+    let mut x: u64 = h;
+    let mut i: i64 = 0;
+    while i < 8 {
+        x = wrapping_mul(x ^ ((v >> ((i as u64) * 8u64)) & 0xFFu64), 1099511628211u64);
+        i = i + 1;
+    }
+    return x;
+}
+
+fn fnv_mix_byte(h: u64, b: u8) -> u64 {
+    return wrapping_mul(h ^ (b as u64), 1099511628211u64);
+}
+
+// A float hashes by its bits (ADR 0062 U4): -0 as +0, every NaN as one, so values
+// `writ_equal` holds equal hash equal and 0.5 and 0.7 do not collide.
+fn float_hash_bits(x: f64) -> u64 {
+    if x == 0.0f64 { return 0u64; }
+    if x != x { return 0x7FF8000000000000u64; }
+    return f64_to_bits(x);
+}
+
+// Per-kind salts keep cross-kind collisions away (array vs map vs string...).
+/// Computes a structural FNV-1a hash of writ value `v` (value-semantic, not identity).
+/// Equal documents (per `mem.writ.equal`) hash equal; the converse is best-effort only.
+/// Map entries are XOR-folded so hash is independent of entry order.
+pub fn writ_hash(v: WAny) -> u64 { return writ_hash_d(v, 0i64); }
+
+// Past HASH_MAX_DEPTH a subtree hashes as null, the way stringify renders it: a
+// cycle (legal, R6b) or an over-deep chain stays bounded. Writ/C++ hash_v alike.
+const HASH_MAX_DEPTH: i64 = 4096i64;
+
+fn writ_hash_d(v: WAny, depth: i64) -> u64 {
+    if v.is_null() || depth > HASH_MAX_DEPTH { return fnv_mix_u64(fnv_init(), 0u64); }
+    if v.is_bool()  { return fnv_mix_u64(fnv_mix_u64(fnv_init(), 2u64), if v.as_bool() { 1u64 } else { 0u64 }); }
+    if v.is_int()   { return fnv_mix_u64(fnv_mix_u64(fnv_init(), 3u64), v.as_i64() as u64); }
+    if v.is_float() { return fnv_mix_u64(fnv_mix_u64(fnv_init(), 4u64), float_hash_bits(v.as_f64())); }
+    if v.is_string() {
+        unsafe {
+            let hs: &WString = &*(v.resolve() as *const WString);
+            let s: &str = hs.as_str();
+            let mut h: u64 = fnv_mix_u64(fnv_init(), 5u64);
+            h = fnv_mix_u64(h, s.len() as u64);
+            let mut i: usize = 0;
+            while i < s.len() {
+                h = fnv_mix_byte(h, unsafe { *s.as_ptr().byte_add(i) });
+                i = i + 1;
+            }
+            return h;
+        }
+    }
+    if v.is_array() {
+        unsafe {
+            let a: &WArray<WAny> = &*(v.resolve() as *const WArray<WAny>);
+            let n: i64 = a.len();
+            let mut h: u64 = fnv_mix_u64(fnv_init(), 6u64);
+            h = fnv_mix_u64(h, n as u64);
+            let mut i: i64 = 0;
+            while i < n {
+                h = fnv_mix_u64(h, writ_hash_d(a.get(i), depth + 1i64));
+                i = i + 1;
+            }
+            return h;
+        }
+    }
+    if v.is_ordmap() {   // order-sensitive, as its equality
+        unsafe {
+            let m: &WOrdMap = &*(v.resolve() as *const WOrdMap);
+            let mut h: u64 = fnv_mix_u64(fnv_init(), 8u64);
+            h = fnv_mix_u64(h, m.len() as u64);
+            let mut i: i64 = 0i64;
+            while i < m.len() {
+                h = fnv_mix_u64(fnv_mix_u64(h, writ_hash(m.key_at(i))), writ_hash_d(m.val_at(i), depth + 1i64));
+                i = i + 1i64;
+            }
+            return h;
+        }
+    }
+    if v.is_map() {
+        unsafe {
+            let m: &WMap<WString, WAny> = &*(v.resolve() as *const WMap<WString, WAny>);
+            let mut h: u64 = fnv_mix_u64(fnv_init(), 7u64);
+            h = fnv_mix_u64(h, m.len() as u64);
+            // Order-independent: XOR-fold per-entry hashes.
+            let mut acc: u64 = 0u64;
+            let slots: i64 = m.slots();
+            let mut i: i64 = 0;
+            while i < slots {
+                let k: WAny = m.key_at(i);
+                if !k.is_null() {
+                    let eh: u64 = fnv_mix_u64(writ_hash(k), writ_hash_d(m.val_at(i), depth + 1i64));
+                    acc = acc ^ eh;
+                }
+                i = i + 1;
+            }
+            return fnv_mix_u64(h, acc);
+        }
+    }
+    if !v.is_ref() { return fnv_mix_u64(fnv_init(), v.raw() as u64); }
+    unsafe {
+        let p: *const u8 = v.resolve();
+        let tc: u64 = w_type_code(p);
+        // Typed dense arrays: fold raw element bytes.
+        if tc >= 2101u64 && tc <= 2110u64 {
+            let n: u64 = *(p as *const u64);
+            let w: i64 = if tc == 2101u64 || tc == 2105u64 { 1i64 }
+                else if tc == 2102u64 || tc == 2106u64 { 2i64 }
+                else if tc == 2103u64 || tc == 2107u64 || tc == 2109u64 { 4i64 }
+                else { 8i64 };
+            let d: i64 = (p as i64) + 16;
+            let elems: i64 = d + *(d as *const i64);
+            let mut h: u64 = fnv_mix_u64(fnv_mix_u64(fnv_init(), tc), n);
+            let bytes: i64 = (n as i64) * w;
+            let mut i: i64 = 0;
+            while i < bytes {
+                h = fnv_mix_byte(h, *((elems + i) as *const u8));
+                i = i + 1;
+            }
+            return h;
+        }
+        // Typed dense maps: XOR-fold (key, val) pairs (order-independent).
+        if tc >= 3101u64 && tc <= 3104u64 {
+            let n: i64 = *(p as *const i64);
+            let kw: i64 = if tc == 3101u64 || tc == 3102u64 { 4i64 } else { 8i64 };
+            let kf: i64 = (p as i64) + 16; let keys: i64 = kf + *(kf as *const i64);
+            let vf: i64 = (p as i64) + 24; let vals: i64 = vf + *(vf as *const i64);
+            let mut acc: u64 = 0u64;
+            let mut i: i64 = 0;
+            while i < n {
+                let key_i: i64 = if kw == 4 { *((keys + i * 4) as *const i32) as i64 }
+                                 else       { *((keys + i * 8) as *const i64) };
+                acc = acc ^ fnv_mix_u64(fnv_mix_u64(fnv_init(), key_i as u64),
+                                        writ_hash_d(wh_at(vals + i * 8), depth + 1i64));
+                i = i + 1;
+            }
+            return fnv_mix_u64(fnv_mix_u64(fnv_init(), tc), acc);
+        }
+        // TypedValue: fold the three fields.
+        if tc == 4115u64 {
+            let mut h: u64 = fnv_mix_u64(fnv_init(), tc);
+            let mut f: i64 = 0;
+            while f < 3 {
+                h = fnv_mix_u64(h, writ_hash_d(wh_at((p as i64) + f * 8), depth + 1i64));
+                f = f + 1;
+            }
+            return h;
+        }
+        // Tiny map (a type document, AST node): schema, then each present key and value.
+        if tc == W_TINYMAP {
+            let t: &WMap<Wu6, WAny> = &*(p as *const WMap<Wu6, WAny>);
+            let mut h: u64 = fnv_mix_u64(fnv_mix_u64(fnv_init(), tc), t.schema_type_code());
+            let mut k: u8 = 0u8;
+            while k < 52u8 {
+                if t.contains(k) { h = fnv_mix_u64(fnv_mix_u64(h, k as u64), writ_hash_d(t.get(k), depth + 1i64)); }
+                k = k + 1u8;
+            }
+            return h;
+        }
+        // Decimal: its value, not its spelling — trailing zeros of the coefficient go
+        // with the scale, so 1.0 and 1.00 (writ_equal) hash alike.
+        if tc == W_DECIMAL {
+            let d: &WDecimal = &*(p as *const WDecimal);
+            let mut c: u64 = d.coeff;
+            let mut s: u64 = (d.spec & 0xFFFu32) as u64;
+            let neg: u64 = if c != 0u64 && (d.spec >> 31u32) != 0u32 { 1u64 } else { 0u64 };
+            if c == 0u64 { s = 0u64; }
+            while c != 0u64 && s > 0u64 && c % 10u64 == 0u64 { c = c / 10u64; s = s - 1u64; }
+            return fnv_mix_u64(fnv_mix_u64(fnv_mix_u64(fnv_mix_u64(fnv_init(), tc), neg), c), s);
+        }
+        // Parameter: name and value.
+        if tc == W_PARAMETER {
+            return fnv_mix_u64(fnv_mix_u64(fnv_mix_u64(fnv_init(), tc), writ_hash_d(wh_at(p as i64), depth + 1i64)),
+                               writ_hash_d(wh_at((p as i64) + 8), depth + 1i64));
+        }
+        // Row: span, then each present column and its value.
+        if tc == W_ROW {
+            let r: &WRow = &*(p as *const WRow);
+            let mut h: u64 = fnv_mix_u64(fnv_mix_u64(fnv_init(), tc), r.span() as u64);
+            let mut c: i64 = 0i64;
+            while c < r.span() {
+                if r.contains(c) { h = fnv_mix_u64(fnv_mix_u64(h, c as u64), writ_hash_d(r.get(c), depth + 1i64)); }
+                c = c + 1i64;
+            }
+            return h;
+        }
+        return fnv_mix_u64(fnv_init(), tc);
+    }
+}
+
+// Materialize the at-rest WAny word at `slot_addr`.
+unsafe fn wh_at(slot_addr: i64) -> WAny {
+    let w: i64 = *(slot_addr as *const i64);
+    if w == 0i64 { return WAny::null(); }
+    if (w & 1i64) == 1i64 { return WAny::Pod(w as u64); }
+    return unsafe { WAny::ref_to((slot_addr + w) as *const u8) };
+}

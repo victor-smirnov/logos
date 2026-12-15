@@ -1,0 +1,49 @@
+exit: 6
+stdout:
+5
+drop 10
+opt end
+drop 50
+drop 11
+drop 12
+drop 21
+51
+box end
+drop 51
+drop 20
+drop 22
+drop 32
+inner end 30
+drop 56
+drop 30
+drop 31
+saw 1
+drop 1
+saw 10
+drop 10
+twice end
+drop 11
+drop 2
+drop 1
+1
+drop 60
+drop 60
+2
+drop 61
+drop 2
+drop 1
+drop 1
+drop 71
+drop 2
+nested end
+drop 70
+drop 2
+drop 1
+got 80
+drop 80
+drop 2
+drop 1
+drop 99
+boxed end
+drop 99
+drop 2

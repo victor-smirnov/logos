@@ -1,6 +1,6 @@
 // Logos project — https://github.com/victor-smirnov/logos
 //
-// mlir_gen_fn.cpp — malloc/free helpers, function type, forward declaration, function body.
+// mlir_gen_fn.cpp — heap helpers, function type, forward declaration, function body.
 
 #include "mlir_gen_impl.hpp"
 
@@ -9,41 +9,105 @@ namespace logos::compiler {
 using namespace lir;
 
 // ---------------------------------------------------------------------------
-// malloc / free helpers
+// Heap: ADR 0056 D3
 // ---------------------------------------------------------------------------
 
-void MLIRGenImpl::ensure_malloc_free(mlir::ModuleOp mod) {
-    if (declared_fn_names_.insert("malloc").second) {
-        auto fn_type = builder_.getFunctionType(
-            {builder_.getI64Type()}, {ptr_type()});
-        auto fn = mlir::func::FuncOp::create(loc_, "malloc", fn_type);
-        fn.setPrivate();
-        mod.push_back(fn);
-        mark_funcs_dirty();
-    }
-    if (declared_fn_names_.insert("free").second) {
-        auto fn_type = builder_.getFunctionType({ptr_type()}, {});
-        auto fn = mlir::func::FuncOp::create(loc_, "free", fn_type);
-        fn.setPrivate();
-        mod.push_back(fn);
-        mark_funcs_dirty();
-    }
+// rustc's declarations of `__rust_alloc` and kin: `allockind` (alloc 1, realloc 2, free 4, uninitialized 8,
+// zeroed 16, aligned 32), `allocsize` (argument << 32 | no count), `allocalign` / `allocptr` on the arguments.
+void MLIRGenImpl::mark_heap_shim_(mlir::func::FuncOp f) {
+    struct Shim { const char* name; int64_t kind; int ptr, align, size; };
+    static constexpr Shim kShims[] = {{"__logos_alloc", 41, -1, 1, 0}, {"__logos_alloc_zeroed", 49, -1, 1, 0},
+                                      {"__logos_dealloc", 4, 0, -1, -1}, {"__logos_realloc", 34, 0, 2, 3}};
+    auto it = std::find_if(std::begin(kShims), std::end(kShims), [&](const Shim& s) { return f.getSymName() == s.name; });
+    if (it == std::end(kShims) || !f.isDeclaration()) return;
+    auto unit = builder_.getUnitAttr();
+    auto kv = [&](llvm::StringRef k, llvm::StringRef v) { return builder_.getArrayAttr({builder_.getStringAttr(k), builder_.getStringAttr(v)}); };
+    llvm::SmallVector<mlir::Attribute> pt{builder_.getStringAttr("nounwind"), kv("allockind", std::to_string(it->kind)),
+                                          kv("alloc-family", "__logos_alloc")};
+    if (it->size >= 0) pt.push_back(kv("allocsize", std::to_string((uint64_t(it->size) << 32) | 0xFFFFFFFFu)));
+    f->setAttr("passthrough", builder_.getArrayAttr(pt));
+    if (it->ptr >= 0) f.setArgAttr(it->ptr, "llvm.allocptr", unit);
+    if (it->align >= 0) f.setArgAttr(it->align, "llvm.allocalign", unit);
+    if (f.getNumResults()) f.setResultAttr(0, "llvm.noalias", unit);
 }
 
-mlir::Value MLIRGenImpl::call_malloc(mlir::Value size) {
+void MLIRGenImpl::call_dealloc_(mlir::Value ptr, mlir::Value size, mlir::Value align) {
     auto mod = builder_.getBlock()->getParent()->getParentOfType<mlir::ModuleOp>();
-    auto malloc_fn = mod.lookupSymbol<mlir::func::FuncOp>("malloc");
-    if (!malloc_fn) return nullptr;
-    auto call = builder_.create<mlir::func::CallOp>(
-        loc_, malloc_fn, mlir::ValueRange{size});
-    return call.getResult(0);
+    auto fn = mod.lookupSymbol<mlir::func::FuncOp>("__logos_dealloc");
+    if (!fn) {
+        mlir::OpBuilder::InsertionGuard g(builder_);
+        builder_.setInsertionPointToEnd(mod.getBody());
+        auto i64 = builder_.getI64Type();
+        fn = builder_.create<mlir::func::FuncOp>(builder_.getUnknownLoc(), "__logos_dealloc",
+                                                 builder_.getFunctionType({ptr_type(), i64, i64}, {}));
+        fn.setPrivate();
+        declared_fn_names_.insert("__logos_dealloc");
+        mark_heap_shim_(fn);
+        mark_funcs_dirty();
+    }
+    builder_.create<mlir::func::CallOp>(loc_, fn, mlir::ValueRange{ptr, size, align});
 }
 
-void MLIRGenImpl::call_free(mlir::Value ptr) {
-    auto mod = builder_.getBlock()->getParent()->getParentOfType<mlir::ModuleOp>();
-    auto free_fn = mod.lookupSymbol<mlir::func::FuncOp>("free");
-    if (!free_fn) return;
-    builder_.create<mlir::func::CallOp>(loc_, free_fn, mlir::ValueRange{ptr});
+std::optional<std::pair<mlir::Value, mlir::Value>> MLIRGenImpl::size_align_of_val_(TypeRef t, mlir::Value meta, int depth) {
+    using K = LogosType::Kind;
+    auto i64t = builder_.getI64Type();
+    auto c = [&](int64_t n) -> mlir::Value { return builder_.create<mlir::arith::ConstantIntOp>(loc_, n, 64); };
+    auto up = [&](mlir::Value x, mlir::Value a) -> mlir::Value {   // (x + a - 1) & -a
+        auto am1 = builder_.create<mlir::arith::SubIOp>(loc_, a, c(1));
+        return builder_.create<mlir::arith::AndIOp>(loc_, builder_.create<mlir::arith::AddIOp>(loc_, x, am1),
+            builder_.create<mlir::arith::SubIOp>(loc_, c(0), a));
+    };
+    const K k = !t ? K::UnsizedDyn : depth < 32 ? t.kind() : K::Void;
+    if (k == K::UnsizedDyn) {
+        auto vt = builder_.create<mlir::LLVM::IntToPtrOp>(loc_, ptr_type(), meta);
+        auto slot = [&](int32_t s) -> mlir::Value {
+            llvm::SmallVector<mlir::LLVM::GEPArg> si{s};
+            return builder_.create<mlir::LLVM::PtrToIntOp>(loc_, i64t, builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(),
+                builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), ptr_type(), vt, si)));
+        };
+        return std::pair{slot(1), slot(2)};
+    }
+    if (is_len_pointee(t)) {
+        Layout el = seq_elem_of(t) ? layout_of(seq_elem_of(t)) : Layout{1, 1};
+        return std::pair<mlir::Value, mlir::Value>{builder_.create<mlir::arith::MulIOp>(loc_, meta, c(int64_t(el.size))),
+                                                   c(int64_t(el.align))};
+    }
+    // A struct: its sized prefix, then its tail at the tail's alignment, rounded to the whole's.
+    auto sv = struct_instance_(t);
+    if (!sv.valid() || sv.fields().empty()) return std::nullopt;
+    auto fs = sv.fields();
+    logos::compiler::layout::Agg prefix;
+    for (size_t f = 0; f + 1 < fs.size(); ++f) { Layout l = layout_of(TypeRef(fs[f].type(pool_impl()))); prefix.place({l.size, l.align}); }
+    auto tail = size_align_of_val_(TypeRef(fs.back().type(pool_impl())), meta, depth + 1);
+    if (!tail) return std::nullopt;
+    mlir::Value align = builder_.create<mlir::arith::MaxUIOp>(loc_, tail->second, c(int64_t(prefix.align())));
+    mlir::Value end = builder_.create<mlir::arith::AddIOp>(loc_, up(c(int64_t(prefix.next_offset({0, 1}))), tail->second),
+                                                           tail->first);
+    return std::pair{up(end, align), align};
+}
+
+// ADR 0053 R5b: a Box of a zero-sized value holds a dangling pointer, not a block; Rust frees only when
+// `size_of_val != 0`, with the layout it allocated (ADR 0056 D3).
+void MLIRGenImpl::free_box_block_(mlir::Value ptr, TypeRef t, mlir::Value meta) {
+    auto c = [&](int64_t n) -> mlir::Value { return builder_.create<mlir::arith::ConstantIntOp>(loc_, n, 64); };
+    if (!meta) {
+        if (Layout l = layout_of(t); l.size) call_dealloc_(ptr, c(int64_t(l.size)), c(int64_t(l.align)));
+        return;
+    }
+    if (meta.getType() == ptr_type()) meta = builder_.create<mlir::LLVM::PtrToIntOp>(loc_, builder_.getI64Type(), meta);
+    auto sa = size_align_of_val_(t, meta);
+    if (!sa) { bug_printf("free of a Box: no layout for `%s`", type_str(t).c_str()); return; }
+    auto nz = builder_.create<mlir::LLVM::ICmpOp>(loc_, mlir::LLVM::ICmpPredicate::ne, sa->first, c(0));
+    auto* region = builder_.getBlock()->getParent();
+    auto* free_blk = new mlir::Block();
+    auto* cont_blk = new mlir::Block();
+    region->push_back(free_blk);
+    region->push_back(cont_blk);
+    builder_.create<mlir::cf::CondBranchOp>(loc_, nz, free_blk, cont_blk);
+    builder_.setInsertionPointToStart(free_blk);
+    call_dealloc_(ptr, sa->first, sa->second);
+    builder_.create<mlir::cf::BranchOp>(loc_, cont_blk);
+    builder_.setInsertionPointToStart(cont_blk);
 }
 
 // Compute sizeof an LLVM struct type via GEP null trick.
@@ -78,6 +142,7 @@ mlir::Type MLIRGenImpl::ret_abi_type(TypeRef t) {
     if (is_anyval(t)) return builder_.getI32Type();
     switch (t.kind()) {
     case LogosType::Kind::Tuple:
+    case LogosType::Kind::Closure:   // ADR 0053 D1: the struct of its captures, by value
         return tuple_llvm_type(t);
     case LogosType::Kind::Struct:
     case LogosType::Kind::ZonedStruct: {
@@ -104,7 +169,7 @@ mlir::Type MLIRGenImpl::ret_abi_type(TypeRef t) {
         break;
     }
     // Reference return ABI from the RefRepr descriptor: dyn/slice/fat-zone
-    // return their 16B pair by value, thin/closure their 8B value pointer.
+    // return their 16B pair by value, thin refs their 8B value pointer.
     if (auto rk = ref_repr_of(t); rk != RefReprKind::NotARef)
         return repr_return_type(rk);
     return logos_to_mlir(t);
@@ -114,8 +179,23 @@ mlir::Type MLIRGenImpl::param_abi_type(TypeRef t) {
     if (!t) return nullptr;
     if (is_anyval(t)) return builder_.getI32Type();
     // Arrays, like structs, are passed by pointer to the caller's storage.
+    if (zero_width_param_(t)) return nullptr;
     if (t.kind() == LogosType::Kind::Array) return ptr_type();
     return logos_to_mlir(t);   // null: a zero-width param pushes no slot
+}
+
+bool MLIRGenImpl::zero_width_param_(TypeRef t) {
+    if (!t) return false;
+    const auto k = t.kind();
+    if (k == LogosType::Kind::Void) return true;
+    if (k != LogosType::Kind::Struct && k != LogosType::Kind::Tuple && k != LogosType::Kind::Array) return false;
+    std::unordered_set<std::string> seen;
+    return layout_of(t, seen).size == 0;
+}
+
+void MLIRGenImpl::bind_zero_width_param_(const std::string& pname, TypeRef ptype, uint32_t slot) {
+    if (ptype && ptype.kind() != LogosType::Kind::Void)
+        if (auto lt = logos_to_mlir(ptype)) bind_param(pname, ptype, create_entry_alloca(lt), slot);
 }
 
 MLIRGenImpl::FnSig MLIRGenImpl::fn_sig(const std::vector<TypeRef>& params, TypeRef ret,
@@ -134,19 +214,22 @@ MLIRGenImpl::FnSig MLIRGenImpl::fn_sig(const std::vector<TypeRef>& params, TypeR
 
 mlir::LLVM::LLVMFunctionType MLIRGenImpl::llvm_fn_type(const FnSig& sig) {
     mlir::Type r = sig.ret ? sig.ret : mlir::LLVM::LLVMVoidType::get(builder_.getContext());
+    if (sig.vararg)
+        return mlir::LLVM::LLVMFunctionType::get(
+            r, llvm::ArrayRef<mlir::Type>(sig.args).take_front(sig.n_fixed), /*isVarArg=*/true);
     return mlir::LLVM::LLVMFunctionType::get(r, sig.args, /*isVarArg=*/false);
 }
 
 MLIRGenImpl::FnSig MLIRGenImpl::callable_sig(TypeRef callee_t, unsigned leading_ptrs,
                                              TypeRef ret) {
     // Peel references/boxes down to the callable itself: `&F`, `&mut F`,
-    // `&dyn Fn(..)`, `Box<dyn Fn(..)>` all call through the same {fn, env}.
+    // `&dyn Fn(..)`, `Box<dyn Fn(..)>` all call with one signature.
     TypeRef c = callee_t;
     for (int guard = 0; c && guard < 8; ++guard) {
         auto k = c.kind();
         if ((k == LogosType::Kind::Ref || k == LogosType::Kind::MutRef ||
              k == LogosType::Kind::Ptr) && c.pointee()) { c = c.pointee(); continue; }
-        if (is_stdlib_box(c) && c.type_args().size() == 1) { c = c.type_args()[0]; continue; }
+        if (is_box(c)) { c = c.type_args()[0]; continue; }
         break;
     }
     if (c && (c.kind() == LogosType::Kind::Closure || c.kind() == LogosType::Kind::FnPtr ||
@@ -155,7 +238,9 @@ MLIRGenImpl::FnSig MLIRGenImpl::callable_sig(TypeRef callee_t, unsigned leading_
         // definition was lowered with after inference; the callee type's own
         // slot is the fallback.
         auto ps = c.closure_params();
-        return fn_sig(ps, ret ? ret : c.closure_ret(), leading_ptrs);
+        FnSig sig = fn_sig(ps, ret ? ret : c.closure_ret(), leading_ptrs);
+        if (c.c_variadic()) { sig.vararg = true; sig.n_fixed = sig.args.size(); }
+        return sig;
     }
     FnSig none;
     none.unknown = true;
@@ -165,6 +250,9 @@ MLIRGenImpl::FnSig MLIRGenImpl::callable_sig(TypeRef callee_t, unsigned leading_
 mlir::Value MLIRGenImpl::coerce_to_param_abi(mlir::Value v, mlir::Type abi,
                                              TypeRef param_t, TypeRef arg_t) {
     if (!v || !abi || v.getType() == abi) return v;
+    if (arg_t && arg_t.kind() == LogosType::Kind::FnItem && abi == ptr_type() &&
+        (!param_t || param_t.kind() == LogosType::Kind::FnPtr))
+        return fn_item_addr_(std::string(arg_t.struct_name()));   // the coercion sema left implicit
     if (abi == ptr_type()) {
         // A by-value aggregate (struct, tuple, array, tagged enum, fat pair)
         // param is passed as a pointer to storage: a VALUE argument is
@@ -235,6 +323,16 @@ MLIRGenImpl::FnSig MLIRGenImpl::indirect_sig(lir_view::ExprRef callee,
                                              const std::vector<lir_view::ExprRef>& arg_refs,
                                              TypeRef ret, unsigned leading_ptrs) {
     FnSig sig = callable_sig(callee ? callee.type(pool_impl()) : TypeRef(), leading_ptrs, ret);
+    if (!sig.unknown && sig.vararg && arg_refs.size() >= sig.params.size()) {
+        for (size_t i = sig.params.size(); i < arg_refs.size(); ++i) {
+            TypeRef at = arg_refs[i] ? arg_refs[i].type(pool_impl()) : TypeRef();
+            auto t = param_abi_type(at);
+            sig.params.push_back(at);
+            sig.arg_of_param.push_back(t ? (int)sig.args.size() : -1);
+            if (t) sig.args.push_back(t);
+        }
+        return sig;
+    }
     if (sig.unknown || sig.params.size() != arg_refs.size())
         sig = sig_from_args(arg_refs, ret, leading_ptrs);
     return sig;
@@ -298,7 +396,7 @@ mlir::FunctionType MLIRGenImpl::make_fn_type(lir_view::FunctionView fn) {
 //
 // Soundness gates (see project_rustc_parity_type_attrs / the audit roadmap):
 //   • Kind ∈ {Ref, MutRef} AND ref_repr_of == ThinPtr. This self-excludes raw
-//     *T / fn-ptr (wrong Kind) and every FAT repr (FatSlice/FatDyn/FatClosure/
+//     *T / fn-ptr (wrong Kind) and every FAT repr (FatCustomDst/FatDyn/
 //     FatZoneMut) whose ptr arg points at a 16B {data,meta} pair, not the
 //     pointee — so dereferenceable/align/noalias would be wrong there.
 //   • extern fns skipped: C-ABI boundary, we don't own the callee's aliasing.
@@ -328,7 +426,7 @@ mlir::FunctionType MLIRGenImpl::make_fn_type(lir_view::FunctionView fn) {
 //     landed the predicate right after 31b57f6a wrote the bullet and did not
 //     come back for it, and all 12 Atomic* types are `{ val: UnsafeCell<…> }`
 //     today (stdlib/lang/atomic/atomic.logos), as are Mutex/RwLock data
-//     (lcm/sync/sync.logos:49,124) and the Writ arena+root
+//     (lcm/rt/sync/sync.logos:49,124) and the Writ arena+root
 //     (lang/writ/container.logos:40,45). A comment describing a world that
 //     ended one commit later is not a caveat, it is a wrong answer that
 //     reads as a considered one — which is why the note stays here instead
@@ -532,7 +630,13 @@ void MLIRGenImpl::forward_declare(mlir::ModuleOp mod, lir_view::FunctionView fn,
     // module prefix here; free fns/extern unchanged). Symbol-identity uses below
     // key off `link`; only the diagnostic keeps the raw fn.name.
     const std::string link = link_name(fn);
-    if (!declared_fn_names_.insert(link).second) return;
+    if (!declared_fn_names_.insert(link).second) {
+        // ADR 0053 N7: a definition replaces the runtime's declaration of its symbol (`malloc`).
+        auto old = fn.is_extern() || is_binary_skip ? mlir::func::FuncOp{} : mod.lookupSymbol<mlir::func::FuncOp>(link);
+        if (!old || !old.isDeclaration()) return;
+        old.erase();
+    }
+    if (link != fn_name) link_of_name_.emplace(fn_name, link);
     if (fn.is_vararg()) {
         // Vararg extern fns use llvm.func (func dialect doesn't support varargs)
         llvm::SmallVector<mlir::Type> param_types;
@@ -554,25 +658,40 @@ void MLIRGenImpl::forward_declare(mlir::ModuleOp mod, lir_view::FunctionView fn,
     // Binary-skip and extern fns are declaration-only — set private at
     // creation time to avoid the separate setPrivate-by-name pass.
     if (fn.is_extern() || is_binary_skip) f.setPrivate();
+    // ADR 0050: a mono instance is defined by every module that instantiates it
+    // and no upstream has it (sibling group members do), so it is weak_odr,
+    // as C++ emits a template instance: one copy is kept at link and in the JIT.
+    else if (!fn.origin().empty())
+        f->setAttr("llvm.linkage", mlir::LLVM::LinkageAttr::get(builder_.getContext(), mlir::LLVM::Linkage::WeakODR));
+    else if (fn.fn_hints() & lir_schema::decl_keys::HintWeak)   // `#[linkage = "weak"]`
+        f->setAttr("llvm.linkage", mlir::LLVM::LinkageAttr::get(builder_.getContext(), mlir::LLVM::Linkage::Weak));
     apply_param_attrs(f, fn);
+    // ADR 0044 D1: the hints, and `noreturn` from a `!` return, on the definition and on every declaration.
+    {
+        namespace dk = lir_schema::decl_keys;
+        llvm::SmallVector<mlir::Attribute> pt;
+        const int64_t h = fn.fn_hints();
+        for (auto [bit, name] : {std::pair{dk::HintInline, "inlinehint"}, {dk::HintAlways, "alwaysinline"},
+                                 {dk::HintNever, "noinline"}, {dk::HintCold, "cold"}})
+            if (h & bit) pt.push_back(builder_.getStringAttr(name));
+        if (fn_ret && fn_ret.kind() == LogosType::Kind::Never) pt.push_back(builder_.getStringAttr("noreturn"));
+        if (!pt.empty()) f->setAttr("passthrough", builder_.getArrayAttr(pt));
+    }
+    if (fn.is_extern() || is_binary_skip) mark_heap_shim_(f);   // ADR 0056 D3
     mod.push_back(f);
+    declared_funcs_.emplace(link, f);
     mark_funcs_dirty();   // invalidate the canonical-resolution index
     // Record Logos-level param types for dyn coercion at call sites.
     std::vector<TypeRef> ptypes;
-    std::vector<bool> powning;
-    for (auto& p : fn.params()) { ptypes.push_back(p.type(fd_pool)); powning.push_back(p.owning_box_dyn()); }
+    for (auto& p : fn.params()) ptypes.push_back(p.type(fd_pool));
     // Module system: key the Logos-level param maps by BOTH the qualified link
     // name (the FuncOp's actual name) AND the bare fn.name. Bodies reference
     // BARE callees during emission (the canonical() bridge only fixes call names
     // post-hoc), so call-arg coercion (fn_param_types_.find(callee)) must hit on
     // the bare key too — else args are passed un-coerced (e.g. a by-value enum
     // word not spilled to its ptr param → operand type mismatch).
-    if (link != fn_name) {
-        fn_param_types_[fn_name] = ptypes;
-        fn_param_owning_box_dyn_[fn_name] = powning;
-    }
+    if (link != fn_name) fn_param_types_[fn_name] = ptypes;
     fn_param_types_[link] = std::move(ptypes);
-    fn_param_owning_box_dyn_[link] = std::move(powning);
 }
 
 // ---------------------------------------------------------------------------
@@ -589,7 +708,7 @@ void MLIRGenImpl::bind_param(const std::string& pname, TypeRef ptype, mlir::Valu
                              uint32_t slot) {
     scope_[pname] = arg;
     shadow_register_slot(slot, pname);
-    // Pointer-family params (`*mut`/`*const`/`&`/`&mut`): their SSA arg IS a
+    // Pointer-family params (`*mut`/`*const`/`&`/`&mut`/`fn`): their SSA arg IS a
     // pointer VALUE, so `&p` is the address of the param's own slot — record
     // them so EAddrOf spills (scalars are caught there by an SSA-type check;
     // aggregate by-value params arrive AS a pointer = the object address and
@@ -597,10 +716,13 @@ void MLIRGenImpl::bind_param(const std::string& pname, TypeRef ptype, mlir::Valu
     // by logos kind only (no MLIR-arg query — safe for zero-size/`!` params
     // that are elided from the signature). Ref/MutRef additionally rebind
     // for `&&mut T` write-through.
-    if (ptype) {
+    // A FAT pointer (`&[T]`, `&str`, a custom-DST pointer) arrives as the address of its
+    // {data, meta} pair, an aggregate: `&p` is that address, as a by-value struct's.
+    if (ptype && !fat_dst_(ptype)) {
         auto pk = ptype.kind();
+        // A fn pointer's arg is the code address: `&f` is its slot's, never the code's.
         if (pk == LogosType::Kind::Ptr || pk == LogosType::Kind::Ref ||
-            pk == LogosType::Kind::MutRef)
+            pk == LogosType::Kind::MutRef || pk == LogosType::Kind::FnPtr)
             ptr_family_param_.insert(pname);
         if (pk == LogosType::Kind::Ref || pk == LogosType::Kind::MutRef)
             ref_param_names_.insert(pname);
@@ -614,7 +736,7 @@ void MLIRGenImpl::bind_param(const std::string& pname, TypeRef ptype, mlir::Valu
     };
     if (ptype) {
         TypeRef pv{ptype};
-        if (is_ptr_kind(pv.kind()) && pv.pointee()) {
+        if (is_ptr_kind(pv.kind()) && pv.pointee() && !slice_pointee_of(pv)) {
             // For ptr-to-struct, the subscript stride must be
             // sizeof(struct), not sizeof(ptr) — `logos_to_mlir(Struct)`
             // collapses to ptr_type, so look up the struct's full LLVM
@@ -638,14 +760,14 @@ void MLIRGenImpl::bind_param(const std::string& pname, TypeRef ptype, mlir::Valu
             }
             if (!et) et = logos_to_mlir(pe);
             if (et) var_subscript_[pname] = et;
-        } else if (pv.kind() == LogosType::Kind::Slice && pv.elem()) {
-            // G162-2: a `&[T]` / `&mut [T]` slice param arrives as a
+        } else if (TypeRef pse = slice_pointee_of(pv) ? seq_elem_of(pv) : TypeRef{}) {
+            // G162-2: a `&[T]` / `&mut [T]` / `*const [T]` slice param arrives as a
             // pointer to the fat `{ptr, len}` descriptor. Indexed
             // read/write must deref field 0 to the data pointer first
             // (gen_index_write / EIndexRead consult var_slice_), then
             // stride by the element's SLOT type (a struct, tuple or enum
             // inline; a fat `&str`/`&[T]`/`&dyn` element its 16-byte pair).
-            if (auto et = place_slot_type(pv.elem())) var_slice_[pname] = et;
+            if (auto et = place_slot_type(pse)) var_slice_[pname] = et;
         } else if (pv.kind() == LogosType::Kind::Array && pv.elem()) {
             // Array params arrive as `ptr` (per make_fn_type). Without an
             // explicit subscript entry, gen_index_read's
@@ -683,13 +805,12 @@ void MLIRGenImpl::bind_param(const std::string& pname, TypeRef ptype, mlir::Valu
     if (ptype) {
         TypeRef pv{ptype};
         TypeRef trait_t;
-        if (pv.kind() == LogosType::Kind::TraitObject)
-            trait_t = pv;
+        if (TypeRef o = dyn_pointee_of(pv))
+            trait_t = o;
         else if ((pv.kind() == LogosType::Kind::Ref ||
                   pv.kind() == LogosType::Kind::MutRef ||
-                  pv.kind() == LogosType::Kind::Ptr) && pv.pointee() &&
-                 TypeRef(pv.pointee()).kind() == LogosType::Kind::TraitObject)
-            trait_t = pv.pointee();
+                  pv.kind() == LogosType::Kind::Ptr) && pv.pointee() && dyn_pointee_of(pv.pointee()))
+            trait_t = dyn_pointee_of(pv.pointee());
         if (trait_t) {
             var_dyn_trait_[pname] = std::string(TypeRef(trait_t).trait_name());
             // A `*const/*mut dyn Trait` PARAM holds the raw trait-object fat
@@ -707,7 +828,7 @@ void MLIRGenImpl::bind_param(const std::string& pname, TypeRef ptype, mlir::Valu
         if (pv.kind() == LogosType::Kind::Struct ||
             pv.kind() == LogosType::Kind::ZonedStruct)
             sname = mlir_struct_key(ptype);
-        else if (is_ptr_kind(pv.kind()) && pv.pointee() &&
+        else if (is_ptr_kind(pv.kind()) && pv.pointee() && !fat_dst_(pv) &&
                  (pv.pointee().kind() == LogosType::Kind::Struct ||
                   pv.pointee().kind() == LogosType::Kind::ZonedStruct))
             sname = mlir_struct_key(pv.pointee());
@@ -795,6 +916,7 @@ bool MLIRGenImpl::gen_function_body(mlir::func::FuncOp func, lir_view::FunctionV
     clear_var_shapes();
     shadow_slot_val_.clear();
     shadow_slot_of_val_.clear();
+    shadow_slot_shape_.clear();
     loop_stack_.clear();
 
     // Bind parameters. The SSA index comes from make_fn_type's recorded map, not
@@ -803,6 +925,7 @@ bool MLIRGenImpl::gen_function_body(mlir::func::FuncOp func, lir_view::FunctionV
     for (size_t i = 0; i < fn_params.size(); ++i) {
         auto& p = fn_params[i];
         int arg_i = arg_of_param ? (*arg_of_param)[i] : (int)i;
+        if (arg_i < 0) bind_zero_width_param_(std::string(p.name()), p.type(gfb_pool), p.slot());
         if (arg_i < 0 || (unsigned)arg_i >= entry->getNumArguments()) continue;
         bind_param(std::string(p.name()), p.type(gfb_pool),
                    entry->getArgument((unsigned)arg_i), p.slot());
@@ -813,10 +936,14 @@ bool MLIRGenImpl::gen_function_body(mlir::func::FuncOp func, lir_view::FunctionV
     // branches may remap).
     if (debug_info_ && di_subprogram_) {
         for (size_t i = 0; i < fn_params.size(); ++i) {
-            if (i >= entry->getNumArguments()) break;
+            // The same slot map as the binding above: a zero-width (`()`)
+            // param has no argument, and the ones after it are shifted.
+            int arg_i = arg_of_param ? (*arg_of_param)[i] : (int)i;
+            if (arg_i < 0) continue;
+            if ((unsigned)arg_i >= entry->getNumArguments()) break;
             emit_param_dbg_declare(std::string(fn_params[i].name()),
                                    fn_params[i].type(gfb_pool),
-                                   entry->getArgument(i), (unsigned)i + 1,
+                                   entry->getArgument((unsigned)arg_i), (unsigned)i + 1,
                                    di_scope_line_);
         }
     }

@@ -1,0 +1,15 @@
+// Closed squeue row iter_adapter_clone_debug_refused (tier 3),. The iterator adapters of logos.lang.iter are
+// Clone (at a Clone inner iterator / closure, as Rust's derive) and Debug in Rust's format (`Skip { iter: Map { iter: .. }, n: 1 }`,
+// the closure never shown). Was refused: "has no method 'clone'" on a `map`, "doesn't implement `Debug`" on a `skip`.
+// rustc 1.98.1 --edition 2021: prints `Skip { iter: Map { iter: IntoIter([1, 2, 3]) }, n: 1 }` and `12`, exit 3.
+package iter_adapter_clone_debug;
+use logos.std.fmt;
+use logos.mem.collections.vec;
+fn main() -> i32 {
+    let it = vec![1i64, 2, 3].into_iter().map(|x| x * 2);
+    let c = it.clone();
+    println!("{:?}", c.skip(1));
+    let s: i64 = it.sum();
+    println!("{}", s);
+    return 3;
+}

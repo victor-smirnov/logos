@@ -15,7 +15,7 @@ unsafe fn classify(d: &WritStatic) -> i32 {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: WritStatic = @{"kind": "error", "code": 404};
     let b: WritStatic = @{"kind": "error", "code": 500};
     let c: WritStatic = @{"kind": "ok"};
@@ -24,4 +24,4 @@ unsafe fn main() -> i32 {
     // 1 + 2 + 3 + 4 + 0 = 10
     return classify(&a) + classify(&b) + classify(&c)
          + classify(&d) + classify(&e);
-}
+} }

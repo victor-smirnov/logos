@@ -1,0 +1,1 @@
+operator '%': cannot calculate the remainder of `f64` divided by `{integer}` (E0277)

@@ -1,0 +1,6 @@
+// `#![deny(warnings)]` before an unknown lint name makes `unknown lint` an error, as rustc's.
+// rustc 1.98.1 --edition 2024: error: unknown lint: `bogus` (`#[deny(unknown_lints)]` implied by `#[deny(warnings)]`).
+#![deny(warnings)]
+#![allow(bogus)]
+package lint_unknown_lint_deny_warnings;
+fn main() -> i32 { return 0; }

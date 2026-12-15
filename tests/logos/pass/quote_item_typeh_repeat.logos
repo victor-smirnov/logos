@@ -1,0 +1,53 @@
+// ADR 0059 R2b: a Vec<TypeH> is a repetition source in a TYPE position of
+// quote_item!: `#(#t),*` splices each handle as a type tree, through the same
+// builder as a scalar `#ty`. Logos design (ADR 0059); the precedent is C++26
+// P2996 splicing a range of reflections, not Rust, which has no such feature.
+// Positions: a tuple type, generic arguments, fn parameters (beside a
+// Vec<Ident> cursor in the same group). Each spliced type is observed at RUN by
+// a trait whose impls differ per type (u8 -> 1, i16 -> 20, Key -> 300, i64 ->
+// 4000): a type spliced wrong, or in the wrong order, prints another number.
+// By hand, ts = [u8, i16, Key], ns = [a, b, c]:
+//   tup(7, 300, Key { a: 9 }) : (u8, i16, Key) -> tags 1 + 20 + 300 = 321;
+//   mk() : Tri<u8, i16, Key>  -> tags of .a .b .c = 321;
+//   the fields of mk() read back: 7 300 9.
+package quote_typeh.repeat;
+use logos.std.compiler.metaprog;
+use logos.mem.collections.vec;
+use logos.std.fmt;
+
+trait Tag { fn tag(&self) -> i64; }
+impl Tag for u8 { fn tag(&self) -> i64 { return 1; } }
+impl Tag for i16 { fn tag(&self) -> i64 { return 20; } }
+impl Tag for i64 { fn tag(&self) -> i64 { return 4000; } }
+struct Key { a: i64 }
+impl Tag for Key { fn tag(&self) -> i64 { return 300; } }
+struct Tri<A, B, C> { a: A, b: B, c: C }
+
+fn id(s: &str) -> Ident { return Ident::new(s); }
+
+#[metaprog_handler("tys")]
+fn tys_hook(t: u32) -> () {
+    let mut ts: Vec<TypeH> = Vec::<TypeH>::new();
+    ts.push(type_named("u8", t)); ts.push(type_named("i16", t)); ts.push(type_named("Key", t));
+    let mut ns: Vec<Ident> = Vec::<Ident>::new();
+    ns.push(id("a")); ns.push(id("b")); ns.push(id("c"));
+    let blob: QuoteItemBlob = quote_item! {
+        fn tup(#(#ns: #ts),*) -> (#(#ts),*) { return (a, b, c); }
+        fn mk() -> Tri<#(#ts),*> { return Tri { a: 7u8, b: 300i16, c: Key { a: 9 } }; }
+    };
+    unsafe { logos_emit_item_blob_subst(&blob); }
+    return;
+}
+
+#[tys]
+struct S {}
+
+fn main() -> i32 {
+    let t: (u8, i16, Key) = tup(7u8, 300i16, Key { a: 9 });
+    let m: Tri<u8, i16, Key> = mk();
+    println!("{} {}", t.0.tag() + t.1.tag() + t.2.tag(), m.a.tag() + m.b.tag() + m.c.tag());
+    let x: u8 = m.a;
+    let y: i16 = m.b;
+    println!("{} {} {}", x, y, m.c.a);
+    return 0;
+}

@@ -1,0 +1,4 @@
+// rustc refuses this (see the expected diagnostic); it was admitted.
+package extern_fn_param_pattern_fail;
+extern { fn foo((a,b): (i32,i32)) -> i32; }
+fn main() -> i32 { return 0; }

@@ -1,0 +1,7 @@
+// `==` over two `Box<S<dyn Tr>>`: `S<dyn Tr>` has no `PartialEq`; never an address compare (rustc 1.98.1: E0369). ADR 0055 R0.
+package dst_compare_no_impl_fail;
+trait Tr { fn get(&self) -> i64; }
+struct A { x: i64 }
+impl Tr for A { fn get(&self) -> i64 { self.x } }
+struct S<T: ?Sized> { tag: i64, t: T }
+fn main() { let a: Box<S<dyn Tr>> = Box::new(S { tag: 1, t: A { x: 1 } }); let e = a == a; }

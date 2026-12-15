@@ -1,0 +1,196 @@
+// deem_dml_ordered_map — ADR 0020 §4.3, first slice: DML statements over an
+// ordered_map. `insert into`, `delete from` and `update … set` are `deem`
+// bodies whose target is a `&mut` parameter; each checks its whole delta
+// before writing, so a refused statement leaves the map as it was. Checked
+// against a BTreeMap model after every statement: 300 inserts in scrambled
+// order, an insert naming a present key and one naming a key twice (both
+// refused), a delete by value, an update of values, an update that moves
+// keys, one that would land on a key it leaves alone (refused), a shift of
+// keys onto keys the same statement vacates, an insert from a rel, an
+// insert that reads its own target, a private statement, and a delete with
+// no predicate.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.std.wql.dml;
+use logos.mem.collections.vec;
+use logos.mem.collections.btree;
+use logos.lang.result;
+use logos.lang.option;
+use logos.mem.string;
+use logos.std.io;
+use logos.std.fmt;
+
+container Stock { kind ordered_map; entry { key: i64, val: i64 } measure max(key); }
+
+pub struct Arrival { pub sku: i64, pub qty: i64 }
+
+pub deem restock(t: &mut <typeof(Stock) as CtrFamily>::Handle, src: &[Arrival]) {
+    insert into t from src a select (a.sku, a.qty)
+}
+pub deem purge(t: &mut <typeof(Stock) as CtrFamily>::Handle, lo: i64) {
+    delete from t e where e.val < lo
+}
+pub deem bump(t: &mut <typeof(Stock) as CtrFamily>::Handle, k0: i64) {
+    update t e set val = e.val + 1 where e.key > k0
+}
+pub deem rekey(t: &mut <typeof(Stock) as CtrFamily>::Handle, lo: i64, hi: i64, d: i64) {
+    update t e set key = e.key + d where e.key >= lo && e.key <= hi
+}
+pub deem restock_big(t: &mut <typeof(Stock) as CtrFamily>::Handle, src: &[Arrival]) {
+    rel big(k: i64, q: i64) { from src a where a.qty > 50 select (a.sku + 5000, a.qty); }
+    insert into t from big b select (b.k, b.q)
+}
+pub deem copy_low(t: &mut <typeof(Stock) as CtrFamily>::Handle, hi: i64) {
+    insert into t from t e where e.key < hi select (e.key + 9000, e.val)
+}
+deem clear_all(t: &mut <typeof(Stock) as CtrFamily>::Handle) {
+    delete from t e
+}
+pub deem dump(t: &<typeof(Stock) as CtrFamily>::Handle) {
+    from t e select (e.key, e.val)
+}
+
+// The map equals the model, entry by entry, in key order.
+fn same(t: &<typeof(Stock) as CtrFamily>::Handle, m: &BTreeMap<i64, i64>) -> bool {
+    let rows: Vec<(i64, i64)> = match dump(t) { Result::Ok(v) => v, Result::Err(_e) => { return false; } };
+    if rows.len() != m.len() { return false; }
+    let mut it = m.iter();
+    let mut i: usize = 0;
+    while let Option::Some(e) = it.next() {
+        let r: (i64, i64) = rows.get(i);
+        if r.0 != *e.0 || r.1 != *e.1 { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn err_name(e: &DmlError) -> &'static str {
+    // Every refusal here is found before the first write (ADR 0042 §1).
+    if e.resolution.code() != 0u32 { return "not retry"; }
+    match &e.kind { DmlErrorKind::QueryFailed(_q) => "query", DmlErrorKind::KeyPresent => "key present", DmlErrorKind::KeyRepeated => "key repeated", DmlErrorKind::TooLarge => "too large", DmlErrorKind::Store(_s) => "store", DmlErrorKind::NoParent => "no parent", DmlErrorKind::HasChildren => "has children", DmlErrorKind::Create(_c) => "create" }
+}
+
+fn run_all() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut t = create_ctr::<typeof(Stock)>(&snap, 1u64).unwrap();
+    let mut m: BTreeMap<i64, i64> = BTreeMap::<i64, i64>::new();
+
+    // 300 rows, keys scrambled (a step coprime with 300), values that differ per key
+    let mut src: Vec<Arrival> = Vec::<Arrival>::new();
+    let mut i: i64 = 0i64;
+    while i < 300i64 {
+        let k: i64 = (i * 7i64) % 300i64;
+        let q: i64 = (k * 13i64) % 101i64;
+        src.push(Arrival { sku: k, qty: q });
+        m.insert(k, q);
+        i = i + 1i64;
+    }
+    match restock(&mut t, src.as_slice()) { Result::Ok(n) => { if n != 300u64 { return 10i32; } } Result::Err(_e) => { return 11i32; } }
+    if !same(&t, &m) { return 12i32; }
+    println!("insert: 300 rows");
+
+    // a present key refuses the whole statement, the absent keys beside it too
+    let mut one: Vec<Arrival> = Vec::<Arrival>::new();
+    one.push(Arrival { sku: 1000i64, qty: 1i64 });
+    one.push(Arrival { sku: 17i64, qty: 2i64 });
+    match restock(&mut t, one.as_slice()) { Result::Ok(_n) => { return 13i32; } Result::Err(e) => { println!("insert of a present key: {}", err_name(&e)); } }
+    if !same(&t, &m) { return 14i32; }
+    // a key written twice, both absent
+    let mut two: Vec<Arrival> = Vec::<Arrival>::new();
+    two.push(Arrival { sku: 2000i64, qty: 1i64 });
+    two.push(Arrival { sku: 2000i64, qty: 2i64 });
+    match restock(&mut t, two.as_slice()) { Result::Ok(_n) => { return 15i32; } Result::Err(e) => { println!("insert of a key twice: {}", err_name(&e)); } }
+    if !same(&t, &m) { return 16i32; }
+
+    // delete by value
+    let mut gone: Vec<i64> = Vec::<i64>::new();
+    let mut it = m.iter();
+    while let Option::Some(e) = it.next() { if *e.1 < 10i64 { gone.push(*e.0); } }
+    let mut g: usize = 0;
+    while g < gone.len() { m.remove(&gone[g]); g = g + 1; }
+    match purge(&mut t, 10i64) { Result::Ok(n) => { if n != gone.len() as u64 { return 17i32; } println!("delete: {} rows", n); } Result::Err(_e) => { return 18i32; } }
+    if !same(&t, &m) { return 19i32; }
+
+    // update values
+    let mut nb: u64 = 0u64;
+    let mut ub: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
+    let mut it2 = m.iter();
+    while let Option::Some(e) = it2.next() { if *e.0 > 250i64 { ub.push((*e.0, *e.1)); } }
+    let mut u: usize = 0;
+    while u < ub.len() { m.insert(ub[u].0, ub[u].1 + 1i64); nb = nb + 1u64; u = u + 1; }
+    match bump(&mut t, 250i64) { Result::Ok(n) => { if n != nb { return 20i32; } println!("update values: {} rows", n); } Result::Err(_e) => { return 21i32; } }
+    if !same(&t, &m) { return 22i32; }
+
+    // move keys 0..=9 that survived to 1000..=1009
+    let mut mv: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
+    let mut it3 = m.iter();
+    while let Option::Some(e) = it3.next() { if *e.0 <= 9i64 { mv.push((*e.0, *e.1)); } }
+    let mut x: usize = 0;
+    while x < mv.len() { m.remove(&mv[x].0); x = x + 1; }
+    x = 0;
+    while x < mv.len() { m.insert(mv[x].0 + 1000i64, mv[x].1); x = x + 1; }
+    match rekey(&mut t, 0i64, 9i64, 1000i64) { Result::Ok(n) => { if n != mv.len() as u64 { return 23i32; } println!("update keys: {} rows", n); } Result::Err(_e) => { return 24i32; } }
+    if !same(&t, &m) { return 25i32; }
+    if mv.len() < 3 { return 26i32; }
+
+    // the smallest moved key, shifted by one, lands on the next moved key,
+    // which this statement leaves alone: refused
+    let k0: i64 = mv[0].0 + 1000i64;
+    let k1: i64 = mv[1].0 + 1000i64;
+    match rekey(&mut t, k0, k0, k1 - k0) { Result::Ok(_n) => { return 27i32; } Result::Err(e) => { println!("update onto a kept key: {}", err_name(&e)); } }
+    if !same(&t, &m) { return 28i32; }
+    // every moved key shifted by the same step: each lands on a key the
+    // statement vacates or on a free one
+    let mut sh: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
+    let mut it4 = m.iter();
+    while let Option::Some(e) = it4.next() { if *e.0 >= 1000i64 && *e.0 <= 1009i64 { sh.push((*e.0, *e.1)); } }
+    let step: i64 = k1 - k0;
+    x = 0;
+    while x < sh.len() { m.remove(&sh[x].0); x = x + 1; }
+    x = 0;
+    while x < sh.len() { m.insert(sh[x].0 + step, sh[x].1); x = x + 1; }
+    match rekey(&mut t, 1000i64, 1009i64, step) { Result::Ok(n) => { if n != sh.len() as u64 { return 29i32; } println!("update keys onto vacated keys: {} rows", n); } Result::Err(_e) => { return 30i32; } }
+    if !same(&t, &m) { return 31i32; }
+
+    // insert from a rel
+    let mut nbig: u64 = 0u64;
+    let mut s: usize = 0;
+    while s < src.len() {
+        if src[s].qty > 50i64 { m.insert(src[s].sku + 5000i64, src[s].qty); nbig = nbig + 1u64; }
+        s = s + 1;
+    }
+    match restock_big(&mut t, src.as_slice()) { Result::Ok(n) => { if n != nbig { return 32i32; } println!("insert from a rel: {} rows", n); } Result::Err(_e) => { return 33i32; } }
+    if !same(&t, &m) { return 34i32; }
+
+    // an insert whose query reads its own target: the query runs before the write
+    let mut low: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
+    let mut it5 = m.iter();
+    while let Option::Some(e) = it5.next() { if *e.0 < 20i64 { low.push((*e.0 + 9000i64, *e.1)); } }
+    x = 0;
+    while x < low.len() { m.insert(low[x].0, low[x].1); x = x + 1; }
+    match copy_low(&mut t, 20i64) { Result::Ok(n) => { if n != low.len() as u64 { return 38i32; } println!("insert from the target: {} rows", n); } Result::Err(_e) => { return 39i32; } }
+    if !same(&t, &m) { return 40i32; }
+
+    // a private statement with no predicate deletes every row
+    let all: u64 = m.len() as u64;
+    match clear_all(&mut t) { Result::Ok(n) => { if n != all { return 35i32; } println!("delete everything: {} rows", n); } Result::Err(_e) => { return 36i32; } }
+    if t.size() != 0u64 { return 37i32; }
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 { return 0i32; }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL deem_dml_ordered_map: diagnostic code ");
+    msg.push_i64(code as i64);
+    eprintln_string(&msg);
+    return 1i32;
+}

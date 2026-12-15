@@ -26,7 +26,7 @@ add_custom_command(
             --emit-module ${PGL_PKG_MANIFEST}
             -o ${PGL_PKG_BIN}
     DEPENDS logosc ${PGL_PKG_MANIFEST} ${PGL_PKG_SRCS}
-            stdlib_binary stdlib_uring logos_rt logos_fibers
+            stdlib_binary ${LOGOS_STDLIB_ARCHIVES} stdlib_uring logos_rt logos_fibers
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building peg_gen_logos sub-package archive: libpeg_gen_logos_pkg.a"
 )
@@ -34,10 +34,7 @@ add_custom_target(peg_gen_logos_pkg_binary DEPENDS ${PGL_PKG_BIN})
 
 set(_pgl_link_archives
     ${PGL_PKG_BIN}
-    ${LOGOS_BUILD_LIB_DIR}/liblogos-lang.a
-    ${LOGOS_BUILD_LIB_DIR}/liblogos-mem.a
-    ${LOGOS_BUILD_LIB_DIR}/liblogos-lcm.a
-    ${LOGOS_BUILD_LIB_DIR}/liblogos-std.a
+    ${LOGOS_STDLIB_ARCHIVES}
     ${LOGOS_BUILD_LIB_DIR}/liblstdlib_fibers.a
     ${LOGOS_BUILD_LIB_DIR}/liblstdlib_rt.a)
 set(_pgl_extra_link_libs -lpthread -lm)
@@ -51,10 +48,10 @@ add_custom_command(
     OUTPUT ${PGL_OBJ}
     COMMAND $<TARGET_FILE:logosc>
         ${LOGOS_LIB_OPT}
-        -l ${PGL_PKG_BIN}
+        --extern peg_gen_logos=${PGL_PKG_BIN}
         ${PGL_SRC} -o ${PGL_OBJ}
     DEPENDS logosc ${PGL_SRC} ${PGL_PKG_BIN}
-            stdlib_binary stdlib_uring logos_rt logos_fibers
+            stdlib_binary ${LOGOS_STDLIB_ARCHIVES} stdlib_uring logos_rt logos_fibers
     COMMENT "logosc: tools/peg_gen_logos/main.logos"
 )
 
@@ -90,41 +87,21 @@ add_custom_target(peg_gen_logos_schema_test
     USES_TERMINAL
     COMMENT "peg_gen_logos schema-emission smoke test (make::<S>() typed IR construction)")
 
-# ── WQL / Trama frontend regeneration + behavior oracle (ADR 0012, Phase 4) ──
+# ── WQL / Trama frontend regeneration (ADR 0012, Phase 4) ──
 #
-# The generated EL + Trama parsers (stdlib/mem/wql/{el_parser,trama_parser}.logos)
+# The generated EL + Trama parsers (stdlib/mem/core/writ/{el_parser,trama_parser}.logos)
 # are CHECKED-IN source artifacts, compiled into liblogos-std by a normal build.
 # A normal `cmake --build` does NOT run the generator (no build cycle: peg_gen_logos
-# links liblogos-std). These two OPT-IN targets manage the offline lifecycle:
+# links liblogos-std). One OPT-IN target manages the offline lifecycle:
 #
 #   wql_peg_regen  — regenerate the committed parsers from grammars/{el,trama}.peg.
 #                    Run by hand after a grammar change; then rebuild + gate.
-#   wql_peg_oracle — parse an EL corpus through BOTH the generated parser and the
-#                    hand-written one and assert the SExpr IR is structurally
-#                    identical (node codes + operator ids + tree shape).
+#   The parsers' behavior is gated by writ_exerciser_el / writ_exerciser_trama:
+#   peg_gen_cpp's parsers from the same grammars must build byte-identical trees.
 add_custom_target(wql_peg_regen
     COMMAND ${CMAKE_COMMAND} -E env bash
             ${CMAKE_CURRENT_SOURCE_DIR}/wql_oracle/regen.sh
             ${CMAKE_BINARY_DIR}
     DEPENDS peg_gen_logos
     USES_TERMINAL
-    COMMENT "Regenerate committed WQL/Trama parsers (el.peg/trama.peg -> stdlib/mem/wql)")
-
-add_custom_target(wql_peg_oracle
-    COMMAND ${CMAKE_COMMAND} -E env bash
-            ${CMAKE_CURRENT_SOURCE_DIR}/wql_oracle/run.sh
-            ${CMAKE_BINARY_DIR}
-    DEPENDS logosc
-    USES_TERMINAL
-    COMMENT "WQL EL-parser behavior oracle (generated vs hand-written IR, structural)")
-
-# trama_peg_oracle — parse a Trama template corpus through BOTH the generated
-# trama_parser and the hand-written parser and assert the statement SEQUENCES are
-# equal (same kinds, same TEXT runs [T1], DEEP-EQUAL embedded EL SExpr [T2]).
-add_custom_target(trama_peg_oracle
-    COMMAND ${CMAKE_COMMAND} -E env bash
-            ${CMAKE_CURRENT_SOURCE_DIR}/wql_oracle/trama_run.sh
-            ${CMAKE_BINARY_DIR}
-    DEPENDS logosc
-    USES_TERMINAL
-    COMMENT "Trama parser behavior oracle (generated vs hand-written; text + embedded EL)")
+    COMMENT "Regenerate committed WQL/Trama parsers (el.peg/trama.peg -> stdlib/mem/core/writ + stdlib/mem/wql)")

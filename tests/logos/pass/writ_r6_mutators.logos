@@ -1,0 +1,47 @@
+// ADR 0062 R6: the Writ/C++ mutators Writ/Logos lacked — WArray::set, WArray::pop
+// (C++ pop_back), tiny-map remove — as Rust spells them: `v[i] = x`, `Vec::pop`,
+// `HashMap::remove` returning Option. Ref values (strings) make every shifted slot
+// re-anchor: a raw byte move would leave them resolving into unrelated memory.
+package writ_r6_mutators; use logos.lang.ops;
+use logos.std.fmt;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.array;
+use logos.lang.writ.wmap;
+use logos.lang.writ.wstring;
+use logos.mem.writ.stringify;
+use logos.lang.rc;
+use logos.mem.string;
+use logos.lang.str;
+
+fn s(h: &Writ, x: &str) -> WAny { return WAny::from(h.wstring(x)); }
+
+fn main() -> i32 {
+    let rc: Rc<Writ> = writ_rc(8192);
+    let h: &Writ = rc.deref();
+
+    let a: &mut WArray<WAny> = h.array(4i64);
+    a.push(s(h, "a")); a.push(s(h, "b")); a.push(s(h, "c"));
+    a.set(1i64, s(h, "B"));
+    println!("{}", stringify(WAny::from(&*a)).as_str());
+    match a.pop() {
+        Option::Some(v) => { println!("popped {}", stringify(v).as_str()); }
+        Option::None => { return 1; }
+    }
+    println!("{} len {}", stringify(WAny::from(&*a)).as_str(), a.len());
+    let _ = a.pop(); let _ = a.pop();
+    if a.pop().is_some() { return 2; }
+    println!("{}", stringify(WAny::from(&*a)).as_str());
+
+    let t: &mut WMap<Wu6, WAny> = h.tinymap(4i64);
+    t.set(0u8, s(h, "zero")); t.set(3u8, s(h, "three")); t.set(7u8, s(h, "seven"));
+    match t.remove(0u8) {
+        Option::Some(v) => { println!("removed {}", stringify(v).as_str()); }
+        Option::None => { return 3; }
+    }
+    if t.remove(0u8).is_some() { return 4; }
+    println!("{} size {}", stringify(WAny::from(&*t)).as_str(), t.size());
+    t.set(1u8, s(h, "one"));                   // the freed slot takes a new key
+    println!("{}", stringify(WAny::from(&*t)).as_str());
+    return 0;
+}

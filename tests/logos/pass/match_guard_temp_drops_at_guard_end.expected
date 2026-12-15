@@ -1,0 +1,6 @@
+guard 5
+drop 5
+guard 6
+drop 6
+arm2
+end

@@ -1,0 +1,10 @@
+package metajit_dyn_use;
+
+use metajit_dyn;
+
+extern fn printf(fmt: *const u8, ...) -> i32;
+
+fn main() -> i32 {
+    unsafe { printf("made=%lld\n".as_ptr(), made()); }
+    return 0i32;
+}

@@ -1,0 +1,7 @@
+// `#![no_main]` (Rust): `fn main` is no longer the entry point — the program supplies the C entry itself,
+// `#[no_mangle] extern "C" fn main`, as a no_main Rust program does; the Rust-ABI main checks do not apply.
+#![no_main]
+package no_main_custom_entry;
+fn helper() -> i32 { return 7; }
+#[no_mangle]
+pub extern "C" fn main() -> i32 { return helper() - 7; }

@@ -378,7 +378,7 @@ An unsized slice type (`[T]`, UNSIZED_SLICE_TYPE node) is permitted as a struct 
 
 ### `type.struct.non-null-niche` — non_null single-pointer wrapper yields Option niche
 
-A struct annotated `#[non_null]` wrapping a single non-null pointer makes `Option<T>` use the null-pointer value as the None niche (no discriminant overhead).
+A struct annotated `#[non_null]` wrapping a single non-null pointer, thin or fat, makes `Option<T>` use the null-pointer value as the None niche (no discriminant overhead).
 
 **Divergence:** A: #[non_null] attribute is a Logos addition mirroring Rust NonNull niche.
 
@@ -482,17 +482,15 @@ A `dyn Trait` type may carry zero or more trailing bounds `+ IDENT` (auto-trait 
 
 ### `type.dyn.auto-trait-and-lifetime-bounds` — dyn auto-trait and lifetime bounds
 
-In `dyn Trait<T,...> + Send + Sync + 'a`, type-args drive the TraitObject's type_args; `+ Send`/`+ Sync` set marker bits on the object; lifetime bounds (`+ 'a`, LIFETIME_PARAM) are recorded but not enforced and are excluded from the trait dispatch identity.
+In `dyn Trait<T,...> + Send + Sync + 'a`, type-args drive the TraitObject's type_args; `+ Send`/`+ Sync` set marker bits on the object; lifetime bounds (`+ 'a`, LIFETIME_PARAM) are recorded but not enforced and are excluded from the trait dispatch identity. An associated-type binding `dyn Trait<Out = T>` (Rust) binds the trait's associated types: with any given, all must be (E0191), each must name one (E0220), bounds are refused (E0229); `<dyn Trait<Out = T>>::Out` is `T`, and coercing a concrete type to it requires its own `Out` to be `T` (E0271).
 
 **Source:** `src/compiler/sema.cpp#L5966-L5998`, `src/compiler/sema.cpp#L6013-L6018`
 
-### `type.dyn.fn-family-is-closure` — dyn Fn/FnMut/FnOnce resolves to Closure
+### `type.dyn.fn-family-is-closure` — dyn Fn/FnMut/FnOnce is a trait object of the Fn traits
 
-`dyn Fn(P...) -> R`, `dyn FnMut(...)`, `dyn FnOnce(...)` resolve directly to the Closure type {fn_ptr, env_ptr}; there is no distinct Fn-trait-object vtable layer.
+`dyn Fn(P...) -> R`, `dyn FnMut(...)`, `dyn FnOnce(...)` resolve to the trait object (`TraitObject`; `UnsizedDyn` as a bare pointee) of the lang trait `Fn<P...>` / `FnMut<P...>` / `FnOnce<P...>` with the binding `Output = R` (`Output` is `FnOnce`'s), as Rust's `dyn Fn<(P...,), Output = R>`. Every handle of one (`&`, `&mut`, `*const`, `*mut`, `Box`, and the `inner` of `Rc`/`Arc`) is the 16-byte `{data, vtable}` pair; the vtable has Rust's header and the Fn-family methods (`layout.dyn.vtable-header-drop-size-align`). Closure literals, fn items and fn pointers are its implementors (`trait.closure.fn-family-auto-impl`); a call through the object goes through its vtable slot, and a `Box<dyn FnOnce>` is consumed by the call for every receiver form. `+ Send` / `+ Sync` are the object's bits, checked at the unsize as for any trait object. The id is historical: until ADR 0052 R5b the object was the closure pair.
 
-**Divergence:** A10
-
-**Source:** `src/compiler/sema.cpp#L5928-L5952`
+**Source:** `SemaChecker::resolve_type` (the Fn-family arm of the `dyn` resolver, `object_binding`), `Mono::fill_vtables_`
 
 ### `type.dyn.object-safety-required` — Forming &dyn Trait requires object safety
 
@@ -880,7 +878,7 @@ A custom-DST reference type's identity = (package, struct name, mutability, owni
 
 ### `type.identity.dyn-trait` — Trait-object identity = (owning kind, auto-traits, trait, type-args)
 
-A trait-object `dyn Trait<..>` identity = (owning kind {Borrow/Box/Rc/Arc} in const_val low byte, `+Send` bit 8, `+Sync` bit 9, trait name, trait type-args). `&dyn T` and `&dyn T + Send` are distinct types; the same trait behind Box vs Rc vs Arc are distinct.
+A trait-object `dyn Trait<..>` identity = (owning kind {Borrow/Box/Rc/Arc} in const_val low byte, `+Send` bit 8, `+Sync` bit 9, trait name, trait type-args, associated-type bindings). `&dyn T` and `&dyn T + Send` are distinct types; the same trait behind Box vs Rc vs Arc are distinct.
 
 **Source:** `src/compiler/sema.cpp#L884-L892`, `src/compiler/sema.cpp#L1032-L1035`
 
@@ -894,9 +892,9 @@ An enum type's structural identity mixes only a fixed ENUM shape tag; it does no
 
 ### `type.identity.fnitem-distinct` — Each function item is a distinct zero-sized type
 
-A function-item type's identity = (function symbol name, turbofish type-args, signature params, return). Two distinct functions with identical signatures get distinct fn-item types, and distinct instantiations of one generic function (even when the resulting fn-ptr signature collapses, e.g. unused type param) get distinct fn-item types.
+A function-item type's identity = (function symbol name, turbofish type-args, signature params, return). Two distinct functions with identical signatures get distinct fn-item types, and distinct instantiations of one generic function (even when the resulting fn-ptr signature collapses, e.g. unused type param) get distinct fn-item types. A generic fn named as a value (`gid::<i64>`, or inferred) is a fn item with its type arguments. A fn-item value is zero-sized (`{0, 1}`, as rustc); a call of it is a direct call of the item, and its address exists only where it coerces to a `fn` pointer, is cast, or fills a vtable slot (`coerce.fn.fnitem-to-fnptr`).
 
-**Source:** `src/compiler/sema.cpp#L874-L883`, `src/compiler/sema.cpp#L1023-L1031`
+**Source:** `src/compiler/sema.cpp#L874-L883`, `src/compiler/sema.cpp#L1023-L1031`, `LogosType::scalar_layout` (`include/logos/compiler/sema.hpp`), `MLIRGenImpl::fn_item_zst_` (`src/compiler/mlir_gen_impl.hpp`), `fn_item_addr_` (`src/compiler/mlir_gen_expr.cpp`)
 
 ### `type.identity.fnptr-abi` — Function-pointer identity = (ABI tag, params, return)
 
@@ -1175,9 +1173,9 @@ A type may not both implement Copy and Drop. An `impl Drop for X` blocks X from 
 
 ### `type.copy.field-kinds` — Copy field-type classification
 
-For auto-Copy, a field type counts as Copy iff it is: a primitive integer/float/bool/char/usize/isize; a raw pointer (`*const`/`*mut`); a shared reference (`&T`); a function pointer or fn-item; a payload-less enum (no variant carries a payload and the enum has no `impl Drop`); a non-owning slice (`&[T]`); a struct already classified Copy; or a tuple all of whose elements are Copy. A `&mut T` exclusive reference is NOT Copy (move-only). Owning slices `Box<[T]>`, arrays, closures, type-vars, trait-objects, and payload-bearing enums are not Copy.
+For a struct's auto-Copy, a field type counts as Copy iff it is: a primitive integer/float/bool/char/usize/isize; a raw pointer (`*const`/`*mut`); a shared reference (`&T`); a function pointer or fn-item; a payload-less enum (no variant carries a payload and the enum has no `impl Drop`); a non-owning slice (`&[T]`); a struct already classified Copy; or a tuple all of whose elements are Copy. A `&mut T` exclusive reference is NOT Copy (move-only). Owning slices `Box<[T]>`, arrays, closure-typed fields, type-vars, trait-objects, and payload-bearing enums block a struct's auto-Copy. A closure value itself is `Copy` / `Clone` iff every capture field is (`type.closure.fat-fn-env-repr`; a `&mut T` field makes it move-only), as rustc.
 
-**Source:** `src/compiler/sema.cpp#L2883-L2953`
+**Source:** `SemaChecker::compute_auto_copy_types` (`src/compiler/sema.cpp`), `Solver::builtin` (`src/compiler/obligation.cpp`)
 
 ### `type.copy.struct-structural-auto` — Structural auto-Copy for plain-data structs
 
@@ -1233,11 +1231,11 @@ A Struct/ZonedStruct, Tuple, Enum, or Array type requires drop iff it declares a
 
 **Source:** `src/compiler/mlir_gen_stmt.cpp#L485-L505`
 
-### `type.drop.closure-value-not-auto-dropped` — Closure value type is excluded from the generic recursive drop check
+### `type.drop.closure-value-not-auto-dropped` — A closure needs drop iff one of its capture fields does
 
-A `Closure` value type is never reported as needing drop by the generic recursive `value_needs_drop` check. A closure held as a struct field or iterator-adapter field is stored through one level of indirection (a pointer to the {fn, env} pair); treating it as an inline aggregate value in a generic recursive drop would misread the pointer bytes as the pair itself. Closure environment release is instead driven narrowly by the owning `Box<Closure>` release path.
+A `Closure` value type needs drop exactly when one of its capture fields does, as a tuple its elements: a by-reference capture never does, a by-value capture when its type does. Its drop glue is the struct's: the by-value fields in field (capture) order. It runs wherever the value is dropped (its binding's scope end, `drop(c)`, a consuming call, the drop of a struct, `Vec`, `Option` or `Box` holding it). The id is historical.
 
-**Source:** `src/compiler/mlir_gen_stmt.cpp#L506-L514`
+**Source:** `SemaChecker::has_droppable_fields` (`src/compiler/sema.cpp`), `MLIRGenImpl::value_needs_drop` / `gen_drop_value` (`src/compiler/mlir_gen_stmt.cpp`)
 
 ### `type.drop.copy-bounded-typevar-not-droppable` — Copy-bounded type-param is non-droppable
 
@@ -1245,11 +1243,11 @@ A generic type-param `T` with an explicit `Copy` bound is provably non-droppable
 
 **Source:** `src/compiler/sema.cpp#L2784-L2802`
 
-### `type.drop.move-closure-captures` — Captures moved into a move-closure still drop, at the closure binding's slot
+### `type.drop.move-closure-captures` — A capture moved into a closure drops with the closure
 
-A variable moved into a `move` closure remains use-after-move-checked, but its destructor still runs (the closure only borrows its storage): such captures drop at their owning closure binding's slot, in capture order, even if the binding's own drop was skipped — same-frame owners only. A `return` inside a closure body drops only the closure's own frames, never the enclosing function's captured locals.
+A place captured by value (`move`, or consumed in the body) is moved into the closure's field: the source is use-after-move-checked and does not drop it; the closure value owns it and drops it when the closure is dropped, wherever the value has gone. A partially moved variable (a precise capture `a.d` by value) drops its uncaptured rest at its own scope end. A `return` inside a closure body drops only the closure's own frames, never the enclosing function's locals.
 
-**Source:** `src/compiler/sema.cpp#L3205-L3240`, `src/compiler/sema.cpp#L3254-L3258`
+**Source:** `SemaChecker::lower_closure_expr` (`src/compiler/sema_expr.cpp`), `SemaChecker::has_droppable_fields` (`src/compiler/sema.cpp`)
 
 ### `type.drop.moved-out-fields-skipped` — Partially-moved fields are excluded from a value's drop
 
@@ -1657,29 +1655,23 @@ When `CFG` is not a type-param but resolves to a type alias bound to a WStaticLi
 
 ## Types · `closure`
 
-### `type.closure.fat-fn-env-repr` — Closures represent uniformly as a 16-byte {fn,env} fat pair
+### `type.closure.fat-fn-env-repr` — A closure value is the struct of its captures
 
-Every closure value (the `Closure` kind, which also covers `dyn Fn`/`FnMut`/`FnOnce`) has a FIXED 16-byte {fn-ptr, env-ptr} storage representation — not a per-closure anonymous capture struct sized by its captures. Stored inline in aggregates/arrays exactly like a Slice; a plain closure value elsewhere is a pointer to this 16-byte storage.
+A closure literal's value is an anonymous struct whose fields are its captures, in capture order, as Rust's: a by-reference capture is a `&T` / `&mut T` field, a by-value capture (`move`, or consumed in the body) the value, a precise place (`a.v.n`) its place's type. It is laid out by Logos's struct rule (declaration order, no reordering; ADR 0053 Q3), so it is as large as its fields: a capture-free closure is zero-sized (align 1), one `&i64` capture 8 bytes, a moved `String` 24. It is stored, copied, moved and dropped as any aggregate: inline in a struct, tuple, array, enum payload, `Vec` or `Box`. There is no `{fn, env}` pair, environment cell or heap environment. The id is historical (ADR 0053 D1).
 
-**Divergence:** A10
-
-**Source:** `src/compiler/mlir_gen_types.cpp#L111-L112`, `src/compiler/mlir_gen_types.cpp#L130`, `src/compiler/mlir_gen_types.cpp#L314-L321`, `src/compiler/mlir_gen_types.cpp#L468-L469`
+**Source:** `SemaChecker::sema_abi_layout` (`src/compiler/sema.cpp`), `Mono::mono_abi_layout` (`src/compiler/mono_clone.cpp`), `MLIRGenImpl::tuple_like_` / `tuple_llvm_type` (`src/compiler/mlir_gen_types.cpp`)
 
 ### `type.closure.syntax` — Closure type `|T,...| -> R`
 
-`|T1, T2, ...| -> R` is a closure type (parameter-type annotation position). `|| -> R` (zero-arg) is a distinct alternative because the lexer fuses `||` into one token.
+`|T1, T2, ...| -> R` parses in type position. `|| -> R` (zero-arg) is a distinct alternative because the lexer fuses `||` into one token. Sema refuses the type (`type.closure-type.params-ret`).
 
 **Source:** `tools/peg_gen_cpp/grammars/logos.peg#L1717-L1724`
 
 ### `type.closure.type` — Closure type
 
-`|T1, T2| -> R` is a closure type used in parameter annotations; the zero-arg form `|| -> R` is accepted (the `||` token is split).
+Each closure literal has its own type, unique per literal and per instance of its enclosing item (`fn g<A>` at `i64` and at `bool` gives two closure types): its identity is the literal's def-path (the enclosing item's symbol and the literal's index in it) with the parent's type arguments, and its captures are part of the type. Two literals with one signature are distinct types (E0308), and a generic fn over `F: Fn*` has one instance per closure type, which calls the body directly. The type is never written: `|T1, T2| -> R` (and the zero-arg `|| -> R`, the `||` token split) parses as a type and is refused by sema, as Rust has no such type (`type.closure-type.params-ret`); the signature sema synthesises for an Fn-family bound is a `Closure` type with no literal.
 
-**Divergence:** A6: Rust spells closures via Fn-family bounds; Logos has a dedicated `|..|->R` closure type syntax.
-
-A written `|..| -> R` states no Fn-family, and a slot of that type is callable through its place any number of times (nothing there consumes the callable), so it is read as `FnMut`: it takes an `Fn` or `FnMut` closure literal and refuses an `FnOnce` one (a literal whose body moves a capture out) — the `FnOnce` spellings are `impl FnOnce(..) -> R`, a `F: FnOnce(..) -> R` bound and `Box<dyn FnOnce(..) -> R>`, as in Rust (`tests/logos/fail/closure_field_fnonce_called_twice_double_free.logos`: an `FnOnce` literal stored in `f: || -> String` and called twice freed its capture twice).
-
-**Source:** `tools/peg_gen_cpp/grammars/logos.peg#L1657-L1664`
+**Source:** `tools/peg_gen_cpp/grammars/logos.peg#L1657-L1664`, `SemaChecker::resolve_type` (the `CLOSURE_TYPE` arm), `closure_def_path_` / `closure_parent_args_` (`src/compiler/sema_impl.hpp`), `mangle_type_for_name` (`src/compiler/sema.cpp`)
 
 
 ## Types · `closure-arg`
@@ -1693,11 +1685,11 @@ Each argument is lowered with a type hint derived from the corresponding method 
 
 ## Types · `closure-type`
 
-### `type.closure-type.params-ret` — Closure type literal
+### `type.closure-type.params-ret` — Closure type literal (refused)
 
-A closure type literal resolves to Closure with the listed parameter types and a return type defaulting to unit/void when absent.
+The written closure type `|T, ..| -> R` parses (the grammar is a superset of Rust's) and is refused, as in Rust, which has no such type: the diagnostic names `Box<dyn Fn(T, ..) -> R>`, `impl Fn(T, ..) -> R` and a generic `F: Fn(T, ..) -> R` (ADR 0052 D7).
 
-**Source:** `src/compiler/sema.cpp#L6067-L6082`
+**Source:** `SemaChecker::resolve_type`, the `CLOSURE_TYPE` arm
 
 
 ## Types · `impl-trait`
@@ -1932,9 +1924,9 @@ A pointee type (target of `&`/`*`/etc.) is one of: ref-type, array type, tuple t
 
 ### `type.ref-repr.thin-vs-fat-classification` — Reference SSA value is always thin; fat pair lives only in storage
 
-For every reference-like kind, the SSA/register VALUE type is uniformly a thin pointer — the fat {data,meta} pair (for Slice/Closure/TraitObject/DstRef) exists only in memory storage (a struct field, array element, or local slot), never as a register value; a plain reference value is a pointer TO that storage.
+For every reference-like kind, the SSA/register VALUE type is uniformly a thin pointer — the fat {data,meta} pair (for Slice/TraitObject/DstRef) exists only in memory storage (a struct field, array element, or local slot), never as a register value; a plain reference value is a pointer TO that storage. A closure is an aggregate, handled as a tuple is: its value is the address of its capture struct's storage.
 
-**Source:** `src/compiler/mlir_gen_types.cpp#L33-L38`, `src/compiler/mlir_gen_types.cpp#L448-L453`
+**Source:** `MLIRGenImpl::logos_to_mlir` (`src/compiler/mlir_gen_types.cpp`)
 
 
 ## Types · `paren`
@@ -2020,7 +2012,7 @@ If an `if` expression's result type is an unresolved integer literal and either 
 
 ### `type.let.floatlit-default-f64` — Unannotated float literal binding defaults to f64
 
-An unannotated let whose RHS is a float literal binds at type f64.
+An unannotated let whose RHS is a float literal binds at the literal's type: in a function body a `{float}` variable that a later use solves, f64 when nothing does (see `expr.litfloat.f32-vs-f64`).
 
 **Source:** `src/compiler/sema_stmt.cpp#L2203-L2207`
 
@@ -2064,25 +2056,25 @@ sizeof([T; N]) = N * sizeof(T) (no per-element padding beyond the element's own 
 
 **Source:** `src/compiler/mono_clone.cpp#L363-L364`
 
-### `layout.abi.fat-pointer-16` — Slices, closures, trait objects, and DST refs are 16-byte fat values
+### `layout.abi.fat-pointer-16` — Slices, trait objects and DST refs are 16-byte fat values
 
-A slice value, a closure, a trait object, and a DST reference each occupy 16 bytes (a two-word fat representation: data/pointer + metadata such as length, environment, or vtable).
+A slice value, a trait object handle and a DST reference each occupy 16 bytes (a two-word fat representation: data pointer + metadata, a length or a vtable). A closure is not a fat value: its size is its capture struct's (`type.closure.fat-fn-env-repr`).
 
-**Source:** `src/compiler/mono_clone.cpp#L362`
+**Source:** `Mono::mono_abi_layout` (`src/compiler/mono_clone.cpp`)
 
 ### `layout.abi.scalar-byte-sizes` — ABI byte sizes of scalar and pointer types
 
-ABI byte sizes: void=0; bool/u8/i8=1; i16/u16=2; i24/u24=3; i32/u32/f32/char/int-literal=4; i56/u56=7; i64/u64/f64/float-literal/usize/isize and all thin pointers (raw/ref/fn-ptr/fn-item/tagged-ptr)=8; i128/u128=16; fat values (slice/closure/trait-object/dst-ref)=16; unsized slice/dyn=0; unknown types default to pointer size 8.
+ABI byte sizes: void=0; bool/u8/i8=1; i16/u16=2; i24/u24=3; i32/u32/f32/char/int-literal=4; i56/u56=7; i64/u64/f64/float-literal/usize/isize and all thin pointers (raw/ref/fn-ptr/tagged-ptr)=8; a fn item=0; i128/u128=16; fat values (slice/trait-object/dst-ref)=16; unsized slice/dyn=0; a closure is the struct of its captures (0 when it captures nothing); unknown types default to pointer size 8.
 
-**Source:** `src/compiler/sema.cpp#L3862-L3883`, `src/compiler/sema.cpp#L3932`
+**Source:** `SemaChecker::sema_abi_layout`, `SemaChecker::sema_abi_byte_size` (`src/compiler/sema.cpp`)
 
 ### `layout.abi.scalar-sizes` — Scalar ABI byte sizes
 
-ABI size: void/never = 0; bool/u8/i8 = 1; i16/u16 = 2; i24/u24 = 3; i32/u32/f32/char = 4; i56/u56 = 7; i64/u64/f64/usize/isize/pointer/&/&mut/fnptr/fn-item/tagged-ptr = 8; i128/u128 = 16. The Writ-fabric widths I24/U24/I56/U56 occupy their narrow byte sizes (3 and 7).
+ABI size: void/never = 0; a fn item = 0; bool/u8/i8 = 1; i16/u16 = 2; i24/u24 = 3; i32/u32/f32/char = 4; i56/u56 = 7; i64/u64/f64/usize/isize/pointer/&/&mut/fnptr/tagged-ptr = 8; i128/u128 = 16. The Writ-fabric widths I24/U24/I56/U56 occupy their narrow byte sizes (3 and 7).
 
 **Divergence:** A11 (I24/U24/I56/U56 are Logos-only widths)
 
-**Source:** `src/compiler/mono_clone.cpp#L348-L361`
+**Source:** `LogosType::scalar_layout` (`include/logos/compiler/sema.hpp`), `Mono::mono_abi_layout` (`src/compiler/mono_clone.cpp`)
 
 
 ## Layout · `zero-size`
@@ -2120,38 +2112,38 @@ The target pointer width is 64 bits. `usize` has underlying integer kind u64 and
 
 ### `layout.non-null.option-nullptr-niche` — #[non_null] enables Option NullPtr niche
 
-A `#[non_null]` struct is a single 8-byte pointer wrapper whose pointer is guaranteed non-null (Box/Rc/Arc shape), letting `Option<ThisStruct>` use the NullPtr niche (None = null pointer, pointer-sized enum). It is an opt-in soundness contract asserted by the author.
+A `#[non_null]` struct is a pointer wrapper whose first word is never null: thin, 8 bytes (`Box<T>`, `Rc<T>`, `Arc<T>`, `Weak<T>`, `NonNull<T>` at a sized `T`), or fat, 16 bytes (`Rc<dyn Tr>`, `Weak<dyn Tr>`) (`lay::nonnull_wrapper_size`). `Option<ThisStruct>` uses that word as the NullPtr niche (None = null), so it has the struct's size: `Option<Weak<i64>>` and `Option<NonNull<i64>>` are 8, `Option<Weak<dyn Tr>>` 16, as rustc. `rc::Weak` and `sync::Weak` qualify because a dangling `Weak` holds the address `usize::MAX`, never null (`layout.rc.inner-struct-layout`). It is an opt-in soundness contract asserted by the author.
 
-**Source:** `src/compiler/sema_impl.hpp#L2481-L2487`
+**Source:** `lay::nonnull_wrapper_size`, `lay::arm_desc_of_kind` (`src/compiler/layout_law.hpp`)
 
 
 ## Layout · `fnptr`
 
 ### `layout.fnptr.bare-call-no-env` — Bare fn-ptr call passes no environment
 
-A bare function-pointer call `fn_ptr(args...)` (EFnPtrCall) invokes the callee with exactly the user arguments, no hidden environment operand. This is distinct from a closure call (EClosureCall), which loads {fn_ptr, env_ptr} from the closure value and prepends env_ptr to the argument list before the indirect call.
+A bare function-pointer call `fn_ptr(args...)` (EFnPtrCall) invokes the callee with exactly the user arguments, no hidden environment operand; a call of a fn-item value is a direct call of the item. A closure call (EClosureCall) is a direct call of the literal's body with the closure value as `self` (`layout.closure.fn-env-pair`).
 
 **Related:** `layout.closure.fn-env-pair`
 
-**Source:** `src/compiler/mlir_gen_expr.cpp#L4868-L4890`, `src/compiler/mlir_gen_expr.cpp#L4830-L4845`
+**Source:** `gen_expr_kind(EFnPtrCallView)`, `gen_expr_kind(EClosureCallView)` (`src/compiler/mlir_gen_expr.cpp`)
 
 
 ## Layout · `fat-ptr`
 
 ### `layout.fat-ptr.sixteen-byte` — Fat-pointer kinds are 16 bytes, 8-byte aligned
 
-Slice (incl. `str`), Closure, TraitObject (`dyn Trait`), and DstRef (custom-DST fat pointer) each have storage layout {16,8} — a two-word {data,meta} pair. Thin pointer-like kinds (Ptr/Ref/MutRef/FnPtr/TaggedPtr/Usize/Isize) are {8,8}.
+Slice (incl. `str`), TraitObject (`dyn Trait`), and DstRef (custom-DST fat pointer) each have storage layout {16,8} — a two-word {data,meta} pair. Thin pointer-like kinds (Ptr/Ref/MutRef/FnPtr/TaggedPtr/Usize/Isize) are {8,8}. A Closure is laid out as the struct of its captures, a FnItem as {0,1}.
 
-**Source:** `src/compiler/mlir_gen_types.cpp#L462-L469`, `src/compiler/mlir_gen_types.cpp#L296-L321`
+**Source:** `LogosType::scalar_layout` (`include/logos/compiler/sema.hpp`), `MLIRGenImpl::repr_storage_layout` (`src/compiler/mlir_gen_types.cpp`)
 
 
 ## Layout · `fatptr`
 
-### `layout.fatptr.assign-pair-copy` — Slice/Closure/TraitObject-valued assignment copies the full 16-byte fat pair
+### `layout.fatptr.assign-pair-copy` — Slice/TraitObject-valued assignment copies the full 16-byte fat pair
 
-Slice (`&[T]`), Closure, and TraitObject values are represented as a 16-byte `{data, len|vtable}` pair. Assigning such a value to a place of that type copies both words (memcpy of 16 bytes); a plain pointer store would leave the second word (len/vtable) stale.
+Slice (`&[T]`) and TraitObject values are represented as a 16-byte `{data, len|vtable}` pair. Assigning such a value to a place of that type copies both words (memcpy of 16 bytes); a plain pointer store would leave the second word (len/vtable) stale. A closure is assigned as the aggregate it is: its capture struct is copied by its size.
 
-**Source:** `src/compiler/mlir_gen_stmt.cpp#L2120-L2135`
+**Source:** `MLIRGenImpl::gen_assign` (`src/compiler/mlir_gen_stmt.cpp`)
 
 ### `layout.fatptr.return-by-value` — Already-fat-typed return values are returned by value as the 16-byte aggregate
 
@@ -2170,9 +2162,9 @@ Lowering a fat reference value (FatDyn/FatSlice/FatCustomDst, always a 16-byte {
 
 ### `layout.ref.fat-pointer-sixteen-bytes` — Fat reference layout
 
-Every fat reference — slice `&[T]`/`str`, trait object `&dyn Tr`, closure value, custom-DST ref, and zone-mut ref — is a two-word pair of {size=16, align=8}.
+Every fat reference — slice `&[T]`/`str`, trait object `&dyn Tr`, custom-DST ref, and zone-mut ref — is a two-word pair of {size=16, align=8}. A closure is not a fat reference (`type.closure.fat-fn-env-repr`).
 
-**Source:** `src/compiler/mlir_gen_types.cpp#L617-L621`, `src/compiler/mlir_gen_types.cpp#L632-L636`
+**Source:** `MLIRGenImpl::repr_storage_layout` (`src/compiler/mlir_gen_types.cpp`)
 
 ### `layout.ref.rel-offset-eight-bytes` — Relative-offset reference layout
 
@@ -2216,7 +2208,7 @@ A thin reference (plain `&T`/`&mut T`/`*T`/fn-ptr to a Sized pointee) occupies o
 
 ### `layout.ref.zone-mut-fat-pair` — &mut T to a zone_mut type carries its allocator as a fat reference
 
-A &mut T where T is a `#[zone_mut]` type has a 16-byte {data, zone=*mut Allocator} fat representation, returned by value like a slice fat pair; the allocator rides the &mut so grow-style methods reach it from &mut self.
+A &mut T where T is a `#[zone_mut]` type has a 16-byte {data, zone=*mut WritZone} fat representation, returned by value like a slice fat pair; the allocator rides the &mut so grow-style methods reach it from &mut self.
 
 **Divergence:** Logos addition: zone/allocator-carrying mutable reference, no Rust analogue.
 
@@ -2227,9 +2219,9 @@ A &mut T where T is a `#[zone_mut]` type has a 16-byte {data, zone=*mut Allocato
 
 ### `layout.refrepr.classification` — Reference-representation classes by type kind
 
-Every type classifies into exactly one reference-representation kind, by its OUTER kind: `Ptr`/`Ref`/`FnPtr`/`FnItem` -> ThinPtr; `Slice` -> FatSlice; `TraitObject` -> FatDyn; `Closure` -> FatClosure; `DstRef` -> ThinPtr if the pointee is `#[self_describing]`, else FatCustomDst; `MutRef` -> FatZoneMut if the pointee is a `Struct`/`ZonedStruct` flagged `zone_mut`, else ThinPtr; `Struct`/`ZonedStruct` -> RelOffset if flagged `rel_ptr`, else NotARef; all other kinds -> NotARef. A raw/safe pointer is always thin even when its pointee is unsized at the type level (e.g. `*const dyn` collapses to a thin ptr) -- classification is by the outer kind, not by pointee unsizedness.
+Every type classifies into exactly one reference-representation kind, by its OUTER kind: `Ptr`/`Ref`/`FnPtr` -> ThinPtr; `Slice` -> FatSlice; `TraitObject` -> FatDyn; `DstRef` -> ThinPtr if the pointee is `#[self_describing]`, else FatCustomDst; `MutRef` -> FatZoneMut if the pointee is a `Struct`/`ZonedStruct` flagged `zone_mut`, else ThinPtr; `Struct`/`ZonedStruct` -> RelOffset if flagged `rel_ptr`, else NotARef; all other kinds -> NotARef, among them a `Closure` (an aggregate, the struct of its captures) and a `FnItem` (zero-sized). Classification is by the outer kind, not by pointee unsizedness; a pointer to an unsized pointee never reaches it as `Ptr`/`Ref`, since sema resolves `*const dyn Tr` to a `TraitObject`, `*const [T]` to a `Slice` and `*const S<dyn Tr>` to a `DstRef` (`type.ptr.dyn-is-fat`, `type.ref.canonicalize-unsized-pointee`).
 
-**Source:** `src/compiler/mlir_gen_types.cpp#L622-L667`
+**Source:** `MLIRGenImpl::ref_repr_of`
 
 ### `layout.refrepr.dst-self-describing-thin` — `#[self_describing]` custom-DST reference is a thin 8-byte pointer
 
@@ -2239,7 +2231,7 @@ A `DstRef` to a `#[self_describing]` pointee is physically THIN: an 8-byte point
 
 ### `layout.refrepr.mut-ref-zone-fat` — `&mut T` to a zone-mut type is a fat {data,zone} pair
 
-`&mut T` where `T` is a struct/zoned-struct flagged `zone_mut` is a FAT reference carrying {data, zone=*mut Allocator} -- the mutable reference rides its Writ allocator so grow-methods can reach it from `&mut self`. Shared `&T`, `*T`, and `&mut T` to non-`zone_mut` types stay thin (a read path never grows the allocation).
+`&mut T` where `T` is a struct/zoned-struct flagged `zone_mut` is a FAT reference carrying {data, zone=*mut WritZone} -- the mutable reference rides its Writ allocator so grow-methods can reach it from `&mut self`. Shared `&T`, `*T`, and `&mut T` to non-`zone_mut` types stay thin (a read path never grows the allocation).
 
 **Source:** `src/compiler/mlir_gen_types.cpp#L631-L641`
 
@@ -2251,17 +2243,17 @@ A struct/zoned-struct flagged `rel_ptr` classifies as RelOffset: it is stored as
 
 **Source:** `src/compiler/mlir_gen_types.cpp#L655-L662`
 
-### `layout.refrepr.return-by-value-abi` — By-value return ABI differs between fat-materialized and pointer-only kinds
+### `layout.refrepr.return-by-value-abi` — By-value return ABI by storage width
 
-On return-by-value: FatDyn, FatSlice, and FatZoneMut are materialized as their full 16-byte storage pair in the caller's frame; FatClosure, FatCustomDst, ThinPtr, and RelOffset are returned as an 8-byte pointer/offset value (their storage, where fat, is not return-materialized).
+On return-by-value: FatDyn, FatSlice, FatZoneMut and FatCustomDst return their full 16-byte storage pair by value; ThinPtr and RelOffset return their 8-byte pointer/offset value. A closure returns as the aggregate it is.
 
-**Source:** `src/compiler/mlir_gen_types.cpp#L718-L735`
+**Source:** `MLIRGenImpl::repr_return_type`
 
 ### `layout.refrepr.storage-layout-sizes` — Storage {size,align} per reference-representation kind
 
-The in-field/in-element storage layout by representation kind is: ThinPtr = {8,8}; FatSlice/FatDyn/FatClosure/FatCustomDst/FatZoneMut = {16,8} (a fat pair); RelOffset = {8,8} (one `i64` offset); NotARef = {0,1} (no reference footprint).
+The in-field/in-element storage layout by representation kind is: ThinPtr = {8,8}; FatSlice/FatDyn/FatCustomDst/FatZoneMut = {16,8} (a fat pair); RelOffset = {8,8} (one `i64` offset); NotARef = {0,1} (no reference footprint).
 
-**Source:** `src/compiler/mlir_gen_types.cpp#L688-L716`
+**Source:** `MLIRGenImpl::repr_storage_layout` (`src/compiler/mlir_gen_types.cpp`)
 
 ### `layout.refrepr.unsized-pointee-not-ref` — Unsized pointee kinds (bare `[T]`, bare `dyn`) are not references
 
@@ -2286,13 +2278,13 @@ When computing a FIELD's reference representation (as opposed to a bare type's),
 
 ## Layout · `dstref`
 
-### `layout.dstref.fat-only-with-slice-tail` — Custom-DST reference is a 16-byte fat slot only with a literal slice tail
+### `layout.dstref.fat-only-with-slice-tail` — Custom-DST reference is a 16-byte fat slot unless #[self_describing]
 
-A custom-DST reference (&Foo/&mut Foo where Foo has a tail) is a 16-byte {data,len} fat pointer ONLY when the pointee has a literal `[T]` slice tail (len carried inline) and is not #[self_describing]. A `dyn`-tail DST ref or a #[self_describing] DST is physically THIN (8-byte pointer; tail length recovered in-band, e.g. sizeof(`Rc<dyn>`)==8) and is not copied as a 16-byte fat slot.
+A custom-DST reference (`&Foo`, `&mut Foo`, `*const Foo`, `*mut Foo`, `Box<Foo>`, the `inner` of `Rc<Foo>`/`Arc<Foo>`/`Weak<Foo>`) is a 16-byte `{data, meta}` fat pointer, stored and copied as its pair wherever it is stored (a local, a field, an element, an enum payload, a closure capture, a static): `meta` is the tail length for a `[T]` tail and the vtable for a `dyn` tail, also when the tail is reached through a nested struct (`Rc<S<dyn Tr>>`). `size_of::<Rc<dyn Tr>>()` and `size_of::<&S<dyn Tr>>()` are 16, as rustc. Only a `#[self_describing]` DST is physically thin (8-byte pointer; tail length recovered in-band). The id is historical: until ADR 0052 R3 a `dyn`-tail reference was stored as 8 bytes.
 
-**Divergence:** Logos custom-DST representation split (slice-tail fat vs dyn-tail/self-describing thin).
+**Divergence:** Logos `#[self_describing]` custom DST: its reference is thin.
 
-**Source:** `src/compiler/mlir_gen_stmt.cpp#L1330-L1351`
+**Source:** `MLIRGenImpl::ref_repr_of`, `MLIRGenImpl::fat_pair_value_`
 
 
 ## Layout · `slice`
@@ -2352,11 +2344,11 @@ Arrays are represented by a pointer to their storage. Assigning one array value 
 
 **Source:** `src/compiler/mlir_gen_stmt.cpp#L2136-L2149`
 
-### `layout.array.elem-inline-storage` — Struct/tuple/fat-typed elements are stored inline in array/slice/Vec buffers
+### `layout.array.elem-inline-storage` — Struct/tuple/closure/fat-typed elements are stored inline in array/slice/Vec buffers
 
-Struct- and tuple-typed elements of an array, slice, or Vec buffer are stored INLINE (the full aggregate embedded contiguously in the buffer), not as pointers to separately-allocated storage; TraitObject/Closure/Slice-typed elements are likewise stored inline as their 16-byte fat pair. Element iteration strides by the element's full in-buffer footprint accordingly (`sizeof` the struct/tuple/fat-pair), not by a collapsed pointer width.
+Struct-, tuple- and closure-typed elements of an array, slice, or Vec buffer are stored INLINE (the full aggregate embedded contiguously in the buffer), not as pointers to separately-allocated storage; TraitObject/Slice-typed elements are likewise stored inline as their 16-byte fat pair. Element iteration strides by the element's full in-buffer footprint accordingly (`sizeof` the struct/tuple/closure/fat-pair), not by a collapsed pointer width.
 
-**Source:** `src/compiler/mlir_gen_stmt.cpp#L2594-L2622`, `src/compiler/mlir_gen_stmt.cpp#L2745-L2769`
+**Source:** `MLIRGenImpl::place_slot_type` (`src/compiler/mlir_gen_expr.cpp`)
 
 ### `layout.array.element-stride` — Array element stride matches the element's full by-value layout
 
@@ -2364,11 +2356,11 @@ Struct- and tuple-typed elements of an array, slice, or Vec buffer are stored IN
 
 **Source:** `src/compiler/mlir_gen_types.cpp#L74-L121`, `src/compiler/mlir_gen_types.cpp#L472-L476`
 
-### `layout.array.inline-element-storage` — arrays and slice buffers store struct/tuple elements inline
+### `layout.array.inline-element-storage` — arrays and slice buffers store struct/tuple/closure elements inline
 
-Struct, zoned-struct, and tuple elements are stored inline by value in array and slice buffers (stride = sizeof(element)); iterating yields a pointer directly into the inline storage. Trait-object/closure/slice elements are stored as 16-byte fat pairs. Scalar elements are stored by their natural representation.
+Struct, zoned-struct, tuple and closure elements are stored inline by value in array and slice buffers (stride = sizeof(element)); iterating yields a pointer directly into the inline storage. Trait-object/slice elements are stored as 16-byte fat pairs. Scalar elements are stored by their natural representation.
 
-**Source:** `src/compiler/mlir_gen_stmt.cpp#L2451-L2468`, `src/compiler/mlir_gen_stmt.cpp#L2587-L2625`
+**Source:** `MLIRGenImpl::place_slot_type` (`src/compiler/mlir_gen_expr.cpp`)
 
 ### `layout.array.struct-elements-inline` — Arrays of structs store elements inline, not as pointers
 
@@ -2387,9 +2379,9 @@ An array type `[Struct; N]` — including when reached through a reference/point
 
 ### `layout.tuple.inline-aggregate-elements` — Tuple elements of struct/enum/slice/closure/dyn/tuple kind are embedded inline at full layout
 
-A tuple element is stored INLINE at its full by-value layout, matching the struct-field convention, for these element kinds: Struct/ZonedStruct (registered inline struct type), Enum (full {disc,payload} footprint), Slice (16-byte {ptr,len} fat pair, including `str` = `Slice<u8>`), Closure (16-byte {fn,env} pair), TraitObject/bare `&dyn` (16-byte {data,vtable} pair), and nested Tuple (its own aggregate, recursively). A `*mut dyn` (Ptr-to-TraitObject) is excluded from the dyn case and stays an 8-byte thin handle. `&(T,U)`/`&mut (T,U)`/`*(T,U)` typed as a tuple resolve through the pointee to the inner tuple's layout.
+A tuple element is stored INLINE at its full by-value layout, matching the struct-field convention, for these element kinds: Struct/ZonedStruct (registered inline struct type), Enum (full {disc,payload} footprint), Slice (16-byte {ptr,len} fat pair, including `str` = `Slice<u8>`), Closure (its capture struct; nothing for a capture-free closure), TraitObject/bare `&dyn` (16-byte {data,vtable} pair), and nested Tuple (its own aggregate, recursively). A raw `*const/*mut dyn` and a custom-DST reference are 16-byte pairs too (`size_of::<(i64, *const dyn Tr)>()` is 24, as rustc). `&(T,U)`/`&mut (T,U)`/`*(T,U)` typed as a tuple resolve through the pointee to the inner tuple's layout.
 
-**Source:** `src/compiler/mlir_gen_types.cpp#L961-L1015`
+**Source:** `MLIRGenImpl::tuple_llvm_type` (`src/compiler/mlir_gen_types.cpp`)
 
 ### `layout.tuple.inline-elements` — Tuple elements stored inline by value
 
@@ -2422,9 +2414,9 @@ Assigning a struct (or zoned-struct) value to a struct-typed place (`acc = src;`
 
 ### `layout.struct.field-fat-ref-inline-storage` — Fat-ref struct/enum field stored inline
 
-When a fat reference (slice, `dyn`/`Box<dyn>`, closure, custom-DST ref) is a payload field of an enum variant, it is stored inline as its full 16-byte fat pair, never collapsed to an 8-byte handle; thin refs keep the by-value 8-byte pointer.
+When a fat reference (slice, `dyn`/`Box<dyn>`, custom-DST ref) is a payload field of an enum variant, it is stored inline as its full 16-byte fat pair, never collapsed to an 8-byte handle; thin refs keep the by-value 8-byte pointer. A closure payload field is its capture struct, inline.
 
-**Source:** `src/compiler/mlir_gen_types.cpp#L680-L688`
+**Source:** `MLIRGenImpl::variant_payload_layout` (`src/compiler/mlir_gen_types.cpp`)
 
 ### `layout.struct.pointer-field-non-owning` — Pointer/reference fields do not own their pointee
 
@@ -2456,22 +2448,22 @@ A function returning a Struct, fixed-size array, or Enum type returns the aggreg
 
 ## Layout · `aggregate-member`
 
-### `layout.aggregate-member.indirect-fat-types` — Fat-typed aggregate members are stored as an 8-byte pointer
+### `layout.aggregate-member.indirect-fat-types` — Aggregate members are stored inline at their by-value layout
 
-As a struct field, tuple element, or enum-variant payload field: Slice/Closure/Tuple members are stored as an 8-byte pointer (not their by-value fat footprint); Struct/Enum/Array/bare-dyn members are stored inline (full aggregate layout); an AnyVal member is stored as i32.
+As a struct field, tuple element, or enum-variant payload field, every member is stored INLINE at its by-value layout (Rust layout): struct, enum, array, tuple and closure members at their full footprint (a closure's is its capture struct), and every fat pointer (slice / `str`, `&dyn` / `&mut dyn` / `*const dyn` / `Box<dyn>`, custom-DST reference) as its 16-byte pair. A struct `{ s: &[i64], d: &dyn Tr, p: *const dyn Tr, q: &S<dyn Tr> }` is 64 bytes, as rustc. The id is historical.
 
-**Source:** `src/compiler/mlir_gen_impl.hpp#L858-L863`
+**Source:** `MLIRGenImpl::aggregate_member_layout`
 
 
 ## Layout · `field`
 
 ### `layout.field.fat-ref-stored-inline` — Fat-reference struct fields are stored inline; read yields the slot address
 
-A struct field of slice, closure, custom-DST-reference, fat-zone-mut, or relative-offset representation is stored inline within the struct (a 16-byte fat pair for the always-fat subset), and a field read yields the address of that inline storage (materializing a relative offset to an absolute pointer where applicable), not a by-value load. A tuple-typed field likewise yields its inline slot address. A trait-object field is excluded and read by value.
+A struct field of slice, custom-DST-reference, fat-zone-mut, or relative-offset representation is stored inline within the struct (a 16-byte fat pair for the always-fat subset), and a field read yields the address of that inline storage (materializing a relative offset to an absolute pointer where applicable), not a by-value load. A tuple- or closure-typed field likewise yields its inline slot address. A trait-object field is excluded and read by value.
 
 **Related:** `layout.index.inline-aggregate-element`
 
-**Source:** `src/compiler/mlir_gen_expr.cpp#L2815-L2823`, `src/compiler/mlir_gen_expr.cpp#L2805-L2814`
+**Source:** `gen_expr_kind(EFieldReadView)` (`src/compiler/mlir_gen_expr.cpp`)
 
 ### `layout.field.inline-struct-store-by-value` — Inline (embedded) struct field is assigned by value
 
@@ -2498,18 +2490,18 @@ A struct field whose type is not an inline-fat/aggregate kind is read by loading
 
 ### `layout.field-align.unsized-tail` — Alignment of unsized tail fields
 
-Field alignment is min(byte_size,8) for sized fields (treating size-0 as align 1); an unsized `[T]` slice tail aligns to min(sizeof(T),8); an unsized `dyn` tail aligns to 8 (pointer width).
+Field alignment is min(byte_size,8) for sized fields (treating size-0 as align 1); an unsized `[T]` slice tail aligns to min(sizeof(T),8); an unsized `dyn` tail has no static alignment: its offset is rounded to the vtable's align at run time (`layout.dst.prefix-field-offset`).
 
-**Source:** `src/compiler/sema_expr.cpp#L17666-L17675`
+**Source:** `src/compiler/sema_expr.cpp#L17666-L17675`, `LirBuilder::dyn_tail_addr`
 
 
 ## Layout · `field-index`
 
 ### `layout.field-index.element-stride-inline-footprint` — Indexing a pointer-typed field strides by the element's inline footprint
 
-When indexing through a pointer-valued struct field (the stored pointer is loaded first), address computation strides by the element's inline slot footprint: the concrete struct's aggregate size for struct elements and 16 bytes for fat-pointer (dyn/closure/slice) elements, not the collapsed 8-byte pointer size.
+When indexing through a pointer-valued struct field (the stored pointer is loaded first), address computation strides by the element's inline slot footprint: the concrete aggregate size for struct, tuple and closure elements and 16 bytes for fat-pointer (dyn/slice) elements, not the collapsed 8-byte pointer size.
 
-**Source:** `src/compiler/mlir_gen_stmt.cpp#L3169-L3183`
+**Source:** `MLIRGenImpl::gen_index_write` (`src/compiler/mlir_gen_stmt.cpp`), `MLIRGenImpl::place_slot_type` (`src/compiler/mlir_gen_expr.cpp`)
 
 
 ## Layout · `enum`
@@ -2642,19 +2634,19 @@ For a niche-packed enum shaped like `Option<&T>` (one nullary variant + one poin
 
 ### `layout.enum.niche-nullptr` — Null-pointer niche optimization for `Option<&T>`-shape enums
 
-A two-variant enum where one variant is fieldless and the other holds a single non-null pointer field is laid out with NO separate discriminant: it is just the 8-byte pointer word. Null (0) encodes the fieldless variant (none_disc); any non-null value encodes the pointer variant (some_disc). Hence sizeof(`Option<&T>`) == sizeof(&T) == 8.
+A two-variant enum where one variant is fieldless and the other holds a single non-null pointer field is laid out with NO separate discriminant: it is just the 8-byte pointer word. Null (0) encodes the fieldless variant (none_disc); any non-null value encodes the pointer variant (some_disc). Hence sizeof(`Option<&T>`) == sizeof(&T) == 8. A fat pointer with a never-null word gives the same shape at 16 bytes (`layout.enum.niche-fat-pointer`).
 
-**Related:** `layout.enum.niche-lowbit`
+**Related:** `layout.enum.niche-lowbit`, `layout.enum.niche-fat-pointer`
 
 **Source:** `src/compiler/mlir_gen_impl.hpp#L88-L98`, `src/compiler/mlir_gen_impl.hpp#L103-L107`
 
-### `layout.enum.niche-nullptr-nonnull-wrapper` — Null-pointer niche for #[non_null] 8-byte wrapper
+### `layout.enum.niche-nullptr-nonnull-wrapper` — Null-pointer niche for a #[non_null] pointer wrapper
 
-The null-pointer niche also applies when the single-field variant's field is a `#[non_null]` struct that is exactly an 8-byte pointer wrapper (Box/Rc/Arc-shape), whose invariant guarantees offset-0 is non-zero.
+The null-pointer niche also applies when the single-field variant's field is a `#[non_null]` struct that is a thin (8-byte) or fat (16-byte: `Rc<dyn Tr>`, `Weak<dyn Tr>`) pointer wrapper (Box/Rc/Arc/Weak/NonNull shape), whose invariant guarantees offset-0 is non-zero.
 
 **Divergence:** Logos `#[non_null]` attribute exposes Rust's NonNull niche to user wrapper types.
 
-**Source:** `src/compiler/mlir_gen_types.cpp#L769-L795`
+**Source:** `src/compiler/mlir_gen_types.cpp#L769-L795`, `lay::nonnull_wrapper_size`
 
 ### `layout.enum.niche-nullptr-ref` — Null-pointer niche for `Option<&T>`-shape
 
@@ -2665,6 +2657,14 @@ enum Option<&T> { None, Some(&T) }  // sizeof == 8
 ```
 
 **Source:** `src/compiler/mlir_gen_types.cpp#L761-L795`
+
+### `layout.enum.niche-fat-pointer` — `Option` of a fat pointer is 16 bytes
+
+In the two-variant fieldless + single-field shape, a fat-pointer payload supplies the niche word: the data half (offset 0) of a non-raw `&`/`&mut`/`Box`/`Rc`/`Arc` of `dyn Tr` or `dyn Fn*`, of `[T]`, of `str`, of a custom DST; the vtable half (offset 8) of a raw `*const/*mut dyn Tr` and of a raw pointer to a custom DST whose tail is `dyn`. `None` is a null in that word, so the enum is 16 bytes: `Option<&[T]>`, `Option<&str>`, `Option<Box<[T]>>`, `Option<Box<dyn Tr>>`, `Option<Box<dyn Fn(A) -> R>>`, `Option<&S<dyn Tr>>`, `Option<*const dyn Tr>`, `Option<*const S<dyn Tr>>` are 16, as rustc. A raw slice or raw slice-tail DST pointer may be null in both halves and keeps its tag: `Option<*const [T]>` is 24. An empty slice or `str` holds a dangling non-null data pointer (`str_from_raw` / `slice_from_raw` substitute the element alignment for a null pointer, as Rust's `String::new` / `Vec::new`), so `Some` of it stays `Some`. The three layout engines ask the one predicate.
+
+**Related:** `layout.enum.niche-nullptr`, `layout.non-null.option-nullptr-niche`
+
+**Source:** `lay::nonnull_fat_word`, `lay::arm_desc_of_kind` (`src/compiler/layout_law.hpp`)
 
 ### `layout.enum.niche-packed-no-disc` — Niche-packed tagged enum has no discriminant word
 
@@ -2682,13 +2682,13 @@ In a `#[zoned2]` enum, the low-bit niche additionally accepts a raw `*T` pointer
 
 ### `layout.enum.null-pointer-niche` — Two-variant enum with one fieldless + one single-non-null-pointer variant is pointer-sized
 
-An enum with exactly two variants, one fieldless (the niche/`none` arm) and one carrying a single payload field of reference kind `&T`/`&mut T` (guaranteed non-null), is laid out with NO separate discriminant word: the discriminant is encoded as null (none arm) vs non-null (some arm) in that single pointer field at offset 0, so the whole enum is pointer-sized (e.g. `size_of::<Option<&T>>() == size_of::<&T>()`).
+An enum with exactly two variants, one fieldless (the niche/`none` arm) and one carrying a single payload field of reference kind `&T`/`&mut T` (guaranteed non-null), is laid out with NO separate discriminant word: the discriminant is encoded as null (none arm) vs non-null (some arm) in that single pointer field at offset 0, so the whole enum is pointer-sized (e.g. `size_of::<Option<&T>>() == size_of::<&T>()`). A fat-pointer payload is laid out the same way over its never-null word (`layout.enum.niche-fat-pointer`).
 
 **Source:** `src/compiler/mlir_gen_types.cpp#L830-L868`
 
-### `layout.enum.null-pointer-niche-nonnull-wrapper` — A `#[non_null]` single-8-byte-pointer wrapper struct also qualifies for the null-pointer niche
+### `layout.enum.null-pointer-niche-nonnull-wrapper` — A `#[non_null]` pointer wrapper struct (8 or 16 bytes) also qualifies for the null-pointer niche
 
-In the two-variant fieldless+single-field niche shape, the single payload field also qualifies for the null-pointer niche when its type is a struct/zoned-struct flagged `non_null` whose total ABI byte size is exactly 8 (a Box/Rc/Arc-style single-pointer wrapper) -- its type invariant guarantees the pointer at offset 0 is never zero, so the same null-vs-non-null discriminant encoding applies.
+In the two-variant fieldless+single-field niche shape, the single payload field also qualifies for the null-pointer niche when its type is a struct/zoned-struct flagged `non_null` whose total ABI byte size is 8 or 16 (`lay::nonnull_wrapper_size`: a thin Box/Rc/Arc/Weak/NonNull, or a fat `Rc<dyn Tr>` / `Weak<dyn Tr>`) -- its type invariant guarantees the pointer at offset 0 is never zero, so the same null-vs-non-null discriminant encoding applies.
 
 **Divergence:** A6
 
@@ -2696,15 +2696,15 @@ In the two-variant fieldless+single-field niche shape, the single payload field 
 
 ### `layout.enum.payload-by-value` — Enum payload members stored by value
 
-Enum variant payload members are laid out by value: each member contributes its full by-value layout (e.g. `Option<&[u8]>` payload = the 16-byte slice fat pair), unlike struct/tuple fields which may store a slice/closure/tuple as an 8-byte ptr.
+Enum variant payload members are laid out by value: each member contributes its full by-value layout (e.g. `Option<&[u8]>` payload = the 16-byte slice fat pair; the enum is 16 bytes too, `layout.enum.niche-fat-pointer`; a closure payload its capture struct), as struct and tuple fields are (`layout.aggregate-member.indirect-fat-types`).
 
-**Source:** `src/compiler/mlir_gen_types.cpp#L707-L720`
+**Source:** `MLIRGenImpl::variant_payload_layout` (`src/compiler/mlir_gen_types.cpp`)
 
 ### `layout.enum.payload-fat-ref-inline` — A fat-reference-typed enum payload field is stored inline as its full fat pair
 
-An enum variant payload field whose type has a fat reference representation (`&dyn`/`dyn`, slice, closure, or a fat custom-DST ref) is stored INLINE in the variant payload as its full 16-byte fat storage pair, not collapsed to an 8-byte pointer -- so the payload carries no heap handle and requires no separate free/leak-avoidance. Thin reference kinds (ptr/ref/fn) keep their ordinary by-value pointer representation in the payload.
+An enum variant payload field whose type has a fat reference representation (`&dyn`/`dyn`, slice, or a fat custom-DST ref) is stored INLINE in the variant payload as its full 16-byte fat storage pair, not collapsed to an 8-byte pointer -- so the payload carries no heap handle and requires no separate free/leak-avoidance. A closure payload is its capture struct, inline. Thin reference kinds (ptr/ref/fn) keep their ordinary by-value pointer representation in the payload.
 
-**Source:** `src/compiler/mlir_gen_types.cpp#L737-L775`, `src/compiler/mlir_gen_types.cpp#L755-L763`
+**Source:** `MLIRGenImpl::variant_payload_layout` (`src/compiler/mlir_gen_types.cpp`)
 
 ### `layout.enum.payload-inline-struct-tuple-enum` — Struct/tuple/nested-enum-typed enum payload fields embed their full ABI footprint
 
@@ -2726,11 +2726,11 @@ A tagged enum's payload byte size is the maximum payload size over all variants,
 
 **Source:** `src/compiler/mlir_gen_types.cpp#L737-L754`
 
-### `layout.enum.return-by-value-pair` — dyn/slice/zone-mut returned by 16B value
+### `layout.enum.return-by-value-pair` — dyn/slice/zone-mut/custom-DST returned by 16B value
 
-When returned by value, a trait object, slice, or zone-mut fat reference is materialized as its full 16-byte storage pair in the caller's frame; closure, custom-DST, thin, and rel-offset references are returned as their 8-byte value (pointer/word).
+When returned by value, a trait object, slice, zone-mut or custom-DST fat reference is materialized as its full 16-byte storage pair in the caller's frame; thin and rel-offset references are returned as their 8-byte value (pointer/word). A closure is returned as the aggregate it is.
 
-**Source:** `src/compiler/mlir_gen_types.cpp#L643-L659`
+**Source:** `MLIRGenImpl::repr_return_type` (`src/compiler/mlir_gen_types.cpp`)
 
 ### `layout.enum.tagged-disc-i32` — Non-niche enum layout is {i32 disc, payload}
 
@@ -2854,7 +2854,7 @@ A trait object value (`dyn Tr`) is the pair {data_ptr, vtable_ptr}; a `&dyn` val
 
 ### `layout.dyn.fat-pair-16-byte` — Trait object is a 16-byte {data, vtable} fat pair
 
-A trait object (`dyn Trait`) has value representation as a 16-byte fat pair {data_ptr, vtable_ptr}. `&dyn`/`&mut dyn` are this value-fat-pair on the stack; an owning trait object (`Box<dyn>`, *const/*mut dyn) is held via an 8-byte heap handle to such a 16-byte pair.
+A trait object (`dyn Trait`, `dyn Fn*` included) has value representation as a 16-byte fat pair {data_ptr, vtable_ptr}. Every handle is this pair: `&dyn`, `&mut dyn`, `*const/*mut dyn` and the owning `Box<dyn>` (16 bytes each, as rustc); `Rc<dyn>` / `Arc<dyn>` / `Weak<dyn>` hold it as their `inner` (`{block, vtable}`).
 
 **Related:** `layout.dyn.box-dyn-collapses-to-trait-object`
 
@@ -2940,13 +2940,13 @@ After a trait's method slots, one stored super-vtable-pointer slot is emitted pe
 
 ## Layout · `dst`
 
-### `layout.dst.dyn-tail-ref-is-thin` — Ref to a struct with a dyn tail is a thin 8-byte pointer
+### `layout.dst.dyn-tail-ref-is-thin` — Ref to a struct with a dyn tail is a 16-byte {data, vtable} pointer
 
-A reference whose pointee struct has a `dyn`-tail (e.g. `&RcInner<dyn>`) is physically thin (single 8-byte pointer); the vtable lives in the heap object rather than in the reference, distinguishing it from the 16-byte {data,len} custom-DST fat reference.
+A reference or pointer whose pointee struct has a `dyn` tail (`&S<dyn Tr>`, `*mut RcInner<dyn Tr>`) is the 16-byte fat pair `{data, vtable}`: `data` addresses the start of the struct, `vtable` is the tail's. The vtable is not stored in the heap object. As Rust. The id is historical (ADR 0052 D1).
 
 **Related:** `layout.dst.slice-tail-ref-is-fat`
 
-**Source:** `src/compiler/mlir_gen_impl.hpp#L968-L973`
+**Source:** `MLIRGenImpl::ref_repr_of`
 
 ### `layout.dst.effective-dst-detection` — Effective-DST classification of a struct instance
 
@@ -2954,11 +2954,11 @@ A struct/zoned-struct type is an (effective) DST iff: it is declared unsized; or
 
 **Source:** `src/compiler/sema.cpp#L3740-L3791`
 
-### `layout.dst.fat-when-slice-tail` — DstRef is fat only when the pointee's tail is a literal slice
+### `layout.dst.fat-when-slice-tail` — DstRef is fat unless the pointee is #[self_describing]
 
-A `DstRef` is genuinely fat (16-byte {data,len}) only when the pointee struct's final field is a literal `[T]`/unsized-slice kind; a DstRef whose tail is `dyn`-typed or a generic type-variable is physically thin.
+A `DstRef` is a 16-byte pair whatever its tail: `{data, len}` for a literal `[T]` tail, `{data, vtable}` for a `dyn` tail, direct or nested. Only a `#[self_describing]` pointee makes it thin (`layout.dst.self-describing-thin`). The id is historical (ADR 0052 D1).
 
-**Source:** `src/compiler/mlir_gen_expr.cpp#L5056-L5066`
+**Source:** `MLIRGenImpl::ref_repr_of`
 
 ### `layout.dst.owned-tail-needs-fat-dstref` — An owned dyn-tail drop only fires through a fat DST reference
 
@@ -2966,9 +2966,9 @@ A let-bound value initialized from a field read drops as an owned dyn tail only 
 
 **Source:** `src/compiler/mono_clone.cpp#L395-L414`
 
-### `layout.dst.owning-box-same-as-borrow` — &CustomDST / `Box<CustomDST>` is a fat {data,len} pointer
+### `layout.dst.owning-box-same-as-borrow` — &CustomDST / `Box<CustomDST>` is a fat {data, meta} pointer
 
-A reference or raw pointer to a custom-DST struct is a fat pointer stored as {data_ptr, tail_len} with the same ABI as a slice; `&` vs `&mut`/`*mut` is distinguished for borrow-checking. An owning `Box<Foo>` custom-DST shares this fat layout but is move-only and droppable (drops tail elements and prefix fields, then frees the heap block).
+A reference or raw pointer to a custom-DST struct is a fat pointer stored as `{data_ptr, meta}`: the tail length for a slice tail (the same ABI as a slice), the tail's vtable for a `dyn` tail. `&` vs `&mut`/`*mut` is distinguished for borrow-checking. An owning `Box<Foo>` custom-DST shares this fat layout but is move-only and droppable (drops tail elements, or the `dyn` tail through its vtable, and prefix fields, then frees the heap block).
 
 **Related:** `layout.slice.owning-box-same-as-borrow`
 
@@ -2976,9 +2976,9 @@ A reference or raw pointer to a custom-DST struct is a fat pointer stored as {da
 
 ### `layout.dst.prefix-field-offset` — Custom-DST prefix field offsets use sequential aligned layout
 
-For a custom-DST struct (header fields + unsized tail), a named field's byte offset is computed by the same sequential aligned-layout walk as a normal struct (offset rounded up to min(size,8) before each field); the unsized tail field, when reached, yields its aligned offset and substituted type for fat-pair projection reusing the DstRef's carried metadata.
+For a custom-DST struct (header fields + unsized tail), a named field's byte offset is computed by the same sequential aligned-layout walk as a normal struct (offset rounded up to min(size,8) before each field). The unsized tail starts at the end of the sized prefix rounded up to the tail's alignment: a `[T]` tail's static one; for a `dyn` tail the vtable's align (slot 2), read at run time, as Rust's `Layout::extend` with `align_of_val` (ADR 0052 D2); a struct tail whose own tail is `dyn` is rounded to the static align of its sized fields, then to the vtable's. The tail's projection reuses the DstRef's metadata.
 
-**Source:** `src/compiler/mono_clone.cpp#L416-L441`
+**Source:** `Mono::mono_dst_prefix_field`, `LirBuilder::dyn_tail_addr`, `SemaChecker::lower_field_read_impl`
 
 ### `layout.dst.self-describing-ref-is-thin` — Ref to a #[self_describing] DST is a thin 8-byte pointer
 
@@ -3025,36 +3025,34 @@ UnsizedSlice (`[T]`) and UnsizedDyn (bare `dyn Trait` pointee, not a reference t
 
 ## Layout · `closure`
 
-### `layout.closure.fat-pointer-pair` — Closure values are a 16-byte {fn,env} fat pair
+### `layout.closure.fat-pointer-pair` — A closure value's size is its captures'
 
-A closure has a 16-byte {fn_ptr, env_ptr} fat-pointer representation.
+A closure value is its capture struct (`type.closure.fat-fn-env-repr`): zero bytes when it captures nothing, otherwise the struct of its capture fields by Logos's struct rule; there is no fixed-size closure handle. The id is historical.
 
-**Source:** `src/compiler/mlir_gen_impl.hpp#L879`
+**Source:** `MLIRGenImpl::tuple_like_` (`src/compiler/mlir_gen_impl.hpp`)
 
-### `layout.closure.fn-env-pair` — Closure value is a {fn_ptr, env_ptr} pair
+### `layout.closure.fn-env-pair` — A closure call is a direct call of the literal's body
 
-A closure value is represented as a struct with field 0 = function pointer and field 1 = environment pointer. Calling a closure loads both fields and invokes the function indirectly with env_ptr prepended as the first argument, ahead of the user-supplied arguments.
-
-**Divergence:** A10
+A closure literal's body is one function per closure type, `(self, args..)`, taking `self` as `&Self` for `Fn`, `&mut Self` for `FnMut` and `Self` for `FnOnce` (rustc's `call` / `call_mut` / `call_once`). Calling a value of a concrete closure type (`f(x)`, or through an `F: Fn*` bound in a generic instance) is a direct call of that body with the closure value as `self`; no function pointer is loaded. An indirect call happens only through a `dyn Fn*` object or a `fn` pointer. The id is historical.
 
 **Related:** `layout.fnptr.bare-call-no-env`
 
-**Source:** `src/compiler/mlir_gen_expr.cpp#L4819-L4845`
+**Source:** `MLIRGenImpl::call_closure_body_`, `closure_body_decl_` (`src/compiler/mlir_gen_dyn.cpp`)
 
-### `layout.closure.repr` — Closure runtime representation is a 16-byte {fn,env} pair
+### `layout.closure.repr` — A closure's capture fields
 
-A closure's fat-pair storage representation is `{fn_ptr, env_ptr}`, 16 bytes total.
+Field i of a closure's struct is capture i: a mutable by-reference capture is `&mut T`; a shared by-reference capture of a scalar, an aggregate or an owning slice is `&T`, of a reference, raw pointer or borrowed slice the value itself (rustc captures `*r` by reference, which is `r`'s bits) unless the body uses the reference as a value of its own, then `&r`; a by-value capture is the value. A precise capture is its place's type.
 
-**Source:** `src/compiler/mlir_gen_types.cpp#L1030-L1033`
+**Source:** `closure_capture_field_repr` (`include/logos/compiler/lir_view.hpp`)
 
 
 ## Layout · `rc`
 
 ### `layout.rc.inner-struct-layout` — `RcInner` heap-block layout for owning `Rc`/`Arc`
 
-The heap block backing an owning `Rc<T>`/`Arc<T>` (including the `dyn Trait` case) is laid out as `RcInner = { strong: i32 (or atomic i32), weak: i32 (or atomic i32), val: T }`, with `val` at byte offset `round_up(8, align(T)) = (align(T) + 7) & ~(align(T) − 1)` from the block start (the two i32 counters occupy the first 8 bytes). The data pointer handed to consumers points at `val`; the block start is recovered by subtracting this offset from the data pointer.
+The heap block of an `Rc<T>` / `Arc<T>` is `RcInner { strong: usize, weak: usize, val: T }` (`ArcInner { strong: AtomicUsize, weak: AtomicUsize, val: T }`), as Rust's: a 16-byte header, `val` at `round_up(16, align(T))`; at `T = dyn Tr` the offset takes the vtable's align at run time (`layout.dst.prefix-field-offset`). The handle's `inner` points at the block start; at an unsized `T` it is the `{block, vtable}` pair. `Weak::new()` allocates nothing: its `inner` is the address `usize::MAX`, and every liveness test (`upgrade`, `strong_count`, `weak_count`, the drop) compares that address.
 
-**Source:** `src/compiler/mlir_gen_stmt.cpp#L610-L629`
+**Source:** `stdlib/lang/rc/rc.logos` (`RcInner`, `Weak::new`), `stdlib/mem/core/sync/arc.logos` (`ArcInner`)
 
 
 ## Layout · `pinned`
@@ -3081,7 +3079,7 @@ A `#[zoned2]` struct (or a `#[zoned2]` enum's Ref arm) stores all of its thin-po
 
 ### `layout.zone-mut.fat-mut-ref` — #[zone_mut] gives &mut T a zone-carrying fat ref
 
-For a `#[zone_mut]` type, `&mut T` is a fat reference {data, zone=*mut Allocator} carrying its zone so grow methods can reach the allocator from `&mut self`; a read `&T` stays thin.
+For a `#[zone_mut]` type, `&mut T` is a fat reference {data, zone=*mut WritZone} carrying its zone so grow methods can reach the allocator from `&mut self`; a read `&T` stays thin.
 
 **Source:** `src/compiler/sema_impl.hpp#L2462-L2466`
 
@@ -3178,9 +3176,9 @@ Elements of arrays and contiguous buffers whose element type is a struct, a tagg
 
 ### `layout.place.element-slot-by-repr` — Place/element slot type preserves full footprint
 
-An lvalue place slot (array/Vec element stride) uses the type's full storage footprint: the concrete aggregate type for inline Struct/ZonedStruct/Tuple, the full inline {disc,payload} footprint for a tagged Enum element, and the reference repr's storage type for any reference kind — a thin pointer is 8 bytes while every fat reference (dyn trait object {data,vtable}, closure {fn,env}, slice {ptr,len}, custom-DST ref {ptr,len}) is its 16-byte pair. A self-describing DST is a thin pointer (8 bytes).
+An lvalue place slot (array/Vec element stride) uses the type's full storage footprint: the concrete aggregate type for inline Struct/ZonedStruct/Tuple and for a Closure (its capture struct), the full inline {disc,payload} footprint for a tagged Enum element, and the reference repr's storage type for any reference kind — a thin pointer is 8 bytes while every fat reference (dyn trait object {data,vtable}, slice {ptr,len}, custom-DST ref {ptr,len}) is its 16-byte pair. A self-describing DST is a thin pointer (8 bytes).
 
-**Source:** `src/compiler/mlir_gen_expr.cpp#L1209-L1242`
+**Source:** `MLIRGenImpl::place_slot_type` (`src/compiler/mlir_gen_expr.cpp`)
 
 
 ## Layout · `value`
@@ -3202,11 +3200,11 @@ Assigning a struct-, zoned-struct-, or tuple-typed r-value (materialized by poin
 
 ### `layout.assign.fat-pointer-16-byte-copy` — Fat-pointer r-value assignment copies the full 16-byte pair
 
-A closure, slice, or trait-object (dyn) r-value occupies a 16-byte two-word storage layout ({ptr,ptr} or {ptr,len}). Assigning such a value into an indexed element slot copies all 16 bytes, never an 8-byte single-word store, so both halves of the fat pointer are written.
+A slice or trait-object (dyn) r-value occupies a 16-byte two-word storage layout ({ptr,ptr} or {ptr,len}). Assigning such a value into an indexed element slot copies all 16 bytes, never an 8-byte single-word store, so both halves of the fat pointer are written. A closure element is copied as its capture struct.
 
 **Related:** `layout.dst.fat-pointer-two-word`
 
-**Source:** `src/compiler/mlir_gen_stmt.cpp#L3077-L3091`, `src/compiler/mlir_gen_stmt.cpp#L3206-L3217`
+**Source:** `MLIRGenImpl::gen_index_write` (`src/compiler/mlir_gen_stmt.cpp`)
 
 
 ## Layout · `call`
@@ -3228,9 +3226,9 @@ A function returning a Struct/ZonedStruct/Enum by value returns the literal regi
 
 ### `layout.return.fat-ref-value-vs-pointer` — Return-position representation of a fat reference is a separate axis from its storage repr
 
-A reference value's return-position ABI is independent of its storage type: FatSlice and FatDyn return their 16-byte fat pair BY VALUE (avoiding a dangling pointer-to-local — the slice/dyn-return-by-value leak fix); FatClosure and FatCustomDst instead return an 8-byte POINTER to their fat pair (the pair's storage is owned by the callee's escape path or the caller's slot, not materialized fresh in the return); ThinPtr returns its 8-byte value directly; NotARef falls through to the ordinary non-reference return-type mapping.
+A reference value's return-position ABI is independent of its storage type: FatSlice, FatDyn, FatZoneMut and FatCustomDst return their 16-byte fat pair BY VALUE (avoiding a dangling pointer-to-local — the slice/dyn-return-by-value leak fix); ThinPtr returns its 8-byte value directly; NotARef (an aggregate, a closure among them) falls through to the ordinary non-reference return-type mapping.
 
-**Source:** `src/compiler/mlir_gen_impl.hpp#L914-L928`
+**Source:** `MLIRGenImpl::repr_return_type`
 
 
 ## Layout · `visibility`
@@ -3255,7 +3253,7 @@ Implicit conversions the compiler inserts — numeric / literal defaulting, ref 
 
 An implicit integer widening from `from` to `to` is permitted iff every value of `from` is representable in `to`: signed->signed and unsigned->unsigned require to_width >= from_width; unsigned->signed requires to_width > from_width; signed->unsigned is never permitted. usize/isize are distinct types: no implicit conversion between a pointer-sized integer and any fixed-width integer (only `psize<->`psize among themselves). Either operand having undefined rank (IntLit/Enum/non-integer) blocks widening.
 
-**Divergence:** Rust performs NO implicit integer widening at all (requires explicit `as`). Logos permits value-preserving implicit widening here.
+**Divergence:** Rust performs NO implicit integer widening at all (requires explicit `as`). Logos permits value-preserving implicit widening at DIVERGENCES A18's sites only: a call / method argument, an annotated `let`, an assignment, a compound-assign right-hand side. A `return` of another integer type is E0308 and an arithmetic / bitwise / comparison operator over two integer types is E0277 / E0308, as in Rust (a shift's count may differ).
 
 **Related:** `type.integer.bit-width`
 
@@ -3300,9 +3298,9 @@ In overload/dispatch argument compatibility, an arg of Kind IntLit (unsuffixed l
 
 **Source:** `src/compiler/sema_impl.hpp#L4465-L4486`
 
-### `coerce.intlit.to-integer-typevar-float` — Integer/float literal coercion to numeric, type-var, float
+### `coerce.intlit.to-integer-typevar-float` — Integer literal to integer / type-var, float literal to float
 
-An IntLit coerces to any integer kind, to a TypeVar, and to F32/F64. A FloatLit coerces to F32/F64 and to a TypeVar.
+An IntLit coerces to any integer kind and to a TypeVar; a FloatLit coerces to F32/F64 and to a TypeVar. An IntLit (an `{integer}` literal or a variable bound to one) never coerces to F32/F64: `let y: f64 = 3;`, `f(4)` at `a: f64`, `x + 1` with `x: f64` are refused as rustc (E0308 / E0277); write `3.0`, `3f64` or `x as f64`.
 
 **Source:** `src/compiler/sema.cpp#L1902-L1908`
 
@@ -3534,13 +3532,21 @@ Binding a method receiver to its formal `self` slot performs implicit auto-rebor
 
 ### `coerce.reborrow.mut-place-at-coercion-site` — Implicit reborrow of `&mut T` place at call/method argument sites
 
-At an argument coercion site, an expression of type `&mut T` that is a PLACE (VarRef, FieldRead, or IndexRead) and whose formal parameter is ref-shaped — `&mut U`, `&U`, or `*U` — is implicitly reborrowed as `AddrOfTemp(Deref(e))` rather than moved, registering a borrow on the original `&mut T` binding instead of consuming it. Reborrow is structural: the result has the SAME pointee type as the source; the genuine argument type-check runs afterward.
+At an argument coercion site, an expression of type `&mut T` — thin, or an exclusive fat borrow `&mut [T]`, `&mut str`, `&mut dyn Tr`, `&mut S<dyn Tr>` (`TypeRef::exclusive_borrow`) — that is a PLACE (VarRef, FieldRead, or IndexRead) and whose formal parameter is ref-shaped — `&mut U`, `&U`, or `*U` — is implicitly reborrowed as `AddrOfTemp(Deref(e))` rather than moved, registering a borrow on the original `&mut T` binding instead of consuming it. Reborrow is structural: the result has the SAME pointee type as the source; the genuine argument type-check runs afterward.
 
 ```logos
 fn f(x: &mut T) { g(x); h(x); }  // x reborrowed, not moved
 ```
 
-**Source:** `src/compiler/sema_expr.cpp#L12924-L12955`
+**Related:** `coerce.reborrow.known-type-sites`
+
+**Source:** `src/compiler/sema_expr.cpp#L12924-L12955`, `SemaChecker::try_implicit_reborrow_mut`
+
+### `coerce.reborrow.known-type-sites` — A `&mut` reborrows wherever its type is fixed before it is checked
+
+A `&mut` place, thin or fat, is reborrowed, not moved, wherever the type it is checked against is fixed before the argument is checked, as rustc's coercion sites (`check_argument_types` with the expectation): an enum payload whose declared type is not a bare type parameter, or whose parameter the expected enum type fixes (`let o: Option<&mut i64> = Some(q);`); a struct-literal field of a declared type, or of a parameter an expected generic struct fixes; an array element under an annotated `&mut` element type; a method argument whose formal the receiver's type arguments fix (`Vec<&mut i64>::push`); a generic fn's or method's argument whose formal is fixed before it by the expectation unified with the return type, a turbofish, the receiver or an earlier argument (`let r: &mut i64 = id(q);` with `fn id<T>(t: T) -> T`). A shared `&T` formal reborrows shared. Where the value alone decides the parameter (`let o = Some(q);`, `let r = id(q);`) the `&mut` is moved, and a later use of `q` is E0382, as rustc.
+
+**Source:** `SemaChecker::payload_type_known_`, `SemaChecker::reborrow_at_known_formals_`
 
 ### `coerce.reborrow.no-reborrow-of-fresh-borrow` — No reborrow of a fresh borrow expression
 
@@ -3680,13 +3686,13 @@ When a function's return type is a TraitObject and the returned expression's typ
 
 **Source:** `src/compiler/mlir_gen_stmt.cpp#L2182-L2218`
 
-### `coerce.unsize.dyn-storage-stack-vs-heap` — Coercing to a dyn fat pair allocates on the stack for a borrow, on the heap for an owning handle
+### `coerce.unsize.dyn-storage-stack-vs-heap` — Coercing to a dyn fat pair builds the 16-byte pair in place
 
-Building a `{data, vtable}` fat pair for a trait-object coercion places the pair on the stack (alloca) when the destination is a BORROWING handle (`&dyn`/`&mut dyn` — value-fat-pair model; the consumer copies the 16 bytes if it escapes a struct field / array / by-value return), and on the heap (malloc(16)) when the destination is an OWNING handle (`Box<dyn>`, raw `*const/*mut dyn`) whose single 8-byte handle is itself stored/escapes and is freed by that handle's drop.
+Building a `{data, vtable}` fat pair for a trait-object coercion builds the 16-byte pair in a stack slot for every handle form, borrowing (`&dyn`, `&mut dyn`, raw `*const/*mut dyn`) and owning (`Box<dyn>`); the consumer copies the 16 bytes where the handle is stored or returned (a field, an element, a by-value return). No handle allocates the pair on the heap: an owning `Box<dyn>`'s heap block is its data half, the boxed value. The id is historical.
 
 **Related:** `layout.dyn.fat-pair-16-byte`, `intrinsic.drop.owning-dyn-handle`
 
-**Source:** `src/compiler/mlir_gen_impl.hpp#L1068-L1077`
+**Source:** `src/compiler/mlir_gen_expr.cpp` (the trait-object cast arms of `gen_expr`)
 
 ### `coerce.unsize.dyn-supertrait-upcast` — &dyn Sub coerces to &dyn Super
 
@@ -3732,11 +3738,11 @@ When the function return type is a trait object `dyn Trait` and the returned val
 
 **Source:** `src/compiler/mlir_gen_stmt.cpp#L2037-L2070`
 
-### `coerce.unsize.smart-ptr-to-box-dyn` — Box/Rc/`Arc<T>` unsizes to owning dyn fat pair
+### `coerce.unsize.smart-ptr-to-box-dyn` — `Box<T>` unsizes to an owning dyn fat pair; `Rc`/`Arc` unsize as structs
 
-`Box<T>`/`Rc<T>`/`Arc<T>` (T concrete) cast to a dyn smart pointer builds a value fat pair {data,vtable}: for Box, data = field 0 (the heap pointer); for Rc/Arc, data = field0 + round_up(8, align(T)) (skipping the 2×i32 RcInner strong/weak header). vtable[0..2] = drop/size/align; drop is kind-specific (Box→free; Rc/Arc→dec strong + free RcInner). A dyn-payload smart pointer is already a handle and is not re-wrapped.
+`Box<T>` (T sized) cast or coerced to `Box<dyn Trait>` builds the owning fat pair {data, vtable}: data = the heap pointer, vtable[0..2] = drop/size/align; dropping it calls drop_in_place, then frees. `Rc<T>` / `Arc<T>` / `Weak<T>` are structs, not owning trait objects: they unsize by `coerce.unsize.struct-coerce-unsized`, their `inner: *mut RcInner<T>` becoming the `{block, vtable}` pointer to `RcInner<dyn Trait>`; the counters stay in the block header (`layout.rc.inner-struct-layout`). A dyn-payload smart pointer is already a handle and is not re-wrapped.
 
-**Source:** `src/compiler/mlir_gen_expr.cpp#L3502-L3552`
+**Source:** `src/compiler/mlir_gen_expr.cpp#L3502-L3552`, `SemaChecker::try_struct_unsize_coerce`
 
 ### `coerce.unsize.struct-coerce-unsized` — CoerceUnsized for single-field smart-pointer structs
 
@@ -3752,9 +3758,9 @@ let r: Rc<dyn Tr> = rc_a as Rc<dyn Tr>;
 
 ### `coerce.unsize.struct-dyn-tail-to-dstref` — Pointer to struct with concrete tail unsizes to DstRef with dyn tail
 
-`*mut/*const/& ConcreteStruct<…, Sized>` cast to a DstRef whose tail type-arg is a trait object (`*mut Inner<dyn Tr>`) builds a {data,vtable} fat pair: data = the source thin pointer to the whole struct; vtable = the concrete tail type's vtable for the tail trait (the tail binding is the source instance's last type-arg). This is CoerceUnsized for a struct with an unsized (`dyn`) tail field.
+`&`/`&mut`/`*const`/`*mut`/`Box` of `ConcreteStruct<…, Sized>` cast or coerced to the same form of the struct whose tail type-arg is a trait object (`&S<dyn Tr>`, `*mut Inner<dyn Tr>`) builds a {data,vtable} fat pair: data = the source pointer to the whole struct; vtable = the concrete type's vtable for the trait, taken from the type argument the unsize changes, at any position and through a nested struct tail (`unsize_changed_arg`). The coercion applies at every coercion site (argument, annotated `let`, return, field, enum-variant constructor, const/static initializer) and in `as`, as Rust's CoerceUnsized for a struct with an unsized (`dyn`) tail field.
 
-**Source:** `src/compiler/mlir_gen_expr.cpp#L3417-L3455`
+**Source:** `src/compiler/mlir_gen_expr.cpp#L3417-L3455`, `SemaChecker::try_dst_unsize_coerce_`, `unsize_changed_arg`
 
 ### `coerce.unsize.struct-to-dyn-trait` — Struct (or &/&mut/*Struct) unsize-coerces to a trait object
 
@@ -3820,9 +3826,9 @@ let b: bool = (i as bool);  // error
 
 ### `coerce.cast.fat-to-thin-pointer` — Fat pointer to thin/void pointer extracts data half
 
-A fat value cast to a thin pointer extracts field 0 (the data half): (a) `*mut/*const dyn` (`Ptr<TraitObject>`) → `*mut/*const ()` (void only); (b) any bare dyn/closure VALUE or `&dyn`/`&mut dyn` → void or any non-fat thin pointer; (c) `*const/*mut [T]` (Slice) → any non-fat thin pointer; (d) a non-self-describing DstRef → thin pointer; (e) a fat zone-mut `&mut T` → `*mut/*const T`. Runs before the identity check since both sides are MLIR pointer type.
+A fat value cast to a thin pointer extracts field 0 (the data half): (a) `*mut/*const dyn` (`Ptr<TraitObject>`) → `*mut/*const ()` (void only); (b) any bare dyn VALUE or `&dyn`/`&mut dyn` → void or any non-fat thin pointer; (c) `*const/*mut [T]` (Slice) → any non-fat thin pointer; (d) a non-self-describing DstRef → thin pointer; (e) a fat zone-mut `&mut T` → `*mut/*const T`. Runs before the identity check since both sides are MLIR pointer type.
 
-**Source:** `src/compiler/mlir_gen_expr.cpp#L3554-L3652`
+**Source:** `gen_expr_kind(ECastView)` (`src/compiler/mlir_gen_expr.cpp`)
 
 ### `coerce.cast.float-ptr-forbidden` — Float `<->` pointer as-cast is forbidden
 
@@ -3848,13 +3854,15 @@ If the source value's representation equals the target representation, `E as T` 
 
 **Source:** `src/compiler/mlir_gen_expr.cpp#L3678`
 
-### `coerce.cast.int-null-to-trait-object` — Integer (null) cast to trait object yields zeroed fat pair
+### `coerce.cast.int-null-to-trait-object` — An integer does not cast to a wide raw pointer (E0606)
 
-`E as T` where T is a trait object (`*mut dyn`/`&dyn`) and E has an integer type (IntLit/i32/u32/i64/u64/isize/usize) produces a 16-byte {data,vtable} fat pair with both halves null. This makes null-handle sentinels (`0 as *mut dyn`) and `… as *mut u64 == 0` null checks behave under the uniform-fat dyn model.
+`E as *const P` / `E as *mut P` with E of any integer type is refused when P is unsized — `dyn Tr`, `[T]`, `str`, or a struct whose tail is one (`S<dyn Tr>`, `S<[T]>`): "cannot cast `E` to a pointer that is wide (E0606)", as rustc; a `?Sized` type-parameter tail is "may be wide". An integer casts only to a thin raw pointer. A null wide pointer is `Option<*mut dyn Tr>::None`. The id is historical: until this rule `0 as *mut dyn Tr` built a zeroed `{data, vtable}` pair.
 
-**Divergence:** Logos uniform-fat model: `*mut dyn`/`&dyn` are both 16-byte {data,vtable}; integer-to-dyn null cast is a Logos extension for null sentinels (no Rust analog).
+```logos
+let p: Option<*mut dyn Tr> = None;   // not `0 as *mut dyn Tr`
+```
 
-**Source:** `src/compiler/mlir_gen_expr.cpp#L3236-L3253`
+**Source:** `src/compiler/sema_expr.cpp` (`SemaChecker::raw_ptr_width_`)
 
 ### `coerce.cast.int-to-float-by-signedness` — Integer to float conversion respects source signedness
 
@@ -3954,11 +3962,11 @@ A closure value coerces to a target `FnPtr` type iff it is a closure literal wit
 
 **Source:** `src/compiler/sema_impl.hpp#L620-L637`
 
-### `coerce.closure.ref-to-closure` — &Closure / &mut Closure coerce to Closure
+### `coerce.closure.ref-to-closure` — &Closure / &mut Closure at a `dyn Fn*` slot
 
-A Ref/MutRef over a Closure coerces to a bare Closure value (since dyn Fn* is already fat-pointer-like and the reference carries no extra meaning).
+A `&closure` / `&mut closure` (or a reference to a fn value) at a `&dyn Fn*` / `&mut dyn FnMut` slot unsizes to the trait object (`coerce.unsize.ref-concrete-to-dyn-trait`): data = the reference, vtable = the implementor's Fn-family vtable. The `Ref/MutRef<Closure>` → `Closure` arm of `types_compatible` remains only for the `Closure` types sema synthesises (an Fn-family bound's signature); no written type reaches it.
 
-**Source:** `src/compiler/sema.cpp#L1976-L1987`
+**Source:** `types_compatible` (`src/compiler/sema.cpp`, the C5-cl-04 arm and the trait-object unsize-source arm)
 
 
 ## Coercions · `method`
@@ -4087,11 +4095,11 @@ A scalar returned value is coerced (widened/narrowed/sign-adjusted) to the funct
 
 ### `coerce.return.ref-by-descriptor` — Reference-kind return ABI determined by RefRepr descriptor
 
-When the return type is a reference kind, its by-value return representation is the reference's RefRepr: dyn-trait and slice references return their 16-byte fat (pointer,metadata) pair by value; closure / custom-DST / thin references return their 8-byte value pointer.
+When the return type is a reference kind, its by-value return representation is the reference's RefRepr: dyn-trait, slice, zone-mut and custom-DST references return their 16-byte fat (pointer,metadata) pair by value; thin references return their 8-byte value pointer. A closure is not a reference kind and returns as an aggregate.
 
 **Related:** `coerce.return.aggregate-by-value`
 
-**Source:** `src/compiler/mlir_gen_fn.cpp#L83-L89`, `src/compiler/mlir_gen_fn.cpp#L138-L142`
+**Source:** `MLIRGenImpl::repr_return_type` (`src/compiler/mlir_gen_types.cpp`)
 
 ### `coerce.return.slice-by-value` — slice/str return is the {ptr,len} fat pair by value
 
@@ -4114,11 +4122,11 @@ A return value whose type can be unsized to the return type (e.g. `Rc<T>` → `R
 
 ## Coercions · `let`
 
-### `coerce.let.impl-trait-uses-concrete` — impl Trait let annotation adopts the concrete RHS type
+### `type.impl-trait.binding-position-forbidden` — `impl Trait` not allowed in a `let` type
 
-When the annotation is `impl Trait`, the binding's type is the concrete RHS type (so inherent/method calls resolve), rather than the abstract impl-Trait type.
+`impl Trait` anywhere in a `let` binding's type annotation is refused, as rustc's E0562 ("`impl Trait` is not allowed in the type of variable bindings"). Bind without the annotation (`let a = make();`); the binding has the call's opaque return type.
 
-**Source:** `src/compiler/sema_stmt.cpp#L2004-L2007`, `src/compiler/sema_stmt.cpp#L2179-L2183`
+**Source:** `src/compiler/sema_stmt.cpp` (`lower_let`, the annotation's `contains_impl_trait_`)
 
 ### `coerce.let.implicit-int-widening` — Implicit safe integer widening at let-init
 
@@ -4128,15 +4136,9 @@ At a let-init coercion site, a concrete (non-IntLit, non-enum) integer RHS whose
 
 **Source:** `src/compiler/sema_stmt.cpp#L2054-L2061`
 
-### `coerce.let.literal-retype-to-float` — Numeric literal RHS retyped to float annotation
-
-A FloatLit RHS is retyped to an `f32`/`f64` annotation; an IntLit RHS under a float annotation becomes a float literal (simple literal) or an `as`-cast to float (non-literal IntLit expression).
-
-**Source:** `src/compiler/sema_stmt.cpp#L2062-L2082`
-
 ### `coerce.let.reborrow-mut-at-ascription` — Type-ascription let reborrows &mut RHS
 
-A type-ascribed let `let _: T = rhs` is a coercion site: when rhs is `&mut U` and the annotation is a reference/pointer kind (`&mut`, `&`, `*`), the RHS is implicitly reborrowed, so the original `&mut` is restored after the binding's last use (NLL).
+A type-ascribed let `let _: T = rhs` is a coercion site: when rhs is `&mut U` (thin, or an exclusive fat borrow `&mut [U]`, `&mut str`, `&mut dyn Tr`, `&mut S<dyn Tr>`) and the annotation is a reference/pointer kind (`&mut`, `&`, `*`), the RHS is implicitly reborrowed, so the original `&mut` is restored after the binding's last use (NLL).
 
 **Source:** `src/compiler/sema_stmt.cpp#L1991-L2003`
 

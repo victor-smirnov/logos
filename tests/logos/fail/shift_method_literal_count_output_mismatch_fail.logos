@@ -1,0 +1,5 @@
+// `a.shl(2)` with a: u8 over every `Shl<count> for u8`: the result is the open projection, `u8` once the
+// literal falls back, so a `u16` slot is a mismatch (rustc 1.98.1 --edition 2021: E0271).
+package shift_method_literal_count_output_mismatch_fail;
+use logos.lang.ops;
+fn main() -> i32 { let a: u8 = 3; let b: u16 = a.shl(2); return b as i32; }

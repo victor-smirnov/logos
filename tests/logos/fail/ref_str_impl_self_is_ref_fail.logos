@@ -1,0 +1,6 @@
+// `-> Self` in `impl Mk for &'static str` returns a `&str`: a `String` is refused (rustc E0308). Neighbour of
+// pass/ref_str_impl_by_value_self.
+package ref_str_impl_self_is_ref_fail;
+trait Mk { fn mk() -> Self; }
+impl Mk for &'static str { fn mk() -> Self { return String::from("x"); } }
+fn main() -> i32 { return 0; }

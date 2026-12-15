@@ -490,3 +490,13 @@ node-schema name fields — all additive, all behind a directive, oracle-safe.
   → `peg_gen_logos_oracle` stays 2056/2056.
 - **No build cycle**: generated el_parser/trama_parser are committed sources;
   regeneration is an opt-in target; core never imports std/wql.
+
+**(ADR 0059 X4 follow-up).** With both hand parsers retired, `wql_peg_oracle`
+parsed each snippet twice through the same generated parser (an oracle sharing the
+algorithm checks nothing) and `trama_peg_oracle` named the deleted `parse_trama`; both
+are deleted with their targets. The behavior oracle is now a cross-backend diff in the
+gate: `writ_exerciser_el` parses the `writ_el_parse_diff` corpus (every node kind, plus
+malformed lines both must refuse) with peg_gen_cpp's parser and must print the trees
+peg_gen_logos's parser printed (`writ_exerciser_trama` does the same for Trama). Its first
+run found the backends disagree on an empty `list` field (`f()`): peg_gen_cpp wrote an
+empty array, peg_gen_logos writes no slot; peg_gen_cpp now writes none.

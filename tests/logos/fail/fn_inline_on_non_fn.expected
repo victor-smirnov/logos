@@ -1,0 +1,2 @@
+attribute '#[inline]' is not valid on struct 'S' (E0518)
+attribute should be applied to a function definition (E0518)

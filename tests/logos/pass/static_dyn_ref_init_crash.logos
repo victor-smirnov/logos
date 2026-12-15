@@ -1,0 +1,13 @@
+// Closed squeue static_dyn_ref_init_crash (tier 1): `static GD: &dyn Tr = &D { k: 5 };` compiled and `GD.get()`
+// segfaulted (run 139). A const/static initializer met its declared type through expect_type only when the types
+// were incompatible, so `&D` under `&dyn Tr` got no unsize node; mono never scanned initializers for the vtables
+// their coercions demand; and the startup store copied a fat pair as 8 bytes unless its kind was Slice or Closure.
+// rustc 1.98.1 --edition 2024: exit 5.
+package static_dyn_ref_init_crash;
+trait Tr: Sync { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+static GD: &dyn Tr = &D { k: 5 };
+fn main() -> i32 {
+    return GD.get() as i32;
+}

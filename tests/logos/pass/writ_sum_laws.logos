@@ -1,0 +1,164 @@
+// writ_sum_laws — ADR 0048 R5d: the sum of Writ numbers as a monoid (OQ14).
+// Prints the sum of 18 element lists, one line each, then checks associativity
+// over every triple, identity and commutativity over every pair, on two
+// samples: an exact one (integers, decimals, errors) and a float one with
+// small dyadic values, since a float sum is associative only up to rounding. The expected lines were written by hand from OQ14 first:
+// integers only -> i64, checked when read (a wide accumulator, so MAX + 1 - 1
+// is MAX); a decimal -> decimal; a float -> canonical f64; decimal with float
+// -> mixed; null ignored; a non-number -> notnum; of two errors the larger.
+// The sample holds i64 MAX, i64 MIN and u64 2^63+5, which break associativity
+// for an accumulator that checks overflow at every step.
+package test;
+
+use logos.mem.writ.sum;
+use logos.mem.algebra.measure;
+use logos.lang.writ.dview;
+use logos.lang.writ.anyval;
+use logos.lang.writ.decimal;
+use logos.lang.num.float;
+use logos.mem.collections.vec;
+use logos.mem.string;
+use logos.std.io;
+use logos.std.fmt;
+use logos.lang.writ.container;
+
+unsafe fn dv<'a>(p: *const u8, len: u64, tag: u64) -> DView<'a> { return DView::from_parts(p, len, tag, 0u64); }
+
+fn sum_of(xs: &Vec<DView>) -> WritSum {
+    let mut acc: WritSum = WritSum::empty();
+    let mut i: usize = 0;
+    while i < xs.len() {
+        acc = acc.combine(&WritSumOf::measure(&xs.get(i)));
+        i = i + 1;
+    }
+    return acc;
+}
+
+fn show(label: &str, s: &WritSum) {
+    if s.kind == WS_EMPTY { println!("{}: empty", label); return; }
+    if s.kind == WS_INT {
+        match s.as_i64() {
+            Option::Some(v) => { println!("{}: int {}", label, v); }
+            Option::None => { println!("{}: overflow", label); }
+        }
+        return;
+    }
+    if s.kind == WS_DEC {
+        match s.as_decimal() {
+            Option::Some(d) => { println!("{}: dec {}{}e-{}", label, if d.0 { "-" } else { "" }, d.1, d.2); }
+            Option::None => { println!("{}: overflow", label); }
+        }
+        return;
+    }
+    if s.kind == WS_FLT { println!("{}: flt {} bits {:x}", label, s.f, f64_to_bits(s.f)); return; }
+    if s.kind == WS_OVERFLOW { println!("{}: overflow", label); return; }
+    if s.kind == WS_MIXED { println!("{}: mixed", label); return; }
+    println!("{}: notnum", label);
+}
+
+fn laws(name: &str, ms: &Vec<WritSum>) -> u32 {
+    let len: usize = ms.len();
+    let mut bad: u32 = 0u32;
+    let mut x: usize = 0;
+    while x < len {
+        if !law_identity(&ms.get(x)) { bad = bad + 1u32; }
+        let mut y: usize = 0;
+        while y < len {
+            if !law_commutative(&ms.get(x), &ms.get(y)) { bad = bad + 1u32; }
+            let mut z: usize = 0;
+            while z < len {
+                if !law_associative(&ms.get(x), &ms.get(y), &ms.get(z)) {
+                    println!("{}: assoc fails at {} {} {}", name, x, y, z);
+                    bad = bad + 1u32;
+                }
+                z = z + 1;
+            }
+            y = y + 1;
+        }
+        x = x + 1;
+    }
+    return bad;
+}
+
+fn main() -> i32 {
+    let w: Writ = writ_new(4096i64);
+    let d150: &WDecimal = w.decimal(150u64, 2u32, false).as_decimal();
+    let dm05: &WDecimal = w.decimal(5u64, 1u32, true).as_decimal();
+    let dsz: u64 = 16u64;
+    let i3: i64 = 3i64;
+    let u200: u8 = 200u8;
+    let i8m3: u8 = 0xFDu8;
+    let imax: i64 = 9223372036854775807i64;
+    let imin: i64 = -9223372036854775807i64 - 1i64;
+    let i1: i64 = 1i64;
+    let im1: i64 = -1i64;
+    let im10: i64 = -10i64;
+    let ubig: u64 = 9223372036854775813u64;
+    let f05: f64 = 0.5f64;
+    let fmz: f64 = -0.0f64;
+    let g10: f32 = 1.0f32;
+    let nan: u64 = 0xFFF8000000000001u64;
+    let sx: &str = "x";
+
+    let v3: DView = unsafe { dv(&i3 as *const i64 as *const u8, 8u64, W_I64) };
+    let v200: DView = unsafe { dv(&u200 as *const u8, 1u64, WT_U8 as u64) };
+    let vm3: DView = unsafe { dv(&i8m3 as *const u8, 1u64, WT_I8 as u64) };
+    let vmax: DView = unsafe { dv(&imax as *const i64 as *const u8, 8u64, W_I64) };
+    let vmin: DView = unsafe { dv(&imin as *const i64 as *const u8, 8u64, W_I64) };
+    let v1: DView = unsafe { dv(&i1 as *const i64 as *const u8, 8u64, W_I64) };
+    let vm1: DView = unsafe { dv(&im1 as *const i64 as *const u8, 8u64, W_I64) };
+    let vm10: DView = unsafe { dv(&im10 as *const i64 as *const u8, 8u64, W_I64) };
+    let vbig: DView = unsafe { dv(&ubig as *const u64 as *const u8, 8u64, W_U64) };
+    let vd150: DView = unsafe { dv(d150 as *const WDecimal as *const u8, dsz, W_DECIMAL) };
+    let vdm05: DView = unsafe { dv(dm05 as *const WDecimal as *const u8, dsz, W_DECIMAL) };
+    let vf05: DView = unsafe { dv(&f05 as *const f64 as *const u8, 8u64, W_F64) };
+    let vfmz: DView = unsafe { dv(&fmz as *const f64 as *const u8, 8u64, W_F64) };
+    let vg10: DView = unsafe { dv(&g10 as *const f32 as *const u8, 4u64, W_F32) };
+    let vnan: DView = unsafe { dv(&nan as *const u64 as *const u8, 8u64, W_F64) };
+    let vnull: DView = unsafe { dv(0 as *const u8, 0u64, 0u64) };
+    let vstr: DView = unsafe { dv(sx.as_ptr(), 1u64, W_STRING) };
+
+    let mut a: Vec<DView> = Vec::<DView>::new(); a.push(v3); a.push(v200); a.push(vm3); show("a", &sum_of(&a));
+    let mut b: Vec<DView> = Vec::<DView>::new(); b.push(vmax); b.push(v1); show("b", &sum_of(&b));
+    let mut c: Vec<DView> = Vec::<DView>::new(); c.push(vmax); c.push(v1); c.push(vm1); show("c", &sum_of(&c));
+    let mut d: Vec<DView> = Vec::<DView>::new(); d.push(vmin); d.push(vm1); show("d", &sum_of(&d));
+    let mut e: Vec<DView> = Vec::<DView>::new(); e.push(vbig); show("e", &sum_of(&e));
+    let mut f: Vec<DView> = Vec::<DView>::new(); f.push(vbig); f.push(vm10); show("f", &sum_of(&f));
+    let mut g: Vec<DView> = Vec::<DView>::new(); g.push(v3); g.push(vd150); show("g", &sum_of(&g));
+    let mut h: Vec<DView> = Vec::<DView>::new(); h.push(v3); h.push(vd150); h.push(vdm05); show("h", &sum_of(&h));
+    let mut i: Vec<DView> = Vec::<DView>::new(); i.push(v3); i.push(vf05); show("i", &sum_of(&i));
+    let mut j: Vec<DView> = Vec::<DView>::new(); j.push(vfmz); show("j", &sum_of(&j));
+    let mut k: Vec<DView> = Vec::<DView>::new(); k.push(vg10); k.push(vf05); show("k", &sum_of(&k));
+    let mut l: Vec<DView> = Vec::<DView>::new(); l.push(vd150); l.push(vf05); show("l", &sum_of(&l));
+    let mut m: Vec<DView> = Vec::<DView>::new(); m.push(vnan); m.push(v1); show("m", &sum_of(&m));
+    let mut n: Vec<DView> = Vec::<DView>::new(); n.push(vnull); n.push(v3); show("n", &sum_of(&n));
+    let mut o: Vec<DView> = Vec::<DView>::new(); o.push(vnull); show("o", &sum_of(&o));
+    let mut p: Vec<DView> = Vec::<DView>::new(); p.push(vstr); p.push(v3); show("p", &sum_of(&p));
+    let mut q: Vec<DView> = Vec::<DView>::new(); q.push(vd150); q.push(vf05); q.push(vstr); show("q", &sum_of(&q));
+    let r: Vec<DView> = Vec::<DView>::new(); show("r", &sum_of(&r));
+
+    let mut ex: Vec<WritSum> = Vec::<WritSum>::new();
+    ex.push(WritSum::empty());
+    ex.push(WritSumOf::measure(&v3));
+    ex.push(WritSumOf::measure(&vm3));
+    ex.push(WritSumOf::measure(&vmax));
+    ex.push(WritSumOf::measure(&vmin));
+    ex.push(WritSumOf::measure(&vbig));
+    ex.push(WritSumOf::measure(&vd150));
+    ex.push(WritSumOf::measure(&vdm05));
+    ex.push(WritSumOf::measure(&vstr));
+    ex.push(WritSumOf::measure(&vd150).combine(&WritSumOf::measure(&vf05)));
+    let mut fl: Vec<WritSum> = Vec::<WritSum>::new();
+    fl.push(WritSum::empty());
+    fl.push(WritSumOf::measure(&v3));
+    fl.push(WritSumOf::measure(&vm3));
+    fl.push(WritSumOf::measure(&vd150));
+    fl.push(WritSumOf::measure(&vf05));
+    fl.push(WritSumOf::measure(&vfmz));
+    fl.push(WritSumOf::measure(&vg10));
+    fl.push(WritSumOf::measure(&vnan));
+    fl.push(WritSumOf::measure(&vstr));
+    let bad: u32 = laws("exact", &ex) + laws("float", &fl);
+    println!("laws: {} + {} measures, {} failures", ex.len(), fl.len(), bad);
+    return if bad == 0u32 { 0i32 } else { 1i32 };
+}

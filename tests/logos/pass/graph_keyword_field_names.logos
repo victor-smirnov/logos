@@ -1,0 +1,56 @@
+// graph_keyword_field_names — deem's clause words (`left`, `order`, `from`, …)
+// are CONTEXTUAL keywords, like Rust's `union`/`default`: a Logos struct may
+// name a field `left`, and a query must reach it. Two places read a word after
+// `.` and both took the keyword reading:
+//   • a graph-path step / traversal segment (`from g .left …`, `join x.left y`)
+//     — wql.peg's `gstep`/`path_seg` took IDENT only; now `field_name`;
+//   • an embedded EL body (`where r.left > 1`, `order by r.order`) — the
+//     embed close-finder stopped the clause at the keyword; both generators
+//     (peg_gen_cpp, peg_gen_logos) now skip a keyword right after `.`.
+// Before the fix each query below fails to parse (`malformed query`). The
+// cross-backend oracle (tools/peg_gen_cpp/oracle/run_wql.sh) carries the same
+// shapes and reds when only one generator has the rule.
+package test;
+use logos.std.compiler.metaprog;
+use logos.std.wql.wql;
+use logos.std.wql.writ_graph;
+use logos.lang.writ.container;
+use logos.mem.collections.vec;
+use logos.lang.str;
+use logos.mem.deem;
+
+#[derive_graph_source]
+pub struct Leaf { pub n: i64 }
+#[derive_graph_source]
+pub struct Tree { pub left: Leaf, pub order: i64, pub kids: Vec<Leaf> }
+
+pub struct Row { pub left: i64, pub order: i64 }
+pub struct Bag { pub id: i64, pub left: Vec<i64> }
+
+pub deem g_left(g: &Tree) { from g .left .n x select x.vi }
+pub deem g_order(g: &Tree) { from g .order x select x.vi }
+pub deem s_sel(rs: &[Row]) { from rs r where r.left > 1 select r.order }
+pub deem j_left(bs: &[Bag]) { from bs b join b.left y select y }
+pub deem s_ord(rs: &[Row]) { from rs r select r.left order by r.order desc }
+
+fn main() -> i32 {
+    let t: Tree = Tree { left: Leaf { n: 4i64 }, order: 9i64, kids: Vec::new() };
+    let a: Vec<i64> = match g_left(&t) { Result::Ok(v) => { v } Result::Err(_e) => { return 9i32; } };
+    if a.len() != 1 || a.get(0) != 4i64 { return 1i32; }
+    let b: Vec<i64> = match g_order(&t) { Result::Ok(v) => { v } Result::Err(_e) => { return 9i32; } };
+    if b.len() != 1 || b.get(0) != 9i64 { return 2i32; }
+    let mut rs: Vec<Row> = Vec::new();
+    rs.push(Row { left: 1i64, order: 10i64 });
+    rs.push(Row { left: 2i64, order: 20i64 });
+    rs.push(Row { left: 3i64, order: 5i64 });
+    let c: Vec<i64> = match s_sel(rs.as_slice()) { Result::Ok(v) => { v } Result::Err(_e) => { return 9i32; } };
+    if c.len() != 2 || c.get(0) + c.get(1) != 25i64 { return 3i32; }
+    let d: Vec<i64> = match s_ord(rs.as_slice()) { Result::Ok(v) => { v } Result::Err(_e) => { return 9i32; } };
+    if d.len() != 3 || d.get(0) != 2i64 || d.get(2) != 3i64 { return 4i32; }
+    let mut bs: Vec<Bag> = Vec::new();
+    let mut l: Vec<i64> = Vec::new(); l.push(3i64); l.push(4i64);
+    bs.push(Bag { id: 1i64, left: l });
+    let e: Vec<i64> = match j_left(bs.as_slice()) { Result::Ok(v) => { v } Result::Err(_e) => { return 9i32; } };
+    if e.len() != 2 || e.get(0) + e.get(1) != 7i64 { return 5i32; }
+    return 0i32;
+}

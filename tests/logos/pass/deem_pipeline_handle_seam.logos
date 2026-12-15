@@ -67,16 +67,16 @@ pub deem q1(m: &<typeof(Led) as CtrFamily>::Handle) {
 // ── SEAM 2'S INSTRUMENT ────────────────────────────────────────────────────
 // Incremented in the source iterator's `next()` and NOWHERE else.
 //
-// ⚠ IT IS A POINTER TO A LOCAL, NOT A `static mut`, AND THE REASON IS A
-// RECORDED DEFECT: a module holding a `static mut`, a family deem AND a
-// native-source deem does not compile — `logosc-metaprog: jit add_module:
-// Duplicate definition of symbol 'test$PULLED'` — the same metaprog/JIT defect
-// `pass/deem_order_desc_elision` records at its own split. This fixture needs
-// all three in ONE module (that IS the arm: a handle-fed chain), so the counter
-// moves off the module surface instead of the fixture being split in half.
+// It is a pointer to a local, not a `static mut`, because a module holding a
+// `static mut`, a family deem AND a native-source deem did not compile
+// (`jit add_module: Duplicate definition of symbol 'test$PULLED'`). That
+// defect is FIXED (`m6_prev_jit_globals`; pinned by
+// `pass/deem_static_mut_family_native_one_module`); the pointer stays, as a
+// counter off the module surface works either way.
+//
 pub struct SeamSrc<'a> { pub rows: &'a [(u64, u64)], pub ctr: *mut i64 }
 
-pub struct SeamIter<'a> { pub rows: &'a [(u64, u64)], pub i: i64, pub ctr: *mut i64 }
+pub struct SeamIter<'a> { pub rows: &'a [(u64, u64)], pub i: usize, pub ctr: *mut i64 }
 
 impl<'a> Iterator for SeamIter<'a> {
     type Item = (u64, u64);
@@ -84,13 +84,13 @@ impl<'a> Iterator for SeamIter<'a> {
         if self.i >= self.rows.len() { return Option::None; }
         unsafe { self.ctr[0] = self.ctr[0] + 1i64; }
         let v: (u64, u64) = self.rows[self.i];
-        self.i = self.i + 1i64;
+        self.i = self.i + 1;
         return Option::Some(v);
     }
 }
 
 pub fn seam_rows<'a>(s: &SeamSrc<'a>) -> SeamIter<'a> {
-    return SeamIter { rows: s.rows, i: 0i64, ctr: s.ctr };
+    return SeamIter { rows: s.rows, i: 0, ctr: s.ctr };
 }
 
 impl<'a> OrderedMapSource<u64, u64> for SeamSrc<'a> {
@@ -105,16 +105,16 @@ pub deem q2_all(s: &SeamSrc) { from s e select (e.key, e.val) }
 
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let snap: Arc<dyn Snapshot> = store_fork_arc(&mut store);
-    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64);
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64).unwrap();
     let mut k: u64 = 0u64;
-    while k < 10u64 { c.insert(k, k * 10u64); k = k + 1u64; }
+    while k < 10u64 { c.insert(k, k * 10u64).unwrap(); k = k + 1u64; }
 
     // q1's Vec surface first — the reference the stream packet is checked
     // against.
     let v1: Vec<(u64, u64)> = match q1(&c)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 11i32; } };
-    if v1.len() != 8i64 { return 12i32; }
+    if v1.len() != 8 { return 12i32; }
 
     // ── SEAM 1, `direct` (ADR 0025 §12): PACKETS, CONCATENATED ─────────────
     //
@@ -160,21 +160,21 @@ fn main() -> i32 {
         let ob = s1.next_batch();
         if ob.is_none() { break; }
         let bb = ob.unwrap();
-        let mut m: i64 = 0i64;
+        let mut m: usize = 0;
         while m < bb.len() {
             acc.push((bb[m].0, bb[m].1));
-            m = m + 1i64;
+            m = m + 1;
         }
         pk1 = pk1 + 1i64;
     }
     if pk1 < 1i64 { return 2i32; }
-    if acc.len() != 8i64 { return 3i32; }
+    if acc.len() != 8 { return 3i32; }
 
-    let mut m: i64 = 0i64;
-    while m < 8i64 {
+    let mut m: usize = 0;
+    while m < 8 {
         if acc.get(m).0 != v1.get(m).0 { return 25i32; }
         if acc.get(m).1 != v1.get(m).1 { return 26i32; }
-        m = m + 1i64;
+        m = m + 1;
     }
 
     // ── SEAM 1b: THE MULTI-PACKET CLAIM, WHERE IT IS A FACT ────────────────
@@ -183,9 +183,9 @@ fn main() -> i32 {
     // could never have caught. Rows: keys 0..1999, `where e.key >= 2` keeps
     // 1998 — computed from the same rule the container was filled with, not
     // typed as a magic number.
-    let mut c2 = create_ctr::<typeof(Led)>(&snap, 2u64);
+    let mut c2 = create_ctr::<typeof(Led)>(&snap, 2u64).unwrap();
     let mut k2: u64 = 0u64;
-    while k2 < 2000u64 { c2.insert(k2, k2 * 10u64); k2 = k2 + 1u64; }
+    while k2 < 2000u64 { c2.insert(k2, k2 * 10u64).unwrap(); k2 = k2 + 1u64; }
 
     let mut s2 = match q1_stream(&c2)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 27i32; } };
@@ -196,11 +196,11 @@ fn main() -> i32 {
         let ob2 = s2.next_batch();
         if ob2.is_none() { break; }
         let bb2 = ob2.unwrap();
-        let mut n2: i64 = 0i64;
+        let mut n2: usize = 0;
         while n2 < bb2.len() {
             ksum2 = ksum2 + bb2[n2].0;
             rows2 = rows2 + 1i64;
-            n2 = n2 + 1i64;
+            n2 = n2 + 1;
         }
         pk2 = pk2 + 1i64;
     }
@@ -223,29 +223,29 @@ fn main() -> i32 {
     pulled = 0i64;
     let h1: Vec<(u64, u64)> = match q2_head(&src_s)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 5i32; } };
-    if h1.len() != 3i64 { return 6i32; }
+    if h1.len() != 3 { return 6i32; }
     if pulled != 3i64 { return 7i32; }   // THE ORACLE: 3 of 8.
 
     // THE CONTROL, same source, no bound ⇒ all 8.
     pulled = 0i64;
     let a1: Vec<(u64, u64)> = match q2_all(&src_s)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 8i32; } };
-    if a1.len() != 8i64 { return 9i32; }
+    if a1.len() != 8 { return 9i32; }
     if pulled != 8i64 { return 10i32; }
 
     // ── VALUES, NOT JUST COUNTS ───────────────────────────────────────────
     // q1 kept keys 2..9; the chain's head is the first three of those.
-    if h1.get(0i64).0 != 2u64 || h1.get(0i64).1 != 20u64 { return 18i32; }
-    if h1.get(1i64).0 != 3u64 || h1.get(1i64).1 != 30u64 { return 19i32; }
-    if h1.get(2i64).0 != 4u64 || h1.get(2i64).1 != 40u64 { return 20i32; }
+    if h1.get(0).0 != 2u64 || h1.get(0).1 != 20u64 { return 18i32; }
+    if h1.get(1).0 != 3u64 || h1.get(1).1 != 30u64 { return 19i32; }
+    if h1.get(2).0 != 4u64 || h1.get(2).1 != 40u64 { return 20i32; }
 
-    let mut j: i64 = 0i64;
-    while j < 8i64 {
+    let mut j: usize = 0;
+    while j < 8 {
         if a1.get(j).0 != v1.get(j).0 { return 21i32; }
         if a1.get(j).1 != v1.get(j).1 { return 22i32; }
-        if a1.get(j).0 != (j + 2i64) as u64 { return 23i32; }
-        if a1.get(j).1 != ((j + 2i64) * 10i64) as u64 { return 24i32; }
-        j = j + 1i64;
+        if a1.get(j).0 != (j + 2) as u64 { return 23i32; }
+        if a1.get(j).1 != ((j + 2) * 10) as u64 { return 24i32; }
+        j = j + 1;
     }
 
     return 0i32;

@@ -14,6 +14,6 @@ fn main() -> i32 {
     let ss: [String; 3] = [String::from("a"), String::from("bb"), String::from("ccc")];
     let [s0, srest @ ..] = ss;
     let total: i64 = first + last + mid[0] + mid[2] + head[3] + z + a + b + c + d + e
-        + empty.len() + m[0] + tail_sum([1, 2, 3, 4]) + s0.len() + srest[1].len() + srest.len();
+        + empty.len() as i64 + m[0] + tail_sum([1, 2, 3, 4]) + s0.len() as i64 + srest[1].len() as i64 + srest.len() as i64;
     return (total - 59) as i32;
 }

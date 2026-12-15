@@ -1,0 +1,8 @@
+// Closed squeue row into_boxed_slice_missing_refused (tier 3): `vec![5i64, 6].into_boxed_slice()` was refused, no
+// `Vec::into_boxed_slice`. The stdlib has it, `Box<[T]>::into_vec`, `Vec::from_raw_parts`, `String::into_bytes`
+// and `String::into_boxed_str`. rustc 1.98.1 --edition 2021: exit 5.
+package into_boxed_slice_missing_refused;
+fn main() -> i32 {
+    let b: Box<[i64]> = vec![5i64, 6].into_boxed_slice();
+    return b[0] as i32;
+}

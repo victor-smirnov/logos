@@ -1,0 +1,9 @@
+package block_local_trait_out_of_block_fail;
+struct B { v: i32 }
+fn main() -> i32 {
+    if true {
+        trait Get { fn get(&self) -> i32; }
+    }
+    impl Get for B { fn get(&self) -> i32 { return self.v; } }
+    return 0;
+}

@@ -1,0 +1,22 @@
+// An impl's own generic parameter is its scope (Rust): a trait parameter spelled like it
+// (`impl<T> Conv<&[T]> for W<T>`, `impl<T> Conv<Option<T>> for O<T>`, `impl<B> Pair<B, i64>`) is not
+// bound over it — the impl's written `&[T]` was resolved with `T` the trait's argument `&[T]`
+// ("the impl declares '&[&[T]]'"). Found by `impl<T: Clone> From<&[T]> for Box<[T]>`.
+// rustc 1.98.1 --edition 2021: exit 163 (419 % 256).
+package impl_param_named_like_trait_param;
+trait Conv<T> { fn conv(k: i64, v: T) -> Self; }
+struct W<T> { n: i64, p: *const T }
+impl<T> Conv<&[T]> for W<T> { fn conv(k: i64, v: &[T]) -> W<T> { return W { n: v.len() as i64 + k, p: 0 as *const T }; } }
+struct O<T> { n: i64, p: *const T }
+impl<T> Conv<Option<T>> for O<T> { fn conv(k: i64, v: Option<T>) -> O<T> { let m: i64 = match v { Some(_) => 10, None => 20 }; return O { n: m + k, p: 0 as *const T }; } }
+trait Pair<A, B> { fn pick(a: A, b: B) -> i64; }
+struct P;
+impl<B> Pair<B, i64> for P { fn pick(a: B, b: i64) -> i64 { return b; } }
+fn main() -> i32 {
+    let a: [i64; 3] = [1, 2, 3];
+    let w: W<i64> = W::<i64>::conv(1, &a[..]);
+    let o: O<i64> = O::<i64>::conv(2, Some(5i64));
+    let q: i64 = <P as Pair<bool, i64>>::pick(true, 7);
+    let r: i64 = w.n * 100 + o.n + q;
+    return (r % 256) as i32;
+}

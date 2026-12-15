@@ -1,0 +1,30 @@
+// ADR 0053 R5 (D8, N4): a `Box<F>` passed to an `F: FnOnce` bound and called is consumed by the call: the block
+// is freed after it (`<Box<F> as FnOnce>::call_once`), for F a closure (its fields dropped first) and a fn
+// pointer; a `Box<dyn FnOnce>` likewise. The leak is valgrind's verdict (`logos_09_a53_r5_box_fnonce_valgrind`);
+// stdout is the drops' order. Control: on the R4 base the four boxes leak (valgrind: 56 bytes in 4 blocks).
+// rustc 1.98.1 --edition 2024 prints the .expected stdout (the Rust twin is this text).
+package a53_r5_box_fnonce_consume;
+use logos.std.fmt; use logos.mem.boxed; use logos.mem.string;
+struct D { v: i64 }
+impl Drop for D { fn drop(&mut self) { println!("drop {}", self.v); } }
+impl D { fn get(&self) -> i64 { self.v } }
+fn eat<F: FnOnce() -> i64>(f: F) -> i64 { f() }
+fn eat1<F: FnOnce(i64) -> i64>(f: F) -> i64 { f(1) }
+fn plain(x: i64) -> i64 { x + 5 }
+fn main() {
+    let d = D { v: 3 };
+    let b = Box::new(move || -> i64 { d.get() });
+    println!("a {}", eat(b));
+    let d2 = D { v: 4 };
+    let b2 = Box::new(move || -> i64 { let e = d2; e.v });
+    println!("b {}", eat(b2));
+    let k = 9i64;
+    let b3 = Box::new(move |x: i64| -> i64 { x + k });
+    println!("c {}", eat1(b3));
+    let b4: Box<fn(i64) -> i64> = Box::new(plain);
+    println!("d {}", eat1(b4));
+    let s = String::from("abc");
+    let b5: Box<dyn FnOnce() -> i64> = Box::new(move || -> i64 { s.len() as i64 });
+    println!("e {}", b5());
+    println!("end");
+}

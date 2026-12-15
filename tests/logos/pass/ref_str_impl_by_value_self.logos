@@ -1,0 +1,8 @@
+// Closed squeue row ref_str_impl_by_value_self_refused: `fn m(self)` in `impl T for &str` was refused
+// "the size for values of type `str` cannot be known": an impl for `&[T]` / `&str` bound `Self` to the unsized
+// pointee (it shares the slice's `$slice$` symbols), so `self` by value and `-> Self` read `str`. `Self` is now the
+// written reference, the symbols unchanged. rustc 1.98.1 --edition 2021: exit 5.
+package ref_str_impl_by_value_self;
+trait T { fn m(self) -> i32; }
+impl T for &str { fn m(self) -> i32 { return 5; } }
+fn main() -> i32 { let s: &str = "ab"; return s.m(); }

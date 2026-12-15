@@ -15,10 +15,10 @@ fn main() -> i32 {
     let probe: (i64, i64) = (2i64, 20i64);
     // call-result temporary on the LHS of ==
     let mut found: i64 = 0i64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < v.len() {
         if v.get(i) == probe { found = found + 1i64; }
-        i = i + 1i64;
+        i = i + 1;
     }
     if found != 1i64 { return 1i32; }
     // call temps on BOTH sides + ordering ops

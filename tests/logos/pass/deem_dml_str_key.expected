@@ -1,0 +1,12 @@
+exit: 0
+stdout:
+insert: 400 rows
+insert of a present key: key present
+delete: 80 rows
+update from a key: 30 rows
+update one key: 1 rows
+move a key: 1 rows
+move onto a present key: key present
+insert into another map: 90 rows
+upsert from the target: 1 rows
+delete everything: 320 rows

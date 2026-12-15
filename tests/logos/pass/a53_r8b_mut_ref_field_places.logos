@@ -1,0 +1,31 @@
+// ADR 0053 R8b N15: places behind one `&mut` root are separate captures (rustc's borrows of `(*r).a`, `(*r).b`), so
+// a use of a third field `r.c` while the closure lives is admitted (refused on the R8 base: "cannot assign to `*r`
+// because it is borrowed"); shared reads through the `&mut` are two `&i64` (16); through a `&S` the reference is
+// held (8). Fail twins: a53_r8b_mut_ref_field_places_use_fail (E0503), a53_r8b_mut_ref_field_places_assign_fail (E0506).
+// rustc 1.98.1 --edition 2024 prints the .expected stdout (the Rust twin is this text without the package and use lines).
+package a53_r8b_mut_ref_field_places;
+use logos.std.fmt; use logos.lang.mem;
+struct S { a: i64, b: i64, c: i64 }
+fn main() {
+    let mut s = S { a: 1, b: 2, c: 3 };
+    {
+        let r = &mut s;
+        let mut c = || { r.a += 1; r.b += 1; };
+        r.c += 1;
+        c();
+        println!("{}", size_of_val(&c));
+    }
+    println!("{} {} {}", s.a, s.b, s.c);
+    {
+        let r = &mut s;
+        let c = || -> i64 { r.a + r.b };
+        r.c += 10;
+        println!("{} {}", size_of_val(&c), c());
+    }
+    {
+        let r = &s;
+        let c = || -> i64 { r.a + r.b };
+        println!("{} {}", size_of_val(&c), c());
+    }
+    println!("{} {} {}", s.a, s.b, s.c);
+}

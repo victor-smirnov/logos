@@ -21,6 +21,7 @@
 #include "module_loader.hpp"
 
 #include <logos/compiler/lir_mirror.hpp>
+#include <logos/compiler/const_promote.hpp>
 
 namespace logos::compiler {
 
@@ -42,18 +43,50 @@ void Mono::ensure_blanket_tmpl_index() {
 // loop that instantiates structs drains it, or a method body cloned in that
 // loop's last round calls a method that is never instantiated.
 void Mono::drain_deferred_methods_() {
+    // A method instance a call named at impl parameters Self leaves open (open_param_instance_)
+    // whose struct instance was not yet emitted: queued again once it is.
+    if (!deferred_named_methods_.empty()) {
+        std::vector<MethodWorkItem> wait;
+        for (auto& it : deferred_named_methods_)
+            (struct_emitted(it.concrete_struct, it.struct_pkg) ? method_worklist_ : wait).push_back(std::move(it));
+        deferred_named_methods_ = std::move(wait);
+    }
     if (deferred_method_enqueues_.empty()) return;
     stats_.defer_rescans += deferred_method_enqueues_.size();
     std::vector<std::pair<std::string, std::string>> still;
-    for (auto& [cname, mname] : deferred_method_enqueues_) {
-        auto cit = concrete_struct_types_.find(cname);
+    // The registry only grows: a whole callee that failed to split against
+    // it splits no better until it has grown.
+    const bool registry_grew = concrete_struct_types_.size() != deferred_split_registry_size_;
+    const size_t tried = deferred_split_tried_;
+    for (size_t i = 0; i < deferred_method_enqueues_.size(); ++i) {
+        auto& [cname, mname] = deferred_method_enqueues_[i];
+        // An empty method: `cname` is a whole callee whose owner was not
+        // registered when it was scanned — split it by the registry now,
+        // once; a split entry stays deferred as its owner and method.
+        std::string owner = cname, method = mname;
+        if (method.empty()) {
+            if (i < tried && !registry_grew) { still.emplace_back(std::move(cname), std::move(mname)); continue; }
+            auto om = mname::split_by_registry(cname, [&](std::string_view c) {
+                return concrete_struct_types_.count(std::string(c)) != 0;
+            });
+            if (!om) { still.emplace_back(std::move(cname), std::move(mname)); continue; }
+            owner = om->pkg.empty() ? std::string(om->owner)
+                                    : std::string(om->pkg) + "." + std::string(om->owner);
+            method = std::string(om->method);
+        }
+        auto cit = concrete_struct_types_.find(owner);
+        if (cit == concrete_struct_types_.end())
+            if (auto d = owner.rfind('.'); d != std::string::npos)
+                cit = concrete_struct_types_.find(owner.substr(d + 1));
         if (cit != concrete_struct_types_.end() &&
             struct_emitted(concrete_struct_name(cit->second), TypeRef(cit->second).pkg_name()))
-            enqueue_method_inst(cit->second, mname);
+            enqueue_method_inst(cit->second, method);
         else
-            still.emplace_back(std::move(cname), std::move(mname));
+            still.emplace_back(std::move(owner), std::move(method));
     }
     deferred_method_enqueues_ = std::move(still);
+    deferred_split_tried_ = deferred_method_enqueues_.size();
+    deferred_split_registry_size_ = concrete_struct_types_.size();
 }
 
 // ADR 0030 S9b row 3: each emitted struct's destructor, selected by identity
@@ -73,6 +106,32 @@ void Mono::fill_drop_symbols_() {
             ty = build_generic_struct_typeref(name, {}, pkg);
         if (!ty) continue;
         out_.drop_symbols[pkg + "\x1f" + name] = drop_symbol_(ty, name);
+        if (sd.self_describing()) {
+            const std::string sd_id(lang_item_identity("self_describing"));
+            bool has = !sd_id.empty() &&
+                obl::select(obl_table_now_(), obl_env_(), sd_id, ty, {}).kind == obl::Kind::Impl;
+            out_.dst_len_symbols[pkg + "\x1f" + name] =
+                has ? trait_item_symbol_(sd_id, ty, "dst_len", 1) : std::string{};
+        }
+    }
+    // Enums the same way: an instance by the type its demand carried, a
+    // non-generic enum by its declaration.
+    const size_t ne = out_.enums.size();
+    for (size_t i = 0; i < ne; ++i) {
+        auto ed = out_.enums[i];
+        const std::string name(ed.name()), pkg(ed.pkg());
+        TypeRef ty;
+        if (auto it = needed_enum_insts_.find(name); it != needed_enum_insts_.end())
+            ty = it->second.tr;
+        else if (ed.type_params_empty() && name.find("$G") == std::string::npos) {
+            LogosTypeBuilder b;
+            b.kind = LogosType::Kind::Enum;
+            b.enum_name = name;
+            b.pkg_name = pkg;
+            ty = out_.type_pool.alloc(std::move(b));
+        }
+        if (!ty) continue;
+        out_.drop_symbols[pkg + "\x1f" + name] = drop_symbol_(ty, name);
     }
     drain_all_();
 }
@@ -80,13 +139,15 @@ void Mono::fill_drop_symbols_() {
 // Drain every worklist to a fixpoint: functions, methods, struct and enum
 // instances (each may demand more of the others).
 void Mono::drain_all_() {
-    while (!method_worklist_.empty() || !worklist_.empty() || !needed_struct_insts_.empty()) {
+    while (!method_worklist_.empty() || !worklist_.empty() || !needed_struct_insts_.empty() ||
+           !free_fn_queue_.empty()) {
+        drain_free_fn_queue();
         drain_method_worklist();
         while (!worklist_.empty()) {
             auto item = std::move(worklist_.back());
             worklist_.pop_back();
             depth_ = item.depth;
-            if (binary_has_link(item.mangled, item.tmpl.package())) {
+            if (!instance_keeps_body(item.tmpl) && binary_has_link(item.mangled, item.tmpl.package())) {
                 auto stub = clone_fn_signature(item.tmpl, item.subst, item.packs);
                 stub.str_always(lir_schema::decl_keys::NAME, item.mangled);
                 out_.functions.push_back(stub.view<lir_view::FunctionView>());
@@ -132,6 +193,28 @@ void Mono::fill_vtables_() {
         lir_view::TraitView td = trait_decl(d.trait);
         if (!td) continue;
         std::vector<std::string> slots;
+        // ADR 0052 C3a: a closure, fn item or fn pointer implements the Fn traits
+        // by a built-in impl, a `dyn Fn*` handle and any `&F`, `&mut F`, `Box<F>`
+        // of such an F by std's forwarding impls (fn_forward_target); mlir-gen
+        // emits their slots as shims.
+        auto callable = [](TypeRef t, auto& self) -> bool {
+            if (!t) return false;
+            const auto sk = t.kind();
+            const HandleKind sh = t.handle_kind();
+            if (sk == LogosType::Kind::Closure || LogosType::is_fn_value_kind(sk) ||
+                (sh.fn != TypeRef::FnFamily::Unstated && sh.form != HandleKind::Form::Raw &&
+                 (sh.trait_object() || sh.form == HandleKind::Form::OwnBox)))   // `Box<dyn Fn*>` (ADR 0055 D3)
+                return true;
+            return self(fn_forward_target(t), self);
+        };
+        const bool fn_value = callable(TypeRef(d.self), callable);
+        if (fn_value && (d.trait == lang_item_identity("fn") || d.trait == lang_item_identity("fn_mut") ||
+                         d.trait == lang_item_identity("fn_once"))) {
+            for (auto& [owner, mname] : td.vtable_method_order()) slots.push_back("$fnshim$" + std::string(mname));
+            out_.vtables[vtable_key(d.trait, d.args, d.self)] = std::move(slots);
+            for (auto sup : td.upcast_supertraits()) demand_vtable_(std::string(sup), {}, d.self);
+            continue;
+        }
         for (auto& [owner, mname] : td.vtable_method_order()) {
             // The slot is the trait's own when its owner names the trait — by
             // its identity (`pkg::Trait`) or the demand's spelling.
@@ -194,6 +277,15 @@ void Mono::enqueue_blanket_concrete(const BlanketImplInfo& bi,
         // A default's `where Self::Item: B` the candidate does not meet: no
         // such method on it (Rust), so nothing to instantiate.
         if (!method_bound_ok(tfn, subst)) continue;
+        // The blanket's own bounds at the candidate, with their trait arguments
+        // (`T: Copy + Into<i64>`: the candidate list asked `Into` without them).
+        bool bounds_ok = true;
+        for (auto& tp : tfn.type_params())
+            if (auto sit = subst.find(std::string(tp.name())); sit != subst.end())
+                tp.each_bound([&](lir_view::FnTraitBoundView b) {
+                    if (bounds_ok) bounds_ok = bound_holds_(b, sit->second, subst);
+                });
+        if (!bounds_ok) continue;
         WorkItem wi;
         wi.mangled = dest;
         wi.tmpl    = tfn;
@@ -214,23 +306,31 @@ void Mono::enqueue_free_fn(const std::string& name) {
     // reachability roots. Extern intrinsics, methods (Struct__method) and
     // generic instances aren't in the index — those flow through the
     // method/generic worklists or resolve from a linked archive.
-    if (!free_fn_index_.count(name)) return;
+    if (!free_fn_index_.count(name) && !lazy_enum_fns_.count(name)) {
+        if (pruning_()) unresolved_demands_.insert(name);
+        return;
+    }
     if (!free_fn_queued_.insert(name).second) return;
     free_fn_queue_.push_back(name);
 }
 
+void Mono::enqueue_pkg_fn_(std::string_view pkg, std::string_view base) {
+    for (auto& [name, fn] : free_fn_index_)
+        if (fn.package() == pkg && mname::is_pkg_fn(name, pkg, base)) enqueue_free_fn(name);
+}
+
 void Mono::drain_free_fn_queue() {
     while (!free_fn_queue_.empty()) {
-        std::string name = std::move(free_fn_queue_.back());
-        free_fn_queue_.pop_back();
+        std::string name = std::move(free_fn_queue_.front());
+        free_fn_queue_.pop_front();
         auto it = free_fn_index_.find(name);
-        if (it == free_fn_index_.end()) continue;
+        if (it == free_fn_index_.end()) { materialize_enum_fn_(name); continue; }
         lir_view::FunctionView fn = it->second;
         if (has_prev_out_ && done_.count(std::string(fn.name()))) continue;
         // Binary-symbol fast path (mirrors the eager loop): the body lives in
         // a linked archive, so emit a signature-only stub and skip the scan —
         // the archive is self-contained for this fn's transitive closure.
-        if (binary_has_link(std::string(fn.name()), fn.package())) {
+        if (upstream_stub(fn) || (!inline_hinted(fn) && !over_weak(fn) && binary_has_link(std::string(fn.name()), fn.package()))) {
             auto stub = clone_fn_signature(fn, {}, {});
             out_.functions.push_back(stub.view<lir_view::FunctionView>());
             if (has_prev_out_) done_.insert(std::string(fn.name()));
@@ -244,6 +344,28 @@ void Mono::drain_free_fn_queue() {
         if (has_prev_out_) done_.insert(std::string(fn.name()));
         ++stats_.fn_clones;
     }
+}
+
+void Mono::materialize_enum_fn_(const std::string& name) {
+    auto it = lazy_enum_fns_.find(name);
+    if (it == lazy_enum_fns_.end()) return;
+    LazyEnumFn e = std::move(it->second);
+    lazy_enum_fns_.erase(it);
+    if (!done_.insert(name).second) return;
+    const int saved_depth = depth_;
+    depth_ = e.depth;
+    if (!instance_keeps_body(e.fn) && binary_has_link(name, e.fn.package())) {
+        auto st = clone_fn_signature(e.fn, e.subst, e.packs);
+        st.str_always(lir_schema::decl_keys::NAME, name);
+        out_.functions.push_back(st.view<lir_view::FunctionView>());
+    } else {
+        auto nm = clone_fn(e.fn, e.subst, e.packs, name);
+        nm.str_always(lir_schema::decl_keys::NAME, name);
+        auto nm_v = nm.view<lir_view::FunctionView>();
+        out_.functions.push_back(nm_v);
+        scan_fn(nm_v);
+    }
+    depth_ = saved_depth;
 }
 
 lir::LProgram Mono::run(lir::LProgram&& in, int /*max_depth*/) {
@@ -273,11 +395,11 @@ lir::LProgram Mono::run(lir::LProgram&& in, int /*max_depth*/) {
     if (stdlib_exports_ && std::getenv("LOGOS_TRACE_PHASES")) {
         std::fprintf(stderr,
             "[trace] mono received stdlib_exports: %zu struct, %zu enum, %zu fn templates, %zu blanket, %zu concrete impls\n",
-            stdlib_exports_->struct_templates.size(),
-            stdlib_exports_->enum_templates.size(),
-            stdlib_exports_->fn_templates.size(),
-            stdlib_exports_->blanket_impls.size(),
-            stdlib_exports_->concrete_impls.size());
+            stdlib_exports_->get().struct_templates.size(),
+            stdlib_exports_->get().enum_templates.size(),
+            stdlib_exports_->get().fn_templates.size(),
+            stdlib_exports_->get().blanket_impls.size(),
+            stdlib_exports_->get().concrete_impls.size());
     }
 
     // ── M6.2's PRECONDITION, CHECKED ────────────────────────────────────────
@@ -328,8 +450,10 @@ lir::LProgram Mono::run(lir::LProgram&& in, int /*max_depth*/) {
     // iters (which feed out_ back in as the next in_) keep qualifying symbols.
     out_.pkg_module_ids      = in_.pkg_module_ids;
     out_.lang_items          = in_.lang_items;
+    out_.opaque_hidden       = in_.opaque_hidden;
+    out_.opaque_impls        = in_.opaque_impls;
     out_.wstatic_registry_   = std::move(in_.wstatic_registry_);
-    out_.wstatic_sources     = std::move(in_.wstatic_sources);
+    out_.wstatic_cfgs        = std::move(in_.wstatic_cfgs);
     // ADR 0021 Phase 4a: sema-filled factory demands (deferred bound /
     // projection diagnostics against factory-backed markers) ride through to
     // the driver drain. Seed the dedup set so the marker-instantiation hook
@@ -360,8 +484,7 @@ lir::LProgram Mono::run(lir::LProgram&& in, int /*max_depth*/) {
     out_.impls               = std::move(in_.impls);
     out_.dispatch_entries    = std::move(in_.dispatch_entries);
     out_.inst_annotations    = std::move(in_.inst_annotations);
-    out_.reflection_globals  = std::move(in_.reflection_globals);
-    out_.reflect_requests    = std::move(in_.reflect_requests);
+    out_.no_main             = in_.no_main;
     out_.type_pool           = std::move(in_.type_pool);
 
     if (has_prev_out_) {
@@ -503,7 +626,7 @@ lir::LProgram Mono::run(lir::LProgram&& in, int /*max_depth*/) {
                 // different traits' impls in one slot and a blanket bounded by
                 // one of them admitted the other's concretes.
                 std::string impl_canon(impl.identity_trait());
-                concrete_impls_.insert({impl_canon, impl_target});
+                (impl.is_negative() ? negative_impls_ : concrete_impls_).insert({impl_canon, impl_target});
                 // ── THE CONCRETE BARE ALIAS IS GONE. Both of mono's bare
                 // ── aliases are now retired; this was the last one.
                 //
@@ -663,11 +786,9 @@ lir::LProgram Mono::run(lir::LProgram&& in, int /*max_depth*/) {
     for (auto& ed : in_.enums) {
         std::string ed_name(ed.name()), ed_pkg(ed.pkg());
         if (!ed.type_params_empty()) {
-            // Bare, last-wins. A pkg-qualified index is deliberately NOT added
-            // — see the recorded measurement at mono_impl.hpp's
-            // find_enum_template_bare: an enum TypeRef's pkg_name() is not the
-            // declaring package, so keying by it selects the wrong template.
-            enum_templates_[ed_name] = ed;
+            // ADR 0030 S9b: keyed by the declaring package — a user `Option`
+            // beside the prelude's is another template.
+            enum_templates_[ed_pkg + "\x1f" + ed_name] = ed;
         } else {
             if (has_prev_out_) {
                 auto qkey = ed_pkg.empty() ? ed_name : (ed_pkg + "." + ed_name);
@@ -727,23 +848,20 @@ lir::LProgram Mono::run(lir::LProgram&& in, int /*max_depth*/) {
     // bodies are never codegen'd. In JIT mode blanket methods clone lazily.
     for (auto& bi : blanket_impls_) {
         if (!entry_points_.empty()) break;
+        // ADR 0046: an UNBOUNDED blanket (`impl<T> From<T> for T`, `impl<T> Any for T`)
+        // applies to every type, so instancing it here cloned it for every type of the
+        // program — stdlib's included — whether or not anything calls it. Its methods
+        // instance at their use instead (blanket_trait_item_symbol_, the vtable demand),
+        // as rustc's collector does.
+        if (bi.bound_trait.empty()) continue;
         std::string tmpl_prefix =
             "$blanket$" + bi.trait_name + "$" + bi.bound_trait
             + "$" + bi.target_typevar + "__";
-        // Build the candidate concrete-type list. Bounded blanket
+        // Build the candidate concrete-type list: a bounded blanket
         // (`impl<T: Bound> Trait for T`) instantiates only for types that
         // satisfy `Bound`, found via the existing `Bound::Concrete` impls.
-        // Unbounded blanket (`impl<T> Trait for T {}`) has no such filter —
-        // instantiate for every non-generic struct/datatype/enum in the
-        // program. Primitives/refs are not included; if needed, a future
-        // pass should walk LIR for receiver types and lazily instantiate.
         std::vector<std::string> candidates;
-        if (bi.bound_trait.empty()) {
-            for (auto& sd : out_.structs)
-                if (sd.type_params_empty()) candidates.push_back(std::string(sd.name()));
-            for (auto& ed : out_.enums)
-                if (ed.type_params_empty()) candidates.push_back(std::string(ed.name()));
-        } else {
+        {
             // Direct concrete impls of bound_trait.
             // ⚠ MATCHED BY IDENTITY, NOT BY SPELLING. This comparison used the
             // raw trait text on both sides, so `impl<T: Hash> Marker for T`
@@ -887,12 +1005,23 @@ lir::LProgram Mono::run(lir::LProgram&& in, int /*max_depth*/) {
     // long-standing "metacall JIT shouldn't process the whole stdlib" TODO:
     // the user's test fns + their iterator monomorphizations, never called by
     // a macro thunk, are simply never cloned.
-    if (!entry_points_.empty()) {
+    if (pruning_()) {
         for (auto& fn_up : in_.functions) {
             if (!fn_up || !fn_up.type_params_empty()) continue;
-            free_fn_index_.emplace(std::string(fn_up.name()), fn_up);
+            auto [it, fresh] = free_fn_index_.emplace(std::string(fn_up.name()), fn_up);
+            if (!fresh && ((it->second.is_extern() && !fn_up.is_extern()) || over_weak(fn_up)))
+                it->second = fn_up;   // ADR 0053 N7: the definition; ADR 0056 R2c: the strong one
         }
         for (auto& ep : entry_points_) enqueue_free_fn(ep);
+        // A tag-dispatch table entry is reached through the table, not a call.
+        for (auto& de : out_.dispatch_entries) enqueue_free_fn(std::string(de.fn_symbol()));
+        if (program_roots_)   // in source order: the output order must not follow a hash
+            // An upstream fn is a root of the module that defines it; here it is cloned only
+            // where a root reaches it (the library build has no binary_symbols yet).
+            for (auto& fn : in_.functions)
+                if (fn && fn.type_params_empty() && (over_weak(fn) ||
+                    (!fn.from_binary_module() && !binary_has_link(std::string(fn.name()), fn.package()))))
+                    enqueue_free_fn(std::string(fn.name()));
         drain_free_fn_queue();
     } else {
         for (auto& fn : in_.functions) {
@@ -909,7 +1038,7 @@ lir::LProgram Mono::run(lir::LProgram&& in, int /*max_depth*/) {
             // are already pre-baked in the same archive (otherwise the archive
             // wouldn't link), so dropping the scan can't leave the worklist
             // missing a required instantiation.
-            if (binary_has_link(std::string(fn.name()), fn.package())) {
+            if (upstream_stub(fn) || (!inline_hinted(fn) && !over_weak(fn) && binary_has_link(std::string(fn.name()), fn.package()))) {
                 auto stub = clone_fn_signature(fn, {}, {});
                 out_.functions.push_back(stub.view<lir_view::FunctionView>());
                 if (has_prev_out_) done_.insert(std::string(fn.name()));
@@ -925,6 +1054,41 @@ lir::LProgram Mono::run(lir::LProgram&& in, int /*max_depth*/) {
         }
     }
 
+    // A const's or static's initializer is code mlir-gen emits (inline at a
+    // use, or in __logos_static_init): its coercions demand vtables, its calls
+    // their instances. A literal of an all-scalar type (a Unicode table) holds
+    // neither: skipped.
+    out_.type_pool.arena_or_init();
+    std::function<bool(TypeRef)> scalar_only = [&](TypeRef t) {
+        using K = LogosType::Kind;
+        if (!t) return false;
+        switch (t.kind()) {
+        case K::Array: return scalar_only(t.elem());
+        case K::Tuple: for (auto x : t.tuple_elems()) if (!scalar_only(x)) return false; return true;
+        case K::Bool: case K::Char: case K::F32: case K::F64: case K::I8: case K::U8: case K::I16:
+        case K::U16: case K::I24: case K::U24: case K::I32: case K::U32: case K::I56: case K::U56:
+        case K::I64: case K::U64: case K::I128: case K::U128: case K::Usize: case K::Isize: return true;
+        default: return false;
+        }
+    };
+    for (auto& c : out_.consts)
+        if (c.value() && !(scalar_only(c.type(out_.type_pool.impl())) &&
+                           const_promote::is_const_value(c.value(), out_.type_pool.impl(),
+                                                         [](TypeRef) { return false; }))) {
+            scanning_const_ = &c;
+            const_names_generic_ = false;
+            scan_expr(c.value());
+            scanning_const_ = nullptr;
+            // A generic fn item the initializer names (`static F: fn(i64) -> i64 =
+            // idf::<i64>;`) or calls (`static S: i64 = k::<u32>();`): the instance, as a
+            // body's gets it: subst_expr names the instance (a GenericRef's it enqueues), and
+            // a scan of the renamed value enqueues a call's, as an instance body's scan does.
+            if (const_names_generic_ && c.self.arena() == out_.type_pool.arena()) {
+                DeclBuilder(out_, c.self.addr()).expr(lir_schema::decl_keys::VALUE, subst_expr(c.value(), {}));
+                scan_expr(c.value());
+            }
+        }
+
     // Process function work-list.
     note_fn_worklist_size(worklist_.size());
     while (!worklist_.empty()) {
@@ -937,7 +1101,7 @@ lir::LProgram Mono::run(lir::LProgram&& in, int /*max_depth*/) {
         // generic instance (stdlib emit_module pre-baked it). Emit a
         // signature-only stub so mlir_gen can forward-declare; skip mirror
         // + scan_fn to save the deep body walk.
-        if (binary_has_link(item.mangled, item.tmpl.package())) {
+        if (!instance_keeps_body(item.tmpl) && binary_has_link(item.mangled, item.tmpl.package())) {
             auto stub = clone_fn_signature(item.tmpl, item.subst, item.packs);
             stub.str_always(lir_schema::decl_keys::NAME, item.mangled);
             out_.functions.push_back(stub.view<lir_view::FunctionView>());
@@ -1048,8 +1212,7 @@ lir::LProgram Mono::run(lir::LProgram&& in, int /*max_depth*/) {
             auto item = std::move(worklist_.back());
             worklist_.pop_back();
             depth_ = item.depth;
-            if (!in_.binary_symbols.empty() &&
-                in_.binary_symbols.has(item.mangled)) {
+            if (!instance_keeps_body(item.tmpl) && binary_has_link(item.mangled, item.tmpl.package())) {
                 auto stub = clone_fn_signature(item.tmpl, item.subst, item.packs);
                 stub.str_always(lir_schema::decl_keys::NAME, item.mangled);
                 out_.functions.push_back(stub.view<lir_view::FunctionView>());
@@ -1194,6 +1357,7 @@ lir::LProgram Mono::run(lir::LProgram&& in, int /*max_depth*/) {
 
     out_.diags          = std::move(in_.diags);
     out_.binary_symbols = std::move(in_.binary_symbols);
+    out_.share_generics = in_.share_generics;
 
     // Deferred-emission poison guard: demote poisoned fns (see mono_impl.hpp)
     // to declarations. mlir_gen keys is_binary_skip off these link names.
@@ -1234,6 +1398,12 @@ lir::LProgram Mono::run(lir::LProgram&& in, int /*max_depth*/) {
     }
     for (auto& n : poisoned_fns_)
         out_.poisoned_fns.insert(n);
+    // The driver's poisoned set (metaprog stubs it kept as declarations-with-
+    // trap) survives mono: dropping it gave those stubs an empty body, and a
+    // call fell through into whatever code followed.
+    for (auto& n : in_.poisoned_fns)
+        out_.poisoned_fns.insert(n);
+    out_.metaprog_deferred_diags = in_.metaprog_deferred_diags;
 
     // B.6 Stage 1b: full bulk emit pass replaced with cache-only walker.
     // Functions, struct methods, and enum-impl methods are emit'd eagerly at
@@ -1298,8 +1468,10 @@ lir::LProgram mono_pass(lir::LProgram prog, int max_instantiation_depth) noexcep
 }
 
 lir::LProgram mono_pass(lir::LProgram prog, MonoOpts opts) {
-    Mono m(opts.max_instantiation_depth);
+    auto mp = std::make_unique<Mono>(opts.max_instantiation_depth);
+    Mono& m = *mp;
     m.set_entry_points(std::move(opts.entry_points));
+    m.set_program_roots(opts.program_roots);
     m.set_metaprog_round(opts.metaprog_round);
     m.set_defer_trait_item_misses(opts.defer_trait_item_misses);
     // M6.2: seed mono with previous iter's output so already-cloned
@@ -1312,7 +1484,9 @@ lir::LProgram mono_pass(lir::LProgram prog, MonoOpts opts) {
     // M3 step 3: forward the stdlib template catalog (non-owning; caller
     // keeps it alive across this mono_pass call).
     m.set_stdlib_exports(opts.stdlib_exports);
-    return m.run(std::move(prog), opts.max_instantiation_depth);
+    auto out = m.run(std::move(prog), opts.max_instantiation_depth);
+    if (opts.oracle_out) *opts.oracle_out = std::make_unique<MonoTypeOracle>(std::move(mp));
+    return out;
 }
 
 } // namespace logos::compiler

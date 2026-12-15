@@ -5,6 +5,6 @@ use logos.mem.string;
 fn main() -> i32 {
     let s: String = String::from("abcdefghijklmnopqrstuvwxyz0123");
     let s: String = String::from("zyxwvutsrqponmlkjihgfedcba9876");
-    if s.len() != 30i64 { return 1i32; }
+    if s.len() != 30 { return 1i32; }
     return 0i32;
 }

@@ -3,7 +3,7 @@
 // Twin: src/compiler/probes/2026-09-17d-arrlit/rust/X1_*.rs
 package bc_esc_arrlit_elem_dangle;
 fn pick<'a>(x: [&'a i64; 1]) -> &'a i64 {
-    return x[0u64];
+    return x[0];
 }
 fn escape() -> &'static i64 {
     let n: i64 = 9i64;

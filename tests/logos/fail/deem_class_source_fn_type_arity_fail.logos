@@ -1,0 +1,22 @@
+// The arity check counts the class's type arguments on the AST: three here,
+// one of them `fn(u64) -> u64`, whose `->` a bracket count over the text read
+// as a closing bracket (it reported "got 1").
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.mem.bt.map;
+use logos.std.wql.wql;
+
+pub container Map<K, V> {
+    kind ordered_map;
+    entry { key: K, val: V }
+    measure max(key);
+}
+
+pub deem by_fn_key<V: Number, W>(map: Map<fn(u64) -> u64, V, W>) {
+    from map e select e.val
+}
+
+fn main() -> i32 {
+    return 0i32;
+}

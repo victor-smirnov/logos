@@ -1,0 +1,11 @@
+// A method called through `&mut dyn Store<'a>` whose parameter is `x: &'a i64` takes a local's borrow,
+// `s.put(&x)` in `fill<'a>(s: &mut dyn Store<'a>)`: the object keeps it (rustc 1.98.1 E0597).
+// Was squeue dyn_trait_lifetime_arg_store_admitted: the trait object type dropped its trait lifetime
+// arguments, and a vtable call related no argument to them.
+package dyn_trait_lifetime_arg_store_fail;
+use logos.std.fmt;
+trait Store<'a> { fn put(&mut self, x: &'a i64); fn get(&self) -> i64; }
+struct V<'a> { r: Option<&'a i64> }
+impl<'a> Store<'a> for V<'a> { fn put(&mut self, x: &'a i64) { self.r = Some(x); } fn get(&self) -> i64 { match self.r { Some(p) => *p, None => 0 } } }
+fn fill<'a>(s: &mut dyn Store<'a>) { let x = 5i64; s.put(&x); }
+fn main() { let mut v = V { r: None }; fill(&mut v); println!("{}", v.get()); }

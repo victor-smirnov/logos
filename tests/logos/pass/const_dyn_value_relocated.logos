@@ -1,0 +1,36 @@
+// A const whose initializer runs code (A2: evaluated at compile time, frozen as its bytes) holds trait
+// objects: `&dyn Show` over an i64 and over a struct, in a tuple, in a `&[&dyn Show]`, in an Option,
+// and a `&dyn Only` whose impl writes no method (its vtable holds the trait's defaults). The host copies
+// each pointee by its vtable's size and names the vtable's method slots; the concrete type is their
+// self, and the read rebuilds the pair as the pointee's promoted image and `impl Tr for T`'s vtable.
+// rustc 1.98.1 --edition 2021 (`const fn`): prints `66 23`, exit 89.
+package const_dyn_value_relocated;
+use logos.std.fmt;
+pub trait Show { fn s(&self) -> i64; fn t(&self) -> i64 { return self.s() * 10; } }
+impl Show for i64 { fn s(&self) -> i64 { return *self; } }
+pub struct P { a: i64, b: u8 }
+impl Show for P { fn s(&self) -> i64 { return self.a + self.b as i64; } }
+pub trait Only { fn o(&self) -> i64 { return 7; } fn p(&self) -> i64 { return self.o() + 1; } }
+pub struct Q { a: i64 }
+impl Only for Q {}
+fn d1() -> &'static dyn Show { return &4i64; }
+fn d2() -> (&'static dyn Show, i64) { return (&P { a: 1, b: 2 }, 5); }
+fn d3() -> &'static [&'static dyn Show] { return &[&3i64, &P { a: 10, b: 1 }]; }
+fn d4() -> Option<&'static dyn Show> { return Some(&8i64); }
+fn d5() -> &'static dyn Only { return &Q { a: 1 }; }
+const D1: &dyn Show = d1();
+const D2: (&dyn Show, i64) = d2();
+const D3: &[&dyn Show] = d3();
+const D4: Option<&dyn Show> = d4();
+const D5: &dyn Only = d5();
+// The value leaves the reading frame (`'static`, as rustc's): a frame temporary would dangle.
+fn esc() -> &'static [&'static dyn Show] { return D3; }
+fn clobber(n: i64) -> i64 { let a = [n; 64]; return a[(n % 64) as usize]; }
+fn main() -> i32 {
+    let e = esc();
+    let c = clobber(9);
+    let a = D1.s() + D1.t() + D2.0.s() + D2.1 + e[0].s() + e[1].s() + c - 9;
+    let b = match D4 { Some(d) => d.s(), None => 0 } + D5.o() + D5.p();
+    println!("{} {}", a, b);
+    return (a + b) as i32;
+}

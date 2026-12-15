@@ -1,0 +1,8 @@
+// Neighbour of closed squeue row from_int_literal_first_impl_admitted: a literal's variable at `u64::from(x)`, nothing fixing it later. rustc 1.98.1 --edition 2021:
+// error[E0277] the trait bound `u64: From<i32>` is not satisfied.
+package int_literal_from_var_fail;
+fn main() -> i32 {
+    let x = 3;
+    let y = u64::from(x);
+    return y as i32;
+}

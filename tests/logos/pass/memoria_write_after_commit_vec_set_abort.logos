@@ -25,11 +25,11 @@ container Series {
 
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let s1: Arc<dyn Snapshot> = store_fork_arc(&mut store);
-    let mut v = create_ctr::<typeof(Series)>(&s1, 1u64);
-    v.append(5u64);
-    s1.commit();
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut v = create_ctr::<typeof(Series)>(&s1, 1u64).unwrap();
+    v.append(5u64).unwrap();
+    s1.commit().unwrap();
     { let mut m: String = String::new(); m.push_str("committed"); println_string(&m); }
-    v.set(0u64, 6u64);
+    v.set(0u64, 6u64).unwrap();
     return 0i32;
 }

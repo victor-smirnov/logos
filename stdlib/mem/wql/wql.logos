@@ -63,6 +63,8 @@ package logos.std.wql.wql;
 use logos.std.compiler.metaprog;         // ItemList, item_list_new, error
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
+use logos.lang.writ.wstring;            // h.wstring — the DML fns' names
+use logos.std.wql.natsrc;                // the native source records (ADR 0059 R5)
 use logos.std.wql.params;                // MacroParams / parse_macro_params — SHARED with trama!
 use logos.std.wql.wql_surface_parser;    // parse_program — the GENERATED surface parser
 use logos.std.wql.plan_walker;           // walk_program_params — the program walker-emitter
@@ -91,6 +93,8 @@ use logos.mem.stream;                    // Buffer<R> — the Drain node's landi
 // trigger-module load beside the `use logos.lang.stream;` literal in
 // `emit_fn_quote_blob`'s two quotes.
 use logos.lang.stream;                   // SliceStream<R> — the slice param's batch door (R-A)
+// PAIR-HALF: loads the package the DML wrapper's own `use logos.std.wql.dml;` names.
+use logos.std.wql.dml;                   // DmlError, dml_insert/delete/update — a statement's write
 
 extern fn getenv(name: *const u8) -> *const u8;   // LOGOS_DEEM_NO_DEMAND
 
@@ -135,10 +139,324 @@ fn gp_err_str(s: &String) -> &str {
 // its slot's own address, so a foreign slot may point at a local node and vice
 // versa. Both arenas are never-move for the duration of the dispatch loop.
 #[token_macro]
-pub fn deem<'d>(name: &'d str, params: &'d str, enrich: &'d str, natspec: &'d str, tparams: &'d str,
-            ir: *const u8) -> ItemList {
+pub unsafe fn deem<'d>(name: &'d str, params: &'d str, enrich: &'d str, tparams: &'d str,
+            ir: *const u8, param_uids: &'d str, param_srcs: &'d str) -> ItemList {
+    // The program and its params keep strings read off the module AST, so the
+    // view is created here and outlives both (`deem_in`'s 'd).
+    let view: OView = oview_module_ast();
+    // Our OWN arena — only for nodes the desugar/walk passes synthesise. The
+    // program itself lives in the compiler's arena; malformed input never gets
+    // this far, since the compiler's parse is what failed. Rules keep names
+    // interned here, so it outlives the program too.
+    let h: Writ = writ_new(4096i64);
+    let rq: RQProgram = unsafe { WAny::ref_to(ir) }.view::<RQProgram>();
+    let mut done: bool = false;
+    let mut uses: Vec<String> = Vec::<String>::new();
+    let ns: NatSrc = NatSrc { params: params, uids: param_uids, srcs: param_srcs, skip: "" };
+    if rq.has_dml() { return deem_dml(&view, &h, rq.dml.any().view::<RQDml>(), name, params, enrich, ns, tparams, ir); }
+    let mut dx: bool = false;
+    return deem_in(&view, &h, name, params, enrich, ns, tparams, ir, false, false, 0i32, "", "", &mut done, &mut uses, &mut dx);
+}
+
+// ── DML (ADR 0020 §4.3) ────────────────────────────────────────────────────
+// `pub deem f(t: &mut T, …) { insert into t … }` is two fns: the statement's
+// query as a private `__dml_f` over `t: &T`, and `f` with the written
+// signature, which runs the query and hands its rows to the write.
+
+// A piece's type (after its `:`), trimmed; its name is natsrc's piece_name.
+fn dml_piece_ty<'d>(pc: &'d str) -> &'d str {
+    let n: i64 = pc.len() as i64;
+    let mut i: i64 = 0i64;
+    while i < n && str_byte_at(pc, i) != 58u8 { i = i + 1i64; }
+    if i >= n { return ""; }
+    return str_trim(unsafe { str_from_raw(((pc.as_ptr() as i64) + i + 1i64) as *const u8, (n - i - 1i64) as usize) });
+}
+
+fn dml_intern<'d>(h: &'d Writ, s: &String) -> &'d str {
+    let ws: &WString = h.wstring(string_as_str(s));
+    let wv: &str = ws.as_str();
+    return unsafe { str_from_raw(wv.as_ptr(), wv.len()) };
+}
+
+// Does any atom of the program read the source `nm`?
+fn dml_reads(p: &CProgram, nm: &str) -> bool {
+    if dml_clause_reads(&p.entry.clause, nm) { return true; }
+    let mut r: usize = 0;
+    while r < p.rels.len() {
+        let rules: &Vec<CRule> = &p.rels.as_slice()[r].rules;
+        let mut k: usize = 0;
+        while k < rules.len() { if dml_clause_reads(&rules.as_slice()[k].clause, nm) { return true; } k = k + 1; }
+        r = r + 1;
+    }
+    return false;
+}
+fn dml_clause_reads(c: &CClause, nm: &str) -> bool {
+    let mut i: usize = 0;
+    while i < c.body.len() {
+        match &c.body.as_slice()[i] { CLit::Atom(a) => { if str_eq(a.name, nm) { return true; } } _ => {} }
+        i = i + 1;
+    }
+    return false;
+}
+
+const DML_TRAITS: &str = "DmlMap, DmlBag, DmlSeq, DmlTree";
+
+fn dml_refuse(t: &str, why: &str) -> i32 {
+    let mut m: String = String::new();
+    m.push_str("deem: `"); m.push_str(t); m.push_str("` "); m.push_str(why);
+    error(string_as_str(&m));
+    return -1i32;
+}
+
+/// The write semantics of the target `t` of type `th`: 0 a multimap, 1 a map,
+/// 2 positional, 3 a tree, 4 a labelled tree; -1 refused (reported). `kc`
+/// gets the column naming a row (the map's `unique` column, the multimap's
+/// first, the `order` column of a positional target or a tree) and `vc` the
+/// value column (the other one; a labelled tree's label, its last).
+fn dml_shape(th: TypeH, t: &str, r: Option<&NatRel>, kc: &mut String, vc: &mut String) -> i32 {
+    if th.ix == 0u32 { return dml_refuse(t, "has no resolved type to write (ICE: sema left its param_uids slot 0)"); }
+    let mut sh: i32 = -1i32;
+    let mut n: i32 = 0i32;
+    if th.has_trait("logos.std.wql.dml::DmlBag") { sh = 0i32; n = n + 1i32; }
+    if th.has_trait("logos.std.wql.dml::DmlMap") { sh = 1i32; n = n + 1i32; }
+    if th.has_trait("logos.std.wql.dml::DmlSeq") { sh = 2i32; n = n + 1i32; }
+    if th.has_trait("logos.std.wql.dml::DmlTree") {
+        sh = if th.has_trait_args("logos.std.wql.dml::DmlTree", &[type_named("()", target_scope())]) { 3i32 } else { 4i32 };
+        n = n + 1i32;
+    }
+    let mut why: String = String::new();
+    if n == 0i32 { why.push_str("is not a DML target: its type implements none of "); why.push_str(DML_TRAITS); return dml_refuse(t, why.as_str()); }
+    if n > 1i32 { why.push_str("has two ways to be written: its type implements more than one of "); why.push_str(DML_TRAITS); return dml_refuse(t, why.as_str()); }
+    let rel: &NatRel = match r { Option::Some(x) => x, Option::None => { return dml_refuse(t, "is a DML target with no relation to read its rows by"); } };
+    let nc: usize = rel.cols.len();
+    let k: &str = if sh == 1i32 { if rel.uniq.len() > 0 { rel.uniq.borrow(0).as_str() } else { "" } }
+                  else if sh == 0i32 { if nc > 0 { rel.cols.borrow(0).name.as_str() } else { "" } }
+                  else { rel.ord.as_str() };
+    if k.len() == 0 {
+        return dml_refuse(t, if sh == 1i32 { "is a map (DmlMap) whose relation declares no `unique` column" }
+                             else { "is written by position (DmlSeq / DmlTree) and its relation declares no `order` column" });
+    }
+    kc.push_str(k);
+    if sh == 4i32 { vc.push_str(rel.cols.borrow(nc - 1).name.as_str()); }
+    else {
+        let mut i: usize = 0;
+        while i < nc && vc.len() == 0 { if !str_eq(rel.cols.borrow(i).name.as_str(), k) { vc.push_str(rel.cols.borrow(i).name.as_str()); } i = i + 1; }
+    }
+    return sh;
+}
+
+fn deem_dml<'d>(view: &'d OView, h: &'d Writ, d: RQDml, name: &'d str, params: &'d str, enrich: &'d str,
+                ns: NatSrc<'d>, tparams: &'d str, ir: *const u8) -> ItemList {
+    let pieces: Vec<&str> = param_pieces(params);
+    // An insert whose query does not read its target does not take it: a
+    // source the query is handed is a source the plan reads.
+    let pass_t: bool = (d.kind != DML_INSERT() && d.kind != DML_UPSERT()) || dml_reads(&lower_program(unsafe { WAny::ref_to(ir) }, h, view_scope(view), tparams), d.target);
+    let pass_t: bool = pass_t || pieces.len() == 1;   // a FROM-less insert keeps its one parameter
+    let mut first: bool = true;
+    let mut qps: String = String::new();
+    let mut args: Vec<ExprBlob> = Vec::<ExprBlob>::new();
+    let mut found: bool = false;
+    let mut i: usize = 0;
+    while i < pieces.len() {
+        let pn: &str = piece_name(pieces[i]);
+        let pt: &str = dml_piece_ty(pieces[i]);
+        let is_t: bool = str_eq(pn, d.target);
+        if !is_t || pass_t {
+            if !first { qps.push_str(", "); }
+            first = false;
+            let an: Ident = Ident::new(pn);
+            args.push(quote_expr! { #an });
+        }
+        if is_t {
+            found = true;
+            if !str_starts_with(pt, "&mut ") {
+                let mut m: String = String::new();
+                m.push_str("deem: the target of a statement is a `&mut` parameter; `");
+                m.push_str(pn); m.push_str("` is `"); m.push_str(pt); m.push_str("`");
+                error(string_as_str(&m));
+                return item_list_new();
+            }
+            if pass_t {
+                qps.push_str(pn); qps.push_str(": &");
+                qps.push_str(unsafe { str_from_raw(pt.as_ptr().add(5), pt.len() - 5) });
+            }
+        } else {
+            qps.push_str(pieces[i]);
+        }
+        i = i + 1;
+    }
+    if !found {
+        let mut m: String = String::new();
+        m.push_str("deem: the statement writes `"); m.push_str(d.target); m.push_str("`, which is not a parameter");
+        error(string_as_str(&m));
+        return item_list_new();
+    }
+    let mut qn: String = String::new();
+    qn.push_str("-__dml_"); qn.push_str(vis_strip(name));
+    let qname: &str = dml_intern(h, &qn);
+    let qparams: &str = dml_intern(h, &qps);
+    // The target's source, as its records state it. When the query does not
+    // read the target its records stay out of the query; their modules still
+    // go to the wrapper, which spells the target's type.
+    let all: Vec<NatRel> = nat_of(view, &ns);
+    let mut tmods: Vec<String> = Vec::<String>::new();
+    let ti: i64 = nat_find(&all, d.target);
+    let mut k: usize = 0;
+    while !pass_t && k < all.len() {
+        let r: &NatRel = all.borrow(k);
+        let mut m: usize = 0;
+        while str_eq(r.param.as_str(), d.target) && m < r.mods.len() { tmods.push(String::from(r.mods.borrow(m).as_str())); m = m + 1; }
+        k = k + 1;
+    }
+    let qns: NatSrc = NatSrc { params: ns.params, uids: ns.uids, srcs: ns.srcs, skip: if pass_t { "" } else { d.target } };
+    // ADR 0059 U3: how the statement writes is the DML trait the target's type
+    // implements (a map DmlMap, a multimap DmlBag, a vector or sequence DmlSeq
+    // R24, a tree DmlTree R25), and its columns' roles are its source's
+    // declarations, not their names.
+    let mut kc: String = String::new();
+    let mut vc: String = String::new();
+    let shape: i32 = dml_shape(nat_param_h(&ns, d.target), d.target, if ti >= 0i64 { Option::Some(all.borrow(ti as usize)) } else { Option::None }, &mut kc, &mut vc);
+    if shape < 0i32 { return item_list_new(); }
+    let key_unique: bool = shape == 1i32;
+    let positional: bool = shape == 2i32;
+    let tree: i32 = if shape >= 3i32 { shape - 2i32 } else { 0i32 };
+    let mut done: bool = false;
+    let mut um: Vec<String> = Vec::<String>::new();
+    let mut dx: bool = false;
+    let out: ItemList = deem_in(view, h, qname, qparams, enrich, qns, tparams, ir, key_unique, positional, tree, kc.as_str(), vc.as_str(), &mut done, &mut um, &mut dx);
+    if !done { return out; }
+    // The modules the query's native sources come from: a parameter may be
+    // spelled by a generated family's name, which only they make visible.
+    let mut uses: Vec<Ident> = Vec::<Ident>::new();
+    let mut ui: usize = 0;
+    while ui < um.len() { uses.push(Ident::new(string_as_str(&um[ui]))); ui = ui + 1; }
+    ui = 0;
+    while ui < tmods.len() {
+        let mut seen: bool = false;
+        let mut uj: usize = 0;
+        while uj < um.len() { if str_eq(string_as_str(&um[uj]), string_as_str(&tmods[ui])) { seen = true; } uj = uj + 1; }
+        if !seen { uses.push(Ident::new(string_as_str(&tmods[ui]))); }
+        ui = ui + 1;
+    }
+
+    let nm: Ident = Ident::new(vis_strip(name));
+    let q: Ident = Ident::new(vis_strip(qname));
+    let t: Ident = Ident::new(d.target);
+    let call: ExprBlob = quote_expr! { #q(#(#args),*) };
+    // ADR 0042 E3 — THE STREAMING STATEMENT. When the query took the §12
+    // `direct` door (its rows are owned, it reads no prelude, it is not
+    // generic) and does not read the target, the statement pulls it packet by
+    // packet and writes each packet as it arrives: no whole-answer `Vec`. Each
+    // packet is checked whole before it writes; a refusal after an earlier
+    // packet wrote leaves those rows and answers RevertContainer (User
+    //: no statement rollback, the caller drops the snapshot or
+    // reverts the container). A buffered query is one packet: Retry, as before.
+    let mut qsn: String = String::new();
+    qsn.push_str(vis_strip(qname)); qsn.push_str("_stream");
+    let qs: Ident = Ident::new(string_as_str(&qsn));
+    let scall: ExprBlob = quote_expr! { #qs(#(#args),*) };
+    let stream: bool = dx && !pass_t;
+    let pkt: Ident = Ident::new(if d.kind == DML_UPSERT() { "dml_upsert_packet" } else if key_unique { "dml_insert_packet" } else if positional { "dml_seq_insert_packet" } else { "dml_bag_insert_packet" });
+    let ps: ExprBlob = parse_params(params);
+    let tp: ExprBlob = parse_type_params(tparams);
+    let body: ExprBlob = if tree == 1i32 && d.kind == DML_INSERT() {
+        quote_block! {
+            let own = match #(call) { Result::Ok(rows) => dml_tree_unit_rows(&rows), Result::Err(e) => { return Result::Err(dml_refused(DmlErrorKind::QueryFailed(e))); } };
+            return dml_tree_insert(#t, &own);
+        }
+    } else if tree > 0i32 && d.kind == DML_INSERT() {
+        quote_block! {
+            let own = match #(call) { Result::Ok(rows) => dml_own_pairs(&rows), Result::Err(e) => { return Result::Err(dml_refused(DmlErrorKind::QueryFailed(e))); } };
+            return dml_tree_insert(#t, &own);
+        }
+    } else if tree > 0i32 && d.kind == DML_DELETE() {
+        quote_block! { return match #(call) { Result::Ok(cs) => dml_tree_delete(#t, &cs), Result::Err(e) => Result::Err(dml_refused(DmlErrorKind::QueryFailed(e))) }; }
+    } else if tree > 0i32 {
+        quote_block! {
+            let own = match #(call) { Result::Ok(rows) => dml_own_pairs(&rows), Result::Err(e) => { return Result::Err(dml_refused(DmlErrorKind::QueryFailed(e))); } };
+            return dml_tree_update(#t, &own);
+        }
+    } else if stream && (d.kind == DML_INSERT() || d.kind == DML_UPSERT()) {
+        quote_block! {
+            let mut __dml_s = match #(scall) { Result::Ok(s) => s, Result::Err(e) => { return Result::Err(dml_refused(DmlErrorKind::QueryFailed(e))); } };
+            let mut __n: u64 = 0u64;
+            let mut __w: bool = false;
+            let mut __more: bool = true;
+            while __more {
+                match __dml_s.next_batch() {
+                    Option::Some(b) => { __n = __n + #pkt(#t, b, &mut __w)?; }
+                    Option::None => { __more = false; }
+                }
+            }
+            return Result::Ok(__n);
+        }
+    } else if positional && d.kind == DML_INSERT() {
+        quote_block! {
+            let own = match #(call) { Result::Ok(rows) => dml_own_keys(&rows), Result::Err(e) => { return Result::Err(dml_refused(DmlErrorKind::QueryFailed(e))); } };
+            return dml_seq_insert(#t, &own);
+        }
+    } else if positional && d.kind == DML_DELETE() {
+        quote_block! { return match #(call) { Result::Ok(ps) => dml_seq_delete(#t, &ps), Result::Err(e) => Result::Err(dml_refused(DmlErrorKind::QueryFailed(e))) }; }
+    } else if positional {
+        quote_block! {
+            let own = match #(call) { Result::Ok(rows) => dml_own_pairs(&rows), Result::Err(e) => { return Result::Err(dml_refused(DmlErrorKind::QueryFailed(e))); } };
+            return dml_seq_update(#t, &own);
+        }
+    } else if d.kind == DML_INSERT() && key_unique {
+        quote_block! {
+            let own = match #(call) { Result::Ok(rows) => dml_own_pairs_into(rows), Result::Err(e) => { return Result::Err(dml_refused(DmlErrorKind::QueryFailed(e))); } };
+            return dml_insert(#t, &own);
+        }
+    } else if d.kind == DML_INSERT() {
+        quote_block! {
+            let own = match #(call) { Result::Ok(rows) => dml_own_pairs_into(rows), Result::Err(e) => { return Result::Err(dml_refused(DmlErrorKind::QueryFailed(e))); } };
+            return dml_bag_insert(#t, &own);
+        }
+    } else if d.kind == DML_UPSERT() {
+        quote_block! {
+            let own = match #(call) { Result::Ok(rows) => dml_own_pairs_into(rows), Result::Err(e) => { return Result::Err(dml_refused(DmlErrorKind::QueryFailed(e))); } };
+            return dml_upsert(#t, &own);
+        }
+    } else if d.kind == DML_DELETE() && key_unique {
+        quote_block! { return match #(call) { Result::Ok(keys) => dml_delete(#t, &dml_own_keys(&keys)), Result::Err(e) => Result::Err(dml_refused(DmlErrorKind::QueryFailed(e))) }; }
+    } else if d.kind == DML_DELETE() {
+        quote_block! {
+            let own = match #(call) { Result::Ok(rows) => dml_own_pairs_into(rows), Result::Err(e) => { return Result::Err(dml_refused(DmlErrorKind::QueryFailed(e))); } };
+            return dml_bag_delete(#t, &own);
+        }
+    } else if key_unique {
+        quote_block! {
+            let own = match #(call) { Result::Ok(rows) => dml_own_triples(&rows), Result::Err(e) => { return Result::Err(dml_refused(DmlErrorKind::QueryFailed(e))); } };
+            return dml_update(#t, &own);
+        }
+    } else {
+        quote_block! {
+            let own = match #(call) { Result::Ok(rows) => dml_own_quads(&rows), Result::Err(e) => { return Result::Err(dml_refused(DmlErrorKind::QueryFailed(e))); } };
+            return dml_bag_update(#t, &own);
+        }
+    };
+    if vis_is_priv(name) {
+        let it: QuoteItemBlob = quote_item! {
+            use logos.lang.result; use logos.mem.collections.vec; use logos.std.wql.el; use logos.std.wql.dml;
+            #( use #uses; )*
+            fn #nm #(tp) (#(ps)) -> Result<u64, DmlError> { #(body) }
+        };
+        unsafe { logos_emit_item_blob_subst(&it); }
+    } else {
+        let it: QuoteItemBlob = quote_item! {
+            use logos.lang.result; use logos.mem.collections.vec; use logos.std.wql.el; use logos.std.wql.dml;
+            #( use #uses; )*
+            pub fn #nm #(tp) (#(ps)) -> Result<u64, DmlError> { #(body) }
+        };
+        unsafe { logos_emit_item_blob_subst(&it); }
+    }
+    return out;
+}
+
+fn deem_in<'d>(view: &'d OView, h: &'d Writ, name: &'d str, params: &'d str, enrich: &'d str, ns: NatSrc<'d>, tparams: &'d str,
+            ir: *const u8, key_unique: bool, positional: bool, tree: i32, kc: &str, vc: &str, done: &mut bool, uses: &mut Vec<String>, dx: &mut bool) -> ItemList {
     let out: ItemList = item_list_new();
-    if name.len() == 0i64 {
+    if name.len() == 0 {
         error("deem: needs a name — write `pub deem <name>(<params>) { from … select … }`");
         return out;
     }
@@ -149,16 +467,16 @@ pub fn deem<'d>(name: &'d str, params: &'d str, enrich: &'d str, natspec: &'d st
     // (the query fn and its per-rel/SCC helpers) re-emits it, and every CALL
     // between them infers the args from the source param. Empty for a
     // concrete query, which is the whole of the pre-generic behaviour.
-    let mut prm: MacroParams = macro_params_new(tparams);
+    // The native sources' records (ADR 0059 R5), and the `__unit` a FROM-less
+    // `select` reads, registered when the fact desugar asks for it.
+    let nat: Vec<NatRel> = nat_of(view, &ns);
+    let unit: NatRel = nat_unit();
+    let mut prm: MacroParams = macro_params_new(view, tparams);
     parse_macro_params(params, &mut prm);
     if prm.n == 0i64 {
         error("deem: needs at least one parameter — write `pub deem <name>(<src>: &[RowTy], …) { from <src> <var> … }`");
         return out;
     }
-    // Our OWN arena — only for nodes the desugar/walk passes synthesise. The
-    // program itself lives in the compiler's arena; malformed input never gets
-    // this far, since the compiler's parse is what failed.
-    let h: Writ = writ_new(4096i64);
     let root: WAny = unsafe { WAny::ref_to(ir) };
     // ── mapping fusion (ADR 0016 M2b-2): `deem!(g: Services)` ────────────
     // The compiler prepended the mapping's rels to this program and encoded
@@ -171,17 +489,17 @@ pub fn deem<'d>(name: &'d str, params: &'d str, enrich: &'d str, natspec: &'d st
     let mut fu_new: Vec<&str> = Vec::<&str>::new();
     let mut fu_lo: Vec<i64> = Vec::<i64>::new();
     let mut fu_hi: Vec<i64> = Vec::<i64>::new();
-    if enrich.len() > 0i64 {
-        let en: i64 = enrich.len();
+    if enrich.len() > 0 {
+        let en: i64 = enrich.len() as i64;
         let mut i: i64 = 0i64;
         while i < en {
             let s0: i64 = i;                                       // old name
             while i < en && str_byte_at(enrich, i) != 61u8 { i = i + 1i64; }   // '='
-            let old_name: &str = unsafe { str_from_raw(((enrich.as_ptr() as i64) + s0) as *const u8, i - s0) };
+            let old_name: &str = unsafe { str_from_raw(((enrich.as_ptr() as i64) + s0) as *const u8, (i - s0) as usize) };
             i = i + 1i64;
             let s1: i64 = i;                                       // new name
             while i < en && str_byte_at(enrich, i) != 64u8 { i = i + 1i64; }   // '@'
-            let new_name: &str = unsafe { str_from_raw(((enrich.as_ptr() as i64) + s1) as *const u8, i - s1) };
+            let new_name: &str = unsafe { str_from_raw(((enrich.as_ptr() as i64) + s1) as *const u8, (i - s1) as usize) };
             i = i + 1i64;
             let mut lo: i64 = 0i64;                                // lo
             while i < en && str_byte_at(enrich, i) != 45u8 {       // '-'
@@ -200,14 +518,14 @@ pub fn deem<'d>(name: &'d str, params: &'d str, enrich: &'d str, natspec: &'d st
                 i = i + 1i64;
                 let m0: i64 = i;
                 while i < en && str_byte_at(enrich, i) != 47u8 { i = i + 1i64; }
-                let mask: &str = unsafe { str_from_raw(((enrich.as_ptr() as i64) + m0) as *const u8, i - m0) };
+                let mask: &str = unsafe { str_from_raw(((enrich.as_ptr() as i64) + m0) as *const u8, (i - m0) as usize) };
                 i = i + 1i64;
                 let n0: i64 = i;
                 while i < en && str_byte_at(enrich, i) != 59u8 { i = i + 1i64; }
-                let mname: &str = unsafe { str_from_raw(((enrich.as_ptr() as i64) + n0) as *const u8, i - n0) };
+                let mname: &str = unsafe { str_from_raw(((enrich.as_ptr() as i64) + n0) as *const u8, (i - n0) as usize) };
                 let mut k: i64 = 0i64;
                 while k < hi - lo {
-                    prm.set_fused(lo + k, mname, k < mask.len() && str_byte_at(mask, k) == 48u8);   // '0'
+                    prm.set_fused(lo + k, mname, k < mask.len() as i64 && str_byte_at(mask, k) == 48u8);   // '0'
                     k = k + 1i64;
                 }
             }
@@ -221,12 +539,16 @@ pub fn deem<'d>(name: &'d str, params: &'d str, enrich: &'d str, natspec: &'d st
     // it is verified — a broken invariant is an ICE. `LOGOS_DEEM_DUMP=core`
     // prints it.
     let rq: RQProgram = root.view::<RQProgram>();
-    if rq.entry_any().is_null() { error("wql!: missing entry query"); return out; }
-    let mut core: CProgram = lower_program(root, &h);
-    let mut fu: i64 = 0i64;
-    while fu < fu_old.len() { core_fuse(&mut core, fu_lo[fu], fu_hi[fu], fu_old[fu], fu_new[fu]); fu = fu + 1i64; }
+    if !rq.has_dml() && rq.entry_any().is_null() { error("wql!: missing entry query"); return out; }
+    let mut core: CProgram = lower_program(root, h, view_scope(view), tparams);
+    if rq.has_dml() {
+        let mut dmerr: String = String::new();
+        if !core_desugar_dml(&mut core, h, key_unique, positional, tree, kc, vc, &mut dmerr) { error(string_as_str(&dmerr)); return out; }
+    }
+    let mut fu: usize = 0;
+    while fu < fu_old.len() { core_fuse(&mut core, fu_lo[fu], fu_hi[fu], fu_old[fu], fu_new[fu]); fu = fu + 1; }
     let mut gperr: String = String::new();
-    if !core_desugar_gpaths(&mut core, &h, &mut gperr) {
+    if !core_desugar_gpaths(&mut core, h, &mut gperr) {
         error(gp_err_str(&gperr));
         return out;
     }
@@ -236,11 +558,11 @@ pub fn deem<'d>(name: &'d str, params: &'d str, enrich: &'d str, natspec: &'d st
     if !core_rules_ok(&core) { return out; }
     if !core_scope_ok(&core, &prm) { return out; }
     // a dominance clause reads its two row vars, the params and the consts
-    let mut sr: i64 = 0i64;
+    let mut sr: usize = 0;
     while sr < core.rels.len() {
         let hs: bool = match &core.rels.as_slice()[sr].sub { Option::Some(_s) => true, Option::None => false };
-        if hs && !rule_scope_ok(&subsume_scope_rule(&core, sr, &h), false, &prm) { return out; }
-        sr = sr + 1i64;
+        if hs && !rule_scope_ok(&subsume_scope_rule(&core, sr as i64, h), false, &prm) { return out; }
+        sr = sr + 1;
     }
     // DEMAND (#349): the rel the entry reads with a bound column is evaluated
     // on demand (magic sets, `crewrite::core_magic`). Before the fact
@@ -249,10 +571,10 @@ pub fn deem<'d>(name: &'d str, params: &'d str, enrich: &'d str, natspec: &'d st
     // so the switch is for measuring it.
     // ORACLE: `LOGOS_DEEM_ORACLE=<dir>` writes the program as Soufflé text,
     // before any rewrite of ours (the oracle checks what the user wrote).
-    dl_export(&core, name, natspec, &mut prm);
-    core_desugar_eqrel(&mut core, &h);
+    dl_export(view, &core, name, &nat, &mut prm);
+    core_desugar_eqrel(&mut core, h);
     let mut suberr: String = String::new();
-    if !core_desugar_subsume(&mut core, &h, &mut suberr) { error(string_as_str(&suberr)); return out; }
+    if !core_desugar_subsume(&mut core, h, &mut suberr) { error(string_as_str(&suberr)); return out; }
     let mut msd: MsDecisions = ms_decisions_new();
     let mut nd: String = String::new();
     nd.push_str("LOGOS_DEEM_NO_DEMAND");
@@ -263,9 +585,9 @@ pub fn deem<'d>(name: &'d str, params: &'d str, enrich: &'d str, natspec: &'d st
     // frame's class is read off the entry as written.
     prm.plan_group_pure = plan_group_pure(&core.entry);
     let mut pc: CProgram = core;
-    if !demand_off && core_magic(&mut pc, &h, &prm, &mut msd) > 0i64 {
-        let mut di: i64 = 0i64;
-        while di < msd.n {
+    if !demand_off && core_magic(&mut pc, h, &prm, &mut msd) > 0 {
+        let mut di: usize = 0;
+        while di < msd.rule.len() {
             plan_trace("demand", ms_verdict(msd.rule[di]), string_as_str(&msd.rel[di]), ms_render(msd.rule[di]));
             if plan_trace_facts_on() {
                 let mut fl: String = String::new();
@@ -274,7 +596,7 @@ pub fn deem<'d>(name: &'d str, params: &'d str, enrich: &'d str, natspec: &'d st
                 fl.push_str("\n");
                 plan_trace_raw(unsafe { str_from_raw(fl.as_ptr(), fl.len()) });
             }
-            di = di + 1i64;
+            di = di + 1;
         }
     }
     // LIVE RELS: a rel no reader reaches from the entry is not evaluated
@@ -286,19 +608,19 @@ pub fn deem<'d>(name: &'d str, params: &'d str, enrich: &'d str, natspec: &'d st
     let mut np: String = String::new();
     np.push_str("LOGOS_DEEM_NO_PRUNE");
     np.push_u8(0u8);
-    let nrel0: i64 = pc.rels.len();
+    let nrel0: usize = pc.rels.len();
     let all: bool = unsafe { getenv(np.as_ptr()) } != 0 as *const u8;
-    prm.rel_dead = relset_new(nrel0);
-    let mut pd: i64 = 0i64;
+    prm.rel_dead = relset_new(nrel0 as i64);
+    let mut pd: usize = 0;
     while pd < nrel0 {
-        if all { live.add(pd); } else if !live.has(pd) { prm.rel_dead.add(pd); }
-        pd = pd + 1i64;
+        if all { live.add(pd as i64); } else if !live.has(pd as i64) { prm.rel_dead.add(pd as i64); }
+        pd = pd + 1;
     }
-    let mut pi: i64 = 0i64;
+    let mut pi: usize = 0;
     while pi < nrel0 {
         let rn: &str = pc.rels.as_slice()[pi].name;
-        let dead: bool = prm.rel_dead.has(pi);
-        let kept: bool = fal.has(pi);
+        let dead: bool = prm.rel_dead.has(pi as i64);
+        let kept: bool = fal.has(pi as i64);
         if dead {
             plan_trace("live rels", "not evaluated", rn, "no reader reaches the entry: neither the entry nor a rel it reads (positively, under `anti join`, or in an aggregate) reads this rel, so its rows cannot reach the answer — its bodies are checked, and `_run` does not compute it (Soufflé's RemoveRedundantRelations)");
         } else if kept {
@@ -311,14 +633,21 @@ pub fn deem<'d>(name: &'d str, params: &'d str, enrich: &'d str, natspec: &'d st
             fl0.push_str("\n");
             plan_trace_raw(unsafe { str_from_raw(fl0.as_ptr(), fl0.len()) });
         }
-        pi = pi + 1i64;
+        pi = pi + 1;
     }
     // FACTS: a FROM-less `select` reads the one-row `__unit` relation, which
     // registers as one more native source.
-    let mut nat: String = String::new();
-    nat.push_str(natspec);
-    if core_desugar_facts(&mut pc) { nat.push_str(UNIT_NATSPEC()); }
-    let natspec2: &str = unsafe { str_from_raw(nat.as_ptr(), nat.len()) };
-    let _ok: bool = walk_program_params(root, pc, name, params, natspec2, &mut prm, &h);
+    let unit_rel: Option<&NatRel> = if core_desugar_facts(&mut pc) { Option::Some(&unit) } else { Option::None };
+    *done = walk_program_params(view, root, pc, name, params, &nat, unit_rel, &mut prm, h);
+    *dx = prm.dx_door.get() == 1i32;
+    let mut uk: i64 = 0i64;
+    loop {
+        let um: &str = prm.native_use_at(uk);
+        if um.len() == 0 { break; }
+        let mut us: String = String::new();
+        us.push_str(um);
+        uses.push(us);
+        uk = uk + 1i64;
+    }
     return out;
 }

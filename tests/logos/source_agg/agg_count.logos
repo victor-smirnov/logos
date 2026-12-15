@@ -1,0 +1,39 @@
+// ADR 0048 R9.3 (A): `agg <rel>.<col> count = <fn> [exact];` — a fn of the source counting the rows with
+// `col == k` whose ORDER column lies in [lo, hi]. The compiler carries it to the planner as the natspec
+// section `` `<col> count <fn>%<ret-ty> ``, LAST in the rel's entry. Input of source_agg_gate.sh. No `size`
+// declaration on purpose: with one, today's reader folds the section into the size's `%<ret-ty>`
+// unseen; without one, it fails to compile, which is the state the gate pins.
+package test;
+use logos.std.wql.wql;
+use logos.mem.collections.vec;
+use logos.lang.result;
+
+pub struct Steps { pub n: i64 }
+pub trait StepSource { rel entry(key: i64, ts: i64); }
+pub fn steps_rows(s: &Steps) -> Vec<(i64, i64)> {
+    let mut out: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
+    let mut i: i64 = 0i64;
+    while i < s.n { out.push((i % 3i64, i)); i = i + 1i64; }
+    return out;
+}
+pub fn steps_count(s: &Steps, k: i64, lo: i64, hi: i64) -> u64 {
+    let mut c: u64 = 0u64;
+    let mut i: i64 = 0i64;
+    while i < s.n { if i % 3i64 == k && i >= lo && i <= hi { c = c + 1u64; } i = i + 1i64; }
+    return c;
+}
+impl StepSource for Steps {
+    rel entry = steps_rows;
+    agg entry.key count = steps_count exact;
+}
+
+pub deem keyed(c: &Steps) { from c r where r.key == 1 select r.ts }
+
+fn main() -> i32 {
+    let s: Steps = Steps { n: 9i64 };
+    let v: Vec<i64> = match keyed(&s) { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
+    if v.len() != 3 { return 2i32; }
+    if v.get(0) != 1i64 || v.get(1) != 4i64 || v.get(2) != 7i64 { return 3i32; }
+    if steps_count(&s, 1i64, 2i64, 7i64) != 2u64 { return 4i32; }
+    return 0i32;
+}

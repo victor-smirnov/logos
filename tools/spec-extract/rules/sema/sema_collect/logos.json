@@ -132,14 +132,14 @@
       "testability": "untestable"
     },
     {
-      "id": "item.attr.unknown-warn",
+      "id": "item.attr.unknown-error",
       "domain": "item",
-      "title": "unknown attribute is warned",
-      "statement": "A top-level user `#[name]` attribute that is neither a builtin attribute target, a registered metaprog-handler trigger, nor the name of an `#[annotation]` datatype is a warning (likely typo, missing import, or removed handler). Evaluated only after all modules are collected, so the handler/annotation-type registries are complete.",
+      "title": "unknown attribute is an error",
+      "statement": "A user `#[name]` attribute that is neither a builtin attribute target, a registered metaprog-handler trigger, nor the name of an `#[annotation]` datatype is an error, as rustc's \"cannot find attribute\" (likely a typo, or a missing `use` of the package that registers the handler). A Rust attribute whose effect Logos does not implement — `global_allocator`, `link`, `link_name`, `link_section`, `export_name` — is an error too (\"not supported\"): compiling without its effect would compile a different program. Evaluated only after all modules are collected, so the handler/annotation-type registries are complete.",
       "evidence": [
         "src/compiler/sema_collect.cpp#L628-L686"
       ],
-      "testability": "untestable"
+      "testability": "testable"
     },
     {
       "id": "type.rec.no-by-value-cycle",

@@ -1,0 +1,7 @@
+// An array literal is not stamped with an annotation of another length: rustc E0308.
+// (Was: accepted, the binding kept the literal's `[u8; 2]`, `x[2]` trapped.)
+package array_lit_length_mismatch_let;
+fn main() -> i32 {
+    let x: [u8; 3] = [1u8, 2u8];
+    return x[2] as i32;
+}

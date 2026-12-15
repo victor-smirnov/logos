@@ -1,0 +1,1 @@
+compound assignment to 'p.x': cannot add-assign `{integer}` to `f64` (E0277)

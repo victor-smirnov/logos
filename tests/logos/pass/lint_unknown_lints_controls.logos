@@ -1,0 +1,20 @@
+// Under `#![deny(unknown_lints)]` none of these names is reported, as rustc: rustc's lints and groups, tool
+// lints, and an unknown name after `allow(unknown_lints)` in the same attribute, an earlier attribute or an
+// enclosing item. rustc 1.98.1 --edition 2024: compiles silently, exit 0, the output below.
+#![deny(unknown_lints)]
+package lint_unknown_lints_controls;
+use logos.std.fmt;
+#[allow(dead_code, unused, nonstandard_style, rust_2018_idioms, future_incompatible, warnings)]
+#[warn(clippy::all, rustdoc::broken_intra_doc_links, rustfmt::skip)]
+fn known() -> i32 { return 1; }
+#[allow(unknown_lints, bogus1)]
+fn same_attr() -> i32 { return 2; }
+#[allow(unknown_lints)]
+#[deny(bogus2)]
+fn earlier_attr() -> i32 { return 3; }
+#[allow(unknown_lints)]
+fn enclosing() -> i32 { #[forbid(bogus3)] let x = 4; return x; }
+fn main() -> i32 {
+    println!("{} {} {} {}", known(), same_attr(), earlier_attr(), enclosing());
+    return 0;
+}

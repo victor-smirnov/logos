@@ -22,7 +22,8 @@ use logos.mem.pkd.pdtbuf;        // PdtBuf — staging + materialization
 use logos.mem.pkd.sseq;          // PkdSsrle
 use logos.mem.pkd.ssrle;         // SsrleRun, runs_from_symbols, compute_size
 use logos.lang.arith;
-use logos.lang.mem;              // alloc/dealloc — heap staging blocks
+use logos.lang.mem;              // the heap (logos.lang.alloc): heap staging blocks
+use logos.lang.alloc;
 use logos.lang.result;
 use logos.mem.collections.vec;
 use logos.mem.string;
@@ -51,7 +52,7 @@ unsafe fn fse_case(lcg: &mut Lcg, ordered: bool) -> i32 {
 
     let n: u64 = 64u64 + lcg.next() % 700u64;
     // staging cells (ascending when MAX-ordered — the key-column shape)
-    let mut cells: Vec<u64> = vec_new::<u64>();
+    let mut cells: Vec<u64> = Vec::<u64>::new();
     let mut acc: u64 = 0u64;
     let mut i: u64 = 0u64;
     while i < n {
@@ -67,7 +68,7 @@ unsafe fn fse_case(lcg: &mut Lcg, ordered: bool) -> i32 {
     // staging block: priced by the same oracle, filled through the real path
     let zero: Vec<u64> = pdt_payload_zero(&d);
     let sbytes: u32 = pdtbuf_compute_block_size(&d, n, &zero);
-    let smem: *mut u8 = alloc(sbytes as i64);
+    let smem: *mut u8 = alloc(Layout::from_size_align_unchecked(sbytes as usize, 8));
     let sb: PdtBuf = match pdtbuf_format(smem, sbytes, &d) {
         Result::Ok(b) => b,
         Result::Err(_e) => { return 11i32; }
@@ -87,7 +88,7 @@ unsafe fn fse_case(lcg: &mut Lcg, ordered: bool) -> i32 {
         let k: u64 = 1u64 + lcg.next() % (n - i0);
         let w: u32 = pack_col_weight(&stg, i0, k);
 
-        let mem: *mut u8 = alloc(w as i64);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(w as usize, 8));
         let mb: PdtBuf = match pdtbuf_format(mem, w, &d) {
             Result::Ok(b) => b,
             Result::Err(_e) => { return 13i32; }   // weight too small to even format
@@ -96,10 +97,10 @@ unsafe fn fse_case(lcg: &mut Lcg, ordered: bool) -> i32 {
             Result::Ok(u) => u,
             Result::Err(_e) => { return 14i32; }   // weight rejected the priced rows
         };
-        let mut rng: Vec<u64> = vec_new::<u64>();
+        let mut rng: Vec<u64> = Vec::<u64>::new();
         let mut j: u64 = 0u64;
         while j < k {
-            rng.push(cells.get((i0 + j) as i64));
+            rng.push(cells.get((i0 + j) as usize));
             j = j + 1u64;
         }
         let mut mb2: PdtBuf = pdtbuf_adopt(mem);
@@ -114,15 +115,15 @@ unsafe fn fse_case(lcg: &mut Lcg, ordered: bool) -> i32 {
         }
         j = 0u64;
         while j < k {
-            if fin.get(0u32, j) != cells.get((i0 + j) as i64) {
+            if fin.get(0u32, j) != cells.get((i0 + j) as usize) {
                 return 17i32;
             }
             j = j + 1u64;
         }
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(w as usize, 8));
         r = r + 1i64;
     }
-    dealloc(smem);
+    dealloc(smem, Layout::from_size_align_unchecked(sbytes as usize, 8));
     return 0i32;
 }
 
@@ -135,13 +136,13 @@ unsafe fn vle_case(lcg: &mut Lcg) -> i32 {
     let n: u64 = 32u64 + lcg.next() % 300u64;
     // staging spans: lengths 0..80 (incl. empty spans — legal geometry)
     let mut vals: PdtVals = pdt_vals_new();
-    let mut model: Vec<u64> = vec_new::<u64>();  // flat bytes, span-major
-    let mut lens: Vec<u64> = vec_new::<u64>();
+    let mut model: Vec<u64> = Vec::<u64>::new();  // flat bytes, span-major
+    let mut lens: Vec<u64> = Vec::<u64>::new();
     let mut i: u64 = 0u64;
     while i < n {
         let l: u64 = lcg.next() % 80u64;
         lens.push(l);
-        let mut sp: Vec<u8> = vec_new::<u8>();
+        let mut sp: Vec<u8> = Vec::<u8>::new();
         let mut j: u64 = 0u64;
         while j < l {
             let b: u8 = (lcg.next() % 251u64) as u8;
@@ -154,18 +155,18 @@ unsafe fn vle_case(lcg: &mut Lcg) -> i32 {
     }
     let mut paytot: u64 = 0u64;
     {
-        let mut q: i64 = 0i64;
+        let mut q: usize = 0;
         while q < lens.length() {
             paytot = paytot + lens.get(q);
-            q = q + 1i64;
+            q = q + 1;
         }
     }
 
     // staging block through the real VLE path
-    let mut pay: Vec<u64> = vec_new::<u64>();
+    let mut pay: Vec<u64> = Vec::<u64>::new();
     pay.push(paytot);
     let sbytes: u32 = pdtbuf_compute_block_size(&d, n, &pay);
-    let smem: *mut u8 = alloc(sbytes as i64);
+    let smem: *mut u8 = alloc(Layout::from_size_align_unchecked(sbytes as usize, 8));
     let sb: PdtBuf = match pdtbuf_format(smem, sbytes, &d) {
         Result::Ok(b) => b,
         Result::Err(_e) => { return 21i32; }
@@ -192,7 +193,7 @@ unsafe fn vle_case(lcg: &mut Lcg) -> i32 {
             j = j + 1u64;
         }
 
-        let mem: *mut u8 = alloc(w as i64);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(w as usize, 8));
         let mb: PdtBuf = match pdtbuf_format(mem, w, &d) {
             Result::Ok(b) => b,
             Result::Err(_e) => { return 23i32; }
@@ -218,19 +219,19 @@ unsafe fn vle_case(lcg: &mut Lcg) -> i32 {
             if a.len() != b.len() {
                 return 27i32;
             }
-            let mut t: i64 = 0i64;
+            let mut t: usize = 0;
             while t < a.len() {
                 if a[t] != b[t] {
                     return 28i32;
                 }
-                t = t + 1i64;
+                t = t + 1;
             }
             j = j + 1u64;
         }
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(w as usize, 8));
         r = r + 1i64;
     }
-    dealloc(smem);
+    dealloc(smem, Layout::from_size_align_unchecked(sbytes as usize, 8));
     return 0i32;
 }
 
@@ -241,7 +242,7 @@ unsafe fn ssrle_case(lcg: &mut Lcg, alphabet: u32) -> i32 {
     // symbol stream in the BTFL shape: entries = one 0-symbol + a random run
     // of higher symbols (incl. zero-length runs → adjacent 0s → mid-run cuts)
     let ecount: u64 = 40u64 + lcg.next() % 200u64;
-    let mut syms: Vec<u64> = vec_new::<u64>();
+    let mut syms: Vec<u64> = Vec::<u64>::new();
     let mut e: u64 = 0u64;
     while e < ecount {
         syms.push(0u64);
@@ -274,7 +275,7 @@ unsafe fn ssrle_case(lcg: &mut Lcg, alphabet: u32) -> i32 {
         let units: u64 = ssrle_compute_size(bps, &cut, 0u64);
         let wb: u32 = pack_seq_weight(alphabet, &cut);
 
-        let mem: *mut u8 = alloc(wb as i64);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(wb as usize, 8));
         let mut sq: PkdSsrle = match pkd_ssrle_format(mem, wb, alphabet) {
             Result::Ok(q) => q,
             Result::Err(_e) => { return 33i32; }   // weight too small to format
@@ -293,12 +294,12 @@ unsafe fn ssrle_case(lcg: &mut Lcg, alphabet: u32) -> i32 {
         // symbol roundtrip against the model
         let mut j: u64 = 0u64;
         while j < k {
-            if fin.access(j) != syms.get((p0 + j) as i64) {
+            if fin.access(j) != syms.get((p0 + j) as usize) {
                 return 37i32;
             }
             j = j + 1u64;
         }
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(wb as usize, 8));
         r = r + 1i64;
     }
     return 0i32;
@@ -310,18 +311,18 @@ unsafe fn region_case(lcg: &mut Lcg) -> i32 {
     let mut r: i64 = 0i64;
     while r < 20i64 {
         let slots: u32 = 1u32 + (lcg.next() % 6u64) as u32;
-        let mut ws: Vec<u32> = vec_new::<u32>();
+        let mut ws: Vec<u32> = Vec::<u32>::new();
         let mut i: u32 = 0u32;
         while i < slots {
             ws.push(16u32 + (lcg.next() % 700u64) as u32);
             i = i + 1u32;
         }
         let total: u32 = pack_region_weight(&ws);
-        let mem: *mut u8 = alloc(total as i64);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(total as usize, 8));
         let a: *mut PkdAlloc = pkd_format(mem, total, slots);
         i = 0u32;
         while i < slots {
-            match (*a).allocate(i, ws.get(i as i64), SlotKind::Raw) {
+            match (*a).allocate(i, ws.get(i as usize), SlotKind::Raw) {
                 Result::Ok(_p) => {}
                 Result::Err(_e) => { return 41i32; }   // region price rejected a priced slot
             }
@@ -330,7 +331,7 @@ unsafe fn region_case(lcg: &mut Lcg) -> i32 {
         if (*a).free_space() != 0u32 {
             return 42i32;   // the price must be EXACT, not merely sufficient
         }
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(total as usize, 8));
         r = r + 1i64;
     }
     return 0i32;

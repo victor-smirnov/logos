@@ -1,0 +1,8 @@
+// The body's `type U = i64` is the impl's trait argument, so `S: Unit<bool>` does not hold (rustc E0271 for
+// `T: Unit<U = bool>`). With the argument dropped, the bound held vacuously.
+package trait_param_as_assoc_type_mismatch_fail;
+trait Unit<U> {}
+struct S { n: i64 }
+impl Unit for S { type U = i64; }
+fn unit<T: Unit<bool>>(t: &T) -> i64 { 1 }
+fn main() -> i32 { return unit(&S { n: 0 }) as i32; }

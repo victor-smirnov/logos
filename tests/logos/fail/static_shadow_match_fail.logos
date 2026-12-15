@@ -1,0 +1,4 @@
+// A pattern naming a static: rustc E0530 "match bindings cannot shadow statics".
+package static_shadow_match_fail;
+static ST: i32 = 0;
+fn main() -> i32 { match 1 { ST => 1, _ => 2 } }

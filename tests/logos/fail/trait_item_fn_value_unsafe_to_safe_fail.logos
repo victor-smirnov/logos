@@ -1,0 +1,5 @@
+// An `unsafe fn` trait item through T does not coerce to a safe `fn` pointer: rustc E0308.
+package trait_item_fn_value_unsafe_to_safe_fail;
+trait U { unsafe fn u() -> Self; }
+fn f<T: U>() -> T { let g: fn() -> T = T::u; return g(); }
+fn main() -> i32 { return 0; }

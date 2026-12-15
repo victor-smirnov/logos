@@ -1,0 +1,10 @@
+package metaprog_handler_body_undefined_fail;
+use logos.std.compiler.metaprog;
+#[metaprog_handler("h")]
+fn h_hook(target_offset: u32) -> () {
+    let _x: i64 = no_such_fn(2i64);
+    return;
+}
+#[h]
+pub struct Anchor { pub a: i64 }
+fn main() -> i32 { return 0i32; }

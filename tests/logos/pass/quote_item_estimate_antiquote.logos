@@ -1,0 +1,49 @@
+// ADR 0048 R11.3: the column list of `estimate <rel>(c…) = <fn>;` takes a quote antiquote, so
+// `estimate entry(#k, ts) = #f;` emitted through quote_item! names the columns `key` and `ts`.
+// An unsubstituted column reaches sema as an empty name and is refused as not a column of the rel,
+// so the compile is the oracle that the substituter reached the list; the run checks the reporter.
+package main;
+
+use logos.std.compiler.metaprog;
+use logos.mem.collections.vec;
+
+pub struct Steps { pub n: i64 }
+pub trait StepSource { rel entry(key: i64, ts: i64); fn width(&self) -> i64; }
+pub fn steps_rows(s: &Steps) -> Vec<(i64, i64)> {
+    let mut out: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
+    let mut i: i64 = 0i64;
+    while i < s.n { out.push((i % 3i64, i)); i = i + 1i64; }
+    return out;
+}
+pub fn steps_box(s: &Steps, klo: i64, khi: i64, tlo: i64, thi: i64) -> (u64, u64, u64) {
+    let mut c: u64 = 0u64;
+    let mut i: i64 = 0i64;
+    while i < s.n { if i % 3i64 >= klo && i % 3i64 <= khi && i >= tlo && i <= thi { c = c + 1u64; } i = i + 1i64; }
+    return (c, c, c);
+}
+
+#[metaprog_handler("src_inject")]
+fn src_inject_hook(target_offset: u32) -> () {
+    let k: Ident = Ident::new("key");
+    let f: Ident = Ident::new("steps_box");
+    let blob: QuoteItemBlob = quote_item! {
+        impl StepSource for Steps {
+            rel entry = steps_rows;
+            estimate entry(#k, ts) = #f;
+            fn width(&self) -> i64 { return self.n; }
+        }
+    };
+    unsafe { logos_emit_item_blob_subst(&blob); }
+    return;
+}
+
+#[src_inject]
+struct Marker {}
+
+fn main() -> i32 {
+    let s: Steps = Steps { n: 9i64 };
+    if s.width() != 9i64 { return 1i32; }
+    let (lo, pt, hi) = steps_box(&s, 1i64, 1i64, 2i64, 7i64);
+    if lo != 2u64 || pt != 2u64 || hi != 2u64 { return 2i32; }
+    return 0i32;
+}

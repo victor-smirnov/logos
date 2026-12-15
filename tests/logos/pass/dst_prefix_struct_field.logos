@@ -4,12 +4,12 @@ struct Foo { hdr: Header, tail: [u8] }
 
 unsafe fn read_a(p: &Foo) -> i32 { return p.hdr.a; }
 unsafe fn read_b(p: &Foo) -> i32 { return p.hdr.b; }
-unsafe fn sum_tail(p: &Foo) -> i64 {
+unsafe fn sum_tail(p: &Foo) -> usize {
     let s: &[u8] = p.tail;
     return s.len();
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // 8 bytes header (a=0x42, b=0x99) + 4 bytes tail
     let buf: [u8; 12] = [0x42u8, 0u8, 0u8, 0u8,
                          0x99u8, 0u8, 0u8, 0u8,
@@ -20,4 +20,4 @@ unsafe fn main() -> i32 {
     let b = read_b(f);
     let n = sum_tail(f);
     return (a + b + n as i32) - (0x42 + 0x99 + 4);
-}
+} }

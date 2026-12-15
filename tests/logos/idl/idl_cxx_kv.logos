@@ -1,0 +1,204 @@
+// ADR 0064 I4: an in-process Logos server for the C++ client that `logos-idl
+// --cxx` generates from this same file (tests/logos/idl_cxx_gate.sh). The IDL
+// is a key-value store: `Store` hands out a `Ref` to its users container, a
+// `Container<UsersCfg>` instance of a generic interface (projections reduced to
+// `i64` / `&str`), and exercises every wire kind once each way: scalars of
+// every width, a string, bytes, a sequence, a nested schema (`Point`, built by
+// the method in its own document and copied into the reply), `Option`,
+// `Result`, a channel and a method with no result.
+//
+// The server is one C entry, `idl_kv_serve`: a command image to an object id in,
+// a reply image out. Its objects are in an export table (logos.mem.idl, I6):
+// the store, exported first and handed to the client by `idl_kv_bootstrap`
+// (Cap'n Proto's bootstrap interface), and the users container, exported when
+// `users` answers its Ref. `count` takes that Ref back as an argument, and the
+// client's `Release` removes it. Each object answers through its interface's
+// generated `Trait__serve`.
+#![no_main]
+package idl_kv;
+use logos.lang.idl;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+use logos.lang.writ.wstring;
+use logos.lang.writ.objdata;
+use logos.lang.str;
+use logos.lang.slice;
+use logos.lang.ptr;
+use logos.lang.cell.Cell as Cell;
+use logos.lang.cell.RefCell as RefCell;
+use logos.lang.rc;
+use logos.lang.any;
+use logos.lang.option;
+use logos.lang.result;
+use logos.mem.idl;
+
+pub trait CtrSpec { type Key; type Value; }
+pub struct UsersCfg { }
+impl CtrSpec for UsersCfg { type Key = i64; type Value = &'static str; }
+
+pub schema Point : code(0x0005000000000301) { x: i64 = 0, y: i64 = 1, label: Option<&str> = 2 }
+// Every kind of `#[default]` value: the C++ reader of an absent field answers it.
+pub schema Opts : code(0x0005000000000303) {
+    #[default(-1)] depth: i64 = 0,
+    #[default(true)] fast: bool = 1,
+    #[default(0.5)] ratio: f64 = 2,
+    #[default("gu\"est")] who: &str = 3,
+}
+pub schema Scan<C: CtrSpec> : code(0x0005000000000302) where C::Key: WritField { from: C::Key = 0, limit: u32 = 1 }
+
+#[interface]
+pub trait Store {
+    fn users(&self) -> Ref<dyn Container<UsersCfg>>;
+    fn widths(&self, a: u8, b: i16, c: u32, d: i64, e: u64, f: f32, g: f64, t: bool) -> f64;
+    fn echo(&self, s: &str, b: &[u8]) -> u64;
+    fn sum(&self, xs: WSeq<i64>) -> i64;
+    fn origin(&self, dx: i64) -> Point;
+    fn norm(&self, p: Point) -> Result<i64, &str>;
+    fn reset(&self);
+    /// An owned string both ways (I5b): `String` is `&str` on the wire.
+    fn greet(&self, name: String) -> String;
+    /// An `Opts` with no field written (`set` false: every read is its
+    /// default), or with every field written.
+    fn opts(&self, set: bool) -> Opts;
+    /// The upserts the container `c` took: a Ref passed back as an argument,
+    /// resolved through the export table (-1: no such object).
+    fn count(&self, c: Ref<dyn Container<UsersCfg>>) -> i64;
+}
+
+#[interface]
+pub trait Container<C: CtrSpec> {
+    fn find(&self, k: C::Key) -> Option<C::Value>;
+    fn upsert(&self, k: C::Key, v: C::Value) -> bool;
+    #[command(Scan)]
+    fn scan(&self, from: C::Key, limit: u32, out: Out<C::Key>) -> u64;
+}
+
+export Store;
+
+struct Users { n: Cell<i64> }
+
+impl Container<UsersCfg> for Users {
+    fn find(&self, k: i64) -> Option<&'static str> {
+        if k == 1i64 { return Option::Some("ada"); }
+        if k == 2i64 && self.n.get() > 0i64 { return Option::Some("bob"); }
+        return Option::None;
+    }
+    fn upsert(&self, k: i64, v: &'static str) -> bool {
+        if k != 2i64 || !str_eq(v, "bob") { return false; }
+        self.n.set(self.n.get() + 1i64);
+        return true;
+    }
+    fn scan(&self, from: i64, limit: u32, out: Out<i64>) -> u64 { return (from as u64) * 1000u64 + (limit as u64) * 10u64 + (out.channel as u64); }
+}
+
+struct Kv { users: Rc<Users>, doc: Writ, resets: Cell<i64>, t: Weak<RefCell<Exports>> }
+
+impl Store for Kv {
+    fn users(&self) -> Ref<dyn Container<UsersCfg>> {
+        let t: Rc<RefCell<Exports>> = self.t.upgrade().unwrap();
+        return t.borrow_mut().export::<dyn Container<UsersCfg>, Users>(self.users.clone(), Container__serve::<UsersCfg, Users>);
+    }
+    fn widths(&self, a: u8, b: i16, c: u32, d: i64, e: u64, f: f32, g: f64, t: bool) -> f64 {
+        let s: f64 = (a as f64) + (b as f64) + (c as f64) + (d as f64) + (e as f64) + (f as f64) + g;
+        return if t { s } else { 0.0f64 - s };
+    }
+    fn echo(&self, s: &str, b: &[u8]) -> u64 {
+        let mut h: u64 = s.len() as u64;
+        let mut i: usize = 0;
+        while i < b.len() { h = h * 31u64 + (b[i] as u64); i = i + 1; }
+        return h;
+    }
+    fn sum(&self, xs: WSeq<i64>) -> i64 {
+        let mut t: i64 = 0i64;
+        let mut i: i64 = 0i64;
+        while i < xs.len() { t = t + xs.get(i); i = i + 1i64; }
+        return t;
+    }
+    fn origin(&self, dx: i64) -> Point {
+        let p = self.doc.make::<Point>();
+        p.x = dx;
+        p.y = 0i64 - dx;
+        p.label = Option::Some("origin");
+        return p;
+    }
+    fn norm(&self, p: Point) -> Result<i64, &str> {
+        if p.label.is_none() { return Result::Err("unlabelled"); }
+        return Result::Ok(p.x * p.x + p.y * p.y);
+    }
+    fn reset(&self) { self.resets.set(self.resets.get() + 1i64); }
+    fn greet(&self, name: String) -> String { let mut s: String = String::from("hi "); s.push_str(name.as_str()); return s; }
+    fn opts(&self, set: bool) -> Opts {
+        let o = self.doc.make::<Opts>();
+        if set { o.depth = 7i64; o.fast = false; o.ratio = 0.25f64; o.who = "x"; }
+        return o;
+    }
+    fn count(&self, c: Ref<dyn Container<UsersCfg>>) -> i64 {
+        let t: Rc<RefCell<Exports>> = self.t.upgrade().unwrap();
+        let o: Rc<dyn Any> = match t.borrow().resolve(&c) { Option::Some(o) => o, Option::None => { return -1i64; } };
+        let d: &dyn Any = &*o;
+        match d.downcast_ref::<Users>() { Option::Some(u) => { return u.n.get(); } Option::None => { return -1i64; } }
+    }
+}
+
+// The server: its export table and the store, the table's first object.
+struct Server { t: Rc<RefCell<Exports>>, kv: Rc<Kv>, store: [u64; 4] }
+
+static mut SRV: *mut Server = 0 as *mut Server;
+// Commands served, from 1000: a `#![no_main]` object's mutable static with a
+// non-zero initializer, which only its ELF constructor sets (no `main` runs).
+static mut SERVED: i64 = 1000i64;
+
+fn srv() -> &'static Server {
+    unsafe {
+        if SRV.is_null() {
+            let t: Rc<RefCell<Exports>> = Rc::new(RefCell::new(Exports::new([0u64, 0u64, 0x7700000000000001u64])));
+            let kv: Rc<Kv> = Rc::new(Kv { users: Rc::new(Users { n: Cell::new(0i64) }), doc: writ_new(1024i64), resets: Cell::new(0i64), t: t.downgrade() });
+            let store: Ref<dyn Store> = t.borrow_mut().export::<dyn Store, Kv>(kv.clone(), Store__serve::<Kv>);
+            let b: Box<Server> = Box::new(Server { t: t, kv: kv, store: store.id });
+            SRV = Box::into_raw(b);
+        }
+        return &*SRV;
+    }
+}
+
+/// The store's id, the four words into `out` (Cap'n Proto's bootstrap).
+#[no_mangle]
+pub unsafe extern "C" fn idl_kv_bootstrap(out: *mut u64) {
+    let id: [u64; 4] = srv().store;
+    *out = id[0];
+    *out.add(1usize) = id[1];
+    *out.add(2usize) = id[2];
+    *out.add(3usize) = id[3];
+}
+
+/// The server: the command image `cmd` (`len` bytes) to the object whose id is
+/// the four words at `obj`; the reply image into `out` (`cap` bytes). Returns
+/// the reply's length, or -1 for a command the object has none of, -2 for an
+/// object there is none of, -3 for a reply that does not fit, -4 for an image
+/// that is not one, -5 for a pipeline that does not run.
+#[no_mangle]
+pub unsafe extern "C" fn idl_kv_serve(obj: *const u64, cmd: *const u8, len: usize, out: *mut u8, cap: usize) -> i64 {
+    SERVED = SERVED + 1i64;
+    let req: Writ = match writ_from_bytes(slice_from_raw::<u8>(cmd, len)) { Option::Some(w) => w, Option::None => { return -4i64; } };
+    let h: Writ = writ_new(1024i64);
+    let id: [u64; 4] = [*obj, *obj.add(1usize), *obj.add(2usize), *obj.add(3usize)];
+    let v: WAny = match call(&*srv().t, id, req.root(), &h) {
+        Result::Ok(v) => v,
+        Result::Err(CallError::NoCommand) => { return -1i64; }
+        Result::Err(CallError::NoObject) => { return -2i64; }
+        Result::Err(CallError::BadPipeline) => { return -5i64; }
+    };
+    let img: WritImage = match wimage_write(v) { Result::Ok(i) => i, Result::Err(_) => { return -3i64; } };
+    if (img.len() as usize) > cap { return -3i64; }
+    copy_nonoverlapping(img.as_ptr(), out, img.len() as usize);
+    return img.len();
+}
+
+/// The number of `reset` commands the store has run.
+#[no_mangle]
+pub unsafe extern "C" fn idl_kv_resets() -> i64 { return srv().kv.resets.get(); }
+
+/// 1000 plus the number of commands served.
+#[no_mangle]
+pub unsafe extern "C" fn idl_kv_served() -> i64 { return SERVED; }

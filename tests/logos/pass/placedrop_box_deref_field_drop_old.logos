@@ -5,10 +5,9 @@
 // the same root and the same path text. Before the collapse the sugared spelling
 // read 1001 here and the written one 1000.
 // COUNT = 1 (old d, at the store) + 1000 (new d, with the box) = 1001.
-// PAIR: placedrop_rawptr_deref_field_no_drop_old, one token apart
-// (`Box<W>` -> `*mut W`). That twin is a PASS half too, deliberately: the abuse
-// direction for a root rule is not a refusal but a WRONG DROP of memory the
-// compiler never owned, and only a running program can see it.
+// PAIR: placedrop_rawptr_deref_field_drops_old, one token apart
+// (`Box<W>` -> `*mut W`). Since the raw-store flip that twin drops too (1001, as
+// rustc); a store into uninitialised memory is `ptr::write`.
 package placedrop_box_deref_field_drop_old;
 extern fn printf(fmt: *const u8, ...) -> i32;
 struct D { v: i64, c: *mut i64 }

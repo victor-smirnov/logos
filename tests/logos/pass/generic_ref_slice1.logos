@@ -1,6 +1,6 @@
 // Slice 1: GENERIC_REF — `IDENT::<TARGS>` as expression value.
 // Concrete TARGS only (no TypeVars from outer body).
-package generic_ref_slice1;
+package generic_ref_slice1; use logos.lang.ops;
 
 fn id_generic<T>(x: T) -> T { return x; }
 

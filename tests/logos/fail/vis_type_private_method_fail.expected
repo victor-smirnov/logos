@@ -1,0 +1,1 @@
+type 'Secret' is private to package 'mylib'

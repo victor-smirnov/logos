@@ -1,0 +1,7 @@
+exit: 0
+stdout:
+m 1
+drop D1
+m 2
+drop D2
+end

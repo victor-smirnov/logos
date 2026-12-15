@@ -1,0 +1,6 @@
+// ADR 0059 D5: `quote_type! { … }` takes a type and nothing else; an expression
+// body is a syntax error, not a fragment of the wrong kind.
+package quote_type_not_a_type_fail;
+use logos.std.compiler.metaprog;
+fn frag() -> ExprBlob { return quote_type! { 1i64 + 2i64 }; }
+fn main() -> i32 { let _f: ExprBlob = frag(); return 0; }

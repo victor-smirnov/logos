@@ -1,0 +1,14 @@
+package use_fn_renamed;
+// `use pkg.f as g;` binds the function under a new name (Rust's
+// `use std::mem::swap as exchange;`); `use pkg.C;` imports a constant.
+use logos.mem.collections.deque.VecDeque;
+use logos.mem.collections.deque.vecdeque_new as new_deque;
+use logos.mem.bt.storecfg.MEM_STORE_NODE;
+fn main() -> i32 {
+    let mut d: VecDeque<i32> = new_deque::<i32>();
+    d.push_back(5);
+    let mk: fn() -> VecDeque<i64> = new_deque::<i64>;
+    let e = mk();
+    let x = match d.pop_front() { Some(v) => v, None => 0 };
+    x * 10 + (MEM_STORE_NODE.len() as i32) + (e.len() as i32)
+}

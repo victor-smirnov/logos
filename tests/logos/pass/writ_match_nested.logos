@@ -14,11 +14,11 @@ unsafe fn classify(d: &WritStatic) -> i32 {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: WritStatic = @{"data": [1, 2]};
     let b: WritStatic = @{"data": {"inner": "x"}};
     let c: WritStatic = @[{"k": 1}, {"k": 2}];
     let d: WritStatic = @{"data": [1, 2, 3]};
     // 1 + 2 + 3 + 0 = 6
     return classify(&a) + classify(&b) + classify(&c) + classify(&d);
-}
+} }

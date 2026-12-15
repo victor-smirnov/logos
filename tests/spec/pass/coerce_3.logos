@@ -1,4 +1,4 @@
-package coerce_3;
+package coerce_3; use logos.lang.ops;
 
 use logos.mem.collections.vec;
 
@@ -42,10 +42,10 @@ fn takes_closure(f: &dyn Fn(i64) -> i64) -> i64 { return f(3i64); }
 // A fn taking a slice; pass &Vec to exercise &Vec -> &[T] deref coercion.
 fn sum_slice(s: &[i64]) -> i64 {
     let mut acc: i64 = 0i64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < s.len() {
-        acc = acc + s[i as usize];
-        i = i + 1i64;
+        acc = acc + s[i];
+        i = i + 1;
     }
     return acc;
 }
@@ -84,10 +84,11 @@ fn main() -> i64 {
     }
 
     // @rule coerce.intlit.to-integer-typevar-float
-    // An untyped int literal coerces to an integer kind and to a float kind.
+    // An untyped int literal coerces to an integer kind; an untyped float literal to a float kind
+    // (an int literal never becomes a float, rustc E0308).
     {
         let i: i32 = 4;           // IntLit -> i32
-        let f: f64 = 4;           // IntLit -> f64
+        let f: f64 = 4.0;         // FloatLit -> f64
         if i != 4i32 { return 4; }
         if f != 4.0f64 { return 5; }
     }

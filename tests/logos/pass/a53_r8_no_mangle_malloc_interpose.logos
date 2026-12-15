@@ -1,0 +1,33 @@
+// ADR 0053 R8 N7: a `#[no_mangle] extern "C" fn malloc` definition is admitted beside the stdlib's
+// `extern fn malloc` declarations and every allocation resolves to it, as rustc links it: the program
+// counts the heap blocks of a window of allocations (the counts are rustc 1.98.1's unoptimised run).
+// rustc 1.98.1 --edition 2024 prints the .expected stdout (the Rust twin is this text without the package and use lines).
+package a53_r8_no_mangle_malloc_interpose;
+use logos.std.fmt; use logos.mem.collections.vec;
+unsafe extern "C" { fn __libc_malloc(n: usize) -> *mut u8; }
+static mut COUNT: i64 = 0;
+#[unsafe(no_mangle)]
+pub extern "C" fn malloc(n: usize) -> *mut u8 { unsafe { COUNT += 1; __libc_malloc(n) } }
+fn count() -> i64 { unsafe { COUNT } }
+struct Z;
+fn main() {
+    let c0 = count();
+    let b = Box::new(5i64);
+    let c1 = count();
+    let z = Box::new(Z);
+    let c2 = count();
+    let k: i64 = 3;
+    let f: Box<dyn Fn(i64) -> i64> = Box::new(move |x: i64| -> i64 { x + k });
+    let c3 = count();
+    let g: Box<dyn Fn(i64) -> i64> = Box::new(|x: i64| -> i64 { x });
+    let c4 = count();
+    let v: Vec<i64> = Vec::with_capacity(4);
+    let c5 = count();
+    println!("box i64 {}", c1 - c0);
+    println!("box zst {}", c2 - c1);
+    println!("box dyn capturing {}", c3 - c2);
+    println!("box dyn capture-free {}", c4 - c3);
+    println!("vec with capacity {}", c5 - c4);
+    println!("{} {} {} {}", *b, f(1), g(2), v.capacity() >= 4);
+    let _ = z;
+}

@@ -1,0 +1,10 @@
+// ADR 0058 R1 D2: an item that names the alias in `#[define_opaque]` must constrain it.
+// rustc 1.98.1 --edition 2021, RUSTC_BOOTSTRAP=1, `#![feature(type_alias_impl_trait)]`: "item does not constrain `It::{opaque#0}`".
+package tait_item_does_not_constrain_refused;
+use logos.std.fmt;
+type It = impl Debug;
+#[define_opaque(It)]
+fn mk() -> i32 { 5 }
+#[define_opaque(It)]
+fn mk2() -> It { 5i32 }
+fn main() { println!("{:?} {:?}", mk(), mk2()); }

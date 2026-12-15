@@ -1,0 +1,14 @@
+package attr_global_allocator_block_local_fn_fail;
+// `#[global_allocator]` on a block-local item that is not a static (rustc's text).
+use logos.lang.alloc;
+use logos.std.alloc;
+struct C;
+unsafe impl GlobalAlloc for C {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 { unsafe { System.alloc(l) } }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { unsafe { System.dealloc(p, l) } }
+}
+fn main() -> i32 {
+    #[global_allocator]
+    fn f() {}
+    return 0i32;
+}

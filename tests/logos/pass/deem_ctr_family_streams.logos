@@ -57,24 +57,24 @@ pub deem at_three(m: &<typeof(Led) as CtrFamily>::Handle) {
 
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let snap: Arc<dyn Snapshot> = store_fork_arc(&mut store);
-    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64);
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64).unwrap();
     let mut k: u64 = 0u64;
-    while k < 8u64 { c.insert(k, k * 10u64); k = k + 1u64; }
+    while k < 8u64 { c.insert(k, k * 10u64).unwrap(); k = k + 1u64; }
 
     // Landed at 5 in one descent, then walked — never past the end, and the
     // rows must still be exactly the suffix, in key order.
     let f: Vec<(u64, u64)> = match from_five(&c)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
-    if f.len() != 3i64 { return 2i32; }
-    if f.get(0i64).0 != 5u64 || f.get(0i64).1 != 50u64 { return 3i32; }
-    if f.get(2i64).0 != 7u64 || f.get(2i64).1 != 70u64 { return 4i32; }
+    if f.len() != 3 { return 2i32; }
+    if f.get(0).0 != 5u64 || f.get(0).1 != 50u64 { return 3i32; }
+    if f.get(2).0 != 7u64 || f.get(2).1 != 70u64 { return 4i32; }
 
     // The point probe is a bounded walk: land on the first entry >= 3, stop
     // when a key passes it. One row here, and it must be the right one.
     let a: Vec<(u64, u64)> = match at_three(&c)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 5i32; } };
-    if a.len() != 1i64 { return 6i32; }
-    if a.get(0i64).0 != 3u64 || a.get(0i64).1 != 30u64 { return 7i32; }
+    if a.len() != 1 { return 6i32; }
+    if a.get(0).0 != 3u64 || a.get(0).1 != 30u64 { return 7i32; }
     return 0i32;
 }

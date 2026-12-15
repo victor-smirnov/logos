@@ -10,7 +10,7 @@ use logos.mem.boxed;
 
 fn main() -> i32 {
     let cl = || -> i32 { return 13i32; };
-    let mut b: Box<dyn FnMut() -> i32> = box_new(cl);
+    let mut b: Box<dyn FnMut() -> i32> = Box::new(cl);
     let r: i32 = b();
     return r - 13i32;
 }

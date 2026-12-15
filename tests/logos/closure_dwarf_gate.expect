@@ -1,0 +1,34 @@
+# ADR 0053 R7: the closure structures of pass/a53_r7_closure_debuginfo.logos, written by hand from
+# `llvm-dwarfdump --debug-info` of its Rust twin built by rustc 1.98.1 --edition 2024 -g: per structure
+# `<scope>::{closure_env#N} BYTE_SIZE` (the scope since ADR 0053 R8 N16), then per member `  NAME DATA_MEMBER_LOCATION`; blocks separated by an empty line.
+a53_r7_closure_debuginfo::main::{closure_env#0} 0
+
+a53_r7_closure_debuginfo::main::{closure_env#1} 8
+  _ref__a 0
+
+a53_r7_closure_debuginfo::main::{closure_env#2} 16
+  a 0
+  y 8
+
+a53_r7_closure_debuginfo::main::{closure_env#3} 16
+  _ref__p__u 0
+  _ref__p__v__n 8
+
+a53_r7_closure_debuginfo::main::{closure_env#4} 24
+  s 0
+
+a53_r7_closure_debuginfo::main::{closure_env#5} 8
+  _ref__z 0
+
+a53_r7_closure_debuginfo::main::{closure_env#6} 16
+  q__u 0
+  q__v__m 8
+
+a53_r7_closure_debuginfo::main::{closure_env#7} 16
+  _ref__t__0 0
+  _ref__t__2 8
+
+a53_r7_closure_debuginfo::main::{closure_env#8} 8
+  _ref__r 0
+
+a53_r7_closure_debuginfo::main::{closure_env#9} 0

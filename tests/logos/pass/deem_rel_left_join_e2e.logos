@@ -39,16 +39,16 @@ fn main() -> i32 {
     let ds: [Dept; 2] = [ Dept { id: 10, floor: 4 }, Dept { id: 20, floor: 7 } ];
     let ed: [Edge; 2] = [ Edge { src: 2, dst: 5 }, Edge { src: 5, dst: 6 } ];
     let a: Vec<(i64, i64)> = q1(&es[..], &ds[..]).unwrap();
-    let mut i: i64 = 0i64;
-    while i < a.len() { print!("{}:{} ", a.get(i).0, a.get(i).1); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < a.len() { print!("{}:{} ", a.get(i).0, a.get(i).1); i = i + 1; }
     println!("");
     let b: Vec<(i64, i64)> = q2(&es[..], &ds[..]).unwrap();
-    i = 0i64;
-    while i < b.len() { print!("{}:{} ", b.get(i).0, b.get(i).1); i = i + 1i64; }
+    i = 0;
+    while i < b.len() { print!("{}:{} ", b.get(i).0, b.get(i).1); i = i + 1; }
     println!("");
     let c: Vec<(i64, i64)> = q3(&es[..], &ds[..], &ed[..]).unwrap();
-    i = 0i64;
-    while i < c.len() { print!("{}:{} ", c.get(i).0, c.get(i).1); i = i + 1i64; }
+    i = 0;
+    while i < c.len() { print!("{}:{} ", c.get(i).0, c.get(i).1); i = i + 1; }
     println!("");
     return 0i32;
 }

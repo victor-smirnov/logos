@@ -1,0 +1,12 @@
+// Rust's `VecDeque<T>` is Sync only at `T: Sync`; `Cell<i64>` is not Sync.
+// rustc 1.98.1 --edition 2021: E0277 "`Cell<i64>` cannot be shared between threads safely".
+package vecdeque_cell_not_sync_refused;
+use logos.lang.cell;
+use logos.mem.collections.deque;
+fn need_sync<T: Sync>(_t: &T) {}
+fn main() -> i32 {
+    let mut d: VecDeque<Cell<i64>> = VecDeque::new();
+    d.push_back(Cell::new(1));
+    need_sync(&d);
+    return 0;
+}

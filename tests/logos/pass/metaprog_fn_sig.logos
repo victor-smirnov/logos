@@ -1,0 +1,67 @@
+// ADR 0059 R3: `fn_sig(path)` / `method_sig(h, name)` give a fn's checked signature as handles (Logos design,
+// ADR 0059 D3): a local free fn by `pkg::name` and by bare name, a generic fn (its parameter a TYPE_KIND_PARAM
+// owned by the fn, its bound and its where-clause on a concrete subject as trait identities; sema keeps a concrete
+// where-clause that names a parameter of the fn, `u64: Mk<T>`, the one checked per call), a method (receiver
+// first), and an imported fn (logos.lang.str::str_eq). Refusal twin: fail/metaprog_fn_sig_unknown_fail.
+// Expected by hand: every check holds -> probe() == 0 -> exit 0. Each check has its own code (1..20).
+package metaprog_fn_sig;
+use logos.std.compiler.metaprog;
+use logos.lang.str;
+use logos.lang.clone;
+
+pub struct Box1 { pub v: u64 }
+impl Box1 { pub fn get(&self, i: i64) -> u64 { return self.v + i as u64; } }
+
+pub fn plan(a: u64, b: &str) -> i32 { return 0i32; }
+pub trait Mk<X> {}
+impl<X> Mk<X> for u64 {}
+pub fn g<T: Clone>(x: T, n: i64) -> T where u64: Mk<T> { return x; }
+
+fn check(off: u32) -> i64 {
+    let p: FnSig = fn_sig("metaprog_fn_sig::plan");
+    if p.param_count() != 2u64 || p.is_method() { return 1i64; }
+    if p.param(0u64).ix != type_named("u64", off).ix { return 2i64; }
+    if p.param(1u64).ix != type_named("&str", off).ix { return 3i64; }
+    if p.ret().ix != type_named("i32", off).ix { return 4i64; }
+    if !str_eq(p.name(), "plan") || !str_eq(p.pkg(), "metaprog_fn_sig") { return 5i64; }
+    if fn_sig("plan").param(0u64).ix != p.param(0u64).ix { return 6i64; }   // a bare name: the hook's package
+    let q: FnSig = fn_sig("metaprog_fn_sig::g");
+    if q.generic_count() != 1u64 || !str_eq(q.generic_name(0u64), "T") { return 7i64; }
+    if q.bound_count(0u64) != 1u64 || !str_eq(q.bound(0u64, 0u64), "logos.lang.clone::Clone") { return 8i64; }
+    if q.param(0u64).kind() != TYPE_KIND_PARAM || q.param(0u64).param_index() != 0u64 { return 9i64; }
+    if q.ret().kind() != TYPE_KIND_PARAM { return 10i64; }
+    if q.param(1u64).ix != type_named("i64", off).ix { return 11i64; }
+    if q.where_count() != 1u64 || q.where_type(0u64).ix != type_named("u64", off).ix { return 12i64; }
+    if !str_eq(q.where_trait(0u64), "metaprog_fn_sig::Mk") { return 13i64; }
+    let m: FnSig = method_sig(type_named("Box1", off), "get");
+    if !m.is_method() || m.param_count() != 2u64 { return 14i64; }
+    if m.param(0u64).ref_pointee().ix != type_named("Box1", off).ix { return 15i64; }
+    if m.param(1u64).ix != type_named("i64", off).ix || m.ret().ix != type_named("u64", off).ix { return 16i64; }
+    let s: FnSig = fn_sig("logos.lang.str::str_eq");
+    if s.param_count() != 2u64 || s.param(0u64).ix != type_named("&str", off).ix { return 17i64; }
+    if s.ret().ix != type_named("bool", off).ix { return 18i64; }
+    if !str_eq(s.pkg(), "logos.lang.str") { return 19i64; }
+    // An archived generic stdlib fn, found by its key (the deem R5 census crashed when every archived fn was
+    // materialized to find one): black_box<T>(x: T) -> T.
+    let bb: FnSig = fn_sig("logos.lang.hint::black_box");
+    if bb.generic_count() != 1u64 || bb.param(0u64).kind() != TYPE_KIND_PARAM || bb.ret().kind() != TYPE_KIND_PARAM { return 20i64; }
+    return 0i64;
+}
+
+#[metaprog_handler("fsg")]
+fn fsg_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder() == (0 as *mut u8) { return; }
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    em.buf.push_str("pub fn probe() -> i64 { return ");
+    em.buf.push_i64(check(target_offset));
+    em.buf.push_str("i64; }");
+    em.commit();
+    return;
+}
+
+#[fsg]
+pub struct Anchor { pub a: i64 }
+
+fn main() -> i32 { return probe() as i32; }

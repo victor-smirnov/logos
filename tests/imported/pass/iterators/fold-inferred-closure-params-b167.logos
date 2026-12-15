@@ -33,7 +33,7 @@ fn is_even(x: &i32) -> bool { return *x % 2i32 == 0i32; }
 fn main() -> i32 {
     let c: Counter = Counter { cur: 1i32, max: 5i32 };
     unsafe {
-        let s: i32 = c.map::<i32>(tripler).filter(is_even).fold::<i32>(0i32, |a, x| -> i32 { return a + x; });
+        let s: i32 = c.map::<i32, _>(tripler).filter(is_even).fold::<i32, _>(0i32, |a, x| -> i32 { return a + x; });
         if s != 18i32 { return 1i32; }
     }
     return 0i32;

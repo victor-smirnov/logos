@@ -1,0 +1,7 @@
+// A const's value may not hold a `&mut` (rustc: mutable references are not allowed in the final value of a constant): its relocation copies the pointee into read-only storage.
+package const_ref_mut_fail;
+use logos.lang.cell;
+use logos.mem.boxed;
+static mut X: i64 = 3; fn f() -> &'static mut i64 { unsafe { return &mut X; } }
+const K: &'static mut i64 = f();
+fn main() -> i32 { return 0; }

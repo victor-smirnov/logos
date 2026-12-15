@@ -1,0 +1,15 @@
+inside a leaf: 120000 -> 119990
+across leaves: 119990 -> 117990
+one entry: 117990 -> 117989
+across two upper subtrees: 117989 -> 77989
+empty range: 77989 -> 77989
+past the end: 77989 -> 77989
+clamped at the size: 77989 -> 77986
+prefix and suffix: 77986 -> 77974
+across branches: 77974 -> 100
+everything: 100 -> 0
+refilled: 40
+remove_and_return, replace_and_return: 40
+str values: 1500 -> 500
+the parent snapshot is untouched
+blocks: every live block is reachable, every counter matches

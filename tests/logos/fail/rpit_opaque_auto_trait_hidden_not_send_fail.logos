@@ -1,0 +1,9 @@
+// ADR 0041 D3: an opaque type's auto traits are its hidden type's (Rust leaks them), asked before the defining
+// fn's body is lowered: the hidden `P` holds a `*const i64`, so it is not Send. rustc 1.98.1 --edition 2024: E0277.
+package rpit_opaque_auto_trait_hidden_not_send_fail;
+trait Area { fn area(&self) -> i64; }
+struct P { p: *const i64 }
+impl Area for P { fn area(&self) -> i64 { return 1i64; } }
+fn need_send<T: Send>(t: T) -> i64 { return 1i64; }
+fn main() -> i32 { return need_send(mk()) as i32; }
+fn mk() -> impl Area { return P { p: 0 as *const i64 }; }

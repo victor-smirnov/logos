@@ -1,0 +1,12 @@
+stdout:
+assign 1
+some 2
+if 30
+closure 5
+push 5
+generic-ctor 6 70
+index-assign 8
+field-assign 9
+deref-assign 10
+generic-ctor-deferred 11
+at 11

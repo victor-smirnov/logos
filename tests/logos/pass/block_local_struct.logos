@@ -1,0 +1,29 @@
+// A BLOCK-LOCAL STRUCT IS AN ITEM OF ITS BLOCK (Rust's block-scoped items).
+// Named struct, tuple struct and unit struct in a fn body; used before its
+// declaration, in another local struct's field, in a nested fn's signature and
+// body, in a destructuring `let`, and in an inner block (a second local type
+// there). The local `P` shadows the module's `P` in this body only
+// (outer_p reads the module's). rustc 1.98.1: exit 7.
+package block_local_struct;
+struct P { x: i64 }
+fn outer_p() -> i64 { let p = P { x: 100 }; return p.x; }
+fn main() -> i32 {
+    const K: i64 = 3;
+    let q = Q { p: P { x: 4 }, n: 5 };
+    struct P { x: i64 }
+    struct Q { p: P, n: i64 }
+    struct U;
+    struct T(i64, i64);
+    fn mk(v: i64) -> P { return P { x: v }; }
+    fn sum(q: &Q) -> i64 { return q.p.x + q.n; }
+    let t = T(6, 7);
+    let _u = U;
+    let m = mk(8);
+    let P { x } = m;
+    {
+        struct W { y: i64 }
+        let inner = W { y: 1000 };
+        if inner.y != 1000 { return 9; }
+    }
+    return (sum(&q) + K + t.0 + t.1 + x + outer_p() - 126) as i32;
+}

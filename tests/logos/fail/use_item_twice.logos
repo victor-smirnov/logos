@@ -1,0 +1,4 @@
+package use_item_twice;
+use logos.mem.collections.heap.BinaryHeap;
+use logos.mem.collections.heap.BinaryHeap;
+fn main() -> i32 { 0 }

@@ -1,0 +1,19 @@
+// Rust 2024 default binding modes: under a `&` scrutinee EVERY binding is by reference, whatever the field
+// holds — a `&'static str` field binds `&&'static str` (tuple-struct door), a Copy field of a tuple or of a
+// struct binds `&T`. Returning the `&&'static str` derefs it to the inner 'static. Was squeue row
+// match_ref_binding_static_payload_refused (closed). rustc 1.98.1 --edition 2024 prints the same line.
+package match_default_ref_binds_every_field_admit;
+use logos.std.fmt;
+struct D(&'static str);
+enum E { Two(D, D), Empty }
+struct P { x: i64, y: i64 }
+fn peek(e: &E) -> &'static str {
+    match e { E::Two(D(a), D(b)) if a.len() > b.len() => a, E::Two(_, D(b)) => b, E::Empty => "empty" }
+}
+fn inner(d: &D) -> usize { match d { D(a) => { let r: &&str = a; return r.len(); } } }
+fn tup(t: &(i64, i64)) -> i64 { match t { (a, b) => { let ra: &i64 = a; let rb: &i64 = b; return *ra * 10i64 + *rb; } } }
+fn pt(p: &P) -> i64 { match p { P { x, y } => { let rx: &i64 = x; return *rx + *y; } } }
+fn main() {
+    println!("{} {} {} {} {}", peek(&E::Two(D("long"), D("s"))), peek(&E::Two(D("a"), D("bcd"))),
+             inner(&D("abc")), tup(&(4i64, 2i64)), pt(&P { x: 5i64, y: 6i64 }));
+}

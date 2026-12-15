@@ -12,7 +12,7 @@
 // Modifications:
 //   · isize -> i64
 //   · `vec![1, 2, 3]` -> `Vec::new()` + three `push` calls (no vec! macro here)
-//   · `&v[0]` -> `&v[0u64]` (index type)
+//   · `&v[0]` kept (a usize index, as upstream)
 //   · assert -> exit code: `fn main() -> i32`
 //   the FnOnce-bounded generic parameter, the shared loan of `v[0]` passed as the
 //   first argument, and the closure that writes `v[1]` are all kept verbatim.
@@ -21,15 +21,15 @@ fn takes_imm_elt<F: FnOnce()>(_v: &i64, f: F) { f(); }
 fn has_mut_vec_and_does_not_try_to_change_it() {
     let mut v: Vec<i64> = Vec::new();
     v.push(1i64); v.push(2i64); v.push(3i64);
-    takes_imm_elt(&v[0u64], || { });
+    takes_imm_elt(&v[0], || { });
 }
 fn has_mut_vec_but_tries_to_change_it() {
     let mut v: Vec<i64> = Vec::new();
     v.push(1i64); v.push(2i64); v.push(3i64);
     takes_imm_elt(
-        &v[0u64],
+        &v[0],
         || {                       // upstream E0499; refused since 2026-09-14b
-            v[1u64] = 4i64;
+            v[1] = 4i64;
         });
 }
 fn main() -> i32 {

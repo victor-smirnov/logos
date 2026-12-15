@@ -1,0 +1,50 @@
+// logos.std.compiler.metaprog — derive(Default) for plain and
+// generic structs, as rustc's: each field is its own `Default::default()`
+// (a named, tuple or unit struct), and each type parameter is bounded by
+// `Default`.
+
+package logos.std.compiler.metaprog;
+
+use logos.mem.collections.vec;
+use logos.lang.writ.anyval;
+use logos.lang.default;
+
+#[metaprog_handler("derive_default", "logos.lang.default::Default")]
+fn derive_default_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder == (0 as *mut u8) { return; }
+
+    let item: WAny = view.node_at(target_offset);
+    if view.ast_node_name(item).len == (0 as u64) { return; }
+    // rustc: `#[derive(Default)]` on an enum needs a `#[default]` unit variant
+    // ("no default declared"), and a variant cannot carry an attribute here —
+    // so every enum is refused, as rustc refuses one without `#[default]`. The
+    // zero fill below would otherwise pick whichever variant has tag 0.
+    if (view.ast_node_code(item) & (0xFFFF as u64)) == (80 as u64) {
+        error_at(target_offset, "#[derive_default] on an enum: no default declared (rustc needs a `#[default]` unit variant)");
+        return;
+    }
+    let sh: DeriveShape = derive_shape_of(&view, item);
+    let nm: Ident = sh.nm;
+    let lparams: Vec<Ident> = sh.lparams;
+    let tparams: Vec<Ident> = sh.tparams;
+    let cparams: Vec<Ident> = sh.cparams;
+    let ctypes: Vec<Ident> = sh.ctypes;
+    let gargs: Vec<Ident> = sh.gargs;
+
+    let sn: Vec<Ident> = sh.sn;
+    let sn_f: Vec<Vec<Ident>> = sh.sn_f;
+    let tn: Vec<Ident> = sh.tn;
+    let tn_a: Vec<Vec<Ident>> = sh.tn_a;
+
+    let blob: QuoteItemBlob = quote_item! {
+        impl<#( #lparams ),*, #( const #cparams: #ctypes ),*, #( #tparams: Default ),*> Default for #nm<#( #gargs ),*> {
+            fn default() -> #nm<#( #gargs ),*> {
+                #( return #sn { #( #sn_f: Default::default() ),* }; )*
+                #( return #tn( #( { let #tn_a = Default::default(); #tn_a } ),* ); )*
+            }
+        }
+    };
+    unsafe { logos_emit_item_blob_subst(&blob); }
+    return;
+}

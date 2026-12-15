@@ -1,6 +1,6 @@
 # ADR 0026 — what the planner leaves on the table: a findings ledger
 
-Status: OPEN (checked 2026-10-13) — a LEDGER, not a design (opened c39187194; a row closes only when a fix lands with a test). 12 rows: 11 CLOSED (F1 cd55c78c7; F8 0f3063975, #322 closed; F11, F12 4fba560e8; F7 c977e0324; F10 be563e468; F6 a357cfbec; F2 2026-10-12; F3 2026-10-13, by design with a test; F4 2026-10-13, measured: the scan protocol is ≤ 12% of a point get; F9 2026-10-13, merge join), 1 partly retired (F5, the `direct` door per ADR 0025 §12), none open.
+Status: CLOSED (checked: no row open) — a LEDGER, not a design (opened c39187194; a row closes only when a fix lands with a test). 12 rows: 11 CLOSED (F1 cd55c78c7; F8 0f3063975, #322 closed; F11, F12 4fba560e8; F7 c977e0324; F10 be563e468; F6 a357cfbec; F2; F3, by design with a test; F4, measured: the scan protocol is ≤ 12% of a point get; F9, merge join), 1 partly retired (F5, the `direct` door per ADR 0025 §12), none open.
 Scope: `plan_decide_access` / `plan_narrow_rel` in `stdlib/mem/wql/plan_walker.logos`,
 the access-path and materialization choices they drive, and the code
 `rexpr_walk` emits from them. Sources are the declared kind of ADR 0024 §6 —

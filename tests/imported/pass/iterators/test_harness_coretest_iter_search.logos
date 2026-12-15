@@ -75,11 +75,11 @@ fn test_position() {
     let v: [i32; 7] = [1i32, 3i32, 9i32, 27i32, 103i32, 14i32, 11i32];
     unsafe {
         match iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&v)).position(is_even) {
-            Option::Some(idx) => { assert_eq!(idx, 5i64); }
+            Option::Some(idx) => { assert_eq!(idx, 5); }
             Option::None      => { assert_eq!(true, false); }
         }
         match iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&v)).position(div_by_3) {
-            Option::Some(idx) => { assert_eq!(idx, 1i64); }
+            Option::Some(idx) => { assert_eq!(idx, 1); }
             Option::None      => { assert_eq!(true, false); }
         }
         match iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&v)).position(div_by_12) {
@@ -93,11 +93,11 @@ fn test_position() {
 fn test_count() {
     let xs: [i32; 8] = [1i32, 2i32, 2i32, 1i32, 5i32, 9i32, 0i32, 2i32];
     unsafe {
-        let c2: i64 = iter_filter::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), eq2).count();
-        assert_eq!(c2, 3i64);
-        let c5: i64 = iter_filter::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), eq5).count();
-        assert_eq!(c5, 1i64);
-        let c95: i64 = iter_filter::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), eq95).count();
-        assert_eq!(c95, 0i64);
+        let c2: usize = iter_filter::<CopiedIter<SliceIter<i32>, i32>, i32, _>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), eq2).count();
+        assert_eq!(c2, 3);
+        let c5: usize = iter_filter::<CopiedIter<SliceIter<i32>, i32>, i32, _>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), eq5).count();
+        assert_eq!(c5, 1);
+        let c95: usize = iter_filter::<CopiedIter<SliceIter<i32>, i32>, i32, _>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), eq95).count();
+        assert_eq!(c95, 0);
     }
 }

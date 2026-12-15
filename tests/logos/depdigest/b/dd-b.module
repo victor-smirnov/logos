@@ -1,0 +1,7 @@
+module dd-b
+id dd_b_fixture
+version 0.1
+root tests/logos/depdigest/b/
+depends logos-lang
+depends logos-std
+depends dd-a

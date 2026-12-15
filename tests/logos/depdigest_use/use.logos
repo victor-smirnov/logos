@@ -1,0 +1,13 @@
+package dd_use;
+
+use dd.b;
+use dd.a;
+
+extern fn printf(fmt: *const u8, ...) -> i32;
+
+fn main() -> i32 {
+    let p = pair_of(true, 5i64);
+    let v = score(4i64) + second(7i64, 9i64) * 1000i64 + p.y * 100000i64;
+    unsafe { printf("V=%lld\n".as_ptr(), v); }
+    return 0i32;
+}

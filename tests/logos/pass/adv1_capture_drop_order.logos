@@ -9,11 +9,11 @@ extern fn printf(fmt: *const u8, ...) -> i32;
 fn printi(fmt: &str, v: i32) { unsafe { printf(fmt.as_ptr(), v); } }
 struct R { id: i32 }
 impl Drop for R { fn drop(self: &mut Self) { printi("d%d ", self.id); } }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a = R { id: 1i32 };
     let b = R { id: 2i32 };
     let cl = move || -> i32 { return a.id + b.id; };
     let s = cl();
     printi("s%d ", s);
     return 0i32;
-}
+} }

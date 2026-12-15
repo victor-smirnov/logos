@@ -116,7 +116,7 @@
       "id": "expr.field.dst-ref-unsafe",
       "domain": "expr",
       "title": "Field read through a custom-DST fat-pointer reference requires unsafe unless self-describing",
-      "statement": "Reading any field through a fat-pointer (DstRef) receiver `&CustomDstStruct` requires an enclosing `unsafe` context, UNLESS the struct is declared `#[self_describing]` — its tail length is recovered in-band, making the borrow a complete, safe reference. Otherwise the program is rejected with: \"field read through `&DstStruct` requires unsafe context (custom-DST field access is raw-pointer-shaped)\".",
+      "statement": "Reading any field through a fat-pointer (DstRef) receiver `&CustomDstStruct` requires an enclosing `unsafe` context, UNLESS the struct is declared `#[self_describing]` — its tail length is recovered in-band, making the borrow a complete, safe reference. Otherwise the program is rejected with: \"field read through `&DstStruct` requires unsafe context (custom-DST field access is raw-pointer-shaped)\". A `dyn`-tail reference (`&S<dyn Tr>`, `Box<S<dyn Tr>>`) is complete — its metadata is the vtable — and is read safely, as in Rust (ADR 0052 W12); only its raw pointer needs `unsafe`.",
       "evidence": [
         "src/compiler/sema_expr.cpp#L9275-L9281",
         "src/compiler/sema_expr.cpp#L9564-L9569"

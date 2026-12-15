@@ -1,0 +1,42 @@
+// ADR 0059 R2 (D5): literal antiquotes. In an expression position an integer
+// splices as LIT_INT WITH its width suffix, a bool as LIT_BOOL, a &str or a
+// String as LIT_STR (quoted, escaped) — in quote_item! and in quote_expr!, by
+// `#v` and by `#(e)`. By hand, what lits() returns:
+//   n: u32 = 16      -> `16u32`: width(#n) = size_of::<u32>() = 4 (an unsuffixed
+//                       literal would infer i64: 8);
+//   #(m), m: i8 = -5 -> `-5i8`: -5;
+//   big: u64 = MAX   -> `18446744073709551615u64` (unsuffixed it overflows i64): 10;
+//   b: bool = true   -> 1;
+//   s: &str = "a\"b\n" -> 4 bytes; st: String = "xyz" -> 3 bytes;
+//   e = quote_expr! { #n + 1u32 } -> 17.
+// 4 - 5 + 10 + 1 + 4 + 3 + 17 = 34.
+package quote_lit_antiquote;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.wstatic;
+use logos.mem.string;
+use logos.lang.mem;
+
+fn width<T>(x: T) -> usize { return size_of::<T>(); }
+
+fn emit() -> QuoteItemBlob {
+    let n: u32 = 16u32;
+    let m: i8 = -5i8;
+    let big: u64 = 18446744073709551615u64;
+    let b: bool = true;
+    let s: &str = "a\"b\n";
+    let mut st: String = String::new();
+    st.push_str("xyz");
+    let e: ExprBlob = quote_expr! { #n + 1u32 };
+    return quote_item! {
+        fn lits() -> i64 {
+            let big_ok: i64 = if #big == 18446744073709551615u64 { 10 } else { 0 };
+            let flag: i64 = if #b { 1 } else { 0 };
+            return width(#n) as i64 + #(m) as i64 + big_ok + flag
+                + #s.len() as i64 + #st.len() as i64 + #(e) as i64;
+        }
+    };
+}
+
+metacall emit();
+
+fn main() -> i32 { return lits() as i32; }

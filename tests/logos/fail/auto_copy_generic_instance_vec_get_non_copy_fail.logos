@@ -1,0 +1,5 @@
+// `Vec<G<String>>::get` by value stays refused: the instance's field is not Copy. Neighbour of
+// pass/auto_copy_generic_instance_vec_get.
+package auto_copy_generic_instance_vec_get_non_copy_fail;
+struct G<T> { v: T }
+fn main() -> i32 { let mut a: Vec<G<String>> = Vec::new(); a.push(G { v: String::from("ab") }); let x = a.get(0); return x.v.len() as i32; }

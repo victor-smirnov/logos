@@ -14,7 +14,7 @@
 //     body (a diverging default body is not the subject and `loop {}` here would
 //     make the program not terminate)
 //   · `vec![Data(0)]` -> `Vec::new()` + one `push` (no vec! macro here)
-//   · `v[0]` -> `v[0u64]` (index type)
+//   · `v[0]` kept (a usize index, as upstream)
 //   · assert -> exit code: `fn main() -> i32`
 //   The receiver's implicit `&mut` autoref through an INDEX place op, taken while
 //   the argument list mints `&v`, is kept — that is the whole subject.
@@ -25,7 +25,7 @@ impl OhNo for Data { fn oh_no(self: &mut Self, other: &Vec<Data>) -> i64 { retur
 fn main() -> i32 {
   let mut v: Vec<Data> = Vec::new();
   v.push(Data { v: 0i64 });
-  v[0u64].oh_no(&v);          // THE DEFECT: admitted, upstream E0502
+  v[0].oh_no(&v);          // THE DEFECT: admitted, upstream E0502
   return 0i32;
 }
-// 2026-09-25: `v[0u64]` now takes IndexMut for the `&mut self` receiver, so the refusal is upstream's own E0502 (the `&v` argument while `v` is mutably borrowed), re-pinned from the shared-index sentence.
+//: `v[0]` now takes IndexMut for the `&mut self` receiver, so the refusal is upstream's own E0502 (the `&v` argument while `v` is mutably borrowed), re-pinned from the shared-index sentence.

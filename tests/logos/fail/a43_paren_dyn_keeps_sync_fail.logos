@@ -1,0 +1,7 @@
+// ADR 0043 R1: the parenthesised `&(dyn Sp + Sync)` keeps its `+ Sync`: a non-Sync source is refused.
+package t;
+use logos.std.fmt;
+trait Sp { fn v(&self) -> i64; }
+struct A { x: i64, p: *mut i64 }
+impl Sp for A { fn v(&self) -> i64 { return self.x; } }
+fn main() { let a = A { x: 5, p: 0 as *mut i64 }; let r: &(dyn Sp + Sync) = &a; println!("{}", r.v()); }

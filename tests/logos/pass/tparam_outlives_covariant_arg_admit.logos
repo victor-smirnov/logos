@@ -1,0 +1,11 @@
+// A callee's `T: 'a` whose 'a an argument holds COVARIANTLY is chosen as short as the call: the
+// first ports of imported/fail/nll/ty-param-fn-body (`&'a u64` for `Cell<&'a usize>`) and of
+// imported/fail/regions/regions-infer-bound-from-trait (`&'a mut i64`), which rustc 1.98.1 admits.
+package tparam_outlives_covariant_arg_admit;
+use logos.std.fmt;
+struct Inv<'a> { x: &'a mut i64 }
+fn outlives<'a, T: 'a>(x: &'a u64, y: T) -> u64 { *x }
+fn region_static<'a, T>(cell: &'a u64, t: T) -> u64 { outlives(cell, t) }
+fn check_bound<'a, A: 'a>(x: Inv<'a>, a: A) -> i64 { *x.x }
+fn bar1<'a, A>(x: Inv<'a>, a: A) -> i64 { check_bound(x, a) }
+fn main() { let c = 3u64; let mut v = 4i64; println!("{}{}", region_static(&c, 1i64), bar1(Inv { x: &mut v }, 2i64)); }

@@ -1,0 +1,7 @@
+// ADR 0061 D3 clause 3: a specializing impl may not add an outlives bound.
+package impl_spec_outlives_bound_fail;
+use logos.mem.collections.vec;
+trait Tr { fn n(&self) -> i32; }
+impl<T> Tr for T { default fn n(&self) -> i32 { 1 } }
+impl<T: 'static> Tr for Vec<T> { fn n(&self) -> i32 { 2 } }
+fn main() -> i32 { return 0; }

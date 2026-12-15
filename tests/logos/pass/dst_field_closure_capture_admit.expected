@@ -1,0 +1,26 @@
+exit: 0
+stdout:
+dropD 3
+C01 6
+dropD 3
+C02 4
+dropD 3
+C03 7
+C05 2
+dropD 3
+C07 6
+dropD 23
+C09 23
+dropD 3
+C10 5
+dropD 3
+C12 8
+dropD 23
+C13 23
+dropD 3
+C14 4
+dropD 3
+C16 9
+dropD 3
+dropD 3
+C18 5

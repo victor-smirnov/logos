@@ -1,0 +1,11 @@
+root: nodes 1, parent(0) none, child_count(0) 0, first_child(0) none, check true
+path: nodes 4, parent(3) 2, child_count(1) 1, first_child(2) 3, next_sibling(1) none, check true
+star: nodes 5, children(0) [1, 2, 3, 4], next_sibling(1) 2, prev_sibling(1) none, next_sibling(4) none, parent(3) 0, last_child(0) 4, check true
+binary: nodes 7, children(1) [3, 4], children(2) [5, 6], parent(6) 2, next_sibling(4) none, prev_sibling(6) 5, check true
+binary insert_leaf(2, 1) = 6: nodes 8, children(2) [5, 6, 7], parent(7) 2, child_count(6) 0, check true
+binary remove_leaf(3): nodes 7, children(1) [3], children(2) [4, 5, 6], parent(3) 1, check true
+empty: insert_leaf = 0, nodes 1, then remove_leaf(0): nodes 0, size 0, check true
+loaded: start 4000 nodes, 3000 ops, 1827 inserts, 1173 removes, nodes 4654, parents 16487779426234354877
+loaded: 0 mismatches, check 3000/3000, branched yes
+grown: start 1 nodes, 2500 ops, 1501 inserts, 999 removes, nodes 503, parents 17806389237035726855
+grown: 0 mismatches, check 2500/2500, branched yes

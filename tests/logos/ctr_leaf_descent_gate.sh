@@ -73,7 +73,10 @@
 # re-descended per row, and one that walked forward from the base to position n
 # for every row, both return the identical descending sequence.
 #
-#   7. retreat descents == leaf count           (per leaf, BACKWARD)
+#   7. retreat descents == leaf count - 1       (per leaf, BACKWARD; the
+#      landing's leaf is kept, as the forward pull keeps it since #362 — the
+#      backward pull took it, so a scan that ends on the landing's
+#      leaf pays no descent there)
 #   8. backward pulls   == leaves + 1           (the terminating None)
 #   9. landing descents == 2, i.e. ONE per constructed walk and NOT ONE MORE.
 #      The CONSTRUCTOR's clause: `#browsfn` descends once to land the walk, and
@@ -203,8 +206,8 @@ callee_total() {
     awk -F'\t' -v ce="$1" '$3 ~ ce { n += $1 } END { if (n > 0) print n }' "$TMPD/edges"
 }
 
-SEEK_RE='[.]gen[.]Hs[0-9a-f]+__seek__f__'
-NEXT_RE='[.]gen[.]Hs[0-9a-f]+__next__f__'
+SEEK_RE='[.]gen[$][$]Hs[0-9a-f]+__seek__f__'
+NEXT_RE='[.]gen[$][$]Hs[0-9a-f]+__next__f__'
 
 BATCH_DESCENTS=$(edge 'LeafWalk__advance' "$SEEK_RE")
 LAND_DESCENTS=$(edge '__ctr_brows_' "$SEEK_RE")
@@ -269,9 +272,10 @@ EXP_PULLS=$((WANT_LEAVES + 1))
     "the scan pulled $BATCH_PULLS batches; expected $EXP_PULLS (one per leaf plus
          the terminating None)."
 # 7 — the BACKWARD pull is per leaf too (ADR 0025 S3-desc).
-[ "$REV_DESCENTS" = "$WANT_LEAVES" ] || fail \
+[ "$REV_DESCENTS" = "$WANT_ADV" ] || fail \
     "the backward scan descended $REV_DESCENTS times over $WANT_LEAVES leaves —
-         §3 says ONE descent per leaf in this direction as well. $ROW_STEPS would
+         §3 says ONE descent per leaf in this direction as well, the landing's leaf
+         kept ($WANT_ADV). $ROW_STEPS would
          be per ROW, and $((WANT_ROWS * WANT_ROWS / 2)) would be the skip loop a
          \`seek_nth\` exists to replace."
 [ "$REV_DESCENTS" -lt "$ROW_STEPS" ] || fail \
@@ -292,17 +296,17 @@ EXP_REV_PULLS=$((WANT_LEAVES + 1))
          \`land_end\` re-derived as a descent or a skip loop was MEASURED to
          leave this number at 2 and to red clause 6 instead. See the header."
 # 6 — no third route descends.
-EXP_TOTAL=$((3 * WANT_LEAVES + 2))
+EXP_TOTAL=$((3 * WANT_LEAVES + 1))
 [ "$TOTAL_DESCENTS" = "$EXP_TOTAL" ] || fail \
     "the program made $TOTAL_DESCENTS root-to-leaf descents in total; expected
          $EXP_TOTAL = the forward batch scan's landing (1) + its $WANT_ADV
          advances past the landing's leaf, the oracle's seek(0) (1) + its $WANT_LEAVES boundary
-         crossings, and the backward scan's landing (1) + its $WANT_LEAVES
-         per-leaf retreats. A different total means some OTHER path descends, and
+         crossings, and the backward scan's landing (1) + its $WANT_ADV
+         per-leaf retreats past the landing's leaf. A different total means some OTHER path descends, and
          the per-caller numbers above no longer account for the cost."
 
 echo "OK: ADR 0025 §5 — $ROW_STEPS rows scanned in 1 + $BATCH_DESCENTS descents"
 echo "    ($WANT_LEAVES leaves), against $ROW_STEPS per-row container calls on the"
-echo "    oracle side; §3 — the same $WANT_LEAVES descents BACKWARD after a landing"
-echo "    that cost none; total descents $TOTAL_DESCENTS = 3*$WANT_LEAVES+2, fully accounted."
+echo "    oracle side; §3 — $WANT_ADV descents BACKWARD (the landing's leaf kept) after a landing"
+echo "    that cost none; total descents $TOTAL_DESCENTS = 3*$WANT_LEAVES+1, fully accounted."
 exit 0

@@ -1,0 +1,14 @@
+// `v[0].bump()` (`&mut self`) on an immutable `Vec<Box<dyn T>>` and through `&Vec<..>`:
+// not a mutable place (rustc E0596).
+package dyn_box_vec_index_mut_immutable_fail;
+use logos.mem.boxed;
+use logos.mem.collections.vec;
+trait T { fn bump(&mut self) -> i64; }
+struct C { n: i64 }
+impl T for C { fn bump(&mut self) -> i64 { self.n = self.n + 1; return self.n; } }
+fn g(v: &Vec<Box<dyn T>>) -> i64 { return v[0].bump(); }
+fn main() -> i32 {
+    let v: Vec<Box<dyn T>> = Vec::new();
+    v[0].bump();
+    return 0;
+}

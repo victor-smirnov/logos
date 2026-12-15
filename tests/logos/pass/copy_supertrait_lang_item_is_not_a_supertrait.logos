@@ -19,9 +19,9 @@ trait Sh: Copy { fn area(&self) -> i32; }
 struct Sq { s: i32 }
 impl Sh for Sq { fn area(&self) -> i32 { return self.s * self.s; } }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let b: Box<dyn Sh> = Box::new(Sq { s: 3i32 });
     let a: i32 = b.area();
     printf("area=%d\n".as_ptr(), a);
     return a - 9i32;
-}
+} }

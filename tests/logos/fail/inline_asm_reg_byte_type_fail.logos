@@ -1,0 +1,6 @@
+package inline_asm_reg_byte_type_fail;
+// A u64 in a byte register class (rustc 1.98.1: "type `u64` cannot be used with this register class").
+fn main() {
+    let x: u64 = 1;
+    unsafe { asm!("/* {0} */", in(reg_byte) x); }
+}

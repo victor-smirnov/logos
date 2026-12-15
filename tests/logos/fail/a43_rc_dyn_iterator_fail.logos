@@ -1,0 +1,5 @@
+// ADR 0043 R3 (D6): only `Box<I: ?Sized>` and `&mut I` forward Iterator; `Rc<dyn Iterator>` is not an iterator
+// and its object's `Self: Sized` adapters do not apply (rustc 1.98.1: "the `map` method cannot be invoked on a trait object").
+package t;
+use logos.lang.iter; use logos.lang.rc;
+fn main() -> i32 { let b: Rc<dyn Iterator<Item = i64>> = rc_new(0i64..4i64); let s: i64 = b.map(|x: i64| -> i64 { x * 3i64 }).sum(); return s as i32; }

@@ -1,0 +1,167 @@
+// logos.mem.writ.check — structural validation of a writ value tree.
+//
+// writ_check(v) walks the reachable graph and verifies the structural
+// invariants every reader relies on:
+//   - Pod codes are known (bool/int/i24-family/PARAM);
+//   - Refs resolve to objects with a KNOWN type tag;
+//   - container metadata is sane (len <= cap, sizes non-negative);
+//   - children validate recursively.
+//
+// Direct-walker foundation (stringify/equal/hashing/clone siblings); the
+// the legacy WritCheck dispatch table is retired.
+
+package logos.mem.writ.check;
+
+use logos.lang.writ.anyval;     // WAny, w_type_code
+use logos.lang.writ.array;      // WArray<WAny>
+use logos.lang.writ.wmap;       // WMap<WString, WAny>
+use logos.lang.writ.ordmap;     // WOrdMap
+use logos.lang.writ.wstring;    // WString
+use logos.lang.writ.row;        // WRow
+use logos.mem.collections.set;  // HashSet — objects already checked
+
+/// Recursively validates structural invariants of the writ value graph reachable from `v`.
+/// Returns `false` on the first violation found (unknown pod code, null/corrupt ref,
+/// bad container size/capacity, non-string map key, unset type tag); `true` if all sound.
+// A document may share subtrees and hold cycles; each object is checked once. A
+// chain deeper than CHECK_MAX_DEPTH (the bound of the other walkers) fails: the
+// recursion would otherwise exhaust the native stack.
+const CHECK_MAX_DEPTH: i64 = 4096i64;
+
+pub fn writ_check(v: WAny) -> bool {
+    let mut seen: HashSet<u64> = HashSet::new();
+    return check_d(v, &mut seen, 0i64);
+}
+
+fn check_d(v: WAny, seen: &mut HashSet<u64>, depth: i64) -> bool {
+    if v.is_null() { return true; }
+    if v.is_pod() {
+        let c: u8 = v.pod_code();
+        // Known inline codes: i56(1), bool(2), i8..u32 family, i24(23), external ref(110), PARAM(127).
+        if c == 1 as u8 || c == 2 as u8 || c == 23 as u8 || c == 110 as u8 || c == 127 as u8 { return true; }
+        if c >= 16 as u8 && c <= 22 as u8 { return true; }   // small-int family
+        return v.is_int() || v.is_bool();                    // accessor-known fallback
+    }
+    unsafe {
+        let p: *const u8 = v.resolve();
+        if p == (0 as *const u8) { return false; }
+        let tc: u64 = w_type_code(p);
+        if tc == 0u64 { return false; }                      // unset / corrupt tag
+        // Each object once: shared subtrees and cycles (legal, R6b) are not re-walked.
+        if depth > CHECK_MAX_DEPTH { return false; }
+        if !seen.insert(p as u64) { return true; }
+
+        if v.is_string() {
+            let s: &WString = &*(p as *const WString);
+            return s.len() >= 0i64;
+        }
+        if v.is_array() {
+            let a: &WArray<WAny> = &*(p as *const WArray<WAny>);
+            let n: i64 = a.len();
+            if n < 0i64 { return false; }
+            let mut i: i64 = 0;
+            while i < n {
+                if !check_d(a.get(i), seen, depth + 1i64) { return false; }
+                i = i + 1;
+            }
+            return true;
+        }
+        if v.is_ordmap() {
+            let m: &WOrdMap = &*(p as *const WOrdMap);
+            if m.len() < 0i64 || m.len() > m.cap() || m.flags() > ORDMAP_SORTED_PG { return false; }
+            let mut i: i64 = 0i64;
+            while i < m.len() {
+                if !m.key_at(i).is_string() { return false; }
+                if m.sorted_pg() && i > 0i64 && !pg_less(m.key_str(i - 1i64), m.key_str(i)) { return false; }
+                if !check_d(m.val_at(i), seen, depth + 1i64) { return false; }
+                i = i + 1i64;
+            }
+            return true;
+        }
+        if v.is_map() {
+            let m: &WMap<WString, WAny> = &*(p as *const WMap<WString, WAny>);
+            if m.len() < 0i64 || m.len() > m.slots() { return false; }
+            let cap: i64 = m.slots();
+            let mut i: i64 = 0;
+            while i < cap {
+                let k: WAny = m.key_at(i);
+                if !k.is_null() {
+                    if !k.is_string() { return false; }      // keys must be strings
+                    if !check_d(m.val_at(i), seen, depth + 1i64) { return false; }
+                }
+                i = i + 1;
+            }
+            return true;
+        }
+        // Boxed wide scalars: 8-byte payload, nothing further to walk.
+        if tc == W_I64 || tc == W_U64 || tc == W_F32 || tc == W_F64 { return true; }
+        // Typed dense arrays: size <= capacity.
+        if tc >= 2101u64 && tc <= 2110u64 {
+            let sz: u64 = *(p as *const u64);
+            let cap: u64 = *(((p as i64) + 8) as *const u64);
+            return sz <= cap;
+        }
+        // Typed dense maps: size <= capacity + valid value slots.
+        if tc >= 3101u64 && tc <= 3104u64 {
+            let sz: i64 = *(p as *const i64);
+            let cap: i64 = *(((p as i64) + 8) as *const i64);
+            if sz < 0i64 || sz > cap { return false; }
+            let vf: i64 = (p as i64) + 24;
+            let vals: i64 = vf + *(vf as *const i64);
+            let mut i: i64 = 0;
+            while i < sz {
+                if !check_d(wk_at(vals + i * 8), seen, depth + 1i64) { return false; }
+                i = i + 1;
+            }
+            return true;
+        }
+        // TypedValue: three checked fields.
+        if tc == 4115u64 {
+            let mut f: i64 = 0;
+            while f < 3 {
+                if !check_d(wk_at((p as i64) + f * 8), seen, depth + 1i64) { return false; }
+                f = f + 1;
+            }
+            return true;
+        }
+        // TinyObjectMap (schema'd AST nodes, type documents): every present value.
+        if tc == W_TINYMAP {
+            let t: &WMap<Wu6, WAny> = &*(p as *const WMap<Wu6, WAny>);
+            if t.size() > t.cap() { return false; }
+            let mut k: u8 = 0u8;
+            while k < 52u8 {
+                if t.contains(k) && !check_d(t.get(k), seen, depth + 1i64) { return false; }
+                k = k + 1u8;
+            }
+            return true;
+        }
+        // Decimal: a 16-byte scalar, its scale within the 12-bit field by construction.
+        if tc == W_DECIMAL { return true; }
+        // Parameter: the name a string, the value (null while unbound) checked.
+        if tc == W_PARAMETER {
+            let nm: WAny = wk_at(p as i64);
+            if !nm.is_string() { return false; }
+            return check_d(wk_at((p as i64) + 8), seen, depth + 1i64);
+        }
+        // Row: every present column's value.
+        if tc == W_ROW {
+            let r: &WRow = &*(p as *const WRow);
+            let mut c: i64 = 0;
+            while c < r.span() {
+                if r.contains(c) && !check_d(r.get(c), seen, depth + 1i64) { return false; }
+                c = c + 1;
+            }
+            return true;
+        }
+        // User datatype tags (#[type_code] >= 129) are opaque but legal.
+        return tc >= 129u64;
+    }
+}
+
+// Materialize the at-rest WAny word at `slot_addr`.
+unsafe fn wk_at(slot_addr: i64) -> WAny {
+    let w: i64 = *(slot_addr as *const i64);
+    if w == 0i64 { return WAny::null(); }
+    if (w & 1i64) == 1i64 { return WAny::Pod(w as u64); }
+    return unsafe { WAny::ref_to((slot_addr + w) as *const u8) };
+}

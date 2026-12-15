@@ -34,6 +34,11 @@ import sys
 import tempfile
 
 REPO = "victor-smirnov/logos"
+# HAND-MAINTAINED SPELL, (User): the public repo is frozen, so the
+# ledgers are edited by hand again (then `--restamp`), and what the issues must
+# later mirror is listed here. While it holds entries, a pull from the issues
+# would silently undo those hand edits — `--write` refuses.
+PENDING_SYNC = "tests/logos/ledger_issue_sync.pending"
 LEDGER_FILE = {
     "backlog": "tests/logos/unrowed_backlog.ledger",
     "squeue": "tests/logos/soundness_queue.ledger",
@@ -222,6 +227,9 @@ def main() -> int:
                          "gate's canary can feed a deliberately corrupted copy through the "
                          "SAME checker: a canary that does not ride the real code path "
                          "reports 'caught' even when every real check crashed.")
+    ap.add_argument("--restamp", action="store_true",
+                    help="OFFLINE: after a HAND edit, recompute `# TOTAL` and `# SYNC-HASH` "
+                         f"over the rows as they stand (record the edit in {PENDING_SYNC}).")
     a = ap.parse_args()
 
     path = a.file_override or LEDGER_FILE[a.which]
@@ -242,11 +250,31 @@ def main() -> int:
             return 1
         if recorded != actual:
             print(f"{path}: HAND-EDITED — recorded {recorded}, actual {actual}. This file is "
-                  "generated from the GitHub issues; edit the issue, then --write.",
+                  "hand-maintained while the issues are frozen: edit the rows, record the edit in "
+                  f"{PENDING_SYNC}, then --restamp.",
                   file=sys.stderr)
             return 1
         print(f"{path}: digest OK ({len(old)} rows, {actual})")
         return 0
+
+    if a.restamp:
+        region = list(body)
+        while region and (not region[-1].strip() or region[-1].startswith(("# TOTAL", "# SYNC-HASH"))):
+            region.pop()
+        text = "\n".join(header + region +
+                         ["", f"# TOTAL {len(old)}", f"# SYNC-HASH {rows_digest(region)}", ""])
+        d = os.path.dirname(os.path.abspath(path))
+        fd, tmp = tempfile.mkstemp(dir=d, prefix=".ledger-", suffix=".tmp")
+        with os.fdopen(fd, "w") as fh:
+            fh.write(text)
+        os.replace(tmp, path)
+        print(f"{path}: restamped ({len(old)} rows, {rows_digest(region)})")
+        return 0
+
+    if a.write and not a.force and os.path.exists(PENDING_SYNC) and any(
+            l.strip() and not l.startswith("#") for l in open(PENDING_SYNC)):
+        sys.exit(f"REFUSED: {PENDING_SYNC} lists hand edits the issues do not mirror yet; a pull "
+                 "would undo them. Mirror them to the issues first, empty the file, then --write.")
 
     rows = issue_rows(a.which, a.from_json)
 

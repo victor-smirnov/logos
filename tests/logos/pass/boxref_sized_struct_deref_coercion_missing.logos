@@ -7,7 +7,7 @@ struct A { x: i64 }
 fn rd(a: &A) -> i64 { return a.x; }
 
 fn main() -> i32 {
-    let b: Box<A> = box_new(A { x: 42i64 });
+    let b: Box<A> = Box::new(A { x: 42i64 });
     if rd(&b) != 42i64 { return 3i32; }
     return 0i32;
 }

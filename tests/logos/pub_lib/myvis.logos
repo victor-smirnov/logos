@@ -1,0 +1,12 @@
+package myvis;
+
+// Consts and statics follow Rust's visibility: private unless `pub`.
+const SECRET: i32 = 7;
+pub const OPEN: i32 = 35;
+static HIDDEN: i32 = 9;
+pub static SHOWN: i32 = 5;
+extern "C" {
+    pub static environ: *const *const u8;
+}
+
+pub fn secret_plus() -> i32 { SECRET + HIDDEN }

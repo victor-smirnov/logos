@@ -1,0 +1,12 @@
+package block_local_static_ref;
+struct P { x: i32, y: i32 }
+fn origin() -> &'static P {
+    static O: P = P { x: 3, y: 4 };
+    return &O;
+}
+fn main() -> i32 {
+    let a = origin();
+    let b = origin();
+    let same = if a as *const P == b as *const P { 100 } else { 0 };
+    return a.x * 10 + b.y + same;
+}

@@ -3,7 +3,7 @@
 // Pins that the defect was TYPE-shaped (the gate never asked about the return
 // type itself), not provenance-shaped.
 package bc_d1r4_n2_bare_closure_plain_ref_held;
-fn leak() -> || -> i64 {
+fn leak() -> impl Fn() -> i64 {
     let x: i64 = 5i64;
     let b: &i64 = &x;
     return move || -> i64 { return *b; };

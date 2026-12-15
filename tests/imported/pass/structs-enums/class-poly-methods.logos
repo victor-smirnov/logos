@@ -24,12 +24,12 @@ fn make_cat<U>(in_x: u64, in_y: i64, in_info: Vec<U>) -> Cat<U> {
 }
 
 fn main() -> i32 {
-    let mut info: Vec<i64> = vec_new::<i64>();
+    let mut info: Vec<i64> = Vec::<i64>::new();
     info.push(9i64);
     let mut nyan: Cat<i64> = make_cat::<i64>(52u64, 99i64, info);
     if nyan.how_hungry != 99i64 { return 1i32; }
 
-    let mut stuff: Vec<i64> = vec_new::<i64>();
+    let mut stuff: Vec<i64> = Vec::<i64>::new();
     stuff.push(1i64);
     stuff.push(2i64);
     stuff.push(3i64);

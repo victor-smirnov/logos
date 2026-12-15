@@ -1,0 +1,9 @@
+// Closed squeue row float_range_refused (tier 3): a range of floats (`0.0..1.5`, `r.contains(&1.2)`) was refused
+// "range start must be integer, got {float}". A float range is a value as rustc's `Range<f64>`: the range types
+// carry no `Step` bound, `contains` is `PartialOrd`'s, and only iteration steps. rustc 1.98.1 --edition 2021: exit 7.
+package float_range_refused;
+fn main() -> i32 {
+    let r = 0.0..1.5;
+    if r.contains(&1.2) { return 7; }
+    return 1;
+}

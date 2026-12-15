@@ -1,0 +1,9 @@
+// A Formatter made over a String and returned past the String's drop. `Formatter<'a>` carries the borrow of its sink as
+// Rust's does (`&'a mut dyn Write`); before it held a bare `*mut dyn FmtWrite` and no lifetime, `mk` was
+// admitted, and the write went through freed memory (SIGSEGV, rc 139). Closed squeue row
+// view_struct_without_borrow_lifetime_admits (tier 1). rustc 1.98.1: E0106 on `-> Formatter`.
+package formatter_outlives_its_sink_fail;
+use logos.std.fmt;
+use logos.mem.string;
+fn mk() -> Formatter { let mut s: String = String::new(); return s.as_formatter(); }
+fn main() -> i32 { let mut f = mk(); let _ = f.write_str("dangling write into a dropped String"); return 0; }

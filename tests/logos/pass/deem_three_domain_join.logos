@@ -90,10 +90,10 @@ fn main() -> i32 {
     if doc.root().is_null() { return 90i32; }
 
     let mut store: Arc<MemoryStore> = store_new();
-    let snap: Arc<dyn Snapshot> = store_fork_arc(&mut store);
-    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64);
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64).unwrap();
     let mut k: i64 = 0i64;
-    while k < 6i64 { c.insert(k, k * 10i64); k = k + 1i64; }
+    while k < 6i64 { c.insert(k, k * 10i64).unwrap(); k = k + 1i64; }
 
     let mut h: HashMap<i64, i64> = hashmap_new::<i64, i64>();
     unsafe {
@@ -108,11 +108,11 @@ fn main() -> i32 {
     //   = {3, 5}  →  ("beta", 3, 30, 300) and ("gamma", 5, 50, 500).
     let r: Vec<(&str, i64, i64, i64)> = match hot_rows(&c, &doc, &h)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
-    if r.len() != 2i64 { return 2i32; }
+    if r.len() != 2 { return 2i32; }
 
     let mut seen_beta: bool = false;
     let mut seen_gamma: bool = false;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < r.len() {
         let row: (&str, i64, i64, i64) = r.get(i);
         if str_eq(row.0, "beta") {
@@ -126,7 +126,7 @@ fn main() -> i32 {
             if row.3 != 500i64 { return 8i32; }
             seen_gamma = true;
         } else { return 9i32; }
-        i = i + 1i64;
+        i = i + 1;
     }
     if !seen_beta { return 10i32; }
     if !seen_gamma { return 11i32; }

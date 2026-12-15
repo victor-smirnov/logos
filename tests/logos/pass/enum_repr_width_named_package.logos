@@ -1,0 +1,12 @@
+package enum_repr_width_named_package;
+extern fn printf(f: *const u8, a: i64, b: i64, c: i64, d: i64, e: i64, g: i64) -> i32;
+#[repr(u8)] enum E8 { A = 1u8, B = 7u8 }
+#[repr(u16)] enum E16 { A = 1, B = 300 }
+#[repr(i64)] enum E64 { A = 1, B = 1099511627776 }
+#[repr(u32)] enum E32 { A, B }
+struct S { a: E8, b: u8 }
+fn main() -> i32 {
+    unsafe { printf("E8=%ld E16=%ld E64=%ld E32=%ld S=%ld big=%ld\n".as_ptr(), sizeof::<E8>() as i64, sizeof::<E16>() as i64, sizeof::<E64>() as i64, sizeof::<E32>() as i64, sizeof::<S>() as i64, E64::B as i64); }
+    let e = E8::B;
+    return (e as u8) as i32;
+}

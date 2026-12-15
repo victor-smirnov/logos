@@ -20,7 +20,7 @@ struct StringMap {
 
 impl Index<i32, i32> for StringMap {
     fn index(&self, key: i32) -> &i32 {
-        let mut i: i64 = 0;
+        let mut i: usize = 0;
         while i < 4 {
             if self.keys[i] == key { return &self.values[i]; }
             i = i + 1;

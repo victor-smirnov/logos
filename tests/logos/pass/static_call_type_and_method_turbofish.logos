@@ -1,0 +1,21 @@
+// A static call with both turbofishes (Rust): the type's arguments and the method's own,
+// `W::<u16>::g::<u64>()`, on a generic struct's and a generic enum's method, and with a method of two
+// parameters whose arguments also drive the call's value arguments. Was a syntax error; it reads as the
+// one list `W::<u16, u64>::g()` writes (the impl's parameters, then the method's).
+// rustc 1.98.1 --edition 2021: prints `28 305 4002`, exit 239.
+package static_call_type_and_method_turbofish;
+use logos.std.fmt; use logos.lang.mem;
+pub struct W<T> { v: T }
+impl<T> W<T> {
+    fn g<U>() -> i64 { return 10 * size_of::<T>() as i64 + size_of::<U>() as i64; }
+    fn h<A, B>(a: A, b: B) -> i64 where A: Into<i64>, B: Into<i64> { return a.into() * 100 + b.into() + size_of::<T>() as i64; }
+}
+pub enum E<T> { A(T), B }
+impl<T> E<T> { fn k<U>() -> i64 { return 1000 * size_of::<T>() as i64 + size_of::<U>() as i64; } }
+fn main() -> i32 {
+    let a = W::<u16>::g::<u64>();
+    let b = W::<u8>::h::<i32, u8>(3, 4);
+    let c = E::<u32>::k::<u16>();
+    println!("{} {} {}", a, b, c);
+    return ((a + b + c) % 256) as i32;
+}

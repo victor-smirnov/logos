@@ -23,21 +23,19 @@ pub fn home_dir() -> String {
     }
 }
 
-pub fn find_byte(s: &str, b: u8) -> i64 {
-    unsafe {
-        let n: i64 = s.len();
-    let mut i: i64 = 0 as i64;
+pub fn find_byte(s: &str, b: u8) -> Option<usize> {
+    let n: usize = s.len();
+    let mut i: usize = 0;
     while i < n {
-        if s.as_ptr()[i] == b { return i; }
-        i = i + 1 as i64;
+        if s[i] == b { return Option::Some(i); }
+        i = i + 1;
     }
-    return 0 as i64 - 1 as i64;
-    }
+    return Option::None;
 }
 
-pub fn slice_from_off(s: &str, off: i64) -> &str {
-    let p: *const u8 = (s.as_ptr() as i64 + off) as *const u8;
-    let n: i64 = s.len() - off;
+pub fn slice_from_off(s: &str, off: usize) -> &str {
+    let p: *const u8 = unsafe { s.as_ptr().add(off) };
+    let n: usize = s.len() - off;
     return unsafe { str_from_raw(p, n) };
 }
 
@@ -46,7 +44,7 @@ pub fn ends_with_dot_git(s: &str) -> bool {
 }
 
 pub fn strip_dot_git_inplace(s: &mut String) {
-    if str_ends_with(s.as_str(), ".git") { s.truncate(s.len() - 4 as i64); }
+    if str_ends_with(s.as_str(), ".git") { s.truncate(s.len() - 4); }
 }
 
 // Compute (display_id, fetch_url) from a manifest-supplied `project` string.
@@ -55,21 +53,19 @@ pub fn strip_dot_git_inplace(s: &mut String) {
 //   ssh:// (with optional user@)  -- use as-is, strip user@ from display
 //   user@host:path SCP-style   -- use as-is, replace `:` with `/` in display
 // Always: ensure fetch ends with `.git`; display drops `.git` and scheme.
-// Find first occurrence of "://" — returns offset of the ':' or -1.
-pub fn find_scheme_sep(s: &str) -> i64 {
-    unsafe {
-        let n: i64 = s.len();
-    if n < 3 as i64 { return 0 as i64 - 1 as i64; }
-    let mut i: i64 = 0 as i64;
-    while i + 2 as i64 < n {
-        let a: i32 = s.as_ptr()[i + 0 as i64] as i32;
-        let b: i32 = s.as_ptr()[i + 1 as i64] as i32;
-        let c: i32 = s.as_ptr()[i + 2 as i64] as i32;
-        if a == 58 as i32 && b == 47 as i32 && c == 47 as i32 { return i; }
-        i = i + 1 as i64;
+// Find first occurrence of "://" — returns offset of the ':' or None.
+pub fn find_scheme_sep(s: &str) -> Option<usize> {
+    let n: usize = s.len();
+    if n < 3 { return Option::None; }
+    let mut i: usize = 0;
+    while i + 2 < n {
+        let a: i32 = s[i + 0] as i32;
+        let b: i32 = s[i + 1] as i32;
+        let c: i32 = s[i + 2] as i32;
+        if a == 58 as i32 && b == 47 as i32 && c == 47 as i32 { return Option::Some(i); }
+        i = i + 1;
     }
-    return 0 as i64 - 1 as i64;
-    }
+    return Option::None;
 }
 
 pub fn canonical_url(project: &str) -> (String, String) {
@@ -77,20 +73,18 @@ pub fn canonical_url(project: &str) -> (String, String) {
         let mut display: String = String::new();
     let mut fetch:   String = String::new();
 
-    let scheme_off: i64 = find_scheme_sep(project);
+    let scheme_off: Option<usize> = find_scheme_sep(project);
     let is_gh:    bool = str_starts_with(project, "github.com/");
 
-    if scheme_off >= 0 as i64 {
+    if let Option::Some(so) = scheme_off {
         // <scheme>://<rest>
-        let after: &str = slice_from_off(project, scheme_off + 3 as i64);
+        let after: &str = slice_from_off(project, so + 3);
         // For ssh:// strip optional user@ from display.
         let is_ssh: bool = str_starts_with(project, "ssh://");
         if is_ssh {
-            let at_off: i64 = find_byte(after, 64 as u8);
-            if at_off >= 0 as i64 {
-                display.push_str(slice_from_off(after, at_off + 1 as i64));
-            } else {
-                display.push_str(after);
+            match find_byte(after, 64 as u8) {
+                Option::Some(at_off) => { display.push_str(slice_from_off(after, at_off + 1)); }
+                Option::None => { display.push_str(after); }
             }
         } else {
             display.push_str(after);
@@ -98,19 +92,24 @@ pub fn canonical_url(project: &str) -> (String, String) {
         fetch.push_str(project);
     } else {
         // No scheme. Either SCP shorthand (`user@host:path`) or bare host/path.
-        let at_off: i64 = find_byte(project, 64 as u8);
-        let cl_off: i64 = find_byte(project, 58 as u8);
-        let is_scp: bool = at_off >= 0 as i64 && cl_off > at_off && is_gh == false;
-        if is_scp {
-            let after_at: &str = slice_from_off(project, at_off + 1 as i64);
-            let cn: i64 = after_at.len();
-            let mut k: i64 = 0 as i64;
+        let at_off: Option<usize> = find_byte(project, 64 as u8);
+        let cl_off: Option<usize> = find_byte(project, 58 as u8);
+        let mut scp_at: Option<usize> = Option::None;
+        if let Option::Some(a) = at_off {
+            if let Option::Some(c) = cl_off {
+                if c > a && is_gh == false { scp_at = Option::Some(a); }
+            }
+        }
+        if let Option::Some(a) = scp_at {
+            let after_at: &str = slice_from_off(project, a + 1);
+            let cn: usize = after_at.len();
+            let mut k: usize = 0;
             while k < cn {
-                let bb: u8 = after_at.as_ptr()[k];
+                let bb: u8 = after_at[k];
                 let cc: i32 = bb as i32;
                 if cc == 58 as i32 { display.push_u8(47 as u8); }
                 else               { display.push_u8(bb); }
-                k = k + 1 as i64;
+                k = k + 1;
             }
             fetch.push_str(project);
         } else {
@@ -134,16 +133,16 @@ pub fn canonical_url(project: &str) -> (String, String) {
 pub fn display_to_dirname(display: &str) -> String {
     unsafe {
         let mut out: String = String::new();
-    let n: i64 = display.len();
-    let mut i: i64 = 0 as i64;
+    let n: usize = display.len();
+    let mut i: usize = 0;
     while i < n {
-        let bb: u8 = display.as_ptr()[i];
+        let bb: u8 = display[i];
         let cc: i32 = bb as i32;
         if cc == 47 as i32 { out.push_u8(95 as u8); }
         else if cc == 58 as i32 { out.push_u8(95 as u8); }
         else if cc == 64 as i32 { out.push_u8(95 as u8); }
         else { out.push_u8(bb); }
-        i = i + 1 as i64;
+        i = i + 1;
     }
     return out;
     }
@@ -151,7 +150,7 @@ pub fn display_to_dirname(display: &str) -> String {
 
 pub fn lforge_cache_src_dir() -> String {
     let h: String = home_dir();
-    if h.len() == 0 as i64 { return String::new(); }
+    if h.len() == 0 { return String::new(); }
     let mut out: String = String::new();
     out.push_str(h.as_str());
     append_path(&mut out, ".cache");
@@ -162,17 +161,17 @@ pub fn lforge_cache_src_dir() -> String {
 
 pub fn looks_like_sha(s: &str) -> bool {
     unsafe {
-        let n: i64 = s.len();
-    if n < 7 as i64    { return false; }
-    if n > 40 as i64   { return false; }
-    let mut i: i64 = 0 as i64;
+        let n: usize = s.len();
+    if n < 7    { return false; }
+    if n > 40   { return false; }
+    let mut i: usize = 0;
     while i < n {
-        let cc: i32 = s.as_ptr()[i] as i32;
+        let cc: i32 = s[i] as i32;
         let d:  bool = cc >= 48 as i32 && cc <= 57 as i32;
         let lo: bool = cc >= 97 as i32 && cc <= 102 as i32;
         let up: bool = cc >= 65 as i32 && cc <= 70 as i32;
         if d == false && lo == false && up == false { return false; }
-        i = i + 1 as i64;
+        i = i + 1;
     }
     return true;
     }
@@ -188,7 +187,7 @@ pub fn git_resolve_sha(fetch_url: &str, ref_str: &str) -> Result<String, i32> {
         return Result::Ok(s);
     }
 
-    let mut argv: Vec<String> = vec_new::<String>();
+    let mut argv: Vec<String> = Vec::<String>::new();
     push_arg(&mut argv, "git");
     push_arg(&mut argv, "ls-remote");
     push_arg(&mut argv, "--exit-code");
@@ -210,16 +209,17 @@ pub fn git_resolve_sha(fetch_url: &str, ref_str: &str) -> Result<String, i32> {
         return Result::Err(rc);
     }
     let view: &str = out.as_str();
-    let nl: i64 = find_byte(view, 10 as u8);
-    let mut end: i64 = view.len();
-    if nl >= 0 as i64 { end = nl; }
+    let mut end: usize = view.len();
+    if let Option::Some(nl) = find_byte(view, 10 as u8) { end = nl; }
     // First whitespace token = SHA.
-    let mut tok_end: i64 = end;
-    let tab_off: i64 = find_byte(view, 9 as u8);
-    if tab_off >= 0 as i64 && tab_off < tok_end { tok_end = tab_off; }
-    let sp_off: i64 = find_byte(view, 32 as u8);
-    if sp_off >= 0 as i64 && sp_off < tok_end { tok_end = sp_off; }
-    if tok_end == 0 as i64 {
+    let mut tok_end: usize = end;
+    if let Option::Some(tab_off) = find_byte(view, 9 as u8) {
+        if tab_off < tok_end { tok_end = tab_off; }
+    }
+    if let Option::Some(sp_off) = find_byte(view, 32 as u8) {
+        if sp_off < tok_end { tok_end = sp_off; }
+    }
+    if tok_end == 0 {
         println_str(2, "lforge: git ls-remote returned empty SHA");
         return Result::Err(1);
     }
@@ -233,7 +233,7 @@ pub fn git_resolve_sha(fetch_url: &str, ref_str: &str) -> Result<String, i32> {
 // must not exist.
 pub fn git_clone_at_sha(fetch_url: &str, sha: &str, dest_dir: &str) -> i32 {
     unsafe {
-        let mut a1: Vec<String> = vec_new::<String>();
+        let mut a1: Vec<String> = Vec::<String>::new();
     push_arg(&mut a1, "git");
     push_arg(&mut a1, "clone");
     push_arg(&mut a1, "--quiet");
@@ -244,7 +244,7 @@ pub fn git_clone_at_sha(fetch_url: &str, sha: &str, dest_dir: &str) -> i32 {
     let rc1: i32 = run_child(&a1);
     if rc1 != 0 { return rc1; }
 
-    let mut a2: Vec<String> = vec_new::<String>();
+    let mut a2: Vec<String> = Vec::<String>::new();
     push_arg(&mut a2, "git");
     push_arg(&mut a2, "-C");
     push_string_arg(&mut a2, &dst_s);
@@ -270,9 +270,9 @@ pub fn resolve_git_dep(dep:  &ExternalDep,
     let fetch:   String = pair.1;
 
     let mut ref_s: String = String::new();
-    if dep.tag.len() > 0 as i64 {
+    if dep.tag.len() > 0 {
         ref_s.push_str(dep.tag.as_str());
-    } else if dep.branch.len() > 0 as i64 {
+    } else if dep.branch.len() > 0 {
         ref_s.push_str(dep.branch.as_str());
     } else {
         ref_s.push_str(dep.sha.as_str());
@@ -280,10 +280,10 @@ pub fn resolve_git_dep(dep:  &ExternalDep,
 
     let display_view: &str = display.as_str();
     let mut sha: String = String::new();
-    if dep.tag.len() > 0 as i64 {
+    if dep.tag.len() > 0 {
         sha = lookup_lock_sha(lock_in, display_view, dep.tag.as_str());
     }
-    if sha.len() == 0 as i64 {
+    if sha.len() == 0 {
         let fetch_view: &str = fetch.as_str();
         let ref_view:   &str = ref_s.as_str();
         sha = match git_resolve_sha(fetch_view, ref_view) {
@@ -293,7 +293,7 @@ pub fn resolve_git_dep(dep:  &ExternalDep,
     }
 
     let cache_root: String = lforge_cache_src_dir();
-    if cache_root.len() == 0 as i64 {
+    if cache_root.len() == 0 {
         println_str(2, "lforge: $HOME unset -- cannot locate ~/.cache/lforge");
         return Result::Err(1);
     }
@@ -344,7 +344,7 @@ pub fn resolve_git_dep(dep:  &ExternalDep,
 
     // Record the resolved entry for the freshly written lockfile.
     let mut tag_copy: String = String::new();
-    if dep.tag.len() > 0 as i64 {
+    if dep.tag.len() > 0 {
         tag_copy.push_str(dep.tag.as_str());
     }
     let mut display_lc: String = String::new();
@@ -352,7 +352,7 @@ pub fn resolve_git_dep(dep:  &ExternalDep,
     let mut sha_lc: String = String::new();
     sha_lc.push_str(sha.as_str());
     let already: bool = lookup_lock_sha(&(*lock_out), display_view,
-                                        tag_copy.as_str()).len() > 0 as i64;
+                                        tag_copy.as_str()).len() > 0;
     if already == false {
         lock_out.push(LockEntry {
             project: display_lc,

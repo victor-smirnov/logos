@@ -7,8 +7,8 @@ fn use_show<X: Show>(x: X) -> i32 { return x.show(); }
 
 // The blanket answers where Self IS the reference (`X = &i32`: 107). A method call on `r: &i32` takes
 // `i32::show(&self)` — its receiver as is, by value before autoref, as rustc does (7).
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let x: i32 = 7;
     let r: &i32 = &x;
     return (use_show(r) - 107) + (r.show() - 7);
-}
+} }

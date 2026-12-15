@@ -1,0 +1,114 @@
+// Logos standard library — logos.lcm.canon.zset
+//
+// The element model for relations (ADR 0039 M9, D12): a persistent Z-set is an
+// ordered_map `entry { key: str, val: i64 }` whose key is a ROW's order-
+// preserving bytes and whose value is the row's nonzero weight. Canon emits
+// `impl ZStore` (lcm.canon.metaclass) for every str -> i64 family; this
+// package adds the row codec and the write path ADR 0020 requirement 9 names:
+// `apply_delta(sorted batch)`, where weights add and a weight that cancels to
+// zero removes the row.
+//
+// The row codec (RowKey) is logos.mem.collections.rowkey. A row longer than
+// STR_KEY_RESERVE (255) bytes is refused.
+//
+// A stored circuit (ADR 0039 M8, D9) keeps its sources' integrals and its
+// output's in one such Z-set: `circuit_tick` steps it and applies the tick's
+// rows, `circuit_open` rebuilds a new circuit from them.
+
+package logos.lcm.canon.zset;
+
+use logos.lcm.canon.metaclass;    // ZStore
+use logos.mem.bt.resolution;      // StoreError, Resolution — z_set's refusal
+use logos.mem.collections.rowkey; // RowKey, rows_sorted
+use logos.mem.collections.zset;   // Delta
+use logos.std.wql.el;             // StoredCircuit, ElError
+use logos.mem.bt.btss;            // bytes_cmp, STR_KEY_RESERVE
+use logos.mem.collections.vec;
+use logos.mem.string;
+use logos.lang.result;
+use logos.lang.slice;
+
+/// Why a delta batch was refused (nothing was applied).
+pub enum ZError {
+    /// The batch is not strictly increasing by row bytes (unsorted or a repeat).
+    Unsorted,
+    /// An encoded row is longer than STR_KEY_RESERVE bytes.
+    RowTooLong,
+    /// The store refused the write (ADR 0042 Q2); its resolution says what
+    /// was written.
+    Store(StoreError),
+}
+
+/// Applies a delta batch sorted strictly by row bytes: each row's weight is
+/// added to the stored one, and a row whose weight reaches zero is removed.
+/// The batch is checked whole before the first write, so a refusal applies
+/// nothing.
+pub fn zset_apply<M: ZStore>(m: &mut M, batch: &Vec<(Vec<u8>, i64)>) -> Result<(), ZError> {
+    let mut i: usize = 0;
+    while i < batch.len() {
+        if batch[i].0.len() > STR_KEY_RESERVE as usize { return Result::Err(ZError::RowTooLong); }
+        if i > 0 && bytes_cmp(batch[i - 1].0.as_slice(), batch[i].0.as_slice()) >= 0i32 { return Result::Err(ZError::Unsorted); }
+        i = i + 1;
+    }
+    i = 0;
+    while i < batch.len() {
+        let k: &[u8] = batch[i].0.as_slice();
+        let w: i64 = m.z_weight(k) + batch[i].1;
+        match m.z_set(k, w) {
+            Result::Ok(_u) => {}
+            Result::Err(e) => {
+                let r: Resolution = e.resolution();
+                let res: Resolution = if i > 0 && r.code() == 0u32 { Resolution::RevertContainer } else { r };
+                return Result::Err(ZError::Store(StoreError { kind: e.kind, resolution: res }));
+            }
+        }
+        i = i + 1;
+    }
+    return Result::Ok(());
+}
+
+/// Applies typed delta rows in any order: encodes, sorts, coalesces equal rows
+/// (their weights add; a sum of zero drops the row from the batch) and applies.
+pub fn zset_apply_rows<T: RowKey, M: ZStore>(m: &mut M, rows: &Vec<(T, i64)>) -> Result<(), ZError> {
+    let mut enc: Vec<(Vec<u8>, i64)> = Vec::new();
+    let mut i: usize = 0;
+    while i < rows.len() { enc.push((row_bytes::<T>(&rows[i].0), rows[i].1)); i = i + 1; }
+    let batch: Vec<(Vec<u8>, i64)> = rows_sorted(&enc);
+    return zset_apply::<M>(m, &batch);
+}
+
+/// The Z-set's rows with their weights, in row order.
+pub fn zset_rows<T: RowKey, M: ZStore>(m: &M) -> Vec<(T, i64)> {
+    let mut raw: Vec<(Vec<u8>, i64)> = Vec::new();
+    m.z_entries(&mut raw);
+    let mut out: Vec<(T, i64)> = Vec::new();
+    let mut i: usize = 0;
+    while i < raw.len() { out.push((row_of::<T>(raw[i].0.as_slice()), raw[i].1)); i = i + 1; }
+    return out;
+}
+
+/// Why a stored tick failed. On `Store` the circuit has stepped and the Z-set
+/// has not moved: the caller aborts the workspace and reopens the circuit.
+pub enum TickError {
+    Step(ElError),
+    Store(ZError),
+}
+
+/// One tick of a stored circuit: its output delta, the tick's input and output
+/// rows applied to the workspace's Z-set `m`. The tick is the caller's commit.
+pub fn circuit_tick<C: StoredCircuit, M: ZStore>(c: &mut C, d: &C::Tick, m: &mut M) -> Result<Delta<C::Out>, TickError> {
+    let out: Delta<C::Out> = match c.tick(d) { Result::Ok(o) => o, Result::Err(e) => { return Result::Err(TickError::Step(e)); } };
+    match zset_apply::<M>(m, &C::tick_rows(d, &out)) {
+        Result::Ok(_) => {}
+        Result::Err(e) => { return Result::Err(TickError::Store(e)); }
+    }
+    return Result::Ok(out);
+}
+
+/// Rebuilds the new circuit `c` from the integrals stored in `m`: true when
+/// its output equals the stored output integral.
+pub fn circuit_open<C: StoredCircuit, M: ZStore>(c: &mut C, m: &M) -> Result<bool, ElError> {
+    let mut raw: Vec<(Vec<u8>, i64)> = Vec::new();
+    m.z_entries(&mut raw);
+    return c.replay(&raw);
+}

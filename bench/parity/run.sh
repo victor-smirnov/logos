@@ -20,7 +20,7 @@ set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 build="${BUILD:-$repo/build}"
-logosc="$build/bin/logosc"; libd="$build/lib/logos"; cxx=clang++-20
+logosc="$build/bin/logosc"; libd="$build/lib/logos"; cxx=clang++-20; rustc="${RUSTC:-rustc}"
 TRIALS="${TRIALS:-7}"; TARGET_CYCLES="${TARGET_CYCLES:-300000000}"
 flt(){ grep -vE 'version-mismatch|no ABI guarantee|may be unstable'; }
 link(){ $cxx -Wl,--gc-sections "$1" -Wl,--start-group "$libd"/lib*.a -Wl,--end-group \
@@ -42,8 +42,8 @@ for lf in "$here"/*.logos; do b="$(basename "$lf" .logos)"
   link "$here/$b.o" "$here/$b.lr"
   "$logosc" -O2 -C overflow-checks=off -C target-cpu=native -c "$lf" -o "$here/$b.o" 2>&1|flt|grep -iE error && continue
   link "$here/$b.o" "$here/$b.ln"
-  rustc -O "$here/$b.rs" -o "$here/$b.rr" 2>&1|grep -iE error && continue
-  rustc -O -C target-cpu=native "$here/$b.rs" -o "$here/$b.rn" 2>&1|grep -iE error && continue
+  "$rustc" -O "$here/$b.rs" -o "$here/$b.rr" 2>&1|grep -iE error && continue
+  "$rustc" -O -C target-cpu=native "$here/$b.rs" -o "$here/$b.rn" 2>&1|grep -iE error && continue
   R=$(scale "$here/$b.lr")
   ib=$(echo "scale=2;$(kins "$here/$b.lr" $R)/$(kins "$here/$b.rr" $R)"|bc)
   cb=$(echo "scale=2;$(kcyc "$here/$b.lr" $R)/$(kcyc "$here/$b.rr" $R)"|bc)

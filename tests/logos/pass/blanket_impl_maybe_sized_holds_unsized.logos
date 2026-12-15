@@ -1,0 +1,14 @@
+// A generic carries an implicit Sized bound (rustc): `impl<T: ?Sized> Tr for T`
+// holds at `[u8]`, `impl<T> Sz for T` only at sized types. Stdout from rustc 1.98.1.
+package blanket_impl_maybe_sized_holds_unsized;
+use logos.std.fmt;
+pub trait Tr { fn k(self: &Self) -> i64; }
+impl<T: ?Sized> Tr for T { fn k(self: &T) -> i64 { return 1; } }
+pub trait Sz { fn z(self: &Self) -> i64; }
+impl<T> Sz for T { fn z(self: &T) -> i64 { return 2; } }
+fn ask<T: Tr + ?Sized>(t: &T) -> i64 { return t.k(); }
+fn main() {
+    let v: [u8; 2] = [1, 2];
+    let s: &[u8] = &v;
+    println!("{} {} {}", ask::<[u8]>(s), ask(&5i32), 7i32.z());
+}

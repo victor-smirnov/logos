@@ -1,0 +1,39 @@
+// deem_mut_container_param — a deem parameter written `&mut` stays `&mut` in
+// the generated fn, and its native source still resolves. A container handle
+// is spelled by the projection `<typeof(C) as CtrFamily>::Handle`, which the
+// compiler respells by the family's struct name; the respelling kept `&` and
+// dropped `mut`, and the native-source lookup read `&mut H` as "mut H". The fn
+// pointer below has the written signature, so a dropped `mut` does not compile.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.std.wql.el;
+use logos.mem.collections.vec;
+use logos.lang.result;
+use logos.std.io;
+use logos.std.fmt;
+
+container Stock { kind ordered_map; entry { key: i64, val: i64 } measure max(key); }
+
+pub deem big(t: &mut <typeof(Stock) as CtrFamily>::Handle, lo: i64) {
+    from t e where e.key > lo select e.key
+}
+
+fn main() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut t = create_ctr::<typeof(Stock)>(&snap, 1u64).unwrap();
+    let mut k: i64 = 0i64;
+    while k < 10i64 { t.insert(k, k * 2i64).unwrap(); k = k + 1i64; }
+    let f: fn(&mut <typeof(Stock) as CtrFamily>::Handle, i64) -> Result<Vec<i64>, ElError> = big;
+    let ks: Vec<i64> = match f(&mut t, 6i64) { Result::Ok(v) => v, Result::Err(_e) => { return 1i32; } };
+    if ks.len() != 3 { return 2i32; }
+    t.insert(100i64, 0i64).unwrap();
+    println!("rows: {}", ks.len());
+    return 0i32;
+}

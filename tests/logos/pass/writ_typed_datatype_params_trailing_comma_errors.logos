@@ -1,15 +1,15 @@
 // Trailing commas in @Type params are rejected in both spellings (writ).
-package writ_typed_datatype_params_trailing_comma_errors;
+package writ_typed_datatype_params_trailing_comma_errors; use logos.lang.ops;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
 use logos.mem.writ.parser;
 use logos.lang.rc;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let rc: Rc<Writ> = writ_rc(8192);
     let h: &Writ = rc.deref();
-    if !parse(h, "@I64(1,)=42").is_null() { return 1; }
-    if !parse(h, "\"x\"@I64(1,)").is_null() { return 2; }
-    if parse(h, "@I64(1)=42").is_null() { return 3; }
+    if writ_parse(h, "@I64(1,)=42").is_ok() { return 1; }
+    if writ_parse(h, "\"x\"@I64(1,)").is_ok() { return 2; }
+    if writ_parse(h, "@I64(1)=42").is_err() { return 3; }
     return 0;
-}
+} }

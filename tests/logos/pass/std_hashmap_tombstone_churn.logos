@@ -1,0 +1,33 @@
+// std_hashmap_tombstone_churn — a remove leaves a tombstone; a map whose keys keep
+// changing while few stay live must not fill its table with tombstones. A probe for
+// a missing key ran forever once every slot was occupied or a tombstone (the
+// incremental join's integral hung on it). Distinct exit codes per check.
+package test;
+
+use logos.mem.collections.hashmap;
+use logos.lang.option;
+
+fn main() -> i32 {
+    let mut m: HashMap<i64, i64> = HashMap::new();
+    let mut i: i64 = 0i64;
+    while i < 20000i64 {
+        m.insert(i, i * 3i64);
+        if i >= 4i64 { if m.remove(&(i - 4i64)).is_none() { return 2i32; } }
+        i = i + 1i64;
+    }
+    if m.len() != 4 { return 3i32; }
+    // a live set of four never needs more than the initial table
+    if m.capacity() > 16 { return 4i32; }
+    match m.get(&19999i64) { Option::Some(v) => { if *v != 59997i64 { return 5i32; } } Option::None => { return 6i32; } }
+    if m.contains_key(&5i64) { return 7i32; }
+    // the entry path takes the same room check
+    let mut j: i64 = 0i64;
+    while j < 20000i64 {
+        *m.entry(100000i64 + j).or_insert(0i64) += 1i64;
+        if m.remove(&(100000i64 + j)).is_none() { return 8i32; }
+        j = j + 1i64;
+    }
+    if m.len() != 4 { return 9i32; }
+    if m.capacity() > 16 { return 10i32; }
+    return 0i32;
+}

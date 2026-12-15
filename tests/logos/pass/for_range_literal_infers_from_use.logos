@@ -1,0 +1,13 @@
+// `for i in 0..3` with unsuffixed bounds: i's integer type is solved by its uses (`i == k` with `k: i64`,
+// `f(&i)` at `&i64`), as rustc infers it; the range was a `RangeI32` fixed before any use.
+package for_range_literal_infers_from_use;
+fn f(x: &i64) -> i64 { return *x; }
+fn main() -> i32 {
+    let k: i64 = 2;
+    let mut s: i64 = 0;
+    for i in 0..3 { s = s + f(&i); }
+    for i in 0..4 { if i == k { s = s + i * 10; } }
+    let mut n: i32 = 0;
+    for j in 0..5 { n = n + j; }
+    return (s + n as i64) as i32;
+}

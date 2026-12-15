@@ -1,6 +1,6 @@
 package logic_nested_bool;
 // F04: nested && || with explicit parens
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: i32 = 1;
     let b: i32 = 2;
     let c: i32 = 3;
@@ -8,4 +8,4 @@ unsafe fn main() -> i32 {
     let ok: bool = (a < b && b < c) || c < a;
     if ok { return 42; }
     return 0;
-}
+} }

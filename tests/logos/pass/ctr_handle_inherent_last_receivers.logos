@@ -1,0 +1,49 @@
+// Neighbours of the closed squeue row ctr_handle_last_resolves_iterator: the inherent `last(&self)` of a factory
+// family handle wins over Iterator's `last` at every receiver form: a by-value local, `&t`, `&mut t`, a `&H` and a
+// `&mut H` parameter, match EXPR and STMT scrutinees, a returned value, a chained temporary, an annotated local
+// and a field. rustc 1.98.1 --edition 2024 on the same shapes over a plain trait projection (`trait Fam { type
+// Handle; }`, a Vec-backed handle with the same inherent `insert` / `last`): exit 63 = 3 (the field's last key) +
+// 10 * 6 (the annotated local's).
+package ctr_handle_inherent_last_receivers;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.lang.result;
+use logos.lang.option;
+container P { kind ordered_map; entry { key: (i64, u64), val: () } measure max(key); }
+type H = <typeof(P) as CtrFamily>::Handle;
+struct W { h: H }
+fn mk(s: &Rc<dyn Snapshot>) -> H {
+    let mut h = create_ctr::<typeof(P)>(s, 7u64).unwrap();
+    h.insert((9i64, 1u64)).unwrap();
+    return h;
+}
+fn lr(t: &H) -> i64 { return t.last().unwrap().0; }
+fn lm(t: &mut H) -> i64 { return t.last().unwrap().0; }
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let mut t = create_ctr::<typeof(P)>(&s1, 2u64).unwrap();
+    t.insert((3i64, 4u64)).unwrap();
+    t.insert((1i64, 4u64)).unwrap();
+    let a: (i64, u64) = t.last().unwrap();
+    if a.0 != 3i64 { return 201; }
+    if (&t).last().unwrap().0 != 3i64 { return 202; }
+    if (&mut t).last().unwrap().0 != 3i64 { return 203; }
+    if lr(&t) != 3i64 { return 204; }
+    if lm(&mut t) != 3i64 { return 205; }
+    let r: i64 = match t.last() { Option::Some(x) => x.0, Option::None => 9i64 };
+    if r != 3i64 { return 206; }
+    match t.last() {
+        Option::Some(x) => { if x.0 != 3i64 { return 207; } }
+        Option::None => { return 207; }
+    }
+    if mk(&s1).last().unwrap().0 != 9i64 { return 208; }
+    if create_ctr::<typeof(P)>(&s1, 8u64).unwrap().last().is_some() { return 209; }
+    let mut u: <typeof(P) as CtrFamily>::Handle = create_ctr::<typeof(P)>(&s1, 5u64).unwrap();
+    u.insert((6i64, 0u64)).unwrap();
+    let w = W { h: t };
+    return (w.h.last().unwrap().0 + 10i64 * u.last().unwrap().0) as i32;
+}

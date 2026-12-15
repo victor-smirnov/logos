@@ -4,7 +4,7 @@
 package slice_ret_arg_not_self_tied;
 use logos.lang.str;
 
-pub struct Tok { start: i64, len: i64 }
+pub struct Tok { start: usize, len: usize }
 impl Tok {
     // ⚠ THE RECEIVER IS BY VALUE, and that is the point of the fixture: with
     // `self: &Tok` there are TWO input regions and the elided result takes the
@@ -15,7 +15,7 @@ impl Tok {
     // of this fixture claims.
     pub fn text(self: Tok, src: &str) -> &str {
         return unsafe {
-            str_from_raw((src.as_ptr() as i64 + self.start) as *const u8, self.len)
+            str_from_raw((src.as_ptr() as usize + self.start) as *const u8, self.len)
         };
     }
 }
@@ -23,7 +23,7 @@ fn main() -> i32 {
     let src: &str = "hello world";
     let mut name: &str = "";
     {
-        let t: Tok = Tok { start: 6i64, len: 5i64 };
+        let t: Tok = Tok { start: 6, len: 5 };
         name = t.text(src);
     }                          // t dies; name borrows src, NOT t
     if str_cmp(name, "world") != 0i32 { return 1i32; }

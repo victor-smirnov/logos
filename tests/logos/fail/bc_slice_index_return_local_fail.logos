@@ -12,9 +12,9 @@
 // every `return &<place>;` reads that way. Pinned AS IT STANDS rather than
 // left on a prefix that matches three different messages; re-messaging it
 // would move `.expected` files this round did not measure.
-// TWIN: pass/bc_slice_borrow_param_admit (`&a[0u64]` over a PARAM slice must
+// TWIN: pass/bc_slice_borrow_param_admit (`&a[0]` over a PARAM slice must
 // still return — a rule that refused every element borrow would satisfy this
 // fixture and be wrong).
 package bc_slice_index_return_local_fail;
-fn function() -> &'static i64 { let a: [i64; 2] = [1i64, 2i64]; let s: &[i64] = &a; return &s[0u64]; }
+fn function() -> &'static i64 { let a: [i64; 2] = [1i64, 2i64]; let s: &[i64] = &a; return &s[0]; }
 fn main() -> i32 { return *function() as i32; }

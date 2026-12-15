@@ -1,6 +1,6 @@
 package for_continue;
 // F08: continue inside for loop
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut sum: i32 = 0;
     for i in 1..11 {
         if i % 2 == 0 { continue; }   // skip evens
@@ -8,4 +8,4 @@ unsafe fn main() -> i32 {
     }
     // 25 + 17 = 42
     return sum + 17;
-}
+} }

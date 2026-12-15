@@ -4,7 +4,7 @@
 // harvested 2026-09-14i from snapshot hand-harvest-2026-09-14b/land14f_d2.978t/d12_param_ref_reassign_legal.logos
 package bc_0914f_thrurefland_hb_d12_admit;
 struct P { a: i64, b: i64 }
-fn f(mut r: &P, s2: &P) -> i64 {
+fn f<'s>(mut r: &'s P, s2: &'s P) -> i64 {
     let a: &i64 = &r.b;
     r = s2;
     return *a + r.a;
@@ -14,3 +14,7 @@ fn main() -> i32 {
     let s2: P = P { a: 3i64, b: 4i64 };
     return f(&s1, &s2) as i32;
 }
+//: the two parameters now NAME their shared region ('s). Written elided they are two late-bound
+// regions and `r = s2` is "lifetime may not live long enough" in rustc — the BIR says so too since a `mut`
+// parameter's binding carries the signature's regions. Named, rustc 1.98.1 --edition 2024 accepts it: exit 5.
+// The program's point (a borrow through `r` outlives `r`'s reassignment) is unchanged.

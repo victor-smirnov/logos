@@ -23,7 +23,7 @@ fn main() -> i32 {
 
     // dbg! — move type passes ownership through.
     let s = dbg!(String::from("hi"));
-    if s.len() != 2i64 { return 7; }
+    if s.len() != 2 { return 7; }
 
     return 0;
 }

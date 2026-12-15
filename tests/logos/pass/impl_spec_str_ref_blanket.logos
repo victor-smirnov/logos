@@ -1,0 +1,18 @@
+// ADR 0061 R5: `impl Tr for str` beside `impl<T: Tr + ?Sized> Tr for &T`. Logos also files the str impl as a
+// fact about the `&str` value, which answers only when no other impl does; it is NOT a specializing
+// impl (D2 would rank it above `&T` and answer `&str: Tr` with the str body). Output is rustc 1.98.
+package impl_spec_str_ref_blanket;
+use logos.std.fmt;
+trait Tr { fn n(&self) -> usize; fn who(&self) -> u32; }
+impl Tr for str { fn n(&self) -> usize { self.len() } fn who(&self) -> u32 { 1 } }
+impl<T: Tr + ?Sized> Tr for &T { fn n(&self) -> usize { (**self).n() + 100 } fn who(&self) -> u32 { 2 } }
+fn g<X: Tr>(x: X) -> usize { x.n() }
+fn gw<X: Tr>(x: &X) -> u32 { x.who() }
+fn main() {
+    let s: &str = "abc";
+    let r: &&str = &s;
+    println!("{} {} {} {}", s.n(), r.n(), g(s), g(r));
+    println!("{} {} {}", s.who(), gw(&s), gw(&r));
+    let o: String = s.to_string();
+    println!("{} {}", o, g("hello"));
+}

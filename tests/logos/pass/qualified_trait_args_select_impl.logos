@@ -1,0 +1,75 @@
+// `<Type as Trait<A>>::f(…)` — the trait's written arguments choose among the
+// impls of ONE generic trait for the same type. The two `dec` share their
+// parameter list (`f: u64`) and differ only in the return type, so neither the
+// method name nor the argument types can pick the impl; before the fix the
+// first impl was taken (`expected u32, got i64`, and with a widening compare
+// a silent wrong result). Rust twin: rustc 1.98 picks by the trait arguments.
+// The same holds for an enum and a primitive Self, which the qualified form
+// did not resolve at all before (`call to undefined static method 'E::dec'`).
+// Inside a generic fn the Self may be a type parameter bounded by the trait
+// (`<C as Codec<K, u64>>::enc(k)` under `C: Codec<K, u64>`); it dispatches
+// through the bound, and a mono instance keeps the arguments' choice.
+// The refusal side is `fail/qualified_trait_args_unsatisfied_refused`.
+package test;
+
+pub trait Dec<K> {
+    fn dec(f: u64) -> K;
+}
+pub trait Codec<K, F> {
+    fn enc(k: K) -> F;
+    fn dec(f: F) -> K;
+}
+pub struct S { }
+impl Dec<i64> for S {
+    fn dec(f: u64) -> i64 { return 100i64 + (f as i64); }
+}
+impl Dec<u32> for S {
+    fn dec(f: u64) -> u32 { return 200u32 + (f as u32); }
+}
+pub enum E { A, B }
+impl Dec<i64> for E {
+    fn dec(f: u64) -> i64 { return 300i64; }
+}
+impl Dec<u32> for E {
+    fn dec(f: u64) -> u32 { return 400u32; }
+}
+impl Dec<i64> for u8 {
+    fn dec(f: u64) -> i64 { return 500i64; }
+}
+impl Dec<u32> for u8 {
+    fn dec(f: u64) -> u32 { return 600u32; }
+}
+pub struct Ord64 { }
+impl Codec<i64, u64> for Ord64 {
+    fn enc(k: i64) -> u64 { return (k as u64) ^ 9223372036854775808u64; }
+    fn dec(f: u64) -> i64 { return (f ^ 9223372036854775808u64) as i64; }
+}
+impl Codec<u32, u64> for Ord64 {
+    fn enc(k: u32) -> u64 { return (k as u64) + 7u64; }
+    fn dec(f: u64) -> u32 { return (f - 7u64) as u32; }
+}
+
+pub fn enc_by<C: Codec<K, u64>, K>(k: K) -> u64 { return <C as Codec<K, u64>>::enc(k); }
+pub fn dec_by<C: Codec<K, u64>, K>(f: u64) -> K { return <C as Codec<K, u64>>::dec(f); }
+
+fn main() -> i32 {
+    let a: i64 = <S as Dec<i64>>::dec(1u64);
+    let b: u32 = <S as Dec<u32>>::dec(1u64);
+    if a != 101i64 { return 1i32; }
+    if b != 201u32 { return 2i32; }
+    let lo: u64 = <Ord64 as Codec<i64, u64>>::enc(-5i64);
+    let hi: u64 = <Ord64 as Codec<i64, u64>>::enc(3i64);
+    if !(lo < hi) { return 3i32; }
+    if <Ord64 as Codec<i64, u64>>::dec(lo) != -5i64 { return 4i32; }
+    let w: u64 = <Ord64 as Codec<u32, u64>>::enc(9u32);
+    if w != 16u64 { return 5i32; }
+    if <Ord64 as Codec<u32, u64>>::dec(w) != 9u32 { return 6i32; }
+    if <E as Dec<u32>>::dec(0u64) != 400u32 { return 7i32; }
+    if <E as Dec<i64>>::dec(0u64) != 300i64 { return 8i32; }
+    if <u8 as Dec<u32>>::dec(0u64) != 600u32 { return 9i32; }
+    if <u8 as Dec<i64>>::dec(0u64) != 500i64 { return 10i32; }
+    if enc_by::<Ord64, u32>(9u32) != 16u64 { return 11i32; }
+    if dec_by::<Ord64, u32>(16u64) != 9u32 { return 12i32; }
+    if dec_by::<Ord64, i64>(enc_by::<Ord64, i64>(-5i64)) != -5i64 { return 13i32; }
+    return 0i32;
+}

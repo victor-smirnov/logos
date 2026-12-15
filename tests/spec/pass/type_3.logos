@@ -46,7 +46,7 @@ fn main() -> i64 {
     // structural identity — the program builds, type-checks and runs at all,
     // and the recursive value is traversable.
     {
-        let lst: List = List::Cons(1i64, box_new(List::Cons(2i64, box_new(List::Cons(3i64, box_new(List::Nil))))));
+        let lst: List = List::Cons(1i64, Box::new(List::Cons(2i64, Box::new(List::Cons(3i64, Box::new(List::Nil))))));
         let mut sum: i64 = 0i64;
         let mut cur: &List = &lst;
         loop {
@@ -155,9 +155,9 @@ fn main() -> i64 {
     {
         let mut arr: [i64; 3] = [1i64, 2i64, 3i64];
         let s: &[i64] = &arr;                            // &[T]
-        if s.len() != 3i64 { return 21; }
-        let bx: Box<[i64]> = box_new::<[i64; 2]>([8i64, 9i64]) as Box<[i64]>;  // owning Box<[T]>
-        if bx.len() != 2i64 { return 22; }
+        if s.len() != 3 { return 21; }
+        let bx: Box<[i64]> = Box::<[i64; 2]>::new([8i64, 9i64]) as Box<[i64]>;  // owning Box<[T]>
+        if bx.len() != 2 { return 22; }
         if bx[1] != 9i64 { return 23; }
     }
 
@@ -166,7 +166,7 @@ fn main() -> i64 {
     // Rc<dyn T> are distinct types over the same trait; dispatch through each
     // reaches the concrete impl independently.
     {
-        let bd: Box<dyn Sayer> = box_new(Speaker { v: 31i64 }) as Box<dyn Sayer>;
+        let bd: Box<dyn Sayer> = Box::new(Speaker { v: 31i64 }) as Box<dyn Sayer>;
         let rd: Rc<dyn Sayer> = rc_new(Speaker { v: 32i64 }) as Rc<dyn Sayer>;
         if bd.say() != 31i64 { return 24; }             // Box<dyn> dispatch
         if rd.say() != 32i64 { return 25; }             // Rc<dyn> — distinct type, own dispatch

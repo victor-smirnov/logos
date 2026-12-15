@@ -1,1 +1,1 @@
-conflicting implementations of trait 'Foo' for type 'i32' (E0119)
+`foo` specializes an item of `impl Foo for T`, which is not marked `default` (E0520)

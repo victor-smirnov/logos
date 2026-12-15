@@ -1,0 +1,319 @@
+// Logos standard library — logos.lang.alloc
+//
+// Rust's `core::alloc` + `alloc::alloc` (ADR 0056 D1): `Layout`, `LayoutError`,
+// `AllocError`, the `Allocator` and `GlobalAlloc` traits, `Global`, the
+// Layout-carrying free fns and `handle_alloc_error`. `System` is logos.std.alloc.
+
+package logos.lang.alloc;
+
+use logos.lang.mem;
+use logos.lang.ptr;
+use logos.lang.option;
+use logos.lang.result;
+use logos.lang.clone;
+use logos.lang.cmp;
+
+extern fn abort() -> !;
+extern fn write(fd: i32, buf: *const u8, n: i64) -> i64;
+
+// ── Layout ───────────────────────────────────────────────────────────────
+
+/// The size and alignment of a block of memory (Rust's `core::alloc::Layout`).
+/// `align` is a power of two; `size` rounded up to `align` does not exceed `isize::MAX`.
+pub struct Layout {
+    size: usize,
+    align: usize,
+}
+
+/// The parameters given to a `Layout` constructor violate its invariants.
+pub struct LayoutError;
+
+/// An allocator could not satisfy the request (Rust's `core::alloc::AllocError`).
+pub struct AllocError;
+
+impl Clone for Layout { fn clone(&self) -> Layout { return Layout { size: self.size, align: self.align }; } }
+impl Copy for Layout {}
+impl PartialEq for Layout { fn eq(&self, other: &Layout) -> bool { return self.size == other.size && self.align == other.align; } }
+impl Eq for Layout {}
+impl Clone for LayoutError { fn clone(&self) -> LayoutError { return LayoutError; } }
+impl PartialEq for LayoutError { fn eq(&self, other: &LayoutError) -> bool { return true; } }
+impl Eq for LayoutError {}
+impl Clone for AllocError { fn clone(&self) -> AllocError { return AllocError; } }
+impl Copy for AllocError {}
+impl PartialEq for AllocError { fn eq(&self, other: &AllocError) -> bool { return true; } }
+impl Eq for AllocError {}
+
+const ISIZE_MAX: usize = 9223372036854775807usize;
+
+fn is_pow2(x: usize) -> bool { return x != 0 && (x & (x - 1)) == 0; }
+
+impl Layout {
+    /// A layout of `size` bytes aligned to `align`; `Err` unless `align` is a power of two
+    /// and `size` rounded up to `align` fits in `isize`.
+    pub fn from_size_align(size: usize, align: usize) -> Result<Layout, LayoutError> {
+        if !is_pow2(align) || size > ISIZE_MAX - (align - 1) { return Result::Err(LayoutError); }
+        return Result::Ok(Layout { size: size, align: align });
+    }
+
+    /// `from_size_align` without the checks; the caller guarantees them.
+    #[inline]
+    pub unsafe fn from_size_align_unchecked(size: usize, align: usize) -> Layout {
+        return Layout { size: size, align: align };
+    }
+
+    /// The layout of `T`.
+    #[inline]
+    pub fn new<T>() -> Layout { return Layout { size: sizeof::<T>(), align: align_of::<T>() }; }
+
+    /// The layout of the value `t` points to (its size and alignment by its metadata).
+    pub fn for_value<T: ?Sized>(t: &T) -> Layout {
+        return Layout { size: size_of_val::<T>(t), align: align_of_val::<T>(t) };
+    }
+
+    /// The layout of the value `t` points to; `t`'s metadata must be valid.
+    pub unsafe fn for_value_raw<T: ?Sized>(t: *const T) -> Layout {
+        unsafe { return Layout::for_value::<T>(&*t); }
+    }
+
+    /// The minimum size in bytes of a block of this layout.
+    #[inline]
+    pub fn size(&self) -> usize { return self.size; }
+
+    /// The minimum alignment of a block of this layout.
+    #[inline]
+    pub fn align(&self) -> usize { return self.align; }
+
+    /// A non-null pointer aligned to `align`, valid for zero-sized accesses.
+    pub fn dangling_ptr(&self) -> NonNull<u8> {
+        unsafe { return NonNull::new_unchecked(self.align as *mut u8); }
+    }
+
+    /// This layout with its size rounded up to a multiple of its alignment.
+    pub fn pad_to_align(&self) -> Layout {
+        let a: usize = self.align;
+        return Layout { size: (self.size + a - 1) & !(a - 1), align: a };
+    }
+
+    /// The layout of `n` values of `T` back to back.
+    pub fn array<T>(n: usize) -> Result<Layout, LayoutError> {
+        let sz: usize = sizeof::<T>();
+        let a: usize = align_of::<T>();
+        if sz != 0 && n > (ISIZE_MAX - (a - 1)) / sz { return Result::Err(LayoutError); }
+        return Result::Ok(Layout { size: sz * n, align: a });
+    }
+
+    /// The layout of `self` followed by `next`, and the offset of `next` in it.
+    pub fn extend(&self, next: Layout) -> Result<(Layout, usize), LayoutError> {
+        let a: usize = if self.align > next.align { self.align } else { next.align };
+        let na: usize = next.align;
+        let pad: usize = ((self.size + na - 1) & !(na - 1)) - self.size;
+        if self.size > ISIZE_MAX - pad { return Result::Err(LayoutError); }
+        let off: usize = self.size + pad;
+        if next.size > ISIZE_MAX - (a - 1) - off { return Result::Err(LayoutError); }
+        return Result::Ok((Layout { size: off + next.size, align: a }, off));
+    }
+
+    /// The layout of `n` copies of `self` at the padded stride, the last one unpadded, and that stride.
+    pub fn repeat(&self, n: usize) -> Result<(Layout, usize), LayoutError> {
+        let stride: usize = self.pad_to_align().size;
+        if n == 0 { return Result::Ok((Layout { size: 0, align: self.align }, stride)); }
+        if stride != 0 && n - 1 > (ISIZE_MAX - (self.align - 1) - self.size) / stride { return Result::Err(LayoutError); }
+        return Result::Ok((Layout { size: stride * (n - 1) + self.size, align: self.align }, stride));
+    }
+}
+
+// ── Allocator ────────────────────────────────────────────────────────────
+
+/// An allocator (Rust's `core::alloc::Allocator`). `allocate` returns a block that fits
+/// `layout`; `deallocate` takes back a block this allocator gave out, with its layout.
+pub unsafe trait Allocator {
+    fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError>;
+
+    unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout);
+
+    fn allocate_zeroed(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+        match self.allocate(layout) {
+            Result::Ok(p) => {
+                unsafe { zero_bytes(p.cast::<u8>().as_ptr(), p.len()); }
+                return Result::Ok(p);
+            }
+            Result::Err(e) => { return Result::Err(e); }
+        }
+    }
+
+    unsafe fn grow(&self, ptr: NonNull<u8>, old_layout: Layout, new_layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+        match self.allocate(new_layout) {
+            Result::Ok(p) => {
+                unsafe {
+                    copy_bytes(p.cast::<u8>().as_ptr(), ptr.as_ptr() as *const u8, old_layout.size());
+                    self.deallocate(ptr, old_layout);
+                }
+                return Result::Ok(p);
+            }
+            Result::Err(e) => { return Result::Err(e); }
+        }
+    }
+
+    unsafe fn grow_zeroed(&self, ptr: NonNull<u8>, old_layout: Layout, new_layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+        match self.allocate_zeroed(new_layout) {
+            Result::Ok(p) => {
+                unsafe {
+                    copy_bytes(p.cast::<u8>().as_ptr(), ptr.as_ptr() as *const u8, old_layout.size());
+                    self.deallocate(ptr, old_layout);
+                }
+                return Result::Ok(p);
+            }
+            Result::Err(e) => { return Result::Err(e); }
+        }
+    }
+
+    unsafe fn shrink(&self, ptr: NonNull<u8>, old_layout: Layout, new_layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+        match self.allocate(new_layout) {
+            Result::Ok(p) => {
+                unsafe {
+                    copy_bytes(p.cast::<u8>().as_ptr(), ptr.as_ptr() as *const u8, new_layout.size());
+                    self.deallocate(ptr, old_layout);
+                }
+                return Result::Ok(p);
+            }
+            Result::Err(e) => { return Result::Err(e); }
+        }
+    }
+}
+
+unsafe impl<A: Allocator + ?Sized> Allocator for &A {
+    fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> { return (**self).allocate(layout); }
+    unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) { unsafe { (**self).deallocate(ptr, layout); } }
+    fn allocate_zeroed(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> { return (**self).allocate_zeroed(layout); }
+    unsafe fn grow(&self, ptr: NonNull<u8>, old_layout: Layout, new_layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+        unsafe { return (**self).grow(ptr, old_layout, new_layout); }
+    }
+    unsafe fn grow_zeroed(&self, ptr: NonNull<u8>, old_layout: Layout, new_layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+        unsafe { return (**self).grow_zeroed(ptr, old_layout, new_layout); }
+    }
+    unsafe fn shrink(&self, ptr: NonNull<u8>, old_layout: Layout, new_layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+        unsafe { return (**self).shrink(ptr, old_layout, new_layout); }
+    }
+}
+
+// ── GlobalAlloc ──────────────────────────────────────────────────────────
+
+/// The interface of a `#[global_allocator]` (Rust's `core::alloc::GlobalAlloc`).
+pub unsafe trait GlobalAlloc {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8;
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout);
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        unsafe {
+            let p: *mut u8 = self.alloc(layout);
+            if (p as usize) != 0 { zero_bytes(p, layout.size()); }
+            return p;
+        }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        unsafe {
+            let p: *mut u8 = self.alloc(Layout::from_size_align_unchecked(new_size, layout.align()));
+            if (p as usize) != 0 {
+                copy_bytes(p, ptr as *const u8, if layout.size() < new_size { layout.size() } else { new_size });
+                self.dealloc(ptr, layout);
+            }
+            return p;
+        }
+    }
+}
+
+// ── Global and the free fns ──────────────────────────────────────────────
+
+/// The global memory allocator (Rust's `alloc::alloc::Global`).
+pub struct Global;
+
+impl Clone for Global { #[inline] fn clone(&self) -> Global { return Global; } }
+impl Copy for Global {}
+
+/// Allocates a block of `layout` from the global allocator; null on failure.
+#[inline]
+pub unsafe fn alloc(layout: Layout) -> *mut u8 {
+    unsafe { return logos.lang.mem::__logos_alloc(layout.size, layout.align); }
+}
+
+/// `alloc`, with the block zeroed.
+#[inline]
+pub unsafe fn alloc_zeroed(layout: Layout) -> *mut u8 {
+    unsafe { return logos.lang.mem::__logos_alloc_zeroed(layout.size, layout.align); }
+}
+
+/// Frees a block that `alloc` gave out for `layout`. Null is a no-op.
+#[lang = "dealloc"]
+#[inline]
+pub unsafe fn dealloc(ptr: *mut u8, layout: Layout) {
+    unsafe { if (ptr as usize) != 0 { logos.lang.mem::__logos_dealloc(ptr, layout.size, layout.align); } }
+}
+
+/// Resizes a block of `layout` to `new_size` bytes; null on failure, the block intact.
+#[inline]
+pub unsafe fn realloc(ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+    unsafe { return logos.lang.mem::__logos_realloc(ptr, layout.size, layout.align, new_size); }
+}
+
+unsafe impl Allocator for Global {
+    #[inline]
+    fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+        if layout.size == 0 { return Result::Ok(NonNull::slice_from_raw_parts(layout.dangling_ptr(), 0)); }
+        let p: *mut u8 = unsafe { alloc(layout) };
+        if (p as usize) == 0 { return Result::Err(AllocError); }
+        return Result::Ok(NonNull::slice_from_raw_parts(unsafe { NonNull::new_unchecked(p) }, layout.size));
+    }
+
+    #[inline]
+    unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
+        if layout.size != 0 { unsafe { dealloc(ptr.as_ptr(), layout); } }
+    }
+}
+
+// ── #[global_allocator] (ADR 0056 D3) ────────────────────────────────────
+// `#[global_allocator] static G: T = …;` expands to strong `__logos_alloc` / `__logos_dealloc` /
+// `__logos_alloc_zeroed` / `__logos_realloc` definitions calling these on `&G` (rustc's `__rg_*`);
+// they replace logos.lang.mem's weak ones.
+
+#[inline]
+pub unsafe fn __rg_alloc<G: GlobalAlloc>(g: &G, size: usize, align: usize) -> *mut u8 {
+    unsafe { return g.alloc(Layout::from_size_align_unchecked(size, align)); }
+}
+
+#[inline]
+pub unsafe fn __rg_dealloc<G: GlobalAlloc>(g: &G, ptr: *mut u8, size: usize, align: usize) {
+    unsafe { g.dealloc(ptr, Layout::from_size_align_unchecked(size, align)); }
+}
+
+#[inline]
+pub unsafe fn __rg_alloc_zeroed<G: GlobalAlloc>(g: &G, size: usize, align: usize) -> *mut u8 {
+    unsafe { return g.alloc_zeroed(Layout::from_size_align_unchecked(size, align)); }
+}
+
+#[inline]
+pub unsafe fn __rg_realloc<G: GlobalAlloc>(g: &G, ptr: *mut u8, size: usize, align: usize, new_size: usize) -> *mut u8 {
+    unsafe { return g.realloc(ptr, Layout::from_size_align_unchecked(size, align), new_size); }
+}
+
+/// Signals an allocation failure: prints `memory allocation of N bytes failed` and aborts.
+pub fn handle_alloc_error(layout: Layout) -> ! {
+    unsafe {
+        let mut buf: [u8; 24] = [0u8; 24];
+        let mut i: usize = 24;
+        let mut n: usize = layout.size;
+        loop {
+            i = i - 1;
+            buf[i] = 48u8 + (n % 10) as u8;
+            n = n / 10;
+            if n == 0 { break; }
+        }
+        let head: &str = "memory allocation of ";
+        let tail: &str = " bytes failed\n";
+        write(2, head.as_ptr(), head.len() as i64);
+        write(2, (&buf[i] as *const u8), (24 - i) as i64);
+        write(2, tail.as_ptr(), tail.len() as i64);
+        abort();
+    }
+}

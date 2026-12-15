@@ -3,7 +3,7 @@
 // Twin: src/compiler/probes/2026-09-17d-arrlit/rust/L2_*.rs
 package bc_esc_arrlit_inscope_admit;
 fn pick<'a>(x: [&'a i64; 1]) -> &'a i64 {
-    return x[0u64];
+    return x[0];
 }
 fn main() -> i32 {
     let n: i64 = 4i64;

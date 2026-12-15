@@ -61,6 +61,7 @@ public:
 
     // Insert or update. On a NEW key the string is interned into THIS arena.
     [[nodiscard]] logos::expected<void> put(std::string_view key, AnyVal value, Arena& arena) noexcept {
+        if (arena.is_borrowed(this)) [[unlikely]] return std::unexpected(logos::err(ErrCode::read_only));   // a borrowed chunk is never written
         if ((count_ + 1) * 4 > cap_ * 3) {                  // load > 0.75
             LOGOS_TRY_VOID(grow(arena, cap_ == 0 ? 8 : cap_ * 2));
         }

@@ -19,9 +19,9 @@ fn make_circle(r: i32) -> impl Shape {
     return Circle { r: r };
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let r = make_rect(3, 4);
     let c = make_circle(5);
     printii("%d %d\n", r.area(), c.area());  // 12 25
     return 0;
-}
+} }

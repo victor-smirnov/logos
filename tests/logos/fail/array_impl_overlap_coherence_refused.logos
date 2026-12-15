@@ -1,4 +1,5 @@
 // E0119: `impl<T> Kind for [T; 2]` and `impl Kind for [u8; 2]` overlap (array impl keys are compared by pattern).
+// ADR 0061: `[u8; 2]` specializes `[T; 2]`, whose `kind` is not `default`: E0520.
 package array_impl_overlap_coherence_refused;
 trait Kind { fn kind(&self) -> i64; }
 impl<T> Kind for [T; 2] { fn kind(&self) -> i64 { return 100i64; } }

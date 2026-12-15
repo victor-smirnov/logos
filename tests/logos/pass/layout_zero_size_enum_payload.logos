@@ -44,14 +44,14 @@ fn main() -> i64 {
     }
     if v.len() != 9 { return 10; }
     let mut s: i64 = 0;
-    let mut j: i64 = 0;
+    let mut j: usize = 0;
     while j < v.len() { let e: E = v.get(j); s = s + disc_of(&e); j = j + 1; }
     if s != 13 { return 11; }   // 5 * 1 + 4 * 2
 
     // ── an array literal of them, read back at the array's own stride ───────
     let a: [E; 6] = [E::A, E::B(Empty {}), E::A, E::B(Empty {}), E::A, E::A];
     let mut s2: i64 = 0;
-    let mut k: i64 = 0;
+    let mut k: usize = 0;
     while k < 6 { s2 = s2 + disc_of(&a[k]); k = k + 1; }
     if s2 != 8 { return 20; }   // 4 * 1 + 2 * 2
 
@@ -60,7 +60,7 @@ fn main() -> i64 {
                           Holder { e: E::B(Empty {}), id: 2000000000002 },
                           Holder { e: E::A, id: 3000000000003 }];
     let mut s3: i64 = 0;
-    let mut m: i64 = 0;
+    let mut m: usize = 0;
     while m < 3 { s3 = s3 + h[m].id + disc_of(&h[m].e); m = m + 1; }
     if s3 != 6000000000010 { return 30; }
 
@@ -72,7 +72,7 @@ fn main() -> i64 {
         n = n + 1;
     }
     let mut s4: i64 = 0;
-    let mut p: i64 = 0;
+    let mut p: usize = 0;
     while p < v2.len() {
         let e2: E2 = v2.get(p);
         s4 = s4 + match e2 { E2::X(_) => 0, E2::Y(z) => (z as i64) };
@@ -92,7 +92,7 @@ fn main() -> i64 {
         q = q + 1;
     }
     let mut s5: i64 = 0;
-    let mut r: i64 = 0;
+    let mut r: usize = 0;
     while r < v3.len() {
         let o: Option<Empty> = v3.get(r);
         s5 = s5 + match o { Option::None => 1, Option::Some(_) => 2 };

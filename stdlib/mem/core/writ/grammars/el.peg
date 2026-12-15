@@ -1,0 +1,353 @@
+// Logos project — https://github.com/victor-smirnov/logos
+//
+// el.peg — the EL (Expression Language) grammar for peg_gen_logos, in
+// SCHEMA-EMISSION mode (ADR 0012 peg-frontend, §6). It specifies construction
+// of the EXISTING WQL scalar/relational IR (SExpr / RExpr, `logos.mem.writ.el_ir`)
+// as first-class Writ schema views — `doc.make::<S>()` + typed schema field
+// writes + `WRef<S>` edges — dogfooding ADR 0011. It is the peg-generated
+// replacement for the hand-written recursive-descent `ElParser` in
+// `stdlib/std/wql/el.logos`.
+//
+// The grammar is a FAITHFUL transcription of the EL grammar documented in
+// el.logos:9-21 (the CEL-precedence expression chain + the one comprehension
+// form):
+//
+//   expr     := ternary
+//   ternary  := or ( '?' expr ':' expr )?            // CEL conditional  → SCond
+//   or       := and ( '||' and )*                    // → SBin(OP_OR)
+//   and      := equality ( '&&' equality )*          // → SBin(OP_AND)
+//   equality := compare ( ('=='|'!=') compare )*     // → SBin(OP_EQ/OP_NE)
+//   compare  := add ( ('<='|'>='|'<'|'>') add )*     // → SBin(OP_LT..OP_GE)
+//   add      := mul ( ('+'|'-') mul )*               // → SBin(OP_ADD/OP_SUB)
+//   mul      := cast ( ('*'|'/'|'%') cast )*         // → SBin(OP_MUL/DIV/MOD)
+//   cast     := unary ( 'as' ident )*                // → SCast (numeric conversion)
+//   unary    := ('!'|'-') unary | postfix            // → SUn(OP_NOT/OP_NEG)
+//   postfix  := primary ( '.' ident | '[' expr ']' )* // field access → SField, index → SIndex
+//   primary  := float | int | bool | string | '$' ident | ident ( '(' args ')' )?
+//             | '(' expr ',' expr ( ',' expr )* ')'  // TUPLE (≥1 comma) → STuple
+//             | '(' expr ')'                         // grouping (no comma)
+//             | '(' ')'                              // the unit value `()` → STuple of 0
+//             | '[' expr 'for' ident 'in' postfix ( 'if' expr )? ']'  // SComp
+//
+// LEFT-ASSOCIATIVITY is expressed with fold-mode `$0` (the fold accumulator =
+// the running LHS), matching the demo grammar and logos.peg's `add_expr`. Each
+// operator gets its OWN fold sub-alternative so it can stamp the correct CEL
+// operator id (SBin.op / SUn.op) as an INT_LIT — the op-id table below mirrors
+// el.logos's OP_* constants exactly (CEL canon, stable across backends):
+//
+//   SBin.op: OR=1 AND=2 EQ=3 NE=4 LT=5 LE=6 GT=7 GE=8 ADD=9 SUB=10 MUL=11 DIV=12 MOD=13
+//   SUn.op : NOT=1 NEG=2
+//
+// ── GENERATOR CAPABILITIES (all former gaps CLOSED) ─────────────
+// The three schema-emission gaps that once forced this grammar to emit
+// placeholders are now closed in peg_gen_logos's schema-emission mode; the
+// generated el_parser produces the SAME self-describing IR the hand parser does:
+//
+//   (G1/G3) NAME interning → Option B (self-describing IR). Leaf nodes carry the
+//        textual NAME as a `str` field (SField.name / SParam.name / SVar.name /
+//        SCall.fn_name / RScan.src_name / SComp.var), populated from the captured
+//        IDENT via `wstr_as_str`. No dense ids, no ElParser side tables.
+//
+//   (G2) SLit.val INTEGER value → a token->i64 decode hook: a captured INTEGER
+//        token into a WAny/scalar field is DECODED (`doc.int(wstr_decode_i64($1))`)
+//        rather than stored as a WString ref (`emit_schema_field`, guarded by
+//        `capture_is_token_named(..,"INTEGER")`). STRING literals stay interned
+//        refs; BOOL literals stay exact.
+//
+//   (G-args) SExprArr FAN-OUT → the `args: "argfan"` schema field spreads an
+//        ARRAY_CAPTURE ($...) of arg edges into the fixed slots a0..a7 (set_arg +
+//        set_len). Multi-arg calls like `contains(a,b)` carry every arg.
+//
+//   (G-plan) COMPREHENSION PLAN → assembled by the grammar (comp_plan): the
+//        source ident builds an RScan; an optional `if guard` folds it into an
+//        RFilter (fold-mode $0 = the running scan). No handler-side assembly.
+//
+// The head's references to the loop var still parse as SField/SCall by NAME and
+// are rebound to SVar at the metacall (the seam's "FE emits symbolic names;
+// metacall resolves" contract) — a semantic pass, not a parser concern.
+
+%meta {
+    name:      "el"
+    version:   "1.0"
+    namespace: "logos::writ::el"
+    output:    "el_parser"
+    package:   "logos.mem.writ.el_parser"
+    prefix:    "El"
+}
+
+// The EL entry rule: a full expression → an SExpr root edge handle.
+%export { expr }
+
+// ── SCHEMA-EMISSION binding ────────────────────────────────────────────────
+// Each `S { field: "type", ... }` names a grammar node (`=> { CODE: "S", ... }`)
+// built as the schema `S` (code = `S::CODE`) with typed field writes. Node code,
+// field types and field keys must match ir.logos exactly, or the emitted write
+// lands in the wrong TOM slot. That is no longer a request: `ctest -R
+// peg_schema_mirror` enforces it (peg_gen_cpp --check-schema).
+//   "ref T"  → WRef::<T>::from_any(hand_any(<capture>))   (graph edge)
+//   "WAny"   → verbatim dynamic value (literal or captured handle)
+//   "str"    → interned string field (captured IDENT / STR_LIT)
+//   scalar   → <INT_LIT/BOOL> as <type>
+// `arena: external` makes the generated `parse_expr(src, doc: &Writ) -> WAny`
+// take the caller's Writ arena (the wql!/trama! handler passes its own `h`).
+// `ref_wrap: "WRef"` is the ir.logos edge wrapper (also the default).
+%schema {
+    use:      "logos.mem.writ.el_ir"
+    arena:    external
+    ref_wrap: "WRef"
+
+    // Scalar tier — SExpr (ir.logos). SELF-DESCRIBING IR (Option B): leaf nodes
+    // carry NAMES as `str` fields, populated from the captured IDENT token — the
+    // generator DOES support captured-token → `str` field (`wstr_as_str`). This
+    // closes the former GAP:key/GAP:idx: `SField.name`/`SParam.name`/`SCall.fn_name`
+    // hold the real identifier text now.
+    // Each decl MIRRORS its ADR-0011 `schema` item in ir.logos ONE-FOR-ONE — the
+    // `code(...)` type code and the per-field `= KEY` included. The Logos backend
+    // ignores both (logosc resolves the field→key map from the schema item, and
+    // `doc.make::<S>()` stamps the type code); the C++ backend has no second pass
+    // and must bake them in. Carrying them HERE is what makes this file the single
+    // source of truth for both backends, instead of a hand-checked mirror.
+    SLit     : code(0x0010_0000_0000_0000) cap(3) { val: "WAny" = 0, soff: "i64" = 1, txt: "str" = 2 }    // GAP:val for INT still (STRING/BOOL exact); int-value decode TBD
+    SParam   : code(0x0010_0000_0000_0001) cap(2) { name: "str" = 0, soff: "i64" = 1 }    // $name — captured IDENT
+    SVar     : code(0x0010_0000_0000_0002) cap(2) { name: "str" = 0, soff: "i64" = 1 }    // loop var — captured IDENT
+    SField   : code(0x0010_0000_0000_0003) cap(3) { base: "ref SExpr" = 0, name: "str" = 1, soff: "i64" = 2 }   // field NAME — captured IDENT
+    // ⚠ cap(5) WITH FOUR FIELDS DECLARED, and it is not a typo. A grammar
+    // declares only the fields it WRITES, so this block cannot generate the
+    // item — but the capacity it hands the TinyObjectMap must cover EVERY field
+    // the item has, because a TOM's capacity is FIXED AT CONSTRUCTION. `SBin`
+    // gained `ordw: bool = 4` (the u64 signedness claim, ir.logos); the parser
+    // never writes it, and sizing for 4 would hand the checker an object with no
+    // slot to write it into. `peg_schema_mirror_el` is the gate that caught
+    // exactly this — and it caught it at L4, having been invisible to L2.
+    SBin     : code(0x0010_0000_0000_0004) cap(5) { op: "i32" = 0, lhs: "ref SExpr" = 1, rhs: "ref SExpr" = 2, soff: "i64" = 3 }
+    SUn      : code(0x0010_0000_0000_0005) cap(3) { op: "i32" = 0, arg: "ref SExpr" = 1, soff: "i64" = 2 }
+    SCall    : code(0x0010_0000_0000_0006) cap(3) { fn_name: "str" = 0, args: "ref SExprArr" = 1, soff: "i64" = 2 }   // call NAME — captured IDENT
+    SCond    : code(0x0010_0000_0000_0007) cap(4) { c: "ref SExpr" = 0, t: "ref SExpr" = 1, e: "ref SExpr" = 2, soff: "i64" = 3 }
+    SComp    : code(0x0010_0000_0000_0008) cap(4) { plan: "ref RExpr" = 0, head: "ref SExpr" = 1, var: "str" = 2, soff: "i64" = 3 }
+    STuple   : code(0x0010_0000_0000_0009) cap(2) { items: "ref SExprArr" = 0, soff: "i64" = 1 }   // tuple projection `(a, b, …)`
+    SCast    : code(0x0010_0000_0000_000B) cap(3) { arg: "ref SExpr" = 0, ty: "str" = 1, soff: "i64" = 2 }   // `arg as ty` — target type NAME captured IDENT
+    SIndex   : code(0x0010_0000_0000_000C) cap(3) { base: "ref SExpr" = 0, index: "ref SExpr" = 1, soff: "i64" = 2 }   // `base[index]`
+
+    // The materialized argument list. A fan-out field spreads an ARRAY_CAPTURE
+    // ($...) of parsed arg edges into the node's fixed slots — multi-arg calls
+    // like contains(a,b) carry EVERY arg.
+    //
+    // `fan <setter> <maxfn> <cap>`: the Logos backend uses <setter>/<maxfn> and
+    // emits `node.set_arg(i, …)` + `node.set_len(n)`, capped by `<maxfn>()`. The
+    // C++ backend has no such methods, so it writes TOM slots directly and needs
+    // the layout spelled out: the fan's `= KEY` is the FIRST SLOT key, `<cap>` is
+    // the slot count, and the node's length lives in its declared `count` field.
+    // (Both backends stop reading <maxfn> at the space, so <cap> is inert there.)
+    // Layout mirrors ir.logos:69 — `count: i32 = 0, a0..a7 = 1..8` — a convention
+    // every array schema in ir.logos/plan.logos follows.
+    SExprArr : code(0x0010_0000_0000_000A) cap(2) {
+        count: "i32" = 0,
+        args:  "list set_arg" = 1
+    }
+
+    // Relational tier — RExpr (ir.logos). The comprehension lowers to a scan
+    // (+ optional filter) plan; the source is a captured IDENT name. Only the
+    // fields this grammar WRITES are declared — RScan also has row_ty/var_name.
+    RScan    : code(0x0011_0000_0000_0000) cap(4) { node_code: "i56" = 0, src_name: "str" = 1 }   // source NAME — captured IDENT
+    RFilter  : code(0x0011_0000_0000_0002) cap(2) { input: "ref RExpr" = 0, pred: "ref SExpr" = 1 }
+}
+
+// ── Tokens ─────────────────────────────────────────────────────────────────
+%tokens {
+    // Two-char operators FIRST (PEG first-match; the lexer is longest-literal by
+    // convention, but keep them ahead for clarity).
+    OROR     = "||"
+    ANDAND   = "&&"
+    EQEQ     = "=="
+    NE       = "!="
+    LE       = "<="
+    GE       = ">="
+    SHL      = "<<"
+    SHR      = ">>"
+
+    // One-char operators / punctuation.
+    QUESTION = "?"
+    COLON    = ":"
+    LT       = "<"
+    GT       = ">"
+    PLUS     = "+"
+    MINUS    = "-"
+    STAR     = "*"
+    SLASH    = "/"
+    PERCENT  = "%"
+    AMP      = "&"
+    PIPE     = "|"
+    CARET    = "^"
+    BANG     = "!"
+    DOT      = "."
+    COMMA    = ","
+    LPAREN   = "("
+    RPAREN   = ")"
+    LBRACKET = "["
+    RBRACKET = "]"
+    DOLLAR   = "$"
+
+    // Keywords (matched as literals; IDENT must come AFTER so `for`/`in`/`if`/
+    // `true`/`false` win — PEG orders alternatives, and keyword-vs-ident is
+    // resolved at the rule level via ordered choice, so declare them as tokens).
+    KW_FOR   = "for"
+    KW_IN    = "in"
+    KW_IF    = "if"
+    KW_AS    = "as"
+    TRUE     = "true"
+    FALSE    = "false"
+
+    // Literals + identifier. FLOAT is ordered BEFORE INTEGER (PEG first-match;
+    // the generated combined number matcher tags a digit run containing `.` as
+    // FLOAT, so `2.5` never lexes as INTEGER `2` + junk).
+    // Both admit a Rust-style type suffix — EL sources really do write
+    // `1000000i64` and `0.0f64`. Spelling them here is NOT decoration: the C++
+    // backend derives its matcher from this pattern, so an under-declared token
+    // makes that parser reject input the Logos one accepts. (The Logos backend
+    // consumes a suffix unconditionally, which is how the omission survived.)
+    // No `_` digit separator: both decoders stop at the first non-digit, so
+    // `1_000` would silently decode as 1. Do not declare what nothing decodes.
+    FLOAT    = /[0-9]+\.[0-9]+(f32|f64)?/
+    INTEGER  = /[0-9]+(i8|i16|i32|i64|u8|u16|u32|u64|usize|isize)?/
+    STRING   = /"([^"\\]|\\.)*"/
+    IDENT    = /[a-zA-Z_][a-zA-Z0-9_]*/
+
+    // Skip whitespace + comments.
+    %skip    = /[ \t\r\n]+/
+    %skip    = /\/\/[^\n]*/
+}
+
+// ── Rules ──────────────────────────────────────────────────────────────────
+%rules {
+    // expr := ternary
+    expr <- ternary
+
+    // ternary := or ( '?' expr ':' expr )?    → SCond (CEL conditional)
+    // The optional tail folds the condition ($0) into an SCond with then/else.
+    ternary <- or ( QUESTION expr COLON expr
+                        => { CODE: "SCond", c: $0, t: $2, e: $4 } )?
+
+    // or := and ( '||' and )*                 → SBin(OP_OR = 1)
+    or <- and ( OROR and => { CODE: "SBin", op: 1, lhs: $0, rhs: $2 } )*
+
+    // and := equality ( '&&' equality )*      → SBin(OP_AND = 2)
+    and <- equality ( ANDAND equality => { CODE: "SBin", op: 2, lhs: $0, rhs: $2 } )*
+
+    // equality := compare ( ('=='|'!=') compare )*   → SBin(OP_EQ=3 / OP_NE=4)
+    equality <- compare
+                ( EQEQ compare => { CODE: "SBin", op: 3, lhs: $0, rhs: $2 }
+                / NE   compare => { CODE: "SBin", op: 4, lhs: $0, rhs: $2 }
+                )*
+
+    // compare := bor ( ('<='|'>='|'<'|'>') bor )*    → SBin(OP_LT=5..OP_GE=8)
+    // Two-char ops (<=, >=, <<, >>) are distinct tokens and ordered before <, >.
+    compare <- bor
+               ( LE bor => { CODE: "SBin", op: 6, lhs: $0, rhs: $2 }
+               / GE bor => { CODE: "SBin", op: 8, lhs: $0, rhs: $2 }
+               / LT bor => { CODE: "SBin", op: 5, lhs: $0, rhs: $2 }
+               / GT bor => { CODE: "SBin", op: 7, lhs: $0, rhs: $2 }
+               )*
+
+    // The bitwise tiers, at Rust's precedence: `|` < `^` < `&` < shifts < `+`.
+    //   SBin(OP_BOR=15 / OP_BXOR=16 / OP_BAND=14 / OP_SHL=17 / OP_SHR=18)
+    bor <- bxor ( PIPE bxor => { CODE: "SBin", op: 15, lhs: $0, rhs: $2 } )*
+    bxor <- band ( CARET band => { CODE: "SBin", op: 16, lhs: $0, rhs: $2 } )*
+    band <- shift ( AMP shift => { CODE: "SBin", op: 14, lhs: $0, rhs: $2 } )*
+    shift <- add
+             ( SHL add => { CODE: "SBin", op: 17, lhs: $0, rhs: $2 }
+             / SHR add => { CODE: "SBin", op: 18, lhs: $0, rhs: $2 }
+             )*
+
+    // add := mul ( ('+'|'-') mul )*           → SBin(OP_ADD=9 / OP_SUB=10)
+    add <- mul
+           ( PLUS  mul => { CODE: "SBin", op: 9,  lhs: $0, rhs: $2 }
+           / MINUS mul => { CODE: "SBin", op: 10, lhs: $0, rhs: $2 }
+           )*
+
+    // mul := unary ( ('*'|'/'|'%') unary )*   → SBin(OP_MUL=11 / DIV=12 / MOD=13)
+    mul <- cast
+           ( STAR    cast => { CODE: "SBin", op: 11, lhs: $0, rhs: $2 }
+           / SLASH   cast => { CODE: "SBin", op: 12, lhs: $0, rhs: $2 }
+           / PERCENT cast => { CODE: "SBin", op: 13, lhs: $0, rhs: $2 }
+           )*
+
+    // cast := unary ( 'as' ident )*           → SCast (Rust precedence: tighter
+    // than `*`, looser than unary — `-x as i64` is `(-x) as i64`; left-assoc,
+    // so `x as i32 as i64` folds left like Rust's).
+    cast <- unary
+            ( KW_AS IDENT => { CODE: "SCast", arg: $0, ty: $2 } )*
+
+    // unary := ('!'|'-') unary | postfix      → SUn(OP_NOT=1 / OP_NEG=2)
+    unary <- BANG  unary => { CODE: "SUn", op: 1, arg: $2 }
+           / MINUS unary => { CODE: "SUn", op: 2, arg: $2 }
+           / postfix
+
+    // postfix := primary ( '.' ident | '.' index | '[' expr ']' )*   → SField / SIndex (left-nested chain)
+    // `[e]` indexes an array (integer) or a map (string key) — SIndex; a tuple
+    // indexes only with `.N` (an SField), so `t[1]` and `t.1` never spell one thing.
+    // Each `.ident` step folds the running base ($0) into an SField whose `name`
+    // is the captured field-name IDENT ($2) — self-describing (Option B). A
+    // `.N` step is a TUPLE index (`key.1` over a tuple group key), as in Rust:
+    // the same SField, its name the index's digits.
+    postfix <- primary
+               ( DOT IDENT => { CODE: "SField", base: $0, name: $2 }
+               / DOT INTEGER => { CODE: "SField", base: $0, name: $2 }
+               / LBRACKET expr RBRACKET => { CODE: "SIndex", base: $0, index: $2 } )*
+
+    // primary := literals | param | call | var/field-root | paren | tuple | comprehension
+    //
+    // Ordered choice (PEG first-match): keyword literals + comprehension +
+    // parenthesised before the bare-identifier field-root fallback. The TUPLE
+    // alternative is tried BEFORE plain grouping: `(a, b)` (≥ 1 top-level comma)
+    // builds an STuple over an SExprArr fan-out; `(a)` fails tuple_body at the
+    // COMMA and backtracks to grouping — existing semantics untouched.
+    //   $1=LPAREN $2=tuple_body $3=RPAREN
+    primary <- comprehension
+             / LPAREN tuple_body RPAREN => { CODE: "STuple", items: $2 }
+             / LPAREN expr RPAREN                     // grouping (value passes through)
+             / LPAREN arglist RPAREN => { CODE: "STuple", items: $2 }   // `()` — the unit value, a 0-tuple (only an empty arglist reaches here)
+             / TRUE    => { CODE: "SLit", val: true }
+             / FALSE   => { CODE: "SLit", val: false }
+             / STRING  => { CODE: "SLit", val: $1 }   // faithful: interned WString ref
+             / FLOAT   => { CODE: "SLit", val: $1, txt: $1 }   // txt: the token as written, suffix included (#724)    // token->f64 decode: doc.float(wstr_decode_f64($1))
+             / INTEGER => { CODE: "SLit", val: $1, txt: $1 }    // token->i64 decode: doc.int(wstr_decode_i64($1))
+             / DOLLAR IDENT => { CODE: "SParam", name: $2 }            // $name — captured IDENT
+             / IDENT LPAREN arglist RPAREN => { CODE: "SCall", fn_name: $1, args: $3 }  // call NAME — captured IDENT
+             / IDENT   => { CODE: "SField", base: NULLBASE, name: $1 } // bare field-root; captured IDENT
+             // Note: a bound comprehension variable also parses as this IDENT
+             // field-root and is rebound to SVar at the metacall (header G4).
+
+    // arglist := ( expr ( ',' expr )* )?  →  SExprArr backing (multi-arg call)
+    // The array capture `$...` collects EVERY parsed arg edge (the first expr + the
+    // comma-repeated ones); the `args: "argfan"` schema field spreads them into the
+    // SExprArr's fixed slots (set_arg/set_len). Full multi-arg support.
+    arglist <- ( expr ( COMMA expr )* )?
+                => { CODE: "SExprArr", args: $... }
+
+    // tuple_body := expr ',' expr ( ',' expr )*  →  SExprArr backing (STuple items)
+    // ≥ 2 components REQUIRED (the leading `expr COMMA expr`): `(e)` never reaches
+    // here (grouping); `()` is the unit alternative after grouping. Same argfan
+    // spread as arglist.
+    tuple_body <- expr COMMA expr ( COMMA expr )*
+                => { CODE: "SExprArr", args: $... }
+
+    // comprehension := '[' expr 'for' ident 'in' comp_plan ']'
+    //   →  SComp{ plan = RFilter(RScan(src), guard)? | RScan(src),
+    //            head = expr, var = loop-var NAME }
+    // The plan (RScan + optional RFilter) is assembled BY THE GRAMMAR (comp_plan
+    // below): the source ident builds the RScan; an optional `if guard` folds it
+    // into an RFilter. `var: $4` stores the loop-var name self-describingly on the
+    // SComp node (Option B) — the metacall rebinds `var`-references to SVar.
+    comprehension <- LBRACKET expr KW_FOR IDENT KW_IN comp_plan RBRACKET
+                        => { CODE: "SComp", plan: $6, head: $2, var: $4 }
+
+    // comp_plan := comp_source ( 'if' expr )?   → RFilter(RScan(src), guard) or RScan(src).
+    // Fold-mode: the RScan (from comp_source) is the accumulator ($0); the optional
+    // guard folds it into an RFilter whose input IS the scan ($0) and pred the guard.
+    comp_plan <- comp_source
+                 ( KW_IF expr => { CODE: "RFilter", input: $0, pred: $2 } )?
+
+    // comp_source := ident   → RScan over that named source (node_code resolved at
+    // the metacall against the bound schema; the parser only carries the NAME).
+    comp_source <- IDENT => { CODE: "RScan", src_name: $1 }
+}

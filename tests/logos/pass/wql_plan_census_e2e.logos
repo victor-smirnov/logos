@@ -220,9 +220,9 @@ fn main() -> i32 {
     // property of the step, not of a value. Empty is the answer, and it is an answer
     // rather than a hole — `wql_join_order_key_fidelity_e2e` holds the case where a
     // key type IS the operand.
-    if ps.operand().len() != 0i64 { return 40i32; }
-    if pa.operand().len() != 0i64 { return 41i32; }
-    if pj.operand().len() != 0i64 { return 42i32; }
+    if ps.operand().len() != 0 { return 40i32; }
+    if pa.operand().len() != 0 { return 41i32; }
+    if pj.operand().len() != 0 { return 42i32; }
 
     // ── 6. THE PROSE IS RENDERED FROM THE RECORD, AND SAYS THE SAME THING ─
     // A human reads `explain()`; the point of the record is that the sentence cannot
@@ -254,39 +254,39 @@ fn main() -> i32 {
     // the plan it justifies answers differently from the query.
     let r1: Vec<i64> = scan_run(&ps, &as_[..]).unwrap();
     let r1d: Vec<i64> = scan(&as_[..]).unwrap();
-    if r1.len() != 3i64 { return 60i32; }
+    if r1.len() != 3 { return 60i32; }
     if r1.len() != r1d.len() { return 61i32; }
 
     let r2: Vec<i64> = anti_sorted_run(&pa, &as_[..], &ws[..]).unwrap();
-    if r2.len() != 2i64 { return 62i32; }
-    if r2.get(0i64) != 10i64 { return 63i32; }
-    if r2.get(1i64) != 30i64 { return 64i32; }
+    if r2.len() != 2 { return 62i32; }
+    if r2.get(0) != 10i64 { return 63i32; }
+    if r2.get(1) != 30i64 { return 64i32; }
 
     let r3: Vec<i64> = unsorted_run(&pu, &as_[..], &bs[..]).unwrap();
-    if r3.len() != 2i64 { return 65i32; }
+    if r3.len() != 2 { return 65i32; }
 
     let r4: Vec<i64> = sorted_run(&pj, &as_[..], &bs[..]).unwrap();
     let r4d: Vec<i64> = sorted(&as_[..], &bs[..]).unwrap();
-    if r4.len() != 2i64 { return 66i32; }
-    if r4.get(0i64) != 1007i64 { return 67i32; }
-    if r4.get(1i64) != 3009i64 { return 68i32; }
+    if r4.len() != 2 { return 66i32; }
+    if r4.get(0) != 1007i64 { return 67i32; }
+    if r4.get(1) != 3009i64 { return 68i32; }
     if r4d.len() != r4.len() { return 69i32; }
-    if r4d.get(0i64) != r4.get(0i64) { return 70i32; }
-    if r4d.get(1i64) != r4.get(1i64) { return 71i32; }
+    if r4d.get(0) != r4.get(0) { return 70i32; }
+    if r4d.get(1) != r4.get(1) { return 71i32; }
 
     // The two new plans answer, and answer the same as their direct fns.
     let g1: Vec<i64> = agg_scan_run(&pgs, &as_[..]).unwrap();
     let g1d: Vec<i64> = agg_scan(&as_[..]).unwrap();
-    if g1.len() != 3i64 { return 72i32; }
+    if g1.len() != 3 { return 72i32; }
     if g1.len() != g1d.len() { return 73i32; }
-    if g1.get(0i64) != g1d.get(0i64) { return 74i32; }
+    if g1.get(0) != g1d.get(0) { return 74i32; }
 
     let g2: Vec<i64> = agg_join_run(&pgj, &as_[..], &bs[..]).unwrap();
     let g2d: Vec<i64> = agg_join(&as_[..], &bs[..]).unwrap();
-    if g2.len() != 2i64 { return 75i32; }
+    if g2.len() != 2 { return 75i32; }
     if g2.len() != g2d.len() { return 76i32; }
-    if g2.get(0i64) != g2d.get(0i64) { return 77i32; }
-    if g2.get(1i64) != g2d.get(1i64) { return 78i32; }
+    if g2.get(0) != g2d.get(0) { return 77i32; }
+    if g2.get(1) != g2d.get(1) { return 78i32; }
 
     return 0i32;
 }

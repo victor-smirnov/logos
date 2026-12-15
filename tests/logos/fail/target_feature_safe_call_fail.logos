@@ -1,0 +1,9 @@
+// A `#[target_feature]` fn called from a fn without the feature, outside `unsafe` (rustc E0133).
+package target_feature_safe_call_fail;
+
+#[target_feature(enable="sse2")]
+fn simd_thing() -> i32 { 3 }
+
+fn main() -> i32 {
+    return simd_thing();
+}

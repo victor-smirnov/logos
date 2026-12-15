@@ -53,22 +53,22 @@ fn main() -> i32 {
     // exactly the matching row.
     let a: Vec<(i64, i64)> = match at_key(&m)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
-    if a.len() != 1i64          { return 2i32; }
-    if a.get(0i64).0 != 2i64    { return 3i32; }
-    if a.get(0i64).1 != 20i64   { return 4i32; }
+    if a.len() != 1          { return 2i32; }
+    if a.get(0).0 != 2i64    { return 3i32; }
+    if a.get(0).1 != 20i64   { return 4i32; }
 
     // The scanned path: no operation covers `>`, so every row is read and the
     // query's own filter selects. Set semantics — assert the count, not order,
     // because a hash table has none to assert.
     let b: Vec<(i64, i64)> = match above(&m)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 5i32; } };
-    if b.len() != 2i64 { return 6i32; }
+    if b.len() != 2 { return 6i32; }
     let mut sum: i64 = 0i64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < b.len() {
         if b.get(i).0 <= 1i64 { return 7i32; }
         sum = sum + b.get(i).1;
-        i = i + 1i64;
+        i = i + 1;
     }
     if sum != 50i64 { return 8i32; }
     return 0i32;

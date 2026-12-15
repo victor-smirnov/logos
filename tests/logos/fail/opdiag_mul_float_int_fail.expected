@@ -1,0 +1,1 @@
+operator '*': cannot multiply `f64` by `{integer}` (E0277)

@@ -1,0 +1,28 @@
+// A bound's method that a metaprogram round cannot resolve yet is deferred,
+// not refused: beside a `#[derive_clone]` (a metaprogram round), `c.count()`
+// reaches `FuseIter<Counter>::fold`, whose `inner.fold` is the PROVIDED `fold`
+// of `impl Iterator for Counter` — not yet in the round's program. Mono used
+// to report it as a malfunction ("resolves to no impl at the concrete
+// receiver") in the round; the final pass resolves it. 1 + 2 + 3 = 6.
+package metaprog_round_bound_default_method_deferred;
+use logos.std.compiler.metaprog;
+
+#[derive_clone]
+struct Counter { cur: i32, max: i32 }
+
+impl Iterator for Counter {
+    type Item = i32;
+    fn next(self: &mut Counter) -> Option<i32> {
+        if self.cur >= self.max { return Option::None; }
+        self.cur = self.cur + 1;
+        return Option::Some(self.cur);
+    }
+}
+
+fn main() -> i32 {
+    let c = Counter { cur: 0, max: 3 };
+    let d = c.clone();
+    if c.count() != 3 { return 1; }
+    if d.sum::<i32>() != 6 { return 2; }
+    return 0;
+}

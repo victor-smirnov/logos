@@ -1,0 +1,301 @@
+// The census of aggregate forms for squeue dst_ref_array_elem_write_lost, by the property "the element is a
+// 16-byte fat pair": `&[i64]`, `&str`, `&dyn Tr`, `*const dyn Tr`, `&S<dyn Tr>`, `*const S<dyn Tr>`,
+// `&dyn Fn(i64) -> i64`, `Box<dyn Tr>`, `Box<S<dyn Tr>>`, each in an array (literal, index write, moved through a
+// generic fn), a tuple, a generic struct field, a lifetime struct field, an enum payload, a Vec, an array of
+// tuples, a struct's array field and an array of enums; then size_of of each. Before the fix the three custom-DST
+// forms aborted in the layout verifier (`H<[&S<dyn Tr>; 2]>`: layout_of 40, llvm::DataLayout 24) and, past it,
+// segfaulted in the tuple, Vec and array-of-tuple reads. Generated (one section per element form); the struct of
+// an owning form takes no lifetime (squeue box_dyn_field_of_lifetime_struct_refused). Expected = the stdout of
+// rustc 1.98.1 --edition 2024 on the twin.
+package fat_elem_in_aggregates;
+use logos.mem.boxed; use logos.std.fmt; use logos.mem.collections.vec; use logos.lang.mem;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+struct S<T: ?Sized> { a: i64, t: T }
+struct H<E> { a: i64, e: E }
+enum En<E> { A(E), B(i64) }
+fn id<X>(x: X) -> X { return x; }
+fn mkb(k: i64) -> Box<dyn Tr> { return Box::new(D { k: k }); }
+fn mkbs(k: i64) -> Box<S<dyn Tr>> { return Box::new(S { a: k * 100, t: D { k: k } }); }
+fn rd_sl(x: &&[i64]) -> i64 { return (x.len() as i64) * 10 + x[0]; }
+struct C_sl<'a> { a: i64, e: &'a [i64], z: &'a i64 }
+fn sec_sl() {
+    let a1: [i64; 3] = [1, 2, 3]; let a2: [i64; 2] = [4, 5]; let v1: &[i64] = &a1[..]; let v2: &[i64] = &a2[..];
+    let zz: i64 = 3;
+    let mut arr: [&[i64]; 2] = [v1, v1];
+    arr[1] = v2;
+    let arr = id(arr);
+    let mut tu: (i64, &[i64]) = (5, v1);
+    tu.1 = v2;
+    let mut hs: H<&[i64]> = H { a: 5, e: v1 };
+    hs.e = v2;
+    let mut cs: C_sl = C_sl { a: 5, e: v1, z: &zz };
+    cs.e = v2;
+    let mut en: En<&[i64]> = En::A(v1);
+    en = En::A(v2);
+    let ev = match &en { En::A(x) => rd_sl(x), En::B(n) => *n };
+    let mut vv: Vec<&[i64]> = Vec::new();
+    vv.push(v1); vv.push(v1);
+    vv[1] = v2;
+    let mut na: [(i64, &[i64]); 2] = [(1, v1), (2, v1)];
+    na[1].1 = v2;
+    let mut ha: H<[&[i64]; 2]> = H { a: 1, e: [v1, v1] };
+    ha.e[1] = v2;
+    let mut ae: [En<&[i64]>; 2] = [En::A(v1), En::B(0)];
+    ae[1] = En::A(v2);
+    let aev = match &ae[1] { En::A(x) => rd_sl(x), En::B(n) => *n };
+    println!("sl arr {} {} tu {} hs {} cs {} {} en {} vec {} {} na {} ha {} ae {}", rd_sl(&arr[0]), rd_sl(&arr[1]), rd_sl(&tu.1), rd_sl(&hs.e), rd_sl(&cs.e), *cs.z, ev, rd_sl(&vv[0]), rd_sl(&vv[1]), rd_sl(&na[1].1), rd_sl(&ha.e[1]), aev);
+    println!("sl size {} {} {} {} {}", size_of::<[&[i64]; 2]>(), size_of::<(i64, &[i64])>(), size_of::<H<&[i64]>>(), size_of::<C_sl>(), size_of::<[(i64, &[i64]); 2]>());
+}
+fn rd_st(x: &&str) -> i64 { return x.len() as i64; }
+struct C_st<'a> { a: i64, e: &'a str, z: &'a i64 }
+fn sec_st() {
+    let v1: &str = "abc"; let v2: &str = "hello";
+    let zz: i64 = 3;
+    let mut arr: [&str; 2] = [v1, v1];
+    arr[1] = v2;
+    let arr = id(arr);
+    let mut tu: (i64, &str) = (5, v1);
+    tu.1 = v2;
+    let mut hs: H<&str> = H { a: 5, e: v1 };
+    hs.e = v2;
+    let mut cs: C_st = C_st { a: 5, e: v1, z: &zz };
+    cs.e = v2;
+    let mut en: En<&str> = En::A(v1);
+    en = En::A(v2);
+    let ev = match &en { En::A(x) => rd_st(x), En::B(n) => *n };
+    let mut vv: Vec<&str> = Vec::new();
+    vv.push(v1); vv.push(v1);
+    vv[1] = v2;
+    let mut na: [(i64, &str); 2] = [(1, v1), (2, v1)];
+    na[1].1 = v2;
+    let mut ha: H<[&str; 2]> = H { a: 1, e: [v1, v1] };
+    ha.e[1] = v2;
+    let mut ae: [En<&str>; 2] = [En::A(v1), En::B(0)];
+    ae[1] = En::A(v2);
+    let aev = match &ae[1] { En::A(x) => rd_st(x), En::B(n) => *n };
+    println!("st arr {} {} tu {} hs {} cs {} {} en {} vec {} {} na {} ha {} ae {}", rd_st(&arr[0]), rd_st(&arr[1]), rd_st(&tu.1), rd_st(&hs.e), rd_st(&cs.e), *cs.z, ev, rd_st(&vv[0]), rd_st(&vv[1]), rd_st(&na[1].1), rd_st(&ha.e[1]), aev);
+    println!("st size {} {} {} {} {}", size_of::<[&str; 2]>(), size_of::<(i64, &str)>(), size_of::<H<&str>>(), size_of::<C_st>(), size_of::<[(i64, &str); 2]>());
+}
+fn rd_dy(x: &&dyn Tr) -> i64 { return x.get(); }
+struct C_dy<'a> { a: i64, e: &'a dyn Tr, z: &'a i64 }
+fn sec_dy() {
+    let d1 = D { k: 1 }; let d2 = D { k: 2 }; let v1: &dyn Tr = &d1; let v2: &dyn Tr = &d2;
+    let zz: i64 = 3;
+    let mut arr: [&dyn Tr; 2] = [v1, v1];
+    arr[1] = v2;
+    let arr = id(arr);
+    let mut tu: (i64, &dyn Tr) = (5, v1);
+    tu.1 = v2;
+    let mut hs: H<&dyn Tr> = H { a: 5, e: v1 };
+    hs.e = v2;
+    let mut cs: C_dy = C_dy { a: 5, e: v1, z: &zz };
+    cs.e = v2;
+    let mut en: En<&dyn Tr> = En::A(v1);
+    en = En::A(v2);
+    let ev = match &en { En::A(x) => rd_dy(x), En::B(n) => *n };
+    let mut vv: Vec<&dyn Tr> = Vec::new();
+    vv.push(v1); vv.push(v1);
+    vv[1] = v2;
+    let mut na: [(i64, &dyn Tr); 2] = [(1, v1), (2, v1)];
+    na[1].1 = v2;
+    let mut ha: H<[&dyn Tr; 2]> = H { a: 1, e: [v1, v1] };
+    ha.e[1] = v2;
+    let mut ae: [En<&dyn Tr>; 2] = [En::A(v1), En::B(0)];
+    ae[1] = En::A(v2);
+    let aev = match &ae[1] { En::A(x) => rd_dy(x), En::B(n) => *n };
+    println!("dy arr {} {} tu {} hs {} cs {} {} en {} vec {} {} na {} ha {} ae {}", rd_dy(&arr[0]), rd_dy(&arr[1]), rd_dy(&tu.1), rd_dy(&hs.e), rd_dy(&cs.e), *cs.z, ev, rd_dy(&vv[0]), rd_dy(&vv[1]), rd_dy(&na[1].1), rd_dy(&ha.e[1]), aev);
+    println!("dy size {} {} {} {} {}", size_of::<[&dyn Tr; 2]>(), size_of::<(i64, &dyn Tr)>(), size_of::<H<&dyn Tr>>(), size_of::<C_dy>(), size_of::<[(i64, &dyn Tr); 2]>());
+}
+fn rd_rdy(x: &*const dyn Tr) -> i64 { unsafe { let r: &dyn Tr = &**x; return r.get(); } }
+struct C_rdy { a: i64, e: *const dyn Tr, z: i64 }
+fn sec_rdy() {
+    let d1 = D { k: 1 }; let d2 = D { k: 2 }; let v1: *const dyn Tr = &d1; let v2: *const dyn Tr = &d2;
+    let zz: i64 = 3;
+    let mut arr: [*const dyn Tr; 2] = [v1, v1];
+    arr[1] = v2;
+    let arr = id(arr);
+    let mut tu: (i64, *const dyn Tr) = (5, v1);
+    tu.1 = v2;
+    let mut hs: H<*const dyn Tr> = H { a: 5, e: v1 };
+    hs.e = v2;
+    let mut cs: C_rdy = C_rdy { a: 5, e: v1, z: zz };
+    cs.e = v2;
+    let mut en: En<*const dyn Tr> = En::A(v1);
+    en = En::A(v2);
+    let ev = match &en { En::A(x) => rd_rdy(x), En::B(n) => *n };
+    let mut vv: Vec<*const dyn Tr> = Vec::new();
+    vv.push(v1); vv.push(v1);
+    vv[1] = v2;
+    let mut na: [(i64, *const dyn Tr); 2] = [(1, v1), (2, v1)];
+    na[1].1 = v2;
+    let mut ha: H<[*const dyn Tr; 2]> = H { a: 1, e: [v1, v1] };
+    ha.e[1] = v2;
+    let mut ae: [En<*const dyn Tr>; 2] = [En::A(v1), En::B(0)];
+    ae[1] = En::A(v2);
+    let aev = match &ae[1] { En::A(x) => rd_rdy(x), En::B(n) => *n };
+    println!("rdy arr {} {} tu {} hs {} cs {} {} en {} vec {} {} na {} ha {} ae {}", rd_rdy(&arr[0]), rd_rdy(&arr[1]), rd_rdy(&tu.1), rd_rdy(&hs.e), rd_rdy(&cs.e), cs.z, ev, rd_rdy(&vv[0]), rd_rdy(&vv[1]), rd_rdy(&na[1].1), rd_rdy(&ha.e[1]), aev);
+    println!("rdy size {} {} {} {} {}", size_of::<[*const dyn Tr; 2]>(), size_of::<(i64, *const dyn Tr)>(), size_of::<H<*const dyn Tr>>(), size_of::<C_rdy>(), size_of::<[(i64, *const dyn Tr); 2]>());
+}
+fn rd_ds(x: &&S<dyn Tr>) -> i64 { let y: &S<dyn Tr> = *x; return y.a + y.t.get(); }
+struct C_ds<'a> { a: i64, e: &'a S<dyn Tr>, z: &'a i64 }
+fn sec_ds() {
+    let s1 = S { a: 100, t: D { k: 6 } }; let s2 = S { a: 200, t: D { k: 7 } }; let v1: &S<dyn Tr> = &s1; let v2: &S<dyn Tr> = &s2;
+    let zz: i64 = 3;
+    let mut arr: [&S<dyn Tr>; 2] = [v1, v1];
+    arr[1] = v2;
+    let arr = id(arr);
+    let mut tu: (i64, &S<dyn Tr>) = (5, v1);
+    tu.1 = v2;
+    let mut hs: H<&S<dyn Tr>> = H { a: 5, e: v1 };
+    hs.e = v2;
+    let mut cs: C_ds = C_ds { a: 5, e: v1, z: &zz };
+    cs.e = v2;
+    let mut en: En<&S<dyn Tr>> = En::A(v1);
+    en = En::A(v2);
+    let ev = match &en { En::A(x) => rd_ds(x), En::B(n) => *n };
+    let mut vv: Vec<&S<dyn Tr>> = Vec::new();
+    vv.push(v1); vv.push(v1);
+    vv[1] = v2;
+    let mut na: [(i64, &S<dyn Tr>); 2] = [(1, v1), (2, v1)];
+    na[1].1 = v2;
+    let mut ha: H<[&S<dyn Tr>; 2]> = H { a: 1, e: [v1, v1] };
+    ha.e[1] = v2;
+    let mut ae: [En<&S<dyn Tr>>; 2] = [En::A(v1), En::B(0)];
+    ae[1] = En::A(v2);
+    let aev = match &ae[1] { En::A(x) => rd_ds(x), En::B(n) => *n };
+    println!("ds arr {} {} tu {} hs {} cs {} {} en {} vec {} {} na {} ha {} ae {}", rd_ds(&arr[0]), rd_ds(&arr[1]), rd_ds(&tu.1), rd_ds(&hs.e), rd_ds(&cs.e), *cs.z, ev, rd_ds(&vv[0]), rd_ds(&vv[1]), rd_ds(&na[1].1), rd_ds(&ha.e[1]), aev);
+    println!("ds size {} {} {} {} {}", size_of::<[&S<dyn Tr>; 2]>(), size_of::<(i64, &S<dyn Tr>)>(), size_of::<H<&S<dyn Tr>>>(), size_of::<C_ds>(), size_of::<[(i64, &S<dyn Tr>); 2]>());
+}
+fn rd_rds(x: &*const S<dyn Tr>) -> i64 { unsafe { let r: &S<dyn Tr> = &**x; return r.a + r.t.get(); } }
+struct C_rds { a: i64, e: *const S<dyn Tr>, z: i64 }
+fn sec_rds() {
+    let s1 = S { a: 100, t: D { k: 6 } }; let s2 = S { a: 200, t: D { k: 7 } }; let v1: *const S<dyn Tr> = &s1; let v2: *const S<dyn Tr> = &s2;
+    let zz: i64 = 3;
+    let mut arr: [*const S<dyn Tr>; 2] = [v1, v1];
+    arr[1] = v2;
+    let arr = id(arr);
+    let mut tu: (i64, *const S<dyn Tr>) = (5, v1);
+    tu.1 = v2;
+    let mut hs: H<*const S<dyn Tr>> = H { a: 5, e: v1 };
+    hs.e = v2;
+    let mut cs: C_rds = C_rds { a: 5, e: v1, z: zz };
+    cs.e = v2;
+    let mut en: En<*const S<dyn Tr>> = En::A(v1);
+    en = En::A(v2);
+    let ev = match &en { En::A(x) => rd_rds(x), En::B(n) => *n };
+    let mut vv: Vec<*const S<dyn Tr>> = Vec::new();
+    vv.push(v1); vv.push(v1);
+    vv[1] = v2;
+    let mut na: [(i64, *const S<dyn Tr>); 2] = [(1, v1), (2, v1)];
+    na[1].1 = v2;
+    let mut ha: H<[*const S<dyn Tr>; 2]> = H { a: 1, e: [v1, v1] };
+    ha.e[1] = v2;
+    let mut ae: [En<*const S<dyn Tr>>; 2] = [En::A(v1), En::B(0)];
+    ae[1] = En::A(v2);
+    let aev = match &ae[1] { En::A(x) => rd_rds(x), En::B(n) => *n };
+    println!("rds arr {} {} tu {} hs {} cs {} {} en {} vec {} {} na {} ha {} ae {}", rd_rds(&arr[0]), rd_rds(&arr[1]), rd_rds(&tu.1), rd_rds(&hs.e), rd_rds(&cs.e), cs.z, ev, rd_rds(&vv[0]), rd_rds(&vv[1]), rd_rds(&na[1].1), rd_rds(&ha.e[1]), aev);
+    println!("rds size {} {} {} {} {}", size_of::<[*const S<dyn Tr>; 2]>(), size_of::<(i64, *const S<dyn Tr>)>(), size_of::<H<*const S<dyn Tr>>>(), size_of::<C_rds>(), size_of::<[(i64, *const S<dyn Tr>); 2]>());
+}
+fn rd_fnr(x: &&dyn Fn(i64) -> i64) -> i64 { return x(10); }
+struct C_fnr<'a> { a: i64, e: &'a dyn Fn(i64) -> i64, z: &'a i64 }
+fn sec_fnr() {
+    let k1 = 1; let k2 = 2; let c1 = move |y: i64| -> i64 { return y + k1; }; let c2 = move |y: i64| -> i64 { return y * k2; }; let v1: &dyn Fn(i64) -> i64 = &c1; let v2: &dyn Fn(i64) -> i64 = &c2;
+    let zz: i64 = 3;
+    let mut arr: [&dyn Fn(i64) -> i64; 2] = [v1, v1];
+    arr[1] = v2;
+    let arr = id(arr);
+    let mut tu: (i64, &dyn Fn(i64) -> i64) = (5, v1);
+    tu.1 = v2;
+    let mut hs: H<&dyn Fn(i64) -> i64> = H { a: 5, e: v1 };
+    hs.e = v2;
+    let mut cs: C_fnr = C_fnr { a: 5, e: v1, z: &zz };
+    cs.e = v2;
+    let mut en: En<&dyn Fn(i64) -> i64> = En::A(v1);
+    en = En::A(v2);
+    let ev = match &en { En::A(x) => rd_fnr(x), En::B(n) => *n };
+    let mut vv: Vec<&dyn Fn(i64) -> i64> = Vec::new();
+    vv.push(v1); vv.push(v1);
+    vv[1] = v2;
+    let mut na: [(i64, &dyn Fn(i64) -> i64); 2] = [(1, v1), (2, v1)];
+    na[1].1 = v2;
+    let mut ha: H<[&dyn Fn(i64) -> i64; 2]> = H { a: 1, e: [v1, v1] };
+    ha.e[1] = v2;
+    let mut ae: [En<&dyn Fn(i64) -> i64>; 2] = [En::A(v1), En::B(0)];
+    ae[1] = En::A(v2);
+    let aev = match &ae[1] { En::A(x) => rd_fnr(x), En::B(n) => *n };
+    println!("fnr arr {} {} tu {} hs {} cs {} {} en {} vec {} {} na {} ha {} ae {}", rd_fnr(&arr[0]), rd_fnr(&arr[1]), rd_fnr(&tu.1), rd_fnr(&hs.e), rd_fnr(&cs.e), *cs.z, ev, rd_fnr(&vv[0]), rd_fnr(&vv[1]), rd_fnr(&na[1].1), rd_fnr(&ha.e[1]), aev);
+    println!("fnr size {} {} {} {} {}", size_of::<[&dyn Fn(i64) -> i64; 2]>(), size_of::<(i64, &dyn Fn(i64) -> i64)>(), size_of::<H<&dyn Fn(i64) -> i64>>(), size_of::<C_fnr>(), size_of::<[(i64, &dyn Fn(i64) -> i64); 2]>());
+}
+fn rd_bx(x: &Box<dyn Tr>) -> i64 { return x.get(); }
+struct C_bx { a: i64, e: Box<dyn Tr>, z: i64 }
+fn sec_bx() {
+    
+    let zz: i64 = 3;
+    let mut arr: [Box<dyn Tr>; 2] = [mkb(1), mkb(1)];
+    arr[1] = mkb(2);
+    let arr = id(arr);
+    let mut tu: (i64, Box<dyn Tr>) = (5, mkb(1));
+    tu.1 = mkb(2);
+    let mut hs: H<Box<dyn Tr>> = H { a: 5, e: mkb(1) };
+    hs.e = mkb(2);
+    let mut cs: C_bx = C_bx { a: 5, e: mkb(1), z: zz };
+    cs.e = mkb(2);
+    let mut en: En<Box<dyn Tr>> = En::A(mkb(1));
+    en = En::A(mkb(2));
+    let ev = match &en { En::A(x) => rd_bx(x), En::B(n) => *n };
+    let mut vv: Vec<Box<dyn Tr>> = Vec::new();
+    vv.push(mkb(1)); vv.push(mkb(1));
+    vv[1] = mkb(2);
+    let mut na: [(i64, Box<dyn Tr>); 2] = [(1, mkb(1)), (2, mkb(1))];
+    na[1].1 = mkb(2);
+    let mut ha: H<[Box<dyn Tr>; 2]> = H { a: 1, e: [mkb(1), mkb(1)] };
+    ha.e[1] = mkb(2);
+    let mut ae: [En<Box<dyn Tr>>; 2] = [En::A(mkb(1)), En::B(0)];
+    ae[1] = En::A(mkb(2));
+    let aev = match &ae[1] { En::A(x) => rd_bx(x), En::B(n) => *n };
+    println!("bx arr {} {} tu {} hs {} cs {} {} en {} vec {} {} na {} ha {} ae {}", rd_bx(&arr[0]), rd_bx(&arr[1]), rd_bx(&tu.1), rd_bx(&hs.e), rd_bx(&cs.e), cs.z, ev, rd_bx(&vv[0]), rd_bx(&vv[1]), rd_bx(&na[1].1), rd_bx(&ha.e[1]), aev);
+    println!("bx size {} {} {} {} {}", size_of::<[Box<dyn Tr>; 2]>(), size_of::<(i64, Box<dyn Tr>)>(), size_of::<H<Box<dyn Tr>>>(), size_of::<C_bx>(), size_of::<[(i64, Box<dyn Tr>); 2]>());
+}
+fn rd_bds(x: &Box<S<dyn Tr>>) -> i64 { let y: &S<dyn Tr> = &**x; return y.a + y.t.get(); }
+struct C_bds { a: i64, e: Box<S<dyn Tr>>, z: i64 }
+fn sec_bds() {
+    
+    let zz: i64 = 3;
+    let mut arr: [Box<S<dyn Tr>>; 2] = [mkbs(1), mkbs(1)];
+    arr[1] = mkbs(2);
+    let arr = id(arr);
+    let mut tu: (i64, Box<S<dyn Tr>>) = (5, mkbs(1));
+    tu.1 = mkbs(2);
+    let mut hs: H<Box<S<dyn Tr>>> = H { a: 5, e: mkbs(1) };
+    hs.e = mkbs(2);
+    let mut cs: C_bds = C_bds { a: 5, e: mkbs(1), z: zz };
+    cs.e = mkbs(2);
+    let mut en: En<Box<S<dyn Tr>>> = En::A(mkbs(1));
+    en = En::A(mkbs(2));
+    let ev = match &en { En::A(x) => rd_bds(x), En::B(n) => *n };
+    let mut vv: Vec<Box<S<dyn Tr>>> = Vec::new();
+    vv.push(mkbs(1)); vv.push(mkbs(1));
+    vv[1] = mkbs(2);
+    let mut na: [(i64, Box<S<dyn Tr>>); 2] = [(1, mkbs(1)), (2, mkbs(1))];
+    na[1].1 = mkbs(2);
+    let mut ha: H<[Box<S<dyn Tr>>; 2]> = H { a: 1, e: [mkbs(1), mkbs(1)] };
+    ha.e[1] = mkbs(2);
+    let mut ae: [En<Box<S<dyn Tr>>>; 2] = [En::A(mkbs(1)), En::B(0)];
+    ae[1] = En::A(mkbs(2));
+    let aev = match &ae[1] { En::A(x) => rd_bds(x), En::B(n) => *n };
+    println!("bds arr {} {} tu {} hs {} cs {} {} en {} vec {} {} na {} ha {} ae {}", rd_bds(&arr[0]), rd_bds(&arr[1]), rd_bds(&tu.1), rd_bds(&hs.e), rd_bds(&cs.e), cs.z, ev, rd_bds(&vv[0]), rd_bds(&vv[1]), rd_bds(&na[1].1), rd_bds(&ha.e[1]), aev);
+    println!("bds size {} {} {} {} {}", size_of::<[Box<S<dyn Tr>>; 2]>(), size_of::<(i64, Box<S<dyn Tr>>)>(), size_of::<H<Box<S<dyn Tr>>>>(), size_of::<C_bds>(), size_of::<[(i64, Box<S<dyn Tr>>); 2]>());
+}
+fn main() {
+    sec_sl();
+    sec_st();
+    sec_dy();
+    sec_rdy();
+    sec_ds();
+    sec_rds();
+    sec_fnr();
+    sec_bx();
+    sec_bds();
+}

@@ -21,11 +21,78 @@
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/Path.h>
+#include <llvm/Object/Archive.h>
+#include <llvm/ADT/DenseSet.h>
 
 #include <cstdio>
+#include <functional>
 #include <cstdlib>
 
 namespace logos::jit {
+
+namespace {
+
+using IfaceFn = std::function<llvm::Expected<llvm::orc::MaterializationUnit::Interface>(
+    llvm::orc::ExecutionSession&, llvm::MemoryBufferRef)>;
+
+// A static archive as a definition generator: a lookup adds the members that
+// define the requested symbols. It replaces llvm::orc::StaticLibraryDefinitionGenerator
+// (LLVM 20), whose tryToGenerate dedups those members in a DenseSet keyed by
+// each member's contents, re-hashing a whole object file per requested symbol.
+// Members are keyed by address here.
+class ArchiveGenerator : public llvm::orc::DefinitionGenerator {
+public:
+    static llvm::Expected<std::unique_ptr<ArchiveGenerator>>
+    load(llvm::orc::ObjectLayer& layer, const char* path, IfaceFn iface) {
+        auto file = llvm::MemoryBuffer::getFile(path, /*IsText=*/false,
+                                                /*RequiresNullTerminator=*/false);
+        if (!file) return llvm::createFileError(path, file.getError());
+        auto ar = llvm::object::Archive::create((*file)->getMemBufferRef());
+        if (!ar) return ar.takeError();
+        std::unique_ptr<ArchiveGenerator> g(new ArchiveGenerator(layer, std::move(iface)));
+        g->file_ = std::move(*file);
+        g->ar_ = std::move(*ar);
+        for (const auto& sym : g->ar_->symbols()) {
+            auto member = sym.getMember();
+            if (!member) return member.takeError();
+            auto ref = member->getMemoryBufferRef();
+            if (!ref) return ref.takeError();
+            g->members_[layer.getExecutionSession().intern(sym.getName())] = *ref;
+        }
+        return std::move(g);
+    }
+
+    llvm::Error tryToGenerate(llvm::orc::LookupState&, llvm::orc::LookupKind,
+                              llvm::orc::JITDylib& jd, llvm::orc::JITDylibLookupFlags,
+                              const llvm::orc::SymbolLookupSet& wanted) override {
+        // A member is added once per JITDylib, across lookups.
+        std::vector<llvm::MemoryBufferRef> add;
+        for (const auto& kv : wanted) {
+            auto it = members_.find(kv.first);
+            if (it == members_.end()) continue;
+            if (added_.insert(it->second.getBufferStart()).second) add.push_back(it->second);
+        }
+        for (const auto& ref : add) {
+            auto buf = llvm::MemoryBuffer::getMemBuffer(ref, /*RequiresNullTerminator=*/false);
+            auto iface = iface_(layer_.getExecutionSession(), buf->getMemBufferRef());
+            if (!iface) return iface.takeError();
+            if (auto e = layer_.add(jd, std::move(buf), std::move(*iface))) return e;
+        }
+        return llvm::Error::success();
+    }
+
+private:
+    ArchiveGenerator(llvm::orc::ObjectLayer& layer, IfaceFn iface)
+        : layer_(layer), iface_(std::move(iface)) {}
+    llvm::orc::ObjectLayer& layer_;
+    IfaceFn iface_;
+    std::unique_ptr<llvm::MemoryBuffer> file_;
+    std::unique_ptr<llvm::object::Archive> ar_;
+    llvm::DenseMap<llvm::orc::SymbolStringPtr, llvm::MemoryBufferRef> members_;
+    llvm::DenseSet<const char*> added_;
+};
+
+} // namespace
 
 
 struct Jit::Impl {
@@ -50,6 +117,7 @@ bool Jit::init() {
     // Idempotent target init — safe to call multiple times.
     llvm::InitializeNativeTarget();
     llvm::InitializeNativeTargetAsmPrinter();
+    llvm::InitializeNativeTargetAsmParser();   // inline asm (asm!) is parsed by the object streamer
 
     llvm::orc::LLJITBuilder builder;
     {
@@ -157,10 +225,8 @@ bool Jit::add_static_archive(std::string_view path) {
             kv.second |= llvm::JITSymbolFlags::Weak;
         return iface;
     };
-    auto gen = llvm::orc::StaticLibraryDefinitionGenerator::Load(
-        impl_->lljit->getObjLinkingLayer(), p.c_str(),
-        llvm::orc::StaticLibraryDefinitionGenerator::VisitMembersFunction(),
-        std::move(weak_iface));
+    auto gen = ArchiveGenerator::load(impl_->lljit->getObjLinkingLayer(), p.c_str(),
+                                      std::move(weak_iface));
     if (!gen) {
         last_err_ = take_err(gen.takeError());
         return false;

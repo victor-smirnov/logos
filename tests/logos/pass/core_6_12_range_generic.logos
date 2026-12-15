@@ -6,7 +6,7 @@
 // struct with Iterator<Item = T> impl. The pre-existing concrete
 // `RangeI32`/`RangeI64` stay wired (for-loop desugar still
 // constructs them); user code wanting the generic shape uses
-// `range_of::<T>(start, end)` or `Range { current, end }`
+// `range_of::<T>(start, end)` or `Range { start, end }`
 // directly.
 //
 // The for-loop desugar redirect (`..` produces `Range<T>` instead

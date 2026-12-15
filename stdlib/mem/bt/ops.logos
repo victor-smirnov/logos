@@ -17,29 +17,40 @@ package logos.mem.bt.ops;
 
 use logos.lang.option;      // Option — the WITH_ENTRY quad signature
 use logos.mem.bt.node;      // NodeProfile — the node-form seam (P::snapshot)
-use logos.mem.bt.memstore;  // tree_release — container-agnostic recursive rc-release
+use logos.mem.bt.blockptr;  // BlockStore — stored references and block lifetime go through the store
 use logos.mem.bt.map;       // BtLeaf / BtBranch — the node contracts (declared in
                             // the import hub so generated `impl BtLeaf<…> for {N}Leaf`
                             // blocks pass the collect-time trait check via the
                             // declaring unit's existing `use logos.mem.bt.map;`)
 
+/// The cell that stores a reference to the block in hand at `p`.
+pub unsafe fn bt_cell<S: BlockStore>(s: &S, p: *mut u8) -> u64 { return block_cell(s, p); }
+/// Give up one stored reference to the subtree rooted at handle `p` (a
+/// replaced root, a dropped tree): the store decides what that frees.
+pub unsafe fn bt_retire<S: BlockStore>(s: &S, p: *mut u8, level: u32) { block_retire(s, p, level); }
+
 // ── descend (read path) ───────────────────────────────────────────────────────
 
 /// Point lookup from `(root, level)` down to the owning leaf; `sentinel` on miss.
 /// Mirrors `GenCow_descend_get` / `GenCowTree::get_or` (same walk, both used it).
-pub fn bt_descend_get<K: Copy + PartialOrd, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 1>>(
-    root: *mut u8, level: u32, key: K, sentinel: VOut) -> VOut {
+pub unsafe fn bt_descend_get_n<K: Copy + PartialOrd, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, N>, S: BlockStore, const N: u32>(
+    s: &S, root: *mut u8, level: u32, key: K, sentinel: VOut) -> VOut {
     let mut node: *mut u8 = root;
     let mut lvl: u32 = level;
     while lvl > 0u32 {
         let br: B = B::adopt(node);
-        node = br.child_addr(br.find_child(key));
+        node = s.resolve_at(br.child_cell(br.find_child(key))).ptr();
         lvl = lvl - 1u32;
     }
     let lf: L = L::adopt(node);
     let p: u32 = lf.lower_bound(key);
-    if p < lf.count() && lf.key_at(p) == key { return lf.val_at(p); }
+    if p < lf.count() && lf.key_eq_at(p, key) { return lf.val_at(p); }
     return sentinel;
+}
+/// `bt_descend_get_n` at one stream (N = 1).
+pub unsafe fn bt_descend_get<K: Copy + PartialOrd, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 1>, S: BlockStore>(
+    s: &S, root: *mut u8, level: u32, key: K, sentinel: VOut) -> VOut {
+    return bt_descend_get_n::<K, VIn, VOut, L, B, S, 1>(s, root, level, key, sentinel);
 }
 
 /// The same descent as `bt_descend_get`, but ABSENCE IS A VALUE. A sentinel
@@ -48,19 +59,24 @@ pub fn bt_descend_get<K: Copy + PartialOrd, VIn: Copy, VOut: Copy, L: BtLeaf<K, 
 /// filters on equality needs the distinction — it is the difference between
 /// "one row" and "no rows" — so the container grows the operation that carries
 /// it rather than the query guessing a value no user will store.
-pub fn bt_descend_find<K: Copy + PartialOrd, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 1>>(
-    root: *mut u8, level: u32, key: K) -> Option<VOut> {
+pub unsafe fn bt_descend_find_n<K: Copy + PartialOrd, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, N>, S: BlockStore, const N: u32>(
+    s: &S, root: *mut u8, level: u32, key: K) -> Option<VOut> {
     let mut node: *mut u8 = root;
     let mut lvl: u32 = level;
     while lvl > 0u32 {
         let br: B = B::adopt(node);
-        node = br.child_addr(br.find_child(key));
+        node = s.resolve_at(br.child_cell(br.find_child(key))).ptr();
         lvl = lvl - 1u32;
     }
     let lf: L = L::adopt(node);
     let p: u32 = lf.lower_bound(key);
-    if p < lf.count() && lf.key_at(p) == key { return Option::Some(lf.val_at(p)); }
+    if p < lf.count() && lf.key_eq_at(p, key) { return Option::Some(lf.val_at(p)); }
     return Option::None;
+}
+/// `bt_descend_find_n` at one stream (N = 1).
+pub unsafe fn bt_descend_find<K: Copy + PartialOrd, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 1>, S: BlockStore>(
+    s: &S, root: *mut u8, level: u32, key: K) -> Option<VOut> {
+    return bt_descend_find_n::<K, VIn, VOut, L, B, S, 1>(s, root, level, key);
 }
 
 // ── cursor navigation ────────────────────────────────────────────────────────
@@ -74,14 +90,19 @@ pub fn bt_descend_find<K: Copy + PartialOrd, VIn: Copy, VOut: Copy, L: BtLeaf<K,
 /// Step to the NEXT entry. Inside a leaf this is an index bump; only a leaf
 /// boundary descends again. Stepping off the end stays off the end without
 /// paying a descent, so a loop that overruns costs nothing extra.
-pub fn bt_cur_next<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 1>>(
-    root: *mut u8, level: u32, cur: BtCur) -> BtCur {
+pub unsafe fn bt_cur_next_n<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, N>, S: BlockStore, const N: u32>(
+    s: &S, root: *mut u8, level: u32, cur: BtCur) -> BtCur {
     if !cur.found { return cur; }
     let lf: L = L::adopt(cur.leaf);
     if cur.idx + 1u32 < lf.count() {
         return BtCur { found: true, leaf: cur.leaf, idx: cur.idx + 1u32, pos: cur.pos + 1u64 };
     }
-    return bt_seek_at::<K, VIn, VOut, L, B>(root, level, cur.pos + 1u64);
+    return bt_seek_at_n::<K, VIn, VOut, L, B, S, N>(s, root, level, cur.pos + 1u64);
+}
+/// `bt_cur_next_n` at one stream (N = 1).
+pub unsafe fn bt_cur_next<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 1>, S: BlockStore>(
+    s: &S, root: *mut u8, level: u32, cur: BtCur) -> BtCur {
+    return bt_cur_next_n::<K, VIn, VOut, L, B, S, 1>(s, root, level, cur);
 }
 
 /// Step to the PREVIOUS entry. Symmetric to `next`, with one asymmetry the
@@ -90,22 +111,27 @@ pub fn bt_cur_next<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: B
 /// end of a container. Before the start there is no entry, and the cursor comes
 /// back invalid rather than clamping to zero, which would silently report the
 /// first entry twice.
-pub fn bt_cur_prev<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 1>>(
-    root: *mut u8, level: u32, cur: BtCur) -> BtCur {
+pub unsafe fn bt_cur_prev_n<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, N>, S: BlockStore, const N: u32>(
+    s: &S, root: *mut u8, level: u32, cur: BtCur) -> BtCur {
     if cur.pos == 0u64 {
         return BtCur { found: false, leaf: cur.leaf, idx: 0u32, pos: 0u64 };
     }
     if cur.idx > 0u32 {
         return BtCur { found: true, leaf: cur.leaf, idx: cur.idx - 1u32, pos: cur.pos - 1u64 };
     }
-    return bt_seek_at::<K, VIn, VOut, L, B>(root, level, cur.pos - 1u64);
+    return bt_seek_at_n::<K, VIn, VOut, L, B, S, N>(s, root, level, cur.pos - 1u64);
+}
+/// `bt_cur_prev_n` at one stream (N = 1).
+pub unsafe fn bt_cur_prev<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 1>, S: BlockStore>(
+    s: &S, root: *mut u8, level: u32, cur: BtCur) -> BtCur {
+    return bt_cur_prev_n::<K, VIn, VOut, L, B, S, 1>(s, root, level, cur);
 }
 
 /// Jump `n` entries forward. Within the current leaf it is still a bump — which
 /// matters for a plan that filters by position or samples a stride — and past
 /// it, ONE descent to the destination rather than `n` steps.
-pub fn bt_cur_skip<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 1>>(
-    root: *mut u8, level: u32, cur: BtCur, n: u64) -> BtCur {
+pub unsafe fn bt_cur_skip_n<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, N>, S: BlockStore, const N: u32>(
+    s: &S, root: *mut u8, level: u32, cur: BtCur, n: u64) -> BtCur {
     if n == 0u64 { return cur; }
     if cur.found {
         let lf: L = L::adopt(cur.leaf);
@@ -114,7 +140,12 @@ pub fn bt_cur_skip<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: B
                            idx: cur.idx + (n as u32), pos: cur.pos + n };
         }
     }
-    return bt_seek_at::<K, VIn, VOut, L, B>(root, level, cur.pos + n);
+    return bt_seek_at_n::<K, VIn, VOut, L, B, S, N>(s, root, level, cur.pos + n);
+}
+/// `bt_cur_skip_n` at one stream (N = 1).
+pub unsafe fn bt_cur_skip<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 1>, S: BlockStore>(
+    s: &S, root: *mut u8, level: u32, cur: BtCur, n: u64) -> BtCur {
+    return bt_cur_skip_n::<K, VIn, VOut, L, B, S, 1>(s, root, level, cur, n);
 }
 
 /// Position at the first entry whose key is `>= key` — the ordered landing a
@@ -122,8 +153,8 @@ pub fn bt_cur_skip<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: B
 /// that function computes exactly this position and then throws the leaf away,
 /// so a caller had to descend twice (rank, then seek to it) for one answer.
 /// The returned cursor is invalid iff every key sorts before `key`.
-pub fn bt_cur_seek_key<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 1>>(
-    root: *mut u8, level: u32, key: K) -> BtCur {
+pub unsafe fn bt_cur_seek_key_n<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, N>, S: BlockStore, const N: u32>(
+    s: &S, root: *mut u8, level: u32, key: K) -> BtCur {
     let mut node: *mut u8 = root;
     let mut lvl: u32 = level;
     let mut rank: u64 = 0u64;
@@ -131,7 +162,7 @@ pub fn bt_cur_seek_key<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, 
         let br: B = B::adopt(node);
         let c: u32 = br.find_child(key);
         rank = rank + br.count_prefix(c, 0u32);
-        node = br.child_addr(c);
+        node = s.resolve_at(br.child_cell(c)).ptr();
         lvl = lvl - 1u32;
     }
     let lf: L = L::adopt(node);
@@ -140,9 +171,40 @@ pub fn bt_cur_seek_key<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, 
     if lb >= cnt {
         // Past this leaf's last entry. The next leaf's first entry is the
         // answer when one exists; `bt_seek_at` decides that by ordinal.
-        return bt_seek_at::<K, VIn, VOut, L, B>(root, level, rank + (lb as u64));
+        return bt_seek_at_n::<K, VIn, VOut, L, B, S, N>(s, root, level, rank + (lb as u64));
     }
     return BtCur { found: true, leaf: node, idx: lb, pos: rank + (lb as u64) };
+}
+/// `bt_cur_seek_key_n` at one stream (N = 1).
+pub unsafe fn bt_cur_seek_key<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 1>, S: BlockStore>(
+    s: &S, root: *mut u8, level: u32, key: K) -> BtCur {
+    return bt_cur_seek_key_n::<K, VIn, VOut, L, B, S, 1>(s, root, level, key);
+}
+
+/// `bt_cur_seek_key` WITHOUT THE RANK: the leaf holding `key`'s lower bound,
+/// in the descent `bt_descend_find` makes (no `count_prefix` per level).
+/// `pos` is LEAF-LOCAL (= `idx`), not an ordinal: a caller that needs the
+/// ordinal pays `bt_descend_rank` for it, once, when it does. `found` is false
+/// when the lower bound falls past this leaf — then no entry equals `key`
+/// (the descent chose the only leaf that could hold it), which is all a POINT
+/// landing asks; it does not step to the next leaf as the ranked form does.
+pub unsafe fn bt_cur_find_key_n<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, N>, S: BlockStore, const N: u32>(
+    s: &S, root: *mut u8, level: u32, key: K) -> BtCur {
+    let mut node: *mut u8 = root;
+    let mut lvl: u32 = level;
+    while lvl > 0u32 {
+        let br: B = B::adopt(node);
+        node = s.resolve_at(br.child_cell(br.find_child(key))).ptr();
+        lvl = lvl - 1u32;
+    }
+    let lf: L = L::adopt(node);
+    let lb: u32 = lf.lower_bound(key);
+    return BtCur { found: lb < lf.count(), leaf: node, idx: lb, pos: lb as u64 };
+}
+/// `bt_cur_find_key_n` at one stream (N = 1).
+pub unsafe fn bt_cur_find_key<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 1>, S: BlockStore>(
+    s: &S, root: *mut u8, level: u32, key: K) -> BtCur {
+    return bt_cur_find_key_n::<K, VIn, VOut, L, B, S, 1>(s, root, level, key);
 }
 
 /// The RANK of `key`: how many entries sort strictly before it — equivalently,
@@ -153,8 +215,8 @@ pub fn bt_cur_seek_key<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, 
 /// This is what a RANGE demand needs: a query filtering `key > K` reads from
 /// this position instead of from zero, and reads a superset of its matches
 /// (the entry AT the rank may be `== K`), which is all a narrowing may claim.
-pub fn bt_descend_rank<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 1>>(
-    root: *mut u8, level: u32, key: K) -> u64 {
+pub unsafe fn bt_descend_rank_n<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, N>, S: BlockStore, const N: u32>(
+    s: &S, root: *mut u8, level: u32, key: K) -> u64 {
     let mut node: *mut u8 = root;
     let mut lvl: u32 = level;
     let mut rank: u64 = 0u64;
@@ -162,11 +224,16 @@ pub fn bt_descend_rank<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, 
         let br: B = B::adopt(node);
         let c: u32 = br.find_child(key);
         rank = rank + br.count_prefix(c, 0u32);
-        node = br.child_addr(c);
+        node = s.resolve_at(br.child_cell(c)).ptr();
         lvl = lvl - 1u32;
     }
     let lf: L = L::adopt(node);
     return rank + (lf.lower_bound(key) as u64);
+}
+/// `bt_descend_rank_n` at one stream (N = 1).
+pub unsafe fn bt_descend_rank<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 1>, S: BlockStore>(
+    s: &S, root: *mut u8, level: u32, key: K) -> u64 {
+    return bt_descend_rank_n::<K, VIn, VOut, L, B, S, 1>(s, root, level, key);
 }
 
 // ── insert result (shared by the plain and the CoW insert) ────────────────────
@@ -185,15 +252,32 @@ pub fn bt_descend_rank<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, 
 pub struct BtInsRet<K, const N: u32> {
     /// `false` iff the insert was REJECTED (btfl: duplicate key) — the reject
     /// propagates up untouched; single-stream upsert always reports `true`.
-    pub ok: bool,
-    pub addr: *mut u8,
-    pub lsep: K,
-    pub lcnt: [u64; N],
-    pub split: bool,
-    pub rsep: K,
-    pub rcnt: [u64; N],
-    pub rptr: *mut u8,
+    pub(crate) ok: bool,
+    pub(crate) addr: *mut u8,
+    pub(crate) lsep: K,
+    pub(crate) lcnt: [u64; N],
+    pub(crate) split: bool,
+    pub(crate) rsep: K,
+    pub(crate) rcnt: [u64; N],
+    pub(crate) rptr: *mut u8,
 }
+impl<K: Copy, const N: u32> BtInsRet<K, N> {
+    /// Reads `addr` (the field is not writable outside its module).
+    pub fn addr(&self) -> *mut u8 { return self.addr; }
+    /// Reads `rptr` (the field is not writable outside its module).
+    pub fn rptr(&self) -> *mut u8 { return self.rptr; }
+    /// Reads `rsep` (the field is not writable outside its module).
+    pub fn rsep(&self) -> K { return self.rsep; }
+    /// Reads `rcnt` (the field is not writable outside its module).
+    pub fn rcnt(&self) -> [u64; N] { return self.rcnt; }
+    /// Reads `split` (the field is not writable outside its module).
+    pub fn split(&self) -> bool { return self.split; }
+    /// Reads `lcnt` (the field is not writable outside its module).
+    pub fn lcnt(&self) -> [u64; N] { return self.lcnt; }
+    /// Reads `lsep` (the field is not writable outside its module).
+    pub fn lsep(&self) -> K { return self.lsep; }
+}
+
 
 // ── plain insert (no CoW — in-place mutation) ──────────────────────────────────
 
@@ -213,15 +297,17 @@ pub struct BtInsRet<K, const N: u32> {
 /// until the privatize hook lands). Descends by `find_child`, delegates the
 /// leaf to `step`, updates the child row, and propagates a split by
 /// inserting the right sibling into this branch (splitting IT if full).
-pub fn bt_ins_rec<K: Copy, E: Copy, B: BtBranch<K, N>, const N: u32>(
-    node: *mut u8, level: u32, key: K, e: E, snp: u64,
-    step: fn(*mut u8, K, E, u64) -> BtInsRet<K, N>) -> BtInsRet<K, N> {
+pub unsafe fn bt_ins_rec<K: Copy, E: Copy, B: BtBranch<K, N>, S: BlockStore, const N: u32>(
+    s: &S, node: *mut u8, level: u32, key: K, e: E, snp: u64,
+    step: unsafe fn(&S, *mut u8, K, E, u64) -> BtInsRet<K, N>) -> BtInsRet<K, N> {
     if level == 0u32 {
-        return step(node, key, e, snp);
+        return step(s, node, key, e, snp);
     }
     let mut br: B = B::adopt(node);
     let ci: u32 = br.find_child(key);
-    let r: BtInsRet<K, N> = bt_ins_rec::<K, E, B, N>(br.child_addr(ci), level - 1u32, key, e, snp, step);
+    let mut ck: K = key;
+    br.child_key(ci, &mut ck);
+    let r: BtInsRet<K, N> = bt_ins_rec::<K, E, B, S, N>(s, s.resolve_at(br.child_cell(ci)).ptr(), level - 1u32, ck, e, snp, step);
     if !r.ok { return r; }
     br.update_row(ci, r.lsep, &r.lcnt);
     if !r.split {
@@ -230,16 +316,16 @@ pub fn bt_ins_rec<K: Copy, E: Copy, B: BtBranch<K, N>, const N: u32>(
         return BtInsRet { ok: true, addr: node, lsep: br.max_sep(), lcnt: t, split: false, rsep: key, rcnt: [0u64; N], rptr: node };
     }
     if br.can_insert_child() {
-        br.insert_row(ci + 1u32, r.rsep, &r.rcnt, r.rptr);
+        br.insert_row(ci + 1u32, r.rsep, &r.rcnt, unsafe { bt_cell(s, r.rptr) });
         let mut t: [u64; N] = [0u64; N];
         br.totals(&mut t);
         return BtInsRet { ok: true, addr: node, lsep: br.max_sep(), lcnt: t, split: false, rsep: key, rcnt: [0u64; N], rptr: node };
     }
-    let mut rb: B = br.new_sibling(snp);
+    let mut rb: B = br.new_sibling(s, snp);
     let _ = br.split_into(&mut rb);
     let lc: u32 = br.child_count();
-    if ci + 1u32 < lc { br.insert_row(ci + 1u32, r.rsep, &r.rcnt, r.rptr); } else {
-        rb.insert_row((ci + 1u32) - lc, r.rsep, &r.rcnt, r.rptr);
+    if ci + 1u32 < lc { br.insert_row(ci + 1u32, r.rsep, &r.rcnt, unsafe { bt_cell(s, r.rptr) }); } else {
+        rb.insert_row((ci + 1u32) - lc, r.rsep, &r.rcnt, unsafe { bt_cell(s, r.rptr) });
     }
     let mut lt: [u64; N] = [0u64; N];
     br.totals(&mut lt);
@@ -250,15 +336,15 @@ pub fn bt_ins_rec<K: Copy, E: Copy, B: BtBranch<K, N>, const N: u32>(
 
 /// The single-stream UPSERT leaf step: try in place, else split at the middle
 /// and retry into the owning half.
-pub fn step_upsert<K: Copy + PartialOrd, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>>(
-    node: *mut u8, key: K, val: VIn, snp: u64) -> BtInsRet<K, 1> {
+pub unsafe fn step_upsert<K: Copy + PartialOrd, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, S: BlockStore>(
+    s: &S, node: *mut u8, key: K, val: VIn, snp: u64) -> BtInsRet<K, 1> {
     let mut lf: L = L::adopt(node);
     if lf.try_insert(key, val) {
         return BtInsRet { ok: true, addr: node, lsep: lf.key_at(lf.count() - 1u32), lcnt: [lf.count() as u64], split: false, rsep: key, rcnt: [0u64], rptr: node };
     }
-    let mut rt: L = lf.new_sibling(snp);
+    let mut rt: L = lf.new_sibling(s, snp);
     lf.split_into(&mut rt);
-    let landed: bool = if key <= lf.key_at(lf.count() - 1u32) { lf.try_insert(key, val) } else { rt.try_insert(key, val) };
+    let landed: bool = if lf.key_le_at(key, lf.count() - 1u32) { lf.try_insert(key, val) } else { rt.try_insert(key, val) };
         // A split exists to make room: a row that still does not fit is a
         // broken weight law or an oversized row, never a silent no-op.
         assert(landed, "bt insert: the entry does not fit even after the leaf split");
@@ -267,27 +353,31 @@ pub fn step_upsert<K: Copy + PartialOrd, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn
 
 /// Bottom-up insert-with-split, mutating nodes in place — the single-stream
 /// instantiation of `bt_ins_rec` over the upsert step. Mirrors `GenCowTree_ins`.
-pub fn bt_ins<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 1>>(
-    node: *mut u8, level: u32, key: K, val: VIn) -> BtInsRet<K, 1> {
-    return bt_ins_rec::<K, VIn, B, 1>(node, level, key, val, 0u64, step_upsert::<K, VIn, VOut, L>);
+pub unsafe fn bt_ins<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 1>, S: BlockStore>(
+    s: &S, node: *mut u8, level: u32, key: K, val: VIn) -> BtInsRet<K, 1> {
+    return bt_ins_rec::<K, VIn, B, S, 1>(s, node, level, key, val, 0u64, step_upsert::<K, VIn, VOut, L, S>);
 }
 
 /// Recursively releases `(node, level)` — the non-CoW, non-refcounted teardown
 /// (unconditional free, no rc check; use `tree_release` for the rc-aware CoW
 /// teardown). Mirrors `GenCowTree_free`.
-pub fn bt_tree_free<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 1>>(node: *mut u8, level: u32) {
+pub unsafe fn bt_tree_free_n<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, N>, S: BlockStore, const N: u32>(s: &S, node: *mut u8, level: u32) {
     if level == 0u32 {
-        L::adopt(node).free();
+        L::adopt(node).free(s);
         return;
     }
     let br: B = B::adopt(node);
     let n: u32 = br.child_count();
     let mut i: u32 = 0u32;
     while i < n {
-        bt_tree_free::<K, VIn, VOut, L, B>(br.child_addr(i), level - 1u32);
+        bt_tree_free_n::<K, VIn, VOut, L, B, S, N>(s, s.resolve_at(br.child_cell(i)).ptr(), level - 1u32);
         i = i + 1u32;
     }
-    br.free_block();
+    br.free_block(s);
+}
+/// `bt_tree_free_n` at one stream (N = 1).
+pub unsafe fn bt_tree_free<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 1>, S: BlockStore>(s: &S, node: *mut u8, level: u32) {
+    bt_tree_free_n::<K, VIn, VOut, L, B, S, 1>(s, node, level);
 }
 
 // ── CoW insert ───────────────────────────────────────────────────────────────
@@ -295,63 +385,127 @@ pub fn bt_tree_free<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: 
 /// "Make `node` privately writable under snapshot `cur`" — if it's already
 /// stamped `cur` it's already private (return unchanged); otherwise `cow_clone`
 /// it and return the fresh block. Mirrors `GenCow_leaf_private`.
-pub unsafe fn bt_leaf_private<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, P: NodeProfile>(node: *mut u8, cur: u64) -> *mut u8 {
+pub unsafe fn bt_leaf_private<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, P: NodeProfile, S: BlockStore>(s: &S, node: *mut u8, cur: u64) -> *mut u8 {
     if P::snapshot(node) == cur { return node; }
-    return L::adopt(node).cow_clone(cur).block();
+    return L::adopt(node).cow_clone(s, cur).block();
 }
 
-/// The branch analog of `bt_leaf_private`. Mirrors `GenCow_branch_private`.
-pub unsafe fn bt_branch_private<K: Copy, B: BtBranch<K, 1>, P: NodeProfile>(node: *mut u8, cur: u64) -> *mut u8 {
+/// The branch analog of `bt_leaf_private`: the copy references every child
+/// the original does, so each child gains a share. Mirrors `GenCow_branch_private`.
+pub unsafe fn bt_branch_private_n<K: Copy, B: BtBranch<K, N>, P: NodeProfile, S: BlockStore, const N: u32>(s: &S, node: *mut u8, cur: u64) -> *mut u8 {
     if P::snapshot(node) == cur { return node; }
-    return B::adopt(node).cow_clone(cur).block();
+    let c: B = B::adopt(node).cow_clone(s, cur);
+    let n: u32 = c.child_count();
+    let mut i: u32 = 0u32;
+    while i < n { s.share(s.id_at(c.child_cell(i))); i = i + 1u32; }
+    return c.block();
+}
+/// `bt_branch_private_n` at one stream (N = 1).
+pub unsafe fn bt_branch_private<K: Copy, B: BtBranch<K, 1>, P: NodeProfile, S: BlockStore>(s: &S, node: *mut u8, cur: u64) -> *mut u8 {
+    return bt_branch_private_n::<K, B, P, S, 1>(s, node, cur);
 }
 
 /// Bottom-up insert-with-split under copy-on-write: every node on the path is
 /// first made private to `cur` (`bt_leaf_private`/`bt_branch_private`), and a
-/// child whose identity changed underneath a branch has its OLD block released
-/// via `tree_release` (structural-sharing rc-drop, not an unconditional free —
-/// the old block may still be referenced by a frozen sibling snapshot).
+/// child whose identity changed underneath a branch has its OLD version retired
+/// through the store (`retire`: the old block may still be referenced by a
+/// frozen sibling snapshot; what that means is the store's policy).
 /// Mirrors `GenCow_cow_insert`.
-pub unsafe fn bt_cow_insert<K: Copy + PartialOrd, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 1>, P: NodeProfile>(
-    node: *mut u8, level: u32, key: K, val: VIn, cur: u64) -> BtInsRet<K, 1> {
+pub unsafe fn bt_cow_insert<K: Copy + PartialOrd, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 1>, P: NodeProfile, S: BlockStore>(
+    s: &S, node: *mut u8, level: u32, key: K, val: VIn, cur: u64) -> BtInsRet<K, 1> {
+    let mut old: Option<VOut> = Option::None;
+    return bt_cow_insert_old::<K, VIn, VOut, L, B, P, S>(s, node, level, key, val, cur, false, &mut old);
+}
+
+/// `bt_cow_insert` that, when `want`, also hands back the value `key` held
+/// before the write (None = it was absent) — read at the leaf the insert
+/// lands on, so a replace-and-return costs one descent (C++
+/// Map::replace_and_return).
+pub unsafe fn bt_cow_insert_old_n<K: Copy + PartialOrd, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, N>, P: NodeProfile, S: BlockStore, const N: u32>(
+    s: &S, node: *mut u8, level: u32, key: K, val: VIn, cur: u64, want: bool, old: &mut Option<VOut>) -> BtInsRet<K, N> {
+    return bt_cow_insert_rec_n::<K, VIn, VOut, L, B, P, S, N>(s, node, level, key, val, cur, want, old, BT_TOT_UNKNOWN);
+}
+/// `bt_cow_insert_old_n` at one stream (N = 1).
+pub unsafe fn bt_cow_insert_old<K: Copy + PartialOrd, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 1>, P: NodeProfile, S: BlockStore>(
+    s: &S, node: *mut u8, level: u32, key: K, val: VIn, cur: u64, want: bool, old: &mut Option<VOut>) -> BtInsRet<K, 1> {
+    return bt_cow_insert_old_n::<K, VIn, VOut, L, B, P, S, 1>(s, node, level, key, val, cur, want, old);
+}
+
+/// A leaf's per-stream report: its entry count, and at N = 2 the sum of its
+/// weights (ADR 0020 §4.1, BtLeaf::weight_total).
+pub fn bt_leaf_sums<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, const N: u32>(lf: &L) -> [u64; N] {
+    let mut t: [u64; N] = [0u64; N];
+    t[0] = lf.count() as u64;
+    if N > 1u32 { t[(N - 1u32) as usize] = lf.weight_total(); }
+    return t;
+}
+
+/// A branch's per-stream report given its entry count `cnt` (known without a
+/// re-sum on the insert path): the other streams' totals are summed.
+pub fn bt_row_totals<K: Copy, B: BtBranch<K, N>, const N: u32>(br: &B, cnt: u64) -> [u64; N] {
+    let mut t: [u64; N] = [0u64; N];
+    if N > 1u32 { br.totals(&mut t); }
+    t[0] = cnt;
+    return t;
+}
+
+/// "This node's entry count is not known": the root, whose count no parent
+/// row records.
+const BT_TOT_UNKNOWN: u64 = 0xFFFFFFFFFFFFFFFFu64;
+
+/// bt_cow_insert_old's walk. `tot` is this node's entry count as its
+/// parent's row records it (BT_TOT_UNKNOWN at the root). A branch that does
+/// not split reports `tot - before + after` for the child it descended into
+/// instead of re-summing every child row (Branch::total_size is a linear
+/// sum); the root and a split still sum.
+unsafe fn bt_cow_insert_rec_n<K: Copy + PartialOrd, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, N>, P: NodeProfile, S: BlockStore, const N: u32>(
+    s: &S, node: *mut u8, level: u32, key: K, val: VIn, cur: u64, want: bool, old: &mut Option<VOut>, tot: u64) -> BtInsRet<K, N> {
     if level == 0u32 {
-        let work: *mut u8 = bt_leaf_private::<K, VIn, VOut, L, P>(node, cur);
+        let work: *mut u8 = bt_leaf_private::<K, VIn, VOut, L, P, S>(s, node, cur);
         let mut lf: L = L::adopt(work);
-        if lf.try_insert(key, val) {
-            return BtInsRet { ok: true, addr: work, lsep: lf.key_at(lf.count() - 1u32), lcnt: [lf.count() as u64], split: false, rsep: key, rcnt: [0u64], rptr: work };
+        if want {
+            let p: u32 = lf.lower_bound(key);
+            if p < lf.count() && lf.key_eq_at(p, key) { *old = Option::Some(lf.val_at(p)); }
         }
-        let mut rt: L = lf.new_sibling(cur);
+        if lf.try_insert(key, val) {
+            return BtInsRet { ok: true, addr: work, lsep: lf.key_at(lf.count() - 1u32), lcnt: bt_leaf_sums::<K, VIn, VOut, L, N>(&lf), split: false, rsep: key, rcnt: [0u64; N], rptr: work };
+        }
+        let mut rt: L = lf.new_sibling(s, cur);
         lf.split_into(&mut rt);
-        let landed: bool = if key <= lf.key_at(lf.count() - 1u32) { lf.try_insert(key, val) } else { rt.try_insert(key, val) };
+        let landed: bool = if lf.key_le_at(key, lf.count() - 1u32) { lf.try_insert(key, val) } else { rt.try_insert(key, val) };
         // A split exists to make room: a row that still does not fit is a
         // broken weight law or an oversized row, never a silent no-op.
         assert(landed, "bt insert: the entry does not fit even after the leaf split");
-        return BtInsRet { ok: true, addr: work, lsep: lf.key_at(lf.count() - 1u32), lcnt: [lf.count() as u64], split: true, rsep: rt.key_at(rt.count() - 1u32), rcnt: [rt.count() as u64], rptr: rt.block() };
+        return BtInsRet { ok: true, addr: work, lsep: lf.key_at(lf.count() - 1u32), lcnt: bt_leaf_sums::<K, VIn, VOut, L, N>(&lf), split: true, rsep: rt.key_at(rt.count() - 1u32), rcnt: bt_leaf_sums::<K, VIn, VOut, L, N>(&rt), rptr: rt.block() };
     }
-    let work: *mut u8 = bt_branch_private::<K, B, P>(node, cur);
+    let work: *mut u8 = bt_branch_private_n::<K, B, P, S, N>(s, node, cur);
     let mut br: B = B::adopt(work);
     let ci: u32 = br.find_child(key);
-    let old_child: *mut u8 = br.child_addr(ci);
-    let r: BtInsRet<K, 1> = bt_cow_insert::<K, VIn, VOut, L, B, P>(old_child, level - 1u32, key, val, cur);
+    let old_cell: u64 = br.child_cell(ci);
+    let old_child: *mut u8 = s.resolve_at(old_cell).ptr();
+    let before: u64 = br.count_at(ci, 0u32);
+    let r: BtInsRet<K, N> = bt_cow_insert_rec_n::<K, VIn, VOut, L, B, P, S, N>(s, old_child, level - 1u32, key, val, cur, want, old, before);
     br.update_row(ci, r.lsep, &r.lcnt);
     if r.addr != old_child {
-        br.set_child_addr(ci, r.addr);
-        tree_release(old_child, level - 1u32);
+        br.set_child_cell(ci, bt_cell(s, r.addr));
+        s.retire(s.id_at(old_cell), level - 1u32);
     }
     if !r.split {
-        return BtInsRet { ok: true, addr: work, lsep: br.max_sep(), lcnt: [br.total_size()], split: false, rsep: key, rcnt: [0u64], rptr: work };
+        let t: u64 = if tot == BT_TOT_UNKNOWN { br.total_size() } else { tot - before + r.lcnt[0] };
+        return BtInsRet { ok: true, addr: work, lsep: br.max_sep(), lcnt: bt_row_totals::<K, B, N>(&br, t), split: false, rsep: key, rcnt: [0u64; N], rptr: work };
     }
     if br.can_insert_child() {
-        br.insert_row(ci + 1u32, r.rsep, &r.rcnt, r.rptr);
-        return BtInsRet { ok: true, addr: work, lsep: br.max_sep(), lcnt: [br.total_size()], split: false, rsep: key, rcnt: [0u64], rptr: work };
+        br.insert_row(ci + 1u32, r.rsep, &r.rcnt, bt_cell(s, r.rptr));
+        let t: u64 = if tot == BT_TOT_UNKNOWN { br.total_size() } else { tot - before + r.lcnt[0] + r.rcnt[0] };
+        return BtInsRet { ok: true, addr: work, lsep: br.max_sep(), lcnt: bt_row_totals::<K, B, N>(&br, t), split: false, rsep: key, rcnt: [0u64; N], rptr: work };
     }
-    let mut rb: B = br.new_sibling(cur);
+    let mut rb: B = br.new_sibling(s, cur);
     let _ = br.split_into(&mut rb);
     let lc: u32 = br.child_count();
-    if ci + 1u32 < lc { br.insert_row(ci + 1u32, r.rsep, &r.rcnt, r.rptr); } else {
-        rb.insert_row((ci + 1u32) - lc, r.rsep, &r.rcnt, r.rptr);
+    if ci + 1u32 < lc { br.insert_row(ci + 1u32, r.rsep, &r.rcnt, bt_cell(s, r.rptr)); } else {
+        rb.insert_row((ci + 1u32) - lc, r.rsep, &r.rcnt, bt_cell(s, r.rptr));
     }
-    return BtInsRet { ok: true, addr: work, lsep: br.max_sep(), lcnt: [br.total_size()], split: true, rsep: rb.max_sep(), rcnt: [rb.total_size()], rptr: rb.block() };
+    return BtInsRet { ok: true, addr: work, lsep: br.max_sep(), lcnt: bt_row_totals::<K, B, N>(&br, br.total_size()), split: true, rsep: rb.max_sep(), rcnt: bt_row_totals::<K, B, N>(&rb, rb.total_size()), rptr: rb.block() };
 }
 
 /// bt_cow_insert's WITH_ENTRY twin (ADR 0023 §Derived forms): the same
@@ -362,48 +516,54 @@ pub unsafe fn bt_cow_insert<K: Copy + PartialOrd, VIn: Copy, VOut: Copy, L: BtLe
 /// key's side (f runs again there — the BtLeaf contract asks it to be
 /// pure). Removal does no underflow handling (merge is the separate
 /// split/merge task); an emptied leaf remains a valid node.
-pub unsafe fn bt_cow_with_entry<K: Copy + PartialOrd, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 1>, P: NodeProfile>(
-    node: *mut u8, level: u32, key: K, f: fn(Option<VOut>) -> Option<VIn>, cur: u64) -> BtInsRet<K, 1> {
+pub unsafe fn bt_cow_with_entry_n<K: Copy + PartialOrd, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, N>, P: NodeProfile, S: BlockStore, const N: u32>(
+    s: &S, node: *mut u8, level: u32, key: K, f: fn(Option<VOut>) -> Option<VIn>, cur: u64) -> BtInsRet<K, N> {
     if level == 0u32 {
-        let work: *mut u8 = bt_leaf_private::<K, VIn, VOut, L, P>(node, cur);
+        let work: *mut u8 = bt_leaf_private::<K, VIn, VOut, L, P, S>(s, node, cur);
         let mut lf: L = L::adopt(work);
         if lf.with_entry(key, f) {
             let mut sep: K = key;
             if lf.count() > 0u32 {
                 sep = lf.key_at(lf.count() - 1u32);
             }
-            return BtInsRet { ok: true, addr: work, lsep: sep, lcnt: [lf.count() as u64], split: false, rsep: key, rcnt: [0u64], rptr: work };
+            return BtInsRet { ok: true, addr: work, lsep: sep, lcnt: bt_leaf_sums::<K, VIn, VOut, L, N>(&lf), split: false, rsep: key, rcnt: [0u64; N], rptr: work };
         }
-        let mut rt: L = lf.new_sibling(cur);
+        let mut rt: L = lf.new_sibling(s, cur);
         lf.split_into(&mut rt);
-        let landed: bool = if key <= lf.key_at(lf.count() - 1u32) { lf.with_entry(key, f) } else { rt.with_entry(key, f) };
+        let landed: bool = if lf.key_le_at(key, lf.count() - 1u32) { lf.with_entry(key, f) } else { rt.with_entry(key, f) };
         assert(landed, "bt with_entry: the entry does not fit even after the leaf split");
-        return BtInsRet { ok: true, addr: work, lsep: lf.key_at(lf.count() - 1u32), lcnt: [lf.count() as u64], split: true, rsep: rt.key_at(rt.count() - 1u32), rcnt: [rt.count() as u64], rptr: rt.block() };
+        return BtInsRet { ok: true, addr: work, lsep: lf.key_at(lf.count() - 1u32), lcnt: bt_leaf_sums::<K, VIn, VOut, L, N>(&lf), split: true, rsep: rt.key_at(rt.count() - 1u32), rcnt: bt_leaf_sums::<K, VIn, VOut, L, N>(&rt), rptr: rt.block() };
     }
-    let work: *mut u8 = bt_branch_private::<K, B, P>(node, cur);
+    let work: *mut u8 = bt_branch_private_n::<K, B, P, S, N>(s, node, cur);
     let mut br: B = B::adopt(work);
     let ci: u32 = br.find_child(key);
-    let old_child: *mut u8 = br.child_addr(ci);
-    let r: BtInsRet<K, 1> = bt_cow_with_entry::<K, VIn, VOut, L, B, P>(old_child, level - 1u32, key, f, cur);
+    let old_cell: u64 = br.child_cell(ci);
+    let old_child: *mut u8 = s.resolve_at(old_cell).ptr();
+    let r: BtInsRet<K, N> = bt_cow_with_entry_n::<K, VIn, VOut, L, B, P, S, N>(s, old_child, level - 1u32, key, f, cur);
     br.update_row(ci, r.lsep, &r.lcnt);
     if r.addr != old_child {
-        br.set_child_addr(ci, r.addr);
-        tree_release(old_child, level - 1u32);
+        br.set_child_cell(ci, bt_cell(s, r.addr));
+        s.retire(s.id_at(old_cell), level - 1u32);
     }
     if !r.split {
-        return BtInsRet { ok: true, addr: work, lsep: br.max_sep(), lcnt: [br.total_size()], split: false, rsep: key, rcnt: [0u64], rptr: work };
+        return BtInsRet { ok: true, addr: work, lsep: br.max_sep(), lcnt: bt_row_totals::<K, B, N>(&br, br.total_size()), split: false, rsep: key, rcnt: [0u64; N], rptr: work };
     }
     if br.can_insert_child() {
-        br.insert_row(ci + 1u32, r.rsep, &r.rcnt, r.rptr);
-        return BtInsRet { ok: true, addr: work, lsep: br.max_sep(), lcnt: [br.total_size()], split: false, rsep: key, rcnt: [0u64], rptr: work };
+        br.insert_row(ci + 1u32, r.rsep, &r.rcnt, bt_cell(s, r.rptr));
+        return BtInsRet { ok: true, addr: work, lsep: br.max_sep(), lcnt: bt_row_totals::<K, B, N>(&br, br.total_size()), split: false, rsep: key, rcnt: [0u64; N], rptr: work };
     }
-    let mut rb: B = br.new_sibling(cur);
+    let mut rb: B = br.new_sibling(s, cur);
     let _ = br.split_into(&mut rb);
     let lc: u32 = br.child_count();
-    if ci + 1u32 < lc { br.insert_row(ci + 1u32, r.rsep, &r.rcnt, r.rptr); } else {
-        rb.insert_row((ci + 1u32) - lc, r.rsep, &r.rcnt, r.rptr);
+    if ci + 1u32 < lc { br.insert_row(ci + 1u32, r.rsep, &r.rcnt, bt_cell(s, r.rptr)); } else {
+        rb.insert_row((ci + 1u32) - lc, r.rsep, &r.rcnt, bt_cell(s, r.rptr));
     }
-    return BtInsRet { ok: true, addr: work, lsep: br.max_sep(), lcnt: [br.total_size()], split: true, rsep: rb.max_sep(), rcnt: [rb.total_size()], rptr: rb.block() };
+    return BtInsRet { ok: true, addr: work, lsep: br.max_sep(), lcnt: bt_row_totals::<K, B, N>(&br, br.total_size()), split: true, rsep: rb.max_sep(), rcnt: bt_row_totals::<K, B, N>(&rb, rb.total_size()), rptr: rb.block() };
+}
+/// `bt_cow_with_entry_n` at one stream (N = 1).
+pub unsafe fn bt_cow_with_entry<K: Copy + PartialOrd, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 1>, P: NodeProfile, S: BlockStore>(
+    s: &S, node: *mut u8, level: u32, key: K, f: fn(Option<VOut>) -> Option<VIn>, cur: u64) -> BtInsRet<K, 1> {
+    return bt_cow_with_entry_n::<K, VIn, VOut, L, B, P, S, 1>(s, node, level, key, f, cur);
 }
 
 // ── seek by entry NUMBER (the stream-size feature's read side) ───────────────
@@ -435,15 +595,33 @@ pub unsafe fn bt_cow_with_entry<K: Copy + PartialOrd, VIn: Copy, VOut: Copy, L: 
 /// amortized O(1); it is an implementation change behind this same operation
 /// set, not a change to the set.
 pub struct BtCur {
-    pub found: bool,
-    pub leaf: *mut u8,
-    pub idx: u32,
-    pub pos: u64,
+    pub(crate) found: bool,
+    pub(crate) leaf: *mut u8,
+    pub(crate) idx: u32,
+    pub(crate) pos: u64,
+}
+impl BtCur {
+    /// Reads `leaf` (the field is not writable outside its module).
+    pub fn leaf(&self) -> *mut u8 { return self.leaf; }
+    /// Reads `found` (the field is not writable outside its module).
+    pub fn found(&self) -> bool { return self.found; }
+    /// Reads `pos` (the field is not writable outside its module).
+    pub fn pos(&self) -> u64 { return self.pos; }
+    /// Reads `idx` (the field is not writable outside its module).
+    pub fn idx(&self) -> u32 { return self.idx; }
+}
+
+
+impl BtCur {
+    /// A cursor at entry `idx` of `leaf` (ordinal `pos`); `leaf` must be a live leaf of the tree it is walked in.
+    pub unsafe fn from_raw(found: bool, leaf: *mut u8, idx: u32, pos: u64) -> BtCur {
+        return BtCur { found: found, leaf: leaf, idx: idx, pos: pos };
+    }
 }
 
 /// Descend `(root, level)` to the entry at ordinal `pos` (0-based, stream 0).
-pub fn bt_seek_at<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 1>>(
-    root: *mut u8, level: u32, pos: u64) -> BtCur {
+pub unsafe fn bt_seek_at_n<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, N>, S: BlockStore, const N: u32>(
+    s: &S, root: *mut u8, level: u32, pos: u64) -> BtCur {
     let mut node: *mut u8 = root;
     let mut lvl: u32 = level;
     let mut rem: u64 = pos;
@@ -466,7 +644,7 @@ pub fn bt_seek_at<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: Bt
             i = n - 1u32;
             rem = br.count_at(i, 0u32);
         }
-        node = br.child_addr(i);
+        node = s.resolve_at(br.child_cell(i)).ptr();
         lvl = lvl - 1u32;
     }
     let lf: L = L::adopt(node);
@@ -476,15 +654,70 @@ pub fn bt_seek_at<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: Bt
     }
     return BtCur { found: true, leaf: node, idx: rem as u32, pos: pos };
 }
+/// ADR 0020 §4.1 — the weighted draw: the entry whose interval
+/// [before, before + weight) of the cumulative weight holds `r`, descending by
+/// the branches' weight sums (stream 1). A zero weight is never drawn; `r` at
+/// or past the total lands past the end (`found == false`).
+pub unsafe fn bt_seek_weight<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 2>, S: BlockStore>(
+    s: &S, root: *mut u8, level: u32, r: u64) -> BtCur {
+    let mut node: *mut u8 = root;
+    let mut lvl: u32 = level;
+    let mut rem: u64 = r;
+    let mut pos: u64 = 0u64;
+    while lvl > 0u32 {
+        let br: B = B::adopt(node);
+        let n: u32 = br.child_count();
+        let mut i: u32 = 0u32;
+        let mut descending: bool = false;
+        while !descending && i < n {
+            let w: u64 = br.count_at(i, 1u32);
+            if rem < w {
+                descending = true;
+            } else {
+                rem = rem - w;
+                pos = pos + br.count_at(i, 0u32);
+                i = i + 1u32;
+            }
+        }
+        if !descending {
+            // past the total: the last subtree, which the leaf scan runs out of
+            i = n - 1u32;
+            pos = pos - br.count_at(i, 0u32);
+            rem = rem + br.count_at(i, 1u32);
+        }
+        node = s.resolve_at(br.child_cell(i)).ptr();
+        lvl = lvl - 1u32;
+    }
+    let lf: L = L::adopt(node);
+    let cnt: u32 = lf.count();
+    let mut j: u32 = 0u32;
+    while j < cnt {
+        let w: u64 = lf.weight_at(j);
+        if rem < w { return BtCur { found: true, leaf: node, idx: j, pos: pos + (j as u64) }; }
+        rem = rem - w;
+        j = j + 1u32;
+    }
+    return BtCur { found: false, leaf: node, idx: cnt, pos: pos + (cnt as u64) };
+}
+
+/// `bt_seek_at_n` at one stream (N = 1).
+pub unsafe fn bt_seek_at<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 1>, S: BlockStore>(
+    s: &S, root: *mut u8, level: u32, pos: u64) -> BtCur {
+    return bt_seek_at_n::<K, VIn, VOut, L, B, S, 1>(s, root, level, pos);
+}
 
 // ── size ─────────────────────────────────────────────────────────────────────
 
 /// `(root, level)` shape (not the snapshot/`Ctr` shape) so it composes with
 /// both a bare `GenCowTree`-style handle and a `DirEntry` read out of a
 /// `MemorySnapshot`'s directory. Mirrors `GenCow_size` / `GenCowTree::size`.
-pub fn bt_size<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 1>>(root: *mut u8, level: u32) -> u64 {
+pub unsafe fn bt_size_n<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, N>, const N: u32>(root: *mut u8, level: u32) -> u64 {
     if level == 0u32 { return L::adopt(root).count() as u64; }
     return B::adopt(root).total_size();
+}
+/// `bt_size_n` at one stream (N = 1).
+pub unsafe fn bt_size<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 1>>(root: *mut u8, level: u32) -> u64 {
+    return bt_size_n::<K, VIn, VOut, L, B, 1>(root, level);
 }
 
 // ── no generic BtTree<K, V, L, B> struct ────────────────────────────────────
@@ -508,7 +741,7 @@ pub fn bt_size<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBra
 // lineage. The answer is the Z-set `state(next) - state(base)`: an entry only
 // in `next` with weight +1, only in `base` with -1, and a key whose value
 // changed as -old +new. A copy-on-write store shares every block a write did
-// not touch, so equal child pointers mean equal subtrees, and the walk skips
+// not touch, so equal child references mean equal subtrees, and the walk skips
 // them: its cost is the CHANGE (plus the path to it), not the state.
 //
 // Both trees are walked as a frontier of subtrees in key order, each carrying
@@ -532,20 +765,21 @@ pub fn bt_delta_new<K, V>() -> BtDelta<K, V> {
 }
 
 // One side of the walk: the frontier (top = last) and the entries loaded but
-// not yet merged.
+// not yet merged. The frontier holds reference CELLS, resolved only when a
+// subtree is opened: two equal cells are one shared block, skipped unread.
 struct BtDeltaSide<K, V> {
-    nodes: Vec<*mut u8>,
+    nodes: Vec<u64>,
     levels: Vec<u32>,
     fences: Vec<Option<K>>,
     pk: Vec<K>,
     pv: Vec<V>,
 }
 
-fn bt_delta_side<K: Copy, V: Copy>(root: *mut u8, level: u32) -> BtDeltaSide<K, V> {
-    let mut s: BtDeltaSide<K, V> = BtDeltaSide { nodes: Vec::<*mut u8>::new(), levels: Vec::<u32>::new(),
+fn bt_delta_side<K: Copy, V: Copy, S: BlockStore>(st: &S, root: *mut u8, level: u32) -> BtDeltaSide<K, V> {
+    let mut s: BtDeltaSide<K, V> = BtDeltaSide { nodes: Vec::<u64>::new(), levels: Vec::<u32>::new(),
                                                  fences: Vec::<Option<K>>::new(), pk: Vec::<K>::new(), pv: Vec::<V>::new() };
     if root != (0i64 as *mut u8) {
-        s.nodes.push(root); s.levels.push(level); s.fences.push(Option::None);
+        s.nodes.push(unsafe { bt_cell(st, root) }); s.levels.push(level); s.fences.push(Option::None);
     }
     return s;
 }
@@ -553,50 +787,50 @@ fn bt_delta_side<K: Copy, V: Copy>(root: *mut u8, level: u32) -> BtDeltaSide<K, 
 // Merge the two loaded runs (each sorted by key) into `out`, then clear them.
 fn bt_delta_flush<K: Copy + PartialOrd, V: Copy + PartialEq>(a: &mut BtDeltaSide<K, V>, b: &mut BtDeltaSide<K, V>,
                                                              out: &mut BtDelta<K, V>) {
-    let mut i: i64 = 0i64;
-    let mut j: i64 = 0i64;
+    let mut i: usize = 0;
+    let mut j: usize = 0;
     while i < a.pk.len() || j < b.pk.len() {
         if j >= b.pk.len() || (i < a.pk.len() && a.pk.get(i) < b.pk.get(j)) {
             out.keys.push(a.pk.get(i)); out.vals.push(a.pv.get(i)); out.weights.push(-1i64);
-            i = i + 1i64;
+            i = i + 1;
         } else if i >= a.pk.len() || b.pk.get(j) < a.pk.get(i) {
             out.keys.push(b.pk.get(j)); out.vals.push(b.pv.get(j)); out.weights.push(1i64);
-            j = j + 1i64;
+            j = j + 1;
         } else {
             if !(a.pv.get(i) == b.pv.get(j)) {
                 out.keys.push(a.pk.get(i)); out.vals.push(a.pv.get(i)); out.weights.push(-1i64);
                 out.keys.push(b.pk.get(j)); out.vals.push(b.pv.get(j)); out.weights.push(1i64);
             }
-            i = i + 1i64;
-            j = j + 1i64;
+            i = i + 1;
+            j = j + 1;
         }
     }
     a.pk.clear(); a.pv.clear(); b.pk.clear(); b.pv.clear();
 }
 
 // Replace the top subtree of `s` by its children (a branch) or its entries (a leaf).
-fn bt_delta_open<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 1>>(
-        s: &mut BtDeltaSide<K, VOut>, out_visited: &mut u64) {
-    let top: i64 = s.nodes.len() - 1i64;
-    let node: *mut u8 = s.nodes.get(top);
+fn bt_delta_open_n<K: Copy, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, N>, S: BlockStore, const N: u32>(
+        st: &S, s: &mut BtDeltaSide<K, VOut>, out_visited: &mut u64) {
+    let top: usize = s.nodes.len() - 1;
+    let node: *mut u8 = unsafe { st.resolve_at(s.nodes.get(top)) }.ptr();
     let level: u32 = s.levels.get(top);
     let fence: Option<K> = s.fences.get(top);
     s.nodes.pop(); s.levels.pop(); s.fences.pop();
     *out_visited = *out_visited + 1u64;
     if level == 0u32 {
-        let lf: L = L::adopt(node);
+        let lf: L = unsafe { L::adopt(node) };
         let n: u32 = lf.count();
         let mut i: u32 = 0u32;
         while i < n { s.pk.push(lf.key_at(i)); s.pv.push(lf.val_at(i)); i = i + 1u32; }
         return;
     }
-    let br: B = B::adopt(node);
+    let br: B = unsafe { B::adopt(node) };
     let n: u32 = br.child_count();
     // children go on the stack right-to-left, so the leftmost is on top
     let mut c: u32 = n;
     while c > 0u32 {
         c = c - 1u32;
-        s.nodes.push(br.child_addr(c));
+        s.nodes.push(br.child_cell(c));
         s.levels.push(level - 1u32);
         if c == 0u32 { s.fences.push(fence); } else { s.fences.push(Option::Some(br.sep_at(c - 1u32))); }
     }
@@ -612,35 +846,40 @@ fn bt_fence_lt<K: Copy + PartialOrd>(a: Option<K>, b: Option<K>) -> bool {
 
 /// `state(next) - state(base)` for one container (see above). A root of null
 /// is an absent container (no entries).
-pub fn bt_delta<K: Copy + PartialOrd, VIn: Copy, VOut: Copy + PartialEq, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 1>>(
-        base: *mut u8, base_level: u32, next: *mut u8, next_level: u32) -> BtDelta<K, VOut> {
+pub unsafe fn bt_delta_n<K: Copy + PartialOrd, VIn: Copy, VOut: Copy + PartialEq, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, N>, S: BlockStore, const N: u32>(
+        st: &S, base: *mut u8, base_level: u32, next: *mut u8, next_level: u32) -> BtDelta<K, VOut> {
     let mut out: BtDelta<K, VOut> = bt_delta_new::<K, VOut>();
-    let mut a: BtDeltaSide<K, VOut> = bt_delta_side::<K, VOut>(base, base_level);
-    let mut b: BtDeltaSide<K, VOut> = bt_delta_side::<K, VOut>(next, next_level);
+    let mut a: BtDeltaSide<K, VOut> = bt_delta_side::<K, VOut, S>(st, base, base_level);
+    let mut b: BtDeltaSide<K, VOut> = bt_delta_side::<K, VOut, S>(st, next, next_level);
     let mut visited: u64 = 0u64;
     loop {
-        let ha: bool = a.nodes.len() > 0i64;
-        let hb: bool = b.nodes.len() > 0i64;
+        let ha: bool = a.nodes.len() > 0;
+        let hb: bool = b.nodes.len() > 0;
         if !ha && !hb { break; }
-        if ha && hb && a.nodes.get(a.nodes.len() - 1i64) == b.nodes.get(b.nodes.len() - 1i64) {
+        if ha && hb && a.nodes.get(a.nodes.len() - 1) == b.nodes.get(b.nodes.len() - 1) {
             bt_delta_flush::<K, VOut>(&mut a, &mut b, &mut out);
             a.nodes.pop(); a.levels.pop(); a.fences.pop();
             b.nodes.pop(); b.levels.pop(); b.fences.pop();
             continue;
         }
-        if !hb { bt_delta_open::<K, VIn, VOut, L, B>(&mut a, &mut visited); continue; }
-        if !ha { bt_delta_open::<K, VIn, VOut, L, B>(&mut b, &mut visited); continue; }
-        let fa: Option<K> = a.fences.get(a.fences.len() - 1i64);
-        let fb: Option<K> = b.fences.get(b.fences.len() - 1i64);
-        if bt_fence_lt::<K>(fa, fb) { bt_delta_open::<K, VIn, VOut, L, B>(&mut a, &mut visited); continue; }
-        if bt_fence_lt::<K>(fb, fa) { bt_delta_open::<K, VIn, VOut, L, B>(&mut b, &mut visited); continue; }
+        if !hb { bt_delta_open_n::<K, VIn, VOut, L, B, S, N>(st, &mut a, &mut visited); continue; }
+        if !ha { bt_delta_open_n::<K, VIn, VOut, L, B, S, N>(st, &mut b, &mut visited); continue; }
+        let fa: Option<K> = a.fences.get(a.fences.len() - 1);
+        let fb: Option<K> = b.fences.get(b.fences.len() - 1);
+        if bt_fence_lt::<K>(fa, fb) { bt_delta_open_n::<K, VIn, VOut, L, B, S, N>(st, &mut a, &mut visited); continue; }
+        if bt_fence_lt::<K>(fb, fa) { bt_delta_open_n::<K, VIn, VOut, L, B, S, N>(st, &mut b, &mut visited); continue; }
         // same start, different blocks: open the higher subtree (a leaf each: both)
-        let la: u32 = a.levels.get(a.levels.len() - 1i64);
-        let lb: u32 = b.levels.get(b.levels.len() - 1i64);
-        if la >= lb { bt_delta_open::<K, VIn, VOut, L, B>(&mut a, &mut visited); }
-        if lb >= la { bt_delta_open::<K, VIn, VOut, L, B>(&mut b, &mut visited); }
+        let la: u32 = a.levels.get(a.levels.len() - 1);
+        let lb: u32 = b.levels.get(b.levels.len() - 1);
+        if la >= lb { bt_delta_open_n::<K, VIn, VOut, L, B, S, N>(st, &mut a, &mut visited); }
+        if lb >= la { bt_delta_open_n::<K, VIn, VOut, L, B, S, N>(st, &mut b, &mut visited); }
     }
     bt_delta_flush::<K, VOut>(&mut a, &mut b, &mut out);
     out.visited = visited;
     return out;
+}
+/// `bt_delta_n` at one stream (N = 1).
+pub unsafe fn bt_delta<K: Copy + PartialOrd, VIn: Copy, VOut: Copy + PartialEq, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 1>, S: BlockStore>(
+        st: &S, base: *mut u8, base_level: u32, next: *mut u8, next_level: u32) -> BtDelta<K, VOut> {
+    return bt_delta_n::<K, VIn, VOut, L, B, S, 1>(st, base, base_level, next, next_level);
 }

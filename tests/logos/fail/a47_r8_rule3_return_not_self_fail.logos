@@ -1,0 +1,9 @@
+// ADR 0047 D8: with a `&self` receiver the elided `-> &dyn Tr` takes self's
+// region (rule 3); returning the other parameter `t` is refused for that
+// reason (rustc: lifetime may not live long enough), not for a missing `T: 'r`.
+package a47_r8_rule3_return_not_self_fail;
+use logos.lang.option;
+trait Tr { fn get(&self) -> i64; }
+struct H<T> { _p: Option<T> }
+impl<T: Tr> H<T> { fn mm(&self, t: &T) -> &dyn Tr { return t; } }
+fn main() {}

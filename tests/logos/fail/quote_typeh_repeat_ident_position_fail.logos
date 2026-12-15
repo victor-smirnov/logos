@@ -1,0 +1,20 @@
+// ADR 0059 R2b: a Vec<TypeH> repeats into a TYPE position only. Here
+// `#(#ts: i64),*` puts each handle where a parameter NAME goes (an ident
+// position) and is refused when the quote is lowered; a name is an Ident.
+package quote_typeh_repeat_ident_position_fail;
+use logos.std.compiler.metaprog;
+use logos.mem.collections.vec;
+
+#[metaprog_handler("tyident")]
+fn tyident_hook(t: u32) -> () {
+    let mut ts: Vec<TypeH> = Vec::<TypeH>::new();
+    ts.push(type_named("i64", t));
+    let blob: QuoteItemBlob = quote_item! { fn g(#(#ts: i64),*) -> i64 { return 0; } };
+    unsafe { logos_emit_item_blob_subst(&blob); }
+    return;
+}
+
+#[tyident]
+struct S {}
+
+fn main() -> i32 { return 0; }

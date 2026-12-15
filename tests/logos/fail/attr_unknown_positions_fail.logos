@@ -1,0 +1,24 @@
+package attr_unknown_positions_fail;
+// An attribute nothing knows is refused wherever it stands, as rustc's "cannot
+// find attribute": on a field (named, tuple, a struct variant's), a variant, a
+// parameter, a match arm, a statement (each was accepted and did nothing, or a
+// struct variant's was a syntax error). A handler attribute on a field is refused too: a
+// handler runs on an item, so there it would do nothing. Rust's lint and cfg
+// attributes stay accepted in each position, as a registered tool's path
+// (`#[rustfmt::skip]`) does; an unknown tool's is refused (pass/rust_attribute_positions).
+use logos.std.compiler.metaprog;
+struct S { #[bogus_field] a: i64, #[derive_clone] b: i64 }
+enum E { #[bogus_variant] A, B { #[bogus_vfield] x: i64 } }
+struct T(#[bogus_tfield] i64);
+// A derive's helper is known only under that derive: `rel` is #[derive_rel_source]'s.
+struct U { #[rel(unique(a))] a: i64 }
+fn h(#[bogus_param] x: i64) -> i64 { return x; }
+#[bogustool::skip]
+fn g() -> i64 { return 0; }
+fn main() -> i32 {
+    #[bogus_stmt] let s = S { a: 0, b: 0 };
+    let e = E::B;
+    let r: i64 = match e { #[bogus_arm] E::A => 1, E::B => 0 };
+    let t = T(0);
+    return (r + s.a + s.b + t.0 + h(0)) as i32;
+}

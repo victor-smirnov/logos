@@ -1,0 +1,17 @@
+package dd.b;
+
+use dd.a;
+
+pub fn score(n: i64) -> i64 {
+    let p = Pair { x: n, y: 2i64 };
+    let s = Shape::Line(n);
+    return pick(weight(&p), shape_len(&s), true) + shape_len(&s);
+}
+
+pub fn second<T>(a: T, b: T) -> T {
+    return pick(a, b, false);
+}
+
+pub fn pair_of<T>(x: T, n: i64) -> Pair {
+    return Pair { x: n, y: n + 1i64 };
+}

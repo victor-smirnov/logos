@@ -1,0 +1,38 @@
+// A HANDLER TARGET FIRES ONCE PER COMPILE, for every derive: the retry round a
+// `deem` over a pending container family forces re-collects `Foo`'s targets.
+// Each of the nine derive handlers on one struct, and on an enum.
+package test;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.mem.collections.vec;
+use logos.std.compiler.metaprog;
+use logos.std.wql.wql;
+use logos.std.fmt;
+use logos.lang.result;
+use logos.lang.cmp;
+use logos.lang.clone;
+use logos.lang.default;
+use logos.lang.hash;
+#[derive_ord] #[derive_partial_ord] #[derive_eq] #[derive_partial_eq] #[derive_clone] #[derive_copy]
+#[derive_debug] #[derive_default] #[derive_hash]
+pub struct Foo { pub a: i32, pub b: u32 }
+#[derive_partial_eq] #[derive_clone] #[derive_debug]
+pub enum E { A, B(i64) }
+container S { kind ordered_map; entry { key: i64, val: u64 } measure max(key); }
+pub deem sk(t: &<typeof(S) as CtrFamily>::Handle) { from t e select (e.key, e.val) }
+fn main() -> i32 {
+    let f: Foo = Foo { a: 1i32, b: 2u32 };
+    let g: Foo = Foo { a: 1i32, b: 3u32 };
+    let d: Foo = Foo::default();
+    if !(f < g) { return 1i32; }
+    if f == g { return 2i32; }
+    if f.clone() != f { return 3i32; }
+    if d.a != 0i32 || d.b != 0u32 { return 4i32; }
+    let e: E = E::B(5);
+    if e.clone() != E::B(5) || e == E::A { return 5i32; }
+    println!("{:?} {:?}", f, e);
+    return 0i32;
+}

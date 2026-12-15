@@ -1,0 +1,17 @@
+// `pkg::Type<..>` in a type position — `logos.lang.rc::Weak<i64>`, the spelling a qualified item has in an
+// expression (`logos.lang.cmp::Reverse(7)`) and Rust's `std::rc::Weak<i64>` — in a parameter, a return, a
+// `let` and a struct field. It was read as the associated type `Weak` of a type `rc`: "cannot find type `rc`
+// in package `logos.lang`". Expected = the stdout of rustc 1.98.1 --edition 2024 (paths spelt `std::..`).
+package qualified_type_path_pkg_coloncolon;
+use logos.std.fmt; use logos.lang.rc; use logos.mem.collections.vec;
+struct H { w: logos.lang.rc::Weak<i64>, o: logos.lang.cmp::Ordering, v: logos.mem.collections.vec::Vec<i64> }
+fn up(w: &logos.lang.rc::Weak<i64>) -> bool { return w.upgrade().is_some(); }
+fn mk(r: &logos.lang.rc::Rc<i64>) -> logos.lang.rc::Weak<i64> { return Rc::downgrade(r); }
+fn main() {
+    let r = Rc::new(5i64);
+    let w: logos.lang.rc::Weak<i64> = mk(&r);
+    let h = H { w: w.clone(), o: 3i64.cmp(&4i64), v: vec![1i64, 2i64] };
+    println!("{} {} {}", up(&w), h.o == logos.lang.cmp.Ordering::Less, h.v.len());
+    drop(r);
+    println!("{}", up(&h.w));
+}

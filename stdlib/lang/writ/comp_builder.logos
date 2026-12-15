@@ -11,7 +11,7 @@
 // AnyVal -> WAny.
 //
 // OWNERSHIP (the never-move + Rc-holder design): the comprehension yields an
-// `Rc<Writ>`. `Writ` owns its `Allocator` by value and is a non-movable
+// `Rc<Writ>`. `Writ` owns its `WritZone` by value and is a non-movable
 // "stable root" — so the container is heap-pinned inside the Rc, and we build the
 // array/map root ONLY AFTER it is in the Rc (the move into Rc is the last move;
 // allocations then capture the STABLE Rc-heap allocator address that zone_of

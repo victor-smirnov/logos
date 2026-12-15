@@ -1,0 +1,6 @@
+// `[N]` with an element that is not `PartialEq` does not meet the bound (rustc E0277). Neighbour of
+// pass/generic_unsized_ref_eq.
+package generic_unsized_ref_eq_elem_fail;
+struct N { v: i64 }
+fn same<T: PartialEq + ?Sized>(a: &T, b: &T) -> bool { return a == b; }
+fn main() -> i32 { let x = [N { v: 1 }]; let y = [N { v: 1 }]; let a: &[N] = &x; let b: &[N] = &y; if same(a, b) { return 1; } return 0; }

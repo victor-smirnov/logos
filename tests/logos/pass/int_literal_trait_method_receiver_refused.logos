@@ -1,0 +1,8 @@
+// Closed squeue row int_literal_trait_method_receiver_refused (tier 3): `61.t()` with `impl Pt for i32` was
+// refused "method call: receiver is not a struct (got {integer})". The receiver's class is probed: the one
+// integer type with a trait method `t` is the receiver's type (several: i32 for a literal).
+// rustc 1.98.1 --edition 2021: exit 61.
+package int_literal_trait_method_receiver_refused;
+trait Pt { fn t(&self) -> i32; }
+impl Pt for i32 { fn t(&self) -> i32 { *self } }
+fn main() -> i32 { return 61.t(); }

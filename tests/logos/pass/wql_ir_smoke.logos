@@ -11,7 +11,7 @@ package test;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
 use logos.lang.writ.wmap;
-use logos.std.wql.ir;
+use logos.mem.writ.el_ir;
 
 // op id for "+" in the SBin operator set (CEL canon; arbitrary stable id here).
 fn op_add() -> i32 { return 1i32; }

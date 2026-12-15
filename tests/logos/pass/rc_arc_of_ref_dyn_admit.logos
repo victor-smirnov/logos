@@ -1,0 +1,9 @@
+// SOUNDNESS QUEUE row rc_arc_of_ref_dyn_refused, closed by ADR 0047 D11: `Rc<&dyn Tr>` is not a custom DST
+// (`is_effective_dst` and mono's `inst_dst` take only the unsized `dyn` tail), and its drop drops the reference.
+// rustc 1.98.1 --edition 2024: compiles, exit 7.
+package rc_arc_of_ref_dyn_admit;
+use logos.lang.rc;
+trait Tr { fn get(&self) -> i64; }
+struct S { n: i64 }
+impl Tr for S { fn get(&self) -> i64 { return self.n; } }
+fn main() -> i32 { let s = S { n: 7 }; let x: &dyn Tr = &s; let r: Rc<&dyn Tr> = Rc::new(x); return r.get() as i32; }

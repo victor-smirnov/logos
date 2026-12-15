@@ -8,7 +8,7 @@ fn use_ref(r: &dyn Sp) -> i64 { return r.v(); }
 // @rule coerce.unsize.return-concrete-to-trait-object
 // implicit Box<A> -> Box<dyn Sp> at the return (no `as`): builds the fat pair,
 // consumes the source box (no double-free), dispatches correctly.
-fn make() -> Box<dyn Sp> { let c: Box<A> = box_new(A { x: 42 }); return c; }
+fn make() -> Box<dyn Sp> { let c: Box<A> = Box::new(A { x: 42 }); return c; }
 fn main() -> i64 {
     let b: Box<dyn Sp> = make();
     if b.v() != 42 { return 1; }

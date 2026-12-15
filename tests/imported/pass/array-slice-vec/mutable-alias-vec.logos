@@ -16,11 +16,11 @@ fn grow(v: &mut Vec<i64>) {
 }
 
 fn main() -> i32 {
-    let mut v: Vec<i64> = vec_new::<i64>();
+    let mut v: Vec<i64> = Vec::<i64>::new();
     grow(&mut v);
     grow(&mut v);
     grow(&mut v);
-    let len: i64 = v.length();
-    if len != 3i64 { return 1i32; }
+    let len: usize = v.length();
+    if len != 3 { return 1i32; }
     return 0i32;
 }

@@ -50,24 +50,24 @@ pub deem before_50<K, V>(m: Ledger<K, V>) { from m e where 50 > e.key select (e.
 
 fn same(a: &Vec<(u64, u64)>, b: &Vec<(u64, u64)>) -> bool {
     if a.len() != b.len() { return false; }
-    let mut i: i64 = 0i64;
-    while i < a.len() { if a.get(i) != b.get(i) { return false; } i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < a.len() { if a.get(i) != b.get(i) { return false; } i = i + 1; }
     return true;
 }
 
 fn run_all() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let snap: Arc<dyn Snapshot> = store_fork_arc(&mut store);
-    let mut m = create_ctr::<typeof(Ledger::<u64, u64>)>(&snap, 1u64);
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut m = create_ctr::<typeof(Ledger::<u64, u64>)>(&snap, 1u64).unwrap();
 
     let mut k: u64 = 0u64;
-    while k < 300u64 { m.insert(k, k * 3u64); k = k + 1u64; }   // past a split
-    m.insert(7u64, 18446744073709551615u64);                    // value == u64::MAX
+    while k < 300u64 { m.insert(k, k * 3u64).unwrap(); k = k + 1u64; }   // past a split
+    m.insert(7u64, 18446744073709551615u64).unwrap();                    // value == u64::MAX
 
     // The reference, walked through the container's own cursor — inline,
     // because naming the family's handle type is precisely what this arc
     // removed, and a test may not reach for what a user cannot write.
-    let mut want: Vec<(u64, u64)> = vec_new::<(u64, u64)>();
+    let mut want: Vec<(u64, u64)> = Vec::<(u64, u64)>::new();
     {
         let n: u64 = m.size();
         let mut i: u64 = 0u64;
@@ -83,10 +83,10 @@ fn run_all() -> i32 {
     let got: Vec<(u64, u64)> = match at_7(&m)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
     if !same(&got, &want) { return 2i32; }
-    if got.len() != 1i64  { return 3i32; }
+    if got.len() != 1  { return 3i32; }
 
     // the sentinel case survived the narrowing
-    let r: (u64, u64) = got.get(0i64);
+    let r: (u64, u64) = got.get(0);
     if r.0 != 7u64 { return 4i32; }
     // The stored value arrives INTACT. It used to be compared against -1:
     // the relation was declared i64 by the hub trait, so the producer cast,
@@ -96,17 +96,17 @@ fn run_all() -> i32 {
     // absent key: the probe says no, and so does the reference
     let none: Vec<(u64, u64)> = match at_999(&m)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 6i32; } };
-    if none.len() != 0i64 { return 7i32; }
+    if none.len() != 0 { return 7i32; }
 
     // the un-narrowed sibling still answers correctly: val == 7 matches no row
     // (values are key*3, and 7 is not a multiple of 3)
     let byval: Vec<(u64, u64)> = match val_7(&m)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 9i32; } };
-    if byval.len() != 0i64 { return 10i32; }
+    if byval.len() != 0 { return 10i32; }
 
     // ── the range window, against a reference walk ──────────────────────────
-    let mut want_hi: Vec<(u64, u64)> = vec_new::<(u64, u64)>();
-    let mut want_lo: Vec<(u64, u64)> = vec_new::<(u64, u64)>();
+    let mut want_hi: Vec<(u64, u64)> = Vec::<(u64, u64)>::new();
+    let mut want_lo: Vec<(u64, u64)> = Vec::<(u64, u64)>::new();
     {
         let n2: u64 = m.size();
         let mut i2: u64 = 0u64;
@@ -123,13 +123,13 @@ fn run_all() -> i32 {
     let hi: Vec<(u64, u64)> = match after_250(&m)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 11i32; } };
     if !same(&hi, &want_hi) { return 12i32; }
-    if hi.len() != 49i64    { return 13i32; }      // keys 251..299
+    if hi.len() != 49    { return 13i32; }      // keys 251..299
 
     // the reversed spelling narrows the OTHER way — `50 > e.key` is `key < 50`
     let lo: Vec<(u64, u64)> = match before_50(&m)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 14i32; } };
     if !same(&lo, &want_lo) { return 15i32; }
-    if lo.len() != 50i64    { return 16i32; }      // keys 0..49
+    if lo.len() != 50    { return 16i32; }      // keys 0..49
     return 0i32;
 }
 

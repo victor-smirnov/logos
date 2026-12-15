@@ -1,0 +1,17 @@
+// ADR 0053 R8 N16, N17: under `-g` a closure's structure and its body's subprogram sit in its parent's
+// namespace (`<package>::<fn>::{closure_env#N}`, `{closure#N}`), a generic parent's arguments appended
+// (`{closure_env#0}<i64>`, `<f64>`), and the body has its parameters and a line table. The DWARF is read by
+// gate logos_09_a53_r8_closure_dwarf_scopes (closure_dwarf_scopes.expect, from rustc 1.98.1's -g of the twin).
+// rustc 1.98.1 --edition 2024 prints the .expected stdout (the Rust twin is this text without the package and use lines).
+package a53_r8_closure_debug_scopes;
+use logos.std.fmt;
+fn pair<T: Copy>(x: T) -> (T, T) { let c = move |y: T| -> (T, T) { (x, y) }; c(x) }
+fn scale(k: i64) -> i64 {
+    let by = |v: i64, w: i64| -> i64 { v * k + w };
+    by(2, 1)
+}
+fn main() {
+    let k: i64 = 3;
+    let c = move |y: i64| -> i64 { let z = y + k; z * 2 };
+    println!("{} {} {} {}", c(1), pair(5i64).1, pair(1.5f64).0, scale(4));
+}

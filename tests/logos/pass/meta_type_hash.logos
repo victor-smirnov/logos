@@ -14,7 +14,7 @@ pub struct E { pub x: u64, pub y: u32, }     // second field type differs
 
 pub struct G<T> { pub v: T, }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // Primitives — distinct codes.
     let h_i32: u64 = type_hash::<i32>();
     let h_i64: u64 = type_hash::<i64>();
@@ -53,4 +53,4 @@ unsafe fn main() -> i32 {
     if h_a != h_a2 { return 33; }
 
     return 0;
-}
+} }

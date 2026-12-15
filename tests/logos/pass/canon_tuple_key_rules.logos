@@ -1,0 +1,42 @@
+// ADR 0048 R7.1: Canon's tuple key algebra. An ordered tuple key carries the
+// HIR prop tuple(key, n) and derives the rowkey encoding (RowKey bytes, a VLE
+// slot compared bytewise); a tuple value stays vle; a scalar key is unchanged.
+package test;
+
+use logos.lang.writ.anyval;
+use logos.lang.writ.static_view;
+use logos.lang.writ.wstatic;
+use logos.lcm.canon.spec;
+use logos.lcm.canon.canon;
+use logos.lcm.canon.hir;
+use logos.lcm.canon.mir;
+use logos.lcm.canon.lir;
+use logos.lang.writ.container;
+use logos.lang.result;
+use logos.mem.string;
+use logos.std.io;
+
+
+// ADR 0060 D4: a spec literal's document.
+fn sd(d: WritStatic) -> WAny { return unsafe { wview2_from_ptr(d.as_ptr()) }.root(); }
+
+fn show(name: &str, spec: WAny) {
+    let facts: Writ = container_facts(name, spec);
+    match hir_derive(&facts) {
+        Result::Ok(d) => { print_string(&hir_print(name, &facts, &d)); }
+        Result::Err(e) => { print_string(&e); print("\n"); }
+    }
+    let verd: Writ = canon_verdicts(&facts);
+    let mir: Writ = mir_of(name, spec, WAny::null(), &verd);
+    print_string(&mir_print(&mir));
+    print_string(&lir_print(&lir_of(&mir, "fast", true, 4096i64, 2048i64)));
+}
+
+fn main() -> i32 {
+    show("Pairs", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "ordered_map", "entry": [{ "name": "key", "type": <type:(u32, i64)> }, { "name": "val", "type": <type:()> }], "measures": "max(key)", "pkg": "p" }));
+    show("Named", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "ordered_map", "entry": [{ "name": "key", "type": <type:(str, u64)> }, { "name": "val", "type": <type:()> }], "measures": "max(key)", "pkg": "p" }));
+    show("Nested", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "ordered_map", "entry": [{ "name": "key", "type": <type:((u8, bool), str)> }, { "name": "val", "type": <type:i64> }], "measures": "max(key)", "pkg": "p" }));
+    show("Vals", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "ordered_map", "entry": [{ "name": "key", "type": <type:u64> }, { "name": "val", "type": <type:(i64, i64)> }], "measures": "max(key)", "pkg": "p" }));
+    show("Plain", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "ordered_map", "entry": [{ "name": "key", "type": <type:u64> }, { "name": "val", "type": <type:()> }], "measures": "max(key)", "pkg": "p" }));
+    return 0i32;
+}

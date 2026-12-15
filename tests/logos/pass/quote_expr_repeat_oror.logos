@@ -1,0 +1,37 @@
+// ADR 0059 gap (c): `#(…)||*` in `quote_expr!` folds the repetitions into a
+// left-leaning `||` chain, as `)&&*` does with `&&`.
+// a=false b=false c=true: `a || b || c` is true where `&&` would be false
+// (else 1); a body with an operator, `#( #ys != 0i64 )||*` over x=0, y=0,
+// z=5, is true (else 2) and false over x, y only (else 3); exit 0.
+package quote_expr_repeat_oror;
+
+use logos.std.compiler.metaprog;
+use logos.mem.collections.vec;
+
+fn any_of() -> ExprBlob {
+    let xs: [Ident; 3] = [Ident::new("a"), Ident::new("b"), Ident::new("c")];
+    return quote_expr! { #(#xs)||* };
+}
+
+fn any_nonzero(n: usize) -> ExprBlob {
+    let mut ys: Vec<Ident> = Vec::<Ident>::new();
+    ys.push(Ident::new("x")); ys.push(Ident::new("y"));
+    if n == 3 { ys.push(Ident::new("z")); }
+    return quote_expr! { #( #ys != 0i64 )||* };
+}
+
+fn main() -> i32 { unsafe {
+    let a: bool = false;
+    let b: bool = false;
+    let c: bool = true;
+    let r: bool = metacall any_of();
+    if !r { return 1i32; }
+    let x: i64 = 0i64;
+    let y: i64 = 0i64;
+    let z: i64 = 5i64;
+    let r3: bool = metacall any_nonzero(3);
+    if !r3 { return 2i32; }
+    let r2: bool = metacall any_nonzero(2);
+    if r2 { return 3i32; }
+    return 0i32;
+} }

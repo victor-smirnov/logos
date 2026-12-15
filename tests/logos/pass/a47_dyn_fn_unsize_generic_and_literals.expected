@@ -1,0 +1,12 @@
+exit: 0
+stdout:
+ref 2
+mut 2 5
+rc 3 4
+arc 9
+drop S3
+box 7
+vec 11 21 -9 -19
+end
+drop S2
+drop S1

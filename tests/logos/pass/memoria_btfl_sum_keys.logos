@@ -1,0 +1,460 @@
+// btfl_sum_keys — ADR 0027 S14 (b, c): a BTFL tree whose u64 key column holds
+// SUM keys (BTFL_KIND_SUM64): each leaf row is the GAP from the previous key,
+// each branch row the gap sum of its child, and a key is found by the prefix
+// sums. Driven against a reference model through inserts in random key order
+// (the front, the middle, past the end), appends that continue a run into
+// keyless leaves, removes (the next key takes the gap; nodes merge), cuts
+// of a run's tail, batches of consecutive keys (landing whole between two
+// keys, else refused) and shifts of every key from some key on, up or down
+// (a shift onto the key before is refused); then every key is removed. Every step checks the tree's
+// laws; every eighth step (and the last) checks each key's rank, its stored
+// gap, its values, and that the keys beside it are absent. The same drive
+// runs over a MAX-keyed tree (BTFL_KIND_FSE64): its leaf rows hold the keys,
+// and its merges with a LEFT neighbour price the structure runs joined in
+// key order (the order the absorb joins them).
+package test;
+
+use logos.mem.bt.btfl;
+use logos.mem.bt.node;   // CowProfile — the node profile
+use logos.mem.pkd;
+use logos.mem.pkd.pdtbuf;
+use logos.mem.bt.memstore;
+use logos.lang.arith;
+use logos.lang.result;
+use logos.mem.collections.vec;
+use logos.mem.string;
+use logos.std.io;
+
+struct Lcg {
+    s: u64,
+}
+
+impl Lcg {
+    fn next(self: &mut Lcg) -> u64 {
+        self.s = wrapping_add::<u64>(
+            wrapping_mul::<u64>(self.s, 6364136223846793005u64),
+            1442695040888963407u64);
+        return self.s >> 33u64;
+    }
+}
+
+// The key of `id`: increasing in `id`, with gaps of several sizes; id 0 is key 0.
+fn key_w(id: u64, scale: u64) -> u64 {
+    return id * scale + (id % 5u64) * (id % 3u64);
+}
+
+fn val(id: u64, l: u64) -> u64 {
+    return id * 1000u64 + l;
+}
+
+// the model: the live ids (any order), each one's key (shifts move it off
+// key_w) and value count
+struct Model {
+    ids: Vec<u64>,
+    keys: Vec<u64>,
+    cnt: Vec<u64>,
+}
+
+fn model_find_key(md: &Model, w: u64) -> i64 {
+    let mut i: usize = 0;
+    while i < md.keys.len() {
+        if md.keys.get(i) == w {
+            return i as i64;
+        }
+        i = i + 1;
+    }
+    return -1i64;
+}
+
+// What a shift of the keys >= `from` by `by` must do, applied when admitted:
+// refused iff down puts the first moved key onto or below the key before it.
+fn model_shift(md: &mut Model, from: u64, by: u64, down: bool) -> bool {
+    let mut first: u64 = 0u64;
+    let mut any: bool = false;
+    let mut pred: u64 = 0u64;
+    let mut has_pred: bool = false;
+    let mut i: usize = 0;
+    while i < md.keys.len() {
+        let w: u64 = md.keys.get(i);
+        if w >= from && (!any || w < first) {
+            first = w;
+            any = true;
+        }
+        if w < from && (!has_pred || w > pred) {
+            pred = w;
+            has_pred = true;
+        }
+        i = i + 1;
+    }
+    if !any {
+        return true;
+    }
+    if down && (first < by || (has_pred && first - by <= pred)) {
+        return false;
+    }
+    i = 0;
+    while i < md.keys.len() {
+        let w: u64 = md.keys.get(i);
+        if w >= from {
+            md.keys.set(i, if down { w - by } else { w + by });
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn model_find(md: &Model, id: u64) -> i64 {
+    let mut i: usize = 0;
+    while i < md.ids.len() {
+        if md.ids.get(i) == id {
+            return i as i64;
+        }
+        i = i + 1;
+    }
+    return -1i64;
+}
+
+fn model_remove(md: &mut Model, at: usize) {
+    let mut ni: Vec<u64> = Vec::<u64>::new();
+    let mut nk: Vec<u64> = Vec::<u64>::new();
+    let mut nc: Vec<u64> = Vec::<u64>::new();
+    let mut i: usize = 0;
+    while i < md.ids.len() {
+        if i != at {
+            ni.push(md.ids.get(i));
+            nk.push(md.keys.get(i));
+            nc.push(md.cnt.get(i));
+        }
+        i = i + 1;
+    }
+    md.ids = ni;
+    md.keys = nk;
+    md.cnt = nc;
+}
+
+fn check_laws(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model) -> i32 {
+    if btfl_count::<2, CowProfile>(t, 0u64) != (md.ids.len() as u64) {
+        return 1i32;
+    }
+    let mut vals: u64 = 0u64;
+    let mut i: usize = 0;
+    while i < md.cnt.len() {
+        vals = vals + md.cnt.get(i);
+        i = i + 1;
+    }
+    if btfl_count::<2, CowProfile>(t, 1u64) != vals {
+        return 2i32;
+    }
+    if !btfl_check::<2, CowProfile>(snap, t) {
+        return 3i32;
+    }
+    return 0i32;
+}
+
+// No key `w` in the tree: the model has none.
+fn absent(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model, w: u64) -> bool {
+    if model_find_key(md, w) >= 0i64 {
+        return true;
+    }
+    return !btfl_seek_k::<2, CowProfile>(snap, t, &btfl_key_u64(w)).found();
+}
+
+fn check_keys(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model, sum: bool) -> i32 {
+    let n: usize = md.ids.len();
+    let mut j: usize = 0;
+    while j < n {
+        let id: u64 = md.ids.get(j);
+        let w: u64 = md.keys.get(j);
+        // the rank and the previous key
+        let mut rank: u64 = 0u64;
+        let mut pw: u64 = 0u64;
+        let mut q: usize = 0;
+        while q < n {
+            let ow: u64 = md.keys.get(q);
+            if ow < w {
+                rank = rank + 1u64;
+                if ow > pw {
+                    pw = ow;
+                }
+            }
+            q = q + 1;
+        }
+        let k: BtflKey = btfl_key_u64(w);
+        let sk: BtflSeek = btfl_seek_k::<2, CowProfile>(snap, t, &k);
+        if !sk.found() {
+            return 4i32;
+        }
+        if sk.rank() != rank {
+            return 5i32;
+        }
+        // a SUM leaf row holds the gap, not the key
+        if unsafe { btfl_leaf_key_k::<CowProfile>(sk.leaf(), sk.kidx()) }.w != (if sum { w - pw } else { w }) {
+            return 6i32;
+        }
+        let mut out: Vec<u64> = Vec::<u64>::new();
+        if !btfl_key_stream_k::<2, CowProfile>(snap, t, &k, 1u32, &mut out) {
+            return 7i32;
+        }
+        let m: u64 = md.cnt.get(j);
+        if (out.len() as u64) != m {
+            return 8i32;
+        }
+        let mut l: u64 = 0u64;
+        while l < m {
+            if out.get(l as usize) != val(id, l) {
+                return 9i32;
+            }
+            l = l + 1u64;
+        }
+        if !absent(snap, t, md, w + 1u64) || (w > 0u64 && !absent(snap, t, md, w - 1u64)) {
+            return 10i32;
+        }
+        j = j + 1;
+    }
+    return 0i32;
+}
+
+fn drive(snap: &MemorySnapshot, t: &mut Btfl<2, CowProfile>, md: &mut Model, lcg: &mut Lcg,
+         steps: i64, span: u64, scale: u64, sum: bool) -> i32 {
+    let mut i: i64 = 0i64;
+    while i < steps {
+        let id: u64 = lcg.next() % span;
+        let at: i64 = model_find(md, id);
+        let k: BtflKey = btfl_key_u64(if at >= 0i64 { md.keys.get(at as usize) } else { key_w(id, scale) });
+        let op: u64 = lcg.next() % 12u64;
+        if op == 11u64 {
+            // a batch of 1 to 4 consecutive keys, landing whole between two
+            // keys or refused; fresh ids name their values
+            let w0: u64 = key_w(lcg.next() % span, scale) + 1u64;
+            let c: u64 = 1u64 + lcg.next() % 4u64;
+            let mut buf: BtflBuf = btfl_buf_new();
+            let mut want: bool = true;
+            let mut q: u64 = 0u64;
+            while q < c {
+                let mut vals: Vec<u64> = Vec::<u64>::new();
+                vals.push(val(span + (i as u64) * 4u64 + q, 0u64));
+                buf.push_entry(w0 + q, &vals);
+                if model_find_key(md, w0 + q) >= 0i64 { want = false; }
+                q = q + 1u64;
+            }
+            let mut r: usize = 0;
+            while r < md.keys.len() {
+                if md.keys.get(r) > w0 && md.keys.get(r) < w0 + c { want = false; }
+                r = r + 1;
+            }
+            if (btfl_batch_insert::<CowProfile>(snap, t, &buf) == BTFL_BATCH_LANDED) != want {
+                return 46i32;
+            }
+            if want {
+                q = 0u64;
+                while q < c {
+                    md.ids.push(span + (i as u64) * 4u64 + q);
+                    md.keys.push(w0 + q);
+                    md.cnt.push(1u64);
+                    q = q + 1u64;
+                }
+            }
+        } else if op == 10u64 {
+            // a shift, from a key, or beside one
+            if sum {
+                let from: u64 = key_w(lcg.next() % span, scale) + (lcg.next() % 3u64);
+                let by: u64 = 1u64 + (lcg.next() % (2u64 * scale));
+                let down: bool = lcg.next() % 2u64 == 0u64;
+                let want: bool = model_shift(md, from, by, down);
+                if btfl_shift_k::<2, CowProfile>(snap, t, &btfl_key_u64(from), by, down) != want {
+                    return 45i32;
+                }
+            }
+        } else if op < 2u64 && at >= 0i64 {
+            if !btfl_remove_k::<2, CowProfile>(snap, t, &k) {
+                return 41i32;
+            }
+            model_remove(md, at as usize);
+        } else if op == 2u64 && at >= 0i64 && md.cnt.get(at as usize) > 0u64 {
+            // cut the run's tail: the key and its gap stay
+            let have: u64 = md.cnt.get(at as usize);
+            let c: u64 = 1u64 + (lcg.next() % have);
+            let r: BtflRun = btfl_run_of_k::<2, CowProfile>(snap, t, &k, 1u32);
+            if !r.found || r.count != have {
+                return 44i32;
+            }
+            btfl_remove_rows::<2, CowProfile>(snap, t, 1u32, r.from + (have - c), c);
+            md.cnt.set(at as usize, have - c);
+        } else if op < 5u64 && at >= 0i64 {
+            // a long append: the run continues in keyless leaves
+            let have: u64 = md.cnt.get(at as usize);
+            let m: u64 = 1u64 + (lcg.next() % 300u64);
+            let mut cells: Vec<u64> = Vec::<u64>::new();
+            let mut l: u64 = 0u64;
+            while l < m {
+                cells.push(val(id, have + l));
+                l = l + 1u64;
+            }
+            if !btfl_append_rows_k::<2, CowProfile>(snap, t, &k, 1u32, &cells, &pdt_vals_new()) {
+                return 42i32;
+            }
+            md.cnt.set(at as usize, have + m);
+        } else {
+            let m: u64 = lcg.next() % 4u64;
+            let mut flat: Vec<u64> = Vec::<u64>::new();
+            let mut l: u64 = 0u64;
+            while l < m {
+                flat.push(val(id, l));
+                l = l + 1u64;
+            }
+            let mut lens: Vec<u64> = Vec::<u64>::new();
+            lens.push(m);
+            let ok: bool = btfl_insert_entry_k::<2, CowProfile>(snap, t, &k, &flat, &lens, &pdt_vals_new());
+            if ok != (model_find_key(md, k.w) < 0i64) {
+                return 43i32;
+            }
+            if ok {
+                md.ids.push(id);
+                md.keys.push(k.w);
+                md.cnt.push(m);
+            }
+        }
+        let rc: i32 = check_laws(snap, t, md);
+        if rc != 0i32 {
+            return rc;
+        }
+        if i % 8i64 == 7i64 || i + 1i64 == steps {
+            let rk: i32 = check_keys(snap, t, md, sum);
+            if rk != 0i32 {
+                return 10i32 + rk;
+            }
+        }
+        i = i + 1i64;
+    }
+    return 0i32;
+}
+
+fn run(snap: &MemorySnapshot, leaf: u32, branch: u32, seed: u64, steps: i64, span: u64, scale: u64, sum: bool, tag: &str) -> i32 {
+    let mut codes: Vec<u64> = Vec::<u64>::new();
+    codes.push(BTFL_KIND_FSE64);
+    let kind: u64 = if sum { BTFL_KIND_SUM64 } else { BTFL_KIND_FSE64 };
+    let mut t: Btfl<2, CowProfile> = btfl_create_keyed::<2, CowProfile>(snap, leaf, branch, kind, &codes);
+    if btfl_key_sum::<2, CowProfile>(&t) != sum || btfl_key_vle::<2, CowProfile>(&t) {
+        return 1i32;
+    }
+    let mut md: Model = Model { ids: Vec::<u64>::new(), keys: Vec::<u64>::new(), cnt: Vec::<u64>::new() };
+    let mut lcg: Lcg = Lcg { s: seed };
+    let rc: i32 = drive(snap, &mut t, &mut md, &mut lcg, steps, span, scale, sum);
+    if rc != 0i32 {
+        return 100i32 + rc;
+    }
+    if btfl_key_sum::<2, CowProfile>(&t) != sum {
+        return 3i32;
+    }
+    let level: u32 = t.level();
+    let keys: u64 = btfl_count::<2, CowProfile>(&t, 0u64);
+    let values: u64 = btfl_count::<2, CowProfile>(&t, 1u64);
+    let ents: u64 = keys + values;
+    if level > 0u32 && (1u64 << ((level - 1u32) as u64)) > ents {
+        return 2i32;
+    }
+    // drain: every key out, in insertion order
+    while md.ids.len() > 0 {
+        let w: u64 = md.keys.get(0);
+        if !btfl_remove_k::<2, CowProfile>(snap, &mut t, &btfl_key_u64(w)) {
+            return 4i32;
+        }
+        model_remove(&mut md, 0);
+        if check_laws(snap, &t, &md) != 0i32 {
+            return 5i32;
+        }
+        if md.ids.len() % 16 == 0 && check_keys(snap, &t, &md, sum) != 0i32 {
+            return 6i32;
+        }
+    }
+    if t.level() != 0u32 || btfl_key_sum::<2, CowProfile>(&t) != sum {
+        return 7i32;
+    }
+    let mut msg: String = String::new();
+    msg.push_str(tag);
+    msg.push_str(": keys ");
+    msg.push_u64(keys);
+    msg.push_str(" values ");
+    msg.push_u64(values);
+    msg.push_str(" level ");
+    msg.push_u64(level as u64);
+    println_string(&msg);
+    btfl_drop::<2, CowProfile>(snap, &t);
+    return 0i32;
+}
+
+// The shift's edges on a tree of keys 10, 20, .. 3000, each against the model
+// and an expected verdict written here: a shift onto the key before (refused,
+// nothing moved), one short of it, the first key down to 0 and not below, a
+// shift past every key (nothing to move), up from the middle, and key 1
+// onto key 0.
+fn shift_edges(snap: &MemorySnapshot) -> i32 {
+    let mut codes: Vec<u64> = Vec::<u64>::new();
+    codes.push(BTFL_KIND_FSE64);
+    let mut t: Btfl<2, CowProfile> = btfl_create_keyed::<2, CowProfile>(snap, 1024u32, 1024u32, BTFL_KIND_SUM64, &codes);
+    let mut md: Model = Model { ids: Vec::<u64>::new(), keys: Vec::<u64>::new(), cnt: Vec::<u64>::new() };
+    let mut id: u64 = 1u64;
+    while id <= 300u64 {
+        let mut flat: Vec<u64> = Vec::<u64>::new();
+        flat.push(val(id, 0u64));
+        let mut lens: Vec<u64> = Vec::<u64>::new();
+        lens.push(1u64);
+        if !btfl_insert_entry_k::<2, CowProfile>(snap, &mut t, &btfl_key_u64(id * 10u64), &flat, &lens, &pdt_vals_new()) {
+            return 1i32;
+        }
+        md.ids.push(id);
+        md.keys.push(id * 10u64);
+        md.cnt.push(1u64);
+        id = id + 1u64;
+    }
+    if t.level() == 0u32 {
+        return 2i32;
+    }
+    let from: [u64; 7] = [20u64, 20u64, 0u64, 0u64, 5000u64, 1500u64, 1u64];
+    let by: [u64; 7] = [10u64, 9u64, 10u64, 1u64, 7u64, 100000u64, 1u64];
+    let down: [bool; 7] = [true, true, true, true, true, false, true];
+    let want: [bool; 7] = [false, true, true, false, true, true, false];
+    let mut i: usize = 0;
+    while i < 7 {
+        if model_shift(&mut md, from[i], by[i], down[i]) != want[i] {
+            return 10i32 + (i as i32);
+        }
+        if btfl_shift_k::<2, CowProfile>(snap, &mut t, &btfl_key_u64(from[i]), by[i], down[i]) != want[i] {
+            return 20i32 + (i as i32);
+        }
+        if check_laws(snap, &t, &md) != 0i32 || check_keys(snap, &t, &md, true) != 0i32 {
+            return 30i32 + (i as i32);
+        }
+        i = i + 1;
+    }
+    btfl_drop::<2, CowProfile>(snap, &t);
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let snap: MemorySnapshot = MemorySnapshot::with_id(93u64);
+    let mut code: i32 = run(&snap, 1024u32, 1024u32, 0x5e2bu64, 500i64, 400u64, 7u64, true, "sum small");
+    if code == 0i32 {
+        code = run(&snap, 4096u32, 2048u32, 0x77a1u64, 700i64, 3000u64, 1u64 << 40u64, true, "sum wide");
+    }
+    if code == 0i32 {
+        code = shift_edges(&snap);
+        if code != 0i32 {
+            code = 300i32 + code;
+        }
+    }
+    if code == 0i32 {
+        code = 200i32 + run(&snap, 1024u32, 1024u32, 0x5e2bu64, 500i64, 400u64, 7u64, false, "max small");
+        if code == 200i32 {
+            code = 0i32;
+        }
+    }
+    if code == 0i32 {
+        return 0i32;
+    }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL btfl_sum_keys: diagnostic code ");
+    msg.push_i64(code as i64);
+    eprintln_string(&msg);
+    return 1i32;
+}

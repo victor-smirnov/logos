@@ -1,0 +1,12 @@
+exit: 0
+stdout:
+dyn 8 0 16
+dyn align 8 1 8
+dyn arg 8 13
+slice 24 0 8
+str 5 1
+box slice 12 12 24 7
+sized 8 4 4
+vec 24
+dst slice 24 16 8 6
+dst dyn 16 8 2 1 18

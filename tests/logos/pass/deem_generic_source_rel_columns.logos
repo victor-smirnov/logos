@@ -1,0 +1,76 @@
+// A generic source impl's rel column (`Row<'a, M>`) is substituted at the query's
+// source type (`Row<'a, Fake>`); its Copy comes from an impl with an unbounded `M`.
+package test;
+use logos.std.wql.wql;
+use logos.std.wql.source;
+use logos.lang.stream;
+use logos.lang.clone;
+use logos.mem.collections.vec;
+use logos.lang.option;
+use logos.lang.result;
+use logos.std.fmt;
+
+pub trait Keyed<K> {
+    type Keys: Iterator<Item = K>;
+    fn keys_ge(self: &Self, lo: K) -> Self::Keys;
+    fn keys_all(self: &Self) -> Self::Keys;
+    fn val(self: &Self, k: K) -> i64;
+}
+
+pub struct FakeKeys { xs: Vec<u64>, i: usize }
+impl Iterator for FakeKeys {
+    type Item = u64;
+    fn next(self: &mut FakeKeys) -> Option<u64> {
+        if self.i >= self.xs.len() { return Option::None; }
+        let k: u64 = self.xs.get(self.i); self.i = self.i + 1; return Option::Some(k);
+    }
+}
+pub struct Fake { xs: Vec<u64> }
+impl Keyed<u64> for Fake {
+    type Keys = FakeKeys;
+    fn keys_ge(self: &Fake, lo: u64) -> FakeKeys {
+        let mut v: Vec<u64> = Vec::new(); let mut i: usize = 0;
+        while i < self.xs.len() { if self.xs.get(i) >= lo { v.push(self.xs.get(i)); } i = i + 1; }
+        return FakeKeys { xs: v, i: 0 };
+    }
+    fn keys_all(self: &Fake) -> FakeKeys { return self.keys_ge(0u64); }
+    fn val(self: &Fake, k: u64) -> i64 { return (k as i64) * 10i64; }
+}
+
+pub struct Tbl<M> { m: M }
+pub struct Row<'a, M> { m: &'a M, k: u64 }
+impl<'a, M> Clone for Row<'a, M> { fn clone(self: &Row<'a, M>) -> Row<'a, M> { return Row { m: self.m, k: self.k }; } }
+impl<'a, M> Copy for Row<'a, M> { }
+impl<'a, M: Keyed<u64>> Row<'a, M> {
+    pub fn v(self: &Row<'a, M>) -> i64 { return self.m.val(self.k); }
+}
+pub struct TblRows<'a, M: Keyed<u64>> { m: &'a M, ks: M::Keys }
+impl<'a, M: Keyed<u64>> Iterator for TblRows<'a, M> {
+    type Item = (u64, Row<'a, M>);
+    fn next(self: &mut TblRows<'a, M>) -> Option<(u64, Row<'a, M>)> {
+        return match self.ks.next() {
+            Option::Some(k) => Option::Some((k, Row { m: self.m, k: k })),
+            Option::None => Option::None,
+        };
+    }
+}
+impl<'a, M: Keyed<u64>> OrderedBy<u64> for TblRows<'a, M> { }
+pub fn tbl_rows<'a, M: Keyed<u64>>(t: &'a Tbl<M>) -> TblRows<'a, M> { return TblRows { m: &t.m, ks: t.m.keys_all() }; }
+pub fn tbl_from<'a, M: Keyed<u64>>(t: &'a Tbl<M>, lo: u64) -> TblRows<'a, M> { return TblRows { m: &t.m, ks: t.m.keys_ge(lo) }; }
+impl<'a, M: Keyed<u64>> OrderedMapSource<u64, Row<'a, M>> for Tbl<M> {
+    rel entry = tbl_rows;
+    op entry.key ge = tbl_from exact;
+    order entry = key;
+}
+
+pub deem q(t: &Tbl<Fake>) { from t e where e.key >= 3 select (e.key, e.val) }
+
+fn main() -> i32 {
+    let mut xs: Vec<u64> = Vec::new(); let mut i: u64 = 1u64;
+    while i <= 5u64 { xs.push(i); i = i + 1u64; }
+    let t: Tbl<Fake> = Tbl { m: Fake { xs: xs } };
+    let r = q(&t).unwrap();
+    let mut j: usize = 0;
+    while j < r.len() { println!("{} {}", r.get(j).0, r.get(j).1.v()); j = j + 1; }
+    return 0i32;
+}

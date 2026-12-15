@@ -1,0 +1,46 @@
+// ADR 0047 R6a (D3): one callee resolver. `h(args)` and `(h)(args)` autoderef the callee
+// through `&`, `&mut`, Box, Rc and Arc alike; `Rc/Arc<dyn Fn>` drop; `as` into a `dyn Fn` object.
+package t;
+use logos.mem.boxed; use logos.std.fmt; use logos.lang.rc; use logos.mem.sync;
+struct S { n: i64 }
+impl S { fn k(&self) -> i64 { return self.n; } }
+impl Drop for S { fn drop(&mut self) { println!("drop S{}", self.n); } }
+fn g2<F: Fn(i64) -> i64>(t: F) -> i64 { return t(3); }
+fn gm<F: FnMut(i64) -> i64>(mut t: F) -> i64 { return t(4); }
+fn gr<F: Fn(i64) -> i64 + ?Sized>(f: &F) -> i64 { return f(5) + (f)(6); }
+fn main() {
+    let s1 = S { n: 1 };
+    let b: Box<dyn Fn(i64) -> i64> = Box::new(move |x: i64| -> i64 { return x + s1.k(); });
+    let rb = &b;
+    println!("{} {} {}", b(1), rb(2), (rb)(3));
+    println!("{}", g2(&b));
+    println!("{}", g2(&&b));
+    let s2 = S { n: 20 };
+    let c = move |x: i64| -> i64 { return x + s2.k(); };
+    let h: &(dyn Fn(i64) -> i64 + Send) = &c;
+    let hh = &h;
+    println!("{} {} {}", h(1), (h)(2), hh(3));
+    println!("{}", gr(&c));
+    let rc: Rc<dyn Fn(i64) -> i64> = Rc::new(move |x: i64| -> i64 { return x * 2; });
+    let rc2 = rc.clone();
+    println!("{} {}", rc(10), (rc2)(11));
+    drop(rc);
+    println!("{}", rc2(12));
+    let s3 = S { n: 300 };
+    let ar: Arc<dyn Fn(i64) -> i64> = Arc::new(move |x: i64| -> i64 { return x + s3.k(); });
+    println!("{}", ar(1));
+    let s4 = S { n: 4000 };
+    let rcast = Rc::new(move |x: i64| -> i64 { return x + s4.k(); }) as Rc<dyn Fn(i64) -> i64>;
+    println!("{}", rcast(1));
+    let c5 = move |x: i64| -> i64 { return x + 5; };
+    let hc = &c5 as &dyn Fn(i64) -> i64;
+    println!("{}", hc(1));
+    let mut acc = 0i64;
+    let mut m: Box<dyn FnMut(i64) -> i64> = Box::new(move |x: i64| -> i64 { acc = acc + x; return acc; });
+    let mr = &mut m;
+    println!("{} {}", mr(1), gm(mr));
+    let s6 = S { n: 6 };
+    let once: Box<dyn FnOnce(i64) -> i64> = Box::new(move |x: i64| -> i64 { return x + s6.k(); });
+    println!("{}", once(1));
+    println!("end");
+}

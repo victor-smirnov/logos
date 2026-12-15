@@ -53,6 +53,8 @@ inline constexpr NamedCode<uint8_t> MSG_DATA     {"MSG_DATA",     1};
 
 // ConnectionMetadata fields
 inline constexpr NamedCode<uint8_t> CHAN_BUF_SIZE{"CHAN_BUF_SIZE", 1};
+inline constexpr NamedCode<uint8_t> SCHEMAS{"SCHEMAS", 2};   // array of schema type documents (ADR 0065 W6)
+inline constexpr NamedCode<uint8_t> REFUSED{"REFUSED", 3};   // the server's refusal, one reason per line
 
 } // namespace keys
 
@@ -256,8 +258,10 @@ struct StreamMessage {
 // ---------------------------------------------------------------------------
 // ConnectionMetadata — exchanged during session negotiation.
 //
-// Wire format: TinyObjectMap root with field:
+// Wire format: TinyObjectMap root with fields:
 //   CHAN_BUF_SIZE (1) — uint64_t (channel buffer size in bytes)
+//   SCHEMAS (2)       — array of the sender's schema type documents (key 11, ADR 0065 W6)
+//   REFUSED (3)       — server only: why it refuses the client's schemas (it then closes)
 // ---------------------------------------------------------------------------
 
 struct ConnectionMetadata {
@@ -267,7 +271,7 @@ struct ConnectionMetadata {
     [[nodiscard]] static logos::expected<ConnectionMetadata> make(uint64_t buffer_size = 1024 * 1024) noexcept {
         ConnectionMetadata meta;
         LOGOS_TRY(meta.doc, logos::writ::make_doc());
-        LOGOS_TRY(auto tiny_raw, meta.doc.make_tiny_map(2));
+        LOGOS_TRY(auto tiny_raw, meta.doc.make_tiny_map(4));
         TinyMapView tiny(tiny_raw, meta.doc.holder());
         meta.doc.set_root(tiny.to_anyval());
         meta.map = tiny;

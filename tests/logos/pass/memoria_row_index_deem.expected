@@ -1,0 +1,2 @@
+unique: point, miss, a prefix that is not a value, ranges from and up to, in value order
+non-unique: every row in value order then insertion order, point, miss, ranges, joined with its table on the identity

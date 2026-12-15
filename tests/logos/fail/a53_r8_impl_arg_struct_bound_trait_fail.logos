@@ -1,0 +1,14 @@
+// ADR 0053 W6, the refusal half for a plain trait: `impl Clone` does not imply the struct's `T: Tr`,
+// whatever its hidden type implements (rustc 1.98.1: E0277 the trait bound `impl Clone: Tr` is not satisfied).
+package a53_r8_impl_arg_struct_bound_trait_fail;
+use logos.std.fmt;
+trait Tr { fn v(&self) -> i64; }
+struct A { n: i64 }
+impl Tr for A { fn v(&self) -> i64 { self.n } }
+impl Clone for A { fn clone(&self) -> A { A { n: self.n } } }
+struct HT<T: Tr> { t: T }
+fn mkt(k: i64) -> HT<impl Clone> { HT { t: A { n: k } } }
+fn main() {
+    let h = mkt(5);
+    println!("{}", h.t.n);
+}

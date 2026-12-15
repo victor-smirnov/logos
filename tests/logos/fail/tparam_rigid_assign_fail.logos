@@ -1,0 +1,6 @@
+// A type parameter is RIGID inside its own body at every depth of type arguments:
+// `Option<i64>` assigned to a local `Option<T>`. rustc 1.98.1: error[E0308]. Base admitted it and ran with garbage.
+package tparam_rigid_assign_fail;
+use logos.lang.iter;
+fn g<T>(v: Option<i64>, mut x: Option<T>) -> Option<T> { x = v; return x; }
+fn main() -> i32 { return 0; }

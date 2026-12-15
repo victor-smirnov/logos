@@ -132,13 +132,12 @@ fn main() -> i32 {
     // `el_wrap_ord_least`'s header records the measurement where the signed
     // seeds put `max`'s seed in the MIDDLE of a u64 column's order and `max`
     // over a single row of 5 answered 2^63. Typed cells make it trivial again.
-    if !eq(agg_acc_zero("i64"),      "0i64")                    { return 60i32; }
-    if !eq(agg_acc_zero("u64"),      "0u64")                    { return 61i32; }
-    if !eq(agg_acc_zero("f64"),      "0.0f64")                  { return 62i32; }
-    if !eq(agg_acc_least("i64"),     "-9223372036854775808i64")  { return 63i32; }
-    if !eq(agg_acc_least("u64"),     "0u64")                     { return 64i32; }
-    if !eq(agg_acc_greatest("i64"),  "9223372036854775807i64")   { return 65i32; }
-    if !eq(agg_acc_greatest("u64"),  "18446744073709551615u64")  { return 66i32; }
+    // The seed is a VALUE of the accumulator's order; its spelling as a literal
+    // of `acc` is the value antiquote's (quote_value_int_extremes).
+    if agg_acc_least("i64")    != -9223372036854775808i128 { return 63i32; }
+    if agg_acc_least("u64")    != 0i128                    { return 64i32; }
+    if agg_acc_greatest("i64") != 9223372036854775807i128  { return 65i32; }
+    if agg_acc_greatest("u64") != 18446744073709551615i128 { return 66i32; }
 
     // ── F. THE TWO OVERFLOW PREDICATES, AT THE FOUR SEPARATING VALUES ──────
     // 2^62 + 2^62 = 2^63: inside u64, outside i64. The FALSE POSITIVE.

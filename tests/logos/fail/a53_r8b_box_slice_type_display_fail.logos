@@ -1,0 +1,9 @@
+// ADR 0053 R8b: a diagnostic spells an owning slice `Box<[i64]>` as written, not `&[i64]` (its representation).
+// rustc 1.98.1: E0308, expected `i64`, found `Box<[i64]>`.
+package a53_r8b_box_slice_type_display_fail;
+use logos.std.fmt; use logos.lang.mem;
+fn main() {
+    let bs: Box<[i64]> = Box::new([1, 2, 3]);
+    let n: i64 = bs;
+    println!("{}", n);
+}

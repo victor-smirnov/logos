@@ -8,13 +8,13 @@ package refslot_reborrow_local_write;
 extern fn printf(fmt: *const u8, ...) -> i32;
 fn poke(s: &mut [i64; 2]) -> i64 {
     let q: &mut [i64; 2] = s;
-    q[0i64] = 77i64;
-    return q[0i64];
+    q[0] = 77i64;
+    return q[0];
 }
 fn main() -> i32 {
     let mut a: [i64; 2] = [1i64, 2i64];
     let k: i64 = poke(&mut a);
-    unsafe { printf("k=%ld a0=%ld\n".as_ptr(), k, a[0i64]); }
-    if a[0i64] != 77i64 { return 1i32; }
+    unsafe { printf("k=%ld a0=%ld\n".as_ptr(), k, a[0]); }
+    if a[0] != 77i64 { return 1i32; }
     return 0i32;
 }

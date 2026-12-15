@@ -44,10 +44,10 @@ fn cellG(c: bool) {
     pr("b=%ld ", b.n);
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     ps("H+ "); cellH(true);  ps("\n");
     ps("H- "); cellH(false); ps("\n");
     ps("G+ "); cellG(true);  ps("\n");
     ps("G- "); cellG(false); ps("\n");
     return 0;
-}
+} }

@@ -1,0 +1,8 @@
+// E0453: `#[allow(..)]` of a lint the module `forbid`s; the forbid holds (A19).
+// rustc 1.98.1 --edition 2024 under `#![deny(unused_must_use)]`: error[E0453]: allow(unused_must_use) incompatible
+// with previous forbid, at 6:9.
+#![forbid(unused_must_use)]
+package lint_forbid_overruled_fail;
+#[allow(unused_must_use)]
+fn f() -> i32 { return 1; }
+fn main() -> i32 { return f(); }

@@ -1,0 +1,4 @@
+// `let mut ZERO` cannot be a constant pattern: rustc E0530.
+package const_shadow_let_mut_fail;
+const ZERO: i32 = 0;
+fn main() -> i32 { let mut ZERO = 5; ZERO += 1; return ZERO; }

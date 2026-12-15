@@ -1,0 +1,14 @@
+exit: 0
+stdout:
+call 10
+call 10
+drop P 10
+22
+call_mut 20
+call_mut 21
+drop P 22
+45
+call_once 30
+drop P 30
+31
+end

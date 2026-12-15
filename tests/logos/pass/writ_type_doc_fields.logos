@@ -1,0 +1,82 @@
+// ADR 0060 R1: `<type:T>` in a Writ literal lowers to T's document (D1), read at run time through TypeDoc.
+// Every field is read for a builtin, `str`, a tuple, an alias, an array, a slice, a reference and a generic
+// struct. Kind, size and align are compared against the compile-time TypeH answers, which a hook emits as
+// `expect()`. The other values are expected by hand:
+//   names u64, str, (u64, i32), u64 (`<type:Gap>` with `type Gap = u64` names its target), [u32; 4], &[u8],
+//   &u64, Pair<u64, i32>; `str` unsized; the array len 4 with elem u32; the slice's elem u8; the reference's
+//   elem u64; the struct's args u64 and i32; the tuple's elem 0 is the SAME document as the u64 entry (one
+//   document per type in a literal, D3).
+// Each check has its own exit code; all hold -> exit 0.
+package writ_type_doc_fields;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+use logos.lang.writ.wstring;
+use logos.lang.writ.type_doc;
+use logos.lang.str;
+use logos.lang.writ.static_view;
+use logos.lang.writ.wstatic;
+use logos.mem.string;
+
+pub type Gap = u64;
+pub struct Pair<A, B> { pub a: A, pub b: B }
+
+// For each probed type: kind, size, align, as TypeH answers them at compile time.
+#[metaprog_handler("tdx")]
+fn tdx_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder() == (0 as *mut u8) { return; }
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    em.buf.push_str("pub fn expect() -> [u64; 24] { return [");
+    let names: [&str; 8] = ["u64", "str", "(u64, i32)", "Gap", "[u32; 4]", "&[u8]", "&u64", "Pair<u64, i32>"];
+    let mut i: usize = 0;
+    while i < 8 {
+        let h: TypeH = type_named(names[i], target_offset);
+        em.buf.push_u64(h.kind() as u64); em.buf.push_str("u64, ");
+        em.buf.push_u64(if h.is_unsized() { 0u64 } else { h.size() }); em.buf.push_str("u64, ");
+        em.buf.push_u64(if h.is_unsized() { 0u64 } else { h.align() }); em.buf.push_str("u64, ");
+        i = i + 1;
+    }
+    em.buf.push_str("]; }\n");
+    em.commit();
+    return;
+}
+
+#[tdx]
+pub struct Anchor { pub a: i64 }
+
+fn doc_at(v: WView2, k: &str) -> TypeDoc { return TypeDoc::of(v.map_get(v.root(), k)); }
+
+fn main() -> i32 {
+    let d: WritStatic = @{ "b": <type:u64>, "s": <type:str>, "t": <type:(u64, i32)>, "g": <type:Gap>,
+                         "a": <type:[u32; 4]>, "l": <type:&[u8]>, "r": <type:&u64>, "p": <type:Pair<u64, i32>> };
+    let r: WView2 = unsafe { wview2_from_ptr(d.as_ptr()) };
+    let keys: [&str; 8] = ["b", "s", "t", "g", "a", "l", "r", "p"];
+    let names: [&str; 8] = ["u64", "str", "(u64, i32)", "u64", "[u32; 4]", "&[u8]", "&u64", "writ_type_doc_fields.Pair<u64, i32>"];
+    let ex: [u64; 24] = expect();
+    let mut i: usize = 0;
+    while i < 8 {
+        let t: TypeDoc = doc_at(r, keys[i]);
+        if t.kind() as u64 != ex[3 * i] { return 10i32 + i as i32; }
+        if !str_eq(t.name(), names[i]) { return 20i32 + i as i32; }
+        if t.is_sized() && (t.size() != ex[3 * i + 1] || t.align() != ex[3 * i + 2]) { return 30i32 + i as i32; }
+        i = i + 1;
+    }
+    if doc_at(r, "s").is_sized() || !doc_at(r, "b").is_sized() { return 40i32; }
+    let t: TypeDoc = doc_at(r, "t");
+    if t.elem_count() != 2u64 || !str_eq(t.elem(1u64).name(), "i32") { return 41i32; }
+    if t.elem(0u64).v.raw() != doc_at(r, "b").v.raw() { return 42i32; }
+    if doc_at(r, "g").uid() != doc_at(r, "b").uid() { return 43i32; }
+    let a: TypeDoc = doc_at(r, "a");
+    if a.len() != 4u64 || a.elem_count() != 1u64 || !str_eq(a.elem(0u64).name(), "u32") { return 44i32; }
+    // `&[u8]` is a reference to `[u8]` (ADR 0055 D1), as `&u64` is to `u64`.
+    let ls: TypeDoc = doc_at(r, "l").elem(0u64);
+    if !str_eq(ls.name(), "[u8]") || !str_eq(ls.elem(0u64).name(), "u8") { return 45i32; }
+    if !str_eq(doc_at(r, "r").elem(0u64).name(), "u64") { return 46i32; }
+    let p: TypeDoc = doc_at(r, "p");
+    if p.arg_count() != 2u64 || !str_eq(p.arg(0u64).name(), "u64") || !str_eq(p.arg(1u64).name(), "i32") { return 47i32; }
+    if p.size() != 16u64 { return 48i32; }
+    return 0i32;
+}

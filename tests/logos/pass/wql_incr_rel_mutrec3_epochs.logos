@@ -1,11 +1,18 @@
-// ADVERSARIAL RE-VERIFICATION OF P3c — A **THREE**-MEMBER RECURSIVE SCC,
-// A DIFFERENT RULE PAIR, A DIFFERENT ORACLE, AND A DIFFERENT GRAPH.
+// ADVERSARIAL RE-VERIFICATION — A **THREE**-MEMBER RECURSIVE SCC, A DIFFERENT
+// RULE PAIR, A DIFFERENT ORACLE, AND A DIFFERENT GRAPH.
 //
-// The slice's own fixture runs a TWO-member odd/even SCC over a 3-cycle, checked
-// against a from-scratch alternating closure. Everything below shares NOTHING
-// with it: three members instead of two, residues mod 3 instead of a parity, a
-// product-graph BFS instead of a rule-shaped closure, and a graph with a DIAMOND
-// (two distinct paths of the same length) that the odd/even graph does not have.
+// Runs on the CIRCUIT (ADR 0033 I4: recursive rels by nested time). Ported from
+// the handle API (`<q>_incremental`/`_epoch`/`_snapshot`); each former epoch is
+// one `step` carrying the epoch's edge at weight +1, and the three members step
+// once per inner round, fed each other's deltas of the round before, to
+// quiescence inside the tick.
+//
+// The two-member fixture (`wql_incr_rel_mutrec_epochs`) runs an odd/even SCC
+// over a 3-cycle, checked against a from-scratch alternating closure. Everything
+// below shares NOTHING with it: three members instead of two, residues mod 3
+// instead of a parity, a product-graph BFS instead of a rule-shaped closure, and
+// a graph with a DIAMOND (two distinct paths of the same length) that the
+// odd/even graph does not have.
 //
 //     rel r1(a,b) :- es(a,b)          // a path a→b of length ≡ 1 (mod 3)
 //     rel r1(a,b) :- r0(a,c), es(c,b)
@@ -13,49 +20,63 @@
 //     rel r0(a,b) :- r2(a,c), es(c,b) // ≡ 0 (mod 3), length ≥ 3
 //
 // ONE SCC OF THREE MEMBERS. Registry order is r1, r2, r0 — deliberately NOT the
-// numeric order, because the driver takes the totals as POSITIONAL out-params in
-// registry order and all three row types are `(i64, i64)`, so a rotated binding
-// TYPECHECKS. Three members give six orderings, five of them wrong.
+// numeric order, and all three row types are `(i64, i64)`, so a rotated wiring
+// of the members' round feeds TYPECHECKS. Three members give six orderings,
+// five of them wrong.
 //
 // ── WITNESS: A PRODUCT-GRAPH BFS, WHICH IS NOT A DATALOG EVALUATOR ─────────
 // `prod_count(es, k, a)` = |{ b : some walk a→b of length ≥1 with length ≡ k }|,
 // computed by breadth-first search over the state space (node × Z/3) from
 // (a, 0), the start state expanded but never recorded so a cycle back to it is
-// counted. No rules, no deltas, no shadow set, no SCC, no stratification, no
-// alternation — a graph search over a product automaton. It cannot agree with a
-// wrong semi-naive rewriting by running the same fold.
+// counted. No rules, no deltas, no SCC, no stratification, no alternation — a
+// graph search over a product automaton. It cannot agree with a wrong
+// semi-naive rewriting by running the same fold.
 //
-// ── WHAT IS ASSERTED AT EVERY EPOCH ───────────────────────────────────────
+// ── WHAT IS ASSERTED AT EVERY TICK ────────────────────────────────────────
+//  · ⚠ THE WEIGHT, FIRST: the snapshot is a Z-set, and on the circuit `count()`
+//    sums the member's WEIGHTS — so a relation row derived TWICE (through two
+//    members or two paths) without the member's Distinct shows as a count of 2.
+//    Each member is the grouped one in exactly one query, so the SUM of the
+//    counts over all groups of `r<k>q` must equal the BFS's total row count of
+//    member r<k> (`prod_total`). E4 closes a DIAMOND — 1→2→3 and 1→4→3, two
+//    distinct length-2 paths — and r2(1,3) must sit at weight 1, not 2. Every
+//    snapshot row must also sit at weight exactly 1 (`unit_rows`);
 //  · every key 1..5 of every member — 5 is NEVER touched by any edge, so its
 //    answer is `-1` = the group is ABSENT, which is a different assertion from
 //    "present with 0";
 //  · the GROUP POPULATION of each member, derived from the table, so a fourth
 //    group nobody asked about is caught;
-//  · ⚠ THE RAW ROW COUNT OF ALL THREE `__tot_<m>` FIELDS BY NAME. This is the
-//    WEIGHT assertion and it is why the fixture reaches into the handle: the
-//    group state dedups downstream, so a relation row derived TWICE through two
-//    different members is invisible to `count()` but not to `|__tot_r*|`. E4
-//    closes a DIAMOND — 1→2→3 and 1→4→3, two distinct length-2 paths — and
-//    `|__tot_r2|` must be 1, not 2. It also pins the two members NOBODY FOLDS:
-//    each query folds one member, and the other two are maintained and read by
-//    nothing else in the tree.
-//  · the batch fn as a CONTROL that certifies nothing (same emitter).
+//  · the batch fn as a CONTROL that certifies nothing (same compiler).
 //
-// ── THE DATA. Seven epochs, one edge each, over nodes 1..4 (5 is a hole) ──
+// ── WHAT THE HANDLE API ASSERTED AND THE CIRCUIT CANNOT ─────────────────────
+//  · `|__tot_r1|`, `|__tot_r2|`, `|__tot_r0|` BY FIELD NAME in each handle,
+//    including the two members a handle maintains and folds nothing from (old
+//    codes 200-245): the circuit's member state is private, it has no such
+//    fields. The weight claim survives as the sum-of-counts check above, read
+//    through the query that groups each member; what is lost is reading an
+//    UNGROUPED member's state inside a circuit that does not group it.
+//  · `|__edb|` == the DISTINCT input count (old codes 19+10·e): the circuit's
+//    input is a multiset (D9) — E7's duplicate edge is held at weight 2 by
+//    design; the rel's set semantics is the member's Distinct, which E7's
+//    unchanged table still pins.
+//  · The measured control (shadow-set presence gate removed → exit 203) was an
+//    edit to the handle driver, which the circuit does not use.
+//
+// ── THE DATA. Seven ticks, one edge each, over nodes 1..4 (5 is a hole) ───
 //   E1 (1,2)  E2 (2,3)  E3 (1,4)  E4 (4,3) ← the DIAMOND
 //   E5 (3,1) ← closes the 3-cycle 1→2→3→1, so residue 0 becomes inhabited
 //   E6 (3,3) ← a SELF-LOOP: every residue saturates
-//   E7 (1,2) ← a DUPLICATE edge; nothing may move (a rel is a SET), and this is
-//              the epoch the `|__edb|` bound speaks at.
+//   E7 (1,2) ← a DUPLICATE edge; nothing may move (a rel is a SET): the tick's
+//              output delta must be EMPTY on all three circuits.
 //
 // ── THE ALTERNATION-DEPTH BLOCK ───────────────────────────────────────────
 // The chain 1→2→…→13 fed FROM THE TAIL. `r0(1,13)` is a walk of length 12: the
 // derivation is r1(1,2) → r2(1,3) → r0(1,4) → r1(1,5) → … → r0(1,13), ELEVEN
 // crossings between members, and the LAST edge fed must cascade all twelve
-// rounds in ONE epoch. Asserted only at the last prefix.
+// rounds in ONE tick. Asserted only at the last prefix.
 //
-// exit 0 = three witnesses agree with the table at all seven epochs for all
-// three members, the diamond carries weight 1, and the depth block answers.
+// exit 0 = the witnesses agree with the table at all seven ticks for all three
+// members, the diamond carries weight 1, and the depth block answers.
 package test;
 
 use logos.std.wql.wql;
@@ -64,11 +85,13 @@ use logos.lang.result;
 use logos.mem.string;
 use logos.lang.str;
 use logos.mem.collections.vec;
+use logos.mem.collections.zset;
+use logos.lang.option;
 
 struct E { pub a: i64, pub b: i64 }
 
 // THREE QUERIES OVER THE SAME THREE-MEMBER SCC — one per member, so every
-// positional out-param is the FOLDED one in exactly one of them.
+// member is the GROUPED one in exactly one of them.
 pub deem r1q(es: &[E]) {
     rel r1(a: i64, b: i64) {
         from es e select (e.a, e.b);
@@ -113,34 +136,34 @@ pub deem r0q(es: &[E]) {
 
 // ── THE ORACLE: BFS OVER (node × Z/3) ─────────────────────────────────────
 fn seen_add(s: &mut Vec<(i64, i64)>, n: i64, r: i64) -> bool {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < s.len() {
         let c: (i64, i64) = s.get(i);
         if c.0 == n && c.1 == r { return false; }
-        i = i + 1i64;
+        i = i + 1;
     }
     s.push((n, r));
     return true;
 }
 
 fn prod_reach(es: &[E], key: i64) -> Vec<(i64, i64)> {
-    let mut seen: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
-    let mut q: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
+    let mut seen: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
+    let mut q: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
     // The START state is expanded but NOT recorded: a walk of length 0 is not a
     // fact. A cycle that returns to (key, 0) records it then, which is exactly
     // `r0(key, key)`.
     q.push((key, 0i64));
-    let mut head: i64 = 0i64;
+    let mut head: usize = 0;
     while head < q.len() {
         let s: (i64, i64) = q.get(head);
-        head = head + 1i64;
-        let mut j: i64 = 0i64;
+        head = head + 1;
+        let mut j: usize = 0;
         while j < es.len() {
             if es[j].a == s.0 {
                 let nr: i64 = (s.1 + 1i64) % 3i64;
                 if seen_add(&mut seen, es[j].b, nr) { q.push((es[j].b, nr)); }
             }
-            j = j + 1i64;
+            j = j + 1;
         }
     }
     return seen;
@@ -150,10 +173,10 @@ fn prod_reach(es: &[E], key: i64) -> Vec<(i64, i64)> {
 fn prod_count(es: &[E], resid: i64, key: i64) -> i64 {
     let seen: Vec<(i64, i64)> = prod_reach(es, key);
     let mut n: i64 = 0i64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < seen.len() {
         if seen.get(i).1 == resid { n = n + 1i64; }
-        i = i + 1i64;
+        i = i + 1;
     }
     if n == 0i64 { return -1i64; }
     return n;
@@ -171,31 +194,78 @@ fn prod_total(es: &[E], resid: i64, maxn: i64) -> i64 {
     return t;
 }
 
-fn cnt_of(out: &Vec<(i64, i64)>, key: i64) -> i64 {
-    let mut i: i64 = 0i64;
-    while i < out.len() {
-        let r: (i64, i64) = out.get(i);
-        if r.0 == key { return r.1; }
-        i = i + 1i64;
+
+// Looked up by key: the snapshot is a Z-set and has no order. -1 = absent.
+fn cnt_of(out: &ZSet<(i64, i64)>, key: i64) -> i64 {
+    let mut it = out.iter();
+    loop {
+        match it.next() {
+            Option::Some(kw) => { if kw.0.0 == key { return kw.0.1; } }
+            Option::None => { break; }
+        }
     }
     return -1i64;
 }
 
+// Σ count over every group = the grouped member's rows WITH multiplicity.
+fn sum_counts(out: &ZSet<(i64, i64)>) -> i64 {
+    let mut t: i64 = 0i64;
+    let mut it = out.iter();
+    loop {
+        match it.next() {
+            Option::Some(kw) => { t = t + kw.0.1 * kw.1; }
+            Option::None => { break; }
+        }
+    }
+    return t;
+}
+
+// Every row of a set-valued group output sits at weight exactly 1.
+fn unit_rows(out: &ZSet<(i64, i64)>) -> bool {
+    let mut it = out.iter();
+    loop {
+        match it.next() {
+            Option::Some(kw) => { if kw.1 != 1i64 { return false; } }
+            Option::None => { break; }
+        }
+    }
+    return true;
+}
+
 fn edge(a: i64, b: i64) -> Vec<E> {
-    let mut v: Vec<E> = vec_new::<E>();
+    let mut v: Vec<E> = Vec::<E>::new();
     v.push(E { a: a, b: b });
     return v;
 }
 
+fn din1(d: &Vec<E>) -> R1qDeltaIn {
+    let mut x: R1qDeltaIn = R1qDeltaIn::new();
+    let mut i: usize = 0;
+    while i < d.len() { x.es.insert(r1q_row_es(&d.get(i)), 1i64); i = i + 1; }
+    return x;
+}
+fn din2(d: &Vec<E>) -> R2qDeltaIn {
+    let mut x: R2qDeltaIn = R2qDeltaIn::new();
+    let mut i: usize = 0;
+    while i < d.len() { x.es.insert(r2q_row_es(&d.get(i)), 1i64); i = i + 1; }
+    return x;
+}
+fn din0(d: &Vec<E>) -> R0qDeltaIn {
+    let mut x: R0qDeltaIn = R0qDeltaIn::new();
+    let mut i: usize = 0;
+    while i < d.len() { x.es.insert(r0q_row_es(&d.get(i)), 1i64); i = i + 1; }
+    return x;
+}
+
 fn main() -> i32 {
-    let mut h1: R1qIncr = r1q_incremental();
-    let mut h2: R2qIncr = r2q_incremental();
-    let mut h0: R0qIncr = r0q_incremental();
-    let mut acc: Vec<E> = vec_new::<E>();
+    let mut h1: R1qCircuit = R1qCircuit::new();
+    let mut h2: R2qCircuit = R2qCircuit::new();
+    let mut h0: R0qCircuit = R0qCircuit::new();
+    let mut acc: Vec<E> = Vec::<E>::new();
 
     let mut ei: i64 = 0i64;
     while ei < 7i64 {
-        let mut d: Vec<E> = vec_new::<E>();
+        let mut d: Vec<E> = Vec::<E>::new();
         if ei == 0i64 { d = edge(1i64, 2i64); }
         if ei == 1i64 { d = edge(2i64, 3i64); }
         if ei == 2i64 { d = edge(1i64, 4i64); }
@@ -203,66 +273,58 @@ fn main() -> i32 {
         if ei == 4i64 { d = edge(3i64, 1i64); }
         if ei == 5i64 { d = edge(3i64, 3i64); }
         if ei == 6i64 { d = edge(1i64, 2i64); }
+        // E7, the duplicate edge, must not move any output.
+        let still: bool = ei == 6i64;
 
-        match r1q_epoch(&mut h1, d.as_slice()) {
-            Result::Ok(_n) => { } Result::Err(_e) => { return 10i32 + (ei as i32) * 10i32; }
+        match h1.step(&din1(&d)) {
+            Result::Ok(od) => { if still && od.len() != 0 { return 19i32 + (ei as i32) * 10i32; } }
+            Result::Err(_e) => { return 10i32 + (ei as i32) * 10i32; }
         }
-        match r2q_epoch(&mut h2, d.as_slice()) {
-            Result::Ok(_n) => { } Result::Err(_e) => { return 11i32 + (ei as i32) * 10i32; }
+        match h2.step(&din2(&d)) {
+            Result::Ok(od) => { if still && od.len() != 0 { return 19i32 + (ei as i32) * 10i32; } }
+            Result::Err(_e) => { return 11i32 + (ei as i32) * 10i32; }
         }
-        match r0q_epoch(&mut h0, d.as_slice()) {
-            Result::Ok(_n) => { } Result::Err(_e) => { return 12i32 + (ei as i32) * 10i32; }
+        match h0.step(&din0(&d)) {
+            Result::Ok(od) => { if still && od.len() != 0 { return 19i32 + (ei as i32) * 10i32; } }
+            Result::Err(_e) => { return 12i32 + (ei as i32) * 10i32; }
         }
-        let mut ai: i64 = 0i64;
-        while ai < d.len() { acc.push(d.get(ai)); ai = ai + 1i64; }
+        let mut ai: usize = 0;
+        while ai < d.len() { acc.push(d.get(ai)); ai = ai + 1; }
 
-        let o1: Vec<(i64, i64)> = match r1q_snapshot(&h1) {
-            Result::Ok(v) => { v } Result::Err(_e) => { return 13i32 + (ei as i32) * 10i32; }
-        };
-        let o2: Vec<(i64, i64)> = match r2q_snapshot(&h2) {
-            Result::Ok(v) => { v } Result::Err(_e) => { return 14i32 + (ei as i32) * 10i32; }
-        };
-        let o0: Vec<(i64, i64)> = match r0q_snapshot(&h0) {
-            Result::Ok(v) => { v } Result::Err(_e) => { return 15i32 + (ei as i32) * 10i32; }
-        };
+        let o1: &ZSet<(i64, i64)> = h1.snapshot();
+        let o2: &ZSet<(i64, i64)> = h2.snapshot();
+        let o0: &ZSet<(i64, i64)> = h0.snapshot();
+        if !unit_rows(o1) { return 13i32 + (ei as i32) * 10i32; }
+        if !unit_rows(o2) { return 14i32 + (ei as i32) * 10i32; }
+        if !unit_rows(o0) { return 15i32 + (ei as i32) * 10i32; }
 
         // ══ THE WEIGHT ASSERTION FIRST, BEFORE ANY ANSWER ═════════════════
-        // ⚠ AHEAD OF THE COUNTS DELIBERATELY. `count()` is folded through the
-        // group state, which dedups downstream — a relation row derived TWICE is
-        // invisible to it in general. `|__tot_<m>|` is the ARTIFACT and it sees
-        // the multiplicity directly, so it is asked first and the answers are
-        // asked after. MEASURED: with the driver's shadow-set presence gate
-        // removed this reds at E2 on `__tot_r1` (exit 203) — where, with the
-        // counts asked first, the file reported a count instead (exit 121).
+        // ⚠ AHEAD OF THE PER-KEY COUNTS DELIBERATELY: a doubled relation row
+        // reports here, as a weight, rather than as whichever key it lands in.
         // ⚠ E4 closes a DIAMOND: 1→2→3 and 1→4→3 are two distinct length-2
-        // walks deriving the SAME row r2(1,3), so `|__tot_r2|` must read 1.
-        // ⚠ AND THIS IS THE ONLY PLACE THE UNFOLDED MEMBERS ARE READ AT ALL:
-        // `r1q`'s handle maintains `__tot_r2` and `__tot_r0` and folds neither.
+        // walks deriving the SAME row r2(1,3), which must carry weight 1.
         let t1: i64 = prod_total(acc.as_slice(), 1i64, 5i64);
         let t2: i64 = prod_total(acc.as_slice(), 2i64, 5i64);
         let t0: i64 = prod_total(acc.as_slice(), 0i64, 5i64);
-        if h1.__tot_r1.len() != t1 { return 200i32 + (ei as i32) * 3i32 + 0i32; }
-        if h1.__tot_r2.len() != t2 { return 200i32 + (ei as i32) * 3i32 + 1i32; }
-        if h1.__tot_r0.len() != t0 { return 200i32 + (ei as i32) * 3i32 + 2i32; }
-        if h2.__tot_r1.len() != t1 { return 225i32 + (ei as i32) * 3i32 + 0i32; }
-        if h2.__tot_r2.len() != t2 { return 225i32 + (ei as i32) * 3i32 + 1i32; }
-        if h0.__tot_r0.len() != t0 { return 225i32 + (ei as i32) * 3i32 + 2i32; }
+        if sum_counts(o1) != t1 { return 200i32 + (ei as i32) * 3i32 + 0i32; }
+        if sum_counts(o2) != t2 { return 200i32 + (ei as i32) * 3i32 + 1i32; }
+        if sum_counts(o0) != t0 { return 200i32 + (ei as i32) * 3i32 + 2i32; }
 
         // ── EVERY KEY 1..5 OF EVERY MEMBER against the BFS oracle ──────────
         let mut k: i64 = 1i64;
-        let mut pop1: i64 = 0i64;
-        let mut pop2: i64 = 0i64;
-        let mut pop0: i64 = 0i64;
+        let mut pop1: usize = 0;
+        let mut pop2: usize = 0;
+        let mut pop0: usize = 0;
         while k <= 5i64 {
             let w1: i64 = prod_count(acc.as_slice(), 1i64, k);
             let w2: i64 = prod_count(acc.as_slice(), 2i64, k);
             let w0: i64 = prod_count(acc.as_slice(), 0i64, k);
-            if cnt_of(&o1, k) != w1 { return 100i32 + (ei as i32) * 20i32 + (k as i32); }
-            if cnt_of(&o2, k) != w2 { return 105i32 + (ei as i32) * 20i32 + (k as i32); }
-            if cnt_of(&o0, k) != w0 { return 110i32 + (ei as i32) * 20i32 + (k as i32); }
-            if w1 > 0i64 { pop1 = pop1 + 1i64; }
-            if w2 > 0i64 { pop2 = pop2 + 1i64; }
-            if w0 > 0i64 { pop0 = pop0 + 1i64; }
+            if cnt_of(o1, k) != w1 { return 100i32 + (ei as i32) * 20i32 + (k as i32); }
+            if cnt_of(o2, k) != w2 { return 105i32 + (ei as i32) * 20i32 + (k as i32); }
+            if cnt_of(o0, k) != w0 { return 110i32 + (ei as i32) * 20i32 + (k as i32); }
+            if w1 > 0i64 { pop1 = pop1 + 1; }
+            if w2 > 0i64 { pop2 = pop2 + 1; }
+            if w0 > 0i64 { pop0 = pop0 + 1; }
             k = k + 1i64;
         }
         // ── GROUP POPULATION — a group nobody asked about is caught here ───
@@ -270,22 +332,7 @@ fn main() -> i32 {
         if o2.len() != pop2 { return 17i32 + (ei as i32) * 10i32; }
         if o0.len() != pop0 { return 18i32 + (ei as i32) * 10i32; }
 
-        // `__edb` is ONE for the whole SCC and holds the DISTINCT input.
-        let mut ue: i64 = 0i64;
-        let mut ux: i64 = 0i64;
-        while ux < acc.len() {
-            let mut dup: bool = false;
-            let mut uy: i64 = 0i64;
-            while uy < ux {
-                if acc.get(uy).a == acc.get(ux).a && acc.get(uy).b == acc.get(ux).b { dup = true; }
-                uy = uy + 1i64;
-            }
-            if !dup { ue = ue + 1i64; }
-            ux = ux + 1i64;
-        }
-        if h1.__edb.len() != ue { return 19i32 + (ei as i32) * 10i32; }
-
-        // ── THE BATCH CONTROL (same emitter — certifies nothing) ───────────
+        // ── THE BATCH CONTROL (same compiler — certifies nothing) ──────────
         let b1: Vec<(i64, i64)> = match r1q(acc.as_slice()) {
             Result::Ok(v) => { v } Result::Err(_e) => { return 90i32; }
         };
@@ -297,51 +344,48 @@ fn main() -> i32 {
     // ══ ALTERNATION DEPTH — THE CHAIN 1→…→13, FED FROM THE TAIL ═══════════
     // r0(1,13) is 12 rounds deep and crosses members eleven times. Asserted ONLY
     // at the last prefix so an early divergence cannot report first and mask it.
-    let mut c1: R1qIncr = r1q_incremental();
-    let mut c2: R2qIncr = r2q_incremental();
-    let mut c0: R0qIncr = r0q_incremental();
+    let mut c1: R1qCircuit = R1qCircuit::new();
+    let mut c2: R2qCircuit = R2qCircuit::new();
+    let mut c0: R0qCircuit = R0qCircuit::new();
     let mut src: i64 = 12i64;
     while src >= 1i64 {
-        match r1q_epoch(&mut c1, edge(src, src + 1i64).as_slice()) {
-            Result::Ok(_n) => { } Result::Err(_e) => { return 240i32; }
+        match c1.step(&din1(&edge(src, src + 1i64))) {
+            Result::Ok(_o) => { } Result::Err(_e) => { return 240i32; }
         }
-        match r2q_epoch(&mut c2, edge(src, src + 1i64).as_slice()) {
-            Result::Ok(_n) => { } Result::Err(_e) => { return 241i32; }
+        match c2.step(&din2(&edge(src, src + 1i64))) {
+            Result::Ok(_o) => { } Result::Err(_e) => { return 241i32; }
         }
-        match r0q_epoch(&mut c0, edge(src, src + 1i64).as_slice()) {
-            Result::Ok(_n) => { } Result::Err(_e) => { return 242i32; }
+        match c0.step(&din0(&edge(src, src + 1i64))) {
+            Result::Ok(_o) => { } Result::Err(_e) => { return 242i32; }
         }
         src = src - 1i64;
     }
-    let d1: Vec<(i64, i64)> = match r1q_snapshot(&c1) {
-        Result::Ok(v) => { v } Result::Err(_e) => { return 243i32; }
-    };
-    let d2: Vec<(i64, i64)> = match r2q_snapshot(&c2) {
-        Result::Ok(v) => { v } Result::Err(_e) => { return 244i32; }
-    };
-    let d0: Vec<(i64, i64)> = match r0q_snapshot(&c0) {
-        Result::Ok(v) => { v } Result::Err(_e) => { return 245i32; }
-    };
+    let d1: &ZSet<(i64, i64)> = c1.snapshot();
+    let d2: &ZSet<(i64, i64)> = c2.snapshot();
+    let d0: &ZSet<(i64, i64)> = c0.snapshot();
+    if !unit_rows(d1) { return 243i32; }
+    if !unit_rows(d2) { return 244i32; }
+    if !unit_rows(d0) { return 245i32; }
     // Group populations differ across the three members — 12 / 11 / 10 — so a
-    // ROTATED positional binding of the totals is caught here even though all
-    // three row types are identical.
-    if d1.len() != 12i64 { return 246i32; }
-    if d2.len() != 11i64 { return 247i32; }
-    if d0.len() != 10i64 { return 248i32; }
+    // ROTATED wiring of the members is caught here even though all three row
+    // types are identical.
+    if d1.len() != 12 { return 246i32; }
+    if d2.len() != 11 { return 247i32; }
+    if d0.len() != 10 { return 248i32; }
     // ⚠ THE DEPTH CELL. r0(1,13) needs the full 12-round cascade; without it
     // key 1 of r0 answers 3 instead of 4.
-    if cnt_of(&d0, 1i64) != 4i64  { return 250i32; }
-    if cnt_of(&d1, 1i64) != 4i64  { return 251i32; }
-    if cnt_of(&d2, 1i64) != 4i64  { return 252i32; }
-    if cnt_of(&d0, 3i64) != 3i64  { return 253i32; }
-    if cnt_of(&d1, 3i64) != 4i64  { return 254i32; }
-    if cnt_of(&d2, 3i64) != 3i64  { return 255i32; }
-    if cnt_of(&d0, 10i64) != 1i64 { return 226i32; }
-    if cnt_of(&d0, 11i64) != -1i64 { return 227i32; }
-    if cnt_of(&d1, 12i64) != 1i64 { return 228i32; }
-    if cnt_of(&d2, 12i64) != -1i64 { return 229i32; }
+    if cnt_of(d0, 1i64) != 4i64  { return 250i32; }
+    if cnt_of(d1, 1i64) != 4i64  { return 251i32; }
+    if cnt_of(d2, 1i64) != 4i64  { return 252i32; }
+    if cnt_of(d0, 3i64) != 3i64  { return 253i32; }
+    if cnt_of(d1, 3i64) != 4i64  { return 254i32; }
+    if cnt_of(d2, 3i64) != 3i64  { return 255i32; }
+    if cnt_of(d0, 10i64) != 1i64 { return 226i32; }
+    if cnt_of(d0, 11i64) != -1i64 { return 227i32; }
+    if cnt_of(d1, 12i64) != 1i64 { return 228i32; }
+    if cnt_of(d2, 12i64) != -1i64 { return 229i32; }
     // The INDEPENDENT witness at the deepest prefix.
-    let mut ch: Vec<E> = vec_new::<E>();
+    let mut ch: Vec<E> = Vec::<E>::new();
     let mut cs: i64 = 1i64;
     while cs <= 12i64 { ch.push(E { a: cs, b: cs + 1i64 }); cs = cs + 1i64; }
     if prod_count(ch.as_slice(), 0i64, 1i64) != 4i64 { return 230i32; }

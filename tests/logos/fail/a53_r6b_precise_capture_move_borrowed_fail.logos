@@ -1,0 +1,15 @@
+// ADR 0053 R6b: a closure holding `&a.v.n`, then a move of `a.v` (the captured place's ancestor) while the
+// closure lives: rustc 1.98.1 E0505.
+package a53_r6b_precise_capture_move_borrowed_fail;
+use logos.std.fmt; use logos.lang.mem; use logos.mem.collections.vec;
+struct D { n: i64 }
+impl Drop for D { fn drop(&mut self) { println!("drop D{}", self.n); } }
+struct Q { n: i64, d: D }
+struct P { u: i64, v: Q }
+fn main() {
+    let a = P { u: 1, v: Q { n: 2, d: D { n: 3 } } };
+    let c = || a.v.n + a.u;
+    let m = a.v;
+    println!("{}", c());
+    println!("{}", m.d.n);
+}

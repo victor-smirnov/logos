@@ -1,0 +1,6 @@
+exit: 0
+stdout:
+unsized 3 3 6
+ref impl 104 104
+mut dyn 12345
+rest None

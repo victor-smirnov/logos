@@ -1,0 +1,1 @@
+to use a constant of type `Point` in a pattern, `Point` must implement `PartialEq`

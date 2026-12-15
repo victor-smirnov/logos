@@ -14,10 +14,10 @@ fn eval(e: Expr) -> i32 {
         Expr::Dbl(v) => { return v * 2; }
     }
 }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: i32 = eval(Expr::Num(10));   // 10
     let b: i32 = eval(Expr::Neg(-5));   // 5
     let c: i32 = eval(Expr::Dbl(13));   // 26
     let d: i32 = eval(Expr::Num(1));    // 1
     return a + b + c + d;    // 10+5+26+1 = 42
-}
+} }

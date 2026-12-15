@@ -45,10 +45,10 @@ pub struct Plain { pub a: i32, }
 #[metaprog_handler("mhtq")]
 fn mhtq_hook(target_offset: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
     let item: WAny = view.node_at(target_offset);
     let name: SView = view.ast_node_name(item);
-    if name.len == (0 as u64) { return; }
+    if name.len() == (0 as u64) { return; }
 
     // ── THE QUESTION, ASKED FROM INSIDE A HANDLER ──────────────────────────
     let kw: i32    = if has_trait::<Marked, Clone>() { 1i32 } else { 0i32 };
@@ -77,7 +77,7 @@ fn mhtq_hook(target_offset: u32) -> () {
 #[mhtq]
 pub struct Anchor { pub z: i32, }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let m_kw: i32    = if has_trait::<Marked, Clone>() { 1i32 } else { 0i32 };
     let m_kwneg: i32 = if has_trait::<Plain, Clone>()  { 1i32 } else { 0i32 };
     let m_lit: i32   = if has_trait_of::<Clone>(type_of::<Marked>()) { 1i32 } else { 0i32 };
@@ -102,4 +102,4 @@ unsafe fn main() -> i32 {
     if h_kw()    != 1i32 { return 51; }
     if h_kwneg() != 0i32 { return 52; }
     return 0i32;
-}
+} }

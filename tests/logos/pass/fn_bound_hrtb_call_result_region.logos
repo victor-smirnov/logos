@@ -1,0 +1,7 @@
+// A call of `f: F` with `F: for<'b> Fn(&'b i64) -> &'b i64` instantiates 'b at the call,
+// here to `a`'s region 'x, so `f(a)` is `&'x i64` (closes squeue
+// fn_bound_hrtb_call_result_region_refused; sema refused it "variance mismatch —
+// expected &'x i64, got &'b i64"). rustc: exit 0.
+package fn_bound_hrtb_call_result_region;
+fn hrtb<'x, F: for<'b> Fn(&'b i64) -> &'b i64>(f: F, a: &'x i64) -> &'x i64 { f(a) }
+fn main() -> i32 { let p = 5i64; let r = hrtb(|z: &i64| -> &i64 { z }, &p); if *r == 5 { 0 } else { 1 } }

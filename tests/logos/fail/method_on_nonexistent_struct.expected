@@ -1,1 +1,1 @@
-method call: receiver is not a struct
+no method named `foo` found for type `i32` in the current scope (E0599)

@@ -22,14 +22,14 @@ container Ledger {
 
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let s1: Arc<dyn Snapshot> = store_fork_arc(&mut store);
-    let mut l = create_ctr::<typeof(Ledger)>(&s1, 1u64);
-    l.insert(1u64, 10u64);
-    s1.commit();
-    let s2: Arc<dyn Snapshot> = store_fork_arc(&mut store);
-    let mut l2 = open_ctr::<typeof(Ledger)>(&s2, 1u64);
-    l2.insert(1u64, 99u64);
-    let l1 = open_ctr::<typeof(Ledger)>(&s1, 1u64);
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut l = create_ctr::<typeof(Ledger)>(&s1, 1u64).unwrap();
+    l.insert(1u64, 10u64).unwrap();
+    s1.commit().unwrap();
+    let s2: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut l2 = open_ctr::<typeof(Ledger)>(&s2, 1u64).unwrap();
+    l2.insert(1u64, 99u64).unwrap();
+    let l1 = open_ctr::<typeof(Ledger)>(&s1, 1u64).unwrap();
     let fork_val: u64 = l2.get_or(1u64, 0u64);
     let committed_val: u64 = l1.get_or(1u64, 0u64);
     let mut m: String = String::new();

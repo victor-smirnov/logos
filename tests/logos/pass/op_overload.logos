@@ -6,7 +6,6 @@ trait Eq { fn eq(self: Self, rhs: Self) -> bool; }
 struct Vec2 { x: i32, y: i32, }
 
 impl Add for Vec2 {
-    type Output = Vec2;
     fn add(self: Vec2, rhs: Vec2) -> Vec2 {
         return Vec2 { x: self.x + rhs.x, y: self.y + rhs.y };
     }
@@ -18,7 +17,7 @@ impl Eq for Vec2 {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: Vec2 = Vec2 { x: 10, y: 20 };
     let b: Vec2 = Vec2 { x: 5, y: 7 };
     let c: Vec2 = a + b;
@@ -26,4 +25,4 @@ unsafe fn main() -> i32 {
         return c.x + c.y;
     }
     return 0;
-}
+} }

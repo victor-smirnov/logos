@@ -1,0 +1,52 @@
+// ADR 0033 I5 (User): the order-free `sum` / `avg` helpers, against an
+// INDEPENDENT oracle. The expected bits were computed with Python's
+// `float(Fraction(s, n))` (correctly rounded) and IEEE doubles, not with Logos.
+//
+// The first four `el_avg_q` rows are the point: for each, `(s as f64) / (n as f64)`
+// (two roundings, the old integer `avg`) answers the NEIGHBOURING double, so a
+// helper that rounds twice is red here. The `el_fsum_settle` group {0.3, 0.2, 0.1}
+// is in DESCENDING row order: row order sums to 0x3fe3333333333333, canonical
+// (ascending `f64_data_key`) order to 0x3fe3333333333334.
+package wql_el_avg_fsum_exact;
+
+use logos.lang.num.float;
+use logos.mem.collections.vec;
+use logos.std.wql.el;
+
+fn bits_is(x: f64, b: u64) -> bool { return f64_to_bits(x) == b; }
+
+fn main() -> i32 {
+    // exact rounding, once (row 1-4: double rounding answers the neighbour)
+    if !bits_is(el_avg_q(574733391551082240301i128, 3486784401i64), 0x4243305fcd41151bu64) { return 1; }
+    if !bits_is(el_avg_q(-38065952386726991690i128, 3486784401i64), 0xc20455bb0e66609au64) { return 2; }
+    if !bits_is(el_avg_q(-981764448294488940011i128, 7i64), 0xc41e698db4a2cba4u64) { return 3; }
+    if !bits_is(el_avg_q(-323008142259110898984i128, 10i64), 0xc3fc0438b66c3509u64) { return 4; }
+    // small exact values and the extremes
+    if !bits_is(el_avg_q(7i128, 2i64), 0x400c000000000000u64) { return 5; }
+    if !bits_is(el_avg_q(-7i128, 2i64), 0xc00c000000000000u64) { return 6; }
+    if !bits_is(el_avg_q(1i128, 3i64), 0x3fd5555555555555u64) { return 7; }
+    if !bits_is(el_avg_q(18446744073709551614i128, 2i64), 0x43e0000000000000u64) { return 8; }
+    if !bits_is(el_avg_q(-170141183460469231731687303715884105727i128 - 1i128, 1i64), 0xc7e0000000000000u64) { return 9; }
+    if !bits_is(el_avg_q(170141183460469231731687303715884105727i128, 1i64), 0x47e0000000000000u64) { return 10; }
+    if !bits_is(el_avg_q(1i128, 9223372036854775807i64), 0x3c00000000000000u64) { return 11; }
+    if !bits_is(el_avg_q(0i128, 3i64), 0u64) { return 12; }
+    if !bits_is(el_avg_qu(18446744073709551616u128, 4i64), 0x43d0000000000000u64) { return 13; }
+    if !bits_is(el_avg_qu(5u128, 1i64), 0x4014000000000000u64) { return 14; }
+    // canonical-order sums: group 0 {0.3, 0.2, 0.1} in descending row order,
+    // group 1 {4.0, -2.5}, group 2 {+inf, -inf} -> the canonical NaN
+    let mut cell: Vec<f64> = Vec::<f64>::new();
+    cell.push(0.0f64); cell.push(0.0f64); cell.push(0.0f64);
+    let mut vals: Vec<(i64, f64)> = Vec::<(i64, f64)>::new();
+    vals.push((0i64, 0.3f64)); vals.push((1i64, 4.0f64)); vals.push((0i64, 0.2f64));
+    vals.push((2i64, f64_from_bits(0x7FF0000000000000u64))); vals.push((1i64, -2.5f64));
+    vals.push((0i64, 0.1f64)); vals.push((2i64, f64_from_bits(0xFFF0000000000000u64)));
+    el_fsum_settle(&mut cell, &mut vals);
+    if !bits_is(cell.get(0), 0x3fe3333333333334u64) { return 20; }
+    if !bits_is(cell.get(1), 0x3ff8000000000000u64) { return 21; }
+    if !bits_is(cell.get(2), 0x7ff8000000000000u64) { return 22; }
+    // the key inverse: every class maps back to its canonical value
+    if !bits_is(el_f64_of_key(f64_data_key(-2.5f64)), f64_to_bits(-2.5f64)) { return 30; }
+    if !bits_is(el_f64_of_key(f64_data_key(-0.0f64)), 0u64) { return 31; }
+    if !bits_is(el_f64_of_key(f64_data_key(f64_from_bits(0xFFF8000000000001u64))), 0x7ff8000000000000u64) { return 32; }
+    return 0;
+}

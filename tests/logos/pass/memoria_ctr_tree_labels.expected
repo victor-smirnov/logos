@@ -1,0 +1,19 @@
+hand: labels [0, 10, 20, 30, 11, 12, 31] parents [0, 0, 0, 1, 1, 3]
+hand: find_child(0, 20) 2 find_child(1, 12) 5 find_child(0, 99) none
+hand: insert under 2 -> 6, labels [0, 10, 20, 30, 11, 12, 21, 31] parents [0, 0, 0, 1, 1, 2, 3]
+hand: remove 5, relabel 3: labels [0, 10, 20, 33, 11, 21, 31] parents [0, 0, 0, 1, 2, 3] check true
+hand: reopened labels [0, 10, 20, 33, 11, 21, 31]
+trie: nodes 262 found 300 check true
+trie: removed 119 nodes 120 found 85 check true
+diff: loaded nodes 2000 labels 973924247 parents 1805197547
+diff: op 500 nodes 2086 labels 1068089418 parents 2117667359
+diff: op 1000 nodes 2168 labels 1165996770 parents 2418638346
+diff: op 1500 nodes 2253 labels 1261093120 parents 2754144115
+diff: op 2000 nodes 2298 labels 1304939272 parents 2951135937
+diff: op 2500 nodes 2397 labels 1419371355 parents 3397485335
+diff: op 3000 nodes 2501 labels 1564728000 parents 3897793738
+diff: check true
+store: fork [5, 60, 7, 8] parent [5, 6, 7]
+store: reverted [5, 6, 7] check true
+store: created in the fork, reverted: nodes 0, then [0, 3] check true
+store: containers 4 -> 2

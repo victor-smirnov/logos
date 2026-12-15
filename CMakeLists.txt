@@ -14,7 +14,7 @@ cmake_minimum_required(VERSION 3.28)
 # not and owe no bump). Authorised: the library API has no users outside Logos.
 # `scripts/abi-check.sh`'s BUMP GATE compares MAJOR.MINOR against the base ref,
 # so the MINOR is what has to move.
-project(logos VERSION 0.78.0 LANGUAGES CXX C ASM)
+project(logos VERSION 0.197.0 LANGUAGES CXX C ASM)
 
 # ── Version & parallel-install slot ──────────────────────────────────────
 # Single source of truth: project(VERSION) above + the pre-release marker
@@ -244,6 +244,15 @@ endif()
 if(NOT DEFINED LOGOS_LLVM_MAJOR AND LOGOS_LLVM_DIR MATCHES "llvm-([0-9]+)")
     set(LOGOS_LLVM_MAJOR "${CMAKE_MATCH_1}")
 endif()
+# An explicit LOGOS_LLVM_DIR names the toolchain: its MLIR and Clang packages are
+# the siblings, never whatever series the system search path finds first.
+foreach(_pkg MLIR CLANG)
+    string(TOLOWER "${_pkg}" _sub)
+    if(NOT LOGOS_${_pkg}_DIR AND EXISTS "${LOGOS_LLVM_DIR}/../${_sub}")
+        get_filename_component(_sib "${LOGOS_LLVM_DIR}/../${_sub}" ABSOLUTE)
+        set(LOGOS_${_pkg}_DIR "${_sib}" CACHE PATH "" FORCE)
+    endif()
+endforeach()
 
 # ── System module path (bin-relative, baked into logosc) ─────────────────
 #
@@ -255,7 +264,40 @@ endif()
 set(LOGOS_LIB_RELDIR "lib/logos" CACHE STRING
     "Path under install prefix (and mirrored in build tree) for the Logos system module library")
 set(LOGOS_BUILD_LIB_DIR ${CMAKE_BINARY_DIR}/${LOGOS_LIB_RELDIR})
+# The stdlib layer archives as FILES: a command that compiles against them lists
+# this in DEPENDS. The `stdlib_binary` target only orders the build; after a
+# stdlib edit it does not rebuild a dependent, which the digest check (ADR 0046
+# D4) then refuses.
+# ADR 0050: every member module of the stdlib groups (lang, mem, lcm, std),
+# lowest first; a group's members are listed in stdlib/<g>/logos.group.
+set(LOGOS_STDLIB_MODULES lang mem-core mem-bt mem-wql lcm-rt lcm-canon std)
+# ADR 0051 D8: scripts/build-jobserver.sh runs this build under one token pool
+# (`logosc --jobserver`). Only a ninja >= 1.13 is a client of it, so this says which
+# bound that build gets: (A) ninja's edges and logosc's threads, or (B) the threads only.
+if(CMAKE_GENERATOR MATCHES "Ninja")
+    execute_process(COMMAND ${CMAKE_MAKE_PROGRAM} --version OUTPUT_VARIABLE _logos_ninja_v
+                    OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    if(_logos_ninja_v VERSION_GREATER_EQUAL 1.13)
+        message(STATUS "logos: jobserver (A): ninja ${_logos_ninja_v} is a client; "
+                       "under scripts/build-jobserver.sh one pool bounds ninja's edges and logosc's threads")
+    else()
+        message(STATUS "logos: jobserver (B): ninja ${_logos_ninja_v} is not a client (needs >= 1.13); "
+                       "under scripts/build-jobserver.sh the pool bounds logosc's threads, not ninja's edges")
+    endif()
+endif()
+set(LOGOS_STDLIB_ARCHIVES "")
+foreach(m ${LOGOS_STDLIB_MODULES})
+    list(APPEND LOGOS_STDLIB_ARCHIVES ${LOGOS_BUILD_LIB_DIR}/liblogos-${m}.a)
+endforeach()
 file(MAKE_DIRECTORY ${LOGOS_BUILD_LIB_DIR})
+# An archive of a module that no longer exists would still be linked by a
+# `liblogos-*.a` glob and scanned as part of the stdlib dir.
+file(GLOB _logos_lib_archives ${LOGOS_BUILD_LIB_DIR}/liblogos-*.a)
+foreach(a ${_logos_lib_archives})
+    if(NOT a IN_LIST LOGOS_STDLIB_ARCHIVES)
+        file(REMOVE ${a})
+    endif()
+endforeach()
 
 # Find dependencies. PkgConfig is used by sub-targets (reactor/hrpc) which
 # re-`find_package` it themselves; the SQLite3 dependency was dropped together
@@ -352,10 +394,9 @@ option(LOGOS_INSTALL_UNVERSIONED_SYMLINK
 # Real binary + stdlib into the versioned tree.
 install(TARGETS logosc RUNTIME DESTINATION ${LOGOS_TREE_RELDIR}/bin)
 install(FILES
-    ${LOGOS_BUILD_LIB_DIR}/liblogos-lang.a
-    ${LOGOS_BUILD_LIB_DIR}/liblogos-mem.a
-    ${LOGOS_BUILD_LIB_DIR}/liblogos-lcm.a
-    ${LOGOS_BUILD_LIB_DIR}/liblogos-std.a
+    ${LOGOS_STDLIB_ARCHIVES}
+    ${LOGOS_BUILD_LIB_DIR}/logos-mem.group
+    ${LOGOS_BUILD_LIB_DIR}/logos-lcm.group
     ${LOGOS_BUILD_LIB_DIR}/liblstdlib_fibers.a
     ${LOGOS_BUILD_LIB_DIR}/liblstdlib_rt.a
     DESTINATION ${LOGOS_TREE_RELDIR}/lib)
@@ -406,6 +447,9 @@ install(PROGRAMS tools/gdb/logos-gdb tools/gdb/logos-lldb
 # always tracks the selected logosc, and finds its sibling logosc via /proc/self/exe.
 install(PROGRAMS ${CMAKE_BINARY_DIR}/bin/lforge DESTINATION ${LOGOS_TREE_RELDIR}/bin)
 
+# Writ/C++ as an installed library with a CMake package (ADR 0062 R8).
+include(cmake/LogosWritPackage.cmake)
+
 # Versioned PATH symlink bin/logosc-<SLOT> -> ../lib/logos/<SLOT>/bin/logosc.
 # Staged as a real symlink + install(DIRECTORY) so it is TRACKED by BOTH CPack
 # generators (install(CODE) symlinks are invisible to CPack RPM's %files).
@@ -449,10 +493,7 @@ add_custom_target(logos-abi
     COMMAND $<TARGET_FILE:logosc> --emit-abi -L ${LOGOS_BUILD_LIB_DIR}
             -o ${CMAKE_SOURCE_DIR}/abi/logos.abi
     DEPENDS logosc
-            ${LOGOS_BUILD_LIB_DIR}/liblogos-lang.a
-            ${LOGOS_BUILD_LIB_DIR}/liblogos-mem.a
-            ${LOGOS_BUILD_LIB_DIR}/liblogos-lcm.a
-            ${LOGOS_BUILD_LIB_DIR}/liblogos-std.a
+            ${LOGOS_STDLIB_ARCHIVES}
     COMMENT "Regenerating abi/logos.abi (ABI spec)"
     VERBATIM)
 

@@ -1,0 +1,51 @@
+// ADR 0060 R9: a unit compiled `-C rtti=off` (lt: the `_nortti` suffix) registers no type document and its
+// vtables carry none (slot −1 is null; precedent C++ -fno-rtti, per unit). A `dyn` built here answers a null
+// `Type` from type_of_val; dispatch through its vtable is unchanged. What the program names explicitly stays:
+// `type_of::<T>()` is still T's document, and a sized `&T` still answers it. Writ's run-time dispatch tables
+// (`#[tag_dispatch]`, type code -> impl) do not depend on the general RTTI and still answer.
+// Expected by hand: every check holds -> exit 0. Each check has its own code (1..7). Control: compiled
+// without the flag, checks 2 and 3 fail.
+package rtti_off_nortti;
+use logos.std.compiler.metaprog;
+use logos.lang.rtti;
+use logos.lang.str;
+use logos.lang.writ.anyval;
+use logos.mem.writ.tag_system;
+
+extern fn malloc(size: i64) -> *mut u8;
+extern fn free(ptr: *mut u8);
+
+pub trait Shape { fn area(&self) -> i64; }
+pub struct Sq { pub s: i64 }
+impl Shape for Sq { fn area(&self) -> i64 { return self.s * self.s; } }
+
+#[tag_dispatch(DataTypeTagSystem)]
+pub trait Describe { unsafe fn describe(self: *const Self) -> i32; }
+#[datatype] struct Imp { v: i32 }
+impl Describe for Imp { unsafe fn describe(self: *const Imp) -> i32 { return self.v + 1; } }
+extern fn __logos_dispatch_lookup__DataTypeTagSystem__Describe__describe(code: u64) -> *const u8;
+
+fn main() -> i32 {
+    let t: Type = type_of::<Sq>();
+    if !t.is_some() || !str_eq(t.name(), "rtti_off_nortti.Sq") { return 1i32; }
+    if type_by_uid(t.uid()).is_some() { return 2i32; }              // nothing registered
+    let a: Sq = Sq { s: 3i64 };
+    let s: &dyn Shape = &a;
+    if type_of_val(s).is_some() { return 3i32; }                    // the vtable carries no document
+    if s.area() != 9i64 { return 4i32; }
+    if type_of_val(&a).uid() != t.uid() { return 5i32; }            // sized: type_of::<T>()
+    unsafe {
+        let tc: u64 = type_code_of::<Imp>();
+        let f_raw: *const u8 = __logos_dispatch_lookup__DataTypeTagSystem__Describe__describe(tc);
+        if f_raw == (0 as *const u8) { return 6i32; }
+        let buf: *mut u8 = malloc(64);
+        let obj: *mut Imp = (buf as i64 + 16) as *mut Imp;
+        write_tag(obj as *mut u8, tc);
+        obj.v = 41;
+        let f: fn(*const u8) -> i32 = f_raw as fn(*const u8) -> i32;
+        let got: i32 = f(obj as *const u8);
+        free(buf);
+        if got != 42 { return 7i32; }
+    }
+    return 0i32;
+}

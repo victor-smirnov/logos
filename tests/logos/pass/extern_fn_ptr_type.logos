@@ -1,13 +1,13 @@
 // T2-23: `extern "ABI" fn(...) -> R` function-pointer TYPE (the C-callback
 // shape) now parses and resolves to a callable fn-pointer. On the x86-64 SysV
 // target the C calling convention IS the default, so the ABI is functionally
-// transparent here; it parses + type-checks + dispatches. (A distinct extern-ABI
-// fn-pointer TYPE identity and non-default calling-convention threading are a
-// noted follow-up.)
+// transparent here; it parses + type-checks + dispatches. The ABI is part of the
+// type, as Rust's: the callbacks are `extern "C" fn` items (a Rust-ABI item is
+// refused, fail/fn_item_abi_rust_to_c_fail).
 package test.extern_fn_ptr_type;
 
-fn add(a: i32, b: i32) -> i32 { return a + b; }
-fn noop() {}
+extern "C" fn add(a: i32, b: i32) -> i32 { return a + b; }
+extern "C" fn noop() {}
 
 // extern-fn-ptr as a parameter type
 fn apply(f: extern "C" fn(i32, i32) -> i32, a: i32, b: i32) -> i32 { return f(a, b); }

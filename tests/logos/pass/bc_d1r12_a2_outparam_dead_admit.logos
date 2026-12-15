@@ -23,7 +23,7 @@ fn main() -> i64 {
     let mut ws: Vec<B> = Vec::new();
     let mut t: T = T { x: &mut ws };
     wire(&mut t, &mut vs);
-    let n: i64 = t.x.len();
+    let n: usize = t.x.len();
     c.bump();                        // must be ADMITTED
-    return c.v + n;
+    return c.v + n as i64;
 }

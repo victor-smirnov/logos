@@ -1,0 +1,1 @@
+lint_forbid_group_member_fail.logos:5:53: error [#![allow]]: allow(unused) incompatible with previous forbid (E0453)

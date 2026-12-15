@@ -7,7 +7,7 @@ unsafe fn inc(p: *mut i32) -> bool {
     return true;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut x: i32 = 0;
     let p: *mut i32 = &mut x;
     // With correct short-circuit: LHS=false → RHS not called → x stays 0
@@ -19,4 +19,4 @@ unsafe fn main() -> i32 {
         return 42;  // RHS was correctly skipped
     }
     return 0;       // RHS was wrongly evaluated
-}
+} }

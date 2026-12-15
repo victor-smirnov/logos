@@ -1,5 +1,5 @@
 // <Varchar[,AnyVal]>{...} is the ObjectMap spelled with a key type (writ).
-package writ_typed_map_default_materialize;
+package writ_typed_map_default_materialize; use logos.lang.ops;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
 use logos.lang.writ.wmap;
@@ -8,7 +8,7 @@ use logos.mem.writ.parser;
 use logos.lang.rc;
 use logos.lang.str;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let rc: Rc<Writ> = writ_rc(8192);
     let h: &Writ = rc.deref();
 
@@ -23,4 +23,4 @@ unsafe fn main() -> i32 {
     let mm2: &WMap<WString, WAny> = &*(m2.resolve() as *const WMap<WString, WAny>);
     if mm2.get("x").as_i64() != 7i64 { return 5; }
     return 0;
-}
+} }

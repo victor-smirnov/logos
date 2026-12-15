@@ -11,17 +11,19 @@
 // A red here is NOT this fixture's fault; it means the #78 repair did not
 // distinguish "the borrow came from the caller" from "the borrow came from the
 // callee's own frame".
+// The holder names its region: with a field declared `&'static` the store of a
+// parameter's borrow is refused, as rustc does (bc_static_place_store_field_refused_fail).
 package bc_esc_holder_outparam_param_borrow_admit;
 use logos.mem.string;
 
-pub struct W { pub v: &'static str }
+pub struct W<'a> { pub v: &'a str }
 
-pub fn ok(s: &str, out: &mut W) { out.v = s; }
+pub fn ok<'a>(s: &'a str, out: &mut W<'a>) { out.v = s; }
 
 fn main() -> i32 {
     let o: String = String::from("hello");
-    let mut w: W = W { v: "" };
+    let mut w: W<'_> = W { v: "" };
     ok(o.as_str(), &mut w);
-    if w.v.len() == 5i64 { return 0i32; }
+    if w.v.len() == 5 { return 0i32; }
     return 1i32;
 }

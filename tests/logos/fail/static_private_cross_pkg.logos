@@ -1,0 +1,4 @@
+package static_private_cross_pkg;
+// A static without `pub` is not in scope in another package (Rust E0425).
+use myvis;
+fn main() -> i32 { HIDDEN }

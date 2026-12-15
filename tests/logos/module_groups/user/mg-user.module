@@ -1,0 +1,6 @@
+module mg-user
+id mg_user_fixture
+version 0.1
+root tests/logos/module_groups/user/
+tier lang
+depends mg

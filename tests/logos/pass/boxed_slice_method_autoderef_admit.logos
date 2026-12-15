@@ -1,0 +1,38 @@
+// A `Box<str>` / `Box<[T]>` receiver walks rustc's autoderef chain like any other: its own
+// impls (inherent and trait, by value / `&` / `&mut`) at the box step, then `str` / `[T]`'s.
+// `(*b).m()` starts at `str` / `[T]`. Every line is rustc 1.98.1's output.
+package boxed_slice_method_autoderef_admit;
+use logos.lang.ops;
+use logos.mem.string;
+use logos.std.fmt;
+trait Tag { fn tag(&self) -> i32; }
+impl Tag for str { fn tag(&self) -> i32 { return 3; } }
+impl Tag for Box<str> { fn tag(&self) -> i32 { return 8; } }
+trait Width { fn width(&self) -> i32; }
+impl Width for Box<str> { fn width(&self) -> i32 { return self.len() as i32 * 10; } }
+trait Eat { fn eat(self) -> i32; }
+impl Eat for Box<str> { fn eat(self) -> i32 { return self.len() as i32 + 1; } }
+impl Eat for Box<[i64]> { fn eat(self) -> i32 { return self.len() as i32 + 5; } }
+trait Poke { fn poke(&mut self) -> i32; }
+impl Poke for str { fn poke(&mut self) -> i32 { return self.len() as i32 + 100; } }
+trait Kind { fn kind(&self) -> i32; }
+impl<X> Kind for [X] { fn kind(&self) -> i32 { return 9; } }
+impl<X> Kind for Box<[X]> { fn kind(&self) -> i32 { return 4; } }
+trait Only { fn only(&self) -> i32; }
+impl<X> Only for [X] { fn only(&self) -> i32 { return self.len() as i32; } }
+fn main() -> i32 {
+    let b: Box<str> = String::from("abc").into_boxed_str();
+    println!("{} {} {} {}", b.tag(), (*b).tag(), b.width(), (&b).width());
+    let mut m: Box<str> = String::from("xy").into_boxed_str();
+    println!("{}", m.poke());
+    let mut v: Box<[i64]> = vec![3i64, 1, 2].into_boxed_slice();
+    (*v).sort();
+    println!("{} {} {} {} {}", v.kind(), (*v).kind(), v.only(), v[0], v[2]);
+    println!("{} {}", v.eat(), b.clone_len());
+    let s: String = m.into();
+    let t: String = String::from("q").into_boxed_str().into_string();
+    println!("{} {}", s, t);
+    return 0;
+}
+trait CloneLen { fn clone_len(self) -> i32; }
+impl CloneLen for Box<str> { fn clone_len(self) -> i32 { return self.eat(); } }

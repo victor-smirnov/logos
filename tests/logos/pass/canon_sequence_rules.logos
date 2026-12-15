@@ -1,0 +1,58 @@
+// canon_sequence_rules — ADR 0048 R6.1: the searchable symbol sequence by
+// inference. A `kind sequence` declaration with `alphabet σ` desugars to the
+// HIR words positional and alphabet(sym, σ); one rule derives the rest. The
+// expected text was written from the R6.1 rule before the code ran:
+//   * the implicit measure is counts(sym) = count^σ (the Counts instance,
+//     a commutative ordered group), never the plain count;
+//   * the searches are seek (by position, over the counts' total), rank and
+//     select, all over counts(sym), each one monotone descent;
+//   * the symbol column encodes as ssrle, not fse;
+//   * LIR: the family assembles as ssrle_seq with no key; the leaf is one
+//     SSRLE stream over σ (kernel ssrle<σ>), the branch σ counts per child
+//     (kernel cnt<σ>) and its child, both splitting as BTFL does;
+//   * the CFG names the kind and σ.
+// The declaration `Dna` below goes through the compiler and Canon's verdicts.
+package test;
+
+use logos.lang.writ.anyval;
+use logos.lang.writ.static_view;
+use logos.lang.writ.wstatic;
+use logos.lcm.canon.spec;
+use logos.lcm.canon.canon;
+use logos.lcm.canon.hir;
+use logos.lcm.canon.mir;
+use logos.lcm.canon.lir;
+use logos.lcm.canon.container_item;
+use logos.lang.writ.container;
+use logos.lang.result;
+use logos.mem.string;
+use logos.std.io;
+
+container Dna {
+    kind sequence;
+    entry { sym: u8 }
+    alphabet 4;
+}
+
+
+// ADR 0060 D4: a spec literal's document.
+fn sd(d: WritStatic) -> WAny { return unsafe { wview2_from_ptr(d.as_ptr()) }.root(); }
+
+fn show(name: &str, spec: WAny) {
+    let facts: Writ = container_facts(name, spec);
+    match hir_derive(&facts) {
+        Result::Ok(d) => { print_string(&hir_print(name, &facts, &d)); }
+        Result::Err(e) => { print_string(&e); print("\n"); }
+    }
+    let verd: Writ = canon_verdicts(&facts);
+    let mir: Writ = mir_of(name, spec, WAny::null(), &verd);
+    print_string(&mir_print(&mir));
+    print_string(&lir_print(&lir_of(&mir, "fast", true, 4096i64, 2048i64)));
+}
+
+fn main() -> i32 {
+    show("Dna", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "sequence", "entry": [{ "name": "sym", "type": <type:u8> }], "measures": "", "pkg": "p", "alphabet": "4" }));
+    show("Bits", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "sequence", "entry": [{ "name": "b", "type": <type:u8> }], "measures": "", "pkg": "p", "alphabet": "2" }));
+    show("Bytes", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "sequence", "entry": [{ "name": "c", "type": <type:u16> }], "measures": "", "pkg": "p", "alphabet": "256" }));
+    return 0i32;
+}

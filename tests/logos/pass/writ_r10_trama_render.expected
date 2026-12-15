@@ -1,0 +1,31 @@
+exit: 0
+stdout:
+[receipt1] === ACME ===
+Bolt x4 @ 0.25 = 1
+Washer x12 @ 0.1 = 1.2000000000000002
+Nut x8 @ 1.5 = 12
+total: 120 (vip)
+shipping: free note: fragile
+[receipt2] === BOB'S ===
+A x1 @ 10 = 10
+B x0 @ 2.75 = 0
+C x3 @ 0.3 = 0.8999999999999999
+total: 60
+shipping: flat
+[arith] 11 3 1 -7 15 gt true true 0.25 1.75 0.30000000000000004 0.06666666666666667 100000 0.125 6 15 2 56 3 1024 2 5 3.5
+[words] [hello-World] 5 world HELLO true true [ell] [llo] [] 2 42 empty t [a	bAé\😀]
+[scopes] 70;71-,72-,73+,75+,71
+[texts] a{b}c ` d\e {lone} { hello }
+  lines  trimmed  kept
+xWorldy "q"
+[indexed] Bolt 16 Washer Nut
+[ixnums] 5 4
+[ixpast] error: Index
+[ixneg] error: Index
+[overflow] error: Overflow
+[divzero] error: DivByZero
+[remzero] error: DivByZero
+[negmin] error: Overflow
+[badnum] error: Parse
+[bigpow] error: Overflow
+[shift] error: Overflow

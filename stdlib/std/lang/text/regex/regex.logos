@@ -32,7 +32,7 @@ pub struct Regex {
 
 /// Compiles pattern `p` into a `Regex` that borrows `p`'s bytes; `p` must outlive it.
 pub fn compile(p: &str) -> Regex {
-    unsafe { return Regex { pat: p.as_ptr(), plen: p.len() }; }
+    unsafe { return Regex { pat: p.as_ptr(), plen: p.len() as i64 }; }
 }
 
 // ── Atom helpers ──────────────────────────────────────────────────────────
@@ -227,7 +227,7 @@ unsafe fn match_star(pat: *const u8, plen: i64, atom_pi: i64, alen: i64,
 /// Returns `true` if `re` matches anywhere in `s`; `^` anchors to start, `$` to end.
 pub fn is_match(re: &Regex, s: &str) -> bool {
     unsafe {
-        let slen: i64 = s.len();
+        let slen: i64 = s.len() as i64;
         let sp:   *const u8 = s.as_ptr();
         if re.plen > 0 as i64 && re.pat[0] == 94 as u8 {  // '^'
             return match_here(re.pat, re.plen, 1 as i64, sp, slen, 0 as i64);
@@ -244,7 +244,7 @@ pub fn is_match(re: &Regex, s: &str) -> bool {
 /// Returns the byte index of the first match in `s`, or `-1` if none.
 pub fn find(re: &Regex, s: &str) -> i64 {
     unsafe {
-        let slen: i64 = s.len();
+        let slen: i64 = s.len() as i64;
         let sp:   *const u8 = s.as_ptr();
         if re.plen > 0 as i64 && re.pat[0] == 94 as u8 {
             if match_here(re.pat, re.plen, 1 as i64, sp, slen, 0 as i64) { return 0 as i64; }

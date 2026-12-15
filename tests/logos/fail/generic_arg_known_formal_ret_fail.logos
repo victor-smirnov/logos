@@ -1,0 +1,16 @@
+// `|| -> &mut i64 { return id(q); }`: the closure's return type fixes `T`, so the captured `q` is reborrowed, and the reborrow may not leave the FnMut body.
+// rustc 1.98.1 --edition 2024: error: captured variable cannot escape `FnMut` closure body. Battery of squeue generic_arg_return_hint_reborrow_admitted.
+package generic_arg_known_formal_ret_fail;
+use logos.std.fmt;
+fn id<T>(t: T) -> T { return t; }
+trait Tr { fn get(&self) -> i64; fn set(&mut self, v: i64); }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } fn set(&mut self, v: i64) { self.k = v; } }
+
+fn main() -> i32 {
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 50;
+    let mut c = || -> &mut i64 { return id(q); };
+    { let r = c(); *r += 1; }
+    println!("{}", *q);
+    return 0;
+}

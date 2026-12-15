@@ -1,0 +1,8 @@
+module mround-dangling-hcallee
+id mround_dangling_hcallee_fixture
+version 0.1
+root tests/logos/mround_dangling/hcallee/
+depends logos-lang
+depends logos-mem
+depends logos-lcm
+depends logos-std

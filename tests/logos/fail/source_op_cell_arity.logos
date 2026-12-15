@@ -1,0 +1,14 @@
+// ADR 0020 §10 step 5: a cell op is `fn(handle, N, v)` — the column number rides the call.
+package test;
+use logos.mem.collections.vec;
+
+pub struct Rows { pub n: i64 }
+pub trait RowSource { rel entry(key: i64, val: i64); }
+pub fn rows_all(s: &Rows) -> Vec<(i64, i64)> { return Vec::<(i64, i64)>::new(); }
+pub fn rows_cell_eq(s: &Rows, v: i64) -> Vec<(i64, i64)> { return Vec::<(i64, i64)>::new(); }
+impl RowSource for Rows {
+    rel entry = rows_all;
+    op entry.val cell eq = rows_cell_eq exact;
+}
+
+fn main() -> i32 { return 0i32; }

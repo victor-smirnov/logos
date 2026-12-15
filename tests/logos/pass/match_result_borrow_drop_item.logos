@@ -1,0 +1,27 @@
+// `let p = match it.next() { Some(v) => v, None => { return 0; } }` at an Item whose destructor reads a borrow (Drop +
+// a lifetime): the match's value is the block's, moved out after the scrutinee's drop. The BIR builder caught it up
+// among the scope's later-declared borrow-observing locals and dropped it there — "use of moved value
+// '__match_res_N'" refused this legal Rust, and every default method of that shape (is_sorted_by) at such an Item.
+// rustc 1.98.1 --edition 2021 prints `107 17 true 23 0`, exit 4. Found closing squeue row iter_trait_surface_gaps_refused.
+package match_result_borrow_drop_item;
+use logos.std.fmt;
+use logos.lang.iter;
+struct Child { n: i64 }
+struct Cr<'a> { raw: &'a mut Child, k: i64 }
+impl<'a> Drop for Cr<'a> { fn drop(self: &mut Cr<'a>) { self.raw.n = self.raw.n * 10 + self.k; } }
+struct It<'a> { c: Option<Cr<'a>> }
+impl<'a> Iterator for It<'a> { type Item = Cr<'a>; fn next(self: &mut It<'a>) -> Option<Cr<'a>> { return self.c.take(); } }
+fn first_k<'a, I: Iterator<Item = Cr<'a>>>(it0: I) -> i64 {
+    let mut it: I = it0;
+    let p: Cr<'a> = match it.next() { Option::Some(v) => v, Option::None => { return 0; } };
+    return p.k + 100;
+}
+fn main() -> i32 {
+    let mut a = Child { n: 1 };
+    let mut b = Child { n: 2 };
+    let k = first_k(It { c: Option::Some(Cr { raw: &mut a, k: 7 }) });
+    let s = (It { c: Option::Some(Cr { raw: &mut b, k: 3 }) }).is_sorted_by(|x, y| x.k <= y.k);
+    let e = first_k(It { c: Option::None });
+    println!("{} {} {} {} {}", k, a.n, s, b.n, e);
+    return 4;
+}

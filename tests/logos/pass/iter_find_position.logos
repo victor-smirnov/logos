@@ -42,7 +42,7 @@ fn main() -> i32 {
         // .position — index of first even
         let mut it3 = iter_copied::<SliceIter<i32>, i32>(iter_over_slice::<i32>(&arr));
         match it3.position(is_even) {
-            Option::Some(idx) => { if idx != 1i64 { return 4i32; } }
+            Option::Some(idx) => { if idx != 1 { return 4i32; } }
             Option::None      => { return 5i32; }
         }
 

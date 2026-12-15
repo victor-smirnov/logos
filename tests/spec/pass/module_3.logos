@@ -22,12 +22,12 @@ use logos.lang.{math};
 
 // @rule module.use.variant-alias-into-scope
 
-// ── pub(module): module-only visibility on a struct + a fn ──────────────────
+// ── pub(crate): module-wide visibility on a struct + a fn ──────────────────
 // @rule module.vis.struct-pub-and-module-only
-pub(module) struct ModOnly { pub a: i64, b: i64 }
+pub(crate) struct ModOnly { pub a: i64, b: i64 }
 
 // @rule module.visibility.pub-module-only
-pub(module) fn mod_only_fn() -> i64 { return 77; }
+pub(crate) fn mod_only_fn() -> i64 { return 77; }
 
 impl ModOnly {
     fn sum(&self) -> i64 { return self.a + self.b; }
@@ -102,7 +102,7 @@ fn main() -> i64 {
     }
 
     // @rule module.vis.struct-pub-and-module-only
-    // A pub(module) struct is constructible and its pub field readable; a
+    // A pub(crate) struct is constructible and its pub field readable; a
     // non-pub field is still reachable from inside the same package.
     {
         let m: ModOnly = ModOnly { a: 1i64, b: 2i64 };
@@ -111,7 +111,7 @@ fn main() -> i64 {
     }
 
     // @rule module.visibility.pub-module-only
-    // The pub(module) free function is callable from within its own module.
+    // The pub(crate) free function is callable from within its own module.
     if mod_only_fn() != 77i64 { return 13; }
 
     // @rule module.visibility.same-package

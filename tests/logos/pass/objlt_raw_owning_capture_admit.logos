@@ -1,0 +1,76 @@
+// A closure capturing a raw fat pointer (`*const [T]`, `*const S<dyn Tr>`, `*const dyn Tr`) or an owning
+// `Box<S<dyn Tr>>` / `Box<[T]>` coerces to `Box<dyn Fn()>` / `+ 'a` (squeue
+// closure_raw_fat_capture_object_lifetime_refused, closed): such a pointer has no region of its own, it outlives the
+// bound when what it holds does, and a `dyn` with no written bound there is 'static. A written `*const (dyn Tr + 'a)`
+// keeps its bound. rustc 1.98.1 --edition 2021 twin: the same stdout, exit 0.
+package objlt_raw_owning_capture_admit;
+use logos.std.fmt; use logos.mem.boxed;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+struct S<T: ?Sized> { a: i64, t: T }
+// b1_raw_slice_plus_a (rustc exit 22)
+fn mkc_0<'a>(q: *const [i64]) -> Box<dyn Fn() -> i64 + 'a> { return Box::new(move || -> i64 { unsafe { let s: &[i64] = &*q; return s[1]; } }); }
+fn cell_0() -> i32 { let a: [i64; 3] = [11, 22, 33]; let c = mkc_0(&a); return c() as i32; }
+// b2_raw_slice_into_static (rustc exit 33)
+fn mkc_1(q: *const [i64]) -> Box<dyn Fn() -> i64> { return Box::new(move || -> i64 { unsafe { let s: &[i64] = &*q; return s[2]; } }); }
+fn cell_1() -> i32 { let a: [i64; 3] = [11, 22, 33]; let c = mkc_1(&a); return c() as i32; }
+// b3_raw_dst_plus_a (rustc exit 26)
+fn mkc_2<'a>(q: *const S<dyn Tr>) -> Box<dyn Fn() -> i64 + 'a> { return Box::new(move || -> i64 { unsafe { return (*q).a + (*q).t.get(); } }); }
+fn cell_2() -> i32 { let s = S { a: 6, t: D { k: 20 } }; let r: &S<dyn Tr> = &s; let c = mkc_2(r); return c() as i32; }
+// b4_box_dst_plus_a (rustc exit 27)
+fn mkc_3<'a>(q: Box<S<dyn Tr>>) -> Box<dyn Fn() -> i64 + 'a> { return Box::new(move || -> i64 { return q.a + q.t.get(); }); }
+fn cell_3() -> i32 { let b: Box<S<dyn Tr>> = Box::new(S { a: 7, t: D { k: 20 } }); let c = mkc_3(b); return c() as i32; }
+// b5_box_dst_into_static (rustc exit 28)
+fn mkc_4(q: Box<S<dyn Tr>>) -> Box<dyn Fn() -> i64> { return Box::new(move || -> i64 { return q.a + q.t.get(); }); }
+fn cell_4() -> i32 { let b: Box<S<dyn Tr>> = Box::new(S { a: 8, t: D { k: 20 } }); let c = mkc_4(b); return c() as i32; }
+// b6_raw_dyn_into_static (rustc exit 29)
+fn mkc_5(q: *const dyn Tr) -> Box<dyn Fn() -> i64> { return Box::new(move || -> i64 { unsafe { return (*q).get(); } }); }
+fn cell_5() -> i32 { let d = D { k: 29 }; let c = mkc_5(&d); return c() as i32; }
+// b8_raw_slice_of_ref_plus_a (rustc exit 30)
+fn mkc_6<'a>(q: *const [&'a i64]) -> Box<dyn Fn() -> i64 + 'a> { return Box::new(move || -> i64 { unsafe { let s: &[&i64] = &*q; return *s[0]; } }); }
+fn cell_6() -> i32 { let x: i64 = 30; let a: [&i64; 1] = [&x]; let c = mkc_6(&a); return c() as i32; }
+// b14_raw_dyn_plus_a (rustc exit 31)
+fn mkc_7<'a>(q: *const dyn Tr) -> Box<dyn Fn() -> i64 + 'a> { return Box::new(move || -> i64 { unsafe { return (*q).get(); } }); }
+fn cell_7() -> i32 { let d = D { k: 31 }; let c = mkc_7(&d); return c() as i32; }
+// b15_box_slice_plus_a (rustc exit 32)
+fn mkc_8<'a>(q: Box<[i64]>) -> Box<dyn Fn() -> i64 + 'a> { return Box::new(move || -> i64 { return q[1]; }); }
+fn cell_8() -> i32 { let b: Box<[i64]> = Box::new([1, 32]); let c = mkc_8(b); return c() as i32; }
+// b16_mut_raw_slice_into_static (rustc exit 34)
+fn mkc_9(q: *mut [i64]) -> Box<dyn Fn() -> i64> { return Box::new(move || -> i64 { unsafe { let s: &[i64] = &*q; return s[0]; } }); }
+fn cell_9() -> i32 { let mut a: [i64; 2] = [34, 1]; let c = mkc_9(&mut a); return c() as i32; }
+// b18_ref_dst_static_into_static (rustc exit 35)
+static G_10: S<D> = S { a: 15, t: D { k: 20 } };
+fn mkc_10(q: &'static S<dyn Tr>) -> Box<dyn Fn() -> i64> { return Box::new(move || -> i64 { return q.a + q.t.get(); }); }
+fn cell_10() -> i32 { let c = mkc_10(&G_10); return c() as i32; }
+// b20_raw_ptr_static_ref_into_static (rustc exit 36)
+static X_11: i64 = 36;
+fn mkc_11(q: *const &'static i64) -> Box<dyn Fn() -> i64> { return Box::new(move || -> i64 { unsafe { return **q; } }); }
+fn cell_11() -> i32 { let r: &'static i64 = &X_11; let c = mkc_11(&r); return c() as i32; }
+// b21_raw_ptr_ref_plus_a (rustc exit 37)
+fn mkc_12<'a>(q: *const &'a i64) -> Box<dyn Fn() -> i64 + 'a> { return Box::new(move || -> i64 { unsafe { return **q; } }); }
+fn cell_12() -> i32 { let x: i64 = 37; let r: &i64 = &x; let c = mkc_12(&r); return c() as i32; }
+// b23_raw_dyn_bound_a_plus_a (rustc exit 38)
+fn mkc_13<'a>(q: *const (dyn Tr + 'a)) -> Box<dyn Fn() -> i64 + 'a> { return Box::new(move || -> i64 { unsafe { return (*q).get(); } }); }
+fn cell_13() -> i32 { let d = D { k: 38 }; let c = mkc_13(&d); return c() as i32; }
+// b24_raw_dyn_bound_static_into_static (rustc exit 39)
+fn mkc_14(q: *const (dyn Tr + 'static)) -> Box<dyn Fn() -> i64> { return Box::new(move || -> i64 { unsafe { return (*q).get(); } }); }
+fn cell_14() -> i32 { let d = D { k: 39 }; let c = mkc_14(&d); return c() as i32; }
+fn main() -> i32 {
+    println!("{}", cell_0());
+    println!("{}", cell_1());
+    println!("{}", cell_2());
+    println!("{}", cell_3());
+    println!("{}", cell_4());
+    println!("{}", cell_5());
+    println!("{}", cell_6());
+    println!("{}", cell_7());
+    println!("{}", cell_8());
+    println!("{}", cell_9());
+    println!("{}", cell_10());
+    println!("{}", cell_11());
+    println!("{}", cell_12());
+    println!("{}", cell_13());
+    println!("{}", cell_14());
+    return 0;
+}

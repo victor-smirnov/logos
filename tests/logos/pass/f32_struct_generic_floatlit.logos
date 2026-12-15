@@ -1,0 +1,12 @@
+package f32_struct_generic_floatlit;
+// `Pair { x: 1.0, y: 2.0 }` leaves T the literals' `{float}` variable; the later `let x: f32 = p.x;`
+// solves it, T = f32 (rustc 1.98.1 --edition 2021: exit 1). Was a fail fixture asserting T = f64 at the
+// literal (squeue float_literal_variable_refused, closed: a `{float}` is an inference variable).
+
+struct Pair<T> { x: T, y: T, }
+
+fn main() -> i32 {
+    let p = Pair { x: 1.0, y: 2.0 };
+    let x: f32 = p.x;
+    return x as i32;
+}

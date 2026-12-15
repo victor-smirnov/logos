@@ -1,0 +1,25 @@
+stdout:
+t built: n=300 edges=8865450 labels=22170950 leaves=151 maxdeg=3
+t grow 8
+t after grow: n=308 edges=9728026 labels=26861094 leaves=158 maxdeg=5
+t prune 8
+t after prune: n=300 edges=8865450 labels=22170950 leaves=151 maxdeg=3
+t cut 3
+t after cut: n=297 edges=8642700 labels=21665789 leaves=149 maxdeg=3
+t relabel 3
+t after relabel: n=297 edges=8642700 labels=21674179 leaves=149 maxdeg=3
+t sprout 35
+t after sprout: n=332 edges=12302094 labels=100511477 leaves=166 maxdeg=4
+t refuse1 refused: has children
+t after refuse1: n=332 edges=12302094 labels=100511477 leaves=166 maxdeg=4
+t refuse2 refused: no parent
+t after refuse2: n=332 edges=12302094 labels=100511477 leaves=166 maxdeg=4
+s built: n=300 edges=8865450 labels=0 leaves=151 maxdeg=3
+s grow 8
+s after grow: n=308 edges=9728026 labels=0 leaves=158 maxdeg=5
+s cut 3
+s after cut: n=305 edges=9490075 labels=0 leaves=156 maxdeg=5
+s sprout 4
+s after sprout: n=309 edges=9974520 labels=0 leaves=158 maxdeg=5
+s refuse1 refused: has children
+s after refuse1: n=309 edges=9974520 labels=0 leaves=158 maxdeg=5

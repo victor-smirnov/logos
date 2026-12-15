@@ -1,0 +1,4 @@
+// Method / field refusal on a primitive receiver, named as rustc names it (squeue blanket_bound_unsatisfied_wrong_diag,
+// closed). rustc 1.98.1 --edition 2021: E0599 no method named `frobnicate` found for type `i32` in the current scope.
+package opdiag_method_on_int_missing_fail;
+fn main() -> i32 { let n: i32 = 5; let r = n.frobnicate(); return 0; }

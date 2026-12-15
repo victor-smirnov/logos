@@ -1,5 +1,5 @@
 // Writ comprehension auto-coercion: i32, bool, str values (writ).
-package writ_comp_coerce;
+package writ_comp_coerce; use logos.lang.ops;
 
 use logos.lang.writ.comp_builder;
 use logos.lang.writ.container;
@@ -19,10 +19,10 @@ fn main() -> i32 {
     // Map with string values — auto-coerced to WString in the zone.
     let keys: [&str; 3] = ["a", "b", "c"];
     let idx:  [i32; 3] = [0, 1, 2];
-    let md: Rc<Writ> = @{keys[x as i64]: "val" for x in idx};
+    let md: Rc<Writ> = @{keys[x as usize]: "val" for x in idx};
 
     unsafe {
-        let v0: WView2 = WView2 { base: 0 as *const u8 };
+        let v0: WView2 = unsafe { wview2_from_ptr(0 as *const u8) };
 
         // la: [1, 4, 9, 16]
         let ha: &Writ = la.deref();
@@ -45,7 +45,7 @@ fn main() -> i32 {
         let v: WAny = v0.map_get(rm, "b");
         if !v.is_string() { return 8; }
         let sv: SView2 = v0.get_str_view(v);
-        if sv.len != 3u64 { return 9; }
+        if sv.len() != 3u64 { return 9; }
     }
 
     return 42;

@@ -1,0 +1,36 @@
+// ADR 0062 R0: writ_equal compares Decimal, Parameter and Row by value, not by
+// pointer. Values are built twice, in two containers. By hand: equal decimals
+// (else 2), 1.0 == 1.00 (else 3), 1.0 != 1.1 (else 4), -1.0 != 1.0 (else 5); equal
+// parameters (else 6), another value (else 7), another name (else 8); equal rows
+// (else 9), another value (else 10), another column set (else 11); exit 0.
+package writ_r0_equal_by_value;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.decimal;
+use logos.lang.writ.parameter;
+use logos.lang.writ.row;
+use logos.mem.writ.equal;
+
+fn row_of(w: &Writ, a: i64, c: i64) -> WAny {
+    let mut b: WRowBuilder = w.row_builder(8i64);
+    b.set(0i64, a);
+    b.set(c, "beta");
+    let r: &mut WRow = w.row_finish(&b);
+    return WAny::from(&*r);
+}
+
+fn main() -> i32 {
+    let x: Writ = writ_new(4096i64);
+    let y: Writ = writ_new(4096i64);
+    if !writ_equal(x.decimal(12345u64, 2u32, false), y.decimal(12345u64, 2u32, false)) { return 2; }
+    if !writ_equal(x.decimal(10u64, 1u32, false), y.decimal(100u64, 2u32, false)) { return 3; }
+    if writ_equal(x.decimal(10u64, 1u32, false), y.decimal(11u64, 1u32, false)) { return 4; }
+    if writ_equal(x.decimal(10u64, 1u32, true), y.decimal(10u64, 1u32, false)) { return 5; }
+    if !writ_equal(x.parameter("p", WAny::from(5 as i56)), y.parameter("p", WAny::from(5 as i56))) { return 6; }
+    if writ_equal(x.parameter("p", WAny::from(5 as i56)), y.parameter("p", WAny::from(6 as i56))) { return 7; }
+    if writ_equal(x.parameter("p", WAny::null()), y.parameter("q", WAny::null())) { return 8; }
+    if !writ_equal(row_of(&x, 7i64, 3i64), row_of(&y, 7i64, 3i64)) { return 9; }
+    if writ_equal(row_of(&x, 7i64, 3i64), row_of(&y, 8i64, 3i64)) { return 10; }
+    if writ_equal(row_of(&x, 7i64, 3i64), row_of(&y, 7i64, 4i64)) { return 11; }
+    return 0;
+}

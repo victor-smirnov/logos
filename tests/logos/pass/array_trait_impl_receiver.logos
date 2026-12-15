@@ -1,0 +1,10 @@
+// A trait impl for an array type (`impl<T, const N> Ap<T> for [T; N]`): a bare `self` names
+// Self as the header's `[T; N]`, and a method call on an `[i64; 2]` binds the impl's T
+// before the closure argument is typed, so `|x| x * 2` takes `x: i64` (rustc: 6 6).
+package array_trait_impl_receiver;
+use logos.std.fmt;
+trait Ap<T> { fn ap<U, F: FnMut(T) -> U>(self, f: F) -> U; }
+impl<T, const N: i64> Ap<T> for [T; N] { fn ap<U, F: FnMut(T) -> U>(self, mut f: F) -> U { let mut it = self.into_iter(); return f(it.next().unwrap()); } }
+struct V<T> { t: T }
+impl<T> Ap<T> for V<T> { fn ap<U, F: FnMut(T) -> U>(self, mut f: F) -> U { return f(self.t); } }
+fn main() -> i32 { let r = [3i64, 4i64].ap(|x| x * 2); let s = V { t: 5i64 }.ap(|y| y + 1); println!("{} {}", r, s); return 0; }

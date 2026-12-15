@@ -1,0 +1,20 @@
+exit: 0
+stdout:
+2 3 4
+4
+4
+21 22 23
+51
+20 22
+24
+301
+4001
+6
+1 5
+drop S6
+7
+end
+drop S4000
+drop S300
+drop S20
+drop S1

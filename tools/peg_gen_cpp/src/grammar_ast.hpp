@@ -110,6 +110,20 @@ inline constexpr Key GPREFIX   {"GPREFIX",   24};  // META_INFO: prefix for modu
 inline constexpr Key FKEY      {"FKEY",      25};  // SCHEMA_FIELD: explicit TOM key (`field: "ty" = N`). REQUIRED by the C++ backend: unlike the Logos backend (which emits `node.field = …` and lets logosc resolve field→key against the ADR-0011 `schema` item), C++ has no second pass and must bake the key in.
 inline constexpr Key TYPE_CODE {"TYPE_CODE", 26};  // SCHEMA_DECL: the ADR-0011 `code(0x…)` type code (`S : code(0x…) { … }`), stored as u64. Logos gets it from `doc.make::<S>()`; C++ must stamp set_schema_type_code() itself.
 inline constexpr Key DOC       {"DOC",       27};  // NAME_DECL / GROUP_DECL: the trailing `// …` comment of a %fields/%nodes entry, carried through so a generated constants header keeps the grammar's documentation.
+inline constexpr Key QUIET     {"QUIET",     29};  // META_INFO: `quiet: "true"` — a failed parse reports nothing on stderr (the raw entry returns a null doc either way); a library whose caller owns the error message sets it. peg_gen_logos's raw entry never prints.
+// The parser's document (C++ backend; the Logos backend reads and ignores it): the first chunk's bytes
+// (`arena_initial: "4096"`, a `K` / `M` suffix allowed; default 4 KiB, from the thread's document pool).
+inline constexpr Key ARENA_INITIAL {"ARENA_INITIAL", 30};
+// Value mode (C++ backend only; `%meta mode: "value"`): rules return typed C++ values, no Writ AST.
+inline constexpr Key MODE      {"MODE",      31};  // META_INFO: "ast" (default) | "value"
+inline constexpr Key RTYPE     {"RTYPE",     32};  // RULE: the C++ type after `->`
+inline constexpr Key CODE_TEXT {"CODE_TEXT", 33};  // ALT: the C++ action block (between the braces)
+inline constexpr Key CODE_LINE {"CODE_LINE", 34};  // ALT: the grammar line the block starts on (for #line)
+inline constexpr Key STATE     {"STATE",     35};  // META_INFO: the caller's state type; the parser holds a `T& state` the actions use
+// C++ backend only: `%meta lexer: "dfa"` — the AST mode scans with value mode's DFA lexer (lexer_dfa.hpp:
+// every regex by its meaning, longest match, a literal beats a regex at equal length, then the earlier
+// declaration) behind the same token cache. Value mode always uses it.
+inline constexpr Key LEXER     {"LEXER",     36};  // META_INFO: "dfa"
 inline constexpr Key SCAP      {"SCAP",      28};  // SCHEMA_DECL: the node's TOM slot capacity (`S : code(…) cap(N)`) — the FIELD COUNT of the mirrored ADR-0011 `schema` item, not of the .peg block. The grammar declares only the fields it WRITES, but the node must be sized for every field a LATER pass may add. Logos's `doc.make::<S>()` sizes by the item's field count (sema_expr.cpp:9258); C++ must match or a downstream write overflows the fixed map.
 
 // ---------------------------------------------------------------------------

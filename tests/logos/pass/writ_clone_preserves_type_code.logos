@@ -37,9 +37,9 @@ fn disjoint(orig: WAny, copy: WAny) -> bool {
     return orig.raw() != copy.raw();
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let src: Writ = writ_new(16384i64);
-    let ap: *mut Allocator = (&src as *const Writ as *mut Writ).allocator.get();
+    let ap: *mut WritZone = (&src as *const Writ as *mut Writ).allocator.get();
 
     // ── inline Pods at the i56 extremes ───────────────────────────────────────
     // i56 bounds, derived: 2^55 - 1 and -2^55.
@@ -224,4 +224,4 @@ unsafe fn main() -> i32 {
     }
 
     return 0;
-}
+} }

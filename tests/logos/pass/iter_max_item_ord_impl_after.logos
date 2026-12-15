@@ -1,0 +1,25 @@
+// `Iterator::max` on an iterator whose item's `Ord` impl comes AFTER the `Iterator` impl in the source: the
+// provided method exists either way (the where-clause is met). rustc 1.98.1 --edition 2024: exit 0, the output below.
+package iter_max_item_ord_impl_after;
+use logos.lang.cmp;
+use logos.std.fmt;
+struct K { v: i32 }
+struct It { n: i32 }
+impl Iterator for It {
+    type Item = K;
+    fn next(&mut self) -> Option<K> {
+        if self.n == 0 { return None; }
+        self.n = self.n - 1;
+        return Some(K { v: (self.n * 7) % 5 });
+    }
+}
+impl PartialEq for K { fn eq(&self, o: &K) -> bool { return self.v == o.v; } }
+impl Eq for K {}
+impl PartialOrd for K { fn partial_cmp(&self, o: &K) -> Option<Ordering> { return Some(self.cmp(o)); } }
+impl Ord for K { fn cmp(&self, o: &K) -> Ordering { return self.v.cmp(&o.v); } }
+fn main() -> i32 {
+    let a = match (It { n: 5 }).max() { Some(k) => k.v, None => -1 };
+    let b = match (It { n: 5 }).min() { Some(k) => k.v, None => -1 };
+    println!("{} {}", a, b);
+    return 0;
+}

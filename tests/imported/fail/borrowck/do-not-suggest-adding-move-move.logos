@@ -4,7 +4,7 @@
 //   did not know an ERASED payload hides a borrow, so `-> || -> i64` opened no
 //   return gate and the `let` recorded no provenance for the closure)
 package do_not_suggest_adding_move_move;
-fn mk() -> || -> i64 {
+fn mk() -> impl Fn() -> i64 {
     let v: i64 = 1i64;
     let it: &i64 = &v;
     let inner = move || -> i64 { return *it; };

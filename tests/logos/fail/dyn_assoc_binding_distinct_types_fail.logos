@@ -1,0 +1,9 @@
+// `dyn P<Out = i32>` and `dyn P<Out = i64>` are two types (rustc E0308).
+package dyn_assoc_binding_distinct_types_fail;
+trait P { type Out; fn get(&self) -> Self::Out; }
+struct C { n: i64 }
+impl P for C { type Out = i64; fn get(&self) -> i64 { return self.n; } }
+struct D { n: i32 }
+impl P for D { type Out = i32; fn get(&self) -> i32 { return self.n; } }
+fn one(p: &dyn P<Out = i64>) -> i64 { return p.get(); }
+fn main() -> i32 { let d = D { n: 2 }; let q: &dyn P<Out = i32> = &d; return one(q) as i32; }

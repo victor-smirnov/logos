@@ -1,0 +1,5 @@
+package sg.up;
+
+pub fn keep<T>(x: T) -> T { return x; }
+
+pub fn inst(x: i64) -> i64 { return keep::<i64>(x); }

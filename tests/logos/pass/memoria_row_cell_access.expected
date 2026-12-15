@@ -1,0 +1,5 @@
+exit: 0
+stdout:
+ranges: an int cell each way on the indexed, the plain and the heap table; two bounds; a string range
+int cell by parameter and literal, string cell by parameter, in key order, on the indexed and the plain table
+probed with an index, walked without; a string literal and a join filter; heap walked; a dropped column holds nothing

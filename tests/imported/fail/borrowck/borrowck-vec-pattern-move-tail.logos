@@ -18,6 +18,6 @@ fn main() -> i32 {
         [1i64, 2i64, ref x, _] => { x }
         _ => { return 1i32; }
     };
-    a[2i64] = 0i64;
+    a[2] = 0i64;
     return *t as i32;
 }

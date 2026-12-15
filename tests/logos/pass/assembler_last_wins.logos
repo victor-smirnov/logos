@@ -45,13 +45,13 @@ fn dele_id<P: Greet>() -> i64 { return P::id(); }
 
 fn assemble_greeter<const CFG: WritStatic>() -> QuoteItemBlob {
     unsafe {
-        let v: WView2 = wview2_from_ptr(CFG.ptr);
+        let v: WView2 = wview2_from_ptr(CFG.as_ptr());
         let arr: WAny = v.map_get(v.root(), "parts");
         let n: u64 = v.array_len(arr);
         let last_idx: u64 = n - 1u64;
         let last: WAny = v.array_get(arr, last_idx);
         let name_sv: SView2 = v.get_str_view(last);
-        let name: Ident = Ident { ptr: name_sv.ptr, len: name_sv.len };
+        let name: Ident = unsafe { Ident::from_raw(name_sv.as_ptr(), name_sv.len()) };
 
         // Emit both the assembled struct AND its impl in one splice.
         return quote_item! {
@@ -65,7 +65,7 @@ fn assemble_greeter<const CFG: WritStatic>() -> QuoteItemBlob {
 
 metacall assemble_greeter::<@{"parts": ["PartA", "PartB"]}>();
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     if Assembled::id() != 2i64 { return 1; }
     return 0;
-}
+} }

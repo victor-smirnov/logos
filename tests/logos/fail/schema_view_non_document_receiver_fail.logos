@@ -1,0 +1,16 @@
+// ADR 0065 V2: a view is bound over a WAny or a &WMap<Wu6, WAny>; any other
+// receiver was reinterpreted as a map (an integer's bits read as a pointer).
+package test;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wstring;
+use logos.lang.writ.wmap;
+use logos.lang.str;
+
+schema In : code(0x0008000000000131) { k: i64 = 0 }
+
+fn main() -> i32 {
+    let x: i64 = 5i64;
+    let v: In = x.view::<In>();
+    return v.k as i32;
+}

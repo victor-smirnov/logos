@@ -1,0 +1,10 @@
+// Closed squeue row box_slice_range_index_moves_refused (tier 3): a range index of an owning `Box<[T]>` moved the
+// box into the getter instead of reborrowing it (`&*b`): `let r = &b[1..];` then `b.len()` was "use of moved value"
+// (and the box was never dropped), `&mut b[1..]` with `let mut b` was E0596. rustc 1.98.1 --edition 2021: exit 5.
+package box_slice_range_index_moves_refused;
+use logos.mem.boxed;
+fn main() -> i32 {
+    let b: Box<[i64]> = Box::new([1, 2, 3]);
+    let r = &b[1..];
+    return (r.len() + b.len()) as i32;
+}

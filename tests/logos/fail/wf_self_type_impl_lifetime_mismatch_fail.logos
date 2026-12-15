@@ -1,0 +1,12 @@
+// An impl method relying on its Self type's implied `'b: 'a`, called where nothing implies it: the callee's `'b: 'a` ties the argument to the result (rustc: lifetime may not live long enough).
+// nll/wf-self-type: `fn xmute(a: &'b i64) -> &'a i64` in `impl<'a, 'b> Foo<'a, 'b>` (Foo holds
+// `&'a &'b i64`, so `'b: 'a` is implied there) called from `foo<'a, 'b>` where nothing implies it —
+// rustc 1.98.1: lifetime may not live long enough. Was imported
+// fail/nll/wf-self-type ("lifetime mismatch: return type has lifetime 'a but 'u' has lifetime 'b"),
+package wf_self_type_impl_lifetime_mismatch_fail;
+struct Foo<'a, 'b> { r: &'a &'b i64 }
+impl<'a, 'b> Foo<'a, 'b> {
+  fn xmute(a: &'b i64) -> &'a i64 { return a; }
+}
+fn foo<'a, 'b>(u: &'b i64) -> &'a i64 { return Foo::<'a,'b>::xmute(u); }
+fn main() -> i32 { return 0i32; }

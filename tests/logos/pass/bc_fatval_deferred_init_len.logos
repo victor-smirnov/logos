@@ -41,21 +41,21 @@ pub struct W { pub s: &'static str, pub n: i64 }
 
 pub fn mk() -> &'static str { return "abcde"; }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // ── 1-6: the SHAPE axis, repr held at `str`, the answer is 5 everywhere ──
     let v1: &str;
     v1 = "abcde";
-    if v1.len() != 5i64 { return 1; }
+    if v1.len() != 5 { return 1; }
 
     let v2: &str;
     {
         v2 = "abcde";
     }
-    if v2.len() != 5i64 { return 2; }
+    if v2.len() != 5 { return 2; }
 
     let v3: &str;
-    if v1.len() == 5i64 { v3 = "abcde"; } else { v3 = "ab"; }
-    if v3.len() != 5i64 { return 3; }
+    if v1.len() == 5 { v3 = "abcde"; } else { v3 = "ab"; }
+    if v3.len() != 5 { return 3; }
 
     let v4: &str;
     let sel: i64 = 1i64;
@@ -63,23 +63,23 @@ unsafe fn main() -> i32 {
         1i64 => { v4 = "abcde"; }
         _    => { v4 = "ab"; }
     }
-    if v4.len() != 5i64 { return 4; }
+    if v4.len() != 5 { return 4; }
 
     let mut v5: &str;
     v5 = "abcde";
-    if v5.len() != 5i64 { return 5; }
+    if v5.len() != 5 { return 5; }
 
     // The value arriving through a CALL rather than a literal (the second
     // spelling in the report: it answered 3).
     let v6: &str;
     v6 = mk();
-    if v6.len() != 5i64 { return 6; }
+    if v6.len() != 5 { return 6; }
 
     // ── 7-17: the REPR axis, shape held at straight-line deferred assign ─────
     let a: [i64; 3] = [1i64, 2i64, 3i64];
     let sl: &[i64];
     sl = &a[0..3];
-    if sl.len() != 3i64 { return 7; }
+    if sl.len() != 3 { return 7; }
     if sl[0] + sl[1] + sl[2] != 6i64 { return 8; }
 
     let obj: S = S { x: 7i64 };
@@ -88,8 +88,8 @@ unsafe fn main() -> i32 {
     if dy.get() != 7i64 { return 9; }
 
     let k: i64 = 7i64;
-    let cl: |i64| -> i64;
-    cl = |x: i64| -> i64 { return x + k; };
+    let cl: Box<dyn Fn(i64) -> i64>;
+    cl = Box::new(move |x: i64| -> i64 { return x + k; });
     if cl(0i64) != 7i64 { return 10; }
 
     let bx: Box<dyn Tr>;
@@ -107,7 +107,7 @@ unsafe fn main() -> i32 {
     let st: W;
     st = W { s: "abcde", n: 9i64 };
     if st.n != 9i64 { return 14; }
-    if st.s.len() != 5i64 { return 15; }
+    if st.s.len() != 5 { return 15; }
 
     let p: *mut Box2 = malloc(8i64) as *mut Box2;
     (*p).v = 42i64;
@@ -124,19 +124,19 @@ unsafe fn main() -> i32 {
     let n2: i64 = 222i64;
     let n3: i64 = 333i64;
     v7 = "abcde";
-    if v7.len() != 5i64 { return 18; }
+    if v7.len() != 5 { return 18; }
     if n1 != 111i64 { return 19; }
     if n2 != 222i64 { return 20; }
     if n3 != 333i64 { return 21; }
 
     // ── 22-30: THE CONTROLS — same bodies, initialiser ON the declaration ────
     let c1: &str = "abcde";
-    if c1.len() != 5i64 { return 22; }
+    if c1.len() != 5 { return 22; }
     let c2: &[i64] = &a[0..3];
-    if c2.len() != 3i64 { return 23; }
+    if c2.len() != 3 { return 23; }
     let c3: &dyn Tr = &obj;
     if c3.get() != 7i64 { return 24; }
-    let c4: |i64| -> i64 = |x: i64| -> i64 { return x + k; };
+    let c4: Box<dyn Fn(i64) -> i64> = Box::new(move |x: i64| -> i64 { return x + k; });
     if c4(0i64) != 7i64 { return 25; }
     let c5: Box<dyn Tr> = Box::new(S { x: 7i64 });
     if c5.get() != 7i64 { return 26; }
@@ -167,7 +167,7 @@ unsafe fn main() -> i32 {
     let m2: i64 = 222i64;
     let m3: i64 = 333i64;
     ms = &mut ma;
-    if ms.len() != 3i64 { return 31; }
+    if ms.len() != 3 { return 31; }
     ms[0] = 9i64;
     if ma[0] != 9i64 { return 32; }
     if m1 != 111i64 { return 33; }
@@ -180,4 +180,4 @@ unsafe fn main() -> i32 {
     if mb[1] != 5i64 { return 36; }
 
     return 0;
-}
+} }

@@ -100,7 +100,7 @@ if [ "$n_tbl" -ne 4 ]; then
     grep -n 'JCTable {' "${DUMPS[@]}" || true
     fail=1
 fi
-if ! grep -Fq 'let __n1: i64 = (rs).len();' "${DUMPS[@]}"; then
+if ! grep -Fq 'let __n1: i64 = (((rs).len() as i64));' "${DUMPS[@]}"; then
     echo "FAIL: the prepare fn does not measure the step side"
     fail=1
 fi
@@ -113,8 +113,9 @@ fi
 # the declared param. Measured on this tree: ls 6 / rs 4 — the same >= 4 floor
 # holds, and a compiler that emitted ONE nest still reds this (only one side
 # would be wrapped at __ss0).
-n_ls=$(count '__ss0: SliceStream<L> = SliceStream::<L>::new(ls);')
-n_rs=$(count '__ss0: SliceStream<R> = SliceStream::<R>::new(rs);')
+# ADR 0059 X13b: the row type is spliced by handle, so it prints module-qualified.
+n_ls=$(count '__ss0: SliceStream<test.L> = SliceStream::<test.L>::new(ls);')
+n_rs=$(count '__ss0: SliceStream<test.R> = SliceStream::<test.R>::new(rs);')
 if [ "$n_ls" -lt 4 ] || [ "$n_rs" -lt 4 ]; then
     echo "FAIL: base drives over ls=$n_ls rs=$n_rs (want >= 4 each: both nests, per dynamic query)"
     fail=1
@@ -122,12 +123,15 @@ fi
 
 # The sort is TOTAL: equal keys fall back to the row-index tuple, lexicographic
 # in query source order. This is the licence for two nests to exist.
-if ! grep -Fq '__ix0.get((__b - 1i64)) > __iv0' "${DUMPS[@]}"; then
+# ⚠ SENSOR RE-AIMED (deem: the insertion sort became a merge sort,
+# `sort_perm_frag`): the tiebreak compares two rows' tuples, `__i` before `__j`,
+# where it compared the shifted row with the saved one (`__b - 1` vs `__iv0`).
+if ! grep -Fq '__ix0.get(__i) < __ix0.get(__j)' "${DUMPS[@]}"; then
     echo "FAIL: the sort has no row-index tiebreak — equal keys would keep collection order"
-    grep -n '__b - 1i64' "${DUMPS[@]}" | head -5 || true
+    grep -n '__ix0' "${DUMPS[@]}" | head -5 || true
     fail=1
 fi
-if ! grep -Fq '__ix0.get((__b - 1i64)) == __iv0' "${DUMPS[@]}"; then
+if ! grep -Fq '__ix0.get(__i) == __ix0.get(__j)' "${DUMPS[@]}"; then
     echo "FAIL: the tiebreak is not lexicographic (no equal-component descent)"
     fail=1
 fi

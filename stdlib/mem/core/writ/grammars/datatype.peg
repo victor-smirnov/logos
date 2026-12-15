@@ -1,0 +1,175 @@
+// Logos project — https://github.com/victor-smirnov/logos
+//
+// datatype.peg — a datatype declaration (ADR 0062 R11f): the type a Memoria
+// container or value is created from, e.g. `memoria::Map<memoria::BigInt,
+// memoria::Varchar>`. Raw-tree mode; both backends generate their parser from
+// this file (peg_gen_cpp → Writ/C++, peg_gen_logos → logos.mem.writ.datatype_parser),
+// and logos::writ::datatype / logos.mem.writ.datatype read the tree.
+//
+// A transcription of Memoria's Hermes `type_declaration`, in its order of
+// alternatives (ordered choice keeps its behaviour, e.g. `A const` is refused:
+// the pointer arm matches empty and `const` is left over):
+//
+//   datatype   := name ('<' param (',' param)* '>')? tail?
+//   name       := ('struct'|'class'|'union')? ident ('::' ident)* | basic
+//   param      := datatype | 'true' | 'false' | ('(' name ')')? integer
+//   tail       := '(' (arg (',' arg)*)? ')'
+//               | ptr* (('const')? ('volatile')? '&' '&'?)?
+//               | 'const' 'volatile'? | 'volatile'
+//   ptr        := 'const'? 'volatile'? '*'
+//
+// An integer is one token; its kind and value are read, checked and spelled by
+// the model (unsigned forms take 0x / 0b / 0 prefixes, signed forms are decimal).
+// Narrower than Hermes where Memoria has no use: names are ASCII identifiers (not
+// quoted strings), constructor arguments are integers and booleans (Hermes also
+// took floats and strings, printed in its own float format; no Memoria datatype has
+// constructor arguments), and `#ref` type references do not exist. Hermes's
+// fundamental-type words had no word boundary and its `||` sequences merged and
+// reordered them (`unsigned long long int` read as `int`, `unsignedlong` as
+// `unsigned long`): here such a text is refused or read as an identifier.
+
+%meta {
+    name:      "datatype"
+    version:   "1.0"
+    namespace: "logos::writ::datatype"
+    output:    "datatype_parser"
+    package:   "logos.mem.writ.datatype_parser"
+    prefix:    "Dt"
+    quiet:     "true"
+}
+
+%export { datatype }
+
+%fields {
+    CODE        = 0
+    NAME        = 1
+    PARAMS      = 2
+    TAIL        = 3
+    ITEMS       = 4
+    VALUE       = 5
+    CONST       = 6
+    VOLATILE    = 7
+    REFS        = 8
+    PTRS        = 9
+    SRC_LINE    = 10
+}
+
+%nodes {
+    DATATYPE    = 0     // NAME, PARAMS?, TAIL?
+    QNAME       = 1     // ITEMS: the identifiers
+    BASIC       = 2     // NAME: the canonical spelling of a C++ fundamental type
+    PARAM_LIST  = 3     // ITEMS
+    P_BOOL      = 4     // VALUE
+    P_INT       = 5     // VALUE: the integer token
+    CTOR        = 6     // ITEMS: the arguments (none: `D()`)
+    A_INT       = 7     // VALUE: the integer token
+    A_BOOL      = 8     // VALUE
+    QUALS       = 9     // PTRS (PTR items, then the REF node), REFS?, CONST?, VOLATILE?
+    PTR         = 10    // CONST?, VOLATILE?
+    REF         = 11    // CONST?, VOLATILE?, ITEMS: one AMP_NODE per '&'
+    IDENT_NODE  = 12    // NAME: an identifier
+    AMP_NODE    = 13    // one '&' of a reference
+}
+
+%tokens {
+    STRUCT      = "struct"
+    CLASS       = "class"
+    UNION       = "union"
+    CONST       = "const"
+    VOLATILE    = "volatile"
+    UNSIGNED    = "unsigned"
+    SIGNED      = "signed"
+    LONG        = "long"
+    SHORT       = "short"
+    INT         = "int"
+    CHAR        = "char"
+    DOUBLE      = "double"
+    FLOAT_KW    = "float"
+    BOOL        = "bool"
+    TRUE        = "true"
+    FALSE       = "false"
+
+    COLONCOLON  = "::"
+    LANGLE      = "<"
+    RANGLE      = ">"
+    LPAREN      = "("
+    RPAREN      = ")"
+    COMMA       = ","
+    STAR        = "*"
+    AMP         = "&"
+
+    INTEGER     = /-?(0x[0-9a-fA-F]+|0b[01]+|[0-9]+)(ull|ul|ll|u|_u64|_u32|_u16|_u8|_s64|_s32|_s16|_s8)?/
+    IDENT       = /[a-zA-Z_][a-zA-Z0-9_]*/
+
+    %skip       = /[ \t\n\r]+/
+    %skip       = /\/\/[^\n]*/
+}
+
+%rules {
+    datatype <- name param_list? tail?
+             => { CODE: DATATYPE, NAME: $1, PARAMS: $2, TAIL: $3 }
+
+    name <- (STRUCT / CLASS / UNION)? ident (COLONCOLON ident)*
+         => { CODE: QNAME, ITEMS: $... }
+          / basic
+
+    basic <- LONG DOUBLE                  => { CODE: BASIC, NAME: "long double" }
+           / UNSIGNED LONG INT            => { CODE: BASIC, NAME: "unsigned long" }
+           / UNSIGNED LONG LONG           => { CODE: BASIC, NAME: "unsigned long long" }
+           / UNSIGNED LONG                => { CODE: BASIC, NAME: "unsigned long" }
+           / UNSIGNED INT                 => { CODE: BASIC, NAME: "unsigned int" }
+           / UNSIGNED SHORT INT           => { CODE: BASIC, NAME: "unsigned short" }
+           / UNSIGNED SHORT               => { CODE: BASIC, NAME: "unsigned short" }
+           / UNSIGNED CHAR                => { CODE: BASIC, NAME: "unsigned char" }
+           / UNSIGNED                     => { CODE: BASIC, NAME: "unsigned int" }
+           / SIGNED LONG LONG             => { CODE: BASIC, NAME: "long long" }
+           / SIGNED LONG INT              => { CODE: BASIC, NAME: "long" }
+           / SIGNED LONG                  => { CODE: BASIC, NAME: "long" }
+           / SIGNED INT                   => { CODE: BASIC, NAME: "int" }
+           / SIGNED SHORT INT             => { CODE: BASIC, NAME: "short" }
+           / SIGNED SHORT                 => { CODE: BASIC, NAME: "short" }
+           / SIGNED CHAR                  => { CODE: BASIC, NAME: "char" }
+           / SIGNED                       => { CODE: BASIC, NAME: "int" }
+           / CHAR                         => { CODE: BASIC, NAME: "char" }
+           / SHORT INT                    => { CODE: BASIC, NAME: "short" }
+           / SHORT                        => { CODE: BASIC, NAME: "short" }
+           / INT                          => { CODE: BASIC, NAME: "int" }
+           / LONG INT                     => { CODE: BASIC, NAME: "long" }
+           / LONG LONG                    => { CODE: BASIC, NAME: "long long" }
+           / LONG                         => { CODE: BASIC, NAME: "long" }
+           / DOUBLE                       => { CODE: BASIC, NAME: "double" }
+           / FLOAT_KW                     => { CODE: BASIC, NAME: "float" }
+           / BOOL                         => { CODE: BASIC, NAME: "bool" }
+
+    ident <- IDENT                       => { CODE: IDENT_NODE, NAME: $1 }
+
+    param_list <- LANGLE param (COMMA param)* RANGLE
+               => { CODE: PARAM_LIST, ITEMS: $... }
+
+    param <- datatype
+           / TRUE                         => { CODE: P_BOOL, VALUE: true }
+           / FALSE                        => { CODE: P_BOOL, VALUE: false }
+           / LPAREN name RPAREN INTEGER   => { CODE: P_INT, VALUE: $4 }
+           / INTEGER                      => { CODE: P_INT, VALUE: $1 }
+
+    tail <- LPAREN (arg (COMMA arg)*)? RPAREN
+         => { CODE: CTOR, ITEMS: $... }
+          / ptr* ref_part?
+         => { CODE: QUALS, PTRS: $..., REFS: $2 }
+          / CONST VOLATILE?
+         => { CODE: QUALS, CONST: $1, VOLATILE: $2 }
+          / VOLATILE
+         => { CODE: QUALS, VOLATILE: $1 }
+
+    ptr <- CONST? VOLATILE? STAR
+        => { CODE: PTR, CONST: $1, VOLATILE: $2 }
+
+    ref_part <- CONST? VOLATILE? amp amp?
+             => { CODE: REF, CONST: $1, VOLATILE: $2, ITEMS: $... }
+
+    amp <- AMP                           => { CODE: AMP_NODE }
+
+    arg <- INTEGER                        => { CODE: A_INT, VALUE: $1 }
+         / TRUE                           => { CODE: A_BOOL, VALUE: true }
+         / FALSE                          => { CODE: A_BOOL, VALUE: false }
+}

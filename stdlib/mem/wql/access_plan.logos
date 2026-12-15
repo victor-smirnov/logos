@@ -28,6 +28,7 @@ use logos.mem.string;
 use logos.std.wql.params;    // MacroParams — rel names, the declared op table
 use logos.std.wql.codegen;   // plan_trace / string_as_str — the ONE decision channel (S4a)
 use logos.std.wql.el;          // string_as_str
+use logos.std.compiler.metaprog;   // ExprBlob — the narrowing constants and the reporter call (ADR 0059 X12)
 use logos.std.wql.why;       // AccessGround — the access path's ground as rules over facts (E2)
 
 // ── Access kinds ──────────────────────────────────────────────────────────
@@ -52,11 +53,14 @@ pub fn ACC_RANGE() -> i32 { return 2i32; }
 // a range over the same column — so preferring it is sound without uniqueness.
 // When multiplicity becomes declarable, this is the field it refines.
 pub fn CARD_ONE() -> i32  { return 0i32; }
-pub fn CARD_PART() -> i32 { return 1i32; }
-pub fn CARD_ALL() -> i32  { return 2i32; }
+// ADR 0048 R21: a range bounded at both ends is narrower than a one-sided one.
+pub fn CARD_SPAN() -> i32 { return 1i32; }
+pub fn CARD_PART() -> i32 { return 2i32; }
+pub fn CARD_ALL() -> i32  { return 3i32; }
 
 pub fn ap_card_name(c: i32) -> &'static str {
     if c == CARD_ONE()  { return "one key"; }
+    if c == CARD_SPAN() { return "a bounded range"; }
     if c == CARD_PART() { return "a range"; }
     return "every row";
 }
@@ -64,6 +68,7 @@ pub fn ap_card_name(c: i32) -> &'static str {
 /// The cardinality an operation answering `cmp` admits.
 pub fn ap_card_of_cmp(cmp: &str) -> i32 {
     if str_eq(cmp, "eq") { return CARD_ONE(); }
+    if str_eq(cmp, "between") { return CARD_SPAN(); }
     if str_eq(cmp, "ge") || str_eq(cmp, "le")
         || str_eq(cmp, "gt") || str_eq(cmp, "lt") { return CARD_PART(); }
     return CARD_ALL();
@@ -71,6 +76,7 @@ pub fn ap_card_of_cmp(cmp: &str) -> i32 {
 
 pub fn ap_kind_of_cmp(cmp: &str) -> i32 {
     if str_eq(cmp, "eq") { return ACC_POINT(); }
+    if str_eq(cmp, "between") { return ACC_RANGE(); }
     if str_eq(cmp, "ge") || str_eq(cmp, "le")
         || str_eq(cmp, "gt") || str_eq(cmp, "lt") { return ACC_RANGE(); }
     return ACC_SCAN();
@@ -421,11 +427,14 @@ pub fn AG_REP_ROW() -> &'static str  { return "re-bound: the projection names a 
 // column" is the answer a person debugging a slow query actually needs, and it
 // is exactly the answer a decision recorded only on success cannot give.
 pub struct AccessPlan {
+    /// ADR 0048 R9.3 — the reporter call answering the entry aggregate, held iff `agg_has`.
+    pub agg_call: ExprBlob,
+    pub agg_has: bool,
     pub kind: Vec<i32>,
     pub card: Vec<i32>,
     pub op: Vec<i64>,   // index into the flat op table, or -1 = scan
     pub fnm: Vec<String>,   // the operation implementing it
-    pub arg: Vec<String>,   // the narrowing constant, typed by the column
+    pub arg: Vec<NarrowArgs>,   // the narrowing constants, typed by the column (code)
     pub col: Vec<String>,
     pub cmp: Vec<String>,   // the DEMAND this access answers
     pub exact: Vec<bool>,  // its rows are precisely the demand's matches
@@ -510,7 +519,7 @@ pub struct AccessPlan {
     pub nd_rel: Vec<i64>,
     pub nd_gnd: Vec<String>,
     pub nd_why: Vec<String>,
-    pub nd_n:    i64,
+    pub nd_n:    usize,
     /// THE SOURCE'S SIZE, as a fact the plan ASKED FOR (ADR 0024 S4).
     ///
     /// `card` above is an ordinal because expansion time has nothing to count.
@@ -544,11 +553,13 @@ pub struct AccessPlan {
 
 pub fn access_plan_new(n: i64) -> AccessPlan {
     let mut ap: AccessPlan = AccessPlan {
+        agg_call: quote_expr! { () },
+        agg_has: false,
         kind: Vec::<i32>::new(),
         card: Vec::<i32>::new(),
         op: Vec::<i64>::new(),
         fnm: Vec::<String>::new(),
-        arg: Vec::<String>::new(),
+        arg: Vec::<NarrowArgs>::new(),
         col: Vec::<String>::new(),
         cmp: Vec::<String>::new(),
         exact: Vec::<bool>::new(),
@@ -565,7 +576,7 @@ pub fn access_plan_new(n: i64) -> AccessPlan {
         size_fn: Vec::<String>::new(),
         size_at: Vec::<String>::new(),
         zground: Vec::<i64>::new(),
-        nd_n:    0i64,
+        nd_n:    0,
         n: n,
         drop_where: false,
     };
@@ -576,7 +587,7 @@ pub fn access_plan_new(n: i64) -> AccessPlan {
         ap.card.push(CARD_ALL());
         ap.op.push(-1i64);
         ap.fnm.push(String::new());
-        ap.arg.push(String::new());
+        ap.arg.push(narrow_none());
         ap.col.push(String::new());
         ap.cmp.push(String::new());
         ap.exact.push(false);
@@ -604,12 +615,12 @@ impl AccessPlan {
     /// the orthogonality ("read once" ⟂ "materializes") the node list exists to
     /// state, and which the deleted `once` boolean could not.
     pub fn prelude_ix(self: &AccessPlan, ri: i64) -> i64 {
-        let mut i: i64 = 0i64;
+        let mut i: usize = 0;
         while i < self.nd_n {
             if self.nd_rel[i] == ri && self.nd_kind[i] != MAT_ARRANGE() {
-                return i;
+                return i as i64;
             }
-            i = i + 1i64;
+            i = i + 1;
         }
         return -1i64;
     }
@@ -620,7 +631,7 @@ impl AccessPlan {
     pub fn prelude_node(self: &AccessPlan, ri: i64) -> i32 {
         let ix: i64 = self.prelude_ix(ri);
         if ix < 0i64 { return AD_NONE(); }
-        return self.nd_kind[ix];
+        return self.nd_kind[ix as usize];
     }
 
     fn push_node(self: &mut AccessPlan, kind: i32, ri: i64, gnd: &str, why: &str) {
@@ -628,7 +639,7 @@ impl AccessPlan {
         self.nd_rel.push(ri);
         self.nd_gnd.push(String::from_str(gnd));
         self.nd_why.push(String::from_str(why));
-        self.nd_n = self.nd_n + 1i64;
+        self.nd_n = self.nd_n + 1;
     }
 }
 
@@ -648,8 +659,9 @@ impl AccessPlan {
 /// container, which is the one combination `mgnd` cannot represent.
 pub fn ap_offers(ap: &AccessPlan, prm: &MacroParams, ri: i64) -> bool {
     if ri < 0i64 || ri >= ap.n { return false; }
-    if ap.op[ri] >= 0i64 { return prm.opc_iter[ap.op[ri]]; }
-    return prm.rel_iter[ri];
+    let r: usize = ri as usize;
+    if ap.op[r] >= 0i64 { return prm.opc_iter[ap.op[r] as usize]; }
+    return prm.rel_iter[r];
 }
 
 /// INSERT the prelude's materialization node over rel `ri` (ADR 0025 §4, S2j).
@@ -683,9 +695,10 @@ pub fn ap_drain(ap: &mut AccessPlan, prm: &MacroParams, ri: i64, gnd: &str, why:
     let k: i32 = if str_eq(gnd, MG_ORDER_BY()) { MAT_SORT() } else { MAT_DRAIN() };
     let ix: i64 = ap.prelude_ix(ri);
     if ix >= 0i64 {
-        ap.nd_kind[ix] = k;
-        ap.nd_gnd[ix] = String::from_str(gnd);
-        ap.nd_why[ix] = String::from_str(why);
+        let x: usize = ix as usize;
+        ap.nd_kind[x] = k;
+        ap.nd_gnd[x] = String::from_str(gnd);
+        ap.nd_why[x] = String::from_str(why);
         return;
     }
     ap.push_node(k, ri, gnd, why);
@@ -717,7 +730,7 @@ pub fn ap_land(ap: &mut AccessPlan, ri: i64, k: i32, gnd: &str, why: &str) {
     if ap.prelude_ix(ri) >= 0i64 { return; }
     ap.push_node(k, ri, gnd, why);
     // The absence this rel used to record is now a presence. See `mgnd`.
-    ap.mgnd[ri] = String::from_str("");
+    ap.mgnd[ri as usize] = String::from_str("");
 }
 
 /// Decide MATERIALIZE vs STREAM for every rel: the source's OFFER and the plan's
@@ -736,13 +749,14 @@ pub fn ap_land(ap: &mut AccessPlan, ri: i64, k: i32, gnd: &str, why: &str) {
 /// artifact is sound because every ground that blocks a single read now inserts a
 /// node — deriving the artifact from the conclusion was what needed a third pass.
 pub fn access_plan_decide_mode(ap: &mut AccessPlan, prm: &MacroParams) {
-    let mut ri: i64 = 0i64;
-    while ri < ap.n {
+    let mut r: usize = 0;
+    while (r as i64) < ap.n {
+        let ri: i64 = r as i64;
         let offers: bool = ap_offers(ap, prm, ri);
         let nx: i64 = ap.prelude_ix(ri);
         let mut g: AccessGround = ag_new();
         ag_fact(&mut g, MA_ITER(), offers);
-        ag_fact(&mut g, MA_ORDERED(), ap.ord_noop[ri]);
+        ag_fact(&mut g, MA_ORDERED(), ap.ord_noop[r]);
         ag_fact(&mut g, MA_DRAIN(), nx >= 0i64);
         if !offers {
             g.rule = MR_CONTAINER();
@@ -750,21 +764,21 @@ pub fn access_plan_decide_mode(ap: &mut AccessPlan, prm: &MacroParams) {
             // walk concluded about second reads: a container is a buffer
             // already, so no node was inserted (`ap_drain` refuses one) and the
             // ground says which absence this is (ADR 0025 §4).
-            ap.mgnd[ri] = String::from_str(MG_CONTAINER());
-        } else if ap.ord_noop[ri] {
+            ap.mgnd[r] = String::from_str(MG_CONTAINER());
+        } else if ap.ord_noop[r] {
             // ADR 0025 S3 — STREAMED, and the `order by` did not stop it. Said
             // in the ACCESS line too and not only on the node line, because
             // this is the one case where the previous stage's answer was the
             // opposite: the same query drained this source before S3, so a
             // reader comparing two plans needs the access line to name the
             // reason it stopped.
-            ap.stream[ri] = true;
-            if ag_fact(&mut g, MA_DESC(), ap.ord_rev[ri]) {
+            ap.stream[r] = true;
+            if ag_fact(&mut g, MA_DESC(), ap.ord_rev[r]) {
                 g.rule = MR_ORDERED_REV();
-                ap.mgnd[ri] = String::from_str(MG_ORDERED_SOURCE_REV());
+                ap.mgnd[r] = String::from_str(MG_ORDERED_SOURCE_REV());
             } else {
                 g.rule = MR_ORDERED();
-                ap.mgnd[ri] = String::from_str(MG_ORDERED_SOURCE());
+                ap.mgnd[r] = String::from_str(MG_ORDERED_SOURCE());
             }
         } else if nx >= 0i64 {
             // THE NODE'S OWN SENTENCE, not a second copy of it. `swhy` and
@@ -773,11 +787,11 @@ pub fn access_plan_decide_mode(ap: &mut AccessPlan, prm: &MacroParams) {
             // `explain()` and the node line quote one string.
             g.rule = MR_DRAINED();
         } else {
-            ap.stream[ri] = true;
+            ap.stream[r] = true;
             g.rule = MR_STREAM();
         }
-        ap.mground[ri] = ag_pack(&g);
-        ri = ri + 1i64;
+        ap.mground[r] = ag_pack(&g);
+        r = r + 1;
     }
 }
 
@@ -793,34 +807,35 @@ pub fn access_plan_decide_mode(ap: &mut AccessPlan, prm: &MacroParams) {
 /// nor a `len`, and that source must stay usable — so the absence is a recorded
 /// answer, not a gap.
 pub fn access_plan_ask_size(ap: &mut AccessPlan, prm: &MacroParams) {
-    let mut ri: i64 = 0i64;
-    while ri < ap.n {
-        if prm.rel_size_fn[ri].len() > 0i64 {
-            ap.size_fn[ri] = String::from_str(prm.rel_size_fn[ri]);
-            ap.size_at[ri] = String::from_str(string_as_str(&prm.rel_size_at[ri]));
+    let mut r: usize = 0;
+    while (r as i64) < ap.n {
+        if prm.rel_size_fn[r].len() > 0 {
+            ap.size_fn[r] = String::from_str(prm.rel_size_fn[r]);
+            ap.size_at[r] = String::from_str(string_as_str(&prm.rel_size_at[r]));
         }
         let mut zg: AccessGround = ag_new();
-        zg.rule = if ag_fact(&mut zg, ZA_SIZE(), prm.rel_size_fn[ri].len() > 0i64)
+        zg.rule = if ag_fact(&mut zg, ZA_SIZE(), prm.rel_size_fn[r].len() > 0)
                   { ZR_MEASURED() } else { ZR_UNMEASURED() };
-        ap.zground[ri] = ag_pack(&zg);
-        ri = ri + 1i64;
+        ap.zground[r] = ag_pack(&zg);
+        r = r + 1;
     }
 }
 
 impl AccessPlan {
     /// Record the chosen operation for rel `ri`.
-    pub fn choose(self: &mut AccessPlan, ri: i64, oi: i64, fnm: &str, arg: &str,
+    pub fn choose(self: &mut AccessPlan, ri: i64, oi: i64, fnm: &str, arg: NarrowArgs,
                   col: &str, cmp: &str, op_cmp: &str, exact: bool, g: &AccessGround) {
         if ri < 0i64 || ri >= self.n { return; }
-        self.op[ri]    = oi;
-        self.fnm[ri] = String::from_str(fnm);
-        self.arg[ri] = String::from_str(arg);
-        self.col[ri] = String::from_str(col);
-        self.cmp[ri] = String::from_str(cmp);
-        self.kind[ri]  = ap_kind_of_cmp(op_cmp);
-        self.card[ri]  = ap_card_of_cmp(op_cmp);
-        self.exact[ri] = exact;
-        self.ground[ri] = ag_pack(g);
+        let r: usize = ri as usize;
+        self.op[r]    = oi;
+        self.fnm[r] = String::from_str(fnm);
+        self.arg[r] = arg;
+        self.col[r] = String::from_str(col);
+        self.cmp[r] = String::from_str(cmp);
+        self.kind[r]  = ap_kind_of_cmp(op_cmp);
+        self.card[r]  = ap_card_of_cmp(op_cmp);
+        self.exact[r] = exact;
+        self.ground[r] = ag_pack(g);
     }
 
     /// Record that rel `ri` is read whole: the rule that decided it, on the facts
@@ -828,7 +843,7 @@ impl AccessPlan {
     pub fn scan(self: &mut AccessPlan, ri: i64, g: &mut AccessGround, rule: i32) {
         g.rule = rule;
         if ri < 0i64 || ri >= self.n { return; }
-        self.ground[ri] = ag_pack(g);
+        self.ground[ri as usize] = ag_pack(g);
     }
 }
 
@@ -837,33 +852,34 @@ impl AccessPlan {
 /// whose silence has two meanings.
 pub fn access_plan_explain(ap: &AccessPlan, prm: &MacroParams) {
     if !plan_trace_on() { return; }
-    let mut ri: i64 = 0i64;
-    while ri < ap.n {
+    let mut r: usize = 0;
+    while (r as i64) < ap.n {
+        let ri: i64 = r as i64;
         let mut vb: String = String::new();
-        if ap.op[ri] < 0i64 { vb.push_str("scan"); }
-        else { vb.push_str(string_as_str(&ap.fnm[ri])); }
-        vb.push_str(" ["); vb.push_str(ap_card_name(ap.card[ri])); vb.push_str("]");
+        if ap.op[r] < 0i64 { vb.push_str("scan"); }
+        else { vb.push_str(string_as_str(&ap.fnm[r])); }
+        vb.push_str(" ["); vb.push_str(ap_card_name(ap.card[r])); vb.push_str("]");
         // The sentence is the ground's rendering; an unset ground (no filter
         // reached this rel) renders as exactly that.
-        let ag: AccessGround = ag_unpack(ap.ground[ri]);
-        plan_trace(prm.rel_names[ri], string_as_str(&vb), string_as_str(&ap.col[ri]), ag_render(ag.rule));
+        let ag: AccessGround = ag_unpack(ap.ground[r]);
+        plan_trace(prm.rel_names[r], string_as_str(&vb), string_as_str(&ap.col[r]), ag_render(ag.rule));
         if plan_trace_facts_on() {
             let mut fl: String = String::new();
-            fl.push_str("[facts] "); fl.push_str(prm.rel_names[ri]); fl.push_str(" access ");
+            fl.push_str("[facts] "); fl.push_str(prm.rel_names[r]); fl.push_str(" access ");
             ag_push_facts(&ag, &mut fl);
             fl.push_str("\n");
             plan_trace_raw(string_as_str(&fl));
         }
-        let mg: AccessGround = ag_unpack(ap.mground[ri]);
+        let mg: AccessGround = ag_unpack(ap.mground[r]);
         if mg.rule != MR_UNSET() {
             let nxw: i64 = ap.prelude_ix(ri);
-            let nodew: &str = if nxw >= 0i64 { string_as_str(&ap.nd_why[nxw]) } else { "" };
-            plan_trace(prm.rel_names[ri],
-                       if ap.stream[ri] { "stream" } else { "materialize" },
+            let nodew: &str = if nxw >= 0i64 { string_as_str(&ap.nd_why[nxw as usize]) } else { "" };
+            plan_trace(prm.rel_names[r],
+                       if ap.stream[r] { "stream" } else { "materialize" },
                        "", mr_render(mg.rule, nodew));
             if plan_trace_facts_on() {
                 let mut fm: String = String::new();
-                fm.push_str("[facts] "); fm.push_str(prm.rel_names[ri]); fm.push_str(" mode ");
+                fm.push_str("[facts] "); fm.push_str(prm.rel_names[r]); fm.push_str(" mode ");
                 mg_push_facts(&mg, &mut fm);
                 fm.push_str("\n");
                 plan_trace_raw(string_as_str(&fm));
@@ -872,14 +888,14 @@ pub fn access_plan_explain(ap: &AccessPlan, prm: &MacroParams) {
         // The SIZE the plan asked for, or the absence of one. Reported for every
         // rel, like the access: a plan that only speaks when it got a number
         // leaves "no line" meaning both "did not ask" and "asked and got none".
-        let zg2: AccessGround = ag_unpack(ap.zground[ri]);
+        let zg2: AccessGround = ag_unpack(ap.zground[r]);
         if zg2.rule != ZR_UNSET() {
             let mut sb: String = String::new();
-            if string_as_str(&ap.size_fn[ri]).len() > 0i64 {
-                sb.push_str(string_as_str(&ap.size_fn[ri]));
+            if string_as_str(&ap.size_fn[r]).len() > 0 {
+                sb.push_str(string_as_str(&ap.size_fn[r]));
             }
-            plan_trace(prm.rel_names[ri],
-                       if string_as_str(&ap.size_fn[ri]).len() > 0i64 { "size" } else { "size unknown" },
+            plan_trace(prm.rel_names[r],
+                       if string_as_str(&ap.size_fn[r]).len() > 0 { "size" } else { "size unknown" },
                        string_as_str(&sb), zr_render(zg2.rule));
         }
         // WHAT THIS PLAN BUILDS OVER THIS REL, or the fact that it builds
@@ -887,15 +903,15 @@ pub fn access_plan_explain(ap: &AccessPlan, prm: &MacroParams) {
         // directions, for the reason the access line is: a materialization
         // visible only when it happens leaves "no line" meaning both "nothing
         // was built" and "nobody looked".
-        let mut nk: i64 = 0i64;
+        let mut nk: usize = 0;
         let mut spoke: bool = false;
         while nk < ap.nd_n {
             if ap.nd_rel[nk] == ri {
-                plan_trace(prm.rel_names[ri], mat_kind_name(ap.nd_kind[nk]),
+                plan_trace(prm.rel_names[r], mat_kind_name(ap.nd_kind[nk]),
                            string_as_str(&ap.nd_gnd[nk]), string_as_str(&ap.nd_why[nk]));
                 spoke = true;
             }
-            nk = nk + 1i64;
+            nk = nk + 1;
         }
         if !spoke {
             // THREE absences now, each with its own ground, and the third is
@@ -906,16 +922,16 @@ pub fn access_plan_explain(ap: &AccessPlan, prm: &MacroParams) {
             // exactly the justification-drifted-from-mechanism class.
             let mut gnd0: &str = "";
             let mut why0: &str = "no node: the plan reads this source once and consumes it where it stands";
-            if str_eq(string_as_str(&ap.mgnd[ri]), MG_CONTAINER()) {
+            if str_eq(string_as_str(&ap.mgnd[r]), MG_CONTAINER()) {
                 gnd0 = MG_CONTAINER();
                 why0 = "no node: the producer hands back a container, which IS a buffer — nothing is built";
-            } else if str_eq(string_as_str(&ap.mgnd[ri]), MG_DEAD()) {
+            } else if str_eq(string_as_str(&ap.mgnd[r]), MG_DEAD()) {
                 gnd0 = MG_DEAD();
                 why0 = "no node: neither the entry nor a rel it reads reads this one, so `_run` does not evaluate it — nothing is built";
-            } else if str_eq(string_as_str(&ap.mgnd[ri]), MG_ORDERED_SOURCE()) {
+            } else if str_eq(string_as_str(&ap.mgnd[r]), MG_ORDERED_SOURCE()) {
                 gnd0 = MG_ORDERED_SOURCE();
                 why0 = "no sort node: the query orders by the column this source declares its rows already arrive sorted by, so the permutation would be the identity — the walk streams in order";
-            } else if str_eq(string_as_str(&ap.mgnd[ri]), MG_ORDERED_SOURCE_REV()) {
+            } else if str_eq(string_as_str(&ap.mgnd[r]), MG_ORDERED_SOURCE_REV()) {
                 // FOUR absences now. The sentence names the TRAVERSAL, because
                 // that is the whole difference between this ground and the one
                 // above and a reader comparing two elided plans has nothing
@@ -924,8 +940,8 @@ pub fn access_plan_explain(ap: &AccessPlan, prm: &MacroParams) {
                 gnd0 = MG_ORDERED_SOURCE_REV();
                 why0 = "no sort node: the query orders by the column this source declares its rows already arrive sorted by, and `desc` reverses the WALK instead of the rows — one `seek_nth(size())` to land at the end, then a backward pull per leaf";
             }
-            plan_trace(prm.rel_names[ri], "no materialization", gnd0, why0);
+            plan_trace(prm.rel_names[r], "no materialization", gnd0, why0);
         }
-        ri = ri + 1i64;
+        r = r + 1;
     }
 }

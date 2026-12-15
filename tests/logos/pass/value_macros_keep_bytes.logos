@@ -1,0 +1,15 @@
+// A macro whose value is known bytes keeps them: include_str!/include_bytes! give the file's bytes, concat! its
+// decoded pieces once, stringify! the tokens as written. The file holds `a\\b \{c \n "# "## end` (backslashes, a
+// spelled escape and raw-string terminators). rustc 1.98.1 --edition 2024 prints the same.
+package value_macros_keep_bytes;
+use logos.std.fmt;
+fn main() -> i32 {
+    let s: &str = include_str!("value_macros_keep_bytes.txt");
+    let b: &[u8] = include_bytes!("value_macros_keep_bytes.txt");
+    println!("{} {} [{}]", s.len(), b.len(), s);
+    let c: &str = concat!("x\\y", "\"q\"", 7);
+    println!("{} [{}]", c.len(), c);
+    let t: &str = stringify!("a\n");
+    println!("{} [{}]", t.len(), t);
+    return 0;
+}

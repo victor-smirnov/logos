@@ -1,0 +1,28 @@
+all: 1798 ok
+eq 1000: 1 ok
+eq 6000: 6 ok
+eq 7000: 0 ok
+eq 1500: 0 ok
+eq max: 3 ok
+eq 0: 0 ok
+ge 0: 1798 ok
+ge 300000: 901 ok
+ge max: 3 ok
+ge 18446744073709551614: 3 ok
+gt 0: 1798 ok
+gt 6000: 1777 ok
+gt max: 0 ok
+gt 18446744073709551614: 3 ok
+le 0: 0 ok
+le 299999: 897 ok
+le max: 1798 ok
+lt 0: 0 ok
+lt 1: 0 ok
+lt 6000: 15 ok
+lt max: 1795 ok
+rng 0 0: 0 ok
+rng 100000 200000: 303 ok
+rng 9 8: 0 ok
+rng 0 max: 1798 ok
+open 0 max: 1795 ok
+open 5000 9000: 7 ok

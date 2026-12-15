@@ -124,8 +124,8 @@
 // to drift from the account the trace gives, in the place where drift is silent.
 package logos.std.wql.prepared;
 
-use logos.lang.str;      // str_byte_at
 use logos.mem.string;    // String
+use logos.std.compiler.metaprog;   // ExprBlob — the `prepare` body's pieces (ADR 0059 X12)
 use logos.std.wql.why;   // Why — the justification as a RECORD, and its one renderer
 
 // ── What the emitter carries into the shell ────────────────────────────────
@@ -197,18 +197,15 @@ pub struct Prepared<'d> {
     pub deferred: bool,
     pub nfl:      i64,
     pub ncand:    i64,
-    pub sz0:      &'d str,
-    pub sz1:      &'d str,
-    pub sz2:      &'d str,
-    pub sz3:      &'d str,
-    pub measure:  &'d str,
-    pub tbl:      &'d str,
+    pub pre:      Vec<ExprBlob>,   // ADR 0059 X12: `prepare`'s measurements + size bindings, as code
+    pub tbl:      ExprBlob,        // the `JCTable` literal, held iff `has_tbl`
+    pub has_tbl:  bool,
     pub w:        Why<'d>,
 }
 
 pub fn prep_off<'a>() -> Prepared<'a> {
     return Prepared { on: false, dynamic: false, deferred: false, nfl: 0i64, ncand: 0i64,
-                      sz0: "", sz1: "", sz2: "", sz3: "", measure: "", tbl: "",
+                      pre: Vec::<ExprBlob>::new(), tbl: quote_expr! { () }, has_tbl: false,
                       w: why_new() };
 }
 
@@ -216,7 +213,7 @@ pub fn prep_off<'a>() -> Prepared<'a> {
 /// the compiler already fixed, and `w` records what fixed it.
 pub fn prep_fixed(w: Why) -> Prepared {
     return Prepared { on: true, dynamic: false, deferred: false, nfl: 0i64, ncand: 1i64,
-                      sz0: "", sz1: "", sz2: "", sz3: "", measure: "", tbl: "", w: w };
+                      pre: Vec::<ExprBlob>::new(), tbl: quote_expr! { () }, has_tbl: false, w: w };
 }
 
 /// The same, for a ground whose whole content is its CODE — a scan, a head row, an
@@ -233,11 +230,9 @@ pub fn prep_ground<'a>(g: i32, ax: i32) -> Prepared<'a> {
     return prep_fixed(why_of(g, ax));
 }
 
-pub fn prep_dyn<'d>(nfl: i64, ncand: i64, sz0: &'d str, sz1: &'d str, sz2: &'d str, sz3: &'d str,
-                measure: &'d str, tbl: &'d str, w: Why<'d>) -> Prepared<'d> {
+pub fn prep_dyn<'d>(nfl: i64, ncand: i64, pre: Vec<ExprBlob>, tbl: ExprBlob, w: Why<'d>) -> Prepared<'d> {
     return Prepared { on: true, dynamic: true, deferred: false, nfl: nfl, ncand: ncand,
-                      sz0: sz0, sz1: sz1, sz2: sz2, sz3: sz3,
-                      measure: measure, tbl: tbl, w: w };
+                      pre: pre, tbl: tbl, has_tbl: true, w: w };
 }
 
 /// The DEFERRED half (ADR 0024 S4j): `prepare` measures nothing and decides
@@ -246,11 +241,9 @@ pub fn prep_dyn<'d>(nfl: i64, ncand: i64, sz0: &'d str, sz1: &'d str, sz2: &'d s
 /// the lengths of bindings the prelude already made, which is precisely what makes
 /// the deferral affordable. The TABLE is still carried: `run` needs it to price the
 /// candidates, and it is the only account `explain()` can give of what will be.
-pub fn prep_deferred<'d>(nfl: i64, ncand: i64, sz0: &'d str, sz1: &'d str, sz2: &'d str, sz3: &'d str,
-                     tbl: &'d str, w: Why<'d>) -> Prepared<'d> {
+pub fn prep_deferred<'d>(nfl: i64, ncand: i64, tbl: ExprBlob, w: Why<'d>) -> Prepared<'d> {
     return Prepared { on: true, dynamic: false, deferred: true, nfl: nfl, ncand: ncand,
-                      sz0: sz0, sz1: sz1, sz2: sz2, sz3: sz3,
-                      measure: "", tbl: tbl, w: w };
+                      pre: Vec::<ExprBlob>::new(), tbl: tbl, has_tbl: true, w: w };
 }
 
 // ── WHAT A DEFERRED PLAN DOES NOT HOLD (ADR 0024 S4m) ────────────────────────
@@ -289,9 +282,9 @@ pub fn prep_type_name(fn_name: &str, out: &mut String) {
 /// two types are emitted for the same query and read by the same caller.
 pub fn prep_type_name_sfx(fn_name: &str, sfx: &str, out: &mut String) {
     let mut up: bool = true;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < fn_name.len() {
-        let c: u8 = str_byte_at(fn_name, i);
+        let c: u8 = fn_name.as_bytes()[i];
         if c == 95u8 {
             // `_` is a word boundary in the fn's spelling and nothing in the
             // type's.
@@ -304,7 +297,7 @@ pub fn prep_type_name_sfx(fn_name: &str, sfx: &str, out: &mut String) {
             }
             up = false;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     out.push_str(sfx);
 }
@@ -322,9 +315,9 @@ pub fn prep_derived_name(fn_name: &str, suffix: &str, out: &mut String) {
 /// quote or backslash would be a syntax error at a position no reader can use.
 pub fn push_str_lit(out: &mut String, s: &str) {
     out.push_str("\"");
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < s.len() {
-        let c: u8 = str_byte_at(s, i);
+        let c: u8 = s.as_bytes()[i];
         if c == 34u8 || c == 92u8 {
             out.push_u8(92u8);
             out.push_u8(c);
@@ -334,7 +327,7 @@ pub fn push_str_lit(out: &mut String, s: &str) {
         } else {
             out.push_u8(c);
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     out.push_str("\"");
 }

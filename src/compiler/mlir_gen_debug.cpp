@@ -14,6 +14,7 @@
 // single DISubprogram never attaches to two LLVM functions (which the LLVM
 // verifier rejects and which produces nonsensical DWARF).
 
+#include "mangled_name.hpp"
 #include "mlir_gen_impl.hpp"
 
 #include <mlir/IR/Location.h>
@@ -267,7 +268,7 @@ mlir::LLVM::DITypeAttr MLIRGenImpl::di_struct_type(TypeRef t) {
 mlir::LLVM::DITypeAttr MLIRGenImpl::di_type(TypeRef t) {
     if (!t) return {};                  // void / null
     auto* ctx = builder_.getContext();
-    auto off = t.offset();
+    auto off = t.addr();
     if (auto it = di_type_cache_.find(off); it != di_type_cache_.end()) return it->second;
 
     auto basic = [&](const char* nm, uint64_t bits, unsigned enc) {
@@ -307,34 +308,65 @@ mlir::LLVM::DITypeAttr MLIRGenImpl::di_type(TypeRef t) {
         case K::IntLit:   result = basic("i64", 64, DW_ATE_signed); break;
         case K::FloatLit: result = basic("f64", 64, DW_ATE_float);  break;
         case K::Ptr: case K::Ref: case K::MutRef: {
+            if (TypeRef sp = slice_pointee_of(t)) {
+                // `&[T]` / `&str` / `*const [T]`: the fat pointer { ptr: *elem, len: i64 } — inspectable
+                // members, and the Vec/slice pretty-printer iterates elements.
+                auto i64ty = basic("i64", 64, DW_ATE_signed);
+                auto elemdi = seq_elem_of(sp) ? di_type(seq_elem_of(sp)) : mlir::LLVM::DITypeAttr{};
+                llvm::SmallVector<mlir::LLVM::DINodeAttr> m;
+                m.push_back(mlir::LLVM::DIDerivedTypeAttr::get(
+                    ctx, DW_TAG_member, mlir::StringAttr::get(ctx, "ptr"), ptr_to(elemdi),
+                    64, 64, /*offset=*/0, std::nullopt, mlir::LLVM::DINodeAttr{}));
+                m.push_back(mlir::LLVM::DIDerivedTypeAttr::get(
+                    ctx, DW_TAG_member, mlir::StringAttr::get(ctx, "len"), i64ty,
+                    64, 64, /*offset=*/64, std::nullopt, mlir::LLVM::DINodeAttr{}));
+                result = mlir::LLVM::DICompositeTypeAttr::get(
+                    ctx, DW_TAG_structure_type, mlir::StringAttr::get(ctx, type_str(t)), di_file_,
+                    0, mlir::LLVM::DIScopeAttr{}, mlir::LLVM::DITypeAttr{}, mlir::LLVM::DIFlags::Zero,
+                    /*sizeInBits=*/128, 0, m, mlir::LLVM::DIExpressionAttr{},
+                    mlir::LLVM::DIExpressionAttr{}, mlir::LLVM::DIExpressionAttr{}, mlir::LLVM::DIExpressionAttr{});
+                break;
+            }
             result = ptr_to(t.pointee() ? di_type(t.pointee()) : mlir::LLVM::DITypeAttr{});
             break;
         }
-        case K::FnPtr: case K::Closure:
+        case K::FnPtr:
             result = ptr_to(mlir::LLVM::DITypeAttr{});
             break;
-        case K::Struct: case K::ZonedStruct:
-            result = di_struct_type(t);
-            break;
-        case K::Slice: {
-            // Fat pointer { ptr: *elem, len: i64 } — gives &[T] / str inspectable
-            // members and lets the Vec/slice pretty-printer iterate elements.
-            auto i64ty = basic("i64", 64, DW_ATE_signed);
-            auto elemdi = t.elem() ? di_type(t.elem()) : mlir::LLVM::DITypeAttr{};
+        case K::Closure: {
+            // ADR 0053 D9: rustc's `{closure_env#N}`, a member per capture field named as rustc
+            // names an upvar (`_ref__a__u` by a borrow, `a__u` by value), from the literal's body.
+            di_closure_body_of_(t);
+            std::vector<std::string> names;
+            if (auto it = di_closure_body_.find(type_symbol_code(t)); it != di_closure_body_.end())
+                for (auto p : it->second.closure_captures()) {
+                    std::string n = p.capture_mode() == 2 ? "" : "_ref__";
+                    for (char ch : p.name()) n += ch == '.' ? std::string("__") : std::string(1, ch);
+                    names.push_back(std::move(n));
+                }
+            auto st = mlir::cast<mlir::LLVM::LLVMStructType>(tuple_llvm_type(t));
+            auto caps = t.closure_captures();
             llvm::SmallVector<mlir::LLVM::DINodeAttr> m;
-            m.push_back(mlir::LLVM::DIDerivedTypeAttr::get(
-                ctx, DW_TAG_member, mlir::StringAttr::get(ctx, "ptr"), ptr_to(elemdi),
-                64, 64, /*offset=*/0, std::nullopt, mlir::LLVM::DINodeAttr{}));
-            m.push_back(mlir::LLVM::DIDerivedTypeAttr::get(
-                ctx, DW_TAG_member, mlir::StringAttr::get(ctx, "len"), i64ty,
-                64, 64, /*offset=*/64, std::nullopt, mlir::LLVM::DINodeAttr{}));
+            logos::compiler::layout::Agg agg;
+            for (size_t i = 0; i < caps.size(); ++i) {
+                auto ft = st.getBody()[i];
+                uint64_t fal = mlir_abi_align(ft), off = agg.place({ mlir_abi_size(ft), fal }) * 8;
+                m.push_back(mlir::LLVM::DIDerivedTypeAttr::get(
+                    ctx, DW_TAG_member, mlir::StringAttr::get(ctx, i < names.size() ? names[i] : "__" + std::to_string(i)),
+                    di_type(caps[i]), mlir_abi_size(ft) * 8, (uint32_t)(fal * 8), off, std::nullopt, mlir::LLVM::DINodeAttr{}));
+            }
+            std::string nm;
+            auto scope = di_closure_scope_(t, "closure_env", nm);   // N16: `pkg::parent::{closure_env#N}<args>`
             result = mlir::LLVM::DICompositeTypeAttr::get(
-                ctx, DW_TAG_structure_type, mlir::StringAttr::get(ctx, type_str(t)), di_file_,
-                0, mlir::LLVM::DIScopeAttr{}, mlir::LLVM::DITypeAttr{}, mlir::LLVM::DIFlags::Zero,
-                /*sizeInBits=*/128, 0, m, mlir::LLVM::DIExpressionAttr{},
+                ctx, DW_TAG_structure_type, mlir::StringAttr::get(ctx, nm), di_file_,
+                0, scope, mlir::LLVM::DITypeAttr{}, mlir::LLVM::DIFlags::Zero,
+                mlir_abi_size(st) * 8, 0, m, mlir::LLVM::DIExpressionAttr{},
                 mlir::LLVM::DIExpressionAttr{}, mlir::LLVM::DIExpressionAttr{}, mlir::LLVM::DIExpressionAttr{});
             break;
         }
+        case K::Struct: case K::ZonedStruct:
+            result = di_struct_type(t);
+            break;
         case K::Enum:
             collect_enum_meta(t);   // record variant/layout metadata for the printer
             [[fallthrough]];
@@ -374,7 +406,9 @@ void MLIRGenImpl::emit_local_dbg_declare(std::string_view name, TypeRef ty,
     std::unordered_set<std::string> seen;
     uint64_t ty_bytes = logos_abi_byte_size(ty, seen);
     uint64_t slot_bytes = mlir_abi_size(alloca.getElemType());
-    if (ty_bytes == 0 || ty_bytes != slot_bytes) return;
+    // A zero-sized closure or fn item is a value of its own (rustc declares it).
+    const bool zst_value = ty.kind() == LogosType::Kind::Closure || ty.kind() == LogosType::Kind::FnItem;
+    if ((ty_bytes == 0 && !zst_value) || ty_bytes != slot_bytes) return;
 
     auto dty = di_type(ty);
     if (!dty) return;
@@ -404,7 +438,7 @@ void MLIRGenImpl::emit_param_dbg_declare(std::string_view name, TypeRef ty,
     bool aggregate = false;
     switch (ty.kind()) {
         case K::Struct: case K::ZonedStruct: case K::Enum:
-        case K::Array: case K::Tuple: aggregate = true; break;
+        case K::Array: case K::Tuple: case K::Closure: aggregate = true; break;
         default: break;
     }
     if (aggregate && mlir::isa<mlir::LLVM::LLVMPointerType>(arg.getType()))
@@ -485,7 +519,8 @@ void MLIRGenImpl::collect_enum_meta(TypeRef t) {
         if (te->niche.kind == TaggedEnumInfo::Niche::NullPtr) {
             rec = "{\"kind\":\"niche_nullptr\",\"none\":\"" +
                   json_esc(name_of(te->niche.none_disc)) + "\",\"some\":\"" +
-                  json_esc(name_of(te->niche.some_disc)) + "\",\"some_f\":" +
+                  json_esc(name_of(te->niche.some_disc)) + "\",\"null_off\":" +
+                  std::to_string(te->niche.null_off) + ",\"some_f\":" +
                   field_json(te->niche.some_disc) + "}";
         } else {  // LowBit
             rec = "{\"kind\":\"niche_lowbit\",\"ptr_n\":\"" +
@@ -498,9 +533,14 @@ void MLIRGenImpl::collect_enum_meta(TypeRef t) {
     } else if (te) {
         uint64_t pa = te->payload_align ? te->payload_align : 1;
         // Where the payload starts is the enum rule, not a local `align_up(4,…)`.
-        uint64_t payload_off =
-            logos::compiler::layout::tagged_enum_payload_offset(pa);
-        rec = "{\"kind\":\"tagged\",\"disc_off\":0,\"disc_size\":4,\"payload_off\":" +
+        // Under the primitive representation each variant's fields follow the
+        // tag at their own alignment, which is how the printers walk them.
+        uint64_t tag_bytes = te->tag_type ? te->tag_type.getIntOrFloatBitWidth() / 8 : 4;
+        uint64_t payload_off = te->prefixed
+            ? tag_bytes
+            : logos::compiler::layout::tagged_enum_payload_offset(pa);
+        rec = "{\"kind\":\"tagged\",\"disc_off\":0,\"disc_size\":" +
+              std::to_string(tag_bytes) + ",\"payload_off\":" +
               std::to_string(payload_off) + ",\"variants\":[";
         bool first = true;
         for (auto& [d, n] : names) {
@@ -511,8 +551,15 @@ void MLIRGenImpl::collect_enum_meta(TypeRef t) {
         }
         rec += "]}";
     } else {
-        // C-like enum (no payload) — disc value → name.
-        rec = "{\"kind\":\"c\",\"disc_off\":0,\"disc_size\":4,\"variants\":[";
+        // C-like enum (no payload) — disc value → name. The value IS the
+        // discriminant, at its declared width.
+        uint64_t disc_size = 4;
+        if (ev)
+            if (auto bt = ev->backing_type(pool_impl()))
+                if (auto bl = logos::compiler::layout::backing_layout(TypeRef(bt).kind()))
+                    disc_size = bl->size;
+        rec = "{\"kind\":\"c\",\"disc_off\":0,\"disc_size\":" +
+              std::to_string(disc_size) + ",\"variants\":[";
         bool first = true;
         for (auto& [d, n] : names) {
             if (!first) rec += ",";
@@ -550,6 +597,61 @@ void MLIRGenImpl::emit_debug_metadata(mlir::ModuleOp mod) {
     g.setSection(".logos_debug_meta");
 }
 
+// The literal bodies by their env type (`LProgram::closure_bodies`), indexed once.
+void MLIRGenImpl::di_closure_body_of_(TypeRef) {
+    if (di_closure_body_.empty() && prog_)
+        for (auto& cf : prog_->closure_bodies)
+            for (auto p : cf.params())
+                if (p.is_env()) di_closure_body_.emplace(type_symbol_code(p.type(pool_impl())), cf);
+}
+
+// A closure's scope as rustc spells it: its package's modules, then its parent item's name (a method's
+// type first), read from the literal's def-path `<parent symbol>$<index>`; `name` gets `{<what>#<index>}`
+// and the parent's generic arguments.
+mlir::LLVM::DIScopeAttr MLIRGenImpl::di_closure_scope_(TypeRef t, std::string_view what, std::string& name) {
+    auto* ctx = builder_.getContext();
+    std::string_view dp = t.struct_name();
+    const auto d = dp.rfind('$');
+    name = "{" + std::string(what) + "#" + std::string(d == dp.npos ? "0" : dp.substr(d + 1)) + "}";
+    if (auto ta = t.type_args(); !ta.empty()) {
+        name += '<';
+        for (size_t i = 0; i < ta.size(); ++i) name += (i ? ", " : "") + type_str(ta[i]);
+        name += '>';
+    }
+    std::string item;   // undo closure_def_path_'s escapes
+    for (size_t i = 0; d != dp.npos && i < d; ++i) {
+        if (dp[i] != '_' || i + 1 >= d) { item += dp[i]; continue; }
+        const char e = dp[++i];
+        item += e == 'u' ? '_' : e == 'd' ? '$' : e == 'p' ? '.' : e;
+    }
+    // The package: the literal's body function's (the def-path of `main` names none).
+    std::string pkg;
+    di_closure_body_of_(t);
+    if (auto it = di_closure_body_.find(type_symbol_code(t)); it != di_closure_body_.end())
+        pkg = it->second.package();
+    std::vector<std::string> path;
+    for (size_t b = 0, e; b < pkg.size(); b = e + 1) {
+        e = std::min(pkg.find('.', b), pkg.size());
+        path.emplace_back(pkg.substr(b, e - b));
+    }
+    // The parent: a free fn's declared name, or a method's owner and name by the type registry.
+    const std::string_view sym = mname::pkg_fn_base(item, pkg);
+    std::string_view base = mname::split_pkg(sym).second;
+    if (auto om = mname::split_by_registry(sym, [&](std::string_view c) {
+            return all_struct_defs_.count(std::string(c)) != 0 || enum_types_.count(std::string(c)) != 0;
+        })) {
+        std::string_view owner = om->owner;   // less its ambiguous-name tag `$M<hash>`
+        path.emplace_back(owner.substr(0, owner.find("$M")));
+        base = om->method;
+    }
+    item = std::string(base);
+    path.push_back(item);
+    mlir::LLVM::DIScopeAttr scope;
+    for (auto& seg : path)
+        if (!seg.empty()) scope = mlir::LLVM::DINamespaceAttr::get(ctx, mlir::StringAttr::get(ctx, seg), scope, false);
+    return scope;
+}
+
 mlir::LLVM::DISubroutineTypeAttr
 MLIRGenImpl::di_subroutine_type(lir_view::FunctionView fn) {
     auto* ctx = builder_.getContext();
@@ -557,9 +659,14 @@ MLIRGenImpl::di_subroutine_type(lir_view::FunctionView fn) {
     llvm::SmallVector<mlir::LLVM::DITypeAttr> types;
     // Index 0 = return type (null = void).
     TypeRef ret = fn.ret_type(pool);
-    types.push_back(ret ? di_type(ret) : mlir::LLVM::DITypeAttr{});
+    // A type with no DI form is `#llvm.di_null_type`, never a null attribute:
+    // the MLIR printer dereferences every element (--dump-metaprog SIGSEGV).
+    auto or_null = [&](mlir::LLVM::DITypeAttr t) -> mlir::LLVM::DITypeAttr {
+        return t ? t : mlir::LLVM::DINullTypeAttr::get(ctx);
+    };
+    types.push_back(or_null(ret ? di_type(ret) : mlir::LLVM::DITypeAttr{}));
     for (auto& p : fn.params())
-        types.push_back(di_type(p.type(pool)));
+        types.push_back(or_null(di_type(p.type(pool))));
     return mlir::LLVM::DISubroutineTypeAttr::get(ctx, /*callingConvention=*/0, types);
 }
 

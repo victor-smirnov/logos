@@ -13,10 +13,10 @@ struct S {
 }
 
 impl S {
-    fn foo(self: Self) -> i64 {
+    fn foo(self: Self) -> usize {
         return self.bar();
     }
-    fn bar(self: Self) -> i64 {
+    fn bar(self: Self) -> usize {
         return self.x.len();
     }
 }
@@ -24,6 +24,6 @@ impl S {
 fn main() -> i32 {
     let x = S { x: "Hello!".to_string() };
     let n = x.foo();
-    if n != 6i64 { return 1i32; }
+    if n != 6 { return 1i32; }
     return 0i32;
 }

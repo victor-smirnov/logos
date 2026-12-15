@@ -1,0 +1,7 @@
+// A generic struct instance at a non-Copy argument fails a `T: Copy` bound. Neighbour of
+// pass/auto_copy_struct_satisfies_copy_bound.
+package auto_copy_generic_instance_non_copy_arg_fail;
+use logos.std.fmt;
+struct G<T> { v: T }
+fn c<T: Copy>(t: T) -> i32 { return 1; }
+fn main() -> i32 { let mut z = 1i64; return c(G { v: String::from("a") }); }

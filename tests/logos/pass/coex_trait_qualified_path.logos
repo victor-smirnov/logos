@@ -1,0 +1,44 @@
+// A QUALIFIED TRAIT PATH NAMES ITS TRAIT IN EVERY TRAIT SLOT (ADR 0030 Q1).
+//
+// Three traits are called `Tg`: this package's, `alpha.Tg` and `beta.Tg`
+// (tests/logos/coex). The bare name is this package's (own items shadow
+// imports); `alpha.Tg` / `beta.Tg` name the others in an impl header, a bound,
+// a `where` bound, `dyn` and `impl Trait`. Before, every one of these slots
+// took a single identifier: the path was a syntax error, and a trait shadowed
+// by a homonym could not be implemented or bounded at all.
+//
+// CORRECT (rustc, the same program as modules): exit 0. Each check has its
+// own code, and the three impls answer 100x / +1 / +1000, so a slot that
+// names the wrong trait cannot pass by luck.
+package coex_trait_qualified_path;
+
+use alpha;
+use beta;
+
+trait Tg { fn tg(&self) -> i64; }
+struct S { v: i64 }
+impl Tg for S { fn tg(&self) -> i64 { return self.v * 100; } }
+impl alpha.Tg for S { fn tg(&self) -> i64 { return self.v + 1; } }
+impl beta.Tg for S { fn tg(&self) -> i64 { return self.v + 1000; } }
+
+fn via_local<T: Tg>(t: &T) -> i64 { return t.tg(); }
+fn via_alpha<T: alpha.Tg>(t: &T) -> i64 { return t.tg(); }
+fn via_beta<T>(t: &T) -> i64 where T: beta.Tg { return t.tg(); }
+fn dyn_alpha(d: &dyn alpha.Tg) -> i64 { return d.tg(); }
+fn dyn_beta(d: &dyn beta.Tg) -> i64 { return d.tg(); }
+fn make_alpha() -> impl alpha.Tg { return S { v: 7 }; }
+
+fn main() -> i64 {
+    let s = S { v: 5 };
+    if via_local(&s) != 500 { return 10; }
+    if via_alpha(&s) != 6 { return 11; }
+    if via_beta(&s) != 1005 { return 12; }
+    if dyn_alpha(&s) != 6 { return 13; }
+    if dyn_beta(&s) != 1005 { return 14; }
+    if via_alpha(&make_alpha()) != 8 { return 15; }
+    let z = alpha.Tz { v: 2 };
+    if via_alpha(&z) != 3 { return 16; }
+    if via_beta(&z) != 1002 { return 17; }
+    if dyn_beta(&z) != 1002 { return 18; }
+    return 0;
+}

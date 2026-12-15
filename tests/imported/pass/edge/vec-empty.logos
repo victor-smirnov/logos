@@ -1,6 +1,6 @@
 package vec_empty;
 use logos.mem.collections.vec;
 fn main() -> i32 {
-    let v: Vec<i32> = vec_new::<i32>();
+    let v: Vec<i32> = Vec::<i32>::new();
     return v.length() as i32;
 }

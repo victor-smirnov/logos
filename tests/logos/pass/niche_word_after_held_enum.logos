@@ -1,0 +1,14 @@
+// An enum held by value before a payload's `&` field decides the field's offset, so the niche of `Out` is read
+// after `In`'s layout is final, whatever order the enums were registered in (mlir-gen finalize_enum_niches_).
+// Without that, `Out::S` read as `Out::N`. rustc 1.98.1 twin: prints `41 100 -1 3`.
+package niche_word_after_held_enum;
+use logos.std.fmt;
+static G1: i64 = 41;
+enum Out<'a> { N, S(H<'a>) }
+struct H<'a> { i: In, r: &'a i64 }
+enum In { X, Y(i64, i64) }
+fn f(o: &Out) -> i64 { match o { Out::N => -1, Out::S(h) => match h.i { In::X => 100 + *h.r, In::Y(a, b) => a + b + *h.r } } }
+fn main() {
+    let z = 0i64;
+    println!("{} {} {} {}", f(&Out::S(H { i: In::Y(0, 0), r: &G1 })), f(&Out::S(H { i: In::X, r: &z })), f(&Out::N), f(&Out::S(H { i: In::Y(1, 2), r: &z })));
+}

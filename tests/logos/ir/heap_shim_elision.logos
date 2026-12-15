@@ -1,0 +1,10 @@
+package heap_shim_elision;
+use logos.mem.boxed;
+use logos.std.fmt;
+#[inline(never)]
+fn mk() -> Box<i64> { Box::new(5i64) }
+#[inline(never)]
+fn loc(x: i64) -> i64 { let b = Box::new(x); *b + 1 }
+#[inline(never)]
+fn locs(x: i64) -> i64 { let b: Box<[i64]> = Box::new([x, x, x]); b[1] + b.len() as i64 }
+fn main() { let b = mk(); println!("{} {} {}", *b, loc(4), locs(2)); }

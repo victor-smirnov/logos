@@ -1,0 +1,46 @@
+// ADR 0048 R11.3: `estimate <rel>(c1, …, cD) = <fn>;` — fn(src, lo1, hi1, …) returns (lo, point, hi)
+// for the rows in an inclusive box. Natspec: `/<c1>,…=<fn>%<ret-ty>`, LAST, after a unique `?` and
+// an agg section, both of which must end at the `/`. Its run is the pass oracle; its natspec, source_agg_gate.sh's.
+package test;
+use logos.std.wql.wql;
+use logos.mem.collections.vec;
+use logos.lang.result;
+
+pub struct Steps { pub n: i64 }
+pub trait StepSource { rel entry(key: i64, ts: i64); }
+pub fn steps_rows(s: &Steps) -> Vec<(i64, i64)> {
+    let mut out: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
+    let mut i: i64 = 0i64;
+    while i < s.n { out.push((i % 3i64, i)); i = i + 1i64; }
+    return out;
+}
+pub fn steps_count(s: &Steps, k: i64, lo: i64, hi: i64) -> u64 {
+    let mut c: u64 = 0u64;
+    let mut i: i64 = 0i64;
+    while i < s.n { if i % 3i64 == k && i >= lo && i <= hi { c = c + 1u64; } i = i + 1i64; }
+    return c;
+}
+pub fn steps_box(s: &Steps, klo: i64, khi: i64, tlo: i64, thi: i64) -> (u64, u64, u64) {
+    let mut c: u64 = 0u64;
+    let mut i: i64 = 0i64;
+    while i < s.n { if i % 3i64 >= klo && i % 3i64 <= khi && i >= tlo && i <= thi { c = c + 1u64; } i = i + 1i64; }
+    return (c, c, c);
+}
+impl StepSource for Steps {
+    rel entry = steps_rows;
+    unique entry = ts;
+    agg entry.key count = steps_count;
+    estimate entry(key, ts) = steps_box;
+}
+
+pub deem keyed(c: &Steps) { from c r where r.key == 1 select r.ts }
+
+fn main() -> i32 {
+    let s: Steps = Steps { n: 9i64 };
+    let v: Vec<i64> = match keyed(&s) { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
+    if v.len() != 3 { return 2i32; }
+    if v.get(0) != 1i64 || v.get(1) != 4i64 || v.get(2) != 7i64 { return 3i32; }
+    let (lo, pt, hi) = steps_box(&s, 1i64, 1i64, 2i64, 7i64);
+    if lo != 2u64 || pt != 2u64 || hi != 2u64 { return 4i32; }
+    return 0i32;
+}

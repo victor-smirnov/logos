@@ -1,0 +1,20 @@
+// ADR 0061: the integers' ToString is a specialization of `impl<T: Display> ToString for T`
+// (Rust's `impl_to_string!`); its text must equal Display's at every edge.
+package impl_spec_int_to_string;
+use logos.mem.string;
+use logos.std.fmt;
+
+struct W { v: i32 }
+impl Display for W { fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_str("w"); } }
+
+fn gen<T: ToString>(t: T) -> String { return t.to_string(); }
+
+fn main() {
+    println!("{} {} {} {}", (0i64).to_string(), (-1i64).to_string(), i64::MIN.to_string(), i64::MAX.to_string());
+    println!("{} {} {}", u64::MAX.to_string(), (0u8).to_string(), (255u8).to_string());
+    println!("{} {} {} {}", (-128i8).to_string(), (-32768i16).to_string(), i32::MIN.to_string(), (7usize).to_string());
+    println!("{} {} {}", (-5isize).to_string(), (65535u16).to_string(), u32::MAX.to_string());
+    let s = (12345i32).to_string();
+    println!("{} {}", s.len(), s);
+    println!("{} {} {}", gen(-42i32), gen(9u64), gen(W { v: 1 }));
+}

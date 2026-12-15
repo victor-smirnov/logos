@@ -1,0 +1,65 @@
+Pairs props: ordered_by(key), unique_by(key), variable_width(key), tuple(key, 2), unit(val)
+Pairs hir: form sequence; implicit count; search seek(max(key)), range(max(key)), rank(count); enc key rowkey, val none
+Pairs: ordered_map, sequence
+  col key: (u32, i64) key rowkey
+  col val: () value none
+  measure max(key) = Max: commutative idempotent ordered
+  measure count = Count (implicit): commutative group ordered
+  search seek(max(key)) monotone single
+  search range(max(key)) monotone two
+  search rank(count) monotone single
+  cfg {"kind":"ordered_map","key":<type:(u32, i64)>,"value":<type:()>}
+  lir leaf: cow 4096 split=fast slots=key:vle(rowkey) kernel=vle cmp=bytes insert=generic
+  lir branch: cow 2048 split=fast slots=key:vle(rowkey),count:fse,child:child kernel=vle,fse8,child cmp=bytes insert=generic
+Named props: ordered_by(key), unique_by(key), variable_width(key), tuple(key, 2), unit(val)
+Named hir: form sequence; implicit count; search seek(max(key)), range(max(key)), rank(count); enc key rowkey, val none
+Named: ordered_map, sequence
+  col key: (str, u64) key rowkey
+  col val: () value none
+  measure max(key) = Max: commutative idempotent ordered
+  measure count = Count (implicit): commutative group ordered
+  search seek(max(key)) monotone single
+  search range(max(key)) monotone two
+  search rank(count) monotone single
+  cfg {"kind":"ordered_map","key":<type:(str, u64)>,"value":<type:()>}
+  lir leaf: cow 4096 split=fast slots=key:vle(rowkey) kernel=vle cmp=bytes insert=generic
+  lir branch: cow 2048 split=fast slots=key:vle(rowkey),count:fse,child:child kernel=vle,fse8,child cmp=bytes insert=generic
+Nested props: ordered_by(key), unique_by(key), variable_width(key), tuple(key, 2), fixed_width(val)
+Nested hir: form sequence; implicit count; search seek(max(key)), range(max(key)), rank(count); enc key rowkey, val fse
+Nested: ordered_map, sequence
+  col key: ((u8, bool), str) key rowkey
+  col val: i64 value fse
+  measure max(key) = Max: commutative idempotent ordered
+  measure count = Count (implicit): commutative group ordered
+  search seek(max(key)) monotone single
+  search range(max(key)) monotone two
+  search rank(count) monotone single
+  cfg {"kind":"ordered_map","key":<type:((u8, bool), str)>,"value":<type:i64>}
+  lir leaf: cow 4096 split=fast slots=key:vle(rowkey),val:fse kernel=vle,fse8 cmp=bytes insert=generic
+  lir branch: cow 2048 split=fast slots=key:vle(rowkey),count:fse,child:child kernel=vle,fse8,child cmp=bytes insert=generic
+Vals props: ordered_by(key), unique_by(key), fixed_width(key), variable_width(val), tuple(val, 2)
+Vals hir: form sequence; implicit count; search seek(max(key)), range(max(key)), rank(count); enc key fse, val vle
+Vals: ordered_map, sequence
+  col key: u64 key fse
+  col val: (i64, i64) value vle
+  measure max(key) = Max: commutative idempotent ordered
+  measure count = Count (implicit): commutative group ordered
+  search seek(max(key)) monotone single
+  search range(max(key)) monotone two
+  search rank(count) monotone single
+  cfg {"kind":"ordered_map","key":<type:u64>,"value":<type:(i64, i64)>}
+  lir leaf: cow 4096 split=fast slots=key:fse,val:vle kernel=fse8o,vle cmp=u64 insert=generic frame_guard
+  lir branch: cow 2048 split=fast slots=key:fse,count:fse,child:child kernel=fse8o,fse8,child cmp=u64 insert=generic
+Plain props: ordered_by(key), unique_by(key), fixed_width(key), unit(val)
+Plain hir: form sequence; implicit count; search seek(max(key)), range(max(key)), rank(count); enc key fse, val none
+Plain: ordered_map, sequence
+  col key: u64 key fse
+  col val: () value none
+  measure max(key) = Max: commutative idempotent ordered
+  measure count = Count (implicit): commutative group ordered
+  search seek(max(key)) monotone single
+  search range(max(key)) monotone two
+  search rank(count) monotone single
+  cfg {"kind":"ordered_map","key":<type:u64>,"value":<type:()>}
+  lir leaf: cow 4096 split=fast slots=key:fse kernel=fse8o cmp=u64 insert=fse1
+  lir branch: cow 2048 split=fast slots=key:fse,count:fse,child:child kernel=fse8o,fse8,child cmp=u64 insert=generic

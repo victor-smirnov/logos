@@ -8,7 +8,7 @@ package inf_newlambdas_ret_infer;
 use logos.mem.boxed;
 
 fn unique() -> Box<dyn FnMut() -> i32> {
-    return box_new(|| -> i32 { return 0i32; });
+    return Box::new(|| -> i32 { return 0i32; });
 }
 
 fn main() -> i32 { let _u = unique(); return 0i32; }

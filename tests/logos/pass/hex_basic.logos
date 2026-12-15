@@ -10,7 +10,7 @@ fn main() -> i32 {
     unsafe {
         let src: [u8; 4] = [222 as u8, 173 as u8, 190 as u8, 239 as u8];
         let mut out: String = String::new();
-        hex_encode(&src[0] as *const u8, 4 as i64, &mut out);
+        hex_encode(&src[0] as *const u8, 4, &mut out);
         if !out.eq_str("deadbeef") { return 1; }
     }
 
@@ -50,22 +50,22 @@ fn main() -> i32 {
     // Round-trip 32 bytes of varying content.
     unsafe {
         let mut src: [u8; 32] = [0 as u8; 32];
-        let mut i: i64 = 0 as i64;
-        while i < 32 as i64 {
+        let mut i: usize = 0;
+        while i < 32 {
             src[i] = ((i as i32) * 7 + 13) as u8;
-            i = i + 1 as i64;
+            i = i + 1;
         }
         let mut hex_buf: String = String::new();
-        hex_encode(&src[0] as *const u8, 32 as i64, &mut hex_buf);
-        if hex_buf.len() != 64 as i64 { return 11; }
+        hex_encode(&src[0] as *const u8, 32, &mut hex_buf);
+        if hex_buf.len() != 64 { return 11; }
 
         let mut back: String = String::new();
         let n: i64 = hex_decode(hex_buf.as_ptr(), hex_buf.len(), &mut back);
         if n != 32 as i64 { return 12; }
-        let mut j: i64 = 0 as i64;
-        while j < 32 as i64 {
+        let mut j: usize = 0;
+        while j < 32 {
             if back.as_ptr()[j] != src[j] { return 13; }
-            j = j + 1 as i64;
+            j = j + 1;
         }
     }
 

@@ -32,13 +32,13 @@ use logos.lang.clone;
 struct Pair { a: i32, b: i32 }
 #[derive_clone]
 struct Trio { x: i32, y: i32, z: i32 }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let p: Pair = Pair { a: 11, b: 22 };
     let t: Trio = Trio { x: 1, y: 2, z: 3 };
     let q: Pair = p.clone();
     let u: Trio = t.clone();
     return q.a + u.z;
-}
+} }
 EOF
 # Source layout (line-number-sensitive, do not reformat):
 #   line 5 = struct Pair (derive_clone fires here)
@@ -102,12 +102,12 @@ fi
 
 # Global post-mono MLIR + post-mlirgen LLVM IR snapshots written once per
 # logosc invocation; they should mention the post-mono mangled form of the
-# Pair clone fn (mono inserts $G1$T markers between type and method).
+# Pair clone fn (ADR 0044 D6: `main$$Pair$M<hash>__clone…`).
 if [ ! -f "$DUMP_DIR/_global_post_mono.mlir" ]; then
     echo "FAIL: _global_post_mono.mlir missing"
     exit 1
 fi
-if ! grep -q "main\.Pair.*clone" "$DUMP_DIR/_global_post_mono.mlir"; then
+if ! grep -q 'main\$\$Pair\$M[0-9a-f]*__clone' "$DUMP_DIR/_global_post_mono.mlir"; then
     echo "FAIL: _global_post_mono.mlir doesn't mention main.Pair…clone"
     exit 1
 fi
@@ -115,7 +115,7 @@ if [ ! -f "$DUMP_DIR/_global_post_mlirgen.ll" ]; then
     echo "FAIL: _global_post_mlirgen.ll missing"
     exit 1
 fi
-if ! grep -q "main\.Pair.*clone" "$DUMP_DIR/_global_post_mlirgen.ll"; then
+if ! grep -q 'main\$\$Pair\$M[0-9a-f]*__clone' "$DUMP_DIR/_global_post_mlirgen.ll"; then
     echo "FAIL: _global_post_mlirgen.ll doesn't mention main.Pair…clone"
     exit 1
 fi

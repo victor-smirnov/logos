@@ -1,0 +1,1 @@
+schema 'P' field 'old' is #[retired]: its code 1 stays taken, and the field is never read or written (ADR 0065 W6)

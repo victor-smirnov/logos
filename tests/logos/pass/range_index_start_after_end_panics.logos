@@ -1,0 +1,10 @@
+// Squeue range_index_past_end_unchecked's class: a range index clamped its bounds to the length (logos.lang.slice::
+// slice_get_range); each range shape now has a getter that panics as Rust's `SliceIndex`.
+// `&v[2..1]` over a Vec (run-time bounds). rustc 1.98.1 --edition 2021: prints `b`, exit 101.
+package range_index_start_after_end_panics;
+use logos.std.fmt; use logos.mem.collections.vec;
+fn k(x: usize) -> usize { return x; }
+fn run() -> i32 {
+    let mut v: Vec<i64> = Vec::new(); v.push(1); v.push(2); v.push(3); println!("b"); let r = &v[k(2)..k(1)]; println!("{}", r.len()); return 6;
+}
+fn main() -> i32 { return run(); }

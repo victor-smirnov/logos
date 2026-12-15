@@ -13,6 +13,7 @@
 //   unsafe impl Send for MyType {}
 
 package logos.lang.marker;
+use logos.lang.clone;
 
 /// Marks a type safe to transfer across thread boundaries.
 /// Auto trait: the compiler synthesizes impls from field types. Raw pointers are `!Send`;
@@ -35,6 +36,12 @@ pub trait Sized {}
 /// ergonomics ship in `logos.lang.pin`.
 #[lang = "unpin"]
 pub auto trait Unpin {}
+
+/// `T: Unsize<U>` (`core::marker::Unsize`): `T` unsizes to `U`. Built in, with rustc's cases: a type to a
+/// `dyn Tr` it implements, `[T; N]` to `[T]`, a struct to the same struct whose last field unsizes, and a
+/// `dyn` to a supertrait's `dyn`. There are no impls; the compiler answers it (ADR 0055 D5).
+#[lang = "unsize"]
+pub trait Unsize<T: ?Sized> {}
 
 // Fst — a FIXED-SIZE, RELOCATION-SAFE value: statically sized, byte-movable,
 // and free of ABSOLUTE REFERENCES (raw pointers, references, fat views, code
@@ -100,16 +107,23 @@ pub struct PhantomPinned {}
 /// A zero-sized type-anchor for `T`.
 /// Drives VARIANCE as Rust's does: the borrow checker reads its argument as a
 /// field holding it would be read (`PhantomData<UnsafeCell<T>>` makes the
-/// containing type invariant in `T`). Unlike Rust, does not drive dropck or
-/// auto-traits — otherwise a type anchor, equivalent to a `_t: T` field
-/// without needing an actual `T` value.
+/// containing type invariant in `T`), and its Send / Sync are `T`'s, as in Rust.
+/// Unlike Rust, does not drive dropck — otherwise a type anchor, equivalent to a
+/// `_t: T` field without needing an actual `T` value.
 /// Construct with the empty struct literal `PhantomData::<T>{}`.
-pub struct PhantomData<T> {}
+#[lang = "phantom_data"]
+pub struct PhantomData<T: ?Sized> {}
+// Rust: `impl<T: ?Sized> Copy / Clone for PhantomData<T>` — whatever T is (a `&'a [u8]` view anchor is Copy).
+impl<T: ?Sized> Copy for PhantomData<T> {}
+impl<T: ?Sized> Clone for PhantomData<T> { fn clone(&self) -> PhantomData<T> { return PhantomData::<T>{}; } }
 
 /// An empty (uninhabited) enum: the error type of a `Result` that can never be `Err`.
 /// Not the never type — Logos has a real `!` (type of a divergent `fn … -> !`); use `!`
 /// for divergence and `Infallible` only as a "this variant is impossible" stand-in.
 pub enum Infallible {}
+// Rust derives Clone, Copy for Infallible (no value exists to copy).
+impl Copy for Infallible {}
+impl Clone for Infallible { fn clone(&self) -> Infallible { return *self; } }
 
 // SelfDescribing — a custom-DST (`struct Foo { hdr…, tail: [T] }`) whose tail
 // length is recoverable from its own in-band header. Marking the struct
@@ -134,5 +148,5 @@ pub trait SelfDescribing {
     /// Receiver is the thin `*const Self`: only sized prefix fields are needed to
     /// recover the length, avoiding the chicken-and-egg of needing a fat reference
     /// (which itself carries the length) to compute it.
-    fn dst_len(self: *const Self) -> i64;
+    unsafe fn dst_len(self: *const Self) -> i64;
 }

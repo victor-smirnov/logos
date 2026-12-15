@@ -8,7 +8,7 @@
       "id": "metaprog.quote-ty.reify-type-to-struct",
       "domain": "metaprog",
       "title": "quote_ty! reifies a type into a runtime Type value",
-      "statement": "`quote_ty! { T }` evaluates to a value of struct type `Type` whose fields are { kind: u32 = __type_kind_of__::<T>(), name: &[u8] = __type_name_of__::<T>(), size: i64 = size_of::<T>(), align: i64 = align_of::<T>(), uid: u64 = __type_uid_of__::<T>() }.",
+      "statement": "`quote_ty! { T }` evaluates to the `Type` value `__type_value_of__::<T>()` (intrinsic.reflect.type-struct-shape).",
       "evidence": [
         "src/compiler/sema_expr.cpp#L16357-L16383",
         "src/compiler/sema_expr.cpp#L16179"
@@ -66,7 +66,7 @@
       "id": "metaprog.quote-ty.generic-inst-antiquot",
       "domain": "metaprog",
       "title": "quote_ty! generic instantiation with antiquot args lowers to __type_apply__",
-      "statement": "`quote_ty! { Foo<args...> }` with at least one `$ident` antiquot among the args lowers to `__type_apply__(\"Foo\", [elems])`, where each elem is a var-ref (for `$x`) or a reified `Type` struct literal (for a concrete type arg). Lifetime args and pack-expand args in this position are rejected (\"lifetime / pack args not yet supported\").",
+      "statement": "`quote_ty! { Foo<args...> }` with at least one `$ident` antiquot among the args lowers to `__type_apply__(\"Foo\", [elems])`, where each elem is a var-ref (for `$x`) or a `__type_value_of__::<T>()` value (for a concrete type arg). Lifetime args and pack-expand args in this position are rejected (\"lifetime / pack args not yet supported\").",
       "evidence": [
         "src/compiler/sema_expr.cpp#L16299-L16355"
       ],
@@ -96,8 +96,8 @@
     {
       "id": "metaprog.quote-expr.scalar-antiquot-type",
       "domain": "metaprog",
-      "title": "Scalar antiquot must be Ident, or Ident/ExprBlob outside ident-only positions",
-      "statement": "A `#name` antiquot outside a repetition group, in a general expression position, must bind a value of type `Ident` or `ExprBlob`; in ident-only positions (field names, struct type name, field-read selector) it must bind an `Ident`. Otherwise it is rejected (\"expected Ident\" / \"expected Ident or ExprBlob\").",
+      "title": "Scalar antiquot must be Ident; Ident, ExprBlob or a literal in expression positions; TypeH in type positions",
+      "statement": "A `#name` antiquot outside a repetition group, in a general expression position, must bind a value of type `Ident` or `ExprBlob`, or a literal value (an integer, `bool`, `&str` or `String`), which splices as the literal token; a `TypeH` antiquot splices only into a type position (Logos design, ADR 0059 R2). In ident-only positions (field names, struct type name, field-read selector) it must bind an `Ident`. Any other type is rejected (\"expected Ident\" / \"expected Ident or ExprBlob\"); a literal or `TypeH` in the wrong position is rejected naming the position it splices into.",
       "evidence": [
         "src/compiler/sema_expr.cpp#L16549-L16560",
         "src/compiler/sema_expr.cpp#L16618-L16621",
@@ -108,8 +108,8 @@
     {
       "id": "metaprog.quote-expr.repeat-cursor-type",
       "domain": "metaprog",
-      "title": "Repetition cursor must be [Ident;N], Vec<Ident>, or Vec<ExprBlob>",
-      "statement": "A `#name` antiquot inside a `#(...)*` repetition group (a cursor) must bind a value of type `[Ident; N]` (fixed count N), `Vec<Ident>`, or `Vec<ExprBlob>` (dynamic count); any other type is rejected (\"expected [Ident; N], Vec<Ident>, or Vec<ExprBlob>\").",
+      "title": "Repetition cursor must be [Ident;N], Vec<Ident>, Vec<ExprBlob> or Vec<TypeH>",
+      "statement": "A `#name` antiquot inside a `#(...)*` repetition group (a cursor) must bind a value of type `[Ident; N]` (fixed count N), `Vec<Ident>`, `Vec<ExprBlob>` or `Vec<TypeH>` (dynamic count; a `Vec<TypeH>` only in a type position, Logos design, ADR 0059 R2b); any other type is rejected (\"expected [Ident; N], Vec<Ident>, Vec<ExprBlob> or Vec<TypeH>\").",
       "evidence": [
         "src/compiler/sema_expr.cpp#L16523-L16538",
         "src/compiler/sema_expr.cpp#L16469-L16492"
@@ -162,7 +162,7 @@
       "id": "metaprog.quote-expr.subst-runtime",
       "domain": "metaprog",
       "title": "quote_expr! with antiquots substitutes at runtime via logos_quote_expr_subst",
-      "statement": "`quote_expr!` containing N>0 antiquots lowers to a block that binds the static template blob and one `IdentSpan { ptr, count, kind }` per placeholder, then calls `logos_quote_expr_subst(template_ptr, size, &spans[0], N) -> *const u8` and wraps the result as `ExprBlob { ptr }`. Span kind is 0 for Ident slots, 1 for ExprBlob slots, 2 for Vec<ExprBlob> cursors.",
+      "statement": "`quote_expr!` containing N>0 antiquots lowers to a block that binds the static template blob and one `IdentSpan { ptr, count, kind }` per placeholder, then calls `logos_quote_expr_subst(template_ptr, size, &spans[0], N) -> *const u8` and wraps the result as `ExprBlob { ptr }`. Span kind is 0 for Ident slots, 1 for ExprBlob slots, 2 for Vec<ExprBlob> cursors, 3 for a value antiquote, 4 for Vec<TypeH> cursors.",
       "evidence": [
         "src/compiler/sema_expr.cpp#L16815-L16981",
         "src/compiler/sema_expr.cpp#L16866-L16943"

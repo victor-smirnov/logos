@@ -1,0 +1,21 @@
+// deem_dml_not_a_target_fail — ADR 0059 U3: a statement's target must implement
+// one of the DML traits (DmlMap, DmlBag, DmlSeq, DmlTree), which say how it is
+// written. A source that only reads is refused at the statement, not by a type
+// error in the code the statement generates.
+package test;
+use logos.std.wql.wql;
+use logos.std.wql.dml;
+use logos.mem.collections.vec;
+use logos.lang.result;
+
+pub trait RegSource { rel entry(key: i64, val: i64); }
+struct Reg { pub rows: Vec<(i64, i64)> }
+pub fn reg_rows(r: &Reg) -> Vec<(i64, i64)> { return Vec::<(i64, i64)>::new(); }
+impl RegSource for Reg {
+    rel entry = reg_rows;
+    unique entry = key;
+}
+pub struct A { pub k: i64, pub v: i64 }
+pub deem fill(r: &mut Reg, src: &[A]) { insert into r from src a select (a.k, a.v) }
+
+fn main() -> i32 { return 0i32; }

@@ -34,7 +34,7 @@
 # the reader looked at — and the lint's closing line printed "12 interior-
 # mutability primitives, all UnsafeCell-wrapped", which reads as a total. It is
 # 19. MEASURED: replace `data: UnsafeCell<T>` with `data: T` in Mutex<T> and
-# RwLock<T> (stdlib/lcm/sync/sync.logos), and both become Freeze — every
+# RwLock<T> (stdlib/lcm/rt/sync/sync.logos), and both become Freeze — every
 # `&Mutex<T>` in the tree would earn noalias+readonly — and the lint exited 0
 # and still printed "12 … all UnsafeCell-wrapped". A census pointed at one file
 # certifies one file.
@@ -69,18 +69,21 @@ stdlib/lang/atomic/atomic.logos	AtomicU64	-
 stdlib/lang/atomic/atomic.logos	AtomicU8	-
 stdlib/lang/atomic/atomic.logos	AtomicUsize	-
 stdlib/lang/cell/cell.logos	Cell	axis_cell
+stdlib/lang/cell/cell.logos	LazyCell	axis_lazycell
 stdlib/lang/cell/cell.logos	OnceCell	axis_oncecell
 stdlib/lang/cell/cell.logos	RefCell	axis_refcell
 stdlib/lang/cell/cell.logos	UnsafeCell	axis_unsafecell
 stdlib/lang/writ/container.logos	Writ	axis_writ
-stdlib/lcm/sync/sync.logos	Mutex	axis_mutex
-stdlib/lcm/sync/sync.logos	RwLock	axis_rwlock
+stdlib/lcm/rt/sync/sync.logos	Mutex	axis_mutex
+stdlib/lcm/rt/sync/sync.logos	RwLock	axis_rwlock
 #
 # ── SECTION `TRANSITIVE` ─────────────────────────────────────────────────────
 # Types that are non-Freeze ONLY because the field recursion reaches a root
-# above. `LazyCell<T>` is the reason this section exists: it is
-# `{ cell: OnceCell<T>, init: fn() -> T }` and has no UnsafeCell of its own, so a
-# root census alone never names it — and `axis_lazycell` in
+# above. `LazyCell<T>` was the reason this section exists (it
+# was `{ cell: OnceCell<T>, init: fn() -> T }`; Rust's shape keeps its state in its
+# own UnsafeCell, an INTERIOR root now). `AnyBox` carries the axis since: it owns
+# a `Writ` by value and has no UnsafeCell of its own, so a root census alone
+# never names it — and `axis_anybox` in
 # param_attrs_freeze_interior.check is what goes red if the recursion ever stops
 # one level early, which is exactly the shape of the tuple-arm defect that WAS
 # measured to hand out a wrong noalias.
@@ -108,13 +111,13 @@ stdlib/lcm/sync/sync.logos	RwLock	axis_rwlock
 #
 # 2026-08-09 — P5 DELETED SEVEN ROWS, AND THE LINT IS WHY THEY WERE FOUND. The
 # Deem interpreter and its incremental engine were removed
-# (`stdlib/mem/deem/{check,exec,query,incr,incr_rec,mapping_state}.logos`,
+# (`stdlib/mem/wql/deem/{check,exec,query,incr,incr_rec,mapping_state}.logos`,
 # `stdlib/lcm/deem/facthistory.logos`), so the TRANSITIVE rows for `FactHistory`,
 # `FactStore`, `IncrJoin`, `IncrRec`, `QRows` and `Query`, plus the count row
-# `stdlib/mem/deem/incr.logos 5`, named files that no longer exist. FACTS 3+4 of
+# `stdlib/mem/wql/deem/incr.logos 5`, named files that no longer exist. FACTS 3+4 of
 # `tests/logos/shared_ref_ub_lint.sh` hold this ledger against the tree in BOTH
 # directions, so all seven would have read as `ledger only` and the lint would
-# have gone red. ⚠ THE `stdlib/mem/deem/tpl.logos Tpl` ROW STAYS — `tpl.logos`
+# have gone red. ⚠ THE `stdlib/mem/wql/deem/tpl.logos Tpl` ROW STAYS — `tpl.logos`
 # was ported OUT of the cut precisely to survive it, and that row is the control
 # proving this edit removed corpses and not evidence.
 #
@@ -145,19 +148,64 @@ stdlib/lcm/sync/sync.logos	RwLock	axis_rwlock
 # to its container is `#[borrow_carrying]` — a borrow-checker fact, pinned by
 # fail/bc_row_ref_return_dangle and its admit twin. Freeze-ness and borrow
 # carrying are different questions; this ledger answers only the first.
+#
+# — `WritImage` (logos.lang.writ.objdata, ADR 0062 R4c) APPEARS here
+# for the same reason as `WritObjectData` beside it: it owns a `Writ` BY VALUE (the
+# exact-fit arena holding the document image) and `Writ` is an INTERIOR root.
+# REVIEWED and intended: the `doc` field is private, and `as_ptr()` hands out a
+# pointer into that arena, so a `&WritImage` must not earn noalias+readonly.
+# `CopyMemo` (lang.writ.compactify, ADR 0062 R6) owns its scratch `Writ` BY VALUE: the
+# src -> dst map of a clone walk. REVIEWED and intended: private, held only behind a
+# `*mut CopyMemo` for the walk's duration, never as a `&CopyMemo`.
+# — `Datatype` (logos.mem.writ.datatype, ADR 0062 R11f) APPEARS: it holds
+# the parsed declaration's `Rc<Writ>` and a node handle into it, and the predicate
+# reaches the `Writ` root through it. REVIEWED and intended: a `&Datatype` only reads
+# (spellings, parameters), and not earning noalias+readonly costs nothing here.
 # FORMAT: `<repo-relative path>\t<Name>\t<axis id | ->`  (TAB-separated)
 TRANSITIVE
-stdlib/lang/cell/cell.logos	LazyCell	axis_lazycell
-stdlib/lang/cell/cell.logos	OnceCellTakeGuard	-
+stdlib/lang/writ/compactify.logos	CopyMemo	-
+stdlib/lang/writ/objdata.logos	WritImage	-
 stdlib/lang/writ/objdata.logos	WritObjectData	-
 stdlib/lang/writ/row.logos	RowBuf	-
-stdlib/mem/any/anybox.logos	AnyBox	-
+stdlib/lcm/canon/idl.logos	Served	-
+stdlib/mem/bt/memstore.logos	CtrInstance	-
+stdlib/mem/bt/memstore.logos	MemorySnapshot	-
 stdlib/mem/bt/memstore.logos	SnapDesc	-
-stdlib/mem/deem/tpl.logos	Tpl	-
-stdlib/mem/sync/arc.logos	ArcInner	-
-stdlib/mem/version/reference.logos	RefStore	-
-stdlib/mem/version/reference.logos	RefWs	-
+stdlib/mem/bt/version/reference.logos	RefStore	-
+stdlib/mem/bt/version/reference.logos	RefWs	-
+stdlib/mem/core/any/anybox.logos	AnyBox	axis_anybox
+stdlib/mem/core/sync/arc.logos	ArcInner	-
+stdlib/mem/core/writ/datatype.logos	Datatype	-
+stdlib/mem/wql/deem/tpl.logos	Tpl	-
+stdlib/mem/wql/params.logos	MacroParams	-
 stdlib/std/io/bytes/bytes.logos	BytesInner	-
+#
+# — `Served<H>` (logos.lcm.canon.idl, ADR 0064 I5) APPEARS here.
+# REVIEWED and intended. It is the object a container handle is served as: an
+# interface method takes `&self` (a command; every holder of a reference shares
+# the object), while the handle writes through `&mut self`, so the handle sits in
+# a `RefCell<H>` and each write command borrows it exclusively for its duration.
+# Written through `&self` by design, so non-Freeze is the sound answer: a
+# `&Served<H>` earning noalias+readonly would be wrong across `upsert`. No axis:
+# every `&Served` parameter is a generated interface method or its dispatch.
+
+# — `MacroParams` (logos.mem.wql.params, ADR 0042 E3) APPEARS here.
+# REVIEWED and intended. Its `dx_door: Cell<i32>` is the channel by which the
+# query walk reports, through the `&MacroParams` it already receives, whether
+# every instance of a query took the §12 direct door; the DML statement emitter
+# reads it to choose the streaming path. Written through `&self` by design, so
+# non-Freeze is the sound answer. No axis: compile-time macro state only.
+#
+# — `CtrInstance`, `MemorySnapshot` (logos.mem.bt.memstore, ADR 0027
+# S13) APPEAR here. REVIEWED and intended. A snapshot wrapper keeps its instance
+# pool as `RefCell<HashMap<u64, Rc<CtrInstance>>>`, and a `CtrInstance` keeps its
+# typed slots as `RefCell<Vec<CtrSlot>>`; both are written through `&self`
+# (`ctr_instance` inserts, `put_slot` and the metadata-write reset replace), so
+# non-Freeze is the sound answer: a `&MemorySnapshot` earning noalias+readonly
+# would be wrong across a `ctr_instance` call. Single-threaded by design (User
+#: one wrapper per thread, each with its own pool), so RefCell, not a
+# lock. No axis: the pool is not a hot path, and every `&MemorySnapshot`
+# parameter is inside memstore, ctrmeta and the store wrappers.
 #
 # 2026-10-15 — `RefStore`, `RefWs` (logos.mem.version.reference, ADR 0039 M2)
 # APPEAR here. REVIEWED and intended. Both hold the lineage as
@@ -210,7 +258,7 @@ stdlib/std/io/bytes/bytes.logos	BytesInner	-
 # Rc/Arc/Weak method above. That is an open question, not an oversight.
 #
 # 2026-08-06 — the writ deep-copy walker MOVED, so one row moved with it. The
-# recursive walk that lived in `stdlib/mem/writ/clone.logos` (a second, drifted
+# recursive walk that lived in `stdlib/mem/core/writ/clone.logos` (a second, drifted
 # copy of `logos.lang.writ.compactify`) was folded into the lang one and that
 # file became a two-line delegator; its single `dst as *const Writ as *mut Writ`
 # went with it. REVIEWED: same site, same reason as every other writ row — the
@@ -218,7 +266,7 @@ stdlib/std/io/bytes/bytes.logos	BytesInner	-
 # is neither noalias nor readonly. The cast reaches `writ_alloc_bytes`, whose
 # receiver is `*mut Writ` purely to read `.allocator`; the arena mutation goes
 # through the `UnsafeCell` as it always did. Net stdlib count is unchanged (1
-# added under lang/writ, 1 removed under mem/writ) — the walk was not duplicated.
+# added under lang/writ, 1 removed under mem/core/writ) — the walk was not duplicated.
 #
 # 2026-08-18 — `stdlib/lang/writ/objdata.logos 2` APPEARS. Both sites are the
 # same one-line shape every other writ row is: `writ_alloc_bytes((&d) as *const
@@ -235,25 +283,42 @@ LAUNDER
 # 2026-09-26: set.logos (HashSet::has) casts &self -> *mut only to reach the *mut-receiver `contains` for a READ (the probe does not mutate).
 stdlib/lang/atomic/atomic.logos	2
 stdlib/lang/cell/cell.logos	2
-stdlib/lang/fabric/fabric.logos	6
+# — `stdlib/lang/fabric/fabric.logos` 6 -> 0. Buffer's five `&self.storage as *const as *mut` sites went with the Container GAT (its store methods take `&mut Self::Store`, reached as `&mut self.storage`), and PrimVec's Drop calls `self.clear()` on its own `&mut self`.
 stdlib/lang/ptr/ptr.logos	1
 stdlib/lang/rc/rc.logos	7
-stdlib/lang/writ/array.logos	2
+# — `stdlib/lang/writ/array.logos` 2 -> 3. `Writ::tarray_from` (W1) casts `&Writ` to `*mut Writ` exactly as `tarray` does: only to reach `warr_new`, which allocates through the allocator's UnsafeCell (`allocator.get()`); no field of the Writ itself is written.
+stdlib/lang/writ/array.logos	3
 stdlib/lang/writ/compactify.logos	1
 stdlib/lang/writ/decimal.logos	1
-stdlib/lang/writ/objdata.logos	2
+# — `stdlib/lang/writ/objdata.logos` 2 -> 3. The new site is the
+# same shape in `wod_from_raw` (ADR 0039 M1w: an owned copy of a container
+# cell's run): `writ_alloc_bytes((&d) as *const Writ as *mut Writ, off + len)`.
+# REVIEWED, same reason as the two above: `Writ` is non-Freeze (UnsafeCell),
+# and `d` is the function's own local, moved into the returned value.
+stdlib/lang/writ/objdata.logos	3
+# — `stdlib/lang/writ/ordmap.logos 1` APPEARS (the ordered map, WOrdMap). The site is
+# `Writ::ordmap`: `od_new(self as *const Writ as *mut Writ, ..)`, the shape and reason of `Writ::map` —
+# REVIEWED: `Writ` is non-Freeze (UnsafeCell allocator); the allocation through `&self` is its interior mutability.
+stdlib/lang/writ/ordmap.logos	1
 stdlib/lang/writ/parameter.logos	1
 stdlib/lang/writ/tmpl.logos	1
 stdlib/lang/writ/typed_arr.logos	2
 stdlib/lang/writ/typed_value.logos	1
+# — `stdlib/lang/writ/wmap.logos` 4 -> 3 (ADR 0065 W1). The removed match was
+# `make_schema_h`'s `{ m: m as *const WMap<..>, z: ...get() as *mut u8 }`: two casts of two
+# fields on one line, not a laundering. `m` is now the borrowed `&'w WMap` itself.
+# — `stdlib/lang/writ/wmap.logos` 3 -> 4 (ADR 0065 W3). The new site is
+# `Writ::dict`: `om_new(self as *const Writ as *mut Writ, ..)`, the same shape and
+# reason as `Writ::map` beside it — REVIEWED: `Writ` is non-Freeze (UnsafeCell
+# allocator), and the arena allocation through `&self` is its interior mutability.
 stdlib/lang/writ/wmap.logos	4
 stdlib/lang/writ/wstring.logos	1
-stdlib/mem/collections/set/set.logos	1
-stdlib/mem/collections/vec/vec.logos	1
-stdlib/mem/sync/arc.logos	7
+stdlib/mem/core/collections/set/set.logos	1
+stdlib/mem/core/collections/vec/vec.logos	1
+stdlib/mem/core/sync/arc.logos	7
+stdlib/mem/core/writ/parser.logos	1
+stdlib/mem/core/writ/wbs.logos	1
 stdlib/mem/wql/plan.logos	8
-stdlib/mem/writ/parser.logos	1
-stdlib/mem/writ/wbs.logos	2
 stdlib/std/io/http/parse.logos	1
 stdlib/std/io/http/serialize.logos	1
 stdlib/std/io/http/types.logos	5

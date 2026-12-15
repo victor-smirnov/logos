@@ -1,0 +1,10 @@
+cannot find attribute `bogus_field` in this scope
+cannot find attribute `bogus_variant` in this scope
+cannot find attribute `bogus_stmt` in this scope
+cannot find attribute `bogus_arm` in this scope
+`#[derive_clone]` runs on an item: on a field, a variant, a parameter, an arm or a statement it would do nothing
+cannot find attribute `bogustool` in this scope
+cannot find attribute `bogus_vfield` in this scope
+cannot find attribute `bogus_tfield` in this scope
+cannot find attribute `bogus_param` in this scope
+cannot find attribute `rel` in this scope

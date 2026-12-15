@@ -1,0 +1,116 @@
+// Logos stdlib — lang/idl: the parameter and result types of an interface
+// (ADR 0064 D3, D7).
+//
+// An interface is a trait marked `#[interface]`: each method is a command sent
+// to an object, a Writ document of a schema, and its result is a document. The
+// types here appear only in an interface's signatures:
+//
+//   Ref<dyn I>  an object reference (a capability) to an object implementing
+//               the interface I: a result or a parameter that is an object.
+//   In<T>       one of the call's input channels (HRPC), numbered by order.
+//   Out<T>      one of the call's output channels, numbered by order.
+//
+// Their wire forms (the 256-bit object id, the session's export and import
+// tables, the channel numbers) are ADR 0064 rows I6 and I4; here they are the
+// types sema checks an interface against.
+package logos.lang.idl;
+
+use logos.lang.marker;
+// An interface's types are judged against WritField (the wire types).
+use logos.lang.writ.wmap;
+use logos.lang.writ.anyval;     // WAny
+use logos.lang.writ.allocator;  // WritZone
+use logos.lang.writ.container;  // Writ
+use logos.lang.slice;           // slice_from_raw
+use logos.lang.panic;
+
+/// `#[interface]` on a trait: its methods are commands sent to an object (ADR
+/// 0064 D3). An attribute this package declares, so a program that writes it
+/// names its package (`use logos.lang.idl;`).
+#[annotation]
+#[datatype] pub struct interface { }
+
+/// A reference to an object implementing the interface `I`, written
+/// `Ref<dyn I>` (Cap'n Proto's capability): a session-scoped object id.
+#[lang = "idl_ref"]
+pub struct Ref<I: ?Sized> {
+    /// The object's id: a random 256-bit endpoint id, as HRPC's.
+    pub id: [u64; 4],
+    _i: PhantomData<I>,
+}
+
+impl<I: ?Sized> Ref<I> {
+    /// The reference to the object `id`.
+    pub fn from_id(id: [u64; 4]) -> Ref<I> { return Ref::<I> { id: id, _i: PhantomData::<I> {} }; }
+}
+
+/// An input channel of a call: a stream of `T` the caller sends after the command.
+#[lang = "idl_in"]
+pub struct In<T> {
+    /// The channel's number among the call's inputs.
+    pub channel: u32,
+    _t: PhantomData<T>,
+}
+
+/// An output channel of a call: a stream of `T` the callee sends back.
+#[lang = "idl_out"]
+pub struct Out<T> {
+    /// The channel's number among the call's outputs.
+    pub channel: u32,
+    _t: PhantomData<T>,
+}
+
+/// What crosses the wire in an interface's signature (ADR 0064 I1): a
+/// `WritField` type (scalars, `&str`, schemas, sequences, maps, bytes, `Option`
+/// and `Result` of them, an object reference). Sema asks it of every parameter
+/// and result type of an `#[interface]` method (serde's `Serialize`, as a bound
+/// the compiler checks); the channels `In<T>`/`Out<T>` are parameters whose `T`
+/// crosses. ADR 0064 I4: one rule, WritField, since a command's result crosses
+/// as a value of its document like a field (`Ref` and `Result` are WritField).
+pub trait Wire { }
+
+impl<'w, T: WritField<'w>> Wire for T { }
+
+// ADR 0064 I4: an object reference crosses as its 32-byte id, the four words
+// little-endian in a `u8` typed array (a bytes field). A value of another kind or
+// length is not a reference (ADR 0065 V2: a composite read that is not one panics).
+impl<'w, I: ?Sized> WritField<'w> for Ref<I> {
+    fn from_slot(s: WSlot<'w>) -> Ref<I> {
+        let b: &'w [u8] = <&'w [u8]>::from_slot(s);
+        if b.len() != 32 { panic("Ref field read: the value is not a 32-byte object id"); }
+        let mut id: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+        let mut i: usize = 0;
+        while i < 32 {
+            id[i / 8] = id[i / 8] | ((b[i] as u64) << (((i % 8) * 8) as u64));
+            i = i + 1;
+        }
+        return Ref::<I>::from_id(id);
+    }
+    unsafe fn to_wany(self: Ref<I>, z: *mut WritZone) -> WAny {
+        let mut b: [u8; 32] = [0u8; 32];
+        let mut i: usize = 0;
+        while i < 32 {
+            b[i] = ((self.id[i / 8] >> (((i % 8) * 8) as u64)) & 0xFFu64) as u8;
+            i = i + 1;
+        }
+        return unsafe { slice_from_raw::<u8>(&b as *const [u8; 32] as *const u8, 32usize) }.to_wany(z);
+    }
+}
+
+impl<T> In<T> {
+    /// The call's input channel `channel` (a dispatcher binds the parameter).
+    pub fn at(channel: u32) -> In<T> { return In::<T> { channel: channel, _t: PhantomData::<T> {} }; }
+}
+
+impl<T> Out<T> {
+    /// The call's output channel `channel` (a dispatcher binds the parameter).
+    pub fn at(channel: u32) -> Out<T> { return Out::<T> { channel: channel, _t: PhantomData::<T> {} }; }
+}
+
+/// The value a command's result `r` crosses as, written into the reply document
+/// `h` (ADR 0064 I4): what a dispatcher (`Trait__dispatch`) returns. A result
+/// the method built in another document (its own) is copied (`copy_to`).
+pub fn reply<'w, R: WritField<'w>>(r: R, h: &Writ) -> WAny { return r.copy_to(h); }
+
+/// The reply of a method with no result: null.
+pub fn no_reply() -> WAny { return WAny::null(); }

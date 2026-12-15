@@ -1,0 +1,5 @@
+// `r.a = 3` through `r: &S<[i64]>`. rustc 1.98.1: E0594.
+package slice_tail_write_through_shared_fail;
+use logos.mem.boxed;
+struct S<T: ?Sized> { a: i64, t: T }
+fn main() -> i32 { let q: S<[i64; 2]> = S { a: 10, t: [1, 2] }; let r: &S<[i64]> = &q; r.a = 3; return r.a as i32; }

@@ -1,0 +1,15 @@
+// `for` and `while` in expression position are expressions of type `()`
+// (`let a: () = for … {};`, a match arm, a tail). Output is rustc's for the twin.
+package for_while_expression;
+use logos.std.fmt;
+fn tail(n: i32) -> () { let mut i = 0; while i < n { i += 1; } }
+fn main() -> i32 {
+    let mut s = 0;
+    let a: () = for i in 0..5 { s += i; };
+    let mut k = 0;
+    let b: () = while k < 3 { k += 1; };
+    let c: () = match s { 10 => for j in 0..2 { s += j; }, _ => () };
+    tail(4);
+    println!("{} {}", s, k);
+    return 0;
+}

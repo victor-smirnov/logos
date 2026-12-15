@@ -8,11 +8,11 @@ package fl_nested_loop_continue_it;
 
 fn main() -> i32 {
     let mut a: [i64; 4] = [0i64; 4];
-    let mut p: i64 = 0i64;
+    let mut p: usize = 0;
     for i in 0i64..2i64 {
         for j in 0i64..2i64 {
             a[p] = 10i64 * i + j;
-            p = p + 1i64;
+            p = p + 1;
         }
     }
     if a[0] != 0i64 { return 1i32; }

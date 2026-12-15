@@ -1,0 +1,194 @@
+// memoria_row_read_in_place — ADR 0048 R5e: a table row read without a copy.
+// `get_ref` / `TableRow::read` hand back a RowRead: in place in the leaf for a
+// bounded map (a cell is one VLE value in one leaf), the assembled copy for a
+// `value unbounded` map (a value may span leaves). Checks, each against the
+// owned read (`get`): 40 rows of a bounded clustered table, a miss, a scan; 10
+// rows of an unbounded one, one of them 9000 bytes; a heap table over a bounded
+// map. The expected lines were written first.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.lcm.canon.rowtable;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.writ.table;
+use logos.lang.writ.objdata;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.row;
+use logos.lang.writ.wstring;
+use logos.lang.writ.array;
+use logos.mem.sync;
+use logos.mem.string;
+use logos.lang.str;
+use logos.lang.option;
+use logos.lang.result;
+use logos.mem.collections.vec;
+use logos.std.io;
+use logos.std.fmt;
+
+
+container Small { kind ordered_map; entry { key: i64, val: WritObjectData } measure max(key); }
+container People { kind ordered_map; entry { key: u64, val: WritObjectData } measure max(key); }
+container Orders { kind ordered_map; entry { key: i64, val: WritObjectData } value unbounded; measure max(key); }
+
+type SmallH = <typeof(Small) as CtrFamily>::Handle;
+type PeopleH = <typeof(People) as CtrFamily>::Handle;
+type OrdersH = <typeof(Orders) as CtrFamily>::Handle;
+
+fn need(o: Option<Rc<dyn Snapshot>>) -> Rc<dyn Snapshot> {
+    return match o {
+        Option::Some(s) => s,
+        Option::None => { panic("row_tables: snapshot not found") }
+    };
+}
+
+fn ser(v: WAny) -> WritObjectData {
+    return match wod_serialize(v) {
+        Result::Ok(d) => d,
+        Result::Err(_) => { panic("row_tables: serialize") }
+    };
+}
+
+// The row of key k: id (col 0) = k, name (col 1) = "n<k>" padded to `pad`
+// bytes, qty (col 2) = k * 7 - 3 unless k % 5 == 0 (absent).
+fn order_row(k: i64, pad: usize) -> WritObjectData {
+    let w: Writ = writ_new(4096i64 + pad as i64);
+    let mut b: WRowBuilder = w.row_builder(3i64);
+    b.set(0i64, k);
+    let mut n: String = String::new();
+    n.push_str("n");
+    n.push_i64(k);
+    while n.len() < pad { n.push_str("x"); }
+    b.set(1i64, n.as_str());
+    if k % 5i64 != 0i64 { b.set(2i64, k * 7i64 - 3i64); }
+    let r: &mut WRow = w.row_finish(&b);
+    return ser(WAny::from(&*r));
+}
+
+// Same values through both reads: id, name, qty (present or not).
+fn same(a: &RowRead, b: &RowBuf) -> bool {
+    if a.span() != b.span() || a.count() != b.count() { return false; }
+    if a.get(0i64).as_i64() != b.get(0i64).as_i64() { return false; }
+    if !str_eq(a.get(1i64).as_wstr(), b.get(1i64).as_wstr()) { return false; }
+    if a.contains(2i64) != b.contains(2i64) { return false; }
+    return !a.contains(2i64) || a.get(2i64).as_i64() == b.get(2i64).as_i64();
+}
+
+fn order_meta(kind: TableKind) -> TableMetadata {
+    let mut t: TableMetadata = TableMetadata::new(kind);
+    let _ = t.add_column("id", ColType::Int, false);
+    let _ = t.add_column("name", ColType::String, false);
+    let _ = t.add_column("qty", ColType::Int, true);
+    return t;
+}
+
+fn small(s: &Rc<dyn Snapshot>) -> i32 {
+    let mut t: ClusteredTable<i64, SmallH> = match clustered_new::<i64, SmallH>(create_ctr::<typeof(Small)>(s, 1u64).unwrap(), &order_meta(TableKind::Clustered)) {
+        Result::Ok(t) => t,
+        Result::Err(_) => { return 10i32; }
+    };
+    let mut i: i64 = 0i64;
+    while i < 40i64 {
+        let k: i64 = (i * 17i64) % 40i64;
+        match t.insert(k, &order_row(k, 0)) { Result::Ok(_u) => {}, Result::Err(_) => { return 11i32; } }
+        i = i + 1i64;
+    }
+    let mut n: i64 = 0i64;
+    let mut inp: i64 = 0i64;
+    let mut eq: i64 = 0i64;
+    i = 0i64;
+    while i < 40i64 {
+        match t.get_ref(i) {
+            Option::Some(r) => {
+                n = n + 1i64;
+                if r.in_place() { inp = inp + 1i64; }
+                match t.get(i) { Option::Some(b) => { if same(&r, &b) { eq = eq + 1i64; } }, Option::None => {} }
+            }
+            Option::None => {}
+        }
+        i = i + 1i64;
+    }
+    let miss: bool = t.get_ref(99i64).is_none();
+    println!("bounded: {} read, {} in place, {} equal, miss {}", n, inp, eq, if miss { "none" } else { "some" });
+    let mut sn: i64 = 0i64;
+    let mut sp: i64 = 0i64;
+    let mut sk: i64 = 0i64;
+    for p in t.rows() {
+        let r: RowRead = p.1.read();
+        sn = sn + 1i64;
+        if r.in_place() { sp = sp + 1i64; }
+        if r.get(0i64).as_i64() == p.0 { sk = sk + 1i64; }
+    }
+    println!("scan: {} rows, {} in place, {} keyed", sn, sp, sk);
+    return 0i32;
+}
+
+fn big(s: &Rc<dyn Snapshot>) -> i32 {
+    let mut t: ClusteredTable<i64, OrdersH> = match clustered_new::<i64, OrdersH>(create_ctr::<typeof(Orders)>(s, 2u64).unwrap(), &order_meta(TableKind::Clustered)) {
+        Result::Ok(t) => t,
+        Result::Err(_) => { return 20i32; }
+    };
+    let mut i: i64 = 0i64;
+    while i < 10i64 {
+        match t.insert(i, &order_row(i, if i == 7i64 { 9000 } else { 0 })) { Result::Ok(_u) => {}, Result::Err(_) => { return 21i32; } }
+        i = i + 1i64;
+    }
+    let mut n: i64 = 0i64;
+    let mut inp: i64 = 0i64;
+    let mut eq: i64 = 0i64;
+    i = 0i64;
+    while i < 10i64 {
+        match t.get_ref(i) {
+            Option::Some(r) => {
+                n = n + 1i64;
+                if r.in_place() { inp = inp + 1i64; }
+                match t.get(i) { Option::Some(b) => { if same(&r, &b) { eq = eq + 1i64; } }, Option::None => {} }
+            }
+            Option::None => {}
+        }
+        i = i + 1i64;
+    }
+    println!("unbounded: {} read, {} in place, {} equal", n, inp, eq);
+    return 0i32;
+}
+
+fn heap(s: &Rc<dyn Snapshot>) -> i32 {
+    let mut t: HeapTable<PeopleH> = match heap_new::<PeopleH>(create_ctr::<typeof(People)>(s, 3u64).unwrap(), &order_meta(TableKind::Heap)) {
+        Result::Ok(t) => t,
+        Result::Err(_) => { return 30i32; }
+    };
+    let mut i: i64 = 1i64;
+    while i <= 5i64 {
+        match t.insert(&order_row(i, 0)) { Result::Ok(_o) => {}, Result::Err(_) => { return 31i32; } }
+        i = i + 1i64;
+    }
+    let mut n: i64 = 0i64;
+    let mut inp: i64 = 0i64;
+    let mut eq: i64 = 0i64;
+    let mut o: u64 = 1u64;
+    while o <= 5u64 {
+        match t.get_ref(o) {
+            Option::Some(r) => {
+                n = n + 1i64;
+                if r.in_place() { inp = inp + 1i64; }
+                match t.get(o) { Option::Some(b) => { if same(&r, &b) { eq = eq + 1i64; } }, Option::None => {} }
+            }
+            Option::None => {}
+        }
+        o = o + 1u64;
+    }
+    println!("heap: {} read, {} in place, {} equal", n, inp, eq);
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let s: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let mut c: i32 = small(&s);
+    if c == 0i32 { c = big(&s); }
+    if c == 0i32 { c = heap(&s); }
+    if c != 0i32 { println!("FAIL row_read_in_place: diagnostic code {}", c); return 1i32; }
+    return 0i32;
+}

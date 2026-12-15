@@ -1,0 +1,13 @@
+// An untyped closure parameter is inferred from a later use (rustc): a call of
+// the closure, or the closure passed where `F: Fn(i32) -> i32` is bound. Exit 20
+// as rustc. (Passing it where a `fn(i32) -> i32` POINTER is expected is the
+// closure-to-fn-pointer coercion, squeue closure_to_fn_pointer_coercion_refused.)
+package closure_param_type_from_later_use;
+fn apply<F: Fn(i32) -> i32>(f: F, v: i32) -> i32 { return f(v); }
+fn main() -> i32 {
+    let double = |x| x * 2;
+    let a = double(5);
+    let triple = |x| x * 3;
+    let b = apply(triple, 5) - 5;
+    return a + b;
+}

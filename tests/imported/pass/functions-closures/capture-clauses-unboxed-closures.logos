@@ -8,11 +8,11 @@
 package capture_clauses_unboxed_closures;
 
 fn each<T, F>(x: &[T], mut f: F) where F: FnMut(&T) {
-    let mut i: i64 = 0i64;
-    let n: i64 = x.len();
+    let mut i: usize = 0;
+    let n: usize = x.len();
     while i < n {
         f(&x[i]);
-        i = i + 1i64;
+        i = i + 1;
     }
 }
 

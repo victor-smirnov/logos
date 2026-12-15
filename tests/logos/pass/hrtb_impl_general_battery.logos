@@ -1,0 +1,33 @@
+// A higher-ranked bound or object met by an impl general in its binder, as rustc's: `dyn for<'a>
+// Keep<'a>` over `impl<'a> Keep<'a>`, called on a local (the binder is instantiated per call, not
+// tied to the object) and passing an argument's region through; a named `dyn Keep<'x>` call returns
+// 'x (the trait's `'a` takes the object's); a binder in a type argument (`dyn for<'a> Tr<&'a i64>`);
+// a `Box<dyn for<'a> Keep<'a>>`; a generic `T: for<'a> Mark<'a>` over `impl<'q> Mark<'q>`.
+// rustc twin: prints `4 5 5 5 6 10`, exit 35.
+package hrtb_impl_general_battery;
+use logos.std.fmt;
+use logos.mem.boxed;
+trait Keep<'a> { fn keep(&self, x: &'a i64) -> &'a i64; }
+trait Tr<X> { fn get(&self, x: X) -> X; }
+trait Mark<'a> { fn k(&self) -> i64; }
+struct S;
+impl<'a> Keep<'a> for S { fn keep(&self, x: &'a i64) -> &'a i64 { return x; } }
+impl<'b> Tr<&'b i64> for S { fn get(&self, x: &'b i64) -> &'b i64 { return x; } }
+impl<'q> Mark<'q> for i64 { fn k(&self) -> i64 { return *self + 1; } }
+fn local_call(d: &dyn for<'a> Keep<'a>) -> i64 { let l = 4i64; let r = d.keep(&l); return *r; }
+fn pass_through<'x>(d: &dyn for<'a> Keep<'a>, x: &'x i64) -> &'x i64 { return d.keep(x); }
+fn named<'x>(d: &dyn Keep<'x>, x: &'x i64) -> &'x i64 { return d.keep(x); }
+fn in_arg<'x>(d: &dyn for<'a> Tr<&'a i64>, x: &'x i64) -> &'x i64 { let l = 2i64; let _u = d.get(&l); return d.get(x); }
+fn boxed(b: Box<dyn for<'a> Keep<'a>>) -> i64 { let l = 6i64; return *b.keep(&l); }
+fn need<T: for<'a> Mark<'a>>(t: T) -> i64 { return t.k(); }
+fn main() -> i32 {
+    let p = 5i64;
+    let a = local_call(&S);
+    let b = *pass_through(&S, &p);
+    let c = *named(&S, &p);
+    let d = *in_arg(&S, &p);
+    let e = boxed(Box::new(S));
+    let f = need(9i64);
+    println!("{} {} {} {} {} {}", a, b, c, d, e, f);
+    return (a + b + c + d + e + f) as i32;
+}

@@ -80,7 +80,7 @@ fn ifexpr_return_sideeffect(c: bool) -> i64 {
     return k + a.n;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     ps("ifret+  "); pr("r=%ld ", ifexpr_return(true));    ps("\n");
     ps("ifret-  "); pr("r=%ld ", ifexpr_return(false));   ps("\n");
     ps("blkret+ "); pr("r=%ld ", blockexpr_return(true));  ps("\n");
@@ -96,4 +96,4 @@ unsafe fn main() -> i32 {
     ps("side+   "); pr("r=%ld ", ifexpr_return_sideeffect(true));  ps("\n");
     ps("side-   "); pr("r=%ld ", ifexpr_return_sideeffect(false)); ps("\n");
     return 0;
-}
+} }

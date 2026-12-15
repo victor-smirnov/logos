@@ -148,24 +148,24 @@ fn main() -> i32 {
     // ══ 10s. `order by sum(u64)` — unsigned ascending is 10, 11, 12 ═════════
     let a: Vec<(i64, u64)> = match sum_ord(&sr[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 10i32; } };
-    if a.len() != 3i64        { return 11i32; }
-    if a.get(0i64).0 != 10i64 { return 12i32; }
-    if a.get(1i64).0 != 11i64 { return 13i32; }
-    if a.get(2i64).0 != 12i64 { return 14i32; }
+    if a.len() != 3        { return 11i32; }
+    if a.get(0).0 != 10i64 { return 12i32; }
+    if a.get(1).0 != 11i64 { return 13i32; }
+    if a.get(2).0 != 12i64 { return 14i32; }
     // …and the values themselves survived the accumulator bit for bit.
-    if a.get(0i64).1 != 5u64                    { return 15i32; }
-    if a.get(1i64).1 != 9223372036854775808u64  { return 16i32; }
-    if a.get(2i64).1 != 18446744073709551615u64 { return 17i32; }
+    if a.get(0).1 != 5u64                    { return 15i32; }
+    if a.get(1).1 != 9223372036854775808u64  { return 16i32; }
+    if a.get(2).1 != 18446744073709551615u64 { return 17i32; }
 
     // ══ 20s. THE CONTROL: `max` over the same rows, same permutation ════════
     //    A guard that only ever answers one way is not a guard; this arm says
     //    the 10s answer is the one an already-correct aggregate gives.
     let b: Vec<(i64, u64)> = match max_ord(&sr[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 20i32; } };
-    if b.len() != 3i64        { return 21i32; }
-    if b.get(0i64).0 != 10i64 { return 22i32; }
-    if b.get(1i64).0 != 11i64 { return 23i32; }
-    if b.get(2i64).0 != 12i64 { return 24i32; }
+    if b.len() != 3        { return 21i32; }
+    if b.get(0).0 != 10i64 { return 22i32; }
+    if b.get(1).0 != 11i64 { return 23i32; }
+    if b.get(2).0 != 12i64 { return 24i32; }
 
     // ══ 30s. THE i64 TWIN — the SAME bits, the OTHER order ══════════════════
     //    5 > −1 > −2^63 signed, so ascending is keys 11, 12, 10. If this block
@@ -173,13 +173,13 @@ fn main() -> i32 {
     //    unsigned and the 10s block would be passing for the wrong reason.
     let c: Vec<(i64, i64)> = match sign_ord(&sr[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 30i32; } };
-    if c.len() != 3i64        { return 31i32; }
-    if c.get(0i64).0 != 11i64 { return 32i32; }
-    if c.get(1i64).0 != 12i64 { return 33i32; }
-    if c.get(2i64).0 != 10i64 { return 34i32; }
-    if c.get(0i64).1 != -9223372036854775808i64 { return 35i32; }
-    if c.get(1i64).1 != -1i64                   { return 36i32; }
-    if c.get(2i64).1 != 5i64                    { return 37i32; }
+    if c.len() != 3        { return 31i32; }
+    if c.get(0).0 != 11i64 { return 32i32; }
+    if c.get(1).0 != 12i64 { return 33i32; }
+    if c.get(2).0 != 10i64 { return 34i32; }
+    if c.get(0).1 != -9223372036854775808i64 { return 35i32; }
+    if c.get(1).1 != -1i64                   { return 36i32; }
+    if c.get(2).1 != 5i64                    { return 37i32; }
 
     // ══ 60s/70s. THE NARROW WIDTHS, AT A TOTAL THAT LEAVES THE COLUMN ═══════
     let w: [R; 3] = [
@@ -188,16 +188,16 @@ fn main() -> i32 {
         R { id: 2i64, g: 7i64, u: 0u64, v: 0i64, b8:   0u8, b32:          0u32 }];
     let d: Vec<i64> = match s8(&w[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 60i32; } };
-    if d.len() != 1i64       { return 61i32; }
-    if d.get(0i64) != 300i64 { return 62i32; }
+    if d.len() != 1       { return 61i32; }
+    if d.get(0) != 300i64 { return 62i32; }
     let e: Vec<i64> = match mx8(&w[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 63i32; } };
-    if e.len() != 1i64       { return 64i32; }
-    if e.get(0i64) != 200i64 { return 65i32; }
+    if e.len() != 1       { return 64i32; }
+    if e.get(0) != 200i64 { return 65i32; }
     let f: Vec<i64> = match s32(&w[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 70i32; } };
-    if f.len() != 1i64              { return 71i32; }
-    if f.get(0i64) != 8000000000i64 { return 72i32; }
+    if f.len() != 1              { return 71i32; }
+    if f.get(0) != 8000000000i64 { return 72i32; }
 
     return 0i32;
 }

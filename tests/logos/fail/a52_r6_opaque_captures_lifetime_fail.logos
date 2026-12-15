@@ -1,0 +1,12 @@
+// ADR 0052 R6, W11's refusal twin: an opaque type defined where a lifetime is in scope captures it (Rust 2024),
+// so `Box::new(mk(&x))` does not unsize to `Box<dyn Fn() -> i64>` (`+ 'static`); rustc 1.98.1 refuses the twin
+// (E0515 cannot return value referencing local variable `x`). Only an opaque with no lifetime in scope is 'static.
+package a52_r6_opaque_captures_lifetime_fail;
+use logos.mem.boxed;
+fn mk(r: &i64) -> impl Fn() -> i64 + '_ { return move || -> i64 { return *r; }; }
+fn keep() -> Box<dyn Fn() -> i64> {
+    let x = 5i64;
+    let b: Box<dyn Fn() -> i64> = Box::new(mk(&x));
+    return b;
+}
+fn main() -> i32 { return keep()() as i32; }

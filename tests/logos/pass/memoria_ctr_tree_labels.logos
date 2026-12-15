@@ -1,0 +1,216 @@
+// memoria_ctr_tree_labels — ADR 0048 R8.3: the labelled ordered tree family.
+// A node's label lives in the tree's label part (a positional vector, R8.2)
+// at the node's BFS rank; every update moves it with its node. The expected
+// text came from an independent Python model (a pointer tree renumbered by
+// BFS after every edit, which knows nothing of LOUDS or parts), written
+// before the family:
+//   * hand: a seven-node tree, find_child, an insert and a remove with the
+//     BFS shifts, set_label, a read-only reopen;
+//   * trie: 300 random 4-byte paths over the alphabet 0..3, inserted, found,
+//     half removed (with their childless ancestors), the rest found;
+//   * differential: a 2000-node labelled bulk load and 3000 random inserts,
+//     removes and relabels, checksums of labels and parents every 500 ops;
+//   * store (by hand): a committed [5, 6, 7] relabelled and grown in a fork
+//     while the parent reads [5, 6, 7]; revert_updates restores it; a tree
+//     created in the fork and reverted is empty, takes insert_path([3]) as
+//     [0, 3]; remove_ctr takes the label part with it (4 containers → 2).
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.mem.collections.vec;
+use logos.mem.string;
+use logos.lang.option;
+use logos.lang.arith;
+use logos.lang.panic;
+use logos.std.io;
+use logos.std.fmt;
+
+pub container Tagged {
+    kind tree;
+    entry { tag: u32 }
+}
+
+pub container Trie {
+    kind tree;
+    entry { b: u8 }
+}
+
+struct Lcg { s: u64 }
+impl Lcg {
+    fn next(self: &mut Lcg) -> u64 {
+        self.s = wrapping_add::<u64>(wrapping_mul::<u64>(self.s, 6364136223846793005u64), 1442695040888963407u64);
+        return self.s >> 33u64;
+    }
+}
+
+fn show(o: Option<u64>) -> String {
+    return match o { Option::Some(v) => format!("{}", v), Option::None => String::from("none") };
+}
+
+fn labels(c: &<typeof(Tagged) as CtrFamily>::Handle) -> String {
+    let mut s: String = String::from("[");
+    let mut v: u64 = 0u64;
+    while v < c.nodes() {
+        if v > 0u64 { s.push_str(", "); }
+        s.push_str(format!("{}", c.label(v)).as_str());
+        v = v + 1u64;
+    }
+    s.push_str("]");
+    return s;
+}
+
+fn parents(c: &<typeof(Tagged) as CtrFamily>::Handle) -> String {
+    let mut s: String = String::from("[");
+    let mut v: u64 = 1u64;
+    while v < c.nodes() {
+        if v > 1u64 { s.push_str(", "); }
+        s.push_str(show(c.parent(v)).as_str());
+        v = v + 1u64;
+    }
+    s.push_str("]");
+    return s;
+}
+
+fn hand(snap: &Rc<dyn Snapshot>) {
+    {
+        let mut c = create_ctr::<typeof(Tagged)>(snap, 1u64).unwrap();
+        let degs: [u64; 7] = [3u64, 2u64, 0u64, 1u64, 0u64, 0u64, 0u64];
+        let labs: [u32; 7] = [0u32, 10u32, 20u32, 30u32, 11u32, 12u32, 31u32];
+        let mut i: usize = 0usize;
+        while i < 7usize { c.append_node(degs[i], labs[i]).unwrap(); i = i + 1usize; }
+        println!("hand: labels {} parents {}", labels(&c), parents(&c));
+        println!("hand: find_child(0, 20) {} find_child(1, 12) {} find_child(0, 99) {}",
+                 show(c.find_child(0u64, 20u32)), show(c.find_child(1u64, 12u32)), show(c.find_child(0u64, 99u32)));
+        let n: u64 = c.insert_leaf(2u64, 0u64, 21u32).unwrap();
+        println!("hand: insert under 2 -> {}, labels {} parents {}", n, labels(&c), parents(&c));
+        c.remove_leaf(5u64).unwrap();
+        c.set_label(3u64, 33u32).unwrap();
+        println!("hand: remove 5, relabel 3: labels {} parents {} check {}", labels(&c), parents(&c), c.check());
+    }
+    let r = open_ctr_read::<typeof(Tagged)>(snap, 1u64).unwrap();
+    println!("hand: reopened labels {}", labels(&*r));
+}
+
+fn path_of(g: &mut Lcg) -> Vec<u8> {
+    let mut p: Vec<u8> = Vec::new();
+    let mut k: u64 = 0u64;
+    while k < 4u64 { p.push((g.next() % 4u64) as u8); k = k + 1u64; }
+    return p;
+}
+
+fn trie(snap: &Rc<dyn Snapshot>) {
+    let mut c = create_ctr::<typeof(Trie)>(snap, 2u64).unwrap();
+    let mut g: Lcg = Lcg { s: 7u64 };
+    let mut ps: Vec<Vec<u8>> = Vec::new();
+    let mut i: u64 = 0u64;
+    while i < 300u64 { let p: Vec<u8> = path_of(&mut g); c.insert_path(p.as_slice()).unwrap(); ps.push(p); i = i + 1u64; }
+    let mut found: u64 = 0u64;
+    let mut j: usize = 0usize;
+    while j < ps.len() { match c.find_path(ps[j].as_slice()) { Option::Some(_v) => { found = found + 1u64; } Option::None => {} } j = j + 1usize; }
+    println!("trie: nodes {} found {} check {}", c.nodes(), found, c.check());
+    let mut removed: u64 = 0u64;
+    j = 0usize;
+    while j < ps.len() { if c.remove_path(ps[j].as_slice()).unwrap() { removed = removed + 1u64; } j = j + 2usize; }
+    found = 0u64;
+    j = 0usize;
+    while j < ps.len() { match c.find_path(ps[j].as_slice()) { Option::Some(_v) => { found = found + 1u64; } Option::None => {} } j = j + 1usize; }
+    println!("trie: removed {} nodes {} found {} check {}", removed, c.nodes(), found, c.check());
+}
+
+fn sums(c: &<typeof(Tagged) as CtrFamily>::Handle) -> String {
+    let mut sl: u64 = 0u64;
+    let mut sp: u64 = 0u64;
+    let mut v: u64 = 0u64;
+    while v < c.nodes() {
+        sl = wrapping_add::<u64>(sl, wrapping_mul::<u64>(c.label(v) as u64, v + 1u64));
+        let p: u64 = match c.parent(v) { Option::Some(q) => q + 1u64, Option::None => 0u64 };
+        sp = wrapping_add::<u64>(sp, wrapping_mul::<u64>(p, v + 1u64));
+        v = v + 1u64;
+    }
+    return format!("nodes {} labels {} parents {}", c.nodes(), sl, sp);
+}
+
+fn diff(snap: &Rc<dyn Snapshot>) {
+    let mut c = create_ctr::<typeof(Tagged)>(snap, 3u64).unwrap();
+    let mut g: Lcg = Lcg { s: 2026u64 };
+    let target: u64 = 2000u64;
+    let mut total: u64 = 1u64;
+    let mut idx: u64 = 0u64;
+    while idx < total {
+        let mut d: u64 = g.next() % 4u64;
+        if d > target - total { d = target - total; }
+        c.append_node(d, (g.next() % 1000u64) as u32).unwrap();
+        total = total + d;
+        idx = idx + 1u64;
+    }
+    println!("diff: loaded {}", sums(&c));
+    let mut op: u64 = 1u64;
+    while op <= 3000u64 {
+        let k: u64 = g.next() % 3u64;
+        let n: u64 = c.nodes();
+        let v: u64 = g.next() % n;
+        if k == 0u64 {
+            let i: u64 = g.next() % (c.child_count(v) + 1u64);
+            let _c: u64 = c.insert_leaf(v, i, (g.next() % 1000u64) as u32).unwrap();
+        } else if k == 1u64 {
+            if n > 1u64 && c.is_leaf(v) { c.remove_leaf(v).unwrap(); }
+        } else {
+            c.set_label(v, (g.next() % 1000u64) as u32).unwrap();
+        }
+        if op % 500u64 == 0u64 { println!("diff: op {} {}", op, sums(&c)); }
+        op = op + 1u64;
+    }
+    println!("diff: check {}", c.check());
+}
+
+fn need(o: Option<Rc<dyn Snapshot>>) -> Rc<dyn Snapshot> {
+    return match o { Option::Some(s) => s, Option::None => { panic("tree_labels: snapshot not found") } };
+}
+
+fn store(st: &mut Arc<MemoryStore>) {
+    let s1: Rc<dyn Snapshot> = store_fork_rc(st);
+    {
+        let mut c = create_ctr::<typeof(Tagged)>(&s1, 7u64).unwrap();
+        c.append_node(2u64, 5u32).unwrap();
+        c.append_node(0u64, 6u32).unwrap();
+        c.append_node(0u64, 7u32).unwrap();
+    }
+    s1.commit().unwrap();
+    let s2: Rc<dyn Snapshot> = need(store_fork_from(st, s1.snapshot_id()));
+    let ms: &MemorySnapshot = memory_snapshot_of(&*s2);
+    {
+        let mut t = open_ctr::<typeof(Tagged)>(&s2, 7u64).unwrap();
+        t.set_label(1u64, 60u32).unwrap();
+        let _n: u64 = t.insert_leaf(2u64, 0u64, 8u32).unwrap();
+        let p = open_ctr_read::<typeof(Tagged)>(&s1, 7u64).unwrap();
+        println!("store: fork {} parent {}", labels(&t), labels(&*p));
+        t.revert_updates().unwrap();
+        println!("store: reverted {} check {}", labels(&t), t.check());
+        let mut f = create_ctr::<typeof(Tagged)>(&s2, 8u64).unwrap();
+        f.append_node(1u64, 1u32).unwrap();
+        f.append_node(0u64, 2u32).unwrap();
+        f.revert_updates().unwrap();
+        let empty: u64 = f.nodes();
+        let mut path: Vec<u32> = Vec::new();
+        path.push(3u32);
+        let _l: u64 = f.insert_path(path.as_slice()).unwrap();
+        println!("store: created in the fork, reverted: nodes {}, then {} check {}", empty, labels(&f), f.check());
+    }
+    let before: usize = ms.all_container_ids().len();
+    ms.remove_ctr(8u64).unwrap();
+    println!("store: containers {} -> {}", before, ms.all_container_ids().len());
+}
+
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let s: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    hand(&s);
+    trie(&s);
+    diff(&s);
+    store(&mut st);
+    return 0i32;
+}

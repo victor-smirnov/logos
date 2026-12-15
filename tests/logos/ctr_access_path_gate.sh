@@ -89,7 +89,7 @@
 #
 #   CONTROL 2 — `op entry.key eq = hashmap_at exact;` deleted from the
 #   hand-written `impl MapSource` in
-#   stdlib/mem/collections/hashmap/hashmap.logos. MEASURED: five assertions red,
+#   stdlib/mem/core/collections/hashmap/hashmap.logos. MEASURED: five assertions red,
 #   `hashmap_rows(m)` emitted TWICE (want 1), and the scan's ground changed from
 #   "no operation covering that comparison on that column" to "no access
 #   operations" — a distinction this gate asserts and no other test reads.
@@ -109,21 +109,28 @@ SIZE_FIXTURE="$2"
 HASHMAP_FIXTURE="$3"
 VECTOR_FIXTURE="$4"
 JOIN_FIXTURE="$5"
+FACTS="${6:?facts root}"
+# shellcheck source=facts_fold.sh
+. "$(dirname "$0")/facts_fold.sh"
 
 TMPD=$(mktemp -d)
 trap 'rm -rf "$TMPD"' EXIT
 
 fail=0
 
-# Compile one fixture with the plan trace on and the emitted source kept.
-# $1 = tag, $2 = fixture path. Leaves $TMPD/<tag>.err and $TMPD/<tag>/gen.
+# The fixture's own test (run_test.sh -> facts_emit.sh) already compiled it with
+# the plan trace on and its emitted source kept; the gate reads those facts
+# rather than compiling again (one_scheduler_lint: lt is the only scheduler).
 compile() {
-    local tag="$1" src="$2"
-    if ! LOGOS_TRACE_PLAN=1 "$LOGOSC" "$src" --gen-dir "$TMPD/$tag" \
-            -o "$TMPD/$tag.o" 2>"$TMPD/$tag.err"; then
-        echo "FAIL: logosc failed on $src:"; cat "$TMPD/$tag.err"; exit 1
+    local tag="$1" src="$2" d
+    d="$FACTS/$(basename "$2" .logos)"
+    if [ "$(cat "$d/rc")" != 0 ]; then
+        echo "FAIL: logosc failed on $src:"; cat "$d/plan.err"; exit 1
     fi
+    cp "$d/plan.err" "$TMPD/$tag.err"
+    ln -s "$d/gen" "$TMPD/$tag"
 }
+facts_require "$FACTS" "$LOGOSC" ctr_access_path "$SIZE_FIXTURE" "$HASHMAP_FIXTURE" "$VECTOR_FIXTURE" "$JOIN_FIXTURE"
 
 # A trace line that must be present. $1 = tag, $2 = ERE, $3 = what it means.
 want_plan() {
@@ -330,7 +337,7 @@ want_plan join \
 # ── 4. NEUTRALITY, MECHANIZED ───────────────────────────────────────────────
 #
 # One grammar, three provenances: two families Canon's factory emits and one
-# `impl MapSource` a human wrote in `stdlib/mem/collections/hashmap/`. Each must
+# `impl MapSource` a human wrote in `stdlib/mem/core/collections/hashmap/`. Each must
 # contribute exactly one narrowed access, matched by the SAME expression. If the
 # planner ever learned to treat a generated declaration differently from a
 # written one, this is the assertion that would notice.

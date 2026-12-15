@@ -23,15 +23,15 @@ fn apply<Ty, F: FnMut(String) -> Ty>(s: String, f: F) -> Ty {
 
 fn main() -> i32 {
     // direct closure call with a named String var
-    let f = |s: String| -> i64 { return s.len(); };
+    let f = |s: String| -> usize { return s.len(); };
     let st = String::from("test");
-    if f(st) != 4i64 { return 1i32; }
+    if f(st) != 4 { return 1i32; }
 
     // single generic FnMut bound
-    if g(String::from("hello"), |s: String| -> i64 { return s.len(); }) != 5i64 { return 2i32; }
+    if g(String::from("hello"), |s: String| -> usize { return s.len(); }) != 5 { return 2i32; }
 
     // nested: inner closure captures another FnMut and forwards the String
-    let r = apply(String::from("test"), |s: String| -> i64 { return s.len(); });
-    if r != 4i64 { return 3i32; }
+    let r = apply(String::from("test"), |s: String| -> usize { return s.len(); });
+    if r != 4 { return 3i32; }
     return 0i32;
 }

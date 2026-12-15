@@ -1,0 +1,1 @@
+container item: a `kind vector` stores one fixed-width cell per element (an integer, bool, char or float, or a type parameter); a variable-width element has no vector layout

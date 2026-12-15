@@ -1,0 +1,54 @@
+// Inherited defaults spelling `Self` over unnamed impl targets (`dyn Tr`, `[i64]`, `str`, a tuple, a fn pointer),
+// called through `&mut dyn Tr` / `&mut [i64]` / `Box<dyn Tr>` receivers: an `&self` method autoderefs the fat
+// reference and reborrows it shared, a `&mut self` one reborrows it (the receiver stays usable). stdout identical
+// to rustc 1.98.1 --edition 2021.
+package dyn_impl_defaults_battery;
+use logos.mem.boxed;
+use logos.mem.string;
+use logos.std.fmt;
+trait Tr { fn get(&self) -> i64; fn put(&mut self, v: i64); }
+struct A { x: i64 }
+impl Tr for A { fn get(&self) -> i64 { self.x } fn put(&mut self, v: i64) { self.x = v; } }
+trait Look {
+    fn look(&self) -> i64;
+    fn me(&self) -> &Self { self }
+    fn me_m(&mut self) -> &mut Self { self }
+    fn twice(&self) -> i64 { self.look() * 2 }
+}
+impl Look for dyn Tr { fn look(&self) -> i64 { self.get() } }
+impl Look for [i64] { fn look(&self) -> i64 { let mut s = 0; for x in self { s += *x; } s } }
+impl Look for str { fn look(&self) -> i64 { self.len() as i64 } }
+impl Look for (i64, i64) { fn look(&self) -> i64 { self.0 + self.1 } }
+impl Look for fn(i64) -> i64 { fn look(&self) -> i64 { (*self)(5) } }
+trait Bump { fn bump(&mut self); fn bumped(&mut self) -> &mut Self { self.bump(); self } }
+impl Bump for dyn Tr { fn bump(&mut self) { let v = self.get(); self.put(v + 1); } }
+impl Bump for [i64] { fn bump(&mut self) { for x in self.iter_mut() { *x += 1; } } }
+fn inc(x: i64) -> i64 { x + 1 }
+fn main() {
+    let mut a = A { x: 3 };
+    {
+        let r: &mut dyn Tr = &mut a;
+        println!("{} {} {}", r.look(), r.me().look(), r.me_m().look());
+        println!("{}", r.twice());
+        r.bump();
+        println!("{}", r.bumped().look());
+        println!("{}", r.get());
+    }
+    let s: &dyn Tr = &a;
+    println!("{} {}", s.look(), s.me().twice());
+    let mut b: Box<dyn Tr> = Box::new(A { x: 10 });
+    println!("{} {}", b.look(), b.me_m().twice());
+    b.bump();
+    println!("{}", b.look());
+    let mut v = [1i64, 2, 3];
+    let m: &mut [i64] = &mut v;
+    println!("{} {} {}", m.look(), m.me().look(), m.me_m().twice());
+    m.bump();
+    println!("{}", m.bumped().look());
+    let st: &str = "hello";
+    println!("{} {}", st.look(), st.me().twice());
+    let t = (4i64, 5i64);
+    println!("{} {} {}", t.look(), t.me().look(), t.twice());
+    let f: fn(i64) -> i64 = inc;
+    println!("{} {}", f.look(), f.me().twice());
+}

@@ -7,9 +7,12 @@ package logos.std.io.fs;
 
 use logos.std.io.linux.uring;
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.mem.string;
 use logos.lang.str;
 use logos.lang.result;
+use logos.lcm.io.read;
+use logos.lcm.io.write;
 
 // ── File ──────────────────────────────────────────────────────────────────
 
@@ -17,6 +20,7 @@ use logos.lang.result;
 pub struct File {
     fd:   i32,
     ring: IoRing,
+    pos:  i64,   // the stream cursor of `Read` / `Write` (read_at/write_at take their own)
 }
 
 impl File {
@@ -27,7 +31,7 @@ impl File {
 
     /// Reads up to `len` bytes at absolute `offset` into `buf`.
     /// Returns bytes read (0 = EOF) or a negative errno on failure.
-    pub fn read_at(self: &mut File, buf: *mut u8, len: i64, offset: i64) -> i32 {
+    pub unsafe fn read_at(self: &mut File, buf: *mut u8, len: i64, offset: i64) -> i32 {
         match (&mut self.ring).read(self.fd, buf, len, offset) {
             Result::Ok(n)  => { return n as i32; }
             Result::Err(e) => { return io_err_errno(e); }
@@ -36,10 +40,19 @@ impl File {
 
     /// Writes `len` bytes from `buf` at absolute `offset`.
     /// Returns bytes written (may be short) or a negative errno on failure.
-    pub fn write_at(self: &mut File, buf: *const u8, len: i64, offset: i64) -> i32 {
+    pub unsafe fn write_at(self: &mut File, buf: *const u8, len: i64, offset: i64) -> i32 {
         match (&mut self.ring).write(self.fd, buf, len, offset) {
             Result::Ok(n)  => { return n as i32; }
             Result::Err(e) => { return io_err_errno(e); }
+        }
+    }
+
+    /// Flushes the file's data and metadata to stable storage (fsync).
+    /// Returns 0 on success, a negative errno on failure.
+    pub fn sync(self: &mut File) -> i32 {
+        match (&mut self.ring).fsync(self.fd) {
+            Result::Ok(())  => { return 0; }
+            Result::Err(e)  => { return io_err_errno(e); }
         }
     }
 
@@ -56,6 +69,26 @@ impl File {
     }
 }
 
+// A `File` is a stream (Rust's `impl Read for File` / `impl Write for File`):
+// `read` / `write` go through `read_at` / `write_at` at the file's own cursor
+// and advance it, so `buf_reader_wrap(file, cap)` reads its lines.
+impl Read for File {
+    fn read(self: &mut File, buf_s: &mut [u8]) -> i64 { let buf: *mut u8 = buf_s.as_mut_ptr(); let len: i64 = buf_s.len() as i64;
+        let n: i32 = unsafe { self.read_at(buf, len, self.pos) };
+        if n > 0 { self.pos = self.pos + n as i64; }
+        return n as i64;
+    }
+}
+
+impl Write for File {
+    fn write(self: &mut File, buf_s: &[u8]) -> i64 { let buf: *const u8 = buf_s.as_ptr(); let len: i64 = buf_s.len() as i64;
+        let n: i32 = unsafe { self.write_at(buf, len, self.pos) };
+        if n > 0 { self.pos = self.pos + n as i64; }
+        return n as i64;
+    }
+    fn flush(self: &mut File) -> i64 { return 0; }
+}
+
 // ── Open helpers ─────────────────────────────────────────────────────────
 
 fn ring_open(path: *const u8, flags: i32, mode: i32) -> Result<File, i32> {
@@ -63,24 +96,30 @@ fn ring_open(path: *const u8, flags: i32, mode: i32) -> Result<File, i32> {
         Result::Ok(r)  => { r }
         Result::Err(e) => { return Result::Err(io_err_errno(e)); }
     };
-    match (&mut ring).openat(AT_FDCWD(), path, flags, mode) {
-        Result::Ok(fd) => { return Result::Ok(File { fd: fd, ring: ring }); }
+    match unsafe { (&mut ring).openat(AT_FDCWD(), path, flags, mode) } {
+        Result::Ok(fd) => { return Result::Ok(File { fd: fd, ring: ring, pos: 0 }); }
         Result::Err(e) => { return Result::Err(io_err_errno(e)); }
     }
 }
 
 /// Opens NUL-terminated `path` read-only (`O_RDONLY`); `Err` carries a negative errno.
-pub fn open(path: *const u8) -> Result<File, i32> {
+pub unsafe fn open(path: *const u8) -> Result<File, i32> {
     return ring_open(path, 0, 0);
 }
 
 /// Creates or truncates NUL-terminated `path` (`O_RDWR|O_CREAT|O_TRUNC`, mode 0666).
-pub fn create(path: *const u8) -> Result<File, i32> {
+pub unsafe fn create(path: *const u8) -> Result<File, i32> {
     return ring_open(path, 578, 438);   // O_RDWR|O_CREAT|O_TRUNC, 0666
 }
 
+/// Opens NUL-terminated `path` read-write, creating it if absent and keeping
+/// its contents (`O_RDWR|O_CREAT`, mode 0666).
+pub unsafe fn open_rw(path: *const u8) -> Result<File, i32> {
+    return ring_open(path, 66, 438);    // O_RDWR|O_CREAT, 0666
+}
+
 /// Opens NUL-terminated `path` for append (`O_WRONLY|O_CREAT|O_APPEND`, mode 0666).
-pub fn open_append(path: *const u8) -> Result<File, i32> {
+pub unsafe fn open_append(path: *const u8) -> Result<File, i32> {
     return ring_open(path, 1089, 438);  // O_WRONLY|O_CREAT|O_APPEND, 0666
 }
 
@@ -88,14 +127,14 @@ pub fn open_append(path: *const u8) -> Result<File, i32> {
 
 /// Reads the entire file at NUL-terminated `path` into a `String` (4 KiB chunks until EOF).
 /// No UTF-8 validation; bytes are appended verbatim. `Err` carries a negative errno.
-pub fn read_to_string(path: *const u8) -> Result<String, i32> {
+pub unsafe fn read_to_string(path: *const u8) -> Result<String, i32> {
     let mut f: File = match ring_open(path, 0, 0) {
         Result::Ok(f)  => { f }
         Result::Err(e) => { return Result::Err(e); }
     };
 
     let chunk: i64 = 4096 as i64;
-    let buf: *mut u8 = unsafe { alloc(chunk) };
+    let buf: *mut u8 = unsafe { alloc(Layout::from_size_align_unchecked(chunk as usize, 1)) };
     let mut out: String = String::new();
     let mut offset: i64 = 0 as i64;
     let mut err: i32 = 0;
@@ -112,12 +151,12 @@ pub fn read_to_string(path: *const u8) -> Result<String, i32> {
         } else if n == 0 {
             going = false;
         } else {
-            unsafe { out.push_bytes(buf, n as i64); }
+            unsafe { out.push_bytes(buf, n as usize); }
             offset = offset + n as i64;
         }
     }
 
-    unsafe { dealloc(buf); }
+    unsafe { dealloc(buf, Layout::from_size_align_unchecked(chunk as usize, 1)); }
     f.close();
     if err < 0 { return Result::Err(err); }
     return Result::Ok(out);
@@ -127,19 +166,19 @@ pub fn read_to_string(path: *const u8) -> Result<String, i32> {
 pub fn read_to_string(path: &str) -> Result<String, i32> {
     let mut c: String = String::new();
     c.push_str(path); c.push_u8(0 as u8);
-    return read_to_string(c.as_ptr());
+    return unsafe { read_to_string(c.as_ptr()) };
 }
 
 // ── Convenience: write String to file (overwrite) ────────────────────────
 
 /// Creates or truncates the file at NUL-terminated `path`, then writes `s` with one `write`.
 /// Returns bytes written; a short write is possible. `Err` carries a negative errno.
-pub fn write_string(path: *const u8, s: &String) -> Result<i32, i32> {
+pub unsafe fn write_string(path: *const u8, s: &String) -> Result<i32, i32> {
     let mut f: File = match ring_open(path, 578, 438) {
         Result::Ok(f)  => { f }
         Result::Err(e) => { return Result::Err(e); }
     };
-    let nw: i32 = match (&mut f.ring).write(f.fd, s.as_ptr(), s.len(), 0 as i64) {
+    let nw: i32 = match (&mut f.ring).write(f.fd, s.as_ptr(), s.len() as i64, 0 as i64) {
         Result::Ok(r)  => { r as i32 }
         Result::Err(e) => { io_err_errno(e) }
     };
@@ -152,5 +191,5 @@ pub fn write_string(path: *const u8, s: &String) -> Result<i32, i32> {
 pub fn write_string(path: &str, s: &String) -> Result<i32, i32> {
     let mut c: String = String::new();
     c.push_str(path); c.push_u8(0 as u8);
-    return write_string(c.as_ptr(), s);
+    return unsafe { write_string(c.as_ptr(), s) };
 }

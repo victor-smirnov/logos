@@ -88,7 +88,7 @@ fn main() -> i64 {
         let mut v: Vec<i64> = Vec::new();
         v.push(70i64);
         v.push(71i64);
-        if v.len() != 2i64 { return 19; }
+        if v.len() != 2 { return 19; }
         if v[1] != 71i64 { return 20; }
     }
 

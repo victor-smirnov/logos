@@ -205,7 +205,7 @@
       "id": "expr.literal.kinds",
       "domain": "expr",
       "title": "Primary literal forms",
-      "statement": "The primary/atom literal forms, identical in both `primary_expr` (normal expression position) and `primary_expr_ns` (struct-lit-suppressed position used in `if`/`while` conditions etc.): `RAW_STRING`/`STRING` -> `LIT_STR`, `BYTE_STRING` -> `LIT_BYTES`, `CHAR_LIT` -> `LIT_CHAR`, `KW_TRUE`/`KW_FALSE` -> `LIT_BOOL`, `FLOAT` -> `LIT_FLOAT`, `INTEGER` -> `LIT_INT`. A `BYTE_STRING` literal lowers at sema to a `[u8; N]` array literal of its decoded bytes (escapes `\\n \\t \\r \\0 \\\\ \\\" \\x..` supported, matching the `PAT_BYTES` decoder).",
+      "statement": "The primary/atom literal forms, identical in both `primary_expr` (normal expression position) and `primary_expr_ns` (struct-lit-suppressed position used in `if`/`while` conditions etc.): `RAW_STRING`/`STRING` -> `LIT_STR`, `BYTE_STRING` -> `LIT_BYTES`, `CHAR_LIT` -> `LIT_CHAR`, `KW_TRUE`/`KW_FALSE` -> `LIT_BOOL`, `FLOAT` -> `LIT_FLOAT`, `INTEGER` -> `LIT_INT`. A `BYTE_STRING` literal lowers at sema to `&'static [u8; N]` (Rust): a promoted borrow of the `[u8; N]` array literal of its decoded bytes (escapes `\\n \\t \\r \\0 \\\\ \\\" \\x..` supported, matching the `PAT_BYTES` decoder).",
       "evidence": [
         "tools/peg_gen_cpp/grammars/logos.peg#L2822-L2834",
         "tools/peg_gen_cpp/grammars/logos.peg#L2624-L2632"

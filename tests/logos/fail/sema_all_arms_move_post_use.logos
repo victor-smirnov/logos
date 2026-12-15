@@ -17,4 +17,4 @@ fn test(cond: bool, x: Foo) -> i32 {
     return read_foo(x);
 }
 
-unsafe fn main() -> i32 { return test(false, Foo { v: 42 }); }
+fn main() -> i32 { unsafe { return test(false, Foo { v: 42 }); } }

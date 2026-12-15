@@ -1,0 +1,16 @@
+// An alias hole is ONE inference variable in all its positions, regions included, and a fill that makes every
+// position one region is legal: a local borrow in both, or 'static in both. rustc 1.98.1 --edition 2024: exit 6.
+package alias_hole_one_region_admit;
+use logos.lang.cell;
+type DoubleCell<A> = Cell<(A, A)>;
+static S: i64 = 3i64;
+fn same<'b>(x: &'b i64) -> Cell<(&'b i64, &'b i64)> { return Cell::new((x, x)); }
+fn stat() -> Cell<(&'static i64, &'static i64)> { return Cell::new((&S, &S)); }
+fn main() -> i32 {
+    let b: i64 = 44i64;
+    let x: DoubleCell<_> = same(&b);
+    let y: DoubleCell<_> = stat();
+    let (p, q) = x.get();
+    let (r, s) = y.get();
+    return (*p + *q + *r + *s - 88i64) as i32;
+}

@@ -1,0 +1,22 @@
+// ADR 0055 R5b step 3: `str` is its own pointee (`&str` is Ref(str)), so a `T: ?Sized` parameter binds `str`
+// (`by_ref::<str>`, `show::<str>`, `impl<T: ?Sized> Nm for &T` at `T = str`), `impl Nm for str` and `impl Nm for [u8]`
+// stay two impls, and `Box<str>` reaches `str`'s methods through `Deref`. rustc 1.98.1 --edition 2021: the same 4 lines.
+package str_own_pointee;
+use logos.std.fmt;
+use logos.mem.string;
+trait Nm { fn nm(&self) -> i64; }
+impl Nm for str { fn nm(&self) -> i64 { return 1; } }
+impl Nm for [u8] { fn nm(&self) -> i64 { return 2; } }
+impl<T: ?Sized + Nm> Nm for &T { fn nm(&self) -> i64 { return 10 + (**self).nm(); } }
+fn by_ref<T: ?Sized + Nm>(t: &T) -> i64 { return t.nm(); }
+fn show<T: ?Sized + Display>(t: &T) -> String { return format!("<{}>", t); }
+fn first<T: ?Sized>(t: &T) -> &T { return t; }
+fn main() {
+    let s: &str = "abc";
+    let b: &[u8] = s.as_bytes();
+    println!("{} {} {} {}", s.nm(), b.nm(), by_ref(s), by_ref(b));
+    println!("{} {}", by_ref(&s), by_ref(&b));
+    println!("{} {}", show(s), show(first(s)));
+    let bs: Box<str> = String::from("xy").into_boxed_str();
+    println!("{} {}", bs.len(), by_ref(&*bs));
+}

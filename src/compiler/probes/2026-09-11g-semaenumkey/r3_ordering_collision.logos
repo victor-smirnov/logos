@@ -13,9 +13,9 @@ enum Ordering : u8 {
     Hi = 2,
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let o: Ordering = Ordering::Hi;
     printi("%d ", (sizeof::<Ordering>()) as i32);
     printi("%d ", (o as i64) as i32);
     return 0;
-}
+} }

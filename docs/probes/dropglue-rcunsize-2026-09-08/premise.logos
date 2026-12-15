@@ -23,7 +23,7 @@ impl Drop for P2 { fn drop(self: P2) { let q: Noisy = self.inner; } }
 struct H1 { p: P1 }
 struct H2 { p: P2 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let c: *mut i64 = malloc(8) as *mut i64;
     c[0] = 0i64; { let x: P1 = P1 { n: 1i64, inner: Noisy { n: 1i64, c: c } }; }
     printf("P1 local (want 1): %ld\n".as_ptr(), c[0], 0i64);
@@ -34,4 +34,4 @@ unsafe fn main() -> i32 {
     c[0] = 0i64; { let h: H2 = H2 { p: P2 { n: 1i64, inner: Noisy { n: 1i64, c: c } } }; }
     printf("P2 as field, drop body moves field (want 1): %ld\n".as_ptr(), c[0], 0i64);
     return 0i32;
-}
+} }

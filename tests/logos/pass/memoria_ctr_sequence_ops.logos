@@ -1,0 +1,262 @@
+// memoria_ctr_sequence_ops — ADR 0048 R6.3: the sequence surface over all six
+// SeqOps (C++ SeqOpType EQ, NEQ, LT, LE, GT, GE), rank_range, select_fw and
+// select_bw, read as runs and insert_runs. The first block's expected text was
+// computed by hand from 0,1,2,3,0,0,1 (σ = 4):
+//   count_op(1): Eq 2, Neq 5, Lt 3, Le 5, Gt 2, Ge 4;
+//   rank_op(5, 2, Lt) = 3 (0,1,0 among 0,1,2,3,0); rank_range(2, 7, 0, Eq) = 2;
+//   select_fw(2, r, Ge): 2, 3, none; select_bw: (0, 0, Eq) = 5,
+//   (1, 0, Neq) = 5, (0, 2, Eq) = 0;
+//   read(0, 7) = 0x1 1x1 2x1 3x1 0x2 1x1; after insert_runs(7, 3x3 2x2),
+//   size 12 and read(5, 7) = 0x1 1x1 3x3 2x2.
+// Then, for σ = 5 and σ = 256 (several count slots, so Lt/Gt sum across
+// slots), a branched tree against a Vec model: every op's count, rank and
+// select at sampled points, select_bw, and read of random windows.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.bt.symwalk;   // SeqOp
+use logos.mem.bt.symseq;    // SymRun
+use logos.mem.sync;
+use logos.mem.collections.vec;
+use logos.lang.option;
+use logos.lang.arith;
+use logos.std.io;
+use logos.std.fmt;
+
+pub container Q4 { kind sequence; entry { s: u8 } alphabet 4; }
+pub container Q5 { kind sequence; entry { s: u8 } alphabet 5; }
+pub container Q256 { kind sequence; entry { s: u8 } alphabet 256; }
+
+fn sel(o: Option<u64>) -> String {
+    return match o { Option::Some(p) => fmt_display_to_string(&p), Option::None => String::from("none") };
+}
+
+fn runs_text(v: &Vec<SymRun>) -> String {
+    let mut out: String = String::new();
+    let mut i: usize = 0usize;
+    while i < v.len() {
+        if i > 0usize { out.push_str(" "); }
+        let r: SymRun = v.get(i);
+        out.push_str(fmt_display_to_string(&r.sym).as_str());
+        out.push_str("x");
+        out.push_str(fmt_display_to_string(&r.len).as_str());
+        i = i + 1usize;
+    }
+    return out;
+}
+
+fn ops() -> Vec<SeqOp> {
+    let mut v: Vec<SeqOp> = Vec::<SeqOp>::new();
+    v.push(SeqOp::Eq); v.push(SeqOp::Neq); v.push(SeqOp::Lt);
+    v.push(SeqOp::Le); v.push(SeqOp::Gt); v.push(SeqOp::Ge);
+    return v;
+}
+
+fn hits(op: SeqOp, x: u64, sym: u64) -> bool {
+    return match op {
+        SeqOp::Eq => x == sym, SeqOp::Neq => x != sym, SeqOp::Lt => x < sym,
+        SeqOp::Le => x <= sym, SeqOp::Gt => x > sym, SeqOp::Ge => x >= sym,
+    };
+}
+
+fn hand(snap: &Rc<dyn Snapshot>) -> bool {
+    let mut c = create_ctr::<typeof(Q4)>(snap, 1u64).unwrap();
+    let mut v: Vec<u8> = Vec::<u8>::new();
+    v.push(0u8); v.push(1u8); v.push(2u8); v.push(3u8); v.push(0u8); v.push(0u8); v.push(1u8);
+    c.append(&v).unwrap();
+    println!("count_op(1): Eq {}, Neq {}, Lt {}, Le {}, Gt {}, Ge {}",
+             c.count_op(1u8, SeqOp::Eq), c.count_op(1u8, SeqOp::Neq), c.count_op(1u8, SeqOp::Lt),
+             c.count_op(1u8, SeqOp::Le), c.count_op(1u8, SeqOp::Gt), c.count_op(1u8, SeqOp::Ge));
+    println!("rank_op(5, 2, Lt) {}, rank_range(2, 7, 0, Eq) {}",
+             c.rank_op(5u64, 2u8, SeqOp::Lt), c.rank_range(2u64, 7u64, 0u8, SeqOp::Eq));
+    println!("select_fw(2, r, Ge): {}, {}, {}; select_bw: {}, {}, {}",
+             sel(c.select_fw(2u8, 0u64, SeqOp::Ge)), sel(c.select_fw(2u8, 1u64, SeqOp::Ge)),
+             sel(c.select_fw(2u8, 2u64, SeqOp::Ge)), sel(c.select_bw(0u8, 0u64, SeqOp::Eq)),
+             sel(c.select_bw(1u8, 0u64, SeqOp::Neq)), sel(c.select_bw(0u8, 2u64, SeqOp::Eq)));
+    println!("read(0, 7) = {}", runs_text(&c.read(0u64, 7u64)));
+    let mut rs: Vec<SymRun> = Vec::<SymRun>::new();
+    rs.push(SymRun { sym: 3u64, len: 3u64 });
+    rs.push(SymRun { sym: 2u64, len: 2u64 });
+    c.insert_runs(7u64, &rs).unwrap();
+    println!("size {}, read(5, 7) = {}", c.size(), runs_text(&c.read(5u64, 7u64)));
+    return c.check();
+}
+
+struct Lcg { s: u64 }
+impl Lcg {
+    fn next(self: &mut Lcg) -> u64 {
+        self.s = wrapping_add::<u64>(wrapping_mul::<u64>(self.s, 6364136223846793005u64), 1442695040888963407u64);
+        return self.s >> 33u64;
+    }
+}
+
+// The model's answers.
+fn m_rank(m: &Vec<u64>, pos: u64, sym: u64, op: SeqOp) -> u64 {
+    let mut r: u64 = 0u64;
+    let mut i: u64 = 0u64;
+    while i < pos { if hits(op, m.get(i as usize), sym) { r = r + 1u64; } i = i + 1u64; }
+    return r;
+}
+
+fn m_select(m: &Vec<u64>, sym: u64, rank: u64, op: SeqOp) -> Option<u64> {
+    let mut r: u64 = 0u64;
+    let mut i: u64 = 0u64;
+    while i < (m.len() as u64) {
+        if hits(op, m.get(i as usize), sym) {
+            if r == rank { return Option::Some(i); }
+            r = r + 1u64;
+        }
+        i = i + 1u64;
+    }
+    return Option::None;
+}
+
+fn same(a: Option<u64>, b: Option<u64>) -> bool {
+    return match a {
+        Option::Some(x) => match b { Option::Some(y) => x == y, Option::None => false },
+        Option::None => match b { Option::Some(_y) => false, Option::None => true },
+    };
+}
+
+// Symbols with long runs, so leaves hold real SSRLE runs.
+fn fill(sigma: u64, n: u64, maxrun: u64, lcg: &mut Lcg) -> Vec<u64> {
+    let mut m: Vec<u64> = Vec::<u64>::new();
+    while (m.len() as u64) < n {
+        let s: u64 = lcg.next() % sigma;
+        let len: u64 = 1u64 + lcg.next() % maxrun;
+        let mut z: u64 = 0u64;
+        while z < len && (m.len() as u64) < n { m.push(s); z = z + 1u64; }
+    }
+    return m;
+}
+
+fn diff5(snap: &Rc<dyn Snapshot>) -> u64 {
+    let mut lcg: Lcg = Lcg { s: 0x0505u64 };
+    let m: Vec<u64> = fill(5u64, 30000u64, 3u64, &mut lcg);
+    let mut c = create_ctr::<typeof(Q5)>(snap, 2u64).unwrap();
+    let mut v: Vec<u8> = Vec::<u8>::new();
+    let mut i: usize = 0usize;
+    while i < m.len() { v.push(m.get(i) as u8); i = i + 1usize; }
+    c.append(&v).unwrap();
+    return compare5(&c, &m, &mut lcg) + if c.level() > 0u32 { 0u64 } else { 1000u64 };
+}
+
+fn compare5(c: &<typeof(Q5) as CtrFamily>::Handle, m: &Vec<u64>, lcg: &mut Lcg) -> u64 {
+    let mut bad: u64 = 0u64;
+    let n: u64 = m.len() as u64;
+    let os: Vec<SeqOp> = ops();
+    let mut oi: usize = 0usize;
+    while oi < os.len() {
+        let op: SeqOp = os.get(oi);
+        let mut sym: u64 = 0u64;
+        while sym < 5u64 {
+            let cnt: u64 = m_rank(m, n, sym, op);
+            if c.count_op(sym as u8, op) != cnt { bad = bad + 1u64; }
+            let mut j: u64 = 0u64;
+            while j < 4u64 {
+                let pos: u64 = lcg.next() % (n + 1u64);
+                if c.rank_op(pos, sym as u8, op) != m_rank(m, pos, sym, op) { bad = bad + 1u64; }
+                let rk: u64 = lcg.next() % (cnt + 2u64);
+                if !same(c.select_fw(sym as u8, rk, op), m_select(m, sym, rk, op)) { bad = bad + 1u64; }
+                let bw: Option<u64> = if rk < cnt { m_select(m, sym, cnt - 1u64 - rk, op) } else { Option::None };
+                if !same(c.select_bw(sym as u8, rk, op), bw) { bad = bad + 1u64; }
+                j = j + 1u64;
+            }
+            sym = sym + 1u64;
+        }
+        oi = oi + 1usize;
+    }
+    bad = bad + reads(&c.read(0u64, n), m, 0u64, n);
+    let mut k: u64 = 0u64;
+    while k < 20u64 {
+        let s: u64 = lcg.next() % n;
+        let l: u64 = lcg.next() % (n - s + 1u64);
+        bad = bad + reads(&c.read(s, l), m, s, l);
+        k = k + 1u64;
+    }
+    return bad;
+}
+
+// The runs must be maximal and spell m[start..start+len].
+fn reads(rs: &Vec<SymRun>, m: &Vec<u64>, start: u64, len: u64) -> u64 {
+    let mut bad: u64 = 0u64;
+    let mut p: u64 = start;
+    let mut i: usize = 0usize;
+    while i < rs.len() {
+        let r: SymRun = rs.get(i);
+        if r.len == 0u64 { bad = bad + 1u64; }
+        if i > 0usize && rs.get(i - 1usize).sym == r.sym { bad = bad + 1u64; }
+        let mut k: u64 = 0u64;
+        while k < r.len {
+            if p >= start + len || m.get(p as usize) != r.sym { bad = bad + 1u64; }
+            p = p + 1u64;
+            k = k + 1u64;
+        }
+        i = i + 1usize;
+    }
+    if p != start + len { bad = bad + 1u64; }
+    return bad;
+}
+
+fn diff256(snap: &Rc<dyn Snapshot>) -> u64 {
+    let mut lcg: Lcg = Lcg { s: 0x0100u64 };
+    let m: Vec<u64> = fill(256u64, 12000u64, 12u64, &mut lcg);
+    let mut c = create_ctr::<typeof(Q256)>(snap, 3u64).unwrap();
+    // through insert_runs: the model's own runs
+    let mut rs: Vec<SymRun> = Vec::<SymRun>::new();
+    let mut i: usize = 0usize;
+    while i < m.len() {
+        let s: u64 = m.get(i);
+        let n0: usize = rs.len();
+        if n0 > 0usize && rs.get(n0 - 1usize).sym == s {
+            let l0: u64 = rs.get(n0 - 1usize).len;
+            rs.set(n0 - 1usize, SymRun { sym: s, len: l0 + 1u64 });
+        } else {
+            rs.push(SymRun { sym: s, len: 1u64 });
+        }
+        i = i + 1usize;
+    }
+    c.insert_runs(0u64, &rs).unwrap();
+    let mut bad: u64 = if c.level() > 0u32 && c.check() { 0u64 } else { 1000u64 };
+    let n: u64 = m.len() as u64;
+    let os: Vec<SeqOp> = ops();
+    let mut k: u64 = 0u64;
+    while k < 48u64 {
+        let op: SeqOp = os.get((k % 6u64) as usize);
+        let sym: u64 = lcg.next() % 256u64;
+        let cnt: u64 = m_rank(&m, n, sym, op);
+        if c.count_op(sym as u8, op) != cnt { bad = bad + 1u64; }
+        let pos: u64 = lcg.next() % (n + 1u64);
+        if c.rank_range(pos / 2u64, pos, sym as u8, op) != m_rank(&m, pos, sym, op) - m_rank(&m, pos / 2u64, sym, op) { bad = bad + 1u64; }
+        let rk: u64 = lcg.next() % (cnt + 2u64);
+        if !same(c.select_fw(sym as u8, rk, op), m_select(&m, sym, rk, op)) { bad = bad + 1u64; }
+        let bw: Option<u64> = if rk < cnt { m_select(&m, sym, cnt - 1u64 - rk, op) } else { Option::None };
+        if !same(c.select_bw(sym as u8, rk, op), bw) { bad = bad + 1u64; }
+        k = k + 1u64;
+    }
+    bad = bad + reads(&c.read(0u64, n), &m, 0u64, n);
+    return bad;
+}
+
+fn run_all() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    if !hand(&snap) { return 1i32; }
+    let b5: u64 = diff5(&snap);
+    println!("sigma 5: {} mismatches", b5);
+    let b256: u64 = diff256(&snap);
+    println!("sigma 256: {} mismatches", b256);
+    return if b5 == 0u64 && b256 == 0u64 { 0i32 } else { 2i32 };
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 {
+        return 0i32;
+    }
+    eprintln!("FAIL memoria_ctr_sequence_ops: diagnostic code {}", code);
+    return 1i32;
+}

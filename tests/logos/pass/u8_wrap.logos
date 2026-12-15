@@ -1,7 +1,7 @@
 // A literal operand of `as` takes the cast target (rustc: `256 as u8` is "literal out of range for u8"); the wrap is an i32 value cast.
 package u8_wrap;
 // Edge case: u8 arithmetic wrapping, cast from large i32 to u8
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // 256 as u8 = 0 (wrap)
     let a: u8 = 256i32 as u8;   // 0
     // 255 + 1 as u8 — but we can't do 255+1 directly in u8 without wrap
@@ -14,4 +14,4 @@ unsafe fn main() -> i32 {
     // c - e + 40 = 42 - 44 + 40 = 38, not clean
     // just use c = 42
     return c;
-}
+} }

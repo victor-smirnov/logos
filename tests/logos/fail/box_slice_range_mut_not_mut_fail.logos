@@ -1,0 +1,5 @@
+// `&mut b[1..]` with `let b: Box<[i64]>` (not `mut`): the reborrow `&mut *b` needs a mutable binding (squeue
+// box_slice_range_index_moves_refused's battery). rustc 1.98.1 --edition 2021: E0596, cannot borrow `*b` as mutable.
+package box_slice_range_mut_not_mut_fail;
+use logos.mem.boxed;
+fn main() -> i32 { let b: Box<[i64]> = Box::new([1, 2, 3]); let r = &mut b[1..]; r[0] = 9; return 0; }

@@ -1,0 +1,7 @@
+// ADR 0054 R3: importing an item the package cannot see is refused at the
+// `use` itself, used or not (rustc E0603).
+package vis_use_private_fn_fail;
+
+use mylib.internal_helper;
+
+fn main() -> i32 { 0 }

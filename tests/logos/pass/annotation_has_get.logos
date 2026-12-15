@@ -3,8 +3,8 @@ use logos.lang.option;
 
 #[annotation]
 #[datatype] struct Deprecated {
-    msg: str,
-    since: str,
+    msg: &'static str,
+    since: &'static str,
 }
 
 #[annotation]

@@ -1,0 +1,631 @@
+// The admitted side of unconditional_panic over enum variant order (the battery that closed the lint's
+// declaration-order and walk-order divergences): rustc's KnownPanicsLint walks the MIR from one worklist, a
+// SwitchInt's otherwise first, then its targets last first, where an enum's targets are its variants in
+// DECLARATION order; a path that reaches the fn's end or leaves by `return` / `break` kills the locals
+// (StorageDead), so an arm walked after it sees the index unknown. Each fn is one probe, its enum declared in
+// the order the name gives (`_ab` / `_ba`, 3 variants, explicit discriminants), over `match`, `loop`,
+// `while let`, `if let`, `let else` (the else walked first) and `for`. rustc 1.98.1 --edition 2021 twin:
+// compiles, the same stdout.
+package unconditional_panic_variant_order_admit;
+use logos.std.fmt;
+fn k() -> usize { 9 }
+// at_ba
+#[allow(dead_code)]
+enum E0 { B, A }
+fn e0() -> E0 { E0::A }
+fn f_at_ba() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match e0() { v @ E0::B => { let _w = v; let _x = a[i]; } E0::A => return 1, }
+    return 7;
+}
+// blk_cont_ba
+#[allow(dead_code)]
+enum E1 { B, A }
+fn e1() -> E1 { E1::A }
+fn f_blk_cont_ba() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    loop { match e1() { E1::A => { let _ = k(); break; } E1::B => { let _x = a[i]; } } }
+    return 7;
+}
+// dat_ab
+#[allow(dead_code)]
+enum E2 { A(i64), B }
+fn e2() -> E2 { E2::B }
+fn f_dat_ab() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match e2() { E2::A(_v) => { let _x = a[i]; } E2::B => return 1, }
+    return 7;
+}
+// disc_lo_hi
+#[allow(dead_code)]
+enum E3 { A = 1, B = 5 }
+fn e3() -> E3 { E3::B }
+fn f_disc_lo_hi() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match e3() { E3::A => { let _x = a[i]; } E3::B => return 1, }
+    return 7;
+}
+// drain_loop_ba
+#[allow(dead_code)]
+enum E4 { B, A }
+fn e4() -> E4 { E4::A }
+fn f_drain_loop_ba() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    loop { match e4() { E4::B => { match e4() { E4::A => { let _x = a[i]; } E4::B => {} } continue; } E4::A => break, } }
+    return 7;
+}
+// for_arr_ba
+#[allow(dead_code)]
+enum E5 { B, A }
+fn e5() -> E5 { E5::A }
+fn f_for_arr_ba() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    for v in [E5::A] { match v { E5::A => break, E5::B => { let _x = a[i]; } } }
+    return 7;
+}
+// for_ba_bx
+#[allow(dead_code)]
+enum E6 { B, A }
+fn e6() -> E6 { E6::A }
+fn f_for_ba_bx() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    for _q in 0..k() { match e6() { E6::A => break, E6::B => { let _x = a[i]; } } }
+    return 7;
+}
+// guard_ab_a
+#[allow(dead_code)]
+enum E7 { A, B }
+fn e7() -> E7 { E7::B }
+fn f_guard_ab_a() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match e7() { E7::A if a[i] > 0 => {} E7::A => {} E7::B => return 1, }
+    return 7;
+}
+// ifexpr_blk_ret
+#[allow(dead_code)]
+enum E8 { A, B }
+fn e8() -> E8 { E8::B }
+fn f_ifexpr_blk_ret() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    let _v = if k() > 5 { return 1; } else { 0 }; { let _x = a[i]; }
+    return 7;
+}
+// il_ab_xd
+#[allow(dead_code)]
+enum E9 { A, B }
+fn e9() -> E9 { E9::B }
+fn f_il_ab_xd() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    if let E9::A = e9() { let _x = a[i]; } else { return 1; }
+    return 7;
+}
+// il_ba_xd
+#[allow(dead_code)]
+enum E10 { B, A }
+fn e10() -> E10 { E10::B }
+fn f_il_ba_xd() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    if let E10::A = e10() { let _x = a[i]; } else { return 1; }
+    return 7;
+}
+// le_ab
+#[allow(dead_code)]
+enum E11 { A, B }
+fn e11() -> E11 { E11::B }
+fn f_le_ab() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    let E11::A = e11() else { return 1; }; { let _x = a[i]; }
+    return 7;
+}
+// le_ba
+#[allow(dead_code)]
+enum E12 { B, A }
+fn e12() -> E12 { E12::B }
+fn f_le_ba() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    let E12::A = e12() else { return 1; }; { let _x = a[i]; }
+    return 7;
+}
+// le_tuple_ba
+#[allow(dead_code)]
+enum E13 { B, A }
+fn e13() -> E13 { E13::B }
+fn f_le_tuple_ba() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    let (E13::A, _z) = (e13(), 1) else { return 1; }; { let _x = a[i]; }
+    return 7;
+}
+// loop_ab_xb
+#[allow(dead_code)]
+enum E14 { A, B }
+fn e14() -> E14 { E14::B }
+fn f_loop_ab_xb() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    loop { match e14() { E14::A => { let _x = a[i]; } E14::B => break, } }
+    return 7;
+}
+// loop_abc_c_in
+#[allow(dead_code)]
+enum E15 { A, B, C }
+fn e15() -> E15 { E15::A }
+fn f_loop_abc_c_in() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    loop { let j: usize = 3; match e15() { E15::A => break, E15::B => { let _x = a[j]; } E15::C => continue, } }
+    return 7;
+}
+// loop_abc_n_in
+#[allow(dead_code)]
+enum E16 { A, B, C }
+fn e16() -> E16 { E16::A }
+fn f_loop_abc_n_in() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    loop { let j: usize = 3; match e16() { E16::A => break, E16::B => { let _x = a[j]; } E16::C => {} } }
+    return 7;
+}
+// loop_ba_bx
+#[allow(dead_code)]
+enum E17 { B, A }
+fn e17() -> E17 { E17::A }
+fn f_loop_ba_bx() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    loop { match e17() { E17::A => break, E17::B => { let _x = a[i]; } } }
+    return 7;
+}
+// loop_cba_cont
+#[allow(dead_code)]
+enum E18 { C, B, A }
+fn e18() -> E18 { E18::A }
+fn f_loop_cba_cont() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    loop { match e18() { E18::A => break, E18::B => { let _x = a[i]; } E18::C => continue, } }
+    return 7;
+}
+// m2_ab_xd
+#[allow(dead_code)]
+enum E19 { A, B }
+fn e19() -> E19 { E19::B }
+fn f_m2_ab_xd() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match e19() { E19::A => { let _x = a[i]; } E19::B => return 1, }
+    return 7;
+}
+// m2_ab_xn
+#[allow(dead_code)]
+enum E20 { A, B }
+fn e20() -> E20 { E20::B }
+fn f_m2_ab_xn() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match e20() { E20::A => { let _x = a[i]; } E20::B => {} }
+    return 7;
+}
+// m2_ba_dx
+#[allow(dead_code)]
+enum E21 { B, A }
+fn e21() -> E21 { E21::A }
+fn f_m2_ba_dx() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match e21() { E21::A => return 1, E21::B => { let _x = a[i]; } }
+    return 7;
+}
+// m2_ba_nx
+#[allow(dead_code)]
+enum E22 { B, A }
+fn e22() -> E22 { E22::A }
+fn f_m2_ba_nx() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match e22() { E22::A => {} E22::B => { let _x = a[i]; } }
+    return 7;
+}
+// m3_dxn
+#[allow(dead_code)]
+enum E23 { A, B, C }
+fn e23() -> E23 { E23::C }
+fn f_m3_dxn() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match e23() { E23::A => return 1, E23::B => { let _x = a[i]; } E23::C => {} }
+    return 7;
+}
+// m3_nxd
+#[allow(dead_code)]
+enum E24 { A, B, C }
+fn e24() -> E24 { E24::C }
+fn f_m3_nxd() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match e24() { E24::A => {} E24::B => { let _x = a[i]; } E24::C => return 1, }
+    return 7;
+}
+// m3_xdn
+#[allow(dead_code)]
+enum E25 { A, B, C }
+fn e25() -> E25 { E25::C }
+fn f_m3_xdn() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match e25() { E25::A => { let _x = a[i]; } E25::B => return 1, E25::C => {} }
+    return 7;
+}
+// m3_xnd
+#[allow(dead_code)]
+enum E26 { A, B, C }
+fn e26() -> E26 { E26::B }
+fn f_m3_xnd() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match e26() { E26::A => { let _x = a[i]; } E26::B => {} E26::C => return 1, }
+    return 7;
+}
+// m3_xnp
+#[allow(dead_code)]
+enum E27 { A, B, C }
+fn e27() -> E27 { E27::B }
+fn f_m3_xnp() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match e27() { E27::A => { let _x = a[i]; } E27::B => {} E27::C => panic!("p"), }
+    return 7;
+}
+// m3_xpn
+#[allow(dead_code)]
+enum E28 { A, B, C }
+fn e28() -> E28 { E28::C }
+fn f_m3_xpn() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match e28() { E28::A => { let _x = a[i]; } E28::B => panic!("p"), E28::C => {} }
+    return 7;
+}
+// m3m_acb_dnx
+#[allow(dead_code)]
+enum E29 { A, C, B }
+fn e29() -> E29 { E29::A }
+fn f_m3m_acb_dnx() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match e29() { E29::A => return 1, E29::B => {} E29::C => { let _x = a[i]; } }
+    return 7;
+}
+// m3m_bac_xdn
+#[allow(dead_code)]
+enum E30 { B, A, C }
+fn e30() -> E30 { E30::C }
+fn f_m3m_bac_xdn() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match e30() { E30::A => { let _x = a[i]; } E30::B => return 1, E30::C => {} }
+    return 7;
+}
+// m3m_cab_xdn
+#[allow(dead_code)]
+enum E31 { C, A, B }
+fn e31() -> E31 { E31::B }
+fn f_m3m_cab_xdn() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match e31() { E31::A => { let _x = a[i]; } E31::B => return 1, E31::C => {} }
+    return 7;
+}
+// m3r_dxn
+#[allow(dead_code)]
+enum E32 { C, B, A }
+fn e32() -> E32 { E32::C }
+fn f_m3r_dxn() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match e32() { E32::A => return 1, E32::B => { let _x = a[i]; } E32::C => {} }
+    return 7;
+}
+// m3r_ndx
+#[allow(dead_code)]
+enum E33 { C, B, A }
+fn e33() -> E33 { E33::A }
+fn f_m3r_ndx() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match e33() { E33::A => {} E33::B => return 1, E33::C => { let _x = a[i]; } }
+    return 7;
+}
+// nest_loop_ba
+#[allow(dead_code)]
+enum E34 { B, A }
+fn e34() -> E34 { E34::A }
+fn f_nest_loop_ba() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    loop { match e34() { E34::B => { match e34() { E34::A => { let _x = a[i]; } E34::B => {} } } E34::A => break, } }
+    return 7;
+}
+// nested_opt_ba_txt
+#[allow(dead_code)]
+enum E35 { B, A }
+fn e35() -> E35 { E35::A }
+fn f_nested_opt_ba_txt() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match Some(e35()) { Some(E35::A) => return 1, Some(E35::B) => { let _x = a[i]; } None => return 2, }
+    return 7;
+}
+// nested_opt_wild
+#[allow(dead_code)]
+enum E36 { A, B }
+fn e36() -> E36 { E36::A }
+fn f_nested_opt_wild() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match Some(e36()) { Some(E36::B) => { let _x = a[i]; } Some(_) => return 1, None => return 2, }
+    return 7;
+}
+// or_abc_c_ab
+#[allow(dead_code)]
+enum E37 { A, B, C }
+fn e37() -> E37 { E37::C }
+fn f_or_abc_c_ab() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match e37() { E37::C => return 1, E37::A | E37::B => { let _x = a[i]; } }
+    return 7;
+}
+// ref_ab_ax
+#[allow(dead_code)]
+enum E38 { A, B }
+fn e38() -> E38 { E38::B }
+fn f_ref_ab_ax() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    let v = e38(); match &v { E38::A => { let _x = a[i]; } E38::B => return 1, }
+    return 7;
+}
+// ref_ba_bx
+#[allow(dead_code)]
+enum E39 { B, A }
+fn e39() -> E39 { E39::A }
+fn f_ref_ba_bx() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    let v = e39(); match &v { E39::B => { let _x = a[i]; } E39::A => return 1, }
+    return 7;
+}
+// st_ab
+#[allow(dead_code)]
+enum E40 { A { x: i64 }, B }
+fn e40() -> E40 { E40::B }
+fn f_st_ab() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match e40() { E40::A { x: _ } => { let _x = a[i]; } E40::B => return 1, }
+    return 7;
+}
+// st_ab_txt
+#[allow(dead_code)]
+enum E41 { A { x: i64 }, B }
+fn e41() -> E41 { E41::B }
+fn f_st_ab_txt() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match e41() { E41::B => return 1, E41::A { x: _ } => { let _x = a[i]; } }
+    return 7;
+}
+// tup2_ba
+#[allow(dead_code)]
+enum E42 { B, A }
+fn e42() -> E42 { E42::A }
+fn f_tup2_ba() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match (0, e42()) { (_, E42::B) => { let _x = a[i]; } (_, E42::A) => return 1, }
+    return 7;
+}
+// tup_ab_ax
+#[allow(dead_code)]
+enum E43 { A, B }
+fn e43() -> E43 { E43::B }
+fn f_tup_ab_ax() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match (e43(), 0) { (E43::A, _) => { let _x = a[i]; } (E43::B, _) => return 1, }
+    return 7;
+}
+// tup_ba_bx
+#[allow(dead_code)]
+enum E44 { B, A }
+fn e44() -> E44 { E44::A }
+fn f_tup_ba_bx() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match (e44(), 0) { (E44::B, _) => { let _x = a[i]; } (E44::A, _) => return 1, }
+    return 7;
+}
+// tup_mix
+#[allow(dead_code)]
+enum E45 { A, B }
+fn e45() -> E45 { E45::A }
+fn f_tup_mix() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match (e45(), e45()) { (E45::A, _) => return 1, (_, E45::B) => { let _x = a[i]; } _ => return 2, }
+    return 7;
+}
+// w_ab_bind
+#[allow(dead_code)]
+enum E46 { A, B }
+fn e46() -> E46 { E46::A }
+fn f_w_ab_bind() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match e46() { E46::B => { let _x = a[i]; } _o => return 1, }
+    return 7;
+}
+// w_ab_x_wild
+#[allow(dead_code)]
+enum E47 { A, B }
+fn e47() -> E47 { E47::B }
+fn f_w_ab_x_wild() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match e47() { E47::A => { let _x = a[i]; } _ => return 1, }
+    return 7;
+}
+// w_ba_bind
+#[allow(dead_code)]
+enum E48 { B, A }
+fn e48() -> E48 { E48::A }
+fn f_w_ba_bind() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match e48() { E48::B => { let _x = a[i]; } _o => return 1, }
+    return 7;
+}
+// w_ba_x_wild
+#[allow(dead_code)]
+enum E49 { B, A }
+fn e49() -> E49 { E49::B }
+fn f_w_ba_x_wild() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match e49() { E49::A => { let _x = a[i]; } _ => return 1, }
+    return 7;
+}
+// wl_ab_a
+#[allow(dead_code)]
+enum E50 { A, B }
+fn e50() -> E50 { E50::B }
+fn f_wl_ab_a() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    while let E50::A = e50() { let _x = a[i]; }
+    return 7;
+}
+// wl_ab_b
+#[allow(dead_code)]
+enum E51 { A, B }
+fn e51() -> E51 { E51::A }
+fn f_wl_ab_b() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    while let E51::B = e51() { let _x = a[i]; }
+    return 7;
+}
+// wl_ab_body
+#[allow(dead_code)]
+enum E52 { A, B }
+fn e52() -> E52 { E52::A }
+fn f_wl_ab_body() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    while let E52::A = e52() { match e52() { E52::A => break, E52::B => { let _x = a[i]; } } }
+    return 7;
+}
+// wl_abc_b
+#[allow(dead_code)]
+enum E53 { A, B, C }
+fn e53() -> E53 { E53::A }
+fn f_wl_abc_b() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    while let E53::B = e53() { let _x = a[i]; }
+    return 7;
+}
+// wl_ba_b
+#[allow(dead_code)]
+enum E54 { B, A }
+fn e54() -> E54 { E54::A }
+fn f_wl_ba_b() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    while let E54::B = e54() { let _x = a[i]; }
+    return 7;
+}
+// wl_ba_body
+#[allow(dead_code)]
+enum E55 { B, A }
+fn e55() -> E55 { E55::B }
+fn f_wl_ba_body() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    while let E55::A = e55() { match e55() { E55::A => break, E55::B => { let _x = a[i]; } } }
+    return 7;
+}
+fn main() -> i32 {
+    println!("{}", f_at_ba());
+    println!("{}", f_blk_cont_ba());
+    println!("{}", f_dat_ab());
+    println!("{}", f_disc_lo_hi());
+    println!("{}", f_drain_loop_ba());
+    println!("{}", f_for_arr_ba());
+    println!("{}", f_for_ba_bx());
+    println!("{}", f_guard_ab_a());
+    println!("{}", f_ifexpr_blk_ret());
+    println!("{}", f_il_ab_xd());
+    println!("{}", f_il_ba_xd());
+    println!("{}", f_le_ab());
+    println!("{}", f_le_ba());
+    println!("{}", f_le_tuple_ba());
+    println!("{}", f_loop_ab_xb());
+    println!("{}", f_loop_abc_c_in());
+    println!("{}", f_loop_abc_n_in());
+    println!("{}", f_loop_ba_bx());
+    println!("{}", f_loop_cba_cont());
+    println!("{}", f_m2_ab_xd());
+    println!("{}", f_m2_ab_xn());
+    println!("{}", f_m2_ba_dx());
+    println!("{}", f_m2_ba_nx());
+    println!("{}", f_m3_dxn());
+    println!("{}", f_m3_nxd());
+    println!("{}", f_m3_xdn());
+    println!("{}", f_m3_xnd());
+    println!("{}", f_m3_xnp());
+    println!("{}", f_m3_xpn());
+    println!("{}", f_m3m_acb_dnx());
+    println!("{}", f_m3m_bac_xdn());
+    println!("{}", f_m3m_cab_xdn());
+    println!("{}", f_m3r_dxn());
+    println!("{}", f_m3r_ndx());
+    println!("{}", f_nest_loop_ba());
+    println!("{}", f_nested_opt_ba_txt());
+    println!("{}", f_nested_opt_wild());
+    println!("{}", f_or_abc_c_ab());
+    println!("{}", f_ref_ab_ax());
+    println!("{}", f_ref_ba_bx());
+    println!("{}", f_st_ab());
+    println!("{}", f_st_ab_txt());
+    println!("{}", f_tup2_ba());
+    println!("{}", f_tup_ab_ax());
+    println!("{}", f_tup_ba_bx());
+    println!("{}", f_tup_mix());
+    println!("{}", f_w_ab_bind());
+    println!("{}", f_w_ab_x_wild());
+    println!("{}", f_w_ba_bind());
+    println!("{}", f_w_ba_x_wild());
+    println!("{}", f_wl_ab_a());
+    println!("{}", f_wl_ab_b());
+    println!("{}", f_wl_ab_body());
+    println!("{}", f_wl_abc_b());
+    println!("{}", f_wl_ba_b());
+    println!("{}", f_wl_ba_body());
+    let _ = k();
+    return 0;
+}

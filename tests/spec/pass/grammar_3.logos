@@ -33,12 +33,12 @@ fn main() -> i64 {
     // writ_map is a brace-delimited, comma-separated list of key:value entries;
     // the list may be empty and a single trailing comma is permitted.
     {
-        let v0: WView2 = WView2 { base: 0 as *const u8 };
+        let v0: WView2 = unsafe { wview2_from_ptr(0 as *const u8) };
         let empty: WritStatic = @{};
-        let ev: WView2 = WView2 { base: empty.ptr };
+        let ev: WView2 = unsafe { wview2_from_ptr(empty.as_ptr()) };
         if !ev.root().is_map() { return 3; }
         let tc: WritStatic = @{"a": 1, "b": 2,};   // trailing comma
-        let tv: WView2 = WView2 { base: tc.ptr };
+        let tv: WView2 = unsafe { wview2_from_ptr(tc.as_ptr()) };
         let tr: WAny = tv.root();
         if !tr.is_map() { return 4; }
         if tv.get_int(tv.map_get(tr, "a")) != 1i64 { return 5; }
@@ -50,11 +50,11 @@ fn main() -> i64 {
     // list may be empty and a single trailing comma is permitted.
     {
         let empty: WritStatic = @[];
-        let ev: WView2 = WView2 { base: empty.ptr };
+        let ev: WView2 = unsafe { wview2_from_ptr(empty.as_ptr()) };
         if !ev.root().is_array() { return 7; }
         if ev.array_len(ev.root()) != 0u64 { return 8; }
         let a: WritStatic = @[10, 20, 30,];        // trailing comma
-        let av: WView2 = WView2 { base: a.ptr };
+        let av: WView2 = unsafe { wview2_from_ptr(a.as_ptr()) };
         let ar: WAny = av.root();
         if !ar.is_array() { return 9; }
         if av.array_len(ar) != 3u64 { return 10; }
@@ -75,7 +75,7 @@ fn main() -> i64 {
         "sub": {"k": 99},
         "t":   <type: i64>
     };
-    let v: WView2 = WView2 { base: doc.ptr };
+    let v: WView2 = unsafe { wview2_from_ptr(doc.as_ptr()) };
     let root: WAny = v.root();
 
     // @rule grammar.writ.value-forms
@@ -132,10 +132,10 @@ fn main() -> i64 {
     // A string literal's value is the quoted text verbatim; its bytes round-trip.
     {
         let sv: SView2 = v.get_str_view(v.map_get(root, "s"));
-        if sv.len != 2u64 { return 34; }
+        if sv.len() != 2u64 { return 34; }
         unsafe {
-            if *sv.ptr != 104u8 { return 35; }          // 'h'
-            if *((sv.ptr as i64 + 1i64) as *const u8) != 105u8 { return 36; }  // 'i'
+            if *sv.as_ptr() != 104u8 { return 35; }          // 'h'
+            if *((sv.as_ptr() as i64 + 1i64) as *const u8) != 105u8 { return 36; }  // 'i'
         }
     }
 

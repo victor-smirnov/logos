@@ -1,0 +1,60 @@
+// ADR 0059 R0 battery (D1/D4, R1a): `has_trait` on a handle has the candidate set of
+// method dispatch and consteval `has_trait`: a blanket impl, a negative impl, a
+// where-clause impl over a generic instance. Today's defect class: `has_impl` excluded
+// blanket and negative impls and matched a generic impl by "has bounds", disagreeing with
+// `has_trait` (squeue metaprog_has_impl_disagrees_with_has_trait).
+package mp_bridge_has_trait_candidates;
+
+use logos.std.compiler.metaprog;
+use logos.mem.string;
+use logos.std.io;
+use logos.lang.cmp;
+
+use logos.mem.collections.vec;
+
+pub trait Tag {}
+impl<T: Ord> Tag for T {}
+pub trait Pod2 {}
+impl<T> Pod2 for Vec<T> where T: Copy {}
+pub struct NoOrd { pub a: i64 }
+pub struct Pinned { pub a: i64 }
+impl !Send for Pinned {}
+pub struct H { pub v: Vec<i64>, pub w: Vec<String> }
+
+fn check(at: u32) -> i64 {
+    if !type_named("i64", 0u32).has_trait("Tag") { return 1i64; }
+    if type_named("NoOrd", at).has_trait("Tag") { return 2i64; }
+    if !type_named("NoOrd", at).has_trait("Send") { return 3i64; }
+    if type_named("Pinned", at).has_trait("Send") { return 4i64; }
+    let h: TypeH = type_named("H", at);
+    if !h.field_type(0u64).has_trait("Pod2") { return 5i64; }
+    if h.field_type(1u64).has_trait("Pod2") { return 6i64; }
+    if !type_named("i64", 0u32).has_trait("mp_bridge_has_trait_candidates::Tag") { return 9i64; }
+    return 0i64;
+}
+
+#[metaprog_handler("mpb")]
+fn mpb_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder() == (0 as *mut u8) { return; }
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    em.buf.push_str("pub fn probe() -> i64 { return ");
+    em.buf.push_i64(check(target_offset));
+    em.buf.push_str("i64; }");
+    em.commit();
+    return;
+}
+
+#[mpb]
+pub struct Anchor { pub a: i64 }
+
+fn main() -> i32 {
+    let code: i64 = probe();
+    if code == 0i64 { return 0i32; }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL mp_bridge_has_trait_candidates: check ");
+    msg.push_i64(code);
+    eprintln_string(&msg);
+    return 1i32;
+}

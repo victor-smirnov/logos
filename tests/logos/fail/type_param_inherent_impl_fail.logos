@@ -1,0 +1,4 @@
+// `impl<T> T { .. }` names no nominal type: rustc's E0118.
+package type_param_inherent_impl_fail;
+impl<T> T { fn z(&self) -> i64 { 1 } }
+fn main() -> i32 { return 0; }

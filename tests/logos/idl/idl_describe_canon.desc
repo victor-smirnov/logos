@@ -1,0 +1,140 @@
+<Tiny> {
+  0: 1,
+  1: [
+    <Tiny> {
+      0: "logos.lcm.canon.idl.OrderedMap<logos.lcm.canon.metaclass.CtrClass<@hs_4327edf342098411>>",
+      1: [
+        <Tiny> {
+          0: "find",
+          1: "logos.lcm.canon.idl.OrderedMap__find<logos.lcm.canon.metaclass.CtrClass<@hs_4327edf342098411>>",
+          2: <Tiny> {
+            0: 2738169950526184,
+            1: [
+              <Tiny> {
+                0: "k",
+                1: 0,
+                2: 0,
+                3: "u64",
+                4: 1515152261580153489,
+                5: 14840596166527513383
+              }
+            ]
+          },
+          3: [],
+          4: [],
+          5: "logos.lang.option.Option<i64>"
+        },
+        <Tiny> {
+          0: "upsert",
+          1: "logos.lcm.canon.idl.OrderedMap__upsert<logos.lcm.canon.metaclass.CtrClass<@hs_4327edf342098411>>",
+          2: <Tiny> {
+            0: 2599869458212985,
+            1: [
+              <Tiny> {
+                0: "k",
+                1: 0,
+                2: 0,
+                3: "u64",
+                4: 1515152261580153489,
+                5: 14840596166527513383
+              },
+              <Tiny> {
+                0: "v",
+                1: 1,
+                2: 0,
+                3: "i64",
+                4: 1914556178938102600,
+                5: 9036124884538159101
+              }
+            ]
+          },
+          3: [],
+          4: [],
+          5: "logos.lang.result.Result<logos.lang.option.Option<i64>, &str>"
+        },
+        <Tiny> {
+          0: "remove",
+          1: "logos.lcm.canon.idl.OrderedMap__remove<logos.lcm.canon.metaclass.CtrClass<@hs_4327edf342098411>>",
+          2: <Tiny> {
+            0: 2777345064596718,
+            1: [
+              <Tiny> {
+                0: "k",
+                1: 0,
+                2: 0,
+                3: "u64",
+                4: 1515152261580153489,
+                5: 14840596166527513383
+              }
+            ]
+          },
+          3: [],
+          4: [],
+          5: "logos.lang.result.Result<logos.lang.option.Option<i64>, &str>"
+        },
+        <Tiny> {
+          0: "size",
+          1: "logos.lcm.canon.idl.OrderedMap__size<logos.lcm.canon.metaclass.CtrClass<@hs_4327edf342098411>>",
+          2: <Tiny> {
+            0: 2558335568521779,
+            1: []
+          },
+          3: [],
+          4: [],
+          5: "u64"
+        }
+      ]
+    },
+    <Tiny> {
+      0: "test.Probe",
+      1: [
+        <Tiny> {
+          0: "hit",
+          1: "test.Probe__hit",
+          2: <Tiny> {
+            0: 2812166726030646,
+            1: [
+              <Tiny> {
+                0: "k",
+                1: 0,
+                2: 0,
+                3: "u64",
+                4: 1515152261580153489,
+                5: 14840596166527513383
+              }
+            ]
+          },
+          3: [],
+          4: [],
+          5: "test.Hit"
+        }
+      ]
+    }
+  ],
+  2: [
+    <Tiny> {
+      0: "test.Hit",
+      1: <Tiny> {
+        0: 2533274790398465,
+        1: [
+          <Tiny> {
+            0: "k",
+            1: 0,
+            2: 0,
+            3: "u64",
+            4: 1515152261580153489,
+            5: 14840596166527513383
+          },
+          <Tiny> {
+            0: "v",
+            1: 1,
+            2: 0,
+            3: "i64",
+            4: 1914556178938102600,
+            5: 9036124884538159101
+          }
+        ]
+      }
+    }
+  ]
+}

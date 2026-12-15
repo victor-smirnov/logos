@@ -1,0 +1,131 @@
+// deem_multimap_source — ADR 0020 §4.3: a multimap is a Deem source. Its
+// relation is `entry(key, val)`, one row per (key, value) pair, in key order
+// and then stored value order; a key repeats. The producer is the BTFL
+// forward walk (`btfl_walk_pairs`), so the scan crosses leaves through the
+// path instead of seeking each row. 500 keys, key k holding k mod 7 values
+// (k*100 + j for j < k mod 7), enough rows to span many leaves. The counts
+// are derived by hand from that rule: sum of k mod 7 over 0..500 is
+// 71 * 21 + (0 + 1 + 2) = 1494. The key ranges ride `op entry.key ge/le`, a
+// walk opened at a key: keys 490..=499 hold 0+1+..+6+0+1+2 = 24 values,
+// keys 0..=6 hold 21, keys 100..=110 (100 mod 7 = 2) hold 2+3+4+5+6+0+1+2+3+4+5
+// = 35; no key is >= 500, and every key is <= 1000 (1494).
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.mem.collections.vec;
+use logos.lang.result;
+use logos.lang.option;
+use logos.mem.string;
+use logos.std.io;
+use logos.std.fmt;
+
+container Tags {
+    kind multimap;
+    stream keys {
+        entry { key: u64 }
+        measure max(key);
+        ops { seek(max(key)); insert; remove; }
+    }
+    stream values {
+        entry { val: u64 }
+        measure count;
+        ops { select(count); scan(val); bulk_append; }
+    }
+}
+
+pub deem pairs(m: &<typeof(Tags) as CtrFamily>::Handle) {
+    from m e select (e.key, e.val)
+}
+pub deem of_key(m: &<typeof(Tags) as CtrFamily>::Handle, k: u64) {
+    from m e where e.key == k select e.val
+}
+pub deem from_key(m: &<typeof(Tags) as CtrFamily>::Handle, lo: u64) {
+    from m e where e.key >= lo select (e.key, e.val)
+}
+pub deem upto_key(m: &<typeof(Tags) as CtrFamily>::Handle, hi: u64) {
+    from m e where e.key <= hi select (e.key, e.val)
+}
+pub deem between(m: &<typeof(Tags) as CtrFamily>::Handle, lo: u64, hi: u64) {
+    from m e where e.key >= lo && e.key <= hi select (e.key, e.val)
+}
+
+// Every row of a key range is the next pair of the rule, from key `lo` on.
+fn range_ok(rows: &Vec<(u64, u64)>, lo: u64, hi: u64) -> bool {
+    let mut r: usize = 0;
+    let mut k: u64 = lo;
+    while k <= hi && k < 500u64 {
+        let mut j: u64 = 0u64;
+        while j < k % 7u64 {
+            if r >= rows.len() { return false; }
+            if rows[r].0 != k || rows[r].1 != k * 100u64 + j { return false; }
+            r = r + 1;
+            j = j + 1u64;
+        }
+        k = k + 1u64;
+    }
+    return r == rows.len();
+}
+
+fn run_all() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let m = create_ctr::<typeof(Tags)>(&snap, 1u64).unwrap();
+    // insert in a scrambled key order (a step coprime with 500)
+    let mut i: u64 = 0u64;
+    while i < 500u64 {
+        let k: u64 = (i * 37u64) % 500u64;
+        let mut vals: Vec<u64> = Vec::<u64>::new();
+        let mut j: u64 = 0u64;
+        while j < k % 7u64 { vals.push(k * 100u64 + j); j = j + 1u64; }
+        if !m.insert(k, &vals).unwrap() { return 10i32; }
+        i = i + 1u64;
+    }
+    if m.level() == 0u32 { return 19i32; }   // the walk must cross leaves
+    let rows: Vec<(u64, u64)> = match pairs(&m) { Result::Ok(v) => v, Result::Err(_e) => { return 11i32; } };
+    // every row is the next pair of the rule, in key order then value order
+    let mut r: usize = 0;
+    let mut k: u64 = 0u64;
+    while k < 500u64 {
+        let mut j: u64 = 0u64;
+        while j < k % 7u64 {
+            if r >= rows.len() { return 12i32; }
+            if rows[r].0 != k || rows[r].1 != k * 100u64 + j { return 13i32; }
+            r = r + 1;
+            j = j + 1u64;
+        }
+        k = k + 1u64;
+    }
+    if r != rows.len() { return 14i32; }
+    println!("pairs: {} rows", rows.len());
+    let v13: Vec<u64> = match of_key(&m, 13u64) { Result::Ok(v) => v, Result::Err(_e) => { return 15i32; } };
+    let v14: Vec<u64> = match of_key(&m, 14u64) { Result::Ok(v) => v, Result::Err(_e) => { return 16i32; } };
+    let v499: Vec<u64> = match of_key(&m, 499u64) { Result::Ok(v) => v, Result::Err(_e) => { return 17i32; } };
+    if v13.len() != 6 || v13[0] != 1300u64 || v13[5] != 1305u64 { return 18i32; }
+    println!("key 13: {} values; key 14: {} values; key 499: {} values", v13.len(), v14.len(), v499.len());
+    let g: Vec<(u64, u64)> = match from_key(&m, 490u64) { Result::Ok(v) => v, Result::Err(_e) => { return 20i32; } };
+    if !range_ok(&g, 490u64, 1000u64) { return 21i32; }
+    let l: Vec<(u64, u64)> = match upto_key(&m, 6u64) { Result::Ok(v) => v, Result::Err(_e) => { return 22i32; } };
+    if !range_ok(&l, 0u64, 6u64) { return 23i32; }
+    let b: Vec<(u64, u64)> = match between(&m, 100u64, 110u64) { Result::Ok(v) => v, Result::Err(_e) => { return 24i32; } };
+    if !range_ok(&b, 100u64, 110u64) { return 25i32; }
+    let none: Vec<(u64, u64)> = match from_key(&m, 500u64) { Result::Ok(v) => v, Result::Err(_e) => { return 26i32; } };
+    let all: Vec<(u64, u64)> = match upto_key(&m, 1000u64) { Result::Ok(v) => v, Result::Err(_e) => { return 27i32; } };
+    if !range_ok(&all, 0u64, 1000u64) { return 28i32; }
+    println!("key >= 490: {} rows; key <= 6: {} rows; 100..=110: {} rows; key >= 500: {} rows; key <= 1000: {} rows", g.len(), l.len(), b.len(), none.len(), all.len());
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 { return 0i32; }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL deem_multimap_source: diagnostic code ");
+    msg.push_i64(code as i64);
+    eprintln_string(&msg);
+    return 1i32;
+}

@@ -8,7 +8,7 @@ use logos.lang.slice;
 #[self_describing]
 pub struct D { x: u32, tail: [u8] }
 impl SelfDescribing for D {
-    fn dst_len(self: *const D) -> i64 { return 4i64; }
+    unsafe fn dst_len(self: *const D) -> i64 { return 4i64; }
 }
 impl D {
     pub fn view(self: &mut D) -> &mut [u32] {
@@ -20,10 +20,10 @@ impl D {
 fn work(d: &mut D) -> u32 {
     d.bump();                          // mutate first
     let v: &mut [u32] = d.view();      // view after
-    let mut k: i64 = 0i64;
-    while k < 1i64 {
+    let mut k: usize = 0;
+    while k < 1 {
         v[k] = v[k] + 10u32;           // last use INSIDE the loop body
-        k = k + 1i64;
+        k = k + 1;
     }
     d.bump();                          // v expired (NLL) — legal
     let w: &[u32] = d.view();          // second sequential view

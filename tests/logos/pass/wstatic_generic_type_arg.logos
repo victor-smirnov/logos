@@ -14,7 +14,7 @@ use logos.lang.writ.wstatic;
 
 pub struct Bag<const CFG: WritStatic> { pub x: i32, }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // Concrete generic instantiation inside <type:...> — the new path.
     let a: Type = type_of::<Bag<@{"v": <type:Vec<u8>>}>>();
     let b: Type = type_of::<Bag<@{"v": <type:Vec<u8>>}>>();   // same → same uid
@@ -22,17 +22,17 @@ unsafe fn main() -> i32 {
     let d: Type = type_of::<Bag<@{"v": <type:Vec<u64>>}>>();  // different again
     let e: Type = type_of::<Bag<@{"v": <type:u8>}>>();        // primitive — distinct from Vec<u8>
 
-    if a.uid == 0 as u64 { return 1; }
-    if a.uid != b.uid    { return 2; }
-    if a.uid == c.uid    { return 3; }
-    if a.uid == d.uid    { return 4; }
-    if c.uid == d.uid    { return 5; }
-    if a.uid == e.uid    { return 6; }
-    if c.uid == e.uid    { return 7; }
+    if a.uid() == 0u128 { return 1; }
+    if a.uid() != b.uid()    { return 2; }
+    if a.uid() == c.uid()    { return 3; }
+    if a.uid() == d.uid()    { return 4; }
+    if c.uid() == d.uid()    { return 5; }
+    if a.uid() == e.uid()    { return 6; }
+    if c.uid() == e.uid()    { return 7; }
 
     // Constructibility — proves the new AST shape doesn't break codegen.
     let f: Bag<@{"v": <type:Vec<u8>>}> = Bag::<@{"v": <type:Vec<u8>>}> { x: 11 };
     if f.x != 11 { return 8; }
 
     return 0;
-}
+} }

@@ -1,0 +1,16 @@
+// `let b = a;` moves a `&mut [i64]`; writing through `a` after is a use of a moved value. rustc 1.98.1: E0382.
+package mut_slice_ref_move_use_fail;
+use logos.std.fmt;
+trait Tr { fn get(&self) -> i64; fn set(&mut self, v: i64); }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } fn set(&mut self, v: i64) { self.k = v; } }
+struct S<T: ?Sized> { a: i64, t: T }
+fn main() -> i32 {
+    let mut x = [1, 2];
+    let a: &mut [i64] = &mut x;
+    let b = a;
+    b[0] = 5;
+    a[0] = 6;
+    println!("{}", b[0]);
+    return 0;
+}

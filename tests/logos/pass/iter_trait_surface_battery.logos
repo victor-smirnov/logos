@@ -1,0 +1,59 @@
+// Battery of squeue row iter_trait_surface_gaps_refused: size_hint across sources and adapters (Step::steps_between for ranges,
+// chars' (len+3)/4 lower bound, a peeked Peekable), filter_map / map_while / scan with closures, try_fold / try_for_each /
+// try_rfold over Option and Result (the Try trait), max_by / min_by ties, cmp / partial_cmp (NaN) / eq / ne / lt / le / gt / ge,
+// is_sorted{,_by,_by_key}, rfind / rposition / rfold, std::iter::{from_fn, once_with, repeat_with, successors, zip}, chain / zip /
+// flat_map over IntoIterator, and the saturating ops size_hint needs. The rustc 1.98.1 --edition 2021 twin (std::iter:: paths,
+// `std::process::exit(9)`) prints the same 14 lines, exit 9.
+package iter_trait_surface_battery;
+use logos.std.fmt;
+use logos.mem.collections.vec;
+use logos.mem.string;
+use logos.lang.iter;
+use logos.lang.ops;
+fn half(x: i64) -> Option<i64> { if x % 2 == 0 { return Option::Some(x / 2); } return Option::None; }
+fn main() -> i32 {
+    let v: Vec<i64> = vec![3i64, 1, 4, 1, 5, 9, 2, 6];
+    println!("{:?} {:?} {:?} {:?}", v.iter().size_hint(), v.iter().filter(|x| **x > 2).size_hint(), v.iter().skip(3).size_hint(), v.iter().take(3).size_hint());
+    println!("{:?} {:?} {:?} {:?}", v.iter().chain(&v).size_hint(), v.iter().zip(0..3).size_hint(), v.iter().step_by(3).size_hint(), (0usize..10).size_hint());
+    println!("{:?} {:?} {:?} {:?}", (0i64..10).rev().size_hint(), (1i32..=4).size_hint(), v.iter().map(|x| x + 1).enumerate().size_hint(), repeat(1).size_hint());
+    println!("{:?} {:?} {:?} {:?}", once(1).size_hint(), "héllo".chars().size_hint(), v.iter().cycle().size_hint(), vec![vec![1, 2], vec![3]].into_iter().flatten().size_hint());
+    let mut pk = v.iter().peekable(); pk.peek(); println!("{:?} {:?}", pk.size_hint(), ('a'..'z').size_hint());
+    let k = 2i64;
+    let a: Vec<i64> = v.iter().filter_map(|x| if *x > k { Some(x * 10) } else { None }).collect();
+    let b: Vec<i64> = v.iter().map_while(|x| if *x != 5 { Some(*x) } else { None }).collect();
+    let c: Vec<i64> = v.iter().scan(0i64, |s, x| { *s += *x; if *s > 20 { None } else { Some(*s) } }).collect();
+    let d: Vec<i64> = v.iter().copied().filter_map(half).collect();
+    println!("{:?} {:?} {:?} {:?}", a, b, c, d);
+    let t1: Option<i64> = v.iter().try_fold(0i64, |acc, x| acc.checked_add(*x));
+    let t2: Option<i8> = v.iter().try_fold(0i8, |acc, x| acc.checked_mul(*x as i8 + 3));
+    let t3: Result<i64, String> = v.iter().try_fold(0i64, |acc, x| if *x == 9 { Err(format!("nine at {}", acc)) } else { Ok(acc + x) });
+    let t4: Result<(), i64> = v.iter().try_for_each(|x| if *x > 4 { Err(*x) } else { Ok(()) });
+    let mut it = v.iter();
+    let t5: Option<()> = it.try_for_each(|x| if *x == 4 { None } else { Some(()) });
+    let rest: Vec<&i64> = it.collect();
+    println!("{:?} {:?} {:?} {:?} {:?} {:?}", t1, t2, t3, t4, t5, rest);
+    let w = vec![(1, 'a'), (3, 'b'), (3, 'c'), (1, 'd')];
+    println!("{:?} {:?}", w.iter().max_by(|p, q| p.0.cmp(&q.0)), w.iter().min_by(|p, q| p.0.cmp(&q.0)));
+    println!("{:?} {:?} {} {} {} {} {} {}", [1, 2, 3].iter().cmp([1, 2, 4].iter()), [1.0f64, f64::NAN].iter().partial_cmp([1.0f64, 2.0].iter()),
+             v.iter().eq(v.iter()), v.iter().ne(v.iter().skip(1)), [1, 2].iter().lt([1, 2, 0].iter()), [1, 2].iter().le([1, 2].iter()), [2].iter().gt([1, 9].iter()), [1].iter().ge([1].iter()));
+    println!("{} {} {} {}", [1, 2, 2, 5].iter().is_sorted(), v.iter().is_sorted(), v.iter().is_sorted_by(|a, b| a != b), ["bb", "a", "ccc"].iter().is_sorted_by_key(|s| s.len()));
+    let mut r = v.iter();
+    println!("{:?} {:?} {:?}", r.rfind(|x| **x < 3), r.rposition(|x| *x == 1), r.len());
+    let rf: i64 = v.iter().rfold(0i64, |acc, x| acc * 10 + x);
+    let trf: Option<i64> = v.iter().try_rfold(0i64, |acc, x| if *x == 4 { None } else { Some(acc + x) });
+    let trf2: Result<i64, i64> = v.iter().try_rfold(0i64, |acc, x| if *x == 4 { Err(acc) } else { Ok(acc + x) });
+    println!("{} {:?} {:?}", rf, trf, trf2);
+    let mut n = 0;
+    let ff: Vec<i32> = from_fn(|| { n += 1; if n <= 3 { Some(n * n) } else { None } }).collect();
+    let ow: Vec<String> = once_with(|| String::from("once")).collect();
+    let mut m = 1;
+    let rw: Vec<i32> = repeat_with(|| { m *= 3; m }).take(4).collect();
+    let sc: Vec<u64> = successors(Some(1u64), |x| x.checked_mul(10)).take(25).collect();
+    let z: Vec<(i64, char)> = zip(v.clone(), "abc".chars()).collect();
+    let ch: i64 = v.iter().copied().chain(vec![100i64, 200]).sum();
+    let zp: Vec<(i64, i64)> = v.iter().copied().zip(vec![7i64, 8]).collect();
+    let fm: Vec<i64> = v.iter().take(3).flat_map(|x| vec![*x; *x as usize]).collect();
+    println!("{:?} {:?} {:?} {} {:?} {} {:?} {:?}", ff, ow, rw, sc.len(), z, ch, zp, fm);
+    println!("{} {} {} {}", 5usize.saturating_sub(7), usize::MAX.saturating_add(1), 100u8.saturating_mul(3), (-100i8).saturating_sub(100));
+    return 9;
+}

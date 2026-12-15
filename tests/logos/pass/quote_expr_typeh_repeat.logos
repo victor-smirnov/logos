@@ -1,0 +1,47 @@
+// ADR 0059 R2b: quote_expr! repeats over a Vec<TypeH> in a TYPE position too,
+// through the same classifier and builder as quote_item! and the scalar `#ty`:
+// here the turbofish of a generic call, `tags3::<#(#ts),*>()`. Logos design
+// (ADR 0059); precedent C++26 P2996 (splicing a range of reflections), not Rust.
+// tags3 weighs its type arguments by position (1, 10, 100) and each type by a
+// trait (u8 -> 1, i16 -> 20, Key -> 300), so a type spliced wrong or out of
+// order prints another number.
+// By hand, ts = [u8, i16, Key]: 1 * 1 + 10 * 20 + 100 * 300 = 30201.
+package quote_typeh.expr_repeat;
+use logos.std.compiler.metaprog;
+use logos.mem.collections.vec;
+use logos.std.fmt;
+
+trait Tag { fn tag(&self) -> i64; }
+trait Mk { fn mk() -> Self; }
+impl Tag for u8 { fn tag(&self) -> i64 { return 1; } }
+impl Mk for u8 { fn mk() -> u8 { return 0u8; } }
+impl Tag for i16 { fn tag(&self) -> i64 { return 20; } }
+impl Mk for i16 { fn mk() -> i16 { return 0i16; } }
+struct Key { a: i64 }
+impl Tag for Key { fn tag(&self) -> i64 { return 300; } }
+impl Mk for Key { fn mk() -> Key { return Key { a: 0 }; } }
+
+fn tags3<A: Tag + Mk, B: Tag + Mk, C: Tag + Mk>() -> i64 {
+    let a: A = A::mk();
+    let b: B = B::mk();
+    let c: C = C::mk();
+    return a.tag() + 10 * b.tag() + 100 * c.tag();
+}
+
+#[metaprog_handler("ex")]
+fn ex_hook(t: u32) -> () {
+    let mut ts: Vec<TypeH> = Vec::<TypeH>::new();
+    ts.push(type_named("u8", t)); ts.push(type_named("i16", t)); ts.push(type_named("Key", t));
+    let e: ExprBlob = quote_expr! { tags3::<#(#ts),*>() };
+    let blob: QuoteItemBlob = quote_item! { fn got() -> i64 { return #(e); } };
+    unsafe { logos_emit_item_blob_subst(&blob); }
+    return;
+}
+
+#[ex]
+struct S {}
+
+fn main() -> i32 {
+    println!("{}", got());
+    return 0;
+}

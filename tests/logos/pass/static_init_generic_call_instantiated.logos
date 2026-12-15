@@ -1,0 +1,23 @@
+// A static's initializer (run at startup) calls generic fns: a turbofish whose type argument no
+// parameter mentions (`k::<u32>()`), an inferred call, nested calls, a generic struct's associated fn,
+// calls inside an array. Each call names its instance: mono substitutes the initializer and scans it,
+// as an instance body is scanned. The calls named the template, which nothing emitted (an internal
+// error in `__logos_static_init`).
+// rustc 1.98.1 --edition 2021 (`const fn`): prints 24, exit 24.
+package static_init_generic_call_instantiated;
+use logos.std.fmt;
+use logos.lang.mem;
+pub struct B<T> { v: T }
+impl<T: Copy> B<T> { fn new(v: T) -> B<T> { return B { v: v }; } fn get(&self) -> T { return self.v; } }
+fn k<T>() -> i64 { return size_of::<T>() as i64; }
+fn idt<T>(x: T) -> T { return x; }
+static S1: i64 = k::<u32>();
+static S2: i64 = idt(5);
+static S3: i64 = idt::<i64>(idt(2)) + 4;
+static S4: B<i64> = B::<i64>::new(6);
+static S5: [i64; 2] = [idt(1), k::<u16>()];
+fn main() -> i32 {
+    let n = S1 + S2 + S3 + S4.get() + S5[0] + S5[1];
+    println!("{}", n);
+    return n as i32;
+}

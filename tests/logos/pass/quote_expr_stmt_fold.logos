@@ -14,7 +14,7 @@ use logos.mem.collections.vec;
 // homogeneous body, Ident cursor
 #[fn_macro]
 pub fn sum3(args: Vec<ExprBlob>) -> ExprBlob {
-    let mut names: Vec<Ident> = vec_new::<Ident>();
+    let mut names: Vec<Ident> = Vec::<Ident>::new();
     names.push(Ident::new("a1"));
     names.push(Ident::new("a2"));
     names.push(Ident::new("a3"));
@@ -33,7 +33,7 @@ pub fn sum3(args: Vec<ExprBlob>) -> ExprBlob {
 // error_expr); is_stmt_only_code now routes them through lower_stmt.
 #[fn_macro]
 pub fn runsteps(args: Vec<ExprBlob>) -> ExprBlob {
-    let mut frags: Vec<ExprBlob> = vec_new::<ExprBlob>();
+    let mut frags: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     frags.push(parse_expr("{ t = t + 5i64; }"));
     frags.push(parse_expr("{ t = t * 3i64; }"));
     return quote_expr! {
@@ -48,12 +48,12 @@ pub fn runsteps(args: Vec<ExprBlob>) -> ExprBlob {
 // the same cursor under a bare scoping block (BLOCK_STMT registration)
 #[fn_macro]
 pub fn wrapped(args: Vec<ExprBlob>) -> ExprBlob {
-    let mut frags: Vec<ExprBlob> = vec_new::<ExprBlob>();
+    let mut frags: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     frags.push(parse_expr("q.push(2i64)"));
     frags.push(parse_expr("q.push(4i64)"));
     return quote_expr! {
         {
-            let mut q: Vec<i64> = vec_new::<i64>();
+            let mut q: Vec<i64> = Vec::<i64>::new();
             #( { #frags; } )*
             q
         }
@@ -69,7 +69,7 @@ fn main() -> i32 {
     let r: i64 = runsteps!();      // (1+5)*3 = 18
     if r != 18i64 { return 2i32; }
     let q: Vec<i64> = wrapped!();
-    if q.length() != 2i64 { return 3i32; }
-    if q.get(0i64) + q.get(1i64) != 6i64 { return 4i32; }
+    if q.length() != 2 { return 3i32; }
+    if q.get(0) + q.get(1) != 6i64 { return 4i32; }
     return 0i32;
 }

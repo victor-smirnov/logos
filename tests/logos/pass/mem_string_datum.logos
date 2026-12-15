@@ -24,7 +24,7 @@ fn main() -> i32 {
     // store the heap-String key in Buffer<DView>; read back + compare
     let mut b: Buffer<DView> = Buffer::<DView>::new();
     b.push(DView::from(&s));
-    if b.get(0u64).as_str().len() != 5i64 { return 3; }
+    if b.get(0u64).as_str().len() != 5 { return 3; }
     match b.get(0u64).compare(&DView::from_str("apple")) { Ordering::Equal => {} _ => { return 4; } }
 
     // ordering across heap-String and str (same space/code)

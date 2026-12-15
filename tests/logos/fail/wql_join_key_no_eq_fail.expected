@@ -1,0 +1,1 @@
+wql!: `on`: `(x.dst == y.src)` applies `==` to a value of type `Tag`, which needs `PartialEq` (or `Eq`)

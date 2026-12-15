@@ -42,6 +42,16 @@ enum class ColType : uint8_t { Symbol, Number };
 // must share one table.
 class Symbols {
 public:
+    Symbols() = default;
+    // A copy has the same ids; its index points into its own strings.
+    Symbols(const Symbols& o) : store_(o.store_) {
+        for (size_t i = 0; i < store_.size(); ++i) ids_.emplace(std::string_view(store_[i]), Value(i));
+    }
+    Symbols& operator=(const Symbols&) = delete;
+    // Forgets every string interned after the first `n`.
+    void truncate(size_t n) {
+        for (; store_.size() > n; store_.pop_back()) ids_.erase(std::string_view(store_.back()));
+    }
     Value intern(std::string_view s);
     std::optional<Value> find(std::string_view s) const;
     std::string_view name(Value v) const { return store_[v]; }

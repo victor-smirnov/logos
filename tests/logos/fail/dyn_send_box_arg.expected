@@ -1,1 +1,1 @@
-does not satisfy `Send`
+the trait `Send` is not implemented for `NotSend`

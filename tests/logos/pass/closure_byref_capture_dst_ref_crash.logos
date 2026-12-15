@@ -1,0 +1,16 @@
+// Closed squeue closure_byref_capture_dst_ref_crash (tier 1): a closure capturing a custom-DST reference
+// `q: &S<dyn Tr>` by reference held the address of the binding's 16-byte {data, vtable} slot, and its body read
+// that slot as an 8-byte handle, so `q.a` dereferenced the data half as the pair (logosc: segfault, run 139). The
+// body binds a by-reference fat pair as the slot itself, as a `let` of that type is bound.
+// rustc 1.98.1 --edition 2024: exit 40.
+package closure_byref_capture_dst_ref_crash;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+struct S<T: ?Sized> { a: i64, t: T }
+fn main() -> i32 {
+    let sd = S { a: 40, t: D { k: 30 } };
+    let q: &S<dyn Tr> = &sd;
+    let c = || -> i64 { return q.a; };
+    return c() as i32;
+}

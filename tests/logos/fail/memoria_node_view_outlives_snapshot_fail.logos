@@ -1,0 +1,20 @@
+// ADR 0066 R4: a node view borrows the block plane its handle came from (`NodeView<'a>`, `node_view(MemBlockPtr<'a>)`).
+// Returned past the snapshot, it formatted and wrote a column of a block the snapshot's drop had freed (valgrind:
+// 333 invalid reads / writes). Refused now — rustc E0515 on the same shape.
+package memoria_node_view_outlives_snapshot_fail;
+use logos.mem.bt.memstore;
+use logos.mem.bt.blockptr;
+use logos.mem.bt.view;
+use logos.mem.sync;
+fn mk(st: &mut Arc<MemoryStore>) -> NodeView<'static> {
+    let snap: MemorySnapshot = store_fork(st);
+    let b: MemBlockPtr = snap.alloc_block(4096u32, 2u32);
+    return node_view(b);
+}
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let mut nv: NodeView = mk(&mut st);
+    nv.fmt_slot(0u32, false, true);
+    nv.put_cell(0u32, 0u32, 7u64);
+    return nv.free_space() as i32;
+}

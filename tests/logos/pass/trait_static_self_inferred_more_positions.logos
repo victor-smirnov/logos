@@ -1,0 +1,51 @@
+// Trait-path static call whose Self comes from the position: an assignment
+// (local, index, field, deref), `Some(..)` under an annotation, an `if` value,
+// a closure call's argument, `Vec::push`, a generic tuple struct's arguments
+// under an annotation and through a later field read. rustc 1.98.1 twin.
+package test;
+use logos.std.io;
+use logos.std.fmt;
+use logos.mem.collections.vec;
+use logos.lang.option;
+trait RowKey { fn rk_decode(b: &[u8], at: &mut usize) -> Self; }
+impl RowKey for u32 { fn rk_decode(b: &[u8], at: &mut usize) -> u32 { let v = b[*at] as u32; *at += 1; v } }
+impl RowKey for i64 { fn rk_decode(b: &[u8], at: &mut usize) -> i64 { let v = b[*at] as i64 * 10; *at += 1; v } }
+struct G<T>(T, i64);
+struct F { f: u32 }
+struct W;
+impl RowKey for W { fn rk_decode(b: &[u8], at: &mut usize) -> W {
+    let mut z: u32 = 0;
+    z = RowKey::rk_decode(b, at);
+    println!("assign {}", z);
+    let o: Option<u32> = Some(RowKey::rk_decode(b, at));
+    println!("some {}", o.unwrap());
+    let c = z > 0;
+    let v: i64 = if c { RowKey::rk_decode(b, at) } else { 0 };
+    println!("if {}", v);
+    let f = |x: u32| x + 1;
+    println!("closure {}", f(RowKey::rk_decode(b, at)));
+    let mut vs: Vec<u32> = Vec::new();
+    vs.push(RowKey::rk_decode(b, at));
+    println!("push {}", vs[0]);
+    let g: G<u32> = G(RowKey::rk_decode(b, at), RowKey::rk_decode(b, at));
+    println!("generic-ctor {} {}", g.0, g.1);
+    let mut a: [u32; 2] = [0, 0];
+    a[1] = RowKey::rk_decode(b, at);
+    println!("index-assign {}", a[1]);
+    let mut s = F { f: 0 };
+    s.f = RowKey::rk_decode(b, at);
+    println!("field-assign {}", s.f);
+    let r: &mut u32 = &mut s.f;
+    *r = RowKey::rk_decode(b, at);
+    println!("deref-assign {}", s.f);
+    let t2 = G(RowKey::rk_decode(b, at), 0);
+    let q: u32 = t2.0;
+    println!("generic-ctor-deferred {}", q);
+    W
+} }
+fn main() {
+    let b: [u8; 32] = [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32];
+    let mut at = 0usize;
+    let _w: W = RowKey::rk_decode(&b, &mut at);
+    println!("at {}", at);
+}

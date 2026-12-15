@@ -1,0 +1,26 @@
+// A BLOCK-LOCAL ENUM AND TYPE ALIASES ARE ITEMS OF THE BODY (Rust's
+// block-scoped items). The local `Shape` shadows the module's in this body:
+// tuple, struct and unit variants built and matched (in a nested fn), an alias
+// of a tuple over the local enum, an array and an Option of it.
+// rustc 1.98.1: exit 7.
+package block_local_enum_and_alias;
+enum Shape { Dot }
+fn main() -> i32 {
+    enum Shape { Sq(i64), Rect { w: i64, h: i64 }, Dot }
+    type Area = i64;
+    type Pair = (Shape, Area);
+    fn area(s: &Shape) -> Area {
+        match s {
+            Shape::Sq(a) => a * a,
+            Shape::Rect { w, h } => w * h,
+            Shape::Dot => 0,
+        }
+    }
+    let p: Pair = (Shape::Rect { w: 2, h: 3 }, 10);
+    let v = [Shape::Sq(4), Shape::Dot];
+    let mut t: Area = p.1 + area(&p.0);
+    for s in v.iter() { t += area(s); }
+    let o = Option::Some(Shape::Sq(1));
+    if let Some(Shape::Sq(k)) = o { t += k; }
+    return (t - 26) as i32;
+}

@@ -1,0 +1,108 @@
+// ADR 0060 R2: a type document built at compile time from a handle (`type_doc(h)`) equals the one `<type:T>`
+// puts in the program (D2). Each side renders its documents with `render`, a reader that walks every key
+// recursively, written here independently of both builders. A hook renders type_doc(type_named(T)) for 13 types (nominal types named by their qualified path, ADR 0060 Q5, as `type_name`; the unit `()` named as Rust spells it, and `Vec<u64>` with its default allocator argument)
+// and emits the text as `ct()`; main renders the literal's documents and compares them line by line.
+// `writ_equal` is checked on both sides as well: at compile time type_doc(Gap) == type_doc(u64) != type_doc(u32);
+// at run time <type:Gap> == <type:u64> != <type:u32>. A generic struct's parameter column is the marker
+// {"param": 1}: the rendering of the second field of Pair<A, B> as declared.
+// Expected by hand: every comparison holds, `()` and `(u64, ())` named so -> exit 0. Each check has its own exit code.
+package writ_type_doc_compile_eq_run;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+use logos.lang.writ.array;
+use logos.lang.writ.wstring;
+use logos.lang.writ.static_view;
+use logos.lang.writ.wstatic;
+use logos.mem.writ.equal;
+use logos.lang.str;
+use logos.lang.writ.type_doc;
+use logos.mem.collections.vec;
+use logos.mem.string;
+
+pub type Gap = u64;
+pub struct Pair<A, B> { pub a: A, pub b: B }
+
+// key=value pairs in key order; a document `{...}`, an array `[...]`, a parameter marker `param=i`.
+fn render(v: WAny, out: &mut String) {
+    if v.is_tinymap() {
+        let m: &WMap<Wu6, WAny> = unsafe { &*(v.resolve() as *const WMap<Wu6, WAny>) };
+        out.push_str("{s"); out.push_u64(m.schema_type_code());
+        let mut k: u8 = 0u8;
+        while k < 8u8 {
+            if m.contains(k) {
+                out.push_str(" "); out.push_u64(k as u64); out.push_str("=");
+                let x: WAny = m.get(k);
+                if k == 2u8 { out.push_str(x.as_wstr()); }
+                else if k == 5u8 || k == 6u8 {
+                    let a: &WArray<WAny> = x.as_array();
+                    out.push_str("[");
+                    let mut i: i64 = 0i64;
+                    while i < a.len() { render(a.get(i), out); i = i + 1i64; }
+                    out.push_str("]");
+                } else { out.push_u64(x.as_u64()); }
+            }
+            k = k + 1u8;
+        }
+        out.push_str("}");
+        return;
+    }
+    if v.is_map() { out.push_str("{param="); out.push_u64(v.as_map().get("param").as_u64()); out.push_str("}"); return; }
+    out.push_str("?");
+}
+
+#[metaprog_handler("tde")]
+fn tde_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder() == (0 as *mut u8) { return; }
+    let names: [&str; 13] = ["u64", "str", "(u64, i32)", "Gap", "[u32; 4]", "&[u8]", "&u64", "Pair<u64, i32>", "()", "(u64, ())", "Vec<u64>", "Option<u64>", "logos.lang.cmp.Reverse<i32>"];
+    let mut txt: String = String::new();
+    let mut i: usize = 0;
+    while i < 13 {
+        let d: Writ = type_doc(type_named(names[i], target_offset));
+        render(d.root(), &mut txt);
+        txt.push_str("\n");
+        i = i + 1;
+    }
+    // Pair<A, B>'s field `b` as declared is its parameter B.
+    let pd: Writ = type_doc(type_named("Pair<u64, i32>", target_offset).generic_head().field_type(1u64));
+    render(pd.root(), &mut txt);
+    txt.push_str("\n");
+    let g: Writ = type_doc(type_named("Gap", target_offset));
+    let ok: bool = writ_equal(g.root(), type_doc(type_named("u64", target_offset)).root())
+                && !writ_equal(g.root(), type_doc(type_named("u32", target_offset)).root());
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    em.buf.push_str("pub fn ct() -> &'static str { return \"");
+    em.buf.push_str(txt.as_str());
+    em.buf.push_str("\"; }\npub fn ct_eq() -> bool { return ");
+    em.buf.push_str(if ok { "true" } else { "false" });
+    em.buf.push_str("; }\n");
+    em.commit();
+    return;
+}
+
+#[tde]
+pub struct Anchor { pub a: i64 }
+
+fn main() -> i32 {
+    let d: WritStatic = @{ "0": <type:u64>, "1": <type:str>, "2": <type:(u64, i32)>, "3": <type:Gap>,
+                           "4": <type:[u32; 4]>, "5": <type:&[u8]>, "6": <type:&u64>, "7": <type:Pair<u64, i32>>, "8": <type:()>, "9": <type:(u64, ())>, "10": <type:Vec<u64>>, "11": <type:Option<u64>>, "12": <type:logos.lang.cmp.Reverse<i32>>,
+                           "w": <type:u32> };
+    let v: WView2 = unsafe { wview2_from_ptr(d.as_ptr()) };
+    let keys: [&str; 13] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"];
+    let mut rt: String = String::new();
+    let mut i: usize = 0;
+    while i < 13 { render(v.map_get(v.root(), keys[i]), &mut rt); rt.push_str("\n"); i = i + 1; }
+    rt.push_str("{param=1}\n");
+    if !str_eq(rt.as_str(), ct()) { return 1i32; }
+    if !str_eq(TypeDoc::of(v.map_get(v.root(), "8")).name(), "()") { return 5i32; }
+    if !str_eq(TypeDoc::of(v.map_get(v.root(), "9")).name(), "(u64, ())") { return 6i32; }
+    if !str_eq(TypeDoc::of(v.map_get(v.root(), "12")).name(), "logos.lang.cmp.Reverse<i32>") { return 7i32; }
+    if !str_eq(TypeDoc::of(v.map_get(v.root(), "7")).name(), "writ_type_doc_compile_eq_run.Pair<u64, i32>") { return 8i32; }
+    if !ct_eq() { return 2i32; }
+    if !writ_equal(v.map_get(v.root(), "3"), v.map_get(v.root(), "0")) { return 3i32; }
+    if writ_equal(v.map_get(v.root(), "3"), v.map_get(v.root(), "w")) { return 4i32; }
+    return 0i32;
+}

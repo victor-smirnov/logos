@@ -43,7 +43,7 @@ unsafe fn chk(c: *mut i64, want: i64, code: i64) -> i64 {
 }
 
 extern fn malloc(n: i64) -> *mut u8;
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let c: *mut i64 = malloc(8) as *mut i64; c[0] = 0i64;
     let mut r: i64 = 0i64;
     a_twofields(c); r = r + chk(c, 2i64, 1i64);
@@ -55,4 +55,4 @@ unsafe fn main() -> i32 {
     g_movedout(c);  r = r + chk(c, 1i64, 7i64);
     h_nofield(c);   r = r + chk(c, 1i64, 8i64);
     return r as i32;
-}
+} }

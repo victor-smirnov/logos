@@ -41,34 +41,36 @@ const JOURNAL: u64 = 7u64;
 
 fn beq(b: &[u8], want: &str) -> bool {
     if b.len() != want.len() { return false; }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < b.len() {
-        if b[i] != str_byte_at(want, i) { return false; }
-        i = i + 1i64;
+        if b[i] != str_byte_at(want, i as i64) { return false; }
+        i = i + 1;
     }
     return true;
 }
 
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let mut s1: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let mut s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
 
     // ── create + fill through the CONCRETE declaration handle ──
-    let mut jc = create_ctr::<typeof(Journal)>(&s1, JOURNAL);
-    jc.insert(1u64, "opened");
-    jc.insert(2u64, "funded");
+    let mut jc = create_ctr::<typeof(Journal)>(&s1, JOURNAL).unwrap();
+    jc.insert(1u64, "opened").unwrap();
+    jc.insert(2u64, "funded").unwrap();
     // Scale: 300 keys with a short VLE value — forces volume-leaf splits.
     let mut k: u64 = 100u64;
     while k < 400u64 {
-        jc.insert(k, "row");
+        jc.insert(k, "row").unwrap();
         k = k + 1u64;
     }
     if jc.size() != 302u64 { return 1i32; }
 
     // ── read through the GENERIC alias PMap<u64, str> ──
     // Resolves to the SAME @hs family (C1 unification), so it opens the very
-    // container the concrete decl created — NOT a fresh/foreign one.
-    let mut jg = open_ctr::<PMap<u64, &str>>(&mut s1, JOURNAL);
+    // container the concrete decl created — NOT a fresh/foreign one. One
+    // writer per container (ADR 0042 E4): the concrete handle goes first.
+    drop(jc);
+    let mut jg = open_ctr::<PMap<u64, &str>>(&mut s1, JOURNAL).unwrap();
     if jg.size() != 302u64 { return 2i32; }
     if !beq(jg.get_or(1u64), "opened") { return 3i32; }
     if !beq(jg.get_or(2u64), "funded") { return 4i32; }
@@ -81,13 +83,15 @@ fn main() -> i32 {
     if bad != 0u64 { return 5i32; }
 
     // ── write through the GENERIC handle; the CONCRETE handle sees it ──
-    jg.insert(3u64, "closed");
+    jg.insert(3u64, "closed").unwrap();
+    if jg.get_or(9999u64).len() != 0 { return 9i32; }
+    drop(jg);
+    let jc = open_ctr::<typeof(Journal)>(&s1, JOURNAL).unwrap();
     if jc.size() != 303u64 { return 6i32; }
     if !beq(jc.get_or(3u64), "closed") { return 7i32; }
 
-    // Miss sentinel = an empty slice, on both handles.
-    if jc.get_or(9999u64).len() != 0i64 { return 8i32; }
-    if jg.get_or(9999u64).len() != 0i64 { return 9i32; }
+    // Miss sentinel = an empty slice, on both handles (jg's checked above).
+    if jc.get_or(9999u64).len() != 0 { return 8i32; }
 
     // seek(n) over the VOLUME family: the &[u8] value view rides the cursor
     // (the cursor holds the adopted leaf, so the borrow runs through self).
@@ -102,6 +106,6 @@ fn main() -> i32 {
     if !clast.valid() || clast.key() != 399u64 { return 14i32; }
     if jc.seek(303u64).valid() { return 15i32; }   // past the end: invalid, no trap
 
-    s1.commit();
+    s1.commit().unwrap();
     return 42i32;
 }

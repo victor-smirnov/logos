@@ -34,7 +34,7 @@ fn main() {
     println!("count {} {}", k(), c.items.len());
     let x = [5i64, 6];
     let base: *const i64 = &x[0];
-    let at = |i: i64| -> i64 { unsafe { *base.add(i) } };
+    let at = |i: usize| -> i64 { unsafe { *base.add(i) } };
     let mut s = String::new();
     let ps: *mut String = &mut s;
     let push = |c: char| unsafe { (*ps).push(c) };

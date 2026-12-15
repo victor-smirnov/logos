@@ -1,0 +1,15 @@
+// Closed squeue row (tier 2): `|| { o = Some(q); }` with a captured `q: &mut i64` and `o: Option<&mut i64>`.
+// `Some(q)` is checked against the expected `Option<&mut i64>`, so `q` is reborrowed (not moved) and the
+// closure is FnMut; the reborrow through its environment lives only for one call and may not reach a capture.
+// rustc 1.98.1: E0521 borrowed data escapes outside of closure.
+package closure_mut_ref_store_into_capture_admitted;
+use logos.std.fmt;
+fn main() -> i32 {
+    let mut x1: i64 = 40;
+    let q: &mut i64 = &mut x1;
+    let mut o: Option<&mut i64> = None;
+    let mut c = || { o = Some(q); };
+    c();
+    match o { Some(r) => { println!("{}", *r); } None => {} }
+    return 0;
+}

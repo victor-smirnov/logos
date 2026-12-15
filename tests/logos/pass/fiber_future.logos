@@ -7,24 +7,25 @@
 
 package fiber_future;
 use logos.lang.mem;
+use logos.lang.alloc;
 
 use logos.lcm.fiber;
 
 fn producer(arg: i64) {
     let slot: *mut FutureSlot<i32> = arg as *mut FutureSlot<i32>;
-    future_complete::<i32>(slot, 42);
+    unsafe { future_complete::<i32>(slot, 42) };
 }
 
 fn consumer(arg: i64) {
     let result_ptr: *mut i32 = arg as *mut i32;
     let slot: *mut FutureSlot<i32> = future_slot_new::<i32>();
     spawn(producer, slot as i64);
-    let val: i32 = future_get::<i32>(slot);
+    let val: i32 = unsafe { future_get::<i32>(slot) };
     unsafe { *result_ptr = val; }
-    unsafe { dealloc(slot as *mut u8); }
+    unsafe { dealloc(slot as *mut u8, Layout::new::<FutureSlot<i32>>()); }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let s: *mut Scheduler = sched_new();
     sched_set_current(s);
 
@@ -36,4 +37,4 @@ unsafe fn main() -> i32 {
 
     if result == 42 { return 42; }
     return result;
-}
+} }

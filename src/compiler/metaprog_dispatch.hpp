@@ -6,7 +6,10 @@
 
 #include <cstddef>
 #include <optional>
+#include <set>
+#include <tuple>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include <logos/writ/compat.hpp>  // writ::Writ (= Own<WritView>)
@@ -44,10 +47,14 @@ struct CompileStats {
         std::string label;
         int64_t     ms;
         int         iter;   // -1 = top-level, 0+ = metaprog iter index
+        bool        count = false;   // `ms` holds a count, not a time
     };
     std::vector<Sample> samples;
     void add(std::string label, int64_t ms, int iter = -1) {
         samples.push_back({std::move(label), ms, iter});
+    }
+    void add_count(std::string label, int64_t n, int iter = -1) {
+        samples.push_back({std::move(label), n, iter, true});
     }
 };
 
@@ -67,7 +74,11 @@ struct MetaprogDispatchOpts {
     // link archives) — copy onto meta_prog.binary_symbols so mlir_gen
     // skips body emission for fns whose pre-baked impl is in those .a
     // files. Empty disables the skip (legacy behaviour).
-    StrSet binary_symbols;
+    SharedStrSet binary_symbols;
+    int opt_level = 0;   // SemaOptions::opt_level: the discovery pass fills the M5 bundle the final pass reuses
+    // Source files whose functions the final pass does not borrow-check (an
+    // emit-module's ast_only files): the round checks them.
+    std::unordered_set<std::string> round_only_files;
     // Optional: when non-null, dispatch records its per-phase timings here.
     CompileStats* stats_out = nullptr;
     // M5: persistent sema cache shared across every sema_lower in this
@@ -93,6 +104,9 @@ struct MetaprogDispatchOpts {
     // disables unit attribution (every fn lands in Common — the pre-arc
     // behaviour, which is why slice 1 changes nothing).
     std::vector<std::string>* ast_unit_key = nullptr;
+    // SemaOptions::ast_home, GROWN here: a doc a handler emits for a
+    // block-local target gets that target's home. Null disables.
+    std::vector<std::string>* ast_home = nullptr;
     // UnitGraph §1.4: WHERE THE ORDER EDGES COME FROM. metacall_sites is a
     // WORKLIST this loop drains — a case-1 site exists only in the round that
     // dispatched it, and the final post-sema program has none. Handing the
@@ -106,6 +120,12 @@ struct MetaprogDispatchOpts {
     // Module id -> the prelude its archived files were resolved in (the
     // archive's `@prelude`). Files compiled in this run use implicit_prelude.
     std::unordered_map<std::string, std::string> module_prelude;
+    // The (ast, item, trigger) targets whose handler has already run. A round
+    // that re-collects every ast (a deferral retry, a re-entered dispatch after
+    // a factory or plan drain) sees the same annotations again; a target fires
+    // ONCE. Caller-owned so it spans every dispatch over the same asts; null =
+    // this call's own set.
+    std::set<std::tuple<size_t, uint32_t, std::string>>* fired_targets = nullptr;
 };
 
 // Run the metaprog discovery loop:

@@ -1,1 +1,1 @@
-aggregate slot `.0`: expected &dyn Shape, got Box<Sq>
+call to 'take' arg 1: expected (Box<dyn Shape>, i64), got (Box<Sq>, i64)

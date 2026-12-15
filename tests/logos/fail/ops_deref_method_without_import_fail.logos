@@ -1,0 +1,4 @@
+// `*b` needs no import, `b.deref()` does: method-call syntax finds a trait's method only with the trait in scope
+// (rustc E0599: no method named `deref` found for struct `Box<i64>` in the current scope).
+package ops_deref_method_without_import_fail;
+fn main() -> i32 { let b = Box::new(5i64); return *b.deref() as i32; }

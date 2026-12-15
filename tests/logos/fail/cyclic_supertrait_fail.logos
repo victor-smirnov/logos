@@ -1,0 +1,5 @@
+// Supertraits forming a cycle (rustc E0391).
+package cyclic_supertrait_fail;
+trait A: B {}
+trait B: A {}
+fn main() -> i32 { 0 }

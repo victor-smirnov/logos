@@ -1,0 +1,6 @@
+sigma 2: 3000 ops, 36649 inserted, 28260 removed, size 8389, 0 mismatches, check 3000/3000, branched twice
+sigma 2: drained, level 0, 0 bad checks
+sigma 4: 3000 ops, 35505 inserted, 29170 removed, size 6335, 0 mismatches, check 3000/3000, branched twice
+sigma 4: drained, level 0, 0 bad checks
+sigma 256: 2000 ops, 24635 inserted, 17878 removed, size 6757, 0 mismatches, check 2000/2000, branched twice
+sigma 256: drained, level 0, 0 bad checks

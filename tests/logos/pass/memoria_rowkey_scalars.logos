@@ -1,0 +1,38 @@
+// ADR 0048 R7.1: RowKey for char, usize and isize — the scalars Canon orders
+// as tuple-key components. Byte order = value order (each pair is printed as
+// its byte comparison), and each value decodes back, alone and in a tuple.
+package test;
+
+use logos.mem.collections.rowkey;
+use logos.mem.collections.vec;
+use logos.mem.fmt;
+use logos.std.fmt;
+
+// -1, 0, 1 as the bytes of a compare b.
+fn cmp_bytes(a: &Vec<u8>, b: &Vec<u8>) -> i32 {
+    let mut i: usize = 0;
+    while i < a.len() && i < b.len() {
+        if a.get(i) < b.get(i) { return -1i32; }
+        if a.get(i) > b.get(i) { return 1i32; }
+        i = i + 1;
+    }
+    if a.len() < b.len() { return -1i32; }
+    if a.len() > b.len() { return 1i32; }
+    return 0i32;
+}
+
+fn main() -> i32 {
+    println!("char a<é {}", cmp_bytes(&row_bytes(&'a'), &row_bytes(&'é')));
+    println!("char €>é {}", cmp_bytes(&row_bytes(&'€'), &row_bytes(&'é')));
+    println!("usize 7<300 {}", cmp_bytes(&row_bytes(&7usize), &row_bytes(&300usize)));
+    println!("isize -5<3 {}", cmp_bytes(&row_bytes(&(-5isize)), &row_bytes(&3isize)));
+    println!("isize -5>-9 {}", cmp_bytes(&row_bytes(&(-5isize)), &row_bytes(&(-9isize))));
+    let c: char = row_of::<char>(row_bytes(&'€').as_slice());
+    let u: usize = row_of::<usize>(row_bytes(&300usize).as_slice());
+    let s: isize = row_of::<isize>(row_bytes(&(-5isize)).as_slice());
+    println!("back {} {} {}", c, u, s);
+    let t: (isize, char) = row_of::<(isize, char)>(row_bytes(&(-9isize, 'z')).as_slice());
+    println!("tuple {} {}", t.0, t.1);
+    println!("tuple order {}", cmp_bytes(&row_bytes(&(-9isize, 'z')), &row_bytes(&(-5isize, 'a'))));
+    return 0i32;
+}

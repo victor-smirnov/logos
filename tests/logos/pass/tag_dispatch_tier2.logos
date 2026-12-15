@@ -31,13 +31,13 @@ trait Checksum {
 }
 
 impl Checksum for Widget {
-    pub unsafe fn checksum(self: *const Widget) -> i32 {
+    unsafe fn checksum(self: *const Widget) -> i32 {
         return self.a + self.b;
     }
 }
 
 impl Checksum for Gadget {
-    pub unsafe fn checksum(self: *const Gadget) -> i32 {
+    unsafe fn checksum(self: *const Gadget) -> i32 {
         return self.x + self.y + self.z;
     }
 }
@@ -46,7 +46,7 @@ unsafe fn dispatch_checksum(tagged_obj: &tagged<DataTypeTagSystem> Checksum) -> 
     return tagged_obj.checksum();
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // Buffer: 256 bytes. Tier-2 tag needs up to 8 bytes before the object.
     let buf: *mut u8 = malloc(256);
 
@@ -85,4 +85,4 @@ unsafe fn main() -> i32 {
 
     free(buf);
     return 0;
-}
+} }

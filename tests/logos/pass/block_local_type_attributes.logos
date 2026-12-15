@@ -1,0 +1,16 @@
+// ATTRIBUTES ON BLOCK-LOCAL TYPES are the module walk's: the local copy goes
+// through the same attribute door (repr, structural flags, type_code) instead
+// of being refused. rustc 1.98.1 accepts the twin (exit 42). That the door
+// RUNS is pinned by fail/block_local_repr_transparent_fail.
+package block_local_type_attributes;
+fn main() -> i32 {
+    #[repr(u8)]
+    enum E { A = 1u8, B = 7u8 }
+    #[repr(transparent)]
+    struct W { v: i64 }
+    let w = W { v: 30 };
+    let e = E::B;
+    let tag: u8 = e as u8;
+    let a: u8 = E::A as u8;
+    return (w.v + (tag as i64) + (a as i64) * 5) as i32;
+}

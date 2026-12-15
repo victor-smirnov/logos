@@ -1,0 +1,12 @@
+// Closed squeue row nested_impl_trait_two_holes_refused (tier 3): `-> (Holder<impl Fn(i64) -> i64>, Holder<impl
+// Fn(i64) -> i64>)` returning two different closures was refused, one hidden type for the whole return type. Each
+// hole is its own opaque type with its own hidden type, as rustc. rustc 1.98.1 --edition 2021: exit 19.
+package nested_impl_trait_two_holes_refused;
+struct Holder<F> { f: F }
+fn mk(k: i64) -> (Holder<impl Fn(i64) -> i64>, Holder<impl Fn(i64) -> i64>) {
+    (Holder { f: move |x: i64| x + k }, Holder { f: move |x: i64| x * k })
+}
+fn main() -> i32 {
+    let (a, b) = mk(3);
+    return ((a.f)(4) + (b.f)(4)) as i32;
+}

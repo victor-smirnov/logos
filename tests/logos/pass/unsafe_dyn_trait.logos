@@ -18,7 +18,7 @@ fn run(r: &dyn Risky) -> i32 {
     return v;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let b = Bomb { val: 77 };
     return run(&b);
-}
+} }

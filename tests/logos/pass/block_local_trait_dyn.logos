@@ -1,0 +1,18 @@
+package block_local_trait_dyn;
+trait Shape { fn n(&self) -> i32; }
+struct A {}
+impl Shape for A { fn n(&self) -> i32 { return 1000; } }
+fn main() -> i32 {
+    let outer = A {}.n();
+    let mut s = 0;
+    if true {
+        trait Shape { fn n(&self) -> i32; }
+        struct B { v: i32 }
+        struct C { v: i32 }
+        impl Shape for B { fn n(&self) -> i32 { return self.v; } }
+        impl Shape for C { fn n(&self) -> i32 { return self.v * 10; } }
+        let xs: Vec<Box<dyn Shape>> = vec![Box::new(B { v: 3 }), Box::new(C { v: 4 })];
+        for x in xs.iter() { s += x.n(); }
+    }
+    return s + outer / 100;
+}

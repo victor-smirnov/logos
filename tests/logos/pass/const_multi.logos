@@ -8,11 +8,11 @@ fn compute(x: i32) -> i32 {
     return x + A;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // A+B+C = 42
     let sum: i32 = A + B + C;
     // verify constants work in function arguments too
     let r: i32 = compute(B);   // 20+10 = 30
     // sum=42 is the answer
     return sum;
-}
+} }

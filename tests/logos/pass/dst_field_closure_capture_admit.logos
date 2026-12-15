@@ -1,0 +1,73 @@
+// A closure captures a custom-DST field as the place (*p).f, as rustc 2021 (squeue
+// dst_field_closure_capture_whole_refused, closure_dyn_receiver_capture_whole_ref_refused, closed): disjoint from a
+// borrow of another field through &mut / an owning Box, the dyn and slice tails, a write, two places at once, an
+// escaping closure over &Dst, a &dyn receiver captured as *q. rustc 1.98.1 --edition 2021 twin: the same stdout, exit 0.
+package dst_field_closure_capture_admit;
+use logos.mem.boxed; use logos.std.fmt;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+impl Drop for D { fn drop(&mut self) { println!("dropD {}", self.k); } }
+struct N { v: i64 }
+impl Drop for N { fn drop(&mut self) { println!("dropN {}", self.v); } }
+struct S<T: ?Sized> { a: i64, n: N, t: T }
+struct M<T: ?Sized> { s: N, u: N, t: T }
+struct P { x: N, y: N }
+struct M2<T: ?Sized> { p: P, t: T }
+struct C<T: ?Sized> { a: i64, b: i64, t: T }
+fn mks(v: i64) -> Box<S<[i64]>> { let b: Box<S<[i64]>> = Box::new(S { a: v, n: N { v: v }, t: [1i64, 2, 3] }); return b; }
+fn mkd(v: i64) -> Box<S<dyn Tr>> { return Box::new(S { a: v, n: N { v: v }, t: D { k: v + 100 } }); }
+fn mkn(v: i64) -> Box<S<[N]>> { let b: Box<S<[N]>> = Box::new(S { a: v, n: N { v: v }, t: [N { v: 7 }, N { v: 8 }] }); return b; }
+fn mmd() -> Box<M<dyn Tr>> { return Box::new(M { s: N { v: 1 }, u: N { v: 2 }, t: D { k: 3 } }); }
+fn mms() -> Box<M<[N]>> { let b: Box<M<[N]>> = Box::new(M { s: N { v: 1 }, u: N { v: 2 }, t: [N { v: 7 }, N { v: 8 }] }); return b; }
+fn mcd() -> Box<C<dyn Tr>> { return Box::new(C { a: 4, b: 5, t: D { k: 3 } }); }
+fn mcs() -> Box<C<[i64]>> { let b: Box<C<[i64]>> = Box::new(C { a: 4, b: 5, t: [1i64, 2, 3] }); return b; }
+// C01
+fn f_c01(p: &mut C<dyn Tr>) -> i64 { let r = &mut p.a; let c = || p.b; *r = 1; return c() + p.a; }
+fn run_c01() -> i32 { let mut q = mcd(); let v = f_c01(&mut *q); return v as i32; }
+// C02
+fn f_c02(p: &mut C<dyn Tr>) -> i64 { let r = &mut p.a; let c = || p.t.get(); *r = 1; return c() + p.a; }
+fn run_c02() -> i32 { let mut q = mcd(); let v = f_c02(&mut *q); return v as i32; }
+// C03
+fn f_c03(p: &mut C<dyn Tr>) -> i64 { let r = &mut p.a; let mut c = || { p.b += 1; }; *r = 1; c(); return p.a + p.b; }
+fn run_c03() -> i32 { let mut q = mcd(); let v = f_c03(&mut *q); return v as i32; }
+// C05
+fn f_c05(p: &mut C<[i64]>) -> i64 { let r = &mut p.a; let c = || p.t[0]; *r = 1; return c() + p.a; }
+fn run_c05() -> i32 { let mut q = mcs(); let v = f_c05(&mut *q); return v as i32; }
+// C07
+fn run_c07() -> i32 { let mut q = mcd(); let r = &mut q.a; let c = || q.b; *r = 1; let v = c() + q.a; return v as i32; }
+// C09
+fn mkc_c09<'a>(s: &'a D) -> Box<dyn Fn() -> i64 + 'a> { let q: &dyn Tr = s; return Box::new(|| -> i64 { return q.get(); }); }
+fn run_c09() -> i32 { let d = D { k: 23 }; let c = mkc_c09(&d); let v = c(); return v as i32; }
+// C10
+fn f_c10(p: &C<dyn Tr>) -> Box<dyn Fn() -> i64 + '_> { return Box::new(|| -> i64 { return p.b; }); }
+fn run_c10() -> i32 { let q = mcd(); let c = f_c10(&*q); let v = c(); return v as i32; }
+// C12
+fn f_c12(p: &mut C<dyn Tr>) -> i64 { let r = &mut p.b; let c = || p.a + p.t.get(); *r = 1; return c() + p.b; }
+fn run_c12() -> i32 { let mut q = mcd(); let v = f_c12(&mut *q); return v as i32; }
+// C13
+fn mkc_c13<'a>(s: &'a D) -> Box<dyn Fn() -> i64 + 'a> { let q: &dyn Tr = s; return Box::new(move || -> i64 { return q.get(); }); }
+fn run_c13() -> i32 { let d = D { k: 23 }; let v = mkc_c13(&d)(); return v as i32; }
+// C14
+fn f_c14(p: &mut C<dyn Tr>) -> i64 { let r = &mut p.a; let mut c = || { p.b = p.t.get(); }; *r = 1; c(); return p.a + p.b; }
+fn run_c14() -> i32 { let mut q = mcd(); let v = f_c14(&mut *q); return v as i32; }
+// C16
+fn run_c16() -> i32 { let mut q = mcd(); let r = &mut q.a; let c = || q.b + q.t.get(); *r = 1; let v = c() + q.a; return v as i32; }
+// C18
+fn f_c18<'a>(p: &'a mut C<dyn Tr>, o: &'a mut C<dyn Tr>) -> i64 { let mut p = p; let c = || p.b; let v = c(); p = o; return v + 0 * p.a; }
+fn run_c18() -> i32 { let mut q = mcd(); let mut w = mcd(); let v = f_c18(&mut *q, &mut *w); return v as i32; }
+fn main() -> i32 {
+    println!("{} {}", "C01", run_c01());
+    println!("{} {}", "C02", run_c02());
+    println!("{} {}", "C03", run_c03());
+    println!("{} {}", "C05", run_c05());
+    println!("{} {}", "C07", run_c07());
+    println!("{} {}", "C09", run_c09());
+    println!("{} {}", "C10", run_c10());
+    println!("{} {}", "C12", run_c12());
+    println!("{} {}", "C13", run_c13());
+    println!("{} {}", "C14", run_c14());
+    println!("{} {}", "C16", run_c16());
+    println!("{} {}", "C18", run_c18());
+    return 0;
+}

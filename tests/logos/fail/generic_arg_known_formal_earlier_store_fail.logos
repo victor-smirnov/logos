@@ -1,0 +1,13 @@
+// `|| { o = same(p, q); }` with `fn same<T>(a: T, b: T) -> T`: the first argument fixes `T`, so the second, `q`, is reborrowed (rustc checks the arguments in order).
+// rustc 1.98.1 --edition 2024: E0521 borrowed data escapes outside of closure. Battery of squeue generic_arg_return_hint_reborrow_admitted.
+package generic_arg_known_formal_earlier_store_fail;
+use logos.std.fmt; use logos.mem.boxed;
+fn same<T>(a: T, b: T) -> T { return b; }
+
+fn main() -> i32 {
+    let mut x: i64 = 1; let q: &mut i64 = &mut x; let mut y: i64 = 5; let mut w: i64 = 0;
+    let mut o: &mut i64 = &mut w;
+    { let mut c = || { let p: &mut i64 = &mut y; o = same(p, q); }; c(); }
+    println!("{}", *o);
+    return 0;
+}

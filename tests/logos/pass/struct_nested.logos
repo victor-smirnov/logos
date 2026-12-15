@@ -6,9 +6,9 @@ struct Outer { x: Inner, y: Inner, }
 fn sum_outer(o: Outer) -> i32 {
     return o.x.a + o.x.b + o.y.a + o.y.b;
 }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let i1: Inner = Inner { a: 10, b: 11 };
     let i2: Inner = Inner { a: 12, b: 9 };
     let o: Outer = Outer { x: i1, y: i2 };
     return sum_outer(o);  // 10+11+12+9 = 42
-}
+} }

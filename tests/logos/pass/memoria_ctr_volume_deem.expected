@@ -1,0 +1,6 @@
+exit: 0
+stdout:
+scan: values 2000 bytes 299000 leaves 180
+ranges: between 10 from 7 upto 3 pairs 11
+signed: values 100
+docs: values 300

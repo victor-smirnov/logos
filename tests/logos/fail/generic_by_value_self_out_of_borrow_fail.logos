@@ -1,0 +1,13 @@
+// Closed squeue generic_by_value_self_moves_out_of_borrow_admits: `t.get()` with `fn get(self)`
+// over `t: &T` (T: Tr, a bound's method) is `T::get(*t)`, a move out of the borrow: rustc E0507 "cannot move
+// out of `*t` which is behind a shared reference". The bound path now takes the probe's last step (one deref
+// unless the self kind reborrows, probe_reborrows_) as the concrete selection does, so the borrow check sees
+// the move. It used to pass `t` itself, compile, and drop `S` twice. Projection and field receivers: logos_28.
+package generic_by_value_self_out_of_borrow_fail;
+use logos.std.fmt;
+trait Tr { fn get(self) -> i64; }
+struct S { n: i64 }
+impl Drop for S { fn drop(&mut self) { println!("drop {}", self.n); } }
+impl Tr for S { fn get(self) -> i64 { self.n } }
+fn via<T: Tr>(t: &T) -> i64 { t.get() }
+fn main() { let s = S { n: 5 }; let v: i64 = via(&s); println!("{}", v); }

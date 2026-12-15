@@ -38,6 +38,8 @@
 //   matches!(e, P [if g])                → match e { P [if g] => true, _ => false }
 //   dbg!(e)                              → { let t = e; eprintln!("[file:line] e = {:?}", t); t }
 //   unreachable!/todo!/unimplemented!(…) → panic!("<fixed message>[: <formatted>]", …)
+//   asm!("tpl", operands…, options(…))  → __logos_asm("<llvm tpl>", "<constraints>", "<shape>",
+//                                            inputs…, &mut outputs…)  (lang item inline_asm)
 //   'a: { B }  (LABELED_BLOCK)           → 'a: loop { break 'a { B } }  (a loop that runs once)
 //   A `loop` statement ending a block whose breaks carry a value is the block's
 //   tail expression (Rust: a block-like expression statement at the end of a
@@ -89,6 +91,7 @@ enum class Origin : int64_t {
     For             = 15,  // `for p in e { B }` (ADR 0030 S10 row 1)
     Try             = 16,  // `e?` (ADR 0030 S10 row 2)
     Comprehension   = 17,  // `[v for x in it]` / `{k: v for …}` / `@[…]` / `@{…}` (ADR 0030 S10 row 3)
+    GuardLet        = 18,  // an `if let` match guard: its chain over `{ GUARD_LET_COMMIT; true }` / `false`
 };
 
 struct Diag {
@@ -126,9 +129,20 @@ public:
     // Q1 row 3, values: the item a bare value name denotes in the body's scope,
     // as `<kind>:<path>` (kind: fn, const, static, ctor, variant), or "".
     void set_value_resolver(std::function<std::string(std::string_view)> f) { val_res_ = std::move(f); }
+    // The dotted `pkg` is a package that holds the type `name` (and no type of its parent is spelt
+    // `pkg`'s last segment): `pkg::S(..)` is the struct's pattern, not the variant `S` of an enum.
+    void set_qual_type_probe(std::function<bool(std::string_view, std::string_view)> f) { qual_type_ = std::move(f); }
     // A name bound OUTSIDE the body being lowered (a parameter; the caller's
     // locals around a fragment).
     void set_local_probe(std::function<bool(std::string_view)> f) { local_ = std::move(f); }
+    // A const's value by name as literal text, `-` first when negative (a range
+    // pattern's `LO ..= HI` bound): an integer, or a float spelled with a `.`.
+    void set_const_bound(std::function<std::optional<std::string>(std::string_view)> f) { const_bound_ = std::move(f); }
+    // A constant integer expression's value (an asm! `const` operand).
+    void set_const_expr(std::function<std::optional<int64_t>(writ::TinyMapView)> f) { const_expr_ = std::move(f); }
+    // Entering (true) and leaving (false) a block: its own items and `use`s
+    // are in scope inside it only, and the resolvers above answer so.
+    void set_block_scope(std::function<void(writ::TinyMapView, bool)> f) { block_scope_ = std::move(f); }
 
 private:
     enum class Ctx { Stmt, Expr };
@@ -178,6 +192,10 @@ private:
     struct Barrier   { size_t depth = 0; bool closure = false; };
     std::vector<LoopScope> loops_;
     std::vector<Barrier>   barriers_;
+    // Inside an item of the body (a nested fn, an impl, a trait): its names
+    // resolve in its own scope, when sema lowers it as an item of its own
+    // (its body passes through here again), not in the enclosing body's.
+    int                    item_depth_ = 0;
     bool                   labeled_body_ = false;   // the next loop node is a LABELED_LOOP's body
     bool                   fragment_ = false;
     std::vector<const void*> valued_loops_;         // loop nodes a break-with-value targets
@@ -196,13 +214,21 @@ private:
                                   std::string_view body, const std::vector<writ::AnyVal>& args,
                                   size_t fmt_pos, bool write_family);
     writ::AnyVal refuse(writ::TinyMapView call, std::string msg);
+    writ::AnyVal asm_expansion(writ::TinyMapView call);
+    // One expression parsed from `text`, a slice of the call's raw argument
+    // text at byte `at`; null after a parse error. `lowered` = through this pass.
+    writ::AnyVal parse_raw_expr(writ::TinyMapView call, std::string_view text, size_t at, bool lowered);
     std::deque<std::shared_ptr<std::string>> arg_texts_;   // the parsed documents view these
     std::deque<writ::Writ>                   arg_docs_;
     std::string                              file_;
     std::function<std::string(std::string_view)> lang_path_;
     std::function<std::string(std::string_view)> type_res_;
     std::function<std::string(std::string_view)> val_res_;
+    std::function<bool(std::string_view, std::string_view)> qual_type_;
+    std::function<void(writ::TinyMapView, bool)> block_scope_;
     std::function<bool(std::string_view)>        local_;
+    std::function<std::optional<std::string>(std::string_view)> const_bound_;
+    std::function<std::optional<int64_t>(writ::TinyMapView)> const_expr_;
 
     writ::Writ        doc_;
     std::vector<Diag> diags_;

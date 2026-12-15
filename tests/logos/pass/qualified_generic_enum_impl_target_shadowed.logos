@@ -1,0 +1,18 @@
+// A QUALIFIED GENERIC ENUM IMPL TARGET WHOSE NAME A HOMONYM HOLDS HERE (ADR 0030
+// Q1): `impl<T> Tr for logos.lang.option.Option<T>` beside this package's own
+// `enum Option<T>`. rustc 1.98.1 twin (std::option::Option) exits 36.
+package qualified_generic_enum_impl_target_shadowed;
+use logos.lang.option;
+enum Option<T> { Nada, Algo(T) }
+trait Tr { fn g(&self) -> i64; }
+impl<T> Tr for Option<T> { fn g(&self) -> i64 { return 3; } }
+impl<T> Tr for logos.lang.option.Option<T> {
+    fn g(&self) -> i64 { match self { logos.lang.option.Option::Some(_) => { return 10; } logos.lang.option.Option::None => { return 20; } } }
+}
+fn by_bound<X: Tr>(x: &X) -> i64 { return x.g(); }
+fn main() -> i32 {
+    let mine: Option<i64> = Option::Algo(1);
+    let theirs: logos.lang.option.Option<i64> = logos.lang.option.Option::Some(5);
+    let none: logos.lang.option.Option<i64> = logos.lang.option.Option::None;
+    return (mine.g() + theirs.g() + by_bound(&none) + by_bound(&mine)) as i32;
+}

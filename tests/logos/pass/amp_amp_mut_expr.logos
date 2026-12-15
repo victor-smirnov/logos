@@ -1,0 +1,39 @@
+// `&&mut v` in expression position is `&(&mut v)`: rustc splits the `&&` token, the
+// grammar matched only `&& v` and refused `&&mut` as a syntax error. Covers both
+// expression copies (operand and no-struct-literal heads of if / match / while),
+// deeper `&&&mut` / `&&&&mut`, and a method call on `&&mut s` reaching the `&mut i32` impl.
+// rustc 1.98.1 --edition 2024 (twin with `std::process::exit`): exit 172.
+package amp_amp_mut_expr;
+trait Tr { fn get(&self) -> i32; }
+impl Tr for i32 { fn get(&self) -> i32 { *self } }
+impl<'a> Tr for &'a mut i32 { fn get(&self) -> i32 { **self + 1000 } }
+fn bump(r: &&mut i32) -> i32 { **r + 1 }
+fn set(r: &mut &mut i32) { **r += 10; }
+fn deep(r: &&&mut i32) -> i32 { ***r }
+fn deeper(r: &&&&mut i32) -> i32 { ****r }
+fn heads() -> i32 {
+    let mut s: i32 = 7;
+    let mut r: i32 = 0;
+    if ***&&&mut s == 7 { r += 1; }
+    match &&mut s { x => { r += **x * 10; } }
+    let mut n = 0;
+    while **&&mut s > 0 && n < 3 { n += 1; s -= 1; }
+    r + n * 100
+}
+fn main() -> i32 {
+    let mut s: i32 = 5;
+    let a = bump(&&mut s);
+    let m = &mut s;
+    let mut mm = m;
+    set(&mut mm);
+    let b = &&mut s;
+    let c = **b;
+    let mut flag = true;
+    if flag && **(&&mut s) == 15 { flag = false; }
+    let d = if !flag { &&mut s } else { &&mut s };
+    let e = **d;
+    let f = deep(&&&mut s) + deeper(&&&&mut s);
+    let g = (&&mut s).get();
+    let r = a + c + e + f + g + heads() + if flag { 100 } else { 0 };
+    return r % 256;
+}

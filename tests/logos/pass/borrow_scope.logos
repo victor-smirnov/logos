@@ -6,11 +6,11 @@ fn inc(c: &mut Counter) -> i32 {
     c.val = c.val + 1;
     return c.val;
 }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut c = Counter { val: 0 };
     // &mut c is a call-site borrow — released after inc() returns
     let a: i32 = inc(&mut c);
     // c available again
     let b: i32 = inc(&mut c);
     return a + b;   // 1 + 2 = 3
-}
+} }

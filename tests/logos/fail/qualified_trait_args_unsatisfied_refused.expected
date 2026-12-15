@@ -1,0 +1,1 @@
+the trait bound `S: Dec<u8>` is not satisfied (E0277)

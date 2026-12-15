@@ -1,0 +1,5 @@
+exit: 4
+stdout:
+["a", "b,c d"] ["d", "b,c", "a"] ["x", "y"] 3 ["a ", "b,c ", "d"] 7
+Lines(Map { iter: SplitInclusive { 0: SplitInternal { start: 0, end: 3, matcher: CharSearcher { haystack: "a\nb", finger: 0, finger_back: 3, needle: '\n', utf8_size: 1, utf8_encoded: [10, 0, 0, 0] }, allow_trailing_empty: false, finished: false } } })
+Split(SplitInternal { start: 0, end: 7, matcher: CharSearcher { haystack: "a b,c d", finger: 0, finger_back: 7, needle: ',', utf8_size: 1, utf8_encoded: [44, 0, 0, 0] }, allow_trailing_empty: true, finished: false })

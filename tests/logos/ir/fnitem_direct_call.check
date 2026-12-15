@@ -1,0 +1,20 @@
+; FileCheck spec for fnitem_direct_call.logos (ADR 0053 R3, D4).
+;
+;   1. main passes the fn item to `apply` as its zero bytes, and to `applyp`
+;      as the item's address (the coercion to a fn pointer).
+;   2. `apply`'s instance over the item takes `[0 x i8]` and calls the item
+;      directly: no call through a pointer.
+;   3. `applyp` still calls through its fn pointer.
+
+; CHECK-LABEL: define {{.*}}i32 @{{(\")?[^(]*applyp[^(]*(\")?}}(ptr
+; CHECK: call i32 %{{[0-9]+}}(i32
+
+; CHECK-LABEL: define {{.*}}i32 @main()
+; CHECK: call i32 @{{(\")?[^(]*apply__g__F[^(]*fnitem_[^(]*(\")?}}([0 x i8] zeroinitializer, i32 5)
+; CHECK: call i32 @{{(\")?[^(]*applyp[^(]*(\")?}}(ptr @{{(\")?[^ ]*add9[^ ]*(\")?}}, i32 1)
+
+; CHECK-LABEL: define {{.*}}i32 @{{(\")?[^(]*apply__g__F[^(]*fnitem_[^(]*(\")?}}([0 x i8]
+; CHECK-NOT: call i32 %
+; CHECK: call i32 @{{(\")?[^(]*add9__f__i32(\")?}}(i32
+; CHECK-NOT: call i32 %
+; CHECK: ret i32

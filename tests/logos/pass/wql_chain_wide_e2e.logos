@@ -124,22 +124,22 @@ fn main() -> i32 {
     let mut i: i64 = 0i64;
     while i < 20i64 { v.push(R { a: i, b: i + 1i64 }); i = i + 1i64; }
     let w = walk(v.as_slice()).unwrap();
-    if w.len() != 10i64 { return 1i32; }           // r0.a in 0..9 reaches r10.a = r0.a + 10 <= 19
-    if w.get(0i64).1 != 11i64 { return 2i32; }
+    if w.len() != 10 { return 1i32; }           // r0.a in 0..9 reaches r10.a = r0.a + 10 <= 19
+    if w.get(0).1 != 11i64 { return 2i32; }
     let t = wide(v.as_slice()).unwrap();
-    if t.len() != 2i64 { return 3i32; }
-    let t1 = t.get(1i64);                            // r = (1, 2)
+    if t.len() != 2 { return 3i32; }
+    let t1 = t.get(1);                            // r = (1, 2)
     if t1.6 != 40i64 || t1.8 != 10i64 || t1.9 != 6i64 { return 4i32; }
     let m = many(v.as_slice()).unwrap();
-    if m.len() != 10i64 { return 5i32; }
+    if m.len() != 10 { return 5i32; }
     let c12 = cols12(v.as_slice()).unwrap();
-    if c12.len() != 3i64 || c12.get(0i64) + c12.get(1i64) + c12.get(2i64) != 9i64 { return 8i32; }
+    if c12.len() != 3 || c12.get(0) + c12.get(1) + c12.get(2) != 9i64 { return 8i32; }
     let rw = relwalk(v.as_slice()).unwrap();
-    if rw.len() != 10i64 { return 6i32; }
+    if rw.len() != 10 { return 6i32; }
     // 1→2→3→4 and 10→11
     let es: [Edge; 4] = [Edge { src: 1i64, dst: 2i64 }, Edge { src: 2i64, dst: 3i64 },
                          Edge { src: 3i64, dst: 4i64 }, Edge { src: 10i64, dst: 11i64 }];
     let r8 = reach8(&es[..], 1i64).unwrap();
-    if r8.len() != 3i64 { return 7i32; }
+    if r8.len() != 3 { return 7i32; }
     return 0i32;
 }

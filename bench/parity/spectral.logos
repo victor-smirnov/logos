@@ -1,6 +1,7 @@
 package b_spectral;
 use logos.lang.math;
 extern fn logos_argc() -> i32;
+extern fn printf(fmt: *const u8, ...) -> i32;
 extern fn logos_argv() -> *const *const u8;
 fn reps() -> i64 {
     unsafe {
@@ -22,8 +23,8 @@ fn a_times_u(u: &[f64; 256], v: &mut [f64; 256], n: i64) {
     let mut i: i64 = 0;
     while i < n {
         let mut sum: f64 = 0.0; let mut j: i64 = 0;
-        while j < n { sum = sum + eval_a(i, j) * u[j]; j = j + 1i64; }
-        v[i] = sum; i = i + 1i64;
+        while j < n { sum = sum + eval_a(i, j) * u[j as usize]; j = j + 1i64; }
+        v[i as usize] = sum; i = i + 1i64;
     }
 }
 // v = A^T * u
@@ -31,8 +32,8 @@ fn at_times_u(u: &[f64; 256], v: &mut [f64; 256], n: i64) {
     let mut i: i64 = 0;
     while i < n {
         let mut sum: f64 = 0.0; let mut j: i64 = 0;
-        while j < n { sum = sum + eval_a(j, i) * u[j]; j = j + 1i64; }
-        v[i] = sum; i = i + 1i64;
+        while j < n { sum = sum + eval_a(j, i) * u[j as usize]; j = j + 1i64; }
+        v[i as usize] = sum; i = i + 1i64;
     }
 }
 fn kernel(r: i64) -> i64 {
@@ -46,10 +47,15 @@ fn kernel(r: i64) -> i64 {
         at_times_u(&t, &mut v, n);
         // copy v back to u (power iteration), perturb by k to defeat hoisting
         let mut i: i64 = 0;
-        while i < n { u[i] = v[i] + ((k & 1i64) as f64) * 0.0; i = i + 1i64; }
+        while i < n { u[i as usize] = v[i as usize] + ((k & 1i64) as f64) * 0.0; i = i + 1i64; }
         acc = acc ^ (v[0] * 1000000.0) as i64;
         k = k + 1i64;
     }
     return acc;
 }
-fn main() -> i32 { return (kernel(reps()) & 1i64) as i32; }
+fn main() -> i32 {
+    let v: i64 = kernel(reps());
+    let f: &str = "%ld\n";
+    unsafe { printf(f.as_ptr(), v); }
+    return 0;
+}

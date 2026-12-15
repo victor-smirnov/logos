@@ -36,8 +36,8 @@ fn main() -> i32 {
     ];
     // Kept groups ordered by s desc: g3 (360), g2 (250).
     let r: Vec<i64> = groups(&xs[..]).unwrap();
-    if r.len() != 2i64 { return 1i32; }
-    if r.get(0i64) != 30001i64 { return 2i32; }
-    if r.get(1i64) != 20002i64 { return 3i32; }
+    if r.len() != 2 { return 1i32; }
+    if r.get(0) != 30001i64 { return 2i32; }
+    if r.get(1) != 20002i64 { return 3i32; }
     return 0i32;
 }

@@ -63,22 +63,22 @@ fn main() -> i32 {
     // r9 keeps ports > 9 (every r_k filters > k on the previous): 10, 12, 40.
     let a: Vec<i64> = match last_chain(&doc)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
-    if a.len() != 3i64 { return 2i32; }
+    if a.len() != 3 { return 2i32; }
     let mut s: i64 = 0i64;
-    let mut i: i64 = 0i64;
-    while i < a.len() { s = s + a.get(i); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < a.len() { s = s + a.get(i); i = i + 1; }
     if s != 62i64 { return 3i32; }
     // wide: one row per port, c0 = port, c9 = port + 9.
     let b: Vec<(i64, i64)> = match wide_rows(&doc)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 4i32; } };
-    if b.len() != 5i64 { return 5i32; }
+    if b.len() != 5 { return 5i32; }
     let mut s0: i64 = 0i64;
     let mut s9: i64 = 0i64;
-    i = 0i64;
+    i = 0;
     while i < b.len() {
         if b.get(i).1 != b.get(i).0 + 9i64 { return 6i32; }
         s0 = s0 + b.get(i).0; s9 = s9 + b.get(i).1;
-        i = i + 1i64;
+        i = i + 1;
     }
     if s0 != 73i64 || s9 != 118i64 { return 7i32; }
     return 0i32;

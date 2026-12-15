@@ -1,0 +1,32 @@
+// A `#[global_allocator]` static an EXPANSION produces (a `metacall` of a `quote_item!`) gets the shims a source
+// static gets (ADR 0056 D3; squeue global_allocator_from_expansion_refused, closed): the blob's doc is
+// walked for a module-level, unguarded one, and the four `__logos_*` shims are emitted in its package. The
+// oracle is the RUN: with the static admitted and no shims the program prints `false` (measured), the
+// default allocator answering. rustc 1.98.1 (the static written directly, as a proc macro would emit it): `true`,
+// exit 3. Guarded / block-local expansions stay refused (fail/global_allocator_from_expansion_guarded_fail);
+// one beside a source static is rustc's "cannot define multiple" (fail/global_allocator_from_expansion_twice_fail).
+package main;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.wstatic;
+use logos.lang.alloc;
+use logos.std.alloc;
+use logos.std.fmt;
+pub static mut N: usize = 0;
+pub struct C;
+unsafe impl GlobalAlloc for C {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 { unsafe { N += 1; System.alloc(l) } }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { unsafe { System.dealloc(p, l) } }
+}
+fn emit_ga() -> QuoteItemBlob {
+    return quote_item! {
+        #[global_allocator]
+        static Q: C = C;
+    };
+}
+metacall emit_ga();
+fn main() -> i32 {
+    let n = unsafe { N };
+    let b = Box::new(1i64);
+    println!("{}", unsafe { N } > n);
+    return 3;
+}

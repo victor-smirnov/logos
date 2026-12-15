@@ -26,9 +26,9 @@
 package sliceref_read_of_local_array_says_dangling;
 fn f<'a>(x: &'a i64, y: &'a i64) -> &'a i64 {
   let mut out: [&'a i64; 1] = [x];
-  out[0u64] = y;
+  out[0] = y;
   let s: &[&'a i64] = &out;
-  return s[0u64];            // THE DEFECT: refused, "dangling reference"
+  return s[0];            // THE DEFECT: refused, "dangling reference"
 }
 fn main() -> i32 { return 0i32; }
 // rustc 1.98.1 --edition 2024 (round 2026-09-15f-rustcaudit, class CONFIRMED): COMPILES and RUNS exit 0. Twin src/compiler/probes/2026-09-15f-rustcaudit/rust/sliceref_read_of_local_array_says_dangling.rs. Audit note: index literals u64->usize.

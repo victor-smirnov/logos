@@ -1,0 +1,86 @@
+// ADR 0033 I5 (User): a one-shot `sum` / `avg` answer does not depend
+// on row order. Expected bits from Python (`float(Fraction(..))` and IEEE doubles),
+// not from Logos.
+//
+// f64 group 0 holds {0.3, 0.2, 0.1} in DESCENDING row order: the old row-order
+// fold answered 0x3fe3333333333333, the canonical order (ascending
+// `f64_data_key`) 0x3fe3333333333334, and avg = that / 3 = 0x3fc999999999999b.
+// Group 1 {+inf, -inf} is the canonical NaN. Every path is asked: the entry
+// `group by` (q_fsum / q_favg), a grouping rel body (q_rsum: a rel column cannot be
+// f64, so it carries `sum > 0.6`, true only for ...334), and a group over a
+// join (q_jsum). The rows go in again permuted; the bits must not move.
+// Integer `avg` is exact: {1, 2^53, 2^53} over i64 and over u64 is
+// 0x4335555555555556; the old f64 running sum answered 0x4335555555555555.
+package deem_agg_order_free_e2e;
+
+use logos.std.wql.wql;
+use logos.std.wql.el;     // ElError
+use logos.lang.result;
+use logos.lang.num.float;
+use logos.mem.collections.vec;
+
+struct S { pub g: i64, pub x: f64 }
+struct G { pub g: i64 }
+struct I { pub g: i64, pub v: i64 }
+struct U { pub g: i64, pub v: u64 }
+
+pub deem q_fsum(ss: &[S]) { from ss s group by s.g aggregate a = sum(s.x) select a : f64 }
+pub deem q_favg(ss: &[S]) { from ss s group by s.g aggregate a = avg(s.x) select a : f64 }
+pub deem q_rsum(ss: &[S]) {
+    rel t(g: i64, big: bool) {
+        from ss s group by s.g aggregate a = sum(s.x) select (key, a > 0.6);
+    }
+    from t r where r.g == 0 select r.big : bool
+}
+pub deem q_jsum(gs: &[G], ss: &[S]) { from gs k join ss s on s.g == k.g group by s.g aggregate a = sum(s.x) select a : f64 }
+pub deem q_iavg(is: &[I]) { from is r group by r.g aggregate a = avg(r.v) select a : f64 }
+pub deem q_uavg(us: &[U]) { from us r group by r.g aggregate a = avg(r.v) select a : f64 }
+
+fn inf(neg: bool) -> f64 { if neg { return f64_from_bits(0xFFF0000000000000u64); } return f64_from_bits(0x7FF0000000000000u64); }
+
+// `perm` false: group 0 in descending order; true: the same multiset permuted
+fn rows(perm: bool) -> Vec<S> {
+    let mut v: Vec<S> = Vec::<S>::new();
+    if perm {
+        v.push(S { g: 0i64, x: 0.2f64 }); v.push(S { g: 1i64, x: inf(true) });
+        v.push(S { g: 0i64, x: 0.1f64 }); v.push(S { g: 0i64, x: 0.3f64 }); v.push(S { g: 1i64, x: inf(false) });
+    } else {
+        v.push(S { g: 0i64, x: 0.3f64 }); v.push(S { g: 0i64, x: 0.2f64 }); v.push(S { g: 1i64, x: inf(false) });
+        v.push(S { g: 0i64, x: 0.1f64 }); v.push(S { g: 1i64, x: inf(true) });
+    }
+    return v;
+}
+
+fn bits_ok(r: Result<Vec<f64>, ElError>, b0: u64, b1: u64) -> bool {
+    match r {
+        Result::Ok(v) => { return v.len() == 2 && f64_to_bits(v.get(0)) == b0 && f64_to_bits(v.get(1)) == b1; }
+        Result::Err(_e) => { return false; }
+    }
+}
+
+fn main() -> i32 {
+    let mut gs: Vec<G> = Vec::<G>::new();
+    gs.push(G { g: 0i64 }); gs.push(G { g: 1i64 });
+    let mut k: i64 = 0i64;
+    while k < 2i64 {
+        let ss: Vec<S> = rows(k == 1i64);
+        let c: i32 = (k as i32) * 10i32;
+        if !bits_ok(q_fsum(ss.as_slice()), 0x3fe3333333333334u64, 0x7ff8000000000000u64) { return 1i32 + c; }
+        if !bits_ok(q_favg(ss.as_slice()), 0x3fc999999999999bu64, 0x7ff8000000000000u64) { return 2i32 + c; }
+        match q_rsum(ss.as_slice()) {
+            Result::Ok(v) => { if v.len() != 1 || !v.get(0) { return 3i32 + c; } }
+            Result::Err(_e) => { return 5i32 + c; }
+        }
+        if !bits_ok(q_jsum(gs.as_slice(), ss.as_slice()), 0x3fe3333333333334u64, 0x7ff8000000000000u64) { return 4i32 + c; }
+        k = k + 1i64;
+    }
+    let mut is: Vec<I> = Vec::<I>::new();
+    is.push(I { g: 0i64, v: 1i64 }); is.push(I { g: 0i64, v: 9007199254740992i64 }); is.push(I { g: 0i64, v: 9007199254740992i64 });
+    is.push(I { g: 1i64, v: -7i64 }); is.push(I { g: 1i64, v: 0i64 });
+    if !bits_ok(q_iavg(is.as_slice()), 0x4335555555555556u64, 0xc00c000000000000u64) { return 30i32; }
+    let mut us: Vec<U> = Vec::<U>::new();
+    us.push(U { g: 0i64, v: 9007199254740992u64 }); us.push(U { g: 0i64, v: 9007199254740992u64 }); us.push(U { g: 0i64, v: 1u64 });
+    us.push(U { g: 1i64, v: 18446744073709551615u64 }); us.push(U { g: 1i64, v: 18446744073709551615u64 });
+    if !bits_ok(q_uavg(us.as_slice()), 0x4335555555555556u64, 0x43f0000000000000u64) { return 31i32; }
+    return 0i32;
+}

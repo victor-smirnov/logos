@@ -1,0 +1,15 @@
+// Formerly fail/mono_trap_stub_final_round_fail (#120): `a.and::<i64>(b)` bound the
+// method-level parameter to the enum's slot, mono demoted `main` to a trap stub,
+// and the final-round check (mlir_gen_impl.hpp trap_demotion_check) refused it.
+// Since c16bc0f9d the enum path's turbofish names `and`'s own `U`, so the program
+// is the valid Rust it always was. rustc 1.98.1 --edition 2024: prints v=2, exit 0.
+// The refusal keeps a fail fixture with a new witness (same name); admit twin
+// pass/mono_trap_stub_final_round_ctl.
+package monotrap;
+use logos.std.fmt;
+fn main() -> i32 {
+    let a: Option<i64> = Option::Some(1i64);
+    let b: Option<i64> = Option::Some(2i64);
+    let c: Option<i64> = a.and::<i64>(b);
+    match c { Option::Some(v) => { println!("v={}", v); }, Option::None => { println!("none"); } }
+    return 0i32; }

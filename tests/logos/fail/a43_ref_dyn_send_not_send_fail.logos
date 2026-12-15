@@ -1,0 +1,8 @@
+// ADR 0043 R1: `&(dyn Sp + Send)` is Send only if the object is Sync (Rust: `&T: Send` iff `T: Sync`).
+package t;
+use logos.std.fmt;
+trait Sp { fn v(&self) -> i64; }
+struct A { x: i64 }
+impl Sp for A { fn v(&self) -> i64 { return self.x; } }
+fn need<T: Send>(t: T) -> T { return t; }
+fn main() { let a = A { x: 5 }; let r: &(dyn Sp + Send) = &a; println!("{}", need(r).v()); }

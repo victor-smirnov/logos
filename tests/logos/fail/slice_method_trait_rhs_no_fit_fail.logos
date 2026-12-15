@@ -1,0 +1,7 @@
+// `&[i64]` with `Q<&[T]>` and `Q<[T; N]>` impls, called with `&i64`: no impl's Rhs fits (rustc E0277).
+package slice_method_trait_rhs_no_fit_fail;
+use logos.lang.cmp;
+trait Q<R: ?Sized> { fn q(&self, o: &R) -> bool; }
+impl<'a, T> Q<&'a [T]> for &'a [T] { fn q(&self, o: &&'a [T]) -> bool { return self.len() == o.len(); } }
+impl<'a, T, const N: usize> Q<[T; N]> for &'a [T] { fn q(&self, o: &[T; N]) -> bool { return self.len() == N; } }
+fn main() -> i32 { let x = [1i64, 2]; let s: &[i64] = &x; if s.q(&5i64) { return 1; } return 0; }

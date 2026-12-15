@@ -1,0 +1,144 @@
+// THE ONE-ROW RELATION AS A CIRCUIT SOURCE (ADR 0033 D1; ADR 0016 §5).
+//
+// A FROM-less `select` reads `__unit`, the one-row relation
+// (crewrite::core_desugar_facts). Two programs reach it:
+//   facts  a rel holding a constant row (`rel c(x) { select (1i64); }`)
+//   far    a constant filter over a recursive rel: the demand rewrite seeds
+//          the adorned copy's magic rel `__m_path__b0` with `(1)`, a
+//          FROM-less rule
+//   one    a FROM-less select itself: the only source is `__unit`
+//   farm   `far` through a MAPPING: the rules fuse into the query, so the
+//          mapping is maintained by the query's circuit
+// `__unit` has no caller-side delta: the circuit feeds its row at the first
+// Ok tick. Before, it read as a source named "" and the circuit did not
+// compile.
+//
+// ── THE ANSWERS, BY HAND ──────────────────────────────────────────────────
+// tick 1 retracts the absent edge 9→9: RetractAbsent, the state unchanged —
+// the unit row stays unread too, so tick 2 still starts every program.
+// tick 2 {1→2, 2→3}; tick 3 {3→4, 5→1}; tick 4 retracts 2→3.
+//   facts (edges out of 1, their targets): t2 {2}  t3 {2}  t4 {2}
+//   far   (nodes reached from 1):          t2 {2, 3}  t3 {2, 3, 4}  t4 {2}
+//   farm  = far at every tick
+//   one   reads no parameter, so no delta can refuse it: t1 {1}, delta +1; later {1}, delta empty
+// The batch fn (an independent engine) is the oracle at every tick too.
+//
+// EXIT CODES: 10-19 facts, 20-29 far, 30-39 farm, 40-49 one; tick t adds t.
+package test;
+
+use logos.std.wql.wql;
+use logos.std.wql.mapping_item;
+use logos.std.wql.el;
+use logos.std.fmt;
+use logos.lang.result;
+use logos.mem.collections.vec;
+use logos.mem.collections.zset;
+
+struct E { pub a: i64, pub b: i64 }
+
+pub deem facts(es: &[E]) {
+    rel c(x: i64) { select (1i64); }
+    from c q join es e on q.x == e.a select (e.b)
+}
+pub deem far(es: &[E]) {
+    rel path(a: i64, b: i64) {
+        from es e select (e.a, e.b);
+        from path p join es e on p.b == e.a select (p.a, e.b);
+    }
+    from path p where p.a == 1i64 select (p.b)
+}
+pub deem one(es: &[E]) { select (1i64) }
+pub mapping Reach(es: &[E]) {
+    pub rel path(a: i64, b: i64) {
+        from es e select (e.a, e.b);
+        from path p join es e on p.b == e.a select (p.a, e.b);
+    }
+}
+pub deem farm(w: Reach) { from path p where p.a == 1i64 select (p.b) }
+
+fn alive(t: i64) -> Vec<E> {
+    let mut v: Vec<E> = Vec::<E>::new();
+    if t < 2i64 { return v; }
+    v.push(E { a: 1i64, b: 2i64 });
+    if t < 4i64 { v.push(E { a: 2i64, b: 3i64 }); }
+    if t >= 3i64 { v.push(E { a: 3i64, b: 4i64 }); v.push(E { a: 5i64, b: 1i64 }); }
+    return v;
+}
+fn delta(t: i64) -> Vec<(E, i64)> {
+    let mut v: Vec<(E, i64)> = Vec::<(E, i64)>::new();
+    if t == 1i64 { v.push((E { a: 9i64, b: 9i64 }, -1i64)); }
+    if t == 2i64 { v.push((E { a: 1i64, b: 2i64 }, 1i64)); v.push((E { a: 2i64, b: 3i64 }, 1i64)); }
+    if t == 3i64 { v.push((E { a: 3i64, b: 4i64 }, 1i64)); v.push((E { a: 5i64, b: 1i64 }, 1i64)); }
+    if t == 4i64 { v.push((E { a: 2i64, b: 3i64 }, -1i64)); }
+    return v;
+}
+// the hand sets: facts, far (= farm)
+fn hand_facts(t: i64) -> Vec<i64> { let mut v: Vec<i64> = Vec::<i64>::new(); if t >= 2i64 { v.push(2i64); } return v; }
+fn hand_far(t: i64) -> Vec<i64> {
+    let mut v: Vec<i64> = Vec::<i64>::new();
+    if t >= 2i64 { v.push(2i64); }
+    if t == 2i64 || t == 3i64 { v.push(3i64); }
+    if t == 3i64 { v.push(4i64); }
+    return v;
+}
+fn zs(v: &Vec<i64>) -> ZSet<i64> {
+    let mut z: ZSet<i64> = ZSet::new();
+    let mut i: usize = 0;
+    while i < v.len() { z.insert(v.get(i), 1i64); i = i + 1; }
+    return z;
+}
+// a snapshot as a set: every row at weight >= 1, exactly the hand rows
+fn is_set(z: &ZSet<i64>, h: &Vec<i64>) -> bool {
+    if z.len() != h.len() { return false; }
+    let mut i: usize = 0;
+    while i < h.len() { if z.weight(&h.get(i)) < 1i64 { return false; } i = i + 1; }
+    return true;
+}
+
+fn main() -> i32 {
+    let mut cf: FactsCircuit = FactsCircuit::new();
+    let mut cr: FarCircuit = FarCircuit::new();
+    let mut cm: FarmCircuit = FarmCircuit::new();
+    let mut co: OneCircuit = OneCircuit::new();
+    let mut t: i64 = 1i64;
+    while t <= 4i64 {
+        let tc: i32 = t as i32;
+        let d: Vec<(E, i64)> = delta(t);
+        let mut df: FactsDeltaIn = FactsDeltaIn::new();
+        let mut dr: FarDeltaIn = FarDeltaIn::new();
+        let mut dm: FarmDeltaIn = FarmDeltaIn::new();
+        let dn: OneDeltaIn = OneDeltaIn::new();
+        let mut i: usize = 0;
+        while i < d.len() {
+            let e: &(E, i64) = d.borrow(i);
+            df.es.insert(facts_row_es(&e.0), e.1);
+            dr.es.insert(far_row_es(&e.0), e.1);
+            dm.w.insert(farm_row_w(&e.0), e.1);
+            i = i + 1;
+        }
+        let rf: bool = match cf.step(&df) { Result::Ok(_o) => { true } Result::Err(_e) => { false } };
+        let rr: bool = match cr.step(&dr) { Result::Ok(_o) => { true } Result::Err(_e) => { false } };
+        let rm: bool = match cm.step(&dm) { Result::Ok(_o) => { true } Result::Err(_e) => { false } };
+        let on: i64 = match co.step(&dn) { Result::Ok(o) => { o.len() as i64 } Result::Err(_e) => { -1i64 } };
+        // tick 1 is the refused one, and only tick 1
+        if rf != (t != 1i64) { println!("facts: tick {} ok={}", t, rf); return 10i32 + tc; }
+        if rr != (t != 1i64) { println!("far: tick {} ok={}", t, rr); return 20i32 + tc; }
+        if rm != (t != 1i64) { println!("farm: tick {} ok={}", t, rm); return 30i32 + tc; }
+
+        if on != (if t == 1i64 { 1i64 } else { 0i64 }) { println!("one: tick {} delta {}", t, on); return 40i32 + tc; }
+        if co.snapshot().len() != 1 { return 45i32 + tc; }
+        let es: Vec<E> = alive(t);
+        let bf: Vec<i64> = match facts(es.as_slice()) { Result::Ok(v) => { v } Result::Err(_e) => { return 19i32; } };
+        let br: Vec<i64> = match far(es.as_slice()) { Result::Ok(v) => { v } Result::Err(_e) => { return 29i32; } };
+        let bm: Vec<i64> = match farm(es.as_slice()) { Result::Ok(v) => { v } Result::Err(_e) => { return 39i32; } };
+        if !cf.snapshot().eq_zset(&zs(&bf)) { println!("facts: tick {}: the circuit is not the batch", t); return 15i32 + tc; }
+        if !cr.snapshot().eq_zset(&zs(&br)) { println!("far: tick {}: the circuit is not the batch", t); return 25i32 + tc; }
+        if !cm.snapshot().eq_zset(&zs(&bm)) { println!("farm: tick {}: the circuit is not the batch", t); return 35i32 + tc; }
+        if !is_set(cf.snapshot(), &hand_facts(t)) { println!("facts: tick {}: not the hand set", t); return 10i32; }
+        if !is_set(cr.snapshot(), &hand_far(t)) { println!("far: tick {}: not the hand set", t); return 20i32; }
+        if !is_set(cm.snapshot(), &hand_far(t)) { println!("farm: tick {}: not the hand set", t); return 30i32; }
+        t = t + 1i64;
+    }
+    println!("unit source ok");
+    return 0i32;
+}

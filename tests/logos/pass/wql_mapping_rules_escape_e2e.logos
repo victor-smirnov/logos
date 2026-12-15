@@ -50,22 +50,22 @@ fn main() -> i32 {
     // ── §A the backslash survives the splice as one byte ───────────────────
     let bs: Vec<i64> = match s_bs(&doc)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 13i32; } };
-    if bs.len() != 1i64 { return 14i32; }
-    if bs.get(0i64) == 0i64 { return 15i32; }
+    if bs.len() != 1 { return 14i32; }
+    if bs.get(0) == 0i64 { return 15i32; }
 
     // ── §B the plain quote case ────────────────────────────────────────────
     let st: Vec<i64> = match s_pg(&doc)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 3i32; } };
-    if st.len() != 1i64 { return 4i32; }
+    if st.len() != 1 { return 4i32; }
     // hand-derived: only `db` carries `engine == "pg"`, and the owner projected
     // by `select e.parent` is that node's OWN handle, never the reserved
     // non-handle 0 that the virtual root edge uses
-    // (`stdlib/mem/wql/writ_graph.logos`). MEASURED: a `!= 0` here was the first
+    // (`stdlib/mem/core/wql/writ_graph.logos`). MEASURED: a `!= 0` here was the first
     // spelling of this line and it FAILED at exit 12 when written as `== 0`, so
     // the assertion is reading a real projected word and not a default.
-    if st.get(0i64) == 0i64 { return 12i32; }
+    if st.get(0) == 0i64 { return 12i32; }
     // the two owners are different nodes
-    if st.get(0i64) == bs.get(0i64) { return 16i32; }
+    if st.get(0) == bs.get(0) { return 16i32; }
 
     return 0i32;
 }

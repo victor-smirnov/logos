@@ -60,63 +60,60 @@
     {
       "id": "expr.closure.env-capture-binding",
       "domain": "expr",
-      "title": "A capturing closure binds captures from an environment record",
-      "statement": "A capturing closure is a {fn_ptr, env_ptr} value; the body receives env_ptr as a hidden leading parameter and each capture is bound from env field i+1 (env field 0 reserved for drop glue). Aggregate (struct/array/tuple/enum/dyn) captures are stored/bound by pointer; scalar captures are stored by value and re-allocated locally in the body.",
+      "title": "A closure body binds its captures from `self`'s fields",
+      "statement": "A closure body receives the closure value as `self` (by reference for `Fn` / `FnMut`, by value for `FnOnce`); each capture is a field projection of `self`, through the reference for a by-reference field. A by-value capture the body mutates is the field itself, so its state persists in the closure value across calls and a copy of the closure has its own.",
       "evidence": [
-        "src/compiler/mlir_gen_dyn.cpp#L1843-L1849",
-        "src/compiler/mlir_gen_dyn.cpp#L1957-L2048",
-        "src/compiler/mlir_gen_dyn.cpp#L2216-L2228"
+        "src/compiler/mlir_gen_dyn.cpp (MLIRGenImpl::gen_closure)"
       ]
     },
     {
       "id": "borrow.closure.move-owns-non-move-borrows",
       "domain": "borrow",
       "title": "move closure owns by-value captures; non-move closure borrows",
-      "statement": "A non-`move` closure captures by reference (env stores a pointer/borrow of the outer variable; mutations escape to the outer variable). A `move` closure transfers ownership of each by-value capture into the env: an owned droppable capture is dropped by the closure's env drop glue and NOT by the original scope (exactly one owner). `&dyn` handle captures remain borrows even under `move` (a dyn value-fat-pair is a borrowed handle, not owned storage).",
+      "statement": "A non-`move` closure captures by reference (its field is a `&T` / `&mut T` of the outer place; mutations reach the outer variable). A `move` closure moves each by-value capture into its own field: an owned droppable capture is dropped by the closure's drop glue and NOT by the original scope (exactly one owner). A captured `&dyn` handle stays a borrow even under `move` (the handle is copied, not the object).",
       "evidence": [
-        "src/compiler/mlir_gen_dyn.cpp#L1791-L1832",
-        "src/compiler/mlir_gen_dyn.cpp#L2117-L2147"
+        "src/compiler/mlir_gen_dyn.cpp (MLIRGenImpl::gen_closure)"
       ]
     },
     {
       "id": "borrow.closure.mut-scalar-fnmut-state",
       "domain": "borrow",
-      "title": "Mutated scalar capture: move owns a persistent copy, non-move escapes",
-      "statement": "For a mutated scalar (let-bound) capture: a `move` closure stores a value copy in the env and reads/writes through the env field (the mutation persists across calls as FnMut state and never touches the outer variable, which is Copy so needs no drop); a non-`move` closure stores the outer variable's address so mutations escape to the outer variable.",
+      "title": "Mutated scalar capture: move owns its state, non-move borrows the variable",
+      "statement": "For a mutated scalar capture: a `move` closure holds the value in its own field and mutates the field (the state persists across calls in the closure value, never touches the outer variable, and a copy of the closure starts from the copied state); a non-`move` closure holds a `&mut` field to the outer variable, so the closure is not Copy and mutations reach the outer variable.",
       "evidence": [
-        "src/compiler/mlir_gen_dyn.cpp#L1780-L1800",
-        "src/compiler/mlir_gen_dyn.cpp#L2026-L2040"
+        "src/compiler/mlir_gen_dyn.cpp (MLIRGenImpl::gen_closure)",
+        "include/logos/compiler/lir_view.hpp (closure_capture_field_repr)"
       ]
     },
     {
       "id": "borrow.closure.disjoint-field-capture",
       "domain": "borrow",
       "title": "RFC-2229 disjoint closure capture of a struct field path",
-      "statement": "A closure captures the narrowest field path it uses rather than the whole variable (RFC-2229). For an escaping `move` closure a narrow capture owns only the leaf FIELD value inline (the field's Drop runs via env glue; the original root still drops the rest); a non-escaping narrow capture borrows the whole root by pointer. The captured path is the LCA-widening of all uses, so the body only reads the captured leaf.",
+      "statement": "A closure captures the places it uses rather than the whole variable (RFC-2229, rustc's min-captures): one capture per place, a place under a captured one covered by it, a place over captured ones replacing them. A by-value place is its own field (moving only `p.x`; the rest of `p` drops at its scope end), a by-reference place a `&` / `&mut` field to it, so disjoint sibling borrows and moves are admitted while the closure lives and overlapping ones refused.",
       "evidence": [
-        "src/compiler/mlir_gen_dyn.cpp#L1833-L1841",
-        "src/compiler/mlir_gen_dyn.cpp#L1978-L2007",
-        "src/compiler/mlir_gen_dyn.cpp#L2140-L2146"
+        "src/compiler/sema_expr.cpp (add_capture_path)",
+        "src/compiler/mlir_gen_dyn.cpp (MLIRGenImpl::gen_closure)"
       ]
     },
     {
       "id": "region.closure.escaping-env-heap-allocated",
       "domain": "region",
-      "title": "Escaping (boxed) closure heap-allocates its environment",
-      "statement": "A closure that escapes its defining frame (e.g. boxed as `Box<dyn Fn>`) and has captures must heap-allocate its env so the {fn, env_ptr} value outlives the frame; a non-escaping closure with captures uses a stack env; a capture-less closure uses a null env pointer (its drop is a no-op).",
+      "title": "A closure leaving its frame carries its captures by value",
+      "statement": "A closure is a value of its capture struct, so returning it, storing it in a struct, `Vec`, `Option` or array, or boxing it carries its captures with it; nothing it holds by value lives in the creating frame, and no closure allocates. A by-reference capture is a borrow the borrow checker holds to the closure value's lifetime (`borrow.closure.capture-by-ref-loan`), so a closure borrowing a local cannot leave the local's frame. `Box<F>` allocates one block for the struct, none when it is zero-sized. The id is historical.",
       "evidence": [
-        "src/compiler/mlir_gen_dyn.cpp#L2081-L2115"
+        "src/compiler/mlir_gen_dyn.cpp (MLIRGenImpl::gen_closure)",
+        "stdlib/mem/core/boxed/boxed.logos (box_new)"
       ],
       "testability": "untestable"
     },
     {
       "id": "expr.closure.uniform-drop-glue-slot",
       "domain": "expr",
-      "title": "Closure env carries a uniform drop-glue slot",
-      "statement": "Every closure env reserves field 0 for a `drop_glue: ptr` slot for a uniform drop protocol; the slot holds the address of generated drop glue when the closure owns droppable captures or has a heap env (which must be freed), otherwise null (drop is a no-op).",
+      "title": "A closure carries no drop-glue slot",
+      "statement": "A closure's struct holds only its capture fields: no drop-glue or function-pointer slot. Its drop is its type's drop glue (`type.drop.closure-value-not-auto-dropped`), keyed per closure type, so a vtable's `drop_in_place` for a closure implementor drops that closure's fields. The id is historical.",
       "evidence": [
-        "src/compiler/mlir_gen_dyn.cpp#L1843-L1849",
-        "src/compiler/mlir_gen_dyn.cpp#L2117-L2165"
+        "src/compiler/mlir_gen_stmt.cpp (MLIRGenImpl::gen_drop_value)",
+        "src/compiler/mlir_gen_dyn.cpp (MLIRGenImpl::fn_trait_shim_)"
       ],
       "testability": "untestable"
     },

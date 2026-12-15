@@ -1,0 +1,16 @@
+// `id<'a, T: ?Sized>(x: &'a T) -> &'a T` at `T = str` returns the argument's
+// region: the result cannot outlive the String (rustc E0597). The refusing
+// twin of pass/generic_clone_at_fat_borrow (#731).
+package ref_tv_id_str_outlives_owner;
+use logos.mem.string;
+
+fn id<'a, T: ?Sized>(x: &'a T) -> &'a T { return x; }
+
+fn main() -> i32 {
+    let s2: &str;
+    {
+        let t: String = String::from("hello");
+        s2 = id(t.as_str());
+    }
+    return s2.len() as i32;
+}

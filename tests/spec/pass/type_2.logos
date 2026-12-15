@@ -27,8 +27,8 @@ fn apply_impl(f: impl Fn(i64) -> i64, x: i64) -> i64 { return f(x); }
 // fn-pointer-typed parameter (bare function pointer type)
 fn run_fp(f: fn(i64) -> i64, x: i64) -> i64 { return f(x); }
 
-// closure-typed parameter
-fn run_closure(f: |i64| -> i64, x: i64) -> i64 { return f(x); }
+// Fn-bounded impl parameter taking a closure literal
+fn run_closure(f: impl Fn(i64) -> i64, x: i64) -> i64 { return f(x); }
 
 // dyn trait object parameter (fat pointer)
 fn via_dyn(s: &dyn Speak) -> i64 { return s.val(); }
@@ -36,8 +36,8 @@ fn via_dyn(s: &dyn Speak) -> i64 { return s.val(); }
 // slice-ref parameter (fat pointer: ptr + len)
 fn sum_slice(xs: &[i64]) -> i64 {
     let mut acc: i64 = 0i64;
-    let mut i: i64 = 0i64;
-    while i < xs.len() { acc = acc + xs[i]; i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < xs.len() { acc = acc + xs[i]; i = i + 1; }
     return acc;
 }
 
@@ -80,7 +80,7 @@ fn main() -> i64 {
     // size; here the const NSZ folds to 3.
     {
         let a: [i64; metacall { NSZ }] = [7i64, 8i64, 9i64];
-        if a.len() != 3i64 { return 2; }
+        if a.len() != 3 { return 2; }
         if a[2] != 9i64 { return 3; }
     }
 
@@ -89,8 +89,8 @@ fn main() -> i64 {
     // The size-bearing array form `[T; N]` is tried first, so a sized array stays
     // sized — Box<[i64;3]> coerces to the unsized Box<[i64]>.
     {
-        let b: Box<[i64]> = box_new::<[i64; 3]>([4i64, 5i64, 6i64]) as Box<[i64]>;
-        if b.len() != 3i64 { return 4; }
+        let b: Box<[i64]> = Box::<[i64; 3]>::new([4i64, 5i64, 6i64]) as Box<[i64]>;
+        if b.len() != 3 { return 4; }
         if b[0] != 4i64 { return 5; }
     }
 
@@ -109,7 +109,7 @@ fn main() -> i64 {
     // `pkg.path.Type` (dotted); the last segment is the type.
     {
         let s: logos.mem.string.String = String::new();
-        if s.len() != 0i64 { return 7; }
+        if s.len() != 0 { return 7; }
     }
 
     // @rule type.generic.instantiation

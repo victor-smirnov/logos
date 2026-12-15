@@ -1,0 +1,14 @@
+package block_local_trait;
+trait Area { fn area(&self) -> i32; }
+struct Sq { s: i32 }
+impl Area for Sq { fn area(&self) -> i32 { return self.s * self.s; } }
+fn total<T: Area>(x: &T) -> i32 { return x.area(); }
+fn main() -> i32 {
+    trait Area { fn area(&self) -> i32; fn twice(&self) -> i32 { return self.area() * 2; } }
+    struct R { w: i32, h: i32 }
+    impl Area for R { fn area(&self) -> i32 { return self.w * self.h; } }
+    fn sum<T: Area>(a: &T, b: &T) -> i32 { return a.area() + b.twice(); }
+    let r = R { w: 2, h: 3 };
+    let q = R { w: 1, h: 1 };
+    return sum(&r, &q) + total(&Sq { s: 5 }) + r.twice();
+}

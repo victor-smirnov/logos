@@ -1,0 +1,9 @@
+// A byte-string pattern is a `&[u8; N]`: it does not match an array value (rustc E0308).
+package byte_string_pattern_array_value;
+fn main() -> i32 {
+    let a: [u8; 2] = *b"ab";
+    match a {
+        b"ab" => { return 1; }
+        _ => { return 0; }
+    }
+}

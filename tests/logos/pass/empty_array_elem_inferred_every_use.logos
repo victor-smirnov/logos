@@ -1,0 +1,23 @@
+// Neighbours of pass/empty_array_elem_from_later_use_refused: the element variable of `[]` is solved by every kind of
+// later use — the unsizing coercion `&[?T; 0]` -> `&[i64]` at a call, a call's parameter type, a method's argument
+// after an unrelated `len()`, a `let` annotation of another binding, an array annotation. `sum(&a)` read garbage
+// (rc 139) before. rustc 1.98.1 --edition 2024 (`Vec::from([])` for vec_from_arr): exit 130.
+package empty_array_elem_inferred_every_use;
+use logos.mem.collections.vec;
+use logos.mem.string;
+fn sum(s: &[i64]) -> i64 { let mut t = 0i64; for x in s { t = t + *x; } return t; }
+fn first(v: Vec<u16>) -> usize { return v.len() + 3; }
+fn main() -> i32 {
+    let a = [];
+    let s = sum(&a);
+let b = vec_from_arr([]);
+    let f = first(b);
+let mut c = vec_from_arr([]);
+    let n = c.len();
+    c.push(String::from("xyz"));
+let d = vec_from_arr([]);
+    let e: Vec<u8> = d;
+    let z = [];
+    let w: [i32; 0] = z;
+    return (s as usize + f * 10 + (n + c[0].len()) * 100 + e.len() + w.len()) as i32 - 200;
+}

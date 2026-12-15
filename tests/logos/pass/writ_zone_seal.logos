@@ -2,7 +2,7 @@
 // zone_seal test): objects allocated in a container stay valid while a holder
 // handle (Held<T> / the Rc) is alive; the never-move arena needs no seal step —
 // immutability-of-the-past is structural.
-package writ_zone_seal;
+package writ_zone_seal; use logos.lang.ops;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
 use logos.lang.rc;
@@ -12,7 +12,7 @@ struct Pair {
     b: i32,
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let rc: Rc<Writ> = writ_rc(4096);
     let h: &Writ = rc.deref();
     let hp: *mut Writ = h as *const Writ as *mut Writ;
@@ -34,4 +34,4 @@ unsafe fn main() -> i32 {
     let result: i32 = r1.a + r1.b + r2.a + r2.b;   // 7+3+20+12 = 42
 
     return result;   // 42; Held/Rc drops release the holder at scope end
-}
+} }

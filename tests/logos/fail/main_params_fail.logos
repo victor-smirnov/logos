@@ -1,0 +1,3 @@
+// The entry point takes no parameters (rustc E0580).
+package main_params_fail;
+fn main(argc: i32) -> i32 { return argc; }

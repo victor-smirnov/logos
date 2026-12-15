@@ -1,0 +1,6 @@
+// `c[i] = v` through a bound that is only `Index`: no `index_mut` to write through
+// (rustc E0594 "cannot assign to data in an index of `C`").
+package index_only_bound_assign_fail;
+use logos.lang.ops;
+fn put<C: Index<i64, Output = i64>>(c: &mut C) { c[0i64] = 1i64; }
+fn main() -> i32 { return 0i32; }

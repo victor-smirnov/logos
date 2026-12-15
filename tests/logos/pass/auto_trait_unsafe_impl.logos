@@ -16,7 +16,7 @@ fn transfer<T: Send>(val: T) -> i32 {
     return 42;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let buf: MyBuf = MyBuf { ptr: 0 as *mut i32, len: 0 };
     return transfer::<MyBuf>(buf);
-}
+} }

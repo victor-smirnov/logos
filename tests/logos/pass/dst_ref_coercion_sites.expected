@@ -1,0 +1,17 @@
+exit: 0
+stdout:
+some 7 0
+ok 7 -1
+box 3
+en 7 0
+tup 8
+arr 77
+lit 70
+ret 7 70
+let 70
+leta 77
+lett 12
+push 7
+mut 70
+shared 2 1 2
+raw 6

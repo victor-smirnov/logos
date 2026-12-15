@@ -1,0 +1,2 @@
+exit: 1
+stdout: W { a: 4 }

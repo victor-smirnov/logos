@@ -26,9 +26,9 @@ use logos.lang.stream;            // OrderedBy
 use logos.lang.option;
 use logos.lang.result;
 
-pub struct Runs { pub keys: [i64; 6], pub vals: [i64; 6], pub n: i64 }
+pub struct Runs { pub keys: [i64; 6], pub vals: [i64; 6], pub n: usize }
 
-pub struct RunRows { r: *const Runs, at: i64 }
+pub struct RunRows { r: *const Runs, at: usize }
 
 impl Iterator for RunRows {
     type Item = (i64, i64);
@@ -36,7 +36,7 @@ impl Iterator for RunRows {
         unsafe {
             if self.at >= (*self.r).n { return Option::None; }
             let v: (i64, i64) = ((*self.r).keys[self.at], (*self.r).vals[self.at]);
-            self.at = self.at + 1i64;
+            self.at = self.at + 1;
             return Option::Some(v);
         }
     }
@@ -44,7 +44,7 @@ impl Iterator for RunRows {
 
 impl OrderedBy<i64> for RunRows { }
 
-pub fn runs_rows(m: &Runs) -> RunRows { return RunRows { r: m as *const Runs, at: 0i64 }; }
+pub fn runs_rows(m: &Runs) -> RunRows { return RunRows { r: m as *const Runs, at: 0 }; }
 
 impl OrderedMapSource<i64, i64> for Runs {
     rel entry = runs_rows;
@@ -111,11 +111,11 @@ pub deem mj_order(r: &Runs, s: &Runs) {
 
 fn rows_are(v: &Vec<(i64, i64, i64)>, want: &[(i64, i64, i64)]) -> bool {
     if v.len() != want.len() { return false; }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < v.len() {
         let g: (i64, i64, i64) = v.get(i);
         if g.0 != want[i].0 || g.1 != want[i].1 || g.2 != want[i].2 { return false; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return true;
 }
@@ -125,16 +125,16 @@ fn main() -> i32 {
     let mut b: BTreeMap<i64, i64> = btreemap_new::<i64, i64>();
     let ak: [i64; 5] = [5i64, 1i64, 7i64, 2i64, 4i64];
     let bk: [i64; 5] = [9i64, 4i64, 2i64, 7i64, 3i64];
-    let mut i: i64 = 0i64;
-    while i < 5i64 {
+    let mut i: usize = 0;
+    while i < 5 {
         unsafe {
             (*(&mut a as *mut BTreeMap<i64, i64>)).insert(ak[i], ak[i] * 10i64);
             (*(&mut b as *mut BTreeMap<i64, i64>)).insert(bk[i], bk[i] * 100i64);
         }
-        i = i + 1i64;
+        i = i + 1;
     }
-    let r: Runs = Runs { keys: [2i64, 2i64, 4i64, 4i64, 4i64, 8i64], vals: [1i64, 2i64, 3i64, 4i64, 5i64, 6i64], n: 6i64 };
-    let s: Runs = Runs { keys: [2i64, 4i64, 4i64, 6i64, 0i64, 0i64], vals: [7i64, 8i64, 9i64, 0i64, 0i64, 0i64], n: 4i64 };
+    let r: Runs = Runs { keys: [2i64, 2i64, 4i64, 4i64, 4i64, 8i64], vals: [1i64, 2i64, 3i64, 4i64, 5i64, 6i64], n: 6 };
+    let s: Runs = Runs { keys: [2i64, 4i64, 4i64, 6i64, 0i64, 0i64], vals: [7i64, 8i64, 9i64, 0i64, 0i64, 0i64], n: 4 };
     let xs: [Bag; 1] = [Bag { k: 1i64 }];
 
     // a ⋈ b on key: 2, 4, 7.

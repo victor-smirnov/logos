@@ -126,9 +126,9 @@ pub fn docwr_to_json(text: &str) -> String {
 pub fn cmd_doc(m: &Manifest, profile: &str) -> i32 {
     unsafe {
     let logosc: String = resolve_logosc_path();
-    let no_externals: Vec<ExternalLib> = vec_new::<ExternalLib>();
+    let no_externals: Vec<ExternalLib> = Vec::<ExternalLib>::new();
 
-    let order: Vec<i64> = match topo_order(&m.targets, &no_externals) {
+    let order: Vec<usize> = match topo_order(&m.targets, &no_externals) {
         Result::Err(e) => {
             print_str(2, "lforge: ");
             println_str(2, e.message.as_str());
@@ -147,22 +147,22 @@ pub fn cmd_doc(m: &Manifest, profile: &str) -> i32 {
     }
 
     let gd: String = gen_dir_for(profile);
-    let n_ord: i64 = order.length();
-    let mut k: i64 = 0 as i64;
+    let n_ord: usize = order.length();
+    let mut k: usize = 0;
     let mut wrote: i32 = 0;
     while k < n_ord {
-        let idx: i64 = *order.borrow(k);
-        k = k + 1 as i64;
+        let idx: usize = *order.borrow(k);
+        k = k + 1;
         let t: &Target = m.targets.borrow(idx);
         match t.kind {
             TargetKind::Lib => {
-                if t.src.len() == 0 as i64 { continue; }   // no Logos sources → nothing to document
+                if t.src.len() == 0 { continue; }   // no Logos sources → nothing to document
 
                 // Build the lib (generates its .module manifest + resolves deps).
                 let nod: String = String::new();
                 let nof: String = String::new();
                 let ld_doc: String = resolve_logos_lib_dir();
-                let rc: i32 = build_lib(t, profile, &logosc, &ld_doc, &no_externals, &nod, &nof, false);
+                let rc: i32 = build_lib(t, &m.targets, profile, &logosc, &ld_doc, &no_externals, &nod, &nof, false);
                 if rc != 0 { println_str(2, "lforge: lib build failed; aborting doc"); return rc; }
 
                 // Whole-module doc emit: <doc_dir>/<name>.docwr (+ .o/.wr0 byproducts).
@@ -177,7 +177,7 @@ pub fn cmd_doc(m: &Manifest, profile: &str) -> i32 {
                 docprefix.push_u8(47 as u8);
                 docprefix.push_str(t.name.as_str());
 
-                let mut argv: Vec<String> = vec_new::<String>();
+                let mut argv: Vec<String> = Vec::<String>::new();
                 push_string_arg(&mut argv, &logosc);
                 push_arg(&mut argv, "--emit-module");
                 push_string_arg(&mut argv, &man_path);

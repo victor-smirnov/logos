@@ -1,0 +1,28 @@
+// A package-qualified fn path in value position is the fn item (squeue qualified_fn_path_value_refused,
+// closed with its variants): annotated and unannotated `let`, an argument, `as` a fn pointer, a return
+// value, a struct field, a generic fn whose arguments the annotation fixes, and a local of the same name
+// that does not shadow the qualified path. Rust twin (`std::process::id`, `std::mem::replace`) checked
+// with rustc 1.98.1 --edition 2021: the same lines.
+package qualified_fn_path_value_admit;
+use logos.std.fmt;
+use logos.std.os;
+use logos.lang.mem;
+struct H { f: fn() -> i32 }
+fn ap(f: fn() -> i32) -> i32 { f() }
+fn ret() -> fn() -> i32 { logos.std.os::ppid }
+fn main() -> i32 {
+    let want = logos.std.os::ppid();
+    let f1: fn() -> i32 = logos.std.os::ppid;
+    let f2 = logos.std.os::ppid;
+    let f3 = logos.std.os::ppid as fn() -> i32;
+    let h = H { f: logos.std.os::ppid };
+    let ppid = 5;
+    let f4: fn() -> i32 = logos.std.os::ppid;
+    println!("{} {} {}", f1() == want, f2() == want, f3() == want);
+    println!("{} {} {} {}", ap(logos.std.os::ppid) == want, ret()() == want, (h.f)() == want, f4() == want);
+    let r: fn(&mut i64, i64) -> i64 = logos.lang.mem::replace;
+    let mut a: i64 = 14;
+    let b = r(&mut a, 3);
+    println!("{} {} {}", b, a, ppid);
+    return 0;
+}

@@ -7,6 +7,6 @@ auto trait Bad {
     fn do_thing() -> i32;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     return 0;
-}
+} }

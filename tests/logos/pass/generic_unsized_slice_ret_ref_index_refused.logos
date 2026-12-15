@@ -1,0 +1,12 @@
+// Closed squeue generic_unsized_slice_ret_ref_index_refused by ADR 0055 R3: `q.tl()[0]` with
+// `impl<U: ?Sized> S<U> { fn tl(&self) -> &U }` at `U = [i64]` types `&[i64]` and indexes. rustc 1.98.1: exit 3.
+package generic_unsized_slice_ret_ref_index_refused;
+use logos.mem.boxed;
+struct S<T: ?Sized> { tag: i64, t: T }
+impl<U: ?Sized> S<U> { fn tl(&self) -> &U { &self.t } }
+fn main() -> i32 {
+    let q: Box<S<[i64]>> = Box::new(S { tag: 7, t: [1i64, 2] });
+    let r = q.tl();
+    let v: i64 = r[0] + r[1];
+    return v as i32;
+}

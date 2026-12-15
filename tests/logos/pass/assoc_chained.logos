@@ -24,7 +24,7 @@ fn identity_extract<T: Source>(s: T) -> i32 {
     return v;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let s: Forty2 = Forty2 {};
     return identity_extract::<Forty2>(s);
-}
+} }

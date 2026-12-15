@@ -1,0 +1,10 @@
+// A lifetime parameter after a type parameter (rustc: lifetime parameters must be declared prior to type and const parameters).
+package lifetime_param_order_fail;
+
+struct Foo<T, 'a> {
+    x: &'a T,
+}
+
+fn main() -> i32 {
+    0
+}

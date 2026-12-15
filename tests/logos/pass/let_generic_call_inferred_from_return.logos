@@ -1,0 +1,11 @@
+// An untyped `let` bound to a generic call whose type argument only a later use
+// fixes: `let o = mk();` then `return o;` under `-> Vec<T>` (closes squeue
+// let_generic_call_inferred_from_return_refused). rustc infers it: exit 0.
+package let_generic_call_inferred_from_return;
+fn mk<T>() -> Vec<T> { return Vec::new(); }
+fn g<T>(t: T) -> Vec<T> { let o = mk(); return o; }
+fn main() -> i32 {
+    let v: Vec<bool> = g::<bool>(true);
+    if v.len() != 0 { return 1i32; }
+    return 0i32;
+}

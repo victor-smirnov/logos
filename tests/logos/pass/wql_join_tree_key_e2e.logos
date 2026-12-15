@@ -29,9 +29,9 @@ fn main() -> i32 {
     let bs: [Band; 3] = [ Band { rank: r1, bonus: 1i64 }, Band { rank: r1, bonus: 2i64 }, Band { rank: r2, bonus: 5i64 } ];
     let v: Vec<i64> = bonuses(&es[..], &bs[..]).unwrap();
     // r1 x r1: (10,30) x (1,2) = 11 12 31 32; r2: 25; r3: no band
-    if v.len() != 5i64 { return 1i32; }
-    let mut s: i64 = 0i64; let mut i: i64 = 0i64;
-    while i < v.len() { s = s + v.get(i); i = i + 1i64; }
+    if v.len() != 5 { return 1i32; }
+    let mut s: i64 = 0i64; let mut i: usize = 0;
+    while i < v.len() { s = s + v.get(i); i = i + 1; }
     if s != 111i64 { return 2i32; }
     return 0i32;
 }

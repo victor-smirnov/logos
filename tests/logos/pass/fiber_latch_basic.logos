@@ -18,16 +18,16 @@ struct Ctx {
 fn worker(arg: i64) {
     let ctx: *mut Ctx = arg as *mut Ctx;
     unsafe { ctx.counter = ctx.counter + 14; }
-    latch_count_down(unsafe { ctx.latch });
+    unsafe { latch_count_down(unsafe { ctx.latch }) };
 }
 
 fn waiter(arg: i64) {
     let ctx: *mut Ctx = arg as *mut Ctx;
-    latch_wait(unsafe { ctx.latch });
+    unsafe { latch_wait(unsafe { ctx.latch }) };
     unsafe { ctx.synced = 1; }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let s: *mut Scheduler = sched_new();
     sched_set_current(s);
 
@@ -45,4 +45,4 @@ unsafe fn main() -> i32 {
 
     if ctx.counter == 42 && ctx.synced == 1 { return 42; }
     return ctx.counter;
-}
+} }

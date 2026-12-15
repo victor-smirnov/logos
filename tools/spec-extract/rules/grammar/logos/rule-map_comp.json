@@ -101,7 +101,7 @@
       "id": "writ.val.type-literal",
       "domain": "writ",
       "title": "Embedded Type literal in Writ value",
-      "statement": "`<type:IDENT path_step*>` (CFG_SLOT_TYPE) embeds a type path with an IDENT-only head plus additional path segments, used for CFG.path slot extraction; `<type:simple_type>` (WRIT_TYPE_LIT) is the general form accepting any simple_type so generic instantiations (e.g. `Vec<u8>`, `Result<T,E>`) reach sema as a structured TYPE child. Both embed a Logos Type as a first-class Writ value.",
+      "statement": "`<type:IDENT path_step*>` (CFG_SLOT_TYPE) embeds a type path with an IDENT-only head plus additional path segments, used for CFG.path slot extraction; `<type:type_ref>` (WRIT_TYPE_LIT) is the general form accepting any type_ref so generic instantiations (e.g. `Vec<u8>`, `Result<T,E>`) and tuples (e.g. `(i64, u64)`) reach sema as a structured TYPE child. Both embed a Logos Type as a first-class Writ value.",
       "evidence": [
         "tools/peg_gen_cpp/grammars/logos.peg#L3001-L3008"
       ]
@@ -192,7 +192,7 @@
       "id": "metaprog.quote.quote-ty",
       "domain": "metaprog",
       "title": "quote_ty! typed Type literal",
-      "statement": "`quote_ty! { type_ref }` parses a single type expression as its body and produces a QUOTE_TY node; sema resolves it to a TypeRef and emits the same `Type{kind, name, size}` struct literal that `type_of::<T>()` produces.",
+      "statement": "`quote_ty! { type_ref }` parses a single type expression as its body and produces a QUOTE_TY node; sema resolves it to a TypeRef and emits the same `Type` value (a view of T's document) that `type_of::<T>()` produces.",
       "evidence": [
         "tools/peg_gen_cpp/grammars/logos.peg#L3123-L3129"
       ]
@@ -209,13 +209,12 @@
     {
       "id": "trait.bound.hrtb-erased",
       "domain": "trait",
-      "title": "HRTB binder is parsed and semantically discarded",
-      "statement": "`for<'a, 'b, ...> Trait<...>` (HRTB) is accepted as a bound prefix on every trait_bound alternative, but Logos does not track lifetimes structurally: the binder is parsed into a disposable head and dropped, so `for<'a> Fn(&'a T)` is semantically identical to `Fn(&T)`.",
+      "title": "HRTB binders: instantiated per call; impls must be general",
+      "statement": "`for<'a, 'b, ...> Trait<...>` (HRTB) is accepted as a bound prefix on every trait_bound alternative, and its binders are kept (HRTB_BINDERS). An Fn-family bound's binders are instantiated at each call of the bounded value from its arguments, as rustc's: under `F: for<'b> Fn(&'b i64) -> &'b i64`, `f(a)` has `a`'s region. The borrow checker relates a call of a value bounded `Fn*(A, B) -> R` to the arguments whose regions R names (`for<'b, 'c> Fn(&'b i64, &'c i64) -> &'b i64` takes the first), in the generic body and in each instance. A higher-ranked bound or object holds only by an impl general in its binders, as rustc's: `T: for<'a> Tr<'a>` met by `impl Tr<'static> for i64`, and `S` unsized to `&dyn for<'a> Keep<'a>` / `Box<..>` / `*const dyn ..` (or `dyn for<'a> Tr<&'a i64>`) by `impl Keep<'static> for S`, are refused (\"implementation of `Keep` is not general enough\"). A trait object's binders are its own regions, instantiated at each method call from its arguments; a named `dyn Keep<'x>` call takes the trait's `'a` as 'x.",
       "evidence": [
         "tools/peg_gen_cpp/grammars/logos.peg#L3137-L3150",
         "tools/peg_gen_cpp/grammars/logos.peg#L3157-L3168"
-      ],
-      "divergence": "Rust's HRTB binder affects variance/soundness checking; Logos parses the syntax for source compatibility but erases it semantically (no lifetime-parametric trait-bound checking) — no existing DIVERGENCES.md tag covers this; noted here as a one-line divergence."
+      ]
     },
     {
       "id": "trait.bound.relaxed-sized",

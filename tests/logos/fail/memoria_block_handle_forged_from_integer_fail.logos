@@ -1,0 +1,14 @@
+// A block id is made from an integer only under `unsafe`: `BlockStore::id_at` / `resolve_at` are `unsafe fn`
+// (SAFETY: the cell is a reference this store wrote). Safe code that turns 4096 into a handle and reads it is
+// refused. Rust: an id from raw bits is unsafe to make (`NonNull::new_unchecked`). squeue
+// memoria_bt_block_handle_forged_from_integer_admits.
+package memoria_block_handle_forged_from_integer_fail;
+use logos.mem.bt.memstore;
+use logos.mem.bt.blockptr;
+use logos.mem.sync;
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let snap: MemorySnapshot = store_fork(&mut st);
+    let b: MemBlockPtr = snap.resolve_at(4096u64);
+    return b.block_size() as i32;
+}

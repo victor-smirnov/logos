@@ -1,0 +1,779 @@
+// squeue static_dyn_ref_init_crash / static_slice_unsize_init_refused, the census of const/static initializers of a fat
+// pair: item (`static`, `const`) x form (`&[i64]` from a static array and from a literal, `&[]`, `&dyn Tr` from a
+// literal and from a static, `&S<dyn Tr>`, a struct field `&dyn Tr`, a tuple of `&[i64]` and of `&dyn Tr`, an array of
+// `&dyn Tr`) x use (read, passed on, copied to a `let`, returned from a fn, read in a fn, borrowed). Each form is one
+// the compiler got wrong before the fix (a segfault, an ICE, or a refused unsize). Expected = the stdout of rustc
+// 1.98.1 --edition 2024.
+package static_fat_init_forms;
+use logos.std.fmt;
+use logos.std.compiler.metaprog;
+trait Tr: Sync { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+struct S<T: ?Sized> { a: i64, t: T }
+#[derive_copy]
+#[derive_clone]
+struct W { r: &'static dyn Tr, n: i64 }
+#[derive_copy]
+#[derive_clone]
+struct V { s: &'static [i64], n: i64 }
+fn add3(x: i64) -> i64 { return x + 3; }
+fn rdy(y: &dyn Tr) -> i64 { return y.get() * 11; }
+fn rsl(y: &[i64]) -> i64 { return y[0] * 5 + y.len() as i64; }
+fn rst(y: &str) -> i64 { return y.len() as i64 * 7; }
+fn rfn(y: &dyn Fn(i64) -> i64) -> i64 { return y(9) * 17; }
+fn rdv(y: &S<dyn Tr>) -> i64 { return y.a * 3 + y.t.get(); }
+fn rsv(y: &S<[i64]>) -> i64 { unsafe { return y.a * 3 + y.t[2] + y.t.len() as i64; } }
+const CX_arr_dyn: [&'static dyn Tr; 2] = [&D { k: 30 }, &D { k: 31 }];
+fn gx_const_arr_dyn() -> [&'static dyn Tr; 2] { return CX_arr_dyn; }
+fn rx_const_arr_dyn() -> i64 { return CX_arr_dyn[0].get() * 2 + CX_arr_dyn[1].get(); }
+const CX_dyn: &'static dyn Tr = &D { k: 30 };
+fn gx_const_dyn() -> &'static dyn Tr { return CX_dyn; }
+fn rx_const_dyn() -> i64 { return CX_dyn.get(); }
+const CD_dyn_st: D = D { k: 32 };
+const CX_dyn_st: &'static dyn Tr = &CD_dyn_st;
+fn gx_const_dyn_st() -> &'static dyn Tr { return CX_dyn_st; }
+fn rx_const_dyn_st() -> i64 { return CX_dyn_st.get(); }
+const CX_sdyn: &'static S<dyn Tr> = &S { a: 40, t: D { k: 30 } };
+fn gx_const_sdyn() -> &'static S<dyn Tr> { return CX_sdyn; }
+fn rx_const_sdyn() -> i64 { return CX_sdyn.a + CX_sdyn.t.get() * 2; }
+const CA_sl_arr: [i64; 3] = [11, 22, 33];
+const CX_sl_arr: &'static [i64] = &CA_sl_arr;
+fn gx_const_sl_arr() -> &'static [i64] { return CX_sl_arr; }
+fn rx_const_sl_arr() -> i64 { return CX_sl_arr[1] + CX_sl_arr.len() as i64; }
+const CX_sl_emp: &'static [i64] = &[];
+fn gx_const_sl_emp() -> &'static [i64] { return CX_sl_emp; }
+fn rx_const_sl_emp() -> i64 { return CX_sl_emp.len() as i64 + 61; }
+const CX_sl_lit: &'static [i64] = &[11, 22, 33];
+fn gx_const_sl_lit() -> &'static [i64] { return CX_sl_lit; }
+fn rx_const_sl_lit() -> i64 { return CX_sl_lit[1] + CX_sl_lit.len() as i64; }
+const CX_tup_dyn: (i64, &'static dyn Tr) = (7, &D { k: 30 });
+fn gx_const_tup_dyn() -> (i64, &'static dyn Tr) { return CX_tup_dyn; }
+fn rx_const_tup_dyn() -> i64 { return CX_tup_dyn.1.get() + CX_tup_dyn.0; }
+const CX_tup_sl: (&'static [i64], i64) = (&[11, 22, 33], 7);
+fn gx_const_tup_sl() -> (&'static [i64], i64) { return CX_tup_sl; }
+fn rx_const_tup_sl() -> i64 { return CX_tup_sl.0[1] + CX_tup_sl.1; }
+const CX_w_dyn: W = W { r: &D { k: 30 }, n: 7 };
+fn gx_const_w_dyn() -> W { return CX_w_dyn; }
+fn rx_const_w_dyn() -> i64 { return CX_w_dyn.r.get() + CX_w_dyn.n; }
+static GX_arr_dyn: [&'static dyn Tr; 2] = [&D { k: 30 }, &D { k: 31 }];
+fn gx_static_arr_dyn() -> [&'static dyn Tr; 2] { return GX_arr_dyn; }
+fn rx_static_arr_dyn() -> i64 { return GX_arr_dyn[0].get() * 2 + GX_arr_dyn[1].get(); }
+static GX_dyn: &'static dyn Tr = &D { k: 30 };
+fn gx_static_dyn() -> &'static dyn Tr { return GX_dyn; }
+fn rx_static_dyn() -> i64 { return GX_dyn.get(); }
+static GD_dyn_st: D = D { k: 32 };
+static GX_dyn_st: &'static dyn Tr = &GD_dyn_st;
+fn gx_static_dyn_st() -> &'static dyn Tr { return GX_dyn_st; }
+fn rx_static_dyn_st() -> i64 { return GX_dyn_st.get(); }
+static GX_sdyn: &'static S<dyn Tr> = &S { a: 40, t: D { k: 30 } };
+fn gx_static_sdyn() -> &'static S<dyn Tr> { return GX_sdyn; }
+fn rx_static_sdyn() -> i64 { return GX_sdyn.a + GX_sdyn.t.get() * 2; }
+static GA_sl_arr: [i64; 3] = [11, 22, 33];
+static GX_sl_arr: &'static [i64] = &GA_sl_arr;
+fn gx_static_sl_arr() -> &'static [i64] { return GX_sl_arr; }
+fn rx_static_sl_arr() -> i64 { return GX_sl_arr[1] + GX_sl_arr.len() as i64; }
+static GX_sl_lit: &'static [i64] = &[11, 22, 33];
+fn gx_static_sl_lit() -> &'static [i64] { return GX_sl_lit; }
+fn rx_static_sl_lit() -> i64 { return GX_sl_lit[1] + GX_sl_lit.len() as i64; }
+static GX_tup_dyn: (i64, &'static dyn Tr) = (7, &D { k: 30 });
+fn gx_static_tup_dyn() -> (i64, &'static dyn Tr) { return GX_tup_dyn; }
+fn rx_static_tup_dyn() -> i64 { return GX_tup_dyn.1.get() + GX_tup_dyn.0; }
+static GX_tup_sl: (&'static [i64], i64) = (&[11, 22, 33], 7);
+fn gx_static_tup_sl() -> (&'static [i64], i64) { return GX_tup_sl; }
+fn rx_static_tup_sl() -> i64 { return GX_tup_sl.0[1] + GX_tup_sl.1; }
+static GX_w_dyn: W = W { r: &D { k: 30 }, n: 7 };
+fn gx_static_w_dyn() -> W { return GX_w_dyn; }
+fn rx_static_w_dyn() -> i64 { return GX_w_dyn.r.get() + GX_w_dyn.n; }
+fn t_0() {
+    let q = rx_const_arr_dyn();
+    let r: i64 = q;
+    println!("{}", r);
+}
+fn t_1() {
+    let q: [&'static dyn Tr; 2] = CX_arr_dyn;
+    let r: i64 = q[0].get() * 2 + q[1].get();
+    println!("{}", r);
+}
+fn t_2() {
+    let r: i64 = rdy(CX_arr_dyn[1]);
+    println!("{}", r);
+}
+fn t_3() {
+    let r: i64 = CX_arr_dyn[0].get() * 2 + CX_arr_dyn[1].get();
+    println!("{}", r);
+}
+fn t_4() {
+    let q = gx_const_arr_dyn();
+    let r: i64 = q[0].get() * 2 + q[1].get();
+    println!("{}", r);
+}
+fn t_5() {
+    let q = rx_const_dyn();
+    let r: i64 = q;
+    println!("{}", r);
+}
+fn t_6() {
+    let q: &'static dyn Tr = CX_dyn;
+    let r: i64 = q.get();
+    println!("{}", r);
+}
+fn t_7() {
+    let r: i64 = rdy(CX_dyn);
+    println!("{}", r);
+}
+fn t_8() {
+    let r: i64 = CX_dyn.get();
+    println!("{}", r);
+}
+fn t_9() {
+    let q = gx_const_dyn();
+    let r: i64 = q.get();
+    println!("{}", r);
+}
+fn t_10() {
+    let q = rx_const_dyn_st();
+    let r: i64 = q;
+    println!("{}", r);
+}
+fn t_11() {
+    let q: &'static dyn Tr = CX_dyn_st;
+    let r: i64 = q.get();
+    println!("{}", r);
+}
+fn t_12() {
+    let r: i64 = rdy(CX_dyn_st);
+    println!("{}", r);
+}
+fn t_13() {
+    let r: i64 = CX_dyn_st.get();
+    println!("{}", r);
+}
+fn t_14() {
+    let q = gx_const_dyn_st();
+    let r: i64 = q.get();
+    println!("{}", r);
+}
+fn t_15() {
+    let q = rx_const_sdyn();
+    let r: i64 = q;
+    println!("{}", r);
+}
+fn t_16() {
+    let q: &'static S<dyn Tr> = CX_sdyn;
+    let r: i64 = q.a + q.t.get() * 2;
+    println!("{}", r);
+}
+fn t_17() {
+    let r: i64 = rdv(CX_sdyn);
+    println!("{}", r);
+}
+fn t_18() {
+    let r: i64 = CX_sdyn.a + CX_sdyn.t.get() * 2;
+    println!("{}", r);
+}
+fn t_19() {
+    let q = gx_const_sdyn();
+    let r: i64 = q.a + q.t.get() * 2;
+    println!("{}", r);
+}
+fn t_20() {
+    let q = rx_const_sl_arr();
+    let r: i64 = q;
+    println!("{}", r);
+}
+fn t_21() {
+    let q: &'static [i64] = CX_sl_arr;
+    let r: i64 = q[1] + q.len() as i64;
+    println!("{}", r);
+}
+fn t_22() {
+    let r: i64 = rsl(CX_sl_arr);
+    println!("{}", r);
+}
+fn t_23() {
+    let r: i64 = CX_sl_arr[1] + CX_sl_arr.len() as i64;
+    println!("{}", r);
+}
+fn t_24() {
+    let q = gx_const_sl_arr();
+    let r: i64 = q[1] + q.len() as i64;
+    println!("{}", r);
+}
+fn t_25() {
+    let q = rx_const_sl_emp();
+    let r: i64 = q;
+    println!("{}", r);
+}
+fn t_26() {
+    let q: &'static [i64] = CX_sl_emp;
+    let r: i64 = q.len() as i64 + 61;
+    println!("{}", r);
+}
+fn t_27() {
+    let r: i64 = CX_sl_emp.len() as i64 + 62;
+    println!("{}", r);
+}
+fn t_28() {
+    let r: i64 = CX_sl_emp.len() as i64 + 61;
+    println!("{}", r);
+}
+fn t_29() {
+    let q = gx_const_sl_emp();
+    let r: i64 = q.len() as i64 + 61;
+    println!("{}", r);
+}
+fn t_30() {
+    let q = rx_const_sl_lit();
+    let r: i64 = q;
+    println!("{}", r);
+}
+fn t_31() {
+    let q: &'static [i64] = CX_sl_lit;
+    let r: i64 = q[1] + q.len() as i64;
+    println!("{}", r);
+}
+fn t_32() {
+    let r: i64 = rsl(CX_sl_lit);
+    println!("{}", r);
+}
+fn t_33() {
+    let r: i64 = CX_sl_lit[1] + CX_sl_lit.len() as i64;
+    println!("{}", r);
+}
+fn t_34() {
+    let q = gx_const_sl_lit();
+    let r: i64 = q[1] + q.len() as i64;
+    println!("{}", r);
+}
+fn t_35() {
+    let q = rx_const_tup_dyn();
+    let r: i64 = q;
+    println!("{}", r);
+}
+fn t_36() {
+    let q: (i64, &'static dyn Tr) = CX_tup_dyn;
+    let r: i64 = q.1.get() + q.0;
+    println!("{}", r);
+}
+fn t_37() {
+    let r: i64 = rdy(CX_tup_dyn.1);
+    println!("{}", r);
+}
+fn t_38() {
+    let r: i64 = CX_tup_dyn.1.get() + CX_tup_dyn.0;
+    println!("{}", r);
+}
+fn t_39() {
+    let q = gx_const_tup_dyn();
+    let r: i64 = q.1.get() + q.0;
+    println!("{}", r);
+}
+fn t_40() {
+    let q = rx_const_tup_sl();
+    let r: i64 = q;
+    println!("{}", r);
+}
+fn t_41() {
+    let q: (&'static [i64], i64) = CX_tup_sl;
+    let r: i64 = q.0[1] + q.1;
+    println!("{}", r);
+}
+fn t_42() {
+    let r: i64 = rsl(CX_tup_sl.0);
+    println!("{}", r);
+}
+fn t_43() {
+    let r: i64 = CX_tup_sl.0[1] + CX_tup_sl.1;
+    println!("{}", r);
+}
+fn t_44() {
+    let q = gx_const_tup_sl();
+    let r: i64 = q.0[1] + q.1;
+    println!("{}", r);
+}
+fn t_45() {
+    let q = rx_const_w_dyn();
+    let r: i64 = q;
+    println!("{}", r);
+}
+fn t_46() {
+    let q: W = CX_w_dyn;
+    let r: i64 = q.r.get() + q.n;
+    println!("{}", r);
+}
+fn t_47() {
+    let r: i64 = rdy(CX_w_dyn.r);
+    println!("{}", r);
+}
+fn t_48() {
+    let r: i64 = CX_w_dyn.r.get() + CX_w_dyn.n;
+    println!("{}", r);
+}
+fn t_49() {
+    let q = gx_const_w_dyn();
+    let r: i64 = q.r.get() + q.n;
+    println!("{}", r);
+}
+fn t_50() {
+    let p = &GX_arr_dyn;
+    let r: i64 = (*p)[0].get() * 2 + (*p)[1].get();
+    println!("{}", r);
+}
+fn t_51() {
+    let q = rx_static_arr_dyn();
+    let r: i64 = q;
+    println!("{}", r);
+}
+fn t_52() {
+    let q: [&'static dyn Tr; 2] = GX_arr_dyn;
+    let r: i64 = q[0].get() * 2 + q[1].get();
+    println!("{}", r);
+}
+fn t_53() {
+    let r: i64 = rdy(GX_arr_dyn[1]);
+    println!("{}", r);
+}
+fn t_54() {
+    let r: i64 = GX_arr_dyn[0].get() * 2 + GX_arr_dyn[1].get();
+    println!("{}", r);
+}
+fn t_55() {
+    let q = gx_static_arr_dyn();
+    let r: i64 = q[0].get() * 2 + q[1].get();
+    println!("{}", r);
+}
+fn t_56() {
+    let p = &GX_dyn;
+    let r: i64 = (*p).get();
+    println!("{}", r);
+}
+fn t_57() {
+    let q = rx_static_dyn();
+    let r: i64 = q;
+    println!("{}", r);
+}
+fn t_58() {
+    let q: &'static dyn Tr = GX_dyn;
+    let r: i64 = q.get();
+    println!("{}", r);
+}
+fn t_59() {
+    let r: i64 = rdy(GX_dyn);
+    println!("{}", r);
+}
+fn t_60() {
+    let r: i64 = GX_dyn.get();
+    println!("{}", r);
+}
+fn t_61() {
+    let q = gx_static_dyn();
+    let r: i64 = q.get();
+    println!("{}", r);
+}
+fn t_62() {
+    let p = &GX_dyn_st;
+    let r: i64 = (*p).get();
+    println!("{}", r);
+}
+fn t_63() {
+    let q = rx_static_dyn_st();
+    let r: i64 = q;
+    println!("{}", r);
+}
+fn t_64() {
+    let q: &'static dyn Tr = GX_dyn_st;
+    let r: i64 = q.get();
+    println!("{}", r);
+}
+fn t_65() {
+    let r: i64 = rdy(GX_dyn_st);
+    println!("{}", r);
+}
+fn t_66() {
+    let r: i64 = GX_dyn_st.get();
+    println!("{}", r);
+}
+fn t_67() {
+    let q = gx_static_dyn_st();
+    let r: i64 = q.get();
+    println!("{}", r);
+}
+fn t_68() {
+    let p = &GX_sdyn;
+    let r: i64 = (*p).a + (*p).t.get() * 2;
+    println!("{}", r);
+}
+fn t_69() {
+    let q = rx_static_sdyn();
+    let r: i64 = q;
+    println!("{}", r);
+}
+fn t_70() {
+    let q: &'static S<dyn Tr> = GX_sdyn;
+    let r: i64 = q.a + q.t.get() * 2;
+    println!("{}", r);
+}
+fn t_71() {
+    let r: i64 = rdv(GX_sdyn);
+    println!("{}", r);
+}
+fn t_72() {
+    let r: i64 = GX_sdyn.a + GX_sdyn.t.get() * 2;
+    println!("{}", r);
+}
+fn t_73() {
+    let q = gx_static_sdyn();
+    let r: i64 = q.a + q.t.get() * 2;
+    println!("{}", r);
+}
+fn t_74() {
+    let p = &GX_sl_arr;
+    let r: i64 = (*p)[1] + (*p).len() as i64;
+    println!("{}", r);
+}
+fn t_75() {
+    let q = rx_static_sl_arr();
+    let r: i64 = q;
+    println!("{}", r);
+}
+fn t_76() {
+    let q: &'static [i64] = GX_sl_arr;
+    let r: i64 = q[1] + q.len() as i64;
+    println!("{}", r);
+}
+fn t_77() {
+    let r: i64 = rsl(GX_sl_arr);
+    println!("{}", r);
+}
+fn t_78() {
+    let r: i64 = GX_sl_arr[1] + GX_sl_arr.len() as i64;
+    println!("{}", r);
+}
+fn t_79() {
+    let q = gx_static_sl_arr();
+    let r: i64 = q[1] + q.len() as i64;
+    println!("{}", r);
+}
+fn t_80() {
+    let p = &GX_sl_lit;
+    let r: i64 = (*p)[1] + (*p).len() as i64;
+    println!("{}", r);
+}
+fn t_81() {
+    let q = rx_static_sl_lit();
+    let r: i64 = q;
+    println!("{}", r);
+}
+fn t_82() {
+    let q: &'static [i64] = GX_sl_lit;
+    let r: i64 = q[1] + q.len() as i64;
+    println!("{}", r);
+}
+fn t_83() {
+    let r: i64 = rsl(GX_sl_lit);
+    println!("{}", r);
+}
+fn t_84() {
+    let r: i64 = GX_sl_lit[1] + GX_sl_lit.len() as i64;
+    println!("{}", r);
+}
+fn t_85() {
+    let q = gx_static_sl_lit();
+    let r: i64 = q[1] + q.len() as i64;
+    println!("{}", r);
+}
+fn t_86() {
+    let p = &GX_tup_dyn;
+    let r: i64 = (*p).1.get() + (*p).0;
+    println!("{}", r);
+}
+fn t_87() {
+    let q = rx_static_tup_dyn();
+    let r: i64 = q;
+    println!("{}", r);
+}
+fn t_88() {
+    let q: (i64, &'static dyn Tr) = GX_tup_dyn;
+    let r: i64 = q.1.get() + q.0;
+    println!("{}", r);
+}
+fn t_89() {
+    let r: i64 = rdy(GX_tup_dyn.1);
+    println!("{}", r);
+}
+fn t_90() {
+    let r: i64 = GX_tup_dyn.1.get() + GX_tup_dyn.0;
+    println!("{}", r);
+}
+fn t_91() {
+    let q = gx_static_tup_dyn();
+    let r: i64 = q.1.get() + q.0;
+    println!("{}", r);
+}
+fn t_92() {
+    let p = &GX_tup_sl;
+    let r: i64 = (*p).0[1] + (*p).1;
+    println!("{}", r);
+}
+fn t_93() {
+    let q = rx_static_tup_sl();
+    let r: i64 = q;
+    println!("{}", r);
+}
+fn t_94() {
+    let q: (&'static [i64], i64) = GX_tup_sl;
+    let r: i64 = q.0[1] + q.1;
+    println!("{}", r);
+}
+fn t_95() {
+    let r: i64 = rsl(GX_tup_sl.0);
+    println!("{}", r);
+}
+fn t_96() {
+    let r: i64 = GX_tup_sl.0[1] + GX_tup_sl.1;
+    println!("{}", r);
+}
+fn t_97() {
+    let q = gx_static_tup_sl();
+    let r: i64 = q.0[1] + q.1;
+    println!("{}", r);
+}
+fn t_98() {
+    let p = &GX_w_dyn;
+    let r: i64 = (*p).r.get() + (*p).n;
+    println!("{}", r);
+}
+fn t_99() {
+    let q = rx_static_w_dyn();
+    let r: i64 = q;
+    println!("{}", r);
+}
+fn t_100() {
+    let q: W = GX_w_dyn;
+    let r: i64 = q.r.get() + q.n;
+    println!("{}", r);
+}
+fn t_101() {
+    let r: i64 = rdy(GX_w_dyn.r);
+    println!("{}", r);
+}
+fn t_102() {
+    let r: i64 = GX_w_dyn.r.get() + GX_w_dyn.n;
+    println!("{}", r);
+}
+fn t_103() {
+    let q = gx_static_w_dyn();
+    let r: i64 = q.r.get() + q.n;
+    println!("{}", r);
+}
+fn main() {
+    println!("const_arr_dyn_fnread");
+    t_0();
+    println!("const_arr_dyn_let");
+    t_1();
+    println!("const_arr_dyn_pass");
+    t_2();
+    println!("const_arr_dyn_read");
+    t_3();
+    println!("const_arr_dyn_ret");
+    t_4();
+    println!("const_dyn_fnread");
+    t_5();
+    println!("const_dyn_let");
+    t_6();
+    println!("const_dyn_pass");
+    t_7();
+    println!("const_dyn_read");
+    t_8();
+    println!("const_dyn_ret");
+    t_9();
+    println!("const_dyn_st_fnread");
+    t_10();
+    println!("const_dyn_st_let");
+    t_11();
+    println!("const_dyn_st_pass");
+    t_12();
+    println!("const_dyn_st_read");
+    t_13();
+    println!("const_dyn_st_ret");
+    t_14();
+    println!("const_sdyn_fnread");
+    t_15();
+    println!("const_sdyn_let");
+    t_16();
+    println!("const_sdyn_pass");
+    t_17();
+    println!("const_sdyn_read");
+    t_18();
+    println!("const_sdyn_ret");
+    t_19();
+    println!("const_sl_arr_fnread");
+    t_20();
+    println!("const_sl_arr_let");
+    t_21();
+    println!("const_sl_arr_pass");
+    t_22();
+    println!("const_sl_arr_read");
+    t_23();
+    println!("const_sl_arr_ret");
+    t_24();
+    println!("const_sl_emp_fnread");
+    t_25();
+    println!("const_sl_emp_let");
+    t_26();
+    println!("const_sl_emp_pass");
+    t_27();
+    println!("const_sl_emp_read");
+    t_28();
+    println!("const_sl_emp_ret");
+    t_29();
+    println!("const_sl_lit_fnread");
+    t_30();
+    println!("const_sl_lit_let");
+    t_31();
+    println!("const_sl_lit_pass");
+    t_32();
+    println!("const_sl_lit_read");
+    t_33();
+    println!("const_sl_lit_ret");
+    t_34();
+    println!("const_tup_dyn_fnread");
+    t_35();
+    println!("const_tup_dyn_let");
+    t_36();
+    println!("const_tup_dyn_pass");
+    t_37();
+    println!("const_tup_dyn_read");
+    t_38();
+    println!("const_tup_dyn_ret");
+    t_39();
+    println!("const_tup_sl_fnread");
+    t_40();
+    println!("const_tup_sl_let");
+    t_41();
+    println!("const_tup_sl_pass");
+    t_42();
+    println!("const_tup_sl_read");
+    t_43();
+    println!("const_tup_sl_ret");
+    t_44();
+    println!("const_w_dyn_fnread");
+    t_45();
+    println!("const_w_dyn_let");
+    t_46();
+    println!("const_w_dyn_pass");
+    t_47();
+    println!("const_w_dyn_read");
+    t_48();
+    println!("const_w_dyn_ret");
+    t_49();
+    println!("static_arr_dyn_addr");
+    t_50();
+    println!("static_arr_dyn_fnread");
+    t_51();
+    println!("static_arr_dyn_let");
+    t_52();
+    println!("static_arr_dyn_pass");
+    t_53();
+    println!("static_arr_dyn_read");
+    t_54();
+    println!("static_arr_dyn_ret");
+    t_55();
+    println!("static_dyn_addr");
+    t_56();
+    println!("static_dyn_fnread");
+    t_57();
+    println!("static_dyn_let");
+    t_58();
+    println!("static_dyn_pass");
+    t_59();
+    println!("static_dyn_read");
+    t_60();
+    println!("static_dyn_ret");
+    t_61();
+    println!("static_dyn_st_addr");
+    t_62();
+    println!("static_dyn_st_fnread");
+    t_63();
+    println!("static_dyn_st_let");
+    t_64();
+    println!("static_dyn_st_pass");
+    t_65();
+    println!("static_dyn_st_read");
+    t_66();
+    println!("static_dyn_st_ret");
+    t_67();
+    println!("static_sdyn_addr");
+    t_68();
+    println!("static_sdyn_fnread");
+    t_69();
+    println!("static_sdyn_let");
+    t_70();
+    println!("static_sdyn_pass");
+    t_71();
+    println!("static_sdyn_read");
+    t_72();
+    println!("static_sdyn_ret");
+    t_73();
+    println!("static_sl_arr_addr");
+    t_74();
+    println!("static_sl_arr_fnread");
+    t_75();
+    println!("static_sl_arr_let");
+    t_76();
+    println!("static_sl_arr_pass");
+    t_77();
+    println!("static_sl_arr_read");
+    t_78();
+    println!("static_sl_arr_ret");
+    t_79();
+    println!("static_sl_lit_addr");
+    t_80();
+    println!("static_sl_lit_fnread");
+    t_81();
+    println!("static_sl_lit_let");
+    t_82();
+    println!("static_sl_lit_pass");
+    t_83();
+    println!("static_sl_lit_read");
+    t_84();
+    println!("static_sl_lit_ret");
+    t_85();
+    println!("static_tup_dyn_addr");
+    t_86();
+    println!("static_tup_dyn_fnread");
+    t_87();
+    println!("static_tup_dyn_let");
+    t_88();
+    println!("static_tup_dyn_pass");
+    t_89();
+    println!("static_tup_dyn_read");
+    t_90();
+    println!("static_tup_dyn_ret");
+    t_91();
+    println!("static_tup_sl_addr");
+    t_92();
+    println!("static_tup_sl_fnread");
+    t_93();
+    println!("static_tup_sl_let");
+    t_94();
+    println!("static_tup_sl_pass");
+    t_95();
+    println!("static_tup_sl_read");
+    t_96();
+    println!("static_tup_sl_ret");
+    t_97();
+    println!("static_w_dyn_addr");
+    t_98();
+    println!("static_w_dyn_fnread");
+    t_99();
+    println!("static_w_dyn_let");
+    t_100();
+    println!("static_w_dyn_pass");
+    t_101();
+    println!("static_w_dyn_read");
+    t_102();
+    println!("static_w_dyn_ret");
+    t_103();
+}

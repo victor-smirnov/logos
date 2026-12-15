@@ -1,0 +1,65 @@
+// Logos standard library — std.fs: the file device (ADR 0040 B3, E2).
+//
+// A `BlockDevice` (logos.mem.bt.device) over a file through the OS: its
+// barrier is an fsync. It lives in std, not beside the RAM device, because
+// the block level below std assumes no OS.
+
+package logos.std.io.fs;
+
+use logos.lang.mem;
+use logos.lang.result;
+use logos.lang.option;
+use logos.mem.string;
+use logos.mem.bt.device;
+
+/// The file device (ADR 0040 E2): a file through the OS, its barrier an
+/// fsync. It holds no copy of the file: a read and a write go to the file. A
+/// segment it grew by is zero until written; the file grows when it is.
+pub struct FileDevice {
+    seg: u64,
+    size: u64,           // whole segments
+    file: File,
+}
+
+/// Open the file at `path` as a device of `segment`-byte segments, creating
+/// it when absent; None when it cannot be opened.
+pub fn file_device_open(path: &str, segment: u64) -> Option<FileDevice> {
+    let mut c: String = String::new();
+    c.push_str(path); c.push_u8(0 as u8);
+    let file: File = match unsafe { open_rw(c.as_ptr()) } { Result::Ok(f) => { f } Result::Err(_) => { return Option::None; } };
+    let len: u64 = match unsafe { file_size(c.as_ptr()) } { Result::Ok(n) => { n as u64 } Result::Err(_) => { return Option::None; } };
+    return Option::Some(FileDevice { seg: segment, size: (len + segment - 1u64) / segment * segment, file: file });
+}
+
+impl BlockDevice for FileDevice {
+    fn segment(self: &FileDevice) -> u64 { return self.seg; }
+    fn size(self: &FileDevice) -> u64 { return self.size; }
+    fn grow(self: &mut FileDevice) -> bool { self.size = self.size + self.seg; return true; }
+    // Past the end of the file the device reads zero.
+    fn read(self: &mut FileDevice, pos: u64, dst_s: &mut [u8]) -> bool { let dst: *mut u8 = dst_s.as_mut_ptr(); let len: u64 = dst_s.len() as u64;
+        if pos + len > self.size { return false; }
+        let mut off: u64 = 0u64;
+        while off < len {
+            let n: i32 = unsafe { self.file.read_at(((dst as u64) + off) as *mut u8, (len - off) as i64, (pos + off) as i64) };
+            if n < 0 { return false; }
+            if n == 0 { unsafe { zero_bytes(((dst as u64) + off) as *mut u8, (len - off) as usize); } return true; }
+            off = off + (n as u64);
+        }
+        return true;
+    }
+    fn write(self: &mut FileDevice, pos: u64, src_s: &[u8]) -> bool { let src: *const u8 = src_s.as_ptr(); let len: u64 = src_s.len() as u64;
+        if pos + len > self.size { return false; }
+        let mut off: u64 = 0u64;
+        while off < len {
+            let n: i32 = unsafe { self.file.write_at(((src as u64) + off) as *const u8, (len - off) as i64, (pos + off) as i64) };
+            if n <= 0 { return false; }
+            off = off + (n as u64);
+        }
+        return true;
+    }
+    fn barrier(self: &mut FileDevice) -> bool { return self.file.sync() == 0; }
+}
+
+impl Drop for FileDevice {
+    fn drop(self: &mut FileDevice) { let _ = self.file.close(); }
+}

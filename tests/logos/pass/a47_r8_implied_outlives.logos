@@ -1,0 +1,28 @@
+// ADR 0047 D8: an elided `&T` / `&mut T` / `W<'_, T>` parameter implies
+// `T: 'r` for the region the elision engine gives it, and an elided
+// `-> &dyn Tr` object takes that same region (rule 1), so the unsize of a
+// generic `T` into the returned object needs no written bound (rustc 1.98.1).
+package a47_r8_implied_outlives;
+use logos.std.fmt; use logos.lang.option;
+trait Tr { fn get(&self) -> i64; fn bump(&mut self); }
+struct S { n: i64 }
+impl Tr for S { fn get(&self) -> i64 { return self.n; } fn bump(&mut self) { self.n = self.n + 10; } }
+struct W<'a, T> { r: &'a T }
+struct H<T> { _p: Option<T> }
+impl<T: Tr> H<T> {
+    fn m<'a>(&'a self, t: &'a T) -> &dyn Tr { return t; }
+}
+fn r1<T: Tr>(t: &T) -> &dyn Tr { return t; }
+fn r2<T: Tr + Sync>(t: &mut T) -> &mut (dyn Tr + Sync) { return t; }
+fn r3<T: Tr>(w: W<'_, T>) -> &dyn Tr { return w.r; }
+fn r4<'a, T: Tr>(t: &'a T, _u: &i64) -> &'a dyn Tr { return t; }
+fn main() {
+    let s1 = S { n: 1 };
+    let mut s2 = S { n: 2 };
+    let s3 = S { n: 3 };
+    let h = H::<S> { _p: None };
+    let m = r2(&mut s2);
+    m.bump();
+    println!("{} {} {} {}", r1(&s1).get(), m.get(), r3(W { r: &s3 }).get(), r4(&s1, &9).get());
+    println!("{}", h.m(&s3).get());
+}

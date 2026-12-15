@@ -1,0 +1,56 @@
+// logos.mem.boxed — Pin<Box<T>>: heap-pinning (Rust's alloc Box::pin).
+//
+// Pin's generic core lives in logos.lang.pin (= core::pin). The Box-specific
+// construction (Box::pin / new_unchecked_box) and the methods that NAME
+// Box<T> belong here in the mem tier, next to Box (Deref is Pin's own, over any pointer) — exactly as Rust
+// keeps `Box::pin` in alloc, not core. Keeping them out of lang is what lets
+// lang stay below mem in the tier order (no lang→mem dependency cycle).
+//
+// Pin's `pointer` field is private to core::pin; we reach it through the
+// generic unsafe accessors logos.lang.pin exposes (new_unchecked, pointer_ref,
+// pointer_mut, into_pointer_unchecked).
+package logos.mem.boxed;
+
+use logos.lang.pin;        // Pin + generic accessors
+use logos.lang.marker;     // Unpin
+use logos.lang.ops;        // Deref / DerefMut
+
+impl<T: ?Sized> Pin<Box<T>> {
+    /// Pins `b` on the heap without checking that `T: Unpin`.
+    /// Safety: caller must uphold the pin guarantee — the pointee must never move again.
+    pub unsafe fn new_unchecked_box(b: Box<T>) -> Pin<Box<T>> {
+        return Pin::new_unchecked(b);
+    }
+    /// Reborrows the heap pin as a shared pin `Pin<&T>`.
+    pub fn as_ref(self: &Pin<Box<T>>) -> Pin<&T> {
+        return unsafe { Pin::new_unchecked(&**self.pointer_ref()) };
+    }
+    /// Reborrows the heap pin as a mutable pin `Pin<&mut T>`.
+    pub fn as_mut(self: &mut Pin<Box<T>>) -> Pin<&mut T> {
+        return unsafe { Pin::new_unchecked(&mut **self.pointer_mut()) };
+    }
+}
+
+impl<T: ?Sized + Unpin> Pin<Box<T>> {
+    /// Pins `b` on the heap; safe because `T: Unpin` makes the pin guarantee vacuous.
+    pub fn new(b: Box<T>) -> Pin<Box<T>> {
+        return unsafe { Pin::new_unchecked(b) };
+    }
+    /// Unwraps the pin, returning the inner `Box<T>`.
+    /// Only callable for `T: Unpin`, since dropping the pin is otherwise unsound.
+    pub fn into_inner(self: Pin<Box<T>>) -> Box<T> {
+        return unsafe { self.into_pointer_unchecked() };
+    }
+}
+
+/// Heap-pins `val`, moving it into a new `Box` first.
+/// Sound for any `T`: the value's unpinned phase ends at this call, before pinning.
+pub fn box_pin<T>(val: T) -> Pin<Box<T>> {
+    let b: Box<T> = Box::new(val);
+    return unsafe { Pin::new_unchecked(b) };
+}
+
+impl<T> Box<T> {
+    /// Rust's `Box::pin`: heap-pins `x` (see `box_pin`).
+    pub fn pin(x: T) -> Pin<Box<T>> { return box_pin(x); }
+}

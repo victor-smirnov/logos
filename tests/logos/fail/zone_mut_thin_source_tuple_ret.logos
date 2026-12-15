@@ -10,8 +10,8 @@ fn take(r: &mut Box2) -> i64 { return r.v; }
 unsafe fn mk<'a>(p: *mut Box2) -> (&'a mut Box2, i64) {
     return (p, 1i64);                      // ERROR: thin ptr as the fat element
 }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut o: Box2 = Box2 { v: 42i64 };
     let t: (&mut Box2, i64) = mk(&o as *const Box2 as *mut Box2);
     return take(t.0) as i32;
-}
+} }

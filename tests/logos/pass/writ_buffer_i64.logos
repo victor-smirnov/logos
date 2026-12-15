@@ -3,7 +3,7 @@
 package writ_buffer_i64;
 use logos.lang.fabric;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut b: Buffer<i64> = Buffer::<i64>::new();
     if b.len() != 0 as u64 { return 1; }
     // Push 10 values — exercises grow: 0→4, 4→8, 8→16.
@@ -20,4 +20,4 @@ unsafe fn main() -> i32 {
     b.set(5 as u64, 555i64);
     if b.get(5 as u64) != 555i64 { return 6; }
     return 0;
-}
+} }

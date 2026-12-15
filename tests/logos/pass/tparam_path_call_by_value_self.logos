@@ -1,0 +1,44 @@
+// A trait item called through its type parameter's path, every receiver: `T::lk(t)` with a by-value `self`,
+// `<T as Tk>::lk(t)`, through a supertrait bound, a generic trait, an associated type, `-> Self`, `Box<Self>`,
+// a method turbofish, a default body, a Drop order. rustc 1.98.1 prints the same.
+package tparam_path_call_by_value_self;
+use logos.std.fmt;
+use logos.mem.boxed;
+trait Tk { fn lk(self) -> i64; fn rk(&self) -> i64; fn mk(&mut self) -> i64; fn sk() -> i64; }
+trait Sub: Tk {}
+trait Gt<A> { fn gl(self, a: A) -> A; }
+trait As { type O; fn al(self) -> Self::O; }
+trait Sr { fn twice(self) -> Self; fn v(&self) -> i64; }
+trait Bx { fn bl(self: Box<Self>) -> i64; }
+trait Mg { fn ml<U: Copy>(self, u: U) -> U; }
+trait Df { fn dl(self) -> i64 where Self: Sized { 11 } }
+struct S { v: i64 }
+impl Tk for S { fn lk(self) -> i64 { self.v } fn rk(&self) -> i64 { 8 } fn mk(&mut self) -> i64 { self.v += 1; 9 } fn sk() -> i64 { 10 } }
+impl Sub for S {}
+impl Gt<i64> for S { fn gl(self, a: i64) -> i64 { a + self.v } }
+impl As for S { type O = i64; fn al(self) -> i64 { self.v * 3 } }
+impl Sr for S { fn twice(self) -> S { S { v: self.v * 2 } } fn v(&self) -> i64 { self.v } }
+impl Bx for S { fn bl(self: Box<Self>) -> i64 { self.v + 100 } }
+impl Mg for S { fn ml<U: Copy>(self, u: U) -> U { u } }
+impl Df for S {}
+struct D(i64);
+impl Drop for D { fn drop(&mut self) { println!("drop {}", self.0); } }
+impl Tk for D { fn lk(self) -> i64 { println!("lk {}", self.0); self.0 } fn rk(&self) -> i64 { 0 } fn mk(&mut self) -> i64 { 0 } fn sk() -> i64 { 0 } }
+fn a<T: Tk>(mut t: T) -> i64 { T::rk(&t) + T::mk(&mut t) + T::sk() + T::lk(t) }
+fn b<T: Tk>(t: T) -> i64 { <T as Tk>::lk(t) }
+fn c<T: Sub>(t: T) -> i64 { T::lk(t) }
+fn d<T: Sub>(t: T) -> i64 { Tk::lk(t) }
+fn e<T>(t: T) -> i64 where T: Tk { T::lk(t) }
+fn f<T: Gt<i64>>(t: T) -> i64 { T::gl(t, 4) + 0 }
+fn g<T: Gt<i64>>(t: T) -> i64 { <T as Gt<i64>>::gl(t, 5) }
+fn h<T: As<O = i64>>(t: T) -> i64 { T::al(t) }
+fn i<T: Sr>(t: T) -> i64 { let u = T::twice(t); u.v() }
+fn j<T: Bx>(t: Box<T>) -> i64 { T::bl(t) }
+fn k<T: Mg>(t: T) -> i64 { T::ml::<i64>(t, 6) }
+fn l<T: Df>(t: T) -> i64 { T::dl(t) }
+fn m<T: Tk>(t: T) -> i64 { let r = T::lk(t); println!("after"); r }
+fn main() {
+    println!("{} {} {} {} {}", a(S { v: 1 }), b(S { v: 2 }), c(S { v: 3 }), d(S { v: 4 }), e(S { v: 5 }));
+    println!("{} {} {} {} {} {} {}", f(S { v: 1 }), g(S { v: 1 }), h(S { v: 2 }), i(S { v: 5 }), j(Box::new(S { v: 1 })), k(S { v: 0 }), l(S { v: 0 }));
+    println!("{}", m(D(4)));
+}

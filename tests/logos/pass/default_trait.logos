@@ -16,7 +16,7 @@ impl Default for Point {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let p: Point = Point::default();
     return p.x + p.y + 42;
-}
+} }

@@ -1,0 +1,12 @@
+package galloc_b;
+use logos.lang.alloc;
+use logos.std.alloc;
+pub struct Countingb;
+pub static mut COUNT_B: usize = 0;
+unsafe impl GlobalAlloc for Countingb {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 { unsafe { COUNT_B += 1; System.alloc(l) } }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { unsafe { System.dealloc(p, l) } }
+}
+#[global_allocator]
+static GA_B: Countingb = Countingb;
+pub fn allocations_b() -> usize { unsafe { return COUNT_B; } }

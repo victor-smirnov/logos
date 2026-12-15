@@ -13,12 +13,25 @@
 #     landings (`__ctr_bat_` → `seek_key`), and NO re-descent from the walk's
 #     first `advance()` (it starts from the landing's cursor). Before #362 every
 #     probe descended twice and binary-searched the leaf a second time.
-#   PRICE — the query's inclusive instruction count over the direct call's is
-#     at most CEIL. It is not 1.0 and the gap is named: the landing computes the
-#     row's ORDINAL (`seek_key` sums the left siblings' counts per level; `find`
-#     does not), and a query returns a `Vec`. Measured at landing: 1.60; 1.32
-#     once branch scans resolve their column once (both paths got faster, the
-#     query more). Before #362: 2.6 (wall time, interleaved).
+#   PRICE — what the query costs ON TOP of the direct call, per probe:
+#     (Ir(query) - Ir(find)) / P is at most CEIL_OVER instructions. It is not 0
+#     and the gap is named: a query walks a cursor and returns a `Vec`. The
+#     landing's ORDINAL is no longer part of it: the point
+#     landing descends as `find` does (`seek_key_local`, no `count_prefix` per
+#     level) and keeps leaf-local coordinates, resolving the ordinal only if a
+#     re-landing asks (pass/ctr_point_landing_local). 2139 -> 970 Ir/probe.
+#     The price was a RATIO (query / find <= 1.45) . A ratio
+#     moves when the DIRECT path improves: binary-searching the leaf and the
+#     branch made `find` 4.8x cheaper (48.9M -> 10.1M Ir) and the query 2.8x
+#     cheaper (61.1M -> 22.3M), and the ratio went 1.24 -> 2.20 while the
+#     query's own overhead stayed at exactly 3048 Ir/probe (the ordinal scan
+#     and the walk did not change). The overhead is the quantity the claim is
+#     about. CEIL_OVER was 3100 (the 3048 of that day); 1050 now, over the
+#     measured 970. 3100 was stricter than the ratio it replaced: 1.45
+#     over the old `find` allowed 5536 Ir/probe. The CONTROL below adds a
+#     whole re-descent per probe and so reds this clause too.
+#     History of the ratio: 1.60 at landing; 1.32 once branch scans resolved
+#     their column once; 1.24; before #362, 2.6 (wall time, interleaved).
 #
 # CONTROL (measured when the gate landed): taking the landing cursor out of
 # `advance()` (always `cp.seek(self.at)`) reds STRUCTURE and PRICE both.
@@ -28,7 +41,7 @@ LOGOSC="${1:?logosc path}"
 FIXTURE="${2:?fixture .logos}"
 LIB_DIR="${3:?stdlib archive dir}"
 EXTRACTOR="${4:?callgrind_calls.py path}"
-CEIL_X100=145
+CEIL_OVER=1050
 
 for f in "$LOGOSC" "$FIXTURE" "$EXTRACTOR"; do
     if [ ! -e "$f" ]; then echo "FAIL(2): missing input: $f"; exit 2; fi
@@ -74,7 +87,7 @@ python3 "$EXTRACTOR" "$TMPD/cg.out" > "$TMPD/edges"
 # ADR 0030 S9b), so the owner patterns admit an optional `$M<hash>`.
 edge() { awk -F'\t' -v ca="$1" -v ce="$2" '$2 ~ ca && $3 ~ ce { n += $1 } END { print n + 0 }' "$TMPD/edges"; }
 
-LANDINGS=$(edge '__ctr_bat_' '__seek_key__f__')
+LANDINGS=$(edge '__ctr_bat_' '__seek_key(_local)?__f__')
 ADV_CALLS=$(edge 'LeafWalk([$]M[0-9a-f]+)?__advance' '.')
 REDESCENTS=$(edge 'LeafWalk([$]M[0-9a-f]+)?__advance' '__seek__f__')
 DIRECT=$(edge '__find__f__' 'bt_descend_find')
@@ -89,13 +102,15 @@ if [ -z "$IR_Q" ] || [ -z "$IR_D" ] || [ "$ADV_CALLS" = 0 ]; then
     exit 2
 fi
 RATIO_X100=$(( IR_Q * 100 / IR_D ))
+OVER=$(( (IR_Q - IR_D) / P ))
 
 echo "measured: probes=$P landings=$LANDINGS direct_descents=$DIRECT re-descents=$REDESCENTS" \
-     "Ir(query)=$IR_Q Ir(find)=$IR_D ratio=$((RATIO_X100 / 100)).$(printf %02d $((RATIO_X100 % 100))) ceiling=$((CEIL_X100 / 100)).$(printf %02d $((CEIL_X100 % 100)))"
+     "Ir(query)=$IR_Q Ir(find)=$IR_D ratio=$((RATIO_X100 / 100)).$(printf %02d $((RATIO_X100 % 100)))" \
+     "overhead=$OVER Ir/probe ceiling=$CEIL_OVER"
 fail() { echo "FAIL(1): $1"; exit 1; }
 [ "$DIRECT" = "$P" ] || fail "the direct path descended $DIRECT times for $P probes."
 [ "$LANDINGS" = "$P" ] || fail "the query path landed $LANDINGS times for $P probes — one landing per probe is the claim."
 [ "$REDESCENTS" = 0 ] || fail "the walk re-descended $REDESCENTS times after landing — the
          landing's cursor must carry the first leaf (two descents per probe was the pre-#362 tax)."
-[ "$RATIO_X100" -le "$CEIL_X100" ] || fail "the query costs $RATIO_X100% of the direct call; the ceiling is $CEIL_X100%."
+[ "$OVER" -le "$CEIL_OVER" ] || fail "the query costs $OVER Ir/probe over the direct call; the ceiling is $CEIL_OVER."
 echo "PASS"

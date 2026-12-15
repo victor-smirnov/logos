@@ -1,0 +1,23 @@
+// assert! with a message (rustc parity; stdout from rustc 1.98.1). The
+// message form used to crash the driver: the expansion spliced an
+// unexpanded `format!`.
+package assert_with_message;
+use logos.std.fmt;
+
+fn check(n: i32) -> i32 {
+    assert!(n > 0, "n must be positive, got {}", n);
+    assert!(n < 100, "too big");
+    assert!(n != 50,);
+    n * 2
+}
+
+fn main() {
+    let v = check(3);
+    println!("v = {}", v);
+    let ok = true;
+    assert!(ok, "{:?} {}", (1, 2), "x");
+    let r = if v > 5 { assert!(v == 6, "six"); 1 } else { 0 };
+    println!("r = {}", r);
+    assert!(v == 6);
+    println!("done");
+}

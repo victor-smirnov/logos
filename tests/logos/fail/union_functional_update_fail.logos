@@ -1,0 +1,8 @@
+// rustc refuses this (see the expected diagnostic); it was admitted.
+package union_functional_update_fail;
+union U { i: i32, f: f32 }
+fn main() -> i32 {
+    let u1 = U { i: 1 };
+    let u2 = U { ..u1 };
+    unsafe { u2.i }
+}

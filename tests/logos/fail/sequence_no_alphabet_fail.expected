@@ -1,0 +1,1 @@
+container S: sequence_no_alphabet: kind=sequence needs `alphabet N;`, the number of distinct symbols (2 ≤ N ≤ 256)

@@ -32,11 +32,11 @@ fn picked() -> i64 { return 64i64; }
 fn picked() -> i64 { return 32i64; }
 
 // Reify the `<type:T>` slot of a parametric WritStatic back to its Type uid.
-unsafe fn slot_uid<const W: WritStatic>() -> u64 {
-    let v: WView2 = wview2_from_ptr(W.ptr);
+unsafe fn slot_uid<const W: WritStatic>() -> u128 {
+    let v: WView2 = wview2_from_ptr(W.as_ptr());
     let inner: WAny = v.map_get(v.root(), "t");
     let t: Type = type_from_anyval(inner);
-    return t.uid;
+    return t.uid();
 }
 
 // CTFE round-trip targets (value rendered via render_ctfe_lit, then re-parsed).
@@ -72,10 +72,10 @@ fn main() -> i64 {
         // `const TY<T>: WritStatic`'s `<type:T>` slot re-resolves to the
         // concrete type-arg at each use-site, so each instantiation reifies a
         // distinct concrete-type identity (per-instantiation, not one alias).
-        let ui: u64 = slot_uid::<TY<i32>>();
-        let uj: u64 = slot_uid::<TY<i64>>();
-        if ui == (0 as u64) { return 9; }    // i32 slot resolved to a concrete type
-        if uj == (0 as u64) { return 10; }   // i64 slot resolved to a concrete type
+        let ui: u128 = slot_uid::<TY<i32>>();
+        let uj: u128 = slot_uid::<TY<i64>>();
+        if ui == 0u128 { return 9; }    // i32 slot resolved to a concrete type
+        if uj == 0u128 { return 10; }   // i64 slot resolved to a concrete type
         if ui == uj { return 11; }           // distinct per-instantiation identity (i32 ≠ i64)
 
         // @rule const.literal.integer-suffix-by-kind
@@ -89,7 +89,7 @@ fn main() -> i64 {
         // bytes verbatim, so it round-trips through render + re-parse byte-exact.
         let s: &str = metacall id_str("x\r\\\"z\n\t");
         let sb = s.as_bytes();
-        if s.len() != 7i64 { return 14; }
+        if s.len() != 7 { return 14; }
         if sb[0] != 120u8 { return 15; }   // x verbatim
         if sb[1] != 13u8  { return 16; }   // \r
         if sb[2] != 92u8  { return 17; }   // \\  (backslash)

@@ -3,5 +3,5 @@
 package index_receiver_mut_behind_shared_refused;
 struct C { n: i64 }
 impl C { fn bump(self: &mut C) { self.n = self.n + 1i64; } }
-fn f(v: &Vec<C>) { v[0u64].bump(); }
+fn f(v: &Vec<C>) { v[0].bump(); }
 fn main() -> i32 { return 0; }

@@ -47,9 +47,9 @@ fn main() -> i32 {
         Result::Ok(v)   => { v }
         Result::Err(_e) => { return 3i32; }
     };
-    if out.len() != 2i64      { return 4i32; }
-    if out.get(0i64) != 11i64 { return 5i32; }
-    if out.get(1i64) != 41i64 { return 6i32; }
+    if out.len() != 2      { return 4i32; }
+    if out.get(0) != 11i64 { return 5i32; }
+    if out.get(1) != 41i64 { return 6i32; }
 
     return 0i32;
 }

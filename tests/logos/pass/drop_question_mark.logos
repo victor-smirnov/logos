@@ -5,6 +5,7 @@
 // Err/None path. Exact drop counts (heap counter) catch under- AND over-drop.
 package drop_question_mark;
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.lang.result;
 use logos.lang.option;
 
@@ -98,7 +99,7 @@ fn q_owned(c: *mut i64, fail: bool) -> Result<i64, i32> {
 
 fn main() -> i32 {
     unsafe {
-        let c: *mut i64 = alloc(sizeof::<i64>()) as *mut i64;
+        let c: *mut i64 = alloc(Layout::new::<i64>()) as *mut i64;
         c[0] = 0i64;
         match q_zero(true) { Result::Ok(_v) => { return 1i32; } Result::Err(_e) => {} }
         match q_zero(false) { Result::Ok(v) => { if v != 1u64 { return 2i32; } } Result::Err(_e) => { return 3i32; } }
@@ -139,7 +140,7 @@ fn main() -> i32 {
         c[0] = 0i64;
         match q_owned(c, true) { Result::Ok(_v) => { return 32i32; } Result::Err(_e) => {} }
         if c[0] != 0i64 { return 33i32; }
-        dealloc(c as *mut u8);
+        dealloc(c as *mut u8, Layout::new::<i64>());
     }
     return 0i32;
 }

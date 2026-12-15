@@ -8,34 +8,27 @@
 //       (mono G159-1 was gated to struct/enum receivers);
 //   (b) slice receivers resolve through the $slice$<elem>/$slice$T sentinel
 //       ladder with the ELEMENT injected as the impl-level type arg
-//       (previously fell to the str alias / never instantiated);
-//   (c) the phantom-receiver spelling for unsized T: a fat-pointer value is
-//       the ADDRESS of its {data, meta} pair, so the null receiver is a
-//       zeroed stack pair (casting a raw 0 yields a null PAIR ADDRESS and
-//       any receiver copy would fault).
+//       (previously fell to the str alias / never instantiated).
+// ADR 0052 R4: the method is an associated fn called as `T::stride()`, as in
+// Rust; the phantom `*const T` receiver it had needed an address cast to a
+// pointer that may be wide (rustc E0606).
 package test;
 
 pub trait PkdElem {
-    fn stride(self: *const Self) -> i64;
+    fn stride() -> i64;
 }
 
 struct Pod { a: i64, b: i64 }
 
 impl<T> PkdElem for T {                     // implicit T: Sized — the partition
-    fn stride(self: *const T) -> i64 { return sizeof::<T>(); }
+    fn stride() -> i64 { return sizeof::<T>() as i64; }
 }
 impl<E> PkdElem for [E] {
-    fn stride(self: *const [E]) -> i64 { return 0i64 - sizeof::<E>(); }
+    fn stride() -> i64 { return 0i64 - sizeof::<E>() as i64; }
 }
 
 fn stride_of<T: PkdElem + ?Sized>() -> i64 {
-    // A fat-pointer VALUE is the address of its {data, meta} pair, so the
-    // phantom receiver must point at a VALID pair location — a zeroed stack
-    // pair is the well-defined "null fat pointer" spelling. (For sized T the
-    // cast is a plain thin pointer and the pair is simply unused.)
-    let z: (i64, i64) = (0i64, 0i64);
-    let p: *const T = ((&z as *const (i64, i64)) as i64) as *const T;
-    return unsafe { (*p).stride() };
+    return T::stride();
 }
 
 fn main() -> i32 {

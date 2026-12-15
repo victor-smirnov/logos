@@ -1,1 +1,1 @@
-receiver is not a struct
+field read: `i32` is a primitive type and therefore doesn't have fields (E0610)

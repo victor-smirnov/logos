@@ -103,6 +103,7 @@ use logos.mem.pkd.pdtbuf;
 use logos.mem.pkd;
 use logos.lang.arith;
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.lang.result;
 use logos.lang.str;
 use logos.mem.collections.vec;
@@ -123,16 +124,16 @@ fn hex_val(b: u8) -> u64 {
     return ((b - 97u8) as u64) + 10u64;
 }
 
-fn next_tok(s: &str, pos: &mut i64) -> u64 {
-    let n: i64 = s.len();
-    let mut i: i64 = *pos;
+fn next_tok(s: &str, pos: &mut usize) -> u64 {
+    let n: usize = s.len();
+    let mut i: usize = *pos;
     while i < n && is_ws(s[i]) {
-        i = i + 1i64;
+        i = i + 1;
     }
     let mut v: u64 = 0u64;
     while i < n && !is_ws(s[i]) {
         v = v * 16u64 + hex_val(s[i]);
-        i = i + 1i64;
+        i = i + 1;
     }
     *pos = i;
     return v;
@@ -150,7 +151,7 @@ struct Model {
 }
 
 fn model_new(cols: u32, rows: u64) -> Model {
-    let mut d: Vec<u64> = vec_new::<u64>();
+    let mut d: Vec<u64> = Vec::<u64>::new();
     let total: i64 = (cols as i64) * (rows as i64);
     let mut i: i64 = 0i64;
     while i < total {
@@ -160,8 +161,8 @@ fn model_new(cols: u32, rows: u64) -> Model {
     return Model { cols: cols, rows: rows, data: d };
 }
 
-fn model_idx(m: &Model, c: u32, r: u64) -> i64 {
-    return (c as i64) * (m.rows as i64) + (r as i64);
+fn model_idx(m: &Model, c: u32, r: u64) -> usize {
+    return (c as usize) * (m.rows as usize) + (r as usize);
 }
 
 fn model_get(m: &Model, c: u32, r: u64) -> u64 {
@@ -169,7 +170,7 @@ fn model_get(m: &Model, c: u32, r: u64) -> u64 {
 }
 
 fn model_set(m: &mut Model, c: u32, r: u64, v: u64) {
-    let i: i64 = model_idx(m, c, r);
+    let i: usize = model_idx(m, c, r);
     m.data.set(i, v);
 }
 
@@ -288,7 +289,7 @@ fn model_insert(m: &Model, at: u64, count: u64, vals: &Vec<u64>) -> Model {
         let mut k: u64 = 0u64;
         while k < count {
             model_set(&mut r, c, at + k,
-                      vals.get((k as i64) * (m.cols as i64) + (c as i64)));
+                      vals.get((k as usize) * (m.cols as usize) + (c as usize)));
             k = k + 1u64;
         }
         let mut j: u64 = at;
@@ -317,7 +318,7 @@ fn model_update(m: &Model, at: u64, count: u64, vals: &Vec<u64>) -> Model {
         let mut c2: u32 = 0u32;
         while c2 < m.cols {
             model_set(&mut r, c2, at + k,
-                      vals.get((k as i64) * (m.cols as i64) + (c2 as i64)));
+                      vals.get((k as usize) * (m.cols as usize) + (c2 as usize)));
             c2 = c2 + 1u32;
         }
         k = k + 1u64;
@@ -434,24 +435,24 @@ fn index_cells_identical(a: &PdtBuf, b: &PdtBuf) -> bool {
 /// of the failed-prepare byte-identity law.
 unsafe fn clone_block(src: &PdtBuf) -> *mut u8 {
     let n: u32 = src.block_bytes();
-    let dst: *mut u8 = alloc(n as i64);
+    let dst: *mut u8 = alloc(Layout::from_size_align_unchecked(n as usize, 8));
     let s: *mut u8 = src.block_ptr();
-    let mut i: i64 = 0i64;
-    while i < (n as i64) {
+    let mut i: usize = 0;
+    while i < (n as usize) {
         *dst.byte_add(i) = *s.byte_add(i);
-        i = i + 1i64;
+        i = i + 1;
     }
     return dst;
 }
 
 unsafe fn blocks_identical(a: &PdtBuf, b: *mut u8, n: u32) -> bool {
     let p: *mut u8 = a.block_ptr();
-    let mut i: i64 = 0i64;
-    while i < (n as i64) {
+    let mut i: usize = 0;
+    while i < (n as usize) {
         if *p.byte_add(i) != *b.byte_add(i) {
             return false;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return true;
 }
@@ -504,7 +505,7 @@ fn assert_mutation(b: &PdtBuf, m: &Model, prepared: u32, base: i32) -> i32 {
         let mut twin: PdtBuf = pdtbuf_adopt(twin_mem);
         twin.reindex();
         let same: bool = index_cells_identical(b, &twin);
-        dealloc(twin_mem);
+        dealloc(twin_mem, Layout::from_size_align_unchecked(b.block_bytes() as usize, 8));
         if !same {
             return base + 3i32;
         }
@@ -658,11 +659,11 @@ fn check_column_canary() -> i32 {
         let d: PdtDescr = descr_for(cols, PDT_ORD_SUM);
         let bs: u32 = pdtbuf_compute_block_size_fse(&d, 8u64);
         unsafe {
-            let mem: *mut u8 = alloc(bs as i64);
+            let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(bs as usize, 8));
             let mut b: PdtBuf = match pdtbuf_create(mem, bs, &d, 8u64) {
                 Result::Ok(q) => { q }
                 Result::Err(_) => {
-                    dealloc(mem);
+                    dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                     return 60i32;
                 }
             };
@@ -671,7 +672,7 @@ fn check_column_canary() -> i32 {
                 // THE slot formula, checked directly:
                 //   block(c) = LAST_HEADER_BLOCK + dim_blocks_total*c + 0
                 if b.block_of(c, 0u32, 0u32) != 2u32 + c {
-                    dealloc(mem);
+                    dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                     return 61i32;
                 }
                 c = c + 1u32;
@@ -683,7 +684,7 @@ fn check_column_canary() -> i32 {
                 while j < cols {
                     let same: bool = b.block_of(i, 0u32, 0u32) == b.block_of(j, 0u32, 0u32);
                     if same != (i == j) {
-                        dealloc(mem);
+                        dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                         return 62i32;
                     }
                     j = j + 1u32;
@@ -707,7 +708,7 @@ fn check_column_canary() -> i32 {
                 let mut r2: u64 = 0u64;
                 while r2 < 8u64 {
                     if b.get(k2, r2) != 1000u64 + (k2 as u64) * 100u64 + r2 {
-                        dealloc(mem);
+                        dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                         return 63i32;
                     }
                     r2 = r2 + 1u64;
@@ -715,10 +716,10 @@ fn check_column_canary() -> i32 {
                 k2 = k2 + 1u32;
             }
             if b.check() != 0i32 {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                 return 64i32;
             }
-            dealloc(mem);
+            dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
         }
         cols = cols + 1u32;
     }
@@ -733,17 +734,17 @@ fn check_case(cols: u32, rows: u64, ordering: u32, seed: &mut u64) -> i32 {
     let d: PdtDescr = descr_for(cols, ordering);
     let bs: u32 = pdtbuf_compute_block_size_fse(&d, rows);
     unsafe {
-        let mem: *mut u8 = alloc(bs as i64);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(bs as usize, 8));
         let mut b: PdtBuf = match pdtbuf_create(mem, bs, &d, rows) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                 return 20i32;
             }
         };
         fill_from_model(&mut b, &m);
         let rc: i32 = check_case_body(&b, &m, ordering);
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
         return rc;
     }
 }
@@ -790,7 +791,7 @@ fn check_case_body(b: &PdtBuf, m: &Model, ordering: u32) -> i32 {
         let vals: &[u64] = b.values(c);
         let mut r2: u64 = 0u64;
         while r2 < rows {
-            if vals[r2 as i64] != model_get(m, c, r2) {
+            if vals[r2 as usize] != model_get(m, c, r2) {
                 return 22i32;
             }
             r2 = r2 + 1u64;
@@ -843,7 +844,7 @@ fn check_case_body(b: &PdtBuf, m: &Model, ordering: u32) -> i32 {
     let mut c4: u32 = 0u32;
     while c4 < cols {
         let total: u64 = b.sum_all(c4);
-        let mut probes: Vec<u64> = vec_new::<u64>();
+        let mut probes: Vec<u64> = Vec::<u64>::new();
         probes.push(0u64);
         probes.push(1u64);
         if ordering == PDT_ORD_SUM {
@@ -870,8 +871,8 @@ fn check_case_body(b: &PdtBuf, m: &Model, ordering: u32) -> i32 {
             }
             probes.push(100u64);
         }
-        let np: i64 = probes.length();
-        let mut pi: i64 = 0i64;
+        let np: usize = probes.length();
+        let mut pi: usize = 0;
         while pi < np {
             let v: u64 = probes.get(pi);
             let ge: PdtFind = b.find_ge(c4, v);
@@ -976,7 +977,7 @@ fn check_case_body(b: &PdtBuf, m: &Model, ordering: u32) -> i32 {
                     return 37i32;
                 }
             }
-            pi = pi + 1i64;
+            pi = pi + 1;
         }
         // 38.. the not-found convention, pinned independently of the C++.
         let nf: PdtFind = b.find_gt(c4, total + 1u64);
@@ -1013,93 +1014,93 @@ fn check_edges() -> i32 {
         // the walk_fw `start >= size-64` guard class).
         let bs0: u32 = pdtbuf_compute_block_size_fse(&d, 0u64);
         unsafe {
-            let mem: *mut u8 = alloc(bs0 as i64);
+            let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(bs0 as usize, 8));
             let b: PdtBuf = match pdtbuf_create(mem, bs0, &d, 0u64) {
                 Result::Ok(q) => { q }
                 Result::Err(_) => {
-                    dealloc(mem);
+                    dealloc(mem, Layout::from_size_align_unchecked(bs0 as usize, 8));
                     return 50i32;
                 }
             };
             if b.size() != 0u64 {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(bs0 as usize, 8));
                 return 51i32;
             }
             let mut c: u32 = 0u32;
             while c < cols {
                 if b.sum_all(c) != 0u64 {
-                    dealloc(mem);
+                    dealloc(mem, Layout::from_size_align_unchecked(bs0 as usize, 8));
                     return 52000i32;
                 }
                 if b.sum_prefix(c, 0u64) != 0u64 {
-                    dealloc(mem);
+                    dealloc(mem, Layout::from_size_align_unchecked(bs0 as usize, 8));
                     return 52001i32;
                 }
                 if b.sum(c, 0u64, 0u64) != 0u64 {
-                    dealloc(mem);
+                    dealloc(mem, Layout::from_size_align_unchecked(bs0 as usize, 8));
                     return 52002i32;
                 }
                 let ge: PdtFind = b.find_ge(c, 0u64);
                 if ge.idx != 0u64 || ge.prefix != 0u64 {
-                    dealloc(mem);
+                    dealloc(mem, Layout::from_size_align_unchecked(bs0 as usize, 8));
                     return 53i32;
                 }
                 let gt: PdtFind = b.find_gt(c, 7u64);
                 if gt.idx != 0u64 || gt.prefix != 0u64 {
-                    dealloc(mem);
+                    dealloc(mem, Layout::from_size_align_unchecked(bs0 as usize, 8));
                     return 54i32;
                 }
                 let fr: PdtFind = b.find_ge_from(c, 0u64, 5u64);
                 if fr.idx != 0u64 {
-                    dealloc(mem);
+                    dealloc(mem, Layout::from_size_align_unchecked(bs0 as usize, 8));
                     return 55i32;
                 }
                 c = c + 1u32;
             }
             if b.check() != 0i32 {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(bs0 as usize, 8));
                 return 56i32;
             }
-            dealloc(mem);
+            dealloc(mem, Layout::from_size_align_unchecked(bs0 as usize, 8));
         }
         // reserve() grows and shrinks exactly, and the pricing law holds at
         // every capacity on the way — the P3 exact-prepare basis.
         let caps: [u64; 7] = [0u64, 1u64, 31u64, 32u64, 33u64, 8u64, 0u64];
         let bsmax: u32 = pdtbuf_compute_block_size_fse(&d, 33u64);
         unsafe {
-            let mem2: *mut u8 = alloc(bsmax as i64);
+            let mem2: *mut u8 = alloc(Layout::from_size_align_unchecked(bsmax as usize, 8));
             let mut b2: PdtBuf = match pdtbuf_format(mem2, bsmax, &d) {
                 Result::Ok(q) => { q }
                 Result::Err(_) => {
-                    dealloc(mem2);
+                    dealloc(mem2, Layout::from_size_align_unchecked(bsmax as usize, 8));
                     return 57i32;
                 }
             };
-            let mut i: i64 = 0i64;
-            while i < 7i64 {
+            let mut i: usize = 0;
+            while i < 7 {
                 let cap: u64 = caps[i];
                 match b2.reserve(cap) {
                     Result::Ok(_) => {}
                     Result::Err(_) => {
-                        dealloc(mem2);
+                        dealloc(mem2, Layout::from_size_align_unchecked(bsmax as usize, 8));
                         return 58000i32;
                     }
                 }
                 if b2.capacity() != cap {
-                    dealloc(mem2);
+                    dealloc(mem2, Layout::from_size_align_unchecked(bsmax as usize, 8));
                     return 58001i32;
                 }
                 if b2.consumed_bytes() != pdtbuf_compute_block_size_fse(&d, cap) {
-                    dealloc(mem2);
+                    dealloc(mem2, Layout::from_size_align_unchecked(bsmax as usize, 8));
                     return 59000i32;
                 }
                 if b2.check() != 0i32 {
-                    dealloc(mem2);
+                    dealloc(mem2, Layout::from_size_align_unchecked(bsmax as usize, 8));
                     return 59001i32;
                 }
-                i = i + 1i64;
+                i = i + 1;
             }
-            dealloc(mem2);
+            dealloc(mem2, Layout::from_size_align_unchecked(bsmax as usize, 8));
         }
         cols = cols + 1u32;
     }
@@ -1159,26 +1160,26 @@ fn check_index_geometry() -> i32 {
                                1025u64, 100u64, 0u64];
         let bsmax: u32 = pdtbuf_compute_block_size_fse(&d, 1025u64);
         unsafe {
-            let mem: *mut u8 = alloc(bsmax as i64);
+            let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(bsmax as usize, 8));
             let mut b: PdtBuf = match pdtbuf_format(mem, bsmax, &d) {
                 Result::Ok(q) => { q }
                 Result::Err(_) => {
-                    dealloc(mem);
+                    dealloc(mem, Layout::from_size_align_unchecked(bsmax as usize, 8));
                     return 110i32;
                 }
             };
             // A freshly formatted buffer is below the threshold: no index.
             if b.has_index() {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(bsmax as usize, 8));
                 return 111i32;
             }
-            let mut i: i64 = 0i64;
-            while i < 10i64 {
+            let mut i: usize = 0;
+            while i < 10 {
                 let cap: u64 = caps[i];
                 match b.reserve(cap) {
                     Result::Ok(_) => {}
                     Result::Err(_) => {
-                        dealloc(mem);
+                        dealloc(mem, Layout::from_size_align_unchecked(bsmax as usize, 8));
                         return 112i32;
                     }
                 }
@@ -1186,37 +1187,37 @@ fn check_index_geometry() -> i32 {
                 // holds exactly what the capacity prices. A slot sized from
                 // `size` while priced from `capacity` fails right here.
                 if b.has_index() != (cap > 32u64) {
-                    dealloc(mem);
+                    dealloc(mem, Layout::from_size_align_unchecked(bsmax as usize, 8));
                     return 113i32;
                 }
                 if b.index_levels() != model_index_levels(cap) {
-                    dealloc(mem);
+                    dealloc(mem, Layout::from_size_align_unchecked(bsmax as usize, 8));
                     return 114i32;
                 }
                 if b.consumed_bytes() != pdtbuf_compute_block_size_fse(&d, cap) {
-                    dealloc(mem);
+                    dealloc(mem, Layout::from_size_align_unchecked(bsmax as usize, 8));
                     return 115i32;
                 }
                 if b.check() != 0i32 {
-                    dealloc(mem);
+                    dealloc(mem, Layout::from_size_align_unchecked(bsmax as usize, 8));
                     return 116i32;
                 }
                 if b.has_index() {
                     // reserve() leaves the index EMPTY, never stale.
                     if b.index().size() != 0u64 {
-                        dealloc(mem);
+                        dealloc(mem, Layout::from_size_align_unchecked(bsmax as usize, 8));
                         return 117i32;
                     }
                     // ... and the index's own capacity is the span count of
                     // OUR capacity, one level down, recursively.
                     if b.index().capacity() != (cap + 31u64) / 32u64 {
-                        dealloc(mem);
+                        dealloc(mem, Layout::from_size_align_unchecked(bsmax as usize, 8));
                         return 118i32;
                     }
                 }
-                i = i + 1i64;
+                i = i + 1;
             }
-            dealloc(mem);
+            dealloc(mem, Layout::from_size_align_unchecked(bsmax as usize, 8));
         }
         cols = cols + 1u32;
     }
@@ -1237,22 +1238,22 @@ fn check_empty_index_safety(seed: &mut u64) -> i32 {
         let d: PdtDescr = descr_indexed(cols);
         let bs: u32 = pdtbuf_compute_block_size_fse(&d, rows);
         unsafe {
-            let mem: *mut u8 = alloc(bs as i64);
+            let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(bs as usize, 8));
             let mut b: PdtBuf = match pdtbuf_create(mem, bs, &d, rows) {
                 Result::Ok(q) => { q }
                 Result::Err(_) => {
-                    dealloc(mem);
+                    dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                     return 119000i32;
                 }
             };
             fill_from_model(&mut b, &m);
             // NO reindex() — the index slot exists, its size is 0.
             if !b.has_index() {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                 return 119001i32;
             }
             if b.index().size() != 0u64 {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                 return 119002i32;
             }
             let mut c: u32 = 0u32;
@@ -1261,7 +1262,7 @@ fn check_empty_index_safety(seed: &mut u64) -> i32 {
                 let mut k: u64 = 0u64;
                 while k <= rows {
                     if b.sum_prefix(c, k) != model_prefix(&m, c, k) {
-                        dealloc(mem);
+                        dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                         return 119003i32;
                     }
                     k = k + 1u64;
@@ -1271,7 +1272,7 @@ fn check_empty_index_safety(seed: &mut u64) -> i32 {
                     let ge: PdtFind = b.find_ge(c, v);
                     let mge: PdtFind = model_find_sum(&m, c, v, false, 0u64);
                     if ge.idx != mge.idx || ge.prefix != mge.prefix {
-                        dealloc(mem);
+                        dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                         return 119004i32;
                     }
                     // P2: the start-relative and backward forms ride the same
@@ -1283,26 +1284,26 @@ fn check_empty_index_safety(seed: &mut u64) -> i32 {
                         let f1: PdtFind = b.find_ge_from(c, st, v);
                         let m1: PdtFind = model_find_sum(&m, c, v, false, st);
                         if f1.idx != m1.idx || f1.prefix != m1.prefix {
-                            dealloc(mem);
+                            dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                             return 119005i32;
                         }
                         let f2: PdtFind = b.find_gt_from(c, st, v);
                         let m2: PdtFind = model_find_sum(&m, c, v, true, st);
                         if f2.idx != m2.idx || f2.prefix != m2.prefix {
-                            dealloc(mem);
+                            dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                             return 119006i32;
                         }
                         if st < rows {
                             let f3: PdtFind = b.find_bw_ge_from(c, st, v);
                             let m3: PdtFind = model_find_bw(&m, c, st + 1u64, v, false);
                             if f3.idx != m3.idx || f3.prefix != m3.prefix {
-                                dealloc(mem);
+                                dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                                 return 119007i32;
                             }
                             let f4: PdtFind = b.find_bw_gt_from(c, st, v);
                             let m4: PdtFind = model_find_bw(&m, c, st + 1u64, v, true);
                             if f4.idx != m4.idx || f4.prefix != m4.prefix {
-                                dealloc(mem);
+                                dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                                 return 119008i32;
                             }
                         }
@@ -1311,20 +1312,20 @@ fn check_empty_index_safety(seed: &mut u64) -> i32 {
                     let f5: PdtFind = b.find_bw_ge(c, v);
                     let m5: PdtFind = model_find_bw(&m, c, rows, v, false);
                     if f5.idx != m5.idx || f5.prefix != m5.prefix {
-                        dealloc(mem);
+                        dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                         return 119009i32;
                     }
                     let f6: PdtFind = b.find_bw_gt(c, v);
                     let m6: PdtFind = model_find_bw(&m, c, rows, v, true);
                     if f6.idx != m6.idx || f6.prefix != m6.prefix {
-                        dealloc(mem);
+                        dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                         return 119010i32;
                     }
                     v = v + 37u64;
                 }
                 c = c + 1u32;
             }
-            dealloc(mem);
+            dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
         }
         cols = cols + 1u32;
     }
@@ -1351,21 +1352,21 @@ fn check_three_way_with(m: &Model, dense: bool) -> i32 {
     let bss: u32 = pdtbuf_compute_block_size_fse(&ds, rows);
 
     unsafe {
-        let memi: *mut u8 = alloc(bsi as i64);
-        let mems: *mut u8 = alloc(bss as i64);
+        let memi: *mut u8 = alloc(Layout::from_size_align_unchecked(bsi as usize, 8));
+        let mems: *mut u8 = alloc(Layout::from_size_align_unchecked(bss as usize, 8));
         let mut bi: PdtBuf = match pdtbuf_create(memi, bsi, &di, rows) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(memi);
-                dealloc(mems);
+                dealloc(memi, Layout::from_size_align_unchecked(bsi as usize, 8));
+                dealloc(mems, Layout::from_size_align_unchecked(bss as usize, 8));
                 return 120000i32;
             }
         };
         let mut bs2: PdtBuf = match pdtbuf_create(mems, bss, &ds, rows) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(memi);
-                dealloc(mems);
+                dealloc(memi, Layout::from_size_align_unchecked(bsi as usize, 8));
+                dealloc(mems, Layout::from_size_align_unchecked(bss as usize, 8));
                 return 120001i32;
             }
         };
@@ -1373,8 +1374,8 @@ fn check_three_way_with(m: &Model, dense: bool) -> i32 {
         fill_from_model(&mut bs2, m);
         bi.reindex();
         let rc: i32 = check_three_way_body(&bi, &bs2, m, dense);
-        dealloc(memi);
-        dealloc(mems);
+        dealloc(memi, Layout::from_size_align_unchecked(bsi as usize, 8));
+        dealloc(mems, Layout::from_size_align_unchecked(bss as usize, 8));
         return rc;
     }
 }
@@ -1463,7 +1464,7 @@ fn check_three_way_body(bi: &PdtBuf, bs2: &PdtBuf, m: &Model, dense: bool) -> i3
     let mut c3: u32 = 0u32;
     while c3 < cols {
         let total: u64 = model_prefix(m, c3, rows);
-        let mut probes: Vec<u64> = vec_new::<u64>();
+        let mut probes: Vec<u64> = Vec::<u64>::new();
         probes.push(0u64);
         probes.push(1u64);
         probes.push(total);
@@ -1493,8 +1494,8 @@ fn check_three_way_body(bi: &PdtBuf, bs2: &PdtBuf, m: &Model, dense: bool) -> i3
                 e2 = e2 + 32u64;
             }
         }
-        let np: i64 = probes.length();
-        let mut pi: i64 = 0i64;
+        let np: usize = probes.length();
+        let mut pi: usize = 0;
         while pi < np {
             let v: u64 = probes.get(pi);
             let ge: PdtFind = bi.find_ge(c3, v);
@@ -1520,7 +1521,7 @@ fn check_three_way_body(bi: &PdtBuf, bs2: &PdtBuf, m: &Model, dense: bool) -> i3
             if ge.prefix != bi.sum_prefix(c3, ge.idx) {
                 return 129002i32;
             }
-            pi = pi + 1i64;
+            pi = pi + 1;
         }
         c3 = c3 + 1u32;
     }
@@ -1571,7 +1572,7 @@ fn push_if(out: &mut Vec<u64>, v: u64, top: u64) {
 /// range [0, rows) over the forward form's [0, rows].
 fn starts_for(rows: u64, dense: bool, inclusive_end: bool) -> Vec<u64> {
     let top: u64 = if inclusive_end { rows } else { rows + 1u64 };
-    let mut out: Vec<u64> = vec_new::<u64>();
+    let mut out: Vec<u64> = Vec::<u64>::new();
     if top == 0u64 {
         return out;
     }
@@ -1612,7 +1613,7 @@ fn starts_for(rows: u64, dense: bool, inclusive_end: bool) -> Vec<u64> {
 fn probes_for(m: &Model, c: u32, dense: bool) -> Vec<u64> {
     let rows: u64 = m.rows;
     let total: u64 = model_prefix(m, c, rows);
-    let mut probes: Vec<u64> = vec_new::<u64>();
+    let mut probes: Vec<u64> = Vec::<u64>::new();
     probes.push(0u64);
     probes.push(1u64);
     probes.push(total);
@@ -1620,7 +1621,7 @@ fn probes_for(m: &Model, c: u32, dense: bool) -> Vec<u64> {
     if total > 0u64 {
         probes.push(total - 1u64);
     }
-    let mut cuts: Vec<u64> = vec_new::<u64>();
+    let mut cuts: Vec<u64> = Vec::<u64>::new();
     if dense {
         let mut k: u64 = 0u64;
         while k <= rows {
@@ -1630,8 +1631,8 @@ fn probes_for(m: &Model, c: u32, dense: bool) -> Vec<u64> {
     } else {
         cuts = starts_for(rows, false, false);
     }
-    let nc: i64 = cuts.length();
-    let mut i: i64 = 0i64;
+    let nc: usize = cuts.length();
+    let mut i: usize = 0;
     while i < nc {
         let p: u64 = model_prefix(m, c, cuts.get(i));
         probes.push(p);
@@ -1639,7 +1640,7 @@ fn probes_for(m: &Model, c: u32, dense: bool) -> Vec<u64> {
             probes.push(p - 1u64);
         }
         probes.push(p + 1u64);
-        i = i + 1i64;
+        i = i + 1;
     }
     return probes;
 }
@@ -1653,14 +1654,14 @@ fn check_from_forms(bi: &PdtBuf, bs2: &PdtBuf, m: &Model, dense: bool) -> i32 {
     while c < cols {
         let probes: Vec<u64> = probes_for(m, c, dense);
         let starts: Vec<u64> = starts_for(rows, dense, false);
-        let np: i64 = probes.length();
-        let ns: i64 = starts.length();
-        let mut si: i64 = 0i64;
+        let np: usize = probes.length();
+        let ns: usize = starts.length();
+        let mut si: usize = 0;
         while si < ns {
             let st: u64 = starts.get(si);
             // Hoisted: O(rows) in the model, and constant across the probes.
             let residual: u64 = model_range(m, c, st, rows);
-            let mut pi: i64 = 0i64;
+            let mut pi: usize = 0;
             while pi < np {
                 let v: u64 = probes.get(pi);
                 let ge: PdtFind = bi.find_ge_from(c, st, v);
@@ -1736,12 +1737,12 @@ fn check_from_forms(bi: &PdtBuf, bs2: &PdtBuf, m: &Model, dense: bool) -> i32 {
                 if gt.idx < ge.idx {
                     return 146i32;
                 }
-                pi = pi + 1i64;
+                pi = pi + 1;
             }
-            si = si + 1i64;
+            si = si + 1;
         }
         // LAW (from-index consistency): start 0 IS the plain form.
-        let mut pj: i64 = 0i64;
+        let mut pj: usize = 0;
         while pj < np {
             let v2: u64 = probes.get(pj);
             let a: PdtFind = bi.find_ge_from(c, 0u64, v2);
@@ -1754,7 +1755,7 @@ fn check_from_forms(bi: &PdtBuf, bs2: &PdtBuf, m: &Model, dense: bool) -> i32 {
             if a2.idx != b2.idx || a2.prefix != b2.prefix {
                 return 147001i32;
             }
-            pj = pj + 1i64;
+            pj = pj + 1;
         }
         c = c + 1u32;
     }
@@ -1769,11 +1770,11 @@ fn check_backward(bi: &PdtBuf, bs2: &PdtBuf, m: &Model, dense: bool) -> i32 {
     let mut c: u32 = 0u32;
     while c < cols {
         let probes: Vec<u64> = probes_for(m, c, dense);
-        let np: i64 = probes.length();
+        let np: usize = probes.length();
         let total: u64 = model_prefix(m, c, rows);
 
         // The full-buffer form, three ways.
-        let mut pi: i64 = 0i64;
+        let mut pi: usize = 0;
         while pi < np {
             let v: u64 = probes.get(pi);
             let ge: PdtFind = bi.find_bw_ge(c, v);
@@ -1852,7 +1853,7 @@ fn check_backward(bi: &PdtBuf, bs2: &PdtBuf, m: &Model, dense: bool) -> i32 {
                     z = z + 1u64;
                 }
             }
-            pi = pi + 1i64;
+            pi = pi + 1;
         }
 
         // LAW (backward/forward DUALITY). A backward search over [0, rows) is
@@ -1865,7 +1866,7 @@ fn check_backward(bi: &PdtBuf, bs2: &PdtBuf, m: &Model, dense: bool) -> i32 {
         // port uses.
         if rows > 0u64 {
             let rev: Model = model_reversed(m, rows);
-            let mut pk: i64 = 0i64;
+            let mut pk: usize = 0;
             while pk < np {
                 let v3: u64 = probes.get(pk);
                 let bge: PdtFind = bi.find_bw_ge(c, v3);
@@ -1896,20 +1897,20 @@ fn check_backward(bi: &PdtBuf, bs2: &PdtBuf, m: &Model, dense: bool) -> i32 {
                 if bgt.prefix != fgt.prefix {
                     return 157002i32;
                 }
-                pk = pk + 1i64;
+                pk = pk + 1;
             }
         }
 
         // The from-index backward form (`start` INCLUSIVE), three ways, over
         // the same start set the forward from-form uses.
         let starts: Vec<u64> = starts_for(rows, dense, true);
-        let ns: i64 = starts.length();
-        let mut sj: i64 = 0i64;
+        let ns: usize = starts.length();
+        let mut sj: usize = 0;
         while sj < ns {
             let st: u64 = starts.get(sj);
             let end: u64 = st + 1u64;
             let sub: u64 = model_prefix(m, c, end);
-            let mut pm: i64 = 0i64;
+            let mut pm: usize = 0;
             while pm < np {
                 let v4: u64 = probes.get(pm);
                 let ge2: PdtFind = bi.find_bw_ge_from(c, st, v4);
@@ -1942,15 +1943,15 @@ fn check_backward(bi: &PdtBuf, bs2: &PdtBuf, m: &Model, dense: bool) -> i32 {
                 if (gt2.idx == end) != (v4 >= sub) {
                     return 159004i32;
                 }
-                pm = pm + 1i64;
+                pm = pm + 1;
             }
-            sj = sj + 1i64;
+            sj = sj + 1;
         }
 
         // LAW (from-index consistency, backward reading): the last row IS the
         // full-buffer form.
         if rows > 0u64 {
-            let mut pn: i64 = 0i64;
+            let mut pn: usize = 0;
             while pn < np {
                 let v5: u64 = probes.get(pn);
                 let a: PdtFind = bi.find_bw_ge_from(c, rows - 1u64, v5);
@@ -1963,7 +1964,7 @@ fn check_backward(bi: &PdtBuf, bs2: &PdtBuf, m: &Model, dense: bool) -> i32 {
                 if a2.idx != b2.idx || a2.prefix != b2.prefix {
                     return 155003i32;
                 }
-                pn = pn + 1i64;
+                pn = pn + 1;
             }
         }
         c = c + 1u32;
@@ -2045,8 +2046,8 @@ fn check_zero_plateaus() -> i32 {
     let sizes: [u64; 8] = [1u64, 31u64, 32u64, 33u64, 64u64, 65u64, 100u64, 1025u64];
     let mut cols: u32 = 1u32;
     while cols <= 4u32 {
-        let mut si: i64 = 0i64;
-        while si < 8i64 {
+        let mut si: usize = 0;
+        while si < 8 {
             let rows: u64 = sizes[si];
             let dense: bool = rows <= 65u64;
             let mut kind: u32 = 0u32;
@@ -2058,7 +2059,7 @@ fn check_zero_plateaus() -> i32 {
                 }
                 kind = kind + 1u32;
             }
-            si = si + 1i64;
+            si = si + 1;
         }
         cols = cols + 1u32;
     }
@@ -2095,15 +2096,15 @@ fn check_under_covering_index(seed: &mut u64) -> i32 {
         let m: Model = model_random(cols, rows, false, seed);
         let d: PdtDescr = descr_indexed(cols);
         let bs: u32 = pdtbuf_compute_block_size_fse(&d, rows);
-        let mut ci: i64 = 0i64;
-        while ci < 4i64 {
+        let mut ci: usize = 0;
+        while ci < 4 {
             let cov: u64 = covered[ci];
             unsafe {
-                let mem: *mut u8 = alloc(bs as i64);
+                let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(bs as usize, 8));
                 let mut b: PdtBuf = match pdtbuf_create(mem, bs, &d, rows) {
                     Result::Ok(q) => { q }
                     Result::Err(_) => {
-                        dealloc(mem);
+                        dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                         return 149000i32;
                     }
                 };
@@ -2114,11 +2115,11 @@ fn check_under_covering_index(seed: &mut u64) -> i32 {
                 b.reindex();
                 b.set_size(rows);
                 if !b.has_index() {
-                    dealloc(mem);
+                    dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                     return 149001i32;
                 }
                 if b.index().size() != (cov + 31u64) / 32u64 {
-                    dealloc(mem);
+                    dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                     return 149002i32;
                 }
                 let mut c: u32 = 0u32;
@@ -2128,7 +2129,7 @@ fn check_under_covering_index(seed: &mut u64) -> i32 {
                     let mut k: u64 = 0u64;
                     while k <= rows {
                         if b.sum_prefix(c, k) != model_prefix(&m, c, k) {
-                            dealloc(mem);
+                            dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                             return 149003i32;
                         }
                         k = k + 1u64;
@@ -2142,26 +2143,26 @@ fn check_under_covering_index(seed: &mut u64) -> i32 {
                             let f1: PdtFind = b.find_ge_from(c, st, v);
                             let m1: PdtFind = model_find_sum(&m, c, v, false, st);
                             if f1.idx != m1.idx || f1.prefix != m1.prefix {
-                                dealloc(mem);
+                                dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                                 return 149004i32;
                             }
                             let f2: PdtFind = b.find_gt_from(c, st, v);
                             let m2: PdtFind = model_find_sum(&m, c, v, true, st);
                             if f2.idx != m2.idx || f2.prefix != m2.prefix {
-                                dealloc(mem);
+                                dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                                 return 149005i32;
                             }
                             if st < rows {
                                 let f3: PdtFind = b.find_bw_ge_from(c, st, v);
                                 let m3: PdtFind = model_find_bw(&m, c, st + 1u64, v, false);
                                 if f3.idx != m3.idx || f3.prefix != m3.prefix {
-                                    dealloc(mem);
+                                    dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                                     return 149006i32;
                                 }
                                 let f4: PdtFind = b.find_bw_gt_from(c, st, v);
                                 let m4: PdtFind = model_find_bw(&m, c, st + 1u64, v, true);
                                 if f4.idx != m4.idx || f4.prefix != m4.prefix {
-                                    dealloc(mem);
+                                    dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                                     return 149007i32;
                                 }
                             }
@@ -2170,22 +2171,22 @@ fn check_under_covering_index(seed: &mut u64) -> i32 {
                         let f5: PdtFind = b.find_bw_ge(c, v);
                         let m5: PdtFind = model_find_bw(&m, c, rows, v, false);
                         if f5.idx != m5.idx || f5.prefix != m5.prefix {
-                            dealloc(mem);
+                            dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                             return 149008i32;
                         }
                         let f6: PdtFind = b.find_bw_gt(c, v);
                         let m6: PdtFind = model_find_bw(&m, c, rows, v, true);
                         if f6.idx != m6.idx || f6.prefix != m6.prefix {
-                            dealloc(mem);
+                            dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                             return 149009i32;
                         }
                         v = v + 53u64;
                     }
                     c = c + 1u32;
                 }
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
             }
-            ci = ci + 1i64;
+            ci = ci + 1;
         }
         cols = cols + 1u32;
     }
@@ -2194,7 +2195,7 @@ fn check_under_covering_index(seed: &mut u64) -> i32 {
 
 // ── 80.. / 90.. / 130.. the C++ HEAD cross-check ───────────────────────────
 
-fn check_fixture_case(s: &str, pos: &mut i64) -> i32 {
+fn check_fixture_case(s: &str, pos: &mut usize) -> i32 {
     let ord_tok: u64 = next_tok(s, pos);
     let cols: u32 = next_tok(s, pos) as u32;
     let rows: u64 = next_tok(s, pos);
@@ -2214,22 +2215,22 @@ fn check_fixture_case(s: &str, pos: &mut i64) -> i32 {
     let d: PdtDescr = descr_for(cols, ordering);
     let bs: u32 = pdtbuf_compute_block_size_fse(&d, rows);
     unsafe {
-        let mem: *mut u8 = alloc(bs as i64);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(bs as usize, 8));
         let mut b: PdtBuf = match pdtbuf_create(mem, bs, &d, rows) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                 return 80i32;
             }
         };
         fill_from_model(&mut b, &m);
         let rc: i32 = check_fixture_body(&b, &m, ordering, s, pos);
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
         return rc;
     }
 }
 
-fn check_fixture_body(b: &PdtBuf, m: &Model, ordering: u32, s: &str, pos: &mut i64) -> i32 {
+fn check_fixture_body(b: &PdtBuf, m: &Model, ordering: u32, s: &str, pos: &mut usize) -> i32 {
     // The buffer must first agree with our OWN model — the C++ tokens are
     // only consulted afterwards, so a fixture can never be what defines
     // correctness here.
@@ -2311,7 +2312,7 @@ fn check_fixture_body(b: &PdtBuf, m: &Model, ordering: u32, s: &str, pos: &mut i
 // partial sum of its span), section 12x already pinned that value against the
 // independent model, and HEAD agrees. Where HEAD and the model disagree the
 // model wins — no such disagreement was observed at this rung.
-fn check_index_fixture_case(s: &str, pos: &mut i64) -> i32 {
+fn check_index_fixture_case(s: &str, pos: &mut usize) -> i32 {
     let cols: u32 = next_tok(s, pos) as u32;
     let rows: u64 = next_tok(s, pos);
     let mut sd: u64 = next_tok(s, pos);
@@ -2320,23 +2321,23 @@ fn check_index_fixture_case(s: &str, pos: &mut i64) -> i32 {
     let d: PdtDescr = descr_indexed(cols);
     let bs: u32 = pdtbuf_compute_block_size_fse(&d, rows);
     unsafe {
-        let mem: *mut u8 = alloc(bs as i64);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(bs as usize, 8));
         let mut b: PdtBuf = match pdtbuf_create(mem, bs, &d, rows) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                 return 130i32;
             }
         };
         fill_from_model(&mut b, &m);
         b.reindex();
         let rc: i32 = check_index_fixture_body(&b, cols, s, pos);
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
         return rc;
     }
 }
 
-fn check_index_fixture_body(b: &PdtBuf, cols: u32, s: &str, pos: &mut i64) -> i32 {
+fn check_index_fixture_body(b: &PdtBuf, cols: u32, s: &str, pos: &mut usize) -> i32 {
     // Our own structure first: the fixture is consulted only afterwards, so
     // it can never be what defines correctness here.
     if b.check() != 0i32 {
@@ -2407,7 +2408,7 @@ fn check_index_fixture_body(b: &PdtBuf, cols: u32, s: &str, pos: &mut i64) -> i3
 //                    std::terminate(). The harness cannot even record an
 //                    answer; it identifies these queries independently and
 //                    reports them unexecuted. Our derivation answers them.
-fn check_dir_fixture_case(s: &str, pos: &mut i64) -> i32 {
+fn check_dir_fixture_case(s: &str, pos: &mut usize) -> i32 {
     let cols: u32 = next_tok(s, pos) as u32;
     let rows: u64 = next_tok(s, pos);
     let mut sd: u64 = next_tok(s, pos);
@@ -2421,18 +2422,18 @@ fn check_dir_fixture_case(s: &str, pos: &mut i64) -> i32 {
     let d: PdtDescr = descr_indexed(cols);
     let bs: u32 = pdtbuf_compute_block_size_fse(&d, rows);
     unsafe {
-        let mem: *mut u8 = alloc(bs as i64);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(bs as usize, 8));
         let mut b: PdtBuf = match pdtbuf_create(mem, bs, &d, rows) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                 return 160i32;
             }
         };
         fill_from_model(&mut b, &m);
         b.reindex();
         let rc: i32 = check_dir_fixture_body(&b, &m, s, pos);
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
         return rc;
     }
 }
@@ -2470,7 +2471,7 @@ fn dir_model(m: &Model, dir: u64, op: u64, c: u32, start: u64, v: u64) -> PdtFin
     return model_find_bw(m, c, m.rows, v, strict);
 }
 
-fn check_dir_fixture_body(b: &PdtBuf, m: &Model, s: &str, pos: &mut i64) -> i32 {
+fn check_dir_fixture_body(b: &PdtBuf, m: &Model, s: &str, pos: &mut usize) -> i32 {
     let n_q: u64 = next_tok(s, pos);
     let mut i: u64 = 0u64;
     while i < n_q {
@@ -2557,7 +2558,7 @@ fn check_dir_fixture_body(b: &PdtBuf, m: &Model, s: &str, pos: &mut i64) -> i32 
 // provoke. NO new upstream bug is claimed at P3 — a suspicion that does not
 // survive checking is not a bug, and one of mine did not
 // (do_commit_update_fxd_sum reindexes after all).
-fn check_mut_fixture_case(s: &str, pos: &mut i64) -> i32 {
+fn check_mut_fixture_case(s: &str, pos: &mut usize) -> i32 {
     let cols: u32 = next_tok(s, pos) as u32;
     let rows: u64 = next_tok(s, pos);
     let seed0: u64 = next_tok(s, pos);
@@ -2581,13 +2582,13 @@ fn check_mut_fixture_case(s: &str, pos: &mut i64) -> i32 {
     let nsteps: i64 = next_tok(s, pos) as i64;
 
     unsafe {
-        let mem: *mut u8 = alloc(block as i64);
-        let omem: *mut u8 = alloc(block as i64);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(block as usize, 8));
+        let omem: *mut u8 = alloc(Layout::from_size_align_unchecked(block as usize, 8));
         let mut b: PdtBuf = match build_filled(mem, block, &d, rows, &m) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(mem);
-                dealloc(omem);
+                dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                 return 246i32;
             }
         };
@@ -2597,7 +2598,7 @@ fn check_mut_fixture_case(s: &str, pos: &mut i64) -> i32 {
             let a: u64 = next_tok(s, pos);
             let bb: u64 = next_tok(s, pos);
             let nin: i64 = next_tok(s, pos) as i64;
-            let mut inputs: Vec<u64> = vec_new::<u64>();
+            let mut inputs: Vec<u64> = Vec::<u64>::new();
             let mut k: i64 = 0i64;
             while k < nin {
                 inputs.push(next_tok(s, pos));
@@ -2608,8 +2609,8 @@ fn check_mut_fixture_case(s: &str, pos: &mut i64) -> i32 {
                 match b.insert_rows(a, bb, &inputs) {
                     Result::Ok(_) => {}
                     Result::Err(_) => {
-                        dealloc(mem);
-                        dealloc(omem);
+                        dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                        dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                         return 247i32;
                     }
                 }
@@ -2618,8 +2619,8 @@ fn check_mut_fixture_case(s: &str, pos: &mut i64) -> i32 {
                 match b.update_rows(a, bb, &inputs) {
                     Result::Ok(_) => {}
                     Result::Err(_) => {
-                        dealloc(mem);
-                        dealloc(omem);
+                        dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                        dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                         return 248i32;
                     }
                 }
@@ -2628,8 +2629,8 @@ fn check_mut_fixture_case(s: &str, pos: &mut i64) -> i32 {
                 match b.remove_rows(a, a + bb) {
                     Result::Ok(_) => {}
                     Result::Err(_) => {
-                        dealloc(mem);
-                        dealloc(omem);
+                        dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                        dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                         return 249i32;
                     }
                 }
@@ -2641,16 +2642,16 @@ fn check_mut_fixture_case(s: &str, pos: &mut i64) -> i32 {
                 let mut ob: PdtBuf = match build_filled(omem, block, &d, 0u64, &empty) {
                     Result::Ok(q) => { q }
                     Result::Err(_) => {
-                        dealloc(mem);
-                        dealloc(omem);
+                        dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                        dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                         return 250000i32;
                     }
                 };
                 match b.split_to(&mut ob, a) {
                     Result::Ok(_) => {}
                     Result::Err(_) => {
-                        dealloc(mem);
-                        dealloc(omem);
+                        dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                        dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                         return 250001i32;
                     }
                 }
@@ -2661,16 +2662,16 @@ fn check_mut_fixture_case(s: &str, pos: &mut i64) -> i32 {
             let values_ok: u64 = next_tok(s, pos);
             let index_ok: u64 = next_tok(s, pos);
             if post != m.rows || b.size() != post {
-                dealloc(mem);
-                dealloc(omem);
+                dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                 return 251i32;
             }
             // HEAD is expected to agree with the definition on the rows: if
             // it did not, the divergence would have to be argued, not passed
             // over. It does, everywhere, so the gate demands it.
             if values_ok != 1u64 {
-                dealloc(mem);
-                dealloc(omem);
+                dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                 return 252i32;
             }
             let nprobe: i64 = next_tok(s, pos) as i64;
@@ -2680,8 +2681,8 @@ fn check_mut_fixture_case(s: &str, pos: &mut i64) -> i32 {
                 let cc: u32 = next_tok(s, pos) as u32;
                 let v: u64 = next_tok(s, pos);
                 if b.get(cc, r) != v || model_get(&m, cc, r) != v {
-                    dealloc(mem);
-                    dealloc(omem);
+                    dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                    dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                     return 253i32;
                 }
                 p = p + 1i64;
@@ -2716,8 +2717,8 @@ fn check_mut_fixture_case(s: &str, pos: &mut i64) -> i32 {
                     let cc: u32 = (cell % (cols as i64)) as u32;
                     if index_ok == 1u64 && r < ix.size() {
                         if ix.get(cc, r) != want {
-                            dealloc(mem);
-                            dealloc(omem);
+                            dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                            dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                             return 254i32;
                         }
                     }
@@ -2733,14 +2734,14 @@ fn check_mut_fixture_case(s: &str, pos: &mut i64) -> i32 {
             // to collapse it against.
             let am: i32 = assert_mutation(&b, &m, b.consumed_bytes(), 1160i32);
             if am != 0i32 {
-                dealloc(mem);
-                dealloc(omem);
+                dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                 return am;
             }
             st = st + 1i64;
         }
-        dealloc(mem);
-        dealloc(omem);
+        dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+        dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
     }
     return 0i32;
 }
@@ -2751,7 +2752,7 @@ fn check_fixtures() -> i32 {
         Result::Err(_) => { return 100i32; }
     };
     let s: &str = content.as_str();
-    let mut pos: i64 = 0i64;
+    let mut pos: usize = 0;
     let mut cases: i64 = 0i64;
     let mut index_cases: i64 = 0i64;
     let mut dir_cases: i64 = 0i64;
@@ -2847,7 +2848,7 @@ fn check_fixtures() -> i32 {
 // comparison against an actual rebuild would separate them.
 
 fn rand_vals(cols: u32, count: u64, seed: &mut u64) -> Vec<u64> {
-    let mut v: Vec<u64> = vec_new::<u64>();
+    let mut v: Vec<u64> = Vec::<u64>::new();
     let n: i64 = (count as i64) * (cols as i64);
     let mut i: i64 = 0i64;
     while i < n {
@@ -2906,21 +2907,21 @@ fn check_mut_ops(cols: u32, rows: u64, policy: u32, slack: u64, seed: &mut u64) 
     let counts: [u64; 3] = [1u64, 5u64, 17u64];
 
     unsafe {
-        let mem: *mut u8 = alloc(block as i64);
-        let omem: *mut u8 = alloc(block as i64);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(block as usize, 8));
+        let omem: *mut u8 = alloc(Layout::from_size_align_unchecked(block as usize, 8));
 
         // ── 170..174 INSERT ───────────────────────────────────────────────
-        let mut ai: i64 = 0i64;
-        while ai < 3i64 {
-            let mut ci: i64 = 0i64;
-            while ci < 3i64 {
+        let mut ai: usize = 0;
+        while ai < 3 {
+            let mut ci: usize = 0;
+            while ci < 3 {
                 let at: u64 = ats[ai];
                 let count: u64 = counts[ci];
                 let mut b: PdtBuf = match build_filled(mem, block, &d, cap0, &m0) {
                     Result::Ok(q) => { q }
                     Result::Err(_) => {
-                        dealloc(mem);
-                        dealloc(omem);
+                        dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                        dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                         return 170000i32;
                     }
                 };
@@ -2928,8 +2929,8 @@ fn check_mut_ops(cols: u32, rows: u64, policy: u32, slack: u64, seed: &mut u64) 
                 let us: PdtUpdate = match b.prepare_insert(at, count, policy) {
                     Result::Ok(u) => { u }
                     Result::Err(_) => {
-                        dealloc(mem);
-                        dealloc(omem);
+                        dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                        dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                         return 170001i32;
                     }
                 };
@@ -2939,37 +2940,37 @@ fn check_mut_ops(cols: u32, rows: u64, policy: u32, slack: u64, seed: &mut u64) 
                 // capacity, the geometry must be repriced.
                 let inside: bool = policy == PDT_CAP_KEEP && rows + count <= cap0;
                 if inside != us.is_free() {
-                    dealloc(mem);
-                    dealloc(omem);
+                    dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                    dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                     return 215i32;
                 }
                 if inside && us.grow_bytes() != 0u32 {
-                    dealloc(mem);
-                    dealloc(omem);
+                    dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                    dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                     return 216i32;
                 }
                 if inside && us.prepared_bytes != us.before_bytes {
-                    dealloc(mem);
-                    dealloc(omem);
+                    dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                    dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                     return 217i32;
                 }
                 b.commit_insert(&us, &vals);
                 let mm: Model = model_insert(&m0, at, count, &vals);
                 let rc: i32 = assert_mutation(&b, &mm, us.prepared_bytes, 1000i32);
                 if rc != 0i32 {
-                    dealloc(mem);
-                    dealloc(omem);
+                    dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                    dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                     return rc;
                 }
-                ci = ci + 1i64;
+                ci = ci + 1;
             }
-            ai = ai + 1i64;
+            ai = ai + 1;
         }
 
         // ── 175..179 UPDATE (the targeted-reindex path) ───────────────────
         if rows > 0u64 {
-            let mut ui: i64 = 0i64;
-            while ui < 2i64 {
+            let mut ui: usize = 0;
+            while ui < 2 {
                 let at: u64 = ats[ui];
                 let mut count: u64 = 7u64;
                 if at + count > rows {
@@ -2978,8 +2979,8 @@ fn check_mut_ops(cols: u32, rows: u64, policy: u32, slack: u64, seed: &mut u64) 
                 let mut b2: PdtBuf = match build_filled(mem, block, &d, cap0, &m0) {
                     Result::Ok(q) => { q }
                     Result::Err(_) => {
-                        dealloc(mem);
-                        dealloc(omem);
+                        dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                        dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                         return 175000i32;
                     }
                 };
@@ -2987,8 +2988,8 @@ fn check_mut_ops(cols: u32, rows: u64, policy: u32, slack: u64, seed: &mut u64) 
                 let us2: PdtUpdate = match b2.prepare_update(at, count) {
                     Result::Ok(u) => { u }
                     Result::Err(_) => {
-                        dealloc(mem);
-                        dealloc(omem);
+                        dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                        dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                         return 175001i32;
                     }
                 };
@@ -2998,19 +2999,19 @@ fn check_mut_ops(cols: u32, rows: u64, policy: u32, slack: u64, seed: &mut u64) 
                 // whose update DOES cost bytes cannot slip through silently.
                 if !us2.is_free() || us2.grow_bytes() != 0u32
                     || us2.prepared_bytes != us2.before_bytes {
-                    dealloc(mem);
-                    dealloc(omem);
+                    dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                    dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                     return 218i32;
                 }
                 b2.commit_update(&us2, &vals2);
                 let mm2: Model = model_update(&m0, at, count, &vals2);
                 let rc2: i32 = assert_mutation(&b2, &mm2, us2.prepared_bytes, 1010i32);
                 if rc2 != 0i32 {
-                    dealloc(mem);
-                    dealloc(omem);
+                    dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                    dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                     return rc2;
                 }
-                ui = ui + 1i64;
+                ui = ui + 1;
             }
         }
 
@@ -3018,23 +3019,23 @@ fn check_mut_ops(cols: u32, rows: u64, policy: u32, slack: u64, seed: &mut u64) 
         if rows > 0u64 {
             let starts: [u64; 4] = [0u64, rows / 2u64, 0u64, rows / 2u64];
             let ends: [u64; 4] = [1u64, rows / 2u64 + 1u64, rows, rows];
-            let mut ri: i64 = 0i64;
-            while ri < 4i64 {
+            let mut ri: usize = 0;
+            while ri < 4 {
                 let s: u64 = starts[ri];
                 let e: u64 = ends[ri];
                 let mut b3: PdtBuf = match build_filled(mem, block, &d, cap0, &m0) {
                     Result::Ok(q) => { q }
                     Result::Err(_) => {
-                        dealloc(mem);
-                        dealloc(omem);
+                        dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                        dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                         return 180000i32;
                     }
                 };
                 let us3: PdtUpdate = match b3.prepare_remove(s, e, policy) {
                     Result::Ok(u) => { u }
                     Result::Err(_) => {
-                        dealloc(mem);
-                        dealloc(omem);
+                        dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                        dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                         return 180001i32;
                     }
                 };
@@ -3042,11 +3043,11 @@ fn check_mut_ops(cols: u32, rows: u64, policy: u32, slack: u64, seed: &mut u64) 
                 let mm3: Model = model_remove(&m0, s, e);
                 let rc3: i32 = assert_mutation(&b3, &mm3, us3.prepared_bytes, 1020i32);
                 if rc3 != 0i32 {
-                    dealloc(mem);
-                    dealloc(omem);
+                    dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                    dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                     return rc3;
                 }
-                ri = ri + 1i64;
+                ri = ri + 1;
             }
         }
 
@@ -3058,24 +3059,24 @@ fn check_mut_ops(cols: u32, rows: u64, policy: u32, slack: u64, seed: &mut u64) 
             let mut b4: PdtBuf = match build_filled(mem, block, &d, cap0, &m0) {
                 Result::Ok(q) => { q }
                 Result::Err(_) => {
-                    dealloc(mem);
-                    dealloc(omem);
+                    dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                    dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                     return 185000i32;
                 }
             };
             let ob: PdtBuf = match build_filled(omem, block, &d, orows, &om) {
                 Result::Ok(q) => { q }
                 Result::Err(_) => {
-                    dealloc(mem);
-                    dealloc(omem);
+                    dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                    dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                     return 185001i32;
                 }
             };
             let us4: PdtUpdate = match b4.prepare_merge_with(&ob, policy) {
                 Result::Ok(u) => { u }
                 Result::Err(_) => {
-                    dealloc(mem);
-                    dealloc(omem);
+                    dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                    dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                     return 185002i32;
                 }
             };
@@ -3083,28 +3084,28 @@ fn check_mut_ops(cols: u32, rows: u64, policy: u32, slack: u64, seed: &mut u64) 
             let mm4: Model = model_concat(&m0, &om);
             let rc4: i32 = assert_mutation(&b4, &mm4, us4.prepared_bytes, 1030i32);
             if rc4 != 0i32 {
-                dealloc(mem);
-                dealloc(omem);
+                dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                 return rc4;
             }
             // `other` is NOT modified by a merge — the node disposes of it.
             if !buf_matches_model(&ob, &om) {
-                dealloc(mem);
-                dealloc(omem);
+                dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                 return 189i32;
             }
             mi = mi + 1i64;
         }
 
         // ── 190..194 SPLIT ────────────────────────────────────────────────
-        let mut si: i64 = 0i64;
-        while si < 3i64 {
+        let mut si: usize = 0;
+        while si < 3 {
             let at: u64 = ats[si];
             let mut b5: PdtBuf = match build_filled(mem, block, &d, cap0, &m0) {
                 Result::Ok(q) => { q }
                 Result::Err(_) => {
-                    dealloc(mem);
-                    dealloc(omem);
+                    dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                    dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                     return 190000i32;
                 }
             };
@@ -3112,16 +3113,16 @@ fn check_mut_ops(cols: u32, rows: u64, policy: u32, slack: u64, seed: &mut u64) 
             let mut ob2: PdtBuf = match build_filled(omem, block, &d, 0u64, &empty) {
                 Result::Ok(q) => { q }
                 Result::Err(_) => {
-                    dealloc(mem);
-                    dealloc(omem);
+                    dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                    dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                     return 190001i32;
                 }
             };
             let sp: PdtSplit = match b5.prepare_split_to(&ob2, at, policy) {
                 Result::Ok(s) => { s }
                 Result::Err(_) => {
-                    dealloc(mem);
-                    dealloc(omem);
+                    dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                    dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                     return 190002i32;
                 }
             };
@@ -3130,21 +3131,21 @@ fn check_mut_ops(cols: u32, rows: u64, policy: u32, slack: u64, seed: &mut u64) 
             let mr: Model = model_suffix_rows(&m0, at);
             let rl: i32 = assert_mutation(&b5, &ml, sp.left.prepared_bytes, 1040i32);
             if rl != 0i32 {
-                dealloc(mem);
-                dealloc(omem);
+                dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                 return rl;
             }
             let rr: i32 = assert_mutation(&ob2, &mr, sp.right.prepared_bytes, 1050i32);
             if rr != 0i32 {
-                dealloc(mem);
-                dealloc(omem);
+                dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                 return rr;
             }
-            si = si + 1i64;
+            si = si + 1;
         }
 
-        dealloc(mem);
-        dealloc(omem);
+        dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+        dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
     }
     return 0i32;
 }
@@ -3168,17 +3169,17 @@ fn check_mut_ops_max(cols: u32, rows: u64, seed: &mut u64) -> i32 {
     let d: PdtDescr = descr_for(cols, PDT_ORD_MAX);
     let block: u32 = pdtbuf_compute_block_size_fse(&d, rows + 64u64);
     unsafe {
-        let mem: *mut u8 = alloc(block as i64);
-        let omem: *mut u8 = alloc(block as i64);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(block as usize, 8));
+        let omem: *mut u8 = alloc(Layout::from_size_align_unchecked(block as usize, 8));
 
         // INSERT: duplicate the row at `at` (or the last row when at == rows).
         let ats: [u64; 3] = [0u64, rows / 2u64, rows];
-        let mut ai: i64 = 0i64;
-        while ai < 3i64 {
+        let mut ai: usize = 0;
+        while ai < 3 {
             let at: u64 = ats[ai];
             if rows > 0u64 {
                 let src: u64 = if at < rows { at } else { rows - 1u64 };
-                let mut vals: Vec<u64> = vec_new::<u64>();
+                let mut vals: Vec<u64> = Vec::<u64>::new();
                 let mut c: u32 = 0u32;
                 while c < cols {
                     vals.push(model_get(&m0, c, src));
@@ -3187,16 +3188,16 @@ fn check_mut_ops_max(cols: u32, rows: u64, seed: &mut u64) -> i32 {
                 let mut b: PdtBuf = match build_filled(mem, block, &d, rows, &m0) {
                     Result::Ok(q) => { q }
                     Result::Err(_) => {
-                        dealloc(mem);
-                        dealloc(omem);
+                        dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                        dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                         return 195000i32;
                     }
                 };
                 let us: PdtUpdate = match b.prepare_insert(at, 1u64, PDT_CAP_EXACT) {
                     Result::Ok(u) => { u }
                     Result::Err(_) => {
-                        dealloc(mem);
-                        dealloc(omem);
+                        dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                        dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                         return 195001i32;
                     }
                 };
@@ -3204,15 +3205,15 @@ fn check_mut_ops_max(cols: u32, rows: u64, seed: &mut u64) -> i32 {
                 let mm: Model = model_insert(&m0, at, 1u64, &vals);
                 let rc: i32 = assert_mutation(&b, &mm, us.prepared_bytes, 1060i32);
                 if rc != 0i32 {
-                    dealloc(mem);
-                    dealloc(omem);
+                    dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                    dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                     return rc;
                 }
                 // A MAX buffer carries no index at ANY capacity — the law,
                 // and the thing that makes its pricing trivially exact.
                 if b.has_index() {
-                    dealloc(mem);
-                    dealloc(omem);
+                    dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                    dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                     return 199i32;
                 }
                 // ... and its bisection still agrees with the model's linear
@@ -3222,13 +3223,13 @@ fn check_mut_ops_max(cols: u32, rows: u64, seed: &mut u64) -> i32 {
                     let mut v: u64 = 0u64;
                     while v <= 25u64 {
                         if b.find_ge(c2, v).idx != model_find_max(&mm, c2, v, false) {
-                            dealloc(mem);
-                            dealloc(omem);
+                            dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                            dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                             return 198000i32;
                         }
                         if b.find_gt(c2, v).idx != model_find_max(&mm, c2, v, true) {
-                            dealloc(mem);
-                            dealloc(omem);
+                            dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                            dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                             return 198001i32;
                         }
                         v = v + 1u64;
@@ -3236,7 +3237,7 @@ fn check_mut_ops_max(cols: u32, rows: u64, seed: &mut u64) -> i32 {
                     c2 = c2 + 1u32;
                 }
             }
-            ai = ai + 1i64;
+            ai = ai + 1;
         }
 
         // REMOVE + SPLIT + MERGE, which preserve sortedness by construction.
@@ -3244,8 +3245,8 @@ fn check_mut_ops_max(cols: u32, rows: u64, seed: &mut u64) -> i32 {
             let mut b3: PdtBuf = match build_filled(mem, block, &d, rows, &m0) {
                 Result::Ok(q) => { q }
                 Result::Err(_) => {
-                    dealloc(mem);
-                    dealloc(omem);
+                    dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                    dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                     return 196000i32;
                 }
             };
@@ -3254,8 +3255,8 @@ fn check_mut_ops_max(cols: u32, rows: u64, seed: &mut u64) -> i32 {
             let us3: PdtUpdate = match b3.prepare_remove(s, e, PDT_CAP_EXACT) {
                 Result::Ok(u) => { u }
                 Result::Err(_) => {
-                    dealloc(mem);
-                    dealloc(omem);
+                    dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                    dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                     return 196001i32;
                 }
             };
@@ -3263,8 +3264,8 @@ fn check_mut_ops_max(cols: u32, rows: u64, seed: &mut u64) -> i32 {
             let mm3: Model = model_remove(&m0, s, e);
             let rc3: i32 = assert_mutation(&b3, &mm3, us3.prepared_bytes, 1070i32);
             if rc3 != 0i32 {
-                dealloc(mem);
-                dealloc(omem);
+                dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                 return rc3;
             }
 
@@ -3272,8 +3273,8 @@ fn check_mut_ops_max(cols: u32, rows: u64, seed: &mut u64) -> i32 {
             let mut b5: PdtBuf = match build_filled(mem, block, &d, rows, &m0) {
                 Result::Ok(q) => { q }
                 Result::Err(_) => {
-                    dealloc(mem);
-                    dealloc(omem);
+                    dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                    dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                     return 197000i32;
                 }
             };
@@ -3281,8 +3282,8 @@ fn check_mut_ops_max(cols: u32, rows: u64, seed: &mut u64) -> i32 {
             let mut ob: PdtBuf = match build_filled(omem, block, &d, 0u64, &empty) {
                 Result::Ok(q) => { q }
                 Result::Err(_) => {
-                    dealloc(mem);
-                    dealloc(omem);
+                    dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                    dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                     return 197001i32;
                 }
             };
@@ -3290,33 +3291,33 @@ fn check_mut_ops_max(cols: u32, rows: u64, seed: &mut u64) -> i32 {
             match b5.split_to(&mut ob, cut) {
                 Result::Ok(_) => {}
                 Result::Err(_) => {
-                    dealloc(mem);
-                    dealloc(omem);
+                    dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                    dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                     return 197002i32;
                 }
             }
             match b5.merge_from(&ob) {
                 Result::Ok(_) => {}
                 Result::Err(_) => {
-                    dealloc(mem);
-                    dealloc(omem);
+                    dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                    dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                     return 197003i32;
                 }
             }
             if !buf_matches_model(&b5, &m0) {
-                dealloc(mem);
-                dealloc(omem);
+                dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                 return 197004i32;
             }
             if b5.check() != 0i32 {
-                dealloc(mem);
-                dealloc(omem);
+                dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                 return 197005i32;
             }
         }
 
-        dealloc(mem);
-        dealloc(omem);
+        dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+        dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
     }
     return 0i32;
 }
@@ -3337,24 +3338,24 @@ fn check_failed_prepare_identity(seed: &mut u64) -> i32 {
     let mut cols: u32 = 1u32;
     while cols <= 4u32 {
         let sizes: [u64; 4] = [1u64, 31u64, 33u64, 100u64];
-        let mut si: i64 = 0i64;
-        while si < 4i64 {
+        let mut si: usize = 0;
+        while si < 4 {
             let rows: u64 = sizes[si];
             let m: Model = model_random(cols, rows, false, seed);
             let d: PdtDescr = descr_indexed(cols);
             let tight: u32 = pdtbuf_compute_block_size_fse(&d, rows);
             unsafe {
-                let mem: *mut u8 = alloc(tight as i64);
+                let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(tight as usize, 8));
                 let mut b: PdtBuf = match build_filled(mem, tight, &d, rows, &m) {
                     Result::Ok(q) => { q }
                     Result::Err(_) => {
-                        dealloc(mem);
+                        dealloc(mem, Layout::from_size_align_unchecked(tight as usize, 8));
                         return 200i32;
                     }
                 };
                 // Tight really is tight: nothing is left over.
                 if b.consumed_bytes() != b.block_bytes() {
-                    dealloc(mem);
+                    dealloc(mem, Layout::from_size_align_unchecked(tight as usize, 8));
                     return 201i32;
                 }
                 let snap: *mut u8 = clone_block(&b);
@@ -3381,41 +3382,41 @@ fn check_failed_prepare_identity(seed: &mut u64) -> i32 {
                     }
                 }
                 if failures != 3i32 {
-                    dealloc(snap);
-                    dealloc(mem);
+                    dealloc(snap, Layout::from_size_align_unchecked(b.block_bytes() as usize, 8));
+                    dealloc(mem, Layout::from_size_align_unchecked(tight as usize, 8));
                     return 202i32;
                 }
                 // BYTE IDENTITY — the whole block, not just the live rows.
                 if !blocks_identical(&b, snap, n) {
-                    dealloc(snap);
-                    dealloc(mem);
+                    dealloc(snap, Layout::from_size_align_unchecked(b.block_bytes() as usize, 8));
+                    dealloc(mem, Layout::from_size_align_unchecked(tight as usize, 8));
                     return 203000i32;
                 }
                 // ... and the buffer is not merely intact, it is USABLE: a
                 // failed prepare is not a state, it is a non-event.
                 if b.check() != 0i32 || !buf_matches_model(&b, &m) {
-                    dealloc(snap);
-                    dealloc(mem);
+                    dealloc(snap, Layout::from_size_align_unchecked(b.block_bytes() as usize, 8));
+                    dealloc(mem, Layout::from_size_align_unchecked(tight as usize, 8));
                     return 204000i32;
                 }
                 // A prepare that FITS still writes nothing until commit.
                 match b.prepare_remove(0u64, 1u64, PDT_CAP_EXACT) {
                     Result::Ok(_) => {}
                     Result::Err(_) => {
-                        dealloc(snap);
-                        dealloc(mem);
+                        dealloc(snap, Layout::from_size_align_unchecked(b.block_bytes() as usize, 8));
+                        dealloc(mem, Layout::from_size_align_unchecked(tight as usize, 8));
                         return 204001i32;
                     }
                 }
                 if !blocks_identical(&b, snap, n) {
-                    dealloc(snap);
-                    dealloc(mem);
+                    dealloc(snap, Layout::from_size_align_unchecked(b.block_bytes() as usize, 8));
+                    dealloc(mem, Layout::from_size_align_unchecked(tight as usize, 8));
                     return 203001i32;
                 }
-                dealloc(snap);
-                dealloc(mem);
+                dealloc(snap, Layout::from_size_align_unchecked(b.block_bytes() as usize, 8));
+                dealloc(mem, Layout::from_size_align_unchecked(tight as usize, 8));
             }
-            si = si + 1i64;
+            si = si + 1;
         }
         cols = cols + 1u32;
     }
@@ -3434,24 +3435,24 @@ fn check_insert_remove_inverse(seed: &mut u64) -> i32 {
     let mut cols: u32 = 1u32;
     while cols <= 4u32 {
         let sizes: [u64; 5] = [0u64, 1u64, 31u64, 32u64, 33u64];
-        let mut si: i64 = 0i64;
-        while si < 5i64 {
+        let mut si: usize = 0;
+        while si < 5 {
             let rows: u64 = sizes[si];
             let m: Model = model_random(cols, rows, false, seed);
             let d: PdtDescr = descr_indexed(cols);
             let block: u32 = pdtbuf_compute_block_size_fse(&d, rows + 40u64);
             unsafe {
-                let mem: *mut u8 = alloc(block as i64);
+                let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(block as usize, 8));
                 let counts: [u64; 3] = [1u64, 2u64, 33u64];
                 let mut at: u64 = 0u64;
                 while at <= rows {
-                    let mut ci: i64 = 0i64;
-                    while ci < 3i64 {
+                    let mut ci: usize = 0;
+                    while ci < 3 {
                         let count: u64 = counts[ci];
                         let mut b: PdtBuf = match build_filled(mem, block, &d, rows, &m) {
                             Result::Ok(q) => { q }
                             Result::Err(_) => {
-                                dealloc(mem);
+                                dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
                                 return 205i32;
                             }
                         };
@@ -3461,58 +3462,58 @@ fn check_insert_remove_inverse(seed: &mut u64) -> i32 {
                         match b.insert_rows(at, count, &vals) {
                             Result::Ok(_) => {}
                             Result::Err(_) => {
-                                dealloc(snap);
-                                dealloc(mem);
+                                dealloc(snap, Layout::from_size_align_unchecked(b.block_bytes() as usize, 8));
+                                dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
                                 return 206i32;
                             }
                         }
                         let mm: Model = model_insert(&m, at, count, &vals);
                         if !buf_matches_model(&b, &mm) {
-                            dealloc(snap);
-                            dealloc(mem);
+                            dealloc(snap, Layout::from_size_align_unchecked(b.block_bytes() as usize, 8));
+                            dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
                             return 207i32;
                         }
                         if b.check() != 0i32 {
-                            dealloc(snap);
-                            dealloc(mem);
+                            dealloc(snap, Layout::from_size_align_unchecked(b.block_bytes() as usize, 8));
+                            dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
                             return 208i32;
                         }
                         match b.remove_rows(at, at + count) {
                             Result::Ok(_) => {}
                             Result::Err(_) => {
-                                dealloc(snap);
-                                dealloc(mem);
+                                dealloc(snap, Layout::from_size_align_unchecked(b.block_bytes() as usize, 8));
+                                dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
                                 return 209i32;
                             }
                         }
                         if !buf_matches_model(&b, &m) {
-                            dealloc(snap);
-                            dealloc(mem);
+                            dealloc(snap, Layout::from_size_align_unchecked(b.block_bytes() as usize, 8));
+                            dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
                             return 244i32;
                         }
                         if b.check() != 0i32 {
-                            dealloc(snap);
-                            dealloc(mem);
+                            dealloc(snap, Layout::from_size_align_unchecked(b.block_bytes() as usize, 8));
+                            dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
                             return 245i32;
                         }
                         if b.consumed_bytes() != pdtbuf_compute_block_size_fse(&d, rows) {
-                            dealloc(snap);
-                            dealloc(mem);
+                            dealloc(snap, Layout::from_size_align_unchecked(b.block_bytes() as usize, 8));
+                            dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
                             return 242i32;
                         }
                         if !live_bytes_identical(&b, snap, n) {
-                            dealloc(snap);
-                            dealloc(mem);
+                            dealloc(snap, Layout::from_size_align_unchecked(b.block_bytes() as usize, 8));
+                            dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
                             return 243i32;
                         }
-                        dealloc(snap);
-                        ci = ci + 1i64;
+                        dealloc(snap, Layout::from_size_align_unchecked(b.block_bytes() as usize, 8));
+                        ci = ci + 1;
                     }
                     at = at + 1u64;
                 }
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
             }
-            si = si + 1i64;
+            si = si + 1;
         }
         cols = cols + 1u32;
     }
@@ -3528,22 +3529,22 @@ fn check_merge_split_roundtrip(seed: &mut u64) -> i32 {
     let mut cols: u32 = 1u32;
     while cols <= 4u32 {
         let sizes: [u64; 5] = [0u64, 1u64, 32u64, 33u64, 65u64];
-        let mut si: i64 = 0i64;
-        while si < 5i64 {
+        let mut si: usize = 0;
+        while si < 5 {
             let rows: u64 = sizes[si];
             let m: Model = model_random(cols, rows, false, seed);
             let d: PdtDescr = descr_indexed(cols);
             let block: u32 = pdtbuf_compute_block_size_fse(&d, rows + 8u64);
             unsafe {
-                let mem: *mut u8 = alloc(block as i64);
-                let omem: *mut u8 = alloc(block as i64);
+                let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(block as usize, 8));
+                let omem: *mut u8 = alloc(Layout::from_size_align_unchecked(block as usize, 8));
                 let mut k: u64 = 0u64;
                 while k <= rows {
                     let mut b: PdtBuf = match build_filled(mem, block, &d, rows, &m) {
                         Result::Ok(q) => { q }
                         Result::Err(_) => {
-                            dealloc(mem);
-                            dealloc(omem);
+                            dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                            dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                             return 210000i32;
                         }
                     };
@@ -3553,63 +3554,63 @@ fn check_merge_split_roundtrip(seed: &mut u64) -> i32 {
                     let mut ob: PdtBuf = match build_filled(omem, block, &d, 0u64, &empty) {
                         Result::Ok(q) => { q }
                         Result::Err(_) => {
-                            dealloc(snap);
-                            dealloc(mem);
-                            dealloc(omem);
+                            dealloc(snap, Layout::from_size_align_unchecked(b.block_bytes() as usize, 8));
+                            dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                            dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                             return 210001i32;
                         }
                     };
                     match b.split_to(&mut ob, k) {
                         Result::Ok(_) => {}
                         Result::Err(_) => {
-                            dealloc(snap);
-                            dealloc(mem);
-                            dealloc(omem);
+                            dealloc(snap, Layout::from_size_align_unchecked(b.block_bytes() as usize, 8));
+                            dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                            dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                             return 211i32;
                         }
                     }
                     let ml: Model = model_prefix_rows(&m, k);
                     let mr: Model = model_suffix_rows(&m, k);
                     if !buf_matches_model(&b, &ml) || b.check() != 0i32 {
-                        dealloc(snap);
-                        dealloc(mem);
-                        dealloc(omem);
+                        dealloc(snap, Layout::from_size_align_unchecked(b.block_bytes() as usize, 8));
+                        dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                        dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                         return 212i32;
                     }
                     if !buf_matches_model(&ob, &mr) || ob.check() != 0i32 {
-                        dealloc(snap);
-                        dealloc(mem);
-                        dealloc(omem);
+                        dealloc(snap, Layout::from_size_align_unchecked(b.block_bytes() as usize, 8));
+                        dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                        dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                         return 213i32;
                     }
                     match b.merge_from(&ob) {
                         Result::Ok(_) => {}
                         Result::Err(_) => {
-                            dealloc(snap);
-                            dealloc(mem);
-                            dealloc(omem);
+                            dealloc(snap, Layout::from_size_align_unchecked(b.block_bytes() as usize, 8));
+                            dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                            dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                             return 214000i32;
                         }
                     }
                     if !buf_matches_model(&b, &m) || b.check() != 0i32 {
-                        dealloc(snap);
-                        dealloc(mem);
-                        dealloc(omem);
+                        dealloc(snap, Layout::from_size_align_unchecked(b.block_bytes() as usize, 8));
+                        dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                        dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                         return 214001i32;
                     }
                     if !live_bytes_identical(&b, snap, n) {
-                        dealloc(snap);
-                        dealloc(mem);
-                        dealloc(omem);
+                        dealloc(snap, Layout::from_size_align_unchecked(b.block_bytes() as usize, 8));
+                        dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                        dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                         return 214002i32;
                     }
-                    dealloc(snap);
+                    dealloc(snap, Layout::from_size_align_unchecked(b.block_bytes() as usize, 8));
                     k = k + 1u64;
                 }
-                dealloc(mem);
-                dealloc(omem);
+                dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
             }
-            si = si + 1i64;
+            si = si + 1;
         }
         cols = cols + 1u32;
     }
@@ -3632,23 +3633,23 @@ fn check_incremental_reindex(seed: &mut u64) -> i32 {
     while cols <= 4u32 {
         let sizes: [u64; 5] = [33u64, 64u64, 1025u64, 2000u64, 32769u64];
         let levels: [u32; 5] = [1u32, 1u32, 2u32, 2u32, 3u32];
-        let mut si: i64 = 0i64;
-        while si < 5i64 {
+        let mut si: usize = 0;
+        while si < 5 {
             let rows: u64 = sizes[si];
             let m0: Model = model_random(cols, rows, false, seed);
             let d: PdtDescr = descr_indexed(cols);
             let block: u32 = pdtbuf_compute_block_size_fse(&d, rows);
             unsafe {
-                let mem: *mut u8 = alloc(block as i64);
+                let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(block as usize, 8));
                 let mut b: PdtBuf = match build_filled(mem, block, &d, rows, &m0) {
                     Result::Ok(q) => { q }
                     Result::Err(_) => {
-                        dealloc(mem);
+                        dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
                         return 219i32;
                     }
                 };
                 if b.index_levels() != levels[si] {
-                    dealloc(mem);
+                    dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
                     return 220i32;
                 }
                 let mut m: Model = m0;
@@ -3668,7 +3669,7 @@ fn check_incremental_reindex(seed: &mut u64) -> i32 {
                     let us: PdtUpdate = match b.prepare_update(at, count) {
                         Result::Ok(u) => { u }
                         Result::Err(_) => {
-                            dealloc(mem);
+                            dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
                             return 221i32;
                         }
                     };
@@ -3678,7 +3679,7 @@ fn check_incremental_reindex(seed: &mut u64) -> i32 {
                     // path is never allowed to be "eventually" right.
                     let rc: i32 = assert_mutation(&b, &m, us.prepared_bytes, 1080i32);
                     if rc != 0i32 {
-                        dealloc(mem);
+                        dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
                         return rc;
                     }
                     step = step + 1i64;
@@ -3693,20 +3694,20 @@ fn check_incremental_reindex(seed: &mut u64) -> i32 {
                         let g: PdtFind = b.find_ge(c, v);
                         let mg: PdtFind = model_find_sum(&m, c, v, false, 0u64);
                         if g.idx != mg.idx || g.prefix != mg.prefix {
-                            dealloc(mem);
+                            dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
                             return 224000i32;
                         }
                         v = v + 1u64 + total / 17u64;
                     }
                     if b.sum_all(c) != total {
-                        dealloc(mem);
+                        dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
                         return 224001i32;
                     }
                     c = c + 1u32;
                 }
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
             }
-            si = si + 1i64;
+            si = si + 1;
         }
         cols = cols + 1u32;
     }
@@ -3727,14 +3728,14 @@ fn check_mutation_sequences(cols: u32, policy: u32, steps: i64, seed: &mut u64) 
     let maxrows: u64 = 1100u64;
     let block: u32 = pdtbuf_compute_block_size_fse(&d, maxrows);
     unsafe {
-        let mem: *mut u8 = alloc(block as i64);
-        let omem: *mut u8 = alloc(block as i64);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(block as usize, 8));
+        let omem: *mut u8 = alloc(Layout::from_size_align_unchecked(block as usize, 8));
         let mut m: Model = model_new(cols, 0u64);
         let mut b: PdtBuf = match build_filled(mem, block, &d, 0u64, &m) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(mem);
-                dealloc(omem);
+                dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                 return 225i32;
             }
         };
@@ -3763,8 +3764,8 @@ fn check_mutation_sequences(cols: u32, policy: u32, steps: i64, seed: &mut u64) 
                 let us: PdtUpdate = match b.prepare_insert(at, count, policy) {
                     Result::Ok(u) => { u }
                     Result::Err(_) => {
-                        dealloc(mem);
-                        dealloc(omem);
+                        dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                        dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                         return 226i32;
                     }
                 };
@@ -3772,8 +3773,8 @@ fn check_mutation_sequences(cols: u32, policy: u32, steps: i64, seed: &mut u64) 
                 m = model_insert(&m, at, count, &vals);
                 let rc: i32 = assert_mutation(&b, &m, us.prepared_bytes, 1090i32);
                 if rc != 0i32 {
-                    dealloc(mem);
-                    dealloc(omem);
+                    dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                    dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                     return rc;
                 }
             } else if op == 1u64 {
@@ -3787,8 +3788,8 @@ fn check_mutation_sequences(cols: u32, policy: u32, steps: i64, seed: &mut u64) 
                 let us: PdtUpdate = match b.prepare_update(at, count) {
                     Result::Ok(u) => { u }
                     Result::Err(_) => {
-                        dealloc(mem);
-                        dealloc(omem);
+                        dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                        dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                         return 227i32;
                     }
                 };
@@ -3796,8 +3797,8 @@ fn check_mutation_sequences(cols: u32, policy: u32, steps: i64, seed: &mut u64) 
                 m = model_update(&m, at, count, &vals);
                 let rc: i32 = assert_mutation(&b, &m, us.prepared_bytes, 1100i32);
                 if rc != 0i32 {
-                    dealloc(mem);
-                    dealloc(omem);
+                    dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                    dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                     return rc;
                 }
             } else if op == 2u64 {
@@ -3810,8 +3811,8 @@ fn check_mutation_sequences(cols: u32, policy: u32, steps: i64, seed: &mut u64) 
                 let us: PdtUpdate = match b.prepare_remove(s, e, policy) {
                     Result::Ok(u) => { u }
                     Result::Err(_) => {
-                        dealloc(mem);
-                        dealloc(omem);
+                        dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                        dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                         return 228i32;
                     }
                 };
@@ -3819,8 +3820,8 @@ fn check_mutation_sequences(cols: u32, policy: u32, steps: i64, seed: &mut u64) 
                 m = model_remove(&m, s, e);
                 let rc: i32 = assert_mutation(&b, &m, us.prepared_bytes, 1110i32);
                 if rc != 0i32 {
-                    dealloc(mem);
-                    dealloc(omem);
+                    dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                    dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                     return rc;
                 }
             } else if op == 3u64 {
@@ -3832,16 +3833,16 @@ fn check_mutation_sequences(cols: u32, policy: u32, steps: i64, seed: &mut u64) 
                 let mut ob: PdtBuf = match build_filled(omem, block, &d, 0u64, &empty) {
                     Result::Ok(q) => { q }
                     Result::Err(_) => {
-                        dealloc(mem);
-                        dealloc(omem);
+                        dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                        dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                         return 229000i32;
                     }
                 };
                 let sp: PdtSplit = match b.prepare_split_to(&ob, k, policy) {
                     Result::Ok(s2) => { s2 }
                     Result::Err(_) => {
-                        dealloc(mem);
-                        dealloc(omem);
+                        dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                        dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                         return 229001i32;
                     }
                 };
@@ -3850,29 +3851,29 @@ fn check_mutation_sequences(cols: u32, policy: u32, steps: i64, seed: &mut u64) 
                 let mr: Model = model_suffix_rows(&m, k);
                 let rl: i32 = assert_mutation(&b, &ml, sp.left.prepared_bytes, 1120i32);
                 if rl != 0i32 {
-                    dealloc(mem);
-                    dealloc(omem);
+                    dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                    dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                     return rl;
                 }
                 let rr: i32 = assert_mutation(&ob, &mr, sp.right.prepared_bytes, 1130i32);
                 if rr != 0i32 {
-                    dealloc(mem);
-                    dealloc(omem);
+                    dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                    dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                     return rr;
                 }
                 let us2: PdtUpdate = match b.prepare_merge_with(&ob, policy) {
                     Result::Ok(u) => { u }
                     Result::Err(_) => {
-                        dealloc(mem);
-                        dealloc(omem);
+                        dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                        dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                         return 229002i32;
                     }
                 };
                 b.commit_merge_with(&us2, &ob);
                 let rc2: i32 = assert_mutation(&b, &m, us2.prepared_bytes, 1140i32);
                 if rc2 != 0i32 {
-                    dealloc(mem);
-                    dealloc(omem);
+                    dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                    dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                     return rc2;
                 }
             } else {
@@ -3886,16 +3887,16 @@ fn check_mutation_sequences(cols: u32, policy: u32, steps: i64, seed: &mut u64) 
                 let ob: PdtBuf = match build_filled(omem, block, &d, orows, &om) {
                     Result::Ok(q) => { q }
                     Result::Err(_) => {
-                        dealloc(mem);
-                        dealloc(omem);
+                        dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                        dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                         return 229003i32;
                     }
                 };
                 let us: PdtUpdate = match b.prepare_merge_with(&ob, policy) {
                     Result::Ok(u) => { u }
                     Result::Err(_) => {
-                        dealloc(mem);
-                        dealloc(omem);
+                        dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                        dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                         return 229004i32;
                     }
                 };
@@ -3903,15 +3904,15 @@ fn check_mutation_sequences(cols: u32, policy: u32, steps: i64, seed: &mut u64) 
                 m = model_concat(&m, &om);
                 let rc: i32 = assert_mutation(&b, &m, us.prepared_bytes, 1150i32);
                 if rc != 0i32 {
-                    dealloc(mem);
-                    dealloc(omem);
+                    dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+                    dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
                     return rc;
                 }
             }
             step = step + 1i64;
         }
-        dealloc(mem);
-        dealloc(omem);
+        dealloc(mem, Layout::from_size_align_unchecked(block as usize, 8));
+        dealloc(omem, Layout::from_size_align_unchecked(block as usize, 8));
     }
     return 0i32;
 }
@@ -4013,17 +4014,17 @@ fn vm_new(cols: u32, vle: u32, fse: bool) -> VModel {
         vle: vle,
         fse: fse,
         rows: 0u64,
-        cells: vec_new::<u64>(),
-        lens: vec_new::<u64>(),
-        bytes: vec_new::<u8>(),
+        cells: Vec::<u64>::new(),
+        lens: Vec::<u64>::new(),
+        bytes: Vec::<u8>::new(),
     };
 }
 
 /// Slot of (row, column, ordinal) in `lens` — the same indexing
 /// `pdt_vals_span_slot` uses, so the model and the carrier agree by
 /// construction rather than by a conversion that could be got wrong.
-fn vm_slot(m: &VModel, r: u64, c: u32, o: u32) -> i64 {
-    return (((r as i64) * (m.cols as i64)) + (c as i64)) * (m.vle as i64) + (o as i64);
+fn vm_slot(m: &VModel, r: u64, c: u32, o: u32) -> usize {
+    return (((r as usize) * (m.cols as usize)) + (c as usize)) * (m.vle as usize) + (o as usize);
 }
 
 fn vm_len(m: &VModel, r: u64, c: u32, o: u32) -> u64 {
@@ -4034,18 +4035,18 @@ fn vm_len(m: &VModel, r: u64, c: u32, o: u32) -> u64 {
 /// is why the sweeps below stay at corpus sizes where that is free; the deep
 /// sizes are covered by the FSE rungs, and nothing about the VLE laws is
 /// size-dependent past the second index level.
-fn vm_off(m: &VModel, k: i64) -> i64 {
-    let mut off: i64 = 0i64;
-    let mut i: i64 = 0i64;
+fn vm_off(m: &VModel, k: usize) -> usize {
+    let mut off: usize = 0;
+    let mut i: usize = 0;
     while i < k {
-        off = off + (m.lens.get(i) as i64);
-        i = i + 1i64;
+        off = off + (m.lens.get(i) as usize);
+        i = i + 1;
     }
     return off;
 }
 
 fn vm_cell(m: &VModel, r: u64, c: u32) -> u64 {
-    return m.cells.get((r as i64) * (m.cols as i64) + (c as i64));
+    return m.cells.get((r as usize) * (m.cols as usize) + (c as usize));
 }
 
 /// Append one row, drawing its content from `seed`. Pushes straight into the
@@ -4143,14 +4144,14 @@ fn vm_copy_row(dst: &mut VModel, src: &VModel, r: u64) {
         }
         let mut o: u32 = 0u32;
         while o < src.vle {
-            let k: i64 = vm_slot(src, r, c, o);
+            let k: usize = vm_slot(src, r, c, o);
             let n: u64 = src.lens.get(k);
             dst.lens.push(n);
-            let off: i64 = vm_off(src, k);
-            let mut i: i64 = 0i64;
-            while i < (n as i64) {
+            let off: usize = vm_off(src, k);
+            let mut i: usize = 0;
+            while i < (n as usize) {
                 dst.bytes.push(src.bytes.get(off + i));
-                i = i + 1i64;
+                i = i + 1;
             }
             o = o + 1u32;
         }
@@ -4231,9 +4232,9 @@ fn vm_to_vals(m: &VModel) -> PdtVals {
             }
             let mut o: u32 = 0u32;
             while o < m.vle {
-                let k: i64 = vm_slot(m, r, c, o);
-                let n: i64 = m.lens.get(k) as i64;
-                let off: i64 = vm_off(m, k);
+                let k: usize = vm_slot(m, r, c, o);
+                let n: usize = m.lens.get(k) as usize;
+                let off: usize = vm_off(m, k);
                 unsafe {
                     let s: &[u8] = slice_from_raw::<u8>(m.bytes.as_ptr().byte_add(off), n);
                     v.push_span(s);
@@ -4317,19 +4318,19 @@ fn vbuf_matches_vmodel(b: &PdtBuf, m: &VModel, shape: u32) -> bool {
             let mut o: u32 = 0u32;
             while o < m.vle {
                 let dim: u32 = shape_dim_of(shape, o);
-                let k: i64 = vm_slot(m, r, c, o);
+                let k: usize = vm_slot(m, r, c, o);
                 let n: u64 = m.lens.get(k);
                 let sp: &[u8] = b.row_span(c, dim, r);
                 if (sp.len() as u64) != n {
                     return false;
                 }
-                let off: i64 = vm_off(m, k);
-                let mut i: i64 = 0i64;
-                while i < (n as i64) {
+                let off: usize = vm_off(m, k);
+                let mut i: usize = 0;
+                while i < (n as usize) {
                     if sp[i] != m.bytes.get(off + i) {
                         return false;
                     }
-                    i = i + 1i64;
+                    i = i + 1;
                 }
                 o = o + 1u32;
             }
@@ -4419,18 +4420,18 @@ fn assert_vle_mutation(b: &PdtBuf, m: &VModel, shape: u32, prepared: u32, base: 
 /// Bytes enough for `m`'s rows plus `slack` rows of headroom, priced through
 /// the module's own function so the gate never invents a size of its own.
 fn vle_block_for(d: &PdtDescr, m: &VModel, slack: u64, extra: u64) -> u32 {
-    let mut pay: Vec<u64> = vec_new::<u64>();
-    let n: i64 = d.payload_len();
-    let mut i: i64 = 0i64;
+    let mut pay: Vec<u64> = Vec::<u64>::new();
+    let n: usize = d.payload_len();
+    let mut i: usize = 0;
     while i < n {
         pay.push(0u64);
-        i = i + 1i64;
+        i = i + 1;
     }
     let mut c: u32 = 0u32;
     while c < m.cols {
         let mut o: u32 = 0u32;
         while o < m.vle {
-            let k: i64 = (c as i64) * (m.vle as i64) + (o as i64);
+            let k: usize = (c as usize) * (m.vle as usize) + (o as usize);
             pay.set(k, vm_payload_used(m, c, o) + extra);
             o = o + 1u32;
         }
@@ -4481,7 +4482,7 @@ fn check_vle_geometry() -> i32 {
             if d.vle_dim_count() != vle {
                 return 1200i32;
             }
-            if d.payload_len() != (c as i64) * (vle as i64) {
+            if d.payload_len() != (c as usize) * (vle as usize) {
                 return 1201i32;
             }
             // Slot formula: width 2 per VLE dimension, 1 per FSE.
@@ -4494,18 +4495,18 @@ fn check_vle_geometry() -> i32 {
                 return 1202i32;
             }
             // payload_slot is COLUMN-major and a bijection onto [0, payload_len).
-            let mut seen: Vec<u64> = vec_new::<u64>();
-            let mut z: i64 = 0i64;
+            let mut seen: Vec<u64> = Vec::<u64>::new();
+            let mut z: usize = 0;
             while z < d.payload_len() {
                 seen.push(0u64);
-                z = z + 1i64;
+                z = z + 1;
             }
             let mut cc: u32 = 0u32;
             while cc < c {
                 let mut o: u32 = 0u32;
                 while o < vle {
-                    let k: i64 = d.payload_slot(cc, shape_dim_of(shape, o));
-                    if k < 0i64 || k >= d.payload_len() {
+                    let k: usize = d.payload_slot(cc, shape_dim_of(shape, o));
+                    if k >= d.payload_len() {
                         return 1203i32;
                     }
                     seen.set(k, seen.get(k) + 1u64);
@@ -4513,12 +4514,12 @@ fn check_vle_geometry() -> i32 {
                 }
                 cc = cc + 1u32;
             }
-            let mut z2: i64 = 0i64;
+            let mut z2: usize = 0;
             while z2 < d.payload_len() {
                 if seen.get(z2) != 1u64 {
                     return 1204i32;
                 }
-                z2 = z2 + 1i64;
+                z2 = z2 + 1;
             }
 
             // ── the >=3-column canary, at width TWO ───────────────────────
@@ -4531,7 +4532,7 @@ fn check_vle_geometry() -> i32 {
             // differ; the slot map is the thing actually being claimed, so it
             // is asserted directly: every (column, dim, sub) triple lands on a
             // DISTINCT allocator slot, and they exactly fill the data region.
-            let mut slots: Vec<u64> = vec_new::<u64>();
+            let mut slots: Vec<u64> = Vec::<u64>::new();
             let total: u32 = d.slots();
             let mut zz: u32 = 0u32;
             while zz < total {
@@ -4542,7 +4543,7 @@ fn check_vle_geometry() -> i32 {
             while c4 < c {
                 let mut dm: u32 = 0u32;
                 while dm < d.dim_count() {
-                    let dd4: &PdtDim = d.dims.borrow(dm as i64);
+                    let dd4: &PdtDim = d.dims.borrow(dm as usize);
                     let w: u32 = pdt_dim_width(dd4);
                     let mut sb: u32 = 0u32;
                     while sb < w {
@@ -4552,7 +4553,7 @@ fn check_vle_geometry() -> i32 {
                         if blk4 < PDT_LAST_HEADER_BLOCK || blk4 >= total {
                             return 1214i32;
                         }
-                        slots.set(blk4 as i64, slots.get(blk4 as i64) + 1u64);
+                        slots.set(blk4 as usize, slots.get(blk4 as usize) + 1u64);
                         sb = sb + 1u32;
                     }
                     dm = dm + 1u32;
@@ -4561,7 +4562,7 @@ fn check_vle_geometry() -> i32 {
             }
             let mut zq: u32 = PDT_LAST_HEADER_BLOCK;
             while zq < total {
-                if slots.get(zq as i64) != 1u64 {
+                if slots.get(zq as usize) != 1u64 {
                     return 1215i32;
                 }
                 zq = zq + 1u32;
@@ -4572,31 +4573,31 @@ fn check_vle_geometry() -> i32 {
             let m: VModel = vm_for_shape(c, shape, 9u64, 6u64, &mut seed);
             let blk: u32 = vle_block_for(&d, &m, 0u64, 0u64);
             unsafe {
-                let mem: *mut u8 = alloc(blk as i64);
+                let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(blk as usize, 8));
                 let b: PdtBuf = match build_vle(mem, blk, &d, &m) {
                     Result::Ok(q) => { q }
                     Result::Err(_) => {
-                        dealloc(mem);
+                        dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
                         return 1205i32;
                     }
                 };
                 if b.check() != 0i32 {
-                    dealloc(mem);
+                    dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
                     return 1206i32;
                 }
                 // The descriptor survives the block round trip, VLE kinds and
                 // element sizes included.
                 let back: PdtDescr = b.descr();
                 if back.dim_count() != d.dim_count() || back.columns != d.columns {
-                    dealloc(mem);
+                    dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
                     return 1207i32;
                 }
                 let mut di: u32 = 0u32;
                 while di < d.dim_count() {
                     let a1: PdtDim = b.dim_at(di);
-                    let e1: &PdtDim = d.dims.borrow(di as i64);
+                    let e1: &PdtDim = d.dims.borrow(di as usize);
                     if a1.kind != e1.kind || a1.elem_size != e1.elem_size {
-                        dealloc(mem);
+                        dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
                         return 1208i32;
                     }
                     di = di + 1u32;
@@ -4611,21 +4612,21 @@ fn check_vle_geometry() -> i32 {
                         let dim: u32 = shape_dim_of(shape, o3);
                         let used: u64 = b.payload_used(c3, dim);
                         if used != vm_payload_used(&m, c3, o3) {
-                            dealloc(mem);
+                            dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
                             return 1209i32;
                         }
                         let cap: u64 = b.payload_capacity(c3, dim);
                         if cap < used {
-                            dealloc(mem);
+                            dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
                             return 1210i32;
                         }
                         if cap % 8u64 != 0u64 {
-                            dealloc(mem);
+                            dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
                             return 1211i32;
                         }
                         let dd: PdtDim = b.dim_at(dim);
                         if pdt_dim_block_size(&dd, 0u32, b.capacity(), cap) != (cap as u32) {
-                            dealloc(mem);
+                            dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
                             return 1212i32;
                         }
                         // The offsets table is sized from CAPACITY, in lockstep
@@ -4633,14 +4634,14 @@ fn check_vle_geometry() -> i32 {
                         let want_off: u32 =
                             pdt_dim_block_size(&dd, 1u32, b.capacity(), 0u64);
                         if want_off < (((b.capacity() + 1u64) * PDT_OFFSET_BYTES) as u32) {
-                            dealloc(mem);
+                            dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
                             return 1213i32;
                         }
                         o3 = o3 + 1u32;
                     }
                     c3 = c3 + 1u32;
                 }
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
             }
             shape = shape + 1u32;
         }
@@ -4671,11 +4672,11 @@ fn check_vle_mut_ops(cols: u32, shape: u32, rows: u64, policy: u32, seed: &mut u
         // ── insert ────────────────────────────────────────────────────────
         let mut ai: u64 = 0u64;
         while ai <= rows {
-            let mem: *mut u8 = alloc(blk as i64);
+            let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(blk as usize, 8));
             let mut b: PdtBuf = match build_vle(mem, blk, &d, &m0) {
                 Result::Ok(q) => { q }
                 Result::Err(_) => {
-                    dealloc(mem);
+                    dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
                     return 1225i32;
                 }
             };
@@ -4684,7 +4685,7 @@ fn check_vle_mut_ops(cols: u32, shape: u32, rows: u64, policy: u32, seed: &mut u
             let us: PdtUpdate = match b.prepare_insert_vals(ai, ins.rows, policy, &vals) {
                 Result::Ok(u) => { u }
                 Result::Err(_) => {
-                    dealloc(mem);
+                    dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
                     return 1226i32;
                 }
             };
@@ -4692,10 +4693,10 @@ fn check_vle_mut_ops(cols: u32, shape: u32, rows: u64, policy: u32, seed: &mut u
             let mm: VModel = vm_insert(&m0, ai, &ins);
             let rc: i32 = assert_vle_mutation(&b, &mm, shape, us.prepared_bytes, 1220i32);
             if rc != 0i32 {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
                 return rc;
             }
-            dealloc(mem);
+            dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
             ai = ai + 1u64;
             if rows > 4u64 && ai > 2u64 && ai < rows {
                 ai = rows;   // ends and one interior position
@@ -4712,11 +4713,11 @@ fn check_vle_mut_ops(cols: u32, shape: u32, rows: u64, policy: u32, seed: &mut u
             let mut au: u64 = 0u64;
             while au < rows {
                 let cnt: u64 = if au + 2u64 <= rows { 2u64 } else { 1u64 };
-                let mem2: *mut u8 = alloc(blk as i64);
+                let mem2: *mut u8 = alloc(Layout::from_size_align_unchecked(blk as usize, 8));
                 let mut b2: PdtBuf = match build_vle(mem2, blk, &d, &m0) {
                     Result::Ok(q) => { q }
                     Result::Err(_) => {
-                        dealloc(mem2);
+                        dealloc(mem2, Layout::from_size_align_unchecked(blk as usize, 8));
                         return base + 5i32;
                     }
                 };
@@ -4727,7 +4728,7 @@ fn check_vle_mut_ops(cols: u32, shape: u32, rows: u64, policy: u32, seed: &mut u
                     match b2.prepare_update_vals(au, cnt, policy, &vals2) {
                         Result::Ok(u) => { u }
                         Result::Err(_) => {
-                            dealloc(mem2);
+                            dealloc(mem2, Layout::from_size_align_unchecked(blk as usize, 8));
                             return base + 6i32;
                         }
                     };
@@ -4736,10 +4737,10 @@ fn check_vle_mut_ops(cols: u32, shape: u32, rows: u64, policy: u32, seed: &mut u
                 let rc2: i32 =
                     assert_vle_mutation(&b2, &mm2, shape, us2.prepared_bytes, base);
                 if rc2 != 0i32 {
-                    dealloc(mem2);
+                    dealloc(mem2, Layout::from_size_align_unchecked(blk as usize, 8));
                     return rc2;
                 }
-                dealloc(mem2);
+                dealloc(mem2, Layout::from_size_align_unchecked(blk as usize, 8));
                 au = au + 1u64;
                 if rows > 4u64 && au > 2u64 && au + 1u64 < rows {
                     au = rows - 1u64;
@@ -4752,18 +4753,18 @@ fn check_vle_mut_ops(cols: u32, shape: u32, rows: u64, policy: u32, seed: &mut u
         let mut sr: u64 = 0u64;
         while sr < rows {
             let er: u64 = if sr + 2u64 <= rows { sr + 2u64 } else { rows };
-            let mem3: *mut u8 = alloc(blk as i64);
+            let mem3: *mut u8 = alloc(Layout::from_size_align_unchecked(blk as usize, 8));
             let mut b3: PdtBuf = match build_vle(mem3, blk, &d, &m0) {
                 Result::Ok(q) => { q }
                 Result::Err(_) => {
-                    dealloc(mem3);
+                    dealloc(mem3, Layout::from_size_align_unchecked(blk as usize, 8));
                     return 1255i32;
                 }
             };
             let us3: PdtUpdate = match b3.prepare_remove(sr, er, policy) {
                 Result::Ok(u) => { u }
                 Result::Err(_) => {
-                    dealloc(mem3);
+                    dealloc(mem3, Layout::from_size_align_unchecked(blk as usize, 8));
                     return 1256i32;
                 }
             };
@@ -4771,10 +4772,10 @@ fn check_vle_mut_ops(cols: u32, shape: u32, rows: u64, policy: u32, seed: &mut u
             let mm3: VModel = vm_remove(&m0, sr, er);
             let rc3: i32 = assert_vle_mutation(&b3, &mm3, shape, us3.prepared_bytes, 1250i32);
             if rc3 != 0i32 {
-                dealloc(mem3);
+                dealloc(mem3, Layout::from_size_align_unchecked(blk as usize, 8));
                 return rc3;
             }
-            dealloc(mem3);
+            dealloc(mem3, Layout::from_size_align_unchecked(blk as usize, 8));
             sr = sr + 1u64;
             if rows > 4u64 && sr > 2u64 && sr + 1u64 < rows {
                 sr = rows - 1u64;
@@ -4784,37 +4785,37 @@ fn check_vle_mut_ops(cols: u32, shape: u32, rows: u64, policy: u32, seed: &mut u
         // ── merge ─────────────────────────────────────────────────────────
         let other: VModel = vm_for_shape(cols, shape, 4u64, 8u64, seed);
         let blk2: u32 = vle_block_for(&d, &other, 8u64, 512u64);
-        let mem4: *mut u8 = alloc(blk as i64);
-        let omem: *mut u8 = alloc(blk2 as i64);
+        let mem4: *mut u8 = alloc(Layout::from_size_align_unchecked(blk as usize, 8));
+        let omem: *mut u8 = alloc(Layout::from_size_align_unchecked(blk2 as usize, 8));
         let mut b4: PdtBuf = match build_vle(mem4, blk, &d, &m0) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(mem4);
-                dealloc(omem);
+                dealloc(mem4, Layout::from_size_align_unchecked(blk as usize, 8));
+                dealloc(omem, Layout::from_size_align_unchecked(blk2 as usize, 8));
                 return 1265i32;
             }
         };
         let ob: PdtBuf = match build_vle(omem, blk2, &d, &other) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(mem4);
-                dealloc(omem);
+                dealloc(mem4, Layout::from_size_align_unchecked(blk as usize, 8));
+                dealloc(omem, Layout::from_size_align_unchecked(blk2 as usize, 8));
                 return 1266i32;
             }
         };
         let us4: PdtUpdate = match b4.prepare_merge_with(&ob, policy) {
             Result::Ok(u) => { u }
             Result::Err(_) => {
-                dealloc(mem4);
-                dealloc(omem);
+                dealloc(mem4, Layout::from_size_align_unchecked(blk as usize, 8));
+                dealloc(omem, Layout::from_size_align_unchecked(blk2 as usize, 8));
                 return 1267i32;
             }
         };
         b4.commit_merge_with(&us4, &ob);
         let mm4: VModel = vm_concat(&m0, &other);
         let rc4: i32 = assert_vle_mutation(&b4, &mm4, shape, us4.prepared_bytes, 1260i32);
-        dealloc(mem4);
-        dealloc(omem);
+        dealloc(mem4, Layout::from_size_align_unchecked(blk as usize, 8));
+        dealloc(omem, Layout::from_size_align_unchecked(blk2 as usize, 8));
         if rc4 != 0i32 {
             return rc4;
         }
@@ -4824,13 +4825,13 @@ fn check_vle_mut_ops(cols: u32, shape: u32, rows: u64, policy: u32, seed: &mut u
         // halves are asserted against their own model after the one commit.
         let mut sp: u64 = 0u64;
         while sp <= rows {
-            let mem5: *mut u8 = alloc(blk as i64);
-            let omem5: *mut u8 = alloc(blk as i64);
+            let mem5: *mut u8 = alloc(Layout::from_size_align_unchecked(blk as usize, 8));
+            let omem5: *mut u8 = alloc(Layout::from_size_align_unchecked(blk as usize, 8));
             let mut b5: PdtBuf = match build_vle(mem5, blk, &d, &m0) {
                 Result::Ok(q) => { q }
                 Result::Err(_) => {
-                    dealloc(mem5);
-                    dealloc(omem5);
+                    dealloc(mem5, Layout::from_size_align_unchecked(blk as usize, 8));
+                    dealloc(omem5, Layout::from_size_align_unchecked(blk as usize, 8));
                     return 1275i32;
                 }
             };
@@ -4838,16 +4839,16 @@ fn check_vle_mut_ops(cols: u32, shape: u32, rows: u64, policy: u32, seed: &mut u
             let mut o5: PdtBuf = match build_vle(omem5, blk, &d, &empty) {
                 Result::Ok(q) => { q }
                 Result::Err(_) => {
-                    dealloc(mem5);
-                    dealloc(omem5);
+                    dealloc(mem5, Layout::from_size_align_unchecked(blk as usize, 8));
+                    dealloc(omem5, Layout::from_size_align_unchecked(blk as usize, 8));
                     return 1276i32;
                 }
             };
             let spl: PdtSplit = match b5.prepare_split_to(&o5, sp, policy) {
                 Result::Ok(s) => { s }
                 Result::Err(_) => {
-                    dealloc(mem5);
-                    dealloc(omem5);
+                    dealloc(mem5, Layout::from_size_align_unchecked(blk as usize, 8));
+                    dealloc(omem5, Layout::from_size_align_unchecked(blk as usize, 8));
                     return 1277i32;
                 }
             };
@@ -4856,18 +4857,18 @@ fn check_vle_mut_ops(cols: u32, shape: u32, rows: u64, policy: u32, seed: &mut u
             let mr: VModel = vm_slice(&m0, sp, rows);
             let rl: i32 = assert_vle_mutation(&b5, &ml, shape, spl.left.prepared_bytes, 1270i32);
             if rl != 0i32 {
-                dealloc(mem5);
-                dealloc(omem5);
+                dealloc(mem5, Layout::from_size_align_unchecked(blk as usize, 8));
+                dealloc(omem5, Layout::from_size_align_unchecked(blk as usize, 8));
                 return rl;
             }
             let rr: i32 = assert_vle_mutation(&o5, &mr, shape, spl.right.prepared_bytes, 1270i32);
             if rr != 0i32 {
-                dealloc(mem5);
-                dealloc(omem5);
+                dealloc(mem5, Layout::from_size_align_unchecked(blk as usize, 8));
+                dealloc(omem5, Layout::from_size_align_unchecked(blk as usize, 8));
                 return rr;
             }
-            dealloc(mem5);
-            dealloc(omem5);
+            dealloc(mem5, Layout::from_size_align_unchecked(blk as usize, 8));
+            dealloc(omem5, Layout::from_size_align_unchecked(blk as usize, 8));
             sp = sp + 1u64;
             if rows > 4u64 && sp > 2u64 && sp < rows {
                 sp = rows;
@@ -4934,7 +4935,7 @@ unsafe fn vle_content_identical(a: &PdtBuf, b: &PdtBuf) -> bool {
                 let ob: *mut u32 = b.offsets(c, j);
                 let mut k: u64 = 0u64;
                 while k <= n {
-                    if *oa.add(k as u32) != *ob.add(k as u32) {
+                    if *oa.add(k as usize) != *ob.add(k as usize) {
                         return false;
                     }
                     k = k + 1u64;
@@ -4946,24 +4947,24 @@ unsafe fn vle_content_identical(a: &PdtBuf, b: &PdtBuf) -> bool {
                 }
                 let pa: *mut u8 = a.payload(c, j);
                 let pb: *mut u8 = b.payload(c, j);
-                let mut i: i64 = 0i64;
-                while i < (used as i64) {
+                let mut i: usize = 0;
+                while i < (used as usize) {
                     if *pa.byte_add(i) != *pb.byte_add(i) {
                         return false;
                     }
-                    i = i + 1i64;
+                    i = i + 1;
                 }
             } else {
-                let sz: i64 = (n as i64) * (d.elem_size as i64);
-                if sz > 0i64 {
+                let sz: usize = (n as usize) * (d.elem_size as usize);
+                if sz > 0 {
                     let ca: *mut u8 = a.cell_ptr(c, j, 0u64);
                     let cb: *mut u8 = b.cell_ptr(c, j, 0u64);
-                    let mut i2: i64 = 0i64;
+                    let mut i2: usize = 0;
                     while i2 < sz {
                         if *ca.byte_add(i2) != *cb.byte_add(i2) {
                             return false;
                         }
-                        i2 = i2 + 1i64;
+                        i2 = i2 + 1;
                     }
                 }
             }
@@ -4985,21 +4986,21 @@ fn check_vle_roundtrip(cols: u32, shape: u32, rows: u64, seed: &mut u64) -> i32 
         // ── insert then remove the very rows inserted ─────────────────────
         let mut at: u64 = 0u64;
         while at <= rows {
-            let mem: *mut u8 = alloc(blk as i64);
-            let refmem: *mut u8 = alloc(blk as i64);
+            let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(blk as usize, 8));
+            let refmem: *mut u8 = alloc(Layout::from_size_align_unchecked(blk as usize, 8));
             let mut b: PdtBuf = match build_vle(mem, blk, &d, &m0) {
                 Result::Ok(q) => { q }
                 Result::Err(_) => {
-                    dealloc(mem);
-                    dealloc(refmem);
+                    dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
+                    dealloc(refmem, Layout::from_size_align_unchecked(blk as usize, 8));
                     return 1285i32;
                 }
             };
             let rb: PdtBuf = match build_vle(refmem, blk, &d, &m0) {
                 Result::Ok(q) => { q }
                 Result::Err(_) => {
-                    dealloc(mem);
-                    dealloc(refmem);
+                    dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
+                    dealloc(refmem, Layout::from_size_align_unchecked(blk as usize, 8));
                     return 1286i32;
                 }
             };
@@ -5008,23 +5009,23 @@ fn check_vle_roundtrip(cols: u32, shape: u32, rows: u64, seed: &mut u64) -> i32 
             match b.insert_rows_vals(at, ins.rows, &vals) {
                 Result::Ok(_) => {}
                 Result::Err(_) => {
-                    dealloc(mem);
-                    dealloc(refmem);
+                    dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
+                    dealloc(refmem, Layout::from_size_align_unchecked(blk as usize, 8));
                     return 1287i32;
                 }
             }
             match b.remove_rows(at, at + ins.rows) {
                 Result::Ok(_) => {}
                 Result::Err(_) => {
-                    dealloc(mem);
-                    dealloc(refmem);
+                    dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
+                    dealloc(refmem, Layout::from_size_align_unchecked(blk as usize, 8));
                     return 1288i32;
                 }
             }
             let same: bool = vle_content_identical(&b, &rb);
             let rc: i32 = assert_vle_mutation(&b, &m0, shape, b.consumed_bytes(), 1280i32);
-            dealloc(mem);
-            dealloc(refmem);
+            dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
+            dealloc(refmem, Layout::from_size_align_unchecked(blk as usize, 8));
             if rc != 0i32 {
                 return rc;
             }
@@ -5040,15 +5041,15 @@ fn check_vle_roundtrip(cols: u32, shape: u32, rows: u64, seed: &mut u64) -> i32 
         // ── split at every cut, then merge back ───────────────────────────
         let mut k: u64 = 0u64;
         while k <= rows {
-            let mem2: *mut u8 = alloc(blk as i64);
-            let omem2: *mut u8 = alloc(blk as i64);
-            let refm2: *mut u8 = alloc(blk as i64);
+            let mem2: *mut u8 = alloc(Layout::from_size_align_unchecked(blk as usize, 8));
+            let omem2: *mut u8 = alloc(Layout::from_size_align_unchecked(blk as usize, 8));
+            let refm2: *mut u8 = alloc(Layout::from_size_align_unchecked(blk as usize, 8));
             let mut b2: PdtBuf = match build_vle(mem2, blk, &d, &m0) {
                 Result::Ok(q) => { q }
                 Result::Err(_) => {
-                    dealloc(mem2);
-                    dealloc(omem2);
-                    dealloc(refm2);
+                    dealloc(mem2, Layout::from_size_align_unchecked(blk as usize, 8));
+                    dealloc(omem2, Layout::from_size_align_unchecked(blk as usize, 8));
+                    dealloc(refm2, Layout::from_size_align_unchecked(blk as usize, 8));
                     return 1285i32;
                 }
             };
@@ -5056,44 +5057,44 @@ fn check_vle_roundtrip(cols: u32, shape: u32, rows: u64, seed: &mut u64) -> i32 
             let mut o2: PdtBuf = match build_vle(omem2, blk, &d, &empty) {
                 Result::Ok(q) => { q }
                 Result::Err(_) => {
-                    dealloc(mem2);
-                    dealloc(omem2);
-                    dealloc(refm2);
+                    dealloc(mem2, Layout::from_size_align_unchecked(blk as usize, 8));
+                    dealloc(omem2, Layout::from_size_align_unchecked(blk as usize, 8));
+                    dealloc(refm2, Layout::from_size_align_unchecked(blk as usize, 8));
                     return 1286i32;
                 }
             };
             let rb2: PdtBuf = match build_vle(refm2, blk, &d, &m0) {
                 Result::Ok(q) => { q }
                 Result::Err(_) => {
-                    dealloc(mem2);
-                    dealloc(omem2);
-                    dealloc(refm2);
+                    dealloc(mem2, Layout::from_size_align_unchecked(blk as usize, 8));
+                    dealloc(omem2, Layout::from_size_align_unchecked(blk as usize, 8));
+                    dealloc(refm2, Layout::from_size_align_unchecked(blk as usize, 8));
                     return 1287i32;
                 }
             };
             match b2.split_to(&mut o2, k) {
                 Result::Ok(_) => {}
                 Result::Err(_) => {
-                    dealloc(mem2);
-                    dealloc(omem2);
-                    dealloc(refm2);
+                    dealloc(mem2, Layout::from_size_align_unchecked(blk as usize, 8));
+                    dealloc(omem2, Layout::from_size_align_unchecked(blk as usize, 8));
+                    dealloc(refm2, Layout::from_size_align_unchecked(blk as usize, 8));
                     return 1288i32;
                 }
             }
             match b2.merge_from(&o2) {
                 Result::Ok(_) => {}
                 Result::Err(_) => {
-                    dealloc(mem2);
-                    dealloc(omem2);
-                    dealloc(refm2);
+                    dealloc(mem2, Layout::from_size_align_unchecked(blk as usize, 8));
+                    dealloc(omem2, Layout::from_size_align_unchecked(blk as usize, 8));
+                    dealloc(refm2, Layout::from_size_align_unchecked(blk as usize, 8));
                     return 1288i32;
                 }
             }
             let same2: bool = vle_content_identical(&b2, &rb2);
             let rc2: i32 = assert_vle_mutation(&b2, &m0, shape, b2.consumed_bytes(), 1280i32);
-            dealloc(mem2);
-            dealloc(omem2);
-            dealloc(refm2);
+            dealloc(mem2, Layout::from_size_align_unchecked(blk as usize, 8));
+            dealloc(omem2, Layout::from_size_align_unchecked(blk as usize, 8));
+            dealloc(refm2, Layout::from_size_align_unchecked(blk as usize, 8));
             if rc2 != 0i32 {
                 return rc2;
             }
@@ -5137,11 +5138,11 @@ fn check_vle_policy(cols: u32, shape: u32, seed: &mut u64) -> i32 {
     unsafe {
         // KEEP: shrink the content, and the priced total must NOT move — the
         // block keeps the payload capacity it already had.
-        let mem: *mut u8 = alloc(blk as i64);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(blk as usize, 8));
         let mut b: PdtBuf = match build_vle(mem, blk, &d, &m0) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
                 return 1295i32;
             }
         };
@@ -5152,36 +5153,36 @@ fn check_vle_policy(cols: u32, shape: u32, seed: &mut u64) -> i32 {
         let usk: PdtUpdate = match b.prepare_update_vals(0u64, 2u64, PDT_CAP_KEEP, &vals) {
             Result::Ok(u) => { u }
             Result::Err(_) => {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
                 return 1296i32;
             }
         };
         if usk.prepared_bytes != before {
-            dealloc(mem);
+            dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
             return 1290i32;
         }
         if usk.grow_bytes() != 0u32 {
-            dealloc(mem);
+            dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
             return 1291i32;
         }
         if !usk.is_free() {
-            dealloc(mem);
+            dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
             return 1292i32;
         }
         b.commit_update_vals(&usk, &vals);
         let mk: VModel = vm_update(&m0, 0u64, &small);
         let rck: i32 = assert_vle_mutation(&b, &mk, shape, usk.prepared_bytes, 1290i32);
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
         if rck != 0i32 {
             return rck;
         }
 
         // EXACT: the same shrink must hand bytes BACK.
-        let mem2: *mut u8 = alloc(blk as i64);
+        let mem2: *mut u8 = alloc(Layout::from_size_align_unchecked(blk as usize, 8));
         let mut b2: PdtBuf = match build_vle(mem2, blk, &d, &m0) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(mem2);
+                dealloc(mem2, Layout::from_size_align_unchecked(blk as usize, 8));
                 return 1295i32;
             }
         };
@@ -5189,48 +5190,48 @@ fn check_vle_policy(cols: u32, shape: u32, seed: &mut u64) -> i32 {
         let use2: PdtUpdate = match b2.prepare_update_vals(0u64, 2u64, PDT_CAP_EXACT, &vals2) {
             Result::Ok(u) => { u }
             Result::Err(_) => {
-                dealloc(mem2);
+                dealloc(mem2, Layout::from_size_align_unchecked(blk as usize, 8));
                 return 1296i32;
             }
         };
         if use2.shrink_bytes() == 0u32 {
-            dealloc(mem2);
+            dealloc(mem2, Layout::from_size_align_unchecked(blk as usize, 8));
             return 1293i32;
         }
         if use2.prepared_bytes >= use2.before_bytes {
-            dealloc(mem2);
+            dealloc(mem2, Layout::from_size_align_unchecked(blk as usize, 8));
             return 1294i32;
         }
         b2.commit_update_vals(&use2, &vals2);
         let mk2: VModel = vm_update(&m0, 0u64, &small);
         let rce: i32 = assert_vle_mutation(&b2, &mk2, shape, use2.prepared_bytes, 1290i32);
-        dealloc(mem2);
+        dealloc(mem2, Layout::from_size_align_unchecked(blk as usize, 8));
         if rce != 0i32 {
             return rce;
         }
 
         // KEEP again, GROWING inside the reserved payload: still free. This is
         // the case GAP (b) named for rows, now answered for bytes.
-        let mem3: *mut u8 = alloc(blk as i64);
+        let mem3: *mut u8 = alloc(Layout::from_size_align_unchecked(blk as usize, 8));
         let mut b3: PdtBuf = match build_vle(mem3, blk, &d, &m0) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(mem3);
+                dealloc(mem3, Layout::from_size_align_unchecked(blk as usize, 8));
                 return 1295i32;
             }
         };
         // Reserve generous payload headroom explicitly, then grow into it.
-        let mut want: Vec<u64> = vec_new::<u64>();
-        let mut z: i64 = 0i64;
+        let mut want: Vec<u64> = Vec::<u64>::new();
+        let mut z: usize = 0;
         while z < d.payload_len() {
             want.push(0u64);
-            z = z + 1i64;
+            z = z + 1;
         }
         let mut cc: u32 = 0u32;
         while cc < cols {
             let mut oo: u32 = 0u32;
             while oo < shape_vle_dims(shape) {
-                let kk: i64 = (cc as i64) * (shape_vle_dims(shape) as i64) + (oo as i64);
+                let kk: usize = (cc as usize) * (shape_vle_dims(shape) as usize) + (oo as usize);
                 want.set(kk, vm_payload_used(&m0, cc, oo) + 256u64);
                 oo = oo + 1u32;
             }
@@ -5239,7 +5240,7 @@ fn check_vle_policy(cols: u32, shape: u32, seed: &mut u64) -> i32 {
         match b3.reserve_geom(m0.rows + 8u64, &want) {
             Result::Ok(_) => {}
             Result::Err(_) => {
-                dealloc(mem3);
+                dealloc(mem3, Layout::from_size_align_unchecked(blk as usize, 8));
                 return 1297i32;
             }
         }
@@ -5253,22 +5254,22 @@ fn check_vle_policy(cols: u32, shape: u32, seed: &mut u64) -> i32 {
         let usg: PdtUpdate = match b3.prepare_update_vals(0u64, 2u64, PDT_CAP_KEEP, &vals3) {
             Result::Ok(u) => { u }
             Result::Err(_) => {
-                dealloc(mem3);
+                dealloc(mem3, Layout::from_size_align_unchecked(blk as usize, 8));
                 return 1296i32;
             }
         };
         if usg.prepared_bytes != reserved {
-            dealloc(mem3);
+            dealloc(mem3, Layout::from_size_align_unchecked(blk as usize, 8));
             return 1298i32;
         }
         if usg.grow_bytes() != 0u32 {
-            dealloc(mem3);
+            dealloc(mem3, Layout::from_size_align_unchecked(blk as usize, 8));
             return 1299i32;
         }
         b3.commit_update_vals(&usg, &vals3);
         let mg: VModel = vm_update(&m0, 0u64, &big);
         let rcg: i32 = assert_vle_mutation(&b3, &mg, shape, usg.prepared_bytes, 1290i32);
-        dealloc(mem3);
+        dealloc(mem3, Layout::from_size_align_unchecked(blk as usize, 8));
         if rcg != 0i32 {
             return rcg;
         }
@@ -5358,16 +5359,16 @@ fn check_vle_corners(cols: u32, shape: u32, seed: &mut u64) -> i32 {
         // ── size 0 / capacity 0: a formatted block with no rows at all ────
         let empty: VModel = vm_new(cols, vle, fse);
         let blk0: u32 = vle_block_for(&d, &empty, 0u64, 0u64);
-        let mem0: *mut u8 = alloc(blk0 as i64);
+        let mem0: *mut u8 = alloc(Layout::from_size_align_unchecked(blk0 as usize, 8));
         let b0: PdtBuf = match build_vle(mem0, blk0, &d, &empty) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(mem0);
+                dealloc(mem0, Layout::from_size_align_unchecked(blk0 as usize, 8));
                 return 1315i32;
             }
         };
         if b0.size() != 0u64 || b0.capacity() != 0u64 {
-            dealloc(mem0);
+            dealloc(mem0, Layout::from_size_align_unchecked(blk0 as usize, 8));
             return 1310i32;
         }
         let mut c0: u32 = 0u32;
@@ -5378,11 +5379,11 @@ fn check_vle_corners(cols: u32, shape: u32, seed: &mut u64) -> i32 {
                 // offsets[0] exists and is 0 even with no rows — the
                 // terminator is always addressable.
                 if b0.row_offset(c0, dim, 0u64) != 0u64 {
-                    dealloc(mem0);
+                    dealloc(mem0, Layout::from_size_align_unchecked(blk0 as usize, 8));
                     return 1311i32;
                 }
                 if b0.payload_used(c0, dim) != 0u64 {
-                    dealloc(mem0);
+                    dealloc(mem0, Layout::from_size_align_unchecked(blk0 as usize, 8));
                     return 1312i32;
                 }
                 o0 = o0 + 1u32;
@@ -5390,7 +5391,7 @@ fn check_vle_corners(cols: u32, shape: u32, seed: &mut u64) -> i32 {
             c0 = c0 + 1u32;
         }
         let rc0: i32 = assert_vle_mutation(&b0, &empty, shape, b0.consumed_bytes(), 1310i32);
-        dealloc(mem0);
+        dealloc(mem0, Layout::from_size_align_unchecked(blk0 as usize, 8));
         if rc0 != 0i32 {
             return rc0;
         }
@@ -5398,17 +5399,17 @@ fn check_vle_corners(cols: u32, shape: u32, seed: &mut u64) -> i32 {
         // ── all rows EMPTY: every span length 0 ───────────────────────────
         let zero: VModel = vm_random(cols, vle, fse, 5u64, 0u64, seed);
         let blkz: u32 = vle_block_for(&d, &zero, 4u64, 64u64);
-        let memz: *mut u8 = alloc(blkz as i64);
+        let memz: *mut u8 = alloc(Layout::from_size_align_unchecked(blkz as usize, 8));
         let mut bz: PdtBuf = match build_vle(memz, blkz, &d, &zero) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(memz);
+                dealloc(memz, Layout::from_size_align_unchecked(blkz as usize, 8));
                 return 1315i32;
             }
         };
         let rcz: i32 = assert_vle_mutation(&bz, &zero, shape, bz.consumed_bytes(), 1310i32);
         if rcz != 0i32 {
-            dealloc(memz);
+            dealloc(memz, Layout::from_size_align_unchecked(blkz as usize, 8));
             return rcz;
         }
         // every span reads back empty, and every offset is 0
@@ -5419,12 +5420,12 @@ fn check_vle_corners(cols: u32, shape: u32, seed: &mut u64) -> i32 {
                 let dimz: u32 = shape_dim_of(shape, oz);
                 let mut rz: u64 = 0u64;
                 while rz < zero.rows {
-                    if bz.row_span(cz, dimz, rz).len() != 0i64 {
-                        dealloc(memz);
+                    if bz.row_span(cz, dimz, rz).len() != 0 {
+                        dealloc(memz, Layout::from_size_align_unchecked(blkz as usize, 8));
                         return 1313i32;
                     }
                     if bz.row_offset(cz, dimz, rz) != 0u64 {
-                        dealloc(memz);
+                        dealloc(memz, Layout::from_size_align_unchecked(blkz as usize, 8));
                         return 1314i32;
                     }
                     rz = rz + 1u64;
@@ -5439,14 +5440,14 @@ fn check_vle_corners(cols: u32, shape: u32, seed: &mut u64) -> i32 {
         match bz.insert_rows_vals(2u64, grow.rows, &gv) {
             Result::Ok(_) => {}
             Result::Err(_) => {
-                dealloc(memz);
+                dealloc(memz, Layout::from_size_align_unchecked(blkz as usize, 8));
                 return 1316i32;
             }
         }
         let mz2: VModel = vm_insert(&zero, 2u64, &grow);
         let rcz2: i32 = assert_vle_mutation(&bz, &mz2, shape, bz.consumed_bytes(), 1310i32);
         if rcz2 != 0i32 {
-            dealloc(memz);
+            dealloc(memz, Layout::from_size_align_unchecked(blkz as usize, 8));
             return rcz2;
         }
         // replace them with empty spans again: a shrink to exactly zero
@@ -5455,13 +5456,13 @@ fn check_vle_corners(cols: u32, shape: u32, seed: &mut u64) -> i32 {
         match bz.update_rows_vals(2u64, back.rows, &bv) {
             Result::Ok(_) => {}
             Result::Err(_) => {
-                dealloc(memz);
+                dealloc(memz, Layout::from_size_align_unchecked(blkz as usize, 8));
                 return 1317i32;
             }
         }
         let mz3: VModel = vm_update(&mz2, 2u64, &back);
         let rcz3: i32 = assert_vle_mutation(&bz, &mz3, shape, bz.consumed_bytes(), 1310i32);
-        dealloc(memz);
+        dealloc(memz, Layout::from_size_align_unchecked(blkz as usize, 8));
         if rcz3 != 0i32 {
             return rcz3;
         }
@@ -5476,31 +5477,31 @@ fn check_vle_corners(cols: u32, shape: u32, seed: &mut u64) -> i32 {
         vm_gen_row(&mut mix, 9u64, seed);
         vm_gen_row(&mut mix, 0u64, seed);
         let blkm: u32 = vle_block_for(&d, &mix, 6u64, 256u64);
-        let memm: *mut u8 = alloc(blkm as i64);
+        let memm: *mut u8 = alloc(Layout::from_size_align_unchecked(blkm as usize, 8));
         let mut bm: PdtBuf = match build_vle(memm, blkm, &d, &mix) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(memm);
+                dealloc(memm, Layout::from_size_align_unchecked(blkm as usize, 8));
                 return 1315i32;
             }
         };
         let rcm: i32 = assert_vle_mutation(&bm, &mix, shape, bm.consumed_bytes(), 1310i32);
         if rcm != 0i32 {
-            dealloc(memm);
+            dealloc(memm, Layout::from_size_align_unchecked(blkm as usize, 8));
             return rcm;
         }
         // removing an EMPTY row must move no payload byte and cost no payload
         let usm: PdtUpdate = match bm.prepare_remove(0u64, 1u64, PDT_CAP_KEEP) {
             Result::Ok(u) => { u }
             Result::Err(_) => {
-                dealloc(memm);
+                dealloc(memm, Layout::from_size_align_unchecked(blkm as usize, 8));
                 return 1318i32;
             }
         };
         bm.commit_remove(&usm);
         let mm: VModel = vm_remove(&mix, 0u64, 1u64);
         let rcm2: i32 = assert_vle_mutation(&bm, &mm, shape, usm.prepared_bytes, 1310i32);
-        dealloc(memm);
+        dealloc(memm, Layout::from_size_align_unchecked(blkm as usize, 8));
         if rcm2 != 0i32 {
             return rcm2;
         }
@@ -5533,11 +5534,11 @@ fn check_vle_sequences(cols: u32, shape: u32, policy: u32, steps: i64, seed: &mu
     let blk: u32 = pdtbuf_compute_block_size(&d, cap_rows, &pay);
 
     unsafe {
-        let mem: *mut u8 = alloc(blk as i64);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(blk as usize, 8));
         let mut b: PdtBuf = match build_vle(mem, blk, &d, &m) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
                 return 1325i32;
             }
         };
@@ -5552,7 +5553,7 @@ fn check_vle_sequences(cols: u32, shape: u32, policy: u32, steps: i64, seed: &mu
                 let us: PdtUpdate = match b.prepare_insert_vals(at, n, policy, &vals) {
                     Result::Ok(u) => { u }
                     Result::Err(_) => {
-                        dealloc(mem);
+                        dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
                         return 1326i32;
                     }
                 };
@@ -5561,7 +5562,7 @@ fn check_vle_sequences(cols: u32, shape: u32, policy: u32, steps: i64, seed: &mu
                 m = nm;
                 let rc: i32 = assert_vle_mutation(&b, &m, shape, us.prepared_bytes, 1320i32);
                 if rc != 0i32 {
-                    dealloc(mem);
+                    dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
                     return rc;
                 }
             } else if op == 1u64 && m.rows > 0u64 {
@@ -5575,7 +5576,7 @@ fn check_vle_sequences(cols: u32, shape: u32, policy: u32, steps: i64, seed: &mu
                 let us2: PdtUpdate = match b.prepare_update_vals(at2, cnt, policy, &vals2) {
                     Result::Ok(u) => { u }
                     Result::Err(_) => {
-                        dealloc(mem);
+                        dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
                         return 1327i32;
                     }
                 };
@@ -5584,7 +5585,7 @@ fn check_vle_sequences(cols: u32, shape: u32, policy: u32, steps: i64, seed: &mu
                 m = nm2;
                 let rc2: i32 = assert_vle_mutation(&b, &m, shape, us2.prepared_bytes, 1320i32);
                 if rc2 != 0i32 {
-                    dealloc(mem);
+                    dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
                     return rc2;
                 }
             } else if m.rows > 0u64 {
@@ -5594,7 +5595,7 @@ fn check_vle_sequences(cols: u32, shape: u32, policy: u32, steps: i64, seed: &mu
                 let us3: PdtUpdate = match b.prepare_remove(s3, end, policy) {
                     Result::Ok(u) => { u }
                     Result::Err(_) => {
-                        dealloc(mem);
+                        dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
                         return 1328i32;
                     }
                 };
@@ -5603,25 +5604,25 @@ fn check_vle_sequences(cols: u32, shape: u32, policy: u32, steps: i64, seed: &mu
                 m = nm3;
                 let rc3: i32 = assert_vle_mutation(&b, &m, shape, us3.prepared_bytes, 1320i32);
                 if rc3 != 0i32 {
-                    dealloc(mem);
+                    dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
                     return rc3;
                 }
             }
             st = st + 1i64;
         }
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
     }
     return 0i32;
 }
 
 /// A flat payload-geometry vector with the same byte budget in every entry.
 fn vle_pay_flat(d: &PdtDescr, bytes: u64) -> Vec<u64> {
-    let mut v: Vec<u64> = vec_new::<u64>();
-    let n: i64 = d.payload_len();
-    let mut i: i64 = 0i64;
+    let mut v: Vec<u64> = Vec::<u64>::new();
+    let n: usize = d.payload_len();
+    let mut i: usize = 0;
     while i < n {
         v.push(bytes);
-        i = i + 1i64;
+        i = i + 1;
     }
     return v;
 }
@@ -5639,7 +5640,7 @@ fn vle_pay_flat(d: &PdtDescr, bytes: u64) -> Vec<u64> {
 // The corpus shape is HEAD's: PackedDataTypeBufferT<Varchar, false, C,
 // DTOrdering::UNORDERED>, i.e. our shape 0, one VLE dimension, no FSE key.
 // maxlen 0 cases make an ENTIRE corpus of empty spans.
-fn check_vle_fixture_case(s: &str, pos: &mut i64) -> i32 {
+fn check_vle_fixture_case(s: &str, pos: &mut usize) -> i32 {
     let cols: u32 = next_tok(s, pos) as u32;
     let rows: u64 = next_tok(s, pos);
     if cols < 1u32 || cols > 4u32 {
@@ -5671,17 +5672,17 @@ fn check_vle_fixture_case(s: &str, pos: &mut i64) -> i32 {
 
     unsafe {
         let blk: u32 = vle_block_for(&d, &m, 4u64, 128u64);
-        let mem: *mut u8 = alloc(blk as i64);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(blk as usize, 8));
         let b: PdtBuf = match build_vle(mem, blk, &d, &m) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
                 return 1337i32;
             }
         };
         // The full law, against HEAD's content rather than a generated one.
         let rc: i32 = assert_vle_mutation(&b, &m, 0u32, b.consumed_bytes(), 1330i32);
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
         if rc != 0i32 {
             return rc;
         }
@@ -5727,12 +5728,12 @@ fn check_vle_fixture_case(s: &str, pos: &mut i64) -> i32 {
 //       this section fail, which is what makes it a real probe rather than a
 //       restatement.
 fn vm_push_lit(m: &mut VModel, s: &str) {
-    let n: i64 = s.len();
+    let n: usize = s.len();
     m.lens.push(n as u64);
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < n {
-        m.bytes.push(str_byte_at(s, i));
-        i = i + 1i64;
+        m.bytes.push(s[i]);
+        i = i + 1;
     }
     m.rows = m.rows + 1u64;
 }
@@ -5742,12 +5743,12 @@ fn vle_row_is(b: &PdtBuf, dim: u32, r: u64, want: &str) -> bool {
     if sp.len() != want.len() {
         return false;
     }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < sp.len() {
-        if sp[i] != str_byte_at(want, i) {
+        if sp[i] != want[i] {
             return false;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return true;
 }
@@ -5769,11 +5770,11 @@ fn check_vle_defect28() -> i32 {
 
     unsafe {
         let blk: u32 = vle_block_for(&d, &m, 8u64, 256u64);
-        let mem: *mut u8 = alloc(blk as i64);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(blk as usize, 8));
         let mut b: PdtBuf = match build_vle(mem, blk, &d, &m) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
                 return 1345i32;
             }
         };
@@ -5781,31 +5782,31 @@ fn check_vle_defect28() -> i32 {
         match b.update_rows_vals(0u64, 2u64, &vals) {
             Result::Ok(_) => {}
             Result::Err(_) => {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
                 return 1346i32;
             }
         }
         // the CORRECT answer, row by row
         if !vle_row_is(&b, 0u32, 0u64, "bbbb") {
-            dealloc(mem);
+            dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
             return 1340i32;
         }
         if !vle_row_is(&b, 0u32, 1u64, "aaa") {
-            dealloc(mem);
+            dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
             return 1341i32;
         }
         if !vle_row_is(&b, 0u32, 2u64, "ccccc") {
-            dealloc(mem);
+            dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
             return 1342i32;
         }
         // and NOT HEAD's, which leaves the interior boundary at 3
         if vle_row_is(&b, 0u32, 0u64, "bbb") || vle_row_is(&b, 0u32, 1u64, "aaab") {
-            dealloc(mem);
+            dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
             return 1343i32;
         }
         let mm: VModel = vm_update(&m, 0u64, &repl);
         let rc: i32 = assert_vle_mutation(&b, &mm, 0u32, b.consumed_bytes(), 1340i32);
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(blk as usize, 8));
         if rc != 0i32 {
             return rc;
         }
@@ -5828,11 +5829,11 @@ fn check_vle_defect28() -> i32 {
             while ml <= 12u64 {
                 let cnt: u64 = 2u64 + (ml % 3u64);
                 unsafe {
-                    let mem2: *mut u8 = alloc(blk2 as i64);
+                    let mem2: *mut u8 = alloc(Layout::from_size_align_unchecked(blk2 as usize, 8));
                     let mut b2: PdtBuf = match build_vle(mem2, blk2, &ds, &base) {
                         Result::Ok(q) => { q }
                         Result::Err(_) => {
-                            dealloc(mem2);
+                            dealloc(mem2, Layout::from_size_align_unchecked(blk2 as usize, 8));
                             return 1345i32;
                         }
                     };
@@ -5841,7 +5842,7 @@ fn check_vle_defect28() -> i32 {
                     match b2.update_rows_vals(1u64, cnt, &v2) {
                         Result::Ok(_) => {}
                         Result::Err(_) => {
-                            dealloc(mem2);
+                            dealloc(mem2, Layout::from_size_align_unchecked(blk2 as usize, 8));
                             return 1346i32;
                         }
                     }
@@ -5856,7 +5857,7 @@ fn check_vle_defect28() -> i32 {
                                 let got: u64 = b2.row_offset(cc, dim, 1u64 + i + 1u64)
                                              - b2.row_offset(cc, dim, 1u64 + i);
                                 if got != vm_len(&rp, i, cc, oo) {
-                                    dealloc(mem2);
+                                    dealloc(mem2, Layout::from_size_align_unchecked(blk2 as usize, 8));
                                     return 1344i32;
                                 }
                                 i = i + 1u64;
@@ -5868,7 +5869,7 @@ fn check_vle_defect28() -> i32 {
                     let mm2: VModel = vm_update(&base, 1u64, &rp);
                     let rc2: i32 =
                         assert_vle_mutation(&b2, &mm2, shape, b2.consumed_bytes(), 1340i32);
-                    dealloc(mem2);
+                    dealloc(mem2, Layout::from_size_align_unchecked(blk2 as usize, 8));
                     if rc2 != 0i32 {
                         return rc2;
                     }
@@ -6070,30 +6071,30 @@ fn check_op_family_body(bi: &PdtBuf, bs2: &PdtBuf, m: &Model, dense: bool) -> i3
             // law 8: select_from — from = 0 equals plain; residual vs the
             // model's from-walk at sampled starts and ranks.
             let starts: [u64; 3] = [0u64, rows / 2u64, rows];
-            let mut si: i64 = 0i64;
-            while si < 3i64 {
+            let mut si: usize = 0;
+            while si < 3 {
                 let st: u64 = starts[si];
                 let rtot: u64 = total_m - model_rank_op(m, st, sym, op);
                 let ranks: [u64; 3] = [0u64, rtot / 2u64, rtot];
-                let mut ri: i64 = 0i64;
-                while ri < 3i64 {
+                let mut ri: usize = 0;
+                while ri < 3 {
                     let r: u64 = ranks[ri];
                     let got: PdtFind = bi.select_fw_op_from(st, r, sym, op);
                     let want: PdtFind = model_select_op(m, st, r, sym, op);
                     if got.idx != want.idx || got.prefix != want.prefix {
                         return op5_code(op, 8u32, sym);
                     }
-                    ri = ri + 1i64;
+                    ri = ri + 1;
                 }
-                si = si + 1i64;
+                si = si + 1;
             }
             // law 9/10: backward select — vs the model's OWN backward walk,
             // and the complement identity against the forward side.
             let branks: [u64; 4] = [0u64, total_m / 3u64,
                                     if total_m > 0u64 { total_m - 1u64 } else { 0u64 },
                                     total_m];
-            let mut bri: i64 = 0i64;
-            while bri < 4i64 {
+            let mut bri: usize = 0;
+            while bri < 4 {
                 let r: u64 = branks[bri];
                 let got: PdtFind = bi.select_bw_op(r, sym, op);
                 let want_idx: u64 = model_select_bw_op(m, r, sym, op);
@@ -6110,7 +6111,7 @@ fn check_op_family_body(bi: &PdtBuf, bs2: &PdtBuf, m: &Model, dense: bool) -> i3
                         return op5_code(op, 11u32, sym);
                     }
                 }
-                bri = bri + 1i64;
+                bri = bri + 1;
             }
             sym = sym + 1u32;
         }
@@ -6122,8 +6123,8 @@ fn check_op_family_body(bi: &PdtBuf, bs2: &PdtBuf, m: &Model, dense: bool) -> i3
     while sym2 < cols {
         let etot: u64 = model_rank_op(m, rows, sym2, PDT_SEQ_EQ);
         let eranks: [u64; 3] = [0u64, etot / 2u64, etot];
-        let mut ei: i64 = 0i64;
-        while ei < 3i64 {
+        let mut ei: usize = 0;
+        while ei < 3 {
             let r: u64 = eranks[ei];
             let got: PdtFind = bi.select_fw_eq_nlt(r, sym2);
             let want: PdtFind = model_eq_nlt(m, 0u64, r, sym2);
@@ -6145,7 +6146,7 @@ fn check_op_family_body(bi: &PdtBuf, bs2: &PdtBuf, m: &Model, dense: bool) -> i3
             if gf.idx != wf.idx || gf.prefix != wf.prefix {
                 return op5_code(0u32, 14u32, sym2);
             }
-            ei = ei + 1i64;
+            ei = ei + 1;
         }
         sym2 = sym2 + 1u32;
     }
@@ -6159,21 +6160,21 @@ fn check_op_family(cols: u32, rows: u64, dense: bool, seed: &mut u64) -> i32 {
     let bsi: u32 = pdtbuf_compute_block_size_fse(&di, rows);
     let bss: u32 = pdtbuf_compute_block_size_fse(&ds, rows);
     unsafe {
-        let memi: *mut u8 = alloc(bsi as i64);
-        let mems: *mut u8 = alloc(bss as i64);
+        let memi: *mut u8 = alloc(Layout::from_size_align_unchecked(bsi as usize, 8));
+        let mems: *mut u8 = alloc(Layout::from_size_align_unchecked(bss as usize, 8));
         let mut bi: PdtBuf = match pdtbuf_create(memi, bsi, &di, rows) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(memi);
-                dealloc(mems);
+                dealloc(memi, Layout::from_size_align_unchecked(bsi as usize, 8));
+                dealloc(mems, Layout::from_size_align_unchecked(bss as usize, 8));
                 return 600001i32;
             }
         };
         let mut bs2: PdtBuf = match pdtbuf_create(mems, bss, &ds, rows) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(memi);
-                dealloc(mems);
+                dealloc(memi, Layout::from_size_align_unchecked(bsi as usize, 8));
+                dealloc(mems, Layout::from_size_align_unchecked(bss as usize, 8));
                 return 600002i32;
             }
         };
@@ -6181,8 +6182,8 @@ fn check_op_family(cols: u32, rows: u64, dense: bool, seed: &mut u64) -> i32 {
         fill_from_model(&mut bs2, &m);
         bi.reindex();
         let rc: i32 = check_op_family_body(&bi, &bs2, &m, dense);
-        dealloc(memi);
-        dealloc(mems);
+        dealloc(memi, Layout::from_size_align_unchecked(bsi as usize, 8));
+        dealloc(mems, Layout::from_size_align_unchecked(bss as usize, 8));
         return rc;
     }
 }
@@ -6202,12 +6203,12 @@ fn p6_code(law: u32, cols: u32) -> i32 {
 }
 
 fn p6_zero_payload(d: &PdtDescr) -> Vec<u64> {
-    let mut v: Vec<u64> = vec_new::<u64>();
-    let n: i64 = d.payload_len();
-    let mut i: i64 = 0i64;
+    let mut v: Vec<u64> = Vec::<u64>::new();
+    let n: usize = d.payload_len();
+    let mut i: usize = 0;
     while i < n {
         v.push(0u64);
-        i = i + 1i64;
+        i = i + 1;
     }
     return v;
 }
@@ -6227,16 +6228,16 @@ fn check_fill_and_holder(cols: u32, shape: u32, rows: u64, maxlen: u64,
         h.push_rows(1u64, &vals);
         r = r + 1u64;
     }
-    if h.buf.size() != rows {
+    if h.view().size() != rows {
         return p6_code(1u32, cols);
     }
-    if !vbuf_matches_vmodel(&h.buf, &vm, shape) {
+    if !vbuf_matches_vmodel(&h.view(), &vm, shape) {
         return p6_code(2u32, cols);
     }
-    if !vle_offsets_agree(&h.buf, &vm, shape) {
+    if !vle_offsets_agree(&h.view(), &vm, shape) {
         return p6_code(3u32, cols);
     }
-    if h.buf.check() != 0i32 {
+    if h.view().check() != 0i32 {
         return p6_code(4u32, cols);
     }
 
@@ -6245,11 +6246,11 @@ fn check_fill_and_holder(cols: u32, shape: u32, rows: u64, maxlen: u64,
     // walk takes several fills and the maximality law gets real k < remaining
     // stops to bite on.
     let mut lp: Vec<u64> = p6_zero_payload(&d);
-    let used: Vec<u64> = h.buf.payload_used_all();
-    let mut li: i64 = 0i64;
+    let used: Vec<u64> = h.view().payload_used_all();
+    let mut li: usize = 0;
     while li < lp.length() {
         lp.set(li, used.get(li) / 3u64 + 8u64);
-        li = li + 1i64;
+        li = li + 1;
     }
     let third: u64 = rows / 3u64 + 1u64;
     let bs: u32 = pdtbuf_compute_block_size(&d, third, &lp);
@@ -6257,37 +6258,37 @@ fn check_fill_and_holder(cols: u32, shape: u32, rows: u64, maxlen: u64,
     let mut leaves: u64 = 0u64;
     while consumed < rows {
         unsafe {
-            let mem: *mut u8 = alloc(bs as i64);
+            let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(bs as usize, 8));
             let mut dst: PdtBuf = match pdtbuf_format(mem, bs, &d) {
                 Result::Ok(q) => { q }
                 Result::Err(_) => {
-                    dealloc(mem);
+                    dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                     return p6_code(5u32, cols);
                 }
             };
-            let k: u64 = pdtbuf_fill_from(&mut dst, &h.buf, consumed,
+            let k: u64 = pdtbuf_fill_from(&mut dst, &h.view(), consumed,
                                           PDT_CAP_KEEP);
             if k == 0u64 {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                 return p6_code(6u32, cols);
             }
             let want: VModel = vm_slice(&vm, consumed, consumed + k);
             if !vbuf_matches_vmodel(&dst, &want, shape) {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                 return p6_code(7u32, cols);
             }
             if !vle_offsets_agree(&dst, &want, shape) {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                 return p6_code(8u32, cols);
             }
             if dst.check() != 0i32 {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                 return p6_code(9u32, cols);
             }
             // MAXIMALITY: one more row must NOT fit. The delta is derived
             // from the MODEL, not the module — the gate stays independent.
             if consumed + k < rows {
-                let mut add1: Vec<u64> = vec_new::<u64>();
+                let mut add1: Vec<u64> = Vec::<u64>::new();
                 let nxt: u64 = consumed + k;
                 let mut ac: u32 = 0u32;
                 while ac < vm.cols {
@@ -6304,13 +6305,13 @@ fn check_fill_and_holder(cols: u32, shape: u32, rows: u64, maxlen: u64,
                     Result::Err(_e) => { false }
                 };
                 if fits1 {
-                    dealloc(mem);
+                    dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
                     return p6_code(10u32, cols);
                 }
             }
             consumed = consumed + k;
             leaves = leaves + 1u64;
-            dealloc(mem);
+            dealloc(mem, Layout::from_size_align_unchecked(bs as usize, 8));
         }
     }
     if leaves < 2u64 {
@@ -6342,8 +6343,8 @@ pub fn rung_core() -> i32 {
     let mut seed: u64 = 0x9E3779B97F4A7C15u64;
     let mut cols: u32 = 1u32;
     while cols <= 4u32 {
-        let mut si: i64 = 0i64;
-        while si < 9i64 {
+        let mut si: usize = 0;
+        while si < 9 {
             let rows: u64 = sizes[si];
             let ra: i32 = check_case(cols, rows, PDT_ORD_SUM, &mut seed);
             if ra != 0i32 {
@@ -6353,7 +6354,7 @@ pub fn rung_core() -> i32 {
             if rb != 0i32 {
                 return rb;
             }
-            si = si + 1i64;
+            si = si + 1;
         }
         cols = cols + 1u32;
     }
@@ -6380,13 +6381,13 @@ pub fn rung_index() -> i32 {
                                  64u64, 65u64];
     let mut dc: u32 = 1u32;
     while dc <= 4u32 {
-        let mut di: i64 = 0i64;
-        while di < 8i64 {
+        let mut di: usize = 0;
+        while di < 8 {
             let r: i32 = check_three_way(dc, dense_sizes[di], true, &mut seed);
             if r != 0i32 {
                 return r;
             }
-            di = di + 1i64;
+            di = di + 1;
         }
         dc = dc + 1u32;
     }
@@ -6429,13 +6430,13 @@ pub fn rung_ops() -> i32 {
     let op_sizes: [u64; 6] = [0u64, 1u64, 31u64, 32u64, 33u64, 65u64];
     let mut oc: u32 = 1u32;
     while oc <= 4u32 {
-        let mut oi: i64 = 0i64;
-        while oi < 6i64 {
+        let mut oi: usize = 0;
+        while oi < 6 {
             let r5: i32 = check_op_family(oc, op_sizes[oi], true, &mut seed5);
             if r5 != 0i32 {
                 return r5;
             }
-            oi = oi + 1i64;
+            oi = oi + 1;
         }
         oc = oc + 1u32;
     }
@@ -6484,8 +6485,8 @@ pub fn rung_mut() -> i32 {
     let mut_sizes: [u64; 7] = [0u64, 1u64, 31u64, 32u64, 33u64, 65u64, 1025u64];
     let mut mc: u32 = 1u32;
     while mc <= 4u32 {
-        let mut mi: i64 = 0i64;
-        while mi < 7i64 {
+        let mut mi: usize = 0;
+        while mi < 7 {
             let rows: u64 = mut_sizes[mi];
             let e1: i32 = check_mut_ops(mc, rows, PDT_CAP_EXACT, 0u64, &mut seed);
             if e1 != 0i32 {
@@ -6507,7 +6508,7 @@ pub fn rung_mut() -> i32 {
             if e5 != 0i32 {
                 return e5;
             }
-            mi = mi + 1i64;
+            mi = mi + 1;
         }
         mc = mc + 1u32;
     }
@@ -6557,8 +6558,8 @@ pub fn rung_vle() -> i32 {
         let mut vs: u32 = 0u32;
         while vs <= 2u32 {
             let vsizes: [u64; 4] = [1u64, 2u64, 5u64, 9u64];
-            let mut vi: i64 = 0i64;
-            while vi < 4i64 {
+            let mut vi: usize = 0;
+            while vi < 4 {
                 let p4b: i32 =
                     check_vle_mut_ops(vc, vs, vsizes[vi], PDT_CAP_EXACT, &mut seed);
                 if p4b != 0i32 {
@@ -6569,7 +6570,7 @@ pub fn rung_vle() -> i32 {
                 if p4c != 0i32 {
                     return p4c;
                 }
-                vi = vi + 1i64;
+                vi = vi + 1;
             }
             let p4d: i32 = check_vle_roundtrip(vc, vs, 5u64, &mut seed);
             if p4d != 0i32 {
@@ -6629,13 +6630,13 @@ pub fn rung_deep(cols: u32) -> i32 {
     let mut seed: u64 = 0x9E3779B97F4A7C15u64;
     let deep_sizes: [u64; 6] = [1023u64, 1024u64, 1025u64, 2000u64,
                                 32768u64, 32769u64];
-    let mut ki: i64 = 0i64;
-    while ki < 6i64 {
+    let mut ki: usize = 0;
+    while ki < 6 {
         let r2: i32 = check_three_way(cols, deep_sizes[ki], false, &mut seed);
         if r2 != 0i32 {
             return r2;
         }
-        ki = ki + 1i64;
+        ki = ki + 1;
     }
     return 0i32;
 }

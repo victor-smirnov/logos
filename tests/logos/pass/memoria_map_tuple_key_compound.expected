@@ -1,0 +1,178 @@
+tk eq_lit 14 3233: n 1 sum 32 b 3233
+tk ge_lit 14 5000: n 24 sum 124517 b 582516125
+tk le_lit 14 5000: n 26 sum 40787 b 66363
+tk eq 14 0: n 0 sum 0 b 0
+tk ge 14 0: n 50 sum 165304 b 582582488
+tk le 14 0: n 0 sum 0 b 0
+tk gt 14 0: n 50 sum 165304 b 582582488
+tk lt 14 0: n 0 sum 0 b 0
+tk eq 14 4: n 0 sum 0 b 0
+tk ge 14 4: n 50 sum 165304 b 582582488
+tk le 14 4: n 0 sum 0 b 0
+tk gt 14 4: n 50 sum 165304 b 582582488
+tk lt 14 4: n 0 sum 0 b 0
+tk eq 14 5000: n 0 sum 0 b 0
+tk ge 14 5000: n 24 sum 124517 b 582516125
+tk le 14 5000: n 26 sum 40787 b 66363
+tk gt 14 5000: n 24 sum 124517 b 582516125
+tk lt 14 5000: n 26 sum 40787 b 66363
+tk eq 14 3233: n 1 sum 32 b 3233
+tk ge 14 3233: n 33 sum 138225 b 582553869
+tk le 14 3233: n 18 sum 27111 b 31852
+tk gt 14 3233: n 32 sum 138193 b 582550636
+tk lt 14 3233: n 17 sum 27079 b 28619
+tk eq 14 umax: n 1 sum 92000 b 582344007
+tk ge 14 umax: n 1 sum 92000 b 582344007
+tk le 14 umax: n 50 sum 165304 b 582582488
+tk gt 14 umax: n 0 sum 0 b 0
+tk lt 14 umax: n 49 sum 73304 b 238481
+tk eq 3 0: n 0 sum 0 b 0
+tk ge 3 0: n 0 sum 0 b 0
+tk le 3 0: n 0 sum 0 b 0
+tk gt 3 0: n 0 sum 0 b 0
+tk lt 3 0: n 0 sum 0 b 0
+tk eq 3 4: n 0 sum 0 b 0
+tk ge 3 4: n 0 sum 0 b 0
+tk le 3 4: n 0 sum 0 b 0
+tk gt 3 4: n 0 sum 0 b 0
+tk lt 3 4: n 0 sum 0 b 0
+tk eq 3 5000: n 0 sum 0 b 0
+tk ge 3 5000: n 0 sum 0 b 0
+tk le 3 5000: n 0 sum 0 b 0
+tk gt 3 5000: n 0 sum 0 b 0
+tk lt 3 5000: n 0 sum 0 b 0
+tk eq 3 3233: n 0 sum 0 b 0
+tk ge 3 3233: n 0 sum 0 b 0
+tk le 3 3233: n 0 sum 0 b 0
+tk gt 3 3233: n 0 sum 0 b 0
+tk lt 3 3233: n 0 sum 0 b 0
+tk eq 3 umax: n 0 sum 0 b 0
+tk ge 3 umax: n 0 sum 0 b 0
+tk le 3 umax: n 0 sum 0 b 0
+tk gt 3 umax: n 0 sum 0 b 0
+tk lt 3 umax: n 0 sum 0 b 0
+tk eq min 0: n 1 sum 90000 b 0
+tk ge min 0: n 5 sum 450010 b 10
+tk le min 0: n 1 sum 90000 b 0
+tk gt min 0: n 4 sum 360010 b 10
+tk lt min 0: n 0 sum 0 b 0
+tk eq min 4: n 1 sum 90004 b 4
+tk ge min 4: n 1 sum 90004 b 4
+tk le min 4: n 5 sum 450010 b 10
+tk gt min 4: n 0 sum 0 b 0
+tk lt min 4: n 4 sum 360006 b 6
+tk eq min 5000: n 0 sum 0 b 0
+tk ge min 5000: n 0 sum 0 b 0
+tk le min 5000: n 5 sum 450010 b 10
+tk gt min 5000: n 0 sum 0 b 0
+tk lt min 5000: n 5 sum 450010 b 10
+tk eq min 3233: n 0 sum 0 b 0
+tk ge min 3233: n 0 sum 0 b 0
+tk le min 3233: n 5 sum 450010 b 10
+tk gt min 3233: n 0 sum 0 b 0
+tk lt min 3233: n 5 sum 450010 b 10
+tk eq min umax: n 0 sum 0 b 0
+tk ge min umax: n 0 sum 0 b 0
+tk le min umax: n 5 sum 450010 b 10
+tk gt min umax: n 0 sum 0 b 0
+tk lt min umax: n 5 sum 450010 b 10
+tk eq max 0: n 1 sum 91000 b 0
+tk ge max 0: n 6 sum 548010 b 582344017
+tk le max 0: n 1 sum 91000 b 0
+tk gt max 0: n 5 sum 457010 b 582344017
+tk lt max 0: n 0 sum 0 b 0
+tk eq max 4: n 1 sum 91004 b 4
+tk ge max 4: n 2 sum 184004 b 582344011
+tk le max 4: n 5 sum 455010 b 10
+tk gt max 4: n 1 sum 93000 b 582344007
+tk lt max 4: n 4 sum 364006 b 6
+tk eq max 5000: n 0 sum 0 b 0
+tk ge max 5000: n 1 sum 93000 b 582344007
+tk le max 5000: n 5 sum 455010 b 10
+tk gt max 5000: n 1 sum 93000 b 582344007
+tk lt max 5000: n 5 sum 455010 b 10
+tk eq max 3233: n 0 sum 0 b 0
+tk ge max 3233: n 1 sum 93000 b 582344007
+tk le max 3233: n 5 sum 455010 b 10
+tk gt max 3233: n 1 sum 93000 b 582344007
+tk lt max 3233: n 5 sum 455010 b 10
+tk eq max umax: n 1 sum 93000 b 582344007
+tk ge max umax: n 1 sum 93000 b 582344007
+tk le max umax: n 6 sum 548010 b 582344017
+tk gt max umax: n 0 sum 0 b 0
+tk lt max umax: n 5 sum 455010 b 10
+sk eq '' 0: n 1 sum 0
+sk ge '' 0: n 4 sum 60
+sk le '' 0: n 1 sum 0
+sk eq '' 12: n 0 sum 0
+sk ge '' 12: n 2 sum 50
+sk le '' 12: n 2 sum 10
+sk eq '' 13: n 0 sum 0
+sk ge '' 13: n 2 sum 50
+sk le '' 13: n 2 sum 10
+sk eq '' 40: n 0 sum 0
+sk ge '' 40: n 0 sum 0
+sk le '' 40: n 4 sum 60
+sk eq '' umax: n 0 sum 0
+sk ge '' umax: n 0 sum 0
+sk le '' umax: n 4 sum 60
+sk eq 'a' 0: n 0 sum 0
+sk ge 'a' 0: n 4 sum 64
+sk le 'a' 0: n 0 sum 0
+sk eq 'a' 12: n 0 sum 0
+sk ge 'a' 12: n 2 sum 52
+sk le 'a' 12: n 2 sum 12
+sk eq 'a' 13: n 0 sum 0
+sk ge 'a' 13: n 2 sum 52
+sk le 'a' 13: n 2 sum 12
+sk eq 'a' 40: n 0 sum 0
+sk ge 'a' 40: n 0 sum 0
+sk le 'a' 40: n 4 sum 64
+sk eq 'a' umax: n 0 sum 0
+sk ge 'a' umax: n 0 sum 0
+sk le 'a' umax: n 4 sum 64
+sk eq 'ab' 0: n 0 sum 0
+sk ge 'ab' 0: n 5 sum 4294967363
+sk le 'ab' 0: n 0 sum 0
+sk eq 'ab' 12: n 1 sum 12
+sk ge 'ab' 12: n 4 sum 4294967361
+sk le 'ab' 12: n 2 sum 14
+sk eq 'ab' 13: n 0 sum 0
+sk ge 'ab' 13: n 3 sum 4294967349
+sk le 'ab' 13: n 2 sum 14
+sk eq 'ab' 40: n 0 sum 0
+sk ge 'ab' 40: n 1 sum 4294967295
+sk le 'ab' 40: n 4 sum 68
+sk eq 'ab' umax: n 1 sum 4294967295
+sk ge 'ab' umax: n 1 sum 4294967295
+sk le 'ab' umax: n 5 sum 4294967363
+sk eq 'abc' 0: n 0 sum 0
+sk ge 'abc' 0: n 4 sum 72
+sk le 'abc' 0: n 0 sum 0
+sk eq 'abc' 12: n 0 sum 0
+sk ge 'abc' 12: n 3 sum 69
+sk le 'abc' 12: n 1 sum 3
+sk eq 'abc' 13: n 1 sum 13
+sk ge 'abc' 13: n 3 sum 69
+sk le 'abc' 13: n 2 sum 16
+sk eq 'abc' 40: n 0 sum 0
+sk ge 'abc' 40: n 0 sum 0
+sk le 'abc' 40: n 4 sum 72
+sk eq 'abc' umax: n 0 sum 0
+sk ge 'abc' umax: n 0 sum 0
+sk le 'abc' umax: n 4 sum 72
+sk eq 'abd' 0: n 0 sum 0
+sk ge 'abd' 0: n 0 sum 0
+sk le 'abd' 0: n 0 sum 0
+sk eq 'abd' 12: n 0 sum 0
+sk ge 'abd' 12: n 0 sum 0
+sk le 'abd' 12: n 0 sum 0
+sk eq 'abd' 13: n 0 sum 0
+sk ge 'abd' 13: n 0 sum 0
+sk le 'abd' 13: n 0 sum 0
+sk eq 'abd' 40: n 0 sum 0
+sk ge 'abd' 40: n 0 sum 0
+sk le 'abd' 40: n 0 sum 0
+sk eq 'abd' umax: n 0 sum 0
+sk ge 'abd' umax: n 0 sum 0
+sk le 'abd' umax: n 0 sum 0

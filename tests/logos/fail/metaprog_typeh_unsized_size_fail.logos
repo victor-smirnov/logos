@@ -1,0 +1,17 @@
+// ADR 0059 D1a: the size of an unsized type is a loud error, never 0.
+package metaprog_typeh_unsized_size_fail;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.anyval;
+use logos.lang.str;
+
+#[metaprog_handler("q")]
+fn q_hook(target_offset: u32) -> () {
+    let n: u64 = type_named("str", target_offset).size();
+    if n == 99u64 { return; }
+    return;
+}
+
+#[q]
+pub struct Anchor { pub a: i64 }
+
+fn main() -> i32 { return 0; }

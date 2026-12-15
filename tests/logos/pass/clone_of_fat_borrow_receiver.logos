@@ -1,0 +1,25 @@
+// `.clone()` on a fat borrow (`&str`, `&[i64]`, `&dyn Tr`) is the reference's
+// own clone (`impl<'a, T: ?Sized> Clone for &'a T`, found at the `&&str` autoref
+// step), beside `&S` and `&i64` (#731). Before: "slice has no method 'clone'" /
+// "trait 'Tr' has no method 'clone'".
+package clone_of_fat_borrow_receiver;
+
+trait Tr { fn v(&self) -> i64; }
+struct S { a: i64 }
+impl Tr for S { fn v(&self) -> i64 { return self.a * 10; } }
+
+fn main() -> i32 {
+    let s = S { a: 3 };
+    let r: &S = &s;
+    let r2: &S = r.clone();
+    let xs: [i64; 2] = [4, 5];
+    let sl: &[i64] = &xs;
+    let sl2: &[i64] = sl.clone();
+    let ir: &i64 = &xs[0];
+    let iv: i64 = ir.clone();
+    let a: &str = "ab";
+    let b: &str = { let x = a; x.clone() };
+    let d: &dyn Tr = &s;
+    let d2: &dyn Tr = d.clone();
+    return (r2.a + sl2[1] + iv + b.len() as i64 + d2.v()) as i32;
+}

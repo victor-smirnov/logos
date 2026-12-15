@@ -1,7 +1,8 @@
-# ⚠ GENERATED FROM THE GITHUB ISSUES — DO NOT EDIT BY HAND.
-# The issues are the source of truth (2026-09-17). Regenerate with
-#   scripts/issues-to-ledger.py --list squeue --write
-# and check for drift with `--check`. A hand edit here is lost at the next pull.
+# ⚠ HAND-MAINTAINED (the public issues are frozen; User: keep the
+# ledger instead of issues, sync later). Edit the rows, record each edit in
+# tests/logos/ledger_issue_sync.pending, then
+#   scripts/issues-to-ledger.py --list squeue --restamp
+# `--write` (a pull from the issues) refuses while that file lists edits.
 
 # soundness_queue.ledger — OPEN SOUNDNESS DEFECTS, ONE PER ROW. Every row is a
 # program that logosc compiles clean and that is WRONG: it runs incorrectly, it
@@ -16,193 +17,10 @@
 # ⚠ A ROW IS NOT AN EXCUSE, AND THIS FILE IS MEANT TO SHRINK. The bc ledger's
 # discipline, copied: every row's program must STILL exhibit the recorded wrong
 # behaviour or the gate reds — a defect that stopped reproducing is either FIXED
-struct_lit_mutref_field_unannotated_static_borrow_refused 3 tests/soundness/open/struct_lit_mutref_field_unannotated_static_borrow_refused refuses
-
-vec_box_invariant_in_t_refused 3 tests/soundness/open/vec_box_invariant_in_t_refused refuses
-
-fnonce_generic_consume_skips_capture_drop 2 tests/soundness/open/fnonce_generic_consume_skips_capture_drop run 1
-
-str_slice_char_boundary_unchecked 2 tests/soundness/open/str_slice_char_boundary_unchecked run 0
-
-partialeq_heterogeneous_rhs_refused 3 tests/soundness/open/partialeq_heterogeneous_rhs_refused refuses
 
 # ── 2026-09-26 RUST-PARITY AUDIT (behaviour audit, 14 areas + FLS 1.98 paragraph-by-paragraph comparison, 58 units) ──
-assert_with_message_crash 1 tests/soundness/open/assert_with_message_crash refuses
-
-enum_type_param_variance_admitted 1 tests/soundness/open/enum_type_param_variance_admitted admits
-
-iter_filter_capturing_closure_refused 1 tests/soundness/open/iter_filter_capturing_closure_refused refuses
-
-let_binding_named_like_const_admitted 1 tests/soundness/open/let_binding_named_like_const_admitted admits
-
-loop_local_move_closure_shares_slot_wrong 1 tests/soundness/open/loop_local_move_closure_shares_slot_wrong run 0
-
-array_nonconst_length_crash 2 tests/soundness/open/array_nonconst_length_crash refuses
-
-basic_assignment_eval_order_wrong 2 tests/soundness/open/basic_assignment_eval_order_wrong run 0
-
-closure_mixed_return_types_crash 2 tests/soundness/open/closure_mixed_return_types_crash refuses
-
-closure_move_capture_drop_delayed_wrong 2 tests/soundness/open/closure_move_capture_drop_delayed_wrong run 1
-
-closure_param_type_from_usage_refused 2 tests/soundness/open/closure_param_type_from_usage_refused refuses
-
-destructuring_assign_assignee_forms_refused 2 tests/soundness/open/destructuring_assign_assignee_forms_refused refuses
-
-file_line_streaming_refused 2 tests/soundness/open/file_line_streaming_refused refuses
-
-format_named_and_captured_args_refused 2 tests/soundness/open/format_named_and_captured_args_refused refuses
-
-generic_index_output_refused 2 tests/soundness/open/generic_index_output_refused refuses
-
-let_else_nondiverging_else_admitted 2 tests/soundness/open/let_else_nondiverging_else_admitted admits
-
-match_guard_temp_drop_timing_wrong 2 tests/soundness/open/match_guard_temp_drop_timing_wrong run 0
-
-nonunit_expr_statement_admitted 2 tests/soundness/open/nonunit_expr_statement_admitted admits
-
-raw_pointer_matched_as_option_crash 2 tests/soundness/open/raw_pointer_matched_as_option_crash refuses
-
-unary_negation_overflow_not_trapped_wrong 2 tests/soundness/open/unary_negation_overflow_not_trapped_wrong run 0
-
-assoc_const_path_pattern_refused 3 tests/soundness/open/assoc_const_path_pattern_refused refuses
-
-assoc_type_bound_conformance_admitted 3 tests/soundness/open/assoc_type_bound_conformance_admitted admits
-
-assoc_type_bound_sugar_refused 3 tests/soundness/open/assoc_type_bound_sugar_refused refuses
-
-attr_on_extern_block_item_refused 3 tests/soundness/open/attr_on_extern_block_item_refused refuses
-
-attr_unsafe_wrapper_refused 3 tests/soundness/open/attr_unsafe_wrapper_refused refuses
-
-closure_to_fn_pointer_coercion_refused 3 tests/soundness/open/closure_to_fn_pointer_coercion_refused refuses
-
-const_generic_default_refused 3 tests/soundness/open/const_generic_default_refused refuses
-
-enum_discriminant_validation_admitted 3 tests/soundness/open/enum_discriminant_validation_admitted admits
-
-extern_fn_param_pattern_admitted 3 tests/soundness/open/extern_fn_param_pattern_admitted admits
-
-extern_safe_item_qualifier_refused 3 tests/soundness/open/extern_safe_item_qualifier_refused refuses
-
-global_allocator_attr_ignored_admitted 3 tests/soundness/open/global_allocator_attr_ignored_admitted admits
-
-i128_literal_above_u64_refused 3 tests/soundness/open/i128_literal_above_u64_refused refuses
-
-inline_asm_refused 3 tests/soundness/open/inline_asm_refused refuses
-
-inner_attr_in_item_body_refused 3 tests/soundness/open/inner_attr_in_item_body_refused refuses
-
-labeled_block_expr_refused 3 tests/soundness/open/labeled_block_expr_refused refuses
-
-main_signature_unchecked_admitted 3 tests/soundness/open/main_signature_unchecked_admitted admits
-
-match_guard_if_let_refused 3 tests/soundness/open/match_guard_if_let_refused refuses
-
-non_exhaustive_attr_ignored_admitted 3 tests/soundness/open/non_exhaustive_attr_ignored_admitted admits
-
-partialeq_heterogeneous_refused 3 tests/soundness/open/partialeq_heterogeneous_refused refuses
-
-range_not_generic_refused 3 tests/soundness/open/range_not_generic_refused refuses
-
-range_pattern_const_bound_refused 3 tests/soundness/open/range_pattern_const_bound_refused refuses
-
-raw_borrow_expr_refused 3 tests/soundness/open/raw_borrow_expr_refused refuses
-
-ref_shorthand_shadows_const_crash 3 tests/soundness/open/ref_shorthand_shadows_const_crash refuses
-
-string_literal_newline_continuation_refused 3 tests/soundness/open/string_literal_newline_continuation_refused refuses
-
-target_feature_attr_ignored_admitted 3 tests/soundness/open/target_feature_attr_ignored_admitted admits
-
-union_functional_update_admitted 3 tests/soundness/open/union_functional_update_admitted admits
-
-assoc_type_unsized_binding_admitted 4 tests/soundness/open/assoc_type_unsized_binding_admitted admits
-
-bare_tuple_variant_name_pattern_admitted 4 tests/soundness/open/bare_tuple_variant_name_pattern_admitted admits
-
-closure_param_duplicate_binding_admitted 4 tests/soundness/open/closure_param_duplicate_binding_admitted admits
-
-cyclic_supertrait_admitted 4 tests/soundness/open/cyclic_supertrait_admitted admits
-
-duplicate_field_in_pattern_admitted 4 tests/soundness/open/duplicate_field_in_pattern_admitted admits
-
-enum_variant_field_pub_admitted 4 tests/soundness/open/enum_variant_field_pub_admitted admits
-
-extern_system_unwind_abi_refused 4 tests/soundness/open/extern_system_unwind_abi_refused refuses
-
-for_while_as_expression_refused 4 tests/soundness/open/for_while_as_expression_refused refuses
-
-impl_trait_in_let_admitted 4 tests/soundness/open/impl_trait_in_let_admitted admits
-
-lifetime_param_order_admitted 4 tests/soundness/open/lifetime_param_order_admitted admits
-
-link_attr_ignored_admitted 4 tests/soundness/open/link_attr_ignored_admitted admits
-
-match_guard_mutates_binding_admitted 4 tests/soundness/open/match_guard_mutates_binding_admitted admits
-
-no_main_attr_ignored_admitted 4 tests/soundness/open/no_main_attr_ignored_admitted admits
-
-no_std_attr_ignored_admitted 4 tests/soundness/open/no_std_attr_ignored_admitted admits
-
-numeric_literal_underscore_placement_refused 4 tests/soundness/open/numeric_literal_underscore_placement_refused refuses
-
-source_bom_shebang_refused 4 tests/soundness/open/source_bom_shebang_refused refuses
-
-std_hint_attrs_unrecognized_admitted 4 tests/soundness/open/std_hint_attrs_unrecognized_admitted admits
-
-struct_valued_const_pattern_refused 4 tests/soundness/open/struct_valued_const_pattern_refused refuses
-
-test_attr_fn_legality_unchecked_admitted 4 tests/soundness/open/test_attr_fn_legality_unchecked_admitted admits
-
-tuple_unsized_tail_refused 4 tests/soundness/open/tuple_unsized_tail_refused refuses
-
-unsized_const_type_admitted 4 tests/soundness/open/unsized_const_type_admitted admits
-
-blanket_impl_implicit_sized_unenforced_admitted 2 tests/soundness/open/blanket_impl_implicit_sized_unenforced_admitted admits
-
-unused_generic_param_admitted 4 tests/soundness/open/unused_generic_param_admitted admits
-
-variadic_fn_pointer_type_refused 4 tests/soundness/open/variadic_fn_pointer_type_refused refuses
-
-vt_ff_whitespace_refused 4 tests/soundness/open/vt_ff_whitespace_refused refuses
-
-recursive_type_via_option_payload_crash 2 tests/soundness/open/recursive_type_via_option_payload_crash refuses
-
-assoc_type_projection_expr_path_refused 3 tests/soundness/open/assoc_type_projection_expr_path_refused refuses
-
-dyn_assoc_binding_refused 3 tests/soundness/open/dyn_assoc_binding_refused refuses
-
-qualified_path_generic_self_type_refused 3 tests/soundness/open/qualified_path_generic_self_type_refused refuses
-
-split_adapter_static_lifetime_refused 3 tests/soundness/open/split_adapter_static_lifetime_refused refuses
-
-implicit_integer_widening_admitted 4 tests/soundness/open/implicit_integer_widening_admitted admits
-
-struct_literal_match_scrutinee_admitted 4 tests/soundness/open/struct_literal_match_scrutinee_admitted admits
-
-len_returns_i64_not_usize 3 tests/soundness/open/len_returns_i64_not_usize refuses
-
-array_call_result_index_crash 3 tests/soundness/open/array_call_result_index_crash refuses
-
-mem_swap_is_unsafe_raw_pointer_refused 3 tests/soundness/open/mem_swap_is_unsafe_raw_pointer_refused refuses
-
-array_map_missing_refused 3 tests/soundness/open/array_map_missing_refused refuses
-
-backedge_field_reborrow_conflict_admits 2 tests/soundness/open/backedge_field_reborrow_conflict_admits admits
-
-wf_self_type_impl_lifetime_mismatch_admits 2 tests/soundness/open/wf_self_type_impl_lifetime_mismatch_admits admits
-
-struct_field_move_then_index_read_admits 2 tests/soundness/open/struct_field_move_then_index_read_admits admits
 
 # ── 2026-10-01 long-red fail fixtures re-triaged: holes owned by a later step
-guard_closure_moves_scrutinee_admits 2 tests/soundness/open/guard_closure_moves_scrutinee_admits admits
-
-guard_closure_moves_ref_mut_binding_admits 2 tests/soundness/open/guard_closure_moves_ref_mut_binding_admits admits
-
-default_method_generics_shadow_impl_generics_refused 3 tests/soundness/open/default_method_generics_shadow_impl_generics_refused refuses
-
-rpit_hidden_type_visible_admitted 4 tests/soundness/open/rpit_hidden_type_visible_admitted admits
 
 # ── 2026-09-27 FEATURE-INTERACTION AUDIT, clusters OUTSIDE ADR 0030 (docs/audit/2026-09-26-feature-interactions.md; the other 200 clusters are tracked by tests/interactions/clusters.json and close with the ADR 0030 steps) ──
 
@@ -238,6 +56,9 @@ rpit_hidden_type_visible_admitted 4 tests/soundness/open/rpit_hidden_type_visibl
 #   run <rc>        compiles clean, links, and the binary exits <rc> (wrong)
 #   diag <text...>  refused, and stderr contains <text> — the program is
 #                   illegal, the SENTENCE is the defect
+#   ir <ERE>        compiles clean, and a line of its pre-optimization LLVM IR
+#                   (`--emit-llvm`) matches <ERE>: the emitted code is the defect
+#                   where no run can see it (an ABI or cost fact)
 # The reader compiles the way the pass tier does (LOGOS_VERIFY_LAYOUT=1), so a
 # compiler crash the fixture corpus would meet is a `refuses` here.
 #
@@ -368,5 +189,151 @@ rpit_hidden_type_visible_admitted 4 tests/soundness/open/rpit_hidden_type_visibl
 # 2026-09-14 owner ruling on A6 (a list comprehension's element type is the VALUE's type): re-filed from
 # listcomp_nonscalar_elem_internal_verifier_diag (tier 4 diag) as a legal program refused; re-measured on 0230e503bd682184 43.
 
-# TOTAL 93
-# SYNC-HASH 6e4bd44a57f8f64cb4b9b3a1da5d6df4
+# ── found while probing ADR 0030 S9b row 2 (two `From<_>` impls of one type) ──
+
+# ── (found fixing a default method's `-> K` under an impl header's elided region): an impl method's signature is compared with the trait's without the header's regions
+# ── (main_signature_unchecked_admitted narrowed): a defined fn's `extern "ABI"` is parsed and dropped; `unsafe fn main` is the corpus's idiom (807 programs)
+
+# ── the deem session's lending-GAT probe (BatchStream as a GAT, ADR 0025; User: as Rust)
+
+# ── found closing assoc_type_projection_expr_path_refused
+
+# ── found re-running logos_26_exhaustive_full
+
+# ── reported by the deem session (rid_trace with a deleted ri_name)
+
+# ── found by the usize-len stage-2 corpus pass
+
+# ── the interactions battery (852 matrix pairs vs rustc 1.98.1, tests/interactions)
+
+# ── ADR 0043 R0 probes (owning and borrowed trait objects vs rustc 1.98.1)
+
+# ── vec_* removal: an empty array literal's element type from a later use (rustc: compiles, exit 7)
+
+# ── ADR 0043 R2: an owning object as the implementor of an unsize (rustc: compiles, exit 105)
+
+# ── ADR 0044 D6 symbol census: Iterator::max/min shadowed by Ord's (rustc: compiles, exit 25)
+
+# ── tests/dyn_exhaustive (trait-object generator): two defects it met that are not dyn-specific
+
+# ── ADR 0047 R4 neighbour: a `&mut Box<dyn Tr>` receiver against `impl Tr for &mut T` + `impl Tr for Box<T>` (rustc: compiles, exit 15)
+
+# ── ADR 0047 R7: fn-item generic method, Box/Rc/Arc of a borrowed object, Rc<dyn Fn> from a fn value (rustc: compiles, exit 8 / 7 / 7 / 6)
+
+# ── beside squeue paren_deref_assign_skips_old_drop_run: a raw-pointer store skips the old value's drop (rustc: exit 21)
+
+# ── found by the ptr::write migration: sema admits an unsized non-tail tuple element (`S<(str, usize)>`; rustc: E0277), mlir_gen's layout verifier aborts
+
+# ── found by the A19 census (every tracked .logos compiled standalone): a stdlib module FILE as the
+#    root of a compile is an internal error, not a compile or a user error. Rust compiles a module file given to
+#    rustc as a crate root, or refuses it with a diagnostic. The five, logosc <file> -o x.o:
+#      stdlib/lang/cell/cell.logos  internal: ADR 0045 R4d: `stdlib/mem/core/fmt/fmt.logos` changes struct `logos.lang.cell::Ref`, which is not lowered
+#      stdlib/lang/pin/pin.logos    internal: ADR 0045 R4d: `stdlib/mem/core/boxed/pin_box.logos` changes struct `logos.lang.pin::Pin`, which is not lowered
+#      stdlib/lang/rc/rc.logos      internal: ADR 0045 R4d: `stdlib/mem/core/fmt/fmt.logos` changes struct `logos.lang.rc::Rc`, which is not lowered
+#      stdlib/mem/core/sync/arc.logos    internal: ADR 0045 R4d: `stdlib/mem/core/fmt/fmt.logos` changes struct `logos.mem.sync::Arc`, which is not lowered
+#      stdlib/lang/char/char.logos  internal: ADR 0045 R5l: function `logos.lang.char.char__from_u32__f__u32` does not read: unresolved resource id 0x169 < decl_key
+#    One class (the root file is also an archive member); cell is its program. A copy of the file elsewhere gives
+#    user errors (`duplicate struct`), so the shelf program is a SYMLINK to stdlib/lang/cell/cell.logos. Rowed, not fixed
+#    (coordinator, A19).
+
+# ── ADR 0048 R7.2: an inherent `last()` on a factory family handle local resolves to Iterator::last (rustc on the plain-projection shape: exit 7)
+
+# ── ADR 0052 R5c neighbour: a body-local `let b: Box<dyn Tr..> = Box::new(borrowing)` is refused as `S<'_>: 'static` (rustc: the elided object lifetime of a body annotation is inferred; exit 9)
+
+# ── ADR 0052 R7 neighbour: `ods(Some(&sd))` with `sd: S<D>` into `Option<&S<dyn Tr>>` is refused (rustc unsizes inside the variant constructor; exit 7)
+
+# ── ADR 0052 R7b neighbour: `[&S<dyn Tr>; 2]` is laid out as `[ptr; 2]` (size_of says 32), so `arr[1] = r2` does not write the element (rustc exit 28)
+
+# ── found by the census of squeue dst_ref_array_elem_write_lost: `rd(&cs.e)` with `struct C<'a> { e: Box<dyn Tr>, z: &'a i64 }` and `fn rd(x: &Box<dyn Tr>)` is refused as 'zz' does not live long enough (rustc exit 1)
+
+# ── found by the census of squeue dst_ref_array_elem_write_lost: `let r: &S<[i64]> = &q` with `q: S<[i64; 2]>` is refused (no slice-tail unsize) and `r.a` asks for unsafe (rustc exit 12)
+
+# ── found by the coercion-site battery of squeue dst_unsize_in_some_arg_refused: a closure `|s: &S<D>| -> &S<dyn Tr> { return s; }` is admitted (rustc: lifetime may not live long enough; the same closure over `&i64` or `&dyn Tr` is refused)
+
+# ── found by the autoderef battery of squeue dst_unsize_in_some_arg_refused: `rb(&b)` with `b: Box<S<dyn Tr>>` and `fn rb(x: &Box<S<dyn Tr>>)` is refused (`&b` typed `&S<dyn Tr>` at the borrow; rustc exit 27)
+
+# ── found by the closure battery of squeue closure_dst_unsize_return_region_admitted: `|| q.a` capturing `q: &S<dyn Tr>` by reference segfaults (rustc exit 40; `move` and a `&dyn Tr` capture run)
+
+# ── found by the closure capture battery of squeue closure_byref_capture_dst_ref_crash (330 whole-binding + 99 narrow cells vs rustc; the 35 cells still differing after that fix are the first four rows; the rest were met on the way)
+
+# ── found by the closure capture / Box battery of squeue closure_mut_dst_ref_capture_escape_admitted
+
+# ── found by the closure store battery of squeue closure_mut_ref_store_into_capture_admitted (240 cells: 6 reference kinds x captured/parameter x 5 store targets x 4 closure kinds vs rustc)
+
+# ── found by the fat-initializer battery of squeue static_dyn_ref_init_crash (228 cells: static/const x 19 forms x 6 uses vs rustc)
+
+# ── found by the static/const x type battery of squeue static_non_sync_type_admitted (280 cells: static / static mut / const / `T: Sync` bound x 70 types vs rustc)
+
+# ── found by the const-borrow battery of squeue const_ref_type_addr_of_ice (55 cells: 9 const types x let/arg/value/return/&mut + 10 neighbours vs rustc)
+
+# ── found by the binding-slot battery of squeue closure_box_dst_addr_of_capture_ice (37 cells vs rustc)
+
+# ── found by ADR 0053 R1's closure generator (tests/closure_exhaustive, logos_29)
+
+# ── found by the const-array battery of squeue const_array_index_fmt_arg_ice (26 cells vs rustc)
+
+# ── found as ADR 0053 R8's neighbour N18 (the W6 fixture's two-hole variant), rowed in R8b
+
+# ── found by the batteries of squeue box_int_literal_into_dyn_refused, int_literal_trait_method_receiver_refused, qualified_fn_path_value_refused (closed)
+
+# ── found by the batteries of squeue blanket_impl_into_bound_method_ice, qualified_fn_value_turbofish_refused (closed)
+
+# ── found by the batteries of squeue raw_deref_implicit_autoref_admitted, const_index_out_of_bounds_admitted (closed)
+
+# ── found by the battery of squeue int_literal_float_expectation_admitted (closed; 92 hand programs by shape vs rustc)
+
+# ── found by the battery of squeue int_literal_operator_later_fix_refused (closed; 41 hand programs by shape vs rustc)
+
+# ── found by the battery of squeue int_literal_operator_output_method_admitted (narrowed; 72 hand programs by shape vs rustc)
+
+# ── found by the batteries of squeue zero_length_array_const_index_admitted, string_deref_mut_refused, slice_range_receiver_mut_method_refused, box_slice_range_index_moves_refused (closed; programs by shape vs rustc)
+
+# ── found by the battery of squeue const_ptr_value_init_refused (closed: a raw pointer word with no allocation behind it)
+
+# ── found by the batteries of squeue addr_of_box_dst_to_ref_box_param_refused, box_dst_field_write_refused, box_slice_addr_of_typed_as_slice_refused, box_slice_field_deref_coerce_refused, slice_tail_dst_unsize_refused, slice_sort_missing_refused (closed; 94 programs by shape vs rustc)
+
+# ── found by the battery of squeue closure_body_dyn_local_object_lifetime_refused, closure_raw_fat_capture_object_lifetime_refused, box_dyn_field_of_lifetime_struct_refused (closed; 77 programs by shape vs rustc)
+
+# ── found by the battery of squeue dst_field_place_borrow_unchecked_admitted (closed; 84 programs by shape vs rustc)
+
+# ── found by the const-borrow battery of squeue const_ref_borrow_not_promoted_refused (closed; 72 cells vs rustc)
+
+# ── found by the promotion battery of squeue const_enum_value_borrow_not_promoted_refused (closed; 120 hand programs by value kind vs rustc)
+# `let o: Option<&dyn Tr> = Some(&x);` fails in mlir_gen: the variant constructor's argument is not unsized to `&dyn Tr` under the expectation (rustc exit 6)
+
+# ── found by the batteries of squeue ge_token_after_type_args_refused, float_range_pattern_refused, str_ref_as_ref_str_refused (closed; 108 hand programs by shape vs rustc)
+
+# ── found by the battery of squeue int_literal_operator_output_method_admitted, int_literal_operator_open_output_operand_refused (closed; 111 hand programs by shape vs rustc)
+
+# ── found by the batteries of squeue borrow_identity_ref_impls_refused, into_boxed_slice_missing_refused, const_generic_unit_struct_value_refused (closed; 69 hand programs by shape vs rustc)
+
+
+# ── found by the battery of squeue boxed_str_method_refused (closed; 43 hand programs by shape vs rustc)
+
+# ── found by the battery of squeue box_slice_eq_compares_pointers (closed; 109 hand programs by shape vs rustc)
+
+# ── found by ADR 0055 R1's battery (references into `*q` of a Box, the `inv_*` loan axis)
+
+# ── ADR 0056 G0: the survey's two neighbours, re-measured on main dbc5f92bf (rustc 1.98.1 by a run)
+
+
+# ── ADR 0056 R2a
+
+# ── ADR 0057 R1's battery (b28): `Pin<Box<S>>` into `Pin<Box<dyn Tr>>`
+# `let b: Pin<Box<dyn Tr>> = Box::pin(S { .. })`: "type mismatch"; rustc unsizes through Pin's CoerceUnsized, exit 0 (ADR 0055 R4)
+
+# ── the std iterator / collection trait battery (closed vec_into_iter_not_debug_not_send; 273 cells vs rustc 1.98.1)
+# the adapters (`map`, `skip`, `chain`, ...) and `Bytes` / `Lines` / split are neither Clone nor Debug; rustc prints `Skip { iter: Map { .. }, n: 1 }`, exit 3
+
+
+
+# ── ADR 0059 D5a fixtures (Canon keys naming another package's types; owner: sema resolving entry types at the declaration)
+# a Canon key naming another package's PUB alias is refused: Canon's R22 qualifier spells it with the container's package ("no declaration named"); expected exit 0
+
+
+
+# ── ADR 0059 R1c step 3 (left out of R1c): the legacy name-keyed metaprog queries, owned by deem R5/R7
+# struct_field_count / struct_field_name / field_type_name / type_decl_kind / type_alias_target / value_type_name answer a bare name exactly one loaded package declares, whatever the hook module imports (here `KS`, refused by written code at the target); routing them through the resolver failed the stdlib build with 436 `struct_field_count: `ElError`: unknown type` errors (wql spells names of the emitted code's scope); patch /home/logos/sandbox/adr0059/r1cw/step3_wip.patch
+
+# TOTAL 0
+# SYNC-HASH e3b0c44298fc1c149afbf4c8996fb924

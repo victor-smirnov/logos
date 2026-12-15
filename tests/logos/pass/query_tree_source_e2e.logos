@@ -6,14 +6,14 @@
 //
 // ⚠⚠ REWRITTEN 2026-08-09 — WHAT THIS FILE USED TO MEASURE AND WHY THAT DIED.
 // Every leg below used to be `QEnv::bind_source_tree` + `Query::compile` +
-// `Query::run`. `QEnv` and `Query` live in stdlib/mem/deem/query.logos and the
+// `Query::run`. `QEnv` and `Query` live in stdlib/mem/wql/deem/query.logos and the
 // walker's ONLY caller was the `QB_TSRC` arm of `exec_rexpr` (exec.logos) —
 // both on the P5 deletion list. So this file did not measure the WALKER; it
 // measured the INTERPRETER'S ROUTE TO the walker, and the cut would have taken
 // every assertion in it with the route.
 //
 // The walk itself survives, at `dyn_graph_edges` / `dyn_graph_edge_rows`
-// (stdlib/mem/deem/graphsrc.logos), so each leg is rewritten as a `deem` over
+// (stdlib/mem/wql/deem/graphsrc.logos), so each leg is rewritten as a `deem` over
 // the materialized walk — a `&[DynEdge]` slice whose column NAMES are the
 // vocabulary's own, which is why the query text below is the query text above
 // the cut, modulo the source. Two things changed and both are gains:
@@ -58,7 +58,7 @@
 //   (f) PARITY — every leg answers identically over the static walker and over
 //       the dynamic one, row for row.
 // Exit 0 iff every assertion holds; a nonzero code names the first failure.
-package test;
+package test; use logos.lang.ops;
 
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
@@ -67,7 +67,7 @@ use logos.lang.writ.wmap;
 use logos.lang.writ.wstring;
 use logos.mem.writ.parser;
 use logos.lang.rc;
-use logos.std.wql.ir;
+use logos.mem.writ.el_ir;
 use logos.std.wql.wql;            // the deem handler
 use logos.std.wql.writ_graph;
 use logos.mem.deem;
@@ -229,21 +229,21 @@ unsafe fn ref_grandchildren(v: WAny) -> i64 {
 
 fn eq_i64(a: &Vec<i64>, b: &Vec<i64>) -> bool {
     if a.len() != b.len() { return false; }
-    let mut i: i64 = 0i64;
-    while i < a.len() { if a.get(i) != b.get(i) { return false; } i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < a.len() { if a.get(i) != b.get(i) { return false; } i = i + 1; }
     return true;
 }
 
 fn has_str(a: &Vec<&str>, s: &str) -> bool {
-    let mut i: i64 = 0i64;
-    while i < a.len() { if str_eq(a.get(i), s) { return true; } i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < a.len() { if str_eq(a.get(i), s) { return true; } i = i + 1; }
     return false;
 }
 
 fn eq_str(a: &Vec<&str>, b: &Vec<&str>) -> bool {
     if a.len() != b.len() { return false; }
-    let mut i: i64 = 0i64;
-    while i < a.len() { if !str_eq(a.get(i), b.get(i)) { return false; } i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < a.len() { if !str_eq(a.get(i), b.get(i)) { return false; } i = i + 1; }
     return true;
 }
 
@@ -271,18 +271,18 @@ fn main() -> i32 {
     // +1: the VIRTUAL ROOT EDGE (parent 0 → root) — the root is queryable
     let wa: Vec<i64> = match w_all(h)             { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
     let sa: Vec<i64> = match s_all(dy.as_slice()) { Result::Ok(v) => { v } Result::Err(_f) => { return 1i32; } };
-    if wa.len() != rf.edges + 1i64 { return 2i32; }
-    if sa.len() != rf.edges + 1i64 { return 3i32; }
+    if wa.len() as i64 != rf.edges + 1i64 { return 2i32; }
+    if sa.len() as i64 != rf.edges + 1i64 { return 3i32; }
 
     let wm: Vec<i64> = match w_maps(h)             { Result::Ok(v) => { v } Result::Err(_g) => { return 4i32; } };
     let sm: Vec<i64> = match s_maps(dy.as_slice()) { Result::Ok(v) => { v } Result::Err(_i) => { return 4i32; } };
-    if wm.len() != 4i64 { return 5i32; }   // ROOT(virtual), db, cache, pool
-    if sm.len() != 4i64 { return 6i32; }
+    if wm.len() != 4 { return 5i32; }   // ROOT(virtual), db, cache, pool
+    if sm.len() != 4 { return 6i32; }
 
     // key filter over the TYPED str column — hand-derived values, ordered
     let we: Vec<&str> = match w_eng(h)             { Result::Ok(v) => { v } Result::Err(_j) => { return 7i32; } };
     let se: Vec<&str> = match s_eng(dy.as_slice()) { Result::Ok(v) => { v } Result::Err(_k) => { return 7i32; } };
-    if we.len() != 2i64 { return 8i32; }
+    if we.len() != 2 { return 8i32; }
     if !has_str(&we, "pg") { return 9i32; }
     if !has_str(&we, "redis") { return 10i32; }
     if !eq_str(&we, &se) { return 11i32; }
@@ -295,12 +295,12 @@ fn main() -> i32 {
     // fails the compare — no error, no Null.
     let wi: Vec<i64> = match w_ints(h)             { Result::Ok(v) => { v } Result::Err(_l) => { return 13i32; } };
     let si: Vec<i64> = match s_ints(dy.as_slice()) { Result::Ok(v) => { v } Result::Err(_m) => { return 13i32; } };
-    if wi.len() != 5i64 { return 14i32; }
-    if wi.get(0i64) != 2i64    { return 15i32; }
-    if wi.get(1i64) != 3i64    { return 16i32; }
-    if wi.get(2i64) != 16i64   { return 17i32; }
-    if wi.get(3i64) != 8080i64 { return 18i32; }
-    if wi.get(4i64) != 8443i64 { return 19i32; }
+    if wi.len() != 5 { return 14i32; }
+    if wi.get(0) != 2i64    { return 15i32; }
+    if wi.get(1) != 3i64    { return 16i32; }
+    if wi.get(2) != 16i64   { return 17i32; }
+    if wi.get(3) != 8080i64 { return 18i32; }
+    if wi.get(4) != 8443i64 { return 19i32; }
     if !eq_i64(&wi, &si) { return 20i32; }
     // The oracle's i64-leaf TOTAL is also 5 — every int leaf in this document
     // happens to be ≥ 2 — so the filter above admitted all of them and NONE of
@@ -315,8 +315,8 @@ fn main() -> i32 {
     // grandchildren: ports[0],ports[1], db.{engine,host,pool}, cache.{engine,host} = 7
     let want_gc: i64 = unsafe { ref_grandchildren(doc) };
     if want_gc != 7i64 { return 23i32; }        // the oracle itself, pinned
-    if wg.len() != want_gc { return 24i32; }
-    if sg.len() != want_gc { return 25i32; }
+    if wg.len() as i64 != want_gc { return 24i32; }
+    if sg.len() as i64 != want_gc { return 25i32; }
 
     // ── (d) recursion over the source: the db subtree's i64 leaves ──────────
     let wd: Vec<i64> = match w_dbints(h)             { Result::Ok(v) => { v } Result::Err(_p) => { return 26i32; } };
@@ -327,9 +327,9 @@ fn main() -> i32 {
         ref_ints_under(m.get("db"))
     };
     if want_ints != 2i64 { return 27i32; }         // pool.min, pool.max
-    if wd.len() != want_ints { return 28i32; }
-    if wd.get(0i64) != 2i64  { return 29i32; }
-    if wd.get(1i64) != 16i64 { return 30i32; }
+    if wd.len() as i64 != want_ints { return 28i32; }
+    if wd.get(0) != 2i64  { return 29i32; }
+    if wd.get(1) != 16i64 { return 30i32; }
     if !eq_i64(&wd, &sd) { return 31i32; }
 
     // ── (f) PARITY, stated once more as a whole-relation claim ─────────────
@@ -338,7 +338,7 @@ fn main() -> i32 {
     let wrows: Vec<WritEdgeRow> = writ_graph_edges(h);
     let drows: Vec<WritEdgeRow> = dyn_graph_edges(doc, h);
     if wrows.len() != drows.len() { return 40i32; }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < wrows.len() {
         let x: WritEdgeRow = wrows.get(i);
         let y: WritEdgeRow = drows.get(i);
@@ -350,7 +350,7 @@ fn main() -> i32 {
         if x.5 != y.5        { return 46i32; }
         if x.6 != y.6        { return 47i32; }
         if !str_eq(x.7, y.7) { return 48i32; }
-        i = i + 1i64;
+        i = i + 1;
     }
 
     return 0i32;

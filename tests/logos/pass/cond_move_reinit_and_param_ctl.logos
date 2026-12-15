@@ -31,10 +31,10 @@ fn ctlReinitBoth(c: bool) {
 }
 fn ctlEatAlways(p: Pay) { pr("u=%ld ", consume(p)); }
 fn ctlEatNever(p: Pay)  { pr("n=%ld ", p.n); }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     ps("R+ "); ctlReinitBoth(true);  ps("\n");
     ps("R- "); ctlReinitBoth(false); ps("\n");
     ps("A "); ctlEatAlways(mk(4)); ps("\n");
     ps("N "); ctlEatNever(mk(5));  ps("\n");
     return 0;
-}
+} }

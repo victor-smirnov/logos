@@ -13,13 +13,13 @@ use logos.mem.string;
 use logos.lang.str;
 
 fn eq_str(a: &str, b: &str) -> bool {
-    let alen: i64 = a.len();
-    let blen: i64 = b.len();
+    let alen: usize = a.len();
+    let blen: usize = b.len();
     if alen != blen { return false; }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < alen {
         if a[i] != b[i] { return false; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return true;
 }

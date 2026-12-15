@@ -1,0 +1,54 @@
+dna all: (0,0) (1,1) (2,2) (3,3) (4,0) (5,0) (6,1) (7,3) (8,3) (9,2)
+dna sym == 2: (2,2) (9,2)
+dna pos >= 7: (7,3) (8,3) (9,2)
+dna pos <= 1: (0,0) (1,1)
+dna pos > 7: (8,3) (9,2)
+dna pos == 4: (4,0)
+dna sym == 3 && pos >= 4: (7,3) (8,3)
+s5 load all 30000 2249955135
+s5 load sym0 10021 753015015
+s5 load rare 64 4915712
+s5 load absent 0 0
+s5 load ge 15000 1687477527
+s5 load le 100 24848
+s5 load gt 9 1349781
+s5 load eq 1 6170
+s5 load sym0ge 6686 669655805
+s5 u16 load all 30000 2249955135
+s5 u16 load sym0 10021 753015015
+s5 u16 load rare 64 4915712
+s5 u16 load absent 0 0
+s5 u16 load ge 15000 1687477527
+s5 u16 load le 100 24848
+s5 u16 load gt 9 1349781
+s5 u16 load eq 1 6170
+s5 u16 load sym0ge 6686 669655805
+s5 edited all 30094 2264077095
+s5 edited sym0 10051 757983980
+s5 edited rare 64 4933197
+s5 edited absent 0 0
+s5 edited ge 15047 1698069029
+s5 edited le 100 24848
+s5 edited gt 9 1354011
+s5 edited eq 1 6172
+s5 edited sym0ge 6711 674256220
+s5 size 30094, check true
+s256 load all 12000 18431971547
+s256 load sym0 42 61674752
+s256 load rare 10 16921324
+s256 load absent 0 0
+s256 load ge 6000 13823987395
+s256 load le 100 1278364
+s256 load gt 9 27637523
+s256 load eq 1 316072
+s256 load sym0ge 27 53092352
+s256 edited all 12111 18774539379
+s256 edited sym0 42 61906176
+s256 edited rare 10 17074668
+s256 edited absent 0 0
+s256 edited ge 6056 14081689796
+s256 edited le 100 1278302
+s256 edited gt 9 27893267
+s256 edited eq 1 315963
+s256 edited sym0ge 27 53276928
+s256 size 12111, check true

@@ -1,0 +1,117 @@
+// memoria_write_refused_readonly — ADR 0042 E4b (Q2): every container write
+// returns Result<_, StoreError>, checked at the writer's entry before anything
+// is written. In a committed snapshot:
+//   * insert / remove / remove_range / clear / revert_updates of a live handle
+//     are refused with StoreErrorKind::ReadOnly, resolution Retry, and the
+//     container is as it was;
+//   * create_ctr and remove_ctr are refused with CtrError::ReadOnly;
+//   * a DML statement is refused with DmlErrorKind::Store, resolution Retry;
+//   * a frame-limited write is refused with FrameLimit before the entry is
+//     written (str values over the frame limit).
+// A fork of the committed snapshot takes the same writes.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.std.wql.dml;
+use logos.mem.collections.vec;
+use logos.lang.option;
+use logos.mem.bt.resolution;   // StoreError, CtrError
+use logos.lang.result;
+use logos.mem.string;
+use logos.std.io;
+use logos.std.fmt;
+
+container Stock { kind ordered_map; entry { key: i64, val: i64 } measure max(key); }
+container Notes { kind ordered_map; entry { key: u64, val: str } measure max(key); }
+
+pub struct Arrival { pub sku: i64, pub qty: i64 }
+
+pub deem restock(t: &mut <typeof(Stock) as CtrFamily>::Handle, src: &[Arrival]) {
+    insert into t from src a select (a.sku, a.qty)
+}
+
+// A refusal that wrote nothing and says so: ReadOnly, Retry.
+fn read_only<T>(r: Result<T, StoreError>) -> bool {
+    return match r {
+        Result::Err(e) => match e.kind { StoreErrorKind::ReadOnly => e.resolution().code() == 0u32, _ => false },
+        Result::Ok(_v) => false,
+    };
+}
+
+fn ctr_read_only<T>(r: Result<T, CtrError>) -> bool {
+    return match r { Result::Err(CtrError::ReadOnly) => true, _ => false };
+}
+
+fn run_all() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let s: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let mut w = create_ctr::<typeof(Stock)>(&s, 5u64).unwrap();
+    let mut k: i64 = 1i64;
+    while k <= 200i64 { w.insert(k, k * 10i64).unwrap(); k = k + 1i64; }
+    {
+        let mut x = create_ctr::<typeof(Stock)>(&s, 6u64).unwrap();
+        x.insert(1i64, 1i64).unwrap();
+    }
+    // frame limit: refused before the entry is written
+    let mut n = create_ctr::<typeof(Notes)>(&s, 7u64).unwrap();
+    let mut big: String = String::new();
+    while (big.len() as u64) <= n.frame_limit() { big.push_str("0123456789abcdef"); }
+    match n.insert(1u64, big.as_str()) {
+        Result::Err(e) => { match e.kind { StoreErrorKind::FrameLimit => {} _ => { return 10i32; } } if e.resolution().code() != 0u32 { return 11i32; } }
+        Result::Ok(_u) => { return 12i32; }
+    }
+    if n.size() != 0u64 { return 13i32; }
+    n.insert(1u64, "fits").unwrap();
+    println!("active: 200 rows written, an entry over the frame limit refused (retry), size {}", n.size());
+
+    s.commit().unwrap();
+    if !read_only(w.insert(500i64, 1i64)) { return 20i32; }
+    if !read_only(w.remove(7i64)) { return 21i32; }
+    if !read_only(w.remove_range(0u64, 50u64)) { return 22i32; }
+    if !read_only(w.clear()) { return 23i32; }
+    if !read_only(w.revert_updates()) { return 24i32; }
+    if !read_only(n.insert(2u64, "late")) { return 25i32; }
+    if w.size() != 200u64 || n.size() != 1u64 { return 26i32; }
+    match w.find(7i64) { Option::Some(v) => { if v != 70i64 { return 27i32; } } Option::None => { return 28i32; } }
+    println!("committed: insert, remove, remove_range, clear, revert_updates refused (read-only, retry); {} rows kept", w.size());
+
+    if !ctr_read_only(create_ctr::<typeof(Stock)>(&s, 8u64)) { return 30i32; }
+    if !ctr_read_only(memory_snapshot_of(&*s).remove_ctr(6u64)) { return 31i32; }
+    if !s.has_container(6u64) || s.has_container(8u64) { return 32i32; }
+    println!("committed: create_ctr and remove_ctr refused (read-only)");
+
+    let mut src: Vec<Arrival> = Vec::new();
+    src.push(Arrival { sku: 900i64, qty: 1i64 });
+    match restock(&mut w, src.as_slice()) {
+        Result::Err(e) => {
+            match e.kind { DmlErrorKind::Store(_s) => {} _ => { return 40i32; } }
+            if e.resolution.code() != 0u32 { return 41i32; }
+        }
+        Result::Ok(_n) => { return 42i32; }
+    }
+    if w.size() != 200u64 { return 43i32; }
+    println!("committed: insert into refused by the store (retry)");
+    drop(w);
+    drop(n);
+
+    // a fork of the committed snapshot writes
+    let f: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let mut g = open_ctr::<typeof(Stock)>(&f, 5u64).unwrap();
+    g.insert(500i64, 1i64).unwrap();
+    if !g.remove(7i64).unwrap() { return 50i32; }
+    match restock(&mut g, src.as_slice()) { Result::Ok(m) => { if m != 1u64 { return 51i32; } } Result::Err(_e) => { return 52i32; } }
+    if g.size() != 201u64 { return 53i32; }
+    println!("fork: writes land, size {}", g.size());
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let r: i32 = run_all();
+    if r != 0i32 { println!("FAIL memoria_write_refused_readonly: diagnostic code {}", r); return 1i32; }
+    return 0i32;
+}

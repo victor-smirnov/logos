@@ -32,7 +32,7 @@ fn main() -> i32 {
     let mut m: Dog = Dog { n: 5 };
     acc = acc + poke(&mut m);            // +15 => 30
 
-    let b: Box<dyn Speak + Send> = box_new::<Dog>(Dog { n: 3 }) as Box<dyn Speak + Send>;
+    let b: Box<dyn Speak + Send> = Box::<Dog>::new(Dog { n: 3 }) as Box<dyn Speak + Send>;
     acc = acc + boxed_hear(b);           // +23 => 53
     return acc;
 }

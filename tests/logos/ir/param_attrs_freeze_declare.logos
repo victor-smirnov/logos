@@ -21,17 +21,20 @@
 // Rule: `type.shared-ref.write-through-derived-ub`.
 package param_attrs_freeze_declare;
 
-use logos.lang.cmp;
+use logos.lang.range;
 use logos.lang.cell;
 
 fn main() -> i32 {
-    // ── FREEZE, IMPORTED. `logos.lang.cmp.i64::cmp(&i64, &i64)` is a
-    //    non-generic stdlib function: its body lives in liblogos-lang.a and
-    //    this compilation only ever sees the declaration. i64 is Freeze, so
-    //    BOTH parameters must carry the full bundle.
+    // ── FREEZE, IMPORTED. `logos.lang.range.RangeI64::contains(&self, &i64)`
+    //    is a non-generic stdlib function without `#[inline]`: its body lives
+    //    in liblogos-lang.a and this compilation only ever sees the
+    //    declaration. RangeI64 and i64 are Freeze, so BOTH parameters must
+    //    carry the full bundle. (Until this was `i64::cmp`; it
+    //    became `#[inline]`, i.e. an available_externally DEFINE here — the
+    //    boundary move the .check is written to report.)
     let a: i64 = 3i64;
-    let b: i64 = 4i64;
-    let o: i32 = i64::cmp(&a, &b) as i32;
+    let r: RangeI64 = RangeI64 { current: 0i64, end: 4i64 };
+    let o: i32 = if r.contains(&a) { 0i32 } else { 99i32 };
 
     // ── NON-FREEZE, IMPORTED. `UnsafeCell<i64>::get(&self)` is the primitive
     //    the entire interior-mutability discipline is built on. Its receiver

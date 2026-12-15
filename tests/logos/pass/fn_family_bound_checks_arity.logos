@@ -1,0 +1,28 @@
+// A bound `F: FnMut(char) -> bool` holds for a struct only by an `impl FnMut<char>`: the arguments are part
+// of the trait. Before the bound was asked with no arguments (they sit in the bound's fn
+// params, not its type args), and an impl with none (`impl FnMut for Z`, arity 0) answered any argument
+// list by the "trait defaults" rule; so the blanket `impl<F: FnMut(char) -> bool> Q for F` was
+// instantiated at T3 and Z too, and its body's `(*self)(c)` died in mono ("a call of `T3` through an
+// Fn-family bound resolves to no Fn / FnMut / FnOnce impl"). It surfaced when stdlib's str gained
+// Rust's `impl<F: FnMut(char) -> bool> Pattern for F`: every program with an Fn-implementing struct broke.
+// rustc 1.98.1 (RUSTC_BOOTSTRAP=1, fn_traits + unboxed_closures; `FnMut<(i32, i32, i32)>` for the pack
+// spelling): prints 116, exit 116.
+package fn_family_bound_checks_arity;
+use logos.std.fmt;
+trait Q { fn q(&mut self, c: char) -> bool; }
+impl<F: FnMut(char) -> bool> Q for F { fn q(&mut self, c: char) -> bool { return (*self)(c); } }
+pub struct T3 {}
+impl FnOnce<i32, i32, i32> for T3 { type Output = i32; fn call_once(self: T3, x: i32, y: i32, z: i32) -> i32 { return x + y + z; } }
+impl FnMut<i32, i32, i32> for T3 { fn call_mut(&mut self, x: i32, y: i32, z: i32) -> i32 { return x + y + z; } }
+pub struct Z {}
+impl FnOnce for Z { type Output = bool; fn call_once(self: Z) -> bool { return true; } }
+impl FnMut for Z { fn call_mut(&mut self) -> bool { return true; } }
+pub struct IsA {}
+impl FnOnce<char> for IsA { type Output = bool; fn call_once(self: IsA, c: char) -> bool { return c == 'a'; } }
+impl FnMut<char> for IsA { fn call_mut(&mut self, c: char) -> bool { return c == 'a'; } }
+fn main() -> i32 {
+    let mut t = T3 {}; let mut z = Z {}; let mut i = IsA {};
+    let n = t.call_mut(1, 2, 3) + if z.call_mut() { 10 } else { 0 } + if i.q('a') { 100 } else { 0 } + if i.q('b') { 1000 } else { 0 };
+    println!("{}", n);
+    return n;
+}

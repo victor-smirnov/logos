@@ -71,9 +71,9 @@ _Source: `src/compiler/sema_expr.cpp#L2805-L2814`_
 
 ## Item declarations
 
-### `module.item.pub-module-linkage-visibility` — `pub(module)` vs plain `pub` visibility
+### `module.item.pub-module-linkage-visibility` — Item visibility sub-node (VIS)
 
-An item declaration's visibility is carried by a VIS sub-node: NAME="module" denotes `pub(module)` (module-linkage visibility); an absent NAME denotes plain `pub`.
+An item declaration's visibility is carried by a VIS sub-node: an absent NAME denotes plain `pub`; NAME="crate" / "super" / "self" the Rust restricted forms; NAME="in" with VALUE (the first path segment) and ITEMS (the further segments, written `.seg` or `::seg`) denotes `pub(in path)`. Sema resolves the node to one visibility value (ADR 0054 D2).
 
 
 _Source: `tools/peg_gen_cpp/grammars/logos.peg#L84`_
@@ -91,19 +91,19 @@ _Source: `src/compiler/module_loader.cpp#L1254-L1256`, `src/compiler/module_load
 
 
 
-## Visibility (`pub` / `pub(module)`)
+## Visibility (`pub` / `pub(crate|super|self|in path)`)
 
-### `module.vis.pub-module` — `pub(module)` module-linkage visibility
+### `module.vis.pub-module` — Restricted visibility: Rust's forms
 
-Item visibility is `pub(module)` or plain `pub`. `pub(module)` grants module-linkage: visible to other packages within the same module but not exported to external consumers; plain `pub` is fully exported. `module` is a contextual keyword (matched as a bare IDENT, validated == "module" in sema).
+Item visibility is plain `pub` (fully exported) or one of Rust's restricted forms: `pub(crate)` (every package of the item's module), `pub(super)` (the parent package and its descendants), `pub(self)` (private), `pub(in path)` (the named ancestor package and its descendants; the path is dotted `a.b` or `crate::a::b`, with `self` / `super` segments as Rust). `pub(module)` is deleted (ADR 0054 Q2): `module` is an unsupported visibility word.
 
 
 _Source: `tools/peg_gen_cpp/grammars/logos.peg#L1336-L1344`_
 
 
-### `module.vis.struct-pub-and-module-only` — Struct/datatype/schema items record pub and pub(module) independently
+### `module.vis.struct-pub-and-module-only` — Every item records one visibility value
 
-Every struct, datatype, schema, and schema-enum item independently records an is_pub flag (parsed from an IS_PUB value node, default false) and an is_module_only flag (`pub(module)`, via read_module_vis) — the two visibility axes are orthogonal per item.
+Every struct, datatype, schema, schema-enum, enum, trait, fn and mapping item records one visibility value (`Visibility`: Public, or Restricted to a package scope; private = Restricted to the own package, `pub(crate)` = the module root), read by `read_vis` from IS_PUB and the VIS sub-node.
 
 
 _Source: `src/compiler/sema_collect.cpp#L3913-L3917`, `src/compiler/sema_collect.cpp#L4027-L4031`, `src/compiler/sema_collect.cpp#L4123-L4127`, `src/compiler/sema_collect.cpp#L4193-L4197`_
@@ -120,47 +120,68 @@ An item resolved through the bare/unqualified key is subject to the same pub-acc
 _Source: `src/compiler/sema_impl.hpp#L3157-L3175`_
 
 
-### `module.visibility.private-cross-package` — Non-pub items are private across packages
+### `module.visibility.import-scope` — An import brings in only what is visible, and re-exports no wider than the item
 
-An item not marked `pub` (and not `pub(module)`) is inaccessible from a different package; cross-package reference is an error.
+A named `use p.Item;` of an item not accessible from the importing package is an error at the `use` (E0603), used or not. A `pub use` / `pub(W) use` may not re-export an item more widely than the item is visible: a `pub(crate)` item re-exported `pub` is "only public within its module, and cannot be re-exported outside" (E0364), a private or narrower restricted item "is private, and cannot be re-exported" (E0364). A restricted re-export reaches its own scope only. A glob `use p;` brings in only the items of `p` accessible from the importing package, in every namespace: an inaccessible `f` neither shadows nor makes ambiguous an accessible one (ADR 0054 D4).
+
+
+_Source: `src/compiler/sema_impl.hpp#L3622-L3644`_
+
+
+### `module.visibility.private-bounds-lint` — private_bounds: an item reachable more widely than a trait or type its bounds name
+
+rustc's `private_bounds` lint, warn by default: as `private_interfaces`, for the bounds of an item's type parameters and where clauses, a trait's supertraits, an associated type's bounds, an `impl Trait` argument's trait, a bound's type arguments (`T: Tg<P>`) and an inherent impl's header bounds (the item "implementation `G<T>`", reachable as its self type) (ADR 0054 D6).
+
+
+_Source: `src/compiler/sema_impl.hpp#L8437-L8441`_
+
+
+### `module.visibility.private-cross-package` — Non-pub items are private to their package and its descendants
+
+An item not marked `pub` is visible in its own package and every descendant package of the same module (`a.b.d` reads a private item of `a.b`; `ab` is not a child of `a`); a reference from any other package is an error "'f' is private to package 'a.b'".
 
 
 _Source: `src/compiler/sema_collect.cpp#L760-L761`_
 
 
-### `module.visibility.pub-marker-only-module` — Restricted-visibility markers: pub(module) and Rust's forms
+### `module.visibility.private-interfaces-lint` — private_interfaces: an item reachable more widely than a type its interface names
 
-An item's restricted-visibility marker `pub(W)` is accepted when W is the contextual word `module` (module-linkage) or one of Rust's restricted visibilities `crate` / `super` / `self` / `in path`, which read as module-linkage: `pub(crate)` IS this module's linkage, and `pub(super)` / `pub(self)` / `pub(in path)` name modules, which Logos does not have (DIVERGENCES A9), so the nearest scope — the module — stands in. Plain `pub` and no marker are non-module. Any other word is rejected with the diagnostic "unsupported visibility `pub(W)` — …". A field takes the same markers (the grammar is a syntactic superset of Rust, `grammar.rust-superset`).
+rustc's `private_interfaces` lint, warn by default (`#[allow]` / `#[deny]` / `#[expect]` apply): an item whose type names a type or trait of the same module usable only more narrowly than the item is reachable warns "type `P` is more private than the item `f`: function `f` is reachable at visibility `pub`, but type `P` is only usable at visibility `pub(self)`". The interface is a fn's parameter and result types (free, inherent, extern, trait methods; an inherent method is reachable as its type at most), a field's type (named, tuple, enum variant; reachable as its struct or enum at most), a type alias, a const or static, and an `impl Trait` result's or `dyn Trait`'s trait; walking type arguments, pointees, elements, tuple elements and fn-pointer signatures. A private item, a private field and the items of a trait impl are not linted, nor items a metaprogram handler emits (rustc does not report it in an external macro's expansion) (ADR 0054 D6).
+
+
+_Source: `src/compiler/sema_impl.hpp#L8405-L8436`_
+
+
+### `module.visibility.pub-marker-only-module` — Restricted-visibility markers: Rust's forms
+
+An item's restricted-visibility marker `pub(W)` is accepted when W is one of Rust's `crate` / `super` / `self` / `in path`. `pub(super)` in a package with no parent names the module root; at the root itself it is an error ("too many leading `super` keywords", E0433). The path of `pub(in path)` must resolve to a package of the module (E0433 otherwise) and name the item's own package or an ancestor (E0742 otherwise). Any other word, `module` included, is rejected with the diagnostic "unsupported visibility `pub(W)` — …". A named or tuple field, an inherent associated const and a type alias take the same markers and the same scope (ADR 0054 D3): a field read, literal, pattern or tuple constructor outside it is refused, an associated const read is "associated constant `X` is private (E0624)", a glob import does not bring an inaccessible alias in and a path to one is refused.
 
 
 ```logos
-pub(module) fn f() {}
 pub(crate) fn g() {}
+pub(in a.b) fn h() {}
 pub(banana) fn h() {} // error
 ```
 
+### `module.visibility.pub-module-linkage` — pub(crate) is visible within the item's module
 
-**Divergence from Rust:** `pub(super)` / `pub(self)` / `pub(in path)` widen to the module (no module tree).
-
-### `module.visibility.pub-module-linkage` — pub(module) has module-linkage across packages
-
-A `pub(module)` item has module-linkage: across package boundaries it is visible iff the defining module id equals the consuming (current) module id, otherwise it is module-private and access is an error. The module-linkage check runs before the plain `pub` test (a `pub(module)` item also sets is_pub), and the package's owning module id is consulted on each cross-package resolution.
+A `pub(crate)` item is Restricted to its module's root: visible from every package of the module that declares it, refused from another module ("'f' is private to its module (declared in package 'p')"). Packages of different modules are never related, whatever their dotted names (ADR 0054 D1).
 
 
 _Source: `src/compiler/sema_collect.cpp#L751-L759`, `src/compiler/sema_impl.hpp#L3119-L3129`_
 
 
-### `module.visibility.pub-module-only` — pub(module) exports within the owning module only
+### `module.visibility.pub-module-only` — Restricted items are visible in their scope package and its descendants
 
-An item marked `pub(module)` is exported within its owning module only (module-linkage: visibility crosses package boundaries inside the same module) but is not visible to external consumers; `pub(module)` implies `pub` at the package level.
+A restricted item (`pub(crate)`, `pub(super)`, `pub(in path)`) is visible from its scope package and every descendant of it in the item's own module, and from nowhere else; one predicate, `is_accessible_from`, decides every check (ADR 0054 D2).
 
 
 _Source: `src/compiler/sema_impl.hpp#L2428`, `src/compiler/sema_impl.hpp#L2548-L2551`_
 
 
-### `module.visibility.pub-module-scope` — pub(module) items are module-private across module boundaries
+### `module.visibility.pub-module-scope` — Restricted types are checked against the accessing package and module
 
-A type/enum/trait/struct marked module-only-public, resolved through an imported package, is checked against the accessing site's owning module: if the item's owning module differs from the accessing module, resolution reports a module-private diagnostic even though the item is otherwise `pub`.
+A type/enum/trait/struct resolved through an imported package is checked with `is_accessible_from` against the accessing package and module: a `pub(crate)` item reached from another module, or a restricted item reached from outside its scope package, reports a privacy diagnostic.
 
 
 _Source: `src/compiler/sema_impl.hpp#L3143-L3153`_
@@ -168,23 +189,18 @@ _Source: `src/compiler/sema_impl.hpp#L3143-L3153`_
 
 ### `module.visibility.same-package` — Same-package access is always permitted
 
-Visibility checks are skipped when scope context is absent (empty defining or current package); access to any item whose defining package equals the current package is always allowed regardless of `pub`.
+Visibility checks are skipped when scope context is absent (empty defining or current package); an item is always visible in its own package (and, D1, in that package's descendants of the same module), regardless of `pub`.
 
 
 _Source: `src/compiler/sema_collect.cpp#L746-L750`_
 
 
-### `module.visibility.trait-lookup-deferred` — Trait name lookup does not enforce pub-visibility
+### `module.visibility.type-privacy` — A value's type names no type or trait inaccessible at the site
 
-Resolving a trait name does not run the pub-access check that struct/datatype/enum lookup runs; a private/foreign trait name still resolves at general reference sites (bound checks, fallback probes). Visibility for a foreign trait is instead enforced explicitly at the site that introduces it into an impl.
-
-
-**Uncertainty:** The enforcement site (collect_impl) is outside this slice; only the deferral is directly observed here.
+As rustc's type-privacy pass: a binding's or an expression's type, and a called method's receiver and signature, may not name a type or trait not accessible at the site, though the value is reached through public items (a pub fn's result of a private type): "type 'P' is private to package 'p'". The walk covers type arguments, pointees, elements, tuple elements and a fn type's signature; not fields, not an opaque type's hidden type (ADR 0054 D5).
 
 
-_Source: `src/compiler/sema_impl.hpp#L3202-L3209`_
-
-
+_Source: `src/compiler/sema_impl.hpp#L8347-L8357`_
 
 ## Module attributes
 
@@ -520,7 +536,7 @@ _Source: `src/compiler/module_loader.cpp#L95-L103`_
 
 ### `module.prelude.implicit-injection` — Implicit prelude is wildcard-injected into source modules unless opted out
 
-The configured implicit-prelude package is implicitly wildcard-imported into every source-side module loaded for the current compilation, making prelude names resolvable unqualified, EXCEPT: (1) modules loaded from a binary archive (their producer already applied its own prelude when the archive was built), (2) the prelude package itself (self-import skipped), and (3) any file carrying the inner attribute `#![no_implicit_prelude]`. The injection is deduplicated against an explicit `use` of the same package, and an empty implicit-prelude setting injects nothing.
+The configured implicit-prelude package is implicitly wildcard-imported into every source-side module loaded for the current compilation, making prelude names resolvable unqualified, EXCEPT: (1) modules loaded from a binary archive (their producer already applied its own prelude when the archive was built), (2) the prelude package itself (self-import skipped), and (3) any file carrying the inner attribute `#![no_implicit_prelude]`. A file carrying `#![no_main]` (Rust) has no entry point: its `fn main` is an ordinary, mangled function (the entry checks do not apply) and the program supplies the C entry itself (`#[no_mangle] extern "C" fn main`). A file carrying `#![no_std]` (Rust) gets the core prelude, `logos.lang.prelude`, instead of the configured one: std's names (`Vec`, `String`, …) are not in scope unless imported. The injection is deduplicated against an explicit `use` of the same package, and an empty implicit-prelude setting injects nothing.
 
 
 ```logos

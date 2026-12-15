@@ -1,0 +1,11 @@
+// A trait default's `where Self: 'a`, lowered for `impl<A> Tk for W<A>`, is `A: 'a` (rustc 1.98.1: refused).
+package impl_self_outlives_trait_default_fail;
+use logos.std.fmt;
+static mut G: i64 = 7;
+static P: i64 = 5;
+fn g<'a>() -> &'a i64 { unsafe { &*(&raw const G) } }
+struct W<A> { a: A }
+struct S;
+trait Tk { fn lk<'a>(self) -> &'a i64 where Self: 'a, Self: Sized { g() } }
+impl<A> Tk for W<A> {}
+fn main() { let p = 5i64; let r: &'static i64 = W { a: &p }.lk(); println!("{}", *r); }

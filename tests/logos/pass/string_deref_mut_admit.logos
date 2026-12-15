@@ -1,0 +1,13 @@
+// The admitted side of squeue string_deref_mut_refused (closed): `&mut st[..]`, `[lo..hi]`, `[..hi]`, `[..=hi]`
+// over a String, `&mut String` as `&mut str` (an argument, `&mut *g`, a `let` coercion), the autoderef method
+// `st.make_ascii_uppercase()`, `as_mut_str`, a range through a `&mut String` parameter, a `&mut str` range past a
+// two-byte char. rustc 1.98.1 --edition 2021 twin: the same stdout, exit 0.
+package string_deref_mut_admit;
+use logos.std.fmt; use logos.mem.string;
+fn up(s: &mut str) { s.make_ascii_uppercase(); }
+fn f(s: &mut String) { let r = &mut s[1..]; r.make_ascii_uppercase(); }
+fn k(x: usize) -> usize { return x; }
+fn run() -> i32 {
+    let mut a = String::from("abc"); { let r = &mut a[..]; r.make_ascii_uppercase(); } let mut b = String::from("abc"); { let r = &mut b[k(1)..k(2)]; r.make_ascii_uppercase(); } let mut c = String::from("abc"); { let r = &mut c[..k(1)]; r.make_ascii_uppercase(); } let mut d = String::from("abc"); { let r = &mut d[..=k(1)]; r.make_ascii_uppercase(); } println!("{} {} {} {}", a, b, c, d); let mut e = String::from("abc"); up(&mut e); let mut g = String::from("abc"); { let r: &mut str = &mut *g; r.make_ascii_uppercase(); } let mut h = String::from("abc"); h.make_ascii_uppercase(); let mut i = String::from("ABC"); { let r = i.as_mut_str(); r.make_ascii_lowercase(); } let mut j = String::from("abc"); f(&mut j); let mut m = String::from("a\u{e9}bc"); { let s: &mut str = &mut m; let r = &mut s[k(3)..]; r.make_ascii_uppercase(); } println!("{} {} {} {} {} {}", e, g, h, i, j, m); return 0;
+}
+fn main() -> i32 { return run(); }

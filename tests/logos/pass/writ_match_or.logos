@@ -1,6 +1,6 @@
 // Test: OR-pattern with Writ scalars must short-circuit correctly.
 
-package writ_match_or;
+package writ_match_or; use logos.lang.ops;
 
 use logos.lang.writ.anyval;
 use logos.lang.writ.pat;
@@ -22,11 +22,11 @@ unsafe fn check(d: &Rc<Writ>) -> i32 {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: Rc<Writ> = mk(WAny::null());        // 1
     let b: Rc<Writ> = mk(WAny::from(42 as i56));     // 1
     let c: Rc<Writ> = mk(WAny::from(true));  // 2
     let d: Rc<Writ> = mk(WAny::from(-7 as i56));     // 2
     let e: Rc<Writ> = mk(WAny::from(100 as i56));    // 0
     return check(&a) + check(&b) + check(&c) + check(&d) + check(&e); // 6
-}
+} }

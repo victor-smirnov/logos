@@ -3,7 +3,7 @@ package int_widen_implicit;
 unsafe fn take_i64(x: i64) -> i64 { return x; }
 unsafe fn take_u64(x: u64) -> u64 { return x; }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // let-binding widening
     let a: u32 = 2147483648 as u32;    // 0x80000000 — high bit set
     let b: i64 = a;                     // u32 → i64 (zero-extend!)
@@ -12,7 +12,7 @@ unsafe fn main() -> i32 {
     // binop widening
     let c: u32 = 100 as u32;
     let d: u64 = 200 as u64;
-    let sum: u64 = c + d;               // u32 + u64 → u64
+    let sum: u64 = c as u64 + d;        // operands: no implicit widening (Rust E0277); `as`
     if sum != 300 as u64 { return 2; }
 
     // signed widening
@@ -22,7 +22,7 @@ unsafe fn main() -> i32 {
 
     // mixed binop with literal
     let p: u32 = 1000 as u32;
-    let q: i64 = p * 3 as i64;
+    let q: i64 = p as i64 * 3 as i64;
     if q != 3000 as i64 { return 4; }
 
     // function argument widening
@@ -41,4 +41,4 @@ unsafe fn main() -> i32 {
     if t != 3000000000 as i64 { return 7; }
 
     return 42;
-}
+} }

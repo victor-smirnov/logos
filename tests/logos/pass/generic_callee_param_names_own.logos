@@ -1,0 +1,27 @@
+// A generic callee's type parameters are its own: called from a generic body
+// whose parameters share their names (`put<T>` from `conv<T, U>` with a `U`
+// argument), each argument is checked against the formal instantiated with the
+// caller's types, not against the caller's same-named parameter. Free fns,
+// methods of `impl<T>`, and several collisions in one call. Output is rustc's
+// for the twin.
+package generic_callee_param_names_own;
+use logos.std.fmt;
+fn put<T>(dst: &mut T, v: T) { *dst = v; }
+fn pair<T, U>(a: T, b: U) -> (U, T) { return (b, a); }
+struct W<T> { t: T }
+impl<T> W<T> {
+    fn conv<U>(self, mut u: U, v: U) -> (U, T) { put(&mut u, v); return (u, self.t); }
+    fn swap_in<U: Copy>(&self, u: U) -> (U, U) where T: Copy { let p = pair(u, self.t); return (p.1, p.1); }
+}
+fn conv<T, U>(t: T, mut u: U, v: U) -> (U, T) { put(&mut u, v); return (u, t); }
+fn rot<T, U, V>(a: T, b: U, c: V) -> (V, T, U) { let p = pair(a, b); let q = pair(p.0, c); return (q.0, p.1, q.1); }
+fn main() -> i32 {
+    let r = conv(1i64, true, false);
+    let w = W { t: 7i64 };
+    let s = w.conv(2u8, 3u8);
+    let w2 = W { t: 5i32 };
+    let k = w2.swap_in(9i64);
+    let z = rot(1i64, 2u8, true);
+    println!("{} {} {} {} {} {} {} {} {}", r.0, r.1, s.0, s.1, k.0, k.1, z.0, z.1, z.2);
+    return 0;
+}

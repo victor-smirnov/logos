@@ -1,0 +1,5 @@
+// A higher-ranked bound's binder instantiated at the call by a LOCAL's borrow: `f(&l)`
+// holds `l`'s loan, and returning it is a dangling reference (rustc E0515).
+package fn_bound_hrtb_call_local_through_binder_fail;
+fn bad<'x, F: for<'b> Fn(&'b i64) -> &'b i64>(f: F) -> &'x i64 { let l = 1i64; f(&l) }
+fn main() -> i32 { let r = bad(|z: &i64| -> &i64 { z }); if *r == 1 { 0 } else { 1 } }

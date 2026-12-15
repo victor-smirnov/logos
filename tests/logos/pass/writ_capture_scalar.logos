@@ -1,13 +1,13 @@
 // Writ capture: scalar values captured from variables into @-literals (writ).
-package writ_capture_scalar;
+package writ_capture_scalar; use logos.lang.ops;
 use logos.lang.writ.tmpl;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
 use logos.lang.writ.static_view;
 use logos.lang.rc;
 
-unsafe fn main() -> i32 {
-    let v0: WView2 = WView2 { base: 0 as *const u8 };
+fn main() -> i32 { unsafe {
+    let v0: WView2 = unsafe { wview2_from_ptr(0 as *const u8) };
     let id: i32 = 42;
 
     // Capture i32 scalar into untyped map.
@@ -35,4 +35,4 @@ unsafe fn main() -> i32 {
     if v0.get_int(v0.map_get(root3, "sum")) != 15i64 { return 30; }
 
     return 0;
-}
+} }

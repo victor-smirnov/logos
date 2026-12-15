@@ -1,0 +1,23 @@
+exit: 0
+stdout:
+drop 2
+drop 1
+a 2
+drop 4
+drop 3
+b 1
+drop 6
+drop 5
+c 6
+drop 8
+drop 7
+d 8
+drop 10
+drop 9
+h 11
+drop 12
+drop 11
+e 12
+drop 14
+drop 13
+g 14

@@ -1,0 +1,21 @@
+// `PartialEq<Rhs = Self>` (Rust): `impl PartialEq<i32> for V` beside `impl PartialEq for V`, `M: PartialEq<V>`; `==` / `!=`
+// over two types is the left type's `eq` whose `other` is the right type (a literal takes the impl's type); rustc: 31.
+package partialeq_rhs_heterogeneous;
+use logos.lang.cmp;
+struct V { x: i32 }
+impl PartialEq<i32> for V { fn eq(&self, other: &i32) -> bool { return self.x == *other; } }
+impl PartialEq for V { fn eq(&self, other: &V) -> bool { return self.x == other.x; } }
+struct M { v: i64 }
+impl PartialEq<V> for M { fn eq(&self, other: &V) -> bool { return self.v == other.x as i64; } }
+fn main() -> i32 {
+    let a = V { x: 5 };
+    let b = V { x: 5 };
+    let m = M { v: 5 };
+    let mut r: i32 = 0;
+    if a == 5 { r = r + 1; }
+    if a != 6 { r = r + 2; }
+    if a == b { r = r + 4; }
+    if m == a { r = r + 8; }
+    if !(m != b) { r = r + 16; }
+    return r;
+}

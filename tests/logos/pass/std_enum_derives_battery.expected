@@ -1,0 +1,9 @@
+exit: 0
+stdout:
+Normal Zero true
+true true
+NotFound Other true true
+Less Greater true
+true false
+2 Some(2)
+true

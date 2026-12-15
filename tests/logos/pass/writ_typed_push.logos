@@ -1,12 +1,12 @@
 // Typed-array push + read-back via the document root (writ successor of
 // build_array_i32/array_i32_push).
-package writ_typed_push;
+package writ_typed_push; use logos.lang.ops;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
 use logos.lang.writ.array;
 use logos.lang.rc;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let rc: Rc<Writ> = writ_rc(8192);
     let h: &Writ = rc.deref();
     let arr: &mut WArray<i32> = h.tarray::<i32>(8);
@@ -26,4 +26,4 @@ unsafe fn main() -> i32 {
         i = i + 1;
     }
     return sum;   // 42
-}
+} }

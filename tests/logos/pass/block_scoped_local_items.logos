@@ -1,0 +1,23 @@
+package block_scoped_local_items;
+fn main() -> i32 {
+    let mut t = 0;
+    for i in 0..3 {
+        t += twice(i);
+        fn twice(x: i32) -> i32 { return x * 2; }
+    }
+    let f = |x: i32| -> i32 {
+        const OFF: i32 = 10;
+        struct W { v: i32 }
+        return W { v: x + OFF }.v;
+    };
+    let k = match t {
+        6 => { enum E { A, B } let e = E::B; match e { E::A => 1, E::B => 2 } }
+        _ => 0,
+    };
+    {
+        type N = i32;
+        let n: N = 4;
+        t += n;
+    }
+    return t + f(1) + k;
+}

@@ -1,0 +1,23 @@
+// Was squeue row vec_box_invariant_in_t_refused (tier 3, closed).
+// Vec<T>, Box<T> and BTreeMap<K, V> are covariant in their element types, as in
+// Rust (the buffers are `*const T`, NonNull's spelling; `*mut T` is invariant):
+// `&'a Vec<&'static i64>` is a `&'a Vec<&'a i64>`, and `count(&v, &x)` picks
+// 'a = x's region. rustc 1.98.1 --edition 2024: legal, exit 11.
+// Twin: fail/vec_mut_ref_still_invariant_in_t_fail.
+package vec_box_btree_covariant_in_t_admits;
+use logos.mem.collections.btree;
+static G: i64 = 7i64;
+fn shorter<'a>(v: &'a Vec<&'static i64>) -> &'a Vec<&'a i64> { return v; }
+fn count<'a>(v: &Vec<&'a i64>, r: &'a i64) -> i64 { return v.len() as i64 + *r; }
+fn bshort<'a>(b: Box<&'static i64>) -> Box<&'a i64> { return b; }
+fn mshort<'a>(m: &'a BTreeMap<i64, &'static i64>) -> &'a BTreeMap<i64, &'a i64> { return m; }
+fn main() -> i32 {
+    let x: i64 = 1i64;
+    let mut v: Vec<&'static i64> = Vec::new();
+    v.push(&G);
+    let b: Box<&i64> = bshort(Box::new(&G));
+    let mut m: BTreeMap<i64, &'static i64> = BTreeMap::new();
+    m.insert(1i64, &G);
+    let n: i64 = shorter(&v).len() as i64 + count(&v, &x) + **b + mshort(&m).len() as i64;
+    return n as i32;
+}

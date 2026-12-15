@@ -1,0 +1,47 @@
+// `quote_item!` accepts a REPEAT_GROUP in fn parameter-list position:
+// `fn take_cols(#( #names: #types ),*)` expands one parameter per cursor
+// element (two-cursor parallel iteration), and the body reads them by name.
+
+package main;
+
+use logos.std.compiler.metaprog;
+use logos.mem.collections.vec;
+use logos.lang.writ.wstatic;
+use logos.lang.writ.anyval;
+use logos.lang.fabric;
+
+#[metaprog_handler("derive_fn_with_cols")]
+fn derive_fn_with_cols_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder() == (0 as *mut u8) { return; }
+    let item: WAny = view.node_at(target_offset);
+    if view.ast_node_name(item).len() == (0 as u64) { return; }
+
+    let s_a:   &str = "a";
+    let s_b:   &str = "b";
+    let s_u64: &str = "u64";
+    let s_i64: &str = "i64";
+    let mut col_names: Vec<Ident> = Vec::<Ident>::new();
+    let mut col_types: Vec<Ident> = Vec::<Ident>::new();
+    col_names.push(Ident::new(s_a));
+    col_types.push(Ident::new(s_u64));
+    col_names.push(Ident::new(s_b));
+    col_types.push(Ident::new(s_i64));
+
+    let blob: QuoteItemBlob = quote_item! {
+        pub fn take_cols(#( #col_names: #col_types ),*) -> i64 {
+            (a as i64) * 10 + b
+        }
+    };
+    unsafe { logos_emit_item_blob_subst(&blob); }
+    return;
+}
+
+#[derive_fn_with_cols]
+pub struct Trigger {
+    pub n: u64,
+}
+
+fn main() -> i32 {
+    take_cols(4 as u64, 2 as i64) as i32
+}

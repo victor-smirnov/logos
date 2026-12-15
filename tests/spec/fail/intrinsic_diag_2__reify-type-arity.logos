@@ -3,7 +3,7 @@ package intrinsic_diag_2_reify_type_arity;
 
 use logos.std.compiler.metaprog;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let _t: Type = reify_type(type_of::<i32>(), type_of::<bool>());
     return 0i32;
-}
+} }

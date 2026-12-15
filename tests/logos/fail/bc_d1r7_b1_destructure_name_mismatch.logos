@@ -35,8 +35,8 @@ pub container Led {
 
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let snap: Arc<dyn Snapshot> = store_fork_arc(&mut store);
-    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64);
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64).unwrap();
     c.insert(1u64, 10u64);
     let LedCur { found, .. } = c.seek(0u64);   // deferred in round 0, WRONG in round N
     if !found { return 1i32; }

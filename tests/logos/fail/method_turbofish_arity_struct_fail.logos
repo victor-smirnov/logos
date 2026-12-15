@@ -1,0 +1,5 @@
+// A turbofish with more arguments than a struct method has: rustc 1.98.1 E0107; the extra one was dropped silently.
+package method_turbofish_arity_struct_fail;
+struct S { s: i32 }
+impl S { fn m<A>(&self, a: A) -> A { return a; } }
+fn main() -> i32 { let s = S { s: 1 }; let b = s.m::<i32, u8>(3); return b; }

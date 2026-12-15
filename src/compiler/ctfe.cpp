@@ -110,9 +110,9 @@ logos::expected<CtfeValue, CtfeError>
 eval_lit_str(TinyMapView node, MemHolder* h) noexcept {
     auto sv = str_of(node.get(la::VALUE.code), h);
     CtfeValue out;
-    // Use Slice as a stand-in for str (Slice<u8>); compiler validates against
-    // its actual `&str` / `Slice<u8>` typeref separately.
-    out.kind = K::Slice;
+    // A string value is tagged Str; the compiler validates against
+    // its actual `&str` typeref separately.
+    out.kind = K::Str;
     // The parser stores LIT_STR VALUE in SOURCE form — surrounding quotes,
     // escape sequences undecoded. A CtfeValue is a VALUE: strip + unescape
     // (same table as sema's WRIT_STR decoding), otherwise every consumer —
@@ -289,7 +289,7 @@ do_eval(TinyMapView node, MemHolder* h, ConstResolver* resolver) noexcept {
         AnyVal name_av = node.get(la::NAME.code);
         std::string_view name = str_of(name_av, h);
         MemHolder* tgt_holder = h;
-        auto tgt_node = resolver->lookup_const(name, &tgt_holder);
+        auto tgt_node = resolver->lookup_const_at(name, h, &tgt_holder);
         if (!tgt_node.is_null())
             return do_eval(tgt_node, tgt_holder, resolver);
     }

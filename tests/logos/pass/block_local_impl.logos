@@ -1,0 +1,13 @@
+package block_local_impl;
+struct M { v: i32 }
+fn helper() -> i32 { let m = M { v: 2 }; return m.get(); }
+fn main() -> i32 {
+    impl M { fn get(&self) -> i32 { return self.v + 1; } }
+    let m = M { v: 1 };
+    if true {
+        struct L { a: i32 }
+        impl L { fn a(&self) -> i32 { return self.a; } }
+        return m.get() + helper() + L { a: 2 }.a();
+    }
+    return 0;
+}

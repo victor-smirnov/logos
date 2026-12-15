@@ -1,0 +1,80 @@
+// ADR 0048 R22: `#[derive_row_key]` writes a type's `RowKey` in the order
+// `#[derive_ord]` gives: fields in declaration order, an enum's variant index
+// first. Checked on every pair of values: the byte order of the encodings is
+// the order `Ord` answers, and each value decodes back to itself. Named, tuple
+// and unit structs, a fieldless enum, an enum with tuple and struct variants,
+// and a struct nesting the others.
+package test;
+use logos.mem.collections.rowkey;
+use logos.mem.collections.vec;
+use logos.mem.string;
+use logos.std.compiler.metaprog;
+use logos.lang.cmp;
+use logos.std.io;
+use logos.std.fmt;
+
+#[derive_row_key] #[derive_ord] #[derive_partial_ord] #[derive_eq] #[derive_partial_eq]
+pub struct Named { pub a: i32, pub s: String }
+#[derive_row_key] #[derive_ord] #[derive_partial_ord] #[derive_eq] #[derive_partial_eq]
+pub struct Tup(pub i64, pub u8);
+#[derive_row_key] #[derive_ord] #[derive_partial_ord] #[derive_eq] #[derive_partial_eq]
+pub struct Unit;
+#[derive_row_key] #[derive_ord] #[derive_partial_ord] #[derive_eq] #[derive_partial_eq]
+pub enum Dir { North, East, South, West }
+#[derive_row_key] #[derive_ord] #[derive_partial_ord] #[derive_eq] #[derive_partial_eq]
+pub enum Shape { Dot, Seg(i32, u8), Rect { w: u16, h: i64 }, Tag(String), Nil }
+#[derive_row_key] #[derive_ord] #[derive_partial_ord] #[derive_eq] #[derive_partial_eq]
+pub struct Nest { pub d: Dir, pub t: Tup, pub u: Unit, pub n: Named }
+
+fn enc<T: RowKey>(t: &T) -> Vec<u8> { return row_bytes::<T>(t); }
+fn bytes_lt(a: &Vec<u8>, b: &Vec<u8>) -> bool {
+    let mut i: usize = 0;
+    while i < a.len() && i < b.len() { if a[i] != b[i] { return a[i] < b[i]; } i = i + 1; }
+    return a.len() < b.len();
+}
+// Pairs whose byte order disagrees with Ord, and values that do not decode to themselves.
+fn check<T: RowKey + Ord>(tag: &str, xs: &Vec<T>) {
+    let mut bad: i32 = 0;
+    let mut rt: i32 = 0;
+    let mut i: usize = 0;
+    while i < xs.len() {
+        let mut j: usize = 0;
+        while j < xs.len() {
+            if (xs[i] < xs[j]) != bytes_lt(&enc(&xs[i]), &enc(&xs[j])) { bad = bad + 1; }
+            j = j + 1;
+        }
+        if row_of::<T>(enc(&xs[i]).as_slice()) == xs[i] { rt = rt + 1; }
+        i = i + 1;
+    }
+    println_string(&format!("{} n={} order_bad={} roundtrip={}", tag, xs.len(), bad, rt));
+}
+fn nm(a: i32, s: &str) -> Named { return Named { a: a, s: String::from_str(s) }; }
+
+fn main() -> i32 {
+    let mut ns: Vec<Named> = Vec::new();
+    ns.push(nm(3i32, "b")); ns.push(nm(-7i32, "zz")); ns.push(nm(3i32, "")); ns.push(nm(3i32, "ab"));
+    ns.push(nm(3i32, "a")); ns.push(nm(-2147483648i32, "x")); ns.push(nm(2147483647i32, "")); ns.push(nm(0i32, "a\u{0}b"));
+    check("named", &ns);
+    let mut ts: Vec<Tup> = Vec::new();
+    ts.push(Tup(-9i64, 200u8)); ts.push(Tup(-9i64, 0u8)); ts.push(Tup(9223372036854775807i64, 1u8)); ts.push(Tup(-9223372036854775808i64, 255u8)); ts.push(Tup(0i64, 7u8));
+    check("tuple", &ts);
+    let mut us: Vec<Unit> = Vec::new();
+    us.push(Unit); us.push(Unit);
+    check("unit", &us);
+    println_string(&format!("unit bytes={}", enc(&Unit).len()));
+    let mut ds: Vec<Dir> = Vec::new();
+    ds.push(Dir::West); ds.push(Dir::North); ds.push(Dir::South); ds.push(Dir::East);
+    check("enum", &ds);
+    let mut sh: Vec<Shape> = Vec::new();
+    sh.push(Shape::Tag(String::from_str("b"))); sh.push(Shape::Seg(-1i32, 9u8)); sh.push(Shape::Rect { w: 3u16, h: -5i64 });
+    sh.push(Shape::Nil); sh.push(Shape::Seg(-1i32, 2u8)); sh.push(Shape::Dot); sh.push(Shape::Rect { w: 3u16, h: 7i64 });
+    sh.push(Shape::Tag(String::from_str(""))); sh.push(Shape::Seg(-2147483648i32, 255u8)); sh.push(Shape::Rect { w: 0u16, h: 9223372036854775807i64 });
+    check("data enum", &sh);
+    let mut xs: Vec<Nest> = Vec::new();
+    xs.push(Nest { d: Dir::East, t: Tup(1i64, 1u8), u: Unit, n: nm(0i32, "q") });
+    xs.push(Nest { d: Dir::North, t: Tup(5i64, 0u8), u: Unit, n: nm(9i32, "") });
+    xs.push(Nest { d: Dir::East, t: Tup(1i64, 0u8), u: Unit, n: nm(0i32, "r") });
+    xs.push(Nest { d: Dir::East, t: Tup(1i64, 1u8), u: Unit, n: nm(0i32, "p") });
+    check("nested", &xs);
+    return 0i32;
+}

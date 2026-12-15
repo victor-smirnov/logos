@@ -35,7 +35,7 @@ fn test_find_map_empty() {
     // All odd → no half_if_even produces Some → None.
     unsafe {
         let mut it = iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs));
-        match it.find_map::<i32>(half_if_even) {
+        match it.find_map::<i32, _>(half_if_even) {
             Option::Some(_) => { assert_eq!(true, false); }
             Option::None    => { }
         }
@@ -48,7 +48,7 @@ fn test_find_map_first_even() {
     // First even = 4, half = 2.
     unsafe {
         let mut it = iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs));
-        match it.find_map::<i32>(half_if_even) {
+        match it.find_map::<i32, _>(half_if_even) {
             Option::Some(v) => { assert_eq!(v, 2i32); }
             Option::None    => { assert_eq!(true, false); }
         }
@@ -59,7 +59,7 @@ fn test_find_map_first_even() {
 fn test_find_map_range() {
     // (1..6) first even = 2, half = 1.
     let r = 1i32..6i32;
-    match r.find_map::<i32>(half_if_even) {
+    match r.find_map::<i32, _>(half_if_even) {
         Option::Some(v) => { assert_eq!(v, 1i32); }
         Option::None    => { assert_eq!(true, false); }
     }

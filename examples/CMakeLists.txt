@@ -34,17 +34,14 @@ function(logos_add_example NAME)
     # because its bodies reference host-only externs); they get -I source.
     # Native runtime archives (fiber switch, liburing wrappers) sit
     # alongside liblstdlib.a and feed the link line.
-    set(_compile_deps logosc ${SRC} ${WRIT_STDLIB} stdlib_binary stdlib_uring logos_rt logos_fibers)
+    set(_compile_deps logosc ${SRC} ${WRIT_STDLIB} stdlib_binary ${LOGOS_STDLIB_ARCHIVES} stdlib_uring logos_rt logos_fibers)
     set(_compile_extra)
     foreach(_a IN LISTS EX_ARCHIVES)
         list(APPEND _compile_extra -l ${_a})
         list(APPEND _compile_deps ${_a})
     endforeach()
     set(_link_archives
-        ${LOGOS_BUILD_LIB_DIR}/liblogos-lang.a
-        ${LOGOS_BUILD_LIB_DIR}/liblogos-mem.a
-        ${LOGOS_BUILD_LIB_DIR}/liblogos-lcm.a
-        ${LOGOS_BUILD_LIB_DIR}/liblogos-std.a
+        ${LOGOS_STDLIB_ARCHIVES}
         ${LOGOS_BUILD_LIB_DIR}/liblstdlib_fibers.a
         ${LOGOS_BUILD_LIB_DIR}/liblstdlib_rt.a)
     # liburing: bundled static where available, else shared -luring (Fedora).
@@ -90,3 +87,4 @@ set(MEMORIA_ARCHIVES
     ${CMAKE_BINARY_DIR}/tests/logos/libmemoria-testkit.a)
 logos_add_example(deem_memoria_showcase ARCHIVES ${MEMORIA_ARCHIVES})
 add_dependencies(example_deem_memoria_showcase memoria_binaries)
+logos_add_example(deem_incremental_showcase)

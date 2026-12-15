@@ -1,0 +1,13 @@
+// A quoted fn's where clause, the name an antiquote, is enforced: String is not Copy.
+package quote_item_antiquote_fn_where_unmet_fail;
+use logos.std.compiler.metaprog;
+use logos.mem.string;
+fn gen() -> QuoteItemBlob {
+    let f: Ident = Ident::new("pick");
+    return quote_item! { fn #f<A>(x: A) -> A where A: Copy { return x; } };
+}
+metacall gen();
+fn main() -> i32 {
+    let s: String = pick(String::new());
+    return 0;
+}

@@ -1,0 +1,12 @@
+// An `if let` match guard (Rust 1.88): `v if let y = maybe(v) =>`; rustc 1.98.1 exits 5.
+package match_guard_if_let;
+fn maybe(v: i64) -> i64 { return v; }
+fn main() -> i32 {
+    let x: i64 = 5;
+    match x {
+        v if let y = maybe(v) => {
+            return y as i32;
+        }
+        _ => return 0,
+    }
+}

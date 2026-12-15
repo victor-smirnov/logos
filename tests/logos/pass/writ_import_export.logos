@@ -1,7 +1,7 @@
 // Cross-container subtree import on writ (successor of import_from):
 // clone a SUBTREE of one document into another container; both stay live and
 // independent.
-package writ_import_export;
+package writ_import_export; use logos.lang.ops;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
 use logos.lang.writ.array;
@@ -13,7 +13,7 @@ use logos.mem.writ.equal;
 use logos.lang.rc;
 use logos.lang.str;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // 1. Source document with a nested array.
     let rc1: Rc<Writ> = writ_rc(16384);
     let src_h: &Writ = rc1.deref();
@@ -51,4 +51,4 @@ unsafe fn main() -> i32 {
     if sm.get("x").as_i64() != 10i64 { return 12; }
 
     return 0;
-}
+} }

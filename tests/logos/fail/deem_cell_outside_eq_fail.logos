@@ -1,0 +1,12 @@
+// ADR 0020 §10 step 5: `cell(e.val, N)` has the type of what it is compared with, so it is nowhere but a comparison.
+package test;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.lcm.canon.rowtable;
+use logos.mem.bt.map;
+use logos.lang.writ.objdata;
+use logos.mem.collections.vec;
+container Orders { kind ordered_map; entry { key: i64, val: WritObjectData } value unbounded; measure max(key); }
+type OrdersH = <typeof(Orders) as CtrFamily>::Handle;
+pub deem q(t: &ClusteredTable<i64, OrdersH>) { from t e select cell(e.val, 2) }
+fn main() -> i32 { return 0i32; }

@@ -18,7 +18,7 @@
 //
 // Error-code decades mirror btfl_multimap:
 //   10..19  empty container
-//   20..39  config A: small nodes (512/320 via reformat) — many leaf+branch
+//   20..39  config A: small nodes (512/432 via reformat) — many leaf+branch
 //           splits, full equivalence after every mutation; final level ≥ 2
 //   40..59  config B: default nodes (4096), longer value runs
 //   80..89  pipeline smoke (open / a second container id)
@@ -38,6 +38,7 @@ use logos.lang.arith;
 use logos.mem.collections.vec;
 use logos.mem.string;
 use logos.std.io;
+use logos.mem.bt.check;               // CheckMode — the family check (ADR 0042 E6)
 
 // An application entry for the ADAPTER path: #[batch_entry] infers the
 // multimap flavor from (int, Vec<u64>) and emits the BatchMmEntry impl.
@@ -70,11 +71,11 @@ struct Model {
 }
 
 fn model_new() -> Model {
-    let mut off: Vec<u64> = vec_new::<u64>();
+    let mut off: Vec<u64> = Vec::<u64>::new();
     off.push(0u64);
     return Model {
-        mk: vec_new::<u64>(),
-        mv: vec_new::<u64>(),
+        mk: Vec::<u64>::new(),
+        mv: Vec::<u64>::new(),
         moff: off,
     };
 }
@@ -83,21 +84,21 @@ fn model_new() -> Model {
 fn model_remove(md: &mut Model, k: u64) {
     let at: i64 = model_find(md, k);
     assert(at >= 0i64, "model_remove: absent key");
-    let v0: u64 = md.moff.get(at);
-    let v1: u64 = md.moff.get(at + 1i64);
+    let v0: u64 = md.moff.get(at as usize);
+    let v1: u64 = md.moff.get(at as usize + 1);
     let m: u64 = v1 - v0;
     // shift keys left
-    let mut i: i64 = at;
-    while i + 1i64 < md.mk.len() {
-        md.mk.set(i, md.mk.get(i + 1i64));
-        i = i + 1i64;
+    let mut i: usize = at as usize;
+    while i + 1 < md.mk.len() {
+        md.mk.set(i, md.mk.get(i + 1));
+        i = i + 1;
     }
     md.mk.pop();
     // shift values left by m starting at v0
-    i = v0 as i64;
+    i = v0 as usize;
     while (i as u64) + m < md.mv.len() as u64 {
-        md.mv.set(i, md.mv.get(i + m as i64));
-        i = i + 1i64;
+        md.mv.set(i, md.mv.get(i + m as usize));
+        i = i + 1;
     }
     let mut drop: u64 = 0u64;
     while drop < m {
@@ -105,71 +106,71 @@ fn model_remove(md: &mut Model, k: u64) {
         drop = drop + 1u64;
     }
     // offsets: remove entry `at+1`, shift the tail down by m
-    i = at + 1i64;
-    while i + 1i64 < md.moff.len() {
-        md.moff.set(i, md.moff.get(i + 1i64) - m);
-        i = i + 1i64;
+    i = at as usize + 1;
+    while i + 1 < md.moff.len() {
+        md.moff.set(i, md.moff.get(i + 1) - m);
+        i = i + 1;
     }
     md.moff.pop();
 }
 
 fn model_find(md: &Model, k: u64) -> i64 {
-    let n: i64 = md.mk.len();
-    let mut i: i64 = 0i64;
+    let n: usize = md.mk.len();
+    let mut i: usize = 0;
     while i < n {
         if md.mk.get(i) == k {
-            return i;
+            return i as i64;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return -1i64;
 }
 
 fn model_insert(md: &mut Model, k: u64, vals: &Vec<u64>) {
-    let n: i64 = md.mk.len();
-    let m: i64 = vals.len();
-    let mut pos: i64 = 0i64;
+    let n: usize = md.mk.len();
+    let m: usize = vals.len();
+    let mut pos: usize = 0;
     while pos < n && md.mk.get(pos) < k {
-        pos = pos + 1i64;
+        pos = pos + 1;
     }
     let cut: u64 = md.moff.get(pos);
-    let mut nk: Vec<u64> = vec_new::<u64>();
-    let mut i: i64 = 0i64;
+    let mut nk: Vec<u64> = Vec::<u64>::new();
+    let mut i: usize = 0;
     while i < pos {
         nk.push(md.mk.get(i));
-        i = i + 1i64;
+        i = i + 1;
     }
     nk.push(k);
     while i < n {
         nk.push(md.mk.get(i));
-        i = i + 1i64;
+        i = i + 1;
     }
-    let mut nv: Vec<u64> = vec_new::<u64>();
-    let mut j: i64 = 0i64;
-    while j < cut as i64 {
+    let mut nv: Vec<u64> = Vec::<u64>::new();
+    let mut j: usize = 0;
+    while j < cut as usize {
         nv.push(md.mv.get(j));
-        j = j + 1i64;
+        j = j + 1;
     }
-    let mut q: i64 = 0i64;
+    let mut q: usize = 0;
     while q < m {
         nv.push(vals.get(q));
-        q = q + 1i64;
+        q = q + 1;
     }
     while j < md.mv.len() {
         nv.push(md.mv.get(j));
-        j = j + 1i64;
+        j = j + 1;
     }
     // new offsets: [moff[0..=pos], moff[pos]+m, moff[pos+1]+m, .., moff[n]+m]
-    let mut no: Vec<u64> = vec_new::<u64>();
-    let mut w: i64 = 0i64;
+    let mut no: Vec<u64> = Vec::<u64>::new();
+    let mut w: usize = 0;
     while w <= pos {
         no.push(md.moff.get(w));
-        w = w + 1i64;
+        w = w + 1;
     }
     no.push(md.moff.get(pos) + (m as u64));
     while w <= n {
         no.push(md.moff.get(w) + (m as u64));
-        w = w + 1i64;
+        w = w + 1;
     }
     md.mk = nk;
     md.mv = nv;
@@ -182,12 +183,12 @@ fn model_insert(md: &mut Model, k: u64, vals: &Vec<u64>) {
 // The concrete snapshot behind the erased handle — the block plane the btfl
 // read paths resolve ids through (the same dyn_data downcast the generated
 // family uses internally).
-fn ms_of(s: &Arc<dyn Snapshot>) -> &MemorySnapshot {
+fn ms_of(s: &Rc<dyn Snapshot>) -> &MemorySnapshot {
     return memory_snapshot_of(&**s);
 }
 
 fn check_full(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model) -> i32 {
-    let n: i64 = md.mk.len();
+    let n: usize = md.mk.len();
     let t0: u64 = btfl_count::<2, CowProfile>(t, 0u64);
     let t1: u64 = btfl_count::<2, CowProfile>(t, 1u64);
     if t0 != n as u64 {
@@ -199,53 +200,53 @@ fn check_full(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model) -> i32
     if !btfl_check::<2, CowProfile>(snap, t) {
         return 3i32;
     }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < n {
         let k: u64 = md.mk.get(i);
         // find → exact value list
-        let mut got: Vec<u64> = vec_new::<u64>();
+        let mut got: Vec<u64> = Vec::<u64>::new();
         if !btfl_key_stream::<2, CowProfile>(snap, t, k, 1u32, &mut got) {
             return 4i32;
         }
         let lo: u64 = md.moff.get(i);
-        let hi: u64 = md.moff.get(i + 1i64);
+        let hi: u64 = md.moff.get(i + 1);
         if got.len() as u64 != hi - lo {
             return 5i32;
         }
         let mut j: u64 = 0u64;
         while j < hi - lo {
-            if got.get(j as i64) != md.mv.get((lo + j) as i64) {
+            if got.get(j as usize) != md.mv.get((lo + j) as usize) {
                 return 6i32;
             }
             j = j + 1u64;
         }
         // seek → (found, global key rank)
         let sk: BtflSeek = btfl_seek::<2, CowProfile>(snap, t, k);
-        if !sk.found {
+        if !sk.found() {
             return 7i32;
         }
-        if sk.rank != i as u64 {
+        if sk.rank() != i as u64 {
             return 8i32;
         }
         // select(0, i) → the model symbol position P(i)
         let sel: BtflLoc = btfl_select::<2, CowProfile>(snap, t, 0u64, i as u64);
-        if !sel.found {
+        if !sel.found() {
             return 9i32;
         }
-        if sel.pos != (i as u64) + lo {
+        if sel.pos() != (i as u64) + lo {
             return 10i32;
         }
         // the seek ↔ select law: same leaf, matching local position
-        if sk.leaf != sel.leaf {
+        if sk.leaf() != sel.leaf() {
             return 11i32;
         }
-        if btfl_leaf_key_at::<CowProfile>(sk.leaf, sk.kidx) != k {
+        if unsafe { btfl_leaf_key_at::<CowProfile>(sk.leaf(), sk.kidx()) } != k {
             return 12i32;
         }
-        if btfl_leaf_key_sympos::<2, CowProfile>(sk.leaf, sk.kidx) != sel.idx {
+        if unsafe { btfl_leaf_key_sympos::<2, CowProfile>(sk.leaf(), sk.kidx()) } != sel.idx() {
             return 13i32;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     // sampled value-stream laws
     if t1 > 0u64 {
@@ -259,38 +260,38 @@ fn check_full(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model) -> i32
                 v = t1 - 1u64;
             }
             // owner key j: moff[j] ≤ v < moff[j+1]
-            let mut j2: i64 = 0i64;
-            while md.moff.get(j2 + 1i64) <= v {
-                j2 = j2 + 1i64;
+            let mut j2: usize = 0;
+            while md.moff.get(j2 + 1) <= v {
+                j2 = j2 + 1;
             }
             let sel1: BtflLoc = btfl_select::<2, CowProfile>(snap, t, 1u64, v);
-            if !sel1.found {
+            if !sel1.found() {
                 return 14i32;
             }
-            if sel1.pos != (j2 as u64) + 1u64 + v {
+            if sel1.pos() != (j2 as u64) + 1u64 + v {
                 return 15i32;
             }
-            if btfl_access::<2, CowProfile>(snap, t, sel1.pos) != 1u64 {
+            if btfl_access::<2, CowProfile>(snap, t, sel1.pos()) != 1u64 {
                 return 16i32;
             }
             s = s + 1i64;
         }
         // key symbol access inverse at a sampled key
-        let mid: i64 = n / 2i64;
+        let mid: usize = n / 2;
         if btfl_access::<2, CowProfile>(snap, t, (mid as u64) + md.moff.get(mid)) != 0u64 {
             return 17i32;
         }
     }
     // negatives: not-found selects land at pos = total symbols
     let selx: BtflLoc = btfl_select::<2, CowProfile>(snap, t, 0u64, t0);
-    if selx.found {
+    if selx.found() {
         return 18i32;
     }
-    if selx.pos != t0 + t1 {
+    if selx.pos() != t0 + t1 {
         return 19i32;
     }
     let sely: BtflLoc = btfl_select::<2, CowProfile>(snap, t, 1u64, t1);
-    if sely.found {
+    if sely.found() {
         return 20i32;
     }
     return 0i32;
@@ -298,32 +299,32 @@ fn check_full(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model) -> i32
 
 fn run_all() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let mut snap: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let mut snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
 
     // ── 10..19: empty container (created through the trait surface) ─────────
     {
-        let h0 = create_ctr::<typeof(Multimap::<u64, u64>)>(&snap, 1u64);
+        let h0 = create_ctr::<typeof(Multimap::<u64, u64>)>(&snap, 1u64).unwrap();
         if h0.count(0u64) != 0u64 {
             return 10i32;
         }
         if h0.count(1u64) != 0u64 {
             return 11i32;
         }
-        if !h0.check() {
+        if !h0.check(CheckMode::Full).is_clean() {
             return 12i32;
         }
         let sk: BtflSeek = h0.seek_key(7u64);
-        if sk.found {
+        if sk.found() {
             return 13i32;
         }
-        if sk.rank != 0u64 {
+        if sk.rank() != 0u64 {
             return 14i32;
         }
         let sel: BtflLoc = h0.select(0u64, 0u64);
-        if sel.found {
+        if sel.found() {
             return 15i32;
         }
-        let mut none: Vec<u64> = vec_new::<u64>();
+        let mut none: Vec<u64> = Vec::<u64>::new();
         if h0.find(7u64, &mut none) {
             return 16i32;
         }
@@ -331,28 +332,28 @@ fn run_all() -> i32 {
 
     // ── 80..89: open + a second container id in the same snapshot ───────────
     {
-        let mut h0b = open_ctr::<typeof(Multimap::<u64, u64>)>(&snap, 1u64);
-        let mut one: Vec<u64> = vec_new::<u64>();
+        let mut h0b = open_ctr::<typeof(Multimap::<u64, u64>)>(&snap, 1u64).unwrap();
+        let mut one: Vec<u64> = Vec::<u64>::new();
         one.push(41u64);
         one.push(42u64);
-        if !h0b.insert(4u64, &one) {
+        if !h0b.insert(4u64, &one).unwrap() {
             return 80i32;
         }
         if h0b.count(0u64) != 1u64 {
             return 81i32;
         }
-        let h2 = create_ctr::<typeof(Multimap::<u64, u64>)>(&snap, 2u64);
+        let h2 = create_ctr::<typeof(Multimap::<u64, u64>)>(&snap, 2u64).unwrap();
         if h2.count(0u64) != 0u64 {
             return 82i32;   // container ids are independent
         }
         if h0b.count(1u64) != 2u64 {
             return 83i32;
         }
-        let mut got: Vec<u64> = vec_new::<u64>();
+        let mut got: Vec<u64> = Vec::<u64>::new();
         if !h0b.find(4u64, &mut got) {
             return 84i32;
         }
-        if got.len() != 2i64 {
+        if got.len() != 2 {
             return 85i32;
         }
         if h0b.access(0u64) != 0u64 {
@@ -365,7 +366,7 @@ fn run_all() -> i32 {
 
     // ── 20..39: config A — small nodes (reformat), per-mutation equivalence ─
     {
-        let mut ha = create_ctr::<typeof(Multimap::<u64, u64>)>(&snap, 3u64);
+        let mut ha = create_ctr::<typeof(Multimap::<u64, u64>)>(&snap, 3u64).unwrap();
         // Small nodes, to reach branch-split depth cheaply. NOTE the volume:
         // this container's SCHEMA document (~1.1 KB — the multimap CFG carries
         // streams, columns, measures, ops and layout verdicts) does not fit a
@@ -374,21 +375,21 @@ fn run_all() -> i32 {
         // default, not a cap — so the same data now yields a shallower tree,
         // and the scenario needs proportionally more of it to still cross two
         // branch levels.
-        ha.reformat(512u32, 320u32);
+        ha.reformat(512u32, 432u32).unwrap();
         let mut md: Model = model_new();
         let mut lcg: Lcg = Lcg { s: 0xB7F1u64 };
         let mut r: i64 = 0i64;
         while r < 2600i64 {
             let k: u64 = (lcg.next() % 4000u64) * 2u64;
             let m: u64 = lcg.next() % 5u64;
-            let mut vals: Vec<u64> = vec_new::<u64>();
+            let mut vals: Vec<u64> = Vec::<u64>::new();
             let mut j: u64 = 0u64;
             while j < m {
                 vals.push(k * 1000u64 + j);
                 j = j + 1u64;
             }
             let existing: i64 = model_find(&md, k);
-            let ok: bool = ha.insert(k, &vals);
+            let ok: bool = ha.insert(k, &vals).unwrap();
             if existing >= 0i64 {
                 if ok {
                     return 31i32;   // duplicate must be rejected
@@ -401,10 +402,10 @@ fn run_all() -> i32 {
             }
             // absent keys (odd) always miss — through the GENERATED reads
             let miss: BtflSeek = ha.seek_key(k + 1u64);
-            if miss.found {
+            if miss.found() {
                 return 33i32;
             }
-            let mut none: Vec<u64> = vec_new::<u64>();
+            let mut none: Vec<u64> = Vec::<u64>::new();
             if ha.find(k + 1u64, &mut none) {
                 return 34i32;
             }
@@ -418,7 +419,7 @@ fn run_all() -> i32 {
             if ha.count(0u64) != btfl_count::<2, CowProfile>(&t, 0u64) {
                 return 35i32;
             }
-            if !ha.check() {
+            if !ha.check(CheckMode::Full).is_clean() {
                 return 36i32;
             }
             r = r + 1i64;
@@ -430,21 +431,21 @@ fn run_all() -> i32 {
 
     // ── 40..59: config B — default nodes, longer value runs ─────────────────
     {
-        let mut hb = create_ctr::<typeof(Multimap::<u64, u64>)>(&snap, 4u64);
+        let mut hb = create_ctr::<typeof(Multimap::<u64, u64>)>(&snap, 4u64).unwrap();
         let mut md: Model = model_new();
         let mut lcg: Lcg = Lcg { s: 0xC0FFEEu64 };
         let mut r: i64 = 0i64;
         while r < 500i64 {
             let k: u64 = (lcg.next() % 900u64) * 2u64;
             let m: u64 = lcg.next() % 41u64;
-            let mut vals: Vec<u64> = vec_new::<u64>();
+            let mut vals: Vec<u64> = Vec::<u64>::new();
             let mut j: u64 = 0u64;
             while j < m {
                 vals.push(k * 1000u64 + j);
                 j = j + 1u64;
             }
             let existing: i64 = model_find(&md, k);
-            let ok: bool = hb.insert(k, &vals);
+            let ok: bool = hb.insert(k, &vals).unwrap();
             if existing >= 0i64 {
                 if ok {
                     return 51i32;
@@ -470,8 +471,8 @@ fn run_all() -> i32 {
         // `ctr.seek(n)` = the n-th KEY cursor; `key_cur.seek(m)` = the m-th
         // VALUE of that key (the relative seek). The model IS the oracle:
         // sorted keys (mk), flat values in key order (mv), offsets (moff).
-        let nk: i64 = md.mk.len();
-        let mut n: i64 = 0i64;
+        let nk: usize = md.mk.len();
+        let mut n: usize = 0;
         while n < nk {
             let kc = hb.seek(n as u64);
             if !kc.valid() {
@@ -480,7 +481,7 @@ fn run_all() -> i32 {
             if kc.key() != md.mk.get(n) {
                 return 61i32;
             }
-            let vc: u64 = md.moff.get(n + 1i64) - md.moff.get(n);
+            let vc: u64 = md.moff.get(n + 1) - md.moff.get(n);
             if kc.val_count() != vc {
                 return 62i32;
             }
@@ -491,7 +492,7 @@ fn run_all() -> i32 {
                 if !vcur.valid() {
                     return 63i32;
                 }
-                if vcur.value() != md.mv.get((md.moff.get(n) + m) as i64) {
+                if vcur.value() != md.mv.get((md.moff.get(n) + m) as usize) {
                     return 64i32;
                 }
                 m = m + 1u64;
@@ -500,7 +501,7 @@ fn run_all() -> i32 {
             if kc.seek(vc).valid() {
                 return 65i32;
             }
-            n = n + 1i64;
+            n = n + 1;
         }
         // past the last key: invalid, no trap
         if hb.seek(nk as u64).valid() {
@@ -516,7 +517,7 @@ fn run_all() -> i32 {
     // equivalence (check_full = the whole law set incl. the structure
     // stream), rejection laws leave the tree untouched.
     {
-        let mut hc = create_ctr::<typeof(Multimap::<u64, u64>)>(&snap, 5u64);
+        let mut hc = create_ctr::<typeof(Multimap::<u64, u64>)>(&snap, 5u64).unwrap();
         let mut md: Model = model_new();
         let mut lcg: Lcg = Lcg { s: 0xF00Du64 };
 
@@ -528,7 +529,7 @@ fn run_all() -> i32 {
             while i < 900u64 {
                 let k: u64 = i * 8u64;
                 let mcnt: u64 = lcg.next() % 7u64;
-                let mut vals: Vec<u64> = vec_new::<u64>();
+                let mut vals: Vec<u64> = Vec::<u64>::new();
                 let mut j: u64 = 0u64;
                 while j < mcnt {
                     vals.push(k * 100u64 + j);
@@ -538,7 +539,7 @@ fn run_all() -> i32 {
                 model_insert(&mut md, k, &vals);
                 i = i + 1u64;
             }
-            if !hc.insert_batch(&buf) {
+            if !hc.insert_batch(&buf).unwrap() {
                 return 70i32;
             }
         }
@@ -557,17 +558,17 @@ fn run_all() -> i32 {
         {
             let before: u64 = hc.count(0u64);
             let mut bad = hc.make_buffer();
-            let mut v1: Vec<u64> = vec_new::<u64>();
+            let mut v1: Vec<u64> = Vec::<u64>::new();
             v1.push(1u64);
             bad.push(500u64, &v1);
             bad.push(3u64, &v1);       // unsorted
-            if hc.insert_batch(&bad) {
+            if hc.insert_batch(&bad).unwrap() {
                 return 73i32;
             }
             let mut bad2 = hc.make_buffer();
             bad2.push(1u64, &v1);      // between existing 0 and 8
             bad2.push(9u64, &v1);      // between 8 and 16 — straddles 8
-            if hc.insert_batch(&bad2) {
+            if hc.insert_batch(&bad2).unwrap() {
                 return 74i32;
             }
             if hc.count(0u64) != before {
@@ -585,7 +586,7 @@ fn run_all() -> i32 {
             while i < n {
                 let k: u64 = base + i * 2u64;
                 let mcnt: u64 = lcg.next() % 5u64;
-                let mut vals: Vec<u64> = vec_new::<u64>();
+                let mut vals: Vec<u64> = Vec::<u64>::new();
                 let mut j: u64 = 0u64;
                 while j < mcnt {
                     vals.push(k + 1000000u64 + j);
@@ -595,7 +596,7 @@ fn run_all() -> i32 {
                 model_insert(&mut md, k, &vals);
                 i = i + 1u64;
             }
-            if !hc.insert_batch(&buf) {
+            if !hc.insert_batch(&buf).unwrap() {
                 return 76i32;
             }
             let t: Btfl<2, CowProfile> = hc.tree();
@@ -607,27 +608,27 @@ fn run_all() -> i32 {
         }
         // (d) the hierarchical seek still holds over the batched content
         {
-            let nk2: i64 = md.mk.len();
-            let mut n2: i64 = 0i64;
+            let nk2: usize = md.mk.len();
+            let mut n2: usize = 0;
             while n2 < nk2 {
                 let kc = hc.seek(n2 as u64);
                 if !kc.valid() || kc.key() != md.mk.get(n2) {
                     return 78i32;
                 }
-                let vc: u64 = md.moff.get(n2 + 1i64) - md.moff.get(n2);
+                let vc: u64 = md.moff.get(n2 + 1) - md.moff.get(n2);
                 if kc.val_count() != vc {
                     return 79i32;
                 }
-                n2 = n2 + 97i64;
+                n2 = n2 + 97;
             }
         }
         // (e) the METAPROG ADAPTER: application Reading structs through the
         // trait seam (#[batch_entry] emitted the BatchMmEntry impl)
         {
-            let mut items: Vec<Reading> = vec_new::<Reading>();
+            let mut items: Vec<Reading> = Vec::<Reading>::new();
             let mut i: u64 = 0u64;
             while i < 40u64 {
-                let mut s: Vec<u64> = vec_new::<u64>();
+                let mut s: Vec<u64> = Vec::<u64>::new();
                 let mut j: u64 = 0u64;
                 while j < i % 4u64 {
                     s.push(i * 10u64 + j);
@@ -644,21 +645,21 @@ fn run_all() -> i32 {
                 return 80i32;
             }
             let before: u64 = hc.count(0u64);
-            if !hc.insert_batch(&buf) {
+            if !hc.insert_batch(&buf).unwrap() {
                 return 81i32;
             }
             if hc.count(0u64) != before + 40u64 {
                 return 82i32;
             }
             // spot: sensor 900006 carries samples {30, 31, 32}
-            let mut got: Vec<u64> = vec_new::<u64>();
+            let mut got: Vec<u64> = Vec::<u64>::new();
             if !hc.find(900006u64, &mut got) {
                 return 83i32;
             }
-            if got.len() != 3i64 || got.get(0i64) != 30u64 {
+            if got.len() != 3 || got.get(0) != 30u64 {
                 return 84i32;
             }
-            if !hc.check() {
+            if !hc.check(CheckMode::Full).is_clean() {
                 return 85i32;
             }
         }
@@ -668,13 +669,13 @@ fn run_all() -> i32 {
             let mut lcg2: Lcg = Lcg { s: 0xE0FFu64 };
             let mut r: i64 = 0i64;
             while r < 200i64 {
-                let at: i64 = (lcg2.next() % (md.mk.len() as u64)) as i64;
+                let at: usize = (lcg2.next() % (md.mk.len() as u64)) as usize;
                 let k: u64 = md.mk.get(at);
-                if !hc.remove(k) {
+                if !hc.remove(k).unwrap() {
                     return 86i32;
                 }
                 model_remove(&mut md, k);
-                if hc.remove(k) {
+                if hc.remove(k).unwrap() {
                     return 87i32;   // the entry is gone whole
                 }
                 if r % 25i64 == 24i64 {

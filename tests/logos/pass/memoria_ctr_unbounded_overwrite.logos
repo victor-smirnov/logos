@@ -1,0 +1,151 @@
+// ctr_unbounded_overwrite — ADR 0027 S11(b): an unbounded map replaces a value
+// by one of the SAME length by overwriting its run's bytes where they lie, not
+// by removing the key and writing the run again. Checks:
+//   * the same bytes written over every value leave the tree as it was, block
+//     for block (its dump is unchanged);
+//   * 120 values of 0 to 60000 bytes each replaced by new bytes of the same
+//     length: every value, the count, the tree's invariants; then replaced by
+//     values of other lengths (the general path) and checked again;
+//   * a fork overwrites its copy; the frozen parent's values are untouched;
+//   * S11(b2), a replace of another length is one splice of the run: 4000
+//     replacements that grow and shrink values across row boundaries, to and
+//     from empty, checked against the model with both tree checks; a fork's
+//     splices leave its parent alone.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.mem.string;
+use logos.mem.collections.vec;
+use logos.lang.option;
+use logos.std.io;
+use logos.std.fmt;
+use logos.mem.bt.check;               // CheckMode — the family check (ADR 0042 E6)
+
+container Big { kind ordered_map; entry { key: u64, val: str } value unbounded; measure max(key); }
+
+fn ms_of(s: &Rc<dyn Snapshot>) -> &MemorySnapshot { return memory_snapshot_of(&**s); }
+
+fn need(o: Option<Rc<dyn Snapshot>>) -> Rc<dyn Snapshot> {
+    return match o {
+        Option::Some(s) => s,
+        Option::None => { panic("ctr_unbounded_overwrite: snapshot not found") }
+    };
+}
+
+const N: u64 = 120u64;
+fn vlen(k: u64) -> u64 { return if k % 17u64 == 0u64 { 0u64 } else { (k * 7919u64) % 60000u64 }; }
+fn vb(k: u64, gen: u64, i: u64) -> u8 { return ((k * 31u64 + i * 7u64 + gen * 13u64) % 251u64) as u8; }
+fn val(k: u64, gen: u64, len: u64) -> Vec<u8> {
+    let mut v: Vec<u8> = Vec::new();
+    let mut i: u64 = 0u64;
+    while i < len { v.push(vb(k, gen, i)); i = i + 1u64; }
+    return v;
+}
+fn all_ok(m: &<typeof(Big) as CtrFamily>::Handle, gen: &Vec<u64>, len: &Vec<u64>) -> bool {
+    let mut k: u64 = 0u64;
+    while k < N {
+        let mut b: Vec<u8> = Vec::new();
+        if !m.get(k, &mut b) { return false; }
+        let l: u64 = len.get(k as usize);
+        if b.len() as u64 != l { return false; }
+        let g: u64 = gen.get(k as usize);
+        let mut i: u64 = 0u64;
+        while i < l { if b.get(i as usize) != vb(k, g, i) { return false; } i = i + 1u64; }
+        k = k + 1u64;
+    }
+    return m.len() == N;
+}
+
+fn run_all() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let s: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let ms: &MemorySnapshot = ms_of(&s);
+    let mut m = create_ctr::<typeof(Big)>(&s, 1u64).unwrap();
+    let mut gen: Vec<u64> = Vec::new();
+    let mut len: Vec<u64> = Vec::new();
+    let mut k: u64 = 0u64;
+    while k < N { m.insert(k, val(k, 0u64, vlen(k)).as_slice()).unwrap(); gen.push(0u64); len.push(vlen(k)); k = k + 1u64; }
+    if !all_ok(&m, &gen, &len) { return 10i32; }
+    // the same bytes again: the tree is unchanged, block for block
+    let d0: String = ms.dump_ctr(1u64);
+    k = 0u64;
+    while k < N { m.insert(k, val(k, 0u64, vlen(k)).as_slice()).unwrap(); k = k + 1u64; }
+    if !str_eq(ms.dump_ctr(1u64).as_str(), d0.as_str()) { return 11i32; }
+    // new bytes, same lengths
+    k = 0u64;
+    while k < N { m.insert(k, val(k, 1u64, vlen(k)).as_slice()).unwrap(); gen.set(k as usize, 1u64); k = k + 1u64; }
+    if !all_ok(&m, &gen, &len) { return 12i32; }
+    if ms.check_ctr_count(1u64) != 0u64 || !m.check(CheckMode::Full).is_clean() { return 13i32; }
+    // other lengths: the general path
+    k = 0u64;
+    while k < N {
+        let l: u64 = (k * 104729u64) % 30000u64;
+        m.insert(k, val(k, 2u64, l).as_slice()).unwrap(); gen.set(k as usize, 2u64); len.set(k as usize, l);
+        k = k + 3u64;
+    }
+    if !all_ok(&m, &gen, &len) { return 14i32; }
+    if ms.check_ctr_count(1u64) != 0u64 || !m.check(CheckMode::Full).is_clean() { return 15i32; }
+    // a fork overwrites its copy; the frozen parent keeps its bytes
+    s.commit().unwrap();
+    let v1: u64 = s.snapshot_id();
+    let mut pgen: Vec<u64> = Vec::new();
+    let mut plen: Vec<u64> = Vec::new();
+    k = 0u64;
+    while k < N { pgen.push(gen.get(k as usize)); plen.push(len.get(k as usize)); k = k + 1u64; }
+    {
+        let f: Rc<dyn Snapshot> = need(store_fork_from(&mut st, v1));
+        let mut fm = open_ctr::<typeof(Big)>(&f, 1u64).unwrap();
+        let mut fgen: Vec<u64> = Vec::new();
+        k = 0u64;
+        while k < N { fgen.push(gen.get(k as usize)); k = k + 1u64; }
+        k = 0u64;
+        while k < N { fm.insert(k, val(k, 7u64, len.get(k as usize)).as_slice()).unwrap(); fgen.set(k as usize, 7u64); k = k + 2u64; }
+        if !all_ok(&fm, &fgen, &len) { return 16i32; }
+        if ms_of(&f).check_ctr_count(1u64) != 0u64 || !fm.check(CheckMode::Full).is_clean() { return 17i32; }
+    }
+    if !all_ok(&m, &gen, &len) { return 18i32; }
+    // splices: grow and shrink across row boundaries, to and from empty
+    let s2: Rc<dyn Snapshot> = need(store_fork_from(&mut st, v1));
+    let mut m2 = open_ctr::<typeof(Big)>(&s2, 1u64).unwrap();
+    let mut i: u64 = 0u64;
+    while i < 4000u64 {
+        let kk: u64 = (i * 2654435761u64) % N;
+        let old: u64 = len.get(kk as usize);
+        let l: u64 = match i % 5u64 {
+            0u64 => old + 1u64 + (i % 700u64),
+            1u64 => if old > 900u64 { old - 1u64 - (i % 900u64) } else { 0u64 },
+            2u64 => 0u64,
+            3u64 => (i * 7919u64) % 70000u64,
+            _ => old / 2u64,
+        };
+        m2.insert(kk, val(kk, 10u64 + i, l).as_slice()).unwrap();
+        gen.set(kk as usize, 10u64 + i); len.set(kk as usize, l);
+        if i % 500u64 == 499u64 {
+            if !all_ok(&m2, &gen, &len) { return 19i32; }
+            if ms_of(&s2).check_ctr_count(1u64) != 0u64 || !m2.check(CheckMode::Full).is_clean() { return 20i32; }
+        }
+        i = i + 1u64;
+    }
+    // the parent (committed at v1) is untouched by the splices
+    {
+        let p: Rc<dyn Snapshot> = need(store_fork_from(&mut st, v1));
+        let pm = open_ctr::<typeof(Big)>(&p, 1u64).unwrap();
+        if !all_ok(&pm, &pgen, &plen) { return 21i32; }
+    }
+    println("same bytes leave every block in place; same-length and other-length replacements match the model; a fork's overwrites leave its parent alone; 4000 splices that grow and shrink match the model and leave the parent alone");
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 { return 0i32; }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL ctr_unbounded_overwrite: diagnostic code ");
+    msg.push_i64(code as i64);
+    println(msg.as_str());
+    return 1i32;
+}

@@ -1,0 +1,59 @@
+// A custom-DST field place is `(*R).field` in BIR, as a sized struct's (squeue dst_field_place_borrow_unchecked_admitted,
+// closed): disjoint prefix fields, shared + shared, NLL ends, nested sized fields, the `dyn` and slice tails beside a
+// prefix borrow, `&p.t` / `p.t.len()` / `p.t.get()` through `&mut` as shared borrows, `&mut p.t` / `&mut p.a` as two
+// arguments, returned field references, `&mut self` methods, a generic `S<T: ?Sized>` at `dyn Tr`, an owning
+// `Box<S<dyn Tr>>` and one in a struct field. rustc 1.98.1 --edition 2021 twin: the same stdout, exit 0.
+package dst_field_place_borrow_admit;
+use logos.mem.boxed; use logos.std.fmt;
+trait Tr { fn get(&self) -> i64; fn bump(&mut self); }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } fn bump(&mut self) { self.k = self.k + 1; } }
+struct N { x: i64, y: i64 }
+struct S<T: ?Sized> { a: i64, b: i64, n: N, t: T }
+struct H { z: i64, f: Box<S<dyn Tr>> }
+fn mk() -> Box<S<dyn Tr>> { return Box::new(S { a: 4, b: 5, n: N { x: 6, y: 7 }, t: D { k: 3 } }); }
+fn mks() -> Box<S<[i64]>> { let b: Box<S<[i64]>> = Box::new(S { a: 4, b: 5, n: N { x: 6, y: 7 }, t: [1i64, 2, 3] }); return b; }
+impl S<dyn Tr> {
+    fn inc(&mut self) { self.a += 1; }
+    fn m(&mut self) -> i64 { let r = &mut self.a; let x = self.b; *r = 1; return x + self.a; }
+}
+fn disjoint(p: &mut S<dyn Tr>) -> i64 { let r = &mut p.a; let s = &mut p.b; let x = p.n.x; *r = 1; *s = 2; return x + p.a + p.b; }
+fn shared(p: &mut S<dyn Tr>) -> i64 { let r = &p.a; let s = &p.a; let t = &p.t; let y = p.t.get(); return *r + *s + t.get() + y; }
+fn nll(p: &mut S<dyn Tr>) -> i64 { let r = &mut p.a; *r = 1; let x = p.a; let z = &mut *p; z.b = 2; return x + p.b; }
+fn nested(p: &mut S<dyn Tr>) -> i64 { let r = &mut p.n.x; let y = p.n.y; *r = 1; return y + p.n.x; }
+fn tail_dyn(p: &mut S<dyn Tr>) -> i64 { let r = &mut p.a; p.t.bump(); *r = 2; let t = &mut p.t; let x = p.b; t.bump(); return p.a + x + p.t.get(); }
+fn tail_slice(p: &mut S<[i64]>) -> i64 { let r = &mut p.a; let s = &mut p.t; s[0] = 10; *r = 2; let u = &p.t; let n = p.t.len(); return p.a + u[0] + n as i64; }
+fn tail_index(p: &mut S<[i64]>) -> i64 { let r = &mut p.t[0]; let x = p.a; *r = 7; let s = &p.t[1]; let t = &p.t[2]; return x + p.t[0] + *s + *t; }
+fn tail_args_h(x: &mut [i64], y: &mut i64) { x[0] = *y; }
+fn tail_args(p: &mut S<[i64]>) -> i64 { tail_args_h(&mut p.t, &mut p.a); let r: &mut [i64] = &mut p.t; r[1] = 5; let s: &[i64] = &p.t; return s[0] + s[1]; }
+fn tail_iter(p: &mut S<[i64]>) -> i64 { for x in p.t.iter_mut() { *x += 1; } return p.t[0] + p.t[1] + p.t[2]; }
+fn give(p: &mut S<dyn Tr>) -> &mut i64 { return &mut p.a; }
+fn look(p: &S<dyn Tr>) -> &i64 { return &p.a; }
+fn generic<T: ?Sized + Tr>(p: &mut S<T>) -> i64 { let r = &mut p.a; p.t.bump(); let x = p.b; *r = 1; return x + p.a + p.t.get(); }
+fn ops(p: &mut S<dyn Tr>) -> i64 { p.a += p.a; p.b = p.a + 1; p.a = p.t.get() + p.a; match p.a { 11 => { p.a = 20; } _ => {} } return p.a + p.b; }
+fn run() -> i32 {
+    let mut q = mk();
+    println!("{} {} {}", disjoint(&mut *q), shared(&mut *q), nll(&mut *q));
+    let mut q = mk();
+    println!("{} {} {}", nested(&mut *q), tail_dyn(&mut *q), ops(&mut *q));
+    let mut s = mks();
+    println!("{} {}", tail_slice(&mut *s), tail_index(&mut *s));
+    let mut s2 = mks();
+    println!("{} {}", tail_args(&mut *s2), tail_iter(&mut *s2));
+    let mut q = mk();
+    { let r = give(&mut *q); *r = 9; }
+    q.inc();
+    let r = look(&*q); let v = *r;
+    println!("{} {} {}", v, q.m(), generic(&mut *q));
+    let mut q = mk();
+    let r = &mut q.a; let x = q.b; *r = 1;
+    let sa = &q.a; let y = q.a; q.t.bump();
+    println!("{} {} {} {}", x, *sa + y, q.t.get(), q.a);
+    let mut h = H { z: 1, f: mk() };
+    let r = &mut h.f.a; let y = h.z; *r = 2;
+    { let w = &h.f.n.x; let v = *w; h.z = v; }
+    h.f.n.x = 9;
+    println!("{} {} {} {}", y, h.f.a, h.z, h.f.n.x);
+    return 0;
+}
+fn main() -> i32 { return run(); }

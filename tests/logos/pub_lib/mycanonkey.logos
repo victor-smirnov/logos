@@ -1,0 +1,14 @@
+package mycanonkey;
+use logos.mem.collections.rowkey;
+use logos.lang.cmp;
+use logos.lang.clone;
+use logos.std.compiler.metaprog;
+
+// ADR 0059 D5a fixtures: aliases another package uses as Canon keys.
+pub type K = i64;
+type P = i64;
+pub type KP = (K, u64);
+
+// ADR 0059 R3a: a pub struct another package keys a Canon container with.
+#[derive_row_key] #[derive_ord] #[derive_partial_ord] #[derive_eq] #[derive_partial_eq] #[derive_clone] #[derive_copy]
+pub struct KS { pub a: i64 }

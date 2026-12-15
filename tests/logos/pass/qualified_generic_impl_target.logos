@@ -1,0 +1,27 @@
+// A PACKAGE-QUALIFIED GENERIC IMPL TARGET IS KEYED AS ITS WRITTEN NAME IS
+// (ADR 0030 Q1), where that name denotes the type here: `impl<T> Tr for
+// logos.mem.boxed.Box<T>` and the concrete `impl Tc for
+// logos.mem.boxed.Box<i64>`. Before, both were refused. Each impl answers its
+// own constant, by method call and through a bound.
+// rustc 1.98.1 (std::boxed::Box): exit 0.
+package qualified_generic_impl_target;
+
+use logos.mem.boxed;
+
+trait Tr { fn g(&self) -> i64; }
+trait Tc { fn c(&self) -> i64; }
+impl<T> Tr for logos.mem.boxed.Box<T> { fn g(&self) -> i64 { return 42; } }
+impl Tc for logos.mem.boxed.Box<i64> { fn c(&self) -> i64 { return **self + 100; } }
+fn via<T: Tr>(t: &T) -> i64 { return t.g(); }
+fn via_c<T: Tc>(t: &T) -> i64 { return t.c(); }
+
+fn main() -> i32 {
+    let b = Box::new(3i64);
+    let s = Box::new(true);
+    if b.g() != 42 { return 1; }
+    if via(&b) != 42 { return 2; }
+    if via(&s) != 42 { return 3; }
+    if b.c() != 103 { return 4; }
+    if via_c(&b) != 103 { return 5; }
+    return 0;
+}

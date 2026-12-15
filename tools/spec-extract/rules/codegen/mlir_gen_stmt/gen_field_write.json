@@ -61,10 +61,9 @@
       "id": "layout.assign.fat-pointer-16-byte-copy",
       "domain": "layout",
       "title": "Fat-pointer r-value assignment copies the full 16-byte pair",
-      "statement": "A closure, slice, or trait-object (dyn) r-value occupies a 16-byte two-word storage layout ({ptr,ptr} or {ptr,len}). Assigning such a value into an indexed element slot copies all 16 bytes, never an 8-byte single-word store, so both halves of the fat pointer are written.",
+      "statement": "A slice or trait-object (dyn) r-value occupies a 16-byte two-word storage layout ({ptr,ptr} or {ptr,len}). Assigning such a value into an indexed element slot copies all 16 bytes, never an 8-byte single-word store, so both halves of the fat pointer are written. A closure element is copied as its capture struct.",
       "evidence": [
-        "src/compiler/mlir_gen_stmt.cpp#L3077-L3091",
-        "src/compiler/mlir_gen_stmt.cpp#L3206-L3217"
+        "src/compiler/mlir_gen_stmt.cpp (MLIRGenImpl::gen_index_write)"
       ],
       "related": [
         "layout.dst.fat-pointer-two-word"
@@ -84,9 +83,10 @@
       "id": "layout.field-index.element-stride-inline-footprint",
       "domain": "layout",
       "title": "Indexing a pointer-typed field strides by the element's inline footprint",
-      "statement": "When indexing through a pointer-valued struct field (the stored pointer is loaded first), address computation strides by the element's inline slot footprint: the concrete struct's aggregate size for struct elements and 16 bytes for fat-pointer (dyn/closure/slice) elements, not the collapsed 8-byte pointer size.",
+      "statement": "When indexing through a pointer-valued struct field (the stored pointer is loaded first), address computation strides by the element's inline slot footprint: the concrete aggregate size for struct, tuple and closure elements and 16 bytes for fat-pointer (dyn/slice) elements, not the collapsed 8-byte pointer size.",
       "evidence": [
-        "src/compiler/mlir_gen_stmt.cpp#L3169-L3183"
+        "src/compiler/mlir_gen_stmt.cpp (MLIRGenImpl::gen_index_write)",
+        "src/compiler/mlir_gen_expr.cpp (MLIRGenImpl::place_slot_type)"
       ]
     },
     {

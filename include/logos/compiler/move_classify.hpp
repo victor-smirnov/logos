@@ -19,7 +19,8 @@
 //                       borrow_check: !Copy-enum && (Drop-impl || any move payload)).
 //
 // A value is a move type when consuming it invalidates the source (it owns a
-// non-Copy value): a tuple/array is a move type iff an element is.
+// non-Copy value): a tuple/array is a move type iff an element is, a closure iff
+// a capture field is.
 
 #include <optional>
 #include <logos/compiler/sema.hpp>   // TypeRef, LogosType
@@ -38,6 +39,11 @@ bool is_move_type(TypeRef t, Leaf&& leaf, StructF&& struct_is_move, EnumF&& enum
     case LogosType::Kind::Array:
         return TypeRef(t).elem() &&
                is_move_type(TypeRef(t).elem(), leaf, struct_is_move, enum_is_move);
+    // ADR 0053 D6: a closure is Copy iff every capture field is; a `&mut T` field is not (W4).
+    case LogosType::Kind::Closure:
+        for (auto c : TypeRef(t).closure_captures())
+            if (c && (c.exclusive_borrow() || is_move_type(c, leaf, struct_is_move, enum_is_move))) return true;
+        return false;
     case LogosType::Kind::Enum:   return enum_is_move(t);
     case LogosType::Kind::Struct: return struct_is_move(t);
     default:                      return false;

@@ -1,0 +1,23 @@
+package adapter_instance_caller_region_still_checked_fail;
+// An adapter instance's body is checked without the caller's regions; the
+// CALLER is still held to the signature: words of a local String do not
+// outlive it as `&'static str`. rustc 1.98.1: E0597 "`s` does not live long
+// enough".
+use logos.mem.collections.vec;
+use logos.mem.string;
+struct Words<'a> { s: &'a str, done: bool }
+impl<'a> Iterator for Words<'a> {
+    type Item = &'a str;
+    fn next(self: &mut Words<'a>) -> Option<&'a str> {
+        if self.done { return None; }
+        self.done = true;
+        return Some(self.s);
+    }
+}
+fn keep(v: Vec<&'static str>) -> usize { return v.len(); }
+fn main() -> i32 {
+    let s = String::from("abc");
+    let w = Words { s: s.as_str(), done: false };
+    let v: Vec<&'static str> = w.map(|x| x).collect::<Vec<&'static str>>();
+    return keep(v) as i32 - 1;
+}

@@ -29,10 +29,10 @@ pub container Led {
 
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let snap: Arc<dyn Snapshot> = store_fork_arc(&mut store);
-    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64);
-    c.insert(1u64, 10u64);
-    c.insert(2u64, 20u64);
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64).unwrap();
+    c.insert(1u64, 10u64).unwrap();
+    c.insert(2u64, 20u64).unwrap();
 
     let mut sum: u64 = 0u64;
     {
@@ -47,7 +47,7 @@ fn main() -> i32 {
         }
     }                                   // the batch's and the stream's borrows end HERE
 
-    c.insert(3u64, 35u64);              // admitted: nothing is reading the tree
+    c.insert(3u64, 35u64).unwrap();              // admitted: nothing is reading the tree
 
     let mut sum2: u64 = 0u64;
     {

@@ -1,0 +1,2 @@
+clustered: rows by key, the insert gate, the schema decoded once and written back, a str key
+heap: OIDs from 1, monotone through emptying, none taken by a refused row, a fork's own, the next OID read by another wrapper

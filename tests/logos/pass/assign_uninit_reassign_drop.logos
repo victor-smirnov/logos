@@ -9,7 +9,7 @@ package assign_uninit_reassign_drop;
 use logos.mem.string;
 
 // straight-line: first assign no-drops garbage, second drops "first".
-fn straight() -> i64 {
+fn straight() -> usize {
     let mut x: String;
     x = String::from("first allocation here");
     x = String::from("second");          // drops "first" — no leak
@@ -18,7 +18,7 @@ fn straight() -> i64 {
 
 // promote-then-conditional: x is unconditionally initialized at depth 0, so a
 // later conditional reassignment safely drops the live value (no double-free).
-fn promote_then_cond(c: bool) -> i64 {
+fn promote_then_cond(c: bool) -> usize {
     let mut x: String;
     x = String::from("aaa");             // promote (depth 0)
     if c { x = String::from("bbb longer"); }   // drops "aaa" — initialized, safe
@@ -27,7 +27,7 @@ fn promote_then_cond(c: bool) -> i64 {
 
 // loop reassignment over a var declared WITH a value: each iteration drops the
 // previous (already covered by the original B8, re-checked here for no UB).
-fn loop_reassign() -> i64 {
+fn loop_reassign() -> usize {
     let mut x: String = String::from("init");
     let mut i: i64 = 0i64;
     while i < 3i64 { x = String::from("body"); i = i + 1i64; }
@@ -35,9 +35,9 @@ fn loop_reassign() -> i64 {
 }
 
 fn main() -> i32 {
-    if straight() != 6i64 { return 1i32; }
-    if promote_then_cond(true) != 10i64 { return 2i32; }
-    if promote_then_cond(false) != 3i64 { return 3i32; }
-    if loop_reassign() != 4i64 { return 4i32; }
+    if straight() != 6 { return 1i32; }
+    if promote_then_cond(true) != 10 { return 2i32; }
+    if promote_then_cond(false) != 3 { return 3i32; }
+    if loop_reassign() != 4 { return 4i32; }
     return 42i32;
 }

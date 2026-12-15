@@ -14,10 +14,10 @@ fn consume(r: Res) {
     printi("c%d ", r.id);
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let result: i32 = 42;
     let a: Res = Res { id: 1 };
     consume(a);
     // a is moved — should NOT be dropped at scope exit
     return result;
-}
+} }

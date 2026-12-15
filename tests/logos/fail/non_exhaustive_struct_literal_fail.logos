@@ -1,0 +1,4 @@
+// A `#[non_exhaustive]` struct of another module cannot be built with a literal (rustc E0639).
+package non_exhaustive_struct_literal_fail;
+use mylib;
+fn main() -> i32 { let c = NeConfig { x: 1 }; return c.x; }

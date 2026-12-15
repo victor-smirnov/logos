@@ -2,6 +2,7 @@
 
 #include "codegen.hpp"
 #include "grammar_ast.hpp"
+#include "lexer_dfa.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -11,6 +12,7 @@
 #include <map>
 #include <set>
 #include <format>
+#include <functional>
 #include <fstream>
 #include <print>
 #include <sstream>
@@ -84,11 +86,14 @@ struct Item {
 struct Item::Alt {
     std::vector<Item>         seq;
     std::optional<Action>     action;
+    std::optional<std::string> code;   // value mode: the C++ action block
+    int32_t                   code_line = 0;
 };
 
 struct Rule {
     std::string            name;
     std::string            group;   // rule's group (empty = none)
+    std::string            rtype;   // value mode: the C++ type after `->` (empty = a recognizer)
     std::vector<Item::Alt> alts;
 };
 
@@ -183,12 +188,21 @@ static bool capture_is_opt_token(const std::vector<Item>& seq, size_t capidx) {
 struct GrammarInfo {
     // %meta
     std::string name, cxx_namespace, output;
+    bool quiet = false;  // %meta quiet: "true"
+    size_t arena_initial = 4096;   // %meta arena_initial: the parser document's first chunk (bytes)
+    bool value_mode = false;       // %meta mode: "value" — typed C++ values, no Writ AST
+    bool dfa_lexer  = false;       // %meta lexer: "dfa" (or value mode): one DFA over every token
+    std::string header_code;       // %header { … } (value mode)
+    std::string state_type;        // %meta state: "T" (value mode): the ctor takes a T&, the actions see `state`
 
     // %import (already resolved — just alias + output base name)
     std::vector<ImportRef> imports;
 
     // %export
     std::vector<std::string> exports;
+
+    // %memo — the packrat-memoized rules (none when absent)
+    std::vector<std::string> memo;
 
     // %fields / %nodes
     std::vector<NameDecl> fields, nodes;
@@ -264,6 +278,7 @@ public:
         read_rules(root, h, g);
         read_imports(root, h, all_modules, g);
         read_schema(root, h, g);
+        g.header_code = read_str(root.get("header"), h);
         return g;
     }
 
@@ -326,16 +341,38 @@ private:
         g.name          = read_str(meta.get(uint8_t(ast::NAME)),      h);
         g.cxx_namespace = read_str(meta.get(uint8_t(ast::NAMESPACE)), h);
         g.output        = read_str(meta.get(uint8_t(ast::OUTPUT)),    h);
+        g.quiet         = read_str(meta.get(uint8_t(ast::QUIET)),     h) == "true";
+        g.value_mode    = read_str(meta.get(uint8_t(ast::MODE)),      h) == "value";
+        g.dfa_lexer     = g.value_mode || read_str(meta.get(uint8_t(ast::LEXER)), h) == "dfa";
+        g.state_type    = read_str(meta.get(uint8_t(ast::STATE)),     h);
+        if (std::string ai = read_str(meta.get(uint8_t(ast::ARENA_INITIAL)), h); !ai.empty()) {
+            // `4096`, `64K`, `64M`: bytes, KiB, MiB.
+            size_t mul = 1;
+            if (ai.back() == 'K' || ai.back() == 'k') mul = 1024, ai.pop_back();
+            else if (ai.back() == 'M' || ai.back() == 'm') mul = 1024 * 1024, ai.pop_back();
+            size_t v = 0;
+            auto [p, ec] = std::from_chars(ai.data(), ai.data() + ai.size(), v);
+            if (ec != std::errc{} || p != ai.data() + ai.size() || v == 0) {
+                std::fprintf(stderr, "peg_gen_cpp: %%meta arena_initial must be a positive byte count "
+                             "(an optional K or M suffix), found '%s'\n", ai.c_str());
+                std::exit(1);
+            }
+            g.arena_initial = v * mul;
+        }
     }
 
-    static void read_exports(MapView& root, MemHolder* h, GrammarInfo& g) {
-        AnyVal arr_val = root.get("exports");
+    static void read_names(MapView& root, const char* key, MemHolder* h, std::vector<std::string>& out) {
+        AnyVal arr_val = root.get(key);
         if (arr_val.is_null()) return;
         ArrayView arr(arr_val, h);
         for (uint64_t i = 0; i < arr.size(); ++i) {
             AnyVal elem = arr.get(i);
-            if (!elem.is_null()) g.exports.push_back(read_str(elem, h));
+            if (!elem.is_null()) out.push_back(read_str(elem, h));
         }
+    }
+    static void read_exports(MapView& root, MemHolder* h, GrammarInfo& g) {
+        read_names(root, "exports", h, g.exports);
+        read_names(root, "memo", h, g.memo);
     }
 
     static void read_name_decls(MapView& root, const char* key, MemHolder* h,
@@ -455,6 +492,10 @@ private:
                 alt.seq.push_back(read_item(seq.get(i), h));
         }
         alt.action = read_action(action_val, h);
+        if (AnyVal c = node.get(uint8_t(ast::CODE_TEXT)); !c.is_null()) {
+            alt.code = read_str(c, h);
+            alt.code_line = read_int(node.get(uint8_t(ast::CODE_LINE)));
+        }
         return alt;
     }
 
@@ -493,6 +534,7 @@ private:
             Rule rule;
             rule.name = read_str(node.get(uint8_t(ast::NAME)), h);
             rule.group = read_str(node.get(uint8_t(ast::GROUP_NAME)), h);
+            rule.rtype = read_str(node.get(uint8_t(ast::RTYPE)), h);
             AnyVal alts_val = node.get(uint8_t(ast::ALTS));
             if (!alts_val.is_null()) {
                 ArrayView alts(alts_val, h);
@@ -565,6 +607,11 @@ public:
 
     void indent()   { ++indent_; }
     void dedent()   { if (indent_ > 0) --indent_; }
+    // Text written as is (a value-mode action block), ending in a newline.
+    void raw(std::string_view text) {
+        out_ << text;
+        if (text.empty() || text.back() != '\n') out_ << '\n';
+    }
 
     struct Block {
         CodeWriter& w;
@@ -593,6 +640,9 @@ public:
         , ast_ns_(g.name + "_ast") {}
 
     void emit_all() {
+        if (g_.value_mode) validate_value();
+        else if (!g_.state_type.empty() || !g_.header_code.empty())
+            value_error("%meta state and %header need `%meta mode: \"value\"`");
         emit_header();
         emit_source();
     }
@@ -644,6 +694,32 @@ public:
 
         w.line("// ── Node type discriminants (the CODE field's value) ──────────────────────");
         for (const auto& n : g_.nodes) emit_decl("Code", n);
+
+        // Keys sharing a slot: which codes carry each (key_carriers), so a
+        // reader tells the key a node holds by its code.
+        {
+            auto car = key_carriers(g_);
+            std::vector<const NameDecl*> shared;
+            for (const auto& f : g_.fields) {
+                if (!f.group.empty() || car[f.name].empty()) continue;
+                for (const auto& o : g_.fields)
+                    if (&o != &f && o.group.empty() && o.code == f.code) { shared.push_back(&f); break; }
+            }
+            if (!shared.empty()) {
+                w.line();
+                w.line("// A slot two keys share: the node codes whose grammar actions write each.");
+                w.line("namespace carrier {");
+                w.indent();
+                for (const NameDecl* f : shared) {
+                    std::string cases;
+                    for (int32_t c : car[f->name]) cases += std::format("case {}: ", c);
+                    w.fmt("inline constexpr bool {}(int32_t code) noexcept {{ switch (code) {{ {}return true; default: return false; }} }}",
+                          f->name, cases);
+                }
+                w.dedent();
+                w.line("} // namespace carrier");
+            }
+        }
 
         // Grouped keys, in first-seen group order.
         std::vector<std::string> groups;
@@ -697,6 +773,86 @@ public:
         std::exit(1);
     }
 
+    // %prec parses but has no code generator: the old Pratt emitter built no
+    // BINARY node (it kept the right operand) and its atom returned null.
+    static void validate_prec(const GrammarInfo& g, const std::string& path) {
+        if (g.prec.empty()) return;
+        std::fprintf(stderr,
+            "peg_gen: %s: %%prec has no code generator (no operator node is built); "
+            "write precedence as a cascade of fold rules (`$0`)\n", path.c_str());
+        std::exit(1);
+    }
+
+    // %fields lets two keys share a slot (MAX_KEYS 52 are all taken), on the
+    // condition that they never meet on one node: which one a node holds is
+    // then told by its CODE. Here, per ungrouped key, the codes whose actions
+    // write it by name (`CODE: X, KEY: ..`). A spread map, a CODE-less map and a
+    // key written at run time are not seen.
+    static std::map<std::string, std::set<int32_t>> key_carriers(const GrammarInfo& g) {
+        std::map<std::string, int32_t> node_code;
+        for (const auto& n : g.nodes) node_code[n.name] = n.code;
+        std::map<std::string, std::set<int32_t>> out;
+        std::function<void(const Rule&, const std::vector<Item::Alt>&)> walk_alts;
+        std::function<void(const Rule&, const Item&)> walk_item = [&](const Rule& r, const Item& it) {
+            walk_alts(r, it.sub_alts);
+            for (const auto& sub : it.sub_items) walk_item(r, sub);
+        };
+        walk_alts = [&](const Rule& r, const std::vector<Item::Alt>& alts) {
+            for (const auto& a : alts) {
+                for (const auto& it : a.seq) walk_item(r, it);
+                if (!a.action) continue;
+                int32_t code = -1;
+                for (const auto& f : a.action->fields)
+                    if (f.name == "CODE" && f.expr.kind == int32_t(ast::STR_LIT))
+                        if (auto c = node_code.find(f.expr.value); c != node_code.end()) code = c->second;
+                if (code < 0) continue;
+                for (const auto& f : a.action->fields) {
+                    if (f.name == "CODE" || f.name.rfind("...", 0) == 0) continue;
+                    bool grouped = !r.group.empty() && std::any_of(g.fields.begin(), g.fields.end(),
+                        [&](const NameDecl& d) { return d.group == r.group && d.name == f.name; });
+                    if (!grouped) out[f.name].insert(code);
+                }
+            }
+        };
+        for (const auto& r : g.rules) walk_alts(r, r.alts);
+        return out;
+    }
+
+    // Two keys of one slot written on one node code: the node would hold one
+    // value under two meanings (NAME_VAR, an antiquote's name, once shared
+    // WHERE's slot, and a quoted fn's where clause read as an antiquote).
+    static void validate_shared_slots(const GrammarInfo& g, const std::string& path) {
+        auto car = key_carriers(g);
+        std::map<std::string, std::string> code_name;
+        for (const auto& n : g.nodes) code_name[std::to_string(n.code)] = n.name;
+        bool bad = false;
+        for (size_t i = 0; i < g.fields.size(); ++i)
+            for (size_t j = i + 1; j < g.fields.size(); ++j) {
+                const auto& a = g.fields[i]; const auto& b = g.fields[j];
+                if (!a.group.empty() || !b.group.empty() || a.code != b.code) continue;
+                for (int32_t c : car[a.name])
+                    if (car[b.name].count(c)) {
+                        std::fprintf(stderr, "peg_gen: %s: %s and %s share slot %d and meet on %s\n",
+                                     path.c_str(), a.name.c_str(), b.name.c_str(), a.code,
+                                     code_name[std::to_string(c)].c_str());
+                        bad = true;
+                    }
+            }
+        if (bad) std::exit(1);
+    }
+
+    // A %memo name that is no rule of the grammar memoizes nothing: refused.
+    static void validate_memo(const GrammarInfo& g, const std::string& path) {
+        for (const auto& m : g.memo) {
+            bool found = false;
+            for (const auto& r : g.rules) if (r.name == m) { found = true; break; }
+            if (found) continue;
+            std::fprintf(stderr, "peg_gen: %s: %%memo names '%s', which is no rule of this grammar\n",
+                         path.c_str(), m.c_str());
+            std::exit(1);
+        }
+    }
+
     static void validate_schema(const GrammarInfo& g, const std::string& path) {
         std::string errs;
         for (const auto& s : g.schemas) {
@@ -736,6 +892,7 @@ private:
     // later (macro arguments, ADR 0030 R0) can give its nodes their real lines.
     std::set<std::string> raw_caps_;
     std::string        cur_rule_group_; // current rule's group tag (empty = none)
+    std::string        cur_rule_name_;  // current rule (for generator errors)
     std::string        cur_fold_var_;   // name of the fold accumulator variable (for $0)
     std::string        fold_init_cap_;  // cap name to initialise the next fold REP from
 
@@ -832,17 +989,9 @@ private:
     //
     // Memoisation pays off for rules that (a) are called at the same pos
     // from multiple alternative contexts, and (b) do real recursive work.
-    static bool is_memoized(std::string_view rule) {
-        static constexpr std::string_view kMemo[] = {
-            "expr", "log_expr", "cmp_expr", "bitwise_expr",
-            "add_expr", "mul_expr", "cast_expr", "unary_expr",
-            "atom", "primary_expr",
-            "type_ref", "simple_type",
-            // `block_stmt` tries `match_stmt SEMI` before `stmt`, which
-            // reaches `match_stmt` again at the same position.
-            "match_stmt",
-        };
-        for (auto r : kMemo) if (r == rule) return true;
+    // The grammar's `%memo { … }` set (validate_memo: every name is a rule).
+    bool is_memoized(std::string_view rule) const {
+        for (const auto& r : g_.memo) if (r == rule) return true;
         return false;
     }
 
@@ -867,6 +1016,191 @@ private:
     }
 
     // A REP is in fold-mode when its body GROUP has at least one alt with $0 ($FOLD_CAPTURE).
+    // A rule with an alternative that cannot fail (every item OPT or REP of min 0)
+    // always succeeds, so a null result from it is a match (peg_gen_logos
+    // rule_is_nullable; e.g. an `if` with no `else`). A lookahead is zero-width
+    // but CAN fail: `implied_self_type <- &COMMA … / &RPAREN …` is not one.
+    static bool alt_is_nullable(const Item::Alt& a) {
+        for (const auto& it : a.seq) {
+            const bool n = it.kind == int32_t(ast::OPT)
+                        || (it.kind == int32_t(ast::REP) && it.min == 0);
+            if (!n) return false;
+        }
+        return true;
+    }
+    // ── FIRST-token prediction ──────────────────────────────────────────────
+    // For each alternative, the set of token kinds its first consumed token can
+    // have. An alternative whose set is known and excludes the next token cannot
+    // match there, so it is skipped by one test instead of being tried: no lexing
+    // past its first token, no AST nodes built and dropped in the arena.
+    //
+    // `transparent`: the item may succeed without constraining the next token
+    // (OPT, REP min 0, a negative lookahead, a rule that may match empty); the
+    // sequence's set then includes the next item's. `any`: unknown (a source
+    // literal, a raw group, an embed); no guard. A positive lookahead constrains
+    // like its body. Over-approximating either flag only drops a guard.
+    struct FirstSet {
+        std::vector<bool> bits;
+        bool any = false;
+        bool transparent = false;
+        void add(const FirstSet& o) {
+            any = any || o.any;
+            if (bits.size() < o.bits.size()) bits.resize(o.bits.size());
+            for (size_t i = 0; i < o.bits.size(); ++i) if (o.bits[i]) bits[i] = true;
+        }
+        bool operator==(const FirstSet&) const = default;
+    };
+    std::map<std::string, int, std::less<>> tok_index_;   // token name → TK value
+    std::map<std::string, FirstSet, std::less<>> rule_first_;
+    bool first_done_ = false;
+
+    FirstSet tok_first(std::initializer_list<std::string_view> names) const {
+        FirstSet f;
+        for (auto n : names) {
+            auto it = tok_index_.find(n);
+            if (it == tok_index_.end()) continue;
+            if (f.bits.size() <= size_t(it->second)) f.bits.resize(it->second + 1);
+            f.bits[it->second] = true;
+        }
+        return f;
+    }
+    FirstSet first_seq(const std::vector<Item>& seq) const {
+        FirstSet r;
+        for (const auto& it : seq) {
+            FirstSet f = first_item(it);
+            r.add(f);
+            if (!f.transparent) return r;
+        }
+        r.transparent = true;
+        return r;
+    }
+    FirstSet first_item(const Item& it) const {
+        FirstSet any; any.any = true;
+        switch (it.kind) {
+        case int32_t(ast::TOKEN_REF): {
+            if (it.name == "GT_TYPE") return tok_first({"GT", "SHR", "GE", "SHR_EQ"});
+            if (it.name == "LT_TYPE") return tok_first({"LT", "SHL"});
+            if (it.name.rfind("RAW_GROUP_", 0) == 0) return any;
+            if (it.name == "IDENT_ANY") {
+                FirstSet f = tok_first({"IDENT"});
+                for (const auto& t : g_.tokens) {
+                    std::string pat = std::string(unquote(t.pattern));
+                    if (pat.size() < 2) continue;
+                    if (!std::all_of(pat.begin(), pat.end(), [](char ch) {
+                            return std::isalnum(static_cast<unsigned char>(ch)) || ch == '_'; }))
+                        continue;
+                    f.add(tok_first({t.name}));
+                }
+                return f;
+            }
+            if (!tok_index_.count(it.name)) return any;
+            return tok_first({it.name});
+        }
+        case int32_t(ast::RULE_REF): {
+            if (!it.grammar_alias.empty()) return any;
+            auto f = rule_first_.find(it.name);
+            return f == rule_first_.end() ? any : f->second;
+        }
+        case int32_t(ast::OPT): {
+            FirstSet f = it.sub_items.empty() ? any : first_item(it.sub_items[0]);
+            f.transparent = true;
+            return f;
+        }
+        case int32_t(ast::REP): {
+            FirstSet f = it.sub_items.empty() ? any : first_item(it.sub_items[0]);
+            if (it.min == 0) f.transparent = true;
+            return f;
+        }
+        case int32_t(ast::GROUP): {
+            FirstSet f;
+            for (const auto& sa : it.sub_alts) {
+                FirstSet a = first_seq(sa.seq);
+                f.add(a);
+                f.transparent = f.transparent || a.transparent;
+            }
+            return f;
+        }
+        case int32_t(ast::LOOKAHEAD):
+            return it.sub_items.empty() ? any : first_item(it.sub_items[0]);
+        case int32_t(ast::NEG_AHEAD): {
+            // Zero-width; but a body that reads the source directly (a literal)
+            // must see pos_ as it is, so an added peek would change it: no guard.
+            FirstSet f;
+            if (it.sub_items.empty() || first_item(it.sub_items[0]).any) f.any = true;
+            f.transparent = true;
+            return f;
+        }
+        default:
+            any.transparent = true;
+            return any;
+        }
+    }
+    // Rule sets by fixpoint from empty (monotone: sets and flags only grow).
+    void compute_first() {
+        if (first_done_) return;
+        first_done_ = true;
+        int idx = 2;   // Eof = 0, Invalid = 1 (emit_header's enum)
+        for (const auto& t : g_.tokens)
+            if (t.kind != int32_t(ast::TOKEN_SKIP)) tok_index_.emplace(t.name, idx++);
+        for (const auto& r : g_.rules) rule_first_[r.name] = FirstSet{};
+        for (bool changed = true; changed;) {
+            changed = false;
+            for (const auto& r : g_.rules) {
+                FirstSet f;
+                for (const auto& a : r.alts) {
+                    FirstSet x = first_seq(a.seq);
+                    f.add(x);
+                    f.transparent = f.transparent || x.transparent;
+                }
+                FirstSet& cur = rule_first_[r.name];
+                f.bits.resize(std::max(f.bits.size(), cur.bits.size()));
+                cur.bits.resize(f.bits.size());
+                if (!(f == cur)) { cur = std::move(f); changed = true; }
+            }
+        }
+    }
+    // The guard for an alternative: skip to `fail` unless the next token can
+    // start it. Nothing when the set is unknown or the alternative may match
+    // without consuming a token.
+    void emit_first_guard(CodeWriter& w, const std::vector<Item>& seq, const std::string& fail) {
+        if (g_.tokens.empty()) return;
+        compute_first();
+        const FirstSet f = first_seq(seq);
+        if (f.any || f.transparent) return;
+        std::vector<int> ks;
+        for (size_t i = 0; i < f.bits.size(); ++i) if (f.bits[i]) ks.push_back(int(i));
+        if (ks.empty()) return;   // cannot match at all; leave it to the items
+        std::vector<std::string> by_value(tok_index_.size() + 2);
+        for (const auto& [n, v] : tok_index_) by_value[v] = safe_tok_name(n);
+        if (ks.size() <= 4) {
+            std::string cond;
+            for (int k : ks) cond += std::format("{}k_ != TK::{}", cond.empty() ? "" : " && ", by_value[k]);
+            w.fmt("{{ const TK k_ = {}; if ({}) goto {}; }}", peek_kind_expr(), cond, fail);
+            return;
+        }
+        const size_t words = (tok_index_.size() + 2 + 63) / 64;
+        std::vector<uint64_t> m(words, 0);
+        for (int k : ks) m[size_t(k) / 64] |= uint64_t(1) << (k % 64);
+        std::string init;
+        for (size_t i = 0; i < words; ++i) init += std::format("{}0x{:x}ull", i ? ", " : "", m[i]);
+        w.line("{");
+        w.fmt("    static constexpr uint64_t m_[{}] = {{{}}};", words, init);
+        w.fmt("    const unsigned k_ = unsigned({});", peek_kind_expr());
+        w.fmt("    if (!((m_[k_ >> 6] >> (k_ & 63)) & 1)) goto {};", fail);
+        w.line("}");
+    }
+
+    std::string peek_kind_expr() const { return g_.value_mode ? "peek_kind_()" : "peek_token().kind"; }
+
+    bool rule_is_nullable(std::string_view name) const {
+        for (const auto& r : g_.rules) {
+            if (r.name != name) continue;
+            for (const auto& a : r.alts) if (alt_is_nullable(a)) return true;
+            return false;
+        }
+        return false;
+    }
+
     static bool rep_is_fold(const Item& rep) {
         if (rep.sub_items.empty()) return false;
         const auto& body = rep.sub_items[0];
@@ -875,6 +1209,388 @@ private:
                 if (sa.action && action_has_fold_capture(*sa.action)) return true;
         }
         return false;
+    }
+
+    // The DFA lexer: every token of the grammar in one DFA over byte classes
+    // (lexer_dfa.hpp). Regexes mean what they say; the longest match wins, a literal
+    // beats a regex at equal length, then the earlier declaration. Value mode has no
+    // token cache (re-scanning after a backtrack is cheaper than keeping one cell per
+    // input byte): its lex_one IS the scan. The AST mode (`%meta lexer: "dfa"`) keeps
+    // its cache in lex_one and gets only lex_one_raw from here.
+    void emit_dfa_lexer(CodeWriter& w) {
+        std::vector<DfaToken> toks;
+        int value = 2;   // Eof = 0, Invalid = 1
+        for (const auto& t : g_.tokens) {
+            DfaToken d;
+            const bool skip = t.kind == int32_t(ast::TOKEN_SKIP);
+            const bool quoted = t.pattern.size() >= 2 && t.pattern.front() == '"';
+            d.literal = t.kind == int32_t(ast::TOKEN_LITERAL) || (skip && quoted);
+            d.pattern = d.literal ? std::string(lit_text(t.pattern)) : std::string(regex_inner(t.pattern));
+            d.value = skip ? -2 : value++;
+            toks.push_back(std::move(d));
+        }
+        Dfa dfa;
+        std::string err;
+        if (!build_dfa(toks, dfa, err)) {
+            if (g_.value_mode) value_error("%tokens: " + err);
+            refuse("%tokens (lexer: \"dfa\"): " + err);
+        }
+        const size_t C = size_t(dfa.classes);
+        auto table = [&](const char* type, const char* name, size_t n, auto at) {
+            w.fmt("static constexpr {} {}[{}] = {{", type, name, n);
+            std::string row;
+            for (size_t i = 0; i < n; ++i) {
+                row += std::to_string(at(i)) + ",";
+                if (row.size() > 100) { w.line("    " + row); row.clear(); }
+            }
+            if (!row.empty()) w.line("    " + row);
+            w.line("};");
+        };
+        w.fmt("// The %tokens automaton: {} states, {} byte classes.", dfa.states(), C);
+        w.line("namespace {");
+        table("uint8_t", "kLexClass", 256, [&](size_t i) { return int(dfa.cls[i]); });
+        table(dfa.states() < 65536 ? "uint16_t" : "uint32_t", "kLexNext", dfa.next.size(), [&](size_t i) { return dfa.next[i]; });
+        table("int16_t", "kLexAccept", dfa.states(), [&](size_t i) { return dfa.accept[i]; });
+        // Per state: bit 0, the accepted token is lazy (stop); bit 1, it can hold a newline.
+        table("uint8_t", "kLexFlags", dfa.states(), [&](size_t i) { return int(dfa.stop[i]) | int(dfa.newline[i]) << 1; });
+        w.line("} // namespace");
+        w.line();
+        if (g_.value_mode) {
+            w.fmt("{0}::Token {0}::lex_one() {{ return lex_one_raw(); }}", parser_class_);
+            w.line();
+        }
+        w.fmt("{0}::Token {0}::lex_one_raw() {{", parser_class_);
+        w.indent();
+        w.line("const char* d = source_.data();");
+        w.line("const size_t n = source_.size();");
+        w.line("for (;;) {");
+        w.indent();
+        w.line("if (pos_ >= n) return {TK::Eof, source_.substr(n), line_};");
+        w.line("size_t p = pos_, end = 0;");
+        w.line("int acc = -1;");
+        w.line("unsigned flags = 0;");
+        w.line("uint32_t s = 1;");
+        w.line("while (p < n) {");
+        w.fmt("    s = kLexNext[s * {} + kLexClass[static_cast<uint8_t>(d[p])]];", C);
+        w.line("    if (s == 0) break;");
+        w.line("    ++p;");
+        w.line("    if (kLexAccept[s] != -1) { acc = kLexAccept[s]; end = p; flags = kLexFlags[s]; if (flags & 1) break; }");
+        w.line("}");
+        w.line("const size_t start = pos_;");
+        w.line("const uint32_t start_line = line_;");
+        w.line("if (acc == -1) {   // no token here: surface one byte to the parser");
+        w.line("    if (d[pos_++] == '\\n') ++line_;");
+        w.line("    return {TK::Invalid, source_.substr(start, 1), start_line};");
+        w.line("}");
+        w.line("if (flags & 2) for (size_t q = start; q < end; ++q) line_ += d[q] == '\\n';");
+        w.line("pos_ = end;");
+        w.line("if (acc == -2) continue;   // %skip");
+        w.line("return {static_cast<TK>(acc), source_.substr(start, end - start), start_line};");
+        w.dedent();
+        w.line("}");
+        w.dedent();
+        w.line("}");
+        w.line();
+    }
+
+    // ── Value mode (`%meta mode: "value"`) ───────────────────────────────────
+    // Rules return typed C++ values (as rust-peg's `rule r() -> T = … { code }`):
+    // no Writ document, no strings interned, nothing built for an alternative that
+    // fails. `rule -> T <- items => { C++ }`: the block is a function body returning
+    // std::optional<T> (`return std::nullopt;` fails the alternative). A rule
+    // without `-> T` is a recognizer (`Unit`); its block returns bool. A capture
+    // `$N` has the item's type:
+    //   TOKEN / "literal"          std::string_view (the text)
+    //   rule                       the rule's type
+    //   x?                         std::optional<type of x>
+    //   x* / x+                    std::vector<type of x>
+    //   ( a / b )                  the common type of single-item alternatives, else Unit
+    //   &x / !x                    Unit
+    // Lexer, FIRST guards and error positions (furthest_*) are the AST mode's.
+
+    std::string rule_vtype(std::string_view name) const {
+        for (const auto& r : g_.rules)
+            if (r.name == name) return r.rtype.empty() ? std::string("Unit") : r.rtype;
+        return "Unit";
+    }
+    std::string vtype(const Item& it) const {
+        switch (it.kind) {
+        case int32_t(ast::TOKEN_REF):
+        case int32_t(ast::LITERAL):   return "std::string_view";
+        case int32_t(ast::RULE_REF):  return rule_vtype(it.name);
+        case int32_t(ast::OPT):       return "std::optional<" + vtype(it.sub_items[0]) + ">";
+        case int32_t(ast::REP):       return "std::vector<" + vtype(it.sub_items[0]) + ">";
+        case int32_t(ast::GROUP):     return group_vtype(it);
+        default:                      return "Unit";
+        }
+    }
+    // A group of single-item, action-less alternatives of one type has that type.
+    std::string group_vtype(const Item& it) const {
+        std::string t;
+        for (const auto& sa : it.sub_alts) {
+            if (sa.seq.size() != 1 || sa.code) return "Unit";
+            std::string x = vtype(sa.seq[0]);
+            if (!t.empty() && t != x) return "Unit";
+            t = x;
+        }
+        return t.empty() ? "Unit" : t;
+    }
+
+    [[noreturn]] void value_error(const std::string& msg) const {
+        std::fprintf(stderr, "peg_gen: %s (value mode): %s\n", g_.name.c_str(), msg.c_str());
+        std::exit(1);
+    }
+    // What value mode refuses, checked before anything is written.
+    void validate_value() {
+        if (g_.schema_mode()) value_error("%schema is the AST mode's");
+        if (!g_.memo.empty()) value_error("%memo is not supported");
+        if (g_.arena_ext)     value_error("`arena: external` is the AST mode's");
+        if (is_template())    value_error("a template grammar (raw-text token) is the AST mode's");
+        compute_first();
+        std::function<void(const Item&, const std::string&)> item = [&](const Item& it, const std::string& where) {
+            if (it.kind == int32_t(ast::RULE_REF) && !it.grammar_alias.empty())
+                value_error(where + ": a cross-grammar embed is the AST mode's");
+            if (it.kind == int32_t(ast::REP) && first_item(it.sub_items[0]).transparent)
+                value_error(where + ": the body of a repetition can match empty");
+            for (const auto& s : it.sub_items) item(s, where);
+            for (const auto& sa : it.sub_alts) {
+                if (sa.code) value_error(where + ": an action inside a group; make the group a rule");
+                for (const auto& s : sa.seq) item(s, where);
+            }
+        };
+        for (const auto& r : g_.rules)
+            for (size_t i = 0; i < r.alts.size(); ++i) {
+                const auto& a = r.alts[i];
+                const std::string where = std::format("rule {} alternative {}", r.name, i + 1);
+                if (a.action) value_error(where + ": a `{ FIELD: … }` action is the AST mode's");
+                if (!r.rtype.empty() && !a.code && a.seq.size() != 1)
+                    value_error(where + ": a typed rule's alternative of several items needs an action");
+                for (const auto& it : a.seq) item(it, where);
+            }
+    }
+
+    // `$N` → `vN`, outside string and character literals; N checked against the sequence.
+    std::string subst_captures(const std::string& code, size_t n, const std::string& where) const {
+        std::string out;
+        for (size_t i = 0; i < code.size(); ++i) {
+            char c = code[i];
+            if (c == '"' || c == '\'') {
+                size_t j = i + 1;
+                while (j < code.size() && code[j] != c) { if (code[j] == '\\') ++j; ++j; }
+                out.append(code, i, j + 1 - i);
+                i = j;
+                continue;
+            }
+            if (c == '$' && i + 1 < code.size() && std::isdigit(static_cast<unsigned char>(code[i + 1]))) {
+                size_t j = i + 1, k = 0;
+                while (j < code.size() && std::isdigit(static_cast<unsigned char>(code[j]))) k = k * 10 + size_t(code[j++] - '0');
+                if (k == 0 || k > n) value_error(std::format("{}: ${} — the sequence has {} item(s)", where, k, n));
+                out += "v" + std::to_string(k);
+                i = j - 1;
+                continue;
+            }
+            out += c;
+        }
+        return out;
+    }
+
+    // Match one item; on success `var` (of vtype(it)) is declared, else goto `fail`.
+    void emit_vitem(CodeWriter& w, const Item& it, const std::string& var, const std::string& fail) {
+        switch (it.kind) {
+        case int32_t(ast::TOKEN_REF):
+            if (it.name == "GT_TYPE") {
+                w.fmt("if (!try_token_gt()) goto {};", fail);
+                w.fmt("[[maybe_unused]] std::string_view {} = \">\";", var);
+            } else if (it.name == "LT_TYPE") {
+                w.fmt("if (!try_token_lt()) goto {};", fail);
+                w.fmt("[[maybe_unused]] std::string_view {} = \"<\";", var);
+            } else if (it.name.rfind("RAW_GROUP_", 0) == 0) {
+                const char* fn = it.name == "RAW_GROUP_PAREN"   ? "try_raw_group_paren"
+                               : it.name == "RAW_GROUP_BRACKET" ? "try_raw_group_bracket" : "try_raw_group_brace";
+                w.fmt("std::string_view {};", var);
+                w.fmt("if (!{}({})) goto {};", fn, var, fail);
+            } else if (it.name == "IDENT_ANY") {
+                w.fmt("if (!is_soft_ident(peek_kind_())) goto {};", fail);
+                w.fmt("[[maybe_unused]] std::string_view {} = take_();", var);
+            } else {
+                w.fmt("if (peek_kind_() != TK::{}) goto {};", safe_tok_name(it.name), fail);
+                w.fmt("[[maybe_unused]] std::string_view {} = take_();", var);
+            }
+            return;
+        case int32_t(ast::LITERAL): {
+            const size_t n = it.name.size();
+            w.fmt("if (pos_ + {0} > source_.size() || source_.substr(pos_, {0}) != \"{1}\") goto {2};", n, it.name, fail);
+            w.fmt("[[maybe_unused]] std::string_view {} = source_.substr(pos_, {});", var, n);
+            w.fmt("pos_ += {};", n);
+            return;
+        }
+        case int32_t(ast::RULE_REF):
+            w.fmt("auto {0}_o = rule_{1}();", var, it.name);
+            w.fmt("if (!{}_o) goto {};", var, fail);
+            w.fmt("[[maybe_unused]] auto {0} = std::move(*{0}_o);", var);
+            return;
+        case int32_t(ast::OPT): {
+            const std::string id = fresh(), m = "m" + id + "_", f = "of" + id, d = "od" + id;
+            w.fmt("{} {};", vtype(it), var);
+            w.line("{");
+            w.indent();
+            w.fmt("const Mark {} = mark_();", m);
+            w.line("{");
+            w.indent();
+            emit_vitem(w, it.sub_items[0], "t" + id, f);
+            w.fmt("{} = std::move(t{});", var, id);
+            w.fmt("goto {};", d);
+            w.dedent();
+            w.line("}");
+            w.fmt("{}: reset_({});", f, m);
+            w.dedent();
+            w.line("}");
+            w.fmt("{}: ;", d);
+            return;
+        }
+        case int32_t(ast::REP): {
+            const std::string id = fresh(), m = "m" + id + "_", f = "rf" + id;
+            w.fmt("{} {};", vtype(it), var);
+            w.line("for (;;) {");
+            w.indent();
+            if (it.max > 0) w.fmt("if ({}.size() >= {}) break;", var, it.max);
+            w.fmt("const Mark {} = mark_();", m);
+            w.line("{");
+            w.indent();
+            emit_vitem(w, it.sub_items[0], "t" + id, f);
+            w.fmt("{}.push_back(std::move(t{}));", var, id);
+            w.line("continue;");
+            w.dedent();
+            w.line("}");
+            w.fmt("{}: reset_({});", f, m);
+            w.line("break;");
+            w.dedent();
+            w.line("}");
+            if (it.min > 0) w.fmt("if ({}.size() < {}) goto {};", var, it.min, fail);
+            return;
+        }
+        case int32_t(ast::GROUP): {
+            const std::string id = fresh(), m = "m" + id + "_", d = "gd" + id, t = group_vtype(it);
+            const bool unit = t == "Unit";
+            w.fmt("std::optional<{}> {}_o;", t, var);
+            w.line("{");
+            w.indent();
+            w.fmt("const Mark {} = mark_();", m);
+            for (size_t gi = 0; gi < it.sub_alts.size(); ++gi) {
+                const auto& sa = it.sub_alts[gi];
+                const std::string gf = std::format("gf{}_{}", id, gi);
+                w.fmt("// Group alt {}: {}", gi + 1, peg_text(sa));
+                w.line("{");
+                w.indent();
+                emit_first_guard(w, sa.seq, gf);
+                w.line("{");
+                w.indent();
+                for (size_t si = 0; si < sa.seq.size(); ++si)
+                    emit_vitem(w, sa.seq[si], std::format("g{}_{}_{}", id, gi, si + 1), gf);
+                if (unit) w.fmt("{}_o = Unit{{}};", var);
+                else      w.fmt("{}_o = std::move(g{}_{}_1);", var, id, gi);
+                w.fmt("goto {};", d);
+                w.dedent();
+                w.line("}");
+                w.fmt("{}: reset_({});", gf, m);
+                w.dedent();
+                w.line("}");
+            }
+            w.fmt("goto {};", fail);
+            w.dedent();
+            w.line("}");
+            w.fmt("{}: ;", d);
+            w.fmt("[[maybe_unused]] {0} {1} = std::move(*{1}_o);", t, var);
+            return;
+        }
+        case int32_t(ast::LOOKAHEAD): {
+            const std::string id = fresh(), m = "m" + id + "_", f = "lf" + id, d = "ld" + id;
+            w.line("{");
+            w.indent();
+            w.fmt("const Mark {} = mark_();", m);
+            w.line("{");
+            w.indent();
+            emit_vitem(w, it.sub_items[0], "t" + id, f);
+            w.fmt("reset_({});", m);
+            w.fmt("goto {};", d);
+            w.dedent();
+            w.line("}");
+            w.fmt("{}: reset_({});", f, m);
+            w.fmt("goto {};", fail);
+            w.dedent();
+            w.line("}");
+            w.fmt("{}: ;", d);
+            w.fmt("[[maybe_unused]] Unit {}{{}};", var);
+            return;
+        }
+        case int32_t(ast::NEG_AHEAD): {
+            const std::string id = fresh(), m = "m" + id + "_", f = "nf" + id;
+            w.line("{");
+            w.indent();
+            w.fmt("const Mark {} = mark_();", m);
+            w.line("{");
+            w.indent();
+            emit_vitem(w, it.sub_items[0], "t" + id, f);
+            w.fmt("reset_({});", m);
+            w.fmt("goto {};", fail);
+            w.dedent();
+            w.line("}");
+            w.fmt("{}: reset_({});", f, m);
+            w.dedent();
+            w.line("}");
+            w.fmt("[[maybe_unused]] Unit {}{{}};", var);
+            return;
+        }
+        default:
+            value_error(std::format("an item of kind {} is not supported", it.kind));
+        }
+    }
+
+    void emit_vrule(CodeWriter& w, const Rule& r) {
+        lc_ = 0;
+        const std::string T = r.rtype.empty() ? "Unit" : r.rtype;
+        w.fmt("auto {}::rule_{}() -> std::optional<{}> {{", parser_class_, r.name, T);
+        w.indent();
+        for (size_t i = 0; i < r.alts.size(); ++i) {
+            const auto& a = r.alts[i];
+            const std::string bt = std::format("bt_{}_{}", r.name, i);
+            w.fmt("// Alternative {}: {}", i + 1, peg_text(a));
+            w.line("{");
+            w.indent();
+            w.fmt("const Mark m{}_ = mark_();", i);
+            emit_first_guard(w, a.seq, bt);
+            w.line("{");
+            w.indent();
+            for (size_t k = 0; k < a.seq.size(); ++k)
+                emit_vitem(w, a.seq[k], "v" + std::to_string(k + 1), bt);
+            if (a.code) {
+                const std::string where = std::format("rule {} alternative {}", r.name, i + 1);
+                const std::string body = subst_captures(*a.code, a.seq.size(), where);
+                w.fmt("// action, grammar line {}", a.code_line);
+                if (r.rtype.empty()) {
+                    w.line("if ([&]() -> bool {");
+                    w.raw(body);
+                    w.line("return true; }()) return Unit{};");
+                } else {
+                    w.fmt("if (auto r_ = [&]() -> std::optional<{}> {{", T);
+                    w.raw(body);
+                    w.line("}()) return r_;");
+                }
+            } else if (r.rtype.empty()) {
+                w.line("return Unit{};");
+            } else {
+                w.line("return std::move(v1);");
+            }
+            w.dedent();
+            w.line("}");
+            w.fmt("[[maybe_unused]] {}: reset_(m{}_);", bt, i);
+            w.dedent();
+            w.line("}");
+        }
+        w.line("return std::nullopt;");
+        w.dedent();
+        w.line("}");
+        w.line();
     }
 
     // ── Header ──────────────────────────────────────────────────────────────
@@ -906,13 +1622,23 @@ private:
         w.line("#include <string_view>");
         w.line("#include <unordered_map>");
         w.line("#include <vector>");
+        w.line("#include <memory_resource>");
         w.line("#include <utility>");
+        if (g_.value_mode) { w.line("#include <cstdint>"); w.line("#include <optional>"); }
         if (g_.schema_mode()) w.line("#include <charconv>");   // %schema value decoders
         w.line("#include <logos/core/named_code.hpp>");
         w.line("#include <logos/writ/compat.hpp>");
+        w.line("#include <logos/writ/pooled.hpp>");
         for (const auto& imp : g_.imports)
             w.fmt("#include \"{}.hpp\"", imp.output);
         w.line();
+
+        // %header (value mode): the caller's types and helpers, at file scope.
+        if (g_.value_mode && !g_.header_code.empty()) {
+            w.line("// ── %header ─────────────────────────────────────────────────────────────");
+            w.raw(g_.header_code);
+            w.line();
+        }
 
         // Open namespace.
         w.fmt("namespace {} {{", g_.cxx_namespace);
@@ -985,17 +1711,33 @@ private:
         w.fmt("class {} {{", parser_class_);
         w.line("public:");
         w.indent();
-
+        if (g_.value_mode) {
+            w.line("struct Unit {};   // the value of a recognizer rule, a lookahead, a mixed group");
+            if (g_.state_type.empty())
+                w.fmt("explicit {}(std::string_view source);", parser_class_);
+            else {
+                w.fmt("{}(std::string_view source, {}& state);", parser_class_, g_.state_type);
+                w.fmt("{}& state;   // %meta state: the caller's, used by the actions", g_.state_type);
+            }
+            w.line();
+            for (const auto& e : g_.exports)
+                w.fmt("std::optional<{}> parse_{}();", rule_vtype(e), e);
+            w.line();
+        } else {
         // `arena: external` — the caller owns the Writ and the parser borrows it,
         // so an imported grammar's sub-parse composes straight into the outer
         // document. Otherwise the parser allocates and hands out its own.
         if (g_.arena_ext)
             w.fmt("{}(std::string_view source, logos::writ::WritCtr& doc);", parser_class_);
         else
-            w.fmt("explicit {}(std::string_view source);", parser_class_);
+            // `arena_initial`: the document's first chunk, from the thread's document pool
+            // (writ/pooled.hpp); the grammar's %meta value is the default.
+            w.fmt("explicit {}(std::string_view source, size_t arena_initial = {});", parser_class_,
+                  g_.arena_initial);
         w.line();
+        }
 
-        if (!g_.exports.empty()) {
+        if (!g_.value_mode && !g_.exports.empty()) {
             w.line("// Entry points for exported rules.");
             for (const auto& e : g_.exports)
                 if (g_.arena_ext)
@@ -1062,7 +1804,12 @@ private:
         w.indent();
 
         // Rule method declarations.
+        if (g_.value_mode) {
+            for (const auto& r : g_.rules)
+                w.fmt("std::optional<{}> rule_{}();", r.rtype.empty() ? "Unit" : r.rtype, r.name);
+        }
         for (const auto& r : g_.rules) {
+            if (g_.value_mode) break;
             w.fmt("logos::writ::AnyVal rule_{}();", r.name);
             if (is_memoized(r.name))
                 w.fmt("logos::writ::AnyVal rule_{}_impl();", r.name);
@@ -1090,13 +1837,7 @@ private:
         }
         for (const auto& r : g_.rules) {
             if (!is_memoized(r.name)) continue;
-            w.fmt("std::vector<MemoCell> memo_{}_;", r.name);
-        }
-        if (!g_.prec.empty()) {
-            w.line();
-            w.line("// Pratt expression parser (generated from %prec).");
-            w.line("logos::writ::AnyVal pratt_expr(int min_prec = 0);");
-            w.line("logos::writ::AnyVal pratt_atom();");
+            w.fmt("std::pmr::vector<MemoCell> memo_{}_;   // from the document pool (writ/pooled.hpp)", r.name);
         }
 
         w.line();
@@ -1119,8 +1860,12 @@ private:
                     if (!is_word) continue;
                     arms += " || k == TK::" + safe_tok_name(t.name);
                 }
-                w.line("static bool is_soft_ident(TK k) {");
-                w.fmt("    return k == TK::IDENT{};", arms);
+                // A grammar without an IDENT token (ADR 0062 R12: uid.peg) has
+                // only its word-like keywords, or none.
+                const bool has_ident = std::any_of(g_.tokens.begin(), g_.tokens.end(),
+                    [](const auto& t) { return t.name == "IDENT"; });
+                w.line("static bool is_soft_ident([[maybe_unused]] TK k) {");
+                w.fmt("    return {}{};", has_ident ? "k == TK::IDENT" : "false", arms);
                 w.line("}");
             }
             if (g_.schema_mode()) {
@@ -1164,7 +1909,10 @@ private:
             // Pos-indexed token cache cell: the scanned token plus the (pos,line)
             // it ends at. Lexing is a pure function of (pos, source), so caching
             // by entry pos lets every backtracking re-visit skip the re-scan.
-            w.line("struct TokCell { Token tok; size_t endpos; uint32_t endline; };");
+            // A template grammar also caches the lexer MODE after the token: mode at a
+            // pos is deterministic and every backtrack target was lexed before.
+            w.line(is_template() ? "struct TokCell { Token tok; size_t endpos; uint32_t endline; bool intag_after = false; };"
+                                 : "struct TokCell { Token tok; size_t endpos; uint32_t endline; };");
             w.line("Token lex_one();");
             w.line("Token lex_one_raw();");
             w.line("Token next_token();");
@@ -1172,7 +1920,7 @@ private:
             w.line("bool  try_token(TK kind);");
             w.line("Token expect_token(TK kind, std::string_view what);");
             if (grammar_uses_gt_type(g_))
-                w.line("bool  try_token_gt(); // GT_TYPE pseudo-token: also splits SHR (>>) into two GTs");
+                w.line("bool  try_token_gt(); // GT_TYPE pseudo-token: also splits `>>` / `>=` / `>>=` after their leading `>`");
             if (grammar_uses_lt_type(g_))
                 w.line("bool  try_token_lt(); // LT_TYPE pseudo-token: also splits SHL (<<) into two LTs");
             if (grammar_uses_raw_group(g_)) {
@@ -1183,9 +1931,24 @@ private:
         }
 
         w.line();
-        if (g_.arena_ext) w.line("logos::writ::WritCtr& doc_;   // borrowed (arena: external)");
+        if (g_.value_mode) {
+            w.line("// Backtracking: the lexer position, its lookahead and the line counters.");
+            w.line("struct Mark { size_t pos; bool have_la; Token la; uint32_t line, last_end; };");
+            w.line("Mark mark_() const { return {pos_, have_la_, la_, line_, last_end_}; }");
+            w.line("void reset_(const Mark& m) { pos_ = m.pos; have_la_ = m.have_la; la_ = m.la; line_ = m.line; last_end_ = m.last_end; }");
+            w.line("// The rules' token access, inline: the next token's kind, then its text when it matched.");
+            w.line("TK peek_kind_() { if (!have_la_) { la_ = lex_one_raw(); have_la_ = true; } return la_.kind; }");
+            w.line("std::string_view take_() {");
+            w.line("    have_la_ = false;");
+            w.line("    last_end_ = static_cast<uint32_t>(la_.text.data() + la_.text.size() - source_.data());");
+            w.line("    if (!furthest_.text.data() || la_.text.data() >= furthest_.text.data()) furthest_ = la_;");
+            w.line("    return la_.text;");
+            w.line("}");
+        }
+        else if (g_.arena_ext) w.line("logos::writ::WritCtr& doc_;   // borrowed (arena: external)");
         else              w.line("logos::writ::Writ doc_;");
         w.line("std::string_view         source_;");
+        if (!g_.arena_ext && !g_.value_mode) w.line("size_t                   arena_initial_;   // the document's first chunk (bytes)");
         w.line("size_t                   pos_ = 0;");
         w.line("uint32_t                 line_ = 1;  // current source line (1-based)");
         // SRC_SPAN inputs (ADR 0030 H0): the end offset of the last CONSUMED
@@ -1200,7 +1963,9 @@ private:
             // endpos == kTokNotLexed marks an unscanned slot. Backtrack-stable:
             // reset() never clears it, so re-visited positions hit the cache.
             w.line("static constexpr size_t kTokNotLexed = static_cast<size_t>(-1);");
-            w.line("std::vector<TokCell>     tbuf_;");
+            if (!g_.value_mode)
+                w.line("std::pmr::vector<TokCell> tbuf_;   // from the document pool (writ/pooled.hpp)");
+            if (is_template()) w.line("bool                     in_tag_ = false;   // template lexer mode: inside {{ }} / {% %}");
         }
 
         // NOTE: no sub-parser member fields. An embedded grammar is parsed by a
@@ -1243,10 +2008,9 @@ private:
         w.line();
 
         emit_lexer(w);
-        emit_embed_runtime(w);
+        if (!g_.value_mode) emit_embed_runtime(w);
         emit_public_entries(w);
         emit_rules(w);
-        if (!g_.prec.empty()) emit_pratt(w);
 
         w.fmt("}} // namespace {}", g_.cxx_namespace);
         w.line();
@@ -1266,11 +2030,22 @@ private:
         // next / peek / try / expect
         // Size the packrat memo vectors once: keys are byte offsets in
         // 0..source.size(), so one slot per offset covers every possible start.
-        if (g_.arena_ext)
+        // The memo and token buffers take the thread's document pool, as the document does:
+        // a warm parse allocates nothing from the system. Listed in declaration order.
+        std::string pooled_bufs;
+        for (const auto& r : g_.rules)
+            if (is_memoized(r.name)) pooled_bufs += std::format("memo_{}_(logos::writ::document_pool().resource()), ", r.name);
+        const std::string tbuf_init = ", tbuf_(logos::writ::document_pool().resource())";
+        if (g_.value_mode)
+            w.fmt("{0}::{0}(std::string_view source{2}) : {3}source_(source){1} {{", parser_class_, "",
+                  g_.state_type.empty() ? "" : std::format(", {}& state_", g_.state_type),
+                  g_.state_type.empty() ? "" : "state(state_), ");
+        else if (g_.arena_ext)
             w.fmt("{0}::{0}(std::string_view source, logos::writ::WritCtr& doc)"
-                  " : doc_(doc), source_(source) {{", parser_class_);
+                  " : {1}doc_(doc), source_(source){2} {{", parser_class_, pooled_bufs, tbuf_init);
         else
-            w.fmt("{0}::{0}(std::string_view source) : source_(source) {{", parser_class_);
+            w.fmt("{0}::{0}(std::string_view source, size_t arena_initial)"
+                  " : {1}source_(source), arena_initial_(arena_initial){2} {{", parser_class_, pooled_bufs, tbuf_init);
         w.indent();
         for (const auto& r : g_.rules) {
             if (!is_memoized(r.name)) continue;
@@ -1278,7 +2053,8 @@ private:
                   r.name);
         }
         // Token cache: one slot per byte offset, all initially unscanned.
-        w.line("tbuf_.assign(source.size() + 1, TokCell{Token{}, kTokNotLexed, 0});");
+        if (!g_.value_mode)
+            w.line("tbuf_.assign(source.size() + 1, TokCell{Token{}, kTokNotLexed, 0});");
         w.dedent();
         w.line("}");
         w.line();
@@ -1333,13 +2109,18 @@ private:
             w.line("next_token(); return true;");
             w.dedent();
             w.line("}");
-            w.line("if (t.kind == TK::SHR) {");
+            // rustc's `break_and_eat(Gt)`: a compound token that STARTS with `>`
+            // closes the list and leaves its rest as the next token, unglued:
+            // `>>` -> `>` `>`, `>=` -> `>` `=`, `>>=` -> `>` `>=`.
+            w.line("TK rest = t.kind == TK::SHR ? TK::GT : t.kind == TK::GE ? TK::ASSIGN");
+            w.line("        : t.kind == TK::SHR_EQ ? TK::GE : TK::Eof;");
+            w.line("if (rest != TK::Eof) {");
             w.indent();
             w.line("if (t.line > furthest_.line || (t.line == furthest_.line && t.text.data() >= furthest_.text.data()))");
             w.line("    furthest_ = t;");
             w.line("next_token();");
-            w.line("la_ = Token{TK::GT, t.text.substr(1, 1), t.line};");
-            w.line("last_end_ = static_cast<uint32_t>(t.text.data() + 1 - source_.data());  // half of `>>`");
+            w.line("la_ = Token{rest, t.text.substr(1), t.line};");
+            w.line("last_end_ = static_cast<uint32_t>(t.text.data() + 1 - source_.data());  // the leading `>`");
             w.line("have_la_ = true;");
             w.line("return true;");
             w.dedent();
@@ -1446,7 +2227,13 @@ private:
                 w.line("if (ic == '`') {");
                 w.indent();
                 w.line("size_t j = bpos + 1; uint32_t nl = 0;");
-                w.line("while (j < source_.size() && source_[j] != '`') { if (source_[j] == '\\n') ++nl; ++j; }");
+                // An escape inside the region (`\\{ \\} \\` \\\\`) is one char: an escaped
+                // backtick does not close it.
+                w.line("while (j < source_.size() && source_[j] != '`') {");
+                w.line("    if (source_[j] == '\\\\' && j + 1 < source_.size() && (source_[j + 1] == '{' || source_[j + 1] == '}' || source_[j + 1] == '`' || source_[j + 1] == '\\\\')) { j += 2; continue; }");
+                w.line("    if (source_[j] == '\\n') ++nl;");
+                w.line("    ++j;");
+                w.line("}");
                 w.line("if (j < source_.size()) {");
                 w.indent();
                 w.line("line_ += nl; pos_ = j + 1; have_la_ = false; continue;");
@@ -1507,6 +2294,8 @@ private:
         w.line("}");
         w.line();
 
+        if (g_.value_mode) { emit_dfa_lexer(w); return; }
+
         // lex_one — pos-indexed token cache wrapping the raw scanner. A hit
         // jumps pos_/line_ to the cached end and returns the token without
         // re-scanning (the dominant win under packrat backtracking).
@@ -1514,23 +2303,41 @@ private:
         w.indent();
         w.line("size_t k = pos_;");
         w.line("const TokCell& c = tbuf_[k];");
-        w.line("if (c.endpos != kTokNotLexed) { pos_ = c.endpos; line_ = c.endline; return c.tok; }");
-        w.line("Token t = lex_one_raw();");
-        w.line("tbuf_[k] = TokCell{t, pos_, line_};");
+        if (is_template()) {
+            w.line("if (c.endpos != kTokNotLexed) { pos_ = c.endpos; line_ = c.endline; in_tag_ = c.intag_after; return c.tok; }");
+            w.line("Token t = lex_one_raw();");
+            w.line("tbuf_[k] = TokCell{t, pos_, line_, in_tag_};");
+        } else {
+            w.line("if (c.endpos != kTokNotLexed) { pos_ = c.endpos; line_ = c.endline; return c.tok; }");
+            w.line("Token t = lex_one_raw();");
+            w.line("tbuf_[k] = TokCell{t, pos_, line_};");
+        }
         w.line("return t;");
         w.dedent();
         w.line("}");
         w.line();
 
         // lex_one_raw — the actual scanner.
+        if (g_.dfa_lexer) {
+            if (is_template()) refuse("%meta lexer: \"dfa\" does not drive a template grammar's two-mode lexer");
+            emit_dfa_lexer(w);
+            return;
+        }
         w.fmt("{0}::Token {0}::lex_one_raw() {{", parser_class_);
         w.indent();
+        if (is_template()) {
+            emit_template_scan(w);
+            w.dedent();
+            w.line("}");
+            w.line();
+            return;
+        }
 
         // Emit skip patterns first.
         w.line("// Skip whitespace and comments.");
         w.line("while (pos_ < source_.size()) {");
         w.indent();
-        w.line("char c = source_[pos_];");
+        w.line("[[maybe_unused]] char c = source_[pos_];   // unused when the grammar has no %skip");
         // Whitespace skip. This USED to be an exact string compare against
         // `/[ \t\n\r]+/`, so a grammar that spelled the same class in another
         // order (el.peg writes `[ \t\r\n]+`) silently got a parser that could
@@ -1808,6 +2615,119 @@ private:
                pat.find("[fd]") != std::string::npos;
     }
 
+    // ── Template lexer (ADR 0012 T1; mirrors peg_gen_logos emit_lex_one_template) ──
+    // A raw-text token `/[^X]+/` makes the grammar a TEMPLATE: a two-mode lexer.
+    // TEXT mode: a tag OPEN (a literal starting with X) or a raw-text run to the
+    // next open. TAG mode: whitespace skipped, then CLOSE literals (last byte `}`,
+    // back to TEXT), interior keywords/punctuation and IDENT.
+    static std::string_view lit_text(std::string_view p) {
+        if (p.size() >= 2 && p.front() == '"' && p.back() == '"') p = p.substr(1, p.size() - 2);
+        return p;
+    }
+    std::string raw_text_token() const {
+        for (const auto& t : g_.tokens) {
+            if (t.kind != int32_t(ast::TOKEN_REGEX)) continue;
+            std::string_view in = regex_inner(t.pattern);
+            if (in.size() == 5 && in.substr(0, 2) == "[^" && in.substr(3) == "]+") return t.name;
+        }
+        return {};
+    }
+    bool is_template() const { return !raw_text_token().empty(); }
+    char template_neg_char() const {
+        for (const auto& t : g_.tokens)
+            if (t.name == raw_text_token()) return regex_inner(t.pattern)[2];
+        return '{';
+    }
+    // Literal tokens, longest first (a stable order among equal lengths).
+    std::vector<std::pair<std::string, std::string>> literals_longest_first() const {
+        std::vector<std::pair<std::string, std::string>> out;
+        for (const auto& t : g_.tokens)
+            if (t.kind == int32_t(ast::TOKEN_LITERAL)) out.emplace_back(safe_tok_name(t.name), std::string(lit_text(t.pattern)));
+        std::stable_sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.second.size() > b.second.size(); });
+        return out;
+    }
+    void emit_template_literal(CodeWriter& w, const std::string& tk, const std::string& pat,
+                               const char* set_mode, bool trim_close) {
+        std::string cond;
+        for (size_t i = 0; i < pat.size(); ++i)
+            cond += std::format("{}cur_({}) == '{}'", i ? " && " : "", i, char_lit(pat[i]));
+        bool word = !pat.empty();
+        for (char ch : pat) if (!(std::isalnum(uint8_t(ch)) || ch == '_')) word = false;
+        if (word) cond += std::format(" && !(std::isalnum(uint8_t(cur_({0}))) || cur_({0}) == '_')", pat.size());
+        w.fmt("if ({}) {{", cond);
+        w.indent();
+        w.fmt("pos_ += {};", pat.size());
+        if (trim_close)   // `-}}` / `-%}`: the following run's leading whitespace belongs to this close
+            w.line("while (pos_ < source_.size()) { char tc = source_[pos_]; if (tc == ' ' || tc == '\\t' || tc == '\\r' || tc == '\\n') { if (tc == '\\n') ++line_; ++pos_; } else break; }");
+        if (set_mode) w.fmt("in_tag_ = {};", set_mode);
+        w.fmt("return {{TK::{}, source_.substr(start, {}), sl}};", tk, pat.size());
+        w.dedent();
+        w.line("}");
+    }
+    void emit_template_scan(CodeWriter& w) {
+        const char x = template_neg_char();
+        const auto lits = literals_longest_first();
+        auto is_open  = [&](const std::string& p) { return !p.empty() && p.front() == x; };
+        auto is_close = [&](const std::string& p) { return !p.empty() && p.back() == '}'; };
+        std::string ident;
+        for (const auto& t : g_.tokens)
+            if (t.kind == int32_t(ast::TOKEN_REGEX) && regex_inner(t.pattern) == "[a-zA-Z_][a-zA-Z0-9_]*") ident = safe_tok_name(t.name);
+        w.line("auto cur_ = [&](size_t i) -> char { return pos_ + i < source_.size() ? source_[pos_ + i] : '\\0'; };");
+        w.line("if (in_tag_) {");
+        w.indent();
+        w.line("while (pos_ < source_.size()) { char wc = source_[pos_]; if (wc == ' ' || wc == '\\t' || wc == '\\r' || wc == '\\n') { if (wc == '\\n') ++line_; ++pos_; } else break; }");
+        w.line("if (pos_ >= source_.size()) return {TK::Eof, source_.substr(pos_, 0), line_};");
+        w.line("size_t start = pos_; uint32_t sl = line_;");
+        for (const auto& [tk, pat] : lits) {
+            if (is_open(pat)) continue;
+            if (is_close(pat)) emit_template_literal(w, tk, pat, "false", pat.front() == '-');
+            else               emit_template_literal(w, tk, pat, nullptr, false);
+        }
+        if (!ident.empty()) {
+            w.line("if (std::isalpha(uint8_t(cur_(0))) || cur_(0) == '_') {");
+            w.line("    ++pos_;");
+            w.line("    while (pos_ < source_.size() && (std::isalnum(uint8_t(source_[pos_])) || source_[pos_] == '_')) ++pos_;");
+            w.fmt("    return {{TK::{}, source_.substr(start, pos_ - start), sl}};", ident);
+            w.line("}");
+        }
+        w.line("++pos_;");
+        w.line("return {TK::Invalid, source_.substr(start, 1), sl};");
+        w.dedent();
+        w.line("}");
+        w.line("if (pos_ >= source_.size()) return {TK::Eof, source_.substr(pos_, 0), line_};");
+        w.line("size_t start = pos_; uint32_t sl = line_;");
+        std::string stop;
+        bool trim_open = false;
+        std::string seen;
+        for (const auto& [tk, pat] : lits) {
+            if (!is_open(pat)) continue;
+            emit_template_literal(w, tk, pat, "true", false);
+            if (pat.back() == '-') trim_open = true;
+            if (pat.size() >= 2 && seen.find(pat[1]) == std::string::npos) {
+                seen += pat[1];
+                stop += std::format("{}cur_(1) == '{}'", stop.empty() ? "" : " || ", char_lit(pat[1]));
+            }
+        }
+        if (stop.empty()) stop = "false";
+        w.fmt("// RAW-TEXT run {} — bytes up to the next tag open. A backslash escape", raw_text_token());
+        w.line("// (`\\{`, `\\}`, `\\``, `\\\\`) is absorbed whole, so `\\{{` opens no tag; the");
+        w.line("// backslash stays in the slice (the render layer de-escapes it).");
+        w.line("auto esc_ = [](char e) { return e == '{' || e == '}' || e == '`' || e == '\\\\'; };");
+        w.line("if (cur_(0) == '\\\\' && esc_(cur_(1))) pos_ += 2; else { if (cur_(0) == '\\n') ++line_; ++pos_; }");
+        w.line("while (pos_ < source_.size()) {");
+        w.line("    if (cur_(0) == '\\\\' && esc_(cur_(1))) { pos_ += 2; continue; }");
+        w.fmt("    if (cur_(0) == '{}' && ({})) break;", char_lit(x), stop);
+        w.line("    if (cur_(0) == '\\n') ++line_;");
+        w.line("    ++pos_;");
+        w.line("}");
+        w.line("size_t tlen = pos_ - start;");
+        if (trim_open) {   // a run before `{%-` / `{{-` loses its trailing whitespace
+            w.line("if (pos_ + 2 < source_.size() && cur_(2) == '-')");
+            w.line("    while (tlen > 0) { char tw = source_[start + tlen - 1]; if (tw == ' ' || tw == '\\t' || tw == '\\r' || tw == '\\n') --tlen; else break; }");
+        }
+        w.fmt("return {{TK::{}, source_.substr(start, tlen), sl}};", safe_tok_name(raw_text_token()));
+    }
+
     // Emit suffix matching for integer tokens.
     // Supports Rust-style suffixes (i8/i16/i32/i64/u8/u16/u32/u64/usize/isize)
     // plus older C-style suffixes kept for backwards compatibility.
@@ -1958,14 +2878,17 @@ private:
 
                 if (!float_tok.empty()) {
                     // Longest-match: decimal-only → if next is '.' followed by digit, it's a float.
-                    // But NOT if the token started right after a '.': that's a tuple index (t.1.0).
+                    // But NOT if the token started right after a lone '.': that's a tuple index
+                    // (t.1.0); after `..` it is a range bound (`0.0..1.5`).
+                    w.line("const bool tuple_index = start > 0 && source_[start - 1] == '.' &&");
+                    w.line("    !(start > 1 && source_[start - 2] == '.');");
                     if (hex || bin || oct) {
                         w.line("if (base == 10 && pos_ < source_.size() && source_[pos_] == '.'");
                     } else {
                         w.line("if (pos_ < source_.size() && source_[pos_] == '.'");
                     }
                     w.line("    && pos_+1 < source_.size() && std::isdigit(source_[pos_+1])");
-                    w.line("    && !(start > 0 && source_[start - 1] == '.')) {");
+                    w.line("    && !tuple_index) {");
                     w.indent();
                     w.line("++pos_; // consume '.'");
                     w.line("while (pos_ < source_.size() && (std::isdigit(source_[pos_]) || source_[pos_] == '_')) ++pos_;");
@@ -1987,6 +2910,19 @@ private:
                     w.fmt("return {{TK::{}, source_.substr(start, pos_ - start), start_line_}};", float_tok);
                     w.dedent();
                     w.line("}");
+                    // A FLOAT whose fraction is optional (`\.([0-9]...)?`) takes a trailing '.' as
+                    // rustc's lexer: `3.` is a float unless a '.' (`3..4`) or an identifier start
+                    // (`3.max(4)`, `3.e5`) follows.
+                    if (float_pat.find("\\.([0-9]") != std::string_view::npos) {
+                        w.line(hex || bin || oct
+                                   ? "if (base == 10 && pos_ < source_.size() && source_[pos_] == '.' && !tuple_index"
+                                   : "if (pos_ < source_.size() && source_[pos_] == '.' && !tuple_index");
+                        w.line("    && !(pos_+1 < source_.size() && (source_[pos_+1] == '.' || source_[pos_+1] == '_' ||");
+                        w.line("                                    std::isalpha((unsigned char)source_[pos_+1])))) {");
+                        w.line("    ++pos_;");
+                        w.fmt("    return {{TK::{}, source_.substr(start, pos_ - start), start_line_}};", float_tok);
+                        w.line("}");
+                    }
                     // Bare-mantissa exponent FLOAT (no decimal point): `5e9`,
                     // `5e-11`, `2E+3` → FLOAT. Only base-10 decimal integers
                     // upgrade; requires `e`/`E` then (optional sign and) a digit.
@@ -2128,11 +3064,20 @@ private:
                 w.line(R"(if (c == '"') {)");
                 w.indent();
                 w.line("++pos_;");
-                // B-lx-05: bound the unterminated-string scan to a single
-                // line so the diagnostic doesn't span the rest of the file.
-                w.line(R"(while (pos_ < source_.size() && source_[pos_] != '"' && source_[pos_] != '\n') {)");
-                w.line(R"(    if (source_[pos_] == '\\' && pos_+1 < source_.size() && source_[pos_+1] != '\n') ++pos_;)");
-                w.line("    ++pos_;");
+                // A string may span lines (a newline is a character of it, and
+                // `\<newline>` a continuation the consumer strips). B-lx-05: an
+                // UNTERMINATED one still ends at its first newline, so the
+                // diagnostic does not span the rest of the file.
+                w.line("{");
+                w.line("    const size_t body = pos_;");
+                w.line("    size_t nl = std::string_view::npos; uint32_t nls = 0;");
+                w.line(R"(    while (pos_ < source_.size() && source_[pos_] != '"') {)");
+                w.line(R"(        if (source_[pos_] == '\\' && pos_+1 < source_.size()) { if (source_[pos_+1] == '\n') { if (nl == std::string_view::npos) nl = pos_+1; ++nls; } ++pos_; })");
+                w.line(R"(        else if (source_[pos_] == '\n') { if (nl == std::string_view::npos) nl = pos_; ++nls; })");
+                w.line("        ++pos_;");
+                w.line("    }");
+                w.line(R"(    if (pos_ >= source_.size() && nl != std::string_view::npos) { pos_ = nl; nls = 0; })");
+                w.line("    (void)body; line_ += nls;");
                 w.line("}");
                 w.line(R"(if (pos_ < source_.size() && source_[pos_] == '"') ++pos_;)");
                 w.fmt("return {{TK::{}, source_.substr(start, pos_ - start), start_line_}};", safe_tok_name(t.name));
@@ -2260,8 +3205,36 @@ private:
                 w.dedent();
                 w.line("}");
             }
+            // A character class repeated: /[a-fA-F0-9_]+/, /[^,]+/ (ranges and single
+            // characters, no escapes). ADR 0062 R12: hex runs of UID payloads.
+            else if (pat.size() >= 4 && pat.front() == '[' && pat.ends_with("]+") &&
+                     pat.find_first_of("\\]", 1) == pat.size() - 2) {
+                const bool neg = pat[1] == '^';
+                const std::string cls(pat.substr(neg ? 2 : 1, pat.size() - (neg ? 4 : 3)));
+                std::string test;
+                for (size_t i = 0; i < cls.size(); i++) {
+                    if (!test.empty()) test += " || ";
+                    if (i + 2 < cls.size() && cls[i + 1] == '-') {
+                        test += std::format("(ch >= {} && ch <= {})", int(cls[i]), int(cls[i + 2]));
+                        i += 2;
+                    } else {
+                        test += std::format("ch == {}", int(cls[i]));
+                    }
+                }
+                if (test.empty()) test = "false";
+                w.fmt("// {} = /{}/", t.name, pat);
+                w.fmt("auto in_{} = [](char ch) {{ return {}({}); }};", safe_tok_name(t.name), neg ? "!" : "", test);
+                w.fmt("if (in_{}(c)) {{", safe_tok_name(t.name));
+                w.indent();
+                w.fmt("while (pos_ < source_.size() && in_{}(source_[pos_])) ++pos_;", safe_tok_name(t.name));
+                w.fmt("return {{TK::{}, source_.substr(start, pos_ - start), start_line_}};", safe_tok_name(t.name));
+                w.dedent();
+                w.line("}");
+            }
             else {
-                w.fmt("// TODO: {} = /{}/  — add hand-coded matcher", t.name, pat);
+                refuse(std::format("token {} = /{}/: no matcher for this pattern shape "
+                                   "(this backend has no regex engine; add a hand-coded matcher)",
+                                   t.name, pat));
             }
             w.line();
         }
@@ -2271,6 +3244,20 @@ private:
 
     void emit_public_entries(CodeWriter& w) {
         if (g_.exports.empty()) return;
+        if (g_.value_mode) {
+            for (const auto& e : g_.exports) {
+                w.fmt("auto {}::parse_{}() -> std::optional<{}> {{", parser_class_, e, rule_vtype(e));
+                w.indent();
+                w.fmt("auto r = rule_{}();", e);
+                if (!g_.quiet)
+                    w.fmt("if (!r) std::fprintf(stderr, \"parse error in {}: expected {} (near line %u)\\n\", next_line());", e, e);
+                w.line("return r;");
+                w.dedent();
+                w.line("}");
+                w.line();
+            }
+            return;
+        }
         w.line("// ── Public entry points ───────────────────────────────────────────────────");
         w.line();
         for (const auto& e : g_.exports) {
@@ -2301,16 +3288,22 @@ private:
             // that realistic ASTs never spill. Lazy-zero (arena.cpp) keeps it cheap
             // (only touched pages commit). A genuinely larger AST still works for
             // non-metaprog code; only the flat-offset metaprog paths need single-chunk.
-            w.line("doc_ = logos::writ::make_doc(64ull * 1024 * 1024).get();");
+            // The first chunk comes from the thread's document pool (writ/pooled.hpp): a small
+            // parse does no mmap and, once warm, no malloc. logos.peg sets 64 MiB (%meta): logosc's
+            // metaprogram paths address nodes by flat offsets into that chunk (View::offset
+            // refuses a node past it).
+            w.line("doc_ = logos::writ::make_pooled_doc(arena_initial_).get();");
             w.fmt("AnyVal root = rule_{}();", e);
             // Recovery instead of assertion (Meta-Sprint M0.2): parse failure
             // returns an empty Writ doc; the caller's ast.is_null() check
             // takes the error path. Closes B-mv-05/06/07/08 and B-lx-01/02.
             w.line("if (root.is_null()) {");
             w.indent();
-            w.fmt("std::fprintf(stderr, \"parse error in {}: expected {} (near line %u)\\n\",",
-                  e, e);
-            w.line("             next_line());");
+            if (!g_.quiet) {
+                w.fmt("std::fprintf(stderr, \"parse error in {}: expected {} (near line %u)\\n\",",
+                      e, e);
+                w.line("             next_line());");
+            }
             w.line("return logos::writ::Writ{};  // null doc; caller handles error");
             w.dedent();
             w.line("}");
@@ -2327,12 +3320,16 @@ private:
     void emit_rules(CodeWriter& w) {
         w.line("// ── Grammar rules ─────────────────────────────────────────────────────────");
         w.line();
-        for (const auto& rule : g_.rules) emit_rule(w, rule);
+        for (const auto& rule : g_.rules) {
+            if (g_.value_mode) emit_vrule(w, rule);
+            else               emit_rule(w, rule);
+        }
     }
 
     void emit_rule(CodeWriter& w, const Rule& rule) {
         lc_ = 0;  // reset label counter for this rule
         cur_rule_group_ = rule.group;
+        cur_rule_name_  = rule.name;
 
         // Packrat wrapper.  Key is the logical position of the next
         // token-to-lex — NOT `pos_` directly, because `pos_` points past
@@ -2378,7 +3375,6 @@ private:
         w.indent();
         w.line("[[maybe_unused]] size_t saved_pos = 0;");
         w.line("[[maybe_unused]] bool   saved_la  = false;");
-        w.line("[[maybe_unused]] size_t saved_doc_ = 0;");
         w.line();
 
         for (size_t i = 0; i < rule.alts.size(); ++i)
@@ -2398,10 +3394,10 @@ private:
         w.indent();
         w.line("saved_pos  = pos_;");
         w.line("saved_la   = have_la_;");
-        w.line("saved_doc_ = doc_.arena_checkpoint();");
         w.line("[[maybe_unused]] Token    saved_tok_  = la_;");
         w.line("[[maybe_unused]] uint32_t saved_line_ = line_;");
         w.line("[[maybe_unused]] uint32_t saved_last_end_ = last_end_;");
+        emit_first_guard(w, alt.seq, std::format("bt_{}_{}", rule.name, idx));
         w.line();
         // Inner block: all captures and node pointers are scoped here.
         // The backtrack label below is OUTSIDE this block so gotos don't cross inits.
@@ -2546,7 +3542,9 @@ private:
             }
             std::string call = std::format("rule_{}()", item.name);
             w.fmt("[[maybe_unused]] AnyVal {} = {};", cap, call);
-            w.fmt("if ({}.is_null()) goto {};", cap, fail_label);
+            // A nullable rule always succeeds: its null value is a match, not a miss.
+            if (!rule_is_nullable(item.name))
+                w.fmt("if ({}.is_null()) goto {};", cap, fail_label);
             // Collect into rule-captures array if $... is used in this alt's
             // action.  Skip for token-alias rules: a `trait_kw <- KW_TRAIT /
             // KW_GENOS` call is treated like a token match by the caller —
@@ -2584,7 +3582,6 @@ private:
                 w.line("{");
                 w.indent();
                 w.line("[[maybe_unused]] size_t opt_pos_ = pos_; [[maybe_unused]] bool opt_la_ = have_la_; [[maybe_unused]] Token opt_tok_ = la_; [[maybe_unused]] uint32_t opt_line_ = line_;");
-                w.line("[[maybe_unused]] size_t opt_doc_ = doc_.arena_checkpoint();");
                 w.line("{");
                 w.indent();
                 if (!item.sub_items.empty()) {
@@ -2610,7 +3607,6 @@ private:
             w.line("{");
             w.indent();
             w.line("[[maybe_unused]] size_t opt_pos_ = pos_; [[maybe_unused]] bool opt_la_ = have_la_; [[maybe_unused]] Token opt_tok_ = la_; [[maybe_unused]] uint32_t opt_line_ = line_;");
-            w.line("[[maybe_unused]] size_t opt_doc_ = doc_.arena_checkpoint();");
             w.line("{"); // inner scope for sub-item
             w.indent();
             if (!item.sub_items.empty()) {
@@ -2650,7 +3646,6 @@ private:
                 w.line("while (true) {");
                 w.indent();
                 w.line("[[maybe_unused]] size_t rep_pos_ = pos_; [[maybe_unused]] bool rep_la_ = have_la_; [[maybe_unused]] Token rep_tok_ = la_; [[maybe_unused]] uint32_t rep_line_ = line_;");
-                w.line("[[maybe_unused]] size_t rep_doc_ = doc_.arena_checkpoint();");
                 if (!item.sub_items.empty()) {
                     w.line("{");
                     w.indent();
@@ -2658,6 +3653,8 @@ private:
                     emit_item_match(w, item.sub_items[0], sub_cap, fail_lbl, 0);
                     w.fmt("{} = {};", fold_acc, sub_cap);
                     w.fmt("{} = true;", matched_var);
+                    // PEG safety: a zero-width iteration would loop forever.
+                    w.line("if (pos_ == rep_pos_ && have_la_ == rep_la_) break;");
                     w.line("continue;");
                     w.dedent();
                     w.line("}");
@@ -2677,19 +3674,24 @@ private:
             } else {
                 // ── Array-accumulation mode (original behaviour) ─────────────────
                 std::string arr_var = "arr_" + id;
+                std::string cnt_var = "rep_n_" + id;
                 w.fmt("auto {} = doc_.make_array(4).get();", arr_var);
+                w.fmt("[[maybe_unused]] size_t {} = 0;", cnt_var);
                 w.line("{");
                 w.indent();
                 w.line("while (true) {");
                 w.indent();
                 w.line("[[maybe_unused]] size_t rep_pos_ = pos_; [[maybe_unused]] bool rep_la_ = have_la_; [[maybe_unused]] Token rep_tok_ = la_; [[maybe_unused]] uint32_t rep_line_ = line_;");
-                w.line("[[maybe_unused]] size_t rep_doc_ = doc_.arena_checkpoint();");
                 if (!item.sub_items.empty()) {
                     w.line("{");
                     w.indent();
                     std::string sub_cap = "rep_item_" + id;
                     emit_item_match(w, item.sub_items[0], sub_cap, fail_lbl, 0);
                     w.fmt("if (!{}.is_null()) {}.push_back({}).get();", sub_cap, arr_var, sub_cap);
+                    // A zero-width iteration ends the loop uncounted (as peg_gen_logos);
+                    // a matched one counts even when its value is null.
+                    w.line("if (pos_ == rep_pos_ && have_la_ == rep_la_) break;");
+                    w.fmt("++{};", cnt_var);
                     w.line("continue;");
                     w.dedent();
                     w.line("}");
@@ -2704,7 +3706,7 @@ private:
                 w.line("}");
                 w.fmt("[[maybe_unused]] AnyVal {} = {}.to_anyval();", cap, arr_var);
                 if (item.min > 0)
-                    w.fmt("if ({}.size() < {}) goto {};", arr_var, item.min, fail_label);
+                    w.fmt("if ({} < {}) goto {};", cnt_var, item.min, fail_label);
             }
             break;
         }
@@ -2719,14 +3721,15 @@ private:
             w.fmt("[[maybe_unused]] AnyVal {} = AnyVal{{}};", cap);
             w.line("{");
             w.indent();
-            w.line("[[maybe_unused]] size_t grp_pos_ = 0; [[maybe_unused]] bool grp_la_ = false; [[maybe_unused]] Token grp_tok_; [[maybe_unused]] size_t grp_doc_ = 0; [[maybe_unused]] uint32_t grp_line_ = 0;");
+            w.line("[[maybe_unused]] size_t grp_pos_ = 0; [[maybe_unused]] bool grp_la_ = false; [[maybe_unused]] Token grp_tok_; [[maybe_unused]] uint32_t grp_line_ = 0;");
             for (size_t gi = 0; gi < item.sub_alts.size(); ++gi) {
                 const auto& sa = item.sub_alts[gi];
                 std::string alt_fail = "grp_fail_" + grp_id + "_" + std::to_string(gi);
                 w.fmt("// Group alt {}", gi + 1);
                 w.line("{");
                 w.indent();
-                w.line("grp_pos_ = pos_; grp_la_ = have_la_; grp_tok_ = la_; grp_doc_ = doc_.arena_checkpoint(); grp_line_ = line_;");
+                w.line("grp_pos_ = pos_; grp_la_ = have_la_; grp_tok_ = la_; grp_line_ = line_;");
+                emit_first_guard(w, sa.seq, alt_fail);
                 w.line("{"); // inner scope: item captures
 
                 // Per-alt rcap: only when this alt has its own $... action.
@@ -2779,10 +3782,12 @@ private:
             std::string id       = fresh();
             std::string end_lbl  = "la_end_" + id;
             std::string fail_lbl = "la_fail_" + id;
+            // Declared at the item's scope, as every other item's capture: the
+            // enclosing group or action reads it after the lookahead block.
+            w.fmt("[[maybe_unused]] AnyVal {} = AnyVal{{}};  // lookahead result (position restored)", cap);
             w.line("{");
             w.indent();
             w.line("size_t la_pos_ = pos_; bool la_la_ = have_la_; Token la_tok_ = la_; uint32_t la_line_ = line_;");
-            w.line("[[maybe_unused]] size_t la_doc_ = doc_.arena_checkpoint();");
             w.line("{");
             w.indent();
             if (!item.sub_items.empty()) {
@@ -2790,7 +3795,6 @@ private:
                 emit_item_match(w, item.sub_items[0], sub_cap, fail_lbl, 0);
             }
             w.line("pos_ = la_pos_; have_la_ = la_la_; la_ = la_tok_; line_ = la_line_;");
-            w.fmt("[[maybe_unused]] AnyVal {} = AnyVal{{}};  // lookahead result (position restored)", cap);
             w.fmt("goto {};", end_lbl);
             w.dedent();
             w.line("}");
@@ -2807,10 +3811,10 @@ private:
             std::string id       = fresh();
             std::string ok_lbl   = "na_ok_" + id;
             std::string fail_lbl = "na_fail_" + id;
+            w.fmt("[[maybe_unused]] AnyVal {} = AnyVal{{}};  // negative lookahead result", cap);
             w.line("{");
             w.indent();
             w.line("size_t na_pos_ = pos_; bool na_la_ = have_la_; Token na_tok_ = la_; uint32_t na_line_ = line_;");
-            w.line("[[maybe_unused]] size_t na_doc_ = doc_.arena_checkpoint();");
             w.line("{");
             w.indent();
             if (!item.sub_items.empty()) {
@@ -2827,15 +3831,13 @@ private:
             w.fmt("__attribute__((unused)) {}: ;", fail_lbl);
             w.fmt("{}: ;", ok_lbl);
             w.line("pos_ = na_pos_; have_la_ = na_la_; la_ = na_tok_; line_ = na_line_;");
-            w.fmt("[[maybe_unused]] AnyVal {} = AnyVal{{}};  // negative lookahead succeeded", cap);
             w.dedent();
             w.line("}");
             break;
         }
 
         default:
-            w.fmt("[[maybe_unused]] AnyVal {} = AnyVal{{}}; // TODO: item kind {}", cap, item.kind);
-            break;
+            refuse(std::format("rule '{}': unsupported item kind {}", cur_rule_name_, item.kind));
         }
     }
 
@@ -2881,13 +3883,29 @@ private:
 
     void emit_embed_runtime(CodeWriter& w) {
         if (!uses_embed()) return;
+        if (is_template()) {   // the embedded expression ends at a tag close (`}}` / `%}`)
+            std::string cond;
+            for (const auto& [tk, pat] : literals_longest_first())
+                if (pat.size() == 2 && pat.back() == '}')
+                    cond += std::format("{}(s[p] == '{}' && s[p + 1] == '}}')", cond.empty() ? "" : " || ", char_lit(pat[0]));
+            if (cond.empty()) cond = "false";
+            w.line("// First tag-close delimiter at or after `pos`; npos if none.");
+            w.line("static size_t embed_find_close(std::string_view s, size_t pos) {");
+            w.fmt("    for (size_t p = pos; p + 1 < s.size(); ++p) if ({}) return p;", cond);
+            w.line("    return std::string_view::npos;");
+            w.line("}");
+            w.line();
+            return;
+        }
         auto kws = stop_keywords();
         w.line("// ── Embedded-grammar sub-scan ─────────────────────────────────────────────");
         w.line("// Whole-word match of any of this grammar's keywords at `p`.");
         w.line("static bool embed_at_kw(std::string_view s, size_t p) {");
         w.indent();
         w.line("auto word = [](char c) { return std::isalnum((unsigned char)c) || c == '_' || c == '$'; };");
-        w.line("if (p > 0 && word(s[p - 1])) return false;");
+        // After `.` a keyword is a FIELD (`r.left`, `x.order`): deem's clause
+        // words are contextual, and a field access is never a clause boundary.
+        w.line("if (p > 0 && (word(s[p - 1]) || s[p - 1] == '.')) return false;");
         for (const auto& k : kws)
             w.fmt("if (s.compare(p, {0}, \"{1}\") == 0 && (p + {0} >= s.size() || "
                   "!word(s[p + {0}]))) return true;", k.size(), k);
@@ -2963,7 +3981,15 @@ private:
         w.line("size_t est_ = pos_;");
         w.line("if (have_la_ && la_.text.data()) est_ = size_t(la_.text.data() - source_.data());");
         w.line("have_la_ = false;");
-        w.fmt("size_t eend_ = embed_find_close(source_, est_);");
+        if (is_template()) {
+            // A missing close fails the alt; a trailing `-` belongs to `-}}`/`-%}`,
+            // so the lexer resumes AT it and the close keeps its trim marker.
+            w.line("size_t eend_ = embed_find_close(source_, est_);");
+            w.fmt("if (eend_ == std::string_view::npos) goto {};", fail_label);
+            w.line("if (eend_ > est_ && source_[eend_ - 1] == '-') --eend_;");
+        } else {
+            w.fmt("size_t eend_ = embed_find_close(source_, est_);");
+        }
         w.fmt("std::string_view esub_ = source_.substr(est_, eend_ - est_);");
         w.fmt("{} sub_(esub_, doc_);", cls);
         w.line("sub_.src_base_ = src_base_ + static_cast<uint32_t>(est_);");
@@ -2987,7 +4013,11 @@ private:
     //
     // Notably: schema nodes get NO SRC_LINE (the numeric dialect always adds
     // one; a schema node has no such declared field).
-    [[noreturn]] void schema_error(const std::string& msg) {
+    [[noreturn]] void schema_error(const std::string& msg) { refuse(msg); }
+
+    // A construct this backend cannot generate is a generator ERROR, never a
+    // `// TODO` comment in a parser that then compiles and silently misparses.
+    [[noreturn]] void refuse(const std::string& msg) {
         std::fprintf(stderr, "peg_gen: %s: %s\n", g_.name.c_str(), msg.c_str());
         std::exit(1);
     }
@@ -3029,7 +4059,9 @@ private:
             if (e.kind != int32_t(ast::ARRAY_CAPTURE) || rcap_var_.empty())
                 schema_error(std::format(
                     "{}.{}: a list field must be written from `$...`", sd.name, sf.name));
-            put(std::format("uint8_t({})", sf.key), std::format("{}.to_anyval()", rcap_var_));
+            // An empty list writes no slot, as the Logos backend's lazy `set_arg` does:
+            // both parsers build byte-identical images (writ_exerciser_el).
+            w.fmt("if ({}.size() != 0) node->put(uint8_t({}), {}.to_anyval(), {}).get();", rcap_var_, sf.key, rcap_var_, arena);
             put(std::format("uint8_t({})", len->key),
                 std::format("AnyVal::from_value(int32_t({}.size()))", rcap_var_));
             return;
@@ -3270,6 +4302,69 @@ private:
         w.line("}");
     }
 
+    static bool is_spread(const ActionField& f) { return f.name.rfind("...$", 0) == 0; }
+
+    // `...$N` (a map spread): $N must be a rule whose every alternative builds a
+    // map (an action, no spread of its own), and no key may be set twice: not
+    // by the outer map, not by two spreads. A violation is a generator error,
+    // never a silent overwrite. Returns the slots the spreads may add.
+    // A field's key code as emit_action resolves it: the rule's group first.
+    int32_t field_code(const std::string& group, const std::string& name) const {
+        if (!group.empty())
+            for (const auto& f : g_.fields) if (f.group == group && f.name == name) return f.code;
+        for (const auto& f : g_.fields) if (f.group.empty() && f.name == name) return f.code;
+        return -1;
+    }
+
+    // A map with no CODE of its own AUGMENTS the one node it spreads
+    // (`annotation+ param_bare => { ...$2, ATTRS: $1 }`): that node's CODE is
+    // copied too, so the result is that node with the outer keys added.
+    static bool augments(const Action& action) {
+        return std::none_of(action.fields.begin(), action.fields.end(),
+                            [](const ActionField& f) { return f.name == "CODE"; });
+    }
+
+    int check_spreads(const Action& action, const std::vector<Item>& seq) {
+        const bool aug = augments(action);
+        // By KEY CODE, not name: %fields shares slots (NAME_VAR reuses INCLUSIVE's
+        // 26), and two names on one code would overwrite each other.
+        std::map<int32_t, std::string> taken;
+        for (const auto& f : action.fields)
+            if (!is_spread(f)) taken[field_code(cur_rule_group_, f.name)] = f.name;
+        int slots = 0;
+        for (const auto& f : action.fields) {
+            if (!is_spread(f)) continue;
+            size_t idx = size_t(f.expr.index);
+            if (idx == 0 || idx > seq.size())
+                schema_error(std::format("rule '{}': `{}` names no item of the sequence", cur_rule_name_, f.name));
+            const Item& it = seq[idx - 1];
+            const Rule* r = nullptr;
+            if (it.kind == int32_t(ast::RULE_REF) && it.grammar_alias.empty())
+                for (const auto& rr : g_.rules) if (rr.name == it.name) r = &rr;
+            if (!r)
+                schema_error(std::format("rule '{}': `{}` is not a rule of this grammar, so not a map", cur_rule_name_, f.name));
+            int most = 0;
+            std::map<int32_t, std::string> keys;
+            for (const auto& a : r->alts) {
+                if (!a.action)
+                    schema_error(std::format("rule '{}': `{}` spreads '{}', whose alternative has no map action", cur_rule_name_, f.name, r->name));
+                for (const auto& sf : a.action->fields) {
+                    if (is_spread(sf) || (sf.name == "CODE" && !aug))
+                        schema_error(std::format("rule '{}': `{}` spreads '{}', which sets `{}`", cur_rule_name_, f.name, r->name, sf.name));
+                    keys[field_code(r->group, sf.name)] = sf.name;
+                }
+                most = std::max(most, int(a.action->fields.size()));
+            }
+            for (const auto& [code, nm] : keys)
+                if (auto t = taken.find(code); t != taken.end())
+                    schema_error(std::format("rule '{}': `{}` sets `{}` (key {}), which this map already sets as `{}`",
+                                             cur_rule_name_, f.name, nm, code, t->second));
+            taken.insert(keys.begin(), keys.end());
+            slots += most - 1;   // the spread entry itself was counted as one field
+        }
+        return slots;
+    }
+
     void emit_action(CodeWriter& w, const Action& action,
                      const std::vector<std::string>& captures,
                      const std::vector<Item>& seq,
@@ -3278,9 +4373,12 @@ private:
         // numeric-key TOMs (%fields/%nodes) or typed schema nodes (%schema),
         // never both.
         if (g_.schema_mode()) {
+            for (const auto& f : action.fields)
+                if (is_spread(f)) schema_error(std::format("`{}`: a map spread is not supported in schema mode", f.name));
             emit_schema_action(w, action, captures, seq, out_cap);
             return;
         }
+        const int spread_slots = check_spreads(action, seq);
         const bool has_raw_line_field = std::any_of(g_.fields.begin(), g_.fields.end(),
             [](const auto& f) { return f.group.empty() && f.name == "RAW_LINE"; });
         auto raw_line_cap = [&](const auto& field) -> std::string {
@@ -3297,12 +4395,33 @@ private:
             if (!raw_line_cap(field).empty()) raw_line_stamps += has_raw_off_field ? 2 : 1;
         const bool has_span_field = std::any_of(g_.fields.begin(), g_.fields.end(),
             [](const auto& f) { return f.group.empty() && f.name == "SRC_SPAN"; });
-        int slot_count = int(action.fields.size()) + 2 + raw_line_stamps
+        int slot_count = int(action.fields.size()) + spread_slots + 2 + raw_line_stamps
                        + (has_span_field ? 1 : 0); // +1 CODE, +1 SRC_LINE, +RAW_LINE, +SRC_SPAN
         w.fmt("auto* node = logos::writ::WritAccess::raw_tiny_map(doc_, {}).get();", slot_count);
 
         for (const auto& field : action.fields) {
             const auto& expr = field.expr;
+            if (is_spread(field)) {
+                // `...$N`: copy the captured sub-rule node's keys (check_spreads
+                // proved them disjoint from this map's); its own auto-stamped
+                // CODE / SRC_LINE / SRC_SPAN / RAW_* stay behind.
+                const std::string& cap = captures[size_t(expr.index)];
+                w.fmt("if ({}.is_pointer()) {{", cap);
+                w.fmt("    const auto* sp_ = reinterpret_cast<const logos::writ::TinyObjectMap*>({}.resolve());", cap);
+                w.fmt("    for (uint8_t k_ = 0; k_ < logos::writ::TinyObjectMap::MAX_KEYS; ++k_) {{");
+                std::string skip = augments(action)
+                    ? std::format("k_ == {}::SRC_LINE.code", ast_ns_)
+                    : std::format("k_ == {}::CODE.code || k_ == {}::SRC_LINE.code", ast_ns_, ast_ns_);
+                for (const char* auto_f : {"SRC_SPAN", "RAW_LINE", "RAW_OFF"})
+                    if (std::any_of(g_.fields.begin(), g_.fields.end(),
+                                    [&](const auto& f) { return f.group.empty() && f.name == auto_f; }))
+                        skip += std::format(" || k_ == {}::{}.code", ast_ns_, auto_f);
+                w.fmt("        if (!sp_->has_key(k_) || {}) continue;", skip);
+                w.fmt("        node->put(k_, sp_->get(k_), logos::writ::WritAccess::arena(doc_)).get();");
+                w.fmt("    }}");
+                w.fmt("}}");
+                continue;
+            }
             // Resolve field name: prefer the rule's group, fall back to global.
             std::string field_const;
             bool found_in_group = false;
@@ -3336,7 +4455,8 @@ private:
                                   ast_ns_, rc);
                     }
                 } else {
-                    w.fmt("// {} : ${}  — capture index out of range", field.name, idx);
+                    refuse(std::format("rule '{}': field {} takes ${}, but the alternative has {} item(s)",
+                                       cur_rule_name_, field.name, idx, captures.size() - 1));
                 }
                 break;
             }
@@ -3347,7 +4467,8 @@ private:
                     w.fmt("node->put({}, {}, logos::writ::WritAccess::arena(doc_)).get();",
                           field_const, cur_fold_var_);
                 } else {
-                    w.fmt("// {} : $0  — no fold context (FOLD_CAPTURE outside fold REP)", field.name);
+                    refuse(std::format("rule '{}': field {} takes $0 outside a fold repetition",
+                                       cur_rule_name_, field.name));
                 }
                 break;
             }
@@ -3398,8 +4519,8 @@ private:
             }
 
             default:
-                w.fmt("// TODO: action expr kind {} for field {}", expr.kind, field.name);
-                break;
+                refuse(std::format("rule '{}': field {}: unsupported action expression kind {}",
+                                   cur_rule_name_, field.name, expr.kind));
             }
         }
         // Emit SRC_LINE (source line number of the first token — always present).
@@ -3426,80 +4547,6 @@ private:
     }
 
     // ── Pratt ─────────────────────────────────────────────────────────────────
-
-    void emit_pratt(CodeWriter& w) {
-        w.line("// ── Pratt expression parser ───────────────────────────────────────────────");
-        w.line("// Precedence table (low → high):");
-        for (size_t i = 0; i < g_.prec.size(); ++i) {
-            const auto& level = g_.prec[i];
-            std::string assoc_str =
-                (level.assoc == int32_t(ast::ASSOC_LEFT))  ? "left"  :
-                (level.assoc == int32_t(ast::ASSOC_RIGHT)) ? "right" : "none";
-            std::string toks;
-            for (const auto& t : level.tokens) toks += t + " ";
-            w.fmt("//   prec {}  {}  {}", i + 1, assoc_str, toks);
-        }
-        w.line();
-
-        // Token prec lookup.
-        w.fmt("static int {}_token_prec(TK_{} kind) {{", g_.name, to_upper(g_.name));
-        w.indent();
-        w.line("switch (kind) {");
-        for (size_t i = 0; i < g_.prec.size(); ++i) {
-            for (const auto& t : g_.prec[i].tokens)
-                w.fmt("case TK_{}::{}: return {};", to_upper(g_.name), safe_tok_name(t), int(i + 1));
-        }
-        w.line("default: return 0;");
-        w.line("}");
-        w.dedent();
-        w.line("}");
-        w.line();
-
-        // Right-associative check.
-        w.fmt("static bool {}_is_right_assoc(TK_{} kind) {{", g_.name, to_upper(g_.name));
-        w.indent();
-        w.line("switch (kind) {");
-        for (size_t i = 0; i < g_.prec.size(); ++i) {
-            if (g_.prec[i].assoc == int32_t(ast::ASSOC_RIGHT)) {
-                for (const auto& t : g_.prec[i].tokens)
-                    w.fmt("case TK_{}::{}: return true;", to_upper(g_.name), safe_tok_name(t));
-            }
-        }
-        w.line("default: return false;");
-        w.line("}");
-        w.dedent();
-        w.line("}");
-        w.line();
-
-        w.fmt("AnyVal {}::pratt_expr(int min_prec) {{", parser_class_);
-        w.indent();
-        w.line("AnyVal left = pratt_atom();");
-        w.line("if (left.is_null()) return AnyVal{};");
-        w.line("while (true) {");
-        w.indent();
-        w.line("TK t = peek_token().kind;");
-        w.fmt("int prec = {}_token_prec(t);", g_.name);
-        w.line("if (prec < min_prec || prec == 0) break;");
-        w.fmt("int next_min = {}_is_right_assoc(t) ? prec : prec + 1;", g_.name);
-        w.line("next_token(); // consume operator");
-        w.line("AnyVal right = pratt_expr(next_min);");
-        w.line("// TODO: build BINARY_EXPR node for (left op right)");
-        w.line("left = right; // placeholder");
-        w.dedent();
-        w.line("}");
-        w.line("return left;");
-        w.dedent();
-        w.line("}");
-        w.line();
-
-        w.fmt("AnyVal {}::pratt_atom() {{", parser_class_);
-        w.indent();
-        w.line("// TODO: delegate to the lowest-precedence non-infix rule.");
-        w.line("return AnyVal{};");
-        w.dedent();
-        w.line("}");
-        w.line();
-    }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
@@ -3750,7 +4797,10 @@ void codegen(const std::vector<ResolvedModule>& modules, const CodegenOptions& o
         // Validate BEFORE emitting: report every structural mistake at once.
         // (Emission is atomic anyway — see CodeGen::AtomicFile — so a later
         // bail cannot leave a truncated artifact behind.)
-        CodeGen::validate_skips(g, mod.path);
+        if (!g.dfa_lexer) CodeGen::validate_skips(g, mod.path);   // the DFA lexer (value mode, `lexer: "dfa"`) compiles every pattern
+        CodeGen::validate_prec(g, mod.path);
+        CodeGen::validate_memo(g, mod.path);
+        CodeGen::validate_shared_slots(g, mod.path);
         if (g.schema_mode()) CodeGen::validate_schema(g, mod.path);
 
         std::println("peg_gen: generating {}.hpp / .cpp  ({})",

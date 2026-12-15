@@ -1,0 +1,17 @@
+// A QUALIFIED GENERIC IMPL TARGET WHOSE NAME A HOMONYM HOLDS HERE keys by its
+// identity (ADR 0030 Q1): `impl<T> Tr for logos.mem.boxed.Box<T>` beside this
+// package's `struct Box<T>` keys by the name folded with its package (as its
+// type encodes it); the two impls stay apart through the probe and a bound.
+// rustc 1.98.1 twin (std::boxed::Box) exits 82.
+package qualified_generic_impl_target_shadowed;
+use logos.mem.boxed;
+struct Box<T> { v: T }
+trait Tr { fn g(&self) -> i64; }
+impl<T> Tr for Box<T> { fn g(&self) -> i64 { return 2; } }
+impl<T> Tr for logos.mem.boxed.Box<T> { fn g(&self) -> i64 { return 40; } }
+fn by_bound<X: Tr>(x: &X) -> i64 { return x.g(); }
+fn main() -> i32 {
+    let mine = Box { v: 1i64 };
+    let theirs = logos.mem.boxed.Box::new(5i64);
+    return (mine.g() + theirs.g() + by_bound(&theirs) - by_bound(&mine) + by_bound(&mine)) as i32;
+}

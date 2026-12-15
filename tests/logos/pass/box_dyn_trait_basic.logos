@@ -22,10 +22,10 @@ fn take_box(b: Box<dyn Greet>) -> i32 {
 
 fn main() -> i32 {
     let h: Hello = Hello { v: 40 };
-    let call_sum: i32 = take_box(box_new::<Hello>(h));
+    let call_sum: i32 = take_box(Box::<Hello>::new(h));
 
     // let-site coercion: Box<Hello> → Box<dyn Greet>
     let h2: Hello = Hello { v: 2 };
-    let g: Box<dyn Greet> = box_new::<Hello>(h2);
+    let g: Box<dyn Greet> = Box::<Hello>::new(h2);
     return call_sum + g.hi();
 }

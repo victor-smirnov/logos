@@ -1,0 +1,6 @@
+package block_local_type_duplicate_fail;
+fn main() -> i32 {
+    trait T {}
+    struct T;
+    return 0;
+}

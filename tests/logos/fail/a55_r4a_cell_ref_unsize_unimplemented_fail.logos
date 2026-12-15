@@ -1,0 +1,7 @@
+// `Cell<&S>` to `Cell<&dyn Tr>` with `S: !Tr`: the obligation through `Cell<T: CoerceUnsized>` and the built-in
+// `&T: CoerceUnsized<&U>`, the pointee asked (not `&S`). rustc 1.98.1: E0277 `S: Tr`.
+package a55_r4a_cell_ref_unsize_unimplemented_fail;
+use logos.std.fmt; use logos.mem.boxed; use logos.lang.pin; use logos.lang.cell;
+trait Tr { fn v(&self) -> i64; }
+struct S(i64);
+fn main() { let s = S(2); let c: Cell<&dyn Tr> = Cell::new(&s); let _ = c; }

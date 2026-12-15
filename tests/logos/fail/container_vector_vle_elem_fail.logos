@@ -1,0 +1,16 @@
+// ADR 0048 R3b: a vector's element is one u64 cell, so its LIR value slot
+// must be FSE. A `str` element is VLE: the declaration is refused with the
+// reason (before, it failed inside the generated CFG constant).
+package container_vector_vle_elem_fail;
+
+use logos.lcm.canon.container_item;
+
+pub container Words {
+    kind vector;
+    entry { elem: str }
+    measure count;
+}
+
+fn main() -> i32 {
+    return 0i32;
+}

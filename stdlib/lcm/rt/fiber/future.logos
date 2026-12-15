@@ -1,0 +1,111 @@
+// Logos stdlib — fiber/future: one-shot intra- and inter-thread future.
+//
+// FutureSlot<T> is heap-allocated shared state between producer and consumer.
+// Producer calls future_complete(slot, val) to deliver the value.
+// Consumer calls future_get(slot) to await it (suspends if not yet ready).
+//
+// Cross-thread support (step 4):
+//   waiter_thr stores the *mut Thread of the consumer as i64.
+//   0 means same-thread (or main/non-pool context).
+//   future_complete calls cross_thread_enqueue when waiter_thr != 0.
+
+package logos.lcm.fiber;
+
+use logos.lang.mem;
+use logos.lang.alloc;
+
+// Externs needed from fiber_ctx.S (also declared in fiber.logos; safe to repeat).
+extern fn logos_fiber_switch(from: *mut FiberCtx, to: *const FiberCtx);
+extern fn logos_sched_get() -> *mut u8;
+extern fn logos_thread_get() -> *mut u8;
+// Cross-thread wake hook installed by the std-tier thread pool (see fiber.logos).
+extern fn logos_xwake_get() -> i64;
+
+// ── FutureSlot<T> ─────────────────────────────────────────────────────────
+
+/// Heap-allocated one-shot slot shared between a producer and its consumer.
+pub struct FutureSlot<T: Send> {
+    /// Pointer to the delivered value; null until `future_complete` fills it in.
+    value_ptr:  *mut T,   // null until complete; heap-allocated, freed by get()
+    /// `*mut Fiber` of the suspended consumer as `i64`, or 0 if none is waiting.
+    waiter:     i64,      // *mut Fiber of the suspended consumer, or 0
+    /// `*mut Thread` of the waiting consumer as `i64`; 0 means same-thread.
+    waiter_thr: i64,      // *mut Thread of consumer as i64 (0 = same-thread)
+}
+
+/// Allocates a new `FutureSlot<T>`, shared between the producer and consumer.
+pub fn future_slot_new<T: Send>() -> *mut FutureSlot<T> {
+    let raw: *mut u8 = unsafe { alloc(Layout::new::<FutureSlot<T>>()) };
+    let slot: *mut FutureSlot<T> = raw as *mut FutureSlot<T>;
+    unsafe {
+        slot.value_ptr  = 0 as *mut T;
+        slot.waiter     = 0;
+        slot.waiter_thr = 0;
+    }
+    return slot;
+}
+
+/// Stores `val` into `slot` and wakes its waiting consumer, if any.
+/// Wakes cross-thread via `cross_thread_enqueue` when the waiter lives on another thread.
+pub unsafe fn future_complete<T: Send>(slot: *mut FutureSlot<T>, val: T) {
+    let vp: *mut T = unsafe { alloc(Layout::new::<T>()) } as *mut T;
+    unsafe { logos.lang.ptr::write(vp, val); }
+    unsafe { slot.value_ptr = vp; }
+
+    let waiter: i64 = unsafe { slot.waiter };
+    if waiter != 0 {
+        let wt: i64 = unsafe { slot.waiter_thr };
+        if wt == 0 {
+            // Same-thread: push waiter directly onto the local run queue.
+            let s: *mut Scheduler = unsafe { logos_sched_get() } as *mut Scheduler;
+            sched_enqueue(s, waiter);
+        } else {
+            // Cross-thread: wake the consumer's worker through the installed
+            // std-tier hook (thread.logos::cross_thread_enqueue). The hook is
+            // null until a thread pool is created; a cross-thread waiter cannot
+            // exist without one, so a null here means a caller bug, not a path.
+            let hook: i64 = unsafe { logos_xwake_get() };
+            if hook != 0 as i64 {
+                let xwake: fn(i64, i64) -> () = unsafe { hook as fn(i64, i64) -> () };
+                xwake(wt, waiter);
+            }
+        }
+        unsafe { slot.waiter = 0; }
+    }
+}
+
+/// Returns the value from `slot`, suspending the current fiber until it is ready.
+/// Caller is responsible for freeing `slot` itself after `future_get` returns.
+pub unsafe fn future_get<T: Send>(slot: *mut FutureSlot<T>) -> T {
+    // Fast path: value already available.
+    let vp0: i64 = unsafe { slot.value_ptr } as i64;
+    if vp0 != 0 {
+        let vp: *mut T = vp0 as *mut T;
+        let val: T = unsafe { logos.lang.ptr::read(vp as *const T) };   // #463
+        unsafe { dealloc(vp as *mut u8, Layout::new::<T>()); }
+        return val;
+    }
+
+    // Slow path: suspend current fiber.
+    let s: *mut Scheduler = unsafe { logos_sched_get() } as *mut Scheduler;
+    let cur: i64 = unsafe { s.current };
+
+    // Record which thread this consumer is on (0 = not in a pool thread).
+    let cur_thr: i64 = unsafe { logos_thread_get() } as i64;
+
+    unsafe {
+        slot.waiter     = cur;
+        slot.waiter_thr = cur_thr;
+        s.current       = 0;
+    }
+    let fiber: *mut Fiber      = cur as *mut Fiber;
+    let from:  *mut FiberCtx   = fiber as *mut FiberCtx;
+    let to:    *const FiberCtx = unsafe { &s.sched_ctx as *const FiberCtx };
+    unsafe { logos_fiber_switch(from, to); }
+
+    // Resumed by future_complete — value is now ready.
+    let vp: *mut T = unsafe { slot.value_ptr };
+    let val: T = unsafe { logos.lang.ptr::read(vp as *const T) };   // #463
+    unsafe { dealloc(vp as *mut u8, Layout::new::<T>()); }
+    return val;
+}

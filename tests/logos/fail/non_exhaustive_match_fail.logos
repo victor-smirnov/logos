@@ -1,0 +1,4 @@
+// A `#[non_exhaustive]` enum of another module needs a catch-all arm (rustc E0004: `_` not covered).
+package non_exhaustive_match_fail;
+use mylib;
+fn main() -> i32 { return match ne_kind_b() { NeKind::NA => 1, NeKind::NB => 2 }; }

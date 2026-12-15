@@ -1,0 +1,219 @@
+// Logos standard library — logos.mem.collections.zset
+//
+// ZSet<T>: a Z-set in normal form (ADR 0033 D2) — distinct rows, each with a
+// nonzero i64 weight. A weight that sums to zero removes the row, so a stored
+// zero weight is unrepresentable through this API. Delta<T> is the same type
+// read as a change. `+` adds weights row by row, unary `-` negates them,
+// `distinct` keeps the rows of positive weight at weight 1 (the set reading).
+//
+// (ADR 0033 places it in the `lang` tier; a Z-set is a collection and `lang`
+// has no storage, so it sits beside HashMap in `mem`, which it is built on.)
+
+package logos.mem.collections.zset;
+
+use logos.lang.marker;
+use logos.lang.hash;
+use logos.lang.cmp;
+use logos.lang.clone;
+use logos.lang.option;
+use logos.lang.ops;
+use logos.mem.collections.hashmap;
+
+pub struct ZSet<T> {
+    m: HashMap<T, i64>,
+}
+
+/// A Z-set read as a change.
+pub type Delta<T> = ZSet<T>;
+
+/// A source that reports its own change (ADR 0033 D6; ADR 0039 D4 names it):
+/// the rows that turn `v`'s state into this one. A Canon container's version
+/// is a cut (the delta is a snapshot diff); a `mem` collection's is a position
+/// in the change log its wrapper keeps (logos.mem.version.capture).
+pub trait Versioned {
+    type Row;
+    type Version;
+    fn delta_since(self: &Self, v: &Self::Version) -> Delta<Self::Row>;
+    fn version(self: &Self) -> Self::Version;
+}
+
+impl<T: Hash + Eq + Clone> ZSet<T> {
+    pub static fn new() -> ZSet<T> { return ZSet { m: HashMap::new() }; }
+
+    /// Adds `w` to the weight of `t`; a weight that reaches zero removes `t`.
+    pub fn insert(&mut self, t: T, w: i64) {
+        if w == 0i64 { return; }
+        let cur: i64 = match self.m.get(&t) { Option::Some(c) => { *c } Option::None => { 0i64 } };
+        let n: i64 = cur + w;
+        if n == 0i64 { let _ = self.m.remove(&t); } else { let _ = self.m.insert(t, n); }
+    }
+
+    /// The weight of `t`; 0 when `t` is absent.
+    pub fn weight(&self, t: &T) -> i64 {
+        match self.m.get(t) { Option::Some(c) => { return *c; } Option::None => { return 0i64; } }
+    }
+
+    /// The number of rows (each with a nonzero weight).
+    pub fn len(&self) -> usize { return self.m.len(); }
+    /// The same rows at the same weights.
+    pub fn eq_zset(&self, other: &ZSet<T>) -> bool {
+        if self.m.len() != other.m.len() { return false; }
+        let mut it = self.m.iter();
+        loop {
+            match it.next() {
+                Option::Some(kw) => { if other.weight(kw.0) != *kw.1 { return false; } }
+                Option::None => { return true; }
+            }
+        }
+        return true;
+    }
+    pub fn is_empty(&self) -> bool { return self.m.len() == 0; }
+
+    /// Every (row, weight), in arbitrary order.
+    pub fn iter<'a>(&self) -> ZSetIter<'a, T> { return ZSetIter { inner: self.m.iter(), _t: PhantomData {} }; }
+
+    /// The sum `self + other`, leaving both as they are.
+    pub fn plus(&self, other: &ZSet<T>) -> ZSet<T> {
+        let mut out: ZSet<T> = self.clone_zset();
+        out.add_all(other);
+        return out;
+    }
+
+    /// Adds every row of `other` into `self`.
+    pub fn add_all(&mut self, other: &ZSet<T>) {
+        let mut it = other.m.iter();
+        loop {
+            match it.next() {
+                Option::Some(kv) => { self.insert(kv.0.clone(), *kv.1); }
+                Option::None => { break; }
+            }
+        }
+    }
+
+    /// `-self`: every weight negated.
+    pub fn negated(&self) -> ZSet<T> {
+        let mut out: ZSet<T> = ZSet::new();
+        let mut it = self.m.iter();
+        loop {
+            match it.next() {
+                Option::Some(kv) => { let _ = out.m.insert(kv.0.clone(), 0i64 - *kv.1); }
+                Option::None => { break; }
+            }
+        }
+        return out;
+    }
+
+    /// The set reading: every row of positive weight, at weight 1.
+    pub fn distinct(&self) -> ZSet<T> {
+        let mut out: ZSet<T> = ZSet::new();
+        let mut it = self.m.iter();
+        loop {
+            match it.next() {
+                Option::Some(kv) => { if *kv.1 > 0i64 { let _ = out.m.insert(kv.0.clone(), 1i64); } }
+                Option::None => { break; }
+            }
+        }
+        return out;
+    }
+
+    /// Normal form: no stored row has weight 0. Holds by construction; the
+    /// fixtures assert it after every operation.
+    pub fn is_normal(&self) -> bool {
+        let mut it = self.m.iter();
+        loop {
+            match it.next() {
+                Option::Some(kv) => { if *kv.1 == 0i64 { return false; } }
+                Option::None => { break; }
+            }
+        }
+        return true;
+    }
+
+    pub fn clone_zset(&self) -> ZSet<T> {
+        let mut out: ZSet<T> = ZSet::new();
+        let mut it = self.m.iter();
+        loop {
+            match it.next() {
+                Option::Some(kv) => { let _ = out.m.insert(kv.0.clone(), *kv.1); }
+                Option::None => { break; }
+            }
+        }
+        return out;
+    }
+}
+
+/// A Z-set indexed by a key (ADR 0033 S3b): each key's rows as a Z-set. A key
+/// whose rows cancel to nothing is dropped, so `probe` never yields an empty set.
+pub struct Arrangement<K, T> {
+    m: HashMap<K, ZSet<T>>,
+}
+
+impl<K: Hash + Eq + Clone, T: Hash + Eq + Clone> Arrangement<K, T> {
+    pub static fn new() -> Arrangement<K, T> { return Arrangement { m: HashMap::new() }; }
+
+    /// Adds `w` to the weight of `t` under `k`.
+    pub fn insert(&mut self, k: K, t: T, w: i64) {
+        if w == 0i64 { return; }
+        let kk: K = k.clone();
+        let gone: bool = {
+            let z: &mut ZSet<T> = self.m.entry(k).or_insert(ZSet::new());
+            z.insert(t, w);
+            z.is_empty()
+        };
+        if gone { let _ = self.m.remove(&kk); }
+    }
+
+    /// The rows under `k`, if any.
+    pub fn probe(&self, k: &K) -> Option<&ZSet<T>> { return self.m.get(k); }
+
+    /// Adds every keyed row of `other` into `self`.
+    pub fn add_all(&mut self, other: &Arrangement<K, T>) {
+        let mut it = other.m.iter();
+        loop {
+            match it.next() {
+                Option::Some(kv) => {
+                    let mut zi = kv.1.iter();
+                    loop {
+                        match zi.next() {
+                            Option::Some(tw) => { self.insert(kv.0.clone(), tw.0.clone(), tw.1); }
+                            Option::None => { break; }
+                        }
+                    }
+                }
+                Option::None => { break; }
+            }
+        }
+    }
+
+    /// The number of keys.
+    pub fn len(&self) -> usize { return self.m.len(); }
+}
+
+pub struct ZSetIter<'a, T> {
+    inner: HashMapIter<'a, T, i64>,
+    /// Mentions the parameters no other field reaches (E0392; their variance).
+    _t: PhantomData<&'a ()>,
+}
+
+impl<'a, T: Hash + Eq> ZSetIter<'a, T> {
+    pub fn next(&mut self) -> Option<(&'a T, i64)> {
+        match self.inner.next() {
+            Option::Some(kv) => { return Option::Some((kv.0, *kv.1)); }
+            Option::None => { return Option::None; }
+        }
+    }
+}
+
+impl<T: Hash + Eq + Clone> Add for ZSet<T> {
+    type Output = ZSet<T>;
+    fn add(self: ZSet<T>, rhs: ZSet<T>) -> ZSet<T> {
+        let mut out: ZSet<T> = self;
+        out.add_all(&rhs);
+        return out;
+    }
+}
+
+impl<T: Hash + Eq + Clone> Neg for ZSet<T> {
+    type Output = ZSet<T>;
+    fn neg(self: ZSet<T>) -> ZSet<T> { return self.negated(); }
+}

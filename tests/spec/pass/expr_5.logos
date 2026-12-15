@@ -47,9 +47,9 @@ fn main() -> i64 {
     }
 
     // @rule expr.bytes-lit.type
-    // b"..." lowers to [u8; N] with N = decoded byte count; \n \xNN etc. decode.
+    // b"..." is `&[u8; N]` with N = decoded byte count; \n \xNN etc. decode.
     {
-        let bl: [u8; 3] = b"a\n\x41";   // 'a'(97), '\n'(10), 'A'(0x41=65) -> N=3
+        let bl: [u8; 3] = *b"a\n\x41";   // 'a'(97), '\n'(10), 'A'(0x41=65) -> N=3
         if bl[0] != 97u8 { return 3; }
         if bl[1] != 10u8 { return 4; }
         if bl[2] != 65u8 { return 5; }

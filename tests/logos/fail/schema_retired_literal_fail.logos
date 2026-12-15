@@ -1,0 +1,8 @@
+// ADR 0065 W6: a #[retired] field is never given in a literal.
+package test;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+
+schema P : code(0x0005000000000000) { x: i64 = 0, #[retired] old: i64 = 1 }
+fn main() -> i32 { let p = @P{ x: 1, old: 2 }; return 0i32; }

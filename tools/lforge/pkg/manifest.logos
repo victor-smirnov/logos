@@ -18,6 +18,7 @@ use logos.lang.rc;
 use lforge.schema_types;
 use lforge.util;
 use lforge.writ_io;
+use logos.lang.ops;
 
 // Parse one entry of the project-level `deps: [...]` array. Forms:
 //     { path: "../foo", modules: [...] }
@@ -34,17 +35,17 @@ fn parse_external_dep(d_av: WAny) -> Result<ExternalDep, ManifestError> {
     let branch_s:  String = read_str_opt(d_av, "branch");
     let sha_s:     String = read_str_opt(d_av, "sha");
 
-    let has_path: bool = path_s.len()    > 0 as i64;
-    let has_proj: bool = project_s.len() > 0 as i64;
+    let has_path: bool = path_s.len()    > 0;
+    let has_proj: bool = project_s.len() > 0;
     if has_path && has_proj {
         return Result::Err(err_msg("manifest: deps[] entry has both 'path' and 'project' -- pick one"));
     }
     if has_path == false && has_proj == false {
         return Result::Err(err_msg("manifest: deps[] entry has neither 'path' nor 'project'"));
     }
-    let has_tag:    bool = tag_s.len()    > 0 as i64;
-    let has_branch: bool = branch_s.len() > 0 as i64;
-    let has_sha:    bool = sha_s.len()    > 0 as i64;
+    let has_tag:    bool = tag_s.len()    > 0;
+    let has_branch: bool = branch_s.len() > 0;
+    let has_sha:    bool = sha_s.len()    > 0;
     let mut nv: i32 = 0 as i32;
     if has_tag    { nv = nv + 1 as i32; }
     if has_branch { nv = nv + 1 as i32; }
@@ -57,7 +58,7 @@ fn parse_external_dep(d_av: WAny) -> Result<ExternalDep, ManifestError> {
     }
 
     let mods: Vec<String> = read_str_array(d_av, "modules");
-    if mods.length() == 0 as i64 {
+    if mods.length() == 0 {
         return Result::Err(err_msg("manifest: deps[].modules is empty -- list at least one lib target name"));
     }
     return Result::Ok(ExternalDep {
@@ -116,7 +117,17 @@ fn wio_get(root: WAny, key: &str) -> WAny {
 pub fn parse_manifest(text: &str) -> Result<Manifest, ManifestError> {
     let ctr: Rc<Writ> = writ_rc(32768);
     let h: &Writ = ctr.deref();
-    let root: WAny = parse(h, text);
+    let root: WAny = match writ_parse(h, text) {
+        Result::Ok(v) => { v }
+        Result::Err(e) => {
+            let mut m: String = String::new();
+            m.push_str("manifest: ");
+            m.push_str(e.msg);
+            m.push_str(" at byte ");
+            m.push_str(e.pos.to_string().as_str());
+            return Result::Err(err_msg(m.as_str()));
+        }
+    };
     if !root.is_map() {
         return Result::Err(err_msg("manifest: top-level value must be a map"));
     }
@@ -132,7 +143,7 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, ManifestError> {
     };
 
     // Targets: prefer explicit targets[]; fall back to legacy {src, entry}.
-    let mut targets: Vec<Target> = vec_new::<Target>();
+    let mut targets: Vec<Target> = Vec::<Target>::new();
     let targets_av: WAny = wio_get(root, "targets");
     let mut have_legacy: bool = false;
     if targets_av.is_array() {
@@ -165,19 +176,19 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, ManifestError> {
             name:  nm,
             src:   src_s,
             entry: entry_s,
-            deps:  vec_new::<String>(),
-            c_sources:   vec_new::<String>(),
-            asm_sources: vec_new::<String>(),
+            deps:  Vec::<String>::new(),
+            c_sources:   Vec::<String>::new(),
+            asm_sources: Vec::<String>::new(),
         };
         targets.push(synth);
     }
 
-    if targets.length() == 0 as i64 {
+    if targets.length() == 0 {
         return Result::Err(err_msg("manifest: no targets"));
     }
 
     // Project-level deps: [{ path: "...", modules: [...] }, ...] (B2).
-    let mut deps: Vec<ExternalDep> = vec_new::<ExternalDep>();
+    let mut deps: Vec<ExternalDep> = Vec::<ExternalDep>::new();
     let deps_av: WAny = wio_get(root, "deps");
     if deps_av.is_array() {
         let deps_arr: &WArray<WAny> = deps_av.as_array();
@@ -199,7 +210,7 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, ManifestError> {
     // Optional `replace: [{ project, path }, ...]` (B5). Local override —
     // when a downstream dep matches `project`, lforge uses the given path
     // instead of fetching from git. Only the root manifest's replaces apply.
-    let mut replace: Vec<ReplaceEntry> = vec_new::<ReplaceEntry>();
+    let mut replace: Vec<ReplaceEntry> = Vec::<ReplaceEntry>::new();
     let replace_av: WAny = wio_get(root, "replace");
     if replace_av.is_array() {
         let replace_arr: &WArray<WAny> = replace_av.as_array();
@@ -213,7 +224,7 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, ManifestError> {
             }
             let proj_s: String = read_str_opt(r_av, "project");
             let path_s: String = read_str_opt(r_av, "path");
-            if proj_s.len() == 0 as i64 || path_s.len() == 0 as i64 {
+            if proj_s.len() == 0 || path_s.len() == 0 {
                 return Result::Err(err_msg("manifest: replace[] entry needs both 'project' and 'path'"));
             }
             replace.push(ReplaceEntry { project: proj_s, path: path_s });

@@ -20,7 +20,7 @@
       "id": "expr.closure.hint-peels-callable-wrappers",
       "domain": "expr",
       "title": "Closure-formal hint peels through refs/pointers and single-arg wrappers to a callable",
-      "statement": "When inferring closure param types from an expected type, the expected type is peeled (up to 8 levels) through `&T`/`&mut T`/`*T` (to pointee) and through a Struct/ZonedStruct with exactly one type argument (to that argument) until a Closure or FnPtr type is reached; the resulting callable's parameter list supplies the param-type hints. This lets `Box<dyn Fn(..)>`/`&dyn Fn(..)`-typed contexts still drive inference.",
+      "statement": "When inferring closure param types from an expected type, the expected type is peeled (up to 8 levels) through `&T`/`&mut T`/`*T` (to pointee) and through a Struct/ZonedStruct with exactly one type argument (to that argument) until a Closure or FnPtr type, or a `dyn Fn*` object (its parameters and `Output`), is reached; the resulting callable's parameter list supplies the param-type hints. This lets `Box<dyn Fn(..)>`/`&dyn Fn(..)`-typed contexts drive inference.",
       "evidence": [
         "src/compiler/sema_expr.cpp#L14082-L14099",
         "src/compiler/sema_expr.cpp#L14138-L14148"
@@ -103,10 +103,9 @@
       "id": "expr.closure.body-is-drop-boundary",
       "domain": "expr",
       "title": "Closure body scope is a drop boundary",
-      "statement": "A closure body is lowered in its own scope that is a drop boundary: a `return` inside the body drops only the closure's own frames, not the enclosing function's locals captured by the closure (those are owned by their original bindings or borrowed by the env).",
+      "statement": "A closure body is lowered in its own scope that is a drop boundary: a `return` inside the body drops only the closure's own frames, not the enclosing function's locals captured by the closure (those are borrowed by the closure, owned by their bindings, or moved into the closure's fields).",
       "evidence": [
-        "src/compiler/sema_expr.cpp#L14243-L14247",
-        "src/compiler/sema_expr.cpp#L14334-L14338"
+        "src/compiler/sema_expr.cpp (SemaChecker::lower_closure_expr)"
       ],
       "testability": "untestable"
     },
@@ -144,12 +143,10 @@
     {
       "id": "expr.closure.disjoint-field-capture",
       "domain": "expr",
-      "title": "Closures capture disjoint fields (RFC-2229)",
-      "statement": "When a closure body reads a precise dotted field path `root.x.y` rooted at a captured variable, the capture is recorded at that path; multiple paths off the same root are widened to their lowest common ancestor segment (`lca(\"p.x\",\"p.y\")=\"p\"`, widening to a larger/less precise borrow which is sound). The capture's slot is sized at the leaf field type when the path walks entirely through plain `Struct` fields; otherwise the whole root is captured. Paths are extracted only when the head is a plain variable reference followed by field reads (indexing or deref-through-box falls back to whole-variable capture).",
+      "title": "Closures capture disjoint places (RFC-2229)",
+      "statement": "When a closure body uses a place `root.x.y` (field and tuple-element steps, and derefs through `&mut` and `Box`), the capture is recorded at that place; two places of one root are two captures unless one is a prefix of the other, when the shorter covers it (no lowest-common-ancestor widening). The capture's field is the place's type. A place is cut at an index, a union field, a raw-pointer deref, a shared `&` (the reference is held), and, for a by-value capture, at its first deref and at a type with `Drop`.",
       "evidence": [
-        "src/compiler/sema_expr.cpp#L14433-L14528",
-        "src/compiler/sema_expr.cpp#L14455-L14482",
-        "src/compiler/sema_expr.cpp#L14486-L14506"
+        "src/compiler/sema_expr.cpp (place_walk, add_capture_path)"
       ],
       "examples": [
         "let g = |p: &Pt| { use(p.x); use(p.y); };"

@@ -14,17 +14,17 @@ unsafe fn fill_ptr(p: *mut i64, n: i64) {
 fn main() -> i32 {
     // bare array
     let mut a: [i64; 3] = [0i64, 0i64, 0i64];
-    a[0i64] = 7i64;
-    a[2i64] = 9i64;
-    if a[0i64] + a[1i64] + a[2i64] != 16i64 { return 1i32; }
+    a[0] = 7i64;
+    a[2] = 9i64;
+    if a[0] + a[1] + a[2] != 16i64 { return 1i32; }
 
     // bare *mut T param writes (p[i] = v)
     unsafe {
-        let p: *mut i64 = &mut a[0i64] as *mut i64;
+        let p: *mut i64 = &mut a[0] as *mut i64;
         fill_ptr(p, 3i64);
     }
     // p[0..2]=0,10,20
-    if a[0i64] + a[1i64] + a[2i64] != 30i64 { return 2i32; }
+    if a[0] + a[1] + a[2] != 30i64 { return 2i32; }
 
     return 42i32;
 }

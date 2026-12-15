@@ -1,0 +1,10 @@
+// An `impl Gauge` returned from another module, Gauge imported by name: its
+// method is callable (rustc 1.98.1 twin: exit 11).
+package opaque_cross_module_item;
+
+use myopaque.Gauge;
+use myopaque.tank;
+
+fn main() -> i32 {
+    return tank(5).level() + 1;
+}

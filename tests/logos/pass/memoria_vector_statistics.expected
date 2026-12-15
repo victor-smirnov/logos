@@ -1,0 +1,21 @@
+pts before: 0 40000 40000, q pos none
+pts first quarter: 8180 9966 10241 true 10000 ok
+pts negative vals: 19997 19997 19997 true 19997 ok
+pts off-diagonal: 0 0 0 true 0 ok
+pts band: 4726 4782 5035 true 4996 ok
+pts empty: 0 0 0 true 0 ok
+pts q pos 1/10: 4043
+pts q pos 5/10: 20031
+pts q pos 9/10: 36033
+pts q val 1/10: -799928
+pts q val 5/10: 153
+pts q val 9/10: 800175
+pts stale tail: 0 490 1110 true 1000 ok
+pts again tail: 757 1411 2110 true 1000 ok
+pts reopened tail: 757 1411 2110 true 1000 ok
+ups low half: 10011 10011 10011 true 10011 ok
+ups narrow: 158 223 229 true 224 ok
+ups all: 20000 20000 20000 true 20000 ok
+ups q val 1/10: 426711078
+ups q val 5/10: 2145286631
+ups q val 9/10: 3859034716

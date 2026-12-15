@@ -1,0 +1,20 @@
+// ADR 0065 W2 — PACKAGE case: a schema's `#[default]` and `Option` fields are
+// part of its persisted declaration. The consumer (pass/schema_default_pkg)
+// reads them through its own field sugar, so the defaults it sees are the ones
+// carried in this library's archive, not re-parsed from source.
+package schema_default_pkg;
+
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+
+pub schema PkgOpts : code(0x0058_0000_0000_0000) {
+    pub id: i64 = 0,
+    #[default(-7)] pub level: i32 = 1,
+    #[default("lib")] pub who: &str = 2,
+    pub note: Option<i64> = 3,
+}
+
+// The view's TOM field is private to the declaring package; the consumer
+// reaches the document through this.
+pub fn pkg_opts_doc<'w>(o: PkgOpts<'w>) -> &'w WMap<Wu6, WAny> { return o.m; }

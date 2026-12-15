@@ -7,11 +7,11 @@ package coerce_block_to_slice_ref_b138;
 
 fn sum(s: &[i32]) -> i32 {
     let mut acc: i32 = 0i32;
-    let mut i: i64 = 0i64;
-    let n: i64 = s.len();
+    let mut i: usize = 0;
+    let n: usize = s.len();
     while i < n {
         acc = acc + s[i];
-        i = i + 1i64;
+        i = i + 1;
     }
     return acc;
 }

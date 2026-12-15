@@ -1,0 +1,56 @@
+// derive_hash_discriminant — ADR 0059 R6: `#[derive_hash]` identifies a variant
+// by its discriminant fed as an `isize`, as rustc's expansion does
+// (`discriminant_value(self) as isize`), then the payload in declaration order.
+// The discriminant is the declaration's own: explicit `= N` values, negative
+// ones, and the implicit successor of an explicit one.
+// Expected streams, written by hand and fed to a second FxHasher:
+//   F::A -> 5isize;  F::B -> -2isize;  F::C -> -1isize (B's successor);
+//   G::P(9) -> 0isize, 9i64;  G::Q { t: 3u8 } -> 1isize, 3u8;  G::R -> 2isize.
+// Each derived hash must equal its hand stream's (checks 1..6); F::A and F::B
+// differ (check 7).
+package derive_hash_discriminant;
+use logos.std.compiler.metaprog;
+use logos.lang.hash;
+use logos.mem.string;
+use logos.std.io;
+
+#[derive_hash]
+enum F { A = 5, B = -2, C }
+
+#[derive_hash]
+enum G<T> { P(i64), Q { t: T }, R }
+
+fn h<T: Hash>(v: &T) -> u64 {
+    let mut s: FxHasher = fx_hasher_new();
+    v.hash(&mut s);
+    return s.finish();
+}
+
+fn d(n: isize) -> FxHasher {
+    let mut s: FxHasher = fx_hasher_new();
+    n.hash(&mut s);
+    return s;
+}
+
+fn fail(n: i64) -> i32 {
+    let mut msg: String = String::from("FAIL derive_hash_discriminant: check ");
+    msg.push_i64(n);
+    eprintln_string(&msg);
+    return 1i32;
+}
+
+fn main() -> i32 {
+    if h(&F::A) != d(5isize).finish() { return fail(1i64); }
+    if h(&F::B) != d(-2isize).finish() { return fail(2i64); }
+    if h(&F::C) != d(-1isize).finish() { return fail(3i64); }
+    let mut p: FxHasher = d(0isize);
+    9i64.hash(&mut p);
+    if h(&G::<u8>::P(9i64)) != p.finish() { return fail(4i64); }
+    let mut q: FxHasher = d(1isize);
+    3u8.hash(&mut q);
+    let gq: G<u8> = G::Q { t: 3u8 };
+    if h(&gq) != q.finish() { return fail(5i64); }
+    if h(&G::<u8>::R) != d(2isize).finish() { return fail(6i64); }
+    if h(&F::A) == h(&F::B) { return fail(7i64); }
+    return 0i32;
+}

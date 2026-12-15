@@ -47,10 +47,10 @@ resource card = trama!(u: &User, greeting: &str, count: i64){
 fn streq_all(s: &String, want: &str) -> bool {
     if s.len() != want.len() { return false; }
     let sv: &str = unsafe { str_from_raw(s.as_ptr(), s.len()) };
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < want.len() {
-        if str_byte_at(sv, i) != str_byte_at(want, i) { return false; }
-        i = i + 1i64;
+        if str_byte_at(sv, i as i64) != str_byte_at(want, i as i64) { return false; }
+        i = i + 1;
     }
     return true;
 }

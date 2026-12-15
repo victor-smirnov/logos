@@ -1,0 +1,177 @@
+// deem_circuit_fsum_e2e — ADR 0033 I5 (User): the circuits of an f64
+// `sum` / `avg` (a per-key value multiset summed in ascending `f64_data_key`
+// order) and of an integer `avg` (an exact i128 / u128 sum over Σw). After every
+// random tick each maintained output equals its one-shot query over the
+// integrated inputs as multisets, compared by the result's bits (`fb`, a UDF:
+// an f64 cannot key a Z-set); step(Δ) then step(-Δ) is the identity. The
+// value pool is chosen so that the order a sum is taken in shows: {0.1, 0.2,
+// 0.3} and {1e16, 1.0, -1e16} round differently by order, and -0.0, +inf, -inf
+// and NaN are in it. A row inserted at weight 3 counts three times. An
+// integer `avg` past f64's 2^53 is exact.
+package test;
+
+use logos.std.wql.wql;
+use logos.std.wql.el;
+use logos.mem.collections.vec;
+use logos.mem.collections.zset;
+use logos.mem.string;
+use logos.lang.option;
+use logos.lang.result;
+use logos.lang.num.float;
+use logos.std.io;
+
+pub struct R { k: i64, f: f64, v: i64, u: u64 }
+pub struct S { k: i64, w: i64 }
+
+pub fn fb(x: f64) -> u64 { return f64_to_bits(x); }
+
+pub deem f1(rs: &[R]) { from rs r group by r.k aggregate t = sum(r.f) select (key, fb(t)) }
+pub deem f2(rs: &[R]) { from rs r group by r.k aggregate t = avg(r.f), c = count() select (key, fb(t), c) }
+pub deem f3(rs: &[R], ss: &[S]) { from rs r join ss s on r.k == s.k group by s.w aggregate t = sum(r.f) select (key, fb(t)) }
+pub deem i1(rs: &[R]) { from rs r group by r.k aggregate a = avg(r.v) select (key, fb(a)) }
+pub deem u1(rs: &[R]) { from rs r group by r.k aggregate a = avg(r.u) select (key, fb(a)) }
+
+struct Lcg { s: u64 }
+impl Lcg {
+    fn next(self: &mut Lcg) -> u64 { self.s = self.s.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64); return self.s >> 33u64; }
+}
+
+fn poolf(i: u64) -> f64 {
+    if i == 0u64 { return 0.1f64; }
+    if i == 1u64 { return 0.2f64; }
+    if i == 2u64 { return 0.3f64; }
+    if i == 3u64 { return 1e16f64; }
+    if i == 4u64 { return 1.0f64; }
+    if i == 5u64 { return -1e16f64; }
+    if i == 6u64 { return -0.0f64; }
+    if i == 7u64 { return f64_from_bits(0x7FF0000000000000u64); }
+    if i == 8u64 { return f64_from_bits(0xFFF0000000000000u64); }
+    return f64_from_bits(0x7FF8000000000001u64);
+}
+fn pooli(i: u64) -> i64 {
+    if i == 0u64 { return 9007199254740992i64; }
+    if i == 1u64 { return 1i64; }
+    if i == 2u64 { return -7i64; }
+    return 4611686018427387904i64;
+}
+fn poolu(i: u64) -> u64 {
+    if i == 0u64 { return 18446744073709551615u64; }
+    if i == 1u64 { return 9007199254740992u64; }
+    return 3u64;
+}
+
+fn zs2(v: &Vec<(i64, u64)>) -> ZSet<(i64, u64)> {
+    let mut z: ZSet<(i64, u64)> = ZSet::new();
+    let mut i: usize = 0;
+    while i < v.len() { z.insert(v[i].clone(), 1i64); i = i + 1; }
+    return z;
+}
+fn zs3(v: &Vec<(i64, u64, i64)>) -> ZSet<(i64, u64, i64)> {
+    let mut z: ZSet<(i64, u64, i64)> = ZSet::new();
+    let mut i: usize = 0;
+    while i < v.len() { z.insert(v[i].clone(), 1i64); i = i + 1; }
+    return z;
+}
+fn same2(a: &ZSet<(i64, u64)>, b: &ZSet<(i64, u64)>) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut it = a.iter();
+    loop { match it.next() { Option::Some(kw) => { if b.weight(kw.0) != kw.1 { return false; } } Option::None => { break; } } }
+    return true;
+}
+fn same3(a: &ZSet<(i64, u64, i64)>, b: &ZSet<(i64, u64, i64)>) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut it = a.iter();
+    loop { match it.next() { Option::Some(kw) => { if b.weight(kw.0) != kw.1 { return false; } } Option::None => { break; } } }
+    return true;
+}
+
+fn run_all() -> i32 {
+    let mut rng: Lcg = Lcg { s: 91u64 };
+    let mut c1: F1Circuit = F1Circuit::new();
+    let mut c2: F2Circuit = F2Circuit::new();
+    let mut c3: F3Circuit = F3Circuit::new();
+    let mut ci: I1Circuit = I1Circuit::new();
+    let mut cu: U1Circuit = U1Circuit::new();
+    let mut rs: Vec<R> = Vec::new();
+    let mut ss: Vec<S> = Vec::new();
+    let mut tick: i64 = 0i64;
+    while tick < 80i64 {
+        let mut e1: F1DeltaIn = F1DeltaIn::new();
+        let mut e2: F2DeltaIn = F2DeltaIn::new();
+        let mut e3: F3DeltaIn = F3DeltaIn::new();
+        let mut ei: I1DeltaIn = I1DeltaIn::new();
+        let mut eu: U1DeltaIn = U1DeltaIn::new();
+        let n: u64 = 1u64 + rng.next() % 5u64;
+        let mut i: u64 = 0u64;
+        while i < n {
+            let pick: u64 = rng.next() % 3u64;
+            let del: bool = rng.next() % 3u64 == 0u64;
+            if pick != 2u64 {
+                let mut r: R = R { k: (rng.next() % 3u64) as i64, f: poolf(rng.next() % 10u64), v: pooli(rng.next() % 4u64), u: poolu(rng.next() % 3u64) };
+                let mut w: i64 = 1i64;
+                if del && rs.len() > 0 { r = rs.remove((rng.next() % (rs.len() as u64)) as usize); w = -1i64; }
+                e1.rs.insert(f1_row_rs(&r), w); e2.rs.insert(f2_row_rs(&r), w); e3.rs.insert(f3_row_rs(&r), w);
+                ei.rs.insert(i1_row_rs(&r), w); eu.rs.insert(u1_row_rs(&r), w);
+                if w > 0i64 { rs.push(r); }
+            } else {
+                let mut s: S = S { k: (rng.next() % 3u64) as i64, w: (rng.next() % 2u64) as i64 };
+                let mut w: i64 = 1i64;
+                if del && ss.len() > 0 { s = ss.remove((rng.next() % (ss.len() as u64)) as usize); w = -1i64; }
+                e3.ss.insert(f3_row_ss(&s), w);
+                if w > 0i64 { ss.push(s); }
+            }
+            i = i + 1u64;
+        }
+        match c1.step(&e1) { Result::Ok(_o) => {} Result::Err(_) => { return 1i32; } }
+        match c2.step(&e2) { Result::Ok(_o) => {} Result::Err(_) => { return 2i32; } }
+        match c3.step(&e3) { Result::Ok(_o) => {} Result::Err(_) => { return 3i32; } }
+        match ci.step(&ei) { Result::Ok(_o) => {} Result::Err(_) => { return 4i32; } }
+        match cu.step(&eu) { Result::Ok(_o) => {} Result::Err(_) => { return 5i32; } }
+        match f1(rs.as_slice()) { Result::Ok(v) => { if !same2(c1.snapshot(), &zs2(&v)) { return 11i32; } } Result::Err(_) => { return 21i32; } }
+        match f2(rs.as_slice()) { Result::Ok(v) => { if !same3(c2.snapshot(), &zs3(&v)) { return 12i32; } } Result::Err(_) => { return 22i32; } }
+        match f3(rs.as_slice(), ss.as_slice()) { Result::Ok(v) => { if !same2(c3.snapshot(), &zs2(&v)) { return 13i32; } } Result::Err(_) => { return 23i32; } }
+        match i1(rs.as_slice()) { Result::Ok(v) => { if !same2(ci.snapshot(), &zs2(&v)) { return 14i32; } } Result::Err(_) => { return 24i32; } }
+        match u1(rs.as_slice()) { Result::Ok(v) => { if !same2(cu.snapshot(), &zs2(&v)) { return 15i32; } } Result::Err(_) => { return 25i32; } }
+        // Δ then -Δ is the identity, bit for bit
+        let b1: ZSet<(i64, u64)> = c1.snapshot().clone_zset();
+        let mut n1: F1DeltaIn = F1DeltaIn::new();
+        n1.rs = e1.rs.negated();
+        match c1.step(&n1) { Result::Ok(_o) => {} Result::Err(_) => { return 6i32; } }
+        match c1.step(&e1) { Result::Ok(_o) => {} Result::Err(_) => { return 6i32; } }
+        if !same2(c1.snapshot(), &b1) { return 16i32; }
+        tick = tick + 1i64;
+    }
+    // by hand: {0.3, 0.2, 0.1} sums to 0.6000000000000001 whatever the tick
+    // order (row order 0.3 + 0.2 + 0.1 is 0.6); a row at weight 3 counts thrice
+    let mut h: F1Circuit = F1Circuit::new();
+    let mut g1: F1DeltaIn = F1DeltaIn::new();
+    g1.rs.insert(f1_row_rs(&R { k: 5, f: 0.3, v: 0, u: 0 }), 1i64);
+    match h.step(&g1) { Result::Ok(_o) => {} Result::Err(_) => { return 30i32; } }
+    let mut g2: F1DeltaIn = F1DeltaIn::new();
+    g2.rs.insert(f1_row_rs(&R { k: 5, f: 0.2, v: 0, u: 0 }), 1i64);
+    g2.rs.insert(f1_row_rs(&R { k: 5, f: 0.1, v: 0, u: 0 }), 1i64);
+    match h.step(&g2) { Result::Ok(_o) => {} Result::Err(_) => { return 31i32; } }
+    if h.snapshot().weight(&(5i64, 0x3fe3333333333334u64)) != 1i64 { return 32i32; }
+    let mut g3: F1DeltaIn = F1DeltaIn::new();
+    g3.rs.insert(f1_row_rs(&R { k: 6, f: 0.5, v: 0, u: 0 }), 3i64);
+    match h.step(&g3) { Result::Ok(_o) => {} Result::Err(_) => { return 33i32; } }
+    if h.snapshot().weight(&(6i64, 0x3ff8000000000000u64)) != 1i64 { return 34i32; }
+    // an exact integer avg: {1, 2^53, 2^53} / 3 = 6004799503160662 (not ...661)
+    let mut q: I1Circuit = I1Circuit::new();
+    let mut g4: I1DeltaIn = I1DeltaIn::new();
+    g4.rs.insert(i1_row_rs(&R { k: 1, f: 0.0, v: 1, u: 0 }), 1i64);
+    g4.rs.insert(i1_row_rs(&R { k: 1, f: 0.0, v: 9007199254740992, u: 0 }), 2i64);
+    match q.step(&g4) { Result::Ok(_o) => {} Result::Err(_) => { return 35i32; } }
+    if q.snapshot().weight(&(1i64, 0x4335555555555556u64)) != 1i64 { return 36i32; }
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 { return 0i32; }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL circuit_fsum: diagnostic code ");
+    msg.push_i64(code as i64);
+    eprintln_string(&msg);
+    return 1i32;
+}

@@ -1,0 +1,17 @@
+// `btree_rows(&m)` answered a `BTreeRows<K, V>` (raw pointers into the map's arrays) with no borrow of the map, so
+// the walk outlived it (`mk` was admitted; the first row read freed memory: rc 242, not 97). `BTreeRows<'a, K, V>`
+// now borrows the map, as `BTreeMapIter<'a, K, V>` does. Companion of dview_element_view_outlives_buffer_fail.
+// rustc 1.98.1: E0515.
+package btree_rows_outlive_map_fail;
+use logos.mem.collections.btree;
+use logos.lang.iter;
+fn mk<'x>() -> BTreeRows<'x, u64, u64> {
+    let mut m: BTreeMap<u64, u64> = BTreeMap::new();
+    let mut i: u64 = 0u64;
+    while i < 100u64 { m.insert(i, 97u64); i = i + 1u64; }
+    return btree_rows::<u64, u64>(&m);
+}
+fn main() -> i32 {
+    let mut r: BTreeRows<u64, u64> = mk();
+    match r.next() { Option::Some(kv) => { return kv.1 as i32; } Option::None => { return 1; } }
+}

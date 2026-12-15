@@ -112,12 +112,12 @@ does. Two candidate approaches:
 
 Gate any fix on full L4 (the multi-impl / `__g__` mangle path is a known
 minefield — see memory `ref_multi_impl_selection`). Re-enable the Pin<Box>
-mem refactor (stdlib/mem/boxed/pin_box.logos) and confirm pin_box / adv1 /
+mem refactor (stdlib/mem/core/boxed/pin_box.logos) and confirm pin_box / adv1 /
 pin_get_mut tests pass on BOTH jenny and the stock-20 clean build.
 
 ## Related
 
 - The Pin refactor itself: `stdlib/lang/pin/pin.logos` (generic
-  `impl<P> Pin<P>` core accessors), `stdlib/mem/boxed/pin_box.logos`.
+  `impl<P> Pin<P>` core accessors), `stdlib/mem/core/boxed/pin_box.logos`.
 - Sibling already-fixed class (enum methods skipping `scan_fn`): commit
   `3a5432d2` (memory `project_audit_v2_fixes` FINDING #2).

@@ -4,7 +4,7 @@
 package bc_esc_arrlit_field_elem_dangle;
 struct S { f: i64 }
 fn pick<'a>(x: [&'a i64; 1]) -> &'a i64 {
-    return x[0u64];
+    return x[0];
 }
 fn escape() -> &'static i64 {
     let s: S = S { f: 3i64 };

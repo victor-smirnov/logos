@@ -16,14 +16,14 @@ use logos.mem.collections.vec;
 struct Pair { x: i64, y: i64 }
 
 fn main() -> i32 {
-    let mut v: Vec<Pair> = vec_new::<Pair>();
+    let mut v: Vec<Pair> = Vec::<Pair>::new();
     v.push(Pair { x: 10i64, y: 20i64 });
     v.push(Pair { x: 30i64, y: 0i64 });
-    let mut k: i64 = 0i64;
+    let mut k: usize = 0;
     while k < v.length() {
         let elt = v.get(k);
         if elt.x + elt.y != 30i64 { return 1; }
-        k = k + 1i64;
+        k = k + 1;
     }
     return 0;
 }

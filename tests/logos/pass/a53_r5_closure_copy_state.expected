@@ -1,0 +1,11 @@
+exit: 0
+stdout:
+copy 11 12 11 10
+call3 3 3
+byref 1 2 5
+field 6 11 6 1 100
+arr 6 12
+arr 6 12
+arr 6 12
+g 6 12 24
+tuple 24 7

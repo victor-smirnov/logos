@@ -1,0 +1,158 @@
+// deem_circuit_outer_e2e — ADR 0033 I2: the circuits of `left join` steps
+// under the D9 oracle. A left row is out with each right row its `on` matches,
+// or alone (the right fields `None`) while none does; a right row arriving or
+// leaving flips its left rows between the two. Covers a plain left join, the
+// unmatched rows only, a multi-term `on`, an outer step over an outer step
+// whose `on` reads the first's optional field, an inner join after an outer
+// one, and a group over an outer join. Random ticks of inserts and
+// retractions, duplicates included; after every tick each maintained output
+// equals its one-shot query over the integrated inputs, as multisets, and
+// step(Δ) then step(-Δ) is the identity.
+package test;
+
+use logos.std.wql.wql;
+use logos.std.wql.el;
+use logos.mem.collections.vec;
+use logos.mem.collections.zset;
+use logos.mem.string;
+use logos.lang.option;
+use logos.lang.result;
+use logos.std.io;
+
+pub struct R { k: i64, v: i64 }
+pub struct S { k: i64, w: i64 }
+
+pub deem o1(rs: &[R], ss: &[S]) { from rs r left join ss s on s.k == r.k select r.v * 100 + unwrap_or(s.w, 9) }
+pub deem o2(rs: &[R], ss: &[S]) { from rs r left join ss s on s.k == r.k where is_none(s.w) select r.k * 10 + r.v }
+pub deem o3(rs: &[R], ss: &[S]) { from rs r left join ss s on s.k == r.k && s.w > r.v select r.k * 1000 + r.v * 100 + unwrap_or(s.w, 9) }
+pub deem o4(rs: &[R], ss: &[S]) {
+    from rs r left join ss s on s.k == r.k left join ss t on t.k == unwrap_or(s.w, 0 - 1)
+    select r.v * 10000 + unwrap_or(s.w, 9) * 100 + unwrap_or(t.w, 9)
+}
+pub deem o5(rs: &[R], ss: &[S]) { from rs r left join ss s on s.k == r.k join ss u on u.k == r.v select u.w * 100 + unwrap_or(s.w, 9) }
+pub deem o6(rs: &[R], ss: &[S]) { from rs r left join ss s on s.k == r.k group by r.k aggregate c = count(), t = sum(unwrap_or(s.w, 5)) select key * 10000 + c * 100 + t }
+
+struct Lcg { s: u64 }
+impl Lcg {
+    fn next(self: &mut Lcg) -> u64 { self.s = self.s.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64); return self.s >> 33u64; }
+}
+
+fn zs(v: &Vec<i64>) -> ZSet<i64> {
+    let mut z: ZSet<i64> = ZSet::new();
+    let mut i: usize = 0;
+    while i < v.len() { z.insert(v[i], 1i64); i = i + 1; }
+    return z;
+}
+
+fn same(a: &ZSet<i64>, b: &ZSet<i64>) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut it = a.iter();
+    loop {
+        match it.next() {
+            Option::Some(kw) => { if b.weight(kw.0) != kw.1 { return false; } }
+            Option::None => { break; }
+        }
+    }
+    return true;
+}
+
+fn run_all() -> i32 {
+    let mut rng: Lcg = Lcg { s: 71u64 };
+    let mut c1: O1Circuit = O1Circuit::new();
+    let mut c2: O2Circuit = O2Circuit::new();
+    let mut c3: O3Circuit = O3Circuit::new();
+    let mut c4: O4Circuit = O4Circuit::new();
+    let mut c5: O5Circuit = O5Circuit::new();
+    let mut c6: O6Circuit = O6Circuit::new();
+    let mut rs: Vec<R> = Vec::new();
+    let mut ss: Vec<S> = Vec::new();
+    let mut tick: i64 = 0i64;
+    while tick < 60i64 {
+        let mut e1: O1DeltaIn = O1DeltaIn::new();
+        let mut e2: O2DeltaIn = O2DeltaIn::new();
+        let mut e3: O3DeltaIn = O3DeltaIn::new();
+        let mut e4: O4DeltaIn = O4DeltaIn::new();
+        let mut e5: O5DeltaIn = O5DeltaIn::new();
+        let mut e6: O6DeltaIn = O6DeltaIn::new();
+        let n: u64 = 1u64 + rng.next() % 5u64;
+        let mut i: u64 = 0u64;
+        while i < n {
+            let pick: u64 = rng.next() % 2u64;
+            let del: bool = rng.next() % 3u64 == 0u64;
+            if pick == 0u64 {
+                let mut r: R = R { k: (rng.next() % 4u64) as i64, v: (rng.next() % 5u64) as i64 - 1i64 };
+                let mut w: i64 = 1i64;
+                if del && rs.len() > 0 { r = rs.remove((rng.next() % (rs.len() as u64)) as usize); w = -1i64; }
+                e1.rs.insert(o1_row_rs(&r), w); e2.rs.insert(o2_row_rs(&r), w); e3.rs.insert(o3_row_rs(&r), w);
+                e4.rs.insert(o4_row_rs(&r), w); e5.rs.insert(o5_row_rs(&r), w); e6.rs.insert(o6_row_rs(&r), w);
+                if w > 0i64 { rs.push(r); }
+            } else {
+                let mut s: S = S { k: (rng.next() % 4u64) as i64, w: (rng.next() % 4u64) as i64 };
+                let mut w: i64 = 1i64;
+                if del && ss.len() > 0 { s = ss.remove((rng.next() % (ss.len() as u64)) as usize); w = -1i64; }
+                e1.ss.insert(o1_row_ss(&s), w); e2.ss.insert(o2_row_ss(&s), w); e3.ss.insert(o3_row_ss(&s), w);
+                e4.ss.insert(o4_row_ss(&s), w); e5.ss.insert(o5_row_ss(&s), w); e6.ss.insert(o6_row_ss(&s), w);
+                if w > 0i64 { ss.push(s); }
+            }
+            i = i + 1u64;
+        }
+        match c1.step(&e1) { Result::Ok(_o) => {} Result::Err(_) => { return 1i32; } }
+        match c2.step(&e2) { Result::Ok(_o) => {} Result::Err(_) => { return 2i32; } }
+        match c3.step(&e3) { Result::Ok(_o) => {} Result::Err(_) => { return 3i32; } }
+        match c4.step(&e4) { Result::Ok(_o) => {} Result::Err(_) => { return 4i32; } }
+        match c5.step(&e5) { Result::Ok(_o) => {} Result::Err(_) => { return 5i32; } }
+        match c6.step(&e6) { Result::Ok(_o) => {} Result::Err(_) => { return 6i32; } }
+        match o1(rs.as_slice(), ss.as_slice()) { Result::Ok(v) => { if !same(c1.snapshot(), &zs(&v)) { return 11i32; } } Result::Err(_) => { return 21i32; } }
+        match o2(rs.as_slice(), ss.as_slice()) { Result::Ok(v) => { if !same(c2.snapshot(), &zs(&v)) { return 12i32; } } Result::Err(_) => { return 22i32; } }
+        match o3(rs.as_slice(), ss.as_slice()) { Result::Ok(v) => { if !same(c3.snapshot(), &zs(&v)) { return 13i32; } } Result::Err(_) => { return 23i32; } }
+        match o4(rs.as_slice(), ss.as_slice()) { Result::Ok(v) => { if !same(c4.snapshot(), &zs(&v)) { return 14i32; } } Result::Err(_) => { return 24i32; } }
+        match o5(rs.as_slice(), ss.as_slice()) { Result::Ok(v) => { if !same(c5.snapshot(), &zs(&v)) { return 15i32; } } Result::Err(_) => { return 25i32; } }
+        match o6(rs.as_slice(), ss.as_slice()) { Result::Ok(v) => { if !same(c6.snapshot(), &zs(&v)) { return 16i32; } } Result::Err(_) => { return 26i32; } }
+        // metamorphic: Δ then -Δ is the identity on the plain and the chained outer join
+        let b1: ZSet<i64> = c1.snapshot().clone_zset();
+        let b4: ZSet<i64> = c4.snapshot().clone_zset();
+        let mut n1: O1DeltaIn = O1DeltaIn::new();
+        n1.rs = e1.rs.negated(); n1.ss = e1.ss.negated();
+        let mut n4: O4DeltaIn = O4DeltaIn::new();
+        n4.rs = e4.rs.negated(); n4.ss = e4.ss.negated();
+        match c1.step(&n1) { Result::Ok(_o) => {} Result::Err(_) => { return 7i32; } }
+        match c1.step(&e1) { Result::Ok(_o) => {} Result::Err(_) => { return 7i32; } }
+        match c4.step(&n4) { Result::Ok(_o) => {} Result::Err(_) => { return 8i32; } }
+        match c4.step(&e4) { Result::Ok(_o) => {} Result::Err(_) => { return 8i32; } }
+        if !same(c1.snapshot(), &b1) { return 17i32; }
+        if !same(c4.snapshot(), &b4) { return 18i32; }
+        tick = tick + 1i64;
+    }
+
+    // by hand: a left row alone, matched when its right row arrives, alone
+    // again when it leaves; a second match adds a row, not a None
+    let mut o: O1Circuit = O1Circuit::new();
+    let mut g1: O1DeltaIn = O1DeltaIn::new();
+    g1.rs.insert(o1_row_rs(&R { k: 1, v: 5 }), 1i64);
+    match o.step(&g1) { Result::Ok(_o) => {} Result::Err(_) => { return 30i32; } }
+    if o.snapshot().len() != 1 || o.snapshot().weight(&509i64) != 1i64 { return 31i32; }
+    let mut g2: O1DeltaIn = O1DeltaIn::new();
+    g2.ss.insert(o1_row_ss(&S { k: 1, w: 2 }), 1i64);
+    match o.step(&g2) { Result::Ok(_o) => {} Result::Err(_) => { return 32i32; } }
+    if o.snapshot().len() != 1 || o.snapshot().weight(&502i64) != 1i64 { return 33i32; }
+    let mut g3: O1DeltaIn = O1DeltaIn::new();
+    g3.ss.insert(o1_row_ss(&S { k: 1, w: 3 }), 1i64);
+    match o.step(&g3) { Result::Ok(_o) => {} Result::Err(_) => { return 34i32; } }
+    if o.snapshot().len() != 2 || o.snapshot().weight(&503i64) != 1i64 || o.snapshot().weight(&509i64) != 0i64 { return 35i32; }
+    let mut g4: O1DeltaIn = O1DeltaIn::new();
+    g4.ss.insert(o1_row_ss(&S { k: 1, w: 2 }), -1i64);
+    g4.ss.insert(o1_row_ss(&S { k: 1, w: 3 }), -1i64);
+    match o.step(&g4) { Result::Ok(_o) => {} Result::Err(_) => { return 36i32; } }
+    if o.snapshot().len() != 1 || o.snapshot().weight(&509i64) != 1i64 { return 37i32; }
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 { return 0i32; }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL circuit_outer: diagnostic code ");
+    msg.push_i64(code as i64);
+    eprintln_string(&msg);
+    return 1i32;
+}

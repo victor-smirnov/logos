@@ -30,7 +30,7 @@ fn main() -> i32 {
     let a: Sq = Sq { s: 4i64 };
     // (0) the original annotated-`let` shape, plus the layout fact.
     let t: (&dyn Shape, i64) = (&a, 7i64);
-    if sizeof::<(&dyn Shape, i64)>() != 24i64 { return 90i32; }
+    if sizeof::<(&dyn Shape, i64)>() != 24 { return 90i32; }
     if t.1 != 7i64 { return 1i32; }
     if t.0.area() != 16i64 { return 2i32; }
     // dyn in the SECOND slot, and a different impl behind the same trait.
@@ -94,7 +94,7 @@ fn main() -> i32 {
 
     // The PERMISSIVE directions, each of which must stay UNCHANGED.
     // (a) a concrete element in a concrete slot keeps the thin 8-byte layout.
-    if sizeof::<(&Sq, i64)>() != 16i64 { return 40i32; }
+    if sizeof::<(&Sq, i64)>() != 16 { return 40i32; }
     let cc: (&Sq, i64) = (&a, 7i64);
     if cc.0.s + cc.1 != 11i64 { return 41i32; }
     // (b) an ALREADY-coerced element is not coerced twice.

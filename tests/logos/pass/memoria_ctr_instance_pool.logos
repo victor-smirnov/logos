@@ -1,0 +1,189 @@
+// ctr_instance_pool — ADR 0027 S13 (D6): a snapshot wrapper keeps one
+// instance per container, holding its cached metadata and any state derived
+// from it. Checks:
+//   * the same container gives the same instance in one wrapper, and the
+//     cached document is read once: a second read is the same document;
+//   * a state slot put on the instance is found again, by type, and a slot of
+//     another type is not;
+//   * writing the metadata empties the instance, inline or into a nested
+//     container: the next read is the new document, and the derived state is
+//     gone;
+//   * removing the container drops its instance; registered again, it starts
+//     empty;
+//   * a fork has its own wrapper and pool: it caches its own document, and the
+//     parent's cache is unchanged by the fork's write;
+//   * two wrappers of one committed snapshot keep separate pools;
+//   * dropping the wrapper releases its pool (the derived state is dropped).
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.bt.ctrmeta;
+use logos.mem.writ.table;
+use logos.lang.writ.static_view;
+use logos.lang.any;
+use logos.lang.cell;
+use logos.mem.collections.vec;
+use logos.mem.sync;
+use logos.mem.string;
+use logos.lang.option;
+use logos.lang.result;
+use logos.std.io;
+use logos.std.fmt;
+
+container Ledger {
+    kind ordered_map;
+    entry { key: u64, val: u64 }
+    measure max(key);
+}
+
+// Derived state an applied wrapper might keep: here, the column count, plus a
+// probe whose strong count shows when the state is dropped.
+struct Derived { cols: i64, probe: Rc<Cell<i64>> }
+
+fn ms_of(s: &Rc<dyn Snapshot>) -> &MemorySnapshot {
+    return memory_snapshot_of(&**s);
+}
+
+fn need(o: Option<Rc<dyn Snapshot>>) -> Rc<dyn Snapshot> {
+    return match o {
+        Option::Some(s) => s,
+        Option::None => { panic("ctr_instance_pool: snapshot not found") }
+    };
+}
+
+fn table_doc(cols: i64) -> Vec<u8> { return table_named(cols, 0i64); }
+
+// `cols` columns, each name padded by `pad` bytes.
+fn table_named(cols: i64, pad: i64) -> Vec<u8> {
+    let mut t: TableMetadata = TableMetadata::new(TableKind::Clustered);
+    let mut i: i64 = 0i64;
+    while i < cols {
+        let mut n: String = String::new();
+        n.push_str("c");
+        n.push_i64(i);
+        let mut k: i64 = 0i64;
+        while k < pad { n.push_str("x"); k = k + 1i64; }
+        let _ = t.add_column(n.as_str(), ColType::Int, false);
+        i = i + 1i64;
+    }
+    return t.blob().ok().unwrap();
+}
+
+fn doc_ptr(b: &Vec<u8>) -> *const u8 { return ((b.as_ptr() as i64) + 8i64) as *const u8; }
+
+fn cols_of(r: &CtrMetaRef) -> i64 {
+    return match from_writ(r.doc().view().root()) {
+        Result::Ok(t) => t.id_span(),
+        Result::Err(_) => -1i64,
+    };
+}
+
+fn derived_cols(m: &MemorySnapshot, id: u64) -> i64 {
+    return match m.ctr_instance(id).slot::<Derived>() {
+        Option::Some(r) => match downcast_ref::<Derived>(&*r) {
+            Option::Some(d) => d.cols,
+            Option::None => -2i64,
+        },
+        Option::None => -1i64,
+    };
+}
+
+fn run_all() -> i32 {
+    let probe: Rc<Cell<i64>> = rc_new::<Cell<i64>>(Cell::new(0i64));
+    let three: Vec<u8> = table_doc(3i64);
+    let five: Vec<u8> = table_doc(5i64);
+    let seven: Vec<u8> = table_doc(7i64);
+    let mut st: Arc<MemoryStore> = store_new();
+    let mut v1_id: u64 = 0u64;
+    {
+        let s1: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+        let m: &MemorySnapshot = ms_of(&s1);
+        { let mut h = create_ctr::<typeof(Ledger)>(&s1, 1u64).unwrap(); h.insert(1u64, 1u64).unwrap(); }
+        { let mut h = create_ctr::<typeof(Ledger)>(&s1, 2u64).unwrap(); h.insert(2u64, 2u64).unwrap(); }
+        (unsafe { ctr_meta_set(m, 1u64, doc_ptr(&three)) }).unwrap();
+        (unsafe { ctr_meta_set(m, 2u64, doc_ptr(&five)) }).unwrap();
+        // one instance per container; the document read once
+        if !Rc::ptr_eq(&m.ctr_instance(1u64), &m.ctr_instance(1u64)) { return 10i32; }
+        if Rc::ptr_eq(&m.ctr_instance(1u64), &m.ctr_instance(2u64)) { return 11i32; }
+        let a: CtrMetaRef = ctr_meta_cached(m, 1u64);
+        let b: CtrMetaRef = ctr_meta_cached(m, 1u64);
+        if !a.same(&b) || cols_of(&a) != 3i64 { return 12i32; }
+        if cols_of(&ctr_meta_cached(m, 2u64)) != 5i64 { return 13i32; }
+        // derived state, by type
+        m.ctr_instance(1u64).put_slot::<Derived>(
+            rc_new::<Derived>(Derived { cols: cols_of(&a), probe: probe.clone_ref() }) as Rc<dyn Any>);
+        if derived_cols(m, 1u64) != 3i64 { return 14i32; }
+        if derived_cols(m, 2u64) != -1i64 { return 15i32; }
+        if Rc::strong_count(&probe) != 2 { return 16i32; }
+        // a metadata write empties the instance
+        (unsafe { ctr_meta_set(m, 1u64, doc_ptr(&seven)) }).unwrap();
+        let c: CtrMetaRef = ctr_meta_cached(m, 1u64);
+        if c.same(&a) || cols_of(&c) != 7i64 { return 20i32; }
+        if derived_cols(m, 1u64) != -1i64 { return 21i32; }
+        if Rc::strong_count(&probe) != 1 { return 22i32; }
+        if cols_of(&a) != 3i64 { return 23i32; }      // a reader's copy outlives the reset
+        // a document past the root block (a nested container) resets it too
+        let big: Vec<u8> = table_named(600i64, 2000i64);
+        (unsafe { ctr_meta_set(m, 1u64, doc_ptr(&big)) }).unwrap();
+        let g: CtrMetaRef = ctr_meta_cached(m, 1u64);
+        if g.doc().mode() == 1u32 || cols_of(&g) != 600i64 { return 24i32; }
+        (unsafe { ctr_meta_set(m, 1u64, doc_ptr(&seven)) }).unwrap();
+        let c: CtrMetaRef = ctr_meta_cached(m, 1u64);
+        if c.same(&g) || cols_of(&c) != 7i64 { return 25i32; }
+        // removal drops the instance; a new registration starts empty
+        let before: Rc<CtrInstance> = m.ctr_instance(2u64);
+        m.ctr_instance(2u64).put_slot::<Derived>(
+            rc_new::<Derived>(Derived { cols: 5i64, probe: probe.clone_ref() }) as Rc<dyn Any>);
+        m.remove_ctr(2u64).unwrap();
+        { let mut h = create_ctr::<typeof(Ledger)>(&s1, 2u64).unwrap(); h.insert(2u64, 2u64).unwrap(); }
+        if Rc::ptr_eq(&before, &m.ctr_instance(2u64)) { return 30i32; }
+        if derived_cols(m, 2u64) != -1i64 { return 31i32; }
+        drop(before);
+        if Rc::strong_count(&probe) != 1 { return 32i32; }
+        m.ctr_instance(1u64).put_slot::<Derived>(
+            rc_new::<Derived>(Derived { cols: 7i64, probe: probe.clone_ref() }) as Rc<dyn Any>);
+        s1.commit().unwrap();
+        v1_id = s1.snapshot_id();
+
+        // a fork: its own wrapper, its own pool
+        let s2: Rc<dyn Snapshot> = need(store_fork_from(&mut st, v1_id));
+        let m2: &MemorySnapshot = ms_of(&s2);
+        if Rc::ptr_eq(&m.ctr_instance(1u64), &m2.ctr_instance(1u64)) { return 40i32; }
+        if derived_cols(m2, 1u64) != -1i64 { return 41i32; }
+        let f: CtrMetaRef = ctr_meta_cached(m2, 1u64);
+        if f.same(&c) || cols_of(&f) != 7i64 { return 42i32; }
+        (unsafe { ctr_meta_set(m2, 1u64, doc_ptr(&three)) }).unwrap();
+        if cols_of(&ctr_meta_cached(m2, 1u64)) != 3i64 { return 43i32; }
+        if !ctr_meta_cached(m, 1u64).same(&c) || derived_cols(m, 1u64) != 7i64 { return 44i32; }
+        if Rc::strong_count(&probe) != 2 { return 45i32; }
+        println("one wrapper: one instance per container, the document read once, reset by a write and dropped by a removal; a fork caches its own");
+    }
+    // the wrappers are gone, and their pools with them
+    if Rc::strong_count(&probe) != 1 { return 50i32; }
+    {
+        let r1: Rc<dyn Snapshot> = need(store_find(&mut st, v1_id));
+        let r2: Rc<dyn Snapshot> = need(store_find(&mut st, v1_id));
+        let x: CtrMetaRef = ctr_meta_cached(ms_of(&r1), 1u64);
+        let y: CtrMetaRef = ctr_meta_cached(ms_of(&r2), 1u64);
+        if x.same(&y) || cols_of(&x) != 7i64 || cols_of(&y) != 7i64 { return 60i32; }
+        if !x.same(&ctr_meta_cached(ms_of(&r1), 1u64)) { return 61i32; }
+        // a clone of the Rc is the same wrapper, so the same pool
+        let r3: Rc<dyn Snapshot> = r1.clone_ref();
+        if !x.same(&ctr_meta_cached(ms_of(&r3), 1u64)) { return 62i32; }
+        println("two wrappers of one snapshot: two pools; a clone of a wrapper: the same pool");
+    }
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 { return 0i32; }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL ctr_instance_pool: diagnostic code ");
+    msg.push_i64(code as i64);
+    eprintln_string(&msg);
+    return 1i32;
+}

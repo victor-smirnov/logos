@@ -1,0 +1,370 @@
+// logos.std.compiler.metaprog — #[derive_graph_source]: a NATIVE Logos object
+// graph as a deem! source (ADR 0016 case 2b, the STATIC form).
+//
+// Native objects are deliberately UNTAGGED — their types are known statically
+// (or through dyn Trait / TypeId, never through the tag system, which is a
+// Writ-style special case). So the traversal is generated at COMPILE TIME by
+// reflection over the annotated struct:
+//
+//   #[derive_graph_source]
+//   pub struct Cfg { pub port: i64, pub name: str, pub db: Db, pub tags: Vec<str> }
+//
+// emits, per struct:
+//   pub fn __gs_walk_Cfg<'a>(v: &'a Cfg, parent: i64, key: &'static str, idx: i64, out: &mut Vec<Row<'a>>)
+//   pub fn __gs_edges_Cfg(root: &Cfg) -> Vec<Row>          // the materializer
+//   impl GraphSource for Cfg { rel edge = __gs_edges_Cfg; }
+//
+// Row = the GraphSource vocabulary (parent, key, idx, child, kind, tag, vi, vs)
+// — the SAME eight columns as Writ's walker, so `**`, gpath sugar, generic
+// mappings (`Reach<Cfg>`) and every deem! feature apply to native objects
+// unchanged. Node id = gs_node_id(ADDRESS, salt) — salt = the struct's TypeId
+// (low half), GS_LEAF for a scalar, GS_ARR for a Vec node. The address alone
+// is NOT unique: a first field shares its struct's address, and an
+// address-only id joins `.inner .m` to the parent's `m` (valid for the
+// duration of one materializer run, i.e. one query — a snapshot semantics
+// consistent with slice params). The root is emitted as a VIRTUAL ROOT EDGE
+// (parent == 0), Writ-walker convention. tag = 0: native objects carry none.
+//
+// v1 FIELD CLASSES (anything else resolves to a walker nobody emitted — see the
+// module-visibility note below):
+//   i64 / bool / str    → leaf row (kind = the type name; bool → vi 0/1)
+//   Vec<i64> / Vec<str> → one leaf row per element (idx = position)
+//   S (another #[derive_graph_source] struct)
+//                       → edge row + recurse via __gs_walk_S
+//   Vec<S>              → per element: edge row + recurse (idx = position)
+//   f64                 → leaf row, vi = IEEE-754 BITS (kind "f64"; consume
+//                         via f64_from_bits — the value itself cannot be a rel
+//                         column, floats are not Eq; bit identity is)
+//   Box<X> / Vec<Box<X>> → X walked through the VTABLE (`GraphWalk::gs_walk`,
+//                         X a derived struct or `dyn GraphWalk`); the child's
+//                         `struct` row carries tag = the low half of the
+//                         concrete type's TypeId (ADR 0016 M4, the dyn half).
+//                         A statically typed child keeps tag 0.
+//   Rc<X> / Vec<Rc<X>>   → the same as Box: X walked through the vtable. A
+//                         shared node gets one edge row PER REFERENCE and is
+//                         EXPANDED ONCE (Writ-walker convention, case 2a): the
+//                         walkers thread a `seen` set of node ids.
+//   Rc<RefCell<X>> / Vec<Rc<RefCell<X>>> / Option<Rc<RefCell<X>>>
+//                       → X walked under its `borrow()` guard, so a CYCLE
+//                         (built through the RefCell) terminates on `seen`.
+//                         The walkers borrow the node for `'g` only and emit
+//                         rows of `'a`: a derived struct's rows borrow nothing
+//                         of it (string fields are `&'static str`, copied out;
+//                         scalars by value), so the rows outlive the guard.
+//   Option<Box<X>> / Option<Rc<X>>
+//                         → Some: as above; None: no row.
+//
+// The hook cannot see other modules, so a field typed by a non-annotated (or
+// foreign) struct emits a call to __gs_walk_<S> that fails resolution with an
+// ordinary unknown-fn error naming the missing derive — honest, if terse.
+//
+// All three items travel on the QUOTE channel (ADR 0024 S5), not as an emitted
+// source chunk. Two consequences a reader should expect:
+//   • the items are spliced into the USER'S module rather than standing as their
+//     own `package …;` unit, so they see the user's imports IN ADDITION to the
+//     five this file names. Strictly more resolves than before, never less.
+//   • `--gen-dir` dumps them through the AST→source renderer, which normalizes
+//     parens and indentation. The statement sequence is unchanged.
+
+package logos.std.compiler.metaprog;
+
+use logos.mem.collections.vec;
+use logos.lang.writ.anyval;
+use logos.mem.string;
+use logos.lang.str;
+
+fn gs_sv<'a>(s: SView) -> &'a str {
+    return unsafe { str_from_raw(s.ptr, s.len as usize) };
+}
+
+// The field classes are read from the type handles (ADR 0059 R6), not from the
+// field's written spelling: an alias field (`type N = i64; x: N`) is the class
+// of its target, and a nested walker is named by the struct's declaration.
+
+// `&str` / `&'a str`: a reference whose pointee is `str`.
+fn gs_ref_str(t: TypeH, h_str: TypeH) -> bool {
+    let k: u32 = t.kind();
+    return k == TYPE_KIND_REF && t.ref_pointee().ix == h_str.ix;
+}
+
+// A `Box<_>` or `Rc<_>` instance: an owner whose pointee is walked through
+// `GraphWalk::gs_walk`.
+fn gs_is_owner(t: TypeH, h_box: TypeH, h_rc: TypeH) -> bool {
+    return t.kind() == TYPE_KIND_STRUCT && t.arg_count() > (0 as u64)
+        && (t.generic_head().ix == h_box.ix || t.generic_head().ix == h_rc.ix);
+}
+
+// An `Rc<RefCell<_>>` instance: a shared, mutable node (a cycle is built with
+// it). Its pointee is walked under the `borrow()` guard; the rows outlive the
+// guard because they borrow nothing of the node (see the walker's `'g`).
+fn gs_is_cell_owner(t: TypeH, h_rc: TypeH, h_cell: TypeH) -> bool {
+    if t.kind() != TYPE_KIND_STRUCT || t.arg_count() == (0 as u64) || t.generic_head().ix != h_rc.ix { return false; }
+    let c: TypeH = t.arg(0 as u64);
+    return c.kind() == TYPE_KIND_STRUCT && c.arg_count() > (0 as u64) && c.generic_head().ix == h_cell.ix;
+}
+
+// An `Option<owner>` instance.
+fn gs_is_opt_owner(t: TypeH, h_opt: TypeH, h_box: TypeH, h_rc: TypeH) -> bool {
+    return t.kind() == TYPE_KIND_ENUM && t.arg_count() > (0 as u64) && t.generic_head().ix == h_opt.ix
+        && gs_is_owner(t.arg(0 as u64), h_box, h_rc);
+}
+
+// A `Vec<_>` instance.
+fn gs_is_vec(t: TypeH, h_vec: TypeH) -> bool {
+    let k: u32 = t.kind();
+    return (k == TYPE_KIND_STRUCT || k == TYPE_KIND_ENUM) && t.arg_count() > (0 as u64)
+        && t.generic_head().ix == h_vec.ix;
+}
+
+// The walker a struct-typed value recurses into: `__gs_walk_<declared name>`.
+// A type with no declaration (a scalar the classes above do not take) keeps its
+// spelling, and the call names a fn nobody emitted, as before.
+fn gs_walker(t: TypeH, out: &mut String) {
+    let dp: &str = t.decl_path();
+    let nm: &str = if dp.len() > 0 { dp } else { t.spelling() };
+    let mut b: i64 = nm.len() as i64;
+    while b > 0i64 && str_byte_at(nm, b - 1i64) != 58u8 { b = b - 1i64; }
+    out.push_str("__gs_walk_");
+    while b < nm.len() as i64 { out.push_u8(str_byte_at(nm, b)); b = b + 1i64; }
+}
+
+#[metaprog_handler("derive_graph_source")]
+fn derive_graph_source_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder == (0 as *mut u8) { return; }
+    let item: WAny = view.node_at(target_offset);
+    let nm_sv: SView = view.ast_node_name(item);
+    if nm_sv.len == (0 as u64) { return; }
+    let nm: &str = gs_sv(nm_sv);
+
+    // The two generated fn NAMES. `Ident::new` BORROWS, so the Strings behind
+    // them are locals of THIS frame — the frame that builds the quote.
+    let mut walk_s: String = String::new();
+    walk_s.push_str("__gs_walk_");
+    walk_s.push_str(nm);
+    let mut edge_s: String = String::new();
+    edge_s.push_str("__gs_edges_");
+    edge_s.push_str(nm);
+
+    let tnm: Ident = Ident::from_view(nm_sv);
+    let wnm: Ident = Ident::new(walk_s.as_str());
+    let enm: Ident = Ident::new(edge_s.as_str());
+
+    // ── the walker's PER-FIELD statements, as fragments ───────────────────
+    // The traversal BRANCHES on the field's type class, so this is not one
+    // repeat body with holes — it is one fragment per field, chosen by the
+    // class, spliced flat by `#( #flds; )*`. Each field's kind string, the
+    // pointee type and the `vi`/`vs` column it fills are LITERAL in the branch
+    // that owns them; the only runtime content is the field NAME (as a binding
+    // via `#f` and as its own label via `##f`) and, for a Vec, the element type.
+    let mut flds: Vec<ExprBlob> = Vec::<ExprBlob>::new();
+    let tt: TypeH = target_type();
+    let h_str: TypeH = type_named("str", target_offset);
+    let h_vec: TypeH = type_named("logos.mem.collections.vec.Vec", target_offset);
+    let h_box: TypeH = type_named("logos.mem.boxed.Box", target_offset);
+    let h_rc: TypeH = type_named("logos.lang.rc.Rc", target_offset);
+    let h_opt: TypeH = type_named("logos.lang.option.Option", target_offset);
+    let h_cell: TypeH = type_named("logos.lang.cell.RefCell", target_offset);
+    // The fields from the TYPE: the AST's FIELDS array also holds a field's doc
+    // comments and attributes, so its index is not the field's.
+    let nf: u64 = tt.field_count();
+    let mut i: u64 = 0 as u64;
+    while i < nf {
+        let f: Ident = Ident::new(tt.field_name(i));
+        let ft: TypeH = tt.field_type(i);
+        let fk: u32 = ft.kind();
+        if fk == TYPE_KIND_I64 {
+            flds.push(quote_block! {
+                out.push((id, ##f, -1i64, gs_node_id((&v.#f as *const i64) as i64, GS_LEAF), "i64", 0i64, v.#f, ""));
+            });
+        } else if fk == TYPE_KIND_BOOL {
+            flds.push(quote_block! {
+                out.push((id, ##f, -1i64, gs_node_id((&v.#f as *const bool) as i64, GS_LEAF), "bool", 0i64,
+                          if v.#f { 1i64 } else { 0i64 }, ""));
+            });
+        } else if ft.ix == h_str.ix {
+            flds.push(quote_block! {
+                out.push((id, ##f, -1i64, gs_node_id((&v.#f as *const str) as i64, GS_LEAF), "str", 0i64, 0i64, v.#f));
+            });
+        } else if gs_ref_str(ft, h_str) {
+            flds.push(quote_block! {
+                out.push((id, ##f, -1i64, gs_node_id((&v.#f as *const &str) as i64, GS_LEAF), "str", 0i64, 0i64, v.#f));
+            });
+        } else if fk == TYPE_KIND_F64 {
+            // vi = IEEE-754 bits (kind "f64"), same contract as the Writ
+            // walker: exact, Hash/Eq-sound; consume via f64_from_bits.
+            flds.push(quote_block! {
+                out.push((id, ##f, -1i64, gs_node_id((&v.#f as *const f64) as i64, GS_LEAF), "f64", 0i64,
+                          f64_to_bits(v.#f) as i64, ""));
+            });
+        } else if gs_is_vec(ft, h_vec) && gs_ref_str(ft.arg(0 as u64), h_str) {
+            flds.push(quote_block! {
+                {
+                    let __vid: i64 = gs_node_id((&v.#f as *const Vec<&str>) as i64, GS_ARR);
+                    out.push((id, ##f, -1i64, __vid, "arr", 0i64, 0i64, ""));
+                    let __s = v.#f.as_slice();
+                    let mut __k: usize = 0;
+                    while __k < __s.len() {
+                        out.push((__vid, "", __k as i64, gs_node_id((&__s[__k] as *const &str) as i64, GS_LEAF), "str", 0i64,
+                                  0i64, __s[__k]));
+                        __k = __k + 1;
+                    }
+                }
+            });
+        } else if gs_is_cell_owner(ft, h_rc, h_cell) {
+            flds.push(quote_block! { { let __b = v.#f.borrow(); (&*__b).gs_walk(id, ##f, -1i64, seen, out); } });
+        } else if ft.kind() == TYPE_KIND_ENUM && ft.arg_count() > (0 as u64) && ft.generic_head().ix == h_opt.ix
+                && gs_is_cell_owner(ft.arg(0 as u64), h_rc, h_cell) {
+            flds.push(quote_block! {
+                match &v.#f { Option::Some(__o) => { let __b = __o.borrow(); (&*__b).gs_walk(id, ##f, -1i64, seen, out); } Option::None => { } }
+            });
+        } else if gs_is_owner(ft, h_box, h_rc) {
+            flds.push(quote_block! { v.#f.gs_walk(id, ##f, -1i64, seen, out); });
+        } else if gs_is_opt_owner(ft, h_opt, h_box, h_rc) {
+            flds.push(quote_block! {
+                match &v.#f { Option::Some(__o) => { __o.gs_walk(id, ##f, -1i64, seen, out); } Option::None => { } }
+            });
+        } else if gs_is_vec(ft, h_vec) {
+            let et: TypeH = ft.arg(0 as u64);
+            // The ELEMENT statement — a leaf row for a scalar element, a
+            // recursive walker call for a struct element. `__s[__k]` is the
+            // element place in every case, so only the row (or the callee)
+            // differs, and each of the three is spelled whole.
+            let mut elem: ExprBlob = quote_block! { };
+            if et.kind() == TYPE_KIND_I64 {
+                elem = quote_block! {
+                    out.push((__vid, "", __k as i64, gs_node_id((&__s[__k] as *const i64) as i64, GS_LEAF), "i64", 0i64,
+                              __s[__k], ""));
+                };
+            } else if et.ix == h_str.ix {
+                elem = quote_block! {
+                    out.push((__vid, "", __k as i64, gs_node_id((&__s[__k] as *const str) as i64, GS_LEAF), "str", 0i64,
+                              0i64, __s[__k]));
+                };
+            } else if gs_is_cell_owner(et, h_rc, h_cell) {
+                elem = quote_block! { { let __b = __s[__k].borrow(); (&*__b).gs_walk(__vid, "", __k as i64, seen, out); } };
+            } else if gs_is_owner(et, h_box, h_rc) {
+                elem = quote_block! { __s[__k].gs_walk(__vid, "", __k as i64, seen, out); };
+            } else {
+                let mut ws: String = String::new();
+                gs_walker(et, &mut ws);
+                let wel: Ident = Ident::new(ws.as_str());
+                elem = quote_block! { #wel(&__s[__k], __vid, "", __k as i64, 0i64, seen, out); };
+            }
+            // Writ-walker shape: the Vec field is a NODE (kind "arr") and its
+            // elements hang off it with idx >= 0 — the two-level layout the
+            // gpath steps navigate (`.field` then `[*]`).
+            //
+            // ⚠ The braces are FIDELITY, not correctness — and the difference
+            // matters, because an earlier note here claimed the opposite and a
+            // reader would build on it. A field fragment splices at a STATEMENT
+            // slot, which INLINES it, so without this block two Vec fields in
+            // one struct do land `__vid`/`__s`/`__k` in the same scope. That is
+            // NOT an error: Logos shadows like Rust, so the second `let __vid`
+            // shadows the first and every statement after it reads the newest
+            // binding — MEASURED, by deleting these braces, rebuilding and
+            // running the three-Vec case, which compiles and passes. So the
+            // braces buy two things and neither is compilability: the emitted
+            // shape stays byte-identical to what the text channel wrote (the
+            // arc's equivalence property), and each field's slice borrow of
+            // `v.#f` ends with the field instead of living to the end of the fn.
+            // ⚠ A COROLLARY FOR TEST DESIGN: a scope collision here is
+            // SILENTLY equivalent, so no test can pin it — do not read the
+            // three-Vec case as a gate on scoping.
+            flds.push(quote_block! {
+                {
+                    let __vid: i64 = gs_node_id((&v.#f as *const Vec<#et>) as i64, GS_ARR);
+                    out.push((id, ##f, -1i64, __vid, "arr", 0i64, 0i64, ""));
+                    let __s = v.#f.as_slice();
+                    let mut __k: usize = 0;
+                    while __k < __s.len() {
+                        #(elem);
+                        __k = __k + 1;
+                    }
+                }
+            });
+        } else {
+            // Another annotated struct — recurse through its generated walker.
+            // A field typed by a NON-annotated struct lands here too: the call
+            // names a fn nobody emitted, and the unknown-fn error names the
+            // missing derive.
+            let mut ns: String = String::new();
+            gs_walker(ft, &mut ns);
+            let wsub: Ident = Ident::new(ns.as_str());
+            flds.push(quote_block! { #wsub(&v.#f, id, ##f, -1i64, 0i64, seen, out); });
+        }
+        i = i + (1 as u64);
+    }
+
+    // The field statements as ONE statement-list fragment.
+    //
+    // ⚠ THE REPEAT LIVES HERE, in a `quote_block!`, and not directly in the
+    // `quote_item!` below — because the two splice a BLOB CURSOR differently and
+    // only one of them inlines. `logos_quote_expr_subst` inlines a BLOCK-rooted
+    // cursor fragment into the surrounding statement list (this is what lets
+    // rexpr_walk's sort declare `__iv0` in one repeat and read it in the next);
+    // `logos_emit_item_blob_subst` inlines only a SCALAR blob placeholder —
+    // `try_inline_stmt_blobs` skips a cursor encoding, so `try_cursor_blob_splice`
+    // drops the fragment's BLOCK root into the slot and every field statement
+    // comes out wrapped in its own scope. Harmless here (each field's statements
+    // are self-contained) but not the emitted shape, and not a semantics to build
+    // on. Nesting the repeat one level down means the cursor is expanded by the
+    // shim that inlines it, and what reaches the item is a single scalar
+    // BLOCK-rooted blob — which `#(fbody);` does inline. Result: the flat
+    // statement list the text channel wrote.
+    let fbody: ExprBlob = quote_block! { #( #flds; )* };
+
+    // ── all THREE items are one QUOTE (ADR 0024 S5) ───────────────────────
+    // A derive's output is a SET of items, and a quote body holds a set — so
+    // the walker, the materializer and the trait registration travel together
+    // instead of as one concatenated chunk. The registration is an impl, and an
+    // impl's members are items too: `rel edge = #enm;` is the REL_BIND
+    // antiquote, which puts the materializer's computed name in a structured
+    // slot rather than between two hand-written spaces.
+    //
+    // ⚠ THE ROOT CALL'S COORDINATES ARE NOT LITERALS. `#wnm(root,
+    // WG_ROOT_PARENT, WG_ROOT_KEY, WG_ROOT_IDX, …)` names the constants
+    // logos.std.wql.writ_graph declares — the same three the static Writ walker
+    // emits, the same three deem's ts_scan emits, and the same parent word
+    // logos.std.wql.lower's graph-path anchor compares against. They resolve in
+    // the USER'S module through the `use logos.std.wql.writ_graph;` this quote
+    // already emits for WritEdgeRow and the GraphSource trait, so the collapse
+    // costs no new import. This was the third hand-written copy of the triple;
+    // a literal here compiles and then answers zero rows for every `from g
+    // .field …` path, which is the failure a shared constant makes impossible.
+    //
+    // ⚠ The walker fn has NO return type, deliberately: `#(body)` is only
+    // grammatical after `-> T` (the `block_body` slot rides the ARROW alts), but
+    // nothing here needs it — the body is a LITERAL block whose only runtime
+    // content is the per-field repeat. Writing `-> ()` to reach `block_body`
+    // would change the emitted signature for the sake of machinery it does not
+    // use.
+    let q: QuoteItemBlob = quote_item! {
+        use logos.mem.collections.vec; use logos.lang.str; use logos.lang.num.float;
+        // GraphSource (the trait) + the row alias live with the Writ walker.
+        use logos.std.wql.writ_graph; use logos.lang.writ.container; use logos.lang.any;
+        use logos.mem.collections.set;
+        pub fn #wnm<'a, 'g>(v: &'g #tnm, parent: i64, key: &'static str, idx: i64, tag: i64,
+                        seen: &mut HashSet<i64>, out: &mut Vec<WritEdgeRow<'a>>) {
+            let id: i64 = gs_node_id((v as *const #tnm) as i64, type_id_of::<#tnm>().lo as i64);
+            out.push((parent, key, idx, id, "struct", tag, 0i64, ""));
+            if !seen.insert(id) { return; }
+            #(fbody);
+        }
+        pub fn #enm<'a>(root: &'a #tnm) -> Vec<WritEdgeRow<'a>> {
+            let mut out: Vec<WritEdgeRow<'a>> = Vec::<WritEdgeRow>::new();
+            let mut seen: HashSet<i64> = HashSet::<i64>::new();
+            #wnm(root, WG_ROOT_PARENT, WG_ROOT_KEY, WG_ROOT_IDX, 0i64, &mut seen, &mut out);
+            return out;
+        }
+        impl GraphSource for #tnm { rel edge = #enm; }
+        impl GraphWalk for #tnm {
+            fn gs_walk<'a, 'g>(&'g self, parent: i64, key: &'static str, idx: i64,
+                           seen: &mut HashSet<i64>, out: &mut Vec<WritEdgeRow<'a>>) {
+                #wnm(self, parent, key, idx, type_id_of::<#tnm>().lo as i64, seen, out);
+            }
+        }
+    };
+    unsafe { logos_emit_item_blob_subst(&q); }
+    return;
+}

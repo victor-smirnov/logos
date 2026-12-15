@@ -1,0 +1,7 @@
+// A closure passed for a generic `F: Fn*() -> &'x i64` bound returns a borrow of its capture `l`; the bound ties
+// that to the callee's 'x, and so to the result, which outlives `l`. Form: `F: FnMut() -> &'x i64`.
+// rustc 1.98.1 --edition 2021: error[E0373] closure may outlive the current function, but it borrows `l`, which is owned by the current function.
+package closure_loan_fn_bound_fnmut_fail;
+fn apply<'x, F: FnMut() -> &'x i64>(mut f: F) -> &'x i64 { f() }
+fn get<'a>(_q: &'a i64) -> &'a i64 { let l = 5i64; apply(|| &l) }
+fn main() -> i32 { let p = 5i64; let r = get(&p); if *r == 5 { 0 } else { 1 } }

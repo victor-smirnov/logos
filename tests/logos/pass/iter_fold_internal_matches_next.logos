@@ -1,0 +1,66 @@
+// Every adapter's internal `fold` (Map, Filter, FilterMap, Enumerate, Copied,
+// Cloned, Chain, Inspect, Fuse; the Vec and slice sources) and the terminals
+// built on it (sum, product, count, for_each) agree with external iteration
+// through `next`, including on an iterator partly consumed first. Expected
+// values are derived by hand in the comments.
+package iter_fold_internal_matches_next;
+use logos.mem.collections.vec;
+
+fn main() -> i32 {
+    let mut v: Vec<i64> = Vec::new();
+    let mut k: i64 = 1;
+    while k <= 10 { v.push(k); k = k + 1; }                 // 1..=10
+
+    // Vec source, partly consumed: skip 1, 2 → 3+..+10 = 52.
+    let mut it = v.iter();
+    let _ = it.next(); let _ = it.next();
+    if it.copied().sum::<i64>() != 52 { return 1; }
+
+    // map + filter: x*3+1 for 1..=10 = 4,7,10,13,16,19,22,25,28,31; drop multiples of 7 (7, 28) → 175-35 = 140.
+    if v.iter().map(|x| x * 3 + 1).filter(|x| x % 7 != 0).sum::<i64>() != 140 { return 2; }
+
+    // filter_map: even x → x*x: 4+16+36+64+100 = 220.
+    let fm: i64 = v.iter().filter_map(|x| if x % 2 == 0 { Option::Some(x * x) } else { Option::None }).sum::<i64>();
+    if fm != 220 { return 3; }
+
+    // enumerate after one next: indices continue at 1 → Σ i*x over (1,2),(2,3),…,(9,10) = Σ i(i+1), i=1..9 = 330.
+    let mut e = v.iter().enumerate();
+    let _ = e.next();
+    let mut es: i64 = 0;
+    e.for_each(|p| { es = es + (p.0 as i64) * *p.1; });
+    if es != 330 { return 4; }
+
+    // cloned + product over 1..=5 (slice source): 120.
+    let s: &[i64] = v.as_slice();
+    if s[0..5].iter().cloned().product::<i64>() != 120 { return 5; }
+
+    // chain: first part partly consumed (skip 1) → 2+3 then 9+10 → 24.
+    let mut a = s[0..3].iter();
+    let _ = a.next();
+    if a.chain(s[8..10].iter()).copied().sum::<i64>() != 24 { return 6; }
+
+    // inspect visits every item once: 10 visits, sum 55.
+    let mut seen: i64 = 0;
+    let t: i64 = v.iter().inspect(|_x| { seen = seen + 1; }).copied().sum::<i64>();
+    if seen != 10 || t != 55 { return 7; }
+
+    // fuse + count: 10; a fused iterator drained by next folds to its init.
+    if v.iter().fuse().count() != 10 { return 8; }
+    let mut f = v.iter().fuse();
+    while let Option::Some(_x) = f.next() { }
+    if f.count() != 0 { return 9; }
+
+    // sum over &i64 and over usize: 55 and 45.
+    if v.iter().sum::<i64>() != 55 { return 10; }
+    let mut u: Vec<usize> = Vec::new();
+    let mut j: usize = 0;
+    while j < 10 { u.push(j); j = j + 1; }
+    if u.iter().copied().sum::<usize>() != 45 { return 11; }
+
+    // External iteration agrees: the same map + filter through next → 140.
+    let mut m = v.iter().map(|x| x * 3 + 1).filter(|x| x % 7 != 0);
+    let mut ext: i64 = 0;
+    while let Option::Some(x) = m.next() { ext = ext + x; }
+    if ext != 140 { return 12; }
+    return 0;
+}

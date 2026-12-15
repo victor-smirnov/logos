@@ -1,0 +1,38 @@
+// ADR 0053 R5 (W3, D5): a capturing closure leaves its frame by value through any carrier — a generic struct
+// built through `wrap(f)`, `Option`, a tuple, a struct built from a `let`, a `Vec` filled in a loop, an `Option`
+// over a moved `String`, a bare `impl Fn`, a `Box<dyn Fn>` — with no escape analysis and no heap env.
+// rustc 1.98.1 --edition 2024 prints the .expected stdout (the Rust twin is this text with `use std::vec::Vec;`).
+package a53_r5_closure_escape_carriers;
+use logos.std.fmt; use logos.lang.option; use logos.mem.boxed; use logos.mem.string; use logos.mem.collections.vec;
+struct H<F> { f: F, tag: i64 }
+fn wrap<F: Fn(i64) -> i64>(f: F) -> H<F> { H { f: f, tag: 1 } }
+fn mk_h(k: i64) -> H<impl Fn(i64) -> i64> { wrap(move |x: i64| -> i64 { x + k }) }
+fn mk_opt(k: i64) -> Option<impl Fn(i64) -> i64> { Some(move |x: i64| -> i64 { x * k }) }
+fn mk_pair(k: i64) -> (impl Fn(i64) -> i64, i64) { (move |x: i64| -> i64 { x - k }, k) }
+fn mk_let(k: i64) -> H<impl Fn(i64) -> i64> { let c = move |x: i64| -> i64 { x + k * 2 }; let h = H { f: c, tag: 3 }; return h; }
+fn mk_vec(k: i64) -> Vec<impl Fn(i64) -> i64> {
+    let mut v = Vec::new();
+    for i in 0..3 { v.push(move |x: i64| -> i64 { x + k + i }); }
+    return v;
+}
+fn mk_str(s: String) -> Option<impl Fn() -> usize> { Some(move || -> usize { s.len() }) }
+fn mk_impl(k: i64) -> impl Fn(i64) -> i64 { move |x: i64| -> i64 { x * 100 + k } }
+fn mk_box(k: i64) -> Box<dyn Fn(i64) -> i64> { Box::new(move |x: i64| -> i64 { x + k * 1000 }) }
+fn main() {
+    let h = mk_h(5);
+    println!("h {} {}", (h.f)(1), h.tag);
+    let o = mk_opt(3);
+    if let Some(f) = o { println!("opt {}", f(2)); }
+    let p = mk_pair(4);
+    println!("pair {} {}", (p.0)(13), p.1);
+    let l = mk_let(21);
+    println!("let {} {}", (l.f)(0), l.tag);
+    let v = mk_vec(100);
+    println!("vec {} {} {}", v[0](0), v[1](0), v[2](0));
+    let s = mk_str(String::from("hello"));
+    if let Some(f) = s { println!("str {} {}", f(), f()); }
+    let i = mk_impl(7);
+    println!("impl {} {}", i(1), i(2));
+    let b = mk_box(2);
+    println!("box {}", b(5));
+}

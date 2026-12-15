@@ -1,0 +1,8 @@
+// `T::lk(&t)` at `fn lk(self)`: a `&T` at `T` (rustc E0308). It reached mlir_gen unchecked.
+package tparam_path_call_arg_mismatch_fail;
+use logos.std.fmt;
+trait Tk { fn lk(self) -> i64; }
+struct S;
+impl Tk for S { fn lk(self) -> i64 { 7 } }
+fn go<T: Tk>(t: T) -> i64 { T::lk(&t) }
+fn main() { println!("{}", go(S)); }

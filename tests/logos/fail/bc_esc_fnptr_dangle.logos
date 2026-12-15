@@ -29,6 +29,6 @@ fn main() -> i32 {
         let f: fn(&str) -> &str = keep1;
         v = f(owner.as_str());
     }
-    if v.len() >= 0i64 { return 0i32; }
+    if v.len() >= 0 { return 0i32; }
     return 1i32;
 }

@@ -85,7 +85,7 @@ fn ninf_() -> f64 { return f64_from_bits(0xFFF0000000000000u64); }
 fn nzero_() -> f64 { return f64_from_bits(0x8000000000000000u64); }
 
 fn rows() -> Vec<S> {
-    let mut v: Vec<S> = vec_new::<S>();
+    let mut v: Vec<S> = Vec::<S>::new();
     v.push(S { k: 3.0f64,   id: 0i64 });
     v.push(S { k: nzero_(), id: 1i64 });
     v.push(S { k: nan_(),   id: 2i64 });
@@ -99,12 +99,12 @@ fn rows() -> Vec<S> {
 
 fn eq_v(got: &Vec<i64>, want: &Vec<i64>) -> bool {
     if got.len() != want.len() { return false; }
-    let mut i: i64 = 0i64;
-    while i < want.len() { if got.get(i) != want.get(i) { return false; } i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < want.len() { if got.get(i) != want.get(i) { return false; } i = i + 1; }
     return true;
 }
 fn v8(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64) -> Vec<i64> {
-    let mut v: Vec<i64> = vec_new::<i64>();
+    let mut v: Vec<i64> = Vec::<i64>::new();
     v.push(a); v.push(b); v.push(c); v.push(d); v.push(e); v.push(f); v.push(g); v.push(h);
     return v;
 }
@@ -114,25 +114,25 @@ fn v8(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64) -> Vec<i64
 // comparator by construction. Stable, so equal keys keep row order — which is
 // the tie-break both engines implement, and the pool below is full of ties.
 fn oracle_ids(ss: &Vec<S>, desc: bool) -> Vec<i64> {
-    let n: i64 = ss.len();
-    let mut ord: Vec<i64> = vec_new::<i64>();
-    let mut i: i64 = 0i64;
+    let n: usize = ss.len();
+    let mut ord: Vec<usize> = Vec::<usize>::new();
+    let mut i: usize = 0;
     while i < n {
         ord.push(i);
-        let mut j: i64 = ord.len() - 1i64;
-        while j > 0i64 {
+        let mut j: usize = ord.len() - 1;
+        while j > 0 {
             let ka: i64 = f64_data_key(ss.get(ord.get(j)).k);
-            let kb: i64 = f64_data_key(ss.get(ord.get(j - 1i64)).k);
+            let kb: i64 = f64_data_key(ss.get(ord.get(j - 1)).k);
             let swap: bool = if desc { ka > kb } else { ka < kb };
             if !swap { break; }
-            ord.swap(j, j - 1i64);
-            j = j - 1i64;
+            ord.swap(j, j - 1);
+            j = j - 1;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
-    let mut out: Vec<i64> = vec_new::<i64>();
-    let mut k: i64 = 0i64;
-    while k < ord.len() { out.push(ss.get(ord.get(k)).id); k = k + 1i64; }
+    let mut out: Vec<i64> = Vec::<i64>::new();
+    let mut k: usize = 0;
+    while k < ord.len() { out.push(ss.get(ord.get(k)).id); k = k + 1; }
     return out;
 }
 
@@ -182,7 +182,7 @@ fn main() -> i32 {
     let mut it: i64 = 0i64;
     while it < 300i64 {
         let n: i64 = 1i64 + rng.upto(7i64);
-        let mut tb: Vec<S> = vec_new::<S>();
+        let mut tb: Vec<S> = Vec::<S>::new();
         let mut r0: i64 = 0i64;
         while r0 < n { tb.push(S { k: poolf(rng.upto(10i64)), id: r0 }); r0 = r0 + 1i64; }
 
@@ -202,10 +202,10 @@ fn main() -> i32 {
     // ⚠ Both a wrong answer and the OTHER order would be [1, 0]: the IEEE
     // totalOrder key sorts −0.0 first, and the old partial `<` comparator left
     // the input alone. Only the data key returns the input order BY RULE.
-    let mut z: Vec<S> = vec_new::<S>();
+    let mut z: Vec<S> = Vec::<S>::new();
     z.push(S { k: 0.0f64, id: 0i64 });
     z.push(S { k: nzero_(), id: 1i64 });
-    let mut want_z: Vec<i64> = vec_new::<i64>(); want_z.push(0i64); want_z.push(1i64);
+    let mut want_z: Vec<i64> = Vec::<i64>::new(); want_z.push(0i64); want_z.push(1i64);
     if !eq_v(&q_asc(z.as_slice()).unwrap(), &want_z) { return 31i32; }
 
     // …and the SAME two rows given in the other order must come back in THAT
@@ -213,18 +213,18 @@ fn main() -> i32 {
     // [1, 0] for both inputs, because it ranks −0.0 below +0.0 unconditionally.
     // One direction alone cannot see that — a tie and a fixed rank agree on
     // whichever input happens to already be sorted.
-    let mut z2: Vec<S> = vec_new::<S>();
+    let mut z2: Vec<S> = Vec::<S>::new();
     z2.push(S { k: nzero_(), id: 0i64 });
     z2.push(S { k: 0.0f64,   id: 1i64 });
     if !eq_v(&q_asc(z2.as_slice()).unwrap(), &want_z) { return 35i32; }
 
     // [ 1.0, NaN, 0.0 ]: under the partial-order comparator this list came back
     // unchanged — the input, unsorted and unflagged.
-    let mut w: Vec<S> = vec_new::<S>();
+    let mut w: Vec<S> = Vec::<S>::new();
     w.push(S { k: 1.0f64, id: 0i64 });
     w.push(S { k: nan_(),  id: 1i64 });
     w.push(S { k: 0.0f64, id: 2i64 });
-    let mut want_w: Vec<i64> = vec_new::<i64>(); want_w.push(2i64); want_w.push(0i64); want_w.push(1i64);
+    let mut want_w: Vec<i64> = Vec::<i64>::new(); want_w.push(2i64); want_w.push(0i64); want_w.push(1i64);
     if !eq_v(&q_asc(w.as_slice()).unwrap(), &want_w) { return 33i32; }
 
     return 0i32;

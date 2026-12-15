@@ -1,0 +1,12 @@
+// Neighbour of closed squeue row for_body_const_index_admitted: a user `match` over `Option` whose `Some`
+// arm indexes out of bounds, the `Some` arm written first and second. rustc visits `Some` (discriminant 1)
+// first either way: rustc 1.98.1 --edition 2021: error, unconditional_panic, at both indexes.
+package option_match_arm_const_index_fail;
+fn k() -> Option<i64> { None }
+fn main() -> i32 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match k() { Some(_v) => { let _x = a[i]; } None => {} }
+    match k() { None => {} Some(_v) => { let _y = a[i]; } }
+    return 0;
+}

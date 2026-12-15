@@ -1,0 +1,12 @@
+// ADR 0043 R1: `dyn Sp + Send` and `dyn Sp` are two types; a `Box<dyn Sp>` named after a `Box<dyn Sp + Send>` is not Send.
+package t;
+use logos.mem.boxed; use logos.std.fmt;
+trait Sp { fn v(&self) -> i64; }
+struct A { x: i64 }
+impl Sp for A { fn v(&self) -> i64 { return self.x; } }
+fn need<T: Send>(t: T) -> T { return t; }
+fn main() {
+    let s: Box<dyn Sp + Send> = Box::new(A { x: 11 });
+    let z: Box<dyn Sp> = Box::new(A { x: 1 });
+    println!("{}", need(z).v() + s.v());
+}

@@ -1,0 +1,11 @@
+// rustc's unfulfilled_lint_expectations: `#[expect(unused_must_use)]` where no unused_must_use fires, with its
+// `reason` as the note; under `#[deny(unfulfilled_lint_expectations)]` an error.
+// rustc 1.98.1 --edition 2024 under `#![deny(unused_must_use)]`: warning at 7:10 (note: kept on purpose), error at 9:26.
+package lint_expect_unfulfilled_fail;
+use logos.std.fmt;
+fn r(x: i32) -> Result<i32, i32> { if x > 0 { return Ok(x); } return Err(x); }
+#[expect(unused_must_use, reason = "kept on purpose")]
+fn a() -> i32 { let _ = r(1); return 1; }
+#[deny(unfulfilled_lint_expectations)]
+fn b() -> i32 { #[expect(unused_must_use)] let _ = r(2); return 2; }
+fn main() -> i32 { println!("{} {}", a(), b()); return 0; }

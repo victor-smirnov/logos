@@ -1,0 +1,7 @@
+// The pattern `pkg::S(..)` is the struct's (Rust's `std::cmp::Reverse(x)`), checked against its scrutinee:
+// rustc E0308.
+package qualified_tuple_struct_pattern_scrutinee_mismatch;
+use logos.lang.cmp;
+fn main() {
+    let logos.lang.cmp::Reverse(x) = 4i64;
+}

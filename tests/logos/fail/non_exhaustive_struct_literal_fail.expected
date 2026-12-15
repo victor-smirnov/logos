@@ -1,0 +1,1 @@
+cannot create non-exhaustive struct `NeConfig` using struct expression (E0639)

@@ -43,9 +43,9 @@ fn main() -> i32 {
     if t_sortk_prepare(&ps).ground() != WG_IDENTITY() { return 5i32; }
     if t_lim0_prepare(&ps).ground() != WG_FALSE_FILTER() { return 6i32; }
     // and the answers
-    match t_true(&ps) { Result::Ok(v) => { if v.len() != 2i64 { return 11i32; } } Result::Err(_e) => { return 12i32; } }
-    match t_false(&ps) { Result::Ok(v) => { if v.len() != 0i64 { return 13i32; } } Result::Err(_e) => { return 14i32; } }
-    match t_filtered(&ps) { Result::Ok(v) => { if v.len() != 1i64 { return 15i32; } } Result::Err(_e) => { return 16i32; } }
-    match t_lim0(&ps) { Result::Ok(v) => { if v.len() != 0i64 { return 17i32; } } Result::Err(_e) => { return 18i32; } }
+    match t_true(&ps) { Result::Ok(v) => { if v.len() != 2 { return 11i32; } } Result::Err(_e) => { return 12i32; } }
+    match t_false(&ps) { Result::Ok(v) => { if v.len() != 0 { return 13i32; } } Result::Err(_e) => { return 14i32; } }
+    match t_filtered(&ps) { Result::Ok(v) => { if v.len() != 1 { return 15i32; } } Result::Err(_e) => { return 16i32; } }
+    match t_lim0(&ps) { Result::Ok(v) => { if v.len() != 0 { return 17i32; } } Result::Err(_e) => { return 18i32; } }
     return 0i32;
 }

@@ -23,8 +23,8 @@ fn main() -> i32 {
         let p0b: *const i32 = p2.byte_sub(8);
         let v0: i32 = *p0b;                              // 10
 
-        let diff_el: i64 = p2.offset_from(p0);           // 2
-        let diff_by: i64 = p2.byte_offset_from(p0);      // 8
+        let diff_el: isize = p2.offset_from(p0);           // 2
+        let diff_by: isize = p2.byte_offset_from(p0);      // 8
 
         return v2 + v1 + v2b + v0 + (diff_el as i32) + (diff_by as i32);
         // 30 + 20 + 30 + 10 + 2 + 8 = 100

@@ -1,0 +1,10 @@
+package use_item_reexported;
+// An importer of `itemreexp` sees the items it re-exports, under the names it
+// exports them by; the qualified `itemreexp.Pt` / `itemreexp::mk(..)` too.
+use itemreexp;
+fn main() -> i32 {
+    let g = Gadget { g: 3 };
+    let p = Pt { x: 4, y: 5 };
+    let q: itemreexp.Pt = itemreexp.Pt { x: 1, y: 1 };
+    g.g * 50 + make_point(p.x, p.y) * 5 + mk(q.x, q.y) * 2 + itemreexp::mk(0, 1)
+}

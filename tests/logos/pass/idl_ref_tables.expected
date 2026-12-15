@@ -1,0 +1,16 @@
+bank 1 refs 2
+open 2
+deposit 15
+open 3
+deposit 101
+balance 15 101
+balance forged -2 -2
+call forged noobject
+call other nocommand
+imports bank 2 unknown none
+release bank ok len 2
+call bank noobject
+release a1 ok dropped 1 len 1
+deposit a1 noobject
+release a1 noobject
+close dropped 2 len 0

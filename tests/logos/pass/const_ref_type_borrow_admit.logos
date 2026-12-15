@@ -1,0 +1,65 @@
+// Closed squeue const_ref_type_addr_of_ice: `&C` / `&mut C` of a const whose value is not a promotable constant
+// (a reference, a slice, a trait object, a struct / tuple / array holding one) borrows a temporary of its value.
+// Sema borrowed the const's NAME (AddrOf `R`), which no binding holds: the BIR lowering aborted. The value is
+// lowered under the declared type, as the item is (`&[]` under `&[i64]`, `&D` under `&dyn Tr`).
+// stdout = rustc 1.98.1 --edition 2024.
+package const_ref_type_borrow_admit;
+use logos.std.fmt;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+struct W<'a> { r: &'a i64, n: i64 }
+struct X;
+impl X { const XR: &'static i64 = &4; }
+const RI: &i64 = &7;
+const RP: &i64 = &9;
+const RS: &[i64] = &[3, 4, 5];
+const RE: &[i64] = &[];
+const RD: &dyn Tr = &D { k: 6 };
+const RW: W<'static> = W { r: &8, n: 1 };
+const RT: (&i64, i64) = (&10, 2);
+const RA: [&i64; 2] = [&11, &12];
+const RSTR: &str = "abcd";
+fn fi(q: &&i64) -> i64 { return **q; }
+fn fs(q: &&[i64]) -> i64 { return q[1] + q.len() as i64; }
+fn fd(q: &&dyn Tr) -> i64 { return q.get(); }
+fn fw(q: &W<'static>) -> i64 { return *q.r + q.n; }
+fn ft(q: &(&i64, i64)) -> i64 { return *q.0 + q.1; }
+fn fa(q: &[&i64; 2]) -> i64 { return *q[1]; }
+fn fstr(q: &&str) -> i64 { return q.len() as i64; }
+fn main() -> i32 {
+    let q = &RI;
+    println!("ri {} {} {}", **q, fi(&RI), *RI);
+    let q = &RS;
+    println!("rs {} {} {}", q[1] + q.len() as i64, fs(&RS), RS[2]);
+    let q = &RE;
+    println!("re {} {} {}", q.len(), fs(&RS) + RE.len() as i64, (&RE).len());
+    let q = &RD;
+    println!("rd {} {} {}", q.get(), fd(&RD), RD.get());
+    let q = &RW;
+    println!("rw {} {} {}", *q.r + q.n, fw(&RW), *RW.r);
+    let q = &RT;
+    println!("rt {} {} {}", *q.0 + q.1, ft(&RT), *RT.0);
+    let q = &RA;
+    println!("ra {} {} {}", *q[1], fa(&RA), *RA[0]);
+    let q = &RSTR;
+    println!("rstr {} {}", q.len(), fstr(&RSTR));
+    let m = &mut RS;
+    *m = &[1];
+    println!("mut {} {}", m.len(), RS.len());
+    let m = &mut RI;
+    let m = &*m;
+    println!("mut {}", **m);
+    let b = true;
+    let q = if b { &RI } else { &RP };
+    println!("if {}", **q);
+    let q = &X::XR;
+    println!("assoc {}", **q);
+    const L: &i64 = &3;
+    let q = &L;
+    println!("local {}", **q);
+    let x: &i64 = &7;
+    if &RI == &x { println!("eq"); }
+    let n = (&RS).len();
+    return n as i32 + 30;
+}

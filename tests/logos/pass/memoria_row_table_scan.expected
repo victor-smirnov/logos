@@ -1,0 +1,2 @@
+clustered: every row in key order over many leaves, eq / ge / le at, between, before and past the keys; the same through Deem
+heap: OIDs ascending with the removed ones absent, ge from a removed OID, eq hit and miss, le; the same through Deem

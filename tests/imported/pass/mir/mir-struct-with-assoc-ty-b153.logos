@@ -12,7 +12,7 @@ trait DataBind {
     type Data;
 }
 
-struct Global<T> {}
+struct Global<T> { _t: PhantomData<T> }
 
 impl<T> DataBind for Global<T> {
     type Data = T;
@@ -24,13 +24,13 @@ struct Data {
 
 fn create_data() -> Data {
     let mut d = Data { offsets: [1u32, 2u32] };
-    d.offsets[0u64] = 3u32;
+    d.offsets[0] = 3u32;
     d
 }
 
 fn main() -> i32 {
     let d = create_data();
-    assert_eq!(d.offsets[0u64], 3u32);
-    assert_eq!(d.offsets[1u64], 2u32);
+    assert_eq!(d.offsets[0], 3u32);
+    assert_eq!(d.offsets[1], 2u32);
     return 0;
 }

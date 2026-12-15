@@ -23,12 +23,12 @@ use logos.mem.collections.vec;
 fn test_range_collect() {
     unsafe {
         let v: Vec<i32> = (0i32..5i32).collect::<Vec<i32>>();
-        assert_eq!(v.len, 5i64);
-        assert_eq!(v.ptr[0i64], 0i32);
-        assert_eq!(v.ptr[1i64], 1i32);
-        assert_eq!(v.ptr[2i64], 2i32);
-        assert_eq!(v.ptr[3i64], 3i32);
-        assert_eq!(v.ptr[4i64], 4i32);
+        assert_eq!(v.len(), 5);
+        assert_eq!(v[0], 0i32);
+        assert_eq!(v[1], 1i32);
+        assert_eq!(v[2], 2i32);
+        assert_eq!(v[3], 3i32);
+        assert_eq!(v[4], 4i32);
     }
 }
 
@@ -36,12 +36,12 @@ fn test_range_collect() {
 fn test_range_rev_collect() {
     unsafe {
         let v: Vec<i32> = (0i32..5i32).rev().collect::<Vec<i32>>();
-        assert_eq!(v.len, 5i64);
-        assert_eq!(v.ptr[0i64], 4i32);
-        assert_eq!(v.ptr[1i64], 3i32);
-        assert_eq!(v.ptr[2i64], 2i32);
-        assert_eq!(v.ptr[3i64], 1i32);
-        assert_eq!(v.ptr[4i64], 0i32);
+        assert_eq!(v.len(), 5);
+        assert_eq!(v[0], 4i32);
+        assert_eq!(v[1], 3i32);
+        assert_eq!(v[2], 2i32);
+        assert_eq!(v[3], 1i32);
+        assert_eq!(v[4], 0i32);
     }
 }
 
@@ -49,9 +49,9 @@ fn test_range_rev_collect() {
 fn test_range_negative() {
     unsafe {
         let v: Vec<i32> = (-10i32..-1i32).collect::<Vec<i32>>();
-        assert_eq!(v.len, 9i64);
-        assert_eq!(v.ptr[0i64], -10i32);
-        assert_eq!(v.ptr[8i64], -2i32);
+        assert_eq!(v.len(), 9);
+        assert_eq!(v[0], -10i32);
+        assert_eq!(v[8], -2i32);
     }
 }
 
@@ -59,11 +59,11 @@ fn test_range_negative() {
 fn test_range_reversed_bounds() {
     // start > end → empty.
     let r1 = 200i32..(-5i32);
-    assert_eq!(r1.count(), 0i64);
+    assert_eq!(r1.count(), 0);
     let r2 = (200i32..(-5i32)).rev();
-    assert_eq!(r2.count(), 0i64);
+    assert_eq!(r2.count(), 0);
     let r3 = 200i32..200i32;
-    assert_eq!(r3.count(), 0i64);
+    assert_eq!(r3.count(), 0);
 }
 
 #[test]
@@ -76,7 +76,7 @@ fn test_range_sum() {
 #[test]
 fn test_range_exhaustion() {
     let mut r = 10i32..10i32;
-    assert_eq!(r.len(), 0i64);
+    assert_eq!(r.len(), 0);
     match r.next() {
         Option::Some(_) => { assert_eq!(true, false); }
         Option::None    => { }

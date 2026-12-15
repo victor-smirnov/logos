@@ -1,0 +1,7 @@
+// A struct with a `&mut` field is not auto-Copy (A16), so it fails a `T: Copy` bound. Neighbour of
+// pass/auto_copy_struct_satisfies_copy_bound.
+package auto_copy_mut_ref_field_fails_copy_bound_fail;
+use logos.std.fmt;
+struct S<'a> { r: &'a mut i64 }
+fn c<T: Copy>(t: T) -> i32 { return 1; }
+fn main() -> i32 { let mut z = 1i64; return c(S { r: &mut z }); }

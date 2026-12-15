@@ -1,0 +1,9 @@
+// Lint attributes on an enum's variants are found and levelled like any other:
+// the level resolver descends through the enum's variant list. rustc 1.98.1 --edition 2024: compiles silently
+// (`#![allow(unknown_lints)]` covers `bogus`), exit 0, the output below.
+#![allow(unknown_lints)]
+package lint_attr_in_enum;
+use logos.std.fmt;
+enum E { A, #[allow(bogus)] B, #[allow(dead_code)] C { x: i64 } }
+fn k(e: E) -> i64 { match e { E::A => 1, E::B => 2, E::C { x } => x } }
+fn main() -> i32 { println!("{} {} {}", k(E::A), k(E::B), k(E::C { x: 3 })); return 0; }

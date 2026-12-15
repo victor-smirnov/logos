@@ -1,0 +1,7 @@
+// `W::<T>::m(5)` in a generic body at `m(x: T)`: an integer at `T` (rustc E0308). The deferred call checked no argument.
+package generic_static_call_arg_unchecked_fail;
+use logos.std.fmt;
+struct W<T> { t: T }
+impl<T> W<T> { fn m(x: T) -> i64 { 1 } }
+fn go<T>(t: T) -> i64 { W::<T>::m(5) }
+fn main() { println!("{}", go(5)); }

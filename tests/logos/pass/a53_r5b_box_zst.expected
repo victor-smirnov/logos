@@ -1,0 +1,17 @@
+exit: 0
+stdout:
+zst 0
+dyn fn 0 42
+dyn zst 0 5
+i64 1 7
+once take raw 0 9 11 12
+slice dst 1 0 3 2
+addr 1 1 8 1
+drop T2
+drop T2
+drop Ez
+dyn d 3
+drop D 3
+drop Ez
+end
+drop T3

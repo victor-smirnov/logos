@@ -1,0 +1,6 @@
+// A type parameter is RIGID inside its own body at every depth of type arguments:
+// `Vec<Option<i64>>` returned as `Vec<Option<T>>`. rustc 1.98.1: error[E0308]. Base admitted it and ran with garbage.
+package tparam_rigid_vecopt_fail;
+use logos.lang.iter;
+fn g<T>(v: Vec<Option<i64>>) -> Vec<Option<T>> { return v; }
+fn main() -> i32 { return 0; }

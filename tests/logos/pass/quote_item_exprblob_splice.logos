@@ -25,6 +25,6 @@ fn exprblob_splice_inject_hook(target_offset: u32) -> () {
 #[exprblob_splice_inject]
 struct Marker {}
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     return compute_blob() - 53;
-}
+} }

@@ -4,7 +4,7 @@
 //   returns the inner value so the test asserts a result; assert→distinct nonzero return.
 // Tests a user `impl Deref` (with `type Target`) on a newtype `A(B)` so that a method defined on the
 //   target `B` is reachable via autoderef on an `A` value (`A(B).foo()`).
-package deref_newtype_method_call_b148;
+package deref_newtype_method_call_b148; use logos.lang.ops;
 
 struct B { v: i64 }
 struct A { inner: B }

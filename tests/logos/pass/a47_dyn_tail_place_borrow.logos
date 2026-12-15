@@ -1,0 +1,30 @@
+// `&p.tail` / `&mut p.tail` over a custom DST's `dyn` tail borrows the tail place itself:
+// `&dyn Tr` / `&mut dyn Tr` (not `&&dyn Tr`), at a cast, a let, an argument and a method
+// receiver. A neighbour of squeue box_dyn_unsize_to_impl_trait_refused (its fix stopped
+// admitting `&&dyn` at `&dyn`, which this projection leaned on). rustc 1.98.1 stdout.
+package a47_dyn_tail_place_borrow;
+use logos.std.fmt;
+extern fn malloc(n: i64) -> *mut u8;
+extern fn free(p: *mut u8);
+trait Tr { fn v(&self) -> i64; fn bump(&mut self); }
+struct A { x: i64 }
+impl Tr for A { fn v(&self) -> i64 { return self.x; } fn bump(&mut self) { self.x += 1; } }
+struct Inner<T: ?Sized> { strong: i32, val: T }
+fn get(t: &dyn Tr) -> i64 { return t.v(); }
+fn main() {
+  unsafe {
+    let raw: *mut u8 = malloc(64);
+    let ic: *mut Inner<A> = raw as *mut Inner<A>;
+    ic.strong = 5;
+    ic.val = A { x: 37 };
+    let id: *mut Inner<dyn Tr> = ic as *mut Inner<dyn Tr>;
+    let m: &mut dyn Tr = &mut id.val; m.bump();
+    let s: i32 = id.strong;
+    let a: i64 = (&id.val as &dyn Tr).v();
+    let q: &dyn Tr = &id.val;
+    let b: i64 = get(&id.val);
+    let c: i64 = (&(id.val)).v();
+    println!("{} {} {} {} {}", s, a, q.v(), b, c);
+    free(raw);
+  }
+}

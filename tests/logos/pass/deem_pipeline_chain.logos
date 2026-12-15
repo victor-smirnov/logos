@@ -101,7 +101,7 @@ pub deem q1(rows: &[Row]) {
 // THIRD materialization in a two-seam pipeline and no counter here would see it.
 pub struct SeamSrc<'a> { pub rows: &'a [(i64, i64)] }
 
-pub struct SeamIter<'a> { pub rows: &'a [(i64, i64)], pub i: i64 }
+pub struct SeamIter<'a> { pub rows: &'a [(i64, i64)], pub i: usize }
 
 impl<'a> Iterator for SeamIter<'a> {
     type Item = (i64, i64);
@@ -109,13 +109,13 @@ impl<'a> Iterator for SeamIter<'a> {
         if self.i >= self.rows.len() { return Option::None; }
         unsafe { PULLED = PULLED + 1i64; }
         let v: (i64, i64) = self.rows[self.i];
-        self.i = self.i + 1i64;
+        self.i = self.i + 1;
         return Option::Some(v);
     }
 }
 
 pub fn seam_rows<'a>(s: &SeamSrc<'a>) -> SeamIter<'a> {
-    return SeamIter { rows: s.rows, i: 0i64 };
+    return SeamIter { rows: s.rows, i: 0 };
 }
 
 // The producer returns an ITERATOR, which is the whole opt-in (ADR 0024 S4: the
@@ -133,7 +133,7 @@ pub deem q2_all(s: &SeamSrc) { from s e select (e.key, e.val) }
 
 fn main() -> i32 {
     // 20 base rows; `a > 0` holds for 12 of them (a = 1..12), fails for 8.
-    let mut rows: Vec<Row> = vec_new::<Row>();
+    let mut rows: Vec<Row> = Vec::<Row>::new();
     let mut k: i64 = 0i64;
     while k < 12i64 {
         rows.push(Row { a: k + 1i64, b: (k + 1i64) * 10i64 });
@@ -150,7 +150,7 @@ fn main() -> i32 {
     // spanning the `&mut next()` that proves exhaustion.
     let v1: Vec<(i64, i64)> = match q1(rows.as_slice())
     { Result::Ok(v) => { v } Result::Err(_e) => { return 11i32; } };
-    if v1.len() != 12i64 { return 12i32; }
+    if v1.len() != 12 { return 12i32; }
 
     // ── SEAM 1, `buffered`: EXACTLY ONE PACKET ─────────────────────────────
     let mut s1: Buffer<(i64, i64)> = match q1_stream(rows.as_slice())
@@ -159,16 +159,16 @@ fn main() -> i32 {
     let o1: Option<RowsBatch<(i64, i64)>> = s1.next();
     if !o1.is_some() { return 2i32; }
     let b1: RowsBatch<(i64, i64)> = o1.unwrap();
-    if b1.len() != 12i64 { return 3i32; }
+    if b1.len() != 12 { return 3i32; }
 
     // q1's TWO surfaces agree row-for-row, so a later migration of the Vec
     // surface cannot move the pipeline silently.
-    let mut m: i64 = 0i64;
-    while m < 12i64 {
+    let mut m: usize = 0;
+    while m < 12 {
         let t: (i64, i64) = b1[m];
         if t.0 != v1.get(m).0 { return 25i32; }
         if t.1 != v1.get(m).1 { return 26i32; }
-        m = m + 1i64;
+        m = m + 1;
     }
 
     // …and then exhaustion, so the ONE packet is the whole seam and not the
@@ -182,7 +182,7 @@ fn main() -> i32 {
     unsafe { PULLED = 0i64; }
     let h1: Vec<(i64, i64)> = match q2_head(&src_s)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 5i32; } };
-    if h1.len() != 3i64 { return 6i32; }
+    if h1.len() != 3 { return 6i32; }
     // THE ORACLE. 3 of 12 — q2 read exactly what it kept.
     let mut p1: i64 = 0i64;
     unsafe { p1 = PULLED; }
@@ -193,7 +193,7 @@ fn main() -> i32 {
     unsafe { PULLED = 0i64; }
     let a1: Vec<(i64, i64)> = match q2_all(&src_s)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 8i32; } };
-    if a1.len() != 12i64 { return 9i32; }
+    if a1.len() != 12 { return 9i32; }
     let mut p2: i64 = 0i64;
     unsafe { p2 = PULLED; }
     if p2 != 12i64 { return 10i32; }
@@ -204,7 +204,7 @@ fn main() -> i32 {
     unsafe { PULLED = 0i64; }
     let h2: Vec<(i64, i64)> = match q2_head(&src_v)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 13i32; } };
-    if h2.len() != 3i64 { return 14i32; }
+    if h2.len() != 3 { return 14i32; }
     // The pull count does not depend on WHICH surface fed the seam: the two
     // surfaces are two spellings of one relation, and seam 2 reads them alike.
     let mut p3: i64 = 0i64;
@@ -213,26 +213,26 @@ fn main() -> i32 {
 
     // ── SAME ROWS BOTH WAYS, VALUES ASSERTED ──────────────────────────────
     // Against each other…
-    let mut i: i64 = 0i64;
-    while i < 3i64 {
+    let mut i: usize = 0;
+    while i < 3 {
         if h1.get(i).0 != h2.get(i).0 { return 16i32; }
         if h1.get(i).1 != h2.get(i).1 { return 17i32; }
-        i = i + 1i64;
+        i = i + 1;
     }
     // …and against literals, so agreeing on the WRONG rows is not green.
-    if h1.get(0i64).0 != 1i64 || h1.get(0i64).1 != 10i64 { return 18i32; }
-    if h1.get(1i64).0 != 2i64 || h1.get(1i64).1 != 20i64 { return 19i32; }
-    if h1.get(2i64).0 != 3i64 || h1.get(2i64).1 != 30i64 { return 20i32; }
+    if h1.get(0).0 != 1i64 || h1.get(0).1 != 10i64 { return 18i32; }
+    if h1.get(1).0 != 2i64 || h1.get(1).1 != 20i64 { return 19i32; }
+    if h1.get(2).0 != 3i64 || h1.get(2).1 != 30i64 { return 20i32; }
 
     // The full 12 through the chain, against q1's own Vec surface row-for-row:
     // seam 1 and seam 2 compose to the identity on q1's answer.
-    let mut j: i64 = 0i64;
-    while j < 12i64 {
+    let mut j: usize = 0;
+    while j < 12 {
         if a1.get(j).0 != v1.get(j).0 { return 21i32; }
         if a1.get(j).1 != v1.get(j).1 { return 22i32; }
-        if a1.get(j).0 != j + 1i64 { return 23i32; }
-        if a1.get(j).1 != (j + 1i64) * 10i64 { return 24i32; }
-        j = j + 1i64;
+        if a1.get(j).0 != (j + 1) as i64 { return 23i32; }
+        if a1.get(j).1 != ((j + 1) as i64) * 10i64 { return 24i32; }
+        j = j + 1;
     }
 
     return 0i32;

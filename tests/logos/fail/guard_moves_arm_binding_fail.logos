@@ -1,0 +1,19 @@
+// A guard moving its arm's binding, directly (`eat(s)`) or through a `move` closure:
+// rustc E0507 "cannot move out of `s` in pattern guard".
+package guard_moves_arm_binding_fail;
+use logos.lang.option;
+use logos.mem.string;
+fn eat(s: String) -> bool { return false; }
+fn main() -> i32 {
+    let o: Option<String> = Option::Some(String::new());
+    match o {
+        Option::Some(s) if eat(s) => { }
+        _ => { }
+    }
+    let p: Option<String> = Option::Some(String::new());
+    match p {
+        Option::Some(s) if { let c = move || -> i64 { return s.len(); }; c() > 0i64 } => { }
+        _ => { }
+    }
+    return 0i32;
+}

@@ -16,6 +16,7 @@ package test;
 use logos.std.io.buffered;
 use logos.std.io;
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.lcm.io.write;
 
 extern fn write(fd: i32, buf: *const u8, n: i64) -> i64;
@@ -26,7 +27,7 @@ pub struct CountSink {
 }
 
 impl Write for CountSink {
-    fn write(self: &mut CountSink, buf: *const u8, len: i64) -> i64 {
+    fn write(self: &mut CountSink, buf_s: &[u8]) -> i64 { let buf: *const u8 = buf_s.as_ptr(); let len: i64 = buf_s.len() as i64;
         unsafe {
             self.flushes[0 as i64] = self.flushes[0 as i64] + 1 as i64;
             return write(self.fd, buf, len);
@@ -37,12 +38,12 @@ impl Write for CountSink {
 
 unsafe fn emit_digit(n: i64) {
     let d: [u8; 1] = [(48 as i64 + n) as u8];
-    write(1, &d[0 as i64] as *const u8, 1 as i64);
+    write(1, &d[0] as *const u8, 1 as i64);
 }
 
 fn main() -> i32 {
     unsafe {
-        let craw: *mut u8 = alloc(8 as i64);
+        let craw: *mut u8 = alloc(Layout::from_size_align_unchecked(8, 8));
         let c: *mut i64 = craw as *mut i64;
         c[0 as i64] = 0 as i64;
 
@@ -56,7 +57,7 @@ fn main() -> i32 {
         print(" flushes=");
         let n: i64 = c[0 as i64];
         emit_digit(n);
-        dealloc(craw);
+        dealloc(craw, Layout::from_size_align_unchecked(8, 8));
         if n != 1 as i64 { return 3; }
     }
     return 42;

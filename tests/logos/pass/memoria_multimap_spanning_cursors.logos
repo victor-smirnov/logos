@@ -1,0 +1,98 @@
+// multimap_spanning_cursors — ADR 0027 S5(d): the Canon multimap's cursors
+// read runs that continue across leaves. `h.append` grows runs past a leaf
+// (512-byte leaves); after each round every key is read three ways against a
+// model (sorted keys + run lengths, value j of key k = val(k, j)): `find`,
+// the key cursor's `val_count`, and the value cursor at EVERY m of the run,
+// with m = count invalid; key cursors past the last key are invalid.
+package test;
+
+use memoria.ctr.multimap;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.btfl;
+use logos.mem.bt.node;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.lang.arith;
+use logos.mem.collections.vec;
+use logos.mem.string;
+use logos.std.io;
+use logos.std.fmt;
+use logos.mem.bt.check;               // CheckMode — the family check (ADR 0042 E6)
+
+fn val(k: u64, j: u64) -> u64 {
+    return k * 1000003u64 + j * 7u64 + 1u64;
+}
+
+fn rows(k: u64, from: u64, m: u64) -> Vec<u64> {
+    let mut v: Vec<u64> = Vec::<u64>::new();
+    let mut j: u64 = 0u64;
+    while j < m { v.push(val(k, from + j)); j = j + 1u64; }
+    return v;
+}
+
+fn run_all() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut h = create_ctr::<typeof(Multimap::<u64, u64>)>(&snap, 1u64).unwrap();
+    h.reformat(512u32, 1024u32).unwrap();
+    // keys 10, 20, …, 120; key 10i starts with i values
+    let mut mk: Vec<u64> = Vec::<u64>::new();
+    let mut ml: Vec<u64> = Vec::<u64>::new();
+    let mut i: u64 = 1u64;
+    while i <= 12u64 {
+        if !h.insert(10u64 * i, &rows(10u64 * i, 0u64, i)).unwrap() { return 1i32; }
+        mk.push(10u64 * i);
+        ml.push(i);
+        i = i + 1u64;
+    }
+    if h.append(15u64, &rows(15u64, 0u64, 3u64)).unwrap() { return 2i32; }   // no such key
+    let mut longest: u64 = 0u64;
+    let mut round: u64 = 0u64;
+    while round < 6u64 {
+        // grow every third key (shifted per round) by 150 + 40 * round values
+        let mut q: usize = (round % 3u64) as usize;
+        while q < mk.len() {
+            let k: u64 = mk.get(q);
+            let add: u64 = 150u64 + 40u64 * round;
+            if !h.append(k, &rows(k, ml.get(q), add)).unwrap() { return 3i32; }
+            ml.set(q, ml.get(q) + add);
+            if ml.get(q) > longest { longest = ml.get(q); }
+            q = q + 3;
+        }
+        if !h.check(CheckMode::Full).is_clean() { return 4i32; }
+        // every key, three ways
+        let mut n: usize = 0;
+        while n < mk.len() {
+            let k: u64 = mk.get(n);
+            let len: u64 = ml.get(n);
+            let mut got: Vec<u64> = Vec::<u64>::new();
+            if !h.find(k, &mut got) || got.len() as u64 != len { return 10i32; }
+            let kc = h.seek(n as u64);
+            if !kc.valid() || kc.key() != k { return 11i32; }
+            if kc.val_count() != len { return 12i32; }
+            let mut j: u64 = 0u64;
+            while j < len {
+                if got.get(j as usize) != val(k, j) { return 13i32; }
+                let vc = kc.seek(j);
+                if !vc.valid() { return 14i32; }
+                if vc.value() != val(k, j) { return 15i32; }
+                j = j + 1u64;
+            }
+            if kc.seek(len).valid() { return 16i32; }
+            n = n + 1;
+        }
+        if h.seek(mk.len() as u64).valid() { return 17i32; }
+        round = round + 1u64;
+    }
+    println_string(&format!("keys {} values {} longest run {} level {}", h.count(0u64), h.count(1u64), longest, h.level()));
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 { return 0i32; }
+    eprintln_string(&format!("FAIL multimap_spanning_cursors: diagnostic code {}", code));
+    return 1i32;
+}

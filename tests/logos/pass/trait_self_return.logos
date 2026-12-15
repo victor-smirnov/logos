@@ -13,8 +13,8 @@ impl Clone for Pt {
 
 fn dup<T: Clone>(x: T) -> T { return x.clone(); }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: Pt = Pt { x: 20, y: 22 };
     let b: Pt = dup::<Pt>(a);
     return b.x + b.y;
-}
+} }

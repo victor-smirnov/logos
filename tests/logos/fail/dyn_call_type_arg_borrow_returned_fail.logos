@@ -1,0 +1,9 @@
+// A call through `dyn Tr<&'x i64>` of `fn get(&self, x: X) -> X` returns what it is given: `d.get(&l)`
+// holds `l`'s loan, and returning it is a dangling reference (rustc E0515). The vtable callee's
+// signature relates by its type parameter X; by regions alone it related nothing, and this ran.
+package dyn_call_type_arg_borrow_returned_fail;
+trait Tr<X> { fn get(&self, x: X) -> X; }
+struct S;
+impl<'b> Tr<&'b i64> for S { fn get(&self, x: &'b i64) -> &'b i64 { return x; } }
+fn bad<'x>(d: &dyn Tr<&'x i64>, _x: &'x i64) -> &'x i64 { let l = 41i64; return d.get(&l); }
+fn main() -> i32 { let p = 1i64; return *bad(&S, &p) as i32; }

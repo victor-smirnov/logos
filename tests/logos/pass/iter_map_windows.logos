@@ -6,7 +6,7 @@ use logos.lang.option;
 use logos.lang.range;
 
 fn pair_sum(w: [i32; 2]) -> i32 {
-    return w[0i64] + w[1i64];
+    return w[0] + w[1];
 }
 
 fn fail(c: i32) -> i32 { return c; }

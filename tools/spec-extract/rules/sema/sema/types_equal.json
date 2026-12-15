@@ -75,8 +75,8 @@
     {
       "id": "coerce.intlit.to-integer-typevar-float",
       "domain": "coerce",
-      "title": "Integer/float literal coercion to numeric, type-var, float",
-      "statement": "An IntLit coerces to any integer kind, to a TypeVar, and to F32/F64. A FloatLit coerces to F32/F64 and to a TypeVar.",
+      "title": "Integer literal to integer / type-var, float literal to float",
+      "statement": "An IntLit coerces to any integer kind and to a TypeVar; a FloatLit coerces to F32/F64 and to a TypeVar. An IntLit (an `{integer}` literal or a variable bound to one) never coerces to F32/F64: `let y: f64 = 3;`, `f(4)` at `a: f64`, `x + 1` with `x: f64` are refused as rustc (E0308 / E0277); write `3.0`, `3f64` or `x as f64`.",
       "evidence": [
         "src/compiler/sema.cpp#L1902-L1908"
       ]
@@ -149,8 +149,8 @@
     {
       "id": "coerce.closure.ref-to-closure",
       "domain": "coerce",
-      "title": "&Closure / &mut Closure coerce to Closure",
-      "statement": "A Ref/MutRef over a Closure coerces to a bare Closure value (since dyn Fn* is already fat-pointer-like and the reference carries no extra meaning).",
+      "title": "&Closure / &mut Closure at a `dyn Fn*` slot",
+      "statement": "A `&closure` / `&mut closure` (or a reference to a fn value) at a `&dyn Fn*` / `&mut dyn FnMut` slot unsizes to the trait object (`coerce.unsize.ref-concrete-to-dyn-trait`): data = the reference, vtable = the implementor's Fn-family vtable. The `Ref/MutRef<Closure>` → `Closure` arm of `types_compatible` remains only for the `Closure` types sema synthesises (an Fn-family bound's signature); no written type reaches it.",
       "evidence": [
         "src/compiler/sema.cpp#L1976-L1987"
       ]

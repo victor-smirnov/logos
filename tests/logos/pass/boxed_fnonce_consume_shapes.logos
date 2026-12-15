@@ -12,7 +12,7 @@ fn mk(p: *mut i64) -> Box<dyn FnOnce() -> i64> {
     let x: D = D { v: 1i64, c: p };
     let y: D = D { v: 10i64, c: p };
     let s: String = String::from("heap");
-    return Box::new(move || -> i64 { let t: D = x; return t.v + y.v + s.len(); });
+    return Box::new(move || -> i64 { let t: D = x; return t.v + y.v + s.len() as i64; });
 }
 fn main() -> i32 {
     let mut n: i64 = 0i64;

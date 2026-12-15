@@ -1,0 +1,19 @@
+// A region a struct DEFINITION writes `'static` is 'static in every value:
+// 'static data fills it, and a raw pointer to `&'static` takes a `&&'static`.
+// rustc 1.98.1 --edition 2024: legal, exit 11. Twin: bc_0914b_ptrcoerceland_hb_y01_refuse.
+package struct_field_static_region_admits;
+struct Foo { x: &'static i64, n: i64 }
+struct Cur { p: *const &'static i64 }
+static A: i64 = 2i64;
+static B: i64 = 3i64;
+fn set(c: &mut Cur, r: &&'static i64) { c.p = r; }
+fn main() -> i32 {
+    let mut f: Foo = Foo { x: &A, n: 1i64 };
+    f.x = &B;
+    let local: i64 = 5i64;
+    let r: &'static i64 = &A;
+    let mut c: Cur = Cur { p: 0usize as *const &'static i64 };
+    set(&mut c, &r);
+    let n: i64 = *f.x + f.n + local + unsafe { **c.p };
+    return n as i32;
+}

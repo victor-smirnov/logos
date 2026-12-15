@@ -1,0 +1,20 @@
+// `pkg.path.Type` names that package's type even where a homonym is in scope
+// (Rust: `m::S` beside a local `S`). The package prefix used to be dropped.
+package qualified_type_path_honours_its_package;
+pub struct TypeId { pub lo: u64 }
+fn same(a: &logos.lang.any.TypeId, b: &logos.lang.any.TypeId) -> bool {
+    return a.lo == b.lo && a.hi == b.hi;
+}
+fn main() -> i32 {
+    let a: logos.lang.any.TypeId = logos.lang.any::type_id_of::<i64>();
+    let b = logos.lang.any::type_id_of::<i64>();
+    let c = logos.lang.any::type_id_of::<u8>();
+    let mine = TypeId { lo: 7 };
+    if !same(&a, &b) { return 1; }
+    if same(&a, &c) { return 2; }
+    if mine.lo != 7 { return 3; }
+    let mut v = logos.mem.collections.vec.Vec::new();
+    v.push(5i64);
+    if v[0] != 5 { return 4; }
+    return 0;
+}

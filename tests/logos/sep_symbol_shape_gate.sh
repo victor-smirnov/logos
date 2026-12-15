@@ -84,15 +84,15 @@ forbid sep_method_dunder_f "$TMPD/f.txt" 'a__f__b__f__b' \
 # MEASURED after:  the free fn takes the free-fn `$` form, so the module policy
 #                  that applies to free fns (and not to methods) reaches it:
 #                    tr$a__b__f__ref_a__i64__i64
-#                    tr.a__b__f__ref_a__i64
+#                    tr.a__b__f__ref_a__i64   (ADR 0044 D6: now tr$$a__b__f__ref_a__i64)
 # "Is this a method" is a FACT the collector holds, not a property of whether
 # the spelling contains `__`.
 syms_of sep_free_fn_dunder "$TMPD/ff.txt"
 want sep_free_fn_dunder "$TMPD/ff.txt" 'tr$a__b__f__ref_a__i64__i64' \
      "the FREE fn must keep the free-fn '\$'-joined form"
-want sep_free_fn_dunder "$TMPD/ff.txt" 'tr.a__b__f__ref_a__i64' \
-     "the METHOD must keep the method '.'-joined form"
-forbid sep_free_fn_dunder "$TMPD/ff.txt" 'tr.a__b__f__ref_a__i64__i64' \
+want sep_free_fn_dunder "$TMPD/ff.txt" 'tr$$a__b__f__ref_a__i64' \
+     "the METHOD must keep the method '\$\$'-joined form (ADR 0044 D6)"
+forbid sep_free_fn_dunder "$TMPD/ff.txt" 'tr$$a__b__f__ref_a__i64__i64' \
      "the free fn mangled as a method — the classification came from the spelling"
 
 # ── 4. the mangled TYPE ARGUMENT of a `&dyn` receiver ────────────────────────
@@ -108,14 +108,16 @@ forbid sep_free_fn_dunder "$TMPD/ff.txt" 'tr.a__b__f__ref_a__i64__i64' \
 # trait's PACKAGE (`tr`) ahead of the trait name, so `Sp` of two packages get
 # two vtables. The claim pinned here is unchanged — the type-argument tail —
 # and the forbid below moved with it so it cannot go vacuous.
+# RE-SPELLED (ADR 0044 D6): a vtable is `<pkg>$$<key>__$vtable`, the key
+# `<trait id>@<self>` hex-escaped (`::` = `$_3a$_3a`, `@` = `$_40`); the claim is unchanged.
 syms_of sep_dyn_typearg_trailing_us "$TMPD/dy.txt"
-want sep_dyn_typearg_trailing_us "$TMPD/dy.txt" '__logos_vtable__tr__Sp__box_$G1$k_' \
+want sep_dyn_typearg_trailing_us "$TMPD/dy.txt" 'tr$$tr$_3a$_3aSp$_40box_$G1$k___$vtable' \
      "a vtable must exist for the instance whose TYPE ARGUMENT ends in '_'"
-want sep_dyn_typearg_trailing_us "$TMPD/dy.txt" '__logos_vtable__tr__Sp__box_$G1$k__j' \
+want sep_dyn_typearg_trailing_us "$TMPD/dy.txt" 'tr$$tr$_3a$_3aSp$_40box_$G1$k__j__$vtable' \
      "and for the one whose TYPE ARGUMENT contains '__'"
-want sep_dyn_typearg_trailing_us "$TMPD/dy.txt" '__logos_vtable__tr__Sp__b__x$G1$k_' \
+want sep_dyn_typearg_trailing_us "$TMPD/dy.txt" 'tr$$tr$_3a$_3aSp$_40b__x$G1$k___$vtable' \
      "owner AND argument may both carry '__' — neither is a boundary"
-forbid sep_dyn_typearg_trailing_us "$TMPD/dy.txt" '__logos_vtable__tr__Sp__box_$G1$k__s' \
+forbid sep_dyn_typearg_trailing_us "$TMPD/dy.txt" 'tr$$tr$_3a$_3aSp$_40box_$G1$k__s' \
      "the vtable keyed on an owner cut INSIDE the type argument"
 
 # ── 5. the bound-fingerprint instance on an owner ending in '_' ──────────────
@@ -125,9 +127,9 @@ forbid sep_dyn_typearg_trailing_us "$TMPD/dy.txt" '__logos_vtable__tr__Sp__box_$
 # MEASURED after:  `tr.arr_$G1$i64__pick__g__…`, the composition every other
 #                  instance performs.
 syms_of sep_bounded_spec_trailing_us "$TMPD/bs.txt"
-want sep_bounded_spec_trailing_us "$TMPD/bs.txt" 'tr.arr_$G1$i64__pick' \
+want sep_bounded_spec_trailing_us "$TMPD/bs.txt" 'tr$$arr_$G1$i64__pick' \
      "the instance method must be <concrete>'__'<method>, joined exactly once"
-forbid sep_bounded_spec_trailing_us "$TMPD/bs.txt" 'tr.arr_$G1$i64___pick' \
+forbid sep_bounded_spec_trailing_us "$TMPD/bs.txt" 'tr$$arr_$G1$i64___pick' \
      "THREE underscores: the owner's own trailing '_' was re-emitted as separator"
 
 # ── 6. a method-generic method whose name contains `__` ─────────────────────

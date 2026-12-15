@@ -6,9 +6,11 @@ trait Producer<Item> {
 }
 
 // A concrete producer whose Item is &i32 (mirrors VecIter: Iterator<Item = &i32>)
-struct RefProd { v: i32 }
-impl Producer<&i32> for RefProd {
-    fn produce(self: &RefProd) -> &i32 { return &self.v; }
+// The Item's region is the header's, not the borrow of `self` (as rustc
+// compares the impl with the trait): RefProd holds the reference it yields.
+struct RefProd<'a> { v: &'a i32 }
+impl<'a> Producer<&'a i32> for RefProd<'a> {
+    fn produce(self: &RefProd<'a>) -> &'a i32 { return self.v; }
 }
 
 // "Sum<A>" analog: two impls for the SAME Self (i64) differing in A.
@@ -28,7 +30,8 @@ fn run<A, P: Producer<A>, S: Collect<A>>(p: P) -> S {
 }
 
 fn main() -> i32 {
-    let rp: RefProd = RefProd { v: 7 };
+    let seven: i32 = 7;
+    let rp: RefProd = RefProd { v: &seven };
     let r: i64 = run::<&i32, RefProd, i64>(rp);   // P=RefProd (Producer<&i32>) -> A=&i32 -> Collect<&i32> -> 2
     return r as i32;   // want 2
 }

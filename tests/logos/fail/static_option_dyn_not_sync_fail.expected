@@ -1,0 +1,1 @@
+(field 'Some' of type '&dyn Tr' is not Sync)

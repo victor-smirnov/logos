@@ -1,0 +1,1 @@
+its value of type `&mut dyn Sh` holds a pointer a compile-time value cannot carry

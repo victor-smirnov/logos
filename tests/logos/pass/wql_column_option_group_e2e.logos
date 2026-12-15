@@ -25,7 +25,7 @@ fn main() -> i32 {
     let o: Vec<i64> = qo(&ss[..]).unwrap();
     let c: Vec<i64> = qc(&ss[..]).unwrap();
     // counts 1, 1, 2 for both
-    if c.len() != 3i64 || c.get(2i64) != 2i64 { return 1i32; }
-    if o.len() != 3i64 || o.get(0i64) != 1i64 || o.get(1i64) != 1i64 || o.get(2i64) != 2i64 { return 2i32; }
+    if c.len() != 3 || c.get(2) != 2i64 { return 1i32; }
+    if o.len() != 3 || o.get(0) != 1i64 || o.get(1) != 1i64 || o.get(2) != 2i64 { return 2i32; }
     return 0i32;
 }

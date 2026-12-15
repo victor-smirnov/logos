@@ -1,0 +1,110 @@
+// Closed squeue mut_ref_of_mut_ref_forwarding_impl_skipped_run: a forwarding impl's parameter under an
+// indirection takes a reference (`&&mut U` at `&&mut &mut S`), and the impl applies only where the scope
+// proves its bounds for the binding found, whatever its shape (`U := &T` needs `&T: Tr`). Receivers
+// `&&&`, `&mut &mut &mut`, `&mut &`, `&mut &mut`, `Box<&mut>`, `&mut Box`, `&Box` over impls on `&U`,
+// `&mut U`, `Box<U>`, in a generic body and at a concrete `S` (garbage and a mono ICE before at
+// `Box<&mut T>` / `&Box<T>`). rustc 1.98.1 stdout.
+package probe_order_nested_reference_receivers;
+use logos.std.fmt; use logos.mem.boxed;
+struct S { n: i64 }
+trait Pa { fn gpa(&self) -> i64; }
+impl Pa for S { fn gpa(&self) -> i64 { return self.n; } }
+impl<U: Pa + ?Sized> Pa for &mut U { fn gpa(&self) -> i64 { return (**self).gpa() + 4000; } }
+impl<U: Pa + ?Sized> Pa for &U { fn gpa(&self) -> i64 { return (**self).gpa() + 20000; } }
+impl<U: Pa + ?Sized> Pa for Box<U> { fn gpa(&self) -> i64 { return (**self).gpa() + 100; } }
+trait Pm { fn gpm(&self) -> i64; }
+impl Pm for S { fn gpm(&self) -> i64 { return self.n; } }
+impl<U: Pm + ?Sized> Pm for &mut U { fn gpm(&self) -> i64 { return (**self).gpm() + 4000; } }
+trait Pb { fn gpb(&self) -> i64; }
+impl Pb for S { fn gpb(&self) -> i64 { return self.n; } }
+impl<U: Pb + ?Sized> Pb for Box<U> { fn gpb(&self) -> i64 { return (**self).gpb() + 100; } }
+trait Pr { fn gpr(&self) -> i64; }
+impl Pr for S { fn gpr(&self) -> i64 { return self.n; } }
+impl<U: Pr + ?Sized> Pr for &U { fn gpr(&self) -> i64 { return (**self).gpr() + 20000; } }
+fn pa_r3<T: Pa>(t: &&&T) -> i64 { return t.gpa(); }
+fn pa_r3_c(t: &&&S) -> i64 { return t.gpa(); }
+fn pa_m3<T: Pa>(t: &mut &mut &mut T) -> i64 { return t.gpa(); }
+fn pa_m3_c(t: &mut &mut &mut S) -> i64 { return t.gpa(); }
+fn pa_mr<T: Pa>(t: &mut &T) -> i64 { return t.gpa(); }
+fn pa_mr_c(t: &mut &S) -> i64 { return t.gpa(); }
+fn pa_mm<T: Pa>(t: &mut &mut T) -> i64 { return t.gpa(); }
+fn pa_mm_c(t: &mut &mut S) -> i64 { return t.gpa(); }
+fn pa_bm<T: Pa>(t: Box<&mut T>) -> i64 { return t.gpa(); }
+fn pa_bm_c(t: Box<&mut S>) -> i64 { return t.gpa(); }
+fn pa_mb<T: Pa>(t: &mut Box<T>) -> i64 { return t.gpa(); }
+fn pa_mb_c(t: &mut Box<S>) -> i64 { return t.gpa(); }
+fn pa_rb<T: Pa>(t: &Box<T>) -> i64 { return t.gpa(); }
+fn pa_rb_c(t: &Box<S>) -> i64 { return t.gpa(); }
+fn pm_r3<T: Pm>(t: &&&T) -> i64 { return t.gpm(); }
+fn pm_r3_c(t: &&&S) -> i64 { return t.gpm(); }
+fn pm_m3<T: Pm>(t: &mut &mut &mut T) -> i64 { return t.gpm(); }
+fn pm_m3_c(t: &mut &mut &mut S) -> i64 { return t.gpm(); }
+fn pm_mr<T: Pm>(t: &mut &T) -> i64 { return t.gpm(); }
+fn pm_mr_c(t: &mut &S) -> i64 { return t.gpm(); }
+fn pm_mm<T: Pm>(t: &mut &mut T) -> i64 { return t.gpm(); }
+fn pm_mm_c(t: &mut &mut S) -> i64 { return t.gpm(); }
+fn pm_bm<T: Pm>(t: Box<&mut T>) -> i64 { return t.gpm(); }
+fn pm_bm_c(t: Box<&mut S>) -> i64 { return t.gpm(); }
+fn pm_mb<T: Pm>(t: &mut Box<T>) -> i64 { return t.gpm(); }
+fn pm_mb_c(t: &mut Box<S>) -> i64 { return t.gpm(); }
+fn pm_rb<T: Pm>(t: &Box<T>) -> i64 { return t.gpm(); }
+fn pm_rb_c(t: &Box<S>) -> i64 { return t.gpm(); }
+fn pb_r3<T: Pb>(t: &&&T) -> i64 { return t.gpb(); }
+fn pb_r3_c(t: &&&S) -> i64 { return t.gpb(); }
+fn pb_m3<T: Pb>(t: &mut &mut &mut T) -> i64 { return t.gpb(); }
+fn pb_m3_c(t: &mut &mut &mut S) -> i64 { return t.gpb(); }
+fn pb_mr<T: Pb>(t: &mut &T) -> i64 { return t.gpb(); }
+fn pb_mr_c(t: &mut &S) -> i64 { return t.gpb(); }
+fn pb_mm<T: Pb>(t: &mut &mut T) -> i64 { return t.gpb(); }
+fn pb_mm_c(t: &mut &mut S) -> i64 { return t.gpb(); }
+fn pb_bm<T: Pb>(t: Box<&mut T>) -> i64 { return t.gpb(); }
+fn pb_bm_c(t: Box<&mut S>) -> i64 { return t.gpb(); }
+fn pb_mb<T: Pb>(t: &mut Box<T>) -> i64 { return t.gpb(); }
+fn pb_mb_c(t: &mut Box<S>) -> i64 { return t.gpb(); }
+fn pb_rb<T: Pb>(t: &Box<T>) -> i64 { return t.gpb(); }
+fn pb_rb_c(t: &Box<S>) -> i64 { return t.gpb(); }
+fn pr_r3<T: Pr>(t: &&&T) -> i64 { return t.gpr(); }
+fn pr_r3_c(t: &&&S) -> i64 { return t.gpr(); }
+fn pr_m3<T: Pr>(t: &mut &mut &mut T) -> i64 { return t.gpr(); }
+fn pr_m3_c(t: &mut &mut &mut S) -> i64 { return t.gpr(); }
+fn pr_mr<T: Pr>(t: &mut &T) -> i64 { return t.gpr(); }
+fn pr_mr_c(t: &mut &S) -> i64 { return t.gpr(); }
+fn pr_mm<T: Pr>(t: &mut &mut T) -> i64 { return t.gpr(); }
+fn pr_mm_c(t: &mut &mut S) -> i64 { return t.gpr(); }
+fn pr_bm<T: Pr>(t: Box<&mut T>) -> i64 { return t.gpr(); }
+fn pr_bm_c(t: Box<&mut S>) -> i64 { return t.gpr(); }
+fn pr_mb<T: Pr>(t: &mut Box<T>) -> i64 { return t.gpr(); }
+fn pr_mb_c(t: &mut Box<S>) -> i64 { return t.gpr(); }
+fn pr_rb<T: Pr>(t: &Box<T>) -> i64 { return t.gpr(); }
+fn pr_rb_c(t: &Box<S>) -> i64 { return t.gpr(); }
+fn main() {
+    let mut s = S { n: 11 };
+    println!("Pa r3 {} {}", pa_r3(&&&s), pa_r3_c(&&&s));
+    println!("Pa m3 {} {}", pa_m3(&mut &mut &mut s), pa_m3_c(&mut &mut &mut s));
+    println!("Pa mr {} {}", pa_mr(&mut &s), pa_mr_c(&mut &s));
+    println!("Pa mm {} {}", pa_mm(&mut &mut s), pa_mm_c(&mut &mut s));
+    println!("Pa bm {} {}", pa_bm(Box::new(&mut s)), pa_bm_c(Box::new(&mut s)));
+    println!("Pa mb {} {}", pa_mb(&mut Box::new(S { n: 11 })), pa_mb_c(&mut Box::new(S { n: 11 })));
+    println!("Pa rb {} {}", pa_rb(&Box::new(S { n: 11 })), pa_rb_c(&Box::new(S { n: 11 })));
+    println!("Pm r3 {} {}", pm_r3(&&&s), pm_r3_c(&&&s));
+    println!("Pm m3 {} {}", pm_m3(&mut &mut &mut s), pm_m3_c(&mut &mut &mut s));
+    println!("Pm mr {} {}", pm_mr(&mut &s), pm_mr_c(&mut &s));
+    println!("Pm mm {} {}", pm_mm(&mut &mut s), pm_mm_c(&mut &mut s));
+    println!("Pm bm {} {}", pm_bm(Box::new(&mut s)), pm_bm_c(Box::new(&mut s)));
+    println!("Pm mb {} {}", pm_mb(&mut Box::new(S { n: 11 })), pm_mb_c(&mut Box::new(S { n: 11 })));
+    println!("Pm rb {} {}", pm_rb(&Box::new(S { n: 11 })), pm_rb_c(&Box::new(S { n: 11 })));
+    println!("Pb r3 {} {}", pb_r3(&&&s), pb_r3_c(&&&s));
+    println!("Pb m3 {} {}", pb_m3(&mut &mut &mut s), pb_m3_c(&mut &mut &mut s));
+    println!("Pb mr {} {}", pb_mr(&mut &s), pb_mr_c(&mut &s));
+    println!("Pb mm {} {}", pb_mm(&mut &mut s), pb_mm_c(&mut &mut s));
+    println!("Pb bm {} {}", pb_bm(Box::new(&mut s)), pb_bm_c(Box::new(&mut s)));
+    println!("Pb mb {} {}", pb_mb(&mut Box::new(S { n: 11 })), pb_mb_c(&mut Box::new(S { n: 11 })));
+    println!("Pb rb {} {}", pb_rb(&Box::new(S { n: 11 })), pb_rb_c(&Box::new(S { n: 11 })));
+    println!("Pr r3 {} {}", pr_r3(&&&s), pr_r3_c(&&&s));
+    println!("Pr m3 {} {}", pr_m3(&mut &mut &mut s), pr_m3_c(&mut &mut &mut s));
+    println!("Pr mr {} {}", pr_mr(&mut &s), pr_mr_c(&mut &s));
+    println!("Pr mm {} {}", pr_mm(&mut &mut s), pr_mm_c(&mut &mut s));
+    println!("Pr bm {} {}", pr_bm(Box::new(&mut s)), pr_bm_c(Box::new(&mut s)));
+    println!("Pr mb {} {}", pr_mb(&mut Box::new(S { n: 11 })), pr_mb_c(&mut Box::new(S { n: 11 })));
+    println!("Pr rb {} {}", pr_rb(&Box::new(S { n: 11 })), pr_rb_c(&Box::new(S { n: 11 })));
+}

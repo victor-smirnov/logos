@@ -1,0 +1,36 @@
+// A callee's `U: 'x` inside a closure of a generic fn, the shapes rustc 1.98.1 admits; prints rustc's line.
+// The test is the PARENT's: the closure's return, capture and parameter regions are chosen there (ClosureTyReqs).
+// ret_deref / ret_free / ret_method: `&T` from `Deref::deref`, `idr` and a method, used inside the parent (logos_31 inv_dimpl_clo_*).
+// no_capture: `|| mk0::<T>()` with the result used inside the parent.
+// capture / param / nested / method_move: the fail twins' shapes under `T: 'static`.
+package tparam_outlives_closure_admit;
+use logos.std.fmt;
+use logos.mem.boxed;
+use logos.lang.ops;
+static mut G: i64 = 7;
+fn g<'a>() -> &'a i64 { unsafe { &*(&raw const G) } }
+fn mk<'x, U: 'x>(_u: &U) -> &'x i64 { g() }
+fn mk0<'x, U: 'x>() -> &'x i64 { g() }
+fn idr<X>(x: &X) -> &X { x }
+struct B<T> { bx: Box<T> }
+impl<T> Deref for B<T> { type Target = T; fn deref(&self) -> &T { &*self.bx } }
+struct D<T> { v: T }
+impl<T> D<T> { fn get(&self) -> &T { &self.v } fn lk<'x>(&self) -> &'x i64 where T: 'x { g() } }
+fn ret_deref<T: Copy>(q: B<T>) -> T { let f = || &*q; let r: &T = f(); *r }
+fn ret_free<T: Copy>(q: T) -> T { let f = || idr(&q); let r: &T = f(); *r }
+fn ret_method<T: Copy>(q: D<T>) -> T { let f = || q.get(); let r: &T = f(); *r }
+fn no_capture<T>() -> i64 { let f = || mk0::<T>(); let r: &i64 = f(); *r }
+fn capture<T: 'static>(t: T, out: &mut &i64) { let mut f = || { *out = mk(&t); }; f(); }
+fn param<T: 'static>(out: &mut &i64) { let f = |o: &mut &i64| { *o = mk0::<T>(); }; f(out); }
+fn nested<T: 'static>(t: T, out: &mut &i64) { let f = move || mk(&t); let g2 = move || f(); *out = g2(); }
+fn method_move<T: 'static>(t: T, out: &mut &i64) { let q = D { v: t }; let f = move || q.lk(); *out = f(); }
+fn main() {
+    let p = 5i64;
+    let (mut a, mut b, mut c, mut d): (&i64, &i64, &i64, &i64) = (&p, &p, &p, &p);
+    capture(1i64, &mut a);
+    param::<i64>(&mut b);
+    nested(1i64, &mut c);
+    method_move(1i64, &mut d);
+    println!("{}{}{}{}{}{}{}{}", ret_deref(B { bx: Box::new(7i64) }), ret_free(7i64), ret_method(D { v: 7i64 }),
+             no_capture::<&i64>(), *a, *b, *c, *d);
+}

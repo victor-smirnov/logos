@@ -1,0 +1,63 @@
+ids
+  0 1 2 3
+  refused: table: duplicate live column 'who'
+clustered span=4
+  0 id int nullable=false live=true
+  1 who string nullable=false live=true
+  2 amt int nullable=true live=true
+  3 ok bool nullable=false live=true
+check
+  admitted
+  refused: table: value outside the column's type: 'who'
+  admitted
+  refused: table: null in a non-nullable column 'id'
+  refused: table: row holds a column the table never allocated: 6
+evolve
+  amt live id false
+  dropped reads null true while the row holds bit true
+  admitted
+  refused: table: column already dropped: 2
+  ok -> 4, amt -> 5
+  old ok reads null true
+clustered span=6
+  0 id int nullable=false live=true
+  1 who string nullable=false live=true
+  2 amt int nullable=true live=false
+  3 ok bool nullable=false live=false
+  4 ok int nullable=false live=true
+  5 amt float nullable=true live=true
+oid
+  refused: table: a clustered table's identity is its key
+  heap oids 1 2 3
+doc
+clustered span=6
+  0 id int nullable=false live=true
+  1 who string nullable=false live=true
+  2 amt int nullable=true live=false
+  3 ok bool nullable=false live=false
+  4 ok int nullable=false live=true
+  5 amt float nullable=true live=true
+heap span=1
+  0 v map nullable=false live=true
+  next oid 4
+store
+clustered span=6
+  0 id int nullable=false live=true
+  1 who string nullable=false live=true
+  2 amt int nullable=true live=false
+  3 ok bool nullable=false live=false
+  4 ok int nullable=false live=true
+  5 amt float nullable=true live=true
+  parent sees it false
+refused
+clustered span=1
+  0 a int nullable=false live=true
+refused: table: no such table kind 'view'
+refused: table: not a positive int: 'next_oid'
+refused: table: no such column type 'date'
+refused: table: missing field 'nullable'
+refused: table: duplicate live column 'a'
+heap span=2
+  0 a int nullable=false live=false
+  1 a bool nullable=false live=true
+refused: table: the document is not a map

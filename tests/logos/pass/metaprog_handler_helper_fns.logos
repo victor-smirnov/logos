@@ -1,0 +1,28 @@
+// A metaprog handler calling free fns of its own module: directly, through
+// another helper, and as a fn value. Their bodies run at compile time, as a
+// proc-macro crate's helpers do (#743: they were stubbed, and the call fell
+// through into the next function's code).
+package mphelpers;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.anyval;
+use logos.mem.string;
+use logos.lang.str;
+fn digit(n: i64) -> i64 { return n % 10; }
+fn tens(n: i64) -> i64 { return digit(n / 10); }
+fn apply(f: fn(i64) -> i64, x: i64) -> i64 { return f(x); }
+#[metaprog_handler("mph")]
+fn mph_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder() == (0 as *mut u8) { return; }
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    em.buf.push_str("pub fn probe() -> i32 { return ");
+    if tens(4273) == 7 { em.buf.push_str("4"); } else { em.buf.push_str("9"); }
+    if apply(digit, 4272) == 2 { em.buf.push_str("3"); } else { em.buf.push_str("8"); }
+    em.buf.push_str("; }");
+    em.commit();
+    return;
+}
+#[mph]
+pub struct Anchor { pub a: i64 }
+fn main() -> i32 { return probe(); }

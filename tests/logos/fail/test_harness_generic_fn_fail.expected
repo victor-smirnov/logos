@@ -1,0 +1,1 @@
+functions used as tests can not have any non-lifetime generic parameters

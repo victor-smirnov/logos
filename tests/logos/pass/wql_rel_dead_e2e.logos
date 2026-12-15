@@ -40,7 +40,7 @@ pub deem kept_err(xs: &[X]) {
 fn main() -> i32 {
     let xs: [X; 3] = [X { k: 1i64 }, X { k: 2i64 }, X { k: 3i64 }];
     let r: Vec<i64> = live_only(&xs[..]).unwrap();
-    if r.len() != 2i64 { return 1i32; }
+    if r.len() != 2 { return 1i32; }
     if ticks() != 0i64 { return 2i32; }
     if kept_err(&xs[..]).is_ok() { return 3i32; }
     return 0i32;

@@ -38,68 +38,72 @@ use logos.mem.bt.blockptr;        // MemBlockPtr — the block handle
 use logos.lang.result;            // Result — the two-phase prepare outcome
 use logos.mem.collections.vec;    // Vec — commit row payloads
 use logos.lang.panic;
+use logos.lang.marker;            // PhantomData — the view borrows its block plane
 
 /// One node's column region, as an owner-proxy. Container code holds THIS
 /// instead of a raw `*mut PkdAlloc`; every column comes out of it borrow-tied.
-pub struct NodeView { a: *mut PkdAlloc }
+/// `'a` borrows the block plane the node lives in (ADR 0066 R4), as its handle does.
+pub struct NodeView<'a> { a: *mut PkdAlloc, _a: PhantomData<&'a u8> }
 
-/// The node view of a block handle.
-pub fn node_view(bp: MemBlockPtr) -> NodeView {
-    return NodeView { a: bp.pkd() };
+/// The node view of a block handle: it lives no longer than the handle's plane.
+pub fn node_view<'a>(bp: MemBlockPtr<'a>) -> NodeView<'a> {
+    return NodeView { a: bp.pkd(), _a: PhantomData };
 }
 
 /// A node view over a region the caller already resolved (migration transit:
 /// engines still derive `P::pkd(node)`; this wraps it into the checked skin).
-pub unsafe fn node_view_of(a: *mut PkdAlloc) -> NodeView { return NodeView { a: a }; }
+/// SAFETY: `a` is a formatted node region that stays live (and unmoved) for `'a`.
+pub unsafe fn node_view_of<'a>(a: *mut PkdAlloc) -> NodeView<'a> { return NodeView { a: a, _a: PhantomData }; }
 
 /// A node view over a raw block pointer — the currency the engines still speak.
 /// Safe on the same terms as `MemBlockPtr::pkd()`: a block pointer names a
 /// formatted node, and the view hands out nothing that is not borrow-tied.
-pub fn node_view_at(p: *mut u8) -> NodeView {
-    return NodeView { a: unsafe { node_pkd(p) } };
+/// SAFETY: as `node_view_of`, for the block at `p`.
+pub unsafe fn node_view_at<'a>(p: *mut u8) -> NodeView<'a> {
+    return NodeView { a: unsafe { node_pkd(p) }, _a: PhantomData };
 }
 
-/// A SHARED column view: `(allocator, slot)`, resolved per call. Borrows its
-/// NodeView, so no resize can happen while it lives.
-#[borrow_carrying]
-pub struct ColRef { a: *mut PkdAlloc, idx: u32 }
+/// A SHARED column view: `(allocator, slot)`, resolved per call. `'b` is the
+/// shared borrow of its NodeView, so no resize can happen while it lives, and a
+/// `PdtBuf<'b>` taken from it lives no longer (ADR 0066 R4).
+pub struct ColRef<'b> { a: *mut PkdAlloc, idx: u32, _b: PhantomData<&'b u8> }
 
 /// An EXCLUSIVE column view — same re-resolution, plus the mutating surface.
-#[borrow_carrying]
-pub struct ColMut { a: *mut PkdAlloc, idx: u32 }
+/// `'b` is the exclusive borrow of its NodeView (invariant, as `&'b mut`).
+pub struct ColMut<'b> { a: *mut PkdAlloc, idx: u32, _b: PhantomData<&'b mut u8> }
 
-impl NodeView {
+impl<'a> NodeView<'a> {
     /// Slot `idx` for reading. While the result lives, `&mut` calls on this
     /// view (any resize) are rejected by the borrow checker.
-    pub fn col(self: &NodeView, idx: u32) -> ColRef {
-        return ColRef { a: self.a, idx: idx };
+    pub fn col<'b>(self: &'b Self, idx: u32) -> ColRef<'b> {
+        return ColRef { a: self.a, idx: idx, _b: PhantomData };
     }
 
     /// Slot `idx` for writing — an exclusive borrow of the whole node, because
     /// writing one column can move every other one.
-    pub fn col_mut(self: &mut NodeView, idx: u32) -> ColMut {
-        return ColMut { a: self.a, idx: idx };
+    pub fn col_mut<'b>(self: &'b mut Self, idx: u32) -> ColMut<'b> {
+        return ColMut { a: self.a, idx: idx, _b: PhantomData };
     }
 
     /// The nested symbol sequence in slot `idx` (BTFL's structure stream).
-    pub fn ssrle(self: &NodeView, idx: u32) -> PkdSsrle {
+    pub fn ssrle<'b>(self: &'b Self, idx: u32) -> PkdSsrle<'b> {
         return unsafe { pkd_ssrle_adopt((*self.a).get::<u8>(idx)) };
     }
 
     /// Slot count of the region.
-    pub fn slots(self: &NodeView) -> u32 { return unsafe { (*self.a).elements() }; }
+    pub fn slots(self: &Self) -> u32 { return unsafe { (*self.a).elements() }; }
 
     /// Is slot `idx` allocated?
-    pub fn has(self: &NodeView, idx: u32) -> bool {
+    pub fn has(self: &Self, idx: u32) -> bool {
         return unsafe { (*self.a).is_allocatable(idx) };
     }
 
     /// The region's total block size.
-    pub fn block_size(self: &NodeView) -> u32 { return unsafe { (*self.a).block_size() }; }
+    pub fn block_size(self: &Self) -> u32 { return unsafe { (*self.a).block_size() }; }
 
     /// Format slot `s` from an EXPLICIT descriptor (the donor-shape form of
     /// fmt_slot). Allocates ⇒ `&mut`.
-    pub fn fmt_slot_descr(self: &mut NodeView, s: u32, d: &PdtDescr) {
+    pub fn fmt_slot_descr(self: &mut Self, s: u32, d: &PdtDescr) {
         unsafe {
             let zero: Vec<u64> = pdt_payload_zero(d);
             let need: u32 = pdtbuf_compute_block_size(d, 0u64, &zero);
@@ -120,23 +124,23 @@ impl NodeView {
     /// PRICE an insert on slot `idx` without holding a view: the borrow ends
     /// with the call, so the commit that follows can take `&mut`. This is the
     /// shape multi-column budgeting needs (price every column, then commit).
-    pub fn price_insert(self: &NodeView, idx: u32, at: u64, count: u64, policy: u32)
+    pub fn price_insert(self: &Self, idx: u32, at: u64, count: u64, policy: u32)
         -> Result<PdtUpdate, PkdError> {
         return self.col(idx).prepare_insert(at, count, policy);
     }
-    pub fn price_insert_vals(self: &NodeView, idx: u32, at: u64, count: u64, policy: u32,
+    pub fn price_insert_vals(self: &Self, idx: u32, at: u64, count: u64, policy: u32,
                              vals: &PdtVals) -> Result<PdtUpdate, PkdError> {
         return self.col(idx).prepare_insert_vals(at, count, policy, vals);
     }
 
     /// Byte size of slot `idx`'s backing block (the SSRLE growth budget).
-    pub fn element_size(self: &NodeView, idx: u32) -> u32 {
+    pub fn element_size(self: &Self, idx: u32) -> u32 {
         return unsafe { (*self.a).element_size(idx) };
     }
 
     /// Free space left in the region — the budget the weight calculus prices
     /// against. A read, so it composes with live column views.
-    pub fn free_space(self: &NodeView) -> u32 { return unsafe { (*self.a).free_space() }; }
+    pub fn free_space(self: &Self) -> u32 { return unsafe { (*self.a).free_space() }; }
 
     // ── RAW slots (blobs, not columns) ──────────────────────────────────────
     //
@@ -147,13 +151,13 @@ impl NodeView {
 
     /// Slot `idx`'s payload as raw bytes. Borrows the node SHARED: holding the
     /// slice across any `&mut NodeView` call is a compile error.
-    pub fn raw(self: &NodeView, idx: u32) -> &[u8] {
+    pub fn raw(self: &Self, idx: u32) -> &[u8] {
         return unsafe { (*self.a).data(idx) };
     }
 
     /// (Re)allocate slot `idx` to `n` RAW bytes, discarding any previous
     /// content, and hand back the writable payload. `&mut` — the region moves.
-    pub fn raw_alloc(self: &mut NodeView, idx: u32, n: u32) -> bool {
+    pub fn raw_alloc(self: &mut Self, idx: u32, n: u32) -> bool {
         unsafe {
             if (*self.a).element_size(idx) > 0u32 {
                 (*self.a).free_at(idx);
@@ -166,12 +170,12 @@ impl NodeView {
     }
 
     /// Slot `idx`'s payload as writable raw bytes (after `raw_alloc`).
-    pub fn raw_mut(self: &mut NodeView, idx: u32) -> &mut [u8] {
+    pub fn raw_mut(self: &mut Self, idx: u32) -> &mut [u8] {
         return unsafe { (*self.a).data_mut(idx) };
     }
 
     /// Release slot `idx`'s payload entirely (size back to 0).
-    pub fn raw_free(self: &mut NodeView, idx: u32) {
+    pub fn raw_free(self: &mut Self, idx: u32) {
         unsafe {
             if (*self.a).element_size(idx) > 0u32 { (*self.a).free_at(idx); }
         }
@@ -179,7 +183,7 @@ impl NodeView {
 
     /// ESCAPE HATCH: the raw region. Every remaining use is a site not yet
     /// migrated to the checked surface — keep the list shrinking.
-    pub unsafe fn raw(self: &NodeView) -> *mut PkdAlloc { return self.a; }
+    pub unsafe fn raw(self: &Self) -> *mut PkdAlloc { return self.a; }
 
     // ── the btss column primitives, as CHECKED node operations ───────────
     //
@@ -191,133 +195,136 @@ impl NodeView {
     // surface goes with it.
 
     /// Entry count — the key column's row count.
-    pub fn count(self: &NodeView) -> u32 { return unsafe { btss_count(self.a) }; }
+    pub fn count(self: &Self) -> u32 { return unsafe { btss_count(self.a) }; }
 
     /// First row whose key is >= `key`, unsigned / signed key domains.
-    pub fn lower_bound_u64(self: &NodeView, key: u64) -> u32 {
+    pub fn lower_bound_u64(self: &Self, key: u64) -> u32 {
         return unsafe { btss_lower_bound_u64(self.a, key) };
     }
-    pub fn lower_bound_i64(self: &NodeView, key: i64) -> u32 {
+    pub fn lower_bound_i64(self: &Self, key: i64) -> u32 {
         return unsafe { btss_lower_bound_i64(self.a, key) };
     }
 
     /// EXACT one-more-row admission over the first `slots` columns.
-    pub fn fits_row(self: &NodeView, slots: u32) -> bool {
+    pub fn fits_row(self: &Self, slots: u32) -> bool {
         return unsafe { btss_fits_row(self.a, slots) };
     }
 
     /// The volume-balanced split index.
-    pub fn split_index_volume(self: &NodeView) -> u32 {
+    pub fn split_index_volume(self: &Self) -> u32 {
         return unsafe { btss_split_index_volume(self.a) };
     }
 
     /// Format slot `slot` as a single-column PdtBuf. Allocates ⇒ `&mut`.
-    pub fn fmt_slot(self: &mut NodeView, slot: u32, vle: bool, ordered: bool) {
+    pub fn fmt_slot(self: &mut Self, slot: u32, vle: bool, ordered: bool) {
         unsafe { btss_fmt_slot(self.a, slot, vle, ordered); }
     }
 
     /// Two-phase insert of ONE cell into `slot` at `pos`. Can grow the region
     /// (and thus move every later slot) ⇒ `&mut`, which is exactly what makes
     /// a live sibling view a compile error.
-    pub fn put_cell(self: &mut NodeView, slot: u32, pos: u32, v: u64) {
+    pub fn put_cell(self: &mut Self, slot: u32, pos: u32, v: u64) {
         unsafe { btss_put_cell(self.a, slot, pos, v); }
     }
 
     /// Move rows [at..] of `slot` into `dst`'s same slot (the split half).
-    pub fn split_col_to(self: &mut NodeView, dst: &mut NodeView, slot: u32, at: u32) {
+    pub fn split_col_to(self: &mut Self, dst: &mut NodeView<'_>, slot: u32, at: u32) {
         unsafe { btss_split_col(self.a, dst.a, slot, at); }
     }
 }
 
-impl ColRef {
+impl<'b> ColRef<'b> {
     // The payload, RE-RESOLVED. Never cached: that is what makes a stale view
     // inexpressible rather than merely unlikely.
-    fn buf(self: &ColRef) -> PdtBuf {
+    fn buf(self: &Self) -> PdtBuf<'b> {
         return unsafe { pdtbuf_adopt((*self.a).get::<u8>(self.idx)) };
     }
 
-    pub fn size(self: &ColRef) -> u64 { return self.buf().size(); }
-    pub fn columns(self: &ColRef) -> u32 { return self.buf().columns(); }
-    pub fn ordering(self: &ColRef) -> u32 { return self.buf().ordering(); }
-    pub fn vle_dims(self: &ColRef) -> u32 { return self.buf().vle_dim_count(); }
-    pub fn vle_dim_count(self: &ColRef) -> u32 { return self.buf().vle_dim_count(); }
+    pub fn size(self: &Self) -> u64 { return self.buf().size(); }
+    pub fn columns(self: &Self) -> u32 { return self.buf().columns(); }
+    pub fn ordering(self: &Self) -> u32 { return self.buf().ordering(); }
+    pub fn vle_dims(self: &Self) -> u32 { return self.buf().vle_dim_count(); }
+    pub fn vle_dim_count(self: &Self) -> u32 { return self.buf().vle_dim_count(); }
     /// Bytes of payload actually used by a (column, dim) — the weight input.
-    pub fn payload_used(self: &ColRef, column: u32, dim: u32) -> u64 {
+    pub fn payload_used(self: &Self, column: u32, dim: u32) -> u64 {
         return self.buf().payload_used(column, dim);
     }
-    pub fn get(self: &ColRef, column: u32, row: u64) -> u64 {
+    pub fn get(self: &Self, column: u32, row: u64) -> u64 {
         return self.buf().get(column, row);
     }
-    pub fn row_offset(self: &ColRef, column: u32, dim: u32, row: u64) -> u64 {
+    pub fn row_offset(self: &Self, column: u32, dim: u32, row: u64) -> u64 {
         return self.buf().row_offset(column, dim, row);
     }
-    pub fn sum_all(self: &ColRef, column: u32) -> u64 { return self.buf().sum_all(column); }
-    pub fn sum(self: &ColRef, column: u32, start: u64, end: u64) -> u64 {
+    pub fn sum_all(self: &Self, column: u32) -> u64 { return self.buf().sum_all(column); }
+    pub fn sum(self: &Self, column: u32, start: u64, end: u64) -> u64 {
         return self.buf().sum(column, start, end);
     }
     /// SUM-index descent: first row whose prefix sum exceeds `v`.
-    pub fn find_gt(self: &ColRef, column: u32, v: u64) -> PdtFind {
+    pub fn find_gt(self: &Self, column: u32, v: u64) -> PdtFind {
         return self.buf().find_gt(column, v);
     }
-    pub fn check(self: &ColRef) -> i32 { return self.buf().check(); }
+    pub fn find_ge(self: &Self, column: u32, v: u64) -> PdtFind {
+        return self.buf().find_ge(column, v);
+    }
+    pub fn check(self: &Self) -> i32 { return self.buf().check(); }
     /// A row's payload BYTE at `i` — the span pieces stay inside the view,
     /// because a `&[u8]` derived from the freshly resolved buffer would be a
     /// reference to a temporary (the borrow checker says so, and it is right).
-    pub fn row_byte(self: &ColRef, column: u32, dim: u32, row: u64, i: u64) -> u8 {
-        return self.buf().row_span(column, dim, row)[i as i64];
+    pub fn row_byte(self: &Self, column: u32, dim: u32, row: u64, i: u64) -> u8 {
+        return self.buf().row_span(column, dim, row)[i as usize];
     }
     /// Byte size of the slot backing this column.
-    pub fn element_size(self: &ColRef) -> u32 {
+    pub fn element_size(self: &Self) -> u32 {
         return unsafe { (*self.a).element_size(self.idx) };
     }
     /// The payload as a raw PdtBuf for a read-only helper that still speaks
     /// PdtBuf. Safe: the value is derived fresh and used within the call.
-    pub fn as_buf(self: &ColRef) -> PdtBuf { return self.buf(); }
+    pub fn as_buf(self: &Self) -> PdtBuf<'b> { return self.buf(); }
     /// Byte length of one row's payload in a VLE dimension.
-    pub fn row_len(self: &ColRef, column: u32, dim: u32, row: u64) -> u64 {
+    pub fn row_len(self: &Self, column: u32, dim: u32, row: u64) -> u64 {
         return self.buf().row_len(column, dim, row);
     }
     /// The payload base of a (column, dim) — a raw span; the caller must not
     /// let it outlive this view.
-    pub unsafe fn payload(self: &ColRef, column: u32, dim: u32) -> *mut u8 {
+    pub unsafe fn payload(self: &Self, column: u32, dim: u32) -> *mut u8 {
         return self.buf().payload(column, dim);
     }
     /// PRICE a VALS-shaped insert (VLE payloads) without performing it.
-    pub fn prepare_insert_vals(self: &ColRef, at: u64, count: u64, policy: u32,
+    pub fn prepare_insert_vals(self: &Self, at: u64, count: u64, policy: u32,
                                vals: &PdtVals) -> Result<PdtUpdate, PkdError> {
         return self.buf().prepare_insert_vals(at, count, policy, vals);
     }
 
     /// The column's own descriptor — the self-describing shape a donor-shaped
     /// sibling is formatted from.
-    pub fn descr(self: &ColRef) -> PdtDescr { return self.buf().descr(); }
+    pub fn descr(self: &Self) -> PdtDescr { return self.buf().descr(); }
     /// PRICE an insert without performing it. `prepare` takes `&self` — it
     /// plans, it does not move anything (the shift happens at commit) — so
     /// pricing SEVERAL columns before committing any is expressible, which is
     /// exactly what the region-budget check needs.
-    pub fn prepare_insert(self: &ColRef, at: u64, count: u64, policy: u32)
+    pub fn prepare_insert(self: &Self, at: u64, count: u64, policy: u32)
         -> Result<PdtUpdate, PkdError> {
         return self.buf().prepare_insert(at, count, policy);
     }
 
     /// The underlying buffer, for surfaces not yet mirrored here. Unsafe
     /// because the result is a RAW view again — it must not outlive this call.
-    pub unsafe fn raw_buf(self: &ColRef) -> PdtBuf { return self.buf(); }
+    pub unsafe fn raw_buf(self: &Self) -> PdtBuf<'b> { return self.buf(); }
 }
 
-impl ColMut {
-    fn buf(self: &ColMut) -> PdtBuf {
+impl<'b> ColMut<'b> {
+    fn buf(self: &Self) -> PdtBuf<'b> {
         return unsafe { pdtbuf_adopt((*self.a).get::<u8>(self.idx)) };
     }
 
     // reads (an exclusive view can read too)
-    pub fn size(self: &ColMut) -> u64 { return self.buf().size(); }
-    pub fn get(self: &ColMut, column: u32, row: u64) -> u64 {
+    pub fn size(self: &Self) -> u64 { return self.buf().size(); }
+    pub fn get(self: &Self, column: u32, row: u64) -> u64 {
         return self.buf().get(column, row);
     }
 
     /// Overwrite one cell in place (no grow, no shift).
-    pub fn set(self: &mut ColMut, column: u32, row: u64, v: u64) {
+    pub fn set(self: &mut Self, column: u32, row: u64, v: u64) {
         let mut b: PdtBuf = self.buf();
         b.set(column, row, v);
     }
@@ -325,11 +332,11 @@ impl ColMut {
     /// The two-phase pair, with the re-resolution built IN: `commit` derives a
     /// fresh payload view, so the "re-adopt after prepare" rule that used to be
     /// the caller's job is now impossible to get wrong.
-    pub fn prepare_insert(self: &ColMut, at: u64, count: u64, policy: u32)
+    pub fn prepare_insert(self: &Self, at: u64, count: u64, policy: u32)
         -> Result<PdtUpdate, PkdError> {
         return self.buf().prepare_insert(at, count, policy);
     }
-    pub fn commit_insert(self: &mut ColMut, us: &PdtUpdate, vals: &Vec<u64>) {
+    pub fn commit_insert(self: &mut Self, us: &PdtUpdate, vals: &Vec<u64>) {
         let mut b: PdtBuf = self.buf();          // fresh — prepare may have moved it
         b.commit_insert(us, vals);
     }
@@ -341,7 +348,7 @@ impl ColMut {
     /// row, so the row count is derived, not assumed to be the cell count.
     /// (Assuming one cell per row silently corrupts a multi-column column —
     /// the btfl branch measure store is exactly that shape.)
-    pub fn insert_cells(self: &mut ColMut, at: u64, vals: &Vec<u64>) -> bool {
+    pub fn insert_cells(self: &mut Self, at: u64, vals: &Vec<u64>) -> bool {
         let cols: u64 = self.buf().columns() as u64;
         let rows: u64 = if cols == 0u64 { 0u64 } else { (vals.len() as u64) / cols };
         let us: PdtUpdate = match self.buf().prepare_insert(at, rows,
@@ -356,7 +363,7 @@ impl ColMut {
 
     /// Insert VALS-shaped rows (VLE payloads) at `at` — prepare AND commit in
     /// one call, each on a freshly resolved payload.
-    pub fn insert_vals(self: &mut ColMut, at: u64, count: u64, vals: &PdtVals) -> bool {
+    pub fn insert_vals(self: &mut Self, at: u64, count: u64, vals: &PdtVals) -> bool {
         let us: PdtUpdate = match self.buf().prepare_insert_vals(at, count,
                                                                  PDT_CAP_KEEP, vals) {
             Result::Ok(u) => u,
@@ -371,40 +378,45 @@ impl ColMut {
     /// case: price every column first, then commit them in order). The payload
     /// is resolved fresh here, so a commit of a SIBLING column in between is
     /// survivable.
-    pub fn commit_planned(self: &mut ColMut, us: &PdtUpdate, vals: &Vec<u64>) {
+    pub fn commit_planned(self: &mut Self, us: &PdtUpdate, vals: &Vec<u64>) {
         let mut b: PdtBuf = self.buf();
         b.commit_insert(us, vals);
     }
-    pub fn commit_planned_vals(self: &mut ColMut, us: &PdtUpdate, vals: &PdtVals) {
+    pub fn commit_planned_vals(self: &mut Self, us: &PdtUpdate, vals: &PdtVals) {
         let mut b: PdtBuf = self.buf();
         b.commit_insert_vals(us, vals);
     }
 
     /// Overwrite a whole row (all columns) in place.
-    pub fn set_row(self: &mut ColMut, row: u64, vals: &Vec<u64>) {
+    pub fn set_row(self: &mut Self, row: u64, vals: &Vec<u64>) {
         let mut b: PdtBuf = self.buf();
         b.set_row(row, vals);
     }
+    /// Overwrite every row of FSE column `column` (no reindex).
+    pub fn fill_cells(self: &mut Self, column: u32, cells: &[u64]) {
+        let mut b: PdtBuf = self.buf();
+        b.fill_cells(column, cells);
+    }
     /// Rebuild the column's internal index after direct cell writes.
-    pub fn reindex(self: &mut ColMut) {
+    pub fn reindex(self: &mut Self) {
         let mut b: PdtBuf = self.buf();
         b.reindex();
     }
 
     /// Reserve capacity for `rows` more rows (the split-target pre-grow).
-    pub fn reserve(self: &mut ColMut, rows: u64) -> bool {
+    pub fn reserve(self: &mut Self, rows: u64) -> bool {
         let mut b: PdtBuf = self.buf();
         match b.reserve(rows) { Result::Ok(_u) => { return true; } Result::Err(_e) => { return false; } }
     }
     /// Reserve with explicit per-slot payload (the VLE form).
-    pub fn reserve_geom(self: &mut ColMut, rows: u64, pay: &Vec<u64>) -> bool {
+    pub fn reserve_geom(self: &mut Self, rows: u64, pay: &Vec<u64>) -> bool {
         let mut b: PdtBuf = self.buf();
         match b.reserve_geom(rows, pay) { Result::Ok(_u) => { return true; } Result::Err(_e) => { return false; } }
     }
     /// Move rows [at..] into `dst` — prepare AND commit, each on freshly
     /// resolved payloads on BOTH sides (the split is cross-node, so both can
     /// move). False = the split could not be planned.
-    pub fn split_to(self: &mut ColMut, dst: &mut ColMut, at: u64, policy: u32) -> bool {
+    pub fn split_to(self: &mut Self, dst: &mut ColMut, at: u64, policy: u32) -> bool {
         let sp: PdtSplit = match self.buf().prepare_split_to(&dst.buf(), at, policy) {
             Result::Ok(x) => x,
             Result::Err(_e) => { return false; }
@@ -419,7 +431,7 @@ impl ColMut {
     /// freshly resolved payload. The two-step (with its re-adopt in between)
     /// was the shape most likely to go stale; here it is not expressible.
     /// False = the removal could not be planned.
-    pub fn remove_rows(self: &mut ColMut, at: u64, end: u64, policy: u32) -> bool {
+    pub fn remove_rows(self: &mut Self, at: u64, end: u64, policy: u32) -> bool {
         let us: PdtUpdate = match self.buf().prepare_remove(at, end, policy) {
             Result::Ok(u) => u,
             Result::Err(_e) => { return false; }
@@ -430,5 +442,5 @@ impl ColMut {
     }
 
     /// ESCAPE HATCH: the raw buffer for surfaces not yet mirrored.
-    pub unsafe fn raw_buf(self: &ColMut) -> PdtBuf { return self.buf(); }
+    pub unsafe fn raw_buf(self: &Self) -> PdtBuf<'b> { return self.buf(); }
 }

@@ -1,0 +1,13 @@
+// A `ref` binding an `if let` guard takes from `p.a`, used in the arm after `p.a` is
+// assigned: the loan flows through the guard into the arm (rustc E0506).
+package match_guard_if_let_ref_assign_fail;
+use logos.mem.string;
+struct P { a: Option<String> }
+fn main() -> i32 {
+    let mut p = P { a: Option::Some(String::from("abc")) };
+    let k = match 1 {
+        1 if let Option::Some(ref s) = p.a => { p.a = Option::None; s.len() }
+        _ => 0,
+    };
+    return k as i32;
+}

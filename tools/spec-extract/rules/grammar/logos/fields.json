@@ -38,8 +38,8 @@
     {
       "id": "module.item.pub-module-linkage-visibility",
       "domain": "module",
-      "title": "`pub(module)` vs plain `pub` visibility",
-      "statement": "An item declaration's visibility is carried by a VIS sub-node: NAME=\"module\" denotes `pub(module)` (module-linkage visibility); an absent NAME denotes plain `pub`.",
+      "title": "Item visibility sub-node (VIS)",
+      "statement": "An item declaration's visibility is carried by a VIS sub-node: an absent NAME denotes plain `pub`; NAME=\"crate\" / \"super\" / \"self\" the Rust restricted forms; NAME=\"in\" with VALUE (the first path segment) and ITEMS (the further segments, written `.seg` or `::seg`) denotes `pub(in path)`. Sema resolves the node to one visibility value (ADR 0054 D2).",
       "evidence": [
         "tools/peg_gen_cpp/grammars/logos.peg#L84"
       ],

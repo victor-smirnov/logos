@@ -1,0 +1,9 @@
+// squeue static_non_sync_type_admitted, neighbour: a `static` of a struct with a raw-pointer field and no `unsafe impl Sync` is refused: its type is
+// not `Sync`. rustc 1.98.1 --edition 2024: E0277, cannot be shared between threads safely.
+package static_struct_raw_field_not_sync_fail;
+use logos.std.fmt;
+struct SR { p: *const i64 }
+static GS: SR = SR { p: 0 as *const i64 };
+fn main() {
+    println!("{}", (GS.p as usize) as i64);
+}

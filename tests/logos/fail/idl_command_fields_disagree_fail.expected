@@ -1,0 +1,1 @@
+interface 'Store': method 'scan': its command `Scan`: parameter 2 is `count: u32`, the schema's field 2 is `limit: u32`

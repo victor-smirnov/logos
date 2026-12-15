@@ -1,0 +1,33 @@
+// Neighbour of pass/method_generic_param_from_expected_every_form: a turbofish names the METHOD's own
+// parameters, never the impl's or the trait's, on every receiver path — a blanket impl on i64, a
+// generic trait impl on a primitive, a slice impl, a default method with a `_` hole, a generic bound
+// (the return type too), an autoref'd `&i64`, a struct. Each was taken by position (`x.two::<i16>`
+// bound the trait's `A`). rustc 1.98.1 --edition 2024: exit 26 (282 mod 256).
+package method_turbofish_names_own_param_every_receiver;
+use logos.lang.mem;
+trait Pick { fn pick<U: Copy>(&self, u: U) -> U; }
+impl<T> Pick for T { fn pick<U: Copy>(&self, u: U) -> U { return u; } }
+trait Two<A> {
+    fn two<U: Copy>(&self, a: A, u: U) -> U;
+    fn dflt<U: Copy, V: Copy>(&self, a: A, u: U, v: V) -> V { return v; }
+}
+impl<A> Two<A> for i64 { fn two<U: Copy>(&self, a: A, u: U) -> U { return u; } }
+struct W { w: i64 }
+impl<A> Two<A> for W { fn two<U: Copy>(&self, a: A, u: U) -> U { return u; } }
+trait Sz { fn sz<U>(&self) -> usize; }
+impl<T> Sz for [T] { fn sz<U>(&self) -> usize { return size_of::<U>() * 10 + self.len(); } }
+fn via_bound<X: Two<bool>>(x: &X) -> i16 { return x.two::<i16>(true, 4); }
+fn main() -> i32 {
+    let x: i64 = 5;
+    let a = x.pick::<u8>(44);
+    let b = x.two::<i16>(true, 3);
+    let v: [i32; 3] = [1, 2, 3];
+    let c = v[..].sz::<u16>();
+    let d = x.dflt::<_, u8>(false, 9i64, 7);
+    let e = via_bound(&x);
+    let f = (&x).two::<i32>(1u8, 2);
+    let w = W { w: 1 };
+    let g = w.two::<i64>(0u16, w.w + 5);
+    let r = a as i64 + b as i64 * 2 + c as i64 * 3 + d as i64 * 5 + e as i64 * 7 + f as i64 * 11 + g * 13;
+    return (r % 256) as i32;
+}

@@ -5,18 +5,18 @@
 // Tests a module-level `const` used as an array length and in expressions.
 package const_array_len_b164;
 
-const N: i64 = 4i64;
+const N: usize = 4;
 const FACTOR: i64 = 3i64;
 
 fn main() -> i32 {
     let arr: [i64; 4] = [1i64, 2i64, 3i64, 4i64];
     let mut sum: i64 = 0i64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < N {
         sum = sum + arr[i] * FACTOR;
-        i = i + 1i64;
+        i = i + 1;
     }
     if sum != 30i64 { return 1i32; }    // (1+2+3+4)*3
-    if N * FACTOR != 12i64 { return 2i32; }
+    if (N as i64) * FACTOR != 12i64 { return 2i32; }
     return 0i32;
 }

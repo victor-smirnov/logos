@@ -1,0 +1,11 @@
+package myopaque;
+
+// `impl Trait` results read from another module (opaque_cross_module_*): the
+// consumer sees the bounds and mono reveals the hidden type from the archive.
+pub trait Gauge { fn level(&self) -> i32; }
+pub struct Tank { pub n: i32 }
+impl Gauge for Tank { fn level(&self) -> i32 { self.n * 2 } }
+impl Gauge for i32 { fn level(&self) -> i32 { *self + 1 } }
+
+pub fn tank(n: i32) -> impl Gauge { Tank { n: n } }
+pub fn wrap<T: Gauge>(x: T) -> impl Gauge { x }

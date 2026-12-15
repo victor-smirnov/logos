@@ -5,9 +5,9 @@ use logos.mem.string;
 fn main() -> i32 {
     let v = [Result::Err(String::from("no")), Result::Ok(5i64), Result::Err(String::from("x"))];
     let mut s: i64 = 0;
-    let mut i: u64 = 0;
+    let mut i: usize = 0;
     while i < 3 {
-        match &v[i] { Result::Ok(n) => { s = s + *n; } Result::Err(m) => { s = s + m.len(); } }
+        match &v[i] { Result::Ok(n) => { s = s + *n; } Result::Err(m) => { s = s + m.len() as i64; } }
         i = i + 1;
     }
     return (s - 8) as i32;

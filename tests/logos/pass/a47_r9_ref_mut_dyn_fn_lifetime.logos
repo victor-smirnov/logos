@@ -1,0 +1,23 @@
+// ADR 0047 R9: `&'a mut dyn FnMut(A) -> R` and its `()` / no-return forms parse
+// as a field or payload type (rustc 1.98.1).
+package a47_r9_ref_mut_dyn_fn_lifetime;
+use logos.mem.boxed; use logos.std.fmt; use logos.mem.collections.vec;
+use logos.lang.rc; use logos.mem.sync; use logos.lang.mem;
+struct W<'a> { h: &'a mut dyn FnMut(i64) -> i64, g: &'a mut dyn FnMut() -> i64, f: &'a mut dyn FnMut(i64), e: &'a mut dyn FnMut() }
+enum E<'a> { A(&'a mut dyn FnMut(i64) -> i64), B }
+fn main() {
+    let mut n = 0i64;
+    let mut c = move |x: i64| -> i64 { n = n + 1; return x + n; };
+    let mut m = 5i64;
+    let mut d = move || -> i64 { m = m + 1; return m; };
+    let mut p = 0i64;
+    let mut f = move |x: i64| { p = p + x; println!("f {}", p); };
+    let mut e = || { println!("e"); };
+    let w = W { h: &mut c, g: &mut d, f: &mut f, e: &mut e };
+    println!("{} {}", (w.h)(1), (w.g)());
+    (w.f)(2); (w.e)();
+    let mut q = 0i64;
+    let mut c3 = move |x: i64| -> i64 { q = q + 1; return x * q; };
+    let o = E::A(&mut c3);
+    match o { E::A(h) => { println!("{}", h(7)); } E::B => {} }
+}

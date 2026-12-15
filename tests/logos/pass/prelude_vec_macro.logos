@@ -14,20 +14,20 @@ fn main() -> i32 {
     // Homogeneous, both delimiter forms, no import.
     let a: Vec<i64> = vec!(1i64, 2i64, 3i64);
     let b: Vec<i64> = vec![10i64, 20i64, 30i64];
-    if a.get(0i64) + a.get(1i64) + a.get(2i64) != 6i64 { return 1i32; }
-    if b.get(2i64) != 30i64 { return 2i32; }
+    if a.get(0) + a.get(1) + a.get(2) != 6i64 { return 1i32; }
+    if b.get(2) != 30i64 { return 2i32; }
 
     // Heterogeneous trait objects via explicit `as &dyn` coercion (vec! lowers
     // to vec_from_arr, whose `[&dyn Sh; N]` array coerces each element).
     let q1: Sq = Sq { s: 3i64 };
     let q2: Sq = Sq { s: 4i64 };
     let shapes: Vec<&dyn Sh> = vec![&q1 as &dyn Sh, &q2 as &dyn Sh];
-    if shapes.get(0i64).area() != 9i64 { return 3i32; }
-    if shapes.get(1i64).area() != 16i64 { return 4i32; }
+    if shapes.get(0).area() != 9i64 { return 3i32; }
+    if shapes.get(1).area() != 16i64 { return 4i32; }
 
     // Literal borrows inside vec! (no `unsafe` needed).
     let nums: Vec<&i64> = vec![&7i64, &8i64];
-    if *nums.get(0i64) + *nums.get(1i64) != 15i64 { return 5i32; }
+    if *nums.get(0) + *nums.get(1) != 15i64 { return 5i32; }
 
     // IMPLICIT `&T → &dyn` coercion (no `as &dyn`): the `Vec<&dyn Sh>`
     // annotation flows the element type into the synthesized array literal,
@@ -35,13 +35,13 @@ fn main() -> i32 {
     let q3: Sq = Sq { s: 5i64 };
     let q4: Sq = Sq { s: 6i64 };
     let implicit: Vec<&dyn Sh> = vec![&q3, &q4];
-    if implicit.get(0i64).area() != 25i64 { return 6i32; }
-    if implicit.get(1i64).area() != 36i64 { return 7i32; }
+    if implicit.get(0).area() != 25i64 { return 6i32; }
+    if implicit.get(1).area() != 36i64 { return 7i32; }
 
     // NON-COPY elements (`Vec<String>`): vec! lowers to a push-block that moves
     // each element in — `vec_from_arr<T: Copy>` can't build this.
     let strs: Vec<String> = vec![String::from("ab"), String::from("cd")];
-    if strs[0i64] != "ab" { return 8i32; }
-    if strs[1i64] != "cd" { return 9i32; }
+    if strs[0] != "ab" { return 8i32; }
+    if strs[1] != "cd" { return 9i32; }
     return 0i32;
 }

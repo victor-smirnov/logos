@@ -20,9 +20,10 @@ use logos.lang.str;
 use logos.lang.option;
 use logos.mem.string;
 use logos.mem.collections.vec;
-use logos.std.wql.ir;      // SExpr and its nodes, WRef, list_get
+use logos.mem.writ.el_ir;      // SExpr and its nodes, WRef, list_get
 use logos.std.wql.plan;    // RQuery and the program schemas
 use logos.std.wql.el;      // OP_* codes
+use logos.std.wql.natsrc;  // named_text — a column type as the item's file resolves it
 
 extern fn getenv(name: *const u8) -> *const u8;
 extern fn write(fd: i32, buf: *const u8, n: i64) -> i64;
@@ -46,17 +47,17 @@ pub fn OUTER_LEFT() -> i32 { return 1i32; }
 pub fn OUTER_FULL() -> i32 { return 2i32; }
 
 /// How many outer steps (`left join` / `full join`) a clause has.
-pub fn clause_outer_count(cl: &CClause) -> i64 {
+pub fn clause_outer_count(cl: &CClause) -> usize {
     let bs: &[CLit] = cl.body.as_slice();
-    let mut n: i64 = 0i64;
-    let mut i: i64 = 0i64;
+    let mut n: usize = 0;
+    let mut i: usize = 0;
     while i < cl.body.len() {
         match &bs[i] {
-            CLit::Atom(a) => { if a.outer != 0i32 { n = n + 1i64; } }
-            CLit::Trav(t) => { if t.outer != 0i32 { n = n + 1i64; } }
+            CLit::Atom(a) => { if a.outer != 0i32 { n = n + 1; } }
+            CLit::Trav(t) => { if t.outer != 0i32 { n = n + 1; } }
             CLit::Cond(_c) => { }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return n;
 }
@@ -76,7 +77,7 @@ pub struct CAtom<'d> {
     /// An OUTER step: 0 inner, OUTER_LEFT (`left join`), OUTER_FULL (`full join`).
     /// Its `on` rides in `conds`, as an anti step's does: the match is its scope.
     pub outer: i32,
-    pub conds: Vec<WAny>,
+    pub conds: Vec<WAny<'d>>,
     /// A join step's strategy as the planner decided it (`plan_decide_chain`,
     /// on a planned core's entry): `JS_*`, the equi-key term, the packed ground.
     /// 0 / -1 / 0 = undecided (a base atom, a rel body's step).
@@ -97,7 +98,9 @@ pub struct CTrav<'d> {
     pub row_ty: &'d str,
     pub neg: bool,
     pub outer: i32,
-    pub conds: Vec<WAny>,
+    pub conds: Vec<WAny<'d>>,
+    /// The final segment is read through `.as_slice()` (`typing::resolve_trav`).
+    pub slice: bool,
 }
 
 /// Where a condition was written — what a diagnostic about it names, and the
@@ -122,21 +125,21 @@ pub enum CLit<'d> {
 pub struct CAgg<'d> {
     pub name: &'d str,
     pub func: &'d str,
-    pub arg: Option<WAny>,
+    pub arg: Option<WAny<'d>>,
 }
 
 /// `group by key`, the aggregates over each group, and `having` over the
 /// group's row. At most one per clause; aggregates live only here.
 pub struct CGroup<'d> {
-    pub key: WAny,
+    pub key: WAny<'d>,
     pub aggs: Vec<CAgg<'d>>,
-    pub having: Option<WAny>,
+    pub having: Option<WAny<'d>>,
 }
 
 pub struct CClause<'d> {
     /// The projected row (`select …`). Null only in `Find` mode, whose answer
     /// is the row bound by the first atom.
-    pub head: WAny,
+    pub head: WAny<'d>,
     pub body: Vec<CLit<'d>>,
     pub group: Option<CGroup<'d>>,
     /// A graph path (`from g .a ** .b v …`), not yet lowered into its join
@@ -198,7 +201,7 @@ pub struct CRel<'d> {
 pub struct CSub<'d> {
     pub a: &'d str,
     pub b: &'d str,
-    pub pred: WAny,
+    pub pred: WAny<'d>,
 }
 
 pub enum CMode {
@@ -219,7 +222,7 @@ pub enum CLimit<'d> {
 pub struct CEnvelope<'d> {
     pub mode: CMode,
     pub distinct: bool,
-    pub order: Option<WAny>,
+    pub order: Option<WAny<'d>>,
     pub desc: bool,
     pub limit: CLimit<'d>,
     pub result_ty: &'d str,
@@ -240,13 +243,29 @@ pub struct CProgram<'d> {
     /// Backing for the texts a resolution composes (a traversal's source
     /// expression): every `str` a literal holds outlives the program.
     pub strs: Vec<String>,
+    /// A DML statement (ADR 0020 §4.3) whose query the entry is; None for a query.
+    pub dml: Option<CDml<'d>>,
+}
+
+pub fn DML_INSERT() -> i32 { return 1i32; }
+pub fn DML_DELETE() -> i32 { return 2i32; }
+pub fn DML_UPDATE() -> i32 { return 3i32; }
+pub fn DML_UPSERT() -> i32 { return 4i32; }
+
+/// A DML statement: `kind` is a `DML_*`, `set_cols`/`set_exprs` an update's `col = expr`.
+pub struct CDml<'d> {
+    pub kind: i32,
+    pub target: &'d str,
+    pub var: &'d str,
+    pub set_cols: Vec<&'d str>,
+    pub set_exprs: Vec<WAny<'d>>,
 }
 
 // ── lowering: the four surface shapes and the rel bodies, ONCE ─────────────
 
 // The program's rel names, in order — a program with no rel has no rel array
 // at all (`has_rels`), not an empty one.
-fn prog_rel_names<'a>(root: WAny) -> Vec<&'a str> {
+fn prog_rel_names<'a>(root: WAny<'a>) -> Vec<&'a str> {
     let mut out: Vec<&str> = Vec::<&str>::new();
     let prog: RQProgram = root.view::<RQProgram>();
     if !prog.has_rels() { return out; }
@@ -263,19 +282,18 @@ pub struct CLower<'d> {
     pub names: Vec<&'d str>,
 }
 
-fn rel_index(rels: &Vec<&str>, name: &str) -> i64 {
-    let mut i: i64 = 0i64;
+fn rel_index(rels: &Vec<&str>, name: &str) -> Option<usize> {
+    let mut i: usize = 0;
     while i < rels.len() {
-        if str_eq(rels.get(i), name) { return i; }
-        i = i + 1i64;
+        if str_eq(rels.get(i), name) { return Option::Some(i); }
+        i = i + 1;
     }
-    return -1i64;
+    return Option::None;
 }
 
 fn src_of<'d>(lx: &CLower<'d>, name: &'d str) -> CSrc<'d> {
-    if name.len() == 0i64 { return CSrc::Unit; }
-    let r: i64 = rel_index(&lx.names, name);
-    if r >= 0i64 { return CSrc::Rel(r); }
+    if name.len() == 0 { return CSrc::Unit; }
+    if let Option::Some(r) = rel_index(&lx.names, name) { return CSrc::Rel(r as i64); }
     return CSrc::Param(name);
 }
 
@@ -287,7 +305,7 @@ fn opt(present: bool, e: WAny) -> Option<WAny> {
 fn base_atom<'d>(lx: &CLower<'d>, src: &'d str, var: &'d str, row_ty: &'d str) -> CLit<'d> {
     // A FROM-less `select` names no row; its one row is `__unit`'s, bound to
     // `__u` — `crewrite::core_desugar_facts` then reads it as `__unit`.
-    let v: &str = if src.len() == 0i64 && var.len() == 0i64 { "__u" } else { var };
+    let v: &str = if src.len() == 0 && var.len() == 0 { "__u" } else { var };
     return CLit::Atom(CAtom { src: src_of(lx, src), reg: -1i64, name: src, var: v, row_ty: row_ty,
                               neg: false, outer: 0i32, conds: Vec::<WAny>::new(), strat: 0i32, jsel: -1i32, ground: 0i64 });
 }
@@ -312,7 +330,7 @@ fn lower_steps<'d>(lx: &CLower<'d>, steps: WAny, body: &mut Vec<CLit<'d>>) {
             let mut k: i64 = 0i64;
             while k < pa.len() { path.push(pa.seg_at(k).name); k = k + 1i64; }
             body.push(CLit::Trav(CTrav { name: st.src_name, base: st.base_var, path: path, var: st.var_name,
-                                         row_ty: st.row_ty, neg: st.is_anti, outer: outer, conds: conds }));
+                                         row_ty: st.row_ty, neg: st.is_anti, outer: outer, conds: conds, slice: false }));
         } else {
             body.push(CLit::Atom(CAtom { src: src_of(lx, st.src_name), reg: -1i64, name: st.src_name, var: st.var_name,
                                          row_ty: st.row_ty, neg: st.is_anti, outer: outer, conds: conds,
@@ -391,6 +409,17 @@ pub fn lower_query<'d>(lx: &CLower<'d>, q: WAny, env: &mut CEnvelope<'d>) -> CCl
     }
 }
 
+// A DML statement's query (ADR 0020 §4.3): an insert's own; a delete's or an
+// update's reads the target under its var, filtered by the predicate. Its
+// projection is the statement's, `crewrite::core_desugar_dml`'s to write.
+fn lower_dml<'d>(lx: &CLower<'d>, d: RQDml<'d>, env: &mut CEnvelope<'d>) -> CClause<'d> {
+    if d.kind == DML_INSERT() || d.kind == DML_UPSERT() { return lower_query(lx, d.query_any(), env); }
+    let mut body: Vec<CLit> = Vec::<CLit>::new();
+    body.push(base_atom(lx, d.target, d.var_name, ""));
+    if d.has_where { body.push(CLit::Cond(CCond { e: d.where_pred.any(), site: CSite::Where })); }
+    return CClause { head: WAny::null(), body: body, group: Option::None, gpath: Option::None };
+}
+
 pub fn envelope_new<'a>() -> CEnvelope<'a> {
     return CEnvelope { mode: CMode::All, distinct: false, order: Option::None, desc: false,
                        limit: CLimit::None, result_ty: "" };
@@ -412,14 +441,16 @@ fn render_rel_ty(t: RQTy, out: &mut String) {
     out.push_str(if t.tuple { ")" } else { ">" });
 }
 
-pub fn lower_program(root: WAny, h: &Writ) -> CProgram {
+/// `scope`: the item's file (column types resolve there, `type_named`);
+/// `tparams`: the item's type parameters, which a column may name as written.
+pub fn lower_program<'d>(root: WAny, h: &'d Writ, scope: u32, tparams: &str) -> CProgram<'d> {
     let lx: CLower = CLower { names: prog_rel_names(root) };
     let names: &Vec<&str> = &lx.names;
     let prog: RQProgram = root.view::<RQProgram>();
     let mut rels: Vec<CRel> = Vec::<CRel>::new();
-    let mut r: i64 = 0i64;
+    let mut r: usize = 0;
     while r < names.len() {
-        let rq: RQRel = prog.rels_arr().rel_at(r);
+        let rq: RQRel = prog.rels_arr().rel_at(r as i64);
         let mut cols: Vec<CCol> = Vec::<CCol>::new();
         if !rq.cols.any().is_null() {
             let ca: RQRelColArr = rq.cols_arr();
@@ -427,15 +458,15 @@ pub fn lower_program(root: WAny, h: &Writ) -> CProgram {
             while c < ca.len() {
                 let col: RQRelCol = ca.col_at(c);
                 let mut cty: &str = col.ty_name;
-                if !col.ty.any().is_null() {
-                    // A type node (#744): rendered once, interned in the
-                    // handler's arena, which outlives the core.
-                    let mut tx: String = String::new();
-                    render_rel_ty(col.ty.any().view::<RQTy>(), &mut tx);
-                    let ws: &WString = h.wstring(string_as_str(&tx));
-                    let wv: &str = ws.as_str();
-                    cty = unsafe { str_from_raw(wv.as_ptr(), wv.len()) };
-                }
+                let mut tx: String = String::from(cty);
+                if !col.ty.any().is_null() { tx = String::new(); render_rel_ty(col.ty.any().view::<RQTy>(), &mut tx); }
+                // The type the written one names in the item's file (an alias is
+                // its target, ADR 0059 R5), interned in the handler's arena,
+                // which outlives the core. A type parameter stays as written.
+                if !mentions_word(tx.as_str(), tparams) { tx = named_text(tx.as_str(), scope); }
+                let ws: &WString = h.wstring(string_as_str(&tx));
+                let wv: &str = ws.as_str();
+                cty = unsafe { str_from_raw(wv.as_ptr(), wv.len()) };
                 cols.push(CCol { name: col.name, ty: cty });
                 c = c + 1i64;
             }
@@ -456,83 +487,95 @@ pub fn lower_program(root: WAny, h: &Writ) -> CProgram {
             Option::Some(CSub { a: sq.a, b: sq.b, pred: sq.pred.any() })
         };
         rels.push(CRel { name: rq.name, cols: cols, rules: rules, eqrel: rq.eqrel, sub: sub, dom: -1i64 });
-        r = r + 1i64;
+        r = r + 1;
     }
     let mut env: CEnvelope = envelope_new();
-    let entry: CClause = lower_query(&lx, prog.entry.any(), &mut env);
-    return CProgram { rels: rels, entry: CRule { clause: entry, env: env }, strs: Vec::<String>::new() };
+    let entry: CClause = if prog.has_dml() { lower_dml(&lx, prog.dml.any().view::<RQDml>(), &mut env) }
+                         else { lower_query(&lx, prog.entry.any(), &mut env) };
+    let dml: Option<CDml> = if !prog.has_dml() { Option::None } else {
+        let d: RQDml = prog.dml.any().view::<RQDml>();
+        let mut cols: Vec<&str> = Vec::<&str>::new();
+        let mut exprs: Vec<WAny> = Vec::<WAny>::new();
+        if !d.sets.any().is_null() {
+            let sa: RQSetArr = d.sets_arr();
+            let mut i: i64 = 0i64;
+            while i < sa.len() { let st: RQSet = sa.item_at(i); cols.push(st.col); exprs.push(st.expr.any()); i = i + 1i64; }
+        }
+        Option::Some(CDml { kind: d.kind, target: d.target, var: d.var_name, set_cols: cols, set_exprs: exprs })
+    };
+    return CProgram { rels: rels, entry: CRule { clause: entry, env: env }, strs: Vec::<String>::new(), dml: dml };
 }
 
 /// Link every atom's source to the rel of its name (the lowering's `src_of`):
 /// a rel of the program by index, else a parameter; a `Unit` atom stays.
 pub fn core_relink(p: &mut CProgram) {
     let mut names: Vec<&str> = Vec::<&str>::new();
-    let mut i: i64 = 0i64;
-    while i < p.rels.len() { names.push(p.rels.as_slice()[i].name); i = i + 1i64; }
-    let mut r: i64 = 0i64;
+    let mut i: usize = 0;
+    while i < p.rels.len() { names.push(p.rels.as_slice()[i].name); i = i + 1; }
+    let mut r: usize = 0;
     while r < p.rels.len() {
-        let mut b: i64 = 0i64;
-        while b < p.rels[r].rules.len() { relink_clause(&mut p.rels[r].rules[b].clause, &names); b = b + 1i64; }
-        r = r + 1i64;
+        let mut b: usize = 0;
+        while b < p.rels[r].rules.len() { relink_clause(&mut p.rels[r].rules[b].clause, &names); b = b + 1; }
+        r = r + 1;
     }
     relink_clause(&mut p.entry.clause, &names);
 }
 
 fn relink_clause(cl: &mut CClause, names: &Vec<&str>) {
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < cl.body.len() {
         match &mut cl.body[i] {
             CLit::Atom(a) => {
                 let unit: bool = match &a.src { CSrc::Unit => true, CSrc::Rel(_r) => false, CSrc::Param(_n) => false };
                 if !unit {
-                    let mut x: i64 = -1i64;
-                    let mut k: i64 = 0i64;
-                    while k < names.len() { if x < 0i64 && str_eq(names[k], a.name) { x = k; } k = k + 1i64; }
-                    a.src = if x >= 0i64 { CSrc::Rel(x) } else { CSrc::Param(a.name) };
+                    let mut x: Option<usize> = Option::None;
+                    let mut k: usize = 0;
+                    while k < names.len() { if x.is_none() && str_eq(names[k], a.name) { x = Option::Some(k); } k = k + 1; }
+                    a.src = match x { Option::Some(xi) => CSrc::Rel(xi as i64), Option::None => CSrc::Param(a.name) };
                 }
             }
             CLit::Trav(_t) => { }
             CLit::Cond(_c) => { }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
 }
 
 // ── queries over the core ──────────────────────────────────────────────────
 
 // The rels a clause's atoms read, positively or negated, by index.
-fn clause_reads(cl: &CClause, out: &mut Vec<i64>) {
+fn clause_reads(cl: &CClause, out: &mut Vec<usize>) {
     let bs: &[CLit] = cl.body.as_slice();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < cl.body.len() {
         match &bs[i] {
-            CLit::Atom(a) => { match &a.src { CSrc::Rel(r) => { out.push(*r); } CSrc::Param(_n) => { } CSrc::Unit => { } } }
+            CLit::Atom(a) => { match &a.src { CSrc::Rel(r) => { out.push(*r as usize); } CSrc::Param(_n) => { } CSrc::Unit => { } } }
             CLit::Trav(_t) => { }
             CLit::Cond(_e) => { }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
 }
 
 /// Whether rel `target` is reached from `ru` — read by one of its atoms, or by
 /// a rule of a rel those atoms read, transitively.
 pub fn core_rule_reaches(p: &CProgram, ru: &CRule, target: i64) -> bool {
-    let n: i64 = p.rels.len();
+    let n: usize = p.rels.len();
     let mut seen: Vec<bool> = Vec::<bool>::new();
-    let mut k: i64 = 0i64;
-    while k < n { seen.push(false); k = k + 1i64; }
-    let mut work: Vec<i64> = Vec::<i64>::new();
+    let mut k: usize = 0;
+    while k < n { seen.push(false); k = k + 1; }
+    let mut work: Vec<usize> = Vec::<usize>::new();
     clause_reads(&ru.clause, &mut work);
     let rels: &[CRel] = p.rels.as_slice();
-    while work.len() > 0i64 {
-        let r: i64 = work.get(work.len() - 1i64);
+    while work.len() > 0 {
+        let r: usize = work.get(work.len() - 1);
         work.pop();
-        if r == target { return true; }
+        if r as i64 == target { return true; }
         if !seen[r] {
             seen[r] = true;
             let rs: &[CRule] = rels[r].rules.as_slice();
-            let mut b: i64 = 0i64;
-            while b < rels[r].rules.len() { clause_reads(&rs[b].clause, &mut work); b = b + 1i64; }
+            let mut b: usize = 0;
+            while b < rels[r].rules.len() { clause_reads(&rs[b].clause, &mut work); b = b + 1; }
         }
     }
     return false;
@@ -560,50 +603,50 @@ fn verify_rule(p: &CProgram, ru: &CRule, rel: &str) {
     verify_clause(p, &ru.clause, rel, find);
     match &ru.env.limit {
         CLimit::N(n) => { if *n < 0i64 { ice("a negative limit", rel); } }
-        CLimit::Param(n) => { if (*n).len() == 0i64 { ice("an unnamed limit parameter", rel); } }
+        CLimit::Param(n) => { if (*n).len() == 0 { ice("an unnamed limit parameter", rel); } }
         CLimit::None => { }
     }
 }
 
 fn verify_clause(p: &CProgram, cl: &CClause, rel: &str, entry_find: bool) {
-    if cl.body.len() == 0i64 { ice("a clause with an empty body", rel); }
+    if cl.body.len() == 0 { ice("a clause with an empty body", rel); }
     let bs: &[CLit] = cl.body.as_slice();
-    match &bs[0i64] {
+    match &bs[0] {
         CLit::Atom(a) => { if a.neg { ice("a clause whose first literal is negated", rel); } }
         CLit::Trav(_t) => { ice("a clause whose first literal is a traversal (no base row)", rel); }
         CLit::Cond(_c) => { ice("a clause whose first literal is a condition", rel); }
     }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < cl.body.len() {
         match &bs[i] {
             CLit::Atom(a) => {
-                if a.var.len() == 0i64 { ice("an atom binds no variable", rel); }
+                if a.var.len() == 0 { ice("an atom binds no variable", rel); }
                 match &a.src {
-                    CSrc::Rel(r) => { if *r < 0i64 || *r >= p.rels.len() { ice("an atom reads a rel index out of range", rel); } }
-                    CSrc::Param(n) => { if n.len() == 0i64 { ice("an atom reads an unnamed parameter", rel); } }
+                    CSrc::Rel(r) => { if *r < 0i64 || *r as usize >= p.rels.len() { ice("an atom reads a rel index out of range", rel); } }
+                    CSrc::Param(n) => { if n.len() == 0 { ice("an atom reads an unnamed parameter", rel); } }
                     CSrc::Unit => { }
                 }
-                if !a.neg && a.outer == 0i32 && a.conds.len() > 0i64 { ice("an inner atom carries scoped conditions", rel); }
+                if !a.neg && a.outer == 0i32 && a.conds.len() > 0 { ice("an inner atom carries scoped conditions", rel); }
                 if a.neg && a.outer != 0i32 { ice("an atom is both negated and outer", rel); }
             }
             CLit::Trav(t) => {
-                if t.var.len() == 0i64 || t.base.len() == 0i64 { ice("a traversal without a base or a variable", rel); }
-                if t.path.len() == 0i64 { ice("a traversal with an empty path", rel); }
-                if !t.neg && t.outer == 0i32 && t.conds.len() > 0i64 { ice("an inner traversal carries scoped conditions", rel); }
+                if t.var.len() == 0 || t.base.len() == 0 { ice("a traversal without a base or a variable", rel); }
+                if t.path.len() == 0 { ice("a traversal with an empty path", rel); }
+                if !t.neg && t.outer == 0i32 && t.conds.len() > 0 { ice("an inner traversal carries scoped conditions", rel); }
             }
             CLit::Cond(c) => { if c.e.is_null() { ice("a null condition", rel); } }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     if cl.head.is_null() && !entry_find { ice("a clause with no head outside `find` mode", rel); }
     match &cl.group {
         Option::Some(g) => {
             let ag: &[CAgg] = g.aggs.as_slice();
-            let mut k: i64 = 0i64;
+            let mut k: usize = 0;
             while k < g.aggs.len() {
                 let a: &CAgg = &ag[k];
-                if a.name.len() == 0i64 || a.func.len() == 0i64 { ice("an aggregate without a name or a function", rel); }
-                k = k + 1i64;
+                if a.name.len() == 0 || a.func.len() == 0 { ice("an aggregate without a name or a function", rel); }
+                k = k + 1;
             }
         }
         Option::None => { }
@@ -612,18 +655,18 @@ fn verify_clause(p: &CProgram, cl: &CClause, rel: &str, entry_find: bool) {
 
 pub fn core_verify(p: &CProgram) {
     let rs: &[CRel] = p.rels.as_slice();
-    let mut r: i64 = 0i64;
+    let mut r: usize = 0;
     while r < p.rels.len() {
         let rel: &CRel = &rs[r];
-        if rel.rules.len() == 0i64 { ice("a rel with no clause", rel.name); }
+        if rel.rules.len() == 0 { ice("a rel with no clause", rel.name); }
         let cs: &[CRule] = rel.rules.as_slice();
-        let mut c: i64 = 0i64;
+        let mut c: usize = 0;
         while c < rel.rules.len() {
             if cs[c].clause.gpath.is_some() { ice("a graph path left unlowered", rel.name); }
             verify_rule(p, &cs[c], rel.name);
-            c = c + 1i64;
+            c = c + 1;
         }
-        r = r + 1i64;
+        r = r + 1;
     }
     if p.entry.clause.gpath.is_some() { ice("a graph path left unlowered", "<entry>"); }
     verify_rule(p, &p.entry, "<entry>");
@@ -661,7 +704,7 @@ fn expr_args(a: SExprArr, out: &mut String) {
 pub fn expr_text(e: SExpr, out: &mut String) {
     match e {
         SExpr::Lit(l) => {
-            if l.txt.len() > 0i64 { out.push_str(l.txt); }
+            if l.txt.len() > 0 { out.push_str(l.txt); }
             else if l.val.is_string() { out.push_str("\""); out.push_str(l.val.as_wstr()); out.push_str("\""); }
             else if l.val.is_bool() { if l.val.as_bool() { out.push_str("true"); } else { out.push_str("false"); } }
             else { out.push_i64(l.val.as_i64()); }
@@ -692,6 +735,7 @@ pub fn expr_text(e: SExpr, out: &mut String) {
         SExpr::Comp(cp) => { out.push_str("[comprehension over "); out.push_str(cp.var); out.push_str("]"); }
         SExpr::Tuple(t) => { out.push_str("("); expr_args(t.items_arr(), out); out.push_str(")"); }
         SExpr::Cast(c) => { out.push_str("("); expr_text(c.arg_expr(), out); out.push_str(" as "); out.push_str(c.ty); out.push_str(")"); }
+        SExpr::Index(ix) => { expr_text(ix.base_expr(), out); out.push_str("["); expr_text(ix.index_expr(), out); out.push_str("]"); }
     }
 }
 
@@ -701,20 +745,20 @@ fn any_text(e: WAny, out: &mut String) {
 }
 
 fn conds_text(cs: &Vec<WAny>, out: &mut String) {
-    if cs.len() == 0i64 { return; }
+    if cs.len() == 0 { return; }
     out.push_str(" [");
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < cs.len() {
-        if i > 0i64 { out.push_str(", "); }
+        if i > 0 { out.push_str(", "); }
         any_text(cs.get(i), out);
-        i = i + 1i64;
+        i = i + 1;
     }
     out.push_str("]");
 }
 
 fn src_text(p: &CProgram, s: &CSrc, out: &mut String) {
     match s {
-        CSrc::Rel(r) => { out.push_str(p.rels.as_slice()[*r].name); }
+        CSrc::Rel(r) => { out.push_str(p.rels.as_slice()[*r as usize].name); }
         CSrc::Param(n) => { out.push_str("param "); out.push_str(*n); }
         CSrc::Unit => { out.push_str("__unit"); }
     }
@@ -725,9 +769,9 @@ fn clause_text(p: &CProgram, cl: &CClause, out: &mut String) {
     any_text(cl.head, out);
     out.push_str(" :-");
     let bs: &[CLit] = cl.body.as_slice();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < cl.body.len() {
-        out.push_str(if i == 0i64 { " " } else { ", " });
+        out.push_str(if i == 0 { " " } else { ", " });
         match &bs[i] {
             CLit::Atom(a) => {
                 if a.neg { out.push_str("!"); }
@@ -739,29 +783,29 @@ fn clause_text(p: &CProgram, cl: &CClause, out: &mut String) {
             CLit::Trav(t) => {
                 if t.neg { out.push_str("!"); }
                 out.push_str(t.base);
-                let mut k: i64 = 0i64;
-                while k < t.path.len() { out.push_str("."); out.push_str(t.path.get(k)); k = k + 1i64; }
+                let mut k: usize = 0;
+                while k < t.path.len() { out.push_str("."); out.push_str(t.path.get(k)); k = k + 1; }
                 out.push_str("("); out.push_str(t.var); out.push_str(")");
                 conds_text(&t.conds, out);
             }
             CLit::Cond(c) => { any_text(c.e, out); }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     match &cl.group {
         Option::Some(g) => {
             out.push_str("\n      group "); any_text(g.key, out);
             let ag: &[CAgg] = g.aggs.as_slice();
-            let mut k: i64 = 0i64;
+            let mut k: usize = 0;
             while k < g.aggs.len() {
                 let a: &CAgg = &ag[k];
-                out.push_str(if k == 0i64 { " { " } else { ", " });
+                out.push_str(if k == 0 { " { " } else { ", " });
                 out.push_str(a.name); out.push_str(" = "); out.push_str(a.func); out.push_str("(");
                 match &a.arg { Option::Some(x) => { any_text(*x, out); } Option::None => { } }
                 out.push_str(")");
-                k = k + 1i64;
+                k = k + 1;
             }
-            if g.aggs.len() > 0i64 { out.push_str(" }"); }
+            if g.aggs.len() > 0 { out.push_str(" }"); }
             match &g.having { Option::Some(h) => { out.push_str(" having "); any_text(*h, out); } Option::None => { } }
         }
         Option::None => { }
@@ -782,33 +826,33 @@ fn env_text(e: &CEnvelope, out: &mut String) {
         CLimit::Param(n) => { out.push_str(" limit $"); out.push_str(*n); }
         CLimit::None => { }
     }
-    if e.result_ty.len() > 0i64 { out.push_str(" : "); out.push_str(e.result_ty); }
+    if e.result_ty.len() > 0 { out.push_str(" : "); out.push_str(e.result_ty); }
 }
 
 pub fn core_text(p: &CProgram, name: &str, out: &mut String) {
     out.push_str("[core] deem "); out.push_str(name); out.push_str("\n");
     let rs: &[CRel] = p.rels.as_slice();
-    let mut r: i64 = 0i64;
+    let mut r: usize = 0;
     while r < p.rels.len() {
         let rel: &CRel = &rs[r];
         out.push_str("  rel "); out.push_str(rel.name); out.push_str("(");
-        let mut c: i64 = 0i64;
+        let mut c: usize = 0;
         while c < rel.cols.len() {
-            if c > 0i64 { out.push_str(", "); }
+            if c > 0 { out.push_str(", "); }
             out.push_str(rel.cols.get(c).name); out.push_str(": "); out.push_str(rel.cols.get(c).ty);
-            c = c + 1i64;
+            c = c + 1;
         }
         out.push_str(")\n");
         let cs: &[CRule] = rel.rules.as_slice();
-        let mut k: i64 = 0i64;
+        let mut k: usize = 0;
         while k < rel.rules.len() {
             let mut et: String = String::new();
             env_text(&cs[k].env, &mut et);
-            if et.len() > 0i64 { out.push_str("   ["); out.push_str(unsafe { str_from_raw(et.as_ptr(), et.len()) }); out.push_str(" ]\n"); }
+            if et.len() > 0 { out.push_str("   ["); out.push_str(unsafe { str_from_raw(et.as_ptr(), et.len()) }); out.push_str(" ]\n"); }
             clause_text(p, &cs[k].clause, out);
-            k = k + 1i64;
+            k = k + 1;
         }
-        r = r + 1i64;
+        r = r + 1;
     }
     out.push_str("  entry");
     env_text(&p.entry.env, out);
@@ -835,7 +879,7 @@ pub fn core_empty<'a>() -> CProgram<'a> {
     return CProgram { rels: Vec::<CRel>::new(),
                       entry: CRule { clause: CClause { head: WAny::null(), body: Vec::<CLit>::new(), group: Option::None, gpath: Option::None },
                                      env: envelope_new() },
-                      strs: Vec::<String>::new() };
+                      strs: Vec::<String>::new(), dml: Option::None };
 }
 
 /// The PLANNED core (ADR 0031 R5) is complete: the program the walker is about
@@ -846,15 +890,8 @@ pub fn core_planned_done(p: &CProgram, name: &str) {
     if core_dump_mode("pcore") {
         let mut s: String = String::new();
         core_text(p, name, &mut s);
-        unsafe { write(2i32, s.as_ptr(), s.len()); }
+        unsafe { write(2i32, s.as_ptr(), s.len() as i64); }
     }
-}
-
-/// Lower, verify, and dump when asked. The one entry point the handler calls.
-pub fn core_build<'d>(root: WAny, name: &'d str, h: &'d Writ) -> CProgram<'d> {
-    let p: CProgram = lower_program(root, h);
-    core_finish(&p, name);
-    return p;
 }
 
 /// Verify a lowered (and desugared) core, and dump it when asked.
@@ -863,6 +900,6 @@ pub fn core_finish(p: &CProgram, name: &str) {
     if core_dump_on() {
         let mut s: String = String::new();
         core_text(p, name, &mut s);
-        unsafe { write(2i32, s.as_ptr(), s.len()); }
+        unsafe { write(2i32, s.as_ptr(), s.len() as i64); }
     }
 }

@@ -44,7 +44,7 @@ template struct TmplPair<A, B> { a: A, b: B }
 // a small generic user struct for the type-intrinsic flights.
 pub struct Pair<A, B> { pub a: A, pub b: B }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
 
     // ── metaprog.wany.bool-value-form ─────────────────────────────
     // A bool coerced to an 8-byte WAny word encodes as (b<<8)|5.
@@ -91,7 +91,7 @@ unsafe fn main() -> i32 {
     // @rule metaprog.writ-lit.content-keyed-dedup
     let dup_a: WritStatic = @[1, 2, 3];
     let dup_b: WritStatic = @[1, 2, 3];
-    if (dup_a.ptr as i64) != (dup_b.ptr as i64) { return 11; }
+    if (dup_a.as_ptr() as i64) != (dup_b.as_ptr() as i64) { return 11; }
 
     // ── metaprog.metacall.explicit-comptime-call ──────────────────
     // `metacall <call>` runs the callee at compile time; the result is
@@ -132,7 +132,7 @@ unsafe fn main() -> i32 {
     // @rule metaprog.quote.typed-ast-literals
     let ti: Type = type_of::<i32>();
     let qty: Type = quote_ty! { ($ti, bool) };
-    if qty.uid != type_of::<(i32, bool)>().uid { return 18; }
+    if qty.uid() != type_of::<(i32, bool)>().uid() { return 18; }
 
     // ── metaprog.type-intrinsic.tuple-type-apply ──────────────────
     // __tuple_type_apply__ over type producers yields the Tuple Type.
@@ -140,22 +140,22 @@ unsafe fn main() -> i32 {
     let tb: Type = type_of::<bool>();
     let tu: Type = type_of::<u8>();
     let qtup: Type = quote_ty! { ($ti, $tb, $tu) };
-    if qtup.uid != type_of::<(i32, bool, u8)>().uid { return 19; }
+    if qtup.uid() != type_of::<(i32, bool, u8)>().uid() { return 19; }
 
     // ── metaprog.type-intrinsic.array-type-apply ──────────────────
     // __array_type_apply__(elem, n) yields the Array Type [elem; n].
     // @rule metaprog.type-intrinsic.array-type-apply
     let qarr: Type = quote_ty! { [$ti; 4] };
-    if qarr.uid != type_of::<[i32; 4]>().uid { return 20; }
+    if qarr.uid() != type_of::<[i32; 4]>().uid() { return 20; }
 
     // ── metaprog.type-intrinsic.apply-generic ─────────────────────
     // apply_generic(generic_of::<Pair>(), [..]) ≡ direct instantiation
     // and yields a Type reflection value (kind/size/uid).
     // @rule metaprog.type-intrinsic.apply-generic
     let g: Type = generic_of::<Pair>();
-    if g.size != 2i64 { return 21; }   // arity carried in size
+    if g.arity() != 2i64 { return 21; }  // the arity
     let applied: Type = apply_generic(g, [type_of::<i64>(), type_of::<bool>()]);
-    if applied.uid != type_of::<Pair<i64, bool>>().uid { return 22; }
+    if applied.uid() != type_of::<Pair<i64, bool>>().uid() { return 22; }
     if !applied.is_struct() { return 23; }
 
     // ── metaprog.fn-macro.expr-and-item-forms ─────────────────────
@@ -179,4 +179,4 @@ unsafe fn main() -> i32 {
     if (id_brack[0] + id_brack[1] + id_brack[2]) != 7 { return 28; }
 
     return 0;
-}
+} }

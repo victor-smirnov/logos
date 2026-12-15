@@ -1,0 +1,26 @@
+// A type parameter's bound projecting a sibling parameter of the same list (Rust): `F: FnOnce(&mut
+// C::Handle)` after `C: Fam`, `T: Tk<C::Handle>` through a supertrait (`C: Sub`, `Sub: Fam`), and in a
+// struct's list. A fn's list was read without its siblings' bounds visible to the projection lookup
+// (an impl's and a method's list had them): "no associated type 'Handle' found for 'C'".
+// rustc 1.98.1 --edition 2021: prints `5 12 21`, exit 38.
+package param_bound_projects_sibling_param;
+use logos.std.fmt;
+pub trait Fam { type Handle; fn mk() -> Self::Handle; }
+pub trait Sub: Fam {}
+pub trait Tk<X> { fn take(&self, x: X) -> i64; }
+pub struct A {}
+impl Fam for A { type Handle = i64; fn mk() -> i64 { return 4; } }
+impl Sub for A {}
+pub struct K {}
+impl Tk<i64> for K { fn take(&self, x: i64) -> i64 { return x * 3; } }
+fn run<C: Fam, F: FnOnce(&mut C::Handle) -> i64>(f: F) -> i64 { let mut h = C::mk(); return f(&mut h); }
+fn via<C: Sub, T: Tk<C::Handle>>(t: T) -> i64 { return t.take(C::mk()); }
+pub struct Pair<C: Fam, T: Tk<C::Handle>> { t: T, h: C::Handle }
+fn main() -> i32 {
+    let a = run::<A, _>(|h: &mut i64| -> i64 { *h += 1; return *h; });
+    let b = via::<A, K>(K {});
+    let p: Pair<A, K> = Pair { t: K {}, h: 7 };
+    let c = p.t.take(p.h);
+    println!("{} {} {}", a, b, c);
+    return (a + b + c) as i32;
+}

@@ -13,6 +13,7 @@ use logos.mem.pkd.pdtbuf;
 use logos.mem.pkd.sseq;
 use logos.mem.collections.vec;
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.lang.result;
 use logos.lang.panic;
 use logos.mem.string;
@@ -28,7 +29,7 @@ fn mm_datum(key: u64, vals: i64, tag: u8) -> LeafBatchDatum {
     let mut cv: DatumCol = datum_col_new();
     let mut i: i64 = 0i64;
     while i < vals {
-        let mut vb: Vec<u8> = vec_new::<u8>();
+        let mut vb: Vec<u8> = Vec::<u8>::new();
         vb.push(tag);
         vb.push(i as u8);
         vb.push(0x33u8);
@@ -40,6 +41,23 @@ fn mm_datum(key: u64, vals: i64, tag: u8) -> LeafBatchDatum {
     return d;
 }
 
+// An all-FSE multimap entry datum: key + `nv` value cells.
+fn fse_datum(key: u64, nv: u64) -> LeafBatchDatum {
+    let mut d: LeafBatchDatum = leaf_batch_datum_new();
+    let mut ck: DatumCol = datum_col_new();
+    ck.cells.push(key);
+    d.cols.push(ck);
+    let mut cv: DatumCol = datum_col_new();
+    let mut i: u64 = 0u64;
+    while i < nv {
+        cv.cells.push(key * 10u64 + i);
+        i = i + 1u64;
+    }
+    d.cols.push(cv);
+    d.cols.push(datum_col_new());
+    return d;
+}
+
 fn run_all() -> i32 {
     unsafe {
         // ── the multimap shape ──
@@ -48,7 +66,7 @@ fn run_all() -> i32 {
         sch.streams.push(sd_vle());
         sch.streams.push(sd_ssrle(2u32));
 
-        let mem: *mut u8 = alloc(4096i64);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(4096, 8));
         let a: *mut PkdAlloc = pkd_format(mem, 4096u32, 3u32);
         alg_fmt_node(a, &sch);
 
@@ -70,11 +88,11 @@ fn run_all() -> i32 {
             let vb: PdtBuf = pdtbuf_adopt((*a).get::<u8>(1u32));
             if vb.size() != 6u64 { return 8i32; }
             let s0: &[u8] = vb.row_span(0u32, 0u32, 0u64);
-            if s0[0i64] != 0xA0u8 { return 9i32; }
+            if s0[0] != 0xA0u8 { return 9i32; }
             let s2: &[u8] = vb.row_span(0u32, 0u32, 2u64);
-            if s2[0i64] != 0xC0u8 { return 10i32; }
+            if s2[0] != 0xC0u8 { return 10i32; }
             let s5: &[u8] = vb.row_span(0u32, 0u32, 5u64);
-            if s5[0i64] != 0xB0u8 { return 11i32; }
+            if s5[0] != 0xB0u8 { return 11i32; }
             let sq: PkdSsrle = pkd_ssrle_adopt((*a).get::<u8>(2u32));
             if sq.size() != 9u64 { return 12i32; }        // 3 + (2+1+3) syms
             if sq.rank_eq_all(0u64) != 3u64 { return 13i32; }
@@ -85,19 +103,19 @@ fn run_all() -> i32 {
         {
             let mut ds: LeafBatchDatum = mm_datum(200u64, 3i64, 0xD0u8);
             // stream 0 untouched on a value-only set: empty its col
-            ds.cols.borrow_mut(0i64).cells.clear();
+            ds.cols.borrow_mut(0).cells.clear();
             if !alg_entry_set(a, &sch, 1u64, &ds) { return 15i32; }
             let vb: PdtBuf = pdtbuf_adopt((*a).get::<u8>(1u32));
             if vb.size() != 6u64 { return 16i32; }
             let s2b: &[u8] = vb.row_span(0u32, 0u32, 2u64);
-            if s2b[0i64] != 0xD0u8 { return 17i32; }
+            if s2b[0] != 0xD0u8 { return 17i32; }
             let s4b: &[u8] = vb.row_span(0u32, 0u32, 4u64);
-            if s4b[0i64] != 0xD0u8 { return 18i32; }
+            if s4b[0] != 0xD0u8 { return 18i32; }
             // neighbors intact
             let s1b: &[u8] = vb.row_span(0u32, 0u32, 1u64);
-            if s1b[0i64] != 0xA0u8 { return 19i32; }
+            if s1b[0] != 0xA0u8 { return 19i32; }
             let s5b: &[u8] = vb.row_span(0u32, 0u32, 5u64);
-            if s5b[0i64] != 0xB0u8 { return 20i32; }
+            if s5b[0] != 0xB0u8 { return 20i32; }
         }
 
         // ── ENTRY_DEL: drop entry 1 (200, 3 vals) whole ──
@@ -112,13 +130,13 @@ fn run_all() -> i32 {
             if sq.size() != 5u64 { return 25i32; }        // 0 1 1 | 0 1
             if sq.rank_eq_all(1u64) != 3u64 { return 26i32; }
         }
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(4096, 8));
 
         // ── the map shape (degenerate: no structure stream) + the quad ──
         let mut msch: NodeSchema = node_schema_new();
         msch.streams.push(sd_fse(8u32, true));
         msch.streams.push(sd_fse(8u32, false));
-        let mem2: *mut u8 = alloc(4096i64);
+        let mem2: *mut u8 = alloc(Layout::from_size_align_unchecked(4096, 8));
         let a2: *mut PkdAlloc = pkd_format(mem2, 4096u32, 2u32);
         alg_fmt_node(a2, &msch);
 
@@ -153,7 +171,7 @@ fn run_all() -> i32 {
             let kb2: PdtBuf = pdtbuf_adopt((*a2).get::<u8>(0u32));
             if kb2.size() != 0u64 { return 34i32; }
         }
-        dealloc(mem2);
+        dealloc(mem2, Layout::from_size_align_unchecked(4096, 8));
 
         // ── the VLE map shape (FSE key + VLE value, no structure stream) —
         // the btss_upsert_vals_at unrolling as algebra: ET_INS on miss,
@@ -161,7 +179,7 @@ fn run_all() -> i32 {
         let mut vsch: NodeSchema = node_schema_new();
         vsch.streams.push(sd_fse(8u32, true));
         vsch.streams.push(sd_vle());
-        let mem3: *mut u8 = alloc(4096i64);
+        let mem3: *mut u8 = alloc(Layout::from_size_align_unchecked(4096, 8));
         let a3: *mut PkdAlloc = pkd_format(mem3, 4096u32, 2u32);
         alg_fmt_node(a3, &vsch);
         {
@@ -170,7 +188,7 @@ fn run_all() -> i32 {
             fk.cells.push(10u64);
             f0.cols.push(fk);
             let mut fv: DatumCol = datum_col_new();
-            let mut sb: Vec<u8> = vec_new::<u8>();
+            let mut sb: Vec<u8> = Vec::<u8>::new();
             sb.push(0x51u8); sb.push(0x52u8);
             fv.spans.push_span(sb.as_slice());
             f0.cols.push(fv);
@@ -179,7 +197,7 @@ fn run_all() -> i32 {
             let mut f1: LeafBatchDatum = leaf_batch_datum_new();
             f1.cols.push(datum_col_new());
             let mut fv1: DatumCol = datum_col_new();
-            let mut sb1: Vec<u8> = vec_new::<u8>();
+            let mut sb1: Vec<u8> = Vec::<u8>::new();
             let mut q: i64 = 0i64;
             while q < 7i64 { sb1.push(0x66u8); q = q + 1i64; }
             fv1.spans.push_span(sb1.as_slice());
@@ -187,11 +205,11 @@ fn run_all() -> i32 {
             if !alg_entry_apply(a3, &vsch, 0u64, ET_SET, &mut f1) { return 36i32; }
             let vb3: PdtBuf = pdtbuf_adopt((*a3).get::<u8>(1u32));
             if vb3.size() != 1u64 { return 37i32; }
-            if vb3.row_span(0u32, 0u32, 0u64).len() != 7i64 { return 38i32; }
+            if vb3.row_span(0u32, 0u32, 0u64).len() != 7 { return 38i32; }
             let kb3: PdtBuf = pdtbuf_adopt((*a3).get::<u8>(0u32));
             if kb3.get(0u32, 0u64) != 10u64 { return 39i32; }
         }
-        dealloc(mem3);
+        dealloc(mem3, Layout::from_size_align_unchecked(4096, 8));
 
         // ── the BRANCH shape (MAXKEY + 2 CNT columns + CHILD) — the
         // btfl_branch_insert_child/update_row unrollings as algebra:
@@ -202,20 +220,20 @@ fn run_all() -> i32 {
         bsch.streams.push(sd_fse(8u32, false));  // cnt[0]
         bsch.streams.push(sd_fse(8u32, false));  // cnt[1]
         bsch.streams.push(sd_child());           // child refs
-        let mem4: *mut u8 = alloc(4096i64);
+        let mem4: *mut u8 = alloc(Layout::from_size_align_unchecked(4096, 8));
         let a4: *mut PkdAlloc = pkd_format(mem4, 4096u32, 4u32);
         alg_fmt_node(a4, &bsch);
         {
-            let mut c0: Vec<u64> = vec_new::<u64>();
+            let mut c0: Vec<u64> = Vec::<u64>::new();
             c0.push(3u64); c0.push(7u64);
             let mut r0: LeafBatchDatum = branch_datum_lower(&bsch, &branch_datum(100u64, c0, 0xAAu64));
             if !alg_entry_ins(a4, &bsch, 0u64, &mut r0) { return 40i32; }
-            let mut c1: Vec<u64> = vec_new::<u64>();
+            let mut c1: Vec<u64> = Vec::<u64>::new();
             c1.push(5u64); c1.push(11u64);
             let mut r1: LeafBatchDatum = branch_datum_lower(&bsch, &branch_datum(200u64, c1, 0xBBu64));
             if !alg_entry_ins(a4, &bsch, 1u64, &mut r1) { return 41i32; }
             // update_row analog: row 0's counts+sep change after child growth
-            let mut c2: Vec<u64> = vec_new::<u64>();
+            let mut c2: Vec<u64> = Vec::<u64>::new();
             c2.push(4u64); c2.push(9u64);
             let r2: LeafBatchDatum = branch_datum_lower(&bsch, &branch_datum(150u64, c2, 0xAAu64));
             if !alg_entry_set(a4, &bsch, 0u64, &r2) { return 42i32; }
@@ -237,7 +255,51 @@ fn run_all() -> i32 {
             if mk2.size() != 1u64 { return 52i32; }
             if mk2.get(0u32, 0u64) != 200u64 { return 53i32; }
         }
-        dealloc(mem4);
+        dealloc(mem4, Layout::from_size_align_unchecked(4096, 8));
+
+        // ── RANGE_DEL, and a DEL gives its bytes back to the node ──
+        // FSE keys + FSE values + SSRLE(2). A node DEL is PDT_CAP_EXACT (the
+        // btree-node reading): an entry inserted and deleted leaves the node's
+        // free space where it was. Under KEEP the value and key columns kept
+        // their grown capacity.
+        let mut fsch: NodeSchema = node_schema_new();
+        fsch.streams.push(sd_fse(8u32, true));
+        fsch.streams.push(sd_fse(8u32, false));
+        fsch.streams.push(sd_ssrle(2u32));
+        let mem5: *mut u8 = alloc(Layout::from_size_align_unchecked(1024, 8));
+        let a5: *mut PkdAlloc = pkd_format(mem5, 1024u32, 3u32);
+        alg_fmt_node(a5, &fsch);
+        let free0: u32 = (*a5).free_space();
+        let mut f0: LeafBatchDatum = fse_datum(7u64, 3u64);
+        if !alg_entry_ins(a5, &fsch, 0u64, &mut f0) { return 60i32; }
+        if (*a5).free_space() >= free0 { return 61i32; }
+        if !alg_entry_del(a5, &fsch, 0u64) { return 62i32; }
+        if (*a5).free_space() != free0 { return 63i32; }
+        // entries (1: 2 vals), (2: 3 vals), (3: 1 val): structure
+        // 0 1 1 | 0 1 1 1 | 0 1 — RANGE_DEL [5, 8) cuts entry 2's run after
+        // its first value and takes entry 3's key: 0 1 1 | 0 1 | 1, the
+        // keyless tail now continuing entry 2's run
+        let mut f1: LeafBatchDatum = fse_datum(1u64, 2u64);
+        if !alg_entry_ins(a5, &fsch, 0u64, &mut f1) { return 64i32; }
+        let mut f2: LeafBatchDatum = fse_datum(2u64, 3u64);
+        if !alg_entry_ins(a5, &fsch, 1u64, &mut f2) { return 65i32; }
+        let mut f3: LeafBatchDatum = fse_datum(3u64, 1u64);
+        if !alg_entry_ins(a5, &fsch, 2u64, &mut f3) { return 66i32; }
+        if !alg_range_del(a5, &fsch, 2u32, 5u64, 8u64) { return 67i32; }
+        {
+            let kb: PdtBuf = pdtbuf_adopt((*a5).get::<u8>(0u32));
+            if kb.size() != 2u64 { return 68i32; }
+            if kb.get(0u32, 1u64) != 2u64 { return 69i32; }
+            let vb: PdtBuf = pdtbuf_adopt((*a5).get::<u8>(1u32));
+            // values 10 11 | 20 | 30 — entry 2's 21, 22 went with the range
+            if vb.size() != 4u64 { return 70i32; }
+            if vb.get(0u32, 2u64) != 20u64 { return 71i32; }
+            if vb.get(0u32, 3u64) != 30u64 { return 72i32; }
+            let sq: PkdSsrle = pkd_ssrle_adopt((*a5).get::<u8>(2u32));
+            if sq.size() != 6u64 { return 73i32; }
+            if sq.access(3u64) != 0u64 || sq.access(4u64) != 1u64 || sq.access(5u64) != 1u64 { return 74i32; }
+        }
+        dealloc(mem5, Layout::from_size_align_unchecked(1024, 8));
     }
     return 0i32;
 }

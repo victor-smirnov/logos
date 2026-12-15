@@ -4,7 +4,7 @@
 package multidim_array_av;
 fn main() -> i32 {
     let grid: [[i64; 2]; 2] = [[1i64, 2i64], [3i64, 4i64]];
-    if grid[0i64][1i64] != 2i64 { return 1; }
-    if grid[1i64][0i64] != 3i64 { return 2; }
+    if grid[0][1] != 2i64 { return 1; }
+    if grid[1][0] != 3i64 { return 2; }
     return 0;
 }

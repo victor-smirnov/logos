@@ -31,7 +31,7 @@ use logos.lang.writ.static_view;
 use logos.lang.writ.anyval;
 
 unsafe fn read_k<const CFG: WritStatic>() -> i64 {
-    let v: WView2 = wview2_from_ptr(CFG.ptr);
+    let v: WView2 = wview2_from_ptr(CFG.as_ptr());
     let r: WAny = v.root();
     if r.is_null() { return -1i64; }
     let kv: WAny = v.map_get(r, "k");
@@ -40,7 +40,7 @@ unsafe fn read_k<const CFG: WritStatic>() -> i64 {
     return kv.as_i64();
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: i64 = read_k::<@{"k": 7}>();
     let b: i64 = read_k::<@{"k": 13}>();
     let c: i64 = read_k::<@{"k": 7}>();   // identical to a → same instantiation
@@ -49,4 +49,4 @@ unsafe fn main() -> i32 {
     if c != 7  { return 3; }
     if a != c  { return 4; }
     return 0;
-}
+} }

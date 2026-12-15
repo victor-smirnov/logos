@@ -1,0 +1,11 @@
+# failures.ledger — every generated program that does NOT agree with rustc today.
+# Format: <program-id> <verdict> <cluster>   (clusters: README "Open clusters")
+# program-id: recv_impl_src_selfk, or `neg_<template>` for the refuse tier. One
+# ledger serves all three tiers; a tier checks the rows naming its own programs
+# (full is the whole product, so it contains smoke).
+# The gate (run_gate.sh) is red on: a failure not listed (NEW), a listed program
+# that now agrees (CLOSED: delete the row in the fixing commit), a changed
+# verdict, a row naming no program. THIS FILE IS MEANT TO SHRINK TO NOTHING.
+# Measured on logosc 0.122.0-preview+snapshot.20261109T073512Z (P01, P02 closed),
+# rustc 1.98.1 (48a229cea): full 3840 = AGREE 2377, BOTH_REFUSE 1463;
+# refuse 12 = BOTH_REFUSE 12. No rows.

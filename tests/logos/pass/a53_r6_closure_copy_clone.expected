@@ -1,0 +1,22 @@
+exit: 0
+stdout:
+string clone 13
+clone D1
+drop D1
+d clone 12
+drop D11
+after d
+bound 23
+box 14 15
+vec 101 102
+nested 1004
+copy 11 12 13
+opaque 5
+fn 6 8
+path 4 5
+mk3 2
+clone D2
+drop D2
+once 17
+auto 1 2
+drop D12

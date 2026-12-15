@@ -1,0 +1,10 @@
+// A const's enum value whose ACTIVE variant (nested layout shape) holds a pointer into memory allocated while it was computed is refused, as rustc refuses heap allocation in a const. The refusal stands on reading that variant from the bytes: skipping its fields admits (control run).
+package const_enum_allocated_payload_nested_fail;
+use logos.std.fmt;
+use logos.mem.collections.vec;
+enum E { A(Vec<i64>), B(i64), C }
+#[repr(u8)]
+enum R { X(i64, Vec<i64>) = 3, Y(u8) = 9 }
+fn f() -> Option<Option<Vec<i64>>> { let mut v: Vec<i64> = Vec::new(); v.push(1); return Option::Some(Option::Some(v)); }
+const K: Option<Option<Vec<i64>>> = f();
+fn main() -> i32 { return 0; }

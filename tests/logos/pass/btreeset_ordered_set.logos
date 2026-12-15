@@ -24,7 +24,7 @@ fn main() -> i32 {
     let mut names: BTreeSet<String> = BTreeSet::new();
     names.insert(String::from("b")); names.insert(String::from("a")); names.insert(String::from("a"));
     if names.len() != 2 { return 8; }
-    let mut n: i64 = 0;
+    let mut n: usize = 0;
     for x in names { n += x.len(); }
     if n != 2 || !s.contains(&1) { return 9; }
     return 0;

@@ -75,10 +75,10 @@ const LEAVES: u64 = 12u64;
 
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let snap: Arc<dyn Snapshot> = store_fork_arc(&mut store);
-    let mut c = create_ctr::<typeof(Vled)>(&snap, 1u64);
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut c = create_ctr::<typeof(Vled)>(&snap, 1u64).unwrap();
     let mut i: u64 = 0u64;
-    while i < N { c.append(i * 10u64); i = i + 1u64; }
+    while i < N { c.append(i * 10u64).unwrap(); i = i + 1u64; }
 
     // ── ORACLE: the per-row cursor ──────────────────────────────────────
     let mut rows_w: u64 = 0u64;
@@ -279,7 +279,7 @@ fn main() -> i32 {
     // ── the EMPTY container ─────────────────────────────────────────────
     let mut rows_e: u64 = 0u64; let mut batches_e: u64 = 0u64; let mut sz_e: u64 = 0u64;
     {
-        let mut e = create_ctr::<typeof(Vled)>(&snap, 2u64);
+        let mut e = create_ctr::<typeof(Vled)>(&snap, 2u64).unwrap();
         let mut s = e.leaf_batches();
         sz_e = s.size();
         loop {

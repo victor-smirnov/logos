@@ -1,0 +1,8 @@
+fn 42 1
+field 1 2
+heap 5 3
+fnmut 1 4
+once direct 9 5
+once generic 9 6
+keep 7 7
+bare 3 7

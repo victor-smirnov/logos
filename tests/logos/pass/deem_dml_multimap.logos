@@ -1,0 +1,194 @@
+// deem_dml_multimap — ADR 0020 §4.3: DML statements over a multimap. Its key
+// is not unique, so a row is one (key, value) pair and a pair may repeat: an
+// insert adds pairs to present and new keys alike, a delete takes one
+// occurrence per row it found, an update takes its old pair and adds its new
+// one, and a key goes with its last value. Checked against a model, a list of
+// pairs compared as a multiset, after every statement: 2000 pairs over 60
+// keys with the first 50 inserted twice, a delete by value (both copies of a
+// repeated pair go), an update of values, an update that moves the keys
+// 10..=14 onto 40..=44 (runs that merge) and 50..=59 onto 70..=79 (new keys),
+// an insert that reads its own target, and a delete with no predicate.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.std.wql.dml;
+use logos.mem.collections.vec;
+use logos.lang.result;
+use logos.lang.option;
+use logos.mem.string;
+use logos.std.io;
+use logos.std.fmt;
+
+container Tags {
+    kind multimap;
+    stream keys {
+        entry { key: u64 }
+        measure max(key);
+        ops { seek(max(key)); insert; remove; }
+    }
+    stream values {
+        entry { val: u64 }
+        measure count;
+        ops { select(count); scan(val); bulk_append; }
+    }
+}
+
+pub struct Tag { pub k: u64, pub v: u64 }
+
+pub deem tag(m: &mut <typeof(Tags) as CtrFamily>::Handle, src: &[Tag]) {
+    insert into m from src a select (a.k, a.v)
+}
+pub deem untag(m: &mut <typeof(Tags) as CtrFamily>::Handle, lo: u64) {
+    delete from m e where e.val < lo
+}
+pub deem bump(m: &mut <typeof(Tags) as CtrFamily>::Handle, k0: u64) {
+    update m e set val = e.val + 1000 where e.key > k0
+}
+pub deem rekey(m: &mut <typeof(Tags) as CtrFamily>::Handle, lo: u64, hi: u64, d: u64) {
+    update m e set key = e.key + d where e.key >= lo && e.key <= hi
+}
+pub deem copy_low(m: &mut <typeof(Tags) as CtrFamily>::Handle, hi: u64) {
+    insert into m from m e where e.key < hi select (e.key + 100, e.val)
+}
+pub deem clear_all(m: &mut <typeof(Tags) as CtrFamily>::Handle) {
+    delete from m e
+}
+pub deem dump(m: &<typeof(Tags) as CtrFamily>::Handle) {
+    from m e select (e.key, e.val)
+}
+
+// Insertion sort of the pairs: the multiset's canonical order.
+fn sorted(v: &Vec<(u64, u64)>) -> Vec<(u64, u64)> {
+    let mut out: Vec<(u64, u64)> = Vec::<(u64, u64)>::new();
+    let mut i: usize = 0;
+    while i < v.len() {
+        let x: (u64, u64) = v[i];
+        out.push(x);
+        let mut j: usize = out.len() - 1;
+        while j > 0 && (out[j - 1].0 > x.0 || (out[j - 1].0 == x.0 && out[j - 1].1 > x.1)) {
+            out[j] = out[j - 1];
+            j = j - 1;
+        }
+        out[j] = x;
+        i = i + 1;
+    }
+    return out;
+}
+
+// The multimap holds exactly the model's pairs, as a multiset; its rows come
+// in key order.
+fn same(m: &<typeof(Tags) as CtrFamily>::Handle, model: &Vec<(u64, u64)>) -> bool {
+    let rows: Vec<(u64, u64)> = match dump(m) { Result::Ok(v) => v, Result::Err(_e) => { return false; } };
+    if rows.len() != model.len() { return false; }
+    let mut i: usize = 1;
+    while i < rows.len() { if rows[i - 1].0 > rows[i].0 { return false; } i = i + 1; }
+    let a: Vec<(u64, u64)> = sorted(&rows);
+    let b: Vec<(u64, u64)> = sorted(model);
+    i = 0;
+    while i < a.len() { if a[i].0 != b[i].0 || a[i].1 != b[i].1 { return false; } i = i + 1; }
+    return true;
+}
+
+// Whether the key is stored at all (with or without values).
+fn has_key(m: &<typeof(Tags) as CtrFamily>::Handle, k: u64) -> bool {
+    let mut vs: Vec<u64> = Vec::<u64>::new();
+    return m.find(k, &mut vs);
+}
+
+fn report(what: &str, r: Result<u64, DmlError>) -> i64 {
+    match r {
+        Result::Ok(n) => { println!("{}: {} rows", what, n); return n as i64; }
+        Result::Err(_e) => { println!("{}: refused", what); return -1i64; }
+    }
+}
+
+fn run_all() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut m = create_ctr::<typeof(Tags)>(&snap, 1u64).unwrap();
+    let mut model: Vec<(u64, u64)> = Vec::<(u64, u64)>::new();
+
+    // 2000 pairs, key i mod 60, value 37 i mod 997; the first 50 twice
+    let mut src: Vec<Tag> = Vec::<Tag>::new();
+    let mut i: u64 = 0u64;
+    while i < 2000u64 {
+        let t: Tag = Tag { k: i % 60u64, v: (i * 37u64) % 997u64 };
+        model.push((t.k, t.v));
+        src.push(t);
+        if i < 50u64 { src.push(Tag { k: i % 60u64, v: (i * 37u64) % 997u64 }); model.push((i % 60u64, (i * 37u64) % 997u64)); }
+        i = i + 1u64;
+    }
+    if report("insert", tag(&mut m, src.as_slice())) != 2050i64 { return 10i32; }
+    if !same(&m, &model) { return 11i32; }
+    if m.level() == 0u32 { return 12i32; }   // the runs cross leaves
+
+    // a second insert onto present keys: appended, not refused
+    let mut more: Vec<Tag> = Vec::<Tag>::new();
+    more.push(Tag { k: 7u64, v: 5u64 }); model.push((7u64, 5u64));
+    more.push(Tag { k: 7u64, v: 5u64 }); model.push((7u64, 5u64));
+    more.push(Tag { k: 300u64, v: 1u64 }); model.push((300u64, 1u64));
+    if report("insert onto present keys", tag(&mut m, more.as_slice())) != 3i64 { return 13i32; }
+    if !same(&m, &model) { return 14i32; }
+
+    // delete by value: every pair below 100, both copies of a repeat
+    let mut kept: Vec<(u64, u64)> = Vec::<(u64, u64)>::new();
+    let mut gone: i64 = 0i64;
+    let mut r: usize = 0;
+    while r < model.len() { if model[r].1 < 100u64 { gone = gone + 1i64; } else { kept.push(model[r]); } r = r + 1; }
+    model = kept;
+    if report("delete", untag(&mut m, 100u64)) != gone { return 15i32; }
+    if !same(&m, &model) { return 16i32; }
+    if has_key(&m, 300u64) { return 17i32; }   // its only value was 1: the key went with it
+
+    // update values above key 30
+    let mut nb: i64 = 0i64;
+    r = 0;
+    while r < model.len() { if model[r].0 > 30u64 { model[r] = (model[r].0, model[r].1 + 1000u64); nb = nb + 1i64; } r = r + 1; }
+    if report("update values", bump(&mut m, 30u64)) != nb { return 18i32; }
+    if !same(&m, &model) { return 19i32; }
+
+    // move keys 10..=14 onto 40..=44 (present: the runs merge)
+    let mut nr: i64 = 0i64;
+    r = 0;
+    while r < model.len() { if model[r].0 >= 10u64 && model[r].0 <= 14u64 { model[r] = (model[r].0 + 30u64, model[r].1); nr = nr + 1i64; } r = r + 1; }
+    if report("update keys onto present keys", rekey(&mut m, 10u64, 14u64, 30u64)) != nr { return 20i32; }
+    if !same(&m, &model) { return 21i32; }
+    if has_key(&m, 12u64) { return 22i32; }
+
+    // move keys 50..=59 onto 70..=79 (new keys)
+    nr = 0i64;
+    r = 0;
+    while r < model.len() { if model[r].0 >= 50u64 && model[r].0 <= 59u64 { model[r] = (model[r].0 + 20u64, model[r].1); nr = nr + 1i64; } r = r + 1; }
+    if report("update keys onto new keys", rekey(&mut m, 50u64, 59u64, 20u64)) != nr { return 23i32; }
+    if !same(&m, &model) { return 24i32; }
+    if has_key(&m, 55u64) || !has_key(&m, 75u64) { return 25i32; }
+
+    // an insert that reads its own target
+    let mut nc: i64 = 0i64;
+    let n0: usize = model.len();
+    r = 0;
+    while r < n0 { if model[r].0 < 5u64 { model.push((model[r].0 + 100u64, model[r].1)); nc = nc + 1i64; } r = r + 1; }
+    if report("insert from the target", copy_low(&mut m, 5u64)) != nc { return 26i32; }
+    if !same(&m, &model) { return 27i32; }
+
+    if report("delete everything", clear_all(&mut m)) != model.len() as i64 { return 28i32; }
+    model.clear();
+    if !same(&m, &model) { return 29i32; }
+    if has_key(&m, 0u64) { return 30i32; }
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 { return 0i32; }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL deem_dml_multimap: diagnostic code ");
+    msg.push_i64(code as i64);
+    eprintln_string(&msg);
+    return 1i32;
+}

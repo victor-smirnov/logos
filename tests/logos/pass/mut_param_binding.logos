@@ -19,7 +19,7 @@ fn twice<F>(mut f: F, x: i64) -> i64 where F: FnMut(i64) -> i64 {
 }
 fn dbl(n: i64) -> i64 { return n * 2i64; }
 
-fn drain(mut v: Vec<i64>) -> i64 {   // move-type mut param (no double-free)
+fn drain(mut v: Vec<i64>) -> usize {   // move-type mut param (no double-free)
     v.push(99i64);
     return v.length();
 }
@@ -39,7 +39,7 @@ fn main() -> i32 {
 
     let mut xs: Vec<i64> = Vec::<i64>::new();
     xs.push(1i64); xs.push(2i64);
-    if drain(xs) != 3i64 { return 4i32; }
+    if drain(xs) != 3 { return 4i32; }
 
     let c: Counter = Counter { n: 10i64 };
     if c.bump_by(4i64) != 15i64 { return 5i32; }

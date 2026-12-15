@@ -1,0 +1,10 @@
+// Squeue range_index_past_end_unchecked's class: a range index clamped its bounds to the length (logos.lang.slice::
+// slice_get_range); each range shape now has a getter that panics as Rust's `SliceIndex`.
+// `&s[2..1]` over `"abc"` (was the empty str). rustc 1.98.1 --edition 2021: prints `b`, exit 101.
+package str_range_start_after_end_panics;
+use logos.std.fmt;
+fn k(x: usize) -> usize { return x; }
+fn run() -> i32 {
+    let s: &str = "abc"; println!("b"); let r = &s[k(2)..k(1)]; println!("{}", r.len()); return 12;
+}
+fn main() -> i32 { return run(); }

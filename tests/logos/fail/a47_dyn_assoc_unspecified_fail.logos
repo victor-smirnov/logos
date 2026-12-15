@@ -1,0 +1,10 @@
+// ADR 0047 R2 (D6): `dyn As` must specify its associated type even when no binding is written (rustc E0191).
+package t;
+use logos.mem.boxed; use logos.std.fmt; use logos.lang.rc; use logos.mem.sync;
+trait Tr { fn get(&self) -> i64; fn bump(&mut self); }
+struct S { n: i64 }
+impl Drop for S { fn drop(&mut self) { println!("drop S{}", self.n); } }
+impl Tr for S { fn get(&self) -> i64 { return self.n; } fn bump(&mut self) { self.n = self.n + 1; } }
+trait As { type Out; fn a(&self) -> Self::Out; }
+impl As for S { type Out = i64; fn a(&self) -> i64 { return 1; } }
+fn main() { let b: Box<dyn As> = Box::new(S { n: 1 }); }

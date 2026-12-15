@@ -1,0 +1,72 @@
+// logos.lcm.canon.idl — the container interface Canon implements (ADR 0064 D4, I5).
+//
+// The interface is the specification: a command document per method, the
+// same on every implementation (Canon here, Memoria/C++ independently). Its
+// parameter `C` is a container configuration (`typeof(M)`, a `CtrClass<CFG>`);
+// `CtrSpec` reads the key and value types off it.
+//
+// For each ordered_map family (I5: fixed-width key and value; I5b: a `str` key
+// or value, whose `Key`/`Value` is the owned `String`), the metaclass factory
+// emits
+//
+//     impl CtrSpec for CtrClass<CFG> { type Key = K; type Value = V; }
+//     impl OrderedMap<CtrClass<CFG>> for Served<Handle> { .. }
+//
+// An interface method takes `&self` (a command sent to an object; ADR 0064 I1
+// refuses `&mut self`), while a handle writes through `&mut self` (ADR 0025 §7:
+// a write is an exclusive borrow). `Served<H>` is the object: the handle behind
+// a RefCell, so a write borrows it exclusively for one command.
+package logos.lcm.canon.idl;
+
+use logos.lang.idl;
+use logos.lang.cell.RefCell as RefCell;
+use logos.lang.option;
+use logos.lang.result;
+use logos.mem.string;
+use logos.mem.collections.vec;
+
+/// The key and value types of a container configuration.
+pub trait CtrSpec {
+    type Key;
+    type Value;
+}
+
+/// An ordered map, as commands (ADR 0064 D4).
+#[interface]
+pub trait OrderedMap<C: CtrSpec> {
+    /// The value at `k`; None when absent.
+    fn find(&self, k: C::Key) -> Option<C::Value>;
+    /// Writes `v` at `k` and answers the value it replaced (None: inserted),
+    /// or the store's refusal by name.
+    fn upsert(&self, k: C::Key, v: C::Value) -> Result<Option<C::Value>, &str>;
+    /// Removes `k` and answers its value (None: absent, nothing changed), or
+    /// the store's refusal by name.
+    fn remove(&self, k: C::Key) -> Result<Option<C::Value>, &str>;
+    /// The number of entries.
+    fn size(&self) -> u64;
+}
+
+/// A container handle served as an object: commands borrow it for their
+/// duration, a write exclusively.
+pub struct Served<H> {
+    h: RefCell<H>,
+}
+
+impl<H> Served<H> {
+    pub static fn new(h: H) -> Served<H> { return Served::<H> { h: RefCell::new(h) }; }
+    /// The handle, for one command's duration.
+    pub fn handle(&self) -> &RefCell<H> { return &self.h; }
+    /// The handle back (its Drop releases the container's hold).
+    pub fn into_inner(self) -> H { return self.h.into_inner(); }
+}
+
+/// A `str` value as the handle stores it (its bytes), owned (I5b).
+pub fn owned_str(b: &[u8]) -> String { return unsafe { String::from_bytes(b.as_ptr(), b.len()) }; }
+
+/// A replaced or removed `str` value, owned (I5b).
+pub fn owned_old(o: Option<Vec<u8>>) -> Option<String> {
+    match o {
+        Option::Some(b) => { return Option::Some(owned_str(b.as_slice())); }
+        Option::None => { return Option::None; }
+    }
+}

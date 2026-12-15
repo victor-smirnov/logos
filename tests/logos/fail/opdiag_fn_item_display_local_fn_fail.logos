@@ -1,0 +1,5 @@
+// A fn item is displayed in rustc's source form `fn(..) -> R {name}` (squeue fn_item_type_display_mangled_diag, closed).
+// rustc 1.98.1 --edition 2021: E0308 found fn item `fn(i64) -> i64 {g}`.
+package opdiag_fn_item_display_local_fn_fail;
+fn g(a: i64) -> i64 { return a; }
+fn main() -> i32 { let f: fn(i32) -> i32 = g; return f(1); }

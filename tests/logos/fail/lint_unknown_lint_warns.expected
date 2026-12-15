@@ -1,0 +1,1 @@
+lint_unknown_lint_warns.logos:6:9: warning [#[allow]]: unknown lint: `unused_must_usee`: did you mean `unused_must_use` (unknown_lints)

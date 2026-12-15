@@ -1,0 +1,32 @@
+// `if let` guards: a `ref` binding into a place, a guard in a closure and in a generic
+// fn, a `mut` String binding moved out of the arm; stdout from rustc 1.98.1.
+package match_guard_if_let_places;
+use logos.std.fmt;
+use logos.mem.string;
+use logos.mem.collections.vec;
+struct P { a: Option<String>, n: i64 }
+fn first_len<T: Copy>(v: &Vec<Option<T>>, d: T) -> T {
+    return match v.len() {
+        0 => d,
+        _ if let Option::Some(x) = v.get(0) => x,
+        _ => d,
+    };
+}
+fn main() -> i32 {
+    let p = P { a: Option::Some(String::from("abc")), n: 2 };
+    let k = match p.n {
+        2 if let Option::Some(ref s) = p.a => s.len(),
+        _ => 0,
+    };
+    let f = |o: Option<i64>| -> i64 {
+        match o { Option::Some(v) if let Option::Some(w) = Option::Some(v * 3) && w > 5 => w, _ => -1 }
+    };
+    let mut q: Vec<Option<i64>> = Vec::new(); q.push(Option::Some(7));
+    let mut out: String = String::new();
+    match 1 {
+        1 if let Option::Some(mut t) = Option::Some(String::from("x")) => { t.push_str("yz"); out = t; }
+        _ => {}
+    }
+    println!("{} {} {} {} {}", k, f(Option::Some(1)), f(Option::Some(4)), first_len(&q, 0), out);
+    return 0;
+}

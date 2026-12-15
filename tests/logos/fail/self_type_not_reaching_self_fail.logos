@@ -1,0 +1,15 @@
+// Receivers that never reach `Self` (rustc E0307 each): a Vec, a reference to another type, a user `Receiver`
+// over another type, and a trait's declared `self: Box<i64>`.
+package self_type_not_reaching_self_fail;
+use logos.mem.boxed; use logos.lang.ops; use logos.mem.collections.vec;
+struct S { n: i64 }
+struct T { n: i64 }
+struct H<X: ?Sized> { v: Box<X> }
+impl<X: ?Sized> Receiver for H<X> { type Target = X; }
+impl S {
+    fn a(self: Vec<Self>) -> i64 { 1 }
+    fn b(self: &T) -> i64 { 2 }
+    fn c(self: H<T>) -> i64 { 3 }
+}
+trait Tr { fn d(self: Box<i64>) -> i64; }
+fn main() -> i32 { return 0; }

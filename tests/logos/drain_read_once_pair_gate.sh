@@ -193,7 +193,9 @@ if [ -s "$TMPD/admit" ]; then
     done
     # POSITIVE: the admitted shape is present, so "no Buffer" cannot be green by
     # the function having disappeared.
-    grep -qF 'let mut __rel_d: DupIter = dup_rows(d);' "$TMPD/admit" \
+    # The binding's type is spliced as a resolved type (ADR 0059 X5), which the
+    # dump prints module-qualified (`test.DupIter`); the fact is the binding.
+    grep -qE 'let mut __rel_d: ([A-Za-z_][A-Za-z_0-9]*\.)*DupIter = dup_rows\(d\);' "$TMPD/admit" \
       || note "q_dup_run does not bind the PRODUCER itself
       (\`let mut __rel_d: DupIter = dup_rows(d);\`). Without this line the
       absence checks above assert nothing — an empty function passes them all."

@@ -1,0 +1,47 @@
+// Rc<dyn Any>::downcast (Rust's `Rc::downcast`): the handle retyped when the value
+// is a T, the handle back otherwise; the counts move with the handle, not twice.
+//
+// Expected by hand:
+//   is i64 41 count 2      a downcast handle and the original clone: two strong
+//   not str back count 2   a miss (i32) answers the same handle (still two)
+//   dropped count 1        dropping the downcast handle leaves the clone
+//   drops 1                the value dropped once, when the last handle goes
+package test;
+
+use logos.lang.rc;
+use logos.lang.any;
+use logos.lang.cell.Cell as Cell;
+use logos.lang.result;
+use logos.lang.option;
+use logos.lang.mem;
+use logos.mem.string;
+use logos.std.io;
+
+static mut DROPS: i64 = 0i64;
+struct D { v: i64 }
+impl Drop for D { fn drop(&mut self) { unsafe { DROPS = DROPS + 1i64; } } }
+
+fn main() -> i32 {
+    let a: Rc<dyn Any> = Rc::new(41i64);
+    let keep: Rc<dyn Any> = a.clone();
+    match a.downcast::<i64>() {
+        Result::Ok(n) => { let mut o: String = String::from("is i64 "); o.push_i64(*n); o.push_str(" count "); o.push_i64(Rc::strong_count(&keep) as i64); o.push_str("\n"); print(o.as_str()); }
+        Result::Err(_) => { print("miss\n"); }
+    }
+    let d: Rc<dyn Any> = Rc::new(D { v: 7i64 });
+    let d2: Rc<dyn Any> = d.clone();
+    match d.downcast::<i32>() {
+        Result::Ok(_) => { print("wrong\n"); }
+        Result::Err(back) => {
+            let mut o: String = String::from("not str back count "); o.push_i64(Rc::strong_count(&back) as i64); o.push_str("\n"); print(o.as_str());
+            match back.downcast::<D>() {
+                Result::Ok(x) => { let y: Rc<D> = x; if y.v != 7i64 { print("bad v\n"); } }
+                Result::Err(_) => { print("miss D\n"); }
+            }
+        }
+    }
+    let mut o2: String = String::from("dropped count "); o2.push_i64(Rc::strong_count(&d2) as i64); o2.push_str("\n"); print(o2.as_str());
+    drop(d2);
+    let mut o3: String = String::from("drops "); unsafe { o3.push_i64(DROPS); } o3.push_str("\n"); print(o3.as_str());
+    return 0;
+}

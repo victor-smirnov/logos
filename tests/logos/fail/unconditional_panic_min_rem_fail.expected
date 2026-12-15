@@ -1,0 +1,1 @@
+this operation will panic at runtime: attempt to compute `i8::MIN % -1_i8`, which would overflow (unconditional_panic)

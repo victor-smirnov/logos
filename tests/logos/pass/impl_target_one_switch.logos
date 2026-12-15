@@ -1,0 +1,39 @@
+// ONE IMPL-TARGET SWITCH FOR COLLECTION AND LOWERING (ADR 0030 Q1).
+//
+// collect_impl and lower_impl_block each kept a hand copy of the switch that
+// keys an impl target and binds its `Self`; the copies diverged in three arms.
+// A slice ALIAS target (`type B = &'static [i64]; impl Tr for B`) was keyed as
+// a slice by collection but never bound `Self`, so the method's `&self` read
+// `&<error>` and the impl was refused ("the impl declares '&<error>'") — the
+// same impl written without the alias compiled. Kept here with the two other
+// arms that diverged: a concrete non-struct generic target (`Option<i64>`)
+// and a raw-pointer target. (`via(&b)`, the slice impl through a bound, is
+// backlog row impl_for_ref_slice_bound_dispatch_ice.) rustc 1.98.1, the same
+// program: exit 0.
+package impl_target_one_switch;
+
+trait Tr { fn g(&self) -> i64; }
+
+type B = &'static [i64];
+impl Tr for B { fn g(&self) -> i64 { return self.len() as i64 * 10; } }
+static XS: [i64; 3] = [1, 2, 3];
+
+impl Tr for Option<i64> { fn g(&self) -> i64 { match self { Option::Some(v) => { return *v; } Option::None => { return 7; } } } }
+
+impl Tr for *const i64 { fn g(&self) -> i64 { return unsafe { **self } + 100; } }
+
+fn via<T: Tr>(t: &T) -> i64 { return t.g(); }
+
+fn main() -> i32 {
+    let b: &'static [i64] = &XS;
+    if b.g() != 30 { return 1; }
+    let o: Option<i64> = Option::Some(3);
+    let n: Option<i64> = Option::None;
+    if o.g() != 3 { return 3; }
+    if via(&n) != 7 { return 4; }
+    let x: i64 = 9;
+    let p: *const i64 = &x as *const i64;
+    if p.g() != 109 { return 5; }
+    if via(&p) != 109 { return 6; }
+    return 0;
+}

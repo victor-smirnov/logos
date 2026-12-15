@@ -1,0 +1,11 @@
+exit: 0
+stdout:
+21 dx 22
+21 dx 22
+2
+3 bx 103
+7 cx 8
+drop W 103
+end
+drop A1 8
+drop A1 22

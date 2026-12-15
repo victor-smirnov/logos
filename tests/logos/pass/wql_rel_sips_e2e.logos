@@ -105,10 +105,10 @@ pub deem both_all(es: &[Edge]) {
     from tc r join deg d on d.a == r.b select (r.a, d.b)
 }
 
-fn count_a(v: &Vec<(i64, i64)>, a: i64) -> i64 {
-    let mut n: i64 = 0i64;
-    let mut i: i64 = 0i64;
-    while i < v.len() { if v.get(i).0 == a { n = n + 1i64; } i = i + 1i64; }
+fn count_a(v: &Vec<(i64, i64)>, a: i64) -> usize {
+    let mut n: usize = 0;
+    let mut i: usize = 0;
+    while i < v.len() { if v.get(i).0 == a { n = n + 1; } i = i + 1; }
     return n;
 }
 
@@ -118,12 +118,12 @@ fn main() -> i32 {
                          Edge { src: 4i64, dst: 5i64 }, Edge { src: 10i64, dst: 11i64 }, Edge { src: 11i64, dst: 12i64 }];
     reset(); let na: Vec<(i64, i64)> = nonlin_all(&es[..]).unwrap(); let tn_all: i64 = ticks();
     reset(); let n10: Vec<i64> = nonlin(&es[..], 10i64).unwrap(); let tn: i64 = ticks();
-    if n10.len() != count_a(&na, 10i64) || n10.len() != 2i64 { return 1i32; }
+    if n10.len() != count_a(&na, 10i64) || n10.len() != 2 { return 1i32; }
     if tn >= tn_all { return 2i32; }
 
     reset(); let oa: Vec<(i64, i64)> = odd_all(&es[..]).unwrap(); let to_all: i64 = ticks();
     reset(); let o10: Vec<i64> = odd(&es[..], 10i64).unwrap(); let to: i64 = ticks();
-    if o10.len() != count_a(&oa, 10i64) || o10.len() != 1i64 { return 3i32; }
+    if o10.len() != count_a(&oa, 10i64) || o10.len() != 1 { return 3i32; }
     if to >= to_all { return 4i32; }
 
     // two families: 1,2 children of 0; 3 child of 1, 4 child of 2; 7,8 children of 9
@@ -131,13 +131,13 @@ fn main() -> i32 {
                         Par { chi: 4i64, par: 2i64 }, Par { chi: 7i64, par: 9i64 }, Par { chi: 8i64, par: 9i64 }];
     reset(); let sa: Vec<(i64, i64)> = sg_all(&ps[..]).unwrap(); let ts_all: i64 = ticks();
     reset(); let s3: Vec<i64> = sg(&ps[..], 3i64).unwrap(); let ts: i64 = ticks();
-    if s3.len() != count_a(&sa, 3i64) || s3.len() != 1i64 || s3.get(0i64) != 4i64 { return 5i32; }
+    if s3.len() != count_a(&sa, 3i64) || s3.len() != 1 || s3.get(0) != 4i64 { return 5i32; }
     if ts >= ts_all { return 6i32; }
 
     reset(); let p: Vec<i64> = pair(&es[..], 1i64, 4i64).unwrap(); let tp: i64 = ticks();
-    if p.len() != 1i64 || p.get(0i64) != 1i64 { return 7i32; }
+    if p.len() != 1 || p.get(0) != 1i64 { return 7i32; }
     reset(); let pn: Vec<i64> = pair(&es[..], 1i64, 11i64).unwrap();
-    if pn.len() != 0i64 { return 8i32; }
+    if pn.len() != 0 { return 8i32; }
     if tp >= tn_all { return 9i32; }
 
     reset(); let ba: Vec<(i64, i64)> = both_all(&es[..]).unwrap(); let tb_all: i64 = ticks();

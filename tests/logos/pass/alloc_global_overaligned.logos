@@ -1,0 +1,30 @@
+// ADR 0056 R2a: the global allocator honours an alignment above malloc's 16 — alloc, realloc (the
+// block keeps its alignment and its bytes), alloc_zeroed, Global.allocate, a 4096-aligned block. The
+// free fns reach the `__logos_*` shims, whose default bodies are System's. Expected stdout is rustc 1.98.1's.
+package alloc_global_overaligned;
+use logos.std.fmt;
+use logos.lang.ptr;
+use logos.lang.alloc;
+
+fn main() {
+    unsafe {
+        let l = Layout::from_size_align(100, 64).unwrap();
+        let p = alloc(l);
+        *p.add(99) = 7;
+        println!("{}", (p as usize) % 64);
+        let q = realloc(p, l, 300);
+        println!("{} {}", (q as usize) % 64, *q.add(99));
+        dealloc(q, Layout::from_size_align(300, 64).unwrap());
+        let zl = Layout::from_size_align(40, 32).unwrap();
+        let z = alloc_zeroed(zl);
+        println!("{} {}", (z as usize) % 32, *z.add(39));
+        dealloc(z, zl);
+        let gl = Layout::from_size_align(8, 128).unwrap();
+        let g = Global.allocate(gl).unwrap();
+        println!("{} {}", (g.cast::<u8>().as_ptr() as usize) % 128, g.len());
+        Global.deallocate(g.cast::<u8>(), gl);
+        let s = alloc(Layout::from_size_align(4, 4096).unwrap());
+        println!("{}", (s as usize) % 4096);
+        dealloc(s, Layout::from_size_align(4, 4096).unwrap());
+    }
+}

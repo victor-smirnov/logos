@@ -1,0 +1,12 @@
+// ADR 0048 R25: an update on a tree sets its label; parent and child are its
+// structure, not columns a node owns. Refused by name.
+package test;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.std.wql.wql;
+use logos.std.wql.dml;
+use logos.mem.collections.vec;
+use logos.lang.result;
+container T { kind tree; entry { tag: u32 } }
+pub deem mv(t: &mut <typeof(T) as CtrFamily>::Handle) { update t e set parent = 0 where e.label > 3 }
+fn main() -> i32 { return 0i32; }

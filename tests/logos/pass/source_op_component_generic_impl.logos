@@ -1,0 +1,26 @@
+// ADR 0048 R19 (OQ57): an access operation on `c.N` over a trait-parameter column at a
+// GENERIC impl (`impl<K> OrderedMapSource<K, u64> for G<K>`): K is still a type variable, so
+// the column's arity is not judgeable at the impl and `key.0` is accepted (as the R18 estimate).
+package test;
+use logos.std.wql.source;      // trait OrderedMapSource
+use logos.mem.collections.vec;
+
+pub struct G<K> { pub xs: Vec<(K, u64)> }
+pub fn g_rows<K: Clone>(s: &G<K>) -> Vec<(K, u64)> {
+    return s.xs.clone();
+}
+pub fn g_at<K: Clone>(s: &G<K>, a: i64) -> Vec<(K, u64)> {
+    return s.xs.clone();
+}
+impl<K: Clone> OrderedMapSource<K, u64> for G<K> {
+    rel entry = g_rows;
+    op entry.key.0 eq = g_at;
+}
+
+fn main() -> i32 {
+    let mut xs: Vec<((i64, i64), u64)> = Vec::<((i64, i64), u64)>::new();
+    xs.push(((1i64, 2i64), 3u64));
+    let g: G<(i64, i64)> = G::<(i64, i64)> { xs: xs };
+    if g_at(&g, 1i64).len() != 1 { return 2i32; }
+    return 0i32;
+}

@@ -1,0 +1,1 @@
+invalid argument `sometimes` to `#[inline]`: expected `always` or `never` (E0535)

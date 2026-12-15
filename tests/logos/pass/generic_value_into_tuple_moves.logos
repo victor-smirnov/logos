@@ -1,0 +1,32 @@
+// A generic-typed value placed in a tuple literal moves into the tuple: `(v, id)`
+// for `v: V` (no Copy bound) drops `v` once — through the tuple, pushed into a
+// Vec, bound to a local, or passed on — never also at its own binding (it used to
+// be dropped twice: "free(): double free"). Counts from the Rust twin.
+package generic_value_into_tuple_moves;
+use logos.std.fmt;
+use logos.mem.string;
+use logos.mem.collections.vec;
+struct D { id: i64, log: *mut i64 }
+impl Drop for D { fn drop(self: &mut D) { unsafe { *self.log = *self.log + self.id; } } }
+fn put<V>(out: &mut Vec<(V, i64)>, v: V, id: i64) { out.push((v, id)); }
+fn put_let<V>(out: &mut Vec<(V, i64)>, v: V, id: i64) { let t: (V, i64) = (v, id); out.push(t); }
+fn only_let<V>(v: V, id: i64) -> i64 { let t = (v, id); return t.1; }
+fn sink<V>(t: (V, i64)) -> i64 { return t.1; }
+fn pass_on<V>(v: V, id: i64) -> i64 { let t = (v, id); return sink(t); }
+fn main() -> i32 {
+    let mut log: i64 = 0i64;
+    let lp: *mut i64 = &mut log;
+    {
+        let mut out: Vec<(D, i64)> = Vec::new();
+        put(&mut out, D { id: 1i64, log: lp }, 1i64);
+        put_let(&mut out, D { id: 10i64, log: lp }, 2i64);
+        println!("after push {} len {}", log, out.len());
+    }
+    println!("after vec {}", log);
+    let a = only_let(D { id: 100i64, log: lp }, 3i64);
+    let b = pass_on(D { id: 1000i64, log: lp }, 4i64);
+    let mut strs: Vec<(String, i64)> = Vec::new();
+    put(&mut strs, String::from("abc"), 5i64);
+    println!("{} {} {} {}", log, a, b, strs.len());
+    return 0i32;
+}

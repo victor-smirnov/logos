@@ -1,0 +1,8 @@
+written in the fork: 120000 -> 82500
+reverted: 120000
+written and reverted again, then reverted with no updates
+a write after the revert: 120001
+str values reverted: 1500
+created in the fork, reverted: empty, then 1
+the parent snapshot is untouched
+blocks: every live block is reachable, every counter matches

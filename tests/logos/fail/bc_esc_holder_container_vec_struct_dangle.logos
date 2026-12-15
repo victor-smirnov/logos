@@ -22,6 +22,6 @@ pub fn bad() -> Vec<H<'static>> {
 }
 
 fn main() -> i32 {
-    if bad().len() == 1i64 { return 0i32; }
+    if bad().len() == 1 { return 0i32; }
     return 1i32;
 }

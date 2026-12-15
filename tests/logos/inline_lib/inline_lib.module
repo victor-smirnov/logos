@@ -1,0 +1,3 @@
+module inline_lib
+version 0.1
+root tests/logos/inline_lib/

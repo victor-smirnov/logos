@@ -1,0 +1,277 @@
+// memoria_deem_tree_source — ADR 0048 R10: a Deem source over a tree. The rows
+// are the edges `(parent, child)` in BFS order (the child's label too, for a
+// labelled tree); the root is no child and no row. Data: a hand tree of seven
+// nodes, an empty tree, a root-only tree, and two 20000-node LCG trees (one
+// labelled) with a few nodes of fan-out 500, each before and after 200 leaf
+// inserts and removes, which shift the BFS ids. Expected text from an
+// independent model (sandbox/r10/tree_model.py: a pointer tree renumbered by
+// BFS after each edit, no bits, no rank or select), written before the source.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.mem.collections.vec;
+use logos.lang.option;
+use logos.lang.result;
+use logos.lang.arith;
+use logos.lang.panic;
+use logos.mem.string;
+use logos.std.io;
+use logos.std.fmt;
+
+pub container Shape {
+    kind tree;
+}
+
+pub container Tagged {
+    kind tree;
+    entry { tag: u32 }
+}
+
+pub deem t_all(t: Shape)                         { from t e select (e.parent, e.child) }
+pub deem t_ceq(t: Shape, k: i64)                 { from t e where e.child == k select (e.parent, e.child) }
+pub deem t_cge(t: Shape, k: i64)                 { from t e where e.child >= k select (e.parent, e.child) }
+pub deem t_cle(t: Shape, k: i64)                 { from t e where e.child <= k select (e.parent, e.child) }
+pub deem t_cin(t: Shape, a: i64, b: i64)         { from t e where e.child >= a && e.child <= b select (e.parent, e.child) }
+pub deem t_cgt(t: Shape, k: i64)                 { from t e where e.child > k select (e.parent, e.child) }
+pub deem t_peq(t: Shape, v: i64)                 { from t e where e.parent == v select (e.parent, e.child) }
+pub deem t_peqc(t: Shape, v: i64, c: i64)        { from t e where e.parent == v && e.child >= c select (e.parent, e.child) }
+pub deem t_fan(t: Shape, v: i64)                 { from t e where e.parent == v group by 0i64 aggregate n = count() select n }
+pub deem t_fanc(t: Shape, v: i64, c: i64)        { from t e where e.parent == v && e.child <= c group by 0i64 aggregate n = count() select n }
+pub deem t_cnt(t: Shape)                         { from t e group by 0i64 aggregate n = count() select n }
+pub deem t_cntin(t: Shape, a: i64, b: i64)       { from t e where e.child >= a && e.child <= b group by 0i64 aggregate n = count() select n }
+pub deem t_bypar(t: Shape)                       { from t e group by e.parent aggregate n = count() select (key, n) }
+
+pub deem l_all(t: Tagged)                        { from t e select (e.parent, e.child, e.label) }
+pub deem l_ceq(t: Tagged, k: i64)                { from t e where e.child == k select (e.parent, e.child, e.label) }
+pub deem l_cge(t: Tagged, k: i64)                { from t e where e.child >= k select (e.parent, e.child, e.label) }
+pub deem l_cle(t: Tagged, k: i64)                { from t e where e.child <= k select (e.parent, e.child, e.label) }
+pub deem l_cin(t: Tagged, a: i64, b: i64)        { from t e where e.child >= a && e.child <= b select (e.parent, e.child, e.label) }
+pub deem l_cgt(t: Tagged, k: i64)                { from t e where e.child > k select (e.parent, e.child, e.label) }
+pub deem l_peq(t: Tagged, v: i64)                { from t e where e.parent == v select (e.parent, e.child, e.label) }
+pub deem l_peqc(t: Tagged, v: i64, c: i64)       { from t e where e.parent == v && e.child >= c select (e.parent, e.child, e.label) }
+pub deem l_fan(t: Tagged, v: i64)                { from t e where e.parent == v group by 0i64 aggregate n = count() select n }
+pub deem l_fanc(t: Tagged, v: i64, c: i64)       { from t e where e.parent == v && e.child <= c group by 0i64 aggregate n = count() select n }
+pub deem l_cnt(t: Tagged)                        { from t e group by 0i64 aggregate n = count() select n }
+pub deem l_cntin(t: Tagged, a: i64, b: i64)      { from t e where e.child >= a && e.child <= b group by 0i64 aggregate n = count() select n }
+pub deem l_bypar(t: Tagged)                      { from t e group by e.parent aggregate n = count() select (key, n) }
+pub deem l_lab(t: Tagged)                        { from t e where e.label < 100u32 select (e.parent, e.child, e.label) }
+
+struct Lcg { s: u64 }
+impl Lcg {
+    fn next(self: &mut Lcg) -> u64 {
+        self.s = wrapping_add::<u64>(wrapping_mul::<u64>(self.s, 6364136223846793005u64), 1442695040888963407u64);
+        return self.s >> 33u64;
+    }
+}
+
+fn rows<T, E>(r: Result<Vec<T>, E>) -> Vec<T> {
+    return match r { Result::Ok(v) => v, Result::Err(_e) => { panic("deem query failed"); } };
+}
+
+fn one(v: &Vec<i64>) -> String {
+    if v.len() == 0 { return String::from("none"); }
+    if v.len() != 1 { panic("a constant-key count gave more than one row"); }
+    return format!("{}", v.get(0usize));
+}
+
+fn cs(v: &Vec<(i64, i64)>, n: i64) -> String {
+    let mut acc: i64 = 0i64;
+    let mut i: usize = 0usize;
+    while i < v.len() { let r: (i64, i64) = v.get(i); acc = acc + r.0 * n + r.1; i = i + 1usize; }
+    return format!("{} {}", v.len(), acc);
+}
+
+fn csl(v: &Vec<(i64, i64, u32)>, n: i64) -> String {
+    let mut acc: i64 = 0i64;
+    let mut la: i64 = 0i64;
+    let mut i: usize = 0usize;
+    while i < v.len() { let r: (i64, i64, u32) = v.get(i); acc = acc + r.0 * n + r.1; la = la + (r.2 as i64); i = i + 1usize; }
+    return format!("{} {} {}", v.len(), acc, la);
+}
+
+fn groups(g: &Vec<(i64, i64)>) -> String {
+    let mut acc: i64 = 0i64;
+    let mut i: usize = 0usize;
+    while i < g.len() { let e: (i64, i64) = g.get(i); acc = acc + e.0 * 1000003i64 + e.1; i = i + 1usize; }
+    return format!("{} {}", g.len(), acc);
+}
+
+fn fan_of(x: u64) -> u64 {
+    if (x >> 10u64) % 997u64 == 0u64 { return 500u64; }
+    return x % 9u64;
+}
+
+fn report_s(tag: &str, t: &<typeof(Shape) as CtrFamily>::Handle) {
+    let n: i64 = t.nodes() as i64;
+    let mut wide: i64 = 0i64;
+    let mut v: i64 = 0i64;
+    let mut found: bool = false;
+    while !found && v < n { if t.child_count(v as u64) >= 100u64 { wide = v; found = true; } v = v + 1i64; }
+    let wcc: i64 = if n > 0i64 { t.child_count(wide as u64) as i64 } else { 0i64 };
+    let wfc: i64 = if n > 0i64 { match t.first_child(wide as u64) { Option::Some(c) => c as i64, Option::None => 0i64 } } else { 0i64 };
+    let wf: i64 = wfc + wcc / 2i64;
+    println!("{} nodes {} wide {}", tag, n, wide);
+    println!("{} all: {}", tag, cs(&rows(t_all(t)), n));
+    let ks: [i64; 4] = [0i64, 1i64, n - 1i64, n];
+    let mut i: usize = 0usize;
+    while i < 4usize { println!("{} child== {}: {}", tag, ks[i], cs(&rows(t_ceq(t, ks[i])), n)); i = i + 1usize; }
+    println!("{} child>= {}: {}", tag, n / 2i64, cs(&rows(t_cge(t, n / 2i64)), n));
+    println!("{} child<= {}: {}", tag, n / 3i64, cs(&rows(t_cle(t, n / 3i64)), n));
+    println!("{} child in {}..{}: {}", tag, n / 3i64, 2i64 * n / 3i64, cs(&rows(t_cin(t, n / 3i64, 2i64 * n / 3i64)), n));
+    println!("{} child> {}: {}", tag, n / 2i64, cs(&rows(t_cgt(t, n / 2i64)), n));
+    let ps: [i64; 5] = [-1i64, 0i64, wide, n - 1i64, n];
+    i = 0usize;
+    while i < 5usize { println!("{} parent== {}: {}", tag, ps[i], cs(&rows(t_peq(t, ps[i])), n)); i = i + 1usize; }
+    println!("{} parent== {} child>= {}: {}", tag, wide, wf, cs(&rows(t_peqc(t, wide, wf)), n));
+    let fs: [i64; 3] = [0i64, wide, n - 1i64];
+    i = 0usize;
+    while i < 3usize { println!("{} fanout {}: {}", tag, fs[i], one(&rows(t_fan(t, fs[i])))); i = i + 1usize; }
+    println!("{} fanout {} child<= {}: {}", tag, wide, wf, one(&rows(t_fanc(t, wide, wf))));
+    println!("{} count all: {}", tag, one(&rows(t_cnt(t))));
+    println!("{} count child in {}..{}: {}", tag, n / 3i64, 2i64 * n / 3i64, one(&rows(t_cntin(t, n / 3i64, 2i64 * n / 3i64))));
+    println!("{} by parent: {}", tag, groups(&rows(t_bypar(t))));
+}
+
+fn report_l(tag: &str, t: &<typeof(Tagged) as CtrFamily>::Handle) {
+    let n: i64 = t.nodes() as i64;
+    let mut wide: i64 = 0i64;
+    let mut v: i64 = 0i64;
+    let mut found: bool = false;
+    while !found && v < n { if t.child_count(v as u64) >= 100u64 { wide = v; found = true; } v = v + 1i64; }
+    let wcc: i64 = if n > 0i64 { t.child_count(wide as u64) as i64 } else { 0i64 };
+    let wfc: i64 = if n > 0i64 { match t.first_child(wide as u64) { Option::Some(c) => c as i64, Option::None => 0i64 } } else { 0i64 };
+    let wf: i64 = wfc + wcc / 2i64;
+    println!("{} nodes {} wide {}", tag, n, wide);
+    println!("{} all: {}", tag, csl(&rows(l_all(t)), n));
+    let ks: [i64; 4] = [0i64, 1i64, n - 1i64, n];
+    let mut i: usize = 0usize;
+    while i < 4usize { println!("{} child== {}: {}", tag, ks[i], csl(&rows(l_ceq(t, ks[i])), n)); i = i + 1usize; }
+    println!("{} child>= {}: {}", tag, n / 2i64, csl(&rows(l_cge(t, n / 2i64)), n));
+    println!("{} child<= {}: {}", tag, n / 3i64, csl(&rows(l_cle(t, n / 3i64)), n));
+    println!("{} child in {}..{}: {}", tag, n / 3i64, 2i64 * n / 3i64, csl(&rows(l_cin(t, n / 3i64, 2i64 * n / 3i64)), n));
+    println!("{} child> {}: {}", tag, n / 2i64, csl(&rows(l_cgt(t, n / 2i64)), n));
+    let ps: [i64; 5] = [-1i64, 0i64, wide, n - 1i64, n];
+    i = 0usize;
+    while i < 5usize { println!("{} parent== {}: {}", tag, ps[i], csl(&rows(l_peq(t, ps[i])), n)); i = i + 1usize; }
+    println!("{} parent== {} child>= {}: {}", tag, wide, wf, csl(&rows(l_peqc(t, wide, wf)), n));
+    let fs: [i64; 3] = [0i64, wide, n - 1i64];
+    i = 0usize;
+    while i < 3usize { println!("{} fanout {}: {}", tag, fs[i], one(&rows(l_fan(t, fs[i])))); i = i + 1usize; }
+    println!("{} fanout {} child<= {}: {}", tag, wide, wf, one(&rows(l_fanc(t, wide, wf))));
+    println!("{} count all: {}", tag, one(&rows(l_cnt(t))));
+    println!("{} count child in {}..{}: {}", tag, n / 3i64, 2i64 * n / 3i64, one(&rows(l_cntin(t, n / 3i64, 2i64 * n / 3i64))));
+    println!("{} by parent: {}", tag, groups(&rows(l_bypar(t))));
+    println!("{} label< 100: {}", tag, csl(&rows(l_lab(t)), n));
+}
+
+/// BFS bulk load: node i gets `fan_of` children, cut at `n` nodes; a node that
+/// is last in the queue gets at least one child while the tree is short.
+fn bulk_s(r: &mut Lcg, c: &mut <typeof(Shape) as CtrFamily>::Handle, n: u64) {
+    let mut total: u64 = 1u64;
+    let mut i: u64 = 0u64;
+    while i < total {
+        let mut d: u64 = fan_of(r.next());
+        if d == 0u64 && i + 1u64 == total && total < n { d = 1u64; }
+        if total + d > n { d = n - total; }
+        c.append_node(d).unwrap();
+        total = total + d;
+        i = i + 1u64;
+    }
+}
+
+fn bulk_l(r: &mut Lcg, c: &mut <typeof(Tagged) as CtrFamily>::Handle, n: u64) {
+    let mut labs: Vec<u32> = Vec::<u32>::new();
+    labs.push((r.next() % 1000u64) as u32);
+    let mut total: u64 = 1u64;
+    let mut i: u64 = 0u64;
+    while i < total {
+        let mut d: u64 = fan_of(r.next());
+        if d == 0u64 && i + 1u64 == total && total < n { d = 1u64; }
+        if total + d > n { d = n - total; }
+        let mut k: u64 = 0u64;
+        while k < d { labs.push((r.next() % 1000u64) as u32); k = k + 1u64; }
+        c.append_node(d, labs.get(i as usize)).unwrap();
+        total = total + d;
+        i = i + 1u64;
+    }
+}
+
+fn edit_s(r: &mut Lcg, c: &mut <typeof(Shape) as CtrFamily>::Handle) {
+    let mut k: u64 = 0u64;
+    while k < 200u64 {
+        let n: u64 = c.nodes();
+        let x: u64 = r.next();
+        let v: u64 = x % n;
+        if x % 3u64 == 0u64 && n > 1u64 && c.is_leaf(v) {
+            c.remove_leaf(v).unwrap();
+        } else {
+            let i: u64 = (x >> 8u64) % (c.child_count(v) + 1u64);
+            c.insert_leaf(v, i).unwrap();
+        }
+        k = k + 1u64;
+    }
+}
+
+fn edit_l(r: &mut Lcg, c: &mut <typeof(Tagged) as CtrFamily>::Handle) {
+    let mut k: u64 = 0u64;
+    while k < 200u64 {
+        let n: u64 = c.nodes();
+        let x: u64 = r.next();
+        let v: u64 = x % n;
+        if x % 3u64 == 0u64 && n > 1u64 && c.is_leaf(v) {
+            c.remove_leaf(v).unwrap();
+        } else {
+            let i: u64 = (x >> 8u64) % (c.child_count(v) + 1u64);
+            let l: u32 = (r.next() % 1000u64) as u32;
+            c.insert_leaf(v, i, l).unwrap();
+        }
+        k = k + 1u64;
+    }
+}
+
+fn main() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let degs: [u64; 7] = [3u64, 2u64, 0u64, 1u64, 0u64, 0u64, 0u64];
+    {
+        let mut h = create_ctr::<typeof(Shape)>(&snap, 1u64).unwrap();
+        let mut i: usize = 0usize;
+        while i < 7usize { h.append_node(degs[i]).unwrap(); i = i + 1usize; }
+        report_s("hand", &h);
+    }
+    {
+        let mut h = create_ctr::<typeof(Tagged)>(&snap, 2u64).unwrap();
+        let mut i: usize = 0usize;
+        while i < 7usize { h.append_node(degs[i], 10u32 + (i as u32)).unwrap(); i = i + 1usize; }
+        report_l("hand-l", &h);
+    }
+    {
+        let e = create_ctr::<typeof(Shape)>(&snap, 3u64).unwrap();
+        report_s("empty", &e);
+        let mut o = create_ctr::<typeof(Shape)>(&snap, 4u64).unwrap();
+        o.append_node(0u64).unwrap();
+        report_s("one", &o);
+    }
+    {
+        let mut r: Lcg = Lcg { s: 31u64 };
+        let mut c = create_ctr::<typeof(Shape)>(&snap, 5u64).unwrap();
+        bulk_s(&mut r, &mut c, 20000u64);
+        report_s("big", &c);
+        edit_s(&mut r, &mut c);
+        report_s("big-e", &c);
+    }
+    {
+        let mut r: Lcg = Lcg { s: 37u64 };
+        let mut c = create_ctr::<typeof(Tagged)>(&snap, 6u64).unwrap();
+        bulk_l(&mut r, &mut c, 20000u64);
+        report_l("lab", &c);
+        edit_l(&mut r, &mut c);
+        report_l("lab-e", &c);
+    }
+    return 0i32;
+}

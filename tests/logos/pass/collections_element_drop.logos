@@ -14,20 +14,20 @@ fn main() -> i32 {
         m.insert(1i64, String::from("alpha"));
         m.insert(2i64, String::from("beta is a longer string"));
         m.insert(3i64, String::from("gamma"));
-        if m.len() != 3i64 { return 1i32; }
+        if m.len() != 3 { return 1i32; }
         m.clear();                       // drops the 3 stored Strings
-        if m.len() != 0i64 { return 2i32; }
+        if m.len() != 0 { return 2i32; }
         m.insert(9i64, String::from("after clear"));   // reuse, then auto-drop
 
         let mut d: VecDeque<String> = vecdeque_new::<String>();
         d.push_back(String::from("b1"));
         d.push_front(String::from("f0 longer string here"));
         d.push_back(String::from("b2"));
-        if d.len() != 3i64 { return 3i32; }
+        if d.len() != 3 { return 3i32; }
 
         let mut s: HashSet<i64> = hashset_new::<i64>();
         s.insert(10i64); s.insert(20i64); s.insert(10i64);
-        if s.len() != 2i64 { return 4i32; }
+        if s.len() != 2 { return 4i32; }
         // all three containers auto-drop here, freeing every element buffer
     }
     return 42i32;

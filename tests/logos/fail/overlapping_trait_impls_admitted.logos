@@ -1,4 +1,5 @@
 // Closed squeue overlapping_trait_impls_admitted (#516): one overlap pass over the impl table after collection refuses a blanket and a specific impl that both apply (E0119), ADR 0030 S9 row 6.
+// ADR 0061: the specific impl specializes the blanket, whose `say` is not `default`: E0520.
 package overlapping_trait_impls_admitted;
 
 trait Speak {

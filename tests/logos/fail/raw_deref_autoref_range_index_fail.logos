@@ -1,0 +1,8 @@
+// dangerous_implicit_autorefs over a range index: `(*p)[1..]` with `p: *const [i64]` is `Index::index(&*p, 1..)`.
+// rustc 1.98.1 --edition 2021: error.
+package raw_deref_autoref_range_index_fail;
+fn f(p: *const [i64]) -> usize { unsafe { let r: &[i64] = &(*p)[1..]; r.len() } }
+fn main() -> i32 {
+    let a: [i64; 3] = [7, 2, 3];
+    return f(&a) as i32;
+}

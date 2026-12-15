@@ -1,0 +1,21 @@
+// An impl's return may spell a generic associated type's projection elided, with `'_`, as the projection, or with
+// a named lifetime: each is the trait's `Self::Batch<'_>` / `Self::View<'s>` (rustc accepts all; exit 124).
+package gat_impl_return_spellings_match_projection;
+trait BatchStream { type Batch<'a> where Self: 'a; fn next(self: &mut Self) -> Option<Self::Batch<'_>>; }
+trait Peek { type View<'a> where Self: 'a; fn peek<'s>(&'s self) -> Self::View<'s>; }
+struct A { v: Vec<i64> }
+struct B { v: Vec<i64> }
+struct C { v: Vec<i64> }
+impl BatchStream for A { type Batch<'a> = &'a [i64] where Self: 'a; fn next(self: &mut Self) -> Option<&[i64]> { return Some(&self.v[..]); } }
+impl BatchStream for B { type Batch<'a> = &'a [i64] where Self: 'a; fn next(self: &mut Self) -> Option<&'_ [i64]> { return Some(&self.v[1..]); } }
+impl BatchStream for C { type Batch<'a> = &'a [i64] where Self: 'a; fn next(self: &mut Self) -> Option<Self::Batch<'_>> { return Some(&self.v[2..]); } }
+impl Peek for A { type View<'a> = &'a i64 where Self: 'a; fn peek<'s>(&'s self) -> &'s i64 { return &self.v[0]; } }
+impl Peek for B { type View<'a> = &'a i64 where Self: 'a; fn peek(&self) -> &i64 { return &self.v[1]; } }
+fn main() -> i32 {
+    let mut a = A { v: vec![1i64, 2, 3] };
+    let mut b = B { v: vec![1i64, 2, 3] };
+    let mut c = C { v: vec![1i64, 2, 3] };
+    let n = a.next().unwrap().len() * 100 + b.next().unwrap().len() * 10 + c.next().unwrap().len();
+    let p = *a.peek() + *b.peek();
+    return (n as i64 % 200 + p) as i32;
+}

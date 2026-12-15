@@ -1,0 +1,20 @@
+exit: 0
+stdout:
+drop 1
+drop 10
+a 1
+drop 2
+drop 20
+b 2
+drop 6
+drop 30
+c 6
+drop 7
+drop 41
+drop 40
+d 7
+drop 61
+drop 51
+drop 62
+drop 52
+end

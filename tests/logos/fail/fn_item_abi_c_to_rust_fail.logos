@@ -1,0 +1,7 @@
+// An `extern "C"` fn item is no Rust-ABI fn pointer (rustc E0308).
+package fn_item_abi_c_to_rust_fail;
+extern "C" fn f(a: i64) -> i64 { return a; }
+fn main() -> i32 {
+    let p: fn(i64) -> i64 = f;
+    return 0;
+}

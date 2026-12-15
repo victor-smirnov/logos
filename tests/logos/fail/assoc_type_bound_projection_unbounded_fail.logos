@@ -1,0 +1,6 @@
+// A projection bound to an associated type needs the bound stated for it, in the impl's where clause (rustc E0277).
+package assoc_type_bound_projection_unbounded_fail;
+trait Container { type Item: Clone; fn n(&self) -> i32; }
+struct B<I> { it: I }
+impl<I: Iterator> Container for B<I> { type Item = I::Item; fn n(&self) -> i32 { return 2; } }
+fn main() -> i32 { return 0; }

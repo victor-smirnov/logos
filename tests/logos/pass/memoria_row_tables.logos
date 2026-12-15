@@ -1,0 +1,362 @@
+// row_tables — ADR 0027 S6/S7: the clustered table and the heap table, library
+// wrappers over a Writ-valued map (D1, D8). Checks:
+//   * a clustered table over a `value unbounded` map keyed by i64: rows in, rows
+//     out by key, as owned RowBufs; replace, remove, len; a row far past a leaf;
+//   * the INSERT gate: a value outside its column's type, a null in a
+//     non-nullable column, a column the table never allocated, an object that is
+//     not a row: each refused, the table unchanged;
+//   * the schema: decoded once per wrapper (the same TableMetaRef), a column
+//     added or dropped writes it back and the next read is the new schema; a row
+//     written before the change still reads;
+//   * a clustered table keyed by `str`;
+//   * a heap table over a bounded map: OIDs from 1, monotone; emptying the table
+//     does not restart them; a row over the frame limit is refused and takes no
+//     OID; a fork's OIDs leave its parent's alone; another wrapper of the
+//     committed snapshot reads the same next OID;
+//   * opening: a table of the other kind, a container with no schema, a table
+//     made over a non-empty container: refused.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.lcm.canon.rowtable;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.writ.table;
+use logos.lang.writ.objdata;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.row;
+use logos.lang.writ.wstring;
+use logos.lang.writ.array;
+use logos.mem.sync;
+use logos.mem.string;
+use logos.lang.str;
+use logos.lang.option;
+use logos.lang.result;
+use logos.mem.collections.vec;
+use logos.std.io;
+use logos.std.fmt;
+
+container Orders { kind ordered_map; entry { key: i64, val: WritObjectData } value unbounded; measure max(key); }
+container Names { kind ordered_map; entry { key: str, val: WritObjectData } value unbounded; measure max(key); }
+container People { kind ordered_map; entry { key: u64, val: WritObjectData } measure max(key); }
+
+type OrdersH = <typeof(Orders) as CtrFamily>::Handle;
+type NamesH = <typeof(Names) as CtrFamily>::Handle;
+type PeopleH = <typeof(People) as CtrFamily>::Handle;
+
+fn need(o: Option<Rc<dyn Snapshot>>) -> Rc<dyn Snapshot> {
+    return match o {
+        Option::Some(s) => s,
+        Option::None => { panic("row_tables: snapshot not found") }
+    };
+}
+
+fn ser(v: WAny) -> WritObjectData {
+    return match wod_serialize(v) {
+        Result::Ok(d) => d,
+        Result::Err(_) => { panic("row_tables: serialize") }
+    };
+}
+
+// The row of key k: id (col 0) = k, name (col 1) = "n<k>" padded to `pad`
+// bytes, qty (col 2) = k * 7 - 3 unless k % 5 == 0 (absent).
+fn order_row(k: i64, pad: usize) -> WritObjectData {
+    let w: Writ = writ_new(4096i64 + pad as i64);
+    let mut b: WRowBuilder = w.row_builder(3i64);
+    b.set(0i64, k);
+    let mut n: String = String::new();
+    n.push_str("n");
+    n.push_i64(k);
+    while n.len() < pad { n.push_str("x"); }
+    b.set(1i64, n.as_str());
+    if k % 5i64 != 0i64 { b.set(2i64, k * 7i64 - 3i64); }
+    let r: &mut WRow = w.row_finish(&b);
+    return ser(WAny::from(&*r));
+}
+
+fn order_ok(r: &RowBuf, k: i64, pad: usize) -> bool {
+    if r.get(0i64).as_i64() != k { return false; }
+    let s: &str = r.get(1i64).as_wstr();
+    if s.len() < pad { return false; }
+    let mut n: String = String::new();
+    n.push_str("n");
+    n.push_i64(k);
+    if !s.starts_with(n.as_str()) { return false; }
+    if k % 5i64 == 0i64 { return !r.contains(2i64); }
+    return r.contains(2i64) && r.get(2i64).as_i64() == k * 7i64 - 3i64;
+}
+
+fn got(o: Option<RowBuf>) -> RowBuf {
+    return match o {
+        Option::Some(r) => r,
+        Option::None => { panic("row_tables: row missing") }
+    };
+}
+
+fn order_meta() -> TableMetadata {
+    let mut t: TableMetadata = TableMetadata::new(TableKind::Clustered);
+    let _ = t.add_column("id", ColType::Int, false);
+    let _ = t.add_column("name", ColType::String, false);
+    let _ = t.add_column("qty", ColType::Int, true);
+    return t;
+}
+
+fn refused<T>(r: Result<T, TableError>) -> bool {
+    return match r { Result::Ok(_) => false, Result::Err(_) => true };
+}
+
+fn clustered(st: &mut Arc<MemoryStore>) -> i32 {
+    let s: Rc<dyn Snapshot> = store_fork_rc(st);
+    let meta: TableMetadata = order_meta();
+    let mut t: ClusteredTable<i64, OrdersH> = match clustered_new::<i64, OrdersH>(create_ctr::<typeof(Orders)>(&s, 1u64).unwrap(), &meta) {
+        Result::Ok(t) => t,
+        Result::Err(_) => { return 10i32; }
+    };
+    // keys scrambled, negative ones included
+    let mut i: i64 = 0i64;
+    while i < 60i64 {
+        let k: i64 = ((i * 37i64) % 60i64) - 20i64;
+        if refused(t.insert(k, &order_row(k, 0))) { return 11i32; }
+        i = i + 1i64;
+    }
+    if t.len() != 60u64 { return 12i32; }
+    i = -20i64;
+    while i < 40i64 {
+        if !order_ok(&got(t.get(i)), i, 0) { return 13i32; }
+        i = i + 1i64;
+    }
+    if t.get(40i64).is_some() || t.contains(-21i64) { return 14i32; }
+    // a row far past a leaf, then replaced by a small one
+    if refused(t.insert(7i64, &order_row(7i64, 50000))) { return 15i32; }
+    if !order_ok(&got(t.get(7i64)), 7i64, 50000) { return 16i32; }
+    if !order_ok(&got(t.get(8i64)), 8i64, 0) { return 17i32; }
+    if refused(t.insert(7i64, &order_row(7i64, 0))) { return 18i32; }
+    if !order_ok(&got(t.get(7i64)), 7i64, 0) || t.len() != 60u64 { return 19i32; }
+
+    // the INSERT gate
+    {
+        let w: Writ = writ_new(4096i64);
+        let mut b: WRowBuilder = w.row_builder(3i64);
+        b.set(0i64, 3i64);
+        b.set(1i64, 2.5f64);                     // a float in a string column
+        let r: &mut WRow = w.row_finish(&b);
+        if !refused(t.insert(3i64, &ser(WAny::from(&*r)))) { return 20i32; }
+    }
+    {
+        let w: Writ = writ_new(4096i64);
+        let mut b: WRowBuilder = w.row_builder(3i64);
+        b.set(0i64, 3i64);
+        b.set(1i64, WAny::null());               // a null in a non-nullable column
+        let r: &mut WRow = w.row_finish(&b);
+        if !refused(t.insert(3i64, &ser(WAny::from(&*r)))) { return 21i32; }
+    }
+    {
+        let w: Writ = writ_new(4096i64);
+        let mut b: WRowBuilder = w.row_builder(6i64);
+        b.set(0i64, 3i64);
+        b.set(1i64, "x");
+        b.set(5i64, 1i64);                       // a column never allocated
+        let r: &mut WRow = w.row_finish(&b);
+        if !refused(t.insert(3i64, &ser(WAny::from(&*r)))) { return 22i32; }
+    }
+    {
+        let w: Writ = writ_new(256i64);
+        let a: &mut WArray<WAny> = w.array(2i64);
+        if !refused(t.insert(3i64, &ser(WAny::from(&*a)))) { return 23i32; }
+    }
+    if !order_ok(&got(t.get(3i64)), 3i64, 0) || t.len() != 60u64 { return 24i32; }
+
+    // the schema: decoded once, written back by a change
+    let m1: TableMetaRef = t.meta();
+    if !m1.same(&t.meta()) || m1.get().id_span() != 3i64 { return 30i32; }
+    let c: i64 = match t.add_column("note", ColType::String, true) { Result::Ok(c) => c, Result::Err(_) => { return 31i32; } };
+    if c != 3i64 { return 32i32; }
+    let m2: TableMetaRef = t.meta();
+    if m2.same(&m1) || m2.get().id_span() != 4i64 || m1.get().id_span() != 3i64 { return 33i32; }
+    {
+        let w: Writ = writ_new(4096i64);
+        let mut b: WRowBuilder = w.row_builder(4i64);
+        b.set(0i64, 100i64);
+        b.set(1i64, "late");
+        b.set(3i64, "with a note");
+        let r: &mut WRow = w.row_finish(&b);
+        if refused(t.insert(100i64, &ser(WAny::from(&*r)))) { return 34i32; }
+    }
+    if !str_eq(got(t.get(100i64)).get(3i64).as_wstr(), "with a note") { return 35i32; }
+    if !order_ok(&got(t.get(9i64)), 9i64, 0) { return 36i32; }
+    // a dropped column's values are no longer checked: a float under `qty`
+    if refused(t.drop_column(2i64)) { return 37i32; }
+    {
+        let w: Writ = writ_new(4096i64);
+        let mut b: WRowBuilder = w.row_builder(3i64);
+        b.set(0i64, 101i64);
+        b.set(1i64, "stale");
+        b.set(2i64, 1.5f64);
+        let r: &mut WRow = w.row_finish(&b);
+        if refused(t.insert(101i64, &ser(WAny::from(&*r)))) { return 38i32; }
+    }
+    if t.meta().get().id_of("qty").is_some() { return 39i32; }
+
+    // remove
+    if !t.remove(-20i64).unwrap() || t.remove(-20i64).unwrap() || t.contains(-20i64) || t.len() != 61u64 { return 40i32; }
+
+    // a clustered schema does not make a heap table; a table is made over an
+    // empty container; a container with no schema does not open
+    // the table's handle is the container's one writer (ADR 0042 E4): it goes
+    // before the container is opened again
+    let tm: TableMetaRef = t.meta();
+    drop(t);
+    if !refused(heap_new::<PeopleH>(create_ctr::<typeof(People)>(&s, 2u64).unwrap(), &meta)) { return 41i32; }
+    if !refused(clustered_new::<i64, OrdersH>(open_ctr::<typeof(Orders)>(&s, 1u64).unwrap(), &meta)) { return 42i32; }
+    {
+        let _h = create_ctr::<typeof(Orders)>(&s, 3u64).unwrap();
+    }
+    if !refused(clustered_open::<i64, OrdersH>(open_ctr::<typeof(Orders)>(&s, 3u64).unwrap())) { return 43i32; }
+    // reopened through the same wrapper: the same cached schema
+    let t2: ClusteredTable<i64, OrdersH> = match clustered_open::<i64, OrdersH>(open_ctr::<typeof(Orders)>(&s, 1u64).unwrap()) {
+        Result::Ok(t) => t,
+        Result::Err(_) => { return 44i32; }
+    };
+    if !t2.meta().same(&tm) || !order_ok(&got(t2.get(11i64)), 11i64, 0) { return 45i32; }
+
+    // a `str` key
+    let mut nm: TableMetadata = TableMetadata::new(TableKind::Clustered);
+    let _ = nm.add_column("v", ColType::Int, false);
+    let mut tn: ClusteredTable<String, NamesH> = match clustered_new::<String, NamesH>(create_ctr::<typeof(Names)>(&s, 4u64).unwrap(), &nm) {
+        Result::Ok(t) => t,
+        Result::Err(_) => { return 50i32; }
+    };
+    i = 0i64;
+    while i < 40i64 {
+        let mut k: String = String::new();
+        k.push_str("key-");
+        k.push_i64((i * 13i64) % 40i64);
+        let w: Writ = writ_new(1024i64);
+        let mut b: WRowBuilder = w.row_builder(1i64);
+        b.set(0i64, (i * 13i64) % 40i64);
+        let r: &mut WRow = w.row_finish(&b);
+        if refused(tn.insert(k, &ser(WAny::from(&*r)))) { return 51i32; }
+        i = i + 1i64;
+    }
+    i = 0i64;
+    while i < 40i64 {
+        let mut k: String = String::new();
+        k.push_str("key-");
+        k.push_i64(i);
+        if got(tn.get(k)).get(0i64).as_i64() != i { return 52i32; }
+        i = i + 1i64;
+    }
+    if tn.len() != 40u64 { return 53i32; }
+    println("clustered: rows by key, the insert gate, the schema decoded once and written back, a str key");
+    return 0i32;
+}
+
+fn person(oid_hint: u64, big: usize) -> WritObjectData {
+    let w: Writ = writ_new(4096i64 + big as i64);
+    let mut b: WRowBuilder = w.row_builder(2i64);
+    let mut n: String = String::new();
+    n.push_str("p");
+    n.push_i64(oid_hint as i64);
+    while n.len() < big { n.push_str("y"); }
+    b.set(0i64, n.as_str());
+    b.set(1i64, (oid_hint as i64) * 3i64);
+    let r: &mut WRow = w.row_finish(&b);
+    return ser(WAny::from(&*r));
+}
+
+fn person_ok(r: &RowBuf, oid: u64) -> bool {
+    let mut n: String = String::new();
+    n.push_str("p");
+    n.push_i64(oid as i64);
+    return str_eq(r.get(0i64).as_wstr(), n.as_str()) && r.get(1i64).as_i64() == (oid as i64) * 3i64;
+}
+
+fn heap_meta() -> TableMetadata {
+    let mut t: TableMetadata = TableMetadata::new(TableKind::Heap);
+    let _ = t.add_column("name", ColType::String, false);
+    let _ = t.add_column("score", ColType::Int, false);
+    return t;
+}
+
+fn heap(st: &mut Arc<MemoryStore>) -> i32 {
+    let s: Rc<dyn Snapshot> = store_fork_rc(st);
+    let mut t: HeapTable<PeopleH> = match heap_new::<PeopleH>(create_ctr::<typeof(People)>(&s, 1u64).unwrap(), &heap_meta()) {
+        Result::Ok(t) => t,
+        Result::Err(_) => { return 60i32; }
+    };
+    let mut i: u64 = 1u64;
+    while i <= 30u64 {
+        let o: u64 = match t.insert(&person(i, 0)) { Result::Ok(o) => o, Result::Err(_) => { return 61i32; } };
+        if o != i { return 62i32; }
+        i = i + 1u64;
+    }
+    i = 1u64;
+    while i <= 30u64 { if !person_ok(&got(t.get(i)), i) { return 63i32; } i = i + 1u64; }
+    // a row over the bounded map's frame limit: refused, no OID taken
+    if !refused(t.insert(&person(31u64, 200000))) { return 64i32; }
+    // a row the schema refuses: no OID taken
+    {
+        let w: Writ = writ_new(1024i64);
+        let mut b: WRowBuilder = w.row_builder(2i64);
+        b.set(0i64, 5i64);
+        b.set(1i64, 5i64);
+        let r: &mut WRow = w.row_finish(&b);
+        if !refused(t.insert(&ser(WAny::from(&*r)))) { return 65i32; }
+    }
+    // update in place, and not at an OID with no row
+    if refused(t.update(4u64, &person(4u64, 0))) { return 66i32; }
+    if !refused(t.update(99u64, &person(99u64, 0))) { return 67i32; }
+    // emptying does not restart the OIDs
+    i = 1u64;
+    while i <= 30u64 { if !t.remove(i).unwrap() { return 68i32; } i = i + 1u64; }
+    if t.len() != 0u64 { return 69i32; }
+    match t.insert(&person(31u64, 0)) { Result::Ok(o) => { if o != 31u64 { return 70i32; } } Result::Err(_) => { return 71i32; } }
+    if !person_ok(&got(t.get(31u64)), 31u64) { return 72i32; }
+    s.commit().unwrap();
+    let v1: u64 = s.snapshot_id();
+
+    // a fork takes its own OIDs; the parent keeps its rows and its next OID
+    {
+        let f: Rc<dyn Snapshot> = need(store_fork_from(st, v1));
+        let mut tf: HeapTable<PeopleH> = match heap_open::<PeopleH>(open_ctr::<typeof(People)>(&f, 1u64).unwrap()) {
+            Result::Ok(t) => t,
+            Result::Err(_) => { return 73i32; }
+        };
+        match tf.insert(&person(32u64, 0)) { Result::Ok(o) => { if o != 32u64 { return 74i32; } } Result::Err(_) => { return 75i32; } }
+        match tf.insert(&person(33u64, 0)) { Result::Ok(o) => { if o != 33u64 { return 76i32; } } Result::Err(_) => { return 77i32; } }
+        if tf.len() != 3u64 { return 78i32; }
+    }
+    if t.len() != 1u64 || t.contains(32u64) { return 79i32; }
+    // another wrapper of the committed snapshot reads the same schema and next OID
+    {
+        let r: Rc<dyn Snapshot> = need(store_find(st, v1));
+        let tr: HeapTable<PeopleH> = match heap_open::<PeopleH>(open_ctr::<typeof(People)>(&r, 1u64).unwrap()) {
+            Result::Ok(t) => t,
+            Result::Err(_) => { return 80i32; }
+        };
+        if tr.meta().same(&t.meta()) { return 81i32; }
+        if tr.meta().get().id_span() != 2i64 || !person_ok(&got(tr.get(31u64)), 31u64) { return 82i32; }
+        if !refused(clustered_open::<u64, PeopleH>(open_ctr::<typeof(People)>(&r, 1u64).unwrap())) { return 83i32; }
+    }
+    println("heap: OIDs from 1, monotone through emptying, none taken by a refused row, a fork's own, the next OID read by another wrapper");
+    return 0i32;
+}
+
+fn run_all() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let c: i32 = clustered(&mut st);
+    if c != 0i32 { return c; }
+    return heap(&mut st);
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 { return 0i32; }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL row_tables: diagnostic code ");
+    msg.push_i64(code as i64);
+    println(msg.as_str());
+    return 1i32;
+}

@@ -1,0 +1,6 @@
+exit: 0
+stdout:
+cross rows 10
+own rows 10
+self rows 10
+self y rows 10

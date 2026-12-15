@@ -63,60 +63,60 @@ pub deem mj_top(a: &<typeof(Map::<u64, u64>) as CtrFamily>::Handle, b: &<typeof(
 
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let snap: Arc<dyn Snapshot> = store_fork_arc(&mut store);
-    let mut la = create_ctr::<typeof(Map::<u64, u64>)>(&snap, 1u64);
-    let mut lb = create_ctr::<typeof(Map::<u64, u64>)>(&snap, 2u64);
-    let mut lc = create_ctr::<typeof(Map::<u64, u64>)>(&snap, 3u64);
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut la = create_ctr::<typeof(Map::<u64, u64>)>(&snap, 1u64).unwrap();
+    let mut lb = create_ctr::<typeof(Map::<u64, u64>)>(&snap, 2u64).unwrap();
+    let mut lc = create_ctr::<typeof(Map::<u64, u64>)>(&snap, 3u64).unwrap();
     let mut k: u64 = 0u64;
-    while k < 5000u64 { la.insert(k * 2u64, k); lb.insert(k * 3u64, k + 7u64); k = k + 1u64; }
+    while k < 5000u64 { la.insert(k * 2u64, k).unwrap(); lb.insert(k * 3u64, k + 7u64).unwrap(); k = k + 1u64; }
     // (d) keys 1..=3001 step 1, values 1: starts below a's min? a's min is 0 —
     // use keys 0..2000 shifted: c holds 1000..=4000 odd and even alike
     let mut j: u64 = 1000u64;
-    while j <= 4000u64 { lc.insert(j, 1u64); j = j + 1u64; }
+    while j <= 4000u64 { lc.insert(j, 1u64).unwrap(); j = j + 1u64; }
     // reference by point lookups
-    let mut want_n: i64 = 0i64;
+    let mut want_n: usize = 0;
     let mut want_s: u64 = 0u64;
-    let mut want_r: i64 = 0i64;
-    let mut want_d: i64 = 0i64;
+    let mut want_r: usize = 0;
+    let mut want_d: usize = 0;
     let mut q: u64 = 0u64;
     while q < 5000u64 {
         let key: u64 = q * 2u64;
         match lb.find(key) {
             Option::Some(v) => {
-                want_n = want_n + 1i64; want_s = want_s + q + v;
-                if q + v > 2000u64 { want_r = want_r + 1i64; }
+                want_n = want_n + 1; want_s = want_s + q + v;
+                if q + v > 2000u64 { want_r = want_r + 1; }
             }
             Option::None => { }
         }
-        match lc.find(key) { Option::Some(_v) => { want_d = want_d + 1i64; } Option::None => { } }
+        match lc.find(key) { Option::Some(_v) => { want_d = want_d + 1; } Option::None => { } }
         q = q + 1u64;
     }
     let a: Vec<u64> = mj(&la, &lb).unwrap();
     if a.len() != want_n { return 1i32; }
     let mut s: u64 = 0u64;
-    let mut i: i64 = 0i64;
-    while i < a.len() { s = s + a.get(i); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < a.len() { s = s + a.get(i); i = i + 1; }
     if s != want_s { return 2i32; }
     let b: Vec<u64> = mj_resid(&la, &lb).unwrap();
     if b.len() != want_r { return 3i32; }
     let c: Vec<u64> = mj_limit(&la, &lb).unwrap();
-    if c.len() != 5i64 || c.get(0i64) != 0u64 || c.get(4i64) != 24u64 { return 4i32; }
+    if c.len() != 5 || c.get(0) != 0u64 || c.get(4) != 24u64 { return 4i32; }
     // (d) base a (0..9998 even) against c (1000..4000): the even keys in it
     let d: Vec<u64> = mj(&la, &lc).unwrap();
-    if d.len() != want_d || want_d != 1501i64 { return 5i32; }
+    if d.len() != want_d || want_d != 1501 { return 5i32; }
     // (e) keys in a (even), b (multiples of 3) and c (1000..=4000): multiples
     // of 6 in [1000, 4000]
-    let mut want_e: i64 = 0i64;
+    let mut want_e: usize = 0;
     let mut want_es: u64 = 0u64;
-    let mut want_f: i64 = 0i64;
+    let mut want_f: usize = 0;
     let mut want_fs: u64 = 0u64;
     let mut q2: u64 = 0u64;
     while q2 < 5000u64 {
         let key: u64 = q2 * 2u64;
         match lb.find(key) {
             Option::Some(vb) => {
-                match lc.find(key) { Option::Some(vc) => { want_e = want_e + 1i64; want_es = want_es + q2 + vb + vc; } Option::None => { } }
-                match lc.find(key + 1u64) { Option::Some(_v) => { want_f = want_f + 1i64; want_fs = want_fs + vb; } Option::None => { } }
+                match lc.find(key) { Option::Some(vc) => { want_e = want_e + 1; want_es = want_es + q2 + vb + vc; } Option::None => { } }
+                match lc.find(key + 1u64) { Option::Some(_v) => { want_f = want_f + 1; want_fs = want_fs + vb; } Option::None => { } }
             }
             Option::None => { }
         }
@@ -124,15 +124,15 @@ fn main() -> i32 {
     }
     let e: Vec<u64> = mj3(&la, &lb, &lc).unwrap();
     let mut es: u64 = 0u64;
-    let mut ei: i64 = 0i64;
-    while ei < e.len() { es = es + e.get(ei); ei = ei + 1i64; }
-    if e.len() != want_e || es != want_es || want_e != 500i64 { return 6i32; }
+    let mut ei: usize = 0;
+    while ei < e.len() { es = es + e.get(ei); ei = ei + 1; }
+    if e.len() != want_e || es != want_es || want_e != 500 { return 6i32; }
     let f: Vec<u64> = mjh(&la, &lb, &lc).unwrap();
     let mut fs: u64 = 0u64;
-    let mut fi: i64 = 0i64;
-    while fi < f.len() { fs = fs + f.get(fi); fi = fi + 1i64; }
+    let mut fi: usize = 0;
+    while fi < f.len() { fs = fs + f.get(fi); fi = fi + 1; }
     if f.len() != want_f || fs != want_fs { return 7i32; }
     let g: Vec<u64> = mj_top(&la, &lb).unwrap();
-    if g.len() != 5i64 || g.get(0i64) != 0u64 || g.get(1i64) != 6u64 || g.get(4i64) != 24u64 { return 8i32; }
+    if g.len() != 5 || g.get(0) != 0u64 || g.get(1) != 6u64 || g.get(4) != 24u64 { return 8i32; }
     return 0i32;
 }

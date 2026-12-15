@@ -1,0 +1,13 @@
+// `let r = &p.t; p.t.bump(); r.get()`: a `&mut self` call on the `dyn` tail while it is borrowed. rustc 1.98.1: E0502.
+// A custom-DST field place is `(*R).field` in BIR (squeue dst_field_place_borrow_unchecked_admitted, closed).
+package dst_dyn_tail_method_while_borrowed_fail;
+use logos.mem.boxed;
+trait Tr { fn get(&self) -> i64; fn bump(&mut self); }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } fn bump(&mut self) { self.k = self.k + 1; } }
+struct N { x: i64, y: i64 }
+struct S<T: ?Sized> { a: i64, b: i64, n: N, t: T }
+fn mk() -> Box<S<dyn Tr>> { return Box::new(S { a: 4, b: 5, n: N { x: 6, y: 7 }, t: D { k: 3 } }); }
+fn mks() -> Box<S<[i64]>> { let b: Box<S<[i64]>> = Box::new(S { a: 4, b: 5, n: N { x: 6, y: 7 }, t: [1i64, 2, 3] }); return b; }
+fn f(p: &mut S<dyn Tr>) -> i64 { let r = &p.t; p.t.bump(); return r.get(); }
+fn main() -> i32 { let mut q = mk(); return f(&mut *q) as i32; }

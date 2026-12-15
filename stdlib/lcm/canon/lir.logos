@@ -1,0 +1,421 @@
+package logos.lcm.canon.lir;
+
+// Canon's LIR (ADR 0048 R3): the physical layout of a family's nodes,
+// lowered from MIR by rules. One row per physical item:
+//   nodes  {node, header: cow|plain, bytes, split: fast|volume|volume_cols}
+//   slots  {node, idx, col, kind: fse|vle|ssrle|cnt|child, width, alphabet, ordered}
+//   access {node, key_cmp: u64|i64|bytes|writ, insert: fse1|fse2|generic, frame_guard}
+// The emitters read these rows and decide nothing.
+
+use logos.lang.writ.container;     // Writ, writ_new
+use logos.lang.writ.wmap;          // WMap
+use logos.lang.writ.array;         // WArray
+use logos.lang.writ.anyval;        // WAny
+use logos.lang.writ.wstring;       // WString
+use logos.lang.str;                // str_eq
+use logos.mem.string;              // String
+use logos.mem.fmt;                 // fmt_display_to_string
+use logos.lcm.canon.vocab;
+use logos.lcm.canon.mir;
+use logos.lcm.canon.tydoc;         // a key type's questions, of its document (ADR 0060 D4)
+
+pub const LIR_NODES:  &str = "nodes";
+pub const LIR_SLOTS:  &str = "slots";
+pub const LIR_ACCESS: &str = "access";
+pub const LIR_FAMILY: &str = "family";
+
+pub const LK_NODE:        &str = "node";
+pub const LK_HEADER:      &str = "header";
+pub const LK_BYTES:       &str = "bytes";
+pub const LK_SPLIT:       &str = "split";
+pub const LK_COL:         &str = "col";
+pub const LK_WIDTH:       &str = "width";
+pub const LK_ORDERED:     &str = "ordered";
+pub const LK_KEY_CMP:     &str = "key_cmp";
+pub const LK_INSERT:      &str = "insert";
+pub const LK_FRAME_GUARD: &str = "frame_guard";
+pub const LK_ASSEMBLY:    &str = "assembly";
+pub const LK_KEY_CODE:    &str = "key_code";
+
+pub const HDR_COW:           &str = "cow";
+pub const HDR_PLAIN:         &str = "plain";
+pub const SPLIT_VOLUME_COLS: &str = "volume_cols";
+pub const SLOT_CHILD:        &str = "child";
+pub const SLOT_SSRLE:        &str = "ssrle";
+pub const SLOT_CNT:          &str = "cnt";        // ADR 0048 R6: a branch's σ subtree counts (count^σ)
+pub const ASM_SSRLE_SEQ:     &str = "ssrle_seq";  // ADR 0048 R6: the searchable symbol sequence
+pub const LK_ALPHABET:       &str = "alphabet";
+pub const LK_FORM:           &str = "form";        // a VLE slot's byte form: "" or "rowkey" (ADR 0048 R7)
+pub const CMP_U64:           &str = "u64";
+pub const CMP_I64:           &str = "i64";
+pub const CMP_BYTES:         &str = "bytes";
+pub const CMP_WRIT:          &str = "writ";
+pub const INS_FSE1:          &str = "fse1";
+pub const INS_FSE2:          &str = "fse2";
+pub const INS_GENERIC:       &str = "generic";
+pub const ASM_BTFL:          &str = "btfl";
+pub const SPLIT_BTFL:        &str = "btfl";
+pub const KEY_CODE_VLE:      &str = "vle";
+pub const KEY_CODE_FSE64:    &str = "fse64";
+pub const KEY_CODE_SUM64:    &str = "sum64";
+
+// The order class of a key (OQ10): a stand-in for the key type's algebra
+// until D6 traits (R5/R7). A DView key compares under the Writ order (R5b);
+// another VLE key as bytes; a signed integer key in its own domain; every
+// other FSE key as its u64 cell.
+fn key_cmp_of(t: WAny, enc: &str) -> &'static str {
+    if td_is(t, "DView") { return CMP_WRIT; }
+    if str_eq(enc, ENC_VLE) { return CMP_BYTES; }
+    if td_signed_int(t) { return CMP_I64; }
+    return CMP_U64;
+}
+
+// Every FSE cell is a u64.
+fn width_of(enc: &str) -> i64 { return if str_eq(enc, ENC_FSE) || str_eq(enc, SLOT_CHILD) { 8i64 } else { 0i64 }; }
+
+fn push_node(doc: &Writ, rows: &mut WArray<WAny>, node: &str, header: &str, bytes: i64, split: &str) {
+    let r: &mut WMap<WString, WAny> = doc.map(4i64);
+    r.set(LK_NODE, node);
+    r.set(LK_HEADER, header);
+    r.set(LK_BYTES, bytes);
+    r.set(LK_SPLIT, split);
+    rows.push(WAny::from(&*r));
+}
+
+fn push_slot(doc: &Writ, rows: &mut WArray<WAny>, node: &str, idx: i64, col: &str, kind: &str,
+             ordered: bool) {
+    push_slot_form(doc, rows, node, idx, col, kind, ordered, "");
+}
+fn push_slot_form(doc: &Writ, rows: &mut WArray<WAny>, node: &str, idx: i64, col: &str, kind: &str,
+                  ordered: bool, form: &str) {
+    let r: &mut WMap<WString, WAny> = doc.map(7i64);
+    r.set(LK_NODE, node);
+    r.set(K_IDX, idx);
+    r.set(LK_COL, col);
+    r.set(K_KIND, kind);
+    r.set(LK_WIDTH, width_of(kind));
+    r.set(LK_ORDERED, ordered);
+    if form.len() > 0 { r.set(LK_FORM, form); }
+    rows.push(WAny::from(&*r));
+}
+
+// A slot over an alphabet: a BTFL leaf's structure stream (SSRLE over its
+// data streams), a sequence leaf's symbols, or a sequence branch's counts.
+fn push_ssrle(doc: &Writ, rows: &mut WArray<WAny>, node: &str, idx: i64, col: &str, kind: &str,
+              alphabet: i64) {
+    let r: &mut WMap<WString, WAny> = doc.map(7i64);
+    r.set(LK_NODE, node);
+    r.set(K_IDX, idx);
+    r.set(LK_COL, col);
+    r.set(K_KIND, kind);
+    r.set(LK_WIDTH, 0i64);
+    r.set(LK_ALPHABET, alphabet);
+    r.set(LK_ORDERED, false);
+    rows.push(WAny::from(&*r));
+}
+
+fn push_access(doc: &Writ, rows: &mut WArray<WAny>, node: &str, key_cmp: &str, insert: &str,
+               frame_guard: bool) {
+    let r: &mut WMap<WString, WAny> = doc.map(4i64);
+    r.set(LK_NODE, node);
+    r.set(LK_KEY_CMP, key_cmp);
+    r.set(LK_INSERT, insert);
+    r.set(LK_FRAME_GUARD, frame_guard);
+    rows.push(WAny::from(&*r));
+}
+
+/// The LIR of a vector or a bounded ordered_map (leaf and branch), a `kind
+/// node` (a leaf) or a `kind branch`. A vector has no key slot. `policy` is Canon's split verdict for the leaf, `cow`
+/// its versioning verdict; the byte sizes are the StoreCfg values read.
+pub fn lir_of(mir: &Writ, policy: &str, cow: bool, leaf_bytes: i64, branch_bytes: i64) -> Writ {
+    let doc: Writ = writ_new(16384i64);
+    let root: &mut WMap<WString, WAny> = doc.map(4i64);
+    let nodes: &mut WArray<WAny> = doc.array(2i64);
+    let slots: &mut WArray<WAny> = doc.array(5i64);
+    let acc: &mut WArray<WAny> = doc.array(2i64);
+    let fam: &str = mir_family(mir);
+    let fam_row: &mut WMap<WString, WAny> = doc.map(3i64);
+    let vec: bool = str_eq(fam, KIND_VECTOR);
+    let leaf: bool = vec || str_eq(fam, KIND_ORDERED_MAP) || str_eq(fam, KIND_NODE);
+    let branch: bool = vec || str_eq(fam, KIND_ORDERED_MAP) || str_eq(fam, KIND_BRANCH);
+    let mut kname: &str = "";
+    let mut kty: WAny = WAny::null();
+    let mut kenc: &str = ENC_NONE;
+    let mut vname: &str = "";
+    let mut venc: &str = ENC_NONE;
+    let cols: &WArray<WAny> = mir_rows(mir, MIR_COLS);
+    let mut i: i64 = 0i64;
+    while i < cols.len() {
+        let c: &WMap<WString, WAny> = mir_row(cols, i);
+        if str_eq(mir_s(c, MK_ROLE), "key") {
+            kname = mir_s(c, K_NAME);
+            kty = c.get(K_TYPE);
+            kenc = mir_s(c, MK_ENC);
+        } else {
+            vname = mir_s(c, K_NAME);
+            venc = mir_s(c, MK_ENC);
+        }
+        i = i + 1i64;
+    }
+    let header: &str = if cow { HDR_COW } else { HDR_PLAIN };
+    // R7: a RowKey tuple key is a VLE slot of order-preserving bytes.
+    let kform: &str = if str_eq(kenc, ENC_ROWKEY) { ENC_ROWKEY } else { "" };
+    if kform.len() > 0 { kenc = ENC_VLE; }
+    let kfse: bool = str_eq(kenc, ENC_FSE);
+    let keyed: bool = !str_eq(kenc, ENC_NONE);
+    let cmp: &str = if keyed { key_cmp_of(kty, kenc) } else { ENC_NONE };
+    if leaf {
+        let one: bool = str_eq(venc, ENC_NONE);
+        let split: &str = if !str_eq(policy, SPLIT_VOLUME) { SPLIT_FAST }
+                          else if one { SPLIT_VOLUME_COLS } else { SPLIT_VOLUME };
+        push_node(&doc, nodes, ROLE_LEAF, header, leaf_bytes, split);
+        let mut li: i64 = 0i64;
+        if keyed {
+            push_slot_form(&doc, slots, ROLE_LEAF, li, kname, kenc, kfse, kform);
+            li = li + 1i64;
+        }
+        if !one {
+            push_slot(&doc, slots, ROLE_LEAF, li, vname, venc, false);
+        }
+        let ins: &str = if kfse && one { INS_FSE1 }
+                        else if kfse && str_eq(venc, ENC_FSE) { INS_FSE2 } else { INS_GENERIC };
+        push_access(&doc, acc, ROLE_LEAF, cmp, ins, cow && str_eq(venc, ENC_VLE));
+    }
+    // A BTFL tree (R3c, R3d): an unbounded map over (key, value) streams, or
+    // a multimap over its declared streams, one column each. A data slot per
+    // column in stream order, then the SSRLE structure stream over them; only
+    // an FSE slot 0 keeps an order index. An unbounded map stores its key as
+    // the codec's output (bytes for OrdRow, a u64 cell for OrdU64; a sum(key)
+    // measure keeps the u64 gaps) and its value as VLE spanning leaves, so no
+    // frame guard. The splits are btfl's own.
+    let mm: bool = str_eq(fam, KIND_MULTIMAP);
+    if str_eq(fam, FAM_UNBOUNDED) || mm {
+        let bytes: bool = if mm { str_eq(kenc, ENC_VLE) }
+                          else { td_is(mir.root().as_map().get(MIR_SURFACE).as_map().get(MK_CODEC_TYPE), "OrdRow") };
+        push_node(&doc, nodes, ROLE_LEAF, header, leaf_bytes, SPLIT_BTFL);
+        let mut si: i64 = 0i64;
+        while si < cols.len() {
+            let c: &WMap<WString, WAny> = mir_row(cols, si);
+            let key: bool = str_eq(mir_s(c, MK_ROLE), "key");
+            let menc: &str = if str_eq(mir_s(c, MK_ENC), ENC_ROWKEY) { ENC_VLE } else { mir_s(c, MK_ENC) };
+            let kind: &str = if mm { menc } else if key { if bytes { ENC_VLE } else { ENC_FSE } }
+                             else { ENC_VLE };
+            push_slot(&doc, slots, ROLE_LEAF, si, mir_s(c, K_NAME), kind, si == 0i64 && str_eq(kind, ENC_FSE));
+            si = si + 1i64;
+        }
+        push_ssrle(&doc, slots, ROLE_LEAF, si, "structure", SLOT_SSRLE, si);
+        push_access(&doc, acc, ROLE_LEAF, if bytes { CMP_BYTES } else { CMP_U64 }, INS_GENERIC, false);
+        push_node(&doc, nodes, ROLE_BRANCH, header, branch_bytes, SPLIT_BTFL);
+        let sum: bool = mir_has_sum_key(mir);
+        fam_row.set(LK_ASSEMBLY, ASM_BTFL);
+        fam_row.set(LK_KEY_CODE, if bytes { KEY_CODE_VLE } else if sum { KEY_CODE_SUM64 } else { KEY_CODE_FSE64 });
+    }
+    // A symbol sequence (R6): the leaf is one SSRLE stream of the symbol
+    // column over σ; the branch keeps σ counts per child and no key.
+    if str_eq(fam, KIND_SEQUENCE) || str_eq(fam, KIND_TREE) {
+        let sigma: i64 = mir_alphabet(mir);
+        push_node(&doc, nodes, ROLE_LEAF, header, leaf_bytes, SPLIT_BTFL);
+        push_ssrle(&doc, slots, ROLE_LEAF, 0i64, vname, SLOT_SSRLE, sigma);
+        push_access(&doc, acc, ROLE_LEAF, ENC_NONE, INS_GENERIC, false);
+        push_node(&doc, nodes, ROLE_BRANCH, header, branch_bytes, SPLIT_BTFL);
+        push_ssrle(&doc, slots, ROLE_BRANCH, 0i64, MFN_COUNTS, SLOT_CNT, sigma);
+        push_slot(&doc, slots, ROLE_BRANCH, 1i64, SLOT_CHILD, SLOT_CHILD, false);
+        fam_row.set(LK_ASSEMBLY, ASM_SSRLE_SEQ);
+        fam_row.set(LK_KEY_CODE, ENC_NONE);
+        // R8: a labelled tree's part, a vector of the label column (one fse slot).
+        fam_row.set(K_LABEL, mir_label(mir));
+    }
+    if branch {
+        push_node(&doc, nodes, ROLE_BRANCH, header, branch_bytes, SPLIT_FAST);
+        let mut bi: i64 = 0i64;
+        if keyed {
+            push_slot_form(&doc, slots, ROLE_BRANCH, bi, kname, kenc, kfse, kform);
+            bi = bi + 1i64;
+        }
+        push_slot(&doc, slots, ROLE_BRANCH, bi, MFN_COUNT, ENC_FSE, false);
+        push_slot(&doc, slots, ROLE_BRANCH, bi + 1i64, SLOT_CHILD, SLOT_CHILD, false);
+        push_access(&doc, acc, ROLE_BRANCH, cmp, INS_GENERIC, false);
+    }
+    root.set(LIR_NODES, &*nodes);
+    root.set(LIR_SLOTS, &*slots);
+    root.set(LIR_ACCESS, &*acc);
+    root.set(LIR_FAMILY, &*fam_row);
+    doc.set_root(WAny::from(&*root));
+    return doc;
+}
+
+// Whether MIR declares a sum(key) measure.
+fn mir_has_sum_key(mir: &Writ) -> bool {
+    let meas: &WArray<WAny> = mir_rows(mir, MIR_MEASURES);
+    let mut i: i64 = 0i64;
+    while i < meas.len() {
+        let r: &WMap<WString, WAny> = mir_row(meas, i);
+        if str_eq(mir_s(r, K_MFN), MFN_SUM) && str_eq(mir_s(r, K_ARG), "key") { return true; }
+        i = i + 1i64;
+    }
+    return false;
+}
+
+// ── readers ─────────────────────────────────────────────────────────────────
+/// A string field of the `family` row; "" when absent.
+pub fn lir_family_s<'a>(lir: &'a Writ, k: &str) -> &'a str {
+    return mir_s(lir.root().as_map().get(LIR_FAMILY).as_map(), k);
+}
+
+// The row of `node` (and slot `idx`, or -1 for any) in section `sec`; null
+// when there is none.
+fn lir_find(lir: &Writ, sec: &str, node: &str, idx: i64) -> WAny {
+    let rows: &WArray<WAny> = mir_rows(lir, sec);
+    let mut i: i64 = 0i64;
+    while i < rows.len() {
+        let r: WAny = rows.get(i);
+        let m: &WMap<WString, WAny> = r.as_map();
+        if str_eq(mir_s(m, LK_NODE), node) && (idx < 0i64 || m.get(K_IDX).as_i64() == idx) {
+            return r;
+        }
+        i = i + 1i64;
+    }
+    return WAny::null();
+}
+
+/// A string field of the `nodes` row of `node`.
+pub fn lir_node_s<'a>(lir: &'a Writ, node: &str, k: &str) -> &'a str {
+    let r: WAny = lir_find(lir, LIR_NODES, node, -1i64);
+    return if r.is_null() { "" } else { mir_s(r.as_map(), k) };
+}
+
+/// The block bytes of `node`.
+pub fn lir_node_bytes(lir: &Writ, node: &str) -> i64 {
+    let r: WAny = lir_find(lir, LIR_NODES, node, -1i64);
+    return if r.is_null() { 0i64 } else { r.as_map().get(LK_BYTES).as_i64() };
+}
+
+/// A string field of the `access` row of `node`.
+pub fn lir_access_s<'a>(lir: &'a Writ, node: &str, k: &str) -> &'a str {
+    let r: WAny = lir_find(lir, LIR_ACCESS, node, -1i64);
+    return if r.is_null() { "" } else { mir_s(r.as_map(), k) };
+}
+
+/// A boolean field of the `access` row of `node`.
+pub fn lir_access_b(lir: &Writ, node: &str, k: &str) -> bool {
+    let r: WAny = lir_find(lir, LIR_ACCESS, node, -1i64);
+    return !r.is_null() && mir_b(r.as_map(), k);
+}
+
+/// The kind of slot `idx` of `node`; `none` when the node has no such slot.
+pub fn lir_slot_kind<'a>(lir: &'a Writ, node: &str, idx: i64) -> &'a str {
+    let r: WAny = lir_find(lir, LIR_SLOTS, node, idx);
+    return if r.is_null() { ENC_NONE } else { mir_s(r.as_map(), K_KIND) };
+}
+
+/// A VLE slot's byte form: "" or ENC_ROWKEY (ADR 0048 R7).
+pub fn lir_slot_form<'a>(lir: &'a Writ, node: &str, idx: i64) -> &'a str {
+    let r: WAny = lir_find(lir, LIR_SLOTS, node, idx);
+    return if r.is_null() { "" } else { mir_s(r.as_map(), LK_FORM) };
+}
+
+/// Whether slot `idx` of `node` keeps an order index.
+pub fn lir_slot_ordered(lir: &Writ, node: &str, idx: i64) -> bool {
+    let r: WAny = lir_find(lir, LIR_SLOTS, node, idx);
+    return !r.is_null() && mir_b(r.as_map(), LK_ORDERED);
+}
+
+/// The number of slots of `node`.
+pub fn lir_slot_count(lir: &Writ, node: &str) -> i64 {
+    let rows: &WArray<WAny> = mir_rows(lir, LIR_SLOTS);
+    let mut n: i64 = 0i64;
+    let mut i: i64 = 0i64;
+    while i < rows.len() {
+        if str_eq(mir_s(mir_row(rows, i), LK_NODE), node) { n = n + 1i64; }
+        i = i + 1i64;
+    }
+    return n;
+}
+
+/// The algebra-kernel schema of `node` (`mem/bt/alg.logos` spelling), printed
+/// from its slots: `fse<width>[o]`, `vle` or `ssrle<alphabet>`, in slot order.
+pub fn lir_kernel_spec(lir: &Writ, node: &str) -> String {
+    let mut out: String = String::new();
+    let n: i64 = lir_slot_count(lir, node);
+    let mut i: i64 = 0i64;
+    while i < n {
+        let r: &WMap<WString, WAny> = lir_find(lir, LIR_SLOTS, node, i).as_map();
+        if i > 0i64 { out.push_str(","); }
+        out.push_str(mir_s(r, K_KIND));
+        if str_eq(mir_s(r, K_KIND), ENC_FSE) {
+            let w: String = fmt_display_to_string(&r.get(LK_WIDTH).as_i64());
+            out.push_str(w.as_str());
+            if mir_b(r, LK_ORDERED) { out.push_str("o"); }
+        }
+        if str_eq(mir_s(r, K_KIND), SLOT_SSRLE) || str_eq(mir_s(r, K_KIND), SLOT_CNT) {
+            let a: String = fmt_display_to_string(&r.get(LK_ALPHABET).as_i64());
+            out.push_str(a.as_str());
+        }
+        i = i + 1i64;
+    }
+    return out;
+}
+
+/// The family row when it has one, then one line per node: its header,
+/// bytes, split, kernel schema and access.
+pub fn lir_print(lir: &Writ) -> String {
+    let mut out: String = String::new();
+    if lir_family_s(lir, LK_ASSEMBLY).len() > 0 {
+        out.push_str("  lir family: ");
+        out.push_str(lir_family_s(lir, LK_ASSEMBLY));
+        out.push_str(" key_code=");
+        out.push_str(lir_family_s(lir, LK_KEY_CODE));
+        out.push_str("\n");
+    }
+    let nodes: &WArray<WAny> = mir_rows(lir, LIR_NODES);
+    let mut i: i64 = 0i64;
+    while i < nodes.len() {
+        let r: &WMap<WString, WAny> = mir_row(nodes, i);
+        let nd: &str = mir_s(r, LK_NODE);
+        out.push_str("  lir ");
+        out.push_str(nd);
+        out.push_str(": ");
+        out.push_str(mir_s(r, LK_HEADER));
+        out.push_str(" ");
+        let b: String = fmt_display_to_string(&r.get(LK_BYTES).as_i64());
+        out.push_str(b.as_str());
+        out.push_str(" split=");
+        out.push_str(mir_s(r, LK_SPLIT));
+        let n: i64 = lir_slot_count(lir, nd);
+        if n > 0i64 { out.push_str(" slots="); }
+        let mut j: i64 = 0i64;
+        while j < n {
+            if j > 0i64 { out.push_str(","); }
+            let s: &WMap<WString, WAny> = lir_find(lir, LIR_SLOTS, nd, j).as_map();
+            out.push_str(mir_s(s, LK_COL));
+            out.push_str(":");
+            out.push_str(mir_s(s, K_KIND));
+            if mir_s(s, LK_FORM).len() > 0 {
+                out.push_str("(");
+                out.push_str(mir_s(s, LK_FORM));
+                out.push_str(")");
+            }
+            j = j + 1i64;
+        }
+        if n > 0i64 {
+            out.push_str(" kernel=");
+            let k: String = lir_kernel_spec(lir, nd);
+            out.push_str(k.as_str());
+        }
+        if !lir_find(lir, LIR_ACCESS, nd, -1i64).is_null() {
+            out.push_str(" cmp=");
+            out.push_str(lir_access_s(lir, nd, LK_KEY_CMP));
+            out.push_str(" insert=");
+            out.push_str(lir_access_s(lir, nd, LK_INSERT));
+        }
+        if lir_access_b(lir, nd, LK_FRAME_GUARD) { out.push_str(" frame_guard"); }
+        out.push_str("\n");
+        i = i + 1i64;
+    }
+    let lb: &str = lir_family_s(lir, K_LABEL);
+    if lb.len() > 0 {
+        out.push_str("  lir part "); out.push_str(PART_LABELS); out.push_str(": "); out.push_str(KIND_VECTOR);
+        out.push_str(" slots="); out.push_str(lb); out.push_str(":"); out.push_str(ENC_FSE); out.push_str("\n");
+    }
+    return out;
+}

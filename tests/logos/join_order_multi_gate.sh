@@ -268,7 +268,7 @@ for f in "${DUMPS[@]}"; do
         fail=1
     fi
     # Four outermost loops, and between them all three sources drive at least once.
-    n_base=$(grep -Ec '^ +let mut __i0: i64 = 0i64;$' "$f" || true)
+    n_base=$(grep -Ec '^ +let mut __i0: usize = 0;$' "$f" || true)
     if [ "$n_base" -ne 4 ]; then
         echo "FAIL: $n_base base loops in q3_run (want 4, one per carried order)"
         fail=1
@@ -276,9 +276,10 @@ for f in "${DUMPS[@]}"; do
     # ⚠ SENSOR RE-AIMED AT R-F (same property, new spelling): the drive was
     # `while (__i0 < (src).len())` until R-F stage 2 routed the join drive
     # through batch_scan_frag; the outermost drive is now the __ss0 wrap.
+    # ADR 0059 X13b: the row type is spliced by handle and prints `test.A`.
     # Measured on this tree: as_ 1 / bs 2 / cs 1 = the 4 outermost drives.
     for src in 'as_' 'bs' 'cs'; do
-        if ! grep -Eq "__ss0: SliceStream<[A-Z]> = SliceStream::<[A-Z]>::new\(${src}\);" "$f"; then
+        if ! grep -Eq "__ss0: SliceStream<test\.[A-Z]> = SliceStream::<test\.[A-Z]>::new\(${src}\);" "$f"; then
             echo "FAIL: no carried order drives from ${src} — the set is not the one the trace claims"
             fail=1
         fi

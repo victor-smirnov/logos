@@ -4,15 +4,13 @@
 // enforced by the parser and the compactify / clone / equal walkers.
 //
 // Two attack vectors, both previously EXIT=139:
-//   (A) wbs_read: a crafted HBS2 byte stream nests an array in only 2 bytes per
-//       level (0x40 0x01 …), so the per-read byte-bounds checks all PASS yet the
-//       reader recurses once per level — a ~400 KB "depth bomb" exhausted the C
-//       stack. The fix caps descent at WBS_MAX_DEPTH: past it the stream is
-//       poisoned and wbs_read returns a null WAny (clean error), never a crash.
-//   (B) stringify / wbs_write: a deep tree built via the API (or decoded from a
-//       stream) recursed one frame per level in write_val. The fix caps at
-//       STRINGIFY_MAX_DEPTH / WBS_MAX_DEPTH — past the cap it emits null and
-//       unwinds into a bounded best-effort result.
+//   (A) wbs_read: a crafted stream nests an array in only 3 bytes per level
+//       (Ref, ARRAY, count 1), so the per-read byte-bounds checks all PASS yet the
+//       reader recurses once per level — a "depth bomb" exhausted the C stack.
+//       The fix caps descent at WBS_MAX_DEPTH: past it wbs_read refuses (None).
+//   (B) stringify: a deep tree built via the API recursed one frame per level.
+//       The fix caps at STRINGIFY_MAX_DEPTH and emits null past it. (wbs_write
+//       refuses such a tree with a panic: writ_wbs_write_too_deep_refused.)
 //
 // Also asserts SHALLOW nesting still round-trips (write→read identity + faithful
 // stringify) so the guard did not regress correct behavior.
@@ -43,26 +41,23 @@ fn build_deep(h: &Writ, depth: i64) -> WAny {
     return cur;
 }
 
-unsafe fn main() -> i32 {
-    // (A) wbs_read depth bomb: (0x40 0x01)*N + 0x00. Must return null, no crash.
+fn main() -> i32 { unsafe {
+    // (A) wbs_read depth bomb: (Ref ARRAY 1)*N + null. Must refuse, no crash.
     let mut bomb: Vec<u8> = Vec::new();
     let n: i64 = 200000i64;
     let mut i: i64 = 0i64;
-    while i < n { bomb.push(0x40u8); bomb.push(0x01u8); i = i + 1i64; }
+    while i < n { bomb.push(2u8); bomb.push(100u8); bomb.push(0x01u8); i = i + 1i64; }
     bomb.push(0x00u8);                                  // innermost value = null
     let h0: Writ = writ_new(1048576i64);
     let bs: &[u8] = bomb.as_slice();
-    let rv: WAny = wbs_read(&h0, bs.as_ptr(), bomb.len() as i64);
-    if !rv.is_null() { return 1; }                     // must be a clean null error
+    if !wbs_read(&h0, bs.as_ptr(), bomb.len() as i64).is_none() { return 1; }   // refused
 
-    // (B) stringify + wbs_write depth bomb on a deep API-built tree. Must return
-    //     WITHOUT crashing (bounded best-effort).
+    // (B) stringify depth bomb on a deep API-built tree. Must return WITHOUT
+    //     crashing (bounded best-effort).
     let h1: Writ = writ_new(1048576i64);
     let deep: WAny = build_deep(&h1, 200000i64);
     let s: String = stringify(deep);
-    if s.len() <= 0i64 { return 2; }                   // produced *some* bounded text
-    let bytes: Vec<u8> = wbs_write(deep);
-    if bytes.len() <= 0i64 { return 3; }               // produced *some* bounded bytes
+    if s.len() <= 0 { return 2; }                   // produced *some* bounded text
 
     // (C) SHALLOW correctness preserved: parse → wbs_write → wbs_read == original,
     //     and stringify is faithful.
@@ -70,7 +65,7 @@ unsafe fn main() -> i32 {
     let v1: WAny = parse(&hs, "{\"k\": [1, 2, [3, {\"d\": true}]], \"n\": null}");
     let w: Vec<u8> = wbs_write(v1);
     let ws: &[u8] = w.as_slice();
-    let v2: WAny = wbs_read(&hs, ws.as_ptr(), w.len() as i64);
+    let v2: WAny = wbs_read(&hs, ws.as_ptr(), w.len() as i64).unwrap();
     if !writ_equal(v1, v2) { return 4; }               // write→read round-trip identity
 
     let sh: Writ = writ_new(4096i64);
@@ -80,4 +75,4 @@ unsafe fn main() -> i32 {
     if !str_eq(sv.as_str(), "[1, 2, 3]") { return 5; }
 
     return 0;
-}
+} }

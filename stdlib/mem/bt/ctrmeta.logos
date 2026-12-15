@@ -1,0 +1,179 @@
+// logos.mem.bt.ctrmeta — a container's client document in any size (ADR 0027
+// D5, S8).
+//
+// The root block holds the document while it fits there at `META_MAX_BLOCK`
+// (mode 1, `MemorySnapshot::set_ctr_user_meta`). A larger document goes to a
+// NESTED container of its own, a positional vector of u64 words, and the root
+// slot holds a `CtrRef` to it (logos.mem.bt.meta). A reader tells the two apart
+// by the slot's content; nothing records a mode.
+//
+//   mode 2 — the vector is one leaf: the document is read in place;
+//   mode 3 — it spans leaves: the words are assembled into a buffer.
+//
+// The nested container is registered in the directory as not top-level, so
+// `container_ids` does not list it. Replacing or dropping the document, or
+// removing its owner, removes it (`MemorySnapshot::remove_ctr`); a frozen
+// snapshot keeps its own, by the directory's CoW.
+package logos.mem.bt.ctrmeta;
+
+use logos.lang.marker;
+use logos.mem.bt.node;            // CowProfile
+use logos.mem.bt.view;            // NodeView — the leaf payload, read in place
+use logos.mem.bt.btvec;           // the nested vector
+use logos.mem.bt.map;             // DirEntry
+use logos.mem.bt.memstore;        // MemorySnapshot
+use logos.mem.bt.resolution;      // StoreError — a refused write
+use logos.mem.bt.meta;            // META_MAX_BLOCK, the CtrRef slot reads
+use logos.lang.writ.wstatic;      // writ_static_size
+use logos.lang.writ.static_view;  // WView2
+use logos.mem.collections.vec;
+use logos.lang.mem;               // copy_bytes — the words of the document
+use logos.lang.rc;                // Rc — the cached document
+use logos.lang.any;               // dyn Any — the instance slot
+
+
+// The nested vector's branch size, and its first leaf size (leaves double up
+// to `META_MAX_BLOCK`, the largest block a device store places).
+const SPILL_BRANCH: u32 = 4096u32;
+const SPILL_LEAF_MIN: u64 = 4096u64;
+// Room a leaf keeps beyond the words (node header, column descriptor).
+const SPILL_LEAF_SLACK: u64 = 1024u64;
+
+/// Store the client's document on container `ctr_id`: inline when it fits the
+/// root block, otherwise in a nested container. `doc` is the blob pointer
+/// (`[u64 size]` before it), as `set_ctr_user_meta` takes. Refused, with
+/// nothing written, when the snapshot takes no writes (ADR 0042 E7).
+pub unsafe fn ctr_meta_set(ms: &MemorySnapshot, ctr_id: u64, doc: *const u8) -> Result<(), StoreError> {
+    ms.write_entry(ctr_id)?;
+    let len: u64 = unsafe { writ_static_size(doc) };
+    if ms.ctr_user_meta_fits(ctr_id, len) {
+        return ms.set_ctr_user_meta(ctr_id, doc);
+    }
+    let words: u64 = (len + 7u64) / 8u64;
+    let mut leaf: u64 = SPILL_LEAF_MIN;
+    while leaf < words * 8u64 + SPILL_LEAF_SLACK && leaf < (META_MAX_BLOCK as u64) { leaf = leaf * 2u64; }
+    let mut buf: BtvecBuf = btvec_buf_new(words);
+    let mut i: u64 = 0u64;
+    while i < words {
+        let mut w: u64 = 0u64;
+        let n: u64 = if len - i * 8u64 < 8u64 { len - i * 8u64 } else { 8u64 };
+        unsafe { copy_bytes(&mut w as *mut u64 as *mut u8, doc.byte_add((i * 8u64) as usize), n as usize); }
+        buf.push(w);
+        i = i + 1u64;
+    }
+    let mut t: Btvec<CowProfile> = btvec_create::<CowProfile>(ms, leaf as u32, SPILL_BRANCH);
+    btvec_insert_buf::<CowProfile>(ms, &mut t, 0u64, &buf);
+    let nid: u64 = ms.mint_nested_id();
+    ms.set_root(nid, t.root, t.level);
+    ms.set_ctr_top_level(nid, false)?;
+    return ms.set_ctr_user_spill(ctr_id, nid, len);
+}
+
+
+/// A client document as read: in place (modes 1 and 2) or assembled (mode 3).
+/// `'s` is the snapshot whose blocks an in-place document lies in (ADR 0066 D4);
+/// an assembled or `owned()` one answers `'static`.
+pub struct CtrMetaDoc<'s> {
+    owned: Vec<u64>,
+    ptr: *const u8,
+    len: u64,
+    mode: u32,
+    _s: PhantomData<&'s MemorySnapshot>,
+}
+
+impl<'s> CtrMetaDoc<'s> {
+    /// The document's first byte.
+    pub fn ptr(self: &Self) -> *const u8 {
+        if self.ptr == (0 as *const u8) { return self.owned.as_ptr() as *const u8; }
+        return self.ptr;
+    }
+    /// Its length in bytes.
+    pub fn len(self: &Self) -> u64 { return self.len; }
+    /// Where it was read from: 1 the root block, 2 one nested leaf, 3 several.
+    pub fn mode(self: &Self) -> u32 { return self.mode; }
+    /// The document as a Writ reader; it borrows this value (an assembled
+    /// document's bytes are its own).
+    pub fn view(self: &Self) -> WView2<'_> { return unsafe { wview2_from_ptr(self.ptr()) }; }
+
+    /// This document with its bytes copied out of the blocks (mode kept).
+    pub fn owned(self: Self) -> CtrMetaDoc<'static> {
+        if self.mode == 3u32 {
+            return CtrMetaDoc { owned: self.owned, ptr: self.ptr, len: self.len, mode: self.mode, _s: PhantomData };
+        }
+        let words: u64 = (self.len + 7u64) / 8u64;
+        let mut out: Vec<u64> = Vec::<u64>::new();
+        let mut i: u64 = 0u64;
+        while i < words {
+            let mut w: u64 = 0u64;
+            let n: u64 = if self.len - i * 8u64 < 8u64 { self.len - i * 8u64 } else { 8u64 };
+            unsafe { copy_bytes(&mut w as *mut u64 as *mut u8, self.ptr.byte_add((i * 8u64) as usize), n as usize); }
+            out.push(w);
+            i = i + 1u64;
+        }
+        return CtrMetaDoc { owned: out, ptr: 0 as *const u8, len: self.len, mode: self.mode, _s: PhantomData };
+    }
+}
+
+/// Does `ctr_id` carry a client document, in any mode?
+pub fn ctr_meta_has(ms: &MemorySnapshot, ctr_id: u64) -> bool {
+    return ms.has_ctr_user_meta(ctr_id);
+}
+
+/// Container `ctr_id`'s client document (`ctr_meta_set`'s peer).
+pub fn ctr_meta_get(ms: &MemorySnapshot, ctr_id: u64) -> CtrMetaDoc<'_> {
+    let e: DirEntry = ms.root_of(ctr_id);
+    assert(unsafe { user_meta_present(e.root) }, "container metadata: this container carries no user document");
+    let nid: u64 = unsafe { user_meta_spill(e.root) };
+    if nid == 0u64 {
+        return CtrMetaDoc { owned: Vec::<u64>::new(), ptr: unsafe { user_meta_ptr(e.root) },
+                            len: unsafe { user_meta_size(e.root) }, mode: 1u32, _s: PhantomData };
+    }
+    let len: u64 = unsafe { user_meta_spill_len(e.root) };
+    let n: DirEntry = ms.root_of(nid);
+    if n.level == 0u32 {
+        let p: *const u8 = unsafe { node_view_at(n.root).col(0u32).as_buf().cell_ptr(0u32, 0u32, 0u64) as *const u8 };
+        return CtrMetaDoc { owned: Vec::<u64>::new(), ptr: p, len: len, mode: 2u32, _s: PhantomData };
+    }
+    let t: Btvec<CowProfile> = Btvec::<CowProfile> { root: n.root, level: n.level,
+    _t: PhantomData {},
+                                                     leaf_bytes: 0u32, branch_bytes: 0u32, _s: PhantomData };
+    let words: u64 = (len + 7u64) / 8u64;
+    let mut out: Vec<u64> = Vec::<u64>::new();
+    let mut c: BtvecCur = btvec_seek::<CowProfile>(ms, &t, 0u64);
+    while c.found && (out.len() as u64) < words {
+        out.push(btvec_cur_value::<CowProfile>(&c));
+        c = btvec_cur_next::<CowProfile>(ms, &t, c);
+    }
+    assert(out.len() as u64 == words, "container metadata: the nested document is shorter than its reference");
+    return CtrMetaDoc { owned: out, ptr: 0 as *const u8, len: len, mode: 3u32, _s: PhantomData };
+}
+
+/// A cached client document: shared by every reader in one snapshot wrapper.
+pub struct CtrMetaRef { r: Rc<dyn Any> }
+
+impl CtrMetaRef {
+    pub fn doc(self: &CtrMetaRef) -> &CtrMetaDoc<'static> {
+        return match downcast_ref::<CtrMetaDoc<'static>>(&*self.r) {
+            Option::Some(d) => d,
+            Option::None => { panic("container metadata: the instance slot holds another type") }
+        };
+    }
+    /// The same cached document as `other`?
+    pub fn same(self: &CtrMetaRef, other: &CtrMetaRef) -> bool { return Rc::ptr_eq(&self.r, &other.r); }
+}
+
+/// Container `ctr_id`'s client document, read once per snapshot wrapper and
+/// kept in its instance (ADR 0027 D6): later calls return the same document
+/// until the metadata is written again or the container is removed. The bytes
+/// are owned, so the cache does not depend on where the root block keeps them.
+pub fn ctr_meta_cached(ms: &MemorySnapshot, ctr_id: u64) -> CtrMetaRef {
+    let inst: Rc<CtrInstance> = ms.ctr_instance(ctr_id);
+    match inst.slot::<CtrMetaDoc<'static>>() {
+        Option::Some(r) => { return CtrMetaRef { r: r }; }
+        Option::None => {}
+    }
+    let d: CtrMetaDoc<'static> = ctr_meta_get(ms, ctr_id).owned();
+    let r: Rc<dyn Any> = rc_new::<CtrMetaDoc<'static>>(d) as Rc<dyn Any>;
+    inst.put_slot::<CtrMetaDoc<'static>>(r.clone_ref());
+    return CtrMetaRef { r: r };
+}

@@ -8,10 +8,18 @@
 // It is GENERIC because the substrate is uniform: slot 0 of every bt node is
 // the MAX-ordered key/separator column, a branch declares its child_slot, and a
 // separator equals the maximum key reachable through its child. So one walk
-// checks map / directory / btfl / btvec alike. (Keys compared UNSIGNED — a
-// signed-key container needs the signed twin; the directory this serves is
-// unsigned.) A Canon-emitted, schema-aware checker (per-container extra
-// invariants) is the natural next layer.
+// checks map / directory / btfl / btvec alike. Keys compare as unsigned or
+// signed cells, or under a bytes order when the column is variable-length
+// (bytewise for a `str` key, the Writ order for a DView map's; `KeyOrd`);
+// a family adds its own invariants on top (btfl: the structure stream).
+//
+// The result is a CheckReport (ADR 0042 §5): one Violation per broken
+// invariant, each naming its kind, the node, the row and the two values that
+// disagree. A kind is STRUCTURAL (a further update may crash: the snapshot is
+// rolled back) or a DATA invariant (keys out of order: reads may miss, writes
+// stay safe). Two modes: Full walks every node; Snapshot walks only the nodes
+// stamped with the snapshot's id — what this snapshot wrote — and does not
+// enter a node shared with the parent.
 package logos.mem.bt.check;
 use logos.mem.bt.meta;
 
@@ -20,104 +28,343 @@ use logos.mem.pkd.pdtbuf;
 use logos.mem.pkd.sseq;            // PkdSsrle — verify the symbol sequence
 use logos.mem.pkd.ssrle;          // SsrleRun
 use logos.mem.bt.node;
+use logos.mem.bt.blockptr;         // BlockStore — child cells are followed through the store
 use logos.mem.bt.dump;             // push_hex — name the offending node
+use logos.mem.bt.resolution;       // Resolution — what a report asks of the client
 use logos.mem.string;
 use logos.mem.collections.vec;
 use logos.lang.str;
+use logos.lang.option;
 
-fn viol(out: &mut String, node: *mut u8, msg: &str) {
-    out.push_str("  VIOLATION @"); push_hex(out, node as u64);
-    out.push_str(" lvl="); out.push_u64(unsafe { node_level(node) } as u64);
-    out.push_str(": "); out.push_str(msg); out.push_str("\n");
+/// How much of a tree a check walks.
+pub enum CheckMode {
+    /// Every node.
+    Full,
+    /// Only the nodes stamped with the snapshot's id: the part it wrote.
+    Snapshot,
 }
 
-fn viol_i(out: &mut String, node: *mut u8, msg: &str, i: u64, a: u64, b: u64) {
-    out.push_str("  VIOLATION @"); push_hex(out, node as u64);
-    out.push_str(": "); out.push_str(msg);
-    out.push_str(" [i="); out.push_u64(i);
-    out.push_str(" got="); out.push_u64(a);
-    out.push_str(" exp="); out.push_u64(b); out.push_str("]\n");
+impl Copy for CheckMode {}
+impl Clone for CheckMode {
+    fn clone(&self) -> CheckMode { return *self; }
 }
 
-/// The maximum key reachable through `(node, level)` — descend the rightmost
-/// child to the rightmost leaf and read its last slot-0 cell. GROUND TRUTH,
-/// independent of the separators being checked.
-unsafe fn subtree_max_key(node: *mut u8, level: u32) -> u64 {
-    let mut n: *mut u8 = node;
-    let mut lv: u32 = level;
-    while lv > 0u32 {
-        let a: *mut PkdAlloc = node_pkd(n);
-        let cs: u32 = node_child_slot(n);
-        if cs == NODE_NO_CHILDREN { return 0u64; }
-        let cb: PdtBuf = pdtbuf_adopt((*a).get::<u8>(cs));
-        let cnt: u64 = cb.size();
-        if cnt == 0u64 { return 0u64; }
-        n = cb.get(0u32, cnt - 1u64) as *mut u8;
-        lv = lv - 1u32;
+impl CheckMode {
+    pub fn name(self: &CheckMode) -> &'static str {
+        match self { CheckMode::Full => { return "full"; } CheckMode::Snapshot => { return "snapshot"; } }
     }
-    let kb: PdtBuf = pdtbuf_adopt((*node_pkd(n)).get::<u8>(0u32));
-    let m: u64 = kb.size();
-    if m == 0u64 { return 0u64; }
-    return kb.get(0u32, m - 1u64);
+}
+
+/// Which invariant a violation breaks.
+pub enum ViolationKind {
+    /// A reachable node has reference count 0.
+    RefCount,
+    /// A column's own index disagrees with its cells (`PdtBuf::check`).
+    NodeIndex,
+    /// A symbol sequence's size or ranks disagree with its runs.
+    SymbolSequence,
+    /// A branch declares no child slot, or a leaf declares one.
+    NodeShape,
+    /// A branch holds no child.
+    EmptyBranch,
+    /// A branch's separator count differs from its child count.
+    ChildCount,
+    /// A child's stamped level is not its parent's level minus one.
+    LevelStamp,
+    /// A child is stamped with a later snapshot than its parent.
+    CowStamp,
+    /// A non-root node carries the container's schema document.
+    Metadata,
+    /// A separator differs from what its child's subtree holds.
+    Separator,
+    /// A branch's count column differs from its child's entry count.
+    SumCount,
+    /// A btfl leaf's column sizes disagree with its structure stream.
+    StreamCount,
+    /// A btfl tree's first leaf starts with a value, not a key.
+    LeafStart,
+    /// A directory entry points at no live container root.
+    DirEntry,
+    /// Keys are not strictly increasing (a DATA invariant).
+    KeyOrder,
+}
+
+impl Copy for ViolationKind {}
+impl Clone for ViolationKind {
+    fn clone(&self) -> ViolationKind { return *self; }
+}
+
+impl ViolationKind {
+    pub fn code(self: &ViolationKind) -> u32 {
+        match self {
+            ViolationKind::RefCount => { return 1u32; }
+            ViolationKind::NodeIndex => { return 2u32; }
+            ViolationKind::SymbolSequence => { return 3u32; }
+            ViolationKind::NodeShape => { return 4u32; }
+            ViolationKind::EmptyBranch => { return 5u32; }
+            ViolationKind::ChildCount => { return 6u32; }
+            ViolationKind::LevelStamp => { return 7u32; }
+            ViolationKind::CowStamp => { return 8u32; }
+            ViolationKind::Metadata => { return 9u32; }
+            ViolationKind::Separator => { return 10u32; }
+            ViolationKind::SumCount => { return 11u32; }
+            ViolationKind::StreamCount => { return 12u32; }
+            ViolationKind::LeafStart => { return 13u32; }
+            ViolationKind::DirEntry => { return 14u32; }
+            ViolationKind::KeyOrder => { return 15u32; }
+        }
+    }
+    pub fn name(self: &ViolationKind) -> &'static str {
+        match self {
+            ViolationKind::RefCount => { return "refcount is zero"; }
+            ViolationKind::NodeIndex => { return "column index inconsistent"; }
+            ViolationKind::SymbolSequence => { return "symbol sequence inconsistent"; }
+            ViolationKind::NodeShape => { return "node shape (child slot) wrong for its level"; }
+            ViolationKind::EmptyBranch => { return "branch has no child"; }
+            ViolationKind::ChildCount => { return "separator count != child count"; }
+            ViolationKind::LevelStamp => { return "child stamped level mismatch"; }
+            ViolationKind::CowStamp => { return "child snapshot > parent snapshot"; }
+            ViolationKind::Metadata => { return "non-root node carries container metadata"; }
+            ViolationKind::Separator => { return "separator != child subtree"; }
+            ViolationKind::SumCount => { return "count column != child entry count"; }
+            ViolationKind::StreamCount => { return "column size != structure stream rank"; }
+            ViolationKind::LeafStart => { return "first leaf starts with a value"; }
+            ViolationKind::DirEntry => { return "directory entry without a live root"; }
+            ViolationKind::KeyOrder => { return "keys not strictly increasing"; }
+        }
+    }
+    /// A broken structural invariant: a further update may crash, so the
+    /// snapshot is rolled back. Otherwise a data invariant (ADR 0042 §0).
+    pub fn structural(self: &ViolationKind) -> bool {
+        match self { ViolationKind::KeyOrder => { return false; } _ => { return true; } }
+    }
+}
+
+/// One broken invariant: where, and the two values that disagree. A key that
+/// is bytes reports its length as the value.
+pub struct Violation {
+    pub kind: ViolationKind,
+    /// The node's block address.
+    pub node: u64,
+    pub level: u32,
+    /// The row (a child, a key) inside the node.
+    pub index: u64,
+    pub got: u64,
+    pub exp: u64,
+}
+
+impl Copy for Violation {}
+impl Clone for Violation {
+    fn clone(&self) -> Violation { return *self; }
+}
+
+/// What a check found.
+pub struct CheckReport {
+    pub mode: CheckMode,
+    snap: u64,
+    nodes: u64,
+    viol: Vec<Violation>,
+}
+
+impl CheckReport {
+    /// An empty report for a check of snapshot `snap`'s nodes under `mode`.
+    pub static fn new(mode: CheckMode, snap: u64) -> CheckReport {
+        return CheckReport { mode: mode, snap: snap, nodes: 0u64, viol: Vec::<Violation>::new() };
+    }
+    pub fn len(self: &CheckReport) -> u64 { return self.viol.len() as u64; }
+    pub fn is_clean(self: &CheckReport) -> bool { return self.viol.len() == 0; }
+    /// How many nodes the check entered.
+    pub fn nodes_checked(self: &CheckReport) -> u64 { return self.nodes; }
+    pub fn get(self: &CheckReport, i: u64) -> Violation { return self.viol.get(i as usize); }
+    pub fn count(self: &CheckReport, kind: ViolationKind) -> u64 {
+        let mut c: u64 = 0u64;
+        let mut i: usize = 0;
+        while i < self.viol.len() {
+            if self.viol.get(i).kind.code() == kind.code() { c = c + 1u64; }
+            i = i + 1;
+        }
+        return c;
+    }
+    pub fn has(self: &CheckReport, kind: ViolationKind) -> bool { return self.count(kind) > 0u64; }
+    /// Whether any violation is structural.
+    pub fn structural(self: &CheckReport) -> bool {
+        let mut i: usize = 0;
+        while i < self.viol.len() {
+            if self.viol.get(i).kind.structural() { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+    /// None when clean; RollbackSnapshot when a structural invariant broke;
+    /// otherwise RevertContainer (only data invariants broke).
+    pub fn resolution(self: &CheckReport) -> Option<Resolution> {
+        if self.is_clean() { return Option::None; }
+        if self.structural() { return Option::Some(Resolution::RollbackSnapshot); }
+        return Option::Some(Resolution::RevertContainer);
+    }
+    pub unsafe fn push(self: &mut CheckReport, kind: ViolationKind, node: *mut u8, level: u32,
+                index: u64, got: u64, exp: u64) {
+        self.viol.push(Violation { kind: kind, node: node as u64, level: level, index: index, got: got, exp: exp });
+    }
+    /// Whether the walk enters `node`: always in Full mode; in Snapshot mode
+    /// only a node this snapshot wrote.
+    pub unsafe fn enters(self: &CheckReport, node: *mut u8) -> bool {
+        match self.mode {
+            CheckMode::Full => { return true; }
+            CheckMode::Snapshot => { return unsafe { node_snapshot(node) } == self.snap; }
+        }
+    }
+    pub fn entered(self: &mut CheckReport) { self.nodes = self.nodes + 1u64; }
+    /// One line per violation.
+    pub fn write_lines(self: &CheckReport, out: &mut String) {
+        let mut i: usize = 0;
+        while i < self.viol.len() {
+            let v: Violation = self.viol.get(i);
+            out.push_str("  VIOLATION @"); push_hex(out, v.node);
+            out.push_str(" lvl="); out.push_u64(v.level as u64);
+            out.push_str(": "); out.push_str(v.kind.name());
+            out.push_str(" [i="); out.push_u64(v.index);
+            out.push_str(" got="); out.push_u64(v.got);
+            out.push_str(" exp="); out.push_u64(v.exp); out.push_str("]\n");
+            i = i + 1;
+        }
+    }
+    /// The count line, then one line per violation.
+    pub fn render(self: &CheckReport) -> String {
+        let mut o: String = String::new();
+        o.push_str("check: "); o.push_u64(self.len()); o.push_str(" violation(s)\n");
+        self.write_lines(&mut o);
+        return o;
+    }
+}
+
+unsafe fn slot0<'a>(node: *mut u8) -> PdtBuf<'a> { return pdtbuf_adopt((*node_pkd(node)).get::<u8>(0u32)); }
+
+// Bytes order: memcmp over the common length, then the shorter is less.
+fn bytes_order(x: &[u8], y: &[u8]) -> i32 {
+    let n: usize = if x.len() < y.len() { x.len() } else { y.len() };
+    let mut i: usize = 0;
+    while i < n {
+        if x[i] != y[i] { return if x[i] < y[i] { -1i32 } else { 1i32 }; }
+        i = i + 1;
+    }
+    if x.len() == y.len() { return 0i32; }
+    return if x.len() < y.len() { -1i32 } else { 1i32 };
+}
+
+/// The order a tree's keys are checked under: a cell key as unsigned or
+/// signed, a bytes key (a VLE column) by `bytes` (bytewise for a `str` key,
+/// the Writ order for a DView map's key cells).
+pub struct KeyOrd { pub signed: bool, pub bytes: fn(&[u8], &[u8]) -> i32 }
+impl Copy for KeyOrd {}
+
+/// The cell order `signed` with bytes keys bytewise.
+pub fn key_ord_cells(signed: bool) -> KeyOrd { return KeyOrd { signed: signed, bytes: bytes_order }; }
+
+// Slot-0 row `ai` of node `an` against row `bi` of node `bn`: <0, 0, >0.
+unsafe fn key_cmp(an: *mut u8, ai: u64, bn: *mut u8, bi: u64, ko: KeyOrd) -> i32 {
+    let ab: PdtBuf = slot0(an);
+    let bb: PdtBuf = slot0(bn);
+    if ab.vle_dim_count() > 0u32 {
+        return (ko.bytes)(ab.row_span(0u32, 0u32, ai), bb.row_span(0u32, 0u32, bi));
+    }
+    let x: u64 = ab.get(0u32, ai);
+    let y: u64 = bb.get(0u32, bi);
+    if x == y { return 0i32; }
+    if ko.signed { return if (x as i64) < (y as i64) { -1i32 } else { 1i32 }; }
+    return if x < y { -1i32 } else { 1i32 };
+}
+
+// The reported value of a key: the cell, or a bytes key's length.
+unsafe fn key_word(n: *mut u8, i: u64) -> u64 {
+    let b: PdtBuf = slot0(n);
+    if b.vle_dim_count() > 0u32 { return b.row_len(0u32, 0u32, i); }
+    return b.get(0u32, i);
+}
+
+// The least key, a keyless first child's separator: 0, or empty bytes.
+unsafe fn key_is_least(n: *mut u8, i: u64) -> bool { return key_word(n, i) == 0u64; }
+
+/// The maximum key reachable through `(node, level)`, as (holds a key, leaf,
+/// row): the last slot-0 row of the rightmost leaf that has one. A BTFL run
+/// continues in leaves holding no key (ADR 0027 S5(a)), so the rightmost leaf
+/// may be keyless. GROUND TRUTH, independent of the separators.
+unsafe fn subtree_max_opt<S: BlockStore>(s: &S, node: *mut u8, level: u32) -> (bool, *mut u8, u64) {
+    if level == 0u32 {
+        let m: u64 = slot0(node).size();
+        if m == 0u64 { return (false, node, 0u64); }
+        return (true, node, m - 1u64);
+    }
+    let cs: u32 = node_child_slot(node);
+    if cs == NODE_NO_CHILDREN { return (false, node, 0u64); }
+    let cb: PdtBuf = pdtbuf_adopt((*node_pkd(node)).get::<u8>(cs));
+    let mut i: u64 = cb.size();
+    while i > 0u64 {
+        i = i - 1u64;
+        let r: (bool, *mut u8, u64) = subtree_max_opt(s, s.resolve_at(cb.get(0u32, i)).ptr(), level - 1u32);
+        if r.0 { return r; }
+    }
+    return (false, node, 0u64);
 }
 
 // Verify a nested symbol sequence: its declared size equals the sum of its run
 // lengths, and the per-symbol total ranks sum to the size.
-unsafe fn check_ssrle(pk: &PkdSsrle, node: *mut u8, out: &mut String) -> u64 {
-    let mut v: u64 = 0u64;
+unsafe fn check_ssrle(pk: &PkdSsrle, node: *mut u8, level: u32, rep: &mut CheckReport) {
     let runs: Vec<SsrleRun> = pk.as_runs();
     let mut total: u64 = 0u64;
-    let mut i: i64 = 0i64;
-    let n: i64 = runs.len();
-    while i < n { total = total + runs.get(i).full_run_length(); i = i + 1i64; }
+    let mut i: usize = 0;
+    let n: usize = runs.len();
+    while i < n { total = total + runs.get(i).full_run_length(); i = i + 1; }
     if total != pk.size() {
-        viol_i(out, node, "ssrle size != sum of run lengths", 0u64, pk.size(), total);
-        v = v + 1u64;
+        rep.push(ViolationKind::SymbolSequence, node, level, 0u64, pk.size(), total);
     }
     let asz: u32 = pk.alphabet_size();
     let mut rsum: u64 = 0u64;
     let mut s: u32 = 0u32;
     while s < asz { rsum = rsum + pk.rank_eq_all(s as u64); s = s + 1u32; }
     if rsum != pk.size() {
-        viol_i(out, node, "ssrle per-symbol rank sum != size", 0u64, rsum, pk.size());
-        v = v + 1u64;
+        rep.push(ViolationKind::SymbolSequence, node, level, 1u64, rsum, pk.size());
     }
-    return v;
 }
 
 // Internal index consistency of every slot: PdtBuf.check() verifies a SUM
 // buffer's prefix-sum index against the ground-truth scan; the ssrle_slot is
 // verified as a symbol sequence instead.
-unsafe fn check_node_slots(node: *mut u8, out: &mut String) -> u64 {
+unsafe fn check_node_slots(node: *mut u8, level: u32, rep: &mut CheckReport) {
     let a: *mut PkdAlloc = node_pkd(node);
     let sq: u32 = node_ssrle_slot(node);
     let nslots: u32 = (*a).elements();
-    let mut v: u64 = 0u64;
     let mut s: u32 = 0u32;
     while s < nslots {
         if (*a).is_allocatable(s) {
             if s == sq {
                 let pk: PkdSsrle = pkd_ssrle_adopt((*a).get::<u8>(s));
-                v = v + check_ssrle(&pk, node, out);
+                check_ssrle(&pk, node, level, rep);
             } else {
                 let buf: PdtBuf = pdtbuf_adopt((*a).get::<u8>(s));
                 let rc: i32 = buf.check();
                 if rc != 0i32 {
-                    viol_i(out, node, "PdtBuf.check failed (index inconsistent)", s as u64, rc as u64, 0u64);
-                    v = v + 1u64;
+                    rep.push(ViolationKind::NodeIndex, node, level, s as u64, rc as u64, 0u64);
                 }
             }
         }
         s = s + 1u32;
     }
-    return v;
 }
 
 /// Total entry count in `(node, level)`'s subtree — leaf key rows, or a branch's
-/// single-column SUM count slot summed. The base of the SUM inter-node check.
-unsafe fn subtree_entry_count(node: *mut u8, level: u32) -> u64 {
+/// count slot summed (`cnt`, or the single-column SUM slot when `cnt` is
+/// NODE_NO_CHILDREN). The base of the inter-node count check.
+unsafe fn subtree_entry_count(node: *mut u8, level: u32, cnt: u32) -> u64 {
     if level == 0u32 {
-        return pdtbuf_adopt((*node_pkd(node)).get::<u8>(0u32)).size();
+        return slot0(node).size();
+    }
+    if cnt != NODE_NO_CHILDREN {
+        let cb: PdtBuf = pdtbuf_adopt((*node_pkd(node)).get::<u8>(cnt));
+        let mut t: u64 = 0u64;
+        let mut i: u64 = 0u64;
+        while i < cb.size() { t = t + cb.get(0u32, i); i = i + 1u64; }
+        return t;
     }
     // find the branch's single-column SUM count slot
     let a: *mut PkdAlloc = node_pkd(node);
@@ -125,7 +372,7 @@ unsafe fn subtree_entry_count(node: *mut u8, level: u32) -> u64 {
     let nslots: u32 = (*a).elements();
     let mut s: u32 = 0u32;
     while s < nslots {
-        if s != cs && (*a).is_allocatable(s) {
+        if s != cs && s != 0u32 && (*a).is_allocatable(s) {
             let buf: PdtBuf = pdtbuf_adopt((*a).get::<u8>(s));
             if buf.ordering() == PDT_ORD_SUM && buf.columns() == 1u32 {
                 return buf.sum_all(0u32);
@@ -136,115 +383,195 @@ unsafe fn subtree_entry_count(node: *mut u8, level: u32) -> u64 {
     return 0u64;
 }
 
-// slot-0 strictly increasing (keys/separators are a MAX-ordered, unique set).
-unsafe fn check_ordered(node: *mut u8, out: &mut String) -> u64 {
-    let kb: PdtBuf = pdtbuf_adopt((*node_pkd(node)).get::<u8>(0u32));
+/// The sum of the key gaps under `(node, level)` (ADR 0027 S14: a SUM key
+/// column holds each key's gap from the previous one). Read from the leaves,
+/// independent of the separators.
+unsafe fn subtree_gap_sum<S: BlockStore>(s: &S, node: *mut u8, level: u32) -> u64 {
+    if level == 0u32 {
+        return slot0(node).sum_all(0u32);
+    }
+    let cb: PdtBuf = pdtbuf_adopt((*node_pkd(node)).get::<u8>(node_child_slot(node)));
+    let mut t: u64 = 0u64;
+    let mut i: u64 = 0u64;
+    while i < cb.size() {
+        t = t + subtree_gap_sum(s, s.resolve_at(cb.get(0u32, i)).ptr(), level - 1u32);
+        i = i + 1u64;
+    }
+    return t;
+}
+
+// slot-0 strictly increasing (keys/separators are a MAX-ordered, unique set),
+// under the sign verdict. A column of gaps: every gap after a leaf's first is
+// positive.
+unsafe fn check_ordered(node: *mut u8, ko: KeyOrd, rep: &mut CheckReport) {
+    let kb: PdtBuf = slot0(node);
     let n: u64 = kb.size();
-    let mut v: u64 = 0u64;
+    if kb.vle_dim_count() == 0u32 && kb.ordering() == PDT_ORD_SUM {
+        let mut j: u64 = 1u64;
+        while j < n {
+            if kb.get(0u32, j) == 0u64 {
+                rep.push(ViolationKind::KeyOrder, node, 0u32, j, 0u64, 1u64);
+            }
+            j = j + 1u64;
+        }
+        return;
+    }
     let mut i: u64 = 1u64;
     while i < n {
-        if kb.get(0u32, i) <= kb.get(0u32, i - 1u64) {
-            viol_i(out, node, "slot0 not strictly increasing", i, kb.get(0u32, i), kb.get(0u32, i - 1u64));
-            v = v + 1u64;
+        if key_cmp(node, i - 1u64, node, i, ko) >= 0i32 {
+            rep.push(ViolationKind::KeyOrder, node, 0u32, i, key_word(node, i), key_word(node, i - 1u64));
         }
         i = i + 1u64;
     }
-    return v;
 }
 
-/// Recursively verify `(root, level)`, appending diagnostics to `out`. Returns
-/// the total violation count (0 = well-formed). Invariants:
-///   within a node — rc >= 1; slot 0 strictly increasing;
-///   a branch      — sep count == child count; and per child i:
-///                   child.level == level-1; child.snap <= node.snap (CoW);
-///                   sep[i] == the max key reachable through child i.
-pub fn check_tree(root: *mut u8, level: u32, out: &mut String) -> u64 {
-    unsafe {
-        let mut v: u64 = 0u64;
-        if node_rc(root) == 0u32 { viol(out, root, "rc == 0"); v = v + 1u64; }
-        v = v + check_ordered(root, out);
-        v = v + check_node_slots(root, out);       // internal index / symbol-seq consistency
-        if level == 0u32 { return v; }
+/// Verify `(root, level)` into `rep`, entering the nodes `rep`'s mode admits.
+/// Invariants:
+///   within a node — rc >= 1; every column's index; a leaf declares no child
+///                   slot, a branch one; a leaf's slot 0 strictly increasing;
+///   a branch      — at least one child; sep count == child count; per child
+///                   i: a stamped level is level-1; child.snap <= node.snap
+///                   (CoW); no schema document below the root; sep[i] == the
+///                   max key reachable through child i, above sep[i-1]; or,
+///                   for a child holding no key, sep[i-1]; under SUM keys
+///                   sep[i] == the gap sum through child i; a single-column
+///                   SUM count == child i's entry count.
+pub unsafe fn check_tree_into<S: BlockStore>(s: &S, root: *mut u8, level: u32, signed: bool, rep: &mut CheckReport) {
+    check_tree_counted(s, root, level, signed, NODE_NO_CHILDREN, rep);
+}
 
-        let a: *mut PkdAlloc = node_pkd(root);
-        let cs: u32 = node_child_slot(root);
-        if cs == NODE_NO_CHILDREN { viol(out, root, "branch has no child_slot"); return v + 1u64; }
-        let seps: PdtBuf = pdtbuf_adopt((*a).get::<u8>(0u32));
-        let cb: PdtBuf = pdtbuf_adopt((*a).get::<u8>(cs));
-        // the branch's single-column SUM count slot (stream-size), if any — its
-        // cell i must equal the entry count of child i's subtree (inter-node SUM).
-        let mut sumslot: u32 = NODE_NO_CHILDREN;
-        {
-            let ntot: u32 = (*a).elements();
-            let mut ss: u32 = 0u32;
-            while ss < ntot {
-                if ss != cs && ss != 0u32 && (*a).is_allocatable(ss) {
-                    let b2: PdtBuf = pdtbuf_adopt((*a).get::<u8>(ss));
-                    if b2.ordering() == PDT_ORD_SUM && b2.columns() == 1u32 { sumslot = ss; }
-                }
-                ss = ss + 1u32;
-            }
-        }
-        let ns: u64 = seps.size();
-        let nc: u64 = cb.size();
-        if ns != nc { viol_i(out, root, "sep count != child count", 0u64, ns, nc); v = v + 1u64; }
-        let n: u64 = if ns < nc { ns } else { nc };
-        let ps: u64 = node_snapshot(root);
-        let mut i: u64 = 0u64;
-        while i < n {
-            let child: *mut u8 = cb.get(0u32, i) as *mut u8;
-            // Level is stamped in the header only where a node must self-describe
-            // (container roots at set_root; the whole directory tree). Internal
-            // container branches leave it 0 (unstamped) until full level-in-header
-            // lands — so flag a STAMPED (non-zero) level that disagrees, not the
-            // unstamped 0.
-            let clv: u32 = node_level(child);
-            if clv != 0u32 && clv != level - 1u32 {
-                viol_i(out, child, "child stamped level mismatch", i, clv as u64, (level - 1u32) as u64);
-                v = v + 1u64;
-            }
-            if node_snapshot(child) > ps {
-                viol_i(out, child, "child snap > parent snap (CoW)", i, node_snapshot(child), ps);
-                v = v + 1u64;
-            }
-            // Only a ROOT carries the container's schema document (Memoria's
-            // `has_root_metadata() ⟺ is_root()`). This is not bookkeeping
-            // hygiene: the split/merge weight law prices columns against the
-            // node's free space and does not count the metadata payload, so a
-            // document stranded on a demoted node silently over-admits a merge
-            // — which shows up far away, as a rejected admitted merge.
-            if meta_present(child) {
-                viol_i(out, child, "non-root node carries container metadata", i,
-                       meta_size(child), 0u64);
-                v = v + 1u64;
-            }
-            let cmax: u64 = subtree_max_key(child, level - 1u32);
-            if seps.get(0u32, i) != cmax {
-                viol_i(out, root, "separator != child subtree max", i, seps.get(0u32, i), cmax);
-                v = v + 1u64;
-            }
-            if sumslot != NODE_NO_CHILDREN {
-                let ecnt: u64 = subtree_entry_count(child, level - 1u32);
-                let claimed: u64 = pdtbuf_adopt((*a).get::<u8>(sumslot)).get(0u32, i);
-                if claimed != ecnt {
-                    viol_i(out, root, "SUM count != child subtree entry count", i, claimed, ecnt);
-                    v = v + 1u64;
-                }
-            }
-            v = v + check_tree(child, level - 1u32, out);
-            i = i + 1u64;
-        }
-        return v;
+/// `check_tree_into` for a family whose branches keep their entry counts in
+/// slot `cnt`, a column that does not say so itself (BTSS: an unordered
+/// size column). NODE_NO_CHILDREN finds a single-column SUM slot instead.
+pub unsafe fn check_tree_counted<S: BlockStore>(s: &S, root: *mut u8, level: u32, signed: bool, cnt: u32,
+                                         rep: &mut CheckReport) {
+    check_tree_counted_by(s, root, level, key_ord_cells(signed), cnt, rep);
+}
+
+/// `check_tree_counted` with the keys checked under `ko`.
+pub unsafe fn check_tree_counted_by<S: BlockStore>(s: &S, root: *mut u8, level: u32, ko: KeyOrd, cnt: u32,
+                                         rep: &mut CheckReport) {
+    unsafe {
+        if rep.enters(root) { check_node(s, root, level, ko, cnt, rep); }
     }
+}
+
+unsafe fn check_node<S: BlockStore>(s: &S, root: *mut u8, level: u32, ko: KeyOrd, cnt: u32, rep: &mut CheckReport) {
+    rep.entered();
+    if node_rc(root) == 0u32 { rep.push(ViolationKind::RefCount, root, level, 0u64, 0u64, 1u64); }
+    check_node_slots(root, level, rep);
+    let cs: u32 = node_child_slot(root);
+    if level == 0u32 {
+        if cs != NODE_NO_CHILDREN { rep.push(ViolationKind::NodeShape, root, level, 0u64, cs as u64, NODE_NO_CHILDREN as u64); }
+        check_ordered(root, ko, rep);
+        return;
+    }
+    if cs == NODE_NO_CHILDREN { rep.push(ViolationKind::NodeShape, root, level, 0u64, cs as u64, 0u64); return; }
+
+    let a: *mut PkdAlloc = node_pkd(root);
+    let seps: PdtBuf = slot0(root);
+    let cb: PdtBuf = pdtbuf_adopt((*a).get::<u8>(cs));
+    let sumk: bool = seps.vle_dim_count() == 0u32 && seps.ordering() == PDT_ORD_SUM;
+    // the branch's single-column SUM count slot (stream-size), if any — its
+    // cell i must equal the entry count of child i's subtree (inter-node SUM).
+    let mut sumslot: u32 = cnt;
+    if cnt == NODE_NO_CHILDREN {
+        let ntot: u32 = (*a).elements();
+        let mut ss: u32 = 0u32;
+        while ss < ntot {
+            if ss != cs && ss != 0u32 && (*a).is_allocatable(ss) {
+                let b2: PdtBuf = pdtbuf_adopt((*a).get::<u8>(ss));
+                if b2.ordering() == PDT_ORD_SUM && b2.columns() == 1u32 { sumslot = ss; }
+            }
+            ss = ss + 1u32;
+        }
+    }
+    let ns: u64 = seps.size();
+    let nc: u64 = cb.size();
+    if ns != nc { rep.push(ViolationKind::ChildCount, root, level, 0u64, ns, nc); }
+    let n: u64 = if ns < nc { ns } else { nc };
+    if nc == 0u64 { rep.push(ViolationKind::EmptyBranch, root, level, 0u64, 0u64, 1u64); }
+    let ps: u64 = node_snapshot(root);
+    let mut i: u64 = 0u64;
+    while i < n {
+        let child: *mut u8 = s.resolve_at(cb.get(0u32, i)).ptr();
+        // Level is stamped in the header only where a node must self-describe
+        // (container roots at set_root; the whole directory tree). Internal
+        // container branches leave it 0 (unstamped), so a STAMPED (non-zero)
+        // level that disagrees is flagged, not the unstamped 0.
+        let clv: u32 = node_level(child);
+        if clv != 0u32 && clv != level - 1u32 {
+            rep.push(ViolationKind::LevelStamp, child, level - 1u32, i, clv as u64, (level - 1u32) as u64);
+        }
+        if node_snapshot(child) > ps {
+            rep.push(ViolationKind::CowStamp, child, level - 1u32, i, node_snapshot(child), ps);
+        }
+        // Only a ROOT carries the container's schema document (Memoria's
+        // `has_root_metadata() ⟺ is_root()`). This is not bookkeeping
+        // hygiene: the split/merge weight law prices columns against the
+        // node's free space and does not count the metadata payload, so a
+        // document stranded on a demoted node silently over-admits a merge
+        // — which shows up far away, as a rejected admitted merge.
+        if meta_present(child) {
+            rep.push(ViolationKind::Metadata, child, level - 1u32, i, meta_size(child), 0u64);
+        }
+        // A child holding a key: its separator is the subtree's max, above
+        // the previous one. A keyless child (a BTFL run's continuation)
+        // carries the FILL, the previous separator (the least key at row 0).
+        // A SUM key column: the separator is the subtree's sum of gaps.
+        if sumk {
+            let gs: u64 = subtree_gap_sum(s, child, level - 1u32);
+            if seps.get(0u32, i) != gs {
+                rep.push(ViolationKind::Separator, root, level, i, seps.get(0u32, i), gs);
+            }
+        } else {
+            let cm: (bool, *mut u8, u64) = subtree_max_opt(s, child, level - 1u32);
+            if cm.0 {
+                if key_cmp(root, i, cm.1, cm.2, ko) != 0i32 {
+                    rep.push(ViolationKind::Separator, root, level, i, key_word(root, i), key_word(cm.1, cm.2));
+                }
+                if i > 0u64 && key_cmp(root, i - 1u64, root, i, ko) >= 0i32 {
+                    rep.push(ViolationKind::KeyOrder, root, level, i, key_word(root, i), key_word(root, i - 1u64));
+                }
+            } else if i == 0u64 {
+                if !key_is_least(root, 0u64) {
+                    rep.push(ViolationKind::Separator, root, level, 0u64, key_word(root, 0u64), 0u64);
+                }
+            } else if key_cmp(root, i, root, i - 1u64, ko) != 0i32 {
+                rep.push(ViolationKind::Separator, root, level, i, key_word(root, i), key_word(root, i - 1u64));
+            }
+        }
+        if sumslot != NODE_NO_CHILDREN {
+            let ecnt: u64 = subtree_entry_count(child, level - 1u32, cnt);
+            let claimed: u64 = pdtbuf_adopt((*a).get::<u8>(sumslot)).get(0u32, i);
+            if claimed != ecnt {
+                rep.push(ViolationKind::SumCount, root, level, i, claimed, ecnt);
+            }
+        }
+        if rep.enters(child) { check_node(s, child, level - 1u32, ko, cnt, rep); }
+        i = i + 1u64;
+    }
+}
+
+/// Recursively verify `(root, level)` in full, appending diagnostics to `out`.
+/// Returns the violation count (0 = well-formed). Keys compare unsigned.
+pub unsafe fn check_tree<S: BlockStore>(s: &S, root: *mut u8, level: u32, out: &mut String) -> u64 {
+    return check_tree_keyed(s, root, level, false, out);
+}
+
+/// `check_tree` for a key column compared under `signed` (an ordered map of
+/// signed keys orders them as signed; the plain form compares unsigned).
+pub unsafe fn check_tree_keyed<S: BlockStore>(s: &S, root: *mut u8, level: u32, signed: bool, out: &mut String) -> u64 {
+    let mut rep: CheckReport = CheckReport::new(CheckMode::Full, 0u64);
+    check_tree_into(s, root, level, signed, &mut rep);
+    rep.write_lines(out);
+    return rep.len();
 }
 
 /// Convenience: check a tree, returning the diagnostics string (empty-ish when
 /// clean) and the violation count via the leading line.
-pub fn check_tree_report(root: *mut u8, level: u32) -> String {
-    let mut s: String = String::new();
-    let v: u64 = check_tree(root, level, &mut s);
-    let mut head: String = String::new();
-    head.push_str("check: "); head.push_u64(v); head.push_str(" violation(s)\n");
-    head.push_str(s.as_str());
-    return head;
+pub unsafe fn check_tree_report<S: BlockStore>(s: &S, root: *mut u8, level: u32) -> String {
+    let mut rep: CheckReport = CheckReport::new(CheckMode::Full, 0u64);
+    check_tree_into(s, root, level, false, &mut rep);
+    return rep.render();
 }

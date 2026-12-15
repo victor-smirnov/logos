@@ -18,8 +18,8 @@
 // asked the question. The one cell whose disagreement DOES outlive its engine —
 // an equi-join on an f64 key admitted by two tiers and refused by the third —
 // was transcribed separately, onto `no_join_f64key` in
-// `tests/logos/pass/wql_incr_eligibility_matrix.logos` and the `declined` row in
-// `tests/logos/incr_eligibility_gate.sh`, and is not this file's.
+// `tests/logos/pass/wql_incr_eligibility_matrix.logos` (since ADR 0033 I5 its
+// circuit joins on the f64 key too), and is not this file's.
 //
 // What is left, and it is worth keeping on its own: the emitted tier ACCEPTS a
 // `u64`/`usize` column at every position that compares, projects, aggregates or
@@ -264,9 +264,9 @@
 // ── A CONSTRAINT THAT EXPIRED WITH ITS SUBJECT (kept as the record) ─────────
 // (The static seam is closed; this constraint was about the two runtime tiers,
 // whose read-back API is what it describes. P5 deleted both, and
-// `stdlib/mem/deem/query.logos` with them, so nothing below can be re-measured.)
+// `stdlib/mem/wql/deem/query.logos` with them, so nothing below can be re-measured.)
 // `QRows` has five getters — get_i64/get_f64/get_bool/get_str/get_node
-// (stdlib/mem/deem/query.logos:68-78) — and none of them is unsigned. There is
+// (stdlib/mem/wql/deem/query.logos:68-78) — and none of them is unsigned. There is
 // therefore NO expression in the dynamic API for the value 2^64-1: a corrected
 // `max(u64)` arm has to assert `get_i64(…) == -1i64` and say in prose that -1 is
 // the bit pattern of 2^64-1. Fixing the domain properly means fixing the getter
@@ -353,16 +353,16 @@ fn main() -> i32 {
                           S_u64 { x: 9223372036854775808u64,  id: 2i64 }];
     let o: Vec<i64> = match ord_u64(&us[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 10i32; } };
-    if o.len() != 3i64     { return 11i32; }
-    if o.get(0i64) != 0i64 { return 12i32; }   // 5
-    if o.get(1i64) != 2i64 { return 13i32; }   // 2^63
-    if o.get(2i64) != 1i64 { return 14i32; }   // 2^64-1
+    if o.len() != 3     { return 11i32; }
+    if o.get(0) != 0i64 { return 12i32; }   // 5
+    if o.get(1) != 2i64 { return 13i32; }   // 2^63
+    if o.get(2) != 1i64 { return 14i32; }   // 2^64-1
     let p: Vec<u64> = match sel_u64(&us[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 15i32; } };
-    if p.len() != 3i64                            { return 16i32; }
-    if p.get(0i64) != 5u64                        { return 17i32; }
-    if p.get(1i64) != 18446744073709551615u64     { return 18i32; }
-    if p.get(2i64) != 9223372036854775808u64      { return 19i32; }
+    if p.len() != 3                            { return 16i32; }
+    if p.get(0) != 5u64                        { return 17i32; }
+    if p.get(1) != 18446744073709551615u64     { return 18i32; }
+    if p.get(2) != 9223372036854775808u64      { return 19i32; }
 
     // ══ B. IN THE SAME CLAUSE OF THE SAME TIER, `avg` OVER THAT COLUMN IS
     //       ACCEPTED AND CORRECT WHILE `sum`/`min`/`max` ARE REFUSED. Codes
@@ -376,16 +376,16 @@ fn main() -> i32 {
     let b2: [S_u64; 1] = [S_u64 { x: 9223372036854775808u64,  id: 0i64 }];
     let a0: Vec<f64> = match avg_u64(&b0[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 20i32; } };
-    if a0.len() != 1i64                                   { return 21i32; }
-    if f64_to_bits(a0.get(0i64)) != 4617315517961601024u64 { return 22i32; }  // 5.0
+    if a0.len() != 1                                   { return 21i32; }
+    if f64_to_bits(a0.get(0)) != 4617315517961601024u64 { return 22i32; }  // 5.0
     let a1: Vec<f64> = match avg_u64(&b1[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 23i32; } };
-    if a1.len() != 1i64                                   { return 24i32; }
-    if f64_to_bits(a1.get(0i64)) != 4895412794951729152u64 { return 25i32; }  // 2^64
+    if a1.len() != 1                                   { return 24i32; }
+    if f64_to_bits(a1.get(0)) != 4895412794951729152u64 { return 25i32; }  // 2^64
     let a2: Vec<f64> = match avg_u64(&b2[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 26i32; } };
-    if a2.len() != 1i64                                   { return 27i32; }
-    if f64_to_bits(a2.get(0i64)) != 4890909195324358656u64 { return 28i32; }  // 2^63
+    if a2.len() != 1                                   { return 27i32; }
+    if f64_to_bits(a2.get(0)) != 4890909195324358656u64 { return 28i32; }  // 2^63
 
     // ══ C. THE NARROW-UNSIGNED CONTROLS. Codes 30-49. These widen losslessly
     //       into i64 and are accepted in every aggregate position by the static
@@ -396,28 +396,28 @@ fn main() -> i32 {
                          S_u8 { x: 128u8, g: 0i64 }];
     let s8: Vec<i64> = match sum_u8(&c8[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 30i32; } };
-    if s8.len() != 1i64        { return 31i32; }
-    if s8.get(0i64) != 388i64  { return 32i32; }          // 5 + 255 + 128
+    if s8.len() != 1        { return 31i32; }
+    if s8.get(0) != 388i64  { return 32i32; }          // 5 + 255 + 128
 
     let c16: [S_u16; 3] = [S_u16 { x: 5u16,     g: 0i64 },
                            S_u16 { x: 65535u16, g: 0i64 },
                            S_u16 { x: 32768u16, g: 0i64 }];
     let s16: Vec<i64> = match sum_u16(&c16[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 33i32; } };
-    if s16.len() != 1i64         { return 34i32; }
-    if s16.get(0i64) != 98308i64 { return 35i32; }        // 5 + 65535 + 32768
+    if s16.len() != 1         { return 34i32; }
+    if s16.get(0) != 98308i64 { return 35i32; }        // 5 + 65535 + 32768
 
     let c32: [S_u32; 3] = [S_u32 { x: 5u32,          g: 0i64 },
                            S_u32 { x: 4294967295u32, g: 0i64 },
                            S_u32 { x: 2147483648u32, g: 0i64 }];
     let s32: Vec<i64> = match sum_u32(&c32[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 36i32; } };
-    if s32.len() != 1i64              { return 37i32; }
-    if s32.get(0i64) != 6442450948i64 { return 38i32; }   // 5 + 2^32-1 + 2^31
+    if s32.len() != 1              { return 37i32; }
+    if s32.get(0) != 6442450948i64 { return 38i32; }   // 5 + 2^32-1 + 2^31
     let m32: Vec<i64> = match max_u32(&c32[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 39i32; } };
-    if m32.len() != 1i64              { return 40i32; }
-    if m32.get(0i64) != 4294967295i64 { return 41i32; }   // 2^32-1, unsigned order
+    if m32.len() != 1              { return 40i32; }
+    if m32.get(0) != 4294967295i64 { return 41i32; }   // 2^32-1, unsigned order
 
     // ══ F. `isize` — THE CELL THAT CLOSED. Codes 70-74. All three tiers agreed
     //       here (the runtime halves are deleted with their engines), and
@@ -431,10 +431,10 @@ fn main() -> i32 {
                             S_isize { x: 9223372036854775807isize,  id: 2i64 }];
     let oi: Vec<i64> = match ord_isize(&ps[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 70i32; } };
-    if oi.len() != 3i64     { return 71i32; }
-    if oi.get(0i64) != 1i64 { return 72i32; }   // i64::MIN
-    if oi.get(1i64) != 0i64 { return 73i32; }   // 5
-    if oi.get(2i64) != 2i64 { return 74i32; }   // i64::MAX
+    if oi.len() != 3     { return 71i32; }
+    if oi.get(0) != 1i64 { return 72i32; }   // i64::MIN
+    if oi.get(1) != 0i64 { return 73i32; }   // 5
+    if oi.get(2) != 2i64 { return 74i32; }   // i64::MAX
 
     // ══ G. THE STATIC TIER ANSWERS `min`/`max` OVER `u64`, AT u64's EXTREMES.
     //       Codes 90-94. This row read REFUSES until 2026-08-06 and the refusal
@@ -448,9 +448,9 @@ fn main() -> i32 {
                            S_u64g { x: 18446744073709551615u64, g: 0i64 }];
     let mm: Vec<(i64, u64, u64)> = match mm_u64(&gs[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 90i32; } };
-    if mm.len() != 1i64                              { return 91i32; }
-    if mm.get(0i64).1 != 18446744073709551615u64     { return 92i32; }
-    if mm.get(0i64).2 != 5u64                        { return 93i32; }
+    if mm.len() != 1                              { return 91i32; }
+    if mm.get(0).1 != 18446744073709551615u64     { return 92i32; }
+    if mm.get(0).2 != 5u64                        { return 93i32; }
 
     // ══ H. AND `sum`, UNDER u64's OVERFLOW PREDICATE. Codes 95-99.
     //       {5, 2^63, 10} = 2^63 + 15 = 9223372036854775823 — a value ABOVE
@@ -463,8 +463,8 @@ fn main() -> i32 {
                            S_u64g { x: 10u64,                  g: 0i64 }];
     let sv: Vec<u64> = match sum_u64(&hs[..]) {
         Result::Ok(v) => { v } Result::Err(_e) => { return 95i32; } };
-    if sv.len() != 1i64                        { return 96i32; }
-    if sv.get(0i64) != 9223372036854775823u64  { return 97i32; }
+    if sv.len() != 1                        { return 96i32; }
+    if sv.get(0) != 9223372036854775823u64  { return 97i32; }
 
     return 0i32;
 }

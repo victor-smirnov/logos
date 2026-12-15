@@ -6,8 +6,8 @@
 # ⚠ RE-PINNED 2026-08-09 BY P5, AND THE HEADER SENTENCE HAD TO CHANGE BECAUSE IT
 # STOPPED BEING TRUE. It read: "`RtVal` is the value of BOTH the dynamic query
 # engine (`Query::run`) and the incremental one". P5 deleted both engines
-# (`stdlib/mem/deem/{check,exec,query,incr,incr_rec,mapping_state}.logos`).
-# `RtVal` SURVIVES, in `stdlib/mem/deem/deem.logos`, and it is still PUBLIC —
+# (`stdlib/mem/wql/deem/{check,exec,query,incr,incr_rec,mapping_state}.logos`).
+# `RtVal` SURVIVES, in `stdlib/mem/wql/deem/deem.logos`, and it is still PUBLIC —
 # the UDF/UDA registration surface is `fn(&[RtVal]) -> RtVal` and `QEnv` still
 # carries `f_ptrs: [fn(&[RtVal]) -> RtVal; 8]` — but its consumers are now the
 # RUNTIME TEMPLATE ENGINE (`tpl.logos`) and the graph walker (`graphsrc.logos`).

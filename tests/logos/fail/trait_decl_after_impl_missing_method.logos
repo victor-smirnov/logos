@@ -1,0 +1,9 @@
+// An impl that precedes its trait's declaration and omits a required method. rustc 1.98.1: E0046.
+package trait_decl_after_impl_missing_method;
+struct S { v: i32 }
+impl Tr for S {}
+trait Tr {
+    fn base(&self) -> i32;
+    fn twice(&self) -> i32 { return self.base() * 2; }
+}
+fn main() -> i32 { let s = S { v: 7 }; return s.twice(); }

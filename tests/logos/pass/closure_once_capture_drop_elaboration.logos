@@ -1,0 +1,80 @@
+// FnOnce bodies that move their by-value captures on some paths, or parts of them, drop the rest at each
+// exit, as rustc's drop elaboration of call_once does: 34 shapes (conditional, match, loop/break, early
+// return, expression body, reassignment, Box `*b`, narrow `p.a` captures, tuples, nested closures, generic
+// T, `if let` over a captured Option, Box<dyn FnOnce>, drop order of arguments and captures). stdout is the rustc 1.98.1 --edition 2021 twin's.
+package closure_once_capture_drop_elaboration;
+use logos.std.fmt; use logos.mem.boxed;
+struct D { n: i64 }
+impl Drop for D { fn drop(&mut self) { println!("drop {}", self.n); } }
+fn eat(d: D) { println!("eat {}", d.n); }
+fn run<F: FnOnce()>(f: F) { f(); }
+fn run_r<F: FnOnce() -> i64>(f: F) -> i64 { f() }
+struct P { a: D, b: D }
+fn go_c01(c: bool) { let s = D { n: 1 }; run(|| { if c { eat(s); } }); println!("after"); }
+fn main_c01() { go_c01(false); go_c01(true); }
+fn go_c02(c: bool) { let s = D { n: 1 }; run(move || { if c { eat(s); } }); println!("after"); }
+fn main_c02() { go_c02(false); go_c02(true); }
+fn main_c03() { let b: Box<D> = Box::new(D { n: 2 }); run(move || { let d = *b; println!("in {}", d.n); }); println!("end"); }
+fn go_c04(c: bool) { let s = D { n: 1 }; let t = D { n: 2 }; run(move || { if c { return; } eat(s); println!("t {}", t.n); }); println!("after"); }
+fn main_c04() { go_c04(true); go_c04(false); }
+fn go_c05(k: i64) { let s = D { n: 1 }; run(move || { match k { 0 => eat(s), 1 => { println!("one"); } _ => { let x = s; println!("x {}", x.n); } } }); println!("after"); }
+fn main_c05() { go_c05(0); go_c05(1); go_c05(2); }
+fn go_c06(c: bool) { let s = D { n: 1 }; run(move || { let mut i = 0; loop { i += 1; if c && i == 2 { eat(s); break; } if i > 3 { break; } } println!("loop out"); }); println!("after"); }
+fn main_c06() { go_c06(true); go_c06(false); }
+fn go_c07(c: bool) { let s = D { n: 1 }; let r = D { n: 5 }; run(|| { println!("r {}", r.n); if c { eat(s); } }); println!("after"); }
+fn main_c07() { go_c07(false); go_c07(true); }
+fn go_c08(c: bool) { let p = P { a: D { n: 1 }, b: D { n: 2 } }; run(|| { if c { eat(p.a); } }); println!("after"); }
+fn main_c08() { go_c08(false); go_c08(true); }
+fn go_c09(c: bool) { let p = P { a: D { n: 1 }, b: D { n: 2 } }; run(move || { if c { eat(p.a); } println!("b {}", p.b.n); }); println!("after"); }
+fn main_c09() { go_c09(false); go_c09(true); }
+fn go_c10(c: bool) { let s = D { n: 1 }; run(move || { let g = move || { if c { eat(s); } }; g(); println!("inner done"); }); println!("after"); }
+fn main_c10() { go_c10(false); go_c10(true); }
+fn go_c11(c: bool) { let s = D { n: 1 }; let f = move || { if c { eat(s); } }; println!("not called"); let _ = &f; }
+fn main_c11() { go_c11(false); }
+fn go_c12(c: bool) { let s = D { n: 1 }; run(move || if c { eat(s) }); println!("after"); }
+fn main_c12() { go_c12(false); go_c12(true); }
+fn go_c13(c: bool) { let mut s = D { n: 1 }; run(move || { if c { eat(s); } s = D { n: 9 }; println!("set"); }); println!("after"); }
+fn main_c13() { go_c13(false); go_c13(true); }
+fn go_c14(c: bool) { let b: Box<D> = Box::new(D { n: 3 }); run(move || { if c { let d = *b; println!("in {}", d.n); } }); println!("after"); }
+fn main_c14() { go_c14(false); go_c14(true); }
+fn go_c15(c: bool) { let v = vec![D { n: 1 }, D { n: 2 }]; run(move || { if c { let w = v; println!("len {}", w.len()); } }); println!("after"); }
+fn main_c15() { go_c15(false); go_c15(true); }
+fn go_c16() { let s = D { n: 1 }; run(|| { println!("see {}", s.n); }); println!("after"); }
+fn main_c16() { go_c16(); }
+fn go_c17() { let s = D { n: 1 }; run(move || { println!("see {}", s.n); }); println!("after"); }
+fn main_c17() { go_c17(); }
+fn go_c18(c: bool) -> i64 { let s = D { n: 1 }; run_r(move || { if c { return 4; } eat(s); 7 }) }
+fn main_c18() { println!("{}", go_c18(true)); println!("{}", go_c18(false)); }
+fn go_c19(c: bool) { let s = String::from("hi"); let d = D { n: 4 }; run(move || { if c { let t = s; println!("t {}", t); } let _k = &d; }); println!("after"); }
+fn main_c19() { go_c19(false); go_c19(true); }
+fn go_c20(c: bool) { let s = D { n: 1 }; run(move || { if c { eat(s); } let s = D { n: 8 }; println!("shadow {}", s.n); }); println!("after"); }
+fn main_c20() { go_c20(false); go_c20(true); }
+fn go_c21(c: bool) { let s = D { n: 1 }; let f: Box<dyn FnOnce()> = Box::new(move || { if c { eat(s); } }); f(); println!("after"); }
+fn main_c21() { go_c21(false); go_c21(true); }
+fn go_c22(c: bool, e: bool) { let s = D { n: 1 }; let t = D { n: 2 }; run(move || { if c { eat(s); } else if e { eat(t); } else { eat(s); eat(t); } }); println!("after"); }
+fn main_c22() { go_c22(true, false); go_c22(false, true); go_c22(false, false); }
+fn go_c23(c: bool) { let s = (D { n: 1 }, D { n: 2 }); run(move || { if c { eat(s.0); } }); println!("after"); }
+fn main_c23() { go_c23(false); go_c23(true); }
+fn go_c24(c: bool) { let s = Some(D { n: 1 }); run(move || { if c { if let Some(d) = s { eat(d); } } }); println!("after"); }
+fn main_c24() { go_c24(false); go_c24(true); }
+fn go_c25(c: bool) { let s = D { n: 1 }; run(move || { while c { eat(s); break; } }); println!("after"); }
+fn main_c25() { go_c25(false); go_c25(true); }
+fn go_c26(c: bool) { let s = D { n: 1 }; let t = D { n: 2 }; run(move || { let g = || { if c { eat(t); } }; g(); println!("s {}", s.n); }); println!("after"); }
+fn main_c26() { go_c26(false); go_c26(true); }
+fn go_c27(c: bool) { let s = D { n: 1 }; let t = D { n: 2 }; run(move || { if c { eat(t); } println!("s {}", s.n); let _k = &s; }); println!("after"); }
+fn main_c27() { go_c27(false); go_c27(true); }
+fn go_c28(c: bool) { let s = D { n: 1 }; let t = D { n: 2 }; let f = move |a: D| { if c { eat(s); } let _k = &t; println!("a {}", a.n); }; f(D { n: 3 }); println!("after"); }
+fn main_c28() { go_c28(false); go_c28(true); }
+fn gen_c29<T>(x: T, c: bool) { run(move || { if c { let _y = x; println!("took"); } }); println!("after"); }
+fn main_c29() { gen_c29(D { n: 1 }, false); gen_c29(D { n: 2 }, true); }
+fn go_c30(c: bool) { let mut s = D { n: 1 }; let mut f = || { s.n += 1; }; f(); f(); run(move || { if c { eat(s); } }); println!("after"); }
+fn main_c30() { go_c30(false); go_c30(true); }
+fn go_c31(c: bool) { let s = D { n: 1 }; run(|| { let g = move || { if c { eat(s); } }; if c { g(); } }); println!("after"); }
+fn main_c31() { go_c31(false); go_c31(true); }
+fn go_c32(c: bool) { let s = D { n: 1 }; run(move || { if c { let b = Box::new(s); println!("boxed {}", b.n); } }); println!("after"); }
+fn main_c32() { go_c32(false); go_c32(true); }
+fn go_c33(k: i64) -> i64 { let s = D { n: 1 }; run_r(move || { if k == 0 { return 0; } if k == 1 { eat(s); return 1; } 2 }) }
+fn main_c33() { println!("{}", go_c33(0)); println!("{}", go_c33(1)); println!("{}", go_c33(2)); }
+fn go_c34(c: bool) { let p = P { a: D { n: 1 }, b: D { n: 2 } }; run(move || { if c { eat(p.a); } else { eat(p.b); } }); println!("after"); }
+fn main_c34() { go_c34(false); go_c34(true); }
+fn main() { println!("c01"); main_c01(); println!("c02"); main_c02(); println!("c03"); main_c03(); println!("c04"); main_c04(); println!("c05"); main_c05(); println!("c06"); main_c06(); println!("c07"); main_c07(); println!("c08"); main_c08(); println!("c09"); main_c09(); println!("c10"); main_c10(); println!("c11"); main_c11(); println!("c12"); main_c12(); println!("c13"); main_c13(); println!("c14"); main_c14(); println!("c15"); main_c15(); println!("c16"); main_c16(); println!("c17"); main_c17(); println!("c18"); main_c18(); println!("c19"); main_c19(); println!("c20"); main_c20(); println!("c21"); main_c21(); println!("c22"); main_c22(); println!("c23"); main_c23(); println!("c24"); main_c24(); println!("c25"); main_c25(); println!("c26"); main_c26(); println!("c27"); main_c27(); println!("c28"); main_c28(); println!("c29"); main_c29(); println!("c30"); main_c30(); println!("c31"); main_c31(); println!("c32"); main_c32(); println!("c33"); main_c33(); println!("c34"); main_c34(); }

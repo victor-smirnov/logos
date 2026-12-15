@@ -1,0 +1,27 @@
+// ADR 0043 R4 (D7): the object fact `dyn Tr: Tr` (and its supertraits) answers a `?Sized` parameter behind `&T`;
+// a borrowed object meets a bound by value through an impl for `&T` (user `Hd`, its body runs) or `&mut I` (Iterator).
+package t;
+use logos.lang.iter; use logos.std.fmt;
+trait Sp { fn v(&self) -> i64; }
+trait Sb: Sp { fn b(&self) -> i64; }
+struct A { x: i64 }
+impl Sp for A { fn v(&self) -> i64 { return self.x; } }
+impl Sb for A { fn b(&self) -> i64 { return self.x * 2; } }
+trait Hd { fn h(&self) -> i64; }
+impl Hd for A { fn h(&self) -> i64 { return self.x + 1; } }
+impl<T: Hd + ?Sized> Hd for &T { fn h(&self) -> i64 { return (**self).h() + 100; } }
+fn by_unsized<T: Sp + ?Sized>(t: &T) -> i64 { return t.v(); }
+fn by_value<T: Hd>(t: T) -> i64 { return t.h(); }
+fn cnt<I: Iterator<Item = i64>>(i: I) -> i64 { let mut n: i64 = 0; for x in i { n = n * 10 + x; } return n; }
+fn main() {
+    let q = A { x: 3 };
+    let r: &dyn Sp = &q;
+    let s: &dyn Sb = &q;
+    let h: &dyn Hd = &q;
+    println!("unsized {} {} {}", by_unsized(r), by_unsized(s), s.b());
+    println!("ref impl {} {}", by_value(h), by_value(&q));
+    let mut it = 1i64..6i64;
+    let d: &mut dyn Iterator<Item = i64> = &mut it;
+    println!("mut dyn {}", cnt(d));
+    println!("rest {:?}", it.next());
+}

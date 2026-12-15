@@ -1,0 +1,17 @@
+// A DERIVED BLOCK-LOCAL TYPE BESIDE A DERIVED MODULE HOMONYM: each type's
+// generated impls stay its own (ADR 0030 Q1). rustc twin (`crate::P`) exits 8.
+package block_local_derive_homonym;
+use logos.std.compiler.metaprog;
+#[derive_partial_eq]
+#[derive_clone]
+struct P { a: i64 }
+fn main() -> i32 {
+    #[derive_partial_eq]
+    #[derive_clone]
+    struct P { b: i64, c: i64 }
+    let l = P { b: 1, c: 2 }.clone();
+    let m = block_local_derive_homonym.P { a: 5 }.clone();
+    if l != (P { b: 1, c: 2 }) { return 1; }
+    if m != (block_local_derive_homonym.P { a: 5 }) { return 2; }
+    return (l.b + l.c + m.a) as i32;
+}

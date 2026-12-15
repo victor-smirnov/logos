@@ -1,0 +1,11 @@
+// Squeue zero_length_array_index_unchecked's class: an index into a zero-length array had no bounds check (mlir-gen's
+// array length read 0 as "no static length"; the storage's own extent now bounds a metaprogram's `[Type; 0]`-typed local).
+// `h.a[i] = 9` with `a: [i64; 0]` wrote the next field `b`. rustc 1.98.1 --edition 2021: prints `b`, exit 101.
+package zero_length_array_field_write_traps;
+use logos.std.fmt;
+fn k(x: usize) -> usize { return x; }
+struct H { a: [i64; 0], b: i64 }
+fn run() -> i32 {
+    let mut h = H { a: [], b: 5 }; println!("b"); h.a[k(0)] = 9; println!("{}", h.b); return 15;
+}
+fn main() -> i32 { return run(); }

@@ -98,8 +98,8 @@ pub deem long(edges: &[Edge]) {
 }
 
 fn has(r: &Vec<(i64, i64)>, k: i64, v: i64) -> bool {
-    let mut i: i64 = 0i64;
-    while i < r.len() { if r.get(i).0 == k && r.get(i).1 == v { return true; } i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < r.len() { if r.get(i).0 == k && r.get(i).1 == v { return true; } i = i + 1; }
     return false;
 }
 
@@ -107,17 +107,17 @@ fn main() -> i32 {
     let edges: [Edge; 4] = [Edge { src: 1i64, dst: 2i64 }, Edge { src: 2i64, dst: 3i64 },
                             Edge { src: 3i64, dst: 4i64 }, Edge { src: 4i64, dst: 5i64 }];
     let r: Vec<(i64, i64)> = wide(&edges[..]).unwrap();
-    if r.len() != 7i64 { return 1i32; }
+    if r.len() != 7 { return 1i32; }
     if !has(&r, 1i64, 0i64) || !has(&r, 2i64, 1i64) { return 2i32; }
     if !has(&r, 1i64, 3i64) || !has(&r, 1i64, 5i64) || !has(&r, 2i64, 4i64) || !has(&r, 3i64, 5i64) { return 3i32; }
     if !has(&r, 5i64, 0i64) { return 4i32; }
     let d: Vec<i64> = wide_demand(&edges[..], 2i64).unwrap();
-    if d.len() != 3i64 { return 5i32; }
+    if d.len() != 3 { return 5i32; }
     let mut sum: i64 = 0i64;
-    let mut i: i64 = 0i64;
-    while i < d.len() { sum = sum + d.get(i); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < d.len() { sum = sum + d.get(i); i = i + 1; }
     if sum != 12i64 { return 6i32; }
     let l: Vec<i64> = long(&edges[..]).unwrap();
-    if l.len() != 4i64 { return 7i32; }
+    if l.len() != 4 { return 7i32; }
     return 0i32;
 }

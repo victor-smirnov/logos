@@ -97,6 +97,8 @@ fi
 #   line2          (multi-line: everything after a bare "stdout:" to EOF)
 #   <bare body>    (no `exit:`/`stdout:` line anywhere → the WHOLE FILE is the
 #                   expected stdout, like fail mode's `.expected`)
+#   # comment      (keyed form only, outside the stdout body; any other line
+#                   there is an error)
 #
 # ⚠ AND WHY THE BARE-BODY FORM IS NOT OPTIONAL. This parser used to recognise
 # ONLY the two keys, and silently discarded anything else: a `.expected` holding
@@ -162,6 +164,19 @@ while IFS= read -r raw_line || [[ -n "$raw_line" ]]; do
                 WANT_STDOUT="$val"
             fi
             ;;
+        *)
+            # A line that is not a key, outside the stdout body, used to be
+            # dropped: a body whose last line read `exit: 0` turned the file
+            # keyed and its other lines asserted nothing (memoria_btfl_spanning,
+            # memoria_ctr_writ_unbounded). `#` lines are comments.
+            if [ -n "${raw_line//[[:space:]]/}" ] && [ "${raw_line:0:1}" != "#" ]; then
+                echo "FAIL: $EXPECTED: \`$raw_line\` is neither a key (\`exit:\`,"
+                echo "      \`stdout:\`) nor a \`#\` comment, and it is outside a \`stdout:\`"
+                echo "      body, so it would assert nothing. Put expected output under"
+                echo "      a bare \`stdout:\` line."
+                exit 1
+            fi
+            ;;
     esac
 done < "$EXPECTED"
 fi
@@ -221,32 +236,42 @@ if ! cc "$OBJ" -Wl,--start-group "${LINK_ARCHIVES[@]}" -Wl,--end-group -lpthread
     exit 1
 fi
 
-set +e
-"$BIN" > "$TMPD/stdout" 2>/dev/null
-ACTUAL_EXIT=$?
-set -e
-# Strip trailing whitespace for comparison (programs may print trailing space before \n)
-ACTUAL_STDOUT=$(cat "$TMPD/stdout" | sed 's/[[:space:]]*$//')
-WANT_STDOUT=$(printf '%s' "$WANT_STDOUT" | sed 's/[[:space:]]*$//')
+# ⚠ LOGOS_RUN_DEVICES (ADR 0040 B2/B4): the SAME binary runs again once per
+# memory-store device named there, against the same expectation. The device is
+# read at run time only (memstore.logos, LOGOS_MEM_STORE_DEVICE), so the program
+# is compiled once rather than once per device.
+run_and_compare() {
+    set +e
+    "$BIN" > "$TMPD/stdout" 2>/dev/null
+    ACTUAL_EXIT=$?
+    set -e
+    # Strip trailing whitespace for comparison (programs may print trailing space before \n)
+    ACTUAL_STDOUT=$(cat "$TMPD/stdout" | sed 's/[[:space:]]*$//')
+    WANT_STDOUT=$(printf '%s' "$WANT_STDOUT" | sed 's/[[:space:]]*$//')
 
-if [ "$ACTUAL_EXIT" != "$WANT_EXIT" ]; then
-    echo "FAIL: exit code $ACTUAL_EXIT (expected $WANT_EXIT)"
-    # ⚠ AND THE STDOUT, because a test whose exit code IS its verdict has already
-    # written WHY on stdout and this check used to throw it away. Purely additive:
-    # nothing about when the test fails changes, only what it tells you when it does.
-    echo "  stdout was:"
-    echo "$ACTUAL_STDOUT"
-    exit 1
-fi
-# ⚠ `HAVE_STDOUT`, NOT `-n "$WANT_STDOUT"`. The old guard skipped the comparison
-# whenever the expectation was the EMPTY STRING, so `stdout:` with nothing after
-# it — a stated expectation that the program prints nothing — passed on a program
-# that printed anything at all. "Stated" and "non-empty" are different facts.
-if [ "$HAVE_STDOUT" = 1 ] && [ "$ACTUAL_STDOUT" != "$WANT_STDOUT" ]; then
-    echo "FAIL: stdout mismatch"
-    echo "  expected: $WANT_STDOUT"
-    echo "  got:      $ACTUAL_STDOUT"
-    exit 1
-fi
+    if [ "$ACTUAL_EXIT" != "$WANT_EXIT" ]; then
+        echo "FAIL: $1exit code $ACTUAL_EXIT (expected $WANT_EXIT)"
+        # ⚠ AND THE STDOUT, because a test whose exit code IS its verdict has already
+        # written WHY on stdout and this check used to throw it away. Purely additive:
+        # nothing about when the test fails changes, only what it tells you when it does.
+        echo "  stdout was:"
+        echo "$ACTUAL_STDOUT"
+        return 1
+    fi
+    # ⚠ `HAVE_STDOUT`, NOT `-n "$WANT_STDOUT"`. The old guard skipped the comparison
+    # whenever the expectation was the EMPTY STRING, so `stdout:` with nothing after
+    # it — a stated expectation that the program prints nothing — passed on a program
+    # that printed anything at all. "Stated" and "non-empty" are different facts.
+    if [ "$HAVE_STDOUT" = 1 ] && [ "$ACTUAL_STDOUT" != "$WANT_STDOUT" ]; then
+        echo "FAIL: $1stdout mismatch"
+        echo "  expected: $WANT_STDOUT"
+        echo "  got:      $ACTUAL_STDOUT"
+        return 1
+    fi
+}
+run_and_compare "" || exit 1
+for dev in ${LOGOS_RUN_DEVICES:-}; do
+    LOGOS_MEM_STORE_DEVICE="$dev" run_and_compare "[$dev] " || exit 1
+done
 
 exit 0

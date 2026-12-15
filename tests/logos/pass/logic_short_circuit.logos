@@ -3,7 +3,7 @@ package logic_short_circuit;
 fn always_true() -> bool { return true; }
 fn always_false() -> bool { return false; }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // De Morgan: !(a && b) == !a || !b
     let t: bool = always_true();
     let f: bool = always_false();
@@ -21,4 +21,4 @@ unsafe fn main() -> i32 {
     let ok: bool = a && !b && c && d;
     if ok { return 42; }
     return 0;
-}
+} }

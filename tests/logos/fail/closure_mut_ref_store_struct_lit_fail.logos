@@ -1,0 +1,14 @@
+// `|| { o = W { r: q }; }` with `W<'a> { r: &'a mut i64 }`: a struct literal field of a declared `&mut` type reborrows. rustc 1.98.1: E0521 borrowed data escapes outside of closure.
+package closure_mut_ref_store_struct_lit_fail;
+use logos.std.fmt; use logos.mem.collections.vec;
+struct W<'a> { r: &'a mut i64 }
+fn main() -> i32 {
+    let mut x: i64 = 1;
+    let mut y: i64 = 2;
+    let q: &mut i64 = &mut x;
+    let mut o = W { r: &mut y };
+    let mut c = || { o = W { r: q }; };
+    c();
+    println!("{}", *o.r);
+    return 0;
+}

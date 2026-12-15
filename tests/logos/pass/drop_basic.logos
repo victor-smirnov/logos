@@ -14,9 +14,9 @@ impl Drop for Resource {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let result: i32 = 42;
     let r: Resource = Resource { id: 7 };
     // r should be dropped before return
     return result;
-}
+} }

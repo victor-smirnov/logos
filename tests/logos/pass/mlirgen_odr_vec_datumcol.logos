@@ -18,8 +18,8 @@ fn main() -> i32 {
     let mut i: i64 = 0i64;
     while i < 8i64 { xs.push(DatumCol { a: i, b: i + 100i64, c: i + 200i64, d: i + 300i64, pad: [0i64; 32] }); i = i + 1i64; }
     let mut s: i64 = 0i64;
-    let mut j: i64 = 0i64;
-    while j < 8i64 { s = s + xs.borrow(j).a * 1000i64 + xs.borrow(j).b + xs.borrow(j).c + xs.borrow(j).d; j = j + 1i64; }
-    println!("n={} s={} a7={} d7={}", xs.len(), s, xs.borrow(7i64).a, xs.borrow(7i64).d);
+    let mut j: usize = 0;
+    while j < 8 { s = s + xs.borrow(j).a * 1000i64 + xs.borrow(j).b + xs.borrow(j).c + xs.borrow(j).d; j = j + 1; }
+    println!("n={} s={} a7={} d7={}", xs.len(), s, xs.borrow(7).a, xs.borrow(7).d);
     return 0i32;
 }

@@ -7,6 +7,7 @@
 // consistency. This pins the consistency.
 package field_index_write_generic_tuple;
 use logos.lang.mem;
+use logos.lang.alloc;
 struct Buf<T> { ptr: *mut T, }
 impl<T> Buf<T> {
     fn set(&mut self, i: i64, v: T) { unsafe { self.ptr[i] = v; } }
@@ -14,12 +15,12 @@ impl<T> Buf<T> {
 }
 fn main() -> i32 {
     unsafe {
-        let raw: *mut u8 = alloc(8i64 * sizeof::<(i64,i64)>());
+        let raw: *mut u8 = alloc(Layout::from_size_align_unchecked(8 * sizeof::<(i64,i64)>(), 8));
         let mut b: Buf<(i64,i64)> = Buf { ptr: raw as *mut (i64,i64), };
-        b.set(0i64, (1i64, 2i64));
-        b.set(1i64, (3i64, 4i64));
-        let p0: (i64,i64) = b.get(0i64);
-        let p1: (i64,i64) = b.get(1i64);
+        b.set(0, (1i64, 2i64));
+        b.set(1, (3i64, 4i64));
+        let p0: (i64,i64) = b.get(0);
+        let p1: (i64,i64) = b.get(1);
         if p0.0 + p0.1 + p1.0 + p1.1 != 10i64 { return 1i32; }
     }
     return 42i32;

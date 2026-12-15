@@ -1,0 +1,1 @@
+container Events: part_missing: `Store` cannot serve as the `log`: it has no `z_store` because its value `w` is `u64`; a Z-set weight is `i64`

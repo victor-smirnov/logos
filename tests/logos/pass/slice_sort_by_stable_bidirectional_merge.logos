@@ -1,0 +1,47 @@
+// The stable sort over every length 0..200 (equal-width merges go bidirectional, the
+// ragged last pair does not): the result is checked against an independent oracle,
+// an insertion sort, on (key, original index) pairs so stability is observed too.
+package slice_sort_by_stable_bidirectional_merge;
+use logos.mem.collections.vec;
+use logos.lang.cmp;
+use logos.std.fmt;
+
+fn oracle(v: &Vec<(u64, u64)>) -> Vec<(u64, u64)> {
+    let mut o: Vec<(u64, u64)> = Vec::new();
+    for x in v.iter() {
+        let mut p: usize = o.len();
+        while p > 0 && o[p - 1].0 > x.0 { p = p - 1; }
+        o.insert(p, *x);
+    }
+    o
+}
+
+fn main() -> i32 {
+    let mut seed: u64 = 7;
+    let mut n: u64 = 0;
+    let mut checked: u64 = 0;
+    while n < 200 {
+        for keys in [3u64, 50u64, 1000000u64] {
+            let mut v: Vec<(u64, u64)> = Vec::new();
+            let mut i: u64 = 0;
+            while i < n {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                v.push(((seed >> 33) % keys, i));
+                i = i + 1;
+            }
+            let want = oracle(&v);
+            v.sort_by(|a: &(u64, u64), b: &(u64, u64)| -> Ordering { a.0.cmp(&b.0) });
+            if v != want { eprintln!("mismatch at n={} keys={}", n, keys); return 1; }
+            let mut w: Vec<u64> = Vec::new();
+            for x in want.iter() { w.push(x.0); }
+            let mut d: Vec<u64> = w.clone();
+            d.reverse();
+            d.sort();
+            if d != w { eprintln!("sort mismatch at n={} keys={}", n, keys); return 2; }
+            checked = checked + 1;
+        }
+        n = n + 1;
+    }
+    println!("{}", checked);
+    0
+}

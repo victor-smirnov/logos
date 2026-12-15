@@ -1,0 +1,12 @@
+// The by-value `Vec::get` refusal (DIVERGENCES A17, G168-B) on the path call:
+// `Vec::get(&v, i)` is the same by-value read of a non-Copy element as `v.get(i)`.
+package vec_get_noncopy_path_call;
+use logos.lang.rc;
+use logos.mem.collections.vec;
+
+fn main() -> i32 {
+    let mut v: Vec<Rc<i64>> = Vec::<Rc<i64>>::new();
+    v.push(Rc::new(5i64));
+    let b: Rc<i64> = Vec::<Rc<i64>>::get(&v, 0usize);
+    return *b as i32;
+}

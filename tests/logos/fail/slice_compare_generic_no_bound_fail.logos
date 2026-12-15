@@ -1,0 +1,4 @@
+// `a == b` over `&[T]` with no `PartialEq` bound on T (rustc 1.98.1: E0369). ADR 0055 R0.
+package slice_compare_generic_no_bound_fail;
+fn eqs<T>(a: &[T], b: &[T]) -> bool { a == b }
+fn main() { }

@@ -1,4 +1,4 @@
-package grammar_1;
+package grammar_1; use logos.lang.ops;
 
 // Conformance test for the `grammar_1` rule group. Each rule is locked by
 // EXECUTING a program whose observable result only holds if the grammar
@@ -43,7 +43,7 @@ fn main() -> i64 {
         "cap_expr": ${id + 1}
     };
     let h: &Writ = doc.deref();
-    let v: WView2 = WView2 { base: 0 as *const u8 };
+    let v: WView2 = unsafe { wview2_from_ptr(0 as *const u8) };
     let root: WAny = h.root();
 
     // @rule grammar.writ.scalar-values
@@ -94,8 +94,8 @@ fn main() -> i64 {
         // through a WView2 anchored at the static blob's base pointer.
         let bare: WritStatic = @{ "inner": { "k": 5 } };
         let atp:  WritStatic = @{ "inner": @{ "k": 5 } };
-        let vb: WView2 = WView2 { base: bare.ptr };
-        let va: WView2 = WView2 { base: atp.ptr };
+        let vb: WView2 = unsafe { wview2_from_ptr(bare.as_ptr()) };
+        let va: WView2 = unsafe { wview2_from_ptr(atp.as_ptr()) };
         // @rule grammar.writ.nested-at-optional
         let ib: WAny = v.map_get(vb.root(), "inner");
         let ia: WAny = v.map_get(va.root(), "inner");

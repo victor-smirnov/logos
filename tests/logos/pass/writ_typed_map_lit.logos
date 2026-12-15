@@ -10,12 +10,12 @@ use logos.mem.string;
 use logos.lang.str;
 
 unsafe fn check(hs: &WritStatic, expected: &str, err_code: i32) -> i32 {
-    let s: String = stringify(wview2_from_ptr(hs.ptr).root());
+    let s: String = stringify(wview2_from_ptr(hs.as_ptr()).root());
     if !s.eq_str(expected) { return err_code; }
     return 0;
 }
 
-pub unsafe fn main() -> i32 {
+pub fn main() -> i32 { unsafe {
     let mut rc: i32 = 0;
 
     // 1. @<I32, AnyVal>{1: 10, 2: 20} → Map<i32, AnyVal> (tc=105)
@@ -44,4 +44,4 @@ pub unsafe fn main() -> i32 {
     if rc != 0 { return rc; }
 
     return 0;
-}
+} }

@@ -1,0 +1,11 @@
+// Rust's `vec::IntoIter<T>` is Send only at `T: Send`; `Rc<i64>` is not Send.
+// rustc 1.98.1 --edition 2021: E0277 "`Rc<i64>` cannot be sent between threads safely".
+package vec_into_iter_rc_not_send_refused;
+use logos.lang.rc;
+use logos.mem.collections.vec;
+fn need_send<T: Send>(_t: &T) {}
+fn main() -> i32 {
+    let it = vec![Rc::new(1i64)].into_iter();
+    need_send(&it);
+    return 0;
+}

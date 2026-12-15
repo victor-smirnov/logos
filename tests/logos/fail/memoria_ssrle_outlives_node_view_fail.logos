@@ -1,0 +1,19 @@
+// ADR 0066 R4: `NodeView::ssrle` answers `PkdSsrle<'b>`, the view's borrow — the nested symbol sequence lives in
+// the node's region. It was lifetime-free, so a sequence returned past its view (and snapshot) was admitted.
+package memoria_ssrle_outlives_node_view_fail;
+use logos.mem.bt.memstore;
+use logos.mem.bt.blockptr;
+use logos.mem.bt.view;
+use logos.mem.pkd.sseq;
+use logos.mem.sync;
+fn mk(snap: &MemorySnapshot) -> PkdSsrle<'_> {
+    let b: MemBlockPtr = snap.alloc_block(4096u32, 2u32);
+    let nv: NodeView = node_view(b);
+    return nv.ssrle(0u32);
+}
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let snap: MemorySnapshot = store_fork(&mut st);
+    let q: PkdSsrle = mk(&snap);
+    return 0;
+}

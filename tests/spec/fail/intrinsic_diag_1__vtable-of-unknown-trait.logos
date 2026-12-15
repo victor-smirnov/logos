@@ -3,7 +3,7 @@ package vtof_unknown_trait;
 
 struct Dog { tag: i64 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let vt: *const u8 = vtable_of::<NoSuchTrait, Dog>();
     return 0;
-}
+} }

@@ -13,8 +13,8 @@ fn main() -> i32 {
     if !(0..5).contains(&3) { return 3; }
     if (0..5).contains(&5) { return 4; }
     if !(1..=5).contains(&5) { return 5; }
-    let n: i64 = (0i64..10i64).step_by(3).count();
-    if n != 4i64 { return 6; }
+    let n: usize = (0..10).step_by(3).count();
+    if n != 4 { return 6; }
     if range_i32(1) != 100 { return 7; }
     return 0;
 }

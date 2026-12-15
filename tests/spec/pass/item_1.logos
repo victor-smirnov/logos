@@ -79,8 +79,8 @@ struct DocBlockTarget { v: i64 }
 // item.annotation.forms / item.annotation.arg-forms: the three attribute shapes
 // (#[name(args)], #[name = val], #[name]) and the argument forms.
 #[cfg(target = "x86")]
-#[align(8)]
-#[list([1, 2, 3])]
+#[doc(8)]
+#[doc([1, 2, 3])]
 #[inline]
 struct Annotated { v: i64 }
 
@@ -116,7 +116,7 @@ fn main() -> i64 {
 
     // @rule item.union.layout-and-unsafe-access
     // Union size is max-of-fields (i64=8 > i32=4); field access requires unsafe.
-    if sizeof::<U>() != 8i64 { return 6; }
+    if sizeof::<U>() != 8 { return 6; }
     {
         let u: U = U { a: 11i64 };
         unsafe { if u.a != 11i64 { return 7; } }

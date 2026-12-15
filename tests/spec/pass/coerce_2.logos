@@ -48,7 +48,7 @@ fn ret_ref_dyn(c: &dyn Speak) -> &dyn Speak { return c; }
 fn ret_ref_thin(r: &i64) -> &i64 { return r; }
 
 // Array parameter is passed by pointer; reading elements still works.
-fn arr_sum(a: [i64; 3]) -> i64 { return a[0i64] + a[1i64] + a[2i64]; }
+fn arr_sum(a: [i64; 3]) -> i64 { return a[0] + a[1] + a[2]; }
 
 // Return a slice by value (16-byte {data,len} fat pair).
 fn ret_slice(s: &str) -> &str { return s; }
@@ -84,7 +84,7 @@ fn main() -> i64 {
         let mut cnt: i64 = 0i64;
         let p: *mut i64 = &mut cnt;
         {
-            let b: Box<dyn Speak> = box_new(Tracked { c: p, v: 5i64 });
+            let b: Box<dyn Speak> = Box::new(Tracked { c: p, v: 5i64 });
             if b.say() != 5i64 { return 3; }
         }   // b dropped here -> Tracked::drop via vtable[0]
         if cnt != 1i64 { return 4; }
@@ -187,7 +187,7 @@ fn main() -> i64 {
         let mut cnt2: i64 = 0i64;
         let p2: *mut i64 = &mut cnt2;
         {
-            let bd: Box<dyn Speak> = box_new(DConcrete { c: p2, x: 8i64, y: 9i64 });
+            let bd: Box<dyn Speak> = Box::new(DConcrete { c: p2, x: 8i64, y: 9i64 });
             if bd.say() != 17i64 { return 28; }
         }
         if cnt2 != 1i64 { return 38; }   // owning Box<dyn> drop ran concrete glue
@@ -198,7 +198,7 @@ fn main() -> i64 {
     // copy); both halves survive (len + content).
     {
         let s: &str = ret_slice("hello");
-        if s.len() != 5i64 { return 30; }
+        if s.len() != 5 { return 30; }
         if s != "hello" { return 31; }
     }
 

@@ -73,6 +73,7 @@ OBSERVED_LEGEND = {
     "admits": "logosc ACCEPTS a program rustc rejects.",
     "refuses": "logosc REFUSES a program rustc accepts and runs.",
     "diag": "the verdict is right and the sentence is wrong.",
+    "ir": "the program COMPILES CLEAN and its emitted LLVM IR matches the pattern: the code is the defect.",
 }
 
 

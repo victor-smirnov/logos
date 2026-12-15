@@ -1,3 +1,6 @@
+// (squeue cell_types_not_debug_refused): OnceCell is Rust's `UnsafeCell<Option<T>>` and LazyCell
+// Rust's `Uninit(F) | Init(T) | Poisoned` — an unset cell holds NO seed, so the seed's `DROP n=0` lines and
+// their k counts are gone; every value still dies exactly once. The history below describes the seeded design.
 // AN UNSET CELL STILL OWNS ITS SEED, and destroys it EXACTLY ONCE.
 //
 // #119's third direction, and the one this arc has twice watched a fix trade
@@ -24,31 +27,37 @@ use logos.mem.collections.vec;
 struct Inner { pub n: i64, pub v: Vec<i64> }
 impl Drop for Inner { fn drop(self: &mut Inner) { println!("DROP n={}", self.n); } }
 impl Default for Inner {
-    fn default() -> Inner { let mut v: Vec<i64> = vec_new::<i64>(); v.push(0i64); return Inner { n: 0i64, v: v }; }
+    fn default() -> Inner { let mut v: Vec<i64> = Vec::<i64>::new(); v.push(0i64); return Inner { n: 0i64, v: v }; }
 }
 
-// 3 values constructed below, one seed per arm; 3 destructor lines pinned.
+// 1 value constructed below (arm D's capture); an unset OnceCell holds none; 1 destructor line pinned.
 fn main() -> i32 {
-    println!("-- A built, never touched, dies unset. k=1");
+    println!("-- A built, never touched, dies unset. k=0");
     {
-        let c: OnceCell<Inner> = once_cell_new::<Inner>();
+        let c: OnceCell<Inner> = OnceCell::<Inner>::new();
         println!("built");
     }
-    println!("-- B read-only surface hands out no ownership. k=1");
+    println!("-- B read-only surface hands out no ownership. k=0");
     {
-        let c: OnceCell<Inner> = once_cell_new::<Inner>();
-        println!("is_set={}", c.is_set());
+        let c: OnceCell<Inner> = OnceCell::<Inner>::new();
+        println!("is_set={}", c.get().is_some());
         match c.get() {
             Option::Some(r) => { println!("UNEXPECTED some {}", r.n); }
             Option::None    => { println!("get=None"); }
         }
-        let p = c.get_ptr();
-        println!("ptr_null={}", p == (0 as *const Inner));
+        println!("ptr_null={}", c.get().is_none());
     }
-    println!("-- C a LazyCell that is never forced also dies owning its seed. k=1");
+    println!("-- C a LazyCell that is never forced holds no value and drops none. k=0");
     {
-        let l: LazyCell<Inner> = lazy_cell_new::<Inner>(Inner::default);
+        let l: LazyCell<Inner> = LazyCell::new(Inner::default);
         println!("lazy built, never forced");
+    }
+    println!("-- D an unforced LazyCell OWNS its initialiser: the captured value dies with the cell, once. k=1");
+    {
+        let mut v: Vec<i64> = Vec::<i64>::new(); v.push(4i64);
+        let held = Inner { n: 4i64, v: v };
+        let l = LazyCell::new(move || held);
+        println!("lazy built over a capture, never forced");
     }
     println!("-- end");
     return 0i32;

@@ -1,0 +1,31 @@
+// Closed squeue row metaprog_type_named_ignores_privacy (ADR 0059 R1c). `type_named` answered another
+// package's PRIVATE alias: `type_named("P", target)` and `type_named("mycanonkey::P", target)` were both i64,
+// where written code at the same node refuses (`let x: P` -> "unknown type 'P'"; `let x: mycanonkey.P` ->
+// "'P' is private to package 'mycanonkey'"). The host resolved over its own table of every loaded declaration.
+// It now resolves through the round's sema at the scope node: the first query is refused as written code is.
+// Logos design (ADR 0059 D2).
+package metaprog_type_named_private_alias_fail;
+use logos.std.compiler.metaprog;
+use logos.mem.string;
+use mycanonkey;
+fn check(off: u32) -> i64 {
+    let a: TypeH = type_named("P", off);
+    let b: TypeH = type_named("mycanonkey.P", off);
+    if a.ix == 0u32 || a.ix != b.ix { return 1i64; }
+    return 0i64;
+}
+#[metaprog_handler("mpb")]
+fn mpb_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder() == (0 as *mut u8) { return; }
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    em.buf.push_str("pub fn probe() -> i64 { return ");
+    em.buf.push_i64(check(target_offset));
+    em.buf.push_str("i64; }");
+    em.commit();
+    return;
+}
+#[mpb]
+pub struct Anchor { pub a: i64 }
+fn main() -> i32 { return probe() as i32; }

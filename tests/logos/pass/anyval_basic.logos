@@ -3,7 +3,7 @@
 package anyval_basic;
 use logos.lang.writ.anyval;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // --- Ref mode (absolute pointer in the value form) ---
     let buf: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 0];
     let p: *const u8 = &buf[0] as *const u8;
@@ -44,4 +44,4 @@ unsafe fn main() -> i32 {
     if av.raw() != (p as i64)             { return 19; }
 
     return 42;
-}
+} }

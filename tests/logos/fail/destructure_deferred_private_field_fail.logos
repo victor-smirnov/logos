@@ -1,0 +1,30 @@
+// The binding half of pass/bc_d1r7_b1_destructure_deferred: a destructuring `let` over a
+// deferred (factory-backed) chain resolves the metaprog-EMITTED cursor struct in package
+// `logos.gen` and finds its field — refused as PRIVATE (the cursor's `found` is trusted by
+// its safe `key()`), not as an unknown field. rustc 1.98.1: E0451.
+package destructure_deferred_private_field_fail;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.lang.stream;
+use logos.mem.bt.batch;     // PdtCol
+
+pub container Led {
+    kind ordered_map;
+    entry { key: u64, val: u64 }
+    measure count;
+    measure max(key);
+}
+
+fn main() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64).unwrap();
+    c.insert(1u64, 10u64).unwrap();
+    let Hs352959f3caf5b795Cur { found, .. } = c.seek(1u64);
+    if !found { return 3i32; }
+    return 0i32;
+}

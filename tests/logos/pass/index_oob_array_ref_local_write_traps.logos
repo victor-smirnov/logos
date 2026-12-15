@@ -1,0 +1,16 @@
+// #730: an index write through `&mut [T; N]` is bounds-checked (Rust panics; Logos traps per A13/A7) — a reference local, a reference parameter, and a reference value (`pick(&mut a)[i]`). Before: the write landed past the array (in a neighbouring local, or SIGSEGV).
+package index_oob_array_ref_local_write_traps;
+fn at(x: usize) -> usize { return x; }
+fn put(a: &mut [i64; 8], i: usize) { a[i] = 5; }
+fn pick(a: &mut [i64; 8]) -> &mut [i64; 8] { return a; }
+fn main() -> i32 {
+    let mut a: [i64; 8] = [0i64; 8];
+    let mut n: i64 = 0i64;
+    { let r: &mut [i64; 8] = &mut a; r[at(7)] = 1; }
+    put(&mut a, 6);
+    pick(&mut a)[at(5)] = 2;
+    if a[7] + a[6] + a[5] != 8 { return 1; }
+    let r: &mut [i64; 8] = &mut a;
+    r[at(8)] = 5;
+    return n as i32;
+}

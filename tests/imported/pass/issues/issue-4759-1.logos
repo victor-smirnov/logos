@@ -5,7 +5,7 @@
 package issue_4759_1_test;
 
 trait U {
-    fn f(self: i64);
+    fn f(self);
 }
 impl U for i64 {
     fn f(self: i64) {}

@@ -1,0 +1,1 @@
+variant 'F::A' = 300 does not fit in backing type 'u8'

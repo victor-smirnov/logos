@@ -1,0 +1,1 @@
+unused `Result` that must be used: this `Result` may be an `Err` variant, which should be handled (unused_must_use)

@@ -1,0 +1,11 @@
+// A shared formal the expectation fixes reborrows `q` shared: `let r: &i64 = id(q);` then `*q += 1` while `r` is live.
+// rustc 1.98.1 --edition 2024: E0506 cannot assign to `*q` because it is borrowed. Battery of squeue generic_arg_return_hint_reborrow_admitted.
+package generic_arg_shared_formal_alias_fail;
+use logos.std.fmt; use logos.mem.boxed;
+fn id<T>(t: T) -> T { return t; }
+
+fn main() -> i32 {
+    let mut x: i64 = 1; let q: &mut i64 = &mut x;
+    let r: &i64 = id(q); *q += 1; println!("{}", *r);
+    return 0;
+}

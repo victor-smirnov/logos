@@ -18,7 +18,7 @@
 // so only the protocol, the capabilities and the BORROWED batch view live
 // here. `Buffer<R>` — the degenerate one-packet stream over a `Vec` (ADR §4)
 // — needs the heap and therefore sits one tier up in `logos.mem.stream`
-// (`stdlib/mem/stream/buffer.logos`).
+// (`stdlib/mem/core/stream/buffer.logos`).
 //
 // Not in the prelude on purpose: `BatchStream::next` and `Iterator::next` have
 // the same name and receiver shape, so putting this module in the implicit
@@ -55,9 +55,12 @@ use logos.lang.option;
 /// The batch `B` is a typed VIEW over storage (`RowsBatch<R>` row-major, `ColsBatch`
 /// columnar), never a copy, and never `dyn` (§7b): the inner loop over a batch is
 /// monomorphic and inlined, so no dispatch sits at per-row frequency.
-pub trait BatchStream<B> {
+pub trait BatchStream {
+    /// The batch handed out by `next`; it may borrow the stream for `'a` (a LENDING
+    /// stream: `Buffer`, `WritWalk`), so a caller cannot hold it across the next pull.
+    type Batch<'a> where Self: 'a;
     /// Pulls the next batch; `None` = exhausted, `Some(empty)` = a legal no-rows tick.
-    fn next(&mut self) -> Option<B>;
+    fn next(&mut self) -> Option<Self::Batch<'_>>;
 }
 
 // ── Capabilities (ADR 0025 §3) ──────────────────────────────────────────────
@@ -109,7 +112,7 @@ pub trait OrderedBy<K> {}
 /// NAMED `seek_key`, NOT `seek` (S1, 2026-08-13). The generated container beneath a
 /// family walk already spells the two positionings `seek(n: u64)` = BY ORDINAL and
 /// `seek_key(k)` = BY KEY, and a family walk implements `Landed<K>` and
-/// `RandomAccess<B>` SIMULTANEOUSLY — so a `Landed::seek(k)` would have put the
+/// `RandomAccess` SIMULTANEOUSLY — so a `Landed::seek(k)` would have put the
 /// container's two conventions on one type INVERTED (`s.seek(k)` by key beside
 /// `s.seek_nth(n)` by ordinal, over a `c.seek(n)` by ordinal one layer down). The
 /// rename was the cheaper of the two repairs the hazard admits — the other being a
@@ -137,8 +140,8 @@ pub trait Landed<K> {
 //     one bool is WRONG" lesson applied in the other direction: the absence of a
 //     capability is not a capability. `HashMapIter` sits here (and is not on this
 //     plane at all today — it implements `Iterator`, not `BatchStream`).
-//   * bidirectional = `Bidirectional<B>`. A btree walk.
-//   * random-access = `RandomAccess<B>`, which IMPLIES `Bidirectional<B>`. Family
+//   * bidirectional = `Bidirectional`. A btree walk.
+//   * random-access = `RandomAccess`, which IMPLIES `Bidirectional`. Family
 //     walks, heap slices and `Buffer`.
 //
 // The S3 harvest this vocabulary is FOR: `offset`/`limit` push down as one
@@ -178,9 +181,9 @@ pub trait Landed<K> {
 ///
 /// Alternating `next`/`prev` therefore hands out the same batch twice, which is the
 /// point: `prev` un-consumes, it does not skip.
-pub trait Bidirectional<B> {
+pub trait Bidirectional: BatchStream {
     /// Pulls the batch before the current position; `None` = already at the start.
-    fn prev(&mut self) -> Option<B>;
+    fn prev(&mut self) -> Option<Self::Batch<'_>>;
 }
 
 /// Random access BY ENTRY ORDINAL (ADR 0025 §3).
@@ -199,7 +202,7 @@ pub trait Bidirectional<B> {
 /// `size()` (`SizedStream`) is the LANDING's total and is NOT changed by `seek_nth`:
 /// seeking moves a POSITION inside a landing, it does not re-land. Re-landing is
 /// `Landed::seek_key` (by key) or `Rewind::rewind` (to the start).
-pub trait RandomAccess<B>: Bidirectional<B> {
+pub trait RandomAccess: Bidirectional {
     /// Positions the stream so the next `next()` yields the batch containing row `n`,
     /// counted from the stream's own landing. One descent, never a skip loop.
     fn seek_nth(&mut self, n: u64);
@@ -212,9 +215,9 @@ pub trait RandomAccess<B>: Bidirectional<B> {
 // `&[R]` already carries `len()` and `[i]`, which is the whole batch surface
 // the emitted scan loop uses. A struct wrapper would add a field to unwrap at
 // every access, a lifetime knot to re-tie, and a second spelling of `len` —
-// paying for nothing. So `RowsBatch<R>` is an ALIAS, and
-// `impl BatchStream<&[R]> for …` / `impl BatchStream<RowsBatch<R>> for …` are
-// the same impl (both spellings measured compiling, 2026-08-11).
+// paying for nothing. So `RowsBatch<R>` is an ALIAS. Since the GAT protocol
+// a lending impl spells the batch with its lifetime,
+// `type Batch<'a> = &'a [R] where Self: 'a`, which the elided alias cannot.
 //
 // The alias still earns its place: it is the name the emitter and the ADR use,
 // and it is where a future selection-vector or bounds-carrying row batch would
@@ -238,10 +241,10 @@ pub type RowsBatch<R> = &[R];
 /// are: the planner asks the producer's RETURN TYPE, and a type cannot lie about what
 /// it implements, while a `layout = rows` declaration beside the producer could.
 ///
-/// WHY IT IS A SEPARATE TRAIT AND NOT READ OFF `BatchStream<B>`'s ARGUMENT — which is
-/// where the answer physically is (`BatchStream<RowsBatch<R>>` vs
-/// `BatchStream<ColsBatch>`): `sema_has_impl_recursive` answers MEMBERSHIP with a bool
-/// and hands back no trait type arguments. That is the same recorded residual the
+/// WHY IT IS A SEPARATE TRAIT AND NOT READ OFF `BatchStream::Batch` — which is
+/// where the answer physically is (`&'a [R]` vs a columnar leaf batch):
+/// `sema_has_impl_recursive` answers MEMBERSHIP with a bool and hands back no
+/// associated types. That is the same recorded residual the
 /// `order <rel> = <col>` declaration works around (`sema_expr.cpp`, the `o` letter),
 /// and closing it would let this marker be deleted in favour of the argument — noted
 /// here so the marker retires with the residual rather than outliving it.
@@ -334,7 +337,7 @@ impl<'a, R> SliceStream<'a, R> {
     /// The RANDOM-ACCESS face of the same borrow, for the sites that index rather than
     /// scan — the sort path's phase 3 projects rows in PERMUTATION order
     /// (`rows[perm[o]]`), which is not a pull at all. Inherent rather than
-    /// `RandomAccess<B>`: `seek_nth` positions a stream, and phase 3 does not have a
+    /// `RandomAccess`: `seek_nth` positions a stream, and phase 3 does not have a
     /// position, it has a list of ordinals.
     pub fn as_slice(&self) -> &'a [R] {
         return self.rows;
@@ -342,12 +345,13 @@ impl<'a, R> SliceStream<'a, R> {
 }
 
 // One packet, then exhaustion — including the EMPTY slice, which still ticks once.
-impl<'a, R> BatchStream<&'a [R]> for SliceStream<'a, R> {
+impl<'a, R> BatchStream for SliceStream<'a, R> {
+    type Batch<'b> = &'a [R] where Self: 'b;
     fn next(&mut self) -> Option<&'a [R]> { return self.next_batch(); }
 }
 
 // Row-major: the batch is `&[R]`, the caller's own slice (§2). This is what makes
-// `batch_row_text` spell the row as `bb[j]` instead of `bb.<col>_at(j)`.
+// `batch_row_e` spell the row as `bb[j]` instead of `bb.<col>_at(j)`.
 impl<'a, R> RowMajor for SliceStream<'a, R> {}
 
 // Re-presenting the same slice is free — the rows are the caller's and were never
@@ -380,16 +384,15 @@ impl<'a, R> SizedStream for SliceStream<'a, R> {
 // SO THE WEIGHT LIVES AT THE BOUNDARY, IN TWO SPELLINGS, AND THE SPLIT IS
 // FORCED BY THE TYPES rather than chosen for symmetry:
 //
-//   * `Epoch<R>` — ONE weight for the whole packet, over BORROWED rows. This is
-//     the incremental tier's surface as it exists today: the emitted
-//     `<q>_apply(&mut h, __src: i32, __wd: i64, src: &[R])` takes a scalar
-//     `__wd` and a slice, and `<q>_epoch` / `<q>_retract` are pure forwarders
-//     at +1 / −1 (`wql::rexpr_walk`, "P2: THE DELTA CARRIES (SOURCE, WEIGHT,
-//     ROWS)"). `Epoch` is that triple minus the tag, as a stream: it costs no
+//   * `Epoch<R>` — ONE weight for the whole packet, over BORROWED rows. This
+//     was the compiled incremental tier's surface (deleted at ADR 0033 I5):
+//     `<q>_apply(&mut h, __src: i32, __wd: i64, src: &[R])` took a scalar
+//     `__wd` and a slice, and `<q>_epoch` / `<q>_retract` were forwarders at
+//     +1 / −1. `Epoch` is that triple minus the tag, as a stream: it costs no
 //     allocation because the rows stay where the caller had them.
 //   * `Weighted<R>` + `DeltaBatch<R>` — a weight PER ROW: the strict
 //     generalization, the one packet that mixes +1 and −1 rows, which the
-//     scalar surface cannot express at all (today such an epoch must be split
+//     scalar surface could not express at all (such an epoch had to be split
 //     into two `_apply` calls). `Buffer<Weighted<R>>` (`logos.mem.stream`) is
 //     already a delta stream of this shape with no new type: that is z⁻¹ and
 //     DBSP's arranged input, spelled with what S0 landed.
@@ -406,14 +409,10 @@ impl<'a, R> SizedStream for SliceStream<'a, R> {
 // ⚠ WHAT IS VOCABULARY AND WHAT IS CONSUMED — stated here because a type with
 // no consumer that reads as landed is the recorded "green over a branch that
 // never executed" shape. `Epoch`/`Weighted` are consumed by hand-written
-// consumers (the boundary fixture `stream_weighted_epoch_seam`), NOT by the
-// emitter: `<q>_apply` still takes `(__src, __wd, &[R])`. The measured reason
-// is in ADR §10 — the delta parameter list is the QUERY's parameter list
-// verbatim, shared with the batch form `<q>()`, so re-spelling the delta as a
-// stream re-spells the ordinary query's signature too; and DRed's four phases
-// (`_od`/`_odp`/`_cpt`/`_i`) take `&[RowTy]` of DERIVED facts whose sign is
-// fixed by PHASE, not by a row. The consumption seam is the plane's declared
-// next step, named at `<q>_apply`'s parameter list.
+// consumers (the boundary fixture `stream_weighted_epoch_seam`), NOT by an
+// emitter. The DBSP circuit (ADR 0033) takes its delta as `<Q>DeltaIn`, one
+// `ZSet` per source — a per-row weight keyed by the row's value, not a stream —
+// so neither spelling here is its input.
 
 /// A row carrying its Z-set multiplicity: the per-row half of the DBSP seam (§10).
 ///
@@ -437,12 +436,12 @@ impl<R> Weighted<R> {
         return Weighted { row: row, w: w };
     }
 
-    /// One insertion: weight +1 — what `<q>_epoch` forwards at.
+    /// One insertion: weight +1.
     pub fn insert(row: R) -> Weighted<R> {
         return Weighted { row: row, w: 1i64 };
     }
 
-    /// One retraction: weight −1 — what `<q>_retract` forwards at.
+    /// One retraction: weight −1.
     pub fn retract(row: R) -> Weighted<R> {
         return Weighted { row: row, w: -1i64 };
     }
@@ -450,16 +449,15 @@ impl<R> Weighted<R> {
 
 /// The per-row-weight delta batch: `&[Weighted<R>]` (§2's row-major batch over §10's row).
 ///
-/// The general form a delta stream hands out — `BatchStream<DeltaBatch<R>>` — and the only
+/// The general form a delta stream hands out — `Batch<'a> = &'a [Weighted<R>]` — and the only
 /// spelling in which ONE packet can carry both signs.
 pub type DeltaBatch<R> = RowsBatch<Weighted<R>>;
 
 /// ONE EPOCH AS ONE BATCH, at ONE weight, over rows the caller still owns (§10).
 ///
-/// The stream form of the incremental tier's existing door: `<q>_epoch(h, src)` is
-/// `Epoch::insert(src)`, `<q>_retract(h, src)` is `Epoch::retract(src)`, and the
-/// general `<q>_apply(h, tag, w, src)` is `Epoch::at(src, w)` plus the tag. Yields the
-/// whole delta as one `RowsBatch<R>`, then `None`.
+/// The stream form of a constant-weight delta: `Epoch::insert(src)` is every row at
+/// +1, `Epoch::retract(src)` every row at −1, `Epoch::at(src, w)` every row at `w`.
+/// Yields the whole delta as one `RowsBatch<R>`, then `None`.
 ///
 /// THE EMPTY EPOCH IS A TICK: an `Epoch` over an empty slice yields ONE `Some(empty)`
 /// before `None`, exactly as `Buffer` does, because "this epoch changed nothing" and
@@ -491,12 +489,12 @@ impl<'a, R> Epoch<'a, R> {
         return Epoch { rows: rows, w: w, sent: false };
     }
 
-    /// An INSERT epoch: every row at +1 (`<q>_epoch`).
+    /// An INSERT epoch: every row at +1.
     pub fn insert(rows: &'a [R]) -> Epoch<'a, R> {
         return Epoch { rows: rows, w: 1i64, sent: false };
     }
 
-    /// A RETRACT epoch: every row at −1 (`<q>_retract`).
+    /// A RETRACT epoch: every row at −1.
     pub fn retract(rows: &'a [R]) -> Epoch<'a, R> {
         return Epoch { rows: rows, w: -1i64, sent: false };
     }
@@ -519,7 +517,8 @@ impl<'a, R> Epoch<'a, R> {
 }
 
 // One packet, then exhaustion — including the EMPTY delta, which still ticks once.
-impl<'a, R> BatchStream<&'a [R]> for Epoch<'a, R> {
+impl<'a, R> BatchStream for Epoch<'a, R> {
+    type Batch<'b> = &'a [R] where Self: 'b;
     fn next(&mut self) -> Option<&'a [R]> { return self.next_batch(); }
 }
 
@@ -528,8 +527,8 @@ impl<'a, R> RowMajor for Epoch<'a, R> {}
 
 // Re-presenting the same epoch is free — the rows are the caller's and were never
 // consumed. This is what a non-`Rewind` STREAMING source cannot offer, and it is why
-// the incremental tier's decline of a streaming source (`rexpr_walk::incr_eligible`,
-// "a join source STREAMS") is a statement about the SOURCE and not about this type.
+// the compiled incremental tier's decline of a streaming source ("a join source
+// STREAMS", deleted at ADR 0033 I5) was a statement about the SOURCE, not this type.
 impl<'a, R> Rewind for Epoch<'a, R> {
     fn rewind(&mut self) {
         self.sent = false;

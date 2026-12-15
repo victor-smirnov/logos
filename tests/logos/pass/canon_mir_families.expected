@@ -1,0 +1,75 @@
+Vec: vector, sequence
+  col val: u64 value fse
+  measure count = Count (implicit): commutative group ordered
+  search seek(count) monotone single
+  search range(count) monotone two
+  cfg {"kind":"vector","value":<type:u64>}
+Map: ordered_map, sequence
+  col key: K key fse
+  col val: V value fse
+  measure max(key) = Max: commutative idempotent ordered
+  measure count = Count (implicit): commutative group ordered
+  search seek(max(key)) monotone single
+  search range(max(key)) monotone two
+  search rank(count) monotone single
+  cfg {"kind":"ordered_map","key":<type:K>,"value":<type:V>}
+Set: ordered_map, sequence
+  col key: i64 key fse
+  col val: () value none
+  measure max(key) = Max: commutative idempotent ordered
+  measure count = Count (implicit): commutative group ordered
+  search seek(max(key)) monotone single
+  search range(max(key)) monotone two
+  search rank(count) monotone single
+  cfg {"kind":"ordered_map","key":<type:i64>,"value":<type:()>}
+Names: ordered_map, sequence
+  col key: str key vle
+  col val: str value vle
+  measure count = Count: commutative group ordered
+  measure max(key) = Max: commutative idempotent ordered
+  search seek(max(key)) monotone single
+  search range(max(key)) monotone two
+  search rank(count) monotone single
+  cfg {"kind":"ordered_map","key":"str","value":"str"}
+Views: ordered_map, sequence
+  col key: logos.lang.writ.dview.DView key vle
+  col val: logos.lang.writ.dview.DView value vle
+  measure max(key) = Max: commutative idempotent ordered
+  measure count = Count (implicit): commutative group ordered
+  search seek(max(key)) monotone single
+  search range(max(key)) monotone two
+  search rank(count) monotone single
+  cfg {"kind":"ordered_map","key":"str","value":"str","dview":"1"}
+Docs: ordered_map, sequence
+  col key: u64 key fse
+  col val: logos.lang.writ.objdata.WritObjectData value vle
+  measure max(key) = Max: commutative idempotent ordered
+  measure count = Count (implicit): commutative group ordered
+  search seek(max(key)) monotone single
+  search range(max(key)) monotone two
+  search rank(count) monotone single
+  cfg {"kind":"ordered_map","key":<type:u64>,"value":"str","writ":"1"}
+Offsets: ordered_map/unbounded, interleaved
+  col key: u64 key fse
+  col val: str value vle
+  measure sum(key) = SumU64: commutative group ordered
+  search seek(sum(key)) monotone single
+  search range(sum(key)) monotone two
+  cfg {"kind":"ordered_map","key":<type:u64>,"value":"str","bound":"unbounded","codec":<type:logos.mem.bt.keycodec.OrdU64>,"measure":"sum"}
+Tags: multimap, interleaved
+  col keys.key: u64 key fse
+  col values.val: u64 value fse
+  measure keys.max(key) = Max: commutative idempotent ordered
+  measure values.count = Count: commutative group ordered
+  search keys.seek(max(key)) monotone single
+  search values.select(count) monotone single
+  cfg {"kind":"multimap","streams":"keys,values","measures":"keys.max(key),values.count","ops":"keys.seek(max(key)),keys.insert,values.select(count)","layouts":"keys:row,values:row","cols":[{"stream":"keys","name":"key","ty":<type:u64>},{"stream":"values","name":"val","ty":<type:u64>}]}
+Bad: multimap, interleaved
+  col keys.key: u64 key fse
+  col values.val: u64 value fse
+  measure keys.max(key) = Max: commutative idempotent ordered
+  measure values.count = Count: commutative group ordered
+  search keys.seek(max(key)) monotone single
+  search values.select(count) monotone single
+  error search_measure_class: select(max(key)) on stream 'keys' needs an ordered group measure (count, sum): `max` is not one
+  cfg {"kind":"multimap","streams":"keys,values","measures":"keys.max(key),values.count","ops":"keys.seek(max(key)),keys.select(max(key)),values.select(count)","layouts":"keys:row,values:row","cols":[{"stream":"keys","name":"key","ty":<type:u64>},{"stream":"values","name":"val","ty":<type:u64>}]}

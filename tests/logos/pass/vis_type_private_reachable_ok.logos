@@ -1,0 +1,12 @@
+// ADR 0054 R4 (D5): type privacy refuses a value of a private type, not a value
+// of a pub type that holds one: the whole Holder, its pub field `n`, and a pub fn
+// that reads the private field inside its own package all compile (rustc agrees).
+package vis_type_private_reachable_ok;
+
+use mylib;
+
+fn main() -> i32 {
+    let h = mylib::make_holder();
+    let mylib.Holder { n, .. } = mylib::make_holder();
+    return mylib::holder_total(&h) + n - 54;   // 48 + 40 - 54 = 34
+}

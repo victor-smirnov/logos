@@ -1,0 +1,16 @@
+// A callee's `U: 'x` at a generic caller, the shapes rustc 1.98.1 admits; prints rustc's line.
+// keep_s: `T: 'static` proves `U: 'static` (the admit twin of fail/tparam_region_bound_for_static_bound_fail).
+// keep_f: a binder in no parameter and not in the result is free (was squeue call_outlives_free_binder_refused).
+// lk_d: a binder only the result fixes, the result used inside the caller (was squeue call_outlives_binder_fixed_by_result_use_refused).
+package tparam_outlives_call_admit;
+use logos.std.fmt;
+static mut G: i64 = 7;
+fn g<'a>() -> &'a i64 { unsafe { &*(&raw const G) } }
+struct W<A> { a: A }
+fn keep_s<U: 'static>(u: U) -> i64 { 7 }
+fn go_s<T: 'static>(t: T) -> i64 { keep_s(t) }
+fn keep_f<'a, U: 'a>(u: U) -> i64 { 7 }
+fn go_f<T>(t: T) -> i64 { keep_f(t) }
+fn lk_d<'a, T: 'a>(t: T) -> &'a i64 { g() }
+fn go_d<T>(t: T) -> i64 { let r = lk_d(t); *r }
+fn main() { let p = 5i64; println!("{}{}{}", go_s(7i64), go_f(&p), go_d(W { a: &p })); }

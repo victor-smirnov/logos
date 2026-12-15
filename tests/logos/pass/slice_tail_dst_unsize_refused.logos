@@ -1,0 +1,10 @@
+// Closed squeue row slice_tail_dst_unsize_refused (tier 3): `let r: &S<[i64]> = &q;` with `q: S<[i64; 2]>` was refused
+// (no slice-tail unsize at a coercion site) and `r.a` asked for `unsafe`. The unsize is a coercion, as `&[i64; 2]` to
+// `&[i64]`, and a field read through a reference to a custom DST is safe. rustc 1.98.1 --edition 2021: exit 12.
+package slice_tail_dst_unsize_refused;
+struct S<T: ?Sized> { a: i64, t: T }
+fn main() -> i32 {
+    let q: S<[i64; 2]> = S { a: 10, t: [1, 2] };
+    let r: &S<[i64]> = &q;
+    return (r.a + r.t.len() as i64) as i32;
+}

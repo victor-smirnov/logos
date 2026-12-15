@@ -113,13 +113,13 @@ pub deem per_bucket<K, V: Number>(m: Map<K, V>) {
 
 fn run_all() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let snap: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
 
     // 500 rows — past a leaf split, so the queries read a real tree rather than
     // a single node.
-    let mut led = create_ctr::<typeof(Map::<u64, u64>)>(&snap, 1u64);
+    let mut led = create_ctr::<typeof(Map::<u64, u64>)>(&snap, 1u64).unwrap();
     let mut k: u64 = 0u64;
-    while k < 500u64 { led.insert(k, k * 3u64); k = k + 1u64; }
+    while k < 500u64 { led.insert(k, k * 3u64).unwrap(); k = k + 1u64; }
 
     // The join's other side: even keys only, so the join itself does work.
     let mut side: BTreeMap<u64, u64> = btreemap_new::<u64, u64>();
@@ -135,36 +135,36 @@ fn run_all() -> i32 {
     // The pushed-down spelling: key >= 400 ⇒ 100 rows, in key order.
     let pushed: Vec<(u64, u64)> = match key_from(&led)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 17i32; } };
-    if pushed.len() != 100i64 { return 18i32; }
+    if pushed.len() != 100 { return 18i32; }
 
     // key >= 400 AND 3k < 1500 ⟺ k in [400, 499] ⇒ the SAME 100 rows, reached
     // by a full scan. Asserting they agree is what makes the trace's difference
     // a performance fact rather than a correctness one.
     let band: Vec<(u64, u64)> = match mid_band(&led)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
-    if band.len() != 100i64 { return 2i32; }
+    if band.len() != 100 { return 2i32; }
     {
-        let f: (u64, u64) = band.get(0i64);
-        let l: (u64, u64) = band.get(99i64);
+        let f: (u64, u64) = band.get(0);
+        let l: (u64, u64) = band.get(99);
         if f.0 != 400u64 || f.1 != 1200u64 { return 3i32; }
         if l.0 != 499u64 || l.1 != 1497u64 { return 4i32; }
     }
     println!("\n=== §1 filter: key >= 400 (pushed down) ===");
     println!("rows: {}   first: key={} val={}   last: key={} val={}",
-             pushed.len(), pushed.get(0i64).0, pushed.get(0i64).1,
-             pushed.get(99i64).0, pushed.get(99i64).1);
+             pushed.len(), pushed.get(0).0, pushed.get(0).1,
+             pushed.get(99).0, pushed.get(99).1);
     println!("\n=== §1b the same restriction with `&&` (scanned) ===");
     println!("rows: {}   — identical rows, 500 read instead of 100;", band.len());
     println!("run with LOGOS_TRACE_PLAN=1 and compare the two `[plan] m -> …` lines");
 
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < band.len() {
         let r: (u64, u64) = band.get(i);
         let q: (u64, u64) = pushed.get(i);
         if r.0 < 400u64 || r.1 >= 1500u64 { return 5i32; }
         if r.1 != r.0 * 3u64 { return 6i32; }
         if r.0 != q.0 || r.1 != q.1 { return 19i32; }   // same rows, same order
-        i = i + 1i64;
+        i = i + 1;
     }
 
     // ── §2 join ─────────────────────────────────────────────────────────────
@@ -172,34 +172,34 @@ fn run_all() -> i32 {
     // ⇒ k in {302, 304, …, 498} = 99 rows.
     let j: Vec<(u64, u64, u64)> = match enrich(&led, &side)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 7i32; } };
-    if j.len() != 99i64 { return 8i32; }
+    if j.len() != 99 { return 8i32; }
     println!("\n=== §2 join: container ⋈ BTreeMap on key ===");
     println!("rows: {}   first: key={} ctr={} btree={}",
-             j.len(), j.get(0i64).0, j.get(0i64).1, j.get(0i64).2);
+             j.len(), j.get(0).0, j.get(0).1, j.get(0).2);
 
-    let mut p: i64 = 0i64;
+    let mut p: usize = 0;
     while p < j.len() {
         let r: (u64, u64, u64) = j.get(p);
         if (r.0 % 2u64) != 0u64  { return 9i32; }   // the BTreeMap held even keys
         if r.1 != r.0 * 3u64     { return 10i32; }  // container value
         if r.2 != r.0 + 1000u64  { return 11i32; }  // BTreeMap value
         if r.1 <= 900u64         { return 12i32; }  // the residual filter held
-        p = p + 1i64;
+        p = p + 1;
     }
 
     // ── §3 aggregate ────────────────────────────────────────────────────────
     // 500 keys bucket into 5 groups of 100; sum of 3k over each 100-key run.
     let agg: Vec<(u64, i64, u64)> = match per_bucket(&led)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 13i32; } };
-    if agg.len() != 5i64 { return 14i32; }
+    if agg.len() != 5 { return 14i32; }
     println!("\n=== §3 aggregate: group by key/100, count + sum ===");
-    let mut z: i64 = 0i64;
+    let mut z: usize = 0;
     while z < agg.len() {
         println!("bucket {}: n={} total={}", agg.get(z).0, agg.get(z).1, agg.get(z).2);
-        z = z + 1i64;
+        z = z + 1;
     }
 
-    let mut b: i64 = 0i64;
+    let mut b: usize = 0;
     while b < agg.len() {
         let g: (u64, i64, u64) = agg.get(b);
         if g.1 != 100i64 { return 15i32; }
@@ -207,7 +207,7 @@ fn run_all() -> i32 {
         let lo: u64 = (b as u64) * 100u64;
         let want: u64 = 3u64 * (100u64 * lo + 4950u64);
         if g.2 != want { return 16i32; }
-        b = b + 1i64;
+        b = b + 1;
     }
 
     return 0i32;

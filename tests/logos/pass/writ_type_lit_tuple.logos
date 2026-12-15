@@ -1,0 +1,48 @@
+// ADR 0048 R18: `<type:T>` inside a Writ literal takes any type_ref, so a tuple
+// (a tuple key column) and a generic over a tuple — whose `>>` closes both the
+// generic and the literal — reach sema as the TYPE child of WRIT_TYPE_LIT. The
+// run prints the canonical type name each slot carries (NAME, key 2 of the
+// Type TOM).
+package writ_type_lit_tuple;
+
+use logos.std.compiler.metaprog;
+use logos.lang.writ.wstatic;
+use logos.lang.writ.static_view;
+use logos.lang.writ.anyval;
+use logos.lang.str;
+use logos.std.io;
+
+fn show(v: &WView2, root: WAny, key: &str) -> i32 {
+    unsafe {
+        let slot: WAny = v.map_get(root, key);
+        if slot.is_null() || !slot.is_ref() { return 1i32; }
+        let t: Type = type_from_anyval(slot);
+        if t.kind() == (0 as u32) || t.uid() == 0u128 { return 2i32; }
+        let nav: WAny = v.tiny_map_get(slot, 2 as u8);
+        if nav.is_null() || !nav.is_ref() { return 3i32; }
+        let sv: SView2 = v.get_str_view(nav);
+        print(key);
+        print(" = ");
+        print(str_from_raw(sv.as_ptr(), sv.len() as usize));
+        print("\n");
+    }
+    return 0i32;
+}
+
+fn main() -> i32 { unsafe {
+    let cfg: WritStatic = @{
+        "pair": <type:(i64, u64)>,
+        "one": <type:(u8,)>,
+        "nested": <type:((u8, bool), i32)>,
+        "vec": <type:Vec<(i64, u64)>>,
+        "scalar": <type:u64>
+    };
+    let v: WView2 = wview2_from_ptr(cfg.as_ptr());
+    let root: WAny = v.root();
+    let mut rc: i32 = show(&v, root, "pair");
+    if rc == 0i32 { rc = show(&v, root, "one"); }
+    if rc == 0i32 { rc = show(&v, root, "nested"); }
+    if rc == 0i32 { rc = show(&v, root, "vec"); }
+    if rc == 0i32 { rc = show(&v, root, "scalar"); }
+    return rc;
+} }

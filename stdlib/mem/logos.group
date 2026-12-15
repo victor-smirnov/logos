@@ -1,0 +1,4 @@
+group logos-mem
+member logos-mem-core
+member logos-mem-bt
+member logos-mem-wql

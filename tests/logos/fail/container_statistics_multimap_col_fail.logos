@@ -1,0 +1,21 @@
+// ADR 0048 R16 — Canon: a multimap's statistic column is a column of its rel `entry(key, val)`.
+package test;
+
+use logos.lcm.canon.container_item;
+
+pub container MM {
+    kind multimap;
+    stream keys {
+        entry { key: u64 }
+        measure max(key);
+        ops { seek(max(key)); insert; remove; }
+    }
+    stream values {
+        entry { val: u64 }
+        measure count;
+        ops { select(count); scan(val); bulk_append; }
+    }
+    statistics (pos);
+}
+
+fn main() -> i32 { return 0i32; }

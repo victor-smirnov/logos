@@ -55,10 +55,10 @@ impl Bee for Subj { fn go(&self) -> i32 { return 99i32; } }
 #[metaprog_handler("tqeh")]
 fn tqeh_hook(target_offset: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
     let item: WAny = view.node_at(target_offset);
     let name: SView = view.ast_node_name(item);
-    if name.len == (0 as u64) { return; }
+    if name.len() == (0 as u64) { return; }
     let mut em: Emitter = Emitter::new();
     em.emit_target_pkg(&view);
     em.buf.push_str("pub fn h_go(s: &Subj) -> i32 { return s.go(); }");
@@ -69,7 +69,7 @@ fn tqeh_hook(target_offset: u32) -> () {
 #[tqeh]
 pub struct Anchor { pub z: i32, }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let s: Subj = Subj { a: 1i32 };
     printi("go=%d\n", h_go(&s));
 
@@ -82,4 +82,4 @@ unsafe fn main() -> i32 {
     if m_ay  != 0i32 { return 42; }
     if m_bee != 1i32 { return 43; }
     return 0i32;
-}
+} }

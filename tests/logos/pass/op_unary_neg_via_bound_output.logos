@@ -1,5 +1,5 @@
 // `-a` over `A: Neg<Output = V>` is typed V (the bound's Output), the instance's neg called.
-package n6;
+package n6; use logos.lang.ops;
 struct V { x: i32 }
 impl Neg for V { type Output = V; fn neg(self) -> V { V { x: 0 - self.x } } }
 fn ng<A: Neg<Output = V>>(a: A) -> V { -a }

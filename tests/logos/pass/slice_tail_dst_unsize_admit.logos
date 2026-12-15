@@ -1,0 +1,28 @@
+// The slice-tail unsize `&S<[T; N]>` -> `&S<[T]>` (and `&mut`, `*const`, `Box<S<[T; N]>>` -> `Box<S<[T]>>`) at a
+// `let`, an argument and in `as`, with an `{integer}` element taking the slot's, and a safe field read, write and
+// method call through the reference (squeue slice_tail_dst_unsize_refused, closed). rustc 1.98.1 --edition 2021 twin:
+// the same stdout, exit 0.
+package slice_tail_dst_unsize_admit;
+use logos.std.fmt; use logos.mem.boxed;
+struct S<T: ?Sized> { a: i64, t: T }
+impl S<[i64]> {
+    fn total(&self) -> i64 { let mut s: i64 = self.a; for x in self.t.iter() { s = s + *x; } return s; }
+}
+fn second(r: &S<[i64]>) -> i64 { return r.t[1]; }
+fn bump(r: &mut S<[i64]>) { r.t[0] = 5; r.a = 8; }
+fn run() -> i32 {
+    let q: S<[i64; 2]> = S { a: 10, t: [1, 2] };
+    let r: &S<[i64]> = &q;
+    println!("{} {} {} {}", r.a, r.t.len(), second(&q), r.total());
+    let mut m = S { a: 1, t: [1, 2, 3] };
+    bump(&mut m);
+    println!("{} {} {} {}", m.a, m.t[0], m.t[1], m.t[2]);
+    let b: Box<S<[i64]>> = Box::new(S { a: 10, t: [1, 2] });
+    let c = Box::new(S { a: 3, t: [7i64, 8, 9] }) as Box<S<[i64]>>;
+    println!("{} {} {} {}", b.a + b.t[0], b.t.len(), c.total(), c.t.len());
+    let p: *const S<[i64]> = &q;
+    let pl = unsafe { (*p).a };
+    println!("{}", pl);
+    return 0;
+}
+fn main() -> i32 { return run(); }

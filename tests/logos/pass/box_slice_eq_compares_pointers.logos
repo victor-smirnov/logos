@@ -1,0 +1,17 @@
+// `a == b` over two `&[i64]` and over two `Box<[i64]>` with equal contents compare the elements, `!=` too
+// (closed squeue row box_slice_eq_compares_pointers, tier 1: an address compare printed false; ADR 0055 R0).
+// rustc 1.98.1 --edition 2021: exit 7 (the twin's `main` returns it through `process::exit`).
+package box_slice_eq_compares_pointers;
+fn main() -> i32 {
+    let x = [1i64, 2];
+    let y = [1i64, 2];
+    let a: &[i64] = &x;
+    let b: &[i64] = &y;
+    let ba: Box<[i64]> = Box::new([1i64, 2]);
+    let bb: Box<[i64]> = vec![1i64, 2].into_boxed_slice();
+    let mut r = 0;
+    if a == b { r += 1; }
+    if ba == bb { r += 2; }
+    if !(a != b) { r += 4; }
+    return r;
+}

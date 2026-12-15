@@ -1,0 +1,23 @@
+// Closed squeue ctr_handle_last_resolves_iterator: on a local holding a factory family handle (`let t =
+// create_ctr::<typeof(P)>(..).unwrap()`, typed `<CtrClass<@hs> as CtrFamily>::Handle` until the metaclass drain
+// emits the impl), `t.last()` resolved to `Iterator::last(self)` through `impl<I: Iterator> Iterator for &mut I`,
+// whose bound held only as Deferred on the open projection; the handle implements no Iterator. Rust normalizes
+// the receiver first and the inherent `last(&self)` (ADR 0048 R7.2 handle) wins. rustc 1.98.1 --edition 2024 on
+// the plain-projection shape (oracle of pass/ctr_handle_inherent_last_receivers): the inherent method. Exit 3.
+package ctr_handle_last_resolves_iterator;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.lang.result;
+use logos.lang.option;
+container P { kind ordered_map; entry { key: (i64, u64), val: () } measure max(key); }
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let mut t = create_ctr::<typeof(P)>(&s1, 2u64).unwrap();
+    t.insert((3i64, 4u64)).unwrap();
+    let a: (i64, u64) = t.last().unwrap();
+    return a.0 as i32;
+}

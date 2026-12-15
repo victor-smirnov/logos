@@ -26,4 +26,4 @@ stdlib/lang/iter/iter.logos    Iterator::reduce                bc-blocked      -
 stdlib/lang/iter/iter.logos    ArrayChunksIter::next           copy-bound      tests/logos/fail/rawdup_array_chunks_copy_enforced_fail.expected
 stdlib/lang/iter/iter.logos    MapWindowsIter::next            copy-bound      tests/logos/fail/rawdup_map_windows_copy_enforced_fail.expected
 stdlib/lang/iter/iter.logos    RepeatNIter::next               copy-bound      tests/logos/fail/rawdup_repeat_n_copy_enforced_fail.expected
-stdlib/mem/uninit/uninit.logos MaybeUninit::assume_init_read   rust-contract   -
+stdlib/mem/core/uninit/uninit.logos MaybeUninit::assume_init_read   rust-contract   -

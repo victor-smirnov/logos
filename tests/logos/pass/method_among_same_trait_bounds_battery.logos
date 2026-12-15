@@ -1,0 +1,17 @@
+// A type parameter bounded by one trait at several arguments: `T: Mix<i64, Out = i64> + Mix<bool, Out = bool>` (either
+// order) — the argument selects the bound and its `Out`; `Add<T>` + `for<'x> Add<&'x T>` chained. rustc: 34 false true 38 / 6 3.75.
+package method_among_same_trait_bounds_battery;
+use logos.std.fmt; use logos.lang.ops;
+trait Mix<R> { type Out; fn mix(&self, r: R) -> Self::Out; }
+struct S { k: i64 }
+impl Mix<i64> for S { type Out = i64; fn mix(&self, r: i64) -> i64 { return self.k * 10 + r; } }
+impl Mix<bool> for S { type Out = bool; fn mix(&self, r: bool) -> bool { return (self.k > 0) != r; } }
+fn both<T: Mix<i64, Out = i64> + Mix<bool, Out = bool>>(t: &T) -> (i64, bool, bool) { return (t.mix(4i64), t.mix(true), t.mix(false)); }
+fn rev<T: Mix<bool, Out = bool> + Mix<i64, Out = i64>>(t: &T) -> i64 { return t.mix(7i64) + if t.mix(false) { 1 } else { 0 }; }
+fn add2<T: Add<T, Output = T> + for<'x> Add<&'x T, Output = T> + Copy>(a: T, b: &T, c: T) -> T { return a.add(b).add(c); }
+fn main() {
+    let s = S { k: 3 };
+    let (x, y, z) = both(&s);
+    println!("{} {} {} {}", x, y, z, rev(&s));
+    println!("{} {}", add2(1i64, &2i64, 3i64), add2(1.5f64, &0.25f64, 2.0f64));
+}

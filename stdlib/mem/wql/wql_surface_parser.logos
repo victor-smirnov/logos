@@ -14,9 +14,9 @@ use logos.mem.collections.hashmap;
 use logos.mem.collections.vec;
 use logos.lang.writ.allocator;
 use logos.std.wql.plan;
-use logos.std.wql.ir;
+use logos.mem.writ.el_ir;
 // Cross-grammar embedded parser(s), called by qualified path:
-//   logos.std.wql.el_parser (as el)
+//   logos.mem.writ.el_parser (as el)
 
 // ── AST field keys (%fields) ───────────────────────────────────────────────
 
@@ -46,34 +46,40 @@ pub const WqTK_KW_FIND: i32 = 19i32;
 pub const WqTK_KW_ORDER: i32 = 20i32;
 pub const WqTK_KW_DESC: i32 = 21i32;
 pub const WqTK_KW_LIMIT: i32 = 22i32;
-pub const WqTK_COLON: i32 = 23i32;
-pub const WqTK_COMMA: i32 = 24i32;
-pub const WqTK_EQ: i32 = 25i32;
-pub const WqTK_LPAREN: i32 = 26i32;
-pub const WqTK_RPAREN: i32 = 27i32;
-pub const WqTK_LBRACE: i32 = 28i32;
-pub const WqTK_RBRACE: i32 = 29i32;
-pub const WqTK_SEMI: i32 = 30i32;
-pub const WqTK_DOT: i32 = 31i32;
-pub const WqTK_STAR2: i32 = 32i32;
-pub const WqTK_STAR: i32 = 33i32;
-pub const WqTK_LBRACK: i32 = 34i32;
-pub const WqTK_RBRACK: i32 = 35i32;
-pub const WqTK_LT: i32 = 36i32;
-pub const WqTK_GT: i32 = 37i32;
-pub const WqTK_INTEGER: i32 = 38i32;
-pub const WqTK_IDENT: i32 = 39i32;
+pub const WqTK_KW_INSERT: i32 = 23i32;
+pub const WqTK_KW_INTO: i32 = 24i32;
+pub const WqTK_KW_UPSERT: i32 = 25i32;
+pub const WqTK_KW_DELETE: i32 = 26i32;
+pub const WqTK_KW_UPDATE: i32 = 27i32;
+pub const WqTK_KW_SET: i32 = 28i32;
+pub const WqTK_COLON: i32 = 29i32;
+pub const WqTK_COMMA: i32 = 30i32;
+pub const WqTK_EQ: i32 = 31i32;
+pub const WqTK_LPAREN: i32 = 32i32;
+pub const WqTK_RPAREN: i32 = 33i32;
+pub const WqTK_LBRACE: i32 = 34i32;
+pub const WqTK_RBRACE: i32 = 35i32;
+pub const WqTK_SEMI: i32 = 36i32;
+pub const WqTK_DOT: i32 = 37i32;
+pub const WqTK_STAR2: i32 = 38i32;
+pub const WqTK_STAR: i32 = 39i32;
+pub const WqTK_LBRACK: i32 = 40i32;
+pub const WqTK_RBRACK: i32 = 41i32;
+pub const WqTK_LT: i32 = 42i32;
+pub const WqTK_GT: i32 = 43i32;
+pub const WqTK_INTEGER: i32 = 44i32;
+pub const WqTK_IDENT: i32 = 45i32;
 
 // ── Runtime preamble ───────────────────────────────────────────────────────
 pub struct Token { pub kind: i32, pub start: i64, pub len: i64, pub line: i64 }
-fn is_soft_ident(k: i32) -> bool { return k == WqTK_IDENT || k == WqTK_KW_REL || k == WqTK_KW_EQREL || k == WqTK_KW_SUBSUME || k == WqTK_KW_FROM || k == WqTK_KW_WHERE || k == WqTK_KW_SELECT || k == WqTK_KW_ANTI || k == WqTK_KW_LEFT || k == WqTK_KW_FULL || k == WqTK_KW_JOIN || k == WqTK_KW_ON || k == WqTK_KW_GROUP || k == WqTK_KW_BY || k == WqTK_KW_AGGREGATE || k == WqTK_KW_HAVING || k == WqTK_KW_DISTINCT || k == WqTK_KW_FIRST || k == WqTK_KW_FIND || k == WqTK_KW_ORDER || k == WqTK_KW_DESC || k == WqTK_KW_LIMIT; }
+fn is_soft_ident(k: i32) -> bool { return k == WqTK_IDENT || k == WqTK_KW_REL || k == WqTK_KW_EQREL || k == WqTK_KW_SUBSUME || k == WqTK_KW_FROM || k == WqTK_KW_WHERE || k == WqTK_KW_SELECT || k == WqTK_KW_ANTI || k == WqTK_KW_LEFT || k == WqTK_KW_FULL || k == WqTK_KW_JOIN || k == WqTK_KW_ON || k == WqTK_KW_GROUP || k == WqTK_KW_BY || k == WqTK_KW_AGGREGATE || k == WqTK_KW_HAVING || k == WqTK_KW_DISTINCT || k == WqTK_KW_FIRST || k == WqTK_KW_FIND || k == WqTK_KW_ORDER || k == WqTK_KW_DESC || k == WqTK_KW_LIMIT || k == WqTK_KW_INSERT || k == WqTK_KW_INTO || k == WqTK_KW_UPSERT || k == WqTK_KW_DELETE || k == WqTK_KW_UPDATE || k == WqTK_KW_SET; }
 impl Token {
     pub fn text<'a>(self: &Token, src: &'a str) -> &'a str {
-        return unsafe { str_from_raw((src.as_ptr() as i64 + self.start) as *const u8, self.len) };
+        return unsafe { str_from_raw((src.as_ptr() as i64 + self.start) as *const u8, self.len as usize) };
     }
 }
 
-pub struct WqMemoCell { pub res: *const u8, pub endpos: i64, pub endline: i64 }
+pub struct WqMemoCell { pub(crate) res: *const u8, pub endpos: i64, pub endline: i64 }
 
 pub struct WqTokCell { pub tk: i32, pub tstart: i64, pub tlen: i64, pub tline: i64, pub endpos: i64, pub endline: i64 }
 impl Copy for WqTokCell {}
@@ -81,10 +87,10 @@ impl Copy for WqTokCell {}
 pub struct Lexer<'s> { pub src: &'s str, pub pos: i64, pub line: i64, pub la: Token, pub have_la: bool, pub memo: HashMap<i64, WqMemoCell>, pub tbuf: Vec<WqTokCell>, pub far: Token, pub base: i64 }
 
 pub fn lexer_new(src: &str) -> Lexer {
-    let mut tb: Vec<WqTokCell> = vec_new::<WqTokCell>();
+    let mut tb: Vec<WqTokCell> = Vec::<WqTokCell>::new();
     let sent: WqTokCell = WqTokCell { tk: 0i32, tstart: 0i64, tlen: 0i64, tline: 0i64, endpos: 0i64 - 1i64, endline: 0i64 };
-    let mut i: i64 = 0i64;
-    while i <= src.len() { tb.push(sent); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i <= src.len() { tb.push(sent); i = i + 1; }
     return Lexer { far: Token { kind: WqTK_EOF, start: 0i64, len: 0i64, line: 0i64 }, src: src, pos: 0i64, line: 1i64,
         la: Token { kind: WqTK_EOF, start: 0i64, len: 0i64, line: 0i64 }, have_la: false,
         memo: hashmap_new::<i64, WqMemoCell>(), tbuf: tb, base: 0i64 };
@@ -98,7 +104,7 @@ fn lx_is_hex(c: u8) -> bool { return lx_is_digit(c) || (c >= 65u8 && c <= 70u8) 
 impl Lexer<'_> {
     fn cur(self: &Self, off: i64) -> u8 {
         let p: i64 = self.pos + off;
-        if p < 0i64 || p >= self.src.len() { return 0u8; }
+        if p < 0i64 || p >= (self.src.len() as i64) { return 0u8; }
         return unsafe { self.src.as_ptr()[p] };
     }
     // Consume and return the next token, tracking the FURTHEST
@@ -138,16 +144,19 @@ impl Lexer<'_> {
         if self.peek().kind == kind { self.next(); return true; }
         return false;
     }
-    // Consume a trailing numeric type suffix (i/u/s/f/d + digits), conservatively.
-    fn scan_num_suffix(self: &mut Self) {
-        // Other suffixes: i/u/s/f/d/l + digits (i8…i128, u8…u128, f32/f64, ull/ul/ll/u, _u8…_s64).
-        while self.pos < self.src.len() {
-            let sc: u8 = self.cur(0i64);
-            if sc == 105u8 || sc == 117u8 || sc == 115u8 || sc == 102u8 || sc == 100u8 || sc == 108u8 || lx_is_digit(sc) { self.pos = self.pos + 1i64; } else { break; }
-        }
+    fn lit_at(self: &Self, s: &str) -> bool {
+        let n: i64 = s.len() as i64; let mut i: i64 = 0i64;
+        while i < n { if self.cur(i) != unsafe { s.as_ptr()[i] } { return false; } i = i + 1i64; }
+        return true;
+    }
+    fn scan_int_suffix(self: &mut Self, start: i64) {
+    }
+    fn scan_flt_suffix(self: &mut Self) {
+        if self.lit_at("f32") || self.lit_at("f64") { self.pos = self.pos + 3i64; }
+        else if self.cur(0i64) == 102u8 || self.cur(0i64) == 100u8 { self.pos = self.pos + 1i64; }
     }
     fn lex_one(self: &mut Self) -> Token {
-        let k: i64 = self.pos;
+        let k: usize = self.pos as usize;
         let c: WqTokCell = self.tbuf.get(k);
         if c.endpos >= 0i64 {
             self.pos = c.endpos; self.line = c.endline;
@@ -158,25 +167,17 @@ impl Lexer<'_> {
         return t;
     }
     fn lex_one_raw(self: &mut Self) -> Token {
-        // Skip whitespace and // line / /* */ block comments.
+        // Skip whitespace and the comments the grammar's %skip declares.
         loop {
             let c: u8 = self.cur(0i64);
             if c == 32u8 || c == 9u8 || c == 13u8 || c == 10u8 {
                 if c == 10u8 { self.line = self.line + 1i64; }
                 self.pos = self.pos + 1i64;
             } else if c == 47u8 && self.cur(1i64) == 47u8 {
-                while self.pos < self.src.len() && self.cur(0i64) != 10u8 { self.pos = self.pos + 1i64; }
-            } else if c == 47u8 && self.cur(1i64) == 42u8 {
-                self.pos = self.pos + 2i64;
-                let mut bdepth: i64 = 1i64;   // block comments nest (Rust-style)
-                while self.pos < self.src.len() && bdepth > 0i64 {
-                    if self.cur(0i64) == 47u8 && self.cur(1i64) == 42u8 { self.pos = self.pos + 2i64; bdepth = bdepth + 1i64; }
-                    else if self.cur(0i64) == 42u8 && self.cur(1i64) == 47u8 { self.pos = self.pos + 2i64; bdepth = bdepth - 1i64; }
-                    else { if self.cur(0i64) == 10u8 { self.line = self.line + 1i64; } self.pos = self.pos + 1i64; }
-                }
+                while self.pos < (self.src.len() as i64) && self.cur(0i64) != 10u8 { self.pos = self.pos + 1i64; }
             } else { break; }
         }
-        if self.pos >= self.src.len() { return Token { kind: WqTK_EOF, start: self.pos, len: 0i64, line: self.line }; }
+        if self.pos >= (self.src.len() as i64) { return Token { kind: WqTK_EOF, start: self.pos, len: 0i64, line: self.line }; }
         let start: i64 = self.pos;
         let sl: i64 = self.line;
         let c: u8 = self.cur(0i64);
@@ -202,6 +203,22 @@ impl Lexer<'_> {
             self.pos = self.pos + 6i64;
             return Token { kind: WqTK_KW_HAVING, start: start, len: 6i64, line: sl };
         }
+        if self.cur(0i64) == 105u8 && self.cur(1i64) == 110u8 && self.cur(2i64) == 115u8 && self.cur(3i64) == 101u8 && self.cur(4i64) == 114u8 && self.cur(5i64) == 116u8 && !lx_is_alnum(self.cur(6i64)) {
+            self.pos = self.pos + 6i64;
+            return Token { kind: WqTK_KW_INSERT, start: start, len: 6i64, line: sl };
+        }
+        if self.cur(0i64) == 117u8 && self.cur(1i64) == 112u8 && self.cur(2i64) == 115u8 && self.cur(3i64) == 101u8 && self.cur(4i64) == 114u8 && self.cur(5i64) == 116u8 && !lx_is_alnum(self.cur(6i64)) {
+            self.pos = self.pos + 6i64;
+            return Token { kind: WqTK_KW_UPSERT, start: start, len: 6i64, line: sl };
+        }
+        if self.cur(0i64) == 100u8 && self.cur(1i64) == 101u8 && self.cur(2i64) == 108u8 && self.cur(3i64) == 101u8 && self.cur(4i64) == 116u8 && self.cur(5i64) == 101u8 && !lx_is_alnum(self.cur(6i64)) {
+            self.pos = self.pos + 6i64;
+            return Token { kind: WqTK_KW_DELETE, start: start, len: 6i64, line: sl };
+        }
+        if self.cur(0i64) == 117u8 && self.cur(1i64) == 112u8 && self.cur(2i64) == 100u8 && self.cur(3i64) == 97u8 && self.cur(4i64) == 116u8 && self.cur(5i64) == 101u8 && !lx_is_alnum(self.cur(6i64)) {
+            self.pos = self.pos + 6i64;
+            return Token { kind: WqTK_KW_UPDATE, start: start, len: 6i64, line: sl };
+        }
         if self.cur(0i64) == 103u8 && self.cur(1i64) == 114u8 && self.cur(2i64) == 111u8 && self.cur(3i64) == 117u8 && self.cur(4i64) == 112u8 && !lx_is_alnum(self.cur(5i64)) {
             self.pos = self.pos + 5i64;
             return Token { kind: WqTK_KW_GROUP, start: start, len: 5i64, line: sl };
@@ -226,9 +243,25 @@ impl Lexer<'_> {
             self.pos = self.pos + 5i64;
             return Token { kind: WqTK_KW_LIMIT, start: start, len: 5i64, line: sl };
         }
+        if self.cur(0i64) == 106u8 && self.cur(1i64) == 111u8 && self.cur(2i64) == 105u8 && self.cur(3i64) == 110u8 && !lx_is_alnum(self.cur(4i64)) {
+            self.pos = self.pos + 4i64;
+            return Token { kind: WqTK_KW_JOIN, start: start, len: 4i64, line: sl };
+        }
+        if self.cur(0i64) == 102u8 && self.cur(1i64) == 105u8 && self.cur(2i64) == 110u8 && self.cur(3i64) == 100u8 && !lx_is_alnum(self.cur(4i64)) {
+            self.pos = self.pos + 4i64;
+            return Token { kind: WqTK_KW_FIND, start: start, len: 4i64, line: sl };
+        }
+        if self.cur(0i64) == 100u8 && self.cur(1i64) == 101u8 && self.cur(2i64) == 115u8 && self.cur(3i64) == 99u8 && !lx_is_alnum(self.cur(4i64)) {
+            self.pos = self.pos + 4i64;
+            return Token { kind: WqTK_KW_DESC, start: start, len: 4i64, line: sl };
+        }
         if self.cur(0i64) == 102u8 && self.cur(1i64) == 114u8 && self.cur(2i64) == 111u8 && self.cur(3i64) == 109u8 && !lx_is_alnum(self.cur(4i64)) {
             self.pos = self.pos + 4i64;
             return Token { kind: WqTK_KW_FROM, start: start, len: 4i64, line: sl };
+        }
+        if self.cur(0i64) == 105u8 && self.cur(1i64) == 110u8 && self.cur(2i64) == 116u8 && self.cur(3i64) == 111u8 && !lx_is_alnum(self.cur(4i64)) {
+            self.pos = self.pos + 4i64;
+            return Token { kind: WqTK_KW_INTO, start: start, len: 4i64, line: sl };
         }
         if self.cur(0i64) == 97u8 && self.cur(1i64) == 110u8 && self.cur(2i64) == 116u8 && self.cur(3i64) == 105u8 && !lx_is_alnum(self.cur(4i64)) {
             self.pos = self.pos + 4i64;
@@ -242,21 +275,13 @@ impl Lexer<'_> {
             self.pos = self.pos + 4i64;
             return Token { kind: WqTK_KW_FULL, start: start, len: 4i64, line: sl };
         }
-        if self.cur(0i64) == 102u8 && self.cur(1i64) == 105u8 && self.cur(2i64) == 110u8 && self.cur(3i64) == 100u8 && !lx_is_alnum(self.cur(4i64)) {
-            self.pos = self.pos + 4i64;
-            return Token { kind: WqTK_KW_FIND, start: start, len: 4i64, line: sl };
-        }
-        if self.cur(0i64) == 106u8 && self.cur(1i64) == 111u8 && self.cur(2i64) == 105u8 && self.cur(3i64) == 110u8 && !lx_is_alnum(self.cur(4i64)) {
-            self.pos = self.pos + 4i64;
-            return Token { kind: WqTK_KW_JOIN, start: start, len: 4i64, line: sl };
-        }
-        if self.cur(0i64) == 100u8 && self.cur(1i64) == 101u8 && self.cur(2i64) == 115u8 && self.cur(3i64) == 99u8 && !lx_is_alnum(self.cur(4i64)) {
-            self.pos = self.pos + 4i64;
-            return Token { kind: WqTK_KW_DESC, start: start, len: 4i64, line: sl };
-        }
         if self.cur(0i64) == 114u8 && self.cur(1i64) == 101u8 && self.cur(2i64) == 108u8 && !lx_is_alnum(self.cur(3i64)) {
             self.pos = self.pos + 3i64;
             return Token { kind: WqTK_KW_REL, start: start, len: 3i64, line: sl };
+        }
+        if self.cur(0i64) == 115u8 && self.cur(1i64) == 101u8 && self.cur(2i64) == 116u8 && !lx_is_alnum(self.cur(3i64)) {
+            self.pos = self.pos + 3i64;
+            return Token { kind: WqTK_KW_SET, start: start, len: 3i64, line: sl };
         }
         if self.cur(0i64) == 98u8 && self.cur(1i64) == 121u8 && !lx_is_alnum(self.cur(2i64)) {
             self.pos = self.pos + 2i64;
@@ -328,38 +353,17 @@ impl Lexer<'_> {
         }
 
         // Regex tokens (matched by hand-coded recognisers).
-        // NUMBER (chooses FLOAT vs INTEGER by a '.' / exponent in the run).
-        if lx_is_digit(c) || (c == 45u8 && (lx_is_digit(self.cur(1i64)) || self.cur(1i64) == 46u8)) || (c == 46u8 && lx_is_digit(self.cur(1i64))) {
-            if self.cur(0i64) == 45u8 { self.pos = self.pos + 1i64; }
-            // Radix-prefixed integers: 0x.. 0b.. 0o.. (always INTEGER).
-            if self.cur(0i64) == 48u8 && (self.cur(1i64) == 120u8 || self.cur(1i64) == 88u8 || self.cur(1i64) == 98u8 || self.cur(1i64) == 66u8 || self.cur(1i64) == 111u8 || self.cur(1i64) == 79u8) {
-                self.pos = self.pos + 2i64;
-                while self.pos < self.src.len() && (lx_is_hex(self.cur(0i64)) || self.cur(0i64) == 95u8) { self.pos = self.pos + 1i64; }
-                self.scan_num_suffix();
-                return Token { kind: WqTK_INTEGER, start: start, len: self.pos - start, line: sl };
-            }
-            // Decimal integer part.
-            while self.pos < self.src.len() && (lx_is_digit(self.cur(0i64)) || self.cur(0i64) == 95u8) { self.pos = self.pos + 1i64; }
-            let mut is_float: bool = false;
-            if self.cur(0i64) == 46u8 && lx_is_digit(self.cur(1i64)) && (start == 0i64 || unsafe { self.src.as_ptr()[start - 1i64] } != 46u8) {
-                is_float = true;
-                self.pos = self.pos + 1i64;
-                while self.pos < self.src.len() && (lx_is_digit(self.cur(0i64)) || self.cur(0i64) == 95u8) { self.pos = self.pos + 1i64; }
-            }
-            if self.cur(0i64) == 101u8 || self.cur(0i64) == 69u8 {
-                is_float = true;
-                self.pos = self.pos + 1i64;
-                if self.cur(0i64) == 43u8 || self.cur(0i64) == 45u8 { self.pos = self.pos + 1i64; }
-                while self.pos < self.src.len() && (lx_is_digit(self.cur(0i64)) || self.cur(0i64) == 95u8) { self.pos = self.pos + 1i64; }
-            }
-            self.scan_num_suffix();
-            if is_float { return Token { kind: WqTK_INTEGER, start: start, len: self.pos - start, line: sl }; }
+        // NUMBER (as peg_gen_cpp: FLOAT by a fraction, an exponent or an f32/f64 suffix).
+        if lx_is_digit(c) || (c == 45u8 && lx_is_digit(self.cur(1i64))) {
+            if c == 45u8 { self.pos = self.pos + 1i64; }
+            while self.pos < (self.src.len() as i64) && (lx_is_digit(self.cur(0i64)) || self.cur(0i64) == 95u8) { self.pos = self.pos + 1i64; }
+            self.scan_int_suffix(start);
             return Token { kind: WqTK_INTEGER, start: start, len: self.pos - start, line: sl };
         }
         // IDENT token IDENT.
         if lx_is_alpha(c) {
             self.pos = self.pos + 1i64;
-            while self.pos < self.src.len() && lx_is_alnum(self.cur(0i64)) { self.pos = self.pos + 1i64; }
+            while self.pos < (self.src.len() as i64) && lx_is_alnum(self.cur(0i64)) { self.pos = self.pos + 1i64; }
             return Token { kind: WqTK_IDENT, start: start, len: self.pos - start, line: sl };
         }
         // Unknown character — surface it to the parser as INVALID.
@@ -387,7 +391,7 @@ fn wstr_as_str<'a>(p: *const u8) -> &'a str {
 // action uses to fill a numeric literal field (mirrors el.logos parse_int).
 fn wstr_decode_i64(p: *const u8) -> i64 {
     let s: &str = wstr_as_str(p);
-    let n: i64 = s.len();
+    let n: i64 = s.len() as i64;
     let mut v: i64 = 0i64;
     let mut i: i64 = 0i64;
     let mut ovf: bool = false;
@@ -418,7 +422,7 @@ fn wstr_decode_i64(p: *const u8) -> i64 {
 // give the correctly-rounded double for short decimal literals.
 fn wstr_decode_f64(p: *const u8) -> f64 {
     let s: &str = wstr_as_str(p);
-    let n: i64 = s.len();
+    let n: i64 = s.len() as i64;
     let mut mant: i64 = 0i64;
     let mut frac: i64 = 0i64;
     let mut in_frac: bool = false;
@@ -445,9 +449,9 @@ fn wstr_decode_f64(p: *const u8) -> f64 {
 // content. (No escape processing — MVP EL, as in the hand parser.)
 fn wstr_unquote(doc: &Writ, p: *const u8) -> *const u8 {
     let s: &str = wstr_as_str(p);
-    let n: i64 = s.len();
+    let n: i64 = s.len() as i64;
     if n < 2i64 { return wstr_p(doc, s); }
-    let inner: &str = unsafe { str_from_raw((s.as_ptr() as i64 + 1i64) as *const u8, n - 2i64) };
+    let inner: &str = unsafe { str_from_raw((s.as_ptr() as i64 + 1i64) as *const u8, (n - 2i64) as usize) };
     return wstr_p(doc, inner);
 }
 
@@ -455,7 +459,7 @@ fn wstr_unquote(doc: &Writ, p: *const u8) -> *const u8 {
 // keyword-delimited embed's stop set — every alpha-keyword token.
 fn embed_at_kw(src: &str, p: i64, len: i64) -> bool {
     let before: u8 = if p > 0i64 { str_byte_at(src, p - 1i64) } else { 32u8 };
-    if lx_is_alnum(before) { return false; }
+    if lx_is_alnum(before) || before == 46u8 { return false; }
     if p + 3i64 <= len && str_byte_at(src, p + 0i64) == 114u8 && str_byte_at(src, p + 1i64) == 101u8 && str_byte_at(src, p + 2i64) == 108u8 && (p + 3i64 >= len || !lx_is_alnum(str_byte_at(src, p + 3i64))) { return true; }
     if p + 5i64 <= len && str_byte_at(src, p + 0i64) == 101u8 && str_byte_at(src, p + 1i64) == 113u8 && str_byte_at(src, p + 2i64) == 114u8 && str_byte_at(src, p + 3i64) == 101u8 && str_byte_at(src, p + 4i64) == 108u8 && (p + 5i64 >= len || !lx_is_alnum(str_byte_at(src, p + 5i64))) { return true; }
     if p + 7i64 <= len && str_byte_at(src, p + 0i64) == 115u8 && str_byte_at(src, p + 1i64) == 117u8 && str_byte_at(src, p + 2i64) == 98u8 && str_byte_at(src, p + 3i64) == 115u8 && str_byte_at(src, p + 4i64) == 117u8 && str_byte_at(src, p + 5i64) == 109u8 && str_byte_at(src, p + 6i64) == 101u8 && (p + 7i64 >= len || !lx_is_alnum(str_byte_at(src, p + 7i64))) { return true; }
@@ -477,6 +481,12 @@ fn embed_at_kw(src: &str, p: i64, len: i64) -> bool {
     if p + 5i64 <= len && str_byte_at(src, p + 0i64) == 111u8 && str_byte_at(src, p + 1i64) == 114u8 && str_byte_at(src, p + 2i64) == 100u8 && str_byte_at(src, p + 3i64) == 101u8 && str_byte_at(src, p + 4i64) == 114u8 && (p + 5i64 >= len || !lx_is_alnum(str_byte_at(src, p + 5i64))) { return true; }
     if p + 4i64 <= len && str_byte_at(src, p + 0i64) == 100u8 && str_byte_at(src, p + 1i64) == 101u8 && str_byte_at(src, p + 2i64) == 115u8 && str_byte_at(src, p + 3i64) == 99u8 && (p + 4i64 >= len || !lx_is_alnum(str_byte_at(src, p + 4i64))) { return true; }
     if p + 5i64 <= len && str_byte_at(src, p + 0i64) == 108u8 && str_byte_at(src, p + 1i64) == 105u8 && str_byte_at(src, p + 2i64) == 109u8 && str_byte_at(src, p + 3i64) == 105u8 && str_byte_at(src, p + 4i64) == 116u8 && (p + 5i64 >= len || !lx_is_alnum(str_byte_at(src, p + 5i64))) { return true; }
+    if p + 6i64 <= len && str_byte_at(src, p + 0i64) == 105u8 && str_byte_at(src, p + 1i64) == 110u8 && str_byte_at(src, p + 2i64) == 115u8 && str_byte_at(src, p + 3i64) == 101u8 && str_byte_at(src, p + 4i64) == 114u8 && str_byte_at(src, p + 5i64) == 116u8 && (p + 6i64 >= len || !lx_is_alnum(str_byte_at(src, p + 6i64))) { return true; }
+    if p + 4i64 <= len && str_byte_at(src, p + 0i64) == 105u8 && str_byte_at(src, p + 1i64) == 110u8 && str_byte_at(src, p + 2i64) == 116u8 && str_byte_at(src, p + 3i64) == 111u8 && (p + 4i64 >= len || !lx_is_alnum(str_byte_at(src, p + 4i64))) { return true; }
+    if p + 6i64 <= len && str_byte_at(src, p + 0i64) == 117u8 && str_byte_at(src, p + 1i64) == 112u8 && str_byte_at(src, p + 2i64) == 115u8 && str_byte_at(src, p + 3i64) == 101u8 && str_byte_at(src, p + 4i64) == 114u8 && str_byte_at(src, p + 5i64) == 116u8 && (p + 6i64 >= len || !lx_is_alnum(str_byte_at(src, p + 6i64))) { return true; }
+    if p + 6i64 <= len && str_byte_at(src, p + 0i64) == 100u8 && str_byte_at(src, p + 1i64) == 101u8 && str_byte_at(src, p + 2i64) == 108u8 && str_byte_at(src, p + 3i64) == 101u8 && str_byte_at(src, p + 4i64) == 116u8 && str_byte_at(src, p + 5i64) == 101u8 && (p + 6i64 >= len || !lx_is_alnum(str_byte_at(src, p + 6i64))) { return true; }
+    if p + 6i64 <= len && str_byte_at(src, p + 0i64) == 117u8 && str_byte_at(src, p + 1i64) == 112u8 && str_byte_at(src, p + 2i64) == 100u8 && str_byte_at(src, p + 3i64) == 97u8 && str_byte_at(src, p + 4i64) == 116u8 && str_byte_at(src, p + 5i64) == 101u8 && (p + 6i64 >= len || !lx_is_alnum(str_byte_at(src, p + 6i64))) { return true; }
+    if p + 3i64 <= len && str_byte_at(src, p + 0i64) == 115u8 && str_byte_at(src, p + 1i64) == 101u8 && str_byte_at(src, p + 2i64) == 116u8 && (p + 3i64 >= len || !lx_is_alnum(str_byte_at(src, p + 3i64))) { return true; }
     return false;
 }
 
@@ -542,6 +552,33 @@ fn alt_program_0(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     let fstart: i64 = lex.peek().start + lex.base;
     let cap1: *const u8 = rule_rel_list(lex, doc);
     if cap1 == WqNULLP { lex.reset(sp, sln); return WqNULLP; }
+    let cap2: *const u8 = rule_dml_stmt(lex, doc);
+    if cap2 == WqNULLP { lex.reset(sp, sln); return WqNULLP; }
+    let node: RQProgram = doc.make::<RQProgram>();
+    node.dml = WRef::<RQDml>::from_any(hand_any(cap2));
+    node.rels = WRef::<RQRelArr>::from_any(hand_any(cap1));
+    return node.as_ref().raw() as *const u8;
+}
+
+fn alt_program_1(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    let cap1: *const u8 = rule_dml_stmt(lex, doc);
+    if cap1 == WqNULLP { lex.reset(sp, sln); return WqNULLP; }
+    let node: RQProgram = doc.make::<RQProgram>();
+    node.dml = WRef::<RQDml>::from_any(hand_any(cap1));
+    return node.as_ref().raw() as *const u8;
+}
+
+fn alt_program_2(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    let cap1: *const u8 = rule_rel_list(lex, doc);
+    if cap1 == WqNULLP { lex.reset(sp, sln); return WqNULLP; }
     let cap2: *const u8 = rule_query(lex, doc);
     if cap2 == WqNULLP { lex.reset(sp, sln); return WqNULLP; }
     let node: RQProgram = doc.make::<RQProgram>();
@@ -550,7 +587,7 @@ fn alt_program_0(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     return node.as_ref().raw() as *const u8;
 }
 
-fn alt_program_1(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+fn alt_program_3(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     let sp: i64 = lex.save_pos();
     let sln: i64 = lex.save_line();
     let fline: i64 = lex.peek().line;
@@ -565,6 +602,201 @@ fn alt_program_1(lex: &mut Lexer, doc: &Writ) -> *const u8 {
 fn rule_program(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     { let r: *const u8 = alt_program_0(lex, doc); if r != WqNULLP { return r; } }
     { let r: *const u8 = alt_program_1(lex, doc); if r != WqNULLP { return r; } }
+    { let r: *const u8 = alt_program_2(lex, doc); if r != WqNULLP { return r; } }
+    { let r: *const u8 = alt_program_3(lex, doc); if r != WqNULLP { return r; } }
+    return WqNULLP;
+}
+
+fn alt_dml_stmt_0(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    if lex.peek().kind != WqTK_KW_INSERT { lex.reset(sp, sln); return WqNULLP; }
+    let tk1: Token = lex.next();
+    let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
+    if lex.peek().kind != WqTK_KW_INTO { lex.reset(sp, sln); return WqNULLP; }
+    let tk2: Token = lex.next();
+    let cap2: *const u8 = wstr_p(doc, tk2.text(lex.src));
+    if lex.peek().kind != WqTK_IDENT { lex.reset(sp, sln); return WqNULLP; }
+    let tk3: Token = lex.next();
+    let cap3: *const u8 = wstr_p(doc, tk3.text(lex.src));
+    let cap4: *const u8 = rule_query(lex, doc);
+    if cap4 == WqNULLP { lex.reset(sp, sln); return WqNULLP; }
+    let node: RQDml = doc.make::<RQDml>();
+    node.target = wstr_as_str(cap3);
+    node.kind = 1 as i32;
+    node.query = WRef::<RQuery>::from_any(hand_any(cap4));
+    return node.as_ref().raw() as *const u8;
+}
+
+fn alt_dml_stmt_1(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    if lex.peek().kind != WqTK_KW_UPSERT { lex.reset(sp, sln); return WqNULLP; }
+    let tk1: Token = lex.next();
+    let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
+    if lex.peek().kind != WqTK_KW_INTO { lex.reset(sp, sln); return WqNULLP; }
+    let tk2: Token = lex.next();
+    let cap2: *const u8 = wstr_p(doc, tk2.text(lex.src));
+    if lex.peek().kind != WqTK_IDENT { lex.reset(sp, sln); return WqNULLP; }
+    let tk3: Token = lex.next();
+    let cap3: *const u8 = wstr_p(doc, tk3.text(lex.src));
+    let cap4: *const u8 = rule_query(lex, doc);
+    if cap4 == WqNULLP { lex.reset(sp, sln); return WqNULLP; }
+    let node: RQDml = doc.make::<RQDml>();
+    node.target = wstr_as_str(cap3);
+    node.kind = 4 as i32;
+    node.query = WRef::<RQuery>::from_any(hand_any(cap4));
+    return node.as_ref().raw() as *const u8;
+}
+
+fn alt_dml_stmt_2(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    if lex.peek().kind != WqTK_KW_DELETE { lex.reset(sp, sln); return WqNULLP; }
+    let tk1: Token = lex.next();
+    let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
+    if lex.peek().kind != WqTK_KW_FROM { lex.reset(sp, sln); return WqNULLP; }
+    let tk2: Token = lex.next();
+    let cap2: *const u8 = wstr_p(doc, tk2.text(lex.src));
+    if lex.peek().kind != WqTK_IDENT { lex.reset(sp, sln); return WqNULLP; }
+    let tk3: Token = lex.next();
+    let cap3: *const u8 = wstr_p(doc, tk3.text(lex.src));
+    if lex.peek().kind != WqTK_IDENT { lex.reset(sp, sln); return WqNULLP; }
+    let tk4: Token = lex.next();
+    let cap4: *const u8 = wstr_p(doc, tk4.text(lex.src));
+    let mut cap5: *const u8 = WqNULLP;
+    {
+        let osp: i64 = lex.save_pos(); let osln: i64 = lex.save_line();
+        let sub_r: *const u8 = rule_where_clause(lex, doc);
+        if sub_r != WqNULLP { cap5 = sub_r; } else { lex.reset(osp, osln); }
+    }
+    let node: RQDml = doc.make::<RQDml>();
+    node.target = wstr_as_str(cap3);
+    node.var_name = wstr_as_str(cap4);
+    node.kind = 2 as i32;
+    node.where_pred = WRef::<SExpr>::from_any(hand_any(cap5));
+    node.has_where = cap5 != WqNULLP;
+    return node.as_ref().raw() as *const u8;
+}
+
+fn alt_dml_stmt_3(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    if lex.peek().kind != WqTK_KW_UPDATE { lex.reset(sp, sln); return WqNULLP; }
+    let tk1: Token = lex.next();
+    let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
+    if lex.peek().kind != WqTK_IDENT { lex.reset(sp, sln); return WqNULLP; }
+    let tk2: Token = lex.next();
+    let cap2: *const u8 = wstr_p(doc, tk2.text(lex.src));
+    if lex.peek().kind != WqTK_IDENT { lex.reset(sp, sln); return WqNULLP; }
+    let tk3: Token = lex.next();
+    let cap3: *const u8 = wstr_p(doc, tk3.text(lex.src));
+    if lex.peek().kind != WqTK_KW_SET { lex.reset(sp, sln); return WqNULLP; }
+    let tk4: Token = lex.next();
+    let cap4: *const u8 = wstr_p(doc, tk4.text(lex.src));
+    let cap5: *const u8 = rule_set_list(lex, doc);
+    if cap5 == WqNULLP { lex.reset(sp, sln); return WqNULLP; }
+    let mut cap6: *const u8 = WqNULLP;
+    {
+        let osp: i64 = lex.save_pos(); let osln: i64 = lex.save_line();
+        let sub_r: *const u8 = rule_where_clause(lex, doc);
+        if sub_r != WqNULLP { cap6 = sub_r; } else { lex.reset(osp, osln); }
+    }
+    let node: RQDml = doc.make::<RQDml>();
+    node.sets = WRef::<RQSetArr>::from_any(hand_any(cap5));
+    node.kind = 3 as i32;
+    node.where_pred = WRef::<SExpr>::from_any(hand_any(cap6));
+    node.target = wstr_as_str(cap2);
+    node.var_name = wstr_as_str(cap3);
+    node.has_where = cap6 != WqNULLP;
+    return node.as_ref().raw() as *const u8;
+}
+
+fn rule_dml_stmt(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    { let r: *const u8 = alt_dml_stmt_0(lex, doc); if r != WqNULLP { return r; } }
+    { let r: *const u8 = alt_dml_stmt_1(lex, doc); if r != WqNULLP { return r; } }
+    { let r: *const u8 = alt_dml_stmt_2(lex, doc); if r != WqNULLP { return r; } }
+    { let r: *const u8 = alt_dml_stmt_3(lex, doc); if r != WqNULLP { return r; } }
+    return WqNULLP;
+}
+
+fn alt_set_list_0(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    let rcap: &mut WArray<WAny> = doc.array(4i64);
+    let cap1: *const u8 = rule_set_item(lex, doc);
+    if cap1 == WqNULLP { lex.reset(sp, sln); return WqNULLP; }
+    rcap.push(unsafe { WAny::ref_to(cap1) });
+    let arr0: &mut WArray<WAny> = doc.array(4i64);
+    let mut cnt0: i64 = 0i64;
+    loop {
+        let rsp: i64 = lex.save_pos(); let rsln: i64 = lex.save_line();
+        let mut rep0: *const u8 = WqNULLP;
+        let mut rep0_ok: bool = false;
+        if !rep0_ok {
+            let gsp: i64 = lex.save_pos(); let gsln: i64 = lex.save_line();
+            loop {
+                if lex.peek().kind != WqTK_COMMA { lex.reset(gsp, gsln); break; }
+                let grep0_1_1_t: Token = lex.next();
+                let grep0_1_1: *const u8 = wstr_p(doc, grep0_1_1_t.text(lex.src));
+                let grep0_2_1: *const u8 = rule_set_item(lex, doc);
+                if grep0_2_1 == WqNULLP { lex.reset(gsp, gsln); break; }
+                rcap.push(unsafe { WAny::ref_to(grep0_2_1) });
+                rep0 = grep0_2_1;
+                rep0_ok = true;
+                break;
+            }
+        }
+        if !rep0_ok { lex.reset(rsp, rsln); break; }
+        if rep0 != WqNULLP { arr0.push(unsafe { WAny::ref_to(rep0) }); }
+        if lex.save_pos() == rsp { break; }
+        cnt0 = cnt0 + 1i64;
+    }
+    let cap2: *const u8 = arr0 as *const WArray<WAny> as *const u8;
+    let mut node: RQSetArr = doc.make::<RQSetArr>();
+    let mut afi: i64 = 0i64;
+    let alen: i64 = rcap.len();
+    while afi < alen { node.set_item(afi, rcap.get(afi)); afi = afi + 1i64; }
+    node.set_len(afi);
+    return node.as_ref().raw() as *const u8;
+}
+
+fn rule_set_list(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    { let r: *const u8 = alt_set_list_0(lex, doc); if r != WqNULLP { return r; } }
+    return WqNULLP;
+}
+
+fn alt_set_item_0(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    if lex.peek().kind != WqTK_IDENT { lex.reset(sp, sln); return WqNULLP; }
+    let tk1: Token = lex.next();
+    let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
+    if lex.peek().kind != WqTK_EQ { lex.reset(sp, sln); return WqNULLP; }
+    let tk2: Token = lex.next();
+    let cap2: *const u8 = wstr_p(doc, tk2.text(lex.src));
+    let cap3: *const u8 = rule_set_body(lex, doc);
+    if cap3 == WqNULLP { lex.reset(sp, sln); return WqNULLP; }
+    let node: RQSet = doc.make::<RQSet>();
+    node.col = wstr_as_str(cap1);
+    node.expr = WRef::<SExpr>::from_any(hand_any(cap3));
+    return node.as_ref().raw() as *const u8;
+}
+
+fn rule_set_item(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    { let r: *const u8 = alt_set_item_0(lex, doc); if r != WqNULLP { return r; } }
     return WqNULLP;
 }
 
@@ -807,7 +1039,7 @@ fn rule_rel_ty_impl(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     return WqNULLP;
 }
 fn rule_rel_ty(lex: &mut Lexer, doc: &Writ) -> *const u8 {
-    let mk: i64 = lex.save_pos() * 1024i64 + 5i64;
+    let mk: i64 = lex.save_pos() * 1024i64 + 8i64;
     let mut hok: bool = false; let mut hr: *const u8 = WqNULLP; let mut hep: i64 = 0i64; let mut hel: i64 = 0i64;
     match lex.memo.get(&mk) {
         Option::Some(c) => { hok = true; hr = c.res; hep = c.endpos; hel = c.endline; }
@@ -1015,7 +1247,7 @@ fn rule_query_impl(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     return WqNULLP;
 }
 fn rule_query(lex: &mut Lexer, doc: &Writ) -> *const u8 {
-    let mk: i64 = lex.save_pos() * 1024i64 + 9i64;
+    let mk: i64 = lex.save_pos() * 1024i64 + 12i64;
     let mut hok: bool = false; let mut hr: *const u8 = WqNULLP; let mut hep: i64 = 0i64; let mut hel: i64 = 0i64;
     match lex.memo.get(&mk) {
         Option::Some(c) => { hok = true; hr = c.res; hep = c.endpos; hel = c.endline; }
@@ -1697,9 +1929,8 @@ fn alt_gstep_0(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     if lex.peek().kind != WqTK_DOT { lex.reset(sp, sln); return WqNULLP; }
     let tk1: Token = lex.next();
     let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
-    if lex.peek().kind != WqTK_IDENT { lex.reset(sp, sln); return WqNULLP; }
-    let tk2: Token = lex.next();
-    let cap2: *const u8 = wstr_p(doc, tk2.text(lex.src));
+    let cap2: *const u8 = rule_field_name(lex, doc);
+    if cap2 == WqNULLP { lex.reset(sp, sln); return WqNULLP; }
     let mut cap3: *const u8 = WqNULLP;
     {
         let osp: i64 = lex.save_pos(); let osln: i64 = lex.save_line();
@@ -1877,7 +2108,7 @@ fn rule_gsteps_impl(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     return WqNULLP;
 }
 fn rule_gsteps(lex: &mut Lexer, doc: &Writ) -> *const u8 {
-    let mk: i64 = lex.save_pos() * 1024i64 + 15i64;
+    let mk: i64 = lex.save_pos() * 1024i64 + 18i64;
     let mut hok: bool = false; let mut hr: *const u8 = WqNULLP; let mut hep: i64 = 0i64; let mut hel: i64 = 0i64;
     match lex.memo.get(&mk) {
         Option::Some(c) => { hok = true; hr = c.res; hep = c.endpos; hel = c.endline; }
@@ -2097,9 +2328,8 @@ fn alt_path_seg_0(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     if lex.peek().kind != WqTK_DOT { lex.reset(sp, sln); return WqNULLP; }
     let tk1: Token = lex.next();
     let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
-    if lex.peek().kind != WqTK_IDENT { lex.reset(sp, sln); return WqNULLP; }
-    let tk2: Token = lex.next();
-    let cap2: *const u8 = wstr_p(doc, tk2.text(lex.src));
+    let cap2: *const u8 = rule_field_name(lex, doc);
+    if cap2 == WqNULLP { lex.reset(sp, sln); return WqNULLP; }
     let node: RQPathSeg = doc.make::<RQPathSeg>();
     node.name = wstr_as_str(cap2);
     return node.as_ref().raw() as *const u8;
@@ -2107,6 +2337,346 @@ fn alt_path_seg_0(lex: &mut Lexer, doc: &Writ) -> *const u8 {
 
 fn rule_path_seg(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     { let r: *const u8 = alt_path_seg_0(lex, doc); if r != WqNULLP { return r; } }
+    return WqNULLP;
+}
+
+fn alt_field_name_0(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    if lex.peek().kind != WqTK_IDENT { lex.reset(sp, sln); return WqNULLP; }
+    let tk1: Token = lex.next();
+    let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
+    return cap1;
+}
+
+fn alt_field_name_1(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    if lex.peek().kind != WqTK_KW_REL { lex.reset(sp, sln); return WqNULLP; }
+    let tk1: Token = lex.next();
+    let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
+    return cap1;
+}
+
+fn alt_field_name_2(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    if lex.peek().kind != WqTK_KW_EQREL { lex.reset(sp, sln); return WqNULLP; }
+    let tk1: Token = lex.next();
+    let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
+    return cap1;
+}
+
+fn alt_field_name_3(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    if lex.peek().kind != WqTK_KW_SUBSUME { lex.reset(sp, sln); return WqNULLP; }
+    let tk1: Token = lex.next();
+    let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
+    return cap1;
+}
+
+fn alt_field_name_4(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    if lex.peek().kind != WqTK_KW_FROM { lex.reset(sp, sln); return WqNULLP; }
+    let tk1: Token = lex.next();
+    let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
+    return cap1;
+}
+
+fn alt_field_name_5(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    if lex.peek().kind != WqTK_KW_WHERE { lex.reset(sp, sln); return WqNULLP; }
+    let tk1: Token = lex.next();
+    let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
+    return cap1;
+}
+
+fn alt_field_name_6(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    if lex.peek().kind != WqTK_KW_SELECT { lex.reset(sp, sln); return WqNULLP; }
+    let tk1: Token = lex.next();
+    let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
+    return cap1;
+}
+
+fn alt_field_name_7(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    if lex.peek().kind != WqTK_KW_ANTI { lex.reset(sp, sln); return WqNULLP; }
+    let tk1: Token = lex.next();
+    let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
+    return cap1;
+}
+
+fn alt_field_name_8(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    if lex.peek().kind != WqTK_KW_LEFT { lex.reset(sp, sln); return WqNULLP; }
+    let tk1: Token = lex.next();
+    let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
+    return cap1;
+}
+
+fn alt_field_name_9(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    if lex.peek().kind != WqTK_KW_FULL { lex.reset(sp, sln); return WqNULLP; }
+    let tk1: Token = lex.next();
+    let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
+    return cap1;
+}
+
+fn alt_field_name_10(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    if lex.peek().kind != WqTK_KW_JOIN { lex.reset(sp, sln); return WqNULLP; }
+    let tk1: Token = lex.next();
+    let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
+    return cap1;
+}
+
+fn alt_field_name_11(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    if lex.peek().kind != WqTK_KW_ON { lex.reset(sp, sln); return WqNULLP; }
+    let tk1: Token = lex.next();
+    let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
+    return cap1;
+}
+
+fn alt_field_name_12(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    if lex.peek().kind != WqTK_KW_GROUP { lex.reset(sp, sln); return WqNULLP; }
+    let tk1: Token = lex.next();
+    let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
+    return cap1;
+}
+
+fn alt_field_name_13(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    if lex.peek().kind != WqTK_KW_BY { lex.reset(sp, sln); return WqNULLP; }
+    let tk1: Token = lex.next();
+    let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
+    return cap1;
+}
+
+fn alt_field_name_14(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    if lex.peek().kind != WqTK_KW_AGGREGATE { lex.reset(sp, sln); return WqNULLP; }
+    let tk1: Token = lex.next();
+    let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
+    return cap1;
+}
+
+fn alt_field_name_15(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    if lex.peek().kind != WqTK_KW_HAVING { lex.reset(sp, sln); return WqNULLP; }
+    let tk1: Token = lex.next();
+    let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
+    return cap1;
+}
+
+fn alt_field_name_16(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    if lex.peek().kind != WqTK_KW_DISTINCT { lex.reset(sp, sln); return WqNULLP; }
+    let tk1: Token = lex.next();
+    let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
+    return cap1;
+}
+
+fn alt_field_name_17(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    if lex.peek().kind != WqTK_KW_FIRST { lex.reset(sp, sln); return WqNULLP; }
+    let tk1: Token = lex.next();
+    let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
+    return cap1;
+}
+
+fn alt_field_name_18(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    if lex.peek().kind != WqTK_KW_FIND { lex.reset(sp, sln); return WqNULLP; }
+    let tk1: Token = lex.next();
+    let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
+    return cap1;
+}
+
+fn alt_field_name_19(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    if lex.peek().kind != WqTK_KW_ORDER { lex.reset(sp, sln); return WqNULLP; }
+    let tk1: Token = lex.next();
+    let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
+    return cap1;
+}
+
+fn alt_field_name_20(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    if lex.peek().kind != WqTK_KW_DESC { lex.reset(sp, sln); return WqNULLP; }
+    let tk1: Token = lex.next();
+    let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
+    return cap1;
+}
+
+fn alt_field_name_21(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    if lex.peek().kind != WqTK_KW_LIMIT { lex.reset(sp, sln); return WqNULLP; }
+    let tk1: Token = lex.next();
+    let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
+    return cap1;
+}
+
+fn alt_field_name_22(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    if lex.peek().kind != WqTK_KW_INSERT { lex.reset(sp, sln); return WqNULLP; }
+    let tk1: Token = lex.next();
+    let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
+    return cap1;
+}
+
+fn alt_field_name_23(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    if lex.peek().kind != WqTK_KW_INTO { lex.reset(sp, sln); return WqNULLP; }
+    let tk1: Token = lex.next();
+    let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
+    return cap1;
+}
+
+fn alt_field_name_24(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    if lex.peek().kind != WqTK_KW_UPSERT { lex.reset(sp, sln); return WqNULLP; }
+    let tk1: Token = lex.next();
+    let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
+    return cap1;
+}
+
+fn alt_field_name_25(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    if lex.peek().kind != WqTK_KW_DELETE { lex.reset(sp, sln); return WqNULLP; }
+    let tk1: Token = lex.next();
+    let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
+    return cap1;
+}
+
+fn alt_field_name_26(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    if lex.peek().kind != WqTK_KW_UPDATE { lex.reset(sp, sln); return WqNULLP; }
+    let tk1: Token = lex.next();
+    let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
+    return cap1;
+}
+
+fn alt_field_name_27(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    if lex.peek().kind != WqTK_KW_SET { lex.reset(sp, sln); return WqNULLP; }
+    let tk1: Token = lex.next();
+    let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
+    return cap1;
+}
+
+fn rule_field_name(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    { let r: *const u8 = alt_field_name_0(lex, doc); if r != WqNULLP { return r; } }
+    { let r: *const u8 = alt_field_name_1(lex, doc); if r != WqNULLP { return r; } }
+    { let r: *const u8 = alt_field_name_2(lex, doc); if r != WqNULLP { return r; } }
+    { let r: *const u8 = alt_field_name_3(lex, doc); if r != WqNULLP { return r; } }
+    { let r: *const u8 = alt_field_name_4(lex, doc); if r != WqNULLP { return r; } }
+    { let r: *const u8 = alt_field_name_5(lex, doc); if r != WqNULLP { return r; } }
+    { let r: *const u8 = alt_field_name_6(lex, doc); if r != WqNULLP { return r; } }
+    { let r: *const u8 = alt_field_name_7(lex, doc); if r != WqNULLP { return r; } }
+    { let r: *const u8 = alt_field_name_8(lex, doc); if r != WqNULLP { return r; } }
+    { let r: *const u8 = alt_field_name_9(lex, doc); if r != WqNULLP { return r; } }
+    { let r: *const u8 = alt_field_name_10(lex, doc); if r != WqNULLP { return r; } }
+    { let r: *const u8 = alt_field_name_11(lex, doc); if r != WqNULLP { return r; } }
+    { let r: *const u8 = alt_field_name_12(lex, doc); if r != WqNULLP { return r; } }
+    { let r: *const u8 = alt_field_name_13(lex, doc); if r != WqNULLP { return r; } }
+    { let r: *const u8 = alt_field_name_14(lex, doc); if r != WqNULLP { return r; } }
+    { let r: *const u8 = alt_field_name_15(lex, doc); if r != WqNULLP { return r; } }
+    { let r: *const u8 = alt_field_name_16(lex, doc); if r != WqNULLP { return r; } }
+    { let r: *const u8 = alt_field_name_17(lex, doc); if r != WqNULLP { return r; } }
+    { let r: *const u8 = alt_field_name_18(lex, doc); if r != WqNULLP { return r; } }
+    { let r: *const u8 = alt_field_name_19(lex, doc); if r != WqNULLP { return r; } }
+    { let r: *const u8 = alt_field_name_20(lex, doc); if r != WqNULLP { return r; } }
+    { let r: *const u8 = alt_field_name_21(lex, doc); if r != WqNULLP { return r; } }
+    { let r: *const u8 = alt_field_name_22(lex, doc); if r != WqNULLP { return r; } }
+    { let r: *const u8 = alt_field_name_23(lex, doc); if r != WqNULLP { return r; } }
+    { let r: *const u8 = alt_field_name_24(lex, doc); if r != WqNULLP { return r; } }
+    { let r: *const u8 = alt_field_name_25(lex, doc); if r != WqNULLP { return r; } }
+    { let r: *const u8 = alt_field_name_26(lex, doc); if r != WqNULLP { return r; } }
+    { let r: *const u8 = alt_field_name_27(lex, doc); if r != WqNULLP { return r; } }
     return WqNULLP;
 }
 
@@ -2178,7 +2748,7 @@ fn rule_join_steps_impl(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     return WqNULLP;
 }
 fn rule_join_steps(lex: &mut Lexer, doc: &Writ) -> *const u8 {
-    let mk: i64 = lex.save_pos() * 1024i64 + 20i64;
+    let mk: i64 = lex.save_pos() * 1024i64 + 24i64;
     let mut hok: bool = false; let mut hr: *const u8 = WqNULLP; let mut hep: i64 = 0i64; let mut hel: i64 = 0i64;
     match lex.memo.get(&mk) {
         Option::Some(c) => { hok = true; hr = c.res; hep = c.endpos; hel = c.endline; }
@@ -2209,7 +2779,7 @@ fn rule_where_clause_impl(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     return WqNULLP;
 }
 fn rule_where_clause(lex: &mut Lexer, doc: &Writ) -> *const u8 {
-    let mk: i64 = lex.save_pos() * 1024i64 + 21i64;
+    let mk: i64 = lex.save_pos() * 1024i64 + 25i64;
     let mut hok: bool = false; let mut hr: *const u8 = WqNULLP; let mut hep: i64 = 0i64; let mut hel: i64 = 0i64;
     match lex.memo.get(&mk) {
         Option::Some(c) => { hok = true; hr = c.res; hep = c.endpos; hel = c.endline; }
@@ -2261,7 +2831,7 @@ fn rule_order_clause_impl(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     return WqNULLP;
 }
 fn rule_order_clause(lex: &mut Lexer, doc: &Writ) -> *const u8 {
-    let mk: i64 = lex.save_pos() * 1024i64 + 23i64;
+    let mk: i64 = lex.save_pos() * 1024i64 + 27i64;
     let mut hok: bool = false; let mut hr: *const u8 = WqNULLP; let mut hep: i64 = 0i64; let mut hel: i64 = 0i64;
     match lex.memo.get(&mk) {
         Option::Some(c) => { hok = true; hr = c.res; hep = c.endpos; hel = c.endline; }
@@ -2293,7 +2863,7 @@ fn rule_result_clause_impl(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     return WqNULLP;
 }
 fn rule_result_clause(lex: &mut Lexer, doc: &Writ) -> *const u8 {
-    let mk: i64 = lex.save_pos() * 1024i64 + 24i64;
+    let mk: i64 = lex.save_pos() * 1024i64 + 28i64;
     let mut hok: bool = false; let mut hr: *const u8 = WqNULLP; let mut hep: i64 = 0i64; let mut hel: i64 = 0i64;
     match lex.memo.get(&mk) {
         Option::Some(c) => { hok = true; hr = c.res; hep = c.endpos; hel = c.endline; }
@@ -2313,12 +2883,12 @@ fn alt_where_body_0(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     let fstart: i64 = lex.peek().start + lex.base;
     // ── embedded cross-grammar parse (T2): scan raw sub-range + sub-parse ──
     let est_cap1: i64 = lex.save_pos();
-    let ecl_cap1: i64 = embed_find_close(lex.src, est_cap1, lex.src.len());
+    let ecl_cap1: i64 = embed_find_close(lex.src, est_cap1, lex.src.len() as i64);
     if ecl_cap1 < 0i64 { lex.reset(sp, sln); return WqNULLP; }
     let mut eend_cap1: i64 = ecl_cap1;
     if eend_cap1 > est_cap1 && str_byte_at(lex.src, eend_cap1 - 1i64) == 45u8 { eend_cap1 = eend_cap1 - 1i64; }
-    let esub_cap1: &str = unsafe { str_from_raw((lex.src.as_ptr() as i64 + est_cap1) as *const u8, eend_cap1 - est_cap1) };
-    let eroot_cap1: WAny = logos.std.wql.el_parser::parse_expr_at(esub_cap1, doc, lex.base + est_cap1);
+    let esub_cap1: &str = unsafe { str_from_raw((lex.src.as_ptr() as i64 + est_cap1) as *const u8, (eend_cap1 - est_cap1) as usize) };
+    let eroot_cap1: WAny = logos.mem.writ.el_parser::parse_expr_at(esub_cap1, doc, lex.base + est_cap1);
     lex.reset(eend_cap1, lex.save_line());
     let cap1: *const u8 = if eroot_cap1.is_null() { WqNULLP } else { eroot_cap1.raw() as *const u8 };
     if cap1 == WqNULLP { lex.reset(sp, sln); return WqNULLP; }
@@ -2337,12 +2907,12 @@ fn alt_sel_body_0(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     let fstart: i64 = lex.peek().start + lex.base;
     // ── embedded cross-grammar parse (T2): scan raw sub-range + sub-parse ──
     let est_cap1: i64 = lex.save_pos();
-    let ecl_cap1: i64 = embed_find_close(lex.src, est_cap1, lex.src.len());
+    let ecl_cap1: i64 = embed_find_close(lex.src, est_cap1, lex.src.len() as i64);
     if ecl_cap1 < 0i64 { lex.reset(sp, sln); return WqNULLP; }
     let mut eend_cap1: i64 = ecl_cap1;
     if eend_cap1 > est_cap1 && str_byte_at(lex.src, eend_cap1 - 1i64) == 45u8 { eend_cap1 = eend_cap1 - 1i64; }
-    let esub_cap1: &str = unsafe { str_from_raw((lex.src.as_ptr() as i64 + est_cap1) as *const u8, eend_cap1 - est_cap1) };
-    let eroot_cap1: WAny = logos.std.wql.el_parser::parse_expr_at(esub_cap1, doc, lex.base + est_cap1);
+    let esub_cap1: &str = unsafe { str_from_raw((lex.src.as_ptr() as i64 + est_cap1) as *const u8, (eend_cap1 - est_cap1) as usize) };
+    let eroot_cap1: WAny = logos.mem.writ.el_parser::parse_expr_at(esub_cap1, doc, lex.base + est_cap1);
     lex.reset(eend_cap1, lex.save_line());
     let cap1: *const u8 = if eroot_cap1.is_null() { WqNULLP } else { eroot_cap1.raw() as *const u8 };
     if cap1 == WqNULLP { lex.reset(sp, sln); return WqNULLP; }
@@ -2354,7 +2924,7 @@ fn rule_sel_body_impl(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     return WqNULLP;
 }
 fn rule_sel_body(lex: &mut Lexer, doc: &Writ) -> *const u8 {
-    let mk: i64 = lex.save_pos() * 1024i64 + 26i64;
+    let mk: i64 = lex.save_pos() * 1024i64 + 30i64;
     let mut hok: bool = false; let mut hr: *const u8 = WqNULLP; let mut hep: i64 = 0i64; let mut hel: i64 = 0i64;
     match lex.memo.get(&mk) {
         Option::Some(c) => { hok = true; hr = c.res; hep = c.endpos; hel = c.endline; }
@@ -2374,12 +2944,12 @@ fn alt_on_body_0(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     let fstart: i64 = lex.peek().start + lex.base;
     // ── embedded cross-grammar parse (T2): scan raw sub-range + sub-parse ──
     let est_cap1: i64 = lex.save_pos();
-    let ecl_cap1: i64 = embed_find_close(lex.src, est_cap1, lex.src.len());
+    let ecl_cap1: i64 = embed_find_close(lex.src, est_cap1, lex.src.len() as i64);
     if ecl_cap1 < 0i64 { lex.reset(sp, sln); return WqNULLP; }
     let mut eend_cap1: i64 = ecl_cap1;
     if eend_cap1 > est_cap1 && str_byte_at(lex.src, eend_cap1 - 1i64) == 45u8 { eend_cap1 = eend_cap1 - 1i64; }
-    let esub_cap1: &str = unsafe { str_from_raw((lex.src.as_ptr() as i64 + est_cap1) as *const u8, eend_cap1 - est_cap1) };
-    let eroot_cap1: WAny = logos.std.wql.el_parser::parse_expr_at(esub_cap1, doc, lex.base + est_cap1);
+    let esub_cap1: &str = unsafe { str_from_raw((lex.src.as_ptr() as i64 + est_cap1) as *const u8, (eend_cap1 - est_cap1) as usize) };
+    let eroot_cap1: WAny = logos.mem.writ.el_parser::parse_expr_at(esub_cap1, doc, lex.base + est_cap1);
     lex.reset(eend_cap1, lex.save_line());
     let cap1: *const u8 = if eroot_cap1.is_null() { WqNULLP } else { eroot_cap1.raw() as *const u8 };
     if cap1 == WqNULLP { lex.reset(sp, sln); return WqNULLP; }
@@ -2391,7 +2961,7 @@ fn rule_on_body_impl(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     return WqNULLP;
 }
 fn rule_on_body(lex: &mut Lexer, doc: &Writ) -> *const u8 {
-    let mk: i64 = lex.save_pos() * 1024i64 + 27i64;
+    let mk: i64 = lex.save_pos() * 1024i64 + 31i64;
     let mut hok: bool = false; let mut hr: *const u8 = WqNULLP; let mut hep: i64 = 0i64; let mut hel: i64 = 0i64;
     match lex.memo.get(&mk) {
         Option::Some(c) => { hok = true; hr = c.res; hep = c.endpos; hel = c.endline; }
@@ -2411,12 +2981,12 @@ fn alt_key_body_0(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     let fstart: i64 = lex.peek().start + lex.base;
     // ── embedded cross-grammar parse (T2): scan raw sub-range + sub-parse ──
     let est_cap1: i64 = lex.save_pos();
-    let ecl_cap1: i64 = embed_find_close(lex.src, est_cap1, lex.src.len());
+    let ecl_cap1: i64 = embed_find_close(lex.src, est_cap1, lex.src.len() as i64);
     if ecl_cap1 < 0i64 { lex.reset(sp, sln); return WqNULLP; }
     let mut eend_cap1: i64 = ecl_cap1;
     if eend_cap1 > est_cap1 && str_byte_at(lex.src, eend_cap1 - 1i64) == 45u8 { eend_cap1 = eend_cap1 - 1i64; }
-    let esub_cap1: &str = unsafe { str_from_raw((lex.src.as_ptr() as i64 + est_cap1) as *const u8, eend_cap1 - est_cap1) };
-    let eroot_cap1: WAny = logos.std.wql.el_parser::parse_expr_at(esub_cap1, doc, lex.base + est_cap1);
+    let esub_cap1: &str = unsafe { str_from_raw((lex.src.as_ptr() as i64 + est_cap1) as *const u8, (eend_cap1 - est_cap1) as usize) };
+    let eroot_cap1: WAny = logos.mem.writ.el_parser::parse_expr_at(esub_cap1, doc, lex.base + est_cap1);
     lex.reset(eend_cap1, lex.save_line());
     let cap1: *const u8 = if eroot_cap1.is_null() { WqNULLP } else { eroot_cap1.raw() as *const u8 };
     if cap1 == WqNULLP { lex.reset(sp, sln); return WqNULLP; }
@@ -2435,12 +3005,12 @@ fn alt_agg_body_0(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     let fstart: i64 = lex.peek().start + lex.base;
     // ── embedded cross-grammar parse (T2): scan raw sub-range + sub-parse ──
     let est_cap1: i64 = lex.save_pos();
-    let ecl_cap1: i64 = embed_find_close(lex.src, est_cap1, lex.src.len());
+    let ecl_cap1: i64 = embed_find_close(lex.src, est_cap1, lex.src.len() as i64);
     if ecl_cap1 < 0i64 { lex.reset(sp, sln); return WqNULLP; }
     let mut eend_cap1: i64 = ecl_cap1;
     if eend_cap1 > est_cap1 && str_byte_at(lex.src, eend_cap1 - 1i64) == 45u8 { eend_cap1 = eend_cap1 - 1i64; }
-    let esub_cap1: &str = unsafe { str_from_raw((lex.src.as_ptr() as i64 + est_cap1) as *const u8, eend_cap1 - est_cap1) };
-    let eroot_cap1: WAny = logos.std.wql.el_parser::parse_expr_at(esub_cap1, doc, lex.base + est_cap1);
+    let esub_cap1: &str = unsafe { str_from_raw((lex.src.as_ptr() as i64 + est_cap1) as *const u8, (eend_cap1 - est_cap1) as usize) };
+    let eroot_cap1: WAny = logos.mem.writ.el_parser::parse_expr_at(esub_cap1, doc, lex.base + est_cap1);
     lex.reset(eend_cap1, lex.save_line());
     let cap1: *const u8 = if eroot_cap1.is_null() { WqNULLP } else { eroot_cap1.raw() as *const u8 };
     if cap1 == WqNULLP { lex.reset(sp, sln); return WqNULLP; }
@@ -2459,12 +3029,12 @@ fn alt_having_body_0(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     let fstart: i64 = lex.peek().start + lex.base;
     // ── embedded cross-grammar parse (T2): scan raw sub-range + sub-parse ──
     let est_cap1: i64 = lex.save_pos();
-    let ecl_cap1: i64 = embed_find_close(lex.src, est_cap1, lex.src.len());
+    let ecl_cap1: i64 = embed_find_close(lex.src, est_cap1, lex.src.len() as i64);
     if ecl_cap1 < 0i64 { lex.reset(sp, sln); return WqNULLP; }
     let mut eend_cap1: i64 = ecl_cap1;
     if eend_cap1 > est_cap1 && str_byte_at(lex.src, eend_cap1 - 1i64) == 45u8 { eend_cap1 = eend_cap1 - 1i64; }
-    let esub_cap1: &str = unsafe { str_from_raw((lex.src.as_ptr() as i64 + est_cap1) as *const u8, eend_cap1 - est_cap1) };
-    let eroot_cap1: WAny = logos.std.wql.el_parser::parse_expr_at(esub_cap1, doc, lex.base + est_cap1);
+    let esub_cap1: &str = unsafe { str_from_raw((lex.src.as_ptr() as i64 + est_cap1) as *const u8, (eend_cap1 - est_cap1) as usize) };
+    let eroot_cap1: WAny = logos.mem.writ.el_parser::parse_expr_at(esub_cap1, doc, lex.base + est_cap1);
     lex.reset(eend_cap1, lex.save_line());
     let cap1: *const u8 = if eroot_cap1.is_null() { WqNULLP } else { eroot_cap1.raw() as *const u8 };
     if cap1 == WqNULLP { lex.reset(sp, sln); return WqNULLP; }
@@ -2483,12 +3053,12 @@ fn alt_order_body_0(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     let fstart: i64 = lex.peek().start + lex.base;
     // ── embedded cross-grammar parse (T2): scan raw sub-range + sub-parse ──
     let est_cap1: i64 = lex.save_pos();
-    let ecl_cap1: i64 = embed_find_close(lex.src, est_cap1, lex.src.len());
+    let ecl_cap1: i64 = embed_find_close(lex.src, est_cap1, lex.src.len() as i64);
     if ecl_cap1 < 0i64 { lex.reset(sp, sln); return WqNULLP; }
     let mut eend_cap1: i64 = ecl_cap1;
     if eend_cap1 > est_cap1 && str_byte_at(lex.src, eend_cap1 - 1i64) == 45u8 { eend_cap1 = eend_cap1 - 1i64; }
-    let esub_cap1: &str = unsafe { str_from_raw((lex.src.as_ptr() as i64 + est_cap1) as *const u8, eend_cap1 - est_cap1) };
-    let eroot_cap1: WAny = logos.std.wql.el_parser::parse_expr_at(esub_cap1, doc, lex.base + est_cap1);
+    let esub_cap1: &str = unsafe { str_from_raw((lex.src.as_ptr() as i64 + est_cap1) as *const u8, (eend_cap1 - est_cap1) as usize) };
+    let eroot_cap1: WAny = logos.mem.writ.el_parser::parse_expr_at(esub_cap1, doc, lex.base + est_cap1);
     lex.reset(eend_cap1, lex.save_line());
     let cap1: *const u8 = if eroot_cap1.is_null() { WqNULLP } else { eroot_cap1.raw() as *const u8 };
     if cap1 == WqNULLP { lex.reset(sp, sln); return WqNULLP; }
@@ -2507,12 +3077,12 @@ fn alt_find_body_0(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     let fstart: i64 = lex.peek().start + lex.base;
     // ── embedded cross-grammar parse (T2): scan raw sub-range + sub-parse ──
     let est_cap1: i64 = lex.save_pos();
-    let ecl_cap1: i64 = embed_find_close(lex.src, est_cap1, lex.src.len());
+    let ecl_cap1: i64 = embed_find_close(lex.src, est_cap1, lex.src.len() as i64);
     if ecl_cap1 < 0i64 { lex.reset(sp, sln); return WqNULLP; }
     let mut eend_cap1: i64 = ecl_cap1;
     if eend_cap1 > est_cap1 && str_byte_at(lex.src, eend_cap1 - 1i64) == 45u8 { eend_cap1 = eend_cap1 - 1i64; }
-    let esub_cap1: &str = unsafe { str_from_raw((lex.src.as_ptr() as i64 + est_cap1) as *const u8, eend_cap1 - est_cap1) };
-    let eroot_cap1: WAny = logos.std.wql.el_parser::parse_expr_at(esub_cap1, doc, lex.base + est_cap1);
+    let esub_cap1: &str = unsafe { str_from_raw((lex.src.as_ptr() as i64 + est_cap1) as *const u8, (eend_cap1 - est_cap1) as usize) };
+    let eroot_cap1: WAny = logos.mem.writ.el_parser::parse_expr_at(esub_cap1, doc, lex.base + est_cap1);
     lex.reset(eend_cap1, lex.save_line());
     let cap1: *const u8 = if eroot_cap1.is_null() { WqNULLP } else { eroot_cap1.raw() as *const u8 };
     if cap1 == WqNULLP { lex.reset(sp, sln); return WqNULLP; }
@@ -2521,6 +3091,30 @@ fn alt_find_body_0(lex: &mut Lexer, doc: &Writ) -> *const u8 {
 
 fn rule_find_body(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     { let r: *const u8 = alt_find_body_0(lex, doc); if r != WqNULLP { return r; } }
+    return WqNULLP;
+}
+
+fn alt_set_body_0(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
+    // ── embedded cross-grammar parse (T2): scan raw sub-range + sub-parse ──
+    let est_cap1: i64 = lex.save_pos();
+    let ecl_cap1: i64 = embed_find_close(lex.src, est_cap1, lex.src.len() as i64);
+    if ecl_cap1 < 0i64 { lex.reset(sp, sln); return WqNULLP; }
+    let mut eend_cap1: i64 = ecl_cap1;
+    if eend_cap1 > est_cap1 && str_byte_at(lex.src, eend_cap1 - 1i64) == 45u8 { eend_cap1 = eend_cap1 - 1i64; }
+    let esub_cap1: &str = unsafe { str_from_raw((lex.src.as_ptr() as i64 + est_cap1) as *const u8, (eend_cap1 - est_cap1) as usize) };
+    let eroot_cap1: WAny = logos.mem.writ.el_parser::parse_expr_at(esub_cap1, doc, lex.base + est_cap1);
+    lex.reset(eend_cap1, lex.save_line());
+    let cap1: *const u8 = if eroot_cap1.is_null() { WqNULLP } else { eroot_cap1.raw() as *const u8 };
+    if cap1 == WqNULLP { lex.reset(sp, sln); return WqNULLP; }
+    return cap1;
+}
+
+fn rule_set_body(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    { let r: *const u8 = alt_set_body_0(lex, doc); if r != WqNULLP { return r; } }
     return WqNULLP;
 }
 
@@ -2654,6 +3248,12 @@ pub fn parse_program_far(src: &str, doc: &Writ, out_root: &mut WAny) -> i64 {
     *out_root = unsafe { WAny::ref_to(root) };
     return lex.far.line;
 }
+pub fn parse_program_far_at(src: &str, doc: &Writ, out_root: &mut WAny) -> i64 {
+    let mut lex: Lexer = lexer_new(src);
+    let root: *const u8 = rule_program(&mut lex, doc);
+    if !lex.at_eof() { *out_root = unsafe { WAny::ref_to(WqNULLP) }; } else { *out_root = unsafe { WAny::ref_to(root) }; }
+    return lex.far.start + lex.far.len;
+}
 
 pub fn parse_rel_list(src: &str, doc: &Writ) -> WAny {
     return parse_rel_list_at(src, doc, 0i64);
@@ -2671,5 +3271,11 @@ pub fn parse_rel_list_far(src: &str, doc: &Writ, out_root: &mut WAny) -> i64 {
     if !lex.at_eof() { *out_root = unsafe { WAny::ref_to(WqNULLP) }; return lex.far.line; }
     *out_root = unsafe { WAny::ref_to(root) };
     return lex.far.line;
+}
+pub fn parse_rel_list_far_at(src: &str, doc: &Writ, out_root: &mut WAny) -> i64 {
+    let mut lex: Lexer = lexer_new(src);
+    let root: *const u8 = rule_rel_list(&mut lex, doc);
+    if !lex.at_eof() { *out_root = unsafe { WAny::ref_to(WqNULLP) }; } else { *out_root = unsafe { WAny::ref_to(root) }; }
+    return lex.far.start + lex.far.len;
 }
 

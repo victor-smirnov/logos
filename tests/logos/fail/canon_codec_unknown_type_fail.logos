@@ -1,0 +1,8 @@
+// ADR 0059 R3a: `codec NAME;` names a type, and it resolves at the declaration like an entry column. A codec nothing
+// declares is refused with written code's sentence before Canon judges the declaration. Logos design (ADR 0059 D3).
+package canon_codec_unknown_type_fail;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+container S { kind ordered_map; entry { key: str, val: str } value unbounded; codec NoSuchCodec; measure max(key); }
+fn main() -> i32 { return 0i32; }

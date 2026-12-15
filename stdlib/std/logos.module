@@ -2,8 +2,8 @@ module logos-std
 id logos-std
 version 0.1
 root stdlib/std/
-tier std
+group std
 prelude logos.std.prelude
-depends logos-lcm
-depends logos-mem
+depends logos-lcm-rt
+depends logos-mem-core
 depends logos-lang

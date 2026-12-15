@@ -8,6 +8,8 @@
 #   - bin can call into the C symbols via Logos extern fn
 #   - touching one C file rebuilds only that file
 #   - pure-native lib (no Logos sources) is allowed
+# The per-file artifacts are asserted under LFORGE_PER_FILE=1; the whole-module twin
+# (the default since ADR 0051 R4) asserts the same lib, run, no-op and C-only edit.
 
 set -euo pipefail
 
@@ -65,6 +67,7 @@ fn main() -> i32 { return triple(answer()); }
 EOF
 
 cd "$PROJ"
+export LFORGE_PER_FILE=1
 
 # Cold build.
 LOGOSC="$LOGOSC" LOGOS_LIB_DIR="$LIB" "$LFORGE" build > "$PROJ/b1.log" 2>&1
@@ -114,6 +117,35 @@ after_c=$(stat -c%Y     "$PROJ/.lforge/debug/_files/core/answer.c.o")
 [ "$before_logos" = "$after_logos" ] || { echo "FAIL: wrap.o rebuilt unnecessarily"; exit 1; }
 [ "$before_asm"   = "$after_asm"   ] || { echo "FAIL: triple.S.o rebuilt unnecessarily"; exit 1; }
 [ "$before_c"    != "$after_c"     ] || { echo "FAIL: answer.c.o was not rebuilt after touch"; exit 1; }
+
+# ── Whole-module twin: one logosc job for the Logos sources, the natives beside it ──
+unset LFORGE_PER_FILE
+rm -rf "$PROJ/.lforge"
+wb() { LOGOSC="$LOGOSC" LOGOS_LIB_DIR="$LIB" "$LFORGE" build > "$PROJ/$1.log" 2>&1 || { echo "FAIL: whole-module $1 failed"; cat "$PROJ/$1.log"; exit 1; }; }
+wb w1
+ar t "$PROJ/.lforge/debug/out/libcore.a" > "$PROJ/w_ar.txt"
+for member in answer.c.o triple.S.o; do
+    grep -qx "$member" "$PROJ/w_ar.txt" || { echo "FAIL: whole-module archive missing $member"; cat "$PROJ/w_ar.txt"; exit 1; }
+done
+for x in wr0 symx dig; do
+    [ "$(grep -c "\.$x\$" "$PROJ/w_ar.txt")" = 1 ] || { echo "FAIL: whole-module archive has not exactly one .$x"; cat "$PROJ/w_ar.txt"; exit 1; }
+done
+[ ! -e "$PROJ/.lforge/debug/_files/core/wrap.writ0" ] || { echo "FAIL: whole-module build wrote per-file artifacts"; exit 1; }
+"$PROJ/.lforge/debug/out/app" && rc=$? || rc=$?
+[ "$rc" = "126" ] || { echo "FAIL: whole-module app returned $rc, want 126"; exit 1; }
+wb w2
+grep -q "compiling" "$PROJ/w2.log" && { echo "FAIL: whole-module no-op rebuild compiled something"; cat "$PROJ/w2.log"; exit 1; } || true
+sleep 1.1
+before_asm=$(stat -c%Y "$PROJ/.lforge/debug/_files/core/triple.S.o")
+before_c=$(stat -c%Y   "$PROJ/.lforge/debug/_files/core/answer.c.o")
+touch "$PROJ/native/answer.c"
+wb w3
+[ "$before_asm" = "$(stat -c%Y "$PROJ/.lforge/debug/_files/core/triple.S.o")" ] || { echo "FAIL: whole-module: triple.S.o rebuilt unnecessarily"; exit 1; }
+[ "$before_c" != "$(stat -c%Y "$PROJ/.lforge/debug/_files/core/answer.c.o")" ] || { echo "FAIL: whole-module: answer.c.o was not rebuilt after touch"; exit 1; }
+ar t "$PROJ/.lforge/debug/out/libcore.a" > "$PROJ/w_ar.txt"
+[ "$(grep -c '\.symx$' "$PROJ/w_ar.txt")" = 1 ] || { echo "FAIL: whole-module re-seal left $(grep -c '\.symx$' "$PROJ/w_ar.txt") .symx members"; exit 1; }
+"$PROJ/.lforge/debug/out/app" && rc=$? || rc=$?
+[ "$rc" = "126" ] || { echo "FAIL: whole-module app returned $rc after the C edit, want 126"; exit 1; }
 
 # ── Pure-native lib (no Logos sources) ─────────────────────────────────────
 mkdir -p "$PROJ/pure_proj/native"

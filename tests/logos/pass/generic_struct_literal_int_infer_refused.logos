@@ -1,0 +1,11 @@
+// Closed squeue row generic_struct_literal_int_infer_refused (tier 3): `N { f: 3, g: 4 }` with `struct N<T>`
+// typed `3` as i32 at the literal and `x + a.f` with `x: i64` was refused E0277. `T` is the literal's `{integer}`
+// variable until the fn ends, and the later use solves it, `T = i64`. rustc 1.98.1 --edition 2021: exit 17.
+package generic_struct_literal_int_infer_refused;
+struct N<T> { f: T, g: i64 }
+fn main() -> i32 {
+    let a = N { f: 3, g: 4 };
+    let x: i64 = 10;
+    let y = x + a.f + a.g;
+    return y as i32;
+}

@@ -1,5 +1,5 @@
 // logos.std.wql.lower — the PLAN → ALGEBRA lowering: surface query plan
-// (`RQuery`, logos.std.wql.plan) → real `RExpr` algebra tree (logos.std.wql.ir).
+// (`RQuery`, logos.std.wql.plan) → real `RExpr` algebra tree (logos.mem.writ.el_ir).
 //
 // MOVED OUT of rexpr_walk (queue-2 slice I2): the lowering is a PURE IR→IR
 // function over Writ schemas — no Emitter, no reflection, no metaprog — and the
@@ -17,13 +17,13 @@ package logos.std.wql.lower;
 
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
-use logos.std.wql.ir;
+use logos.mem.writ.el_ir;
 use logos.std.wql.plan;
 use logos.std.wql.el;         // OP_* ids — graph-path predicate synthesis
 use logos.std.wql.optimize;   // make_int_lit — graph-path residuals
 use logos.std.wql.oracle_rt;  // wql_oracle_* — what an oracle build's facade calls (loaded here, like unit)
 use logos.std.wql.unit;       // wql_unit_rows — the `__unit` materializer a fact's chunk calls; imported here so every
-                              // deem user loads the package (UNIT_NATSPEC names it)
+                              // deem user loads the package (natsrc's nat_unit names it)
 use logos.std.wql.params;     // MacroParams::is_scalar — which bare names may seed a demand
 use logos.std.wql.why;        // MS_* — the demand rewrite's decision vocabulary
 use logos.std.wql.crewrite;   // sexpr_fallible — the shared predicate (ADR 0031 R3)
@@ -97,5 +97,3 @@ pub fn make_ident_sel(h: &Writ, name: &str) -> WRef<SExpr> {
 // const-false pred → empty (constant None), const-true pred → identity (head
 // row, no filter loop).
 
-/// The natspec entry that registers `__unit` (see `crewrite::core_desugar_facts`).
-pub fn UNIT_NATSPEC() -> &'static str { return "__unit=wql_unit_rows@logos.std.wql.unit:(u i64);"; }

@@ -80,20 +80,21 @@ impl EdgeStream {
         unsafe { PULLS = PULLS + 1i64; }
         let s: i64 = self.step;
         self.step = s + 1i64;
-        let mut lo: i64 = 0i64;
-        let mut hi: i64 = 0i64;
-        if s == 0i64 { lo = 0i64; hi = 2i64; }
-        else if s == 1i64 { lo = 0i64; hi = 0i64; }   // the EMPTY tick, mid-stream
-        else if s == 2i64 { lo = 2i64; hi = 4i64; }
-        else if s == 3i64 { lo = 4i64; hi = 5i64; }
+        let mut lo: usize = 0;
+        let mut hi: usize = 0;
+        if s == 0i64 { lo = 0; hi = 2; }
+        else if s == 1i64 { lo = 0; hi = 0; }   // the EMPTY tick, mid-stream
+        else if s == 2i64 { lo = 2; hi = 4; }
+        else if s == 3i64 { lo = 4; hi = 5; }
         else { return Option::None; }
-        unsafe { ROWS = ROWS + (hi - lo); }
+        unsafe { ROWS = ROWS + (hi - lo) as i64; }
         return Option::Some(slice_get_range::<(i64, i64)>(self.rows.as_slice(), lo, hi));
     }
 }
 
-impl BatchStream<RowsBatch<(i64, i64)>> for EdgeStream {
-    fn next(&mut self) -> Option<RowsBatch<(i64, i64)>> { return self.next_batch(); }
+impl BatchStream for EdgeStream {
+    type Batch<'a> = &'a [(i64, i64)] where Self: 'a;
+    fn next(&mut self) -> Option<&'_ [(i64, i64)]> { return self.next_batch(); }
 }
 
 // THE DECLARATION-SELECTED LAYOUT (§2). Deleting this line is the control: the
@@ -101,7 +102,7 @@ impl BatchStream<RowsBatch<(i64, i64)>> for EdgeStream {
 impl RowMajor for EdgeStream {}
 
 fn five_rows() -> Vec<(i64, i64)> {
-    let mut v: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
+    let mut v: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
     v.push((1i64, 20i64));
     v.push((1i64, 30i64));
     v.push((2i64, 40i64));
@@ -138,10 +139,10 @@ fn main() -> i32 {
 
     // (1)+(2): all five rows were seen across the packets — the empty middle
     // batch did not end the scan — and the filter kept the three `a == 1` ones.
-    if r.len() != 3i64 { return 2i32; }
-    if r.get(0i64) != 20i64 { return 3i32; }
-    if r.get(1i64) != 30i64 { return 4i32; }
-    if r.get(2i64) != 50i64 { return 5i32; }
+    if r.len() != 3 { return 2i32; }
+    if r.get(0) != 20i64 { return 3i32; }
+    if r.get(1) != 30i64 { return 4i32; }
+    if r.get(2) != 50i64 { return 5i32; }
 
     // (3): the call log. Four packets (2, 0, 2, 1 rows) plus the closing `None`.
     unsafe {
@@ -154,10 +155,10 @@ fn main() -> i32 {
     let rv: Vec<i64> = match froms_v(&gv)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 8i32; } };
     if rv.len() != r.len() { return 9i32; }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < rv.len() {
         if rv.get(i) != r.get(i) { return 10i32; }
-        i = i + 1i64;
+        i = i + 1;
     }
     // The twin must NOT have touched the batch source's log.
     unsafe { if PULLS != 5i64 { return 11i32; } }

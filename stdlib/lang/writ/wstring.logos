@@ -19,7 +19,7 @@
 package logos.lang.writ.wstring;
 
 use logos.lang.writ.container;   // Writ, writ_alloc_bytes
-use logos.lang.writ.allocator;   // Allocator, allocator_alloc
+use logos.lang.writ.allocator;   // WritZone, allocator_alloc
 use logos.lang.cell;
 use logos.lang.writ.anyval;      // WAny (heterogeneous element)
 use logos.lang.str;                 // str_from_raw
@@ -40,22 +40,22 @@ pub struct WString {
 // Tail byte count (for slice materialization) = the WHOLE object: the vlen prefix
 // plus the payload it encodes. (No sized header — `self` points at the bytes.)
 impl SelfDescribing for WString {
-    fn dst_len(self: *const WString) -> i64 {
+    unsafe fn dst_len(self: *const WString) -> i64 {
         let p: *const u8 = self as *const u8;
         return unsafe { (vlen_prefix_size(p) as i64) + (vlen_read(p) as i64) };
     }
 }
 
-/// Interns `s` through a raw `Allocator`: allocates `vlen_encode_size(n) + n` bytes in
+/// Interns `s` through a raw `WritZone`: allocates `vlen_encode_size(n) + n` bytes in
 /// one arena chunk, writes the vlen length prefix, then copies the payload after it.
-/// Taking `*mut Allocator` (not the whole `Writ`) lets a container that holds only its
+/// Taking `*mut WritZone` (not the whole `Writ`) lets a container that holds only its
 /// allocator back-pointer — e.g. `WArray<WAny>` — intern strings without the full handle.
-pub unsafe fn wstring_in_alloc(alloc: *mut Allocator, s: &str) -> *mut WString {
+pub unsafe fn wstring_in_alloc(alloc: *mut WritZone, s: &str) -> *mut WString {
     let n: u64 = s.len() as u64;
     let total: i64 = (vlen_encode_size(n) as i64) + (n as i64);
     let raw: *mut u8 = alloc_tagged(alloc, total, W_STRING);   // in-band Ref tag
     let pfx: u32 = vlen_write(raw, n);
-    copy_bytes(raw.byte_add(pfx as i64), s.as_ptr(), n as i64);
+    copy_bytes(raw.byte_add(pfx as usize), s.as_ptr(), s.len());
     return raw as *mut WString;
 }
 
@@ -101,8 +101,8 @@ impl WString {
         unsafe {
             let p: *const u8 = self.bytes.as_ptr();
             let payload: u64 = vlen_read(p);
-            let body: *const u8 = p.byte_add(vlen_prefix_size(p) as i64);
-            return str_from_raw(body, payload as i64);
+            let body: *const u8 = p.byte_add(vlen_prefix_size(p) as usize);
+            return str_from_raw(body, payload as usize);
         }
     }
 }
@@ -122,7 +122,7 @@ impl WAny {
     // loan of a by-value handle — `wg_walk(v: WAny, out: &mut Vec<Row>)`
     // read as storing a borrow of `v` into `out` and escaping the function.
     // Same idiom, and the same justification, as `WAny::as_wstr` next door.
-    pub fn as_string<'a>(self: WAny) -> &'a WString {
+    pub fn as_string<'a>(self: WAny<'a>) -> &'a WString {
         if !self.is_string() { panic("WAny::as_string: the WAny is not a Ref to a W_STRING object — check is_string() first"); }
         return unsafe { &*(self.resolve() as *const WString) };
     }
@@ -144,7 +144,7 @@ impl WAny {
     // then returns a borrow of a BY-VALUE parameter — which the ADR 0028
     // checker refuses and rustc refuses too (E0515). Same idiom as
     // `wstr_as_str` next door and the generated `val_at`.
-    pub fn as_wstr<'a>(self: WAny) -> &'a str {
+    pub fn as_wstr<'a>(self: WAny<'a>) -> &'a str {
         if !self.is_string() { return ""; }
         return unsafe { (&*(self.resolve() as *const WString)).as_str() };
     }

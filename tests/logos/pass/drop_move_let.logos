@@ -10,10 +10,10 @@ impl Drop for Res {
     fn drop(self: &mut Self) { printi("d%d ", self.id); }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let result: i32 = 42;
     let a: Res = Res { id: 1 };
     let b: Res = a;
     // a is moved into b; only b should be dropped once
     return result;
-}
+} }

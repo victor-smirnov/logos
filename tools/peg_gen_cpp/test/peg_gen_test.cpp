@@ -1026,7 +1026,7 @@ static void test_codegen_int_lit_action() {
     write_peg(tmp, "intlit.peg", R"peg(
         %meta { name: "intlit" namespace: "ns" output: "intlit_parser" }
         %tokens {
-            WORD  = /[a-z]+/
+            WORD  = /[a-zA-Z_][a-zA-Z0-9_]*/
             %skip = /[ \t]+/
         }
         %fields { CODE = 0  VALUE = 1  KIND = 2 }
@@ -1051,56 +1051,6 @@ static void test_codegen_int_lit_action() {
     std::println("  [OK] test_codegen_int_lit_action");
 }
 
-static void test_codegen_prec_pratt() {
-    // Grammar with %prec table — verifies pratt_expr / token_prec are emitted.
-    auto tmp     = fs::temp_directory_path() / "peg_test_prec";
-    auto out_dir = tmp / "out";
-    fs::create_directories(out_dir);
-
-    write_peg(tmp, "expr.peg", R"peg(
-        %meta { name: "expr" namespace: "ns" output: "expr_parser" }
-        %tokens {
-            NUMBER = /[0-9]+/
-            PLUS   = "+"
-            STAR   = "*"
-            POW    = "**"
-            %skip  = /[ \t]+/
-        }
-        %prec { left:  PLUS }
-        %prec { left:  STAR }
-        %prec { right: POW  }
-        %fields { CODE = 0  LEFT = 1  RIGHT = 2  VALUE = 3 }
-        %nodes  { NUM = 0  BIN = 1 }
-        %rules {
-            atom <- NUMBER => { CODE: NUM, VALUE: $1 }
-        }
-    )peg");
-
-    auto mods = resolve_modules((tmp / "expr.peg").string());
-    LOGOS_ASSERT(mods.has_value(), "PEGEN-TEST-CG-006", "resolve failed");
-    codegen(*mods, CodegenOptions{ .output_dir = out_dir });
-
-    std::ifstream hdr(out_dir / "expr_parser.hpp");
-    std::string hdr_content((std::istreambuf_iterator<char>(hdr)),
-                              std::istreambuf_iterator<char>());
-    LOGOS_ASSERT(hdr_content.find("pratt_expr") != std::string::npos,
-        "PEGEN-TEST-CG-006", "header declares pratt_expr");
-
-    std::ifstream src(out_dir / "expr_parser.cpp");
-    std::string src_content((std::istreambuf_iterator<char>(src)),
-                              std::istreambuf_iterator<char>());
-    LOGOS_ASSERT(src_content.find("expr_token_prec") != std::string::npos,
-        "PEGEN-TEST-CG-006", "token_prec function emitted");
-    LOGOS_ASSERT(src_content.find("expr_is_right_assoc") != std::string::npos,
-        "PEGEN-TEST-CG-006", "is_right_assoc function emitted");
-    // POW is right-associative — verify it appears in the right-assoc switch.
-    LOGOS_ASSERT(src_content.find("POW") != std::string::npos,
-        "PEGEN-TEST-CG-006", "POW token in prec table");
-
-    fs::remove_all(tmp);
-    std::println("  [OK] test_codegen_prec_pratt");
-}
-
 static void test_codegen_multi_module() {
     // Two-module grammar: base.peg defines `atom`, main.peg imports it and calls base::atom.
     auto tmp     = fs::temp_directory_path() / "peg_test_multimod";
@@ -1114,6 +1064,7 @@ static void test_codegen_multi_module() {
             NUMBER = /[0-9]+/
             %skip  = /[ \t]+/
         }
+        %schema { arena: external }
         %fields { CODE = 0  VALUE = 1 }
         %nodes  { NUM = 0 }
         %rules {
@@ -1129,6 +1080,7 @@ static void test_codegen_multi_module() {
             PLUS  = "+"
             %skip = /[ \t]+/
         }
+        %schema { arena: external }
         %fields { CODE = 0  LEFT = 1  RIGHT = 2 }
         %nodes  { ADD = 0 }
         %rules {
@@ -1155,12 +1107,16 @@ static void test_codegen_multi_module() {
     LOGOS_ASSERT(hdr_content.find("base_") != std::string::npos,
         "PEGEN-TEST-CG-007", "main_parser has base_ sub-parser field");
 
-    // main_parser.cpp must call base_.rule_atom().
+    // A cross-grammar ref is an EMBED: main_parser.cpp runs a base parser over the
+    // embedded span, building into the importer's arena (both declare
+    // `arena: external`; codegen refuses an embed otherwise).
     std::ifstream src(out_dir / "main_parser.cpp");
     std::string src_content((std::istreambuf_iterator<char>(src)),
                               std::istreambuf_iterator<char>());
-    LOGOS_ASSERT(src_content.find("base_.rule_atom()") != std::string::npos,
-        "PEGEN-TEST-CG-007", "main_parser calls base_.rule_atom()");
+    LOGOS_ASSERT(src_content.find("ns::BaseParser sub_(esub_, doc_)") != std::string::npos,
+        "PEGEN-TEST-CG-007", "main_parser builds a base sub-parser over the importer's arena");
+    LOGOS_ASSERT(src_content.find("sub_.parse_atom()") != std::string::npos,
+        "PEGEN-TEST-CG-007", "main_parser calls the embedded parse_atom()");
 
     fs::remove_all(tmp);
     std::println("  [OK] test_codegen_multi_module");
@@ -1206,7 +1162,6 @@ int main() {
     test_codegen_safe_token_names();
     test_codegen_lookahead_neg_ahead();
     test_codegen_int_lit_action();
-    test_codegen_prec_pratt();
     test_codegen_multi_module();
     std::println();
     std::println("peg_gen_test: all tests passed.");

@@ -85,57 +85,57 @@ fn main() -> i32 {
 
     // 1. u64 sort key: 5 < 2^63 < 2^64-1 → ids 2, 3, 1.
     let a: Vec<i64> = by_v(&rs[..]).unwrap();
-    if a.len() != 3i64     { return 1i32; }
-    if a.get(0i64) != 2i64 { return 2i32; }
-    if a.get(1i64) != 3i64 { return 3i32; }
-    if a.get(2i64) != 1i64 { return 4i32; }
+    if a.len() != 3     { return 1i32; }
+    if a.get(0) != 2i64 { return 2i32; }
+    if a.get(1) != 3i64 { return 3i32; }
+    if a.get(2) != 1i64 { return 4i32; }
 
     // 2. u64 group key: three distinct values, and u64::MAX is itself.
     let g: Vec<(u64, i64)> = grp_v(&rs[..]).unwrap();
-    if g.len() != 3i64                          { return 5i32; }
-    if g.get(0i64).0 != 18446744073709551615u64 { return 6i32; }
-    if g.get(0i64).1 != 1i64                    { return 7i32; }
+    if g.len() != 3                          { return 5i32; }
+    if g.get(0).0 != 18446744073709551615u64 { return 6i32; }
+    if g.get(0).1 != 1i64                    { return 7i32; }
 
     // 3. u128 sort key: 2 < 2^64+1 < u128::MAX → ids 2, 3, 1.
     let b: Vec<i64> = by_w(&rs[..]).unwrap();
-    if b.len() != 3i64     { return 8i32; }
-    if b.get(0i64) != 2i64 { return 9i32; }
-    if b.get(1i64) != 3i64 { return 10i32; }
-    if b.get(2i64) != 1i64 { return 11i32; }
+    if b.len() != 3     { return 8i32; }
+    if b.get(0) != 2i64 { return 9i32; }
+    if b.get(1) != 3i64 { return 10i32; }
+    if b.get(2) != 1i64 { return 11i32; }
 
     // 4. String projection — one owned copy per row, in row order.
     let n: Vec<String> = names(&rs[..]).unwrap();
-    if n.len() != 3i64                              { return 12i32; }
-    if !str_eq(n.borrow(0i64).as_str(), "zeta")     { return 13i32; }
-    if !str_eq(n.borrow(1i64).as_str(), "alpha")    { return 14i32; }
+    if n.len() != 3                              { return 12i32; }
+    if !str_eq(n.borrow(0).as_str(), "zeta")     { return 13i32; }
+    if !str_eq(n.borrow(1).as_str(), "alpha")    { return 14i32; }
 
     // 5. u64 equi-join (HASH): 5 → 50, u64::MAX → 99; 2^63 matches nothing.
     let sd: [Side; 2] = [ Side { k: 5u64, b: 50i64 },
                           Side { k: 18446744073709551615u64, b: 99i64 } ];
     let j: Vec<(i64, i64)> = j64(&rs[..], &sd[..]).unwrap();
-    if j.len() != 2i64      { return 15i32; }
+    if j.len() != 2      { return 15i32; }
     let mut sum: i64 = 0i64;
-    let mut i: i64 = 0i64;
-    while i < j.len() { sum = sum + j.get(i).1; i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < j.len() { sum = sum + j.get(i).1; i = i + 1; }
     if sum != 149i64        { return 16i32; }
 
     // 6. u128 equi-join (LOOP): self-join on a unique key → exactly 3 pairs, each
     //    a row with itself. A truncating key would have matched rows 1 and 3.
     let j2: Vec<(i64, i64)> = j128(&rs[..], &rs[..]).unwrap();
-    if j2.len() != 3i64 { return 17i32; }
-    let mut k: i64 = 0i64;
+    if j2.len() != 3 { return 17i32; }
+    let mut k: usize = 0;
     while k < j2.len() {
         if j2.get(k).0 != j2.get(k).1 { return 18i32; }
-        k = k + 1i64;
+        k = k + 1;
     }
 
     // 7. String equi-join (LOOP): "alpha" matches rows 2 and 3, "nope" nothing.
     let ss: [SStr; 2] = [ SStr { k: mk("alpha"), b: 7i64 },
                           SStr { k: mk("nope"),  b: 8i64 } ];
     let j3: Vec<(i64, i64)> = jstr(&rs[..], &ss[..]).unwrap();
-    if j3.len() != 2i64      { return 19i32; }
-    if j3.get(0i64).0 != 2i64 { return 20i32; }
-    if j3.get(1i64).0 != 3i64 { return 21i32; }
+    if j3.len() != 2      { return 19i32; }
+    if j3.get(0).0 != 2i64 { return 20i32; }
+    if j3.get(1).0 != 3i64 { return 21i32; }
 
     // 8. u16 / i16 / isize equi-joins — the HASH tier, over the impls this arc
     //    added. Each key is unique, so a self-join yields exactly one pair per row
@@ -143,14 +143,14 @@ fn main() -> i32 {
     let nw: [Narrow; 2] = [ Narrow { h: 65535u16, g: -5i16, z: 9isize,  id: 1i64 },
                             Narrow { h: 7u16,     g: 11i16, z: -3isize, id: 2i64 } ];
     let n1: Vec<(i64, i64)> = ju16(&nw[..], &nw[..]).unwrap();
-    if n1.len() != 2i64            { return 22i32; }
-    if n1.get(0i64).0 != n1.get(0i64).1 { return 23i32; }
+    if n1.len() != 2            { return 22i32; }
+    if n1.get(0).0 != n1.get(0).1 { return 23i32; }
     let n2: Vec<(i64, i64)> = ji16(&nw[..], &nw[..]).unwrap();
-    if n2.len() != 2i64            { return 24i32; }
-    if n2.get(1i64).0 != n2.get(1i64).1 { return 25i32; }
+    if n2.len() != 2            { return 24i32; }
+    if n2.get(1).0 != n2.get(1).1 { return 25i32; }
     let n3: Vec<(i64, i64)> = jisz(&nw[..], &nw[..]).unwrap();
-    if n3.len() != 2i64            { return 26i32; }
-    if n3.get(0i64).0 != n3.get(0i64).1 { return 27i32; }
+    if n3.len() != 2            { return 26i32; }
+    if n3.get(0).0 != n3.get(0).1 { return 27i32; }
 
     return 0i32;
 }

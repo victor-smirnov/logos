@@ -1,0 +1,13 @@
+// `rest @ ..` through `&[i64]` borrows the local array `v`; returning `&rest[0]` as `&'static i64` dangles
+// (rustc 1.98.1 E0515). ADR 0055 R5b step 2 made `&[T]` a Ref of `[T]`, and the borrow checker typed the
+// rest binding `[i64]` (the place's type, mono spelling the `ref` binder over an unsized place as a plain
+// one): it carried no region, the loan was lost, and this was ADMITTED. It is a `&[i64]` now.
+package slice_rest_binding_escapes_local_fail;
+static Z: i64 = 0i64;
+fn a() -> &'static i64 {
+    let v: [i64; 4] = [1i64, 2i64, 3i64, 4i64];
+    let s: &[i64] = &v;
+    let t: &i64 = match s { [_x, rest @ ..] => &rest[0], _ => &Z };
+    return t;
+}
+fn main() -> i32 { return *a() as i32; }

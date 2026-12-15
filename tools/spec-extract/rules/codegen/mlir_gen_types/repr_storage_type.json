@@ -18,10 +18,9 @@
       "id": "layout.ref.fat-pointer-sixteen-bytes",
       "domain": "layout",
       "title": "Fat reference layout",
-      "statement": "Every fat reference — slice `&[T]`/`str`, trait object `&dyn Tr`, closure value, custom-DST ref, and zone-mut ref — is a two-word pair of {size=16, align=8}.",
+      "statement": "Every fat reference — slice `&[T]`/`str`, trait object `&dyn Tr`, custom-DST ref, and zone-mut ref — is a two-word pair of {size=16, align=8}. A closure is not a fat reference (`type.closure.fat-fn-env-repr`).",
       "evidence": [
-        "src/compiler/mlir_gen_types.cpp#L617-L621",
-        "src/compiler/mlir_gen_types.cpp#L632-L636"
+        "src/compiler/mlir_gen_types.cpp (MLIRGenImpl::repr_storage_layout)"
       ]
     },
     {
@@ -58,18 +57,18 @@
       "id": "layout.struct.field-fat-ref-inline-storage",
       "domain": "layout",
       "title": "Fat-ref struct/enum field stored inline",
-      "statement": "When a fat reference (slice, `dyn`/`Box<dyn>`, closure, custom-DST ref) is a payload field of an enum variant, it is stored inline as its full 16-byte fat pair, never collapsed to an 8-byte handle; thin refs keep the by-value 8-byte pointer.",
+      "statement": "When a fat reference (slice, `dyn`/`Box<dyn>`, custom-DST ref) is a payload field of an enum variant, it is stored inline as its full 16-byte fat pair, never collapsed to an 8-byte handle; thin refs keep the by-value 8-byte pointer. A closure payload field is its capture struct, inline.",
       "evidence": [
-        "src/compiler/mlir_gen_types.cpp#L680-L688"
+        "src/compiler/mlir_gen_types.cpp (MLIRGenImpl::variant_payload_layout)"
       ]
     },
     {
       "id": "layout.enum.payload-by-value",
       "domain": "layout",
       "title": "Enum payload members stored by value",
-      "statement": "Enum variant payload members are laid out by value: each member contributes its full by-value layout (e.g. `Option<&[u8]>` payload = the 16-byte slice fat pair), unlike struct/tuple fields which may store a slice/closure/tuple as an 8-byte ptr.",
+      "statement": "Enum variant payload members are laid out by value: each member contributes its full by-value layout (e.g. `Option<&[u8]>` payload = the 16-byte slice fat pair; the enum is 16 bytes too, `layout.enum.niche-fat-pointer`; a closure payload its capture struct), as struct and tuple fields are (`layout.aggregate-member.indirect-fat-types`).",
       "evidence": [
-        "src/compiler/mlir_gen_types.cpp#L707-L720"
+        "src/compiler/mlir_gen_types.cpp (MLIRGenImpl::variant_payload_layout)"
       ]
     },
     {
@@ -115,8 +114,8 @@
     {
       "id": "layout.enum.niche-nullptr-nonnull-wrapper",
       "domain": "layout",
-      "title": "Null-pointer niche for #[non_null] 8-byte wrapper",
-      "statement": "The null-pointer niche also applies when the single-field variant's field is a `#[non_null]` struct that is exactly an 8-byte pointer wrapper (Box/Rc/Arc-shape), whose invariant guarantees offset-0 is non-zero.",
+      "title": "Null-pointer niche for a #[non_null] pointer wrapper",
+      "statement": "The null-pointer niche also applies when the single-field variant's field is a `#[non_null]` struct that is a thin (8-byte) or fat (16-byte: `Rc<dyn Tr>`, `Weak<dyn Tr>`) pointer wrapper (Box/Rc/Arc/Weak/NonNull shape), whose invariant guarantees offset-0 is non-zero.",
       "evidence": [
         "src/compiler/mlir_gen_types.cpp#L769-L795"
       ],
@@ -183,10 +182,10 @@
     {
       "id": "layout.enum.return-by-value-pair",
       "domain": "layout",
-      "title": "dyn/slice/zone-mut returned by 16B value",
-      "statement": "When returned by value, a trait object, slice, or zone-mut fat reference is materialized as its full 16-byte storage pair in the caller's frame; closure, custom-DST, thin, and rel-offset references are returned as their 8-byte value (pointer/word).",
+      "title": "dyn/slice/zone-mut/custom-DST returned by 16B value",
+      "statement": "When returned by value, a trait object, slice, zone-mut or custom-DST fat reference is materialized as its full 16-byte storage pair in the caller's frame; thin and rel-offset references are returned as their 8-byte value (pointer/word). A closure is returned as the aggregate it is.",
       "evidence": [
-        "src/compiler/mlir_gen_types.cpp#L643-L659"
+        "src/compiler/mlir_gen_types.cpp (MLIRGenImpl::repr_return_type)"
       ]
     }
   ]

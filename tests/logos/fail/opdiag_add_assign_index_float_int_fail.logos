@@ -1,0 +1,4 @@
+// Compound-assignment refusal, named as rustc names it (squeue float_int_operator_wrong_diag, closed). rustc 1.98.1
+// --edition 2021: E0277 cannot add-assign `{integer}` to `f64`.
+package opdiag_add_assign_index_float_int_fail;
+fn main() -> i32 { let mut a: [f64; 2] = [1.0, 2.0]; a[0] += 1; return 0; }

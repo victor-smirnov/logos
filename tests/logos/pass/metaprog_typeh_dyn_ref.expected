@@ -1,0 +1,6 @@
+exit: 0
+stdout:
+a kind=UnsizedDyn unsized=1 mut=0
+b kind=UnsizedDyn unsized=1 mut=1
+c kind=UnsizedDyn unsized=1 mut=0
+d kind=Struct unsized=1 mut=0

@@ -80,11 +80,15 @@ pub unsafe fn writ_pat_map_slot(node: *const WAny, key: &str) -> WAny {
     return (&*(n.resolve() as *const WMap<WString, WAny>)).get(key);
 }
 /// Returns the child `WAny` at `idx` in the slot's array, or the null sentinel
-/// if the slot is not an array.
+/// if the slot is not an array or `idx` is past its end. The matcher reads an
+/// element slot before (or without) the length test: `@[@1, @2, @3]` against a
+/// 2-element array reads `[2]`, which was a read past the buffer.
 pub unsafe fn writ_pat_array_slot(node: *const WAny, idx: u64) -> WAny {
     let n: WAny = *node;
     if !n.is_array() { return null_wany(); }
-    return (&*(n.resolve() as *const WArray<WAny>)).get(idx as i64);
+    let a: &WArray<WAny> = &*(n.resolve() as *const WArray<WAny>);
+    if idx >= (a.len() as u64) { return null_wany(); }
+    return a.get(idx as i64);
 }
 /// Returns `true` if the slot is an array with length exactly `n`.
 pub unsafe fn writ_pat_array_len_eq(node: *const WAny, n: u64) -> bool {

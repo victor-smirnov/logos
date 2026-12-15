@@ -1,0 +1,16 @@
+// ADR 0055 R2b (D6): drop_in_place of a custom DST runs the struct's own Drop::drop (its &mut self the
+// {data, meta} pair), then its fields, at a dyn tail and at a slice tail (rustc 1.98.1: S3 D4 D5 S1 D2).
+package t;
+use logos.std.fmt; use logos.mem.boxed;
+trait Tr { fn get(&self) -> i64; }
+struct D { n: i64 }
+impl Drop for D { fn drop(&mut self) { println!("drop D{}", self.n); } }
+impl Tr for D { fn get(&self) -> i64 { self.n } }
+struct S<T: ?Sized> { a: i64, t: T }
+impl<T: ?Sized> Drop for S<T> { fn drop(&mut self) { println!("drop S{}", self.a); } }
+fn main() {
+    let b: Box<S<dyn Tr>> = Box::new(S { a: 1, t: D { n: 2 } });
+    println!("{}", (&b.t).get());
+    let c: Box<S<[D]>> = Box::new(S { a: 3, t: [D { n: 4 }, D { n: 5 }] });
+    println!("{}", c.t.len());
+}

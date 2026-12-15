@@ -1,0 +1,15 @@
+// A user `enum Option<T>` with another variant order beside the prelude's:
+// the stdlib's Option instances are cloned from the prelude template, the
+// user's from its own (ADR 0030 S9b, enum instance by the owner's identity).
+package enum_instance_by_owner_identity;
+enum Option<T> { Extra(i64, i64, i64), None, Some(T) }
+fn main() -> i32 {
+    let v: Vec<i64> = vec![7i64, 9i64];
+    let mut it = v.iter();
+    let a = it.next();
+    let mine: Option<i64> = Option::Some(4i64);
+    let mut r: i32 = 0;
+    match a { logos.lang.option.Option::Some(x) => { r = r + (*x as i32); } logos.lang.option.Option::None => { r = r + 100; } }
+    match mine { Option::Some(k) => { r = r + (k as i32); } Option::None => { r = r + 200; } Option::Extra(_, _, _) => { r = r + 300; } }
+    return r;
+}

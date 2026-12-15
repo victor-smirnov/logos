@@ -1,0 +1,6 @@
+package dynx;
+use logos.mem.boxed; use logos.std.fmt; use logos.mem.collections.vec;
+use logos.lang.rc; use logos.mem.sync; use logos.lang.mem; use logos.mem.string;
+use logos.lang.option; use logos.lang.iter;
+struct W<'a> { h: &'a mut dyn FnMut(i64) -> i64, tag: i64 }
+fn main() { let mut a = 1i64; let mut c = move |x: i64| -> i64 { a = a + 1; return x + a; }; let w = W { h: &mut c, tag: 0 }; println!("{}", (w.h)(1)); }

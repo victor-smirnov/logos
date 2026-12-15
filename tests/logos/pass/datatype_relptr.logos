@@ -1,7 +1,7 @@
 // Self-relative links inside a writ arena (successor of the legacy
 // RelPtr<Node> test): node.next stores (target - &field) as i64; resolving is
 // pure pointer math — valid because the arena never moves.
-package datatype_relptr;
+package datatype_relptr; use logos.lang.ops;
 use logos.lang.writ.container;
 use logos.lang.rc;
 
@@ -22,7 +22,7 @@ unsafe fn get_next(n: *const Node) -> *const Node {
     return (f + d) as *const Node;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let rc: Rc<Writ> = writ_rc(4096);
     let h: &Writ = rc.deref();
     let hp: *mut Writ = h as *const Writ as *mut Writ;
@@ -38,4 +38,4 @@ unsafe fn main() -> i32 {
     if n2 == (0 as *const Node) { return 1; }
     if get_next(n2) != (0 as *const Node) { return 2; }
     return a.value + n2.value;   // 30
-}
+} }

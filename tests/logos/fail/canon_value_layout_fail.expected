@@ -1,0 +1,4 @@
+column_layout: the value `val: test.Q` has no cell layout in a bounded map
+column_layout: the value `val: test.P` has no cell layout in a bounded map
+column_layout: the value `val: (i64, i64)` has no cell layout in a bounded map
+column_layout: the value `val: test.Col` has no cell layout in a bounded map

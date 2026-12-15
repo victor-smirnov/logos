@@ -5,11 +5,11 @@ fn alloc(size: i64) -> *mut u8 { unsafe { return malloc(size); } }
 fn dealloc(ptr: *mut u8) { unsafe { free(ptr); } }
 
 // Basic unsafe block as statement and as expression
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let buf: *mut u8 = alloc(4);
     let p: *mut i32 = buf as *mut i32;
     unsafe { *p = 99; }
     let v: i32 = unsafe { *p };
     dealloc(buf);
     return v;
-}
+} }

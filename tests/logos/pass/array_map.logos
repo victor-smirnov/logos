@@ -1,0 +1,27 @@
+// `[T; N]::map` (Rust's inherent array method; in Logos the prelude's ArrayMap
+// trait): the element type may change, a capturing FnMut runs in order, N = 0
+// works, maps chain, and each element is dropped exactly once — the source's
+// as it is consumed, the result's at its owner's end (1 + 2 + 4 + 8 + 16 + 32).
+// Output is rustc's for the twin.
+package array_map;
+use logos.std.fmt;
+use logos.mem.string;
+static mut DROPS: i64 = 0;
+struct D { v: i64 }
+impl Drop for D { fn drop(&mut self) { unsafe { DROPS = DROPS + self.v; } } }
+fn main() -> i32 {
+    let a = [1i64, 2, 3].map(|x| x * 10);
+    let b = [String::from("ab"), String::from("cde")].map(|s| s.len());
+    let mut total = 0i64;
+    let c = [4i64, 5].map(|x| { total = total + x; x + total });
+    let e: [i64; 0] = [];
+    let f = e.map(|x| x + 1);
+    let g = [1u8, 2, 3].map(|x| x as i64).map(|x| x * x);
+    {
+        let ds = [D { v: 1 }, D { v: 2 }, D { v: 4 }].map(|d| D { v: d.v * 8 });
+        let _keep = ds;
+    }
+    let dropped = unsafe { DROPS };
+    println!("{} {} {} {} {} {} {} {} {} {} {} {}", a[0], a[2], b[0], b[1], c[0], c[1], total, f.len(), g[0], g[2], dropped, dropped == 7 + 56);
+    return 0;
+}

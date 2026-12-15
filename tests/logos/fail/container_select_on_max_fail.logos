@@ -1,0 +1,25 @@
+// ADR 0048 R2 — a search needs a measure whose algebra admits it. `select`
+// counts, so it needs an ordered group (count, sum); `max` is ordered and
+// idempotent but has no inverse, so `select(max(key))` is refused at the
+// declaration. Its twin, `select(count)` on the value stream, is admitted.
+package test;
+
+use logos.lcm.canon.container_item;
+
+pub container SelectOnMax<K, V> {
+    kind multimap;
+    stream keys {
+        entry { key: K }
+        measure max(key);
+        ops { seek(max(key)); select(max(key)); }
+    }
+    stream values {
+        entry { val: V }
+        measure count;
+        ops { select(count); }
+    }
+}
+
+fn main() -> i32 {
+    return 0i32;
+}

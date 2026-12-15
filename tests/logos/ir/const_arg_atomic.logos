@@ -9,6 +9,9 @@
 package main;
 
 use logos.lang.atomic;
+// The intrinsics are private to logos.lang.atomic: declare them here.
+extern fn logos_atomic_load64_ord(ptr: *const i64, ord: Ordering) -> i64;
+extern fn logos_atomic_store64_ord(ptr: *mut i64, val: i64, ord: Ordering);
 
 fn my_load(p: *const i64, ord: Ordering) -> i64 {
     unsafe { return logos_atomic_load64_ord(p, ord); }

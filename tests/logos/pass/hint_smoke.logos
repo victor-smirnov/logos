@@ -13,7 +13,7 @@ fn main() -> i32 {
     spin_loop();
 
     let s: &str = black_box::<&str>("hello");
-    if s.len() != 5i64 { return fail(2); }
+    if s.len() != 5 { return fail(2); }
 
     return 0;
 }

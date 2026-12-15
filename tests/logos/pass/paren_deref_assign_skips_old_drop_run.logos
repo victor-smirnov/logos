@@ -1,0 +1,11 @@
+// Closed squeue paren_deref_assign_skips_old_drop_run: `(*p) = v` is `*p = v` — one place, one
+// lowering (lower_deref_write_), so the old referent drops. rustc 1.98.1 --edition 2024: exit 1.
+package paren_deref_assign_skips_old_drop_run;
+use logos.lang.rc;
+fn main() -> i32 {
+    let rc: Rc<i64> = Rc::new(5);
+    let mut b: Rc<i64> = rc.clone();
+    let p = &mut b;
+    (*p) = Rc::new(6);
+    return Rc::strong_count(&rc) as i32;
+}

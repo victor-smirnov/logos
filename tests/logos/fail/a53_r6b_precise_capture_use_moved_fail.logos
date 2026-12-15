@@ -1,0 +1,12 @@
+// ADR 0053 R6b: a `move` closure owning `a.w`, then a move of `a.w`: rustc 1.98.1 E0382 (use of moved value).
+package a53_r6b_precise_capture_use_moved_fail;
+use logos.std.fmt; use logos.lang.mem; use logos.mem.collections.vec;
+struct D { n: i64 }
+impl Drop for D { fn drop(&mut self) { println!("drop D{}", self.n); } }
+struct P { u: i64, w: D }
+fn main() {
+    let a = P { u: 1, w: D { n: 4 } };
+    let c = move || { let d = &a.w; d.n };
+    let z = a.w;
+    println!("{} {} {}", c(), z.n, a.u);
+}

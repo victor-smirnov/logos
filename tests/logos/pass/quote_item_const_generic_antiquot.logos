@@ -16,15 +16,15 @@ use logos.lang.writ.wstatic;
 #[metaprog_handler("derive_const_g")]
 fn derive_const_g_hook(target_offset: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
     let item: WAny = view.node_at(target_offset);
-    if view.ast_node_name(item).len == (0 as u64) { return; }
+    if view.ast_node_name(item).len() == (0 as u64) { return; }
     if view.ast_type_param_count(item) < (1 as u64) { return; }
 
     // Read the leaf's first const-generic name and antiquot it back
     // into a derived struct's const-generic header.
     let cg_sv: SView = view.ast_type_param_name(item, 0 as u64);
-    let cg:    Ident = Ident { ptr: cg_sv.ptr, len: cg_sv.len };
+    let cg:    Ident = Ident::from_view(cg_sv);
 
     let blob: QuoteItemBlob = quote_item! {
         pub struct DerivedCG<const #cg: WritStatic> {
@@ -44,7 +44,7 @@ pub struct LeafCG<const SCFG: WritStatic> {
 
 fn main() -> i32 {
     // Touch DerivedCG to force monomorphisation through codegen.
-    let sz: i64 = sizeof::<DerivedCG<SomeCfg>>();
-    if sz <= 0i64 { return 1; }
+    let sz: usize = sizeof::<DerivedCG<SomeCfg>>();
+    if sz <= 0 { return 1; }
     return 0;
 }

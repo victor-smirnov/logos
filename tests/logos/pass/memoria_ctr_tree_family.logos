@@ -1,0 +1,158 @@
+// memoria_ctr_tree_family — ADR 0048 R6b.3: a `kind tree` declaration names a
+// CFG document; `create_ctr` demands the family, which the factory generates
+// over logos.mem.bt.louds (LOUDS on the σ = 2 sequence). A node is its BFS
+// rank. The expected text was computed by hand before the family existed:
+//   * Dom loaded by degrees 3,1,0,2,0,0,0 is 0:[1,2,3], 1:[4], 3:[5,6];
+//     insert_leaf(2, 0) gives node 2 its first child, BFS id 5 (after 4),
+//     and shifts 5,6 to 6,7; remove_leaf(4) shifts them back to 4..6;
+//   * big: 20000 nodes by LCG degrees, its parents and child counts checked
+//     against the BFS parent array built during the load; the bit sequence
+//     outgrows one leaf;
+//   * revert (ADR 0042 §2): 0:[1,2,3] committed; in a fork insert_leaf(1, 0)
+//     (id 4) and remove_leaf(3) give 0:[1,2], 1:[3]; revert_updates restores
+//     the parent's tree. A tree created in the fork and reverted is empty
+//     and takes a write.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.mem.collections.vec;
+use logos.mem.string;
+use logos.lang.option;
+use logos.lang.arith;
+use logos.lang.panic;
+use logos.std.io;
+use logos.std.fmt;
+
+pub container Dom {
+    kind tree;
+}
+
+fn show(o: Option<u64>) -> String {
+    return match o { Option::Some(v) => format!("{}", v), Option::None => String::from("none") };
+}
+
+fn show_vec(v: &Vec<u64>) -> String {
+    let mut s: String = String::from("[");
+    let mut i: usize = 0usize;
+    while i < v.len() {
+        if i > 0usize { s.push_str(", "); }
+        s.push_str(format!("{}", v.get(i)).as_str());
+        i = i + 1usize;
+    }
+    s.push_str("]");
+    return s;
+}
+
+fn dom(snap: &Rc<dyn Snapshot>) -> bool {
+    {
+        let mut c = create_ctr::<typeof(Dom)>(snap, 1u64).unwrap();
+        println!("dom: empty, nodes {}, root {}", c.nodes(), show(c.root()));
+        let degs: [u64; 7] = [3u64, 1u64, 0u64, 2u64, 0u64, 0u64, 0u64];
+        let mut i: usize = 0usize;
+        while i < 7usize { c.append_node(degs[i]).unwrap(); i = i + 1usize; }
+        println!("dom: nodes {}, children(0) {}, children(3) {}, parent(4) {}, parent(6) {}, next_sibling(2) {}, next_sibling(3) {}, prev_sibling(5) {}, child(3, 1) {}, first_child(1) {}, last_child(0) {}, is_leaf(2) {}, check {}",
+                 c.nodes(), show_vec(&c.children(0u64)), show_vec(&c.children(3u64)), show(c.parent(4u64)),
+                 show(c.parent(6u64)), show(c.next_sibling(2u64)), show(c.next_sibling(3u64)),
+                 show(c.prev_sibling(5u64)), show(c.child(3u64, 1u64)), show(c.first_child(1u64)),
+                 show(c.last_child(0u64)), c.is_leaf(2u64), c.check());
+        let n5: u64 = c.insert_leaf(2u64, 0u64).unwrap();
+        println!("dom: insert_leaf(2, 0) = {}, nodes {}, children(2) {}, children(3) {}, parent(7) {}",
+                 n5, c.nodes(), show_vec(&c.children(2u64)), show_vec(&c.children(3u64)), show(c.parent(7u64)));
+        c.remove_leaf(4u64).unwrap();
+        println!("dom: remove_leaf(4): nodes {}, children(1) {}, children(2) {}, children(3) {}, check {}",
+                 c.nodes(), show_vec(&c.children(1u64)), show_vec(&c.children(2u64)), show_vec(&c.children(3u64)), c.check());
+    }
+    let r = open_ctr_read::<typeof(Dom)>(snap, 1u64).unwrap();
+    println!("dom: reopened read-only, nodes {}, children(3) {}", r.nodes(), show_vec(&r.children(3u64)));
+    return r.nodes() == 7u64;
+}
+
+fn big(snap: &Rc<dyn Snapshot>) -> bool {
+    let mut c = create_ctr::<typeof(Dom)>(snap, 2u64).unwrap();
+    let n0: u64 = 20000u64;
+    let mut par: Vec<u64> = Vec::<u64>::new();
+    let mut cc: Vec<u64> = Vec::<u64>::new();
+    par.push(0u64);
+    let mut s: u64 = 0x7ee5u64;
+    let mut created: u64 = 1u64;
+    let mut u: u64 = 0u64;
+    while u < created {
+        let mut d: u64 = 0u64;
+        if created < n0 {
+            s = wrapping_add::<u64>(wrapping_mul::<u64>(s, 6364136223846793005u64), 1442695040888963407u64);
+            d = (s >> 33u64) % 5u64;
+            if u == created - 1u64 && d == 0u64 { d = 1u64; }
+            if created + d > n0 { d = n0 - created; }
+        }
+        c.append_node(d).unwrap();
+        cc.push(d);
+        let mut k: u64 = 0u64;
+        while k < d { par.push(u); k = k + 1u64; }
+        created = created + d;
+        u = u + 1u64;
+    }
+    let mut bad: u64 = 0u64;
+    let mut v: u64 = 0u64;
+    while v < n0 {
+        let want: Option<u64> = if v == 0u64 { Option::None } else { Option::Some(par.get(v as usize)) };
+        if c.parent(v) != want { bad = bad + 1u64; }
+        if c.child_count(v) != cc.get(v as usize) { bad = bad + 1u64; }
+        v = v + 1u64;
+    }
+    println!("big: nodes {}, branched {}, {} mismatches, check {}", c.nodes(), c.level() > 0u32, bad, c.check());
+    return bad == 0u64;
+}
+
+fn need(o: Option<Rc<dyn Snapshot>>) -> Rc<dyn Snapshot> {
+    return match o { Option::Some(s) => s, Option::None => { panic("tree_family: snapshot not found") } };
+}
+
+fn revert(store: &mut Arc<MemoryStore>) -> bool {
+    let s1: Rc<dyn Snapshot> = store_fork_rc(store);
+    {
+        let mut c = create_ctr::<typeof(Dom)>(&s1, 7u64).unwrap();
+        c.append_node(3u64).unwrap();
+        c.append_node(0u64).unwrap();
+        c.append_node(0u64).unwrap();
+        c.append_node(0u64).unwrap();
+    }
+    s1.commit().unwrap();
+    let s2: Rc<dyn Snapshot> = need(store_fork_from(store, s1.snapshot_id()));
+    let mut t = open_ctr::<typeof(Dom)>(&s2, 7u64).unwrap();
+    let _n: u64 = t.insert_leaf(1u64, 0u64).unwrap();
+    t.remove_leaf(3u64).unwrap();
+    println!("revert: written in the fork, nodes {}, children(0) {}, children(1) {}",
+             t.nodes(), show_vec(&t.children(0u64)), show_vec(&t.children(1u64)));
+    t.revert_updates().unwrap();
+    println!("revert: back to the parent, nodes {}, children(0) {}, children(1) {}, check {}",
+             t.nodes(), show_vec(&t.children(0u64)), show_vec(&t.children(1u64)), t.check());
+    let mut f = create_ctr::<typeof(Dom)>(&s2, 8u64).unwrap();
+    f.append_node(2u64).unwrap();
+    f.revert_updates().unwrap();
+    let empty: u64 = f.nodes();
+    let _r: u64 = f.insert_leaf(0u64, 0u64).unwrap();
+    println!("revert: created in the fork, reverted: nodes {}, then {}", empty, f.nodes());
+    return t.nodes() == 4u64 && empty == 0u64 && f.nodes() == 1u64;
+}
+
+fn run_all() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    if !dom(&snap) { eprintln!("FAIL memoria_ctr_tree_family: dom"); return 1i32; }
+    if !big(&snap) { eprintln!("FAIL memoria_ctr_tree_family: big"); return 1i32; }
+    if !revert(&mut store) { eprintln!("FAIL memoria_ctr_tree_family: revert"); return 1i32; }
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 {
+        return 0i32;
+    }
+    eprintln!("FAIL memoria_ctr_tree_family: diagnostic code {}", code);
+    return 1i32;
+}

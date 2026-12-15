@@ -9,7 +9,7 @@ package partial_move_depth2;
 struct Inner { s: String, t: String }
 struct Outer { i: Inner }
 
-fn consume(s: String) -> i64 { s.len() }
+fn consume(s: String) -> usize { s.len() }
 
 fn main() -> i32 {
     let o = Outer { i: Inner { s: String::from("a"), t: String::from("bb") } };

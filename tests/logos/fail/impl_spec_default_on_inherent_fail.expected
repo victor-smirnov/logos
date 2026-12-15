@@ -1,0 +1,1 @@
+`default` is only allowed on items of a trait impl: `impl S` is inherent

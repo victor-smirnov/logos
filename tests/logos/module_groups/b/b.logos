@@ -1,0 +1,5 @@
+package mg.b;
+
+use mg.a;
+
+pub fn fb() -> i64 { return fa() + keep::<i64>(2); }

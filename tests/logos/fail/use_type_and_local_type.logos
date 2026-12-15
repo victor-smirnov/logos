@@ -1,0 +1,4 @@
+package use_type_and_local_type;
+use logos.mem.collections.heap.BinaryHeap;
+struct BinaryHeap { x: i32 }
+fn main() -> i32 { 0 }

@@ -109,20 +109,20 @@ fn main() -> i32 {
 
     // ── PURE: every column is a fold over the whole group ────────────────────
     let p: Vec<(i64, i64, i64, i64, i64)> = pure_totals(&sales[..]).unwrap();
-    if p.len() != 3i64 { return 1i32; }
-    let p0: (i64, i64, i64, i64, i64) = p.get(0i64);
+    if p.len() != 3 { return 1i32; }
+    let p0: (i64, i64, i64, i64, i64) = p.get(0);
     if p0.0 != 1i64 { return 2i32; }
     if p0.1 != 2i64 { return 3i32; }
     if p0.2 != 30i64 { return 4i32; }
     if p0.3 != 10i64 { return 5i32; }
     if p0.4 != 20i64 { return 6i32; }
-    let p1: (i64, i64, i64, i64, i64) = p.get(1i64);
+    let p1: (i64, i64, i64, i64, i64) = p.get(1);
     if p1.0 != 3i64 { return 7i32; }
     if p1.1 != 2i64 { return 8i32; }
     if p1.2 != 14i64 { return 9i32; }
     if p1.3 != 5i64 { return 10i32; }
     if p1.4 != 9i64 { return 11i32; }
-    let p2: (i64, i64, i64, i64, i64) = p.get(2i64);
+    let p2: (i64, i64, i64, i64, i64) = p.get(2);
     if p2.0 != 2i64 { return 12i32; }
     if p2.1 != 3i64 { return 13i32; }
     if p2.2 != 30i64 { return 14i32; }
@@ -135,18 +135,18 @@ fn main() -> i32 {
     // dept 3: 9 vs 5; dept 2: 15 vs 7). A representative column that had
     // silently become the accumulator would answer 20/9/15 here.
     let r: Vec<(i64, i64, i64, i64, i64)> = rep_totals(&sales[..]).unwrap();
-    if r.len() != 3i64 { return 20i32; }
-    let r0: (i64, i64, i64, i64, i64) = r.get(0i64);
+    if r.len() != 3 { return 20i32; }
+    let r0: (i64, i64, i64, i64, i64) = r.get(0);
     if r0.0 != 1i64 { return 21i32; }
     if r0.1 != 2i64 { return 22i32; }
     if r0.2 != 30i64 { return 23i32; }
     if r0.3 != 10i64 { return 24i32; }
     if r0.4 != 10i64 { return 25i32; }
-    let r1: (i64, i64, i64, i64, i64) = r.get(1i64);
+    let r1: (i64, i64, i64, i64, i64) = r.get(1);
     if r1.0 != 3i64 { return 26i32; }
     if r1.2 != 14i64 { return 27i32; }
     if r1.4 != 5i64 { return 28i32; }
-    let r2: (i64, i64, i64, i64, i64) = r.get(2i64);
+    let r2: (i64, i64, i64, i64, i64) = r.get(2);
     if r2.0 != 2i64 { return 29i32; }
     if r2.1 != 3i64 { return 30i32; }
     if r2.2 != 30i64 { return 31i32; }
@@ -157,9 +157,9 @@ fn main() -> i32 {
     // dept 3; `order by t desc` over a tie keeps discovery order (the sort is
     // stable and its tiebreak is the group index), so dept 1 then dept 2.
     let s: Vec<(i64, i64)> = pure_sorted(&sales[..]).unwrap();
-    if s.len() != 2i64 { return 40i32; }
-    let s0: (i64, i64) = s.get(0i64);
-    let s1: (i64, i64) = s.get(1i64);
+    if s.len() != 2 { return 40i32; }
+    let s0: (i64, i64) = s.get(0);
+    let s1: (i64, i64) = s.get(1);
     if s0.0 != 1i64 { return 41i32; }
     if s0.1 != 30i64 { return 42i32; }
     if s1.0 != 2i64 { return 43i32; }
@@ -171,10 +171,10 @@ fn main() -> i32 {
     // `t` desc the tie 30/30 would put dept 1 and dept 2 first and dept 3 last,
     // by `key` desc it is 3, 2, 1).
     let o: Vec<(i64, i64)> = ord_by_row(&sales[..]).unwrap();
-    if o.len() != 3i64 { return 50i32; }
-    let o0: (i64, i64) = o.get(0i64);
-    let o1: (i64, i64) = o.get(1i64);
-    let o2: (i64, i64) = o.get(2i64);
+    if o.len() != 3 { return 50i32; }
+    let o0: (i64, i64) = o.get(0);
+    let o1: (i64, i64) = o.get(1);
+    let o2: (i64, i64) = o.get(2);
     if o0.0 != 1i64 { return 51i32; }
     if o0.1 != 30i64 { return 52i32; }
     if o1.0 != 2i64 { return 53i32; }
@@ -185,10 +185,10 @@ fn main() -> i32 {
     // ── avg — the surviving reader of `__g_cnt` ──────────────────────────────
     // dept 1: 30/2 = 15.0; dept 3: 14/2 = 7.0; dept 2: 30/3 = 10.0.
     let av: Vec<(i64, f64, i64)> = pure_avg(&sales[..]).unwrap();
-    if av.len() != 3i64 { return 60i32; }
-    let a0: (i64, f64, i64) = av.get(0i64);
-    let a1: (i64, f64, i64) = av.get(1i64);
-    let a2: (i64, f64, i64) = av.get(2i64);
+    if av.len() != 3 { return 60i32; }
+    let a0: (i64, f64, i64) = av.get(0);
+    let a1: (i64, f64, i64) = av.get(1);
+    let a2: (i64, f64, i64) = av.get(2);
     if a0.0 != 1i64 { return 61i32; }
     if a0.1 != 15.0f64 { return 62i32; }
     if a0.2 != 2i64 { return 63i32; }
@@ -199,22 +199,22 @@ fn main() -> i32 {
 
     // ── EMPTY GROUP SET: groups exist, `having` keeps none ───────────────────
     let e1: Vec<(i64, i64)> = none_survive(&sales[..]).unwrap();
-    if e1.len() != 0i64 { return 70i32; }
+    if e1.len() != 0 { return 70i32; }
 
     // ── EMPTY SOURCE: the fold never runs at all ─────────────────────────────
     // Every shape above, over zero rows. With the finalize pass deleted, "no
     // groups" is decided by the output loop's own bound and by nothing else.
     let empty: [Sale; 0] = [];
     let z1: Vec<(i64, i64, i64, i64, i64)> = pure_totals(&empty[..]).unwrap();
-    if z1.len() != 0i64 { return 80i32; }
+    if z1.len() != 0 { return 80i32; }
     let z2: Vec<(i64, i64, i64, i64, i64)> = rep_totals(&empty[..]).unwrap();
-    if z2.len() != 0i64 { return 81i32; }
+    if z2.len() != 0 { return 81i32; }
     let z3: Vec<(i64, i64)> = pure_sorted(&empty[..]).unwrap();
-    if z3.len() != 0i64 { return 82i32; }
+    if z3.len() != 0 { return 82i32; }
     let z4: Vec<(i64, i64)> = ord_by_row(&empty[..]).unwrap();
-    if z4.len() != 0i64 { return 83i32; }
+    if z4.len() != 0 { return 83i32; }
     let z5: Vec<(i64, f64, i64)> = pure_avg(&empty[..]).unwrap();
-    if z5.len() != 0i64 { return 84i32; }
+    if z5.len() != 0 { return 84i32; }
 
     return 0i32;
 }

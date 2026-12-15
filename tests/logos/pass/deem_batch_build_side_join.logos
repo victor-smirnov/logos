@@ -78,24 +78,25 @@ impl StepStream {
         let s: i64 = self.step;
         self.step = s + 1i64;
         if s == 0i64 {
-            return Option::Some(slice_get_range::<(i64, i64)>(self.rows.as_slice(), 0i64, 3i64));
+            return Option::Some(slice_get_range::<(i64, i64)>(self.rows.as_slice(), 0, 3));
         }
         if s == 1i64 {
-            return Option::Some(slice_get_range::<(i64, i64)>(self.rows.as_slice(), 3i64, 7i64));
+            return Option::Some(slice_get_range::<(i64, i64)>(self.rows.as_slice(), 3, 7));
         }
         return Option::None;
     }
 }
 
-impl BatchStream<RowsBatch<(i64, i64)>> for StepStream {
-    fn next(&mut self) -> Option<RowsBatch<(i64, i64)>> { return self.next_batch(); }
+impl BatchStream for StepStream {
+    type Batch<'a> = &'a [(i64, i64)] where Self: 'a;
+    fn next(&mut self) -> Option<&'_ [(i64, i64)]> { return self.next_batch(); }
 }
 impl RowMajor for StepStream {}
 
 // Key 1 occurs TWICE, once in each batch — the batch boundary is inside a
 // bucket, which is the property the answer check turns into a red.
 fn seven_rows() -> Vec<(i64, i64)> {
-    let mut v: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
+    let mut v: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
     v.push((0i64, 0i64));
     v.push((1i64, 10i64));
     v.push((2i64, 20i64));
@@ -130,21 +131,21 @@ fn expect(got: i64, want: i64, code: i32) -> i32 {
 
 fn main() -> i32 {
     let s: Steps = Steps { n: 7i64 };
-    let mut bs: Vec<Bound> = vec_new::<Bound>();
+    let mut bs: Vec<Bound> = Vec::<Bound>::new();
     bs.push(Bound { k: 1i64, tag: 7i64 });   // two hits, one per batch
     bs.push(Bound { k: 9i64, tag: 8i64 });   // no hit
     bs.push(Bound { k: 3i64, tag: 9i64 });   // one hit, second batch
     let r: Vec<(i64, i64)> = match q_hash(bs.as_slice(), &s)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
 
-    if r.len() != 3i64 { return 2i32; }
+    if r.len() != 3 { return 2i32; }
     // (1,10) then (1,11) — source order within the bucket, ACROSS the batch
     // boundary — then (3,30).
-    let e0: i32 = expect(r[0i64].0, 1i64,  3i32); if e0 != 0i32 { return e0; }
-    let e1: i32 = expect(r[0i64].1, 10i64, 4i32); if e1 != 0i32 { return e1; }
-    let e2: i32 = expect(r[1i64].0, 1i64,  5i32); if e2 != 0i32 { return e2; }
-    let e3: i32 = expect(r[1i64].1, 11i64, 6i32); if e3 != 0i32 { return e3; }
-    let e4: i32 = expect(r[2i64].0, 3i64,  7i32); if e4 != 0i32 { return e4; }
-    let e5: i32 = expect(r[2i64].1, 30i64, 8i32); if e5 != 0i32 { return e5; }
+    let e0: i32 = expect(r[0].0, 1i64,  3i32); if e0 != 0i32 { return e0; }
+    let e1: i32 = expect(r[0].1, 10i64, 4i32); if e1 != 0i32 { return e1; }
+    let e2: i32 = expect(r[1].0, 1i64,  5i32); if e2 != 0i32 { return e2; }
+    let e3: i32 = expect(r[1].1, 11i64, 6i32); if e3 != 0i32 { return e3; }
+    let e4: i32 = expect(r[2].0, 3i64,  7i32); if e4 != 0i32 { return e4; }
+    let e5: i32 = expect(r[2].1, 30i64, 8i32); if e5 != 0i32 { return e5; }
     return 0i32;
 }

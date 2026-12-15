@@ -1,0 +1,9 @@
+// A callee's `T: Srch<'b>` hands out what the argument holds in T's positions at `'b`: `h(&X { h: s.as_str() })` returns
+// `s`'s data, kept past `s` (rustc 1.98.1 E0597). Before a bound's lifetime arguments were not in the L-IR, the
+// result related to no argument, and the program was admitted (a dangling `&str`).
+package trait_bound_lifetime_at_call_site_fail;
+pub trait Srch<'a> { fn haystack(&self) -> &'a str; }
+pub struct X<'a> { h: &'a str }
+impl<'a> Srch<'a> for X<'a> { fn haystack(&self) -> &'a str { return self.h; } }
+fn h<'b, T: Srch<'b>>(t: &T) -> &'b str { return t.haystack(); }
+fn main() -> i32 { let r; { let s = String::from("abc"); r = h(&X { h: s.as_str() }); } return r.len() as i32; }

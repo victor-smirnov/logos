@@ -1,0 +1,15 @@
+// `DView` had no lifetime: `Buffer<DView>::get` answered a view into the buffer's arena that outlived the buffer
+// (`mk` was admitted and the read saw freed memory). `DView<'a>` now borrows what it views
+// (`DView::from(&'a T) -> DView<'a>`, `from_str(&'a str)`, `from_parts` is `unsafe`), and the store's element view is
+// `ViewInStore<'s> = DView<'s>`. Closed squeue row dview_and_cursor_element_views_without_store_lifetime_admits
+// (tier 1). rustc 1.98.1: E0515.
+package dview_element_view_outlives_buffer_fail;
+use logos.lang.fabric;
+use logos.lang.writ.dview;
+// The buffer COPIES the bytes into its arena, so even a `'static` source's element view borrows the buffer.
+fn mk<'x>() -> DView<'x> {
+    let mut b: Buffer<DView> = Buffer::<DView>::new();
+    b.push(DView::from_str("a string the buffer copies"));
+    return b.get(0u64);
+}
+fn main() -> i32 { let v: DView = mk(); return v.as_str().len() as i32; }

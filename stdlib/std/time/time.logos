@@ -15,6 +15,7 @@
 package logos.std.time;
 
 use logos.lang.mem;
+use logos.lang.alloc;
 
 // POSIX clock_gettime.  tp must point to at least 16 bytes (two i64s).
 extern fn clock_gettime(clk_id: i32, tp: *mut u8) -> i32;
@@ -109,10 +110,10 @@ impl Copy for Instant {}
 /// Returns the current `Instant` from the monotonic clock (`CLOCK_MONOTONIC`).
 /// `unsafe`: allocates a raw buffer for the libc `clock_gettime` call.
 pub unsafe fn instant_now() -> Instant {
-    let buf: *mut u8 = alloc(16 as i64);
+    let buf: *mut u8 = alloc(Layout::from_size_align_unchecked(16, 8));
     clock_gettime(1, buf);   // CLOCK_MONOTONIC = 1
     let ns: i64 = read_timespec_nanos(buf);
-    dealloc(buf);
+    dealloc(buf, Layout::from_size_align_unchecked(16, 8));
     return Instant { nanos: ns };
 }
 
@@ -146,10 +147,10 @@ pub struct SystemTime {
 /// Returns the current wall-clock time (`CLOCK_REALTIME`).
 /// `unsafe`: allocates a raw buffer for the libc `clock_gettime` call.
 pub unsafe fn system_time_now() -> SystemTime {
-    let buf: *mut u8 = alloc(16 as i64);
+    let buf: *mut u8 = alloc(Layout::from_size_align_unchecked(16, 8));
     clock_gettime(0, buf);   // CLOCK_REALTIME = 0
     let ns: i64 = read_timespec_nanos(buf);
-    dealloc(buf);
+    dealloc(buf, Layout::from_size_align_unchecked(16, 8));
     return SystemTime { nanos: ns };
 }
 
@@ -183,7 +184,7 @@ extern fn nanosleep(req: *const u8, rem: *mut u8) -> i32;
 /// Returns immediately if `d` is zero or negative.
 pub unsafe fn sleep(d: Duration) {
     if d.nanos <= 0 as i64 { return; }
-    let buf: *mut u8 = alloc(16 as i64);
+    let buf: *mut u8 = alloc(Layout::from_size_align_unchecked(16, 8));
     let sec:  i64 = d.nanos / 1000000000 as i64;
     let nsec: i64 = d.nanos % 1000000000 as i64;
     let sec_ptr:  *mut i64 = buf as *mut i64;
@@ -191,5 +192,5 @@ pub unsafe fn sleep(d: Duration) {
     sec_ptr[0]  = sec;
     nsec_ptr[0] = nsec;
     nanosleep(buf as *const u8, 0 as *mut u8);
-    dealloc(buf);
+    dealloc(buf, Layout::from_size_align_unchecked(16, 8));
 }

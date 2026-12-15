@@ -1,0 +1,8 @@
+// A binder in a type argument: `impl Tr<&'static i64> for S` is no `dyn for<'a> Tr<&'a i64>` (rustc:
+// not general enough); admitted, `d.take(&l)` returned a local's borrow as `&'static i64`.
+package hrtb_dyn_type_arg_impl_not_general_fail;
+trait Tr<X> { fn take(&self, x: X) -> &'static i64; }
+struct S;
+impl Tr<&'static i64> for S { fn take(&self, x: &'static i64) -> &'static i64 { return x; } }
+fn mk() -> &'static i64 { let d: &dyn for<'a> Tr<&'a i64> = &S; let l = 41i64; return d.take(&l); }
+fn main() -> i32 { return *mk() as i32; }

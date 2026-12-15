@@ -38,7 +38,8 @@ checks=0
 
 build() {  # build <fixture-base>
     local base="$1"
-    if ! "$LOGOSC" "$PASS_DIR/$base.logos" -o "$TMPD/$base.o" >/dev/null 2>"$TMPD/err.txt"; then
+    # `generic`: check 3 pins the cpuid fallback (a native BMI2 host inlines pdep).
+    if ! "$LOGOSC" "$PASS_DIR/$base.logos" -C target-cpu=generic -o "$TMPD/$base.o" >/dev/null 2>"$TMPD/err.txt"; then
         echo "FAIL: $base did not compile:"
         cat "$TMPD/err.txt"
         fail=1

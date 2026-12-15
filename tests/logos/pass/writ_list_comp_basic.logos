@@ -1,6 +1,6 @@
 // Writ list comprehensions: plain + guarded (writ Rc<Writ> builder).
 // Scalars coerce implicitly (writ_coerce_*); reads via WView2 helpers.
-package writ_list_comp_basic;
+package writ_list_comp_basic; use logos.lang.ops;
 
 use logos.lang.writ.comp_builder;
 use logos.lang.writ.container;
@@ -18,7 +18,7 @@ fn main() -> i32 {
     let evens: Rc<Writ> = @[x * 10 for x in arr if (x % 2) == 0];
 
     unsafe {
-        let v0: WView2 = WView2 { base: 0 as *const u8 };
+        let v0: WView2 = unsafe { wview2_from_ptr(0 as *const u8) };
         let h: &Writ = doc.deref();
         let root1: WAny = h.root();
         if !root1.is_array() { return 1; }

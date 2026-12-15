@@ -1,0 +1,16 @@
+// A trait method's `where Self: 'a`, called through a type parameter's bound, needs `T: 'a` of the caller:
+// `go(W { a: &p })` cannot hand out a `&'static` (was squeue trait_method_outlives_at_generic_dispatch_admitted).
+// rustc 1.98.1 --edition 2021: error[E0309] the parameter type `T` may not live long enough.
+package trait_method_outlives_at_generic_dispatch_fail;
+use logos.std.fmt;
+static mut G: i64 = 7;
+fn g<'a>() -> &'a i64 { unsafe { return &*(&raw const G); } }
+struct W<A> { a: A }
+trait Tk { fn lk<'a>(self) -> &'a i64 where Self: 'a; }
+impl<A> Tk for W<A> { fn lk<'a>(self) -> &'a i64 where Self: 'a { return g(); } }
+fn go<'a, T: Tk>(t: T) -> &'a i64 { return t.lk(); }
+fn main() {
+    let p = 5i64;
+    let r: &'static i64 = go(W { a: &p });
+    println!("{}", *r);
+}

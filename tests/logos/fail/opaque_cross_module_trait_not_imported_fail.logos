@@ -1,0 +1,9 @@
+// An `impl Gauge` returned from another module, Gauge not in scope: its method
+// is not found (rustc 1.98.1 twin: E0599).
+package opaque_cross_module_trait_not_imported_fail;
+
+use myopaque.tank;
+
+fn main() -> i32 {
+    return tank(5).level();
+}

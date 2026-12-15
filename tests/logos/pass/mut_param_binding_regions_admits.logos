@@ -1,0 +1,19 @@
+// A `mut` parameter is a binding of the parameter's own type: its regions are
+// the signature's. Each store below meets them (rustc 1.98.1 --edition 2024:
+// legal, exit 15). Twins: ex3-both-anon-regions-one-is-struct-3,
+// fail/mut_param_rebind_to_local_fail.
+package mut_param_binding_regions_admits;
+use logos.mem.collections.vec;
+struct Ref<'a, 'b> { a: &'a u64, b: &'b u64 }
+fn foo<'a>(mut y: Ref<'a, 'a>, x: &'a u64) -> u64 { y.b = x; return *y.a + *y.b; }
+fn bar<'a>(mut v: Vec<&'a u64>, x: &'a u64) -> usize { v.push(x); return v.len(); }
+fn baz(mut n: u64) -> u64 { n += 1u64; return n; }
+fn rebind<'a>(mut r: &'a u64, s: &'a u64) -> u64 { if *r < *s { r = s; } return *r; }
+fn main() -> i32 {
+    let p: u64 = 2u64;
+    let q: u64 = 3u64;
+    let y: Ref = Ref { a: &p, b: &p };
+    let mut v: Vec<&u64> = Vec::new();
+    v.push(&p);
+    return (foo(y, &q) + bar(v, &q) as u64 + baz(4u64) + rebind(&p, &q)) as i32;
+}

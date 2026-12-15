@@ -1,0 +1,10 @@
+// `#[warn(unused_must_use)]` on a statement makes the drop a warning; the next statement stays an error (A19).
+// rustc 1.98.1 --edition 2024 under `#![deny(unused_must_use)]`: a warning at `r(1);`, an error at `r(2);`.
+package must_use_warn_level;
+fn r(x: i32) -> Result<i32, i32> { if x > 0 { return Ok(x); } return Err(x); }
+fn main() -> i32 {
+    #[warn(unused_must_use)]
+    r(1);
+    r(2);
+    return 0;
+}

@@ -1,0 +1,23 @@
+// A class source's arity is read off the type AST, not counted over its text:
+// the `>` of `->` in `fn(u64) -> u64` unbalanced a bracket count and the plan
+// below was refused with "declares 2 type parameter(s), got 1". The plan is
+// never called, so it demands nothing and the program compiles.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.mem.bt.map;
+use logos.std.wql.wql;
+
+pub container Map<K, V> {
+    kind ordered_map;
+    entry { key: K, val: V }
+    measure max(key);
+}
+
+pub deem by_fn_key<V: Number>(map: Map<fn(u64) -> u64, V>) {
+    from map e select e.val
+}
+
+fn main() -> i32 {
+    return 42;
+}

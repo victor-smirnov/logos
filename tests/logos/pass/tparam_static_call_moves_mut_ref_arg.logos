@@ -1,0 +1,18 @@
+// Closed squeue tparam_static_call_moves_mut_ref_arg (tier 3, rowed by ADR 0059 R6).
+// Was: (tier 3, `diag`). A trait's static fn called at a type-parameter result (`let a: T = K::k(b, at);`, `at: &mut i64`) MOVES the `&mut` argument instead of reborrowing it, so the next use of `at` is refused "use of moved value: 'at'". The same call at a concrete result (`let c: u8 = K::k(b, at);`) reborrows. rustc 1.98.1 accepts the program (an implicit reborrow at every `&mut` argument) and it exits 0.
+// Fixed: a receiver-less trait item's Self is the expectation, else an inference variable a later use solves, never the first argument's type nor a guess at the one bounded type parameter; with Self = T each argument is checked and coerced at its parameter (a `&mut` reborrowed). rustc 1.98.1: exit 0.
+package tparam_static_call_moves_mut_ref_arg;
+pub trait K { fn k(b: &[u8], at: &mut i64) -> Self; }
+impl K for u8 { fn k(b: &[u8], at: &mut i64) -> u8 { let x: u8 = b[*at as usize]; *at = *at + 1i64; return x; } }
+fn d<T: K>(b: &[u8], at: &mut i64) -> (T, u8) {
+    let a: T = K::k(b, at);
+    let c: u8 = K::k(b, at);
+    return (a, c);
+}
+fn main() -> i32 {
+    let v: [u8; 2] = [7u8, 9u8];
+    let mut at: i64 = 0i64;
+    let r: (u8, u8) = d::<u8>(&v, &mut at);
+    if r.0 != 7u8 || r.1 != 9u8 || at != 2i64 { return 1i32; }
+    return 0i32;
+}

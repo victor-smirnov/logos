@@ -1,0 +1,5 @@
+// `&q` at `&mut S<[i64]>`: the unsize keeps the reference's mutability. rustc 1.98.1: E0308.
+package slice_tail_unsize_mut_from_shared_fail;
+use logos.mem.boxed;
+struct S<T: ?Sized> { a: i64, t: T }
+fn main() -> i32 { let mut q: S<[i64; 2]> = S { a: 10, t: [1, 2] }; let r: &mut S<[i64]> = &q; return r.a as i32; }

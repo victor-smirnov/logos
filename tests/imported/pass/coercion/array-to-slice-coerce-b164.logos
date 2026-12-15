@@ -7,11 +7,11 @@ package array_to_slice_coerce_b164;
 
 fn sum_slice(s: &[i64]) -> i64 {
     let mut total: i64 = 0i64;
-    let mut i: i64 = 0i64;
-    let n: i64 = s.len();
+    let mut i: usize = 0;
+    let n: usize = s.len();
     while i < n {
         total = total + s[i];
-        i = i + 1i64;
+        i = i + 1;
     }
     return total;
 }

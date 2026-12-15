@@ -1,7 +1,7 @@
 package slice_search;
 // Edge cases: searching slice, returning from within loop on slice
 fn find_first(s: &[i32], target: i32) -> i32 {
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < s.len() {
         if s[i] == target { return i as i32; }
         i = i + 1;
@@ -11,7 +11,7 @@ fn find_first(s: &[i32], target: i32) -> i32 {
 
 fn max_elem(s: &[i32]) -> i32 {
     let mut m: i32 = s[0];
-    let mut i: i64 = 1;
+    let mut i: usize = 1;
     while i < s.len() {
         if s[i] > m { m = s[i]; }
         i = i + 1;
@@ -19,11 +19,11 @@ fn max_elem(s: &[i32]) -> i32 {
     return m;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let data: [i32; 6] = [5, 99, 42, 17, 8, 3];
     let s: &[i32] = &data;
     let idx: i32 = find_first(s, 42);   // 2
     let mx: i32 = max_elem(s);           // 99
     // idx=2, mx=99: 2*20 + 99-99 + 2 = 42
     return idx * 20 + 2;
-}
+} }

@@ -1,0 +1,11 @@
+// The refusal twin of pass/unique_borrow_capture_needs_mut_binding: the unique borrow is still exclusive, so a shared
+// borrow of `*y` while the closure lives is refused (rustc 1.98.1 --edition 2024: E0501).
+package unique_borrow_capture_exclusive_fail;
+fn main() -> i32 {
+    let mut a = 1i64;
+    let y: &mut i64 = &mut a;
+    let mut d = || { let r: &mut i64 = y; *r = *r + 1; };
+    let z = &*y;
+    d();
+    return *z as i32;
+}

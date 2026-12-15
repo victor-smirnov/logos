@@ -1,0 +1,6 @@
+// A scoped lint of a tool rustc does not register: E0710. `clippy::` and `rustdoc::` lints are silent.
+// rustc 1.98.1 --edition 2024: error[E0710]: unknown tool name `bogus` found in scoped lint: `bogus::thing`.
+package lint_unknown_tool_fail;
+#[warn(clippy::all, rustdoc::broken_intra_doc_links, bogus::thing)]
+fn f() -> i32 { return 1; }
+fn main() -> i32 { return f(); }

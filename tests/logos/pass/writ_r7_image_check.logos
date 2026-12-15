@@ -1,0 +1,77 @@
+// ADR 0062 R7f: image check cases the corpus corruption does not reach — a user
+// datatype (type code 200) with and without a hook, an image that is not whole
+// words, a hand-built chain of 5000 arrays. writ_exerciser_image_check builds the
+// same bytes in Writ/C++ and compares its lines with this fixture's .expected.
+package writ_r7_image_check; use logos.lang.ops;
+use logos.std.fmt;
+use logos.mem.writ.image_check;
+use logos.mem.collections.vec;
+use logos.mem.string;
+use logos.lang.option;
+use logos.lang.str;
+
+fn put(b: &mut Vec<u8>, off: i64, w: u64) {
+    let mut i: i64 = 0i64;
+    while i < 8i64 { b.set((off + i) as usize, ((w >> ((i * 8i64) as u64)) & 255u64) as u8); i = i + 1i64; }
+}
+fn zeros(n: i64) -> Vec<u8> {
+    let mut b: Vec<u8> = Vec::new();
+    let mut i: i64 = 0i64;
+    while i < n { b.push(0u8); i = i + 1i64; }
+    return b;
+}
+fn show(name: &str, f: Option<CheckFault>) {
+    match f {
+        Option::None => { println!("{}: sound", name); }
+        Option::Some(x) => {
+            if x.path.len() > 40 { println!("{}: path of {} bytes: {}", name, x.path.len(), x.what); }
+            else { println!("{}: {}: {}", name, x.path.as_str(), x.what); }
+        }
+    }
+}
+fn refuse_200(code: u64, p: *const u8, avail: i64) -> Option<&'static str> {
+    if code == 200u64 && avail >= 8i64 { return Option::Some("user datum refused"); }
+    return Option::None;
+}
+fn accept_all(code: u64, p: *const u8, avail: i64) -> Option<&'static str> { return Option::None; }
+
+fn main() -> i32 {
+    // A user datum: header -> object at 16 (tag byte 200 at 15), 8 payload bytes.
+    let mut u: Vec<u8> = zeros(24i64);
+    put(&mut u, 0i64, 16u64);
+    u.set(15usize, 200u8);
+    put(&mut u, 16i64, 42u64);
+    show("user datum, no hook", check_image(u.as_slice()));
+    show("user datum, refusing hook", check_image_hooked(u.as_slice(), Option::Some(refuse_200)));
+    show("user datum, accepting hook", check_image_hooked(u.as_slice(), Option::Some(accept_all)));
+
+    let odd: Vec<u8> = zeros(12i64);
+    show("12 bytes", check_image(odd.as_slice()));
+    let empty: Vec<u8> = zeros(0i64);
+    show("0 bytes", check_image(empty.as_slice()));
+
+    // A chain of n arrays, level k: a tag word (byte 100), the array {1, 1, +8},
+    // its one-slot buffer holding a Ref +16 to level k+1; the last slot holds int 1.
+    let mut depth: i64 = 4096i64;
+    while depth <= 4098i64 {
+        let n: i64 = depth;
+        let mut c: Vec<u8> = zeros(8i64 + 40i64 * n);
+        put(&mut c, 0i64, 16u64);
+        let mut k: i64 = 0i64;
+        while k < n {
+            let obj: i64 = 16i64 + 40i64 * k;
+            c.set((obj - 1i64) as usize, 100u8);
+            put(&mut c, obj, 1u64);
+            put(&mut c, obj + 8i64, 1u64);
+            put(&mut c, obj + 16i64, 8u64);
+            put(&mut c, obj + 24i64, if k + 1i64 < n { 16u64 } else { 259u64 });
+            k = k + 1i64;
+        }
+        let mut name: String = String::new();
+        name.push_str("chain of ");
+        name.push_i64(n);
+        show(name.as_str(), check_image(c.as_slice()));
+        depth = depth + 1i64;
+    }
+    return 0;
+}

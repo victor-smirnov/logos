@@ -77,8 +77,8 @@
     {
       "id": "trait.auto.slice-send-iff-elem-sync",
       "domain": "trait",
-      "title": "Slice auto-trait delegates to element Sync; array preserves the trait",
-      "statement": "[T] (slice) auto-satisfies the queried trait iff T: Sync (slice behaves like &-borrowed element storage). [T; N] (array) auto-satisfies the queried trait iff T satisfies that same trait.",
+      "title": "A fat pointer's auto trait follows its pointer form; array preserves the trait",
+      "statement": "A fat pointer to a slice or a custom DST (`&[T]`, `&mut [T]`, `Box<[T]>`, `&S<dyn Tr>`, `Box<S<[T]>>`) answers Send/Sync by its pointer form over the pointee: `&` asks the pointee's Sync, `&mut` and `Box` the queried trait, `Arc` both, `Rc` and a raw fat pointer neither. [T; N] (array) auto-satisfies the queried trait iff T satisfies that same trait. Mono's mirror of `trait.auto.slice-via-sync`.",
       "evidence": [
         "src/compiler/mono_clone.cpp#L232-L235"
       ],
@@ -117,9 +117,10 @@
       "id": "layout.abi.scalar-sizes",
       "domain": "layout",
       "title": "Scalar ABI byte sizes",
-      "statement": "ABI size: void/never = 0; bool/u8/i8 = 1; i16/u16 = 2; i24/u24 = 3; i32/u32/f32/char = 4; i56/u56 = 7; i64/u64/f64/usize/isize/pointer/&/&mut/fnptr/fn-item/tagged-ptr = 8; i128/u128 = 16. The Writ-fabric widths I24/U24/I56/U56 occupy their narrow byte sizes (3 and 7).",
+      "statement": "ABI size: void/never = 0; a fn item = 0; bool/u8/i8 = 1; i16/u16 = 2; i24/u24 = 3; i32/u32/f32/char = 4; i56/u56 = 7; i64/u64/f64/usize/isize/pointer/&/&mut/fnptr/tagged-ptr = 8; i128/u128 = 16. The Writ-fabric widths I24/U24/I56/U56 occupy their narrow byte sizes (3 and 7).",
       "evidence": [
-        "src/compiler/mono_clone.cpp#L348-L361"
+        "include/logos/compiler/sema.hpp (LogosType::scalar_layout)",
+        "src/compiler/mono_clone.cpp (Mono::mono_abi_layout)"
       ],
       "divergence": "A11 (I24/U24/I56/U56 are Logos-only widths)",
       "testability": "transitive"
@@ -127,10 +128,10 @@
     {
       "id": "layout.abi.fat-pointer-16",
       "domain": "layout",
-      "title": "Slices, closures, trait objects, and DST refs are 16-byte fat values",
-      "statement": "A slice value, a closure, a trait object, and a DST reference each occupy 16 bytes (a two-word fat representation: data/pointer + metadata such as length, environment, or vtable).",
+      "title": "Slices, trait objects and DST refs are 16-byte fat values",
+      "statement": "A slice value, a trait object handle and a DST reference each occupy 16 bytes (a two-word fat representation: data pointer + metadata, a length or a vtable). A closure is not a fat value: its size is its capture struct's (`type.closure.fat-fn-env-repr`).",
       "evidence": [
-        "src/compiler/mono_clone.cpp#L362"
+        "src/compiler/mono_clone.cpp (Mono::mono_abi_layout)"
       ]
     },
     {
@@ -195,7 +196,7 @@
       "id": "layout.dst.prefix-field-offset",
       "domain": "layout",
       "title": "Custom-DST prefix field offsets use sequential aligned layout",
-      "statement": "For a custom-DST struct (header fields + unsized tail), a named field's byte offset is computed by the same sequential aligned-layout walk as a normal struct (offset rounded up to min(size,8) before each field); the unsized tail field, when reached, yields its aligned offset and substituted type for fat-pair projection reusing the DstRef's carried metadata.",
+      "statement": "For a custom-DST struct (header fields + unsized tail), a named field's byte offset is computed by the same sequential aligned-layout walk as a normal struct (offset rounded up to min(size,8) before each field). The unsized tail starts at the end of the sized prefix rounded up to the tail's alignment: a `[T]` tail's static one; for a `dyn` tail the vtable's align (slot 2), read at run time, as Rust's `Layout::extend` with `align_of_val` (ADR 0052 D2); a struct tail whose own tail is `dyn` is rounded to the static align of its sized fields, then to the vtable's. The tail's projection reuses the DstRef's metadata.",
       "evidence": [
         "src/compiler/mono_clone.cpp#L416-L441"
       ],

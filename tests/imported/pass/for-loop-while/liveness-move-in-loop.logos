@@ -10,7 +10,7 @@ use logos.mem.collections.vec;
 fn take(x: i64) -> i64 { return x; }
 
 fn the_loop() {
-    let mut list: Vec<i64> = vec_new::<i64>();
+    let mut list: Vec<i64> = Vec::<i64>::new();
     loop {
         let x = 5i64;
         if x > 3i64 {

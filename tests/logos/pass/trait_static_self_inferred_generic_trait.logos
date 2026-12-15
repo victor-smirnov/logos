@@ -1,0 +1,29 @@
+// `Mk::mk(5u8)` of `trait Mk<T>`: Self AND the trait's parameter are
+// inference variables; the argument fixes T, a later annotated binding Self.
+// `Zero::zero()` solved by a fn argument and by `Vec<u32>::push`. rustc twin.
+package test;
+use logos.std.io;
+use logos.std.fmt;
+use logos.mem.collections.vec;
+use logos.mem.string;
+trait Mk<T> { fn mk(t: T) -> Self; }
+impl Mk<u8> for u32 { fn mk(t: u8) -> u32 { t as u32 + 1000 } }
+impl Mk<u8> for i64 { fn mk(t: u8) -> i64 { t as i64 - 1000 } }
+trait Zero { fn zero() -> Self; fn is_zero(&self) -> bool; }
+impl Zero for u32 { fn zero() -> u32 { 0 } fn is_zero(&self) -> bool { *self == 0 } }
+impl Zero for String { fn zero() -> String { String::new() } fn is_zero(&self) -> bool { self.is_empty() } }
+fn take_s(s: String) -> usize { s.len() + 7 }
+fn main() {
+    let x = Mk::mk(5u8);
+    let y: u32 = x;
+    println!("generic-trait {}", y);
+    let z = Mk::mk(6u8);
+    let w: i64 = z;
+    println!("generic-trait2 {}", w);
+    let s = Zero::zero();
+    println!("string {}", take_s(s));
+    let mut v: Vec<u32> = Vec::new();
+    let e = Zero::zero();
+    v.push(e);
+    println!("vec {} {}", v.len(), v[0].is_zero());
+}

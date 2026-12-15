@@ -1,0 +1,24 @@
+// Trait static call `Tr::f(args)` whose Self only the expectation or a later use names: Self is an
+// inference variable (rustc's `<_ as Tr>::f`), never the first argument's type nor a guessed type
+// parameter; an argument is checked and coerced at its parameter (a `&mut` reborrowed). rustc 1.98.1: error[E0790].
+// Form: nothing fixes Self, `&mut` arg.
+package trait_static_self_unfixed_mut_fail;
+pub trait Dv { fn dv(n: i64) -> Self; }
+impl Dv for i64 { fn dv(n: i64) -> i64 { return n + 1000i64; } }
+impl Dv for u8 { fn dv(n: i64) -> u8 { return (n as u8) + 50u8; } }
+pub trait Dr { fn dr(n: &i64) -> Self; }
+impl Dr for i64 { fn dr(n: &i64) -> i64 { return *n + 2000i64; } }
+impl Dr for u8 { fn dr(n: &i64) -> u8 { return (*n as u8) + 60u8; } }
+pub trait Dm { fn dm(b: i64, at: &mut i64) -> Self; }
+impl Dm for i64 { fn dm(b: i64, at: &mut i64) -> i64 { *at = *at + b; return *at + 3000i64; } }
+impl Dm for u8 { fn dm(b: i64, at: &mut i64) -> u8 { *at = *at + b; return 70u8; } }
+pub trait Db { fn db(b: bool, at: &mut i64) -> Self; }
+impl Db for i64 { fn db(b: bool, at: &mut i64) -> i64 { *at = *at + 1i64; return *at + 5000i64; } }
+impl Db for u8 { fn db(b: bool, at: &mut i64) -> u8 { *at = *at + 1i64; return 90u8; } }
+pub trait Dg<U> { fn dg(u: U) -> Self; }
+impl Dg<i64> for i64 { fn dg(u: i64) -> i64 { return u + 4000i64; } }
+impl Dg<i64> for u8 { fn dg(u: i64) -> u8 { return (u as u8) + 80u8; } }
+pub struct S<T> { a: T, c: T }
+pub struct C { a: u8, c: u8 }
+fn take_u8(x: u8) -> i32 { return x as i32; }
+fn main() -> i32 { let mut at: i64 = 0i64; let b = Dm::dm(6i64, &mut at); return 0i32; }

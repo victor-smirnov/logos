@@ -1,0 +1,17 @@
+// ADR 0059 D5: the kind survives packing a Vec<ExprBlob> cursor. Static `quote_type!`
+// fragments repeated as call arguments (`#(#ts),*`) are refused.
+package quote_fragment_type_in_expr_cursor_fail;
+use logos.std.compiler.metaprog;
+use logos.mem.collections.vec;
+fn one(x: i64) -> i64 { return x; }
+#[metaprog_handler("pk")]
+fn pk_hook(t: u32) -> () {
+    let mut ts: Vec<ExprBlob> = Vec::<ExprBlob>::new();
+    ts.push(quote_type! { i64 });
+    let b: QuoteItemBlob = quote_item! { fn fv() -> i64 { return one(#(#ts),*); } };
+    unsafe { logos_emit_item_blob_subst(&b); }
+    return;
+}
+#[pk]
+pub struct Anchor { pub a: i64 }
+fn main() -> i32 { return 0i32; }

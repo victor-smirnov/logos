@@ -1,0 +1,39 @@
+// ADR 0065 W1: a schema view is `S<'w>`. The region is named in signatures and
+// struct fields, elided in fn paths (one input), and a `&str` read through the
+// view lives as long as the document, not the view value.
+package test;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wstring;
+use logos.lang.writ.wmap;
+use logos.lang.str;
+
+schema Person : code(0x0004000000000000) { name: &str = 0, age: i64 = 1 }
+
+struct Holder<'w> { p: Person<'w> }
+
+fn make_person<'w>(h: &'w Writ, n: &str, a: i64) -> Person<'w> {
+    let p: Person = h.make::<Person>();
+    p.name = n;
+    p.age = a;
+    return p;
+}
+fn name_of<'w>(p: Person<'w>) -> &'w str { return p.name; }
+fn elided(p: Person) -> &str { return p.name; }
+impl Person<'_> {
+    fn older(self: Self, d: i64) -> i64 { return self.age + d; }
+}
+
+fn main() -> i32 {
+    let h: Writ = writ_new(256i64);
+    let s: &str;
+    {
+        let p: Person = make_person(&h, "Ada", 36i64);
+        s = name_of(p);              // outlives the view value p, not the Writ
+    }
+    if !str_eq(s, "Ada") { return 1i32; }
+    let hd: Holder = Holder { p: make_person(&h, "Grace", 85i64) };
+    if !str_eq(elided(hd.p), "Grace") { return 2i32; }
+    if hd.p.older(1i64) != 86i64 { return 3i32; }
+    return 0i32;
+}

@@ -1,0 +1,21 @@
+// The fn-pointer generality walk at a closure literal's written signature, at
+// a struct's lifetime argument and at a borrowed `str`: each coercion here is
+// legal in rustc 1.98.1 --edition 2024 (exit 11). Twins:
+// bc_0914k_fnptrbinderland_hb_x10_refuse, fn_item_param_region_not_widened_refused (fail).
+package fnptr_generality_closure_adt_slice_admits;
+struct S<'d> { c: &'d str }
+fn keep<'a>(x: &'a str) -> S<'a> { return S { c: x }; }
+fn konst<'a>(x: &'a str) -> S<'static> { return S { c: "zz" }; }
+static K: i64 = 4i64;
+fn t<'a>(q: &'a i64) -> i64 {
+    let f: fn(&i64) -> &'static i64 = |x: &i64| -> &'static i64 { return &K; };
+    let g: fn(&'a i64) -> i64 = |x: &'a i64| -> i64 { return *x; };
+    return *f(q) + g(q);
+}
+fn main() -> i32 {
+    let k: fn(&str) -> S = keep;
+    let w: for<'x> fn(&'x str) -> S<'x> = konst;
+    let v: fn(&str) -> S<'static> = konst;
+    let q: i64 = 1i64;
+    return (k("ab").c.len() + w("a").c.len() + v("a").c.len()) as i32 + t(&q) as i32;
+}

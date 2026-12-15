@@ -1,0 +1,6 @@
+// `unsafe fn main` is not an entry point (rustc E0580: expected safe fn, found unsafe fn); unsafe calls go in an
+// `unsafe { }` block inside a safe main.
+package unsafe_main_refused_fail;
+unsafe fn main() -> i32 {
+    return 0;
+}

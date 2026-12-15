@@ -1,1 +1,1 @@
-cast: expected Box<dyn Fn() -> i64>, got Box<|i64| -> i64
+the trait bound `|i64| -> i64: Fn` is not satisfied — required for the unsize from `Box<|i64| -> i64>` to `Box<dyn Fn() -> i64>` (E0277)

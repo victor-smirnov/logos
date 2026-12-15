@@ -1,4 +1,4 @@
-// D-c's NEIGHBOURS (dcv2 / dcv3) — A PROJECTION OF A TEMPORARY. `&[x][0u64]`
+// D-c's NEIGHBOURS (dcv2 / dcv3) — A PROJECTION OF A TEMPORARY. `&[x][0]`
 // and `&S{n:x}.n` both return a borrow into storage that dies at the
 // semicolon, and both compiled. `value_local_root` already peels
 // FieldRead/TupleIndex/IndexRead/Deref to a root — it just terminates ONLY on a
@@ -9,6 +9,6 @@
 // return, which is why the terminal test is gated on `!is_ref_kind`.
 package bc_return_borrow_of_temp_projection_fail;
 struct S { n: i64 }
-fn arr_elem(x: i64) -> &'static i64 { return &[x][0u64]; }
+fn arr_elem(x: i64) -> &'static i64 { return &[x][0]; }
 fn lit_field(x: i64) -> &'static i64 { return &S { n: x }.n; }
 fn main() -> i32 { return (*arr_elem(1i64) + *lit_field(2i64)) as i32; }

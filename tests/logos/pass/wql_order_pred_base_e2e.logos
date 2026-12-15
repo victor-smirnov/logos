@@ -20,7 +20,7 @@ pub deem own(xs: &[A], ys: &[B]) {
 pub deem base_only(xs: &[A], ys: &[B]) {
     from xs a join ys b on a.k == 3 select (a.v, b.m) order by b.m }
 
-fn row(r: &Vec<(i64, i64)>, i: i64, v: i64, m: i64) -> bool {
+fn row(r: &Vec<(i64, i64)>, i: usize, v: i64, m: i64) -> bool {
     return r.get(i).0 == v && r.get(i).1 == m;
 }
 
@@ -29,12 +29,12 @@ fn main() -> i32 {
     let ys: [B; 3] = [B { m: 3i64 }, B { m: 0i64 }, B { m: 3i64 }];
     // own: every a with each b.m == 3, ascending a.k
     let o: Vec<(i64, i64)> = own(&xs[..], &ys[..]).unwrap();
-    if o.len() != 4i64 { return 1i32; }
-    if !row(&o, 0i64, 10i64, 3i64) || !row(&o, 1i64, 10i64, 3i64) { return 2i32; }
-    if !row(&o, 2i64, 30i64, 3i64) || !row(&o, 3i64, 30i64, 3i64) { return 3i32; }
+    if o.len() != 4 { return 1i32; }
+    if !row(&o, 0, 10i64, 3i64) || !row(&o, 1, 10i64, 3i64) { return 2i32; }
+    if !row(&o, 2, 30i64, 3i64) || !row(&o, 3, 30i64, 3i64) { return 3i32; }
     // base_only: a.k == 3 with every b, ascending b.m
     let b: Vec<(i64, i64)> = base_only(&xs[..], &ys[..]).unwrap();
-    if b.len() != 3i64 { return 4i32; }
-    if !row(&b, 0i64, 30i64, 0i64) || !row(&b, 1i64, 30i64, 3i64) || !row(&b, 2i64, 30i64, 3i64) { return 5i32; }
+    if b.len() != 3 { return 4i32; }
+    if !row(&b, 0, 30i64, 0i64) || !row(&b, 1, 30i64, 3i64) || !row(&b, 2, 30i64, 3i64) { return 5i32; }
     return 0i32;
 }

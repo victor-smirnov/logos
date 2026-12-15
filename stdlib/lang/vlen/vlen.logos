@@ -45,7 +45,7 @@ pub unsafe fn vlen_write(dst: *mut u8, value: u64) -> u32 {
     let mut i: u32 = 0;
     let mut rem: u64 = value;
     while i < n {
-        let p: *mut u8 = dst.byte_add(1 + i as i64);
+        let p: *mut u8 = dst.byte_add(1 + i as usize);
         let byte_val: u8 = (rem & 0xFF) as u8;
         *p = byte_val;
         rem = rem >> 8;
@@ -65,7 +65,7 @@ pub unsafe fn vlen_read(src: *const u8) -> u64 {
     let mut value: u64 = 0;
     let mut i: u32 = 0;
     while i < n {
-        let p: *const u8 = src.byte_add(1 + i as i64);
+        let p: *const u8 = src.byte_add(1 + i as usize);
         let b: u64 = (*p) as u64;
         let shift: u64 = (i * 8) as u64;
         value = value | (b << shift);

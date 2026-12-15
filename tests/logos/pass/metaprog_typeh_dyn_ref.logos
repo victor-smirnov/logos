@@ -1,0 +1,50 @@
+// ADR 0059 R1a: a trait-object reference IS a reference. `&dyn Tr`, `&mut dyn Tr` and
+// `*const dyn Tr` answer `ref_pointee()` with the `dyn Tr` they point at (kind
+// UnsizedDyn, unsized) and `ref_mut()` with their mutability; `&D` over a custom-DST
+// struct answers the struct `D`. Expectations by hand, from Rust: each of these is a
+// pointer type whose pointee is the unsized `dyn Tr` / `D`.
+package metaprog_typeh_dyn_ref;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.anyval;
+use logos.mem.string;
+use logos.lang.str;
+extern fn printf(fmt: *const u8, ...) -> i32;
+
+pub trait Tr { fn f(&self) -> i64; }
+pub struct D { pub n: i64, pub t: [i64] }
+pub struct H<'a> { pub a: &'a dyn Tr, pub b: &'a mut dyn Tr, pub c: *const dyn Tr, pub d: &'a D }
+
+fn line(em: &mut Emitter, h: TypeH, tag: &str) {
+    let p: TypeH = h.ref_pointee();
+    em.buf.push_str("    printf(\"");
+    em.buf.push_str(tag);
+    em.buf.push_str(" kind=");
+    em.buf.push_str(kind_name(p.kind()));
+    em.buf.push_str(" unsized=");
+    em.buf.push_str(if p.is_unsized() { "1" } else { "0" });
+    em.buf.push_str(" mut=");
+    em.buf.push_str(if h.ref_mut() { "1" } else { "0" });
+    em.buf.push_str("\\n\".as_ptr());\n");
+}
+
+#[metaprog_handler("dr")]
+fn dr_hook(t: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder() == (0 as *mut u8) { return; }
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    em.buf.push_str("pub fn report() { unsafe {\n");
+    let h: TypeH = type_named("metaprog_typeh_dyn_ref.H", t);
+    line(&mut em, h.field_type(0u64), "a");
+    line(&mut em, h.field_type(1u64), "b");
+    line(&mut em, h.field_type(2u64), "c");
+    line(&mut em, h.field_type(3u64), "d");
+    em.buf.push_str("} }\n");
+    em.commit();
+    return;
+}
+
+#[dr]
+pub struct Anchor { pub x: i64 }
+
+fn main() -> i32 { report(); return 0; }

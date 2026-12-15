@@ -1,0 +1,4 @@
+// Method / field refusal on a primitive receiver, named as rustc names it (squeue blanket_bound_unsatisfied_wrong_diag,
+// closed). rustc 1.98.1 --edition 2021: E0610 `i32` is a primitive type and therefore doesn't have fields.
+package opdiag_field_on_int_fail;
+fn main() -> i32 { let n: i32 = 5; let r = n.foo; return 0; }

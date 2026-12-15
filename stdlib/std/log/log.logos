@@ -38,8 +38,8 @@ unsafe fn write_all(buf: *const u8, n: i64) {
 }
 
 unsafe fn cstr_eq_ci(p: *const u8, expected: &str) -> bool {
-    let mut i: i64 = 0 as i64;
-    let n: i64 = expected.len();
+    let mut i: usize = 0;
+    let n: usize = expected.len();
     let exp: *const u8 = expected.as_ptr();
     while i < n {
         let a: u8 = p[i];
@@ -49,7 +49,7 @@ unsafe fn cstr_eq_ci(p: *const u8, expected: &str) -> bool {
         let an: i32 = if au >= 97 && au <= 122 { au - 32 } else { au };
         let bn: i32 = if bu >= 97 && bu <= 122 { bu - 32 } else { bu };
         if an != bn { return false; }
-        i = i + 1 as i64;
+        i = i + 1;
     }
     return p[i] == 0 as u8;
 }
@@ -91,7 +91,7 @@ pub fn emit(level: i32, msg: &str) {
     level_prefix(level, &mut buf);
     buf.push_str(msg);
     buf.push_u8(10 as u8);
-    unsafe { write_all(buf.as_ptr(), buf.len()); }
+    unsafe { write_all(buf.as_ptr(), buf.len() as i64); }
 }
 
 /// Writes `msg` followed by a ` key=value` pair (integer) to stderr as one line.
@@ -106,7 +106,7 @@ pub fn log_kv_i64(level: i32, msg: &str, key: &str, value: i64) {
     buf.push_u8(61 as u8);
     buf.push_i64(value);
     buf.push_u8(10 as u8);
-    unsafe { write_all(buf.as_ptr(), buf.len()); }
+    unsafe { write_all(buf.as_ptr(), buf.len() as i64); }
 }
 
 /// Writes `msg` followed by a ` key="value"` pair to stderr as one line.
@@ -124,7 +124,7 @@ pub fn log_kv_str(level: i32, msg: &str, key: &str, value: &str) {
     buf.push_str(value);
     buf.push_u8(34 as u8);
     buf.push_u8(10 as u8);
-    unsafe { write_all(buf.as_ptr(), buf.len()); }
+    unsafe { write_all(buf.as_ptr(), buf.len() as i64); }
 }
 
 /// Logs `msg` at the `TRACE` level.

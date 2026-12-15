@@ -1,0 +1,1 @@
+variance mismatch — expected Inv<&'a i64>, got Inv<&'static i64>

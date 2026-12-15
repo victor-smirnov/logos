@@ -1,0 +1,11 @@
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.lcm.canon.queue;
+
+// ADR 0020 §5 C3: a log part belongs to a queue.
+container Store { kind ordered_map; entry { row: str, w: i64 } measure max(row); }
+container Other { kind ordered_map; entry { k: u64, v: u64 } measure max(k); part log Store; }
+
+fn main() -> i32 { return 0i32; }

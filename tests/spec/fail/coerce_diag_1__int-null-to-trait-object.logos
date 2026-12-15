@@ -1,0 +1,9 @@
+// @rule coerce.cast.int-null-to-trait-object
+package coerce_diag_1_int_null_to_trait_object;
+
+trait Animal { fn legs(&self) -> i64; }
+
+fn main() -> i32 {
+    let _p: *mut dyn Animal = 0 as *mut dyn Animal;
+    return 0i32;
+}

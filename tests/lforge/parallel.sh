@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # B1.3: lforge fans out per-file lib compilation in parallel.
+# Per-file is the subject, so it is pinned (whole-module is the default since ADR 0051
+# R4). Section 4 is the whole-module twin of what does not depend on the mode: the
+# consumer, the no-op rebuild, and the rebuild after an edit.
 #
 # Validates that:
 #   - a multi-file lib target produces one .o + .writ0 per source file
@@ -14,6 +17,7 @@ set -euo pipefail
 LFORGE="${1:?lforge path}"
 LOGOSC="${2:?logosc path}"
 LIB="${3:?LOGOS_LIB_DIR}"
+export LFORGE_PER_FILE=1
 
 PROJ=$(mktemp -d)
 trap 'rm -rf "$PROJ"' EXIT
@@ -116,5 +120,24 @@ after_c=$(stat -c%Y "$PROJ/.lforge/debug/_files/core/c.o")
 # Result still works.
 "$PROJ/.lforge/debug/out/app" && rc=$? || rc=$?
 [ "$rc" = "15" ] || { echo "FAIL: app returned $rc after rebuild, want 15"; exit 1; }
+
+# 4. Whole-module (the default): one job for the lib, the same results.
+unset LFORGE_PER_FILE
+rm -rf "$PROJ/.lforge"
+wb() { LOGOSC="$LOGOSC" LOGOS_LIB_DIR="$LIB" "$LFORGE" build > "$PROJ/$1.log" 2>&1 || { echo "FAIL: whole-module $1 failed"; cat "$PROJ/$1.log"; exit 1; }; }
+wb w1
+ls "$PROJ/.lforge/debug/_files/core/"*.writ0 > /dev/null 2>&1 && { echo "FAIL: whole-module build wrote per-file artifacts"; exit 1; } || true
+"$PROJ/.lforge/debug/out/app" && rc=$? || rc=$?
+[ "$rc" = "15" ] || { echo "FAIL: whole-module app returned $rc, want 15"; exit 1; }
+wb w2
+grep -q "compiling" "$PROJ/w2.log" && { echo "FAIL: whole-module no-op rebuild compiled something"; cat "$PROJ/w2.log"; exit 1; } || true
+grep -q "lib core up-to-date" "$PROJ/w2.log" || { echo "FAIL: whole-module no-op rebuild did not report up-to-date"; cat "$PROJ/w2.log"; exit 1; }
+sleep 1.1
+before=$(stat -c%Y "$PROJ/.lforge/debug/out/libcore.a")
+touch "$PROJ/src/core/c.logos"
+wb w3
+[ "$before" != "$(stat -c%Y "$PROJ/.lforge/debug/out/libcore.a")" ] || { echo "FAIL: whole-module edit did not rebuild libcore.a"; exit 1; }
+"$PROJ/.lforge/debug/out/app" && rc=$? || rc=$?
+[ "$rc" = "15" ] || { echo "FAIL: whole-module app returned $rc after the edit, want 15"; exit 1; }
 
 echo "OK"

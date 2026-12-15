@@ -1,0 +1,3 @@
+package use_value_unresolved;
+use logos.lang.cmp.slice_eqq;
+fn main() -> i32 { 0 }

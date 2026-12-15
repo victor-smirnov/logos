@@ -2,7 +2,7 @@
 
 Cross-cutting view over the extracted rule corpus (`tools/spec-extract/rules/**`): every spec rule whose `divergence` field is non-empty, grouped by divergence tag/kind. This register is *derived from compiler evidence*; the policy source of truth is [`docs/DIVERGENCES.md`](../DIVERGENCES.md) — a tag here that matches a §A/§B row there is registered; anything without a matching row is flagged **unregistered — needs triage** per the "no silent divergence" rule.
 
-**495 divergence-carrying rules** — §A blessed: 165 · §B catch-up refs: 18 · baghunt G156-1: 3 · Logos-specific additions: 203 · unregistered (triage): 67 · conformance notes: 39.
+**491 divergence-carrying rules** — §A blessed: 161 · §B catch-up refs: 18 · baghunt G156-1: 3 · Logos-specific additions: 203 · unregistered (triage): 67 · conformance notes: 39.
 
 ---
 
@@ -50,9 +50,9 @@ Registered: `docs/DIVERGENCES.md` §A row **A1** (replaced). 15 rule(s).
 - **Rule**: In the block and parenthesized-expr forms, every VAR_REF must resolve to a name introduced inside the operand (LET/FOR/FOR_EACH binding, or a match-arm pattern binding), a module-level const, or a known function (concrete or generic). A reference to an enclosing-scope runtime local is a compile error, since the metacall is evaluated at compile time with no access to surrounding locals.
 - **Source**: `src/compiler/sema_expr.cpp#L17196-L17302`
 
-### `metaprog.metacall.return-type` — metacall result type must be primitive scalar, WritStatic, Writ, or ExprBlob
+### `metaprog.metacall.return-type` — metacall result type must be a scalar, &str, a value whose pointers are raw and unallocated, WritStatic, Writ, or ExprBlob
 - **Divergence**: A1/A6: WritStatic/Writ/ExprBlob returns are Logos additions.
-- **Rule**: The type produced by a metacall operand must be a primitive scalar (bool; integer kinds i8/i16/i24/i32/i56/i64 and u8/u16/u24/u32/u56/u64; f32/f64; integer/float literal types), a &str / Slice&lt;u8&gt;, WritStatic, Writ (incl. Rc&lt;Writ&gt;), or ExprBlob. Any other result type is a compile error.
+- **Rule**: The type produced by a metacall operand must be a primitive scalar (bool; integer kinds i8/i16/i24/i32/i56/i64 and u8/u16/u24/u32/u56/u64; f32/f64; integer/float literal types), a &str / Slice&lt;u8&gt;, a value frozen as its bytes and rebuilt at every read: an array, tuple, struct or enum of scalars (usize / isize / char included), or an array, tuple or struct whose raw-pointer words have no allocation behind them (below 64 KiB, the lowest address an allocation can have: `Vec::new()`'s dangling pointer, a null pointer; one above points into memory the compile-time run allocated and is refused). A shared reference to data that is not interior-mutable (aligned at most 8), a `&[T]` / `&str`, or a fn pointer to a fn item, a method, a generic fn's instance or a capture-free closure is relocated: the compile-time run's pointee is copied into read-only static storage and the fn is named by its symbol (an instance by its template and type arguments; a closure by its literal, which the read lowers; a closure of a generic instance by the symbol mono gives the instance's k-th closure, `__closure_<k>__in_<instance>`); a pointer inside an enum is read by the variant the value's bytes name. A `&dyn Tr` (no trait arguments) is relocated: the pointee is copied by its vtable's size, the concrete type is the vtable's type document's uid (slot -1; its methods' self under `-C rtti=off`), and the read rebuilds the vtable as that impl's. A pointee holding a reference, slice or fn pointer is walked by its type when the type is a non-generic impl's Self; otherwise it is refused. A `&mut`, a `&mut dyn` / `Box<dyn>`, any other trait object, a reference to interior-mutable or over-aligned data, or a pointer in a union is refused. The type may also be WritStatic, Writ (incl. Rc&lt;Writ&gt;), or ExprBlob. Any other result type is a compile error.
 - **Source**: `src/compiler/sema_expr.cpp#L17408-L17424`
 
 ### `metaprog.metacall.runtime-passthrough` — metacall lowers as a runtime pass-through until driver-side splice
@@ -89,9 +89,9 @@ Registered: `docs/DIVERGENCES.md` §A row **A1** (replaced). 15 rule(s).
 
 Registered: `docs/DIVERGENCES.md` §A row **A2** (replaced). 1 rule(s).
 
-### `const.def.initializer-const-evaluable` — Const/static initializer must be const-evaluable
-- **Divergence**: A2 — const-evaluable bare fn calls are not supported; the escape hatch is explicit `metacall fn(...)` (Rust would allow `const fn`).
-- **Rule**: A const/static initializer must be one of: a literal (int/bool/str/float/char/bytes/wstatic); a WritStatic literal (writ map/array/str/int/float/bool/null); a `metacall fn(...)`; a CAST/PAREN/UNARY of a const-evaluable operand; a BINOP whose both operands are const-evaluable; an array/tuple literal (deferred to a later, more specific check); a struct literal all of whose field-init values are const-evaluable (field-shorthand rejected); a VAR_REF to an already-collected module const/static or to a known free fn (fn-pointer constant); or `&X` where X is a VAR_REF to a module const or otherwise const-evaluable. Any other form (notably a bare fn call) is rejected, because it would silently inline at every read site rather than produce a compile-time constant.
+### `const.def.initializer-const-evaluable` — A const initializer is a const context
+- **Divergence**: A2 — a plain `fn` plays `const fn`; compile-time evaluation is a metacall (Rust: `const fn` under the const evaluator). A compile-time value holding a pointer is not yet frozen (Rust: `const V: Vec<i64> = Vec::new();`).
+- **Rule**: A `const` initializer is evaluated at compile time. Literals and arithmetic over them, constructors (struct / tuple / array / enum literals, tuple-struct and variant constructors), names of consts and statics, a field or tuple element read off one (`C.f`, `C.0`), `&X`, fn items and closure literals are values. An operand that runs code (a fn, method or static call, an index `C[i]`: its bounds check may fail) is evaluated once, at compile time, as `metacall (operand)`: the largest operand whose value a metacall returns (a scalar, a `&str`, or a value with no pointer in its own bytes), under the borrows and constructors written around it (`&mk(7)`, `Some(&f(1))`); every read builds the value anew from the frozen bytes (a `Cell`'s `set` on a read changes a temporary; a destructor runs per read). Refused: such an operand whose value holds a pointer (`Vec::new()`), and a call in a generic const. A compile-time run that traps (a panic, a failed bounds check, a stack overflow) is an error of the const's evaluation at the const (Rust E0080). A `static`'s initializer runs once, at startup; an index in it is refused.
 - **Source**: `src/compiler/sema_collect.cpp#L2218-L2327`
 
 ## A3 — `macro_rules!`/proc-macros/`#[derive]` → `metaprog` handlers + `quote_*!`
@@ -138,9 +138,9 @@ Registered: `docs/DIVERGENCES.md` §A row **A3** (replaced). 16 rule(s).
 - **Rule**: Within a single `#(...)*` group, all fixed-size `[Ident; N]` cursors must share the same length N; a sibling cursor with a different N is rejected ("cursor length mismatches sibling cursor in same #(...)*"). A `Vec`-backed (dynamic) cursor makes the group dynamic and waives the fixed-length agreement check.
 - **Source**: `src/compiler/sema_expr.cpp#L16539-L16548`
 
-### `metaprog.quote-expr.repeat-cursor-type` — Repetition cursor must be [Ident;N], Vec&lt;Ident&gt;, or Vec&lt;ExprBlob&gt;
+### `metaprog.quote-expr.repeat-cursor-type` — Repetition cursor must be [Ident;N], Vec&lt;Ident&gt;, Vec&lt;ExprBlob&gt; or Vec&lt;TypeH&gt;
 - **Divergence**: A3/A6
-- **Rule**: A `#name` antiquot inside a `#(...)*` repetition group (a cursor) must bind a value of type `[Ident; N]` (fixed count N), `Vec<Ident>`, or `Vec<ExprBlob>` (dynamic count); any other type is rejected ("expected [Ident; N], Vec&lt;Ident&gt;, or Vec&lt;ExprBlob&gt;").
+- **Rule**: A `#name` antiquot inside a `#(...)*` repetition group (a cursor) must bind a value of type `[Ident; N]` (fixed count N), `Vec<Ident>`, `Vec<ExprBlob>` or `Vec<TypeH>` (dynamic count; a `Vec<TypeH>` only in a type position, Logos design, ADR 0059 R2b); any other type is rejected ("expected [Ident; N], Vec&lt;Ident&gt;, Vec&lt;ExprBlob&gt; or Vec&lt;TypeH&gt;").
 - **Source**: `src/compiler/sema_expr.cpp#L16523-L16538`, `src/compiler/sema_expr.cpp#L16469-L16492`
 
 ### `metaprog.quote-expr.repeat-needs-cursor` — A repetition group must contain at least one cursor antiquot
@@ -148,9 +148,9 @@ Registered: `docs/DIVERGENCES.md` §A row **A3** (replaced). 16 rule(s).
 - **Rule**: A `#(...)*` repetition group body must contain at least one cursor antiquot `#x` of a cursor type; an empty-cursor body is rejected ("`#(...)*` body has no cursor `#x`").
 - **Source**: `src/compiler/sema_expr.cpp#L16600-L16605`
 
-### `metaprog.quote-expr.scalar-antiquot-type` — Scalar antiquot must be Ident, or Ident/ExprBlob outside ident-only positions
+### `metaprog.quote-expr.scalar-antiquot-type` — Scalar antiquot must be Ident; Ident, ExprBlob or a literal in expression positions; TypeH in type positions
 - **Divergence**: A3/A6
-- **Rule**: A `#name` antiquot outside a repetition group, in a general expression position, must bind a value of type `Ident` or `ExprBlob`; in ident-only positions (field names, struct type name, field-read selector) it must bind an `Ident`. Otherwise it is rejected ("expected Ident" / "expected Ident or ExprBlob").
+- **Rule**: A `#name` antiquot outside a repetition group, in a general expression position, must bind a value of type `Ident` or `ExprBlob`, or a literal value (an integer, `bool`, `&str` or `String`), which splices as the literal token; a `TypeH` antiquot splices only into a type position (Logos design, ADR 0059 R2). In ident-only positions (field names, struct type name, field-read selector) it must bind an `Ident`. Any other type is rejected ("expected Ident" / "expected Ident or ExprBlob"); a literal or `TypeH` in the wrong position is rejected naming the position it splices into.
 - **Source**: `src/compiler/sema_expr.cpp#L16549-L16560`, `src/compiler/sema_expr.cpp#L16618-L16621`, `src/compiler/sema_expr.cpp#L16661-L16685`
 
 ### `metaprog.quote-expr.subst-runtime` — quote_expr! with antiquots substitutes at runtime via logos_quote_expr_subst
@@ -189,7 +189,7 @@ Registered: `docs/DIVERGENCES.md` §A row **A5** (replaced/N-A). 1 rule(s).
 
 ## A6 — Logos-only additions (variadics, Writ fabric, metaprog/metacall, fibres)
 
-Registered: `docs/DIVERGENCES.md` §A row **A6** (addition). 85 rule(s).
+Registered: `docs/DIVERGENCES.md` §A row **A6** (addition). 84 rule(s).
 
 ### `coerce.writ.mapslice-to-typed-map` — MapSlice as &lt;K,AnyVal&gt;{} builds a typed Writ map
 - **Divergence**: A6
@@ -273,17 +273,17 @@ Registered: `docs/DIVERGENCES.md` §A row **A6** (addition). 85 rule(s).
 
 ### `intrinsic.reflect.apply-generic` — apply_generic(g: Type, args) instantiates a generic constructor
 - **Divergence**: A6
-- **Rule**: `__apply_generic__(g, args)` instantiates the generic constructor described by Type value `g` (produced by `generic_of`) applying `args`, routed through the same struct-allocation path as intrinsic.reflect.type-apply. The template name is recovered from g's `Type` struct-literal `name` field, which must be a (possibly-quoted) string literal; both `g` and `args` are first chased through VarRef let-bindings (mono.reflect.varref-let-chase). `g` not resolving to such a StructLit, or `args` not being an ArrLit, is a fatal compile-time error.
+- **Rule**: `__apply_generic__(g, args)` instantiates the generic constructor described by Type value `g` (produced by `generic_of`) applying `args`, routed through the same struct-allocation path as intrinsic.reflect.type-apply. The template name is the first argument of g's producer `__generic_value_of__(name, arity)`, a (possibly-quoted) string literal; both `g` and `args` are first chased through VarRef let-bindings (mono.reflect.varref-let-chase). `g` not resolving to such a call, or `args` not being an ArrLit, is a fatal compile-time error.
 - **Source**: `src/compiler/mono_clone.cpp#L2090-L2151`
 
 ### `intrinsic.reflect.has-trait-of` — has_trait_of::&lt;Trait&gt;(t: Type) -&gt; bool folds at monomorphization
 - **Divergence**: A6
-- **Rule**: `has_trait_of::<Trait>(t)` (callee __has_trait_of__) folds to a `bool` literal during monomorphization. The concrete type T is recovered from t's `Type` struct-literal `uid` field, which must be a `__type_uid_of__::<T>()` call; T is substituted with the active type substitution. The result is `true` iff T (named by its concrete struct name, enum name, or type_str, truncated at any `$G` generic-instantiation suffix) has an impl of Trait, computed recursively over concrete and blanket impls (mono_has_impl_recursive); absent T or an empty trait name yields `false`.
+- **Rule**: `has_trait_of::<Trait>(t)` (callee __has_trait_of__) folds to a `bool` literal during monomorphization. The concrete type T is recovered from t's producer, which must be `__type_value_of__::<T>()` (or a typelist pack element); T is substituted with the active type substitution. The result is `true` iff T has an impl of Trait, computed recursively over concrete and blanket impls; absent T or an empty trait name yields `false`.
 - **Source**: `src/compiler/mono_clone.cpp#L1617-L1652`
 
 ### `intrinsic.reflect.reify-type` — reify_type(t: Type) -&gt; Type recovers a source TypeRef and re-emits Type
 - **Divergence**: A6
-- **Rule**: `reify_type(t)` (callee __reify_type__) recovers a concrete TypeRef from a direct Type-producer argument and re-emits a fresh `Type` struct literal for it. Supported argument shapes, after chasing a VarRef argument through recorded let-initializers (mono.reflect.varref-let-chase): (1) a `Call` to `__typelist_head__`/`__typelist_nth__` — the indexed pack element becomes T (same index rules as intrinsic.reflect.typelist-head-nth); (2) a `StructLit` whose `uid` field is a call to `__type_uid_of__::<T>()` — T is substituted directly. A missing argument, or any other (unsupported) shape, is a fatal compile-time error naming the accepted producer forms.
+- **Rule**: `reify_type(t)` (callee __reify_type__) recovers a concrete TypeRef from a direct Type-producer argument and re-emits a fresh `Type` value for it. Supported argument shapes, after chasing a VarRef argument through recorded let-initializers (mono.reflect.varref-let-chase): (1) a `Call` to `__typelist_head__`/`__typelist_nth__` — the indexed pack element becomes T (same index rules as intrinsic.reflect.typelist-head-nth); (2) a `__type_value_of__::<T>()` call — T is substituted directly. A missing argument, or any other (unsupported) shape, is a fatal compile-time error naming the accepted producer forms.
 - **Source**: `src/compiler/mono_clone.cpp#L1741-L1835`
 
 ### `intrinsic.reflect.type-apply` — type_apply(name, args: [Type;N]) -&gt; Type instantiates a struct template
@@ -296,14 +296,14 @@ Registered: `docs/DIVERGENCES.md` §A row **A6** (addition). 85 rule(s).
 - **Rule**: When type_apply's `args` operand is (after let-chase) itself a call to a Type-array-producing intrinsic, its element TypeRefs are spliced directly into the template instantiation instead of requiring an ArrLit shape: `__type_refs_of__` contributes its full (substituted) type-argument list, one per struct member; `__args_of__::<T>()` contributes T's own type_args; `__typelist_tail__::<T>()` contributes T's pack excluding index 0; `__tuple_elems_of__::<T>()` contributes T's tuple element types when T is a Tuple (otherwise contributes none). This splice runs before, and independent of, the mono ArrLit-folding pass.
 - **Source**: `src/compiler/mono_clone.cpp#L1878-L1967`
 
-### `intrinsic.reflect.type-struct-shape` — Reflected Type value layout {kind,name,size,align,uid}
+### `intrinsic.reflect.type-struct-shape` — Reflected Type value: a view of the type's document
 - **Divergence**: A6
-- **Rule**: A reflected `Type` value materialized by a folding reflection intrinsic is the struct literal `Type { kind: u32, name: &[u8], size: i64, align: i64, uid: u64 }`: `kind` = the TypeRef's `LogosType::Kind` discriminant, `name` = its canonical type string, `size`/`align` = its target layout (`size_of`/`align_of`), and `uid` = `type_hash_64bit(type_hash_23(type_id_canon(T)))`. Producing `uid` also registers `uid -> T` in a mono-wide table so a later `__type_uid_of__`-keyed lookup can recover T from the uid.
+- **Rule**: A `Type` value is `Type { d: *const u8 }`, the address of T's type document (ADR 0060 D1/D7: the schema-107 map `<type:T>` lowers to, also in the program's registry), written `__type_value_of__::<T>()` in LIR; mono substitutes T and mlir-gen emits the document. `kind()`, `uid()`, `name()`, `size()`, `align()`, `arity()` read the document (keys 0, 1, 2, 3, 4, 7); `size()`/`align()` answer 0 for an unsized type, `name()` is the resolved type in rustc display form. A generic constructor (`generic_of`) is `__generic_value_of__(name, arity)`: a document { kind Generic, uid, name, len = arity }. A null `d` (`type_from_anyval` of a non-document) answers 0/empty.
 - **Source**: `src/compiler/mono_clone.cpp#L1716-L1730`, `src/compiler/mono_clone.cpp#L1810-L1833`, `src/compiler/mono_clone.cpp#L2074-L2083`
 
 ### `intrinsic.reflect.typelist-head-nth` — typelist_head/nth::&lt;L&gt;(i) -&gt; Type folds to a Type struct literal
 - **Divergence**: A6
-- **Rule**: `typelist_head::<L>()` and `typelist_nth::<L>(i)` (callees __typelist_head__/__typelist_nth__) fold to a single `Type { kind, name, size, align, uid }` struct literal (intrinsic.reflect.type-struct-shape) describing element idx of L's type-arg pack: head uses idx=0; nth requires its argument to be a literal int. A missing type argument, a non-literal nth index, or an index outside `[0, pack.size())` is a fatal compile-time error (abort with diagnostic).
+- **Rule**: `typelist_head::<L>()` and `typelist_nth::<L>(i)` (callees __typelist_head__/__typelist_nth__) fold to one `Type` value (intrinsic.reflect.type-struct-shape) viewing element idx of L's type-arg pack: head uses idx=0; nth requires its argument to be a literal int. A missing type argument, a non-literal nth index, or an index outside `[0, pack.size())` is a fatal compile-time error (abort with diagnostic).
 - **Source**: `src/compiler/mono_clone.cpp#L1672-L1731`
 
 ### `intrinsic.reflect.typelist-len` — typelist_len::&lt;L&gt;() -&gt; i64 folds to the pack arity
@@ -348,7 +348,7 @@ Registered: `docs/DIVERGENCES.md` §A row **A6** (addition). 85 rule(s).
 
 ### `item.fn.antiquot-name` — Function with antiquoted name
 - **Divergence**: A6
-- **Rule**: `[pub] [unsafe] fn #(expr) [<type-params>] ( [params] ) [-> T] block` carries an expr-TOM name (NAME_VAR), valid only inside a quote body; these alts omit the where-clause because NAME_VAR and WHERE share a slot.
+- **Rule**: `[pub] [unsafe] fn #(expr) [<type-params>] ( [params] ) [-> T] [where ...] block` carries an expr-TOM name (NAME_VAR), valid only inside a quote body.
 - **Source**: `tools/peg_gen_cpp/grammars/logos.peg#L1286-L1293`, `tools/peg_gen_cpp/grammars/logos.peg#L1312-L1319`
 
 ### `item.fn.param-variadic` — Variadic parameter
@@ -381,9 +381,9 @@ Registered: `docs/DIVERGENCES.md` §A row **A6** (addition). 85 rule(s).
 - **Rule**: For an enum flagged `zoned2`, the low-bit-niche pointer arm additionally accepts any raw `*T`/`&T`/`&mut T` regardless of the pointee's declared alignment (the zoned2 allocator's invariant that all Writ zone objects are &gt;= 2-aligned is trusted directly), and the integer arm additionally accepts a full 64-bit `i64`/`u64` stored RAW (no `<<1` shift) -- because the producer of such a `zoned2` value has already baked a low-bit-1 tag into the raw word itself.
 - **Source**: `src/compiler/mlir_gen_types.cpp#L899-L924`
 
-### `layout.enum.null-pointer-niche-nonnull-wrapper` — A `#[non_null]` single-8-byte-pointer wrapper struct also qualifies for the null-pointer niche
+### `layout.enum.null-pointer-niche-nonnull-wrapper` — A `#[non_null]` pointer wrapper struct (8 or 16 bytes) also qualifies for the null-pointer niche
 - **Divergence**: A6
-- **Rule**: In the two-variant fieldless+single-field niche shape, the single payload field also qualifies for the null-pointer niche when its type is a struct/zoned-struct flagged `non_null` whose total ABI byte size is exactly 8 (a Box/Rc/Arc-style single-pointer wrapper) -- its type invariant guarantees the pointer at offset 0 is never zero, so the same null-vs-non-null discriminant encoding applies.
+- **Rule**: In the two-variant fieldless+single-field niche shape, the single payload field also qualifies for the null-pointer niche when its type is a struct/zoned-struct flagged `non_null` whose total ABI byte size is 8 or 16 (`lay::nonnull_wrapper_size`: a thin Box/Rc/Arc/Weak/NonNull, or a fat `Rc<dyn Tr>` / `Weak<dyn Tr>`) -- its type invariant guarantees the pointer at offset 0 is never zero, so the same null-vs-non-null discriminant encoding applies.
 - **Source**: `src/compiler/mlir_gen_types.cpp#L844-L868`
 
 ### `layout.enum.zoned-niche-self-relative` — #[zoned2] niche enum: self-relative at rest, absolute in compute
@@ -443,7 +443,7 @@ Registered: `docs/DIVERGENCES.md` §A row **A6** (addition). 85 rule(s).
 
 ### `metaprog.quote-ty.generic-inst-antiquot` — quote_ty! generic instantiation with antiquot args lowers to __type_apply__
 - **Divergence**: A6 (Logos addition)
-- **Rule**: `quote_ty! { Foo<args...> }` with at least one `$ident` antiquot among the args lowers to `__type_apply__("Foo", [elems])`, where each elem is a var-ref (for `$x`) or a reified `Type` struct literal (for a concrete type arg). Lifetime args and pack-expand args in this position are rejected ("lifetime / pack args not yet supported").
+- **Rule**: `quote_ty! { Foo<args...> }` with at least one `$ident` antiquot among the args lowers to `__type_apply__("Foo", [elems])`, where each elem is a var-ref (for `$x`) or a `__type_value_of__::<T>()` value (for a concrete type arg). Lifetime args and pack-expand args in this position are rejected ("lifetime / pack args not yet supported").
 - **Source**: `src/compiler/sema_expr.cpp#L16299-L16355`
 
 ### `metaprog.quote-ty.pack-splice` — quote_ty! generic pack-splice lowers to __type_apply__ with runtime array
@@ -453,7 +453,7 @@ Registered: `docs/DIVERGENCES.md` §A row **A6** (addition). 85 rule(s).
 
 ### `metaprog.quote-ty.reify-type-to-struct` — quote_ty! reifies a type into a runtime Type value
 - **Divergence**: A6 (Logos addition; metaprog reflection intrinsic)
-- **Rule**: `quote_ty! { T }` evaluates to a value of struct type `Type` whose fields are { kind: u32 = __type_kind_of__::&lt;T&gt;(), name: &[u8] = __type_name_of__::&lt;T&gt;(), size: i64 = size_of::&lt;T&gt;(), align: i64 = align_of::&lt;T&gt;(), uid: u64 = __type_uid_of__::&lt;T&gt;() }.
+- **Rule**: `quote_ty! { T }` evaluates to a value of struct type `Type`, a view of T's type document (ADR 0060 R6 S2): kind() -> u32, name(), size() -> i64, align() -> i64, uid() -> u128, the 128-bit TypeId uid (ADR 0060 R8).
 - **Source**: `src/compiler/sema_expr.cpp#L16357-L16383`, `src/compiler/sema_expr.cpp#L16179`
 
 ### `metaprog.quote-ty.tuple-antiquot` — quote_ty! tuple with antiquot lowers to __tuple_type_apply__
@@ -483,7 +483,7 @@ Registered: `docs/DIVERGENCES.md` §A row **A6** (addition). 85 rule(s).
 
 ### `metaprog.type-intrinsic.type-reflection-value` — Type reflection value shape and uid
 - **Divergence**: A6
-- **Rule**: A reflected `Type` value (yielded by __apply_generic__/__tuple_type_apply__/__array_type_apply__) is the struct literal `Type{kind:u32=T.kind(), name:&[u8]=type_str(T), size:i64=size_of(T), align:i64=align_of(T), uid:u64}` where `uid = type_hash_64bit(type_hash_23(type_id_canon(T)))`; T is registered into out_.type_pool and uid_to_type_[uid]=T so a later __type_uid_of__ lookup on that uid recovers T.
+- **Rule**: A reflected `Type` value yielded by __apply_generic__/__tuple_type_apply__/__array_type_apply__ is `__type_value_of__::<T>()` for the instantiated T (intrinsic.reflect.type-struct-shape); T is registered into out_.type_pool and its layouts demanded, since its document carries them.
 - **Source**: `src/compiler/mono_clone.cpp#L2213-L2238`, `src/compiler/mono_clone.cpp#L2364-L2387`
 
 ### `metaprog.variadic.tuple-all-eq` — __tuple_all_eq__::&lt;T&gt;(a, b) expands to an &&-chain of elementwise eq
@@ -518,7 +518,7 @@ Registered: `docs/DIVERGENCES.md` §A row **A6** (addition). 85 rule(s).
 
 ### `trait.writ.type-code-marks-writ-family` — #[type_code] on trait marks Writ-datatype family
 - **Divergence**: A6: Writ reflection fabric, Logos-only.
-- **Rule**: A `#[type_code]` annotation pending on a trait item flags the trait `is_writ` at collection, identifying it as part of the Writ-datatype family that `reflect::<T>()` and reflection emission consult.
+- **Rule**: A `#[type_code]` annotation pending on a trait item flags the trait `is_writ` at collection, identifying it as part of the Writ-datatype family.
 - **Source**: `src/compiler/sema_collect.cpp#L1882-L1892`
 
 ### `type.antiquot.quote-ty-only` — Type antiquotation
@@ -550,11 +550,6 @@ Registered: `docs/DIVERGENCES.md` §A row **A6** (addition). 85 rule(s).
 - **Divergence**: A6
 - **Rule**: `<type:CFG.path>` projects, at mono-time, the type stored at a path within a WritStatic-typed type-level binding. Path steps are `.IDENT` (string key), `.INTEGER` (int key) and `.[INTEGER]` (array index). At least one path step is required. `<type:CFG.SLOT>::Assoc` projects an associated type on the slot base.
 - **Source**: `tools/peg_gen_cpp/grammars/logos.peg#L1428-L1449`
-
-### `type.closure.type` — Closure type
-- **Divergence**: A6: Rust spells closures via Fn-family bounds; Logos has a dedicated `|..|->R` closure type syntax.
-- **Rule**: `|T1, T2| -> R` is a closure type used in parameter annotations; the zero-arg form `|| -> R` is accepted (the `||` token is split).
-- **Source**: `tools/peg_gen_cpp/grammars/logos.peg#L1657-L1664`
 
 ### `type.datatype.data-plain-inference` — DataPlain flag propagates through nested datatype fields
 - **Divergence**: A6: Writ datatype DataPlain/DataNode classification is Logos-only.
@@ -622,12 +617,12 @@ Registered: `docs/DIVERGENCES.md` §A row **A7** (design model). 2 rule(s).
 
 ### `generic.infer.never-fallback` — Unbound type-param falls back to ! for diverging callees
 - **Divergence**: A7 — abort-only panic; `!`-fallback for diverging bodies follows Rust-2024 inference.
-- **Rule**: If a non-variadic type-parameter remains unbound after inference, it is an error (ambiguous) UNLESS the callee's body is statically known to always diverge (panic/loop/never-returning tail), in which case the parameter falls back to the never type `!`. The discriminator is the callee body, not the surrounding callsite divergence: `fn f<T>()->T { return 0; }` errors as ambiguous while `fn f<T>()->T { panic(); }` resolves T = `!`.
+- **Rule**: If a non-variadic type-parameter remains unbound after inference (the arguments, the expectation, and any later use of the result — see `expr.call.generic-inference-from-args`), it is an error (E0282, ambiguous) UNLESS the callee's body is statically known to always diverge (panic/loop/never-returning tail), in which case the parameter falls back to the never type `!`. The discriminator is the callee body, not the surrounding callsite divergence: `fn f<T>()->T { return 0; }` errors as ambiguous while `fn f<T>()->T { panic(); }` resolves T = `!`.
 - **Source**: `src/compiler/sema_expr.cpp#L3946-L3966`
 
 ### `item.extern.abi-whitelist` — extern ABI string whitelist
-- **Divergence**: A7: "C-unwind" is accepted as a whitelisted ABI string at parse time even though unwinding-across-FFI is moot (panic strategy is abort-only).
-- **Rule**: The ABI string of an `extern "ABI" { … }` block or an `extern "ABI" fn …` item must be one of "C", "C-unwind", "system", or "Rust" (enclosing quotes optional-stripped); any other string is rejected.
+- **Divergence**: A7: "C-unwind" and "system-unwind" are accepted as whitelisted ABI strings at parse time even though unwinding-across-FFI is moot (panic strategy is abort-only).
+- **Rule**: The ABI string of an `extern "ABI" { … }` block or an `extern "ABI" fn …` item must be one of "C", "C-unwind", "system", "system-unwind", or "Rust" (enclosing quotes optional-stripped); any other string is rejected.
 - **Source**: `src/compiler/sema_collect.cpp#L1355-L1366`, `src/compiler/sema_collect.cpp#L1400-L1401`
 
 ## A8 — `#[pinned]` type-level pinning coexisting with the `Pin<P>` API
@@ -718,25 +713,6 @@ Registered: `docs/DIVERGENCES.md` §A row **A9** (design model). 13 rule(s).
 - **Rule**: A fully-qualified non-generic type in type position is written `pkg.path.Type` (dotted); the last path segment is the type name (QUAL_PARTS holds the prefix). Matched before bare-IDENT alternatives so the whole dotted form is claimed as one type reference. The generic dotted form `pkg.path.Type<A>` is not accepted here (use a `use` import + short name instead).
 - **Source**: `tools/peg_gen_cpp/grammars/logos.peg#L1805-L1813`, `tools/peg_gen_cpp/grammars/logos.peg#L1865-L1873`
 
-## A10 — `dyn Fn*` collapses to the bare Closure pair
-
-Registered: `docs/DIVERGENCES.md` §A row **A10** (replaced). 3 rule(s).
-
-### `layout.closure.fn-env-pair` — Closure value is a {fn_ptr, env_ptr} pair
-- **Divergence**: A10
-- **Rule**: A closure value is represented as a struct with field 0 = function pointer and field 1 = environment pointer. Calling a closure loads both fields and invokes the function indirectly with env_ptr prepended as the first argument, ahead of the user-supplied arguments.
-- **Source**: `src/compiler/mlir_gen_expr.cpp#L4819-L4845`
-
-### `type.closure.fat-fn-env-repr` — Closures represent uniformly as a 16-byte {fn,env} fat pair
-- **Divergence**: A10
-- **Rule**: Every closure value (the `Closure` kind, which also covers `dyn Fn`/`FnMut`/`FnOnce`) has a FIXED 16-byte {fn-ptr, env-ptr} storage representation — not a per-closure anonymous capture struct sized by its captures. Stored inline in aggregates/arrays exactly like a Slice; a plain closure value elsewhere is a pointer to this 16-byte storage.
-- **Source**: `src/compiler/mlir_gen_types.cpp#L111-L112`, `src/compiler/mlir_gen_types.cpp#L130`, `src/compiler/mlir_gen_types.cpp#L314-L321`, `src/compiler/mlir_gen_types.cpp#L468-L469`
-
-### `type.dyn.fn-family-is-closure` — dyn Fn/FnMut/FnOnce resolves to Closure
-- **Divergence**: A10
-- **Rule**: `dyn Fn(P...) -> R`, `dyn FnMut(...)`, `dyn FnOnce(...)` resolve directly to the Closure type {fn_ptr, env_ptr}; there is no distinct Fn-trait-object vtable layer.
-- **Source**: `src/compiler/sema.cpp#L5928-L5952`
-
 ## A11 — extra integer widths `I24`/`U24`/`I56`/`U56`
 
 Registered: `docs/DIVERGENCES.md` §A row **A11** (addition). 10 rule(s).
@@ -758,8 +734,8 @@ Registered: `docs/DIVERGENCES.md` §A row **A11** (addition). 10 rule(s).
 
 ### `layout.abi.scalar-sizes` — Scalar ABI byte sizes
 - **Divergence**: A11 (I24/U24/I56/U56 are Logos-only widths)
-- **Rule**: ABI size: void/never = 0; bool/u8/i8 = 1; i16/u16 = 2; i24/u24 = 3; i32/u32/f32/char = 4; i56/u56 = 7; i64/u64/f64/usize/isize/pointer/&/&mut/fnptr/fn-item/tagged-ptr = 8; i128/u128 = 16. The Writ-fabric widths I24/U24/I56/U56 occupy their narrow byte sizes (3 and 7).
-- **Source**: `src/compiler/mono_clone.cpp#L348-L361`
+- **Rule**: ABI size: void/never = 0; a fn item = 0; bool/u8/i8 = 1; i16/u16 = 2; i24/u24 = 3; i32/u32/f32/char = 4; i56/u56 = 7; i64/u64/f64/usize/isize/pointer/&/&mut/fnptr/tagged-ptr = 8; i128/u128 = 16. The Writ-fabric widths I24/U24/I56/U56 occupy their narrow byte sizes (3 and 7).
+- **Source**: `LogosType::scalar_layout` (`include/logos/compiler/sema.hpp`), `Mono::mono_abi_layout` (`src/compiler/mono_clone.cpp`)
 
 ### `layout.int.fixed-widths` — Fixed-width scalar sizes/alignments
 - **Divergence**: A11
@@ -860,7 +836,7 @@ These divergence notes claim blessed (§A) status with a bare `A:` prefix but ci
 
 ### `type.struct.non-null-niche` — non_null single-pointer wrapper yields Option niche
 - **Divergence**: A: #[non_null] attribute is a Logos addition mirroring Rust NonNull niche.
-- **Rule**: A struct annotated `#[non_null]` wrapping a single non-null pointer makes `Option<T>` use the null-pointer value as the None niche (no discriminant overhead).
+- **Rule**: A struct annotated `#[non_null]` wrapping a single non-null pointer, thin or fat, makes `Option<T>` use the null-pointer value as the None niche (no discriminant overhead).
 - **Source**: `src/compiler/sema_decl.cpp#L1229-L1230`
 
 ### `type.struct.rel-ptr-offset-storage` — rel_ptr struct is a self-relative pointer
@@ -908,7 +884,7 @@ Registered: `docs/DIVERGENCES.md` §B row **B2** — custom-DST tail-slice + own
 
 ### `expr.field.dst-ref-unsafe` — Field read through a custom-DST fat-pointer reference requires unsafe unless self-describing
 - **Divergence**: B2 — custom-DST raw-pointer-shaped field access (see DIVERGENCES.md).
-- **Rule**: Reading any field through a fat-pointer (DstRef) receiver `&CustomDstStruct` requires an enclosing `unsafe` context, UNLESS the struct is declared `#[self_describing]` — its tail length is recovered in-band, making the borrow a complete, safe reference. Otherwise the program is rejected with: "field read through `&DstStruct` requires unsafe context (custom-DST field access is raw-pointer-shaped)".
+- **Rule**: Reading any field through a fat-pointer (DstRef) receiver `&CustomDstStruct` requires an enclosing `unsafe` context, UNLESS the struct is declared `#[self_describing]` — its tail length is recovered in-band, making the borrow a complete, safe reference. Otherwise the program is rejected with: "field read through `&DstStruct` requires unsafe context (custom-DST field access is raw-pointer-shaped)". A `dyn`-tail reference (`&S<dyn Tr>`, `Box<S<dyn Tr>>`) is complete — its metadata is the vtable — and is read safely, as in Rust (ADR 0052 W12); only its raw pointer needs `unsafe`.
 - **Source**: `src/compiler/sema_expr.cpp#L9275-L9281`, `src/compiler/sema_expr.cpp#L9564-L9569`
 
 ### `expr.field.dst-tail-dyn` — DST dyn-tail field projection shares the DstRef's carried vtable
@@ -1013,7 +989,7 @@ Registered: `docs/DIVERGENCES.md` §B row **B-assoc** and `docs/baghunt/README.m
 
 ## Logos-specific additions
 
-Untagged divergence notes whose text marks a Logos-only capability (Writ fabric, zones, metaprog/reflection, tag-dispatch, variadics, self-relative pointers, …). Registered *by kind* under the blanket **A6** addition row of `docs/DIVERGENCES.md` (kind (c): "Logos has it, Rust doesn't"); no per-item row exists or is required. 203 rule(s).
+Untagged divergence notes whose text marks a Logos-only capability (Writ fabric, zones, metaprog/reflection, tag-dispatch, variadics, self-relative pointers, …). Registered *by kind* under the blanket **A6** addition row of `docs/DIVERGENCES.md` (kind (c): "Logos has it, Rust doesn't"); no per-item row exists or is required. 202 rule(s).
 
 ### `borrow.conflict.tpb-reservation-shared-read` — A mut reservation passed as a call argument tolerates concurrent shared reads of the same target
 - **Divergence**: Logos-specific carve-out with no Rust equivalent: Rust's borrow checker rejects a mutable borrow of a place that overlaps a concurrent shared borrow of the same place (E0502-style); Logos permits this specific pattern for TPB call-argument reservations.
@@ -1029,11 +1005,6 @@ Untagged divergence notes whose text marks a Logos-only capability (Writ fabric,
 - **Divergence**: AnyVal itself is a Logos addition with no Rust equivalent (not a tracked DIVERGENCES.md tag).
 - **Rule**: `let name: AnyVal = expr;` numerically coerces expr's value to a 32-bit integer before storing; the binding's storage is a single i32-sized scalar slot.
 - **Source**: `src/compiler/mlir_gen_stmt.cpp#L1465-L1474`
-
-### `coerce.cast.int-null-to-trait-object` — Integer (null) cast to trait object yields zeroed fat pair
-- **Divergence**: Logos uniform-fat model: `*mut dyn`/`&dyn` are both 16-byte {data,vtable}; integer-to-dyn null cast is a Logos extension for null sentinels (no Rust analog).
-- **Rule**: `E as T` where T is a trait object (`*mut dyn`/`&dyn`) and E has an integer type (IntLit/i32/u32/i64/u64/isize/usize) produces a 16-byte {data,vtable} fat pair with both halves null. This makes null-handle sentinels (`0 as *mut dyn`) and `… as *mut u64 == 0` null checks behave under the uniform-fat dyn model.
-- **Source**: `src/compiler/mlir_gen_expr.cpp#L3236-L3253`
 
 ### `coerce.writ-anyval.scalar-helpers` — Implicit coercion of comprehension element to AnyVal
 - **Divergence**: Logos-specific Writ value model.
@@ -1072,12 +1043,12 @@ Untagged divergence notes whose text marks a Logos-only capability (Writ fabric,
 
 ### `expr.list-comp.desugar-vec` — List comprehension desugars to Vec build loop
 - **Divergence**: Logos-specific surface syntax (Python-style comprehension); not present in Rust.
-- **Rule**: A list comprehension `[value for x in iter (if guard)?]` desugars to a block that binds `let mut v: Vec<T> = vec_new::<T>()`, iterates `x` over `iter`, (optionally gated by `guard`) calls `Vec::push(&mut v, value)`, and evaluates to `v`. T is the type of `value` (as for a map comprehension, where K and V are the types of `key` and `value`); `x` has the iterator element type; the block's type is `Vec<T>`. Owner ruling 2026-09-14: `expr.comprehension.list-and-map` governs — the collection holds the `value` results, not the iterated elements.
+- **Rule**: A list comprehension `[value for x in iter (if guard)?]` desugars to a block that binds `let mut v: Vec<T> = Vec::<T>::new()`, iterates `x` over `iter`, (optionally gated by `guard`) calls `Vec::push(&mut v, value)`, and evaluates to `v`. T is the type of `value` (as for a map comprehension, where K and V are the types of `key` and `value`); `x` has the iterator element type; the block's type is `Vec<T>`. Owner ruling: `expr.comprehension.list-and-map` governs — the collection holds the `value` results, not the iterated elements.
 - **Source**: `src/compiler/sema_expr.cpp#L10885-L10986`
 
 ### `expr.list-comp.requires-vec-import` — List comprehension requires Vec in scope
 - **Divergence**: Logos-specific: surface sugar depends on a stdlib import being present.
-- **Rule**: A list comprehension is ill-formed unless the `Vec` struct and the generic `vec_new` function are visible (via `use logos.mem.collections.vec;`).
+- **Rule**: A list comprehension is ill-formed unless the `Vec` struct and its associated `Vec::new` are visible (via `use logos.mem.collections.vec;`).
 - **Source**: `src/compiler/sema_expr.cpp#L10909-L10921`
 
 ### `expr.map-comp.desugar-hashmap` — Map comprehension desugars to HashMap build loop
@@ -1282,7 +1253,7 @@ Untagged divergence notes whose text marks a Logos-only capability (Writ fabric,
 
 ### `grammar.metaprog.quote-ty` — quote_ty! macro
 - **Divergence**: No Rust analogue.
-- **Rule**: quote_ty_expr ::= 'quote_ty' '!' '{' type_ref '}' ; body is a single type expression producing a first-class Type literal (same Type{kind,name,size} shape as type_of::&lt;T&gt;()).
+- **Rule**: quote_ty_expr ::= 'quote_ty' '!' '{' type_ref '}' ; body is a single type expression producing a first-class Type value (the same view of T's document type_of::&lt;T&gt;() gives).
 - **Source**: `tools/peg_gen_cpp/grammars/logos.peg#L3068-L3069`
 
 ### `grammar.writ.capture-placeholders` — Writ runtime capture placeholders
@@ -1307,7 +1278,7 @@ Untagged divergence notes whose text marks a Logos-only capability (Writ fabric,
 
 ### `grammar.writ.type-literal` — Writ embedded type literal `<type: T>`
 - **Divergence**: No Rust analogue; type-as-value embedding.
-- **Rule**: A Writ value may embed a Logos Type as a first-class value via `'<' 'type' ':' simple_type '>'`, producing a WRIT_TYPE_LIT node carrying the rendered type T. Any simple_type is accepted, including generic instantiations (e.g. Vec&lt;u8&gt;, Result&lt;T,E&gt;); it renders back as `<type: T>`.
+- **Rule**: A Writ value may embed a Logos Type as a first-class value via `'<' 'type' ':' type_ref '>'`, producing a WRIT_TYPE_LIT node carrying the rendered type T. Any type_ref is accepted, including generic instantiations (e.g. Vec&lt;u8&gt;, Result&lt;T,E&gt;) and tuples (e.g. (i64, u64), a tuple key column); the closing `>` may be the second half of a `>>` that also closes a generic (`<type:Vec<(i64, u64)>>`); it renders back as `<type: T>`.
 - **Source**: `tools/peg_gen_cpp/grammars/logos.peg#L2941-L2948`, `src/compiler/sema_render.cpp#L1526-L1531`
 
 ### `grammar.writ.type-slot-path` — Writ CFG type-slot
@@ -1357,7 +1328,7 @@ Untagged divergence notes whose text marks a Logos-only capability (Writ fabric,
 
 ### `intrinsic.generic-of.unapplied-ctor` — generic_of yields a handle for an unapplied generic constructor
 - **Divergence**: Logos addition.
-- **Rule**: `generic_of::<X>()` yields a Type-shaped value-handle for the unapplied generic constructor X (struct or enum) with kind=Generic, name=X, size=arity, and UID = FNV-1a of "generic:X".
+- **Rule**: `generic_of::<X>()` yields a Type value-handle for the unapplied generic constructor X (struct or enum): its document has kind=Generic, name=X, len=arity (`arity()`), and UID = FNV-1a of "generic:X".
 - **Source**: `src/compiler/sema_expr.cpp#L5615-L5619`
 
 ### `intrinsic.get-annotation.option-result` — get_annotation yields the annotation instance as Option&lt;A&gt;
@@ -1407,12 +1378,12 @@ Untagged divergence notes whose text marks a Logos-only capability (Writ fabric,
 
 ### `intrinsic.metaprog.reify-type` — reify_type round-trips a Type value at mono time
 - **Divergence**: Logos addition: type-reflection metaprogramming intrinsic.
-- **Rule**: `reify_type(t: Type) -> Type` takes exactly 1 argument and lowers to the `__reify_type__` mono intercept, which substitutes the argument and re-emits a fresh `Type` struct literal from its uid. Wrong arity is an error.
+- **Rule**: `reify_type(t: Type) -> Type` takes exactly 1 argument and lowers to the `__reify_type__` mono intercept, which recovers T from the argument's producer and re-emits a fresh `Type` value for it. Wrong arity is an error.
 - **Source**: `src/compiler/sema_expr.cpp#L3139-L3154`
 
 ### `intrinsic.metaprog.type-apply` — type_apply / apply_generic instantiate a type-level template
 - **Divergence**: Logos addition: type-level composition metaprogramming intrinsics.
-- **Rule**: `type_apply(name: &[u8], args: [Type; N]) -> Type` and `apply_generic(g: Type, args: [Type; N]) -> Type` each take exactly 2 arguments and lower to the `__type_apply__` / `__apply_generic__` mono intercepts, which recover concrete TypeRefs from each element and emit a fresh `Type` struct literal for `Name<T0,...>`. Wrong arity is an error.
+- **Rule**: `type_apply(name: &[u8], args: [Type; N]) -> Type` and `apply_generic(g: Type, args: [Type; N]) -> Type` each take exactly 2 arguments and lower to the `__type_apply__` / `__apply_generic__` mono intercepts, which recover concrete TypeRefs from each element and emit a fresh `Type` value for `Name<T0,...>`. Wrong arity is an error.
 - **Source**: `src/compiler/sema_expr.cpp#L3156-L3184`
 
 ### `intrinsic.reflect.deferred-fold-after-subst` — Type-introspection intrinsics fold after substitution at mono
@@ -1420,14 +1391,14 @@ Untagged divergence notes whose text marks a Logos-only capability (Writ fabric,
 - **Rule**: Type-trait/type-introspection intrinsics taking type-args are not evaluated at sema; each lowers to a magic `__<name>__` call carrying its type-args, and is folded to a concrete value only after monomorphization substitutes those type-args. Inside a generic body where T is still a type variable the call is preserved (never frozen to 'TypeVar' semantics).
 - **Source**: `src/compiler/sema_expr.cpp#L5014-L5017`, `src/compiler/sema_expr.cpp#L5079-L5087`, `src/compiler/sema_expr.cpp#L5142-L5146`
 
-### `intrinsic.reflect.typeinfo-rodata` — reflect requests TypeInfo rodata
+### `intrinsic.reflect.typeinfo-rodata` — reflect's document carries fields and annotations
 - **Divergence**: Logos addition.
-- **Rule**: `reflect::<T>() -> WritStatic` is a compile-time request that registers T for reflection so a TypeInfo global is emitted; the expression resolves to the address of that emitted TypeInfo rodata.
+- **Rule**: `reflect::<T>() -> WritStatic` resolves to the static image of T's type document (ADR 0060 D1). A struct's document carries key 8 `fields`, each `{ 0 name, 1 and 2 its type's 128-bit uid, low and high half }` (a reference by uid, never a nested document, so a type that contains itself has a finite document), and key 9 `annotations`, each a string-keyed map `{"type": path, <field>: value, ..}`. Every field type's document joins the run-time registry (logos.lang.rtti), transitively, so `type_by_uid` answers a field's type. A metaprogram's `type_doc(h)` builds the same keys (D2).
 - **Source**: `src/compiler/sema_expr.cpp#L5781-L5784`
 
-### `intrinsic.reflect.writ-trait` — reflect on a writ trait registers a reflect request
+### `intrinsic.reflect.writ-trait` — reflect on a writ trait (removed)
 - **Divergence**: Logos addition (Writ reflection intrinsic).
-- **Rule**: `reflect::<Tr>()` where Tr names a writ trait (is_writ) registers a reflect request for `pkg::Tr` and evaluates to a `WritStatic` reflection of that trait/datatype.
+- **Rule**: Removed by ADR 0060 R6 S3: a trait is no type and has no type document; `reflect::<Tr>()` takes a type argument as `type_of` does (intrinsic.reflect.datatype).
 - **Source**: `src/compiler/sema_expr.cpp#L4851-L4876`
 
 ### `intrinsic.slice-from-raw.ptr-len` — slice_from_raw builds a slice fat pointer
@@ -1490,9 +1461,9 @@ Untagged divergence notes whose text marks a Logos-only capability (Writ fabric,
 - **Rule**: `type_hash::<T>()` requires one type argument and yields `u64`: a structural FNV-1a-64 hash of T's layout — primitives map to fixed codes; struct/tuple/array/ptr hash a tag plus the recursive hashes of constituents, with NO struct/field names. Two structurally identical layouts hash equal; generic instances hash through their substituted args (Foo&lt;i32&gt; != Foo&lt;u32&gt;).
 - **Source**: `src/compiler/sema_expr.cpp#L5073-L5087`
 
-### `intrinsic.type-of.type-struct` — type_of constructs a Type reflection struct
+### `intrinsic.type-of.type-struct` — type_of yields a view of T's type document
 - **Divergence**: Logos addition (type reflection).
-- **Rule**: `type_of::<T>()` requires exactly one type argument and yields a `Type` struct literal with fields {kind: u32 (from __type_kind_of__), name: &[u8] (from __type_name_of__), size: i64 (size_of T), align: i64 (align_of T), uid: u64 (type_uid of T)}. Each component is concretized at mono.
+- **Rule**: `type_of::<T>()` requires exactly one type argument and yields the `Type` value `__type_value_of__::<T>()`, a view of T's document (intrinsic.reflect.type-struct-shape); under a type parameter mono substitutes T, so each instance views its own document, the one `<type:T>` gives.
 - **Source**: `src/compiler/sema_expr.cpp#L5142-L5183`
 
 ### `intrinsic.type-refs-of.pack-array` — type_refs_of reflects a type pack
@@ -1612,7 +1583,7 @@ Untagged divergence notes whose text marks a Logos-only capability (Writ fabric,
 
 ### `layout.ref.zone-mut-fat-pair` — &mut T to a zone_mut type carries its allocator as a fat reference
 - **Divergence**: Logos addition: zone/allocator-carrying mutable reference, no Rust analogue.
-- **Rule**: A &mut T where T is a `#[zone_mut]` type has a 16-byte {data, zone=*mut Allocator} fat representation, returned by value like a slice fat pair; the allocator rides the &mut so grow-style methods reach it from &mut self.
+- **Rule**: A &mut T where T is a `#[zone_mut]` type has a 16-byte {data, zone=*mut WritZone} fat representation, returned by value like a slice fat pair; the allocator rides the &mut so grow-style methods reach it from &mut self.
 - **Source**: `src/compiler/mlir_gen_impl.hpp#L881-L883`
 
 ### `layout.zone-mut-ref.fat-data-zone` — &mut T of a #[zone_mut] type is a fat {data, zone} pair
@@ -1762,7 +1733,7 @@ Untagged divergence notes whose text marks a Logos-only capability (Writ fabric,
 
 ### `mono.intrinsic.has-trait-of` — has-trait-of recovers T from a reflected Type value then resolves the trait
 - **Divergence**: Logos reflection extension (Type-method form).
-- **Rule**: `__has_trait_of__(trait, t: Type)` recovers the concrete T from t's StructLit `uid` field (itself produced by a `__type_uid_of__` call), chasing VarRef aliases up to 8 hops via type_let_inits_ to locate the StructLit, and then performs the same impl-table recursion as __has_trait__ to yield lit_bool.
+- **Rule**: `__has_trait_of__(trait, t: Type)` recovers the concrete T from t's producer (a `__type_value_of__::<T>()` call, or a `__typelist_head__`/`__typelist_nth__` pack element), chasing VarRef aliases up to 8 hops via type_let_inits_, and then performs the same impl-table recursion as __has_trait__ to yield lit_bool.
 - **Source**: `src/compiler/mono_clone.cpp#L1585-L1616`
 
 ### `mono.intrinsic.is-same` — is-same compares two substituted types for equality
@@ -1775,9 +1746,9 @@ Untagged divergence notes whose text marks a Logos-only capability (Writ fabric,
 - **Rule**: `__type_hash_of__` is replaced by lit_int equal to compute_type_hash(T), a structural FNV-1a-64 hash of the substituted T that bears no struct/field names and recurses into field types (layout-stable identity).
 - **Source**: `src/compiler/mono_clone.cpp#L1438-L1449`
 
-### `mono.intrinsic.type-kind-of` — type-kind-of yields the kind discriminant of substituted T
+### `mono.intrinsic.type-kind-of` — type-kind-of: removed (ADR 0060 R6 S2)
 - **Divergence**: Logos reflection extension.
-- **Rule**: `__type_kind_of__` is replaced by lit_int equal to the LogosType::Kind discriminant of the concrete substituted first type-arg (0 if type_args is empty).
+- **Rule**: Removed by ADR 0060 R6 S2: a `Type`'s kind is its document's key 0 (intrinsic.reflect.type-struct-shape); no lowering emits `__type_kind_of__`.
 - **Source**: `src/compiler/mono_clone.cpp#L1419-L1427`
 
 ### `mono.intrinsic.type-kind-predicates` — Type-trait predicates evaluate on the substituted type's kind
@@ -1785,14 +1756,14 @@ Untagged divergence notes whose text marks a Logos-only capability (Writ fabric,
 - **Rule**: Each predicate yields lit_bool computed from the Kind of the concrete substituted first type-arg (Kind::Error if type_args is empty): __is_ptr__/__is_ref__/__is_mut_ref__/__is_struct__/__is_zoned__/__is_enum__/__is_tuple__/__is_slice__/__is_array__/__is_bool__ test an exact Kind match; __is_integer__ is true for {I8,I16,I24,I32,I56,I64,I128,U8,U16,U24,U32,U56,U64,U128}; __is_float__ for {F32,F64}; __is_signed__ for the I* subset; __is_unsigned__ for the U* subset; __is_primitive__ for Bool | floating | integer.
 - **Source**: `src/compiler/mono_clone.cpp#L1482-L1529`
 
-### `mono.intrinsic.type-name-of` — type-name-of yields the canonical type string of T
+### `mono.intrinsic.type-name-of` — type-name-of: removed (ADR 0060 R6 S2)
 - **Divergence**: Logos reflection extension.
-- **Rule**: `__type_name_of__` is replaced by lit_str equal to the canonical `type_str(T)` of the concrete substituted first type-arg (empty string if type_args is empty).
+- **Rule**: Removed by ADR 0060 R6 S2: a `Type`'s name is its document's key 2 (intrinsic.reflect.type-struct-shape); no lowering emits `__type_name_of__`.
 - **Source**: `src/compiler/mono_clone.cpp#L1450-L1457`
 
 ### `mono.intrinsic.type-uid-of` — type-uid-of yields the two 64-bit halves of the nominal type UID
 - **Divergence**: Logos reflection extension.
-- **Rule**: `__type_uid_of__` is replaced by lit_int equal to the low 64 bits of the nominal TypeUID = type_hash_64bit(type_hash_23(type_id_canon(T))) for concrete substituted T (0 if type_args is empty or T is null); the uid -&gt; T mapping is recorded (uid_to_type_) for later reification (e.g. quote_ty!). `__type_uid_hi_of__` yields the high 64 bits, type_hash_hi64(type_hash_23(type_id_canon(T))), computed from the same canonical-name hash input so the two halves agree.
+- **Rule**: `__type_uid_of__` is replaced by lit_int equal to the low 64 bits of the nominal TypeUID = type_hash_64bit(type_hash_23(type_id_canon(T))) for concrete substituted T (0 if type_args is empty or T is null). `__type_uid_hi_of__` yields the high 64 bits, type_hash_hi64(type_hash_23(type_id_canon(T))), computed from the same canonical-name hash input so the two halves agree.
 - **Source**: `src/compiler/mono_clone.cpp#L1458-L1481`
 
 ### `mono.intrinsic.wstatic-hash-of` — wstatic-hash-of yields the byte-hash of CFG
@@ -2032,7 +2003,7 @@ Untagged divergence notes whose text marks a Logos-only capability (Writ fabric,
 
 ## Unregistered — needs triage
 
-Untagged behavioral differences from Rust that are neither marked as additions nor tied to any `docs/DIVERGENCES.md` row. Per the register's rule, each must be triaged into a §A blessed row (with a tag) or a §B catch-up TODO — none may remain a silent divergence. Notable clusters: implicit integer widening, structural auto-`Copy`, free-fn signature overloading, `i64` where Rust uses `usize`, lifetimes not structurally tracked. 67 rule(s).
+Untagged behavioral differences from Rust that are neither marked as additions nor tied to any `docs/DIVERGENCES.md` row. Per the register's rule, each must be triaged into a §A blessed row (with a tag) or a §B catch-up TODO — none may remain a silent divergence. Notable clusters: implicit integer widening, structural auto-`Copy`, free-fn signature overloading, `i64` where Rust uses `usize`, lifetimes not structurally tracked. 64 rule(s).
 
 ### `borrow.closure.capture-by-ref-loan` — Non-move closure captures register field-path (RFC-2229) borrows
 - **Divergence**: RFC-2229 disjoint closure capture: field-path precision, but a whole-var SHARED capture is a liveness check only (not a recorded shared borrow) to avoid blocking sibling mutation
@@ -2101,11 +2072,6 @@ Untagged behavioral differences from Rust that are neither marked as additions n
 - **Divergence**: Rust additionally permits `.*` and `.N$` precision forms; Logos here requires a literal number after `.`.
 - **Rule**: A `.` in the format spec must be followed by an unsigned-integer precision; a `.` not followed by a digit is a compile error.
 - **Source**: `src/compiler/sema_fmt.cpp#L224-L235`
-
-### `expr.index.range-slice` — Range indexing produces a sub-slice
-- **Divergence**: Range-slicing relies on stdlib `slice_get_range`; open/inclusive ends are clamped to length rather than panicking on out-of-range as Rust does.
-- **Rule**: A range index `recv[lo..hi]`, `recv[lo..]`, `recv[..hi]`, `recv[..]`, or inclusive `recv[lo..=hi]` produces a sub-slice `&[T]` via `slice_get_range(recv, lo, hi)`. The receiver must be a slice, array (decayed to `&[T]` via addr-of + slice-coercion), or reference-to-slice; otherwise an error is reported. Missing `lo` defaults to 0; missing `hi` defaults to INT64_MAX (clamped to len); an inclusive upper bound is lowered as `hi+1`. Bounds are widened to i64. `slice_get_range` must be in scope (`use logos.lang.slice`).
-- **Source**: `src/compiler/sema_expr.cpp#L10328-L10389`
 
 ### `expr.comprehension.iterable-into-iterator` — A comprehension iterates as `for` does
 - **Divergence**: Logos-specific surface syntax; the iteration itself is Rust's `for`.
@@ -2207,19 +2173,14 @@ Untagged behavioral differences from Rust that are neither marked as additions n
 - **Rule**: A struct is `[pub] struct NAME [<type-params>] { fields... }`, or `[pub] struct NAME [<type-params>] ;` when field-less; each field is `[pub] NAME : TYPE [...]`. Inherent methods may be declared in the struct body, which is equivalent to a separate `impl NAME { ... }` block.
 - **Source**: `src/compiler/sema_render.cpp#L1140-L1150`, `src/compiler/sema_render.cpp#L1251-L1308`
 
-### `item.visibility.pub-module` — Visibility marker pub / pub(module)
-- **Divergence**: Logos uses `pub(module)` for module-linkage; Rust uses `pub(crate)`/path-restricted visibilities.
-- **Rule**: Item visibility is `pub` (fully exported) or `pub(IDENT)` where IDENT is a contextual keyword validated == "module" in sema, meaning module-linkage: visible to other packages of the SAME module but not exported to consumers.
-- **Source**: `tools/peg_gen_cpp/grammars/logos.peg#L1273-L1284`
+### `layout.dstref.fat-only-with-slice-tail` — Custom-DST reference is a 16-byte fat slot unless #[self_describing]
+- **Divergence**: Logos `#[self_describing]` custom DST: its reference is thin.
+- **Rule**: A custom-DST reference (`&Foo`, `&mut Foo`, `*const Foo`, `*mut Foo`, `Box<Foo>`, the `inner` of `Rc<Foo>`/`Arc<Foo>`/`Weak<Foo>`) is a 16-byte `{data, meta}` fat pointer, stored and copied as its pair wherever it is stored: `meta` is the tail length for a `[T]` tail and the vtable for a `dyn` tail, also through a nested struct (`Rc<S<dyn Tr>>`). `size_of::<Rc<dyn Tr>>()` is 16, as rustc. Only a `#[self_describing]` DST is physically thin (8-byte pointer; tail length recovered in-band).
+- **Source**: `MLIRGenImpl::ref_repr_of`, `MLIRGenImpl::fat_pair_value_`
 
-### `layout.dstref.fat-only-with-slice-tail` — Custom-DST reference is a 16-byte fat slot only with a literal slice tail
-- **Divergence**: Logos custom-DST representation split (slice-tail fat vs dyn-tail/self-describing thin).
-- **Rule**: A custom-DST reference (&Foo/&mut Foo where Foo has a tail) is a 16-byte {data,len} fat pointer ONLY when the pointee has a literal `[T]` slice tail (len carried inline) and is not #[self_describing]. A `dyn`-tail DST ref or a #[self_describing] DST is physically THIN (8-byte pointer; tail length recovered in-band, e.g. sizeof(Rc&lt;dyn&gt;)==8) and is not copied as a 16-byte fat slot.
-- **Source**: `src/compiler/mlir_gen_stmt.cpp#L1330-L1351`
-
-### `layout.enum.niche-nullptr-nonnull-wrapper` — Null-pointer niche for #[non_null] 8-byte wrapper
+### `layout.enum.niche-nullptr-nonnull-wrapper` — Null-pointer niche for a #[non_null] pointer wrapper
 - **Divergence**: Logos `#[non_null]` attribute exposes Rust's NonNull niche to user wrapper types.
-- **Rule**: The null-pointer niche also applies when the single-field variant's field is a `#[non_null]` struct that is exactly an 8-byte pointer wrapper (Box/Rc/Arc-shape), whose invariant guarantees offset-0 is non-zero.
+- **Rule**: The null-pointer niche also applies when the single-field variant's field is a `#[non_null]` struct that is a thin (8-byte) or fat (16-byte: `Rc<dyn Tr>`, `Weak<dyn Tr>`) pointer wrapper (Box/Rc/Arc/Weak/NonNull shape), whose invariant guarantees offset-0 is non-zero.
 - **Source**: `src/compiler/mlir_gen_types.cpp#L769-L795`
 
 ### `layout.union.max-of-fields` — Union layout is max-size at max-alignment
@@ -2267,29 +2228,9 @@ Untagged behavioral differences from Rust that are neither marked as additions n
 - **Rule**: In a USE_VARIANTS group `use pkg.X.{...};`, the bracketed target `X` is classified by its first character: lowercase-leading `X` is treated as a grouped sub-package import (each member becomes `pkg.X.<member>`); uppercase-leading `X` is treated as an enum-variant import, importing the enclosing package `pkg` as a wildcard so the type is in scope. This relies on the convention that enum/type names are capitalized.
 - **Source**: `src/compiler/module_loader.cpp#L167-L204`
 
-### `module.visibility.pub-marker-only-module` — Restricted-visibility markers: pub(module) and Rust's forms
-- **Divergence**: Logos has no module tree (A9): Rust's `pub(super)` / `pub(self)` / `pub(in path)` widen to the module; `pub(crate)` is the module's linkage.
-- **Rule**: `pub(W)` is accepted for W = `module`, `crate`, `super`, `self` or `in path`, all module-linkage; any other word is rejected ("unsupported visibility `pub(W)` — …").
-- **Source**: `SemaChecker::read_module_vis`
-
-### `pat.bytes.scrutinee-must-be-u8-array` — Byte-string pattern requires `[u8; N]` scrutinee
-- **Divergence**: Rust permits byte-string patterns against `&[u8]`/`&[u8; N]`; Logos requires fixed `[u8; N]` and rejects dynamic slices.
-- **Rule**: A byte-string pattern requires the scrutinee (after peeling a single `&`/`&mut` reference) to be a fixed-size array `[u8; N]`; otherwise it is an error. Dynamic `&[u8]` slice scrutinees are not supported.
-- **Source**: `src/compiler/sema_stmt.cpp#L4025-L4050`
-
-### `pat.float.literal-rejected` — Float-literal patterns are rejected
-- **Divergence**: Rust deprecated-but-still-accepts float patterns; Logos hard-rejects them.
-- **Rule**: A float-literal pattern is parsed but rejected as unsupported (IEEE-equality pattern semantics undecided).
-- **Source**: `src/compiler/sema_stmt.cpp#L4286-L4294`
-
-### `pat.lit.float-rejected` — Float-literal pattern rejected
-- **Divergence**: Rust deprecated float patterns; Logos rejects them outright.
-- **Rule**: A float-literal pattern parses but is rejected by sema with a diagnostic: float equality matching in patterns is deliberately not supported (IEEE equality semantics undefined).
-- **Source**: `tools/peg_gen_cpp/grammars/logos.peg#L2195-L2199`, `tools/peg_gen_cpp/grammars/logos.peg#L2255-L2259`
-
 ### `pat.range.scrutinee-integer` — Range pattern requires integer scrutinee
 - **Divergence**: Logos char ranges are handled separately (PAT_CHAR_RANGE); PAT_RANGE is integer-only.
-- **Rule**: A range pattern requires an integer scrutinee type; a non-integer, non-error scrutinee is an error. A `never` scrutinee is exempted from this check.
+- **Rule**: An integer range pattern requires an integer scrutinee type (a float range: `pat.float.literal-and-range`); a non-integer, non-error scrutinee is an error. A `never` scrutinee is exempted from this check.
 - **Source**: `src/compiler/sema_stmt.cpp#L4685-L4689`
 
 ### `region.impl.trait-arg-lifetime-erased` — Lifetime arguments at trait-argument position are not tracked for trait dispatch
@@ -2307,14 +2248,9 @@ Untagged behavioral differences from Rust that are neither marked as additions n
 - **Rule**: On assignment to an integer variable, a non-literal non-enum integer RHS of a narrower integer kind that can widen safely to the LHS kind is implicitly widened.
 - **Source**: `src/compiler/sema_stmt.cpp#L2647-L2653`
 
-### `trait.bound.hrtb-erased` — HRTB binder is parsed and semantically discarded
-- **Divergence**: Rust's HRTB binder affects variance/soundness checking; Logos parses the syntax for source compatibility but erases it semantically (no lifetime-parametric trait-bound checking) — no existing DIVERGENCES.md tag covers this; noted here as a one-line divergence.
-- **Rule**: `for<'a, 'b, ...> Trait<...>` (HRTB) is accepted as a bound prefix on every trait_bound alternative, but Logos does not track lifetimes structurally: the binder is parsed into a disposable head and dropped, so `for<'a> Fn(&'a T)` is semantically identical to `Fn(&T)`.
-- **Source**: `tools/peg_gen_cpp/grammars/logos.peg#L3137-L3150`, `tools/peg_gen_cpp/grammars/logos.peg#L3157-L3168`
-
-### `trait.impl.foreign-private-trait-error` — impl of a foreign private trait is an error
+### `trait.impl.foreign-private-trait-error` — a trait named where it is not accessible is an error
 - **Divergence**: Note: §4 module/package visibility model; trait must be pub-accessible to be implemented across package boundaries.
-- **Rule**: In `impl Trait for T`, if `Trait` resolves to a trait that is not accessible from the impl site (not pub, or module-only and outside its module), the impl is rejected (privacy error). The check fires at the impl site that introduces the foreign trait name.
+- **Rule**: A trait is checked with `is_accessible_from` wherever it is named (ADR 0054 D3): an impl header, a bound, `dyn Trait`, `impl Trait` and the trait of a qualified call `<T as Tr>::m` naming an inaccessible trait report "'Tr' is private to package 'p'"; a method call finds no method of an inaccessible trait (rustc E0599).
 - **Source**: `src/compiler/sema_collect.cpp#L2685-L2699`
 
 ### `trait.impl.target-ref` — impl for reference types
@@ -2508,8 +2444,8 @@ Rules whose `divergence` field carries a Rust-conformance or spec-citation note 
 
 ### `mono.subst.closure-substitution` — Closure substitution rewrites param/return/capture types
 - **Divergence**: RFC-2229 disjoint-closure-capture metadata preserved through mono
-- **Rule**: Substituting a closure applies the type substitution to each parameter type, the return type, and each capture type, while preserving the closure id, move-ness, fn-pointer-ness, escape (heap-env) flag, capture names, per-capture mutability flags, per-capture field paths (RFC-2229), and per-capture narrow field types (also substituted).
-- **Source**: `src/compiler/mono_clone.cpp#L4236-L4269`
+- **Rule**: Substituting a closure applies the type substitution to each parameter type, the return type, each capture type and the parent's type arguments the closure type carries (so each instance of a generic parent has its own closure type), while preserving the closure id and def-path, move-ness, fn-pointer-ness, capture names, per-capture modes, per-capture places (RFC-2229), and per-capture place types (also substituted).
+- **Source**: `Mono::subst_expr` (the ClosureBox arm), `Mono::subst_type` (`src/compiler/mono_subst.cpp`)
 
 ### `pat.bind.default-binding-mode-struct` — Default binding modes for struct shorthand fields under a reference scrutinee
 - **Divergence**: RFC 2005 default binding modes (Rust-conformant intent).

@@ -1,0 +1,3 @@
+// Control for ADR 0055 R5b step 3: `&str` is not `&[u8]` (its unit is a byte, its identity is its own). rustc 1.98.1: E0308.
+package str_not_bytes_fail;
+fn main() { let b: &[u8] = "abc"; let _n = b.len(); }

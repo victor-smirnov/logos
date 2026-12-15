@@ -8,7 +8,7 @@ struct FixedGreeter<'a> { s: &'a i64 }
 impl Greeter0 for FixedGreeter<'_> { fn greet(&self) -> i64 { return *self.s; } }
 struct Greetings { v: Vec<i64> }
 impl Greetings {
-  fn get(&self, i: i64) -> Box<dyn Greeter0> { return Box::new(FixedGreeter { s: &self.v[i] }); }
+  fn get(&self, i: i64) -> Box<dyn Greeter0> { return Box::new(FixedGreeter { s: &self.v[i as usize] }); }
 }
 fn main() -> i32 {
   let mut vv: Vec<i64> = Vec::new();

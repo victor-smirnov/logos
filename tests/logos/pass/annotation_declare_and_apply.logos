@@ -5,8 +5,8 @@ package annotation_declare_and_apply;
 
 #[annotation]
 #[datatype] struct Deprecated {
-    msg: str,
-    since: str,
+    msg: &'static str,
+    since: &'static str,
 }
 
 #[annotation]

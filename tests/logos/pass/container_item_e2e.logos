@@ -22,14 +22,14 @@ pub struct VecCtr<T> { buf: Vec<T> }
 
 impl<T> VecCtr<T> {
     pub static fn new() -> VecCtr<T> {
-        return VecCtr { buf: vec_new::<T>() };
+        return VecCtr { buf: Vec::<T>::new() };
     }
-    pub fn count(self: &VecCtr<T>) -> i64 { return self.buf.len(); }
+    pub fn count(self: &VecCtr<T>) -> i64 { return self.buf.len() as i64; }
     // Bitwise-copy read (Vec::get's own mechanics) so the backing stays
     // UNBOUNDED — the canonical `container Vector<T> for VecCtr<T>` surface
     // is exercised verbatim; a bounded backing is the conuco fixture's job.
     pub fn get(self: &VecCtr<T>, i: i64) -> T {
-        unsafe { let p: *const T = self.buf.at_const(i); return logos.lang.ptr::read(p); }
+        unsafe { let p: *const T = self.buf.at_const(i as usize); return logos.lang.ptr::read(p); }
     }
     pub fn push(self: &mut VecCtr<T>, v: T) { self.buf.push(v); }
 }
@@ -69,25 +69,25 @@ pub deem tail<V>(v: Vector<V>) {
 
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let snap: Arc<dyn Snapshot> = store_fork_arc(&mut store);
-    let mut c = create_ctr::<typeof(Vector::<u64>)>(&snap, 1u64);
-    c.append(5u64);
-    c.append(25u64);
-    c.append(7u64);
-    c.append(42u64);
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut c = create_ctr::<typeof(Vector::<u64>)>(&snap, 1u64).unwrap();
+    c.append(5u64).unwrap();
+    c.append(25u64).unwrap();
+    c.append(7u64).unwrap();
+    c.append(42u64).unwrap();
     let rows: Vec<(i64, u64)> = match big(&c)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
-    if rows.len() != 2i64 { return 2i32; }
+    if rows.len() != 2 { return 2i32; }
     // Set semantics — assert membership, not order.
     let mut seen25: bool = false;
     let mut seen42: bool = false;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < rows.len() {
         let r: (i64, u64) = rows.get(i);
         if r.0 == 1i64 && r.1 == 25u64 { seen25 = true; }
         else if r.0 == 3i64 && r.1 == 42u64 { seen42 = true; }
         else { return 3i32; }
-        i = i + 1i64;
+        i = i + 1;
     }
     if !seen25 { return 4i32; }
     if !seen42 { return 5i32; }
@@ -96,8 +96,8 @@ fn main() -> i32 {
     // position 2, in position order (a vector HAS one, so order is asserted).
     let t: Vec<(i64, u64)> = match tail(&c)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 6i32; } };
-    if t.len() != 2i64 { return 7i32; }
-    if t.get(0i64).0 != 2i64 || t.get(0i64).1 != 7u64  { return 8i32; }
-    if t.get(1i64).0 != 3i64 || t.get(1i64).1 != 42u64 { return 9i32; }
+    if t.len() != 2 { return 7i32; }
+    if t.get(0).0 != 2i64 || t.get(0).1 != 7u64  { return 8i32; }
+    if t.get(1).0 != 3i64 || t.get(1).1 != 42u64 { return 9i32; }
     return 0i32;
 }

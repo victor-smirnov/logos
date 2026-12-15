@@ -10,11 +10,11 @@ use logos.lang.ops;
 struct Grid { data: [i64; 4] }
 impl Index<i64> for Grid {
     type Output = i64;
-    fn index(self: &Self, i: i64) -> &i64 { return &self.data[i]; }
+    fn index(self: &Self, i: i64) -> &i64 { return &self.data[i as usize]; }
 }
 fn main() -> i32 {
     let g = Grid { data: [5i64, 6i64, 7i64, 8i64] };
-    if g[0i64] != 5i64 { return 1i32; }
-    if g[3i64] != 8i64 { return 2i32; }
+    if g[0] != 5i64 { return 1i32; }
+    if g[3] != 8i64 { return 2i32; }
     return 0i32;
 }

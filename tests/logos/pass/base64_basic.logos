@@ -72,11 +72,11 @@ fn main() -> i32 {
 
         let mut back: String = String::new();
         let n: i64 = base64_decode(enc.as_ptr(), enc.len(), &mut back);
-        if n != src.len() { return 12; }
-        let mut j: i64 = 0 as i64;
+        if n != src.len() as i64 { return 12; }
+        let mut j: usize = 0;
         while j < src.len() {
             if back.as_ptr()[j] != src.as_ptr()[j] { return 13; }
-            j = j + 1 as i64;
+            j = j + 1;
         }
     }
 

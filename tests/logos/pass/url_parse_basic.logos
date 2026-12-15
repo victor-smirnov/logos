@@ -14,7 +14,7 @@ fn main() -> i32 {
             if !u.host.eq_str("example.com")   { return 2; }
             if u.port != 0 - 1                 { return 3; }
             if !u.path.eq_str("/")             { return 4; }
-            if u.query.len() != 0 as i64       { return 5; }
+            if u.query.len() != 0       { return 5; }
         }
         Option::None => { return 100; }
     }

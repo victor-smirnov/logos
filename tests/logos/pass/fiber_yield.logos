@@ -29,7 +29,7 @@ fn fiber_body(arg: i64) {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let sc: *mut Scheduler = sched_new();
     sched_set_current(sc);
 
@@ -61,4 +61,4 @@ unsafe fn main() -> i32 {
     if s2.seq != 22 { return 4; }  // fiber2 saw itself: 2 then 2
 
     return 42;
-}
+} }

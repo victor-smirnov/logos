@@ -1,0 +1,35 @@
+Vec:
+  lir leaf: cow 4096 split=fast slots=val:fse kernel=fse8 cmp=none insert=generic
+  lir branch: cow 2048 split=fast slots=count:fse,child:child kernel=fse8,child cmp=none insert=generic
+Ledger:
+  lir leaf: cow 4096 split=fast slots=key:fse,val:fse kernel=fse8o,fse8 cmp=u64 insert=fse2
+  lir branch: cow 2048 split=fast slots=key:fse,count:fse,child:child kernel=fse8o,fse8,child cmp=u64 insert=generic
+Notes:
+  lir leaf: cow 4096 split=volume slots=key:fse,val:vle kernel=fse8o,vle cmp=i64 insert=generic frame_guard
+  lir branch: cow 2048 split=fast slots=key:fse,count:fse,child:child kernel=fse8o,fse8,child cmp=i64 insert=generic
+Set:
+  lir leaf: plain 4096 split=volume_cols slots=key:fse kernel=fse8o cmp=i64 insert=fse1
+  lir branch: plain 2048 split=fast slots=key:fse,count:fse,child:child kernel=fse8o,fse8,child cmp=i64 insert=generic
+Names:
+  lir leaf: cow 4096 split=volume slots=key:vle,val:fse kernel=vle,fse8 cmp=bytes insert=generic
+  lir branch: cow 2048 split=fast slots=key:vle,count:fse,child:child kernel=vle,fse8,child cmp=bytes insert=generic
+Node:
+  lir leaf: plain 4096 split=volume slots=key:fse,val:vle kernel=fse8o,vle cmp=u64 insert=generic
+Branch:
+  lir branch: plain 2048 split=fast slots=key:fse,count:fse,child:child kernel=fse8o,fse8,child cmp=u64 insert=generic
+Offsets:
+  lir family: btfl key_code=sum64
+  lir leaf: cow 4096 split=btfl slots=key:fse,val:vle,structure:ssrle kernel=fse8o,vle,ssrle2 cmp=u64 insert=generic
+  lir branch: cow 2048 split=btfl
+Top:
+  lir family: btfl key_code=fse64
+  lir leaf: cow 4096 split=btfl slots=key:fse,val:vle,structure:ssrle kernel=fse8o,vle,ssrle2 cmp=u64 insert=generic
+  lir branch: cow 2048 split=btfl
+Rows:
+  lir family: btfl key_code=vle
+  lir leaf: cow 4096 split=btfl slots=key:vle,val:vle,structure:ssrle kernel=vle,vle,ssrle2 cmp=bytes insert=generic
+  lir branch: cow 2048 split=btfl
+Tags:
+  lir family: btfl key_code=fse64
+  lir leaf: cow 4096 split=btfl slots=key:fse,val:fse,structure:ssrle kernel=fse8o,fse8,ssrle2 cmp=u64 insert=generic
+  lir branch: cow 2048 split=btfl

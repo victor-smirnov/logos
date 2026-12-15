@@ -23,15 +23,15 @@ fn test_iterator_len() {
     let v: [i32; 11] = [0i32, 1i32, 2i32, 3i32, 4i32, 5i32, 6i32, 7i32, 8i32, 9i32, 10i32];
     unsafe {
         // Full iter count.
-        assert_eq!(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&v)).count(), 11i64);
+        assert_eq!(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&v)).count(), 11);
         // Prefix-of-4 count.
-        let n4: i64 = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&v)), 4i64, 0i32).count();
-        assert_eq!(n4, 4i64);
+        let n4: usize = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&v)), 4, 0i32).count();
+        assert_eq!(n4, 4);
         // Prefix-of-10 count.
-        let n10: i64 = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&v)), 10i64, 0i32).count();
-        assert_eq!(n10, 10i64);
+        let n10: usize = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&v)), 10, 0i32).count();
+        assert_eq!(n10, 10);
         // Empty count.
-        let n0: i64 = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&v)), 0i64, 0i32).count();
-        assert_eq!(n0, 0i64);
+        let n0: usize = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&v)), 0, 0i32).count();
+        assert_eq!(n0, 0);
     }
 }

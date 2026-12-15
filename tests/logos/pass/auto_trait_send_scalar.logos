@@ -9,9 +9,9 @@ fn accept<T: Send>(x: T) -> i32 {
     return 1;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: i32 = accept::<i32>(10);
     let b: i32 = accept::<bool>(true);
     let c: i32 = accept::<f64>(3.14);
     return (a + b + c) * 14;
-}
+} }

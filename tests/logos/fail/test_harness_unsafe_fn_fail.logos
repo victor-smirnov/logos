@@ -1,0 +1,4 @@
+// Under --test, an unsafe #[test] fn is refused (rustc: unsafe functions cannot be used for tests).
+package test_harness_unsafe_fn_fail;
+#[test]
+unsafe fn t_unsafe() { }

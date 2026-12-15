@@ -1,0 +1,376 @@
+// logos.mem.writ.order — the total order over Writ values (ADR 0048 R5a)
+//
+// Classes, in order: null < bool < number < string < array < other.
+//   bool: false < true.
+//   number: by exact value across i8..i64, u8..u64, decimal, f32 and f64. A
+//     finite number is a rational ±N/D, D = 1, 10^s or 2^k; two numbers of
+//     different classes compare as N1·D2 against N2·D1. Floats are data
+//     (FP-as-data): −0.0 == +0.0, every NaN equal to every other and after
+//     all other numbers, −inf before and +inf after every finite number.
+//     Equal values of different classes order int < decimal < float, so the
+//     order agrees with writ_equal: integers of any width are equal by value,
+//     an integer never equals a float. (writ_equal follows IEEE for NaN; this
+//     order does not.)
+//   string: bytewise, a proper prefix first.
+//   array: lexicographic by element under this same order, a proper prefix
+//     first. The view points at the array object (a WArray<WAny>, live or in
+//     a tagless run); elements are read in place. A map or other unordered
+//     object inside an array key panics: maps are never keys (OQ15).
+//   other: by tag, then bytewise.
+
+package logos.mem.writ.order;
+
+use logos.lang.cmp;
+use logos.lang.writ.dview;
+use logos.lang.writ.anyval;
+use logos.lang.writ.array;
+use logos.lang.writ.wstring;
+use logos.mem.collections.vec;
+
+const CL_NULL: i32 = 0;
+const CL_BOOL: i32 = 1;
+const CL_NUM:  i32 = 2;
+const CL_STR:  i32 = 3;
+const CL_ARR:  i32 = 4;
+const CL_OTHER: i32 = 5;
+
+// Number kinds, in their tie order.
+const NK_INT: i32 = 0;
+const NK_DEC: i32 = 1;
+const NK_FLT: i32 = 2;
+
+// A number: sign (-1, 0, +1), kind, special (0 finite, 1 infinite, 2 NaN),
+// magnitude N and denominator 10^p10 · 2^p2 (with p2 ≥ 0) or N · 2^up2.
+struct Num {
+    sign: i32,
+    kind: i32,
+    special: i32,
+    n: u64,
+    p10: u64,
+    p2: u64,
+    up2: u64,
+}
+
+unsafe fn byte_at(p: *const u8, i: u64) -> u8 {
+    return *(((p as i64) + (i as i64)) as *const u8);
+}
+
+unsafe fn load_le(p: *const u8, n: u64) -> u64 {
+    let mut v: u64 = 0u64;
+    let mut i: u64 = 0u64;
+    while i < n && i < 8u64 {
+        v = v | ((byte_at(p, i) as u64) << (i * 8u64));
+        i = i + 1u64;
+    }
+    return v;
+}
+
+fn is_int_code(c: u64) -> bool {
+    return c == WA_I56 as u64 || c == WT_I8 as u64 || c == WT_U8 as u64 || c == WT_I16 as u64
+        || c == WT_I24 as u64 || c == WT_U16 as u64 || c == WT_U24 as u64
+        || c == W_I64 || c == W_U64;
+}
+
+fn is_signed_code(c: u64) -> bool {
+    return c == WA_I56 as u64 || c == WT_I8 as u64 || c == WT_I16 as u64 || c == WT_I24 as u64
+        || c == W_I64;
+}
+
+fn class_of(v: &DView) -> i32 {
+    let t: u64 = v.type_code();
+    if dv_space(t) != DV_SPACE_WRIT { return CL_OTHER; }
+    let c: u64 = dv_code(t);
+    if c == 0u64 { return CL_NULL; }
+    if c == WA_BOOL as u64 { return CL_BOOL; }
+    if is_int_code(c) || c == W_F32 || c == W_F64 || c == W_DECIMAL { return CL_NUM; }
+    if c == W_STRING { return CL_STR; }
+    if c == W_ARRAY { return CL_ARR; }
+    return CL_OTHER;
+}
+
+fn num_new(sign: i32, kind: i32, special: i32, n: u64) -> Num {
+    return Num { sign: sign, kind: kind, special: special, n: n, p10: 0u64, p2: 0u64, up2: 0u64 };
+}
+
+// A float from its bits: e = biased exponent, m = fraction bits.
+fn float_num(neg: bool, e: u64, m: u64, ebits: u64, mbits: u64) -> Num {
+    let emax: u64 = (1u64 << ebits) - 1u64;
+    let bias: u64 = (1u64 << (ebits - 1u64)) - 1u64;
+    let s: i32 = if neg { -1 } else { 1 };
+    if e == emax {
+        if m != 0u64 { return num_new(1, NK_FLT, 2, 0u64); }
+        return num_new(s, NK_FLT, 1, 0u64);
+    }
+    if e == 0u64 && m == 0u64 { return num_new(0, NK_FLT, 0, 0u64); }
+    // value = mant · 2^(ex), mant = m (subnormal) or m | 2^mbits
+    let mant: u64 = if e == 0u64 { m } else { m | (1u64 << mbits) };
+    let eu: u64 = if e == 0u64 { 1u64 } else { e };
+    let mut r: Num = num_new(s, NK_FLT, 0, mant);
+    if eu >= bias + mbits { r.up2 = eu - bias - mbits; } else { r.p2 = bias + mbits - eu; }
+    return r;
+}
+
+unsafe fn num_of(v: &DView) -> Num {
+    let c: u64 = dv_code(v.type_code());
+    let p: *const u8 = v.obj_ptr();
+    let len: u64 = v.obj_len();
+    if is_int_code(c) {
+        let raw: u64 = load_le(p, len);
+        if is_signed_code(c) && len > 0u64 && len < 8u64 {
+            let sh: u64 = 64u64 - len * 8u64;
+            let x: i64 = ((raw << sh) as i64) >> (sh as i64);
+            return int_num(x < 0i64, if x < 0i64 { 0u64.wrapping_sub(x as u64) } else { x as u64 });
+        }
+        if is_signed_code(c) {
+            let x: i64 = raw as i64;
+            return int_num(x < 0i64, if x < 0i64 { 0u64.wrapping_sub(raw) } else { raw });
+        }
+        return int_num(false, raw);
+    }
+    if c == W_F64 {
+        let b: u64 = load_le(p, 8u64);
+        return float_num((b >> 63u64) != 0u64, (b >> 52u64) & 0x7FFu64, b & 0xFFFFFFFFFFFFFu64, 11u64, 52u64);
+    }
+    if c == W_F32 {
+        let b: u64 = load_le(p, 4u64);
+        return float_num((b >> 31u64) != 0u64, (b >> 23u64) & 0xFFu64, b & 0x7FFFFFu64, 8u64, 23u64);
+    }
+    // W_DECIMAL: the WDecimal object, spec (scale bits 0..11, sign bit 31) then coeff.
+    let spec: u64 = load_le(p, 4u64);
+    let coeff: u64 = load_le(((p as i64) + 8i64) as *const u8, 8u64);
+    if coeff == 0u64 { return num_new(0, NK_DEC, 0, 0u64); }
+    let mut r: Num = num_new(if (spec & 0x80000000u64) != 0u64 { -1 } else { 1 }, NK_DEC, 0, coeff);
+    r.p10 = spec & 0xFFFu64;
+    return r;
+}
+
+fn int_num(neg: bool, mag: u64) -> Num {
+    if mag == 0u64 { return num_new(0, NK_INT, 0, 0u64); }
+    return num_new(if neg { -1 } else { 1 }, NK_INT, 0, mag);
+}
+
+// ── magnitudes as little-endian u64 limbs ────────────────────────────────────
+
+fn big_of(x: u64) -> Vec<u64> {
+    let mut v: Vec<u64> = Vec::<u64>::new();
+    v.push(x);
+    return v;
+}
+
+// a ·= m, m < 2^32.
+fn big_mul_small(a: &mut Vec<u64>, m: u64) {
+    let mut carry: u64 = 0u64;
+    let mut i: usize = 0;
+    while i < a.len() {
+        let x: u64 = a.get(i);
+        let lo: u64 = (x & 0xFFFFFFFFu64) * m + (carry & 0xFFFFFFFFu64);
+        let hi: u64 = (x >> 32u64) * m + (carry >> 32u64) + (lo >> 32u64);
+        a.set(i, (lo & 0xFFFFFFFFu64) | (hi << 32u64));
+        carry = hi >> 32u64;
+        i = i + 1;
+    }
+    if carry != 0u64 { a.push(carry); }
+}
+
+fn big_mul_pow10(a: &mut Vec<u64>, p: u64) {
+    let mut k: u64 = p;
+    while k >= 9u64 { big_mul_small(a, 1000000000u64); k = k - 9u64; }
+    let mut m: u64 = 1u64;
+    while k > 0u64 { m = m * 10u64; k = k - 1u64; }
+    if m > 1u64 { big_mul_small(a, m); }
+}
+
+fn big_shl(a: &mut Vec<u64>, k: u64) {
+    let mut w: u64 = k / 64u64;
+    while w > 0u64 { a.insert(0, 0u64); w = w - 1u64; }
+    let b: u64 = k % 64u64;
+    if b == 0u64 { return; }
+    let mut carry: u64 = 0u64;
+    let mut i: usize = 0;
+    while i < a.len() {
+        let x: u64 = a.get(i);
+        a.set(i, (x << b) | carry);
+        carry = x >> (64u64 - b);
+        i = i + 1;
+    }
+    if carry != 0u64 { a.push(carry); }
+}
+
+fn big_cmp(a: &Vec<u64>, b: &Vec<u64>) -> i32 {
+    let mut la: usize = a.len();
+    while la > 0 && a.get(la - 1) == 0u64 { la = la - 1; }
+    let mut lb: usize = b.len();
+    while lb > 0 && b.get(lb - 1) == 0u64 { lb = lb - 1; }
+    if la != lb { return if la < lb { -1 } else { 1 }; }
+    let mut i: usize = la;
+    while i > 0 {
+        let x: u64 = a.get(i - 1);
+        let y: u64 = b.get(i - 1);
+        if x != y { return if x < y { -1 } else { 1 }; }
+        i = i - 1;
+    }
+    return 0;
+}
+
+// |a| against |b| for two finite non-zero numbers: Na·Db against Nb·Da.
+fn mag_cmp(a: &Num, b: &Num) -> i32 {
+    if a.p10 == b.p10 && a.p2 == b.p2 && a.up2 == b.up2 {
+        if a.n == b.n { return 0; }
+        return if a.n < b.n { -1 } else { 1 };
+    }
+    let mut x: Vec<u64> = big_of(a.n);
+    big_shl(&mut x, a.up2 + b.p2);
+    big_mul_pow10(&mut x, b.p10);
+    let mut y: Vec<u64> = big_of(b.n);
+    big_shl(&mut y, b.up2 + a.p2);
+    big_mul_pow10(&mut y, a.p10);
+    return big_cmp(&x, &y);
+}
+
+fn num_cmp(a: &Num, b: &Num) -> i32 {
+    // NaN after everything; NaNs equal.
+    if a.special == 2 || b.special == 2 {
+        if a.special == 2 && b.special == 2 { return 0; }
+        return if a.special == 2 { 1 } else { -1 };
+    }
+    let mut r: i32 = 0;
+    if a.sign != b.sign {
+        r = if a.sign < b.sign { -1 } else { 1 };
+    } else if a.sign != 0 {
+        let m: i32 = if a.special == 1 || b.special == 1 {
+            if a.special == b.special { 0 } else if a.special == 1 { 1 } else { -1 }
+        } else { mag_cmp(a, b) };
+        r = if a.sign < 0 { 0 - m } else { m };
+    }
+    if r != 0 { return r; }
+    if a.kind != b.kind { return if a.kind < b.kind { -1 } else { 1 }; }
+    return 0;
+}
+
+unsafe fn bytes_cmp(a: &DView, b: &DView) -> i32 {
+    let la: u64 = a.obj_len();
+    let lb: u64 = b.obj_len();
+    let n: u64 = if la < lb { la } else { lb };
+    let mut i: u64 = 0u64;
+    while i < n {
+        let x: u8 = byte_at(a.obj_ptr(), i);
+        let y: u8 = byte_at(b.obj_ptr(), i);
+        if x != y { return if x < y { -1 } else { 1 }; }
+        i = i + 1u64;
+    }
+    if la != lb { return if la < lb { -1 } else { 1 }; }
+    return 0;
+}
+
+// ── arrays: lexicographic by element ────────────────────────────────────────
+
+// The object byte length of a boxed scalar element (the run keeps inner tags).
+fn boxed_len(tc: u64) -> u64 {
+    if tc == W_F32 { return 4u64; }
+    if tc == W_DECIMAL { return 16u64; }
+    return 8u64;
+}
+
+fn any_class(e: WAny) -> i32 {
+    if e.is_null() { return CL_NULL; }
+    let tc: u64 = e.type_code();
+    if tc == WA_BOOL as u64 { return CL_BOOL; }
+    if is_int_code(tc) || tc == W_F32 || tc == W_F64 || tc == W_DECIMAL { return CL_NUM; }
+    if tc == W_STRING { return CL_STR; }
+    if tc == W_ARRAY { return CL_ARR; }
+    return CL_OTHER;
+}
+
+unsafe fn any_num(e: WAny) -> Num {
+    if e.is_pod() {
+        let x: i64 = e.as_i56();
+        return int_num(x < 0i64, if x < 0i64 { 0u64.wrapping_sub(x as u64) } else { x as u64 });
+    }
+    let tc: u64 = e.type_code();
+    return num_of(&DView::from_parts(e.resolve(), boxed_len(tc), tc, 0u64));
+}
+
+unsafe fn any_order(a: WAny, b: WAny) -> i32 {
+    let ca: i32 = any_class(a);
+    let cb: i32 = any_class(b);
+    if ca != cb { return if ca < cb { -1 } else { 1 }; }
+    if ca == CL_NULL { return 0; }
+    if ca == CL_BOOL {
+        let x: bool = a.as_bool();
+        let y: bool = b.as_bool();
+        if x == y { return 0; }
+        return if y { -1 } else { 1 };
+    }
+    if ca == CL_NUM { return num_cmp(&any_num(a), &any_num(b)); }
+    if ca == CL_STR {
+        let sa: DView = DView::from_str(a.as_wstr());
+        let sb: DView = DView::from_str(b.as_wstr());
+        return bytes_cmp(&sa, &sb);
+    }
+    if ca == CL_ARR { return array_cmp(a.resolve() as *const WArray<WAny>, b.resolve() as *const WArray<WAny>); }
+    panic("writ order: an array key holds a map or another unordered object (ADR 0048 OQ15: maps are never keys)");
+}
+
+unsafe fn array_cmp(a: *const WArray<WAny>, b: *const WArray<WAny>) -> i32 {
+    let la: i64 = (*a).len();
+    let lb: i64 = (*b).len();
+    let n: i64 = if la < lb { la } else { lb };
+    let mut i: i64 = 0i64;
+    while i < n {
+        let r: i32 = any_order((*a).get(i), (*b).get(i));
+        if r != 0 { return r; }
+        i = i + 1i64;
+    }
+    if la != lb { return if la < lb { -1 } else { 1 }; }
+    return 0;
+}
+
+/// The Writ order of two values of the number class (ints, decimals, floats): −1, 0
+/// or 1 by exact value, equal values of different classes ordered int < decimal < float.
+/// `mem.writ.equal` asks it for decimals, so 1.0 and 1.00 are one value.
+pub fn writ_num_order(a: WAny, b: WAny) -> i32 { return unsafe { num_cmp(&any_num(a), &any_num(b)) }; }
+
+/// The Writ order of two values: −1, 0 or 1, the order `writ_order` gives their views.
+/// Panics on a map or another unordered object (ADR 0048 OQ15: maps are never keys).
+pub fn writ_value_order(a: WAny, b: WAny) -> i32 { return unsafe { any_order(a, b) }; }
+
+/// The Writ order of two views: −1, 0 or 1. Total; see the module header.
+pub fn writ_order(a: &DView, b: &DView) -> i32 {
+    let ca: i32 = class_of(a);
+    let cb: i32 = class_of(b);
+    if ca != cb { return if ca < cb { -1 } else { 1 }; }
+    if ca == CL_NULL { return 0; }
+    if ca == CL_NUM { return unsafe { num_cmp(&num_of(a), &num_of(b)) }; }
+    if ca == CL_BOOL || ca == CL_STR { return unsafe { bytes_cmp(a, b) }; }
+    if ca == CL_ARR {
+        return unsafe { array_cmp(a.obj_ptr() as *const WArray<WAny>, b.obj_ptr() as *const WArray<WAny>) };
+    }
+    let ta: u64 = a.type_code();
+    let tb: u64 = b.type_code();
+    if ta != tb { return if ta < tb { -1 } else { 1 }; }
+    return unsafe { bytes_cmp(a, b) };
+}
+
+/// A Writ value under the Writ order: the `Ord` key of a DView column and of
+/// `Max<WritKey>` (ADR 0048 R5a).
+pub struct WritKey<'a> { pub v: DView<'a> }
+
+impl Copy for WritKey<'_> {}
+impl<'a> Clone for WritKey<'a> {
+    fn clone(&self) -> WritKey<'a> { return WritKey { v: self.v }; }
+}
+impl PartialEq for WritKey<'_> {
+    fn eq(&self, o: &WritKey<'_>) -> bool { return writ_order(&self.v, &o.v) == 0; }
+}
+impl Eq for WritKey<'_> {}
+impl PartialOrd for WritKey<'_> {
+    fn partial_cmp(&self, o: &WritKey<'_>) -> Option<Ordering> { return Option::Some(self.cmp(o)); }
+}
+impl Ord for WritKey<'_> {
+    fn cmp(&self, o: &WritKey<'_>) -> Ordering {
+        let r: i32 = writ_order(&self.v, &o.v);
+        if r < 0 { return Ordering::Less; }
+        if r > 0 { return Ordering::Greater; }
+        return Ordering::Equal;
+    }
+}

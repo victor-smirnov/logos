@@ -118,10 +118,13 @@
       "id": "type.identity.fnitem-distinct",
       "domain": "type",
       "title": "Each function item is a distinct zero-sized type",
-      "statement": "A function-item type's identity = (function symbol name, turbofish type-args, signature params, return). Two distinct functions with identical signatures get distinct fn-item types, and distinct instantiations of one generic function (even when the resulting fn-ptr signature collapses, e.g. unused type param) get distinct fn-item types.",
+      "statement": "A function-item type's identity = (function symbol name, turbofish type-args, signature params, return). Two distinct functions with identical signatures get distinct fn-item types, and distinct instantiations of one generic function (even when the resulting fn-ptr signature collapses, e.g. unused type param) get distinct fn-item types. A generic fn named as a value (`gid::<i64>`, or inferred) is a fn item with its type arguments. A fn-item value is zero-sized (`{0, 1}`, as rustc); a call of it is a direct call of the item, and its address exists only where it coerces to a `fn` pointer, is cast, or fills a vtable slot (`coerce.fn.fnitem-to-fnptr`).",
       "evidence": [
         "src/compiler/sema.cpp#L874-L883",
-        "src/compiler/sema.cpp#L1023-L1031"
+        "src/compiler/sema.cpp#L1023-L1031",
+        "include/logos/compiler/sema.hpp (LogosType::scalar_layout)",
+        "src/compiler/mlir_gen_impl.hpp (MLIRGenImpl::fn_item_zst_)",
+        "src/compiler/mlir_gen_expr.cpp (MLIRGenImpl::fn_item_addr_)"
       ]
     },
     {

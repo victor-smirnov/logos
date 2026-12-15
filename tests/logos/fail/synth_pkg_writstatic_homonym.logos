@@ -33,9 +33,9 @@
 // CONTROL, measured: with `synth_owner_pkg_("WritStatic")` set to a nonce
 // package the diagnostic's RIGHT side follows it verbatim
 // (`got zz.nonce.wstatic.WritStatic`), and the 53-target stdlib build reds at
-// stdlib/mem/any/any.logos:48 and stdlib/mem/bt/storecfg.logos:523 — so this
+// stdlib/mem/core/any/any.logos:48 and stdlib/mem/bt/storecfg.logos:523 — so this
 // site fires, and the table value is what reaches the comparison.
 package k_WritStatic;
 struct WritStatic { pub zz: i64 }
 pub const SHAPE: WritStatic = @{"x": 1};
-unsafe fn main() -> i32 { let s: WritStatic = SHAPE; if s.zz != 0i64 { return 2; } return 0; }
+fn main() -> i32 { unsafe { let s: WritStatic = SHAPE; if s.zz != 0i64 { return 2; } return 0; } }

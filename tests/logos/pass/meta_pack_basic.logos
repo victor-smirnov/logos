@@ -3,7 +3,7 @@ package meta_count_probe;
 use logos.std.compiler.metaprog;
 
 fn is_prim_pred(t: Type) -> bool {
-    let k: u32 = t.kind;
+    let k: u32 = t.kind();
     return k == (1 as u32) || k == (2 as u32) || k == (3 as u32)
         || k == (4 as u32) || k == (5 as u32) || k == (6 as u32)
         || k == (7 as u32) || k == (8 as u32) || k == (9 as u32)
@@ -13,11 +13,11 @@ fn is_prim_pred(t: Type) -> bool {
 fn always_true(t: Type) -> bool { return true; }
 fn always_false(t: Type) -> bool { return false; }
 
-fn size_proj(t: Type) -> i64 { return t.size; }
+fn size_proj(t: Type) -> i64 { return t.size(); }
 
 pub struct Box { pub x: i32, }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let c = count_if::<i32, Box, bool, u64>(is_prim_pred);
     if c != (3 as i64) { return 71; }
 
@@ -35,4 +35,4 @@ unsafe fn main() -> i32 {
     if s != (13 as i64) { return 78; }
 
     return 0;
-}
+} }

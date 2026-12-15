@@ -17,9 +17,9 @@ struct Node {
 }
 
 fn main() -> i32 {
-    let n3: Box<Node> = box_new(Node { val: 3i32, next: Option::None });
-    let n2: Box<Node> = box_new(Node { val: 2i32, next: Option::Some(n3) });
-    let n1: Box<Node> = box_new(Node { val: 1i32, next: Option::Some(n2) });
+    let n3: Box<Node> = Box::new(Node { val: 3i32, next: Option::None });
+    let n2: Box<Node> = Box::new(Node { val: 2i32, next: Option::Some(n3) });
+    let n1: Box<Node> = Box::new(Node { val: 1i32, next: Option::Some(n2) });
 
     println!("size={}", sizeof::<Node>());
 

@@ -2,7 +2,7 @@
 // Original path: tests/ui/closures/closure-returning-closure (distilled)
 // Modifications: i64 suffixes; assert!->if-return; Box<dyn Fn> return carrier
 //   (Logos has no impl-Trait return per K5/N6).
-// G167-3 (FIXED, inference): a closure literal passed to `box_new(..)` in
+// G167-3 (FIXED, inference): a closure literal passed to `Box::new(..)` in
 //   return position now infers its param types from the fn's
 //   `Box<dyn Fn(i64)->i64>` return type. Previously -> "expected
 //   Box<|i64|->i64>, got Box<|<error>|->i64>". Fixed by peel_to_callable
@@ -17,7 +17,7 @@ package t03b_boxed_noncapturing;
 use logos.mem.boxed;
 
 fn make_doubler() -> Box<dyn Fn(i64) -> i64> {
-    return box_new(|x| -> i64 { return x * 2i64; });
+    return Box::new(|x| -> i64 { return x * 2i64; });
 }
 
 fn main() -> i32 {

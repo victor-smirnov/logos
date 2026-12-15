@@ -1,0 +1,102 @@
+// Admit twins of squeue closure_mut_ref_store_into_capture_admitted: a `&mut` (thin, `&mut dyn Tr`, `&mut [T]`,
+// `&mut S<dyn Tr>`) passed where its type is KNOWN before it is checked — an annotated `Option`, a declared
+// `&mut` field or payload, an expected generic struct, an annotated array, `Vec<&mut T>::push` — is reborrowed,
+// so the original stays usable; a closure under an `FnOnce` bound (or coerced to `Box<dyn FnOnce>`) may store
+// a captured `&mut`, as may one that moves it (`let m = pz;`); copies and shared captures store freely.
+// stdout = rustc 1.98.1.
+package closure_mut_ref_store_admit;
+use logos.std.fmt; use logos.mem.boxed; use logos.mem.collections.vec;
+trait Tr { fn get(&self) -> i64; fn set(&mut self, v: i64); }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } fn set(&mut self, v: i64) { self.k = v; } }
+struct S<T: ?Sized> { a: i64, t: T }
+struct W<'a> { r: &'a mut i64 }
+struct WD<'a> { r: &'a mut dyn Tr }
+struct WS<'a> { r: &'a mut [i64] }
+struct G<T> { r: T }
+enum E<'a> { M(&'a mut i64), N }
+fn run_once<F: FnOnce()>(f: F) { f(); }
+fn bump(o: Option<&mut i64>) { match o { Some(r) => { *r += 1; } None => {} } }
+fn main() -> i32 {
+    let mut x: i64 = 1;
+    let q: &mut i64 = &mut x;
+    let o: Option<&mut i64> = Some(q);
+    match o { Some(r) => { *r += 1; } None => {} }
+    *q += 1;
+    bump(Some(q));
+    let w = W { r: q };
+    *w.r += 1;
+    let g: G<&mut i64> = G { r: q };
+    *g.r += 1;
+    let e = E::M(q);
+    match e { E::M(r) => { *r += 1; } E::N => {} }
+    let a: [&mut i64; 1] = [q];
+    *a[0] += 1;
+    let mut v: Vec<&mut i64> = Vec::new();
+    v.push(q);
+    *v[0] += 1;
+    *q += 1;
+    println!("thin {}", *q);
+    let mut d = D { k: 10 };
+    let qd: &mut dyn Tr = &mut d;
+    let od: Option<&mut dyn Tr> = Some(qd);
+    match od { Some(r) => { r.set(r.get() + 1); } None => {} }
+    let wd = WD { r: qd };
+    wd.r.set(wd.r.get() + 1);
+    let mut vd: Vec<&mut dyn Tr> = Vec::new();
+    vd.push(qd);
+    let g0 = vd[0].get();
+    vd[0].set(g0 + 1);
+    qd.set(qd.get() + 1);
+    println!("dyn {}", qd.get());
+    let mut xs = [20, 30];
+    let qs: &mut [i64] = &mut xs;
+    let os: Option<&mut [i64]> = Some(qs);
+    match os { Some(r) => { r[0] += 1; } None => {} }
+    let ws = WS { r: qs };
+    ws.r[1] += 1;
+    qs[0] += 1;
+    println!("slice {} {}", qs[0], qs[1]);
+    let mut xx = S { a: 40, t: D { k: 30 } };
+    let qq: &mut S<dyn Tr> = &mut xx;
+    let oq: Option<&mut S<dyn Tr>> = Some(qq);
+    match oq { Some(r) => { r.a += 1; } None => {} }
+    qq.t.set(qq.t.get() + 1);
+    println!("dst {} {}", qq.a, qq.t.get());
+    let mut y: i64 = 5;
+    let p: &mut i64 = &mut y;
+    let mut oo: Option<&mut i64> = None;
+    run_once(|| { oo = Some(p); });
+    match oo { Some(r) => { *r += 1; println!("once {}", *r); } None => {} }
+    let mut z: i64 = 7;
+    let pz: &mut i64 = &mut z;
+    let mut oz: Option<&mut i64> = None;
+    let c = || { let m = pz; oz = Some(m); };
+    c();
+    match oz { Some(r) => { *r += 1; println!("move {}", *r); } None => {} }
+    let mut cnt: i64 = 0;
+    let pc: &mut i64 = &mut cnt;
+    let mut last: i64 = 0;
+    let mut c2 = || { *pc += 1; last = *pc; };
+    c2(); c2();
+    println!("copy {} {}", last, *pc);
+    let sx: i64 = 3;
+    let ps: &i64 = &sx;
+    let mut os2: Option<&i64> = None;
+    let mut c3 = || { os2 = Some(ps); };
+    c3(); c3();
+    match os2 { Some(r) => { println!("shared {}", *r); } None => {} }
+    let mut y2: i64 = 11;
+    let p2: &mut i64 = &mut y2;
+    let mut w2: i64 = 0;
+    let mut o2: &mut i64 = &mut w2;
+    run_once(|| { o2 = p2; });
+    *o2 += 1;
+    println!("once loc {}", *o2);
+    let mut y3: i64 = 21;
+    let p3: &mut i64 = &mut y3;
+    let mut o3: Option<&mut i64> = None;
+    { let f: Box<dyn FnOnce() + '_> = Box::new(|| { o3 = Some(p3); }); f(); }
+    match o3 { Some(r) => { println!("boxed once {}", *r); } None => {} }
+    return 0;
+}

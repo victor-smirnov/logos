@@ -1,0 +1,1 @@
+casting `Box<dyn Tr>` as `&dyn Tr` is invalid (E0606)

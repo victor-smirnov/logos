@@ -1,5 +1,6 @@
 // Tests std.pipe: create pipe, write bytes, read them back.
 package test;
+use logos.lang.slice;         // slice_from_raw[_mut] — (ptr, len) into the IO slice
 
 use logos.std.io.pipe;
 use logos.lcm.io.read;
@@ -12,14 +13,14 @@ fn main() -> i32 {
     // Write "hello" (5 bytes)
     let msg: &str = "hello";
     unsafe {
-        let nw: i64 = p.write(msg.as_ptr(), 5);
+        let nw: i64 = p.write(unsafe { slice_from_raw::<u8>((msg.as_ptr()) as *const u8, (5) as usize) });
         if nw != 5 { p.close(); return 2; }
     }
 
     // Read back
     let mut buf: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 0];
     unsafe {
-        let nr: i64 = p.read(&mut buf[0], 8);
+        let nr: i64 = p.read(unsafe { slice_from_raw_mut::<u8>((&mut buf[0]) as *mut u8, (8) as usize) });
         if nr != 5 { p.close(); return 3; }
         // h=104 e=101 l=108 l=108 o=111
         if buf[0] as i32 != 104 { p.close(); return 4; }

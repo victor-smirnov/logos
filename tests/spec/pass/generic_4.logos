@@ -31,8 +31,8 @@ fn tup_fst<T>(t: (T, T)) -> i64 where T: AsI64 { return t.0.as_i64(); }
 fn slice_len<T: ?Sized>(_x: &T) -> i64 { return 0i64; }
 fn sum_slice(s: &[i64]) -> i64 {
     let mut acc: i64 = 0i64;
-    let mut i: i64 = 0i64;
-    while i < s.len() { acc = acc + s[i]; i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < s.len() { acc = acc + s[i]; i = i + 1; }
     return acc;
 }
 

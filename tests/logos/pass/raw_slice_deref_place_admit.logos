@@ -1,0 +1,37 @@
+// Closed squeue raw_slice_deref_index_hang: every place behind a raw slice pointer (`*const [T]` / `*mut [T]`),
+// read, written, compound-assigned, borrowed whole or by element, through a parameter, a local or a field.
+// The BIR checker's place walk erased the borrow region of a `[T]` behind its deref; a raw slice pointer lays
+// out none, so it erased from an empty list and the next loop over it ran on. stdout = rustc 1.98.1 --edition 2024.
+package raw_slice_deref_place_admit;
+use logos.std.fmt;
+struct H { p: *const [i64] }
+fn first(y: *const [i64]) -> i64 { unsafe { return (*y)[0]; } }
+fn second_reborrow(y: *const [i64]) -> i64 { unsafe { return (&*y)[1]; } }
+fn put(y: *mut [i64]) { unsafe { (*y)[2] = 44; } }
+fn bump(y: *mut [i64]) { unsafe { (*y)[0] += 7; } }
+fn mut_read(y: *mut [i64]) -> i64 { unsafe { return (*y)[1]; } }
+fn third_field(h: &H) -> i64 { unsafe { return (*h.p)[2]; } }
+fn byte(y: *const [u8]) -> u8 { unsafe { return (*y)[1]; } }
+fn elem_ref(y: *const [i64]) -> i64 { unsafe { let r: &i64 = &(*y)[1]; return *r; } }
+fn arr_ptr(y: *const [i64; 3]) -> i64 { unsafe { return (*y)[1]; } }
+fn main() -> i32 {
+    let a: [i64; 3] = [11, 22, 33];
+    println!("{}", first(&a));
+    println!("{}", second_reborrow(&a));
+    let mut m: [i64; 3] = [1, 2, 3];
+    put(&mut m);
+    bump(&mut m);
+    println!("{} {}", m[0], m[2]);
+    let mut n: [i64; 3] = [4, 29, 6];
+    println!("{}", mut_read(&mut n));
+    let b: [i64; 3] = [11, 22, 35];
+    let h = H { p: &b };
+    println!("{}", third_field(&h));
+    let u: [u8; 3] = [5, 9, 7];
+    println!("{}", byte(&u));
+    let c: [i64; 3] = [11, 27, 33];
+    println!("{}", elem_ref(&c));
+    println!("{}", arr_ptr(&[12, 23, 34]));
+    let y: *const [i64] = &a;
+    unsafe { return (*y)[2] as i32; }
+}

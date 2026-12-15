@@ -1,0 +1,131 @@
+// memoria_snapshot_rollback_only — ADR 0042 E5 (§3): a broken directory turns
+// the snapshot rollback-only. A container write checks at its entry that the
+// directory still holds its container (a handle holds it from create / open,
+// so a miss is a store defect); a miss is refused before anything is written,
+// with StoreErrorKind::RollbackOnly and resolution RollbackSnapshot, and the
+// snapshot's status becomes SNAP_ROLLBACK_ONLY. From then on:
+//   * every write to every container of the snapshot is refused the same way;
+//   * reads stay allowed;
+//   * create_ctr and remove_ctr are refused with CtrError::RollbackOnly;
+//   * the store's metadata writers (top-level flag, user metadata, its spill,
+//     ctr_meta_set) and revert_updates are refused as a container write is
+//     (ADR 0042 E7), before they read their document;
+//   * a DML statement is refused as DmlErrorKind::Store, RollbackSnapshot;
+//   * commit is refused; the client drops the snapshot.
+// The defect is injected with MemorySnapshot::fault_forget_ctr. A fork of the
+// last committed snapshot sees none of the dropped snapshot's writes.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.bt.ctrmeta;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.std.wql.dml;
+use logos.mem.collections.vec;
+use logos.lang.option;
+use logos.mem.bt.resolution;   // StoreError, CtrError, Resolution
+use logos.lang.result;
+use logos.std.io;
+use logos.std.fmt;
+
+container Stock { kind ordered_map; entry { key: i64, val: i64 } measure max(key); }
+
+pub struct Arrival { pub sku: i64, pub qty: i64 }
+
+pub deem restock(t: &mut <typeof(Stock) as CtrFamily>::Handle, src: &[Arrival]) {
+    insert into t from src a select (a.sku, a.qty)
+}
+
+// Refused as rollback-only, resolution RollbackSnapshot (code 2).
+fn rollback_only<T>(r: Result<T, StoreError>) -> bool {
+    return match r {
+        Result::Err(e) => match e.kind { StoreErrorKind::RollbackOnly => e.resolution().code() == 2u32, _ => false },
+        Result::Ok(_v) => false,
+    };
+}
+
+fn ctr_rollback_only<T>(r: Result<T, CtrError>) -> bool {
+    return match r {
+        Result::Err(e) => match e { CtrError::RollbackOnly => e.resolution().code() == 2u32, _ => false },
+        Result::Ok(_v) => false,
+    };
+}
+
+fn run_all() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    {
+        let s0: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+        let mut a = create_ctr::<typeof(Stock)>(&s0, 5u64).unwrap();
+        let mut b = create_ctr::<typeof(Stock)>(&s0, 6u64).unwrap();
+        let mut k: i64 = 1i64;
+        while k <= 100i64 { a.insert(k, k).unwrap(); if k <= 10i64 { b.insert(k, k * 2i64).unwrap(); } k = k + 1i64; }
+        drop(a);
+        drop(b);
+        s0.commit().unwrap();
+    }
+    let s: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let mut w5 = open_ctr::<typeof(Stock)>(&s, 5u64).unwrap();
+    let mut w6 = open_ctr::<typeof(Stock)>(&s, 6u64).unwrap();
+    w5.insert(500i64, 1i64).unwrap();
+    w6.insert(11i64, 22i64).unwrap();
+    if s.status() != SNAP_ACTIVE { return 10i32; }
+    println!("active: both containers take writes ({} and {} rows)", w5.size(), w6.size());
+
+    unsafe { memory_snapshot_of(&*s).fault_forget_ctr(5u64); }
+    if !rollback_only(w5.insert(501i64, 1i64)) { return 20i32; }
+    if s.status() != SNAP_ROLLBACK_ONLY { return 21i32; }
+    println!("directory lost container 5: its write refused, the snapshot is rollback-only");
+
+    if !rollback_only(w6.insert(12i64, 24i64)) { return 30i32; }
+    if !rollback_only(w6.remove(1i64)) { return 31i32; }
+    if !rollback_only(w6.clear()) { return 32i32; }
+    if w6.size() != 11u64 { return 33i32; }
+    match w6.find(11i64) { Option::Some(v) => { if v != 22i64 { return 34i32; } } Option::None => { return 35i32; } }
+    println!("container 6: writes refused (rollback snapshot), reads see its {} rows", w6.size());
+
+    if !ctr_rollback_only(create_ctr::<typeof(Stock)>(&s, 7u64)) { return 40i32; }
+    if !ctr_rollback_only(memory_snapshot_of(&*s).remove_ctr(6u64)) { return 41i32; }
+    let ms: &MemorySnapshot = memory_snapshot_of(&*s);
+    let mut blank: Vec<u8> = Vec::new();
+    while blank.len() < 64usize { blank.push(0u8); }
+    if !rollback_only(ms.set_ctr_top_level(6u64, false)) { return 60i32; }
+    if !rollback_only(unsafe { ms.set_ctr_user_meta(6u64, blank.as_ptr()) }) { return 61i32; }
+    if !rollback_only(ms.set_ctr_user_spill(6u64, 6u64, 0u64)) { return 62i32; }
+    if !rollback_only(unsafe { ctr_meta_set(ms, 6u64, blank.as_ptr()) }) { return 63i32; }
+    if !rollback_only(w6.revert_updates()) { return 64i32; }
+    if w6.size() != 11u64 { return 65i32; }
+    println!("metadata writers and revert_updates refused (rollback snapshot)");
+    let mut src: Vec<Arrival> = Vec::new();
+    src.push(Arrival { sku: 900i64, qty: 1i64 });
+    match restock(&mut w6, src.as_slice()) {
+        Result::Err(e) => {
+            match e.kind { DmlErrorKind::Store(_s) => {} _ => { return 42i32; } }
+            if e.resolution.code() != 2u32 { return 43i32; }
+        }
+        Result::Ok(_n) => { return 44i32; }
+    }
+    if !rollback_only(s.commit()) { return 45i32; }
+    println!("create_ctr, remove_ctr, insert into and commit refused");
+
+    drop(w5);
+    drop(w6);
+    s.remove();
+    drop(s);
+    let f: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let mut g5 = open_ctr::<typeof(Stock)>(&f, 5u64).unwrap();
+    let g6 = open_ctr::<typeof(Stock)>(&f, 6u64).unwrap();
+    if g5.size() != 100u64 || g6.size() != 10u64 { return 50i32; }
+    if g5.find(500i64).is_some() || g6.find(11i64).is_some() { return 51i32; }
+    g5.insert(500i64, 1i64).unwrap();
+    println!("fork of the last commit: {} and {} rows, writes land ({})", 100, g6.size(), g5.size());
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let r: i32 = run_all();
+    if r != 0i32 { println!("FAIL memoria_snapshot_rollback_only: diagnostic code {}", r); return 1i32; }
+    return 0i32;
+}

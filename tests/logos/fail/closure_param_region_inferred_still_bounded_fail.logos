@@ -1,0 +1,8 @@
+// Control of closure_param_region_inferred_from_call: the inferred region is `bs`'s, so returning the
+// item as `&'static i64` is refused (rustc 1.98.1: lifetime may not live long enough).
+package closure_param_region_inferred_still_bounded_fail;
+use logos.mem.collections.vec;
+struct B { k: i64 }
+impl B { fn name(&self) -> &i64 { return &self.k; } }
+fn f(bs: &Vec<B>) -> Option<&'static i64> { return bs.iter().map(|b| b.name()).next(); }
+fn main() -> i32 { return 0; }

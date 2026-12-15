@@ -1,0 +1,21 @@
+package block_local_impl_trait;
+trait Area { fn area(&self) -> i64; }
+fn main() -> i32 {
+    struct Sq { s: i64 }
+    enum Sh { Dot, Line(i64) }
+    impl Sq {
+        fn new(s: i64) -> Sq { return Sq { s: s }; }
+        fn twice(&self) -> i64 { return self.s * 2; }
+    }
+    impl Area for Sq { fn area(&self) -> i64 { return self.s * self.s; } }
+    impl Area for Sh {
+        fn area(&self) -> i64 {
+            match self { Sh::Dot => 0, Sh::Line(n) => *n }
+        }
+    }
+    fn total<T: Area>(xs: &[T]) -> i64 { let mut t = 0; for x in xs.iter() { t += x.area(); } return t; }
+    let q = Sq::new(3);
+    let shapes = [Sh::Dot, Sh::Line(5)];
+    let d: &dyn Area = &q;
+    return (q.twice() + q.area() + total(&shapes) + d.area() - 22) as i32;
+}

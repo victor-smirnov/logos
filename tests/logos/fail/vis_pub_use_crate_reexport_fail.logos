@@ -1,0 +1,9 @@
+// ADR 0054 D4 (V7): a `pub use` of a `pub(crate)` item would export it outside
+// its module (rustc E0364).
+package vis_pub_use_crate_reexport_fail;
+
+pub use vis_pub_use_crate_reexport_fail.h;
+
+pub(crate) fn h() -> i32 { 1 }
+
+fn main() -> i32 { h() - 1 }

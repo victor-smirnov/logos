@@ -20,7 +20,7 @@ struct Container {
     b: Res,
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let result: i32 = 42;
     let c: Container = Container {
         p: Plain { value: 10 },
@@ -30,4 +30,4 @@ unsafe fn main() -> i32 {
     };
     // drop glue fires in reverse field order: b(d2) then a(d1); p and tag skipped
     return result;
-}
+} }

@@ -22,7 +22,7 @@ use logos.lang.range;
 use logos.lang.iter;
 use logos.lang.option;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // Method form with capturing closure.
     let bias = 100;
     let it = range_i32(1, 5).map(|x: i32| -> i32 { return bias + x; });
@@ -38,4 +38,4 @@ unsafe fn main() -> i32 {
     if s2 != 3006 { return 2; }
 
     return 42;
-}
+} }

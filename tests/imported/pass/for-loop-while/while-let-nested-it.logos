@@ -6,11 +6,11 @@
 package fl_while_let_nested_it;
 
 fn main() -> i32 {
-    let mut a: Vec<i64> = vec_new::<i64>();
+    let mut a: Vec<i64> = Vec::<i64>::new();
     a.push(1i64); a.push(2i64);
     let mut sum: i64 = 0i64;
     while let Some(x) = a.pop() {
-        let mut b: Vec<i64> = vec_new::<i64>();
+        let mut b: Vec<i64> = Vec::<i64>::new();
         b.push(1i64); b.push(2i64);
         while let Some(y) = b.pop() { sum = sum + x * y; }
     }

@@ -1,0 +1,54 @@
+// ADR 0053 R6b (D1, edition 2021 precise captures): a closure captures PLACES, not variables: `a.u` and
+// `a.v.n` by reference are two `&i64` fields (16 bytes), a place under a captured one is covered by it, a `move`
+// closure copies its i64 places, a write makes its place `&mut` and leaves the others shared, tuple elements are
+// places, a place through a reference is cut at the deref, a `&str` used as a value of its own is captured by
+// reference (`&&str`, 8) and one used through a deref is the `&str` itself (16).
+// rustc 1.98.1 --edition 2024 prints the .expected stdout (the Rust twin is this text without the package and use lines).
+package a53_r6b_precise_capture_sizes;
+use logos.std.fmt; use logos.lang.mem; use logos.mem.collections.vec;
+struct D { n: i64 }
+impl Drop for D { fn drop(&mut self) { println!("drop D{}", self.n); } }
+struct Q { n: i64, m: i64 }
+struct P { u: i64, v: Q }
+struct PD { u: i64, v: D }
+struct W { p: P, q: i64 }
+struct H<F> { f: F, tag: i64 }
+fn szh<F>(_f: &F) -> usize { size_of::<H<F>>() }
+fn sza<F>(_f: &F) -> usize { size_of::<[F; 3]>() }
+fn mkt(n: i64) -> &'static str { let s: &'static str = "abcdefghij"; &s[..n as usize] }
+fn main() {
+    let a = P { u: 3, v: Q { n: 5, m: 8 } };
+    let c1 = |x: i64| -> i64 { x + a.u + a.v.n };
+    println!("ref two places {} {} {} {}", size_of_val(&c1), szh(&c1), sza(&c1), c1(1));
+    let c2 = |x: i64| -> i64 { x + a.u + a.v.n + a.v.m };
+    println!("ref three places {} {}", size_of_val(&c2), c2(1));
+    let c3 = |x: i64| -> i64 { let r = &a.v; x + r.n + a.v.m };
+    println!("ancestor covers {} {}", size_of_val(&c3), c3(1));
+    let c4 = move |x: i64| -> i64 { x + a.u + a.v.n };
+    println!("move two places {} {}", size_of_val(&c4), c4(1));
+    let mut b = P { u: 10, v: Q { n: 20, m: 30 } };
+    let mut c5 = |x: i64| -> i64 { b.u += 1; x + b.u + b.v.n };
+    println!("mut place {}", size_of_val(&c5));
+    println!("mut call {}", c5(1));
+    println!("b.u {}", b.u);
+    let w = W { p: P { u: 1, v: Q { n: 2, m: 4 } }, q: 7 };
+    let c6 = |x: i64| -> i64 { x + w.p.u + w.q };
+    println!("nested {} {}", size_of_val(&c6), c6(1));
+    let t = (1i64, 2i64, 3i64);
+    let c7 = |x: i64| -> i64 { x + t.0 + t.2 };
+    println!("tuple elems {} {}", size_of_val(&c7), c7(1));
+    let c8 = move |x: i64| -> i64 { x + t.1 };
+    println!("move tuple elem {} {}", size_of_val(&c8), c8(1));
+    let r = &a;
+    let c9 = |x: i64| -> i64 { x + r.u + r.v.m };
+    println!("through ref {} {}", size_of_val(&c9), c9(1));
+    let e = mkt(4);
+    let c10 = |x: i64| -> i64 { let t0 = e; x + (t0.len() as i64) };
+    println!("ref used whole {} {}", size_of_val(&c10), c10(1));
+    let c11 = |x: i64| -> i64 { x + (e.len() as i64) };
+    println!("ref through deref {} {}", size_of_val(&c11), c11(1));
+    let pd = PD { u: 6, v: D { n: 9 } };
+    let c12 = move |x: i64| -> i64 { x + pd.u + pd.v.n };
+    println!("move copy places of a drop field {} {}", size_of_val(&c12), c12(1));
+    println!("end");
+}

@@ -1,0 +1,24 @@
+// A closure that stores INTO a narrowly captured reference / raw-pointer field (`h.f = &s2`, `h.t.1 = ..`) holds a
+// `&mut` to that field: the env held the field's copy, and the store was lost after the call (40 printed for 41).
+// The field repr asked "is the BINDING stored" by root name only, so a narrow place never was.
+// Expected = the stdout of rustc 1.98.1 --edition 2024.
+package closure_narrow_store_pointer_field;
+use logos.std.fmt;
+struct S { a: i64 }
+struct H<'a> { x: i64, f: &'a S, g: *const S, m: &'a mut S, t: (i64, *const S) }
+fn main() {
+    let s1 = S { a: 40 };
+    let s2 = S { a: 41 };
+    let mut s3 = S { a: 50 };
+    let mut s4 = S { a: 60 };
+    let mut h = H { x: 3, f: &s1, g: &s1, m: &mut s3, t: (1, &s1) };
+    let mut c = || { h.f = &s2; h.g = &s2; h.t.1 = &s2; h.x = 9; };
+    c();
+    println!("{} {} {} {}", h.f.a, unsafe { (*h.g).a }, unsafe { (*h.t.1).a }, h.x);
+    let mut d = || { h.m.a = 51; };
+    d();
+    println!("{}", h.m.a);
+    let mut e = || { h.m.a = h.m.a + 1; h.g = &s4; };
+    e();
+    println!("{} {}", h.m.a, unsafe { (*h.g).a });
+}

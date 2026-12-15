@@ -16,12 +16,10 @@ package test;
 //   ── boundary ─────────    map.logos: Ctr + Multimap (the family trait);
 //                            §3 hierarchical seek — ctr.seek(n) = the n-th
 //                            KEY cursor, key_cur.seek(m) = the m-th VALUE
-//                            of THAT key (the RELATIVE address, resolved
-//                            inside the key's leaf — the cheap case the
-//                            C++ shuttles optimize for);
+//                            of THAT key (the RELATIVE address: the key's
+//                            run is a row range, the value one select);
 //                            §5 make_buffer/insert_batch — the two-stage
-//                            batch with ENTRY-aligned cuts (a key's value
-//                            run never leaves its leaf);
+//                            batch with ENTRY-aligned cuts;
 //                            §8 remove — a whole ENTRY leaves (key, run,
 //                            structure symbols) + weight-admitted merge
 //   metaclass factory        §1 create_ctr_rc — decl → multistream CFG doc
@@ -45,6 +43,7 @@ use logos.lcm.canon.metaclass;        // create_ctr_rc / open_ctr — the demand
 use logos.lcm.canon.adapter;          // §5 #[batch_entry] — the adapter metafunction
 use logos.mem.bt.map;                 // Ctr / Multimap — the boundary plane
 use logos.mem.bt.memstore;            // MemoryStore / MemorySnapshot
+use logos.mem.bt.check;               // CheckMode — the family check (ADR 0042 E6)
 use logos.mem.sync;                   // Arc — the cross-thread snapshot plane
 use logos.lang.rc;                    // Rc — the thread-local handle plane
 use logos.mem.collections.vec;
@@ -106,7 +105,7 @@ fn report_via<C: Ctr>(c: &C) -> u64 {
 // … and the FAMILY surface: Deem drives inserts/lookups through
 // `&dyn Multimap` without knowing the store or its configuration.
 fn ingest(mm: &dyn Multimap, key: u64, vals: &Vec<u64>) -> bool {
-    return mm.insert(key, vals);
+    return mm.insert(key, vals).unwrap();
 }
 fn ingest_via<M: Multimap>(mm: &M, key: u64, vals: &Vec<u64>) -> bool {
     return ingest(mm, key, vals);
@@ -117,9 +116,9 @@ fn run_all() -> i32 {
     // Identical to the map's §1 — the store/snapshot machinery is
     // container-agnostic; only the family behind the handle differs.
     let mut store: Arc<MemoryStore> = store_new();
-    let snap: Arc<dyn Snapshot> = store_fork_arc(&mut store);
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
 
-    let mut m = create_ctr_rc::<typeof(Multimap::<u64, u64>)>(&snap, 1u64);
+    let mut m = create_ctr_rc::<typeof(Multimap::<u64, u64>)>(&snap, 1u64).unwrap();
 
     // ── §2 the typed surface: entries are (key → value RUN) ─────────────────
     // insert takes the whole run; a duplicate key is REJECTED (false) — the
@@ -127,34 +126,34 @@ fn run_all() -> i32 {
     let n: u64 = 700u64;                  // enough to force leaf+branch splits
     let mut k: u64 = 0u64;
     while k < n {
-        let mut vals: Vec<u64> = vec_new::<u64>();
+        let mut vals: Vec<u64> = Vec::<u64>::new();
         let mut j: u64 = 0u64;
         while j < k % 4u64 {              // runs of 0..3 values — EMPTY runs
             vals.push(k * 100u64 + j);    // are legal (adjacent 0-symbols)
             j = j + 1u64;
         }
-        if !m.borrow_mut().insert(k * 2u64, &vals) { return 1i32; }
+        if !m.borrow_mut().insert(k * 2u64, &vals).unwrap() { return 1i32; }
         k = k + 1u64;
     }
     if m.borrow_mut().count(0u64) != n { return 2i32; }            // keys   = symbol-0 count
-    let mut dup: Vec<u64> = vec_new::<u64>();
+    let mut dup: Vec<u64> = Vec::<u64>::new();
     dup.push(9u64);
-    if m.borrow_mut().insert(4u64, &dup) { return 3i32; }          // duplicate key → reject
+    if m.borrow_mut().insert(4u64, &dup).unwrap() { return 3i32; }          // duplicate key → reject
     if m.borrow_mut().count(0u64) != n { return 4i32; }
 
     // find appends the key's WHOLE run
-    let mut got: Vec<u64> = vec_new::<u64>();
+    let mut got: Vec<u64> = Vec::<u64>::new();
     if !m.borrow_mut().find(6u64, &mut got) { return 5i32; }       // key 6 = entry 3: 3 values
-    if got.len() != 3i64 || got.get(0i64) != 300u64 { return 6i32; }
-    let mut none: Vec<u64> = vec_new::<u64>();
+    if got.len() != 3 || got.get(0) != 300u64 { return 6i32; }
+    let mut none: Vec<u64> = Vec::<u64>::new();
     if m.borrow_mut().find(7u64, &mut none) { return 7i32; }       // odd keys are absent
 
     // ── §3 the HIERARCHICAL seek (the nesting-tree reading) ─────────────────
     // ctr.seek(n) = cursor at the n-th KEY (symbol order); the branch descent
     // rides the per-symbol subtree-count columns (one SUM-index step per
     // level). key_cur.seek(m) = the m-th value of THAT key — the RELATIVE
-    // seek, a rank projection inside the key's leaf: small m never leaves
-    // the node the key lives in.
+    // seek: the key cursor holds its run's row range, the value is a select
+    // of its first row + m (a run can continue across leaves).
     {
         let mg = m.borrow();                          // the cursors borrow the handle
         let kc = mg.seek(3u64);
@@ -176,9 +175,10 @@ fn run_all() -> i32 {
     if m.borrow_mut().access(0u64) != 0u64 { return 14i32; }       // key 0 (empty run)
     if m.borrow_mut().access(1u64) != 0u64 { return 15i32; }       // key 2
     if m.borrow_mut().access(2u64) != 1u64 { return 16i32; }       // key 2's value
-    let loc = m.borrow_mut().select(0u64, 3u64);                   // the 4th key entry …
-    if !loc.found { return 17i32; }
-    if m.borrow_mut().access(loc.pos) != 0u64 { return 18i32; }    // … is a 0-symbol
+    // A location borrows the container it was found in (ADR 0066 R3): read it while the guard lives.
+    let (lfound, lpos) = { let g = m.borrow_mut(); let loc = g.select(0u64, 3u64); (loc.found(), loc.pos()) };   // the 4th key entry …
+    if !lfound { return 17i32; }
+    if m.borrow_mut().access(lpos) != 0u64 { return 18i32; }         // … is a 0-symbol
     // per-symbol totals: values = sum of run lengths 0+1+2+3 per 4 keys
     if m.borrow_mut().count(1u64) != (n / 4u64) * 6u64 { return 19i32; }
 
@@ -190,16 +190,16 @@ fn run_all() -> i32 {
     // contract as the map: strictly ascending, landing whole in one gap.
     let mut buf = m.borrow_mut().make_buffer();
     {
-        let mut v0: Vec<u64> = vec_new::<u64>();
+        let mut v0: Vec<u64> = Vec::<u64>::new();
         v0.push(7u64);
         v0.push(8u64);
         buf.push(900_000u64, &v0);                    // the direct push …
     }
     {
-        let mut rs: Vec<Reading> = vec_new::<Reading>();
+        let mut rs: Vec<Reading> = Vec::<Reading>::new();
         let mut i: u64 = 1u64;
         while i < 60u64 {
-            let mut s: Vec<u64> = vec_new::<u64>();
+            let mut s: Vec<u64> = Vec::<u64>::new();
             let mut j: u64 = 0u64;
             while j < i % 3u64 {
                 s.push(900_000u64 + i * 10u64 + j);
@@ -211,49 +211,49 @@ fn run_all() -> i32 {
         buf.extend_from(&rs);                         // … and the §5-prelude adapters
     }
     if buf.len() != 60u64 { return 20i32; }
-    if !m.borrow_mut().insert_batch(&buf) { return 21i32; }
+    if !m.borrow_mut().insert_batch(&buf).unwrap() { return 21i32; }
     if m.borrow_mut().count(0u64) != n + 60u64 { return 22i32; }
-    let mut b42: Vec<u64> = vec_new::<u64>();
+    let mut b42: Vec<u64> = Vec::<u64>::new();
     if !m.borrow_mut().find(900_084u64, &mut b42) { return 23i32; }   // Reading #42: 42%3 = 0 …
-    if b42.len() != 0i64 { return 24i32; }               // … an EMPTY run, found
+    if b42.len() != 0 { return 24i32; }               // … an EMPTY run, found
     // the sorted-run contract: an interleaving batch is rejected whole
     let mut bad = m.borrow_mut().make_buffer();
     {
-        let mut bv: Vec<u64> = vec_new::<u64>();
+        let mut bv: Vec<u64> = Vec::<u64>::new();
         bv.push(1u64);
         bad.push(1u64, &bv);                          // between keys 0 and 2
         bad.push(3u64, &bv);                          // between 2 and 4 — straddles 2
     }
-    if m.borrow_mut().insert_batch(&bad) { return 25i32; }
+    if m.borrow_mut().insert_batch(&bad).unwrap() { return 25i32; }
     if m.borrow_mut().count(0u64) != n + 60u64 { return 26i32; }
 
     // ── §6 the dyn plane in action ──────────────────────────────────────────
     if report_via(&*m.borrow()) != n + 60u64 { return 27i32; } // Ctr::size = the key count
     {
-        let mut vv: Vec<u64> = vec_new::<u64>();
+        let mut vv: Vec<u64> = Vec::<u64>::new();
         vv.push(1u64);
         if !ingest_via(&*m.borrow(), 999_999u64, &vv) { return 28i32; }
         if ingest_via(&*m.borrow(), 999_999u64, &vv) { return 29i32; }   // dup via dyn too
     }
 
     // ── §7 snapshot lifecycle: commit publishes, open sees the same tree ────
-    snap.commit();
+    snap.commit().unwrap();
     // the committed snapshot never changes (ADR 0039 law 1): the removal below
     // runs in a FORK of it, which opens the same tree
-    let snap2: Arc<dyn Snapshot> = store_fork_arc(&mut store);
-    let mut m2 = open_ctr::<typeof(Multimap::<u64, u64>)>(&snap2, 1u64);
+    let snap2: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut m2 = open_ctr::<typeof(Multimap::<u64, u64>)>(&snap2, 1u64).unwrap();
     if m2.count(0u64) != n + 61u64 { return 30i32; }
-    let mut g2: Vec<u64> = vec_new::<u64>();
+    let mut g2: Vec<u64> = Vec::<u64>::new();
     if !m2.find(900_000u64, &mut g2) { return 31i32; }
-    if g2.len() != 2i64 || g2.get(1i64) != 8u64 { return 32i32; }
+    if g2.len() != 2 || g2.get(1) != 8u64 { return 32i32; }
 
     // ── §8 REMOVAL: an ENTRY leaves whole — the key, its value run, AND its
     // structure symbols (the nesting mark). Same neighbor-merge discipline
     // as the map, with the structure stream's merged size computed on the
     // concatenated (seam-merged) run list. False = absent, nothing mutated.
-    if !m2.remove(6u64) { return 33i32; }             // key 6 and its 3 values
-    if m2.remove(6u64) { return 34i32; }              // gone whole
-    let mut g3: Vec<u64> = vec_new::<u64>();
+    if !m2.remove(6u64).unwrap() { return 33i32; }             // key 6 and its 3 values
+    if m2.remove(6u64).unwrap() { return 34i32; }              // gone whole
+    let mut g3: Vec<u64> = Vec::<u64>::new();
     if m2.find(6u64, &mut g3) { return 35i32; }
     if m2.count(0u64) != n + 60u64 { return 36i32; }  // one key fewer
     // the hierarchical seek re-numbers: entry 3 is now key 8
@@ -261,7 +261,7 @@ fn run_all() -> i32 {
     if !kc2.valid() || kc2.key() != 8u64 { return 37i32; }
 
     // the structural self-check (branch counts vs subtree reality) last
-    if !m2.check() { return 38i32; }
+    if !m2.check(CheckMode::Full).is_clean() { return 38i32; }
     return 0i32;
 }
 

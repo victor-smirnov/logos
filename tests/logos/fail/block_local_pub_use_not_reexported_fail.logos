@@ -1,0 +1,9 @@
+// A `pub use` inside a fn body of package `alpha` (coex/alpha.logos,
+// alpha_block_pub_use) re-exports nothing: as in Rust, it imports into its
+// block only, so `alpha::beta_only` is no item of `alpha` (it was, through
+// the package re-export table, until the block's import scope was private).
+package block_local_pub_use_not_reexported_fail;
+use alpha;
+fn main() -> i32 {
+    return alpha::beta_only();
+}

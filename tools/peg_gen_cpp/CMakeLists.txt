@@ -3,6 +3,7 @@ add_executable(peg_gen_cpp
     src/grammar_parser.cpp
     src/module_resolver.cpp
     src/codegen.cpp
+    src/lexer_dfa.cpp
 )
 
 target_link_libraries(peg_gen_cpp PRIVATE
@@ -20,6 +21,7 @@ add_executable(peg_gen_cpp_test
     src/grammar_parser.cpp
     src/module_resolver.cpp
     src/codegen.cpp
+    src/lexer_dfa.cpp
 )
 
 target_link_libraries(peg_gen_cpp_test PRIVATE
@@ -66,6 +68,56 @@ target_link_libraries(peg_gen_cpp_roundtrip PRIVATE logos_writ logos_core)
 set_source_files_properties(${WRIT_PARSER_CPP} PROPERTIES
     COMPILE_OPTIONS "-Wno-unused-variable;-Wno-unused-but-set-variable"
 )
+
+# Pooled documents under a generated parser (writ/pooled.hpp): no upstream allocation
+# per parse after warm-up; `--bench` times it.
+add_executable(peg_gen_cpp_pooled test/pooled_test.cpp ${WRIT_PARSER_CPP})
+target_include_directories(peg_gen_cpp_pooled PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_BINARY_DIR})
+target_link_libraries(peg_gen_cpp_pooled PRIVATE logos_writ logos_core)
+
+# ── Value mode (`%meta mode: "value"`): typed C++ values, no Writ AST ──────
+# test/value/*.peg; ip4_ast.peg is the AST-mode twin for `--bench`.
+set(VALUE_DIR ${CMAKE_CURRENT_BINARY_DIR}/value)
+set(VALUE_SRCS)
+foreach(vg ip4_value calc_value ip4_ast lex_value lex_ast_dfa)
+    set(_peg ${CMAKE_CURRENT_SOURCE_DIR}/test/value/${vg}.peg)
+    add_custom_command(
+        OUTPUT  ${VALUE_DIR}/${vg}_parser.hpp ${VALUE_DIR}/${vg}_parser.cpp
+        COMMAND $<TARGET_FILE:peg_gen_cpp> ${_peg} --out-dir ${VALUE_DIR}
+        DEPENDS peg_gen_cpp ${_peg}
+        COMMENT "Generating ${vg}_parser from ${vg}.peg")
+    list(APPEND VALUE_SRCS ${VALUE_DIR}/${vg}_parser.cpp)
+endforeach()
+add_executable(peg_gen_cpp_value test/value/value_test.cpp ${VALUE_SRCS})
+target_include_directories(peg_gen_cpp_value PRIVATE ${CMAKE_SOURCE_DIR}/include ${VALUE_DIR})
+target_link_libraries(peg_gen_cpp_value PRIVATE logos_writ logos_core)
+
+# ── Run-time semantics test: a parser generated from test/semantics.peg ─────
+
+set(SEM_PARSER_CPP ${CMAKE_CURRENT_BINARY_DIR}/sem/sem_parser.cpp)
+add_custom_command(
+    OUTPUT  ${CMAKE_CURRENT_BINARY_DIR}/sem/sem_parser.hpp ${SEM_PARSER_CPP}
+    COMMAND $<TARGET_FILE:peg_gen_cpp>
+            ${CMAKE_CURRENT_SOURCE_DIR}/test/semantics.peg
+            --out-dir ${CMAKE_CURRENT_BINARY_DIR}/sem
+    DEPENDS peg_gen_cpp ${CMAKE_CURRENT_SOURCE_DIR}/test/semantics.peg
+    COMMENT "Generating sem_parser from test/semantics.peg"
+)
+set(CLS_PARSER_CPP ${CMAKE_CURRENT_BINARY_DIR}/sem/cls_parser.cpp)
+add_custom_command(
+    OUTPUT  ${CMAKE_CURRENT_BINARY_DIR}/sem/cls_parser.hpp ${CLS_PARSER_CPP}
+    COMMAND $<TARGET_FILE:peg_gen_cpp>
+            ${CMAKE_CURRENT_SOURCE_DIR}/test/charclass.peg
+            --out-dir ${CMAKE_CURRENT_BINARY_DIR}/sem
+    DEPENDS peg_gen_cpp ${CMAKE_CURRENT_SOURCE_DIR}/test/charclass.peg
+    COMMENT "Generating cls_parser from test/charclass.peg"
+)
+add_executable(peg_gen_cpp_semantics test/semantics_test.cpp ${SEM_PARSER_CPP} ${CLS_PARSER_CPP})
+target_include_directories(peg_gen_cpp_semantics PRIVATE
+    ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_BINARY_DIR}/sem)
+target_link_libraries(peg_gen_cpp_semantics PRIVATE logos_writ logos_core)
+set_source_files_properties(${SEM_PARSER_CPP} ${CLS_PARSER_CPP} PROPERTIES
+    COMPILE_OPTIONS "-Wno-unused-variable;-Wno-unused-but-set-variable;-Wno-unused-label")
 
 # ── The AST constants header is GENERATED from logos.peg ──────────────────────
 # include/logos/compiler/ast.hpp used to restate the grammar's %fields/%nodes by

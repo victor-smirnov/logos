@@ -12,6 +12,8 @@ package test;
 
 use logos.lcm.canon.container_item;   // the `container` lowering handler
 use logos.mem.pkd;
+use logos.mem.bt.memstore;          // MemBlocks: the in-memory store the children live in
+use logos.mem.bt.ops;               // bt_cell: a child slot holds the store's cell, not a pointer
 use logos.mem.string;
 use logos.std.io;
 
@@ -27,10 +29,10 @@ container GenMapBranch {
 }
 
 // Descent hooks binding the child-agnostic GenMapBranch to GenMapLeaf children.
-fn leaf_lb(node: *mut u8, key: u64) -> u32 {
+unsafe fn leaf_lb(node: *mut u8, key: u64) -> u32 {
     return GenMapLeaf::adopt(node).lower_bound(key);
 }
-fn leaf_probe(node: *mut u8, key: u64, sentinel: u64) -> u64 {
+unsafe fn leaf_probe(node: *mut u8, key: u64, sentinel: u64) -> u64 {
     let lf: GenMapLeaf = GenMapLeaf::adopt(node);
     let p: u32 = lf.lower_bound(key);
     if p < lf.count() && lf.key_at(p) == key { return lf.val_at(p); }
@@ -66,19 +68,20 @@ fn run_all() -> i32 {
     let l2: GenMapLeaf = fill(20u64, 24u64);   // [20,22,24] = 3
     // the generated leaf has no `max_key` method (that is LeafU64's); its max is
     // the last sorted key: key_at(count-1).
+    let bs: MemBlocks = mem_blocks_at(0u64);
     let mut br: GenMapBranch = GenMapBranch::new();
-    br.push_child(l0.key_at(l0.count() - 1u32), l0.count() as u64, l0.block());
-    br.push_child(l1.key_at(l1.count() - 1u32), l1.count() as u64, l1.block());
-    br.push_child(l2.key_at(l2.count() - 1u32), l2.count() as u64, l2.block());
+    br.push_child(l0.key_at(l0.count() - 1u32), l0.count() as u64, unsafe { bt_cell(&bs, l0.block()) });
+    br.push_child(l1.key_at(l1.count() - 1u32), l1.count() as u64, unsafe { bt_cell(&bs, l1.block()) });
+    br.push_child(l2.key_at(l2.count() - 1u32), l2.count() as u64, unsafe { bt_cell(&bs, l2.block()) });
     if br.child_count() != 3u32 { return 7i32; }
     if br.total_size() != 12u64 { return 8i32; }               // SUM column
     if br.find_child(5u64) != 0u32 { return 9i32; }            // search descent
     if br.find_child(24u64) != 2u32 { return 10i32; }
-    if br.get_or(12u64, 999u64, leaf_probe) != 112u64 { return 11i32; }  // descent → leaf probe
-    if br.get_or(0u64, 999u64, leaf_probe) != 100u64 { return 12i32; }
-    if br.rank(20u64, leaf_lb) != 9u64 { return 13i32; }       // 5+4 entries before [20..]
+    if br.get_or(&bs, 12u64, 999u64, leaf_probe) != 112u64 { return 11i32; }  // descent → leaf probe
+    if br.get_or(&bs, 0u64, 999u64, leaf_probe) != 100u64 { return 12i32; }
+    if br.rank(&bs, 20u64, leaf_lb) != 9u64 { return 13i32; }       // 5+4 entries before [20..]
 
-    br.free_children();   // frees each child block AND the branch's own block
+    br.free_children(&bs);   // frees each child block AND the branch's own block
     return 0i32;
 }
 

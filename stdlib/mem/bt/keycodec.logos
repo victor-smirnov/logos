@@ -1,0 +1,97 @@
+// Logos standard library — logos.mem.bt.keycodec
+//
+// How a container stores its key (ADR 0027 S5(e)). A tree orders and compares
+// keys in a stored FORM and knows no key type; a codec maps a declared key to
+// that form and back, preserving order. A codec is a TYPE implementing
+// `KeyCodec<K, F>`, so a key type may have more than one, and a family records
+// the one it uses (the CFG document's `codec`).
+//
+// The forms: `u64` (an FSE BTFL key column) and bytes, `Vec<u8>` (a VLE key
+// column, at most STR_KEY_RESERVE bytes, compared bytewise). `OrdU64` takes
+// every integer type and `bool` to `u64`; `OrdRow` takes every row type of
+// `logos.mem.collections.rowkey` (integers, `bool`, `String`, tuples of them)
+// to bytes. An integer key thus has two codecs.
+
+package logos.mem.bt.keycodec;
+
+use logos.mem.collections.rowkey;
+use logos.mem.collections.vec;
+
+pub trait KeyCodec<K, F> {
+    /// The stored form of `k`; `a < b` iff `kc_encode(a) < kc_encode(b)`.
+    fn kc_encode(k: K) -> F;
+    /// The key a stored form came from.
+    fn kc_decode(f: F) -> K;
+}
+
+/// Integers and `bool` as a `u64`, order preserved: an unsigned value is
+/// zero-extended; a signed one is sign-extended and its sign bit flipped, so
+/// negative keys sort first.
+pub struct OrdU64 { }
+
+pub const ORD_U64_SIGN: u64 = 9223372036854775808u64;
+
+impl KeyCodec<u64, u64> for OrdU64 {
+    fn kc_encode(k: u64) -> u64 { return k; }
+    fn kc_decode(f: u64) -> u64 { return f; }
+}
+impl KeyCodec<u32, u64> for OrdU64 {
+    fn kc_encode(k: u32) -> u64 { return k as u64; }
+    fn kc_decode(f: u64) -> u32 { return f as u32; }
+}
+impl KeyCodec<u16, u64> for OrdU64 {
+    fn kc_encode(k: u16) -> u64 { return k as u64; }
+    fn kc_decode(f: u64) -> u16 { return f as u16; }
+}
+impl KeyCodec<u8, u64> for OrdU64 {
+    fn kc_encode(k: u8) -> u64 { return k as u64; }
+    fn kc_decode(f: u64) -> u8 { return f as u8; }
+}
+impl KeyCodec<i64, u64> for OrdU64 {
+    fn kc_encode(k: i64) -> u64 { return (k as u64) ^ ORD_U64_SIGN; }
+    fn kc_decode(f: u64) -> i64 { return (f ^ ORD_U64_SIGN) as i64; }
+}
+impl KeyCodec<i32, u64> for OrdU64 {
+    fn kc_encode(k: i32) -> u64 { return ((k as i64) as u64) ^ ORD_U64_SIGN; }
+    fn kc_decode(f: u64) -> i32 { return ((f ^ ORD_U64_SIGN) as i64) as i32; }
+}
+impl KeyCodec<i16, u64> for OrdU64 {
+    fn kc_encode(k: i16) -> u64 { return ((k as i64) as u64) ^ ORD_U64_SIGN; }
+    fn kc_decode(f: u64) -> i16 { return ((f ^ ORD_U64_SIGN) as i64) as i16; }
+}
+impl KeyCodec<i8, u64> for OrdU64 {
+    fn kc_encode(k: i8) -> u64 { return ((k as i64) as u64) ^ ORD_U64_SIGN; }
+    fn kc_decode(f: u64) -> i8 { return ((f ^ ORD_U64_SIGN) as i64) as i8; }
+}
+impl KeyCodec<bool, u64> for OrdU64 {
+    fn kc_encode(k: bool) -> u64 { if k { return 1u64; } return 0u64; }
+    fn kc_decode(f: u64) -> bool { return f != 0u64; }
+}
+
+/// `kc_encode` through codec `C`: the door generated code uses, which names
+/// the codec as a type argument.
+pub fn kc_enc<C: KeyCodec<K, u64>, K>(k: K) -> u64 { return <C as KeyCodec<K, u64>>::kc_encode(k); }
+/// `kc_decode` through codec `C`.
+pub fn kc_dec<C: KeyCodec<K, u64>, K>(f: u64) -> K { return <C as KeyCodec<K, u64>>::kc_decode(f); }
+
+/// Rows as their `rowkey` bytes: byte order = key order, a tuple compares
+/// column by column.
+pub struct OrdRow { }
+
+impl<K: RowKey> KeyCodec<K, Vec<u8>> for OrdRow {
+    fn kc_encode(k: K) -> Vec<u8> { return row_bytes::<K>(&k); }
+    fn kc_decode(f: Vec<u8>) -> K { return row_of::<K>(f.as_slice()); }
+}
+
+/// `kc_encode` to the bytes form through codec `C`.
+pub fn kc_enc_bytes<C: KeyCodec<K, Vec<u8>>, K>(k: K) -> Vec<u8> { return <C as KeyCodec<K, Vec<u8>>>::kc_encode(k); }
+/// `kc_decode` from stored bytes through codec `C`.
+pub fn kc_dec_bytes<C: KeyCodec<K, Vec<u8>>, K>(b: &[u8]) -> K {
+    let mut f: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < b.len() {
+        f.push(b[i]);
+        i = i + 1;
+    }
+    return <C as KeyCodec<K, Vec<u8>>>::kc_decode(f);
+}

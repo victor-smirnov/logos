@@ -1,0 +1,64 @@
+// canon_one_tuple_key — a one-element tuple key, as Rust admits it
+// (`BTreeMap<(u64,), _>`; `(T,)` orders exactly as `T`). Canon's row-key class
+// required two components and refused `(u64,)` ("the key codec does not admit
+// the key type"), written directly or through an alias; `RowKey for (A,)`
+// already existed. Each container runs against its `u64` twin.
+// Expected by hand: keys 9, 5, 7 inserted into each -> len 3,
+// key_at 0/1/2 = 5, 7, 9 in all three (u64 twin check 1, direct check 2,
+// alias check 3).
+package test;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.mem.collections.vec;
+use logos.mem.string;
+use logos.lang.str;
+use logos.lang.result;
+use logos.lang.option;
+use logos.std.io;
+
+type One = (u64,);
+
+container Twin { kind ordered_map; entry { key: u64, val: str } value unbounded; measure max(key); }
+container Direct { kind ordered_map; entry { key: (u64,), val: str } value unbounded; measure max(key); }
+container Aliased { kind ordered_map; entry { key: One, val: str } value unbounded; measure max(key); }
+
+fn fail(n: i64) -> i32 {
+    let mut msg: String = String::from("FAIL canon_one_tuple_key: check ");
+    msg.push_i64(n);
+    eprintln_string(&msg);
+    return 1i32;
+}
+
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let mut v: Vec<u8> = Vec::<u8>::new(); v.push(1u8);
+
+    let mut t = create_ctr::<typeof(Twin)>(&snap, 1u64).unwrap();
+    t.insert(9u64, v.as_slice()).unwrap();
+    t.insert(5u64, v.as_slice()).unwrap();
+    t.insert(7u64, v.as_slice()).unwrap();
+    if t.len() != 3u64 || t.key_at(0u64) != 5u64 || t.key_at(1u64) != 7u64 || t.key_at(2u64) != 9u64 { return fail(1i64); }
+
+    let mut d = create_ctr::<typeof(Direct)>(&snap, 2u64).unwrap();
+    d.insert((9u64,), v.as_slice()).unwrap();
+    d.insert((5u64,), v.as_slice()).unwrap();
+    d.insert((7u64,), v.as_slice()).unwrap();
+    let d0: (u64,) = d.key_at(0u64);
+    let d1: (u64,) = d.key_at(1u64);
+    let d2: (u64,) = d.key_at(2u64);
+    if d.len() != 3u64 || d0.0 != t.key_at(0u64) || d1.0 != t.key_at(1u64) || d2.0 != t.key_at(2u64) { return fail(2i64); }
+
+    let mut a = create_ctr::<typeof(Aliased)>(&snap, 3u64).unwrap();
+    a.insert((9u64,), v.as_slice()).unwrap();
+    a.insert((5u64,), v.as_slice()).unwrap();
+    a.insert((7u64,), v.as_slice()).unwrap();
+    let a0: One = a.key_at(0u64);
+    let a1: One = a.key_at(1u64);
+    let a2: One = a.key_at(2u64);
+    if a.len() != 3u64 || a0.0 != 5u64 || a1.0 != 7u64 || a2.0 != 9u64 { return fail(3i64); }
+    return 0i32;
+}

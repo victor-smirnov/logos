@@ -1,0 +1,73 @@
+// quote_item! depth-2 `#( #( stmt )* )*` in statement position: the outer
+// group's body IS the inner group, so the outer pass leaves pinned inner groups
+// in the same statement list. Ragged cursor [[a, bb], [ccc]].
+package main;
+
+use logos.std.compiler.metaprog;
+use logos.mem.collections.vec;
+use logos.lang.writ.wstatic;
+use logos.lang.writ.anyval;
+use logos.lang.fabric;
+use logos.std.fmt;
+
+fn id(s: &str) -> Ident { return Ident::new(s); }
+
+#[metaprog_handler("gen_stmt")]
+fn gen_stmt_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder() == (0 as *mut u8) { return; }
+    let item: WAny = view.node_at(target_offset);
+    if view.ast_node_name(item).len() == (0 as u64) { return; }
+    let mut x: Vec<Vec<Ident>> = Vec::<Vec<Ident>>::new();
+    let mut x0: Vec<Ident> = Vec::<Ident>::new();
+    let mut x1: Vec<Ident> = Vec::<Ident>::new();
+    x0.push(id("a")); x0.push(id("bb")); x1.push(id("ccc"));
+    x.push(x0); x.push(x1);
+    let mut ty: Vec<Vec<Ident>> = Vec::<Vec<Ident>>::new();
+    let mut t0: Vec<Ident> = Vec::<Ident>::new();
+    let mut t1: Vec<Ident> = Vec::<Ident>::new();
+    t0.push(id("u32")); t0.push(id("u16")); t1.push(id("u8"));
+    ty.push(t0); ty.push(t1);
+    let mut o: Vec<Ident> = Vec::<Ident>::new();
+    o.push(id("p")); o.push(id("qq"));
+    let blob: QuoteItemBlob = quote_item! {
+        fn s_let() -> u32 {
+            let mut n: u32 = 0u32;
+            #( #( let #x: u32 = { n = n + 1u32; n }; )* )*
+            return (a * 3u32 + bb) * 3u32 + ccc;
+        }
+        fn s_let_ty() -> u32 {
+            #( #( let #x: #ty = ##ty.len() as #ty; )* )*
+            return ((a as u32) * 3u32 + (bb as u32)) * 3u32 + (ccc as u32);
+        }
+        fn s_outer_cursor() -> u32 {
+            #( #( let #x: u32 = (##x.len() as u32) * (##o.len() as u32); )* )*
+            return (a * 3u32 + bb) * 3u32 + ccc;
+        }
+        fn s_expr() -> u32 {
+            let mut t: u32 = 0u32;
+            #( #( t = t * 3u32 + (##x.len() as u32); )* )*
+            return t;
+        }
+        fn s_block_inner() -> u32 {
+            let mut t: u32 = 0u32;
+            #( #( { let #x: u32 = ##x.len() as u32 + 1u32; t = t * 3u32 + #x; } )* )*
+            return t;
+        }
+        fn b_stmt_inner() -> u32 {
+            let mut t: u32 = 0u32;
+            #( { #( t = t * 2u32 + (##x.len() as u32); )* } )*
+            return t;
+        }
+    };
+    unsafe { logos_emit_item_blob_subst(&blob); }
+    return;
+}
+
+#[gen_stmt]
+struct Trigger { n: u64 }
+
+fn main() -> i32 {
+    println!("{} {} {} {} {} {}", s_let(), s_let_ty(), s_outer_cursor(), s_expr(), s_block_inner(), b_stmt_inner());
+    return 0;
+}

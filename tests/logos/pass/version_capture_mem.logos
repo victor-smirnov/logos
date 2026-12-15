@@ -1,0 +1,135 @@
+// version_capture_mem — ADR 0033 I8 (D6): change capture for `mem`
+// collections. A TrackedVec, a TrackedHashMap and a TrackedBTreeMap take 30
+// ticks of random writes; two circuits read the two maps as sources, each tick
+// fed by `delta_since` the previous tick's version.
+//   vec / hashmap / btreemap  for every version recorded, delta_since(v) equals
+//                             the state now minus the state copied at v
+//                             (read through the collection, not the log);
+//   circuits                  each tick, both circuits equal their one-shot
+//                             queries over the maps;
+//   empty                     delta_since(version()) is empty.
+package test;
+
+use logos.std.wql.wql;
+use logos.std.wql.el;
+use logos.mem.collections.vec;
+use logos.mem.collections.hashmap;
+use logos.mem.collections.btree;
+use logos.mem.collections.zset;
+use logos.mem.version.capture;
+use logos.lang.option;
+use logos.lang.result;
+use logos.std.io;
+use logos.std.fmt;
+
+pub deem j(a: &BTreeMap<i64, i64>, b: &HashMap<i64, i64>) { from a x join b y on x.val == y.key select (x.key, y.val) }
+pub deem q(a: &BTreeMap<i64, i64>) { from a e where e.val >= 2 group by e.val aggregate c = count() select key * 100 + c }
+
+const TICKS: usize = 30;
+
+struct Lcg { s: u64 }
+impl Lcg {
+    fn next(self: &mut Lcg) -> u64 { self.s = self.s.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64); return self.s >> 33u64; }
+}
+
+fn zbag(v: &[i64]) -> ZSet<i64> {
+    let mut z: ZSet<i64> = ZSet::new();
+    let mut i: usize = 0;
+    while i < v.len() { z.insert(v[i], 1i64); i = i + 1; }
+    return z;
+}
+fn zhash(m: &HashMap<i64, i64>) -> ZSet<(i64, i64)> {
+    let mut z: ZSet<(i64, i64)> = ZSet::new();
+    let mut it = m.iter();
+    loop { match it.next() { Option::Some(kv) => { z.insert((*kv.0, *kv.1), 1i64); } Option::None => { break; } } }
+    return z;
+}
+fn zbtree(m: &BTreeMap<i64, i64>) -> ZSet<(i64, i64)> {
+    let mut z: ZSet<(i64, i64)> = ZSet::new();
+    let mut it = m.iter();
+    loop { match it.next() { Option::Some(kv) => { z.insert((*kv.0, *kv.1), 1i64); } Option::None => { break; } } }
+    return z;
+}
+fn zi(v: &Vec<i64>) -> ZSet<i64> { return zbag(v.as_slice()); }
+fn zt(v: &Vec<(i64, i64)>) -> ZSet<(i64, i64)> {
+    let mut z: ZSet<(i64, i64)> = ZSet::new();
+    let mut i: usize = 0;
+    while i < v.len() { z.insert(v[i], 1i64); i = i + 1; }
+    return z;
+}
+
+fn main() -> i32 {
+    let mut rng: Lcg = Lcg { s: 77u64 };
+    let mut tv: TrackedVec<i64> = TrackedVec::new();
+    let mut th: TrackedHashMap<i64, i64> = TrackedHashMap::new();
+    let mut tb: TrackedBTreeMap<i64, i64> = TrackedBTreeMap::new();
+    // per tick: the versions and the states read through each collection
+    let mut vv: Vec<u64> = Vec::new();
+    let mut vh: Vec<u64> = Vec::new();
+    let mut vb: Vec<u64> = Vec::new();
+    let mut sv: Vec<ZSet<i64>> = Vec::new();
+    let mut sh: Vec<ZSet<(i64, i64)>> = Vec::new();
+    let mut sb: Vec<ZSet<(i64, i64)>> = Vec::new();
+    let mut cj: JCircuit = JCircuit::new();
+    let mut cq: QCircuit = QCircuit::new();
+    let mut lh: u64 = th.version();
+    let mut lb: u64 = tb.version();
+    let mut cok: bool = true;
+    let mut t: usize = 0;
+    while t < TICKS {
+        let n: u64 = 1u64 + rng.next() % 5u64;
+        let mut i: u64 = 0u64;
+        while i < n {
+            let op: u64 = rng.next() % 3u64;
+            let k: i64 = (rng.next() % 6u64) as i64;
+            let v: i64 = (rng.next() % 4u64) as i64;
+            if op == 0u64 {
+                if tv.len() > 0 && rng.next() % 3u64 == 0u64 { let _ = tv.remove((rng.next() % (tv.len() as u64)) as usize); }
+                else if tv.len() > 0 && rng.next() % 2u64 == 0u64 { tv.set((rng.next() % (tv.len() as u64)) as usize, v); }
+                else { tv.push(v); }
+            } else if op == 1u64 {
+                if rng.next() % 3u64 == 0u64 { let _ = th.remove(&k); } else { let _ = th.insert(k, v); }
+            } else {
+                if rng.next() % 3u64 == 0u64 { let _ = tb.remove(&k); } else { let _ = tb.insert(k, v); }
+            }
+            i = i + 1u64;
+        }
+        let mut dj: JDeltaIn = JDeltaIn::new();
+        dj.a = tb.delta_since(&lb);
+        dj.b = th.delta_since(&lh);
+        let mut dq: QDeltaIn = QDeltaIn::new();
+        dq.a = tb.delta_since(&lb);
+        match cj.step(&dj) { Result::Ok(_) => {} Result::Err(_) => { cok = false; } }
+        match cq.step(&dq) { Result::Ok(_) => {} Result::Err(_) => { cok = false; } }
+        match j(tb.inner(), th.inner()) { Result::Ok(r) => { if !cj.snapshot().eq_zset(&zt(&r)) { cok = false; } } Result::Err(_) => { cok = false; } }
+        match q(tb.inner()) { Result::Ok(r) => { if !cq.snapshot().eq_zset(&zi(&r)) { cok = false; } } Result::Err(_) => { cok = false; } }
+        lh = th.version();
+        lb = tb.version();
+        vv.push(tv.version()); vh.push(th.version()); vb.push(tb.version());
+        sv.push(zbag(tv.as_slice())); sh.push(zhash(th.inner())); sb.push(zbtree(tb.inner()));
+        t = t + 1;
+    }
+    let nv: ZSet<i64> = zbag(tv.as_slice());
+    let nh: ZSet<(i64, i64)> = zhash(th.inner());
+    let nb: ZSet<(i64, i64)> = zbtree(tb.inner());
+    let mut okv: bool = true;
+    let mut okh: bool = true;
+    let mut okb: bool = true;
+    let mut r: usize = 0;
+    while r < TICKS {
+        if !tv.delta_since(&vv[r]).eq_zset(&nv.plus(&sv[r].negated())) { okv = false; }
+        if !th.delta_since(&vh[r]).eq_zset(&nh.plus(&sh[r].negated())) { okh = false; }
+        if !tb.delta_since(&vb[r]).eq_zset(&nb.plus(&sb[r].negated())) { okb = false; }
+        r = r + 1;
+    }
+    // from version 0: the whole state
+    if !tv.delta_since(&0u64).eq_zset(&nv) { okv = false; }
+    if !th.delta_since(&0u64).eq_zset(&nh) { okh = false; }
+    if !tb.delta_since(&0u64).eq_zset(&nb) { okb = false; }
+    println!("vec {}", okv);
+    println!("hashmap {}", okh);
+    println!("btreemap {}", okb);
+    println!("circuits {}", cok);
+    println!("empty {}", tv.delta_since(&tv.version()).is_empty() && th.delta_since(&th.version()).is_empty() && tb.delta_since(&tb.version()).is_empty());
+    return 0i32;
+}

@@ -1,0 +1,6 @@
+// ADR 0064 I3: an export names an `#[interface]` trait.
+package test;
+use logos.lang.idl;
+pub trait Plain { fn f(&self) -> i64; }
+export Plain;
+fn main() -> i32 { return 0i32; }

@@ -48,7 +48,7 @@ Overloaded `push` / `set` for i64 / bool / str / &HString / &Array / &HMap.
 |---|---|---|
 | stringify | mem.writ.stringify | doc → JSON-ish text |
 | parse | mem.writ.parser | JSON-ish text → doc |
-| hbs_write / hbs_read | mem.writ.hbs | doc ⇄ bytes (lead-byte + vlen) |
+| wbs_write / wbs_read | mem.writ.wbs | doc ⇄ bytes, the Writ/C++ binary_codec format (ADR 0062 D2) |
 | compactify / clone | lang.writ.compactify | doc → fresh-arena copy (copying GC, design §6) |
 | equal | lang.writ.equal | structural (deep) equality by value, cross-arena |
 
@@ -77,7 +77,7 @@ Tests: `writ2_{wmap,typetags,stringify,hbs,parser,compactify,wide_scalars,equal}
 - `check` (validate an HBS byte buffer / doc before trusting it — hbs_read
   currently assumes well-formed input).
 - `decimal` (arbitrary-precision decimal — a substantial separate piece).
-- **Cutover**: retire `stdlib/lang/writ/*` + `stdlib/mem/writ/*` wholesale —
+- **Cutover**: retire `stdlib/lang/writ/*` + `stdlib/mem/core/writ/*` wholesale —
   explicitly a SEPARATE session (and gated on a new C++ Writ implementation
   first). Writ lives alongside the old Writ until then (design §9 part 7).
 

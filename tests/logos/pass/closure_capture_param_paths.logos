@@ -1,0 +1,16 @@
+package closure_capture_param_paths;
+fn counter(mut n: i64) -> i64 {
+    let mut c = move || -> i64 { n += 1; return n; };
+    let a = c();
+    let b = c();
+    return a * 10 + b + n;
+}
+fn bump(mut x: i64) -> i64 {
+    {
+        let mut inc = || { x += 5; };
+        inc();
+        inc();
+    }
+    return x;
+}
+fn main() -> i32 { return (counter(1) + bump(2)) as i32; }

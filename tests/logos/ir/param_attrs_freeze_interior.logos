@@ -11,7 +11,7 @@
 // used to census exactly ONE file — stdlib/lang/atomic/atomic.logos — and print
 // "12 interior-mutability primitives, all UnsafeCell-wrapped", which reads as a
 // total. The real root population is 19. Strip `UnsafeCell` out of `Mutex<T>`
-// and `RwLock<T>` in stdlib/lcm/sync/sync.logos and both become Freeze — every
+// and `RwLock<T>` in stdlib/lcm/rt/sync/sync.logos and both become Freeze — every
 // `&Mutex<T>` in the tree would earn noalias+readonly — and that lint exited 0.
 // The lint now derives the population from the whole of stdlib; this file is the
 // other half of the answer, because a census held against SOURCE TEXT is still
@@ -40,6 +40,7 @@ use logos.lang.cell;
 use logos.lang.atomic;
 use logos.lang.writ.container;
 use logos.lcm.sync;
+use logos.mem.any.anybox;
 
 // The three cell shapes: one UnsafeCell, two UnsafeCells, and the lang item.
 fn axis_cell(c: &Cell<i64>) -> i64 { return 0i64; }
@@ -47,12 +48,15 @@ fn axis_refcell(c: &RefCell<i64>) -> i64 { return 0i64; }
 fn axis_oncecell(c: &OnceCell<i64>) -> i64 { return 0i64; }
 fn axis_unsafecell(c: &UnsafeCell<i64>) -> i64 { return 0i64; }
 
-// THE TRANSITIVE LAYER. `LazyCell<T>` holds NO UnsafeCell of its own — it is
-// `{ cell: OnceCell<T>, init: fn() -> T }` — so it is non-Freeze only because
-// the recursion reaches OnceCell's. A root census alone would never name it,
-// which is why the ledger reports the transitive layer separately and why this
-// axis is here: it is the one that goes red if the field recursion stops.
+// LazyCell: its state sits in its own UnsafeCell (Rust's shape).
 fn axis_lazycell(c: &LazyCell<i64>) -> i64 { return 0i64; }
+// THE TRANSITIVE LAYER. `AnyBox` holds NO UnsafeCell of its own — it owns a
+// `Writ` by value — so it is non-Freeze only because the recursion reaches
+// Writ's. A root census alone would never name it, which is why the ledger
+// reports the transitive layer separately and why this axis is here: it is the
+// one that goes red if the field recursion stops. (LazyCell was this axis until
+// it got its own UnsafeCell.)
+fn axis_anybox(b: &AnyBox) -> i64 { return 0i64; }
 
 // One representative atomic. The other eleven are ledger rows marked `-`.
 fn axis_atomic_i64(a: &AtomicI64) -> i64 { return 0i64; }

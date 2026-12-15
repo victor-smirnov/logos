@@ -1,6 +1,6 @@
 // A HOMONYM OF A NAME THE USER NEVER WRITES.
 //
-// `IdentSpan` is declared in stdlib/mem/compiler/metaprog/emitter.logos
+// `IdentSpan` is declared in stdlib/mem/core/compiler/metaprog/emitter.logos
 // (`package logos.std.compiler.metaprog`) and the compiler synthesises one
 // inside `lower_quote_expr` — nothing in the program below mentions it. That is
 // what makes this cell the nastiest shape of task #102: before the fix,
@@ -37,9 +37,9 @@ fn build_expr() -> ExprBlob {
     return quote_expr! { #foo };
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let u: IdentSpan = IdentSpan { k: 5i64 };
     let y: i64 = 37;
     let x: i64 = metacall build_expr();
     return (x + u.k) as i32;
-}
+} }

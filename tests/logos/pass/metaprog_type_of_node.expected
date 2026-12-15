@@ -1,0 +1,6 @@
+exit: 0
+stdout:
+a kind=Struct decl=logos.lang.num.nonzero::NonZero args=1 arg0=usize
+b kind=Enum decl=logos.lang.option::Option args=1 arg0=i64
+c kind=i64 decl= args=-
+d kind=Ref decl= args=-

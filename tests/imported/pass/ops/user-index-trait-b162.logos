@@ -16,7 +16,7 @@ struct Grid {
 
 impl Index<i64, i64> for Grid {
     fn index(&self, idx: i64) -> &i64 {
-        return &(*self).cells[idx];
+        return &(*self).cells[idx as usize];
     }
 }
 

@@ -1,0 +1,7 @@
+// ADR 0055 R4b: `Box<T>` to `Box<dyn Tr>` asks `T: Tr` (E0277), as `&T` to `&dyn Tr` always did;
+// the struct path skipped a type parameter before. rustc 1.98.1: E0277 "the trait bound `T: Tr` is not satisfied".
+package a55_r4b_typaram_unsize_unbounded_fail;
+use logos.mem.boxed;
+trait Tr { fn m(&self) -> i64; }
+fn f<T: 'static>(b: Box<T>) -> Box<dyn Tr> { return b; }
+fn main() {}

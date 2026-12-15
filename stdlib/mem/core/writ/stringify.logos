@@ -1,0 +1,516 @@
+// Logos Writ stdlib — mem.writ.stringify
+//
+// Text rendering of a Writ document — the read-only walk that turns an WAny
+// (and everything it transitively references in the arena) into a JSON-ish
+// String. The Writ port of writ.stringify, and the first end-to-end
+// verifier of the container model: it dispatches purely on `WAny::type_code`
+// (null / i56 / bool / string / array / map), so it exercises the type-tag
+// system, the containers' iteration surfaces, and WString read-back together.
+//
+// Lives in the `mem` tier because it builds a heap `String`; the containers it
+// walks live in `lang`.
+//
+// The text is the SDN form both Writ implementations write (ADR 0062 D1, U5;
+// Writ/C++ `stringify` writes the same bytes):
+//   null true false 42 "s" [a, b] {"k": v}   map keys in byte order (U1)
+//   0.5 3.0 1e300 NaN -inf                   f64 as Rust's `{:?}`; f32 as `1.5f32`
+//   1.50m                                    decimal (digits keep the scale)
+//   $p   $p = 9                              parameter, unbound / bound
+//   @Point(1, 2) = 3                         typed value
+//   <I32> [1, 2]   <I64, AnyVal> {5: v}       typed array / typed map (keys ascending)
+//   <Tiny 7> {0: v, 3: w}   <Row> {0: v}     tiny map (schema 0: `<Tiny>`) / row
+
+package logos.mem.writ.stringify;
+
+use logos.lang.writ.anyval;     // WAny, type-tag dispatch
+use logos.lang.writ.array;      // WArray<WAny>
+use logos.lang.writ.wmap;       // WMap<WString, WAny>
+use logos.lang.writ.ordmap;     // WOrdMap
+use logos.lang.writ.wstring;    // WString
+use logos.lang.str;                // str, str_cmp
+use logos.lang.ptr;                // byte_add
+use logos.mem.string;              // String
+use logos.mem.collections.vec;     // Vec — map entries in key order
+use logos.lang.writ.decimal;       // WDecimal
+use logos.lang.writ.row;           // WRow
+
+// Rust's float rendering, from the runtime (stdlib/rt/fmt_native.c); Writ/C++
+// `stringify` carries the same algorithm.
+extern fn logos_fmt_f64_rust(buf: *mut u8, cap: i32, x: f64, debug: i32) -> i32;
+extern fn logos_fmt_f32_rust(buf: *mut u8, cap: i32, x: f32, debug: i32) -> i32;
+
+// `x` as Rust's `{:?}` writes it.
+unsafe fn push_f64(out: &mut String, x: f64) {
+    let mut t: String = String::new();
+    let p: *mut u8 = t.spare_ptr(400);
+    let n: i32 = logos_fmt_f64_rust(p, 400i32, x, 1i32);
+    t.advance_len(n as usize);
+    out.push_str(t.as_str());
+}
+unsafe fn push_f32(out: &mut String, x: f32) {
+    let mut t: String = String::new();
+    let p: *mut u8 = t.spare_ptr(400);
+    let n: i32 = logos_fmt_f32_rust(p, 400i32, x, 1i32);
+    t.advance_len(n as usize);
+    out.push_str(t.as_str());
+}
+
+fn is_ident(s: &str) -> bool {
+    if s.len() == 0 { return false; }
+    let mut i: usize = 0;
+    while i < s.len() {
+        let c: u8 = unsafe { *s.as_ptr().byte_add(i) };
+        let alpha: bool = (c >= 97u8 && c <= 122u8) || (c >= 65u8 && c <= 90u8) || c == 95u8;
+        if !(alpha || (i > 0 && c >= 48u8 && c <= 57u8)) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+// A name (`$p`, `@Name`): bare when an identifier, quoted otherwise.
+unsafe fn push_name(out: &mut String, s: &str) { if is_ident(s) { out.push_str(s); } else { quote_into(out, s); } }
+
+// Maximum nesting depth for the recursive tree walk. A Writ document can be
+// built to arbitrary depth (via the API, or decoded from an untrusted wbs
+// stream), and this read-only render recurses once per level — past this bound
+// it emits `null` for the too-deep subtree so adversarial deep input yields a
+// bounded best-effort string instead of exhausting the native C stack (SIGSEGV).
+// Mirrors the 4096 cap already enforced by the compactify / clone / equal tree
+// walkers; >> any real document nesting.
+const STRINGIFY_MAX_DEPTH: i64 = 4096i64;
+
+// Quote + escape a string into `out`, matching the C++ writ::quote()
+// (src/writ/stringify.cpp): wrap in '"', escape " \ \n \t \r, control byte
+// (< 0x20) → \uXXXX (lowercase hex). Keeps output valid + byte-identical to C++.
+unsafe fn quote_into(out: &mut String, s: &str) {
+    out.push_u8(34u8);                                     // "
+    let n: usize = s.len();
+    let p: *const u8 = s.as_ptr();
+    let mut i: usize = 0;
+    while i < n {
+        let b: u8 = p[i];
+        if      b == 34u8 { out.push_u8(92u8); out.push_u8(34u8); }
+        else if b == 92u8 { out.push_u8(92u8); out.push_u8(92u8); }
+        else if b == 10u8 { out.push_u8(92u8); out.push_u8(110u8); }
+        else if b == 9u8  { out.push_u8(92u8); out.push_u8(116u8); }
+        else if b == 13u8 { out.push_u8(92u8); out.push_u8(114u8); }
+        else if b < 32u8 {
+            out.push_u8(92u8); out.push_u8(117u8);                       // \u
+            out.push_u8(48u8); out.push_u8(48u8);                        // 00
+            let hi: u8 = (b >> 4u8) & 0xFu8;
+            let lo: u8 = b & 0xFu8;
+            out.push_u8(if hi < 10u8 { 48u8 + hi } else { 87u8 + hi });
+            out.push_u8(if lo < 10u8 { 48u8 + lo } else { 87u8 + lo });
+        }
+        else { out.push_u8(b); }
+        i = i + 1;
+    }
+    out.push_u8(34u8);
+}
+
+// Append the rendering of `v` to `*out`. A raw `*mut String` (not `&mut`) so the
+// recursion + loops thread the sink without &mut-reborrow churn.
+unsafe fn write_val(out: &mut String, v: WAny, depth: i64, rf: &mut i64) {
+    // Nesting-depth guard: past the cap, emit `null` instead of recursing so a
+    // pathologically deep tree renders to a bounded string, never a SIGSEGV.
+    if depth > STRINGIFY_MAX_DEPTH { out.push_str("null"); return; }
+    if v.is_null() { out.push_str("null"); return; }
+    if v.is_bool() { out.push_str(if v.as_bool() { "true" } else { "false" }); return; }
+    if v.is_external_ref() {                                 // `<ExtRef> [arena, object]` (ADR 0062 U9)
+        out.push_str("<ExtRef> ["); out.push_i64(v.ext_arena_id() as i64);
+        out.push_str(", "); out.push_i64(v.ext_obj_id() as i64); out.push_str("]");
+        return;
+    }
+    if v.is_float() {
+        if w_type_code(v.resolve()) == W_F32 { push_f32(out, *(v.resolve() as *const f32)); out.push_str("f32"); }
+        else { push_f64(out, v.as_f64()); }
+        return;
+    }
+    if v.is_int() {                                          // i56 Pod, boxed i64 or u64
+        if v.is_ref() && w_type_code(v.resolve()) == W_U64 { out.push_str(v.as_u64().to_string().as_str()); }
+        else { out.push_str(v.as_i64().to_string().as_str()); }
+        return;
+    }
+    if v.is_string() {
+        let hs: &WString = &*(v.resolve() as *const WString);
+        quote_into(out, hs.as_str());
+        return;
+    }
+    if v.is_array() {
+        let a: &WArray<WAny> = &*(v.resolve() as *const WArray<WAny>);
+        out.push_u8(91u8);                 // [
+        let mut i: i64 = 0i64;
+        while i < a.len() {
+            if i > 0i64 { out.push_str(", "); }
+            write_val(out, a.get(i), depth + 1i64, rf);
+            i = i + 1i64;
+        }
+        out.push_u8(93u8);                 // ]
+        return;
+    }
+    if v.is_map() {
+        // Keys in byte order (U1): the slots are hash-ordered.
+        let m: &WMap<WString, WAny> = &*(v.resolve() as *const WMap<WString, WAny>);
+        let mut order: Vec<i64> = Vec::new();
+        let mut i: i64 = 0i64;
+        while i < m.slots() {
+            if !m.key_at(i).is_null() {
+                let ki: &str = (&*(m.key_at(i).resolve() as *const WString)).as_str();
+                let mut at: usize = order.len();
+                while at > 0 {
+                    let kp: &str = (&*(m.key_at(order.get(at - 1)).resolve() as *const WString)).as_str();
+                    if str_cmp(kp, ki) <= 0i32 { break; }
+                    at = at - 1;
+                }
+                order.insert(at, i);
+            }
+            i = i + 1i64;
+        }
+        out.push_u8(123u8);                // {
+        let mut j: usize = 0;
+        while j < order.len() {
+            if j > 0 { out.push_str(", "); }
+            let s: i64 = order.get(j);
+            quote_into(out, (&*(m.key_at(s).resolve() as *const WString)).as_str());
+            out.push_u8(58u8); out.push_u8(32u8);          // ": "
+            write_val(out, m.val_at(s), depth + 1i64, rf);
+            j = j + 1;
+        }
+        out.push_u8(125u8);                // }
+        return;
+    }
+    // An ordered map, in stored order (the order is the value); C++ tc::ORDMAP.
+    if v.is_ordmap() {
+        let m: &WOrdMap = &*(v.resolve() as *const WOrdMap);
+        if m.sorted_pg() { out.push_str("<Ordered pg> {"); } else { out.push_str("<Ordered> {"); }
+        let mut i: i64 = 0i64;
+        while i < m.len() {
+            if i > 0i64 { out.push_str(", "); }
+            quote_into(out, m.key_str(i));
+            out.push_u8(58u8); out.push_u8(32u8);          // ": "
+            write_val(out, m.val_at(i), depth + 1i64, rf);
+            i = i + 1i64;
+        }
+        out.push_u8(125u8);                // }
+        return;
+    }
+    // Bitmap-indexed tiny map (u8 keys 0..51 — the TinyObjectMap / WMap<Wu6,WAny>).
+    // Matches the C++ stringify tc::TINYMAP case: `{k: v, ...}` ascending keys.
+    if v.is_tinymap() {
+        let t: &WMap<Wu6, WAny> = &*(v.resolve() as *const WMap<Wu6, WAny>);
+        out.push_str("<Tiny");
+        if t.schema_type_code() != 0u64 { out.push_u8(32u8); out.push_str(t.schema_type_code().to_string().as_str()); }
+        out.push_str("> {");
+        let mut first: bool = true;
+        let mut k: i64 = 0i64;
+        while k < 52i64 {
+            // Render every PRESENT key (bitmap bit set), incl. those holding a null
+            // WAny — matching the C++ writ::stringify tc::TINYMAP `has_key` walk. A
+            // field explicitly stored as null (e.g. an absent optional capture) is
+            // `k: null`, NOT omitted — otherwise the AST dump loses information and
+            // diverges from the C++ parser's.
+            if t.contains(k as u8) {
+                if !first { out.push_str(", "); }
+                first = false;
+                out.push_str(k.to_string().as_str());
+                out.push_u8(58u8); out.push_u8(32u8);          // ": "
+                write_val(out, t.get(k as u8), depth + 1i64, rf);
+            }
+            k = k + 1i64;
+        }
+        out.push_u8(125u8);                // }
+        return;
+    }
+    // Typed dense arrays (ArrayU8..ArrayF64 = 2101..2110): `<Type> [e, e, ...]`.
+    if v.is_ref() {
+        let p: *const u8 = v.resolve();
+        let tcv: u64 = w_type_code(p);
+        if tcv >= 2101u64 && tcv <= 2110u64 {
+            write_typed_array(out, p, tcv);
+            return;
+        }
+        if tcv >= 3101u64 && tcv <= 3104u64 {
+            write_typed_map(out, p, tcv, depth, rf);
+            return;
+        }
+        if tcv == 4115u64 {                    // TypedValue: @Name(params) = init
+            write_typed_value(out, p, depth, rf);
+            return;
+        }
+        if tcv == W_DECIMAL {
+            // The coefficient's digits with the point `scale` from the right, suffix m.
+            let d: &WDecimal = &*(p as *const WDecimal);
+            let digits: String = d.coeff.to_string();
+            let sc: usize = (d.spec & 0xFFFu32) as usize;
+            if (d.spec >> 31u32) != 0u32 { out.push_u8(45u8); }
+            let nd: usize = digits.len();
+            if nd <= sc {
+                out.push_str("0.");
+                let mut z: usize = nd;
+                while z < sc { out.push_u8(48u8); z = z + 1; }
+                out.push_str(digits.as_str());
+            } else {
+                out.push_bytes(digits.as_str().as_ptr(), nd - sc);
+                if sc > 0 { out.push_u8(46u8); out.push_bytes(digits.as_str().as_ptr().byte_add(nd - sc), sc); }
+            }
+            out.push_u8(109u8);                // m
+            return;
+        }
+        if tcv == W_PARAMETER {
+            let nm: WAny = ws_at(p as i64);
+            let val: WAny = ws_at((p as i64) + 8i64);
+            out.push_u8(36u8);                 // $
+            if nm.is_string() { push_name(out, (&*(nm.resolve() as *const WString)).as_str()); }
+            if !val.is_null() { out.push_str(" = "); write_val(out, val, depth + 1i64, rf); }
+            return;
+        }
+        if tcv == W_ROW {
+            let r: &WRow = &*(p as *const WRow);
+            out.push_str("<Row> {");
+            let mut first: bool = true;
+            let mut c: i64 = 0i64;
+            while c < r.span() {
+                if r.contains(c) {
+                    if !first { out.push_str(", "); }
+                    first = false;
+                    out.push_str(c.to_string().as_str());
+                    out.push_str(": ");
+                    write_val(out, r.get(c), depth + 1i64, rf);
+                }
+                c = c + 1i64;
+            }
+            out.push_u8(125u8);
+            return;
+        }
+    }
+    // A type with no text (ADR 0062 R11g): the first is recorded for try_stringify's
+    // refusal, `?` holds its place.
+    if *rf < 0i64 { *rf = v.type_code() as i64; }
+    out.push_u8(63u8);
+}
+
+// Element byte-width per typed-array code.
+unsafe fn typed_elem_width(tc: u64) -> i64 {
+    if tc == 2101u64 || tc == 2105u64 { return 1i64; }                  // U8 / I8
+    if tc == 2102u64 || tc == 2106u64 { return 2i64; }                  // U16 / I16
+    if tc == 2103u64 || tc == 2107u64 || tc == 2109u64 { return 4i64; } // U32 / I32 / F32
+    return 8i64;                                                        // U64 / I64 / F64
+}
+
+// Render a TypedArray<T> blob: size_(u64@0) capacity_(u64@8) data_(RelativePtr@16,
+// resolves (&data_)+offset). `<Type> [e0, e1, ...]`.
+unsafe fn write_typed_array(out: &mut String, p: *const u8, tc: u64) {
+    let size: u64 = *(p as *const u64);
+    let dfield: i64 = (p as i64) + 16i64;                  // &data_
+    let elems: i64 = dfield + *(dfield as *const i64);     // RelativePtr: (&this)+offset
+    out.push_u8(60u8);                                     // <
+    if      tc == 2101u64 { out.push_str("U8"); }
+    else if tc == 2102u64 { out.push_str("U16"); }
+    else if tc == 2103u64 { out.push_str("U32"); }
+    else if tc == 2104u64 { out.push_str("U64"); }
+    else if tc == 2105u64 { out.push_str("I8"); }
+    else if tc == 2106u64 { out.push_str("I16"); }
+    else if tc == 2107u64 { out.push_str("I32"); }
+    else if tc == 2108u64 { out.push_str("I64"); }
+    else if tc == 2109u64 { out.push_str("F32"); }
+    else                  { out.push_str("F64"); }
+    out.push_u8(62u8); out.push_u8(32u8);                  // > (space)
+    out.push_u8(91u8);                                     // [
+    let w: i64 = typed_elem_width(tc);
+    let mut i: u64 = 0u64;
+    while i < size {
+        if i > 0u64 { out.push_str(", "); }
+        let off: i64 = elems + (i as i64) * w;
+        if      tc == 2110u64 { push_f64(out, *(off as *const f64)); }
+        else if tc == 2109u64 { push_f32(out, *(off as *const f32)); }
+        else if tc == 2104u64 { let e: u64 = *(off as *const u64); out.push_str(e.to_string().as_str()); }
+        else if tc == 2103u64 { let e: u32 = *(off as *const u32); out.push_str((e as u64).to_string().as_str()); }
+        else if tc == 2102u64 { let e: u16 = *(off as *const u16); out.push_str((e as u64).to_string().as_str()); }
+        else if tc == 2101u64 { let e: u8  = *(off as *const u8);  out.push_str((e as u64).to_string().as_str()); }
+        else if tc == 2108u64 { let e: i64 = *(off as *const i64); out.push_str(e.to_string().as_str()); }
+        else if tc == 2107u64 { let e: i32 = *(off as *const i32); out.push_str((e as i64).to_string().as_str()); }
+        else if tc == 2106u64 { let e: i16 = *(off as *const i16); out.push_str((e as i64).to_string().as_str()); }
+        else                  { let e: i8  = *(off as *const i8);  out.push_str((e as i64).to_string().as_str()); }
+        i = i + 1u64;
+    }
+    out.push_u8(93u8);                                     // ]
+}
+
+// Render a TypedMap<K> blob: size_(i64@0) cap_(i64@8) keys_(RelativePtr@16→K[])
+// vals_(RelativePtr@24→AnyVal[]). Values are AT-REST WAny words (self-relative to
+// their slot). `<KType,AnyVal> {k: v, ...}`.
+unsafe fn write_typed_map(out: &mut String, p: *const u8, tc: u64, depth: i64, rf: &mut i64) {
+    let size: i64 = *(p as *const i64);
+    let kfield: i64 = (p as i64) + 16i64;
+    let keys: i64 = kfield + *(kfield as *const i64);      // RelativePtr resolve
+    let vfield: i64 = (p as i64) + 24i64;
+    let vals: i64 = vfield + *(vfield as *const i64);
+    let kw: i64 = if tc == 3101u64 || tc == 3102u64 { 4i64 } else { 8i64 };  // I32/U32 vs I64/U64
+    out.push_u8(60u8);                                     // <
+    if      tc == 3101u64 { out.push_str("I32"); }
+    else if tc == 3102u64 { out.push_str("U32"); }
+    else if tc == 3103u64 { out.push_str("I64"); }
+    else                  { out.push_str("U64"); }
+    out.push_str(", AnyVal");
+    out.push_u8(62u8); out.push_u8(32u8);                  // > (space)
+    out.push_u8(123u8);                                    // {
+    // Keys ascending (U1), signed or unsigned as the map's key type.
+    let mut order: Vec<i64> = Vec::new();
+    let mut q: i64 = 0i64;
+    while q < size {
+        let mut at: usize = order.len();
+        while at > 0 && tmap_key_less(keys, kw, tc, q, order.get(at - 1)) { at = at - 1; }
+        order.insert(at, q);
+        q = q + 1i64;
+    }
+    let mut oi: usize = 0;
+    while oi < order.len() {
+        let i: i64 = order.get(oi);
+        if oi > 0 { out.push_str(", "); }
+        oi = oi + 1;
+        let koff: i64 = keys + i * kw;
+        if      tc == 3101u64 { let k: i32 = *(koff as *const i32); out.push_str((k as i64).to_string().as_str()); }
+        else if tc == 3102u64 { let k: u32 = *(koff as *const u32); out.push_str((k as u64).to_string().as_str()); }
+        else if tc == 3103u64 { let k: i64 = *(koff as *const i64); out.push_str(k.to_string().as_str()); }
+        else                  { let k: u64 = *(koff as *const u64); out.push_str(k.to_string().as_str()); }
+        out.push_u8(58u8); out.push_u8(32u8);              // : (space)
+        // value: at-rest WAny word at vals[i], self-relative to the slot.
+        let vslot: i64 = vals + i * 8i64;
+        let w: i64 = *(vslot as *const i64);
+        let vh: WAny =
+            if w == 0i64 { WAny::null() }
+            else if (w & 1i64) == 1i64 { WAny::Pod(w as u64) }
+            else { unsafe { WAny::ref_to((vslot + w) as *const u8) } };
+        write_val(out, vh, depth + 1i64, rf);
+    }
+    out.push_u8(125u8);                                    // }
+}
+
+// Typed-map key `a` < key `b`, by the key type's own order.
+unsafe fn tmap_key_less(keys: i64, kw: i64, tc: u64, a: i64, b: i64) -> bool {
+    if tc == 3101u64 { return *((keys + a * 4i64) as *const i32) < *((keys + b * 4i64) as *const i32); }
+    if tc == 3102u64 { return *((keys + a * 4i64) as *const u32) < *((keys + b * 4i64) as *const u32); }
+    if tc == 3103u64 { return *((keys + a * 8i64) as *const i64) < *((keys + b * 8i64) as *const i64); }
+    return *((keys + a * 8i64) as *const u64) < *((keys + b * 8i64) as *const u64);
+}
+
+/// Renders `v` (and its transitive references) to a fresh `String`.
+// One element per line, `indent` spaces a level (ADR 0062 R7c; Hermes
+// to_pretty_string, serde_json to_string_pretty): the compact text re-indented, so the
+// two sides lay out alike whenever their compact texts are alike. A non-empty `[..]`
+// or `{..}` opens a line per element and closes on its own line; an empty one stays
+// `[]` / `{}`; a string, and the inside of `(..)` (a typed value's parameters) and of
+// `<..>` (a type header), are copied as they are.
+fn pretty_nl(out: &mut String, level: i64, indent: i64) {
+    out.push_u8(10u8);
+    let mut k: i64 = 0i64;
+    while k < level * indent { out.push_u8(32u8); k = k + 1i64; }
+}
+
+/// The text of `v` laid out one element per line, `indent` spaces a nesting level.
+pub fn stringify_pretty(v: WAny, indent: i64) -> String {
+    let c: String = stringify(v);
+    let s: &str = c.as_str();
+    let n: i64 = s.len() as i64;
+    let mut out: String = String::new();
+    let mut level: i64 = 0i64;
+    let mut flat: i64 = 0i64;
+    let mut i: i64 = 0i64;
+    while i < n {
+        let b: u8 = str_byte_at(s, i);
+        if b == 34u8 {                                     // a string, through its closing quote
+            out.push_u8(b); i = i + 1i64;
+            while i < n {
+                let x: u8 = str_byte_at(s, i);
+                out.push_u8(x); i = i + 1i64;
+                if x == 92u8 { out.push_u8(str_byte_at(s, i)); i = i + 1i64; }
+                else if x == 34u8 { break; }
+            }
+            continue;
+        }
+        if b == 40u8 || b == 60u8 { flat = flat + 1i64; out.push_u8(b); i = i + 1i64; continue; }
+        if b == 41u8 || b == 62u8 { flat = flat - 1i64; out.push_u8(b); i = i + 1i64; continue; }
+        if flat > 0i64 { out.push_u8(b); i = i + 1i64; continue; }
+        if b == 91u8 || b == 123u8 {
+            let close: u8 = if b == 91u8 { 93u8 } else { 125u8 };
+            out.push_u8(b);
+            if i + 1i64 < n && str_byte_at(s, i + 1i64) == close { out.push_u8(close); i = i + 2i64; continue; }
+            level = level + 1i64;
+            pretty_nl(&mut out, level, indent);
+            i = i + 1i64;
+            continue;
+        }
+        if b == 93u8 || b == 125u8 {
+            level = level - 1i64;
+            pretty_nl(&mut out, level, indent);
+            out.push_u8(b); i = i + 1i64;
+            continue;
+        }
+        if b == 44u8 {
+            out.push_u8(b);
+            pretty_nl(&mut out, level, indent);
+            i = i + 1i64;
+            if i < n && str_byte_at(s, i) == 32u8 { i = i + 1i64; }
+            continue;
+        }
+        out.push_u8(b); i = i + 1i64;
+    }
+    return out;
+}
+
+/// The text of `v`, or why it has none: a value of a type with no text (neither a
+/// Writ kind nor, on the C++ side, a registered user datatype) is refused, with
+/// the words Writ/C++ try_stringify uses (ADR 0062 R11g).
+pub fn try_stringify(v: WAny) -> Result<String, String> {
+    let mut out: String = String::new();
+    let mut rf: i64 = -1i64;
+    unsafe { write_val(&mut out, v, 0i64, &mut rf); }
+    if rf >= 0i64 {
+        let mut why: String = String::from("stringify: a value of unknown type code ");
+        why.push_str(rf.to_string().as_str());
+        return Err(why);
+    }
+    return Ok(out);
+}
+
+/// The text of `v`; a value with none stops the program, as Rust's `ToString`
+/// panics on a `Display` error (try_stringify reports it instead).
+pub fn stringify(v: WAny) -> String {
+    match try_stringify(v) {
+        Ok(s) => s,
+        Err(why) => panic(why.as_str()),
+    }
+}
+
+// TypedValue render: `@Name(p1, p2) = init`, the prefix form both parsers read
+// for any init (no parens when the params slot is null). Fields are at-rest
+// words at obj+0/8/16.
+unsafe fn write_typed_value(out: &mut String, p: *const u8, depth: i64, rf: &mut i64) {
+    let tn: WAny = ws_at((p as i64) + 0i64);
+    let pr: WAny = ws_at((p as i64) + 8i64);
+    let iv: WAny = ws_at((p as i64) + 16i64);
+    out.push_u8(64u8);                          // '@'
+    if tn.is_string() { push_name(out, (&*(tn.resolve() as *const WString)).as_str()); }
+    if !pr.is_null() {
+        out.push_u8(40u8);                      // '('
+        if pr.is_array() {
+            let pa: &WArray<WAny> = &*(pr.resolve() as *const WArray<WAny>);
+            let mut i: i64 = 0;
+            while i < pa.len() {
+                if i > 0i64 { out.push_str(", "); }
+                write_val(out, pa.get(i), depth + 1i64, rf);
+                i = i + 1;
+            }
+        } else { write_val(out, pr, depth + 1i64, rf); }
+        out.push_u8(41u8);                      // ')'
+    }
+    out.push_str(" = ");
+    write_val(out, iv, depth + 1i64, rf);
+}
+
+// Materialize the at-rest WAny word at `slot_addr`.
+unsafe fn ws_at(slot_addr: i64) -> WAny {
+    let w: i64 = *(slot_addr as *const i64);
+    if w == 0i64 { return WAny::null(); }
+    if (w & 1i64) == 1i64 { return WAny::Pod(w as u64); }
+    return unsafe { WAny::ref_to((slot_addr + w) as *const u8) };
+}

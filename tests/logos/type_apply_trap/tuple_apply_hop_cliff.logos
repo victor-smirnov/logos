@@ -32,7 +32,7 @@ package tuple_apply_hop_cliff;
 
 use logos.std.compiler.metaprog;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let h0: Type = type_of::<i32>();
     let h1: Type = h0;  let h2: Type = h1;  let h3: Type = h2;
     let h4: Type = h3;  let h5: Type = h4;  let h6: Type = h5;
@@ -42,6 +42,6 @@ unsafe fn main() -> i32 {
 
     let p = quote_ty! { ($h10, $tb) };
     let direct = type_of::<(i32, bool)>();
-    if p.uid != direct.uid { return 1; }
+    if p.uid() != direct.uid() { return 1; }
     return 0;
-}
+} }

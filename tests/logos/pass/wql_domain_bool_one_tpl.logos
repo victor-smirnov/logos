@@ -4,7 +4,7 @@
 // ── WHY THIS FILE EXISTS ────────────────────────────────────────────────────
 // The rule (`docs/spec/deem.md`, `deem.exec.lenient-bool-one`) says a bool is
 // worth ONE in every numeric spelling of a LENIENT value. Two functions carry
-// it, `rt_i` and `rt_f` in `stdlib/mem/deem/deem.logos`, each through a named
+// it, `rt_i` and `rt_f` in `stdlib/mem/wql/deem/deem.logos`, each through a named
 // `RtVal::B(b)` arm. Its only end-to-end witness was
 // `tests/logos/pass/query_dyn_bool_arith_pinned.logos` (census row 14), deleted
 // with the interpreter at P5, and the spec text was amended to record that "no
@@ -17,7 +17,7 @@
 //
 // ── THE ROUTE, SYMBOL BY SYMBOL (each name grepped in the tree) ─────────────
 // A bool cannot reach `rt_i`/`rt_f` by accident: `check_expr`'s `OP_ADD` arm in
-// `stdlib/mem/deem/tpl.logos` refuses a statically-bool operand outright
+// `stdlib/mem/wql/deem/tpl.logos` refuses a statically-bool operand outright
 // (`'+' needs numeric operands`). The arms are reachable only where the checker
 // does NOT know the type, and the tree has exactly one such column shape left:
 //
@@ -84,6 +84,7 @@ use logos.mem.deem;                  // SchemaCatalog / QEnv / Tpl / QError
 use logos.lang.result;
 use logos.mem.string;
 use logos.lang.str;
+use logos.lang.writ.wmap;
 
 // `any` is declared `WAny` — registered ERASED (FK_ANY) by `add_field_src`, so
 // its type is decided at RENDER time. `sb` is declared `bool` — registered as a
@@ -94,7 +95,7 @@ pub schema Cell : code(0x0A02_0000_0000_0041) {
     sb:  bool = 1,
 }
 
-impl Cell { pub fn as_any(self: &Cell) -> WAny { return unsafe { WAny::ref_to((self.m as i64) as *const u8) }; } }
+impl Cell<'_> { pub fn as_any(self: Self) -> WAny { return unsafe { WAny::ref_to((self.m as *const WMap<Wu6, WAny> as i64) as *const u8) }; } }
 
 resource cat = schema_catalog!{ Cell };
 

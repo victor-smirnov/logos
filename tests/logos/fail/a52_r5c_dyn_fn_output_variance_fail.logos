@@ -1,0 +1,11 @@
+// ADR 0052 R5c: a trait object is invariant in its trait's arguments and bindings, so `Box<dyn Fn() -> &'a i64>`
+// is not a `Box<dyn Fn() -> &'static i64>`; rustc 1.98.1 refuses the twin ("lifetime may not live long enough").
+// R5b's TraitObject had no variance arm for them and admitted it.
+package a52_r5c_dyn_fn_output_variance_fail;
+use logos.mem.boxed;
+fn widen<'a>(b: Box<dyn Fn() -> &'a i64 + 'a>) -> Box<dyn Fn() -> &'static i64 + 'a> { return b; }
+fn main() -> i32 {
+    let s: &'static i64 = &5;
+    let g = widen(Box::new(move || -> &'static i64 { return s; }));
+    return *g() as i32;
+}

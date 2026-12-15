@@ -210,16 +210,16 @@ fn main() -> i64 {
 
     // @rule pat.bytes.slice-of-int-subpatterns
     // A byte-string pattern `b"..."` is a slice of N integer sub-patterns,
-    // an exact (fixed-length) match.
+    // an exact (fixed-length) match. It has type `&[u8; N]`: the scrutinee is a reference.
     {
         let arr: [u8; 3] = [102u8, 111u8, 111u8];   // "foo"
-        let g: i64 = match arr {
+        let g: i64 = match &arr {
             b"foo" => 1i64,
             _      => 0i64,
         };
         if g != 1i64 { return 33; }
         let arr2: [u8; 3] = [98u8, 97u8, 114u8];     // "bar"
-        let g2: i64 = match arr2 {
+        let g2: i64 = match &arr2 {
             b"foo" => 1i64,
             _      => 0i64,
         };

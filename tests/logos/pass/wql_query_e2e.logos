@@ -42,8 +42,8 @@ fn main() -> i32 {
     let rows: Vec<i64> = adults(&people[..]).unwrap();
 
     // Expect [18, 40] — the two adults' ages, in source order.
-    if rows.len() != 2i64 { return 1i32; }
-    if rows.get(0i64) != 18i64 { return 2i32; }
-    if rows.get(1i64) != 40i64 { return 3i32; }
+    if rows.len() != 2 { return 1i32; }
+    if rows.get(0) != 18i64 { return 2i32; }
+    if rows.get(1) != 40i64 { return 3i32; }
     return 0i32;
 }

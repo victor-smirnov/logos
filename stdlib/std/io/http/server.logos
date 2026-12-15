@@ -17,6 +17,7 @@ use logos.lcm.io.write;
 use logos.std.io.buffered;
 use logos.std.rt.fiber;
 use logos.lang.mem;
+use logos.lang.alloc;
 
 /// Drains a full HTTP/1.1 request message from `s` into `buf`.
 /// Reads until headers are complete AND the entire Content-Length body (or chunked
@@ -27,11 +28,11 @@ pub fn read_request_message(s: &TcpStream, buf: &mut Vec<u8>) -> Result<i64, Htt
     let mut hdr_end: i64 = 0 - 1;
     let mut want:    i64 = 0 - 1;                              // -1 = unknown yet
     loop {
-        let n: i64 = s.async_recv(&mut chunk[0 as i64], 2048 as i64);
+        let n: i64 = unsafe { s.async_recv(&mut chunk[0], 2048 as i64) };
         if n < 0 { return Result::Err(HttpError::Io); }
         if n == 0 { break; }
         let mut k: i64 = 0;
-        while k < n { vec_push_u8(buf, chunk[k]); k = k + 1; }
+        while k < n { vec_push_u8(buf, chunk[k as usize]); k = k + 1; }
 
         if hdr_end < 0 {
             let total: i64 = vec_len_u8(buf);
@@ -50,9 +51,9 @@ pub fn read_request_message(s: &TcpStream, buf: &mut Vec<u8>) -> Result<i64, Htt
             let base: *const u8 = vec_at_const_u8(buf, 0 as i64);
             let total: i64 = vec_len_u8(buf);
             let mut h: Headers = Headers::new();
-            let first_eol: i64 = find_crlf(base, total, 0);
+            let first_eol: i64 = unsafe { find_crlf(base, total, 0) };
             if first_eol < 0 { return Result::Err(HttpError::Parse); }
-            let he: i64 = parse_headers(base, total, first_eol + 2, &mut h);
+            let he: i64 = unsafe { parse_headers(base, total, first_eol + 2, &mut h) };
             if he < 0 { return Result::Err(HttpError::Parse); }
             let bl: i64 = body_length(&h);
             if bl == 0 - 3 { return Result::Err(HttpError::Parse); }
@@ -139,13 +140,12 @@ pub fn serve_connection<S: Service>(stream: TcpStream, svc: &mut S) -> i64 {
         match (&req.headers).get("expect") {
             Option::Some(v) => {
                 let vp: *const u8 = (&v).as_ptr();
-                let vn: i64       = (&v).len();
-                if ascii_ieq(vp, vn, "100-continue".as_ptr(), 12 as i64) {
+                let vn: i64       = (&v).len() as i64;
+                if unsafe { ascii_ieq(vp, vn, "100-continue".as_ptr(), 12 as i64) } {
                     let reply: &str = "HTTP/1.1 100 Continue\r\n\r\n";
                     let sink: &mut AsyncTcpStream =
                         buf_reader_inner_mut::<AsyncTcpStream>(&mut br);
-                    let _: i64 = write_all::<AsyncTcpStream>(
-                        sink, reply.as_ptr(), reply.len());
+                    let _: i64 = write_all::<AsyncTcpStream>(sink, reply.as_bytes());
                 }
             }
             Option::None => { }
@@ -160,8 +160,8 @@ pub fn serve_connection<S: Service>(stream: TcpStream, svc: &mut S) -> i64 {
             while taken < bl && keep {
                 let mut want: i64 = 2048 as i64;
                 if bl - taken < want { want = bl - taken; }
-                let dst: *mut u8 = &mut tmp[0 as i64] as *mut u8;
-                let n: i64 = br.read(dst, want);
+                let dst: *mut u8 = &mut tmp[0] as *mut u8;
+                let n: i64 = br.read(&mut tmp[0..(want as usize)]);
                 if n <= 0 as i64 { keep = false; }
                 else {
                     let mut i: i64 = 0 as i64;
@@ -245,7 +245,7 @@ pub fn serve_bounded<S: Service>(port: u16, count: i64, svc: &mut S)
 /// The stop flag must be an `i64` cell the caller mutates from another fiber / signal
 /// handler — checked between accepts; accept failure also stops. Returns `Ok(())` on
 /// clean stop or `Err(Connect)` if bind fails.
-pub fn serve_until<S: Service>(port: u16, svc: &mut S, stop_flag: *mut i64)
+pub unsafe fn serve_until<S: Service>(port: u16, svc: &mut S, stop_flag: *mut i64)
     -> Result<(), HttpError>
 {
     let mut listener: TcpListener = tcp_listen(inaddr_any(), port, 4096 as i32);
@@ -276,7 +276,7 @@ pub fn serve_n(port: u16, count: i64, handler: fn(&Request) -> Response) -> Resu
             listener.close();
             return Result::Err(HttpError::Connect);
         }
-        let mut rx: Vec<u8> = vec_new::<u8>();
+        let mut rx: Vec<u8> = Vec::<u8>::new();
         let read_ok: bool = match read_request_message(&s, &mut rx) {
             Result::Ok(_)  => { true }
             Result::Err(_) => { false }
@@ -284,16 +284,16 @@ pub fn serve_n(port: u16, count: i64, handler: fn(&Request) -> Response) -> Resu
         if read_ok {
             let rx_ptr: *const u8 = vec_at_const_u8(&rx, 0 as i64);
             let rx_len: i64 = vec_len_u8(&rx);
-            match parse_request_buf(rx_ptr, rx_len) {
+            match unsafe { parse_request_buf(rx_ptr, rx_len) } {
                 Result::Ok(req) => {
                     let resp: Response = handler(&req);
-                    let mut tx: Vec<u8> = vec_new::<u8>();
+                    let mut tx: Vec<u8> = Vec::<u8>::new();
                     serialize_response(&resp, &mut tx);
                     let tlen: i64 = vec_len_u8(&tx);
                     let mut off: i64 = 0;
                     while off < tlen {
                         let p: *const u8 = vec_at_const_u8(&tx, off);
-                        let nw: i64 = (&s).async_send(p, tlen - off);
+                        let nw: i64 = unsafe { (&s).async_send(p, tlen - off) };
                         if nw <= 0 { off = tlen; }
                         else        { off = off + nw; }
                     }
@@ -332,7 +332,7 @@ fn serve_mt_conn_fnservice(arg: i64) {
     let t: *mut ConnTask = arg as *mut ConnTask;
     let fd: i32 = unsafe { t.fd };
     let svc_raw: i64 = unsafe { t.svc };
-    dealloc(t as *mut u8);
+    unsafe { dealloc(t as *mut u8, Layout::new::<ConnTask>()); }
     let stream: TcpStream = tcp_stream_from_fd(fd);
     let svc: &mut FnService = unsafe { &mut *(svc_raw as *mut FnService) };
     let _: i64 = serve_connection::<FnService>(stream, svc);
@@ -343,7 +343,7 @@ fn serve_mt_conn_fnservice(arg: i64) {
 /// Stops when `*stop_flag != 0` or accept fails; `Err(Connect)` if bind fails or
 /// `n_workers < 1`. Safety: `svc` is shared by raw pointer across workers — safe only
 /// for stateless services (e.g. `FnService`); stateful services need their own sync.
-pub fn serve_mt(port: u16, n_workers: i32, svc: &mut FnService,
+pub unsafe fn serve_mt(port: u16, n_workers: i32, svc: &mut FnService,
                  stop_flag: *mut i64) -> Result<(), HttpError> {
     if n_workers < 1 as i32 { return Result::Err(HttpError::Connect); }
     let mut listener: TcpListener = tcp_listen(inaddr_any(), port, 4096 as i32);
@@ -359,7 +359,7 @@ pub fn serve_mt(port: u16, n_workers: i32, svc: &mut FnService,
             let stream: TcpStream = (&listener).async_accept();
             if !(&stream).is_valid() { break; }
             let task: *mut ConnTask =
-                alloc(sizeof::<ConnTask>()) as *mut ConnTask;
+                alloc(Layout::new::<ConnTask>()) as *mut ConnTask;
             task.fd  = (&stream).raw_fd();
             task.pad = 0 as i32;
             task.svc = svc_raw;
@@ -387,7 +387,7 @@ pub fn serve_mt_bounded(port: u16, n_workers: i32, count: i64,
     if !(&listener).is_valid() { return 0 as *mut ThreadPool; }
 
     let pool: *mut ThreadPool = thread_pool_new(n_workers);
-    thread_pool_start(pool);
+    unsafe { thread_pool_start(pool) };
 
     let svc_raw: i64 = svc as *mut FnService as i64;
     let mut rr: i32 = 0 as i32;
@@ -396,19 +396,19 @@ pub fn serve_mt_bounded(port: u16, n_workers: i32, count: i64,
         let stream: TcpStream = (&listener).async_accept();
         if !(&stream).is_valid() { break; }
         let task: *mut ConnTask =
-            alloc(sizeof::<ConnTask>()) as *mut ConnTask;
+            unsafe { alloc(Layout::new::<ConnTask>()) } as *mut ConnTask;
         unsafe {
             task.fd  = (&stream).raw_fd();
             task.pad = 0 as i32;
             task.svc = svc_raw;
         }
         let fp: fn(i64) -> () = serve_mt_conn_fnservice;
-        thread_submit(pool, rr, fp, task as i64);
+        unsafe { thread_submit(pool, rr, fp, task as i64) };
         rr = rr + 1 as i32;
         if rr >= n_workers { rr = 0 as i32; }
         served = served + 1 as i64;
     }
     listener.close();
-    thread_pool_signal_done(pool);
+    unsafe { thread_pool_signal_done(pool) };
     return pool;
 }

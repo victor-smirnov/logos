@@ -1,0 +1,18 @@
+// Where a tail IS the value: a fn body's last `if`/`match`, a block
+// expression, an arm, a closure body; and a `()` tail in statement position.
+// Stdout from rustc 1.98.1.
+package tail_value_positions;
+use logos.std.fmt;
+
+fn pick(c: bool) -> i32 { if c { 7 } else { 8 } }
+fn classify(n: i32) -> i32 { match n { 0 => 10, _ => 20 } }
+fn noop(c: bool) { if c { println!("yes") } else { println!("no") } }
+
+fn main() {
+    let b = { let x = 3; x + 1 };
+    let f = |x: i32| { x * 2 };
+    let mut acc = 0;
+    for i in 0..3 { if i == 1 { acc += 10 } else { acc += 1 } }
+    noop(true);
+    println!("{} {} {} {} {}", pick(true), classify(1), b, f(4), acc);
+}

@@ -1,0 +1,6 @@
+// A type argument fixed by a later use still meets the callee's bounds: `T: Copy`
+// at `T = String` (rustc E0277).
+package let_generic_call_inferred_bound_unmet_fail;
+use logos.mem.string;
+fn need_copy<T: Copy>() -> Vec<T> { return Vec::new(); }
+fn main() -> i32 { let o = need_copy(); let s: Vec<String> = o; return s.len() as i32; }

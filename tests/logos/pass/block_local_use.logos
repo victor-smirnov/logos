@@ -1,0 +1,21 @@
+// A `use` in a fn body imports into that block only (ADR 0030 Q1): it shadows the
+// module's import of the name, a nested fn of the block sees it, a nested fn's own
+// `use` is its own. rustc 1.98.1 (alpha/beta as inline mods): exit 131.
+package block_local_use;
+use alpha.shared;
+fn main() -> i32 {
+    let a = shared(1);
+    let b = {
+        use beta.shared;
+        shared(1)
+    };
+    use beta.Ping;
+    let p = Ping { x: 3, y: 4 };
+    fn inner() -> i32 { use alpha.LIMIT; return LIMIT; }
+    let c = {
+        use beta.beta_only;
+        fn g() -> i32 { return beta_only(); }
+        g()
+    };
+    return a + b + (p.x + p.y) as i32 + inner() + c;
+}

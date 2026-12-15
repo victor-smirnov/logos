@@ -1,0 +1,35 @@
+// ADR 0047 R6c: the unsize into a `dyn Fn*` object from a generic `F: Fn*` (`&F`, `&mut F`, Rc, Arc, Box; R07)
+// and from distinct closure literals meeting in a `vec!` of Box / Rc objects (R11).
+package t;
+use logos.std.fmt; use logos.mem.collections.vec; use logos.mem.boxed; use logos.lang.rc; use logos.mem.sync;
+struct S { n: i64 }
+impl S { fn k(&self) -> i64 { return self.n; } }
+impl Drop for S { fn drop(&mut self) { println!("drop S{}", self.n); } }
+fn mk_ref<F: Fn(i64) -> i64>(f: &F) -> &dyn Fn(i64) -> i64 { return f; }
+fn mk_mut<F: FnMut(i64) -> i64>(f: &mut F) -> &mut dyn FnMut(i64) -> i64 { return f; }
+fn mk_rc<F: Fn(i64) -> i64 + 'static>(f: F) -> Rc<dyn Fn(i64) -> i64> { return Rc::new(f); }
+fn mk_arc<F: Fn(i64) -> i64 + Send + Sync + 'static>(f: F) -> Arc<dyn Fn(i64) -> i64 + Send + Sync> { return Arc::new(f); }
+fn mk_box<F: FnOnce(i64) -> i64 + 'static>(f: F) -> Box<dyn FnOnce(i64) -> i64> { return Box::new(f); }
+fn main() {
+    let s1 = S { n: 1 };
+    let c1 = move |x: i64| -> i64 { return x + s1.k(); };
+    println!("ref {}", mk_ref(&c1)(1));
+    let mut n = 0i64;
+    let mut cm = |x: i64| -> i64 { n = n + x; return n; };
+    let h = mk_mut(&mut cm);
+    println!("mut {} {}", h(2), h(3));
+    let s2 = S { n: 2 };
+    let r = mk_rc(move |x: i64| -> i64 { return x + s2.k(); });
+    let r2 = r.clone();
+    println!("rc {} {}", r(1), r2(2));
+    let a = mk_arc(move |x: i64| -> i64 { return x * 3; });
+    println!("arc {}", a(3));
+    let s3 = S { n: 3 };
+    let b = mk_box(move |x: i64| -> i64 { return x + s3.k(); });
+    println!("box {}", b(4));
+    let p = 10i64; let q = 20i64;
+    let v: Vec<Box<dyn Fn(i64) -> i64>> = vec![Box::new(move |x: i64| -> i64 { return x + p; }), Box::new(move |x: i64| -> i64 { return x + q; })];
+    let w: Vec<Rc<dyn Fn(i64) -> i64>> = vec![Rc::new(move |x: i64| -> i64 { return x - p; }), Rc::new(move |x: i64| -> i64 { return x - q; })];
+    println!("vec {} {} {} {}", v[0](1), v[1](1), w[0](1), w[1](1));
+    println!("end");
+}

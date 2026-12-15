@@ -47,7 +47,7 @@
       "id": "intrinsic.metaprog.reify-type",
       "domain": "intrinsic",
       "title": "reify_type round-trips a Type value at mono time",
-      "statement": "`reify_type(t: Type) -> Type` takes exactly 1 argument and lowers to the `__reify_type__` mono intercept, which substitutes the argument and re-emits a fresh `Type` struct literal from its uid. Wrong arity is an error.",
+      "statement": "`reify_type(t: Type) -> Type` takes exactly 1 argument and lowers to the `__reify_type__` mono intercept, which recovers T from the argument's producer and re-emits a fresh `Type` value for it. Wrong arity is an error.",
       "evidence": [
         "src/compiler/sema_expr.cpp#L3139-L3154"
       ],
@@ -57,7 +57,7 @@
       "id": "intrinsic.metaprog.type-apply",
       "domain": "intrinsic",
       "title": "type_apply / apply_generic instantiate a type-level template",
-      "statement": "`type_apply(name: &[u8], args: [Type; N]) -> Type` and `apply_generic(g: Type, args: [Type; N]) -> Type` each take exactly 2 arguments and lower to the `__type_apply__` / `__apply_generic__` mono intercepts, which recover concrete TypeRefs from each element and emit a fresh `Type` struct literal for `Name<T0,...>`. Wrong arity is an error.",
+      "statement": "`type_apply(name: &[u8], args: [Type; N]) -> Type` and `apply_generic(g: Type, args: [Type; N]) -> Type` each take exactly 2 arguments and lower to the `__type_apply__` / `__apply_generic__` mono intercepts, which recover concrete TypeRefs from each element and emit a fresh `Type` value for `Name<T0,...>`. Wrong arity is an error.",
       "evidence": [
         "src/compiler/sema_expr.cpp#L3156-L3184"
       ],

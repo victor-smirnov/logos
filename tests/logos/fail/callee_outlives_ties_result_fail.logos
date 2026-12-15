@@ -1,0 +1,12 @@
+// A callee's `'x: 'y` ties an argument at `'x` to its result at `'y`: the result of
+// `f(&v)` cannot outlive `v` (rustc E0597).
+package callee_outlives_ties_result_fail;
+fn f<'x, 'y>(a: &'x i64) -> &'y i64 where 'x: 'y { return a; }
+fn main() -> i32 {
+    let r: &i64;
+    {
+        let v: i64 = 7i64;
+        r = f(&v);
+    }
+    return *r as i32;
+}

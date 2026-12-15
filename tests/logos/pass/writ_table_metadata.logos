@@ -1,0 +1,146 @@
+// writ_table_metadata — ADR 0027 S2: TableMetadata, the schema a table's rows
+// are read through.
+//   ids       column IDs are allocated in order and a duplicate live name is refused;
+//   check     the INSERT gate admits a row of the right domains and refuses a
+//             wrong domain, a null in a non-nullable column, a bit past the ID space;
+//   evolve    a dropped column reads null though the row still holds its bit, and
+//             its bit no longer fails the gate; a retype allocates a NEW ID;
+//   oid       a heap table's identities are monotone; a clustered table has none;
+//   doc       the Writ document reads back equal;
+//   store     the blob rides a Memoria container's metadata slot and reads back
+//             equal; the frozen parent snapshot never sees it;
+//   refused   malformed documents, each with its reason.
+package test; use logos.lang.ops;
+
+use logos.mem.writ.table;
+use logos.mem.writ.parser;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.row;
+use logos.lang.writ.static_view;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.lang.rc;
+use logos.lang.option;
+use logos.lang.result;
+use logos.mem.string;
+use logos.mem.collections.vec;
+use logos.std.io;
+use logos.std.fmt;
+
+container Ledger {
+    kind ordered_map;
+    entry { key: u64, val: u64 }
+    measure max(key);
+}
+
+fn show(t: &TableMetadata) {
+    println!("{} span={}", t.kind.name(), t.id_span());
+    let mut i: i64 = 0i64;
+    while i < t.id_span() {
+        match t.column(i) {
+            Option::Some(c) => { println!("  {} {} {} nullable={} live={}", i, c.name, c.ty.name(), c.nullable, c.live); }
+            Option::None => {}
+        }
+        i = i + 1i64;
+    }
+}
+
+fn verdict(r: Result<(), TableError>) {
+    match r { Result::Ok(_) => { println!("  admitted"); } Result::Err(e) => { println!("  refused: {}", e.message); } }
+}
+
+fn read(doc: &str) {
+    let h: Writ = parse_writ(doc);
+    match from_writ(h.root()) { Result::Ok(t) => { show(&t); } Result::Err(e) => { println!("refused: {}", e.message); } }
+}
+
+fn main() -> i32 { unsafe {
+    let src: Rc<Writ> = writ_rc(8192);
+    let h: &Writ = src.deref();
+
+    println!("ids");
+    let mut t: TableMetadata = TableMetadata::new(TableKind::Clustered);
+    let id: i64 = t.add_column("id", ColType::Int, false).ok().unwrap();
+    let who: i64 = t.add_column("who", ColType::String, false).ok().unwrap();
+    let amt: i64 = t.add_column("amt", ColType::Int, true).ok().unwrap();
+    let ok: i64 = t.add_column("ok", ColType::Bool, false).ok().unwrap();
+    println!("  {} {} {} {}", id, who, amt, ok);
+    match t.add_column("who", ColType::Int, false) { Result::Ok(n) => { println!("  added {}", n); } Result::Err(e) => { println!("  refused: {}", e.message); } }
+    show(&t);
+
+    println!("check");
+    let mut b1: WRowBuilder = h.row_builder(8i64);
+    b1.set(id, 7i64); b1.set(who, "ann"); b1.set(amt, 0i64 - 5i64); b1.set(ok, true);
+    let r1: &WRow = h.row_finish(&b1);
+    verdict(t.check(r1));
+    let mut b2: WRowBuilder = h.row_builder(8i64);
+    b2.set(id, 8i64); b2.set(who, 3i64); b2.set(ok, false);
+    verdict(t.check(h.row_finish(&b2)));
+    let mut b3: WRowBuilder = h.row_builder(8i64);
+    b3.set(id, 9i64); b3.set(who, "bo"); b3.set(amt, WAny::null()); b3.set(ok, false);
+    verdict(t.check(h.row_finish(&b3)));
+    let mut b4: WRowBuilder = h.row_builder(8i64);
+    b4.set(id, WAny::null()); b4.set(who, "cy"); b4.set(ok, true);
+    verdict(t.check(h.row_finish(&b4)));
+    let mut b5: WRowBuilder = h.row_builder(8i64);
+    b5.set(id, 10i64); b5.set(who, "di"); b5.set(ok, true); b5.set(6i64, 1i64);
+    verdict(t.check(h.row_finish(&b5)));
+
+    println!("evolve");
+    match t.drop_column(amt) { Result::Ok(_) => {} Result::Err(e) => { println!("  refused: {}", e.message); } }
+    println!("  amt live id {}", t.id_of("amt").is_some());
+    println!("  dropped reads null {} while the row holds bit {}", t.get(r1, amt).is_null(), r1.contains(amt));
+    let mut b6: WRowBuilder = h.row_builder(8i64);
+    b6.set(id, 11i64); b6.set(who, "ed"); b6.set(amt, "stale"); b6.set(ok, true);
+    verdict(t.check(h.row_finish(&b6)));
+    match t.drop_column(amt) { Result::Ok(_) => { println!("  dropped twice"); } Result::Err(e) => { println!("  refused: {}", e.message); } }
+    let ok2: i64 = t.retype(ok, ColType::Int, false).ok().unwrap();
+    let amt2: i64 = t.add_column("amt", ColType::Float, true).ok().unwrap();
+    println!("  ok -> {}, amt -> {}", ok2, amt2);
+    println!("  old ok reads null {}", t.get(r1, ok).is_null());
+    show(&t);
+
+    println!("oid");
+    match t.take_oid() { Result::Ok(o) => { println!("  oid {}", o); } Result::Err(e) => { println!("  refused: {}", e.message); } }
+    let mut ht: TableMetadata = TableMetadata::new(TableKind::Heap);
+    let _ = ht.add_column("v", ColType::Map, false);
+    let o1: u64 = ht.take_oid().ok().unwrap();
+    let o2: u64 = ht.take_oid().ok().unwrap();
+    let o3: u64 = ht.take_oid().ok().unwrap();
+    println!("  heap oids {} {} {}", o1, o2, o3);
+
+    println!("doc");
+    match from_writ(t.to_writ(h)) { Result::Ok(back) => { show(&back); } Result::Err(e) => { println!("refused: {}", e.message); } }
+    match from_writ(ht.to_writ(h)) {
+        Result::Ok(mut back) => { show(&back); println!("  next oid {}", back.take_oid().ok().unwrap()); }
+        Result::Err(e) => { println!("refused: {}", e.message); }
+    }
+
+    println!("store");
+    let mut store: Arc<MemoryStore> = store_new();
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let _ = create_ctr::<typeof(Ledger)>(&s1, 1u64).unwrap();
+    s1.commit().unwrap();
+    let s2: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let ms2: &MemorySnapshot = memory_snapshot_of(&*s2);
+    let blob: Vec<u8> = t.blob().ok().unwrap();
+    ms2.set_ctr_user_meta(1u64, ((blob.as_ptr() as i64) + 8i64) as *const u8).unwrap();
+    drop(blob);
+    match from_writ(ms2.ctr_user_meta(1u64).root()) { Result::Ok(back) => { show(&back); } Result::Err(e) => { println!("refused: {}", e.message); } }
+    println!("  parent sees it {}", memory_snapshot_of(&*s1).has_ctr_user_meta(1u64));
+
+    println!("refused");
+    read("{ table: \"clustered\", next_oid: 1, columns: [ { name: \"a\", type: \"int\", nullable: false, live: true } ] }");
+    read("{ table: \"view\", next_oid: 1, columns: [] }");
+    read("{ table: \"heap\", next_oid: 0, columns: [] }");
+    read("{ table: \"heap\", next_oid: 1, columns: [ { name: \"a\", type: \"date\", nullable: false, live: true } ] }");
+    read("{ table: \"heap\", next_oid: 1, columns: [ { name: \"a\", type: \"int\", live: true } ] }");
+    read("{ table: \"heap\", next_oid: 1, columns: [ { name: \"a\", type: \"int\", nullable: false, live: true }, { name: \"a\", type: \"bool\", nullable: false, live: true } ] }");
+    read("{ table: \"heap\", next_oid: 1, columns: [ { name: \"a\", type: \"int\", nullable: false, live: false }, { name: \"a\", type: \"bool\", nullable: false, live: true } ] }");
+    read("[1]");
+    return 0;
+} }

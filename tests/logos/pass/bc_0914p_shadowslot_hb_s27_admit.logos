@@ -2,12 +2,12 @@
 // legality: MEASURED 2026-09-16 vs rustc 1.98.1 --edition 2024: CONFIRMED (ACCEPTED, exit:0); twin src/compiler/probes/2026-09-16a-fixtureaudit/rust/shard1-hb-early/gen3/bc_0914p_shadowslot_hb_s27_admit.rs
 package bc_0914p_shadowslot_hb_s27_admit;
 use logos.mem.string;
-fn g(s: String) -> i64 {
+fn g(s: String) -> usize {
     let s: String = String::from("zyxwvutsrqponmlkjihgfedcba9876");
     return s.len();
 }
 fn main() -> i32 {
-    let n: i64 = g(String::from("abcdefghijklmnopqrstuvwxyz0123"));
-    if n != 30i64 { return 1i32; }
+    let n: usize = g(String::from("abcdefghijklmnopqrstuvwxyz0123"));
+    if n != 30 { return 1i32; }
     return 0i32;
 }

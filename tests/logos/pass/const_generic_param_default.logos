@@ -1,0 +1,14 @@
+// A const generic parameter's default (`const N: usize = 3`) fills a left-out argument:
+// bare `Arr` is `Arr<3>`, `P<i64>` is `P<i64, 2>` (rustc). The default was parsed and
+// dropped ("expected Arr, got Arr<3>"). Stdout from rustc 1.98.1.
+package const_generic_param_default;
+use logos.std.fmt;
+struct Arr<const N: usize = 3> { x: [i32; N] }
+struct P<T, const N: usize = 2> { v: [T; N] }
+impl<T: Copy, const N: usize> P<T, N> { fn first(&self) -> T { self.v[0] } fn len(&self) -> usize { N } }
+fn main() {
+    let a: Arr = Arr { x: [4, 5, 6] };
+    let p: P<i64> = P { v: [7, 8] };
+    let q: P<i64, 4> = P { v: [1, 2, 3, 4] };
+    println!("{} {} {} {} {}", a.x[2], p.first(), p.len(), q.len(), q.first());
+}

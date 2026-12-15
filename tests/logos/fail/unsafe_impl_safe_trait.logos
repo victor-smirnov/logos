@@ -5,4 +5,4 @@ struct Y {}
 unsafe impl Safe for Y {
     fn go(self: Y) -> i32 { return 0; }
 }
-unsafe fn main() -> i32 { return 0; }
+fn main() -> i32 { unsafe { return 0; } }

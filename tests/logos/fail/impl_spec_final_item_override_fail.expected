@@ -1,0 +1,1 @@
+`d` specializes an item of `impl Desc for T`, which is not marked `default` (E0520)

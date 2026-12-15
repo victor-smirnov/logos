@@ -1,0 +1,4 @@
+package use_const_private;
+// Importing a private const by name is E0603.
+use myvis.SECRET;
+fn main() -> i32 { 0 }

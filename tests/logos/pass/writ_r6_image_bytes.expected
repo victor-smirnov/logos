@@ -1,0 +1,11 @@
+exit: 0
+stdout:
+from_bytes {"list": [1, "two"], "n": 3, "name": "ada"}
+owned true not the image true
+grows true
+over_bytes {"list": [1, "two"], "n": 3, "name": "ada"} len 344
+in place true
+ragged from true over true
+unaligned over true
+sealed true reads [1, "two"]
+unsealed false true

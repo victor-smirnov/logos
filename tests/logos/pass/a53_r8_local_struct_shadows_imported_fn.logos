@@ -1,0 +1,19 @@
+// ADR 0053 R8 N8: a unit struct of this package named as a value (`E`, `TAU`) is the struct, though a
+// package in scope (the prelude's `logos.lang.math`) has a fn of that name: a local item shadows what a
+// glob import brings in, as rustc resolves it; a tuple struct's constructor (`PI(3)`) likewise.
+// rustc 1.98.1 --edition 2024 prints the .expected stdout (the Rust twin is this text without the package and use lines).
+package a53_r8_local_struct_shadows_imported_fn;
+use logos.std.fmt; use logos.lang.mem;
+struct E;
+struct TAU;
+struct PI(i64);
+impl E { fn tag(&self) -> i64 { 7 } }
+fn takes(_e: E, t: TAU) -> usize { size_of_val(&t) }
+fn main() {
+    let e: E = E;
+    let p = PI(3);
+    println!("{} {} {}", size_of_val(&e), e.tag(), p.0);
+    println!("{}", takes(E, TAU));
+    let v = [E, E];
+    println!("{}", v.len());
+}

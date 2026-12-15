@@ -94,6 +94,30 @@ A call 'IDENT path_dot_ident+ '::' IDENT ('::' '&lt;' type_arg_list '&gt;')? '('
 
 *Source:* `tools/peg_gen_cpp/grammars/logos.peg#L3220-L3225`
 
+### `grammar.expr.call-turbofish-both` — Turbofish on the type and on the method
+
+'Type::&lt;T&gt;::method::&lt;U&gt;(args)' (also package-qualified) carries the type's args in IMPL_TYPE_PARAMS and the method's in TYPE_PARAMS; sema reads them as the one list 'Type::&lt;T, U&gt;::method(args)' writes (the impl's parameters, then the method's own).
+
+*Source:* `tools/peg_gen_cpp/grammars/logos.peg` (`call_expr`), `src/compiler/sema_expr.cpp` (`lower_expr_inner`, STATIC_CALL)
+
+### `grammar.expr.cond-block` — A block as a condition operand
+
+In a condition (`if` / `while` / `match` scrutinee / `for` iterable), where a struct literal is not parsed, a block is an operand: `if { c += 1; c > 0 } { … }`, `while { step(); more() } {}`, `{ p.x } > 2 && …` (Rust).
+
+*Source:* `tools/peg_gen_cpp/grammars/logos.peg` (`primary_expr_ns`)
+
+### `grammar.stmt.blocklike-semi` — A block-like expression statement ended by `;`
+
+`{ … };`, `unsafe { … };`, `if c { … } else { … };` and `match x { … };` are expression statements: the value, of any type, is discarded and dropped (Rust). Without the `;`, a non-`()` value at statement position is E0308; a written `{ … }` as a block's last item is the block's value. The renderer writes the `;` back (the loop forms have no such statement and take none).
+
+*Source:* `tools/peg_gen_cpp/grammars/logos.peg` (`block_stmt`, `%memo`), `src/compiler/sema_render.cpp` (EXPR_STMT)
+
+### `grammar.stmt.let-pattern-deferred` — `let` of a tuple pattern without an initializer
+
+`let (p, q);`, `let (a, (b, mut c)): (T, (U, V));`: each binding is declared for a later assignment, typed by the annotation's component or by that assignment (Rust). Only names, `_` and tuples of them; another pattern needs a value.
+
+*Source:* `tools/peg_gen_cpp/grammars/logos.peg` (`let_stmt`), `src/compiler/sema_stmt.cpp` (`lower_let_pat`)
+
 ### `grammar.expr.call-static` — Static / associated call
 
 'Type::IDENT(args)' and 'Type::new(args)' are STATIC_CALLs invoking an associated function (including the 'new' constructor) of the receiver type.
@@ -186,7 +210,7 @@ A trait_bound is an IDENT optionally with generic args 'Name&lt;bound_arg_list&g
 
 ### `grammar.trait.bound-arg-assoc-eq` — Associated-type equality in bound args
 
-bound_arg_list mixes positional type/lifetime args and associated-type equality clauses; bound_arg ::= IDENT '=' type_ref (ASSOC_EQ_BIND) | type_or_lt_arg.
+bound_arg_list mixes positional type/lifetime args and associated-type equality clauses; bound_arg ::= IDENT '=' type_ref (ASSOC_EQ_BIND) | IDENT '&lt;' type_arg_list '&gt;' '=' type_ref (ASSOC_EQ_BIND with TYPE_PARAMS: a generic associated type's binding, `Batch<'a> = &'a [T]`) | IDENT ':' trait_bound ('+' trait_bound)* (ASSOC_BOUND) | type_or_lt_arg.
 
 *Source:* `tools/peg_gen_cpp/grammars/logos.peg#L3126-L3133`
 
@@ -218,7 +242,7 @@ quote_expr_expr ::= 'quote_expr' '!' '{' expr '}' ; body is a single expression 
 
 ### `grammar.metaprog.quote-ty` — quote_ty! macro
 
-quote_ty_expr ::= 'quote_ty' '!' '{' type_ref '}' ; body is a single type expression producing a first-class Type literal (same Type{kind,name,size} shape as type_of::&lt;T&gt;()).
+quote_ty_expr ::= 'quote_ty' '!' '{' type_ref '}' ; body is a single type expression producing a first-class Type value (the same view of T's document type_of::&lt;T&gt;() gives).
 
 **Divergence:** No Rust analogue.
 
@@ -274,7 +298,7 @@ writ_map ::= '{' (writ_entry (',' writ_entry)* ','?)? '}' ; a brace-delimited, c
 
 ### `grammar.writ.type-literal` — Writ embedded type literal `<type: T>`
 
-A Writ value may embed a Logos Type as a first-class value via `'<' 'type' ':' simple_type '>'`, producing a WRIT_TYPE_LIT node carrying the rendered type T. Any simple_type is accepted, including generic instantiations (e.g. Vec&lt;u8&gt;, Result&lt;T,E&gt;); it renders back as `<type: T>`.
+A Writ value may embed a Logos Type as a first-class value via `'<' 'type' ':' type_ref '>'`, producing a WRIT_TYPE_LIT node carrying the rendered type T. Any type_ref is accepted, including generic instantiations (e.g. Vec&lt;u8&gt;, Result&lt;T,E&gt;) and tuples (e.g. (i64, u64), a tuple key column); the closing `>` may be the second half of a `>>` that also closes a generic (`<type:Vec<(i64, u64)>>`); it renders back as `<type: T>`.
 
 **Divergence:** No Rust analogue; type-as-value embedding.
 

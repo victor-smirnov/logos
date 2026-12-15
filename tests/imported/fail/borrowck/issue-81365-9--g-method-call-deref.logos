@@ -4,6 +4,9 @@
 //   through a reference-returning CALL recorded no loan, because the walker
 //   stopped at the call and `bp.root` stayed empty)
 // VARIANT of t29: the same Deref impl invoked as a METHOD (self.deref())
+// ADR 0055 R4a: `self.deref()` at `self: &mut Container` is `<&mut Container as Deref>::deref`
+//   (core's impl for &mut T, the autoref step before the autoderef; rustc's type of it is `&Container`), so the
+//   loan is on the local `self`; the refusal stands (E0506), the place named is `self`.
 package issue_81365_9_g_method_call_deref;
 use logos.lang.ops;
 struct DerefTarget { target_field: bool }

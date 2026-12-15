@@ -1,0 +1,53 @@
+// ADR 0062 R7e-2: EL indexing `base[i]` in trama!, typed over the three collection
+// shapes Rust indexes — an array `[T; N]`, a `Vec<T>`, a slice `&[T]` — reached
+// through struct fields, loop vars and nested chains. An index is checked: a
+// negative or past-the-end one is ElError::Index, returned, never a panic. The
+// base is evaluated ONCE, as in Rust: a comprehension base whose head calls a
+// counting UDF runs that head once per element (`once`), not twice.
+package trama_index_typed;
+use logos.std.wql.trama_render;
+use logos.std.wql.el;
+use logos.std.fmt;
+use logos.mem.string;
+use logos.mem.collections.vec;
+use logos.lang.str;
+use logos.lang.result;
+
+struct Line { pub sku: &'static str, pub qty: i64 }
+struct Pack { pub label: &'static str, pub lines: [Line; 2] }
+struct Ship { pub packs: [Pack; 2], pub nums: Vec<i64>, pub pick: i64 }
+
+resource arr   = trama!(s: &Ship){`{{ s.packs[1].label }} {{ s.packs[0].lines[1].sku }} {{ s.packs[s.pick].lines[0].qty * 2 }}{% for l in s.packs[1].lines %} {{ l.sku }}{% endfor %}`};
+resource vec   = trama!(s: &Ship){`{{ s.nums[0] }} {{ s.nums[s.pick + 1] + 1 }} {{ len(s.nums) }}`};
+resource slice = trama!(xs: &[Line]){`{{ xs[0].sku }}/{{ xs[1].qty }}`};
+resource past  = trama!(s: &Ship){`ok {{ s.packs[2].label }}`};
+resource neg   = trama!(s: &Ship){`{{ s.nums[s.pick - 2] }}`};
+static mut CALLS: i64 = 0;
+pub fn tick(q: i64) -> i64 { unsafe { CALLS = CALLS + 1; } return q * 10; }
+resource once  = trama!(xs: &[Line]){`{{ [tick(l.qty) for l in xs][1] }}`};
+resource vpast = trama!(s: &Ship){`{{ s.nums[3] }}`};
+
+fn show(name: &str, r: Result<String, ElError>) {
+    match r {
+        Result::Ok(s) => { println!("[{}] {}", name, s.as_str()); }
+        Result::Err(e) => { match e { ElError::Index => { println!("[{}] error: Index", name); } _ => { println!("[{}] error: other", name); } } }
+    }
+}
+
+fn main() -> i32 {
+    let mut v: Vec<i64> = Vec::new();
+    v.push(10); v.push(20); v.push(30);
+    let s: Ship = Ship { packs: [Pack { label: "p0", lines: [Line { sku: "a", qty: 1 }, Line { sku: "b", qty: 2 }] },
+                                 Pack { label: "p1", lines: [Line { sku: "c", qty: 3 }, Line { sku: "d", qty: 4 }] }],
+                         nums: v, pick: 1 };
+    show("arr", arr(&s));
+    show("vec", vec(&s));
+    let ls: [Line; 2] = [Line { sku: "x", qty: 7 }, Line { sku: "y", qty: 8 }];
+    show("slice", slice(&ls));
+    show("past", past(&s));
+    show("neg", neg(&s));
+    show("vpast", vpast(&s));
+    show("once", once(&ls));
+    println!("[calls] {}", unsafe { CALLS });
+    return 0;
+}

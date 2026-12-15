@@ -8,16 +8,16 @@ package move_self_b135;
 struct S { x: String }
 
 impl S {
-    fn foo(self: S) -> i64 {
+    fn foo(self: S) -> usize {
         return self.bar();
     }
-    fn bar(self: S) -> i64 {
+    fn bar(self: S) -> usize {
         return self.x.len();
     }
 }
 
 fn main() -> i32 {
     let x = S { x: "Hello!".to_string() };
-    if x.foo() != 6i64 { return 1i32; }
+    if x.foo() != 6 { return 1i32; }
     return 0i32;
 }

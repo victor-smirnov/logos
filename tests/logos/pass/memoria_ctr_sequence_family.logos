@@ -1,0 +1,170 @@
+// memoria_ctr_sequence_family — ADR 0048 R6.2(c): a `kind sequence`
+// declaration names a CFG document; `create_ctr` demands the family, which the
+// factory generates over logos.mem.bt.symseq. The expected text was computed by
+// hand before the family existed:
+//   * Dna (σ = 4, u8): insert 0,1,2,3,0,0,1 → counts 3/2/1/1, access(4) = 0,
+//     rank(5, 0) = 2, select(1, 1) = 6, select(3, 1) = none; insert 3,3 at 2 →
+//     0,1,3,3,2,3,0,0,1: count(3) = 3, select(3, 2) = 5; remove 0..3 →
+//     3,2,3,0,0,1: size 6, access(0) = 3, rank(6, 0) = 2; a read-only reopen
+//     sees size 6;
+//   * Bytes (σ = 256, u8): symbol (7·i) mod 256 for i < 20000. 7 is a unit mod
+//     256, so each symbol takes 78 full rounds plus i < 32: count(0) = 79
+//     (i = 0), count(1) = 78 (7⁻¹ = 183 ≥ 32), select(0, 78) = 19968,
+//     rank(20000, 0) = 79; 20000 symbols outgrow one leaf, so level > 0.
+// Then the same tree against a Vec model under random edits. Last, revert
+// (ADR 0042 §2): 1,1,2,0,3,3,3 committed, then in a fork remove 1..5 and insert
+// 2,2 at 0 → 2,2,1,3,3 (size 5, count(3) = 2); revert_updates gives back the
+// parent's 7 symbols (count(3) = 3, access(2) = 2). A sequence created in the
+// fork and reverted is empty (size 0) and takes a write (size 1).
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.mem.collections.vec;
+use logos.lang.option;
+use logos.lang.arith;
+use logos.lang.panic;
+use logos.std.io;
+use logos.std.fmt;
+
+pub container Dna {
+    kind sequence;
+    entry { sym: u8 }
+    alphabet 4;
+}
+
+pub container Bytes {
+    kind sequence;
+    entry { b: u8 }
+    alphabet 256;
+}
+
+fn sel(o: Option<u64>) -> i64 {
+    return match o { Option::Some(p) => p as i64, Option::None => -1i64 };
+}
+
+fn v8(xs: &[u8]) -> Vec<u8> {
+    let mut v: Vec<u8> = Vec::<u8>::new();
+    let mut i: usize = 0usize;
+    while i < xs.len() { v.push(xs[i]); i = i + 1usize; }
+    return v;
+}
+
+fn dna(snap: &Rc<dyn Snapshot>) -> bool {
+    {
+        let mut c = create_ctr::<typeof(Dna)>(snap, 1u64).unwrap();
+        c.insert(0u64, &v8(&[0u8, 1u8, 2u8, 3u8, 0u8, 0u8, 1u8])).unwrap();
+        println!("dna: size {}, counts {} {} {} {}", c.size(), c.count(0u8), c.count(1u8), c.count(2u8), c.count(3u8));
+        println!("dna: access(4) {}, rank(5, 0) {}, select(1, 1) {}, select(3, 1) {}",
+                 c.access(4u64), c.rank(5u64, 0u8), sel(c.select(1u8, 1u64)), sel(c.select(3u8, 1u64)));
+        c.insert(2u64, &v8(&[3u8, 3u8])).unwrap();
+        println!("dna: count(3) {}, select(3, 2) {}", c.count(3u8), sel(c.select(3u8, 2u64)));
+        c.remove(0u64, 3u64).unwrap();
+        println!("dna: size {}, access(0) {}, rank(6, 0) {}, check {}", c.size(), c.access(0u64), c.rank(6u64, 0u8), c.check());
+    }
+    let r = open_ctr_read::<typeof(Dna)>(snap, 1u64).unwrap();
+    println!("dna: reopened read-only, size {}", r.size());
+    return r.size() == 6u64;
+}
+
+fn bytes(snap: &Rc<dyn Snapshot>) -> bool {
+    let mut c = create_ctr::<typeof(Bytes)>(snap, 2u64).unwrap();
+    let mut v: Vec<u8> = Vec::<u8>::new();
+    let mut i: u64 = 0u64;
+    while i < 20000u64 { v.push(((7u64 * i) % 256u64) as u8); i = i + 1u64; }
+    c.append(&v).unwrap();
+    println!("bytes: size {}, count(0) {}, count(1) {}, select(0, 78) {}, rank(20000, 0) {}, branched {}",
+             c.size(), c.count(0u8), c.count(1u8), sel(c.select(0u8, 78u64)), c.rank(20000u64, 0u8), c.level() > 0u32);
+    // random edits against the model
+    let mut m: Vec<u8> = v;
+    let mut s: u64 = 0x5eedu64;
+    let mut bad: u64 = 0u64;
+    let mut k: u64 = 0u64;
+    while k < 300u64 {
+        s = wrapping_add::<u64>(wrapping_mul::<u64>(s, 6364136223846793005u64), 1442695040888963407u64);
+        let r: u64 = s >> 33u64;
+        let n: u64 = m.len() as u64;
+        if r % 3u64 == 0u64 && n > 0u64 {
+            let from: u64 = (r >> 2u64) % n;
+            let to: u64 = if from + 40u64 < n { from + 40u64 } else { n };
+            c.remove(from, to).unwrap();
+            let mut mm: Vec<u8> = Vec::<u8>::new();
+            let mut j: u64 = 0u64;
+            while j < n { if j < from || j >= to { mm.push(m.get(j as usize)); } j = j + 1u64; }
+            m = mm;
+        } else {
+            let pos: u64 = (r >> 2u64) % (n + 1u64);
+            let sym: u8 = ((r >> 20u64) % 256u64) as u8;
+            let run: Vec<u8> = v8(&[sym, sym, sym, sym, sym]);
+            c.insert(pos, &run).unwrap();
+            let mut mm: Vec<u8> = Vec::<u8>::new();
+            let mut j: u64 = 0u64;
+            while j < pos { mm.push(m.get(j as usize)); j = j + 1u64; }
+            j = 0u64;
+            while j < 5u64 { mm.push(sym); j = j + 1u64; }
+            j = pos;
+            while j < n { mm.push(m.get(j as usize)); j = j + 1u64; }
+            m = mm;
+        }
+        if !c.check() || c.size() != (m.len() as u64) { bad = bad + 1u64; }
+        k = k + 1u64;
+    }
+    let mut j: u64 = 0u64;
+    while j < (m.len() as u64) {
+        if c.access(j) != m.get(j as usize) { bad = bad + 1u64; }
+        j = j + 1u64;
+    }
+    println!("bytes: 300 edits, {} mismatches", bad);
+    return bad == 0u64;
+}
+
+fn need(o: Option<Rc<dyn Snapshot>>) -> Rc<dyn Snapshot> {
+    return match o { Option::Some(s) => s, Option::None => { panic("sequence_family: snapshot not found") } };
+}
+
+// A committed sequence written in a fork and reverted gives back the parent's
+// symbols; one created in the fork and reverted is empty and takes writes.
+fn revert(store: &mut Arc<MemoryStore>) -> bool {
+    let s1: Rc<dyn Snapshot> = store_fork_rc(store);
+    {
+        let mut c = create_ctr::<typeof(Dna)>(&s1, 7u64).unwrap();
+        c.append(&v8(&[1u8, 1u8, 2u8, 0u8, 3u8, 3u8, 3u8])).unwrap();
+    }
+    s1.commit().unwrap();
+    let s2: Rc<dyn Snapshot> = need(store_fork_from(store, s1.snapshot_id()));
+    let mut u = open_ctr::<typeof(Dna)>(&s2, 7u64).unwrap();
+    u.remove(1u64, 5u64).unwrap();
+    u.insert(0u64, &v8(&[2u8, 2u8])).unwrap();
+    println!("revert: written in the fork, size {}, count(3) {}", u.size(), u.count(3u8));
+    u.revert_updates().unwrap();
+    println!("revert: back to the parent, size {}, count(3) {}, access(2) {}, check {}",
+             u.size(), u.count(3u8), u.access(2u64), u.check());
+    let mut f = create_ctr::<typeof(Dna)>(&s2, 8u64).unwrap();
+    f.append(&v8(&[0u8, 1u8, 2u8])).unwrap();
+    f.revert_updates().unwrap();
+    let empty: u64 = f.size();
+    f.append(&v8(&[3u8])).unwrap();
+    println!("revert: created in the fork, reverted: size {}, then {}", empty, f.size());
+    return u.size() == 7u64 && empty == 0u64 && f.size() == 1u64;
+}
+
+fn run_all() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    if !dna(&snap) { eprintln!("FAIL memoria_ctr_sequence_family: dna"); return 1i32; }
+    if !bytes(&snap) { eprintln!("FAIL memoria_ctr_sequence_family: bytes"); return 1i32; }
+    if !revert(&mut store) { eprintln!("FAIL memoria_ctr_sequence_family: revert"); return 1i32; }
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 {
+        return 0i32;
+    }
+    eprintln!("FAIL memoria_ctr_sequence_family: diagnostic code {}", code);
+    return 1i32;
+}

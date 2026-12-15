@@ -6,8 +6,8 @@ use logos.mem.boxed;
 fn main() -> i32 {
     unsafe {
         // into_raw gives up ownership WITHOUT freeing; from_raw retakes it.
-        let b: Box<i32> = box_new::<i32>(7);
-        let raw: *mut i32 = box_into_raw::<i32>(b);
+        let b: Box<i32> = Box::<i32>::new(7);
+        let raw: *mut i32 = Box::<i32>::into_raw(b);
         if *raw != 7 { return 1; }
         *raw = 13;
         // Reconstitute — the Box's Drop will free the block at scope exit.
@@ -15,8 +15,8 @@ fn main() -> i32 {
         if *Box::as_ptr(&b2) != 13 { return 2; }
 
         // leak — never freed, returns a &mut T.
-        let lb: Box<i32> = box_new::<i32>(100);
-        let r: &mut i32 = box_leak::<i32>(lb);
+        let lb: Box<i32> = Box::<i32>::new(100);
+        let r: &mut i32 = Box::<i32>::leak(lb);
         if *r != 100 { return 3; }
         *r = 200;
         if *r != 200 { return 4; }

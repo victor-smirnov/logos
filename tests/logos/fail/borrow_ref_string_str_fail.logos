@@ -1,0 +1,8 @@
+// `&String` is not `Borrow<str>` (only `String` is; rustc E0277).
+package borrow_ref_string_str_fail;
+use logos.lang.convert;
+fn bstr<T: Borrow<str>>(t: T) -> usize { t.borrow().len() }
+fn main() -> i32 {
+    let s = String::from("abc");
+    return bstr(&s) as i32;
+}

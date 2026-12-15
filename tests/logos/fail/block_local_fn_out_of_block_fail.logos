@@ -1,0 +1,5 @@
+package block_local_fn_out_of_block_fail;
+fn main() -> i32 {
+    if true { fn g() -> i32 { return 3; } }
+    return g();
+}

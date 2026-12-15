@@ -1,0 +1,51 @@
+// deem_source_count_no_order — ADR 0048 R15 (OQ54): a hand-written source
+// declares a keyless `agg row count` over u64 bounds but no `order`. A keyless
+// reporter counts a range of the order column, so without one the planner
+// offers no reporter call and the count is folded over the scan. Before R15
+// the call was emitted with i64 bounds and did not compile ("expected u64,
+// got i64"). Rows: 500 values 3·j; the unfiltered count is 500 and the count
+// over `val >= 600` is 300 (j >= 200). The reporter itself answers 999 so a
+// call to it would show. Expected text by hand, written before the code; the
+// plan (a fold, no reporter) is asserted by seq_access_path_gate.sh.
+package test;
+
+use logos.std.wql.wql;
+use logos.std.wql.source;
+use logos.mem.collections.vec;
+use logos.lang.result;
+use logos.lang.panic;
+use logos.std.io;
+use logos.std.fmt;
+
+pub struct NoOrd { pub v: Vec<u64> }
+pub fn no_rows(t: &NoOrd) -> Vec<(i64, u64)> {
+    let mut out: Vec<(i64, u64)> = Vec::<(i64, u64)>::new();
+    let mut i: usize = 0usize;
+    while i < t.v.len() { out.push((i as i64, t.v.get(i))); i = i + 1usize; }
+    return out;
+}
+pub fn no_len(t: &NoOrd) -> u64 { return t.v.len() as u64; }
+pub fn no_count(t: &NoOrd, lo: u64, hi: u64) -> u64 { return 999u64; }
+impl PositionalSource<u64> for NoOrd {
+    rel row = no_rows;
+    size row = no_len;
+    agg row count = no_count exact;
+}
+
+pub deem n_all(s: &NoOrd)  { from s r group by 0i64 aggregate c = count() select c }
+pub deem n_val(s: &NoOrd)  { from s r where r.val >= 600u64 group by 0i64 aggregate c = count() select c }
+
+fn one<E>(r: Result<Vec<i64>, E>) -> i64 {
+    let v: Vec<i64> = match r { Result::Ok(v) => v, Result::Err(_e) => { panic("deem query failed"); } };
+    if v.len() != 1 { panic("a constant-key count gave other than one row"); }
+    return v.get(0usize);
+}
+
+fn main() -> i32 {
+    let mut s: NoOrd = NoOrd { v: Vec::<u64>::new() };
+    let mut j: u64 = 0u64;
+    while j < 500u64 { s.v.push(j * 3u64); j = j + 1u64; }
+    println!("all: {}", one(n_all(&s)));
+    println!("val >= 600: {}", one(n_val(&s)));
+    return 0i32;
+}

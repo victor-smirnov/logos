@@ -1,0 +1,7 @@
+// Two closure parameters binding one name (rustc E0415).
+package closure_param_duplicate_fail;
+
+fn main() -> i32 {
+    let f = |x: i32, x: i32| x;
+    return f(1, 2);
+}

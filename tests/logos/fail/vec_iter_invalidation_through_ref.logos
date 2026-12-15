@@ -9,7 +9,7 @@ fn main() -> i32 {
     let mut v: Vec<i64> = Vec::<i64>::new();
     v.push(10i64);
     let a: &mut Vec<i64> = &mut v;
-    let r: &i64 = &(*a)[0i64];        // borrows v through a
+    let r: &i64 = &(*a)[0];        // borrows v through a
     a.push(20i64);                    // ERROR: &mut through a while r borrows it
     return *r as i32;
 }

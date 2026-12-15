@@ -1,0 +1,31 @@
+// ADR 0062 R0: writ_check admits the valid kinds it refused (Decimal, Parameter as a
+// Ref, Row, an external-ref pod), and walks a tiny map's values. By hand: each kind
+// validates (else 2..6); a parameter whose name is not a string is refused (else 7);
+// exit 0.
+package writ_r0_check_admits;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.decimal;
+use logos.lang.writ.parameter;
+use logos.lang.writ.row;
+use logos.lang.writ.wmap;
+use logos.mem.writ.check;
+
+fn main() -> i32 { unsafe {
+    let w: Writ = writ_new(4096i64);
+    if !writ_check(w.decimal(12345u64, 2u32, false)) { return 2; }
+    if !writ_check(w.parameter("p", WAny::from(5 as i56))) { return 3; }
+    if !writ_check(w.parameter("q", WAny::null())) { return 4; }
+    let mut b: WRowBuilder = w.row_builder(8i64);
+    b.set(0i64, 7i64);
+    b.set(3i64, "beta");
+    let r: &mut WRow = w.row_finish(&b);
+    if !writ_check(WAny::from(&*r)) { return 5; }
+    let ext: WAny = WAny::Pod((7u64 << 8u64) | (110u64 << 1u64) | 1u64);
+    if !writ_check(ext) { return 6; }
+    // A parameter slot whose name word is an int: the name must be a string.
+    let bad: WAny = w.parameter("x", WAny::null());
+    *(bad.resolve() as *mut i64) = ((3i64 << 8) | (1i64 << 1)) | 1i64;
+    if writ_check(bad) { return 7; }
+    return 0;
+} }

@@ -2,7 +2,7 @@ package g3_vec_tuple_string;
 use logos.mem.collections.vec;
 use logos.mem.string;
 fn main() -> i32 {
-    let mut v: Vec<(i64, String)> = vec_new::<(i64, String)>();
+    let mut v: Vec<(i64, String)> = Vec::<(i64, String)>::new();
     v.push((1i64, String::from("ab")));
     v.push((2i64, String::from("cde")));
     let t0 = v.get(0i64);

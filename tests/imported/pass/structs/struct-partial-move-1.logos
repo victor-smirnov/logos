@@ -15,7 +15,7 @@ use logos.lang.ops;
 
 struct Partial { x: i64, y: i64 }
 
-fn f(b1: i64, b2: i64, g: |i64| -> i64) -> Partial {
+fn f(b1: i64, b2: i64, g: impl Fn(i64) -> i64) -> Partial {
     let p = Partial { x: b1, y: b2 };
     return Partial { y: g(p.y), ..p };
 }

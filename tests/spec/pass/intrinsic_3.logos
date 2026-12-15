@@ -43,22 +43,22 @@ unsafe fn check_str(got: String, want: &str, code: i32) -> i32 {
     return 0;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // @rule intrinsic.reflect.field-types-of
     // field_types_of::<T>() is a [Type; N] of the fields in declaration order;
     // Triple = (i32=4, i64=8, bool=1) => sizes sum to 13. Non-struct => empty.
     let ts = field_types_of::<Triple>();
-    let nf: i64 = field_count_of::<Triple>();
+    let nf: usize = field_count_of::<Triple>() as usize;
     let mut total: i64 = 0;
-    let mut fi: i64 = 0;
+    let mut fi: usize = 0;
     while fi < nf {
-        total = total + ts[fi].size;
-        fi = fi + 1i64;
+        total = total + ts[fi].size();
+        fi = fi + 1;
     }
     if total != 13i64 { return 1; }
-    if ts[0].size != 4i64 { return 1; }   // a: i32, declaration order
-    if ts[1].size != 8i64 { return 1; }   // b: i64
-    if ts[2].size != 1i64 { return 1; }   // c: bool
+    if ts[0].size() != 4i64 { return 1; }   // a: i32, declaration order
+    if ts[1].size() != 8i64 { return 1; }   // b: i64
+    if ts[2].size() != 1i64 { return 1; }   // c: bool
 
     // @rule intrinsic.fmt.tuple-debug-synth
     // Debug of a tuple: open '(', element Debug renderings separated by ", ",
@@ -93,15 +93,15 @@ unsafe fn main() -> i32 {
     if  tuple_all_eq::<(i32, i32)>(&ea, &ec) { return 4; }
 
     // @rule intrinsic.generic-of.value
-    // generic_of::<X>() => Type with kind=Generic, name=X, size=arity, align=0,
+    // generic_of::<X>() => Type with kind=Generic, name=X, arity() = arity, size = align = 0,
     // uid = FNV-1a("generic:" ++ X). Check kind, arity and name.
     let g = generic_of::<Pair>();
-    if g.kind != 37u32 { return 5; }   // Kind::Generic == 37
-    if g.size != 2i64  { return 5; }   // arity of Pair<A,B>
-    if g.align != 0i64 { return 5; }
-    if g.name.len() != 4i64 { return 5; }
-    if g.name[0] != 80u8  { return 5; }  // 'P'
-    if g.name[3] != 114u8 { return 5; }  // 'r'
+    if g.kind() != 37u32 { return 5; }   // Kind::Generic == 37
+    if g.arity() != 2i64 { return 5; }   // arity of Pair<A,B>
+    if g.align() != 0i64 { return 5; }
+    if g.name().len() != 4 { return 5; }
+    if g.name()[0] != 80u8  { return 5; }  // 'P'
+    if g.name()[3] != 114u8 { return 5; }  // 'r'
 
     // @rule intrinsic.type-code-of.signature
     // type_code_of::<T>() requires exactly one type arg and yields a u64.
@@ -122,17 +122,17 @@ unsafe fn main() -> i32 {
     if tc_foo_bool == 200u64 { return 8; }
     if tc_foo_bool == 0u64   { return 8; }
 
-    // @rule intrinsic.reflect.writ-trait
-    // reflect::<T>() yields a WritStatic reflection; root is a non-null map
-    // carrying "name"/"kind" keys (kind==2 datatype for ZPlain).
+    // @rule intrinsic.reflect.datatype
+    // reflect::<T>() yields a WritStatic over T's type document; its kind (key 0)
+    // is TYPE_KIND_ZONED_STRUCT for the datatype ZPlain.
     let info: WritStatic = reflect::<ZPlain>();
-    let wv: WView2 = wview2_from_ptr(info.ptr);
+    let wv: WView2 = wview2_from_ptr(info.as_ptr());
     let root: WAny = wv.root();
     if root.is_null() { return 9; }
     if !root.is_ref() { return 9; }
-    let kind_av: WAny = wv.map_get(root, "kind");
+    let kind_av: WAny = wv.tiny_map_get(root, 0u8);
     if kind_av.is_null() { return 9; }
-    if wv.get_int(kind_av) != 2i64 { return 9; }
+    if wv.get_int(kind_av) != TYPE_KIND_ZONED_STRUCT as i64 { return 9; }
 
     // @rule intrinsic.get-annotation.value
     // get_annotation::<T, A>() => Some(A{..}) reconstructed field-by-field when
@@ -150,16 +150,16 @@ unsafe fn main() -> i32 {
 
     // @rule intrinsic.offset-of.value
     // offset_of!(T, f) = byte offset by sequential aligned layout; result i64.
-    if offset_of!(Triple, a) != 0i64 { return 11; }  // i32 @0
-    if offset_of!(Triple, b) != 8i64 { return 11; }  // i64 aligned to 8
-    if offset_of!(Triple, c) != 16i64 { return 11; } // bool after i64
+    if offset_of!(Triple, a) != 0 { return 11; }  // i32 @0
+    if offset_of!(Triple, b) != 8 { return 11; }  // i64 aligned to 8
+    if offset_of!(Triple, c) != 16 { return 11; } // bool after i64
 
     // @rule intrinsic.offset-of.generic-subst
     // Generic struct: concrete type-args substituted before layout, so the
     // i64 hdr forces val to @8 regardless of the (smaller) val type.
-    if offset_of!(GB<i64>, hdr) != 0i64 { return 12; }
-    if offset_of!(GB<i64>, val) != 8i64 { return 12; }
-    if offset_of!(GB<i32>, val) != 8i64 { return 12; }  // i32 val still @8
+    if offset_of!(GB<i64>, hdr) != 0 { return 12; }
+    if offset_of!(GB<i64>, val) != 8 { return 12; }
+    if offset_of!(GB<i32>, val) != 8 { return 12; }  // i32 val still @8
 
     // @rule intrinsic.cfg.macro
     // cfg!(predicate) evaluates the predicate at compile time => bool literal.
@@ -173,10 +173,10 @@ unsafe fn main() -> i32 {
     // vec!(..) builds a Vec of its elements (builtin prelude macro). Empty form
     // vec!() builds an empty Vec; non-empty preserves elements and order.
     let v: Vec<i64> = vec!(10i64, 20i64, 30i64);
-    if v.get(0i64) + v.get(1i64) + v.get(2i64) != 60i64 { return 14; }
-    if v.get(2i64) != 30i64 { return 14; }
+    if v.get(0) + v.get(1) + v.get(2) != 60i64 { return 14; }
+    if v.get(2) != 30i64 { return 14; }
     let ve: Vec<i64> = vec!();
-    if ve.len() != 0i64 { return 14; }
+    if ve.len() != 0 { return 14; }
 
     // @rule intrinsic.line.macro
     // line!() => current source line as u32 (nonzero here); column!() => u32 0.
@@ -188,7 +188,7 @@ unsafe fn main() -> i32 {
     // @rule intrinsic.file.macro
     // file!() => current file path (&str, nonempty); module_path!() => package name.
     let fp: &str = file!();
-    if fp.len() == 0i64 { return 16; }
+    if fp.len() == 0 { return 16; }
     let mp: &str = module_path!();
     if !str_eq(mp, "intrinsic_3") { return 16; }
 
@@ -196,9 +196,9 @@ unsafe fn main() -> i32 {
     // include_str!/include_bytes! read a file at compile time (path relative to
     // the including file) and yield its contents as a &str / &[u8] literal.
     let inc: &str = include_str!("intrinsic_3_data/inc.txt");
-    if inc.len() != 23i64 { return 17; }
+    if inc.len() != 23 { return 17; }
     let incb: &[u8] = include_bytes!("intrinsic_3_data/inc.txt");
-    if incb.len() != 23i64 { return 17; }
+    if incb.len() != 23 { return 17; }
 
     return 0;
-}
+} }

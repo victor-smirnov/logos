@@ -20,7 +20,7 @@ impl<V> Map<Bitmap, V> {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let m: Map<Bitmap, i32> = Map::<Bitmap, i32> {
         header: (5 as u64) << 58,
         data:   0 as u32,
@@ -33,4 +33,4 @@ unsafe fn main() -> i32 {
     if t.x != 7 as u64 { return 2; }
 
     return 0;
-}
+} }

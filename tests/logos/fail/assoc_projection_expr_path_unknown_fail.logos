@@ -1,0 +1,5 @@
+// `D::Elem::nope()`: no trait bounding the projection declares it (rustc E0599).
+package assoc_projection_expr_path_unknown_fail;
+trait Dim { type Elem; }
+fn z<D: Dim>() -> i64 { return D::Elem::nope(); }
+fn main() -> i32 { return 0; }

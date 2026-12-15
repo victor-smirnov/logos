@@ -1,0 +1,8 @@
+// ADR 0061 R0: the only bare word that may lead an impl's `fn` / `type` /
+// `const` is the contextual `default` (sema checks the captured text). Twin:
+// pass/impl_spec_default_lead.logos.
+package main;
+trait Tr { fn f(&self) -> i64; }
+struct S { v: i64 }
+impl Tr for S { final fn f(&self) -> i64 { self.v } }
+fn main() { let s = S { v: 1 }; let _ = s.f(); }

@@ -152,32 +152,32 @@ fn main() -> i32 {
     ];
     println!("== unmonitored rotating equipment ==");
     let bad: Vec<(&str, &str)> = audit(&subs[..], &inst[..], &mons[..], &parts[..], &locs[..]).unwrap();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < bad.len() {
         let row: (&str, &str) = bad.get(i);
         println!("{} @ {}", row.0, row.1);
-        i = i + 1i64;
+        i = i + 1;
     }
 
     println!("== asset census per building ==");
     let cs: Vec<(&str, i64)> = census(&subs[..], &inst[..], &mons[..], &parts[..], &locs[..]).unwrap();
-    let mut j: i64 = 0i64;
+    let mut j: usize = 0;
     while j < cs.len() {
         let g: (&str, i64) = cs.get(j);
         println!("{}: {}", g.0, g.1);
-        j = j + 1i64;
+        j = j + 1;
     }
 
     println!("== inferred classes of 'sx' ==");
     let sx: Vec<&str> = classify(&subs[..], &inst[..], &mons[..], "sx").unwrap();
-    let mut k: i64 = 0i64;
+    let mut k: usize = 0;
     while k < sx.len() {
         println!("{}", sx.get(k));
-        k = k + 1i64;
+        k = k + 1;
     }
 
-    if bad.len() != 2i64 { return 1i32; }
-    if cs.len()  != 2i64 { return 2i32; }
-    if sx.len()  != 2i64 { return 3i32; }
+    if bad.len() != 2 { return 1i32; }
+    if cs.len()  != 2 { return 2i32; }
+    if sx.len()  != 2 { return 3i32; }
     return 0i32;
 }

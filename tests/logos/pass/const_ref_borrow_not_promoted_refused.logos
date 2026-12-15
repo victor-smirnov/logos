@@ -1,0 +1,12 @@
+// Closed squeue row const_ref_borrow_not_promoted_refused (tier 3): `&R` of a const whose value holds a reference
+// (`const R: &i64 = &7;`) was a temporary. A shared borrow of a constant is itself a constant
+// (const_promote::is_const_value: a nested borrow, a `&[T]` over a promoted array, a `&dyn Tr` pair, a widened
+// literal), emitted as a global holding the address of another global; the borrow is `&'static` all the way down.
+// rustc 1.98.1 --edition 2021: exit 67.
+package const_ref_borrow_not_promoted_refused;
+const R: &i64 = &7;
+fn g() -> &'static &'static i64 { return &R; }
+fn main() -> i32 {
+    let q = g();
+    return **q as i32 + 60;
+}

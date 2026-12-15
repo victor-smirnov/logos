@@ -16,10 +16,9 @@
 package logos.mem.bt.node;
 
 use logos.mem.pkd;          // PkdAlloc, pkd_format
-use logos.mem.pkd.pdtbuf;   // PdtBuf — child/value-ref column walk in tree_release
 use logos.lang.marker;      // SelfDescribing — MemNode is a DST ending in PkdAlloc
-use logos.lang.mem;         // alloc, dealloc, realloc_buf — node growth
-use logos.lang.panic;       // assert — the branch child-slot invariant
+use logos.lang.mem;         // copy_bytes
+use logos.lang.alloc;
 
 /// A node with no children — every leaf. Reading a child column off such a
 /// node is a structural error, not a silently empty walk.
@@ -59,7 +58,10 @@ struct MemNode {
     // `node_level` without carrying the level in the directory value (the pure
     // `CtrID→BlockID` form). Internal nodes still take level threaded through
     // the bt walk; making every node stamp it is a later simplification.
-    level:      u32,
+    level:      u16,
+    // How many COLUMN slots the node was made with. The allocator cannot say:
+    // it pads an even slot count by one, so s and s + 1 slots format alike.
+    ncols:      u16,
     // The TOTAL node block size (the whole DST footprint, header + allocator
     // region). Stored here so the node's extent — and thus its DST length /
     // fat-pointer metadata — is a plain header read, needing neither the
@@ -81,7 +83,7 @@ struct MemNode {
 impl SelfDescribing for MemNode {
     // The unsized tail spans everything past the fixed header — read straight
     // off block_size, no allocator access.
-    fn dst_len(self: *const MemNode) -> i64 {
+    unsafe fn dst_len(self: *const MemNode) -> i64 {
         return unsafe { ((*self).block_size as i64) - (sizeof::<MemNode>() as i64) };
     }
 }
@@ -93,18 +95,25 @@ unsafe fn mn(base: *mut u8) -> *mut MemNode { return base as *mut MemNode; }
 /// Allocates a node block of `block_size` bytes TOTAL (the whole node — you ask
 /// for the size you want, e.g. 4096). The MemNode header is carved from the
 /// front; the PkdAlloc region gets the rest (`block_size − header`) with
-/// `ncols` COLUMN slots PLUS the two trailing METADATA slots (see
+/// `ncols` COLUMN slots PLUS the `META_SLOTS` METADATA slots after them (see
 /// `node_meta_slot` / `node_user_slot`). Stamps block_size, snap = `snp`,
 /// rc = 1, formats the region. Returns the block base; the caller formats each
 /// column slot on node_pkd(base).
 ///
 /// Callers pass their COLUMN count and never see the metadata slots: reserving
 /// them here — in the one constructor of every CoW node — is what makes the
-/// "the last two slots are metadata" law hold BY CONSTRUCTION, so a generic
+/// "the slots after the columns are metadata" law hold BY CONSTRUCTION, so a generic
 /// reader needs no header field and no per-engine stamping. A node cloned from
 /// another must therefore pass `node_ncols(src)`, not `elements()`.
 pub unsafe fn node_alloc(block_size: u32, ncols: u32, snp: u64) -> *mut u8 {
-    let base: *mut u8 = alloc(block_size as i64);
+    let base: *mut u8 = alloc(pkd_block_layout(block_size));
+    node_init(base, block_size, ncols, snp);
+    return base;
+}
+
+/// `node_alloc` over memory the caller already holds (`block_size` bytes at
+/// `base` — a store that places blocks itself, ADR 0040 B2).
+pub unsafe fn node_init(base: *mut u8, block_size: u32, ncols: u32, snp: u64) {
     let n: *mut MemNode = mn(base);
     (*n).block_size = block_size;
     (*n).snap = snp;
@@ -112,25 +121,32 @@ pub unsafe fn node_alloc(block_size: u32, ncols: u32, snp: u64) -> *mut u8 {
     (*n).child_slot = NODE_NO_CHILDREN;      // childless until declared
     (*n).value_ref_slot = NODE_NO_CHILDREN;  // no ref-value column until declared
     (*n).ssrle_slot = NODE_NO_CHILDREN;      // no symbol-sequence slot until declared
-    (*n).level = 0u32;                       // a leaf until stamped otherwise
+    (*n).level = 0u16;                       // a leaf until stamped otherwise
+    (*n).ncols = ncols as u16;
     let region: u32 = block_size - (offset_of!(MemNode, alc) as u32);
     let _ = pkd_format(node_pkd(base) as *mut u8, region, ncols + META_SLOTS);
-    return base;
 }
 
-/// How many METADATA slots every node reserves past its columns: one SYSTEM,
-/// one USER (see `node_meta_slot` / `node_user_slot`).
-pub const META_SLOTS: u32 = 2u32;
+/// How many slots every node reserves past its columns: one SYSTEM, one USER
+/// and one PARTS (see `node_meta_slot` / `node_user_slot` / `node_parts_slot`;
+/// ADR 0048 R8.2). They follow the columns; the allocator's own pad slot, if
+/// any, comes after them and is no one's.
+pub const META_SLOTS: u32 = 3u32;
 
 /// How many COLUMN slots this node carries — its allocator's slot count minus
 /// the trailing metadata slots. A node cloned from `src` is allocated with
 /// `node_ncols(src)`; a walk over "every column" stops here.
 pub unsafe fn node_ncols(base: *mut u8) -> u32 {
-    return (*node_pkd(base)).elements() - META_SLOTS;
+    return (*mn(base)).ncols as u32;
+}
+
+/// `node_ncols` of the node whose allocator is `a` (a column view's node).
+pub unsafe fn node_ncols_of_pkd(a: *mut PkdAlloc) -> u32 {
+    return node_ncols((a as *mut u8).byte_sub(offset_of!(MemNode, alc) as usize));
 }
 
 /// The index of this node's SYSTEM-metadata slot — Memoria's `METADATA`
-/// segment of TreeNodeBase, moved to the far end so a container's column
+/// segment of TreeNodeBase, moved past the columns so a container's column
 /// indices stay 0-based and writing metadata shifts no column.
 ///
 /// The slot is EMPTY in every ordinary node and holds the container's schema
@@ -139,7 +155,7 @@ pub unsafe fn node_ncols(base: *mut u8) -> u32 {
 /// write/read/migrate, and the documents themselves — lives in
 /// `logos.mem.bt.meta`; this module only owns where they sit.
 pub unsafe fn node_meta_slot(base: *mut u8) -> u32 {
-    return (*node_pkd(base)).elements() - 2u32;
+    return (*mn(base)).ncols as u32;
 }
 
 /// The index of this node's USER-metadata slot: the container's OWN document,
@@ -148,7 +164,13 @@ pub unsafe fn node_meta_slot(base: *mut u8) -> u32 {
 /// and the client's (anything at all) — and they are kept in separate slots so
 /// neither can disturb the other.
 pub unsafe fn node_user_slot(base: *mut u8) -> u32 {
-    return (*node_pkd(base)).elements() - 1u32;
+    return ((*mn(base)).ncols as u32) + 1u32;
+}
+
+/// The index of this node's PARTS slot (ADR 0048 R8.2): in a root, the
+/// containers this one owns, `(ctr_id, role)` u64 pairs read in place.
+pub unsafe fn node_parts_slot(base: *mut u8) -> u32 {
+    return ((*mn(base)).ncols as u32) + 2u32;
 }
 
 /// GROW a node block to `total` bytes (the whole DST footprint). The block is
@@ -163,12 +185,18 @@ pub unsafe fn node_user_slot(base: *mut u8) -> u32 {
 pub unsafe fn node_grow(base: *mut u8, total: u32) -> *mut u8 {
     let cur: u32 = node_block_size(base);
     if total <= cur { return base; }
-    let nb: *mut u8 = realloc_buf(base, total as i64);
-    let n: *mut MemNode = mn(nb);
-    (*n).block_size = total;
-    let region: u32 = total - (offset_of!(MemNode, alc) as u32);
-    (*node_pkd(nb)).set_block_size(region);
+    let nb: *mut u8 = realloc(base, pkd_block_layout(cur), total as usize);
+    node_set_extent(nb, total);
     return nb;
+}
+
+/// Stamp a node's TOTAL size as `total` and re-size its allocator region to
+/// match, the block already being that large (`node_grow` after the realloc;
+/// a store that places blocks itself after growing in place or copying).
+pub unsafe fn node_set_extent(base: *mut u8, total: u32) {
+    (*mn(base)).block_size = total;
+    let region: u32 = total - (offset_of!(MemNode, alc) as u32);
+    (*node_pkd(base)).set_block_size(region);
 }
 
 /// The total block size of a node (Header::memory_block_size()).
@@ -195,11 +223,11 @@ pub unsafe fn node_set_value_ref_slot(base: *mut u8, slot: u32) { (*mn(base)).va
 
 /// This node's level (0 = leaf). Read when releasing a foreign container root
 /// whose level is not otherwise in hand (the directory's cascade).
-pub unsafe fn node_level(base: *mut u8) -> u32 { return (*mn(base)).level; }
+pub unsafe fn node_level(base: *mut u8) -> u32 { return (*mn(base)).level as u32; }
 
 /// Stamp this node's level. The store stamps a container ROOT's level at
 /// `set_root` so the directory can self-describe its release.
-pub unsafe fn node_set_level(base: *mut u8, level: u32) { (*mn(base)).level = level; }
+pub unsafe fn node_set_level(base: *mut u8, level: u32) { (*mn(base)).level = level as u16; }
 
 /// Which slot holds a nested packed SYMBOL SEQUENCE (PkdSsrle), or
 /// NODE_NO_CHILDREN when none. Only a BTFL leaf declares one.
@@ -222,106 +250,21 @@ pub unsafe fn node_dec_rc(base: *mut u8) -> u32 {
 }
 
 /// Frees a node block (header + region). Children are released by the caller.
-pub unsafe fn node_free(base: *mut u8) { dealloc(base); }
+pub unsafe fn node_free(base: *mut u8) { dealloc(base, pkd_block_layout(node_block_size(base))); }
 
-// ── generic tree lifecycle (container-agnostic, over the uniform node shape) ──
-
-/// Recursively drops ONE structural-sharing ref to a subtree. At rc 0 the block
-/// is freed after its children are released (a branch reads its declared
-/// child_slot; a leaf has none). The intrusive-rc analog of an Arc drop, but
-/// container-agnostic: a branch DECLARES which slot holds its children in its
-/// own header, so this walk needs only `(root, level)` and never dictates a
-/// container's branch layout.
-///
-/// A leaf may ALSO declare a value_ref_slot — a column of block addresses that
-/// root OTHER containers (the store directory's `CtrID→root` leaf). When such a
-/// node is freed, those foreign roots are released too, cascading the whole
-/// directory-of-containers off ONE `tree_release(dir_root, dir_level)`. Each
-/// foreign root's level comes from its own header (`node_level`), since these
-/// refs — unlike child refs — point at trees of arbitrary height.
-///
-/// Lives here (not in the store) because it is pure node lifecycle — node_* +
-/// the column walk — so both the store (memstore) and the directory container
-/// (dirmap) reach it without a dependency cycle.
-pub unsafe fn tree_release(root: *mut u8, level: u32) {
-    if node_dec_rc(root) == 0u32 {
-        if level > 0u32 {
-            let a: *mut PkdAlloc = node_pkd(root);
-            let cs: u32 = node_child_slot(root);
-            assert(cs != NODE_NO_CHILDREN,
-                   "tree_release: a branch node never declared its child slot");
-            let ch: PdtBuf = pdtbuf_adopt((*a).get::<u8>(cs));
-            let n: u64 = ch.size();
-            let mut i: u64 = 0u64;
-            while i < n {
-                tree_release(ch.get(0u32, i) as *mut u8, level - 1u32);
-                i = i + 1u64;
-            }
-        }
-        let vrs: u32 = node_value_ref_slot(root);
-        if vrs != NODE_NO_CHILDREN {
-            // A directory leaf: release every container root it references,
-            // each at the level stamped in the root's own header.
-            let a2: *mut PkdAlloc = node_pkd(root);
-            let vc: PdtBuf = pdtbuf_adopt((*a2).get::<u8>(vrs));
-            let m: u64 = vc.size();
-            let mut j: u64 = 0u64;
-            while j < m {
-                let croot: *mut u8 = vc.get(0u32, j) as *mut u8;
-                if croot != (0 as *mut u8) {
-                    tree_release(croot, node_level(croot));
-                }
-                j = j + 1u64;
-            }
-        }
-        node_free(root);
-    }
-}
-
-/// CoW-privatize a container ROOT so the caller may write into it: unchanged
-/// when this snapshot already owns it (`snap == cur` — the stamp IS the
-/// exclusivity proof), otherwise a fresh block with the region byte-copied, the
-/// header declarations carried over, every referenced child/foreign root
-/// rc-bumped for the clone, and ONE structural share of the original released.
-///
-/// Returns the block the caller must publish (`set_root`). This is the generic
-/// form of what each engine does on its mutation walk — needed at the STORE
-/// level because writing a container's METADATA is a mutation too: without it a
-/// document written into a root shared with a frozen snapshot lands in that
-/// snapshot's block, which is precisely what the CoW stamp exists to prevent.
-pub unsafe fn node_privatize(root: *mut u8, level: u32, cur: u64) -> *mut u8 {
-    if node_snapshot(root) == cur { return root; }
+/// Copy the node at `root` into the fresh block `n` (allocated by the store
+/// with the same size and column count), stamped `cur`: the region
+/// byte-copied and the header declarations carried over. References are NOT
+/// accounted for here — the copy holds every reference the original does, and
+/// reporting those shares is the store's business (`block_privatize`).
+pub unsafe fn node_copy_region(root: *mut u8, n: *mut u8, level: u32, cur: u64) {
     let sa: *mut PkdAlloc = node_pkd(root);
-    let n: *mut u8 = node_alloc(node_block_size(root), node_ncols(root), cur);
-    copy_bytes(node_pkd(n) as *mut u8, sa as *const u8, (*sa).block_size() as i64);
+    copy_bytes(node_pkd(n) as *mut u8, sa as *const u8, (*sa).block_size() as usize);
+    node_set_snapshot(n, cur);
     node_set_child_slot(n, node_child_slot(root));
     node_set_value_ref_slot(n, node_value_ref_slot(root));
     node_set_ssrle_slot(n, node_ssrle_slot(root));
     node_set_level(n, level);
-    // the clone acquires its own share of everything the original referenced
-    let cs: u32 = node_child_slot(root);
-    if cs != NODE_NO_CHILDREN {
-        let ch: PdtBuf = pdtbuf_adopt((*sa).get::<u8>(cs));
-        let cn: u64 = ch.size();
-        let mut i: u64 = 0u64;
-        while i < cn {
-            node_inc_rc(ch.get(0u32, i) as *mut u8);
-            i = i + 1u64;
-        }
-    }
-    let vrs: u32 = node_value_ref_slot(root);
-    if vrs != NODE_NO_CHILDREN {
-        let vc: PdtBuf = pdtbuf_adopt((*sa).get::<u8>(vrs));
-        let vn: u64 = vc.size();
-        let mut j: u64 = 0u64;
-        while j < vn {
-            let r: *mut u8 = vc.get(0u32, j) as *mut u8;
-            if r != (0 as *mut u8) { node_inc_rc(r); }
-            j = j + 1u64;
-        }
-    }
-    tree_release(root, level);
-    return n;
 }
 
 // ── the node PROFILE (ADR 0020 / Memoria profiles) ───────────────────────────
@@ -337,33 +280,29 @@ pub unsafe fn node_privatize(root: *mut u8, level: u32, cur: u64) -> *mut u8 {
 // `CowProfile` is the profile of THIS module's CoW node (MemNode): a zero-sized
 // marker whose methods are the node_* free functions above. It is the only
 // profile today; a second store's node form lands as a second impl.
+/// SAFETY of every `node`-taking item: `node` is a formatted node block of this profile, live for the call.
 pub trait NodeProfile {
-    /// Allocate a node block of `block_size` bytes TOTAL, carve the header,
-    /// format the remaining PkdAlloc region with `ncols` column slots plus the
-    /// container-metadata slot (snap, rc = 1, childless). Returns the block base.
-    fn alloc(block_size: u32, ncols: u32, snap: u64) -> *mut u8;
     /// The PkdAlloc column region of a node block.
-    fn pkd(node: *mut u8) -> *mut PkdAlloc;
+    unsafe fn pkd(node: *mut u8) -> *mut PkdAlloc;
     /// How many COLUMN slots a node carries — what `alloc` was given, recovered
     /// from the node itself (the clone path's slot count).
-    fn ncols(node: *mut u8) -> u32;
+    unsafe fn ncols(node: *mut u8) -> u32;
     /// The CoW skip key (the creating snapshot).
-    fn snapshot(node: *mut u8) -> u64;
-    fn set_snapshot(node: *mut u8, snp: u64);
-    fn rc(node: *mut u8) -> u32;
-    fn inc_rc(node: *mut u8);
+    unsafe fn snapshot(node: *mut u8) -> u64;
+    unsafe fn set_snapshot(node: *mut u8, snp: u64);
+    unsafe fn rc(node: *mut u8) -> u32;
+    unsafe fn inc_rc(node: *mut u8);
     /// Decrement the refcount; returns the new value (0 = caller must free).
-    fn dec_rc(node: *mut u8) -> u32;
+    unsafe fn dec_rc(node: *mut u8) -> u32;
     /// Which slot holds this node's child refs (no_children() for a leaf).
-    fn child_slot(node: *mut u8) -> u32;
-    fn set_child_slot(node: *mut u8, slot: u32);
-    fn free(node: *mut u8);
+    unsafe fn child_slot(node: *mut u8) -> u32;
+    unsafe fn set_child_slot(node: *mut u8, slot: u32);
     /// The child-slot sentinel meaning "this node is a leaf".
     fn no_children() -> u32;
     /// The TOTAL block size of a node (header + region) — what a split
     /// sibling allocation must reproduce (new_sibling reads it off the node
     /// it splits from).
-    fn block_size(node: *mut u8) -> u32;
+    unsafe fn block_size(node: *mut u8) -> u32;
 }
 
 /// The CoW node profile — MemNode. A zero-sized marker used only as a type
@@ -371,19 +310,15 @@ pub trait NodeProfile {
 pub struct CowProfile;
 
 impl NodeProfile for CowProfile {
-    fn alloc(block_size: u32, nslots: u32, snap: u64) -> *mut u8 {
-        return unsafe { node_alloc(block_size, nslots, snap) };
-    }
-    fn pkd(node: *mut u8) -> *mut PkdAlloc { return unsafe { node_pkd(node) }; }
-    fn ncols(node: *mut u8) -> u32 { return unsafe { node_ncols(node) }; }
-    fn snapshot(node: *mut u8) -> u64 { return unsafe { node_snapshot(node) }; }
-    fn set_snapshot(node: *mut u8, snp: u64) { unsafe { node_set_snapshot(node, snp); } }
-    fn rc(node: *mut u8) -> u32 { return unsafe { node_rc(node) }; }
-    fn inc_rc(node: *mut u8) { unsafe { node_inc_rc(node); } }
-    fn dec_rc(node: *mut u8) -> u32 { return unsafe { node_dec_rc(node) }; }
-    fn child_slot(node: *mut u8) -> u32 { return unsafe { node_child_slot(node) }; }
-    fn set_child_slot(node: *mut u8, slot: u32) { unsafe { node_set_child_slot(node, slot); } }
-    fn free(node: *mut u8) { unsafe { node_free(node); } }
+    unsafe fn pkd(node: *mut u8) -> *mut PkdAlloc { return unsafe { node_pkd(node) }; }
+    unsafe fn ncols(node: *mut u8) -> u32 { return unsafe { node_ncols(node) }; }
+    unsafe fn snapshot(node: *mut u8) -> u64 { return unsafe { node_snapshot(node) }; }
+    unsafe fn set_snapshot(node: *mut u8, snp: u64) { unsafe { node_set_snapshot(node, snp); } }
+    unsafe fn rc(node: *mut u8) -> u32 { return unsafe { node_rc(node) }; }
+    unsafe fn inc_rc(node: *mut u8) { unsafe { node_inc_rc(node); } }
+    unsafe fn dec_rc(node: *mut u8) -> u32 { return unsafe { node_dec_rc(node) }; }
+    unsafe fn child_slot(node: *mut u8) -> u32 { return unsafe { node_child_slot(node) }; }
+    unsafe fn set_child_slot(node: *mut u8, slot: u32) { unsafe { node_set_child_slot(node, slot); } }
     fn no_children() -> u32 { return NODE_NO_CHILDREN; }
-    fn block_size(node: *mut u8) -> u32 { return unsafe { node_block_size(node) }; }
+    unsafe fn block_size(node: *mut u8) -> u32 { return unsafe { node_block_size(node) }; }
 }

@@ -1,0 +1,12 @@
+exit: 0
+stdout:
+struct 8 3
+closure 0 2
+outer 5 s 0
+inferred 3 0
+array 12 16
+pair true 1 0
+map 3
+dyn 8 0
+val 0 9
+reassign 2

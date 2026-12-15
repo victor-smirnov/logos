@@ -1,0 +1,10 @@
+// ADR 0053 R8: compiled with -g (the `_g` suffix). The runtime fallback of the pdep/pext intrinsics is a
+// declaration the backend emits on first use; under -g it took the caller's location, a `!dbg` on a
+// declaration, which LLVM refuses. Expected values by hand: pdep(0xB, 0xF0F0) = 0xB0, pext(0xB0, 0xF0F0) = 0xB.
+package a53_r8_pdep_pext_debuginfo_g;
+use logos.std.fmt;
+fn main() {
+    let d: u64 = unsafe { pdep_u64(0xBu64, 0xF0F0u64) };
+    let x: u64 = unsafe { pext_u64(0xB0u64, 0xF0F0u64) };
+    println!("pdep {} pext {}", d, x);
+}

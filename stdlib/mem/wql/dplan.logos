@@ -14,9 +14,9 @@ use logos.lang.str;
 use logos.mem.string;
 use logos.std.wql.params;          // MacroParams: the source registry the decision reads
 use logos.std.wql.core;            // the core: the clauses a decision reads
-use logos.std.wql.ir;              // SExpr
+use logos.mem.writ.el_ir;              // SExpr
 use logos.lang.writ.anyval;        // WAny::view
-use logos.std.wql.codegen;         // sexpr_over_group_names
+use logos.std.wql.codegen;         // sexpr_over_group_names, check_operators
 use logos.std.wql.optimize;        // simplify_sexpr, sexpr_const, is_identity_sel
 use logos.lang.writ.container;     // Writ
 use logos.mem.collections.vec;
@@ -66,24 +66,23 @@ pub struct DScan<'d> {
 
 /// A slice parameter with no registry identity — read through a `SliceStream`
 /// wrap (ADR 0025 R-A). THE one copy of this predicate.
-pub fn dp_slice_stream_src(prm: &MacroParams, src: &str) -> bool {
-    if prm.rel_find_src(src) >= 0i64 { return false; }
+pub fn dp_slice_stream_src(prm: &MacroParams, rel: i64, src: &str) -> bool {
+    if rel >= 0i64 { return false; }
     return prm.is_source(src);
 }
 
 /// The entry scan's shape, from the facts the access plan left on the
 /// registry. `has_sort`: the query writes an `order by`.
-pub fn plan_entry_scan<'d>(prm: &MacroParams<'d>, src: &'d str, has_sort: bool) -> DScan<'d> {
-    let elided: bool = has_sort && prm.rel_src_ord_noop(src);
+pub fn plan_entry_scan<'d>(prm: &MacroParams<'d>, rel: i64, src: &'d str, has_sort: bool) -> DScan<'d> {
+    let elided: bool = has_sort && prm.ri_ord_noop(rel);
     let sorts: bool = has_sort && !elided;
-    let slice: bool = dp_slice_stream_src(prm, src);
-    let rel: i64 = prm.rel_find_src(src);
+    let slice: bool = dp_slice_stream_src(prm, rel, src);
     let mut arm: DScanArm = DScanArm::Indexed;
     if sorts {
         arm = if slice { DScanArm::SortSlice } else { DScanArm::SortIndexed };
-    } else if prm.rel_src_unmaterialized(src) {
-        if rel >= 0i64 && prm.rel_batch[rel] {
-            arm = if prm.rel_src_ord_rev(src) { DScanArm::BatchRev } else { DScanArm::BatchFwd };
+    } else if prm.ri_unmaterialized(rel) {
+        if rel >= 0i64 && prm.rel_batch[rel as usize] {
+            arm = if prm.ri_ord_rev(rel) { DScanArm::BatchRev } else { DScanArm::BatchFwd };
         } else {
             arm = DScanArm::RowPull;
         }
@@ -107,7 +106,7 @@ pub fn plan_group_pure(ru: &CRule) -> bool {
         Option::Some(g) => {
             let onames: Vec<&str> = group_out_names(g);
             match &ru.env.order {
-                Option::Some(o) => { if !sexpr_over_group_names((*o).view::<SExpr>(), &onames, onames.len()) { return false; } }
+                Option::Some(o) => { if !sexpr_over_group_names((*o).view::<SExpr>(), &onames, onames.len() as i64) { return false; } }
                 Option::None => { }
             }
             return true;
@@ -119,8 +118,8 @@ pub fn plan_group_pure(ru: &CRule) -> bool {
 pub fn group_out_names<'d>(g: &CGroup<'d>) -> Vec<&'d str> {
     let mut onames: Vec<&str> = Vec::<&str>::new();
     let ags: &[CAgg] = g.aggs.as_slice();
-    let mut j: i64 = 0i64;
-    while j < g.aggs.len() { onames.push(ags[j].name); j = j + 1i64; }
+    let mut j: usize = 0;
+    while j < g.aggs.len() { onames.push(ags[j].name); j = j + 1; }
     return onames;
 }
 
@@ -131,7 +130,7 @@ pub fn clause_group_pure(cl: &CClause) -> bool {
         Option::None => { return false; }
         Option::Some(g) => {
             let onames: Vec<&str> = group_out_names(g);
-            let n: i64 = onames.len();
+            let n: i64 = onames.len() as i64;
             if !sexpr_over_group_names(cl.head.view::<SExpr>(), &onames, n) { return false; }
             match &g.having {
                 Option::Some(h) => { if !sexpr_over_group_names((*h).view::<SExpr>(), &onames, n) { return false; } }
@@ -159,13 +158,15 @@ pub enum DForm {
 pub struct DSimple<'d> {
     pub form: DForm,
     pub src: &'d str,
+    /// The source's registry index (`CAtom.reg`), -1 for none.
+    pub rel: i64,
     pub row_ty: &'d str,
     pub var: &'d str,
-    pub pred: WAny,
+    pub pred: WAny<'d>,
     /// A group's `having`, folded (null = none left).
-    pub having: WAny,
-    pub sel: WAny,
-    pub sort_key: WAny,
+    pub having: WAny<'d>,
+    pub sel: WAny<'d>,
+    pub sort_key: WAny<'d>,
     pub sort_desc: bool,
     pub distinct: bool,
     pub has_limit: bool,
@@ -180,7 +181,7 @@ pub struct DSimple<'d> {
 // `limit 0` empties it; identity needs a single bare source, no distinct or
 // limit, and a select that is the row variable (or `find`). `cond` is the
 // rule's one `where` (null = none).
-fn dp_fold_entry<'d>(ru: &CRule<'d>, src: &'d str, row_ty: &'d str, var: &'d str, cond: WAny, single: bool,
+fn dp_fold_entry<'d>(ru: &CRule<'d>, src: &'d str, rel: i64, row_ty: &'d str, var: &'d str, cond: WAny, single: bool,
                  h: &'d Writ) -> DSimple<'d> {
     let find: bool = match &ru.env.mode { CMode::Find => { true } CMode::All => { false } CMode::First => { false } };
     let mut empty: bool = false;
@@ -245,7 +246,7 @@ fn dp_fold_entry<'d>(ru: &CRule<'d>, src: &'d str, row_ty: &'d str, var: &'d str
               && (find || is_identity_sel(WRef::<SExpr>::from_any(ru.clause.head), var)) {
         form = DForm::Identity;
     }
-    return DSimple { form: form, src: src, row_ty: row_ty, var: var, pred: pred, having: having,
+    return DSimple { form: form, src: src, rel: rel, row_ty: row_ty, var: var, pred: pred, having: having,
                      sel: ru.clause.head, sort_key: sort_key, sort_desc: ru.env.desc,
                      distinct: ru.env.distinct, has_limit: has_limit, limit_n: limit_n,
                      limit_is_param: limit_is_param, limit_param: limit_param };
@@ -254,18 +255,18 @@ fn dp_fold_entry<'d>(ru: &CRule<'d>, src: &'d str, row_ty: &'d str, var: &'d str
 // The rule's base atom (positive, unconditioned), or None.
 fn dp_base(ru: &CRule) -> Option<CAtomRef> {
     let bs: &[CLit] = ru.clause.body.as_slice();
-    if ru.clause.body.len() < 1i64 { return Option::None; }
-    match &bs[0i64] {
+    if ru.clause.body.len() < 1 { return Option::None; }
+    match &bs[0] {
         CLit::Atom(a) => {
-            if a.neg || a.conds.len() > 0i64 { return Option::None; }
-            return Option::Some(CAtomRef { name: a.name, row_ty: a.row_ty, var: a.var });
+            if a.neg || a.conds.len() > 0 { return Option::None; }
+            return Option::Some(CAtomRef { name: a.name, reg: a.reg, row_ty: a.row_ty, var: a.var });
         }
         CLit::Trav(_t) => { return Option::None; }
         CLit::Cond(_c) => { return Option::None; }
     }
 }
 
-struct CAtomRef<'d> { name: &'d str, row_ty: &'d str, var: &'d str }
+struct CAtomRef<'d> { name: &'d str, reg: i64, row_ty: &'d str, var: &'d str }
 
 /// The planned core's entry as a single-source query, or None when it is not
 /// one (a join, a traversal, a group). `where_retired`: an exact access op
@@ -276,7 +277,7 @@ pub fn plan_entry_simple(p: &CProgram, where_retired: bool, h: &Writ) -> Option<
     let base: CAtomRef = match dp_base(ru) { Option::Some(b) => { b } Option::None => { return Option::None; } };
     let bs: &[CLit] = ru.clause.body.as_slice();
     let mut cond: WAny = WAny::null();
-    let mut i: i64 = 1i64;
+    let mut i: usize = 1;
     while i < ru.clause.body.len() {
         match &bs[i] {
             CLit::Cond(c) => {
@@ -287,11 +288,11 @@ pub fn plan_entry_simple(p: &CProgram, where_retired: bool, h: &Writ) -> Option<
             CLit::Atom(_a) => { return Option::None; }
             CLit::Trav(_t) => { return Option::None; }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     let find: bool = match &ru.env.mode { CMode::Find => { true } CMode::All => { false } CMode::First => { false } };
     if where_retired && !find { cond = WAny::null(); }
-    return Option::Some(dp_fold_entry(ru, base.name, base.row_ty, base.var, cond, true, h));
+    return Option::Some(dp_fold_entry(ru, base.name, base.reg, base.row_ty, base.var, cond, true, h));
 }
 
 /// The planned core's entry as a GROUP (an aggregate over a base atom and any
@@ -302,7 +303,7 @@ pub fn plan_entry_group(p: &CProgram, h: &Writ) -> Option<DSimple> {
     let base: CAtomRef = match dp_base(ru) { Option::Some(b) => { b } Option::None => { return Option::None; } };
     let bs: &[CLit] = ru.clause.body.as_slice();
     let mut cond: WAny = WAny::null();
-    let mut i: i64 = 1i64;
+    let mut i: usize = 1;
     while i < ru.clause.body.len() {
         match &bs[i] {
             CLit::Cond(c) => {
@@ -314,9 +315,9 @@ pub fn plan_entry_group(p: &CProgram, h: &Writ) -> Option<DSimple> {
             CLit::Atom(_a) => { }
             CLit::Trav(_t) => { }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
-    return Option::Some(dp_fold_entry(ru, base.name, base.row_ty, base.var, cond, false, h));
+    return Option::Some(dp_fold_entry(ru, base.name, base.reg, base.row_ty, base.var, cond, false, h));
 }
 
 /// The planned core's entry as a JOIN CHAIN (a base atom and at least one
@@ -329,7 +330,7 @@ pub fn plan_entry_chain(p: &CProgram, h: &Writ) -> Option<DSimple> {
     let bs: &[CLit] = ru.clause.body.as_slice();
     let mut steps: i64 = 0i64;
     let mut cond: WAny = WAny::null();
-    let mut i: i64 = 1i64;
+    let mut i: usize = 1;
     while i < ru.clause.body.len() {
         match &bs[i] {
             CLit::Cond(c) => {
@@ -341,10 +342,10 @@ pub fn plan_entry_chain(p: &CProgram, h: &Writ) -> Option<DSimple> {
             CLit::Atom(_a) => { steps = steps + 1i64; }
             CLit::Trav(_t) => { steps = steps + 1i64; }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     if steps == 0i64 { return Option::None; }
-    return Option::Some(dp_fold_entry(ru, base.name, base.row_ty, base.var, cond, false, h));
+    return Option::Some(dp_fold_entry(ru, base.name, base.reg, base.row_ty, base.var, cond, false, h));
 }
 
 /// The arm runs the sort phases.
@@ -430,7 +431,7 @@ fn dplan_dump_scan(d: &DScan) {
     s.push_str(" arm="); s.push_str(dscan_arm_name(d));
     if d.sort_elided { s.push_str(" sort-elided"); }
     s.push_str("\n");
-    unsafe { write(2i32, s.as_ptr(), s.len()); }
+    unsafe { write(2i32, s.as_ptr(), s.len() as i64); }
 }
 
 // ── ADR 0031 R6.7 — DNest: THE JOIN NEST (base + steps), a plan node ─────────
@@ -449,8 +450,11 @@ pub struct DNest<'d> {
     pub base_src: &'d str,
     pub base_ty:  &'d str,
     pub base_var: &'d str,
+    /// The registry index of each source (`CAtom.reg`; -1: none, a traversal).
+    pub base_rel: i64,
     pub n:    i64,
     pub src:  Vec<&'d str>,
+    pub rel:  Vec<i64>,
     pub ty:   Vec<&'d str>,
     pub var:  Vec<&'d str>,
     pub anti: Vec<bool>,
@@ -465,17 +469,17 @@ pub struct DNest<'d> {
 }
 
 pub fn dnest_new<'a>() -> DNest<'a> {
-    return DNest { base_src: "", base_ty: "", base_var: "", n: 0i64,
-                    src: Vec::<&str>::new(), ty: Vec::<&str>::new(), var: Vec::<&str>::new(),
+    return DNest { base_src: "", base_ty: "", base_var: "", base_rel: -1i64, n: 0i64,
+                    src: Vec::<&str>::new(), rel: Vec::<i64>::new(), ty: Vec::<&str>::new(), var: Vec::<&str>::new(),
                     anti: Vec::<bool>::new(), outer: Vec::<i32>::new(), onw: Vec::<i64>::new(), edge: Vec::<bool>::new(),
                     byval: Vec::<bool>::new(), jstrat: Vec::<i32>::new(), jsel: Vec::<i64>::new(),
                     jground: Vec::<i64>::new() };
 }
 
 // Append one step (the decision fields as the plan left them on the node).
-pub fn dn_push(ch: &mut DNest, src: &str, ty: &str, var: &str, anti: bool, onw: i64, edge: bool,
+pub fn dn_push<'d>(ch: &mut DNest<'d>, src: &'d str, rel: i64, ty: &'d str, var: &'d str, anti: bool, onw: i64, edge: bool,
            byval: bool, jstrat: i32, jsel: i64, jground: i64) {
-    ch.src.push(src); ch.ty.push(ty); ch.var.push(var); ch.anti.push(anti); ch.onw.push(onw);
+    ch.src.push(src); ch.rel.push(rel); ch.ty.push(ty); ch.var.push(var); ch.anti.push(anti); ch.onw.push(onw);
     ch.outer.push(0i32);
     ch.edge.push(edge); ch.byval.push(byval); ch.jstrat.push(jstrat); ch.jsel.push(jsel);
     ch.jground.push(jground);
@@ -489,13 +493,13 @@ pub fn dn_push(ch: &mut DNest, src: &str, ty: &str, var: &str, anti: bool, onw: 
 pub fn plan_nest<'d>(cl: &CClause<'d>) -> DNest<'d> {
     let mut ch: DNest = dnest_new();
     let bs: &[CLit] = cl.body.as_slice();
-    let n: i64 = cl.body.len();
-    let mut i: i64 = 0i64;
+    let n: usize = cl.body.len();
+    let mut i: usize = 0;
     while i < n {
         // the `on` a positive step carries: the On condition right after it
         let mut next_on: i64 = 0i64;
-        if i + 1i64 < n {
-            match &bs[i + 1i64] {
+        if i + 1 < n {
+            match &bs[i + 1] {
                 CLit::Cond(c) => { match &c.site { CSite::On => { next_on = c.e.raw(); } CSite::Where => { } } }
                 CLit::Atom(_a) => { }
                 CLit::Trav(_t) => { }
@@ -503,33 +507,35 @@ pub fn plan_nest<'d>(cl: &CClause<'d>) -> DNest<'d> {
         }
         match &bs[i] {
             CLit::Atom(a) => {
-                if i == 0i64 {
-                    ch.base_src = a.name; ch.base_ty = a.row_ty; ch.base_var = a.var;
+                if i == 0 {
+                    ch.base_src = a.name; ch.base_rel = a.reg; ch.base_ty = a.row_ty; ch.base_var = a.var;
                 } else {
-                    let onw: i64 = if a.neg || a.outer != 0i32 { if a.conds.len() > 0i64 { a.conds.get(0i64).raw() } else { 0i64 } } else { next_on };
-                    dn_push(&mut ch, a.name, a.row_ty, a.var, a.neg, onw, false, false,
+                    let onw: i64 = if a.neg || a.outer != 0i32 { if a.conds.len() > 0 { a.conds.get(0).raw() } else { 0i64 } } else { next_on };
+                    dn_push(&mut ch, a.name, a.reg, a.row_ty, a.var, a.neg, onw, false, false,
                             a.strat, a.jsel as i64, a.ground);
-                    ch.outer[ch.n - 1i64] = a.outer;
+                    let last: usize = ch.outer.len() - 1;
+                    ch.outer[last] = a.outer;
                 }
             }
             CLit::Trav(t) => {
-                let eon: i64 = if t.neg || t.outer != 0i32 { if t.conds.len() > 0i64 { t.conds.get(0i64).raw() } else { 0i64 } } else { next_on };
-                dn_push(&mut ch, t.name, t.row_ty, t.var, t.neg, eon, true,
+                let eon: i64 = if t.neg || t.outer != 0i32 { if t.conds.len() > 0 { t.conds.get(0).raw() } else { 0i64 } } else { next_on };
+                dn_push(&mut ch, t.name, -1i64, t.row_ty, t.var, t.neg, eon, true,
                         el_ret_class(t.row_ty) >= 0i32, 0i32, -1i64, 0i64);
-                ch.outer[ch.n - 1i64] = t.outer;
+                let last: usize = ch.outer.len() - 1;
+                ch.outer[last] = t.outer;
             }
             CLit::Cond(_c) => { }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return ch;
 }
 
 // ── ADR 0031 R7.1 — THE FIXPOINT OF ONE SCC, AS A PLAN ─────────────────────
 //
-// A recursive SCC is evaluated by a semi-naïve driver (from scratch, `_scc<c>`,
-// or across epochs, `_scc<c>_i`) and retracted by DRed (`_od` seeds from every
-// body, `_odp` propagates through the recursive ones). What each driver runs is
+// A recursive SCC is evaluated by a semi-naïve driver from scratch, `_scc<c>`
+// (the compiled tier's cross-epoch `_scc<c>_i` and DRed phases went at ADR 0033
+// I5; a circuit translates an SCC itself). What the driver runs is
 // a property of the program and the condensation, not of the emitter: per
 // member, its rules; which of them read no member (the seeds); and, for every
 // rule that does, one VARIANT per in-SCC occurrence, which reads that
@@ -553,32 +559,32 @@ pub struct DRun<'d> {
 
 pub struct DSccMember<'d> {
     pub rel: i64,
-    /// Every rule, at its canonical (total) sources.
-    pub all: Vec<i64>,
     /// The rules that read no member of the SCC.
     pub seeds: Vec<i64>,
     /// Each recursive rule × each of its in-SCC occurrences.
     pub variants: Vec<DRun<'d>>,
 }
 
-pub struct DScc<'d> { pub scc: i64, pub members: Vec<DSccMember<'d>> }
+/// `strs` owns the source names `DRun::ovr` points at: copies of the registry's
+/// `rel_srcs` / `rel_dsrcs`, so the plan does not keep `prm` borrowed.
+pub struct DScc<'d> { pub scc: i64, pub members: Vec<DSccMember<'d>>, pub strs: Vec<String> }
 
 /// Rule `ru`'s occurrences of SCC `c`'s rels, in chain order: (slot − 1, rel)
 /// — slot 0 is the base, a traversal holds a slot and is never an occurrence.
 fn scc_occurrences(ru: &CRule, scc: &RelScc, c: i64, pos: &mut Vec<i64>, rel: &mut Vec<i64>) {
     let bs: &[CLit] = ru.clause.body.as_slice();
     let mut slot: i64 = 0i64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < ru.clause.body.len() {
         match &bs[i] {
             CLit::Atom(a) => {
-                if a.reg >= 0i64 && scc.comp[a.reg] == c { pos.push(slot - 1i64); rel.push(a.reg); }
+                if a.reg >= 0i64 && scc.comp[a.reg as usize] == c { pos.push(slot - 1i64); rel.push(a.reg); }
                 slot = slot + 1i64;
             }
             CLit::Trav(_t) => { slot = slot + 1i64; }
             CLit::Cond(_x) => { }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
 }
 
@@ -591,49 +597,53 @@ fn slot_invariance(ru: &CRule, scc: &RelScc, c: i64) -> Vec<bool> {
 fn clause_slot_invariance(cl: &CClause, scc: &RelScc, c: i64) -> Vec<bool> {
     let mut v: Vec<bool> = Vec::<bool>::new();
     let bs: &[CLit] = cl.body.as_slice();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < cl.body.len() {
         match &bs[i] {
-            CLit::Atom(a) => { v.push(a.reg < 0i64 || scc.comp[a.reg] != c); }
+            CLit::Atom(a) => { v.push(a.reg < 0i64 || scc.comp[a.reg as usize] != c); }
             CLit::Trav(_t) => { v.push(false); }
             CLit::Cond(_x) => { }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return v;
 }
 
 /// The plan of SCC `c` over the planned core. Members in declaration order
 /// (registry order); a member's rules in declaration order.
-pub fn plan_scc<'d>(prm: &MacroParams<'d>, scc: &RelScc, c: i64, h: &Writ) -> DScc<'d> {
-    let mut out: DScc = DScc { scc: c, members: Vec::<DSccMember>::new() };
+pub fn plan_scc<'d>(prm: &MacroParams<'d>, scc: &RelScc, c: i64, h: &'d Writ) -> DScc<'d> {
+    let mut out: DScc = DScc { scc: c, members: Vec::<DSccMember>::new(), strs: Vec::<String>::new() };
     let rels: &[CRel] = prm.plan_core.rels.as_slice();
-    let mut r: i64 = 0i64;
-    while r < prm.rel_n {
+    let mut r: usize = 0;
+    while (r as i64) < prm.rel_n {
         if scc.comp[r] == c && r < prm.plan_core.rels.len() {
-            let mut m: DSccMember = DSccMember { rel: r, all: Vec::<i64>::new(), seeds: Vec::<i64>::new(),
+            let mut m: DSccMember = DSccMember { rel: r as i64, seeds: Vec::<i64>::new(),
                                                  variants: Vec::<DRun>::new() };
             let rules: &[CRule] = rels[r].rules.as_slice();
-            let mut b: i64 = 0i64;
-            while b < rels[r].rules.len() {
+            let mut bi: usize = 0;
+            while bi < rels[r].rules.len() {
+                let b: i64 = bi as i64;
                 // the dominance rule is no derivation (`emit_scc_fn`'s promote runs it)
-                if b == rels[r].dom { b = b + 1i64; continue; }
-                m.all.push(b);
+                if b == rels[r].dom { bi = bi + 1; continue; }
                 let mut pos: Vec<i64> = Vec::<i64>::new();
                 let mut orel: Vec<i64> = Vec::<i64>::new();
-                scc_occurrences(&rules[b], scc, c, &mut pos, &mut orel);
-                if pos.len() == 0i64 { m.seeds.push(b); }
-                let mut v: i64 = 0i64;
+                scc_occurrences(&rules[bi], scc, c, &mut pos, &mut orel);
+                if pos.len() == 0 { m.seeds.push(b); }
+                let mut v: usize = 0;
                 while v < pos.len() {
                     let mut ovr: Vec<&str> = Vec::<&str>::new();
-                    let mut w: i64 = 0i64;
+                    let mut w: usize = 0;
                     while w < pos.len() {
-                        let nm_w: &str = if w == v { string_as_str(&prm.rel_dsrcs[orel[w]]) }
-                                        else      { string_as_str(&prm.rel_srcs[orel[w]]) };
-                        let sl: i64 = pos[w] + 1i64;
+                        let ow: usize = orel[w] as usize;
+                        let nm_s: String = if w == v { prm.rel_dsrcs[ow].clone() } else { prm.rel_srcs[ow].clone() };
+                        let np: *const u8 = nm_s.as_ptr();
+                        let nn: usize = nm_s.len();
+                        out.strs.push(nm_s);
+                        let nm_w: &str = unsafe { str_from_raw(np, nn) };
+                        let sl: usize = (pos[w] + 1i64) as usize;
                         while ovr.len() <= sl { ovr.push(""); }
                         ovr[sl] = nm_w;
-                        w = w + 1i64;
+                        w = w + 1;
                     }
                     // R7.3 — DELTA FIRST: a variant whose delta occurrence is a STEP
                     // reads the whole of every source before it each round; driving
@@ -643,41 +653,46 @@ pub fn plan_scc<'d>(prm: &MacroParams<'d>, scc: &RelScc, c: i64, h: &Writ) -> DS
                     // their written order.
                     let mut reordered: Option<CClause> = Option::None;
                     if pos[v] >= 0i64 && !prm.rel_is_agg[r] && !env_on("LOGOS_DEEM_NO_DELTA_FIRST") {
-                        reordered = delta_first(prm, &rules[b].clause, pos[v] + 1i64, h);
+                        reordered = delta_first(prm, &rules[bi].clause, (pos[v] + 1i64) as usize, h);
                     }
                     if reordered.is_some() {
                         let rc: CClause = reordered.unwrap();
                         let mut ovr2: Vec<&str> = Vec::<&str>::new();
                         let rinv: Vec<bool> = clause_slot_invariance(&rc, scc, c);
                         let rbs: &[CLit] = rc.body.as_slice();
-                        let mut sl2: i64 = 0i64;
-                        let mut q: i64 = 0i64;
+                        let mut sl2: usize = 0;
+                        let mut q: usize = 0;
                         while q < rc.body.len() {
                             match &rbs[q] {
                                 CLit::Atom(a) => {
                                     let mut nm2: &str = "";
-                                    if a.reg >= 0i64 && scc.comp[a.reg] == c {
-                                        nm2 = if sl2 == 0i64 { string_as_str(&prm.rel_dsrcs[a.reg]) } else { string_as_str(&prm.rel_srcs[a.reg]) };
+                                    if a.reg >= 0i64 && scc.comp[a.reg as usize] == c {
+                                        let ar: usize = a.reg as usize;
+                                        let nm_s2: String = if sl2 == 0 { prm.rel_dsrcs[ar].clone() } else { prm.rel_srcs[ar].clone() };
+                                        let np2: *const u8 = nm_s2.as_ptr();
+                                        let nn2: usize = nm_s2.len();
+                                        out.strs.push(nm_s2);
+                                        nm2 = unsafe { str_from_raw(np2, nn2) };
                                     }
                                     ovr2.push(nm2);
-                                    sl2 = sl2 + 1i64;
+                                    sl2 = sl2 + 1;
                                 }
-                                CLit::Trav(_t) => { ovr2.push(""); sl2 = sl2 + 1i64; }
+                                CLit::Trav(_t) => { ovr2.push(""); sl2 = sl2 + 1; }
                                 CLit::Cond(_x) => { }
                             }
-                            q = q + 1i64;
+                            q = q + 1;
                         }
                         m.variants.push(DRun { rule: b, ovr: ovr2, inv: rinv, clause: Option::Some(rc) });
                     } else {
-                        m.variants.push(DRun { rule: b, ovr: ovr, inv: slot_invariance(&rules[b], scc, c), clause: Option::None });
+                        m.variants.push(DRun { rule: b, ovr: ovr, inv: slot_invariance(&rules[bi], scc, c), clause: Option::None });
                     }
-                    v = v + 1i64;
+                    v = v + 1;
                 }
-                b = b + 1i64;
+                bi = bi + 1;
             }
             out.members.push(m);
         }
-        r = r + 1i64;
+        r = r + 1;
     }
     return out;
 }
@@ -699,20 +714,54 @@ pub fn plan_scc<'d>(prm: &MacroParams<'d>, scc: &RelScc, c: i64, h: &Writ) -> DS
 /// that as "not proven read-once" and drains the step's source on
 /// `MG_UNDECIDED`.
 fn core_base_var_of<'d>(cl: &CClause<'d>) -> &'d str {
-    if cl.body.len() < 1i64 { return ""; }
-    match &cl.body.as_slice()[0i64] { CLit::Atom(a) => { return a.var; } CLit::Trav(t) => { return t.var; } CLit::Cond(_c) => { return ""; } }
+    if cl.body.len() < 1 { return ""; }
+    match &cl.body.as_slice()[0] { CLit::Atom(a) => { return a.var; } CLit::Trav(t) => { return t.var; } CLit::Cond(_c) => { return ""; } }
 }
 
-pub fn plan_decide_clause<'d>(prm: &MacroParams<'d>, view: &OView, cl: &mut CClause<'d>, h: &Writ, full: bool) {
+/// Pass 1 runs before `typecheck::core_typecheck`, so the `on`s it decides are
+/// unchecked: their operators are checked here first, each in the type dict
+/// its decision reads.
+pub fn plan_ons_ok<'d>(prm: &MacroParams<'d>, view: &'d OView, cl: &CClause<'d>) -> bool {
+    let t: ElTypes = type_clause(view, prm, cl, true);
+    let bvar: String = String::from_str(core_base_var_of(cl));
+    let bs: &[CLit] = cl.body.as_slice();
+    let n: usize = cl.body.len();
+    let mut i: usize = 1;
+    while i < n {
+        let mut next_on: WAny = WAny::null();
+        if i + 1 < n {
+            match &bs[i + 1] {
+                CLit::Cond(c) => { match &c.site { CSite::On => { next_on = c.e; } CSite::Where => { } } }
+                CLit::Atom(_a) => { }
+                CLit::Trav(_t) => { }
+            }
+        }
+        match &bs[i] {
+            CLit::Atom(a) => {
+                let on: WAny = if a.neg || a.outer != 0i32 { if a.conds.len() > 0 { a.conds.get(0) } else { WAny::null() } } else { next_on };
+                let mut tp: ElTypes = el_types_clone(&t);
+                if a.outer != 0i32 { tp.opt_set_live(a.var, false); }
+                if a.outer == OUTER_FULL() { tp.opt_set_live(string_as_str(&bvar), false); }
+                if !on.is_null() && !check_operators(on.view::<SExpr>(), &tp, "wql!: `on`") { return false; }
+            }
+            CLit::Trav(_t) => { return true; }
+            CLit::Cond(_c) => { }
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn plan_decide_clause<'d>(prm: &MacroParams<'d>, view: &'d OView, cl: &mut CClause<'d>, h: &Writ, full: bool) {
     let t: ElTypes = type_clause(view, prm, cl, !full);
     let bvar: String = String::from_str(core_base_var_of(cl));
-    let n: i64 = cl.body.len();
-    let mut i: i64 = 1i64;
+    let n: usize = cl.body.len();
+    let mut i: usize = 1;
     while i < n {
         // the `on` a positive step carries: the On condition right after it
         let mut next_on: WAny = WAny::null();
-        if i + 1i64 < n {
-            match &cl.body[i + 1i64] {
+        if i + 1 < n {
+            match &cl.body[i + 1] {
                 CLit::Cond(c) => { match &c.site { CSite::On => { next_on = c.e; } CSite::Where => { } } }
                 CLit::Atom(_a) => { }
                 CLit::Trav(_t) => { }
@@ -721,7 +770,7 @@ pub fn plan_decide_clause<'d>(prm: &MacroParams<'d>, view: &OView, cl: &mut CCla
         match &mut cl.body[i] {
             CLit::Atom(a) => {
               if a.strat == JS_NONE() {
-                let on: WAny = if a.neg || a.outer != 0i32 { if a.conds.len() > 0i64 { a.conds.get(0i64) } else { WAny::null() } } else { next_on };
+                let on: WAny = if a.neg || a.outer != 0i32 { if a.conds.len() > 0 { a.conds.get(0) } else { WAny::null() } } else { next_on };
                 // an outer step's own `on` reads its var present
                 let mut tp: ElTypes = el_types_clone(&t);
                 if a.outer != 0i32 { tp.opt_set_live(a.var, false); }
@@ -741,7 +790,7 @@ pub fn plan_decide_clause<'d>(prm: &MacroParams<'d>, view: &OView, cl: &mut CCla
             CLit::Trav(_t) => { if !full { return; } }   // pass 1: every step after it stays undecided
             CLit::Cond(_c) => { }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
 }
 
@@ -751,20 +800,20 @@ fn lit_copy<'d>(l: &CLit<'d>) -> CLit<'d> {
     match l {
         CLit::Atom(a) => {
             let mut cs: Vec<WAny> = Vec::<WAny>::new();
-            let mut k: i64 = 0i64;
-            while k < a.conds.len() { cs.push(a.conds.get(k)); k = k + 1i64; }
+            let mut k: usize = 0;
+            while k < a.conds.len() { cs.push(a.conds.get(k)); k = k + 1; }
             let src: CSrc = match &a.src { CSrc::Rel(x) => CSrc::Rel(*x), CSrc::Param(n) => CSrc::Param(*n), CSrc::Unit => CSrc::Unit };
             return CLit::Atom(CAtom { src: src, reg: a.reg, name: a.name, var: a.var, row_ty: a.row_ty, neg: a.neg, outer: a.outer,
                                       conds: cs, strat: 0i32, jsel: -1i32, ground: 0i64 });
         }
         CLit::Trav(t) => {
             let mut cs2: Vec<WAny> = Vec::<WAny>::new();
-            let mut k2: i64 = 0i64;
-            while k2 < t.conds.len() { cs2.push(t.conds.get(k2)); k2 = k2 + 1i64; }
+            let mut k2: usize = 0;
+            while k2 < t.conds.len() { cs2.push(t.conds.get(k2)); k2 = k2 + 1; }
             let mut path: Vec<&str> = Vec::<&str>::new();
-            let mut k3: i64 = 0i64;
-            while k3 < t.path.len() { path.push(t.path.get(k3)); k3 = k3 + 1i64; }
-            return CLit::Trav(CTrav { name: t.name, base: t.base, path: path, var: t.var, row_ty: t.row_ty, neg: t.neg, outer: t.outer, conds: cs2 });
+            let mut k3: usize = 0;
+            while k3 < t.path.len() { path.push(t.path.get(k3)); k3 = k3 + 1; }
+            return CLit::Trav(CTrav { name: t.name, base: t.base, path: path, var: t.var, row_ty: t.row_ty, neg: t.neg, outer: t.outer, conds: cs2, slice: t.slice });
         }
         CLit::Cond(c) => {
             let site: CSite = match &c.site { CSite::Where => CSite::Where, CSite::On => CSite::On };
@@ -789,54 +838,54 @@ fn and_w(h: &Writ, acc: WAny, e: WAny) -> WAny {
 /// Nothing bound before a literal is bound after it (only the moved atom went
 /// earlier), so every traversal base and negation scope is still satisfied.
 /// The steps' join strategies are decided anew, as the planner decides a rule's.
-pub fn delta_first<'d>(prm: &MacroParams<'d>, cl: &CClause<'d>, dslot: i64, h: &Writ) -> Option<CClause<'d>> {
+pub fn delta_first<'d>(prm: &MacroParams<'d>, cl: &CClause<'d>, dslot: usize, h: &'d Writ) -> Option<CClause<'d>> {
     let bs: &[CLit] = cl.body.as_slice();
-    let mut srcs: Vec<i64> = Vec::<i64>::new();      // body indices of the source literals
+    let mut srcs: Vec<usize> = Vec::<usize>::new();      // body indices of the source literals
     let mut ons: Vec<WAny> = Vec::<WAny>::new();
     let mut wh: WAny = WAny::null();
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < cl.body.len() {
         match &bs[i] {
             CLit::Atom(_a) => { srcs.push(i); }
             CLit::Trav(_t) => { srcs.push(i); }
             CLit::Cond(c) => { match &c.site { CSite::On => { ons.push(c.e); } CSite::Where => { wh = c.e; } } }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
-    let mut order: Vec<i64> = Vec::<i64>::new();
+    let mut order: Vec<usize> = Vec::<usize>::new();
     order.push(srcs[dslot]);
-    let mut k: i64 = 0i64;
-    while k < srcs.len() { if k != dslot { order.push(srcs[k]); } k = k + 1i64; }
+    let mut k: usize = 0;
+    while k < srcs.len() { if k != dslot { order.push(srcs[k]); } k = k + 1; }
     // the var each new position binds ("" for a negation: it binds nothing)
     let mut vars: Vec<&str> = Vec::<&str>::new();
-    let mut p: i64 = 0i64;
+    let mut p: usize = 0;
     while p < order.len() {
         match &bs[order[p]] {
             CLit::Atom(a) => { vars.push(if a.neg { "" } else { a.var }); }
             CLit::Trav(t) => { vars.push(if t.neg { "" } else { t.var }); }
             CLit::Cond(_c) => { vars.push(""); }
         }
-        p = p + 1i64;
+        p = p + 1;
     }
     let mut at: Vec<WAny> = Vec::<WAny>::new();
-    let mut z: i64 = 0i64;
-    while z < order.len() { at.push(WAny::null()); z = z + 1i64; }
+    let mut z: usize = 0;
+    while z < order.len() { at.push(WAny::null()); z = z + 1; }
     let mut base_conds: WAny = WAny::null();
-    let mut q: i64 = 0i64;
+    let mut q: usize = 0;
     while q < ons.len() {
         let e: SExpr = ons.get(q).view::<SExpr>();
-        let mut last: i64 = 0i64;
-        let mut v: i64 = 0i64;
+        let mut last: usize = 0;
+        let mut v: usize = 0;
         while v < vars.len() {
-            if vars.get(v).len() > 0i64 && (refs_mask(e, vars.get(v)) & 1i32) != 0i32 { last = v; }
-            v = v + 1i64;
+            if vars.get(v).len() > 0 && (refs_mask(e, vars.get(v)) & 1i32) != 0i32 { last = v; }
+            v = v + 1;
         }
-        if last == 0i64 { base_conds = and_w(h, base_conds, ons.get(q)); }
+        if last == 0 { base_conds = and_w(h, base_conds, ons.get(q)); }
         else { at[last] = and_w(h, at[last], ons.get(q)); }
-        q = q + 1i64;
+        q = q + 1;
     }
     let mut body: Vec<CLit> = Vec::<CLit>::new();
-    let mut n: i64 = 0i64;
+    let mut n: usize = 0;
     while n < order.len() {
         body.push(lit_copy(&bs[order[n]]));
         // ADMISSIBILITY: every positive JOIN step must keep a condition linking
@@ -844,24 +893,23 @@ pub fn delta_first<'d>(prm: &MacroParams<'d>, cl: &CClause<'d>, dslot: i64, h: &
         // — a nested loop over its whole source per delta row, worse than the
         // written order's single scan (the link ran through a traversal or a
         // later source). Such a variant keeps its written order.
-        if at[n].is_null() && n > 0i64 {
+        if at[n].is_null() && n > 0 {
             match &bs[order[n]] { CLit::Atom(a) => { if !a.neg { return Option::None; } } CLit::Trav(_t) => { } CLit::Cond(_c) => { } }
         }
         if !at[n].is_null() { body.push(CLit::Cond(CCond { e: at[n], site: CSite::On })); }
-        n = n + 1i64;
+        n = n + 1;
     }
     let mut w2: WAny = wh;
     if !base_conds.is_null() { w2 = and_w(h, w2, base_conds); }
     if !w2.is_null() { body.push(CLit::Cond(CCond { e: w2, site: CSite::Where })); }
     let mut out: CClause = CClause { head: cl.head, body: body, group: Option::None, gpath: Option::None };
-    let view: OView = oview_module_ast();
-    plan_decide_clause(prm, &view, &mut out, h, true);
+    plan_decide_clause(prm, prm.view, &mut out, h, true);
     return Option::Some(out);
 }
 
 /// The fixpoint plan of every SCC, indexed by SCC id (a non-recursive SCC's is
 /// planned too; its drivers never run).
-pub fn plan_sccs(prm: &MacroParams, scc: &RelScc, h: &Writ) -> Vec<DScc> {
+pub fn plan_sccs<'d>(prm: &MacroParams<'d>, scc: &RelScc, h: &'d Writ) -> Vec<DScc<'d>> {
     let mut v: Vec<DScc> = Vec::<DScc>::new();
     let mut c: i64 = 0i64;
     while c < scc.nscc { v.push(plan_scc(prm, scc, c, h)); c = c + 1i64; }
@@ -876,711 +924,25 @@ pub fn env_on(name: &str) -> bool {
     return unsafe { getenv(n.as_ptr()) } != 0 as *const u8;
 }
 
-// ── ADR 0031 R7.4b — DOES THE QUERY GET A HANDLE, AND WHICH ONE ────────────
-//
-// The incremental entry's admission, its retraction surface and the DRed
-// driver were decided INSIDE the group emitter, from values only it had
-// computed. Every one of them is a plan fact (R4 typed the aggregates, the key
-// and the result on the core), so the planner decides them here — with their
-// grounds on the trace, once — and the emitter spells the `DIncr` it is handed.
 
-/// The incremental handle a group entry gets: none (`admit` false), and if
-/// one, whether it retracts and whether it is DRed-maintained.
-pub struct DIncr {
-    pub admit:   bool,
-    pub retract: bool,
-    pub dred:    bool,
-    /// A retracting single-source handle identifies a retracted row by the
-    /// row's own value (true) or by its key footprint (false).
-    pub rowid:   bool,
-}
 
-pub fn dincr_none() -> DIncr { return DIncr { admit: false, retract: false, dred: false, rowid: false }; }
 
-/// Decide the incremental handle of the group entry `ds` (form Scan). `qn` is
-/// the query's bare name (the trace subject).
-pub fn plan_incremental(ds: &DSimple, prm: &MacroParams, qn: &str, h: &Writ) -> DIncr {
-    let ru: &CRule = &prm.plan_core.entry;
-    let cl: &CClause = &ru.clause;
-    let g: &CGroup = match &cl.group { Option::Some(x) => { x } Option::None => { return dincr_none(); } };
-    let ch: DNest = plan_nest(cl);
-    let view: OView = oview_module_ast();
-    let mut ty: ElTypes = el_types_clone(&prm.plan_tys.as_slice()[prm.plan_tys.len() - 1i64]);
-    // A rel-backed entry's input row type, stamped by type only (the batch
-    // emitter's P3b stamping, which the admission's row-type test reads).
-    if prm.rel_find_src(ch.base_src) >= 0i64 {
-        let mut pj: i64 = 0i64;
-        while pj < prm.n {
-            if prm.is_slice[pj] { stamp_type_fields(&view, &mut ty, prm.tys[pj]); }
-            pj = pj + 1i64;
-        }
-    }
-    let key_opt: SExpr = simplify_sexpr(g.key.view::<SExpr>(), h).any().view::<SExpr>();
-    let key_tys: String = group_key_ty(key_opt, &ty);
-    ty.set_ty_named("key", key_tys.as_str());
-    let mut gt: GroupTy = group_ty_new();
-    if !type_aggs(&view, &g.aggs, &mut ty, h, &mut gt) { return dincr_none(); }
-    let proj_opt: SExpr = simplify_sexpr(ds.sel.view::<SExpr>(), h).any().view::<SExpr>();
-    let et: EntryTy = entry_result_ty(proj_opt, &ty, ru.env.result_ty, ru.env.result_ty.len() > 0i64);
-    let tres: i32 = if et.tuple { 1i32 } else { 0i32 };
-    let rel_m0: i64 = prm.rel_find_src(ch.base_src);
-    if !incr_admit(&ch, &ty, &g.aggs, &gt.uda, &gt.act, key_tys.as_str(), et.elem.as_str(), tres,
-                   !ds.having.is_null(), proj_opt, ds.having, !ds.pred.is_null(),
-                   !ds.sort_key.is_null(), ds.has_limit, ds.distinct, prm,
-                   retract_ok(&g.aggs, &gt.acc) && rel_m0 < 0i64, qn) {
-        return dincr_none();
-    }
-    let retr: bool = incr_retract_eligible(&g.aggs, &gt.acc, rel_m0 >= 0i64, qn);
-    let dred: bool = rel_m0 >= 0i64 && !retr && retract_ok(&g.aggs, &gt.acc) && !aggs_any_minmax(&g.aggs);
-    if rel_m0 >= 0i64 && !retr {
-        if dred {
-            dred_trace(qn, "EMITTED", DR_EMIT());
-        } else if !retract_ok(&g.aggs, &gt.acc) {
-            dred_trace(qn, "declined", DR_FLOAT());
-        } else {
-            dred_trace(qn, "declined", DR_MINMAX());
-        }
-    }
-    // The retract identity (R7.4c): a retraction-sensitive handle over ONE
-    // source names a row by its own value when every column is ownable and
-    // comparable, else by its key footprint.
-    let mut rowid: bool = false;
-    if retr && ch.n != 1i64 {
-        let mut rty: String = String::new();
-        let mut rex: String = String::new();
-        let mut owned: bool = false;
-        rowid = incr_rowid_text(&ty, ch.base_ty, ch.base_var, &mut rty, &mut rex, &mut owned);
-        rid_trace(qn, if rowid { RI_ROW() } else { RI_FOOTPRINT() });
-    }
-    return DIncr { admit: true, retract: retr, dred: dred, rowid: rowid };
-}
 
-// ══ IS THIS QUERY'S SHAPE EXPRESSIBLE ON A PERSISTED HANDLE? ════════════════
-//
-// DERIVED from the plan, never listed by a caller — which is what keeps the
-// population of incremental queries a property of the ARTIFACT rather than of
-// somebody's list. Every clause below states WHICH fact about a handle it rests
-// on, because a refusal whose ground is "not supported yet" is the one that
-// never gets revisited.
-//
-// ⚠ THE FLOOR IS THE DYNAMIC ENGINE'S OWN, AND THAT IS A CHOICE WITH A PAYOFF.
-// `IncrJoin` admits exactly `RDistinct?( RProj( RFilter?( RAggr( RScan ) ) ) )`
-// — one bare-scan source, `having` above the group, no `order by` / `limit` /
-// `edge` / `fix` / `rel`. The static `emit_aggregate` is strictly richer (it
-// takes a join chain and a pre-group `where`), so restricting P1 to the same
-// floor costs nothing that is not already deferred and buys a DIFFERENTIAL
-// against a genuinely separate implementation for every fixture — an asset that
-// stops existing when the interpreter is removed.
-// ⚠ EVERY DECISION IS TRACED WITH ITS GROUND, ON THE SAME CHANNEL AND IN THE
-// SAME SHAPE AS THE JOIN-ORDER DECISION (`LOGOS_TRACE_PLAN`, `plan_trace`). A
-// query that does NOT gain the incremental form gains it silently otherwise, and
-// "why did my query not get a handle" is then answerable only by reading this
-// function — which is the class of unobservable derived decision this compiler
-// has already paid for once at the join-order axis.
-pub fn incr_admit(ch: &DNest, ty: &ElTypes, aggs: &Vec<CAgg>,
-              uda: &Vec<bool>, act: &Vec<&str>, key_ty: &str,
-              result_ty: &str, tres: i32, has_having: bool, proj_e: SExpr,
-              having: WAny, has_where: bool, has_sort: bool, has_limit: bool,
-              distinct: bool, prm: &MacroParams, retr: bool, qn: &str) -> bool {
-    let acount: i64 = aggs.len();
-    // ── A DECLARED `rel` IS A SET, AND A HANDLE OVER ONE ANSWERS WRONG ──────
-    //
-    // ⚠⚠ THIS CLAUSE CLOSES A SILENT WRONG ANSWER, NOT A MISSING FEATURE, AND
-    // THE FLOOR THIS FUNCTION'S OWN HEADER STATES ALREADY EXCLUDED `rel` —
-    // "one bare-scan source … no `order by` / `limit` / `edge` / `fix` / `rel`"
-    // — it was written down and never mechanized, so it got re-made. Until now
-    // NO clause here asked whether a source was a rel, and every consequence
-    // below was MEASURED on aaf16585 against the query's own batch fn:
-    //
-    //   • RECURSIVE rel (transitive closure), edges {(1,2),(2,3)} split into two
-    //     one-edge epochs: batch says group 1 has count 2 (it derives (1,3)),
-    //     the handle says 1. The closure of a union is not the union of the
-    //     closures.
-    //   • NON-RECURSIVE rel, the SAME edge presented in two epochs: batch says
-    //     1 (the rel dedups), the handle says 2. So the hole is EVERY declared
-    //     rel, not only a recursive one — dedup alone is enough to break it.
-    //   • one `_apply(h, 0, +2, …)`: a Z-set row of weight 2 is two copies, but
-    //     the rel is a SET, so the closure is unchanged and batch says 1 while
-    //     the handle says 2.
-    //   • a retraction through recursion: batch over the survivor has NO group 1
-    //     at all, the handle reports group 1 with count 1 — and returns `Ok`.
-    //
-    // THE MECHANISM, because a ground that does not name one is the ground that
-    // never gets revisited: `emit_incremental` splices the rel PRELUDE verbatim
-    // at the top of `<q>_apply` (the `prelude_frag` call below), exactly as the
-    // batch emitters do. That prelude declares `let mut __rel_<m> = Vec::new();`
-    // and runs the whole SCC fixpoint — so every call re-materializes the rel
-    // FROM AN EMPTY TOTAL over THE DELTA ALONE, then folds each resulting row at
-    // the delta's weight. Both properties a rel has are properties of the
-    // ACCUMULATED input: set-semantics dedup (`rel_push_frag`'s shadow-set gate)
-    // and the recursive closure. The handle stores neither the rel's rows nor
-    // the input they were derived from, so neither survives the epoch boundary.
-    //
-    // THE SUCCESSOR IS NAMED, NOT VAGUE. Insert-only maintenance means seeding
-    // the semi-naive loop with the EDB delta instead of the whole relation, and
-    // it needs: the per-member total `__tot_<m>` and shadow set `__rs_<m>`
-    // promoted from fn locals onto the handle; the accumulated EDB kept as
-    // handle state in Z-set normal form; a round-0 variant in `dplan::plan_scc`
-    // binding the EDB occurrence to the delta and the in-SCC occurrence to the
-    // existing total; and a SECOND prelude threaded through `walk_query` →
-    // `emit_incremental`, which today receives the prelude only as opaque text
-    // and never sees `RelScc` at all. RETRACTION through recursion is a further
-    // slice again — a fact may support ITSELF through a cycle, so "subtract what
-    // it added" is wrong; the answer is DRed (over-delete, compact, re-derive),
-    // which the dynamic engine already implements at `incr_rec.logos:776-910`
-    // and which degrades to full recompute for a lattice member.
-    //
-    // ⚠ WEIGHTS MAY NEVER FLOW NAIVELY INTO AN SCC, and that is why the fix is
-    // not "carry `__wd` through". Counting derivations through a cycle DIVERGES:
-    // `path(a,b) :- path(a,c), edge(c,b)` has unboundedly many derivations of
-    // one fact, and set semantics is exactly what makes the existing fixpoint
-    // terminate. Any successor collapses the inbound weight to a 0→positive
-    // PRESENCE crossing and folds each derived row at +1, never at `__wd`.
-    //
-    // ⚠ NATIVE rels are NOT refused, and that is MEASURED rather than assumed.
-    // A native rel (`<p>: &Writ`, materialized by `writ_graph_edges`) has no
-    // dedup and no recursion: it is a pure function of one caller-owned
-    // container, so folding each epoch's rows at their weight IS the multiset
-    // union a bare scan means. Measured on aaf16585: one epoch over a document
-    // equals the batch over that document. The accumulated input of several
-    // `&Writ`s is not expressible as a batch call at all, so there is no
-    // cross-epoch spec here to violate in the way a derived rel violates one.
-    // ── P3b: THE REFUSAL BECOMES AN ANSWER, FOR ONE SHAPE ──────────────────
-    //
-    // What replaced the blanket refusal is NOT "rels are fine now". The handle
-    // now OWNS the accumulated input and the rel's fixpoint TOTAL, and
-    // `<q>_epoch` extends that total by re-entering a cross-epoch semi-naïve
-    // driver rather than re-running the fixpoint from an empty one. That is the
-    // whole of the change, and everything the old ground said about a shape the
-    // handle does NOT own is still true and still refused below, with the
-    // specific antecedent named.
-    //
-    // ⚠ A REL IN JOIN POSITION IS STILL REFUSED, AND THE REFUSAL IS NOW PINNED.
-    // The previous round left this loop pinned by NOTHING — both matrix rel
-    // queries put the rel in BASE position, so deleting the loop left every gate
-    // green. `no_rel_join` in `wql_incr_eligibility_matrix.logos` is a rel in
-    // JOIN position and the gate asserts its ground, so this clause now bites.
-    // It is not a formality: the handle's join arm stores the joined side as a
-    // weighted Z-set (`__s1`/`__s1w`), and a rel side has no weight to store —
-    // its rows come out of a fixpoint that has already deduped them.
-    let mut rsi: i64 = 0i64;
-    while rsi < ch.n {
-        if incr_src_is_derived_rel(prm, ch.src[rsi]) {
-            return incr_decline_r(qn, IR_JOIN_SRC_REL());
-        }
-        rsi = rsi + 1i64;
-    }
-    let rel_m: i64 = prm.rel_find_src(ch.base_src);
-    if rel_m >= 0i64 {
-        // A rel in BASE position AND a join step: the epoch would have to
-        // maintain the fixpoint total AND a weighted Z-set side in one call.
-        if ch.n > 0i64 {
-            return incr_decline_r(qn, IR_BASE_REL_JOINS());
-        }
-        // THE SHAPE, DERIVED ONCE, IN `stamp_rel_incr_shape`. The ground travels
-        // with the flag — see the note on `rel_incr_why`. ⚠ This is also what
-        // keeps the admission and the ARTIFACT in step: `emit_rel_fns` emits the
-        // `_i` driver under the same flag, so an admission that disagreed would
-        // call a function that does not exist.
-        if !prm.rel_incr_ok[rel_m] { return incr_decline_dyn(qn, IR_REL_NOT_INCR(), prm.rel_incr_why[rel_m]); }
-        // ── THE ACCUMULATED INPUT MUST BE OWNABLE AND IDENTIFIABLE ──────────
-        // The handle keeps the rel's EDB — every fact ever applied — because the
-        // fixpoint is a function of the ACCUMULATED input and nothing else. That
-        // makes the input's row type subject to exactly the question P3 asks of a
-        // joined side: `str` is a borrow of caller bytes, and `f64` has no `==`
-        // that is identity for the presence gate to search on.
-        //
-        // ⚠ AND THERE MUST BE EXACTLY ONE OF THEM. `<q>_epoch` keeps the query's
-        // parameter list VERBATIM, so with two slice params a caller would pass
-        // both on every call and the emitter could not tell which one is the
-        // delta — the same ambiguity the join arm answers with a source TAG, and
-        // a rel-backed query has no `<q>_apply` to carry one. Scalar params ride
-        // through untouched (they are not input to accumulate).
-        let mut nsl: i64 = 0i64;
-        let mut spi: i64 = -1i64;
-        let mut pk: i64 = 0i64;
-        while pk < prm.n {
-            if prm.is_slice[pk] { nsl = nsl + 1i64; spi = pk; }
-            pk = pk + 1i64;
-        }
-        if nsl != 1i64 {
-            return incr_decline_r(qn, IR_REL_SLICE_COUNT());
-        }
-        if !incr_row_ty_ok(ty, prm.tys[spi]) {
-            return incr_decline_r(qn, IR_REL_ROW_TY());
-        }
-        // The rel's own ROW type is stored too (the fixpoint total). Its columns
-        // are the rel's DECLARED ones, so the question is asked of the column
-        // list rather than of a stamped struct — a rel row is a tuple and has no
-        // binding table to walk.
-        let coff: i64 = prm.rel_coff[rel_m];
-        let mut ci2: i64 = 0i64;
-        while ci2 < prm.rel_ccnt[rel_m] {
-            let ct: &str = prm.relc_ty[coff + ci2];
-            if !incr_ty_ok(ct) || el_class_lookup(ct) == EL_TY_FLT() || el_class_lookup(ct) < 0i32 {
-                return incr_decline_r(qn, IR_REL_COL_TY());
-            }
-            ci2 = ci2 + 1i64;
-        }
-    }
-    // ── THE JOIN, P3: ONE STEP IS ADMITTED AND EVERY OTHER SHAPE IS NAMED ────
-    // The old ground was "COMBINING per-source deltas is the DBSP product rule
-    // and needs the joined side's state on the handle". That is still exactly
-    // right — so the handle now KEEPS the joined side's state, and the refusal
-    // retires for the shape where keeping it is derivable. What is left is a
-    // list, and every entry names the piece that is missing rather than saying
-    // "not supported yet".
-    //
-    // ⚠ TWO OR MORE STEPS IS THE ROTATION PROBLEM AND IT IS NOT THE FOLD'S. A
-    // delta at chain slot s makes s the OUTERMOST source, and re-rooting a nest
-    // changes four things at once — `chain_reorder`'s own header enumerates them
-    // — of which the emitter here can derive only the first: the outer source,
-    // WHICH HALF of each equi-term is the build key (`equi_term_sides` splits by
-    // the step's NEW row var, so exchanging the vars exchanges build and probe),
-    // therefore the STRATEGY (a direction may have no usable equi-key at all),
-    // and the PLACEMENT of every floating predicate. `chain_reorder` does all
-    // four but consumes a `JoinOrder` candidate table produced by the planner's
-    // `decide_join_orders`, and this emitter never runs it. With exactly ONE
-    // step there is ONE `on` predicate and NO placement question, and the nest
-    // is two loops in either direction — which is why the line falls here and
-    // not at "arbitrary chain".
-    if ch.n > 1i64 { return incr_decline_r(qn, IR_CHAIN_LONG()); }
-    if ch.n == 1i64 {
-        // A delta must name its SOURCE, and the tag lives in `<q>_apply`'s
-        // signature — which exists only on the RETRACTING surface. The two axes
-        // are independent (the tag says WHICH relation, the weight says WHICH
-        // DIRECTION) and only their combination is unbuilt: an insert-only join
-        // would need a THIRD emitted signature, `<q>_apply(&mut h, __src, …)`
-        // with no weight. Named, not hidden — and it is reached only by a query
-        // whose aggregate list already lost retraction to D4.
-        if !retr { return incr_decline_r(qn, IR_JOIN_INSERT_ONLY()); }
-        // An ANTI step is a MATCHCOUNT, not a product: a base row's membership
-        // in the output flips when its match count crosses 0, so a delta on the
-        // anti side must EMIT A RETRACTION of a row that itself did not change.
-        // That is a second state machine (the dynamic engine spends
-        // `incr.logos:1149-1251` on it) and it is not this fold.
-        if ch.anti[0] { return incr_decline_r(qn, IR_JOIN_ANTI()); }
-        // An OUTER step: an unmatched row is emitted with the absent side, and
-        // it is retracted when a partner arrives — the same crossing.
-        if ch.outer[0] != 0i32 { return incr_decline_r(qn, IR_JOIN_OUTER()); }
-        // A TRAVERSAL step's source is a field-path expression re-derived per
-        // BOUND ROW (`a.children`), so there is no standalone relation for the
-        // handle to own and no tag that could name one.
-        if ch.edge[0] { return incr_decline_r(qn, IR_JOIN_EDGE()); }
-        // A BY-VALUE binding is the streamed/iterator shape's; the stored side is
-        // a `Vec` this emitter indexes by reference.
-        if ch.byval[0] { return incr_decline_r(qn, IR_JOIN_BYVAL()); }
-        // A STREAMED source yields its rows ONCE. The handle would have to be
-        // that single reader and would then own a relation the caller can no
-        // longer re-present as a delta.
-        // ⚠ A SURVIVOR OF ADR 0025 S2f/S2g. This is the incremental fold's
-        // DECLINE — a statement about who may READ the source, not about how the
-        // scan is spelled. S1's gate correction applies verbatim: the shape
-        // readings became `rel_src_unmaterialized` (the plan's node); this one
-        // is a decision and stays on the decision's boolean.
-        if prm.rel_src_streams(ch.base_src) || prm.rel_src_streams(ch.src[0]) {
-            return incr_decline_r(qn, IR_JOIN_STREAMS());
-        }
-        // A SELF-JOIN puts ONE relation in TWO chain positions, so one tag would
-        // have to feed both — and integrating the delta once while folding it
-        // against a state that must also already contain it is exactly the
-        // same-epoch double count this slice's fixture exists to catch. The
-        // dynamic engine refuses it too (`incr.logos:1780`).
-        if str_eq(ch.base_src, ch.src[0]) {
-            return incr_decline_r(qn, IR_SELF_JOIN());
-        }
-        // THE HANDLE OWNS ITS STORED SIDES, ROW BY ROW AND FIELD BY FIELD.
-        // ⚠⚠ THIS CLAUSE IS NOT A FORMALITY AND THE COMPILER DOES NOT ENFORCE
-        // IT. MEASURED (2026-08-07, prebuilt logosc): a row struct carrying a
-        // `str` field copies into a handle-owned `Vec<Row>` and COMPILES CLEAN
-        // — the handle then holds a view of source bytes it does not own, which
-        // silently destroys the capability this emitter's header states in
-        // capitals ("THE HANDLE BORROWS NOTHING … the caller may grow, move or
-        // drop the source between epochs"). `incr_ty_ok` was already asked of
-        // the group key, of every accumulator column and of every projected
-        // component — and never of the ROW, because until now no row was stored.
-        if !incr_row_ty_ok(ty, ch.base_ty) || !incr_row_ty_ok(ty, ch.ty[0]) {
-            return incr_decline_r(qn, IR_JOIN_ROW_TY());
-        }
-    }
-    // A PRE-GROUP `where` is admissible in principle and is refused here for the
-    // same reason the dynamic engine refuses it: it has never been folded through
-    // the incremental path, so admitting it would be an untested arm. `having`
-    // sits ABOVE the group and IS admitted — it is re-evaluated per snapshot.
-    if has_where { return incr_decline_r(qn, IR_PRE_WHERE()); }
-    // `order by` / `limit` / `distinct` all act on the SNAPSHOT rather than on
-    // the fold, so they are cheap to add later and are excluded now only to keep
-    // the emitted surface to what a fixture in this slice actually asserts.
-    if has_sort || has_limit || distinct { return incr_decline_r(qn, IR_MODIFIERS()); }
-    // A generic `deem` would need the handle TYPE to carry the same type
-    // parameters, which is a second emitted-surface question (they would ride
-    // every one of the three fns as well). Named deferral.
-    if prm.tparams.len() > 0i64 { return incr_decline_r(qn, IR_GENERIC()); }
-    let mut i: i64 = 0i64;
-    while i < acount {
-        // A UDA threads the user's `A` and its own `_step`; its accumulator is
-        // outside `agg_acc_ty`'s domain by construction, and the dynamic engine's
-        // algebra gate refuses it too.
-        if uda[i] { return incr_decline_r(qn, IR_UDA()); }
-        // THE HANDLE OWNS ITS CELLS. A `str` accumulator column would be a BORROW
-        // of a source row, and the source is exactly what a handle does not keep.
-        if !incr_ty_ok(act[i]) { return incr_decline_r(qn, IR_AGG_STR()); }
-        i = i + 1i64;
-    }
-    // The group KEY is stored by value for the handle's whole life, so the same
-    // question is asked of it — and `str` keys are the named deferral this makes,
-    // not an oversight: the dynamic engine solves it by interning every string
-    // into its own Writ arena, which would put a Writ back into a path whose
-    // whole thesis is that it needs none.
-    if !incr_ty_ok(key_ty) { return incr_decline_r(qn, IR_KEY_STR()); }
-    if tres == 0i32 && !incr_ty_ok(result_ty) { return incr_decline_r(qn, IR_RESULT_STR()); }
-    // `select` and `having` must be evaluable from the GROUP ROW alone — no
-    // source row (its index is meaningless across epochs) and no scalar
-    // parameter (it is a per-call value, and `<q>_snapshot` takes none).
-    let mut onames: Vec<&str> = Vec::<&str>::new();
-    let mut j: i64 = 0i64;
-    while j < acount { onames.push(aggs.as_slice()[j].name); j = j + 1i64; }
-    if !sexpr_over_group_names(proj_e, &onames, acount) {
-        return incr_decline_r(qn, IR_SELECT_NAME());
-    }
-    if has_having && !sexpr_over_group_names(having.view::<SExpr>(), &onames, acount) {
-        return incr_decline_r(qn, IR_HAVING_NAME());
-    }
-    // Every projected COMPONENT must be a value the handle can hand back without
-    // borrowing anything it does not own.
-    if !incr_proj_ty_ok(proj_e, ty) {
-        return incr_decline_r(qn, IR_PROJ_STR());
-    }
-    if ch.n == 1i64 {
-        incr_emit(qn, IR_EMIT_JOIN());
-        return true;
-    }
-    if rel_m >= 0i64 {
-        incr_emit(qn, IR_EMIT_REL());
-        return true;
-    }
-    incr_emit(qn, IR_EMIT_SCAN());
-    return true;
-}
 
-/// May a value of this type be OWNED by a handle that outlives the call that
-/// produced it? `str` is a VIEW — of a source row, of a Writ, of a literal — and
-/// the first two are exactly what a persisted handle does not keep alive; a
-/// `String` is owned but its `Vec<String>` snapshot would then differ from
-/// `<q>()`'s `Vec<str>`, which is a surface question (two return types for one
-/// query) rather than an emitter one. Both are DEFERRED, and pinned as refused
-/// by the eligibility fixture so that they cannot become silently mishandled.
-/// Everything else the EL lattice admits — the integer family, `bool`, `f64` —
-/// is a self-contained value.
-pub fn incr_ty_ok(t: &str) -> bool {
-    // By COMPONENT, not by the whole type's class: a tuple key `(str, i64)` is
-    // class tuple, and admitting it left the handle holding views into rows
-    // the caller may free after the epoch — the borrow the scalar refusal
-    // exists for. `&str` (the Logos spelling, a result type being emitted
-    // text) is the same `str`.
-    return !ty_has_word(t, "str") && !ty_has_word(t, "String");
-}
 
-// `w` occurs in type text `t` as a whole name (not `str_x`, not `a.str`).
-fn ty_has_word(t: &str, w: &str) -> bool {
-    let n: i64 = t.len();
-    let m: i64 = w.len();
-    let mut i: i64 = 0i64;
-    while i + m <= n {
-        let mut k: i64 = 0i64;
-        while k < m && str_byte_at(t, i + k) == str_byte_at(w, k) { k = k + 1i64; }
-        if k == m && (i == 0i64 || !ty_word_byte(str_byte_at(t, i - 1i64)))
-           && (i + m == n || !ty_word_byte(str_byte_at(t, i + m))) { return true; }
-        i = i + 1i64;
-    }
-    return false;
-}
 
-fn ty_word_byte(c: u8) -> bool {
-    return (c >= 97u8 && c <= 122u8) || (c >= 65u8 && c <= 90u8) || (c >= 48u8 && c <= 57u8) || c == 95u8 || c == 46u8 || c == 58u8;
-}
 
-/// May a whole ROW of this type be OWNED by a handle? The question `incr_ty_ok`
-/// asks of ONE type, asked of every FIELD of a stored source row.
-///
-/// ⚠ IT REFUSES WHAT IT COULD NOT READ, and that direction is the whole point.
-/// `type_stamped` false means the reflection walk never reached this struct — an
-/// unknown name, an alias this module cannot follow, no module AST loaded — and
-/// an unread struct is not an empty one. Answering `true` there would admit
-/// exactly the rows whose fields nobody looked at.
-///
-/// ⚠ A FIELD WHOSE OWN TYPE IS A STRUCT IS REFUSED RATHER THAN WALKED. `el_ty`
-/// answers the `i64` baseline for a name outside the lattice, so a nested struct
-/// would pass `incr_ty_ok` while carrying a `str` two levels down — the silent
-/// wrong answer this clause exists to stop. Ownership is transitive and this
-/// function is not; refusing is the direction that cannot be wrong, and widening
-/// it later breaks no caller.
-///
-/// ⚠⚠ A FLOAT FIELD IS REFUSED TOO, AND THAT IS THE *SECOND* QUESTION THIS
-/// FUNCTION ANSWERS. Storing rows in Z-set NORMAL FORM means finding the entry a
-/// delta row is a copy of, and that search is a field-by-field `==`. On `f64`,
-/// `==` IS NOT IDENTITY — NaN ≠ NaN makes a row carrying one impossible to
-/// retract, and −0.0 == +0.0 lets a retraction of one cancel an insert of the
-/// other. That is Victor's open 2026-08-07 decision about the multiplicity map's
-/// key wearing a different hat, and an emitter may not answer it in passing.
-pub fn incr_row_ty_ok(t: &ElTypes, row_ty: &str) -> bool {
-    if row_ty.len() == 0i64 { return false; }
-    if !t.type_stamped(row_ty) { return false; }
-    let mut i: i64 = 0i64;
-    while true {
-        let e: i64 = t.type_field_at(row_ty, i);
-        if e < 0i64 { return true; }
-        let ftn: &str = t.binding_ty_name_at(e);
-        if ftn.len() == 0i64 { return false; }
-        if el_class_lookup(ftn) < 0i32 { return false; }
-        if !incr_ty_ok(ftn) { return false; }
-        if el_class_lookup(ftn) == EL_TY_FLT() { return false; }
-        if t.binding_col_at(e).len() == 0i64 { return false; }
-        i = i + 1i64;
-    }
-    return true;
-}
 
-/// The same question, asked of every component a tuple projection hands back.
-/// A `String`-returning call at a component root is caught by `returns_string`
-/// rather than by the component's inferred type, which is the same split
-/// `push_tuple_ty` makes when it decides an element type.
-pub fn incr_proj_ty_ok(e: SExpr, t: &ElTypes) -> bool {
-    match e {
-        SExpr::Tuple(tp) => {
-            let items: SExprArr = tp.items_arr();
-            let mut i: i64 = 0i64;
-            while i < items.len() {
-                if !incr_proj_ty_ok(items.arg_at(i), t) { return false; }
-                i = i + 1i64;
-            }
-            return true;
-        }
-        _ => {
-            if returns_string(e, t) { return false; }
-            return incr_ty_ok(infer_emit_ty(e, t));
-        }
-    }
-}
 
-/// One declined incremental form, traced with its GROUND, then `false`.
-/// Is this chain source a DECLARED, DERIVED `rel` — one materialized by query
-/// BODIES rather than by an engine helper?
-///
-/// ⚠ `rel_find_src` resolves BOTH spellings a rel source wears (the emitted
-/// `__rel_<m>_sl` and the semi-naive delta's `__dl_<m>_sl`), which is why the
-/// question is asked of it rather than of `rel_names`: by the time a chain
-/// reaches `incr_eligible` the plan node's `src_name` has been rewritten to the
-/// emitted form, and matching the DECLARED name would silently answer "no rel
-/// here" for every query in the population this predicate exists to catch.
-///
-/// ⚠ NATIVE is excluded deliberately and the ground is in `incr_eligible`: a
-/// native rel has neither dedup nor recursion, so it carries no property of the
-/// accumulated input for an epoch boundary to lose.
-pub fn incr_src_is_derived_rel(prm: &MacroParams, src: &str) -> bool {
-    let i: i64 = prm.rel_find_src(src);
-    if i < 0i64 { return false; }
-    return !prm.rel_native[i];
-}
 
-/// A refusal named by its RULE (why.logos `IR_*`): the sentence is the rule's
-/// rendering, and `[facts]` names the rule — the antecedent that failed (E3).
-pub fn incr_decline_r(qn: &str, r: i32) -> bool {
-    plan_trace("incremental", "declined", qn, ir_render(r));
-    incr_facts(qn, r);
-    return false;
-}
 
-/// The one refusal whose sentence is an OPERAND — the rel registry's own ground
-/// for a rel that cannot be accumulated (`rel_incr_why`), under one rule.
-pub fn incr_decline_dyn(qn: &str, r: i32, why: &str) -> bool {
-    plan_trace("incremental", "declined", qn, why);
-    incr_facts(qn, r);
-    return false;
-}
 
-pub fn incr_emit(qn: &str, r: i32) {
-    plan_trace("incremental", "EMITTED", qn, ir_render(r));
-    incr_facts(qn, r);
-}
 
-pub fn incr_facts(qn: &str, r: i32) {
-    if !plan_trace_facts_on() { return; }
-    let mut fl: String = String::new();
-    fl.push_str("[facts] "); fl.push_str(qn); fl.push_str(" incremental rule=");
-    fl.push_str(ir_name(r)); fl.push_str("\n");
-    plan_trace_raw(string_as_str(&fl));
-}
 
-pub fn retract_facts(qn: &str, r: i32) {
-    if !plan_trace_facts_on() { return; }
-    let mut fl: String = String::new();
-    fl.push_str("[facts] "); fl.push_str(qn); fl.push_str(" retraction rule=");
-    fl.push_str(rt_name(r)); fl.push_str("\n");
-    plan_trace_raw(string_as_str(&fl));
-}
 
-/// The refusal named by its rule (why.logos `RT_*`, E3).
-pub fn incr_no_retract_r(qn: &str, r: i32) -> bool {
-    plan_trace("retraction", "declined", qn, rt_render(r));
-    retract_facts(qn, r);
-    return false;
-}
 
-/// One query that keeps the INSERT-ONLY surface, traced with its GROUND.
-/// A separate channel name from `incr_decline`'s because it is a different
-/// answer: the query DOES get a handle, it does not get a `<q>_retract`.
-/// The DRed driver's verdict, named by its rule (why.logos `DR_*`, E3).
-pub fn dred_trace(bare: &str, verdict: &str, r: i32) {
-    plan_trace("rel dred driver", verdict, bare, dr_render(r));
-    if !plan_trace_facts_on() { return; }
-    let mut fl: String = String::new();
-    fl.push_str("[facts] "); fl.push_str(bare); fl.push_str(" dred rule=");
-    fl.push_str(dr_name(r)); fl.push_str("\n");
-    plan_trace_raw(string_as_str(&fl));
-}
 
-// ══ MAY THIS QUERY'S HANDLE BE RUN BACKWARDS? ══════════════════════════════
-//
-// The question `<q>_apply`'s WEIGHT and `<q>_retract` rest on, asked of the SAME
-// aggregate array the folds are built from and traced on the SAME channel as
-// every other derived decision — because a query that silently loses its
-// retraction is exactly the unobservable derived decision `incr_eligible`'s
-// header already argues about.
-//
-// ⚠ THE LIST IS THE UNIT, NOT THE AGGREGATE. A retraction retracts a ROW, and a
-// row feeds every aggregate in the list at once. There is no shape in which
-// `min` runs backwards and the `sum` beside it does not — so ONE aggregate that
-// cannot take a negative weight takes the whole retracting surface away, and the
-// batch fn, `<q>_epoch` and `<q>_snapshot` are untouched by the refusal.
-//
-// ⚠ EXACTLY ONE THING IS REFUSED, AND IT IS A FORK RATHER THAN A GAP:
-//
-//   `count`   — the multiplicity is an integer and `+w` inverts `+(-w)`.
-//   `sum` over a NON-float accumulator — `i64` and `u64` both invert under
-//               their own checked predicates, with no representable value lost.
-//   `min`/`max`, AT EVERY TYPE INCLUDING f64 — these do NOT invert, and they do
-//               not have to. Retracting the current best is answered by RESCAN
-//               over a per-(group, aggregate) value→multiplicity map (see the
-//               semilattice fold in `emit_incremental`), which computes no
-//               inverse at all: an extremum is a value SELECTED from the
-//               multiset, never a value COMPUTED from it, so nothing rounds and
-//               f64 is admitted on the same footing as the integers.
-//   `sum`/`avg` over an f64 accumulator — REFUSED. `(S+x)-x != S`. That is
-//               decision D4, it is OPEN and reserved, and it is not this
-//               emitter's to take. Note this catches `avg` over an INTEGER
-//               column too: `avg` divides at snapshot out of an f64 running
-//               total, so its accumulator is a float whatever the column is.
-//
-// ⚠ THE PREDICATE READS `acc`, THE ACCUMULATOR ARRAY, AND NOT `agg_flt`. The two
-// axes answer the same cell — `compute_acc_tys` sets `acc[i] == "f64"` exactly
-// when `agg_flt[i]`, and `agg_flt` is unconditionally true for `avg` — but the
-// GROUND is about the accumulator, so the test that carries the ground should be
-// the one that names it. (A UDA is the only place the two could part, with
-// `acc[i] == ""`; `incr_eligible` declines a UDA one axis out, so this predicate
-// is never asked about one.)
-/// THE PREDICATE ITSELF, WITH NO TRACE — because ONE of its consumers has to ask
-/// it BEFORE the query is known to be eligible at all, and tracing a `retraction`
-/// verdict for a query that never gets a handle would break the derived count
-/// `incr_eligibility_gate.sh` asserts (the retract axis is traced exactly once
-/// per EMITTED handle, and that identity is the gate's second table).
-///
-/// ⚠ ONE DERIVATION, TWO CALLERS — not one decision asked twice. `incr_eligible`
-/// needs the answer because a JOIN chain on the INSERT-ONLY surface has no place
-/// to put a source tag (see the clause there); `incr_retract_eligible` needs it
-/// to trace and to shape the emitted fns. Both read THIS function, so they cannot
-/// answer differently — the `accw`/`compute_acc_tys` failure mode this file
-/// already carries two warnings about.
-pub fn retract_ok(aggs: &Vec<CAgg>, acc: &Vec<&str>) -> bool {
-    let mut i: i64 = 0i64;
-    while i < aggs.len() {
-        let fnid: i32 = agg_of_name(aggs.as_slice()[i].func);
-        if (fnid == AGG_SUM() || fnid == AGG_AVG()) && str_eq(acc[i], "f64") { return false; }
-        i = i + 1i64;
-    }
-    return true;
-}
 
-/// Does the aggregate list contain a `min` or a `max`? Asked by the DRed
-/// driver's admission (`dred` in `emit_incremental`) and by nothing else.
-///
-/// ⚠ IT IS A QUESTION ABOUT STATE, NOT ABOUT ARITHMETIC, and that is why it is a
-/// SEPARATE predicate from `retract_ok` rather than a clause inside it.
-/// `retract_ok` answers "does this aggregate run backwards", and `min`/`max` DO
-/// — by rescanning the value→multiplicity map, exactly as its header says. What
-/// the DRed driver lacks is the MAP: `want_map` builds `__gm_<out>` only under
-/// `retr`, and a rel-backed query is on the insert-only surface, so the field
-/// does not exist for the driver's −1 fold to rescan. Folding the two grounds
-/// into one predicate would make `retract_ok` say something false about
-/// `min`/`max` at its other two call sites.
-pub fn aggs_any_minmax(aggs: &Vec<CAgg>) -> bool {
-    let mut i: i64 = 0i64;
-    while i < aggs.len() {
-        let fnid: i32 = agg_of_name(aggs.as_slice()[i].func);
-        if fnid == AGG_MIN() || fnid == AGG_MAX() { return true; }
-        i = i + 1i64;
-    }
-    return false;
-}
-
-pub fn incr_retract_eligible(aggs: &Vec<CAgg>, acc: &Vec<&str>,
-                         rel_backed: bool, qn: &str) -> bool {
-    // ── RETRACTION THROUGH RECURSION IS REFUSED, AND THE GROUND IS A FACT ───
-    //
-    // ⚠ ASKED FIRST, AHEAD OF THE AGGREGATE LIST, because it is the STRONGER
-    // refusal: an f64 `sum` is an open DECISION, this one is a property of
-    // recursion. A fact may support ITSELF through a cycle (`path(a,b)` derived
-    // from `path(a,c)`), so "subtract what it added" is not merely imprecise —
-    // there is no well-defined amount to subtract. The mechanism that IS correct
-    // is DRed (over-delete every consequence, compact, re-derive from surviving
-    // support), which the dynamic engine implements at `incr_rec.logos:776-910`;
-    // it is a second state machine over provenance, not an inverse fold.
-    //
-    // ⚠⚠ AND THE REFUSAL IS STRUCTURAL, NOT ADVISORY. Returning `false` here
-    // selects the INSERT-ONLY *WEIGHTED* surface: `<q>_apply` is not emitted at
-    // all and `__wd` does not exist in any scope this query emits, so folding a
-    // derived row at a caller-supplied weight is not expressible rather than
-    // merely wrong.
-    // ⚠⚠ WHAT THIS NO LONGER MEANS, SINCE THE SURFACE ROUND: it does NOT mean
-    // the query has no retraction. A rel-backed query that clears `dred` in
-    // `emit_incremental` gets a PUBLIC `<q>_retract` forwarding to
-    // `__wql_<q>_scc<c>_dred` — the DRed state machine this ground names as the
-    // correct mechanism, now built. This clause's job is to keep that surface
-    // off the INVERSE-FOLD path, not to withhold retraction. The doors that
-    // assert a missing `<q>_retract` are now the shapes `dred` itself refuses
-    // (`fail/wql_incr_rel_no_retract_minmax.logos`,
-    // `fail/wql_incr_rel_no_retract_float.logos`).
-    // Historically: `fail/wql_incr_rel_no_retract.logos` called `<q>_retract` and
-    // required the compile to FAIL on the missing name — flip this clause and
-    // that fixture goes green, which is a red gate on the per-commit path.
-    // ⚠ AND THAT `fail/` DOOR IS NOT THE LOAD-BEARING ONE — a missing name is
-    // true under every refusal that reaches the query. The gate that pins THIS
-    // clause by its GROUND is `logos_09_incr_mutrec_refusal` (tier_commit),
-    // which asserts `retraction -> declined` carrying the phrase "support ITSELF
-    // through a cycle" while the handle itself is EMITTED. CONTROL, MEASURED
-    // 2026-08-07: `if rel_backed` weakened to `if false`, archives dropped, full
-    // stdlib rebuild → that gate goes RED.
-    //
-    // ⚠⚠ DRed'S PHASE 1 IS NOW EMITTED AND THIS CLAUSE STILL SAYS NO, ON PURPOSE.
-    // `emit_scc_od_fns` emits `__wql_<q>_scc<c>_od` / `_odp` beside the insert
-    // driver, and `pass/wql_incr_rel_od_phase1.logos` proves the over-delete set
-    // against a from-scratch oracle — but phase 2 (COMPACT) and phase 3
-    // (RE-DERIVE) do not exist, nothing calls the two new fns outside that
-    // fixture, and the handle has no signed-diff group fold. Admitting the
-    // retraction surface on a phase-1-only engine would answer `Ok` with an
-    // OVER-DELETED relation, which is strictly worse than refusing. The ground
-    // below is unchanged for the same reason: what is missing is still the
-    // mechanism, not a preference.
-    if rel_backed {
-        return incr_no_retract_r(qn, RT_REC_REL());
-    }
-    if !retract_ok(aggs, acc) {
-        return incr_no_retract_r(qn, RT_FLOAT_ACC());
-    }
-    plan_trace("retraction", "EMITTED", qn, rt_render(RT_EXACT()));
-    retract_facts(qn, RT_EXACT());
-    return true;
-}
 
 /// The bare-scan retraction sensor's WHOLE-ROW identity: `(T0, T1, …)` into
 /// `ty_out` and `(v.f0, v.f1, …)` into `ex_out`, one component per stamped field
@@ -1591,58 +953,77 @@ pub fn incr_retract_eligible(aggs: &Vec<CAgg>, acc: &Vec<&str>,
 /// `false` (nothing written that matters) when a field is none of scalar,
 /// `str`, `String`, float — a named type is not walked, for `incr_row_ty_ok`'s
 /// transitivity reason — or the row was never stamped. `owned` is set when a
-/// component is a `String`, so the store's copies must clone.
-pub fn incr_rowid_text(t: &ElTypes, row_ty: &str, v: &str, ty_out: &mut String,
-                   ex_out: &mut String, owned: &mut bool) -> bool {
-    if row_ty.len() == 0i64 { return false; }
+/// component is a `String`, so the store's copies must clone. `zrow`: the row
+/// is a circuit's Z-set row, so a named field needs `Hash` too, and a `Vec<E>`
+/// field is carried whole (E an integer / bool, or named with Eq + Hash +
+/// Clone): the circuit's rows hold what a traversal step walks.
+// `Vec<E>` with E a set element by value: an integer, a bool, or a named type
+// with Eq + Hash + Clone.
+fn vec_elem_carried(t: &ElTypes, ftn: &str) -> bool {
+    if !str_starts_with(ftn, "Vec<") || !str_ends_with(ftn, ">") { return false; }
+    let e: &str = unsafe { str_from_raw(ftn.as_ptr().add(4), ftn.len() - 5) };
+    let cls: i32 = el_class_lookup(e);
+    if cls == EL_TY_INT() || cls == EL_TY_BOOL() { return true; }
+    return cls < 0i32 && t.is_named(e) && type_of_text(e).has_trait("logos.lang.cmp::Eq")
+        && type_of_text(e).has_trait("logos.lang.hash::Hash") && type_of_text(e).has_trait("logos.lang.clone::Clone");
+}
+
+pub fn incr_rowid(t: &ElTypes, row_ty: &str, v: &str, ty_out: &mut String,
+                   ex_out: &mut ExprBlob, owned: &mut bool, zrow: bool) -> bool {
+    if row_ty.len() == 0 { return false; }
     if !t.type_stamped(row_ty) { return false; }
+    let vi: Ident = Ident::new(v);
+    let ve: ExprBlob = quote_expr! { #vi };
+    let mut xs: Vec<ExprBlob> = Vec::new();
     ty_out.push_str("(");
-    ex_out.push_str("(");
     let mut i: i64 = 0i64;
     while true {
         let e: i64 = t.type_field_at(row_ty, i);
         if e < 0i64 { break; }
         let ftn: &str = t.binding_ty_name_at(e);
         let col: &str = t.binding_col_at(e);
-        if ftn.len() == 0i64 || col.len() == 0i64 { return false; }
-        if i > 0i64 { ty_out.push_str(", "); ex_out.push_str(", "); }
+        if ftn.len() == 0 || col.len() == 0 { return false; }
+        let ci: Ident = Ident::new(col);
+        let fe: ExprBlob = quote_expr! { #(ve).#ci };
+        if i > 0i64 { ty_out.push_str(", "); }
         if str_eq(ftn, "String") {
             ty_out.push_str("String");
-            ex_out.push_str("("); ex_out.push_str(v); ex_out.push_str(".");
-            ex_out.push_str(col); ex_out.push_str(").as_str().to_string()");
+            xs.push(quote_expr! { (#(fe)).as_str().to_string() });
             *owned = true;
         } else {
             let cls: i32 = el_class_lookup(ftn);
             if cls == EL_TY_STR() {
                 ty_out.push_str("String");
-                ex_out.push_str("("); ex_out.push_str(v); ex_out.push_str(".");
-                ex_out.push_str(col); ex_out.push_str(").to_string()");
+                xs.push(quote_expr! { (#(fe)).to_string() });
                 *owned = true;
             } else if cls == EL_TY_FLT() {
                 ty_out.push_str("u64");
-                ex_out.push_str("f64_canon_bits(("); ex_out.push_str(v); ex_out.push_str(".");
-                ex_out.push_str(col); ex_out.push_str(") as f64)");
+                xs.push(quote_expr! { f64_canon_bits((#(fe)) as f64) });
             } else if cls == EL_TY_INT() || cls == EL_TY_BOOL() {
                 ty_out.push_str(ftn);
-                ex_out.push_str(v); ex_out.push_str("."); ex_out.push_str(col);
+                xs.push(fe);
             } else if cls < 0i32 && t.is_named(ftn)
-                      && has_trait_named("logos.lang.cmp::Eq", ftn) {
+                      && type_of_text(ftn).has_trait("logos.lang.cmp::Eq")
+                      && (!zrow || type_of_text(ftn).has_trait("logos.lang.hash::Hash")) {
                 // A NAMED field joins the identity under Rust's bounds for a
                 // set element: `Eq` (an identity must be reflexive), and
                 // `Copy` (held by value) or `Clone` (copied, so the store owns
                 // it and its own copies clone). The impls are asked of the
-                // registry (`has_trait_named`, #340/#723), as join_sel asks
+                // registry (`type_of_text`, #340/#723), as join_sel asks
                 // them of a key; without them the row keeps the footprint.
                 ty_out.push_str(ftn);
-                if has_trait_named("logos.lang.clone::Copy", ftn) {
-                    ex_out.push_str(v); ex_out.push_str("."); ex_out.push_str(col);
-                } else if has_trait_named("logos.lang.clone::Clone", ftn) {
-                    ex_out.push_str("("); ex_out.push_str(v); ex_out.push_str(".");
-                    ex_out.push_str(col); ex_out.push_str(").clone()");
+                if type_of_text(ftn).has_trait("logos.lang.clone::Copy") {
+                    xs.push(fe);
+                } else if type_of_text(ftn).has_trait("logos.lang.clone::Clone") {
+                    xs.push(quote_expr! { (#(fe)).clone() });
                     *owned = true;
                 } else {
                     return false;
                 }
+            } else if zrow && vec_elem_carried(t, ftn) {
+                ty_out.push_str(ftn);
+                xs.push(quote_expr! { (#(fe)).clone() });
+                *owned = true;
             } else {
                 return false;
             }
@@ -1655,18 +1036,10 @@ pub fn incr_rowid_text(t: &ElTypes, row_ty: &str, v: &str, ty_out: &mut String,
     // is absent from the enumeration above, and an identity without it would
     // call two rows that differ only there one row — the defect the row
     // identity exists to close, accepted silently.
-    if i != struct_field_count(row_ty) { return false; }
+    if !is_type_path(row_ty) || i != struct_field_count(row_ty) { return false; }
     ty_out.push_str(")");
-    ex_out.push_str(")");
+    // one field is the bare value, as `(T)` is `T`
+    *ex_out = quote_expr! { ( #(#xs),* ) };
     return true;
 }
 
-/// What a bare-scan retraction is matched on, named by its rule (why.logos `RI_*`).
-pub fn rid_trace(qn: &str, r: i32) {
-    plan_trace("retract identity", ri_name(r), qn, ri_render(r));
-    if !plan_trace_facts_on() { return; }
-    let mut fl: String = String::new();
-    fl.push_str("[facts] "); fl.push_str(qn); fl.push_str(" retract_identity rule=");
-    fl.push_str(ri_name(r)); fl.push_str("\n");
-    plan_trace_raw(string_as_str(&fl));
-}

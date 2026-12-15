@@ -1,0 +1,56 @@
+// A trait method named through a bound type parameter, `T::m` / `<T as Tr>::m`, as a fn VALUE (squeue
+// trait_method_of_type_param_as_fn_value_refused, closed). Sema types it as the trait item's
+// signature at Self = T (a fn pointer; an `unsafe fn` item an `unsafe fn` pointer) and mono names the
+// impl's method once T is concrete, as for the call `T::m(..)`. Covered: a generic impl (`W<U>`), a
+// primitive Self, a supertrait's item, a `&self` method passed to `map`, a trait with arguments
+// (`<T as Conv<i64>>`), the qualified form choosing between two bounds that both declare the item, an
+// inferred `let f = T::default`, and `LazyCell::default` (Rust's body, `LazyCell::new(T::default)`).
+// Expected output is rustc 1.98.1's. Not covered (refused, E0282): a method with its own type
+// parameters as a value (`let h = T::g; h(1)`), which rustc infers from the later call.
+package trait_method_of_type_param_as_fn_value;
+use logos.std.fmt;
+use logos.lang.cell;
+use logos.mem.collections.vec;
+
+trait Base { fn base() -> Self; }
+trait Ext: Base { fn ext(&self) -> i64; }
+trait Conv<A> { fn conv(a: A) -> Self; }
+trait A1 { fn mk() -> Self; }
+trait B1 { fn mk() -> Self; }
+
+#[derive_debug] #[derive_clone]
+struct W<U> { u: U }
+impl<U: Default> Default for W<U> { fn default() -> W<U> { return W { u: U::default() }; } }
+struct S { v: i64 }
+impl Base for S { fn base() -> S { return S { v: 11 }; } }
+impl Ext for S { fn ext(&self) -> i64 { return self.v * 2; } }
+impl Conv<i64> for S { fn conv(a: i64) -> S { return S { v: a + 100 }; } }
+impl A1 for S { fn mk() -> S { return S { v: 1 }; } }
+impl B1 for S { fn mk() -> S { return S { v: 2 }; } }
+impl Default for S { fn default() -> S { return S { v: 0 }; } }
+impl Base for i64 { fn base() -> i64 { return 5; } }
+impl Ext for i64 { fn ext(&self) -> i64 { return *self + 1; } }
+
+fn dflt<T: Default>() -> T { let f: fn() -> T = T::default; return f(); }
+fn sup<T: Ext>() -> i64 { let mk: fn() -> T = T::base; let x = mk(); let g: fn(&T) -> i64 = T::ext; return g(&x); }
+fn conv<T: Conv<i64>>(a: i64) -> T { let f: fn(i64) -> T = <T as Conv<i64>>::conv; return f(a); }
+fn mapped<T: Ext>(xs: Vec<T>) -> Vec<i64> { return xs.iter().map(T::ext).collect(); }
+fn twice<T: Default + Clone>() -> Vec<T> { let f = T::default; return vec![f(), f()]; }
+fn apply<T>(f: fn() -> T) -> T { return f(); }
+fn chosen<T: A1 + B1>() -> (T, T) { return (apply(<T as A1>::mk), apply(<T as B1>::mk)); }
+
+fn main() -> i32 {
+    let w: W<i64> = dflt::<W<i64>>();
+    let p: i64 = dflt::<i64>();
+    println!("{:?} {}", w, p);
+    println!("{} {}", sup::<S>(), sup::<i64>());
+    let c: S = conv::<S>(5);
+    println!("{}", c.v);
+    println!("{:?}", mapped(vec![S { v: 1 }, S { v: 2 }]));
+    println!("{}", twice::<W<i64>>().len());
+    let (a, b) = chosen::<S>();
+    println!("{} {}", a.v, b.v);
+    let l: LazyCell<W<i64>> = LazyCell::default();
+    println!("{:?}", l); let _ = &*l; println!("{:?}", l);
+    return 4;
+}

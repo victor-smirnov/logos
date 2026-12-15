@@ -40,9 +40,9 @@ fn build_deep(h: &Writ, depth: i64) -> WAny {
     return cur;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let src: Writ = writ_new(65536i64);
-    let ap: *mut Allocator = (&src as *const Writ as *mut Writ).allocator.get();
+    let ap: *mut WritZone = (&src as *const Writ as *mut Writ).allocator.get();
 
     // 1. null is a VALUE, not a failure.
     {
@@ -123,4 +123,4 @@ unsafe fn main() -> i32 {
     }
 
     return 0;
-}
+} }

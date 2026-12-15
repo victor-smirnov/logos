@@ -18,20 +18,20 @@ use logos.std.fmt;
 use logos.mem.boxed;
 
 fn main() -> i32 {
-    let mut b: Box<Vec<i32>> = box_new::<Vec<i32>>(Vec::<i32>::new());
+    let mut b: Box<Vec<i32>> = Box::<Vec<i32>>::new(Vec::<i32>::new());
     b.push(10i32);
     b.push(20i32);
     b.push(30i32);
     // Read-side &self method via Deref chain.
-    if b.length() != 3i64 { return 1i32; }
+    if b.length() != 3 { return 1i32; }
     // Sum elements through borrowed-read access — exercises both
     // mutating (push) and immutable (borrow/iter) sides of the
     // autoderef pipeline on the same Box<Vec<i32>> receiver.
     let mut sum: i32 = 0i32;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < b.length() {
         sum = sum + *b.borrow(i);
-        i = i + 1i64;
+        i = i + 1;
     }
     if sum != 60i32 { return 2i32; }
     return 0i32;

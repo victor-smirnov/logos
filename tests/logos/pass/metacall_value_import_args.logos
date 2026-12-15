@@ -1,0 +1,19 @@
+// A metacall thunk holds the site's own subtree, so it carries the site's value
+// imports: a const argument and a block-form callee, each brought in by
+// `use pkg.item;`, resolve inside the thunk as they do at the site.
+package metacall_value_import_args;
+
+use logos.lang.writ.anyval.W_DECIMAL;
+use logos.lang.writ.row.row_atoms_for_span;
+
+fn twice(x: u64) -> u64 {
+    return x + x;
+}
+
+fn main() -> i32 {
+    let a: u64 = metacall twice(W_DECIMAL);
+    let b: i64 = metacall { row_atoms_for_span(5i64) + 1i64 };
+    if a != 204u64 { return 1; }
+    if b != 2i64 { return 2; }
+    return 42;
+}

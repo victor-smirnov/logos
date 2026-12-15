@@ -19,7 +19,7 @@ fn main() -> i64 {
     let mut ws: Vec<B> = Vec::new();
     let k: i64 = 1i64;
     let s: &mut Vec<B> = match k { 1i64 => &mut vs, _ => &mut ws };
-    let n: i64 = s.len();
+    let n: usize = s.len();
     c.bump();                        // must be ADMITTED
-    return c.v + n;
+    return c.v + n as i64;
 }

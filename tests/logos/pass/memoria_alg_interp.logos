@@ -13,6 +13,7 @@ use logos.mem.pkd.sseq;
 use logos.mem.pkd.ssrle;
 use logos.mem.collections.vec;
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.lang.result;
 use logos.lang.panic;
 use logos.mem.string;
@@ -39,7 +40,7 @@ fn entry_batch(kpos: u64, vpos: u64, spos: u64, key: u64, vlen: i64) -> Eb {
     ck.cells.push(key);
     d.cols.push(ck);
     let mut cv: DatumCol = datum_col_new();
-    let mut vb: Vec<u8> = vec_new::<u8>();
+    let mut vb: Vec<u8> = Vec::<u8>::new();
     let mut i: i64 = 0i64;
     while i < vlen {
         vb.push((0x40i64 + i) as u8);
@@ -61,7 +62,7 @@ fn entry_batch(kpos: u64, vpos: u64, spos: u64, key: u64, vlen: i64) -> Eb {
 fn run_all() -> i32 {
     let sch: NodeSchema = mm_schema();
     unsafe {
-        let mem: *mut u8 = alloc(4096i64);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(4096, 8));
         let a: *mut PkdAlloc = pkd_format(mem, 4096u32, 3u32);
         alg_fmt_node(a, &sch);
 
@@ -85,9 +86,9 @@ fn run_all() -> i32 {
         {
             let vb: PdtBuf = pdtbuf_adopt((*a).get::<u8>(1u32));
             if vb.size() != 3u64 { return 8i32; }
-            if vb.row_span(0u32, 0u32, 0u64).len() != 4i64 { return 9i32; }
-            if vb.row_span(0u32, 0u32, 1u64).len() != 5i64 { return 10i32; }
-            if vb.row_span(0u32, 0u32, 2u64).len() != 6i64 { return 11i32; }
+            if vb.row_span(0u32, 0u32, 0u64).len() != 4 { return 9i32; }
+            if vb.row_span(0u32, 0u32, 1u64).len() != 5 { return 10i32; }
+            if vb.row_span(0u32, 0u32, 2u64).len() != 6 { return 11i32; }
         }
         // structure: 3 entries of (0,1) → 6 symbols, rank_eq checks the
         // projection homomorphism (law 5): 3 zeros, 3 ones
@@ -117,7 +118,7 @@ fn run_all() -> i32 {
         {
             let mut dv: LeafBatchDatum = leaf_batch_datum_new();
             let mut cv: DatumCol = datum_col_new();
-            let mut nb: Vec<u8> = vec_new::<u8>();
+            let mut nb: Vec<u8> = Vec::<u8>::new();
             let mut i2: i64 = 0i64;
             while i2 < 9i64 {
                 nb.push(0x70u8);
@@ -130,12 +131,12 @@ fn run_all() -> i32 {
             if !alg_apply(a, &sch, &bv, &dv) { return 18i32; }
             let vb: PdtBuf = pdtbuf_adopt((*a).get::<u8>(1u32));
             if vb.size() != 3u64 { return 19i32; }
-            if vb.row_span(0u32, 0u32, 1u64).len() != 9i64 { return 20i32; }
+            if vb.row_span(0u32, 0u32, 1u64).len() != 9 { return 20i32; }
             let sp1: &[u8] = vb.row_span(0u32, 0u32, 1u64);
-            if sp1[0i64] != 0x70u8 { return 21i32; }
+            if sp1[0] != 0x70u8 { return 21i32; }
             // neighbors untouched
-            if vb.row_span(0u32, 0u32, 0u64).len() != 4i64 { return 22i32; }
-            if vb.row_span(0u32, 0u32, 2u64).len() != 6i64 { return 23i32; }
+            if vb.row_span(0u32, 0u32, 0u64).len() != 4 { return 22i32; }
+            if vb.row_span(0u32, 0u32, 2u64).len() != 6 { return 23i32; }
         }
 
         // ── ENTRY_DEL: drop entry 1 across all three streams ──
@@ -156,7 +157,7 @@ fn run_all() -> i32 {
         // ── law 2: a batch that cannot fit is rejected WHOLE, node
         // untouched. Tiny node: after formatting, almost no free space. ──
         {
-            let mem2: *mut u8 = alloc(4096i64);
+            let mem2: *mut u8 = alloc(Layout::from_size_align_unchecked(4096, 8));
             // just enough for the three formatted streams + a little slack
             let a2: *mut PkdAlloc = pkd_format(mem2, 640u32, 3u32);
             alg_fmt_node(a2, &sch);
@@ -179,10 +180,10 @@ fn run_all() -> i32 {
             if kb2.size() != applied as u64 { return 29i32; }
             if vb2.size() != applied as u64 { return 30i32; }
             if sq2.size() != 2u64 * (applied as u64) { return 31i32; }
-            dealloc(mem2);
+            dealloc(mem2, Layout::from_size_align_unchecked(4096, 8));
         }
 
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(4096, 8));
     }
     return 0i32;
 }

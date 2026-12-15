@@ -83,7 +83,7 @@ fn main() -> i64 {
     // `a.len()` on a fixed array [T; N] is the compile-time N as i64.
     {
         let a: [i32; 4] = [1i32, 2i32, 3i32, 4i32];
-        if a.len() != 4i64 { return 6; }
+        if a.len() != 4 { return 6; }
     }
 
     // @rule expr.method.autoref-ladder
@@ -161,7 +161,7 @@ fn main() -> i64 {
         let cell: Cell = Cell { val: 77i64 };
         if *cell != 77i64 { return 18; }
         // Box<T>: Deref<T> from stdlib — same generic-aware machinery.
-        let bx: Box<i64> = box_new(123i64);
+        let bx: Box<i64> = Box::new(123i64);
         if *bx != 123i64 { return 19; }
     }
 

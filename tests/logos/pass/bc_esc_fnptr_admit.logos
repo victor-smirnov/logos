@@ -29,6 +29,6 @@ fn main() -> i32 {
         let f: fn(&str) -> &'static str = keep0;
         v = f(owner.as_str());
     }
-    if v.len() == 5i64 { return 0i32; }
+    if v.len() == 5 { return 0i32; }
     return 1i32;
 }

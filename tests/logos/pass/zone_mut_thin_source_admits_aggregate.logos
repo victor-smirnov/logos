@@ -23,7 +23,7 @@ unsafe fn mk_fat<'a>(p: *mut Box2, z: *mut u8) -> (&'a mut Box2, i64) {
     return (zone_mut_ref::<Box2>(p, z), 1i64);
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let p: *mut Box2 = malloc(8i64) as *mut Box2;
     (*p).v = 42i64;
 
@@ -54,4 +54,4 @@ unsafe fn main() -> i32 {
     let mut ap: [&mut Plain; 1] = [&mut *q];
     if takes_thin(ap[0]) != 5i64 { return 7; }
     return 0;
-}
+} }

@@ -1,0 +1,4 @@
+// An unknown ABI string on a defined fn is rustc's E0703.
+package defined_fn_invalid_abi_fail;
+extern "foo" fn f() -> i32 { return 1; }
+fn main() -> i32 { return f() - 1; }

@@ -1,0 +1,12 @@
+// A trait object's trait lifetime argument is invariant: `&mut dyn Store<'a>` is no `&mut dyn Store<'static>`.
+// rustc 1.98.1 --edition 2021 refuses it too.
+package dyn_trait_lifetime_arg_widen_fail;
+use logos.std.fmt;
+trait Store<'a> { fn put(&mut self, x: &'a i64); fn get(&self) -> i64; }
+struct V<'a> { r: Option<&'a i64> }
+impl<'a> Store<'a> for V<'a> { fn put(&mut self, x: &'a i64) { self.r = Some(x); } fn get(&self) -> i64 { match self.r { Some(p) => *p, None => 0 } } }
+trait Get<'a> { fn at(&self) -> &'a i64; }
+struct G<'a> { p: &'a i64 }
+impl<'a> Get<'a> for G<'a> { fn at(&self) -> &'a i64 { self.p } }
+fn widen<'a, 'b>(x: &'b mut dyn Store<'a>) -> &'b mut dyn Store<'static> { x }
+fn main() { let mut v = V { r: None }; let y = 3i64; widen(&mut v).put(&y); println!("{}", v.get()); }

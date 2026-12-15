@@ -1,0 +1,6 @@
+// ADR 0058 R1 (lt17): an opaque alias no item defines.
+// rustc 1.98.1 --edition 2021, RUSTC_BOOTSTRAP=1, `#![feature(type_alias_impl_trait)]`: "unconstrained opaque type".
+package tait_unconstrained_refused;
+use logos.std.fmt;
+type Un = impl Copy;
+fn main() { println!("ok"); }

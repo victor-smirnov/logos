@@ -1,0 +1,20 @@
+// Neighbour of the closed squeue row ctr_handle_last_resolves_iterator: a factory family handle implements neither
+// Iterator nor Ord, so `t.max()` is E0599 (rustc 1.98.1 --edition 2024 on the plain-projection shape: "the method
+// `max` exists for struct `Hd`, but its trait bounds were not satisfied").
+package ctr_handle_max_not_ord_fail;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.lang.result;
+use logos.lang.option;
+container P { kind ordered_map; entry { key: (i64, u64), val: () } measure max(key); }
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let mut t = create_ctr::<typeof(P)>(&s1, 2u64).unwrap();
+    t.insert((3i64, 4u64)).unwrap();
+    let m = t.max();
+    return 0;
+}

@@ -1,0 +1,7 @@
+// `Pin<Box<S>>` to `Pin<Box<dyn Tr>>` with `S: !Tr`: the obligation of the unsize nested two impls deep (`Pin<P>`
+// by `P: CoerceUnsized`, `Box<T>` by `T: Unsize`), asked at the coercion. rustc 1.98.1: E0277 `S: Tr`.
+package a55_r4a_pin_box_unsize_unimplemented_fail;
+use logos.std.fmt; use logos.mem.boxed; use logos.lang.pin; use logos.lang.cell;
+trait Tr { fn v(&self) -> i64; }
+struct S(i64);
+fn main() { let p: Pin<Box<dyn Tr>> = Box::pin(S(1)); let _ = p; }

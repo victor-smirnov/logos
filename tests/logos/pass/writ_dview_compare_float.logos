@@ -1,0 +1,63 @@
+// ADR 0048 R23b: `DView::compare` orders an f64 or an f32 as DATA, the Writ
+// order's float rule (User's option A): every NaN one value and the
+// greatest, -0.0 == +0.0, IEEE order otherwise. It compared the LE bytes
+// unsigned, which put every negative value above every positive one. Over
+// every pair of a same-width list (sign, zeros, subnormals, infinities, NaNs of
+// both signs and two payloads), `compare` must agree with `writ_order`; then
+// three pairs are printed by name.
+package test;
+use logos.mem.writ.order;
+use logos.lang.writ.dview;
+use logos.lang.writ.anyval;
+use logos.lang.num.float;
+use logos.lang.cmp;
+use logos.mem.collections.vec;
+use logos.std.io;
+use logos.std.fmt;
+
+fn sg(o: Ordering) -> i32 { return match o { Ordering::Less => { -1 } Ordering::Equal => { 0 } Ordering::Greater => { 1 } }; }
+fn sgi(x: i32) -> i32 { if x < 0 { return -1; } if x > 0 { return 1; } return 0; }
+
+// f64 has no `Datum` impl (`DView::from`): a view is built from its parts.
+fn fv(x: &f64) -> DView<'_> { return unsafe { DView::from_parts(x as *const f64 as *const u8, 8u64, W_F64, 0u64) }; }
+
+fn main() -> i32 {
+    let mut d: Vec<u64> = Vec::new();
+    d.push(0xFFF0000000000000u64); d.push(f64_to_bits(-1e308f64)); d.push(f64_to_bits(-1.5f64)); d.push(0x8000000000000001u64);
+    d.push(0x8000000000000000u64); d.push(0u64); d.push(1u64); d.push(f64_to_bits(1.5f64)); d.push(0x7FF0000000000000u64);
+    d.push(0x7FF8000000000000u64); d.push(0xFFF8000000000001u64); d.push(0x7FF0000000000001u64);
+    let mut bad: i32 = 0;
+    let mut i: usize = 0;
+    while i < d.len() {
+        let mut j: usize = 0;
+        while j < d.len() {
+            let a: DView = unsafe { DView::from_parts(&d[i] as *const u64 as *const u8, 8u64, W_F64, 0u64) };
+            let b: DView = unsafe { DView::from_parts(&d[j] as *const u64 as *const u8, 8u64, W_F64, 0u64) };
+            if sg(a.compare(&b)) != sgi(writ_order(&a, &b)) { bad = bad + 1; }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    println_string(&format!("f64 pairs={} disagree={}", d.len() * d.len(), bad));
+    let mut e: Vec<u32> = Vec::new();
+    e.push(0xFF800000u32); e.push(f32_to_bits(-2.5f32)); e.push(0x80000001u32); e.push(0x80000000u32); e.push(0u32);
+    e.push(1u32); e.push(f32_to_bits(2.5f32)); e.push(0x7F800000u32); e.push(0x7FC00000u32); e.push(0xFFC00001u32);
+    bad = 0;
+    i = 0;
+    while i < e.len() {
+        let mut j: usize = 0;
+        while j < e.len() {
+            let a: DView = unsafe { DView::from_parts(&e[i] as *const u32 as *const u8, 4u64, W_F32, 0u64) };
+            let b: DView = unsafe { DView::from_parts(&e[j] as *const u32 as *const u8, 4u64, W_F32, 0u64) };
+            if sg(a.compare(&b)) != sgi(writ_order(&a, &b)) { bad = bad + 1; }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    println_string(&format!("f32 pairs={} disagree={}", e.len() * e.len(), bad));
+    let m: f64 = -1.0f64; let p: f64 = 1.0f64; let mz: f64 = -0.0f64; let pz: f64 = 0.0f64; let n: f64 = 0.0f64 / 0.0f64; let inf: f64 = 1.0f64 / 0.0f64;
+    println_string(&format!("-1 vs 1: {}", sg(fv(&m).compare(&fv(&p)))));
+    println_string(&format!("-0 vs 0: {}", sg(fv(&mz).compare(&fv(&pz)))));
+    println_string(&format!("nan vs inf: {}", sg(fv(&n).compare(&fv(&inf)))));
+    return 0i32;
+}

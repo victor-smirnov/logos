@@ -20,7 +20,7 @@ ROOT="$1"
 python3 - "$ROOT" <<'EOF'
 import os, re, shutil, sys, tempfile
 root = sys.argv[1]
-DIRS = ["stdlib/mem/wql", "stdlib/mem/deem"]
+DIRS = ["stdlib/mem/wql", "stdlib/mem/wql/deem", "stdlib/mem/core/wql"]   # ADR 0050 moved source/writ_graph to core
 # The modules that may name the surface: its schemas, the generated parser,
 # the lowering (core.logos), the handler (wql.logos) and the position resolver.
 ALLOWED = {"plan.logos", "wql_surface_parser.logos", "core.logos", "wql.logos", "srcloc.logos"}
@@ -52,7 +52,7 @@ def check(base):
 # CANARY
 tmp = tempfile.mkdtemp(prefix="deem_layer_lint_")
 for d in DIRS:
-    shutil.copytree(os.path.join(root, d), os.path.join(tmp, d))
+    shutil.copytree(os.path.join(root, d), os.path.join(tmp, d), dirs_exist_ok=True)
 with open(os.path.join(tmp, "stdlib/mem/wql/rexpr_walk.logos"), "a") as fh:
     fh.write("\nfn __layer_canary(q: RQSimple) -> i64 { return 0i64; }\n")
 if not any("rexpr_walk.logos" in b and "RQSimple" in b for b in check(tmp)):

@@ -1,0 +1,1 @@
+let 'y': type mismatch — expected Option<fn(i64) -> i64>

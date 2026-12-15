@@ -1,0 +1,23 @@
+ms before: 0 30000 30000, q key none
+ms key range: 14020 14280 14419 true 14286 ok
+ms val box: 6426 6626 7235 true 6655 ok
+ms off-diagonal: 0 4 24 true 0 ok
+ms band: 47 169 176 true 171 ok
+ms empty: 0 0 0 true 0 ok
+ms q key 1/10: -78936
+ms q key 5/10: 5009
+ms q key 9/10: 88991
+ms q val 1/10: 11615
+ms q val 5/10: 47521
+ms q val 9/10: 83681
+ms stale head: 936 1015 1155 true 0 (stale: not judged)
+ms stale top: 0 0 0 true 500 (stale: not judged)
+ms again head: 0 91 172 true 0 ok
+ms again top: 500 500 500 true 500 ok
+ms reopened top: 500 500 500 true 500 ok
+ks low half: 4966 4966 4966 true 4966 ok
+ks narrow: 604 604 652 true 604 ok
+ks all: 10000 10000 10000 true 10000 ok
+ks q key 1/10: 1830569516623462399
+ks q key 5/10: 9273371183753986047
+ks q key 9/10: 16664519581183770623

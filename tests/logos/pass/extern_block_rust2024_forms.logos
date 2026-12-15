@@ -1,0 +1,20 @@
+// Rust 2024 foreign-item forms: a `safe fn` in an `unsafe extern` block is callable
+// without `unsafe`, an attribute on a foreign item (`#[link_name = "labs"]`) applies to
+// it, `unsafe fn` is the default spelled, and `#[unsafe(no_mangle)]` wraps an attribute.
+// All were syntax errors (link_name was not honoured). Stdout from rustc 1.98.1.
+package extern_block_rust2024_forms;
+use logos.std.fmt;
+unsafe extern "C" {
+    safe fn abs(x: i32) -> i32;
+    #[link_name = "labs"]
+    fn long_abs(x: i64) -> i64;
+    unsafe fn atoi(s: *const u8) -> i32;
+}
+#[unsafe(no_mangle)]
+pub fn clear_name_7() -> i32 { 7 }
+fn main() {
+    let a = abs(-3);
+    let b = unsafe { long_abs(-40) };
+    let c = unsafe { atoi("12\0".as_ptr()) };
+    println!("{} {} {} {}", a, b, c, clear_name_7());
+}

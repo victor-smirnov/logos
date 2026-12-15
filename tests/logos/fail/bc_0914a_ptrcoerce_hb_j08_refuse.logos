@@ -6,8 +6,8 @@ use logos.mem.string;
 fn main() -> i32 {
     let mut v: Vec<String> = Vec::new();
     v.push(String::from("a"));
-    let e: &String = &v[0u64];
-    v[0u64] = String::from("b");
-    let _n: i64 = e.len();
+    let e: &String = &v[0];
+    v[0] = String::from("b");
+    let _n: usize = e.len();
     return 0i32;
 }

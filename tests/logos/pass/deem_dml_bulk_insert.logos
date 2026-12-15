@@ -1,0 +1,273 @@
+// deem_dml_bulk_insert — ADR 0020 §4.3, second slice: `insert into` hands a
+// run of rows strictly ascending by key to the target's bulk builder
+// (`insert_batch`) in key order, sorting them when the query's order is
+// not the key's; the builder lands the run whole between two adjacent keys
+// with no per-row lookup. A run that does not land whole, or that repeats a
+// key, takes the per-row path, which refuses a present key as before. Checked
+// against a BTreeMap model after every statement, over an i64 value, a str
+// value and a multimap, whose run groups a key's values in row order. The call counts behind each path are logos_09_dml_bulk_insert's.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.std.wql.dml;
+use logos.mem.collections.vec;
+use logos.mem.collections.btree;
+use logos.lang.result;
+use logos.lang.option;
+use logos.mem.string;
+use logos.std.io;
+use logos.std.fmt;
+
+// Rows per statement, read by the gate.
+const N_FIRST: u64 = 2000u64;
+const N_ABOVE: u64 = 50u64;
+const N_BETWEEN: u64 = 30u64;
+const N_SCRAMBLED: u64 = 20u64;
+const N_NAMES: u64 = 400u64;
+const N_TAGS: u64 = 900u64;
+const N_TAGS_MORE: u64 = 60u64;
+const N_NAMES_SCRAMBLED: u64 = 25u64;
+const N_TAGS_SCRAMBLED: u64 = 40u64;
+
+container Stock { kind ordered_map; entry { key: i64, val: i64 } measure max(key); }
+container Names { kind ordered_map; entry { key: i64, val: str } measure max(key); }
+container Tags {
+    kind multimap;
+    stream keys {
+        entry { key: u64 }
+        measure max(key);
+        ops { seek(max(key)); insert; remove; }
+    }
+    stream values {
+        entry { val: u64 }
+        measure count;
+        ops { select(count); scan(val); bulk_append; }
+    }
+}
+
+pub struct Arrival { pub sku: i64, pub qty: i64 }
+pub struct Named { pub sku: i64, pub name: String }
+pub struct Tag { pub k: u64, pub v: u64 }
+
+pub deem restock(t: &mut <typeof(Stock) as CtrFamily>::Handle, src: &[Arrival]) {
+    insert into t from src a select (a.sku, a.qty)
+}
+pub deem dump(t: &<typeof(Stock) as CtrFamily>::Handle) {
+    from t e select (e.key, e.val)
+}
+pub deem add(t: &mut <typeof(Names) as CtrFamily>::Handle, src: &[Named]) {
+    insert into t from src a select (a.sku, a.name)
+}
+pub deem dump_names(t: &<typeof(Names) as CtrFamily>::Handle) {
+    from t e select (e.key, e.val)
+}
+pub deem tag(m: &mut <typeof(Tags) as CtrFamily>::Handle, src: &[Tag]) {
+    insert into m from src a select (a.k, a.v)
+}
+pub deem dump_tags(m: &<typeof(Tags) as CtrFamily>::Handle) {
+    from m e select (e.key, e.val)
+}
+
+fn same(t: &<typeof(Stock) as CtrFamily>::Handle, m: &BTreeMap<i64, i64>) -> bool {
+    let rows: Vec<(i64, i64)> = match dump(t) { Result::Ok(v) => v, Result::Err(_e) => { return false; } };
+    if rows.len() != m.len() { return false; }
+    let mut it = m.iter();
+    let mut i: usize = 0;
+    while let Option::Some(e) = it.next() {
+        let r: (i64, i64) = rows.get(i);
+        if r.0 != *e.0 || r.1 != *e.1 { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn same_names(t: &<typeof(Names) as CtrFamily>::Handle, m: &BTreeMap<i64, String>) -> bool {
+    let rows = match dump_names(t) { Result::Ok(v) => v, Result::Err(_e) => { return false; } };
+    if rows.len() != m.len() { return false; }
+    let mut it = m.iter();
+    let mut i: usize = 0;
+    while let Option::Some(e) = it.next() {
+        if rows[i].0 != *e.0 { return false; }
+        let s: String = rows[i].1.dml_own();
+        if s.as_str() != e.1.as_str() { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+// The model: pairs in key order, a key's values in the order they were added.
+fn same_tags(m: &<typeof(Tags) as CtrFamily>::Handle, model: &Vec<(u64, u64)>) -> bool {
+    let rows: Vec<(u64, u64)> = match dump_tags(m) { Result::Ok(v) => v, Result::Err(_e) => { return false; } };
+    if rows.len() != model.len() { return false; }
+    let mut i: usize = 0;
+    while i < rows.len() {
+        if rows[i].0 != model[i].0 || rows[i].1 != model[i].1 { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+// Adds the pair after every pair whose key is not greater.
+fn model_add(model: &mut Vec<(u64, u64)>, k: u64, v: u64) {
+    let mut at: usize = model.len();
+    while at > 0 && model[at - 1].0 > k { at = at - 1; }
+    model.insert(at, (k, v));
+}
+
+fn err_name(e: &DmlError) -> &'static str {
+    // Every refusal here is found before the first write (ADR 0042 §1).
+    if e.resolution.code() != 0u32 { return "not retry"; }
+    match &e.kind { DmlErrorKind::QueryFailed(_q) => "query", DmlErrorKind::KeyPresent => "key present", DmlErrorKind::KeyRepeated => "key repeated", DmlErrorKind::TooLarge => "too large", DmlErrorKind::Store(_s) => "store", DmlErrorKind::NoParent => "no parent", DmlErrorKind::HasChildren => "has children", DmlErrorKind::Create(_c) => "create" }
+}
+
+fn name_of(k: i64) -> String {
+    let mut s: String = String::new();
+    s.push_str("n");
+    s.push_i64(k);
+    let mut j: i64 = 0i64;
+    while j < k % 41i64 { s.push_str("y"); j = j + 1i64; }
+    return s;
+}
+
+fn run_all() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut t = create_ctr::<typeof(Stock)>(&snap, 1u64).unwrap();
+    let mut m: BTreeMap<i64, i64> = BTreeMap::<i64, i64>::new();
+
+    // ascending into the empty map: one bulk build (even keys 0, 4, 8, …)
+    let mut a: Vec<Arrival> = Vec::<Arrival>::new();
+    let mut i: i64 = 0i64;
+    while i < (N_FIRST as i64) {
+        let k: i64 = i * 4i64;
+        let q: i64 = (k * 13i64) % 101i64;
+        a.push(Arrival { sku: k, qty: q });
+        m.insert(k, q);
+        i = i + 1i64;
+    }
+    match restock(&mut t, a.as_slice()) { Result::Ok(n) => { if n != N_FIRST { return 10i32; } println!("ascending into empty: {} rows", n); } Result::Err(_e) => { return 11i32; } }
+    if !same(&t, &m) { return 12i32; }
+
+    // ascending above every key: lands whole at the end
+    let mut b: Vec<Arrival> = Vec::<Arrival>::new();
+    i = 0i64;
+    while i < (N_ABOVE as i64) {
+        let k: i64 = 100000i64 + i * 3i64;
+        b.push(Arrival { sku: k, qty: i });
+        m.insert(k, i);
+        i = i + 1i64;
+    }
+    match restock(&mut t, b.as_slice()) { Result::Ok(n) => { if n != N_ABOVE { return 13i32; } println!("ascending above: {} rows", n); } Result::Err(_e) => { return 14i32; } }
+    if !same(&t, &m) { return 15i32; }
+
+    // ascending, all absent, but between existing keys: row by row
+    let mut c: Vec<Arrival> = Vec::<Arrival>::new();
+    i = 0i64;
+    while i < (N_BETWEEN as i64) {
+        let k: i64 = 1001i64 + i * 8i64;
+        c.push(Arrival { sku: k, qty: 7i64 });
+        m.insert(k, 7i64);
+        i = i + 1i64;
+    }
+    match restock(&mut t, c.as_slice()) { Result::Ok(n) => { if n != N_BETWEEN { return 16i32; } println!("ascending between keys: {} rows", n); } Result::Err(_e) => { return 17i32; } }
+    if !same(&t, &m) { return 18i32; }
+
+    // ascending with a present key: refused whole
+    let mut d: Vec<Arrival> = Vec::<Arrival>::new();
+    d.push(Arrival { sku: 2i64, qty: 1i64 });
+    d.push(Arrival { sku: 8i64, qty: 1i64 });
+    d.push(Arrival { sku: 9i64, qty: 1i64 });
+    match restock(&mut t, d.as_slice()) { Result::Ok(_n) => { return 19i32; } Result::Err(e) => { println!("ascending over a present key: {}", err_name(&e)); } }
+    if !same(&t, &m) { return 20i32; }
+
+    // a key twice, adjacent: refused whole, not handed to the builder
+    let mut e2: Vec<Arrival> = Vec::<Arrival>::new();
+    e2.push(Arrival { sku: 200000i64, qty: 1i64 });
+    e2.push(Arrival { sku: 200000i64, qty: 2i64 });
+    match restock(&mut t, e2.as_slice()) { Result::Ok(_n) => { return 21i32; } Result::Err(e) => { println!("a key twice: {}", err_name(&e)); } }
+    if !same(&t, &m) { return 22i32; }
+
+    // out of order, above every key: sorted, one bulk build
+    let mut f: Vec<Arrival> = Vec::<Arrival>::new();
+    i = 0i64;
+    while i < (N_SCRAMBLED as i64) {
+        let k: i64 = 300000i64 + (i * 7i64) % (N_SCRAMBLED as i64);
+        f.push(Arrival { sku: k, qty: 5i64 });
+        m.insert(k, 5i64);
+        i = i + 1i64;
+    }
+    match restock(&mut t, f.as_slice()) { Result::Ok(n) => { if n != N_SCRAMBLED { return 23i32; } println!("out of order: {} rows", n); } Result::Err(_e) => { return 24i32; } }
+    if !same(&t, &m) { return 25i32; }
+
+    // a str value: ascending into the empty map, one bulk build
+    let mut nt = create_ctr::<typeof(Names)>(&snap, 2u64).unwrap();
+    let mut nm: BTreeMap<i64, String> = BTreeMap::<i64, String>::new();
+    let mut g: Vec<Named> = Vec::<Named>::new();
+    i = 0i64;
+    while i < (N_NAMES as i64) {
+        g.push(Named { sku: i * 2i64, name: name_of(i * 2i64) });
+        nm.insert(i * 2i64, name_of(i * 2i64));
+        i = i + 1i64;
+    }
+    match add(&mut nt, g.as_slice()) { Result::Ok(n) => { if n != N_NAMES { return 26i32; } println!("str values ascending: {} rows", n); } Result::Err(_e) => { return 27i32; } }
+    if !same_names(&nt, &nm) { return 28i32; }
+    // a str value, out of order, above every key: sorted, one bulk build
+    let mut g2: Vec<Named> = Vec::<Named>::new();
+    i = 0i64;
+    while i < (N_NAMES_SCRAMBLED as i64) {
+        let k: i64 = 1000i64 + ((i * 7i64) % (N_NAMES_SCRAMBLED as i64)) * 2i64;
+        g2.push(Named { sku: k, name: name_of(k) });
+        nm.insert(k, name_of(k));
+        i = i + 1i64;
+    }
+    match add(&mut nt, g2.as_slice()) { Result::Ok(n) => { if n != N_NAMES_SCRAMBLED { return 35i32; } println!("str values out of order: {} rows", n); } Result::Err(_e) => { return 36i32; } }
+    if !same_names(&nt, &nm) { return 37i32; }
+
+    // a multimap: keys ascending, a key's values together — one bulk build
+    let mut mt = create_ctr::<typeof(Tags)>(&snap, 3u64).unwrap();
+    let mut tm: Vec<(u64, u64)> = Vec::<(u64, u64)>::new();
+    let mut h: Vec<Tag> = Vec::<Tag>::new();
+    let mut u: u64 = 0u64;
+    while u < N_TAGS {
+        let k: u64 = (u / 3u64) * 5u64;
+        let v: u64 = (u * 37u64) % 1000u64;
+        h.push(Tag { k: k, v: v });
+        model_add(&mut tm, k, v);
+        u = u + 1u64;
+    }
+    match tag(&mut mt, h.as_slice()) { Result::Ok(n) => { if n != N_TAGS { return 29i32; } println!("multimap ascending: {} rows", n); } Result::Err(_e) => { return 30i32; } }
+    if !same_tags(&mt, &tm) { return 31i32; }
+    // keys already there: the run is refused, the rows go one by one
+    let mut q: Vec<Tag> = Vec::<Tag>::new();
+    u = 0u64;
+    while u < N_TAGS_MORE {
+        let k: u64 = (u / 2u64) * 5u64;
+        q.push(Tag { k: k, v: 2000u64 + u });
+        model_add(&mut tm, k, 2000u64 + u);
+        u = u + 1u64;
+    }
+    match tag(&mut mt, q.as_slice()) { Result::Ok(n) => { if n != N_TAGS_MORE { return 32i32; } println!("multimap onto present keys: {} rows", n); } Result::Err(_e) => { return 33i32; } }
+    if !same_tags(&mt, &tm) { return 34i32; }
+    // out of order above every key, each key twice: sorted stably, one bulk build
+    let mut w: Vec<Tag> = Vec::<Tag>::new();
+    u = 0u64;
+    while u < N_TAGS_SCRAMBLED {
+        let k: u64 = 10000u64 + ((u * 7u64) % 20u64) * 3u64;
+        w.push(Tag { k: k, v: 5000u64 + u });
+        model_add(&mut tm, k, 5000u64 + u);
+        u = u + 1u64;
+    }
+    match tag(&mut mt, w.as_slice()) { Result::Ok(n) => { if n != N_TAGS_SCRAMBLED { return 38i32; } println!("multimap out of order: {} rows", n); } Result::Err(_e) => { return 39i32; } }
+    if !same_tags(&mt, &tm) { return 40i32; }
+    println!("all: {}", m.len() + nm.len() + tm.len());
+    return 0i32;
+}
+
+fn main() -> i32 {
+    return run_all();
+}

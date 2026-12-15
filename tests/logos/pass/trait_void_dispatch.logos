@@ -8,10 +8,10 @@ impl Notify for Msg {
     fn notify(self: Msg) { print("notified"); }
 }
 fn send<T: Notify>(x: T) { x.notify(); }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // send moves its by-value arg (Msg is non-Copy); read code first, then send.
     let m: Msg = Msg { code: 42 };
     let code: i32 = m.code;
     send::<Msg>(m);
     return code;
-}
+} }

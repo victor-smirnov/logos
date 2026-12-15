@@ -1,0 +1,37 @@
+// Every Rust `PartialEq<Rhs>` form over Vec, slice and array (`Vec == &[T]`, `== [T; N]`, `== &[T; N]`,
+// `&[T] == Vec`, `[T] == [U; N]`, `!=`), an element `T: PartialEq<U>` of another type, a generic struct's impl
+// whose `const N` only the trait argument names, and empty sides. rustc: 16383 - 16000 → exit 127.
+package slice_compare_mixed_rhs_battery;
+use logos.lang.cmp;
+struct M { v: i64 }
+impl PartialEq<i64> for M { fn eq(&self, o: &i64) -> bool { return self.v == *o; } }
+struct W<T> { t: T, n: usize }
+impl<T, const N: usize> PartialEq<[u8; N]> for W<T> { fn eq(&self, o: &[u8; N]) -> bool { return self.n == N; } }
+fn main() -> i32 {
+    let v = vec![1i64, 2, 3];
+    let a = [1i64, 2, 3];
+    let s: &[i64] = &a;
+    let b = [1i64, 2];
+    let t: &[i64] = &b;
+    let mut r: i32 = 0;
+    if v == s { r += 1; }
+    if v != t { r += 2; }
+    if v == a { r += 4; }
+    if v == &a { r += 8; }
+    if s == v { r += 16; }
+    if t != v { r += 32; }
+    if s == a { r += 64; }
+    if s == &a { r += 128; }
+    if t != a { r += 256; }
+    let ms = vec![M { v: 1 }, M { v: 2 }];
+    let ns = [1i64, 2];
+    if ms == ns { r += 512; }
+    if ms != [1i64, 3] { r += 1024; }
+    let w = W { t: 0u8, n: 3 };
+    if w == [0u8, 0, 0] { r += 2048; }
+    if w != [0u8] { r += 4096; }
+    let e: Vec<i64> = Vec::new();
+    let z: [i64; 0] = [];
+    if e == z { r += 8192; }
+    return r - 16000;
+}

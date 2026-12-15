@@ -1,0 +1,10 @@
+// ADR 0027 S5(e2d) — an unbounded-value map keys through a codec: `OrdU64` (integers, `bool`) or `OrdRow` (those, `str`, tuples of them). A `char` key has neither. (An `f64` key is refused earlier, by the float_key verdict: ADR 0048 OQ16.)
+package test;
+
+use logos.lcm.canon.container_item;
+
+container Chars { kind ordered_map; entry { key: char, val: str } value unbounded; measure max(key); }
+
+fn main() -> i32 {
+    return 0i32;
+}

@@ -1,0 +1,66 @@
+// squeue dst_ref_array_elem_write_lost, the operations beside the census (pass/fat_elem_in_aggregates): an array of
+// `&S<dyn Tr>` written through `&mut [_; 2]`, returned from a fn, viewed as `&[&S<dyn Tr>]` and iterated, matched
+// by `let [p, q]`, moved into `for` and into a `move` closure; `[&[i64]; 2]` through `&[&[i64]]`; `[Rc<S<dyn Tr>>; 2]`
+// written (the old element dropped); `[&mut S<dyn Tr>; 2]` written and written through; `Vec<Option<&S<dyn Tr>>>`
+// index-written; `[(&S<dyn Tr>, i64); 2]` field-written. Expected = the stdout of rustc 1.98.1 --edition 2024.
+package dst_ref_elem_aggregate_ops;
+use logos.std.fmt; use logos.mem.collections.vec; use logos.lang.rc;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+struct S<T: ?Sized> { a: i64, t: T }
+fn rdv(y: &S<dyn Tr>) -> i64 { return y.a + y.t.get(); }
+fn set1<'a>(a: &mut [&'a S<dyn Tr>; 2], r: &'a S<dyn Tr>) { a[1] = r; }
+fn mk<'a>(r: &'a S<dyn Tr>, q: &'a S<dyn Tr>) -> [&'a S<dyn Tr>; 2] { return [r, q]; }
+fn sum(s: &[&S<dyn Tr>]) -> i64 { let mut n = 0; for x in s.iter() { n = n + rdv(*x); } return n; }
+fn sumsl(s: &[&[i64]]) -> i64 { let mut n = 0; for x in s.iter() { n = n + x.len() as i64; } return n; }
+fn main() {
+    let s1 = S { a: 100, t: D { k: 6 } };
+    let s2 = S { a: 200, t: D { k: 7 } };
+    let s3 = S { a: 300, t: D { k: 8 } };
+    let v1: &S<dyn Tr> = &s1;
+    let v2: &S<dyn Tr> = &s2;
+    let v3: &S<dyn Tr> = &s3;
+    let mut arr: [&S<dyn Tr>; 2] = [v1, v1];
+    set1(&mut arr, v2);
+    println!("set {} {}", rdv(arr[0]), rdv(arr[1]));
+    let m = mk(v3, v1);
+    println!("mk {} {}", rdv(m[0]), rdv(m[1]));
+    println!("slice {} {}", sum(&arr), sum(&m[..]));
+    let [p, q] = m;
+    println!("pat {} {}", rdv(p), rdv(q));
+    let mut n = 0;
+    for x in arr { n = n + rdv(x); }
+    println!("for {}", n);
+    let c = move || -> i64 { return rdv(arr[0]) + rdv(arr[1]); };
+    println!("clo {}", c());
+    let mut sl: [&S<dyn Tr>; 3] = [v1, v2, v3];
+    sl[0] = v3;
+    let r: &[&S<dyn Tr>] = &sl;
+    println!("sl {} {} {}", rdv(r[0]), rdv(r[2]), r.len());
+    let a1: [i64; 3] = [1, 2, 3];
+    let ss: [&[i64]; 2] = [&a1[..], &a1[1..]];
+    println!("sumsl {}", sumsl(&ss));
+    let rc1: Rc<S<dyn Tr>> = Rc::new(S { a: 10, t: D { k: 1 } });
+    let rc2: Rc<S<dyn Tr>> = Rc::new(S { a: 20, t: D { k: 2 } });
+    let mut ra: [Rc<S<dyn Tr>>; 2] = [rc1.clone(), rc1.clone()];
+    ra[1] = rc2;
+    println!("rc {} {} {}", rdv(&ra[0]), rdv(&ra[1]), Rc::strong_count(&rc1));
+    let mut ms1 = S { a: 1, t: D { k: 1 } };
+    let mut ms2 = S { a: 2, t: D { k: 2 } };
+    let mut ms3 = S { a: 3, t: D { k: 3 } };
+    let mut ma: [&mut S<dyn Tr>; 2] = [&mut ms1, &mut ms2];
+    ma[1] = &mut ms3;
+    ma[1].a = 50;
+    println!("mut {} {}", rdv(&*ma[0]), rdv(&*ma[1]));
+    println!("ms3 {}", ms3.a);
+    let mut ov: Vec<Option<&S<dyn Tr>>> = Vec::new();
+    ov.push(Some(v1)); ov.push(None);
+    ov[1] = Some(v2);
+    let mut on = 0;
+    for o in ov.iter() { if let Some(r) = o { on = on + rdv(*r); } }
+    println!("ov {}", on);
+    let mut tup: [(&S<dyn Tr>, i64); 2] = [(v1, 1), (v1, 2)];
+    tup[0].0 = v3;
+    println!("tup {} {}", rdv(tup[0].0), tup[1].1);
+}

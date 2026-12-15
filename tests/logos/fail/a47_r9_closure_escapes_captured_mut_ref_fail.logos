@@ -1,0 +1,15 @@
+// ADR 0047 R9: an FnMut closure returning a reborrow of its captured `&mut` lets
+// it escape the environment borrow (rustc 1.98.1: E0521's FnMut wording).
+package a47_r9_closure_escapes_captured_mut_ref_fail;
+use logos.mem.boxed; use logos.std.fmt; use logos.mem.collections.vec;
+use logos.lang.rc; use logos.mem.sync; use logos.lang.mem;
+trait Tr { fn bump(&mut self); }
+struct S { n: i64 }
+impl Tr for S { fn bump(&mut self) { self.n = self.n + 1; } }
+fn main() {
+    let mut s = S { n: 1 };
+    let x: &mut dyn Tr = &mut s;
+    let mut c = move || -> &mut dyn Tr { return x; };
+    let y = c();
+    y.bump();
+}

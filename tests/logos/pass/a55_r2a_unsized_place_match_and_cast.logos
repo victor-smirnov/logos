@@ -1,0 +1,31 @@
+// ADR 0055 R2a neighbours, all three wrong on main before R2a:
+// - `match <a &S<dyn Tr> rvalue> { r => .. }` read the scrutinee through one indirection too many (segfault);
+// - `match *b { ref r => .. }` over an unsized place (`*rc`, `*b` of a `S<dyn Tr>` / `S<[T]>` owner) binds
+//   `r: &S<..>`, the place's own reference (it was `&&S<..>`, and a temporary's address);
+// - `self.ptr as *mut T` at `T = dyn Tr` in a generic struct's method (a fat pointer cast to its own kind)
+//   was an MLIR "unsupported cast" ICE.
+package a55_r2a_unsized_place_match_and_cast;
+use logos.mem.boxed; use logos.std.fmt; use logos.lang.rc;
+trait Tr { fn get(&self) -> i64; }
+struct A { x: i64 }
+impl Tr for A { fn get(&self) -> i64 { self.x } }
+struct S<T: ?Sized> { tag: i64, t: T }
+fn id(s: &S<dyn Tr>) -> &S<dyn Tr> { s }
+struct MyB<T: ?Sized> { ptr: *const T }
+impl<T: ?Sized> MyB<T> {
+    fn m(&self) -> &mut T { unsafe { &mut *(self.ptr as *mut T) } }
+}
+fn main() {
+    let s = S { tag: 7, t: A { x: 1 } };
+    let q: &S<dyn Tr> = &s;
+    match id(q) { r => { println!("a {} {}", r.tag, r.t.get()); } }
+    let b0: Box<S<dyn Tr>> = Box::new(S { tag: 8, t: A { x: 2 } });
+    match *b0 { ref r => { println!("b {} {}", r.tag, r.t.get()); } }
+    let rc: Rc<S<dyn Tr>> = Rc::new(S { tag: 9, t: A { x: 3 } });
+    match *rc { ref r => { println!("c {} {}", r.tag, r.t.get()); } }
+    let bs: Box<S<[i64]>> = Box::new(S { tag: 10, t: [4i64, 5] });
+    match *bs { ref r => { println!("d {} {} {}", r.tag, r.t.len(), r.t[1]); } }
+    let a = A { x: 11 };
+    let mb: MyB<dyn Tr> = MyB { ptr: &a as &dyn Tr as *const dyn Tr };
+    println!("e {}", mb.m().get());
+}

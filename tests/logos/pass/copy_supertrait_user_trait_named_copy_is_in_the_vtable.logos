@@ -26,7 +26,7 @@ struct Sq { s: i32 }
 impl Copy for Sq { fn dup(&self) -> i32 { return self.s * 10i32; } }
 impl Sh for Sq { fn area(&self) -> i32 { return self.s * self.s; } }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let b: Box<dyn Sh> = Box::new(Sq { s: 3i32 });
     let a: i32 = b.area();
     let d: i32 = b.dup();
@@ -34,4 +34,4 @@ unsafe fn main() -> i32 {
     if a != 9i32 { return 1i32; }
     if d != 30i32 { return 2i32; }
     return 0i32;
-}
+} }

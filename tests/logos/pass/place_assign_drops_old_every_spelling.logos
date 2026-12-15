@@ -1,0 +1,35 @@
+// Every spelling of a place assignment through an indirection drops the old value, as rustc does: parens,
+// `(*p)`, `(**pp)`, `*(*pp)`, `(*h.q)`, `(*h.r).f`, `(*b)` over a Box, `(*p)` over a whole Option/struct/tuple,
+// through a fn parameter and `self`. Neighbours of squeue paren_deref_assign_skips_old_drop_run; stdout
+// matches rustc 1.98.1 --edition 2024 (twin with std::process::exit).
+package place_assign_drops_old_every_spelling;
+use logos.std.fmt; use logos.mem.boxed; use logos.lang.option;
+struct D { n: i64 }
+impl Drop for D { fn drop(&mut self) { println!("drop {}", self.n); } }
+struct S { f: D, g: i64 }
+struct Q<'a> { q: &'a mut D }
+struct H<'a> { r: &'a mut S }
+fn mk(n: i64) -> D { return D { n: n }; }
+fn set(p: &mut D, n: i64) { (*p) = mk(n); }
+impl S { fn reset(&mut self, n: i64) { (*self) = S { f: mk(n), g: 0 }; } fn setf(&mut self, n: i64) { (self.f) = mk(n); (*self).f = mk(n + 1); } }
+fn main() -> i32 {
+    { let mut x = mk(10); let p = &mut x; (*p) = mk(11); println!("-"); }
+    { let mut x = mk(20); let p = &mut x; ((*p)) = mk(21); println!("-"); }
+    { let mut x = mk(30); (*&mut x) = mk(31); println!("-"); }
+    { let mut b = Box::new(mk(40)); (*b) = mk(41); println!("-"); }
+    { let mut x = mk(50); let h = Q { q: &mut x }; (*h.q) = mk(51); println!("-"); }
+    { let mut x = mk(60); let h = Q { q: &mut x }; (*(h.q)) = mk(61); println!("-"); }
+    { let mut s = S { f: mk(70), g: 0 }; let h = H { r: &mut s }; (*h.r).f = mk(71); println!("-"); }
+    { let mut s = S { f: mk(80), g: 0 }; let h = H { r: &mut s }; ((*h.r).f) = mk(81); println!("-"); }
+    { let mut x = mk(90); let mut p = &mut x; let pp = &mut p; (**pp) = mk(91); println!("-"); }
+    { let mut x = mk(100); let mut p = &mut x; let pp = &mut p; *(*pp) = mk(101); println!("-"); }
+    { let mut b = Box::new(mk(110)); let p = &mut b; (*p) = Box::new(mk(111)); println!("-"); }
+    { let mut b = Box::new(mk(120)); let p = &mut b; (**p) = mk(121); println!("-"); }
+    { let mut o = Some(mk(130)); let p = &mut o; (*p) = None; println!("-"); }
+    { let mut o = Some(mk(140)); let p = &mut o; (*p) = Some(mk(141)); println!("-"); }
+    { let mut s = S { f: mk(150), g: 0 }; let p = &mut s; (*p) = S { f: mk(151), g: 1 }; println!("-"); }
+    { let mut t = (mk(160), 5i64); let p = &mut t; (*p) = (mk(161), 6i64); println!("-"); }
+    { let mut x = mk(170); set(&mut x, 171); println!("-"); }
+    { let mut s = S { f: mk(180), g: 0 }; s.reset(181); s.setf(182); println!("-"); }
+    return 0;
+}

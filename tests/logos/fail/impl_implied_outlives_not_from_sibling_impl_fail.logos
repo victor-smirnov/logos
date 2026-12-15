@@ -1,0 +1,11 @@
+// ADR 0030 S9b row 2: `Option<&'a T>` needs `T: 'a`, which this impl's trait argument
+// `(&'a i64, T)` does not imply; the sibling impl's `&'a T` would. rustc: E0309.
+package impl_implied_outlives_not_from_sibling_impl_fail;
+pub trait Tr<U> { fn f(&self) -> i64; }
+impl<'a, T> Tr<(&'a i64, T)> for i64 {
+    fn f(&self) -> i64 { let o: Option<&'a T> = None; if o.is_none() { return 1; } return 0; }
+}
+impl<'a, T> Tr<&'a T> for i64 {
+    fn f(&self) -> i64 { return 2; }
+}
+fn main() -> i32 { return 0i32; }

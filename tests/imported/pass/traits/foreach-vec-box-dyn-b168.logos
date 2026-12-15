@@ -13,9 +13,9 @@ struct Rect { w: i64, h: i64 }
 impl Sh for Sq { fn area(self: &Sq) -> i64 { return self.s * self.s; } }
 impl Sh for Rect { fn area(self: &Rect) -> i64 { return self.w * self.h; } }
 fn main() -> i32 {
-    let mut v: Vec<Box<dyn Sh>> = vec_new::<Box<dyn Sh>>();
-    v.push(box_new(Sq { s: 3i64 }));
-    v.push(box_new(Rect { w: 4i64, h: 5i64 }));
+    let mut v: Vec<Box<dyn Sh>> = Vec::<Box<dyn Sh>>::new();
+    v.push(Box::new(Sq { s: 3i64 }));
+    v.push(Box::new(Rect { w: 4i64, h: 5i64 }));
     // for b in &v
     let mut a: i64 = 0i64;
     for b in &v { a = a + b.area(); }

@@ -7,7 +7,7 @@
 package fl_range_sum_it;
 
 fn main() -> i32 {
-    let mut x: Vec<i64> = vec_new::<i64>();
+    let mut x: Vec<i64> = Vec::<i64>::new();
     x.push(1i64); x.push(2i64); x.push(3i64);
     let mut y: i64 = 0i64;
     for i in &x { y = y + *i; }

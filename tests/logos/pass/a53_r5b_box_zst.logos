@@ -1,0 +1,94 @@
+// ADR 0053 R5b (D5): a `Box` of a zero-sized type allocates nothing, as rustc's unoptimised run. Its pointer is
+// `align_of::<T>()` as an address (Rust's `NonNull::dangling`), and nothing frees it: the Box's own drop, a
+// `Box<dyn Tr>` whose concrete type is zero-sized (its vtable's size slot is 0; rustc skips the dealloc when
+// `size_of_val == 0`), `*b` moving out, a `Box<dyn FnOnce>` called, a `Box<F>` consumed through `F: FnOnce`, and
+// the unsized `Box<[T]>` / `Box<S<dyn Tr>>` of an empty array, a zero-sized element or a zero-sized prefix and tail.
+// The measure is the count of glibc chunks in use (`mallinfo2().uordblks / 32`) read before any print, after the
+// 32-byte cache is drained; every block the program allocates in the window is a 32-byte chunk (a request of at
+// most 24 bytes, `malloc(0)` too), so the quotient is the count of blocks live at the read: the allocation count
+// for the first four lines; for the fifth, whose boxes are consumed before the read, the blocks still held (the
+// `box_from_raw` box). Logos cannot interpose `malloc` to count calls (ADR 0053 N7); valgrind's `malloc(0)` calls
+// are the cross-check: 78 on the R5 base, 64 (the drain's) after R5b. Control on the R5 base: `zst 3`,
+// `dyn fn 1 42`, `dyn zst 1 5`, `once take raw 2 9 11 12`, `slice dst 4 0 3 2`, and heap addresses.
+// rustc 1.98.1 --edition 2024 prints the .expected stdout (the Rust twin is this text with `#[repr(C)]` on
+// `MallInfo2`, `unsafe extern "C"`, and `Box::into_raw` / `Box::from_raw` for the two free fns).
+package a53_r5b_box_zst;
+use logos.std.fmt; use logos.mem.boxed; use logos.mem.collections.vec; use logos.lang.mem;
+struct MallInfo2 { arena: usize, ordblks: usize, smblks: usize, hblks: usize, hblkhd: usize, usmblks: usize, fsmblks: usize, uordblks: usize, fordblks: usize, keepcost: usize }
+extern "C" { fn mallinfo2() -> MallInfo2; fn malloc(n: usize) -> *mut u8; fn free(p: *mut u8); }
+fn count() -> i64 { unsafe { let m = mallinfo2(); return (m.uordblks / 32) as i64; } }
+fn drain(keep: &mut Vec<*mut u8>) {
+    let mut i = 0;
+    while i < 64 { unsafe { keep.push(malloc(0)); keep.push(malloc(8)); keep.push(malloc(24)); } i += 1; }
+}
+struct Z;
+struct D { n: u8 }
+impl Drop for D { fn drop(&mut self) { println!("drop D {}", self.n); } }
+struct Ez;
+impl Drop for Ez { fn drop(&mut self) { println!("drop Ez"); } }
+struct T2;
+impl Drop for T2 { fn drop(&mut self) { println!("drop T2"); } }
+trait Tr { fn hi(&self) -> i64; }
+impl Tr for Ez { fn hi(&self) -> i64 { return 5; } }
+impl Tr for D { fn hi(&self) -> i64 { return self.n as i64; } }
+fn once<F: FnOnce() -> i64>(f: F) -> i64 { return f(); }
+fn twelve() -> i64 { return 12; }
+struct P { a: T2, b: T3 }
+struct S2<T: ?Sized> { z: Z, t: T }
+struct T3;
+impl Drop for T3 { fn drop(&mut self) { println!("drop T3"); } }
+fn main() {
+    let mut keep: Vec<*mut u8> = Vec::with_capacity(256);
+    drain(&mut keep);
+    let c0 = count();
+    let bz: Box<Z> = Box::new(Z);
+    let bu: Box<()> = Box::new(());
+    let ba: Box<[i64; 0]> = Box::new([]);
+    let c1 = count();
+    let bf: Box<dyn Fn(i64) -> i64> = Box::new(|x: i64| -> i64 { x + 1 });
+    let r1 = bf(41);
+    let c2 = count();
+    let be: Box<dyn Tr> = Box::new(Ez);
+    let r2 = be.hi();
+    let c3 = count();
+    let bi: Box<i64> = Box::new(7);
+    let c4 = count();
+    let bo: Box<dyn FnOnce() -> i64> = Box::new(|| -> i64 { 9 });
+    let r3 = bo();
+    let bg = Box::new(|| -> i64 { 11 });
+    let r4 = once(bg);
+    let r5 = once(Box::new(twelve));
+    let bp: Box<P> = Box::new(P { a: T2, b: T3 });
+    let pa: T2 = bp.a;
+    let bt: Box<T2> = Box::new(T2);
+    let t: T2 = *bt;
+    let raw: *mut Z = Box::into_raw(Box::new(Z));
+    let back: Box<Z> = unsafe { box_from_raw(raw) };
+    let c5 = count();
+    let ea: [i64; 0] = [];
+    let sl: Box<[i64]> = Box::new(ea) as Box<[i64]>;
+    let su: Box<[()]> = Box::new([(), (), ()]) as Box<[()]>;
+    let sd: Box<S2<dyn Tr>> = Box::new(S2 { z: Z, t: Ez }) as Box<S2<dyn Tr>>;
+    let sn: Box<[i64]> = Box::new([1i64, 2]) as Box<[i64]>;
+    let c6 = count();
+    println!("zst {}", c1 - c0);
+    println!("dyn fn {} {}", c2 - c1, r1);
+    println!("dyn zst {} {}", c3 - c2, r2);
+    println!("i64 {} {}", c4 - c3, *bi);
+    println!("once take raw {} {} {} {}", c5 - c4, r3, r4, r5);
+    println!("slice dst {} {} {} {}", c6 - c5, sl.len(), su.len(), sn.len());
+    println!("addr {} {} {} {}", Box::as_ptr(&bz) as usize, Box::as_ptr(&bu) as usize, Box::as_ptr(&ba) as usize, raw as usize);
+    drop(pa);
+    drop(back);
+    drop(t);
+    drop(be);
+    let bd: Box<dyn Tr> = Box::new(D { n: 3 });
+    println!("dyn d {}", bd.hi());
+    drop(bd);
+    drop(sd);
+    drop(sl); drop(su); drop(sn);
+    drop(bz); drop(bu); drop(ba); drop(bf); drop(bi);
+    let mut i = 0;
+    while i < keep.len() { unsafe { free(keep[i]); } i += 1; }
+    println!("end");
+}

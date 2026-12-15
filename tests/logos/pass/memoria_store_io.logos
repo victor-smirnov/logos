@@ -27,6 +27,10 @@ use logos.mem.string;
 use logos.lang.option;
 use logos.std.io;
 
+extern fn mkstemp(pattern: *mut u8) -> i32;
+extern fn close(fd: i32) -> i32;
+extern fn unlink(path: *const u8) -> i32;
+
 container Ledger {
     kind ordered_map;
     entry { key: u64, val: u64 }
@@ -36,7 +40,7 @@ container Ledger {
 const N_CTRS: u64 = 40u64;
 const N_KEYS: u64 = 60u64;
 
-fn ms_of(s: &Arc<dyn Snapshot>) -> &MemorySnapshot {
+fn ms_of(s: &Rc<dyn Snapshot>) -> &MemorySnapshot {
     return memory_snapshot_of(&**s);
 }
 
@@ -44,25 +48,25 @@ fn ms_of(s: &Arc<dyn Snapshot>) -> &MemorySnapshot {
 // "feature" and edits ONE container (so most blocks stay SHARED between the
 // two snapshots — the sharing witness below depends on it).
 fn build(store: &mut Arc<MemoryStore>) {
-    let s1: Arc<dyn Snapshot> = store_fork_arc(store);
+    let s1: Rc<dyn Snapshot> = store_fork_rc(store);
     {
         let mut c: u64 = 1u64;
         while c <= N_CTRS {
-            let mut h = create_ctr::<typeof(Ledger)>(&s1, c);
+            let mut h = create_ctr::<typeof(Ledger)>(&s1, c).unwrap();
             let mut k: u64 = 0u64;
-            while k < N_KEYS { h.insert(k, c * 1000u64 + k); k = k + 1u64; }
+            while k < N_KEYS { h.insert(k, c * 1000u64 + k).unwrap(); k = k + 1u64; }
             c = c + 1u64;
         }
     }
-    s1.commit();
+    s1.commit().unwrap();
 
-    let s2: Arc<dyn Snapshot> = store_fork_arc(store);
+    let s2: Rc<dyn Snapshot> = store_fork_rc(store);
     s2.set_as_branch("feature");
     {
-        let mut h = open_ctr::<typeof(Ledger)>(&s2, 7u64);
-        h.insert(3u64, 999999u64);
+        let mut h = open_ctr::<typeof(Ledger)>(&s2, 7u64).unwrap();
+        h.insert(3u64, 999999u64).unwrap();
     }
-    s2.commit();
+    s2.commit().unwrap();
 }
 
 // Verify a store (fresh or restored) against the fixture's expectations.
@@ -75,11 +79,11 @@ fn verify(store: &mut Arc<MemoryStore>) -> i32 {
     if store_snapshot_status(store, 1u64) != SNAP_COMMITTED { return 4i32; }
     if store_snapshot_status(store, 2u64) != SNAP_COMMITTED { return 5i32; }
 
-    let m: Arc<dyn Snapshot> = match store_find(store, 1u64) {
+    let m: Rc<dyn Snapshot> = match store_find(store, 1u64) {
         Option::Some(s) => s,
         Option::None => { return 6i32; }
     };
-    let f: Arc<dyn Snapshot> = match store_find(store, 2u64) {
+    let f: Rc<dyn Snapshot> = match store_find(store, 2u64) {
         Option::Some(s) => s,
         Option::None => { return 7i32; }
     };
@@ -88,7 +92,7 @@ fn verify(store: &mut Arc<MemoryStore>) -> i32 {
     {
         let mut c: u64 = 1u64;
         while c <= N_CTRS {
-            let mut h = open_ctr::<typeof(Ledger)>(&m, c);
+            let mut h = open_ctr::<typeof(Ledger)>(&m, c).unwrap();
             if h.size() != N_KEYS { return 8i32; }
             let mut k: u64 = 0u64;
             while k < N_KEYS {
@@ -100,12 +104,12 @@ fn verify(store: &mut Arc<MemoryStore>) -> i32 {
     }
     // the edit is visible in v2 only
     {
-        let h2 = open_ctr::<typeof(Ledger)>(&f, 7u64);
+        let h2 = open_ctr::<typeof(Ledger)>(&f, 7u64).unwrap();
         if h2.get_or(3u64, 0u64) != 999999u64 { return 10i32; }
-        let h1 = open_ctr::<typeof(Ledger)>(&m, 7u64);
+        let h1 = open_ctr::<typeof(Ledger)>(&m, 7u64).unwrap();
         if h1.get_or(3u64, 0u64) != 7003u64 { return 11i32; }
         // an untouched container reads the same through both
-        let u2 = open_ctr::<typeof(Ledger)>(&f, 20u64);
+        let u2 = open_ctr::<typeof(Ledger)>(&f, 20u64).unwrap();
         if u2.get_or(5u64, 0u64) != 20005u64 { return 12i32; }
     }
     // well-formed after restore
@@ -113,7 +117,7 @@ fn verify(store: &mut Arc<MemoryStore>) -> i32 {
     if ms_of(&f).check_dir_count() != 0u64 { return 14i32; }
     if ms_of(&m).check_ctr_count(7u64) != 0u64 { return 15i32; }
     if ms_of(&f).check_ctr_count(7u64) != 0u64 { return 16i32; }
-    if ms_of(&m).container_ids().len() != (N_CTRS as i64) { return 17i32; }
+    if ms_of(&m).container_ids().len() != (N_CTRS as usize) { return 17i32; }
 
     // STRUCTURAL SHARING: container 20 was never touched in v2, so both
     // snapshots must resolve it to the SAME block, and that block must carry
@@ -150,7 +154,16 @@ fn run_all() -> i32 {
     }
 
     // ── §B: round-trip through a FILE (the same serializer, other stream) ─
-    let path: &str = "/tmp/logos_store_io.bin";
+    // A template mkstemp turns into a fresh file, so a file another user left in
+    // /tmp cannot make the test fail.
+    let tmpl: &str = "/tmp/logos_store_io_XXXXXX";
+    let mut pbuf: [u8; 32] = [0u8; 32];
+    let mut pi: usize = 0usize;
+    while pi < tmpl.len() { pbuf[pi] = unsafe { *tmpl.as_ptr().add(pi) }; pi = pi + 1usize; }
+    let tfd: i32 = unsafe { mkstemp(&mut pbuf[0]) };
+    if tfd < 0i32 { return 35i32; }
+    unsafe { close(tfd); }
+    let path: &str = unsafe { str_from_raw(&pbuf[0], tmpl.len()) };
     {
         let mut store: Arc<MemoryStore> = store_new();
         build(&mut store);
@@ -174,6 +187,7 @@ fn run_all() -> i32 {
         let rc: i32 = verify(&mut back);
         if rc != 0i32 { return 300i32 + rc; }
     }
+    unsafe { unlink(path.as_ptr()); }
     return 0i32;
 }
 

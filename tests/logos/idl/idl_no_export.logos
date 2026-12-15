@@ -1,0 +1,11 @@
+// ADR 0064 D5: an `#[interface]` trait with no `export` line. `logos-idl` refuses
+// the file (idl_describe_gate.sh): its description would name no interface, and
+// the C++ header from it would be empty.
+#![no_main]
+package idl_no_export;
+use logos.lang.idl;
+
+#[interface]
+pub trait Account {
+    fn deposit(&self, n: i64) -> i64;
+}

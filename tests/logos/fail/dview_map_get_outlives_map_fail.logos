@@ -1,0 +1,29 @@
+// A Canon `entry { key: DView, val: DView }` map's `get` / `get_at` answered a `DView` into the map's pages with no
+// borrow of the map, so a view outlived the handle it was read from. They now answer `DView<'_>` borrowing `&self`
+// (valid until the map is next written). Companion of dview_element_view_outlives_buffer_fail. rustc 1.98.1: E0515.
+package dview_map_get_outlives_map_fail;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.lcm.canon.dvmap;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.lang.option;
+use logos.lang.result;
+use logos.lang.writ.dview;
+container Dyn {
+    kind ordered_map;
+    entry { key: DView, val: DView }
+    measure max(key);
+}
+fn mk<'x>(snap: &Rc<dyn Snapshot>) -> DView<'x> {
+    let mut m = create_ctr::<typeof(Dyn)>(snap, 1u64).unwrap();
+    let n: u64 = 97u64;
+    m.try_insert(DView::from_str("k"), DView::from(&n)).unwrap();
+    return m.get(DView::from_str("k")).unwrap();
+}
+fn main() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    return mk(&snap).to::<u64>() as i32;
+}

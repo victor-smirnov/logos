@@ -1,0 +1,12 @@
+package galloc_a;
+use logos.lang.alloc;
+use logos.std.alloc;
+pub struct Countinga;
+pub static mut COUNT_A: usize = 0;
+unsafe impl GlobalAlloc for Countinga {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 { unsafe { COUNT_A += 1; System.alloc(l) } }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { unsafe { System.dealloc(p, l) } }
+}
+#[global_allocator]
+static GA_A: Countinga = Countinga;
+pub fn allocations_a() -> usize { unsafe { return COUNT_A; } }

@@ -14,21 +14,25 @@
 // THE ONE VARIABLE against the admit twin is the raw round trip, and it is
 // the whole difference: `sas` returning `s.as_str()` directly already refused
 // before this round.
+//
+// The holder names its region (`W<'a>`): with `&'static str` the store in
+// `sides` itself is refused (rustc: "must outlive 'static"), which is
+// bc_static_place_store_field_refused_fail.
 package bc_flowsum_rawtrip_outparam_dangle;
 use logos.mem.string;
 
-pub struct W { pub ssz: [&'static str; 4] }
+pub struct W<'a> { pub ssz: [&'a str; 4] }
 
 pub fn sas(s: &String) -> &str { return unsafe { str_from_raw(s.as_ptr(), s.len()) }; }
 
-pub fn sides(w: &mut W, szs: &[String; 4]) { w.ssz[0] = sas(&szs[0]); }
+pub fn sides<'a>(w: &mut W<'a>, szs: &'a [String; 4]) { w.ssz[0] = sas(&szs[0]); }
 
 fn main() -> i32 {
     let mut szs: [String; 4] = [String::from("aa"), String::from("bb"),
                                 String::from("cc"), String::from("dd")];
-    let mut w: W = W { ssz: ["", "", "", ""] };
+    let mut w: W<'_> = W { ssz: ["", "", "", ""] };
     sides(&mut w, &szs);
     szs[0].clear();
-    if w.ssz[0].len() == 2i64 { return 0i32; }
+    if w.ssz[0].len() == 2 { return 0i32; }
     return 1i32;
 }

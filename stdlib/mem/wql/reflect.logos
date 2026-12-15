@@ -24,16 +24,18 @@ use logos.lang.writ.anyval;        // WAny
 use logos.std.wql.el;              // ElTypes, EL_TY_*, el_ty_of_name
 use logos.lang.str;
 use logos.mem.string;              // String — the overflow diagnostic's buffer
+use logos.std.wql.natsrc;          // sig_text, view_scope (ADR 0059 R5)
 
 // Byte-equality of an `SView` (borrowed AST bytes) against a `str`.
 fn sview_eq_str(sv: SView, name: &str) -> bool {
-    if sv.len != (name.len() as u64) { return false; }
-    let n: i64 = name.len();
-    let mut i: i64 = 0i64;
+    if sv.len() != (name.len() as u64) { return false; }
+    let nb: &[u8] = name.as_bytes();
+    let n: usize = name.len();
+    let mut i: usize = 0;
     while i < n {
-        let a: u8 = unsafe { *((sv.ptr as i64 + i) as *const u8) };
-        if a != str_byte_at(name, i) { return false; }
-        i = i + 1i64;
+        let a: u8 = unsafe { *sv.ptr().add(i) };
+        if a != nb[i] { return false; }
+        i = i + 1;
     }
     return true;
 }
@@ -41,8 +43,8 @@ fn sview_eq_str(sv: SView, name: &str) -> bool {
 // Materialise an `SView`'s borrowed bytes as a `str` view (shares the AST arena;
 // valid for the OView's lifetime). Empty `str` for a null view.
 fn sview_str<'a>(sv: SView) -> &'a str {
-    if sv.ptr == (0 as *const u8) || sv.len == (0 as u64) { return ""; }
-    return unsafe { str_from_raw(sv.ptr, sv.len as i64) };
+    if sv.ptr() == (0 as *const u8) || sv.len() == (0 as u64) { return ""; }
+    return unsafe { str_from_raw(sv.ptr(), sv.len() as usize) };
 }
 
 /// A struct field node's NAME (for readers outside the type stamping, e.g. the
@@ -136,7 +138,7 @@ fn LA_SCHEMA_DEF() -> u64 { return 256 as u64; }
 /// alias to `[i64; 4]`) is "no schema" rather than "a schema with no fields".
 pub fn find_struct_decl(view: &OView, name: &str) -> WAny {
     let none: WAny = WAny::null();
-    if view.holder == (0 as *mut u8) { return none; }
+    if view.holder() == (0 as *mut u8) { return none; }
     let decl: WAny = find_decl_by_name(view, resolve_alias_name(view, name));
     if decl.is_null() { return none; }
     let code: u64 = view.ast_node_code(decl) & (0xFFFF as u64);
@@ -158,77 +160,29 @@ fn names_own_param(view: &OView, decl: WAny, nm: &str) -> bool {
     return false;
 }
 
-// THE resolver: the type `name` denotes, after following this module's `type`
-// aliases. Returns `name` itself when there is nothing to follow.
-//
-// ⚠ FOUR SPELLINGS REACH IT AND IT ANSWERS FOR EACH, deliberately rather than by
-// falling through:
-//   • an admitted scalar (`i64`, `str`, …) — returned untouched without a walk. No
-//     module item can shadow a primitive, so the lookup would be wasted work on the
-//     overwhelmingly common case;
-//   • an alias chain (`type A = B; type B = i64;`) — followed to the type, bounded
-//     at 8 hops and stopped by a self-reference, because a metaprogram that loops
-//     is a compiler that hangs and the AST here is not known to be acyclic;
-//   • a GENERIC alias — followed only when its target does NOT name one of its own
-//     parameters. A field's declared type reaches this module as the bare NAME(1)
-//     of its type node with the ARGUMENTS ALREADY DROPPED, so `Ph<i64>` arrives as
-//     `Ph`: for `type Ph<T> = i64` the target is a fixed type and the arguments
-//     could not have changed it, and denying that key its licence would be denying
-//     it for how it was spelled; for `type El<T> = T` the target IS the parameter,
-//     whose argument this module cannot see, and answering from `T` would be
-//     answering from data it does not have. The parameter list is on the alias node
-//     (TYPE_PARAMS = 27), so the two cases are separated by asking it rather than by
-//     refusing both;
-//   • an alias to a type with no name of its own (`type Buf = [i64; 4]`, `&T`) —
-//     the target node carries no NAME, so the walk stops and returns the last name
-//     it had. Neither name is in the lattice and neither should be.
-pub fn resolve_alias_name<'a>(view: &'a OView, name: &'a str) -> &'a str {
-    if view.holder == (0 as *mut u8) { return name; }
-    if name.len() == 0i64 { return name; }
-    if el_class_lookup(name) >= 0i32 { return name; }
-    let mut cur: &str = name;
-    let mut hops: i64 = 0i64;
-    while hops < 8i64 {
-        let decl: WAny = find_decl_by_name(view, cur);
-        if decl.is_null() { return cur; }
-        if (view.ast_node_code(decl) & (0xFFFF as u64)) != LA_TYPE_ALIAS() { return cur; }
-        let tgt: WAny = view.ast_type_child(decl);
-        if tgt.is_null() { return cur; }
-        let nm: &str = sview_str(view.ast_node_name(tgt));
-        if nm.len() == 0i64 { return cur; }
-        if str_eq(nm, cur) { return cur; }
-        if names_own_param(view, decl, nm) { return cur; }
-        cur = nm;
-        if el_class_lookup(cur) >= 0i32 { return cur; }
-        hops = hops + 1i64;
-    }
-    return cur;
-}
-
-/// `name` is a `type` alias declared in this module. A generic alias
-/// (`type El<T> = T`) applied to arguments is NOT a generic instantiation the
-/// EL may carry by its spelling: what it stands for needs its parameters
-/// substituted, which this layer does not do — it stays the default-deny name.
-fn is_module_type_alias(view: &OView, name: &str) -> bool {
+// THE resolver: the type `name` denotes after this module's `type` aliases;
+// `name` itself when there is nothing to follow. An admitted scalar is returned
+// without a lookup. A plain alias is the type `type_named` resolves it to (a chain
+// and an imported target included, ADR 0059 R5). A GENERIC alias arrives bare, its
+// arguments dropped by the AST reading: `type Ph<T> = i64` is its target, whose
+// answer the arguments cannot change; `type El<T> = T` stays `El`, the answer being
+// an argument this module does not have.
+pub fn resolve_alias_name<'a>(view: &'a OView, name: &'a str) -> &'a str { return alias_hop(view, name, 0i64); }
+fn alias_hop<'a>(view: &'a OView, name: &'a str, depth: i64) -> &'a str {
+    if view.holder() == (0 as *mut u8) || name.len() == 0 || el_class_lookup(name) >= 0i32 || depth > 8i64 { return name; }
     let d: WAny = find_decl_by_name(view, name);
-    if d.is_null() { return false; }
-    return (view.ast_node_code(d) & (0xFFFF as u64)) == LA_TYPE_ALIAS();
-}
-
-/// A struct field's full declared type as the compiler holds it, asked by the
-/// module-qualified struct name first (a bare name answers only when exactly
-/// one package declares it — `Item` is not such a name), then bare. The bytes
-/// are host-owned for the compilation.
-fn host_field_type(view: &OView, struct_name: &str, field: &str) -> &'static str {
-    let mut q: String = String::new();
-    view.module_package_append(&mut q);
-    if q.len() > 0i64 {
-        q.push_str("::"); q.push_str(struct_name);
-        let a: &str = logos.std.compiler.metaprog::field_type_name(string_as_str(&q), field);
-        if a.len() > 0i64 { return unsafe { str_from_raw(a.as_ptr(), a.len()) }; }
+    if d.is_null() || (view.ast_node_code(d) & (0xFFFF as u64)) != LA_TYPE_ALIAS() { return name; }
+    if view.ast_type_param_count(d) == (0 as u64) {
+        let r: &str = sig_name(type_named(name, view_scope(view)), view);
+        return if r.len() == 0 { name } else { r };
     }
-    let b: &str = logos.std.compiler.metaprog::field_type_name(struct_name, field);
-    return unsafe { str_from_raw(b.as_ptr(), b.len()) };
+    // A generic alias reaches here bare (its arguments were dropped): its target
+    // answers only when it is not one of the alias's own parameters.
+    let tgt: WAny = view.ast_type_child(d);
+    if tgt.is_null() { return name; }
+    let nm: &str = sview_str(view.ast_node_name(tgt));
+    if nm.len() == 0 || str_eq(nm, name) || names_own_param(view, d, nm) { return name; }
+    return alias_hop(view, nm, depth + 1i64);
 }
 
 /// A field's declared type in its full spelling: a generic instantiation
@@ -251,57 +205,7 @@ pub fn type_node_name<'a>(view: &'a OView, t: WAny) -> &'a str {
 }
 
 pub fn field_type_spelling<'a>(view: &'a OView, struct_name: &str, fld: WAny) -> &'a str {
-    let nm: &str = sview_str(view.ast_field_type_name(fld));
-    let tn: WAny = view.ast_type_child(fld);
-    // A borrowed `str` field went unstamped without this (a REF_TYPE node has
-    // no name) and dropped out of every field enumeration: a row identity lost
-    // the column. See `type_node_name`.
-    if nm.len() == 0i64 && !tn.is_null() { return type_node_name(view, tn); }
-    if !tn.is_null() && (view.ast_node_code(tn) & (0xFFFF as u64)) == LA_GENERIC_INST() && !str_eq(nm, "Vec")
-       && !is_module_type_alias(view, nm) {
-        let fnm: &str = sview_str(view.ast_field_name(fld));
-        let full: &str = host_field_type(view, struct_name, fnm);
-        if full.len() > 0i64 { return unsafe { str_from_raw(full.as_ptr(), full.len()) }; }
-    }
-    return resolve_alias_name(view, nm);
-}
-
-/// The FULL spelling an alias of a generic instantiation stands for
-/// (`type ONote = Option<i64>;` → `Option<i64>`), written to `out` (#744).
-/// False when `name` is not such an alias — `resolve_alias_name` already
-/// answers for an alias of a plain name, and it drops type arguments.
-pub fn resolve_alias_spelling(view: &OView, name: &str, out: &mut String) -> bool {
-    if view.holder == (0 as *mut u8) || name.len() == 0i64 { return false; }
-    if el_class_lookup(name) >= 0i32 { return false; }
-    let decl: WAny = find_decl_by_name(view, name);
-    if decl.is_null() { return false; }
-    if (view.ast_node_code(decl) & (0xFFFF as u64)) != LA_TYPE_ALIAS() { return false; }
-    if view.ast_type_param_count(decl) != (0 as u64) { return false; }
-    let tgt: WAny = view.ast_type_child(decl);
-    if tgt.is_null() { return false; }
-    let items: WAny = view.tiny_map_get(tgt, 2 as u8);       // GENERIC_INST ITEMS
-    if items.is_null() || view.array_len(items) == (0 as u64) { return false; }
-    return render_type_node(view, tgt, out);
-}
-
-// A type node's spelling: NAME, then `<…>` over GENERIC_INST's ITEMS.
-fn render_type_node(view: &OView, t: WAny, out: &mut String) -> bool {
-    let nm: &str = sview_str(view.ast_node_name(t));
-    if nm.len() == 0i64 { return false; }
-    out.push_str(resolve_alias_name(view, nm));
-    let items: WAny = view.tiny_map_get(t, 2 as u8);
-    if items.is_null() { return true; }
-    let n: u64 = view.array_len(items);
-    if n == (0 as u64) { return true; }
-    out.push_str("<");
-    let mut i: u64 = 0 as u64;
-    while i < n {
-        if i > (0 as u64) { out.push_str(", "); }
-        if !render_type_node(view, view.array_get(items, i), out) { return false; }
-        i = i + (1 as u64);
-    }
-    out.push_str(">");
-    return true;
+    return field_text(view, struct_name, sview_str(view.ast_field_name(fld)));
 }
 
 // Look up the declared Logos TYPE NAME of field `field_name` within the struct
@@ -309,26 +213,7 @@ fn render_type_node(view: &OView, t: WAny, out: &mut String) -> bool {
 // `str` if the field is absent. This is the per-field reflection primitive.
 pub fn field_type_name<'a>(view: &'a OView, decl: WAny, field_name: &str) -> &'a str {
     if decl.is_null() { return ""; }
-    let nf: u64 = view.ast_struct_field_count(decl);
-    let mut i: u64 = 0 as u64;
-    while i < nf {
-        let fld: WAny = view.ast_struct_field(decl, i);
-        let fnm: SView = view.ast_field_name(fld);
-        if sview_eq_str(fnm, field_name) {
-            // a generic instantiation in its full spelling (#744)
-            let tn: WAny = view.ast_type_child(fld);
-            let nm: &str = sview_str(view.ast_field_type_name(fld));
-            if nm.len() == 0i64 && !tn.is_null() { return type_node_name(view, tn); }
-            if !tn.is_null() && (view.ast_node_code(tn) & (0xFFFF as u64)) == LA_GENERIC_INST() && !str_eq(nm, "Vec")
-               && !is_module_type_alias(view, nm) {
-                let full: &str = host_field_type(view, sview_str(view.ast_node_name(decl)), field_name);
-                if full.len() > 0i64 { return unsafe { str_from_raw(full.as_ptr(), full.len()) }; }
-            }
-            return nm;
-        }
-        i = i + (1 as u64);
-    }
-    return "";
+    return field_text(view, sview_str(view.ast_node_name(decl)), field_name);
 }
 
 // AST type-node codes (la::Code, include/logos/compiler/ast.hpp). A field whose
@@ -356,28 +241,8 @@ fn is_collection_type_code(code: u64) -> bool {
 // this element type (and its fields are reflected in turn). A scalar/struct field
 // (not a collection) returns "" (nothing to iterate over element-wise).
 pub fn field_element_type_name<'a>(view: &'a OView, decl: WAny, field_name: &str) -> &'a str {
-    if decl.is_null() { return ""; }
-    let nf: u64 = view.ast_struct_field_count(decl);
-    let mut i: u64 = 0 as u64;
-    while i < nf {
-        let fld: WAny = view.ast_struct_field(decl, i);
-        let fnm: SView = view.ast_field_name(fld);
-        if sview_eq_str(fnm, field_name) {
-            let tynode: WAny = view.ast_type_child(fld);          // TYPE(3) node
-            if tynode.is_null() { return "Dtynull"; }
-            let code: u64 = view.ast_node_code(tynode);
-            if !is_collection_type_code(code) { return ""; }
-            // The element type is the collection node's own TYPE(3) child; its
-            // NAME(1) is the element struct/type name.
-            let elem: WAny = view.ast_type_child(tynode);
-            if elem.is_null() { return "Delemnull"; }
-            let en: &str = type_node_name(view, elem);
-            if en.len() == 0i64 { return "Dennull"; }
-            return en;
-        }
-        i = i + (1 as u64);
-    }
-    return "";
+    if decl.is_null() || coll_kind(field_h(view, sview_str(view.ast_node_name(decl)), field_name)) != 2i32 { return ""; }
+    return field_traversal_elem(view, decl, field_name);
 }
 
 // Does struct node `decl` declare a field named `field_name`? (Existence test —
@@ -417,55 +282,45 @@ fn LA_REF_TYPE() -> u64 { return 129 as u64; }
 // natively indexable in place; 0 = not traversable.
 pub fn field_traversal_kind(view: &OView, decl: WAny, field_name: &str) -> i32 {
     if decl.is_null() { return 0i32; }
-    let nf: u64 = view.ast_struct_field_count(decl);
-    let mut i: u64 = 0 as u64;
-    while i < nf {
-        let fld: WAny = view.ast_struct_field(decl, i);
-        if sview_eq_str(view.ast_field_name(fld), field_name) {
-            let tynode: WAny = view.ast_type_child(fld);
-            if tynode.is_null() { return 0i32; }
-            let code: u64 = view.ast_node_code(tynode);
-            if is_collection_type_code(code) { return 2i32; }
-            if (code & (0xFFFF as u64)) == LA_GENERIC_INST() {
-                if str_eq(sview_str(view.ast_node_name(tynode)), "Vec") { return 1i32; }
-            }
-            return 0i32;
-        }
-        i = i + (1 as u64);
-    }
-    return 0i32;
+    return coll_kind(field_h(view, sview_str(view.ast_node_name(decl)), field_name));
 }
 
 pub fn field_traversal_elem<'a>(view: &'a OView, decl: WAny, field_name: &str) -> &'a str {
     if decl.is_null() { return ""; }
-    let nf: u64 = view.ast_struct_field_count(decl);
-    let mut i: u64 = 0 as u64;
-    while i < nf {
-        let fld: WAny = view.ast_struct_field(decl, i);
-        let fnm: SView = view.ast_field_name(fld);
-        if sview_eq_str(fnm, field_name) {
-            let tynode: WAny = view.ast_type_child(fld);          // TYPE(3) node
-            if tynode.is_null() { return ""; }
-            let code: u64 = view.ast_node_code(tynode);
-            if is_collection_type_code(code) {
-                let elem: WAny = view.ast_type_child(tynode);
-                if elem.is_null() { return ""; }
-                return type_node_name(view, elem);
-            }
-            if (code & (0xFFFF as u64)) == LA_GENERIC_INST() {
-                let head: &str = sview_str(view.ast_node_name(tynode));
-                if !str_eq(head, "Vec") { return ""; }
-                let args: WAny = view.tiny_map_get(tynode, 2 as u8);   // ITEMS = 2
-                if args.is_null() { return ""; }
-                if view.array_len(args) != (1 as u64) { return ""; }
-                let a0: WAny = view.array_get(args, 0 as u64);
-                return type_node_name(view, a0);
-            }
-            return "";
-        }
-        i = i + (1 as u64);
-    }
-    return "";
+    let f: TypeH = coll_base(field_h(view, sview_str(view.ast_node_name(decl)), field_name));
+    let k: i32 = coll_kind(f);
+    if k == 0i32 { return ""; }
+    return sig_name(if k == 1i32 { f.arg(0u64) } else if f.kind() == TYPE_KIND_ARRAY { f.array_elem() } else { f.ref_pointee() }, view);
+}
+
+// The declared type of field `field_name` of the struct `sname` names where the
+// view's module stands (an alias is its target); 0 when there is no such field.
+fn field_h(view: &OView, sname: &str, field_name: &str) -> TypeH {
+    let h: TypeH = type_named(sname, view_scope(view));
+    if h.ix == 0u32 || h.kind() != TYPE_KIND_STRUCT { return TypeH { ix: 0u32 }; }
+    let mut i: u64 = 0u64;
+    while i < h.field_count() { if str_eq(h.field_name(i), field_name) { return h.field_type(i); } i = i + 1u64; }
+    return TypeH { ix: 0u32 };
+}
+// Field `field_name`'s type as the EL names it (`sig_name`).
+fn field_text<'a>(view: &'a OView, sname: &str, field_name: &str) -> &'a str {
+    let f: TypeH = field_h(view, sname, field_name);
+    return if f.ix == 0u32 { "" } else { sig_name(f, view) };
+}
+// A collection field's own type: `&[T]` is the slice it borrows.
+fn coll_base(f: TypeH) -> TypeH {
+    if f.ix != 0u32 && (f.kind() == TYPE_KIND_REF || f.kind() == TYPE_KIND_MUT_REF) { return f.ref_pointee(); }
+    return f;
+}
+// 1 = `Vec<T>`, 2 = the slice/array family, 0 = not traversable.
+fn coll_kind(f0: TypeH) -> i32 {
+    let f: TypeH = coll_base(f0);
+    if f.ix == 0u32 { return 0i32; }
+    let k: u32 = f.kind();
+    if k == TYPE_KIND_ARRAY || k == TYPE_KIND_UNSIZED_SLICE { return 2i32; }
+    if (k == TYPE_KIND_REF || k == TYPE_KIND_MUT_REF) && f.ref_pointee().kind() == TYPE_KIND_UNSIZED_SLICE { return 2i32; }
+    if k == TYPE_KIND_STRUCT && f.arg_count() == 1u64 && str_eq(f.decl_path(), "logos.mem.collections.vec::Vec") { return 1i32; }
+    return 0i32;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -596,7 +451,7 @@ pub fn column_decl_admit(view: &OView, fld: WAny) -> i32 {
     let base: &str = sview_str(view.ast_node_name(tynode));
     // `&T`, a fn pointer, a bare `[T; N]` behind an alias — no name, no code
     // this check knows. Nothing was seen, so nothing is claimed.
-    if base.len() == 0i64 { return CD_OK(); }
+    if base.len() == 0 { return CD_OK(); }
     let generic: bool = code == LA_GENERIC_INST();
     if generic && str_eq(base, "Vec") { return CD_OK(); }  // the other edge form
     let r: &str = resolve_alias_name(view, base);
@@ -629,7 +484,7 @@ pub fn column_decl_admit(view: &OView, fld: WAny) -> i32 {
 fn type_leaf_text(view: &OView, ty: WAny) -> &str {
     if ty.is_null() { return "?"; }
     let n: &str = sview_str(view.ast_node_name(ty));
-    if n.len() > 0i64 { return n; }
+    if n.len() > 0 { return n; }
     let c: u64 = view.ast_node_code(ty) & (0xFFFF as u64);
     if c == LA_REF_TYPE() && str_eq(type_node_name(view, ty), "str") { return "&str"; }
     if c == LA_TUPLE_TYPE()          { return "(...)"; }
@@ -698,7 +553,7 @@ fn report_column_refusal(view: &OView, struct_name: &str, row_var: &str, fnm: &s
     m.push_str("wql!: source `");
     m.push_str(struct_name);
     m.push_str("`");
-    if row_var.len() > 0i64 {
+    if row_var.len() > 0 {
         m.push_str(" bound as `");
         m.push_str(row_var);
         m.push_str("`");
@@ -742,23 +597,18 @@ pub fn find_fn_decl(view: &OView, fn_name: &str) -> WAny {
     return WAny::null();
 }
 
-// Declared parameter COUNT of fn item `decl` (0 for a null/param-less decl).
-pub fn fn_param_count(view: &OView, decl: WAny) -> i64 {
-    if decl.is_null() { return 0i64; }
-    let params: WAny = view.tiny_map_get(decl, 4 as u8);   // PARAMS = 4
-    if params.is_null() { return 0i64; }
-    let inner: WAny = view.tiny_map_get(params, 2 as u8);  // ITEMS = 2
-    if inner.is_null() { return 0i64; }
-    return view.array_len(inner) as i64;
-}
-
-// Declared RETURN type NAME of fn item `decl` ("" when the fn returns unit or
-// the return type is not a named type — both out of the EL lattice anyway).
-pub fn fn_ret_type_name(view: &OView, decl: WAny) -> &str {
-    if decl.is_null() { return ""; }
-    let rt: WAny = view.tiny_map_get(decl, 6 as u8);       // RET_TYPE = 6
-    if rt.is_null() { return ""; }
-    return type_node_name(view, rt);                      // `-> &str` reads as `str`
+// A fn's signature type as the UDF table names it, interned in the
+// compilation's arena (`natsrc::sig_text`).
+// The host's spelling where it is the text (the common case); a text that
+// qualifies a path is kept for the compilation.
+pub fn sig_name(t: TypeH, view: &OView) -> &'static str {
+    let s: String = sig_text(t, view_scope(view));
+    if s.len() == 0 { return ""; }
+    if str_eq(s.as_str(), "str") { return "str"; }
+    if str_eq(s.as_str(), t.spelling()) { return t.spelling(); }
+    let p: *const u8 = s.as_ptr(); let n: usize = s.len();
+    logos.lang.mem::forget::<String>(s);
+    return unsafe { str_from_raw(p, n) };
 }
 
 // A UDF the Soufflé oracle can read: every parameter a Copy value of a
@@ -769,35 +619,28 @@ pub fn fn_ret_type_name(view: &OView, decl: WAny) -> &str {
 // (`codegen::emit_udf_call`) and the relation the exporter reads
 // (`dl_export`), so a call is logged exactly when the export reads it.
 pub fn udf_oracle_kinds(view: &OView, name: &str, out: &mut String) -> bool {
-    if view.holder == (0 as *mut u8) { return false; }
-    let decl: WAny = find_fn_decl(view, name);
-    if decl.is_null() { return false; }
-    let params: WAny = view.tiny_map_get(decl, 4 as u8);    // PARAMS = 4
-    let n: i64 = fn_param_count(view, decl);
-    let mut i: i64 = 0i64;
-    while i < n {
-        let inner: WAny = view.tiny_map_get(params, 2 as u8);   // ITEMS = 2
-        let p: WAny = view.array_get(inner, i as u64);
-        let pn: &str = sview_str(view.ast_field_type_name(p));
-        let k: &str = udf_oracle_kind(resolve_alias_name(view, if pn.len() > 0i64 { pn } else { type_node_name(view, view.ast_type_child(p)) }));
-        if k.len() == 0i64 || str_eq(k, "S") { return false; }
+    if view.holder() == (0 as *mut u8) { return false; }
+    if find_fn_decl(view, name).is_null() { return false; }
+    let sg: FnSig = fn_sig(name);
+    let mut i: u64 = 0u64;
+    while i < sg.param_count() {
+        let k: &str = udf_oracle_kind(sig_name(sg.param(i), view));
+        if k.len() == 0 || str_eq(k, "S") { return false; }
         out.push_str(k);
-        i = i + 1i64;
+        i = i + 1u64;
     }
-    let rk: &str = udf_oracle_kind(resolve_alias_name(view, fn_ret_type_name(view, decl)));
-    if rk.len() == 0i64 { return false; }
+    let rk: &str = udf_oracle_kind(sig_name(sg.ret(), view));
+    if rk.len() == 0 { return false; }
     out.push_str(rk);
     return true;
 }
 
 fn udf_oracle_kind(tn: &str) -> &str {
-    if str_eq(tn, "bool") { return "b"; }
-    if str_eq(tn, "str") || str_eq(tn, "&str") { return "s"; }
-    if str_eq(tn, "String") { return "S"; }
-    if str_eq(tn, "u64") || str_eq(tn, "usize") { return "U"; }
-    if str_eq(tn, "isize") || str_eq(tn, "i64") || str_eq(tn, "i32") || str_eq(tn, "i16") || str_eq(tn, "i8")
-       || str_eq(tn, "u32") || str_eq(tn, "u16") || str_eq(tn, "u8") { return "i"; }
-    return "";
+    let t: ElTy = el_ty(tn);   // `tn` is a signature name: a borrowed str is `str` (sig_text)
+    if t.cls == EL_TY_BOOL() { return "b"; }
+    if t.cls == EL_TY_STR() { return if t.canon { "s" } else { "S" }; }   // `str` / `String`
+    if t.cls != EL_TY_INT() || !(t.bits == 8i64 || t.bits == 16i64 || t.bits == 32i64 || t.bits == 64i64) { return ""; }
+    return if !t.signed && t.bits == 64i64 { "U" } else { "i" };
 }
 
 // Register EVERY top-level `fn` of the trigger module as a UDF-table entry
@@ -806,8 +649,8 @@ fn udf_oracle_kind(tn: &str) -> &str {
 // non-builtin call names. Eager module-wide registration keeps the emit paths
 // signature-stable (they already thread &ElTypes); builtins shadow same-named
 // entries at LOOKUP time (emit_call checks the builtin registry first).
-pub fn stamp_udfs_from_module(view: &OView, t: &mut ElTypes) {
-    if view.holder == (0 as *mut u8) { return; }
+pub fn stamp_udfs_from_module<'d>(view: &'d OView, t: &mut ElTypes<'d>) {
+    if view.holder() == (0 as *mut u8) { return; }
     let root: WAny = view.root();
     let items: WAny = view.tiny_map_get(root, 2 as u8);    // ITEMS = 2
     if items.is_null() { return; }
@@ -817,12 +660,11 @@ pub fn stamp_udfs_from_module(view: &OView, t: &mut ElTypes) {
         let item: WAny = view.array_get(items, i);
         if (view.ast_node_code(item) & (0xFFFF as u64)) == LA_FN() {
             let nm: &str = sview_str(view.ast_node_name(item));
-            if nm.len() > 0i64 {
-                // Through the alias table first: a UDF declared `-> Score` returns
-                // an i64, and `el_ret_class` on the spelling would have reported an
-                // out-of-lattice return and refused the call at its use site.
-                let rn: &str = resolve_alias_name(view, fn_ret_type_name(view, item));
-                t.udf_add(nm, rn, fn_param_count(view, item));
+            if nm.len() > 0 {
+                // The checked signature (ADR 0059 R5): a UDF declared `-> Score`
+                // returns the i64 the alias names.
+                let sg: FnSig = fn_sig(nm);
+                t.udf_add(nm, sig_name(sg.ret(), view), sg.param_count() as i64);
             }
         }
         // A plain struct/enum (no type parameters) is a NAMED type: printable as
@@ -831,7 +673,7 @@ pub fn stamp_udfs_from_module(view: &OView, t: &mut ElTypes) {
         if (code == LA_STRUCT() || code == LA_ENUM())
            && view.ast_type_param_count(item) == (0 as u64) {
             let snm: &str = sview_str(view.ast_node_name(item));
-            if snm.len() > 0i64 { t.note_named(snm); }
+            if snm.len() > 0 { t.note_named(snm); }
         }
         i = i + (1 as u64);
     }
@@ -841,33 +683,18 @@ pub fn stamp_udfs_from_module(view: &OView, t: &mut ElTypes) {
 /// asking the compiler for its fields (ADR 0031 R4.5): the module view the
 /// handler holds is one module, and every field of such a struct used to read
 /// as the dictionary's `i64` baseline.
-// A borrowed field (`&'d str`) is read as its referent, as the AST path reads
-// the type node's NAME: the suffix after `&`, a lifetime and `mut`.
-fn peel_ref(ft: &str) -> &str {
-    let n: i64 = ft.len();
-    if n == 0i64 || str_byte_at(ft, 0i64) != 38u8 { return ft; }          // '&'
-    let mut i: i64 = 1i64;
-    if i < n && str_byte_at(ft, i) == 39u8 {                               // '\''
-        while i < n && str_byte_at(ft, i) != 32u8 { i = i + 1i64; }
-        i = i + 1i64;
-    }
-    if i + 4i64 <= n && str_byte_at(ft, i) == 109u8 && str_byte_at(ft, i + 1i64) == 117u8
-       && str_byte_at(ft, i + 2i64) == 116u8 && str_byte_at(ft, i + 3i64) == 32u8 { i = i + 4i64; }   // "mut "
-    if i >= n { return ft; }
-    return unsafe { str_from_raw((ft.as_ptr() as i64 + i) as *const u8, n - i) };
-}
-
-fn stamp_imported_fields(t: &mut ElTypes, struct_name: &str, row_var: &str) {
-    let n: i64 = struct_field_count(struct_name);
-    let mut i: i64 = 0i64;
-    while i < n {
-        let f: &str = struct_field_name(struct_name, i);
-        let ft: &str = peel_ref(logos.std.compiler.metaprog::field_type_name(struct_name, f));
-        if f.len() > 0i64 && ft.len() > 0i64 {
-            if row_var.len() > 0i64 { t.field_bind_named(row_var, f, ft); }
+fn stamp_imported_fields<'d>(view: &'d OView, t: &mut ElTypes<'d>, struct_name: &'d str, row_var: &'d str) {
+    let h: TypeH = type_named(struct_name, view_scope(view));
+    if h.ix == 0u32 || h.kind() != TYPE_KIND_STRUCT { return; }
+    let mut i: u64 = 0u64;
+    while i < h.field_count() {
+        let f: &str = h.field_name(i);
+        let ft: &str = sig_name(h.field_type(i), view);
+        if f.len() > 0 && ft.len() > 0 {
+            if row_var.len() > 0 { t.field_bind_named(row_var, f, ft); }
             t.set_ty_named(f, ft);
         }
-        i = i + 1i64;
+        i = i + 1u64;
     }
 }
 
@@ -881,16 +708,17 @@ fn stamp_imported_fields(t: &mut ElTypes, struct_name: &str, row_var: &str) {
 //
 // `view` is a fresh module-AST view; `t` the type dictionary the handler passes
 // to the codegen.
-pub fn stamp_types_from_schema(view: &OView, t: &mut ElTypes, struct_name: &str,
-                               row_var: &str) {
-    if view.holder == (0 as *mut u8) { return; }
+pub fn stamp_types_from_schema<'d>(view: &'d OView, t: &mut ElTypes<'d>, struct_name: &'d str,
+                               row_var: &'d str) {
+    if view.holder() == (0 as *mut u8) { return; }
     // ⚠ THROUGH THE ALIAS TABLE, exactly as the field type below is. `struct_name` is
     // an ELEMENT TYPE SPELLING — `&[Prec]` reaches here as `Prec` — and the raw item
     // lookup answers a `type Prec = Rec;` with the alias node, whose field count is
     // 0: the loop body then never runs and every field silently keeps the i64
     // baseline. That is the miscompile recorded on `find_struct_decl`.
     let decl: WAny = find_struct_decl(view, struct_name);
-    if decl.is_null() { stamp_imported_fields(t, struct_name, row_var); return; }
+    // A tuple or other compound row type declares no fields to ask the host for.
+    if decl.is_null() { if is_type_path(struct_name) { stamp_imported_fields(view, t, struct_name, row_var); } return; }
     let nf: u64 = view.ast_struct_field_count(decl);
     let mut i: u64 = 0 as u64;
     while i < nf {
@@ -902,7 +730,7 @@ pub fn stamp_types_from_schema(view: &OView, t: &mut ElTypes, struct_name: &str,
         // available (only a name is there), and a name-keyed version of THIS
         // check is blind to a tuple column, which has no type name at all.
         let adm: i32 = column_decl_admit(view, fld);
-        if adm != CD_OK() && fnm.len() > 0i64 {
+        if adm != CD_OK() && fnm.len() > 0 {
             report_column_refusal(view, struct_name, row_var, fnm,
                                   view.ast_type_child(fld), adm);
         }
@@ -911,13 +739,13 @@ pub fn stamp_types_from_schema(view: &OView, t: &mut ElTypes, struct_name: &str,
         // `Score` field must not be a type nothing is known about when `Score` IS
         // i64 (see `resolve_alias_name`).
         let tyname: &str = field_type_spelling(view, struct_name, fld);
-        if fnm.len() > 0i64 && tyname.len() > 0i64 {
+        if fnm.len() > 0 && tyname.len() > 0 {
             // KEYED ON THE BINDING. `row_var` is the row variable this schema
             // was bound to at the scan (`from as a` → "a"); the pair (a, n) is
             // what a field step asks about, and it is unique where the bare
             // name "n" is not: a second joined source declaring `n` used to
             // overwrite the first's type in the flat dict and re-type BOTH.
-            if row_var.len() > 0i64 { t.field_bind_named(row_var, fnm, tyname); }
+            if row_var.len() > 0 { t.field_bind_named(row_var, fnm, tyname); }
             // The flat entry is what a name with NO owner resolves through — a
             // scalar param, the group key, an aggregate output. A column lands
             // here too, but only as the answer of last resort: it is ambiguous
@@ -959,14 +787,14 @@ pub fn stamp_types_from_schema(view: &OView, t: &mut ElTypes, struct_name: &str,
 /// pay for it with flat `name → type` entries that every expression in that
 /// query then resolves through. The full stamper stays the right call wherever a
 /// row VARIABLE is bound to the struct; this one is for the other case.
-pub fn stamp_type_fields(view: &OView, t: &mut ElTypes, sname: &str) {
-    if view.holder == (0 as *mut u8) { return; }
+pub fn stamp_type_fields<'d>(view: &'d OView, t: &mut ElTypes<'d>, sname: &'d str) {
+    if view.holder() == (0 as *mut u8) { return; }
     stamp_schema_by_type(view, t, sname);
 }
 
-fn stamp_schema_by_type(view: &OView, t: &mut ElTypes, sname: &str) {
+fn stamp_schema_by_type<'d>(view: &'d OView, t: &mut ElTypes<'d>, sname: &'d str) {
     let ty_of: &str = resolve_alias_name(view, sname);
-    if ty_of.len() == 0i64 { return; }
+    if ty_of.len() == 0 { return; }
     if t.type_stamped(ty_of) { return; }
     let decl: WAny = find_struct_decl(view, ty_of);
     if decl.is_null() { return; }
@@ -976,14 +804,14 @@ fn stamp_schema_by_type(view: &OView, t: &mut ElTypes, sname: &str) {
         let fld: WAny = view.ast_struct_field(decl, i);
         let fnm: &str = sview_str(view.ast_field_name(fld));
         let tyname: &str = field_type_spelling(view, ty_of, fld);
-        if fnm.len() > 0i64 && tyname.len() > 0i64 { t.type_bind_named(ty_of, fnm, tyname); }
+        if fnm.len() > 0 && tyname.len() > 0 { t.type_bind_named(ty_of, fnm, tyname); }
         i = i + (1 as u64);
     }
     let mut k: u64 = 0 as u64;
     while k < nf {
         let fld2: WAny = view.ast_struct_field(decl, k);
-        let tn2: &str = resolve_alias_name(view, sview_str(view.ast_field_type_name(fld2)));
-        if tn2.len() > 0i64 && el_class_lookup(tn2) < 0i32 {
+        let tn2: &str = field_type_spelling(view, ty_of, fld2);
+        if tn2.len() > 0 && el_class_lookup(tn2) < 0i32 {
             stamp_schema_by_type(view, t, tn2);
         }
         k = k + (1 as u64);

@@ -1,0 +1,9 @@
+// A static may not borrow an interior-mutable temporary: its lifetime is extended to the static's, a mutable global
+// behind `&`. rustc 1.98.1 --edition 2021: E0492. (A static of that type, borrowed by another static, is admitted:
+// pass/static_const_init_values_admit's neighbour, `&A` of `static A: AtomicI64`.)
+package static_interior_mut_temp_borrow_fail;
+use logos.lang.atomic;
+static X: &AtomicI64 = &atomic_i64_new(5);
+fn main() -> i32 {
+    return X.load() as i32;
+}

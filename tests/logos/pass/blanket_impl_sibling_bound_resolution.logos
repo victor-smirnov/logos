@@ -43,7 +43,7 @@ impl PartialOrd for U64Key {
 pub struct U64Val { pub x: u64, }
 impl Primitive for U64Val { type Prim = u64; }
 
-pub struct Box<K: Container + ContainerOrd, V: Container> { pub seed: u64, }
+pub struct Box<K: Container + ContainerOrd, V: Container> { pub seed: u64, _t: PhantomData<(K, V)> }
 
 impl<K: Container + ContainerOrd, V: Container> Box<K, V> {
     // out: *mut V::ViewInStore — associated-type out-ptr, the exact
@@ -54,10 +54,10 @@ impl<K: Container + ContainerOrd, V: Container> Box<K, V> {
     }
 }
 
-unsafe fn main() -> i32 {
-    let b: Box<U64Key, U64Val> = Box::<U64Key, U64Val> { seed: 200u64 };
+fn main() -> i32 { unsafe {
+    let b: Box<U64Key, U64Val> = Box::<U64Key, U64Val> { seed: 200u64, _t: PhantomData {} };
     let mut a: u64 = 0u64;
     let _ = b.write(&mut a as *mut u64);
     if a != 200u64 { return 10 + (a as i32); }
     return 0;
-}
+} }

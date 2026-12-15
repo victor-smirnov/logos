@@ -104,9 +104,7 @@ Evidence: `src/compiler/sema_impl.hpp#L4659-L4703`
 
 ### `lex.literal.digit-separator-placement` — Digit-separator `_` placement validity
 
-A `_` digit separator is valid only between two digits: it may not be the first or last character of a digit group, and consecutive `__` separators are forbidden. A digit group containing any character not accepted by its radix predicate is invalid.
-
-**Note (uncertainty).** Rust permits leading/trailing and repeated underscores in some positions; exact conformance not confirmed from this unit.
+As Rust (FLS): a digit group is digits of its radix and `_` separators, with at least one digit. `_` may repeat and may end the group (`1___2`, `1_u8`, `8.4_e-12`). A decimal group (an integer body, a float's integer or fractional part) starts with a digit; after a radix prefix or in an exponent a `_` may come first (`0x_ff`, `1e_5`). A group with no digit (`0x__`, `1.5e_`) or with a character its radix does not accept is invalid.
 
 Evidence: `src/compiler/sema_impl.hpp#L4705-L4720`
 

@@ -1,6 +1,6 @@
 # ADR 0018 — Memoria → Logos: conuco/memoria + the storage seam
 
-Status: PARTIALLY IMPLEMENTED (checked 2026-10-11). Accepted 2026-07-10 (user: scope §0.1, decisions §4). Landed: M1 pkd (`stdlib/mem/pkd/alloc.logos`, hoisted into the mem tier by `5f2caa503`), M2 b+tree + containers (`stdlib/mem/bt/btss.logos`, `btfl.logos` bulk build; `conuco/memoria/src/ctr/{map,vec,multimap}.logos`), M3 memory CoW store (`4aa2491de`: `MemoryStore`/`MemorySnapshot`, branches, `store_save`/`store_load` in `stdlib/mem/bt/memstore.logos`); the §2.1 layout did not hold — the layers moved into stdlib `logos.mem.{pkd,bt}` and the tests into the corpus (`94eb0abc2`). Not done: the merge-commit extension in the Memoria store (no multi-parent commit in `memstore.logos`), the `(ctr_type_hash, block_hash)` registry (save/load is self-describing, no registry — `memstore.logos` save comment), the `IStore`/`ISnapshot`/`ICtr` seam (two stacks remain: `IStore` in `stdlib/lcm/deem/data/store.logos`, `trait Snapshot`/`Ctr` in `stdlib/mem/bt/map.logos`; unification proposed by ADR 0039); M4 Deem rehosting lost its subject when FactStore was deleted (`e1dd0ac5e`).
+Status: PARTIALLY IMPLEMENTED (checked). Accepted (user: scope §0.1, decisions §4). Landed: M0 wiring (`conuco/memoria/lforge.writ`, was `lforge.hermes`); M1 pkd (`logos.mem.pkd`, hoisted by `5f2caa503`); M2 b+tree + containers (`logos.mem.bt.{btss,btvec,btfl}`, bulk build `batch.logos`; container sugar = ADR 0020's `container` item); M3 memory CoW store with branches and save/load (`4aa2491de`, `stdlib/mem/bt/memstore.logos`) and merge commits (`store_merge`, `f8fa7c4b5`), a block device under ADR 0040 (`f83caf51f`); the §2.1 layout did not hold — the layers moved into stdlib `logos.mem.{pkd,bt}` and the tests into the corpus (`94eb0abc2`). The seam is ADR 0039's: `logos.mem.version` (`d688a50db`) and `NodeStore` (`2c9ccb004`); the second stack (`logos.lcm.deem.data`) was deleted (`7a264f62e`). M4 Deem rehosting returns as ADR 0039 M8, a circuit's state in a store `Workspace` (`3854771bb`, WIP). Open: the `(ctr_type_hash, block_hash)` registry (save/load is self-describing — `memstore.logos` save comment), a UID256 profile (only `CowProfile`), the store op-log oracle; M5 SWMR deferred (ADR 0039 O5).
 
 ## 0. Mandate
 
@@ -132,7 +132,7 @@ to simulate metaprogramming C++ lacks:
   EXTENSION to carry into the port's store design.
 - **Epoch-history + ΔEDB journal wiring for Deem** (ADR-0017 P1/P3) — rehosts
   on the seam traits unchanged.
-  [2026-10-11: that code was deleted with the Deem interpreter — `FactStore` (`stdlib/mem/deem/incr.logos`) and `FactHistory` (`stdlib/lcm/deem/facthistory.logos`), `e1dd0ac5e`; nothing to rehost.]
+  [that code was deleted with the Deem interpreter — `FactStore` (`stdlib/mem/wql/deem/incr.logos`) and `FactHistory` (`stdlib/lcm/deem/facthistory.logos`), `e1dd0ac5e`; nothing to rehost.]
 
 ### 1.4 Profiles → WritStatic
 
@@ -176,7 +176,7 @@ conuco/memoria/
   tests/                  # property tests + oracle op-log driver
 ```
 
-[2026-10-11: layout did not hold. `pkd` and `bt` live in stdlib as `logos.mem.pkd.*` / `logos.mem.bt.*` (`stdlib/mem/{pkd,bt}`, see `conuco/memoria/README.md`); the memory CoW store is `stdlib/mem/bt/memstore.logos`; `conuco/memoria/src` holds `ctr/`, `store/` (`store.logos`, `fileio.logos`), `testkit/`; the tests moved into the corpus as `tests/logos/pass/memoria_*` (`94eb0abc2`).]
+[layout did not hold. `pkd` and `bt` live in stdlib as `logos.mem.pkd.*` / `logos.mem.bt.*` (`stdlib/mem/bt/{pkd,.}`, see `conuco/memoria/README.md`); the memory CoW store is `stdlib/mem/bt/memstore.logos`; `conuco/memoria/src` holds `ctr/`, `store/` (`store.logos`, `fileio.logos`), `testkit/`; the tests moved into the corpus as `tests/logos/pass/memoria_*` (`94eb0abc2`).]
 
 ### 2.2 The stdlib seam (per the extras-tier decision)
 
@@ -258,3 +258,58 @@ module boundary itself. Everything else is direct, monomorphized calls.
    a semantics reference only; formats, layouts, hashes are free to diverge.
 4. **Threads only for now** (mutex-based, ThreadsMemoryStore analog); the
    fibers variant comes when the pinned-fiber runtime matures.
+
+## 5. The C++ floor (user)
+
+C++ Memoria (`~/cxx/memoria`, private fork `memoria_p1`, branch `logos`) sets a
+floor: Logos Memoria may differ in semantics, but not fall behind it in
+features or speed. The ordered map against C++ `Map<K, V>`
+(`containers-api/.../map/map_api.hpp`), 
+
+| C++ `Map` | Logos ordered map |
+|---|---|
+| `upsert_key`, `remove_key`, `find`, `is_found` | `insert`, `remove`, `find`, `contains_key` |
+| `seek_entry(n)`, `first_entry` | `seek(pos)`, `seek_key` |
+| `append`, `prepend`, `insert(before, producer)` | `insert_batch` / `insert_run`: one sorted run into one gap |
+| `remove(from, to)`, `remove_from`, `remove_up_to` | `remove_range(from, to)`, `remove_from`, `remove_up_to` |
+| `remove_and_return`, `replace_and_return` | `remove_and_return`, `replace_and_return`: owned old value (`Option<V>`, str values as `Vec<u8>`); replace is one descent (the insert hands back the value it overwrote); a str value and `remove_and_return` still descend twice (find, then write) |
+| `size`, `keys`, `values`, `read_to` | `size`, cursor reads |
+
+Speed, 10M `i64 -> i64` rows, one sorted batch: C++ `append` 724 MB/s; Logos
+`insert into` (the DML statement, query included) 600 MB/s (0babcb9f9). The
+tree build alone takes 148 ms against C++'s 213 ms; the rest is materializing
+the query's rows (ADR 0020 §4.3).
+
+Point operations, 1M `i64 -> i64` entries, keys in a scattered order, one
+thread, wall ms (C++ `examples/point_ops.cpp` on `~/cxx` branch `logos`):
+
+| | C++ | Logos |
+|---|---|---|
+| insert a new key (empty map) | ~925 | ~414 |
+| overwrite an existing key | ~820 | ~320 |
+| `find` + value | ~293 | ~214 |
+| `replace_and_return` | ~824 | ~357 |
+
+Measured on an idle box, three runs each, main 1cfef62fc + the
+one-pass reserve below. The 200k fresh-insert bench
+(`~/.claude/jobs/3202196e/tools/bench_fresh/run.sh`) went 5.11G -> 0.86G Ir
+over: the new-key fast path, `vec_new` without an allocation, inline PdtBuf
+checks, incremental branch totals, a one-block reserve (one resize pass, as
+the C++ `insert_space`; both grow the column EXACTLY, one row per insert), the
+snapshot's one-entry directory cache, and ADR 0044 R1 (`noreturn` panic).
+
+Before the leaf `lower_bound` and the fixed-key branch
+`find_child` scanned linearly, re-resolving the column on every step. `find`
+cost 1.7x the C++ (2531 ms against 1458 under load), and every point write
+paid the same scan. Both are binary searches now. An overwrite of a present
+key in an all-FSE leaf writes the value cell in place (User)
+instead of building a `LeafBatchDatum` and running the generic node algebra.
+A NEW key in an all-FSE leaf (`btss_fse2_insert_at`) grows both columns to
+the n+1-row EXACT geometry the algebra would reach, opens the gap and writes
+the row; a node that cannot grow takes the algebra path, which splits. It was
+1770 ms, 5.1G Ir per 200k inserts, about 57 mallocs per entry; now 1.97G Ir.
+Part of that is `vec_new` no longer allocating (Rust's `Vec::new`: capacity
+0, dangling pointer), which the algebra's empty geometry vectors paid for.
+Next on this floor: `PdtBuf::values` is still ~18% of the fresh-insert Ir as
+a cross-module call per column access; ADR 0044 R2 (`#[inline]` bodies
+lowered at the consumer) is the lever.

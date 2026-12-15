@@ -13,10 +13,10 @@ fn main() -> i32 {
     if !str_eq(c, "ok: true, fail: false") { return 3i32; }
 
     let d: &str = concat!("with\nescape");
-    if d.len() != 11i64 { return 4i32; }
+    if d.len() != 11 { return 4i32; }
 
     let e: &str = concat!();
-    if e.len() != 0i64 { return 5i32; }
+    if e.len() != 0 { return 5i32; }
 
     return 0i32;
 }

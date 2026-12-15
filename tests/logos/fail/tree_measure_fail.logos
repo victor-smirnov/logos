@@ -1,0 +1,8 @@
+// ADR 0048 R8.1 — tree_measure: a tree's measures are its bit sequence's.
+package test;
+
+use logos.lcm.canon.container_item;
+
+container T { kind tree; entry { tag: u8 } measure count; }
+
+fn main() -> i32 { return 0i32; }

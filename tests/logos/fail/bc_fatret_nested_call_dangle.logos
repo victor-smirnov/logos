@@ -19,6 +19,6 @@ fn main() -> i32 {
         let owner: String = String::from("hello");
         v = my_as_str2(owner.as_str());
     }
-    if v.len() == 5i64 { return 0i32; }
+    if v.len() == 5 { return 0i32; }
     return 1i32;
 }

@@ -1,0 +1,32 @@
+// ADR 0059 D5, the ADMIT twin of the quote_fragment_*_fail fixtures: every fragment
+// in the position its kind takes still splices, through each path that now checks
+// the kind (parse_type / parse_expr scalar, a Vec<ExprBlob> cursor of static
+// `quote_expr!`, a substituted `quote_type! { #h }`), and reads back distinct values.
+package quote_fragment_kind_admits;
+use logos.std.compiler.metaprog;
+use logos.mem.collections.vec;
+fn one(x: i64) -> i64 { return x; }
+#[metaprog_handler("pk")]
+fn pk_hook(t: u32) -> () {
+    let ty: ExprBlob = parse_type("i64");
+    let e: ExprBlob = parse_expr("x + 2i64");
+    let a: QuoteItemBlob = quote_item! { fn fa(x: #(ty)) -> #(ty) { return #(e); } };
+    unsafe { logos_emit_item_blob_subst(&a); }
+    let mut es: Vec<ExprBlob> = Vec::<ExprBlob>::new();
+    es.push(quote_expr! { 5i64 });
+    let b: QuoteItemBlob = quote_item! { fn fb() -> i64 { return one(#(#es),*); } };
+    unsafe { logos_emit_item_blob_subst(&b); }
+    let h: TypeH = type_named("i16", t);
+    let t2: ExprBlob = quote_type! { #h };
+    let c: QuoteItemBlob = quote_item! { fn fc(y: #(t2)) -> i64 { return y as i64; } };
+    unsafe { logos_emit_item_blob_subst(&c); }
+    return;
+}
+#[pk]
+pub struct Anchor { pub a: i64 }
+fn main() -> i32 {
+    if fa(40i64) != 42i64 { return 1i32; }
+    if fb() != 5i64 { return 2i32; }
+    if fc(-3i16) != -3i64 { return 3i32; }
+    return 0i32;
+}

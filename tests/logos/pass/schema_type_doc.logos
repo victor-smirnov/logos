@@ -1,0 +1,102 @@
+// ADR 0065 W6: a schema's type document carries its declaration as key 11:
+// { 0 code, 1 fields }, each field { 0 name, 1 key, 2 presence, 3 type name, 4/5 uid }.
+// Presence is computed at the instance: `Box<Option<i64>>`'s `val` is optional,
+// `Box<i64>`'s required. A generic instance's code is the one `make` writes.
+// The compile-time document (`type_doc(h)` in a hook) renders the same as the
+// run-time `<type:S>` (ADR 0060 D2). Expected by hand: Point's fields
+//   x key 0 required i64; y key 1 optional; z key 2 default i64; w key 3 dynamic
+//   WAny; old key 5 retired &str — and Box<i64> / Box<Option<i64>> as above.
+package schema_type_doc;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+use logos.lang.writ.array;
+use logos.lang.writ.wstring;
+use logos.lang.writ.static_view;
+use logos.lang.writ.wstatic;
+use logos.lang.writ.type_doc;
+use logos.lang.str;
+use logos.mem.string;
+
+pub schema Point : code(0x0005000000000000) {
+    x: i64 = 0,
+    y: Option<i64> = 1,
+    #[default(7)] z: i64 = 2,
+    w: WAny = 3,
+    #[retired] old: &str = 5,
+}
+pub schema Box<T: WritField> : code(0x0007000000000000) { val: T = 0 }
+
+// key 11 only: code, then per field name:key:presence:type.
+fn render(v: WAny, out: &mut String) {
+    let d: TypeDoc = TypeDoc::of(v);
+    if !d.is_schema() { out.push_str("-"); return; }
+    out.push_u64(d.schema_code());
+    let n: u64 = d.schema_field_count();
+    let mut i: u64 = 0u64;
+    while i < n {
+        out.push_str(" ");
+        out.push_str(d.schema_field_name(i)); out.push_str(":");
+        out.push_u64(d.schema_field_key(i) as u64); out.push_str(":");
+        out.push_u64(d.schema_field_presence(i) as u64); out.push_str(":");
+        out.push_str(d.schema_field_type_name(i));
+        i = i + 1u64;
+    }
+}
+
+#[metaprog_handler("sd")]
+fn sd_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder() == (0 as *mut u8) { return; }
+    let names: [&str; 4] = ["Point", "Box<i64>", "Box<Option<i64>>", "u64"];
+    let mut txt: String = String::new();
+    let mut i: usize = 0;
+    while i < 4 {
+        let d: Writ = type_doc(type_named(names[i], target_offset));
+        render(d.root(), &mut txt);
+        txt.push_str("\n");
+        i = i + 1;
+    }
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    em.buf.push_str("pub fn ct() -> &'static str { return \"");
+    em.buf.push_str(txt.as_str());
+    em.buf.push_str("\"; }\n");
+    em.commit();
+    return;
+}
+
+#[sd]
+pub struct Anchor { pub a: i64 }
+
+fn main() -> i32 {
+    let d: WritStatic = @{ "0": <type:Point>, "1": <type:Box<i64>>, "2": <type:Box<Option<i64>>>, "3": <type:u64> };
+    let v: WView2 = unsafe { wview2_from_ptr(d.as_ptr()) };
+    let keys: [&str; 4] = ["0", "1", "2", "3"];
+    let mut rt: String = String::new();
+    let mut i: usize = 0;
+    while i < 4 { render(v.map_get(v.root(), keys[i]), &mut rt); rt.push_str("\n"); i = i + 1; }
+    if !str_eq(rt.as_str(), ct()) { return 1i32; }
+    let p: TypeDoc = TypeDoc::of(v.map_get(v.root(), "0"));
+    if p.schema_code() != 0x0005000000000000u64 { return 2i32; }
+    if p.schema_field_count() != 5u64 { return 3i32; }
+    if p.schema_field_presence(0u64) != SCHEMA_REQUIRED || p.schema_field_presence(1u64) != SCHEMA_OPTIONAL
+        || p.schema_field_presence(2u64) != SCHEMA_DEFAULT || p.schema_field_presence(3u64) != SCHEMA_DYNAMIC
+        || p.schema_field_presence(4u64) != SCHEMA_RETIRED { return 4i32; }
+    if p.schema_field_key(4u64) != 5u8 { return 5i32; }
+    if !str_eq(p.schema_field_type_name(0u64), "i64") { return 6i32; }
+    let b: TypeDoc = TypeDoc::of(v.map_get(v.root(), "1"));
+    let bo: TypeDoc = TypeDoc::of(v.map_get(v.root(), "2"));
+    if b.schema_field_presence(0u64) != SCHEMA_REQUIRED { return 7i32; }
+    if bo.schema_field_presence(0u64) != SCHEMA_OPTIONAL { return 8i32; }
+    // A generic instance's own code: the one `make` writes into the document.
+    let h: Writ = writ_new(256i64);
+    let bi = h.make::<Box<i64>>();
+    let bb = h.make::<Box<Option<i64>>>();
+    if bi.m.schema_type_code() != b.schema_code() { return 9i32; }
+    if bb.m.schema_type_code() != bo.schema_code() { return 10i32; }
+    if b.schema_code() == bo.schema_code() { return 11i32; }
+    if TypeDoc::of(v.map_get(v.root(), "3")).is_schema() { return 12i32; }
+    return 0i32;
+}

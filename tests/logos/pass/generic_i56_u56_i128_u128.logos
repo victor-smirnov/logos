@@ -1,4 +1,4 @@
-package generic_i56_u56_i128_u128;
+package generic_i56_u56_i128_u128; use logos.lang.ops;
 
 fn identity<T>(x: T) -> T { return x; }
 

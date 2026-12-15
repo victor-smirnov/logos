@@ -5,8 +5,11 @@
 // own type-outlives bounds were carried by `push_type_params` for nobody
 // to read; plus `in_generic_context` deferred the whole call so the bound
 // was checked nowhere at all.
+// RE-PORTED: the first port wrote `&'a u64` for upstream's `Cell<&'a usize>`. A covariant
+// 'a is chosen as short as the call and rustc 1.98.1 ADMITS that program; the invariant Cell is what
+// ties the callee's 'a to the caller's and gives E0309. Checked by a run of this program under rustc 1.98.1.
 package ty_param_fn_body;
-// nll/ty-outlives/ty-param-fn-body.rs — `T: 'a` outlives bound on a type parameter
-fn outlives<'a, T: 'a>(x: &'a u64, y: T) {}
-fn region_static<'a, T>(cell: &'a u64, t: T) { outlives(cell, t); }
+use logos.lang.cell;
+fn outlives<'a, T: 'a>(x: Cell<&'a u64>, y: T) {}
+fn region_static<'a, T>(cell: Cell<&'a u64>, t: T) { outlives(cell, t); }
 fn main() -> i32 { return 0i32; }

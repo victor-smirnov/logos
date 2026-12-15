@@ -87,6 +87,6 @@ pub deem many(xs: &[X]) {
 fn main() -> i32 {
     let xs: [X; 3] = [X { k: 3i64 }, X { k: 0i64 }, X { k: 5i64 }];
     let r: Vec<i64> = many(&xs[..]).unwrap();
-    if r.len() != 2i64 { return 1i32; }
+    if r.len() != 2 { return 1i32; }
     return 0i32;
 }

@@ -1,0 +1,55 @@
+// A HANDLER TRIGGER ON A BLOCK-LOCAL TYPE RUNS THERE (ADR 0030 Q1): the handler
+// reads the item where it stands, and the doc it emits is collected as items
+// of the item's block (SemaOptions::ast_home), its local types in scope. Struct,
+// enum, generic struct, two homonym `P`s in two fns and one in an inner block.
+// rustc 1.98.1 twin (`#[derive(..)]`) prints the same line and sums to 26.
+package block_local_derive;
+use logos.std.compiler.metaprog;
+use logos.std.fmt;
+use logos.lang.cmp;
+fn first() -> i64 {
+    #[derive_clone]
+    #[derive_copy]
+    #[derive_partial_eq]
+    #[derive_debug]
+    struct P { x: i64, y: i64 }
+    let a = P { x: 3, y: 4 };
+    let b = a;
+    let c = a.clone();
+    println!("{:?}", c);
+    if a != b || !(a == c) { return 100; }
+    return a.x + b.y;
+}
+fn second() -> i64 {
+    #[derive_partial_eq]
+    #[derive_partial_ord]
+    #[derive_default]
+    struct P { v: i64 }
+    #[derive_partial_eq]
+    #[derive_clone]
+    enum E { A, B(i64) }
+    let d: P = P::default();
+    let e = E::B(5);
+    let f = e.clone();
+    if !(e == f) || e == E::A { return 200; }
+    if !(d < (P { v: 1 })) { return 300; }
+    {
+        #[derive_partial_eq]
+        struct P { s: i64 }
+        if (P { s: 1 }) != (P { s: 1 }) { return 400; }
+    }
+    return d.v + 10;
+}
+fn third() -> i64 {
+    #[derive_clone]
+    #[derive_partial_eq]
+    struct W<T> { t: T }
+    let w = W { t: 9i64 };
+    let w2 = w.clone();
+    if w != w2 { return 500; }
+    return w2.t;
+}
+fn main() -> i32 {
+    if first() + second() + third() != 26 { return 1; }
+    return 0;
+}

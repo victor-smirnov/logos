@@ -1,0 +1,33 @@
+// A trait object's trait lifetime arguments (`dyn Store<'a>`) are regions of its type: an argument
+// at the trait's `'a` outlives the object's `'a`, a result at it is that region's data. Every
+// shape here is legal in rustc 1.98.1 --edition 2021 and prints the same.
+package dyn_trait_lifetime_arg_legal;
+use logos.std.fmt;
+trait Store<'a> { fn put(&mut self, x: &'a i64); fn get(&self) -> i64; }
+struct V<'a> { r: Option<&'a i64> }
+impl<'a> Store<'a> for V<'a> { fn put(&mut self, x: &'a i64) { self.r = Some(x); } fn get(&self) -> i64 { match self.r { Some(p) => *p, None => 0 } } }
+trait Get<'a> { fn at(&self) -> &'a i64; }
+struct G<'a> { p: &'a i64 }
+impl<'a> Get<'a> for G<'a> { fn at(&self) -> &'a i64 { self.p } }
+struct H<'a> { b: Box<dyn Store<'a> + 'a> }
+struct W<'s, 'a> { s: &'s mut dyn Store<'a> }
+fn fill<'a>(s: &mut dyn Store<'a>, x: &'a i64) { s.put(x); }
+fn take<'a>(g: &dyn Get<'a>) -> &'a i64 { g.at() }
+fn el(s: &mut dyn Store, x: i64) -> i64 { let _ = x; s.get() }
+fn mk<'a>(p: &'a i64) -> Box<dyn Get<'a> + 'a> { Box::new(G { p }) }
+fn put_all<'a>(xs: &mut Vec<Box<dyn Store<'a> + 'a>>, x: &'a i64) { for s in xs.iter_mut() { s.put(x); } }
+fn main() {
+    let y = 4i64;
+    let mut v = V { r: None }; fill(&mut v, &y); println!("{}", v.get());
+    let r; { let g = G { p: &y }; r = take(&g); } println!("{}", r);
+    let mut h = H { b: Box::new(V { r: None }) }; h.b.put(&y); println!("{}", h.b.get());
+    let mut v2 = V { r: Some(&y) }; println!("{}", el(&mut v2, 1));
+    let mut v3 = V { r: None }; { let s: &mut dyn Store<'_> = &mut v3; s.put(&y); } println!("{}", v3.get());
+    let z = 3i64;
+    let mut xs: Vec<Box<dyn Store<'_>>> = Vec::new(); xs.push(Box::new(V { r: None })); xs[0].put(&y); xs[0].put(&z); println!("{}", xs[0].get());
+    let r2; { let g = G { p: &y }; let d: &dyn Get<'_> = &g; r2 = d.at(); } println!("{}", r2);
+    let b = mk(&z); println!("{}", b.at());
+    let mut bx: Box<dyn Store<'_>> = Box::new(V { r: None }); bx.put(&z); println!("{}", bx.get());
+    let mut v4 = V { r: None }; { let w = W { s: &mut v4 }; w.s.put(&y); } println!("{}", v4.get());
+    let mut ys: Vec<Box<dyn Store<'_> + '_>> = Vec::new(); ys.push(Box::new(V { r: None })); put_all(&mut ys, &z); println!("{}", ys[0].get());
+}

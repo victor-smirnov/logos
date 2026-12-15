@@ -1,0 +1,45 @@
+// A File is a stream: `impl Read for File` / `impl Write for File` at the file's own
+// cursor (rustc's), so a BufReader over it reads lines (a 4-byte buffer forces
+// refills). File had no Read impl and a private fd. Stdout from rustc 1.98.1 (the same
+// program with std::fs::File and BufReader::with_capacity).
+package file_read_write_stream_lines;
+use logos.lang.str;           // str_from_raw — the mkstemp path as a &str
+use logos.lang.slice;         // slice_from_raw[_mut] — (ptr, len) into the IO slice
+use logos.std.fmt;
+use logos.std.io.fs;
+use logos.std.io.buffered;
+use logos.lcm.io.write;
+use logos.mem.string;
+extern fn mkstemp(pattern: *mut u8) -> i32;
+extern fn close(fd: i32) -> i32;
+extern fn unlink(path: *const u8) -> i32;
+fn main() {
+    // A template mkstemp turns into a fresh file, so a file another user left in
+    // /tmp cannot make the test fail.
+    let tmpl = "/tmp/logos_file_stream_lines_XXXXXX";
+    let mut buf: [u8; 40] = [0u8; 40];
+    let mut i = 0usize;
+    while i < tmpl.len() { buf[i] = unsafe { *tmpl.as_ptr().add(i) }; i += 1; }
+    let tfd = unsafe { mkstemp(&mut buf[0]) };
+    if tfd < 0 { println!("mkstemp failed"); return; }
+    unsafe { close(tfd); }
+    let path = unsafe { str_from_raw(&buf[0], tmpl.len()) };
+    let mut w = unsafe { create(path.as_ptr()) }.unwrap();
+    let text = "line1\nline2\nline3\n";
+    let _ = w.write(unsafe { slice_from_raw::<u8>((text.as_ptr()) as *const u8, (text.len() as i64) as usize) });
+    let _ = w.write(unsafe { slice_from_raw::<u8>(("tail".as_ptr()) as *const u8, (4) as usize) });
+    let _ = w.close();
+    let f = unsafe { open(path.as_ptr()) }.unwrap();
+    let mut r = buf_reader_wrap(f, 4);
+    let mut n = 0;
+    loop {
+        let mut line = String::new();
+        let got = r.read_line(&mut line);
+        if got <= 0 { break; }
+        n += 1;
+        print!("{}: {}", n, line.as_str());
+    }
+    println!();
+    println!("{} lines", n);
+    unsafe { unlink(path.as_ptr()); }
+}

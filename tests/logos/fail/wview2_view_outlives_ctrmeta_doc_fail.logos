@@ -1,0 +1,18 @@
+// `CtrMetaDoc::view(&self) -> WView2<'_>` borrows the document: an assembled (mode 3) or `owned()`
+// document's bytes are its own Vec, freed with it. Returning the view of a local document is refused.
+// Rust: E0515.
+package wview2_view_outlives_ctrmeta_doc_fail;
+use logos.mem.bt.memstore;
+use logos.mem.bt.ctrmeta;
+use logos.lang.writ.static_view;
+use logos.mem.sync;
+fn mk(snap: &MemorySnapshot) -> WView2<'static> {
+    let d: CtrMetaDoc = ctr_meta_get(snap, 1u64).owned();
+    return d.view();
+}
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let snap: MemorySnapshot = store_fork(&mut st);
+    let v: WView2 = mk(&snap);
+    return v.root().raw() as i32;
+}

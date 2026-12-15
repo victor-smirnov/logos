@@ -1,0 +1,9 @@
+// SOUNDNESS QUEUE row box_new_of_ref_dyn_collapses, closed by ADR 0047 D11: substituting T := `&dyn Tr`
+// into `Box<T>` keeps a box of a reference (only the unsized `dyn Tr` collapses to the owning object).
+// rustc 1.98.1 --edition 2024: compiles, exit 7.
+package box_new_of_ref_dyn_admit;
+use logos.mem.boxed;
+trait Tr { fn get(&self) -> i64; }
+struct S { n: i64 }
+impl Tr for S { fn get(&self) -> i64 { return self.n; } }
+fn main() -> i32 { let s = S { n: 7 }; let x: &dyn Tr = &s; let b: Box<&dyn Tr> = Box::new(x); return b.get() as i32; }

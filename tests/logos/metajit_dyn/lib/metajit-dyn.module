@@ -1,0 +1,8 @@
+module metajit-dyn
+id metajit_dyn_fixture
+version 0.1
+root tests/logos/metajit_dyn/lib/
+depends logos-lang
+depends logos-mem
+depends logos-lcm
+depends logos-std

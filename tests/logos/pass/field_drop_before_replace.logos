@@ -8,23 +8,23 @@ package field_drop_before_replace;
 struct One { s: String }
 struct Two { s: String, t: String }
 
-fn consume(s: String) -> i64 { s.len() }
+fn consume(s: String) -> usize { s.len() }
 fn dup(s: &String) -> String { String::from(s.as_str()) }
 
-fn live_overwrite() -> i64 {
+fn live_overwrite() -> usize {
     let mut o = One { s: String::from("AAAAAAAA") };
     o.s = String::from("CCCCCCCCCCCCCCCC");   // old "AAAA…" dropped here
     o.s.len()
     // new value dropped at scope end
 }
 
-fn sibling_kept() -> i64 {
+fn sibling_kept() -> usize {
     let mut o = Two { s: String::from("AAAAAAAA"), t: String::from("bb") };
     o.s = String::from("CC");                 // only s's old value dropped
     o.s.len() + o.t.len()
 }
 
-fn self_ref() -> i64 {
+fn self_ref() -> usize {
     // RHS reads the old field (via &) BEFORE the old is dropped, then the
     // dup is stored — order: eval RHS, drop old, store.
     let mut o = One { s: String::from("AAAAAAAA") };
@@ -32,7 +32,7 @@ fn self_ref() -> i64 {
     o.s.len()
 }
 
-fn reassign_after_move() -> i64 {
+fn reassign_after_move() -> usize {
     // old value already MOVED OUT → must NOT be dropped again on reassign.
     let mut o = One { s: String::from("AAAAAAAA") };
     let n = consume(o.s);
@@ -41,9 +41,9 @@ fn reassign_after_move() -> i64 {
 }
 
 fn main() -> i32 {
-    if live_overwrite()      != 16i64 { return 1; }
-    if sibling_kept()        != 4i64  { return 2; }
-    if self_ref()            != 8i64  { return 3; }
-    if reassign_after_move() != 10i64 { return 4; }
+    if live_overwrite()      != 16    { return 1; }
+    if sibling_kept()        != 4     { return 2; }
+    if self_ref()            != 8     { return 3; }
+    if reassign_after_move() != 10    { return 4; }
     return 0;
 }

@@ -1,0 +1,145 @@
+// memoria_map_tuple_key_compound — ADR 0048 R20: `x.key.0 == a && x.key.1
+// <cmp> b` on a tuple key is answered by the source's pair op
+// `op entry.(key.0, key.1) eq/ge/le`, one range over the key's byte order.
+// The plan lines are counted by logos_09_seq_access_path; here the rows.
+// Tk: key (i64, u64), entry i < 3000: ((i % 61 − 30)·7, (i·7919) % 10007),
+// val i; (i64::MIN, b) and (i64::MAX, b) for b < 5 (val 90000 + b, 91000 + b);
+// (14, u64::MAX) val 92000 and (i64::MAX, u64::MAX) val 93000 (an all-FF
+// key, no successor). Sk: key (str, u32), ("", "a", "ab", "abc", "b") × j < 4
+// → (s, 10·j + len s), plus ("ab", u32::MAX). Expected text from an
+// independent model (sandbox/r20/compound_model.py: the comparisons by brute
+// force, no byte codec), written before the code.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.std.wql.source;
+use logos.mem.collections.vec;
+use logos.lang.option;
+use logos.lang.result;
+use logos.lang.panic;
+use logos.mem.string;
+use logos.std.io;
+use logos.std.fmt;
+
+pub container Tk {
+    kind ordered_map;
+    entry { key: (i64, u64), val: u64 }
+    measure max(key);
+}
+
+pub container Sk {
+    kind ordered_map;
+    entry { key: (str, u32), val: () }
+    measure max(key);
+}
+
+const IMIN: i64 = -9223372036854775807i64 - 1i64;
+const IMAX: i64 = 9223372036854775807i64;
+const UMAX: u64 = 18446744073709551615u64;
+const U32MAX: u32 = 4294967295u32;
+const MD: u64 = 1000000007u64;
+
+pub deem tk_eq_lit(m: Tk) { from m x where x.key.0 == 14 && x.key.1 == 3233 select (x.key.1, x.val) }
+pub deem tk_ge_lit(m: Tk) { from m x where x.key.0 == 14 && x.key.1 >= 5000 select (x.key.1, x.val) }
+pub deem tk_le_lit(m: Tk) { from m x where x.key.1 <= 5000 && x.key.0 == 14 select (x.key.1, x.val) }
+pub deem tk_eq(m: Tk, a: i64, b: u64) { from m x where x.key.0 == a && x.key.1 == b select (x.key.1, x.val) }
+pub deem tk_ge(m: Tk, a: i64, b: u64) { from m x where x.key.0 == a && x.key.1 >= b select (x.key.1, x.val) }
+pub deem tk_le(m: Tk, a: i64, b: u64) { from m x where x.key.0 == a && x.key.1 <= b select (x.key.1, x.val) }
+pub deem tk_gt(m: Tk, a: i64, b: u64) { from m x where x.key.0 == a && x.key.1 > b select (x.key.1, x.val) }
+pub deem tk_lt(m: Tk, a: i64, b: u64) { from m x where x.key.0 == a && x.key.1 < b select (x.key.1, x.val) }
+
+pub deem sk_eq(m: Sk, a: String, b: u32) { from m x where x.key.0 == a && x.key.1 == b select (x.key.1, x.key.1) }
+pub deem sk_ge(m: Sk, a: String, b: u32) { from m x where x.key.0 == a && x.key.1 >= b select (x.key.1, x.key.1) }
+pub deem sk_le(m: Sk, a: String, b: u32) { from m x where x.key.0 == a && x.key.1 <= b select (x.key.1, x.key.1) }
+
+fn rows<T, E>(r: Result<Vec<T>, E>) -> Vec<T> {
+    return match r { Result::Ok(v) => v, Result::Err(_e) => { panic("deem query failed"); } };
+}
+
+fn lab(a: i64) -> String { return if a == IMIN { String::from("min") } else if a == IMAX { String::from("max") } else { format!("{}", a) }; }
+fn blab(b: u64) -> String { return if b == UMAX || b == (U32MAX as u64) { String::from("umax") } else { format!("{}", b) }; }
+
+fn tkp(name: &str, a: i64, b0: u64, v: Vec<(u64, u64)>) {
+    let mut s: u64 = 0u64;
+    let mut b: u64 = 0u64;
+    let mut i: usize = 0usize;
+    while i < v.len() { let r: (u64, u64) = v.get(i); b = (b + r.0 % MD) % MD; s = s + r.1; i = i + 1usize; }
+    println!("tk {} {} {}: n {} sum {} b {}", name, lab(a), blab(b0), v.len(), s, b);
+}
+
+fn skp(name: &str, a: &str, b0: u32, v: Vec<(u32, u32)>) {
+    let mut s: u64 = 0u64;
+    let mut i: usize = 0usize;
+    while i < v.len() { s = s + (v.get(i).0 as u64); i = i + 1usize; }
+    println!("sk {} '{}' {}: n {} sum {}", name, a, blab(b0 as u64), v.len(), s);
+}
+
+fn main() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut t = create_ctr::<typeof(Tk)>(&snap, 1u64).unwrap();
+    let mut i: u64 = 0u64;
+    while i < 3000u64 {
+        t.insert((((i % 61u64) as i64 - 30i64) * 7i64, (i * 7919u64) % 10007u64), i).unwrap();
+        i = i + 1u64;
+    }
+    let mut b: u64 = 0u64;
+    while b < 5u64 {
+        t.insert((IMIN, b), 90000u64 + b).unwrap();
+        t.insert((IMAX, b), 91000u64 + b).unwrap();
+        b = b + 1u64;
+    }
+    t.insert((14i64, UMAX), 92000u64).unwrap();
+    t.insert((IMAX, UMAX), 93000u64).unwrap();
+    tkp("eq_lit", 14i64, 3233u64, rows(tk_eq_lit(&t)));
+    tkp("ge_lit", 14i64, 5000u64, rows(tk_ge_lit(&t)));
+    tkp("le_lit", 14i64, 5000u64, rows(tk_le_lit(&t)));
+    let av: [i64; 4] = [14i64, 3i64, IMIN, IMAX];
+    let bv: [u64; 5] = [0u64, 4u64, 5000u64, 3233u64, UMAX];
+    let mut k: usize = 0usize;
+    while k < 4usize {
+        let a: i64 = av[k];
+        let mut q: usize = 0usize;
+        while q < 5usize {
+            let bb: u64 = bv[q];
+            tkp("eq", a, bb, rows(tk_eq(&t, a, bb)));
+            tkp("ge", a, bb, rows(tk_ge(&t, a, bb)));
+            tkp("le", a, bb, rows(tk_le(&t, a, bb)));
+            tkp("gt", a, bb, rows(tk_gt(&t, a, bb)));
+            tkp("lt", a, bb, rows(tk_lt(&t, a, bb)));
+            q = q + 1usize;
+        }
+        k = k + 1usize;
+    }
+    let mut s = create_ctr::<typeof(Sk)>(&snap, 2u64).unwrap();
+    let strs: [&str; 5] = ["", "a", "ab", "abc", "b"];
+    k = 0usize;
+    while k < 5usize {
+        let mut j: u32 = 0u32;
+        while j < 4u32 {
+            let _f: bool = s.insert((String::from(strs[k]), j * 10u32 + (strs[k].len() as u32))).unwrap();
+            j = j + 1u32;
+        }
+        k = k + 1usize;
+    }
+    let _g: bool = s.insert((String::from("ab"), U32MAX)).unwrap();
+    let qs: [&str; 5] = ["", "a", "ab", "abc", "abd"];
+    let sb: [u32; 5] = [0u32, 12u32, 13u32, 40u32, U32MAX];
+    k = 0usize;
+    while k < 5usize {
+        let mut q: usize = 0usize;
+        while q < 5usize {
+            skp("eq", qs[k], sb[q], rows(sk_eq(&s, String::from(qs[k]), sb[q])));
+            skp("ge", qs[k], sb[q], rows(sk_ge(&s, String::from(qs[k]), sb[q])));
+            skp("le", qs[k], sb[q], rows(sk_le(&s, String::from(qs[k]), sb[q])));
+            q = q + 1usize;
+        }
+        k = k + 1usize;
+    }
+    return 0i32;
+}

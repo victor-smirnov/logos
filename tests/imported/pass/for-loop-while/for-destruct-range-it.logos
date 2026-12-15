@@ -7,7 +7,7 @@
 package fl_for_destruct_range_it;
 
 fn main() -> i32 {
-    let mut v: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
+    let mut v: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
     v.push((1i64, 2i64));
     v.push((3i64, 4i64));
     let mut s: i64 = 0i64;

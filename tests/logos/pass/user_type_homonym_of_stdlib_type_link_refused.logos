@@ -5,5 +5,5 @@ struct String { n: i64 }
 fn main() -> i32 {
     let u = String { n: 2 };
     let t = format!("{}", 70);
-    return (u.n + t.len()) as i32;
+    return (u.n + t.len() as i64) as i32;
 }

@@ -1,0 +1,12 @@
+// RUST'S `#[derive(..)]` ON A BLOCK-LOCAL STRUCT is refused as on a module
+// struct: Logos spells one trigger per derive (`#[derive_<trait>]`, B-at-06).
+// The block-local copy goes through the module walk's attribute door.
+package block_local_struct_attribute_fail;
+fn main() -> i32 {
+    #[derive(Clone, Copy, PartialEq)]
+    struct P { x: i64 }
+    let a = P { x: 4 };
+    let b = a;
+    if a != b { return 1; }
+    return (a.x + b.x) as i32;
+}

@@ -1,0 +1,8 @@
+// Twin of pass/let_elided_region_value_into_static_field: an inferred `let` region still has to meet the write —
+// `v0` borrows the local `x`, and `self.g = v0` needs `'static` (rustc E0597).
+package let_elided_region_short_value_into_static_field_refused;
+struct G<'a> { r: &'a u8 }
+struct W { g: G<'static> }
+impl W { fn adv(self: &mut W) { let x: u8 = 3u8; let v0: G = G { r: &x }; self.g = v0; } }
+static ONE: u8 = 1u8;
+fn main() -> i32 { let mut w: W = W { g: G { r: &ONE } }; w.adv(); return *w.g.r as i32; }

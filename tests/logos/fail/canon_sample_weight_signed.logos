@@ -1,0 +1,13 @@
+// ADR 0020 §4.1: `measure sum(w)` over a column that is not the key is a
+// weight — Canon's `can_sample`, a draw by cumulative sum — so the weight is
+// an unsigned integer. A signed one is refused (`sample_weight`). Before, any
+// `sum(..)` counted as a seek measure: this declaration was read as SUM keys
+// over `w` and refused as "`measure sum(key)` (SUM keys) applies to a `value
+// unbounded` map only".
+package test;
+
+use logos.lcm.canon.container_item;
+
+container W { kind ordered_map; entry { key: u64, w: i64 } measure max(key); measure sum(w); }
+
+fn main() -> i32 { return 0i32; }

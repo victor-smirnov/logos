@@ -1,0 +1,36 @@
+// ADR 0048 R9.3 (B): `op <rel>.(<c1>, <c2>) eq = <fn> [exact];` — an operation keyed on a column pair,
+// fn(src, v1, v2) taking the values in declared order. The natspec carries the op's column as `c1+c2`.
+// The run is the oracle; the natspec line is asserted by tests/logos/source_agg_gate.sh.
+package test;
+use logos.std.wql.wql;
+use logos.mem.collections.vec;
+use logos.lang.result;
+
+pub struct Steps { pub n: i64 }
+pub trait StepSource { rel entry(key: i64, ts: i64); }
+pub fn steps_rows(s: &Steps) -> Vec<(i64, i64)> {
+    let mut out: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
+    let mut i: i64 = 0i64;
+    while i < s.n { out.push((i % 3i64, i)); i = i + 1i64; }
+    return out;
+}
+pub fn steps_at(s: &Steps, k: i64, t: i64) -> Vec<(i64, i64)> {
+    let mut out: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
+    if t >= 0i64 && t < s.n && t % 3i64 == k { out.push((k, t)); }
+    return out;
+}
+impl StepSource for Steps {
+    rel entry = steps_rows;
+    op entry.(key, ts) eq = steps_at exact;
+}
+
+pub deem keyed(c: &Steps) { from c r where r.key == 1 select r.ts }
+
+fn main() -> i32 {
+    let s: Steps = Steps { n: 9i64 };
+    let v: Vec<i64> = match keyed(&s) { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
+    if v.len() != 3 { return 2i32; }
+    if v.get(0) != 1i64 || v.get(1) != 4i64 || v.get(2) != 7i64 { return 3i32; }
+    if steps_at(&s, 1i64, 4i64).len() != 1 { return 4i32; }
+    return 0i32;
+}

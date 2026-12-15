@@ -1,0 +1,18 @@
+// A string literal may span lines: a newline is a character of it, and `\<newline>`
+// continues it past the next line's leading whitespace (rustc); an escaped backslash
+// before a newline is neither. Both forms were syntax errors. Stdout from rustc 1.98.1.
+package string_literal_multiline_and_continuation;
+use logos.std.fmt;
+fn main() {
+    let s = "multi\
+    line";
+    let t = "line1
+line2";
+    let u = "a\\
+b";
+    println!("{} {}", s, s.len());
+    println!("{} {}", t, t.len());
+    println!("{} {}", u, u.len());
+    let after = 7;
+    println!("{}", after);
+}

@@ -1,0 +1,99 @@
+// ADR 0020 §4: a Queue is not a rel but a pure delta source — a log of Z-set
+// batches, read as the change since a consumer's version (`Versioned`,
+// `Version = u64`). logos.lcm.canon.queue keeps the log in a persistent Z-set
+// (a `str -> i64` family).
+//
+// Expected by hand. Batches: 1 = {+(1,10), +(2,20)}, 2 = {-(1,10), +(3,30)x2},
+// 3 = {} (an empty batch moves the version), 4 = {+(1,10)}. Then
+//   since 0 = {(1,10):1, (2,20):1, (3,30):2}    (1,10): +1 -1 +1
+//   since 1 = {(3,30):2}                         (1,10) cancels
+//   since 2 = since 3 = {(1,10):1};  since 4 = {}
+// The log is in the store: a fork of the committed snapshot reopens it at
+// version 4, pushes batch 5 = {+(9,90)} there, and the parent stays at 4.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.lcm.canon.queue;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.mem.string;
+use logos.mem.collections.vec;
+use logos.mem.collections.zset;
+use logos.lang.option;
+use logos.lang.result;
+use logos.std.io;
+
+container ZRows { kind ordered_map; entry { key: str, val: i64 } measure max(key); }
+
+type Log = Queue<<typeof(ZRows) as CtrFamily>::Handle, (i64, i64)>;
+
+fn d(rows: &Vec<(i64, i64, i64)>) -> Delta<(i64, i64)> {
+    let mut z: Delta<(i64, i64)> = ZSet::<(i64, i64)>::new();
+    let mut i: usize = 0;
+    while i < rows.len() { z.insert((rows[i].0, rows[i].1), rows[i].2); i = i + 1; }
+    return z;
+}
+
+fn same(a: &Delta<(i64, i64)>, rows: &Vec<(i64, i64, i64)>) -> bool {
+    return a.eq_zset(&d(rows));
+}
+
+// The generic door a circuit reads its source through.
+fn since<S: Versioned>(s: &S, v: &S::Version) -> Delta<S::Row> { return s.delta_since(v); }
+
+fn run_all() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut q: Log = Queue::over(create_ctr::<typeof(ZRows)>(&s1, 1u64).unwrap());
+    if q.version() != 0u64 || !q.delta_since(0u64).is_empty() { return 1i32; }
+
+    let mut b1: Vec<(i64, i64, i64)> = Vec::new(); b1.push((1i64, 10i64, 1i64)); b1.push((2i64, 20i64, 1i64));
+    let mut b2: Vec<(i64, i64, i64)> = Vec::new(); b2.push((1i64, 10i64, -1i64)); b2.push((3i64, 30i64, 2i64));
+    let b3: Vec<(i64, i64, i64)> = Vec::new();
+    let mut b4: Vec<(i64, i64, i64)> = Vec::new(); b4.push((1i64, 10i64, 1i64));
+    if q.push_batch(&d(&b1)).unwrap() != 1u64 { return 2i32; }
+    if q.push_batch(&d(&b2)).unwrap() != 2u64 { return 3i32; }
+    if q.push_batch(&d(&b3)).unwrap() != 3u64 { return 4i32; }
+    if q.push_batch(&d(&b4)).unwrap() != 4u64 { return 5i32; }
+
+    let mut e0: Vec<(i64, i64, i64)> = Vec::new();
+    e0.push((1i64, 10i64, 1i64)); e0.push((2i64, 20i64, 1i64)); e0.push((3i64, 30i64, 2i64));
+    let mut e1: Vec<(i64, i64, i64)> = Vec::new(); e1.push((3i64, 30i64, 2i64));
+    let mut e2: Vec<(i64, i64, i64)> = Vec::new(); e2.push((1i64, 10i64, 1i64));
+    let e4: Vec<(i64, i64, i64)> = Vec::new();
+    if !same(&q.delta_since(0u64), &e0) { return 6i32; }
+    if !same(&q.delta_since(1u64), &e1) { return 7i32; }
+    if !same(&q.delta_since(2u64), &e2) { return 8i32; }
+    if !same(&q.delta_since(3u64), &e2) { return 9i32; }
+    if !same(&q.delta_since(4u64), &e4) { return 10i32; }
+    if !same(&since(&q, &1u64), &e1) || since(&q, &0u64).len() != 3 { return 11i32; }
+    println_string(&String::from("4 batches; since 0: 3 rows, since 1: 1, since 2: 1, since 4: 0"));
+
+    drop(q);
+    s1.commit().unwrap();
+    let v1: u64 = s1.snapshot_id();
+    let s2: Rc<dyn Snapshot> = match store_fork_from(&mut store, v1) { Option::Some(s) => s, Option::None => { return 12i32; } };
+    let mut q2: Log = Queue::over(open_ctr::<typeof(ZRows)>(&s2, 1u64).unwrap());
+    if q2.version() != 4u64 || !same(&q2.delta_since(1u64), &e1) { return 13i32; }
+    let mut b5: Vec<(i64, i64, i64)> = Vec::new(); b5.push((9i64, 90i64, 1i64));
+    if q2.push_batch(&d(&b5)).unwrap() != 5u64 { return 14i32; }
+    if !same(&q2.delta_since(4u64), &b5) { return 15i32; }
+    let p: Log = Queue::over(open_ctr::<typeof(ZRows)>(&s1, 1u64).unwrap());
+    if p.version() != 4u64 || !p.delta_since(4u64).is_empty() { return 16i32; }
+    println_string(&String::from("the fork pushed batch 5; the committed parent stays at 4"));
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 {
+        return 0i32;
+    }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL canon_queue_delta_source: diagnostic code ");
+    msg.push_i64(code as i64);
+    eprintln_string(&msg);
+    return 1i32;
+}

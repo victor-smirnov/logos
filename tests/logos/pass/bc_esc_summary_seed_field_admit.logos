@@ -52,6 +52,6 @@ pub fn outlives() -> &'static str {
 fn main() -> i32 {
     let q: i64 = 7i64;
     if *keep_param(&q) != 7i64 { return 1i32; }
-    if outlives().len() != 4i64 { return 2i32; }
+    if outlives().len() != 4 { return 2i32; }
     return 0i32;
 }

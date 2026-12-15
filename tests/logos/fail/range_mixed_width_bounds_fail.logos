@@ -1,0 +1,3 @@
+// A range's two bounds are one type: `0i64..n` with `n: i32` is rustc's E0308 (it was widened).
+package range_mixed_width_bounds_fail;
+fn main() -> i32 { let n: i32 = 4; let mut k: i32 = 0; for i in 0i64..n { k = k + 1; } return k; }

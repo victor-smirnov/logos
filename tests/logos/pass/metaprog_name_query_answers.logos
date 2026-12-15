@@ -1,0 +1,70 @@
+// Name-keyed host queries answer by path and spell types as written (metaprog
+// audit c3). An alias is found by `pkg::Ix` and `pkg.Ix` as well as bare `Ix`
+// (before: "" for both qualified keys); a `&'static str` const or field is
+// spelled as written, `&'static str` (before: `str`); a const is found by `pkg::NAME`; a
+// language type answers TYPE_DECL_BUILTIN and a stdlib struct TYPE_DECL_STRUCT.
+package metaprog_name_query_answers;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.anyval;
+use logos.mem.string;
+use logos.lang.str;
+extern fn printf(fmt: *const u8, ...) -> i32;
+
+pub struct Pt { pub x: i64, pub y: i64 }
+pub type Ix = i64;
+pub type Pair = (Ix, Pt);
+pub const CS: &'static str = "a";
+pub const CS2: &str = "b";
+pub const CP: Pt = Pt { x: 1, y: 2 };
+pub const CO: Option<Pt> = Option::None;
+// `Item` is declared here AND by the imported logos.std.compiler.metaprog: the
+// module's own declaration shadows it, as in Rust.
+pub struct Item { pub a: i64, pub b: i64, pub c: i64 }
+pub struct Holder { pub s: &'static str, pub p: Pt, pub o: Option<Pt> }
+
+fn show(em: &mut Emitter, tag: &str, v: &str) {
+    em.buf.push_str("    printf(\"");
+    em.buf.push_str(tag);
+    em.buf.push_str("=[");
+    em.buf.push_str(v);
+    em.buf.push_str("]\\n\".as_ptr());\n");
+}
+
+fn kind(em: &mut Emitter, tag: &str, k: i32) {
+    show(em, tag, if k == TYPE_DECL_BUILTIN { "builtin" } else if k == TYPE_DECL_STRUCT { "struct" }
+                  else if k == TYPE_DECL_ALIAS { "alias" } else { "other" });
+}
+
+#[metaprog_handler("nqa")]
+fn nqa_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder() == (0 as *mut u8) { return; }
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    em.buf.push_str("pub fn report() { unsafe {\n");
+    show(&mut em, "alias_bare", type_alias_target("Ix"));
+    show(&mut em, "alias_pkg", type_alias_target("metaprog_name_query_answers.Ix"));
+    show(&mut em, "alias_dot", type_alias_target("metaprog_name_query_answers.Ix"));
+    show(&mut em, "alias_pair", type_alias_target("Pair"));
+    show(&mut em, "not_alias", type_alias_target("Pt"));
+    show(&mut em, "vt_cs", value_type_name("CS"));
+    show(&mut em, "vt_cs2", value_type_name("CS2"));
+    show(&mut em, "vt_cp", value_type_name("metaprog_name_query_answers.CP"));
+    show(&mut em, "vt_co", value_type_name("CO"));
+    show(&mut em, "ft_s", field_type_name("Holder", "s"));
+    show(&mut em, "ft_p", field_type_name("metaprog_name_query_answers.Holder", "p"));
+    show(&mut em, "ft_o", field_type_name("Holder", "o"));
+    kind(&mut em, "k_i64", type_decl_kind("i64"));
+    kind(&mut em, "k_str", type_decl_kind("str"));
+    kind(&mut em, "k_string", type_decl_kind("String"));
+    kind(&mut em, "k_ix_dot", type_decl_kind("metaprog_name_query_answers.Ix"));
+    show(&mut em, "item_local", if struct_field_count("Item") == 3i64 { "3" } else { "other" });
+    em.buf.push_str("} }\n");
+    em.commit();
+    return;
+}
+
+#[nqa]
+pub struct Anchor { pub a: i64 }
+
+fn main() -> i32 { report(); return 0; }

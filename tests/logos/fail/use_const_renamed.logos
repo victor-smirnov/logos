@@ -1,0 +1,3 @@
+package use_const_renamed;
+use logos.mem.bt.storecfg.MEM_STORE_NODE as NODE;
+fn main() -> i32 { 0 }

@@ -10,9 +10,9 @@ use logos.lang.str;
 
 fn main() -> i32 {
     let x: [i64; 4] = [1i64, 2i64, 3i64, 4i64];
-    assert_eq!(x[0i64], 1i64);
-    assert_eq!(x[1i64], 2i64);
-    assert_eq!(x[2i64], 3i64);
-    assert_eq!(x[3i64], 4i64);
+    assert_eq!(x[0], 1i64);
+    assert_eq!(x[1], 2i64);
+    assert_eq!(x[2], 3i64);
+    assert_eq!(x[3], 4i64);
     return 0;
 }

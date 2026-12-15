@@ -1,0 +1,1 @@
+the signature of 'impl Fn' does not match the `Fn` bound of parameter 'F' (E0271)

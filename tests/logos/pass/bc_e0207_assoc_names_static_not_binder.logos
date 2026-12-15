@@ -10,9 +10,9 @@ impl<'zz> Tr for &S {
     type Item = &'static T3;
     fn go(self: Self) -> i64 { return 1i64; }
 }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let s = S { n: 41i64 };
     let r: &S = &s;
     printf("e0207a %d\n".as_ptr(), (r.go() + s.n) as i32);
     return 0i32;
-}
+} }

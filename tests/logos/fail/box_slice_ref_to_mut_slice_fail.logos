@@ -1,0 +1,4 @@
+// `let s: &mut [i64] = &v;` with `v: Box<[i64]>`: `&v` is `&Box<[i64]>`, no `&mut` deref coercion from it. rustc 1.98.1: E0308.
+package box_slice_ref_to_mut_slice_fail;
+use logos.mem.boxed;
+fn main() -> i32 { let v: Box<[i64]> = Box::new([1, 2, 3]); let s: &mut [i64] = &v; return s.len() as i32; }

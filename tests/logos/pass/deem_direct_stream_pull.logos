@@ -63,10 +63,10 @@ pub deem scan_all(m: &<typeof(Dsp) as CtrFamily>::Handle) {
 
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let snap: Arc<dyn Snapshot> = store_fork_arc(&mut store);
-    let mut c = create_ctr::<typeof(Dsp)>(&snap, 1u64);
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut c = create_ctr::<typeof(Dsp)>(&snap, 1u64).unwrap();
     let mut i: u64 = 0u64;
-    while i < N { c.insert(i * 3u64, i * 10u64); i = i + 1u64; }
+    while i < N { c.insert(i * 3u64, i * 10u64).unwrap(); i = i + 1u64; }
 
     // ── THE ORACLE: the container's OWN cursor, same predicate ──────────────
     let mut rows_o: u64 = 0u64;
@@ -88,7 +88,7 @@ fn main() -> i32 {
     let mut rows_d: u64 = 0u64;
     let mut ksum_d: u64 = 0u64;
     // ── THE TRAIT FACADE, EXECUTED ─────────────────────────────────────────
-    // `BatchStream<RowsBatch<E>>::next` is the surface a generic consumer sees,
+    // `BatchStream::next` is the surface a generic consumer sees,
     // and until this line the corpus exercised it NOWHERE at runtime: the door
     // census counts ten forward `impl BatchStream` blocks by reading the emitted
     // SOURCE, which is a claim that the impl exists, not that it works. So the
@@ -103,12 +103,12 @@ fn main() -> i32 {
     if ob0.is_none() { return 8i32; }
     {
         let b0 = ob0.unwrap();
-        if b0.len() == 0i64 { return 9i32; }
-        let mut j0: i64 = 0i64;
+        if b0.len() == 0 { return 9i32; }
+        let mut j0: usize = 0;
         while j0 < b0.len() {
             ksum_d = ksum_d + b0[j0].0;
             rows_d = rows_d + 1u64;
-            j0 = j0 + 1i64;
+            j0 = j0 + 1;
         }
     }
     pk = pk + 1u64;
@@ -116,11 +116,11 @@ fn main() -> i32 {
         let ob = ds.next_batch();
         if ob.is_none() { break; }
         let bb = ob.unwrap();
-        let mut j: i64 = 0i64;
+        let mut j: usize = 0;
         while j < bb.len() {
             ksum_d = ksum_d + bb[j].0;
             rows_d = rows_d + 1u64;
-            j = j + 1i64;
+            j = j + 1;
         }
         pk = pk + 1u64;
     }

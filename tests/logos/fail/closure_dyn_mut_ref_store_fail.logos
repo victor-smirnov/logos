@@ -1,0 +1,16 @@
+// `|| { o.push(q); }` with `q: &mut dyn Tr` into a captured `Vec<&mut dyn Tr>`. rustc 1.98.1: E0521 borrowed data escapes outside of closure.
+package closure_dyn_mut_ref_store_fail;
+use logos.std.fmt; use logos.mem.collections.vec;
+trait Tr { fn get(&self) -> i64; fn set(&mut self, v: i64); }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } fn set(&mut self, v: i64) { self.k = v; } }
+struct S<T: ?Sized> { a: i64, t: T }
+fn main() -> i32 {
+    let mut x1 = D { k: 40 };
+    let q: &mut dyn Tr = &mut x1;
+    let mut o: Vec<&mut dyn Tr> = Vec::new();
+    let mut c = || { o.push(q); };
+    c();
+    println!("{}", o.len());
+    return 0;
+}

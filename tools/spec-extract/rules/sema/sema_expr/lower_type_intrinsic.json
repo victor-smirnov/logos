@@ -100,8 +100,8 @@
     {
       "id": "intrinsic.type-of.type-struct",
       "domain": "intrinsic",
-      "title": "type_of constructs a Type reflection struct",
-      "statement": "`type_of::<T>()` requires exactly one type argument and yields a `Type` struct literal with fields {kind: u32 (from __type_kind_of__), name: &[u8] (from __type_name_of__), size: i64 (size_of T), align: i64 (align_of T), uid: u64 (type_uid of T)}. Each component is concretized at mono.",
+      "title": "type_of yields a view of T's type document",
+      "statement": "`type_of::<T>()` requires exactly one type argument and yields the `Type` value `__type_value_of__::<T>()`, a view of T's document (intrinsic.reflect.type-struct-shape); under a type parameter mono substitutes T, so each instance views its own document, the one `<type:T>` gives.",
       "evidence": [
         "src/compiler/sema_expr.cpp#L5142-L5183"
       ],
@@ -265,7 +265,7 @@
       "id": "intrinsic.generic-of.unapplied-ctor",
       "domain": "intrinsic",
       "title": "generic_of yields a handle for an unapplied generic constructor",
-      "statement": "`generic_of::<X>()` yields a Type-shaped value-handle for the unapplied generic constructor X (struct or enum) with kind=Generic, name=X, size=arity, and UID = FNV-1a of \"generic:X\".",
+      "statement": "`generic_of::<X>()` yields a Type value-handle for the unapplied generic constructor X (struct or enum): its document has kind=Generic, name=X, len=arity (`arity()`), and UID = FNV-1a of \"generic:X\".",
       "evidence": [
         "src/compiler/sema_expr.cpp#L5615-L5619"
       ],
@@ -345,8 +345,8 @@
     {
       "id": "intrinsic.reflect.typeinfo-rodata",
       "domain": "intrinsic",
-      "title": "reflect requests TypeInfo rodata",
-      "statement": "`reflect::<T>() -> WritStatic` is a compile-time request that registers T for reflection so a TypeInfo global is emitted; the expression resolves to the address of that emitted TypeInfo rodata.",
+      "title": "reflect's document carries fields and annotations",
+      "statement": "`reflect::<T>() -> WritStatic` resolves to the static image of T's type document (ADR 0060 D1). A struct's document carries key 8 `fields`, each `{ 0 name, 1 its type's uid }` (a reference by uid, never a nested document, so a type that contains itself has a finite document), and key 9 `annotations`, each a string-keyed map `{\"type\": path, <field>: value, ..}`. Every field type's document joins the run-time registry (logos.lang.rtti), transitively, so `type_by_uid` answers a field's type. A metaprogram's `type_doc(h)` builds the same keys (D2).",
       "evidence": [
         "src/compiler/sema_expr.cpp#L5781-L5784"
       ],

@@ -6,10 +6,10 @@
 package type_param_array_element_g2;
 struct Triple<T> { items: [T; 3] }
 impl<T: Copy> Triple<T> {
-    fn nth(self: &Triple<T>, i: i64) -> T { return (*self).items[i]; }
+    fn nth(self: &Triple<T>, i: usize) -> T { return (*self).items[i]; }
 }
 fn main() -> i32 {
     let t: Triple<i64> = Triple { items: [10i64, 20i64, 30i64] };
-    if t.nth(0i64) == 10i64 && t.nth(2i64) == 30i64 { return 0i32; }
+    if t.nth(0) == 10i64 && t.nth(2) == 30i64 { return 0i32; }
     return 1i32;
 }

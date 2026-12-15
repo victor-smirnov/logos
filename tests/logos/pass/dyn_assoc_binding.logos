@@ -1,0 +1,12 @@
+// `dyn P<Out = i64>`: a trait object binds its trait's associated types (Rust); `Self::Out` through it is the
+// binding, by `&dyn` and by `Box<dyn>`. rustc twin: exit 9.
+package dyn_assoc_binding;
+trait P { type Out; fn get(&self) -> Self::Out; }
+struct C { n: i64 }
+impl P for C { type Out = i64; fn get(&self) -> i64 { return self.n; } }
+fn one(p: &dyn P<Out = i64>) -> i64 { return p.get(); }
+fn main() -> i32 {
+    let c = C { n: 2 };
+    let b: Box<dyn P<Out = i64>> = Box::new(C { n: 7 });
+    return (one(&c) + b.get()) as i32;
+}

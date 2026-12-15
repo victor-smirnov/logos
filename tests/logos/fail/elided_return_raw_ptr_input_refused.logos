@@ -4,7 +4,7 @@ package elided_return_raw_ptr_input_refused;
 
 unsafe fn f(p: *const i32) -> &i32 { return &*p; }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let x: i32 = 0i32;
     return *f(&x as *const i32);
-}
+} }

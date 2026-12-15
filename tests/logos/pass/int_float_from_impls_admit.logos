@@ -1,0 +1,22 @@
+// Rust's lossless integer -> float `From` set (f32 from i8 / i16 / u8 / u16; f64 from i8 / i16 / i32 / u8 /
+// u16 / u32 / f32), through `T::from`, `.into()` and a `T: Into<f64>` bound: the spelling of an int-to-float
+// conversion once an `{integer}` no longer becomes a float (squeue int_literal_float_expectation_admitted,
+// closed). Rust twin (same lines) checked with rustc 1.98.1 --edition 2021.
+package int_float_from_impls_admit;
+use logos.std.fmt;
+fn widen<T: Into<f64>>(t: T) -> f64 { t.into() }
+fn main() -> i32 {
+    let a: i8 = -100;
+    let b: i16 = -30000;
+    let c: i32 = 2000000000;
+    let d: u8 = 200;
+    let e: u16 = 60000;
+    let f: u32 = 4000000000;
+    let g: f32 = 2.5;
+    println!("{} {} {} {} {} {} {}", f64::from(a), f64::from(b), f64::from(c), f64::from(d), f64::from(e), f64::from(f), f64::from(g));
+    println!("{} {} {} {}", f32::from(a), f32::from(b), f32::from(d), f32::from(e));
+    let h: f64 = c.into();
+    let k: f32 = e.into();
+    println!("{} {} {} {}", h, k, widen(f), widen(g));
+    return 0;
+}

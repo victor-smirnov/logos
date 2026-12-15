@@ -1,0 +1,8 @@
+// A qualified struct pattern names the package's struct, not the scrutinee's local homonym (rustc E0308).
+package qualified_struct_pattern_not_the_local_homonym;
+struct TypeId { lo: u64, hi: u64 }
+fn main() -> i32 {
+    let t = TypeId { lo: 1, hi: 2 };
+    match t { logos.lang.any.TypeId { lo, hi } => { if lo != 1 { return 1; } } }
+    0
+}

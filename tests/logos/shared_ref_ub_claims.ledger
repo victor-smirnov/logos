@@ -51,7 +51,7 @@
 exposure.confined-to-unsafe	d060c27b43734cb9
 exposure.no-stdlib-instance	8749498221e0b1ea
 guard.freeze-gated	a7869c0710d500bb
-history.deferred-bullet-was-false	4cfc2275410c4858
+history.deferred-bullet-was-false	ea4f1c78b7ad841c
 rule.derived-write-ub	e82f52fbdf310339
 rule.loaded-pointer-exception	851fcb9130810790
 rule.rustc-parity-not-divergence	d797bcdcf15304c9

@@ -1,0 +1,9 @@
+// A generic parameter instantiated at `&str` / `&[i64]` (`show::<&str>`) is a fat value, not a thin
+// pointer: binding it as one of the pointer-family parameters read its length half as an address
+// (SIGSEGV under ADR 0055 R5b step 2, where `&str` is a Ref). rustc 1.98.1: "[ab] [2]".
+package generic_fat_param_str;
+use logos.std.fmt;
+use logos.mem.string;
+fn show<T: Display>(t: T) -> String { return format!("[{}]", t); }
+fn len_of<T>(t: &[T]) -> usize { return t.len(); }
+fn main() { let a: [i64; 2] = [1, 2]; println!("{} [{}]", show("ab"), len_of(&a)); }

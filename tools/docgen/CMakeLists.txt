@@ -12,10 +12,7 @@ set(DOCGEN_OBJ ${CMAKE_CURRENT_BINARY_DIR}/docgen.o)
 set(DOCGEN_BIN ${CMAKE_BINARY_DIR}/bin/docgen)
 
 set(_link_archives
-    ${LOGOS_BUILD_LIB_DIR}/liblogos-lang.a
-    ${LOGOS_BUILD_LIB_DIR}/liblogos-mem.a
-    ${LOGOS_BUILD_LIB_DIR}/liblogos-lcm.a
-    ${LOGOS_BUILD_LIB_DIR}/liblogos-std.a
+    ${LOGOS_STDLIB_ARCHIVES}
     ${LOGOS_BUILD_LIB_DIR}/liblstdlib_fibers.a
     ${LOGOS_BUILD_LIB_DIR}/liblstdlib_rt.a)
 set(_extra_link_libs -lpthread -lm)
@@ -29,7 +26,7 @@ add_custom_command(
     OUTPUT ${DOCGEN_OBJ}
     COMMAND $<TARGET_FILE:logosc> ${DOCGEN_SRC} -o ${DOCGEN_OBJ}
     DEPENDS logosc ${DOCGEN_SRC}
-            stdlib_binary stdlib_uring logos_rt logos_fibers
+            stdlib_binary ${LOGOS_STDLIB_ARCHIVES} stdlib_uring logos_rt logos_fibers
     COMMENT "logosc: tools/docgen/docgen.logos"
 )
 

@@ -25,11 +25,11 @@ fn iterator_collect() {
     let arr: [i32; 5] = [0i32, 1i32, 2i32, 5i32, 9i32];
     unsafe {
         let v: Vec<i32> = iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&arr)).collect::<Vec<i32>>();
-        assert_eq!(v.len, 5i64);
-        let mut i: i32 = 0i32;
-        while (i as i64) < v.len {
-            assert_eq!(v.ptr[i as i64], arr[i]);
-            i = i + 1i32;
+        assert_eq!(v.len(), 5);
+        let mut i: usize = 0;
+        while i < v.len() {
+            assert_eq!(v[i], arr[i]);
+            i = i + 1;
         }
     }
 }
@@ -40,11 +40,11 @@ fn iterator_rev_collect() {
     let want: [i32; 5] = [9i32, 5i32, 2i32, 1i32, 0i32];
     unsafe {
         let v: Vec<i32> = iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&arr)).rev().collect::<Vec<i32>>();
-        assert_eq!(v.len, 5i64);
-        let mut i: i32 = 0i32;
-        while (i as i64) < v.len {
-            assert_eq!(v.ptr[i as i64], want[i]);
-            i = i + 1i32;
+        assert_eq!(v.len(), 5);
+        let mut i: usize = 0;
+        while i < v.len() {
+            assert_eq!(v[i], want[i]);
+            i = i + 1;
         }
     }
 }

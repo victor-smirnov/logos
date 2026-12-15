@@ -1,0 +1,13 @@
+// A generic caller of an impl that omits the trait's `where Self: 'a` must prove `B: 'a`.
+// rustc 1.98.1 --edition 2021: error[E0309].
+package trait_self_outlives_impl_omits_generic_caller_fail;
+use logos.std.fmt;
+static mut G: i64 = 7;
+static P: i64 = 5;
+fn g<'a>() -> &'a i64 { unsafe { &*(&raw const G) } }
+struct W<A> { a: A }
+struct S;
+trait Tk5 { fn lk<'a>(self) -> &'a i64 where Self: 'a; }
+impl<A> Tk5 for W<A> { fn lk<'a>(self) -> &'a i64 { g() } }
+fn go<'a, B>(w: W<B>) -> &'a i64 { w.lk() }
+fn main() { let p = 5i64; let r = go(W { a: &p }); println!("{}", *r); }

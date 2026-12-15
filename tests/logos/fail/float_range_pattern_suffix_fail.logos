@@ -1,0 +1,6 @@
+// A bound suffixed `f64` over an `f32` scrutinee (rustc E0308).
+package float_range_pattern_suffix_fail;
+fn main() -> i32 {
+    let x: f32 = 1.0;
+    return match x { 1.0f32..=2.0f64 => 1, _ => 0 };
+}

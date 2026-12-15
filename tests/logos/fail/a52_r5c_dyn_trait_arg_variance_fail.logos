@@ -1,0 +1,8 @@
+// ADR 0052 R5c, the neighbour for a user trait: `Box<dyn Get<&'a i64>>` is not a `Box<dyn Get<&'static i64>>`
+// (a trait object is invariant in its trait's arguments); rustc 1.98.1 refuses the twin ("lifetime may not live
+// long enough"). Admitted before R5c: the TraitObject variance arm compared the object's region only.
+package a52_r5c_dyn_trait_arg_variance_fail;
+use logos.mem.boxed;
+trait Get<T> { fn get(&self) -> T; }
+fn widen<'a>(b: Box<dyn Get<&'a i64> + 'a>) -> Box<dyn Get<&'static i64> + 'a> { return b; }
+fn main() -> i32 { return 0; }

@@ -1,0 +1,13 @@
+// ADR 0048 R11.2 — `statistics (c1, …, cD);` is a container clause: the compiler checks only its shape
+// and carries it as the spec segment `|statistics=pos,val`; Canon reads it and judges its columns
+// against the family's rel (the vector's `row(pos, val)`, the ordered map's `entry(key, val)`, R12) (an unknown segment refuses the whole spec, so this
+// compiling is the read). The family's surface is memoria_vector_statistics's.
+package test;
+
+use logos.lcm.canon.container_item;
+
+container V { kind vector; entry { val: u64 } statistics (pos, val); }
+container M { kind ordered_map; entry { key: i64, val: u32 } measure max(key); statistics (key, val); }
+container K { kind ordered_map; entry { key: u64, val: () } measure max(key); statistics (key); }
+
+fn main() -> i32 { return 0i32; }

@@ -33,7 +33,7 @@ fn test_rposition_first_hit() {
     unsafe {
         // Last 3 is at index 4.
         match iter_rposition::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&v)), eq_3) {
-            Option::Some(i) => { assert_eq!(i, 4i64); }
+            Option::Some(i) => { assert_eq!(i, 4); }
             Option::None    => { assert_eq!(true, false); }
         }
     }
@@ -62,7 +62,7 @@ fn test_rposition_index_zero() {
     unsafe {
         // 5 is at index 0 — rposition walks back, finds it last.
         match iter_rposition::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&v)), eq_5) {
-            Option::Some(i) => { assert_eq!(i, 0i64); }
+            Option::Some(i) => { assert_eq!(i, 0); }
             Option::None    => { assert_eq!(true, false); }
         }
     }
@@ -75,7 +75,7 @@ fn test_rposition_even() {
     unsafe {
         // Last even is 6 at index 4.
         match iter_rposition::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&v)), is_even) {
-            Option::Some(i) => { assert_eq!(i, 4i64); }
+            Option::Some(i) => { assert_eq!(i, 4); }
             Option::None    => { assert_eq!(true, false); }
         }
     }
@@ -86,7 +86,7 @@ fn test_rposition_empty() {
     let v: [i32; 1] = [0i32];
     unsafe {
         // Empty slice via take(0).
-        let empty_it = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&v)), 0i64, 0i32);
+        let empty_it = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&v)), 0, 0i32);
         match iter_rposition::<TakeIter<CopiedIter<SliceIter<i32>, i32>, i32>, i32>(empty_it, eq_3) {
             Option::Some(_) => { assert_eq!(true, false); }
             Option::None    => { }

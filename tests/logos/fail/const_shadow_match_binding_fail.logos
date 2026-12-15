@@ -1,0 +1,5 @@
+// A `ref` / `mut` / `@` binding named like a const: rustc E0530 "match
+// bindings cannot shadow constants". `mut ZERO => ZERO` returned garbage.
+package const_shadow_match_binding_fail;
+const ZERO: i32 = 0;
+fn main() -> i32 { match 5 { mut ZERO => ZERO, } }

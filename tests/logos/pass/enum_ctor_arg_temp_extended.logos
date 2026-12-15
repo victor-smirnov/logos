@@ -1,0 +1,23 @@
+// A tuple-variant constructor's argument is an extending position, as a tuple struct's (Rust 1.79):
+// `let o = Some(&mk());` keeps the temporary to the end of the block. The borrow checker ended the
+// extension at the variant literal ("temporary value dropped while borrowed"); a droppable temporary
+// drops at the block's end. rustc 1.98.1 --edition 2021: prints `5 5 10 in 7 end`, `drop 7`.
+package enum_ctor_arg_temp_extended;
+use logos.std.fmt;
+pub struct D { k: i64 }
+impl Drop for D { fn drop(&mut self) { println!("drop {}", self.k); } }
+pub enum E<T> { A(T) }
+fn mk() -> i64 { return 5; }
+fn main() -> i32 {
+    let s = 5i64;
+    let o = Some(&mk());
+    let e = E::A(&mk());
+    let w: Option<&&i64> = Some(&&s);
+    let q = Some((&mk(), Some(&&mk())));
+    let d = Some(&D { k: 7 });
+    let u1 = *o.unwrap();
+    let u2 = match e { E::A(r) => *r };
+    let u3 = **w.unwrap() + *q.unwrap().0;
+    println!("{} {} {} in {} end", u1, u2, u3, d.unwrap().k);
+    return 0;
+}

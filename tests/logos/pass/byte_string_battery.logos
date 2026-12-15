@@ -1,0 +1,49 @@
+// Byte strings as Rust has them, stdout compared with rustc 1.98.1 --edition 2021 (identical): `b"…"` is
+// `&'static [u8; N]` at every position, a pattern over `&[u8]` and `&[u8; N]` (literal and const).
+package byte_string_battery;
+use logos.mem.string;
+use logos.mem.collections.vec;
+use logos.std.fmt;
+const CB: &[u8] = b"cfg";
+const CA: &[u8; 3] = b"abc";
+const CV: [u8; 2] = *b"zz";
+static SB: &[u8] = b"static";
+struct H { name: &'static [u8], tag: u8 }
+fn first(s: &[u8]) -> u8 { if s.len() == 0 { 0 } else { s[0] } }
+fn ret() -> &'static [u8] { b"ret" }
+fn ret_arr() -> &'static [u8; 2] { b"ra" }
+fn id<T>(x: T) -> T { x }
+fn kind(s: &[u8]) -> i32 { match s { b"" => 0, b"a" => 1, b"ab" => 2, CB => 3, _ => 9 } }
+fn karr(s: &[u8; 2]) -> i32 { match s { b"ab" => 1, b"zz" => 2, _ => 0 } }
+fn main() {
+    let a = b"hello";
+    println!("{}", a.len());
+    println!("{}", b"xyz"[1]);
+    println!("{}", first(b"q"));
+    println!("{}", first(b""));
+    let s: &[u8] = b"slice";
+    println!("{}", s.len());
+    let t = id(b"ab");
+    println!("{}", t.len());
+    println!("{}", ret().len() + ret_arr().len());
+    let mut sum: u32 = 0;
+    for c in b"abc" { sum += *c as u32; }
+    println!("{}", sum);
+    for &c in b"AB".iter() { sum += c as u32; }
+    println!("{}", sum);
+    println!("{}", b"ab" == b"ab");
+    println!("{}", b"ab" == b"ac");
+    let h = H { name: b"nm", tag: 1 };
+    println!("{} {}", h.name.len(), h.tag);
+    println!("{} {} {} {}", CB.len(), CA[2], CV[1], SB.len());
+    println!("{} {} {} {} {} {}", kind(b""), kind(b"a"), kind(b"ab"), kind(b"cfg"), kind(b"abc"), kind(&CV));
+    println!("{} {} {}", karr(b"ab"), karr(&CV), karr(b"xx"));
+    let arr: [u8; 3] = *b"\x01\n\\";
+    println!("{} {} {}", arr[0], arr[1], arr[2]);
+    let r = br"a\n";
+    println!("{}", r.len());
+    let m = match &arr { b"\x01\n\\" => 7, _ => 8 };
+    println!("{}", m);
+    let v: Vec<u8> = b"vec".to_vec();
+    println!("{}", v.len());
+}

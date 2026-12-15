@@ -7,7 +7,7 @@
 //   on the indexed result.
 // Tests overloaded indexing where the indexed object is stored in a struct field
 //   (`f.foo[1]`), then calling a by-value-`self` trait method on the result.
-package overloaded_index_in_field_b159;
+package overloaded_index_in_field_b159; use logos.lang.ops;
 
 struct Foo { x: i64, y: i64 }
 struct Bar { foo: Foo }

@@ -5,15 +5,14 @@ trait Rem { fn rem(self: Self, rhs: Self) -> Self; }
 struct Modular { val: i32, modulus: i32, }
 
 impl Rem for Modular {
-    type Output = Modular;
     fn rem(self: Modular, rhs: Modular) -> Modular {
         return Modular { val: self.val % rhs.val, modulus: self.modulus };
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: Modular = Modular { val: 142, modulus: 100 };
     let b: Modular = Modular { val: 100, modulus: 100 };
     let c: Modular = a % b;  // 142 % 100 = 42
     return c.val;
-}
+} }

@@ -1,0 +1,23 @@
+// ADR 0056 R2c: `#[cfg]` and `#[cfg_attr(p, global_allocator)]` decide which static is the global
+// allocator, as rustc's (the cfg'd-out one is not; the cfg_attr one is). Expected stdout is rustc 1.98.1's.
+package alloc_global_allocator_cfg;
+use logos.lang.alloc;
+use logos.std.alloc;
+use logos.std.fmt;
+static mut N: usize = 0;
+struct C;
+unsafe impl GlobalAlloc for C {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 { unsafe { N += 1; System.alloc(l) } }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { unsafe { System.dealloc(p, l) } }
+}
+#[cfg(any())]
+#[global_allocator]
+static OFF: C = C;
+#[cfg_attr(all(), global_allocator)]
+static ON: C = C;
+fn main() {
+    let n = unsafe { N };
+    let b = Box::new(5i64);
+    let v: Vec<i64> = vec![1, 2, 3];
+    println!("{} {} {}", *b, v.len(), unsafe { N } - n);
+}

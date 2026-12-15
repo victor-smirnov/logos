@@ -32,7 +32,7 @@ package logos.std.wql.optimize;
 
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
-use logos.std.wql.ir;
+use logos.mem.writ.el_ir;
 use logos.std.wql.el;      // OP_* operator ids
 use logos.lang.str;        // str_eq (identity-projection name match, Phase 3)
 
@@ -80,7 +80,7 @@ pub fn sexpr_const(e: SExpr) -> ConstVal {
             // `i8` overflow in Rust, and a fold in i64/f64 would both lose the
             // type and answer 200. Only bare literals — `{integer}`/`{float}`,
             // i64/f64 in a pure-literal expression — are folded.
-            if l.suffix().len() > 0i64 { return const_none(); }
+            if l.suffix().len() > 0 { return const_none(); }
             if v.is_float() { return const_float(v.as_f64()); }
             if v.is_int()   { return const_int(v.as_i64()); }
             return const_none();
@@ -378,7 +378,7 @@ pub fn simplify_sexpr(e: SExpr, h: &Writ) -> WRef<SExpr> {
             na.set_len(n);
             let mut k: i64 = 0i64;
             while k < n {
-                na.set_arg(k, unsafe { WAny::ref_to(w[k] as *const u8) });
+                na.set_arg(k, unsafe { WAny::ref_to(w[k as usize] as *const u8) });
                 k = k + 1i64;
             }
             let nt: STuple = h.make::<STuple>();
@@ -394,6 +394,7 @@ pub fn simplify_sexpr(e: SExpr, h: &Writ) -> WRef<SExpr> {
         SExpr::Comp(cp) => { return WRef::<SExpr>::from_any(cp.as_ref()); }
         // `x as T` is not folded (a constant conversion is the host's to do).
         SExpr::Cast(c)  => { return WRef::<SExpr>::from_any(c.as_ref()); }
+        SExpr::Index(ix) => { return WRef::<SExpr>::from_any(ix.as_ref()); }
     }
 }
 
@@ -457,8 +458,8 @@ pub fn split_and_terms(e_ref: WRef<SExpr>, tl: &mut TermList) {
 // The static IR never carries dotted idents — the extension is inert there).
 pub fn name_refs(name: &str, new_var: &str) -> bool {
     if str_eq(name, new_var) { return true; }
-    let nl: i64 = new_var.len();
-    if name.len() > nl && str_byte_at(name, nl) == 46u8 && str_starts_with(name, new_var) {
+    let nl: usize = new_var.len();
+    if name.len() > nl && str_byte_at(name, nl as i64) == 46u8 && str_starts_with(name, new_var) {
         return true;
     }
     return false;
@@ -484,6 +485,7 @@ pub fn refs_mask(e: SExpr, new_var: &str) -> i32 {
         SExpr::Bin(b)  => { return refs_mask(b.lhs_expr(), new_var) | refs_mask(b.rhs_expr(), new_var); }
         SExpr::Un(u)   => { return refs_mask(u.arg_expr(), new_var); }
         SExpr::Cast(c) => { return refs_mask(c.arg_expr(), new_var); }
+        SExpr::Index(ix) => { return refs_mask(ix.base_expr(), new_var) | refs_mask(ix.index_expr(), new_var); }
         SExpr::Cond(c) => {
             return refs_mask(c.cond_expr(), new_var)
                  | refs_mask(c.then_expr(), new_var)

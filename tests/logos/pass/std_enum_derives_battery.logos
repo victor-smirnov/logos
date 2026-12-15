@@ -1,0 +1,34 @@
+// Rust's derives on three std enums, every trait (squeue std_enum_derives_missing):
+// FpCategory PartialEq, Eq, Debug (and f64/f32 `classify`, the method that answers
+// one); io::ErrorKind PartialEq, Eq, Ord, PartialOrd, Hash, Debug (order and hash
+// by declaration order: a HashMap key); Infallible PartialEq (through
+// Result<_, Infallible>). The expected output is rustc 1.98.1's for the twin with
+// std's DefaultHasher (only hash equality is printed).
+package std_enum_derives_battery;
+use logos.std.io.error;
+use logos.lang.num.float;
+use logos.lang.marker;
+use logos.lang.hash;
+use logos.std.fmt;
+use logos.mem.collections.hashmap;
+
+fn h<T: Hash>(x: &T) -> u64 { let mut s: FxHasher = fx_hasher_new(); x.hash(&mut s); return s.finish(); }
+fn ok(v: i64) -> Result<i64, Infallible> { return Result::Ok(v); }
+
+fn main() -> i32 {
+    let fp: FpCategory = (1.0f64).classify();
+    println!("{:?} {:?} {}", fp, (0.0f64).classify(), fp == FpCategory::Normal);
+    println!("{} {}", FpCategory::Nan == FpCategory::Nan, FpCategory::Nan != FpCategory::Zero);
+    let a: ErrorKind = ErrorKind::NotFound;
+    let b: ErrorKind = ErrorKind::Other;
+    println!("{:?} {:?} {} {}", a, b, a == ErrorKind::NotFound, a != b);
+    println!("{:?} {:?} {}", a.cmp(&b), b.cmp(&a), a < b);
+    println!("{} {}", h(&a) == h(&ErrorKind::NotFound), h(&a) == h(&b));
+    let mut m: HashMap<ErrorKind, i64> = HashMap::new();
+    m.insert(ErrorKind::TimedOut, 1i64);
+    m.insert(ErrorKind::TimedOut, 2i64);
+    m.insert(ErrorKind::BrokenPipe, 3i64);
+    println!("{} {:?}", m.len(), m.get(&ErrorKind::TimedOut));
+    println!("{}", ok(5i64) == ok(5i64));
+    return 0;
+}

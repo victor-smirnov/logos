@@ -71,6 +71,7 @@ use lforge.builder;
 use lforge.external_build;
 use lforge.cmd;
 use lforge.doc;
+use lforge.jobserver;
 
 extern fn malloc(size: i64) -> *mut u8;
 extern fn free(ptr: *mut u8);
@@ -128,13 +129,17 @@ fn select_profile() -> &'static str {
 fn main() -> i32 {
     unsafe {
         let cmd: &str = positional(0 as i32);
-    if cmd.len() == 0 as i64 {
+    if cmd.len() == 0 {
         println_str(2, "usage: lforge <build|run|update|clean|test|install|doc> [--release] [target] [-- args...]");
         return 2;
     }
 
     if str_eq_local(cmd, "clean") {
         return cmd_clean();
+    }
+
+    if str_eq_local(cmd, "jobserver") {
+        return cmd_jobserver();
     }
 
     if str_eq_local(cmd, "version") {
@@ -161,7 +166,7 @@ fn main() -> i32 {
         // Optional positional: target name to build (with transitive deps).
         let target_arg: &str = positional(1 as i32);
         let mut sel: i64 = 0 as i64 - 1 as i64;
-        if target_arg.len() > 0 as i64 {
+        if target_arg.len() > 0 {
             sel = find_target_index(&m.targets, target_arg);
             if sel < 0 as i64 {
                 print_str(2, "lforge: unknown target '");
@@ -199,18 +204,18 @@ fn main() -> i32 {
     if str_eq_local(cmd, "run") {
         // Optional positional: bin target to run.
         let target_arg: &str = positional(1 as i32);
-        let mut run_args: Vec<String> = vec_new::<String>();
+        let mut run_args: Vec<String> = Vec::<String>::new();
         let rap: *mut Vec<String> = (&mut run_args) as *mut Vec<String>;
         let pn: i32 = positional_count();
         let mut start_k: i32 = 1;
         let mut sel_target: &str = "";
-        if target_arg.len() > 0 as i64 {
+        if target_arg.len() > 0 {
             // Treat first positional after `run` as a target name only if
             // it matches an existing bin target; otherwise it's a run arg.
             let idx: i64 = find_target_index(&m.targets, target_arg);
             if idx >= 0 as i64 {
                 let tp: *const Vec<Target> = (&m.targets) as *const Vec<Target>;
-                let t: *const Target = (*tp).at_const(idx);
+                let t: *const Target = (*tp).at_const(idx as usize);
                 match (*t).kind {
                     TargetKind::Bin => { sel_target = target_arg; start_k = 2; }
                     TargetKind::Lib => {

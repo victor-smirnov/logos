@@ -1,0 +1,1 @@
+private_bounds_warns.logos:8:1: warning [function g]: trait `Pt` is more private than the item `g`: function `g` is reachable at visibility `pub`, but trait `Pt` is only usable at visibility `pub(self)` (private_bounds)

@@ -27,15 +27,15 @@ fn main() -> i32 {
 
     // BorrowedBuf — basic capacity / filled / remaining accounting.
     let mut buf: [u8; 16] = [0u8; 16];
-    let mut bb: BorrowedBuf = unsafe { borrowed_buf_new(&mut buf[0i64] as *mut u8, 16i64) };
-    if bb.capacity() != 16i64 { return fail(10); }
-    if bb.filled() != 0i64 { return fail(11); }
-    if bb.remaining() != 16i64 { return fail(12); }
-    unsafe { bb.advance(5i64); }
-    if bb.filled() != 5i64 { return fail(13); }
-    if bb.remaining() != 11i64 { return fail(14); }
+    let mut bb: BorrowedBuf = unsafe { borrowed_buf_new(&mut buf[0] as *mut u8, 16) };
+    if bb.capacity() != 16 { return fail(10); }
+    if bb.filled() != 0 { return fail(11); }
+    if bb.remaining() != 16 { return fail(12); }
+    unsafe { bb.advance(5); }
+    if bb.filled() != 5 { return fail(13); }
+    if bb.remaining() != 11 { return fail(14); }
     bb.clear();
-    if bb.filled() != 0i64 { return fail(15); }
+    if bb.filled() != 0 { return fail(15); }
 
     return 0;
 }

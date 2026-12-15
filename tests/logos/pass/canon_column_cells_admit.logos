@@ -1,0 +1,64 @@
+// The admit twin of canon_value_layout_fail / canon_multimap_column_layout_fail: each column
+// position holds the cell types it has a layout for, and a cell reads back as its declared type.
+// `char` and `bool` cells were written but not read back: a key cell read `as char` / `as bool`
+// (E0604, and `as bool` is no Rust cast) and a char value or vector element `as char`, all in
+// generated code. One rule (cell_to_value_expr) converts every cell now (Rust: BTreeMap<bool, _>
+// and BTreeMap<char, _> hold such keys).
+// Expected by hand: every check holds -> exit 0; each check has its own code (1..12).
+package test;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.lang.result;
+use logos.lang.option;
+
+container VC { kind ordered_map; entry { key: i64, val: char } measure max(key); }
+container VB { kind ordered_map; entry { key: i64, val: bool } measure max(key); }
+container VU { kind ordered_map; entry { key: i64, val: i16 } measure max(key); }
+container VS { kind ordered_map; entry { key: i64, val: () } measure max(key); }
+container KB { kind ordered_map; entry { key: bool, val: u64 } measure max(key); }
+container KC { kind ordered_map; entry { key: char, val: u64 } measure max(key); }
+container EC { kind vector; entry { elem: char } measure count; }
+pub container GM<K, V> { kind ordered_map; entry { key: K, val: V } measure max(key); }
+
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let mut vc = create_ctr::<typeof(VC)>(&s1, 2u64).unwrap();
+    vc.insert(1i64, 'λ').unwrap();
+    vc.insert(2i64, 'z').unwrap();
+    if vc.find(1i64) != Option::Some('λ') { return 1i32; }
+    if vc.find(2i64) != Option::Some('z') { return 2i32; }
+    let mut vb = create_ctr::<typeof(VB)>(&s1, 3u64).unwrap();
+    vb.insert(1i64, true).unwrap();
+    vb.insert(2i64, false).unwrap();
+    if vb.find(1i64) != Option::Some(true) || vb.find(2i64) != Option::Some(false) { return 3i32; }
+    let mut vu = create_ctr::<typeof(VU)>(&s1, 4u64).unwrap();
+    vu.insert(1i64, -300i16).unwrap();
+    if vu.find(1i64) != Option::Some(-300i16) { return 4i32; }
+    let mut vs = create_ctr::<typeof(VS)>(&s1, 5u64).unwrap();
+    vs.insert(9i64, ()).unwrap();
+    if vs.size() != 1u64 { return 5i32; }
+    let mut kb = create_ctr::<typeof(KB)>(&s1, 6u64).unwrap();
+    kb.insert(true, 10u64).unwrap();
+    kb.insert(false, 20u64).unwrap();
+    if kb.find(true) != Option::Some(10u64) || kb.find(false) != Option::Some(20u64) { return 6i32; }
+    if kb.size() != 2u64 { return 7i32; }
+    let mut kc = create_ctr::<typeof(KC)>(&s1, 7u64).unwrap();
+    kc.insert('b', 2u64).unwrap();
+    kc.insert('λ', 3u64).unwrap();
+    kc.insert('a', 1u64).unwrap();
+    if kc.find('λ') != Option::Some(3u64) { return 8i32; }
+    if kc.size() != 3u64 { return 9i32; }
+    let mut ec = create_ctr::<typeof(EC)>(&s1, 8u64).unwrap();
+    ec.append('x').unwrap();
+    ec.append('λ').unwrap();
+    if ec.get(1u64) != 'λ' || ec.get(0u64) != 'x' { return 10i32; }
+    let mut gm = create_ctr::<typeof(GM::<i64, char>)>(&s1, 9u64).unwrap();
+    gm.insert(-1i64, 'q').unwrap();
+    if gm.find(-1i64) != Option::Some('q') { return 11i32; }
+    if gm.size() != 1u64 { return 12i32; }
+    return 0i32;
+}

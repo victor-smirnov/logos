@@ -1,0 +1,16 @@
+// A str range index checks its char boundaries: in-bounds slices of multi-byte
+// text work, and `&s[0..2]` splitting `é` panics (rustc: "byte index 2 is not a char
+// boundary"; Logos's panic aborts, exit 134). It returned invalid UTF-8. Stdout
+// from rustc 1.98.1.
+package str_range_index_char_boundary;
+use logos.std.fmt;
+use logos.mem.string;
+fn main() {
+    let s: &str = "héllo wörld";
+    println!("[{}] [{}] [{}] [{}] [{}]", &s[0..1], &s[1..3], &s[3..], &s[..6], &s[..]);
+    let t = String::from("añb");
+    println!("[{}] {}", &t[1..3], t[3..].len());
+    println!("{}", s.is_char_boundary(2));
+    let bad = &s[0..2];
+    println!("unreachable {}", bad);
+}

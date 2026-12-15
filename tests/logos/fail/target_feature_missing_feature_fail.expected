@@ -1,0 +1,1 @@
+call to function `both` with `#[target_feature]` is unsafe and requires unsafe block (E0133)

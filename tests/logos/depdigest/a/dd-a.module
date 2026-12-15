@@ -1,0 +1,6 @@
+module dd-a
+id dd_a_fixture
+version 0.1
+root tests/logos/depdigest/a/
+depends logos-lang
+depends logos-std

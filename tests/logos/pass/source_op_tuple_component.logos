@@ -1,0 +1,43 @@
+// ADR 0048 R19 (OQ57): an access operation may key on a component `c.N` of a tuple column `c`,
+// `op <rel>.<c>.<N> <cmp> = <fn> [exact];`, carried as the text `key.0` (as an R18 estimate column).
+// A component the rel lacks is refused at collect, so compiling is that check; the run is the
+// query's oracle; the natspec line `{key.0 eq …|key.0 ge …|key.0 le …}` is asserted by
+// tests/logos/source_agg_gate.sh.
+package test;
+use logos.std.wql.wql;
+use logos.mem.collections.vec;
+use logos.lang.result;
+
+pub struct Steps { pub n: i64 }
+pub trait StepSource { rel entry(key: (i64, i64), ts: i64); }
+pub fn steps_rows(s: &Steps) -> Vec<((i64, i64), i64)> {
+    let mut out: Vec<((i64, i64), i64)> = Vec::<((i64, i64), i64)>::new();
+    let mut i: i64 = 0i64;
+    while i < s.n { out.push(((i % 3i64, i % 2i64), i)); i = i + 1i64; }
+    return out;
+}
+pub fn steps_at(s: &Steps, a: i64) -> Vec<((i64, i64), i64)> {
+    let mut out: Vec<((i64, i64), i64)> = Vec::<((i64, i64), i64)>::new();
+    let mut i: i64 = 0i64;
+    while i < s.n { if i % 3i64 == a { out.push(((a, i % 2i64), i)); } i = i + 1i64; }
+    return out;
+}
+pub fn steps_from(s: &Steps, a: i64) -> Vec<((i64, i64), i64)> { return steps_rows(s); }
+pub fn steps_upto(s: &Steps, a: i64) -> Vec<((i64, i64), i64)> { return steps_rows(s); }
+impl StepSource for Steps {
+    rel entry = steps_rows;
+    op entry.key.0 eq = steps_at exact;
+    op entry.key.0 ge = steps_from;
+    op entry.key.0 le = steps_upto;
+}
+
+pub deem keyed(c: &Steps) { from c r where r.key.0 == 1 select r.ts }
+
+fn main() -> i32 {
+    let s: Steps = Steps { n: 9i64 };
+    let v: Vec<i64> = match keyed(&s) { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
+    if v.len() != 3 { return 2i32; }
+    if v.get(0) != 1i64 || v.get(1) != 4i64 || v.get(2) != 7i64 { return 3i32; }
+    if steps_at(&s, 2i64).len() != 3 { return 4i32; }
+    return 0i32;
+}

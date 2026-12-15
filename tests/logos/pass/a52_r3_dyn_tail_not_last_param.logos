@@ -1,0 +1,17 @@
+// ADR 0052 R3 (W4): the unsized parameter of `S<T: ?Sized, U>` is not the last type argument; the
+// vtable is the one of the argument the unsize changes. Expected output: rustc 1.98.1 --edition 2024 on the twin.
+package a52_r3_dyn_tail_not_last_param;
+use logos.std.fmt; use logos.mem.boxed;
+trait Tr { fn get(&self) -> i64; }
+struct A { n: i64 }
+impl Tr for A { fn get(&self) -> i64 { return self.n; } }
+struct S<T: ?Sized, U> { u: U, t: T }
+fn main() {
+    let sa = S { u: 9u64, t: A { n: 5 } };
+    let p = &sa as *const S<A, u64> as *const S<dyn Tr, u64>;
+    unsafe { println!("{} {}", (*p).t.get(), (*p).u); }
+    let r: &S<dyn Tr, u64> = &sa;
+    println!("{} {}", r.t.get(), r.u);
+    let b: Box<S<dyn Tr, u8>> = Box::new(S { u: 3u8, t: A { n: 7 } });
+    println!("{} {}", b.t.get(), b.u);
+}

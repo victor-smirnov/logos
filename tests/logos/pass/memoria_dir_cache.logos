@@ -1,0 +1,105 @@
+// memoria_dir_cache — the snapshot's one-entry directory cache (root_of_mut
+// hit skips the privatizing walk, set_root of the same cell skips the
+// repoint) is EXACT:
+//   * writes alternating between two containers, through root splits,
+//     land in the right container (the cache switches owner every insert);
+//   * remove_ctr of a container a live handle holds is refused (InUse),
+//     of an unknown id too (NotFound); once the handle drops it removes;
+//   * a container removed and created again under the same id starts empty;
+//   * the committed parent and a fresh child see the right contents.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.mem.collections.vec;
+use logos.lang.option;
+use logos.mem.bt.resolution;   // CtrError
+use logos.lang.result;
+use logos.std.io;
+use logos.std.fmt;
+
+container Ledger {
+    kind ordered_map;
+    entry { key: u64, val: u64 }
+    measure max(key);
+}
+
+const N: u64 = 20000u64;
+
+fn ms_of(s: &Rc<dyn Snapshot>) -> &MemorySnapshot {
+    return memory_snapshot_of(&**s);
+}
+
+// remove_ctr refuses a held container and an unknown id.
+fn remove_held() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let s: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    {
+        let mut h = create_ctr::<typeof(Ledger)>(&s, 7u64).unwrap();
+        h.insert(1u64, 1u64).unwrap();
+        match ms_of(&s).remove_ctr(7u64) {
+            Result::Err(CtrError::InUse) => {}
+            _ => { return 50i32; }
+        }
+        h.insert(2u64, 2u64).unwrap();
+        if h.size() != 2u64 { return 51i32; }
+    }
+    if ms_of(&s).remove_ctr(7u64).is_err() { return 52i32; }
+    match ms_of(&s).remove_ctr(7u64) {
+        Result::Err(CtrError::NotFound) => {}
+        _ => { return 53i32; }
+    }
+    return 0i32;
+}
+
+fn run_all() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let s: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let mut a = create_ctr::<typeof(Ledger)>(&s, 1u64).unwrap();
+    let mut b = create_ctr::<typeof(Ledger)>(&s, 2u64).unwrap();
+    let mut k: u64 = 0u64;
+    while k < N {
+        a.insert((k * 7919u64) % N, k).unwrap();
+        b.insert((k * 104729u64) % N, k + 1000000u64).unwrap();
+        k = k + 1u64;
+    }
+    if a.size() != N || b.size() != N { return 10i32; }
+    k = 0u64;
+    while k < N {
+        match a.find((k * 7919u64) % N) { Option::Some(v) => { if v != k { return 11i32; } } Option::None => { return 12i32; } }
+        match b.find((k * 104729u64) % N) { Option::Some(v) => { if v != k + 1000000u64 { return 13i32; } } Option::None => { return 14i32; } }
+        k = k + 1u64;
+    }
+    println!("alternating writes: {} and {}", a.size(), b.size());
+
+    drop(a);
+    ms_of(&s).remove_ctr(1u64).unwrap();
+    let mut a2 = create_ctr::<typeof(Ledger)>(&s, 1u64).unwrap();
+    if a2.size() != 0u64 { return 20i32; }
+    a2.insert(5u64, 50u64).unwrap();
+    b.insert(N, 1u64).unwrap();
+    if a2.size() != 1u64 || b.size() != N + 1u64 { return 21i32; }
+    println!("removed and created again: {}", a2.size());
+
+    s.commit().unwrap();
+    let c: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let mut cb = open_ctr::<typeof(Ledger)>(&c, 2u64).unwrap();
+    cb.insert(N + 1u64, 2u64).unwrap();
+    if cb.size() != N + 2u64 { return 30i32; }
+    if b.size() != N + 1u64 { return 31i32; }
+    println!("child writes, parent keeps: {} and {}", cb.size(), b.size());
+
+    let r: i32 = remove_held();
+    if r != 0i32 { return r; }
+    println!("a held container is not removed");
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let r: i32 = run_all();
+    if r != 0i32 { println!("FAIL memoria_dir_cache: diagnostic code {}", r); return 1i32; }
+    return 0i32;
+}

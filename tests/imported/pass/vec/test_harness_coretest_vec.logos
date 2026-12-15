@@ -1,7 +1,7 @@
 // Imported from rust-lang/rust@4b0c9d76ae7d387229caea55cfa73c280b08b8a7:
 //   library/alloctests/tests/vec.rs (subset).
 //
-// Ported (the Vec surface Logos provides — stdlib/mem/collections/vec):
+// Ported (the Vec surface Logos provides — stdlib/mem/core/collections/vec):
 //   - test_push      — push grows the vec; elements read back in order.
 //   - test_index     — element access (`v.get(i)`; Logos has no `v[i]` on Vec).
 //   - pop / is_empty / length — drain order + emptiness.
@@ -35,14 +35,14 @@ use logos.mem.collections.vec;
 #[test]
 fn test_push() {
     unsafe {
-        let mut v: Vec<i32> = vec_new::<i32>();
+        let mut v: Vec<i32> = Vec::<i32>::new();
         v.push(1i32);
-        assert!(v.length() == 1i64);
-        assert!(v.get(0i64) == 1i32);
+        assert!(v.length() == 1);
+        assert!(v.get(0) == 1i32);
         v.push(2i32);
         v.push(3i32);
-        assert!(v.length() == 3i64);
-        assert!(v.get(0i64) == 1i32 && v.get(1i64) == 2i32 && v.get(2i64) == 3i32);
+        assert!(v.length() == 3);
+        assert!(v.get(0) == 1i32 && v.get(1) == 2i32 && v.get(2) == 3i32);
     }
 }
 
@@ -50,9 +50,9 @@ fn test_push() {
 #[test]
 fn test_index() {
     unsafe {
-        let mut v: Vec<i32> = vec_new::<i32>();
+        let mut v: Vec<i32> = Vec::<i32>::new();
         v.push(1i32); v.push(2i32); v.push(3i32);
-        assert!(v.get(1i64) == 2i32);
+        assert!(v.get(1) == 2i32);
     }
 }
 
@@ -60,7 +60,7 @@ fn test_index() {
 #[test]
 fn test_pop_is_empty() {
     unsafe {
-        let mut v: Vec<i32> = vec_new::<i32>();
+        let mut v: Vec<i32> = Vec::<i32>::new();
         assert!(v.is_empty());
         v.push(10i32); v.push(20i32);
         assert!(!v.is_empty());
@@ -75,13 +75,13 @@ fn test_pop_is_empty() {
 #[test]
 fn test_remove() {
     unsafe {
-        let mut v: Vec<i32> = vec_new::<i32>();
+        let mut v: Vec<i32> = Vec::<i32>::new();
         v.push(1i32); v.push(2i32); v.push(3i32); v.push(4i32); v.push(5i32);
-        let mid: i32 = v.remove(2i64);   // removes 3
+        let mid: i32 = v.remove(2);   // removes 3
         assert!(mid == 3i32);
-        assert!(v.length() == 4i64);
-        assert!(v.get(0i64) == 1i32 && v.get(1i64) == 2i32 &&
-                v.get(2i64) == 4i32 && v.get(3i64) == 5i32);
+        assert!(v.length() == 4);
+        assert!(v.get(0) == 1i32 && v.get(1) == 2i32 &&
+                v.get(2) == 4i32 && v.get(3) == 5i32);
     }
 }
 
@@ -89,11 +89,11 @@ fn test_remove() {
 #[test]
 fn test_set() {
     unsafe {
-        let mut v: Vec<i32> = vec_new::<i32>();
+        let mut v: Vec<i32> = Vec::<i32>::new();
         v.push(7i32); v.push(8i32);
-        v.set(1i64, 99i32);
-        assert!(v.get(1i64) == 99i32);
-        assert!(v.get(0i64) == 7i32);
+        v.set(1, 99i32);
+        assert!(v.get(1) == 99i32);
+        assert!(v.get(0) == 7i32);
     }
 }
 
@@ -101,11 +101,11 @@ fn test_set() {
 #[test]
 fn test_iter_and_contains() {
     unsafe {
-        let mut v: Vec<i32> = vec_new::<i32>();
+        let mut v: Vec<i32> = Vec::<i32>::new();
         v.push(1i32); v.push(2i32); v.push(4i32); v.push(5i32);
         // `iter()` yields `&i32`; sum by value via `Sum<&i32> for i32`.
         assert!(v.iter().sum::<i32>() == 12i32);
-        assert!(vec_contains::<i32>(&v, &4i32));
-        assert!(!vec_contains::<i32>(&v, &3i32));
+        assert!(v.contains(&4i32));
+        assert!(!v.contains(&3i32));
     }
 }

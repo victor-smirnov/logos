@@ -1,0 +1,12 @@
+// The block-local twin of deem_item_dropped_attr_refused: `#[no_mangle]` on a `deem` in a fn body is refused,
+// not accepted and dropped.
+package test;
+use logos.std.wql.wql;
+use logos.mem.collections.vec;
+struct Sale { pub amt: i64 }
+fn count(ss: &[Sale]) -> usize {
+    #[no_mangle]
+    deem big(ss: &[Sale]) { from ss s where s.amt > 5 select s.amt }
+    return big(ss).unwrap().len();
+}
+fn main() -> i32 { return 0i32; }

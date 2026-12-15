@@ -32,11 +32,11 @@ pub struct Point { pub x: i32, pub y: i32, }
 
 // Pick the wider of two integer Types — used by F2's fold.
 fn wider(a: Type, b: Type) -> Type {
-    if b.size > a.size { return b; }
+    if b.size() > a.size() { return b; }
     return a;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
 
     // ── F1. type_of as a value, kind predicates as methods ──────────
     let ti  = type_of::<i32>();
@@ -48,11 +48,11 @@ unsafe fn main() -> i32 {
     if !tf.is_float()    { return 12; }
     if !tb.is_bool()     { return 13; }
     if !tps.is_struct()  { return 14; }
-    if ti.size  != 4     { return 15; }
-    if tf.size  != 8     { return 16; }
-    if ti.uid == (0 as u64) { return 17; }
+    if ti.size()  != 4     { return 15; }
+    if tf.size()  != 8     { return 16; }
+    if ti.uid() == 0u128 { return 17; }
     // Distinct types have distinct UIDs.
-    if ti.uid == tf.uid  { return 18; }
+    if ti.uid() == tf.uid()  { return 18; }
 
     // ── F2. type-pack algorithms ────────────────────────────────────
     // <i32, i64, u8, u32, bool>: 4 integers, 1 bool; total scalar
@@ -66,23 +66,23 @@ unsafe fn main() -> i32 {
 
     let widest: Type = fold_to_type::<i32, i64, u8, u32>(type_of::<u8>(), wider);
     if !widest.is_integer() { return 23; }
-    if widest.size != 8     { return 24; }
-    if widest.uid != type_of::<i64>().uid { return 25; }
+    if widest.size() != 8     { return 24; }
+    if widest.uid() != type_of::<i64>().uid() { return 25; }
 
     // ── F3. generic_of + apply_generic ────────────────────────────
     let g_pair = generic_of::<Pair>();
-    if g_pair.kind != (37 as u32)   { return 31; }   // Kind::Generic
-    if g_pair.size != (2 as i64)    { return 32; }   // arity
+    if g_pair.kind() != (37 as u32)   { return 31; }   // Kind::Generic
+    if g_pair.arity() != (2 as i64)   { return 32; }   // arity
     let applied: Type = apply_generic(g_pair, [type_of::<i64>(), type_of::<bool>()]);
     let direct:  Type = type_of::<Pair<i64, bool>>();
-    if applied.uid != direct.uid    { return 33; }   // structural identity
+    if applied.uid() != direct.uid()    { return 33; }   // structural identity
 
     // ── F4. embed types as Writ values ────────────────────────────
     let cfg: WritStatic = @{
         "tag":   "type-registry-v0",
         "kinds": [<type:i32>, <type:f64>, <type:bool>, <type:Point>],
     };
-    let v: WView2 = wview2_from_ptr(cfg.ptr);
+    let v: WView2 = wview2_from_ptr(cfg.as_ptr());
     let arr: WAny = v.map_get(v.root(), "kinds");
     if arr.is_null() { return 41; }
     let n: u64 = v.array_len(arr);
@@ -104,7 +104,7 @@ unsafe fn main() -> i32 {
         // identity that survives the @{ } → packed Writ → view round
         // trip. (Strict UID-equality with `type_of::<T>()` is deferred
         // until canonicalisation between the two producers is unified.)
-        if t.uid == (0 as u64) { return 60 + (idx as i32); }
+        if t.uid() == 0u128 { return 60 + (idx as i32); }
         idx = idx + 1;
     }
 
@@ -113,7 +113,7 @@ unsafe fn main() -> i32 {
     if struct_count != 1 { return 53; }
 
     return 0;
-}
+} }
 
 // Helper projections passed to the type-pack algorithms.
-fn type_size(t: Type) -> i64 { return t.size; }
+fn type_size(t: Type) -> i64 { return t.size(); }

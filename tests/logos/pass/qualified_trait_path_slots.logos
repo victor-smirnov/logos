@@ -1,0 +1,36 @@
+// A TRAIT SLOT TAKES A PACKAGE-QUALIFIED PATH (ADR 0030 Q1).
+//
+// `logos.lang.clone.Clone` in an impl header, a bound, a `where` bound and a
+// supertrait list; `qualified_trait_path_slots.U` in `dyn`, `impl Trait`;
+// `qualified_trait_path_slots.S` as an impl target. Each slot took a single
+// identifier: the path was a syntax error (the target parsed, and its first
+// segment was taken for the type). rustc, `std::clone::Clone` / `crate::Tr`
+// / `crate::S` in the same slots: exit 0.
+package qualified_trait_path_slots;
+
+struct W { v: i64 }
+impl logos.lang.clone.Clone for W { fn clone(&self) -> W { return W { v: self.v + 1 }; } }
+
+trait Tr: logos.lang.clone.Clone { fn g(&self) -> i64; }
+struct S { v: i64 }
+impl Clone for S { fn clone(&self) -> S { return S { v: self.v * 2 }; } }
+impl Tr for qualified_trait_path_slots.S { fn g(&self) -> i64 { return self.v; } }
+trait U { fn u(&self) -> i64; }
+impl U for S { fn u(&self) -> i64 { return self.v + 100; } }
+
+fn dup<T: logos.lang.clone.Clone>(t: &T) -> T { return t.clone(); }
+fn dup_where<T>(t: &T) -> T where T: logos.lang.clone.Clone { return t.clone(); }
+fn via_dyn(d: &dyn qualified_trait_path_slots.U) -> i64 { return d.u(); }
+fn make() -> impl qualified_trait_path_slots.U { return S { v: 9 }; }
+
+fn main() -> i64 {
+    let w = W { v: 1 };
+    if dup(&w).v != 2 { return 10; }
+    if dup_where(&w).v != 2 { return 11; }
+    let s = S { v: 3 };
+    if s.g() != 3 { return 12; }
+    if via_dyn(&s) != 103 { return 13; }
+    if s.clone().g() != 6 { return 14; }
+    if make().u() != 109 { return 15; }
+    return 0;
+}

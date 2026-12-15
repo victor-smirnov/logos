@@ -40,7 +40,7 @@ unsafe fn inorder(root: *mut Node) {
     inorder((*root).right);
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut root: *mut Node = 0 as *mut Node;
     root = insert(root, 5);
     root = insert(root, 3);
@@ -49,4 +49,4 @@ unsafe fn main() -> i32 {
     root = insert(root, 4);
     inorder(root);
     return 0;
-}
+} }

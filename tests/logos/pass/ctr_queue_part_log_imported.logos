@@ -1,0 +1,53 @@
+// ADR 0020 §5: a part named across a module boundary. `part log ZLog;` names
+// ctr_mod's map through `use ctr_mod;` — sema resolves the name as it resolves
+// `typeof(C)` (this package, then an import) to `ctr_mod::ZLog`, and Canon
+// judges ZLog over the facts of ctr_mod's declaration.
+//
+// Expected by hand: batch 1 = {+(1,10), +(2,20)}, batch 2 = {-(1,10)}; since 0
+// = {(2,20)}; Events' format is ZLog's.
+package test;
+
+use ctr_mod;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.lcm.canon.queue;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.lang.rc;
+use logos.lang.result;
+use logos.lang.slice;
+use logos.mem.string;
+use logos.mem.collections.vec;
+use logos.mem.collections.zset;
+use logos.std.io;
+
+container Events { kind queue; entry { id: u64, amt: i64 } part log ZLog; }
+
+fn d(rows: &Vec<(u64, i64, i64)>) -> Delta<(u64, i64)> {
+    let mut z: Delta<(u64, i64)> = ZSet::<(u64, i64)>::new();
+    let mut i: usize = 0;
+    while i < rows.len() { z.insert((rows[i].0, rows[i].1), rows[i].2); i = i + 1; }
+    return z;
+}
+
+fn run_all() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut ev = create_ctr::<Events>(&s1, 1u64).unwrap();
+    let mut b1: Vec<(u64, i64, i64)> = Vec::new(); b1.push((1u64, 10i64, 1i64)); b1.push((2u64, 20i64, 1i64));
+    let mut b2: Vec<(u64, i64, i64)> = Vec::new(); b2.push((1u64, 10i64, -1i64));
+    if ev.push_batch(&d(&b1)).unwrap() != 1u64 { return 2i32; }
+    if ev.push_batch(&d(&b2)).unwrap() != 2u64 { return 3i32; }
+    let mut e0: Vec<(u64, i64, i64)> = Vec::new(); e0.push((2u64, 20i64, 1i64));
+    if !ev.delta_since(0u64).eq_zset(&d(&e0)) { return 4i32; }
+    if <Events as CtrFamily>::format_hash() != <typeof(ZLog) as CtrFamily>::format_hash() { return 5i32; }
+    println_string(&String::from("Events at 2 over ctr_mod's ZLog: since 0 = {(2,20)}; one format"));
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let rc: i32 = run_all();
+    if rc != 0i32 { eprintln_string(&String::from("FAIL ctr_queue_part_log_imported")); return 1i32; }
+    return 0i32;
+}

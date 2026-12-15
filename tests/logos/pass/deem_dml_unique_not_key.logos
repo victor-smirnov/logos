@@ -1,0 +1,75 @@
+// deem_dml_unique_not_key — ADR 0059 U3: a statement's write semantics are the
+// DML trait its target implements, and its columns' roles are the source's
+// declarations. A hand-written map whose unique column is `id` (not `key`)
+// implements DmlMap: an insert writes by key and refuses a present key, an
+// update and a delete name rows by `id`. Before U3 the statement read the
+// column names and took the target for a multimap (DmlBag): a type error in
+// the generated code.
+package test;
+use logos.std.wql.wql;
+use logos.std.wql.dml;
+use logos.mem.collections.vec;
+use logos.mem.string;
+use logos.lang.result;
+use logos.lang.option;
+use logos.mem.bt.resolution;
+use logos.std.io;
+use logos.std.fmt;
+
+pub trait RegSource { rel entry(id: i64, val: i64); }
+struct Reg { pub rows: Vec<(i64, i64)> }
+pub fn reg_rows(r: &Reg) -> Vec<(i64, i64)> {
+    let mut out: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
+    let mut i: usize = 0;
+    while i < r.rows.len() { out.push(r.rows.get(i)); i = i + 1; }
+    return out;
+}
+impl RegSource for Reg {
+    rel entry = reg_rows;
+    unique entry = id;
+}
+fn find(r: &Reg, k: i64) -> i64 {
+    let mut i: usize = 0;
+    while i < r.rows.len() { if r.rows.get(i).0 == k { return i as i64; } i = i + 1; }
+    return -1i64;
+}
+impl DmlMap<i64, i64> for Reg {
+    fn dml_has(self: &Self, k: &i64) -> bool { return find(self, *k) >= 0i64; }
+    fn dml_fits(self: &Self, k: &i64, v: &i64) -> bool { return true; }
+    fn dml_put(self: &mut Self, k: &i64, v: &i64) -> Result<(), StoreError> {
+        let i: i64 = find(self, *k);
+        if i >= 0i64 { self.rows.set(i as usize, (*k, *v)); } else { self.rows.push((*k, *v)); }
+        return Result::Ok(());
+    }
+    fn dml_del(self: &mut Self, k: &i64) -> Result<bool, StoreError> {
+        let i: i64 = find(self, *k);
+        if i < 0i64 { return Result::Ok(false); }
+        self.rows.remove(i as usize);
+        return Result::Ok(true);
+    }
+    fn dml_put_run(self: &mut Self, rows: &Vec<(i64, i64)>, ord: &Vec<usize>) -> Result<bool, StoreError> { return Result::Ok(false); }
+}
+pub struct A { pub k: i64, pub v: i64 }
+pub deem fill(r: &mut Reg, src: &[A]) { insert into r from src a select (a.k, a.v) }
+pub deem bump(r: &mut Reg, lo: i64) { update r e set val = e.val + 1 where e.id > lo }
+pub deem drop_id(r: &mut Reg, k: i64) { delete from r e where e.id == k }
+
+fn show(r: &Reg) {
+    let mut s: String = String::from("rows");
+    let mut i: usize = 0;
+    while i < r.rows.len() { s.push_str(" "); s.push_i64(r.rows.get(i).0); s.push_str(":"); s.push_i64(r.rows.get(i).1); i = i + 1; }
+    println!("{}", s);
+}
+fn n(x: Result<u64, DmlError>) -> i64 { return match x { Result::Ok(c) => c as i64, Result::Err(_) => -1i64 }; }
+
+fn main() -> i32 {
+    let mut r: Reg = Reg { rows: Vec::new() };
+    let mut s: Vec<A> = Vec::new();
+    s.push(A { k: 1, v: 10 }); s.push(A { k: 2, v: 20 });
+    println!("fill {}", n(fill(&mut r, s.as_slice())));
+    println!("refill {}", n(fill(&mut r, s.as_slice())));
+    println!("bump {}", n(bump(&mut r, 1i64)));
+    println!("drop {}", n(drop_id(&mut r, 1i64)));
+    show(&r);
+    return 0i32;
+}

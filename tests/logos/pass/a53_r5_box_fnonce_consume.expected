@@ -1,0 +1,10 @@
+exit: 0
+stdout:
+drop 3
+a 3
+drop 4
+b 4
+c 10
+d 6
+e 3
+end

@@ -1,0 +1,14 @@
+// A method of `impl Tm for &mut [i64]` on a `&[i64]` receiver (the probe took it, the impls sharing one key).
+// rustc 1.98.1, the same program: E0599.
+package impl_mut_ref_slice_method_on_ref_slice_fail;
+
+trait Tr { fn g(&self) -> i64; }
+impl<'a> Tr for &'a [i64] { fn g(&self) -> i64 { return 1; } }
+trait Tm { fn m(&self) -> i64; }
+impl<'a> Tm for &'a mut [i64] { fn m(&self) -> i64 { return 2; } }
+fn via<T: Tr>(t: &T) -> i64 { return t.g(); }
+
+fn main() -> i32 {
+    let mut a: [i64; 1] = [1];
+    let b: &[i64] = &a; return b.m() as i32;
+}

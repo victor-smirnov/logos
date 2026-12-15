@@ -1,0 +1,131 @@
+// logos.mem.bt.resolution — what the caller does about a failed Memoria write
+// (ADR 0042 §1). Every write error answers it as a field: the severity is a
+// property of what happened, not of the error's kind.
+package logos.mem.bt.resolution;
+
+/// The caller's way forward after a failed write.
+pub enum Resolution {
+    /// Nothing was written. The container and the snapshot are as they were;
+    /// the operation may be retried with other data.
+    Retry,
+    /// The container holds part of the operation. The snapshot is sound. The
+    /// client reverts this container's updates in the snapshot, or rolls back
+    /// the snapshot.
+    RevertContainer,
+    /// A structure of the snapshot itself is not sound. The snapshot is
+    /// rollback-only; the client must roll it back.
+    RollbackSnapshot,
+}
+
+impl Resolution {
+    /// 0, 1, 2 in order of severity.
+    pub fn code(self: &Resolution) -> u32 {
+        match self {
+            Resolution::Retry => { return 0u32; }
+            Resolution::RevertContainer => { return 1u32; }
+            Resolution::RollbackSnapshot => { return 2u32; }
+        }
+    }
+    pub fn name(self: &Resolution) -> &'static str {
+        match self {
+            Resolution::Retry => { return "retry"; }
+            Resolution::RevertContainer => { return "revert container"; }
+            Resolution::RollbackSnapshot => { return "rollback snapshot"; }
+        }
+    }
+}
+
+/// Why a container could not be made, opened or removed. Nothing was
+/// written, so the container and the snapshot are as they were (Retry).
+pub enum CtrError {
+    /// The snapshot belongs to another memory model than the family's store
+    /// profile.
+    WrongModel,
+    /// `open` or `remove_ctr` of an id the snapshot's directory does not hold.
+    NotFound,
+    /// `create` of an id the snapshot's directory already holds.
+    Exists,
+    /// `remove_ctr` of a container a live handle still uses.
+    InUse,
+    /// `create` or `remove_ctr` in a snapshot that takes no writes.
+    ReadOnly,
+    /// `create` or `remove_ctr` in a rollback-only snapshot: drop it.
+    RollbackOnly,
+    /// `open` of a container written in another family's format: its root's
+    /// schema document is not this family's (ADR 0020 §7).
+    WrongFormat,
+}
+
+impl CtrError {
+    pub fn resolution(self: &CtrError) -> Resolution {
+        match self { CtrError::RollbackOnly => { return Resolution::RollbackSnapshot; } _ => { return Resolution::Retry; } }
+    }
+    pub fn name(self: &CtrError) -> &'static str {
+        match self {
+            CtrError::WrongModel => { return "wrong memory model"; }
+            CtrError::NotFound => { return "no such container"; }
+            CtrError::Exists => { return "container exists"; }
+            CtrError::InUse => { return "container in use"; }
+            CtrError::ReadOnly => { return "snapshot is read-only"; }
+            CtrError::RollbackOnly => { return "snapshot is rollback-only"; }
+            CtrError::WrongFormat => { return "container written in another format"; }
+        }
+    }
+}
+
+/// What refused a container write.
+pub enum StoreErrorKind {
+    /// The snapshot takes no writes: it is committed (or dropped).
+    ReadOnly,
+    /// The snapshot is rollback-only (ADR 0042 §3): drop it.
+    RollbackOnly,
+    /// The key has another (tag, meta) than a DView map's first insert fixed.
+    KeyType,
+    /// The value has another (tag, meta) than a DView map's first insert fixed.
+    ValueType,
+    /// The entry is over the container's frame limit (`frame_limit()`).
+    FrameLimit,
+    /// A key search disagrees with the container's contents: its keys are out
+    /// of order (a broken data invariant, ADR 0042 §0; `check` names it).
+    KeyOrder,
+}
+
+/// The error of a container write (ADR 0042 Q2): what refused it and what the
+/// caller does about it.
+pub struct StoreError {
+    pub kind: StoreErrorKind,
+    pub resolution: Resolution,
+}
+
+impl StoreError {
+    /// A refusal found before anything was written.
+    pub static fn refused(kind: StoreErrorKind) -> StoreError {
+        return StoreError { kind: kind, resolution: Resolution::Retry };
+    }
+    /// The snapshot is rollback-only.
+    pub static fn rollback_only() -> StoreError {
+        return StoreError { kind: StoreErrorKind::RollbackOnly, resolution: Resolution::RollbackSnapshot };
+    }
+    pub fn resolution(self: &StoreError) -> Resolution {
+        match self.resolution {
+            Resolution::Retry => { return Resolution::Retry; }
+            Resolution::RevertContainer => { return Resolution::RevertContainer; }
+            Resolution::RollbackSnapshot => { return Resolution::RollbackSnapshot; }
+        }
+    }
+    pub fn name(self: &StoreError) -> &'static str {
+        match self.kind {
+            StoreErrorKind::ReadOnly => { return "snapshot is read-only"; }
+            StoreErrorKind::RollbackOnly => { return "snapshot is rollback-only"; }
+            StoreErrorKind::KeyType => { return "key type"; }
+            StoreErrorKind::ValueType => { return "value type"; }
+            StoreErrorKind::FrameLimit => { return "over the frame limit"; }
+            StoreErrorKind::KeyOrder => { return "keys out of order"; }
+        }
+    }
+}
+
+/// A container lifecycle operation refused by the store's write check.
+pub fn ctr_write_refused(e: StoreError) -> CtrError {
+    match e.kind { StoreErrorKind::RollbackOnly => { return CtrError::RollbackOnly; } _ => { return CtrError::ReadOnly; } }
+}

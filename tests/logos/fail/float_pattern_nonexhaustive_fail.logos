@@ -1,0 +1,6 @@
+// A float scrutinee is never covered by literals / ranges alone (rustc E0004: `_` not covered, NaN included).
+package float_pattern_nonexhaustive_fail;
+fn main() -> i32 {
+    let x: f64 = 1.0;
+    return match x { ..=0.0 => 1, 0.0.. => 2 };
+}

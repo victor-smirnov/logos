@@ -15,19 +15,19 @@ use logos.mem.collections.vec;
 // this family is the EXACT set of destructor lines — "it stopped crashing" is not it.
 struct Inner { pub n: i64, pub v: Vec<i64> }
 impl Drop for Inner { fn drop(self: &mut Inner) { println!("DROP n={}", self.n); } }
-fn mk(n: i64) -> Inner { let mut v: Vec<i64> = vec_new::<i64>(); v.push(n); return Inner { n: n, v: v }; }
+fn mk(n: i64) -> Inner { let mut v: Vec<i64> = Vec::<i64>::new(); v.push(n); return Inner { n: n, v: v }; }
 
 fn keep(x: &Inner) -> bool { return x.n == 2i64; }
 
 fn main() -> i32 {
-    let mut s: Vec<Inner> = vec_new::<Inner>();
+    let mut s: Vec<Inner> = Vec::<Inner>::new();
     s.push(mk(1i64)); s.push(mk(2i64)); s.push(mk(3i64));
     let mut it: VecIntoIter<Inner> = s.into_iter();
     let m: Option<Inner> = it.find::<fn(&Inner)->bool>(keep);
     println!("-- found");
     match m { Option::Some(x) => { println!("got={}", x.n); } Option::None => { println!("none"); } }
     println!("-- drain rest");
-    let c: i64 = it.count();
+    let c: usize = it.count();
     println!("rest={}", c);
     println!("-- end");
     return 0i32;

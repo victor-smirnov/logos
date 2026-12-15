@@ -1,0 +1,9 @@
+package assert_eq_arg_error_keeps_own_line_fail;
+// An error inside an ARGUMENT of `assert_eq!` keeps the argument's own line:
+// the call opens on line 7, the undefined name is on line 8.
+use logos.std.fmt;
+fn main() {
+    let a: i64 = 1i64;
+    assert_eq!(a,
+               no_such_value);
+}

@@ -46,9 +46,9 @@ fn main() -> i32 {
 
     // Joined totals {55, 69, 75} → desc order [75, 69, 55] → limit 2.
     let t: Vec<i64> = top2(&emps[..], &depts[..], &regs[..]).unwrap();
-    if t.len() != 2i64      { return 1i32; }
-    if t.get(0i64) != 75i64 { return 2i32; }
-    if t.get(1i64) != 69i64 { return 3i32; }
+    if t.len() != 2      { return 1i32; }
+    if t.get(0) != 75i64 { return 2i32; }
+    if t.get(1) != 69i64 { return 3i32; }
 
     // first + asc order → 55.
     let m: Option<i64> = least(&emps[..], &depts[..], &regs[..]).unwrap();

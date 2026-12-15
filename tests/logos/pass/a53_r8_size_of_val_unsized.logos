@@ -1,0 +1,47 @@
+// ADR 0053 R8 N1: `size_of_val` / `align_of_val` take `T: ?Sized` and read an unsized value's metadata:
+// a closure behind `Box<dyn Fn>` (the vtable's size and align), a slice and a `str` (length times the
+// element), a custom DST (its sized prefix, then its tail, rounded to the whole's alignment); a sized `T`
+// is its layout. `&*b` over a `Box<[T]>` is a `&[T]`, and `Box::new([..])` at a `Box<[T]>` slot builds its
+// literal at `T`. A field read through a custom-DST reference needs `unsafe` in Logos (docs/spec/divergences.md).
+// rustc 1.98.1 --edition 2024 prints the .expected stdout (the Rust twin is this text without the package and use lines).
+package a53_r8_size_of_val_unsized;
+use logos.std.fmt; use logos.lang.mem; use logos.mem.collections.vec;
+trait Tr { fn v(&self) -> i64; }
+impl Tr for i64 { fn v(&self) -> i64 { *self } }
+impl Tr for u8 { fn v(&self) -> i64 { *self as i64 } }
+struct H<T: ?Sized> { a: i64, t: T }
+struct W<T: ?Sized> { a: u8, t: T }
+fn dyn_size(f: &dyn Fn(i64) -> i64) -> usize { size_of_val(f) }
+fn main() {
+    let k: i64 = 3;
+    let m: i32 = 4;
+    let b: Box<dyn Fn(i64) -> i64> = Box::new(move |x: i64| -> i64 { x + k });
+    let z: Box<dyn Fn(i64) -> i64> = Box::new(|x: i64| -> i64 { x });
+    let w: Box<dyn Fn(i64) -> i64> = Box::new(move |x: i64| -> i64 { x + k + m as i64 });
+    println!("dyn {} {} {}", size_of_val(&*b), size_of_val(&*z), size_of_val(&*w));
+    println!("dyn align {} {} {}", align_of_val(&*b), align_of_val(&*z), align_of_val(&*w));
+    println!("dyn arg {} {}", dyn_size(&*b), b(1) + z(2) + w(0));
+    let a: [i64; 4] = [1, 2, 3, 4];
+    let s: &[i64] = &a[1..];
+    let e: &[u8] = &[];
+    println!("slice {} {} {}", size_of_val(s), size_of_val(e), align_of_val(s));
+    let t: &str = "hello";
+    println!("str {} {}", size_of_val(t), align_of_val(t));
+    let bs: Box<[i32]> = Box::new([1, 2, 3]);
+    let rs: &[i32] = &*bs;
+    let cs: Box<[i64]> = Box::new([4, 5, 6]);
+    println!("box slice {} {} {} {}", size_of_val(&*bs), size_of_val(rs), size_of_val(&*cs), cs[2] + rs[0] as i64);
+    println!("sized {} {} {}", size_of_val(&k), size_of_val(&m), align_of_val(&m));
+    let v: Vec<u8> = Vec::new();
+    println!("vec {}", size_of_val(&v));
+    let h = H { a: 1, t: [5i64, 6] };
+    let hr = &h as &H<[i64]>;
+    let g = H { a: 1, t: [7u8, 8, 9] };
+    let gr = &g as &H<[u8]>;
+    println!("dst slice {} {} {} {}", size_of_val(hr), size_of_val(gr), align_of_val(gr), unsafe { hr.t[1] });
+    let q = W { a: 2u8, t: 9i64 };
+    let qr = &q as &W<dyn Tr>;
+    let p = W { a: 2u8, t: 9u8 };
+    let pr = &p as &W<dyn Tr>;
+    println!("dst dyn {} {} {} {} {}", size_of_val(qr), align_of_val(qr), size_of_val(pr), align_of_val(pr), qr.t.v() + pr.t.v());
+}

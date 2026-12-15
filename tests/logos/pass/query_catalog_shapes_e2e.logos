@@ -22,7 +22,7 @@
 package test;
 
 use logos.std.wql.catalog_macro;   // schema_catalog! — the handler
-use logos.std.wql.ir;              // WRef<S> — the edge field type
+use logos.mem.writ.el_ir;              // WRef<S> — the edge field type
 use logos.mem.deem;                // SchemaCatalog — the public surface
 use logos.lang.str;
 

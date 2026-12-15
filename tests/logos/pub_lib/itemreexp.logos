@@ -1,0 +1,8 @@
+package itemreexp;
+
+// Item re-exports: `pub use pkg.Item;` and `pub use pkg.Item as A;` make the
+// item a name of THIS package, for an importer of it and in a path `itemreexp.A`.
+pub use mylib.Gadget;
+pub use mylib.Point as Pt;
+pub use mylib.make_point;
+pub use mylib.make_point as mk;

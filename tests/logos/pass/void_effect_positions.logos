@@ -12,6 +12,7 @@
 // dropped effect (under-count) OR a duplicated one (over-count) fails.
 package void_effect_positions;
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.lang.result;
 use logos.lang.option;
 
@@ -93,7 +94,7 @@ fn via_match_stmt(c: *mut i64, t: Tag) {
 
 fn main() -> i32 {
     unsafe {
-        let c: *mut i64 = alloc(sizeof::<i64>()) as *mut i64;
+        let c: *mut i64 = alloc(Layout::new::<i64>()) as *mut i64;
 
         // (1) match-expression dispatch reaches each arm.
         c[0] = 0i64;
@@ -147,7 +148,7 @@ fn main() -> i32 {
         via_match_stmt(c, Tag::B);
         if c[0] != 2i64 { return 15i32; }
 
-        dealloc(c as *mut u8);
+        dealloc(c as *mut u8, Layout::new::<i64>());
     }
     return 0i32;
 }

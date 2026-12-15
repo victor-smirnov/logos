@@ -1,6 +1,6 @@
 # ADR 0025 — The batch-cursor plane: one logical data representation for query execution
 
-Status: PARTIALLY IMPLEMENTED (checked 2026-10-11). Accepted 2026-08-10 (Victor + Claude PAIR); the arc was closed by the sibling's §7.1 audit (2026-08-16). Landed: S0 (2026-08-11), S1 (leaf family; the slice arm as `rexpr_walk::slice_scan`), S2 (`plan_walker::plan_insert_drains`, gate `logos_09_plan_ground_census`), S4's group-frame naming (`logos_09_group_frame_naming`), S5 `buffered` + `direct` (`rexpr_walk::emit_stream_direct`), S6-A row-major layout, S6-B vocabulary (`Weighted`/`Epoch` in `lang/stream/stream.logos`), the ColsBatch column views (#341 closed), the join build side (#330 closed). Open: S4's `__ix0` group permutation (= ADR 0026 F11), S6's weighted consumption seam (`<q>_apply`), WritWalk batches (refused), the sibling's follow-up ledger (L3, L4, L12 open as of 2026-10-15).
+Status: PARTIALLY IMPLEMENTED (checked). Accepted (User + Claude PAIR); the arc was closed by the sibling's §7.1 audit. Landed: S0, S1 (leaf family; the slice arm as `rexpr_walk::slice_scan`), S2 (`plan_walker::plan_insert_drains`, gate `logos_09_plan_ground_census`), S4's group-frame naming (`logos_09_group_frame_naming`), S5 `buffered` + `direct` (`rexpr_walk::emit_stream_direct`), S6-A row-major layout, S6-B vocabulary (`Weighted`/`Epoch` in `lang/stream/stream.logos`), the ColsBatch column views (#341 closed), the join build side (#330 closed). S4's `__ix0` group permutation closed as ADR 0026 F11 (4fba560e8). S6's weighted consumption seam is discharged by ADR 0033: the incremental surface is the circuit's `step` over Z-set deltas, and the handle's `<q>_apply` it was declared on was deleted at I5. Open: WritWalk batches (refused), the sibling's follow-up ledger (L3, L4, L12 open ).
 Three subsidiary forks carry adopted recommendations, marked `[REC]` where they
 appear (§4, §10, §11); each is one paragraph to reverse.
 Scope: the data plane between storage (heap, Writ, Memoria) and Deem's emitted
@@ -68,10 +68,26 @@ One logical object: a **stream of bounded batches of typed rows**.
 ## 1. The pull protocol
 
 ```logos
-trait BatchStream<B> { fn next(&mut self) -> Option<B>; }
+trait BatchStream {
+    type Batch<'a> where Self: 'a;                  // may borrow the stream (lending)
+    fn next(&mut self) -> Option<Self::Batch<'_>>;
+}
 // None      = exhausted
 // Some(b), b.len() == 0 = legal: empty leaf, empty epoch, no-progress tick
 ```
+
+**The batch is a GAT (User,: «где есть вопросы, делай как в rust»).**
+Until the trait was `BatchStream<B>` with `next(&mut self) -> Option<B>`.
+`Buffer<R>` and `WritWalk` hand out a slice of their own storage, so their `B`
+borrowed `&mut self`, which `-> Option<B>` cannot say: a generic `S: BatchStream<B>`
+caller could hold a batch across the next pull. The peer session found this while
+making impl-vs-trait comparison name the impl header's regions (squeue
+`impl_method_self_tied_ret_for_header_region_admitted`). Rust spells a lending
+stream only with a GAT, so the batch became `type Batch<'a> where Self: 'a`.
+`Bidirectional` and `RandomAccess` became subtraits of `BatchStream` and dropped
+their `B`. A non-lending stream (`SliceStream<'a, R>`, the family walks, whose batch
+holds a raw container pointer) declares a `Batch<'b>` that ignores `'b`. A generic
+consumer bounds the batch with `S: for<'a> BatchStream<Batch<'a> = &'a [R]>`.
 
 Row-at-a-time is a CONSUMER pattern (the inner loop), not a protocol. The one
 emitted scan shape:
@@ -248,8 +264,8 @@ trait Rewind          { fn rewind(&mut self); }        // re-land; multi-pass
 trait SizedStream     { fn size(&self) -> u64; }       // free, no drain
 trait OrderedBy<K>    { … }                            // batches arrive in K order, intra-batch sorted
 trait Landed<K>       { fn seek_key(&mut self, k: K); }// ordered positioning, BY KEY
-trait Bidirectional<B>            { fn prev(&mut self) -> Option<B>; }   // traversal ⊂ …
-trait RandomAccess<B>: Bidirectional<B> { fn seek_nth(&mut self, n: u64); } // … ⊂ by ORDINAL
+trait Bidirectional: BatchStream { fn prev(&mut self) -> Option<Self::Batch<'_>>; } // traversal ⊂ …
+trait RandomAccess: Bidirectional { fn seek_nth(&mut self, n: u64); }                 // … ⊂ by ORDINAL
 ```
 
 ⚠ `Landed::seek` WAS RENAMED `seek_key` WHEN THE TRAVERSAL PAIR LANDED (S1,
@@ -589,7 +605,12 @@ The single-pass proof and the `rel_stream`/`rel_iter`/`is_slice` booleans are
 deleted in favor of typed uses: consuming a non-`Rewind` stream twice cannot be
 spelled; the plan inserts `Drain` and says why. (S2j landed the second clause —
 the plan inserts the `Drain` and `explain()` says why, and the proof is gone. The
-first clause, the UNSPELLABILITY, is what remains.)
+first clause, the UNSPELLABILITY, is what remains.) ⚠ CLOSED, ADR 0025
+criteria §1: the property is HELD BY THE PLAN (no non-`Rewind` binding pulled in two
+passes across the 312 glob dumps). The TYPE-level unspellability is refused, as
+Rust has none for `&mut Iterator` pulls. The drain-as-one-packet-stream item is
+refused with ground: one packet, no pull removed, and the indexed arm stays for the
+other landings.
 
 ## 5. Memoria mapping: the cursor moves by LEAVES
 
@@ -801,6 +822,7 @@ exactly two properties:
    immutability. It is the only Send shape. One walk core, two constructors —
    the owned form wraps the borrowed one plus the pin token, never a second
    implementation.
+   ⚠ AS LANDED (F3, closed): the emitted stream surface is `<q>_stream(…) -> Result<Buffer<E>, ElError>`, an OWNED buffer that carries no borrow; the borrow-carrying return below is the design, not the artifact.
    ⚠ A STREAMING QUERY OUTPUT IS NOT AUTOMATICALLY THIS CASE. A stream a
    `deem` RETURNS crosses the query FN's boundary, not the caller's scope: as
    a borrow-carrying return value tied to the source arguments
@@ -826,14 +848,26 @@ RECLAMATION is per-store and NOT part of the contract: MemoryStore's CoW
 per-block RC is its memory management substrate and stays (structural sharing
 is runtime- and data-dependent — BC cannot express it); disk stores do NOT use
 CoW RC as the primary mechanism — they combine an ARC block cache with a
-tracing GC. Residency-during-use is the **ARC + BC pair**: BC yields
+tracing GC. Residency-during-use WILL BE the **ARC + BC pair**: BC yields
 deterministic pin windows (batch borrow = pin; Drop/advance = unpin — a leaked
 pin is unspellable), ARC evicts only among unpinned pages. One pin pair per
 batch, i.e. per leaf — never per row or per access. Both pin parts are
 METHODS ON THE GENERALIZED `dyn Snapshot` (§7b) — a uniform call whose body
-is a no-op in MemoryStore — so the emitted query code is not merely one shape
-for all stores: it is one CODE, store-agnostic, with no per-store
+is a no-op in MemoryStore — so the emitted query code will be not merely one
+shape for all stores but one CODE, store-agnostic, with no per-store
 substitution left on the query side.
+
+⚠ DECLARED, NOT CALLED (ADR 0025 criteria 4b). The four methods
+exist (`stdlib/mem/bt/map.logos`: `snap_pin`/`snap_unpin`/`leaf_pin`/
+`leaf_unpin`, empty defaults) and nothing calls them: every `Snapshot`
+implementor keeps the default and no store that evicts exists, so a caller
+would invoke empty bodies that no test could observe except through a fake
+store. The caller lands WITH the first store that overrides `leaf_pin`: the
+`leaf_pin` on each leaf advance of the family leaf walk (`__ctr_brows_*`'s
+walk), the `leaf_unpin` on the next advance and in its Drop; `snap_pin` with
+the owned cursor (rung 3), which is refused for S5. Until then a borrowed
+cursor's residency is the borrow of its handle, which the borrow checker
+enforces.
 
 **Requirements this puts on the Memoria API (none exists today):**
 
@@ -1127,7 +1161,7 @@ and `impl BatchStream<RowsBatch<R>>` are the same impl. TWO deviations from
 
 * `Buffer<R>` (§4) does NOT live with the traits. The lang tier is
   no-alloc/no-OS and `Vec` is `logos.mem.collections.vec`, so the degenerate
-  stream is `logos.mem.stream` (`stdlib/mem/stream/buffer.logos`). It OWNS its
+  stream is `logos.mem.stream` (`stdlib/mem/core/stream/buffer.logos`). It OWNS its
   `Vec` — a Buffer is the RESULT of a materialization, and a Buffer borrowing
   its rows would not have materialized anything; the BATCH it hands out
   borrows (rung 1, §7: `push` while a batch lives is a borrow-check error).
@@ -1172,7 +1206,7 @@ With batch streams both halves of composition exist on this plane:
 * CONSUMING a stream: a `deem` source parameter whose type is a batch stream —
   the S4c path as it stands (membership-checked, planned as non-`Rewind`,
   non-`SizedStream`).
-* RETURNING a stream: `deem q(m: &Hs…) -> Result<QStream, ElError>` over a
+* RETURNING a stream (⚠ AS LANDED, F3: `<q>_stream(…) -> Result<Buffer<E>, ElError>`, an OWNED buffer with no borrow; the rest of this bullet is the design): `deem q(m: &Hs…) -> Result<QStream, ElError>` over a
   generated `#[borrow_carrying]` stream type — a borrow-carrying return tied to
   the source arguments. Pipelines within one scope are rung 1–2 (zero counting,
   §7); only an ESCAPING stream is rung 3.
@@ -1455,7 +1489,10 @@ scan shape; every other cell is declared, not silently absent.
     node builds at the internal seams (S2j/S3b), so the output seam and the
     internal seams materialize into one type, not two.
   * **The Vec surface is NOT migrated, and the measurement is what says so.**
-    Corpus delta over the 165-dump snapshot: PURE ADDITION — as a line multiset,
+    Corpus delta over the 165-dump snapshot: PURE ADDITION (⚠ SCOPE, ADR 0025
+    F8: a property of THIS landing, the buffered surface, measured against its own
+    snapshot — not of S5 as a round; S5's later stages moved existing dumps, e.g.
+    R-A rewrote `emit_simple`'s slice-param scans, 1166 → 1017 indexed walks) — as a line multiset,
     ZERO baseline lines disappeared; 486 `*_stream` entries appeared; all 505
     `*_run` entries unchanged; +567,879 bytes (+8.0%). That is why the codegen
     byte-pin `logos_09_slice_scan_codegen` needed no re-golden, and why
@@ -1507,7 +1544,8 @@ scan shape; every other cell is declared, not silently absent.
     * **CENSUS, PREDICTED THEN MEASURED.** Registry 7171/3488/36 → **7172/3489/36**
       (+1/+1/0), predicted before the reconfigure and measured identical: one
       fixture with its `.expected`, no new gate, because a pull count is not
-      visible to an artifact grep. Corpus: **PURE ADDITION** — `diff -rq` against
+      visible to an artifact grep. Corpus: **PURE ADDITION** (of this fixture's
+      landing only, ADR 0025 F8) — `diff -rq` against
       the re-baselined 166-dump snapshot lists ONLY the new dump, so no existing
       dump moved a byte and the codegen byte-pin needed no re-golden
       (7,649,796 → 7,672,649 = +22,853, exactly the new dump, residual 0).
@@ -1737,5 +1775,5 @@ slices; the Memoria handle change is ABI-breaking (bump owed as its own step).
 - ADR 0013 (DBSP; §10).
 - ADR 0023 (node stream-CRUD algebra — the WRITE-side sibling of this plane).
 - `stdlib/mem/bt/view.logos` — the borrow-carrying idiom this generalizes.
-- `stdlib/mem/pkd/pdtbuf.logos` — the columnar leaf the batches wrap.
+- `stdlib/mem/bt/pkd/pdtbuf.logos` — the columnar leaf the batches wrap.
 - `1f2dabe1` cursor navigation — the walk this ADR turns into leaf batches.

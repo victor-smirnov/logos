@@ -1,0 +1,7 @@
+// The named spelling of formatter_outlives_its_sink_fail: `fn mk<'a>() -> Formatter<'a>` over a local String.
+// rustc 1.98.1: E0515 (cannot return value referencing local variable `s`).
+package formatter_named_outlives_its_sink_fail;
+use logos.std.fmt;
+use logos.mem.string;
+fn mk<'a>() -> Formatter<'a> { let mut s: String = String::new(); return s.as_formatter(); }
+fn main() -> i32 { let mut f = mk(); let _ = f.write_str("x"); return 0; }

@@ -1,0 +1,9 @@
+// rustc's private_interfaces lint (warn by default, ADR 0054 D6): a `pub` fn whose result is a private type;
+// the dropped `Result` makes the compile fail so the warning can be asserted.
+// rustc 1.98.1 --edition 2021: warning: type `P` is more private than the item `mk`, note: function `mk` is
+// reachable at visibility `pub`, note: but type `P` is only usable at visibility `pub(self)`.
+package private_interfaces_warns;
+struct P { v: i32 }
+pub fn mk() -> P { P { v: 1 } }
+fn r(x: i32) -> Result<i32, i32> { if x > 0 { return Ok(x); } return Err(x); }
+fn main() -> i32 { r(mk().v); return 0; }

@@ -2,7 +2,7 @@ package slice_u8_index;
 // s[idx] where idx: u8 = 200 → coerce_int(i8(-56), i32) via ExtSIOp
 // GEP used i32(-56) as index → accessed wrong element
 // Fix: zero-extend unsigned index types before GEP
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut arr: [i32; 256] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9,
                                 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
                                 20, 21, 22, 23, 24, 25, 26, 27, 28, 29,
@@ -31,7 +31,7 @@ unsafe fn main() -> i32 {
                                 250, 251, 252, 253, 254, 255];
     let s: &[i32] = &arr;
     let idx: u8 = 200;
-    let val: i32 = s[idx];
+    let val: i32 = s[idx as usize];
     if val == 200 { return 0; }
     return 1;
-}
+} }

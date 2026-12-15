@@ -8,6 +8,9 @@ package logos.lang.char;
 
 use logos.lang.option;
 use logos.lang.panic;
+use logos.lang.iter;
+use logos.lang.clone;
+use logos.lang.marker;
 
 impl char {
     // ── Construction ──────────────────────────────────────────────────────
@@ -188,11 +191,211 @@ impl char {
     // ── UTF-8 byte length ─────────────────────────────────────────────────
 
     /// Returns the number of bytes (1-4) `self` occupies when encoded as UTF-8.
-    pub fn len_utf8(self: char) -> i64 {
+    pub fn len_utf8(self: char) -> usize {
         let c: u32 = self as u32;
-        if c < 0x80u32 { return 1i64; }
-        if c < 0x800u32 { return 2i64; }
-        if c < 0x10000u32 { return 3i64; }
-        return 4i64;
+        if c < 0x80u32 { return 1; }
+        if c < 0x800u32 { return 2; }
+        if c < 0x10000u32 { return 3; }
+        return 4;
+    }
+
+    /// Returns the number of 16-bit code units (1 or 2) `self` occupies when encoded as UTF-16.
+    pub fn len_utf16(self: char) -> usize {
+        if (self as u32) < 0x10000u32 { return 1; }
+        return 2;
+    }
+
+    // ── Escapes ───────────────────────────────────────────────────────────
+
+    /// The chars of `self` escaped as a Rust char literal's contents: `\n` `\r` `\t` `\0` `\\` `\'` `\"`,
+    /// a grapheme extender or a non-printable char as `\u{NNNN}`, any other char as itself.
+    pub fn escape_debug(self: char) -> EscapeDebug {
+        return self.escape_debug_ext(EscapeDebugExtArgs::ESCAPE_ALL);
+    }
+
+    /// `escape_debug` with the choices `str`'s escapes and `Debug` make: whether a grapheme extender
+    /// and either quote are escaped.
+    pub fn escape_debug_ext(self: char, args: EscapeDebugExtArgs) -> EscapeDebug {
+        let c: u32 = self as u32;
+        if c == 0u32 { return EscapeDebug(EscapeIterInner::backslash(48u8)); }
+        if c == 9u32 { return EscapeDebug(EscapeIterInner::backslash(116u8)); }
+        if c == 13u32 { return EscapeDebug(EscapeIterInner::backslash(114u8)); }
+        if c == 10u32 { return EscapeDebug(EscapeIterInner::backslash(110u8)); }
+        if c == 92u32 { return EscapeDebug(EscapeIterInner::backslash(92u8)); }
+        if c == 34u32 && args.escape_double_quote { return EscapeDebug(EscapeIterInner::backslash(34u8)); }
+        if c == 39u32 && args.escape_single_quote { return EscapeDebug(EscapeIterInner::backslash(39u8)); }
+        if args.escape_grapheme_extended && is_grapheme_extended(c) { return EscapeDebug(EscapeIterInner::unicode(c)); }
+        if is_printable(c) { return EscapeDebug(EscapeIterInner::printable(self)); }
+        return EscapeDebug(EscapeIterInner::unicode(c));
+    }
+
+    /// The chars of `self` escaped with Rust's `escape_default`: `\t` `\r` `\n` `\'` `\"` `\\`, printable
+    /// ASCII as itself, every other char as `\u{NNNN}`.
+    pub fn escape_default(self: char) -> EscapeDefault {
+        let c: u32 = self as u32;
+        if c == 9u32 { return EscapeDefault(EscapeIterInner::backslash(116u8)); }
+        if c == 13u32 { return EscapeDefault(EscapeIterInner::backslash(114u8)); }
+        if c == 10u32 { return EscapeDefault(EscapeIterInner::backslash(110u8)); }
+        if c == 92u32 || c == 39u32 || c == 34u32 { return EscapeDefault(EscapeIterInner::backslash(c as u8)); }
+        if c >= 0x20u32 && c <= 0x7Eu32 { return EscapeDefault(EscapeIterInner::ascii(c as u8)); }
+        return EscapeDefault(EscapeIterInner::unicode(c));
+    }
+
+    /// The chars of `self` as the escape `\u{NNNN}` (lowercase hex, no leading zeros).
+    pub fn escape_unicode(self: char) -> EscapeUnicode {
+        return EscapeUnicode(EscapeIterInner::unicode(self as u32));
     }
 }
+
+// Rust's `core::unicode::printable::is_printable`: ASCII `0x20..0x7F`, and the chars rustc's `escape_debug`
+// leaves as they are (tables.logos).
+fn is_printable(c: u32) -> bool {
+    if c < 0x80u32 { return c >= 0x20u32 && c < 0x7Fu32; }
+    return !in_ranges(&NONPRINTABLE, c);
+}
+
+// Rust's `char::is_grapheme_extended`, as far as escaping sees it: the printable grapheme extenders
+// (a non-printable one is escaped either way).
+fn is_grapheme_extended(c: u32) -> bool {
+    if c < 0x300u32 { return false; }
+    return in_ranges(&GRAPHEME_EXTEND, c);
+}
+
+/// What `char::escape_debug_ext` escapes besides the control chars and `\\` (Rust's `EscapeDebugExtArgs`).
+pub struct EscapeDebugExtArgs {
+    /// Escape a grapheme extender (as `\u{..}`).
+    pub escape_grapheme_extended: bool,
+    /// Escape `'`.
+    pub escape_single_quote: bool,
+    /// Escape `"`.
+    pub escape_double_quote: bool,
+}
+
+impl Clone for EscapeDebugExtArgs { fn clone(&self) -> EscapeDebugExtArgs { return *self; } }
+impl Copy for EscapeDebugExtArgs {}
+
+impl EscapeDebugExtArgs {
+    /// Escape everything (`char::escape_debug`).
+    pub const ESCAPE_ALL: EscapeDebugExtArgs =
+        EscapeDebugExtArgs { escape_grapheme_extended: true, escape_single_quote: true, escape_double_quote: true };
+}
+
+// The scalar value no char has: an escape sequence, not a literal char.
+const NO_LITERAL: u32 = 0x110000u32;
+
+/// The chars still to come of a char's escape (Rust's `EscapeIterInner`): the ASCII escape sequence
+/// `data[start..end]`, or — `escape_debug` of a printable char — that char, `literal`, yielded once.
+pub struct EscapeIterInner {
+    data: [u8; 10],
+    start: u8,
+    end: u8,
+    literal: u32,
+}
+
+impl Clone for EscapeIterInner {
+    fn clone(&self) -> EscapeIterInner {
+        return EscapeIterInner { data: self.data, start: self.start, end: self.end, literal: self.literal };
+    }
+}
+
+impl EscapeIterInner {
+    fn backslash(c: u8) -> EscapeIterInner {
+        let mut data: [u8; 10] = [0u8; 10];
+        data[0] = 92u8;
+        data[1] = c;
+        return EscapeIterInner { data: data, start: 0u8, end: 2u8, literal: NO_LITERAL };
+    }
+    fn ascii(c: u8) -> EscapeIterInner {
+        let mut data: [u8; 10] = [0u8; 10];
+        data[0] = c;
+        return EscapeIterInner { data: data, start: 0u8, end: 1u8, literal: NO_LITERAL };
+    }
+    fn printable(c: char) -> EscapeIterInner {
+        return EscapeIterInner { data: [0u8; 10], start: 0u8, end: 1u8, literal: c as u32 };
+    }
+    fn unicode(c: u32) -> EscapeIterInner {
+        let mut data: [u8; 10] = [0u8; 10];
+        data[0] = 92u8;    // \
+        data[1] = 117u8;   // u
+        data[2] = 123u8;   // {
+        let mut digits: usize = 1;
+        while digits < 6 && (c >> ((digits * 4) as u32)) != 0u32 { digits = digits + 1; }
+        let mut k: usize = 0;
+        while k < digits {
+            let d: u32 = (c >> (((digits - 1 - k) * 4) as u32)) & 0xFu32;
+            data[3 + k] = if d < 10u32 { (48u32 + d) as u8 } else { (87u32 + d) as u8 };
+            k = k + 1;
+        }
+        data[3 + digits] = 125u8;   // }
+        return EscapeIterInner { data: data, start: 0u8, end: (4 + digits) as u8, literal: NO_LITERAL };
+    }
+
+    /// The chars left to yield.
+    pub fn len(&self) -> usize { return (self.end - self.start) as usize; }
+
+    /// The printable char `escape_debug` yields as is (whether or not yielded yet), or `None` for an escape
+    /// sequence. Rust's `Debug` / `Display` of the escape show it in place of the remaining chars.
+    pub fn literal(&self) -> Option<char> {
+        if self.literal == NO_LITERAL { return Option::None; }
+        return Option::Some(unsafe { char::from_u32_unchecked(self.literal) });
+    }
+
+    /// The `i`-th remaining byte of an escape sequence (`i < len()`).
+    pub fn remaining_byte(&self, i: usize) -> u8 { return self.data[self.start as usize + i]; }
+
+    /// The next char of the escape.
+    pub fn next_char(&mut self) -> Option<char> {
+        if self.start >= self.end { return Option::None; }
+        let i: usize = self.start as usize;
+        self.start = self.start + 1u8;
+        if self.literal != NO_LITERAL { return Option::Some(unsafe { char::from_u32_unchecked(self.literal) }); }
+        return Option::Some(self.data[i] as char);
+    }
+}
+
+/// The escape of a char by `char::escape_debug`.
+pub struct EscapeDebug(EscapeIterInner);
+/// The escape of a char by `char::escape_default`.
+pub struct EscapeDefault(EscapeIterInner);
+/// The escape of a char by `char::escape_unicode`.
+pub struct EscapeUnicode(EscapeIterInner);
+
+impl EscapeDebug {
+    /// The escape's state (its `Debug` / `Display` read it).
+    pub fn inner(&self) -> &EscapeIterInner { return &self.0; }
+}
+impl EscapeDefault {
+    /// The escape's state.
+    pub fn inner(&self) -> &EscapeIterInner { return &self.0; }
+}
+impl EscapeUnicode {
+    /// The escape's state.
+    pub fn inner(&self) -> &EscapeIterInner { return &self.0; }
+}
+
+impl Clone for EscapeDebug { fn clone(&self) -> EscapeDebug { return EscapeDebug(self.0.clone()); } }
+impl Clone for EscapeDefault { fn clone(&self) -> EscapeDefault { return EscapeDefault(self.0.clone()); } }
+impl Clone for EscapeUnicode { fn clone(&self) -> EscapeUnicode { return EscapeUnicode(self.0.clone()); } }
+
+impl Iterator for EscapeDebug {
+    type Item = char;
+    fn next(&mut self) -> Option<char> { return self.0.next_char(); }
+    fn size_hint(&self) -> (usize, Option<usize>) { let n: usize = self.0.len(); return (n, Option::Some(n)); }
+}
+impl ExactSizeIterator for EscapeDebug { fn len(&self) -> usize { return self.0.len(); } }
+impl FusedIterator for EscapeDebug {}
+impl Iterator for EscapeDefault {
+    type Item = char;
+    fn next(&mut self) -> Option<char> { return self.0.next_char(); }
+    fn size_hint(&self) -> (usize, Option<usize>) { let n: usize = self.0.len(); return (n, Option::Some(n)); }
+}
+impl ExactSizeIterator for EscapeDefault { fn len(&self) -> usize { return self.0.len(); } }
+impl FusedIterator for EscapeDefault {}
+impl Iterator for EscapeUnicode {
+    type Item = char;
+    fn next(&mut self) -> Option<char> { return self.0.next_char(); }
+    fn size_hint(&self) -> (usize, Option<usize>) { let n: usize = self.0.len(); return (n, Option::Some(n)); }
+}
+impl ExactSizeIterator for EscapeUnicode { fn len(&self) -> usize { return self.0.len(); } }
+impl FusedIterator for EscapeUnicode {}
+

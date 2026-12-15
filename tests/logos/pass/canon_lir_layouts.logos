@@ -1,0 +1,72 @@
+// canon_lir_layouts — ADR 0048 R3: Canon's LIR of the vector, the bounded
+// and the unbounded ordered_map, the multimap, and a bare node and branch. The expected text was written from the R3
+// rules before the code:
+//   * a slot's kind is its MIR column encoding; a set's unit value has no slot;
+//     only an FSE key slot keeps an order index; an FSE cell is 8 bytes;
+//   * the leaf splits by count when Canon says fast, by volume otherwise, and
+//     by volume over its columns when it has one slot;
+//   * a branch is (key, count, child) and splits by count; a vector has no
+//     key slot and no key order;
+//   * the key compares as bytes when VLE, as i64 when a signed integer, as
+//     its u64 cell otherwise;
+//   * an FSE key inserts directly (fse1 for a set, fse2 over an FSE value);
+//     everything else goes through the generic kernel;
+//   * a CoW leaf with a VLE value guards the frame limit at with_entry;
+//   * the kernel schema is printed from the slots;
+//   * an unbounded map and a multimap are BTFL trees whose splits are btfl's
+//     own: a data slot per column in stream order, then the SSRLE structure
+//     stream over them; an unbounded map's key slot holds the codec's output
+//     (VLE bytes for OrdRow, an ordered u64 cell for OrdU64), its value is
+//     VLE; the key code is vle, sum64 (a sum(key) measure) or fse64.
+package test;
+
+use logos.lang.writ.anyval;
+use logos.lang.writ.static_view;
+use logos.lang.writ.wstatic;
+use logos.lcm.canon.spec;
+use logos.lcm.canon.canon;
+use logos.lcm.canon.mir;
+use logos.lcm.canon.lir;
+use logos.lang.writ.container;
+use logos.mem.string;
+use logos.std.io;
+
+
+// ADR 0060 D4: a spec literal's document.
+fn sd(d: WritStatic) -> WAny { return unsafe { wview2_from_ptr(d.as_ptr()) }.root(); }
+
+// ADR 0060 D4: a codec as its type's document ("" = none).
+fn codec_doc(k: &str) -> WAny {
+    if k.len() == 0 { return WAny::null(); }
+    let d: WritStatic = @{ "OrdU64": <type:logos.mem.bt.keycodec.OrdU64>, "OrdRow": <type:logos.mem.bt.keycodec.OrdRow> };
+    let v: WView2 = unsafe { wview2_from_ptr(d.as_ptr()) };
+    return v.map_get(v.root(), k);
+}
+
+fn show(name: &str, spec: WAny, policy: &str, cow: bool) { show_c(name, spec, codec_doc(""), policy, cow); }
+
+fn show_c(name: &str, spec: WAny, codec: WAny, policy: &str, cow: bool) {
+    let verd: Writ = canon_verdicts(&container_facts(name, spec));
+    let lir: Writ = lir_of(&mir_of(name, spec, codec, &verd), policy, cow, 4096i64, 2048i64);
+    let mut t: String = String::new();
+    t.push_str(name);
+    t.push_str(":\n");
+    let l: String = lir_print(&lir);
+    t.push_str(l.as_str());
+    print_string(&t);
+}
+
+fn main() -> i32 {
+    show("Vec", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "vector", "entry": [{ "name": "val", "type": <type:u64> }], "measures": "count", "pkg": "p" }), "fast", true);
+    show("Ledger", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "ordered_map", "entry": [{ "name": "key", "type": <type:u64> }, { "name": "val", "type": <type:u64> }], "measures": "max(key)", "pkg": "p" }), "fast", true);
+    show("Notes", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "ordered_map", "entry": [{ "name": "key", "type": <type:i64> }, { "name": "val", "type": <type:str> }], "measures": "max(key)", "pkg": "p" }), "volume", true);
+    show("Set", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "ordered_map", "entry": [{ "name": "key", "type": <type:i32> }, { "name": "val", "type": <type:()> }], "measures": "max(key)", "pkg": "p" }), "volume", false);
+    show("Names", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "ordered_map", "entry": [{ "name": "key", "type": <type:str> }, { "name": "val", "type": <type:u64> }], "measures": "max(key)", "pkg": "p" }), "volume", true);
+    show("Node", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "node", "entry": [{ "name": "key", "type": <type:u64> }, { "name": "val", "type": <type:str> }], "pkg": "p" }), "volume", false);
+    show("Branch", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "branch", "entry": [{ "name": "key", "type": <type:u16> }], "pkg": "p" }), "fast", false);
+    show_c("Offsets", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "ordered_map", "entry": [{ "name": "key", "type": <type:u64> }, { "name": "val", "type": <type:str> }], "measures": "sum(key)", "pkg": "p", "value": "unbounded" }), codec_doc("OrdU64"), "volume", true);
+    show_c("Top", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "ordered_map", "entry": [{ "name": "key", "type": <type:u64> }, { "name": "val", "type": <type:str> }], "measures": "max(key)", "pkg": "p", "value": "unbounded" }), codec_doc("OrdU64"), "volume", true);
+    show_c("Rows", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "ordered_map", "entry": [{ "name": "key", "type": <type:str> }, { "name": "val", "type": <type:str> }], "measures": "max(key)", "pkg": "p", "value": "unbounded" }), codec_doc("OrdRow"), "volume", true);
+    show("Tags", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "multimap", "entry": [{ "stream": "keys", "name": "key", "type": <type:u64> }, { "stream": "values", "name": "val", "type": <type:u64> }], "measures": "keys.max(key),values.count", "pkg": "p", "streams": "keys,values", "ops": "keys.seek(max(key)),keys.insert,values.select(count)" }), "volume", true);
+    return 0i32;
+}

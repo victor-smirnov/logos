@@ -47,11 +47,11 @@ fn main() -> i32 {
     tls_set(7 as i64, 0 as i64);
 
     let s: *mut Scheduler = sched_new();
-    sched_set_current(s);
+    unsafe { sched_set_current(s) };
     spawn(fiber_a, 0 as i64);
     spawn(fiber_b, 0 as i64);
-    sched_run(s);
-    sched_free(s);
+    unsafe { sched_run(s) };
+    unsafe { sched_free(s) };
 
     // Expect 3 successful checks in fibers (one in A after resume, two in B).
     if tls_get(7 as i64) != 3 as i64 { return 3; }

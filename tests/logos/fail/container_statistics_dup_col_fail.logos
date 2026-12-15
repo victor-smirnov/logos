@@ -1,0 +1,8 @@
+// ADR 0048 R11.2 — `statistics` names each column once.
+package test;
+
+use logos.lcm.canon.container_item;
+
+container M { kind ordered_map; entry { key: u64, val: u64 } measure count; statistics (key, key); }
+
+fn main() -> i32 { return 0i32; }

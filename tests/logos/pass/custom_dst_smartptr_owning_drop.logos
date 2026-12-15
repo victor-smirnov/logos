@@ -7,6 +7,7 @@
 // vtable[0] drop-in-place (run A::Drop, NO free); the cast `DstRef as *mut u8`
 // extracts the data half (heap block). A is dropped exactly once at refcount 0.
 package test;
+use logos.lang.ptr;
 extern fn malloc(n: i64) -> *mut u8;
 extern fn free(p: *mut u8);
 
@@ -42,7 +43,7 @@ impl<T: ?Sized> MyRc<T> {
 fn make(raw: *mut u8, x: i64, freed: *mut i64) -> MyRc<A> {
     unsafe {
         let ic: *mut Inner<A> = raw as *mut Inner<A>;
-        ic.strong = 1; ic.val = A { x: x, freed: freed };
+        ic.strong = 1; logos.lang.ptr::write(&mut ic.val as *mut A, A { x: x, freed: freed });
         return MyRc::<A> { inner: ic };
     }
 }

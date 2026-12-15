@@ -1,0 +1,6 @@
+// The same rigidity through a reference: `put(&mut x, u)` binds put's T to the caller's T
+// from `&mut x`, and `u: U` does not meet it (rustc E0308).
+package generic_callee_rigid_param_ref_mismatch_fail;
+fn put<T>(dst: &mut T, v: T) { *dst = v; }
+fn bad<T, U>(t: T, u: U) -> T { let mut x = t; put(&mut x, u); return x; }
+fn main() -> i32 { let r = bad(1i64, 2i64); return (r - 2) as i32; }

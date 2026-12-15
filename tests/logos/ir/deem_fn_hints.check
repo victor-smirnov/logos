@@ -1,0 +1,9 @@
+; FileCheck spec for deem_fn_hints.logos: a deem item's hint is its query fn's LLVM attribute — the block-local
+; deem `near` (emitted first, as `__ldeem_local_near`) and the module deems `big`, `small`; `plain` has none.
+
+; CHECK: define {{.*}}@"deem_hints$__ldeem_local_near__f__slice_Sale{{[^"]*}}"(ptr %0) #[[NEV:[0-9]+]] {
+; CHECK: define {{.*}}@"deem_hints$big__f__slice_Sale{{[^"]*}}"(ptr %0) #[[NEV]] {
+; CHECK: define {{.*}}@"deem_hints$small__f__slice_Sale{{[^"]*}}"(ptr %0) #[[COLD:[0-9]+]] {
+; CHECK: define {{.*}}@"deem_hints$plain__f__slice_Sale{{[^"]*}}"(ptr %0) {
+; CHECK-DAG: attributes #[[NEV]] = { noinline }
+; CHECK-DAG: attributes #[[COLD]] = { cold }

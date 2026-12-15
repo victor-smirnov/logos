@@ -1,3 +1,6 @@
+// (squeue cell_types_not_debug_refused): OnceCell is Rust's `UnsafeCell<Option<T>>` and LazyCell
+// Rust's `Uninit(F) | Init(T) | Poisoned` — an unset cell holds NO seed, so the seed's `DROP n=0` lines and
+// their k counts are gone; every value still dies exactly once. The history below describes the seeded design.
 // COPY-PAYLOAD CONTROL for dupown_lazycell_force_drop_once.
 // `LazyCell::force` delegates to the repaired `get_or_init`; with `T = i64` it
 // must still run `init` exactly once and cache.
@@ -11,10 +14,10 @@ use logos.lang.cell;
 fn nine() -> i64 { println!("nine ran"); return 9i64; }
 
 fn main() -> i32 {
-    let l: LazyCell<i64> = lazy_cell_new::<i64>(nine);
-    println!("v1={}", *l.force());
-    println!("v2={}", *l.force());
-    let u: LazyCell<i64> = lazy_cell_new::<i64>(nine);
+    let l: LazyCell<i64> = LazyCell::new(nine);
+    println!("v1={}", *LazyCell::force(&l));
+    println!("v2={}", *LazyCell::force(&l));
+    let u: LazyCell<i64> = LazyCell::new(nine);
     println!("u left unforced");
     return 0i32;
 }

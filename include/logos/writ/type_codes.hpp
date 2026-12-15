@@ -34,6 +34,7 @@ inline constexpr uint64_t MAP        = 101;   // WMap<WString,WAny> (ObjectMap)
 inline constexpr uint64_t TINYMAP    = 98;    // WMap<Wu6,WAny>     (TinyObjectMap)
 inline constexpr uint64_t ROW        = 97;    // WRow               (ADR 0027 D3 row)
 inline constexpr uint64_t DECIMAL    = 102;   // WDecimal
+inline constexpr uint64_t ORDMAP     = 103;   // WOrdMap            (OrderedMap: stored order is the meaning)
 inline constexpr uint64_t PARAMETER  = 127;   // WParameter
 inline constexpr uint64_t TYPEDVALUE = 4115;  // WTypedValue
 

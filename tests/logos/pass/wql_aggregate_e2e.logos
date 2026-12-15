@@ -61,9 +61,9 @@ fn main() -> i32 {
     // Two distinct depts (1, 2), discovered in first-occurrence order.
     //   dept 1: sum = 10+20+3 = 33, count = 3 → 1*1000 + 33*10 + 3 = 1333
     //   dept 2: sum = 5+7      = 12, count = 2 → 2*1000 + 12*10 + 2 = 2122
-    if rows.len() != 2i64 { return 1i32; }
-    if rows.get(0i64) != 1333i64 { return 2i32; }
-    if rows.get(1i64) != 2122i64 { return 3i32; }
+    if rows.len() != 2 { return 1i32; }
+    if rows.get(0) != 1333i64 { return 2i32; }
+    if rows.get(1) != 2122i64 { return 3i32; }
 
     // min / max / avg with a pre-group `where s.amount >= 5` filter. avg is
     // ALWAYS f64, so the projection promotes and the result is Vec<f64>; every
@@ -73,8 +73,8 @@ fn main() -> i32 {
     //   dept 2 kept amounts: 5, 7
     //          min=5  max=7  avg=(5+7)/2=6.0     → 2*1e6 + 5*1e4 + 7*100 + 6.0  = 2050706.0
     let stats: Vec<f64> = dept_stats(&sales[..]).unwrap();
-    if stats.len() != 2i64 { return 4i32; }
-    if stats.get(0i64) != 1102015.0f64 { return 5i32; }
-    if stats.get(1i64) != 2050706.0f64 { return 6i32; }
+    if stats.len() != 2 { return 4i32; }
+    if stats.get(0) != 1102015.0f64 { return 5i32; }
+    if stats.get(1) != 2050706.0f64 { return 6i32; }
     return 0i32;
 }

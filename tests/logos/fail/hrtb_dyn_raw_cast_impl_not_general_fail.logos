@@ -1,0 +1,6 @@
+// The same unsize by a raw-pointer cast, `*const S as *const dyn for<'a> Keep<'a>` (rustc: not general enough).
+package hrtb_dyn_raw_cast_impl_not_general_fail;
+trait Keep<'a> { fn keep(&self, x: &'a i64) -> &'static i64; }
+struct S;
+impl Keep<'static> for S { fn keep(&self, x: &'static i64) -> &'static i64 { return x; } }
+fn main() -> i32 { let s = S; let d = &s as *const S as *const dyn for<'a> Keep<'a>; return 0; }

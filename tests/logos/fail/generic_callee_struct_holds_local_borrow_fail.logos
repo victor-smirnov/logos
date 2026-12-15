@@ -1,0 +1,8 @@
+// Twin of generic_struct_lifetimes_with_type_args_borrowck: a struct a GENERIC callee builds holds a
+// local's borrow in the type parameter's position, and is returned. rustc 1.98.1: E0515.
+package generic_callee_struct_holds_local_borrow_fail;
+pub struct In<'a, C> { pub c: C, pub h: &'a str }
+impl<'a, C> In<'a, C> { fn new(c: C, h: &'a str) -> In<'a, C> { return In { c: c, h: h }; } }
+impl<'a, C: Clone> Clone for In<'a, C> { fn clone(&self) -> In<'a, C> { return In { c: self.c.clone(), h: self.h }; } }
+fn n2<'a, 'b, T>(h: &'a str, t: T) -> In<'a, &'b T> { let l: T = t; return In::new(&l, h); }
+fn main() -> i32 { return 0; }

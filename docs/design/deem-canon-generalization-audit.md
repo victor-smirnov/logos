@@ -428,7 +428,7 @@ checkable everywhere "how long did it take" is not.
 Neutrality (the S6 acceptance criterion) is asserted in the same gate rather
 than asserted about: one line grammar must match a generated ordered-map family,
 a generated positional family, and the hand-written `impl MapSource` in
-`stdlib/mem/collections/hashmap/hashmap.logos`. If the planner ever learned to
+`stdlib/mem/core/collections/hashmap/hashmap.logos`. If the planner ever learned to
 treat a factory declaration differently from a written one, the count of matches
 would move.
 

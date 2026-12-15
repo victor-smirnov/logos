@@ -1,4 +1,4 @@
-// §4.1b: a pub(module) struct (ModuleData in mylib) is not visible to a consumer
+// §4.1b: a pub(crate) struct (ModuleData in mylib) is not visible to a consumer
 // in a different module.
 package pub_module_type_cross_module;
 use mylib;

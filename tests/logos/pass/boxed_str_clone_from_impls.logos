@@ -1,0 +1,11 @@
+// `Box<str>` clones (rustc's alloc `impl<A: Allocator + Clone> Clone for Box<str, A>`).
+// rustc 1.98.1 --edition 2021: exit 3.
+// Was squeue boxed_str_clone_from_impls_refused (found by the battery of squeue
+// boxed_str_method_refused); see pass/boxed_str_slice_clone_from_battery for the rest of the surface.
+package boxed_str_clone_from_impls;
+use logos.mem.string;
+fn main() -> i32 {
+    let b: Box<str> = String::from("abc").into_boxed_str();
+    let c: Box<str> = b.clone();
+    return (b.len() + c.len()) as i32 / 2;
+}

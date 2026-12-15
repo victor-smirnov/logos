@@ -1,0 +1,19 @@
+// ADR 0066 R3: `btvec_seek(&'s P::Store, ..) -> BtvecCur<'s>` — a cursor borrows the snapshot it was sought in.
+// The squeue row memoria_bt_column_views_and_cursors_without_snapshot_lifetime_admits' program: `mk` returned a
+// cursor into a dropped snapshot's blocks and `btvec_cur_value` (safe) read the freed leaf. Refused (rustc E0515).
+package memoria_btvec_cursor_outlives_snapshot_fail;
+use logos.mem.bt.memstore;
+use logos.mem.bt.node;
+use logos.mem.bt.btvec;
+use logos.mem.sync;
+fn mk(st: &mut Arc<MemoryStore>) -> BtvecCur {
+    let snap: MemorySnapshot = store_fork(st);
+    let mut t: Btvec<CowProfile> = btvec_create::<CowProfile>(&snap, 4096u32, 4096u32);
+    btvec_append::<CowProfile>(&snap, &mut t, 7u64);
+    return btvec_seek::<CowProfile>(&snap, &t, 0u64);
+}
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let c: BtvecCur = mk(&mut st);
+    return btvec_cur_value::<CowProfile>(&c) as i32;
+}

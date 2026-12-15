@@ -98,35 +98,35 @@ fn force_values() -> i64 {
 }
 
 fn main() -> i64 {
-    if force_values() != 13i64 { return 90i64; }
+    if force_values() != 13 { return 90i64; }
 
     // ── ABSOLUTE: what the layout law says these are ────────────────────────
     // `{u8, i128, u8}`: b at 16, c at 32, rounded to align 16 -> 48.
-    if sizeof::<N1<i128>>() != 48i64 { return 1i64; }
-    if align_of::<N2<i128>>() != 16i64 { return 2i64; }
+    if sizeof::<N1<i128>>() != 48 { return 1i64; }
+    if align_of::<N2<i128>>() != 16 { return 2i64; }
     // `{u8, i64, u8}` is 24; three of them stride to 72.
-    if sizeof::<[N3<i64>; 3]>() != 72i64 { return 3i64; }
+    if sizeof::<[N3<i64>; 3]>() != 72 { return 3i64; }
     // (24-byte struct, u8) -> 25 rounded to 8.
-    if sizeof::<(N4<i64>, u8)>() != 32i64 { return 4i64; }
-    if offset_of!(N5<i64>, c) != 16i64 { return 5i64; }
-    if sizeof::<NNest<i64>>() != 32i64 { return 6i64; }
+    if sizeof::<(N4<i64>, u8)>() != 32 { return 4i64; }
+    if offset_of!(N5<i64>, c) != 16 { return 5i64; }
+    if sizeof::<NNest<i64>>() != 32 { return 6i64; }
     // tagged enum: i32 disc, payload at align_up(4, 8) = 8, 8 + 24 = 32.
-    if sizeof::<NMaybe<N7<i64>>>() != 32i64 { return 7i64; }
+    if sizeof::<NMaybe<N7<i64>>>() != 32 { return 7i64; }
     // A PLAIN enum whose payload names a generic struct no value of which
     // exists. This is the docgen shape — `enum Json { Array(Vec<Json>) … }`
     // sized its payload through a `Vec` instance nothing had built.
     // {i128, u8} is 32/16; disc at 0, payload at 16, total 48.
-    if sizeof::<NTree>() != 48i64 { return 8i64; }
+    if sizeof::<NTree>() != 48 { return 8i64; }
 
     // ── THE SAME QUESTIONS, WHERE A VALUE EXISTS ───────────────────────────
-    if sizeof::<V1<i128>>() != 48i64 { return 11i64; }
-    if align_of::<V2<i128>>() != 16i64 { return 12i64; }
-    if sizeof::<[V3<i64>; 3]>() != 72i64 { return 13i64; }
-    if sizeof::<(V4<i64>, u8)>() != 32i64 { return 14i64; }
-    if offset_of!(V5<i64>, c) != 16i64 { return 15i64; }
-    if sizeof::<VNest<i64>>() != 32i64 { return 16i64; }
-    if sizeof::<VMaybe<V7<i64>>>() != 32i64 { return 17i64; }
-    if sizeof::<VTree>() != 48i64 { return 18i64; }
+    if sizeof::<V1<i128>>() != 48 { return 11i64; }
+    if align_of::<V2<i128>>() != 16 { return 12i64; }
+    if sizeof::<[V3<i64>; 3]>() != 72 { return 13i64; }
+    if sizeof::<(V4<i64>, u8)>() != 32 { return 14i64; }
+    if offset_of!(V5<i64>, c) != 16 { return 15i64; }
+    if sizeof::<VNest<i64>>() != 32 { return 16i64; }
+    if sizeof::<VMaybe<V7<i64>>>() != 32 { return 17i64; }
+    if sizeof::<VTree>() != 48 { return 18i64; }
 
     // ── METAMORPHIC: the answer is independent of whether a value exists ────
     // Red even if every number above were revised: the two halves are the same
@@ -144,7 +144,7 @@ fn main() -> i64 {
     // The defect's sharpest face was not a wrong number, it was two numbers:
     // a field at byte 16 of an 8-byte type, and an array of three of them
     //24 bytes long. These hold whatever the size turns out to be.
-    if sizeof::<[N8<i64>; 3]>() != sizeof::<N8<i64>>() * 3i64 { return 31i64; }
+    if sizeof::<[N8<i64>; 3]>() != sizeof::<N8<i64>>() * 3 { return 31i64; }
     if offset_of!(N8<i64>, c) >= sizeof::<N8<i64>>() { return 32i64; }
     if sizeof::<(N8<i64>, u8)>() < sizeof::<N8<i64>>() { return 33i64; }
     if align_of::<N8<i64>>() > sizeof::<N8<i64>>() { return 34i64; }

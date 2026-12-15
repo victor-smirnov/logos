@@ -40,7 +40,7 @@
 
 ### `expr.literal.kinds` — Primary literal forms
 
-The primary/atom literal forms, identical in both `primary_expr` (normal expression position) and `primary_expr_ns` (struct-lit-suppressed position used in `if`/`while` conditions etc.): `RAW_STRING`/`STRING` -&gt; `LIT_STR`, `BYTE_STRING` -&gt; `LIT_BYTES`, `CHAR_LIT` -&gt; `LIT_CHAR`, `KW_TRUE`/`KW_FALSE` -&gt; `LIT_BOOL`, `FLOAT` -&gt; `LIT_FLOAT`, `INTEGER` -&gt; `LIT_INT`. A `BYTE_STRING` literal lowers at sema to a `[u8; N]` array literal of its decoded bytes (escapes `\n \t \r \0 \\ \" \x..` supported, matching the `PAT_BYTES` decoder).
+The primary/atom literal forms, identical in both `primary_expr` (normal expression position) and `primary_expr_ns` (struct-lit-suppressed position used in `if`/`while` conditions etc.): `RAW_STRING`/`STRING` -&gt; `LIT_STR`, `BYTE_STRING` -&gt; `LIT_BYTES`, `CHAR_LIT` -&gt; `LIT_CHAR`, `KW_TRUE`/`KW_FALSE` -&gt; `LIT_BOOL`, `FLOAT` -&gt; `LIT_FLOAT`, `INTEGER` -&gt; `LIT_INT`. A `BYTE_STRING` literal lowers at sema to `&'static [u8; N]` (Rust): a promoted borrow of the `[u8; N]` array literal of its decoded bytes (escapes `\n \t \r \0 \\ \" \x..` supported, matching the `PAT_BYTES` decoder).
 
 *Source:* `tools/peg_gen_cpp/grammars/logos.peg#L2822-L2834`, `tools/peg_gen_cpp/grammars/logos.peg#L2624-L2632`
 
@@ -108,7 +108,7 @@ A negative integer literal with an unsigned suffix (u8/u16/u32/u64/u128) is a co
 
 ### `expr.int-lit.unsuffixed-type` — Unsuffixed integer literal has inferred-integer type
 
-An integer literal without a suffix is given a polymorphic integer-literal type whose concrete type is resolved later by destination-type coercion; only suffixed literals get a fixed primitive type at lowering.
+An integer literal without a suffix is given a polymorphic integer-literal type whose concrete type is resolved later by destination-type coercion; only suffixed literals get a fixed primitive type at lowering. In a function body it is an `{integer}` inference variable, as rustc: every later use in the body may solve it (a binding, an operand, a struct field, a call argument, a trait obligation), and one still open at the end of the function falls back to i32. A cast `v as T` does not solve its operand's variable (`let i = 2; a[i as usize]; n + i` with `n: i64` makes `i` i64); only a literal operand, through parentheses, unary minus or a block's tail, takes the cast's integer type. A shift's two operands are independent variables, its result is the left one's (`let l = 1; let r: u8 = 2; let c = l << r;` leaves `l` and `c` open).
 
 *Source:* `src/compiler/sema_expr.cpp#L256-L258`, `src/compiler/sema_expr.cpp#L292-L293`
 
@@ -122,7 +122,7 @@ An integer literal whose textual form is not a valid integer literal is a compil
 
 ### `expr.litfloat.f32-vs-f64` — Float literal precision from type, default f64
 
-A float literal typed f32 is encoded as a 32-bit float; otherwise it is encoded as a 64-bit float (f64 is the default).
+A float literal typed f32 is encoded as a 32-bit float; otherwise it is encoded as a 64-bit float (f64 is the default). An unsuffixed float literal in a function body is a `{float}` inference variable, as rustc: solved by f32 / f64 only (`let x = 4.5; let y: f32 = x;` makes `x` f32), by an impl selection (the one float type implementing the trait), a struct field or a join like an `{integer}`, and f64 at the end of the function. An inherent method on an unsolved one is E0689 'can't call method on ambiguous numeric type `{float}`'.
 
 *Source:* `src/compiler/mlir_gen_expr.cpp#L301-L311`
 
@@ -354,7 +354,7 @@ If all type args of a generic struct are explicitly supplied and a matching (ful
 
 ### `expr.struct-lit.infer-typevar-from-field` — Infer struct type-param from a directly-typed field value
 
-A struct type-param `T` used directly as a field's declared type is inferred from that field's value type; an uninferred-T field value of IntLit type defaults to T's hint (else i32), and of FloatLit type defaults to T's hint (else f64).
+A struct type-param `T` used directly as a field's declared type is inferred from that field's value type; a field value that is an `{integer}` / `{float}` variable is solved by T's hint when there is one, else `T` is that variable, which a later use (`x + a.f` with `x: i64`) or the struct update's base (`G { a: 20, ..base }` with `base: G<i64>`) solves, i32 / f64 at the end of the function. Outside a function body (no variables) the value defaults to T's hint, else i32 / f64.
 
 *Source:* `src/compiler/sema_expr.cpp#L9779-L9791`
 
@@ -1245,7 +1245,7 @@ s[..]
 
 ### `expr.range.desugar-range-struct` — lo..hi / lo..=hi desugar to stdlib Range constructors
 
-A range expression requires integer bounds. Exclusive `lo..hi` lowers to `range_i32`/`range_i64`; inclusive `lo..=hi` lowers to the generic `range_incl_of` (RangeOfIncl&lt;T&gt;), which stores the real end plus a `done` flag (avoiding an overflow-prone `hi+1` encoding at the bound type's maximum value). The bound width is i64 if either bound is wider than 32 bits or an integer literal overflows i32, else i32; both bounds are widened to that bound type. Missing stdlib constructors are an error.
+A range expression's bounds are one type (two different concrete types are E0308; nothing is widened). An integer or a `char` bound steps (`Step`); a float range (`0.0..1.5`) is a value only: `contains` / `is_empty` (`PartialOrd`), its bounds and `Debug`, and iterating it is refused at the `Iterator` impl's `Step` bound, as rustc's `Range<f64>`. Unsuffixed bounds (`0..3`) stay one `{integer}` variable that a later use solves. Exclusive `lo..hi` lowers to the generic `range_of` (`RangeOf<T>`, pub `start` / `end`), except that two concrete `i32` or two concrete `i64` bounds still lower to `range_i32` / `range_i64`; inclusive `lo..=hi` lowers to the generic `range_incl_of` (`RangeOfIncl<T>`, `start()` / `end()`), which stores the real end plus a `done` flag (avoiding an overflow-prone `hi+1` encoding at the bound type's maximum value). Missing stdlib constructors are an error.
 
 *Source:* `src/compiler/sema_expr.cpp#L1327-L1404`
 
@@ -1307,7 +1307,7 @@ For receiver `p: DataRef<T>` where T is a zoned struct having field `f`, `p.f` i
 
 ### `expr.field.not-a-struct-error` — Field read receiver must be a struct/class
 
-A field read whose receiver does not resolve to a struct or class type is an error ('receiver is not a struct or class'), except during metaprog discovery when the receiver (or its pointee) is already of error type, in which case the error type is propagated silently.
+A field read whose receiver does not resolve to a struct or class type is an error (rustc E0610 "`T` is a primitive type and therefore doesn't have fields" for a scalar, else E0609 "no field `f` on type `T`"), except during metaprog discovery when the receiver (or its pointee) is already of error type, in which case the error type is propagated silently.
 
 *Source:* `src/compiler/sema_expr.cpp#L9460-L9478`
 
@@ -1341,7 +1341,7 @@ The accessed field name is taken from the FIELD slot; if empty (e.g. a substitut
 
 ### `expr.field.dst-ref-unsafe` — Field read through a custom-DST fat-pointer reference requires unsafe unless self-describing
 
-Reading any field through a fat-pointer (DstRef) receiver `&CustomDstStruct` requires an enclosing `unsafe` context, UNLESS the struct is declared `#[self_describing]` — its tail length is recovered in-band, making the borrow a complete, safe reference. Otherwise the program is rejected with: "field read through `&DstStruct` requires unsafe context (custom-DST field access is raw-pointer-shaped)".
+Reading any field through a fat-pointer (DstRef) receiver `&CustomDstStruct` requires an enclosing `unsafe` context, UNLESS the struct is declared `#[self_describing]` — its tail length is recovered in-band, making the borrow a complete, safe reference. Otherwise the program is rejected with: "field read through `&DstStruct` requires unsafe context (custom-DST field access is raw-pointer-shaped)". A `dyn`-tail reference (`&S<dyn Tr>`, `Box<S<dyn Tr>>`) is complete — its metadata is the vtable — and is read safely, as in Rust (ADR 0052 W12); only its raw pointer needs `unsafe`.
 
 *Divergence:* B2 — custom-DST raw-pointer-shaped field access (see DIVERGENCES.md).
 
@@ -1425,7 +1425,7 @@ A struct field declared variadic with base name `f` additionally matches any acc
 
 ### `expr.field.non-struct-receiver-error` — Diagnostic: field read on a non-struct/class receiver
 
-Reading a field on a receiver whose (dereferenced) type is not a struct or class is a compile error: "field read: receiver is not a struct or class (got &lt;T&gt;)"; the error is suppressed (result silently propagated as `<error>`) when metaprog discovery mode is active and the receiver's type is already `<error>` (a not-yet-derived struct in a chain).
+Reading a field on a receiver whose (dereferenced) type is not a struct or class is a compile error: "field read: `T` is a primitive type and therefore doesn't have fields (E0610)" for a scalar, else "field read: no field `f` on type `T` (E0609)"; the error is suppressed (result silently propagated as `<error>`) when metaprog discovery mode is active and the receiver's type is already `<error>` (a not-yet-derived struct in a chain).
 
 *Source:* `src/compiler/sema_expr.cpp#L9793-L9810`
 
@@ -1585,9 +1585,7 @@ When the receiver type is a reference to a slice (`Ref/MutRef -> Slice`, e.g. `&
 
 ### `expr.index.range-slice` — Range indexing produces a sub-slice
 
-A range index `recv[lo..hi]`, `recv[lo..]`, `recv[..hi]`, `recv[..]`, or inclusive `recv[lo..=hi]` produces a sub-slice `&[T]` via `slice_get_range(recv, lo, hi)`. The receiver must be a slice, array (decayed to `&[T]` via addr-of + slice-coercion), or reference-to-slice; otherwise an error is reported. Missing `lo` defaults to 0; missing `hi` defaults to INT64_MAX (clamped to len); an inclusive upper bound is lowered as `hi+1`. Bounds are widened to i64. `slice_get_range` must be in scope (`use logos.lang.slice`).
-
-*Divergence:* Range-slicing relies on stdlib `slice_get_range`; open/inclusive ends are clamped to length rather than panicking on out-of-range as Rust does.
+A range index `recv[lo..hi]`, `recv[lo..]`, `recv[..hi]`, `recv[..]`, `recv[lo..=hi]` or `recv[..=hi]` produces a sub-slice `&[T]` (`&mut [T]` in a mutable use) through the getter of its shape: `slice_get_range(recv, lo, hi)` (a missing `lo` is 0), `slice_get_range_from(recv, lo)` (`..` is `0..`), `slice_get_range_incl(recv, lo, hi)`, each with a `_mut` twin, named by path in `logos.lang.slice`; a `str` receiver takes `str_get_range`, `str_get_range_from`, `str_get_range_incl` of `logos.lang.str`. The receiver must be a slice, array (decayed to `&[T]` via addr-of + slice-coercion), or reference-to-slice; otherwise an error is reported. The bounds are `usize`. Each getter panics as Rust's `SliceIndex`: `lo > hi`, an end past the length, a start past the length, an inclusive end of `usize::MAX`, and for a `str` a bound that is not a char boundary.
 
 *Source:* `src/compiler/sema_expr.cpp#L10328-L10389`
 
@@ -1641,9 +1639,9 @@ A tagged (payload-carrying) enum is pointer-to-inline-storage, so `*p` over a `&
 
 ### `expr.deref.fatslice-pointer-identity` — *p on a fat-slice pointee (str / &[T]) is a no-op reinterpret
 
-`*p` where p's reference-representation kind is FatSlice (a `str`/`&[T]` pointee) yields the same pointer (no load): the slice value convention is pointer-to-{data,len}-pair storage, so the pair's address IS the dereferenced value. Restricted to FatSlice among fat kinds: a Closure value is a distinct 8-byte pointer-to-{fn,env} handle and still loads; TraitObject has its own identity rule; other fat kinds (RelOffset, FatCustomDst, FatZoneMut) remain on the load branch as unexercised.
+`*p` where p's reference-representation kind is FatSlice (a `str`/`&[T]` pointee) yields the same pointer (no load): the slice value convention is pointer-to-{data,len}-pair storage, so the pair's address IS the dereferenced value. Restricted to FatSlice among fat kinds: a closure is an aggregate, read through `*p` as a tuple is; TraitObject has its own identity rule; other fat kinds (RelOffset, FatCustomDst, FatZoneMut) remain on the load branch as unexercised.
 
-*Source:* `src/compiler/mlir_gen_expr.cpp#L1827-L1845`
+*Source:* `gen_expr_kind(EDerefView)` (`src/compiler/mlir_gen_expr.cpp`)
 
 ### `expr.deref.zoned-enum-materialize` — *p over an at-rest zoned niche-enum slot materializes the value
 
@@ -1669,15 +1667,15 @@ A tagged (payload-carrying) enum is pointer-to-inline-storage, so `*p` over a `&
 
 *Source:* `src/compiler/sema_expr.cpp#L2714-L2716`
 
-### `expr.deref.box-move-out` — `*b` for `b: Box<T>` (T non-Copy) moves T out and frees the box
+### `expr.deref.box-move-out` — `*b` for `b: Box<T>` (T non-Copy) moves T out of the place `b.*`; `b` keeps its block
 
-`*b` where `b` is a bare-VarRef binding of type `Box<T>` and `T` is a move-type (not Copy) lowers to a call to the generic free function `box_take::<T>(b)` (the matching candidate is chosen by 1 param / 1 type-param; the type-arg is inferred from the arg via `infer_type_args` and the call emitted via `finish_generic_call`, exactly as a real `box_take::<T>(b)` call site would be, so it mangles/monomorphizes correctly) — this consumes `b`, moves the T value out of the heap block, and frees the block. A Copy element type, or any operand more complex than a bare variable, is left to the ordinary (copying) deref path instead — the caller re-lowers the whole deref on a null return.
+A whole move out of `*b`, where `b` is a place of type `Box<T, A>` and `T` is a sized move-type, moves the place `b.*` (ADR 0055 R2c, rustc's drop elaboration): the block stays with `b`, whose drop skips the moved content (under a drop flag when the move is conditional) and frees the block with `b`'s allocator. `*b = v` after the move re-initialises the place. A Copy `T` is copied and `*b` stays live.
 
 *Source:* `src/compiler/sema_expr.cpp#L2721-L2758`
 
 ### `expr.deref.box-move-out-non-copy` — Dereferencing a bare move-typed Box local moves its contents out
 
-`*box_var` where `box_var` is a bare local of type `Box<T>` with non-Copy `T` lowers to a move-out (`box_take`) rather than a borrowing deref. When the operand is not a bare Box-typed variable, or its element type is Copy, this special case does not apply and the caller falls through to normal deref lowering.
+`*box_var` with a non-Copy `T` in a moving position (a `let`, `return`, a block tail, a match arm, an `if` branch, a call argument) marks the path `box_var.*` moved, as a move of a field marks `x.f`; there is no desugaring to a call.
 
 *Source:* `src/compiler/sema_impl.hpp#L3836-L3839`
 
@@ -1703,9 +1701,9 @@ Writing through a pointer/place to an owned droppable location runs the OLD valu
 
 ### `expr.deref-write.aggregate-by-value-copy` — Deref-write of an aggregate/fat value copies the full footprint by value
 
-A deref/place write `*p = v` where v is an aggregate or fat value copies the full value footprint, not an 8-byte pointer: a struct/zoned-struct, tuple, embedded datatype, or fixed-array pointee is memcpy'd by size; a closure or slice value copies its 16-byte fat pair; a bare fat `dyn` (TraitObject) or slice-tailed custom-DST destination copies 16 bytes via the reference repr. An enum pointee copies its inline {disc,payload} footprint (this is how `Option::take`/`*self = None` mutate through inline storage); a C-like (discriminant-only) enum falls to a scalar store.
+A deref/place write `*p = v` where v is an aggregate or fat value copies the full value footprint, not an 8-byte pointer: a struct/zoned-struct, tuple, closure (its capture struct), embedded datatype, or fixed-array pointee is memcpy'd by size; a slice value copies its 16-byte fat pair; a bare fat `dyn` (TraitObject) or slice-tailed custom-DST destination copies 16 bytes via the reference repr. An enum pointee copies its inline {disc,payload} footprint (this is how `Option::take`/`*self = None` mutate through inline storage); a C-like (discriminant-only) enum falls to a scalar store.
 
-*Source:* `src/compiler/mlir_gen_stmt.cpp#L1281-L1311`, `src/compiler/mlir_gen_stmt.cpp#L1312-L1366`, `src/compiler/mlir_gen_stmt.cpp#L1367-L1386`
+*Source:* `gen_stmt_kind(SDerefWriteView)` (`src/compiler/mlir_gen_stmt.cpp`)
 
 ## Address-of (`expr.addr-of`)
 
@@ -1944,9 +1942,9 @@ Calling a tuple-struct's name as a function, `Foo(a, b, …)`, constructs Foo as
 
 ### `expr.call.callable-resolution` — Which local-name calls are closure/fn-ptr calls (not named-fn calls)
 
-`callee(args)` where `callee` names a local binding is treated as a closure/fn-pointer call (not a resolved named-function call) when the binding's type is: Closure; any fn-value kind; `Box<Closure>` (unwrapped to the inner Closure, flagged callee_is_box_closure — the box's value is the heap pointer to the {fn_ptr,env_ptr} pair); a `Ref`/`MutRef` to a callable (unwrapped, flagged callee_is_ref_fn); or a type-parameter bounded by an Fn/FnMut/FnOnce-family bound (synthesizes a Closure type from the bound's fn_params/fn_ret, flagged is_fn_bound), including through exactly one layer of `&`/`&mut` to that bounded type-param.
+`callee(args)` where `callee` names a local binding is a closure/fn-pointer call when the binding's type is a closure, a fn value, or a type parameter bounded by an Fn-family bound, directly or through one `&`/`&mut` (a `Closure` type is synthesised from the bound's parameters and return; a lone `FnOnce` bound makes the call consume the callee). Any other local of reference, struct or `dyn Fn*` type (`&dyn Fn`, `&mut dyn FnMut`, `Box<dyn Fn>`, `Rc<dyn Fn>`, `&Box<dyn Fn>`) goes through the callee resolver `lower_invoke_on`, which autoderefs to the callable; a `dyn Fn*` object is called through its vtable slot (`type.dyn.fn-family-is-closure`).
 
-*Source:* `src/compiler/sema_expr.cpp#L2878-L2960`
+*Source:* `SemaChecker::lower_call` (the local-callee classification), `SemaChecker::lower_invoke_on`
 
 ### `expr.call.callable-autoderef-ref` — Calling through a reference to a callable auto-derefs one layer
 
@@ -2296,7 +2294,7 @@ A value blanket impl (`impl<T> Trait for T`) is reachable on a primitive receive
 
 ### `expr.method.not-a-struct-error` — Method on non-struct receiver with no resolution is an error
 
-If no method resolves for a primitive/non-struct receiver, it is a compile error 'receiver is not a struct'. Exception: in metaprog mode, an `<error>`-typed receiver (or `&`/`*` to an `<error>` pointee) silently propagates `<error>` without diagnostic.
+If no method resolves for a primitive/non-struct receiver, it is a compile error, rustc E0599 "no method named `m` found for type `T` in the current scope" (or "the method `m` exists for type `T`, but its trait bounds were not satisfied", naming the first unmet bound, when a blanket impl provides it). Exception: in metaprog mode, an `<error>`-typed receiver (or `&`/`*` to an `<error>` pointee) silently propagates `<error>` without diagnostic.
 
 *Source:* `src/compiler/sema_expr.cpp#L8336-L8349`
 
@@ -2452,7 +2450,7 @@ If the resolved method's formal parameter 0 is a raw pointer type (`*const Self`
 
 ### `expr.method-call.non-struct-receiver-diagnostic` — Method call on a non-struct receiver with no resolvable method is a diagnostic
 
-If a method-call receiver is a primitive/ref/pointer type and no method-info is found through any lookup path (direct, ref-mangled, generic, deref, blanket), sema reports "method call: receiver is not a struct (got &lt;type&gt;)" — suppressed only when in metaprog-discovery mode and the receiver (or, for ref/ptr receivers, its pointee) is already the error type, to avoid cascading diagnostics.
+If a method-call receiver is a primitive/ref/pointer type and no method-info is found through any lookup path (direct, ref-mangled, generic, deref, blanket), sema reports "no method named `m` found for type `T` in the current scope (E0599)" — suppressed only when in metaprog-discovery mode and the receiver (or, for ref/ptr receivers, its pointee) is already the error type, to avoid cascading diagnostics.
 
 *Source:* `src/compiler/sema_expr.cpp#L8383-L8396`
 
@@ -3112,17 +3110,17 @@ For `e?` with `e: Result<T,E_inner>` in a function returning `Result<U,E_outer>`
 
 ## Closures (`expr.closure`)
 
-### `expr.closure.env-capture-binding` — A capturing closure binds captures from an environment record
+### `expr.closure.env-capture-binding` — A closure body binds its captures from `self`'s fields
 
-A capturing closure is a {fn_ptr, env_ptr} value; the body receives env_ptr as a hidden leading parameter and each capture is bound from env field i+1 (env field 0 reserved for drop glue). Aggregate (struct/array/tuple/enum/dyn) captures are stored/bound by pointer; scalar captures are stored by value and re-allocated locally in the body.
+A closure body receives the closure value as `self` (by reference for `Fn` / `FnMut`, by value for `FnOnce`); each capture is a field projection of `self`, through the reference for a by-reference field. A by-value capture the body mutates is the field itself, so its state persists in the closure value across calls and a copy of the closure has its own.
 
-*Source:* `src/compiler/mlir_gen_dyn.cpp#L1843-L1849`, `src/compiler/mlir_gen_dyn.cpp#L1957-L2048`, `src/compiler/mlir_gen_dyn.cpp#L2216-L2228`
+*Source:* `MLIRGenImpl::gen_closure` (`src/compiler/mlir_gen_dyn.cpp`)
 
-### `expr.closure.uniform-drop-glue-slot` — Closure env carries a uniform drop-glue slot
+### `expr.closure.uniform-drop-glue-slot` — A closure carries no drop-glue slot
 
-Every closure env reserves field 0 for a `drop_glue: ptr` slot for a uniform drop protocol; the slot holds the address of generated drop glue when the closure owns droppable captures or has a heap env (which must be freed), otherwise null (drop is a no-op).
+A closure's struct holds only its capture fields: no drop-glue or function-pointer slot. Its drop is its type's drop glue (`type.drop.closure-value-not-auto-dropped`), keyed per closure type, so a vtable's `drop_in_place` for a closure implementor drops that closure's fields. The id is historical.
 
-*Source:* `src/compiler/mlir_gen_dyn.cpp#L1843-L1849`, `src/compiler/mlir_gen_dyn.cpp#L2117-L2165`
+*Source:* `MLIRGenImpl::gen_drop_value` (`src/compiler/mlir_gen_stmt.cpp`), `MLIRGenImpl::fn_trait_shim_` (`src/compiler/mlir_gen_dyn.cpp`)
 
 ### `expr.closure.param-type-inference` — Closure parameter type may be omitted
 
@@ -3162,13 +3160,13 @@ let f: fn(i32) -> i32 = |x| x + 1;
 
 ### `expr.closure.hint-peels-callable-wrappers` — Closure-formal hint peels through refs/pointers and single-arg wrappers to a callable
 
-When inferring closure param types from an expected type, the expected type is peeled (up to 8 levels) through `&T`/`&mut T`/`*T` (to pointee) and through a Struct/ZonedStruct with exactly one type argument (to that argument) until a Closure or FnPtr type is reached; the resulting callable's parameter list supplies the param-type hints. This lets `Box<dyn Fn(..)>`/`&dyn Fn(..)`-typed contexts still drive inference.
+When inferring closure param types from an expected type, the expected type is peeled (up to 8 levels) through `&T`/`&mut T`/`*T` (to pointee) and through a Struct/ZonedStruct with exactly one type argument (to that argument) until a Closure or FnPtr type, or a `dyn Fn*` object (its parameters and `Output`), is reached; the resulting callable's parameter list supplies the param-type hints. This lets `Box<dyn Fn(..)>`/`&dyn Fn(..)`-typed contexts drive inference.
 
 ```logos
-let b: Box<dyn Fn(i32) -> i32> = box_new(|x| x + 1);
+let b: Box<dyn Fn(i32) -> i32> = Box::new(|x| x + 1);
 ```
 
-*Source:* `src/compiler/sema_expr.cpp#L14082-L14099`, `src/compiler/sema_expr.cpp#L14138-L14148`
+*Source:* `SemaChecker::peel_to_callable`, `SemaChecker::fn_object_sig_`
 
 ### `expr.closure.ref-bind-param` — `|ref x: T|` binds x as &T
 
@@ -3224,9 +3222,9 @@ let f = |x: i32| { if x > 0 { return 1; } 2 };
 
 ### `expr.closure.body-is-drop-boundary` — Closure body scope is a drop boundary
 
-A closure body is lowered in its own scope that is a drop boundary: a `return` inside the body drops only the closure's own frames, not the enclosing function's locals captured by the closure (those are owned by their original bindings or borrowed by the env).
+A closure body is lowered in its own scope that is a drop boundary: a `return` inside the body drops only the closure's own frames, not the enclosing function's locals captured by the closure (those are borrowed by the closure, owned by their bindings, or moved into the closure's fields).
 
-*Source:* `src/compiler/sema_expr.cpp#L14243-L14247`, `src/compiler/sema_expr.cpp#L14334-L14338`
+*Source:* `SemaChecker::lower_closure_expr` (`src/compiler/sema_expr.cpp`)
 
 ### `expr.closure.body-own-unsafe-scope` — Closure body does not inherit enclosing unsafe context
 
@@ -3248,15 +3246,15 @@ A captured variable that is the target of a mutation in the body (assignment / f
 
 *Source:* `src/compiler/sema_expr.cpp#L14395-L14420`
 
-### `expr.closure.disjoint-field-capture` — Closures capture disjoint fields (RFC-2229)
+### `expr.closure.disjoint-field-capture` — Closures capture disjoint places (RFC-2229)
 
-When a closure body reads a precise dotted field path `root.x.y` rooted at a captured variable, the capture is recorded at that path; multiple paths off the same root are widened to their lowest common ancestor segment (`lca("p.x","p.y")="p"`, widening to a larger/less precise borrow which is sound). The capture's slot is sized at the leaf field type when the path walks entirely through plain `Struct` fields; otherwise the whole root is captured. Paths are extracted only when the head is a plain variable reference followed by field reads (indexing or deref-through-box falls back to whole-variable capture).
+When a closure body uses a place `root.x.y` (field and tuple-element steps, and derefs through `&mut` and `Box`), the capture is recorded at that place; two places of one root are two captures unless one is a prefix of the other, when the shorter covers it (no lowest-common-ancestor widening). The capture's field is the place's type. A place is cut at an index, a union field, a raw-pointer deref, a shared `&` (the reference is held), and, for a by-value capture, at its first deref and at a type with `Drop`.
 
 ```logos
 let g = |p: &Pt| { use(p.x); use(p.y); };
 ```
 
-*Source:* `src/compiler/sema_expr.cpp#L14433-L14528`, `src/compiler/sema_expr.cpp#L14455-L14482`, `src/compiler/sema_expr.cpp#L14486-L14506`
+*Source:* `place_walk`, `add_capture_path` (`src/compiler/sema_expr.cpp`)
 
 ### `expr.closure.capture-free-vars` — Closure captures the free variables referenced in its body
 
@@ -3276,13 +3274,13 @@ A captured variable that the closure body mutates is captured by reference. Muta
 
 *Source:* `src/compiler/sema_expr.cpp#L14594-L14602`, `src/compiler/sema_expr.cpp#L14699-L14704`, `src/compiler/sema_expr.cpp#L14724-L14746`
 
-### `expr.closure.capture-disjoint-fields` — Disjoint closure capture by precise field path (RFC 2229)
+### `expr.closure.capture-disjoint-fields` — Disjoint closure capture by precise place (RFC 2229)
 
-When a closure body accesses fields of a variable through a pure `root.field*` dotted chain, the capture is the precise path rather than the whole root; multiple paths off the same root are widened to their lowest-common-ancestor path. If the access head is not a pure VarRef/FieldRead chain (e.g. `(*box).x`), the whole root is captured instead.
+When a closure body accesses a variable through a place chain (fields, tuple elements, derefs through `&mut` / `Box`, spelt `r.*.a` for `(*r).a`), the capture is that place rather than the whole root; several places off one root are kept as several captures, the shortest ancestor covering any place under it. Where the chain is cut (`expr.closure.disjoint-field-capture`), the capture is the place up to the cut.
 
 *Related:* `expr.closure.capture-free-vars`
 
-*Source:* `src/compiler/sema_expr.cpp#L14563-L14569`, `src/compiler/sema_expr.cpp#L14805`
+*Source:* `place_walk`, `add_capture_path` (`src/compiler/sema_expr.cpp`)
 
 ### `expr.closure.nested-transitive-capture` — Outer closure transitively captures a nested closure's free vars
 
@@ -3302,37 +3300,37 @@ Variables referenced via `$`-capture expressions inside a Writ literal in a clos
 
 ### `expr.closure.move-marks-moved` — move closure consumes its move-type captures at the capture site
 
-In a `move` closure, each captured variable (or, for an escaping narrow capture, the captured field path) whose type is a move type is marked moved at the closure site, making subsequent use of that variable/path a use-after-move error. Copy-type captures are not consumed.
+In a `move` closure, each captured place whose type is a move type is marked moved at the closure site, making a later use of that place (or of the whole variable) a use-after-move error, while its disjoint siblings stay usable. Copy-type captures are copied, not consumed.
 
-*Source:* `src/compiler/sema_expr.cpp#L14811-L14848`
+*Source:* `SemaChecker::lower_closure_expr` (`src/compiler/sema_expr.cpp`)
 
-### `expr.closure.escaping-env-owns-captures` — Escaping move closure owns droppable captures in its environment
+### `expr.closure.escaping-env-owns-captures` — A closure owns its by-value captures, wherever it goes
 
-An escaping (heap-environment / boxed) `move` closure that captures a droppable struct/array/tuple/enum moves it into the closure environment by value; the environment's drop glue drops it, so the originating scope does not. A non-escaping (stack-environment) `move` closure borrows the source storage, so the source scope still drops the value unless the body itself already moved the capture onward.
+A closure moves each by-value capture (a `move` closure's captures, or a place the body consumes) into its own field: the closure value owns it, the originating scope does not drop it, and the closure's drop glue does. This holds for every closure, whatever carries it (a local, a struct field, a `Vec`, an `Option`, an array, a `Box`, an `impl Fn` return); a by-reference capture is a borrow held by the closure value. The id is historical: there is no escape analysis.
 
 *Related:* `expr.closure.boxing-escapes`
 
-*Source:* `src/compiler/sema_expr.cpp#L14855-L14888`
+*Source:* `SemaChecker::lower_closure_expr` (`src/compiler/sema_expr.cpp`), `MLIRGenImpl::gen_closure` (`src/compiler/mlir_gen_dyn.cpp`)
 
-### `expr.closure.boxing-escapes` — A closure assigned to a Box&lt;...Fn...&gt; escapes
+### `expr.closure.boxing-escapes` — Boxing a closure boxes its struct
 
-A closure lowered against an expected type that peels (through a Box / struct wrapper) to a callable Fn type is treated as escaping: its captured environment lives on the heap. A bare or reference-wrapped Fn expectation (e.g. an iterator-adapter argument) does not escape and keeps a stack environment.
+A closure lowered against an expected `Box<..>` / struct / `dyn Fn*` type is built as its capture struct, as everywhere; `Box::new(c)` moves the struct into one heap block (none for a capture-free closure: `Box::new` of a zero-sized value allocates nothing and holds a dangling aligned pointer, as Rust's), and `Box<dyn Fn*>` points its data half at that block. A closure's expected type decides its signature, never where its captures live. The id is historical.
 
-*Source:* `src/compiler/sema_expr.cpp#L14787-L14793`
+*Source:* `Box::new` (`stdlib/mem/core/boxed/boxed.logos`), `SemaChecker::lower_closure_expr` (`src/compiler/sema_expr.cpp`)
 
-### `expr.closure.narrow-move-requires-escape` — Narrow (field) move capture applies only to escaping closures; user Drop on root forces whole-var
+### `expr.closure.narrow-move-requires-escape` — Precise (place) captures apply to every closure; a Drop type ends a by-value place
 
-RFC-2229 narrow move capture (moving only a field path, leaving sibling fields usable) applies only when the closure escapes; a non-escaping narrow capture moves nothing and the root keeps ownership. However, a `move` closure capturing a path whose root type has a user `impl Drop` captures the whole variable (so the value drops with the closure); mere drop glue from droppable fields keeps disjoint capture.
+Every closure captures places, not variables (edition-2021 precise captures, rustc's min-captures): `move || a.d` moves only `a.d`, the rest of `a` stays usable and drops at its scope end. A by-value place is cut at its first deref and at a type with a user `impl Drop` (moving a field out of it is not allowed, so the closure captures the `Drop` ancestor whole); a place is also cut at an index, a union field or a raw-pointer deref. The id is historical.
 
 *Related:* `expr.closure.capture-disjoint-fields`, `expr.closure.escaping-env-owns-captures`
 
-*Source:* `src/compiler/sema_expr.cpp#L14820-L14854`
+*Source:* `place_walk`, `add_capture_path` in `SemaChecker::lower_closure_expr` (`src/compiler/sema_expr.cpp`)
 
-### `expr.closure.capture-drop-order` — Source-scope-dropped captures drop with the closure in capture order
+### `expr.closure.capture-drop-order` — A closure's by-value captures drop in capture order
 
-Captures whose destructor the source scope still runs are dropped at the closure binding's slot in capture order, not at their own variable-order slots, matching Rust's closure capture drop order.
+When a closure value is dropped, its by-value captures drop in field order, which is capture order: roots in order of first mention in the body, one root's places together, ordered by their field indices (`move` over `(&b.z, &a.y, &a.x, &b.x)` drops `b.x b.z a.x a.y`), as rustc.
 
-*Source:* `src/compiler/sema_expr.cpp#L14892-L14897`
+*Source:* `add_capture_path` in `SemaChecker::lower_closure_expr` (`src/compiler/sema_expr.cpp`), `MLIRGenImpl::gen_drop_value` (`src/compiler/mlir_gen_stmt.cpp`)
 
 ### `expr.closure.infer-param-types-from-call-site` — Untyped closure parameters infer their types from the call-site's expected formal
 
@@ -3348,11 +3346,11 @@ An untyped closure literal (`|x| ..`) appearing where an Fn-family-bounded type-
 
 ### `expr.closure.infer-through-wrapped-callable` — Closure-literal Fn-bound inference peels through Ref/MutRef and single-arg generic wrappers
 
-When the expected type for an untyped closure literal is not itself a bare Fn-bounded TypeVar but a Ref/MutRef or a single-type-arg generic wrapper around a callable (e.g. `Box<dyn Fn(..)>`), the compiler first peels the reference and the wrapper to expose the inner Closure/FnPtr signature, then applies Fn-bound parameter inference (rule expr.closure.infer-params-from-fn-bound) against that inner signature — e.g. inferring closure param types for `box_new(|x| ..)` where the enclosing fn's return type is `Box<dyn Fn(..)>`.
+When the expected type for an untyped closure literal is not itself a bare Fn-bounded TypeVar but a Ref/MutRef or a single-type-arg generic wrapper around a callable (e.g. `Box<dyn Fn(..)>`), the compiler first peels the reference and the wrapper to expose the inner Closure/FnPtr signature or `dyn Fn*` object (its parameters and `Output`), then applies Fn-bound parameter inference (rule expr.closure.infer-params-from-fn-bound) against that signature — e.g. inferring closure param types for `Box::new(|x| ..)` where the enclosing fn's return type is `Box<dyn Fn(..)>`.
 
 *Related:* `expr.closure.infer-params-from-fn-bound`
 
-*Source:* `src/compiler/sema_impl.hpp#L4000-L4005`
+*Source:* `src/compiler/sema_impl.hpp#L4000-L4005`, `SemaChecker::peel_to_callable`
 
 ## Comprehensions (`expr.comprehension`)
 
@@ -3376,7 +3374,7 @@ When the expected type for an untyped closure literal is not itself a bare Fn-bo
 
 ### `expr.list-comp.desugar-vec` — List comprehension desugars to Vec build loop
 
-A list comprehension `[value for x in iter (if guard)?]` desugars to a block that binds `let mut v: Vec<T> = vec_new::<T>()`, iterates `x` over `iter`, (optionally gated by `guard`) calls `Vec::push(&mut v, value)`, and evaluates to `v`. T is the type of `value` (as for a map comprehension, where K and V are the types of `key` and `value`); `x` has the iterator element type; the block's type is `Vec<T>`. Owner ruling 2026-09-14: `expr.comprehension.list-and-map` governs — the collection holds the `value` results, not the iterated elements.
+A list comprehension `[value for x in iter (if guard)?]` desugars to a block that binds `let mut v: Vec<T> = Vec::<T>::new()`, iterates `x` over `iter`, (optionally gated by `guard`) calls `Vec::push(&mut v, value)`, and evaluates to `v`. T is the type of `value` (as for a map comprehension, where K and V are the types of `key` and `value`); `x` has the iterator element type; the block's type is `Vec<T>`. Owner ruling: `expr.comprehension.list-and-map` governs — the collection holds the `value` results, not the iterated elements.
 
 *Divergence:* Logos-specific surface syntax (Python-style comprehension); not present in Rust.
 
@@ -3392,7 +3390,7 @@ The iterable of any comprehension form is iterated by the `for` desugaring (ADR 
 
 ### `expr.list-comp.requires-vec-import` — List comprehension requires Vec in scope
 
-A list comprehension is ill-formed unless the `Vec` struct and the generic `vec_new` function are visible (via `use logos.mem.collections.vec;`).
+A list comprehension is ill-formed unless the `Vec` struct and its associated `Vec::new` are visible (via `use logos.mem.collections.vec;`).
 
 *Divergence:* Logos-specific: surface sugar depends on a stdlib import being present.
 
@@ -3552,11 +3550,11 @@ Dropping a tuple drops its droppable elements in INDEX order (.0, then .1, …);
 
 *Source:* `src/compiler/mlir_gen_stmt.cpp#L1099-L1117`, `src/compiler/mlir_gen_stmt.cpp#L1164-L1174`, `src/compiler/mlir_gen_stmt.cpp#L1416-L1434`
 
-### `expr.drop.closure-env-glue` — Closure drop runs the captured environment's drop glue
+### `expr.drop.closure-env-glue` — Closure drop runs its capture struct's drop glue
 
-Dropping a closure value ({fn, env} 16-byte handle) loads env = handle[1]; if env != null, loads glue = env[0]; if glue != null, calls glue(env). A non-owning closure has a null env (or null glue) so its drop is a guarded no-op. Closures are not auto-recursed via the needs-drop predicate; their drop is driven explicitly.
+Dropping a closure value drops its by-value capture fields in field order, as a tuple's elements; a closure with no field needing drop has a no-op drop. Moving the closure moves the obligation with it. The id is historical.
 
-*Source:* `src/compiler/mlir_gen_stmt.cpp#L868-L869`, `src/compiler/mlir_gen_stmt.cpp#L996-L1034`
+*Source:* `MLIRGenImpl::gen_drop_value` (`src/compiler/mlir_gen_stmt.cpp`)
 
 ### `expr.drop.skip-moved-paths` — Moved-out fields/elements are suppressed during scope drop
 
@@ -3995,7 +3993,7 @@ When the struct is generic, the concrete type arguments of `T` are substituted i
 
 ### `intrinsic.reflect.has-trait-of` — has_trait_of::&lt;Trait&gt;(t: Type) -&gt; bool folds at monomorphization
 
-`has_trait_of::<Trait>(t)` (callee __has_trait_of__) folds to a `bool` literal during monomorphization. The concrete type T is recovered from t's `Type` struct-literal `uid` field, which must be a `__type_uid_of__::<T>()` call; T is substituted with the active type substitution. The result is `true` iff T (named by its concrete struct name, enum name, or type_str, truncated at any `$G` generic-instantiation suffix) has an impl of Trait, computed recursively over concrete and blanket impls (mono_has_impl_recursive); absent T or an empty trait name yields `false`.
+`has_trait_of::<Trait>(t)` (callee __has_trait_of__) folds to a `bool` literal during monomorphization. The concrete type T is recovered from t's producer, which must be `__type_value_of__::<T>()` (or a typelist pack element); T is substituted with the active type substitution. The result is `true` iff T has an impl of Trait, computed recursively over concrete and blanket impls; absent T or an empty trait name yields `false`.
 
 *Divergence:* A6
 
@@ -4011,7 +4009,7 @@ When the struct is generic, the concrete type arguments of `T` are substituted i
 
 ### `intrinsic.reflect.typelist-head-nth` — typelist_head/nth::&lt;L&gt;(i) -&gt; Type folds to a Type struct literal
 
-`typelist_head::<L>()` and `typelist_nth::<L>(i)` (callees __typelist_head__/__typelist_nth__) fold to a single `Type { kind, name, size, align, uid }` struct literal (intrinsic.reflect.type-struct-shape) describing element idx of L's type-arg pack: head uses idx=0; nth requires its argument to be a literal int. A missing type argument, a non-literal nth index, or an index outside `[0, pack.size())` is a fatal compile-time error (abort with diagnostic).
+`typelist_head::<L>()` and `typelist_nth::<L>(i)` (callees __typelist_head__/__typelist_nth__) fold to one `Type` value (intrinsic.reflect.type-struct-shape) viewing element idx of L's type-arg pack: head uses idx=0; nth requires its argument to be a literal int. A missing type argument, a non-literal nth index, or an index outside `[0, pack.size())` is a fatal compile-time error (abort with diagnostic).
 
 *Divergence:* A6
 
@@ -4019,9 +4017,9 @@ When the struct is generic, the concrete type arguments of `T` are substituted i
 
 *Source:* `src/compiler/mono_clone.cpp#L1672-L1731`
 
-### `intrinsic.reflect.type-struct-shape` — Reflected Type value layout {kind,name,size,align,uid}
+### `intrinsic.reflect.type-struct-shape` — Reflected Type value: a view of the type's document
 
-A reflected `Type` value materialized by a folding reflection intrinsic is the struct literal `Type { kind: u32, name: &[u8], size: i64, align: i64, uid: u64 }`: `kind` = the TypeRef's `LogosType::Kind` discriminant, `name` = its canonical type string, `size`/`align` = its target layout (`size_of`/`align_of`), and `uid` = `type_hash_64bit(type_hash_23(type_id_canon(T)))`. Producing `uid` also registers `uid -> T` in a mono-wide table so a later `__type_uid_of__`-keyed lookup can recover T from the uid.
+A `Type` value is `Type { d: *const u8 }`, the address of T's type document (ADR 0060 D1/D7: the schema-107 map `<type:T>` lowers to, also in the program's registry), written `__type_value_of__::<T>()` in LIR; mono substitutes T and mlir-gen emits the document. `kind()`, `uid()`, `name()`, `size()`, `align()`, `arity()` read the document (keys 0, 1, 2, 3, 4, 7); `size()`/`align()` answer 0 for an unsized type, `name()` is the resolved type in rustc display form. A generic constructor (`generic_of`) is `__generic_value_of__(name, arity)`: a document { kind Generic, uid, name, len = arity }. A null `d` (`type_from_anyval` of a non-document) answers 0/empty.
 
 *Divergence:* A6
 
@@ -4031,7 +4029,7 @@ A reflected `Type` value materialized by a folding reflection intrinsic is the s
 
 ### `intrinsic.reflect.reify-type` — reify_type(t: Type) -&gt; Type recovers a source TypeRef and re-emits Type
 
-`reify_type(t)` (callee __reify_type__) recovers a concrete TypeRef from a direct Type-producer argument and re-emits a fresh `Type` struct literal for it. Supported argument shapes, after chasing a VarRef argument through recorded let-initializers (mono.reflect.varref-let-chase): (1) a `Call` to `__typelist_head__`/`__typelist_nth__` — the indexed pack element becomes T (same index rules as intrinsic.reflect.typelist-head-nth); (2) a `StructLit` whose `uid` field is a call to `__type_uid_of__::<T>()` — T is substituted directly. A missing argument, or any other (unsupported) shape, is a fatal compile-time error naming the accepted producer forms.
+`reify_type(t)` (callee __reify_type__) recovers a concrete TypeRef from a direct Type-producer argument and re-emits a fresh `Type` value for it. Supported argument shapes, after chasing a VarRef argument through recorded let-initializers (mono.reflect.varref-let-chase): (1) a `Call` to `__typelist_head__`/`__typelist_nth__` — the indexed pack element becomes T (same index rules as intrinsic.reflect.typelist-head-nth); (2) a `__type_value_of__::<T>()` call — T is substituted directly. A missing argument, or any other (unsupported) shape, is a fatal compile-time error naming the accepted producer forms.
 
 *Divergence:* A6
 
@@ -4061,7 +4059,7 @@ When type_apply's `args` operand is (after let-chase) itself a call to a Type-ar
 
 ### `intrinsic.reflect.apply-generic` — apply_generic(g: Type, args) instantiates a generic constructor
 
-`__apply_generic__(g, args)` instantiates the generic constructor described by Type value `g` (produced by `generic_of`) applying `args`, routed through the same struct-allocation path as intrinsic.reflect.type-apply. The template name is recovered from g's `Type` struct-literal `name` field, which must be a (possibly-quoted) string literal; both `g` and `args` are first chased through VarRef let-bindings (mono.reflect.varref-let-chase). `g` not resolving to such a StructLit, or `args` not being an ArrLit, is a fatal compile-time error.
+`__apply_generic__(g, args)` instantiates the generic constructor described by Type value `g` (produced by `generic_of`) applying `args`, routed through the same struct-allocation path as intrinsic.reflect.type-apply. The template name is the first argument of g's producer `__generic_value_of__(name, arity)`, a (possibly-quoted) string literal; both `g` and `args` are first chased through VarRef let-bindings (mono.reflect.varref-let-chase). `g` not resolving to such a call, or `args` not being an ArrLit, is a fatal compile-time error.
 
 *Divergence:* A6
 
@@ -4127,17 +4125,17 @@ args_of::&lt;T&gt;(), type_refs_of, tuple_elems_of, typelist_tail, and field_typ
 
 *Source:* `src/compiler/mono_clone.cpp#L2828-L2869`
 
-### `intrinsic.reflect.writ-trait` — reflect on a writ trait registers a reflect request
+### `intrinsic.reflect.writ-trait` — reflect on a writ trait (removed)
 
-`reflect::<Tr>()` where Tr names a writ trait (is_writ) registers a reflect request for `pkg::Tr` and evaluates to a `WritStatic` reflection of that trait/datatype.
+Removed by ADR 0060 R6 S3: a trait is no type and has no type document; `reflect::<Tr>()` takes a type argument as `type_of` does (intrinsic.reflect.datatype).
 
 *Divergence:* Logos addition (Writ reflection intrinsic).
 
 *Source:* `src/compiler/sema_expr.cpp#L4851-L4876`
 
-### `intrinsic.reflect.datatype` — reflect on a concrete datatype
+### `intrinsic.reflect.datatype` — reflect answers T's type document
 
-`reflect::<T>()` requires exactly one type argument. A bare TypeVar T is deferred to mono. Otherwise T must be a concrete (non-generic, no type-args) ZonedStruct datatype; it registers a reflect request for `pkg::T` and yields a `WritStatic`.
+`reflect::<T>()` requires exactly one type argument and yields a `WritStatic` over T's type document, the one `<type:T>` and `type_of::<T>()` answer (ADR 0060 D7), with a struct's fields and annotations (intrinsic.reflect.typeinfo-rodata). Any type is accepted; a type parameter is substituted by mono, so in a generic body each instance gets its instance's document.
 
 *Source:* `src/compiler/sema_expr.cpp#L4877-L4899`
 
@@ -4149,9 +4147,9 @@ Type-trait/type-introspection intrinsics taking type-args are not evaluated at s
 
 *Source:* `src/compiler/sema_expr.cpp#L5014-L5017`, `src/compiler/sema_expr.cpp#L5079-L5087`, `src/compiler/sema_expr.cpp#L5142-L5146`
 
-### `intrinsic.reflect.typeinfo-rodata` — reflect requests TypeInfo rodata
+### `intrinsic.reflect.typeinfo-rodata` — reflect's document carries fields and annotations
 
-`reflect::<T>() -> WritStatic` is a compile-time request that registers T for reflection so a TypeInfo global is emitted; the expression resolves to the address of that emitted TypeInfo rodata.
+`reflect::<T>() -> WritStatic` resolves to the static image of T's type document (ADR 0060 D1). A struct's document carries key 8 `fields`, each `{ 0 name, 1 and 2 its type's 128-bit uid, low and high half }` (a reference by uid, never a nested document, so a type that contains itself has a finite document), and key 9 `annotations`, each a string-keyed map `{"type": path, <field>: value, ..}`. Every field type's document joins the run-time registry (logos.lang.rtti), transitively, so `type_by_uid` answers a field's type. A metaprogram's `type_doc(h)` builds the same keys (D2).
 
 *Divergence:* Logos addition.
 
@@ -4159,9 +4157,9 @@ Type-trait/type-introspection intrinsics taking type-args are not evaluated at s
 
 ## `type_of` (`intrinsic.type-of`)
 
-### `intrinsic.type-of.type-struct` — type_of constructs a Type reflection struct
+### `intrinsic.type-of.type-struct` — type_of yields a view of T's type document
 
-`type_of::<T>()` requires exactly one type argument and yields a `Type` struct literal with fields {kind: u32 (from __type_kind_of__), name: &[u8] (from __type_name_of__), size: i64 (size_of T), align: i64 (align_of T), uid: u64 (type_uid of T)}. Each component is concretized at mono.
+`type_of::<T>()` requires exactly one type argument and yields the `Type` value `__type_value_of__::<T>()`, a view of T's document (intrinsic.reflect.type-struct-shape); under a type parameter mono substitutes T, so each instance views its own document, the one `<type:T>` gives.
 
 *Divergence:* Logos addition (type reflection).
 
@@ -4309,13 +4307,13 @@ The predicates is_ptr / is_ref / is_mut_ref / is_struct / is_zoned / is_enum / i
 
 ### `intrinsic.generic-of.value` — generic_of yields a Type descriptor
 
-`generic_of::<X>()` evaluates to a `Type` struct literal with kind = Generic, name = X, size = X's type-parameter arity (count of declared type params), align = 0, and a uid = FNV-1a hash of "generic:" ++ X.
+`generic_of::<X>()` evaluates to a `Type` value viewing the document { kind = Generic, name = X, len = X's type-parameter arity (count of declared type params), uid = FNV-1a hash of "generic:" ++ X }, no size or align: `arity()` answers the arity, `size()` and `align()` 0.
 
 *Source:* `src/compiler/sema_expr.cpp#L4552-L4573`
 
 ### `intrinsic.generic-of.unapplied-ctor` — generic_of yields a handle for an unapplied generic constructor
 
-`generic_of::<X>()` yields a Type-shaped value-handle for the unapplied generic constructor X (struct or enum) with kind=Generic, name=X, size=arity, and UID = FNV-1a of "generic:X".
+`generic_of::<X>()` yields a Type value-handle for the unapplied generic constructor X (struct or enum): its document has kind=Generic, name=X, len=arity (`arity()`), and UID = FNV-1a of "generic:X".
 
 *Divergence:* Logos addition.
 
@@ -4671,7 +4669,7 @@ When the `Ordering` argument of an `_ord` atomic is not a compile-time `Ordering
 
 ### `intrinsic.metaprog.reify-type` — reify_type round-trips a Type value at mono time
 
-`reify_type(t: Type) -> Type` takes exactly 1 argument and lowers to the `__reify_type__` mono intercept, which substitutes the argument and re-emits a fresh `Type` struct literal from its uid. Wrong arity is an error.
+`reify_type(t: Type) -> Type` takes exactly 1 argument and lowers to the `__reify_type__` mono intercept, which recovers T from the argument's producer and re-emits a fresh `Type` value for it. Wrong arity is an error.
 
 *Divergence:* Logos addition: type-reflection metaprogramming intrinsic.
 
@@ -4747,11 +4745,11 @@ When the `Ordering` argument of an `_ord` atomic is not a compile-time `Ordering
 
 ## Closures (`intrinsic.closure`)
 
-### `intrinsic.closure.drop-glue` — Owned closures drop their owned captures then free an escaping env
+### `intrinsic.closure.drop-glue` — An FnOnce body drops the fields it did not move out
 
-Dropping an owned closure value runs per-closure-id drop glue, `__closure_drop__<id>(env_ptr)` (deduplicated per closure-id), that drops each owned droppable capture (the narrow captured FIELD when a per-capture narrow field type is set — RFC-2229-style disjoint capture — else the whole captured root), then, if the env is heap-allocated (an escaping closure), frees the env. Its symbol is stored at closure-env field 0.
+A call of an `FnOnce` closure consumes `self`; its body, at each return, drops the by-value capture fields it did not move out (`__closure_once__<id>(self)`), as any by-value parameter. A by-value call (`call_once`) of an `Fn` / `FnMut` closure drops the struct after the call. A closure value that is not called by value drops through its type's drop glue (`expr.drop.closure-env-glue`).
 
-*Source:* `src/compiler/mlir_gen_impl.hpp#L494-L510`
+*Source:* `MLIRGenImpl::emit_closure_drop_glue` (`src/compiler/mlir_gen_dyn.cpp`), `MLIRGenImpl::call_closure_body_`
 
 ## Unknown callee (`intrinsic.unknown-callee`)
 
@@ -4831,7 +4829,7 @@ A callee not matching any recognized type-intrinsic name yields no lowering here
 
 ### `intrinsic.concat-bytes.macro` — concat_bytes! byte-array concatenation
 
-`concat_bytes!(…)` concatenates byte-string literals (`b"…"`), byte-char literals (`b'X'`), and integer literals in range 0..=255 (decimal/0x/0o/0b, suffix-allowed) at compile time, yielding a `[u8; N]` array literal. Out-of-range integers, dangling/unknown escapes, and unsupported args are compile errors.
+`concat_bytes!(…)` concatenates byte-string literals (`b"…"`), byte-char literals (`b'X'`), and integer literals in range 0..=255 (decimal/0x/0o/0b, suffix-allowed) at compile time, yielding a `&'static [u8; N]` (Rust), a promoted borrow of the array literal. Out-of-range integers, dangling/unknown escapes, and unsupported args are compile errors.
 
 *Source:* `src/compiler/sema_expr.cpp#L18326-L18331`, `src/compiler/sema_expr.cpp#L17922-L18084`
 
@@ -4887,7 +4885,7 @@ A callee not matching any recognized type-intrinsic name yields no lowering here
 
 ### `intrinsic.vec.builtin-macro` — vec! is a compiler builtin list-literal macro
 
-`vec!(a, b, c)` / `vec![a, b, c]` constructs a `Vec` of its elements. A user-defined `vec` fn_macro/token_macro in scope overrides the builtin. With a known renderable element type E (from a `let v: Vec<E>` annotation), it lowers to a push-block `{ let mut __v: Vec<E> = vec_new::<E>(); __v.push(e0); …; __v }` (no Copy bound). Otherwise it lowers to `vec_from_arr([…])` (Copy-bound, inference-driven); `vec!()` empty lowers to `vec_new::<_>()`.
+`vec!(a, b, c)` / `vec![a, b, c]` constructs a `Vec` of its elements. A user-defined `vec` fn_macro/token_macro in scope overrides the builtin. With a known renderable element type E (from a `let v: Vec<E>` annotation), it lowers to a push-block `{ let mut __v: Vec<E> = Vec::<E>::new(); __v.push(e0); …; __v }` (no Copy bound). Otherwise it lowers to `vec_from_arr([…])` (Copy-bound, inference-driven); `vec!()` empty lowers to `Vec::new()`.
 
 *Source:* `src/compiler/sema_expr.cpp#L18134-L18213`
 
@@ -4899,11 +4897,11 @@ A callee not matching any recognized type-intrinsic name yields no lowering here
 
 *Source:* `src/compiler/mlir_gen_dyn.cpp#L971-L998`
 
-### `intrinsic.drop.closure-env-drop-glue` — closure drop glue drops captures then frees heap env
+### `intrinsic.drop.closure-env-drop-glue` — A closure type's drop glue drops its by-value fields
 
-A closure's drop glue takes the env pointer and drops each owned droppable capture at env field i+1 (field 0 reserved for the function pointer); under RFC-2229 narrowing the dropped type is the captured narrow field type when present, else the root capture type. If the env is heap-allocated (escaping closure), the env block is freed after the captures are dropped.
+A closure type's drop glue drops each by-value capture field in field order (a precise capture drops its place's value); it frees nothing, since a closure owns no heap block of its own. It is keyed per closure type (`type_symbol_code`), so two literals of one signature never share a glue; a `dyn Fn*` vtable's `drop_in_place` is it.
 
-*Source:* `src/compiler/mlir_gen_dyn.cpp#L1001-L1053`
+*Source:* `MLIRGenImpl::gen_drop_value` (`src/compiler/mlir_gen_stmt.cpp`), `MLIRGenImpl::fn_trait_shim_` (`src/compiler/mlir_gen_dyn.cpp`)
 
 ### `intrinsic.drop.recursive-by-type` — Drop recurses structurally by type shape
 
@@ -4937,19 +4935,19 @@ Drop of a value **whose type does not implement `Drop`** suppresses sub-values t
 
 A move whose place is a sub-value (a field, a tuple element, an enum payload, a struct- or tuple-pattern binding, a functional-update base) of a value whose type implements `Drop` is REFUSED at compile time with Rust's E0509 diagnostic, at every door that can express it: a dotted path, a destructuring `let`, a tuple-struct pattern, a `match` pattern, a functional-update base, and the `self` of the `Drop::drop` body itself. The owner's destructor is guaranteed to observe the whole value, so no sub-value of it may be taken away first.
 
-The escape hatch is Rust's: wrap the sub-value in `ManuallyDrop<T>` (`#[no_auto_drop]`, so the owner's glue does not recurse into it) and take it with `ptr::read`, or sink the whole owner into a `ManuallyDrop` before taking a field out of it. `stdlib/mem/manually_drop`'s `DropGuard` is written that way.
+The escape hatch is Rust's: wrap the sub-value in `ManuallyDrop<T>` (`#[no_auto_drop]`, so the owner's glue does not recurse into it) and take it with `ptr::read`, or sink the whole owner into a `ManuallyDrop` before taking a field out of it. `stdlib/mem/core/manually_drop`'s `DropGuard` is written that way.
 
 *Related:* `intrinsic.drop.skip-moved-out-paths`, `intrinsic.drop.owner-drops-fields-after-user-drop`
 
 *Source:* `src/compiler/borrow_check.cpp` — the E0509 door in the `moving` branch
 
-### `intrinsic.drop.owning-dyn-handle` — Drop of owning Box&lt;dyn&gt; calls vtable[0], frees data, frees handle
+### `intrinsic.drop.owning-dyn-handle` — Drop of owning Box&lt;dyn&gt; calls vtable[0], frees data
 
-Dropping an owning `Box<dyn Trait>` whose binding storage is the 8-byte heap handle to a 16-byte {data, vtable} fat pair runs (null-guarded): load data and vtable; call vtable[0](data) (drop_in_place: concrete destructor + owned fields); free(data); free(handle).
+An owning `Box<dyn Trait>` (`dyn Fn*` included) is the inline 16-byte {data, vtable} pair. Dropping it runs (null-guarded on data, a moved-from handle being null): load data and vtable; call vtable[0](data) (drop_in_place: concrete destructor + owned fields); free(data). `Rc<dyn>` / `Arc<dyn>` drop through their stdlib `Drop` body, never here.
 
 *Related:* `layout.dyn.box-dyn-collapses-to-trait-object`, `intrinsic.drop.dyn-in-place`
 
-*Source:* `src/compiler/mlir_gen_impl.hpp#L1196-L1201`
+*Source:* `MLIRGenImpl::gen_drop_owning_dyn_handle`
 
 ### `intrinsic.drop.owning-slice` — Drop of owning Box&lt;[T]&gt; drops each element then frees the buffer
 

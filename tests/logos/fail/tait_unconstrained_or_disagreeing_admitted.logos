@@ -1,0 +1,12 @@
+// Closed squeue tait_unconstrained_or_disagreeing_admitted by ADR 0058 R1: two defining items of one alias with
+// different hidden types (lt16) are refused; the alias no item defines (lt17) is tait_unconstrained_refused.
+// rustc 1.98.1 --edition 2021, RUSTC_BOOTSTRAP=1, `#![feature(type_alias_impl_trait)]`: "concrete type differs from previous defining opaque type use", "unconstrained opaque type".
+package tait_unconstrained_or_disagreeing_admitted;
+use logos.std.fmt;
+type It = impl Copy;
+#[define_opaque(It)]
+fn a() -> It { 1i32 }
+#[define_opaque(It)]
+fn b() -> It { 2i64 }
+type Un = impl Copy;
+fn main() { let _x = a(); let _y = b(); println!("ok"); }

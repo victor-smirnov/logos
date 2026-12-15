@@ -1,0 +1,6 @@
+// A defined fn keeps its `extern "ABI"` (Rust): `extern "C" fn` and `extern fn` ("C") are callable Logos fns (every
+// ABI Logos lowers shares the SysV convention on x86-64).
+package extern_abi_defined_fn;
+extern "C" fn f() -> i32 { return 1; }
+extern fn g() -> i32 { return 2; }
+fn main() -> i32 { return f() + g() - 3; }

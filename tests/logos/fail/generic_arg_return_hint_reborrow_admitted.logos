@@ -1,0 +1,18 @@
+// Closed squeue row (tier 2): `|| { o = id(q); }` with `fn id<T>(t: T) -> T`, a captured `q: &mut i64` and
+// `o: &mut i64`. The expected result type fixes `T` before `q` is checked (rustc expected_inputs_for_expected_output),
+// so `q` is reborrowed, not moved, and the closure is FnMut; the reborrow through its environment lives only for
+// one call and may not reach a capture.
+// rustc 1.98.1 --edition 2024: E0521 borrowed data escapes outside of closure.
+package generic_arg_return_hint_reborrow_admitted;
+use logos.std.fmt;
+fn id<T>(t: T) -> T { return t; }
+fn main() -> i32 {
+    let mut x: i64 = 1;
+    let mut y: i64 = 2;
+    let q: &mut i64 = &mut x;
+    let mut o: &mut i64 = &mut y;
+    let mut c = || { o = id(q); };
+    c();
+    println!("{}", *o);
+    return 0;
+}

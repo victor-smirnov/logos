@@ -1,0 +1,10 @@
+// A diagnostic names a nested unit type `()`, as rustc does (`Vec<()>`, `fn(i32)`), never `void`.
+package unit_nested_display_fail;
+use logos.mem.collections.vec;
+fn f(_x: i32) {}
+fn main() -> i32 {
+    let v: Vec<()> = Vec::<()>::new();
+    let p: fn(i32) = f;
+    let x: i32 = (v, p);
+    return 0i32;
+}

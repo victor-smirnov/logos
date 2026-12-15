@@ -1,0 +1,25 @@
+// Admit twin of tparam_rigid_proj_fail / tparam_rigid_projvec_fail: a projection an equality
+// bound fixes is its type inside type arguments, a subtrait's bound included (stdlib RevIter's
+// `I: DoubleEndedIterator<Item = T>` answering Iterator's `I::Item`). rustc 1.98.1: exit and stdout below.
+package tparam_rigid_proj_admits;
+use logos.lang.iter;
+use logos.lang.marker;
+use logos.std.fmt;
+struct Rev<I, T> { inner: I, _t: PhantomData<T> }
+impl<I: DoubleEndedIterator<Item = T>, T> Rev<I, T> {
+    fn new(i: I) -> Rev<I, T> { return Rev { inner: i, _t: PhantomData }; }
+    fn front(&mut self) -> Option<T> { return self.inner.next(); }
+    fn back(&mut self) -> Option<T> { let b: Option<T> = self.inner.next_back(); return b; }
+}
+fn first<I: Iterator<Item = T>, T>(mut i: I) -> Option<T> { return i.next(); }
+fn all<I: Iterator<Item = T>, T>(i: I) -> Vec<T> { let mut o = Vec::new(); for x in i { o.push(x); } return o; }
+fn main() -> i32 {
+    let v: Vec<i64> = vec![3, 4, 5];
+    let mut r = Rev::new(v.clone().into_iter());
+    let a = match r.front() { Some(n) => n, None => 0 };
+    let b = match r.back() { Some(n) => n, None => 0 };
+    let c = match first(v.clone().into_iter()) { Some(n) => n, None => 0 };
+    let d = all(v.into_iter()).len() as i64;
+    println!("{} {} {} {}", a, b, c, d);
+    return (a * 1000 + b * 100 + c * 10 + d) as i32 % 256;
+}

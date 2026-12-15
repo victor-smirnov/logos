@@ -1,0 +1,16 @@
+// ADR 0055 R5b step 3: a `&self` method of a blanket impl that holds at `str` (`impl<T: ?Sized + Display> Show for T`)
+// takes `Self = str` at a `&str` receiver, rustc's by-value probe step; it took `T = &str` and refused "expected
+// &&str, got &str". `"hi".into()` (a by-value `self`) keeps `T = &str`. rustc 1.98.1 --edition 2021: "[xy] [q] 5", "xy".
+package str_blanket_unsized_self;
+use logos.std.fmt;
+use logos.mem.string;
+trait Show { fn show(&self) -> String; }
+impl<T: ?Sized + Display> Show for T { fn show(&self) -> String { return format!("[{}]", self); } }
+fn id<T: ?Sized>(x: &T) -> &T { return x; }
+fn n<T: ?Sized + Show>(x: &T) -> usize { return x.show().len(); }
+fn main() {
+    let s: &str = id("xy");
+    println!("{} {} {}", s.show(), "q".show(), n("abc"));
+    let o: Option<&str> = Some(id(s));
+    match o { Some(v) => println!("{}", v), None => println!("none") }
+}

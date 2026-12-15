@@ -28,13 +28,13 @@ fn main() -> i32 {
 
     // Single-line form: {:?}
     let one_line: String = format!("{:?}", p);
-    if one_line.len() != 20i64 { return fail(1); }
+    if one_line.len() != 20 { return fail(1); }
     // "Point { x: 1, y: 2 }"
 
     // Pretty-print form: {:#?}
     // Expected: "Point {\n    x: 1,\n    y: 2,\n}" — 29 bytes.
     let pretty: String = format!("{:#?}", p);
-    if pretty.len() != 29i64 { return fail(100 + pretty.len() as i32); }
+    if pretty.len() != 29 { return fail(100 + pretty.len() as i32); }
 
     // Verify newline + 4-space indent for first field.
     let bs: *const u8 = pretty.as_str().as_ptr();

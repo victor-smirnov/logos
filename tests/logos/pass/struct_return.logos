@@ -6,7 +6,7 @@ fn analyze(a: &[i32]) -> Stats {
     let mut mn: i32 = a[0];
     let mut mx: i32 = a[0];
     let mut s: i32 = 0;
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < a.len() {
         if a[i] < mn { mn = a[i]; }
         if a[i] > mx { mx = a[i]; }
@@ -15,9 +15,9 @@ fn analyze(a: &[i32]) -> Stats {
     }
     return Stats { min: mn, max: mx, sum: s };
 }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let data: [i32; 4] = [5, 15, 10, 12];
     let st: Stats = analyze(&data);
     // min=5, max=15, sum=42
     return st.sum;
-}
+} }

@@ -73,7 +73,7 @@ impl Token {
     // kept the text past the token's scope read as returning a borrow of a
     // local. The bytes are the source's.
     pub fn text<'a>(self: &Token, src: &'a str) -> &'a str {
-        return unsafe { str_from_raw((src.as_ptr() as i64 + self.start) as *const u8, self.len) };
+        return unsafe { str_from_raw((src.as_ptr() as i64 + self.start) as *const u8, self.len as usize) };
     }
 }
 
@@ -147,7 +147,7 @@ impl Lexer<'_> {
     // The byte at offset `pos + off`, or 0 past end (mirrors C++ `cur`).
     fn cur(self: &Self, off: i64) -> u8 {
         let p: i64 = self.pos + off;
-        if p < 0i64 || p >= self.src.len() { return 0u8; }
+        if p < 0i64 || p >= (self.src.len() as i64) { return 0u8; }
         return unsafe { self.src.as_ptr()[p] };
     }
 
@@ -161,15 +161,15 @@ impl Lexer<'_> {
     }
 
     fn skip_ws_and_comments(self: &mut Self) {
-        while self.pos < self.src.len() {
+        while self.pos < (self.src.len() as i64) {
             let c: u8 = self.cur(0i64);
             if c == 32u8 || c == 9u8 || c == 13u8 || c == 10u8 {
                 self.eat();
             } else if c == 47u8 && self.cur(1i64) == 47u8 {     // //
-                while self.pos < self.src.len() && self.cur(0i64) != 10u8 { self.eat(); }
+                while self.pos < (self.src.len() as i64) && self.cur(0i64) != 10u8 { self.eat(); }
             } else if c == 47u8 && self.cur(1i64) == 42u8 {     // /*
                 self.eat(); self.eat();
-                while self.pos < self.src.len() {
+                while self.pos < (self.src.len() as i64) {
                     if self.cur(0i64) == 42u8 && self.cur(1i64) == 47u8 { self.eat(); self.eat(); break; }
                     self.eat();
                 }
@@ -186,7 +186,7 @@ impl Lexer<'_> {
     // Scan one raw token from the current position.
     fn lex_one(self: &mut Self) -> Token {
         self.skip_ws_and_comments();
-        if self.pos >= self.src.len() {
+        if self.pos >= (self.src.len() as i64) {
             return Token { kind: TK_EOF, start: self.pos, len: 0i64, line: self.line, col: self.col };
         }
 
@@ -198,18 +198,18 @@ impl Lexer<'_> {
         // ── % directives ───────────────────────────────────────────────────
         if c == 37u8 {     // %
             self.eat();
-            while self.pos < self.src.len() && (is_alnum(self.cur(0i64))) { self.eat(); }
+            while self.pos < (self.src.len() as i64) && (is_alnum(self.cur(0i64))) { self.eat(); }
             return self.make(TK_PERCENT_IDENT, start, ln, cn);
         }
 
         // ── Quoted string ───────────────────────────────────────────────────
         if c == 34u8 {     // "
             self.eat();
-            while self.pos < self.src.len() && self.cur(0i64) != 34u8 {
+            while self.pos < (self.src.len() as i64) && self.cur(0i64) != 34u8 {
                 if self.cur(0i64) == 92u8 { self.eat(); }     // backslash escape
                 self.eat();
             }
-            if self.pos < self.src.len() { self.eat(); }
+            if self.pos < (self.src.len() as i64) { self.eat(); }
             return self.make(TK_STRING, start, ln, cn);
         }
 
@@ -221,11 +221,11 @@ impl Lexer<'_> {
                 nc != 41u8 && nc != 0u8 && nc != 47u8;
             if looks_like_regex {
                 self.eat();
-                while self.pos < self.src.len() && self.cur(0i64) != 47u8 {
+                while self.pos < (self.src.len() as i64) && self.cur(0i64) != 47u8 {
                     if self.cur(0i64) == 92u8 { self.eat(); }
                     self.eat();
                 }
-                if self.pos < self.src.len() { self.eat(); }
+                if self.pos < (self.src.len() as i64) { self.eat(); }
                 return self.make(TK_REGEX, start, ln, cn);
             }
             self.eat();
@@ -239,7 +239,7 @@ impl Lexer<'_> {
                 self.eat(); self.eat(); self.eat();
                 return self.make(TK_DOLLAR_DOTS, start, ln, cn);
             }
-            while self.pos < self.src.len() && is_digit(self.cur(0i64)) { self.eat(); }
+            while self.pos < (self.src.len() as i64) && is_digit(self.cur(0i64)) { self.eat(); }
             return self.make(TK_DOLLAR_N, start, ln, cn);
         }
 
@@ -279,10 +279,10 @@ impl Lexer<'_> {
             if self.cur(0i64) == 48u8
             && (self.cur(1i64) == 120u8 || self.cur(1i64) == 88u8) {      // 0x / 0X
                 self.eat(); self.eat();
-                while self.pos < self.src.len()
+                while self.pos < (self.src.len() as i64)
                       && (is_hex(self.cur(0i64)) || self.cur(0i64) == 95u8) { self.eat(); }
             } else {
-                while self.pos < self.src.len()
+                while self.pos < (self.src.len() as i64)
                       && (is_digit(self.cur(0i64)) || self.cur(0i64) == 95u8) { self.eat(); }
             }
             return self.make(TK_INTEGER, start, ln, cn);
@@ -290,7 +290,7 @@ impl Lexer<'_> {
 
         // ── Identifier ──────────────────────────────────────────────────────
         if is_alpha(c) {
-            while self.pos < self.src.len() && is_alnum(self.cur(0i64)) { self.eat(); }
+            while self.pos < (self.src.len() as i64) && is_alnum(self.cur(0i64)) { self.eat(); }
             return self.make(TK_IDENT, start, ln, cn);
         }
 
@@ -336,7 +336,12 @@ fn perror(msg: &str) -> ! {
 // Consume a token, requiring it to be `kind`; abort otherwise.
 fn expect(lex: &mut Lexer, kind: i32, what: &str) -> Token {
     let t: Token = lex.next();
-    if t.kind != kind { perror(what); }
+    if t.kind != kind {
+        // Where: a grammar error without its position is a search through the file.
+        let mut m: String = String::from(what);
+        m.push_str(" at line "); m.push_i64(t.line); m.push_str(":"); m.push_i64(t.col);
+        perror(m.as_str());
+    }
     return t;
 }
 
@@ -348,9 +353,9 @@ fn try_eat(lex: &mut Lexer, kind: i32) -> bool {
 
 // Strip surrounding double quotes from a string token's slice, if present.
 fn unquote(s: &str) -> &str {
-    let n: i64 = s.len();
+    let n: i64 = s.len() as i64;
     if n >= 2i64 && str_byte_at(s, 0i64) == 34u8 && str_byte_at(s, n - 1i64) == 34u8 {
-        return unsafe { str_from_raw((s.as_ptr() as i64 + 1i64) as *const u8, n - 2i64) };
+        return unsafe { str_from_raw((s.as_ptr() as i64 + 1i64) as *const u8, (n - 2i64) as usize) };
     }
     return s;
 }
@@ -360,7 +365,7 @@ fn unquote(s: &str) -> &str {
 // (Hex + separators exist so a %schema type code reads exactly as the mirrored
 // ADR-0011 `schema` item spells it: `code(0x0010_0000_0000_0004)`.)
 fn parse_int(s: &str) -> i64 {
-    let n: i64 = s.len();
+    let n: i64 = s.len() as i64;
     if n == 0i64 { return 0i64; }
     let mut i: i64 = 0i64;
     let mut neg: bool = false;
@@ -401,7 +406,7 @@ fn parse_int(s: &str) -> i64 {
 
 // Make a node tiny-map (u8-keyed) and stamp its CODE field. Does NOT touch the
 // lexer, so its `&mut` result is tied only to `doc` (safe to keep, set fields on).
-fn node_with_code<'a>(doc: &'a Writ, code: i32) -> &'a mut WMap<Wu6, WAny> {
+fn node_with_code<'a>(doc: &'a Writ, code: i64) -> &'a mut WMap<Wu6, WAny> {
     let node: &mut WMap<Wu6, WAny> = doc.tinymap(8i64);
     node.set(CODE, WAny::from(code as i56));
     return node;
@@ -427,7 +432,7 @@ fn parse_action_expr(doc: &Writ, lex: &mut Lexer, src: &str) -> *const WMap<Wu6,
 
     if t.kind == TK_DOLLAR_N {
         // $0 -> fold accumulator; $1, $2, ... -> positional capture.
-        let body: &str = unsafe { str_from_raw((txt.as_ptr() as i64 + 1i64) as *const u8, txt.len() - 1i64) };
+        let body: &str = unsafe { str_from_raw((txt.as_ptr() as i64 + 1i64) as *const u8, txt.len() - 1) };
         let idx: i64 = parse_int(body);
         if idx == 0i64 {
             return node_with_code(doc, FOLD_CAPTURE) as *const WMap<Wu6, WAny>;
@@ -457,8 +462,11 @@ fn parse_action_expr(doc: &Writ, lex: &mut Lexer, src: &str) -> *const WMap<Wu6,
         return node as *const WMap<Wu6, WAny>;
     }
     if t.kind == TK_STRING {
+        // A QUOTED value is a string, not a symbolic name: INDEX = 1 marks it
+        // (as peg_gen_cpp's grammar parser does).
         let node: &mut WMap<Wu6, WAny> = node_with_code(doc, STR_LIT);
         node.set(VALUE, wstr(doc, unquote(txt)));
+        node.set(INDEX, WAny::from(1i64 as i56));
         return node as *const WMap<Wu6, WAny>;
     }
     perror("unexpected token in action expression");
@@ -528,8 +536,8 @@ fn parse_primary(doc: &Writ, lex: &mut Lexer, src: &str) -> *const WMap<Wu6, WAn
         }
 
         // Convention: UPPERCASE start -> token ref, lowercase -> rule ref.
-        let is_token: bool = item_name.len() > 0i64 && is_upper(str_byte_at(item_name, 0i64));
-        let code: i32 = if is_token { TOKEN_REF } else { RULE_REF };
+        let is_token: bool = item_name.len() > 0 && is_upper(str_byte_at(item_name, 0i64));
+        let code: i64 = if is_token { TOKEN_REF } else { RULE_REF };
 
         let node: &mut WMap<Wu6, WAny> = node_with_code(doc, code);
         node.set(NAME, wstr(doc, item_name));
@@ -560,7 +568,7 @@ fn parse_item(doc: &Writ, lex: &mut Lexer, src: &str) -> *const WMap<Wu6, WAny> 
     let pk: i32 = lex.peek(0i64).kind;
     if pk == TK_QUESTION || pk == TK_STAR || pk == TK_PLUS {
         lex.next();
-        let wrap_code: i32 = if pk == TK_QUESTION { OPT } else { REP };
+        let wrap_code: i64 = if pk == TK_QUESTION { OPT } else { REP };
         let wrapper: &mut WMap<Wu6, WAny> = node_with_code(doc, wrap_code);
         wrapper.set(ITEM, result);
         if pk == TK_STAR {
@@ -574,7 +582,7 @@ fn parse_item(doc: &Writ, lex: &mut Lexer, src: &str) -> *const WMap<Wu6, WAny> 
     }
 
     if is_la || is_neg {
-        let la_code: i32 = if is_la { LOOKAHEAD } else { NEG_AHEAD };
+        let la_code: i64 = if is_la { LOOKAHEAD } else { NEG_AHEAD };
         let wrapper: &mut WMap<Wu6, WAny> = node_with_code(doc, la_code);
         wrapper.set(ITEM, result);
         result = wnode(wrapper as *const WMap<Wu6, WAny>);
@@ -662,7 +670,7 @@ fn parse_prec(doc: &Writ, lex: &mut Lexer, src: &str, out: &mut WArray<WAny>) {
     while !lex.at_end() && lex.peek(0i64).kind != TK_RBRACE {
         let assoc_tok: Token = expect(lex, TK_IDENT, "expected left, right, or none");
         let at: &str = assoc_tok.text(src);
-        let mut assoc_code: i32 = ASSOC_NONE;
+        let mut assoc_code: i64 = ASSOC_NONE;
         if str_eq(at, "left") { assoc_code = ASSOC_LEFT; }
         else if str_eq(at, "right") { assoc_code = ASSOC_RIGHT; }
         else if str_eq(at, "none") { assoc_code = ASSOC_NONE; }
@@ -699,7 +707,7 @@ fn parse_tokens(doc: &Writ, lex: &mut Lexer, src: &str, out: &mut WArray<WAny>) 
             perror("expected string or regex token pattern");
         }
 
-        let mut kind_code: i32 = TOKEN_REGEX;
+        let mut kind_code: i64 = TOKEN_REGEX;
         if is_skip { kind_code = TOKEN_SKIP; }
         else if pat.kind == TK_STRING { kind_code = TOKEN_LITERAL; }
         else { kind_code = TOKEN_REGEX; }
@@ -748,6 +756,30 @@ fn parse_name_decls(doc: &Writ, lex: &mut Lexer, src: &str, out: &mut WArray<WAn
     expect(lex, TK_RBRACE, "expected '}'");
 }
 
+// A node CODE is the node's identity (every walker tests it): two names on one code
+// are refused, as peg_gen_cpp refuses them. Fields may share a key (a slot).
+fn refuse_duplicate_node_codes(nodes: &WArray<WAny>) {
+    let n: i64 = nodes.len();
+    let mut i: i64 = 0i64;
+    while i < n {
+        let a: &WMap<Wu6, WAny> = unsafe { &*(nodes.get(i).resolve() as *const WMap<Wu6, WAny>) };
+        let mut j: i64 = i + 1i64;
+        while j < n {
+            let b: &WMap<Wu6, WAny> = unsafe { &*(nodes.get(j).resolve() as *const WMap<Wu6, WAny>) };
+            if a.get(VALUE).as_i64() == b.get(VALUE).as_i64() {
+                let mut m: String = String::from("node code of '");
+                m.push_str(b.get(NAME).as_string().as_str());
+                m.push_str("' is already the code of '");
+                m.push_str(a.get(NAME).as_string().as_str());
+                m.push_str("': a node code names one node");
+                perror(m.as_str());
+            }
+            j = j + 1i64;
+        }
+        i = i + 1i64;
+    }
+}
+
 // %schema { use: "mod.path"  S { field: "type", ... } ... }
 //
 // Turns on SCHEMA-EMISSION mode: each `S { ... }` entry declares that the
@@ -779,7 +811,7 @@ fn parse_schema(doc: &Writ, lex: &mut Lexer, src: &str, out: &mut WArray<WAny>,
                 // fields carry `WRef<SExpr>` from the `ir` module). Accumulate
                 // into a space-separated list; codegen emits one `use` per entry.
                 let v: Token = expect(lex, TK_STRING, "expected module path string");
-                if use_path.len() > 0i64 { use_path.push_u8(32u8); }
+                if use_path.len() > 0 { use_path.push_u8(32u8); }
                 use_path.push_str(unquote(v.text(src)));
             } else if str_eq(nt, "arena") {
                 let v: Token = expect(lex, TK_IDENT, "expected 'external' or 'internal'");
@@ -896,6 +928,8 @@ fn parse_meta(doc: &Writ, lex: &mut Lexer, src: &str, root: &mut WMap<WString, W
         else if str_eq(k, "output") { meta.set(OUTPUT, wstr(doc, sv)); }
         else if str_eq(k, "package") { meta.set(PACKAGE, wstr(doc, sv)); }
         else if str_eq(k, "prefix") { meta.set(GPREFIX, wstr(doc, sv)); }
+        else if str_eq(k, "quiet") { meta.set(QUIET, wstr(doc, sv)); }
+        else if str_eq(k, "arena_initial") { meta.set(ARENA_INITIAL, wstr(doc, sv)); }
         else { perror("unknown meta key"); }
     }
     expect(lex, TK_RBRACE, "expected '}'");
@@ -916,6 +950,7 @@ pub fn parse_grammar_string(src: &str) -> Writ {
     // The section arrays are built up front, then attached to the root.
     let imports: &mut WArray<WAny> = doc.array(4i64);
     let exports: &mut WArray<WAny> = doc.array(4i64);
+    let memo:    &mut WArray<WAny> = doc.array(8i64);
     let fields:  &mut WArray<WAny> = doc.array(16i64);
     let nodes:   &mut WArray<WAny> = doc.array(16i64);
     let tokens:  &mut WArray<WAny> = doc.array(32i64);
@@ -944,14 +979,19 @@ pub fn parse_grammar_string(src: &str) -> Writ {
             imports.push(wnode(imp));
         } else if str_eq(kw, "%export") {
             parse_export(&doc, &mut lex, src, exports);
+        } else if str_eq(kw, "%memo") {
+            parse_export(&doc, &mut lex, src, memo);
         } else if str_eq(kw, "%fields") {
             parse_name_decls(&doc, &mut lex, src, fields);
         } else if str_eq(kw, "%nodes") {
             parse_name_decls(&doc, &mut lex, src, nodes);
+            refuse_duplicate_node_codes(nodes);
         } else if str_eq(kw, "%tokens") {
             parse_tokens(&doc, &mut lex, src, tokens);
         } else if str_eq(kw, "%prec") {
             parse_prec(&doc, &mut lex, src, prec);
+            // Neither backend generates %prec (no operator node would be built).
+            perror("%prec has no code generator (no operator node is built); write precedence as a cascade of fold rules (`$0`)");
         } else if str_eq(kw, "%rules") {
             parse_rules(&doc, &mut lex, src, rules);
         } else if str_eq(kw, "%schema") {
@@ -963,15 +1003,16 @@ pub fn parse_grammar_string(src: &str) -> Writ {
 
     root.set("imports", warr(imports as *const WArray<WAny>));
     root.set("exports", warr(exports as *const WArray<WAny>));
+    root.set("memo",    warr(memo as *const WArray<WAny>));
     root.set("fields",  warr(fields as *const WArray<WAny>));
     root.set("nodes",   warr(nodes as *const WArray<WAny>));
     root.set("tokens",  warr(tokens as *const WArray<WAny>));
     root.set("prec",    warr(prec as *const WArray<WAny>));
     root.set("rules",   warr(rules as *const WArray<WAny>));
     root.set("schema",  warr(schema_arr as *const WArray<WAny>));
-    if schema_use.len() > 0i64 { root.set("schema_use", wstr(&doc, schema_use.as_str())); }
+    if schema_use.len() > 0 { root.set("schema_use", wstr(&doc, schema_use.as_str())); }
     if arena_external { root.set("schema_arena_ext", WAny::from(1u8)); }
-    if ref_wrap.len() > 0i64 { root.set("schema_ref_wrap", wstr(&doc, ref_wrap.as_str())); }
+    if ref_wrap.len() > 0 { root.set("schema_ref_wrap", wstr(&doc, ref_wrap.as_str())); }
 
     doc.set_root(wsmap(root as *const WMap<WString, WAny>));
     return doc;

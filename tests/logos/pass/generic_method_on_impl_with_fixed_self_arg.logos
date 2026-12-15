@@ -1,0 +1,20 @@
+// Closed squeue row generic_method_on_impl_with_fixed_self_arg_refused: a method with its own type
+// parameter, on an impl whose self type fixes or defaults a struct argument (`impl<A> F<A, i32>`, `impl<T> Tr for
+// W<T>` at `struct W<T, U = i64>`), was never instantiated (mlir_gen "call to undeclared"): mono told the method's
+// own arguments from the receiver's by the STRUCT's arity, where the call carries the IMPL's parameters, then the
+// method's. rustc 1.98.1 --edition 2021: prints `5 13`, `4 10 11`, exit 3.
+package generic_method_on_impl_with_fixed_self_arg;
+use logos.std.fmt; use logos.lang.convert;
+struct W<T, U = i64> { t: T, u: U }
+trait Tr { fn get(&self) -> i64; fn twice<S: Copy + Into<i64>>(&self, s: S) -> i64 { self.get() * 2 + s.into() } }
+impl<T> Tr for W<T> { fn get(&self) -> i64 { self.u } }
+struct F<A, B> { a: A, b: B }
+impl<A> Tr for F<A, i32> { fn get(&self) -> i64 { self.b as i64 } }
+impl<A> F<A, i32> { fn pick<S: Into<i64>>(&self, s: S) -> i64 { s.into() + self.b as i64 } }
+fn main() -> i32 {
+    let w: W<i32> = W { t: 1i32, u: 5i64 };
+    println!("{} {}", w.get(), w.twice(3u8));
+    let f: F<u8, i32> = F { a: 1u8, b: 4i32 };
+    println!("{} {} {}", f.get(), f.twice(2i32), f.pick(7u16));
+    return 3;
+}

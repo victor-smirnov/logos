@@ -5,7 +5,7 @@
 package pub_static_cross_module;
 use mylib;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let c: i32 = MYLIB_CONST;
     if c != 1234i32 { return 1i32; }
     let s: i32 = MYLIB_STATIC;
@@ -16,4 +16,4 @@ unsafe fn main() -> i32 {
     MYLIB_COUNTER = MYLIB_COUNTER + 5i32;
     if MYLIB_COUNTER != 5i32 { return 4i32; }
     return 0i32;
-}
+} }

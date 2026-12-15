@@ -1,0 +1,8 @@
+// A const computed at compile time may hold a raw pointer only where no allocation
+// stands behind it: this Vec's buffer was allocated while the value was computed
+// and ends with that run. (rustc refuses the program too: `push` is no const fn.)
+package const_ptr_value_allocated_fail;
+use logos.mem.collections.vec;
+fn mk() -> Vec<i64> { let mut v: Vec<i64> = Vec::new(); v.push(1); return v; }
+const V: Vec<i64> = mk();
+fn main() -> i32 { return V.len() as i32; }

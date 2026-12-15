@@ -6,10 +6,10 @@ package enum_niche_option_ref;
 
 fn main() -> i32 {
     // ── layout: niche-packed Option<&T> is pointer-sized (8B) ───────────────
-    if sizeof::<Option<&i32>>() != 8i64 { return 1i32; }
-    if sizeof::<Option<&i64>>() != 8i64 { return 2i32; }
+    if sizeof::<Option<&i32>>() != 8 { return 1i32; }
+    if sizeof::<Option<&i64>>() != 8 { return 2i32; }
     // A raw-pointer payload is nullable → NOT niche-eligible → stays tagged 16B.
-    if sizeof::<Option<*const i64>>() != 16i64 { return 3i32; }
+    if sizeof::<Option<*const i64>>() != 16 { return 3i32; }
 
     // ── Some(&x) round-trips through the niche ──────────────────────────────
     let x: i32 = 42i32;

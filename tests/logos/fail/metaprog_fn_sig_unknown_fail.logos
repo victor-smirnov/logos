@@ -1,0 +1,37 @@
+// ADR 0059 R3 refusal twin of pass/metaprog_fn_sig: a path naming no fn is a compile error at the hook,
+// never an empty signature.
+package metaprog_fn_sig_unknown_fail;
+use logos.std.compiler.metaprog;
+use logos.lang.str;
+use logos.lang.clone;
+
+pub struct Box1 { pub v: u64 }
+impl Box1 { pub fn get(&self, i: i64) -> u64 { return self.v + i as u64; } }
+
+pub fn plan(a: u64, b: &str) -> i32 { return 0i32; }
+pub trait Mk<X> {}
+impl<X> Mk<X> for u64 {}
+pub fn g<T: Clone>(x: T, n: i64) -> T where u64: Mk<T> { return x; }
+
+fn check(off: u32) -> i64 {
+    if fn_sig("metaprog_fn_sig_unknown_fail::nope").param_count() != 0u64 { return 1i64; }
+    return 0i64;
+}
+
+#[metaprog_handler("fsg")]
+fn fsg_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder() == (0 as *mut u8) { return; }
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    em.buf.push_str("pub fn probe() -> i64 { return ");
+    em.buf.push_i64(check(target_offset));
+    em.buf.push_str("i64; }");
+    em.commit();
+    return;
+}
+
+#[fsg]
+pub struct Anchor { pub a: i64 }
+
+fn main() -> i32 { return probe() as i32; }

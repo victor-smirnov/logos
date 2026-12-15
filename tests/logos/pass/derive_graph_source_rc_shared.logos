@@ -1,0 +1,73 @@
+// derive_graph_source_rc_shared — ADR 0016 M4, Rc fields: a native object graph
+// that is a DAG. One `Rc<Mid>` is held by five places (two fields, an
+// `Option<Rc<_>>`, a Vec element); each reference emits its own edge row and the
+// node EXPANDS ONCE (Writ-walker convention). `Option::None` emits no row.
+//
+// THE CONTROLS: without the expand-once set every reference re-expands the
+// shared node (22 rows, exit 1); a set keyed by ADDRESS alone takes `Mid.inner`
+// (an inline struct that may share its parent's address) for its parent and
+// drops its leaf (exit 1 or 2, by layout); a query that reaches the shared
+// leaves twice by path still answers each value once (exit 2).
+//
+// NODE IDENTITY (exit 4/5): `Mid.inner` may sit at `Mid`'s own address, so an
+// address-only id makes `.inner`'s children those of `Mid` too, and
+// `.extra .inner .m` — Plain has no `m` — answers Mid's `m`. The honest answer
+// is zero rows; `.extra .m` is the one-row twin.
+package test;
+use logos.std.compiler.metaprog;
+use logos.std.wql.wql;
+use logos.std.wql.writ_graph;
+use logos.lang.writ.container;
+use logos.mem.collections.vec;
+use logos.mem.boxed;
+use logos.lang.rc;
+use logos.lang.option;
+use logos.lang.str;
+use logos.mem.deem;
+
+#[derive_graph_source]
+pub struct Plain { pub p: i64 }
+
+#[derive_graph_source]
+pub struct Mid { pub inner: Plain, pub m: i64 }
+
+#[derive_graph_source]
+pub struct Root {
+    pub left: Rc<Mid>,
+    pub right: Rc<Mid>,
+    pub extra: Option<Rc<Mid>>,
+    pub none: Option<Box<dyn GraphWalk>>,
+    pub list: Vec<Rc<Mid>>,
+}
+
+// every i64 leaf reachable from the root
+pub deem all_ints(g: &Root) { from g ** x {i64} select x.vi }
+pub deem no_m(g: &Root) { from g .extra .inner .m x select x.vi }
+pub deem one_m(g: &Root) { from g .extra .m x select x.vi }
+
+fn main() -> i32 {
+    let s: Rc<Mid> = Rc::new(Mid { inner: Plain { p: 5i64 }, m: 7i64 });
+    let t: Rc<Mid> = Rc::new(Mid { inner: Plain { p: 1i64 }, m: 2i64 });
+    let mut r: Root = Root { left: s.clone(), right: s.clone(), extra: Option::Some(s.clone()),
+                             none: Option::None, list: Vec::new() };
+    r.list.push(s.clone());
+    r.list.push(t);
+
+    let rows: Vec<WritEdgeRow> = __gs_edges_Root(&r);
+    // root 1 · left: Mid + inner + inner.p + m = 4 · right 1 · extra 1 · none 0
+    // · list arr 1 · list[0] 1 · list[1]: Mid + inner + p + m = 4  → 13
+    if rows.len() != 13 { return 1i32; }
+
+    let ints: Vec<i64> = match all_ints(&r) { Result::Ok(v) => { v } Result::Err(_e) => { return 3i32; } };
+    let mut sum: i64 = 0i64;
+    let mut i: usize = 0;
+    while i < ints.len() { sum = sum + ints.get(i); i = i + 1; }
+    // the four distinct leaves 5, 7, 1, 2
+    if ints.len() != 4 || sum != 15i64 { return 2i32; }
+
+    let nm: Vec<i64> = match no_m(&r) { Result::Ok(v) => { v } Result::Err(_e) => { return 3i32; } };
+    if nm.len() != 0 { return 4i32; }
+    let om: Vec<i64> = match one_m(&r) { Result::Ok(v) => { v } Result::Err(_e) => { return 3i32; } };
+    if om.len() != 1 || om.get(0) != 7i64 { return 5i32; }
+    return 0i32;
+}

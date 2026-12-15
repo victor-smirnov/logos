@@ -13,6 +13,8 @@ package test;
 
 use logos.lcm.canon.container_item;   // the `container` lowering handler
 use logos.mem.pkd;
+use logos.mem.bt.memstore;          // MemBlocks: the in-memory store the children live in
+use logos.mem.bt.ops;               // bt_cell: a child slot holds the store's cell, not a pointer
 use logos.mem.string;
 use logos.std.io;
 
@@ -30,10 +32,10 @@ container GenBrLeaf {
 
 // Descent hooks binding the child-agnostic branch to concrete GenBrLeaf children:
 // rank needs the child's lower_bound; get_or needs a full point probe.
-fn leaf_lb(node: *mut u8, key: u64) -> u32 {
+unsafe fn leaf_lb(node: *mut u8, key: u64) -> u32 {
     return GenBrLeaf::adopt(node).lower_bound(key);
 }
-fn leaf_probe(node: *mut u8, key: u64, sentinel: u64) -> u64 {
+unsafe fn leaf_probe(node: *mut u8, key: u64, sentinel: u64) -> u64 {
     let lf: GenBrLeaf = GenBrLeaf::adopt(node);
     let p: u32 = lf.lower_bound(key);
     if p < lf.count() && lf.key_at(p) == key { return lf.val_at(p); }
@@ -61,10 +63,11 @@ fn run_all() -> i32 {
     if l0.count() != 5u32 || l1.count() != 4u32 || l2.count() != 3u32 { return 1i32; }
 
     // build the GENERATED branch (children pushed in ascending separator order)
+    let bs: MemBlocks = mem_blocks_at(0u64);
     let mut br: GenBr = GenBr::new();
-    br.push_child(leaf_max(&l0), l0.count() as u64, l0.block());
-    br.push_child(leaf_max(&l1), l1.count() as u64, l1.block());
-    br.push_child(leaf_max(&l2), l2.count() as u64, l2.block());
+    br.push_child(leaf_max(&l0), l0.count() as u64, unsafe { bt_cell(&bs, l0.block()) });
+    br.push_child(leaf_max(&l1), l1.count() as u64, unsafe { bt_cell(&bs, l1.block()) });
+    br.push_child(leaf_max(&l2), l2.count() as u64, unsafe { bt_cell(&bs, l2.block()) });
     if br.child_count() != 3u32 { return 2i32; }
     if br.sep_at(0u32) != 8u64 || br.sep_at(1u32) != 16u64 || br.sep_at(2u32) != 24u64 { return 3i32; }
     if br.size_at(0u32) != 5u64 { return 4i32; }
@@ -79,19 +82,19 @@ fn run_all() -> i32 {
     if br.find_child(100u64) != 2u32 { return 9i32; }
 
     // point lookup through the branch (descent hook → GenBrLeaf probe)
-    if br.get_or(12u64, 999u64, leaf_probe) != 112u64 { return 10i32; }
-    if br.get_or(0u64, 999u64, leaf_probe) != 100u64 { return 11i32; }
-    if br.get_or(24u64, 999u64, leaf_probe) != 124u64 { return 12i32; }
-    if br.get_or(13u64, 999u64, leaf_probe) != 999u64 { return 13i32; }   // absent
-    if br.get_or(100u64, 999u64, leaf_probe) != 999u64 { return 14i32; }
+    if br.get_or(&bs, 12u64, 999u64, leaf_probe) != 112u64 { return 10i32; }
+    if br.get_or(&bs, 0u64, 999u64, leaf_probe) != 100u64 { return 11i32; }
+    if br.get_or(&bs, 24u64, 999u64, leaf_probe) != 124u64 { return 12i32; }
+    if br.get_or(&bs, 13u64, 999u64, leaf_probe) != 999u64 { return 13i32; }   // absent
+    if br.get_or(&bs, 100u64, 999u64, leaf_probe) != 999u64 { return 14i32; }
 
     // rank via the SUM column (global 0-based position; descent hook → lower_bound)
     // global order: 0,2,4,6,8, 10,12,14,16, 20,22,24
-    if br.rank(0u64, leaf_lb) != 0u64 { return 15i32; }
-    if br.rank(8u64, leaf_lb) != 4u64 { return 16i32; }
-    if br.rank(14u64, leaf_lb) != 7u64 { return 17i32; }   // 5 (leaf0) + lower_bound(14)=2
-    if br.rank(20u64, leaf_lb) != 9u64 { return 18i32; }   // 5 + 4 + 0
-    if br.rank(24u64, leaf_lb) != 11u64 { return 19i32; }
+    if br.rank(&bs, 0u64, leaf_lb) != 0u64 { return 15i32; }
+    if br.rank(&bs, 8u64, leaf_lb) != 4u64 { return 16i32; }
+    if br.rank(&bs, 14u64, leaf_lb) != 7u64 { return 17i32; }   // 5 (leaf0) + lower_bound(14)=2
+    if br.rank(&bs, 20u64, leaf_lb) != 9u64 { return 18i32; }   // 5 + 4 + 0
+    if br.rank(&bs, 24u64, leaf_lb) != 11u64 { return 19i32; }
 
     // ── branch split (count-balanced, separator promotion) ───────────────
     let total: u64 = br.total_size();
@@ -108,13 +111,13 @@ fn run_all() -> i32 {
     if rt.total_size() != 7u64 { return 26i32; }
     if br.total_size() + rt.total_size() != total { return 27i32; }
     // children still reachable & correct on each side
-    if br.get_or(4u64, 999u64, leaf_probe) != 104u64 { return 28i32; }
-    if rt.get_or(22u64, 999u64, leaf_probe) != 122u64 { return 29i32; }
+    if br.get_or(&bs, 4u64, 999u64, leaf_probe) != 104u64 { return 28i32; }
+    if rt.get_or(&bs, 22u64, 999u64, leaf_probe) != 122u64 { return 29i32; }
 
     // tree-managed teardown: each branch frees exactly its own children + block
     // (the split partitioned the ptr column, so no block is freed twice).
-    br.free_children();
-    rt.free_children();
+    br.free_children(&bs);
+    rt.free_children(&bs);
     return 0i32;
 }
 

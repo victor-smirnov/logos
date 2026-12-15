@@ -1,0 +1,22 @@
+// Rust's stable Iterator surface, closed from squeue row iter_trait_surface_gaps_refused (tier 3): filter_map / scan with
+// closures (scan's sees `&mut St`), size_hint, chain over an IntoIterator, max_by with an Ordering comparator, Iterator::eq,
+// rposition (ExactSizeIterator), std::iter::successors. rustc 1.98.1 --edition 2021 prints `5 [3, 4, 6] 3 6 3 true 2 10 3`, exit 5.
+// The battery beside it (iter_trait_surface_battery) walks every method the enumerator found missing or mis-signed.
+package iter_trait_surface_gaps;
+use logos.std.fmt;
+use logos.mem.collections.vec;
+use logos.lang.iter;
+fn main() -> i32 {
+    let v = vec![3i64, 1, 2];
+    let a: i64 = v.iter().filter_map(|x| if *x > 1 { Option::Some(*x) } else { Option::None }).sum();
+    let b: Vec<i64> = v.iter().scan(0i64, |s, x| { *s += *x; Option::Some(*s) }).collect();
+    let (lo, _) = v.iter().size_hint();
+    let c = v.iter().chain(&v).count();
+    let m = v.iter().max_by(|p, q| p.cmp(q)).unwrap();
+    let e = v.iter().eq(v.iter());
+    let r = v.iter().rposition(|x| *x > 1).unwrap();
+    let s: i64 = successors(Option::Some(1i64), |x| if *x < 4 { Option::Some(x + 1) } else { Option::None }).sum();
+    let z = zip(&v, &v).count();
+    println!("{} {:?} {} {} {} {} {} {} {}", a, b, lo, c, m, e, r, s, z);
+    return 5;
+}

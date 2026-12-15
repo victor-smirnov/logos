@@ -66,12 +66,12 @@ fn main() -> i32 {
 
         let mut r: BufReader<FdReader> = buf_reader_new(p.read_fd, 3 as i64);
         let mut got: [u8; 7] = [0 as u8, 0 as u8, 0 as u8, 0 as u8, 0 as u8, 0 as u8, 0 as u8];
-        let mut count: i64 = 0 as i64;
-        while count < 7 as i64 {
+        let mut count: usize = 0;
+        while count < 7 {
             let b: i32 = r.read_byte();
             if b < 0 { return 9; }
             got[count] = b as u8;
-            count = count + 1 as i64;
+            count = count + 1;
         }
         // EOF check.
         let eof: i32 = r.read_byte();

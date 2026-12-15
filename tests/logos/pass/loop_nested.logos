@@ -1,6 +1,6 @@
 package loop_nested;
 // F07: nested loop with break
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut outer: i32 = 0;
     let mut i: i32 = 0;
     while i < 7 {
@@ -16,4 +16,4 @@ unsafe fn main() -> i32 {
     // j values: 1,2,3,4,5,6,7 sum = 28
     // 28 + 14 = 42
     return outer + 14;
-}
+} }

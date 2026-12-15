@@ -20,9 +20,9 @@ package if_expr_branch_local_drop;
 
 use logos.mem.string;
 
-fn pick(c: bool) -> i64 {
-    let v: i64 = if c {
-        7i64
+fn pick(c: bool) -> usize {
+    let v: usize = if c {
+        7
     } else {
         let mut s: String = String::new();
         s.push_str("abc");
@@ -34,28 +34,28 @@ fn pick(c: bool) -> i64 {
 // The same shape with the branch value READING the local after the drop point:
 // the branch's value must be bound BEFORE its locals die, or this returns
 // garbage rather than crashing.
-fn tail_reads_local(c: bool) -> i64 {
-    let n: i64 = if c {
+fn tail_reads_local(c: bool) -> usize {
+    let n: usize = if c {
         let mut t: String = String::new();
         t.push_str("wxyz");
-        t.len() * 10i64
+        t.len() * 10
     } else {
-        1i64
+        1
     };
     return n;
 }
 
 fn main() -> i32 {
     // else first: it allocates and frees, leaving a stale pointer in the slot
-    if pick(false) != 3i64 { return 1i32; }
+    if pick(false) != 3 { return 1i32; }
     // then: the untaken branch's local must NOT be dropped here
-    if pick(true) != 7i64 { return 2i32; }
+    if pick(true) != 7 { return 2i32; }
     // both orders, both paths, several times over the same slots
-    if pick(true) != 7i64 { return 3i32; }
-    if pick(false) != 3i64 { return 4i32; }
+    if pick(true) != 7 { return 3i32; }
+    if pick(false) != 3 { return 4i32; }
 
-    if tail_reads_local(false) != 1i64 { return 5i32; }
-    if tail_reads_local(true) != 40i64 { return 6i32; }
-    if tail_reads_local(false) != 1i64 { return 7i32; }
+    if tail_reads_local(false) != 1 { return 5i32; }
+    if tail_reads_local(true) != 40 { return 6i32; }
+    if tail_reads_local(false) != 1 { return 7i32; }
     return 0i32;
 }

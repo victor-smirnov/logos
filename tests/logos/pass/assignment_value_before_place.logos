@@ -1,0 +1,23 @@
+// `place = value` evaluates the value first, then the place (rustc, FLS
+// assignment expressions): `arr[side(1)] = side(2)` prints "2 1". Index writes
+// evaluated the index first. Array, Vec, field-array and deref forms, and a
+// primitive compound assignment. Stdout from rustc 1.98.1.
+package assignment_value_before_place;
+use logos.std.fmt;
+use logos.mem.collections.vec;
+struct S { a: [i32; 3] }
+fn side(t: i32) -> i32 { print!("{} ", t); return t; }
+fn main() {
+    let mut arr = [0i32; 3];
+    arr[side(1) as usize] = side(2);
+    let mut v: Vec<i32> = vec![0, 0, 0];
+    v[side(0) as usize] = side(3);
+    let mut s = S { a: [0; 3] };
+    s.a[side(1) as usize] = side(4);
+    let mut x = 0;
+    let p = &mut x;
+    *p = side(5);
+    arr[side(2) as usize] += side(6);
+    println!();
+    println!("{:?} {:?} {:?} {}", arr, v, s.a, x);
+}

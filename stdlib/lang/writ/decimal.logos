@@ -14,7 +14,7 @@ package logos.lang.writ.decimal;
 
 use logos.lang.writ.container;   // Writ, alloc_tagged, W_DECIMAL
 use logos.lang.writ.anyval;      // WAny, w_type_code
-use logos.lang.writ.allocator;   // Allocator
+use logos.lang.writ.allocator;   // WritZone
 use logos.lang.cell;
 use logos.lang.panic;            // panic — a wrong-type resolve is a type violation
 
@@ -80,7 +80,7 @@ impl WAny {
     /// Borrows the pointed-at `WDecimal`; the caller must check `is_decimal()` first.
     /// PANICS if this is not a Ref to a `W_DECIMAL` object (resolver-guard class — see
     /// the note at the top of `writ/array.logos`).
-    pub fn as_decimal<'a>(self: WAny) -> &'a WDecimal {
+    pub fn as_decimal<'a>(self: WAny<'a>) -> &'a WDecimal {
         if !self.is_decimal() { panic("WAny::as_decimal: the WAny is not a Ref to a W_DECIMAL object — check is_decimal() first"); }
         return unsafe { &*(self.resolve() as *const WDecimal) };
     }
@@ -94,16 +94,16 @@ impl WAny {
 /// Returns a null `WAny` on: empty digits, more than 19 significant digits (u64 overflow
 /// guard), a second decimal point, junk bytes, or `scale > 4095`.
 pub unsafe fn hdec_from_str(h: &Writ, s: &str) -> WAny {
-    let n: i64 = s.len();
+    let n: usize = s.len();
     let p: *const u8 = s.as_ptr();
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     let mut neg: bool = false;
-    if i < n && *((p as i64 + i) as *const u8) == 45u8 { neg = true; i = i + 1; }
+    if i < n && *p.add(i) == 45u8 { neg = true; i = i + 1; }
     let mut coeff: u64 = 0u64;
     let mut digits: i64 = 0;
     let mut scale: i64 = 0 - 1;          // -1 = no point seen yet
     while i < n {
-        let c: u8 = *((p as i64 + i) as *const u8);
+        let c: u8 = *p.add(i);
         if c == 46u8 {
             if scale >= 0i64 { return WAny::ref_to(0i64 as *const u8); }
             scale = 0;

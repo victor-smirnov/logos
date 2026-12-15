@@ -36,17 +36,17 @@ fn init() -> [Body; 5] {
                 mass:0.0000515138902046611451*sm}; // Neptune
     // offset_momentum: make total momentum zero via the Sun.
     let mut px: f64 = 0.0; let mut py: f64 = 0.0; let mut pz: f64 = 0.0;
-    let mut i: i64 = 0;
-    while i < 5i64 { px = px + b[i].vx*b[i].mass; py = py + b[i].vy*b[i].mass; pz = pz + b[i].vz*b[i].mass; i = i + 1; }
+    let mut i: usize = 0;
+    while i < 5 { px = px + b[i].vx*b[i].mass; py = py + b[i].vy*b[i].mass; pz = pz + b[i].vz*b[i].mass; i = i + 1; }
     b[0].vx = (0.0 - px) / sm; b[0].vy = (0.0 - py) / sm; b[0].vz = (0.0 - pz) / sm;
     return b;
 }
 
 fn advance(b: &mut [Body; 5], dt: f64) {
-    let mut i: i64 = 0;
-    while i < 5i64 {
-        let mut j: i64 = i + 1i64;
-        while j < 5i64 {
+    let mut i: usize = 0;
+    while i < 5 {
+        let mut j: usize = i + 1;
+        while j < 5 {
             let dx: f64 = b[i].x - b[j].x;
             let dy: f64 = b[i].y - b[j].y;
             let dz: f64 = b[i].z - b[j].z;
@@ -57,29 +57,29 @@ fn advance(b: &mut [Body; 5], dt: f64) {
             let mj: f64 = b[j].mass * mag;
             b[i].vx = b[i].vx - dx*mj; b[i].vy = b[i].vy - dy*mj; b[i].vz = b[i].vz - dz*mj;
             b[j].vx = b[j].vx + dx*mi; b[j].vy = b[j].vy + dy*mi; b[j].vz = b[j].vz + dz*mi;
-            j = j + 1i64;
+            j = j + 1;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     i = 0;
-    while i < 5i64 {
+    while i < 5 {
         b[i].x = b[i].x + dt*b[i].vx; b[i].y = b[i].y + dt*b[i].vy; b[i].z = b[i].z + dt*b[i].vz;
-        i = i + 1i64;
+        i = i + 1;
     }
 }
 
 fn energy(b: &[Body; 5]) -> f64 {
-    let mut e: f64 = 0.0; let mut i: i64 = 0;
-    while i < 5i64 {
+    let mut e: f64 = 0.0; let mut i: usize = 0;
+    while i < 5 {
         e = e + 0.5 * b[i].mass * (b[i].vx*b[i].vx + b[i].vy*b[i].vy + b[i].vz*b[i].vz);
-        let mut j: i64 = i + 1i64;
-        while j < 5i64 {
+        let mut j: usize = i + 1;
+        while j < 5 {
             let dx: f64 = b[i].x - b[j].x; let dy: f64 = b[i].y - b[j].y; let dz: f64 = b[i].z - b[j].z;
             let dist: f64 = sqrt_f64(dx*dx + dy*dy + dz*dz);
             e = e - (b[i].mass * b[j].mass) / dist;
-            j = j + 1i64;
+            j = j + 1;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return e;
 }
@@ -93,7 +93,7 @@ fn kernel(r: i64) -> i64 {
 }
 fn main() -> i32 {
     let v: i64 = kernel(reps());
-    let f: str = "%ld\n";
+    let f: &str = "%ld\n";
     unsafe { printf(f.as_ptr(), v); }
     return 0;
 }

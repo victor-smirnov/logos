@@ -1,0 +1,16 @@
+package dynx;
+use logos.mem.boxed; use logos.std.fmt; use logos.mem.collections.vec;
+use logos.lang.rc; use logos.mem.sync; use logos.lang.mem; use logos.mem.string;
+use logos.lang.option; use logos.lang.iter;
+trait Tr { fn get(&self) -> i64; }
+struct S { n: i64 }
+impl Tr for S { fn get(&self) -> i64 { return self.n; } }
+impl Drop for S { fn drop(&mut self) { println!("drop S{}", self.n); } }
+impl S { fn k(&self) -> i64 { return self.n; } }
+fn main() {
+    let cap = S { n: 1 };
+    let c1 = move |x: i64| -> i64 { return x + cap.k(); };
+    let h: &dyn Fn(i64) -> i64 = &c1;
+    let v: Vec<&dyn Fn(i64) -> i64> = vec![h];
+    println!("end");
+}

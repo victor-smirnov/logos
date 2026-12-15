@@ -1,0 +1,11 @@
+// ADR 0064 I1: an object is shared by every holder of a reference to it; an interface method takes &self.
+package test;
+use logos.lang.idl;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+use logos.lang.str;
+
+#[interface]
+pub trait Counter { fn bump(&mut self) -> i64; }
+fn main() -> i32 { return 0i32; }

@@ -28,7 +28,7 @@ fn main() -> i64 {
     let c: C = C { v: 1i64 };
     let mut bx: Bx = Bx { items: [ c.mk() ] };
     let hs: &[B] = bx.all();
-    let b: B = hs[0i64].thru();
+    let b: B = hs[0].thru();
     bx.touch();
     return *b.p;
 }

@@ -5,8 +5,8 @@ package self_describing_no_impl;
 extern fn malloc(n: i64) -> *mut u8;
 #[self_describing]
 struct NoImpl { count: i64, tail: [i64] }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let b: *mut NoImpl = malloc(16i64) as *mut NoImpl;
     let s: &NoImpl = &*b;
     return s.count as i32;
-}
+} }

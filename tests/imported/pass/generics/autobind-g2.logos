@@ -8,7 +8,7 @@
 package autobind_g2;
 fn f<T>(x: Vec<T>) -> T { return x.into_iter().next().unwrap(); }
 fn g<F: FnOnce(Vec<i64>) -> i64>(act: F) -> i64 {
-    let mut v: Vec<i64> = vec_new::<i64>();
+    let mut v: Vec<i64> = Vec::<i64>::new();
     v.push(1i64);
     v.push(2i64);
     v.push(3i64);

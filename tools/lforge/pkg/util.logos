@@ -42,7 +42,7 @@ pub fn println_string(fd: i32, s: &String) {
 
 // Append `<base>/<rest>` semantics into an existing String.
 pub fn append_path(base: &mut String, rest: &str) {
-    if base.len() > 0 as i64 && !str_ends_with(base.as_str(), "/") {
+    if base.len() > 0 && !str_ends_with(base.as_str(), "/") {
         base.push_u8(47 as u8);
     }
     base.push_str(rest);

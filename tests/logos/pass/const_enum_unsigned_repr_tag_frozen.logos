@@ -1,0 +1,21 @@
+// A computed const (A2) holding `#[repr(u8)]` enums whose tag is 128 and up (128, 200, 255) and
+// `#[repr(i8)]` ones with negative tags (-128, -1), behind a `&[R]` and in an array: the frozen value's
+// variant is read from its tag as the backing integer reads it, zero-extended for an unsigned one (a u8
+// tag of 128 read as -128 named no variant and the const was refused).
+// rustc 1.98.1 --edition 2021 (`const fn`): prints `428 36`, exit 208.
+package const_enum_unsigned_repr_tag_frozen;
+use logos.std.fmt;
+#[repr(u8)] pub enum R { A(&'static str) = 1, B(i64) = 127, C = 128, D(&'static [i64]) = 200, E = 255 }
+#[repr(i8)] pub enum S { A(&'static str) = -128, B = -1, C(i64) = 5 }
+fn r(x: &R) -> i64 { return match x { R::A(s) => s.len() as i64, R::B(n) => *n, R::C => 128, R::D(k) => k[0], R::E => 255 }; }
+fn s(x: &S) -> i64 { return match x { S::A(t) => t.len() as i64 * 10, S::B => -1, S::C(n) => *n }; }
+fn mr() -> &'static [R] { return &[R::A("ab"), R::B(3), R::C, R::D(&[40]), R::E]; }
+fn ms() -> [S; 3] { return [S::A("xyz"), S::B, S::C(7)]; }
+const RS: &[R] = mr();
+const SS: [S; 3] = ms();
+fn main() -> i32 {
+    let a = r(&RS[0]) + r(&RS[1]) + r(&RS[2]) + r(&RS[3]) + r(&RS[4]);
+    let b = s(&SS[0]) + s(&SS[1]) + s(&SS[2]);
+    println!("{} {}", a, b);
+    return ((a + b) % 256) as i32;
+}

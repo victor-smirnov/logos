@@ -31,15 +31,15 @@ fn main() -> i32 {
 
     // trim variants — return sub-str views
     let t1: &str = str_trim("  hello  ");
-    if t1.len() != 5 as i64                     { return 40; }
+    if t1.len() != 5                     { return 40; }
     let t2: &str = str_trim_start("\t  hi");
-    if t2.len() != 2 as i64                     { return 41; }
+    if t2.len() != 2                     { return 41; }
     let t3: &str = str_trim_end("hi  \n");
-    if t3.len() != 2 as i64                     { return 42; }
+    if t3.len() != 2                     { return 42; }
     let t4: &str = str_trim("");
-    if t4.len() != 0 as i64                     { return 43; }
+    if t4.len() != 0                     { return 43; }
     let t5: &str = str_trim("   ");
-    if t5.len() != 0 as i64                     { return 44; }
+    if t5.len() != 0                     { return 44; }
 
     // split
     let mut sp: Splitter = split("a,b,c", ",");

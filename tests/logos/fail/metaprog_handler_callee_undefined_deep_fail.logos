@@ -1,0 +1,15 @@
+package metaprog_handler_callee_undefined_deep_fail;
+use logos.std.compiler.metaprog;
+fn leaf() -> i64 {
+    if no_such_fn(1i64) { return 1i64; }
+    return 0i64;
+}
+fn mid() -> i64 { return leaf() + 1i64; }
+#[metaprog_handler("h")]
+fn h_hook(target_offset: u32) -> () {
+    let _x: i64 = mid();
+    return;
+}
+#[h]
+pub struct Anchor { pub a: i64 }
+fn main() -> i32 { return 0i32; }

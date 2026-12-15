@@ -43,13 +43,13 @@ fn want(i: i64) -> bool { return (i % 3i64) == 0i64; }
 
 fn run_all() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let snap: Arc<dyn Snapshot> = store_fork_arc(&mut store);
-    let mut f = create_ctr::<typeof(Flags)>(&snap, 1u64);
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut f = create_ctr::<typeof(Flags)>(&snap, 1u64).unwrap();
 
     // 300 rows — past a leaf split, so the reads descend a real tree.
     let mut i: i64 = 0i64;
     while i < 300i64 {
-        f.append(want(i));
+        f.append(want(i)).unwrap();
         i = i + 1i64;
     }
     if f.size() != 300u64 { return 1i32; }
@@ -77,14 +77,14 @@ fn run_all() -> i32 {
         Result::Err(_e) => { return 6i32; }
     };
     // 0, 3, 6, … 297 → 100 rows, and EVERY row must be a true one
-    if rows.len() != 100i64 { return 7i32; }
-    let mut m: i64 = 0i64;
+    if rows.len() != 100 { return 7i32; }
+    let mut m: usize = 0;
     while m < rows.len() {
         let r: (i64, bool) = rows.get(m);
         if r.1 != true { return 8i32; }
         if !want(r.0) { return 9i32; }
-        if r.0 != (m * 3i64) { return 10i32; }
-        m = m + 1i64;
+        if r.0 != (m * 3) as i64 { return 10i32; }
+        m = m + 1;
     }
 
     // A false value must not read back as true anywhere — the `!= 0u64` vs

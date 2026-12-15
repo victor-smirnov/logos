@@ -6,6 +6,11 @@
 
 package logos.lang.num.float;
 
+use logos.lang.option;
+use logos.lang.cmp;      // Eq, Ord, Ordering — F64Data / F32Data
+use logos.lang.hash;     // Hash, Hasher
+use logos.lang.clone;
+
 /// Classification of an IEEE 754 floating-point number; mirrors `core::num::FpCategory`.
 /// Variants in IEEE-754-classification order: Nan / Infinite / Zero / Subnormal / Normal.
 pub enum FpCategory {
@@ -20,6 +25,13 @@ pub enum FpCategory {
     /// Normal: neither zero, infinite, subnormal, nor NaN.
     Normal,
 }
+// Rust derives Clone, Copy, PartialEq, Eq, Debug for FpCategory (Debug is in logos.mem.fmt).
+impl Copy for FpCategory {}
+impl Clone for FpCategory { fn clone(&self) -> FpCategory { return *self; } }
+impl PartialEq for FpCategory {
+    #[inline] fn eq(&self, other: &FpCategory) -> bool { return (*self as i64) == (*other as i64); }
+}
+impl Eq for FpCategory {}
 
 // ── Bit-pattern access ───────────────────────────────────────────────────
 //
@@ -153,6 +165,22 @@ pub fn f32_data_key(x: f32) -> i64 {
     return f32_total_key(x);
 }
 
+/// The value whose `f64_data_key` is `k`: the class's canonical member (+0.0
+/// for the zeros, the quiet NaN for the NaNs). `f64_total_key` is its own
+/// inverse on the bits (`b ^ m` keeps the sign bit), and the data key is the
+/// total key of that member (ADR 0048 R23).
+pub fn f64_from_data_key(k: i64) -> f64 {
+    let m: i64 = (((k >> 63i64) as u64) >> 1u64) as i64;
+    return f64_from_bits((k ^ m) as u64);
+}
+
+/// The value whose `f32_data_key` is `k`, for `f32` (see `f64_from_data_key`).
+pub fn f32_from_data_key(k: i64) -> f32 {
+    let x: i32 = k as i32;
+    let m: i32 = (((x >> 31i32) as u32) >> 1u32) as i32;
+    return f32_from_bits((x ^ m) as u32);
+}
+
 // ── Data IDENTITY (the same quotient as `*_data_key`, but as BITS) ────────
 //
 // `*_data_key` is the ORDER over values; `*_canon_bits` is the IDENTITY over
@@ -178,13 +206,8 @@ pub fn f32_data_key(x: f32) -> i64 {
 // its class. `f64_data_key` has no inverse this library offers at all
 // (`f64_total_key` xors the sign fan-out in).
 //
-// ⚠ AND THE QUOTIENT INVERSE IS NOT THE SAME THING AS THE MEMBER THAT ARRIVED.
-// A consumer that must answer with the stored spelling of a value — the
-// incremental `min`/`max` map does, because `−0.0` and a NaN payload are
-// observable through `to_bits` — has to keep those bits BESIDE the key. The
-// canonical key says WHICH ELEMENT; it deliberately no longer says HOW IT WAS
-// SPELLED, and a design that reads the spelling back out of the key is wrong in
-// exactly one place: after a class-merging retraction.
+// The quotient inverse is the class's CANONICAL member, not the member that
+// arrived; Deem's `min`/`max` answer exactly that (ADR 0033 D5).
 //
 // ⚠ AND THE COST IS THE KEY PATH ONLY. Canonicalising every float OPERATION was
 // implemented and measured at +40…117% (see above) and is NOT what this buys:
@@ -209,6 +232,51 @@ pub fn f32_canon_bits(x: f32) -> u32 {
     if x == 0.0f32 { return 0u32; }
     return f32_to_bits(x);
 }
+
+// ── A float AS DATA, as a type ────────────────────────────────────────────
+//
+// `f64` has no `Eq`/`Hash`/`Ord`, as in Rust. A float that must key a set or a
+// map (a Deem circuit's output row, a group key) is wrapped: equality and hash
+// by `*_canon_bits`, order by `*_data_key` (PostgreSQL data semantics, above).
+// Decided (User), the `OrderedFloat` shape; read the value as `.0`.
+
+/// An `f64` as a data value: `Eq`/`Hash` by `f64_canon_bits`, `Ord` by `f64_data_key`.
+pub struct F64Data(pub f64);
+
+impl PartialEq for F64Data { fn eq(&self, o: &F64Data) -> bool { return f64_canon_bits(self.0) == f64_canon_bits(o.0); } }
+impl Eq for F64Data {}
+impl Hash for F64Data { fn hash<H: Hasher>(&self, state: &mut H) { state.write_u64(f64_canon_bits(self.0)); } }
+impl Ord for F64Data {
+    fn cmp(&self, o: &F64Data) -> Ordering {
+        let a: i64 = f64_data_key(self.0);
+        let b: i64 = f64_data_key(o.0);
+        if a < b { return Ordering::Less; }
+        if a > b { return Ordering::Greater; }
+        return Ordering::Equal;
+    }
+}
+impl PartialOrd for F64Data { fn partial_cmp(&self, o: &F64Data) -> Option<Ordering> { return Option::Some(self.cmp(o)); } }
+impl Clone for F64Data { fn clone(&self) -> F64Data { return F64Data(self.0); } }
+impl Copy for F64Data {}
+
+/// An `f32` as a data value: `Eq`/`Hash` by `f32_canon_bits`, `Ord` by `f32_data_key`.
+pub struct F32Data(pub f32);
+
+impl PartialEq for F32Data { fn eq(&self, o: &F32Data) -> bool { return f32_canon_bits(self.0) == f32_canon_bits(o.0); } }
+impl Eq for F32Data {}
+impl Hash for F32Data { fn hash<H: Hasher>(&self, state: &mut H) { state.write_u32(f32_canon_bits(self.0)); } }
+impl Ord for F32Data {
+    fn cmp(&self, o: &F32Data) -> Ordering {
+        let a: i64 = f32_data_key(self.0);
+        let b: i64 = f32_data_key(o.0);
+        if a < b { return Ordering::Less; }
+        if a > b { return Ordering::Greater; }
+        return Ordering::Equal;
+    }
+}
+impl PartialOrd for F32Data { fn partial_cmp(&self, o: &F32Data) -> Option<Ordering> { return Option::Some(self.cmp(o)); } }
+impl Clone for F32Data { fn clone(&self) -> F32Data { return F32Data(self.0); } }
+impl Copy for F32Data {}
 
 // ── Classification ───────────────────────────────────────────────────────
 //
@@ -348,6 +416,8 @@ impl f64 {
     pub fn is_finite(self: f64) -> bool   { return f64_is_finite(self); }
     /// Returns `true` if `self` is normal: not zero, subnormal, infinite, or NaN.
     pub fn is_normal(self: f64) -> bool   { return f64_is_normal(self); }
+    /// The floating-point category of `self` (Rust's `f64::classify`).
+    pub fn classify(self: f64) -> FpCategory { return f64_classify(self); }
 }
 
 impl f32 {
@@ -359,4 +429,6 @@ impl f32 {
     pub fn is_finite(self: f32) -> bool   { return f32_is_finite(self); }
     /// Returns `true` if `self` is normal: not zero, subnormal, infinite, or NaN.
     pub fn is_normal(self: f32) -> bool   { return f32_is_normal(self); }
+    /// The floating-point category of `self` (Rust's `f32::classify`).
+    pub fn classify(self: f32) -> FpCategory { return f32_classify(self); }
 }

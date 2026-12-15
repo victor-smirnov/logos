@@ -1,0 +1,150 @@
+// deem_circuit_rel_e2e — ADR 0033 I2 (S4): the circuits of non-recursive
+// rels under the D9 oracle. A rel is the set of its rules' union: a union of
+// two rules over different sources, a one-rule rel, a two-column rel read by
+// position, a rel on the right of an anti-join and of a join, and one rel
+// read twice. Random ticks of inserts and retractions, duplicates included;
+// after every tick each maintained output equals its one-shot query over the
+// integrated inputs, as multisets, and step(Δ) then step(-Δ) is the identity.
+package test;
+
+use logos.std.wql.wql;
+use logos.std.wql.el;
+use logos.mem.collections.vec;
+use logos.mem.collections.zset;
+use logos.mem.string;
+use logos.lang.option;
+use logos.lang.result;
+use logos.std.io;
+
+pub struct R { k: i64, v: i64 }
+pub struct S { k: i64, w: i64 }
+
+pub deem a1(rs: &[R], ss: &[S]) {
+    rel u(a: i64) { from rs r select r.k; from ss s select s.k; }
+    from u x select x.a
+}
+pub deem a2(rs: &[R], ss: &[S]) {
+    rel p(a: i64, b: i64) { from rs r select (r.k, r.v); from ss s where s.w > 0 select (s.k, s.w); }
+    from p x where x.b > 0 select x.a + x.b
+}
+pub deem a3(rs: &[R], ss: &[S]) {
+    rel bad(k: i64) { from ss s where s.w > 1 select s.k; }
+    from rs r anti join bad b on b.k == r.k select r.v
+}
+pub deem d1(rs: &[R], ss: &[S]) {
+    rel u(a: i64) { from rs r select r.k; from ss s select s.k; }
+    from rs r join u x on x.a == r.v select r.k
+}
+pub deem d2(rs: &[R], ss: &[S]) {
+    rel u(a: i64) { from rs r where r.v > 0 select r.k; from ss s select s.w; }
+    from u x join u y on x.a < y.a select x.a * 10 + y.a
+}
+pub deem d3(rs: &[R], ss: &[S]) {
+    rel q(a: i64) { from rs r join ss s on r.k == s.k select s.w; }
+    from q x select x.a
+}
+
+struct Lcg { s: u64 }
+impl Lcg {
+    fn next(self: &mut Lcg) -> u64 { self.s = self.s.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64); return self.s >> 33u64; }
+}
+
+fn zs(v: &Vec<i64>) -> ZSet<i64> {
+    let mut z: ZSet<i64> = ZSet::new();
+    let mut i: usize = 0;
+    while i < v.len() { z.insert(v[i], 1i64); i = i + 1; }
+    return z;
+}
+
+fn same(a: &ZSet<i64>, b: &ZSet<i64>) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut it = a.iter();
+    loop {
+        match it.next() {
+            Option::Some(kw) => { if b.weight(kw.0) != kw.1 { return false; } }
+            Option::None => { break; }
+        }
+    }
+    return true;
+}
+
+fn run_all() -> i32 {
+    let mut rng: Lcg = Lcg { s: 53u64 };
+    let mut ca1: A1Circuit = A1Circuit::new();
+    let mut ca2: A2Circuit = A2Circuit::new();
+    let mut ca3: A3Circuit = A3Circuit::new();
+    let mut cd1: D1Circuit = D1Circuit::new();
+    let mut cd2: D2Circuit = D2Circuit::new();
+    let mut cd3: D3Circuit = D3Circuit::new();
+    let mut rs: Vec<R> = Vec::new();
+    let mut ss: Vec<S> = Vec::new();
+    let mut tick: i64 = 0i64;
+    while tick < 60i64 {
+        let mut e1: A1DeltaIn = A1DeltaIn::new();
+        let mut e2: A2DeltaIn = A2DeltaIn::new();
+        let mut e3: A3DeltaIn = A3DeltaIn::new();
+        let mut f1: D1DeltaIn = D1DeltaIn::new();
+        let mut f2: D2DeltaIn = D2DeltaIn::new();
+        let mut f3: D3DeltaIn = D3DeltaIn::new();
+        let n: u64 = 1u64 + rng.next() % 5u64;
+        let mut i: u64 = 0u64;
+        while i < n {
+            let pick: u64 = rng.next() % 2u64;
+            let del: bool = rng.next() % 3u64 == 0u64;
+            if pick == 0u64 {
+                let mut r: R = R { k: (rng.next() % 4u64) as i64, v: (rng.next() % 5u64) as i64 - 1i64 };
+                let mut w: i64 = 1i64;
+                if del && rs.len() > 0 { r = rs.remove((rng.next() % (rs.len() as u64)) as usize); w = -1i64; }
+                e1.rs.insert(a1_row_rs(&r), w); e2.rs.insert(a2_row_rs(&r), w); e3.rs.insert(a3_row_rs(&r), w);
+                f1.rs.insert(d1_row_rs(&r), w); f2.rs.insert(d2_row_rs(&r), w); f3.rs.insert(d3_row_rs(&r), w);
+                if w > 0i64 { rs.push(r); }
+            } else {
+                let mut s: S = S { k: (rng.next() % 4u64) as i64, w: (rng.next() % 4u64) as i64 };
+                let mut w: i64 = 1i64;
+                if del && ss.len() > 0 { s = ss.remove((rng.next() % (ss.len() as u64)) as usize); w = -1i64; }
+                e1.ss.insert(a1_row_ss(&s), w); e2.ss.insert(a2_row_ss(&s), w); e3.ss.insert(a3_row_ss(&s), w);
+                f1.ss.insert(d1_row_ss(&s), w); f2.ss.insert(d2_row_ss(&s), w); f3.ss.insert(d3_row_ss(&s), w);
+                if w > 0i64 { ss.push(s); }
+            }
+            i = i + 1u64;
+        }
+        match ca1.step(&e1) { Result::Ok(_o) => {} Result::Err(_) => { return 1i32; } }
+        match ca2.step(&e2) { Result::Ok(_o) => {} Result::Err(_) => { return 2i32; } }
+        match ca3.step(&e3) { Result::Ok(_o) => {} Result::Err(_) => { return 3i32; } }
+        match cd1.step(&f1) { Result::Ok(_o) => {} Result::Err(_) => { return 4i32; } }
+        match cd2.step(&f2) { Result::Ok(_o) => {} Result::Err(_) => { return 5i32; } }
+        match cd3.step(&f3) { Result::Ok(_o) => {} Result::Err(_) => { return 6i32; } }
+        match a1(rs.as_slice(), ss.as_slice()) { Result::Ok(v) => { if !same(ca1.snapshot(), &zs(&v)) { return 11i32; } } Result::Err(_) => { return 21i32; } }
+        match a2(rs.as_slice(), ss.as_slice()) { Result::Ok(v) => { if !same(ca2.snapshot(), &zs(&v)) { return 12i32; } } Result::Err(_) => { return 22i32; } }
+        match a3(rs.as_slice(), ss.as_slice()) { Result::Ok(v) => { if !same(ca3.snapshot(), &zs(&v)) { return 13i32; } } Result::Err(_) => { return 23i32; } }
+        match d1(rs.as_slice(), ss.as_slice()) { Result::Ok(v) => { if !same(cd1.snapshot(), &zs(&v)) { return 14i32; } } Result::Err(_) => { return 24i32; } }
+        match d2(rs.as_slice(), ss.as_slice()) { Result::Ok(v) => { if !same(cd2.snapshot(), &zs(&v)) { return 15i32; } } Result::Err(_) => { return 25i32; } }
+        match d3(rs.as_slice(), ss.as_slice()) { Result::Ok(v) => { if !same(cd3.snapshot(), &zs(&v)) { return 16i32; } } Result::Err(_) => { return 26i32; } }
+        // metamorphic: Δ then -Δ is the identity on the two-column rel and the join-ruled rel
+        let b2: ZSet<i64> = ca2.snapshot().clone_zset();
+        let b3: ZSet<i64> = cd3.snapshot().clone_zset();
+        let mut n2: A2DeltaIn = A2DeltaIn::new();
+        n2.rs = e2.rs.negated(); n2.ss = e2.ss.negated();
+        let mut n3: D3DeltaIn = D3DeltaIn::new();
+        n3.rs = f3.rs.negated(); n3.ss = f3.ss.negated();
+        match ca2.step(&n2) { Result::Ok(_o) => {} Result::Err(_) => { return 7i32; } }
+        match ca2.step(&e2) { Result::Ok(_o) => {} Result::Err(_) => { return 7i32; } }
+        match cd3.step(&n3) { Result::Ok(_o) => {} Result::Err(_) => { return 8i32; } }
+        match cd3.step(&f3) { Result::Ok(_o) => {} Result::Err(_) => { return 8i32; } }
+        if !same(ca2.snapshot(), &b2) { return 17i32; }
+        if !same(cd3.snapshot(), &b3) { return 18i32; }
+        tick = tick + 1i64;
+    }
+
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 { return 0i32; }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL circuit_rel: diagnostic code ");
+    msg.push_i64(code as i64);
+    eprintln_string(&msg);
+    return 1i32;
+}

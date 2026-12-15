@@ -6,12 +6,12 @@ use logos.std.compiler.metaprog;
 
 fn is_struct_like(t: Type) -> bool { return is_struct(t); }
 
-fn size_proj(t: Type) -> i64 { return t.size; }
+fn size_proj(t: Type) -> i64 { return t.size(); }
 
 pub struct Wide { pub a: i64, pub b: i64, pub c: i64, }
 pub struct Tiny { pub x: i32, }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // find_index: first struct in <i32, bool, Tiny, u64> is at index 2.
     let i0 = find_index::<i32, bool, Tiny, u64>(is_struct_like);
     if i0 != (2 as i64) { return 71; }
@@ -29,4 +29,4 @@ unsafe fn main() -> i32 {
     if n != (2 as i64) { return 74; }
 
     return 0;
-}
+} }

@@ -158,7 +158,7 @@ enum class Shape : uint8_t {
     Union,        // members overlap at 0 — the rule INVERTS (sum → max)
     Transparent,  // `#[repr(transparent)]` single member — IS its member
     EnumCLike,    // no variant carries a payload — the value IS the discriminant
-    EnumTagged,   // `{ i32 disc, payload }`
+    EnumTagged,   // `{ i32 disc, payload }`, or the primitive repr's union
     EnumNiche,    // the disc lives in the payload's spare values — no disc word
 };
 inline constexpr size_t kShapeCount = 6;
@@ -256,6 +256,45 @@ constexpr uint64_t tagged_enum_payload_offset(uint64_t payload_align) noexcept {
 constexpr L tagged_enum(L payload) noexcept {
     Agg a; a.push(kDisc); a.push(payload); return a.finish();
 }
+// ── THE PRIMITIVE-REPRESENTATION rule ───────────────────────────────────────
+// A data enum with a declared integer discriminant — `#[repr(u8)]`, or the
+// native `enum E : u8 { .. }` — is Rust's primitive representation
+// (reference `type-layout.primitive-representation-of-enums-with-fields`): a
+// union of one `#[repr(C)]` struct per variant, `{ tag, fields... }`. Each
+// variant's fields follow ITS tag at their own alignment, so `enum D : u8 {
+// A(u8), B(u8, u8) }` is 3 bytes, and there is no niche. Without a declared
+// discriminant the layout is the tagged rule above: Rust leaves `repr(Rust)`
+// unspecified, and Logos is free to choose it.
+inline bool primitive_repr(bool has_payload, const std::optional<L>& backing) noexcept {
+    return has_payload && backing.has_value();
+}
+
+// The per-variant accumulation both enum payload rules need, in one place:
+// the tagged rule's blob (max over the variants' field aggregates) and the
+// primitive rule's union of `{ tag, fields... }` structs. An engine walks the
+// variants once — begin, push each field, end — and reads either answer.
+class EnumPayload {
+    L   tag_;
+    L   blob_{ 0, 1 };
+    Uni pre_;
+    Agg cur_, cur_pre_;
+public:
+    explicit constexpr EnumPayload(const std::optional<L>& backing) noexcept
+        : tag_(backing ? *backing : kDisc) {}
+    constexpr void begin_variant() noexcept {
+        cur_ = Agg{}; cur_pre_ = Agg{}; cur_pre_.push(tag_);
+    }
+    constexpr void push(L f) noexcept { cur_.push(f); cur_pre_.push(f); }
+    constexpr void end_variant() noexcept {
+        L v = cur_.finish();
+        if (v.size  > blob_.size)  blob_.size  = v.size;
+        if (v.align > blob_.align) blob_.align = v.align;
+        pre_.push(cur_pre_.finish());
+    }
+    constexpr L payload()  const noexcept { return blob_; }
+    constexpr L prefixed() const noexcept { return pre_.finish(); }
+};
+
 // A niche-packed enum carries its discriminant INSIDE the payload's spare
 // values — a null pointer, a low bit — so it has no disc word and is exactly
 // its payload. `Option<&T>` is 8 bytes, not 16.
@@ -269,13 +308,14 @@ enum class ArmKind : uint8_t {
     Other,          // anything that disqualifies
     Ref,            // `&T` / `&mut T` — never null
     RawPtr,         // `*T` — only trusted inside a `#[zoned2]` enum
-    NonNullWrapper, // `#[non_null]` single-8-byte-pointer struct (Box/Rc/Arc)
+    NonNullWrapper, // `#[non_null]` pointer struct (Box/Rc/Arc/Weak), a fat pointer (`nonnull_fat_word`)
     Int,            // integer / bool arm
 };
 
 struct ArmDesc {
     ArmKind  kind          = ArmKind::Other;
     uint64_t pointee_align = 0;      // Ref only — the low-bit niche needs ≥2
+    uint32_t null_off      = 0;      // NonNullWrapper only — the never-null word's offset
     uint32_t int_bits      = 0;      // Int only
     bool     int_signed    = false;  // Int only
 };
@@ -283,7 +323,7 @@ struct ArmDesc {
 struct VariantDesc {
     int64_t  disc      = 0;
     unsigned n_payload = 0;   // non-`()` payload fields
-    ArmDesc  arm{};           // meaningful when n_payload == 1
+    ArmDesc  arm{};           // one field: its arm; several: `nonnull_word_arm` of their word
 };
 
 enum class NicheKind : uint8_t { None, NullPtr, LowBit };
@@ -292,6 +332,7 @@ struct Niche {
     NicheKind kind   = NicheKind::None;
     bool      packed = false;
     int64_t   none_disc = 0, some_disc = 0;   // NullPtr
+    uint32_t  null_off  = 0;                  // NullPtr: offset of the null word
     int64_t   ptr_disc  = 0, val_disc  = 0;   // LowBit
     uint32_t  val_bits  = 0;
     bool      val_signed = false;
@@ -310,8 +351,8 @@ inline Niche classify_niche(bool zoned, std::span<const VariantDesc> vs) noexcep
     const VariantDesc* none_v = nullptr;
     const VariantDesc* some_v = nullptr;
     for (auto& v : vs) {
-        if (v.n_payload == 0)      none_v = &v;
-        else if (v.n_payload == 1) some_v = &v;
+        if (v.n_payload == 0) none_v = &v;
+        else                  some_v = &v;   // several fields: `arm` names their never-null word
     }
     if (none_v && some_v &&
         (some_v->arm.kind == ArmKind::Ref ||
@@ -320,6 +361,7 @@ inline Niche classify_niche(bool zoned, std::span<const VariantDesc> vs) noexcep
         n.packed = true;
         n.none_disc = none_v->disc;
         n.some_disc = some_v->disc;
+        n.null_off = some_v->arm.null_off;
         return n;
     }
 
@@ -378,17 +420,62 @@ inline bool int_arm_of_kind(LogosType::Kind k, uint32_t& bits, bool& sgn) noexce
     }
 }
 
+// ADR 0055 D2: the metadata a pointer to `t` carries, as rustc's `ptr_metadata_ty` over `struct_tail`:
+// none for a sized pointee, the length for `[T]` / `str`, the vtable for `dyn`, and a struct's tail's,
+// recursively. `tail_of(s)`: the last field of the struct instance `s` after substitution (null: none);
+// the engine's registry answers it, the law walks it. A type parameter is Thin: asked after substitution.
+enum class Meta : uint8_t { Thin, Len, VTable };
+template <class TailOf>
+Meta pointee_meta(TypeRef t, TailOf&& tail_of) {
+    using K = LogosType::Kind;
+    for (int depth = 0; t && depth < 32; ++depth, t = tail_of(t)) {
+        const K k = t.kind();
+        if (k == K::UnsizedSlice || k == K::Str) return Meta::Len;
+        if (k == K::UnsizedDyn) return Meta::VTable;
+        if (k != K::Struct && k != K::ZonedStruct) return Meta::Thin;
+    }
+    return Meta::Thin;
+}
+
+// ADR 0052 D8: the word of a fat pointer that is never null by the handle's
+// form, as rustc's niche: the data half (0) of `&`/`&mut`/Box/Rc/Arc of `dyn`,
+// `[T]`, `str` or a custom DST; the vtable half (8) of a raw `*const/*mut dyn`
+// and of a raw pointer to a custom DST whose tail is `dyn`. `dst`: the metadata
+// of a pointer to a custom DST (ADR 0055 D1: `Ref`/`MutRef`/`Ptr` of the struct;
+// Thin for any other pointer, the engine's registry answers it). -1: none (a raw
+// slice or raw slice-tail DST pointer may be null in both halves).
+inline int nonnull_fat_word(TypeRef t, Meta dst) noexcept {
+    using K = LogosType::Kind;
+    const K k = t ? t.kind() : K::Void;
+    if (dst != Meta::Thin && (k == K::Ref || k == K::MutRef)) return 0;
+    if (dst != Meta::Thin && k == K::Ptr) return dst == Meta::VTable ? 8 : -1;
+    return -1;
+}
+// A `#[non_null]` struct's first word is a pointer that is never null: thin (8), fat (16, `Rc<dyn Tr>`), and
+// followed by an allocator (`Box<[T], &A>`, 24; ADR 0056 D4: rustc's niche is the data pointer at any size).
+constexpr bool nonnull_wrapper_size(uint64_t size) noexcept {
+    return size >= 8;
+}
+
 // Build an `ArmDesc` for the payload types every engine can classify without
 // consulting a struct registry. `nonnull_wrapper` is the one question that
-// needs one (`#[non_null]` + exactly 8 bytes → Box/Rc/Arc); the caller answers
-// it, the law decides what it means.
-inline ArmDesc arm_desc_of_kind(LogosType::Kind k, uint64_t pointee_align,
-                                bool nonnull_wrapper) noexcept {
+// needs one (`#[non_null]` + `nonnull_wrapper_size` → Box/Rc/Arc/Weak); the
+// caller answers it, the law decides what it means; so is `dst` (the metadata
+// of a pointer to a custom DST, nonnull_fat_word).
+inline ArmDesc arm_desc_of_kind(TypeRef t, uint64_t pointee_align,
+                                bool nonnull_wrapper, Meta dst) noexcept {
     using K = LogosType::Kind;
+    const K k = t.kind();
     ArmDesc a;
-    if (k == K::Ref || k == K::MutRef) {
+    if (int w = nonnull_fat_word(t, dst); w >= 0) {
+        a.kind = ArmKind::NonNullWrapper;
+        a.null_off = uint32_t(w);
+        return a;
+    }
+    if (dst != Meta::Thin) return a;   // a raw pointer to a slice-tail DST: no niche, not a thin RawPtr
+    if (k == K::Ref || k == K::MutRef || k == K::FnPtr) {   // never null: `Option<fn()>` is 8 (Rust)
         a.kind = ArmKind::Ref;
-        a.pointee_align = pointee_align;
+        a.pointee_align = k == K::FnPtr ? 1 : pointee_align;
         return a;
     }
     if (k == K::Ptr) { a.kind = ArmKind::RawPtr; return a; }
@@ -398,6 +485,67 @@ inline ArmDesc arm_desc_of_kind(LogosType::Kind k, uint64_t pointee_align,
         a.kind = ArmKind::Int; a.int_bits = bits; a.int_signed = sgn;
     }
     return a;
+}
+
+// ── rustc's null-pointer niche AT ANY DEPTH ─────────────────────────────────
+// The offset of a word inside a value of type `t` that its type says is never null: a reference or fn
+// pointer, a fat handle's never-null half, a `#[non_null]` wrapper's pointer, and in a struct, tuple,
+// closure or array the first member's such word at that member's offset. rustc takes a niche from any
+// field: `Option<(i64, &T)>` and `Option<{i64, &T}>` are 16 bytes. -1: none. A union has none (its
+// bytes are any member's), and so has an enum (its payload words are another variant's in its
+// sibling; its tag's spare values are not a niche here). The engine answers four questions:
+//   e.layout(t) -> L                           its layout of `t`
+//   e.members(t, std::vector<TypeRef>&, Shape&) -> bool   a struct's field types, substituted, and its
+//                                              `agg_shape` (false: no such struct)
+//   e.non_null(t) -> bool                      a `#[non_null]` struct
+//   e.dst_meta(t) -> Meta                      a pointer to a custom DST: its metadata (Thin otherwise)
+template <class E>
+int nonnull_word(TypeRef t, E& e, int depth = 0) {
+    using K = LogosType::Kind;
+    if (!t || depth > 32) return -1;
+    const K k = t.kind();
+    if (int w = nonnull_fat_word(t, e.dst_meta(t)); w >= 0) return w;
+    if (k == K::Ref || k == K::MutRef || k == K::FnPtr) return 0;
+    auto product = [&](auto&& elems) {
+        Agg a;
+        for (TypeRef m : elems) {
+            const uint64_t at = a.place(e.layout(m));
+            if (int w = nonnull_word(m, e, depth + 1); w >= 0) return int(at) + w;
+        }
+        return -1;
+    };
+    switch (k) {
+    case K::Tuple:   return product(t.tuple_elems());
+    case K::Closure: return product(t.closure_captures());
+    case K::Array:   return t.arr_size() > 0 ? nonnull_word(t.elem(), e, depth + 1) : -1;
+    case K::Struct: case K::ZonedStruct: {
+        if (e.non_null(t) && nonnull_wrapper_size(e.layout(t).size)) return 0;
+        std::vector<TypeRef> ms;
+        Shape shape = Shape::Product;
+        if (!e.members(t, ms, shape) || shape == Shape::Union || ms.empty()) return -1;
+        if (shape == Shape::Transparent) return nonnull_word(ms[0], e, depth + 1);
+        return product(ms);
+    }
+    default: return -1;
+    }
+}
+
+// A payload that is no pointer itself but holds a never-null word at `w` (`Some((i64, &T))`, or a
+// variant of several fields) is a null-pointer arm whose null word is at `w`.
+inline ArmDesc nonnull_word_arm(ArmDesc a, int w) noexcept {
+    if (a.kind == ArmKind::Other && w >= 0) { a.kind = ArmKind::NonNullWrapper; a.null_off = uint32_t(w); }
+    return a;
+}
+
+// The never-null word of a variant's payload fields, laid out as `EnumPayload` lays them: in order,
+// each at its alignment. `words[i]`: `nonnull_word` of field i.
+inline int payload_nonnull_word(std::span<const L> fields, std::span<const int> words) noexcept {
+    Agg a;
+    for (size_t i = 0; i < fields.size(); ++i) {
+        const uint64_t at = a.place(fields[i]);
+        if (i < words.size() && words[i] >= 0) return int(at) + words[i];
+    }
+    return -1;
 }
 
 // ── THE C-LIKE DISCRIMINANT'S LAYOUT, FROM ITS DECLARED BACKING KIND ────────
@@ -415,7 +563,7 @@ inline std::optional<L> backing_layout(LogosType::Kind k) noexcept {
 }
 
 // ── THE enum ENTRY POINT — THE WHOLE DECISION, IN ONE PLACE ─────────────────
-// FOUR positional, undefaulted arguments. This signature is the point of the
+// FIVE positional, undefaulted arguments. This signature is the point of the
 // reshape: an engine that has never heard of a C-like enum's backing type
 // cannot call this at all, because `backing` is a parameter and there is no
 // default for it. The branch mono was missing is now a value mono must produce.
@@ -423,17 +571,20 @@ inline std::optional<L> backing_layout(LogosType::Kind k) noexcept {
 //   has_payload — does ANY variant carry a payload? If not, the enum HAS no
 //                 payload and no disc word: the value IS the discriminant.
 //   packed      — `classify_niche(...).packed`, the law's own classifier.
-//   payload     — max over variants of that variant's payload aggregate.
+//   payload     — `EnumPayload::payload()`: the tagged rule's blob.
+//   prefixed    — `EnumPayload::prefixed()`: the primitive rule's union.
 //   backing     — `backing_layout(declared backing kind)`; `nullopt` ⇒ i32.
 //
-// `packed` and `payload` are ignored on the C-like path and `backing` on the
-// others: that is deliberate. Every engine computes all four, so the CALL SITES
+// `packed` and `payload` are ignored on the C-like and primitive paths and
+// `prefixed` everywhere but the primitive one: that is deliberate. Every engine computes all four, so the CALL SITES
 // stay identical and a reader comparing two engines is comparing four
 // expressions, not two control-flow graphs.
-inline Answer enum_layout(bool has_payload, bool packed, L payload,
+inline Answer enum_layout(bool has_payload, bool packed, L payload, L prefixed,
                           std::optional<L> backing) noexcept {
     if (!has_payload)
         return { backing ? *backing : kDisc, Shape::EnumCLike };
+    if (primitive_repr(has_payload, backing))
+        return { prefixed, Shape::EnumTagged };
     return packed ? Answer{ niche_enum(payload),  Shape::EnumNiche }
                   : Answer{ tagged_enum(payload), Shape::EnumTagged };
 }
@@ -492,9 +643,9 @@ struct LedgerEntry {
     unsigned    round = 0;
 };
 
-// Not thread-safe by construction: logosc compiles one unit per process, and a
-// silent partial ledger would be the failure mode we are removing. The floor
-// the gate asserts on the recorded count is what makes an empty ledger red.
+// The floor the gate asserts on the recorded count is what makes an empty
+// ledger red. Written by one thread at a time: the codegen units (ADR 0049)
+// record into their own `UnitRecords` (below).
 std::vector<LedgerEntry>& ledger() noexcept;
 // The `Answer` — layout AND shape — goes in as one value, straight from the
 // law's own return. There is no overload that takes a bare `L`: a caller cannot
@@ -559,6 +710,21 @@ struct Decline {
 // so the round number advances exactly once per gen.
 unsigned gen_round() noexcept;
 void end_gen_round() noexcept;
+
+// ADR 0049: the N codegen units of one module lower ONE program snapshot, so
+// they are one round, bumped once after the pool (lower_codegen_units). A unit
+// records into its own buffer, and its verifier reads the ledger as it was
+// before the pool plus that buffer, never another unit's: what it judges does
+// not depend on the schedule. The buffers join the ledger after the pool, and
+// the verifier's report (`out`, and `fatal` for a disagreement) is printed
+// then, in unit order.
+struct UnitRecords {
+    std::vector<LedgerEntry> ledger;
+    std::vector<Decline>     declines;
+    std::string              out, fatal;
+};
+void set_unit_records(UnitRecords* u) noexcept;   // this thread's buffer, or none
+UnitRecords* unit_records() noexcept;
 
 // Declines are recorded whenever the ledger is recording, and are ALWAYS
 // counted — `n_declined` is a floor-zero field of the census line, so a decline

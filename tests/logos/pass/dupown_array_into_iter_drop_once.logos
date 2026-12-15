@@ -22,7 +22,7 @@ use logos.mem.collections.vec;
 
 struct Inner { pub n: i64, pub v: Vec<i64> }
 impl Drop for Inner { fn drop(self: &mut Inner) { println!("DROP n={}", self.n); } }
-fn mk(n: i64) -> Inner { let mut v: Vec<i64> = vec_new::<i64>(); v.push(n); return Inner { n: n, v: v }; }
+fn mk(n: i64) -> Inner { let mut v: Vec<i64> = Vec::<i64>::new(); v.push(n); return Inner { n: n, v: v }; }
 
 // 8 values constructed below; the .expected pins 8 destructor lines in order.
 fn main() -> i32 {
@@ -30,7 +30,7 @@ fn main() -> i32 {
     {
         let arr: [Inner; 3] = [mk(1i64), mk(2i64), mk(3i64)];
         let mut it: ArrayIntoIter<Inner, 3> = array_into_iter::<Inner, 3>(arr);
-        let c: i64 = it.count();
+        let c: usize = it.count();
         println!("count={}", c);
     }
     println!("-- partial");

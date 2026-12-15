@@ -6,7 +6,7 @@ impl Sh for Sq { fn area(self: &Sq) -> i64 { return self.s*self.s; } }
 fn main() -> i32 {
     let a = Sq { s: 3i64 };
     let b = Sq { s: 4i64 };
-    let mut v: Vec<&dyn Sh> = vec_new::<&dyn Sh>();
+    let mut v: Vec<&dyn Sh> = Vec::<&dyn Sh>::new();
     v.push(&a);
     v.push(&b);
     let mut acc: i64 = 0i64;

@@ -1,0 +1,40 @@
+// The never-null word of a payload at any depth is the niche of its Option (layout_law nonnull_word): a
+// struct with a `&` field, nested, after an Option field, a variant of two fields, a tuple, an array, a Box
+// field; values built, matched and reassigned through each, and the sizes. rustc 1.98.1 twin: the same output.
+package niche_never_null_word_shapes;
+use logos.lang.mem; use logos.lang.option; use logos.mem.boxed; use logos.std.fmt; use logos.mem.collections.vec; use logos.std.compiler.metaprog;
+static G1: i64 = 41;
+static G2: i64 = 42;
+#[derive_copy] #[derive_clone] struct Pa<'a> { a: i64, r: &'a i64 }
+#[derive_copy] #[derive_clone] struct Pn<'a> { a: i64, p: Pa<'a> }
+#[derive_copy] #[derive_clone] struct Po<'a> { o: Option<i64>, r: &'a i64 }
+enum E2<'a> { A, B(i64, &'a i64) }
+struct Bx { a: u8, b: Box<i64> }
+fn pa(o: Option<Pa>) -> i64 { match o { Some(p) => p.a + *p.r, None => -1 } }
+fn pn(o: Option<Pn>) -> i64 { match o { Some(p) => p.a + p.p.a + *p.p.r, None => -1 } }
+fn po(o: Option<Po>) -> i64 { match o { Some(p) => p.o.unwrap_or(100) + *p.r, None => -1 } }
+fn e2(e: &E2) -> i64 { match e { E2::A => -1, E2::B(x, r) => *x + **r } }
+fn oo(o: Option<Option<Pa>>) -> i64 { match o { Some(Some(p)) => *p.r, Some(None) => -2, None => -3 } }
+fn tu(o: Option<(i64, &i64)>) -> i64 { match o { Some((a, r)) => a + *r, None => -1 } }
+fn ar(o: Option<[&i64; 2]>) -> i64 { match o { Some(a) => *a[0] + *a[1], None => -1 } }
+fn main() {
+    let z = 0i64;
+    let v: Vec<Option<Pa>> = vec![Some(Pa { a: 1, r: &G1 }), None, Some(Pa { a: 0, r: &z })];
+    let mut s: i64 = 0;
+    for o in v.iter() { s = s + pa(*o); }
+    println!("pa {} {} {}", s, pa(None), pa(Some(Pa { a: 0, r: &z })));
+    println!("pn {} {}", pn(Some(Pn { a: 0, p: Pa { a: 0, r: &G2 } })), pn(None));
+    println!("po {} {} {}", po(Some(Po { o: Some(0), r: &G1 })), po(Some(Po { o: None, r: &G2 })), po(None));
+    println!("e2 {} {}", e2(&E2::B(0, &G1)), e2(&E2::A));
+    let oe: Option<E2> = Some(E2::A);
+    println!("oe {}", match oe { Some(e) => e2(&e), None => -9 });
+    println!("oo {} {} {}", oo(Some(Some(Pa { a: 0, r: &G1 }))), oo(Some(None)), oo(None));
+    println!("tu {} {}", tu(Some((0, &G1))), tu(None));
+    println!("ar {} {}", ar(Some([&G1, &z])), ar(None));
+    let b: Option<Bx> = Some(Bx { a: 1, b: Box::new(5) });
+    println!("bx {}", match b { Some(x) => x.a as i64 + *x.b, None => -1 });
+    let mut m: Option<Pa> = None;
+    if m.is_none() { m = Some(Pa { a: 7, r: &z }); }
+    println!("m {}", pa(m));
+    println!("sz {} {} {} {} {} {} {}", size_of::<Option<Pa>>(), size_of::<Option<Pn>>(), size_of::<Option<Po>>(), size_of::<E2>(), size_of::<Option<(i64, &i64)>>(), size_of::<Option<[&i64; 2]>>(), size_of::<Option<Bx>>());
+}

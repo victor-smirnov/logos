@@ -1,0 +1,57 @@
+// ADR 0061 R0: the contextual `default` lead before a trait impl's `fn`,
+// `type` and `const` (rustc nightly syntax). R0 gives it no semantics: on an
+// impl that overlaps nothing it is accepted and inert. `default` stays an
+// identifier (a local, a fn, a field, a parameter), and an impl emitted by a
+// metaprogram carries the lead through quote_item! (the AST→source renderer
+// prints it: under `-g` the dump is reparsed).
+package main;
+
+use logos.std.fmt;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.wstatic;
+
+trait Tr {
+    type Out;
+    const K: i64;
+    fn f(&self) -> i64;
+    fn g(&self) -> i64 { 100 }
+}
+
+struct S { default: i64 }
+
+impl Tr for S {
+    default type Out = i64;
+    default const K: i64 = 3;
+    default fn f(&self) -> i64 { let default: i64 = self.default + Self::K; default }
+    default fn g(&self) -> i64 { 200 }
+}
+
+fn default(default: i64) -> i64 { default * 2 }
+
+#[metaprog_handler("default_impl_inject")]
+fn default_impl_inject_hook(target_offset: u32) -> () {
+    let s: &str = "Gen";
+    let id: Ident = Ident::new(s);
+    let blob: QuoteItemBlob = quote_item! {
+        struct #id { v: i64 }
+        impl Tr for #id {
+            default type Out = i64;
+            const K: i64 = 5;
+            default fn f(&self) -> i64 { self.v + Self::K }
+        }
+    };
+    unsafe { logos_emit_item_blob_subst(&blob); }
+    return;
+}
+
+#[default_impl_inject]
+struct Marker {}
+
+fn main() {
+    let s = S { default: 4 };
+    let x: <S as Tr>::Out = s.f();
+    println!("{} {} {}", x, s.g(), default(7));
+    let gen = Gen { v: 30 };
+    let y: <Gen as Tr>::Out = gen.f();
+    println!("{} {}", y, gen.g());
+}

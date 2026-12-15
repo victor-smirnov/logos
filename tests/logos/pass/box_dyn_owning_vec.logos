@@ -10,14 +10,14 @@ struct A { name: String, x: i64 }
 impl Sp for A { fn v(&self) -> i64 { return self.x; } }
 fn main() -> i32 {
     let mut vs: Vec<Box<dyn Sp>> = Vec::<Box<dyn Sp>>::new();
-    vs.push(box_new(A { name: String::from("a"), x: 3 }) as Box<dyn Sp>);
-    vs.push(box_new(A { name: String::from("b"), x: 4 }) as Box<dyn Sp>);
+    vs.push(Box::new(A { name: String::from("a"), x: 3 }) as Box<dyn Sp>);
+    vs.push(Box::new(A { name: String::from("b"), x: 4 }) as Box<dyn Sp>);
     let mut acc: i64 = 0i64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < vs.length() {
         let e = vs.borrow(i);
         acc = acc + e.v();
-        i = i + 1i64;
+        i = i + 1;
     }
     return acc as i32;
 }

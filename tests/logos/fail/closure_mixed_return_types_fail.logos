@@ -1,0 +1,14 @@
+// A closure's returns must agree (rustc E0308). They reached the backend as two
+// return types and failed MLIR verification.
+package closure_mixed_return_types_fail;
+
+fn main() -> i32 {
+    let f = |x: bool| {
+        if x {
+            return 1;
+        }
+        return 2.5;
+    };
+    let a = f(true);
+    return a;
+}

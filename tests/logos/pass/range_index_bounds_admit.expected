@@ -1,0 +1,13 @@
+exit: 0
+stdout:
+to3 3 3 3 3
+from3 0 0 0 0
+eq 0 0 0 0
+lohi 2 2 2 2
+incl 2 2 2 2
+toincl 3 3 3 3
+incl_empty 0 0 0 0
+full 3 3 3 3
+m 4 4 3
+é aé b
+z 0 0 0

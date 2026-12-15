@@ -1,0 +1,40 @@
+// A generic signature's GAT projection at `'static` (`DT::View<'static>` over `type View<'s> = &'s str`) is
+// `&'static str` at the instantiation, as rustc reads it. Mono dropped the projection's lifetime arguments (its
+// impl table carried no item lifetime parameters, and no rename), and the borrow checker labelled the resolved
+// result as a type parameter's, so the result took its region from the `&Buf<DT>` argument: returning it past
+// the buffer was refused ("cannot return reference to local variable 'b'"). rustc 1.98.1 accepts.
+package gat_static_projection_result_unborrowed;
+use logos.mem.string;
+use logos.lang.str;
+pub trait Cont {
+    type Store;
+    type View<'s>;
+    fn new_store() -> Self::Store;
+    fn store_get<'s>(s: &'s Self::Store) -> Self::View<'s>;
+    fn fixed() -> Self::View<'static>;
+}
+pub struct Buf<DT: Cont> { st: DT::Store }
+impl<DT: Cont> Buf<DT> {
+    pub static fn new() -> Buf<DT> { return Buf { st: DT::new_store() }; }
+    pub fn get(&self) -> DT::View<'static> { return DT::fixed(); }
+    pub fn view(&self) -> DT::View<'_> { return DT::store_get(&self.st); }
+}
+pub struct Lit {}
+impl Cont for Lit {
+    type Store = String;
+    type View<'s> = &'s str;
+    fn new_store() -> String { return String::from("abcd"); }
+    fn store_get<'s>(s: &'s String) -> &'s str { return s.as_str(); }
+    fn fixed() -> &'static str { return "abc"; }
+}
+fn through<DT: Cont>(b: &Buf<DT>) -> DT::View<'static> { return b.get(); }
+fn by_method<'x>() -> &'x str { let b: Buf<Lit> = Buf::<Lit>::new(); return b.get(); }
+fn by_generic<'x>() -> &'x str { let b: Buf<Lit> = Buf::<Lit>::new(); return through::<Lit>(&b); }
+fn main() -> i32 {
+    let b: Buf<Lit> = Buf::<Lit>::new();
+    let v: &str = b.view();
+    if v.len() != 4usize { return 1; }
+    if by_method().len() != 3usize { return 2; }
+    if by_generic().len() != 3usize { return 3; }
+    return 0;
+}

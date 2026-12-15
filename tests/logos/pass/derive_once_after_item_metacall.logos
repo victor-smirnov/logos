@@ -1,0 +1,35 @@
+// A HANDLER TARGET FIRES ONCE PER COMPILE when an ITEM METACALL precedes the
+// derived item in the same file: the container (rewritten in place to its
+// *_DONE code when its round runs) and the deem stand BEFORE the derived
+// structs, so the derive targets are collected again in the deferral retry
+// round after that rewrite. The target key is the item's arena offset, which
+// the in-place rewrite does not move: each derive runs once.
+package test;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.mem.collections.vec;
+use logos.std.compiler.metaprog;
+use logos.std.wql.wql;
+use logos.std.fmt;
+use logos.lang.result;
+use logos.lang.cmp;
+use logos.lang.clone;
+container S { kind ordered_map; entry { key: i64, val: u64 } measure max(key); }
+pub deem sk(t: &<typeof(S) as CtrFamily>::Handle) { from t e select (e.key, e.val) }
+#[derive_clone] #[derive_copy] #[derive_partial_eq] #[derive_debug]
+pub struct Foo { pub a: i32, pub b: u32 }
+container U { kind ordered_map; entry { key: u32, val: i64 } measure max(key); }
+#[derive_clone] #[derive_partial_eq] #[derive_debug]
+pub struct Bar { pub k: i64 }
+pub deem uk(t: &<typeof(U) as CtrFamily>::Handle) { from t e select e.key }
+fn main() -> i32 {
+    let f: Foo = Foo { a: 1i32, b: 2u32 };
+    let g: Foo = f.clone();
+    let b: Bar = Bar { k: 9 };
+    if f != g || b.clone() != b { return 1i32; }
+    println!("{:?} {:?}", g, b);
+    return 0i32;
+}

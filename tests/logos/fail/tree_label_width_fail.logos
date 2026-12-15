@@ -1,0 +1,9 @@
+// ADR 0048 R8.1 — tree_label_width: a node label is a fixed-width scalar.
+// (Was tree_entry_fail in R6b, when a tree had no labels.)
+package test;
+
+use logos.lcm.canon.container_item;
+
+container T { kind tree; entry { label: str } }
+
+fn main() -> i32 { return 0i32; }

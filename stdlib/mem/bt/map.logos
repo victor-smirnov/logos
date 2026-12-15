@@ -46,6 +46,8 @@ use logos.mem.collections.vec;   // Vec — the Multimap boundary signatures
 use logos.lang.option;           // Option — the WITH_ENTRY quad signature
 use logos.lang.panic;            // assert — the with_entry default
 use logos.lang.any;              // Any — NodeStore::as_any, the checked model recovery
+use logos.lang.result;
+use logos.mem.bt.resolution;     // StoreError — NodeStore::writable (ADR 0042 Q2)
 
 /// Owns blocks and the snapshot lifecycle. The concrete factory methods
 /// (`fork`, `commit`, …) live on the implementor — stores are FEW and very
@@ -59,7 +61,7 @@ pub trait Store {}
 /// This is the PUBLIC tier of the two-tier snapshot interface (the Memoria
 /// public/internal split). It carries exactly what user/Deem code needs — the
 /// id plane and the lifecycle (`commit`/`remove`/`status`) — and is object-safe:
-/// `store_fork_arc` hands out `Arc<dyn Snapshot>`, so this vtable IS the user's
+/// `store_fork_rc` hands out `Rc<dyn Snapshot>`, so this vtable IS the user's
 /// whole surface.
 ///
 /// The PRIVILEGED tier — node placement and the directory of a cut — is
@@ -76,11 +78,12 @@ pub trait Snapshot {
     }
     /// Publishes this snapshot as the store's new HEAD and marks its history
     /// entry COMMITTED. Lifecycle — the concrete impl reaches its store.
-    fn commit(self: &Self);
+    /// Refused for a rollback-only snapshot (ADR 0042 §3).
+    fn commit(self: &Self) -> Result<(), StoreError>;
     /// Marks this history entry for deletion (Memoria snapshot drop): the entry
     /// survives until its last wrapper closes.
     fn remove(self: &Self);
-    /// The entry's lifecycle status (ACTIVE / COMMITTED / DROPPED).
+    /// The entry's lifecycle status (ACTIVE / COMMITTED / DROPPED / ROLLBACK_ONLY).
     fn status(self: &Self) -> u32;
 
     /// The id of the snapshot this one forked from (0 = a root, forked from the
@@ -91,7 +94,7 @@ pub trait Snapshot {
     /// True iff this snapshot has a parent (is not a root).
     fn has_parent(self: &Self) -> bool { return self.snapshot_parent() != 0u64; }
     /// Is container `ctr_id` registered in this snapshot? The question
-    /// `try_open_ctr` asks. A model that cannot answer it refuses loudly — a
+    /// a container handle's `open` asks. A model that cannot answer it refuses loudly — a
     /// default "no" would be a look-alike answer.
     fn has_container(self: &Self, ctr_id: u64) -> bool {
         assert(false, "Snapshot::has_container: this snapshot model does not answer container existence");
@@ -124,8 +127,12 @@ pub trait Snapshot {
     // The defaults are the MemoryStore column of the §7 table: existence is
     // already the wrapper hold (`remove` keeps the entry until the last
     // wrapper closes), and handles ARE addresses — no eviction, so residency
-    // is a no-op. A disk store (SWMR/OLTP) overrides: GC root / epoch for
+    // is a no-op. A disk store (SWMR/OLTP) will override: GC root / epoch for
     // the first part, cache-page pin (the ARC + BC pair) for the second.
+    //
+    // ⚠ DECLARED, NOT CALLED: nothing calls these four yet. The caller lands
+    // with the first store that overrides `leaf_pin` (ADR 0025 §7, "DECLARED,
+    // NOT CALLED").
 
     /// Pins this snapshot's existence beyond the borrow chain — the OWNED
     /// cursor's part (§7 rung 3). Borrowed cursors never call it: their
@@ -138,6 +145,16 @@ pub trait Snapshot {
     fn leaf_pin(self: &Self, leaf: *const u8) { }
     /// Releases a `leaf_pin` — the batch's Drop/advance.
     fn leaf_unpin(self: &Self, leaf: *const u8) { }
+
+    // Appended last: a slot added here leaves every earlier slot where it was.
+    /// Removes container `ctr_id` from this snapshot (Memoria's `drop_ctr`):
+    /// NotFound for an id it does not hold, InUse while a handle holds it,
+    /// ReadOnly / RollbackOnly where it takes no writes. A model that cannot
+    /// remove refuses loudly.
+    fn remove_container(self: &Self, ctr_id: u64) -> Result<(), CtrError> {
+        assert(false, "Snapshot::remove_container: this snapshot model does not remove containers");
+        return Result::Err(CtrError::NotFound);
+    }
 }
 
 /// One container's root, as `root_of` reports it to a generated handle. The
@@ -153,9 +170,19 @@ pub struct DirEntry { pub ctr_id: u64, pub root: *mut u8, pub level: u32 }
 /// by type id (`logos.mem.bt.memstore::memory_snapshot_of`).
 pub trait NodeStore: Snapshot {
     fn assert_writable(self: &Self);
+    /// A write's entry check (ADR 0042 Q2): Err when the snapshot takes no
+    /// writes, before anything is written.
+    fn writable(self: &Self) -> Result<(), StoreError>;
+    /// `writable`, and the directory holds `ctr_id` (ADR 0042 E5).
+    fn write_entry(self: &Self, ctr_id: u64) -> Result<(), StoreError>;
     fn root_of(self: &Self, ctr_id: u64) -> DirEntry;
     fn root_of_mut(self: &Self, ctr_id: u64) -> DirEntry;
-    fn set_root(self: &Self, ctr_id: u64, root: *mut u8, level: u32);
+    /// SAFETY: `root` is a formatted node block of this store at height `level`.
+    unsafe fn set_root(self: &Self, ctr_id: u64, root: *mut u8, level: u32);
+    // A container handle's hold on `ctr_id`, from create / open to its Drop:
+    // the model refuses to remove a held container.
+    fn ctr_hold(self: &Self, ctr_id: u64, excl: bool) -> u32;
+    fn ctr_unhold(self: &Self, ctr_id: u64, excl: bool);
     fn as_any(self: &Self) -> &dyn Any;
 }
 
@@ -179,9 +206,19 @@ pub fn node_store_of(s: &dyn Snapshot) -> &dyn NodeStore {
 /// The store of model `S` behind `s` — checked by type id; panics when `s`
 /// belongs to another model than the profile a container was built for.
 pub fn store_of<S>(s: &dyn Snapshot) -> &S {
-    match downcast_ref::<S>(node_store_of(s).as_any()) {
+    match try_store_of::<S>(s) {
         Option::Some(m) => { return m; }
         Option::None => { panic("memoria: the snapshot belongs to another memory model than the container's profile"); }
+    }
+}
+
+/// `store_of` that answers None for a snapshot of another memory model or
+/// one without a node plane — what a container handle's create / open turn
+/// into `CtrError::WrongModel`.
+pub fn try_store_of<S>(s: &dyn Snapshot) -> Option<&S> {
+    match s.node_store() {
+        Option::Some(n) => { return downcast_ref::<S>(n.as_any()); }
+        Option::None => { return Option::None; }
     }
 }
 
@@ -221,12 +258,12 @@ pub fn uid256_from_u64(v: u64) -> Uid256 {
 }
 
 pub fn uid256_eq(x: &Uid256, y: &Uid256) -> bool {
-    let mut i: i64 = 0i64;
-    while i < 4i64 {
+    let mut i: usize = 0;
+    while i < 4 {
         if x.b[i] != y.b[i] {
             return false;
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return true;
 }
@@ -270,7 +307,7 @@ pub trait Multimap: Ctr {
     /// Inserts `key → vals`; false when the key already exists. Takes `&self`:
     /// a handle is a thread-local VIEW onto snapshot-owned state (Rc-shared —
     /// several clones of one handle may write; the snapshot is the owner).
-    fn insert(self: &Self, key: u64, vals: &Vec<u64>) -> bool;
+    fn insert(self: &Self, key: u64, vals: &Vec<u64>) -> Result<bool, StoreError>;
 }
 
 // ── b+tree node contracts (ADR 0021 ops-reshape) ─────────────────────────────
@@ -292,19 +329,35 @@ pub trait Multimap: Ctr {
 /// (a view over the block's bytes).
 pub trait BtLeaf<K, VIn, VOut> {
     /// Reinterpret an existing block as `Self` (no allocation).
-    fn adopt(mem: *mut u8) -> Self;
+    /// SAFETY: `mem` is a formatted node block of this shape, live while `Self` is used.
+    unsafe fn adopt(mem: *mut u8) -> Self;
     /// Allocate + format a fresh empty leaf shaped LIKE `self` (same geometry,
     /// same column descriptors), stamped with snapshot id `snp` — the split
     /// sibling. SELF-relative on purpose: a multistream leaf's shape is not
     /// recoverable from a static call (the single-stream generated nodes bake
     /// their shape and simply ignore `self`).
-    fn new_sibling(self: &Self, snp: u64) -> Self;
+    fn new_sibling<S: BlockStore>(self: &Self, s: &S, snp: u64) -> Self;
     fn block(self: &Self) -> *mut u8;
     fn count(self: &Self) -> u32;
+    /// Entry `i`'s weight — a weighted family's value (ADR 0020 §4.1,
+    /// `measure sum(w)`); 0 for every other leaf.
+    fn weight_at(self: &Self, i: u32) -> u64 { return 0u64; }
+    /// The sum of the leaf's weights: its branch row's second stream.
+    fn weight_total(self: &Self) -> u64 {
+        let mut t: u64 = 0u64;
+        let mut i: u32 = 0u32;
+        while i < self.count() { t = t + self.weight_at(i); i = i + 1u32; }
+        return t;
+    }
     fn key_at(self: &Self, i: u32) -> K;
     fn val_at(self: &Self, i: u32) -> VOut;
     /// First index whose key is `>= key` (or `count()` if none).
     fn lower_bound(self: &Self, key: K) -> u32;
+    /// Whether entry `i`'s key equals `key` under the leaf's key order (a
+    /// DView key's order is the Writ order, not `K`'s).
+    fn key_eq_at(self: &Self, i: u32, key: K) -> bool;
+    /// Whether `key` sorts at or before entry `i`'s key under that order.
+    fn key_le_at(self: &Self, key: K, i: u32) -> bool;
     /// Upsert in place; `false` iff there is no room (caller must split).
     fn try_insert(self: &mut Self, key: K, val: VIn) -> bool;
     /// The WITH_ENTRY quad at this leaf (ADR 0023 §Derived forms): `f` maps
@@ -319,9 +372,9 @@ pub trait BtLeaf<K, VIn, VOut> {
     /// Move the upper half of `self`'s entries into `dst` (`dst` starts empty).
     fn split_into(self: &mut Self, dst: &mut Self);
     /// A deep copy of `self`'s entries into a fresh block stamped `snp` (CoW).
-    fn cow_clone(self: &Self, snp: u64) -> Self;
-    /// Release the block. Consumes `self` — no further use after this call.
-    fn free(self: Self);
+    fn cow_clone<S: BlockStore>(self: &Self, s: &S, snp: u64) -> Self;
+    /// Return the block to the store `s`. Consumes `self` — no further use after this call.
+    fn free<S: BlockStore>(self: Self, s: &S);
 }
 
 /// A branch node: `child_count()` separator/subtree-counts/child-ref rows,
@@ -338,15 +391,17 @@ pub trait BtLeaf<K, VIn, VOut> {
 /// cross the boundary by reference (`&[u64; N]` / out-param), never by value —
 /// the `[T; N]`-across-fn-boundary codegen gap is an open arc.
 pub trait BtBranch<K, const N: u32> {
-    fn adopt(mem: *mut u8) -> Self;
+    /// SAFETY: `mem` is a formatted node block of this shape, live while `Self` is used.
+    unsafe fn adopt(mem: *mut u8) -> Self;
     /// A fresh empty branch shaped LIKE `self` (the split sibling) — see
     /// BtLeaf::new_sibling for why this is self-relative.
-    fn new_sibling(self: &Self, snp: u64) -> Self;
+    fn new_sibling<S: BlockStore>(self: &Self, s: &S, snp: u64) -> Self;
     fn block(self: &Self) -> *mut u8;
     fn child_count(self: &Self) -> u32;
     fn sep_at(self: &Self, i: u32) -> K;
-    fn child_addr(self: &Self, i: u32) -> *mut u8;
-    fn set_child_addr(self: &mut Self, i: u32, ptr: *mut u8);
+    /// The reference cell of child `i` (resolved through the store: ADR 0039 M7).
+    fn child_cell(self: &Self, i: u32) -> u64;
+    fn set_child_cell(self: &mut Self, i: u32, cell: u64);
     /// The last (= largest) separator; the branch's own subtree-max key.
     fn max_sep(self: &Self) -> K;
     /// Sum of every child's stream-0 count (the entry count for N = 1).
@@ -366,8 +421,12 @@ pub trait BtBranch<K, const N: u32> {
     /// Index of the child whose subtree may contain `key` (clamped to the last
     /// child when `key` exceeds every separator; `0` when the branch is empty).
     fn find_child(self: &Self, key: K) -> u32;
-    fn push_row(self: &mut Self, sep: K, cnt: &[u64; N], ptr: *mut u8);
-    fn insert_row(self: &mut Self, pos: u32, sep: K, cnt: &[u64; N], ptr: *mut u8);
+    /// Rewrites `key` to the key as child `i` sees it: unchanged under a MAX
+    /// measure; under a SUM key (ADR 0027 S14) less the sums of the children
+    /// before `i`.
+    fn child_key(self: &Self, i: u32, key: &mut K) { }
+    fn push_row(self: &mut Self, sep: K, cnt: &[u64; N], cell: u64);
+    fn insert_row(self: &mut Self, pos: u32, sep: K, cnt: &[u64; N], cell: u64);
     fn update_row(self: &mut Self, i: u32, sep: K, cnt: &[u64; N]);
     /// `true` iff one more `(sep, counts, ptr)` row fits without a split.
     /// (The *_row methods are DISTINCT names from the concrete nodes' inherent
@@ -378,9 +437,10 @@ pub trait BtBranch<K, const N: u32> {
     fn can_insert_child(self: &Self) -> bool;
     /// Move the upper half of `self`'s children into `dst`; returns `self`'s new `max_sep()`.
     fn split_into(self: &mut Self, dst: &mut Self) -> K;
-    /// A shallow copy: fresh block, same children (CoW — caller inc_rc's each child).
-    fn cow_clone(self: &Self, snp: u64) -> Self;
+    /// A shallow copy: fresh block, same child cells (CoW — the caller reports a
+    /// `share` of each child to the store).
+    fn cow_clone<S: BlockStore>(self: &Self, s: &S, snp: u64) -> Self;
     /// Release just this block (children are NOT touched — the caller walks them,
     /// e.g. `bt_tree_free`'s explicit recursion or memstore's `tree_release`).
-    fn free_block(self: Self);
+    fn free_block<S: BlockStore>(self: Self, s: &S);
 }

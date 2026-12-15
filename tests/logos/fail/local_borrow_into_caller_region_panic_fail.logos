@@ -1,0 +1,6 @@
+// A borrow of a local stored into the caller's region, and the local's end is never reached (panic): rustc 1.98.1
+// --edition 2024 E0597 "`a` does not live long enough" all the same — a caller's region outlives the body.
+// Under LOGOS_PROBE_NO_SEMA_VARIANCE the BIR alone refuses (it was admitted before: no StorageDead, no error).
+package local_borrow_into_caller_region_panic_fail;
+fn f<'x>(x: &mut &'x i64) { let a: i64 = 1i64; *x = &a; panic("p"); }
+fn main() -> i32 { return 0i32; }

@@ -1,0 +1,26 @@
+// ADR 0055 R2c (closed squeue box_deref_move_frees_at_the_move): `let m = *b` over a Box of a value with drop glue moves the place `b.*`; the block stays with `b` and is freed at `b`'s scope end, as rustc's drop elaboration does. A counting #[global_allocator] reads delta 0 across the move (it read -1 through the deleted box_take desugaring). Expected: rustc 1.98.1, `1 2 delta 0`, `drop P`, exit 3.
+package box_deref_move_frees_at_the_move;
+use logos.mem.boxed; use logos.std.fmt; use logos.lang.alloc; use logos.std.alloc;
+struct Counting;
+static mut GN: usize = 0;
+static mut GD: usize = 0;
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 { unsafe { GN += 1; System.alloc(l) } }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { unsafe { GD += 1; System.dealloc(p, l) } }
+}
+fn live() -> isize { unsafe { GN as isize - GD as isize } }
+#[global_allocator]
+static GA: Counting = Counting;
+struct P { a: i64, b: i64 }
+impl Drop for P { fn drop(&mut self) { println!("drop P"); } }
+fn main() -> i32 {
+    let mut d: isize = 0;
+    {
+        let b0: Box<P> = Box::new(P { a: 1, b: 2 });
+        let l0 = live(); let m: P = *b0; let l1 = live();
+        d = l1 - l0;
+        println!("{} {} delta {}", m.a, m.b, d);
+    }
+    if d == 0 { return 3; }
+    return 7;
+}

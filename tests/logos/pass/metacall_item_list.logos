@@ -29,8 +29,8 @@ fn emit_pair() -> ItemList {
 
 metacall emit_pair();
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: First = First { x: 17 };
     let b: Second = Second { y: 25 };
     return a.x + b.y;
-}
+} }

@@ -18,7 +18,7 @@ Each kernel mutates its data every rep (or varies with the rep index) so the rep
 loop is non-hoistable and survives optimization; the accumulator is consumed at
 exit to defeat DCE.
 
-Run: `bash run.sh` (env `TRIALS`, `TARGET_CYCLES`, `BUILD`). Needs `perf`
+Run: `bash run.sh` (env `TRIALS`, `TARGET_CYCLES`, `BUILD`, `RUSTC`). Needs `perf`
 (paranoid ≤ 1).
 
 Columns: **i-base** = instruction ratio lg-rel/rustc (codegen density, baseline);
@@ -70,7 +70,7 @@ at native). Future codegen-quality dig: value-range propagation / earlier leaf i
 **knuc was a BENCHMARK bug, not a stdlib or codegen gap.** The original 1.38×
 "gap" came from the Logos kernel doing `get(&code)` then `insert(code, …)` — TWO
 probes and TWO hashes per k-mer — while the Rust twin used `entry().or_insert()`
-(ONE of each). Equalizing the probe count (a new `HashMap::get_or_insert`, the
+(ONE of each). Equalizing the probe count (then a new `HashMap::get_or_insert`; the twin's own `m.entry(code).or_insert(0)`, also one probe; the
 `entry().or_insert()` analog) collapses it: Logos now emits HALF the instructions
 (0.52×) and runs at 0.69× the cycles — **faster than rustc's hashbrown** on this
 workload. Logos's simple linear-probe map beats a SwissTable here because the map

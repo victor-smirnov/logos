@@ -1,0 +1,5 @@
+// ADR 0060 Q5 refusal twin of pass/writ_type_slot_const_and_path: a dotted slot path whose head is no WritStatic
+// alias and whose package declares no such type is refused by name (E0412), not deferred as a CFG path.
+package writ_type_slot_path_unknown_fail;
+use logos.lang.writ.wstatic;
+fn main() -> i32 { let d: WritStatic = @{ "q": <type:logos.lang.cmp.NoSuch> }; return 0i32; }

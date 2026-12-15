@@ -1,0 +1,14 @@
+// ADR 0055 R2c (closed squeue box_deref_reinit_after_move_refused): `*b = v` after `let d = *b` re-initialises the place `b.*` (it was refused, "use of moved value: 'b.*'"). Expected: rustc 1.98.1, `6 7`, `drop D6`, `drop D7`, exit 3.
+package box_deref_reinit_after_move_refused;
+use logos.mem.boxed; use logos.std.fmt;
+struct D { n: i64 }
+impl Drop for D { fn drop(&mut self) { println!("drop D{}", self.n); } }
+fn main() -> i32 {
+    {
+        let mut b = Box::new(D { n: 6 });
+        let d = *b;
+        *b = D { n: 7 };
+        println!("{} {}", d.n, b.n);
+    }
+    return 3;
+}

@@ -11,8 +11,8 @@ fn identity<T>(x: T) -> T {
     return x;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: i32 = identity::<i32>(42);
     let b: i32 = identity::<i32>(1);
     return a + b;
-}
+} }

@@ -1,0 +1,130 @@
+// ADR 0048 R25 (OQ39): the tree as a Deem DML target. A row is a node named
+// by its BFS id in the snapshot before the statement: an insert adds a leaf
+// as the last child of each row's parent, a delete removes the nodes found
+// (each with all its children found too), an update sets labels. A labelled
+// tree and an unlabelled one, 300 nodes each, built in BFS order: inserts
+// under scattered and repeated parents, a delete of those leaves by label, a
+// delete of a node and its children, a relabel, an insert reading its own
+// target, and two refusals (a node with a child left; a parent past the last
+// id) that leave the tree unchanged. Expected from
+// /home/logos/sandbox/r25/tdml_model.py, a pointer tree renumbered by BFS.
+package test;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.std.wql.dml;
+use logos.mem.collections.vec;
+use logos.lang.option;
+use logos.lang.result;
+use logos.std.io;
+use logos.std.fmt;
+
+pub container Tagged { kind tree; entry { tag: u32 } }
+pub container Shape { kind tree; }
+pub struct Src { pub p: i64, pub l: u32 }
+
+pub deem grow(t: &mut <typeof(Tagged) as CtrFamily>::Handle, src: &[Src]) { insert into t from src a select (a.p, a.l) }
+pub deem prune(t: &mut <typeof(Tagged) as CtrFamily>::Handle) { delete from t e where e.label >= 5000 }
+pub deem cut(t: &mut <typeof(Tagged) as CtrFamily>::Handle, v: i64) { delete from t e where e.child == v || e.parent == v }
+pub deem relabel(t: &mut <typeof(Tagged) as CtrFamily>::Handle, v: i64) { update t e set label = e.label * 2 + 1 where e.parent == v }
+pub deem sprout(t: &mut <typeof(Tagged) as CtrFamily>::Handle) { insert into t from t e where e.label < 100 select (e.child, e.label + 10000) }
+
+pub deem s_grow(s: &mut <typeof(Shape) as CtrFamily>::Handle, src: &[Src]) { insert into s from src a select a.p }
+pub deem s_cut(s: &mut <typeof(Shape) as CtrFamily>::Handle, v: i64) { delete from s e where e.child == v || e.parent == v }
+pub deem s_sprout(s: &mut <typeof(Shape) as CtrFamily>::Handle) { insert into s from s e where e.parent == 0 select e.child }
+
+fn kind(e: &DmlError) -> &str {
+    match &e.kind { DmlErrorKind::QueryFailed(_q) => "query", DmlErrorKind::KeyPresent => "key present", DmlErrorKind::KeyRepeated => "key repeated", DmlErrorKind::TooLarge => "too large", DmlErrorKind::Store(_s) => "store", DmlErrorKind::NoParent => "no parent", DmlErrorKind::HasChildren => "has children", DmlErrorKind::Create(_c) => "create" }
+}
+fn said(tag: &str, r: Result<u64, DmlError>) {
+    match r { Result::Ok(n) => { println_string(&format!("{} {}", tag, n)); } Result::Err(e) => { println_string(&format!("{} refused: {}", tag, kind(&e))); } }
+}
+// BFS degrees: node i has (7i + 3) % 4 children while nodes remain, and at
+// least one when it is the last node made so far.
+fn degrees(n: u64) -> Vec<u64> {
+    let mut ds: Vec<u64> = Vec::new();
+    let mut made: u64 = 1u64;
+    let mut rem: u64 = n - 1u64;
+    let mut i: u64 = 0u64;
+    while i < n {
+        let mut d: u64 = (i * 7u64 + 3u64) % 4u64;
+        if d > rem { d = rem; }
+        if d == 0u64 && rem > 0u64 && i == made - 1u64 { d = 1u64; }
+        ds.push(d);
+        made = made + d;
+        rem = rem - d;
+        i = i + 1u64;
+    }
+    return ds;
+}
+fn summ_t(tag: &str, t: &<typeof(Tagged) as CtrFamily>::Handle) {
+    let n: u64 = t.nodes();
+    let mut e: u64 = 0u64;
+    let mut ls: u64 = 0u64;
+    let mut leaves: u64 = 0u64;
+    let mut maxd: u64 = 0u64;
+    let mut v: u64 = 0u64;
+    while v < n {
+        match t.parent(v) { Option::Some(p) => { e = e.wrapping_add(p * n + v); } Option::None => {} }
+        ls = ls.wrapping_add((t.label(v) as u64) * (v + 1u64));
+        let d: u64 = t.child_count(v);
+        if d == 0u64 { leaves = leaves + 1u64; }
+        if d > maxd { maxd = d; }
+        v = v + 1u64;
+    }
+    println_string(&format!("{}: n={} edges={} labels={} leaves={} maxdeg={}", tag, n, e, ls, leaves, maxd));
+}
+fn summ_s(tag: &str, s: &<typeof(Shape) as CtrFamily>::Handle) {
+    let n: u64 = s.nodes();
+    let mut e: u64 = 0u64;
+    let mut leaves: u64 = 0u64;
+    let mut maxd: u64 = 0u64;
+    let mut v: u64 = 0u64;
+    while v < n {
+        match s.parent(v) { Option::Some(p) => { e = e.wrapping_add(p * n + v); } Option::None => {} }
+        let d: u64 = s.child_count(v);
+        if d == 0u64 { leaves = leaves + 1u64; }
+        if d > maxd { maxd = d; }
+        v = v + 1u64;
+    }
+    println_string(&format!("{}: n={} edges={} labels=0 leaves={} maxdeg={}", tag, n, e, leaves, maxd));
+}
+
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let ds: Vec<u64> = degrees(300u64);
+    let mut t = create_ctr::<typeof(Tagged)>(&s1, 2u64).unwrap();
+    let mut i: usize = 0;
+    while i < ds.len() { t.append_node(ds[i], (((i as u64) * 37u64 + 11u64) % 1000u64) as u32).unwrap(); i = i + 1; }
+    summ_t("t built", &t);
+    let mut src: Vec<Src> = Vec::new();
+    let ps: [i64; 8] = [5i64, 0i64, 5i64, 120i64, 299i64, 17i64, 5i64, 120i64];
+    i = 0;
+    while i < 8 { src.push(Src { p: ps[i], l: 5001u32 + (i as u32) }); i = i + 1; }
+    said("t grow", grow(&mut t, src.as_slice())); summ_t("t after grow", &t);
+    said("t prune", prune(&mut t)); summ_t("t after prune", &t);
+    said("t cut", cut(&mut t, 133i64)); summ_t("t after cut", &t);
+    said("t relabel", relabel(&mut t, 4i64)); summ_t("t after relabel", &t);
+    said("t sprout", sprout(&mut t)); summ_t("t after sprout", &t);
+    said("t refuse1", cut(&mut t, 1i64)); summ_t("t after refuse1", &t);
+    let mut bad: Vec<Src> = Vec::new();
+    bad.push(Src { p: 3i64, l: 1u32 });
+    bad.push(Src { p: t.nodes() as i64, l: 2u32 });
+    said("t refuse2", grow(&mut t, bad.as_slice())); summ_t("t after refuse2", &t);
+    if !t.check() { println_string(&String::from("FAIL memoria_tree_dml: the labelled tree's check")); return 1i32; }
+
+    let mut s = create_ctr::<typeof(Shape)>(&s1, 3u64).unwrap();
+    i = 0;
+    while i < ds.len() { s.append_node(ds[i]).unwrap(); i = i + 1; }
+    summ_s("s built", &s);
+    said("s grow", s_grow(&mut s, src.as_slice())); summ_s("s after grow", &s);
+    said("s cut", s_cut(&mut s, 138i64)); summ_s("s after cut", &s);
+    said("s sprout", s_sprout(&mut s)); summ_s("s after sprout", &s);
+    said("s refuse1", s_cut(&mut s, 1i64)); summ_s("s after refuse1", &s);
+    if !s.check() { println_string(&String::from("FAIL memoria_tree_dml: the unlabelled tree's check")); return 1i32; }
+    return 0i32;
+}

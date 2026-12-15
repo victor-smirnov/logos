@@ -26,10 +26,10 @@ pub type PMap<K, V> = CtrClass<PMapCfg<K, V>>;
 
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let mut s0: Arc<dyn Snapshot> = store_fork_arc(&mut store);
-    let mut m = create_ctr::<PMap<u64, u64>>(&mut s0, 1u64);
+    let mut s0: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut m = create_ctr::<PMap<u64, u64>>(&mut s0, 1u64).unwrap();
     let mut k: u64 = 0u64;
-    while k < 1000u64 { m.insert(k, k * 3u64 + 1u64); k = k + 1u64; }
+    while k < 1000u64 { m.insert(k, k * 3u64 + 1u64).unwrap(); k = k + 1u64; }
     let mut bad: u64 = 0u64;
     k = 0u64;
     while k < 1000u64 {
@@ -38,7 +38,7 @@ fn main() -> i32 {
     }
     if m.get_or(7777u64, 0xDEADu64) != 0xDEADu64 { bad = bad + 1u64; }
     if m.size() != 1000u64 { bad = bad + 1u64; }
-    s0.commit();
+    s0.commit().unwrap();
     if bad != 0u64 { return 1i32; }
     return 42i32;
 }

@@ -16,4 +16,4 @@ use std::collections::HashMap;
         rep+=1;
     } acc }
 fn main(){ let r:i64=env::args().nth(1).unwrap_or("1".into()).parse().unwrap();
-    std::process::exit((kernel(r)&1) as i32); }
+    println!("{}", kernel(r)); }

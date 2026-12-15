@@ -1,0 +1,31 @@
+// A computed const (A2) holds fn pointers to closures of generic fns' instances: `k4::<u32>` and
+// `k4::<u8>` (one literal, two instances), the two closures of `two::<u16>` (each instance's closures
+// numbered in clone order), a generic method's (`S::m::<u64>`), and one in a `&[fn]` read through a
+// 'static return. Mono names an instance's k-th closure `__closure_<k>__in_<instance>`, the same in
+// every round of the compiler; the read names that function (`__closure_fn_of__`) and the instance,
+// which mono instantiates.
+// rustc 1.98.1 --edition 2021 (`const fn`): prints `22 2801`, exit 7.
+package const_fnptr_instance_closure_relocated;
+use logos.std.fmt; use logos.lang.mem;
+fn k4<T>() -> fn(i64) -> i64 { return |x: i64| -> i64 { return x + size_of::<T>() as i64; }; }
+fn two<T>() -> (fn(i64) -> i64, fn(i64) -> i64) {
+    return (|x: i64| -> i64 { return x * size_of::<T>() as i64; }, |x: i64| -> i64 { return x - size_of::<T>() as i64; });
+}
+pub struct S {}
+impl S { fn m<T>() -> fn() -> i64 { return || -> i64 { return 100 * size_of::<T>() as i64; }; } }
+fn arr<T>() -> &'static [fn(i64) -> i64] { return &[|x: i64| -> i64 { return x + 1000 * size_of::<T>() as i64; }]; }
+const K4: fn(i64) -> i64 = k4::<u32>();
+const K8: fn(i64) -> i64 = k4::<u8>();
+const TW: (fn(i64) -> i64, fn(i64) -> i64) = two::<u16>();
+const M: fn() -> i64 = S::m::<u64>();
+const A: &[fn(i64) -> i64] = arr::<u16>();
+fn esc() -> &'static [fn(i64) -> i64] { return A; }
+fn clobber(n: i64) -> i64 { let a = [n; 64]; return a[(n % 64) as usize]; }
+fn main() -> i32 {
+    let e = esc();
+    let c = clobber(9);
+    let a = K4(5) + K8(5) + TW.0(3) + TW.1(3) + c - 9;
+    let b = M() + e[0](1);
+    println!("{} {}", a, b);
+    return ((a + b) % 256) as i32;
+}

@@ -1,0 +1,26 @@
+// `for<'a> S::Batch<'a>: Rows` is checked at the call: Buf2's Batch is &[i32], which has no Rows impl (rustc E0277).
+package gat_projection_hrtb_bound_unsatisfied_fail;
+trait Rows { fn count(&self) -> i64; }
+impl<'a> Rows for &'a [i64] { fn count(&self) -> i64 { return self.len() as i64; } }
+trait BatchStream { type Batch<'a> where Self: 'a; fn next(&mut self) -> Option<Self::Batch<'_>>; }
+struct Buf { v: Vec<i64>, left: i32 }
+impl BatchStream for Buf {
+    type Batch<'a> = &'a [i64] where Self: 'a;
+    fn next(&mut self) -> Option<Self::Batch<'_>> { if self.left == 0 { return None; } self.left -= 1; return Some(&self.v[..]); }
+}
+struct Buf2 { v: Vec<i32>, left: i32 }
+impl BatchStream for Buf2 {
+    type Batch<'a> = &'a [i32] where Self: 'a;
+    fn next(&mut self) -> Option<Self::Batch<'_>> { if self.left == 0 { return None; } self.left -= 1; return Some(&self.v[..]); }
+}
+fn drain1<S>(s: &mut S) -> i64 where S: BatchStream, for<'a> S::Batch<'a>: Rows {
+    let mut n = 0; while let Some(b) = s.next() { n += b.count(); } return n;
+}
+fn drain2<S>(s: &mut S) -> i64 where S: for<'a> BatchStream<Batch<'a> = &'a [i64]> {
+    let mut n = 0; while let Some(b) = s.next() { n += b.len() as i64 * 10; } return n;
+}
+fn main() -> i32 {
+    let mut a = Buf2 { v: vec![1i32, 2, 3], left: 2 };
+    let mut b = Buf { v: vec![1i64, 2], left: 1 };
+    return ((drain1(&mut a) + drain2(&mut b))) as i32;
+}

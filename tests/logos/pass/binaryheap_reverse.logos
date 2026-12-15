@@ -23,7 +23,7 @@ fn main() -> i32 {
     let mut hs: BinaryHeap<String> = BinaryHeap::new();
     hs.push(String::from("b")); hs.push(String::from("c")); hs.push(String::from("a"));
     match hs.pop() { Option::Some(s) => { if s.len() != 1 { return 7; } } Option::None => { return 7; } }
-    let mut n: i64 = 0;
+    let mut n: usize = 0;
     for x in hs { n += x.len(); }
     if n != 2 { return 8; }
     return 0;

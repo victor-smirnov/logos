@@ -1,0 +1,10 @@
+// ADR 0061 D3 clause 4: a bound a specializing impl adds must be on a region-blind trait;
+// `Rd` has an impl for `&'static str`, so whether `T: Rd` holds depends on a region.
+package impl_spec_region_dependent_trait_fail;
+use logos.mem.collections.vec;
+trait Rd { fn r(&self) -> i32; }
+impl Rd for &'static str { fn r(&self) -> i32 { 0 } }
+trait Tr { fn n(&self) -> i32; }
+impl<T> Tr for T { default fn n(&self) -> i32 { 1 } }
+impl<T: Rd> Tr for Vec<T> { fn n(&self) -> i32 { 2 } }
+fn main() -> i32 { return 0; }

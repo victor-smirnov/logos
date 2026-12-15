@@ -1,0 +1,9 @@
+// SOUNDNESS QUEUE row borrowed_dyn_meets_its_trait_admits, closed by ADR 0043 R4 (D7): `dyn Sp: Sp` is the
+// pointee's fact; `&dyn Sp` meets `T: Sp` only through an impl for `&T`, and there is none for a user trait.
+// rustc 1.98.1 --edition 2024: E0277 "the trait bound `&dyn Sp: Sp` is not satisfied".
+package borrowed_dyn_meets_its_trait_fail;
+trait Sp { fn v(&self) -> i64; }
+struct A { x: i64 }
+impl Sp for A { fn v(&self) -> i64 { return self.x; } }
+fn use_it<T: Sp>(t: T) -> i64 { return t.v(); }
+fn main() -> i32 { let q = A { x: 3 }; let r: &dyn Sp = &q; return use_it(r) as i32; }

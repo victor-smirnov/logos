@@ -1,0 +1,14 @@
+// `&'b (dyn Tk7 + 'b)` returned as `&'b (dyn Tk7 + 'static)`: the object bound cannot grow.
+// rustc 1.98.1 --edition 2021: error: lifetime may not live long enough.
+package dyn_object_lifetime_return_widened_fail;
+use logos.std.fmt;
+static mut G: i64 = 7;
+static P: i64 = 5;
+fn g<'a>() -> &'a i64 { unsafe { &*(&raw const G) } }
+struct W<A> { a: A }
+trait Tk7 { fn lk<'a>(&self) -> &'a i64 where Self: 'a; fn v(&self) -> i64; }
+impl<A> Tk7 for W<A> { fn lk<'a>(&self) -> &'a i64 where Self: 'a { g() } fn v(&self) -> i64 { 3 } }
+struct B<'c> { c: &'c i64 }
+impl<'c> Tk7 for B<'c> { fn lk<'a>(&self) -> &'a i64 where Self: 'a { g() } fn v(&self) -> i64 { *self.c } }
+fn dn<'b>(t: &'b (dyn Tk7 + 'b)) -> &'b (dyn Tk7 + 'static) { t }
+fn main() { let w = W { a: &P }; println!("{}", dn(&w).v()); }

@@ -1,0 +1,10 @@
+// Twin of pass/struct_static_lifetime_arg_field_not_a_loan: a `'static` lifetime argument does not clear the
+// struct — its type argument `&'a u8` still carries the loan of `v` (rustc E0515). logosc also refuses `mkp` itself
+// (`'a: 'static`), which rustc accepts: OPEN, the BIR reads the shared instance `P<&u8>`'s field as `b`'s `&'static u8`.
+package struct_static_lifetime_arg_type_arg_loan_refused;
+struct G<'s> { r: &'s u8 }
+struct P<'s, T> { g: G<'s>, t: T }
+static ONE: u8 = 1u8;
+fn mkp<'a>(x: &'a u8) -> P<'static, &'a u8> { return P { g: G { r: &ONE }, t: x }; }
+fn b() -> P<'static, &'static u8> { let v: u8 = 1u8; return mkp(&v); }
+fn main() -> i32 { let p: P<'static, &'static u8> = b(); return *p.t as i32; }

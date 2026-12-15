@@ -5,11 +5,11 @@
 //   K5/N6; Box<dyn Fn> is the supported return shape).
 // Tests closures × trait objects: a function returns a Box<dyn Fn(i64)->i64>
 //   capturing a parameter; calling the returned closure adds the captured n.
-// GAP (G167-3): a closure LITERAL passed to box_new(...) in return position does
+// GAP (G167-3): a closure LITERAL passed to Box::new(...) in return position does
 //   not infer its param types from the fn's `Box<dyn Fn(i64)->i64>` return type
 //   -> "expected Box<|i64|->i64>, got Box<|<error>|->i64>". Affects capturing AND
 //   non-capturing closures. Workaround (verified): bind to a local with an
-//   explicit param type first (`let cl = |x: i64| -> i64 {..}; box_new(cl)`).
+//   explicit param type first (`let cl = |x: i64| -> i64 {..}; Box::new(cl)`).
 //   Same root family as G167-2 / G167-1: no closure-param inference from an
 //   expected Fn-typed context.
 package t03_return_closure;
@@ -17,7 +17,7 @@ package t03_return_closure;
 use logos.mem.boxed;
 
 fn adder(n: i64) -> Box<dyn Fn(i64) -> i64> {
-    return box_new(|x| -> i64 { return x + n; });
+    return Box::new(|x| -> i64 { return x + n; });
 }
 
 fn main() -> i32 {

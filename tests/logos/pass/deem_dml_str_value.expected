@@ -1,0 +1,11 @@
+exit: 0
+stdout:
+insert: 200 rows
+insert of a present key: key present
+delete: 20 rows
+update keys: 10 rows
+insert from the target: 10 rows
+update value: 1 rows
+upsert: 3 rows
+upsert of a key twice: key repeated
+insert over the frame limit: too large

@@ -1,0 +1,31 @@
+// The admit twin of the operator-trait and method-bound refusals (squeue float_int_operator_wrong_diag and
+// blanket_bound_unsatisfied_wrong_diag, closed): a blanket impl's method at a type its bounds accept
+// (`u32: Into<i64>`), `bool` under `&` / `|` / `^` and their assignments, and float / integer places under
+// their arithmetic and shift assignments compile and run. rustc 1.98.1 --edition 2021 twin: the same stdout, exit 3.
+package opdiag_bool_bitwise_blanket_admit;
+use logos.std.fmt;
+trait Pt { fn t(&self) -> i32; }
+impl<T: Copy + Into<i64>> Pt for T { fn t(&self) -> i32 { let v: i64 = (*self).into(); return v as i32; } }
+fn main() -> i32 {
+    let a: u32 = 76;
+    println!("{}", a.t());
+    let mut b: bool = true;
+    b &= false;
+    println!("{}", b);
+    b |= true;
+    println!("{}", b);
+    b ^= true;
+    println!("{}", b);
+    let r = b & true | !b;
+    println!("{}", r);
+    let mut x: f64 = 2.5;
+    x += 1.0;
+    x %= 2.0;
+    println!("{}", x);
+    let mut y: u8 = 250;
+    y -= 1;
+    y %= 7;
+    y <<= 2;
+    println!("{}", y);
+    return 3;
+}

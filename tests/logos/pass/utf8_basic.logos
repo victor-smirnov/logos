@@ -15,19 +15,19 @@ fn check_encode_decode() -> i32 {
         let mut buf: [u8; 4] = [0 as u8, 0 as u8, 0 as u8, 0 as u8];
         let bptr: *mut u8 = &mut buf[0];
 
-        let n1: i64 = encode(0x41 as u32, bptr);
+        let n1: usize = encode(0x41 as u32, bptr);
         if n1 != 1 { return 5; }
         if decode(bptr as *const u8) != 0x41 as u32 { return 6; }
 
-        let n2: i64 = encode(0xE9 as u32, bptr);
+        let n2: usize = encode(0xE9 as u32, bptr);
         if n2 != 2 { return 7; }
         if decode(bptr as *const u8) != 0xE9 as u32 { return 8; }
 
-        let n3: i64 = encode(0x4E2D as u32, bptr);
+        let n3: usize = encode(0x4E2D as u32, bptr);
         if n3 != 3 { return 9; }
         if decode(bptr as *const u8) != 0x4E2D as u32 { return 10; }
 
-        let n4: i64 = encode(0x1F600 as u32, bptr);
+        let n4: usize = encode(0x1F600 as u32, bptr);
         if n4 != 4 { return 11; }
         if decode(bptr as *const u8) != 0x1F600 as u32 { return 12; }
     }
@@ -45,7 +45,7 @@ fn check_valid() -> i32 {
         // Produce valid UTF-8 via encode(), then validate the result.
         let mut buf: [u8; 4] = [0 as u8, 0 as u8, 0 as u8, 0 as u8];
         let bp: *mut u8 = &mut buf[0];
-        let n3: i64 = encode(0x4E2D as u32, bp);  // '中' → 3 bytes
+        let n3: usize = encode(0x4E2D as u32, bp);  // '中' → 3 bytes
         if !is_valid(bp as *const u8, n3) { return 15; }
 
         // stray continuation byte → invalid
@@ -63,9 +63,9 @@ fn check_char_count() -> i32 {
         // encode two 'é' (U+00E9, 2 bytes each) → 4 bytes total, 2 chars
         let mut buf: [u8; 4] = [0 as u8, 0 as u8, 0 as u8, 0 as u8];
         let bp: *mut u8 = &mut buf[0];
-        let n1: i64 = encode(0xE9 as u32, bp);
-        let p2: *mut u8 = (bp as i64 + n1) as *mut u8;
-        let n2: i64 = encode(0xE9 as u32, p2);
+        let n1: usize = encode(0xE9 as u32, bp);
+        let p2: *mut u8 = bp.add(n1);
+        let n2: usize = encode(0xE9 as u32, p2);
         if char_count(bp as *const u8, n1 + n2) != 2 { return 18; }
     }
     return 0;

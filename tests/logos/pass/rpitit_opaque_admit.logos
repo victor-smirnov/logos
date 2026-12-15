@@ -1,0 +1,16 @@
+// ADR 0041 D6: a trait method returning `impl Trait` (RPITIT) declares an opaque type of the trait. A call through
+// a bound (`M: Maker<i64>`) and through the concrete impl both see only the bound; mono reveals each impl's hidden
+// type — a generic impl, a trait parameter, a generic method. rustc 1.98.1 --edition 2024 prints the same line.
+package rpitit_opaque_admit;
+use logos.std.fmt;
+trait Get<T> { fn get(&self) -> T; }
+struct Cell<T> { v: T }
+impl<T: Copy> Get<T> for Cell<T> { fn get(&self) -> T { return self.v; } }
+struct W<T> { v: T }
+trait Maker<K> { fn make(&self, k: K) -> impl Get<K>; fn pick<U: Copy>(&self, u: U) -> impl Get<U>; }
+impl<T: Copy> Maker<i64> for W<T> {
+    fn make(&self, k: i64) -> impl Get<i64> { return Cell { v: k + 1i64 }; }
+    fn pick<U: Copy>(&self, u: U) -> impl Get<U> { return Cell { v: u }; }
+}
+fn via<M: Maker<i64>>(m: &M) -> i64 { return m.make(10i64).get() + m.pick(5i64).get(); }
+fn main() { let w = W { v: true }; println!("{} {} {}", via(&w), w.make(1i64).get(), w.pick(7i64).get()); }

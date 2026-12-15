@@ -1,0 +1,1 @@
+4:8: error [fn helper]: call to undefined function 'no_such_fn'

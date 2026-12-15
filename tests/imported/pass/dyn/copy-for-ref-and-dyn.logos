@@ -18,7 +18,7 @@ fn main() -> i32 {
     // `&dyn Sh` is Copy → satisfies vec_from_arr's `T: Copy`.
     let arr: [&dyn Sh; 2] = [&q as &dyn Sh, &q as &dyn Sh];
     let v: Vec<&dyn Sh> = vec_from_arr::<&dyn Sh, 2>(arr);
-    if v.get(0i64).area() != 9i64 { return 1i32; }
+    if v.get(0).area() != 9i64 { return 1i32; }
     // `&T` and `*const T` are Copy.
     let r: &i64 = &q.s;
     let _ = dup::<&i64>(r);

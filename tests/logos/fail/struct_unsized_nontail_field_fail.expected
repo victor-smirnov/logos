@@ -1,0 +1,1 @@
+field 'f0' of struct S — only the last field of a struct may be unsized

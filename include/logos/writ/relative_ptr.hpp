@@ -58,7 +58,7 @@ public:
     // a mutable `T*` even from a const RelativePtr (the relptr's constness does not
     // imply the pointee's — matching Memoria/the legacy convention).
     T* get() const noexcept {
-        return offset_ ? reinterpret_cast<T*>(my_addr() + offset_) : nullptr;
+        return offset_ ? reinterpret_cast<T*>(my_int() + static_cast<uintptr_t>(offset_)) : nullptr;
     }
 
     T* operator->() const noexcept { return get(); }
@@ -69,12 +69,15 @@ public:
 private:
     // Lower an absolute pointer into the self-relative offset (absolute → relative).
     void assign(const T* ptr) noexcept {
-        offset_ = ptr ? (reinterpret_cast<const uint8_t*>(ptr) - my_addr()) : 0;
+        offset_ = ptr ? static_cast<int64_t>(reinterpret_cast<uintptr_t>(ptr) - my_int()) : 0;
     }
 
-    uint8_t* my_addr() const noexcept {
-        return const_cast<uint8_t*>(reinterpret_cast<const uint8_t*>(this));
-    }
+    // Self-relative arithmetic goes through integers: `this + word` as pointer
+    // arithmetic derives the target from THIS object (8 bytes), so for a local copy
+    // the optimizer may treat any read of the target past those 8 bytes as out of
+    // bounds and drop it (clang did, ADR 0062 R11g). An integer-to-pointer cast
+    // carries no such provenance.
+    uintptr_t my_int() const noexcept { return reinterpret_cast<uintptr_t>(this); }
 };
 
 static_assert(sizeof(RelativePtr<int>) == sizeof(int64_t));

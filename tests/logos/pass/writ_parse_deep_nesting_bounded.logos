@@ -6,7 +6,7 @@
 // the enclosing container loops unwind into a bounded best-effort doc — never a
 // crash. Also asserts shallow nesting still parses correctly (guard is far above
 // any real document).
-package writ_parse_deep_nesting_bounded;
+package writ_parse_deep_nesting_bounded; use logos.lang.ops;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
 use logos.lang.writ.array;
@@ -30,12 +30,12 @@ fn main() -> i32 {
     let h: &Writ = rc.deref();
 
     // 1) Adversarial deep nesting well past the crashing threshold (was SIGSEGV).
-    //    Must return WITHOUT crashing (bounded partial parse or null — either is fine).
+    //    Must return WITHOUT crashing: refused at the 512 cap (ADR 0062 R4b, strict).
     let deep: String = build_nest(20000i64);
-    let root: WAny = parse(h, deep.as_str());
-    // A depth just over the cap must also survive.
+    if writ_parse(h, deep.as_str()).is_ok() { return 20; }
+    // A depth just over the cap is refused too.
     let mid: String = build_nest(600i64);
-    let _r2: WAny = parse(h, mid.as_str());
+    if writ_parse(h, mid.as_str()).is_ok() { return 21; }
 
     // 2) Shallow nesting (well within the cap) must still parse correctly:
     //    [[[42]]] -> array whose sole element is an array … innermost holds 42.
@@ -54,7 +54,5 @@ fn main() -> i32 {
     if !leaf.is_int() { return 6; }
     if leaf.as_i64() != 42i64 { return 7; }
 
-    // Reference the deep root so it is not optimized away.
-    if root.raw() == 12345678i64 { return 8; }
     return 0;
 }

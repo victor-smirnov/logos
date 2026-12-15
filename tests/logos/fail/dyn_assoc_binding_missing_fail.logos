@@ -1,0 +1,5 @@
+// A trait object binding some associated types binds them all: rustc E0191.
+package dyn_assoc_binding_missing_fail;
+trait Q { type A; type B; fn a(&self) -> Self::A; }
+fn one(p: &dyn Q<A = i64>) -> i64 { return p.a(); }
+fn main() -> i32 { return 0; }

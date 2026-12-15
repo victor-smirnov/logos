@@ -1,0 +1,9 @@
+// ADR 0055 R5c: calling a `&dyn FnMut` borrows the object mutably behind a `&`;
+// rustc 1.98.1: E0596 "cannot borrow `*r` as mutable, as it is behind a `&` reference".
+package dyn_fnmut_call_through_shared_ref_refused;
+fn main() {
+    let mut k = 0i64;
+    let f = move |x: i64| -> i64 { k = k + 1; return x + k; };
+    let r: &dyn FnMut(i64) -> i64 = &f;
+    r(1);
+}

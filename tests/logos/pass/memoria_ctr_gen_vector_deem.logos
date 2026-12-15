@@ -38,15 +38,15 @@ pub deem tall<V>(s: Series<V>) {
 
 fn run_all() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let snap: Arc<dyn Snapshot> = store_fork_arc(&mut store);
-    let mut s = create_ctr::<typeof(Series::<u64>)>(&snap, 1u64);
-    let mut t = create_ctr::<typeof(Series::<i64>)>(&snap, 2u64);
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut s = create_ctr::<typeof(Series::<u64>)>(&snap, 1u64).unwrap();
+    let mut t = create_ctr::<typeof(Series::<i64>)>(&snap, 2u64).unwrap();
 
     // 10, 20, … 160 — past a leaf split.
     let mut i: u64 = 0u64;
     while i < 16u64 {
-        s.append((i + 1u64) * 10u64);
-        t.append(((i as i64) + 1i64) * 10i64);
+        s.append((i + 1u64) * 10u64).unwrap();
+        t.append(((i as i64) + 1i64) * 10i64).unwrap();
         i = i + 1u64;
     }
     if s.size() != 16u64 { return 1i32; }
@@ -54,15 +54,15 @@ fn run_all() -> i32 {
     let rows: Vec<(i64, u64)> = match tall(&s)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 2i32; } };
     // values above 100 are positions 10..15 — six rows, val == (pos+1)*10.
-    if rows.len() != 6i64 { return 3i32; }
-    let mut k: i64 = 0i64;
+    if rows.len() != 6 { return 3i32; }
+    let mut k: usize = 0;
     let mut mask: i64 = 0i64;
     while k < rows.len() {
         let r: (i64, u64) = rows.get(k);
         if r.1 != (((r.0 + 1i64) * 10i64) as u64) { return 4i32; }
         if r.1 <= 100u64 { return 5i32; }
         mask = mask | (1i64 << (r.0 - 10i64));
-        k = k + 1i64;
+        k = k + 1;
     }
     if mask != 63i64 { return 6i32; }
 
@@ -70,14 +70,14 @@ fn run_all() -> i32 {
     let rows2: Vec<(i64, i64)> = match tall(&t)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 7i32; } };
     if rows2.len() != rows.len() { return 8i32; }
-    let mut z: i64 = 0i64;
+    let mut z: usize = 0;
     while z < rows2.len() {
         // Two FAMILIES, one query: `Series<i64>` and `Series<u64>` now yield
         // rows typed by their own element type, so the comparison is per
         // component rather than tuple-to-tuple.
         if rows2.get(z).0 != rows.get(z).0 { return 9i32; }
         if (rows2.get(z).1 as u64) != rows.get(z).1 { return 9i32; }
-        z = z + 1i64;
+        z = z + 1;
     }
     return 0i32;
 }

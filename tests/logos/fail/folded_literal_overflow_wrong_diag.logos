@@ -1,0 +1,9 @@
+// Closed squeue folded_literal_overflow_wrong_diag (tier 4, diag). `let x: u8 = 255 + 1;` was refused "literal value 256
+// does not fit in u8": sema folds the literal sum and judged the folded literal. The fold now keeps its operands and the
+// fit failure names the operation. rustc 1.98.1 --edition 2021: error: this arithmetic operation will overflow
+// (arithmetic_overflow), attempt to compute `u8::MAX + 1_u8`.
+package folded_literal_overflow_wrong_diag;
+fn main() -> i32 {
+    let x: u8 = 255 + 1;
+    return x as i32;
+}

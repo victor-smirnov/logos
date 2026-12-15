@@ -1,1 +1,1 @@
-compound assignment to 'g[i]': type mismatch
+compound assignment to 'g[i]': cannot add-assign `bool` to `i64` (E0277)

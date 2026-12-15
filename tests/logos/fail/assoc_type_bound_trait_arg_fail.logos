@@ -1,0 +1,7 @@
+// The trait's bound on an associated type is read with the impl's trait arguments: Out: Into<U> with U = i32 (rustc E0277).
+package assoc_type_bound_trait_arg_fail;
+use logos.mem.string;
+trait Conv<U> { type Out: Into<U>; fn n(&self) -> i32; }
+struct S;
+impl Conv<i32> for S { type Out = i64; fn n(&self) -> i32 { return 0; } }
+fn main() -> i32 { return 0; }

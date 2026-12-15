@@ -1,0 +1,10 @@
+// A float-literal pattern matches by ordered `==` (rustc): `3.14` matches 3.14. Was fail/float_pattern
+// ("float-literal patterns are not yet supported"), a refusal rustc does not make.
+package float_pattern;
+fn main() -> i32 {
+    let x: f64 = 3.14;
+    match x {
+        3.14 => { return 1; }
+        _    => { return 0; }
+    }
+}

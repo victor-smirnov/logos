@@ -1,0 +1,119 @@
+// SHOWCASE — an incremental Deem query: "which nodes does node 1 reach?".
+//
+// One `deem` item gives two things:
+//   · reach(&[Link])  the batch fn: computes the answer from all the rows;
+//   · ReachCircuit    its circuit (ADR 0033): keeps state, takes the CHANGE of
+//                     the input per tick, returns the CHANGE of the answer.
+// The circuit type exists because this program names it. Beside it:
+//   · ReachDeltaIn    one public ZSet per source parameter (here `ls`);
+//   · reach_row_ls    a source row as the tuple that ZSet holds.
+// A ZSet maps a row to a weight: +1 the row appeared, -1 it went away.
+//
+// §1 prints what each tick changes. §2 loads a long chain, adds one link per
+// tick, and compares the tick with a full recompute, row by row.
+//
+// The slice source cannot report its own change, so this program builds each
+// delta by hand. A source that can (`Versioned`: `delta_since`, a `TrackedVec`'s
+// log position or a Memoria container's parent snapshot) supplies it instead:
+// see tests/logos/pass/memoria_circuit_versioned.logos.
+package demo;
+
+use logos.std.wql.wql;
+use logos.std.wql.el;
+use logos.std.fmt;
+use logos.std.time;
+use logos.lang.result;
+use logos.mem.collections.vec;
+use logos.mem.collections.zset;
+
+struct Link { pub a: i64, pub b: i64 }
+
+pub deem reach(ls: &[Link]) {
+    rel path(a: i64, b: i64) {
+        from ls e select (e.a, e.b);
+        from path p join ls e on p.b == e.a select (p.a, e.b);
+    }
+    // The constant filter turns on demand: `path` is computed from node 1 only.
+    from path p where p.a == 1i64 select (p.b)
+}
+
+// One tick: a single changed link, then what changed in the answer.
+fn show(what: &str, c: &mut ReachCircuit, a: i64, b: i64, w: i64) {
+    let mut d: ReachDeltaIn = ReachDeltaIn::new();
+    d.ls.insert(reach_row_ls(&Link { a: a, b: b }), w);
+    println!("{} {} -> {}", what, a, b);
+    // A tick is transactional: on Err the state is the state before it.
+    match c.step(&d) {
+        Result::Ok(o) => {
+            let mut it = o.iter();
+            let mut n: i64 = 0i64;
+            while let Option::Some(r) = it.next() {
+                if r.1 > 0i64 { println!("    + {}", *r.0); } else { println!("    - {}", *r.0); }
+                n = n + 1i64;
+            }
+            if n == 0i64 { println!("    (no change)"); }
+        }
+        // RetractAbsent: a row retracted below weight zero.
+        Result::Err(_e) => { println!("    refused: state unchanged"); }
+    }
+    // snapshot() is the whole answer, which the circuit maintains.
+    println!("    reachable now: {}", c.snapshot().len());
+}
+
+fn now_us() -> i64 { return unsafe { instant_now() }.nanos_since_epoch() / 1000i64; }
+
+fn bag(v: &Vec<i64>) -> ZSet<i64> {
+    let mut z: ZSet<i64> = ZSet::new();
+    let mut i: usize = 0;
+    while i < v.len() { z.insert(v.get(i), 1i64); i = i + 1; }
+    return z;
+}
+
+fn main() -> i32 {
+    println!("-- 1. what changes per tick");
+    let mut c: ReachCircuit = ReachCircuit::new();
+    show("add", &mut c, 1i64, 2i64, 1i64);    // + 2
+    show("add", &mut c, 2i64, 3i64, 1i64);    // + 3, through 2
+    show("add", &mut c, 3i64, 4i64, 1i64);    // + 4
+    show("add", &mut c, 7i64, 8i64, 1i64);    // a branch node 1 does not reach
+    show("add", &mut c, 1i64, 3i64, 1i64);    // a second way to 3: no change
+    show("cut", &mut c, 2i64, 3i64, -1i64);   // 1 -> 3 still holds: no change
+    show("cut", &mut c, 1i64, 3i64, -1i64);   // no way left: - 3, - 4
+    show("cut", &mut c, 9i64, 9i64, -1i64);   // no such link: refused
+
+    println!("-- 2. a chain, one link per tick");
+    let n: i64 = 2000i64;
+    let ticks: i64 = 20i64;
+    let mut g: ReachCircuit = ReachCircuit::new();
+    let mut es: Vec<Link> = Vec::new();
+    let mut d0: ReachDeltaIn = ReachDeltaIn::new();
+    let mut i: i64 = 1i64;
+    while i < n {
+        es.push(Link { a: i, b: i + 1i64 });
+        d0.ls.insert(reach_row_ls(&Link { a: i, b: i + 1i64 }), 1i64);
+        i = i + 1i64;
+    }
+    let t0: i64 = now_us();
+    match g.step(&d0) { Result::Ok(_o) => {} Result::Err(_e) => { return 1i32; } }
+    println!("first tick, {} links: {} us", n - 1i64, now_us() - t0);
+    let mut tc: i64 = 0i64;
+    let mut tb: i64 = 0i64;
+    i = n;
+    while i < n + ticks {
+        let mut d: ReachDeltaIn = ReachDeltaIn::new();
+        d.ls.insert(reach_row_ls(&Link { a: i, b: i + 1i64 }), 1i64);
+        es.push(Link { a: i, b: i + 1i64 });
+        let t1: i64 = now_us();
+        match g.step(&d) { Result::Ok(_o) => {} Result::Err(_e) => { return 2i32; } }
+        let t2: i64 = now_us();
+        let b: Vec<i64> = match reach(es.as_slice()) { Result::Ok(v) => { v } Result::Err(_e) => { return 3i32; } };
+        let t3: i64 = now_us();
+        tc = tc + (t2 - t1);
+        tb = tb + (t3 - t2);
+        // The batch fn returns a bag; the snapshot a set of the same rows.
+        if !g.snapshot().distinct().eq_zset(&bag(&b).distinct()) { println!("DISAGREE at {}", i); return 4i32; }
+        i = i + 1i64;
+    }
+    println!("per tick over {} ticks: circuit {} us, recompute {} us; rows equal at every tick", ticks, tc / ticks, tb / ticks);
+    return 0i32;
+}

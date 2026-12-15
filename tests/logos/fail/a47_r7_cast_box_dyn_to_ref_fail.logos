@@ -1,0 +1,8 @@
+// ADR 0047 D5: a trait-object cast is a coercion or a borrow to its raw pointer.
+// `Box<dyn Tr> as &dyn Tr` is rustc E0605; it was admitted (same trait name).
+package a47_r7_cast_box_dyn_to_ref_fail;
+use logos.mem.boxed;
+trait Tr { fn get(&self) -> i64; }
+struct S { n: i64 }
+impl Tr for S { fn get(&self) -> i64 { return self.n; } }
+fn main() -> i64 { let b: Box<dyn Tr> = Box::new(S { n: 1 }); let r = b as &dyn Tr; return r.get(); }

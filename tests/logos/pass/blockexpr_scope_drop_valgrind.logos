@@ -56,6 +56,6 @@ fn main() -> i32 {
     println!("x={} y={} sum={}", x, y, x + y);
     println!("no placeholders at all");
 
-    if t.len() == 4i64 { return 0i32; }
+    if t.len() == 4 { return 0i32; }
     return 1i32;
 }

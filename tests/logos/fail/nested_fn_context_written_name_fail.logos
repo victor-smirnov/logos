@@ -1,0 +1,9 @@
+package nested_fn_context_written_name_fail;
+fn main() -> i32 {
+    fn inner() -> i32 {
+        struct W { x: i32 }
+        let q: bool = W { x: 1 };
+        return 0;
+    }
+    return inner();
+}

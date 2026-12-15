@@ -1,0 +1,10 @@
+// Closed squeue row trait_default_generic_impl_nongeneric_self_refused: a default method of `impl<A> Tr<A>
+// for S {}` was lowered with `Self` = `S<A>` (built from the impl's parameters though `S` takes none), refusing
+// `S.lk(5i64)` "expected &S<i64>, got &S". Self is now built from the impl's parameters only for a type that takes
+// them. rustc 1.98.1: prints 7.
+package trait_default_generic_impl_nongeneric_self;
+use logos.std.fmt;
+struct S;
+trait Tr<A> { fn lk(&self, a: A) -> i64 { return 7; } }
+impl<A> Tr<A> for S {}
+fn main() { println!("{}", S.lk(5i64)); }

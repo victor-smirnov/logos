@@ -1,0 +1,10 @@
+// Closed squeue row const_generic_arg_type_unchecked_admitted: `f::<L>()` with `const L: i64 = -1`
+// at `fn f<const N: usize>()` was admitted and N read 2^64 - 1. A const item given to a const parameter must
+// have its type (rustc E0308), in every generic-argument slot (check_const_arg_).
+package const_generic_arg_type_mismatch_fail;
+use logos.std.fmt;
+const L: i64 = -1;
+fn f<const N: usize>() -> usize { return N; }
+fn main() {
+    println!("{}", f::<L>() > 100);
+}

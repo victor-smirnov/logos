@@ -8,10 +8,10 @@ package array_to_slice_arg_b162;
 
 fn sum_slice(s: &[i64]) -> i64 {
     let mut acc: i64 = 0i64;
-    let mut i: i64 = 0i64;
-    while i < (s.len() as i64) {
+    let mut i: usize = 0;
+    while i < s.len() {
         acc = acc + s[i];
-        i = i + 1i64;
+        i = i + 1;
     }
     return acc;
 }

@@ -5,5 +5,5 @@ fn main() -> i32 {
     let [ref mut a, ref mut b] = xs;
     *a = 3i64;
     *b = 4i64;
-    return (xs[0u64] + xs[1u64] - 7i64) as i32;
+    return (xs[0] + xs[1] - 7i64) as i32;
 }

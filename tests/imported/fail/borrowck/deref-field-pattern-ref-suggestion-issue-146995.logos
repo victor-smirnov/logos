@@ -3,7 +3,7 @@
 // shelf: fail — REFUSED since 2026-09-03k: the FieldRead/TupleIndex arms of
 // `is_unowned_move_source` walk the receiver CHAIN, so the user `Deref` hop
 // between `w` and `.field` is seen. Upstream E0507. Was bck.B.
-package deref_field_pattern_ref_suggestion_issue_146995;
+package deref_field_pattern_ref_suggestion_issue_146995; use logos.lang.ops;
 use logos.mem.string;
 struct NonCopy { v: String }
 struct Inner { field: NonCopy }

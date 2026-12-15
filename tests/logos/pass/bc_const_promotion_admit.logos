@@ -31,8 +31,8 @@ fn empty() -> &'static [u64] { return &[]; }
 fn stomp(n: i64) -> i64 {
     let junk: [i64; 8] = [n, n, n, n, n, n, n, n];
     let mut s: i64 = 0i64;
-    let mut i: u64 = 0u64;
-    while i < 8u64 { s = s + junk[i]; i = i + 1u64; }
+    let mut i: usize = 0;
+    while i < 8 { s = s + junk[i]; i = i + 1; }
     return s;
 }
 
@@ -48,5 +48,5 @@ fn main() -> i32 {
     if d != 568i64 { return 99i32; }
     if !*f { return 98i32; }
     if *r != 0.5f64 { return 97i32; }
-    return (*a + *b + *c + t[0] + t[2] + e.len()) as i32;
+    return (*a + *b + *c + t[0] + t[2] + e.len() as i64) as i32;
 }

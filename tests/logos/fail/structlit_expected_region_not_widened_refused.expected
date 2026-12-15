@@ -1,1 +1,1 @@
-expected S<'static>, got S<'a>
+lifetime may not live long enough

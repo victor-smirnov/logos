@@ -1,0 +1,28 @@
+# ADR 0053 R8 N16, N17: the closure blocks of pass/a53_r8_closure_debug_scopes.logos, written by hand from
+# `llvm-dwarfdump --debug-info` of its Rust twin built by rustc 1.98.1 --edition 2024 -g (crate named as the
+# package): per structure `<scope>::{closure_env#N}<args> BYTE_SIZE` and its members `  NAME OFFSET`; per body
+# `fn <scope>::{closure#N}<args>` and its parameters `  NAME`; blocks separated by an empty line.
+fn a53_r8_closure_debug_scopes::pair::{closure#0}<f64>
+  y
+
+fn a53_r8_closure_debug_scopes::pair::{closure#0}<i64>
+  y
+
+a53_r8_closure_debug_scopes::pair::{closure_env#0}<f64> 8
+  x 0
+
+a53_r8_closure_debug_scopes::pair::{closure_env#0}<i64> 8
+  x 0
+
+fn a53_r8_closure_debug_scopes::main::{closure#0}
+  y
+
+a53_r8_closure_debug_scopes::main::{closure_env#0} 8
+  k 0
+
+fn a53_r8_closure_debug_scopes::scale::{closure#0}
+  v
+  w
+
+a53_r8_closure_debug_scopes::scale::{closure_env#0} 8
+  _ref__k 0

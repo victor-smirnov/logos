@@ -14,6 +14,7 @@ use logos.lang.option;
 use logos.std.io.fs.path;
 use logos.mem.collections.vec;
 use logos.lang.mem;
+use logos.lang.alloc;
 
 // ── External C helpers (stdlib/rt/fs_meta.c) ──────────────────────────────
 
@@ -35,26 +36,26 @@ extern fn logos_closedir(d: *mut u8);
 /// Returns `true` iff `path` exists (`lstat`-based: a dangling symlink counts as existing).
 /// Errors that look like not-found (ENOENT, ENOTDIR) read as `false`; use `exists_checked`
 /// to distinguish real I/O errors.
-pub fn exists(path: *const u8) -> bool {
+pub unsafe fn exists(path: *const u8) -> bool {
     let r: i32 = unsafe { logos_path_exists(path) };
     return r == 1;
 }
 
 /// Returns `Ok(true)`/`Ok(false)` for exists/not-exists, `Err(-errno)` for I/O errors.
-pub fn exists_checked(path: *const u8) -> Result<bool, i32> {
+pub unsafe fn exists_checked(path: *const u8) -> Result<bool, i32> {
     let r: i32 = unsafe { logos_path_exists(path) };
     if r >= 0 { return Result::Ok(r == 1); }
     return Result::Err(r);
 }
 
 /// Returns `true` iff `path` is a directory; follows symlinks, errors read as `false`.
-pub fn is_dir(path: *const u8) -> bool {
+pub unsafe fn is_dir(path: *const u8) -> bool {
     let r: i32 = unsafe { logos_path_is_dir(path) };
     return r == 1;
 }
 
 /// Returns `true` iff `path` is a regular file; follows symlinks, errors read as `false`.
-pub fn is_file(path: *const u8) -> bool {
+pub unsafe fn is_file(path: *const u8) -> bool {
     let r: i32 = unsafe { logos_path_is_file(path) };
     return r == 1;
 }
@@ -80,14 +81,14 @@ pub fn is_file(path: &str) -> bool {
 }
 
 /// Returns the file size in bytes, or `Err(-errno)`.
-pub fn file_size(path: *const u8) -> Result<i64, i32> {
+pub unsafe fn file_size(path: *const u8) -> Result<i64, i32> {
     let r: i64 = unsafe { logos_path_size(path) };
     if r < 0 as i64 { return Result::Err(r as i32); }
     return Result::Ok(r);
 }
 
 /// Returns the modification time in nanoseconds since epoch, or `Err(-errno)`.
-pub fn mtime_ns(path: *const u8) -> Result<i64, i32> {
+pub unsafe fn mtime_ns(path: *const u8) -> Result<i64, i32> {
     let r: i64 = unsafe { logos_path_mtime_ns(path) };
     if r < 0 as i64 { return Result::Err(r as i32); }
     return Result::Ok(r);
@@ -106,23 +107,25 @@ pub fn mtime_ns(path: &str) -> Result<i64, i32> {
 /// Returns the directory part of `path`: everything before the last `'/'`.
 /// Borrowed slice into `path` (no copy); `""` if `path` has no `'/'`.
 pub fn parent(path: &str) -> &str {
-    let n: i64 = path.len();
-    let mut slash: i64 = 0 as i64 - 1 as i64;
-    let mut i: i64 = 0 as i64;
+    let n: usize = path.len();
+    let mut slash: Option<usize> = Option::None;
+    let mut i: usize = 0;
     unsafe {
         while i < n {
-            if path[i] == 47 as u8 { slash = i; }   // '/'
-            i = i + 1 as i64;
+            if path[i] == 47 as u8 { slash = Option::Some(i); }   // '/'
+            i = i + 1;
         }
-        if slash < 0 as i64 { return ""; }
-        return str_from_raw(path.as_ptr(), slash);
+        match slash {
+            Option::Some(k) => { return str_from_raw(path.as_ptr(), k); }
+            Option::None => { return ""; }
+        }
     }
 }
 
 // ── Mutation ──────────────────────────────────────────────────────────────
 
 /// Creates directory `path` with permissions `mode`; `Err(-errno)` on failure, EEXIST included.
-pub fn mkdir(path: *const u8, mode: i32) -> Result<i32, i32> {
+pub unsafe fn mkdir(path: *const u8, mode: i32) -> Result<i32, i32> {
     let r: i32 = unsafe { logos_mkdir(path, mode) };
     if r < 0 { return Result::Err(r); }
     return Result::Ok(0);
@@ -132,34 +135,34 @@ pub fn mkdir(path: *const u8, mode: i32) -> Result<i32, i32> {
 /// Existing directories are not an error; a non-directory non-leaf component yields
 /// `Err(-ENOTDIR)`.
 pub fn mkdir_p(path: &str) -> Result<i32, i32> {
-    let n: i64 = path.len();
-    if n == 0 as i64 { return Result::Ok(0); }
+    let n: usize = path.len();
+    if n == 0 { return Result::Ok(0); }
     let mut buf: String = String::new();
-    let mut i: i64 = 0 as i64;
+    let mut i: usize = 0;
     let absolute: bool = is_absolute(path);
     if absolute {
         buf.push_u8(47 as u8);  // '/'
-        i = 1 as i64;
+        i = 1;
     }
     let mut err: i32 = 0;
     let mut going: bool = true;
     while going && err == 0 {
         // Find next '/'.
-        let seg_start: i64 = i;
+        let seg_start: usize = i;
         unsafe {
             while i < n && (path[i] as i32) != 47 {
-                i = i + 1 as i64;
+                i = i + 1;
             }
         }
-        let seg_len: i64 = i - seg_start;
-        if seg_len > 0 as i64 {
+        let seg_len: usize = i - seg_start;
+        if seg_len > 0 {
             // Append segment to buf (with leading '/' if buf is non-root).
             unsafe {
-                if buf.len() > 0 as i64 {
-                    let last: u8 = buf.as_ptr()[buf.len() - 1 as i64];
+                if buf.len() > 0 {
+                    let last: u8 = buf.as_ptr()[buf.len() - 1];
                     if (last as i32) != 47 { buf.push_u8(47 as u8); }
                 }
-                let p: *const u8 = (path.as_ptr() as i64 + seg_start) as *const u8;
+                let p: *const u8 = path.as_ptr().add(seg_start);
                 buf.push_bytes(p, seg_len);
             }
             // Try mkdir; tolerate EEXIST (errno 17).
@@ -171,7 +174,7 @@ pub fn mkdir_p(path: &str) -> Result<i32, i32> {
         // Skip slashes.
         unsafe {
             while i < n && (path[i] as i32) == 47 {
-                i = i + 1 as i64;
+                i = i + 1;
             }
         }
         if i >= n { going = false; }
@@ -181,14 +184,14 @@ pub fn mkdir_p(path: &str) -> Result<i32, i32> {
 }
 
 /// Removes the empty directory `path`, or returns `Err(-errno)`.
-pub fn rmdir(path: *const u8) -> Result<i32, i32> {
+pub unsafe fn rmdir(path: *const u8) -> Result<i32, i32> {
     let r: i32 = unsafe { logos_rmdir(path) };
     if r < 0 { return Result::Err(r); }
     return Result::Ok(0);
 }
 
 /// Removes (unlinks) the file at `path`, or returns `Err(-errno)`.
-pub fn unlink(path: *const u8) -> Result<i32, i32> {
+pub unsafe fn unlink(path: *const u8) -> Result<i32, i32> {
     let r: i32 = unsafe { logos_unlink(path) };
     if r < 0 { return Result::Err(r); }
     return Result::Ok(0);
@@ -221,7 +224,7 @@ pub fn rm_rf(path: &str) -> Result<i32, i32> {
     // Directory: walk, remove children, then rmdir self.
     let dh: *mut u8 = unsafe { logos_opendir(buf.as_ptr()) };
     if dh == 0 as *mut u8 { return Result::Err(0 - 1); }
-    let nb_ptr: *mut u8 = unsafe { alloc(1024 as i64) };
+    let nb_ptr: *mut u8 = unsafe { alloc(Layout::from_size_align_unchecked(1024, 1)) };
     let mut is_dir_flag: i32 = 0;
     let mut err: i32 = 0;
     let mut going: bool = true;
@@ -233,8 +236,8 @@ pub fn rm_rf(path: &str) -> Result<i32, i32> {
             let mut child: String = String::new();
             child.push_str(path);
             unsafe {
-                if path.len() > 0 as i64 {
-                    let last: u8 = path[path.len() - 1 as i64];
+                if path.len() > 0 {
+                    let last: u8 = path[path.len() - 1];
                     if (last as i32) != 47 { child.push_u8(47 as u8); }
                 }
                 child.push_cstr(nb_ptr as *const u8);
@@ -248,7 +251,7 @@ pub fn rm_rf(path: &str) -> Result<i32, i32> {
         }
     }
     unsafe { logos_closedir(dh); }
-    unsafe { dealloc(nb_ptr); }
+    unsafe { dealloc(nb_ptr, Layout::from_size_align_unchecked(1024, 1)); }
     if err != 0 { return Result::Err(err); }
     let r2: i32 = unsafe { logos_rmdir(buf.as_ptr()) };
     if r2 != 0 && r2 != 0 - 2 { return Result::Err(r2); }
@@ -278,19 +281,19 @@ impl Iterator for ReadDir {
     fn next(self: &mut ReadDir) -> Option<DirEntry> {
         if self.done { return Option::None; }
         if self.handle == 0 as *mut u8 { return Option::None; }
-        let nb_ptr: *mut u8 = unsafe { alloc(1024 as i64) };
+        let nb_ptr: *mut u8 = unsafe { alloc(Layout::from_size_align_unchecked(1024, 1)) };
         let mut is_dir_flag: i32 = 0;
         let r: i32 = unsafe { logos_readdir_name(self.handle, nb_ptr, 1024 as i64, &mut is_dir_flag) };
         if r <= 0 {
             unsafe { logos_closedir(self.handle); }
-            unsafe { dealloc(nb_ptr); }
+            unsafe { dealloc(nb_ptr, Layout::from_size_align_unchecked(1024, 1)); }
             self.handle = 0 as *mut u8;
             self.done = true;
             return Option::None;
         }
         let mut name: String = String::new();
         unsafe { name.push_cstr(nb_ptr as *const u8); }
-        unsafe { dealloc(nb_ptr); }
+        unsafe { dealloc(nb_ptr, Layout::from_size_align_unchecked(1024, 1)); }
         return Option::Some(DirEntry { name: name, is_dir: is_dir_flag != 0 });
     }
 }
@@ -305,7 +308,7 @@ impl Drop for ReadDir {
 
 /// Opens directory `path` for non-recursive iteration.
 /// Returns `Err(-1)` on any open failure (errno is not propagated by `opendir`).
-pub fn read_dir(path: *const u8) -> Result<ReadDir, i32> {
+pub unsafe fn read_dir(path: *const u8) -> Result<ReadDir, i32> {
     let h: *mut u8 = unsafe { logos_opendir(path) };
     if h == 0 as *mut u8 {
         return Result::Err(0 - 1);
@@ -321,7 +324,7 @@ pub fn read_dir(path: *const u8) -> Result<ReadDir, i32> {
 /// usable in FS ops. Skips `"."`/`".."`. Directory checks are `stat`-based, so symlinks
 /// to directories are traversed.
 pub fn walk_dir(path: &str) -> Vec<DirEntry> {
-    let mut out: Vec<DirEntry> = vec_new::<DirEntry>();
+    let mut out: Vec<DirEntry> = Vec::<DirEntry>::new();
     walk_dir_into(path, &mut out);
     return out;
 }
@@ -342,7 +345,7 @@ fn walk_dir_into(path: &str, out: *mut Vec<DirEntry>) {
 
         // Recurse directly inside the readdir loop. Each level uses its own
         // dir handle; depth is bounded by FS depth, well within fd limits.
-        let nb_ptr: *mut u8 = alloc(1024 as i64);
+        let nb_ptr: *mut u8 = alloc(Layout::from_size_align_unchecked(1024, 1));
         let mut is_dir_flag: i32 = 0;
         let mut going: bool = true;
         while going {
@@ -352,9 +355,9 @@ fn walk_dir_into(path: &str, out: *mut Vec<DirEntry>) {
             } else {
                 let mut child: String = String::new();
                 child.push_str(path);
-                let pl: i64 = path.len();
-                if pl > 0 as i64 {
-                    let last: u8 = path[pl - 1 as i64];
+                let pl: usize = path.len();
+                if pl > 0 {
+                    let last: u8 = path[pl - 1];
                     if (last as i32) != 47 { child.push_u8(47 as u8); }
                 }
                 child.push_cstr(nb_ptr as *const u8);
@@ -362,7 +365,7 @@ fn walk_dir_into(path: &str, out: *mut Vec<DirEntry>) {
                 walk_dir_into(cv, out);
             }
         }
-        dealloc(nb_ptr);
+        dealloc(nb_ptr, Layout::from_size_align_unchecked(1024, 1));
         logos_closedir(h);
     }
 }
@@ -371,19 +374,19 @@ fn walk_dir_into(path: &str, out: *mut Vec<DirEntry>) {
 
 /// Resolves symlinks and returns an absolute, normalized path (wraps libc `realpath`).
 /// Returns `Err(-errno)` on failure.
-pub fn canonical(path: *const u8) -> Result<String, i32> {
-    let cap: i64 = 4096 as i64;
-    let buf: *mut u8 = unsafe { alloc(cap + 1 as i64) };
+pub unsafe fn canonical(path: *const u8) -> Result<String, i32> {
+    let cap: usize = 4096;
+    let buf: *mut u8 = unsafe { alloc(Layout::from_size_align_unchecked(cap + 1, 1)) };
     if buf == 0 as *mut u8 { return Result::Err(0 - 12); }   // -ENOMEM
-    let n: i64 = unsafe { logos_realpath(path, buf, cap) };
+    let n: i64 = unsafe { logos_realpath(path, buf, cap as i64) };
     if n < 0 as i64 {
-        unsafe { dealloc(buf); }
+        unsafe { dealloc(buf, Layout::from_size_align_unchecked(cap + 1, 1)); }
         return Result::Err(n as i32);
     }
     let mut out: String = String::new();
     unsafe {
-        out.push_bytes(buf, n);
-        dealloc(buf);
+        out.push_bytes(buf, n as usize);
+        dealloc(buf, Layout::from_size_align_unchecked(cap + 1, 1));
     }
     return Result::Ok(out);
 }

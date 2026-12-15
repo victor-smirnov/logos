@@ -1,0 +1,117 @@
+// deem_circuit_env_e2e — ADR 0033 I2 (S5): the envelope of a circuit
+// (`order by`, `limit`, `select first`) read off the maintained output (D1).
+// The output is kept as (order key, row); `read()` sorts it by the one-shot's
+// comparator, each row at its multiplicity, and applies the limit. Covers an
+// ascending and a descending order with a literal limit, a limit taken from a
+// scalar parameter under a `where`, `select first`, an ordered join and an
+// ordered group. Random ticks of inserts and retractions, duplicates
+// included; after every tick each read equals its one-shot query over the
+// integrated inputs, element by element (every order key here is injective on
+// the rows it orders, so the one-shot's scan-order tie break never decides).
+package test;
+
+use logos.std.wql.wql;
+use logos.std.wql.el;
+use logos.mem.collections.vec;
+use logos.mem.collections.zset;
+use logos.mem.string;
+use logos.lang.option;
+use logos.lang.result;
+use logos.std.io;
+
+pub struct R { k: i64, v: i64 }
+pub struct S { k: i64, w: i64 }
+
+pub deem o1(rs: &[R]) { from rs r select r.k * 100 + r.v order by r.k * 100 + r.v limit 3 }
+pub deem o2(rs: &[R]) { from rs r select r.v order by r.v desc limit 2 }
+pub deem o3(rs: &[R], n: i64) { from rs r where r.v > 0 select r.k * 10 + r.v order by r.k * 10 + r.v limit n }
+pub deem o4(rs: &[R]) { from rs r select first r.k * 10 + r.v order by r.k * 10 + r.v desc }
+pub deem o5(rs: &[R], ss: &[S]) { from rs r join ss s on r.k == s.k select s.w * 10 + r.k order by s.w * 10 + r.k desc limit 4 }
+pub deem o6(rs: &[R]) { from rs r group by r.k aggregate c = count() select key * 100 + c order by key * 100 + c limit 2 }
+
+struct Lcg { s: u64 }
+impl Lcg {
+    fn next(self: &mut Lcg) -> u64 { self.s = self.s.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64); return self.s >> 33u64; }
+}
+
+fn same(a: &Vec<i64>, b: &Vec<i64>) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut i: usize = 0;
+    while i < a.len() { if a[i] != b[i] { return false; } i = i + 1; }
+    return true;
+}
+
+fn run_all() -> i32 {
+    let mut rng: Lcg = Lcg { s: 71u64 };
+    let mut c1: O1Circuit = O1Circuit::new();
+    let mut c2: O2Circuit = O2Circuit::new();
+    let mut c3: O3Circuit = O3Circuit::new(3i64);
+    let mut c4: O4Circuit = O4Circuit::new();
+    let mut c5: O5Circuit = O5Circuit::new();
+    let mut c6: O6Circuit = O6Circuit::new();
+    let mut rs: Vec<R> = Vec::new();
+    let mut ss: Vec<S> = Vec::new();
+    let mut tick: i64 = 0i64;
+    while tick < 60i64 {
+        let mut e1: O1DeltaIn = O1DeltaIn::new();
+        let mut e2: O2DeltaIn = O2DeltaIn::new();
+        let mut e3: O3DeltaIn = O3DeltaIn::new();
+        let mut e4: O4DeltaIn = O4DeltaIn::new();
+        let mut e5: O5DeltaIn = O5DeltaIn::new();
+        let mut e6: O6DeltaIn = O6DeltaIn::new();
+        let n: u64 = 1u64 + rng.next() % 5u64;
+        let mut i: u64 = 0u64;
+        while i < n {
+            let pick: u64 = rng.next() % 2u64;
+            let del: bool = rng.next() % 3u64 == 0u64;
+            if pick == 0u64 {
+                let mut r: R = R { k: (rng.next() % 5u64) as i64, v: (rng.next() % 6u64) as i64 - 1i64 };
+                let mut w: i64 = 1i64;
+                if del && rs.len() > 0 { r = rs.remove((rng.next() % (rs.len() as u64)) as usize); w = -1i64; }
+                e1.rs.insert(o1_row_rs(&r), w); e2.rs.insert(o2_row_rs(&r), w); e3.rs.insert(o3_row_rs(&r), w);
+                e4.rs.insert(o4_row_rs(&r), w); e5.rs.insert(o5_row_rs(&r), w); e6.rs.insert(o6_row_rs(&r), w);
+                if w > 0i64 { rs.push(r); }
+            } else {
+                let mut s: S = S { k: (rng.next() % 5u64) as i64, w: (rng.next() % 4u64) as i64 };
+                let mut w: i64 = 1i64;
+                if del && ss.len() > 0 { s = ss.remove((rng.next() % (ss.len() as u64)) as usize); w = -1i64; }
+                e5.ss.insert(o5_row_ss(&s), w);
+                if w > 0i64 { ss.push(s); }
+            }
+            i = i + 1u64;
+        }
+        match c1.step(&e1) { Result::Ok(_o) => {} Result::Err(_) => { return 1i32; } }
+        match c2.step(&e2) { Result::Ok(_o) => {} Result::Err(_) => { return 2i32; } }
+        match c3.step(&e3) { Result::Ok(_o) => {} Result::Err(_) => { return 3i32; } }
+        match c4.step(&e4) { Result::Ok(_o) => {} Result::Err(_) => { return 4i32; } }
+        match c5.step(&e5) { Result::Ok(_o) => {} Result::Err(_) => { return 5i32; } }
+        match c6.step(&e6) { Result::Ok(_o) => {} Result::Err(_) => { return 6i32; } }
+        match o1(rs.as_slice()) { Result::Ok(v) => { if !same(&c1.read(), &v) { return 11i32; } } Result::Err(_) => { return 21i32; } }
+        match o2(rs.as_slice()) { Result::Ok(v) => { if !same(&c2.read(), &v) { return 12i32; } } Result::Err(_) => { return 22i32; } }
+        match o3(rs.as_slice(), 3i64) { Result::Ok(v) => { if !same(&c3.read(), &v) { return 13i32; } } Result::Err(_) => { return 23i32; } }
+        match o4(rs.as_slice()) {
+            Result::Ok(v) => {
+                let got: Vec<i64> = c4.read();
+                match v {
+                    Option::Some(x) => { if got.len() != 1 || got[0] != x { return 14i32; } }
+                    Option::None => { if got.len() != 0 { return 14i32; } }
+                }
+            }
+            Result::Err(_) => { return 24i32; }
+        }
+        match o5(rs.as_slice(), ss.as_slice()) { Result::Ok(v) => { if !same(&c5.read(), &v) { return 15i32; } } Result::Err(_) => { return 25i32; } }
+        match o6(rs.as_slice()) { Result::Ok(v) => { if !same(&c6.read(), &v) { return 16i32; } } Result::Err(_) => { return 26i32; } }
+        tick = tick + 1i64;
+    }
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 { return 0i32; }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL circuit_env: diagnostic code ");
+    msg.push_i64(code as i64);
+    eprintln_string(&msg);
+    return 1i32;
+}

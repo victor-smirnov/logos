@@ -13,12 +13,12 @@ use logos.mem.collections.vec;
 
 struct Inner { pub n: i64, pub v: Vec<i64> }
 impl Drop for Inner { fn drop(self: &mut Inner) { println!("DROP n={}", self.n); } }
-fn mk(n: i64) -> Inner { let mut v: Vec<i64> = vec_new::<i64>(); v.push(n); return Inner { n: n, v: v }; }
+fn mk(n: i64) -> Inner { let mut v: Vec<i64> = Vec::<i64>::new(); v.push(n); return Inner { n: n, v: v }; }
 
 fn win(a: [Inner; 2i64]) -> i64 { return 1i64; }
 
 fn main() -> i32 {
-    let mut s: Vec<Inner> = vec_new::<Inner>();
+    let mut s: Vec<Inner> = Vec::<Inner>::new();
     s.push(mk(1i64)); s.push(mk(2i64));
     let zero: [Inner; 2i64] = [mk(90i64), mk(91i64)];
     let it: MapWindowsIter<VecIntoIter<Inner>, Inner, i64, fn([Inner; 2i64]) -> i64, 2i64> =

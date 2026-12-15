@@ -1,0 +1,15 @@
+// Closed squeue row box_slice_deref_mut_reborrow_refused (tier 3): `&mut *q` with `q: Box<[i64]>` was typed
+// `&mut &[i64]` and `&*q` read as a move of the box. Both are now a reborrow of the box's pair, `&mut [i64]` and
+// `&[i64]` (ADR 0053 R8, with N1's `&*b`). The program now also calls the fn: a `Box<[i64]>` can be built.
+// rustc 1.98.1 --edition 2024: compiles, exit 12.
+package box_slice_deref_mut_reborrow_refused;
+fn use_it(mut q: Box<[i64]>) -> i64 {
+    let r: &mut [i64] = &mut *q;
+    r[0] = 5;
+    let s: &[i64] = &*q;
+    return s[0] + s[1];
+}
+fn main() -> i32 {
+    let q: Box<[i64]> = Box::new([1, 7, 3]);
+    return use_it(q) as i32;
+}

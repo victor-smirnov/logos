@@ -21,8 +21,8 @@ use logos.lang.default;
 use logos.lang.hash;
 use logos.lang.num.error;
 use logos.lang.ptr;
-fn fill<T: Copy>(p: *mut T, n: i64, v: T) { for i in 0..n { unsafe { *p.add(i) = v; } } }
-fn read_at<T: Copy>(p: *const T, i: i64) -> T { return unsafe { *p.add(i) }; }
+fn fill<T: Copy>(p: *mut T, n: usize, v: T) { for i in 0..n { unsafe { *p.add(i) = v; } } }
+fn read_at<T: Copy>(p: *const T, i: usize) -> T { return unsafe { *p.add(i) }; }
 fn main() {
     let mut buf = [0i64; 5];
     let p = &mut buf[0] as *mut _;

@@ -1,0 +1,17 @@
+// A trait declared after its impl: the impl inherits the trait's provided method and satisfies its supertrait
+// default the same way. rustc 1.98.1 --edition 2024: exit 0, the output below.
+package trait_decl_after_impl;
+use logos.std.fmt;
+struct S { v: i32 }
+impl Tr for S { fn base(&self) -> i32 { return self.v; } }
+impl Sub for S {}
+trait Sub: Tr { fn thrice(&self) -> i32 { return self.base() * 3; } }
+trait Tr {
+    fn base(&self) -> i32;
+    fn twice(&self) -> i32 { return self.base() * 2; }
+}
+fn main() -> i32 {
+    let s = S { v: 7 };
+    println!("{} {} {}", s.base(), s.twice(), s.thrice());
+    return 0;
+}

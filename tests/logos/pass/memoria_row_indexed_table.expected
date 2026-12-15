@@ -1,0 +1,2 @@
+clustered: indexes filled from present rows, unique refusal before the write, replace/set/clear/remove kept in step, bad definitions refused, attach after open, a fork apart
+heap: unique and non-unique indexes on insert/update/remove, a refused row takes no OID, a missing value is not indexed

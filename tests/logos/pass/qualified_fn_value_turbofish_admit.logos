@@ -1,0 +1,26 @@
+// The battery of squeue qualified_fn_value_turbofish_refused: a package-qualified generic fn with a turbofish
+// as a value, annotated or inferred, as an argument, in a Vec, parenthesised and called, and a no-argument one.
+// rustc 1.98.1 --edition 2021 twin (`std::mem::..::<i64>`): the same stdout.
+package qualified_fn_value_turbofish_admit;
+use logos.std.fmt;
+use logos.lang.mem;
+fn ap(g: fn(&mut i64) -> i64) -> i64 { let mut a: i64 = 24; return g(&mut a); }
+fn main() -> i32 {
+    let s: fn(&mut i64, &mut i64) = logos.lang.mem::swap::<i64>;
+    let mut a: i64 = 13;
+    let mut b: i64 = 21;
+    s(&mut a, &mut b);
+    let r = logos.lang.mem::replace::<i64>;
+    let mut c: i64 = 23;
+    let old = r(&mut c, 5);
+    println!("{} {} {} {}", a, b, old, c);
+    println!("{}", ap(logos.lang.mem::take::<i64>));
+    let z = logos.lang.mem::size_of::<i64>;
+    let mut v: Vec<fn(&mut i64, i64) -> i64> = Vec::new();
+    v.push(logos.lang.mem::replace::<i64>);
+    let mut d: i64 = 29;
+    println!("{} {}", z(), v[0](&mut d, 0));
+    let mut e: i64 = 30;
+    println!("{}", (logos.lang.mem::replace::<i64>)(&mut e, 1) + e);
+    return 0;
+}

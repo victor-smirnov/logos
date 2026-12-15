@@ -1,0 +1,16 @@
+bank            object 1
+open            alice = object 2, bob = object 3
+alice.deposit   150
+transfer 70     done
+transfer 1000   refused
+balances        alice 80 bob 90
+bank.total      170
+pipeline        3 steps, 1 round trip, transfer done
+alice.balance   95
+bank.total      185
+release bob     bank.total 95
+bob.balance     no_object
+round trips     14
+    server: listening on 127.0.0.1:PORT
+    server: session 1 open
+    server: session 1 closed holding 3 object(s); all released

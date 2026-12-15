@@ -99,6 +99,12 @@ private:
     friend class DeclBuilder;
 };
 
+// ADR 0065 W6: a schema's declaration into a struct mirror (IS_SCHEMA,
+// SCHEMA_CODE, SCHEMA_FIELDS). One writer for sema's declaration and mono's
+// instance clone. `declared`: 0, or 1 = `#[default]`, 2 = `#[retired]`.
+struct LSchemaField { std::string name; uint8_t key = 0; TypeRef type = nullptr; int64_t declared = 0; std::string dflt; };
+void lir_mirror_put_schema(DeclBuilder& sd, uint64_t code, const std::vector<LSchemaField>& fields);
+
 // Side table populated by lir_mirror_emit. Read-only after emit completes.
 // Forward maps only: C++ node pointer → its TinyObjectMap mirror ADDRESS in the
 // TypePool arena. Stage D removed the reverse (mirror→node) maps — every consumer
@@ -133,25 +139,28 @@ struct LirMirrorTable {
 // mirror nodes; no de-duplication — L-IR has no interning).
 LirMirrorTable lir_mirror_emit(lir::LProgram& prog);
 
+// ADR 0045 R5k: a struct read in place from an archive is copied into the pool
+// before any of the three changes below, and `sv` re-pointed at the copy.
+
 // Append a method (already-emitted FunctionView) to a stored struct's mutable
 // METHODS array IN PLACE — for the sema/mono passes that collect struct methods
 // AFTER the struct is stored. Sound: the ObjectArray header is stable across
 // grow(). Replaces `target->methods.push_back(fn)` once structs are StructViews.
 void lir_mirror_struct_append_method(lir::LProgram& prog,
-                                     lir_view::StructView sv,
+                                     lir_view::StructView& sv,
                                      lir_view::FunctionView m);
 
 // Replace a stored struct's METHODS array with exactly `ms` (SemaCache reset's
 // filter_methods, which keeps only binary-origin methods). Old array → garbage.
 void lir_mirror_struct_set_methods(lir::LProgram& prog,
-                                   lir_view::StructView sv,
+                                   lir_view::StructView& sv,
                                    const std::vector<lir_view::FunctionView>& ms);
 
 // Set/overwrite a stored struct's TYPE_CODE scalar in place. Used by sema when
 // a trait-declared / explicit type_code is applied to a struct AFTER it is
 // stored (sema_decl trait type_code inheritance + explicit_type_codes_ apply).
 void lir_mirror_struct_set_type_code(lir::LProgram& prog,
-                                     lir_view::StructView sv,
+                                     lir_view::StructView& sv,
                                      uint64_t code);
 
 // Run the full emit driver but extend an existing table rather than create a
@@ -195,10 +204,11 @@ const uint8_t* lir_mirror_macro_arg_get(const lir_view::ObjectMapRef& ref,
 
 // Stage E — declaration-layer mirror writers.
 const uint8_t* lir_mirror_emit_type_alias(lir::LProgram& prog, std::string_view name,
-                                          TypeRef type, std::string_view doc);
+                                          TypeRef type, std::string_view doc, std::string_view pkg);
 const uint8_t* lir_mirror_emit_size_of      (lir::LProgram& prog, TypeRef ty, TypeRef elem);
 const uint8_t* lir_mirror_emit_align_of     (lir::LProgram& prog, TypeRef ty, TypeRef elem);
-const uint8_t* lir_mirror_emit_generic_ref  (lir::LProgram& prog, TypeRef ty, std::string_view name, const std::vector<TypeRef>& type_args);
+const uint8_t* lir_mirror_emit_generic_ref  (lir::LProgram& prog, TypeRef ty, std::string_view name, const std::vector<TypeRef>& type_args,
+                                             const lir::TraitItemRef* trait_item = nullptr);
 const uint8_t* lir_mirror_emit_type_code_of (lir::LProgram& prog, TypeRef ty, TypeRef elem);
 const uint8_t* lir_mirror_emit_reflect_of   (lir::LProgram& prog, TypeRef ty, TypeRef elem);
 
@@ -214,10 +224,10 @@ const uint8_t* lir_mirror_emit_unary        (lir::LProgram& prog, TypeRef ty, st
 const uint8_t* lir_mirror_emit_bin_op       (lir::LProgram& prog, TypeRef ty, std::string_view op, lir_view::ExprRef lhs, lir_view::ExprRef rhs);
 const uint8_t* lir_mirror_emit_field_read   (lir::LProgram& prog, TypeRef ty, lir_view::ExprRef receiver, std::string_view field);
 const uint8_t* lir_mirror_emit_index_read   (lir::LProgram& prog, TypeRef ty, lir_view::ExprRef receiver, lir_view::ExprRef index);
-const uint8_t* lir_mirror_emit_writ_lit   (lir::LProgram& prog, TypeRef ty, const lir::WritValPtr& root, bool has_captures, const std::vector<lir_view::ExprRef>& capture_exprs, const std::vector<TypeRef>& capture_types, uint32_t capture_param_count, std::string_view static_blob = {});
-const uint8_t* lir_mirror_emit_deref        (lir::LProgram& prog, TypeRef ty, lir_view::ExprRef operand);
+const uint8_t* lir_mirror_emit_writ_lit   (lir::LProgram& prog, TypeRef ty, const lir::WritValPtr& root, bool has_captures, const std::vector<lir_view::ExprRef>& capture_exprs, const std::vector<TypeRef>& capture_types, uint32_t capture_param_count, std::string_view static_blob = {}, uint8_t frag = 0);
+const uint8_t* lir_mirror_emit_deref        (lir::LProgram& prog, TypeRef ty, lir_view::ExprRef operand, std::string_view dst_field = {});
 const uint8_t* lir_mirror_emit_cast         (lir::LProgram& prog, TypeRef ty, lir_view::ExprRef operand, std::string_view writ_build_fn);
-const uint8_t* lir_mirror_emit_slice_lit    (lir::LProgram& prog, TypeRef ty, lir_view::ExprRef base, lir_view::ExprRef len);
+const uint8_t* lir_mirror_emit_slice_lit    (lir::LProgram& prog, TypeRef ty, lir_view::ExprRef base, lir_view::ExprRef len, std::string_view dst_field = {});
 const uint8_t* lir_mirror_emit_slice_index  (lir::LProgram& prog, TypeRef ty, lir_view::ExprRef slice, lir_view::ExprRef index);
 const uint8_t* lir_mirror_emit_slice_len    (lir::LProgram& prog, TypeRef ty, lir_view::ExprRef slice);
 const uint8_t* lir_mirror_emit_slice_ptr    (lir::LProgram& prog, TypeRef ty, lir_view::ExprRef slice);
@@ -228,6 +238,23 @@ const uint8_t* lir_mirror_emit_ptr_diff     (lir::LProgram& prog, TypeRef ty, bo
 const uint8_t* lir_mirror_emit_if_expr      (lir::LProgram& prog, TypeRef ty, lir_view::ExprRef cond, lir_view::ExprRef then_val, lir_view::ExprRef else_val);
 const uint8_t* lir_mirror_emit_tuple_lit    (lir::LProgram& prog, TypeRef ty, const std::vector<lir_view::ExprRef>& elems);
 const uint8_t* lir_mirror_emit_tuple_index  (lir::LProgram& prog, TypeRef ty, lir_view::ExprRef receiver, uint32_t index);
+const uint8_t* lir_mirror_emit_env_field    (lir::LProgram& prog, TypeRef ty, uint32_t index);
+// ADR 0029 S3.2: stamp a string-rooted write with its root binding's slot.
+void lir_mirror_set_root_slot(lir::LProgram& prog, const uint8_t* stmt_addr, uint32_t slot);
+// An `if` statement's then-block, replaced in place (an FnOnce body's drop of an upvar it does not own).
+void lir_mirror_set_if_then(lir::LProgram& prog, const uint8_t* stmt_addr, lir_view::BlockRef then_block);
+// … and an AddrOf with the slot of the binding it borrows (VAR_SLOT).
+void lir_mirror_set_var_slot(lir::LProgram& prog, const uint8_t* expr_addr, uint32_t slot);
+// ADR 0029 S3.2 R2: rewrite a closure body's references to its captures into
+// env projections, in place. `ref_type` null: the field holds the value
+// (`EnvField{index}`); else it holds a reference of that type (`*EnvField`).
+// `type`: the capture's; `mut_ref_type`: `&mut type`, for a write to it.
+// `path` (ADR 0053 R6b): a narrow capture's place `name.f.g`, whose field and
+// tuple-index chain is rewritten instead of the variable; empty for the root.
+struct CaptureRefRewrite { std::string name; uint32_t slot; uint32_t index; TypeRef ref_type;
+                           TypeRef type; TypeRef mut_ref_type; std::string path; };
+void lir_mirror_rewrite_capture_refs(lir::LProgram& prog, lir_view::BlockRef body,
+                                     const std::vector<CaptureRefRewrite>& caps);
 const uint8_t* lir_mirror_emit_arr_lit      (lir::LProgram& prog, TypeRef ty, const std::vector<lir_view::ExprRef>& elems);
 const uint8_t* lir_mirror_emit_block_expr   (lir::LProgram& prog, TypeRef ty, lir_view::BlockRef block, lir_view::ExprRef result);
 // EAGER block completion: emit a block container from collected stmt refs.
@@ -238,11 +265,18 @@ const uint8_t* lir_mirror_emit_match_expr   (lir::LProgram& prog, TypeRef ty, li
 const uint8_t* lir_mirror_emit_match_expr   (lir::LProgram& prog, TypeRef ty, lir_view::ExprRef scrut, const std::vector<lir::EMatchArmView>& arms);
 const uint8_t* lir_mirror_emit_format_call  (lir::LProgram& prog, TypeRef ty, lir_view::ExprRef fmt, const std::vector<lir_view::ExprRef>& args, const std::vector<TypeRef>& arg_types);
 const uint8_t* lir_mirror_emit_closure_box  (lir::LProgram& prog, TypeRef ty, const lir::EClosure* inner);
+// ADR 0029 S3.1: the closure literal `box`'s body as a function, appended to
+// prog.closure_bodies — named by the closure id, its captures leading its
+// parameters (P_CAPTURE_MODE), then the literal's own; the body is the
+// literal's block. `parent`: the function the literal sits in.
+lir_view::FunctionView lir_emit_closure_body_fn(lir::LProgram& prog, lir_view::ExprRef box,
+                                                std::string_view parent, std::string_view pkg,
+                                                std::string_view source_file, std::string_view unit_key);
 
 // Stage B.6 — LStmt direct mirror writers. Allocate a fresh mirror map for a
 // single stmt kind from primitive args, without reading LStmt::kind. Caller
 // assigns the returned offset to LStmt::mirror_ptr_.
-const uint8_t* lir_mirror_emit_let               (lir::LProgram& prog, uint32_t line, std::string_view name, TypeRef ty, lir_view::ExprRef value, bool is_mut, uint32_t slot = 0xFFFFFFFFu, bool compiler_glue = false, bool destructure_tmp = false, bool annot_lifetime = false);
+const uint8_t* lir_mirror_emit_let               (lir::LProgram& prog, uint32_t line, std::string_view name, TypeRef ty, lir_view::ExprRef value, bool is_mut, uint32_t slot = 0xFFFFFFFFu, bool compiler_glue = false, bool destructure_tmp = false, bool annot_lifetime = false, bool exit_value = false);
 const uint8_t* lir_mirror_emit_assign            (lir::LProgram& prog, uint32_t line, std::string_view name, lir_view::ExprRef value, bool drop_old = false);
 const uint8_t* lir_mirror_emit_return            (lir::LProgram& prog, uint32_t line, lir_view::ExprRef value);
 const uint8_t* lir_mirror_emit_if_stmt           (lir::LProgram& prog, uint32_t line, lir_view::ExprRef cond, lir_view::BlockRef then_blk, lir_view::BlockRef else_blk);
@@ -273,7 +307,7 @@ const uint8_t* lir_mirror_emit_hv_str     (lir::LProgram& prog, std::string_view
 const uint8_t* lir_mirror_emit_hv_map     (lir::LProgram& prog, const std::vector<lir::WVMapEntry>& entries, std::string_view key_type);
 const uint8_t* lir_mirror_emit_hv_array   (lir::LProgram& prog, const std::vector<lir::WritValPtr>& elements, std::string_view elem_type);
 const uint8_t* lir_mirror_emit_hv_capture (lir::LProgram& prog, uint32_t param_index, uint32_t value_index);
-const uint8_t* lir_mirror_emit_hv_type    (lir::LProgram& prog, uint32_t kind, uint64_t uid, std::string_view name);
+const uint8_t* lir_mirror_emit_hv_type    (lir::LProgram& prog, uint32_t kind, uint64_t uid, std::string_view name, TypeRef type = nullptr);
 
 // Stage B.6 — Pattern direct mirror writers. Allocate a fresh mirror map for a
 // single Pattern variant from primitive args, without reading Pattern::kind.
@@ -288,6 +322,7 @@ const uint8_t* lir_mirror_emit_pat_variant_data (lir::LProgram& prog, std::strin
 const uint8_t* lir_mirror_emit_pat_or           (lir::LProgram& prog, const std::vector<lir::Pattern>& alts);
 const uint8_t* lir_mirror_emit_pat_tuple        (lir::LProgram& prog, const std::vector<std::string>& bindings, const std::vector<TypeRef>& binding_types, const std::vector<lir::Pattern>& subs, const std::vector<uint32_t>& bind_slots = {});
 const uint8_t* lir_mirror_emit_pat_range        (lir::LProgram& prog, __int128 lo, __int128 hi);
+const uint8_t* lir_mirror_emit_pat_float_range  (lir::LProgram& prog, double lo, double hi, bool hi_excl);
 const uint8_t* lir_mirror_emit_pat_struct       (lir::LProgram& prog, std::string_view struct_name, const std::vector<lir::PatFieldBinding>& fields, bool has_rest);
 const uint8_t* lir_mirror_emit_pat_slice        (lir::LProgram& prog, const std::vector<lir::Pattern>& prefix, const std::vector<lir::Pattern>& rest, const std::vector<lir::Pattern>& suffix);
 const uint8_t* lir_mirror_emit_pat_at           (lir::LProgram& prog, std::string_view name, const std::vector<lir::Pattern>& sub, TypeRef type, uint32_t slot = 0xFFFFFFFFu, bool is_mut = false, uint8_t ref_mode = 0);

@@ -34,7 +34,7 @@ unsafe fn each_doubled<I: Iterator<Item = i32>, F: Fn(i32) -> i32>(iter: I, f: F
     return s;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // Capturing closure: bias lives in main's frame.
     let bias = 100;
     let r1 = each_doubled(range_i32(1, 5), |x: i32| -> i32 { return bias + x; });
@@ -47,4 +47,4 @@ unsafe fn main() -> i32 {
     if r2 != 20 { return 2; }
 
     return 42;
-}
+} }

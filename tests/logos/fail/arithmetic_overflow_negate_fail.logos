@@ -1,0 +1,7 @@
+// arithmetic_overflow: negating `i16::MIN`. rustc 1.98.1 --edition 2021: error.
+package arithmetic_overflow_negate_fail;
+fn main() -> i32 {
+    let z: i16 = -32768;
+    let y = -z;
+    return y as i32;
+}

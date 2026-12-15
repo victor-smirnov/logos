@@ -54,22 +54,22 @@ fn main() -> i32 {
         if !ob.is_some() { return 20i32; }
         {
             let p = ob.unwrap();
-            if p.len() != 6i64          { return 21i32; }
-            if p[0i64] != 4u64 * 3u64 + 11u64 { return 22i32; }
-            if p[5i64] != 9u64 * 3u64 + 11u64 { return 23i32; }
+            if p.len() != 6          { return 21i32; }
+            if p[0] != 4u64 * 3u64 + 11u64 { return 22i32; }
+            if p[5] != 9u64 * 3u64 + 11u64 { return 23i32; }
         }
         // rewind RE-LANDS: the seek is cleared, unlike seek_nth(0) which only
         // repositions inside the same landing.
         b.rewind();
         let ob2 = b.next();
         if !ob2.is_some() { return 30i32; }
-        { let p = ob2.unwrap(); if p.len() != 10i64 { return 31i32; } }
+        { let p = ob2.unwrap(); if p.len() != 10 { return 31i32; } }
     }
 
     // ── prev un-consumes ────────────────────────────────────────────────
     {
         let mut b: Buffer<u64> = filled(5u64);
-        let mut n_fwd: i64 = 0i64;
+        let mut n_fwd: usize = 0;
         { let ob = b.next(); if !ob.is_some() { return 40i32; }
           { let p = ob.unwrap(); n_fwd = p.len(); } }
         { let ob = b.next(); if ob.is_some() { return 41i32; } }   // one packet only
@@ -87,7 +87,7 @@ fn main() -> i32 {
         b.seek_nth(99u64);
         let ob = b.next();
         if !ob.is_some() { return 50i32; }
-        { let p = ob.unwrap(); if p.len() != 0i64 { return 51i32; } }
+        { let p = ob.unwrap(); if p.len() != 0 { return 51i32; } }
         let ob2 = b.next();
         if ob2.is_some() { return 52i32; }
     }

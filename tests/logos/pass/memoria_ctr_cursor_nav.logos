@@ -41,12 +41,12 @@ container Series<V> {
 
 fn vector_nav() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let snap: Arc<dyn Snapshot> = store_fork_arc(&mut store);
-    let mut s = create_ctr::<typeof(Series::<u64>)>(&snap, 9u64);
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut s = create_ctr::<typeof(Series::<u64>)>(&snap, 9u64).unwrap();
 
     let n: u64 = 400u64;                     // several leaves
     let mut i: u64 = 0u64;
-    while i < n { s.append(i * 2u64); i = i + 1u64; }
+    while i < n { s.append(i * 2u64).unwrap(); i = i + 1u64; }
 
     // forward, against the landing
     let mut cu = s.seek(0u64);
@@ -90,12 +90,12 @@ fn vector_nav() -> i32 {
 
 fn run_all() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let snap: Arc<dyn Snapshot> = store_fork_arc(&mut store);
-    let mut m = create_ctr::<typeof(Ledger::<u64, u64>)>(&snap, 1u64);
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut m = create_ctr::<typeof(Ledger::<u64, u64>)>(&snap, 1u64).unwrap();
 
     let n: u64 = 300u64;
     let mut k: u64 = 0u64;
-    while k < n { m.insert(k, k * 3u64); k = k + 1u64; }
+    while k < n { m.insert(k, k * 3u64).unwrap(); k = k + 1u64; }
 
     // ── forward walk: one landing, then steps ────────────────────────────────
     // Against the oracle at every position, not just at the ends.
@@ -178,7 +178,7 @@ fn run_all() -> i32 {
         probe = probe + 13u64;
     }
     // an ABSENT key lands on the first entry after it (lower bound, not equality)
-    m.insert(1000u64, 7u64);
+    m.insert(1000u64, 7u64).unwrap();
     let gap = m.seek_key(500u64);
     if !gap.valid()          { return 26i32; }
     if gap.key() != 1000u64  { return 27i32; }

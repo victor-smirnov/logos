@@ -1,0 +1,10 @@
+// ADR 0027 S5(b) — `value unbounded` is an ordered_map clause.
+package test;
+
+use logos.lcm.canon.container_item;
+
+container Elems { kind vector; entry { val: u64 } value unbounded; }
+
+fn main() -> i32 {
+    return 0i32;
+}

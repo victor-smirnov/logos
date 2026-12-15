@@ -1,0 +1,135 @@
+// memoria_ctr_parts — ADR 0048 R8.2: a container owns PART containers. The
+// owner's root records each part (`ctr_part_attach`, a role per part) in its
+// PARTS slot; a part is nested (not listed by `container_ids`); the record
+// follows the root through splits, collapses, an emptying and `clear`;
+// `revert_ctr` reverts the parts with the owner, also when only a part
+// changed; `remove_ctr` removes them. The expected text was written before
+// the store code.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.bt.ctrmeta;
+use logos.mem.writ.table;
+use logos.mem.collections.vec;
+use logos.mem.sync;
+use logos.mem.string;
+use logos.lang.option;
+use logos.lang.result;
+use logos.std.io;
+use logos.std.fmt;
+
+container Vled { kind vector; entry { elem: u64 } measure count; }
+container Ledger { kind ordered_map; entry { key: u64, val: u64 } measure max(key); }
+
+fn ms_of(s: &Rc<dyn Snapshot>) -> &MemorySnapshot { return memory_snapshot_of(&**s); }
+
+fn need(o: Option<Rc<dyn Snapshot>>) -> Rc<dyn Snapshot> {
+    return match o {
+        Option::Some(s) => s,
+        Option::None => { panic("ctr_parts: snapshot not found") }
+    };
+}
+
+fn table_doc() -> Vec<u8> {
+    let mut t: TableMetadata = TableMetadata::new(TableKind::Heap);
+    let _ = t.add_column("a", ColType::Int, false);
+    let _ = t.add_column("b", ColType::Int, false);
+    let _ = t.add_column("c", ColType::Int, false);
+    return t.blob().ok().unwrap();
+}
+
+fn doc_ptr(b: &Vec<u8>) -> *const u8 { return ((b.as_ptr() as i64) + 8i64) as *const u8; }
+
+fn cols(ms: &MemorySnapshot, id: u64) -> i64 {
+    if !ctr_meta_has(ms, id) { return -1i64; }
+    return match from_writ(ctr_meta_get(ms, id).view().root()) {
+        Result::Ok(t) => t.id_span(),
+        Result::Err(_) => -2i64,
+    };
+}
+
+fn show(tag: &str, ms: &MemorySnapshot, pid: u64) {
+    println_string(&format!("{}: part7={} part8={} parts={} top={} all={} nested_top={}",
+        tag, ms.ctr_part(1u64, 7u64) == pid, ms.ctr_part(1u64, 8u64), ms.ctr_parts(1u64).len(),
+        ms.container_ids().len(), ms.all_container_ids().len(), ms.ctr_top_level(pid)));
+}
+
+fn main() -> i32 {
+    let doc: Vec<u8> = table_doc();
+    let mut st: Arc<MemoryStore> = store_new();
+    let s: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let ms: &MemorySnapshot = ms_of(&s);
+    let pid: u64 = ms.mint_nested_id();
+    {
+        let mut v = create_ctr::<typeof(Vled)>(&s, 1u64).unwrap();
+        let mut p = create_ctr::<typeof(Vled)>(&s, pid).unwrap();
+        let mut i: u64 = 0u64;
+        while i < 10u64 { v.append(i).unwrap(); i = i + 1u64; }
+        p.append(100u64).unwrap();
+        p.append(101u64).unwrap();
+        ms.ctr_part_attach(1u64, pid, 7u64).unwrap();
+        (unsafe { ctr_meta_set(ms, 1u64, doc_ptr(&doc)) }).unwrap();
+        show("attached", ms, pid);
+        while i < 6000u64 { v.append(i).unwrap(); i = i + 1u64; }
+        println_string(&format!("grown: level>0={} cols={}", v.level() > 0u32, cols(ms, 1u64)));
+        show("grown", ms, pid);
+        while v.size() > 0u64 { v.remove_at(v.size() / 2u64).unwrap(); }
+        show("emptied", ms, pid);
+        v.append(42u64).unwrap();
+        // a map owner, emptied by clear
+        let mut m = create_ctr::<typeof(Ledger)>(&s, 2u64).unwrap();
+        let q: u64 = ms.mint_nested_id();
+        let _mp = create_ctr::<typeof(Vled)>(&s, q).unwrap();
+        ms.ctr_part_attach(2u64, q, 7u64).unwrap();
+        (unsafe { ctr_meta_set(ms, 2u64, doc_ptr(&doc)) }).unwrap();
+        let mut k: u64 = 0u64;
+        while k < 3000u64 { m.insert(k, k).unwrap(); k = k + 1u64; }
+        m.clear().unwrap();
+        println_string(&format!("cleared: size={} cols={} part7={} all={}", m.size(), cols(ms, 2u64), ms.ctr_part(2u64, 7u64) == q, ms.all_container_ids().len()));
+    }
+    ms.remove_ctr(2u64).unwrap();
+    s.commit().unwrap();
+    let v1: u64 = s.snapshot_id();
+    {
+        // only the part changes; reverting the owner reverts it
+        let f: Rc<dyn Snapshot> = need(store_fork_from(&mut st, v1));
+        let fm: &MemorySnapshot = ms_of(&f);
+        {
+            let mut fp = open_ctr::<typeof(Vled)>(&f, pid).unwrap();
+            fp.append(102u64).unwrap();
+            fp.append(103u64).unwrap();
+            println_string(&format!("fork part size={}", fp.size()));
+        }
+        println_string(&format!("revert owner (only the part changed): {}", fm.revert_ctr(1u64).unwrap()));
+        {
+            let fp = open_ctr::<typeof(Vled)>(&f, pid).unwrap();
+            println_string(&format!("fork part after revert: size={} last={}", fp.size(), fp.get(fp.size() - 1u64)));
+        }
+        // both change; reverting the owner reverts both
+        {
+            let mut fv = open_ctr::<typeof(Vled)>(&f, 1u64).unwrap();
+            let mut fp = open_ctr::<typeof(Vled)>(&f, pid).unwrap();
+            fv.append(43u64).unwrap();
+            fp.append(104u64).unwrap();
+        }
+        println_string(&format!("revert owner (both changed): {}", fm.revert_ctr(1u64).unwrap()));
+        {
+            let fv = open_ctr::<typeof(Vled)>(&f, 1u64).unwrap();
+            let fp = open_ctr::<typeof(Vled)>(&f, pid).unwrap();
+            println_string(&format!("fork after revert: owner size={} part size={} part7={}", fv.size(), fp.size(), fm.ctr_part(1u64, 7u64) == pid));
+        }
+    }
+    {
+        // removing the owner removes its part; the parent keeps both
+        let f: Rc<dyn Snapshot> = need(store_fork_from(&mut st, v1));
+        let fm: &MemorySnapshot = ms_of(&f);
+        fm.remove_ctr(1u64).unwrap();
+        println_string(&format!("removed: top={} all={}", fm.container_ids().len(), fm.all_container_ids().len()));
+    }
+    let p = open_ctr::<typeof(Vled)>(&s, pid).unwrap();
+    println_string(&format!("parent: all={} part size={}", ms.all_container_ids().len(), p.size()));
+    return 0i32;
+}

@@ -12,10 +12,10 @@ fn main() -> i32 {
     let a: Sq = Sq { s: 3i64 };
     let b: Ci = Ci { r: 2i64 };
     let arr: [&dyn Sh; 2] = [&a, &b];
-    if arr[0i64].area() + arr[1i64].area() != 21i64 { return 1i32; }  // 9 + 12
+    if arr[0].area() + arr[1].area() != 21i64 { return 1i32; }  // 9 + 12
     // three distinct types
     let c: Sq = Sq { s: 2i64 };
     let arr3: [&dyn Sh; 3] = [&a, &b, &c];
-    if arr3[0i64].area() + arr3[1i64].area() + arr3[2i64].area() != 25i64 { return 2i32; }  // 9+12+4
+    if arr3[0].area() + arr3[1].area() + arr3[2].area() != 25i64 { return 2i32; }  // 9+12+4
     return 0i32;
 }

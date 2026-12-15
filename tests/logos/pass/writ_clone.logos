@@ -1,7 +1,7 @@
 // Deep clone of writ documents (successor of legacy src.clone()):
 // scalars, strings, arrays, maps, typed arrays — copied into a fresh container,
 // structurally equal to the source, independent storage.
-package writ_clone;
+package writ_clone; use logos.lang.ops;
 use logos.lang.writ.wstatic;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
@@ -10,7 +10,7 @@ use logos.mem.writ.equal;
 use logos.lang.rc;
 
 unsafe fn root_of(hs: &WritStatic) -> WAny {
-    let base: *const u8 = hs.ptr;
+    let base: *const u8 = hs.as_ptr();
     let w: i64 = *(base as *const i64);
     if w == 0i64 { return WAny::null(); }
     if (w & 1i64) == 1i64 { return WAny::Pod(w as u64); }
@@ -29,7 +29,7 @@ unsafe fn check_clone(src: WAny) -> bool {
     return true;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // 1. Scalar integer (Pod copies verbatim).
     let s1: WritStatic = @42;
     if !check_clone(root_of(&s1)) { return 1; }
@@ -57,4 +57,4 @@ unsafe fn main() -> i32 {
     if !h6.root().is_null() { return 6; }
 
     return 0;
-}
+} }

@@ -1,0 +1,4 @@
+// A tuple moves v, then reads v.len(): rustc E0382 (borrow of moved value).
+package tuple_move_then_read_fail;
+use logos.mem.collections.vec;
+fn main() { let v: Vec<i32> = vec![1]; let t = (v, v.len()); let _ = t; }

@@ -1,0 +1,12 @@
+// `Skip` is not Default in Rust (its count has no empty form): `T::default()` at a `skip` adapter is refused, while
+// the inner `VecIter` is Default (pass/std_iterator_default_battery).
+// rustc 1.98.1 --edition 2021: error[E0277]: the trait bound `Skip<std::slice::Iter<'_, i64>>: Default` is not satisfied.
+package iter_skip_not_default_fail;
+use logos.lang.iter;
+use logos.mem.collections.vec;
+fn d<T: Default>(_t: &T) -> T { return T::default(); }
+fn main() -> i32 {
+    let v = vec![1i64, 2, 3];
+    let s = d(&v.iter().skip(1));
+    return s.count() as i32;
+}

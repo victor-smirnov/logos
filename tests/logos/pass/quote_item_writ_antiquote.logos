@@ -1,0 +1,46 @@
+// ADR 0059 R2: value antiquotes in Writ VALUE positions of a quote — `#v` and
+// `#(e)` inside `@{ … }`. A &str splices as WRIT_STR (the empty string is a
+// value), an integer as WRIT_INT (Writ ints carry no width: 16u32 is 16), a bool
+// as WRIT_BOOL, a TypeH under `<type:…>` as the type's tree. A spliced literal is
+// the literal written by hand: both land in ONE family, so the instance's type
+// identity is equal. deem's form `@{"entries": #nm}` is the second family.
+// By hand: spliced_uid() == hand (else 2), entries_uid() == hand_e (else 3), a
+// different `n` is another family (else 4); exit 0.
+package quote_writ_antiquote;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.wstatic;
+
+pub struct Foo<const CFG: WritStatic> { pub x: i32, }
+pub struct Bar {}
+
+#[metaprog_handler("wq")]
+fn wq_hook(t: u32) -> () {
+    let home: &str = "";
+    let n: u32 = 16u32;
+    let b: bool = true;
+    let ty: TypeH = type_named("i64", t);
+    let tu: TypeH = type_named("Bar", t);
+    let nm: &str = "pk";
+    let blob: QuoteItemBlob = quote_item! {
+        fn spliced_uid() -> u128 { unsafe {
+            return type_of::<Foo<@{"home": #home, "n": #n, "f": #(b), "t": <type:#ty>, "u": <type:#tu>}>>().uid();
+        } }
+        fn entries_uid() -> u128 { unsafe { return type_of::<Foo<@{"entries": #nm}>>().uid(); } }
+    };
+    unsafe { logos_emit_item_blob_subst(&blob); }
+    return;
+}
+
+#[wq]
+pub struct S {}
+
+fn main() -> i32 { unsafe {
+    let hand: u128 = type_of::<Foo<@{"home": "", "n": 0x10, "f": true, "t": <type:i64>, "u": <type:Bar>}>>().uid();
+    let hand_e: u128 = type_of::<Foo<@{"entries": "pk"}>>().uid();
+    let other: u128 = type_of::<Foo<@{"home": "", "n": 17, "f": true, "t": <type:i64>, "u": <type:Bar>}>>().uid();
+    if hand == 0u128 { return 1; }
+    if spliced_uid() != hand { return 2; }
+    if entries_uid() != hand_e { return 3; }
+    if spliced_uid() == other { return 4; }
+    return 0;
+} }

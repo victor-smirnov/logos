@@ -1,0 +1,84 @@
+// A closure capturing a body local whose region is INFERRED (`let q: &dyn Tr = s;`, `let w: W = ..`) coerces to
+// `Box<dyn Fn() + 'a>` / `Box<dyn Fn()>` when the local's borrow reaches the bound (squeue
+// closure_body_dyn_local_object_lifetime_refused, closed): sema leaves an inferred region to the borrow checker,
+// which relates it to the object's bound where the boxed closure flows. Each cell is a rustc-checked program.
+// rustc 1.98.1 --edition 2021 twin: the same stdout, exit 0.
+package objlt_closure_capture_admit;
+use logos.std.fmt; use logos.mem.boxed;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+struct S<T: ?Sized> { a: i64, t: T }
+// a1_local_dyn_ref_plus_a (rustc exit 23)
+fn mkc_0<'a>(s: &'a D) -> Box<dyn Fn() -> i64 + 'a> { let q: &dyn Tr = s; return Box::new(move || -> i64 { return q.get(); }); }
+fn cell_0() -> i32 { let d = D { k: 23 }; let c = mkc_0(&d); return c() as i32; }
+// a2_local_dst_ref_plus_a (rustc exit 24)
+fn mkc_1<'a>(s: &'a S<D>) -> Box<dyn Fn() -> i64 + 'a> { let q: &S<dyn Tr> = s; return Box::new(move || -> i64 { return q.t.get() + q.a; }); }
+fn cell_1() -> i32 { let d = S { a: 4, t: D { k: 20 } }; let c = mkc_1(&d); return c() as i32; }
+// a3_local_plain_ref_plus_a (rustc exit 25)
+fn mkc_2<'a>(s: &'a D) -> Box<dyn Fn() -> i64 + 'a> { let q: &D = s; return Box::new(move || -> i64 { return q.get(); }); }
+fn cell_2() -> i32 { let d = D { k: 25 }; let c = mkc_2(&d); return c() as i32; }
+// a7_local_let_box_dyn_static_of_local (rustc exit 7)
+fn cell_3() -> i32 { let l = D { k: 7 }; let q: &dyn Tr = &l; let c: Box<dyn Fn() -> i64> = Box::new(move || -> i64 { return q.get(); }); return c() as i32; }
+// a8_local_let_box_dyn_elided_plus (rustc exit 8)
+fn cell_4() -> i32 { let l = D { k: 8 }; let q: &dyn Tr = &l; let c: Box<dyn Fn() -> i64 + '_> = Box::new(move || -> i64 { return q.get(); }); return c() as i32; }
+// a9_local_ref_dyn_fn_of_local (rustc exit 9)
+fn cell_5() -> i32 { let l = D { k: 9 }; let q: &dyn Tr = &l; let f = move || -> i64 { return q.get(); }; let c: &dyn Fn() -> i64 = &f; return c() as i32; }
+// a10_local_dyn_ref_static_src_into_static (rustc exit 10)
+static G_6: D = D { k: 10 };
+fn mkc_6() -> Box<dyn Fn() -> i64> { let q: &dyn Tr = &G_6; return Box::new(move || -> i64 { return q.get(); }); }
+fn cell_6() -> i32 { let c = mkc_6(); return c() as i32; }
+// a11_param_dyn_ref_plus_a (rustc exit 11)
+fn mkc_7<'a>(q: &'a dyn Tr) -> Box<dyn Fn() -> i64 + 'a> { return Box::new(move || -> i64 { return q.get(); }); }
+fn cell_7() -> i32 { let d = D { k: 11 }; let c = mkc_7(&d); return c() as i32; }
+// a12_local_dyn_ref_two_level_plus_a (rustc exit 12)
+fn mkc_8<'a>(s: &'a D) -> Box<dyn Fn() -> i64 + 'a> { let q: &dyn Tr = s; let q2: &dyn Tr = q; return Box::new(move || -> i64 { return q2.get(); }); }
+fn cell_8() -> i32 { let d = D { k: 12 }; let c = mkc_8(&d); return c() as i32; }
+// a14_local_slice_ref_plus_a (rustc exit 14)
+fn mkc_9<'a>(s: &'a [i64]) -> Box<dyn Fn() -> i64 + 'a> { let q: &[i64] = s; return Box::new(move || -> i64 { return q[1]; }); }
+fn cell_9() -> i32 { let a: [i64; 2] = [1, 14]; let c = mkc_9(&a); return c() as i32; }
+// a16_elided_param_plus_anon (rustc exit 16)
+fn mkc_10(s: &D) -> Box<dyn Fn() -> i64 + '_> { return Box::new(move || -> i64 { return s.k; }); }
+fn cell_10() -> i32 { let d = D { k: 16 }; let c = mkc_10(&d); return c() as i32; }
+// a18_local_struct_of_param_plus_a (rustc exit 18)
+struct W_11<'a> { r: &'a i64 }
+fn mkc_11<'a>(s: &'a i64) -> Box<dyn Fn() -> i64 + 'a> { let w = W_11 { r: s }; return Box::new(move || -> i64 { return *w.r; }); }
+fn cell_11() -> i32 { let x: i64 = 18; let c = mkc_11(&x); return c() as i32; }
+// a22_local_dyn_of_param_a_into_plus_b_bounded (rustc exit 22)
+fn mkc_12<'a: 'b, 'b>(s: &'a D, t: &'b D) -> Box<dyn Fn() -> i64 + 'b> { let q: &dyn Tr = s; return Box::new(move || -> i64 { return q.get() + t.k; }); }
+fn cell_12() -> i32 { let d = D { k: 11 }; let c = mkc_12(&d, &d); return c() as i32; }
+// a23_local_mut_dyn_ref_plus_a (rustc exit 23)
+fn mkc_13<'a>(s: &'a mut D) -> Box<dyn FnMut() -> i64 + 'a> { let q: &mut D = s; return Box::new(move || -> i64 { q.k += 1; return q.k; }); }
+fn cell_13() -> i32 { let mut d = D { k: 22 }; let mut c = mkc_13(&mut d); return c() as i32; }
+// a25_local_dyn_store_in_vec_plus_a (rustc exit 25)
+fn keep_14<'a>(v: &mut Vec<Box<dyn Fn() -> i64 + 'a>>, s: &'a D) { let q: &dyn Tr = s; v.push(Box::new(move || -> i64 { return q.get(); })); }
+fn cell_14() -> i32 { let d = D { k: 25 }; let mut v: Vec<Box<dyn Fn() -> i64>> = Vec::new(); keep_14(&mut v, &d); return v[0]() as i32; }
+// a26_local_struct_annot_elided_plus_a (rustc exit 26)
+struct W_15<'a> { r: &'a i64 }
+fn mkc_15<'a>(s: &'a i64) -> Box<dyn Fn() -> i64 + 'a> { let w: W_15 = W_15 { r: s }; return Box::new(move || -> i64 { return *w.r; }); }
+fn cell_15() -> i32 { let x: i64 = 26; let c = mkc_15(&x); return c() as i32; }
+// a30_local_dyn_of_param_into_plus_a_box_dyn_tr (rustc exit 30)
+struct W_16<'b> { r: &'b i64 }
+impl<'b> Tr for W_16<'b> { fn get(&self) -> i64 { return *self.r; } }
+fn mk_16<'a>(r: &'a i64) -> Box<dyn Tr + 'a> { let w: W_16 = W_16 { r: r }; return Box::new(w); }
+fn cell_16() -> i32 { let x: i64 = 30; let b = mk_16(&x); return b.get() as i32; }
+fn main() -> i32 {
+    println!("{}", cell_0());
+    println!("{}", cell_1());
+    println!("{}", cell_2());
+    println!("{}", cell_3());
+    println!("{}", cell_4());
+    println!("{}", cell_5());
+    println!("{}", cell_6());
+    println!("{}", cell_7());
+    println!("{}", cell_8());
+    println!("{}", cell_9());
+    println!("{}", cell_10());
+    println!("{}", cell_11());
+    println!("{}", cell_12());
+    println!("{}", cell_13());
+    println!("{}", cell_14());
+    println!("{}", cell_15());
+    println!("{}", cell_16());
+    return 0;
+}

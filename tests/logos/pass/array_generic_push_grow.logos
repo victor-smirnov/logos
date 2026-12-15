@@ -1,12 +1,12 @@
 // Typed-array growth past capacity (successor of the legacy push_grow test):
 // the writ WArray<T> grows its element buffer in the never-move arena;
 // old elements survive the re-buffer (copy, not move).
-package array_generic_push_grow;
+package array_generic_push_grow; use logos.lang.ops;
 use logos.lang.writ.container;
 use logos.lang.writ.array;
 use logos.lang.rc;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let rc: Rc<Writ> = writ_rc(16384);
     let h: &Writ = rc.deref();
     let arr: &mut WArray<i64> = h.tarray::<i64>(2);   // tiny cap: forces grows
@@ -22,4 +22,4 @@ unsafe fn main() -> i32 {
     if arr.get(15) != 15i64 { return 4; }
     if arr.get(29) != 29i64 { return 5; }
     return (arr.get(10) + arr.get(20) + arr.get(29) + 1i64) as i32;   // 10+20+29+1 = 60
-}
+} }

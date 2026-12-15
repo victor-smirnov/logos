@@ -76,7 +76,7 @@ fn main() -> i32 {
     match parse("[]") {
         Result::Ok(j) => {
             match j {
-                Json::Array(a) => { if a.length() != 0 as i64 { return 30; } }
+                Json::Array(a) => { if a.length() != 0 { return 30; } }
                 _              => { return 31; }
             }
         }
@@ -86,7 +86,7 @@ fn main() -> i32 {
     match parse("[1, \"two\", null, true]") {
         Result::Ok(j) => {
             match j {
-                Json::Array(a) => { if a.length() != 4 as i64 { return 40; } }
+                Json::Array(a) => { if a.length() != 4 { return 40; } }
                 _              => { return 41; }
             }
         }
@@ -96,7 +96,7 @@ fn main() -> i32 {
     match parse("{}") {
         Result::Ok(j) => {
             match j {
-                Json::Object(o) => { if o.length() != 0 as i64 { return 50; } }
+                Json::Object(o) => { if o.length() != 0 { return 50; } }
                 _               => { return 51; }
             }
         }
@@ -107,7 +107,7 @@ fn main() -> i32 {
         Result::Ok(j) => {
             match j {
                 Json::Object(o) => {
-                    if o.length() != 2 as i64 { return 60; }
+                    if o.length() != 2 { return 60; }
                     let i_a: i64 = json_field_index(&o, "a");
                     let i_b: i64 = json_field_index(&o, "b");
                     let i_z: i64 = json_field_index(&o, "z");

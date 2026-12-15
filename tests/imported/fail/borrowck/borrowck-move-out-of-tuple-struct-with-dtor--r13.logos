@@ -56,5 +56,5 @@ fn main() -> i32 {
     let s = S { f: Inner { a: String::from("x") } };
     let S { f: inner } = s;
     let x = inner.a.len();
-    unsafe { return (DROPS * 10i64 + x) as i32; }
+    unsafe { return (DROPS * 10i64 + x as i64) as i32; }
 }

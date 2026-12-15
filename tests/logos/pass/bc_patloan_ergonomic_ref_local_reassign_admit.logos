@@ -20,7 +20,7 @@ extern fn printf(fmt: *const u8, ...) -> i32;
 fn pr(fmt: &str, v: i64) { unsafe { printf(fmt.as_ptr(), v); } }
 enum List { Cons(i64, Box<List>), Nil }
 fn main() -> i32 {
-    let lst: List = List::Cons(1i64, box_new(List::Cons(2i64, box_new(List::Nil))));
+    let lst: List = List::Cons(1i64, Box::new(List::Cons(2i64, Box::new(List::Nil))));
     let mut sum: i64 = 0i64;
     let mut cur: &List = &lst;
     loop {

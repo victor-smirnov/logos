@@ -63,12 +63,12 @@ fn b_out<F: FnOnce() -> ()>(b: B<F>) -> F {
 
 static mut FIRED: i64 = 0i64;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // THE DEFECT ARM — SIGSEGVs at `f()` today.
     FIRED = 0i64;
     {
-        let a: A<||->()> = a_new::<||->()>(|| { unsafe { FIRED = FIRED + 1i64; } });
-        let f: ||->() = a_out::<||->()>(a);
+        let a = a_new(|| { unsafe { FIRED = FIRED + 1i64; } });
+        let f = a_out(a);
         printf("arm: before call, firings (want 0): %ld\n".as_ptr(), FIRED);
         f();
     }
@@ -78,12 +78,12 @@ unsafe fn main() -> i32 {
     // THE ONE-TOKEN CONTROL — correct today.
     FIRED = 0i64;
     {
-        let b: B<||->()> = b_new::<||->()>(|| { unsafe { FIRED = FIRED + 1i64; } });
-        let f: ||->() = b_out::<||->()>(b);
+        let b = b_new(|| { unsafe { FIRED = FIRED + 1i64; } });
+        let f = b_out(b);
         f();
     }
     printf("control: after call, firings (want 1): %ld\n".as_ptr(), FIRED);
     if FIRED != 1i64 { return 2i32; }
 
     return 0i32;
-}
+} }

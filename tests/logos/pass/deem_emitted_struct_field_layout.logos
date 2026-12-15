@@ -76,10 +76,10 @@ pub deem scan_all(m: &<typeof(Bed) as CtrFamily>::Handle) {
 
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let snap: Arc<dyn Snapshot> = store_fork_arc(&mut store);
-    let mut c = create_ctr::<typeof(Bed)>(&snap, 1u64);
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut c = create_ctr::<typeof(Bed)>(&snap, 1u64).unwrap();
     let mut i: u64 = 0u64;
-    while i < N { c.insert(i * 3u64, i * 10u64); i = i + 1u64; }
+    while i < N { c.insert(i * 3u64, i * 10u64).unwrap(); i = i + 1u64; }
 
     // ORACLE independent of the query plane: the container's own cursor.
     let mut rows_o: u64 = 0u64;
@@ -101,11 +101,11 @@ fn main() -> i32 {
     if a.len() as u64 != rows_o { return 3i32; }
     let mut ksum_a: u64 = 0u64;
     let mut vsum_a: u64 = 0u64;
-    let mut j: i64 = 0i64;
+    let mut j: usize = 0;
     while j < a.len() {
         ksum_a = ksum_a + a.get(j).0;
         vsum_a = vsum_a + a.get(j).1;
-        j = j + 1i64;
+        j = j + 1;
     }
     if ksum_a != ksum_o || vsum_a != vsum_o { return 4i32; }
     return 0i32;

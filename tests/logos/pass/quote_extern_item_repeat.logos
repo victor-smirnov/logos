@@ -1,0 +1,15 @@
+// quote_extern_item_repeat — closed squeue quote_extern_item_repeat_refused (tier 3, refuses): the `#(...)*` group was a syntax error at this item-list position; Rust's quote! repeats it. Fixed by a group rule at the position and `name_slot` (IDENT or `#name`, spread into the item's map). Expected exit 3, rustc's (the original row's oracle).
+// SOUNDNESS QUEUE row quote_extern_item_repeat_refused (tier 3, `refuses`). A quote_item! repetition over extern-block items, `extern "C" { #( fn #f(x: i64) -> i64; )* }`, is a syntax error: an extern block has neither a name antiquote nor a group rule. Rust's quote! repeats any token run there.
+// Rust (quote! semantics): emits `extern "C" { fn labs(x: i64) -> i64; }`; exit 3.
+// Found by the quote group sequence audit (every item-list position). Rowed with reason 3, its own cost: a `#name` form of extern_block_item before a group rule means anything.
+package quote_extern_item_repeat;
+use logos.std.compiler.metaprog;
+use logos.mem.collections.vec;
+fn gen() -> QuoteItemBlob {
+    let mut f: Vec<Ident> = Vec::<Ident>::new(); f.push(Ident::new("labs"));
+    return quote_item! {
+        extern "C" { #( fn #f(x: i64) -> i64; )* }
+    };
+}
+metacall gen();
+fn main() -> i32 { return unsafe { labs(-3i64) } as i32; }

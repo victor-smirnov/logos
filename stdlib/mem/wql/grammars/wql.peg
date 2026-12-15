@@ -55,7 +55,7 @@
 // `SExpr` root handle wired into the plan node's `WRef<SExpr>` edge. Imported as
 // `el`; each `<- el::expr` rule lowers to a cross-grammar embed call: scan the raw
 // sub-range up to the next STRUCTURAL STOP and hand it to
-// `logos.std.wql.el_parser::parse_expr(sub, doc)` into the SHARED arena.
+// `logos.mem.writ.el_parser::parse_expr(sub, doc)` into the SHARED arena.
 //
 // A WQL clause body does NOT end at a `}}`-style tag close (as Trama's does) — it
 // ends at the next structural KEYWORD (rel/where/select/join/anti/group/by/
@@ -105,7 +105,7 @@
 %export { program rel_list }
 
 // ── CROSS-GRAMMAR EL EMBEDDING ─────────────────────────────────────────────
-%import "logos.std.wql.el_parser" as el
+%import "logos.mem.writ.el_parser" as el
 
 // ── SCHEMA-EMISSION binding ────────────────────────────────────────────────
 // The RQuery plan schemas live in `plan`; their `WRef<SExpr>` edge fields
@@ -132,7 +132,7 @@
 //   limit_n         — `INTEGER?` capture, token-text decoded to i64 (0 if absent)
 %schema {
     use:      "logos.std.wql.plan"
-    use:      "logos.std.wql.ir"
+    use:      "logos.mem.writ.el_ir"
     arena:    external
     ref_wrap: "WRef"
 
@@ -198,7 +198,12 @@
     // cap covers the SOURCE-ORIGIN fields the COMPILER stamps after parsing
     // (src_file/src_line/segs — ADR 0024 S0). A TinyObjectMap's capacity is
     // fixed at construction, so the parser must size for writes it never makes.
-    RQProgram     : code(0x0012_0000_0000_0019) cap(6) { rels: "ref RQRelArr" = 0, entry: "ref RQuery" = 1 }
+    RQProgram     : code(0x0012_0000_0000_0019) cap(7) { rels: "ref RQRelArr" = 0, entry: "ref RQuery" = 1, dml: "ref RQDml" = 6 }
+    // A DML statement (ADR 0020 §4.3): kind 1 insert, 2 delete, 3 update.
+    RQDml         : code(0x0012_0000_0000_0023) cap(7) { kind: "i32" = 0, target: "str" = 1, var_name: "str" = 2,
+               query: "ref RQuery" = 3, has_where: "bool" = 4, where_pred: "ref SExpr" = 5, sets: "ref RQSetArr" = 6 }
+    RQSet         : code(0x0012_0000_0000_0024) cap(2) { col: "str" = 0, expr: "ref SExpr" = 1 }
+    RQSetArr      : code(0x0012_0000_0000_0025) cap(2) { count: "i32" = 0, items: "list set_item" = 1 }
     RQRel         : code(0x0012_0000_0000_0016) cap(5) { name: "str" = 0, cols: "ref RQRelColArr" = 1, bodies: "ref RQBodyArr" = 2, eqrel: "bool" = 3, sub: "ref RQSubsume" = 4 }
     // `subsume a by b where P;` — the rel's dominance clause (Soufflé's subsumptive clause)
     RQSubsume     : code(0x0012_0000_0000_0022) cap(3) { a: "str" = 0, b: "str" = 1, pred: "ref SExpr" = 2 }
@@ -238,6 +243,12 @@
     KW_ORDER     = "order"
     KW_DESC      = "desc"
     KW_LIMIT     = "limit"
+    KW_INSERT    = "insert"
+    KW_INTO      = "into"
+    KW_UPSERT    = "upsert"
+    KW_DELETE    = "delete"
+    KW_UPDATE    = "update"
+    KW_SET       = "set"
 
     // Punctuation.
     COLON    = ":"
@@ -270,10 +281,31 @@
     // query → the RQProgram envelope. Alt 1 requires ≥ 1 rel block; alt 2 is
     // the rel-less form (rels edge stays NULL — `has_rels` on the schema).
     //   $1=rel_list $2=query        |        $1=query
-    program <- rel_list query
+    program <- rel_list dml_stmt
+               => { CODE: "RQProgram", rels: $1, dml: $2 }
+             / dml_stmt
+               => { CODE: "RQProgram", dml: $1 }
+             / rel_list query
                => { CODE: "RQProgram", rels: $1, entry: $2 }
              / query
                => { CODE: "RQProgram", entry: $1 }
+
+    // ── DML (ADR 0020 §4.3) — a statement over a pure query, the program's
+    // last item only: never a rel body. The handler lowers it to a query and
+    // a write of the query's rows into the `&mut` target.
+    //   insert into T Q                    $3=IDENT(target) $4=query
+    //   delete from T v [where P]          $3=IDENT(target) $4=IDENT(var) $5=where_opt?
+    //   update T v set c = E, … [where P]  $2=IDENT(target) $3=IDENT(var) $5=set_list $6=where_opt?
+    dml_stmt <- KW_INSERT KW_INTO IDENT query
+                => { CODE: "RQDml", kind: 1, target: $3, query: $4 }
+              / KW_UPSERT KW_INTO IDENT query
+                => { CODE: "RQDml", kind: 4, target: $3, query: $4 }
+              / KW_DELETE KW_FROM IDENT IDENT where_clause?
+                => { CODE: "RQDml", kind: 2, target: $3, var_name: $4, has_where: $5, where_pred: $5 }
+              / KW_UPDATE IDENT IDENT KW_SET set_list where_clause?
+                => { CODE: "RQDml", kind: 3, target: $2, var_name: $3, sets: $5, has_where: $6, where_pred: $6 }
+    set_list <- set_item ( COMMA set_item )* => { CODE: "RQSetArr", items: $... }
+    set_item <- IDENT EQ set_body => { CODE: "RQSet", col: $1, expr: $3 }
 
     // ── rel blocks (slice B: named derived relations, NON-recursive) ──────
     // `rel NAME ( col: ty, … ) { body; body; … }` — each body is a full query
@@ -497,7 +529,7 @@
     // REJECTS a bind-less last step). Steps never start with IDENT, so the
     // optional binder is unambiguous without lookahead. Lowered to a join
     // chain over the native edge relation in lower.logos.
-    gstep <- DOT IDENT IDENT?
+    gstep <- DOT field_name IDENT?
              => { CODE: "RQGStep", is_key: true, key: $2, binder: $3, has_binder: $3 }
            / LBRACK STAR RBRACK IDENT?
              => { CODE: "RQGStep", is_elem: true, binder: $4, has_binder: $4 }
@@ -559,7 +591,12 @@
     on_clause <- KW_ON on_body
 
     // One `.field` path segment / the ≥1 segment list (RQPathSegArr fan-out).
-    path_seg  <- DOT IDENT => { CODE: "RQPathSeg", name: $2 }
+    path_seg  <- DOT field_name => { CODE: "RQPathSeg", name: $2 }
+    // A FIELD NAME after `.` may be any word, clause keywords included
+    // (`.left`, `.order`): deem's clause words are CONTEXTUAL keywords, like
+    // Rust's `union`/`default` — a Logos struct may name a field `left`, and
+    // after DOT only a field is meant. A token alias, so it captures the text.
+    field_name <- IDENT / KW_REL / KW_EQREL / KW_SUBSUME / KW_FROM / KW_WHERE / KW_SELECT / KW_ANTI / KW_LEFT / KW_FULL / KW_JOIN / KW_ON / KW_GROUP / KW_BY / KW_AGGREGATE / KW_HAVING / KW_DISTINCT / KW_FIRST / KW_FIND / KW_ORDER / KW_DESC / KW_LIMIT / KW_INSERT / KW_INTO / KW_UPSERT / KW_DELETE / KW_UPDATE / KW_SET
     path_segs <- path_seg path_seg* => { CODE: "RQPathSegArr", segs: $... }
 
     // The step list (≥ 1) → RQJoinStepArr fan-out (the agg_list pattern; every
@@ -592,6 +629,7 @@
     having_body <- el::expr
     order_body  <- el::expr
     find_body   <- el::expr
+    set_body    <- el::expr
 
     // aggregate list → RQAggArr fan-out.
     agg_list   <- agg_item ( COMMA agg_item )* => { CODE: "RQAggArr", aggs: $... }

@@ -1,0 +1,22 @@
+// ADR 0059 has_trait_args: a wrong number of trait arguments is a loud error,
+// never a wildcard (an omitted argument does not mean "any").
+package metaprog_typeh_has_trait_args_arity_fail;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.anyval;
+use logos.lang.str;
+
+pub trait Tr<A> {}
+pub struct X { pub a: i64 }
+impl Tr<i64> for X {}
+
+#[metaprog_handler("q")]
+fn q_hook(target_offset: u32) -> () {
+    let at: u32 = target_scope();
+    if type_named("X", at).has_trait_args("Tr", &[]) { return; }
+    return;
+}
+
+#[q]
+pub struct Anchor { pub a: i64 }
+
+fn main() -> i32 { return 0; }

@@ -18,11 +18,11 @@ pub trait Eq: PartialEq {}
 /// Defines partial equality via `eq`, with `ne` derived by default.
 /// Unlike `Eq`, does not require totality — implemented for floats where NaN != NaN.
 #[lang = "partial_eq"]
-pub trait PartialEq {
+pub trait PartialEq<Rhs: ?Sized = Self> {
     /// Returns `true` if `self` and `other` are equal.
-    fn eq(&self, other: &Self) -> bool;
+    fn eq(&self, other: &Rhs) -> bool;
     /// Returns `true` if `self` and `other` are not equal; the default derives it from `eq`.
-    fn ne(&self, other: &Self) -> bool { return !self.eq(other); }
+    fn ne(&self, other: &Rhs) -> bool { return !self.eq(other); }
 }
 /// Partial ordering (Rust's `core::cmp::PartialOrd`): `partial_cmp` answers `None` for an
 /// incomparable pair (a NaN), and every ordered comparison of such a pair is `false`.
@@ -45,11 +45,11 @@ pub trait PartialOrd: PartialEq {
 // `*self == *other` returns false when either side is NaN. These
 // can't impl Eq (no total order on NaN) but PartialEq is enough for
 // the common `assert_eq!(a, b)` driver pattern.
-impl PartialEq for f32 { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
-impl PartialEq for f64 { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for f32 { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for f64 { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 // IEEE order: a NaN on either side is incomparable.
 impl PartialOrd for f32 {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+    #[inline] fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         if *self < *other { return Option::Some(Ordering::Less); }
         if *self > *other { return Option::Some(Ordering::Greater); }
         if *self == *other { return Option::Some(Ordering::Equal); }
@@ -57,7 +57,7 @@ impl PartialOrd for f32 {
     }
 }
 impl PartialOrd for f64 {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+    #[inline] fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         if *self < *other { return Option::Some(Ordering::Less); }
         if *self > *other { return Option::Some(Ordering::Greater); }
         if *self == *other { return Option::Some(Ordering::Equal); }
@@ -65,27 +65,30 @@ impl PartialOrd for f64 {
     }
 }
 
-impl PartialEq for i32 { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for i32 { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for i32 {}
-impl PartialEq for i64 { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for i64 { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for i64 {}
-impl PartialEq for u32 { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for u32 { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for u32 {}
-impl PartialEq for u64 { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for u64 { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for u64 {}
-impl PartialEq for u8 { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for u8 { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for u8 {}
-impl PartialEq for i8 { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for i8 { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for i8 {}
-impl PartialEq for u16 { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for u16 { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for u16 {}
-impl PartialEq for i16 { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for i16 { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for i16 {}
-impl PartialEq for bool { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for bool { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for bool {}
-impl PartialEq for usize { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+// `()` has one value: every two units are equal (Rust `impl PartialEq for ()`).
+impl PartialEq for () { #[inline] fn eq(&self, _other: &Self) -> bool { return true; } }
+impl Eq for () {}
+impl PartialEq for usize { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for usize {}
-impl PartialEq for isize { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for isize { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for isize {}
 // THE 128-BIT AND PACKED WIDTHS. These were held out by a comment claiming that
 // `impl Eq for u128 { *self == *other }` SEGFAULTS AT THE CALL. It does not, and
@@ -95,19 +98,19 @@ impl Eq for isize {}
 // true and exits 0. The exercise is `wql_el_cmp_measured` — it calls `eqv::<K>`,
 // a generic that can only reach the value through the trait method, on every
 // lattice type including these six, and it is where a real one would surface.
-impl PartialEq for u128 { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for u128 { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for u128 {}
-impl PartialEq for i128 { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for i128 { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for i128 {}
-impl PartialEq for u56 { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for u56 { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for u56 {}
-impl PartialEq for i56 { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for i56 { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for i56 {}
-impl PartialEq for u24 { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for u24 { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for u24 {}
-impl PartialEq for i24 { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for i24 { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for i24 {}
-impl PartialEq for char { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for char { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for char {}
 impl PartialEq for str {
     fn eq(&self, other: &Self) -> bool {
@@ -121,25 +124,25 @@ impl Eq for str {}
 // By-reference Eq, Rust's `impl<A: ?Sized + PartialEq<B>, B: ?Sized> PartialEq<&B> for &A`:
 // a reference compares as its referent does (`&str`, the elements of a by-ref
 // iterator), as `Ord for &T` and `Debug for &T` already do.
-impl<T: PartialEq> PartialEq for &T {
-    fn eq(&self, other: &&T) -> bool { return (**self).eq(*other); }
+impl<'b, A: PartialEq<B> + ?Sized, B: ?Sized> PartialEq<&'b B> for &A {
+    fn eq(&self, other: &&'b B) -> bool { return (**self).eq(*other); }
 }
-impl<T: Eq> Eq for &T {}
-impl<T: PartialEq> PartialEq for &mut T {
-    fn eq(&self, other: &&mut T) -> bool { return (**self).eq(&**other); }
+impl<T: Eq + ?Sized> Eq for &T {}
+impl<'b, A: PartialEq<B> + ?Sized, B: ?Sized> PartialEq<&'b mut B> for &mut A {
+    fn eq(&self, other: &&'b mut B) -> bool { return (**self).eq(&**other); }
 }
-impl<T: Eq> Eq for &mut T {}
+impl<T: Eq + ?Sized> Eq for &mut T {}
 
 // Raw pointers compare by ADDRESS (Rust: `impl<T: ?Sized> PartialEq for *const T`
 // / `*mut T`) — the pointee is never read.
-impl<T> PartialEq for *const T {
+impl<T: ?Sized> PartialEq for *const T {
     fn eq(&self, other: &Self) -> bool { return (*self as usize) == (*other as usize); }
 }
-impl<T> Eq for *const T {}
-impl<T> PartialEq for *mut T {
+impl<T: ?Sized> Eq for *const T {}
+impl<T: ?Sized> PartialEq for *mut T {
     fn eq(&self, other: &Self) -> bool { return (*self as usize) == (*other as usize); }
 }
-impl<T> Eq for *mut T {}
+impl<T: ?Sized> Eq for *mut T {}
 
 // Tuple Eq — single variadic-arity impl covering any tuple shape.
 // Replaces the per-arity hand-rolled impls (2/3/4) that lived here
@@ -173,13 +176,73 @@ impl<T: PartialEq, const N: usize> PartialEq for [T; N] {
 }
 impl<T: Eq, const N: usize> Eq for [T; N] {}
 
+// Rust's `impl<T: PartialEq> PartialEq for [T]`: `[T]` meets a `PartialEq` bound (`fn same<T:
+// PartialEq + ?Sized>(a: &T, b: &T)` at `T = [i64]`), comparing as `slice_eq` does.
+impl<T: PartialEq> PartialEq for [T] {
+    fn eq(&self, other: &Self) -> bool { return slice_eq(self, other); }
+}
+impl<T: Eq> Eq for [T] {}
+
+/// `a[i] == b[i]` for every `i` of two equally long slices of possibly different element types (Rust's
+/// `[T]: PartialEq<[U; N]>`, `Vec<T>: PartialEq<&[U]>`, … all compare through `T: PartialEq<U>`).
+pub fn slice_eq_by<T: PartialEq<U>, U>(a: &[T], b: &[U]) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut i: usize = 0;
+    while i < a.len() {
+        if !a[i].eq(&b[i]) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+// A slice against an array (Rust's `impl<T: PartialEq<U>, U, const N: usize> PartialEq<[U; N]> for [T]`;
+// Logos keys an impl for `&[T]` as the one for `[T]`, so Rust's `&[T]` form is this impl too, and
+// `&[T] == &[U; N]` is the by-reference blanket's, through it).
+impl<T: PartialEq<U>, U, const N: usize> PartialEq<[U; N]> for [T] {
+    fn eq(&self, other: &[U; N]) -> bool { let o: &[U] = other; return slice_eq_by(self, o); }
+}
+
 /// Element-wise equality of two slices (Rust's `impl PartialEq for [T]`): equal
 /// lengths and `a[i] == b[i]` for every `i`. The lowering of `==` / `!=` over
 /// slices whose elements are not primitives.
 pub fn slice_eq<T: PartialEq>(a: &[T], b: &[T]) -> bool {
-    let n: i64 = a.len() as i64;
-    if n != b.len() as i64 { return false; }
-    unsafe { return slice_eq_raw::<T>(a.as_ptr() as *const T, b.as_ptr() as *const T, n); }
+    if a.len() != b.len() { return false; }
+    return a.spec_eq_(b);
+}
+
+/// Equality is equality of the bytes (Rust's `BytewiseEq`): integers, `bool`, `char`. Not the
+/// floats (`NaN != NaN`, `0.0 == -0.0`), not a type with padding.
+trait BytewiseEq: PartialEq {}
+impl BytewiseEq for u8 {}
+impl BytewiseEq for u16 {}
+impl BytewiseEq for u32 {}
+impl BytewiseEq for u64 {}
+impl BytewiseEq for u128 {}
+impl BytewiseEq for usize {}
+impl BytewiseEq for i8 {}
+impl BytewiseEq for i16 {}
+impl BytewiseEq for i32 {}
+impl BytewiseEq for i64 {}
+impl BytewiseEq for i128 {}
+impl BytewiseEq for isize {}
+impl BytewiseEq for bool {}
+impl BytewiseEq for char {}
+
+// Rust's `SlicePartialEq`: two equally long slices compare element by element, or, for a
+// `BytewiseEq` element, as one `memcmp` (ADR 0061).
+trait SliceEqSpec<T> {
+    fn spec_eq_(&self, other: &[T]) -> bool;
+}
+impl<T: PartialEq> SliceEqSpec<T> for [T] {
+    default fn spec_eq_(&self, other: &[T]) -> bool {
+        unsafe { return slice_eq_raw::<T>(self.as_ptr() as *const T, other.as_ptr() as *const T, self.len() as i64); }
+    }
+}
+impl<T: PartialEq + BytewiseEq> SliceEqSpec<T> for [T] {
+    fn spec_eq_(&self, other: &[T]) -> bool {
+        let n: usize = self.len() * sizeof::<T>();
+        if n == 0 { return true; }
+        unsafe { return logos.lang.mem::compare_bytes(self.as_ptr() as *const u8, other.as_ptr() as *const u8, n) == 0i32; }
+    }
 }
 
 /// `n` elements at `pa` equal `n` elements at `pb`, compared through

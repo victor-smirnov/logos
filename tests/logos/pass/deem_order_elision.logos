@@ -77,23 +77,23 @@ pub deem head_three(m: &<typeof(Led) as CtrFamily>::Handle) {
 
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
-    let snap: Arc<dyn Snapshot> = store_fork_arc(&mut store);
-    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64);
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64).unwrap();
     // val = 100 - key*7 — strictly DECREASING in key, so key order and val
     // order are exact reverses of one another. An elision that fired on the
     // wrong column cannot produce a sequence that passes both blocks below.
     let mut k: u64 = 0u64;
-    while k < 8u64 { c.insert(k, 100u64 - k * 7u64); k = k + 1u64; }
+    while k < 8u64 { c.insert(k, 100u64 - k * 7u64).unwrap(); k = k + 1u64; }
 
     // ── THE ADMIT: key-ascending, every row, in order ──────────────────────
     let a: Vec<(u64, u64)> = match by_key(&c)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
-    if a.len() != 8i64 { return 2i32; }
-    let mut i: i64 = 0i64;
-    while i < 8i64 {
+    if a.len() != 8 { return 2i32; }
+    let mut i: usize = 0;
+    while i < 8 {
         if a.get(i).0 != (i as u64) { return 3i32; }
         if a.get(i).1 != 100u64 - (i as u64) * 7u64 { return 4i32; }
-        i = i + 1i64;
+        i = i + 1;
     }
 
     // ── THE REFUSE TWIN: val-ascending, i.e. key-DESCENDING ────────────────
@@ -102,20 +102,20 @@ fn main() -> i32 {
     // back key-ascending would be the sort silently deleted.
     let b: Vec<(u64, u64)> = match by_val(&c)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 5i32; } };
-    if b.len() != 8i64 { return 6i32; }
-    let mut j: i64 = 0i64;
-    while j < 8i64 {
-        if b.get(j).0 != (7i64 - j) as u64 { return 7i32; }
-        if b.get(j).1 != 100u64 - ((7i64 - j) as u64) * 7u64 { return 8i32; }
-        j = j + 1i64;
+    if b.len() != 8 { return 6i32; }
+    let mut j: usize = 0;
+    while j < 8 {
+        if b.get(j).0 != (7 - j) as u64 { return 7i32; }
+        if b.get(j).1 != 100u64 - ((7 - j) as u64) * 7u64 { return 8i32; }
+        j = j + 1;
     }
 
     // ── THE BOUNDED WALK: the first three in key order, and only three ─────
     let t: Vec<(u64, u64)> = match head_three(&c)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 9i32; } };
-    if t.len() != 3i64 { return 10i32; }
-    if t.get(0i64).0 != 0u64 || t.get(0i64).1 != 100u64 { return 11i32; }
-    if t.get(1i64).0 != 1u64 || t.get(1i64).1 != 93u64  { return 12i32; }
-    if t.get(2i64).0 != 2u64 || t.get(2i64).1 != 86u64  { return 13i32; }
+    if t.len() != 3 { return 10i32; }
+    if t.get(0).0 != 0u64 || t.get(0).1 != 100u64 { return 11i32; }
+    if t.get(1).0 != 1u64 || t.get(1).1 != 93u64  { return 12i32; }
+    if t.get(2).0 != 2u64 || t.get(2).1 != 86u64  { return 13i32; }
     return 0i32;
 }

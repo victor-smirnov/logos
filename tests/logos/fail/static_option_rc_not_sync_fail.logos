@@ -1,0 +1,9 @@
+// squeue static_non_sync_type_admitted, neighbour: a `static` of `Option<Rc<i64>>` is refused: its type is
+// not `Sync`. rustc 1.98.1 --edition 2024: E0277, cannot be shared between threads safely.
+package static_option_rc_not_sync_fail;
+use logos.std.fmt;
+use logos.lang.rc;
+static GR: Option<Rc<i64>> = Option::None;
+fn main() {
+    println!("{}", GR.is_none() as i64);
+}

@@ -1,0 +1,27 @@
+// A capture-free closure where a fn pointer is expected, in the two places it was refused:
+// - a generic enum's payload under an `Option<fn(..)>` / `Result<fn(..), _>` expectation
+//   (`Some(|x| ..)`, `Some(B::<i64>::new)`, whose value lowers through a closure): the expectation
+//   fixes the parameter and the closure coerces, as a fn item did (it was E0308, `Option<|i64| ..>`);
+// - borrowed as `&'static` (`&[|x| ..]`, `&(|x| .., 4)`): a closure literal as a fn pointer is a
+//   link-time constant, promoted (it was "cannot return reference to temporary value").
+// rustc 1.98.1 --edition 2021: prints `31 44`, exit 75.
+package closure_fnptr_payload_and_promoted_borrow;
+use logos.std.fmt;
+pub struct B<T> { v: T }
+impl<T: Copy> B<T> { fn new(v: T) -> B<T> { return B { v: v }; } }
+fn sq(x: i64) -> i64 { return x * x; }
+fn k1() -> Option<fn(i64) -> i64> { return Some(|x: i64| -> i64 { return x + 1; }); }
+fn k2() -> Option<fn(i64) -> i64> { return Some(sq); }
+fn k3() -> Option<fn(i64) -> B<i64>> { return Some(B::<i64>::new); }
+fn k4() -> Result<fn(i64) -> i64, i64> { return Ok(|x: i64| -> i64 { return x * 2; }); }
+fn t1() -> &'static [fn(i64) -> i64] { return &[|x: i64| -> i64 { return sq(x); }, |x: i64| -> i64 { return x - 1; }]; }
+fn t2() -> &'static (fn(i64) -> i64, i64) { return &(|x: i64| -> i64 { return x * 3; }, 4); }
+fn t3() -> &'static fn(i64) -> i64 { return &(|x: i64| -> i64 { return x + 10; } as fn(i64) -> i64); }
+static S: &[fn(i64) -> i64] = &[|x: i64| -> i64 { return x * 5; }];
+fn main() -> i32 {
+    let o: Option<fn(i64) -> i64> = Some(|x: i64| -> i64 { return x - 1; });
+    let a = k1().unwrap()(1) + k2().unwrap()(3) + k3().unwrap()(4).v + k4().unwrap()(5) + o.unwrap()(7);
+    let b = t1()[0](3) + t1()[1](3) + t2().0(t2().1) + t3()(1) + S[0](2);
+    println!("{} {}", a, b);
+    return (a + b) as i32;
+}

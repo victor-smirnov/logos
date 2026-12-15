@@ -12,7 +12,7 @@ Hest is the dataflow aspect of Logos: the unit of composition above the fn is th
 - Rejected neighbour: the actor model (dynamic topology, addressing as computation). Hest wants topology as structure.
 - CIRCT is an oracle for design answers (DC vs Handshake det/nondet split, latency-insensitive protocols, SSP scheduling, ESI channels), not a dependency.
 
-What exists in code: C++ HRPC (`src/hrpc/session.cpp`, `tools/hrpc_gen`, `hrpc.peg`) on the C++ reactor; Logos fibers (`stdlib/lcm/fiber/fiber.logos`), `Chan<T>` and `Latch` (`sync.logos:22,82`), `Reactor` (`stdlib/std/rt/fiber/reactor.logos:47`). Nothing else: no graph construct, no `Stream` / `Delta`, no Logos HRPC.
+What exists in code: C++ HRPC (`src/hrpc/session.cpp`, `tools/hrpc_gen`, `hrpc.peg`) on the C++ reactor; Logos fibers (`stdlib/lcm/rt/fiber/fiber.logos`), `Chan<T>` and `Latch` (`sync.logos:22,82`), `Reactor` (`stdlib/std/rt/fiber/reactor.logos:47`). Nothing else: no graph construct, no `Stream` / `Delta`, no Logos HRPC.
 
 Since ADR 0031, Deem's plan is a dataflow graph (DPlan: scans, probes, aggregates, SCC fixpoints as nested loops) and ADR 0033 makes its incremental form a DBSP circuit with explicit `Delay` and `Integrate` nodes. Two dataflow IRs would be the duplication ADR 0032 removes elsewhere.
 

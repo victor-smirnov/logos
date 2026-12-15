@@ -4,119 +4,238 @@
 // contains / starts_with / ends_with over any `Pattern`), trimming,
 // prefix/suffix stripping, split_once, and the iterator constructors
 // (chars / char_indices / bytes / lines / split / split_whitespace /
-// matches / match_indices). Byte offsets and lengths are `i64` (a blessed
-// divergence from Rust's `usize`). The allocating half (replace, repeat,
+// matches / match_indices). Byte offsets and lengths are `usize`, as Rust's.
+// The allocating half (replace, repeat,
 // to_uppercase, ...) lives in logos.mem.string, above the heap.
 
 package logos.lang.str;
 
 use logos.lang.iter;
 use logos.lang.option;
+use logos.lang.panic;
+use logos.lang.clone;
+
+/// `s[lo..hi]` (and `s[..hi]` with `lo = 0`) on a `str`: the range index of a `str` receiver (the
+/// compiler names it). Panics as Rust's: `lo > hi`, a bound past the end, or one that splits a codepoint.
+pub fn str_get_range(s: &str, lo: usize, hi: usize) -> &str {
+    if lo > hi { panic("begin <= end when slicing a str"); }
+    if hi > s.len() { panic("byte index is out of bounds of the str"); }
+    if !s.is_char_boundary(lo) || !s.is_char_boundary(hi) { panic("byte index is not a char boundary"); }
+    unsafe { return str_from_raw(s.as_ptr().add(lo), hi - lo); }
+}
+
+/// `s[lo..]` (and `s[..]` with `lo = 0`) on a `str`; panics when `lo` is past the end or splits a codepoint.
+pub fn str_get_range_from(s: &str, lo: usize) -> &str {
+    let n: usize = s.len();
+    if lo > n { panic("byte index is out of bounds of the str"); }
+    if !s.is_char_boundary(lo) { panic("byte index is not a char boundary"); }
+    unsafe { return str_from_raw(s.as_ptr().add(lo), n - lo); }
+}
+
+/// `s[lo..=hi]` (and `s[..=hi]` with `lo = 0`) on a `str`: `s[lo..hi + 1]`; panics when `hi` is `usize::MAX`.
+pub fn str_get_range_incl(s: &str, lo: usize, hi: usize) -> &str {
+    if hi == usize::MAX { panic("attempted to index str up to maximum usize"); }
+    return str_get_range(s, lo, hi + 1);
+}
+
+/// `&mut s[lo..hi]` on a `str`: `str_get_range`'s checks, the same bytes as `&mut str`.
+pub fn str_get_range_mut(s: &mut str, lo: usize, hi: usize) -> &mut str {
+    let r: &str = str_get_range(s, lo, hi);
+    unsafe { return str_from_raw_mut(r.as_ptr() as *mut u8, r.len()); }
+}
+
+/// `&mut s[lo..]`: `str_get_range_from`'s checks.
+pub fn str_get_range_from_mut(s: &mut str, lo: usize) -> &mut str {
+    let r: &str = str_get_range_from(s, lo);
+    unsafe { return str_from_raw_mut(r.as_ptr() as *mut u8, r.len()); }
+}
+
+/// `&mut s[lo..=hi]`: `str_get_range_incl`'s checks.
+pub fn str_get_range_incl_mut(s: &mut str, lo: usize, hi: usize) -> &mut str {
+    let r: &str = str_get_range_incl(s, lo, hi);
+    unsafe { return str_from_raw_mut(r.as_ptr() as *mut u8, r.len()); }
+}
 
 impl str {
+    /// Converts every ASCII letter to upper case in place (Rust's `str::make_ascii_uppercase`).
+    pub fn make_ascii_uppercase(&mut self) {
+        let p: *mut u8 = self.as_ptr() as *mut u8;
+        let mut i: usize = 0;
+        while i < self.len() {
+            unsafe { let c: u8 = *p.add(i); if c >= 97u8 && c <= 122u8 { *p.add(i) = c - 32u8; } }
+            i = i + 1;
+        }
+    }
+
+    /// Converts every ASCII letter to lower case in place (Rust's `str::make_ascii_lowercase`).
+    pub fn make_ascii_lowercase(&mut self) {
+        let p: *mut u8 = self.as_ptr() as *mut u8;
+        let mut i: usize = 0;
+        while i < self.len() {
+            unsafe { let c: u8 = *p.add(i); if c >= 65u8 && c <= 90u8 { *p.add(i) = c + 32u8; } }
+            i = i + 1;
+        }
+    }
+
     /// Returns `true` if `self` has a length of zero bytes.
-    pub fn is_empty(&self) -> bool { return (*self).len() == 0i64; }
+    #[rustc_no_implicit_autorefs]
+    pub fn is_empty(&self) -> bool { return (*self).len() == 0; }
 
     /// Returns `true` if byte offset `i` is the start of a codepoint (or `i == len`).
-    pub fn is_char_boundary(&self, i: i64) -> bool {
+    pub fn is_char_boundary(&self, i: usize) -> bool {
         let s: &str = self;
-        if i == 0i64 || i == s.len() { return true; }
-        if i < 0i64 || i > s.len() { return false; }
+        let n: usize = s.len();
+        if i == 0 || i == n { return true; }
+        if i > n { return false; }
         unsafe {
             let b: i32 = s.as_ptr()[i] as i32;
             return (b & 0xC0) != 0x80;
         }
     }
 
-    /// Byte offset of the first match of `pat`, or `None`.
-    pub fn find<P: Pattern>(&self, pat: P) -> Option<i64> {
-        let i: i64 = pat.find_in(*self, 0i64);
-        if i < 0i64 { return Option::None; }
-        return Option::Some(i);
-    }
+    // ── the pattern methods (Rust's, over `Pattern`) ──
 
-    /// Byte offset of the last match of `pat`, or `None`.
-    pub fn rfind<P: Pattern>(&self, pat: P) -> Option<i64> {
-        let i: i64 = pat.rfind_in(*self);
-        if i < 0i64 { return Option::None; }
-        return Option::Some(i);
+    /// Whether `pat` matches anywhere in `self`.
+    pub fn contains<P: Pattern>(&self, pat: P) -> bool { return pat.is_contained_in(*self); }
+    /// Whether `pat` matches at the start of `self`.
+    pub fn starts_with<P: Pattern>(&self, pat: P) -> bool { return pat.is_prefix_of(*self); }
+    /// Whether `pat` matches at the end of `self`.
+    pub fn ends_with<P: Pattern>(&self, pat: P) -> bool where for<'a> P::Searcher<'a>: ReverseSearcher<'a> {
+        return pat.is_suffix_of(*self);
     }
-
-    /// Returns `true` if `pat` matches anywhere in `self`.
-    pub fn contains<P: Pattern>(&self, pat: P) -> bool {
-        return pat.find_in(*self, 0i64) >= 0i64;
+    /// The byte offset of the first match of `pat`, or `None`.
+    pub fn find<P: Pattern>(&self, pat: P) -> Option<usize> {
+        match pat.into_searcher(*self).next_match() { Option::Some((i, _)) => { return Option::Some(i); } Option::None => { return Option::None; } }
     }
-
-    /// Returns `true` if `pat` matches at the start of `self`.
-    pub fn starts_with<P: Pattern>(&self, pat: P) -> bool {
-        return pat.prefix_len(*self) >= 0i64;
+    /// The byte offset of the last match of `pat`, or `None`.
+    pub fn rfind<P: Pattern>(&self, pat: P) -> Option<usize> where for<'a> P::Searcher<'a>: ReverseSearcher<'a> {
+        match pat.into_searcher(*self).next_match_back() { Option::Some((i, _)) => { return Option::Some(i); } Option::None => { return Option::None; } }
     }
-
-    /// Returns `true` if `pat` matches at the end of `self`.
-    pub fn ends_with<P: Pattern>(&self, pat: P) -> bool {
-        return pat.suffix_len(*self) >= 0i64;
+    /// The substrings between the matches of `pat`.
+    pub fn split<'a, P: Pattern>(self: &'a str, pat: P) -> Split<'a, P> { return Split(SplitInternal::new(self, pat, true)); }
+    /// The substrings each ending in a match of `pat` (the last one may not).
+    pub fn split_inclusive<'a, P: Pattern>(self: &'a str, pat: P) -> SplitInclusive<'a, P> {
+        return SplitInclusive(SplitInternal::new(self, pat, false));
     }
-
-    /// `self` without the prefix `pat`, or `None` if it does not start with it.
-    pub fn strip_prefix<P: Pattern>(&self, pat: P) -> Option<&str> {
-        let s: &str = self;
-        let n: i64 = pat.prefix_len(s);
-        if n < 0i64 { return Option::None; }
-        unsafe {
-            let p: *const u8 = (s.as_ptr() as i64 + n) as *const u8;
-            return Option::Some(str_from_raw(p, s.len() - n));
+    /// `split`, from the back.
+    pub fn rsplit<'a, P: Pattern>(self: &'a str, pat: P) -> RSplit<'a, P> where P::Searcher<'a>: ReverseSearcher<'a> {
+        return RSplit(SplitInternal::new(self, pat, true));
+    }
+    /// `split`, without a trailing empty substring.
+    pub fn split_terminator<'a, P: Pattern>(self: &'a str, pat: P) -> SplitTerminator<'a, P> {
+        return SplitTerminator(SplitInternal::new(self, pat, false));
+    }
+    /// `split_terminator`, from the back.
+    pub fn rsplit_terminator<'a, P: Pattern>(self: &'a str, pat: P) -> RSplitTerminator<'a, P>
+        where P::Searcher<'a>: ReverseSearcher<'a> {
+        return RSplitTerminator(SplitInternal::new(self, pat, false));
+    }
+    /// At most `n` substrings between the matches of `pat`; the last is the rest of the string.
+    pub fn splitn<'a, P: Pattern>(self: &'a str, n: usize, pat: P) -> SplitN<'a, P> {
+        return SplitN(SplitNInternal { iter: SplitInternal::new(self, pat, true), count: n });
+    }
+    /// `splitn`, from the back.
+    pub fn rsplitn<'a, P: Pattern>(self: &'a str, n: usize, pat: P) -> RSplitN<'a, P> where P::Searcher<'a>: ReverseSearcher<'a> {
+        return RSplitN(SplitNInternal { iter: SplitInternal::new(self, pat, true), count: n });
+    }
+    /// `self` split at the first match of `delimiter`, the match excluded.
+    pub fn split_once<'a, P: Pattern>(self: &'a str, delimiter: P) -> Option<(&'a str, &'a str)> {
+        match delimiter.into_searcher(self).next_match() {
+            Option::Some((start, end)) => {
+                unsafe { return Option::Some((str_slice_unchecked(self, 0, start), str_slice_unchecked(self, end, self.len()))); }
+            }
+            Option::None => { return Option::None; }
         }
     }
-
-    /// `self` without the suffix `pat`, or `None` if it does not end with it.
-    pub fn strip_suffix<P: Pattern>(&self, pat: P) -> Option<&str> {
-        let s: &str = self;
-        let n: i64 = pat.suffix_len(s);
-        if n < 0i64 { return Option::None; }
-        unsafe { return Option::Some(str_from_raw(s.as_ptr(), s.len() - n)); }
-    }
-
-    /// Splits at the first match of `pat` into (before, after); `None` if no match.
-    pub fn split_once<P: Pattern + Copy>(&self, pat: P) -> Option<(&str, &str)> {
-        let s: &str = self;
-        let i: i64 = pat.find_in(s, 0i64);
-        if i < 0i64 { return Option::None; }
-        let m: i64 = pat.match_len();
-        unsafe {
-            let head: &str = str_from_raw(s.as_ptr(), i);
-            let tp: *const u8 = (s.as_ptr() as i64 + i + m) as *const u8;
-            let tail: &str = str_from_raw(tp, s.len() - i - m);
-            return Option::Some((head, tail));
+    /// `self` split at the last match of `delimiter`, the match excluded.
+    pub fn rsplit_once<'a, P: Pattern>(self: &'a str, delimiter: P) -> Option<(&'a str, &'a str)>
+        where P::Searcher<'a>: ReverseSearcher<'a> {
+        match delimiter.into_searcher(self).next_match_back() {
+            Option::Some((start, end)) => {
+                unsafe { return Option::Some((str_slice_unchecked(self, 0, start), str_slice_unchecked(self, end, self.len()))); }
+            }
+            Option::None => { return Option::None; }
         }
     }
-
-    /// Splits at the last match of `pat` into (before, after); `None` if no match.
-    pub fn rsplit_once<P: Pattern + Copy>(&self, pat: P) -> Option<(&str, &str)> {
-        let s: &str = self;
-        let i: i64 = pat.rfind_in(s);
-        if i < 0i64 { return Option::None; }
-        let m: i64 = pat.match_len();
-        unsafe {
-            let head: &str = str_from_raw(s.as_ptr(), i);
-            let tp: *const u8 = (s.as_ptr() as i64 + i + m) as *const u8;
-            let tail: &str = str_from_raw(tp, s.len() - i - m);
-            return Option::Some((head, tail));
-        }
+    /// The matches of `pat`.
+    pub fn matches<'a, P: Pattern>(self: &'a str, pat: P) -> Matches<'a, P> { return Matches(MatchesInternal(pat.into_searcher(self))); }
+    /// The matches of `pat`, from the back.
+    pub fn rmatches<'a, P: Pattern>(self: &'a str, pat: P) -> RMatches<'a, P> where P::Searcher<'a>: ReverseSearcher<'a> {
+        return RMatches(MatchesInternal(pat.into_searcher(self)));
     }
-
-    /// Trims leading and trailing ASCII whitespace.
-    pub fn trim(&self) -> &str { return str_trim(self); }
-    /// Trims leading ASCII whitespace.
-    pub fn trim_start(&self) -> &str { return str_trim_start(self); }
-    /// Trims trailing ASCII whitespace.
-    pub fn trim_end(&self) -> &str { return str_trim_end(self); }
+    /// The matches of `pat` with their byte offsets.
+    pub fn match_indices<'a, P: Pattern>(self: &'a str, pat: P) -> MatchIndices<'a, P> {
+        return MatchIndices(MatchIndicesInternal(pat.into_searcher(self)));
+    }
+    /// The matches of `pat` with their byte offsets, from the back.
+    pub fn rmatch_indices<'a, P: Pattern>(self: &'a str, pat: P) -> RMatchIndices<'a, P> where P::Searcher<'a>: ReverseSearcher<'a> {
+        return RMatchIndices(MatchIndicesInternal(pat.into_searcher(self)));
+    }
+    /// `self` without the leading and trailing Unicode whitespace.
+    pub fn trim<'a>(self: &'a str) -> &'a str { return self.trim_matches(is_whitespace_char as fn(char) -> bool); }
+    /// `self` without the leading Unicode whitespace.
+    pub fn trim_start<'a>(self: &'a str) -> &'a str { return self.trim_start_matches(is_whitespace_char as fn(char) -> bool); }
+    /// `self` without the trailing Unicode whitespace.
+    pub fn trim_end<'a>(self: &'a str) -> &'a str { return self.trim_end_matches(is_whitespace_char as fn(char) -> bool); }
+    /// Rust's deprecated `trim_left`: `trim_start`.
+    pub fn trim_left<'a>(self: &'a str) -> &'a str { return self.trim_start(); }
+    /// Rust's deprecated `trim_right`: `trim_end`.
+    pub fn trim_right<'a>(self: &'a str) -> &'a str { return self.trim_end(); }
+    /// `self` without every prefix and suffix match of `pat`.
+    pub fn trim_matches<'a, P: Pattern>(self: &'a str, pat: P) -> &'a str where P::Searcher<'a>: DoubleEndedSearcher<'a> {
+        let mut i: usize = 0;
+        let mut j: usize = 0;
+        let mut matcher = pat.into_searcher(self);
+        match matcher.next_reject() {
+            Option::Some((a, b)) => { i = a; j = b; }   // Remember earliest known match, correct it below if last match is different
+            Option::None => {}
+        }
+        match matcher.next_reject_back() {
+            Option::Some((_, b)) => { j = b; }
+            Option::None => {}
+        }
+        // SAFETY: `Searcher` is known to return valid indices.
+        unsafe { return str_slice_unchecked(self, i, j); }
+    }
+    /// `self` without every prefix match of `pat`.
+    pub fn trim_start_matches<'a, P: Pattern>(self: &'a str, pat: P) -> &'a str {
+        let mut i: usize = self.len();
+        let mut matcher = pat.into_searcher(self);
+        match matcher.next_reject() { Option::Some((a, _)) => { i = a; } Option::None => {} }
+        unsafe { return str_slice_unchecked(self, i, self.len()); }
+    }
+    /// `self` without every suffix match of `pat`.
+    pub fn trim_end_matches<'a, P: Pattern>(self: &'a str, pat: P) -> &'a str where P::Searcher<'a>: ReverseSearcher<'a> {
+        let mut j: usize = 0;
+        let mut matcher = pat.into_searcher(self);
+        match matcher.next_reject_back() { Option::Some((_, b)) => { j = b; } Option::None => {} }
+        unsafe { return str_slice_unchecked(self, 0, j); }
+    }
+    /// Rust's deprecated `trim_left_matches`: `trim_start_matches`.
+    pub fn trim_left_matches<'a, P: Pattern>(self: &'a str, pat: P) -> &'a str { return self.trim_start_matches(pat); }
+    /// Rust's deprecated `trim_right_matches`: `trim_end_matches`.
+    pub fn trim_right_matches<'a, P: Pattern>(self: &'a str, pat: P) -> &'a str where P::Searcher<'a>: ReverseSearcher<'a> {
+        return self.trim_end_matches(pat);
+    }
+    /// `self` without the prefix `prefix`, if it starts with it.
+    pub fn strip_prefix<'a, P: Pattern>(self: &'a str, prefix: P) -> Option<&'a str> { return prefix.strip_prefix_of(self); }
+    /// `self` without the suffix `suffix`, if it ends with it.
+    pub fn strip_suffix<'a, P: Pattern>(self: &'a str, suffix: P) -> Option<&'a str> where P::Searcher<'a>: ReverseSearcher<'a> {
+        return suffix.strip_suffix_of(self);
+    }
+    /// `self` without leading ASCII whitespace.
+    pub fn trim_ascii_start<'a>(self: &'a str) -> &'a str { return str_trim_start(self); }
+    /// `self` without trailing ASCII whitespace.
+    pub fn trim_ascii_end<'a>(self: &'a str) -> &'a str { return str_trim_end(self); }
+    /// `self` without leading and trailing ASCII whitespace.
+    pub fn trim_ascii<'a>(self: &'a str) -> &'a str { return str_trim(self); }
 
     /// `true` if both are equal ignoring ASCII case.
     pub fn eq_ignore_ascii_case(&self, other: &str) -> bool {
         let a: &str = self;
         let b: &str = other;
         if a.len() != b.len() { return false; }
-        let mut i: i64 = 0i64;
+        let mut i: usize = 0;
         unsafe {
             while i < a.len() {
                 let mut x: u8 = a.as_ptr()[i];
@@ -124,57 +243,40 @@ impl str {
                 if x >= 65u8 && x <= 90u8 { x = x + 32u8; }
                 if y >= 65u8 && y <= 90u8 { y = y + 32u8; }
                 if x != y { return false; }
-                i = i + 1i64;
+                i = i + 1;
             }
         }
         return true;
     }
 
     /// Iterator over the `char`s of `self`.
-    pub fn chars(&self) -> Chars { return str_chars(self); }
+    pub fn chars<'a>(self: &'a str) -> Chars<'a> { return str_chars(self); }
     /// Iterator over `(byte_offset, char)` pairs.
-    pub fn char_indices(&self) -> CharIndices { return str_char_indices(self); }
+    pub fn char_indices<'a>(self: &'a str) -> CharIndices<'a> { return str_char_indices(self); }
     /// Iterator over the raw bytes.
-    pub fn bytes(&self) -> Bytes { return str_bytes(self); }
-    /// Iterator over the lines (`\n` or `\r\n` terminated), terminators stripped.
-    pub fn lines<'a>(self: &'a str) -> Lines<'a> { return str_lines(self); }
-    /// Iterator over the pieces between matches of `pat`.
-    pub fn split<'a, P: Pattern>(self: &'a str, pat: P) -> SplitPat<'a, P> {
-        return str_split_pat(self, pat);
-    }
-    /// Iterator over the whitespace-separated, non-empty words.
+    pub fn bytes<'a>(self: &'a str) -> Bytes<'a> { return str_bytes(self); }
+    /// The lines of `self`: split at `\n`, a `\r` before it stripped too, no final empty line.
+    pub fn lines<'a>(self: &'a str) -> Lines<'a> { return Lines(self.split_inclusive('\n')); }
+    /// Rust's deprecated `lines_any`: `lines`.
+    pub fn lines_any<'a>(self: &'a str) -> LinesAny<'a> { return LinesAny(self.lines()); }
+    /// The non-empty substrings between Unicode whitespace.
     pub fn split_whitespace<'a>(self: &'a str) -> SplitWhitespace<'a> {
-        return SplitWhitespace { haystack: self, pos: 0i64 };
+        return SplitWhitespace { inner: self.split(is_whitespace_char as fn(char) -> bool) };
     }
-    /// Iterator over the non-overlapping matches of `pat`.
-    pub fn matches<'a, P: Pattern>(self: &'a str, pat: P) -> Matches<'a, P> {
-        return str_matches(self, pat);
+    /// The non-empty substrings between ASCII whitespace.
+    pub fn split_ascii_whitespace<'a>(self: &'a str) -> SplitAsciiWhitespace<'a> {
+        return SplitAsciiWhitespace { v: self, finished: false };
     }
-    /// Iterator over the non-overlapping matches of `pat` with their byte offsets.
-    pub fn match_indices<'a, P: Pattern>(self: &'a str, pat: P) -> MatchIndices<'a, P> {
-        return str_match_indices(self, pat);
+    /// The chars of `self` through `char::escape_debug` (a grapheme extender escaped only as the first char).
+    pub fn escape_debug<'a>(self: &'a str) -> EscapeDebug<'a> { return EscapeDebug::new(self); }
+    /// The chars of `self` through `char::escape_default`.
+    pub fn escape_default<'a>(self: &'a str) -> EscapeDefault<'a> {
+        return EscapeDefault { chars: self.chars(), front: Option::None };
     }
-}
-
-/// Iterator over the whitespace-separated words of a `str` (Rust `SplitWhitespace`).
-/// Whitespace is `char::is_whitespace` restricted to ASCII.
-pub struct SplitWhitespace<'a> {
-    haystack: &'a str,
-    pos: i64,
-}
-
-impl<'a> Iterator for SplitWhitespace<'a> {
-    type Item = &'a str;
-    fn next(self: &mut SplitWhitespace<'a>) -> Option<&'a str> {
-        let n: i64 = self.haystack.len();
-        unsafe {
-            let base: *const u8 = self.haystack.as_ptr();
-            while self.pos < n && is_ws_byte(base[self.pos]) { self.pos = self.pos + 1i64; }
-            if self.pos >= n { return Option::None; }
-            let start: i64 = self.pos;
-            while self.pos < n && !is_ws_byte(base[self.pos]) { self.pos = self.pos + 1i64; }
-            let p: *const u8 = (base as i64 + start) as *const u8;
-            return Option::Some(str_from_raw(p, self.pos - start));
-        }
+    /// The chars of `self` through `char::escape_unicode`.
+    pub fn escape_unicode<'a>(self: &'a str) -> EscapeUnicode<'a> {
+        return EscapeUnicode { chars: self.chars(), front: Option::None };
     }
+    /// The string's UTF-16 code units.
+    pub fn encode_utf16<'a>(self: &'a str) -> EncodeUtf16<'a> { return EncodeUtf16 { chars: self.chars(), extra: 0u16 }; }
 }

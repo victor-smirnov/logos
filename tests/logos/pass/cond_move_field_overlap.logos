@@ -178,7 +178,7 @@ fn ctl_disjoint(c: bool) {
     if c { consume(o.i.p); } else { consume(o.i.q); }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     ps("d2+     "); ov_depth2(true);        ps("\n");
     ps("d2-     "); ov_depth2(false);       ps("\n");
     ps("sing+   "); ov_single(true);        ps("\n");
@@ -218,4 +218,4 @@ unsafe fn main() -> i32 {
     ps("ctl+    "); ctl_disjoint(true);     ps("\n");
     ps("ctl-    "); ctl_disjoint(false);    ps("\n");
     return 0;
-}
+} }

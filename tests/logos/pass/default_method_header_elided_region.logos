@@ -1,0 +1,28 @@
+// A region the impl header elides (`impl Br<&i64> for S`) is one of the impl's
+// own lifetime parameters, so a default method's `key: K` and `-> K` name that
+// one region: `key` is returned as-is, and the result is not tied to `&self`
+// (it outlives the S borrowed for the call). Output is rustc's for the twin.
+package default_method_header_elided_region;
+use logos.std.fmt;
+trait Br<K> {
+    fn tag(&self) -> i64;
+    fn child_key(&self, i: u32, key: K) -> K { return key; }
+}
+struct S { v: i64 }
+impl Br<&i64> for S { fn tag(&self) -> i64 { return self.v; } }
+struct T { v: i64 }
+impl Br<&str> for T { fn tag(&self) -> i64 { return self.v; } }
+struct W<X> { x: X }
+impl<X> Br<&X> for W<X> { fn tag(&self) -> i64 { return 3; } }
+fn pick<'a>(k: &'a i64) -> &'a i64 { let s = S { v: 1 }; return s.child_key(0, k); }
+fn name<'a>(k: &'a str) -> &'a str { let t = T { v: 2 }; return t.child_key(0, k); }
+fn main() -> i32 {
+    let x: i64 = 9;
+    let r = pick(&x);
+    let n = name("key");
+    let w = W { x: 5i64 };
+    let y = 6i64;
+    let q = w.child_key(1, &y);
+    println!("{} {} {} {}", *r, n, *q, w.tag());
+    return 0;
+}

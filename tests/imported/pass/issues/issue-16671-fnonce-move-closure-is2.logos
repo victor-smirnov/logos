@@ -9,7 +9,7 @@ use logos.mem.collections.vec;
 fn foo<F: FnOnce()>(f: F) { f(); }
 
 fn main() -> i32 {
-    let mut var: Vec<i64> = vec_new::<i64>();
+    let mut var: Vec<i64> = Vec::<i64>::new();
     foo(move || { var.push(1i64); });
     return 0i32;
 }

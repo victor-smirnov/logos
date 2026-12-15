@@ -1,0 +1,8 @@
+// ADR 0048 R6.1 — a symbol is an unsigned integer below σ; a signed column is refused.
+package test;
+
+use logos.lcm.canon.container_item;
+
+container S { kind sequence; entry { sym: i8 } alphabet 4; }
+
+fn main() -> i32 { return 0i32; }

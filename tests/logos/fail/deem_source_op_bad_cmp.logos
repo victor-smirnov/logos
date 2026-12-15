@@ -8,8 +8,8 @@ use logos.mem.collections.vec;
 
 pub trait Rows<K, V> { rel item(k: K, v: V); }
 struct Led { pub xs: Vec<(i64, i64)> }
-pub fn led_all(l: &Led)  -> Vec<(i64, i64)> { return vec_new::<(i64, i64)>(); }
-pub fn led_near(l: &Led) -> Vec<(i64, i64)> { return vec_new::<(i64, i64)>(); }
+pub fn led_all(l: &Led)  -> Vec<(i64, i64)> { return Vec::<(i64, i64)>::new(); }
+pub fn led_near(l: &Led) -> Vec<(i64, i64)> { return Vec::<(i64, i64)>::new(); }
 
 impl Rows<i64, i64> for Led {
     rel item = led_all;

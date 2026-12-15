@@ -1,0 +1,5 @@
+// A nested `_` that nothing fixes is E0282, as rustc says ("type annotations needed").
+package turbofish_nested_hole_uninferable_fail;
+use logos.mem.collections.vec;
+fn mk2<X>() -> i32 { return 3; }
+fn main() -> i32 { return mk2::<Vec<_>>(); }

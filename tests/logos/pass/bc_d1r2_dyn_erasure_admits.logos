@@ -6,7 +6,7 @@
 //     used AFTER the mutation. This is the over-refusal control for the wrong
 //     easy answer ("treat every dyn type-arg as borrow-carrying"), which would
 //     refuse this line while printing the same message as the fix on the leak
-//     program. The dyn ecosystem consumer this protects is `Arc<dyn Snapshot>`.
+//     program. The dyn ecosystem consumer this protects is `Rc<dyn Snapshot>`.
 // VALUES asserted: the erased read is the PRE-mutation 1, the plain dyn call
 // still answers after it, and `c.v` shows the mutation happened.
 package bc_d1r2_dyn_erasure_admits;

@@ -1,0 +1,11 @@
+// ADR 0027 S14 — a SUM key's codec must add: `OrdRow` maps a key to bytes, which have no sum.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.mem.bt.keycodec;        // the codec types the `codec` clause names (ADR 0059 R3a)
+
+container Offsets { kind ordered_map; entry { key: u64, val: str } value unbounded; codec OrdRow; measure sum(key); }
+
+fn main() -> i32 {
+    return 0i32;
+}

@@ -1,4 +1,4 @@
-package z3;
+package z3; use logos.lang.ops;
 use logos.std.fmt;
 use logos.std.compiler.metaprog;
 #[derive_clone]

@@ -1,0 +1,27 @@
+package iterator_default_methods_drop_item_region;
+use logos.lang.cmp;
+// An Iterator whose Item has a Drop impl and holds a `&mut`: the default
+// `last` / `max_by` / `min_by` return their accumulator. Each item's
+// destructor writes through its borrow; rustc 1.98.1 prints "3 99 99 99".
+use logos.std.fmt;
+struct Child { n: i64 }
+struct Cr<'a> { raw: &'a mut Child, k: i64 }
+impl<'a> Drop for Cr<'a> { fn drop(self: &mut Cr<'a>) { self.raw.n = 99i64; } }
+struct Iter<'a> { c: Option<Cr<'a>> }
+impl<'a> Iterator for Iter<'a> {
+    type Item = Cr<'a>;
+    fn next(self: &mut Iter<'a>) -> Option<Cr<'a>> { return self.c.take(); }
+}
+fn cmp_k(a: &Cr, b: &Cr) -> Ordering { return a.k.cmp(&b.k); }
+fn main() {
+    let mut c1: Child = Child { n: 1i64 };
+    let mut c2: Child = Child { n: 1i64 };
+    let mut c3: Child = Child { n: 1i64 };
+    let k: i64 = match (Iter { c: Option::Some(Cr { raw: &mut c1, k: 3i64 }) }).last() {
+        Option::Some(c) => c.k,
+        Option::None => 0i64,
+    };
+    { let m = (Iter { c: Option::Some(Cr { raw: &mut c2, k: 4i64 }) }).max_by(cmp_k); }
+    { let m = (Iter { c: Option::Some(Cr { raw: &mut c3, k: 5i64 }) }).min_by(cmp_k); }
+    println!("{} {} {} {}", k, c1.n, c2.n, c3.n);
+}

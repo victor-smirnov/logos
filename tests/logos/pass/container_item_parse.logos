@@ -14,11 +14,11 @@ use logos.mem.collections.vec;
 pub struct VecCtr<T> { buf: Vec<T> }
 
 impl<T> VecCtr<T> {
-    pub fn count(self: &VecCtr<T>) -> i64 { return self.buf.len(); }
+    pub fn count(self: &VecCtr<T>) -> i64 { return self.buf.len() as i64; }
     // Bitwise-copy read (Vec::get's own mechanics) — keeps the backing (and
     // the canonical container declaration) UNBOUNDED.
     pub fn get(self: &VecCtr<T>, i: i64) -> T {
-        unsafe { let p: *const T = self.buf.at_const(i); return logos.lang.ptr::read(p); }
+        unsafe { let p: *const T = self.buf.at_const(i as usize); return logos.lang.ptr::read(p); }
     }
 }
 

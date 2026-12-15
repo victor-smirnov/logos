@@ -1,0 +1,1 @@
+'S::mk': type 'S' does not implement trait 'Mk' required by parameter 'Self'

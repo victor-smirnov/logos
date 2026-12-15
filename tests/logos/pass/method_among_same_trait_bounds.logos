@@ -1,0 +1,8 @@
+// Closed squeue row method_among_same_trait_bounds_refused: `a.add(b)`, `b: &T`, at `T: Add<T, Output = T>
+// + for<'x> Add<&'x T, Output = T>` was resolved against the first bound only ("expected type parameter `T`, found
+// `&T`"): the bound search skipped a second bound of one trait, and the substitution and the call's
+// trait arguments each read the first. Now the lowered arguments select the bound. rustc 1.98.1 --edition 2021: exit 15.
+package method_among_same_trait_bounds;
+use logos.lang.ops;
+fn add_r<T: Add<T, Output = T> + for<'x> Add<&'x T, Output = T> + Copy>(a: T, b: &T) -> T { return a.add(b); }
+fn main() -> i32 { return add_r(7i32, &8i32); }

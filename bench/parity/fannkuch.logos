@@ -1,5 +1,6 @@
 package b_fannkuch;
 extern fn logos_argc() -> i32;
+extern fn printf(fmt: *const u8, ...) -> i32;
 extern fn logos_argv() -> *const *const u8;
 fn reps() -> i64 {
     unsafe {
@@ -19,22 +20,22 @@ fn do_fannkuch(rot: i64) -> i64 {
     let mut tperm: [i32; 8] = [0i32; 8];
     let mut count: [i32; 8] = [0i32; 8];
     let mut i: i64 = 0;
-    while i < n { perm[i] = ((i + rot) % n) as i32; i = i + 1; }
+    while i < n { perm[i as usize] = ((i + rot) % n) as i32; i = i + 1; }
     let mut checksum: i64 = 0;
     let mut maxflips: i64 = 0;
     let mut perm_count: i64 = 0;
     let mut r: i64 = n;
     loop {
-        while r != 1i64 { count[r - 1i64] = r as i32; r = r - 1i64; }
+        while r != 1i64 { count[(r - 1i64) as usize] = r as i32; r = r - 1i64; }
         // count flips on a copy
-        i = 0; while i < n { tperm[i] = perm[i]; i = i + 1; }
+        i = 0; while i < n { tperm[i as usize] = perm[i as usize]; i = i + 1; }
         let mut flips: i64 = 0;
         let mut k: i64 = tperm[0] as i64;
         while k != 0i64 {
             // reverse tperm[0..=k]
             let mut lo: i64 = 0; let mut hi: i64 = k;
             while lo < hi {
-                let t: i32 = tperm[lo]; tperm[lo] = tperm[hi]; tperm[hi] = t;
+                let t: i32 = tperm[lo as usize]; tperm[lo as usize] = tperm[hi as usize]; tperm[hi as usize] = t;
                 lo = lo + 1i64; hi = hi - 1i64;
             }
             flips = flips + 1i64;
@@ -47,10 +48,10 @@ fn do_fannkuch(rot: i64) -> i64 {
         loop {
             if r == n { return checksum + maxflips; }
             let p0: i32 = perm[0];
-            i = 0; while i < r { perm[i] = perm[i + 1i64]; i = i + 1i64; }
-            perm[r] = p0;
-            count[r] = count[r] - 1i32;
-            if count[r] > 0i32 { break; }
+            i = 0; while i < r { perm[i as usize] = perm[(i + 1i64) as usize]; i = i + 1i64; }
+            perm[r as usize] = p0;
+            count[r as usize] = count[r as usize] - 1i32;
+            if count[r as usize] > 0i32 { break; }
             r = r + 1i64;
         }
         perm_count = perm_count + 1i64;
@@ -61,4 +62,9 @@ fn kernel(reps: i64) -> i64 {
     while k < reps { acc = acc ^ do_fannkuch(k & 7i64); k = k + 1i64; }
     return acc;
 }
-fn main() -> i32 { return (kernel(reps()) & 1i64) as i32; }
+fn main() -> i32 {
+    let v: i64 = kernel(reps());
+    let f: &str = "%ld\n";
+    unsafe { printf(f.as_ptr(), v); }
+    return 0;
+}

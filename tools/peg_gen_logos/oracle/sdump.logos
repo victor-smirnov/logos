@@ -28,9 +28,9 @@ extern fn malloc(n: i64) -> *mut u8;
 
 fn put(s: str) {
     unsafe {
-        write(1 as i32, s.as_ptr(), s.len());
+        write(1 as i32, s.as_ptr(), s.len() as i64);
         let nl: str = "\n";
-        write(1 as i32, nl.as_ptr(), nl.len());
+        write(1 as i32, nl.as_ptr(), nl.len() as i64);
     }
 }
 
@@ -50,7 +50,7 @@ unsafe fn read_file(path: str) -> str {
         if total >= cap { break; }
     }
     close(fd);
-    return str_from_raw(buf, total);
+    return str_from_raw(buf, total as usize);
 }
 
 pub fn run() -> i32 {

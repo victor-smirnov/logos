@@ -1,0 +1,12 @@
+// ADR 0053 R3 (D4): a fn item coerces to a fn pointer as a VALUE only; inside
+// `Option<_>` the layouts differ (0 bytes against 8), so an already-typed
+// `Option<fn item>` is not an `Option<fn(i64) -> i64>` (rustc 1.98.1
+// --edition 2024: E0308 mismatched types). Admitted before R3, both being 8.
+package a53_r3_fnitem_option_fnptr_fail;
+use logos.std.fmt; use logos.lang.option;
+fn fi1(x: i64) -> i64 { x + 9 }
+fn main() {
+    let x = Some(fi1);
+    let y: Option<fn(i64) -> i64> = x;
+    println!("{}", y.is_some());
+}

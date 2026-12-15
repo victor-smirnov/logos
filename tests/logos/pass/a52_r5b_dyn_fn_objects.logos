@@ -1,0 +1,53 @@
+// ADR 0052 R5b: `dyn Fn*` is a trait object (vtable [drop, size, align, call*]); every handle is 16 bytes.
+// W5 unsize of a Box<F> moves it; W7 an `Arc<dyn Fn + Send + Sync>` is Send; W8 a `Box<dyn FnOnce>` is consumed
+// by its call whatever names it; W9 `Rc::new(p)` of a fn pointer unsizes to `Rc<dyn Fn>`; a `dyn Fn` reached
+// through a generic `&F` / `F: FnOnce` bound. Expected = rustc 1.98.1 --edition 2024 stdout of the twin.
+package a52_r5b_dyn_fn_objects;
+use logos.mem.boxed; use logos.std.fmt; use logos.mem.collections.vec;
+use logos.lang.rc; use logos.mem.sync; use logos.lang.mem; use logos.mem.string;
+use logos.lang.option;
+struct D { k: i64 }
+impl Drop for D { fn drop(&mut self) { println!("drop D {}", self.k); } }
+fn dbl(x: i64) -> i64 { return x * 2; }
+fn tobox<F: Fn(i64) -> i64 + 'static>(f: Box<F>) -> Box<dyn Fn(i64) -> i64> { return f; }
+fn mk(k: i64) -> Box<dyn FnOnce() -> i64> { let d = D { k: k }; return Box::new(move || -> i64 { let c = d; return c.k + 1; }); }
+fn need_send<T: Send>(t: T) -> T { return t; }
+fn by_ref<F: Fn(i64) -> i64 + ?Sized>(t: &F) -> i64 { return (t)(3); }
+fn by_once<F: FnOnce() -> i64>(t: F) -> i64 { return (t)() + 100; }
+fn main() {
+    println!("sz {} {} {} {} {}", size_of::<Box<dyn Fn(i64) -> i64>>(), size_of::<Rc<dyn Fn(i64) -> i64>>(),
+             size_of::<Arc<dyn Fn(i64) -> i64>>(), size_of::<&dyn Fn(i64) -> i64>(), size_of::<&mut dyn FnMut()>());
+    let d = D { k: 5 };
+    let bx = tobox(Box::new(move |x: i64| -> i64 { return x + d.k; }));
+    println!("bx {}", bx(10));
+    let p: fn(i64) -> i64 = dbl;
+    let h: Rc<dyn Fn(i64) -> i64> = Rc::new(p);
+    let h2 = h.clone();
+    println!("rc {} {}", h(3), h2(4));
+    let bf: Box<dyn Fn(i64) -> i64> = Box::new(dbl);
+    println!("bf {} {}", bf(7), by_ref(&*bf));
+    println!("once {}", mk(1)());
+    let mut o: Option<Box<dyn FnOnce() -> i64>> = Some(mk(2));
+    println!("take {}", o.take().unwrap()());
+    let mut v: Vec<Box<dyn FnOnce() -> i64>> = Vec::new();
+    v.push(mk(3));
+    println!("pop {}", v.pop().unwrap()());
+    println!("bound {}", by_once(mk(4)));
+    let r: &dyn Fn(i64) -> i64 = &dbl;
+    println!("r {} {}", r(11), by_ref(r));
+    let e = 7;
+    let cl = |x: i64| -> i64 { return x + e; };
+    let rc2: &dyn Fn(i64) -> i64 = &cl;
+    println!("rc2 {}", rc2(1));
+    let mut cnt = 0;
+    let mut inc = |x: i64| { cnt = cnt + x; };
+    {
+        let m: &mut dyn FnMut(i64) = &mut inc;
+        m(2); m(3);
+    }
+    println!("cnt {}", cnt);
+    let a: Arc<dyn Fn(i64) -> i64 + Send + Sync> = Arc::new(move |x: i64| -> i64 { return x * 3; });
+    let a2 = need_send(a.clone());
+    println!("arc {} {}", a(5), a2(6));
+    println!("end");
+}

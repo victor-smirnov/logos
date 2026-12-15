@@ -52,14 +52,14 @@ fn main() -> i64 {
     {
         let arr: [i64; 3] = [10i64, 20i64, 30i64];
         let sl: &[i64] = &arr;
-        let mut i: i64 = 0i64;
+        let mut i: usize = 0;
         let mut n: i64 = 0i64;
         for x in sl {
             // element address == &arr[i] (reference into original buffer)
             let xa: i64 = (x as *const i64) as i64;
             let ea: i64 = (&arr[i] as *const i64) as i64;
             if xa != ea { return 4; }
-            i = i + 1i64;
+            i = i + 1;
             n = n + 1i64;
         }
         if n != 3i64 { return 5; }              // iterated runtime len

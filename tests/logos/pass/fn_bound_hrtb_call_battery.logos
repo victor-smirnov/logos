@@ -1,0 +1,41 @@
+// A call of a value of a type parameter bounded `Fn*(..) -> R` relates to its result the
+// arguments R shares a region with, as rustc's: a higher-ranked bound's binders are
+// instantiated per call (`for<'b, 'c> Fn(&'b i64, &'c i64) -> &'b i64` called with a local
+// in the 'c position returns the 'b argument's region), a named-region bound the same, in
+// the generic body and in each instance (a closure literal, a fn item), through `&F`,
+// FnMut, and a field `(self.f)(a)`. rustc twin: prints `5 5 5 8 5 5 7 2 5 5`, exit 50.
+package fn_bound_hrtb_call_battery;
+use logos.std.fmt;
+use logos.mem.collections.vec;
+struct W<F> { f: F }
+impl<F: for<'b> Fn(&'b i64) -> &'b i64> W<F> {
+    fn run<'x>(&self, a: &'x i64) -> &'x i64 { return (self.f)(a); }
+}
+fn mk<F: for<'b> Fn(&'b i64) -> &'b i64>(f: F) -> W<F> { return W { f: f }; }
+fn first<'x, F: for<'b, 'c> Fn(&'b i64, &'c i64) -> &'b i64>(f: F, a: &'x i64) -> &'x i64 { let l = 9i64; return f(a, &l); }
+fn first_named<'x, F: Fn(&'x i64, &i64) -> &'x i64>(f: F, a: &'x i64) -> &'x i64 { let l = 9i64; return f(a, &l); }
+fn elem<'x, F: for<'b> Fn(&'b Vec<i64>) -> &'b i64>(f: F, v: &'x Vec<i64>) -> &'x i64 { return f(v); }
+fn by_ref<'x, F: for<'b> Fn(&'b i64) -> &'b i64>(f: &F, a: &'x i64) -> &'x i64 { return f(a); }
+fn mutf<'x, F: for<'b> FnMut(&'b i64) -> &'b i64>(mut f: F, a: &'x i64) -> &'x i64 { f(a); return f(a); }
+fn twice<F: for<'b> Fn(&'b i64) -> &'b i64>(f: F) -> i64 { let a = 3i64; let b = 4i64; return *f(&a) + *f(&b); }
+fn id(z: &i64) -> &i64 { return z; }
+fn pick<'b>(a: &'b i64, _c: &i64) -> &'b i64 { return a; }
+fn second(v: &Vec<i64>) -> &i64 { return &v[1]; }
+fn main() -> i32 {
+    let p = 5i64;
+    let v = vec![7i64, 8];
+    let r1 = first(|a, _c| a, &p);
+    let r1b = first(pick, &p);
+    let r1c = first_named(pick, &p);
+    let r2 = elem(second, &v);
+    let r3 = by_ref(&id, &p);
+    let mut n = 0;
+    let r4 = mutf(|z| { n += 1; z }, &p);
+    let t = twice(id);
+    let w = W { f: id };
+    let w2 = mk(|z: &i64| -> &i64 { z });
+    let r5 = w.run(&p);
+    let r6 = w2.run(&p);
+    println!("{} {} {} {} {} {} {} {} {} {}", r1, r1b, r1c, r2, r3, r4, t, n, r5, r6);
+    return (*r1 + *r1b + *r1c + *r2 + *r3 + *r4 + t + *r5 + *r6) as i32;
+}

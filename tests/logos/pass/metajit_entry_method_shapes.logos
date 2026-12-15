@@ -1,0 +1,50 @@
+// A program's metaprog hook calls entry-file methods of every impl-target shape,
+// and free fns reached only through a method body or a Drop.
+package main;
+use logos.std.compiler.metaprog;
+use logos.mem.string;
+use logos.std.fmt;
+trait Tv { fn v(&self) -> i64; fn twice(&self) -> i64 { return self.v() * 2; } }
+trait Mk { fn mk() -> Self; }
+struct A { x: i64 }
+impl A { fn mk(x: i64) -> A { return A { x: x }; } fn via_free(&self) -> i64 { return helper(self.x); } }
+impl Tv for A { fn v(&self) -> i64 { return self.x; } }
+impl Mk for A { fn mk() -> A { return A { x: 5 }; } }
+enum E { P(i64), Q }
+impl E { fn val(&self) -> i64 { match self { E::P(x) => *x, E::Q => 0 } } }
+impl Tv for i64 { fn v(&self) -> i64 { return *self + 1; } }
+impl Tv for (i64, i64) { fn v(&self) -> i64 { return self.0 + self.1; } }
+impl Tv for &E { fn v(&self) -> i64 { return self.val() + 100; } }
+struct B<T> { x: T }
+impl B<i64> { fn get(&self) -> i64 { return self.x; } }
+struct D { x: i64 }
+impl Drop for D { fn drop(&mut self) { let _ = note(self.x); } }
+fn helper(x: i64) -> i64 { return x + 3; }
+fn note(x: i64) -> i64 { return x; }
+fn gen<T: Tv>(t: &T) -> i64 { return t.v(); }
+#[metaprog_handler("emit_ok")]
+fn emit_ok_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder() == (0 as *mut u8) { return; }
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    let e = E::P(9);
+    let d = D { x: 1 };
+    let ok = A::mk(4).via_free() == 7          // inherent assoc fn, then a method calling a free fn
+          && A { x: 6 }.twice() == 12             // trait default method
+          && <A as Mk>::mk().v() == 5             // trait static fn
+          && e.val() == 9                         // enum inherent method
+          && 7i64.v() == 8                        // impl for a primitive
+          && (3i64, 4i64).v() == 7                // impl for a tuple
+          && (&e).v() == 109                      // impl for a reference
+          && B { x: 11i64 }.get() == 11           // impl of a concrete generic instance
+          && gen(&A { x: 13 }) == 13              // generic fn over an entry-file impl
+          && d.x == 1;                            // D dropped at scope end runs Drop::drop
+    if ok { em.buf.push_str("pub fn made() -> i64 { return 41; }"); }
+    else { em.buf.push_str("pub fn made() -> i64 { return -1; }"); }
+    em.commit();
+    return;
+}
+#[emit_ok]
+struct Trigger { x: i32 }
+fn main() -> i32 { println!("made={}", made()); return 0i32; }

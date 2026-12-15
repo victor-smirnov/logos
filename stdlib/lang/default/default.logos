@@ -24,6 +24,20 @@ impl Default for isize { fn default() -> isize { return 0 as isize; } }
 impl Default for f32   { fn default() -> f32   { return 0.0 as f32; } }
 impl Default for f64   { fn default() -> f64   { return 0.0;        } }
 impl Default for bool  { fn default() -> bool  { return false;      } }
+impl Default for ()    { fn default() -> ()    { return ();         } }
+// Tuples of Default elements are Default (Rust's per-arity impls, 1..12): each component's default.
+impl<A: Default> Default for (A,) { fn default() -> (A,) { return (A::default(),); } }
+impl<A: Default, B: Default> Default for (A, B) { fn default() -> (A, B) { return (A::default(), B::default()); } }
+impl<A: Default, B: Default, C: Default> Default for (A, B, C) { fn default() -> (A, B, C) { return (A::default(), B::default(), C::default()); } }
+impl<A: Default, B: Default, C: Default, D: Default> Default for (A, B, C, D) { fn default() -> (A, B, C, D) { return (A::default(), B::default(), C::default(), D::default()); } }
+impl<A: Default, B: Default, C: Default, D: Default, E: Default> Default for (A, B, C, D, E) { fn default() -> (A, B, C, D, E) { return (A::default(), B::default(), C::default(), D::default(), E::default()); } }
+impl<A: Default, B: Default, C: Default, D: Default, E: Default, F: Default> Default for (A, B, C, D, E, F) { fn default() -> (A, B, C, D, E, F) { return (A::default(), B::default(), C::default(), D::default(), E::default(), F::default()); } }
+impl<A: Default, B: Default, C: Default, D: Default, E: Default, F: Default, G: Default> Default for (A, B, C, D, E, F, G) { fn default() -> (A, B, C, D, E, F, G) { return (A::default(), B::default(), C::default(), D::default(), E::default(), F::default(), G::default()); } }
+impl<A: Default, B: Default, C: Default, D: Default, E: Default, F: Default, G: Default, H: Default> Default for (A, B, C, D, E, F, G, H) { fn default() -> (A, B, C, D, E, F, G, H) { return (A::default(), B::default(), C::default(), D::default(), E::default(), F::default(), G::default(), H::default()); } }
+impl<A: Default, B: Default, C: Default, D: Default, E: Default, F: Default, G: Default, H: Default, I: Default> Default for (A, B, C, D, E, F, G, H, I) { fn default() -> (A, B, C, D, E, F, G, H, I) { return (A::default(), B::default(), C::default(), D::default(), E::default(), F::default(), G::default(), H::default(), I::default()); } }
+impl<A: Default, B: Default, C: Default, D: Default, E: Default, F: Default, G: Default, H: Default, I: Default, J: Default> Default for (A, B, C, D, E, F, G, H, I, J) { fn default() -> (A, B, C, D, E, F, G, H, I, J) { return (A::default(), B::default(), C::default(), D::default(), E::default(), F::default(), G::default(), H::default(), I::default(), J::default()); } }
+impl<A: Default, B: Default, C: Default, D: Default, E: Default, F: Default, G: Default, H: Default, I: Default, J: Default, K: Default> Default for (A, B, C, D, E, F, G, H, I, J, K) { fn default() -> (A, B, C, D, E, F, G, H, I, J, K) { return (A::default(), B::default(), C::default(), D::default(), E::default(), F::default(), G::default(), H::default(), I::default(), J::default(), K::default()); } }
+impl<A: Default, B: Default, C: Default, D: Default, E: Default, F: Default, G: Default, H: Default, I: Default, J: Default, K: Default, L: Default> Default for (A, B, C, D, E, F, G, H, I, J, K, L) { fn default() -> (A, B, C, D, E, F, G, H, I, J, K, L) { return (A::default(), B::default(), C::default(), D::default(), E::default(), F::default(), G::default(), H::default(), I::default(), J::default(), K::default(), L::default()); } }
 
 /// Returns `T::default()`, inferring `T` from the call-site context.
 // Free-fn dispatch helper. Lets call sites that know the expected

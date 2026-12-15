@@ -17,10 +17,10 @@ fn step(x: i32) -> Option<i32> {
     return Option::Some(nx);
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let it = iter_successors(Option::Some(2), step);
     // emits 2, 4, 8 → sum = 14
     let s = iter_sum_i32(it);
     if s != 14 { return 1; }
     return 42;
-}
+} }

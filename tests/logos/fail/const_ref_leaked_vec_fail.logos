@@ -1,0 +1,7 @@
+// A const's reference to a leaked `Vec` is copied, but the Vec's own buffer pointer points into memory the compile-time run allocated: refused, as the image's raw pointer words are judged (the copy would own a buffer that dies with the run).
+package const_ref_leaked_vec_fail;
+use logos.mem.boxed;
+use logos.mem.collections.vec;
+fn f() -> &'static Vec<i64> { let mut v: Vec<i64> = Vec::new(); v.push(1i64); return Box::leak(Box::new(v)); }
+const K: &Vec<i64> = f();
+fn main() -> i32 { return K.len() as i32; }

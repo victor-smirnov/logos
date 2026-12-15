@@ -1,1 +1,1 @@
-array element 1: the trait `Tr` is not implemented for `N`
+the trait bound `N: Tr` is not satisfied — required for the unsize from `Box<N>` to `Box<dyn Tr>` (E0277)

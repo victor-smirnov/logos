@@ -18,7 +18,7 @@ fn main() -> i64 {
     let c: C = C { v: 1i64 };
     let mut holders: [B; 1] = [ c.mk() ];
     let hs: &[B] = &holders;
-    let b: B = hs[0i64].thru();
+    let b: B = hs[0].thru();
     holders = holders;
     return *b.p;
 }

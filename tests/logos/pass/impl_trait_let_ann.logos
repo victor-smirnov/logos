@@ -1,5 +1,6 @@
 package impl_trait_let_ann;
-// impl Trait as explicit let annotation should use concrete type for method calls
+// A binding of an `impl Trait` return calls the trait's methods (the annotation `let a: impl Compute` itself is
+// rustc's E0562, fail/let_impl_trait_annotation_unchecked).
 
 trait Compute {
     fn compute(self: Self) -> i32;
@@ -21,6 +22,6 @@ fn make_adder(x: i32, y: i32) -> impl Compute {
 }
 
 fn main() -> i32 {
-    let a: impl Compute = make_adder(10, 32);
+    let a = make_adder(10, 32);
     return a.compute();
 }

@@ -1,0 +1,36 @@
+// ADR 0065 W3: a bytes field (`&[u8]`) is stored as a `u8` typed array (Writ
+// type code 2101, ARRAY_U8 in include/logos/writ/type_codes.hpp), a string field
+// as a string (130). Before: both are slices to the method index and the write
+// and the read took the first `to_wany` / `from_slot` there, `&str`'s, so a bytes
+// field was stored as a string, and read back by the same impl: a Logos round
+// trip was right, a C++ reader saw a string where its schema says bytes, and the
+// bytes a C++ writer stored read back empty. Oracle: the codes of the Writ spec,
+// which the C++ side writes and reads (tests/logos/idl_cxx_gate.sh).
+package test;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+use logos.mem.string;
+use logos.std.io;
+
+schema Blob : code(0x0009000000000001) { name: &str = 0, data: &[u8] = 1, tags: WSeq<&[u8]> = 2 }
+
+fn main() -> i32 {
+    let h: Writ = writ_new(512i64);
+    let b = h.make::<Blob>();
+    b.name = "k";
+    let bs: [u8; 3] = [7u8, 8u8, 9u8];
+    b.data = &bs[..];
+    let s = h.seq::<&[u8]>(1i64);
+    s.push(&bs[1..]);
+    b.tags = s;
+    let mut o: String = String::new();
+    o.push_u64(unsafe { w_type_code(b.m.get(0u8).resolve()) }); o.push_str(" ");
+    o.push_u64(unsafe { w_type_code(b.m.get(1u8).resolve()) }); o.push_str(" ");
+    o.push_u64(b.data.len() as u64); o.push_str(" ");
+    o.push_u64(b.data[0] as u64); o.push_str(" ");
+    o.push_u64(b.tags.get(0i64).len() as u64); o.push_str(" ");
+    o.push_u64(b.tags.get(0i64)[0] as u64);
+    println(o.as_str());
+    return 0i32;
+}

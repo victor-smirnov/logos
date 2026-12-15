@@ -25,7 +25,7 @@ pub trait FromStr {
 
 impl str {
     /// Parses `self` into any `F: FromStr` (Rust's `str::parse`).
-    pub fn parse<F: FromStr>(&self) -> Result<F, F::Err> { return F::from_str(*self); }
+    pub fn parse<F: FromStr>(&self) -> Result<F, F::Err> { return F::from_str(self); }
 }
 
 // ── Per-primitive digit-walk parsers ──────────────────────────────
@@ -53,15 +53,15 @@ fn parse_digit(b: u8, radix: i64) -> i64 {
 /// Accepts a leading `+`/`-`; errors: `Empty`, `InvalidDigit`, `PosOverflow`/`NegOverflow`.
 /// `radix` is unvalidated (no panic outside `2..=36`, unlike Rust); digit set `0-9`, `a-z`/`A-Z`.
 pub fn i32_from_str_radix(s: &str, radix: u32) -> Result<i32, ParseIntError> {
-    if s.len() == 0i64 {
+    if s.len() == 0 {
         return Result::<i32, ParseIntError>::Err(
             ParseIntError::new(IntErrorKind::Empty));
     }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     let mut neg:  bool = false;
-    let first: u8 = s[0i64];
-    if first == 45u8 { neg = true; i = 1i64; }
-    else if first == 43u8 { i = 1i64; }
+    let first: u8 = s[0];
+    if first == 45u8 { neg = true; i = 1; }
+    else if first == 43u8 { i = 1; }
     if i >= s.len() {
         return Result::<i32, ParseIntError>::Err(
             ParseIntError::new(IntErrorKind::Empty));
@@ -86,7 +86,7 @@ pub fn i32_from_str_radix(s: &str, radix: u32) -> Result<i32, ParseIntError> {
                     ParseIntError::new(IntErrorKind::PosOverflow));
             }
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     let final_v: i64 = if neg { 0i64 - acc } else { acc };
     return Result::<i32, ParseIntError>::Ok(final_v as i32);
@@ -97,15 +97,15 @@ pub fn i32_from_str_radix(s: &str, radix: u32) -> Result<i32, ParseIntError> {
 /// `radix` is not validated (no panic outside `2..=36`, unlike Rust).
 /// Trap: `i64::MIN` itself is rejected as `NegOverflow` (magnitude is capped at `i64::MAX`).
 pub fn i64_from_str_radix(s: &str, radix: u32) -> Result<i64, ParseIntError> {
-    if s.len() == 0i64 {
+    if s.len() == 0 {
         return Result::<i64, ParseIntError>::Err(
             ParseIntError::new(IntErrorKind::Empty));
     }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     let mut neg:  bool = false;
-    let first: u8 = s[0i64];
-    if first == 45u8 { neg = true; i = 1i64; }
-    else if first == 43u8 { i = 1i64; }
+    let first: u8 = s[0];
+    if first == 45u8 { neg = true; i = 1; }
+    else if first == 43u8 { i = 1; }
     if i >= s.len() {
         return Result::<i64, ParseIntError>::Err(
             ParseIntError::new(IntErrorKind::Empty));
@@ -128,7 +128,7 @@ pub fn i64_from_str_radix(s: &str, radix: u32) -> Result<i64, ParseIntError> {
                 ParseIntError::new(kind));
         }
         acc = acc * r + d;
-        i = i + 1i64;
+        i = i + 1;
     }
     return Result::<i64, ParseIntError>::Ok(if neg { 0i64 - acc } else { acc });
 }
@@ -137,14 +137,14 @@ pub fn i64_from_str_radix(s: &str, radix: u32) -> Result<i64, ParseIntError> {
 /// Accepts a leading `+`; a leading `-` is `InvalidDigit`. Errors: `Empty`,
 /// `InvalidDigit`, `PosOverflow`. `radix` is not validated (no panic outside `2..=36`).
 pub fn u32_from_str_radix(s: &str, radix: u32) -> Result<u32, ParseIntError> {
-    if s.len() == 0i64 {
+    if s.len() == 0 {
         return Result::<u32, ParseIntError>::Err(
             ParseIntError::new(IntErrorKind::Empty));
     }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     // Allow a leading '+', reject '-' (unsigned).
-    let first: u8 = s[0i64];
-    if first == 43u8 { i = 1i64; }
+    let first: u8 = s[0];
+    if first == 43u8 { i = 1; }
     else if first == 45u8 {
         return Result::<u32, ParseIntError>::Err(
             ParseIntError::new(IntErrorKind::InvalidDigit));
@@ -166,7 +166,7 @@ pub fn u32_from_str_radix(s: &str, radix: u32) -> Result<u32, ParseIntError> {
             return Result::<u32, ParseIntError>::Err(
                 ParseIntError::new(IntErrorKind::PosOverflow));
         }
-        i = i + 1i64;
+        i = i + 1;
     }
     return Result::<u32, ParseIntError>::Ok(acc as u32);
 }
@@ -175,13 +175,13 @@ pub fn u32_from_str_radix(s: &str, radix: u32) -> Result<u32, ParseIntError> {
 /// Accepts a leading `+`; a leading `-` is `InvalidDigit`. Errors: `Empty`,
 /// `InvalidDigit`, `PosOverflow`. `radix` is not validated (no panic outside `2..=36`).
 pub fn u64_from_str_radix(s: &str, radix: u32) -> Result<u64, ParseIntError> {
-    if s.len() == 0i64 {
+    if s.len() == 0 {
         return Result::<u64, ParseIntError>::Err(
             ParseIntError::new(IntErrorKind::Empty));
     }
-    let mut i: i64 = 0i64;
-    let first: u8 = s[0i64];
-    if first == 43u8 { i = 1i64; }
+    let mut i: usize = 0;
+    let first: u8 = s[0];
+    if first == 43u8 { i = 1; }
     else if first == 45u8 {
         return Result::<u64, ParseIntError>::Err(
             ParseIntError::new(IntErrorKind::InvalidDigit));
@@ -206,7 +206,7 @@ pub fn u64_from_str_radix(s: &str, radix: u32) -> Result<u64, ParseIntError> {
                 ParseIntError::new(IntErrorKind::PosOverflow));
         }
         acc = acc * r + du;
-        i = i + 1i64;
+        i = i + 1;
     }
     return Result::<u64, ParseIntError>::Ok(acc);
 }
@@ -272,10 +272,10 @@ fn ascii_lower(b: u8) -> u8 {
 
 fn str_eq_ci(s: &str, lit: &str) -> bool {
     if s.len() != lit.len() { return false; }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < s.len() {
         if ascii_lower(s[i]) != ascii_lower(lit[i]) { return false; }
-        i = i + 1i64;
+        i = i + 1;
     }
     return true;
 }
@@ -285,15 +285,15 @@ fn str_eq_ci(s: &str, lit: &str) -> bool {
 /// `e`/`E` exponent, and case-insensitive `inf`/`infinity`/`nan`.
 /// Not correctly rounded: accurate to a few ulp (unlike Rust's exact `dec2flt`).
 pub fn f64_from_str(s: &str) -> Result<f64, ParseFloatError> {
-    if s.len() == 0i64 {
+    if s.len() == 0 {
         return Result::<f64, ParseFloatError>::Err(
             ParseFloatError::new(FloatErrorKind::Empty));
     }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     let mut sign: f64 = 1.0;
-    let first: u8 = s[0i64];
-    if first == 45u8 { sign = 0.0 - 1.0; i = 1i64; }
-    else if first == 43u8 { i = 1i64; }
+    let first: u8 = s[0];
+    if first == 45u8 { sign = 0.0 - 1.0; i = 1; }
+    else if first == 43u8 { i = 1; }
 
     if i >= s.len() {
         return Result::<f64, ParseFloatError>::Err(
@@ -302,14 +302,14 @@ pub fn f64_from_str(s: &str) -> Result<f64, ParseFloatError> {
 
     // Special names — match against the sign-stripped tail.
     let mut tail_buf: [u8; 16] = [0u8; 16];
-    let tail_len: i64 = s.len() - i;
-    if tail_len <= 16i64 {
-        let mut k: i64 = 0i64;
+    let tail_len: usize = s.len() - i;
+    if tail_len <= 16 {
+        let mut k: usize = 0;
         while k < tail_len {
             tail_buf[k] = s[i + k];
-            k = k + 1i64;
+            k = k + 1;
         }
-        let tail: &str = unsafe { str_from_raw(&tail_buf[0i64] as *const u8, tail_len) };
+        let tail: &str = unsafe { str_from_raw(&tail_buf[0] as *const u8, tail_len) };
         if str_eq_ci(tail, "nan") {
             return Result::<f64, ParseFloatError>::Ok(0.0 / 0.0);
         }
@@ -326,20 +326,20 @@ pub fn f64_from_str(s: &str) -> Result<f64, ParseFloatError> {
         if c < 48 || c > 57 { break; }
         whole = whole * 10.0 + ((c - 48) as f64);
         seen_digit = true;
-        i = i + 1i64;
+        i = i + 1;
     }
 
     let mut frac: f64 = 0.0;
     let mut frac_div: f64 = 1.0;
     if i < s.len() && (s[i] as i32) == 46 {
-        i = i + 1i64;
+        i = i + 1;
         while i < s.len() {
             let c: i32 = s[i] as i32;
             if c < 48 || c > 57 { break; }
             frac = frac * 10.0 + ((c - 48) as f64);
             frac_div = frac_div * 10.0;
             seen_digit = true;
-            i = i + 1i64;
+            i = i + 1;
         }
     }
 
@@ -353,10 +353,10 @@ pub fn f64_from_str(s: &str) -> Result<f64, ParseFloatError> {
     if i < s.len() {
         let e: i32 = s[i] as i32;
         if e == 101 || e == 69 {
-            i = i + 1i64;
+            i = i + 1;
             let mut esign: i32 = 1i32;
-            if i < s.len() && (s[i] as i32) == 45 { esign = -1i32; i = i + 1i64; }
-            else if i < s.len() && (s[i] as i32) == 43 { i = i + 1i64; }
+            if i < s.len() && (s[i] as i32) == 45 { esign = -1i32; i = i + 1; }
+            else if i < s.len() && (s[i] as i32) == 43 { i = i + 1; }
             if i >= s.len() {
                 return Result::<f64, ParseFloatError>::Err(
                     ParseFloatError::new(FloatErrorKind::Invalid));
@@ -368,7 +368,7 @@ pub fn f64_from_str(s: &str) -> Result<f64, ParseFloatError> {
                 if c < 48 || c > 57 { break; }
                 exp = exp * 10 + (c - 48);
                 seen_exp_digit = true;
-                i = i + 1i64;
+                i = i + 1;
             }
             if !seen_exp_digit {
                 return Result::<f64, ParseFloatError>::Err(

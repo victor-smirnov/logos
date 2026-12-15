@@ -36,7 +36,7 @@ fn classify(x: i32) -> i32 {
     };
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let d = Direction::East;
     let opp = d.opposite();
     printi("%d\n", opp.to_int());
@@ -52,4 +52,4 @@ unsafe fn main() -> i32 {
     printi("%d\n", classify(0));
     printi("%d\n", classify(42));
     return 0;
-}
+} }

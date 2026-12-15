@@ -1,0 +1,93 @@
+// `==`, `!=`, `<`, `<=`, `>`, `>=` over two slices compare the elements, for every pointer form (`&[T]`,
+// `&mut [T]`, `Box<[T]>`, `Box<str>`, `&&[T]`), primitive, string and struct elements, nested arrays, Vec, a
+// generic `T: PartialEq` / `T: PartialOrd`; the operands are borrowed, not moved (ADR 0055 R0). Stdout = the
+// rustc 1.98.1 twin (`use std::cmp::Ordering;`).
+package slice_compare_elementwise_admit;
+use logos.std.fmt;
+use logos.lang.cmp;
+struct E { k: i64 }
+impl PartialEq for E { fn eq(&self, o: &E) -> bool { self.k == o.k } }
+impl PartialOrd for E { fn partial_cmp(&self, o: &E) -> Option<Ordering> { self.k.partial_cmp(&o.k) } }
+struct D { k: i64 }
+impl PartialEq for D { fn eq(&self, o: &D) -> bool { self.k == o.k } }
+impl Drop for D { fn drop(&mut self) { println!("drop D{}", self.k); } }
+fn eqs<T: PartialEq>(a: &[T], b: &[T]) -> bool { a == b }
+fn lts<T: PartialOrd>(a: &[T], b: &[T]) -> bool { a < b }
+fn main() {
+    let x = [1i64, 2];
+    let y = [1i64, 2];
+    let z = [1i64, 3];
+    let a: &[i64] = &x;
+    let b: &[i64] = &y;
+    let c: &[i64] = &z;
+    println!("i64 {} {} {} {} {} {} {}", a == b, a != b, a == c, a < c, a <= b, c > a, c >= b);
+    let s3 = [1i64, 2, 3];
+    println!("same {} {} {}", &s3[..2] == a, &s3[1..] == c, &s3[..] > a);
+    let w = [5i32];
+    let v = [5i32, 0];
+    let p: &[i32] = &w;
+    let q: &[i32] = &v;
+    println!("len {} {} {}", p == q, p < q, q >= p);
+    let ch1 = ['a', 'b'];
+    let ch2 = ['b'];
+    let f1 = [1.5f64];
+    let f2 = [2.5f64];
+    let bo1 = [false];
+    let bo2 = [true];
+    println!("prim {} {} {} {} {}", &ch1[..] == &ch1[..], &ch1[..] < &ch2[..], &f1[..] < &f2[..], &f1[..] == &f1[..], &bo1[..] < &bo2[..]);
+    let st1 = ["a", "b"];
+    let st2 = ["a", "c"];
+    let r1: &[&str] = &st1;
+    let r2: &[&str] = &st2;
+    println!("strs {} {} {}", r1 == r1, r1 == r2, r1 < r2);
+    let g1 = [String::from("a")];
+    let g2 = [String::from("b")];
+    let t1: &[String] = &g1;
+    let t2: &[String] = &g2;
+    println!("strings {} {} {}", t1 == t1, t1 != t2, t2 > t1);
+    let e1 = [E { k: 1 }, E { k: 2 }];
+    let e2 = [E { k: 1 }, E { k: 2 }];
+    let e3 = [E { k: 1 }, E { k: 9 }];
+    let u1: &[E] = &e1;
+    let u2: &[E] = &e2;
+    let u3: &[E] = &e3;
+    println!("struct {} {} {} {}", u1 == u2, u1 == u3, u1 < u3, u3 <= u1);
+    let n1 = [[1i64], [2]];
+    let n2 = [[1i64], [3]];
+    let m1: &[[i64; 1]] = &n1;
+    let m2: &[[i64; 1]] = &n2;
+    println!("nested {} {} {}", m1 == m1, m1 == m2, m1 < m2);
+    let mut mx = [1i64];
+    let mut my = [1i64];
+    let ma: &mut [i64] = &mut mx;
+    let mb: &mut [i64] = &mut my;
+    println!("mut {} {}", ma == mb, ma < mb);
+    let ba: Box<[i64]> = Box::new([1i64, 2]);
+    let bb: Box<[i64]> = vec![1i64, 2].into_boxed_slice();
+    let bc: Box<[i64]> = vec![1i64, 2, 0].into_boxed_slice();
+    println!("box {} {} {} {} {}", ba == bb, ba != bb, ba == bc, ba < bc, bc >= ba);
+    let be1: Box<[E]> = Box::new([E { k: 1 }]);
+    let be2: Box<[E]> = Box::new([E { k: 4 }]);
+    println!("boxstruct {} {} {}", be1 == be1, be1 == be2, be1 < be2);
+    let bs1: Box<str> = String::from("ab").into_boxed_str();
+    let bs2: Box<str> = String::from("ab").into_boxed_str();
+    let bs3: Box<str> = String::from("b").into_boxed_str();
+    println!("boxstr {} {} {} {}", bs1 == bs2, bs1 == bs3, bs1 < bs3, bs1 == bs2);
+    let rr1 = &a;
+    let rr2 = &c;
+    println!("refref {} {} {}", rr1 == rr1, rr1 == rr2, rr1 < rr2);
+    let v1 = vec![1i64];
+    let v2 = vec![1i64, 2];
+    let ve1 = vec![E { k: 1 }];
+    let ve2 = vec![E { k: 3 }];
+    println!("vec {} {} {} {} {}", v1 == v1, v1 < v2, v2 >= v1, ve1 < ve2, ve1 == ve2);
+    println!("generic {} {} {}", eqs(&e1, &e2), eqs(&e1, &e3), lts(&x, &z));
+    let after = ba;
+    println!("moved {}", after.len());
+    {
+        let d1: Box<[D]> = Box::new([D { k: 1 }]);
+        let d2: Box<[D]> = Box::new([D { k: 1 }]);
+        println!("drops {}", d1 == d2);
+    }
+    println!("end");
+}

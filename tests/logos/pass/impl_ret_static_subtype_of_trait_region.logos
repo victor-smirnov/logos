@@ -1,0 +1,9 @@
+// An impl's return may be a subtype of the trait's: `&'static str` satisfies `-> K` with K = `&str` (the impl
+// header's region) and `-> &'a str` (the method's), as rustc's compare_impl_method relates them; exit 4.
+package impl_ret_static_subtype_of_trait_region;
+trait Br<K> { fn first(&self) -> K; }
+trait Nm { fn name<'a>(&'a self) -> &'a str; }
+struct T2 { a: i64 }
+impl Br<&str> for T2 { fn first(&self) -> &'static str { return "f"; } }
+impl Nm for T2 { fn name<'a>(&'a self) -> &'static str { return "nm"; } }
+fn main() -> i32 { let t = T2 { a: 1 }; return (t.first().len() + t.name().len()) as i32 + t.a as i32; }

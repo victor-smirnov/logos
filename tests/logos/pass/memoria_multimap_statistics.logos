@@ -1,0 +1,198 @@
+// memoria_multimap_statistics — ADR 0048 R16.2: `statistics (c…);` on a BTFL
+// multimap gives its family the R11 count tree over the declared columns of
+// `entry(key, val)`, one row per (key, value) pair, rebuilt by analyze() from
+// the pair walk: estimate(lo, hi, …) -> (lo, point, hi), quantile_<col>,
+// rows() the row count, and size() the key count (R17). Mm: keys 10·k (k < 3000) inserted in a scrambled
+// order, key k holding k % 7 values 5k + (977j + 31k) % 2000, statistics
+// (key, val). Before analyze() the estimate is (0, rows, rows). After the keys
+// below 1000 are removed, one value is taken from each key 1000..1990 holding
+// two or more, and 200 keys are inserted at the top, it is stale until the
+// next analyze() (OQ43; those lines are printed, not judged). A reopened
+// handle reads the same statistic. Mk: 2000 random u64 keys, key i holding
+// 1 + i % 3 values, statistics (key). Expected text from an independent model
+// (sandbox/r16/mmstat_model.py over the nested-dict zhist of
+// sandbox/r11/zhist_model_lib.py), written before the code.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.mem.collections.vec;
+use logos.lang.option;
+use logos.lang.result;
+use logos.lang.arith;
+use logos.lang.panic;
+use logos.mem.string;
+use logos.std.io;
+use logos.std.fmt;
+
+pub container Mm {
+    kind multimap;
+    stream keys {
+        entry { key: u64 }
+        measure max(key);
+        ops { seek(max(key)); insert; remove; }
+    }
+    stream values {
+        entry { val: u64 }
+        measure count;
+        ops { select(count); scan(val); bulk_append; }
+    }
+    statistics (key, val);
+}
+
+pub container Mk {
+    kind multimap;
+    stream keys {
+        entry { key: u64 }
+        measure max(key);
+        ops { seek(max(key)); insert; remove; }
+    }
+    stream values {
+        entry { val: u64 }
+        measure count;
+        ops { select(count); scan(val); bulk_append; }
+    }
+    statistics (key);
+}
+
+const UMAX: u64 = 0xFFFFFFFFFFFFFFFFu64;
+
+struct Lcg { s: u64 }
+impl Lcg {
+    fn next(self: &mut Lcg) -> u64 {
+        self.s = wrapping_add::<u64>(wrapping_mul::<u64>(self.s, 6364136223846793005u64), 1442695040888963407u64);
+        return self.s >> 33u64;
+    }
+}
+
+fn opt<T: Display>(o: Option<T>) -> String {
+    return match o { Option::Some(v) => format!("{}", v), Option::None => String::from("none") };
+}
+
+// The model's rows: one (key, value) pair per entry, a removed pair marked dead.
+struct Rows { k: Vec<u64>, v: Vec<u64>, live: Vec<bool> }
+
+fn truth(r: &Rows, kl: u64, kh: u64, vl: u64, vh: u64) -> u64 {
+    let mut t: u64 = 0u64;
+    let mut i: usize = 0usize;
+    while i < r.k.len() {
+        if r.live.get(i) && r.k.get(i) >= kl && r.k.get(i) <= kh && r.v.get(i) >= vl && r.v.get(i) <= vh { t = t + 1u64; }
+        i = i + 1usize;
+    }
+    return t;
+}
+
+fn line(tag: &str, name: &str, e: (u64, u64, u64), t: u64, judge: bool) {
+    let v: &str = if !judge { "(stale: not judged)" } else if e.0 <= t && t <= e.2 { "ok" } else { "BAD" };
+    println!("{}{}: {} {} {} true {} {}", tag, name, e.0, e.1, e.2, t, v);
+}
+
+fn mm(snap: &Rc<dyn Snapshot>) {
+    let mut rows: Rows = Rows { k: Vec::<u64>::new(), v: Vec::<u64>::new(), live: Vec::<bool>::new() };
+    {
+        let mut c = create_ctr::<typeof(Mm)>(snap, 1u64).unwrap();
+        let mut i: u64 = 0u64;
+        while i < 3000u64 {
+            let k: u64 = (i * 37u64) % 3000u64;
+            let mut vals: Vec<u64> = Vec::<u64>::new();
+            let mut j: u64 = 0u64;
+            while j < k % 7u64 {
+                let v: u64 = 5u64 * k + (977u64 * j + 31u64 * k) % 2000u64;
+                vals.push(v); rows.k.push(10u64 * k); rows.v.push(v); rows.live.push(true);
+                j = j + 1u64;
+            }
+            if !c.insert(10u64 * k, &vals).unwrap() { panic("insert refused"); }
+            i = i + 1u64;
+        }
+        if c.level() == 0u32 { panic("the rows must span leaves"); }
+        let e0: (u64, u64, u64) = c.estimate(0u64, UMAX, 0u64, UMAX);
+        println!("mm before: {} {} {}, q key {}", e0.0, e0.1, e0.2, opt(c.quantile_key(1u64, 10u64)));
+        c.analyze().unwrap();
+        line("mm ", "key range", c.estimate(5000u64, 14999u64, 0u64, UMAX), truth(&rows, 5000u64, 14999u64, 0u64, UMAX), true);
+        line("mm ", "val box", c.estimate(0u64, UMAX, 3000u64, 6000u64), truth(&rows, 0u64, UMAX, 3000u64, 6000u64), true);
+        line("mm ", "both", c.estimate(10000u64, 20000u64, 5500u64, 8000u64), truth(&rows, 10000u64, 20000u64, 5500u64, 8000u64), true);
+        line("mm ", "off-diagonal", c.estimate(0u64, 9999u64, 6000u64, UMAX), truth(&rows, 0u64, 9999u64, 6000u64, UMAX), true);
+        line("mm ", "empty", c.estimate(5u64, 4u64, 0u64, UMAX), 0u64, true);
+        let nums: [u64; 3] = [1u64, 5u64, 9u64];
+        let mut q: usize = 0usize;
+        while q < 3usize { println!("mm q key {}/10: {}", nums[q], opt(c.quantile_key(nums[q], 10u64))); q = q + 1usize; }
+        q = 0usize;
+        while q < 3usize { println!("mm q val {}/10: {}", nums[q], opt(c.quantile_val(nums[q], 10u64))); q = q + 1usize; }
+        // Writes after analyze().
+        let mut k: u64 = 0u64;
+        while k < 1000u64 { let _g: bool = c.remove(k).unwrap(); k = k + 10u64; }
+        while k < 2000u64 {
+            let mut vs: Vec<u64> = Vec::<u64>::new();
+            if c.find(k, &mut vs) && vs.len() >= 2 {
+                if !c.take(k, vs[0]).unwrap() { panic("take refused"); }
+                let mut n: usize = 0usize;
+                while !(rows.live.get(n) && rows.k.get(n) == k && rows.v.get(n) == vs[0]) { n = n + 1usize; }
+                rows.live.set(n, false);
+            }
+            k = k + 10u64;
+        }
+        let mut n: usize = 0usize;
+        while n < rows.k.len() { if rows.k.get(n) < 1000u64 { rows.live.set(n, false); } n = n + 1usize; }
+        let mut t: u64 = 0u64;
+        while t < 200u64 {
+            let mut vals: Vec<u64> = Vec::<u64>::new();
+            vals.push(100000u64 + t); vals.push(100000u64 + 2u64 * t);
+            if !c.insert(50000u64 + t, &vals).unwrap() { panic("insert refused"); }
+            rows.k.push(50000u64 + t); rows.v.push(100000u64 + t); rows.live.push(true);
+            rows.k.push(50000u64 + t); rows.v.push(100000u64 + 2u64 * t); rows.live.push(true);
+            t = t + 1u64;
+        }
+        line("mm stale ", "head", c.estimate(0u64, 1999u64, 0u64, UMAX), truth(&rows, 0u64, 1999u64, 0u64, UMAX), false);
+        line("mm stale ", "top", c.estimate(50000u64, UMAX, 0u64, UMAX), truth(&rows, 50000u64, UMAX, 0u64, UMAX), false);
+        c.analyze().unwrap();
+        line("mm again ", "head", c.estimate(0u64, 1999u64, 0u64, UMAX), truth(&rows, 0u64, 1999u64, 0u64, UMAX), true);
+        line("mm again ", "top", c.estimate(50000u64, UMAX, 0u64, UMAX), truth(&rows, 50000u64, UMAX, 0u64, UMAX), true);
+    }
+    let c2 = open_ctr::<typeof(Mm)>(snap, 1u64).unwrap();
+    line("mm reopened ", "top", c2.estimate(50000u64, UMAX, 0u64, UMAX), truth(&rows, 50000u64, UMAX, 0u64, UMAX), true);
+    println!("mm rows: {}", c2.rows());
+    println!("mm keys: {}", c2.size());
+}
+
+fn mk(snap: &Rc<dyn Snapshot>) {
+    let mut r: Lcg = Lcg { s: 41u64 };
+    let mut keys: Vec<u64> = Vec::<u64>::new();
+    let mut c = create_ctr::<typeof(Mk)>(snap, 2u64).unwrap();
+    let mut i: u64 = 0u64;
+    while i < 2000u64 {
+        let a: u64 = r.next();
+        let b: u64 = r.next();
+        let k: u64 = (((a << 32u64) | b) << 1u64) | (r.next() & 1u64);
+        let mut vals: Vec<u64> = Vec::<u64>::new();
+        let mut j: u64 = 0u64;
+        while j < 1u64 + i % 3u64 { vals.push(i * 3u64 + j); keys.push(k); j = j + 1u64; }
+        if !c.insert(k, &vals).unwrap() { panic("insert refused"); }
+        i = i + 1u64;
+    }
+    c.analyze().unwrap();
+    let los: [u64; 3] = [0u64, 1u64 << 60u64, 0u64];
+    let his: [u64; 3] = [0x7FFFFFFFFFFFFFFFu64, 1u64 << 61u64, UMAX];
+    let names: [&str; 3] = ["low half", "narrow", "all"];
+    let mut n: usize = 0usize;
+    while n < 3usize {
+        let mut t: u64 = 0u64;
+        let mut j: usize = 0usize;
+        while j < keys.len() { let k: u64 = keys.get(j); if k >= los[n] && k <= his[n] { t = t + 1u64; } j = j + 1usize; }
+        line("mk ", names[n], c.estimate(los[n], his[n]), t, true);
+        n = n + 1usize;
+    }
+    let nums: [u64; 3] = [1u64, 5u64, 9u64];
+    let mut q: usize = 0usize;
+    while q < 3usize { println!("mk q key {}/10: {}", nums[q], opt(c.quantile_key(nums[q], 10u64))); q = q + 1usize; }
+}
+
+fn main() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    mm(&snap);
+    mk(&snap);
+    return 0i32;
+}

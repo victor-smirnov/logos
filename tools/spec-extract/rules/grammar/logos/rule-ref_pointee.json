@@ -18,7 +18,7 @@
       "id": "type.closure.syntax",
       "domain": "type",
       "title": "Closure type `|T,...| -> R`",
-      "statement": "`|T1, T2, ...| -> R` is a closure type (parameter-type annotation position). `|| -> R` (zero-arg) is a distinct alternative because the lexer fuses `||` into one token.",
+      "statement": "`|T1, T2, ...| -> R` parses in type position. `|| -> R` (zero-arg) is a distinct alternative because the lexer fuses `||` into one token. Sema refuses the type (`type.closure-type.params-ret`).",
       "evidence": [
         "tools/peg_gen_cpp/grammars/logos.peg#L1717-L1724"
       ]
@@ -122,28 +122,6 @@
       "evidence": [
         "tools/peg_gen_cpp/grammars/logos.peg#L2272-L2287"
       ]
-    },
-    {
-      "id": "pat.lit.bytes-rejected",
-      "domain": "pat",
-      "title": "Byte-string pattern rejected",
-      "statement": "A byte-string-literal pattern parses (PAT_BYTES) but sema currently rejects it, pending &[u8]-equality-matching codegen.",
-      "evidence": [
-        "tools/peg_gen_cpp/grammars/logos.peg#L2260-L2263",
-        "tools/peg_gen_cpp/grammars/logos.peg#L2200-L2203"
-      ],
-      "uncertainty": "Rejection is stated as provisional (\"until codegen ... lands\"); reflects current compiler behavior, not necessarily a permanent restriction."
-    },
-    {
-      "id": "pat.lit.float-rejected",
-      "domain": "pat",
-      "title": "Float-literal pattern rejected",
-      "statement": "A float-literal pattern (PAT_FLOAT) parses successfully but is rejected by sema with a diagnostic: float-equality matching in patterns is deliberately not supported because IEEE float-equality semantics as a pattern are not committed to.",
-      "evidence": [
-        "tools/peg_gen_cpp/grammars/logos.peg#L2195-L2199",
-        "tools/peg_gen_cpp/grammars/logos.peg#L2255-L2259"
-      ],
-      "divergence": "Rust historically deprecated float patterns (accept-with-lint); Logos rejects them outright with a hard diagnostic."
     },
     {
       "id": "pat.lit.integer",

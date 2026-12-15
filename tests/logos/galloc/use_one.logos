@@ -1,0 +1,4 @@
+package galloc_use_one;
+use logos.std.fmt;
+use galloc_a;
+fn main() { let n = allocations_a(); let b = Box::new(7i64); println!("{} {}", *b, allocations_a() > n); }

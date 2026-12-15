@@ -5,8 +5,8 @@ use logos.lang.marker;
 // ── helper traits / types ────────────────────────────────────────────────────
 
 // rule trait.impl.str-is-byte-slice: impl Trait for str dispatches on a str value.
-trait Yell { fn yell(self: &Self) -> i64; }
-impl Yell for str { fn yell(self: &Self) -> i64 { return self.len(); } }
+trait Yell { fn yell(self: &Self) -> usize; }
+impl Yell for str { fn yell(self: &Self) -> usize { return self.len(); } }
 
 // rule trait.bound.generic-arg-recursion: Wrap<T>: Boxed requires T: Inner.
 trait Inner { fn ival(self: &Self) -> i64; }
@@ -24,8 +24,14 @@ fn need_boxed<W: Boxed>(b: &W) -> i64 { return b.bval(); }
 fn apply_fn<F: Fn(i64) -> i64>(f: F, x: i64) -> i64 { return f(x); }
 fn plain_dbl(x: i64) -> i64 { return x * 2i64; }
 struct AddBias { bias: i64 }
-impl Fn<i64> for AddBias {
+impl FnOnce<i64> for AddBias {
     type Output = i64;
+    fn call_once(self: AddBias, x: i64) -> i64 { return self.bias + x; }
+}
+impl FnMut<i64> for AddBias {
+    fn call_mut(&mut self, x: i64) -> i64 { return self.bias + x; }
+}
+impl Fn<i64> for AddBias {
     fn call(&self, x: i64) -> i64 { return self.bias + x; }
 }
 
@@ -74,7 +80,7 @@ fn main() -> i64 {
     // canonical &[u8] wire form for impl lookup).
     {
         let s: &str = "hello";
-        if s.yell() != 5i64 { return 3; }
+        if s.yell() != 5 { return 3; }
     }
 
     // @rule trait.bound.generic-arg-recursion

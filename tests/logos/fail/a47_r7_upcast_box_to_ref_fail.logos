@@ -1,0 +1,11 @@
+// ADR 0047 D6: an upcast keeps the handle's form. A `Box<dyn Sb>` is not a
+// `&dyn Su` (rustc E0308); coerce_dyn_upcast admitted it.
+package a47_r7_upcast_box_to_ref_fail;
+use logos.mem.boxed;
+trait Su { fn a(&self) -> i64; }
+trait Sb: Su { fn b(&self) -> i64; }
+struct S { n: i64 }
+impl Su for S { fn a(&self) -> i64 { return self.n; } }
+impl Sb for S { fn b(&self) -> i64 { return self.n + 1; } }
+fn f(x: &dyn Su) -> i64 { return x.a(); }
+fn main() -> i64 { let b: Box<dyn Sb> = Box::new(S { n: 1 }); return f(b); }

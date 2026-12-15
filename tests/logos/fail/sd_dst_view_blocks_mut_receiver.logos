@@ -10,7 +10,7 @@ use logos.lang.slice;
 #[self_describing]
 pub struct D { x: u32, tail: [u8] }
 impl SelfDescribing for D {
-    fn dst_len(self: *const D) -> i64 { return 4i64; }
+    unsafe fn dst_len(self: *const D) -> i64 { return 4i64; }
 }
 impl D {
     pub fn data(self: &D, idx: u32) -> &[u8] {

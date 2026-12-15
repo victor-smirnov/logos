@@ -1,0 +1,16 @@
+// An outer arm whose path ends (`continue`) after a nested `match` deferred `E::A => a[i]`: rustc walks that
+// deferred arm before the outer `E::A => break`; the walk went to the next outer arm at once.
+// rustc 1.98.1 --edition 2021: error, unconditional_panic (the base compiled it).
+package unconditional_panic_dead_arm_worklist_fail;
+use logos.std.fmt;
+#[allow(dead_code)]
+enum E { A, B }
+fn e() -> E { E::A }
+fn k() -> usize { 9 }
+fn f() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    loop { match e() { E::B => { match e() { E::A => { let _x = a[i]; } E::B => {} } continue; } E::A => break, } }
+    return 7;
+}
+fn main() -> i32 { println!("{}", f()); let _ = k(); return 0; }

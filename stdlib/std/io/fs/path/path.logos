@@ -11,8 +11,8 @@ use logos.lang.str;
 
 /// Returns `true` if `p` starts with `/`; the empty path is not absolute.
 pub fn is_absolute(p: &str) -> bool {
-    if p.len() == 0 as i64 { return false; }
-    unsafe { return (p[0 as i64] as i32) == 47; }  // '/'
+    if p.len() == 0 { return false; }
+    unsafe { return (p[0] as i32) == 47; }  // '/'
 }
 
 /// Returns `true` if `p` is not absolute.
@@ -25,21 +25,21 @@ pub fn is_relative(p: &str) -> bool {
 /// Returns the last path component as a new `String`, ignoring trailing slashes.
 /// `"a/b/c"` → `"c"`, `"/foo"` → `"foo"`, `"foo/"` → `"foo"`, `"/"` → `"/"`, `""` → `""`.
 pub fn basename(p: &str) -> String {
-    let n: i64 = p.len();
-    if n == 0 as i64 { return String::new(); }
+    let n: usize = p.len();
+    if n == 0 { return String::new(); }
     unsafe {
         // Strip trailing slashes
-        let mut end: i64 = n - 1 as i64;
-        while end > 0 as i64 && (p[end] as i32) == 47 {
-            end = end - 1 as i64;
+        let mut end: usize = n - 1;
+        while end > 0 && (p[end] as i32) == 47 {
+            end = end - 1;
         }
         // Find last '/' before end
-        let mut start: i64 = end;
-        while start > 0 as i64 && (p[start - 1 as i64] as i32) != 47 {
-            start = start - 1 as i64;
+        let mut start: usize = end;
+        while start > 0 && (p[start - 1] as i32) != 47 {
+            start = start - 1;
         }
-        let len: i64 = end - start + 1 as i64;
-        let ptr: *const u8 = (p.as_ptr() as i64 + start) as *const u8;
+        let len: usize = end - start + 1;
+        let ptr: *const u8 = p.as_ptr().add(start);
         let mut s: String = String::new();
         s.push_bytes(ptr, len);
         return s;
@@ -49,33 +49,33 @@ pub fn basename(p: &str) -> String {
 /// Returns the directory portion of `p` as a new `String`, ignoring trailing slashes.
 /// `"a/b/c"` → `"a/b"`, `"/foo/bar"` → `"/foo"`, `"foo"` → `"."`, `"/"` → `"/"`, `""` → `"."`.
 pub fn dirname(p: &str) -> String {
-    let n: i64 = p.len();
+    let n: usize = p.len();
     let mut s: String = String::new();
-    if n == 0 as i64 {
+    if n == 0 {
         s.push_str(".");
     } else {
         unsafe {
             // Strip trailing slashes (but keep at least one char)
-            let mut end: i64 = n - 1 as i64;
-            while end > 0 as i64 && (p[end] as i32) == 47 {
-                end = end - 1 as i64;
+            let mut end: usize = n - 1;
+            while end > 0 && (p[end] as i32) == 47 {
+                end = end - 1;
             }
             // Find last '/'
-            let mut i: i64 = end;
-            while i >= 0 as i64 && (p[i] as i32) != 47 {
-                i = i - 1 as i64;
+            let mut i: usize = end + 1;
+            while i > 0 && (p[i - 1] as i32) != 47 {
+                i = i - 1;
             }
-            if i < 0 as i64 {
+            if i == 0 {
                 s.push_str(".");
-            } else if i == 0 as i64 {
+            } else if i == 1 {
                 s.push_str("/");
             } else {
                 // Strip trailing slashes from dirname portion
-                let mut dend: i64 = i - 1 as i64;
-                while dend > 0 as i64 && (p[dend] as i32) == 47 {
-                    dend = dend - 1 as i64;
+                let mut dend: usize = i - 2;
+                while dend > 0 && (p[dend] as i32) == 47 {
+                    dend = dend - 1;
                 }
-                s.push_bytes(p.as_ptr(), dend + 1 as i64);
+                s.push_bytes(p.as_ptr(), dend + 1);
             }
         }
     }
@@ -86,22 +86,23 @@ pub fn dirname(p: &str) -> String {
 /// `"foo.txt"` → `".txt"`, `"archive.tar.gz"` → `".gz"`, `"Makefile"` → `""`; dotfiles such as
 /// `".bashrc"` have no extension.
 pub fn extension(p: &str) -> String {
-    let n: i64 = p.len();
+    let n: usize = p.len();
     let mut s: String = String::new();
-    if n > 0 as i64 {
+    if n > 0 {
         unsafe {
-            let mut i: i64 = n - 1 as i64;
-            let mut found: i64 = 0 - 1 as i64;
+            let mut i: usize = n - 1;
+            let mut found: Option<usize> = Option::None;
             let mut hit_slash: bool = false;
-            while i > 0 as i64 && !hit_slash && found < 0 as i64 {
+            while i > 0 && !hit_slash && found.is_none() {
                 let c: i32 = p[i] as i32;
                 if c == 47 { hit_slash = true; }
-                else if c == 46 { found = i; }
-                else { i = i - 1 as i64; }
+                else if c == 46 { found = Option::Some(i); }
+                else { i = i - 1; }
             }
-            if !hit_slash && found >= 0 as i64 {
-                let ptr: *const u8 = (p.as_ptr() as i64 + found) as *const u8;
-                s.push_bytes(ptr, n - found);
+            if !hit_slash {
+                if let Option::Some(f) = found {
+                    s.push_bytes(p.as_ptr().add(f), n - f);
+                }
             }
         }
     }
@@ -112,16 +113,16 @@ pub fn extension(p: &str) -> String {
 /// `"foo.txt"` → `"foo"`, `"archive.tar.gz"` → `"archive.tar"`, `".bashrc"` → `".bashrc"`.
 pub fn stem(p: &str) -> String {
     let mut b: String = basename(p);
-    let n: i64 = b.len();
+    let n: usize = b.len();
     unsafe {
-        let mut i: i64 = n - 1 as i64;
-        while i > 0 as i64 {
+        let mut i: usize = n;
+        while i > 1 {
+            i = i - 1;
             if (b.as_ptr()[i] as i32) == 46 {  // '.'
                 let mut out: String = String::new();
                 out.push_bytes(b.as_ptr(), i);
                 return out;
             }
-            i = i - 1 as i64;
         }
     }
     return b;
@@ -140,9 +141,9 @@ pub fn join(a: &str, b: &str) -> String {
     }
     let mut s: String = String::new();
     s.push_str(a);
-    let n: i64 = a.len();
+    let n: usize = a.len();
     unsafe {
-        if n > 0 as i64 && (a[n - 1 as i64] as i32) != 47 {
+        if n > 0 && (a[n - 1] as i32) != 47 {
             s.push_u8(47 as u8);  // '/'
         }
     }
@@ -158,9 +159,9 @@ pub fn join_into(base: &mut String, component: &str) {
         base.push_str(component);
         return;
     }
-    let n: i64 = base.len();
+    let n: usize = base.len();
     unsafe {
-        if n > 0 as i64 && (base.as_ptr()[n - 1 as i64] as i32) != 47 {
+        if n > 0 && (base.as_ptr()[n - 1] as i32) != 47 {
             base.push_u8(47 as u8);
         }
     }
@@ -175,7 +176,7 @@ pub fn join_into(base: &mut String, component: &str) {
 /// `""` → `"."`; a trailing `/` is dropped unless the result is exactly `"/"`.
 /// Segment tracking is capped at 256 deep; `..` may mis-resolve beyond that.
 pub fn normalize(p: &str) -> String {
-    let n: i64 = p.len();
+    let n: usize = p.len();
     let mut out: String = String::new();
     let absolute: bool = is_absolute(p);
 
@@ -186,42 +187,42 @@ pub fn normalize(p: &str) -> String {
     if absolute {
         out.push_u8(47 as u8);  // '/'
     }
-    let root_len: i64 = out.len();
+    let root_len: usize = out.len();
 
     // Track segment start offsets for popping. Cap at 256 — paths deeper than
     // that are pathological.
-    let mut starts: [i64; 256] = [0 as i64; 256];
-    let mut top: i64 = 0 as i64;
+    let mut starts: [usize; 256] = [0; 256];
+    let mut top: usize = 0;
 
-    let mut i: i64 = 0 as i64;
+    let mut i: usize = 0;
     while i < n {
         // Skip slashes between segments.
         unsafe {
             while i < n && (p[i] as i32) == 47 {
-                i = i + 1 as i64;
+                i = i + 1;
             }
         }
         if i >= n { break; }
 
         // Find segment end.
-        let seg_start: i64 = i;
+        let seg_start: usize = i;
         unsafe {
             while i < n && (p[i] as i32) != 47 {
-                i = i + 1 as i64;
+                i = i + 1;
             }
         }
-        let seg_len: i64 = i - seg_start;
+        let seg_len: usize = i - seg_start;
 
         // Classify segment.
         let mut is_dot: bool = false;
         let mut is_dotdot: bool = false;
         unsafe {
-            if seg_len == 1 as i64 && (p[seg_start] as i32) == 46 {
+            if seg_len == 1 && (p[seg_start] as i32) == 46 {
                 is_dot = true;
             }
-            if seg_len == 2 as i64
+            if seg_len == 2
                 && (p[seg_start] as i32) == 46
-                && (p[seg_start + 1 as i64] as i32) == 46 {
+                && (p[seg_start + 1] as i32) == 46 {
                 is_dotdot = true;
             }
         }
@@ -231,26 +232,26 @@ pub fn normalize(p: &str) -> String {
         } else if is_dotdot {
             // Pop one segment if possible AND that segment is not itself "..".
             let mut popped: bool = false;
-            if top > 0 as i64 {
-                let last_start: i64 = starts[top - 1 as i64];
-                let last_end: i64 = out.len();
-                let last_len: i64 = last_end - last_start;
+            if top > 0 {
+                let last_start: usize = starts[top - 1];
+                let last_end: usize = out.len();
+                let last_len: usize = last_end - last_start;
                 let mut last_is_dotdot: bool = false;
                 unsafe {
-                    if last_len == 2 as i64
+                    if last_len == 2
                         && (out.as_ptr()[last_start] as i32) == 46
-                        && (out.as_ptr()[last_start + 1 as i64] as i32) == 46 {
+                        && (out.as_ptr()[last_start + 1] as i32) == 46 {
                         last_is_dotdot = true;
                     }
                 }
                 if !last_is_dotdot {
-                    let drop_to: i64 = last_start;
-                    let mut new_len: i64 = drop_to;
+                    let drop_to: usize = last_start;
+                    let mut new_len: usize = drop_to;
                     if new_len > root_len {
-                        new_len = new_len - 1 as i64;  // drop the '/'
+                        new_len = new_len - 1;  // drop the '/'
                     }
                     out.truncate(new_len);
-                    top = top - 1 as i64;
+                    top = top - 1;
                     popped = true;
                 }
             }
@@ -261,12 +262,12 @@ pub fn normalize(p: &str) -> String {
                     if out.len() > root_len {
                         out.push_u8(47 as u8);
                     }
-                    let s: i64 = out.len();
+                    let s: usize = out.len();
                     out.push_u8(46 as u8);  // '.'
                     out.push_u8(46 as u8);  // '.'
-                    if top < 256 as i64 {
+                    if top < 256 {
                         starts[top] = s;
-                        top = top + 1 as i64;
+                        top = top + 1;
                     }
                 }
             }
@@ -275,20 +276,20 @@ pub fn normalize(p: &str) -> String {
             if out.len() > root_len {
                 out.push_u8(47 as u8);
             }
-            let s: i64 = out.len();
+            let s: usize = out.len();
             unsafe {
-                let ptr: *const u8 = (p.as_ptr() as i64 + seg_start) as *const u8;
+                let ptr: *const u8 = p.as_ptr().add(seg_start);
                 out.push_bytes(ptr, seg_len);
             }
-            if top < 256 as i64 {
+            if top < 256 {
                 starts[top] = s;
-                top = top + 1 as i64;
+                top = top + 1;
             }
         }
     }
 
     // Empty result: "." for relative, "/" for absolute (already in `out`).
-    if out.len() == 0 as i64 {
+    if out.len() == 0 {
         out.push_str(".");
     }
     return out;

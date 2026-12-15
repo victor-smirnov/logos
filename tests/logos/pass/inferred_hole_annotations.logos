@@ -13,9 +13,9 @@ fn main() -> i32 {
     let t: (i64, _) = (5, 2.5);
     let s: &[_] = &[1, 2];
     let mut n = 0i32;
-    if v.len() == 3i64 { n = n + 1; }
+    if v.len() == 3 { n = n + 1; }
     if let Some(x) = o { if x == 7 { n = n + 1; } }
     if t.0 == 5i64 && t.1 == 2.5f64 { n = n + 1; }
-    if s.len() == 2i64 { n = n + 1; }
+    if s.len() == 2 { n = n + 1; }
     n - 4
 }

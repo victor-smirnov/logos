@@ -98,7 +98,7 @@ fn test_iter_min_by_key() {
 fn test_iter_max_by_key_empty() {
     let xs: [i32; 1] = [0i32];
     unsafe {
-        let empty_it = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), 0i64, 0i32);
+        let empty_it = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), 0, 0i32);
         match iter_max_by_key::<TakeIter<CopiedIter<SliceIter<i32>, i32>, i32>, i32, i32>(empty_it, abs_i32) {
             Option::Some(_) => { assert_eq!(true, false); }
             Option::None    => { }
@@ -112,14 +112,14 @@ fn test_iter_partition_evens() {
     unsafe {
         let pair: (Vec<i32>, Vec<i32>) =
             iter_partition_vec::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), is_even);
-        assert_eq!(pair.0.len,  3i64);   // 2, 4, 6
-        assert_eq!(pair.1.len, 3i64);   // 1, 3, 5
-        assert_eq!(pair.0.ptr[0i64],  2i32);
-        assert_eq!(pair.0.ptr[1i64],  4i32);
-        assert_eq!(pair.0.ptr[2i64],  6i32);
-        assert_eq!(pair.1.ptr[0i64], 1i32);
-        assert_eq!(pair.1.ptr[1i64], 3i32);
-        assert_eq!(pair.1.ptr[2i64], 5i32);
+        assert_eq!(pair.0.len(),  3);   // 2, 4, 6
+        assert_eq!(pair.1.len(), 3);   // 1, 3, 5
+        assert_eq!(pair.0[0],  2i32);
+        assert_eq!(pair.0[1],  4i32);
+        assert_eq!(pair.0[2],  6i32);
+        assert_eq!(pair.1[0], 1i32);
+        assert_eq!(pair.1[1], 3i32);
+        assert_eq!(pair.1[2], 5i32);
     }
 }
 
@@ -129,8 +129,8 @@ fn test_iter_partition_all_yes() {
     unsafe {
         let pair: (Vec<i32>, Vec<i32>) =
             iter_partition_vec::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), is_even);
-        assert_eq!(pair.0.len,  3i64);
-        assert_eq!(pair.1.len, 0i64);
+        assert_eq!(pair.0.len(),  3);
+        assert_eq!(pair.1.len(), 0);
     }
 }
 
@@ -140,7 +140,7 @@ fn test_iter_partition_all_no() {
     unsafe {
         let pair: (Vec<i32>, Vec<i32>) =
             iter_partition_vec::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), is_even);
-        assert_eq!(pair.0.len,  0i64);
-        assert_eq!(pair.1.len, 3i64);
+        assert_eq!(pair.0.len(),  0);
+        assert_eq!(pair.1.len(), 3);
     }
 }

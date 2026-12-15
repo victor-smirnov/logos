@@ -1,0 +1,66 @@
+// An operator whose `{integer}` / `{float}` operand no single impl takes waits for the variable as rustc
+// (squeue int_literal_operator_later_fix_refused, closed): `S + x` over `Add<u8>`, `Add<u16>` with x fixed by a
+// LATER statement selects `Add<u16>`; the result is the impl's `Output` — the one every candidate gives, or a
+// variable the selected impl solves (`D + x` over `Output = i64` / `i32`). Also `-`, `*`, `<<`, `==`, `!=`, `+=`,
+// an enum, `&s + x` (base ran the first impl), `T::f(&x)` (base ran the first impl), f32 / f64, a generic fn.
+// Rust twin (same lines) checked with rustc 1.98.1 --edition 2021.
+package int_literal_operator_deferred_admit;
+use logos.std.fmt;
+use logos.lang.ops;
+use logos.lang.cmp;
+struct S;
+impl Add<u8> for S { type Output = i32; fn add(self, x: u8) -> i32 { x as i32 + 100 } }
+impl Add<u16> for S { type Output = i32; fn add(self, x: u16) -> i32 { x as i32 + 200 } }
+impl Sub<u8> for S { type Output = i32; fn sub(self, x: u8) -> i32 { 100 - x as i32 } }
+impl Sub<u16> for S { type Output = i32; fn sub(self, x: u16) -> i32 { 200 - x as i32 } }
+impl Mul<f32> for S { type Output = i32; fn mul(self, x: f32) -> i32 { x as i32 + 100 } }
+impl Mul<f64> for S { type Output = i32; fn mul(self, x: f64) -> i32 { x as i32 + 200 } }
+impl Shl<u8> for S { type Output = i32; fn shl(self, x: u8) -> i32 { x as i32 + 100 } }
+impl Shl<u16> for S { type Output = i32; fn shl(self, x: u16) -> i32 { x as i32 + 200 } }
+impl PartialEq<u8> for S { fn eq(&self, _x: &u8) -> bool { false } }
+impl PartialEq<u16> for S { fn eq(&self, _x: &u16) -> bool { true } }
+struct D;
+impl Add<u8> for D { type Output = i64; fn add(self, x: u8) -> i64 { x as i64 + 100 } }
+impl Add<u16> for D { type Output = i32; fn add(self, x: u16) -> i32 { x as i32 + 200 } }
+enum E { A }
+impl Add<u8> for E { type Output = i32; fn add(self, x: u8) -> i32 { x as i32 + 100 } }
+impl Add<u16> for E { type Output = i32; fn add(self, x: u16) -> i32 { x as i32 + 200 } }
+struct R { v: i32 }
+impl Add<u8> for &R { type Output = i32; fn add(self, x: u8) -> i32 { x as i32 + 100 + self.v } }
+impl Add<u16> for &R { type Output = i32; fn add(self, x: u16) -> i32 { x as i32 + 200 + self.v } }
+impl AddAssign<u8> for R { fn add_assign(&mut self, x: u8) { self.v = x as i32 + 100; } }
+impl AddAssign<u16> for R { fn add_assign(&mut self, x: u16) { self.v = x as i32 + 200; } }
+trait Tk<X> { fn f(o: &X) -> i32; }
+impl Tk<u8> for S { fn f(o: &u8) -> i32 { *o as i32 + 100 } }
+impl Tk<u16> for S { fn f(o: &u16) -> i32 { *o as i32 + 200 } }
+fn take(_v: u16) {}
+fn in_generic<T>(_t: T) -> i32 { let x = 9; let r = S + x; let _z: u16 = x; r }
+fn main() -> i32 {
+    let x = 3;
+    let a = S + x;
+    let b = S - x;
+    let c = S << x;
+    let d = D + x;
+    let e = E::A + x;
+    let rr = R { v: 1 };
+    let g = &rr + x;
+    let h = S == x;
+    let i = S != x;
+    let j = S::f(&x);
+    let mut m = R { v: 0 };
+    m += x;
+    let q = d + 1;
+    let _z: u16 = x;
+    println!("{} {} {} {} {} {} {} {} {} {} {}", a, b, c, d, e, g, h, i, j, m.v, q);
+    let y = 4;
+    let k = S + y;
+    take(y);
+    let fl = 2.0;
+    let n = S * fl;
+    let _w: f32 = fl;
+    let u = 5;
+    let o = S + u;
+    let _v: u8 = u;
+    println!("{} {} {} {}", k, n, o, in_generic(1u8));
+    return 0;
+}

@@ -1,0 +1,6 @@
+// SOUNDNESS QUEUE row box_dyn_iterator_adapter_refused, closed by ADR 0043 R3 (D6): Rust's
+// `impl<I: Iterator + ?Sized> Iterator for Box<I>` makes the owning object an iterator, so its `Self: Sized`
+// adapters apply with Self = the box. rustc 1.98.1 --edition 2024: compiles, exit 18.
+package box_dyn_iterator_adapter_admit;
+use logos.lang.iter;
+fn main() -> i32 { let b: Box<dyn Iterator<Item = i64>> = Box::new(0i64..4i64); let s: i64 = b.map(|x: i64| -> i64 { x * 3i64 }).sum(); return s as i32; }

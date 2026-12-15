@@ -17,9 +17,9 @@ use logos.lang.fabric;
 #[metaprog_handler("derive_struct_with_cols")]
 fn derive_struct_with_cols_hook(target_offset: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
     let item: WAny = view.node_at(target_offset);
-    if view.ast_node_name(item).len == (0 as u64) { return; }
+    if view.ast_node_name(item).len() == (0 as u64) { return; }
 
     let s_a:   &str = "a";
     let s_b:   &str = "b";
@@ -47,7 +47,7 @@ pub struct Trigger {
 }
 
 fn main() -> i32 {
-    let sz: i64 = sizeof::<GeneratedCols>();
-    if sz <= 0i64 { return 1; }
+    let sz: usize = sizeof::<GeneratedCols>();
+    if sz <= 0 { return 1; }
     return 0;
 }

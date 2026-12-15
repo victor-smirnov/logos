@@ -131,21 +131,21 @@ fn main() -> i32 {
     let rd: Vec<i64> = direct_ord_run(&pd, &as_[..], &bs[..]).unwrap();
     let ra: Vec<i64> = alias_ord_run(&pa, &as_[..], &bs[..]).unwrap();
     let rc: Vec<i64> = chain_ord_run(&pc, &as_[..], &bs[..]).unwrap();
-    if rd.len() != 2i64 { return 40i32; }
+    if rd.len() != 2 { return 40i32; }
     if ra.len() != rd.len() { return 41i32; }
     if rc.len() != rd.len() { return 42i32; }
-    if ra.get(0i64) != rd.get(0i64) { return 43i32; }
-    if ra.get(1i64) != rd.get(1i64) { return 44i32; }
-    if rc.get(0i64) != rd.get(0i64) { return 45i32; }
-    if rc.get(1i64) != rd.get(1i64) { return 46i32; }
+    if ra.get(0) != rd.get(0) { return 43i32; }
+    if ra.get(1) != rd.get(1) { return 44i32; }
+    if rc.get(0) != rd.get(0) { return 45i32; }
+    if rc.get(1) != rd.get(1) { return 46i32; }
 
     // ── 6. AN f64 FIELD OF AN ALIASED ROW IS AN f64 ───────────────────────
     // Three distinct keys, three groups, each folding its own single f64.
     let rs: Vec<f64> = alias_sum(&as_[..]).unwrap();
-    if rs.len() != 3i64 { return 50i32; }
-    if rs.get(0i64) < 2.4f64 || rs.get(0i64) > 2.6f64 { return 51i32; }
-    if rs.get(1i64) < 0.4f64 || rs.get(1i64) > 0.6f64 { return 52i32; }
-    if rs.get(2i64) < 1.4f64 || rs.get(2i64) > 1.6f64 { return 53i32; }
+    if rs.len() != 3 { return 50i32; }
+    if rs.get(0) < 2.4f64 || rs.get(0) > 2.6f64 { return 51i32; }
+    if rs.get(1) < 0.4f64 || rs.get(1) > 0.6f64 { return 52i32; }
+    if rs.get(2) < 1.4f64 || rs.get(2) > 1.6f64 { return 53i32; }
 
     return 0i32;
 }

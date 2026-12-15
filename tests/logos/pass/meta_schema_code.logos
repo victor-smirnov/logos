@@ -17,11 +17,11 @@ pub struct InnerF { pub a: f64, }                        // same size/align as I
 pub struct OuterI { pub p: InnerI, pub n: u32, }
 pub struct OuterF { pub p: InnerF, pub n: u32, }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     if schema_code::<A>() == (0 as u64) { return 1; }       // non-trivial
     if schema_code::<A>() != schema_code::<B>() { return 2; } // name-independent
     if schema_code::<A>() == schema_code::<C>() { return 3; } // order matters
     if schema_code::<OuterI>() == schema_code::<OuterF>() { return 4; } // deep descent
     if schema_code::<OuterI>() != schema_code::<OuterI>() { return 5; } // stable
     return 0;
-}
+} }

@@ -1,0 +1,13 @@
+box closure 3
+ref closure 12
+mut ref 2 5
+box fn item 8
+ref box dyn 107
+box mut 3 7
+drop 1
+box once 6
+drop 2
+box once of fn 7
+uncalled 0
+drop 3
+end

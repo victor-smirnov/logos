@@ -1,0 +1,13 @@
+// A trait method's `where U: 'a` on the trait's parameter, called through a bound `T: Tk3<B>`, needs `B: 'a`.
+// rustc 1.98.1 --edition 2021: error[E0309].
+package trait_param_outlives_bound_dispatch_fail;
+use logos.std.fmt;
+static mut G: i64 = 7;
+static P: i64 = 5;
+fn g<'a>() -> &'a i64 { unsafe { &*(&raw const G) } }
+struct W<A> { a: A }
+struct S;
+trait Tk3<U> { fn lk<'a>(self, u: U) -> &'a i64 where U: 'a; }
+impl<U> Tk3<U> for S { fn lk<'a>(self, u: U) -> &'a i64 where U: 'a { g() } }
+fn go<'a, T: Tk3<B>, B>(t: T, b: B) -> &'a i64 { t.lk(b) }
+fn main() { let p = 5i64; let r = go(S, &p); println!("{}", *r); }

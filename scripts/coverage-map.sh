@@ -170,15 +170,16 @@ cut -f2- "$WORK/jobs.tsv" | tr '\t' ' ' | nl -ba -w1 -s' ' \
       LLVM_PROFILE_FILE='"$WORK"'/raw/c$i.profraw \
       '"$BUILD"'/bin/logosc-cov "$@" -o '"$WORK"'/obj/$i.o >/dev/null 2>&1 || true'
 
-# The four stdlib layers: the largest bodies of Logos in the tree, and the only
+# The stdlib modules: the largest bodies of Logos in the tree, and the only
 # population that is not a fixture somebody wrote to test one thing.
 if [ "$LIMIT" -eq 0 ]; then
     echo "-- running the four stdlib layers"
     k=0
-    for layer in lang mem lcm std; do
+    . "$ROOT/scripts/stdlib_modules.sh"   # ADR 0050: the stdlib modules
+    for layer in $(stdlib_modules "$ROOT"); do
         k=$((k + 1))
         LLVM_PROFILE_FILE=$WORK/raw/s$k.profraw \
-          "$BUILD/bin/logosc-cov" --emit-module "$ROOT/stdlib/$layer/logos.module" \
+          "$BUILD/bin/logosc-cov" --emit-module "$(stdlib_manifest "$ROOT" "$layer")" \
           -o "$WORK/obj/lib-$layer.a" >/dev/null 2>&1 || true
     done
 fi

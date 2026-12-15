@@ -88,10 +88,10 @@ fn test_zip_len_smoke() {
         let mut it = iter_zip::<CopiedIter<SliceIter<i32>, i32>, CopiedIter<SliceIter<i32>, i32>, i32, i32>(
             iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&xs)), iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&ys)), 0i32, 0i32);
         // Length is min of inner.lens.
-        assert_eq!(it.len(), 3i64);
+        assert_eq!(it.len(), 3);
         it.next();
-        assert_eq!(it.len(), 2i64);
+        assert_eq!(it.len(), 2);
         it.next_back();
-        assert_eq!(it.len(), 1i64);
+        assert_eq!(it.len(), 1);
     }
 }

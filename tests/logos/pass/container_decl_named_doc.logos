@@ -1,0 +1,70 @@
+// ADR 0059 R3a: a container declaration reaches a metaprogram as a Writ document whose column types are TypeH,
+// resolved by sema at the declaration (Logos design, ADR 0059 D3). `container_decl_named` answers for a container
+// declared in this compile, here from a hook on another item of the module. The column `key: (str, Id)` is a row
+// tuple whose `Id` is an alias, so its handle is (str, i64); `val: u64` is u64. The generic `V<T>` has a parameter
+// column. The streams of `M` are carried with their stream names.
+// Expected by hand: every check holds -> probe() == 0 -> exit 0. Each check has its own code (1..17).
+package container_decl_named_doc;
+use logos.std.compiler.metaprog;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.string;
+use logos.lang.str;
+use logos.lang.writ.container;
+use logos.lang.writ.wmap;
+use logos.lang.writ.array;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wstring;
+
+pub type Id = i64;
+container S { kind ordered_map; entry { key: (str, Id), val: u64 } measure max(key); }
+pub container V<T> { kind vector; entry { v: T } }
+
+fn txt(m: &WMap<WString, WAny>, k: &str) -> &'static str { return unsafe { str_from_raw(m.get(k).as_wstr().as_ptr(), m.get(k).as_wstr().len()) }; }
+
+fn check(off: u32) -> i64 {
+    let d: Writ = container_decl_named("container_decl_named_doc::S");
+    let r: &WMap<WString, WAny> = d.root().as_map();
+    if !str_eq(txt(r, "name"), "S") { return 1i64; }
+    if !str_eq(txt(r, "pkg"), "container_decl_named_doc") { return 2i64; }
+    if !str_eq(txt(r, "kind"), "ordered_map") { return 3i64; }
+    if r.get("pub").as_bool() { return 4i64; }
+    if r.get("cols").as_array().len() != 2i64 { return 5i64; }
+    let k: TypeH = decl_col_type(&d, 0i64);
+    if k.kind() != TYPE_KIND_TUPLE || k.tuple_len() != 2u64 { return 6i64; }
+    if k.tuple_elem(1u64).ix != type_named("i64", off).ix { return 7i64; }
+    if !k.tuple_elem(0u64).is_unsized() { return 8i64; }
+    if decl_col_type(&d, 1i64).ix != type_named("u64", off).ix { return 9i64; }
+    let m0: &WMap<WString, WAny> = r.get("measures").as_array().get(0i64).as_map();
+    if !str_eq(txt(m0, "mfn"), "max") || !str_eq(txt(m0, "arg"), "key") { return 10i64; }
+    if r.get("node").as_i64() != 0i64 { return 11i64; }
+    if decl_label(&d) != -1i64 { return 12i64; }
+    let v: Writ = container_decl_named("container_decl_named_doc::V");
+    let vr: &WMap<WString, WAny> = v.root().as_map();
+    if !vr.get("pub").as_bool() { return 13i64; }
+    let c0: &WMap<WString, WAny> = vr.get("cols").as_array().get(0i64).as_map();
+    if !c0.get("param").as_bool() { return 14i64; }
+    if decl_col_type(&v, 0i64).kind() != TYPE_KIND_PARAM { return 15i64; }
+    if !str_eq(txt(vr.get("gnames").as_array().get(0i64).as_map(), "name"), "T") { return 16i64; }
+    if !str_eq(txt(vr, "generics"), "<T>") { return 17i64; }
+    return 0i64;
+}
+
+#[metaprog_handler("mpb")]
+fn mpb_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder() == (0 as *mut u8) { return; }
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    em.buf.push_str("pub fn probe() -> i64 { return ");
+    em.buf.push_i64(check(target_offset));
+    em.buf.push_str("i64; }");
+    em.commit();
+    return;
+}
+
+#[mpb]
+pub struct Anchor { pub a: i64 }
+
+fn main() -> i32 { return probe() as i32; }

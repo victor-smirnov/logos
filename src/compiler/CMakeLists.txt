@@ -53,7 +53,7 @@ add_custom_command(
 # particular they never call SEXPRARR_MAX()/RQAGG_MAX() — the fan caps are
 # grammar-time literals in the .peg, which is exactly why linking is free.
 set(WQL_GRAMMAR    ${CMAKE_SOURCE_DIR}/stdlib/mem/wql/grammars/wql.peg)
-set(EL_GRAMMAR     ${CMAKE_SOURCE_DIR}/stdlib/mem/wql/grammars/el.peg)
+set(EL_GRAMMAR     ${CMAKE_SOURCE_DIR}/stdlib/mem/core/writ/grammars/el.peg)
 set(WQL_PARSER_HPP ${CMAKE_CURRENT_BINARY_DIR}/wql_surface_parser.hpp)
 set(WQL_PARSER_CPP ${CMAKE_CURRENT_BINARY_DIR}/wql_surface_parser.cpp)
 set(EL_PARSER_HPP  ${CMAKE_CURRENT_BINARY_DIR}/el_parser.hpp)
@@ -63,6 +63,7 @@ add_custom_command(
     OUTPUT  ${WQL_PARSER_HPP} ${WQL_PARSER_CPP} ${EL_PARSER_HPP} ${EL_PARSER_CPP}
     COMMAND $<TARGET_FILE:peg_gen_cpp>
             ${WQL_GRAMMAR}
+            --import-dir ${CMAKE_SOURCE_DIR}/stdlib/mem/core/writ/grammars
             --out-dir ${CMAKE_CURRENT_BINARY_DIR}
     DEPENDS peg_gen_cpp ${WQL_GRAMMAR} ${EL_GRAMMAR}
     COMMENT "Generating wql_surface_parser + el_parser from wql.peg (imports el.peg)"
@@ -79,7 +80,6 @@ set_source_files_properties(${WQL_PARSER_CPP} ${EL_PARSER_CPP} PROPERTIES
 add_executable(logosc
     main.cpp
     borrow_check.cpp
-    region_infer.cpp
     mlir_gen.cpp
     mlir_gen_types.cpp
     mlir_gen_fn.cpp
@@ -88,6 +88,7 @@ add_executable(logosc
     mlir_gen_dyn.cpp
     mlir_gen_debug.cpp
     compile_pipeline.cpp
+    jobserver.cpp
     emit_module.cpp
     unit_graph.cpp
     module_loader.cpp
@@ -98,10 +99,10 @@ add_executable(logosc
     mono.cpp
     mono_subst.cpp
     mono_clone.cpp
+    mono_type_oracle.cpp
     mono_scan.cpp
     obligation.cpp
     mono_const_arg.cpp
-    reflection_emit.cpp
     hir_lower.cpp
     sema.cpp
     sema_collect.cpp
@@ -111,6 +112,9 @@ add_executable(logosc
     sema_render.cpp
     sema_stmt.cpp
     sema_decl.cpp
+    sema_persist.cpp
+    idl_describe.cpp
+    idl_cxx.cpp
     ctfe.cpp
     rule_ir.cpp
     ${LOGOS_PARSER_CPP}
@@ -118,6 +122,12 @@ add_executable(logosc
     ${EL_PARSER_CPP}
 )
 
+
+# ADR 0064 D1: `logos-idl` is logosc under another name (it emits the
+# description document of the program's interface exports).
+add_custom_command(TARGET logosc POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E create_symlink logosc $<TARGET_FILE_DIR:logosc>/logos-idl
+    VERBATIM)
 
 # ---------------------------------------------------------------------------
 # logos_dl — the Datalog engine of ADR 0028 (#419). No dependency on the rest

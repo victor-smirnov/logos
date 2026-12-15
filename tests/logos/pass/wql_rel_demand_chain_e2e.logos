@@ -84,15 +84,15 @@ fn main() -> i32 {
     let all: Vec<(i64, i64)> = reach2_all(&ls[..], &ok[..]).unwrap();
     let d_all: i64 = derived();
     let s_all: i64 = steps();
-    if all.len() != 12i64 { return 1i32; }           // 3+2+1 and 3+2+1
+    if all.len() != 12 { return 1i32; }           // 3+2+1 and 3+2+1
     reset();
     let r: Vec<i64> = reach2(&ls[..], &ok[..], 10i64).unwrap();
     let d_r: i64 = derived();
     let s_r: i64 = steps();
-    if r.len() != 3i64 || r.get(0i64) != 11i64 || r.get(2i64) != 13i64 { return 2i32; }
-    let mut want: i64 = 0i64;
-    let mut i: i64 = 0i64;
-    while i < all.len() { if all.get(i).0 == 10i64 { want = want + 1i64; } i = i + 1i64; }
+    if r.len() != 3 || r.get(0) != 11i64 || r.get(2) != 13i64 { return 2i32; }
+    let mut want: usize = 0;
+    let mut i: usize = 0;
+    while i < all.len() { if all.get(i).0 == 10i64 { want = want + 1; } i = i + 1; }
     if want != r.len() { return 3i32; }
     // (2) edge is read whole (not recursive): the same derivations
     if d_r != d_all { return 4i32; }
@@ -101,6 +101,6 @@ fn main() -> i32 {
     // the shared program: same answer as the join it spells (from 1: e.b over
     // tc(1, x) ⋈ edge(x, _) = edges leaving 2, 3, 4 = {3, 4})
     let s: Vec<i64> = reach2_shared(&ls[..], &ok[..], 1i64).unwrap();
-    if s.len() != 2i64 || s.get(0i64) != 3i64 || s.get(1i64) != 4i64 { return 5i32; }
+    if s.len() != 2 || s.get(0) != 3i64 || s.get(1) != 4i64 { return 5i32; }
     return 0i32;
 }

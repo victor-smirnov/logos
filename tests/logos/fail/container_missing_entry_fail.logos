@@ -1,0 +1,8 @@
+// ADR 0048 R6b.1 — container_missing_entry.
+package test;
+
+use logos.lcm.canon.container_item;
+
+container V { kind vector; }
+
+fn main() -> i32 { return 0i32; }

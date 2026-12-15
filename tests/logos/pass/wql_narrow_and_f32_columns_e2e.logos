@@ -46,15 +46,15 @@ fn main() -> i32 {
                       F { k: -1.0f32, id: 3i64 }];
 
     let a: Vec<i64> = f_lt(&fs[..]).unwrap();
-    if a.len() != 2i64 || a.get(0i64) != 0i64 || a.get(1i64) != 3i64 { return 10i32; }
+    if a.len() != 2 || a.get(0) != 0i64 || a.get(1) != 3i64 { return 10i32; }
     let b: Vec<i64> = f_ge(&fs[..]).unwrap();
-    if b.len() != 2i64 || b.get(0i64) != 1i64 || b.get(1i64) != 2i64 { return 11i32; }
+    if b.len() != 2 || b.get(0) != 1i64 || b.get(1) != 2i64 { return 11i32; }
     let c: Vec<i64> = f_gt0(&fs[..]).unwrap();
-    if c.len() != 3i64 || c.get(0i64) != 0i64 || c.get(2i64) != 2i64 { return 12i32; }
+    if c.len() != 3 || c.get(0) != 0i64 || c.get(2) != 2i64 { return 12i32; }
     let d: Vec<i64> = f_ord(&fs[..]).unwrap();
-    if d.len() != 4i64 { return 13i32; }
-    if d.get(0i64) != 3i64 || d.get(1i64) != 0i64
-       || d.get(2i64) != 1i64 || d.get(3i64) != 2i64 { return 14i32; }
+    if d.len() != 4 { return 13i32; }
+    if d.get(0) != 3i64 || d.get(1) != 0i64
+       || d.get(2) != 1i64 || d.get(3) != 2i64 { return 14i32; }
 
     // u24 values straddling the SIGNED 24-bit ceiling: 8388607 / 8388608 /
     // 16777215. An i64-baseline column would still answer these correctly, so
@@ -65,23 +65,23 @@ fn main() -> i32 {
                       N { a: -1i24,       b: 16777215u24, id: 3i64 }];
 
     let e: Vec<i24> = n_sel(&ns[..]).unwrap();
-    if e.len() != 4i64 { return 20i32; }
-    if e.get(0i64) != -8388608i24 || e.get(2i64) != 8388607i24 || e.get(3i64) != -1i24 { return 21i32; }
+    if e.len() != 4 { return 20i32; }
+    if e.get(0) != -8388608i24 || e.get(2) != 8388607i24 || e.get(3) != -1i24 { return 21i32; }
 
     let f: Vec<u24> = n_selb(&ns[..]).unwrap();
-    if f.len() != 4i64 { return 22i32; }
-    if f.get(1i64) != 8388607u24 || f.get(3i64) != 16777215u24 { return 23i32; }
+    if f.len() != 4 { return 22i32; }
+    if f.get(1) != 8388607u24 || f.get(3) != 16777215u24 { return 23i32; }
 
     // `> 2^23` in the UNSIGNED order: ids 3 only (16777215), since 8388608 is
     // not strictly greater than itself.
     let g: Vec<i64> = n_w(&ns[..]).unwrap();
-    if g.len() != 1i64 || g.get(0i64) != 3i64 { return 24i32; }
+    if g.len() != 1 || g.get(0) != 3i64 { return 24i32; }
 
     // ascending by the u24 column: 1, 8388607, 8388608, 16777215 → ids 0,1,2,3
     let h: Vec<i64> = n_ord(&ns[..]).unwrap();
-    if h.len() != 4i64 { return 25i32; }
-    if h.get(0i64) != 0i64 || h.get(1i64) != 1i64
-       || h.get(2i64) != 2i64 || h.get(3i64) != 3i64 { return 26i32; }
+    if h.len() != 4 { return 25i32; }
+    if h.get(0) != 0i64 || h.get(1) != 1i64
+       || h.get(2) != 2i64 || h.get(3) != 3i64 { return 26i32; }
 
     return 0i32;
 }

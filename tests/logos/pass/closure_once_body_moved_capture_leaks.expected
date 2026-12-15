@@ -1,0 +1,5 @@
+exit: 3
+stdout:
+start
+in 2
+drops 1 live 0

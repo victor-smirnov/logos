@@ -1,0 +1,4 @@
+// A slice element is Sized (E0277), as an array's: `&[str]` was admitted. rustc 1.98.1: E0277.
+package str_slice_elem_unsized_fail;
+fn f(x: &[str]) -> usize { return x.len(); }
+fn main() { }

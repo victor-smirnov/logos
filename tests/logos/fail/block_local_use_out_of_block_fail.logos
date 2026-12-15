@@ -1,0 +1,5 @@
+package block_local_use_out_of_block_fail;
+fn main() -> i32 {
+    { use beta.beta_only; }
+    return beta_only();
+}

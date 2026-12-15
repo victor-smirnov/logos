@@ -4,7 +4,7 @@
 // (i32 and u64 already covered by writ_as_array; included here for completeness.)
 // f32/f64 WritStringify truncates to i64, so whole-number values are used.
 
-package writ_as_array_variants;
+package writ_as_array_variants; use logos.lang.ops;
 
 use logos.lang.writ.typed_arr;
 use logos.lang.writ.container;
@@ -14,7 +14,7 @@ use logos.lang.rc;
 use logos.mem.string;
 use logos.lang.str;
 
-pub unsafe fn main() -> i32 {
+pub fn main() -> i32 { unsafe {
     // 1. i8 slice → Array<i8>
     let buf1: [i8; 3] = [-10, 20, -30];
     let s1: &[i8] = &buf1;
@@ -75,25 +75,25 @@ pub unsafe fn main() -> i32 {
     let t6: String = stringify(h_ctr6.root());
     if !t6.eq_str("<I64> [-100000, 0, 100000]") { return 18; }
 
-    // 7. f32 slice → Array<f32> (elements truncated to i64 in stringify)
-    let buf7: [f32; 3] = [1, 2, 3];
+    // 7. f32 slice → Array<f32> (elements as Rust `{:?}` writes them)
+    let buf7: [f32; 3] = [1.0, 2.0, 3.0];
     let s7: &[f32] = &buf7;
     let ctr7: Rc<Writ> = s7 as <F32>[];
     let h_ctr7: &Writ = ctr7.deref();
     if h_ctr7.root().is_null() { return 19; }
     if !h_ctr7.root().is_ref() { return 20; }
     let t7: String = stringify(h_ctr7.root());
-    if !t7.eq_str("<F32> [1, 2, 3]") { return 21; }
+    if !t7.eq_str("<F32> [1.0, 2.0, 3.0]") { return 21; }
 
-    // 8. f64 slice → Array<f64> (elements truncated to i64 in stringify)
-    let buf8: [f64; 3] = [10, 20, 30];
+    // 8. f64 slice → Array<f64> (elements as Rust `{:?}` writes them)
+    let buf8: [f64; 3] = [10.0, 20.0, 30.0];
     let s8: &[f64] = &buf8;
     let ctr8: Rc<Writ> = s8 as <F64>[];
     let h_ctr8: &Writ = ctr8.deref();
     if h_ctr8.root().is_null() { return 22; }
     if !h_ctr8.root().is_ref() { return 23; }
     let t8: String = stringify(h_ctr8.root());
-    if !t8.eq_str("<F64> [10, 20, 30]") { return 24; }
+    if !t8.eq_str("<F64> [10.0, 20.0, 30.0]") { return 24; }
 
     return 0;
-}
+} }

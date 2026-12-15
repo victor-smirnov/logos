@@ -1,0 +1,32 @@
+exit: 0
+stdout:
+rc1 get=11 clone=11 strong=2
+rc1 up=11
+drop A1 11
+rc1 up2=none
+rc8 get=88 clone=88 strong=2
+rc8 up=88
+drop A8 88
+rc8 up2=none
+rc16 get=77 clone=77 strong=2
+rc16 up=77
+drop W 77
+rc16 up2=none
+arc1 get=12 clone=12
+arc1 up=12
+drop A1 12
+arc1 up2=none
+arc8 get=89 clone=89
+arc8 up=89
+drop A8 89
+arc8 up2=none
+arc16 get=78 clone=78
+arc16 up=78
+drop W 78
+arc16 up2=none
+vec 567
+opt 9
+drop W 9
+drop W 5
+drop A1 6
+drop W 7

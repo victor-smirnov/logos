@@ -1,0 +1,7 @@
+module mg-hi
+id mg_hi_fixture
+version 0.1
+root tests/logos/module_groups/hi/
+group lcm
+prelude logos.lang.prelude
+depends logos-lang

@@ -1,0 +1,10 @@
+// ADR 0027 S14 — a SUM key is an integer: its codec keeps the differences of keys. `bool` is not one.
+package test;
+
+use logos.lcm.canon.container_item;
+
+container Flags { kind ordered_map; entry { key: bool, val: str } value unbounded; measure sum(key); }
+
+fn main() -> i32 {
+    return 0i32;
+}

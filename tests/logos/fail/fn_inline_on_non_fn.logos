@@ -1,0 +1,10 @@
+// ADR 0044 D1: `#[inline]` on an item that is not a function is refused (rustc E0518), at the top level and on an
+// impl's associated const.
+package fn_inline_on_non_fn;
+#[inline]
+struct S { v: i64 }
+impl S {
+    #[inline]
+    const K: i64 = 1;
+}
+fn main() -> i32 { return 0; }

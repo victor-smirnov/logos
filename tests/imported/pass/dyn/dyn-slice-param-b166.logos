@@ -7,8 +7,8 @@ trait Sh { fn area(self: &Self) -> i64; }
 struct Sq { s: i64 }
 impl Sh for Sq { fn area(self: &Sq) -> i64 { return self.s * self.s; } }
 fn total(items: &[&dyn Sh]) -> i64 {
-    let mut s: i64 = 0i64; let mut i: i64 = 0i64;
-    while i < 2i64 { s = s + items[i].area(); i = i + 1i64; }
+    let mut s: i64 = 0i64; let mut i: usize = 0;
+    while i < 2 { s = s + items[i].area(); i = i + 1; }
     return s;
 }
 fn main() -> i32 { return 0i32; }

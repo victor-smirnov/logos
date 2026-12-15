@@ -1,0 +1,1 @@
+4:8: error [fn leaf]: call to undefined function 'no_such_fn'

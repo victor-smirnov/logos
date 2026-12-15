@@ -1,0 +1,100 @@
+// memory_model_describe — ADR 0039 M0 (D1, O1): memory-model descriptions are
+// Writ documents. The four built-in descriptions (x86-host, LCM, the two D6
+// Memoria models) parse and print back field by field; a level's coherence
+// domain is queried; a document spelling every enum value the built-ins leave
+// out round-trips; each malformed document is refused with its reason.
+package test;
+
+use logos.mem.model.describe;
+use logos.lang.option;
+use logos.lang.result;
+use logos.mem.string;
+use logos.mem.collections.vec;
+use logos.std.io;
+use logos.std.fmt;
+
+fn show(r: Result<MemoryModel, ModelError>) {
+    match r {
+        Result::Ok(m) => {
+            println!("model {}", m.name);
+            let mut i: usize = 0;
+            while i < m.levels.len() {
+                let l: &Level = &m.levels[i];
+                println!("  level {} {} domain={} {} {} {} volatile={} atomicity={} {} {}", l.name, l.addressing.name(), l.domain.name,
+                         l.domain.coherence.name(), l.domain.agents.name(), l.domain.visible.name(), l.volatile, l.atomicity.name(),
+                         l.latency.name(), l.bandwidth.name());
+                i = i + 1;
+            }
+            i = 0;
+            while i < m.edges.len() {
+                let e: &Edge = &m.edges[i];
+                println!("  edge {} -> {} {} {}", e.from, e.to, e.movement.name(), e.guarantee.name());
+                i = i + 1;
+            }
+        }
+        Result::Err(e) => { println!("refused: {}", e.message); }
+    }
+}
+
+fn domain_of(r: Result<MemoryModel, ModelError>, level: &str) {
+    match r {
+        Result::Ok(m) => {
+            match m.domain(level) {
+                Option::Some(d) => { println!("{}.{}: domain {} {} {} {}", m.name, level, d.name, d.coherence.name(), d.agents.name(), d.visible.name()); }
+                Option::None => { println!("{}.{}: no such level", m.name, level); }
+            }
+        }
+        Result::Err(e) => { println!("refused: {}", e.message); }
+    }
+}
+
+fn rest() -> &'static str {
+    return "{ model: \"rest\", levels: [ { name: \"pages\", addressing: \"page\", domain: \"d\", coherence: \"coherent\", agents: \"one\", visible: \"fence\", volatile: true, atomicity: \"byte\", latency: \"ms\", bandwidth: \"MB/s\" }, { name: \"tape\", addressing: \"block\", domain: \"d\", coherence: \"coherent\", agents: \"one\", visible: \"fence\", volatile: false, atomicity: \"page\", latency: \"ms\", bandwidth: \"KB/s\" } ], edges: [ { from: \"pages\", to: \"tape\", movement: \"write-back\", guarantee: \"none\" }, { from: \"tape\", to: \"pages\", movement: \"replication\", guarantee: \"atomic-unit\" } ] }";
+}
+
+// one valid level's fields, for the documents that differ from it in one place
+fn lv() -> &'static str {
+    return "name: \"a\", addressing: \"byte\", domain: \"d\", coherence: \"coherent\", agents: \"one\", visible: \"fence\", volatile: true, atomicity: \"byte\", latency: \"ns\", bandwidth: \"GB/s\"";
+}
+
+fn main() -> i32 {
+    show(x86_host());
+    show(lcm());
+    show(memoria_in_memory());
+    show(memoria_external());
+    show(parse_model(rest()));
+    domain_of(x86_host(), "ram");
+    domain_of(lcm(), "local");
+    domain_of(lcm(), "distributed");
+    domain_of(memoria_external(), "backing");
+    domain_of(lcm(), "disk");
+    match lcm() {
+        Result::Ok(m) => { println!("lcm edges from local: {}", m.edges_from("local").len()); }
+        Result::Err(e) => { println!("refused: {}", e.message); }
+    }
+    let mut d: String = String::new();
+    // an unknown key
+    d.push_str("{ model: \"x\", levels: [ { "); d.push_str(lv()); d.push_str(", speed: 3 } ], edges: [] }");
+    show(parse_model(d.as_str()));
+    // a value outside its enum
+    let mut b: String = String::new();
+    b.push_str("{ model: \"x\", levels: [ { "); b.push_str(lv().replace("addressing: \"byte\"", "addressing: \"word\"").as_str()); b.push_str(" } ], edges: [] }");
+    show(parse_model(b.as_str()));
+    // a missing field
+    show(parse_model("{ model: \"x\", levels: [ { name: \"a\" } ], edges: [] }"));
+    // a bool spelled as a string
+    let mut v: String = String::new();
+    v.push_str("{ model: \"x\", levels: [ { "); v.push_str(lv().replace("volatile: true", "volatile: \"yes\"").as_str()); v.push_str(" } ], edges: [] }");
+    show(parse_model(v.as_str()));
+    // a duplicate level
+    let mut u: String = String::new();
+    u.push_str("{ model: \"x\", levels: [ { "); u.push_str(lv()); u.push_str(" }, { "); u.push_str(lv()); u.push_str(" } ], edges: [] }");
+    show(parse_model(u.as_str()));
+    // an edge to an undeclared level
+    let mut w: String = String::new();
+    w.push_str("{ model: \"x\", levels: [ { "); w.push_str(lv()); w.push_str(" } ], edges: [ { from: \"a\", to: \"b\", movement: \"fill\", guarantee: \"none\" } ] }");
+    show(parse_model(w.as_str()));
+    // not a document
+    show(parse_model("[1, 2]"));
+    return 0i32;
+}

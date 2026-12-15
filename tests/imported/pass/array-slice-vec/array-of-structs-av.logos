@@ -8,6 +8,6 @@ fn main() -> i32 {
     let mut sum = 0i64;
     for f in &arr { sum = sum + (*f).x; }
     if sum != 6i64 { return 1; }
-    if arr[2i64].x != 3i64 { return 2; }
+    if arr[2].x != 3i64 { return 2; }
     return 0;
 }

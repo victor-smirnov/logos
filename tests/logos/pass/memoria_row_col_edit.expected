@@ -1,0 +1,2 @@
+clustered: int set, string grown and shrunk, nullable cleared, refusals leave the row, an array deep-copied into an added column, the same value lands on the same bytes
+heap: int set and cleared, refusals, the next OID not moved

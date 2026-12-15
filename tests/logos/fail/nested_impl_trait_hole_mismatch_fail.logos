@@ -1,0 +1,11 @@
+// Two returns that disagree on ONE hole of `(impl Tr, impl Tr)` are refused (rustc E0308): the first hole is
+// `i64` then `bool`; each hole has one hidden type.
+package nested_impl_trait_hole_mismatch_fail;
+trait Tr { fn v(&self) -> i64; }
+impl Tr for i64 { fn v(&self) -> i64 { *self } }
+impl Tr for bool { fn v(&self) -> i64 { if *self { 100 } else { 200 } } }
+fn mk(c: bool) -> (impl Tr, impl Tr) { if c { return (5i64, true); } (false, false) }
+fn main() -> i32 {
+    let (a, b) = mk(true);
+    return (a.v() + b.v()) as i32;
+}

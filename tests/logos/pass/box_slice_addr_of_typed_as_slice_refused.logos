@@ -1,0 +1,9 @@
+// Closed squeue row box_slice_addr_of_typed_as_slice_refused (tier 3): `&v` with `v: Box<[i64]>` was typed `&[i64]`,
+// so `f(&v)` at `fn f(p: &Box<[i64]>)` was refused. `&v` is `&Box<[i64]>`; the deref coercion to `&[i64]` is the
+// coercion site's. rustc 1.98.1 --edition 2021: exit 3.
+package box_slice_addr_of_typed_as_slice_refused;
+fn f(p: &Box<[i64]>) -> usize { return p.len(); }
+fn main() -> i32 {
+    let v: Box<[i64]> = Box::new([1, 2, 3]);
+    return f(&v) as i32;
+}

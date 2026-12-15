@@ -1,0 +1,19 @@
+// ADR 0059 R2: a Writ value position takes a value — an integer, bool, &str,
+// String, Ident or TypeH. A Vec<Ident> outside a repetition is refused when the
+// quote is lowered.
+package quote_writ_vec_value_fail;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.wstatic;
+use logos.mem.collections.vec;
+
+pub struct Foo<const CFG: WritStatic> { pub x: i32, }
+
+fn emit() -> QuoteItemBlob {
+    let mut v: Vec<Ident> = Vec::new();
+    v.push(Ident::new("a"));
+    return quote_item! { fn f() -> u128 { unsafe { return type_of::<Foo<@{"k": #v}>>().uid(); } } };
+}
+
+metacall emit();
+
+fn main() -> i32 { return 0; }

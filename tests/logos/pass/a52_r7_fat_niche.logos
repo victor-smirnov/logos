@@ -1,0 +1,114 @@
+// ADR 0052 R7 (D8): Option of a fat pointer is 16 bytes, None = a null never-null word, as rustc: the data half of
+// &/&mut/Box/Rc/Arc/Weak of dyn Tr, dyn Fn*, [T], str and a custom DST; the vtable half of *const dyn (a raw
+// slice keeps its tag: 24). Some/None round-trip through each form, an empty String/Vec/Box<[T]> slice stays
+// Some, Weak/NonNull are #[non_null]; drops counted. Expected = rustc 1.98.1 --edition 2024 stdout of the twin.
+package a52_r7_fat_niche;
+use logos.mem.boxed; use logos.std.fmt; use logos.mem.collections.vec; use logos.mem.string;
+use logos.lang.rc; use logos.lang.rc.Weak as Weak; use logos.mem.sync; use logos.mem.sync.Weak as AWeak; use logos.lang.mem; use logos.lang.ptr;
+use logos.lang.option;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Drop for D { fn drop(&mut self) { println!("drop D {}", self.k); } }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+struct Z;
+impl Tr for Z { fn get(&self) -> i64 { return 0; } }
+struct S<T: ?Sized> { a: i64, t: T }
+fn od(o: Option<&dyn Tr>) -> i64 { match o { Some(r) => { return r.get(); } None => { return -1; } } }
+fn ob(o: Option<Box<dyn Tr>>) -> i64 { match o { Some(r) => { return r.get(); } None => { return -1; } } }
+fn orc(o: Option<Rc<dyn Tr>>) -> i64 { match o { Some(r) => { return r.get(); } None => { return -1; } } }
+fn oarc(o: Option<Arc<dyn Tr>>) -> i64 { match o { Some(r) => { return r.get(); } None => { return -1; } } }
+fn osl(o: Option<&[i64]>) -> i64 { match o { Some(s) => { return s.len() as i64; } None => { return -1; } } }
+fn ostr(o: Option<&str>) -> i64 { match o { Some(s) => { return s.len() as i64; } None => { return -1; } } }
+fn obsl(o: Option<Box<[i64]>>) -> i64 { match o { Some(s) => { return s.len() as i64; } None => { return -1; } } }
+fn ofn(o: Option<&dyn Fn(i64) -> i64>) -> i64 { match o { Some(f) => { return f(4); } None => { return -1; } } }
+fn obfn(o: Option<Box<dyn Fn(i64) -> i64>>) -> i64 { match o { Some(f) => { return f(5); } None => { return -1; } } }
+fn ods(o: Option<&S<dyn Tr>>) -> i64 { match o { Some(s) => { return s.a + s.t.get(); } None => { return -1; } } }
+fn obds(o: Option<Box<S<dyn Tr>>>) -> i64 { match o { Some(s) => { return s.a + s.t.get(); } None => { return -1; } } }
+fn oraw(o: Option<*const dyn Tr>) -> i64 { match o { Some(p) => { unsafe { return (*p).get(); } } None => { return -1; } } }
+fn oraws(o: Option<*const [i64]>) -> i64 { match o { Some(p) => { unsafe { return (&(*p)).len() as i64; } } None => { return -1; } } }
+fn orawd(o: Option<*const S<dyn Tr>>) -> i64 { match o { Some(p) => { unsafe { let r: &S<dyn Tr> = &*p; return r.a + r.t.get(); } } None => { return -1; } } }
+fn mkds<'a>(s: &'a S<D>) -> Option<&'a S<dyn Tr>> { let r: &'a S<dyn Tr> = s; return Some(r); }
+fn seeds(o: &Option<&S<dyn Tr>>) -> i64 { match o { Some(r) => { let q: &S<dyn Tr> = *r; return q.a + q.t.get(); } None => { return -1; } } }
+fn clobber(n: i64) -> i64 { let a: [i64; 8] = [n, n, n, n, n, n, n, n]; return a[3]; }
+fn main() {
+    println!("dyn {} {} {} {} {}", size_of::<Option<&dyn Tr>>(), size_of::<Option<&mut dyn Tr>>(),
+             size_of::<Option<Box<dyn Tr>>>(), size_of::<Option<Rc<dyn Tr>>>(), size_of::<Option<Arc<dyn Tr>>>());
+    println!("fn {} {} {} {}", size_of::<Option<&dyn Fn(i64) -> i64>>(), size_of::<Option<&mut dyn FnMut(i64)>>(),
+             size_of::<Option<Box<dyn FnOnce() -> i64>>>(), size_of::<Option<Rc<dyn Fn(i64) -> i64>>>());
+    println!("slice {} {} {} {}", size_of::<Option<&[i64]>>(), size_of::<Option<&mut [u8]>>(),
+             size_of::<Option<&str>>(), size_of::<Option<Box<[i64]>>>());
+    println!("dst {} {} {}", size_of::<Option<&S<dyn Tr>>>(), size_of::<Option<Box<S<dyn Tr>>>>(),
+             size_of::<Option<Rc<S<dyn Tr>>>>());
+    println!("raw {} {}", size_of::<Option<*const dyn Tr>>(), size_of::<Option<*const [i64]>>());
+    println!("rawdst {} {} {}", size_of::<Option<*const S<dyn Tr>>>(), size_of::<Option<*mut S<dyn Tr>>>(),
+             size_of::<Option<*const S<[i64]>>>());
+    let d1 = D { k: 1 };
+    let z = Z;
+    println!("ref {} {} {}", od(Some(&d1)), od(Some(&z)), od(None));
+    println!("box {} {} {}", ob(Some(Box::new(D { k: 2 }))), ob(Some(Box::new(Z))), ob(None));
+    let r: Rc<dyn Tr> = Rc::new(D { k: 3 });
+    println!("rc {} {} {}", orc(Some(r.clone())), orc(Some(Rc::new(Z))), orc(None));
+    println!("arc {} {}", oarc(Some(Arc::new(D { k: 4 }))), oarc(None));
+    let w = Rc::downgrade(&r);
+    let ow: Option<Weak<dyn Tr>> = Some(w);
+    let nw: Option<Weak<dyn Tr>> = None;
+    println!("weak {} {} {}", size_of_val(&ow), ow.is_some(), nw.is_none());
+    let ua = match ow { Some(x) => { match x.upgrade() { Some(u) => u.get(), None => -2 } } None => -1 };
+    let aa: Arc<dyn Tr> = Arc::new(D { k: 5 });
+    let aw: Option<AWeak<dyn Tr>> = Some(Arc::downgrade(&aa));
+    drop(aa);
+    let ub = match aw { Some(x) => { match x.upgrade() { Some(u) => u.get(), None => -2 } } None => -1 };
+    println!("upgrade {} {} {}", ua, ub, size_of::<Option<AWeak<dyn Tr>>>());
+    println!("thin {} {} {}", size_of::<Option<Weak<i64>>>(), size_of::<Option<AWeak<i64>>>(),
+             size_of::<Option<NonNull<i64>>>());
+    let mut xv = 7i64;
+    let nn = NonNull::new(&mut xv as *mut i64);
+    let nz = NonNull::new(0 as *mut i64);
+    println!("nonnull {} {}", nn.is_some(), nz.is_none());
+    let v: Vec<i64> = Vec::new();
+    let v3: Vec<i64> = vec![1, 2, 3];
+    let arr: [i64; 0] = [];
+    println!("sl {} {} {} {}", osl(Some(v.as_slice())), osl(Some(&v3[1..])), osl(Some(&arr)), osl(None));
+    let s0 = String::new();
+    let s1 = String::from("abc");
+    println!("str {} {} {} {} {}", ostr(Some(s0.as_str())), ostr(Some("")), ostr(Some(&s1[3..])), ostr(Some("xy")), ostr(None));
+    let ea: [i64; 0] = [];
+    println!("bsl {} {} {}", obsl(Some(Box::new(ea) as Box<[i64]>)), obsl(Some(Box::new([4i64, 5, 6]) as Box<[i64]>)), obsl(None));
+    let k = 10;
+    let cl = move |x: i64| -> i64 { return x + k; };
+    println!("fnr {} {} {}", ofn(Some(&cl)), obfn(Some(Box::new(cl))), ofn(None));
+    let sd = S { a: 100, t: D { k: 6 } };
+    let rsd: &S<dyn Tr> = &sd;
+    let pd: *const S<dyn Tr> = &sd;
+    println!("rawdsr {} {}", orawd(Some(pd)), orawd(None));
+    println!("dsr {} {}", ods(Some(rsd)), ods(None));
+    let eo = mkds(&sd);
+    let c = clobber(77);
+    println!("dsesc {} {} {}", seeds(&eo), seeds(&None), c);
+    let mut vds: Vec<Option<&S<dyn Tr>>> = Vec::new();
+    vds.push(mkds(&sd));
+    vds.push(None);
+    let mut nds = 0;
+    for e in vds.iter() { if let Some(r) = e { let q: &S<dyn Tr> = *r; nds = nds + q.a + q.t.get(); } else { nds = nds + 1000; } }
+    println!("dsvec {} {}", nds, seeds(&vds[0]));
+    let bs: Box<S<dyn Tr>> = Box::new(S { a: 200, t: D { k: 7 } });
+    println!("dsb {} {}", obds(Some(bs)), obds(None));
+    let p: *const dyn Tr = &d1;
+    let ps: *const [i64] = &v3[..];
+    println!("raw {} {} {} {}", oraw(Some(p)), oraw(None), oraws(Some(ps)), oraws(None));
+    let mut slot: Option<Box<dyn Tr>> = Some(Box::new(D { k: 8 }));
+    println!("take {}", slot.take().unwrap().get());
+    println!("after {}", slot.is_none());
+    slot = Some(Box::new(D { k: 9 }));
+    slot = None;
+    println!("reassigned {}", slot.is_none());
+    let mut vs: Vec<Option<Box<dyn Tr>>> = Vec::new();
+    vs.push(Some(Box::new(D { k: 11 })));
+    vs.push(None);
+    vs.push(Some(Box::new(D { k: 12 })));
+    let mut n = 0;
+    for o in vs.iter() { if let Some(b) = o { n = n + b.get(); } else { n = n + 1000; } }
+    println!("vec {}", n);
+    drop(vs);
+    println!("end");
+}

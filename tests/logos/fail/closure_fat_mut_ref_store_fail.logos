@@ -1,0 +1,16 @@
+// `run_mut(|| { o = Some(q); })` with `q: &mut S<dyn Tr>` under an `FnMut` bound. rustc 1.98.1: E0521 borrowed data escapes outside of closure.
+package closure_fat_mut_ref_store_fail;
+use logos.std.fmt; use logos.mem.collections.vec;
+trait Tr { fn get(&self) -> i64; fn set(&mut self, v: i64); }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } fn set(&mut self, v: i64) { self.k = v; } }
+struct S<T: ?Sized> { a: i64, t: T }
+fn run_mut<F: FnMut()>(mut f: F) { f(); }
+fn main() -> i32 {
+    let mut x1 = S { a: 40, t: D { k: 30 } };
+    let q: &mut S<dyn Tr> = &mut x1;
+    let mut o: Option<&mut S<dyn Tr>> = None;
+    run_mut(|| { o = Some(q); });
+    match o { Some(r) => { println!("{}", r.a + r.t.get()); } None => {} }
+    return 0;
+}

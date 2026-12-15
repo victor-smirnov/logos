@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <format>
 #include <set>
+#include <deque>
 #include <string>
 #include <utility>
 #include <unordered_map>
@@ -25,6 +26,19 @@
 #include <vector>
 
 namespace logos::compiler {
+
+// A bound's trait arguments as the obligation engine asks them. `F: FnMut(char) -> bool` keeps its
+// arguments as fn_params, not type_args: asked with none, every `impl FnMut<i32, i32, i32> for T3`
+// answered, and a blanket `impl<F: FnMut(char) -> bool> Tr for F` was instantiated at T3, its body's
+// `(*self)(c)` then finding no impl (mono "resolves to no Fn / FnMut / FnOnce impl"). Rust:
+// `FnMut<(char,)>` is not implemented for T3, the impl does not apply. (A callable's own family is
+// judged by its signature, obl's builtin; these arguments meet a nominal `impl Fn*<..>` only.)
+inline std::vector<TypeRef> obl_bound_args(lir_view::FnTraitBoundView b, const TypePoolImpl* pool) {
+    auto args = b.type_args(pool);
+    if (args.empty() && b.is_fn_family()) args = b.fn_params(pool);
+    return args;
+}
+
 
 using SubstMap = StrMap<TypeRef>;
 using PackMap  = StrMap<std::vector<TypeRef>>;
@@ -34,23 +48,31 @@ static inline std::string make_pack_arg_name(std::string_view base, size_t idx) 
 }
 
 class Mono {
+    friend class MonoTypeOracle;   // ADR 0059 R1a
 public:
     // ADR 0030 H0: where mono is when it reports — the source file of the
     // function being instantiated and the line of the statement being cloned.
     // Its diagnostics carry them as data instead of "" / 0.
     std::string diag_file_;
     uint32_t    diag_line_ = 0;
+    // ADR 0029 S3.1: the function being cloned, which a closure literal in it
+    // names as its CLOSURE_OF.
+    std::string clone_fn_name_, clone_fn_pkg_;
     explicit Mono(int max_depth) : max_depth_(max_depth) {
         // L1.6: lazy method codegen is the default. `LOGOS_LAZY_METHODS=0`
         // restores eager mode for bisecting / regression isolation.
         if (const char* e = std::getenv("LOGOS_LAZY_METHODS"); e && e[0] == '0')
             lazy_methods_ = false;
+        if (const char* e = std::getenv("LOGOS_LAZY_ENUM_METHODS"); e && e[0] == '0')
+            lazy_enum_methods_ = false;
         if (const char* e = std::getenv("LOGOS_MONO_STATS"); e && e[0] != '0' && e[0] != '\0')
             stats_enabled_ = true;
     }
     // Opt-in: restrict non-generic free fn processing to those reachable
     // from the given names. Empty → eager (all non-generic fns processed).
     void set_entry_points(StrSet ep) { entry_points_ = std::move(ep); }
+    void set_program_roots(bool on) { program_roots_ = on; }
+    bool pruning_() const { return program_roots_ || !entry_points_.empty(); }
     // M6.2: when set, run() seeds out_ with the previous iter's mono
     // output (preserving cloned generic instances + passed-through
     // non-generics) and seeds done_/struct_done_/enum_done_ from it so
@@ -60,7 +82,7 @@ public:
     // M3 step 3: non-owning pointer to the stdlib template catalog decoded
     // from .writ0 v3 trailers (see mono.hpp). Stored only for now; future
     // M3 steps use it to skip in_-walks for stdlib content.
-    void set_stdlib_exports(const StdlibExports* e) { stdlib_exports_ = e; }
+    void set_stdlib_exports(const LazyStdlibExports* e) { stdlib_exports_ = e; }
 
     lir::LProgram run(lir::LProgram&& in, int max_depth);
 
@@ -109,26 +131,18 @@ private:
     // M3 step 3: non-owning pointer to the stdlib template catalog merged
     // from .writ0 v3 trailers. Caller (main.cpp) keeps the value alive
     // for the duration of run(). Null = no exports available.
-    const StdlibExports* stdlib_exports_ = nullptr;
+    const LazyStdlibExports* stdlib_exports_ = nullptr;
     // Mirror of in_'s L-IR. Stage 3g.1: in_.mirror_table is the canonical
     // home — pre-populated by sema's LirBuilder for LExprs and topped up
     // by lir_mirror_emit_into() in run() for stmts/blocks/patterns.
     int            max_depth_;
     int            depth_ = 0;
+    // A const's / static's initializer is moved verbatim, not cloned: while it
+    // is scanned, a closure literal in it gets its body function in out_ here.
+    const lir_view::ConstView* scanning_const_ = nullptr;
+    bool const_names_generic_ = false;   // scan_expr met a GenericRef or a generic call in scanning_const_
     PackMap        cur_packs_;
 
-    // Module system: module-qualify a package for synthesised symbols. Returns
-    // `<module_id>.<pkg>` when pkg belongs to a non-global module, else pkg
-    // unchanged — mirroring function_symbol_name's definition-side mangle so a
-    // method-call symbol synthesised from a type's package matches the emitted
-    // definition. Reads the package→module map handed over by sema.
-    std::string mq(const std::string& pkg) const {
-        if (pkg.empty()) return pkg;
-        std::string_view mid = in_.pkg_module_ids.get_str(pkg);
-        if (!mid.empty())
-            return std::string(mid) + "." + pkg;
-        return pkg;
-    }
 
     // Archive-membership gate for a mono-synthesised symbol. binary_symbols
     // carries the archives' LINK names (nm output): method-shaped symbols are
@@ -149,19 +163,32 @@ private:
     }
     std::unordered_set<uint64_t> factory_demand_hashes_;  // demand dedup (raw CFG hashes)
 
+    // ADR 0044 D2/D5: an `#[inline]` fn the archive defines is still cloned with its body (mlir_gen emits it
+    // available_externally), never reduced to a signature stub.
+    // ADR 0050 D9: a generic instance keeps its body when hinted, or when generics are not shared.
+    // At -O0 (generics shared) only `#[inline(always)]` is inlined, so an `#[inline]` body is not kept.
+    bool instance_keeps_body(lir_view::FunctionView tmpl) const { return inline_hinted(tmpl) || !in_.share_generics; }
+    bool inline_hinted(lir_view::FunctionView fn) const {
+        namespace dk = lir_schema::decl_keys;
+        return (fn.fn_hints() & dk::HintAlways) ||
+               ((fn.fn_hints() & (dk::HintInline | dk::HintCrossCrate)) && !in_.share_generics);
+    }
+    // An upstream fn whose body this compile does not keep: cloned as its signature.
+    bool upstream_stub(lir_view::FunctionView fn) const {
+        namespace dk = lir_schema::decl_keys;
+        return fn.from_binary_module() && (fn.fn_hints() & (dk::HintInline | dk::HintCrossCrate)) && !inline_hinted(fn) &&
+               !over_weak(fn);
+    }
+    // ADR 0056 R2c: a definition of a bare symbol an archive defines weakly is the program's own.
+    static bool over_weak(lir_view::FunctionView fn) {
+        return (fn.fn_hints() & lir_schema::decl_keys::HintOverWeak) != 0;
+    }
     bool binary_has_link(const std::string& name, std::string_view pkg) const {
         if (in_.binary_symbols.empty()) return false;
         if (in_.binary_symbols.has(name)) return true;
         if (pkg.empty()) return false;
-        std::string_view mid = in_.pkg_module_ids.get_str(pkg);
-        if (mid.empty()) return false;
-        if (name.size() <= pkg.size() || name.compare(0, pkg.size(), pkg) != 0 ||
-            name[pkg.size()] != '.')
-            return false;
-        std::string q;
-        q.reserve(mid.size() + 2 + name.size());
-        q.append(mid); q.append(".."); q.append(name);
-        return in_.binary_symbols.has(q);
+        std::string q = sym::link_symbol_of(name, pkg, in_.pkg_module_ids);
+        return q != name && in_.binary_symbols.has(q);
     }
 
 protected:
@@ -279,14 +306,20 @@ private:
                                  std::string key);
     // Mono's half of the niche rule (see SemaChecker::sema_niche_arm).
     logos::compiler::layout::ArmDesc mono_niche_arm(TypeRef t);
+    // `layout::nonnull_word` over mono's registry: the offset of a never-null word inside `t`, or -1.
+    int mono_nonnull_word_(TypeRef t);
+    // ADR 0055 D2: the metadata of a pointer to `t`, by the layout law over `struct_tail_`, the last field
+    // of the struct instance `t` names (a custom-DST pointer names its pointee's) after substitution (null: none).
+    logos::compiler::layout::Meta pointee_meta_(TypeRef t);
+    bool dst_ptr_(TypeRef t);
+    bool dst_self_describing_(TypeRef s);
+    logos::compiler::layout::Meta dst_ptr_meta_(TypeRef t);
+    TypeRef struct_tail_(TypeRef t);
+    TypeRef dst_struct_(TypeRef t);   // a custom-DST pointer's pointee struct; any other type as is
+    // The static align of an unsized struct: its sized fields', its nested tail's, a slice tail's element's.
+    uint64_t dst_static_align_(TypeRef dst, int depth = 0);
     bool mono_dst_prefix_field(TypeRef dstref, std::string_view field,
                                uint64_t& off_out, TypeRef& ftype_out);
-    // True when the let-binding `var`'s initializer is an owned DST-tail dyn
-    // projection (`self.inner.val` where the receiver substitutes to a fat
-    // DstRef and the projected field is the unsized `dyn` tail). Used to gate
-    // drop-in-place for a moved-out tail typed as TraitObject(Borrow) — telling
-    // it apart from a genuine borrowed `&dyn` local of the same type.
-    bool let_init_is_owned_dyn_tail(const std::string& var, const SubstMap& s);
     // Resolve a concrete struct TypeRef to its definition + the substitution that
     // binds the chosen def's type-vars to `t`'s type-args. Prefers the best-matching
     // partial SPECIALISATION (find_best_struct_spec) over the generic base — the same
@@ -365,28 +398,15 @@ private:
         return !p.empty() && pkg_names_.count(std::string(p)) != 0;
     }
     StrMap<lir_view::EnumView>     enum_templates_;   // Stage E: decl mirrors
-    // Keyed BOTH bare (last-wins, back-compat) and `pkg.Name`, mirroring
-    // struct_templates_. The pkg-qualified index forecloses the
-    // same-bare-name-in-two-packages collision that `templates_by_name`
-    // already guards for structs (sema.cpp).
+    // ADR 0030 S9b: a generic enum's template by its identity — the declaring
+    // package the demand's TypeRef carries, and its name.
     std::optional<lir_view::EnumView>
-    find_enum_template_bare(std::string_view base) const noexcept {
-        if (auto it = enum_templates_.find(std::string(base));
+    find_enum_template(std::string_view pkg, std::string_view base) const noexcept {
+        if (auto it = enum_templates_.find(std::string(pkg) + "\x1f" + std::string(base));
             it != enum_templates_.end())
             return it->second;
         return std::nullopt;
     }
-    // NOT PROVIDED: a `find_enum_template_pkg_first(pkg, base)`.
-    // MEASURED (tests/logos/pass/for_in_iter.logos): the package carried on an
-    // enum TypeRef is NOT the declaring package of the enum the program is
-    // actually using. That file declares its own `enum Option<T> { None, Some(T) }`
-    // in package `for_in_iter`, yet every demand for it arrives with
-    // pkg_name() == "logos.lang.option" (the prelude's `Option`, whose variant
-    // ORDER is the opposite). Selecting by that package clones the stdlib
-    // template against sema's user-enum discriminants and the program silently
-    // returns 0 instead of 6. Until the declaring package is CARRIED rather
-    // than attributed by name resolution, a pkg-keyed enum lookup is a guess
-    // dressed as a fact — which is the very class this file is being fixed for.
     // The base name of a demanded generic-enum instance is a FACT the recorder
     // holds (`tr.enum_name()`); recovering it later by splitting `cname` at the
     // first "__" cuts INSIDE any base ending in '_' (`foo_<i64>` → cname
@@ -398,6 +418,7 @@ private:
         std::string          pkg;    // tr.pkg_name()   — CARRIED
         std::vector<TypeRef> args;
         int                  depth;
+        TypeRef              tr;     // the demanded instance type (drop selection)
     };
     StrMap<EnumInst> needed_enum_insts_;
     StrSet enum_done_;
@@ -484,6 +505,7 @@ private:
     // std::pair<TraitName, TypeName>, so the pair propagates unchanged.
     using ImplFactKey = std::pair<std::string, std::string>;
     std::set<ImplFactKey> concrete_impls_;
+    std::set<ImplFactKey> negative_impls_;   // `impl !Send for N`: implements nothing
     bool has_concrete_impl_(std::string_view trait, std::string_view target) const {
         return concrete_impls_.count(ImplFactKey{std::string(trait),
                                                  std::string(target)}) > 0;
@@ -516,12 +538,6 @@ private:
     // Name → TypeRef for the auto-trait shape predicates (see .cpp).
     TypeRef mono_typeref_by_name_(const std::string& n);
 
-    // Reverse uid → TypeRef table populated when a metaprog `Type` value
-    // is emitted. Drives `reify_type` and (later) `quote_ty!` antiquot
-    // reification: read the uid out of a const-folded `Type` struct lit,
-    // recover the source TypeRef from this map.
-    std::unordered_map<uint64_t, TypeRef> uid_to_type_;
-
     // var name → unsubstituted RHS ExprRef of its `let` binding. Lets
     // __reify_type__/__type_apply__ trace a Type-typed VarRef back to the
     // producer expression at compile time. Populated by subst_stmt's Let
@@ -551,6 +567,13 @@ private:
         std::vector<std::pair<std::string, ConstArgVal>> const_args;
     };
     std::vector<WorkItem> worklist_;
+    // A generic instance's origin, by its symbol: the template's symbol and the type arguments
+    // (the type oracle's fn_instance_origin; A2 names a frozen fn pointer to an instance by it).
+    std::unordered_map<std::string, std::pair<std::string, std::vector<TypeRef>>> fn_origins_;
+    // A closure cloned into an instance, by its (suffixed) id: the instance's symbol (closure_instance_owner).
+    std::unordered_map<std::string, std::string> closure_owners_;
+    std::string cur_instance_;   // the instance clone_fn is cloning
+    uint64_t    cur_closure_ord_ = 0;   // its closures cloned so far (their per-instance ordinal)
 
     // T2-24 (B): const-arg specialization state.
     //  * const_want_cache_: fn base name → param indices whose value, when a
@@ -643,8 +666,12 @@ private:
         SubstMap                subst;
         PackMap                 packs;
         int                     depth;
+        // The instance's name when the call fixed it (a method at impl parameters Self leaves open,
+        // `select_trait_item_`); empty: the struct instance's own method name.
+        std::string             dest_name = {};
     };
     std::vector<MethodWorkItem> method_worklist_;
+    std::vector<MethodWorkItem> deferred_named_methods_;   // named items awaiting their struct instance
     StrSet done_methods_;              // "ConcreteStruct__method" markers
 
     // L1.2: concrete-struct-name → its TypeRef. Populated during
@@ -657,6 +684,8 @@ private:
     // (concrete-cname, method-name) here; the L1.1 fixpoint resolves them
     // after each instantiate_struct_templates pass.
     std::vector<std::pair<std::string, std::string>> deferred_method_enqueues_;
+    size_t deferred_split_tried_ = 0;           // leading entries already split-tried
+    size_t deferred_split_registry_size_ = 0;   // concrete_struct_types_ size at that try
 
     // Pinned method roots: "ConcreteStruct__method" set populated by
     // L1.2 (trait dispatch entries) and L1.3 (is_root_pin annotations).
@@ -677,6 +706,7 @@ private:
     // `__metacall_thunk_*` names) so it stops cloning the whole user program
     // (test fns + their iterator monomorphizations) it never executes.
     StrSet entry_points_;
+    bool program_roots_ = false;
 
     // Deferred-emission poison guard. A generic call whose substituted type
     // args still contain Error (an unresolved name — typically a type a
@@ -716,19 +746,64 @@ private:
     // free_fn_index_ maps every non-generic free fn's name to its template;
     // enqueue_free_fn pushes a name once; drain_free_fn_queue clones each.
     std::unordered_map<std::string, lir_view::FunctionView> free_fn_index_;
-    std::vector<std::string> free_fn_queue_;
+    // in_.functions by name, for the lookups made once per instance: the
+    // non-generic fns' names (and bare names), and the generic fns' bare
+    // names sorted (a prefix is a range).
+    struct InFnIndex {
+        size_t n = SIZE_MAX;
+        StrSet nongeneric, nongeneric_bare;
+        std::vector<std::pair<std::string, size_t>> generic_bare_sorted;
+        // The generic fns whose bare name starts with `prefix`, in input order.
+        std::vector<size_t> generic_with_prefix(const std::string& prefix) const;
+    };
+    InFnIndex in_fn_index_;
+    const InFnIndex& in_fn_index_now_();
+    // A program's functions by name: the first in the order functions, then
+    // each struct's methods. Mono only appends (functions, structs, and
+    // methods to an emitted struct: note_method), so find() catches up
+    // instead of rebuilding.
+    struct FnByName {
+        size_t fns = 0, structs = 0;
+        uint32_t seq = 0;
+        std::unordered_map<std::string, std::pair<uint64_t, lir_view::FunctionView>> first;
+        void note(std::string_view name, uint64_t rank, lir_view::FunctionView f);
+        void note_method(size_t si, lir_view::FunctionView m);
+        lir_view::FunctionView find(const lir::LProgram& p, std::string_view name);
+    };
+    FnByName out_fn_by_name_, in_fn_by_name_;
+    std::deque<std::string> free_fn_queue_;   // FIFO: output order = discovery order from source-ordered roots
     StrSet free_fn_queued_;
     void enqueue_free_fn(const std::string& name);
+    // Prune mode: an enum instance's methods are emitted when a name demands
+    // them (ADR 0045 D3). A demand that precedes its instance waits in
+    // unresolved_demands_. LOGOS_LAZY_ENUM_METHODS=0 restores eager emission.
+    struct LazyEnumFn { lir_view::FunctionView fn; SubstMap subst; PackMap packs; int depth; };
+    std::unordered_map<std::string, LazyEnumFn> lazy_enum_fns_;
+    StrSet unresolved_demands_;
+    bool lazy_enum_methods_ = true;
+    void materialize_enum_fn_(const std::string& name);
+    // A stdlib fn mlir_gen calls on its own (writ_runtime_fns.hpp), by package and declared name.
+    void enqueue_pkg_fn_(std::string_view pkg, std::string_view base);
     void drain_free_fn_queue();
+
+    // ADR 0060 D7: a `Type` value is __type_value_of__::<T>(), the view of T's document (mlir-gen emits it).
+    // type_value_type_ answers the T a producer expression views (through `let` bindings, a pack element
+    // __typelist_nth__/__typelist_head__ included); null for any other shape.
+    TypeRef type_value_type_(lir_view::ExprRef er, const SubstMap& s);
+    lir_view::ExprRef type_value_expr_(TypeRef t, TypeRef type_t);
 
     // ── Type substitution (large — defined in mono_subst.cpp) ────────────
     TypeRef subst_type(TypeRef tv, const SubstMap& s) noexcept;
+    int reveal_depth_ = 0;   // ADR 0041: an opaque whose hidden type is another opaque
+    TypeRef erase_regions_(TypeRef t);
 
     // Phase 5.B step 3: when a TypeRef points into a foreign arena (cross-
     // arena body walk), re-intern it into out_.type_pool so its offset is
     // meaningful when stored in local LIR mirrors. Recurses through every
     // child type. No-op for local TypeRefs.
     TypeRef localize_type(TypeRef tv) noexcept;
+    // An instance's FN_BOUND_RETS, from its template's type parameters (or a clone's own).
+    void write_fn_bound_rets_(DeclBuilder& nf, lir_view::FunctionView fn);
 
     // Structural FNV-1a-64 hash of T (mini-Memoria block_type_hash). Layout-
     // stable: ignores struct/field names, recurses into field types using
@@ -861,22 +936,7 @@ private:
     // The pre-existing shallow check `t.kind() == Kind::TypeVar` only
     // caught immediate top-level TypeVars; this recurses through
     // every kind so nested forms get blocked too.
-    static bool contains_typevar(TypeRef tv) noexcept {
-        if (!tv) return false;
-        if (tv.kind() == LogosType::Kind::TypeVar) return true;
-        // Phase 1: Error-kind types are sema's placeholder for unresolved
-        // references; mangling them produces `<error>` in spec names which
-        // the mlir-gen layer can't lower. Treat them as "unresolved" for
-        // gating purposes — same hazard class as TypeVar.
-        if (tv.kind() == LogosType::Kind::Error) return true;
-        for (auto a : tv.type_args()) if (contains_typevar(a)) return true;
-        if (tv.pointee() && contains_typevar(tv.pointee())) return true;
-        if (tv.elem()    && contains_typevar(tv.elem()))    return true;
-        for (auto e : tv.tuple_elems())    if (contains_typevar(e)) return true;
-        for (auto p : tv.closure_params()) if (contains_typevar(p)) return true;
-        if (tv.closure_ret() && contains_typevar(tv.closure_ret())) return true;
-        return false;
-    }
+    static bool contains_typevar(TypeRef tv) noexcept { return type_contains_typevar(tv); }
 
     // A pattern arg carrying an associated-type projection (`D::Resources`
     // in `impl<D: Device> Tr for Foo<D, D::Resources>`) can't be structurally
@@ -950,12 +1010,17 @@ private:
             }
             needed_enum_insts_[cname] = EnumInst{std::string(tr.enum_name()),
                                                  std::string(tr.pkg_name()),
-                                                 tr.type_args(), depth_ + 1};
+                                                 tr.type_args(), depth_ + 1, tr};
         }
     }
 
-    // FQN-checked stdlib `logos.mem.boxed.Box<T>` (not a user struct named Box).
-    static bool is_stdlib_box(TypeRef t) { return type_is_lang_item(t, "owned_box"); }
+    // A pointee whose pointer is fat (`dyn`, `[T]`, `str`, a struct over an unsized tail; ADR 0055 D2).
+    bool unsized_pointee_(TypeRef t) {
+        const auto k = t ? t.kind() : LogosType::Kind::Error;
+        return k == LogosType::Kind::UnsizedDyn || is_len_pointee(t) ||
+               ((k == LogosType::Kind::Struct || k == LogosType::Kind::ZonedStruct) &&
+                pointee_meta_(t) != logos::compiler::layout::Meta::Thin);
+    }
 
     // ── Mangling (static — inline) ────────────────────────────────────────
 public:
@@ -968,13 +1033,12 @@ public:
     //
     // A generic enum instance is named as a generic struct instance is (`$G<n>$`
     // and each argument's type_symbol_code) — one composer for every instance
-    // name (ADR 0030 S9 row 8). Without the module fold: it depends on the
-    // phase-scoped ambiguous-name set, and mlir registers no folded enum alias
-    // (structs have one) — a residue of the mangler step.
+    // name (ADR 0030 S9 row 8), the declaring package folded in (S9b): a user
+    // `Option<i64>` and the prelude's are two instances.
     static std::string enum_instance_name(std::string_view base, const std::vector<TypeRef>& args,
-                                          std::string_view /*pkg*/ = {}) {
+                                          std::string_view pkg = {}) {
         if (args.empty()) return std::string(base);
-        return concrete_struct_name_raw(base, args, {});
+        return concrete_struct_name_raw(base, args, pkg);
     }
     static std::string enum_instance_name(TypeRef tr) {
         auto ta = TypeRef(tr).type_args();
@@ -995,48 +1059,8 @@ public:
         return result;
     }
 
-    // Walk a type tree and append a "<name>$M<module_id>" tag for EVERY nominal
-    // (struct/enum) node that belongs to a non-stdlib module. Recurses through
-    // every composite child (ptr/ref/array/slice/tuple/generic-args/closure) so
-    // a nested module type — e.g. the `Widget` in `Box<pkg::Widget>` — still
-    // contributes its module identity even when the outer type is stdlib.
-    static void collect_module_tags(TypeRef t, std::string& out) {
-        if (!t) return;
-        switch (t.kind()) {
-        case LogosType::Kind::Struct:
-        case LogosType::Kind::ZonedStruct: {
-            std::string suf = type_module_suffix(t.struct_name(), t.pkg_name());
-            if (!suf.empty()) { out += "|"; out += std::string(t.struct_name()); out += suf; }
-            break;
-        }
-        case LogosType::Kind::Enum: {
-            std::string suf = type_module_suffix(t.enum_name(), t.pkg_name());
-            if (!suf.empty()) { out += "|"; out += std::string(t.enum_name()); out += suf; }
-            break;
-        }
-        default: break;
-        }
-        if (t.pointee())     collect_module_tags(t.pointee(), out);
-        if (t.elem())        collect_module_tags(t.elem(), out);
-        for (auto a : t.type_args())     collect_module_tags(a, out);
-        for (auto e : t.tuple_elems())   collect_module_tags(e, out);
-        for (auto p : t.closure_params()) collect_module_tags(p, out);
-        if (t.closure_ret()) collect_module_tags(t.closure_ret(), out);
-    }
-
-    // Canonical type-identity STRING for nominal runtime UID hashing
-    // (`type_uid::<T>()` → Any / type_id / quote_ty reification). It is type_str
-    // PLUS a module fingerprint: every non-stdlib MODULE type anywhere in the
-    // tree contributes a "<name>$M<module_id>" tag, so two modules' same-named
-    // `pkg::Type` (incl. when nested, e.g. `Box<pkg::Widget>`) hash to DISTINCT
-    // runtime UIDs and cross-module Any/downcast can't confuse them (Cat C
-    // coexistence). stdlib (`logos.*`) + no-module compiles ⇒ no tags ⇒
-    // byte-identical to type_str (UIDs unchanged).
-    static std::string type_id_canon(TypeRef t) {
-        std::string s = type_str(t);
-        collect_module_tags(t, s);
-        return s;
-    }
+    // The nominal runtime UID's canonical string (ADR 0060 R6 S0: shared with type documents, sema.cpp).
+    static std::string type_id_canon(TypeRef t) { return logos::compiler::type_id_canon(t); }
 private:
 
     // ── Expression/statement cloning (large — defined in mono_clone.cpp) ─
@@ -1062,8 +1086,9 @@ private:
         return lir_mirror_block(out_, nb);
     }
 
+    // `inst`: the instance's symbol, when the clone is one (its closures are named by it).
     DeclBuilder clone_fn(lir_view::FunctionView fn, const SubstMap& s,
-                             const PackMap& packs = {});
+                             const PackMap& packs = {}, std::string_view inst = {});
 
     // Signature-only clone for binary-symbol fast path: copies name/flags
     // and substitutes param/return types, but leaves body empty (no deep
@@ -1079,12 +1104,17 @@ private:
     // concrete_impls_).  Used by clone_struct_def's bound gate and (future) auto-trait
     // verification at instantiation time.
     bool is_auto_satisfied(TypeRef tv, std::string_view trait_name, StrSet& visited);
+    // A16 structural Copy at a nominal instance (sema's struct_is_move / compute_auto_copy_types).
+    bool nominal_copy_(TypeRef t, int depth = 0);
 
     // L1.4: bound gate, factored out of clone_struct_def for re-use in
     // drain_method_worklist. Returns false when method `m`'s impl_type_params
     // bounds are not satisfied under substitution `s`.
     bool method_bound_ok(lir_view::FunctionView m, const SubstMap& s);
-    void complete_impl_subst_(lir_view::FunctionView m, SubstMap& s);
+    bool impl_param_open_(lir_view::FunctionView m, const SubstMap& s) const;
+    std::string open_param_instance_(TypeRef rt, lir_view::FunctionView fn, const std::string& base_inst,
+                                     const SubstMap& binds, bool* open = nullptr);
+    void complete_impl_subst_(lir_view::FunctionView m, SubstMap& s, bool assoc_only = false);
     bool bound_holds_(lir_view::FnTraitBoundView b, TypeRef concrete, const SubstMap& s);
     std::string drop_symbol_(TypeRef ty, const std::string& cname);
     void fill_drop_symbols_();
@@ -1165,6 +1195,17 @@ private:
                                    const std::vector<TypeRef>* trait_args = nullptr,
                                    const std::vector<TypeRef>* method_args = nullptr,
                                    const std::vector<TypeRef>* param_arg_types = nullptr);
+    // ADR 0053 D6: `<C as Clone>::clone(r)` at a closure type C (rustc's builtin impl),
+    // built field-wise; null when a field's clone resolves to no impl.
+    lir_view::ExprRef closure_clone_(lir_view::ExprRef r, TypeRef c);
+    uint64_t clone_recv_seq_ = 0;
+    // The selection itself; trait_item_symbol_ also makes the selected fn
+    // reachable (ADR 0045 D3: a vtable slot, a destructor, a resolved call).
+    std::string select_trait_item_(std::string_view trait, TypeRef self, std::string_view method,
+                                   int64_t arity, const std::vector<TypeRef>* arg_types,
+                                   const std::vector<TypeRef>* trait_args,
+                                   const std::vector<TypeRef>* method_args,
+                                   const std::vector<TypeRef>* param_arg_types);
     std::string shape_trait_item_symbol_(std::string_view trait, TypeRef self, std::string_view method,
                                          int64_t arity, const std::vector<TypeRef>* trait_args,
                                          const std::vector<TypeRef>* method_args,
@@ -1206,11 +1247,14 @@ private:
     const obl::ImplTable& obl_table_now_();
     const obl::Env& obl_env_();
     // ADR 0030 S9 row 4: the impls (indices into out_.impls) C-OBL selects for
-    // `self: trait<trait_args>` — the trait-item resolvers pick a method among them.
-    std::unordered_set<uint32_t> impl_candidates_(std::string_view trait, TypeRef self,
-                                                  const std::vector<TypeRef>* trait_args);
+    // `self: trait<trait_args>` — the trait-item resolvers pick a method among them —
+    // each with its rank in the specialization chain (ADR 0061 D5: 0 the most
+    // specific; an item is taken from the lowest rank that defines it).
+    std::unordered_map<uint32_t, int> impl_candidates_(std::string_view trait, TypeRef self,
+                                                       const std::vector<TypeRef>* trait_args);
     TypeRef project_assoc_(std::string_view trait, TypeRef self, const std::vector<TypeRef>& args,
-                           std::string_view name);
+                           std::string_view name, const std::vector<TypeRef>& item_args = {},
+                           const std::vector<std::string>& item_lts = {});
 
     // ── Struct/enum cloning (large — defined in mono_clone.cpp) ─────
     DeclBuilder clone_struct_def(lir_view::StructView tmpl,
@@ -1241,7 +1285,6 @@ private:
         // check below would report a false mismatch against the concrete arg.
         if (p.kind() == LogosType::Kind::TypeVar ||
             p.kind() == LogosType::Kind::ConstVar) {
-            if (c.kind() == LogosType::Kind::Str) return false;   // `str` is not `[T]`
             auto tvn = p.type_var_name();
             auto it = bindings.find(tvn);
             if (it != bindings.end())
@@ -1249,15 +1292,13 @@ private:
             bindings[std::string(tvn)] = c;
             return true;
         }
-        // Slice patterns ([E]) match either slice spelling of the concrete —
-        // bare-[T]-as-type-arg canonicalises to UnsizedSlice, but Slice
-        // reaches here from some paths; one type at this level (mirrors
-        // sema's match_type_sema).
-        if ((p.kind() == LogosType::Kind::Slice ||
-             p.kind() == LogosType::Kind::UnsizedSlice) &&
-            (c.kind() == LogosType::Kind::Slice ||
-             c.kind() == LogosType::Kind::UnsizedSlice))
-            return match_type(c.elem(), p.elem(), bindings);
+        // `[E]` patterns also take a `&[E]` / `&mut [E]`: Logos keys an `impl … for &[T]`
+        // as the one for `[T]` (sema_collect's `$slice$` target), so its pattern is the `[T]`.
+        if (p.kind() == LogosType::Kind::UnsizedSlice) {
+            TypeRef cs = c.kind() == LogosType::Kind::UnsizedSlice ? c : slice_ref_pointee_of(c);
+            return cs && cs.kind() == LogosType::Kind::UnsizedSlice && match_type(cs.elem(), p.elem(), bindings);
+        }
+        if (p.kind() == LogosType::Kind::Str) return is_str_type(c) && c.kind() != LogosType::Kind::Ptr;   // and a `&str`
         if (p.kind() != c.kind()) return false;
         switch (p.kind()) {
         case LogosType::Kind::Ptr:
@@ -1276,6 +1317,28 @@ private:
         }
     }
 
+    // The leading type arguments of a method template at Self = `self`: its IMPL's parameters,
+    // bound by unifying the impl's self pattern with `self` (`impl<'a, I, T> Tr for Cp<I, &'a T>`
+    // at `Cp<V, &i64>`: [V, i64]). The struct's own arguments only when the method has no impl
+    // pattern or a parameter stays unbound — copied positionally they named T := &i64.
+    std::vector<TypeRef> impl_leading_args_(lir_view::FunctionView fn, TypeRef self) noexcept {
+        TypeRef pat = fn ? fn.impl_target_pattern(out_.type_pool.impl()) : TypeRef{};
+        if (pat && !fn.impl_type_params().empty()) {
+            SubstMap ib;
+            if (unify_impl_target(self, pat, ib)) {
+                std::vector<TypeRef> args;
+                bool ok = true;
+                for (auto& tp : fn.impl_type_params()) {
+                    auto it = ib.find(std::string(tp.name()));
+                    if (it == ib.end() || !it->second) { ok = false; break; }
+                    args.push_back(it->second);
+                }
+                if (ok) return args;
+            }
+        }
+        return TypeRef(self).type_args();
+    }
+
     // CP-cm-16 follow-up: deep unification used by instantiate_enum_templates
     // to bind impl-level type-params from a partial-spec impl-target pattern
     // (`Result<Vec<T>, E>`) against the concrete receiver (`Result<Vec<i32>, i32>`).
@@ -1285,15 +1348,14 @@ private:
     // structural mismatch or conflicting TypeVar bindings; succeeds with
     // partial binding when the concrete side has TypeVars (binds pattern's
     // TypeVar to concrete's TypeVar).
-    static bool unify_impl_target(TypeRef c, TypeRef p,
-                                  SubstMap& bindings) noexcept {
+    bool unify_impl_target(TypeRef c, TypeRef p,
+                           SubstMap& bindings) noexcept {
         if (!c || !p) return false;
         // ConstVar (`impl<const CFG: WritStatic> … for Node<CFG>`) binds by
         // name exactly like a TypeVar — falling through to the kind-equality
         // check below would report a false mismatch against the concrete arg.
         if (p.kind() == LogosType::Kind::TypeVar ||
             p.kind() == LogosType::Kind::ConstVar) {
-            if (c.kind() == LogosType::Kind::Str) return false;   // `str` is not `[T]`
             auto tvn = p.type_var_name();
             auto it = bindings.find(tvn);
             if (it != bindings.end())
@@ -1301,16 +1363,11 @@ private:
             bindings[std::string(tvn)] = c;
             return true;
         }
-        // Slice patterns match either slice spelling (Slice / UnsizedSlice —
-        // bare-[T] type-args canonicalise to the latter; one type here).
-        {
-            auto is_sl = [](TypeRef t) {
-                return t.kind() == LogosType::Kind::Slice ||
-                       t.kind() == LogosType::Kind::UnsizedSlice;
-            };
-            if (is_sl(p) && is_sl(c))
-                return unify_impl_target(c.elem(), p.elem(), bindings);
+        if (p.kind() == LogosType::Kind::UnsizedSlice) {   // and a `&[E]`, as match_type
+            TypeRef cs = c.kind() == LogosType::Kind::UnsizedSlice ? c : slice_ref_pointee_of(c);
+            return cs && cs.kind() == LogosType::Kind::UnsizedSlice && unify_impl_target(cs.elem(), p.elem(), bindings);
         }
+        if (p.kind() == LogosType::Kind::Str) return is_str_type(c) && c.kind() != LogosType::Kind::Ptr;   // and a `&str`
         if (p.kind() != c.kind()) return false;
         switch (p.kind()) {
         case LogosType::Kind::Ptr:
@@ -1320,7 +1377,22 @@ private:
         case LogosType::Kind::MutRef:
             return unify_impl_target(c.pointee(), p.pointee(), bindings);
         case LogosType::Kind::Array:
-            if (p.arr_size() != c.arr_size()) return false;
+            // `[U; N]` against `[i64; 2]`: the const parameter N binds to the length, as a type
+            // parameter binds to its argument (Rust's `impl<.., const N: usize> PartialEq<[U; N]>`).
+            if (!p.arr_size_var().empty() && c.arr_size_var().empty()) {
+                const std::string nv(p.arr_size_var());
+                if (auto it = bindings.find(nv); it != bindings.end()) {
+                    auto cv = TypeRef(it->second).const_val();
+                    if (!cv || uint64_t(*cv) != c.arr_size()) return false;
+                } else {
+                    LogosTypeBuilder nl;
+                    nl.kind = LogosType::Kind::IntLit;
+                    nl.const_val = int64_t(c.arr_size());
+                    bindings[nv] = out_.type_pool.alloc(nl);
+                }
+                return unify_impl_target(c.elem(), p.elem(), bindings);
+            }
+            if (p.arr_size() != c.arr_size() || p.arr_size_var() != c.arr_size_var()) return false;
             return unify_impl_target(c.elem(), p.elem(), bindings);
         case LogosType::Kind::Struct:
         case LogosType::Kind::ZonedStruct: {
@@ -1360,8 +1432,8 @@ private:
             if (!p.closure_ret() || !c.closure_ret()) return !p.closure_ret() && !c.closure_ret();
             return unify_impl_target(c.closure_ret(), p.closure_ret(), bindings);
         }
-        case LogosType::Kind::TraitObject: {
-            // As C-OBL's unify: the object's trait, form and trait arguments;
+        case LogosType::Kind::UnsizedDyn: {
+            // As C-OBL's unify: the object's trait, auto bounds and trait arguments;
             // not its region (`Box<dyn Error + 'a>` matches `Box<dyn Error>`).
             if (p.trait_name() != c.trait_name() || p.pkg_name() != c.pkg_name() ||
                 p.const_val().value_or(0) != c.const_val().value_or(0))
@@ -1482,7 +1554,7 @@ private:
                                    const SubstMap& subst,
                                    const PackMap& packs = {}) {
         ++depth_;
-        auto fn = clone_fn(tmpl, subst, packs);
+        auto fn = clone_fn(tmpl, subst, packs, mangled_name);
         fn.str_always(lir_schema::decl_keys::NAME, mangled_name);
         // Phase 2: instances are monomorphic — clone_fn already omits
         // TYPE_PARAMS (it never emits the rich fn type_params for clones),
@@ -1506,7 +1578,6 @@ private:
         case LogosType::Kind::Ref:
         case LogosType::Kind::MutRef:   collect_type_for_structs(tr.pointee()); break;
         case LogosType::Kind::Array:
-        case LogosType::Kind::Slice:
         case LogosType::Kind::UnsizedSlice: collect_type_for_structs(tr.elem()); break;
         // A TUPLE IS A COMPOSITION LIKE ANY OTHER. It was not walked, so
         // `sizeof::<(A<i64>, u8)>()` demanded nothing and answered 16 for a
@@ -1519,6 +1590,7 @@ private:
         case LogosType::Kind::Closure:
             for (auto p : tr.closure_params()) collect_type_for_structs(p);
             collect_type_for_structs(tr.closure_ret());
+            for (auto c : tr.closure_captures()) collect_type_for_structs(c);   // ADR 0053 D1: its fields
             break;
         case LogosType::Kind::Struct:
         case LogosType::Kind::ZonedStruct:
@@ -1537,6 +1609,8 @@ private:
 
     // ── Struct/enum needs collection (defined in mono_clone.cpp) ────
     void collect_struct_needs_from_output();
+    // collect_struct_needs_from_output's progress: the output is append-only.
+    size_t csn_fns_ = 0, csn_structs_ = 0, csn_enums_ = 0, csn_consts_ = 0;
     void collect_struct_needs_from_block(lir_view::BlockRef b);
     void collect_struct_needs_from_stmt(lir_view::StmtRef s);
     void collect_struct_needs_from_expr(lir_view::ExprRef e);

@@ -1,0 +1,14 @@
+exit: 0
+stdout:
+a=[pub]
+b=[crate]
+c=[private]
+d=[in]
+d_scope=[mtv_vis]
+c_scope=[mtv_vis.inner]
+c_here=[1]
+string_f0=[data]
+string_f0_vis=[private]
+string_f0_here=[0]
+nz_f0_vis=[pub]
+nz_f0_here=[1]

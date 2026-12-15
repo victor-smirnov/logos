@@ -30,10 +30,9 @@
       "id": "coerce.return.ref-by-descriptor",
       "domain": "coerce",
       "title": "Reference-kind return ABI determined by RefRepr descriptor",
-      "statement": "When the return type is a reference kind, its by-value return representation is the reference's RefRepr: dyn-trait and slice references return their 16-byte fat (pointer,metadata) pair by value; closure / custom-DST / thin references return their 8-byte value pointer.",
+      "statement": "When the return type is a reference kind, its by-value return representation is the reference's RefRepr: dyn-trait, slice, zone-mut and custom-DST references return their 16-byte fat (pointer,metadata) pair by value; thin references return their 8-byte value pointer. A closure is not a reference kind and returns as an aggregate.",
       "evidence": [
-        "src/compiler/mlir_gen_fn.cpp#L83-L89",
-        "src/compiler/mlir_gen_fn.cpp#L138-L142"
+        "src/compiler/mlir_gen_types.cpp (MLIRGenImpl::repr_return_type)"
       ],
       "related": [
         "coerce.return.aggregate-by-value"

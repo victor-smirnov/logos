@@ -13,10 +13,10 @@ use logos.lang.str;
 
 fn foo(arr: [i64; 4], i: u64) -> i64 {
     match i {
-        0u64 => arr[0i64],
-        1u64 => arr[1i64],
-        2u64 => arr[2i64],
-        _    => arr[3i64],
+        0u64 => arr[0],
+        1u64 => arr[1],
+        2u64 => arr[2],
+        _    => arr[3],
     }
 }
 

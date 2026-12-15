@@ -45,14 +45,14 @@ struct Nest2  { lo: i64, inner: NNW, hi: i64 }
 
 fn sum_m(ss: &[M]) -> i64 {
     let mut t: i64 = 0;
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < ss.len() { let s: &M = &ss[i]; t = t + s.id; i = i + 1; }
     return t;
 }
 
 fn sum_nnnw(ss: &[NNNW]) -> i64 {
     let mut t: i64 = 0;
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < ss.len() {
         let s: &NNNW = &ss[i];
         t = t + s.id + (s.a as i64) + (s.b as i64) + (s.c as i64);
@@ -70,7 +70,7 @@ fn main() -> i64 {
                       M { x: 1, y: 7, id: 222 },
                       M { x: 3, y: 2, id: 333 }];
     let mut t: i64 = 0;
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < 3 { t = t + ss[i].id; i = i + 1; }
     if t != 666 { return 10; }
     if ss[0].id != 111 || ss[1].id != 222 || ss[2].id != 333 { return 11; }
@@ -90,7 +90,7 @@ fn main() -> i64 {
                        NNW { a: 0,       b: -8388608, id: 3000000000003 },
                        NNW { a: 8388608, b: 0,       id: 4000000000004 }];
     let mut s2: i64 = 0;
-    let mut j: i64 = 0;
+    let mut j: usize = 0;
     while j < 4 { s2 = s2 + q[j].id; j = j + 1; }
     if s2 != 10000000000010 { return 20; }
     if q[1].a != 16777215 || q[1].b != 8388607 { return 21; }
@@ -109,7 +109,7 @@ fn main() -> i64 {
                       WN { id: 222222222222, a: 3, b: 4 },
                       WN { id: 333333333333, a: 5, b: 6 }];
     let mut s3: i64 = 0;
-    let mut k: i64 = 0;
+    let mut k: usize = 0;
     while k < 3 { s3 = s3 + w[k].id + (w[k].a as i64) + (w[k].b as i64); k = k + 1; }
     if s3 != 666666666687 { return 40; }
     if w[0].b != 2 || w[2].a != 5 { return 41; }
@@ -119,7 +119,7 @@ fn main() -> i64 {
                       NN { a: -4, b: 4 }, NN { a: -5, b: 5 }];
     let mut sa: i64 = 0;
     let mut sb: i64 = 0;
-    let mut p: i64 = 0;
+    let mut p: usize = 0;
     while p < 5 { sa = sa + (n[p].a as i64); sb = sb + (n[p].b as i64); p = p + 1; }
     if sa != -15 { return 50; }
     if sb != 15  { return 51; }
@@ -129,7 +129,7 @@ fn main() -> i64 {
                         Nest { inner: NN { a: 20, b: 2 }, id: 7000000000002 },
                         Nest { inner: NN { a: 30, b: 3 }, id: 7000000000003 }];
     let mut s4: i64 = 0;
-    let mut u: i64 = 0;
+    let mut u: usize = 0;
     while u < 3 { s4 = s4 + e[u].id + (e[u].inner.a as i64); u = u + 1; }
     if s4 != 21000000000066 { return 60; }
     if e[1].inner.b != 2 { return 61; }
@@ -139,7 +139,7 @@ fn main() -> i64 {
                          Nest2 { lo: 2, inner: NNW { a: 2, b: -2, id: 8 }, hi: 200 },
                          Nest2 { lo: 3, inner: NNW { a: 3, b: -3, id: 7 }, hi: 300 }];
     let mut s5: i64 = 0;
-    let mut v: i64 = 0;
+    let mut v: usize = 0;
     while v < 3 { s5 = s5 + f[v].lo + f[v].hi + f[v].inner.id + (f[v].inner.b as i64); v = v + 1; }
     if s5 != 624 { return 70; }
     if f[2].inner.a != 3 || f[2].hi != 300 { return 71; }
@@ -147,7 +147,7 @@ fn main() -> i64 {
     // ── the `[value; N]` fill path takes the same stride ────────────────────
     let g: [M; 20] = [M { x: 5, y: 6, id: 987654321 }; 20];
     let mut s6: i64 = 0;
-    let mut y: i64 = 0;
+    let mut y: usize = 0;
     while y < 20 { s6 = s6 + g[y].id + (g[y].x as i64) + (g[y].y as i64); y = y + 1; }
     if s6 != 19753086640 { return 80; }
 
@@ -164,7 +164,7 @@ fn main() -> i64 {
     }
     let mut s7: i64 = 0;
     let mut s8: i64 = 0;
-    let mut c: i64 = 0;
+    let mut c: usize = 0;
     while c < vm.len() {
         let mv: M  = vm.get(c);
         let nv: NN = vn.get(c);
@@ -180,9 +180,9 @@ fn main() -> i64 {
                            [NN { a: 5, b: 6 }, NN { a: 7, b: 8 }],
                            [NN { a: 9, b: 10 }, NN { a: 11, b: 12 }]];
     let mut s9: i64 = 0;
-    let mut aa: i64 = 0;
+    let mut aa: usize = 0;
     while aa < 3 {
-        let mut bb: i64 = 0;
+        let mut bb: usize = 0;
         while bb < 2 { s9 = s9 + (h[aa][bb].a as i64) + (h[aa][bb].b as i64); bb = bb + 1; }
         aa = aa + 1;
     }

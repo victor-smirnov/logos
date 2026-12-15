@@ -6,7 +6,7 @@ fn collide<T...>(args_0: i32, args: T...) {
     unsafe { printf("args_0: %d\n", args_0); }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     collide::<i32>(10, 20);
     return 0;
-}
+} }

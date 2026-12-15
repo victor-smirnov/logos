@@ -1,0 +1,18 @@
+// logos.lang.mem::swap / replace / take take exclusive references and are safe, as
+// Rust's core::mem ones are; they took raw pointers and were unsafe (the raw forms
+// are swap_raw / replace_raw / take_raw now). Stdout from rustc 1.98.1 (std::mem).
+package mem_swap_replace_take_safe;
+use logos.std.fmt;
+use logos.lang.mem;
+use logos.mem.string;
+use logos.mem.collections.vec;
+fn main() {
+    let mut a = 1i64;
+    let mut b = 2i64;
+    swap(&mut a, &mut b);
+    let mut s = String::from("old");
+    let prev = replace(&mut s, String::from("new"));
+    let mut v: Vec<i32> = vec![1, 2, 3];
+    let taken = take(&mut v);
+    println!("{} {} {} {} {} {}", a, b, prev, s, taken.len(), v.len());
+}

@@ -1,0 +1,11 @@
+// Closed squeue generic_mut_ref_forwarding_impl_skipped_run: in a generic body `t.get()` over
+// `t: &mut T` is `<&mut T as Tr>::get` (the probe's autoref step `&&mut T` precedes the deref to `T`),
+// 4000 + 11. The bound-dispatch path asks the probe before it peels the reference.
+// rustc 1.98.1 --edition 2024 (twin with `std::process::exit`): exit 171 (4011 % 256).
+package generic_mut_ref_forwarding_impl_skipped_run;
+trait Tr { fn get(&self) -> i64; }
+struct S { n: i64 }
+impl Tr for S { fn get(&self) -> i64 { return self.n; } }
+impl<U: Tr + ?Sized> Tr for &mut U { fn get(&self) -> i64 { return (**self).get() + 4000; } }
+fn via<T: Tr>(t: &mut T) -> i64 { return t.get(); }
+fn main() -> i32 { let mut s = S { n: 11 }; return (via(&mut s) % 256) as i32; }

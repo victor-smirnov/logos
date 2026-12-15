@@ -1,0 +1,90 @@
+// ONE module holding a `static mut`, a container-family deem AND a
+// native-source deem. It failed to compile with `logosc-metaprog: jit
+// add_module: Duplicate definition of symbol 'test$PULLED'`: every metaprog
+// round's module defined the static again into the one shared meta-JIT,
+// where functions were already declared-not-redefined across rounds (M6.3).
+// The split it forced is `pass/deem_order_desc_elision` /
+// `pass/deem_order_desc_forward_only`; this file is the trio in one module.
+package test;
+use logos.std.wql.source;
+use logos.std.wql.wql;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.mem.collections.vec;
+use logos.lang.iter;
+use logos.lang.stream;
+use logos.lang.option;
+use logos.lang.result;
+
+static mut PULLED: i64 = 0i64;
+
+pub container Ded {
+    kind ordered_map;
+    entry { key: u64, val: u64 }
+    measure count;
+    measure max(key);
+}
+
+pub deem ded_all(m: &<typeof(Ded) as CtrFamily>::Handle) {
+    from m e select (e.key, e.val) order by e.key
+}
+
+pub struct Ticks { pub n: i64 }
+pub struct TicksIter { pub n: i64, pub i: i64 }
+
+impl Iterator for TicksIter {
+    type Item = (i64, i64);
+    fn next(self: &mut TicksIter) -> Option<(i64, i64)> {
+        if self.i >= self.n { return Option::None; }
+        unsafe { PULLED = PULLED + 1i64; }
+        let v: (i64, i64) = (self.i, self.i * 10i64);
+        self.i = self.i + 1i64;
+        return Option::Some(v);
+    }
+}
+
+pub fn ticks_rows(t: &Ticks) -> TicksIter {
+    return TicksIter { n: t.n, i: 0i64 };
+}
+
+impl OrderedMapSource<i64, i64> for Ticks {
+    rel entry = ticks_rows;
+}
+
+pub deem tick_all(t: &Ticks) { from t e select (e.key, e.val) }
+
+fn main() -> i32 {
+    // the native-source deem, and the static it counts through
+    unsafe { PULLED = 0i64; }
+    let tk: Ticks = Ticks { n: 5i64 };
+    let fa: Vec<(i64, i64)> = match tick_all(&tk)
+    { Result::Ok(vv) => { vv } Result::Err(_e) => { return 1i32; } };
+    if fa.len() != 5 { return 2i32; }
+    let mut j: i64 = 0i64;
+    while j < 5i64 {
+        if fa.get(j as usize).0 != j { return 3i32; }
+        if fa.get(j as usize).1 != j * 10i64 { return 4i32; }
+        j = j + 1i64;
+    }
+    unsafe { if PULLED != 5i64 { return 5i32; } }
+
+    // the family deem, in the same module
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut c = create_ctr::<typeof(Ded)>(&snap, 1u64).unwrap();
+    let mut k: u64 = 0u64;
+    while k < 3u64 { c.insert(2u64 - k, 7u64 * k).unwrap(); k = k + 1u64; }
+    let d: Vec<(u64, u64)> = match ded_all(&c)
+    { Result::Ok(v) => { v } Result::Err(_e) => { return 6i32; } };
+    if d.len() != 3 { return 7i32; }
+    let mut i: usize = 0;
+    while i < 3 {
+        if d.get(i).0 != (i as u64) { return 8i32; }
+        if d.get(i).1 != 7u64 * (2u64 - i as u64) { return 9i32; }
+        i = i + 1;
+    }
+    return 0i32;
+}

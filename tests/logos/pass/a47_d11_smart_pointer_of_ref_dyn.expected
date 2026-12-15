@@ -1,0 +1,12 @@
+exit: 0
+stdout:
+7 7 7 2 7 7
+7 7 7
+8 9 10
+9
+9
+3 4
+drop S4
+drop S3
+end 9
+drop S9

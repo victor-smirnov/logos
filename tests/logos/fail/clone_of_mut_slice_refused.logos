@@ -1,0 +1,11 @@
+// `&mut [i64]` is not Clone (no `impl Clone for &mut T`) and `[i64]` is not
+// either: rustc E0599. The `&&[T]` autoref step a shared slice takes must not
+// admit a mutable one (#731).
+package clone_of_mut_slice_refused;
+
+fn main() -> i32 {
+    let mut xs: [i64; 2] = [4, 5];
+    let m: &mut [i64] = &mut xs;
+    let c = m.clone();
+    return 0;
+}

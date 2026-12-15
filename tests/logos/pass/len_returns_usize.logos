@@ -1,0 +1,11 @@
+// Closed squeue row len_returns_i64_not_usize: `Vec::len`, `str::len`, `[T; N]::len` return `usize`, as
+// Rust's, so a length passes where `usize` is expected. rustc 1.98.1 --edition 2024 runs it and prints 12.
+package len_returns_usize;
+use logos.std.fmt;
+fn want(n: usize) -> usize { n }
+fn main() {
+    let v = vec![1i64, 2, 3];
+    let s = "abcd";
+    let a = [7u8; 5];
+    println!("{}", want(v.len()) + want(s.len()) + want(a.len()));
+}

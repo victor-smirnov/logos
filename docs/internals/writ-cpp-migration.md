@@ -28,8 +28,8 @@ Migrate the Logos compiler (`logosc`) and the Logos stdlib off **legacy** onto
    what existing specs avoid). Round-tripped through `clone` + `binary_codec`; text
    (`stringify`) drops it (JSON has no schema slot). `code_of(node)` reads the AST
    `CODE` *field*, NOT schema_type_code — they are independent.
-4. **Port the embedded Writ** (Logos `stdlib/lang/writ` + `stdlib/mem/writ`) to
-   Writ. ⬜ (Logos-side; the `lang/writ` + `mem/writ` stdlib already exists
+4. **Port the embedded Writ** (Logos `stdlib/lang/writ` + `stdlib/mem/core/writ`) to
+   Writ. ⬜ (Logos-side; the `lang/writ` + `mem/core/writ` stdlib already exists
    and is the byte-layout spec — see `project_writ2_port_complete`.)
 5. **Port the legacy infra `persistent` needs** (`std.data.persistent`: fabric
    `WritStatic`, `AnyVal`, `View`) to Writ. ⬜
@@ -296,7 +296,7 @@ on the same view/document API, so they port mechanically once the data model is 
   re-resolves dst after each recursion. Only needed if you must compact without a size
   bound AND make the containers resolver-safe.
 - **Exact Logos text grammar** — current `stringify`/`text_parser` are JSON-core; the
-  Logos `stdlib/mem/writ/{stringify,parser}.logos` define the real Writ text
+  Logos `stdlib/mem/core/writ/{stringify,parser}.logos` define the real Writ text
   grammar. Match it if text interop with Logos-side is required.
 
 ---

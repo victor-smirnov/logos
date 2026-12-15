@@ -15,7 +15,7 @@ impl Container for Foo {
     type View<S: Storage> = S;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let x: Foo::View<NotAStore> = NotAStore {};
     return 0;
-}
+} }

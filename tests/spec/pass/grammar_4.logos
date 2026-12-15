@@ -14,7 +14,7 @@ use logos.lang.str;
 
 // Resolve the root WAny of a Writ static blob (proven pattern).
 unsafe fn root_of(hs: &WritStatic) -> WAny {
-    let base: *const u8 = hs.ptr;
+    let base: *const u8 = hs.as_ptr();
     let w: i64 = *(base as *const i64);
     if w == 0i64 { return WAny::null(); }
     if (w & 1i64) == 1i64 { return WAny::Pod(w as u64); }
@@ -25,7 +25,7 @@ unsafe fn render(hs: &WritStatic) -> String {
     return stringify(root_of(hs));
 }
 
-unsafe fn main() -> i64 {
+fn main() -> i64 { unsafe {
     // @rule grammar.writ.array-render
     // Empty array renders as `[]`; non-empty as `[` items(comma-sep) `]`.
     let a_empty: WritStatic = @[];
@@ -42,4 +42,4 @@ unsafe fn main() -> i64 {
     if !render(&m_full).eq_str("{\"a\": {\"b\": 1}}") { return 4; }
 
     return 0;
-}
+} }

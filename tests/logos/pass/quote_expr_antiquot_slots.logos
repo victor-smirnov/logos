@@ -36,7 +36,7 @@ fn gen() -> QuoteItemBlob {
         let mut v: Vec<#(t3)> = Vec::<#(t4)>::new();
         v.push(*r);
         let s: &str = ##lit;
-        return v.get(0i64) + (s.len());
+        return v.get(0) + (s.len() as i64);
     };
     return quote_item! {
         use logos.mem.collections.vec;

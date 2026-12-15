@@ -1,0 +1,5 @@
+// A const item of another type as a struct's const argument, `W<L>` with `L: i64` at `W<const N: usize>`: rustc E0308.
+package const_generic_arg_struct_type_fail;
+const L: i64 = 9;
+struct W<const N: usize> { a: [u8; N] }
+fn main() -> i32 { let w: W<L> = W { a: [0u8; 9] }; return w.a.len() as i32; }

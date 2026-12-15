@@ -1,0 +1,16 @@
+// A lazy module's fn reached only from inside a closure body is emitted: the
+// lazy archive ships no object code, so a pruned body is an undefined symbol at
+// link. (The LIR walk that decided lazy reach before did not enter
+// closure bodies.) `add_one` is reached only as a fn value.
+package lazy_pkg_closure_reach;
+
+use lazy_pkg;
+
+fn apply(f: fn(i32) -> i32, x: i32) -> i32 { return f(x); }
+
+fn main() -> i32 {
+    let total = |n: i32| -> i64 { return sum_vec(n); };
+    if total(5i32) != 10i64 { return 1; }
+    if apply(add_one, 41i32) != 42i32 { return 2; }
+    return 0;
+}

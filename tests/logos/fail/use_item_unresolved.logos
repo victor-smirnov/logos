@@ -1,0 +1,3 @@
+package use_item_unresolved;
+use logos.lang.cmp.Reversed;
+fn main() -> i32 { 0 }

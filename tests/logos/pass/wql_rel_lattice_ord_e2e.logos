@@ -36,10 +36,10 @@ fn main() -> i32 {
     let edges: [Edge; 3] = [ Edge { src: 1i64, dst: 3i64 }, Edge { src: 2i64, dst: 3i64 },
                              Edge { src: 3i64, dst: 4i64 } ];
     let t: Vec<(i64, &str)> = least_tag(&src[..], &edges[..]).unwrap();
-    if t.len() != 4i64 { return 1i32; }
-    if !(t.get(2i64).1 == "apple") || !(t.get(3i64).1 == "apple") { return 2i32; }
+    if t.len() != 4 { return 1i32; }
+    if !(t.get(2).1 == "apple") || !(t.get(3).1 == "apple") { return 2i32; }
     let l: Vec<(i64, Lvl)> = top_lvl(&src[..], &edges[..]).unwrap();
-    if l.len() != 4i64 { return 3i32; }
-    if l.get(2i64).1.hi != 2i64 || l.get(3i64).1.hi != 2i64 || l.get(3i64).1.lo != 0i64 { return 4i32; }
+    if l.len() != 4 { return 3i32; }
+    if l.get(2).1.hi != 2i64 || l.get(3).1.hi != 2i64 || l.get(3).1.lo != 0i64 { return 4i32; }
     return 0i32;
 }

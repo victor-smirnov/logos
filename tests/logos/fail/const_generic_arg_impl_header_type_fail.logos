@@ -1,0 +1,8 @@
+// A const item of another type as an impl header's trait argument, `impl Tr<L> for S` with `L: i64` at
+// `trait Tr<const C: usize>`: rustc E0308.
+package const_generic_arg_impl_header_type_fail;
+const L: i64 = 9;
+trait Tr<const C: usize> { fn v(&self) -> usize; }
+struct S;
+impl Tr<L> for S { fn v(&self) -> usize { return 1; } }
+fn main() -> i32 { let s = S; return s.v() as i32; }

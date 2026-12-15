@@ -1,0 +1,45 @@
+// A family's trait items called by the qualified path, as Rust spells them:
+// `<typeof(C) as CtrFamily>::create(..)` and the same through a type alias of
+// the marker. The marker's `impl CtrFamily` is emitted by the metaclass drain
+// after the first sema round; the call used to be refused there (E0277 for the
+// `typeof` spelling, "undefined static method" for the alias) instead of
+// waiting for the drain, as a generic `create_ctr::<C>` call does.
+//
+// Expected by hand: both handles are created, the second container answers
+// get(7) = 70 written through the first spelling's family, and family_id
+// agrees across the spellings.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.lang.rc;
+use logos.lang.result;
+use logos.lang.option;
+use logos.mem.string;
+use logos.std.io;
+
+container Pairs { kind ordered_map; entry { key: u64, val: u64 } measure max(key); }
+
+type PairsFam = typeof(Pairs);
+
+fn run_all() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut a = <typeof(Pairs) as CtrFamily>::create(&s1, 1u64).unwrap();
+    a.insert(7u64, 70u64).unwrap();
+    drop(a);
+    let b = <PairsFam as CtrFamily>::open(&s1, 1u64).unwrap();
+    if b.get_or(7u64, 0u64) != 70u64 { return 2i32; }
+    if <typeof(Pairs) as CtrFamily>::family_id() != <PairsFam as CtrFamily>::family_id() { return 3i32; }
+    println_string(&String::from("created by typeof, reopened by the alias: get(7) = 70"));
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let rc: i32 = run_all();
+    if rc != 0i32 { eprintln_string(&String::from("FAIL ctr_family_qualified_static_call")); return 1i32; }
+    return 0i32;
+}

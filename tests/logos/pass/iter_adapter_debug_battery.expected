@@ -1,0 +1,43 @@
+exit: 3
+stdout:
+Map { iter: IntoIter([1, 2, 3]) }
+Filter { iter: IntoIter([1, 2, 3]) }
+Skip { iter: IntoIter([1, 2, 3]), n: 1 }
+Take { iter: IntoIter([1, 2, 3]), n: 2 }
+SkipWhile { iter: IntoIter([1, 2, 3]), flag: false }
+TakeWhile { iter: IntoIter([1, 2, 3]), flag: false }
+StepBy { iter: IntoIter([1, 2, 3]), step_minus_one: 1, first_take: true }
+Inspect { iter: IntoIter([1, 2, 3]) }
+Peekable { iter: IntoIter([1, 2, 3]), peeked: None }
+Fuse { iter: Some(IntoIter([1, 2, 3])) }
+Rev { iter: IntoIter([1, 2, 3]) }
+Enumerate { iter: IntoIter([1, 2, 3]), count: 0 }
+Chain { a: Some(IntoIter([1, 2, 3])), b: Some(IntoIter([1, 2, 3])) }
+Zip { a: IntoIter([""]), b: Iter([4, 5]) }
+Copied { it: Iter([4, 5]) }
+Cloned { it: Iter([4, 5]) }
+Cycle { orig: IntoIter([1, 2, 3]), iter: IntoIter([1, 2, 3]) }
+Flatten { inner: FlattenCompat { iter: Fuse { iter: Some(IntoIter([[1]])) }, frontiter: None, backiter: None } }
+Once { inner: IntoIter { inner: Item { opt: Some(7) } } }
+Empty
+Repeat { element: 7 }
+RepeatN { count: 2, element: Some(7) }
+IntoIter { inner: Item { opt: Some(7) } }
+Bytes(Copied { it: Iter([97, 98]) })
+Once { inner: IntoIter { inner: Item { opt: None } } }
+Chain { a: None, b: Some(IntoIter([])) }
+Peekable { iter: IntoIter([2]), peeked: Some(Some(1)) }
+SkipWhile { iter: IntoIter([3]), flag: true }
+Flatten { inner: FlattenCompat { iter: Fuse { iter: Some(IntoIter([])) }, frontiter: Some(IntoIter([2])), backiter: None } }
+RepeatN { count: 0, element: None }
+Fuse {
+    iter: Some(
+        IntoIter(
+            [
+                1,
+            ],
+        ),
+    ),
+}
+Skip { iter: Map { iter: IntoIter([1, 2, 3]) }, n: 1 }
+10

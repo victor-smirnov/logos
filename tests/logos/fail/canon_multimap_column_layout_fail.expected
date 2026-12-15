@@ -1,0 +1,2 @@
+column_layout: the multimap column `key: i64` has no cell layout: a multimap column holds `u64` (BTFL v0)
+column_layout: the multimap column `val: test.K` has no cell layout: a multimap column holds `u64` (BTFL v0)

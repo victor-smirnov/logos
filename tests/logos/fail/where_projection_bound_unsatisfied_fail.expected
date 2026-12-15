@@ -1,0 +1,1 @@
+'need': the trait bound `String: Copy` is not satisfied, required by the bound `T::A: Copy` (E0277)

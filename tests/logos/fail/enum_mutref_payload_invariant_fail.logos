@@ -1,0 +1,12 @@
+// An enum whose payload holds `&'w mut T` is invariant in T, as the struct
+// would be (rustc E0623 "the enum `WrapMut<'w, T>` is invariant over the
+// parameter `T`"). It was treated as covariant in every parameter.
+package enum_mutref_payload_invariant_fail;
+
+enum WrapMut<'w, T> { W(&'w mut T) }
+
+fn bad<'long: 'short, 'short, 'w>(w: WrapMut<'w, &'long i64>) -> WrapMut<'w, &'short i64> {
+    return w;
+}
+
+fn main() -> i32 { return 0; }

@@ -16,8 +16,8 @@ impl Measure for Circle {
 
 fn total<S: Measure>(s: S) -> i32 { return s.measure(); }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let rect: Rect = Rect { w: 6, h: 7 };      // area = 42
     let circ: Circle = Circle { r: 0 };         // area = 0 (just for dispatch test)
     return total::<Rect>(rect) + total::<Circle>(circ);
-}
+} }

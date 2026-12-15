@@ -20,15 +20,15 @@ Inside `b"..."` the recognized escapes are `\n`=0x0A, `\t`=0x09, `\r`=0x0D, `\0`
 
 ### `pat.bytes.length-must-match-array` — Byte-string pattern length must equal scrutinee array length
 
-For a `[u8; N]` scrutinee, the byte-string literal's byte count must equal N; a mismatch is an error.
+For a `&[u8; N]` scrutinee, the byte-string literal's byte count must equal N; a mismatch is an error.
 
 *Source: src/compiler/sema_stmt.cpp#L4040-L4044*
 
-### `pat.bytes.ref-array-autoderef` — Byte-string pattern sees through a reference to an array
+### `pat.bytes.ref-array-autoderef` — Byte-string pattern matches through one shared reference
 
-A byte-string pattern matches against `&[u8; N]` or `&mut [u8; N]` by peeling exactly one reference layer (default binding modes auto-deref the reference), so the pattern operates on the underlying array.
+A byte-string pattern compares the bytes behind its `&[u8; N]` / `&[u8]` scrutinee: the reference is the pattern's own type, not a default-binding-mode layer, so a `&mut [u8; N]` is not peeled.
 
-*Source: src/compiler/sema_stmt.cpp#L4025-L4033*
+*Source: src/compiler/sema_stmt.cpp*
 
 ### `pat.bytes.reserved-lexer-pending` — Byte-string pattern reserved but not lexer-wired
 
@@ -36,13 +36,11 @@ A byte-string literal in match-arm pattern position (PAT_BYTES) is a reserved no
 
 *Source: tools/peg_gen_cpp/grammars/logos.peg#L285*
 
-### `pat.bytes.scrutinee-must-be-u8-array` — Byte-string pattern requires `[u8; N]` scrutinee
+### `pat.bytes.scrutinee-must-be-u8-array` — Byte-string pattern requires a `&[u8; N]` or `&[u8]` scrutinee
 
-A byte-string pattern requires the scrutinee (after peeling a single `&`/`&mut` reference) to be a fixed-size array `[u8; N]`; otherwise it is an error. Dynamic `&[u8]` slice scrutinees are not supported.
+A byte-string pattern `b"..."` has type `&[u8; N]` (Rust): its scrutinee must be a `&[u8; N]` or a `&[u8]`. An array value `[u8; N]`, a `&mut`, or any other type is an error (rustc E0308). Against a `&[u8]` the match is exact-length.
 
-**Divergence from Rust:** Rust permits byte-string patterns against `&[u8]`/`&[u8; N]`; Logos requires fixed `[u8; N]` and rejects dynamic slices.
-
-*Source: src/compiler/sema_stmt.cpp#L4025-L4050*
+*Source: src/compiler/sema_stmt.cpp*
 
 ### `pat.bytes.slice-of-int-subpatterns` — Byte-string pattern lowers to a fixed slice pattern of integer sub-patterns
 
@@ -74,19 +72,11 @@ A char-literal pattern requires the scrutinee type to be `char` or an integer ty
 
 *Source: src/compiler/sema_stmt.cpp#L4414-L4426*
 
-### `pat.float.literal-rejected` — Float-literal patterns are rejected
+### `pat.float.literal-and-range` — Float literal and range patterns
 
-A float-literal pattern is parsed but rejected as unsupported (IEEE-equality pattern semantics undecided).
+A float literal (`1.5`, `-0.5`, `1.0f32`) or a range of float bounds (`a..=b`, `a..b`, `a..`, `..=b`, `..b`; a bound may name a float const) matches a float scrutinee by ORDERED comparison in the scrutinee's type: a literal is `lo == hi`, so NaN matches nothing and `-0.0` matches `0.0`. A bound's suffix must agree with the scrutinee (E0308); an integer scrutinee is E0308; an empty range is E0030 / E0579. A float column is covered only by a wildcard (E0004 otherwise), as rustc.
 
-**Divergence from Rust:** Rust deprecated-but-still-accepts float patterns; Logos hard-rejects them.
-
-*Source: src/compiler/sema_stmt.cpp#L4286-L4294*
-
-### `pat.float.rejected-at-sema` — Float-literal pattern parses but is rejected at sema
-
-A float literal in match-arm pattern position (PAT_FLOAT) is grammatically accepted but rejected by sema (float equality patterns are not permitted).
-
-*Source: tools/peg_gen_cpp/grammars/logos.peg#L284*
+*Source: src/compiler/sema_stmt.cpp; src/compiler/mlir_gen_stmt.cpp*
 
 ### `pat.int.scrutinee-must-be-integer` — Integer pattern requires an integer scrutinee
 
@@ -105,20 +95,6 @@ The value of an integer-literal pattern must be representable in the scrutinee's
 `true` and `false` match the corresponding boolean values.
 
 *Source: tools/peg_gen_cpp/grammars/logos.peg#L2208-L2211; tools/peg_gen_cpp/grammars/logos.peg#L2268-L2271*
-
-### `pat.lit.bytes-rejected` — Byte-string pattern rejected
-
-A byte-string-literal pattern parses (PAT_BYTES) but sema currently rejects it, pending &[u8]-equality-matching codegen.
-
-*Source: tools/peg_gen_cpp/grammars/logos.peg#L2200-L2203; tools/peg_gen_cpp/grammars/logos.peg#L2260-L2263*
-
-### `pat.lit.float-rejected` — Float-literal pattern rejected
-
-A float-literal pattern parses but is rejected by sema with a diagnostic: float equality matching in patterns is deliberately not supported (IEEE equality semantics undefined).
-
-**Divergence from Rust:** Rust historically deprecated float patterns; Logos rejects them outright rather than accept-with-lint.
-
-*Source: tools/peg_gen_cpp/grammars/logos.peg#L2195-L2199; tools/peg_gen_cpp/grammars/logos.peg#L2255-L2259*
 
 ### `pat.lit.integer` — Integer literal patterns
 
@@ -194,7 +170,7 @@ Integer range patterns include closed inclusive `lo..=hi`, closed exclusive `lo.
 
 ### `pat.range.scrutinee-integer` — Range pattern requires integer scrutinee
 
-A range pattern requires an integer scrutinee type; a non-integer, non-error scrutinee is an error. A `never` scrutinee is exempted from this check.
+An integer range pattern requires an integer scrutinee type (a float range: `pat.float.literal-and-range`); a non-integer, non-error scrutinee is an error. A `never` scrutinee is exempted from this check.
 
 **Divergence from Rust:** Logos char ranges are handled separately (PAT_CHAR_RANGE); PAT_RANGE is integer-only.
 
@@ -285,11 +261,11 @@ Under a `&`/`&mut` struct scrutinee, a shorthand field binding of a move-only fi
 
 *Source: src/compiler/sema_stmt.cpp#L5792-L5816*
 
-### `pat.bind.fat-pointer-binds-pointer` — Slice/closure/trait-object binding binds the fat-pointer place
+### `pat.bind.fat-pointer-binds-pointer` — Slice/trait-object binding binds the fat-pointer place
 
-Binding a name to a slice, closure, or trait-object value (a 16-byte inline fat pair) binds the storage pointer (stored into a pointer-typed local), so the value convention is uniform with a pointer-valued scalar.
+Binding a name to a slice or trait-object value (a 16-byte inline fat pair) binds the storage pointer (stored into a pointer-typed local), so the value convention is uniform with a pointer-valued scalar. A closure binds as the aggregate it is (its capture struct, by its storage).
 
-*Source: src/compiler/mlir_gen_stmt.cpp#L3541-L3561*
+*Source: `MLIRGenImpl::bind_name_at_slot` (`src/compiler/mlir_gen_stmt.cpp`)*
 
 ### `pat.bind.mut-binding-mode` — `mut` binding pattern marks variable mutable
 
@@ -591,7 +567,7 @@ In `match scrutinee { NAME => ... }`, if `NAME` names a module-level `const`, th
 
 ### `pat.ident.module-const-value` — Bare ident resolving to a module const is a value pattern
 
-A bare identifier that names a module-level const is a value (refutable) pattern, not a binding: its initializer is ctfe-evaluated and matched. Bool/int/char consts emit a literal pattern. A non-ctfe-evaluable const initializer is an error.
+A bare identifier that names a module-level const is a value (refutable) pattern, not a binding: its initializer is ctfe-evaluated and matched. Bool/int/char consts emit a literal pattern. A struct const whose initializer is a struct literal of constants (literals, negated integers, nested struct literals, other consts) is the struct pattern of those fields; its type must implement `PartialEq` (rustc: `#[derive(PartialEq)]`). Any other non-ctfe-evaluable const initializer is an error.
 
 *Source: src/compiler/sema_stmt.cpp#L5133-L5158; src/compiler/sema_stmt.cpp#L5247-L5251*
 

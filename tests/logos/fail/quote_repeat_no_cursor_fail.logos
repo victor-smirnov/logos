@@ -1,0 +1,18 @@
+// A quote_item! repetition that interpolates no cursor has no count; Rust
+// quote! refuses it, and it was silently dropped.
+package quote_repeat_no_cursor_fail;
+use logos.std.compiler.metaprog;
+
+fn gen() -> QuoteItemBlob {
+    return quote_item! {
+        fn run() -> i32 {
+            let mut t: i32 = 0i32;
+            #( t = t + 1i32; t = t + 2i32; )*
+            return t;
+        }
+    };
+}
+
+metacall gen();
+
+fn main() -> i32 { return run(); }

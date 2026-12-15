@@ -2,6 +2,7 @@
 #pragma once
 #include "module_manifest.hpp"
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace logos::compiler {
@@ -13,14 +14,25 @@ struct EmitModuleOptions {
     // returns at the --emit-module branch, long before the stats block), so the
     // ONE build that takes minutes had no phase breakdown at all.
     bool stats = false;
+    // --pipeline <meta>: ADR 0049 R3. Write the metadata archive (.wr0, .pkgi, .imp,
+    // .symx, .abi-*, the -O0 JIT objects) at <meta> before codegen, then detach:
+    // the process exits 0 and a forked child finishes the archive.
+    std::string pipeline_meta;
+    // --notify (ADR 0051 D5 a, under lforge): no fork; print `logosc: artifact metadata
+    // <meta>` on stdout once it is in place, then finish the archive in this process.
+    bool pipeline_notify = false;
+    // -C codegen-units=N (ADR 0051 Rn+1): beats LOGOS_EMIT_SHARDS; 0 = not given.
+    int codegen_units = 0;
 
-    std::vector<std::string> extra_search_paths;  // -I flags
+    std::vector<std::string> extra_search_paths;  // -I flags: source dirs
+    std::vector<std::string> lib_dirs;            // -L, then the stdlib dir: by-name archive lookup only
+    std::vector<std::pair<std::string, std::string>> externs;  // --extern NAME=PATH
     bool emit_mlir = false;
     bool emit_llvm = false;
     // --emit-docs: in addition to the normal module artifacts, walk the post-sema
     // decl views and write <output_path>.docwr — a Writ-SDN container of
     // documentation facts (items + impl edges) that `lforge doc` loads as a Deem
-    // EDB. Sibling of the .abi-layout sidecar; reads the `.doc()` accessors that
+    // EDB. Sibling of the .abi-layout member; reads the `.doc()` accessors that
     // sema already populates from /// //! /** */ comments (ADR 0014).
     bool emit_docs = false;
     // --emit-units: write <output_path>.units — the UnitGraph as Writ-SDN
@@ -65,8 +77,11 @@ struct EmitModuleOptions {
     // Threaded to the lowering tail so package/stdlib arithmetic honors the policy.
     bool overflow_checks = true;
 
+    // `-C rtti=off` (ADR 0060 R9): the archive's units register no type document; its vtables carry none.
+    bool rtti = true;
+
     // Backend target CPU (`-C target-cpu=`); "native" = host CPU (AVX…).
-    std::string target_cpu = "generic";
+    std::string target_cpu = "native";
 };
 
 // Build a binary module (.a archive) from a module manifest.
@@ -74,5 +89,19 @@ struct EmitModuleOptions {
 bool emit_module(const ModuleManifest& manifest,
                  const std::string& output_path,
                  const EmitModuleOptions& opts);
+
+// ADR 0046 R0c: the `.symx` symbol index, then the `.dig` record over the
+// finished archive at `path` (it covers `.symx`), as members `<stem>.symx` and
+// `<stem>.dig` (replaced, or appended); both are then checked. `--seal-archive`
+// runs it over an archive another tool assembled (lforge's `ar`).
+// `exports` are the names `.symx` holds (ADR 0049 R3 P1); without them, the armap's.
+// ADR 0049 R3 (P6). The child of a pipelined --emit-module records its result;
+// --wait-archive waits for that child (the edge that produces the archive) and
+// returns its result, printing its output.
+void pipeline_finish(bool ok);
+int wait_archive(const std::string& archive, const std::string& meta);
+
+bool seal_archive(const std::string& path, const std::string& stem,
+                  const std::vector<std::string>* exports = nullptr);
 
 } // namespace logos::compiler

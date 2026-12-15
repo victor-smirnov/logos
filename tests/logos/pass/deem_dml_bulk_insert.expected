@@ -1,0 +1,14 @@
+exit: 0
+stdout:
+ascending into empty: 2000 rows
+ascending above: 50 rows
+ascending between keys: 30 rows
+ascending over a present key: key present
+a key twice: key repeated
+out of order: 20 rows
+str values ascending: 400 rows
+str values out of order: 25 rows
+multimap ascending: 900 rows
+multimap onto present keys: 60 rows
+multimap out of order: 40 rows
+all: 3525

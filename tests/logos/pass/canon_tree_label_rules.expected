@@ -1,0 +1,26 @@
+Lbl props: ordered_tree, positional, alphabet(louds, 2), fixed_width(louds), label(tag)
+Lbl hir: form ordered_tree over sequence; implicit counts(louds); search seek(counts(louds)), rank(counts(louds)), select(counts(louds)); enc louds ssrle; part labels(tag) vector
+Lbl: tree, ordered_tree over sequence
+  col louds: u8 symbol ssrle
+  part labels: vector of tag: u32
+  measure counts(louds) = Counts (implicit): commutative group ordered
+  search seek(counts(louds)) monotone single
+  search rank(counts(louds)) monotone single
+  search select(counts(louds)) monotone single
+  cfg {"kind":"tree","encoding":"louds","label":<type:u32>}
+  lir family: ssrle_seq key_code=none
+  lir leaf: cow 4096 split=btfl slots=louds:ssrle kernel=ssrle2 cmp=none insert=generic
+  lir branch: cow 2048 split=btfl slots=counts:cnt,child:child kernel=cnt2,child
+  lir part labels: vector slots=tag:fse
+Dom props: ordered_tree, positional, alphabet(louds, 2), fixed_width(louds)
+Dom hir: form ordered_tree over sequence; implicit counts(louds); search seek(counts(louds)), rank(counts(louds)), select(counts(louds)); enc louds ssrle
+Dom: tree, ordered_tree over sequence
+  col louds: u8 symbol ssrle
+  measure counts(louds) = Counts (implicit): commutative group ordered
+  search seek(counts(louds)) monotone single
+  search rank(counts(louds)) monotone single
+  search select(counts(louds)) monotone single
+  cfg {"kind":"tree","encoding":"louds"}
+  lir family: ssrle_seq key_code=none
+  lir leaf: cow 4096 split=btfl slots=louds:ssrle kernel=ssrle2 cmp=none insert=generic
+  lir branch: cow 2048 split=btfl slots=counts:cnt,child:child kernel=cnt2,child

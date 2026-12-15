@@ -4,10 +4,10 @@ fn abs(x: i32) -> i32 {
     if x < 0 { return -x; }
     return x;
 }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let a: i32 = abs(-42);   // 42
     let b: i32 = abs(42);    // 42
     let ok: bool = a == b;
     if ok { return a; }
     return 0;
-}
+} }

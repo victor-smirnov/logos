@@ -17,7 +17,7 @@ fn describe_it<T: Describable>(x: T) -> i32 { return x.describe(); }
 // Two params same type: T inferred consistently from first arg
 fn first_of<T>(a: T, b: T) -> T { return a; }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // identity: T inferred as i32 from literal
     let a: i32 = identity(21);
 
@@ -29,4 +29,4 @@ unsafe fn main() -> i32 {
     let c: i32 = first_of(0, 1);
 
     return a + b + c;
-}
+} }

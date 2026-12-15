@@ -22,7 +22,7 @@ extern fn free(ptr: *mut u8);
     a: u8,
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // 1. type_code_of returns a non-zero value for concrete datatypes.
     let code_point: u64 = type_code_of::<Point>();
     let code_color: u64 = type_code_of::<Color>();
@@ -82,4 +82,4 @@ unsafe fn main() -> i32 {
 
     free(buf);
     return 0;  // all checks passed
-}
+} }

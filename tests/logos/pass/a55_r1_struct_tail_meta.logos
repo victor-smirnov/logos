@@ -1,0 +1,42 @@
+// ADR 0055 R1 (D2 pointee_meta): a struct tail's metadata, one law over every engine. A generic body's
+// `q.t` of `Box<S<T>>` at `T = dyn Tr` / `[i64]` (wrong metadata on main: size_of_val 0 or garbage, a
+// method on it segfaulted); a nested tail `O<T> { k, s: S<T> }` at `[i64]` (its offset was the dyn rule's)
+// and its size_of_val / align_of_val (the tail's tail was not walked); a `&self -> &U` method and a closure
+// capture of a nested tail; through a struct field and a call. stdout = the rustc twin.
+package a55_r1_struct_tail_meta;
+use logos.mem.boxed; use logos.std.fmt; use logos.lang.mem;
+trait Tr { fn get(&self) -> i64; }
+struct A { x: i64 }
+impl Tr for A { fn get(&self) -> i64 { self.x } }
+impl Drop for A { fn drop(&mut self) { println!("drop A{}", self.x); } }
+trait Look { fn look(&self) -> i64; }
+impl Look for [i64] { fn look(&self) -> i64 { self[0] + self.len() as i64 } }
+impl Look for dyn Tr { fn look(&self) -> i64 { self.get() } }
+struct S<T: ?Sized> { tag: i64, t: T }
+struct O<T: ?Sized> { k: u8, s: S<T> }
+struct H<T: ?Sized> { tag: i64, b: Box<T> }
+impl<U: ?Sized> S<U> { fn tl(&self) -> &U { &self.t } }
+fn hb<U: ?Sized>(h: &H<U>) -> &Box<U> { &h.b }
+fn mks<X: Copy>(x: X) -> Box<O<[X]>> { Box::new(O { k: 1, s: S { tag: 7, t: [x, x, x] } }) }
+fn run<T: ?Sized + Look>(q: Box<S<T>>) {
+    let r: &T = &q.t;
+    println!("run {} {} {} {}", size_of_val(r), align_of_val(r), size_of_val(&*q), r.look());
+    println!("tl {}", q.tl().look());
+}
+fn nest<T: ?Sized + Look>(q: Box<O<T>>) {
+    let h = H { tag: 0, b: q };
+    let f = || size_of_val(&hb(&h).s.t) as i64 + hb(&h).s.t.look();
+    println!("nest {} {} {} {}", size_of_val(&*h.b), align_of_val(&h.b.s.t), h.b.s.tl().look(), f());
+}
+fn main() {
+    let a: Box<S<dyn Tr>> = Box::new(S { tag: 7, t: A { x: 3 } });
+    run(a);
+    let b: Box<S<[i64]>> = Box::new(S { tag: 7, t: [4i64, 5] });
+    run(b);
+    let c: Box<O<dyn Tr>> = Box::new(O { k: 1, s: S { tag: 7, t: A { x: 9 } } });
+    nest(c);
+    nest(mks(6i64));
+    let q: Box<O<[i64]>> = Box::new(O { k: 1, s: S { tag: 7, t: [1i64, 2, 3] } });
+    let g = || q.s.t.len();
+    println!("conc {} {} {} {}", size_of_val(&*q), align_of_val(&*q), q.s.t[2], g());
+}

@@ -1,0 +1,12 @@
+// Closed squeue row int_var_receiver_method_fallback_refused (tier 3): `let x = 63; x.t()` with `impl Pt` for i32
+// and i64 was refused as an ambiguous numeric receiver. The choice waits on the variable: the call dispatches
+// through it and `{integer}: Pt` is checked at the end of the fn, where it falls back to i32 (i32's impl).
+// rustc 1.98.1 --edition 2021: exit 163.
+package int_var_receiver_method_fallback_refused;
+trait Pt { fn t(&self) -> i32; }
+impl Pt for i64 { fn t(&self) -> i32 { *self as i32 } }
+impl Pt for i32 { fn t(&self) -> i32 { *self + 100 } }
+fn main() -> i32 {
+    let x = 63;
+    return x.t();
+}

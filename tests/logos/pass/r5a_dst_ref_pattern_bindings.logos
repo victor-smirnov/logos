@@ -1,0 +1,24 @@
+// ADR 0055 R5a: a reference to a custom DST bound by a pattern in every binding mode (`ref`, `ref mut`, match
+// ergonomics through `&Option`, `Some(&x)`, an `Option<&&S<dyn Tr>>` by value). Its {data, meta} pair is one value,
+// not a `ref` layer: counted as one, `Some(x)` of `&&S<dyn Tr>` bound the payload's address. Expected = rustc 1.98.1.
+package r5a_dst_ref_pattern_bindings;
+use logos.std.fmt; use logos.mem.collections.vec; use logos.lang.rc;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+struct S<T: ?Sized> { a: i64, t: T }
+fn rdv(y: &S<dyn Tr>) -> i64 { return y.a + y.t.get(); }
+fn main() {
+    let s1 = S { a: 100, t: D { k: 6 } };
+    let v1: &S<dyn Tr> = &s1;
+    let o: Option<&S<dyn Tr>> = Some(v1);
+    match o { Some(ref x) => { println!("{}", rdv(*x)); } None => {} }
+    match &o { Some(x) => { println!("{}", rdv(*x)); } None => {} }
+    if let Some(x) = o { println!("{}", rdv(x)); }
+    let oo: Option<&&S<dyn Tr>> = Some(&v1);
+    if let Some(&x) = oo { println!("{}", rdv(x)); }
+    if let Some(x) = oo { println!("{}", rdv(*x)); }
+    let mut om: Option<&S<dyn Tr>> = None;
+    if let None = om { om = Some(v1); }
+    if let Some(ref mut x) = om { *x = v1; println!("{}", x.a); }
+}

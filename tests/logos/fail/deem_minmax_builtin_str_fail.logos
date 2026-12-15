@@ -2,6 +2,6 @@
 package test;
 use logos.std.wql.wql;
 use logos.mem.collections.vec;
-struct P { pub n: str, pub m: str }
+struct P { pub n: &'static str, pub m: str }
 pub deem q(ps: &[P]) { from ps x select min(x.n, x.m) }
 fn main() -> i32 { return 0i32; }

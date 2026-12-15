@@ -1,0 +1,12 @@
+exit: 0
+stdout:
+static 3 4
+box 5 6
+capture 40 30
+local 70
+movecap 40
+bound 70
+boundann 70
+dynfn 40
+fn 30
+dstparam 70

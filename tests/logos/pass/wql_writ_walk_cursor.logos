@@ -80,38 +80,38 @@ fn main() -> i32 {
 
     // The VALUE producer — the oracle.
     let want: Vec<WritEdgeRow> = writ_graph_edges(&doc);
-    if want.len() < 80i64 { return 91i32; }   // the document did not survive
+    if want.len() < 80 { return 91i32; }   // the document did not survive
 
     // The CURSOR producer, drained through the batch door. The batch is bound
     // inside its own block: the next pull takes `&mut w`, so the borrow the
     // batch carries must have ended — the same shape the emitted scan has.
     let mut w: WritWalk = writ_walk(&doc);
-    let mut got: Vec<WritEdgeRow> = vec_new::<WritEdgeRow>();
-    let mut batches: i64 = 0i64;
-    let mut maxb: i64 = 0i64;
+    let mut got: Vec<WritEdgeRow> = Vec::<WritEdgeRow>::new();
+    let mut batches: usize = 0;
+    let mut maxb: usize = 0;
     loop {
         let ob: Option<RowsBatch<WritEdgeRow>> = w.next_batch();
         if ob.is_some() {
             {
                 let bb: RowsBatch<WritEdgeRow> = ob.unwrap();
-                let bn: i64 = bb.len();
+                let bn: usize = bb.len();
                 if bn > maxb { maxb = bn; }
-                let mut j: i64 = 0i64;
-                while j < bn { got.push(bb[j]); j = j + 1i64; }
+                let mut j: usize = 0;
+                while j < bn { got.push(bb[j]); j = j + 1; }
             }
-            batches = batches + 1i64;
+            batches = batches + 1;
         } else { break; }
     }
 
     // THE BATCH BOUNDARY WAS CROSSED. Without this the differential could pass
     // over a cursor that never suspended — one batch, one straight walk.
-    if batches < 2i64 { return 92i32; }
+    if batches < 2 { return 92i32; }
     // And no batch exceeded the ruling.
-    if maxb > 64i64 { return 93i32; }
+    if maxb > 64 { return 93i32; }
 
     // ── the differential: row for row, column for column ────────────────────
     if got.len() != want.len() { return 1i32; }
-    let mut r: i64 = 0i64;
+    let mut r: usize = 0;
     while r < want.len() {
         let a: WritEdgeRow = want.get(r);
         let b: WritEdgeRow = got.get(r);
@@ -123,7 +123,7 @@ fn main() -> i32 {
         if a.5 != b.5 { return 7i32; }            // tag
         if a.6 != b.6 { return 8i32; }            // vi
         if !str_eq(a.7, b.7) { return 9i32; }     // vs
-        r = r + 1i64;
+        r = r + 1;
     }
 
     // ── the RE-READ story: a second walk, not a second copy ─────────────────
@@ -133,8 +133,8 @@ fn main() -> i32 {
     // over `writ_graph_edges` (S6-A measured that route: +29 materialization
     // nodes, 3 fixtures stopped compiling, reverted).
     let mut w1: WritWalk = writ_walk(&doc);
-    let mut outer: i64 = 0i64;
-    let mut inner_total: i64 = 0i64;
+    let mut outer: usize = 0;
+    let mut inner_total: usize = 0;
     loop {
         let o1: Option<RowsBatch<WritEdgeRow>> = w1.next_batch();
         if o1.is_some() {
@@ -156,12 +156,12 @@ fn main() -> i32 {
 
     // ── `Rewind` on this type: a RESTART, not a re-landing ──────────────────
     let mut w3: WritWalk = writ_walk(&doc);
-    let mut first: i64 = 0i64;
+    let mut first: usize = 0;
     let o3: Option<RowsBatch<WritEdgeRow>> = w3.next_batch();
     if o3.is_none() { return 12i32; }
     { let b3: RowsBatch<WritEdgeRow> = o3.unwrap(); first = b3.len(); }
     w3.rewind();
-    let mut again: i64 = 0i64;
+    let mut again: usize = 0;
     let o4: Option<RowsBatch<WritEdgeRow>> = w3.next_batch();
     if o4.is_none() { return 13i32; }
     { let b4: RowsBatch<WritEdgeRow> = o4.unwrap(); again = b4.len(); }

@@ -8,7 +8,7 @@
 // So both halves call THE SAME generic function, `read_again<S: Rewind>`, and
 // differ in exactly one thing: whether the argument's type implements `Rewind`.
 //
-//   ADMIT   `Buffer<i64>`  — `impl<R> Rewind for Buffer<R>` (mem/stream/buffer)
+//   ADMIT   `Buffer<i64>`  — `impl<R> Rewind for Buffer<R>` (mem/core/stream/buffer)
 //                            is the landing a `Drain` node inserts. Accepted,
 //                            AND the re-read is asserted to yield the rows
 //                            again (see below).
@@ -50,7 +50,7 @@ use logos.mem.collections.vec;
 ///
 /// Returns the number of rows seen on the SECOND pass, so the caller can tell a
 /// re-landing from a no-op that merely type-checked.
-fn read_again<S: Rewind + BatchStream<RowsBatch<i64>>>(s: &mut S) -> i64 {
+fn read_again<S>(s: &mut S) -> i64 where S: Rewind + for<'a> BatchStream<Batch<'a> = &'a [i64]> {
     // First pass: drain it.
     loop {
         let ob = s.next();
@@ -64,10 +64,10 @@ fn read_again<S: Rewind + BatchStream<RowsBatch<i64>>>(s: &mut S) -> i64 {
         if !ob.is_some() { break; }
         {
             let b: &[i64] = ob.unwrap();
-            let mut j: i64 = 0i64;
+            let mut j: usize = 0;
             while j < b.len() {
                 n = n + 1i64;
-                j = j + 1i64;
+                j = j + 1;
             }
         }
     }
@@ -86,10 +86,10 @@ fn read_again_values(b: &mut Buffer<i64>) -> i32 {
     if !ob2.is_some() { return 1i32; }
     {
         let rows: &[i64] = ob2.unwrap();
-        if rows.len() != 3i64 { return 2i32; }
-        if rows[0i64] != 11i64 { return 3i32; }
-        if rows[1i64] != 22i64 { return 4i32; }
-        if rows[2i64] != 33i64 { return 5i32; }
+        if rows.len() != 3 { return 2i32; }
+        if rows[0] != 11i64 { return 3i32; }
+        if rows[1] != 22i64 { return 4i32; }
+        if rows[2] != 33i64 { return 5i32; }
     }
     let ob3 = b.next();
     if ob3.is_some() { return 6i32; }

@@ -1,0 +1,33 @@
+# ADR 0033 I0 — census of the compiled incremental tier: every element and its fate.
+# Checked by tests/logos/incr_tier_census.py (gate logos_00_incr_tier_census): an
+# element in the tree without a row, or a row without an element, fails it.
+# Written by hand: a fate is a decision. Columns (TAB-separated):
+#   KIND  NAME  FATE  ROW  note
+# FATE: DELETE (gone at ROW) · REPLACE (its job is done by ROW's construct) ·
+#       PORT (the fixture moves to `step` at ROW) · REDERIVE (a refusal fixture
+#       re-derived at ROW: it becomes a pass, or a rule-gap refusal) ·
+#       MOVE (kept as an alternative at ROW) · KEEP (not the tier; listed so a
+#       new neighbour cannot hide among them).
+# ROW: the ADR 0033 row that discharges the fate; `-` for KEEP.
+#
+# ── GROUND: admission is the translation succeeding (D1), so every ground goes
+#    at I5; ROW names the row whose rule admits what the ground declined.
+#
+# ── DERIVED: names derived from a query fn. The handle surface is replaced by
+#    the circuit's `step` (D2); the one-shot names stay.
+DERIVED	_prepare	KEEP	-	one-shot prepared plan
+DERIVED	_run	KEEP	-	one-shot run
+DERIVED	_stream	KEEP	-	one-shot streaming door
+#
+# ── EMITTER: the tier's own functions (D10). Deleted when the row replacing
+#    them lands (I5); the recursion helpers shared with one-shot stay.
+EMITTER	emit_scc_fn	KEEP	-	one-shot SCC fixpoint; its `incr` arm (`_scc<c>_i`) went at I5
+EMITTER	incr_rowid	KEEP	-	a row as its owned field tuple: the circuit keys its input Z-sets by it (circuit.logos) — was DELETE I5, corrected when the tier went
+#
+# ── FIXTURE: every file that opens a handle. Pass fixtures move to `step` at the
+#    row that admits their shape; refusal fixtures are re-derived.
+#
+# ── GATE: gates that consume the tier.
+GATE	logos_09_plan_ground_census	KEEP	-	no count reads the tier since I5: FACTs L, M, P and the over-deletion set left with their emitter, the pins re-derived by a per-fixture A/B; the tier's 19 heads stay named only in DEADHEADS, a clause that reds a line under any of them (control: a resurrected `over-deletion set` line reds it)
+# GATE logos_09_souffle_oracle_%d — retired (I5): every logged snapshot is a circuit tick; ISNAP floors renamed CIRCUIT_FLOORS and re-derived (run 1755)
+GATEX	logos_00_agg_frag_single_site	PORT	I5	pinned fragments shared by the batch and the incremental fold emitters — PORTED: the incremental emitter is gone; the builders' callers are the batch aggregate and the grouping rel body, and the gate also reads circuit.logos (control: a copied seed literal there reds it)

@@ -6,7 +6,7 @@
 package fl_for_loop_panic;
 
 fn main() -> i32 {
-    let x: Vec<i64> = vec_new::<i64>();
+    let x: Vec<i64> = Vec::<i64>::new();
     for _ in &x { return 1i32; }
     return 0i32;
 }

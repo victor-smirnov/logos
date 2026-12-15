@@ -3,11 +3,8 @@
 //   (test_iterator_max, test_iterator_min subsets)
 //
 // Modifications:
-// - Rust's `iter.cloned().max()` / `.min()` rely on `T: Ord`.
-//   Logos's Iterator surface currently provides `.min_by(cmp)` /
-//   `.max_by(cmp)` taking an `fn(T, T) -> i32` comparator (so
-//   trait-default body doesn't transitively require std.lang.ord on
-//   every implementor's pkg). Pass an explicit i32 comparator.
+// - Rust's `iter.cloned().max()` / `.min()` → `.max_by(cmp)` / `.min_by(cmp)`
+//   with an explicit `fn(&i32, &i32) -> Ordering` comparator (Rust's shape).
 // - The `.cloned()` adapter is a no-op for primitive Item-type
 //   slice iters in Logos (which yield T by value), so it's dropped.
 // - assert_eq! family imports via logos.std.fmt + std.lang.text.
@@ -19,13 +16,12 @@ use logos.mem.string;
 use logos.lang.str;
 use logos.lang.iter;
 use logos.lang.option;
+use logos.lang.cmp;
 
 // #112: the stdlib predicate/comparator surface now BORROWS (Rust shape:
 // `filter(&T)`, `find(&T)`, `take_while(&T)`, `min_by(&T,&T)`, `partition(&T)`).
-fn cmp_i32(a: &i32, b: &i32) -> i32 {
-    if *a < *b { return -1i32; }
-    if *a > *b { return  1i32; }
-    return 0i32;
+fn cmp_i32(a: &i32, b: &i32) -> Ordering {
+    return a.cmp(b);
 }
 
 #[test]
@@ -38,13 +34,13 @@ fn test_iterator_max() {
             Option::None    => { assert_eq!(true, false); }
         }
         // Prefix [0..4] → max == 3.
-        let it_pre = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&v)), 4i64, 0i32);
+        let it_pre = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&v)), 4, 0i32);
         match it_pre.max_by(cmp_i32) {
             Option::Some(x) => { assert_eq!(x, 3i32); }
             Option::None    => { assert_eq!(true, false); }
         }
         // Empty iter → None.
-        let it_empty = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&v)), 0i64, 0i32);
+        let it_empty = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&v)), 0, 0i32);
         match it_empty.max_by(cmp_i32) {
             Option::Some(_) => { assert_eq!(true, false); }
             Option::None    => { }
@@ -62,7 +58,7 @@ fn test_iterator_min() {
             Option::None    => { assert_eq!(true, false); }
         }
         // Empty iter → None.
-        let it_empty = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&v)), 0i64, 0i32);
+        let it_empty = iter_take::<CopiedIter<SliceIter<i32>, i32>, i32>(iter_copied::<SliceIter<i32>, i32>(iter_over_slice(&v)), 0, 0i32);
         match it_empty.min_by(cmp_i32) {
             Option::Some(_) => { assert_eq!(true, false); }
             Option::None    => { }

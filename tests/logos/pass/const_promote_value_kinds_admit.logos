@@ -1,0 +1,60 @@
+// `&<constant>` of every value kind the promoted emitter builds is a `&'static` into read-only data:
+// enum values (C-like, unit and data variants, niche-packed, primitive repr, nested in aggregates, a pointer
+// sharing a 16-byte blob word), field-less structs, `()` members, and literals whose fields or payloads have
+// droppable TYPES but constant VALUES (rustc's value-based NeedsDrop). Stdout = the rustc 1.98.1 twin.
+package const_promote_value_kinds_admit;
+use logos.std.fmt;
+enum E2 { A, Pair(i64, i64), One(u8) }
+enum EC { A, B, C }
+enum W { I(i128), R(&'static i64) }
+enum X { I(i128), R(&'static i64, u64) }
+#[repr(u8)]
+enum RU { A(u16), B }
+struct P { a: Option<u8>, b: i64 }
+struct SS { a: Option<String>, b: i64 }
+struct U;
+struct UF { u: (), x: i64 }
+const O: Option<i64> = Some(3);
+const CW: W = W::R(&8);
+static SX: [X; 2] = [X::R(&1, 2), X::I(3)];
+static SN: Option<String> = None;
+fn clobber(n: i64) -> i64 { let mut a = [0i64; 64]; let mut i = 0; while i < 64 { a[i] = n * 7 + i as i64; i += 1; } return a[63] + a[5]; }
+fn rw(w: &W) -> i64 { match w { W::I(v) => *v as i64, W::R(p) => **p } }
+fn rx(x: &X) -> i64 { match x { X::I(v) => *v as i64, X::R(p, k) => **p * 10 + *k as i64 } }
+fn re2(e: &E2) -> i64 { match e { E2::A => 1, E2::Pair(a, b) => *a * 10 + *b, E2::One(u) => *u as i64 } }
+fn opt(o: &Option<i64>) -> i64 { match o { Some(v) => *v, None => -1 } }
+fn g_const() -> &'static Option<i64> { return &O; }
+fn g_none() -> &'static Option<i64> { return &None; }
+fn g_ref() -> &'static Option<&'static i64> { return &Some(&4); }
+fn g_str() -> &'static Option<&'static str> { return &Some("five5"); }
+fn g_clike() -> &'static EC { return &EC::C; }
+fn g_arr() -> &'static [E2; 3] { return &[E2::A, E2::Pair(2, 3), E2::One(4)]; }
+fn g_res() -> &'static Result<i64, bool> { return &Err(true); }
+fn g_nested() -> &'static Option<Option<i32>> { return &Some(Some(6)); }
+fn g_tuple() -> &'static (u8, Option<u16>, u8) { return &(1, Some(7), 3); }
+fn g_struct() -> &'static P { return &P { a: Some(8), b: 9 }; }
+fn g_w_const() -> &'static W { return &CW; }
+fn g_w_tuple() -> &'static (W, u8) { return &(W::R(&5), 7); }
+fn g_x() -> &'static X { return &X::R(&2, 9); }
+fn g_repr() -> &'static RU { return &RU::A(300); }
+fn g_ss() -> &'static SS { return &SS { a: None, b: 10 }; }
+fn g_u() -> &'static U { return &U; }
+fn g_uf() -> &'static UF { return &UF { u: (), x: 11 }; }
+fn g_unit_some() -> &'static Option<()> { return &Some(()); }
+fn g_f() -> &'static Option<f64> { return &Some(2.5); }
+fn g_generic<T>() -> &'static Option<T> { return &None; }
+fn main() {
+    let a = g_const(); let b = g_none(); let c = g_ref(); let d = g_str(); let e = g_clike(); let f = g_arr();
+    let g = g_res(); let h = g_nested(); let i = g_tuple(); let j = g_struct(); let k = g_w_const(); let l = g_w_tuple();
+    let m = g_x(); let n = g_repr(); let o = g_ss(); let _p = g_u(); let q = g_uf(); let r = g_unit_some(); let s = g_f();
+    let t: &Option<String> = g_generic::<String>();
+    let z = clobber(3);
+    println!("{} {} {} {}", opt(a), opt(b), match c { Some(v) => **v, None => 0 }, match d { Some(v) => v.len(), None => 0 });
+    println!("{} {} {} {}", match e { EC::A => 1, EC::B => 2, EC::C => 3 }, re2(&f[0]) + re2(&f[1]) * 100 + re2(&f[2]) * 10000,
+             match g { Ok(v) => *v, Err(b) => if *b { 21 } else { 22 } }, match h { Some(Some(v)) => *v, _ => 0 });
+    println!("{} {} {} {}", i.0 as i64 + i.2 as i64 + match &i.1 { Some(v) => *v as i64, None => 0 }, j.b + match &j.a { Some(v) => *v as i64, None => 0 },
+             rw(k), rw(&l.0) * 10 + l.1 as i64);
+    println!("{} {} {} {}", rx(m), match n { RU::A(v) => *v as i64, RU::B => 0 }, o.b + match &o.a { Some(x) => x.len() as i64, None => 0 }, q.x);
+    println!("{} {} {} {}", match r { Some(_) => 1, None => 0 }, match s { Some(v) => (*v * 2.0) as i64, None => 0 },
+             match t { Some(x) => x.len() as i64, None => 12 }, rx(&SX[0]) * 100 + rx(&SX[1]) + match &SN { Some(_) => 1, None => 0 } + (z - z));
+}

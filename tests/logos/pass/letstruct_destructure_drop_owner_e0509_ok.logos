@@ -21,11 +21,11 @@ fn go() {
     let S { f: x, k: _ } = s;
     let _y: i64 = x.n;
 }
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     go();
     printf("A destroyed (want 1): %ld\n".as_ptr(), A_DROPS);
     printf("B destroyed (want 1): %ld\n".as_ptr(), B_DROPS);
     if A_DROPS != 1i64 { return 1i32; }
     if B_DROPS != 1i64 { return 2i32; }
     return 0i32;
-}
+} }

@@ -279,11 +279,11 @@ Source: `src/compiler/mono_subst.cpp#L432-L535`
 
 ### `mono.subst.closure-substitution` — Closure substitution rewrites param/return/capture types
 
-Substituting a closure applies the type substitution to each parameter type, the return type, and each capture type, while preserving the closure id, move-ness, fn-pointer-ness, escape (heap-env) flag, capture names, per-capture mutability flags, per-capture field paths (RFC-2229), and per-capture narrow field types (also substituted).
+Substituting a closure applies the type substitution to each parameter type, the return type, each capture type and the parent's type arguments the closure type carries (so each instance of a generic parent has its own closure type), while preserving the closure id and def-path, move-ness, fn-pointer-ness, capture names, per-capture modes, per-capture places (RFC-2229), and per-capture place types (also substituted).
 
 > **Divergence:** RFC-2229 disjoint-closure-capture metadata preserved through mono
 
-Source: `src/compiler/mono_clone.cpp#L4236-L4269`
+Source: `Mono::subst_expr` (the ClosureBox arm), `Mono::subst_type` (`src/compiler/mono_subst.cpp`)
 
 ### `mono.subst.const-arg-method-specialize` — Const-argument specialization includes the method receiver
 
@@ -1097,13 +1097,13 @@ Source: `src/compiler/mono_scan.cpp#L715-L718`
 
 ### `mono.closure-call.fnptr-switch` — Closure call to a substituted fn-value becomes a fn-pointer call
 
-A ClosureCall whose callee monomorphizes to a function-value type (fn pointer / Fn-family bound resolved to a concrete fn value) is rewritten to a direct function-pointer call.
+A ClosureCall whose callee monomorphizes to a function-value type (a fn pointer, or a fn item an Fn-family bound resolved to) is rewritten to an `FnPtrCall`: through the pointer for a fn pointer, a direct call of the item for a fn item.
 
-Source: `src/compiler/mono_clone.cpp#L848-L864`
+Source: `Mono::subst_expr` (the ClosureCall arms, `src/compiler/mono_clone.cpp`)
 
 ### `mono.closure-call.struct-fn-method` — Closure call to a struct implementing Fn-family routes to its call method
 
-A ClosureCall whose callee monomorphizes to a (zoned) struct that implements an Fn/FnMut/FnOnce trait is rewritten to a method call on that struct: the receiver is prepended as the self argument, and the called method is the first of `call`, `call_mut`, `call_once` for which an impl method exists (defaulting to `call`), resolved on the concrete struct name including type-args.
+A ClosureCall whose callee monomorphizes to a (zoned) struct that implements an Fn/FnMut/FnOnce trait is rewritten to a method call on that struct: the receiver is prepended as the self argument, and the called method is probed from the call's mode (`FnOnce` → `call_once`, `FnMut` → `call_mut`, otherwise `call`), resolved on the concrete struct name including type-args.
 
 Source: `src/compiler/mono_clone.cpp#L865-L936`
 
@@ -1355,11 +1355,11 @@ When lowering a generic const's value expression, the const's type parameters ar
 
 Source: `src/compiler/sema_decl.cpp#L1564-L1572` · `src/compiler/sema_decl.cpp#L1596`
 
-### `const.def.initializer-const-evaluable` — Const/static initializer must be const-evaluable
+### `const.def.initializer-const-evaluable` — A const initializer is a const context
 
-A const/static initializer must be one of: a literal (int/bool/str/float/char/bytes/wstatic); a WritStatic literal (writ map/array/str/int/float/bool/null); a `metacall fn(...)`; a CAST/PAREN/UNARY of a const-evaluable operand; a BINOP whose both operands are const-evaluable; an array/tuple literal (deferred to a later, more specific check); a struct literal all of whose field-init values are const-evaluable (field-shorthand rejected); a VAR_REF to an already-collected module const/static or to a known free fn (fn-pointer constant); or `&X` where X is a VAR_REF to a module const or otherwise const-evaluable. Any other form (notably a bare fn call) is rejected, because it would silently inline at every read site rather than produce a compile-time constant.
+A `const` initializer is evaluated at compile time. Literals and arithmetic over them, constructors (struct / tuple / array / enum literals, tuple-struct and variant constructors), names of consts and statics, `&X`, fn items and closure literals are values. An operand that runs code (a fn, method or static call) is evaluated once, at compile time, as `metacall (operand)`: the largest operand whose value a metacall returns (a scalar, a `&str`, or a value with no pointer in its own bytes), under the borrows and constructors written around it (`&mk(7)`, `Some(&f(1))`); every read builds the value anew from the frozen bytes (a `Cell`'s `set` on a read changes a temporary; a destructor runs per read). Refused: such an operand whose value holds a pointer (`Vec::new()`), and a call in a generic const. A `static`'s initializer runs once, at startup.
 
-> **Divergence:** A2 — const-evaluable bare fn calls are not supported; the escape hatch is explicit `metacall fn(...)` (Rust would allow `const fn`).
+> **Divergence:** A2 — a plain `fn` plays `const fn`; compile-time evaluation is a metacall (Rust: `const fn` under the const evaluator). A compile-time value holding a pointer is not yet frozen (Rust: `const V: Vec<i64> = Vec::new();`).
 
 Related: `const.def.no-self-reference`
 
@@ -1383,11 +1383,11 @@ A const/static initializer may refer to and read another already-collected modul
 
 Source: `src/compiler/sema_collect.cpp#L2277-L2318`
 
-### `const.def.type-checked-initializer` — Const initializer must be compatible with the declared const type
+### `const.def.type-checked-initializer` — A const/static initializer is a coercion site
 
-For `const NAME: T = expr`, the type of `expr` must be compatible with the declared type `T`; an incompatible initializer is a compile error reported at sema. Error types on either side suppress the check.
+For `const NAME: T = expr` and `static NAME: T = expr`, `expr` is lowered with `T` as its expectation (as a `let` annotation hints it) and coerced to `T` with the `let` coercion set: unsizing (`&[T; N]` → `&[T]`, `&D` → `&dyn Tr`, `&S<D>` → `&S<dyn Tr>`), `&[]` taking its element type, tuple/array literal elements unsizing, integer widening. An initializer still incompatible after coercion is a compile error reported at sema; error types on either side suppress the check. Mono scans every const/static value, so the vtables its unsizes need are emitted.
 
-Source: `src/compiler/sema_decl.cpp#L1573-L1592`
+Source: `SemaChecker::lower_const_def`, `src/compiler/sema_decl.cpp#L1573-L1592`
 
 ### `const.def.writ-static-literal-compat` — WStaticLit initializer is compatible with a WritStatic const
 
@@ -1730,7 +1730,7 @@ Source: `src/compiler/mono_clone.cpp#L1544-L1584`
 
 ### `mono.intrinsic.has-trait-of` — has-trait-of recovers T from a reflected Type value then resolves the trait
 
-`__has_trait_of__(trait, t: Type)` recovers the concrete T from t's StructLit `uid` field (itself produced by a `__type_uid_of__` call), chasing VarRef aliases up to 8 hops via type_let_inits_ to locate the StructLit, and then performs the same impl-table recursion as __has_trait__ to yield lit_bool.
+`__has_trait_of__(trait, t: Type)` recovers the concrete T from t's producer (a `__type_value_of__::<T>()` call, or a `__typelist_head__`/`__typelist_nth__` pack element), chasing VarRef aliases up to 8 hops via type_let_inits_, and then performs the same impl-table recursion as __has_trait__ to yield lit_bool.
 
 > **Divergence:** Logos reflection extension (Type-method form).
 
@@ -1770,9 +1770,9 @@ Source: `src/compiler/mono_clone.cpp#L1146-L1184`
 
 Source: `src/compiler/mono_clone.cpp#L1438-L1449`
 
-### `mono.intrinsic.type-kind-of` — type-kind-of yields the kind discriminant of substituted T
+### `mono.intrinsic.type-kind-of` — type-kind-of: removed (ADR 0060 R6 S2)
 
-`__type_kind_of__` is replaced by lit_int equal to the LogosType::Kind discriminant of the concrete substituted first type-arg (0 if type_args is empty).
+Removed by ADR 0060 R6 S2: a `Type`'s kind is its document's key 0 (intrinsic.reflect.type-struct-shape); no lowering emits `__type_kind_of__`.
 
 > **Divergence:** Logos reflection extension.
 
@@ -1786,9 +1786,9 @@ Each predicate yields lit_bool computed from the Kind of the concrete substitute
 
 Source: `src/compiler/mono_clone.cpp#L1482-L1529`
 
-### `mono.intrinsic.type-name-of` — type-name-of yields the canonical type string of T
+### `mono.intrinsic.type-name-of` — type-name-of: removed (ADR 0060 R6 S2)
 
-`__type_name_of__` is replaced by lit_str equal to the canonical `type_str(T)` of the concrete substituted first type-arg (empty string if type_args is empty).
+Removed by ADR 0060 R6 S2: a `Type`'s name is its document's key 2 (intrinsic.reflect.type-struct-shape); no lowering emits `__type_name_of__`.
 
 > **Divergence:** Logos reflection extension.
 
@@ -1796,7 +1796,7 @@ Source: `src/compiler/mono_clone.cpp#L1450-L1457`
 
 ### `mono.intrinsic.type-uid-of` — type-uid-of yields the two 64-bit halves of the nominal type UID
 
-`__type_uid_of__` is replaced by lit_int equal to the low 64 bits of the nominal TypeUID = type_hash_64bit(type_hash_23(type_id_canon(T))) for concrete substituted T (0 if type_args is empty or T is null); the uid `->` T mapping is recorded (uid_to_type_) for later reification (e.g. quote_ty!). `__type_uid_hi_of__` yields the high 64 bits, type_hash_hi64(type_hash_23(type_id_canon(T))), computed from the same canonical-name hash input so the two halves agree.
+`__type_uid_of__` is replaced by lit_int equal to the low 64 bits of the nominal TypeUID = type_hash_64bit(type_hash_23(type_id_canon(T))) for concrete substituted T (0 if type_args is empty or T is null). `__type_uid_hi_of__` yields the high 64 bits, type_hash_hi64(type_hash_23(type_id_canon(T))), computed from the same canonical-name hash input so the two halves agree.
 
 > **Divergence:** Logos reflection extension.
 
@@ -1826,9 +1826,9 @@ Source: `src/compiler/mono_clone.cpp#L1755-L1762` · `src/compiler/mono_clone.cp
 
 ## `reflect_of` (`mono.reflect-of`)
 
-### `mono.reflect-of.zoned-request` — reflect_of on a non-generic zoned struct registers a reflect request
+### `mono.reflect-of.zoned-request` — reflect_of substitutes its type argument
 
-When reflect_of(T) monomorphizes to a ZonedStruct with no type arguments, the struct's fully-qualified name (pkg::name) is recorded as a reflect request for the emitted program.
+reflect_of(T) monomorphizes by substituting T; mlir-gen builds the substituted type's document (ADR 0060 R6 S3: there are no reflect requests).
 
 Source: `src/compiler/mono_clone.cpp#L988-L1001`
 

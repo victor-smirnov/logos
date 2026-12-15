@@ -1,0 +1,66 @@
+// ADR 0048 R9.3: a source impl emitted through quote_item! carrying a column-pair op
+// `op entry.(key, ts) eq = #f exact;`, an aggregate `agg entry.key count = #g exact;` and a keyless
+// one `agg entry count = #h exact;` (R9.3b).
+// Under -g the emitted impl is RENDERED and reparsed, so the renderer must print the pair
+// as `(key, ts)` and a keyless agg with no `.<col>`; the gendir variant (logos_09_gendir_quote_item_rel_op_pair) holds the
+// round trip to AST equality. The run is the oracle for the plain compile.
+package main;
+
+use logos.std.compiler.metaprog;
+use logos.mem.collections.vec;
+
+pub struct Steps { pub n: i64 }
+pub trait StepSource { rel entry(key: i64, ts: i64); fn width(&self) -> i64; }
+pub fn steps_rows(s: &Steps) -> Vec<(i64, i64)> {
+    let mut out: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
+    let mut i: i64 = 0i64;
+    while i < s.n { out.push((i % 3i64, i)); i = i + 1i64; }
+    return out;
+}
+pub fn steps_at(s: &Steps, k: i64, t: i64) -> Vec<(i64, i64)> {
+    let mut out: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
+    if t >= 0i64 && t < s.n && t % 3i64 == k { out.push((k, t)); }
+    return out;
+}
+pub fn steps_all(s: &Steps, lo: i64, hi: i64) -> u64 {
+    let mut c: u64 = 0u64;
+    let mut i: i64 = 0i64;
+    while i < s.n { if i >= lo && i <= hi { c = c + 1u64; } i = i + 1i64; }
+    return c;
+}
+pub fn steps_count(s: &Steps, k: i64, lo: i64, hi: i64) -> u64 {
+    let mut c: u64 = 0u64;
+    let mut i: i64 = 0i64;
+    while i < s.n { if i % 3i64 == k && i >= lo && i <= hi { c = c + 1u64; } i = i + 1i64; }
+    return c;
+}
+
+#[metaprog_handler("src_inject")]
+fn src_inject_hook(target_offset: u32) -> () {
+    let f: Ident = Ident::new("steps_at");
+    let g: Ident = Ident::new("steps_count");
+    let h: Ident = Ident::new("steps_all");
+    let blob: QuoteItemBlob = quote_item! {
+        impl StepSource for Steps {
+            rel entry = steps_rows;
+            op entry.(key, ts) eq = #f exact;
+            agg entry.key count = #g exact;
+            agg entry count = #h exact;
+            fn width(&self) -> i64 { return self.n; }
+        }
+    };
+    unsafe { logos_emit_item_blob_subst(&blob); }
+    return;
+}
+
+#[src_inject]
+struct Marker {}
+
+fn main() -> i32 {
+    let s: Steps = Steps { n: 9i64 };
+    if steps_at(&s, 1i64, 4i64).len() != 1 { return 1i32; }
+    if steps_count(&s, 1i64, 2i64, 7i64) != 2u64 { return 2i32; }
+    if s.width() != 9i64 { return 3i32; }
+    if steps_all(&s, 2i64, 7i64) != 6u64 { return 4i32; }
+    return 0i32;
+}

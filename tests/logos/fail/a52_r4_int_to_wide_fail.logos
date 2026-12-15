@@ -1,0 +1,5 @@
+// ADR 0052 R4: an address does not cast to a pointer to a `dyn`-tail struct (rustc 1.98.1: E0606, "is wide").
+package a52_r4_int_to_wide_fail;
+trait Tr { fn get(&self) -> i64; }
+struct S<T: ?Sized> { k: i64, t: T }
+fn main() { let p = 0 as *mut S<dyn Tr>; }

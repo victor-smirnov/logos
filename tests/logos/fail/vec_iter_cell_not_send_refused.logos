@@ -1,0 +1,11 @@
+// Rust's `slice::Iter<'_, T>` is Send only at `T: Sync`; `Cell<i64>` is not Sync.
+// rustc 1.98.1 --edition 2021: E0277 "`Cell<i64>` cannot be shared between threads safely".
+package vec_iter_cell_not_send_refused;
+use logos.lang.cell;
+use logos.mem.collections.vec;
+fn need_send<T: Send>(_t: &T) {}
+fn main() -> i32 {
+    let v = vec![Cell::new(1i64)];
+    need_send(&v.iter());
+    return 0;
+}

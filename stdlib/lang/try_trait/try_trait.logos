@@ -77,3 +77,24 @@ impl<T> Try for Option<T> {
 impl<T> FromResidual<Option<Infallible>> for Option<T> {
     fn from_residual(_residual: Option<Infallible>) -> Option<T> { return Option::None; }
 }
+
+// Rust's `impl Try for ControlFlow<B, C>`: `Continue` carries on, `Break` short-circuits.
+impl<B, C> Try for ControlFlow<B, C> {
+    type Output = C;
+    type Residual = ControlFlow<B, Infallible>;
+    fn from_output(output: C) -> ControlFlow<B, C> { return ControlFlow::Continue(output); }
+    fn branch(self) -> ControlFlow<ControlFlow<B, Infallible>, C> {
+        match self {
+            ControlFlow::Continue(c) => { return ControlFlow::Continue(c); }
+            ControlFlow::Break(b)    => { return ControlFlow::Break(ControlFlow::Break(b)); }
+        }
+    }
+}
+
+impl<B, C> FromResidual<ControlFlow<B, Infallible>> for ControlFlow<B, C> {
+    fn from_residual(residual: ControlFlow<B, Infallible>) -> ControlFlow<B, C> {
+        match residual {
+            ControlFlow::Break(b) => { return ControlFlow::Break(b); }
+        }
+    }
+}

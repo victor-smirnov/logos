@@ -11,7 +11,7 @@ use logos.mem.string;
 struct F { s: String }
 
 impl F {
-    fn eat(self: Self) -> i64 { return self.s.len(); }
+    fn eat(self: Self) -> usize { return self.s.len(); }
 }
 
 fn main() -> i32 {

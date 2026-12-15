@@ -14,8 +14,8 @@ fn main() -> i32 {
     let mut n: i64 = 0i64;
     let p: *mut i64 = &mut n;
     {
-        let b: Box<dyn Tr> = box_new(D { v: 1i64, c: p }) as Box<dyn Tr>;
-        let b: Box<dyn Tr> = box_new(D { v: 2i64, c: p }) as Box<dyn Tr>;
+        let b: Box<dyn Tr> = Box::new(D { v: 1i64, c: p }) as Box<dyn Tr>;
+        let b: Box<dyn Tr> = Box::new(D { v: 2i64, c: p }) as Box<dyn Tr>;
         if b.val() != 2i64 { return 9i32; }
     }
     if rd(p) != 21i64 { return 1i32; }

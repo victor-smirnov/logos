@@ -3,16 +3,16 @@
 // Modifications: isize->i64; assert!->if-return sentinels; &self->self:&Self.
 //   while-let draining a Stack::pop -> Option<i64>.
 package v02;
-struct Stack { data: [i64; 5], top: i64 }
+struct Stack { data: [i64; 5], top: usize }
 impl Stack {
     fn pop(self: &mut Self) -> Option<i64> {
-        if self.top <= 0i64 { return Option::None; }
-        self.top = self.top - 1i64;
+        if self.top <= 0 { return Option::None; }
+        self.top = self.top - 1;
         return Option::Some(self.data[self.top]);
     }
 }
 fn main() -> i32 {
-    let mut s: Stack = Stack { data: [10i64,20i64,30i64,0i64,0i64], top: 3i64 };
+    let mut s: Stack = Stack { data: [10i64,20i64,30i64,0i64,0i64], top: 3 };
     let mut sum: i64 = 0i64;
     while let Option::Some(v) = s.pop() { sum = sum + v; }
     if sum != 60i64 { return 1i32; }

@@ -175,7 +175,7 @@ def judge(path):
             c["prelude_n0"] += 1
         if ln.startswith("    let __defer_n1: i64 ="):
             c["prelude_n1"] += 1
-        if "let __defer_n0: i64 = (__rel_hot_sl).len();" in ln:
+        if "let __defer_n0: i64 = (((__rel_hot_sl).len() as i64));" in ln:
             c["rel_read"] += 1
         if ln == ("    let __defer_ix: i64 = __pl.order_pick(__defer_n0, "
                   "__defer_n1, __defer_n2, __defer_n3);"):

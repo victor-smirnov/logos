@@ -1,0 +1,6 @@
+// `h::<T>(&t)` at `h<T>(t: T)`: a `&T` at the caller's `T` (rustc E0308). It reached mlir_gen unchecked.
+package generic_call_arg_at_rigid_tparam_fail;
+use logos.std.fmt;
+fn h<T>(t: T) -> i64 { 1 }
+fn go<T>(t: T) -> i64 { h::<T>(&t) }
+fn main() { println!("{}", go(5)); }

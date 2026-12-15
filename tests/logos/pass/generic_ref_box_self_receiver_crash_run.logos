@@ -1,0 +1,11 @@
+// Closed squeue generic_ref_box_self_receiver_crash_run by ADR 0057 R1: a bound's method whose receiver is a
+// declared type over `Self` (`self: &Box<Self>`) applies at the step that is that type with `Self` = `T`, and the
+// call is `<T as Tr>::m(r)`; the receiver was autoderef'd past the `Box` before. rustc 1.98.1: `5`, `drop 5`, exit 0.
+package generic_ref_box_self_receiver_crash_run;
+use logos.mem.boxed; use logos.std.fmt;
+struct S { n: i64 }
+impl Drop for S { fn drop(&mut self) { println!("drop {}", self.n); } }
+trait Tr { fn m(self: &Box<Self>) -> i64; }
+impl Tr for S { fn m(self: &Box<Self>) -> i64 { self.n } }
+fn via<T: Tr>(r: &Box<T>) -> i64 { r.m() }
+fn main() { let b = Box::new(S { n: 5 }); println!("{}", via(&b)); }

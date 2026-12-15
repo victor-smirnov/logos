@@ -84,14 +84,14 @@ impl PdtCol {
     /// Row `i` of the window (0-based WITHIN the window, not within the leaf).
     pub fn at(self: &PdtCol, i: u64) -> u64 {
         assert(i < self.len, "PdtCol::at: row past the batch window");
-        unsafe { return *self.base.add(i as u32); }
+        unsafe { return *self.base.add(i as usize); }
     }
 
     /// The whole window as a slice — the resolve-once payoff spelled as the
     /// row-major batch's own surface, so a consumer that already has an `&[u64]`
     /// loop (ADR §1's degenerate case) needs no second spelling.
     pub fn cells(self: &PdtCol) -> &[u64] {
-        unsafe { return slice_from_raw::<u64>(self.base, self.len as i64); }
+        unsafe { return slice_from_raw::<u64>(self.base, self.len as usize); }
     }
 }
 
@@ -128,19 +128,19 @@ impl PdtColVar {
     /// Byte length of row `i` of the window.
     pub fn len_at(self: &PdtColVar, i: u64) -> u64 {
         assert(i < self.len, "PdtColVar::len_at: row past the batch window");
-        let r: u32 = (self.lo + i) as u32;
-        unsafe { return (*self.offs.add(r + 1u32) as u64) - (*self.offs.add(r) as u64); }
+        let r: usize = (self.lo + i) as usize;
+        unsafe { return (*self.offs.add(r + 1) as u64) - (*self.offs.add(r) as u64); }
     }
 
     /// Row `i` of the window as a byte span — the C++ `Span(data + offs[row],
     /// offs[row+1] - offs[row])` (vle_tools.hpp:126), off the CACHED bases.
     pub fn at(self: &PdtColVar, i: u64) -> &[u8] {
         assert(i < self.len, "PdtColVar::at: row past the batch window");
-        let r: u32 = (self.lo + i) as u32;
+        let r: usize = (self.lo + i) as usize;
         unsafe {
             let a: u64 = *self.offs.add(r) as u64;
-            let b: u64 = *self.offs.add(r + 1u32) as u64;
-            return slice_from_raw::<u8>(self.pay.byte_add(a as i64), (b - a) as i64);
+            let b: u64 = *self.offs.add(r + 1) as u64;
+            return slice_from_raw::<u8>(self.pay.byte_add(a as usize), (b - a) as usize);
         }
     }
 }
@@ -171,7 +171,7 @@ impl PdtColVar {
 #[borrow_carrying]
 pub struct ColsBatch {
     /// The leaf's column slot, resolved ONCE from `(allocator, slot)`.
-    buf: PdtBuf,
+    buf: PdtBuf<'static>,   // detached: the batch is #[borrow_carrying] to the leaf it reads
     /// Which slot it was resolved from — kept so a column constructor can CHECK
     /// its `&NodeView` witness (see `pdt_col`) instead of trusting it.
     slot: u32,
@@ -228,13 +228,13 @@ pub fn cols_batch_at(nv: &NodeView, slot: u32, lo: u64, hi: u64) -> ColsBatch {
     let b: PdtBuf = nv.col(slot).as_buf();
     assert(lo <= hi, "cols_batch_at: inverted window");
     assert(hi <= b.size(), "cols_batch_at: window past the leaf's live rows");
-    return ColsBatch { buf: b, slot: slot, lo: lo, hi: hi };
+    return ColsBatch { buf: unsafe { b.detach() }, slot: slot, lo: lo, hi: hi };
 }
 
 /// The batch over the WHOLE leaf slot — the unbounded scan's first window.
 pub fn cols_batch(nv: &NodeView, slot: u32) -> ColsBatch {
     let b: PdtBuf = nv.col(slot).as_buf();
-    return ColsBatch { buf: b, slot: slot, lo: 0u64, hi: b.size() };
+    return ColsBatch { buf: unsafe { b.detach() }, slot: slot, lo: 0u64, hi: b.size() };
 }
 
 impl ColsBatch {

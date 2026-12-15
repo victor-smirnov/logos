@@ -39,10 +39,11 @@ rm -rf "$work"; mkdir -p "$work"
 # wql.peg %imports el.peg, and the embed emits a stack-local ElParser — so both
 # generated translation units are needed.
 echo "== generating the C++ WQL + EL parsers =="
-for g in wql el; do
-    "$peg_cpp" "$grammars/$g.peg" --out-dir "$work" >/dev/null 2>&1 \
-        || { echo "peg_gen_cpp failed on $g.peg"; exit 1; }
-done
+# One invocation, as src/compiler/CMakeLists.txt does it: el.peg lives with the
+# Writ grammars, and the importer's run emits both units.
+"$peg_cpp" "$grammars/wql.peg" --import-dir "$repo/stdlib/mem/core/writ/grammars" \
+    --out-dir "$work" >/dev/null 2>&1 \
+    || { echo "peg_gen_cpp failed on wql.peg"; exit 1; }
 
 echo "== building C++ harness =="
 core="$(find "$build" -name 'liblogos_core*.a' | head -1)"
@@ -63,7 +64,7 @@ echo "== building Logos harness =="
 extra_uring=""
 [ -f "$libd/liblstdlib_uring.a" ] && extra_uring="$libd/liblstdlib_uring.a"
 "$cxx" -Wl,--gc-sections "$work/wql_sdump.o" -Wl,--start-group \
-    "$libd/liblogos-lang.a" "$libd/liblogos-mem.a" "$libd/liblogos-lcm.a" "$libd/liblogos-std.a" \
+    "$libd/liblogos-lang.a" "$libd/liblogos-mem-core.a" "$libd/liblogos-mem-bt.a" "$libd/liblogos-mem-wql.a" "$libd/liblogos-lcm-rt.a" "$libd/liblogos-lcm-canon.a" "$libd/liblogos-std.a" \
     "$libd/liblstdlib_rt.a" "$libd/liblstdlib_fibers.a" $extra_uring \
     -Wl,--end-group -Wl,--allow-multiple-definition -lpthread -lm \
     -o "$work/logos_wql" 2>&1 | grep -iE 'undefined|error' && { echo "link failed"; exit 1; }

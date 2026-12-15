@@ -1,0 +1,1 @@
+refuses error[E0507]: cannot move out of index of `Vec<&mut dyn Tr>`

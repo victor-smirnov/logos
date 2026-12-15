@@ -1,0 +1,6 @@
+stdout:
+f64 pairs=144 disagree=0
+f32 pairs=100 disagree=0
+-1 vs 1: -1
+-0 vs 0: 0
+nan vs inf: 1

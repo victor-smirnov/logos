@@ -53,9 +53,9 @@ impl PairS {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let p: PairS = build_pair();
     let s: i32 = p.sum();
     let r: i32 = read_a(p);
     return s + r;
-}
+} }

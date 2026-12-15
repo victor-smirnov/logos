@@ -1,4 +1,4 @@
-package r70b;
+package r70b; use logos.lang.ops;
 use logos.std.fmt;
 
 struct Grid { cells: Vec<i32> }

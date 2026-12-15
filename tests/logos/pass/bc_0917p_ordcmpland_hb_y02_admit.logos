@@ -12,8 +12,8 @@ fn mk(a: *const i64) -> *const i64 {
 }
 fn main() -> i32 {
     let arr: [i64; 4] = [1i64, 2i64, 3i64, 4i64];
-    let lo: *const i64 = &arr[0u64] as *const i64;
-    let hi: *const i64 = &arr[3u64] as *const i64;
+    let lo: *const i64 = &arr[0] as *const i64;
+    let hi: *const i64 = &arr[3] as *const i64;
     let h1: H = H { p: lo };
     let h2: H = H { p: hi };
     let f_field: bool = h1.p < h2.p;
@@ -21,7 +21,7 @@ fn main() -> i32 {
     let t2: (*const i64, i64) = (hi, 1i64);
     let f_tuple: bool = t1.0 < t2.0;
     let pa: [*const i64; 2] = [lo, hi];
-    let f_arr: bool = pa[0u64] < pa[1u64];
+    let f_arr: bool = pa[0] < pa[1];
     let f_param: bool = cmp_param(lo, hi);
     let f_ret: bool = mk(lo) < mk(hi);
     unsafe { printf("field=%d tuple=%d arr=%d param=%d ret=%d\n".as_ptr(),

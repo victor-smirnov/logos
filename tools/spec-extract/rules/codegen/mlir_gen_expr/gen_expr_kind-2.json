@@ -5,16 +5,6 @@
   "source_hash": "c17acac9b45de367",
   "rules": [
     {
-      "id": "coerce.cast.int-null-to-trait-object",
-      "domain": "coerce",
-      "title": "Integer (null) cast to trait object yields zeroed fat pair",
-      "statement": "`E as T` where T is a trait object (`*mut dyn`/`&dyn`) and E has an integer type (IntLit/i32/u32/i64/u64/isize/usize) produces a 16-byte {data,vtable} fat pair with both halves null. This makes null-handle sentinels (`0 as *mut dyn`) and `… as *mut u64 == 0` null checks behave under the uniform-fat dyn model.",
-      "evidence": [
-        "src/compiler/mlir_gen_expr.cpp#L3236-L3253"
-      ],
-      "divergence": "Logos uniform-fat model: `*mut dyn`/`&dyn` are both 16-byte {data,vtable}; integer-to-dyn null cast is a Logos extension for null sentinels (no Rust analog)."
-    },
-    {
       "id": "coerce.cast.supertrait-upcast",
       "domain": "coerce",
       "title": "Supertrait upcast preserves data, swaps to super vtable",
@@ -49,7 +39,7 @@
       "id": "coerce.unsize.struct-dyn-tail-to-dstref",
       "domain": "coerce",
       "title": "Pointer to struct with concrete tail unsizes to DstRef with dyn tail",
-      "statement": "`*mut/*const/& ConcreteStruct<…, Sized>` cast to a DstRef whose tail type-arg is a trait object (`*mut Inner<dyn Tr>`) builds a {data,vtable} fat pair: data = the source thin pointer to the whole struct; vtable = the concrete tail type's vtable for the tail trait (the tail binding is the source instance's last type-arg). This is CoerceUnsized for a struct with an unsized (`dyn`) tail field.",
+      "statement": "`&`/`&mut`/`*const`/`*mut`/`Box` of `ConcreteStruct<…, Sized>` cast or coerced to the same form of the struct whose tail type-arg is a trait object (`&S<dyn Tr>`, `*mut Inner<dyn Tr>`) builds a {data,vtable} fat pair: data = the source pointer to the whole struct; vtable = the concrete type's vtable for the trait, taken from the type argument the unsize changes, at any position and through a nested struct tail (`unsize_changed_arg`). The coercion applies at every coercion site (argument, annotated `let`, return, field, enum-variant constructor, const/static initializer) and in `as`, as Rust's CoerceUnsized for a struct with an unsized (`dyn`) tail field.",
       "evidence": [
         "src/compiler/mlir_gen_expr.cpp#L3417-L3455"
       ]
@@ -67,8 +57,8 @@
     {
       "id": "coerce.unsize.smart-ptr-to-box-dyn",
       "domain": "coerce",
-      "title": "Box/Rc/Arc<T> unsizes to owning dyn fat pair",
-      "statement": "`Box<T>`/`Rc<T>`/`Arc<T>` (T concrete) cast to a dyn smart pointer builds a value fat pair {data,vtable}: for Box, data = field 0 (the heap pointer); for Rc/Arc, data = field0 + round_up(8, align(T)) (skipping the 2×i32 RcInner strong/weak header). vtable[0..2] = drop/size/align; drop is kind-specific (Box→free; Rc/Arc→dec strong + free RcInner). A dyn-payload smart pointer is already a handle and is not re-wrapped.",
+      "title": "`Box<T>` unsizes to an owning dyn fat pair; `Rc`/`Arc` unsize as structs",
+      "statement": "`Box<T>` (T sized) cast or coerced to `Box<dyn Trait>` builds the owning fat pair {data, vtable}: data = the heap pointer, vtable[0..2] = drop/size/align; dropping it calls drop_in_place, then frees. `Rc<T>` / `Arc<T>` / `Weak<T>` are structs, not owning trait objects: they unsize by `coerce.unsize.struct-coerce-unsized`, their `inner: *mut RcInner<T>` becoming the `{block, vtable}` pointer to `RcInner<dyn Trait>`; the counters stay in the block header (`layout.rc.inner-struct-layout`). A dyn-payload smart pointer is already a handle and is not re-wrapped.",
       "evidence": [
         "src/compiler/mlir_gen_expr.cpp#L3502-L3552"
       ]
@@ -77,9 +67,9 @@
       "id": "coerce.cast.fat-to-thin-pointer",
       "domain": "coerce",
       "title": "Fat pointer to thin/void pointer extracts data half",
-      "statement": "A fat value cast to a thin pointer extracts field 0 (the data half): (a) `*mut/*const dyn` (Ptr<TraitObject>) → `*mut/*const ()` (void only); (b) any bare dyn/closure VALUE or `&dyn`/`&mut dyn` → void or any non-fat thin pointer; (c) `*const/*mut [T]` (Slice) → any non-fat thin pointer; (d) a non-self-describing DstRef → thin pointer; (e) a fat zone-mut `&mut T` → `*mut/*const T`. Runs before the identity check since both sides are MLIR pointer type.",
+      "statement": "A fat value cast to a thin pointer extracts field 0 (the data half): (a) `*mut/*const dyn` (`Ptr<TraitObject>`) → `*mut/*const ()` (void only); (b) any bare dyn VALUE or `&dyn`/`&mut dyn` → void or any non-fat thin pointer; (c) `*const/*mut [T]` (Slice) → any non-fat thin pointer; (d) a non-self-describing DstRef → thin pointer; (e) a fat zone-mut `&mut T` → `*mut/*const T`. Runs before the identity check since both sides are MLIR pointer type.",
       "evidence": [
-        "src/compiler/mlir_gen_expr.cpp#L3554-L3652"
+        "src/compiler/mlir_gen_expr.cpp (gen_expr_kind ECastView)"
       ]
     },
     {

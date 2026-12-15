@@ -16,11 +16,11 @@ struct S {}
 struct X {}
 
 trait Foo<T> {
-    fn dummy(self: &X) -> i32 { return 0i32; }
+    fn dummy(&self) -> i32 { return 0i32; }
 }
 
 trait Bar<A> {
-    fn method<B>(self: &i32) -> i32;
+    fn method<B>(&self) -> i32;
 }
 
 impl Foo<S> for X {}

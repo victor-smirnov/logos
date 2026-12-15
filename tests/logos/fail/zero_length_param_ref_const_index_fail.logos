@@ -1,0 +1,5 @@
+// unconditional_panic over a zero-length array behind a `&[i64; 0]` parameter: the type's 0 is the length
+// (squeue zero_length_array_const_index_admitted's battery). rustc 1.98.1 --edition 2021: error.
+package zero_length_param_ref_const_index_fail;
+fn f(a: &[i64; 0]) -> i64 { return a[0]; }
+fn main() -> i32 { let a: [i64; 0] = []; return f(&a) as i32; }

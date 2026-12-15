@@ -1,0 +1,1 @@
+schema literal 'Point': missing field(s) `y`, `label` (E0063)

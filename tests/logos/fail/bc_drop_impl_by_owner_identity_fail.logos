@@ -1,0 +1,16 @@
+// Refusal twin of pass/bc_drop_impl_by_owner_identity: the user's `String`
+// HAS a Drop impl here, so dropping `g` at the end of `main` uses the borrow of
+// `short` (rustc E0597). The identity-keyed has-`Drop` question must still say yes.
+package bc_drop_impl_by_owner_identity_fail;
+use logos.mem.string;
+struct String<'a> { r: &'a i64 }
+impl<'a> Drop for String<'a> { fn drop(&mut self) {} }
+fn main() -> i32 {
+    let g: String;
+    {
+        let short: i64 = 2;
+        g = String { r: &short };
+    }
+    let h: logos.mem.string.String = logos.mem.string.String::from("x");
+    return h.len() as i32 + 6;
+}

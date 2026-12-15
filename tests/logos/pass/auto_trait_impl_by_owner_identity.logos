@@ -1,0 +1,17 @@
+// Auto trait and generic-enum method by the owner's identity: `unsafe impl<T: Send> Send for W<T>` answers at W<P> by its Self pattern; rustc 1.98.1 exits 43.
+package auto_trait_impl_by_owner_identity;
+struct P { p: *const i32, }
+unsafe impl Send for P {}
+struct W<T> { t: T, }
+unsafe impl<T: Send> Send for W<T> {}
+enum E<T> { A(T), B }
+impl<T> E<T> { fn is_a(self: &Self) -> bool { match self { E::A(_) => true, E::B => false } } }
+fn need<T: Send>(t: T) -> T { t }
+fn main() -> i32 {
+    let x: i32 = 5;
+    let p = need(P { p: &x as *const i32 });
+    let w = need(W { t: P { p: p.p } });
+    let e: E<i32> = E::A(1);
+    let f: E<i32> = E::B;
+    return 40 + if e.is_a() { 1 } else { 0 } + if f.is_a() { 10 } else { 0 } + if w.t.p == p.p { 2 } else { 0 };
+}

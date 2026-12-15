@@ -1,0 +1,28 @@
+// Admit twin of raw_thin_to_dyn_*_fail: a thin raw pointer whose pointee implements the trait
+// unsizes to a raw trait object by `as`, at a `let`, at an argument, through a bounded type
+// parameter, and from `*mut` to `*const`; each object dispatches to its own impl.
+package raw_thin_to_dyn_unsize_admit;
+trait Tr { fn get(&self) -> i64; }
+struct A { n: i64 }
+struct B { m: i64 }
+impl Tr for A { fn get(&self) -> i64 { return self.n; } }
+impl Tr for B { fn get(&self) -> i64 { return self.m * 10; } }
+impl Tr for u8 { fn get(&self) -> i64 { return *self as i64 + 100; } }
+fn take(q: *const dyn Tr) -> i64 { return unsafe { (*q).get() }; }
+fn gen<T: Tr + 'static>(p: *const T) -> *const dyn Tr { return p as *const dyn Tr; }
+fn main() -> i32 {
+    let a = A { n: 3 };
+    let mut b = B { m: 4 };
+    let c = 5u8;
+    let pa = &a as *const A;
+    let qa = pa as *const dyn Tr;
+    if unsafe { (*qa).get() } != 3 { return 11; }
+    let pb = &mut b as *mut B;
+    let qb: *mut dyn Tr = pb;
+    if unsafe { (*qb).get() } != 40 { return 12; }
+    if take(&c as *const u8) != 105 { return 13; }
+    if unsafe { (*gen(pa)).get() } != 3 { return 14; }
+    let qc: *const dyn Tr = pb;
+    if unsafe { (*qc).get() } != 40 { return 15; }
+    return 0;
+}

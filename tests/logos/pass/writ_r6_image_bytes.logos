@@ -1,0 +1,67 @@
+// ADR 0062 R6: a document image back into containers, as Writ/C++ WritCtr. 
+// writ_from_bytes copies the image into a container that owns it and keeps growing;
+// writ_over_bytes reads it in place, borrowed; seal stops allocation (is_sealed)
+// and unseal admits it again. A malformed length or alignment is None, not a read.
+package writ_r6_image_bytes; use logos.lang.ops;
+use logos.std.fmt;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.array;
+use logos.lang.writ.wmap;
+use logos.lang.writ.wstring;
+use logos.lang.writ.objdata;
+use logos.lang.writ.compactify;
+use logos.mem.writ.stringify;
+use logos.lang.rc;
+use logos.lang.result;
+use logos.lang.slice;
+use logos.mem.string;
+use logos.lang.str;
+
+fn main() -> i32 {
+    let rc: Rc<Writ> = writ_rc(8192);
+    let h: &Writ = rc.deref();
+    let m: &mut WMap<WString, WAny> = h.map(8i64);
+    m.set("name", "ada"); m.set("n", 3i64);
+    let a: &mut WArray<WAny> = h.array(4i64);
+    a.push(1i64); a.push("two");
+    m.set("list", &*a);
+    let img: WritImage = match wimage_write(WAny::from(&*m)) {
+        Result::Ok(i) => i,
+        Result::Err(_) => { return 1; }
+    };
+    let bytes: &[u8] = unsafe { slice_from_raw(img.as_ptr(), img.len() as usize) };
+
+    // A copy the container owns: the image's text, then growth past the image.
+    let d: Writ = match unsafe { writ_from_bytes(bytes) } {
+        Option::Some(w) => w,
+        Option::None => { return 2; }
+    };
+    println!("from_bytes {}", stringify(d.root()).as_str());
+    println!("owned {} not the image {}", d.owns(d.root().resolve()), d.root().resolve() != img.as_ptr());
+    let dl: WAny = d.root().as_map().get("list");
+    let s: WAny = WAny::from(d.wstring("grown"));
+    println!("grows {}", d.owns(s.resolve()));
+
+    // In place, borrowed: the root is inside the image's bytes.
+    match unsafe { writ_over_bytes(bytes) } {
+        Option::Some(v) => {
+            println!("over_bytes {} len {}", stringify(v.root()).as_str(), v.len());
+            let off: i64 = (v.root().resolve() as i64) - (img.as_ptr() as i64);
+            println!("in place {}", off >= 0i64 && off < img.len());
+        }
+        Option::None => { return 3; }
+    }
+    let short: &[u8] = unsafe { slice_from_raw(img.as_ptr(), 12) };
+    println!("ragged from {} over {}", unsafe { writ_from_bytes(short) }.is_none(), unsafe { writ_over_bytes(short) }.is_none());
+    let skew: &[u8] = unsafe { slice_from_raw(img.as_ptr().byte_add(4), 8) };
+    println!("unaligned over {}", unsafe { writ_over_bytes(skew) }.is_none());
+
+    // Seal: no allocation; reads stay legal; unseal admits allocation again.
+    d.seal();
+    println!("sealed {} reads {}", d.is_sealed(), stringify(dl).as_str());
+    d.unseal();
+    let s2: WAny = WAny::from(d.wstring("again"));
+    println!("unsealed {} {}", d.is_sealed(), d.owns(s2.resolve()));
+    return 0;
+}

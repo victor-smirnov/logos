@@ -3,7 +3,7 @@ package expr_diag_4_writ_typed_array_elem_types;
 
 use logos.lang.writ.wstatic;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let _x: WritStatic = @<I128>[1, 2, 3];
     return 0i32;
-}
+} }

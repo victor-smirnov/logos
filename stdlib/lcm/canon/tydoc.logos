@@ -1,0 +1,126 @@
+// logos.lcm.canon.tydoc — Canon's questions about a column's TYPE, asked of its
+// document (ADR 0060 D4), never of its spelling. A column type is a type
+// document (`<type:T>`, logos.lang.writ.type_doc) or a parameter marker
+// {"param": i}. Structure comes from `kind` / `elems`; a type Canon knows by
+// name (`String`, `DView`, a codec) is recognised by its uid against a static
+// document of that type. Logos design (ADR 0060), no precedent elsewhere.
+package logos.lcm.canon.tydoc;
+
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+use logos.lang.writ.array;
+use logos.lang.writ.wstring;
+use logos.lang.writ.type_doc;
+use logos.lang.writ.static_view;
+use logos.lang.writ.wstatic;
+use logos.std.compiler.metaprog;      // TYPE_KIND_*
+use logos.lang.writ.dview;            // DView
+use logos.lang.writ.objdata;          // WritObjectData
+use logos.lang.num.float;             // F64Data, F32Data
+use logos.mem.bt.keycodec;            // OrdU64, OrdRow
+use logos.mem.string;                 // String
+
+/// The uid of a type Canon knows by name: `String`, `DView`, `WritObjectData`,
+/// `F64Data`, `F32Data`, `OrdU64`, `OrdRow`.
+pub fn known_uid(k: &str) -> u128 {
+    let d: WritStatic = @{ "String": <type:logos.mem.string.String>, "DView": <type:logos.lang.writ.dview.DView>,
+                         "WritObjectData": <type:logos.lang.writ.objdata.WritObjectData>,
+                         "F64Data": <type:logos.lang.num.float.F64Data>, "F32Data": <type:logos.lang.num.float.F32Data>,
+                         "OrdU64": <type:logos.mem.bt.keycodec.OrdU64>, "OrdRow": <type:logos.mem.bt.keycodec.OrdRow> };
+    let v: WView2 = unsafe { wview2_from_ptr(d.as_ptr()) };
+    return TypeDoc::of(v.map_get(v.root(), k)).uid();
+}
+
+/// `t` is a type document (not a parameter marker, not absent).
+pub fn td_doc(t: WAny) -> bool { return t.is_tinymap(); }
+/// `t`'s kind; a parameter marker is TYPE_KIND_PARAM.
+pub fn td_kind(t: WAny) -> u32 { return if td_doc(t) { TypeDoc::of(t).kind() } else { TYPE_KIND_PARAM }; }
+/// `t` is the type Canon knows as `k` (see known_uid).
+pub fn td_is(t: WAny, k: &str) -> bool { return td_doc(t) && TypeDoc::of(t).uid() == known_uid(k); }
+/// `t` is the type `<type:..>` document `u` is, by uid.
+pub fn td_same(t: WAny, u: WAny) -> bool { return td_doc(t) && td_doc(u) && TypeDoc::of(t).uid() == TypeDoc::of(u).uid(); }
+
+pub fn td_unit(t: WAny) -> bool {
+    let k: u32 = td_kind(t);
+    return k == TYPE_KIND_VOID || (k == TYPE_KIND_TUPLE && TypeDoc::of(t).elem_count() == 0u64);
+}
+pub fn td_str(t: WAny) -> bool { return td_kind(t) == TYPE_KIND_STR; }
+
+/// A fixed-width scalar (ADR 0048 R4); a type parameter counts, it is
+/// monomorphized later.
+pub fn td_fixed_width(t: WAny) -> bool {
+    let k: u32 = td_kind(t);
+    return k == TYPE_KIND_PARAM || td_integer(t) || k == TYPE_KIND_BOOL || k == TYPE_KIND_F32
+        || k == TYPE_KIND_F64 || k == TYPE_KIND_CHAR;
+}
+/// A signed integer (ADR 0048 R11.2: its statistic key flips the sign bit).
+pub fn td_signed_int(t: WAny) -> bool {
+    let k: u32 = td_kind(t);
+    return k == TYPE_KIND_I8 || k == TYPE_KIND_I16 || k == TYPE_KIND_I32 || k == TYPE_KIND_I64 || k == TYPE_KIND_ISIZE;
+}
+/// An integer, signed or not (ADR 0048 R11.2: a statistic column).
+pub fn td_integer(t: WAny) -> bool {
+    let k: u32 = td_kind(t);
+    return td_signed_int(t) || k == TYPE_KIND_U8 || k == TYPE_KIND_U16 || k == TYPE_KIND_U32 || k == TYPE_KIND_U64
+        || k == TYPE_KIND_USIZE;
+}
+
+/// A tuple's arity; -1 for anything else, the unit included (ADR 0048 R7).
+pub fn td_tuple_arity(t: WAny) -> i64 {
+    if td_kind(t) != TYPE_KIND_TUPLE { return -1i64; }
+    let n: u64 = TypeDoc::of(t).elem_count();
+    return if n == 0u64 { -1i64 } else { n as i64 };
+}
+/// Element `i`'s document (a tuple's component, an array's element, a pointee).
+pub fn td_elem(t: WAny, i: i64) -> WAny { return TypeDoc::of(t).elem(i as u64).v; }
+
+/// A struct or enum (ADR 0048 R22) that is not `String` or `DView` (DView
+/// orders under the Writ order, R5b, not through `RowKey`).
+pub fn td_named(t: WAny) -> bool {
+    let k: u32 = td_kind(t);
+    return (k == TYPE_KIND_STRUCT || k == TYPE_KIND_ENUM) && !td_is(t, "String") && !td_is(t, "DView");
+}
+/// 64 or 32 for `F64Data` / `F32Data` (ADR 0048 R23c), else 0.
+pub fn td_data_float(t: WAny) -> i32 {
+    if td_is(t, "F64Data") { return 64; }
+    if td_is(t, "F32Data") { return 32; }
+    return 0;
+}
+
+/// `t` holds `str` anywhere (an unsized component, as in a key `(str, i64)`).
+pub fn td_has_str(t: WAny) -> bool { return td_has_kind(t, TYPE_KIND_STR, TYPE_KIND_STR); }
+/// `t` holds f32 or f64 anywhere: such a type has no total order.
+pub fn td_has_float(t: WAny) -> bool { return td_has_kind(t, TYPE_KIND_F32, TYPE_KIND_F64); }
+
+fn td_has_kind(t: WAny, a: u32, b: u32) -> bool {
+    if !td_doc(t) { return false; }
+    let d: TypeDoc = TypeDoc::of(t);
+    if d.kind() == a || d.kind() == b { return true; }
+    let mut i: u64 = 0u64;
+    while i < d.elem_count() { if td_has_kind(d.elem(i).v, a, b) { return true; } i = i + 1u64; }
+    i = 0u64;
+    while i < d.arg_count() { if td_has_kind(d.arg(i).v, a, b) { return true; } i = i + 1u64; }
+    return false;
+}
+
+/// `t` is one of the documents in `rk` (an array; ADR 0048 R22's `RowKey` types).
+pub fn td_listed(rk: WAny, t: WAny) -> bool {
+    if !rk.is_array() { return false; }
+    let a: &WArray<WAny> = rk.as_array();
+    let mut i: i64 = 0i64;
+    while i < a.len() { if td_same(a.get(i), t) { return true; } i = i + 1i64; }
+    return false;
+}
+
+/// Canon sees an order for every component of `t` (R7): an integer, `bool`,
+/// `char`, `str`/`String`, a float (refused as a key by `float_key`, not here),
+/// a user type listed in `rk` (R22), or a tuple of these.
+pub fn td_key_ordered(t: WAny, rk: WAny) -> bool {
+    if td_fixed_width(t) || td_str(t) || td_is(t, "String") { return true; }
+    if td_named(t) { return td_listed(rk, t); }
+    let n: i64 = td_tuple_arity(t);
+    if n < 1i64 { return false; }
+    let mut i: i64 = 0i64;
+    while i < n { if !td_key_ordered(td_elem(t, i), rk) { return false; } i = i + 1i64; }
+    return true;
+}

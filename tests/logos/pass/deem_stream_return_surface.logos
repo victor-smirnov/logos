@@ -43,7 +43,7 @@
 //
 // ── THE PIPELINE (§12's composition half) ──────────────────────────────────
 //
-// `sum_stream` is a GENERIC consumer bound by `BatchStream<RowsBatch<i64>>`,
+// `sum_stream` is a GENERIC consumer bound by `for<'a> BatchStream<Batch<'a> = &'a [i64]>`,
 // which is the composition spelling measured to work (`s5r/p5_compose`, rc 0);
 // parameter-position `impl Trait` is refused, so a generic bound is the door.
 // It shares no code with the emitter and does not know which query it drained —
@@ -85,23 +85,23 @@ pub deem q_empty(rows: &[Row]) {
 
 // ── the independent consumer: a full drain, counting packets ────────────────
 // Returns (packets, ticks, sum, count). Knows nothing about Deem.
-fn drain_count<S: BatchStream<RowsBatch<i64>>>(s: &mut S) -> (i64, i64, i64, i64) {
+fn drain_count<S>(s: &mut S) -> (i64, i64, i64, i64) where S: for<'a> BatchStream<Batch<'a> = &'a [i64]> {
     let mut packets: i64 = 0i64;
     let mut ticks:   i64 = 0i64;
     let mut sum:     i64 = 0i64;
     let mut cnt:     i64 = 0i64;
     loop {
-        let o: Option<RowsBatch<i64>> = (*s).next();
+        let o: Option<&[i64]> = (*s).next();
         ticks = ticks + 1i64;
         if o.is_some() {
             packets = packets + 1i64;
             let b: RowsBatch<i64> = o.unwrap();
-            let n: i64 = b.len();
-            let mut i: i64 = 0i64;
+            let n: usize = b.len();
+            let mut i: usize = 0;
             while i < n {
                 sum = sum + b[i];
                 cnt = cnt + 1i64;
-                i = i + 1i64;
+                i = i + 1;
             }
         } else {
             break;
@@ -111,7 +111,7 @@ fn drain_count<S: BatchStream<RowsBatch<i64>>>(s: &mut S) -> (i64, i64, i64, i64
 }
 
 fn main() -> i32 {
-    let mut rows: Vec<Row> = vec_new::<Row>();
+    let mut rows: Vec<Row> = Vec::<Row>::new();
     rows.push(Row { a: 1i64, b: 10i64 });
     rows.push(Row { a: 2i64, b: 20i64 });
     rows.push(Row { a: 0i64, b: 99i64 });   // fails the predicate
@@ -147,10 +147,10 @@ fn main() -> i32 {
     // ── 4. THE Vec SURFACE STILL EXISTS AND AGREES ─────────────────────────
     let v1: Vec<i64> = match q_all(rows.as_slice())
     { Result::Ok(v) => { v } Result::Err(_e) => { return 11i32; } };
-    if v1.len() != 3i64 { return 12i32; }
-    if v1.get(0i64) != 10i64 { return 13i32; }
-    if v1.get(1i64) != 20i64 { return 14i32; }
-    if v1.get(2i64) != 30i64 { return 15i32; }
+    if v1.len() != 3 { return 12i32; }
+    if v1.get(0) != 10i64 { return 13i32; }
+    if v1.get(1) != 20i64 { return 14i32; }
+    if v1.get(2) != 30i64 { return 15i32; }
 
     // Row-for-row against the STREAM's own delivery, re-drained from a fresh
     // stream over the same source. Two surfaces, one answer.
@@ -160,16 +160,16 @@ fn main() -> i32 {
     if !o3.is_some() { return 17i32; }
     let b3: RowsBatch<i64> = o3.unwrap();
     if b3.len() != v1.len() { return 18i32; }
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < b3.len() {
         if b3[i] != v1.get(i) { return 19i32; }
-        i = i + 1i64;
+        i = i + 1;
     }
 
     // ── 5. THE EMPTY Vec SURFACE, for the same pairing on the empty arm ────
     let v2: Vec<i64> = match q_empty(rows.as_slice())
     { Result::Ok(v) => { v } Result::Err(_e) => { return 20i32; } };
-    if v2.len() != 0i64 { return 21i32; }
+    if v2.len() != 0 { return 21i32; }
 
     return 0i32;
 }

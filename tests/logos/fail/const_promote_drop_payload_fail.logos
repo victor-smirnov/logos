@@ -1,0 +1,7 @@
+// `&Some(SD { x: 2 })` with `SD: Drop` is a temporary: the payload's VALUE needs a drop (rustc's value-based
+// NeedsDrop; `&None::<SD>` is promoted). rustc 1.98.1: E0515.
+package const_promote_drop_payload_fail;
+struct SD { x: i64 }
+impl Drop for SD { fn drop(&mut self) { } }
+fn g() -> &'static Option<SD> { return &Some(SD { x: 2 }); }
+fn main() { let _r = g(); }

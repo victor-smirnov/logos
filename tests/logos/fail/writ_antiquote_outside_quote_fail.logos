@@ -1,0 +1,12 @@
+// ADR 0059 R2: `#v` in a Writ literal is an antiquote of a quote. Outside
+// quote_item! / quote_expr! nothing substitutes it, so it is refused.
+package writ_antiquote_outside_quote_fail;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.wstatic;
+
+pub struct Foo<const CFG: WritStatic> { pub x: i32, }
+
+fn main() -> i32 { unsafe {
+    let v: u32 = 1u32;
+    return type_of::<Foo<@{"k": #v}>>().uid() as i32;
+} }

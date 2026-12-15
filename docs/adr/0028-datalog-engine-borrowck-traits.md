@@ -1,11 +1,12 @@
 # ADR 0028. A Datalog engine inside logosc: borrow checking and trait resolution as rules
 
-Status: PARTIALLY IMPLEMENTED (checked 2026-10-11). Accepted as direction by
+Status: IMPLEMENTED, with named residue (checked). Accepted as direction by
 Victor + Claude PAIR on 2026-09-18. The Datalog borrow checker over BIR is the
-DEFAULT since 70f16045f (2026-09-21); `LOGOS_DL_BC=0` restores the old checker
-as a bisect escape hatch (`dl_bc_live` in `src/compiler/borrow_bir.inc`). A
-function BIR cannot lower (`BirVerdict::unsupported`) still falls back to the
-old checker (the `dl_bc_live()` branch in `src/compiler/borrow_check.cpp`).
+ONLY checker since S7: a function BIR cannot lower
+(`BirVerdict::unsupported`) is an internal compiler error. The census that
+brought the fallback to the old checker from 152 corpus functions to 0 is
+PROBES.md `bc_fallback_census` (88b7c892c); `LOGOS_DL_BC=0` and the shadow
+mode (`LOGOS_DL_SHADOW`) are gone with the fallback.
 Landed: S1, the engine in `src/compiler/dl/` (e6289b69a, 2026-09-18); S2, S4
 and S5 in shadow mode (68cd32023, 2026-09-18), then extractor fixes (474684d7a
 and the #423 series); S6, live behind `LOGOS_DL_BC=1` (16b73602e, 2026-09-21);
@@ -16,10 +17,11 @@ relations (93e064602, 2026-09-19); the embedded rules are `polonius.dl` and
 `logos_bc.dl`. Superseded: S2/S3 trait rules. `traits.dl`, `trait_rules.cpp`
 and `trait_engine.{hpp,cpp}` were deleted by ADR 0030 S9 row 4 (076a7ca4f,
 2026-10-05), and trait resolution is ADR 0030's C-OBL solver, not this engine.
-Open: S7 deletions (`VarState` and `release_dead_borrows` in
-`borrow_check.cpp`, `RegionInferer::find_conflicts` in `region_infer.cpp` are
-still in the tree, and the old checker still runs as the fallback above);
-O1-O5 below were not re-checked. The original D1-D3 are taken, with the D3
+S7 deletions landed: the old checker (`BorrowChecker`, `VarState`,
+`release_dead_borrows`, ~14.5k lines of `borrow_check.cpp`) and
+`region_infer.cpp` are deleted; `borrow_check.cpp` keeps the type sets, the
+callee index and the flow summaries the BIR checker reads. Open: O5 (a
+recorded divergence); O1-O4 closed or answered. The original D1-D3 are taken, with the D3
 departure above. Tracking: #419, slices S1-S7 are sub-issues #420-#426; all
 eight are still OPEN on GitHub, including the slices that landed. Scope: a small bottom-up Datalog engine in C++ inside
 logosc; trait resolution and borrow checking re-expressed as rule sets over
@@ -248,24 +250,46 @@ lands with the shadow diff that licenses it.
 | S4 | L-IR linearisation + fact extractor; `LOGOS_DL_DUMP` | facts of c26, t26, `v.push(v.len())` read by hand; Soufflé runs them |
 | S5 | Polonius rules (loans + init); shadow mode | whole-corpus verdict diff, classified |
 | S6 | switch; diagnostics from provenance | ledgers move exactly as predicted |
-| S7 | deletions (list above) | each with its diff |
+| S7 | deletions (list above) | LANDED: licensed by the fallback census at 0 (88b7c892c) and the full corpus, not a shadow diff — the old checker answered no function any more |
 
 ## Open
 
-O1. Performance. Naive Polonius is quadratic in the worst case. Measure S5 on
+O1. CLOSED: the location-insensitive pre-pass runs first
+(dl/rules/logos_bc_pre.dl = polonius_base + polonius_ins + logos_bc_rules); the
+precise program (logos_bc.dl) runs only when it finds a potential loan or
+subset error. Over the corpus 98% of functions (88,531 of 90,214) and 98.5% of
+the subset rows skip the precise analysis, no function with an error has an
+empty pre-pass, and the worst fixture (deem_eqrel_e2e) compiles in 3.9 s
+instead of 6.0 (peak 532 MB instead of 827), no function over 200 ms. The
+measurement that led there:
+MEASURED: over all 8507 pass fixtures (LOGOS_BC_SLOW=200)
+11 functions take over 200 ms, all Deem/WQL-generated; the worst is
+deem_eqrel_e2e's `__wql_names_scc1` at 3.0 s (1567 origins, SUBSET 1.6M facts,
+3.8M derived), then deem_incr_static_retract_e2e `assertions` 1.7 s (171k
+points) and wql_ontology_showcase_e2e's scc functions ~1.0-1.2 s. The cost
+follows the dense SUBSET relation — Polonius's quadratic case — so the
+location-insensitive pre-pass is the lever if it is ever pulled; nothing else
+is near it. The record follows. Performance. Naive Polonius is quadratic in the worst case. Measure S5 on
 the largest function in the corpus before choosing between the naive rules and
 Polonius's location-insensitive pre-pass.
 
-O2. Where the linearisation lives: an extractor-private form (this ADR's
+O2. ANSWERED by the tree: BIR stayed the extractor-private form; codegen
+does not read it. The record follows. Where the linearisation lives: an extractor-private form (this ADR's
 choice) or a real MIR stage in the pipeline that codegen also uses. Decided
 after S4 shows what it costs.
 
-O3. Generic templates. The pre-mono pass checks generic bodies in
+O3. ANSWERED with S7: the pre-mono pass runs the full BIR
+analysis over generic bodies — the exclusivity-only mode was the old
+checker's and went with it. The record follows. Generic templates. The pre-mono pass checks generic bodies in
 exclusivity-only mode today. Placeholders (`universal_region`,
 `known_placeholder_subset`) are Polonius's answer for named lifetimes; whether
 TypeVar bodies get the full analysis is decided at S5.
 
-O4. E0106 is not enforced. A signature with several input lifetimes, no
+O4. CLOSED: E0106 is enforced for every elided output region,
+`&[T]` nested in the result included (the AST scan missed SLICE_TYPE), and a
+custom DST's `&self` counts as one (a DstRef was neither `&self` nor an input
+lifetime); WQL's generators no longer produce such signatures (the full
+corpus is clean under the rule). The record follows. E0106 is not enforced. A signature with several input lifetimes, no
 `&self`, and an elided lifetime in the result (`fn f(p: &Plan, g: &Writ) ->
 Vec<&[u8]>`) is an error in Rust and accepted by Logos; WQL generates such
 signatures. Until sema refuses them and the generators name the lifetime,

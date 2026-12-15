@@ -3,13 +3,13 @@ fn main() -> i32 {
     let mut v: Vec<i64> = Vec::new();
     v.push(1i64);
     v.push(2i64);
-    let c: bool = v.len() > 1i64;
-    let e: &i64 = &v[1u64];
+    let c: bool = v.len() > 1;
+    let e: &i64 = &v[1];
     if c {
         let x: i64 = *e;
         v.push(x);
     }
-    return (v.len() - 3i64) as i32;
+    return (v.len() - 3) as i32;
 }
 // SOUNDNESS QUEUE row vec_push_ifarm_after_loan_last_use_refused (tier 3).
 // Legal Rust: `e` is dead after `let x = *e`, before `v.push(x)` (NLL). TODAY refused: "cannot borrow 'v' as

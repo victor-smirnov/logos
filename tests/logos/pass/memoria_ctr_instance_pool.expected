@@ -1,0 +1,2 @@
+one wrapper: one instance per container, the document read once, reset by a write and dropped by a removal; a fork caches its own
+two wrappers of one snapshot: two pools; a clone of a wrapper: the same pool

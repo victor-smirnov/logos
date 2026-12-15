@@ -1,7 +1,7 @@
 // rustc borrowck/borrowck-overloaded-index-move-index.rs — upstream E0505
 // imported batch B167 @ da5114692c9ebe46b869488c5f34f92eb10b98c1 (rust 1.100.0)
 // shelf: pin
-package borrowck_overloaded_index_move_index;
+package borrowck_overloaded_index_move_index; use logos.lang.ops;
 struct Foo { x: i64, y: i64 }
 impl Index<String> for Foo {
     type Output = i64;

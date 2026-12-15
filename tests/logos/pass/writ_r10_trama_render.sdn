@@ -1,0 +1,10 @@
+{
+  "orders": {
+    "receipt1": {"o": {"store": "acme", "items": [{"name": "Bolt", "qty": 4, "price": 0.25}, {"name": "Washer", "qty": 12, "price": 0.1},
+                                                  {"name": "Nut", "qty": 8, "price": 1.5}], "total": 120, "vip": true, "note": "fragile"}},
+    "receipt2": {"o": {"store": "Bob's", "items": [{"name": "A", "qty": 1, "price": 10.0}, {"name": "B", "qty": 0, "price": 2.75},
+                                                   {"name": "C", "qty": 3, "price": 0.3}], "total": 60, "vip": false, "note": ""}}
+  },
+  "n": {"a": 7, "b": 2, "big": 4611686018427387904, "zero": 0, "f": 0.1, "g": 0.2, "tags": [1, 2, 3, 5]},
+  "w": {"s": "hello", "t": "World", "empty": "", "num": "41", "bad": "4x"}
+}

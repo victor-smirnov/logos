@@ -1,0 +1,1 @@
+this returns `bool`, but an earlier return produced `i64`

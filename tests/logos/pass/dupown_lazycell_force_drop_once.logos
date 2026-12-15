@@ -1,3 +1,6 @@
+// (squeue cell_types_not_debug_refused): OnceCell is Rust's `UnsafeCell<Option<T>>` and LazyCell
+// Rust's `Uninit(F) | Init(T) | Poisoned` — an unset cell holds NO seed, so the seed's `DROP n=0` lines and
+// their k counts are gone; every value still dies exactly once. The history below describes the seeded design.
 // `LazyCell::force` — the inherited half of #119, fixed with ZERO `LazyCell`
 // edits and pinned here so that stays true.
 //
@@ -22,27 +25,27 @@ use logos.mem.collections.vec;
 struct Inner { pub n: i64, pub v: Vec<i64> }
 impl Drop for Inner { fn drop(self: &mut Inner) { println!("DROP n={}", self.n); } }
 impl Default for Inner {
-    fn default() -> Inner { let mut v: Vec<i64> = vec_new::<i64>(); v.push(0i64); return Inner { n: 0i64, v: v }; }
+    fn default() -> Inner { let mut v: Vec<i64> = Vec::<i64>::new(); v.push(0i64); return Inner { n: 0i64, v: v }; }
 }
-fn mk(n: i64) -> Inner { let mut v: Vec<i64> = vec_new::<i64>(); v.push(n); return Inner { n: n, v: v }; }
+fn mk(n: i64) -> Inner { let mut v: Vec<i64> = Vec::<i64>::new(); v.push(n); return Inner { n: n, v: v }; }
 
 fn mk9()  -> Inner { println!("mk9 ran");  return mk(9i64); }
 fn mk11() -> Inner { println!("mk11 ran"); return mk(11i64); }
 fn mk13() -> Inner { println!("mk13 ran"); return mk(13i64); }
 
-// 5 values constructed below (3 seeds + 9 + 11); 5 destructor lines pinned.
+// 2 values constructed below (9 + 11); 2 destructor lines pinned.
 fn main() -> i32 {
-    println!("-- A force twice: init runs once, seed dies once, value dies once. k=2");
+    println!("-- A force twice: init runs once, the value dies once. k=1");
     {
-        let l: LazyCell<Inner> = lazy_cell_new::<Inner>(mk9);
-        println!("v1={}", l.force().n);
-        println!("v2={}", l.force().n);
+        let l: LazyCell<Inner> = LazyCell::new(mk9);
+        println!("v1={}", LazyCell::force(&l).n);
+        println!("v2={}", LazyCell::force(&l).n);
     }
-    println!("-- B two lazy cells, one forced one not: three values, three deaths. k=3");
+    println!("-- B two lazy cells, one forced one not: one value, one death. k=1");
     {
-        let a: LazyCell<Inner> = lazy_cell_new::<Inner>(mk11);
-        let b: LazyCell<Inner> = lazy_cell_new::<Inner>(mk13);
-        println!("a={}", a.force().n);
+        let a: LazyCell<Inner> = LazyCell::new(mk11);
+        let b: LazyCell<Inner> = LazyCell::new(mk13);
+        println!("a={}", LazyCell::force(&a).n);
         println!("b left unforced");
     }
     println!("-- end");

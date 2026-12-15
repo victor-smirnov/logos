@@ -1,0 +1,8 @@
+// ADR 0058 R1 D2: the defining item's own recursive call does not constrain the alias.
+// rustc 1.98.1 --edition 2021, RUSTC_BOOTSTRAP=1, `#![feature(type_alias_impl_trait)]`: "item does not constrain `It::{opaque#0}`".
+package tait_recursive_use_does_not_constrain_refused;
+use logos.std.fmt;
+type It = impl Debug;
+#[define_opaque(It)]
+fn mk() -> It { mk() }
+fn main() { println!("{:?}", 1); }

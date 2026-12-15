@@ -5,7 +5,7 @@
 //
 // The hand-written recursive-descent EL PARSER that used to live here is RETIRED
 // (ADR 0012 peg-frontend Phase 4). EL parsing is now done by the peg_gen_logos-
-// GENERATED parser `logos.std.wql.el_parser::parse_expr`, which produces the same
+// GENERATED parser `logos.mem.writ.el_parser::parse_expr`, which produces the same
 // self-describing SExpr/RExpr IR (Option B: every leaf carries its textual NAME
 // as a `str` schema field — `SField.name`, `SParam.name`, `SVar.name`,
 // `SCall.fn_name`, `RScan.src_name`). Value-TYPES (str/bool/int) are supplied
@@ -15,12 +15,18 @@
 package logos.std.wql.el;
 
 use logos.lang.str;
+use logos.std.compiler.metaprog;   // type_decl_kind, TYPE_DECL_*
 use logos.mem.string;   // String — wql_upper/wql_lower/wql_f64_to_str results
 use logos.mem.collections.vec;   // ElTypes.tns
 use logos.lang.option;  // Option — checked_* return type (el_add/…/el_neg)
 use logos.lang.result;  // Result — the error-returning el_* arithmetic
 use logos.lang.cmp;     // i64 checked_add/sub/mul/div/rem/neg
 use logos.lang.arith;   // wrapping_* — the 128-bit towers detect overflow on the wrapped result
+use logos.mem.collections.zset;   // Delta — StoredCircuit
+use logos.lang.num.float;  // f64_data_key / f64_canon_bits / f64_from_bits — the canonical f64 sum
+// el_str_unescape / el_hex_digit: the EL literal core lives in Writ (ADR 0062
+// R7e-2b-2, Writ path search decodes `a["k"]` keys with it); re-exported here.
+pub use logos.mem.writ.el_lit.{el_str_unescape, el_hex_digit};
 
 // ── Operator ids (CEL canon; stable across backends) ──────────────────────
 // SBin op ids.
@@ -107,8 +113,8 @@ pub fn OP_NEG() -> i32 { return 2i32; }   // unary -
 // never asked". Strict → lax is a compatible relaxation later; lax → strict
 // breaks every caller that learned to ignore the silence.
 /// ⚠ THE `|__edb|` BOUND IS **NOT** A VARIANT HERE, AND THE REASON IS WHERE THE
-/// FAULT COMES FROM. P3c's rel-backed handle checks that its accumulated input
-/// stays distinct (`<q>_epoch`, rexpr_walk.logos) — a bound a CALLER CANNOT
+/// FAULT CAME FROM. P3c's rel-backed handle checked that its accumulated input
+/// stayed distinct (`<q>_epoch`, deleted at ADR 0033 I5) — a bound a CALLER CANNOT
 /// PROVOKE, only a broken emitter can, which is the same class as the recursive
 /// aggregate's convergence guard and it takes the same answer: `panic` with a
 /// diagnostic, not a value in this enum. It was written as a sixth variant
@@ -118,7 +124,64 @@ pub fn OP_NEG() -> i32 { return 2i32; }   // unary -
 /// `deem_incr_diff_harness`, `deem_incr_join_e2e`,
 /// `deem_incr_static_retract_e2e`), i.e. it charged every CALLER a new arm for a
 /// condition no caller can cause. This enum is the caller's error surface.
-pub enum ElError { Overflow, DivByZero, Underflow, RetractAbsent, SrcUnknown, Parse }
+pub enum ElError { Overflow, DivByZero, Underflow, RetractAbsent, SrcUnknown, Parse, Index }
+
+/// An SIndex reached a Deem plan stage: check.logos refuses indexing in a Deem
+/// plan at its position, so this is an internal error, loud (never a default).
+pub fn el_sindex_ice() {
+    logos.lang.panic::panic("ICE: SIndex past typecheck — check.logos refuses indexing in a Deem plan (ADR 0062 R7e-2)");
+}
+
+/// THE `order` DECLARATION'S PREMISE, CHECKED (ADR 0025 4b). A sort elided on
+/// a source's ordered column (`order <rel> = <c>;`, or a family's key) trusts
+/// the source: a source that lies gives an unsorted answer, never UB — Rust's
+/// `Ord` contract. Under `cfg!(debug_assertions)` the emitted scan calls this
+/// once per row, before the `where`; a key out of the declared direction panics,
+/// as Rust's sort does on a detected `Ord` violation. Incomparable keys (NaN)
+/// pass: the declaration is about order, not totality.
+pub fn el_order_step<K: PartialOrd>(prev: &mut Option<K>, k: K, desc: bool) {
+    let mut bad: bool = false;
+    match &*prev {
+        Option::Some(p) => { bad = if desc { k > *p } else { k < *p }; }
+        Option::None => { }
+    }
+    if bad { logos.lang.panic::panic("deem: an ordered source delivered a row out of its declared order (the elided `order by` would be wrong)"); }
+    *prev = Option::Some(k);
+}
+
+/// `base[i]` over a collection of `len` elements: the checked position (Rust
+/// indexing, with the panic a returned `Index`). A negative or past-the-end `i`
+/// is `Index`.
+pub fn el_index(len: usize, i: i64) -> Result<usize, ElError> {
+    if i < 0i64 || (i as u64) >= (len as u64) { return Result::Err(ElError::Index); }
+    return Result::Ok(i as usize);
+}
+
+/// `base[i]` as emitted: the base is evaluated ONCE (Rust's order), borrowed as
+/// a slice, and the element borrowed out of it; a temporary base lives to the
+/// end of the enclosing expression, as in Rust.
+pub fn el_at<'a, T>(xs: &'a [T], i: i64) -> Result<&'a T, ElError> {
+    let k: usize = el_index(xs.len(), i)?;
+    return Result::Ok(&xs[k]);
+}
+
+/// A circuit whose state is a function of its sources' integrals (ADR 0039
+/// M8, D9). A workspace keeps those integrals and the output's as one Z-set of
+/// tagged rows: the tag (a u32) is the source's index, or the source count for
+/// the output; the row follows (logos.mem.collections.rowkey). The translator
+/// implements it for a circuit whose rows all have a row codec.
+pub trait StoredCircuit {
+    type Tick;
+    type Out;
+    /// One tick (the circuit's `step`).
+    fn tick(self: &mut Self, d: &Self::Tick) -> Result<Delta<Self::Out>, ElError>;
+    /// The tick's input deltas and its output delta as tagged rows, sorted and
+    /// coalesced.
+    fn tick_rows(d: &Self::Tick, out: &Delta<Self::Out>) -> Vec<(Vec<u8>, i64)>;
+    /// Steps the stored integrals once into this new circuit: false when its
+    /// output differs from the stored output integral.
+    fn replay(self: &mut Self, rows: &Vec<(Vec<u8>, i64)>) -> Result<bool, ElError>;
+}
 
 // i64 checked arithmetic returning ElError. `checked_add/sub/mul/div/rem/neg`
 // (Option<i64>) already exist in logos.lang.cmp.ord. The generated static
@@ -220,6 +283,92 @@ pub fn el_mulqu(a: u128, b: u128) -> Result<u128, ElError> {
     let r: u128 = wrapping_mul::<u128>(a, b);
     if r / a != b { return Result::Err(ElError::Overflow); }
     return Result::Ok(r);
+}
+// ── `sum` / `avg` RESULTS THAT DO NOT DEPEND ON ROW ORDER (ADR 0033 I5) ─────
+//
+// User. An f64 `sum` (and the sum under an f64 `avg`) adds a group's
+// values in CANONICAL order, ascending `f64_data_key`, from +0.0, in the one-shot
+// query and in the circuit alike: the answer is a function of the group's
+// multiset, so a plan's join order, a batch split or a Z-set's hash order cannot
+// change a bit of it. Values with one key add alike (the zeros never move a sum
+// that starts at +0.0, every NaN gives NaN), and the result is canonical
+// (`f64_canon_bits`). An `avg` over an INTEGER column is exact: an i128 / u128
+// running sum and the count, rounded to f64 once (`el_avg_q`), as PostgreSQL's
+// `avg(int)`.
+
+/// Settles a one-shot group frame's f64 `sum` cells: `vals` holds (group index,
+/// value) pairs in row order; each group's cell becomes its canonical-order sum.
+pub fn el_fsum_settle(cell: &mut Vec<f64>, vals: &mut Vec<(i64, f64)>) {
+    vals.sort_by_key(|p: &(i64, f64)| -> (i64, i64) { return (p.0, f64_data_key(p.1)); });
+    let mut i: usize = 0;
+    while i < vals.len() {
+        let g: i64 = vals.get(i).0;
+        let mut s: f64 = 0.0f64;
+        while i < vals.len() && vals.get(i).0 == g {
+            s = s + vals.get(i).1;
+            i = i + 1;
+        }
+        cell.set(g as usize, f64_from_bits(f64_canon_bits(s)));
+    }
+}
+
+/// The value an `f64_data_key` was taken of (canonical: +0.0, the quiet NaN).
+pub fn el_f64_of_key(k: i64) -> f64 {
+    let m: i64 = (((k >> 63i64) as u64) >> 1u64) as i64;
+    return f64_from_bits((k ^ m) as u64);
+}
+
+/// `f64_data_key` / the canonical value, for code the circuit emits.
+pub fn el_fkey(x: f64) -> i64 { return f64_data_key(x); }
+pub fn el_fcanon(x: f64) -> f64 { return f64_from_bits(f64_canon_bits(x)); }
+
+fn el_bitlen_q(x: u128) -> i64 {
+    let mut n: i64 = 0i64;
+    let mut v: u128 = x;
+    while v != 0u128 { v = v >> 1u128; n = n + 1i64; }
+    return n;
+}
+
+// m / d rounded to nearest-even, ONCE: a 55- or 56-bit quotient, a sticky bit for
+// every bit below it, one u64 -> f64 conversion, then an exact power-of-two scale.
+fn el_ratio_u(m: u128, d: u64) -> f64 {
+    if m == 0u128 { return 0.0f64; }
+    let dd: u128 = d as u128;
+    let k: i64 = 55i64 + el_bitlen_q(dd) - el_bitlen_q(m);
+    let mut q: u128 = 0u128;
+    let mut sticky: bool = false;
+    let mut e: i64 = 0i64;
+    if k >= 0i64 {
+        let n: u128 = m << (k as u128);
+        q = n / dd;
+        sticky = n % dd != 0u128;
+        e = 0i64 - k;
+    } else {
+        q = m / dd;
+        sticky = m % dd != 0u128;
+        let sh: i64 = el_bitlen_q(q) - 55i64;
+        if sh > 0i64 {
+            sticky = sticky || (q & ((1u128 << (sh as u128)) - 1u128)) != 0u128;
+            q = q >> (sh as u128);
+            e = sh;
+        }
+    }
+    let w: u64 = ((q << 1u128) as u64) | (if sticky { 1u64 } else { 0u64 });
+    return (w as f64) * f64_from_bits(((1023i64 + e - 1i64) as u64) << 52u64);
+}
+
+/// `avg` over a signed integer (or bool) column: the exact i128 sum over `n` rows.
+pub fn el_avg_q(s: i128, n: i64) -> f64 {
+    if n <= 0i64 { return 0.0f64; }
+    if s >= 0i128 { return el_ratio_u(s as u128, n as u64); }
+    let m: u128 = ((0i128 - (s + 1i128)) as u128) + 1u128;
+    return 0.0f64 - el_ratio_u(m, n as u64);
+}
+
+/// `avg` over an unsigned integer column: the exact u128 sum over `n` rows.
+pub fn el_avg_qu(s: u128, n: i64) -> f64 {
+    if n <= 0i64 { return 0.0f64; }
+    return el_ratio_u(s, n as u64);
 }
 pub fn el_divqu(a: u128, b: u128) -> Result<u128, ElError> {
     if b == 0u128 { return Result::Err(ElError::DivByZero); }
@@ -333,8 +482,8 @@ pub fn el_wmag(w: i64) -> Result<u64, ElError> {
 // backends map it to one of these builtin ids. The id table is small + stable;
 // unknown names diagnose in the caller. Lives HERE (not codegen) because it is
 // shared by the STATIC emitters (logos.std.wql.codegen) and the DYNAMIC
-// interpreter (logos.std.deem) — this package is metaprog-free, so the
-// runtime side imports it without dragging compiler hooks into the link.
+// interpreter (logos.std.deem). Only `el_class_of_declared` (compile-time
+// ElTypes) asks the host; the runtime side never reaches it.
 pub fn BFN_UNKNOWN()     -> i32 { return 0i32; }
 pub fn BFN_LEN()         -> i32 { return 1i32; }
 pub fn BFN_UPPER()       -> i32 { return 2i32; }
@@ -358,6 +507,10 @@ pub fn BFN_TO_NUMBER()   -> i32 { return 13i32; }
 // `pow(b, e)` — Soufflé's `**`, checked as Rust's `i64::checked_pow` (an
 // exponent outside u32 or a result outside i64 is `ElError::Overflow`)
 pub fn BFN_POW()         -> i32 { return 14i32; }
+// `cell(x.c, N)` — positional cell N of row column `c` (a table's `TableRow`),
+// ADR 0020 §10 step 5. Only an operand of `==`: its type is the other operand's
+// (an integer or a string), and the comparison is `TableRow::cell_is` (codegen).
+pub fn BFN_CELL()        -> i32 { return 15i32; }
 
 // Resolve a call name → builtin id (BFN_*). Unknown ⇒ BFN_UNKNOWN.
 pub fn builtin_of_name(name: &str) -> i32 {
@@ -375,6 +528,7 @@ pub fn builtin_of_name(name: &str) -> i32 {
     if str_eq(name, "to_string")   { return BFN_TO_STRING(); }
     if str_eq(name, "to_number")   { return BFN_TO_NUMBER(); }
     if str_eq(name, "pow")         { return BFN_POW(); }
+    if str_eq(name, "cell")        { return BFN_CELL(); }
     return BFN_UNKNOWN();
 }
 
@@ -385,6 +539,7 @@ pub fn builtin_arity(bfn: i32) -> i64 {
     if bfn == BFN_IS_SOME() || bfn == BFN_IS_NONE()                { return 1i64; }
     if bfn == BFN_UNWRAP_OR()                                      { return 2i64; }
     if bfn == BFN_MIN() || bfn == BFN_MAX() || bfn == BFN_POW()    { return 2i64; }
+    if bfn == BFN_CELL()                                           { return 2i64; }
     if bfn == BFN_SUBSTR()                                         { return 3i64; }
     if bfn == BFN_TO_STRING() || bfn == BFN_TO_NUMBER()            { return 1i64; }
     return 0i64;
@@ -414,12 +569,14 @@ pub fn builtin_ret_ty(bfn: i32) -> i32 {
 /// to the end.
 pub fn wql_substr(s: &str, i: i64, n: i64) -> String {
     let mut out: String = String::new();
-    let len: i64 = s.len();
-    if i < 0i64 || i > len { return out; }
-    let mut end: i64 = len;
-    if n >= 0i64 && n < len - i { end = i + n; }
-    let mut k: i64 = i;
-    while k < end { out.push_u8(str_byte_at(s, k)); k = k + 1i64; }
+    let len: usize = s.len();
+    if i < 0i64 || i as usize > len { return out; }
+    let start: usize = i as usize;
+    let mut end: usize = len;
+    if n >= 0i64 && (n as usize) < len - start { end = start + n as usize; }
+    let b: &[u8] = s.as_bytes();
+    let mut k: usize = start;
+    while k < end { out.push_u8(b[k]); k = k + 1; }
     return out;
 }
 
@@ -455,17 +612,18 @@ pub fn wql_pow(b: i64, e: i64) -> Result<i64, ElError> {
 }
 
 pub fn wql_to_number(s: &str) -> Result<i64, ElError> {
-    let n: i64 = s.len();
-    let mut k: i64 = 0i64;
+    let sb: &[u8] = s.as_bytes();
+    let n: usize = s.len();
+    let mut k: usize = 0;
     let mut neg: bool = false;
-    if n > 0i64 && (str_byte_at(s, 0i64) == 43u8 || str_byte_at(s, 0i64) == 45u8) {
-        neg = str_byte_at(s, 0i64) == 45u8;
-        k = 1i64;
+    if n > 0 && (sb[0] == 43u8 || sb[0] == 45u8) {
+        neg = sb[0] == 45u8;
+        k = 1;
     }
     if k >= n { return Result::Err(ElError::Parse); }
     let mut v: i64 = 0i64;
     while k < n {
-        let b: u8 = str_byte_at(s, k);
+        let b: u8 = sb[k];
         if b < 48u8 || b > 57u8 { return Result::Err(ElError::Parse); }
         let d: i64 = (b - 48u8) as i64;
         // accumulate negatively so i64::MIN reads without overflow
@@ -475,7 +633,7 @@ pub fn wql_to_number(s: &str) -> Result<i64, ElError> {
             }
             Option::None => { return Result::Err(ElError::Overflow); }
         }
-        k = k + 1i64;
+        k = k + 1;
     }
     if neg { return Result::Ok(v); }
     match v.checked_neg() { Option::Some(p) => { return Result::Ok(p); } Option::None => { return Result::Err(ElError::Overflow); } }
@@ -491,25 +649,27 @@ pub fn wql_cat(a: &str, b: &str) -> String {
 
 pub fn wql_upper(s: &str) -> String {
     let mut out: String = String::new();
-    let n: i64 = s.len();
-    let mut i: i64 = 0i64;
+    let sb: &[u8] = s.as_bytes();
+    let n: usize = s.len();
+    let mut i: usize = 0;
     while i < n {
-        let c: u8 = str_byte_at(s, i);
+        let c: u8 = sb[i];
         let u: u8 = if c >= 97u8 && c <= 122u8 { c - 32u8 } else { c };
         out.push_u8(u);
-        i = i + 1i64;
+        i = i + 1;
     }
     return out;
 }
 pub fn wql_lower(s: &str) -> String {
     let mut out: String = String::new();
-    let n: i64 = s.len();
-    let mut i: i64 = 0i64;
+    let sb: &[u8] = s.as_bytes();
+    let n: usize = s.len();
+    let mut i: usize = 0;
     while i < n {
-        let c: u8 = str_byte_at(s, i);
+        let c: u8 = sb[i];
         let l: u8 = if c >= 65u8 && c <= 90u8 { c + 32u8 } else { c };
         out.push_u8(l);
-        i = i + 1i64;
+        i = i + 1;
     }
     return out;
 }
@@ -519,6 +679,11 @@ pub fn wql_lower(s: &str) -> String {
 // ::to_string`, `logos_fmt_f64_g` — shortest round-trippable form, Rust-Display
 // convention). Runtime helper the generated render code calls (qualified) and
 // the dynamic renderer calls directly.
+/// A circuit's rebuilt row reads a `str` field off the owned `String` its row tuple keeps.
+/// `step` rebuilds a row of the query's type (`S { nm: &'static str }`) over that tuple
+/// for the length of one evaluation, and no region names that: the view's is free.
+pub fn wql_row_str<'a>(s: &String) -> &'a str { return unsafe { str_from_raw(s.as_ptr(), s.len()) }; }
+
 pub fn wql_f64_to_str(x: f64) -> String {
     return x.to_string();
 }
@@ -553,21 +718,43 @@ pub fn EL_TY_NAMED() -> i32 { return 4i32; }
 /// `Head<…>` — an identifier followed by a type-argument list.
 /// `Option<T>` → `T` ("" when `ty` is not an Option spelling).
 pub fn el_option_inner<'a>(ty: &'a str) -> &'a str {
-    let n: i64 = ty.len();
-    if n < 9i64 || str_byte_at(ty, n - 1i64) != 62u8 { return ""; }
-    let h: &str = unsafe { str_from_raw(ty.as_ptr(), 7i64) };
+    let n: usize = ty.len();
+    if n < 9 || ty.as_bytes()[n - 1] != 62u8 { return ""; }
+    let h: &str = unsafe { str_from_raw(ty.as_ptr(), 7) };
     if !str_eq(h, "Option<") { return ""; }
-    return unsafe { str_from_raw((ty.as_ptr() as i64 + 7i64) as *const u8, n - 8i64) };
+    return unsafe { str_from_raw(ty.as_ptr().add(7), n - 8) };
 }
 
 pub fn el_is_generic_spelling(ty: &str) -> bool {
-    let n: i64 = ty.len();
-    if n < 3i64 || str_byte_at(ty, n - 1i64) != 62u8 { return false; }   // '>'
-    let c0: u8 = str_byte_at(ty, 0i64);
+    let tb: &[u8] = ty.as_bytes();
+    let n: usize = ty.len();
+    if n < 3 || tb[n - 1] != 62u8 { return false; }   // '>'
+    let c0: u8 = tb[0];
     if !((c0 >= 65u8 && c0 <= 90u8) || (c0 >= 97u8 && c0 <= 122u8) || c0 == 95u8) { return false; }
-    let mut i: i64 = 0i64;
-    while i < n { if str_byte_at(ty, i) == 60u8 { return true; } i = i + 1i64; }   // '<'
+    let mut i: usize = 0;
+    while i < n { if tb[i] == 60u8 { return true; } i = i + 1; }   // '<'
     return false;
+}
+
+/// The class of an out-of-lattice name, from what DECLARES it (the host's
+/// tables, imported modules included): a struct, enum or union is NAMED, a
+/// language type keeps the INT baseline. A non-generic alias was resolved to
+/// its target by the caller; a GENERIC alias reached by its bare name (`Wrap`
+/// for `type Wrap<T> = T`) keeps the lenient INT: the key checks then refuse it
+/// by its lattice class, with a diagnostic (wql_key_spelling_e2e,
+/// wql_join_order_key_fidelity_e2e assert that refusal). A trait has no class
+/// the EL can carry: an ICE, never a guess.
+pub fn el_class_of_declared(ty: &str) -> i32 {
+    let k: i32 = type_decl_kind(ty);
+    if k == TYPE_DECL_STRUCT || k == TYPE_DECL_TUPLE_STRUCT || k == TYPE_DECL_UNIT_STRUCT
+        || k == TYPE_DECL_ENUM || k == TYPE_DECL_UNION { return EL_TY_NAMED(); }
+    // 0: the host already reported the name as unresolved, at this hook.
+    if k == TYPE_DECL_BUILTIN || k == TYPE_DECL_ALIAS || k == 0i32 { return EL_TY_INT(); }
+    let mut m: String = String::from_str("ICE: wql: no class for type name `");
+    m.push_str(ty);
+    m.push_str("`: a trait is not a value type");
+    logos.lang.panic::panic(m.as_str());
+    return EL_TY_INT();
 }
 
 // Map a Logos type NAME (as written in the surface) to an EL value-type tag.
@@ -714,6 +901,14 @@ pub fn el_ty_has_ident(t: ElTy) -> bool { return t.ident == EL_ID_OK(); }
 /// must already BE a type, not an alias for one. Alias resolution happens at the
 /// READ sites (`reflect::resolve_alias_name`).
 pub fn el_ty(name: &str) -> ElTy { return el_ty_complete(el_ty_stored_of(name)); }
+
+/// `name` is an integer of one of the machine widths 8/16/32/64 (`isize` and
+/// `usize` included), signed or not as `signed` asks (`any`: either).
+pub fn el_machine_int(name: &str, any: bool, signed: bool) -> bool {
+    let t: ElTy = el_ty(name);
+    return t.cls == EL_TY_INT() && (t.bits == 8i64 || t.bits == 16i64 || t.bits == 32i64 || t.bits == 64i64)
+        && (any || t.signed == signed);
+}
 
 /// The type admitted at index `i`, complete. The enumeration `el_ty` scans.
 pub fn el_ty_at<'a>(i: i64) -> ElTy<'a> { return el_ty_complete(el_ty_stored(i)); }
@@ -893,62 +1088,7 @@ pub fn el_class_lookup(name: &str) -> i32 { return el_ty(name).cls; }
 /// STRICT classification: an out-of-lattice name is reported, not guessed.
 pub fn el_ret_class(name: &str) -> i32 { return el_class_lookup(name); }
 
-// ── A STRING LITERAL'S VALUE ─────────────────────────────────────────────
-fn el_hex_digit(c: u8) -> i64 {
-    if c >= 48u8 && c <= 57u8  { return (c as i64) - 48i64; }
-    if c >= 97u8 && c <= 102u8 { return (c as i64) - 87i64; }
-    if c >= 65u8 && c <= 70u8  { return (c as i64) - 55i64; }
-    return -1i64;
-}
 
-/// The VALUE of an EL string literal from its SPELLING (the text between the
-/// quotes, which is what both generated EL parsers store: they process no
-/// escapes). Rust's escape set: `\n \r \t \\ \0 \' \"`, `\xHH` (≤ 0x7F) and
-/// `\u{H…}`. An escape outside the set is kept as written, backslash and all —
-/// the host compiler is the one that refuses it when the literal is emitted.
-/// Code generation re-emits the spelling (`codegen::emit_str_spelling`); this is
-/// for the evaluators that need the value itself.
-pub fn el_str_unescape(s: &str, out: &mut String) {
-    let n: i64 = s.len();
-    let mut i: i64 = 0i64;
-    while i < n {
-        let c: u8 = str_byte_at(s, i);
-        if c != 92u8 || i + 1i64 >= n { out.push_u8(c); i = i + 1i64; continue; }
-        let e: u8 = str_byte_at(s, i + 1i64);
-        if e == 110u8 { out.push_u8(10u8); i = i + 2i64; continue; }   // \n
-        if e == 114u8 { out.push_u8(13u8); i = i + 2i64; continue; }   // \r
-        if e == 116u8 { out.push_u8(9u8);  i = i + 2i64; continue; }   // \t
-        if e == 48u8  { out.push_u8(0u8);  i = i + 2i64; continue; }   // \0
-        if e == 92u8 || e == 39u8 || e == 34u8 { out.push_u8(e); i = i + 2i64; continue; }
-        if e == 120u8 && i + 3i64 < n {                                 // \xHH
-            let h1: i64 = el_hex_digit(str_byte_at(s, i + 2i64));
-            let h2: i64 = el_hex_digit(str_byte_at(s, i + 3i64));
-            if h1 >= 0i64 && h2 >= 0i64 && h1 * 16i64 + h2 <= 127i64 {
-                out.push_u8((h1 * 16i64 + h2) as u8);
-                i = i + 4i64;
-                continue;
-            }
-        }
-        if e == 117u8 && i + 2i64 < n && str_byte_at(s, i + 2i64) == 123u8 {   // \u{…}
-            let mut j: i64 = i + 3i64;
-            let mut cp: i64 = 0i64;
-            let mut nd: i64 = 0i64;
-            while j < n && el_hex_digit(str_byte_at(s, j)) >= 0i64 && nd < 6i64 {
-                cp = cp * 16i64 + el_hex_digit(str_byte_at(s, j));
-                nd = nd + 1i64;
-                j = j + 1i64;
-            }
-            if nd > 0i64 && j < n && str_byte_at(s, j) == 125u8 && cp <= 1114111i64
-               && (cp < 55296i64 || cp > 57343i64) {
-                out.push_char(cp as u32);
-                i = j + 1i64;
-                continue;
-            }
-        }
-        out.push_u8(c);
-        i = i + 1i64;
-    }
-}
 
 // ── THE NUMERIC NORMALIZATION, in one place ───────────────────────────────
 /// The cast the emitter must wrap a value of type `name` in so it lands in the
@@ -1550,7 +1690,7 @@ pub fn el_vec_key_ok(name: &str) -> bool {
 // The trait half of "may this type key an index" — `HashMap<K, V>` needs
 // `K: Hash + Eq`, the tree tier `K: Ord` — is no longer a list here: it is asked
 // of the impls themselves (`join_sel::join_key_caps_named` through metaprog's
-// `has_trait_named`, #340), so a type gains its row by gaining the impl and loses
+// `TypeH::has_trait`, #340), so a type gains its row by gaining the impl and loses
 // it by losing the impl, with nothing to edit here.
 //
 // What is left is NOT a trait fact. The emitted index BORROWS the row's bytes, and
@@ -1808,7 +1948,7 @@ pub fn agg_result_ty(fn_name: &str, arg_ty: i32) -> i32 {
 // "i64"/"f64" and therefore refused a `u64` sum; that cell closed on 2026-08-06
 // and its answers are `tests/logos/pass/wql_agg_wide_int_arg_e2e` and
 // `tests/logos/pass/deem_incr_static_minmax_u64_e2e`.
-pub fn agg_acc_ty(arg_ty_name: &str) -> &str {
+pub fn agg_acc_ty(arg_ty_name: &str) -> &'static str {
     let t: ElTy = el_ty(arg_ty_name);
     if t.cls == EL_TY_FLT() { return "f64"; }
     if t.cls == EL_TY_INT() && t.ord == EL_ORD_WRAP() { return "u64"; }
@@ -1826,19 +1966,15 @@ pub fn agg_acc_ty(arg_ty_name: &str) -> &str {
 /// extrema are 0 and 2^64-1 and they are writable as u64 literals — which is
 /// exactly the "right by construction" the typing is for. `greatest` is the seed
 /// for `min` and `least` is the seed for `max`.
-pub fn agg_acc_least(acc: &str) -> &str {
-    if str_eq(acc, "u64") { return "0u64"; }
-    return "-9223372036854775808i64";
+/// The value is the rule; the literal's spelling in `acc`'s type is the value
+/// antiquote's job (rexpr_walk `acc_lit_e`).
+pub fn agg_acc_least(acc: &str) -> i128 {
+    if str_eq(acc, "u64") { return 0i128; }
+    return -9223372036854775808i128;
 }
-pub fn agg_acc_greatest(acc: &str) -> &str {
-    if str_eq(acc, "u64") { return "18446744073709551615u64"; }
-    return "9223372036854775807i64";
-}
-/// The ZERO of `acc` — `sum`'s seed and `count`'s.
-pub fn agg_acc_zero(acc: &str) -> &str {
-    if str_eq(acc, "u64") { return "0u64"; }
-    if str_eq(acc, "f64") { return "0.0f64"; }
-    return "0i64";
+pub fn agg_acc_greatest(acc: &str) -> i128 {
+    if str_eq(acc, "u64") { return 18446744073709551615i128; }
+    return 9223372036854775807i128;
 }
 
 // ── ElTypes — the name→value-type dictionary (the type seam, Option B) ─────
@@ -1954,28 +2090,28 @@ pub fn CB_TYPE() -> i64 { return 1i64; }      // a declared struct type
 pub fn el_types_new<'a>() -> ElTypes<'a> {
     return ElTypes {
         // Every table grows by its setter; none has a capacity.
-        tns:    vec_new::<String>(),
-        names:  vec_new::<&str>(),
+        tns:    Vec::<String>::new(),
+        names:  Vec::<&str>::new(),
         n:      0i64,
-        udf_names: vec_new::<&str>(),
-        udf_rets:  vec_new::<&str>(),
-        udf_arity: vec_new::<i64>(),
+        udf_names: Vec::<&str>::new(),
+        udf_rets:  Vec::<&str>::new(),
+        udf_arity: Vec::<i64>::new(),
         udf_n:     0i64,
-        rb_var: vec_new::<&str>(),
-        rb_col: vec_new::<&str>(),
-        rb_idx: vec_new::<i64>(),
-        rb_tn:  vec_new::<&str>(),
-        rb_kind: vec_new::<i64>(),
+        rb_var: Vec::<&str>::new(),
+        rb_col: Vec::<&str>::new(),
+        rb_idx: Vec::<i64>::new(),
+        rb_tn:  Vec::<&str>::new(),
+        rb_kind: Vec::<i64>::new(),
         rb_n:   0i64,
-        named:  vec_new::<String>(),
+        named:  Vec::<String>::new(),
         src:    qsrc_none(),
-        opt_vars: vec_new::<String>(),
-        opt_live: vec_new::<bool>(),
-        ov_var: vec_new::<String>(),
-        ov_col: vec_new::<String>(),
-        ov_inner: vec_new::<String>(),
-        ov_ty: vec_new::<String>(),
-        ov_local: vec_new::<String>(),
+        opt_vars: Vec::<String>::new(),
+        opt_live: Vec::<bool>::new(),
+        ov_var: Vec::<String>::new(),
+        ov_col: Vec::<String>::new(),
+        ov_inner: Vec::<String>::new(),
+        ov_ty: Vec::<String>::new(),
+        ov_local: Vec::<String>::new(),
     };
 }
 
@@ -1983,39 +2119,39 @@ pub fn el_types_new<'a>() -> ElTypes<'a> {
 /// rule and every emitter of that rule starts from a copy of it).
 pub fn el_types_clone<'d>(t: &ElTypes<'d>) -> ElTypes<'d> {
     let mut c: ElTypes = el_types_new();
-    let mut i: i64 = 0i64;
-    while i < t.n { c.names.push(t.names[i]); c.tns.push(String::from_str(t.tns[i].as_str())); i = i + 1i64; }
+    let mut i: usize = 0;
+    while i < t.names.len() { c.names.push(t.names[i]); c.tns.push(String::from_str(t.tns[i].as_str())); i = i + 1; }
     c.n = t.n;
-    i = 0i64;
-    while i < t.udf_n { c.udf_names.push(t.udf_names[i]); c.udf_rets.push(t.udf_rets[i]); c.udf_arity.push(t.udf_arity[i]); i = i + 1i64; }
+    i = 0;
+    while i < t.udf_names.len() { c.udf_names.push(t.udf_names[i]); c.udf_rets.push(t.udf_rets[i]); c.udf_arity.push(t.udf_arity[i]); i = i + 1; }
     c.udf_n = t.udf_n;
-    i = 0i64;
-    while i < t.rb_n {
+    i = 0;
+    while i < t.rb_kind.len() {
         c.rb_var.push(t.rb_var[i]); c.rb_col.push(t.rb_col[i]); c.rb_idx.push(t.rb_idx[i]);
         c.rb_tn.push(t.rb_tn[i]); c.rb_kind.push(t.rb_kind[i]);
-        i = i + 1i64;
+        i = i + 1;
     }
     c.rb_n = t.rb_n;
-    i = 0i64;
-    while i < t.named.len() { c.named.push(String::from_str(t.named[i].as_str())); i = i + 1i64; }
-    i = 0i64;
-    while i < t.opt_vars.len() { c.opt_vars.push(String::from_str(t.opt_vars[i].as_str())); c.opt_live.push(t.opt_live[i]); i = i + 1i64; }
-    i = 0i64;
-    while i < t.ov_var.len() {
-        c.ov_var.push(String::from_str(t.ov_var[i].as_str())); c.ov_col.push(String::from_str(t.ov_col[i].as_str()));
-        c.ov_inner.push(String::from_str(t.ov_inner[i].as_str())); c.ov_ty.push(String::from_str(t.ov_ty[i].as_str()));
-        c.ov_local.push(String::from_str(t.ov_local[i].as_str()));
-        i = i + 1i64;
+    let mut k: usize = 0;
+    while k < t.named.len() { c.named.push(String::from_str(t.named[k].as_str())); k = k + 1; }
+    k = 0;
+    while k < t.opt_vars.len() { c.opt_vars.push(String::from_str(t.opt_vars[k].as_str())); c.opt_live.push(t.opt_live[k]); k = k + 1; }
+    k = 0;
+    while k < t.ov_var.len() {
+        c.ov_var.push(String::from_str(t.ov_var[k].as_str())); c.ov_col.push(String::from_str(t.ov_col[k].as_str()));
+        c.ov_inner.push(String::from_str(t.ov_inner[k].as_str())); c.ov_ty.push(String::from_str(t.ov_ty[k].as_str()));
+        c.ov_local.push(String::from_str(t.ov_local[k].as_str()));
+        k = k + 1;
     }
     c.src.on = t.src.on;
     c.src.text = String::from_str(t.src.text.as_str());
     c.src.file = String::from_str(t.src.file.as_str());
     c.src.line = t.src.line;
-    i = 0i64;
-    while i < t.src.seg_end.len() {
-        c.src.seg_end.push(t.src.seg_end[i]);
-        c.src.seg_origin.push(String::from_str(t.src.seg_origin[i].as_str()));
-        i = i + 1i64;
+    k = 0;
+    while k < t.src.seg_end.len() {
+        c.src.seg_end.push(t.src.seg_end[k]);
+        c.src.seg_origin.push(String::from_str(t.src.seg_origin[k].as_str()));
+        k = k + 1;
     }
     return c;
 }
@@ -2027,19 +2163,19 @@ impl<'d> ElTypes<'d> {
         self.opt_vars.push(String::from_str(v)); self.opt_live.push(true);
     }
     fn opt_index(self: &Self, v: &str) -> i64 {
-        let mut i: i64 = 0i64;
-        while i < self.opt_vars.len() { if str_eq(self.opt_vars[i].as_str(), v) { return i; } i = i + 1i64; }
+        let mut i: usize = 0;
+        while i < self.opt_vars.len() { if str_eq(self.opt_vars[i].as_str(), v) { return i as i64; } i = i + 1; }
         return -1i64;
     }
     /// `v` reads as possibly absent here (an outer var, outside its own `on`).
     pub fn opt_is_live(self: &Self, v: &str) -> bool {
         let i: i64 = self.opt_index(v);
-        return i >= 0i64 && self.opt_live[i];
+        return i >= 0i64 && self.opt_live[i as usize];
     }
     pub fn opt_is_var(self: &Self, v: &str) -> bool { return self.opt_index(v) >= 0i64; }
     pub fn opt_set_live(self: &mut Self, v: &str, live: bool) {
         let i: i64 = self.opt_index(v);
-        if i >= 0i64 { self.opt_live[i] = live; }
+        if i >= 0i64 { self.opt_live[i as usize] = live; }
     }
     /// Record that the rule reads field `col` (of type `inner`) of outer var `v`.
     pub fn ov_add(self: &mut Self, v: &str, col: &str, inner: &str) {
@@ -2050,10 +2186,10 @@ impl<'d> ElTypes<'d> {
         self.ov_inner.push(String::from_str(inner)); self.ov_ty.push(ty); self.ov_local.push(lc);
     }
     pub fn ov_find(self: &Self, v: &str, col: &str) -> i64 {
-        let mut i: i64 = 0i64;
+        let mut i: usize = 0;
         while i < self.ov_var.len() {
-            if str_eq(self.ov_var[i].as_str(), v) && str_eq(self.ov_col[i].as_str(), col) { return i; }
-            i = i + 1i64;
+            if str_eq(self.ov_var[i].as_str(), v) && str_eq(self.ov_col[i].as_str(), col) { return i as i64; }
+            i = i + 1;
         }
         return -1i64;
     }
@@ -2072,6 +2208,8 @@ impl<'d> ElTypes<'d> {
     /// The class of a type NAME: the lattice's, `EL_TY_NAMED` for a declared
     /// plain struct/enum or a generic instantiation, the lenient INT otherwise.
     pub fn class_of_name(self: &Self, ty: &str) -> i32 {
+        // A borrowed `str` (`&str`, `&'static str`) is the lattice's `str`.
+        if ty.len() > 1 && ty.as_bytes()[0] == 38u8 { return self.class_of_name(type_referent(ty)); }
         let c: i32 = el_class_lookup(ty);
         if c >= 0i32 { return c; }
         if self.is_named(ty) { return EL_TY_NAMED(); }
@@ -2080,16 +2218,21 @@ impl<'d> ElTypes<'d> {
         // was printed as `i64` and its values converted (#322).
         if el_is_generic_spelling(ty) { return EL_TY_NAMED(); }
         // `(A, B)` likewise: a tuple is no lattice class either.
-        if ty.len() > 2i64 && str_byte_at(ty, 0i64) == 40u8 { return EL_TY_NAMED(); }
-        return EL_TY_INT();
+        if ty.len() > 2 && ty.as_bytes()[0] == 40u8 { return EL_TY_NAMED(); }
+        // `[T]` / `[T; N]` likewise: a collection (indexed with `[i]`, ADR 0062 R7e-2).
+        if ty.len() > 2 && ty.as_bytes()[0] == 91u8 { return EL_TY_NAMED(); }
+        // A non-generic alias is its target, transitively (`type K = Layout;`).
+        let tgt: &str = type_alias_target(ty);
+        if tgt.len() > 0 { return self.class_of_name(tgt); }
+        return el_class_of_declared(ty);
     }
 
     pub fn is_named(self: &Self, ty: &str) -> bool {
-        if ty.len() == 0i64 { return false; }
-        let mut i: i64 = 0i64;
+        if ty.len() == 0 { return false; }
+        let mut i: usize = 0;
         while i < self.named.len() {
             if str_eq(string_as_str(&self.named[i]), ty) { return true; }
-            i = i + 1i64;
+            i = i + 1;
         }
         return false;
     }
@@ -2104,10 +2247,10 @@ impl<'d> ElTypes<'d> {
     // kept. Reflection over a struct's fields, a native rel's columns, the
     // parameter list and every by-value element binding come through here.
     pub fn set_ty_named(self: &mut Self, name: &'d str, ty_name: &str) {
-        let mut i: i64 = 0i64;
-        while i < self.n {
+        let mut i: usize = 0;
+        while i < self.names.len() {
             if str_eq(self.names[i], name) { self.tns[i] = String::from_str(ty_name); return; }
-            i = i + 1i64;
+            i = i + 1;
         }
         self.names.push(name);
         self.tns.push(String::from_str(ty_name));
@@ -2120,19 +2263,19 @@ impl<'d> ElTypes<'d> {
     /// Is `name` recorded at all? `ty_name_of` answers the `i64` baseline for a
     /// name it never saw (an imported const, say), which is not a type.
     pub fn knows(self: &Self, name: &str) -> bool {
-        let mut i: i64 = 0i64;
-        while i < self.n {
+        let mut i: usize = 0;
+        while i < self.names.len() {
             if str_eq(self.names[i], name) { return true; }
-            i = i + 1i64;
+            i = i + 1;
         }
         return false;
     }
 
     pub fn ty_name_of(self: &Self, name: &str) -> &str {
-        let mut i: i64 = 0i64;
-        while i < self.n {
+        let mut i: usize = 0;
+        while i < self.names.len() {
             if str_eq(self.names[i], name) { return string_as_str(&self.tns[i]); }
-            i = i + 1i64;
+            i = i + 1;
         }
         el_trace_ty_default(name);
         return "i64";
@@ -2140,10 +2283,10 @@ impl<'d> ElTypes<'d> {
 
     // The UDF-table index of the fn named `name`, or -1 when unregistered.
     pub fn udf_find(self: &Self, name: &str) -> i64 {
-        let mut i: i64 = 0i64;
-        while i < self.udf_n {
-            if str_eq(self.udf_names[i], name) { return i; }
-            i = i + 1i64;
+        let mut i: usize = 0;
+        while i < self.udf_names.len() {
+            if str_eq(self.udf_names[i], name) { return i as i64; }
+            i = i + 1;
         }
         return -1i64;
     }
@@ -2161,14 +2304,14 @@ impl<'d> ElTypes<'d> {
     /// The CLASS of UDF `i`'s return — a view of its declared return TYPE
     /// (`el_ret_class`, STRICT: -1 for a type outside the lattice). It was a
     /// second array beside `udf_rets`, written from the same name (E4.2).
-    pub fn udf_class(self: &Self, i: i64) -> i32 { return el_ret_class(self.udf_rets[i]); }
+    pub fn udf_class(self: &Self, i: i64) -> i32 { return el_ret_class(self.udf_rets[i as usize]); }
 
     // True iff `name` resolves to a UDF returning an OWNED `String` (the
     // returns-String treatment: `.as_str()` borrow / owned result element).
     pub fn udf_returns_string(self: &Self, name: &str) -> bool {
         let i: i64 = self.udf_find(name);
         if i < 0i64 { return false; }
-        return str_eq(self.udf_rets[i], "String");
+        return str_eq(self.udf_rets[i as usize], "String");
     }
 
     // ── column bindings — THE (row var, column) key ────────────────────────
@@ -2199,8 +2342,9 @@ impl<'d> ElTypes<'d> {
                 ty_name: &'d str) {
         let e: i64 = self.find_col(kind, owner, col);
         if e >= 0i64 {
-            self.rb_idx[e] = idx;
-            self.rb_tn[e]  = ty_name;
+            let x: usize = e as usize;
+            self.rb_idx[x] = idx;
+            self.rb_tn[x]  = ty_name;
             return;
         }
         self.rb_var.push(owner);
@@ -2213,11 +2357,11 @@ impl<'d> ElTypes<'d> {
 
     /// THE binding lookup — the entry index, or -1.
     fn find_col(self: &Self, kind: i64, owner: &str, col: &str) -> i64 {
-        let mut i: i64 = 0i64;
-        while i < self.rb_n {
+        let mut i: usize = 0;
+        while i < self.rb_kind.len() {
             if self.rb_kind[i] == kind && str_eq(self.rb_var[i], owner)
-               && str_eq(self.rb_col[i], col) { return i; }
-            i = i + 1i64;
+               && str_eq(self.rb_col[i], col) { return i as i64; }
+            i = i + 1;
         }
         return -1i64;
     }
@@ -2229,10 +2373,10 @@ impl<'d> ElTypes<'d> {
     /// Is `name` a ROW variable — one whose fields are bound (a source's row,
     /// held by reference in the emitted loop) — rather than a value?
     pub fn is_row_var(self: &Self, name: &str) -> bool {
-        let mut i: i64 = 0i64;
-        while i < self.rb_n {
+        let mut i: usize = 0;
+        while i < self.rb_kind.len() {
             if self.rb_kind[i] == CB_VAR() && str_eq(self.rb_var[i], name) { return true; }
-            i = i + 1i64;
+            i = i + 1;
         }
         return false;
     }
@@ -2252,16 +2396,16 @@ impl<'d> ElTypes<'d> {
     pub fn type_col_ty_name(self: &Self, ty_of: &str, col: &str) -> &str {
         let e: i64 = self.find_col(CB_TYPE(), ty_of, col);
         if e < 0i64 { return ""; }
-        return self.rb_tn[e];
+        return self.rb_tn[e as usize];
     }
 
     /// True iff struct `ty_of`'s fields have already been stamped — the guard
     /// that terminates the reflection walk on a self-referential schema.
     pub fn type_stamped(self: &Self, ty_of: &str) -> bool {
-        let mut i: i64 = 0i64;
-        while i < self.rb_n {
+        let mut i: usize = 0;
+        while i < self.rb_kind.len() {
             if self.rb_kind[i] == CB_TYPE() && str_eq(self.rb_var[i], ty_of) { return true; }
-            i = i + 1i64;
+            i = i + 1;
         }
         return false;
     }
@@ -2276,14 +2420,14 @@ impl<'d> ElTypes<'d> {
     /// of a struct's fields must ALSO require `type_stamped`, which says the
     /// reflection walk reached this type at all.
     pub fn type_field_at(self: &Self, ty_of: &str, i: i64) -> i64 {
-        let mut e: i64 = 0i64;
+        let mut e: usize = 0;
         let mut seen: i64 = 0i64;
-        while e < self.rb_n {
+        while e < self.rb_kind.len() {
             if self.rb_kind[e] == CB_TYPE() && str_eq(self.rb_var[e], ty_of) {
-                if seen == i { return e; }
+                if seen == i { return e as i64; }
                 seen = seen + 1i64;
             }
-            e = e + 1i64;
+            e = e + 1;
         }
         return -1i64;
     }
@@ -2291,20 +2435,20 @@ impl<'d> ElTypes<'d> {
     /// The declared type NAME at a binding-table index from `type_field_at`.
     pub fn binding_ty_name_at(self: &Self, e: i64) -> &str {
         if e < 0i64 || e >= self.rb_n { return ""; }
-        return self.rb_tn[e];
+        return self.rb_tn[e as usize];
     }
 
     /// The COLUMN name at a binding-table index from `type_field_at`.
     pub fn binding_col_at(self: &Self, e: i64) -> &str {
         if e < 0i64 || e >= self.rb_n { return ""; }
-        return self.rb_col[e];
+        return self.rb_col[e as usize];
     }
 
     /// The declared type NAME of `var.col`, or "" when this is not a rel binding.
     pub fn rel_col_ty_name(self: &Self, var: &str, col: &str) -> &str {
         let e: i64 = self.find_col(CB_VAR(), var, col);
         if e < 0i64 { return ""; }
-        return self.rb_tn[e];
+        return self.rb_tn[e as usize];
     }
 
     // The ACCESS code of `var.col` (`COL_*` or a tuple index), or `COL_WHOLE`
@@ -2312,7 +2456,7 @@ impl<'d> ElTypes<'d> {
     pub fn rel_col_of(self: &Self, var: &str, col: &str) -> i64 {
         let e: i64 = self.find_col(CB_VAR(), var, col);
         if e < 0i64 { return -1i64; }
-        return self.rb_idx[e];
+        return self.rb_idx[e as usize];
     }
 
     // The EL value-type of `var.col`, or -1 (not a rel binding) — the class VIEW
@@ -2320,15 +2464,15 @@ impl<'d> ElTypes<'d> {
     pub fn rel_col_ty(self: &Self, var: &str, col: &str) -> i32 {
         let e: i64 = self.find_col(CB_VAR(), var, col);
         if e < 0i64 { return -1i32; }
-        return self.class_of_name(self.rb_tn[e]);
+        return self.class_of_name(self.rb_tn[e as usize]);
     }
 
     // True iff `var` is a rel-bound row var (any column bound under it).
     pub fn rel_var_bound(self: &Self, var: &str) -> bool {
-        let mut i: i64 = 0i64;
-        while i < self.rb_n {
+        let mut i: usize = 0;
+        while i < self.rb_kind.len() {
             if self.rb_kind[i] == CB_VAR() && str_eq(self.rb_var[i], var) { return true; }
-            i = i + 1i64;
+            i = i + 1;
         }
         return false;
     }
@@ -2410,26 +2554,26 @@ pub fn qsrc_resolve(q: &QSrc, soff: i64) -> QueryLoc {
     let text: &str = q.text.as_str();
     let mut off: i64 = soff;
     if off < 0i64 { off = 0i64; }
-    if off > text.len() { off = text.len(); }
+    if off > text.len() as i64 { off = text.len() as i64; }
 
     // Spliced mapping text sorts BEFORE the written query. Segment ends are
     // exclusive and in splice order, so the first end above `off` owns it.
     let mut base: i64 = 0i64;
-    let n: i64 = q.seg_end.len();
-    let mut i: i64 = 0i64;
+    let n: usize = q.seg_end.len();
+    let mut i: usize = 0;
     while i < n {
         if off < q.seg_end.get(i) {
             // Inside a mapping's body — position it within THAT body, and
             // say so. Reporting a file line here would point at the query,
             // which is not where the text lives.
-            let lo: i64 = if i == 0i64 { 0i64 } else { q.seg_end.get(i - 1i64) };
+            let lo: i64 = if i == 0 { 0i64 } else { q.seg_end.get(i - 1) };
             let (ml, mc): (i64, i64) = line_col_in(text, lo, off);
             return QueryLoc { in_mapping: true, origin: String::from_str(q.seg_origin[i].as_str()),
                               file: String::from_str(q.file.as_str()), line: ml, col: mc };
         }
-        i = i + 1i64;
+        i = i + 1;
     }
-    if n > 0i64 { base = q.seg_end.get(n - 1i64); }
+    if n > 0 { base = q.seg_end.get(n - 1); }
 
     let (l, c): (i64, i64) = line_col_in(text, base, off);
     return QueryLoc { in_mapping: false, origin: String::new(), file: String::from_str(q.file.as_str()),
@@ -2443,7 +2587,7 @@ fn line_col_in(text: &str, lo: i64, off: i64) -> (i64, i64) {
     let mut last_nl: i64 = lo - 1i64;
     let mut i: i64 = lo;
     while i < off {
-        if b[i] == 10u8 { line = line + 1i64; last_nl = i; }
+        if b[i as usize] == 10u8 { line = line + 1i64; last_nl = i; }
         i = i + 1i64;
     }
     return (line, off - last_nl);
@@ -2480,12 +2624,13 @@ pub fn qloc_prefix(loc: &QueryLoc) -> String {
 /// without `_` separators and without its suffix `sfx` — the value of a literal
 /// above `i64::MAX`, which the lexer keeps no value for (ADR 0031 R4.4).
 pub fn el_lit_digits(txt: &str, sfx: &str, out: &mut String) {
-    let n: i64 = txt.len() - sfx.len();
-    let mut i: i64 = 0i64;
+    let tb: &[u8] = txt.as_bytes();
+    let n: usize = txt.len() - sfx.len();
+    let mut i: usize = 0;
     while i < n {
-        let c: u8 = str_byte_at(txt, i);
+        let c: u8 = tb[i];
         if c >= 48u8 && c <= 57u8 { out.push_u8(c); }
-        i = i + 1i64;
+        i = i + 1;
     }
 }
 
@@ -2515,7 +2660,7 @@ fn el_trace_ty_default(name: &str) {
     ln.push_str("[plan] ty-default ");
     ln.push_str(name);
     ln.push_str(" — a name no source, parameter, const or group output typed read as the `i64` baseline\n");
-    unsafe { write(2i32, ln.as_ptr(), ln.len()); }
+    unsafe { write(2i32, ln.as_ptr(), ln.len() as i64); }
 }
 
 // A column type in the row's LOGOS spelling: Deem's `str` column is a borrowed
@@ -2523,32 +2668,34 @@ fn el_trace_ty_default(name: &str) {
 // (`str`, `Option<str>`), and a `: str` result annotation likewise. An `&str`
 // already written stays as it is.
 pub fn push_logos_col_ty(out: &mut String, ty: &str) {
-    let n: i64 = ty.len();
-    let mut i: i64 = 0i64;
+    let tb: &[u8] = ty.as_bytes();
+    let n: usize = ty.len();
+    let mut i: usize = 0;
     while i < n {
-        let c: u8 = str_byte_at(ty, i);
-        if c == 115u8 && i + 3i64 <= n && str_byte_at(ty, i + 1i64) == 116u8 && str_byte_at(ty, i + 2i64) == 114u8
-           && (i == 0i64 || !col_ty_word_byte(str_byte_at(ty, i - 1i64)))
-           && (i + 3i64 == n || !col_ty_word_byte(str_byte_at(ty, i + 3i64)))
+        let c: u8 = tb[i];
+        if c == 115u8 && i + 3 <= n && tb[i + 1] == 116u8 && tb[i + 2] == 114u8
+           && (i == 0 || !col_ty_word_byte(tb[i - 1]))
+           && (i + 3 == n || !col_ty_word_byte(tb[i + 3]))
            && !str_is_pointee(ty, i) {
             out.push_u8(38u8);
         }
         out.push_u8(c);
-        i = i + 1i64;
+        i = i + 1;
     }
 }
 
 // The `str` at `i` is already behind a pointer: `&str`, `&'r str`,
 // `&mut str`, `*const str`.
-fn str_is_pointee(ty: &str, i: i64) -> bool {
-    let mut b: i64 = i - 1i64;
-    while b >= 0i64 && str_byte_at(ty, b) == 32u8 { b = b - 1i64; }
-    if b < 0i64 { return false; }
-    if str_byte_at(ty, b) == 38u8 { return true; }
-    let e: i64 = b + 1i64;
-    while b >= 0i64 && col_ty_word_byte(str_byte_at(ty, b)) { b = b - 1i64; }
-    if b >= 0i64 && str_byte_at(ty, b) == 39u8 { return true; }   // a region `'r`
-    let w: &str = unsafe { str_from_raw((ty.as_ptr() as i64 + b + 1i64) as *const u8, e - b - 1i64) };
+fn str_is_pointee(ty: &str, i: usize) -> bool {
+    let tb: &[u8] = ty.as_bytes();
+    let mut b: usize = i;
+    while b > 0 && tb[b - 1] == 32u8 { b = b - 1; }
+    if b == 0 { return false; }
+    if tb[b - 1] == 38u8 { return true; }
+    let e: usize = b;
+    while b > 0 && col_ty_word_byte(tb[b - 1]) { b = b - 1; }
+    if b > 0 && tb[b - 1] == 39u8 { return true; }   // a region `'r`
+    let w: &str = unsafe { str_from_raw(ty.as_ptr().add(b), e - b) };
     return str_eq(w, "mut") || str_eq(w, "const");
 }
 

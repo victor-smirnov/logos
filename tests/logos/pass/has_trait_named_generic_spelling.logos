@@ -1,4 +1,4 @@
-// has_trait_named over a generic SPELLING (deem #322c): `Option<i64>` is Copy
+// TypeH::has_trait over a generic SPELLING (deem #322c): `Option<i64>` is Copy
 // (impl<T: Copy> Copy for Option<T>, i64 Copy), `Option<String>` is not but is
 // Clone, a tuple holds when its elements do, nested instances recurse.
 package has_trait_named_generic_spelling;
@@ -12,16 +12,16 @@ extern fn printf(fmt: *const u8, ...) -> i32;
 #[metaprog_handler("htg")]
 fn htg_hook(target_offset: u32) -> () {
     let view: OView = oview_module_ast();
-    if view.holder == (0 as *mut u8) { return; }
+    if view.holder() == (0 as *mut u8) { return; }
     let mut em: Emitter = Emitter::new();
     em.emit_target_pkg(&view);
     em.buf.push_str("pub fn probe() -> i32 { return 1");
-    em.buf.push_str(if has_trait_named("logos.lang.clone::Copy", "Option<i64>") { "1" } else { "0" });
-    em.buf.push_str(if has_trait_named("logos.lang.clone::Copy", "Option<String>") { "1" } else { "0" });
-    em.buf.push_str(if has_trait_named("logos.lang.clone::Clone", "Option<String>") { "1" } else { "0" });
-    em.buf.push_str(if has_trait_named("logos.lang.clone::Copy", "(i64, bool)") { "1" } else { "0" });
-    em.buf.push_str(if has_trait_named("logos.lang.clone::Copy", "Result<i64, Option<u8>>") { "1" } else { "0" });
-    em.buf.push_str(if has_trait_named("logos.lang.clone::Copy", "(i64, String)") { "1" } else { "0" });
+    em.buf.push_str(if type_named("Option<i64>", target_scope()).has_trait("logos.lang.clone::Copy") { "1" } else { "0" });
+    em.buf.push_str(if type_named("Option<String>", target_scope()).has_trait("logos.lang.clone::Copy") { "1" } else { "0" });
+    em.buf.push_str(if type_named("Option<String>", target_scope()).has_trait("logos.lang.clone::Clone") { "1" } else { "0" });
+    em.buf.push_str(if type_named("(i64, bool)", target_scope()).has_trait("logos.lang.clone::Copy") { "1" } else { "0" });
+    em.buf.push_str(if type_named("Result<i64, Option<u8>>", target_scope()).has_trait("logos.lang.clone::Copy") { "1" } else { "0" });
+    em.buf.push_str(if type_named("(i64, String)", target_scope()).has_trait("logos.lang.clone::Copy") { "1" } else { "0" });
     em.buf.push_str("i32; }");
     em.commit();
     return;

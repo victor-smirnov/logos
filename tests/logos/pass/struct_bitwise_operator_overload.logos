@@ -1,7 +1,7 @@
 // Bitwise/shift operator overloading on user structs (parallel to arithmetic
 // Add/Sub/... which already worked): `a & b`, `a | b`, `a ^ b`, `a << b`, `a >> b`
 // dispatch to the BitAnd/BitOr/BitXor/Shl/Shr trait impls.
-package struct_bitwise_operator_overload;
+package struct_bitwise_operator_overload; use logos.lang.ops;
 
 struct Bits { v: i64 }
 impl BitAnd for Bits { type Output = Bits; fn bitand(self: Bits, r: Bits) -> Bits { return Bits { v: self.v & r.v }; } }

@@ -1,0 +1,6 @@
+// ADR 0054 R1: `pub(in path)` must resolve to a package of the module (rustc E0433).
+package vis_pub_in_unresolved_fail;
+
+pub(in zz) fn g() -> i32 { return 1i32; }
+
+fn main() -> i32 { return g(); }

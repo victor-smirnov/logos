@@ -1,0 +1,39 @@
+// A deem query whose columns are an IMPORTED ENUM (`logos.mem.bt.symwalk::SeqOp`)
+// and an IMPORTED STRUCT (`logos.lang.alloc::Layout`). `ElTypes::class_of_name`
+// used to read any name the module view does not declare as INT, so the
+// projected `SeqOp` column was emitted as `i64`. The class now comes from the
+// host's declaration tables (`type_decl_kind`): both columns are NAMED and are
+// carried in their own type. Distinct exit codes per check.
+package test;
+
+use logos.std.wql.wql;
+use logos.mem.bt.symwalk;
+use logos.lang.alloc;
+use logos.mem.collections.vec;
+
+struct Row {
+    pub k: SeqOp,
+    pub l: Layout,
+    pub v: i64,
+}
+
+pub deem by_key(rows: &[Row]) { from rows r where r.v > 1 select (r.k, r.v) }
+pub deem layouts(rows: &[Row]) { from rows r where r.v < 3 select (r.l, r.v) }
+
+fn main() -> i32 {
+    let rows: [Row; 3] = [
+        Row { k: SeqOp::Lt,  l: Layout::from_size_align(8usize, 8usize).unwrap(), v: 1i64 },
+        Row { k: SeqOp::Ge,  l: Layout::from_size_align(16usize, 4usize).unwrap(), v: 2i64 },
+        Row { k: SeqOp::Neq, l: Layout::from_size_align(4usize, 2usize).unwrap(), v: 3i64 },
+    ];
+    let a: Vec<(SeqOp, i64)> = by_key(&rows[..]).unwrap();
+    if a.len() != 2 { return 11i32; }
+    match a[0].0 { SeqOp::Ge => {} _ => { return 12i32; } }
+    match a[1].0 { SeqOp::Neq => {} _ => { return 13i32; } }
+    if a[1].1 != 3i64 { return 14i32; }
+    let b: Vec<(Layout, i64)> = layouts(&rows[..]).unwrap();
+    if b.len() != 2 { return 21i32; }
+    if b[1].0.size() != 16usize { return 22i32; }
+    if b[1].0.align() != 4usize { return 23i32; }
+    return 42i32;
+}

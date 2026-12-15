@@ -282,11 +282,11 @@ fn temp_order() -> i64 {
     let mut order: [i64; 3] = [-1i64, -1i64, -1i64];
     {
         let tp: *mut i64 = &mut tick;
-        let op: *mut i64 = &mut order[0u64];
+        let op: *mut i64 = &mut order[0];
         let s: i64 = sum2(mk(1i64, tp, op), mk(2i64, tp, op));   // two temps, dropped at ;
         let _ = s;
     }
-    return order[1u64] * 10i64 + order[2u64];
+    return order[1] * 10i64 + order[2];
 }
 
 // A discarded fresh rvalue `mk(..)` is bound to a synthetic local and dropped at
@@ -296,7 +296,7 @@ fn discard_rvalue() -> i64 {
     let mut sink: [i64; 3] = [-1i64, -1i64, -1i64];
     {
         let tp: *mut i64 = &mut tick;
-        let op: *mut i64 = &mut sink[0u64];
+        let op: *mut i64 = &mut sink[0];
         mk(1i64, tp, op);                  // discarded rvalue -> dropped at this ;
     }
     return tick;
@@ -308,7 +308,7 @@ fn discard_rvalue() -> i64 {
 // caller both drops have already run and *out == 2.
 fn ret_with_temp(out: *mut i64) -> i64 {
     let mut sink: [i64; 3] = [-1i64, -1i64, -1i64];
-    let op: *mut i64 = &mut sink[0u64];
+    let op: *mut i64 = &mut sink[0];
     return sum2(mk(1i64, out, op), mk(2i64, out, op));
 }
 

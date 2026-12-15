@@ -1,0 +1,17 @@
+// A `panic!` arm walked first (`B`, the last variant): a panic leaves by unwinding, which does not kill the
+// locals, so rustc walks the next arm with the index known; the walk took the `panic!` expansion's block
+// as falling through (a block expression reset the path's end) and deferred the next arm past the fn's end.
+// rustc 1.98.1 --edition 2021: error, unconditional_panic (the base compiled it).
+package unconditional_panic_after_panic_arm_fail;
+use logos.std.fmt;
+#[allow(dead_code)]
+enum E { A, B }
+fn e() -> E { E::B }
+fn k() -> usize { 9 }
+fn f() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match e() { E::A => { let _x = a[i]; } E::B => panic!("p"), }
+    return 7;
+}
+fn main() -> i32 { println!("{}", f()); let _ = k(); return 0; }

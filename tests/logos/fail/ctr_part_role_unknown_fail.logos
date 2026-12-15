@@ -1,0 +1,11 @@
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.lcm.canon.queue;
+
+// ADR 0020 §5 C3: roles are Canon vocabulary — `index` is none.
+container Store { kind ordered_map; entry { row: str, w: i64 } measure max(row); }
+container Events { kind queue; entry { id: u64 } part index Store; }
+
+fn main() -> i32 { return 0i32; }

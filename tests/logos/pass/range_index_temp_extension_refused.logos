@@ -1,0 +1,9 @@
+// Closed squeue row range_index_temp_extension_refused (tier 3): `let s = &mk()[1..];` dropped `mk()` at the end
+// of the `let`. The indexed operand of an extending borrow is an extending place; a Copy rvalue base is the block's
+// temporary too. rustc 1.98.1 --edition 2024: exit 4.
+package range_index_temp_extension_refused;
+fn mk() -> [i64; 3] { return [1, 2, 3]; }
+fn main() -> i32 {
+    let s = &mk()[1..];
+    return (s[0] + s.len() as i64) as i32;
+}

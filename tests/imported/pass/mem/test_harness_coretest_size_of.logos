@@ -20,42 +20,42 @@ use logos.lang.str;
 
 #[test]
 fn size_of_basic() {
-    assert_eq!(sizeof::<u8>(),  1i64);
-    assert_eq!(sizeof::<u16>(), 2i64);
-    assert_eq!(sizeof::<u32>(), 4i64);
-    assert_eq!(sizeof::<u64>(), 8i64);
-    assert_eq!(sizeof::<i8>(),  1i64);
-    assert_eq!(sizeof::<i16>(), 2i64);
-    assert_eq!(sizeof::<i32>(), 4i64);
-    assert_eq!(sizeof::<i64>(), 8i64);
+    assert_eq!(sizeof::<u8>(),  1);
+    assert_eq!(sizeof::<u16>(), 2);
+    assert_eq!(sizeof::<u32>(), 4);
+    assert_eq!(sizeof::<u64>(), 8);
+    assert_eq!(sizeof::<i8>(),  1);
+    assert_eq!(sizeof::<i16>(), 2);
+    assert_eq!(sizeof::<i32>(), 4);
+    assert_eq!(sizeof::<i64>(), 8);
 }
 
 #[test]
 fn size_of_64() {
-    assert_eq!(sizeof::<usize>(), 8i64);
-    assert_eq!(sizeof::<isize>(), 8i64);
+    assert_eq!(sizeof::<usize>(), 8);
+    assert_eq!(sizeof::<isize>(), 8);
 }
 
 #[test]
 fn size_of_bool() {
-    assert_eq!(sizeof::<bool>(), 1i64);
+    assert_eq!(sizeof::<bool>(), 1);
 }
 
 #[test]
 fn size_of_char() {
     // char is u32 in Logos (full Unicode codepoint).
-    assert_eq!(sizeof::<char>(), 4i64);
+    assert_eq!(sizeof::<char>(), 4);
 }
 
 #[test]
 fn size_of_float() {
-    assert_eq!(sizeof::<f32>(), 4i64);
-    assert_eq!(sizeof::<f64>(), 8i64);
+    assert_eq!(sizeof::<f32>(), 4);
+    assert_eq!(sizeof::<f64>(), 8);
 }
 
 #[test]
 fn size_of_array() {
-    assert_eq!(sizeof::<[i32; 4]>(),  16i64);
-    assert_eq!(sizeof::<[u8;  16]>(), 16i64);
-    assert_eq!(sizeof::<[i64; 2]>(),  16i64);
+    assert_eq!(sizeof::<[i32; 4]>(),  16);
+    assert_eq!(sizeof::<[u8;  16]>(), 16);
+    assert_eq!(sizeof::<[i64; 2]>(),  16);
 }

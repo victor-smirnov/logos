@@ -9,13 +9,13 @@ use logos.mem.string;
 struct Pair { a: String, b: i64 }
 
 fn by_ref(p: &Pair) -> i64 {
-    match *p { Pair { a: ref a, b } => { return a.len() + b; } }   // a: &String
+    match *p { Pair { a: ref a, b } => { return a.len() as i64 + b; } }   // a: &String
 }
 
 fn main() -> i64 {
     // by-value match: p consumed, no double-free at scope exit
     let p: Pair = Pair { a: String::from("xy"), b: 3 };
-    match p { Pair { a, b } => { if a.len() + b != 5 { return 1; } } }
+    match p { Pair { a, b } => { if a.len() as i64 + b != 5 { return 1; } } }
 
     // explicit ref over &Pair (struct field) — correct value, reusable
     let q: Pair = Pair { a: String::from("abc"), b: 7 };

@@ -13,7 +13,7 @@ fn main() -> i32 {
 
     // Take 3 via a by_ref wrapper — original `r` continues from 13.
     {
-        let mut br: ByRefIter<RangeI32, i32> = iter_by_ref::<RangeI32, i32>(&mut r);
+        let mut br: ByRefIter<'_, RangeI32, i32> = iter_by_ref::<RangeI32, i32>(&mut r);
         let v0: Option<i32> = br.next();
         if !v0.is_some() || v0.unwrap() != 10i32 { return fail(1); }
         let v1: Option<i32> = br.next();

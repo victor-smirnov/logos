@@ -1,0 +1,15 @@
+// ADR 0059 gap (b): a tuple index `x.#i` takes an unsigned integer (as Rust's
+// `syn::Index`, a usize); a signed one is refused (quote_item! path). Twin:
+// pass/quote_tuple_index_antiquote.
+package quote_tuple_index_signed_item_fail;
+use logos.std.compiler.metaprog;
+#[metaprog_handler("ti")]
+fn ti_hook(t: u32) -> () {
+    let i: i64 = 1i64;
+    let a: QuoteItemBlob = quote_item! { fn fa(p: (i64, i64)) -> i64 { return p.#i; } };
+    unsafe { logos_emit_item_blob_subst(&a); }
+    return;
+}
+#[ti]
+pub struct Anchor { pub a: i64 }
+fn main() -> i32 { return 0i32; }

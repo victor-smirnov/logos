@@ -1,0 +1,16 @@
+// ADR 0065 V2: a view over a raw pointer to a map dereferences it, so it is an
+// unsafe operation (E0133).
+package test;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wstring;
+use logos.lang.writ.wmap;
+use logos.lang.str;
+
+schema In : code(0x0008000000000141) { k: i64 = 0 }
+
+fn main() -> i32 {
+    let p: *const WMap<Wu6, WAny> = 64 as *const WMap<Wu6, WAny>;
+    let v: In = p.view::<In>();
+    return v.k as i32;
+}

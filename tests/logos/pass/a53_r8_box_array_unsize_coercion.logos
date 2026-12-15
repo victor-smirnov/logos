@@ -1,0 +1,24 @@
+// ADR 0053 R8 N9: `Box<[T; N]>` coerces to `Box<[T]>` at a coercion site (a typed `let`, an argument,
+// a return), as the explicit `as Box<[T]>` does; the empty array included; the element drops run once.
+// rustc 1.98.1 --edition 2024 prints the .expected stdout (the Rust twin is this text without the package and use lines).
+package a53_r8_box_array_unsize_coercion;
+use logos.std.fmt;
+struct D { n: i64 }
+impl Drop for D { fn drop(&mut self) { println!("drop D{}", self.n); } }
+fn total(b: Box<[i64]>) -> i64 { let mut s = 0; let mut i = 0; while i < b.len() { s += b[i]; i += 1; } s }
+fn mk() -> Box<[i64]> { let a: Box<[i64; 2]> = Box::new([7, 8]); a }
+fn main() {
+    let a: Box<[i64; 0]> = Box::new([]);
+    let s: Box<[i64]> = a;
+    println!("empty {}", s.len());
+    let b: Box<[i64; 3]> = Box::new([1, 2, 3]);
+    let t: Box<[i64]> = b;
+    println!("three {} {}", t.len(), t[2]);
+    let c: Box<[i64; 4]> = Box::new([1, 2, 3, 4]);
+    println!("arg {}", total(c));
+    let r = mk();
+    println!("ret {} {}", r.len(), r[0] + r[1]);
+    let d: Box<[D; 2]> = Box::new([D { n: 1 }, D { n: 2 }]);
+    let u: Box<[D]> = d;
+    println!("ds {}", u.len());
+}

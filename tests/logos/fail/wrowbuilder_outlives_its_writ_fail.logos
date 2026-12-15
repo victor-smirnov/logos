@@ -1,0 +1,8 @@
+// A `WRowBuilder` returned past the `Writ` whose arena holds its scratch. `WRowBuilder<'a>` borrows its container;
+// before it had no lifetime, and `b.set(..)` wrote into a freed arena. Squeue row
+// view_structs_without_borrow_lifetime_rest_admits. rustc 1.98.1: E0515.
+package wrowbuilder_outlives_its_writ_fail;
+use logos.lang.writ.container;
+use logos.lang.writ.row;
+fn mk<'a>() -> WRowBuilder<'a> { let h: Writ = writ_new(256i64); return h.row_builder(8i64); }
+fn main() -> i32 { let mut b = mk(); b.set(3i64, 7i64); return b.span() as i32; }

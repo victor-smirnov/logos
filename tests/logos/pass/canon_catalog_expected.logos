@@ -1,0 +1,94 @@
+// ADR 0020 §7/§4.4: a build's expectations checked against a store as Deem
+// queries. The store cannot know a container's declared name (a family is
+// keyed by its format — twins are one family), the application that chose
+// the ids does; so the build hands `(id, name, format)` per container it
+// opens to `store_catalog_expecting`, and `catalog_moved` / `catalog_missing`
+// (logos.lcm.canon.catalog) say what has to migrate and what to create.
+//
+// Expected by hand. The store holds Ledger at 1, Vec64<u64> at 3 and Narrow
+// at 4. The build expects Ledger at 1 (holds), Vec64<u64> at 3 (holds),
+// Ledger at 4 (the store has Narrow's format there: moved) and Ledger at 6
+// (absent: missing). moved = {(4, Ledger)}, missing = {(6, Ledger)}.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.lcm.canon.catalog;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.lang.str;
+use logos.mem.string;
+use logos.mem.fmt;
+use logos.mem.collections.vec;
+use logos.lang.writ.container;
+use logos.std.wql.wql;
+use logos.std.io;
+
+container Ledger {
+    kind ordered_map;
+    entry { key: u64, val: u64 }
+    measure max(key);
+}
+container Narrow {
+    kind ordered_map;
+    entry { key: u32, val: u8 }
+    measure max(key);
+}
+pub container Vec64<T> {
+    kind vector;
+    entry { elem: T }
+    measure count;
+}
+
+fn fh<C: CtrFamily>() -> u64 { return C::format_hash(); }
+
+fn show(tag: &str, rows: &Vec<(i64, &str)>) {
+    let mut line: String = String::new();
+    line.push_str(tag); line.push_str(":");
+    let mut i: usize = 0;
+    while i < rows.len() {
+        line.push_str(" ("); line.push_i64(rows.get(i).0); line.push_str(", ");
+        line.push_str(rows.get(i).1); line.push_str(")");
+        i = i + 1;
+    }
+    println_string(&line);
+}
+
+fn run_all() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    {
+        let _l = create_ctr::<typeof(Ledger)>(&s1, 1u64).unwrap();
+        let _v = create_ctr::<typeof(Vec64::<u64>)>(&s1, 3u64).unwrap();
+        let _n = create_ctr::<typeof(Narrow)>(&s1, 4u64).unwrap();
+    }
+    let ms: &MemorySnapshot = memory_snapshot_of(&*s1);
+    let led: u64 = fh::<typeof(Ledger)>();
+    let mut fams: Vec<(&str, u64)> = Vec::<(&str, u64)>::new();
+    fams.push(("Ledger", led));
+    let mut exp: Vec<(u64, &str, u64)> = Vec::<(u64, &str, u64)>::new();
+    exp.push((1u64, "Ledger", led));
+    exp.push((3u64, "Vec64<u64>", fh::<typeof(Vec64::<u64>)>()));
+    exp.push((4u64, "Ledger", led));
+    exp.push((6u64, "Ledger", led));
+    let cat: Writ = store_catalog_expecting(ms, &fams, &exp);
+
+    let moved: Vec<(i64, &str)> = match catalog_moved(&cat) { Result::Ok(v) => { v } Result::Err(_e) => { return 2i32; } };
+    let missing: Vec<(i64, &str)> = match catalog_missing(&cat) { Result::Ok(v) => { v } Result::Err(_e) => { return 3i32; } };
+    show("moved", &moved);
+    show("missing", &missing);
+    if moved.len() != 1 || moved.get(0).0 != 4i64 || !str_eq(moved.get(0).1, "Ledger") { return 4i32; }
+    if missing.len() != 1 || missing.get(0).0 != 6i64 { return 5i32; }
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 { return 0i32; }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL canon_catalog_expected: diagnostic code ");
+    msg.push_i64(code as i64);
+    eprintln_string(&msg);
+    return 1i32;
+}

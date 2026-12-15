@@ -1,0 +1,75 @@
+// ADR 0065 W6: evolution compared over type documents (logos.mem.writ.schema_evo).
+// Versions of one schema share its code; each pair is checked as peers do
+// (`schema_compat`) and as a build against its baseline (`schema_evolves`).
+// Expected by hand, per ADR 0065 W6:
+//   compatible  add an Option field; add a #[default] field; retire an optional
+//               field; rename a field (the name is not on the wire); identical.
+//   refused     reuse a code with another type; make a defaulted field required;
+//               add a required field; retire a required field; another schema
+//               code; and, for a baseline only, drop a field without #[retired].
+package schema_evolution;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+use logos.lang.writ.wstring;
+use logos.lang.writ.type_doc;
+use logos.lang.str;
+use logos.mem.string;
+use logos.mem.collections.vec;
+use logos.mem.writ.schema_evo;
+use logos.std.compiler.metaprog;
+
+schema A0 : code(0x0005000000000000) { id: i64 = 0, note: Option<&str> = 1 }
+schema A1 : code(0x0005000000000000) { id: i64 = 0, note: Option<&str> = 1, tag: Option<i64> = 2 }
+schema A2 : code(0x0005000000000000) { id: i64 = 0, note: Option<&str> = 1, #[default(5)] n: i64 = 2 }
+schema A3 : code(0x0005000000000000) { id: i64 = 0, #[retired] note: Option<&str> = 1 }
+schema A4 : code(0x0005000000000000) { ident: i64 = 0, note: Option<&str> = 1 }
+schema B1 : code(0x0005000000000000) { id: i64 = 0, note: Option<i64> = 1 }
+schema B2 : code(0x0005000000000000) { id: i64 = 0, note: Option<&str> = 1, n: i64 = 2 }
+schema B3 : code(0x0005000000000000) { id: i64 = 0, note: Option<&str> = 1, k: i64 = 2 }
+schema B4 : code(0x0005000000000000) { #[retired] id: i64 = 0, note: Option<&str> = 1 }
+schema B5 : code(0x0006000000000000) { id: i64 = 0, note: Option<&str> = 1 }
+schema B6 : code(0x0005000000000000) { id: i64 = 0 }
+
+fn joined(v: Vec<String>) -> String {
+    let mut s: String = String::new();
+    let mut i: usize = 0;
+    while i < v.len() {
+        if i > 0 { s.push_str(" | "); }
+        s.push_str(v.borrow(i).as_str());
+        i = i + 1;
+    }
+    return s;
+}
+
+fn compat(a: TypeDoc, b: TypeDoc) -> String { return joined(schema_compat(a, b)); }
+fn evolves(a: TypeDoc, b: TypeDoc) -> String { return joined(schema_evolves(a, b)); }
+
+fn main() -> i32 {
+    let a0: TypeDoc = type_of::<A0>().doc();
+    // Compatible, both ways.
+    if !str_eq(compat(a0, type_of::<A1>().doc()).as_str(), "") { return 1i32; }
+    if !str_eq(compat(type_of::<A1>().doc(), a0).as_str(), "") { return 2i32; }
+    if !str_eq(compat(a0, type_of::<A2>().doc()).as_str(), "") { return 3i32; }
+    if !str_eq(evolves(a0, type_of::<A3>().doc()).as_str(), "") { return 4i32; }
+    if !str_eq(evolves(a0, type_of::<A4>().doc()).as_str(), "") { return 5i32; }
+    if !str_eq(evolves(a0, a0).as_str(), "") { return 6i32; }
+    // Refused, each with its reason.
+    if !str_eq(compat(a0, type_of::<B1>().doc()).as_str(),
+               "code 1: `note` is logos.lang.option.Option<&str>, `note` is logos.lang.option.Option<i64>") { return 11i32; }
+    if !str_eq(compat(type_of::<A2>().doc(), type_of::<B2>().doc()).as_str(),
+               "code 2: `n` is required by one side, and the other may not write it") { return 12i32; }
+    if !str_eq(compat(a0, type_of::<B3>().doc()).as_str(),
+               "code 2: `k` is required by one side, and the other may not write it") { return 13i32; }
+    if !str_eq(compat(a0, type_of::<B4>().doc()).as_str(),
+               "code 0: `id` is required by one side, and the other may not write it") { return 14i32; }
+    if !str_eq(compat(a0, type_of::<B5>().doc()).as_str(),
+               "schema code 1407374883553280 != 1688849860263936") { return 15i32; }
+    // Dropping an optional field is readable both ways, but a baseline keeps its code.
+    if !str_eq(compat(a0, type_of::<B6>().doc()).as_str(), "") { return 16i32; }
+    if !str_eq(evolves(a0, type_of::<B6>().doc()).as_str(),
+               "code 1: `note` was dropped; a removed field stays declared #[retired]") { return 17i32; }
+    // A document that is no schema's.
+    if !str_eq(compat(a0, type_of::<i64>().doc()).as_str(), "not a schema document") { return 18i32; }
+    return 0i32;
+}

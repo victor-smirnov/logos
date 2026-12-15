@@ -1,0 +1,27 @@
+// A `for<'x> fn(&'x i64)` meets a fn of one named region inside literals
+// (struct field, tuple, enum payload) and at an impl header's lifetime.
+// Twins: fnptr_elided_param_struct_literal_fail, bc_0914k_..._x05 / _x07,
+// bc_fnptrbind_nested_option_return_refuse.
+package fnptr_generality_literals_impl_admits;
+fn ida(x: &i64) -> i64 { return *x; }
+struct H<'a> { f: fn(&'a i64) -> i64 }
+struct S<'a> { r: &'a i64 }
+impl<'a> S<'a> {
+    fn cb(&self, g: fn(&i64) -> i64) -> i64 { let f: fn(&'a i64) -> i64 = g; return f(self.r); }
+}
+fn mk<'r>(v: &'r i64) -> i64 {
+    let h: fn(&i64) -> i64 = ida;
+    let s: H<'r> = H { f: h };
+    let t: (fn(&'r i64) -> i64, i32) = (h, 1i32);
+    let o: Option<fn(&'r i64) -> i64> = Option::Some(h);
+    let mut k: i64 = 0i64;
+    match o { Option::Some(g) => { k = g(v); } Option::None => {} }
+    let sf: fn(&'r i64) -> i64 = s.f;
+    let tf: fn(&'r i64) -> i64 = t.0;
+    return sf(v) + tf(v) + k;
+}
+fn main() -> i32 {
+    let n: i64 = 2i64;
+    let s: S = S { r: &n };
+    return (mk(&n) + s.cb(ida)) as i32;
+}

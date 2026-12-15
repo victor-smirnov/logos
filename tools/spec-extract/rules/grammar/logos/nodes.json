@@ -155,15 +155,15 @@
       "testability": "behavioral"
     },
     {
-      "id": "pat.float.rejected-at-sema",
+      "id": "pat.float.literal-and-range",
       "domain": "pat",
-      "title": "Float-literal pattern parses but is rejected at sema",
-      "statement": "A float literal in match-arm pattern position (PAT_FLOAT) is grammatically accepted but rejected by sema (float equality patterns are not permitted).",
+      "title": "Float literal and range patterns",
+      "statement": "A float literal or a range of float bounds (`a..=b`, `a..b`, `a..`, `..=b`, `..b`, a float const bound) matches a float scrutinee by ordered comparison in the scrutinee's type (NaN matches nothing, -0.0 matches 0.0); a mismatched suffix or an integer scrutinee is E0308, an empty range E0030 / E0579; a float column is covered only by a wildcard.",
       "evidence": [
-        "tools/peg_gen_cpp/grammars/logos.peg#L284"
+        "src/compiler/sema_stmt.cpp",
+        "src/compiler/mlir_gen_stmt.cpp"
       ],
-      "uncertainty": "Rejection logic itself lives outside this slice; only the grammar-level comment attests it.",
-      "testability": "diagnostic"
+      "testability": "behavioral"
     },
     {
       "id": "pat.str.any-position",

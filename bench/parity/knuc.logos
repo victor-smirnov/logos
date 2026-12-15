@@ -1,6 +1,7 @@
 package b_knuc;
 use logos.mem.collections.hashmap;
 extern fn logos_argc() -> i32;
+extern fn printf(fmt: *const u8, ...) -> i32;
 extern fn logos_argv() -> *const *const u8;
 fn reps() -> i64 {
     unsafe {
@@ -22,19 +23,16 @@ fn kernel(r: i64) -> i64 {
     let mut acc: i64 = 0; let mut rep: i64 = 0;
     while rep < r {
         let mut i: i64 = 0;
-        while i < n { seq[i] = (i * 1103515245i64 + 12345i64 + rep) & 3i64; i = i + 1; }
+        while i < n { seq[i as usize] = (i * 1103515245i64 + 12345i64 + rep) & 3i64; i = i + 1; }
         let mut m: HashMap<i64, i64> = hashmap_new::<i64, i64>();
-        let mp: *mut HashMap<i64, i64> = &mut m;
         let mut code: i64 = 0; i = 0; let mut best: i64 = 0;
         while i < n {
-            code = ((code << 2i64) | seq[i]) & mask;
+            code = ((code << 2i64) | seq[i as usize]) & mask;
             if i >= k - 1i64 {
-                unsafe {
-                    // entry().or_insert(0) += 1 — single probe, mirrors the Rust twin.
-                    let pm: *mut i64 = mp.get_or_insert(code, 0i64);
-                    *pm = *pm + 1i64;
-                    if *pm > best { best = *pm; }
-                }
+                // entry().or_insert(0) += 1 — single probe, mirrors the Rust twin.
+                let e: &mut i64 = m.entry(code).or_insert(0i64);
+                *e = *e + 1i64;
+                if *e > best { best = *e; }
             }
             i = i + 1i64;
         }
@@ -43,4 +41,9 @@ fn kernel(r: i64) -> i64 {
     }
     return acc;
 }
-fn main() -> i32 { return (kernel(reps()) & 1i64) as i32; }
+fn main() -> i32 {
+    let v: i64 = kernel(reps());
+    let f: &str = "%ld\n";
+    unsafe { printf(f.as_ptr(), v); }
+    return 0;
+}

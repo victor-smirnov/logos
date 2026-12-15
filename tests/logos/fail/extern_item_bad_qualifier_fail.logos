@@ -1,0 +1,6 @@
+// A foreign item's qualifier is `safe` or `unsafe`.
+package extern_item_bad_qualifier_fail;
+unsafe extern "C" {
+    sound fn abs(x: i32) -> i32;
+}
+fn main() -> i32 { return 0; }

@@ -1,0 +1,28 @@
+// A trait's const parameter in its default bodies is the impl's argument, as a value and as a length: `impl Tr<9>`,
+// the generic `impl<const N: usize> Tr<N> for W<N>`, an overriding method beside a default one, an i8 parameter
+// bound to -3, a default reached through a bound `T: Tr<4>`. rustc: 9 9 963 / 5 5 535 / 40 214 / -4 4.
+package trait_const_param_default_body_battery;
+use logos.std.fmt;
+trait Tr<const C: usize> {
+    fn v(&self) -> usize { return C; }
+    fn arr(&self) -> [u8; C] { return [7u8; C]; }
+    fn sum(&self) -> usize { let a = self.arr(); let mut s: usize = 0; for x in a { s = s + x as usize; } return s + C * 100; }
+}
+trait Sg<const K: i8> { fn k(&self) -> i8 { return K - 1; } }
+struct S;
+struct W<const N: usize>;
+struct U;
+impl Tr<9> for S {}
+impl<const N: usize> Tr<N> for W<N> {}
+impl Tr<2> for U { fn v(&self) -> usize { return 40; } }
+impl Sg<-3> for S {}
+fn g<T: Tr<4>>(t: &T) -> usize { return t.v(); }
+impl Tr<4> for U8 {}
+struct U8;
+fn main() {
+    let s = S; let w: W<5> = W; let u = U;
+    println!("{} {} {}", s.v(), s.arr().len(), s.sum());
+    println!("{} {} {}", w.v(), w.arr().len(), w.sum());
+    println!("{} {}", u.v(), u.sum());
+    println!("{} {}", s.k(), g(&U8));
+}

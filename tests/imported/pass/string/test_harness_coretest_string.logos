@@ -1,7 +1,7 @@
 // Imported from rust-lang/rust@4b0c9d76ae7d387229caea55cfa73c280b08b8a7:
 //   library/alloctests/tests/string.rs (subset).
 //
-// Ported (the String surface Logos provides — stdlib/mem/string):
+// Ported (the String surface Logos provides — stdlib/mem/core/string):
 //   - new + push_str + as_str + len (the canonical build-a-string flow),
 //   - String::from(str),
 //   - equality (eq_str / eq_string),
@@ -26,11 +26,11 @@ use logos.mem.string;
 fn test_push_str_and_len() {
     let mut s: String = String::new();
     assert!(s.is_empty());
-    assert!(s.len() == 0i64);
+    assert!(s.len() == 0);
     s.push_str("hello");
-    assert!(s.len() == 5i64);
+    assert!(s.len() == 5);
     s.push_str(", world");
-    assert!(s.len() == 12i64);
+    assert!(s.len() == 12);
     assert!(s.eq_str("hello, world"));
 }
 
@@ -38,7 +38,7 @@ fn test_push_str_and_len() {
 #[test]
 fn test_from_str() {
     let s: String = String::from("abc");
-    assert!(s.len() == 3i64);
+    assert!(s.len() == 3);
     assert!(s.eq_str("abc"));
     assert!(!s.eq_str("abd"));
 }
@@ -59,12 +59,12 @@ fn test_equality() {
 #[test]
 fn test_clear_and_truncate() {
     let mut s: String = String::from("hello");
-    s.truncate(3i64);
-    assert!(s.len() == 3i64);
+    s.truncate(3);
+    assert!(s.len() == 3);
     assert!(s.eq_str("hel"));
     s.clear();
     assert!(s.is_empty());
-    assert!(s.len() == 0i64);
+    assert!(s.len() == 0);
     // Reusable after clear.
     s.push_str("x");
     assert!(s.eq_str("x"));
@@ -77,7 +77,7 @@ fn test_push_char() {
     s.push_char(72u32);   // 'H'
     s.push_char(105u32);  // 'i'
     assert!(s.eq_str("Hi"));
-    assert!(s.len() == 2i64);
+    assert!(s.len() == 2);
 }
 
 // push_i64 renders an integer as decimal text (Logos convenience).

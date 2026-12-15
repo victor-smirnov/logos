@@ -1,0 +1,50 @@
+// The admitted side of dangerous_implicit_autorefs (squeue raw_deref_implicit_autoref_admitted's battery): a
+// method without `#[rustc_no_implicit_autorefs]` (a user method, Vec's `len` / `push` / `remove`, String's
+// `as_str`), an array's `len` (an unsize, not an autoref), the built-in index into an array or a slice, an
+// explicit `&*p`, and the lint at `allow` / a fulfilled `expect`. rustc 1.98.1 --edition 2021 twin: the same
+// stdout, no diagnostic.
+package raw_deref_autoref_admit;
+use logos.std.fmt;
+struct S { v: i64 }
+impl S { fn m(&self) -> i64 { self.v } }
+struct V { v: Vec<i64> }
+struct A { v: [i64; 2] }
+fn a01(p: *const S) -> i64 { unsafe { (*p).m() } }
+fn a02(p: *const Vec<i64>) -> usize { unsafe { (*p).len() } }
+fn a03(p: *const [i64; 3]) -> usize { unsafe { (*p).len() } }
+fn a04(p: *const [i64]) -> i64 { unsafe { (*p)[1] } }
+fn a05(p: *const [i64; 3]) -> i64 { unsafe { (*p)[2] } }
+fn a08(p: *const V) -> usize { unsafe { (*p).v.len() } }
+fn a10(p: *const [i64]) -> usize { unsafe { (&*p).len() } }
+fn a11(p: *mut [i64]) { unsafe { (*p)[0] = 4; } }
+fn a12(p: *mut Vec<i64>) { unsafe { (*p).push(4); } }
+fn a22(p: *const A) -> usize { unsafe { (*p).v.len() } }
+fn v4(p: *const [[i64; 2]; 2]) -> i64 { unsafe { (*p)[1][0] } }
+fn v7(p: *const str) -> usize { unsafe { (&*p).len() } }
+fn v8(p: *const A) -> i64 { unsafe { (*p).v[1] } }
+fn v9(p: *const String) -> usize { unsafe { (*p).as_str().len() } }
+fn v11(p: *const Vec<i64>) -> i64 { unsafe { (&*p)[0] } }
+fn v13(p: *mut V) -> i64 { unsafe { (*p).v.remove(0) } }
+#[allow(dangerous_implicit_autorefs)]
+fn a25(p: *const [i64]) -> usize { unsafe { (*p).len() } }
+#[expect(dangerous_implicit_autorefs)]
+fn a27(p: *const [i64]) -> bool { unsafe { (*p).is_empty() } }
+fn main() -> i32 {
+    let s = S { v: 5 };
+    let mut w: Vec<i64> = Vec::new();
+    w.push(7);
+    w.push(8);
+    let mut arr: [i64; 3] = [1, 2, 3];
+    let mut vs = V { v: Vec::new() };
+    vs.v.push(9);
+    let a2 = A { v: [10, 11] };
+    let aa: [[i64; 2]; 2] = [[1, 2], [12, 4]];
+    let st = String::from("abcd");
+    println!("{} {} {} {} {}", a01(&s), a02(&w), a03(&arr), a04(&arr), a05(&arr));
+    println!("{} {} {} {}", a08(&vs), a10(&arr), a22(&a2), v4(&aa));
+    a11(&mut arr);
+    a12(&mut w);
+    println!("{} {} {} {}", arr[0], w.len(), v7("xyz"), v8(&a2));
+    println!("{} {} {} {} {}", v9(&st), v11(&w), a25(&arr), a27(&arr), v13(&mut vs));
+    return 0;
+}

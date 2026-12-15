@@ -1,0 +1,20 @@
+// ADR 0056 R2c: a `#[global_allocator]` static in a fn body, of a block-local type, routes every
+// allocation through it, as rustc's. Expected stdout is rustc 1.98.1's (Box + vec! = 2 allocations).
+package alloc_global_allocator_block_local;
+use logos.lang.alloc;
+use logos.std.alloc;
+use logos.std.fmt;
+static mut N: usize = 0;
+fn main() {
+    struct L;
+    unsafe impl GlobalAlloc for L {
+        unsafe fn alloc(&self, l: Layout) -> *mut u8 { unsafe { N += 1; System.alloc(l) } }
+        unsafe fn dealloc(&self, p: *mut u8, l: Layout) { unsafe { System.dealloc(p, l) } }
+    }
+    #[global_allocator]
+    static A: L = L;
+    let n = unsafe { N };
+    let b = Box::new(5i64);
+    let v: Vec<i64> = vec![1, 2, 3];
+    println!("{} {} {}", *b, v.len(), unsafe { N } - n);
+}

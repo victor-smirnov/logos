@@ -1,0 +1,15 @@
+// A projection heads an expression path (Rust): `D::Elem::mk()`, `<D::Elem>::default()`,
+// `<D::Elem as Default>::default()`, and `Default::default()` at `D::Elem` takes Self from the expected
+// projection (it was a TypeVar named "D::Elem"). rustc twin: exit 5.
+package assoc_projection_expr_path;
+use logos.lang.default;
+trait Mk { fn mk() -> Self; }
+impl Mk for i64 { fn mk() -> i64 { return 5; } }
+trait Dim { type Elem: Default + Mk; }
+struct D2;
+impl Dim for D2 { type Elem = i64; }
+fn a<D: Dim>() -> D::Elem { return D::Elem::mk(); }
+fn b<D: Dim>() -> D::Elem { return <D::Elem>::default(); }
+fn c<D: Dim>() -> D::Elem { return <D::Elem as Default>::default(); }
+fn d<D: Dim>() -> D::Elem { return Default::default(); }
+fn main() -> i32 { return (a::<D2>() + b::<D2>() + c::<D2>() + d::<D2>()) as i32; }

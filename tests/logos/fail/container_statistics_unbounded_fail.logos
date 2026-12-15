@@ -1,0 +1,8 @@
+// ADR 0048 R12 — Canon: a statistic column is an integer: an unbounded value is a byte string.
+package test;
+
+use logos.lcm.canon.container_item;
+
+container M { kind ordered_map; entry { key: u64, val: str } value unbounded; measure max(key); statistics (key, val); }
+
+fn main() -> i32 { return 0i32; }

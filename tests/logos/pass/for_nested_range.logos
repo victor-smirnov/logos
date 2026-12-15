@@ -1,6 +1,6 @@
 package for_nested_range;
 // F08: nested for ranges
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let mut count: i32 = 0;
     for i in 0..4 {
         for j in 0..4 {
@@ -15,4 +15,4 @@ unsafe fn main() -> i32 {
     // Let's use count of pairs with i < j in 0..9: 9*8/2=36, not 42
     // count = 12, 12 + 30 = 42 ✓
     return count + 30;
-}
+} }

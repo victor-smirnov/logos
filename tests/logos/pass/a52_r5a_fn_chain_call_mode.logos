@@ -1,0 +1,25 @@
+// ADR 0052 R5a: `Fn: FnMut: FnOnce` with `Output` on `FnOnce`; `f(x)` through an `F: Fn*` bound calls the
+// method of that bound's trait (rustc 1.98.1, `#![feature(unboxed_closures, fn_traits)]`).
+package a52_r5a_fn_chain_call_mode;
+use logos.std.fmt;
+struct P { k: i64 }
+impl Drop for P { fn drop(&mut self) { println!("drop P {}", self.k); } }
+impl FnOnce<i64> for P {
+    type Output = i64;
+    fn call_once(self: P, x: i64) -> i64 { println!("call_once {}", self.k); return self.k + x; }
+}
+impl FnMut<i64> for P {
+    fn call_mut(&mut self, x: i64) -> i64 { println!("call_mut {}", self.k); self.k = self.k + 1; return self.k + x; }
+}
+impl Fn<i64> for P {
+    fn call(&self, x: i64) -> i64 { println!("call {}", self.k); return self.k + x; }
+}
+fn apply_fn<F: Fn(i64) -> i64>(f: F, x: i64) -> i64 { return f(x) + f(x); }
+fn apply_mut<F: FnMut(i64) -> i64>(mut f: F, x: i64) -> i64 { let a = f(x); return a + f(x); }
+fn apply_once<F: FnOnce(i64) -> i64>(f: F, x: i64) -> i64 { return f(x); }
+fn main() {
+    println!("{}", apply_fn(P { k: 10 }, 1));
+    println!("{}", apply_mut(P { k: 20 }, 1));
+    println!("{}", apply_once(P { k: 30 }, 1));
+    println!("end");
+}

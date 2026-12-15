@@ -1,0 +1,19 @@
+names upsert ada lovelace -> none
+names upsert ada byron -> lovelace
+names find ada byron
+names find bob none
+names size 1
+names remove ada byron
+names size 0
+tags upsert 7 seven -> none
+tags find 7 seven
+tags remove 7 seven
+tags find 7 none
+ids upsert k 42 -> none
+ids upsert k 43 -> 42
+ids find k 43
+short upsert 5 five -> none
+short upsert 5 V -> five
+short find 5 V
+short find 6 none
+short remove 5 V

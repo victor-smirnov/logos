@@ -34,7 +34,7 @@ fn main() -> i32 {
 
         // step_by(2): 1, 3, 5, 7 = 16.
         let it3 = iter_copied::<SliceIter<i32>, i32>(iter_over_slice::<i32>(&arr));
-        if iter_fold(iter_step_by(it3, 2i64), 0i32, add_i32) != 16i32 {
+        if iter_fold(iter_step_by(it3, 2), 0i32, add_i32) != 16i32 {
             return 3i32;
         }
 
@@ -46,13 +46,13 @@ fn main() -> i32 {
 
         // Method-shortcut chain: .take_while(...).fold(...)
         let it5 = iter_copied::<SliceIter<i32>, i32>(iter_over_slice::<i32>(&arr));
-        if it5.take_while(lt5).fold::<i32>(0i32, add_i32) != 10i32 {
+        if it5.take_while(lt5).fold::<i32, _>(0i32, add_i32) != 10i32 {
             return 5i32;
         }
 
         // Method-shortcut chain: .step_by(2).fold(...)
         let it6 = iter_copied::<SliceIter<i32>, i32>(iter_over_slice::<i32>(&arr));
-        if it6.step_by(2i64).fold::<i32>(0i32, add_i32) != 16i32 {
+        if it6.step_by(2).fold::<i32, _>(0i32, add_i32) != 16i32 {
             return 6i32;
         }
     }

@@ -1,0 +1,8 @@
+// ADR 0048 R11.2 — Canon: a statistic column is a column of the vector's rel `row(pos, val)`.
+package test;
+
+use logos.lcm.canon.container_item;
+
+container V { kind vector; entry { val: u64 } statistics (pos, key); }
+
+fn main() -> i32 { return 0i32; }

@@ -1,0 +1,28 @@
+// ADR 0062 R10b: Trama templates parsed by the peg_gen_logos parser (logos.mem.writ.trama_parser); writ_exerciser_trama
+// parses the same corpus with the parser peg_gen_cpp generates from the same trama.peg and must print the same trees.
+package writ_r10_trama_parse; use logos.lang.ops;
+use logos.std.fmt;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.mem.writ.stringify;
+use logos.mem.writ.trama_parser;
+use logos.lang.rc;
+use logos.lang.str;
+use logos.mem.string;
+
+fn main() -> i32 {
+    let all: &str = include_str!("writ_r10_trama_parse.tpl");
+    let n: i64 = all.len() as i64;
+    let mut p: i64 = 0;
+    while p <= n {
+        let mut q: i64 = p;
+        while q < n && !(q + 5 <= n && str_byte_at(all, q) == 10u8 && str_byte_at(all, q + 1) == 37u8 && str_byte_at(all, q + 2) == 37u8 && str_byte_at(all, q + 3) == 37u8 && str_byte_at(all, q + 4) == 10u8) { q = q + 1; }
+        let t: &str = unsafe { str_from_raw((all.as_ptr() as i64 + p) as *const u8, (q - p) as usize) };
+        let rc: Rc<Writ> = writ_rc(65536);
+        let h: &Writ = rc.deref();
+        let root: WAny = parse_tpl(t, h);
+        if root.is_null() { println!("<parse-error>"); } else { println!("{}", stringify(root).as_str()); }
+        p = q + 5;
+    }
+    return 0;
+}

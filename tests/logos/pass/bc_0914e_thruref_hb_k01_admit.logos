@@ -6,7 +6,7 @@ use logos.mem.string;
 fn main() -> i32 {
     let mut foo: Option<String> = Option::Some(String::from("foo"));
     let bar: &mut Option<String> = &mut foo;
-    let mut n: i64 = 0i64;
+    let mut n: usize = 0;
     match bar {
         Option::Some(baz) => {
             n = baz.len();

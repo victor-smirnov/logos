@@ -5,7 +5,7 @@
 
 package cast;
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     // u8 to i32
     let byte: u8 = 200;
     let wide: i32 = byte as i32;      // 200
@@ -15,4 +15,4 @@ unsafe fn main() -> i32 {
     let back: i32 = big as i32;       // 200
 
     return back - 158;                // 200 - 158 = 42
-}
+} }

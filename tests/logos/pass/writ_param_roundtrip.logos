@@ -13,7 +13,7 @@ fn param_index(v: WAny) -> u32 {
     return ((v.raw() as u64) >> 8u64) as u32;
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let p0: WAny = embed_param(0 as u32);
     if !is_param(p0) { return 1; }
     if param_index(p0) != 0 as u32 { return 2; }
@@ -31,4 +31,4 @@ unsafe fn main() -> i32 {
     let pmax: WAny = embed_param(16777215 as u32);
     if param_index(pmax) != 16777215 as u32 { return 8; }
     return 0;
-}
+} }

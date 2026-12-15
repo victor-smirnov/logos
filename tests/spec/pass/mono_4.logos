@@ -31,9 +31,9 @@ fn main() -> i64 {
     // type_of::<T>().kind is the LogosType kind discriminant of the concrete T:
     // stable per kind, and distinct across distinct kinds (struct vs integer).
     {
-        let ka: u32 = type_of::<Plain>().kind;
-        let kb: u32 = type_of::<Plain>().kind;
-        let ki: u32 = type_of::<i64>().kind;
+        let ka: u32 = type_of::<Plain>().kind();
+        let kb: u32 = type_of::<Plain>().kind();
+        let ki: u32 = type_of::<i64>().kind();
         if ka != kb { return 1; }            // stable
         if ka == ki { return 2; }            // struct kind != integer kind
     }
@@ -56,27 +56,28 @@ fn main() -> i64 {
     // type_of::<T>().name is the canonical type_str(T) string. For a primitive
     // it round-trips its spelling; distinct types yield distinct names.
     {
-        let ni: &[u8] = type_of::<i32>().name.as_bytes();
-        let nu: &[u8] = type_of::<u64>().name.as_bytes();
+        let ni: &[u8] = type_of::<i32>().name().as_bytes();
+        let nu: &[u8] = type_of::<u64>().name().as_bytes();
         if ni.len() == 0 { return 7; }       // non-empty for a concrete type
         if ni.len() == nu.len() && eq_bytes(ni, nu) { return 8; } // i32 != u64
         if !eq_bytes(ni, "i32".as_bytes()) { return 9; }                     // canonical
     }
 
     // @rule mono.intrinsic.type-uid-of
-    // type_of::<T>().uid is the low 64 bits of the nominal UID; type_uid_hi is
-    // the high 64 over the same canonical input. Both stable; distinct nominal
+    // type_of::<T>().uid is the 128-bit nominal UID (ADR 0060 R8); type_uid_hi is
+    // its high 64 bits over the same canonical input. Both stable; distinct nominal
     // types (Pair<i32,i32> vs Pair<i32,u32>) differ; uid is nonzero.
     {
-        let lo_a:  u64 = type_of::<Pair<i32, i32>>().uid;
-        let lo_a2: u64 = type_of::<Pair<i32, i32>>().uid;
-        let lo_b:  u64 = type_of::<Pair<i32, u32>>().uid;
+        let lo_a:  u128 = type_of::<Pair<i32, i32>>().uid();
+        let lo_a2: u128 = type_of::<Pair<i32, i32>>().uid();
+        let lo_b:  u128 = type_of::<Pair<i32, u32>>().uid();
         let hi_a:  u64 = type_uid_hi::<Pair<i32, i32>>();
         let hi_a2: u64 = type_uid_hi::<Pair<i32, i32>>();
         if lo_a != lo_a2 { return 10; }      // low half stable
         if hi_a != hi_a2 { return 11; }      // high half stable
         if lo_a == lo_b  { return 12; }      // nominal types differ
-        if lo_a == 0u64  { return 13; }      // nonzero
+        if lo_a == 0u128 { return 13; }      // nonzero
+        if (lo_a >> 64u32) as u64 != hi_a { return 90; }   // its high half is type_uid_hi
     }
 
     // @rule mono.intrinsic.is-same
@@ -152,7 +153,7 @@ fn main() -> i64 {
 // Byte-slice equality helper (avoids any stdlib String dependency).
 fn eq_bytes(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() { return false; }
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < a.len() {
         if a[i] != b[i] { return false; }
         i = i + 1;

@@ -174,11 +174,10 @@
     {
       "id": "layout.array.inline-element-storage",
       "domain": "layout",
-      "title": "arrays and slice buffers store struct/tuple elements inline",
-      "statement": "Struct, zoned-struct, and tuple elements are stored inline by value in array and slice buffers (stride = sizeof(element)); iterating yields a pointer directly into the inline storage. Trait-object/closure/slice elements are stored as 16-byte fat pairs. Scalar elements are stored by their natural representation.",
+      "title": "arrays and slice buffers store struct/tuple/closure elements inline",
+      "statement": "Struct, zoned-struct, tuple and closure elements are stored inline by value in array and slice buffers (stride = sizeof(element)); iterating yields a pointer directly into the inline storage. Trait-object/slice elements are stored as 16-byte fat pairs. Scalar elements are stored by their natural representation.",
       "evidence": [
-        "src/compiler/mlir_gen_stmt.cpp#L2451-L2468",
-        "src/compiler/mlir_gen_stmt.cpp#L2587-L2625"
+        "src/compiler/mlir_gen_expr.cpp (MLIRGenImpl::place_slot_type)"
       ]
     }
   ]

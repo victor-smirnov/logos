@@ -1,6 +1,6 @@
 // Imported from rust-lang/rust@4b0c9d76ae7d387229caea55cfa73c280b08b8a7
 // Original path: tests/ui/self/by-value-self-in-mut-slot.rs
-// Modifications: isize→i64; `mut self` → `mut self: X`; assert_eq! → return-code check.
+// Modifications (the trait declares rustc's receiver again; a declared `self: <type>` there is E0307): isize→i64; `mut self` → `mut self: X`; assert_eq! → return-code check.
 // Tests a `mut self`-receiver trait method that mutates a field of the (moved) receiver
 // and returns it, dispatched through a `Changer` trait impl.
 package by_value_self_in_mut_slot_b135;
@@ -8,7 +8,7 @@ package by_value_self_in_mut_slot_b135;
 struct X { a: i64 }
 
 trait Changer {
-    fn change(self: X) -> X;
+    fn change(self) -> Self;
 }
 
 impl Changer for X {

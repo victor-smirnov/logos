@@ -1,0 +1,1 @@
+the trait bound `S: Add<u32>` is not satisfied (E0277)

@@ -1,0 +1,19 @@
+// ADR 0055 R2c: a move out of `*b` and its re-initialisation (the `*b` move battery, q01_field_cond_reinit). Expected stdout: rustc 1.98.1 (RUSTC_BOOTSTRAP=1, allocator_api).
+package a55_r2c_q01_field_cond_reinit;
+use logos.mem.boxed; use logos.std.fmt; use logos.lang.alloc; use logos.lang.ptr;
+struct Pr;
+unsafe impl Allocator for Pr {
+    fn allocate(&self, l: Layout) -> Result<NonNull<[u8]>, AllocError> { println!("alloc {}", l.size()); Global.allocate(l) }
+    unsafe fn deallocate(&self, p: NonNull<u8>, l: Layout) { println!("dealloc {}", l.size()); unsafe { Global.deallocate(p, l) } }
+}
+struct D { n: i64 }
+impl Drop for D { fn drop(&mut self) { println!("drop D{}", self.n); } }
+struct Q { a: D, b: D }
+fn bx(n: i64) -> Box<D, Pr> { Box::new_in(D { n: n }, Pr) }
+fn f(c: bool) {
+    let mut q = Q { a: D { n: 1 }, b: D { n: 2 } };
+    if c { let x = q.a; println!("took {}", x.n); }
+    q.a = D { n: 3 };
+    println!("now {}", q.a.n);
+}
+fn main() { f(true); println!("--"); f(false); }

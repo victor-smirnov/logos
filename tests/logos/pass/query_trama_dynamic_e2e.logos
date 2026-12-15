@@ -13,12 +13,13 @@ package test;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
 use logos.lang.writ.array;
-use logos.std.wql.ir;              // WRef<S>
+use logos.mem.writ.el_ir;              // WRef<S>
 use logos.std.wql.catalog_macro;   // schema_catalog!
 use logos.mem.deem;               // SchemaCatalog / QEnv / Tpl / QError
 use logos.lang.result;
 use logos.mem.string;
 use logos.lang.str;
+use logos.lang.writ.wmap;
 
 pub schema Emp : code(0x0A02_0000_0000_0001) {
     name: &str = 0,
@@ -30,8 +31,8 @@ pub schema Team : code(0x0A02_0000_0000_0002) {
     emps:  WRef<Emp> = 1,
 }
 
-impl Emp  { pub fn as_any(self: &Emp)  -> WAny { return unsafe { WAny::ref_to((self.m as i64) as *const u8) }; } }
-impl Team { pub fn as_any(self: &Team) -> WAny { return unsafe { WAny::ref_to((self.m as i64) as *const u8) }; } }
+impl Emp<'_>  { pub fn as_any(self: Self) -> WAny { return unsafe { WAny::ref_to((self.m as *const WMap<Wu6, WAny> as i64) as *const u8) }; } }
+impl Team<'_> { pub fn as_any(self: Self) -> WAny { return unsafe { WAny::ref_to((self.m as *const WMap<Wu6, WAny> as i64) as *const u8) }; } }
 
 resource cat = schema_catalog!{ Emp, Team };
 

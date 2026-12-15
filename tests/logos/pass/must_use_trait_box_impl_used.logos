@@ -1,0 +1,16 @@
+// A `Box<impl Tr>` kept (`let _ =`, a binding, a call through it) is not refused; the opaque type answers through
+// its bound. rustc 1.98.1 --edition 2024 under `#![deny(unused_must_use)]`: compiles, exit 0, the output below.
+package must_use_trait_box_impl_used;
+use logos.std.fmt;
+#[must_use]
+trait Tr { fn v(&self) -> i32; }
+struct S { a: i32 }
+impl Tr for S { fn v(&self) -> i32 { return self.a; } }
+fn mk(a: i32) -> Box<impl Tr> { return Box::new(S { a: a }); }
+fn main() -> i32 {
+    let _ = mk(1);
+    let b = mk(2);
+    let p = (1, mk(3));
+    println!("{} {} {}", b.v(), p.1.v(), mk(4).v());
+    return 0;
+}

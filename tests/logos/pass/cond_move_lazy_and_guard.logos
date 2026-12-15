@@ -64,7 +64,7 @@ fn guard_borrow(n: i64) {
     match n { x if borrows(&a) => { pr("g%ld ", x); }, _ => { ps("o "); } }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     ps("and+   "); and_rhs(true);         ps("\n");
     ps("and-   "); and_rhs(false);        ps("\n");
     ps("or+    "); or_rhs(true);          ps("\n");
@@ -80,4 +80,4 @@ unsafe fn main() -> i32 {
     ps("gskip2 "); guard_skipped(1);      ps("\n");
     ps("gbor   "); guard_borrow(1);       ps("\n");
     return 0;
-}
+} }

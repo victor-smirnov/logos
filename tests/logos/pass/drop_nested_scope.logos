@@ -15,7 +15,7 @@ impl Drop for Resource {
     }
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     let result: i32 = 42;
     let outer: Resource = Resource { id: 1 };
     if true {
@@ -24,4 +24,4 @@ unsafe fn main() -> i32 {
     }
     print("out ");
     return result;
-}
+} }

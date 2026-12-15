@@ -8,18 +8,18 @@ impl C { fn bump(self: &mut C) { self.n = self.n + 1i64; } }
 fn main() -> i32 {
     let mut v: Vec<C> = Vec::new();
     v.push(C { n: 1 });
-    v[0u64].bump();
+    v[0].bump();
     let mut w: Vec<Vec<i64>> = Vec::new();
     w.push(Vec::new());
-    w[0u64].push(5);
-    w[0u64].push(6);
+    w[0].push(5);
+    w[0].push(6);
     let mut bs: Vec<Box<Vec<i64>>> = Vec::new();
     bs.push(Box::new(Vec::new()));
     let mut inner: Vec<i64> = Vec::new();
     {
         let mut vs: Vec<&mut Vec<i64>> = Vec::new();
         vs.push(&mut inner);
-        vs[0u64].push(9);
+        vs[0].push(9);
     }
-    return (v[0u64].n + w[0u64][1u64] + inner[0u64] + bs.len() - 18) as i32;
+    return (v[0].n + w[0][1] + inner[0] + bs.len() as i64 - 18) as i32;
 }

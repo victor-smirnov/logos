@@ -1,0 +1,15 @@
+exit: 0
+stdout:
+1
+drop S1
+after 1
+drop S3
+after 2
+drop S4
+drop S3
+7
+drop S5
+8
+drop S10
+13
+end

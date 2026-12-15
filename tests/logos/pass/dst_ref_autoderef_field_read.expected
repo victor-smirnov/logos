@@ -1,0 +1,8 @@
+exit: 0
+stdout:
+rr 106 106 100
+rb 200
+rbm 2200 8
+rm 1300 9
+vec 100 200
+opt 106

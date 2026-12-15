@@ -1,0 +1,11 @@
+// A struct literal moves `helpers` into its first field, then reads `helpers[0]`
+// in the second: rustc E0382. The field operands were all read at the aggregate.
+package struct_field_move_then_index_read_fail;
+struct NC { a: i64 }
+impl Drop for NC { fn drop(self: &mut NC) {} }
+struct Helper { helpers: [NC; 2], is_empty: bool }
+fn main() -> i32 {
+    let helpers: [NC; 2] = [NC { a: 1i64 }, NC { a: 2i64 }];
+    let h = Helper { helpers: helpers, is_empty: helpers[0].a == 0i64 };
+    return 0i32;
+}

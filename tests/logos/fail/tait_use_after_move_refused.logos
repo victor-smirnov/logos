@@ -1,0 +1,8 @@
+// ADR 0058 R1 (lt12): the alias's bound is not Copy, so its value moves although the hidden i32 is Copy.
+// rustc 1.98.1 --edition 2021, RUSTC_BOOTSTRAP=1, `#![feature(type_alias_impl_trait)]`: E0382.
+package tait_use_after_move_refused;
+use logos.std.fmt;
+type B = impl Debug;
+#[define_opaque(B)]
+fn mkb() -> B { 5i32 }
+fn main() { let a = mkb(); let b = a; println!("{:?} {:?}", a, b); }

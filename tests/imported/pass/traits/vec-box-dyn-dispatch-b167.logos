@@ -25,18 +25,18 @@ impl Shape for Square { fn area(self: &Square) -> i64 { return self.side * self.
 impl Shape for Rect { fn area(self: &Rect) -> i64 { return self.w * self.h; } }
 
 fn main() -> i32 {
-    let mut v: Vec<Box<dyn Shape>> = vec_new::<Box<dyn Shape>>();
-    v.push(box_new(Square { side: 3i64 }));
-    v.push(box_new(Rect { w: 4i64, h: 5i64 }));
+    let mut v: Vec<Box<dyn Shape>> = Vec::<Box<dyn Shape>>::new();
+    v.push(Box::new(Square { side: 3i64 }));
+    v.push(Box::new(Rect { w: 4i64, h: 5i64 }));
     let mut acc: i64 = 0i64;
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < v.length() {
         // Borrow the element — moving an owning `Box<dyn>` out of the Vec via
         // `get` is (correctly) rejected: it would alias the Vec's storage and
         // double-free on drop. Dispatch through the borrow (Rust idiom).
         let b = v.borrow(i);
         acc = acc + b.area();
-        i = i + 1i64;
+        i = i + 1;
     }
     if acc != 29i64 { return 1i32; }
     return 0i32;

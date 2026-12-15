@@ -1,0 +1,207 @@
+// row_index_deem — ADR 0027 S12(c): the two index shapes as Deem sources, the
+// relation entry(value, identity) in value order. Checks, over a clustered
+// table that keeps a unique index on a string column and a non-unique one on a
+// nullable int column (400 rows inserted scrambled):
+//   * the unique index: a point lookup, a miss, a prefix that is not a value,
+//     ranges from and up to a value, in value order;
+//   * the non-unique index: every row in value order and then in the order the
+//     identities were added, a point lookup, a miss, both ranges;
+//   * the rows whose column holds a value: the index joined with its table on
+//     the identity;
+//   * readers over the index containers in the writer's own snapshot.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.lcm.canon.rowtable;
+use logos.lcm.canon.rowindex;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.writ.table;
+use logos.mem.boxed;
+use logos.lang.writ.objdata;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.row;
+use logos.lang.writ.wstring;
+use logos.mem.sync;
+use logos.mem.string;
+use logos.lang.str;
+use logos.lang.option;
+use logos.lang.result;
+use logos.mem.collections.vec;
+use logos.std.io;
+use logos.std.fmt;
+
+container Orders { kind ordered_map; entry { key: i64, val: WritObjectData } value unbounded; measure max(key); }
+container UEmail { kind ordered_map; entry { key: (str, i64), val: () } measure max(key); }
+container MQty { kind ordered_map; entry { key: i64, val: str } value unbounded; measure max(key); }
+
+type OrdersH = <typeof(Orders) as CtrFamily>::Handle;
+type UEmailH = <typeof(UEmail) as CtrFamily>::Handle;
+type MQtyH = <typeof(MQty) as CtrFamily>::Handle;
+
+fn need(o: Option<Rc<dyn Snapshot>>) -> Rc<dyn Snapshot> {
+    return match o { Option::Some(s) => s, Option::None => { panic("row_indexed_table: snapshot not found") } };
+}
+fn ser(v: WAny) -> WritObjectData {
+    return match wod_serialize(v) { Result::Ok(d) => d, Result::Err(_) => { panic("row_indexed_table: serialize") } };
+}
+fn refused<T>(r: Result<T, TableError>) -> bool {
+    return match r { Result::Ok(_) => false, Result::Err(_) => true };
+}
+fn str_of(p: &str, k: i64) -> String {
+    let mut n: String = String::new();
+    n.push_str(p);
+    n.push_i64(k);
+    return n;
+}
+fn ws(w: &Writ, p: &str, k: i64) -> WAny { return WAny::from(w.wstring(str_of(p, k).as_str())); }
+fn same<T: PartialEq>(a: &Vec<T>, b: &Vec<T>) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut i: usize = 0;
+    while i < a.len() { if a[i] != b[i] { return false; } i = i + 1; }
+    return true;
+}
+fn has<T: PartialEq>(a: &Vec<T>, x: T) -> bool {
+    let mut i: usize = 0;
+    while i < a.len() { if a[i] == x { return true; } i = i + 1; }
+    return false;
+}
+fn keys(r: Result<Vec<i64>, TableError>) -> Vec<i64> {
+    return match r { Result::Ok(v) => v, Result::Err(_) => { panic("row_indexed_table: no index on the column") } };
+}
+fn oids(r: Result<Vec<u64>, TableError>) -> Vec<u64> {
+    return match r { Result::Ok(v) => v, Result::Err(_) => { panic("row_indexed_table: no index on the column") } };
+}
+fn one(k: i64) -> Vec<i64> { let mut v: Vec<i64> = Vec::new(); v.push(k); return v; }
+
+// ── the clustered table and its two indexes ─────────────────────────────────
+
+// Row k: id (0) = k, email (1) = "e<k>", qty (2) = k % 7 unless k % 5 == 0.
+fn order_row(k: i64) -> WritObjectData {
+    let w: Writ = writ_new(4096i64);
+    let mut b: WRowBuilder = w.row_builder(3i64);
+    b.set(0i64, k);
+    b.set(1i64, str_of("e", k).as_str());
+    match qty_of(k) { Option::Some(x) => { b.set(2i64, x); } Option::None => {} }
+    let r: &mut WRow = w.row_finish(&b);
+    return ser(WAny::from(&*r));
+}
+fn qty_of(k: i64) -> Option<i64> { return if k % 5i64 == 0i64 { Option::None } else { Option::Some(k % 7i64) }; }
+
+fn order_meta() -> TableMetadata {
+    let mut t: TableMetadata = TableMetadata::new(TableKind::Clustered);
+    let _ = t.add_column("id", ColType::Int, false);
+    let _ = t.add_column("email", ColType::String, false);
+    let _ = t.add_column("qty", ColType::Int, true);
+    return t;
+}
+
+pub deem email_at(ix: &UniqueIndex<String, i64, UEmailH>, e: String) { from ix i where i.key == e select i.val }
+pub deem email_from(ix: &UniqueIndex<String, i64, UEmailH>, lo: String) { from ix i where i.key >= lo select (i.key, i.val) }
+pub deem email_upto(ix: &UniqueIndex<String, i64, UEmailH>, hi: String) { from ix i where i.key <= hi select i.val }
+pub deem qty_all(ix: &MultiIndex<i64, i64, MQtyH>) { from ix i select (i.key, i.val) }
+pub deem qty_at(ix: &MultiIndex<i64, i64, MQtyH>, v: i64) { from ix i where i.key == v select i.val }
+pub deem qty_from(ix: &MultiIndex<i64, i64, MQtyH>, lo: i64) { from ix i where i.key >= lo select (i.key, i.val) }
+pub deem qty_upto(ix: &MultiIndex<i64, i64, MQtyH>, hi: i64) { from ix i where i.key <= hi select i.val }
+pub deem rows_of_qty(ix: &MultiIndex<i64, i64, MQtyH>, t: &ClusteredTable<i64, OrdersH>, v: i64) { from ix i join t r on r.key == i.val where i.key == v select (r.key, r.val) }
+
+// The model of the qty index: (v, k) in value order, then key order.
+fn qty_model(lo: i64, hi: i64) -> Vec<(i64, i64)> {
+    let mut out: Vec<(i64, i64)> = Vec::new();
+    let mut v: i64 = lo;
+    while v <= hi {
+        let mut k: i64 = 0i64;
+        while k < N { if qty_of(k) == Option::Some(v) { out.push((v, k)); } k = k + 1i64; }
+        v = v + 1i64;
+    }
+    return out;
+}
+fn same_pairs(a: &Vec<(i64, i64)>, b: &Vec<(i64, i64)>) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut i: usize = 0;
+    while i < a.len() { if a[i].0 != b[i].0 || a[i].1 != b[i].1 { return false; } i = i + 1; }
+    return true;
+}
+fn seconds(a: &Vec<(i64, i64)>) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec::new();
+    let mut i: usize = 0;
+    while i < a.len() { out.push(a[i].1); i = i + 1; }
+    return out;
+}
+
+const N: i64 = 400i64;
+
+fn run_all() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let s: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let mut t: ClusteredTable<i64, OrdersH> = match clustered_new::<i64, OrdersH>(create_ctr::<typeof(Orders)>(&s, 1u64).unwrap(), &order_meta()) {
+        Result::Ok(x) => x,
+        Result::Err(_) => { return 9i32; }
+    };
+    let ue: Box<dyn RowIndex<i64>> = Box::new(unique_index::<String, i64, UEmailH>(create_ctr::<typeof(UEmail)>(&s, 2u64).unwrap(), 1i64));
+    let mq: Box<dyn RowIndex<i64>> = Box::new(multi_index::<i64, i64, MQtyH>(create_ctr::<typeof(MQty)>(&s, 3u64).unwrap(), 2i64));
+    if refused(t.add_index(ue)) || refused(t.add_index(mq)) { return 10i32; }
+    // scrambled inserts: the qty runs hold keys in insertion order
+    let mut i: i64 = 0i64;
+    while i < N { let k: i64 = (i * 151i64) % N; if refused(t.insert(k, &order_row(k))) { return 11i32; } i = i + 1i64; }
+    // readers over the index containers, in the same snapshot as the table.
+    // The table's indexes hold each container's one writer (ADR 0042 E4), so
+    // the snapshot is committed first: a committed snapshot takes any number
+    // of handles.
+    s.commit().unwrap();
+    let ex: UniqueIndex<String, i64, UEmailH> = unique_index::<String, i64, UEmailH>(open_ctr::<typeof(UEmail)>(&s, 2u64).unwrap(), 1i64);
+    let qx: MultiIndex<i64, i64, MQtyH> = multi_index::<i64, i64, MQtyH>(open_ctr::<typeof(MQty)>(&s, 3u64).unwrap(), 2i64);
+    // the unique index: point, miss, range from, range up to
+    let a: Vec<i64> = email_at(&ex, str_of("e", 123i64)).unwrap();
+    if a.len() != 1 || a[0] != 123i64 { return 12i32; }
+    if email_at(&ex, String::from_str("e12")).unwrap().len() != 1 || email_at(&ex, String::from_str("e1x")).unwrap().len() != 0 { return 13i32; }
+    // "e95" .. "e99" sort last among e0..e399
+    let f: Vec<(String, i64)> = email_from(&ex, String::from_str("e95")).unwrap();
+    if f.len() != 5 || f[0].1 != 95i64 || f[4].1 != 99i64 { return 14i32; }
+    let u: Vec<i64> = email_upto(&ex, String::from_str("e1")).unwrap();   // "e0", "e1"
+    if u.len() != 2 || u[0] != 0i64 || u[1] != 1i64 { return 15i32; }
+    // the non-unique index: every row in value order, then insertion order
+    let mut want: Vec<(i64, i64)> = Vec::new();
+    let mut v: i64 = 0i64;
+    while v < 7i64 {
+        i = 0i64;
+        while i < N { let k: i64 = (i * 151i64) % N; if qty_of(k) == Option::Some(v) { want.push((v, k)); } i = i + 1i64; }
+        v = v + 1i64;
+    }
+    if !same_pairs(&qty_all(&qx).unwrap(), &want) { return 16i32; }
+    let mut w3: Vec<i64> = Vec::new();
+    let mut j: usize = 0;
+    while j < want.len() { if want[j].0 == 3i64 { w3.push(want[j].1); } j = j + 1; }
+    let g3: Vec<i64> = qty_at(&qx, 3i64).unwrap();
+    if g3.len() != w3.len() { return 17i32; }
+    j = 0;
+    while j < g3.len() { if g3[j] != w3[j] { return 17i32; } j = j + 1; }
+    if qty_at(&qx, 9i64).unwrap().len() != 0 { return 18i32; }
+    let fr: Vec<(i64, i64)> = qty_from(&qx, 5i64).unwrap();
+    if fr.len() != qty_model(5i64, 6i64).len() || fr[0].0 != 5i64 { return 19i32; }
+    if qty_upto(&qx, 1i64).unwrap().len() != qty_model(0i64, 1i64).len() { return 20i32; }
+    // rows whose qty is 4: the index joined with its table on the identity
+    let rs: Vec<(i64, TableRow<i64, OrdersH>)> = rows_of_qty(&qx, &t, 4i64).unwrap();
+    if rs.len() != qty_model(4i64, 4i64).len() { return 21i32; }
+    j = 0;
+    while j < rs.len() {
+        let r: RowBuf = rs[j].1.row();
+        if r.get(2).as_i64() != 4i64 || r.get(0).as_i64() != rs[j].0 { return 22i32; }
+        j = j + 1;
+    }
+    println("unique: point, miss, a prefix that is not a value, ranges from and up to, in value order");
+    println("non-unique: every row in value order then insertion order, point, miss, ranges, joined with its table on the identity");
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 { return 0i32; }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL row_index_deem: diagnostic code ");
+    msg.push_i64(code as i64);
+    println(msg.as_str());
+    return 1i32;
+}

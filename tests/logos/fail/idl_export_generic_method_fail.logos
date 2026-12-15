@@ -1,0 +1,9 @@
+// ADR 0064 I3: an exported interface's method is one command; a method generic
+// over its own parameter has one per instantiation, which no export lists.
+package test;
+use logos.lang.idl;
+use logos.lang.writ.wmap;
+#[interface]
+pub trait Store { fn put<V: WritField>(&self, v: V) -> bool; }
+export Store;
+fn main() -> i32 { return 0i32; }

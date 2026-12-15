@@ -1,0 +1,11 @@
+// `0.0..1` is one `Range<T>` of a float and an integer. rustc 1.98.1: error[E0308] mismatched types.
+package float_range_mixed_bounds_fail;
+use logos.lang.ops;
+use logos.std.fmt;
+use logos.lang.cmp;
+
+fn m() -> i32 {
+    let r = 0.0..1;
+    return 0;
+}
+fn main() -> i32 { return m(); }

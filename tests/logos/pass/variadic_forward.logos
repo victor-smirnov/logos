@@ -7,6 +7,6 @@ fn forward<T...>(args: T...) -> i32 {
     return sum(args...);
 }
 
-unsafe fn main() -> i32 {
+fn main() -> i32 { unsafe {
     return forward::<i32, i32>(20, 22);
-}
+} }

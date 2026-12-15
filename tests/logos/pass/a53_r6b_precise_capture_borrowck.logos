@@ -1,0 +1,58 @@
+// ADR 0053 R6b: the borrow checker sees a capture as its PLACE: a `&mut a.u` capture beside a shared borrow of
+// `a.v.n`, a shared capture beside writes of disjoint fields, a `move` closure copying `a.u` beside a move of
+// `a.w`, tuple elements captured and borrowed disjointly, a moved `t.2` beside uses of `t.0` / `t.1`: all admitted,
+// as rustc. The overlapping twins are a53_r6b_precise_capture_{overlap,move_borrowed,use_moved}_fail.
+// rustc 1.98.1 --edition 2024 prints the .expected stdout (the Rust twin is this text without the package and use lines).
+package a53_r6b_precise_capture_borrowck;
+use logos.std.fmt; use logos.lang.mem; use logos.mem.collections.vec;
+struct D { n: i64 }
+impl Drop for D { fn drop(&mut self) { println!("drop D{}", self.n); } }
+struct Q { n: i64, m: i64 }
+struct P { u: i64, v: Q, w: D }
+fn main() {
+    let mut a = P { u: 1, v: Q { n: 2, m: 3 }, w: D { n: 4 } };
+    {
+        // a `&mut a.u` capture beside a shared borrow of a.v.n
+        let mut c = || { a.u += 10; a.u };
+        let r = &a.v.n;
+        println!("c {}", c());
+        println!("r {}", *r);
+        println!("c {}", c());
+    }
+    {
+        // a shared capture of a.v.n beside a write of a.u and a `&mut a.v.m`
+        let c = || a.v.n * 100;
+        a.u += 1;
+        let m = &mut a.v.m;
+        *m += 1;
+        println!("c {} u {} m {}", c(), a.u, a.v.m);
+    }
+    {
+        // a `move` closure copying a.u and a.v.n leaves a.w movable
+        let c = move || a.u + a.v.n + 1000;
+        let w = a.w;
+        println!("c {} w {}", c(), w.n);
+    }
+    let mut t = (5i64, 6i64, D { n: 7 });
+    {
+        // tuple elements: `&mut t.0` captured beside `&mut t.1`
+        let mut c = || { t.0 += 1; t.0 };
+        let r = &mut t.1;
+        *r += 1;
+        println!("c {} r {}", c(), *r);
+    }
+    {
+        // a move of t.2 into the closure leaves t.0 and t.1 usable
+        let c = move || { let d = &t.2; d.n };
+        t.0 += 100;
+        println!("c {} t0 {} t1 {}", c(), t.0, t.1);
+    }
+    let u = (8i64, 9i64, D { n: 10 });
+    {
+        // a `move` closure copying u.0 and u.1 leaves u.2 movable
+        let c = move || u.0 + u.1;
+        let d = u.2;
+        println!("c {} d {}", c(), d.n);
+    }
+    println!("end");
+}

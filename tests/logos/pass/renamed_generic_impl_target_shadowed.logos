@@ -1,0 +1,17 @@
+// A RENAMED IMPORT OF A SHADOWED GENERIC TYPE AS AN IMPL TARGET (ADR 0030 Q1):
+// `use logos.mem.boxed.Box as B; impl<T> Tr for B<T>` beside this package's
+// `struct Box<T>`. rustc 1.98.1 twin exits 82. (Green on the binary before the
+// identity keying too: a lock, not a fix.)
+package renamed_generic_impl_target_shadowed;
+use logos.mem.boxed;
+use logos.mem.boxed.Box as B;
+struct Box<T> { v: T }
+trait Tr { fn g(&self) -> i64; }
+impl<T> Tr for Box<T> { fn g(&self) -> i64 { return 2; } }
+impl<T> Tr for B<T> { fn g(&self) -> i64 { return 40; } }
+fn by_bound<X: Tr>(x: &X) -> i64 { return x.g(); }
+fn main() -> i32 {
+    let mine = Box { v: 1i64 };
+    let theirs = logos.mem.boxed.Box::new(5i64);
+    return (mine.g() + theirs.g() + by_bound(&theirs) - by_bound(&mine) + by_bound(&mine)) as i32;
+}

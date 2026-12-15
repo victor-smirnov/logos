@@ -1,0 +1,8 @@
+// Closed SOUNDNESS QUEUE row rc_dyn_fn_from_fn_value_refused (ADR 0052 R5b, W9): `Rc::new(p)` with `p` a fn
+// pointer, unsized to `Rc<dyn Fn(i64) -> i64>`. `dyn Fn*` is a trait object since R5b, so this is an ordinary
+// CoerceUnsized with the fn pointer's vtable (call shims). Was an mlir-gen refusal ("unsupported cast ... into a
+// `dyn Fn*` object"). rustc 1.98.1 --edition 2024: compiles, exit 6.
+package rc_dyn_fn_from_fn_value_refused;
+use logos.lang.rc;
+fn dbl(x: i64) -> i64 { return x * 2; }
+fn main() -> i32 { let p: fn(i64) -> i64 = dbl; let h: Rc<dyn Fn(i64) -> i64> = Rc::new(p); return h(3) as i32; }

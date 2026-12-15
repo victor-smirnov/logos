@@ -1,0 +1,1 @@
+assert_eq_arg_error_keeps_own_line_fail.logos:8:16: error [fn main]: undefined variable 'no_such_value'

@@ -1,0 +1,22 @@
+// ADR 0055 R4a neighbour (D4): `*p` at a type parameter `P: Deref<T>` is the overloaded deref through the
+// bound, as rustc's: `**p`, `&**p`, `**p += 1` and `**p = v` under `DerefMut`, at a Box and a user `Deref`. On main `*p`
+// stayed `P` (return type mismatch), so `impl<P: Deref<T>> Deref<T> for Pin<P>` could not be written.
+// Logos spells `Deref<Target = i64>` as `Deref<i64>`. stdout = the rustc twin.
+package a55_r4a_generic_param_deref;
+use logos.std.fmt; use logos.mem.boxed; use logos.lang.ops;
+struct W(i64);
+impl Deref<i64> for W { fn deref(&self) -> &i64 { &self.0 } }
+fn get<P: Deref<i64>>(p: &P) -> i64 { **p }
+fn get_ref<P: Deref<i64>>(p: &P) -> &i64 { &**p }
+fn bump<P: DerefMut<i64>>(p: &mut P) { **p += 1; }
+fn set<P: DerefMut<i64>>(p: &mut P, v: i64) { **p = v; }
+fn main() {
+    let mut b: Box<i64> = Box::new(41);
+    println!("{} {}", get(&b), *get_ref(&b) + 1);
+    bump(&mut b);
+    println!("{}", get(&b));
+    set(&mut b, 100);
+    println!("{}", get(&b));
+    let w = W(7);
+    println!("{}", get(&w));
+}

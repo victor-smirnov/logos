@@ -1,0 +1,1 @@
+static 'GA': `[&dyn Tr; 2]` cannot be shared between threads safely

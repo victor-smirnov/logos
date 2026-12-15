@@ -1,0 +1,27 @@
+// A generic `T: Debug` at `W<No>`, whose Debug impl requires `P::A: Debug` and `No::A = NoDbg` is not (rustc 1.98.1 E0277).
+// Before the bound was taken as met (the impl facts carried no projection bound).
+package impl_where_projection_bound_generic_fail;
+use logos.std.fmt;
+pub trait Tr { type A; fn mk(self) -> Self::A; }
+pub struct NoDbg { v: i32 }
+pub struct Yes {}
+pub struct No {}
+impl Tr for Yes { type A = i32; fn mk(self) -> i32 { return 4; } }
+impl Tr for No { type A = NoDbg; fn mk(self) -> NoDbg { return NoDbg { v: 3 }; } }
+pub struct W<P: Tr> { a: P::A }
+impl<P: Tr> Debug for W<P> where P::A: Debug {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_struct("W").field("a", &self.a).finish(); }
+}
+pub trait Back { fn back(&self) -> i32; }
+impl Back for i32 { fn back(&self) -> i32 { return *self; } }
+impl<P: Tr> Iterator for W<P> { type Item = i32; fn next(&mut self) -> Option<i32> { return None; } }
+impl<P: Tr> DoubleEndedIterator for W<P> where P::A: Back { fn next_back(&mut self) -> Option<i32> { return Some(self.a.back()); } }
+fn main() -> i32 {
+    let y: W<Yes> = W { a: Yes {}.mk() };
+    let n: W<No> = W { a: No {}.mk() };
+    show(&n);
+    let v: Vec<i32> = Vec::new();
+    return v.len() as i32 + n_v(&y);
+}
+fn n_v(w: &W<Yes>) -> i32 { return 1; }
+fn show<T: Debug>(t: &T) { println!("{:?}", t); }

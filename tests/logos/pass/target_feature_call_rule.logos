@@ -1,0 +1,17 @@
+// A `#[target_feature]` fn is called safely inside `unsafe`, or from a fn whose own
+// features include the callee's (two attributes accumulate). Output is rustc's for the twin.
+package target_feature_call_rule;
+use logos.std.fmt;
+#[target_feature(enable = "sse2")]
+fn base() -> i32 { return 3; }
+#[target_feature(enable = "sse2,sse3")]
+fn both() -> i32 { return base() + 1; }
+#[target_feature(enable = "sse3")]
+#[target_feature(enable = "sse2")]
+fn same() -> i32 { return both() + base(); }
+fn main() -> i32 {
+    let a = unsafe { base() };
+    let b = unsafe { same() };
+    println!("{} {}", a, b);
+    return 0;
+}

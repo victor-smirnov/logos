@@ -1,0 +1,11 @@
+// ADR 0027 S5(e2d) — a codec named in the declaration must admit the key: `OrdU64` maps integers and `bool` to a u64, not a `str`.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.mem.bt.keycodec;        // the codec types the `codec` clause names (ADR 0059 R3a)
+
+container Named { kind ordered_map; entry { key: str, val: str } value unbounded; codec OrdU64; measure max(key); }
+
+fn main() -> i32 {
+    return 0i32;
+}

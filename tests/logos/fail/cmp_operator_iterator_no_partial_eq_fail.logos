@@ -1,0 +1,8 @@
+// `==` over an enum that implements Iterator and not PartialEq is refused (rustc 1.98.1: E0369 "binary operation `==`
+// cannot be applied to type `Cd`"): Iterator's `eq` is no operator method. Twin of dst_compare_no_impl_fail (a `Box<I>`,
+// an Iterator, compared its addresses). Found closing squeue row iter_trait_surface_gaps_refused.
+package cmp_operator_iterator_no_partial_eq_fail;
+use logos.lang.iter;
+enum Cd { Go(i64), Stop }
+impl Iterator for Cd { type Item = i64; fn next(&mut self) -> Option<i64> { return None; } }
+fn main() -> i32 { let a = Cd::Go(3); let b = Cd::Stop; return if a == b { 1 } else { 0 }; }

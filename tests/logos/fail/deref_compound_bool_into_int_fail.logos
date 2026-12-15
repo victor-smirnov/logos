@@ -1,0 +1,4 @@
+// `*r += true` at `r: &mut i64` reached mlir_gen ("sema owes the operand's width"): the `*p op= v` path judged no
+// operand. rustc E0277.
+package deref_compound_bool_into_int_fail;
+fn main() -> i32 { let mut m: i64 = 5; let r = &mut m; *r += true; return m as i32; }

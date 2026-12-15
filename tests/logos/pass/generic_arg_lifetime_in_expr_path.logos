@@ -1,0 +1,27 @@
+// A lifetime argument written in an expression path binds the region it names: `W::<'a, i64>::new()`, the struct
+// literal `W::<'a, i64> { .. }`, the variants `E::<'a, i64>::A(x)` / `E::<'a, i64>::B`, `pick::<'a, i64>(x)` /
+// `pick::<'a, i64>` at an early-bound `'a`, `<W<'a, i64> as Mk<'a>>::mk()` and `Mk::<'a>::mk()`. Each was refused
+// "unexpected type node code 131" (closed squeue generic_arg_lifetime_in_expr_path_refused); the region is read,
+// not dropped: fail/lifetime_arg_*_fail refuse each form at a local's borrow under 'static.
+// rustc 1.98.1 --edition 2021: prints `30`, exit 30.
+package generic_arg_lifetime_in_expr_path;
+use logos.std.fmt;
+struct W<'a, T> { r: Option<&'a T> }
+impl<'a, T> W<'a, T> { fn new() -> W<'a, T> { return W { r: Option::None }; } fn get<'b>(&'b self) -> usize where 'a: 'b { if self.r.is_some() { return 1; } return 0; } }
+enum E<'a, T> { A(&'a T), B }
+fn pick<'a, T: Copy>(x: &'a T) -> T where T: 'a { return *x; }
+trait Mk<'a> { fn mk() -> Self; }
+impl<'a> Mk<'a> for W<'a, i64> { fn mk() -> Self { return W { r: Option::None }; } }
+fn all<'a>(x: &'a i64) -> usize {
+    let w1 = W::<'a, i64>::new();                     // static call on a generic type
+    let w2: W<'a, i64> = W::<'a, i64> { r: Option::Some(x) }; // struct literal
+    let e = E::<'a, i64>::A(x);                        // enum variant through the type
+    let e2: E<'a, i64> = E::<'a, i64>::B;
+    let v = pick::<'a, i64>(x);                        // fn turbofish
+    let f = pick::<'a, i64>;                           // fn as a value
+    let w3 = <W<'a, i64> as Mk<'a>>::mk();             // qualified path
+    let w4: W<'a, i64> = Mk::<'a>::mk();               // trait turbofish
+    let n = match e { E::A(_) => 1, E::B => 0 } + match e2 { E::A(_) => 1, E::B => 0 };
+    return w1.get() + w2.get() * 2 + n * 4 + (v as usize) * 8 + (f(x) as usize) * 16 + w3.get() + w4.get();
+}
+fn main() -> i32 { let x = 1i64; let k = all(&x); println!("{}", k); return (k as i32) % 100; }

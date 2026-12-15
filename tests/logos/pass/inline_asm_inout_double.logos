@@ -1,0 +1,11 @@
+// `asm!` with an `inout(reg)` operand doubles x in place; rustc 1.98.1 --edition 2024 prints 2.
+package inline_asm_inout_double;
+use logos.std.fmt;
+
+fn main() {
+    let mut x: i64 = 1;
+    unsafe {
+        asm!("add {0}, {0}", inout(reg) x);
+    }
+    println!("{}", x);
+}

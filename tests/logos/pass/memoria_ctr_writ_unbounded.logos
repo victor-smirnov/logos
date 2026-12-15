@@ -1,0 +1,212 @@
+// ctr_writ_unbounded — ADR 0027 S5(b): `value unbounded;` maps a u64 key to a
+// value of any length. Objects and byte strings far past a leaf (and past the
+// BTSS frame limit) round-trip; a replacement by a shorter or a longer value
+// leaves no rows behind; a removal frees the whole value; a fork's replacement
+// stays invisible to its parent; the tree passes btfl_check after each step.
+// Contents differ per key and per byte, so a run read from the wrong place or
+// cut at the wrong row fails the comparison.
+package test; use logos.lang.ops;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.lcm.canon.writcell;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.mem.string;
+use logos.lang.writ.objdata;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wstring;
+use logos.lang.writ.array;
+use logos.lang.rc;
+use logos.lang.str;
+use logos.lang.option;
+use logos.lang.result;
+use logos.mem.collections.vec;
+use logos.std.io;
+use logos.std.fmt;
+use logos.mem.bt.check;               // CheckMode — the family check (ADR 0042 E6)
+
+container Docs { kind ordered_map; entry { key: u64, val: WritObjectData } value unbounded; measure max(key); }
+container Blobs { kind ordered_map; entry { key: u64, val: str } value unbounded; measure max(key); }
+
+fn ser(v: WAny) -> WritObjectData {
+    match wod_serialize(v) { Result::Ok(d) => { return d; } Result::Err(_) => { assert(false, "serialize"); return wod_serialize(WAny::null()).unwrap(); } }
+}
+
+fn same(a: &WritObjectData, b: &WritObjectData) -> bool {
+    if a.tag() != b.tag() || a.len() != b.len() { return false; }
+    let pa: *const u8 = a.as_ptr();
+    let pb: *const u8 = b.as_ptr();
+    let mut i: i64 = 0i64;
+    while i < a.len() { if unsafe { *pa.byte_add(i as usize) != *pb.byte_add(i as usize) } { return false; } i = i + 1i64; }
+    return true;
+}
+
+fn got(o: Option<WritObjectData>) -> WritObjectData {
+    match o { Option::Some(d) => { return d; } Option::None => { assert(false, "get_obj: missing"); return got(o); } }
+}
+
+fn absent(o: Option<WritObjectData>) -> bool {
+    match o { Option::Some(_) => { return false; } Option::None => { return true; } }
+}
+
+// Byte i of blob k.
+fn bb(k: u64, i: u64) -> u8 {
+    return ((k * 131u64 + i * 7u64 + (i >> 9u64)) % 251u64) as u8;
+}
+
+fn blob(k: u64, n: u64) -> Vec<u8> {
+    let mut v: Vec<u8> = Vec::<u8>::new();
+    let mut i: u64 = 0u64;
+    while i < n { v.push(bb(k, i)); i = i + 1u64; }
+    return v;
+}
+
+fn blob_ok(b: &Vec<u8>, k: u64, n: u64) -> bool {
+    if b.len() as u64 != n { return false; }
+    let mut i: u64 = 0u64;
+    while i < n { if b.get(i as usize) != bb(k, i) { return false; } i = i + 1u64; }
+    return true;
+}
+
+// A string of n letters that depend on k and the position.
+fn text(h: &Writ, k: u64, n: u64) -> WAny {
+    let mut s: String = String::new();
+    let mut i: u64 = 0u64;
+    while i < n { s.push_u8(97u8 + ((k + i * 3u64 + (i >> 7u64)) % 26u64) as u8); i = i + 1u64; }
+    return WAny::from(h.wstring(s.as_str()));
+}
+
+// An array of m strings, the j-th of length 10 + j % 40.
+fn strings(h: &Writ, k: u64, m: u64) -> WAny {
+    let a: &mut WArray<WAny> = h.array(m as i64);
+    let mut j: u64 = 0u64;
+    while j < m { a.push(text(h, k + j, 10u64 + j % 40u64)); j = j + 1u64; }
+    return WAny::from(&*a);
+}
+
+fn report(what: &str, n: u64, lvl: u32) {
+    println_string(&format!("{}: entries {} level {}", what, n, lvl));
+}
+
+fn run_all() -> i32 {
+    let src: Rc<Writ> = writ_rc(1048576);
+    let h: &Writ = src.deref();
+    let mut objs: Vec<WritObjectData> = Vec::new();
+    objs.push(ser(WAny::from(7i64 as i56)));
+    objs.push(ser(text(h, 2u64, 100u64)));
+    objs.push(ser(text(h, 3u64, 5000u64)));
+    objs.push(ser(text(h, 4u64, 120000u64)));
+    objs.push(ser(strings(h, 5u64, 4000u64)));
+    let mut sizes: String = String::new();
+    let mut q: usize = 0;
+    while q < objs.len() { sizes.push_str(&format!(" {}", objs.borrow(q).len())); q = q + 1; }
+    println_string(&format!("objects:{}", sizes));
+
+    let mut store: Arc<MemoryStore> = store_new();
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    {
+        let mut m = create_ctr::<typeof(Docs)>(&s1, 1u64).unwrap();
+        let mut i: usize = 0;
+        while i < objs.len() {
+            m.insert_obj((10 * (i + 1)) as u64, objs.borrow(i)).unwrap();
+            if !m.check(CheckMode::Full).is_clean() { return 1i32; }
+            i = i + 1;
+        }
+        report("docs", m.size(), m.level());
+        if m.level() == 0u32 { return 2i32; }
+    }
+    s1.commit().unwrap();
+
+    let s2: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    {
+        let m = open_ctr::<typeof(Docs)>(&s1, 1u64).unwrap();
+        let mut i: usize = 0;
+        while i < objs.len() {
+            if !same(&got(m.get_obj((10 * (i + 1)) as u64)), objs.borrow(i)) { return 10i32 + i as i32; }
+            i = i + 1;
+        }
+        if !absent(m.get_obj(15u64)) { return 20i32; }
+        if !absent(m.get_obj(0u64)) { return 21i32; }
+        if !absent(m.get_obj(99u64)) { return 22i32; }
+        if got(m.get_obj(10u64)).as_i64() != 7i64 { return 23i32; }
+        if got(m.get_obj(50u64)).as_array().len() != 4000i64 { return 24i32; }
+    }
+
+    // a fork replaces the large text by a small one and the small one by the
+    // array; removes the middle key; the parent sees none of it
+    {
+        let mut f = open_ctr::<typeof(Docs)>(&s2, 1u64).unwrap();
+        f.insert_obj(40u64, objs.borrow(1)).unwrap();
+        if !f.check(CheckMode::Full).is_clean() { return 30i32; }
+        f.insert_obj(20u64, objs.borrow(4)).unwrap();
+        if !f.check(CheckMode::Full).is_clean() { return 31i32; }
+        if !f.remove(30u64).unwrap() { return 32i32; }
+        if f.remove(30u64).unwrap() { return 33i32; }
+        if !f.check(CheckMode::Full).is_clean() { return 34i32; }
+        if !same(&got(f.get_obj(40u64)), objs.borrow(1)) { return 35i32; }
+        if !same(&got(f.get_obj(20u64)), objs.borrow(4)) { return 36i32; }
+        if !absent(f.get_obj(30u64)) { return 37i32; }
+        if !same(&got(f.get_obj(50u64)), objs.borrow(4)) { return 38i32; }
+        if !same(&got(f.get_obj(10u64)), objs.borrow(0)) { return 39i32; }
+        report("fork", f.size(), f.level());
+        let p = open_ctr::<typeof(Docs)>(&s1, 1u64).unwrap();
+        let mut i: usize = 0;
+        while i < objs.len() {
+            if !same(&got(p.get_obj((10 * (i + 1)) as u64)), objs.borrow(i)) { return 40i32 + i as i32; }
+            i = i + 1;
+        }
+        // remove everything: an empty tree, then a value again
+        let mut k: u64 = 10u64;
+        while k <= 50u64 { f.remove(k).unwrap(); k = k + 10u64; }
+        report("emptied", f.size(), f.level());
+        if f.size() != 0u64 || f.level() != 0u32 || !f.check(CheckMode::Full).is_clean() { return 50i32; }
+        f.insert_obj(5u64, objs.borrow(3)).unwrap();
+        if !same(&got(f.get_obj(5u64)), objs.borrow(3)) { return 51i32; }
+    }
+
+    // byte strings: lengths around the row cut and far past a leaf
+    {
+        let mut b = create_ctr::<typeof(Blobs)>(&s2, 2u64).unwrap();
+        let mut lens: Vec<u64> = Vec::<u64>::new();
+        lens.push(0u64); lens.push(1u64); lens.push(511u64); lens.push(512u64); lens.push(513u64);
+        lens.push(4096u64); lens.push(65537u64); lens.push(400000u64);
+        let mut i: usize = 0;
+        while i < lens.len() {
+            let k: u64 = (i as u64) + 1u64;
+            b.insert(k, blob(k, lens.get(i)).as_slice()).unwrap();
+            i = i + 1;
+        }
+        if !b.check(CheckMode::Full).is_clean() { return 60i32; }
+        report("blobs", b.size(), b.level());
+        i = 0;
+        while i < lens.len() {
+            let k: u64 = (i as u64) + 1u64;
+            let mut out: Vec<u8> = Vec::<u8>::new();
+            if !b.get(k, &mut out) { return 61i32; }
+            if !blob_ok(&out, k, lens.get(i)) { return 62i32 + i as i32; }
+            i = i + 1;
+        }
+        let mut none: Vec<u8> = Vec::<u8>::new();
+        if b.get(100u64, &mut none) || none.len() != 0 { return 75i32; }
+        if !b.contains_key(1u64) || b.contains_key(100u64) { return 76i32; }
+        // the longest value replaced by a short one under another key's seed
+        b.insert(8u64, blob(3u64, 700u64).as_slice()).unwrap();
+        let mut out: Vec<u8> = Vec::<u8>::new();
+        if !b.get(8u64, &mut out) || !blob_ok(&out, 3u64, 700u64) { return 77i32; }
+        let mut nxt: Vec<u8> = Vec::<u8>::new();
+        if !b.get(7u64, &mut nxt) || !blob_ok(&nxt, 7u64, 65537u64) { return 78i32; }
+        if !b.check(CheckMode::Full).is_clean() { return 79i32; }
+        report("blobs replaced", b.size(), b.level());
+    }
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 { return 0i32; }
+    eprintln_string(&format!("FAIL ctr_writ_unbounded: diagnostic code {}", code));
+    return 1i32;
+}

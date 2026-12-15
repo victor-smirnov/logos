@@ -32,8 +32,8 @@
     {
       "id": "layout.enum.niche-nullptr",
       "domain": "layout",
-      "title": "Null-pointer niche optimization for Option<&T>-shape enums",
-      "statement": "A two-variant enum where one variant is fieldless and the other holds a single non-null pointer field is laid out with NO separate discriminant: it is just the 8-byte pointer word. Null (0) encodes the fieldless variant (none_disc); any non-null value encodes the pointer variant (some_disc). Hence sizeof(Option<&T>) == sizeof(&T) == 8.",
+      "title": "Null-pointer niche optimization for `Option<&T>`-shape enums",
+      "statement": "A two-variant enum where one variant is fieldless and the other holds a single non-null pointer field is laid out with NO separate discriminant: it is just the 8-byte pointer word. Null (0) encodes the fieldless variant (none_disc); any non-null value encodes the pointer variant (some_disc). Hence sizeof(`Option<&T>`) == sizeof(&T) == 8. A fat pointer with a never-null word gives the same shape at 16 bytes (`layout.enum.niche-fat-pointer`).",
       "evidence": [
         "src/compiler/mlir_gen_impl.hpp#L88-L98",
         "src/compiler/mlir_gen_impl.hpp#L103-L107"
@@ -195,6 +195,16 @@
       ],
       "related": [
         "expr.arith.overflow-checks-default"
+      ],
+      "testability": "behavioral"
+    },
+    {
+      "id": "layout.enum.niche-fat-pointer",
+      "domain": "layout",
+      "title": "`Option` of a fat pointer is 16 bytes",
+      "statement": "In the two-variant fieldless + single-field shape, a fat-pointer payload supplies the niche word: the data half (offset 0) of a non-raw `&`/`&mut`/`Box`/`Rc`/`Arc` of `dyn Tr` or `dyn Fn*`, of `[T]`, of `str`, of a custom DST; the vtable half (offset 8) of a raw `*const/*mut dyn Tr` and of a raw pointer to a custom DST whose tail is `dyn`. `None` is a null in that word, so the enum is 16 bytes: `Option<&[T]>`, `Option<&str>`, `Option<Box<[T]>>`, `Option<Box<dyn Tr>>`, `Option<Box<dyn Fn(A) -> R>>`, `Option<&S<dyn Tr>>`, `Option<*const dyn Tr>`, `Option<*const S<dyn Tr>>` are 16, as rustc. A raw slice or raw slice-tail DST pointer may be null in both halves and keeps its tag: `Option<*const [T]>` is 24. An empty slice or `str` holds a dangling non-null data pointer (`str_from_raw` / `slice_from_raw` substitute the element alignment for a null pointer, as Rust's `String::new` / `Vec::new`), so `Some` of it stays `Some`. The three layout engines ask the one predicate.",
+      "evidence": [
+        "src/compiler/layout_law.hpp (lay::nonnull_fat_word, lay::arm_desc_of_kind)"
       ],
       "testability": "behavioral"
     }

@@ -1,0 +1,14 @@
+exit: 0
+stdout:
+copy 11 12
+replace 12 11
+vec 3
+clone 2 3
+infer 6 6
+pass 5
+infer mut 6
+opt 8 12
+opt ref 7
+end
+drop S2
+drop S1

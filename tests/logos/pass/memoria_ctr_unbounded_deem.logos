@@ -1,0 +1,175 @@
+// ctr_unbounded_deem — ADR 0027 S5(d2): a `value unbounded;` map is a Deem
+// source whose value column is a LAZY HANDLE (the value of one key of one
+// container); bytes are read only through the handle (`len`, `read`,
+// `to_vec`, `obj`). Values span many 4 KB leaves; queries: full scan of
+// handles, key ranges (ge / le / both, eq hit and miss), key-only, and the
+// (key, value) pair. Every handle's bytes are checked against a model whose
+// bytes differ per key and position.
+package test; use logos.lang.ops;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.lcm.canon.writcell;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.mem.collections.vec;
+use logos.mem.string;
+use logos.lang.writ.objdata;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wstring;
+use logos.lang.rc;
+use logos.lang.str;
+use logos.lang.result;
+use logos.lang.option;
+use logos.std.io;
+use logos.std.fmt;
+use logos.mem.bt.check;               // CheckMode — the family check (ADR 0042 E6)
+
+container Blobs { kind ordered_map; entry { key: u64, val: str } value unbounded; measure max(key); }
+container Docs { kind ordered_map; entry { key: u64, val: WritObjectData } value unbounded; measure max(key); }
+
+pub deem all_vals(m: &<typeof(Blobs) as CtrFamily>::Handle) {
+    from m e select e.val
+}
+pub deem vals_between(m: &<typeof(Blobs) as CtrFamily>::Handle, lo: u64, hi: u64) {
+    from m e where e.key >= lo && e.key <= hi select e.val
+}
+pub deem vals_from(m: &<typeof(Blobs) as CtrFamily>::Handle, lo: u64) {
+    from m e where e.key >= lo select e.val
+}
+pub deem vals_upto(m: &<typeof(Blobs) as CtrFamily>::Handle, hi: u64) {
+    from m e where e.key <= hi select e.val
+}
+pub deem val_at(m: &<typeof(Blobs) as CtrFamily>::Handle, k: u64) {
+    from m e where e.key == k select e.val
+}
+pub deem keys(m: &<typeof(Blobs) as CtrFamily>::Handle) {
+    from m e select e.key
+}
+pub deem pairs(m: &<typeof(Blobs) as CtrFamily>::Handle, lo: u64) {
+    from m e where e.key >= lo select (e.key, e.val)
+}
+pub deem docs(m: &<typeof(Docs) as CtrFamily>::Handle) {
+    from m e select e.val
+}
+
+fn bb(k: u64, i: u64) -> u8 {
+    return ((k * 131u64 + i * 7u64 + (i >> 9u64)) % 251u64) as u8;
+}
+// Key k's value length: 1 to 30000 bytes, several leaves for most keys.
+fn blen(k: u64) -> u64 {
+    return 1u64 + (k * 7919u64) % 30000u64;
+}
+fn blob(k: u64) -> Vec<u8> {
+    let mut v: Vec<u8> = Vec::<u8>::new();
+    let mut i: u64 = 0u64;
+    let n: u64 = blen(k);
+    while i < n { v.push(bb(k, i)); i = i + 1u64; }
+    return v;
+}
+fn blob_ok(b: &Vec<u8>, k: u64) -> bool {
+    if b.len() as u64 != blen(k) { return false; }
+    let mut i: u64 = 0u64;
+    while i < blen(k) { if b.get(i as usize) != bb(k, i) { return false; } i = i + 1u64; }
+    return true;
+}
+
+fn ser(v: WAny) -> WritObjectData {
+    match wod_serialize(v) { Result::Ok(d) => { return d; } Result::Err(_) => { assert(false, "serialize"); return wod_serialize(WAny::null()).unwrap(); } }
+}
+
+fn run_all() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut b = create_ctr::<typeof(Blobs)>(&snap, 1u64).unwrap();
+    // keys 3, 6, …, 120 (40 keys)
+    let mut k: u64 = 3u64;
+    while k <= 120u64 { b.insert(k, blob(k).as_slice()).unwrap(); k = k + 3u64; }
+    if !b.check(CheckMode::Full).is_clean() { return 1i32; }
+
+    // full scan: one handle per key, in key order, each value intact
+    let all = all_vals(&b).unwrap();
+    if all.len() != 40 { return 2i32; }
+    let mut i: usize = 0;
+    let mut bytes: u64 = 0u64;
+    while i < all.len() {
+        let h = all.get(i);
+        let kk: u64 = 3u64 * ((i as u64) + 1u64);
+        if h.key() != kk { return 3i32; }
+        if h.len() != blen(kk) { return 4i32; }
+        if !blob_ok(&h.to_vec(), kk) { return 5i32; }
+        bytes = bytes + h.len();
+        i = i + 1;
+    }
+    println_string(&format!("scan: values {} bytes {} level {}", all.len(), bytes, b.level()));
+
+    // key ranges
+    let mid = vals_between(&b, 31u64, 60u64).unwrap();     // 33 … 60
+    if mid.len() != 10 || mid.get(0).key() != 33u64 || mid.get(9).key() != 60u64 { return 10i32; }
+    i = 0;
+    while i < mid.len() { let h = mid.get(i); if !blob_ok(&h.to_vec(), h.key()) { return 11i32; } i = i + 1; }
+    let from = vals_from(&b, 100u64).unwrap();             // 102 … 120
+    if from.len() != 7 || from.get(0).key() != 102u64 { return 12i32; }
+    let upto = vals_upto(&b, 10u64).unwrap();              // 3, 6, 9
+    if upto.len() != 3 || upto.get(2).key() != 9u64 { return 13i32; }
+    let hit = val_at(&b, 57u64).unwrap();
+    if hit.len() != 1 { return 14i32; }
+    let mut got: Vec<u8> = Vec::<u8>::new();
+    hit.get(0).read(&mut got);
+    if !blob_ok(&got, 57u64) { return 15i32; }
+    if val_at(&b, 58u64).unwrap().len() != 0 { return 16i32; }
+    if vals_from(&b, 121u64).unwrap().len() != 0 { return 17i32; }
+
+    // key-only and pairs
+    let ks = keys(&b).unwrap();
+    if ks.len() != 40 || ks.get(39) != 120u64 { return 20i32; }
+    let ps = pairs(&b, 90u64).unwrap();                    // 90 … 120
+    if ps.len() != 11 { return 21i32; }
+    i = 0;
+    while i < ps.len() {
+        let p = ps.get(i);
+        if p.0 != p.1.key() || !blob_ok(&p.1.to_vec(), p.0) { return 22i32; }
+        i = i + 1;
+    }
+    println_string(&format!("ranges: between {} from {} upto {} pairs {}", mid.len(), from.len(), upto.len(), ps.len()));
+
+    // Writ values through the handle
+    let src: Rc<Writ> = writ_rc(262144);
+    let h: &Writ = src.deref();
+    let mut d = create_ctr::<typeof(Docs)>(&snap, 2u64).unwrap();
+    let mut objs: Vec<WritObjectData> = Vec::new();
+    let mut j: u64 = 0u64;
+    while j < 6u64 {
+        let mut s: String = String::new();
+        let mut q: u64 = 0u64;
+        while q < 4000u64 * j + 5u64 { s.push_u8(97u8 + ((j + q) % 26u64) as u8); q = q + 1u64; }
+        objs.push(ser(WAny::from(h.wstring(s.as_str()))));
+        d.insert_obj(j, objs.borrow(j as usize)).unwrap();
+        j = j + 1u64;
+    }
+    let ds = docs(&d).unwrap();
+    if ds.len() != 6 { return 30i32; }
+    i = 0;
+    while i < ds.len() {
+        match ds.get(i).obj() {
+            Option::Some(o) => {
+                if o.len() != objs.borrow(i).len() { return 31i32; }
+                if !str_eq(o.as_string().as_str(), objs.borrow(i).as_string().as_str()) { return 32i32; }
+            }
+            Option::None => { return 33i32; }
+        }
+        i = i + 1;
+    }
+    println_string(&format!("docs: values {} level {}", ds.len(), d.level()));
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 { return 0i32; }
+    eprintln_string(&format!("FAIL ctr_unbounded_deem: diagnostic code {}", code));
+    return 1i32;
+}

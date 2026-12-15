@@ -85,7 +85,7 @@ pub deem big_vals_by_class(led: Ledger) {
     from led e where e.val > 1400 select (e.key, e.val)
 }
 
-fn ms_of(s: &Arc<dyn Snapshot>) -> &MemorySnapshot {
+fn ms_of(s: &Rc<dyn Snapshot>) -> &MemorySnapshot {
     return memory_snapshot_of(&**s);
 }
 
@@ -98,7 +98,7 @@ fn kind_of(ms: &MemorySnapshot, ctr_id: u64) -> String {
     let k: WAny = vw.map_get(vw.root(), "kind");
     if k.is_null() { return out; }
     let sv: SView2 = vw.get_str_view(k);
-    out.push_str(unsafe { str_from_raw(sv.ptr, sv.len as i64) });
+    out.push_str(unsafe { str_from_raw(sv.as_ptr(), sv.len() as usize) });
     return out;
 }
 
@@ -115,9 +115,9 @@ fn report<K: Display + Copy, V: Display + Copy>(label: &str, rows: &Vec<(K, V)>)
     line.push_str("  ");
     line.push_str(label);
     line.push_str(" -> ");
-    line.push_i64(rows.len());
+    line.push_i64(rows.len() as i64);
     line.push_str(" row(s):");
-    let mut i: i64 = 0i64;
+    let mut i: usize = 0;
     while i < rows.len() {
         let r: (K, V) = rows.get(i);
         line.push_str(" (");
@@ -125,7 +125,7 @@ fn report<K: Display + Copy, V: Display + Copy>(label: &str, rows: &Vec<(K, V)>)
         line.push_str(",");
         line.push_str(r.1.to_string().as_str());
         line.push_str(")");
-        i = i + 1i64;
+        i = i + 1;
     }
     println_string(&line);
 }
@@ -134,13 +134,13 @@ fn report<K: Display + Copy, V: Display + Copy>(label: &str, rows: &Vec<(K, V)>)
 fn run_all() -> i32 {
     // ── §2 in action: two containers, two element types, ONE query ──────────
     let mut store: Arc<MemoryStore> = store_new();
-    let snap: Arc<dyn Snapshot> = store_fork_arc(&mut store);
-    let mut a = create_ctr::<typeof(Vector::<u64>)>(&snap, 10u64);
-    let mut b = create_ctr::<typeof(Vector::<i64>)>(&snap, 11u64);
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut a = create_ctr::<typeof(Vector::<u64>)>(&snap, 10u64).unwrap();
+    let mut b = create_ctr::<typeof(Vector::<i64>)>(&snap, 11u64).unwrap();
     let mut i: i64 = 0i64;
     while i < 16i64 {
-        a.append(((i + 1i64) * 10i64) as u64);   // 10, 20, … 160
-        b.append((i + 1i64) * 10i64);
+        a.append(((i + 1i64) * 10i64) as u64).unwrap();   // 10, 20, … 160
+        b.append((i + 1i64) * 10i64).unwrap();
         i = i + 1i64;
     }
 
@@ -151,34 +151,34 @@ fn run_all() -> i32 {
     { Result::Ok(v) => { v } Result::Err(_e) => { return 2i32; } };
     report("Vector<u64>", &r64);
     report("Vector<i64>", &ri64);
-    if r64.len() != 6i64 || ri64.len() != 6i64 { return 3i32; }
+    if r64.len() != 6 || ri64.len() != 6 { return 3i32; }
 
     // ── §3 a store that describes itself ────────────────────────────────────
     let ms: &MemorySnapshot = ms_of(&snap);
-    let mut led = create_ctr::<typeof(Ledger)>(&snap, 1u64);
-    let mm  = create_ctr::<typeof(Multimap::<u64, u64>)>(&snap, 2u64);
+    let mut led = create_ctr::<typeof(Ledger)>(&snap, 1u64).unwrap();
+    let mm  = create_ctr::<typeof(Multimap::<u64, u64>)>(&snap, 2u64).unwrap();
     {
         let mut k: u64 = 0u64;
-        while k < 500u64 { led.insert(k, k * 3u64); k = k + 1u64; }   // past a split
+        while k < 500u64 { led.insert(k, k * 3u64).unwrap(); k = k + 1u64; }   // past a split
     }
     let _ = mm;
 
     { let mut h: String = String::new(); h.push_str("what is in this store (nothing here names a type):"); println_string(&h); }
     let ids: Vec<u64> = ms.container_ids();
-    let mut j: i64 = 0i64;
+    let mut j: usize = 0;
     while j < ids.len() {
         let id: u64 = ids.get(j);
         let kind: String = kind_of(ms, id);
-        if kind.len() == 0i64 { return 4i32; }
+        if kind.len() == 0 { return 4i32; }
         let mut line: String = String::new();
         line.push_str("  container ");
         line.push_i64(id as i64);
         line.push_str(" : ");
         line.push_str(kind.as_str());
         println_string(&line);
-        j = j + 1i64;
+        j = j + 1;
     }
-    if ids.len() != 4i64 { return 5i32; }
+    if ids.len() != 4 { return 5i32; }
     if !str_eq(kind_of(ms, 1u64).as_str(), "ordered_map") { return 6i32; }
     if !str_eq(kind_of(ms, 2u64).as_str(), "multimap") { return 7i32; }
 
@@ -188,8 +188,8 @@ fn run_all() -> i32 {
     { Result::Ok(v) => { v } Result::Err(_e) => { return 8i32; } };
     report("Ledger (val > 1400)", &big);
     // keys 0..499 with val = key*3 ⇒ val > 1400 ⟺ key ≥ 467: 33 rows.
-    if big.len() != 33i64 { return 9i32; }
-    let b0: (u64, u64) = big.get(0i64);
+    if big.len() != 33 { return 9i32; }
+    let b0: (u64, u64) = big.get(0);
     if b0.0 != 467u64 || b0.1 != 467u64 * 3u64 { return 10i32; }
 
     // ── §5 the same answer, from a query that names nothing generated ───────
@@ -198,10 +198,10 @@ fn run_all() -> i32 {
     { Result::Ok(v) => { v } Result::Err(_e) => { return 11i32; } };
     report("Ledger (by class)", &byc);
     if byc.len() != big.len() { return 12i32; }
-    let mut z: i64 = 0i64;
+    let mut z: usize = 0;
     while z < byc.len() {
         if byc.get(z) != big.get(z) { return 13i32; }
-        z = z + 1i64;
+        z = z + 1;
     }
     return 0i32;
 }
