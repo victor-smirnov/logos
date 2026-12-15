@@ -8,16 +8,24 @@ use logos.lang.result;
 use logos.lang.mem;
 use logos.lang.alloc;
 
+extern fn mkstemp(pattern: *mut u8) -> i32;
+extern fn close(fd: i32) -> i32;
+extern fn unlink(path: *const u8) -> i32;
+
 fn main() -> i32 {
     unsafe {
         // Build null-terminated path on heap
         let path: *mut u8 = alloc(Layout::from_size_align_unchecked(32, 8));
-        // /tmp/logos_fs_test.txt\0
-        path[0]=47;  path[1]=116; path[2]=109;  path[3]=112; path[4]=47;
-        path[5]=108; path[6]=111; path[7]=103;  path[8]=111; path[9]=115;
-        path[10]=95; path[11]=102; path[12]=115; path[13]=95; path[14]=116;
-        path[15]=101; path[16]=115; path[17]=116; path[18]=46; path[19]=116;
-        path[20]=120; path[21]=116; path[22]=0;
+        // /tmp/logos_fs_test_XXXXXX\0 — a template mkstemp turns into a fresh file,
+        // so a file another user left in /tmp cannot make the test fail.
+        path[0]=47; path[1]=116; path[2]=109; path[3]=112; path[4]=47; path[5]=108;
+        path[6]=111; path[7]=103; path[8]=111; path[9]=115; path[10]=95; path[11]=102;
+        path[12]=115; path[13]=95; path[14]=116; path[15]=101; path[16]=115; path[17]=116;
+        path[18]=95; path[19]=88; path[20]=88; path[21]=88; path[22]=88; path[23]=88;
+        path[24]=88; path[25]=0;
+        let tfd: i32 = mkstemp(path);
+        if tfd < 0 { dealloc(path, Layout::from_size_align_unchecked(32, 8)); return 8; }
+        close(tfd);
 
         // Write a known string via write_string
         let mut content: String = String::new();
@@ -48,6 +56,7 @@ fn main() -> i32 {
         dealloc(rbuf, Layout::from_size_align_unchecked(32, 8));
         f.close();
 
+        unlink(path as *const u8);
         dealloc(path, Layout::from_size_align_unchecked(32, 8));
         return 42;
     }

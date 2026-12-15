@@ -27,6 +27,10 @@ use logos.mem.string;
 use logos.lang.option;
 use logos.std.io;
 
+extern fn mkstemp(pattern: *mut u8) -> i32;
+extern fn close(fd: i32) -> i32;
+extern fn unlink(path: *const u8) -> i32;
+
 container Ledger {
     kind ordered_map;
     entry { key: u64, val: u64 }
@@ -150,7 +154,16 @@ fn run_all() -> i32 {
     }
 
     // ── §B: round-trip through a FILE (the same serializer, other stream) ─
-    let path: &str = "/tmp/logos_store_io.bin";
+    // A template mkstemp turns into a fresh file, so a file another user left in
+    // /tmp cannot make the test fail.
+    let tmpl: &str = "/tmp/logos_store_io_XXXXXX";
+    let mut pbuf: [u8; 32] = [0u8; 32];
+    let mut pi: usize = 0usize;
+    while pi < tmpl.len() { pbuf[pi] = unsafe { *tmpl.as_ptr().add(pi) }; pi = pi + 1usize; }
+    let tfd: i32 = unsafe { mkstemp(&mut pbuf[0]) };
+    if tfd < 0i32 { return 35i32; }
+    unsafe { close(tfd); }
+    let path: &str = unsafe { str_from_raw(&pbuf[0], tmpl.len()) };
     {
         let mut store: Arc<MemoryStore> = store_new();
         build(&mut store);
@@ -174,6 +187,7 @@ fn run_all() -> i32 {
         let rc: i32 = verify(&mut back);
         if rc != 0i32 { return 300i32 + rc; }
     }
+    unsafe { unlink(path.as_ptr()); }
     return 0i32;
 }
 

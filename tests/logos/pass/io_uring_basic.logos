@@ -5,21 +5,29 @@ use logos.std.io.linux.uring;
 use logos.lang.mem;
 use logos.lang.result;
 
+extern fn mkstemp(pattern: *mut u8) -> i32;
+extern fn close(fd: i32) -> i32;
+extern fn unlink(path: *const u8) -> i32;
+
 fn main() -> i32 {
     let mut ring: IoRing = match IoRing::new(8) {
         Result::Ok(r)  => { r }
         Result::Err(_) => { return 1; }
     };
 
-    // Path: "/tmp/logos_io_ring_test.txt\0" (28 bytes + padding)
+    // Path: "/tmp/logos_io_ring_test_XXXXXX\0" (31 bytes), a template mkstemp turns
+    // into a fresh file, so a file another user left in /tmp cannot make the test fail.
     let mut path: [u8; 31] = [
         47, 116, 109, 112, 47,           // /tmp/
         108, 111, 103, 111, 115, 95,     // logos_
         105, 111, 95, 114, 105, 110,     // io_rin
         103, 95, 116, 101, 115, 116,     // g_test
-        46, 116, 120, 116, 0,            // .txt\0
-        0, 0, 0                          // padding
+        95, 88, 88, 88, 88, 88, 88,      // _XXXXXX
+        0                                // \0
     ];
+    let tfd: i32 = unsafe { mkstemp(&mut path[0]) };
+    if tfd < 0 { return 8; }
+    unsafe { close(tfd); }
 
     // Open (create + truncate) — O_RDWR|O_CREAT|O_TRUNC = 578, mode 0o666 = 438
     let fd: i32 = match unsafe { (&mut ring).openat(AT_FDCWD(), &path[0], 578, 438) } {
@@ -63,6 +71,7 @@ fn main() -> i32 {
         Result::Ok(())  => { }
         Result::Err(_)  => { return 7; }
     }
+    unsafe { unlink(&path[0]); }
 
     // ring drops here → io_uring_queue_exit + dealloc.
     return 42;
