@@ -1,0 +1,12 @@
+// SOUNDNESS QUEUE row box_dyn_unsize_to_impl_trait_refused, closed: `Box<dyn Sp>` implements `Name` through
+// `impl<T: Sp + ?Sized> Name for Box<T>`, so `&b` unsizes to `&dyn Name` with the vtable of Name for the
+// owning object (ref_arg_satisfies_dyn asks the impls; mono demands, mlir-gen builds that vtable).
+// rustc 1.98.1 --edition 2024: compiles, exit 105.
+package box_dyn_unsize_to_impl_trait_admit;
+use logos.mem.boxed;
+trait Sp { fn v(&self) -> i64; }
+trait Name { fn name(&self) -> i64; }
+struct A { x: i64 }
+impl Sp for A { fn v(&self) -> i64 { return self.x; } }
+impl<T: Sp + ?Sized> Name for Box<T> { fn name(&self) -> i64 { return (**self).v() + 100; } }
+fn main() -> i32 { let b: Box<dyn Sp> = Box::new(A { x: 5 }); let n: &dyn Name = &b; return n.name() as i32; }

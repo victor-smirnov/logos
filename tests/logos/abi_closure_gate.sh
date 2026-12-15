@@ -17,7 +17,7 @@
 # WHAT IS CHECKED: every nominal type named by a recorded field list or enum
 # payload must itself have a record, or be named in the exemption file with the
 # reason the EMITTER derives for it this build. Derived structurally at emit
-# time from the TypeRefs (`.abi-closure` sidecars) — never by parsing the spec
+# time from the TypeRefs (`.abi-closure` archive members) — never by parsing the spec
 # text, which cannot even name its own field types: records are keyed
 # fully-qualified while field types print bare, and Weak/Ordering/Ident/Error/
 # DirEntry/ControlFlow/Bytes are each already shared across records.
@@ -71,13 +71,23 @@ echo "abi-closure: $(sed -n '1p' "$out")"
 # ── CANARY 2: a synthetic violation must come back named ──────────────────────
 # Same binary, same `--abi-closure`, same parse — only the inputs are fabricated.
 # `Absent` has a record nowhere, so the resolver must report it.
-mkdir -p "$workdir/fake"
-printf 'type\tcanary.pkg.Holder\tfields=[a:Absent]\n' > "$workdir/fake/x.a.abi-layout"
+# The records are archive members (ADR 0045 R6), wrapped as emit_module wraps them.
+mkdir -p "$workdir/fake" "$workdir/raw"
+mkarchive() {
+    rm -f "$workdir/fake/x.a"
+    for m in abi-layout abi-closure; do
+        ( cd "$workdir/raw" && objcopy -I binary -O elf64-x86-64 --rename-section .data=.labi \
+            "x.$m" "$workdir/x.$m" ) || fail "objcopy failed wrapping x.$m"
+    done
+    ar rcs "$workdir/fake/x.a" "$workdir/x.abi-layout" "$workdir/x.abi-closure" || fail "ar failed"
+}
+printf 'type\tcanary.pkg.Holder\tfields=[a:Absent]\n' > "$workdir/raw/x.abi-layout"
 {
     printf 'decl\tcanary.pkg.Holder\trecorded\n'
     printf 'decl\tcanary.pkg.Absent\tnot-pub\n'
     printf 'ref\tcanary.pkg.Holder\tfield-byval\tcanary.pkg.Absent\n'
-} > "$workdir/fake/x.a.abi-closure"
+} > "$workdir/raw/x.abi-closure"
+mkarchive
 cout="$workdir/canary.txt"
 # ⚠ `--no-system` IS LOAD-BEARING, NOT TIDINESS. main.cpp appends the resolved
 # system lib dir to the search paths AFTER any `-L`, so without it this
@@ -98,13 +108,12 @@ fi
 # ...and the by-value refinement must be load-bearing, not decoration: the SAME
 # fabricated `not-pub` type reached only through a pointer must come back with
 # the narrowed reason, which is the only reason an exemption may claim.
-printf 'ref\tcanary.pkg.Holder\tfield-indirect\tcanary.pkg.Absent\n' > "$workdir/fake/x.a.abi-closure.tmp"
 {
     printf 'decl\tcanary.pkg.Holder\trecorded\n'
     printf 'decl\tcanary.pkg.Absent\tnot-pub\n'
     printf 'ref\tcanary.pkg.Holder\tfield-indirect\tcanary.pkg.Absent\n'
-} > "$workdir/fake/x.a.abi-closure"
-rm -f "$workdir/fake/x.a.abi-closure.tmp"
+} > "$workdir/raw/x.abi-closure"
+mkarchive
 # ⚠ `--no-system` IS LOAD-BEARING, NOT TIDINESS. main.cpp appends the resolved
 # system lib dir to the search paths AFTER any `-L`, so without it this
 # "fabricated scratch dir" run silently merges the real records and the real

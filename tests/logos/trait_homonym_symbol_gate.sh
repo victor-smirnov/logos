@@ -13,7 +13,7 @@
 #
 # MEASURED on the pre-fix compiler, from the five-line program below:
 #     0000000000000000 T ZqH__is_empty                 ← STDLIB default body
-#     0000000000000000 T test.ZqH__len__f__ref_ZqH     ← the only fn declared
+#     0000000000000000 T test$$ZqH__len__f__ref_ZqH    ← the only fn declared
 # The injected symbol is not merely extra. It is emitted UNQUALIFIED and
 # UNMANGLED — no `test.` package prefix, no `__f__sig` suffix, unlike every
 # legitimate function beside it — so two packages taking this path collide at
@@ -82,8 +82,8 @@ if [ -z "$CTL_SYMS" ]; then
     echo "FAIL(2): nm read no symbols from the control object — the gate is blind."
     exit 2
 fi
-if ! printf '%s\n' "$CTL_SYMS" | grep -q 'test\.ZqH__len'; then
-    echo "FAIL(2): the control's own 'test.ZqH__len' is absent from its object."
+if ! printf '%s\n' "$CTL_SYMS" | grep -q 'test\$\$ZqH__len'; then
+    echo "FAIL(2): the control's own 'test\$\$ZqH__len' is absent from its object."
     echo "  The gate's matcher is not seeing what it must see; a green below"
     echo "  would certify nothing. Symbols read:"
     printf '%s\n' "$CTL_SYMS" | sed 's/^/    /'

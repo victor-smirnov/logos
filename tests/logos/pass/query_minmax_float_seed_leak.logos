@@ -66,7 +66,7 @@ fn ninf_() -> f64 { return f64_from_bits(0xFFF0000000000000u64); }
 // Four groups, each hand-decidable, in first-occurrence order:
 //   g=0 { +inf }        g=1 { -inf }        g=2 { NaN }        g=3 { NaN, 1.0 }
 fn rows() -> Vec<S> {
-    let mut v: Vec<S> = vec_new::<S>();
+    let mut v: Vec<S> = Vec::<S>::new();
     v.push(S { g: 0i64, v: pinf_() });
     v.push(S { g: 1i64, v: ninf_() });
     v.push(S { g: 2i64, v: nan_()  });
@@ -174,7 +174,7 @@ fn bits_or_canon(got: &Vec<f64>, want: &Vec<f64>) -> bool {
 }
 
 fn v5(a: f64, b: f64, c: f64, d: f64, e: f64) -> Vec<f64> {
-    let mut v: Vec<f64> = vec_new::<f64>();
+    let mut v: Vec<f64> = Vec::<f64>::new();
     v.push(a); v.push(b); v.push(c); v.push(d); v.push(e);
     return v;
 }
@@ -244,7 +244,7 @@ fn main() -> i32 {
 
     // …and f64::MAX as an actual DATUM must still come back: the fix must make
     // the sentinel unreachable, not make the value unrepresentable.
-    let mut t: Vec<S> = vec_new::<S>();
+    let mut t: Vec<S> = Vec::<S>::new();
     t.push(S { g: 0i64, v: mx });
     t.push(S { g: 0i64, v: -mx });
     // ⚠ AND A NaN WITH A PAYLOAD, which is what makes codes 32/33 non-dominated.
@@ -256,9 +256,9 @@ fn main() -> i32 {
     // class, so no row order decides a payload. An engine still returning the
     // row's bits fails 33; one leaking the seed (-inf) fails 31 and 33.
     t.push(S { g: 0i64, v: nan_() });
-    let mut w2: Vec<f64> = vec_new::<f64>(); w2.push(-mx);
+    let mut w2: Vec<f64> = Vec::<f64>::new(); w2.push(-mx);
     if !same(&q_min(t.as_slice()).unwrap(), &w2) { return 30i32; }
-    let mut w3: Vec<f64> = vec_new::<f64>(); w3.push(seed_nan_());
+    let mut w3: Vec<f64> = Vec::<f64>::new(); w3.push(seed_nan_());
     if !same(&q_max(t.as_slice()).unwrap(), &w3) { return 31i32; }
     if !same_bits(&q_min(t.as_slice()).unwrap(), &w2) { return 32i32; }
     if !same_bits(&q_max(t.as_slice()).unwrap(), &w3) { return 33i32; }

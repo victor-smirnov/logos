@@ -1,0 +1,5 @@
+package hw;
+fn main() -> i32 {
+    let x: i64 = 40i64 + 2i64;
+    return (x - 42i64) as i32;
+}

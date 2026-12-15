@@ -29,7 +29,7 @@ add_custom_command(
     OUTPUT ${DOCGEN_OBJ}
     COMMAND $<TARGET_FILE:logosc> ${DOCGEN_SRC} -o ${DOCGEN_OBJ}
     DEPENDS logosc ${DOCGEN_SRC}
-            stdlib_binary stdlib_uring logos_rt logos_fibers
+            stdlib_binary ${LOGOS_STDLIB_ARCHIVES} stdlib_uring logos_rt logos_fibers
     COMMENT "logosc: tools/docgen/docgen.logos"
 )
 

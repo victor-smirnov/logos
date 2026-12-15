@@ -1,0 +1,27 @@
+// `p[i]` with `p: *mut T` in a generic body is POINTER indexing: with
+// T := [i64; 2] it strides by the whole array, while a `*mut [i64; 2]` /
+// `&mut [i64; 2]` receiver in plain code indexes the array's element. The
+// generic write used to stride by the element (8 bytes) and corrupt the
+// neighbour — `vec![[1, 2], [3, 4]]` read back [1, 3], [4, 0] once Vec
+// wrote through a `*mut T` view. Each slot has its own weight; exit 237.
+package generic_raw_ptr_index_array_elem;
+fn put<T>(p: *mut T, i: usize, v: T) { unsafe { p[i] = v; } }
+fn putl<T>(p: *mut T, i: usize, v: T) { unsafe { let q: *mut T = p; q[i] = v; } }
+fn get<T>(p: *mut T, i: usize) -> T { unsafe { return p[i]; } }
+fn main() -> i32 {
+    let mut buf: [[i64; 2]; 3] = [[0i64, 0i64], [0i64, 0i64], [0i64, 0i64]];
+    let p: *mut [i64; 2] = &mut buf as *mut [[i64; 2]; 3] as *mut [i64; 2];
+    put(p, 1usize, [7i64, 8i64]);
+    putl(p, 2usize, [5i64, 6i64]);
+    let a: [i64; 2] = get(p, 2usize);
+    let mut flat: [i64; 2] = [9i64, 9i64];
+    let fp: *mut [i64; 2] = &mut flat as *mut [i64; 2];
+    unsafe { fp[0] = 1i64; }
+    let r: &mut [i64; 2] = &mut flat;
+    r[1] = 2i64;
+    let mut v: Vec<[i64; 2]> = vec![[1i64, 2i64], [3i64, 4i64]];
+    v.push([5i64, 6i64]);
+    let s: i64 = buf[0][0] + buf[0][1] * 2 + buf[1][0] * 3 + buf[1][1] * 4 + buf[2][0] * 5 + buf[2][1] * 6
+        + a[0] * 7 + a[1] * 8 + flat[0] * 9 + flat[1] * 10 + v[0][1] + v[1][0] + v[2][1];
+    return s as i32;
+}

@@ -48,7 +48,7 @@ pub fn future_slot_new<T: Send>() -> *mut FutureSlot<T> {
 /// Wakes cross-thread via `cross_thread_enqueue` when the waiter lives on another thread.
 pub fn future_complete<T: Send>(slot: *mut FutureSlot<T>, val: T) {
     let vp: *mut T = alloc(sizeof::<T>()) as *mut T;
-    unsafe { *vp = val; }
+    unsafe { logos.lang.ptr::write(vp, val); }
     unsafe { slot.value_ptr = vp; }
 
     let waiter: i64 = unsafe { slot.waiter };

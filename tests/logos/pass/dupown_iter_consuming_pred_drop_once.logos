@@ -23,9 +23,9 @@ use logos.mem.collections.vec;
 
 struct Inner { pub n: i64, pub v: Vec<i64> }
 impl Drop for Inner { fn drop(self: &mut Inner) { println!("DROP n={}", self.n); } }
-fn mk(n: i64) -> Inner { let mut v: Vec<i64> = vec_new::<i64>(); v.push(n); return Inner { n: n, v: v }; }
+fn mk(n: i64) -> Inner { let mut v: Vec<i64> = Vec::<i64>::new(); v.push(n); return Inner { n: n, v: v }; }
 fn mkv(a: i64, b: i64, c: i64) -> Vec<Inner> {
-    let mut s: Vec<Inner> = vec_new::<Inner>();
+    let mut s: Vec<Inner> = Vec::<Inner>::new();
     s.push(mk(a)); s.push(mk(b)); s.push(mk(c));
     return s;
 }

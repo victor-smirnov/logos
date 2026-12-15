@@ -28,7 +28,7 @@ pub struct Dist { pub s: Src }
 pub trait KJ { rel row(k: i64, j: i64); }
 
 fn rows_of(s: &Src) -> Vec<(i64, i64)> {
-    let mut out: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
+    let mut out: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
     let mut i: i64 = 0i64;
     while i < s.n {
         if s.kind == 0i64 { out.push((0i64, i)); } else { out.push((i, i)); }

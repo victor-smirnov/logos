@@ -1,0 +1,4 @@
+alternating writes: 20000 and 20000
+removed and created again: 1
+child writes, parent keeps: 20002 and 20001
+a held container is not removed

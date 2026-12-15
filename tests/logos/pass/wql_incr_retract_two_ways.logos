@@ -144,7 +144,7 @@ pub deem qm(ss: &[S]) {
 
 // ── the row sets ───────────────────────────────────────────────────────────
 fn ins_rows() -> Vec<S> {
-    let mut v: Vec<S> = vec_new::<S>();
+    let mut v: Vec<S> = Vec::<S>::new();
     v.push(S { g: 0i64, v:  5i64 });
     v.push(S { g: 1i64, v: 10i64 });
     v.push(S { g: 0i64, v: -3i64 });
@@ -155,7 +155,7 @@ fn ins_rows() -> Vec<S> {
     return v;
 }
 fn ret_rows() -> Vec<S> {
-    let mut v: Vec<S> = vec_new::<S>();
+    let mut v: Vec<S> = Vec::<S>::new();
     v.push(S { g: 0i64, v: -3i64 });
     v.push(S { g: 2i64, v:  2i64 });
     return v;
@@ -164,7 +164,7 @@ fn ret_rows() -> Vec<S> {
 // two lists above, so that the batch witness is not derived from the same
 // bookkeeping the circuit is being checked against.
 fn rest_rows() -> Vec<S> {
-    let mut v: Vec<S> = vec_new::<S>();
+    let mut v: Vec<S> = Vec::<S>::new();
     v.push(S { g: 0i64, v:  5i64 });
     v.push(S { g: 1i64, v: 10i64 });
     v.push(S { g: 2i64, v: -8i64 });
@@ -174,7 +174,7 @@ fn rest_rows() -> Vec<S> {
 }
 // …and what remains after g=1 is emptied too.
 fn rest2_rows() -> Vec<S> {
-    let mut v: Vec<S> = vec_new::<S>();
+    let mut v: Vec<S> = Vec::<S>::new();
     v.push(S { g: 0i64, v:  5i64 });
     v.push(S { g: 2i64, v: -8i64 });
     v.push(S { g: 0i64, v:  6i64 });
@@ -182,13 +182,13 @@ fn rest2_rows() -> Vec<S> {
     return v;
 }
 fn one_row(g: i64, v: i64) -> Vec<S> {
-    let mut o: Vec<S> = vec_new::<S>();
+    let mut o: Vec<S> = Vec::<S>::new();
     o.push(S { g: g, v: v });
     return o;
 }
 
 fn slice_of(all: &Vec<S>, lo: usize, hi: usize) -> Vec<S> {
-    let mut v: Vec<S> = vec_new::<S>();
+    let mut v: Vec<S> = Vec::<S>::new();
     let mut i: usize = lo;
     while i < hi { v.push(all.get(i)); i = i + 1; }
     return v;

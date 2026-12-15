@@ -54,10 +54,10 @@ fn run_all() -> i32 {
     // ── (1) multi-leaf volume map: fill / lookup / replace-on-hit ───────────
     let mut tstore: Arc<MemoryStore> = store_new();
     let mut ts: Rc<dyn Snapshot> = store_fork_rc(&mut tstore);
-    let mut t = create_ctr::<typeof(GenVol)>(&ts, CTR);
+    let mut t = create_ctr::<typeof(GenVol)>(&ts, CTR).unwrap();
     let n: u64 = 4000u64;
     let mut k: u64 = 0u64;
-    while k < n { t.insert(k, vstr(k)); k = k + 1u64; }
+    while k < n { t.insert(k, vstr(k)).unwrap(); k = k + 1u64; }
     if t.size() != n { return 1i32; }
     // every key present, value bytes correct (get_or returns a borrowed &[u8])
     k = 0u64;
@@ -68,7 +68,7 @@ fn run_all() -> i32 {
     if t.get_or(n).len() != 0 { return 4i32; }    // absent → empty view (miss)
     // replace-on-hit (Map MAX): overwrite a key with a longer value, size fixed
     let bsz: u64 = t.size();
-    t.insert(2000u64, "REPLACEMENT-VALUE-LONGISH");
+    t.insert(2000u64, "REPLACEMENT-VALUE-LONGISH").unwrap();
     if t.size() != bsz { return 5i32; }
     if !beq(t.get_or(2000u64), "REPLACEMENT-VALUE-LONGISH") { return 6i32; }
     if !beq(t.get_or(2001u64), vstr(2001u64)) { return 7i32; }   // neighbour intact
@@ -78,20 +78,20 @@ fn run_all() -> i32 {
     let m: u64 = 1500u64;
     let mut s0: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     if s0.snapshot_id() != 1u64 { return 8i32; }
-    let mut c0 = create_ctr::<typeof(GenVol)>(&s0, CTR);
+    let mut c0 = create_ctr::<typeof(GenVol)>(&s0, CTR).unwrap();
     k = 0u64;
-    while k < m { c0.insert(k, vstr(k)); k = k + 1u64; }
+    while k < m { c0.insert(k, vstr(k)).unwrap(); k = k + 1u64; }
     if c0.size() != m { return 9i32; }
-    s0.commit();
+    s0.commit().unwrap();
 
     let mut s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut c1 = open_ctr::<typeof(GenVol)>(&s1, CTR);
+    let mut c1 = open_ctr::<typeof(GenVol)>(&s1, CTR).unwrap();
     k = m;
-    while k < 2u64 * m { c1.insert(k, vstr(k)); k = k + 1u64; }
-    s1.commit();
+    while k < 2u64 * m { c1.insert(k, vstr(k)).unwrap(); k = k + 1u64; }
+    s1.commit().unwrap();
 
     // ISOLATION: s0 (frozen) sees only [0, m); s1 sees [0, 2m).
-    let c0b = open_ctr::<typeof(GenVol)>(&s0, CTR);
+    let c0b = open_ctr::<typeof(GenVol)>(&s0, CTR).unwrap();
     if c0b.size() != m { return 10i32; }
     if c1.size() != 2u64 * m { return 11i32; }
     if c0b.get_or(m).len() != 0 { return 12i32; }            // s1's key absent in s0
@@ -104,12 +104,12 @@ fn run_all() -> i32 {
 
     // a third version overwrites a spread of keys; s1 untouched.
     let mut s2: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut c2 = open_ctr::<typeof(GenVol)>(&s2, CTR);
+    let mut c2 = open_ctr::<typeof(GenVol)>(&s2, CTR).unwrap();
     k = 0u64;
-    while k < 2u64 * m { c2.insert(k, "OVERWRITTEN"); k = k + 300u64; }
-    s2.commit();
-    let c2b = open_ctr::<typeof(GenVol)>(&s2, CTR);
-    let c1b = open_ctr::<typeof(GenVol)>(&s1, CTR);
+    while k < 2u64 * m { c2.insert(k, "OVERWRITTEN").unwrap(); k = k + 300u64; }
+    s2.commit().unwrap();
+    let c2b = open_ctr::<typeof(GenVol)>(&s2, CTR).unwrap();
+    let c1b = open_ctr::<typeof(GenVol)>(&s1, CTR).unwrap();
     if !beq(c2b.get_or(0u64), "OVERWRITTEN") { return 15i32; }
     if !beq(c1b.get_or(0u64), vstr(0u64)) { return 16i32; }     // s1 lineage intact
     if !beq(c2b.get_or(300u64), "OVERWRITTEN") { return 17i32; }

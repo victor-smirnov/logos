@@ -1,0 +1,1 @@
+refuses error[E0277]: expected an `Fn(i64)` closure, found `&mut dyn Fn(i64) -> i64`

@@ -1,0 +1,13 @@
+// The elided region of `let mut s: &i64 = &G;` is inferred, not pinned to 'static — and the BIR still holds it to
+// every later store: a block-scoped borrow stored in `s` and read after the block is E0597 (rustc 1.98.1 --edition
+// 2024). Twin: pass/struct_lit_mutref_field_unannotated_static_borrow_admits.
+package let_elided_region_from_static_init_outlived_fail;
+static G: i64 = 7i64;
+fn main() -> i32 {
+    let mut s: &i64 = &G;
+    {
+        let v: i64 = 3i64;
+        s = &v;
+    }
+    return *s as i32;
+}

@@ -1,0 +1,7 @@
+// `&mut K` for a const item is a fresh temporary holding the const's value (Rust never promotes a `&mut`);
+// returned, it dangles. It was an address-of the borrow checker could not place, so `return &mut K` was admitted
+// and returned a dead frame slot. rustc 1.98.1 --edition 2024: E0515.
+package const_mut_borrow_returned_fail;
+const A: [i64; 3] = [1i64, 2i64, 3i64];
+fn arr() -> &'static mut [i64; 3] { return &mut A; }
+fn main() -> i32 { return arr()[0] as i32; }

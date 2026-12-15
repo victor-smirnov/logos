@@ -1,0 +1,1 @@
+must_use_warn_level.logos:7:5: warning [fn main]: unused `Result` that must be used

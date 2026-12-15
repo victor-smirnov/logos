@@ -102,6 +102,7 @@ use logos.lang.mem;              // alloc/dealloc — the batch staging heap blo
 use logos.mem.string;
 use logos.lang.result;
 use logos.mem.collections.vec;
+use logos.mem.bt.check;          // CheckReport — btfl's invariants beside the generic walk's
 
 // ── node geometry ───────────────────────────────────────────────────────────
 //
@@ -260,7 +261,7 @@ fn br_sep_key(nv: &NodeView, i: u64) -> BtflKey { return kcol_get(&br_sep(nv), i
 // Overwrite branch row `i`: its counts (re-indexed) and its separator. The
 // caller re-derives the fills (br_refill_from).
 fn br_set_row<const N: u32>(a: &mut NodeView, i: u64, sep: &BtflKey, cnt: &[u64; N]) {
-    let mut row: Vec<u64> = vec_new::<u64>();
+    let mut row: Vec<u64> = Vec::<u64>::new();
     let mut sym: u32 = 0u32;
     while sym < N {
         row.push(cnt[sym as usize]);
@@ -438,7 +439,7 @@ fn kcol_commit_insert(a: &mut NodeView, slot: u32, us: &PdtUpdate, k: &BtflKey) 
         a.col_mut(slot).commit_planned_vals(us, &bk_vals(k));
         return;
     }
-    let mut row: Vec<u64> = vec_new::<u64>();
+    let mut row: Vec<u64> = Vec::<u64>::new();
     row.push(k.w);
     a.col_mut(slot).commit_planned(us, &row);
 }
@@ -1358,6 +1359,136 @@ pub fn btfl_row_at<const N: u32, P: StoreProfile>(snap: &P::Store, t: &Btfl<N, P
     }
 }
 
+// ── forward walk ────────────────────────────────────────────────────────────
+
+/// A forward walk over a two-stream tree's (key, value) pairs, in symbol
+/// order: each value row of stream 1 paired with the key (stream 0) that opens
+/// its run. One descent to the first leaf, then leaf to leaf through the path,
+/// so a scan costs O(n) and not a seek per row. A value run that continues into
+/// the next leaf keeps its key. The key is read as `btfl_leaf_key_at` reads it:
+/// the fixed-width key column of the multimap family.
+pub struct BtflPairWalk {
+    nodes: Vec<*mut u8>,   // the path, root first: the branch at each level
+    idx: Vec<u64>,         // the child taken at each level
+    leaf: *mut u8,
+    pos: u64,              // next position in the leaf's symbol sequence
+    nseq: u64,
+    ki: u32,               // next local key row
+    vi: u32,               // next local value row
+    pub key: u64,
+    pub val: u64,
+    has_key: bool,
+    done: bool,
+}
+
+// Descends from `node` at `lvl` to the leftmost leaf, pushing the path.
+unsafe fn walk_descend<const N: u32, P: StoreProfile>(snap: &P::Store, w: &mut BtflPairWalk, node0: *mut u8, lvl0: u32) {
+    let mut node: *mut u8 = node0;
+    let mut lvl: u32 = lvl0;
+    while lvl > 0u32 {
+        w.nodes.push(node);
+        w.idx.push(0u64);
+        let a: NodeView = node_view_at(node);
+        node = snap.resolve_at(br_child(&a).get(0u32, 0u64)).ptr();
+        lvl = lvl - 1u32;
+    }
+    w.leaf = node;
+    w.pos = 0u64;
+    w.nseq = lf_seq_n::<N>(&node_view_at(node)).size();
+    w.ki = 0u32;
+    w.vi = 0u32;
+}
+
+/// The walk at the tree's first pair; `btfl_walk_next` yields each pair.
+pub fn btfl_walk_pairs<const N: u32, P: StoreProfile>(snap: &P::Store, t: &Btfl<N, P>) -> BtflPairWalk {
+    let mut w: BtflPairWalk = BtflPairWalk {
+        nodes: Vec::<*mut u8>::new(), idx: Vec::<u64>::new(), leaf: t.root, pos: 0u64, nseq: 0u64,
+        ki: 0u32, vi: 0u32, key: 0u64, val: 0u64, has_key: false, done: false,
+    };
+    unsafe { walk_descend::<N, P>(snap, &mut w, t.root, t.level); }
+    return w;
+}
+
+/// The walk at the first pair of the key of rank `krank` (key order), done
+/// when there is no such key: the descent is `btfl_select`'s over the key
+/// symbol's count column, with the path kept for the walk.
+pub fn btfl_walk_pairs_from<const N: u32, P: StoreProfile>(snap: &P::Store, t: &Btfl<N, P>, krank: u64) -> BtflPairWalk {
+    let mut w: BtflPairWalk = BtflPairWalk {
+        nodes: Vec::<*mut u8>::new(), idx: Vec::<u64>::new(), leaf: t.root, pos: 0u64, nseq: 0u64,
+        ki: 0u32, vi: 0u32, key: 0u64, val: 0u64, has_key: false, done: false,
+    };
+    if krank >= btfl_count::<N, P>(t, 0u64) { w.done = true; return w; }
+    unsafe {
+        let mut node: *mut u8 = t.root;
+        let mut lvl: u32 = t.level;
+        let mut rem: u64 = krank;
+        while lvl > 0u32 {
+            let a: NodeView = node_view_at(node);
+            let b: ColRef = br_pdt(&a);
+            let f: PdtFind = b.find_gt(BRC_CNT0, rem);
+            assert(f.idx < b.size(), "btfl_walk_pairs_from: the key rank is past the branch");
+            rem = rem - f.prefix;
+            w.nodes.push(node);
+            w.idx.push(f.idx);
+            node = snap.resolve_at(br_child(&a).get(0u32, f.idx)).ptr();
+            lvl = lvl - 1u32;
+        }
+        let seq: PkdSsrle = lf_seq_n::<N>(&node_view_at(node));
+        let res: SsrleSelect = seq.select_fw_eq(rem, 0u64);
+        assert(res.idx < seq.size(), "btfl_walk_pairs_from: the key rank is past the leaf");
+        w.leaf = node;
+        w.pos = res.idx;
+        w.nseq = seq.size();
+        w.ki = rem as u32;
+        w.vi = seq.rank_eq(res.idx, 1u64) as u32;
+    }
+    return w;
+}
+// The next leaf in order: up the path to the first branch with a child to the
+// right, then down its leftmost spine. False past the last leaf.
+unsafe fn walk_next_leaf<const N: u32, P: StoreProfile>(snap: &P::Store, w: &mut BtflPairWalk) -> bool {
+    let mut l: usize = w.nodes.len();
+    while l > 0 {
+        let a: NodeView = node_view_at(w.nodes[l - 1]);
+        let ci: u64 = w.idx[l - 1] + 1u64;
+        if ci < br_pdt(&a).size() {
+            let below: u32 = (w.nodes.len() - l) as u32;
+            w.nodes.truncate(l);
+            w.idx.truncate(l);
+            w.idx[l - 1] = ci;
+            let child: *mut u8 = snap.resolve_at(br_child(&a).get(0u32, ci)).ptr();
+            walk_descend::<N, P>(snap, w, child, below);
+            return true;
+        }
+        l = l - 1;
+    }
+    return false;
+}
+
+/// Advances to the next (key, value) pair, in `w.key` / `w.val`; false at the end.
+pub fn btfl_walk_next<const N: u32, P: StoreProfile>(snap: &P::Store, w: &mut BtflPairWalk) -> bool {
+    unsafe {
+        while !w.done {
+            if w.pos >= w.nseq {
+                if !walk_next_leaf::<N, P>(snap, w) { w.done = true; return false; }
+                continue;
+            }
+            let sym: u64 = lf_seq_n::<N>(&node_view_at(w.leaf)).access(w.pos);
+            w.pos = w.pos + 1u64;
+            if sym == 0u64 {
+                w.key = btfl_leaf_key_at::<P>(w.leaf, w.ki);
+                w.ki = w.ki + 1u32;
+                w.has_key = true;
+            } else if sym == 1u64 {
+                w.val = btfl_leaf_stream_at::<N, P>(w.leaf, 1u32, w.vi);
+                w.vi = w.vi + 1u32;
+                if w.has_key { return true; }
+            }
+        }
+        return false;
+    }
+}
+
 // ── insert ──────────────────────────────────────────────────────────────────
 
 // The insert reports ride the SHARED BtInsRet<BtflKey, N> (logos.mem.bt.ops) —
@@ -1475,6 +1606,13 @@ fn btfl_leaf_schema<const N: u32>(a: &NodeView) -> NodeSchema {
     return sch;
 }
 
+/// The schema of the BTFL leaf at `node`, spelled as Canon's LIR prints it
+/// (ADR 0048 R3: the runtime check of a family's LIR slots).
+pub fn btfl_leaf_spec<const N: u32>(node: *mut u8) -> String {
+    let sch: NodeSchema = btfl_leaf_schema::<N>(&node_view_at(node));
+    return node_schema_spec(&sch);
+}
+
 // A run as the algebra's positional datum: stream 0 the key (nothing without
 // one), stream s its lens[s-1] rows — FSE cells taken flat from `flat`, VLE
 // spans from `spans`, each in stream order.
@@ -1561,7 +1699,7 @@ unsafe fn btfl_leaf_split_at<const N: u32, P: NodeProfile>(node: *mut u8, right:
             // like the row count does.
             let moving: u64 = lf_pdt(&a, s).payload_used(0u32, 0u32)
                             - lf_pdt(&a, s).row_offset(0u32, 0u32, r);
-            let mut pay: Vec<u64> = vec_new::<u64>();
+            let mut pay: Vec<u64> = Vec::<u64>::new();
             pay.push(moving);
             assert(ra.col_mut(s).reserve_geom(n_s - r, &pay),
                    "btfl: right leaf VLE stream reserve failed");
@@ -1666,7 +1804,7 @@ struct BfRun {
 
 fn bf_run_slice<const N: u32>(s: u32, vle: bool, cells: &Vec<u64>, spans: &PdtVals,
                               from: u64, n: u64) -> BfRun {
-    let mut r: BfRun = BfRun { flat: vec_new::<u64>(), lens: vec_new::<u64>(), spans: pdt_vals_new() };
+    let mut r: BfRun = BfRun { flat: Vec::<u64>::new(), lens: Vec::<u64>::new(), spans: pdt_vals_new() };
     let mut q: u32 = 1u32;
     while q < N {
         r.lens.push(if q == s { n } else { 0u64 });
@@ -1801,7 +1939,7 @@ fn br_sep_price_row(a: &NodeView) -> Result<PdtUpdate, PkdError> {
     }
     let rows: usize = (sc.size() as usize) + 1;
     let held: usize = sc.payload_used(0u32, 0u32) as usize;
-    let mut pad: Vec<u8> = vec_new::<u8>();
+    let mut pad: Vec<u8> = Vec::<u8>::new();
     pad.resize(rows * (STR_KEY_RESERVE as usize) - held, 0u8);
     let mut v: PdtVals = pdt_vals_new();
     v.push_span(pad.as_slice());
@@ -1814,7 +1952,7 @@ fn btfl_branch_insert_child<const N: u32>(a: &mut NodeView, pos: u32,
                                                  maxk: &BtflKey, cnt: &[u64; N],
                                                  child: u64) {
     {
-        let mut row: Vec<u64> = vec_new::<u64>();
+        let mut row: Vec<u64> = Vec::<u64>::new();
         let mut sym: u32 = 0u32;
         while sym < N {
             row.push(cnt[sym as usize]);
@@ -1827,7 +1965,7 @@ fn btfl_branch_insert_child<const N: u32>(a: &mut NodeView, pos: u32,
                "btfl: branch pdt prepare failed");
     }
     {
-        let mut crow: Vec<u64> = vec_new::<u64>();
+        let mut crow: Vec<u64> = Vec::<u64>::new();
         crow.push(child);
         assert(a.col_mut(BR_CHILD).insert_cells(pos as u64, &crow),
                "btfl: branch child prepare failed");
@@ -1857,7 +1995,7 @@ fn btfl_branch_split<P: NodeProfile>(node: *mut u8, right: *mut u8) {
                "btfl: branch child split prepare failed");
     }
     if kcol_vle(&br_sep(&a)) {
-        let mut pay: Vec<u64> = vec_new::<u64>();
+        let mut pay: Vec<u64> = Vec::<u64>::new();
         pay.push(br_sep(&a).payload_used(0u32, 0u32) - br_sep(&a).row_offset(0u32, 0u32, mid as u64));
         assert(ra.col_mut(BR_SEP).reserve_geom((n - mid) as u64, &pay),
                "btfl: right branch separator reserve failed");
@@ -1947,7 +2085,7 @@ impl<const N: u32, P: NodeProfile, const A: u32> BtBranch<BtflKey, N> for BtflBr
             // `#[borrow_carrying]` and the `&node_view_at(..)` it borrows is a
             // temporary that drops at the end of the statement. Deleted with
             // the round that made it visible.
-            let mut row: Vec<u64> = vec_new::<u64>();
+            let mut row: Vec<u64> = Vec::<u64>::new();
             row.push(cell);
             node_view_at(self.mem).col_mut(BR_CHILD).set_row(i as u64, &row);
         }
@@ -2144,7 +2282,7 @@ pub fn btfl_append_rows_k<const N: u32, P: StoreProfile>(snap: &P::Store, t: &mu
     unsafe {
         let vle: bool = lf_pdt(&node_view_at(sk.leaf), s).vle_dim_count() > 0u32;
         let m: u64 = if vle { spans.lens.length() as u64 } else { cells.length() as u64 };
-        let nolens: Vec<u64> = vec_new::<u64>();
+        let nolens: Vec<u64> = Vec::<u64>::new();
         let mut from: u64 = 0u64;
         let mut idle: u32 = 0u32;
         while from < m {
@@ -2226,9 +2364,9 @@ pub struct BtflStage {
 
 pub fn btfl_stage_new() -> BtflStage {
     return BtflStage {
-        keys: vec_new::<u64>(),
-        vals: vec_new::<u64>(),
-        starts: vec_new::<u64>(),
+        keys: Vec::<u64>::new(),
+        vals: Vec::<u64>::new(),
+        starts: Vec::<u64>::new(),
         total: 0u64,
     };
 }
@@ -2373,7 +2511,7 @@ unsafe fn btfl_cut_fits<P: NodeProfile>(st: &BtflStage, from: u64, n: u64, leaf:
 
 // The symbol run of a cut, materialized from the entry index.
 fn btfl_cut_symbols(st: &BtflStage, from: u64, n: u64) -> Vec<u64> {
-    let mut syms: Vec<u64> = vec_new::<u64>();
+    let mut syms: Vec<u64> = Vec::<u64>::new();
     let mut p: u64 = from;
     while p < from + n {
         if st.is_key_at(p) {
@@ -2429,7 +2567,7 @@ unsafe fn btfl_fill_leaf<P: NodeProfile>(st: &BtflStage, from: u64, leaf: *mut u
                 return 0u64;
             }
         };
-        let mut cells: Vec<u64> = vec_new::<u64>();
+        let mut cells: Vec<u64> = Vec::<u64>::new();
         let mut i: u64 = 0u64;
         while i < c.keys {
             cells.push(st.keys.get((c.key_at + i) as usize));
@@ -2446,7 +2584,7 @@ unsafe fn btfl_fill_leaf<P: NodeProfile>(st: &BtflStage, from: u64, leaf: *mut u
                 return 0u64;
             }
         };
-        let mut vcells: Vec<u64> = vec_new::<u64>();
+        let mut vcells: Vec<u64> = Vec::<u64>::new();
         let mut j: u64 = 0u64;
         while j < c.vals {
             vcells.push(st.vals.get((c.val_at + j) as usize));
@@ -2477,7 +2615,7 @@ pub fn btfl_bulk_build<P: StoreProfile>(snap: &P::Store, st: &BtflStage,
             return btfl_create::<2, P>(snap, leaf_bytes, branch_bytes);
         }
         btfl_assert_branch_size::<2, P>(snap, branch_bytes, BTFL_KIND_FSE64);
-        let mut nodes: Vec<u64> = vec_new::<u64>();
+        let mut nodes: Vec<u64> = Vec::<u64>::new();
         let mut consumed: u64 = 0u64;
         while consumed < st.size() {
             let leaf: *mut u8 = btfl_leaf_new::<2, P>(snap, leaf_bytes);
@@ -2489,7 +2627,7 @@ pub fn btfl_bulk_build<P: StoreProfile>(snap: &P::Store, st: &BtflStage,
         }
         let mut level: u32 = 0u32;
         while nodes.length() > 1 {
-            let mut parents: Vec<u64> = vec_new::<u64>();
+            let mut parents: Vec<u64> = Vec::<u64>::new();
             let mut cur: *mut u8 = btfl_branch_new::<2, P>(snap, branch_bytes, BTFL_KIND_FSE64);
             let mut cur_n: u32 = 0u32;
             let mut idx: usize = 0;
@@ -2678,6 +2816,70 @@ pub fn btfl_check<const N: u32, P: StoreProfile>(snap: &P::Store, t: &Btfl<N, P>
     }
 }
 
+/// btfl's own invariants into `rep` (ADR 0042 E6), beside the generic walk's
+/// (`check_tree_into`: keys, separators, shapes, stamps, column indexes):
+///   a leaf      — each stream's column size == its symbol's rank in the
+///                 structure stream, which holds exactly their sum;
+///   the first leaf starts with a key (a later one may continue a run);
+///   a branch    — count column CNT<s> row i == child i's stream-s size.
+/// Walks the nodes `rep`'s mode admits.
+pub fn btfl_check_into<const N: u32, P: StoreProfile>(snap: &P::Store, t: &Btfl<N, P>, rep: &mut CheckReport) {
+    unsafe {
+        if rep.enters(t.root) { btfl_chk_into::<N, P>(snap, t.root, t.level, true, rep); }
+    }
+}
+
+// The per-stream sizes of a node: a leaf's column sizes, a branch's count
+// columns summed.
+unsafe fn btfl_node_counts<const N: u32>(node: *mut u8, level: u32) -> [u64; N] {
+    let a: NodeView = node_view_at(node);
+    let mut c: [u64; N] = [0u64; N];
+    let mut s: u32 = 0u32;
+    while s < N {
+        c[s as usize] = if level == 0u32 { lf_pdt(&a, s).size() } else { br_pdt(&a).sum_all(BRC_CNT0 + s) };
+        s = s + 1u32;
+    }
+    return c;
+}
+
+unsafe fn btfl_chk_into<const N: u32, P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32,
+                                                      first: bool, rep: &mut CheckReport) {
+    let a: NodeView = node_view_at(node);
+    if level == 0u32 {
+        let seq: PkdSsrle = lf_seq_n::<N>(&a);
+        let mut tot: u64 = 0u64;
+        let mut s: u32 = 0u32;
+        while s < N {
+            let sc: u64 = lf_pdt(&a, s).size();
+            let rk: u64 = seq.rank_eq_all(s as u64);
+            if rk != sc { rep.push(ViolationKind::StreamCount, node, 0u32, s as u64, sc, rk); }
+            tot = tot + sc;
+            s = s + 1u32;
+        }
+        if seq.size() != tot { rep.push(ViolationKind::StreamCount, node, 0u32, N as u64, seq.size(), tot); }
+        if first && seq.size() > 0u64 && seq.access(0u64) != 0u64 {
+            rep.push(ViolationKind::LeafStart, node, 0u32, 0u64, seq.access(0u64), 0u64);
+        }
+        return;
+    }
+    let bb: ColRef = br_pdt(&a);
+    let ch: ColRef = br_child(&a);
+    let n: u64 = if bb.size() < ch.size() { bb.size() } else { ch.size() };
+    let mut i: u64 = 0u64;
+    while i < n {
+        let child: *mut u8 = snap.resolve_at(ch.get(0u32, i)).ptr();
+        let cc: [u64; N] = btfl_node_counts::<N>(child, level - 1u32);
+        let mut s: u32 = 0u32;
+        while s < N {
+            let claimed: u64 = bb.get(BRC_CNT0 + s, i);
+            if claimed != cc[s as usize] { rep.push(ViolationKind::SumCount, node, level, i, claimed, cc[s as usize]); }
+            s = s + 1u32;
+        }
+        if rep.enters(child) { btfl_chk_into::<N, P>(snap, child, level - 1u32, first && i == 0u64, rep); }
+        i = i + 1u64;
+    }
+}
+
 // ════════════════════════════════════════════════════════════════════════════
 // BATCH insert (slice 3: the multimap packer) — the two-stage batch on the
 // multistream tree. Same design as the map's (PAIR 2026-07-24): the
@@ -2751,7 +2953,7 @@ impl BfCol {
                     }
                 };
                 let src: PdtBuf = pdtbuf_adopt(self.mem);
-                let mut cells: Vec<u64> = vec_new::<u64>();
+                let mut cells: Vec<u64> = Vec::<u64>::new();
                 let mut i: u64 = 0u64;
                 while i < n {
                     cells.push(src.get(0u32, i));
@@ -2779,7 +2981,7 @@ impl BfCol {
                     return;
                 }
             };
-            let mut row: Vec<u64> = vec_new::<u64>();
+            let mut row: Vec<u64> = Vec::<u64>::new();
             row.push(v);
             let mut b3: PdtBuf = pdtbuf_adopt(self.mem);
             b3.commit_insert(&us, &row);
@@ -2861,7 +3063,7 @@ struct BfMerged {
 }
 
 fn bf_vec_copy(v: &Vec<u64>) -> Vec<u64> {
-    let mut out: Vec<u64> = vec_new::<u64>();
+    let mut out: Vec<u64> = Vec::<u64>::new();
     let mut i: usize = 0;
     while i < v.length() {
         out.push(v.get(i));
@@ -2941,7 +3143,7 @@ fn bf_merged_vsum(m: &BfMerged, e0: u64, n: u64) -> u64 {
 // the SSRLE runs of merged entries [e0, e0+n): per entry one 0-symbol +
 // vcnt 1-symbols (the 2-stream shape)
 fn bf_range_runs(m: &BfMerged, e0: u64, n: u64, bps: u32) -> Vec<SsrleRun> {
-    let mut syms: Vec<u64> = vec_new::<u64>();
+    let mut syms: Vec<u64> = Vec::<u64>::new();
     let mut e: u64 = 0u64;
     while e < n {
         syms.push(0u64);
@@ -2972,7 +3174,7 @@ fn bf_leaf_voff<P: NodeProfile>(leaf: *mut u8) -> Vec<u64> {
         let mut a: NodeView = node_view_at(leaf);
         let seq: PkdSsrle = lf_seq_n::<2>(&a);
         let kc: u64 = lf_pdt(&a, 0u32).size();
-        let mut out: Vec<u64> = vec_new::<u64>();
+        let mut out: Vec<u64> = Vec::<u64>::new();
         out.push(0u64);
         let mut e: u64 = 0u64;
         while e < kc {
@@ -3043,7 +3245,7 @@ fn bf_pack_leaves<P: StoreProfile>(snap: &P::Store, m: &BfMerged, donor: *mut u8
                         return;
                     }
                 };
-                let mut cells: Vec<u64> = vec_new::<u64>();
+                let mut cells: Vec<u64> = Vec::<u64>::new();
                 let mut i: u64 = 0u64;
                 while i < take {
                     cells.push(bf_merged_key::<P>(m, done + i));
@@ -3062,7 +3264,7 @@ fn bf_pack_leaves<P: StoreProfile>(snap: &P::Store, m: &BfMerged, donor: *mut u8
                         return;
                     }
                 };
-                let mut cells: Vec<u64> = vec_new::<u64>();
+                let mut cells: Vec<u64> = Vec::<u64>::new();
                 let mut e: u64 = 0u64;
                 while e < take {
                     let c: u64 = bf_merged_vcnt(m, done + e);
@@ -3148,7 +3350,7 @@ unsafe fn bf_leaf_try_batch<P: NodeProfile>(node: *mut u8, i0: u64, buf: &BtflBu
     }
     let v0: u64 = seq.rank_eq(p, 1u64);
     // the batch structure segment
-    let mut syms: Vec<u64> = vec_new::<u64>();
+    let mut syms: Vec<u64> = Vec::<u64>::new();
     let mut e: u64 = 0u64;
     while e < m {
         syms.push(0u64);
@@ -3203,7 +3405,7 @@ unsafe fn bf_leaf_try_batch<P: NodeProfile>(node: *mut u8, i0: u64, buf: &BtflBu
                 return false;
             }
         };
-        let mut cells: Vec<u64> = vec_new::<u64>();
+        let mut cells: Vec<u64> = Vec::<u64>::new();
         let mut i: u64 = 0u64;
         while i < m {
             cells.push(buf.key(i));
@@ -3220,7 +3422,7 @@ unsafe fn bf_leaf_try_batch<P: NodeProfile>(node: *mut u8, i0: u64, buf: &BtflBu
                 return false;
             }
         };
-        let mut cells: Vec<u64> = vec_new::<u64>();
+        let mut cells: Vec<u64> = Vec::<u64>::new();
         let mut i: u64 = 0u64;
         while i < vtotal {
             cells.push(buf.val_flat(i));
@@ -3250,7 +3452,7 @@ fn bf_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, fi
                 let mut a2: NodeView = node_view_at(node);
                 let kb2: ColRef = lf_pdt(&a2, 0u32);
                 let kc: u64 = kb2.size();
-                let mut one: Vec<BfRow> = vec_new::<BfRow>();
+                let mut one: Vec<BfRow> = Vec::<BfRow>::new();
                 one.push(BfRow {
                     sep: kb2.get(0u32, kc - 1u64),
                     cnt0: kc,
@@ -3270,7 +3472,7 @@ fn bf_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, fi
                 kbuf: buf.kc.mem,
                 vbuf: buf.vc.mem,
             };
-            let mut rows: Vec<BfRow> = vec_new::<BfRow>();
+            let mut rows: Vec<BfRow> = Vec::<BfRow>::new();
             bf_pack_leaves::<P>(snap, &merged, node, snp, leaf_bytes, &mut rows);
             block_free(snap, node);
             return rows;
@@ -3320,10 +3522,10 @@ fn bf_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, fi
                     Result::Ok(u) => u,
                     Result::Err(_e) => {
                         assert(false, "btfl batch: priced branch row insert failed at commit");
-                        return vec_new::<BfRow>();
+                        return Vec::<BfRow>::new();
                     }
                 };
-                let mut cells: Vec<u64> = vec_new::<u64>();
+                let mut cells: Vec<u64> = Vec::<u64>::new();
                 let mut q: usize = 1;
                 while q < sub.length() {
                     cells.push(sub.borrow(q).cnt0);
@@ -3336,10 +3538,10 @@ fn bf_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, fi
                     Result::Ok(u) => u,
                     Result::Err(_e) => {
                         assert(false, "btfl batch: priced branch child insert failed at commit");
-                        return vec_new::<BfRow>();
+                        return Vec::<BfRow>::new();
                     }
                 };
-                let mut ptrs: Vec<u64> = vec_new::<u64>();
+                let mut ptrs: Vec<u64> = Vec::<u64>::new();
                 let mut q2: usize = 1;
                 while q2 < sub.length() {
                     ptrs.push(block_cell(snap, sub.borrow(q2).ptr));
@@ -3351,10 +3553,10 @@ fn bf_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, fi
                     Result::Ok(u) => u,
                     Result::Err(_e) => {
                         assert(false, "btfl batch: priced branch separator insert failed at commit");
-                        return vec_new::<BfRow>();
+                        return Vec::<BfRow>::new();
                     }
                 };
-                let mut seps: Vec<u64> = vec_new::<u64>();
+                let mut seps: Vec<u64> = Vec::<u64>::new();
                 let mut q3: usize = 1;
                 while q3 < sub.length() {
                     seps.push(sub.borrow(q3).sep);
@@ -3364,7 +3566,7 @@ fn bf_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, fi
                 br_refill_from(&mut a, ci as u64);
             } else {
                 // recompose: existing rows with row ci replaced by the sub list
-                let mut rows: Vec<BfRow> = vec_new::<BfRow>();
+                let mut rows: Vec<BfRow> = Vec::<BfRow>::new();
                 let pbx: ColRef = br_pdt(&a);
                 let cbx: ColRef = br_child(&a);
                 let n: u64 = pbx.size();
@@ -3391,7 +3593,7 @@ fn bf_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, fi
                     }
                     i = i + 1u64;
                 }
-                let mut out: Vec<BfRow> = vec_new::<BfRow>();
+                let mut out: Vec<BfRow> = Vec::<BfRow>::new();
                 bf_pack_branch_rows::<P>(snap, &rows, snp, branch_bytes, &mut out);
                 block_free(snap, node);   // refs moved to the fresh branches
                 return out;
@@ -3399,7 +3601,7 @@ fn bf_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, fi
         }
         let pbt: ColRef = br_pdt(&a);
         let nn: u64 = pbt.size();
-        let mut one: Vec<BfRow> = vec_new::<BfRow>();
+        let mut one: Vec<BfRow> = Vec::<BfRow>::new();
         one.push(BfRow {
             sep: br_sep_get(&a, nn - 1u64),
             cnt0: pbt.sum_all(BRC_CNT0),
@@ -3410,19 +3612,27 @@ fn bf_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, fi
     }
 }
 
+/// `btfl_batch_insert`'s outcomes.
+pub const BTFL_BATCH_REJECTED: u32 = 0u32;
+pub const BTFL_BATCH_LANDED: u32 = 1u32;
+pub const BTFL_BATCH_PARTIAL: u32 = 2u32;
+
 /// Batch insert into the multimap: `buf` strictly ascending by key, landing
 /// WHOLE between two adjacent existing keys (the sorted-run contract).
-/// False = rejected (unsorted or interleaving), tree untouched — validation
-/// is read-only and precedes any mutation.
+/// BTFL_BATCH_REJECTED: rejected (unsorted or interleaving), tree untouched —
+/// validation is read-only and precedes any mutation. BTFL_BATCH_PARTIAL: an
+/// entry inserted one by one was refused after earlier ones landed, which a
+/// key search can do only when the tree's keys are out of order (ADR 0042 §0);
+/// the landed entries stay, the caller reverts the container.
 pub fn btfl_batch_insert<P: StoreProfile>(snap: &P::Store, t: &mut Btfl<2, P>,
-                                         buf: &BtflBuf) -> bool {
+                                         buf: &BtflBuf) -> u32 {
     assert(!btfl_key_vle::<2, P>(t), "btfl_batch_insert: the batch carries u64 keys; a bytes-keyed tree takes btfl_insert_entry_k");
     let m: u64 = buf.len();
     if m == 0u64 {
-        return true;
+        return BTFL_BATCH_LANDED;
     }
     if !buf.is_sorted() {
-        return false;
+        return BTFL_BATCH_REJECTED;
     }
     let first: u64 = buf.key(0u64);
     let last: u64 = buf.key(m - 1u64);
@@ -3433,26 +3643,27 @@ pub fn btfl_batch_insert<P: StoreProfile>(snap: &P::Store, t: &mut Btfl<2, P>,
         let s0: BtflSeek = btfl_seek_k::<2, P>(snap, t, &btfl_key_u64(first));
         let s1: BtflSeek = btfl_seek_k::<2, P>(snap, t, &btfl_key_u64(last));
         if s0.found || s1.found || s0.rank != s1.rank {
-            return false;
+            return BTFL_BATCH_REJECTED;
         }
         let mut e: u64 = 0u64;
         let mut base: u64 = 0u64;
         while e < m {
             let n: u64 = buf.vcnt(e);
-            let mut vals: Vec<u64> = vec_new::<u64>();
+            let mut vals: Vec<u64> = Vec::<u64>::new();
             let mut i: u64 = 0u64;
             while i < n {
                 vals.push(buf.val_flat(base + i));
                 i = i + 1u64;
             }
-            let mut lens: Vec<u64> = vec_new::<u64>();
+            let mut lens: Vec<u64> = Vec::<u64>::new();
             lens.push(n);
-            assert(btfl_insert_n::<2, P>(snap, t, buf.key(e), &vals, &lens),
-                   "btfl batch: a validated key was refused");
+            if !btfl_insert_n::<2, P>(snap, t, buf.key(e), &vals, &lens) {
+                return if e == 0u64 { BTFL_BATCH_REJECTED } else { BTFL_BATCH_PARTIAL };
+            }
             base = base + n;
             e = e + 1u64;
         }
-        return true;
+        return BTFL_BATCH_LANDED;
     }
     // read-only pre-check
     unsafe {
@@ -3469,7 +3680,7 @@ pub fn btfl_batch_insert<P: StoreProfile>(snap: &P::Store, t: &mut Btfl<2, P>,
         let pos: u64 = pdt_lower_bound_max(&kb.as_buf(), first) as u64;
         if pos < kb.size() {
             if kb.get(0u32, pos) <= last {
-                return false;
+                return BTFL_BATCH_REJECTED;
             }
         }
         // A leaf starting with the tail of a run (or holding only one) is
@@ -3481,24 +3692,25 @@ pub fn btfl_batch_insert<P: StoreProfile>(snap: &P::Store, t: &mut Btfl<2, P>,
             let mut base: u64 = 0u64;
             while e < m {
                 let n: u64 = buf.vcnt(e);
-                let mut vals: Vec<u64> = vec_new::<u64>();
+                let mut vals: Vec<u64> = Vec::<u64>::new();
                 let mut i: u64 = 0u64;
                 while i < n {
                     vals.push(buf.val_flat(base + i));
                     i = i + 1u64;
                 }
-                let mut lens: Vec<u64> = vec_new::<u64>();
+                let mut lens: Vec<u64> = Vec::<u64>::new();
                 lens.push(n);
-                assert(btfl_insert_n::<2, P>(snap, t, buf.key(e), &vals, &lens),
-                       "btfl batch: a validated key was refused");
+                if !btfl_insert_n::<2, P>(snap, t, buf.key(e), &vals, &lens) {
+                    return if e == 0u64 { BTFL_BATCH_REJECTED } else { BTFL_BATCH_PARTIAL };
+                }
                 base = base + n;
                 e = e + 1u64;
             }
-            return true;
+            return BTFL_BATCH_LANDED;
         }
     }
     // the staging value-offset prefix (once per insert)
-    let mut bvoff: Vec<u64> = vec_new::<u64>();
+    let mut bvoff: Vec<u64> = Vec::<u64>::new();
     bvoff.push(0u64);
     let mut e: u64 = 0u64;
     while e < m {
@@ -3512,14 +3724,14 @@ pub fn btfl_batch_insert<P: StoreProfile>(snap: &P::Store, t: &mut Btfl<2, P>,
                                                   snp, t.leaf_bytes, t.branch_bytes);
     let mut lvl: u32 = t.level;
     while rows.length() > 1 {
-        let mut up: Vec<BfRow> = vec_new::<BfRow>();
+        let mut up: Vec<BfRow> = Vec::<BfRow>::new();
         bf_pack_branch_rows::<P>(snap, &rows, snp, t.branch_bytes, &mut up);
         rows = up;
         lvl = lvl + 1u32;
     }
     t.root = rows.borrow(0).ptr;
     t.level = lvl;
-    return true;
+    return BTFL_BATCH_LANDED;
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -3610,7 +3822,7 @@ fn bf_leaf_absorb<const N: u32, P: NodeProfile>(dst: *mut u8, src: *mut u8, at_f
                 let mut sv: PdtVals = pdt_vals_new();
                 let mut i: u64 = 0u64;
                 while i < sn {
-                    let mut bytes: Vec<u8> = vec_new::<u8>();
+                    let mut bytes: Vec<u8> = Vec::<u8>::new();
                     let mut b: u64 = 0u64;
                     while b < sb.row_len(0u32, 0u32, i) {
                         bytes.push(sb.row_byte(0u32, 0u32, i, b));
@@ -3638,7 +3850,7 @@ fn bf_leaf_absorb<const N: u32, P: NodeProfile>(dst: *mut u8, src: *mut u8, at_f
                         return;
                     }
                 };
-                let mut cells: Vec<u64> = vec_new::<u64>();
+                let mut cells: Vec<u64> = Vec::<u64>::new();
                 let mut i: u64 = 0u64;
                 while i < sn {
                     cells.push(sb.get(0u32, i));
@@ -3653,7 +3865,7 @@ fn bf_leaf_absorb<const N: u32, P: NodeProfile>(dst: *mut u8, src: *mut u8, at_f
         let bps: u32 = dseq.bps();
         let a_runs: Vec<SsrleRun> = if at_front { lf_seq_n::<N>(&sa).as_runs() } else { dseq.as_runs() };
         let b_runs: Vec<SsrleRun> = if at_front { lf_seq_n::<N>(&da).as_runs() } else { lf_seq_n::<N>(&sa).as_runs() };
-        let mut runs: Vec<SsrleRun> = vec_new::<SsrleRun>();
+        let mut runs: Vec<SsrleRun> = Vec::<SsrleRun>::new();
         let mut i: usize = 0;
         while i < a_runs.length() {
             runs.push(a_runs.get(i));
@@ -3696,7 +3908,7 @@ fn bf_branches_mergeable<P: NodeProfile>(l: *mut u8, r: *mut u8) -> bool {
         let mut la: NodeView = node_view_at(l);
         let n: u64 = br_pdt(&la).size() + br_pdt(&node_view_at(r)).size();
         let pd: PdtDescr = br_pdt(&la).descr();
-        let mut pay: Vec<u64> = vec_new::<u64>();
+        let mut pay: Vec<u64> = Vec::<u64>::new();
         let mut q: usize = 0;
         while q < pd.payload_len() {
             pay.push(0u64);
@@ -3740,7 +3952,7 @@ fn bf_branch_absorb<P: StoreProfile>(snap: &P::Store, dst: *mut u8, src: *mut u8
             };
             let sb: ColRef = br_pdt(&sa);
             let cols: u32 = sb.columns();
-            let mut cells: Vec<u64> = vec_new::<u64>();
+            let mut cells: Vec<u64> = Vec::<u64>::new();
             let mut i: u64 = 0u64;
             while i < sn {
                 let mut c: u32 = 0u32;
@@ -3764,7 +3976,7 @@ fn bf_branch_absorb<P: StoreProfile>(snap: &P::Store, dst: *mut u8, src: *mut u8
                 }
             };
             let sb: ColRef = br_child(&sa);
-            let mut cells: Vec<u64> = vec_new::<u64>();
+            let mut cells: Vec<u64> = Vec::<u64>::new();
             let mut i: u64 = 0u64;
             while i < sn {
                 let v: u64 = sb.get(0u32, i);
@@ -4149,7 +4361,7 @@ pub fn btfl_vle_run_splice_k<const N: u32, P: StoreProfile>(snap: &P::Store, t: 
             sp.push_span(unsafe { slice_from_raw::<u8>(bytes.as_ptr().byte_add(off), n) });
             off = off + n;
         }
-        let none: Vec<u64> = vec_new::<u64>();
+        let none: Vec<u64> = Vec::<u64>::new();
         let ok2: bool = btfl_append_rows_k::<N, P>(snap, t, key, s, &none, &sp);
         assert(ok2, "btfl_vle_run_splice: the key is gone");
     }

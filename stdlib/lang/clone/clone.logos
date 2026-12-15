@@ -41,6 +41,8 @@ impl Clone for u24   { fn clone(&self) -> u24   { return *self; } }
 impl Clone for i24   { fn clone(&self) -> i24   { return *self; } }
 impl Clone for u56   { fn clone(&self) -> u56   { return *self; } }
 impl Clone for i56   { fn clone(&self) -> i56   { return *self; } }
+// `()` is Copy + Clone as in Rust; its clone is the unit value itself.
+impl Clone for ()    { fn clone(&self) -> ()    { return (); } }
 
 impl Copy for i8    {}
 impl Copy for i16   {}
@@ -60,6 +62,7 @@ impl Copy for bool  {}
 impl Copy for char  {}
 impl Copy for u24   {}
 impl Copy for i24   {}
+impl Copy for ()    {}
 impl Copy for u56   {}
 impl Copy for i56   {}
 

@@ -99,13 +99,13 @@ fn vs_at<'a>(rows: &Vec<(i64, &'a str, i64, i64, &'a str, i64, i64, &'a str)>, p
 }
 
 fn main() -> i32 {
-    let mut tags: Vec<&str> = vec_new::<&str>();
+    let mut tags: Vec<&str> = Vec::<&str>::new();
     tags.push("alpha");
     tags.push("beta");
-    let mut nums: Vec<i64> = vec_new::<i64>();
+    let mut nums: Vec<i64> = Vec::<i64>::new();
     nums.push(7i64);
     nums.push(8i64);
-    let mut kids: Vec<Leaf> = vec_new::<Leaf>();
+    let mut kids: Vec<Leaf> = Vec::<Leaf>::new();
     kids.push(Leaf { id: 11i64 });
     kids.push(Leaf { id: 22i64 });
     let b: Bag = Bag { on: true, off: false, tags: tags, nums: nums, kids: kids };

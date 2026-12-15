@@ -95,7 +95,7 @@ pub deem first_match(s: &Steps, p: &Probe) {
 
 fn main() -> i32 {
     let s: Steps = Steps { n: 200i64 };
-    let mut p: Probe = Probe { xs: vec_new::<(i64, i64)>() };
+    let mut p: Probe = Probe { xs: Vec::<(i64, i64)>::new() };
     p.xs.push((191i64, 7i64));
     p.xs.push((195i64, 8i64));
     p.xs.push((5i64,   9i64));   // the FIRST match in base order

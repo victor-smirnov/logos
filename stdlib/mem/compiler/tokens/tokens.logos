@@ -123,7 +123,7 @@ pub struct TokenStream {
 /// Creates an empty `TokenStream` with an unknown span.
 pub fn token_stream_new() -> TokenStream {
     return TokenStream {
-        trees: vec_new::<TokenTree>(),
+        trees: Vec::<TokenTree>::new(),
         span:  span_unknown(),
     };
 }

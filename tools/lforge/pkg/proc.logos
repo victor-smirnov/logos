@@ -30,7 +30,7 @@ pub fn push_string_arg(args: &mut Vec<String>, s: &String) {
 // the caller keeps alive for the whole spawn. Pass `buf.as_ptr()` to spawn.
 fn build_argv_buf(argv_strs: &Vec<String>) -> Vec<*const u8> {
     let n: usize = argv_strs.length();
-    let mut buf: Vec<*const u8> = vec_new::<*const u8>();
+    let mut buf: Vec<*const u8> = Vec::<*const u8>::new();
     let mut i: usize = 0;
     while i < n {
         buf.push(argv_strs.borrow(i).as_ptr());
@@ -136,7 +136,7 @@ pub fn job_slots(dflt: i64) -> i64 {
 /// job's exit code, in order. A job that fails to spawn gets -1.
 pub fn run_jobs(jobs: &Vec<Vec<String>>, max_par: i64) -> Vec<i32> {
     let n: usize = jobs.length();
-    let mut codes: Vec<i32> = vec_new::<i32>();
+    let mut codes: Vec<i32> = Vec::<i32>::new();
     let mut z: usize = 0;
     while z < n { codes.push(0); z = z + 1; }
     let mut cap: usize = 1;
@@ -147,7 +147,7 @@ pub fn run_jobs(jobs: &Vec<Vec<String>>, max_par: i64) -> Vec<i32> {
         let mut end: usize = base + cap;
         if end > n { end = n; }
         // spawn the wave
-        let mut kids: Vec<Child> = vec_new::<Child>();
+        let mut kids: Vec<Child> = Vec::<Child>::new();
         let mut spawned: usize = base;
         while spawned < end {
             let argv: &Vec<String> = jobs.borrow(spawned);

@@ -1,0 +1,46 @@
+// canon_mir_families — ADR 0048 R2: Canon's MIR of one container per family.
+// Each spec string has the shape sema's lower_container_def serializes. The
+// expected text was written from ADR 0048 D1–D4 before the code:
+//   * form: a vector and a bounded map are sequences; an unbounded map and a
+//     multimap are interleaved;
+//   * a column is FSE when its type is a parameter or a fixed primitive, not
+//     stored when it is the unit value, VLE otherwise (an unbounded value is
+//     VLE);
+//   * each measure names its logos.mem.algebra.measure instance and that
+//     instance's classes; a vector and a bounded map carry the subtree count
+//     in their branches, declared or not;
+//   * a search on an ordered measure is a monotone single-path descent
+//     (range: two); rank/select need an ordered group, so `select(max(key))`
+//     is refused;
+//   * the last line is the CFG document derived from MIR alone, as the
+//     ordered_map / vector / multimap emitters write it.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.spec;
+use logos.lcm.canon.canon;
+use logos.lcm.canon.mir;
+use logos.lang.writ.container;
+use logos.mem.string;
+use logos.std.io;
+
+fn show(name: &str, spec: &str, codec: &str) {
+    let facts: Writ = container_facts(name, spec);
+    let verd: Writ = canon_verdicts(&facts);
+    let mir: Writ = mir_of(name, spec, codec, &verd);
+    let t: String = mir_print(&mir);
+    print_string(&t);
+}
+
+fn main() -> i32 {
+    show("Vec", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=vector|entry=val:u64:0|pkg=p", "");
+    show("Map", "pub=1|generics=<K, V>|gnames=K,V|backing=u8|backing_pkg=|kind=ordered_map|entry=key:K:1,val:V:1|measures=max(key)|pkg=p", "");
+    show("Set", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:i64:0,val:():0|measures=max(key)|pkg=p", "");
+    show("Names", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:str:0,val:str:0|measures=count,max(key)|pkg=p", "");
+    show("Views", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:DView:0,val:DView:0|measures=max(key)|pkg=p", "");
+    show("Docs", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:u64:0,val:WritObjectData:0|measures=max(key)|pkg=p", "");
+    show("Offsets", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:u64:0,val:str:0|measures=sum(key)|pkg=p|value=unbounded", "OrdU64");
+    show("Tags", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=multimap|entry=keys.key:u64:0,values.val:u64:0|measures=keys.max(key),values.count|pkg=p|streams=keys,values|ops=keys.seek(max(key)),keys.insert,values.select(count)", "");
+    show("Bad", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=multimap|entry=keys.key:u64:0,values.val:u64:0|measures=keys.max(key),values.count|pkg=p|streams=keys,values|ops=keys.seek(max(key)),keys.select(max(key)),values.select(count)", "");
+    return 0i32;
+}

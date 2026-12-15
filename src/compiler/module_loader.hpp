@@ -4,9 +4,12 @@
 // dependent .logos files on disk.
 
 #pragma once
+#include <span>
 
 #include <logos/writ/compat.hpp>
+#include <logos/compiler/str_map.hpp>
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -119,7 +122,7 @@ struct StdlibExportsOpt {
     bool present = false;
     StdlibExports value;
 };
-StdlibExportsOpt extract_writ0_exports(const std::vector<uint8_t>& data,
+StdlibExportsOpt extract_writ0_exports(std::span<const uint8_t> data,
                                           const std::string& archive_path);
 
 // M3 step 3: extract + merge StdlibExports across a set of archive paths.
@@ -129,6 +132,17 @@ StdlibExportsOpt extract_writ0_exports(const std::vector<uint8_t>& data,
 // Order is preserved as given; later archives win on duplicate fn_templates
 // (rare — only happens if a project redefines a stdlib mangled symbol).
 StdlibExports load_archive_exports(const std::vector<std::string>& archive_paths);
+// ADR 0046 R3: the catalog of a compile's archives, read on its first use.
+class LazyStdlibExports {
+    std::vector<std::string> paths_;
+    mutable std::optional<StdlibExports> v_;
+public:
+    explicit LazyStdlibExports(std::vector<std::string> paths) : paths_(std::move(paths)) {}
+    const StdlibExports& get() const {
+        if (!v_) v_ = load_archive_exports(paths_);
+        return *v_;
+    }
+};
 
 // M4 step 1: extract the raw LIR-mirror blob from a .writ0 v3 archive.
 // Returns the bytes as written by emit_module (a complete Writ arena
@@ -137,9 +151,51 @@ StdlibExports load_archive_exports(const std::vector<std::string>& archive_paths
 // (M3-era writes), or zero-length blobs. Returns nullopt on truncation.
 struct LirBlobOpt {
     bool present = false;
-    std::vector<uint8_t> bytes;
+    std::span<const uint8_t> bytes;   // a view into the archive image
 };
-LirBlobOpt extract_writ0_lir_blob(const std::vector<uint8_t>& data,
+// Where the payload of an archive's one member ending in `member_suffix`
+// (inside its ELF `section`) starts in the file; -1 when not exactly one.
+int64_t archive_member_payload_offset(const std::string& archive_path, const std::string& member_suffix,
+                                      const char* section);
+// ADR 0045 R5m / ADR 0046 D4. The digest an archive's `.dig` member carries: SHA-256 over the
+// SHA-256s of its object, `.wr0`, `.pkgi` and `.imp` payloads; empty when a
+// metadata member is not there exactly once.
+std::string archive_metadata_digest(std::span<const uint8_t> archive);
+// ADR 0046 R0c. The `.dig` payload of a finished archive: magic, that digest, and a
+// checksum per 4 KiB of each checked member; empty without the metadata members.
+std::string archive_digest_record(std::span<const uint8_t> archive);
+// ADR 0046 D4. `module` names the archive at `path` for this compile, with its
+// digest (hex; empty without a `.dig`). A dependent's recorded digest must equal
+// it: a user error otherwise, checked now or when `dep` binds.
+void bind_archive_digest(const std::string& module, const std::string& path);
+std::string bound_archive_digest(const std::string& module);
+void expect_archive_digest(const std::string& dependent, const std::string& dep, std::string_view digest);
+// ADR 0046 R2. The symbols an archive defines for the linker, looked up in place
+// through its `.symx` member (hashed from its symbol index once otherwise). Lives
+// as long as the process.
+const SymbolIndex* archive_symbol_index(const std::string& archive_path);
+// The `.symx` payload of `archive` (an `ar s` index); whether its `.symx` answers every name.
+std::string build_symbol_index(std::span<const uint8_t> archive, const std::string& path);
+bool symbol_index_answers_armap(std::span<const uint8_t> archive, const std::string& path);
+// Whether a candidate archive's symbols may stand in for bodies: the loader bound
+// it, it is in the stdlib directory, or it is native (no `.pkgi`).
+// ADR 0046 R4: the first `<dirs>/<file_name>` that is a file, canonical; "" if none.
+std::string find_library_file(const std::string& file_name, const std::vector<std::string>& dirs);
+// ADR 0046 R5: `--extern NAME=PATH` binds module NAME to PATH; it is never searched.
+void set_extern_libraries(std::vector<std::pair<std::string, std::string>> externs);
+// Module `name`'s archive: its --extern path, else the first `<dirs>/lib<name>.a`; "" if none.
+std::string find_library(const std::string& name, const std::vector<std::string>& dirs);
+// The module name an archive's `.pkgi` declares ("" for a native archive).
+std::string archive_module_name(const std::string& archive_path);
+// The stdlib layers a module of `tier` depends on implicitly ("" = std), lowest first.
+std::vector<std::string> tier_libraries(const std::string& tier);
+// The archives the last load_modules read: its archive_files and their imports.
+const std::vector<std::string>& loaded_archive_population();
+bool archive_in_dependency_graph(const std::string& archive_path, const std::string& stdlib_dir);
+// The payloads of its `.abi-layout` / `.abi-closure` / `.abi-pub` members, in place.
+std::vector<std::string_view> archive_abi_members(const std::string& archive_path, const std::string& suffix);
+
+LirBlobOpt extract_writ0_lir_blob(std::span<const uint8_t> data,
                                      const std::string& archive_path);
 
 // Load a .logos file and all its transitive dependencies.
@@ -162,11 +218,16 @@ LirBlobOpt extract_writ0_lir_blob(const std::vector<uint8_t>& data,
 // If `out_had_error` is non-null, it is set to true when at least one
 // `use <pkg>;` could not be resolved (B-mv-03/04). The diagnostic is still
 // printed to stderr; the flag lets the caller treat it as fatal.
+// ADR 0046 R4: `source_dirs` are walked for `.logos` packages (the module root
+// and -I); `lib_dirs` (-L, then the stdlib dir) are never listed or walked:
+// they only resolve an archive NAMED by a dependency's import table, as rustc's
+// -L does. The archives a compile reads are `archive_files` and their imports.
 std::vector<ParsedModule> load_modules(
     const std::string& root_path,
-    const std::vector<std::string>& search_paths,
+    const std::vector<std::string>& source_dirs,
+    const std::vector<std::string>& lib_dirs,
     bool* out_had_error = nullptr,
-    const std::vector<std::string>& extra_archive_files = {},
+    const std::vector<std::string>& archive_files = {},
     std::string_view implicit_prelude = {},
     const std::vector<std::string>& abs_excludes = {}) noexcept;
 

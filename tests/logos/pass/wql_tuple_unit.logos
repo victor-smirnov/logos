@@ -1,0 +1,25 @@
+// deem: `()` is the unit value in EL (it was refused as an empty tuple):
+// `select ()` projects one () per row, as Rust's `.map(|_| ())`, and `()` nests
+// as a tuple component. Was fail/wql_tuple_empty_fail.
+package test;
+
+use logos.std.wql.wql;
+use logos.mem.collections.vec;
+use logos.lang.result;
+use logos.std.io;
+
+pub struct P { pub a: i64 }
+
+pub deem units(ps: &[P]) { from ps p select () }
+pub deem nested(ps: &[P]) { from ps p where p.a > 1 select (p.a, (), p.a * 2) }
+
+fn main() -> i32 {
+    let mut v: Vec<P> = Vec::<P>::new();
+    v.push(P { a: 1 }); v.push(P { a: 2 }); v.push(P { a: 3 });
+    let u: Vec<()> = units(v.as_slice()).unwrap();
+    if u.len() != 3 { return 1i32; }
+    let n: Vec<(i64, (), i64)> = nested(v.as_slice()).unwrap();
+    if n.len() != 2 || n[0].0 != 2 || n[1].2 != 6 { return 2i32; }
+    println("unit projections: 3 rows of (), 2 rows of (a, (), 2a)");
+    return 0i32;
+}

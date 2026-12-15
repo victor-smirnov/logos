@@ -130,7 +130,7 @@ fn tick_ab(h: &mut QjCircuit, ak: i64, ax: i64, aw: i64, bk: i64, bv: i64, bw: i
 // The snapshot as a Vec, each element repeated at its multiplicity; a
 // non-positive weight becomes a `(-2, 0, 0, 0)` row so no check can pass on it.
 fn rows_of(z: &ZSet<(i64, i64, i64, i64)>) -> Vec<(i64, i64, i64, i64)> {
-    let mut v: Vec<(i64, i64, i64, i64)> = vec_new::<(i64, i64, i64, i64)>();
+    let mut v: Vec<(i64, i64, i64, i64)> = Vec::<(i64, i64, i64, i64)>::new();
     let mut it = z.iter();
     loop {
         match it.next() {
@@ -335,10 +335,10 @@ fn assertions(t: &mut Tally) -> i32 {
 
     // ── witness (ii): the batch fn over the surviving multiset ─────────────
     // live A = {a1, a9}, live B = {b1, b9}.
-    let av1: Vec<A> = { let mut o: Vec<A> = vec_new::<A>();
+    let av1: Vec<A> = { let mut o: Vec<A> = Vec::<A>::new();
                         o.push(A { k: 1i64, x: 10i64 });
                         o.push(A { k: 9i64, x:  1i64 }); o };
-    let bv1: Vec<B> = { let mut o: Vec<B> = vec_new::<B>();
+    let bv1: Vec<B> = { let mut o: Vec<B> = Vec::<B>::new();
                         o.push(B { k: 1i64, w: 100i64 });
                         o.push(B { k: 9i64, w:   7i64 }); o };
     let q1: Vec<(i64, i64, i64, i64)> = match qj(av1.as_slice(), bv1.as_slice()) {
@@ -370,7 +370,7 @@ fn assertions(t: &mut Tally) -> i32 {
     if bad(t, g5.3 != 11i64 ) { return 44i32; }
 
     // witness (ii): live A = {a2, a9}, live B = {b1, b9}
-    let av2: Vec<A> = { let mut o: Vec<A> = vec_new::<A>();
+    let av2: Vec<A> = { let mut o: Vec<A> = Vec::<A>::new();
                         o.push(A { k: 1i64, x: 11i64 });
                         o.push(A { k: 9i64, x:  1i64 }); o };
     let q2: Vec<(i64, i64, i64, i64)> = match qj(av2.as_slice(), bv1.as_slice()) {
@@ -408,11 +408,11 @@ fn assertions(t: &mut Tally) -> i32 {
 
     // witness (ii): live A = {a1, a2, a9}, live B = {b1×3, b9}; a multiplicity
     // of 3 is three copies of the row.
-    let av3: Vec<A> = { let mut o: Vec<A> = vec_new::<A>();
+    let av3: Vec<A> = { let mut o: Vec<A> = Vec::<A>::new();
                         o.push(A { k: 1i64, x: 11i64 });
                         o.push(A { k: 9i64, x:  1i64 });
                         o.push(A { k: 1i64, x: 10i64 }); o };
-    let bv3: Vec<B> = { let mut o: Vec<B> = vec_new::<B>();
+    let bv3: Vec<B> = { let mut o: Vec<B> = Vec::<B>::new();
                         o.push(B { k: 1i64, w: 100i64 });
                         o.push(B { k: 9i64, w:   7i64 });
                         o.push(B { k: 1i64, w: 100i64 });

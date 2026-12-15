@@ -37,7 +37,7 @@ fn run_all() -> i32 {
     c0.cells.push(43u64);
     d.cols.push(c0);
     let mut c1: DatumCol = datum_col_new();
-    let mut vb: Vec<u8> = vec_new::<u8>();
+    let mut vb: Vec<u8> = Vec::<u8>::new();
     vb.push(7u8); vb.push(8u8); vb.push(9u8);
     c1.spans.push_span(vb.as_slice());      // pricing geometry, no rows
     d.cols.push(c1);
@@ -50,7 +50,7 @@ fn run_all() -> i32 {
     if d.cols.borrow(2).runs.len() != 2 { return 9i32; }
 
     // ── the branch datum: (sep, counts[N], child) ──
-    let mut cnt: Vec<u64> = vec_new::<u64>();
+    let mut cnt: Vec<u64> = Vec::<u64>::new();
     cnt.push(5u64);
     cnt.push(9u64);
     let bd: BranchDatum = branch_datum(100u64, cnt, 0xDEADu64);

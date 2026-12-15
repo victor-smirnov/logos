@@ -9,12 +9,12 @@ fn test(foo: Vec<i64>) -> i64 { foo.get(0) }
 
 fn main() -> i32 {
     // forget a local by move-in
-    let mut x = vec_new::<i64>();
+    let mut x = Vec::<i64>::new();
     x.push(10i64);
     if test(x) != 10i64 { return 1; }
 
     // forget a temporary by move-in
-    let mut t = vec_new::<i64>();
+    let mut t = Vec::<i64>::new();
     t.push(10i64);
     if test(t) != 10i64 { return 2; }
     return 0;

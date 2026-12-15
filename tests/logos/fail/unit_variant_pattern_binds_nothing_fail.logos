@@ -1,0 +1,5 @@
+// A unit variant has no payload to bind (rustc E0532). Its pattern used to be
+// read as an all-`()` payload and bind `x: ()`.
+package unit_variant_pattern_binds_nothing_fail;
+enum E { N, V(i32) }
+fn main() -> i32 { let e = E::N; match e { E::N(x) => { return 1i32; } _ => { return 2i32; } } }

@@ -1,0 +1,18 @@
+// `K.m()` on a const item auto-ref'd to `&self` borrows a promoted constant (Rust): 'static, in read-only
+// storage, not a frame temporary — iterating it in a `for` head, and a reference out of it returned from the
+// function, both hold. Was squeue row const_array_iter_promoted_refused (closed).
+// rustc 1.98.1 --edition 2024 prints the same line.
+package const_array_iter_promoted_admit;
+use logos.mem.collections.vec;
+use logos.lang.iter;
+use logos.std.fmt;
+const NAMES: [&str; 2] = ["a", "bcd"];
+fn last() -> &'static &'static str { return NAMES.iter().last().unwrap(); }
+fn noise(n: i64) -> i64 { let x: [i64; 8] = [n, n, n, n, n, n, n, n]; return x[0] + x[7]; }
+fn main() {
+    let mut v: Vec<&str> = Vec::new();
+    for n in NAMES.iter() { v.push(*n); }
+    let r = last();
+    let z = noise(99i64);
+    println!("{} {} {} {}", v.len(), v[1], *r, z);
+}

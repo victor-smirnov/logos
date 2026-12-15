@@ -17,7 +17,7 @@ fn total(s: &[i64]) -> i64 {
 
 fn main() -> i32 {
     let lv: Vec<i64> = Vec { a: 7i64, b: 3i64, _t: PhantomData {} };
-    let mut sv = vec_new::<i64>();
+    let mut sv = Vec::<i64>::new();
     sv.push(4i64);
     sv.push(5i64);
     if total(&lv) != 9i64 { return 1i32; }

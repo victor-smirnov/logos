@@ -25,7 +25,7 @@ fn main() -> i32 {
     let b: f64 = 3.0f64;
     // Heterogeneous trait objects (struct + two primitives), each dispatching
     // the blanket `d` which in turn dispatches `tag` on the concrete Self.
-    let mut items: Vec<&dyn Describe> = vec_new::<&dyn Describe>();
+    let mut items: Vec<&dyn Describe> = Vec::<&dyn Describe>::new();
     items.push(&s as &dyn Describe);
     items.push(&a as &dyn Describe);
     items.push(&b as &dyn Describe);

@@ -86,7 +86,7 @@ fn main() -> i32 {
     // inside its own block: the next pull takes `&mut w`, so the borrow the
     // batch carries must have ended — the same shape the emitted scan has.
     let mut w: WritWalk = writ_walk(&doc);
-    let mut got: Vec<WritEdgeRow> = vec_new::<WritEdgeRow>();
+    let mut got: Vec<WritEdgeRow> = Vec::<WritEdgeRow>::new();
     let mut batches: usize = 0;
     let mut maxb: usize = 0;
     loop {

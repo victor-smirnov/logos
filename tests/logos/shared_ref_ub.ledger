@@ -159,7 +159,15 @@ stdlib/mem/deem/tpl.logos	Tpl	-
 stdlib/mem/sync/arc.logos	ArcInner	-
 stdlib/mem/version/reference.logos	RefStore	-
 stdlib/mem/version/reference.logos	RefWs	-
+stdlib/mem/wql/params.logos	MacroParams	-
 stdlib/std/io/bytes/bytes.logos	BytesInner	-
+#
+# — `MacroParams` (logos.mem.wql.params, ADR 0042 E3) APPEARS here.
+# REVIEWED and intended. Its `dx_door: Cell<i32>` is the channel by which the
+# query walk reports, through the `&MacroParams` it already receives, whether
+# every instance of a query took the §12 direct door; the DML statement emitter
+# reads it to choose the streaming path. Written through `&self` by design, so
+# non-Freeze is the sound answer. No axis: compile-time macro state only.
 #
 # — `CtrInstance`, `MemorySnapshot` (logos.mem.bt.memstore, ADR 0027
 # S13) APPEAR here. REVIEWED and intended. A snapshot wrapper keeps its instance

@@ -147,8 +147,8 @@ fn seen_add(s: &mut Vec<(i64, i64)>, n: i64, r: i64) -> bool {
 }
 
 fn prod_reach(es: &[E], key: i64) -> Vec<(i64, i64)> {
-    let mut seen: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
-    let mut q: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
+    let mut seen: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
+    let mut q: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
     // The START state is expanded but NOT recorded: a walk of length 0 is not a
     // fact. A cycle that returns to (key, 0) records it then, which is exactly
     // `r0(key, key)`.
@@ -233,7 +233,7 @@ fn unit_rows(out: &ZSet<(i64, i64)>) -> bool {
 }
 
 fn edge(a: i64, b: i64) -> Vec<E> {
-    let mut v: Vec<E> = vec_new::<E>();
+    let mut v: Vec<E> = Vec::<E>::new();
     v.push(E { a: a, b: b });
     return v;
 }
@@ -261,11 +261,11 @@ fn main() -> i32 {
     let mut h1: R1qCircuit = R1qCircuit::new();
     let mut h2: R2qCircuit = R2qCircuit::new();
     let mut h0: R0qCircuit = R0qCircuit::new();
-    let mut acc: Vec<E> = vec_new::<E>();
+    let mut acc: Vec<E> = Vec::<E>::new();
 
     let mut ei: i64 = 0i64;
     while ei < 7i64 {
-        let mut d: Vec<E> = vec_new::<E>();
+        let mut d: Vec<E> = Vec::<E>::new();
         if ei == 0i64 { d = edge(1i64, 2i64); }
         if ei == 1i64 { d = edge(2i64, 3i64); }
         if ei == 2i64 { d = edge(1i64, 4i64); }
@@ -385,7 +385,7 @@ fn main() -> i32 {
     if cnt_of(d1, 12i64) != 1i64 { return 228i32; }
     if cnt_of(d2, 12i64) != -1i64 { return 229i32; }
     // The INDEPENDENT witness at the deepest prefix.
-    let mut ch: Vec<E> = vec_new::<E>();
+    let mut ch: Vec<E> = Vec::<E>::new();
     let mut cs: i64 = 1i64;
     while cs <= 12i64 { ch.push(E { a: cs, b: cs + 1i64 }); cs = cs + 1i64; }
     if prod_count(ch.as_slice(), 0i64, 1i64) != 4i64 { return 230i32; }

@@ -1,0 +1,20 @@
+// deem_dml_update_column_fail — ADR 0020 §4.3: an update sets the target's
+// own columns; an ordered_map's are `key` and `val`.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.std.wql.wql;
+use logos.std.wql.dml;
+use logos.mem.collections.vec;
+use logos.lang.result;
+
+container Stock { kind ordered_map; entry { key: i64, val: i64 } measure max(key); }
+
+pub deem bump(t: &mut <typeof(Stock) as CtrFamily>::Handle) {
+    update t e set qty = e.val + 1 where e.key > 3
+}
+
+fn main() -> i32 { return 0i32; }

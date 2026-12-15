@@ -15,7 +15,7 @@ impl<T: Eq> Eq for W<T> {}
 
 pub trait WSource { rel entry(id: i64, w: W<i64>); }
 struct Ws { pub n: i64 }
-pub fn ws_rows(s: &Ws) -> Vec<(i64, W<i64>)> { return vec_new::<(i64, W<i64>)>(); }
+pub fn ws_rows(s: &Ws) -> Vec<(i64, W<i64>)> { return Vec::<(i64, W<i64>)>::new(); }
 impl WSource for Ws { rel entry = ws_rows; }
 
 pub deem all(s: &Ws) { from s e select (e.id, e.w) }

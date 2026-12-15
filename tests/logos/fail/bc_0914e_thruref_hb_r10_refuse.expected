@@ -1,1 +1,1 @@
-[fn compare_fn_ptr]: operator '==': lifetime may not live long enough — fn(&'c mut &'a i64) -> void and fn(&'c mut &'b i64) -> void have no common type: 'a must outlive 'b and 'b must outlive 'a, because a mutable reference is invariant over its referent
+[fn compare_fn_ptr]: operator '==': lifetime may not live long enough — fn(&'c mut &'a i64) and fn(&'c mut &'b i64) have no common type: 'a must outlive 'b and 'b must outlive 'a, because a mutable reference is invariant over its referent

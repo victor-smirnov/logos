@@ -1,0 +1,21 @@
+// `#[must_use]` values that ARE used: `let _ =`, a binding, `?`, a match, a method on the value, a returned tail.
+// rustc 1.98.1 --edition 2024 under `#![deny(unused_must_use)]`: compiles, exit 0, the output below.
+package must_use_consumed;
+use logos.std.fmt;
+#[must_use]
+fn pick() -> i32 { return 3; }
+fn r(x: i32) -> Result<i32, i32> { if x > 0 { return Ok(x); } return Err(x); }
+fn twice(x: i32) -> Result<i32, i32> {
+    let v = r(x)?;
+    return Ok(v * 2);
+}
+fn main() -> i32 {
+    let _ = r(-1);
+    let _ = pick();
+    let a = pick();
+    let b = match twice(4) { Ok(v) => v, Err(e) => e };
+    let c = r(-7).unwrap_or(0);
+    r(5).unwrap();
+    println!("{} {} {}", a, b, c);
+    return 0;
+}

@@ -8,7 +8,7 @@ use logos.std.fmt;
 use logos.lang.option;
 use logos.lang.iter;
 use logos.mem.collections.vec;
-fn mkv(a: i64, b: i64, c: i64) -> Vec<i64> { let mut s: Vec<i64> = vec_new::<i64>(); s.push(a); s.push(b); s.push(c); return s; }
+fn mkv(a: i64, b: i64, c: i64) -> Vec<i64> { let mut s: Vec<i64> = Vec::<i64>::new(); s.push(a); s.push(b); s.push(c); return s; }
 fn is_two(x: i64) -> bool { return x % 10i64 == 2i64; }
 fn sum_n(acc: i64, x: i64) -> i64 { return acc + x; }
 fn shout(x: i64) { println!("saw {}", x); }

@@ -15,21 +15,21 @@ pub trait LedgerSource { rel entry(id: i64, who: str, amt: i64, ok: bool); }
 struct Ledger { pub rows: Vec<(i64, &'static str, i64, bool)> }   // sorted by id, ids unique
 
 pub fn ledger_rows(l: &Ledger) -> Vec<(i64, &str, i64, bool)> {
-    let mut out: Vec<(i64, &str, i64, bool)> = vec_new::<(i64, &str, i64, bool)>();
+    let mut out: Vec<(i64, &str, i64, bool)> = Vec::<(i64, &str, i64, bool)>::new();
     let mut i: usize = 0;
     while i < l.rows.len() { out.push(l.rows.get(i)); i = i + 1; }
     return out;
 }
 /// The row with id `k`: exact.
 pub fn ledger_at(l: &Ledger, k: i64) -> Vec<(i64, &str, i64, bool)> {
-    let mut out: Vec<(i64, &str, i64, bool)> = vec_new::<(i64, &str, i64, bool)>();
+    let mut out: Vec<(i64, &str, i64, bool)> = Vec::<(i64, &str, i64, bool)>::new();
     let mut i: usize = 0;
     while i < l.rows.len() { if l.rows.get(i).0 == k { out.push(l.rows.get(i)); } i = i + 1; }
     return out;
 }
 /// The rows with id >= `lo`: exact (the rows are sorted by id).
 pub fn ledger_from(l: &Ledger, lo: i64) -> Vec<(i64, &str, i64, bool)> {
-    let mut out: Vec<(i64, &str, i64, bool)> = vec_new::<(i64, &str, i64, bool)>();
+    let mut out: Vec<(i64, &str, i64, bool)> = Vec::<(i64, &str, i64, bool)>::new();
     let mut i: usize = 0;
     while i < l.rows.len() { if l.rows.get(i).0 >= lo { out.push(l.rows.get(i)); } i = i + 1; }
     return out;
@@ -57,7 +57,7 @@ pub deem big(l: &Ledger) {
 }
 
 fn main() -> i32 {
-    let mut rows: Vec<(i64, &str, i64, bool)> = vec_new::<(i64, &str, i64, bool)>();
+    let mut rows: Vec<(i64, &str, i64, bool)> = Vec::<(i64, &str, i64, bool)>::new();
     rows.push((1i64, "ann", 5i64, true)); rows.push((2i64, "bob", 7i64, false));
     rows.push((3i64, "ann", 4i64, true)); rows.push((4i64, "cy", 9i64, true));
     let l: Ledger = Ledger { rows: rows };

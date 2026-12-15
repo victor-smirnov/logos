@@ -115,9 +115,9 @@ fn model_find(md: &Model, id: u64) -> i64 {
 }
 
 fn model_remove(md: &mut Model, at: usize) {
-    let mut ni: Vec<u64> = vec_new::<u64>();
-    let mut nk: Vec<u64> = vec_new::<u64>();
-    let mut nc: Vec<u64> = vec_new::<u64>();
+    let mut ni: Vec<u64> = Vec::<u64>::new();
+    let mut nk: Vec<u64> = Vec::<u64>::new();
+    let mut nc: Vec<u64> = Vec::<u64>::new();
     let mut i: usize = 0;
     while i < md.ids.len() {
         if i != at {
@@ -191,7 +191,7 @@ fn check_keys(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model, sum: b
         if btfl_leaf_key_k::<CowProfile>(sk.leaf, sk.kidx).w != (if sum { w - pw } else { w }) {
             return 6i32;
         }
-        let mut out: Vec<u64> = vec_new::<u64>();
+        let mut out: Vec<u64> = Vec::<u64>::new();
         if !btfl_key_stream_k::<2, CowProfile>(snap, t, &k, 1u32, &mut out) {
             return 7i32;
         }
@@ -231,7 +231,7 @@ fn drive(snap: &mut MemorySnapshot, t: &mut Btfl<2, CowProfile>, md: &mut Model,
             let mut want: bool = true;
             let mut q: u64 = 0u64;
             while q < c {
-                let mut vals: Vec<u64> = vec_new::<u64>();
+                let mut vals: Vec<u64> = Vec::<u64>::new();
                 vals.push(val(span + (i as u64) * 4u64 + q, 0u64));
                 buf.push_entry(w0 + q, &vals);
                 if model_find_key(md, w0 + q) >= 0i64 { want = false; }
@@ -242,7 +242,7 @@ fn drive(snap: &mut MemorySnapshot, t: &mut Btfl<2, CowProfile>, md: &mut Model,
                 if md.keys.get(r) > w0 && md.keys.get(r) < w0 + c { want = false; }
                 r = r + 1;
             }
-            if btfl_batch_insert::<CowProfile>(snap, t, &buf) != want {
+            if (btfl_batch_insert::<CowProfile>(snap, t, &buf) == BTFL_BATCH_LANDED) != want {
                 return 46i32;
             }
             if want {
@@ -284,7 +284,7 @@ fn drive(snap: &mut MemorySnapshot, t: &mut Btfl<2, CowProfile>, md: &mut Model,
             // a long append: the run continues in keyless leaves
             let have: u64 = md.cnt.get(at as usize);
             let m: u64 = 1u64 + (lcg.next() % 300u64);
-            let mut cells: Vec<u64> = vec_new::<u64>();
+            let mut cells: Vec<u64> = Vec::<u64>::new();
             let mut l: u64 = 0u64;
             while l < m {
                 cells.push(val(id, have + l));
@@ -296,13 +296,13 @@ fn drive(snap: &mut MemorySnapshot, t: &mut Btfl<2, CowProfile>, md: &mut Model,
             md.cnt.set(at as usize, have + m);
         } else {
             let m: u64 = lcg.next() % 4u64;
-            let mut flat: Vec<u64> = vec_new::<u64>();
+            let mut flat: Vec<u64> = Vec::<u64>::new();
             let mut l: u64 = 0u64;
             while l < m {
                 flat.push(val(id, l));
                 l = l + 1u64;
             }
-            let mut lens: Vec<u64> = vec_new::<u64>();
+            let mut lens: Vec<u64> = Vec::<u64>::new();
             lens.push(m);
             let ok: bool = btfl_insert_entry_k::<2, CowProfile>(snap, t, &k, &flat, &lens, &pdt_vals_new());
             if ok != (model_find_key(md, k.w) < 0i64) {
@@ -330,14 +330,14 @@ fn drive(snap: &mut MemorySnapshot, t: &mut Btfl<2, CowProfile>, md: &mut Model,
 }
 
 fn run(snap: &mut MemorySnapshot, leaf: u32, branch: u32, seed: u64, steps: i64, span: u64, scale: u64, sum: bool, tag: &str) -> i32 {
-    let mut codes: Vec<u64> = vec_new::<u64>();
+    let mut codes: Vec<u64> = Vec::<u64>::new();
     codes.push(BTFL_KIND_FSE64);
     let kind: u64 = if sum { BTFL_KIND_SUM64 } else { BTFL_KIND_FSE64 };
     let mut t: Btfl<2, CowProfile> = btfl_create_keyed::<2, CowProfile>(snap, leaf, branch, kind, &codes);
     if btfl_key_sum::<2, CowProfile>(&t) != sum || btfl_key_vle::<2, CowProfile>(&t) {
         return 1i32;
     }
-    let mut md: Model = Model { ids: vec_new::<u64>(), keys: vec_new::<u64>(), cnt: vec_new::<u64>() };
+    let mut md: Model = Model { ids: Vec::<u64>::new(), keys: Vec::<u64>::new(), cnt: Vec::<u64>::new() };
     let mut lcg: Lcg = Lcg { s: seed };
     let rc: i32 = drive(snap, &mut t, &mut md, &mut lcg, steps, span, scale, sum);
     if rc != 0i32 {
@@ -389,15 +389,15 @@ fn run(snap: &mut MemorySnapshot, leaf: u32, branch: u32, seed: u64, steps: i64,
 // shift past every key (nothing to move), up from the middle, and key 1
 // onto key 0.
 fn shift_edges(snap: &mut MemorySnapshot) -> i32 {
-    let mut codes: Vec<u64> = vec_new::<u64>();
+    let mut codes: Vec<u64> = Vec::<u64>::new();
     codes.push(BTFL_KIND_FSE64);
     let mut t: Btfl<2, CowProfile> = btfl_create_keyed::<2, CowProfile>(snap, 1024u32, 1024u32, BTFL_KIND_SUM64, &codes);
-    let mut md: Model = Model { ids: vec_new::<u64>(), keys: vec_new::<u64>(), cnt: vec_new::<u64>() };
+    let mut md: Model = Model { ids: Vec::<u64>::new(), keys: Vec::<u64>::new(), cnt: Vec::<u64>::new() };
     let mut id: u64 = 1u64;
     while id <= 300u64 {
-        let mut flat: Vec<u64> = vec_new::<u64>();
+        let mut flat: Vec<u64> = Vec::<u64>::new();
         flat.push(val(id, 0u64));
-        let mut lens: Vec<u64> = vec_new::<u64>();
+        let mut lens: Vec<u64> = Vec::<u64>::new();
         lens.push(1u64);
         if !btfl_insert_entry_k::<2, CowProfile>(snap, &mut t, &btfl_key_u64(id * 10u64), &flat, &lens, &pdt_vals_new()) {
             return 1i32;

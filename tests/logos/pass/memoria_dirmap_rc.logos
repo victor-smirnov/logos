@@ -97,7 +97,7 @@ fn run_all() -> i32 {
         let big: DirRoot = dir_new::<MemBlocks>(&mem_blocks_at(1u64));
         let mut br: MemBlockPtr = big.root;  let mut bl: u32 = big.level;
         let n: u64 = 600u64;
-        let mut roots: Vec<u64> = vec_new::<u64>();
+        let mut roots: Vec<u64> = Vec::<u64>::new();
         let mut i: u64 = 0u64;
         while i < n {
             let f: MemBlockPtr = fake(1u64);

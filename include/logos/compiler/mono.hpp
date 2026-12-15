@@ -12,7 +12,7 @@ namespace logos::compiler {
 // M3 step 3: full definition lives in src/compiler/module_loader.hpp.
 // Held in MonoOpts as a non-owning const pointer so this header (in
 // include/) doesn't need to chase the loader-side type.
-struct StdlibExports;
+class LazyStdlibExports;
 
 // Run monomorphization on a fully sema-lowered program.
 // Generic functions are instantiated for each unique set of type arguments
@@ -37,6 +37,8 @@ struct MonoOpts {
     // LProgram::trait_item_misses instead of reported.
     bool   defer_trait_item_misses = false;
     StrSet entry_points;   // empty → all non-generic free fns are roots
+    // ADR 0045 D3: a program's own fns are the roots; a binary fn enters when one reaches it.
+    bool   program_roots = false;
     // M6.2: when non-empty, mono extends `prev_out` instead of starting
     // from a fresh LProgram. Used by run_metaprog_dispatch so iter N+1's
     // mono skips the re-cloning that iter N already did (its concrete
@@ -49,8 +51,8 @@ struct MonoOpts {
     // for the duration of mono_pass. Empty/null = no exports available
     // (cold-build / non-stdlib-using compile / older v2 archives only).
     // Mono uses it to skip indexing work for stdlib content once the
-    // user-side hookup lands (a later M3 step); currently stored only.
-    const StdlibExports* stdlib_exports = nullptr;
+    // user-side hookup lands (a later M3 step); currently traced only.
+    const LazyStdlibExports* stdlib_exports = nullptr;
 };
 
 lir::LProgram mono_pass(lir::LProgram prog, int max_instantiation_depth = 64);

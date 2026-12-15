@@ -18,6 +18,7 @@
 package logos.lcm.canon.zset;
 
 use logos.lcm.canon.metaclass;    // ZStore
+use logos.mem.bt.resolution;      // StoreError, Resolution — z_set's refusal
 use logos.mem.collections.rowkey; // RowKey, rows_sorted
 use logos.mem.collections.zset;   // Delta
 use logos.std.wql.el;             // StoredCircuit, ElError
@@ -33,6 +34,9 @@ pub enum ZError {
     Unsorted,
     /// An encoded row is longer than STR_KEY_RESERVE bytes.
     RowTooLong,
+    /// The store refused the write (ADR 0042 Q2); its resolution says what
+    /// was written.
+    Store(StoreError),
 }
 
 /// Applies a delta batch sorted strictly by row bytes: each row's weight is
@@ -50,7 +54,14 @@ pub fn zset_apply<M: ZStore>(m: &mut M, batch: &Vec<(Vec<u8>, i64)>) -> Result<(
     while i < batch.len() {
         let k: &[u8] = batch[i].0.as_slice();
         let w: i64 = m.z_weight(k) + batch[i].1;
-        m.z_set(k, w);
+        match m.z_set(k, w) {
+            Result::Ok(_u) => {}
+            Result::Err(e) => {
+                let r: Resolution = e.resolution();
+                let res: Resolution = if i > 0 && r.code() == 0u32 { Resolution::RevertContainer } else { r };
+                return Result::Err(ZError::Store(StoreError { kind: e.kind, resolution: res }));
+            }
+        }
         i = i + 1;
     }
     return Result::Ok(());

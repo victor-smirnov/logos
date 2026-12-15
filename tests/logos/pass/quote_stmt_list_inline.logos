@@ -28,8 +28,8 @@ fn gen(nruns: i64) -> QuoteItemBlob {
     // RUNTIME-many runs, each declaring a name the LATER runs read. Held in a
     // Vec<ExprBlob> and spliced by `#( … )*`, which is flat by construction —
     // so the only question is whether each element flattens too.
-    let mut frags: Vec<ExprBlob> = vec_new::<ExprBlob>();
-    let mut names: Vec<String> = vec_new::<String>();
+    let mut frags: Vec<ExprBlob> = Vec::<ExprBlob>::new();
+    let mut names: Vec<String> = Vec::<String>::new();
     let mut k: usize = 0;
     while k < nruns as usize {
         // ⚠ `Ident::new` BORROWS, so the String must outlive the quote that

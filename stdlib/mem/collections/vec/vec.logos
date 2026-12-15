@@ -22,7 +22,7 @@ use logos.lang.convert;
 /// Growable heap-allocated array of `T`, contiguous in memory (Rust `Vec` analog).
 /// On drop, each live element is dropped and the buffer is freed.
 pub struct Vec<T> {
-    ptr: *mut T,
+    ptr: *const T,
     len: usize,
     cap: usize,
 }
@@ -32,22 +32,13 @@ pub struct Vec<T> {
 unsafe impl<T: Send> Send for Vec<T> {}
 unsafe impl<T: Sync> Sync for Vec<T> {}
 
-/// Creates an empty `Vec<T>`; allocates an initial capacity of 8 up front.
-pub fn vec_new<T>() -> Vec<T> {
-    let init_cap: usize = 8;
-    let byte_size: usize = init_cap * sizeof::<T>();
-    let raw: *mut u8 = alloc(byte_size);
-    let ptr: *mut T = raw as *mut T;
-    return Vec { ptr: ptr, len: 0, cap: init_cap };
-}
-
 /// Builds a `Vec` from a fixed-size array, inferring element type and length from the
 /// argument shape (no turbofish). `vec![a, b, c]` lowers to exactly this call. The
 /// elements MOVE out of the array into the Vec (rustc's vec! is
 /// `<[_]>::into_vec(Box::new([a, b, c]))`), so no `Copy` bound: each slot is read
 /// once, bitwise, and the emptied array is forgotten rather than dropped.
 pub fn vec_from_arr<T, const N: usize>(arr: [T; N]) -> Vec<T> {
-    let mut v: Vec<T> = vec_new::<T>();
+    let mut v: Vec<T> = Vec::<T>::new();
     unsafe {
         let p: *const T = &arr as *const [T; N] as *const T;
         let mut i: usize = 0;
@@ -63,7 +54,7 @@ pub fn vec_from_arr<T, const N: usize>(arr: [T; N]) -> Vec<T> {
 /// `vec![elem; n]`: `n` copies of `elem` — `n - 1` clones, then `elem` itself moves
 /// in last, as rustc's `vec::from_elem`; with `n == 0` the element is dropped.
 pub fn vec_from_elem<T: Clone>(elem: T, n: usize) -> Vec<T> {
-    let mut v: Vec<T> = vec_new::<T>();
+    let mut v: Vec<T> = Vec::<T>::new();
     if n == 0 {
         return v;
     }
@@ -77,17 +68,22 @@ pub fn vec_from_elem<T: Clone>(elem: T, n: usize) -> Vec<T> {
 }
 
 impl<T> Vec<T> {
+    // The buffer as `*mut T`: the field is `*const T` so `Vec<T>` is COVARIANT
+    // in `T`, as Rust's (`RawVec` holds a `NonNull<T>`).
+    fn ptr_w(&mut self) -> *mut T { return self.ptr as *mut T; }
+
     /// Appends `val` to the end, doubling capacity when full.
     /// Growth reallocates the buffer, invalidating outstanding raw pointers.
     pub fn push(&mut self, val: T) {
         unsafe {
             if self.len == self.cap {
-                self.cap = self.cap * 2;
+                let had: bool = self.cap != 0;
+                self.cap = if had { self.cap * 2 } else { 8 };
                 let byte_size: usize = self.cap * sizeof::<T>();
-                let raw: *mut u8 = realloc_buf(self.ptr as *mut u8, byte_size);
+                let raw: *mut u8 = if had { realloc_buf(self.ptr as *mut u8, byte_size) } else { alloc(byte_size) };
                 self.ptr = raw as *mut T;
             }
-            self.ptr[self.len] = val;
+            logos.lang.ptr::write(self.ptr_w().add(self.len), val);
             self.len = self.len + 1;
         }
     }
@@ -150,7 +146,13 @@ impl<T> Vec<T> {
     /// Appends every item of `iter` (Rust's `Extend::extend`): a `Vec`, an array,
     /// any `IntoIterator` of `T`.
     pub fn extend<I: IntoIterator<Item = T>>(&mut self, iter: I) {
-        vec_push_all::<I::IntoIter, T>(self, iter.into_iter());
+        let mut it = iter.into_iter();
+        loop {
+            match it.next() {
+                Option::Some(x) => { self.push(x); }
+                Option::None    => { return; }
+            }
+        }
     }
 
     /// Writes `val` at index `i`. Panics on out-of-bounds.
@@ -158,7 +160,7 @@ impl<T> Vec<T> {
         if i >= self.len {
             panic("Vec::set: index out of bounds");
         }
-        unsafe { self.ptr[i] = val; }
+        unsafe { self.ptr_w()[i] = val; }
     }
 
     /// Returns the number of elements. Logos-specific alias of `len`.
@@ -174,7 +176,13 @@ impl<T> Vec<T> {
 
     /// Returns a raw mutable pointer to the element buffer; valid until the next growth/realloc.
     pub fn as_mut_ptr(&mut self) -> *mut T {
-        return self.ptr;
+        return self.ptr as *mut T;
+    }
+
+    /// Sets the length (Rust's `Vec::set_len`). `n` must not exceed the
+    /// capacity, and the elements in `[old len, n)` must be initialized.
+    pub unsafe fn set_len(&mut self, n: usize) {
+        self.len = n;
     }
 
     // §2 Wave 9 — Rust API parity: `len()` is the canonical name. The
@@ -200,9 +208,13 @@ impl<T> Vec<T> {
         if self.len == 0 { return Option::None; }
         unsafe { return Option::Some(&self.ptr[self.len - 1]); }
     }
-    /// Creates an empty `Vec<T>`; delegates to `vec_new` (preallocates capacity 8).
+    /// Creates an empty `Vec<T>` WITHOUT allocating (Rust's `Vec::new`): capacity
+    /// 0 and a DANGLING pointer — non-null and aligned (`NonNull::dangling`), so an
+    /// empty Vec's slice never hands a null data pointer to C. The buffer is OWNED
+    /// iff `cap != 0` (RawVec's rule): Drop, push, reserve and into_iter test the
+    /// capacity, never the pointer. The first push or reserve allocates 8.
     pub fn new() -> Vec<T> {
-        return vec_new::<T>();
+        return Vec { ptr: align_of::<T>() as *const T, len: 0, cap: 0 };
     }
     /// Swaps the elements at indices `i` and `j`. Panics if either index is out of bounds.
     pub fn swap(&mut self, i: usize, j: usize) {
@@ -212,8 +224,8 @@ impl<T> Vec<T> {
         if i == j { return; }
         unsafe {
             let tmp: T = self.ptr[i];
-            self.ptr[i] = self.ptr[j];
-            self.ptr[j] = tmp;
+            logos.lang.ptr::write(self.ptr_w().add(i), self.ptr[j]);
+            logos.lang.ptr::write(self.ptr_w().add(j), tmp);
         }
     }
 
@@ -239,7 +251,7 @@ impl<T> Vec<T> {
             let val: T = self.ptr[i];
             let mut j: usize = i + 1;
             while j < self.len {
-                self.ptr[j - 1] = self.ptr[j];
+                logos.lang.ptr::write(self.ptr_w().add(j - 1), self.ptr[j]);
                 j = j + 1;
             }
             self.len = self.len - 1;
@@ -255,8 +267,8 @@ impl<T> Vec<T> {
             let mut j: usize = self.len - 1;
             while i < j {
                 let tmp: T = self.ptr[i];
-                self.ptr[i] = self.ptr[j];
-                self.ptr[j] = tmp;
+                logos.lang.ptr::write(self.ptr_w().add(i), self.ptr[j]);
+                logos.lang.ptr::write(self.ptr_w().add(j), tmp);
                 i = i + 1;
                 j = j - 1;
             }
@@ -266,7 +278,7 @@ impl<T> Vec<T> {
     /// Clears the vector, dropping every element; capacity is preserved for reuse.
     pub fn clear(&mut self) {
         unsafe {
-            let p: *mut T = self.ptr;
+            let p: *mut T = self.ptr as *mut T;
             if p != 0 as *mut T {
                 let mut i: usize = 0;
                 while i < self.len {
@@ -299,7 +311,7 @@ impl<T> Vec<T> {
 
     /// Returns a mutable iterator yielding `&mut T`.
     pub fn iter_mut<'a>(self: &'a mut Vec<T>) -> VecIterMut<'a, T> {
-        return VecIterMut { data: self.ptr, len: self.len, idx: 0, _inv: PhantomData::<&'a mut T> {} };
+        return VecIterMut { data: self.ptr as *mut T, len: self.len, idx: 0, _inv: PhantomData::<&'a mut T> {} };
     }
 }
 
@@ -487,8 +499,10 @@ impl<T> IntoIterator for Vec<T> {
         // Suppress self's auto-Drop by zeroing self.ptr through unsafe pointer
         // aliasing — Vec::drop's null-ptr guard then no-ops, avoiding a
         // double-free.
+        // A cap-0 Vec owns nothing: the iterator gets a null (= unowned) buffer.
+        let owned: *const T = if self.cap == 0 { 0 as *const T } else { self.ptr as *const T };
         let it: VecIntoIter<T> = VecIntoIter {
-            data: self.ptr as *const T, len: self.len,
+            data: owned, len: self.len,
             idx: 0, back_idx: self.len,
         };
         unsafe {
@@ -524,7 +538,7 @@ impl<'a, T> IntoIterator for &'a mut Vec<T> {
 // Rust's `impl<T> Default for Vec<T>` (the empty vector) and `Extend<T>`;
 // `Iterator::partition` / `unzip` collect through the pair.
 impl<T> Default for Vec<T> {
-    fn default() -> Vec<T> { return vec_new::<T>(); }
+    fn default() -> Vec<T> { return Vec::<T>::new(); }
 }
 
 impl<T> Extend<T> for Vec<T> {
@@ -533,7 +547,7 @@ impl<T> Extend<T> for Vec<T> {
 
 impl<T> FromIterator<T> for Vec<T> {
     fn from_iter<I: Iterator<Item = T>>(iter: I) -> Vec<T> {
-        let mut v: Vec<T> = vec_new::<T>();
+        let mut v: Vec<T> = Vec::<T>::new();
         let mut it: I = iter;
         loop {
             match it.next() {
@@ -542,22 +556,6 @@ impl<T> FromIterator<T> for Vec<T> {
             }
         }
     }
-}
-
-/// Returns `true` if `v` contains an element equal to `val` — linear scan, requires `T: Eq`.
-/// Free-fn form keeps the base `impl<T> Vec<T>` bound-free; see also `Vec::contains`.
-pub fn vec_contains<T: PartialEq>(v: &Vec<T>, val: &T) -> bool {
-    let mut i: usize = 0;
-    unsafe {
-        while i < v.len {
-            let item: &T = &*v.ptr.add(i);
-            if item.eq(val) {
-                return true;
-            }
-            i = i + 1;
-        }
-    }
-    return false;
 }
 
 // Element-wise equality (Rust's `impl<T: PartialEq<U>, U> PartialEq<Vec<U>> for Vec<T>`).
@@ -592,7 +590,15 @@ impl<T: Hash> Hash for Vec<T> {
 impl<T: PartialEq> Vec<T> {
     /// Returns `true` if the vector contains an element equal to `val` (linear scan).
     pub fn contains(&self, val: &T) -> bool {
-        return vec_contains::<T>(self, val);
+        let mut i: usize = 0;
+        unsafe {
+            while i < self.len {
+                let item: &T = &*self.ptr.add(i);
+                if item.eq(val) { return true; }
+                i = i + 1;
+            }
+        }
+        return false;
     }
 }
 
@@ -601,19 +607,20 @@ impl<T: PartialEq> Vec<T> {
 //     Drop if it has one; no-op for POD/Copy T);
 //   • the heap storage is freed.
 // No manual free — like Rust, a Vec just drops. (`VecIter`/`into_iter` transfer
-// buffer ownership by nulling `ptr`, which the null-guard below honors; it was
+// buffer ownership by nulling `ptr`, which the null-guard below honors; a cap-0
+// buffer is dangling, never freed; it was
 // also the shallow `vec_free`'s job, now gone — Drop frees elements too.)
 impl<T> Drop for Vec<T> {
     fn drop(self: &mut Vec<T>) {
         unsafe {
-            let p: *mut T = self.ptr;
+            let p: *mut T = self.ptr as *mut T;
             if p != 0 as *mut T {
                 let mut i: usize = 0;
                 while i < self.len {
                     let _x: T = p[i];   // move-and-drop on scope exit
                     i = i + 1;
                 }
-                dealloc(p as *mut u8);
+                if self.cap != 0 { dealloc(p as *mut u8); }   // dangling at cap 0
             }
         }
     }
@@ -626,7 +633,7 @@ impl<T> Drop for Vec<T> {
 /// short-circuiting on the first `Err`.
 pub fn iter_collect_result_vec<I: Iterator<Item = Result<T, E>>, T, E>(iter: I) -> Result<Vec<T>, E> {
     let mut it: I = iter;
-    let mut out: Vec<T> = vec_new::<T>();
+    let mut out: Vec<T> = Vec::<T>::new();
     loop {
         match it.next() {
             Option::None    => { return Ok(out); }
@@ -647,7 +654,7 @@ pub fn iter_collect_result_vec<I: Iterator<Item = Result<T, E>>, T, E>(iter: I) 
 /// Drains an iterator into a new `Vec<T>`.
 pub fn iter_collect_vec<I: Iterator<Item = T>, T>(iter: I) -> Vec<T> {
     let mut it: I = iter;
-    let mut out: Vec<T> = vec_new::<T>();
+    let mut out: Vec<T> = Vec::<T>::new();
     loop {
         match it.next() {
             Option::None    => { return out; }
@@ -663,8 +670,8 @@ pub fn iter_partition_vec<I: Iterator<Item = T>, T>(
     iter: I, pred: fn(&T) -> bool,
 ) -> (Vec<T>, Vec<T>) {
     let mut it: I = iter;
-    let mut yes: Vec<T> = vec_new::<T>();
-    let mut no:  Vec<T> = vec_new::<T>();
+    let mut yes: Vec<T> = Vec::<T>::new();
+    let mut no:  Vec<T> = Vec::<T>::new();
     loop {
         match it.next() {
             Option::None    => { return (yes, no); }
@@ -688,28 +695,13 @@ pub instantiate Vec<i32>;
 // Raw-slot reads/writes below MOVE bitwise (as `swap` does): a slot read out is
 // owned by the reader, a slot written is initialised without dropping.
 
-// `Vec::extend`'s drain, over the iterator as a plain type parameter (whose
-// drop at the end is then scheduled like any generic local's).
-fn vec_push_all<J: Iterator<Item = T>, T>(v: &mut Vec<T>, it: J) {
-    let mut it2: J = it;
-    loop {
-        match it2.next() {
-            Option::Some(x) => { v.push(x); }
-            Option::None    => { return; }
-        }
-    }
-}
-
-/// Creates an empty `Vec<T>` with room for at least `n` elements.
-pub fn vec_with_capacity<T>(n: usize) -> Vec<T> {
-    let cap: usize = if n < 1 { 1 } else { n };
-    let raw: *mut u8 = alloc(cap * sizeof::<T>());
-    return Vec { ptr: raw as *mut T, len: 0, cap: cap };
-}
-
 impl<T> Vec<T> {
     /// Creates an empty vector with room for at least `n` elements (Rust's `Vec::with_capacity`).
-    pub fn with_capacity(n: usize) -> Vec<T> { return vec_with_capacity::<T>(n); }
+    pub fn with_capacity(n: usize) -> Vec<T> {
+        if n == 0 { return Vec::<T>::new(); }   // Rust: with_capacity(0) does not allocate
+        let raw: *mut u8 = alloc(n * sizeof::<T>());
+        return Vec { ptr: raw as *mut T, len: 0, cap: n };
+    }
 
     /// The number of elements the buffer holds without reallocating.
     pub fn capacity(&self) -> usize { return self.cap; }
@@ -719,9 +711,10 @@ impl<T> Vec<T> {
         unsafe {
             let need: usize = self.len + extra;
             if need <= self.cap { return; }
-            let mut c: usize = self.cap;
+            let had: bool = self.cap != 0;
+            let mut c: usize = if had { self.cap } else { 8 };
             while c < need { c = c * 2; }
-            let raw: *mut u8 = realloc_buf(self.ptr as *mut u8, c * sizeof::<T>());
+            let raw: *mut u8 = if had { realloc_buf(self.ptr as *mut u8, c * sizeof::<T>()) } else { alloc(c * sizeof::<T>()) };
             self.ptr = raw as *mut T;
             self.cap = c;
         }
@@ -732,10 +725,10 @@ impl<T> Vec<T> {
         if index > self.len { panic("Vec::insert: index out of bounds"); }
         self.reserve(1);
         unsafe {
-            let p: *mut T = self.ptr;
+            let p: *mut T = self.ptr as *mut T;
             let mut j: usize = self.len;
-            while j > index { p[j] = p[j - 1]; j = j - 1; }
-            p[index] = val;
+            while j > index { logos.lang.ptr::write(p.add(j), p[j - 1]); j = j - 1; }
+            logos.lang.ptr::write(p.add(index), val);
             self.len = self.len + 1;
         }
     }
@@ -745,10 +738,10 @@ impl<T> Vec<T> {
     pub fn swap_remove(&mut self, index: usize) -> T {
         if index >= self.len { panic("Vec::swap_remove: index out of bounds"); }
         unsafe {
-            let p: *mut T = self.ptr;
+            let p: *mut T = self.ptr as *mut T;
             let v: T = p[index];
             self.len = self.len - 1;
-            if index != self.len { p[index] = p[self.len]; }
+            if index != self.len { logos.lang.ptr::write(p.add(index), p[self.len]); }
             return v;
         }
     }
@@ -762,7 +755,7 @@ impl<T> Vec<T> {
         let old: usize = self.len;
         self.len = start;
         unsafe {
-            let p: *mut T = self.ptr;
+            let p: *mut T = self.ptr as *mut T;
             let mut i: usize = start;
             while i < old {
                 let _x: T = p[i];   // dropped at the end of this iteration
@@ -775,10 +768,10 @@ impl<T> Vec<T> {
     pub fn append(&mut self, other: &mut Vec<T>) {
         self.reserve(other.len);
         unsafe {
-            let p: *mut T = self.ptr;
-            let q: *mut T = other.ptr;
+            let p: *mut T = self.ptr as *mut T;
+            let q: *mut T = other.ptr as *mut T;
             let mut i: usize = 0;
-            while i < other.len { p[self.len + i] = q[i]; i = i + 1; }
+            while i < other.len { logos.lang.ptr::write(p.add(self.len + i), q[i]); i = i + 1; }
             self.len = self.len + other.len;
             other.len = 0;
         }
@@ -787,12 +780,12 @@ impl<T> Vec<T> {
     /// Splits off the elements `[at, len)` into a new vector. Panics if `at > len`.
     pub fn split_off(&mut self, at: usize) -> Vec<T> {
         if at > self.len { panic("Vec::split_off: index out of bounds"); }
-        let mut out: Vec<T> = vec_with_capacity::<T>(self.len - at);
+        let mut out: Vec<T> = Vec::<T>::with_capacity(self.len - at);
         unsafe {
-            let p: *mut T = self.ptr;
-            let q: *mut T = out.ptr;
+            let p: *mut T = self.ptr as *mut T;
+            let q: *mut T = out.ptr as *mut T;
             let mut i: usize = at;
-            while i < self.len { q[i - at] = p[i]; i = i + 1; }
+            while i < self.len { logos.lang.ptr::write(q.add(i - at), p[i]); i = i + 1; }
             out.len = self.len - at;
             self.len = at;
         }
@@ -802,13 +795,13 @@ impl<T> Vec<T> {
     /// Keeps only the elements for which `keep` returns `true`, in order; the rest are dropped.
     pub fn retain<F: FnMut(&T) -> bool>(&mut self, mut keep: F) {
         unsafe {
-            let p: *mut T = self.ptr;
+            let p: *mut T = self.ptr as *mut T;
             let n: usize = self.len;
             let mut w: usize = 0;
             let mut i: usize = 0;
             while i < n {
                 if keep(&p[i]) {
-                    if w != i { p[w] = p[i]; }
+                    if w != i { logos.lang.ptr::write(p.add(w), p[i]); }
                     w = w + 1;
                 } else {
                     let _x: T = p[i];      // dropped here
@@ -824,7 +817,7 @@ impl<T> Vec<T> {
         let n: usize = self.len;
         if n < 2 { return; }
         unsafe {
-            let a: *mut T = self.ptr;
+            let a: *mut T = self.ptr as *mut T;
             let tmp: *mut T = alloc(n * sizeof::<T>()) as *mut T;
             let mut src: *mut T = a;
             let mut dst: *mut T = tmp;
@@ -839,11 +832,11 @@ impl<T> Vec<T> {
                     let mut k: usize = lo;
                     while i < mid && j < hi {
                         let right_first: bool = match cmp(&src[j], &src[i]) { Ordering::Less => true, _ => false };
-                        if right_first { dst[k] = src[j]; j = j + 1; } else { dst[k] = src[i]; i = i + 1; }
+                        if right_first { logos.lang.ptr::write(dst.add(k), src[j]); j = j + 1; } else { logos.lang.ptr::write(dst.add(k), src[i]); i = i + 1; }
                         k = k + 1;
                     }
-                    while i < mid { dst[k] = src[i]; i = i + 1; k = k + 1; }
-                    while j < hi { dst[k] = src[j]; j = j + 1; k = k + 1; }
+                    while i < mid { logos.lang.ptr::write(dst.add(k), src[i]); i = i + 1; k = k + 1; }
+                    while j < hi { logos.lang.ptr::write(dst.add(k), src[j]); j = j + 1; k = k + 1; }
                     lo = hi;
                 }
                 let t: *mut T = src; src = dst; dst = t;
@@ -851,7 +844,7 @@ impl<T> Vec<T> {
             }
             if src != a {
                 let mut m: usize = 0;
-                while m < n { a[m] = src[m]; m = m + 1; }
+                while m < n { logos.lang.ptr::write(a.add(m), src[m]); m = m + 1; }
             }
             dealloc(tmp as *mut u8);
         }
@@ -862,7 +855,7 @@ impl<T> Vec<T> {
         let n: usize = self.len;
         if n < 2 { return; }
         unsafe {
-            let a: *mut T = self.ptr;
+            let a: *mut T = self.ptr as *mut T;
             let tmp: *mut T = alloc(n * sizeof::<T>()) as *mut T;
             let mut src: *mut T = a;
             let mut dst: *mut T = tmp;
@@ -879,11 +872,11 @@ impl<T> Vec<T> {
                         let kj: K = key(&src[j]);
                         let ki: K = key(&src[i]);
                         let right_first: bool = match kj.cmp(&ki) { Ordering::Less => true, _ => false };
-                        if right_first { dst[k] = src[j]; j = j + 1; } else { dst[k] = src[i]; i = i + 1; }
+                        if right_first { logos.lang.ptr::write(dst.add(k), src[j]); j = j + 1; } else { logos.lang.ptr::write(dst.add(k), src[i]); i = i + 1; }
                         k = k + 1;
                     }
-                    while i < mid { dst[k] = src[i]; i = i + 1; k = k + 1; }
-                    while j < hi { dst[k] = src[j]; j = j + 1; k = k + 1; }
+                    while i < mid { logos.lang.ptr::write(dst.add(k), src[i]); i = i + 1; k = k + 1; }
+                    while j < hi { logos.lang.ptr::write(dst.add(k), src[j]); j = j + 1; k = k + 1; }
                     lo = hi;
                 }
                 let t: *mut T = src; src = dst; dst = t;
@@ -891,7 +884,7 @@ impl<T> Vec<T> {
             }
             if src != a {
                 let mut m: usize = 0;
-                while m < n { a[m] = src[m]; m = m + 1; }
+                while m < n { logos.lang.ptr::write(a.add(m), src[m]); m = m + 1; }
             }
             dealloc(tmp as *mut u8);
         }
@@ -908,7 +901,7 @@ impl<T: Ord> Vec<T> {
         let mut lo: usize = 0;
         let mut hi: usize = self.len;
         unsafe {
-            let p: *mut T = self.ptr;
+            let p: *mut T = self.ptr as *mut T;
             while lo < hi {
                 let mid: usize = lo + (hi - lo) / 2;
                 match p[mid].cmp(x) {
@@ -926,7 +919,7 @@ impl<T: PartialEq> Vec<T> {
     /// Removes consecutive repeated elements, keeping the first of each run (Rust's `dedup`).
     pub fn dedup(&mut self) {
         unsafe {
-            let p: *mut T = self.ptr;
+            let p: *mut T = self.ptr as *mut T;
             let n: usize = self.len;
             if n < 2 { return; }
             let mut w: usize = 1;
@@ -935,7 +928,7 @@ impl<T: PartialEq> Vec<T> {
                 if p[i].eq(&p[w - 1]) {
                     let _x: T = p[i];      // dropped here
                 } else {
-                    if w != i { p[w] = p[i]; }
+                    if w != i { logos.lang.ptr::write(p.add(w), p[i]); }
                     w = w + 1;
                 }
                 i = i + 1;
@@ -974,7 +967,7 @@ pub trait SliceToVec<T> {
 
 impl<T: Clone> SliceToVec<T> for [T] {
     fn to_vec(&self) -> Vec<T> {
-        let mut out: Vec<T> = vec_with_capacity::<T>(self.len());
+        let mut out: Vec<T> = Vec::<T>::with_capacity(self.len());
         out.extend_from_slice(self);
         return out;
     }

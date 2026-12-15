@@ -16,7 +16,7 @@ fn grow(v: &mut Vec<i64>) {
 }
 
 fn main() -> i32 {
-    let mut v: Vec<i64> = vec_new::<i64>();
+    let mut v: Vec<i64> = Vec::<i64>::new();
     grow(&mut v);
     grow(&mut v);
     grow(&mut v);

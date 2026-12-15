@@ -25,6 +25,7 @@ use logos.lang.str;
 use logos.lang.option;
 use logos.lang.result;
 use logos.std.io;
+use logos.mem.bt.resolution;
 
 container Docs { kind ordered_map; entry { key: u64, val: WritObjectData } measure max(key); }
 container Named { kind ordered_map; entry { key: str, val: WritObjectData } measure max(key); }
@@ -71,19 +72,19 @@ fn run_all() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     {
-        let mut m = create_ctr::<typeof(Docs)>(&s1, 1u64);
+        let mut m = create_ctr::<typeof(Docs)>(&s1, 1u64).unwrap();
         let mut i: usize = 0;
-        while i < objs.len() { m.insert_obj((i + 1) as u64, objs.borrow(i)); i = i + 1; }
-        let mut n = create_ctr::<typeof(Named)>(&s1, 2u64);
-        n.insert_obj("outer", objs.borrow(4));
-        n.insert_obj("map", objs.borrow(5));
+        while i < objs.len() { m.insert_obj((i + 1) as u64, objs.borrow(i)).unwrap(); i = i + 1; }
+        let mut n = create_ctr::<typeof(Named)>(&s1, 2u64).unwrap();
+        n.insert_obj("outer", objs.borrow(4)).unwrap();
+        n.insert_obj("map", objs.borrow(5)).unwrap();
     }
-    s1.commit();
+    s1.commit().unwrap();
 
     // read back after the commit, from a fresh handle
     let s2: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     {
-        let m = open_ctr::<typeof(Docs)>(&s1, 1u64);
+        let m = open_ctr::<typeof(Docs)>(&s1, 1u64).unwrap();
         let mut i: usize = 0;
         while i < objs.len() {
             let d: WritObjectData = got(m.get_obj((i + 1) as u64));
@@ -103,31 +104,31 @@ fn run_all() -> i32 {
             Result::Ok(v) => { if !writ_equal(v, WAny::from(&*outer)) { return 26i32; } }
             Result::Err(_) => { return 27i32; }
         }
-        let n = open_ctr::<typeof(Named)>(&s1, 2u64);
+        let n = open_ctr::<typeof(Named)>(&s1, 2u64).unwrap();
         if !same(&got(n.get_obj("outer")), objs.borrow(4)) { return 28i32; }
         if !same(&got(n.get_obj("map")), objs.borrow(5)) { return 29i32; }
     }
 
     // a fork replaces an object; the parent keeps the old one
     {
-        let mut f = open_ctr::<typeof(Docs)>(&s2, 1u64);
-        f.insert_obj(4u64, objs.borrow(5));
+        let mut f = open_ctr::<typeof(Docs)>(&s2, 1u64).unwrap();
+        f.insert_obj(4u64, objs.borrow(5)).unwrap();
         if !same(&got(f.get_obj(4u64)), objs.borrow(5)) { return 30i32; }
-        let p = open_ctr::<typeof(Docs)>(&s1, 1u64);
+        let p = open_ctr::<typeof(Docs)>(&s1, 1u64).unwrap();
         if !same(&got(p.get_obj(4u64)), objs.borrow(3)) { return 31i32; }
     }
 
     // the frame limit: an over-limit string is refused, the largest under it lands
     {
-        let mut f = open_ctr::<typeof(Docs)>(&s2, 1u64);
+        let mut f = open_ctr::<typeof(Docs)>(&s2, 1u64).unwrap();
         let lim: u64 = f.frame_limit();
         let before: u64 = f.size();
         let mut text: String = String::new();
         while (text.len() as u64) < lim { text.push_str("w"); }
         let big: WritObjectData = ser(WAny::from(h.wstring(text.as_str())));
-        match f.try_insert_obj(100u64, &big) {
+        match f.insert_obj(100u64, &big) {
             Result::Ok(_) => { return 40i32; }
-            Result::Err(e) => { match e { InsertError::FrameLimit => {} _ => { return 41i32; } } }
+            Result::Err(e) => { match e.kind { StoreErrorKind::FrameLimit => {} _ => { return 41i32; } } }
         }
         if f.size() != before { return 42i32; }
         match f.get_obj(100u64) { Option::Some(_) => { return 43i32; } Option::None => {} }
@@ -137,7 +138,7 @@ fn run_all() -> i32 {
             text = String::from(&text.as_str()[0..text.len() - 8]);
             fit = ser(WAny::from(h.wstring(text.as_str())));
         }
-        match f.try_insert_obj(100u64, &fit) { Result::Ok(_) => {} Result::Err(_) => { return 44i32; } }
+        match f.insert_obj(100u64, &fit) { Result::Ok(_) => {} Result::Err(_) => { return 44i32; } }
         if !same(&got(f.get_obj(100u64)), &fit) { return 45i32; }
         if (fit.len() as u64) + 16u64 + 64u64 < lim { return 46i32; }     // the probe was near the limit
     }

@@ -116,6 +116,23 @@ if ! grep -qF -- "self-diagnosed malfunction(s) — COMPILE FAILED" "$TMPD/s.err
     rc_gate=1
 fi
 
+# ── PART 1b — THE VALUE WITNESS ─────────────────────────────────────────────
+# A value of a real type that lowers to nothing was read as "nothing to do" by
+# its consumer: `a = s as f64` vanished and the program ran on. gen_expr's
+# witness reports it. Probe `mlirvaluedrop` loses the cast's value; without the
+# witness the assignment is dropped and the compile exits 0 with an object.
+OBJ2="$TMPD/witness.o"
+set +e
+LOGOS_PROBE=mlirvaluedrop "$LOGOSC" "$CTRL" -o "$OBJ2" >"$TMPD/w.out" 2>"$TMPD/w.err"
+wit_rc=$?
+set -e
+if [ "$wit_rc" -eq 0 ] || [ -e "$OBJ2" ] || ! grep -qF -- "lowered to no value" "$TMPD/w.err"; then
+    echo "FAIL: a cast whose value was lost (probe mlirvaluedrop) did not fail the"
+    echo "      compile through the value witness: rc=$wit_rc, object $([ -e "$OBJ2" ] && echo written || echo absent). stderr:"
+    cat "$TMPD/w.err"
+    rc_gate=1
+fi
+
 # ═══════════════════════════════════════════════════════════════════════════
 # PART 2 — THE POPULATION, NOT THE SPECIMEN  (#103)
 # ═══════════════════════════════════════════════════════════════════════════
@@ -203,8 +220,6 @@ I  |mlir_gen.cpp|LEDGERED (%s) — compile CONTINUES; the ledger suspends
 II |mlir_gen.cpp|module verification failed
 I  |mlir_gen.cpp|module written to %s (%zu lines) — 
 III|mlir_gen.cpp|warning: metaprog round — deferred to a trap: %s
-III|mlir_gen.cpp|warning: undefined '%s'
-III|mlir_gen.cpp|warning: undefined '%s'
 I  |mlir_gen.cpp|%zu functions total, %zu binary-skip
 I  |mlir_gen.cpp|%zu self-diagnosed malfunction(s) — COMPILE FAILED
 I  |mlir_gen_expr.cpp|method '%s' not found
@@ -222,11 +237,6 @@ ROSTER
 )
 # Per-row ground, one line each. Cell I = not a report; II = fatal at the site;
 # III = continues on purpose, ground written at the site and MEASURED:
-#   mlir_gen.cpp  warning: undefined '%s'          — get_struct_ptr / get_subscript_ptr;
-#       0 firings over the 2275-fixture pass corpus AND over the whole stdlib
-#       build (2026-08-22). Un-guarded rather than deleted: the arm's `return
-#       nullptr` is still reachable, and deleting the only REPORT of a
-#       malfunction is the one direction #103 forbids.
 #   mlir_gen_expr.cpp warning: undefined '%s' in fn — stale VarRefs from mono's
 #       void-payload specs; 8 firings across 4 GREEN fixtures, measured with the
 #       old env guard forced on.
@@ -355,10 +365,21 @@ fi
 # a fn pointer (closure_fnptr_thunk_) reports (bug_null) when no capture-free
 # literal of its type was emitted, or when the thunk's and the literal's
 # signatures disagree, where it would have produced no value. mlir_gen_dyn.cpp 1 -> 3.
+#, ADDING direction: get_struct_ptr / get_subscript_ptr finding no
+# slot report through the sink (bug_printf) where they printed `warning:` and the
+# compile continued; the place probe (gen_lvalue_addr_named) no longer reaches
+# them for a slot-less name (a const, a zero-size binding). mlir_gen.cpp 6 -> 8.
+#, ADDING direction (ADR 0047 R6c): the unsize of a generic `F` into a
+# `dyn Fn*` object reports (bug_null) when `F` is a fn item or pointer, which has
+# no object representation yet (D2), where it would have produced no value.
+# mlir_gen_expr.cpp 18 -> 19.
+#, ADDING direction (ADR 0047 R7): `fn_value_as_dyn_callable_` (a fn
+# item / pointer as a `dyn Fn*` {thunk, env} pair) reports a thunk signature that
+# disagrees and a failed malloc (twice: env and Box cell). mlir_gen_dyn.cpp 3 -> 6.
 REPORT_PIN=$(cat <<'REPORTS'
-mlir_gen.cpp 6
-mlir_gen_dyn.cpp 3
-mlir_gen_expr.cpp 18
+mlir_gen.cpp 8
+mlir_gen_dyn.cpp 6
+mlir_gen_expr.cpp 19
 mlir_gen_impl.hpp 11
 mlir_gen_stmt.cpp 15
 mlir_gen_types.cpp 5

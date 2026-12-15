@@ -48,9 +48,9 @@ fn run_all() -> i32 {
     let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
 
     // §A — Map<u64, u64>, past a leaf split so the query reads a real tree.
-    let mut a = create_ctr::<typeof(Map::<u64, u64>)>(&snap, 1u64);
+    let mut a = create_ctr::<typeof(Map::<u64, u64>)>(&snap, 1u64).unwrap();
     let mut k: u64 = 0u64;
-    while k < 500u64 { a.insert(k, k * 3u64); k = k + 1u64; }
+    while k < 500u64 { a.insert(k, k * 3u64).unwrap(); k = k + 1u64; }
     let ra: Vec<(u64, u64)> = match high_value_entries(&a)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
     // val = key*3 > 1400 ⟺ key ≥ 467 ⇒ 33 rows, in key order.
@@ -68,9 +68,9 @@ fn run_all() -> i32 {
     // §B — a second family from the same class: an i64 value column is a
     // different config, so a different family — and the SAME plan compiles
     // against it too. Only the argument distinguishes the two calls.
-    let mut b = create_ctr::<typeof(Map::<u64, i64>)>(&snap, 2u64);
+    let mut b = create_ctr::<typeof(Map::<u64, i64>)>(&snap, 2u64).unwrap();
     let mut j: u64 = 0u64;
-    while j < 600u64 { b.insert(j, (j as i64) * 3i64); j = j + 1u64; }
+    while j < 600u64 { b.insert(j, (j as i64) * 3i64).unwrap(); j = j + 1u64; }
     let rb: Vec<(u64, i64)> = match high_value_entries(&b)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 6i32; } };
     if rb.len() != 133 { return 7i32; }

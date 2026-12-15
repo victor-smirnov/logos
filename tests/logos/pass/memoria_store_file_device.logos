@@ -72,7 +72,7 @@ fn restore(dev: Box<dyn BlockDevice>) -> Arc<MemoryStore> {
 
 // sum over the first N keys k = 3i of (i + 1) * value(k), plus the size
 fn digest(s: &Rc<dyn Snapshot>) -> u64 {
-    let l = open_ctr::<typeof(Ledger)>(s, LEDGER);
+    let l = open_ctr::<typeof(Ledger)>(s, LEDGER).unwrap();
     let mut h: u64 = l.size();
     let mut i: u64 = 0u64;
     while i < N { h = h + (i + 1u64) * l.get_or(i * 3u64, 0u64); i = i + 1u64; }
@@ -91,13 +91,13 @@ fn expect(off: u64, size: u64) -> u64 {
 // cp3: 3i -> i+13 and 3i+1 -> i for i < 3N, over either. cp 0 writes cp3's
 // keys with value 0: a placeholder the transaction overwrites in its own blocks.
 fn write_cp(s: &Rc<dyn Snapshot>, cp: u64) {
-    let mut l = if cp == 1u64 { create_ctr::<typeof(Ledger)>(s, LEDGER) } else { open_ctr::<typeof(Ledger)>(s, LEDGER) };
+    let mut l = if cp == 1u64 { create_ctr::<typeof(Ledger)>(s, LEDGER).unwrap() } else { open_ctr::<typeof(Ledger)>(s, LEDGER).unwrap() };
     let mut i: u64 = 0u64;
     while i < 3u64 * N {
-        if cp == 1u64 && i < N { l.insert(i * 3u64, i + 5u64); }
-        if cp == 2u64 { if i < N { l.insert(i * 3u64, i + 7u64); } l.insert(i * 3u64 + 1u64, i); }
-        if cp == 3u64 { l.insert(i * 3u64, i + 13u64); l.insert(i * 3u64 + 1u64, i); }
-        if cp == 0u64 { l.insert(i * 3u64, 0u64); l.insert(i * 3u64 + 1u64, 0u64); }
+        if cp == 1u64 && i < N { l.insert(i * 3u64, i + 5u64).unwrap(); }
+        if cp == 2u64 { if i < N { l.insert(i * 3u64, i + 7u64).unwrap(); } l.insert(i * 3u64 + 1u64, i).unwrap(); }
+        if cp == 3u64 { l.insert(i * 3u64, i + 13u64).unwrap(); l.insert(i * 3u64 + 1u64, i).unwrap(); }
+        if cp == 0u64 { l.insert(i * 3u64, 0u64).unwrap(); l.insert(i * 3u64 + 1u64, 0u64).unwrap(); }
         i = i + 1u64;
     }
 }
@@ -106,7 +106,7 @@ fn write_cp(s: &Rc<dyn Snapshot>, cp: u64) {
 fn commit_cp(st: &mut Arc<MemoryStore>, cp: u64) {
     let s: Rc<dyn Snapshot> = store_fork_rc(st);
     write_cp(&s, cp);
-    s.commit();
+    s.commit().unwrap();
     store_set_label(st, s.snapshot_id(), format!("cp{}", cp).as_str());
 }
 
@@ -143,7 +143,7 @@ fn check(path: &str) {
     // the publication that commits t must write them again
     println!("publish open {}", store_publish(&mut st));
     write_cp(&t, 3u64);
-    t.commit();
+    t.commit().unwrap();
     store_set_label(&mut st, t.snapshot_id(), "cp3");
     println!("publish cp3 {}", store_publish(&mut st));
 }
@@ -221,7 +221,7 @@ fn crash(path: &str, at: u64, lose: bool) {
         Option::Some(d) => { d }
         Option::None => { panic("file device: cannot open the file"); }
     };
-    let dev: Box<dyn BlockDevice> = box_new(CrashDevice { inner: fd, n: 0u64, at: at, lose: lose, pend: vec_new::<u64>() });
+    let dev: Box<dyn BlockDevice> = box_new(CrashDevice { inner: fd, n: 0u64, at: at, lose: lose, pend: Vec::<u64>::new() });
     let mut st: Arc<MemoryStore> = restore(dev);
     // cp1 cools first, so the publication carries a cold table (ADR 0040 B5)
     let cp1: u64 = store_branch_head(&st, "master");
@@ -269,7 +269,7 @@ fn main() -> i32 {
         let before: u64 = store_device_blocks(&st);
         {
             let c: Rc<dyn Snapshot> = store_fork_rc(&mut st);
-            { let mut l = open_ctr::<typeof(Ledger)>(&c, LEDGER); l.insert(1u64, 7u64); }
+            { let mut l = open_ctr::<typeof(Ledger)>(&c, LEDGER).unwrap(); l.insert(1u64, 7u64).unwrap(); }
             let _m: Rc<dyn Snapshot> = need(store_master(&mut st));
         }
         let m: Rc<dyn Snapshot> = need(store_master(&mut st));

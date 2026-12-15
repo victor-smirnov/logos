@@ -25,7 +25,7 @@ pub trait FromStr {
 
 impl str {
     /// Parses `self` into any `F: FromStr` (Rust's `str::parse`).
-    pub fn parse<F: FromStr>(&self) -> Result<F, F::Err> { return F::from_str(*self); }
+    pub fn parse<F: FromStr>(&self) -> Result<F, F::Err> { return F::from_str(self); }
 }
 
 // ── Per-primitive digit-walk parsers ──────────────────────────────

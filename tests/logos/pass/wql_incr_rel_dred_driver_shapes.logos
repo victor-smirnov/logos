@@ -143,7 +143,7 @@ fn pair_has(p: &Vec<(i64, i64)>, a: i64, b: i64) -> bool {
 }
 
 fn naive_closure(es: &[E]) -> Vec<(i64, i64)> {
-    let mut p: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
+    let mut p: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
     let mut i: usize = 0;
     while i < es.len() { pair_uniq(&mut p, es[i].a, es[i].b); i = i + 1; }
     let mut grew: bool = true;
@@ -183,8 +183,8 @@ fn same_set(x: &Vec<(i64, i64)>, y: &Vec<(i64, i64)>) -> bool {
 }
 
 fn groups_of(cl: &Vec<(i64, i64)>) -> Vec<(i64, i64)> {
-    let mut ks: Vec<i64> = vec_new::<i64>();
-    let mut cs: Vec<i64> = vec_new::<i64>();
+    let mut ks: Vec<i64> = Vec::<i64>::new();
+    let mut cs: Vec<i64> = Vec::<i64>::new();
     let mut i: usize = 0;
     while i < cl.len() {
         let p: (i64, i64) = cl.get(i);
@@ -195,7 +195,7 @@ fn groups_of(cl: &Vec<(i64, i64)>) -> Vec<(i64, i64)> {
         else { let f: usize = f.unwrap(); cs.set(f, cs.get(f) + 1i64); }
         i = i + 1;
     }
-    let mut o: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
+    let mut o: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
     let mut k: usize = 0;
     while k < ks.len() { o.push((ks.get(k), cs.get(k))); k = k + 1; }
     return o;
@@ -214,7 +214,7 @@ fn edge_has(v: &[E], a: i64, b: i64) -> bool {
 }
 
 fn survivors(all: &[E], de: &[E]) -> Vec<E> {
-    let mut out: Vec<E> = vec_new::<E>();
+    let mut out: Vec<E> = Vec::<E>::new();
     let mut i: usize = 0;
     while i < all.len() {
         let e: E = all[i];
@@ -261,11 +261,11 @@ fn tick(c: &mut TcCircuit, r: &mut TcrelCircuit, de: &[E], w: i64) -> i32 {
 
 fn check(c: &TcCircuit, r: &TcrelCircuit, cur: &[E]) -> i32 {
     let cl: Vec<(i64, i64)> = naive_closure(cur);
-    let mut snap: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
+    let mut snap: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
     if !zrows(c.snapshot(), &mut snap) { return 1i32; }
     let want: Vec<(i64, i64)> = groups_of(&cl);
     if !same_set(&snap, &want) { return 2i32; }
-    let mut tot: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
+    let mut tot: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
     if !zrows(r.snapshot(), &mut tot) { return 3i32; }
     if !same_set(&tot, &cl) { return 3i32; }
     return 0i32;
@@ -299,14 +299,14 @@ fn main() -> i32 {
     // connected component").
     let mut h: TcCircuit = TcCircuit::new();
     let mut p: TcrelCircuit = TcrelCircuit::new();
-    let mut c: Vec<E> = vec_new::<E>();
-    let mut d: Vec<E> = vec_new::<E>();
+    let mut c: Vec<E> = Vec::<E>::new();
+    let mut d: Vec<E> = Vec::<E>::new();
     d.push(ed(1i64, 2i64)); d.push(ed(2i64, 3i64)); d.push(ed(3i64, 4i64));
     d.push(ed(10i64, 11i64)); d.push(ed(11i64, 12i64));
     let r: i32 = ins(&mut h, &mut p, &mut c, d.as_slice());
     if r != 0i32 { return 10i32 + r; }
 
-    let mut r1: Vec<E> = vec_new::<E>();
+    let mut r1: Vec<E> = Vec::<E>::new();
     r1.push(ed(2i64, 3i64));
     let r2v: i32 = ret(&mut h, &mut p, &mut c, r1.as_slice());
     if r2v != 0i32 { return 20i32 + r2v; }
@@ -314,7 +314,7 @@ fn main() -> i32 {
     // ══ A2: AN EMPTY TICK. A retraction of nothing must be an exact no-op —
     // relation, answer, and both output deltas empty.
     let pre_tot: usize = p.snapshot().len();
-    let r0: Vec<E> = vec_new::<E>();
+    let r0: Vec<E> = Vec::<E>::new();
     match h.step(&delta_tc(r0.as_slice(), -1i64)) {
         Result::Ok(o) => { if o.len() != 0 { return 22i32; } }
         Result::Err(_e) => { return 24i32 + 8i32; }
@@ -329,7 +329,7 @@ fn main() -> i32 {
 
     // ══ A3: THE SAME ROW TWICE IN ONE TICK. On the circuit the weights SUM:
     // -2 against an integrated 1 is a refusal, and nothing moves.
-    let mut rd: Vec<E> = vec_new::<E>();
+    let mut rd: Vec<E> = Vec::<E>::new();
     rd.push(ed(3i64, 4i64)); rd.push(ed(3i64, 4i64));
     match h.step(&delta_tc(rd.as_slice(), -1i64)) {
         Result::Ok(_o) => { return 191i32; }
@@ -342,20 +342,20 @@ fn main() -> i32 {
     let rz: i32 = check(&h, &p, c.as_slice());
     if rz != 0i32 { return 193i32 + rz; }
     // ... and then (3,4) once, so B..C start from the state they always did.
-    let mut rd1: Vec<E> = vec_new::<E>();
+    let mut rd1: Vec<E> = Vec::<E>::new();
     rd1.push(ed(3i64, 4i64));
     let rdv: i32 = ret(&mut h, &mut p, &mut c, rd1.as_slice());
     if rdv != 0i32 { return 25i32 + rdv; }
 
     // ══ B: A MULTI-ROW DE that empties a whole group. Retract (10,11) and
     // (11,12) together — group 10 and group 11 both disappear entirely.
-    let mut r2: Vec<E> = vec_new::<E>();
+    let mut r2: Vec<E> = Vec::<E>::new();
     r2.push(ed(10i64, 11i64)); r2.push(ed(11i64, 12i64));
     let r3v: i32 = ret(&mut h, &mut p, &mut c, r2.as_slice());
     if r3v != 0i32 { return 30i32 + r3v; }
 
     // ══ C: rebuild the retracted component and re-check.
-    let mut d2: Vec<E> = vec_new::<E>();
+    let mut d2: Vec<E> = Vec::<E>::new();
     d2.push(ed(10i64, 11i64)); d2.push(ed(11i64, 12i64));
     let r4v: i32 = ins(&mut h, &mut p, &mut c, d2.as_slice());
     if r4v != 0i32 { return 40i32 + r4v; }
@@ -363,23 +363,23 @@ fn main() -> i32 {
     // ══ D: A SELF-LOOP inside a cycle. 5→6, 6→5, 6→6.
     let mut h2: TcCircuit = TcCircuit::new();
     let mut p2: TcrelCircuit = TcrelCircuit::new();
-    let mut c2: Vec<E> = vec_new::<E>();
-    let mut e2: Vec<E> = vec_new::<E>();
+    let mut c2: Vec<E> = Vec::<E>::new();
+    let mut e2: Vec<E> = Vec::<E>::new();
     e2.push(ed(5i64, 6i64)); e2.push(ed(6i64, 5i64)); e2.push(ed(6i64, 6i64));
     let r5v: i32 = ins(&mut h2, &mut p2, &mut c2, e2.as_slice());
     if r5v != 0i32 { return 50i32 + r5v; }
-    let mut f2: Vec<E> = vec_new::<E>();
+    let mut f2: Vec<E> = Vec::<E>::new();
     f2.push(ed(6i64, 6i64));
     let r6v: i32 = ret(&mut h2, &mut p2, &mut c2, f2.as_slice());
     if r6v != 0i32 { return 60i32 + r6v; }
     // retract the back edge too: the cycle opens, closure = {(5,6)}
-    let mut g2: Vec<E> = vec_new::<E>();
+    let mut g2: Vec<E> = Vec::<E>::new();
     g2.push(ed(6i64, 5i64));
     let r7v: i32 = ret(&mut h2, &mut p2, &mut c2, g2.as_slice());
     if r7v != 0i32 { return 70i32 + r7v; }
 
     // ══ E: TOTAL WIPE. Retract the last edge — relation empty, snapshot empty.
-    let mut g3: Vec<E> = vec_new::<E>();
+    let mut g3: Vec<E> = Vec::<E>::new();
     g3.push(ed(5i64, 6i64));
     let r8v: i32 = ret(&mut h2, &mut p2, &mut c2, g3.as_slice());
     if r8v != 0i32 { return 80i32 + r8v; }
@@ -387,7 +387,7 @@ fn main() -> i32 {
     if h2.snapshot().len() != 0 { return 87i32; }
 
     // ══ F: REBUILD FROM EMPTY, a different graph on the same circuit.
-    let mut g4: Vec<E> = vec_new::<E>();
+    let mut g4: Vec<E> = Vec::<E>::new();
     g4.push(ed(7i64, 8i64)); g4.push(ed(8i64, 9i64));
     let r9v: i32 = ins(&mut h2, &mut p2, &mut c2, g4.as_slice());
     if r9v != 0i32 { return 90i32 + r9v; }
@@ -395,37 +395,37 @@ fn main() -> i32 {
     // ══ G: A LONG MIXED SEQUENCE on a third circuit, interleaving.
     let mut h3: TcCircuit = TcCircuit::new();
     let mut p3: TcrelCircuit = TcrelCircuit::new();
-    let mut c3: Vec<E> = vec_new::<E>();
-    let mut s1: Vec<E> = vec_new::<E>();
+    let mut c3: Vec<E> = Vec::<E>::new();
+    let mut s1: Vec<E> = Vec::<E>::new();
     s1.push(ed(1i64, 2i64)); s1.push(ed(2i64, 3i64)); s1.push(ed(3i64, 1i64));
     s1.push(ed(3i64, 4i64)); s1.push(ed(4i64, 5i64));
     let t1: i32 = ins(&mut h3, &mut p3, &mut c3, s1.as_slice());
     if t1 != 0i32 { return 100i32 + t1; }
-    let mut s2: Vec<E> = vec_new::<E>();
+    let mut s2: Vec<E> = Vec::<E>::new();
     s2.push(ed(5i64, 1i64));
     let t2: i32 = ins(&mut h3, &mut p3, &mut c3, s2.as_slice());
     if t2 != 0i32 { return 110i32 + t2; }
-    let mut s3: Vec<E> = vec_new::<E>();
+    let mut s3: Vec<E> = Vec::<E>::new();
     s3.push(ed(3i64, 1i64));
     let t3: i32 = ret(&mut h3, &mut p3, &mut c3, s3.as_slice());
     if t3 != 0i32 { return 120i32 + t3; }
-    let mut s4: Vec<E> = vec_new::<E>();
+    let mut s4: Vec<E> = Vec::<E>::new();
     s4.push(ed(2i64, 5i64));
     let t4: i32 = ins(&mut h3, &mut p3, &mut c3, s4.as_slice());
     if t4 != 0i32 { return 130i32 + t4; }
-    let mut s5: Vec<E> = vec_new::<E>();
+    let mut s5: Vec<E> = Vec::<E>::new();
     s5.push(ed(4i64, 5i64)); s5.push(ed(5i64, 1i64));
     let t5: i32 = ret(&mut h3, &mut p3, &mut c3, s5.as_slice());
     if t5 != 0i32 { return 140i32 + t5; }
-    let mut s6: Vec<E> = vec_new::<E>();
+    let mut s6: Vec<E> = Vec::<E>::new();
     s6.push(ed(5i64, 2i64));
     let t6: i32 = ins(&mut h3, &mut p3, &mut c3, s6.as_slice());
     if t6 != 0i32 { return 150i32 + t6; }
-    let mut s7: Vec<E> = vec_new::<E>();
+    let mut s7: Vec<E> = Vec::<E>::new();
     s7.push(ed(1i64, 2i64));
     let t7: i32 = ret(&mut h3, &mut p3, &mut c3, s7.as_slice());
     if t7 != 0i32 { return 160i32 + t7; }
-    let mut s8: Vec<E> = vec_new::<E>();
+    let mut s8: Vec<E> = Vec::<E>::new();
     s8.push(ed(1i64, 3i64));
     let t8: i32 = ins(&mut h3, &mut p3, &mut c3, s8.as_slice());
     if t8 != 0i32 { return 170i32 + t8; }

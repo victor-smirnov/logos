@@ -496,7 +496,7 @@ impl BtvecBuf {
                     return;
                 }
             };
-            let mut row: Vec<u64> = vec_new::<u64>();
+            let mut row: Vec<u64> = Vec::<u64>::new();
             row.push(v);
             let mut b2: PdtBuf = self.b();
             b2.commit_insert(&us, &row);
@@ -519,7 +519,7 @@ impl BtvecBuf {
                             return;
                         }
                     };
-                    let mut cells: Vec<u64> = vec_new::<u64>();
+                    let mut cells: Vec<u64> = Vec::<u64>::new();
                     let ob: PdtBuf = self.b();
                     let mut i: u64 = 0u64;
                     while i < n {
@@ -583,7 +583,7 @@ fn bv_fse_rows_cap(budget: u32) -> u64 {
     // binary search the largest k with region(weight(k)) <= budget
     while lo < hi {
         let mid: u64 = (lo + hi + 1u64) / 2u64;
-        let mut ws: Vec<u32> = vec_new::<u32>();
+        let mut ws: Vec<u32> = Vec::<u32>::new();
         ws.push(pdtbuf_compute_block_size(&d, mid, &zero));
         if pack_node_weight(&ws) <= budget {
             lo = mid;
@@ -641,7 +641,7 @@ fn bv_pack_leaves<P: StoreProfile>(snap: &P::Store, m: &BvMerged, snp: u64, leaf
         }
         unsafe {
             let mut a: NodeView = node_view_at(cur);
-            let mut cells: Vec<u64> = vec_new::<u64>();
+            let mut cells: Vec<u64> = Vec::<u64>::new();
             let mut i: u64 = 0u64;
             while i < take {
                 cells.push(bv_merged_get::<P>(m, done + i));
@@ -671,7 +671,7 @@ fn bv_pack_branches<P: StoreProfile>(snap: &P::Store, rows: &Vec<BvRow>, snp: u6
     while lo < hi {
         let mid: u64 = (lo + hi + 1u64) / 2u64;
         let w: u32 = pdtbuf_compute_block_size(&d, mid, &zero);
-        let mut ws: Vec<u32> = vec_new::<u32>();
+        let mut ws: Vec<u32> = Vec::<u32>::new();
         ws.push(w);
         ws.push(w);
         if pack_node_weight(&ws) <= budget {
@@ -722,7 +722,7 @@ fn bv_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, po
         let m: u64 = buf.len();
         // Fast path: the whole batch fits this leaf — ONE bulk two-phase
         // insert in place, no structural change.
-        let mut cells: Vec<u64> = vec_new::<u64>();
+        let mut cells: Vec<u64> = Vec::<u64>::new();
         {
             let mut i: u64 = 0u64;
             while i < m {
@@ -731,7 +731,7 @@ fn bv_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, po
             }
         }
         if a.col_mut(0u32).insert_cells(pos, &cells) {
-            let mut one: Vec<BvRow> = vec_new::<BvRow>();
+            let mut one: Vec<BvRow> = Vec::<BvRow>::new();
             one.push(BvRow { cnt: bv_vals(&a).size(), ptr: node });
             return one;
         }
@@ -744,7 +744,7 @@ fn bv_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, po
             buf: buf.mem,
             bcount: m,
         };
-        let mut rows: Vec<BvRow> = vec_new::<BvRow>();
+        let mut rows: Vec<BvRow> = Vec::<BvRow>::new();
         bv_pack_leaves::<P>(snap, &merged, snp, leaf_bytes, &mut rows);
         block_free(snap, node);
         return rows;
@@ -769,7 +769,7 @@ fn bv_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, po
         // No structural growth below: refresh the child row in place.
         a.col_mut(BV_CNT).set(0u32, ci, sub.borrow(0).cnt);
         a.col_mut(BV_CHILD).set(0u32, ci, block_cell(snap, sub.borrow(0).ptr));
-        let mut one: Vec<BvRow> = vec_new::<BvRow>();
+        let mut one: Vec<BvRow> = Vec::<BvRow>::new();
         one.push(BvRow { cnt: btvec_node_total::<P>(node), ptr: node });
         return one;
     }
@@ -799,8 +799,8 @@ fn bv_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, po
     if fits {
         // Commit pairwise, re-preparing each (a commit moves sibling
         // slots — the VecCtr re-adopt discipline).
-        let mut cells_c: Vec<u64> = vec_new::<u64>();
-        let mut cells_p: Vec<u64> = vec_new::<u64>();
+        let mut cells_c: Vec<u64> = Vec::<u64>::new();
+        let mut cells_p: Vec<u64> = Vec::<u64>::new();
         let mut q: usize = 1;
         while q < sub.length() {
             cells_c.push(sub.borrow(q).cnt);
@@ -813,12 +813,12 @@ fn bv_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, po
                "btvec splice: priced child insert failed at commit");
         a.col_mut(BV_CNT).set(0u32, ci, sub.borrow(0).cnt);
         a.col_mut(BV_CHILD).set(0u32, ci, block_cell(snap, sub.borrow(0).ptr));
-        let mut one: Vec<BvRow> = vec_new::<BvRow>();
+        let mut one: Vec<BvRow> = Vec::<BvRow>::new();
         one.push(BvRow { cnt: btvec_node_total::<P>(node), ptr: node });
         return one;
     }
     // Recompose: existing rows with row ci replaced by the sub list.
-    let mut rows: Vec<BvRow> = vec_new::<BvRow>();
+    let mut rows: Vec<BvRow> = Vec::<BvRow>::new();
     {
         // a FRESH read view: the branches above may have moved the region.
         let cb: ColRef = bv_cnt(&a);
@@ -838,7 +838,7 @@ fn bv_splice_rec<P: StoreProfile>(snap: &P::Store, node: *mut u8, level: u32, po
             i = i + 1u64;
         }
     }
-    let mut out: Vec<BvRow> = vec_new::<BvRow>();
+    let mut out: Vec<BvRow> = Vec::<BvRow>::new();
     bv_pack_branches::<P>(snap, &rows, snp, branch_bytes, &mut out);
     block_free(snap, node);
     return out;
@@ -860,7 +860,7 @@ pub fn btvec_insert_buf<P: StoreProfile>(snap: &P::Store, t: &mut Btvec<P>,
                                                   snp, t.leaf_bytes, t.branch_bytes);
     let mut lvl: u32 = t.level;
     while rows.length() > 1 {
-        let mut up: Vec<BvRow> = vec_new::<BvRow>();
+        let mut up: Vec<BvRow> = Vec::<BvRow>::new();
         bv_pack_branches::<P>(snap, &rows, snp, t.branch_bytes, &mut up);
         rows = up;
         lvl = lvl + 1u32;
@@ -893,7 +893,7 @@ fn bv_mergeable<P: NodeProfile>(l: *mut u8, r: *mut u8, slots: u32) -> bool {
     let n: u64 = node_view_at(l).col(0u32).size()
                + node_view_at(r).col(0u32).size();
     let w: u32 = pdtbuf_compute_block_size(&d, n, &zero);
-    let mut ws: Vec<u32> = vec_new::<u32>();
+    let mut ws: Vec<u32> = Vec::<u32>::new();
     let mut s: u32 = 0u32;
     while s < slots {
         ws.push(w);
@@ -913,7 +913,7 @@ fn bv_absorb_col<P: StoreProfile>(snap: &P::Store, dst: *mut u8, src: *mut u8, s
     }
     // read the source column out FIRST — the destination insert below can move
     // the region, and the checker will not let a source view survive it.
-    let mut cells: Vec<u64> = vec_new::<u64>();
+    let mut cells: Vec<u64> = Vec::<u64>::new();
     {
         let sb: ColRef = sa.col(s);
         let mut i: u64 = 0u64;

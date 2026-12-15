@@ -353,9 +353,7 @@ static TypeSets build_type_sets(const lir::LProgram& prog) {
             if (!ft) continue;
             auto k = ft.kind();
             if (k != LogosType::Kind::Struct && k != LogosType::Kind::ZonedStruct) continue;
-            std::string n(ft.struct_name());
-            if (auto d = n.rfind('.'); d != std::string::npos) n = n.substr(d + 1);
-            if (n == "Rc" || n == "Arc") return true;
+            if (type_is_lang_item(ft, "rc") || type_is_lang_item(ft, "arc")) return true;   // ADR 0047 D5
         }
         return false;
     };
@@ -514,7 +512,7 @@ static TypeSets build_type_sets(const lir::LProgram& prog) {
                          t.kind() == LogosType::Kind::Slice ||
                          (t.kind() == LogosType::Kind::DstRef && !t.owning_dst()) ||
                          (t.kind() == LogosType::Kind::TraitObject &&
-                          !t.owning_trait_object())) && !t.raw_fat();   // ADR 0028
+                          !t.handle_kind().owning_object())) && !t.raw_fat();   // ADR 0028
         };
         std::function<bool(TypeRef)> type_is_ha = [&](TypeRef t) -> bool {
             if (has_any(t)) return true;
@@ -692,10 +690,10 @@ static bool is_move_type(TypeRef t, const lir::LProgram& prog, const TypeSets& t
         // wrapped at sema (try_implicit_reborrow_mut) and surface here as
         // AddrOfTemp(Deref(r)), which the AddrOfTemp handler routes to a
         // borrow on r — they don't pass through the move path.
-        if (x && x.kind() == LogosType::Kind::MutRef) return true;
+        if (x && x.exclusive_borrow()) return true;   // ADR 0047 D4: `&mut dyn Tr` too
         // An OWNING `Box<dyn Tr>`, `Box<[T]>` or custom-DST box owns its heap
         // data; the borrowed forms are Copy. sema's leaf carries the twin.
-        if (x && (x.owning_trait_object() || x.owning_slice() || x.owning_dst())) return true;
+        if (x && (x.handle_kind().owning_object() || x.owning_slice() || x.owning_dst())) return true;
         // A callable whose ONLY Fn-family capability is `FnOnce` is AFFINE, for
         // the same reason `&mut T` above is: `call_once` takes self BY VALUE, so
         // the call consumes it. ⚠ OWNED FORM ONLY — calling through
@@ -719,6 +717,9 @@ static bool is_move_type(TypeRef t, const lir::LProgram& prog, const TypeSets& t
         // unaffected.
         if (x && x.kind() == LogosType::Kind::TypeVar) {
             if (copy_tvs && copy_tvs->count(std::string(x.type_var_name())))
+                return std::optional<bool>(false);
+            // ADR 0041: an opaque return type is Copy iff a bound says so (sema marks it).
+            if (std::string_view(x.struct_name()).starts_with("impl#") && x.mut_ptr())
                 return std::optional<bool>(false);
             return std::optional<bool>(true);
         }
@@ -856,7 +857,7 @@ static bool is_ref_kind(TypeRef t) {
                  t.kind() == LogosType::Kind::Slice ||
                  (t.kind() == LogosType::Kind::DstRef && !t.owning_dst()) ||
                  (t.kind() == LogosType::Kind::TraitObject &&
-                  !t.owning_trait_object()));
+                  !t.handle_kind().owning_object()));
 }
 
 // The `&`/`&mut`/borrowed-dyn subset of is_ref_kind — WITHOUT the fat value
@@ -869,7 +870,7 @@ static bool is_plain_ref_kind(TypeRef t) {
     return t && (t.kind() == LogosType::Kind::Ref ||
                  t.kind() == LogosType::Kind::MutRef ||
                  (t.kind() == LogosType::Kind::TraitObject &&
-                  !t.owning_trait_object()));
+                  !t.handle_kind().owning_object()));
 }
 
 static bool is_mut_ref(TypeRef t) {
@@ -1797,6 +1798,23 @@ static void each_nested_ref_store(const std::string& dest, lir_view::ExprRef val
 #include "borrow_flow_summary.inc"
 #include "borrow_bir.inc"
 
+// P2-10: a generic template and each of its monomorphizations are checked
+// separately and report the SAME borrow error (same context/line/message —
+// `bare_fn_name` strips the mono suffix). De-duplicate identical diagnostics
+// so the user sees one error, not one per instantiation.
+static void dedupe_diags(std::vector<Diag>& ds) {
+    std::vector<Diag> uniq;
+    uniq.reserve(ds.size());
+    std::unordered_set<std::string> seen;
+    for (auto& d : ds) {
+        std::string key = std::to_string((int)d.level) + "\x1f" +
+                          std::to_string(d.line) + "\x1f" + d.context +
+                          "\x1f" + d.message;
+        if (seen.insert(key).second) uniq.push_back(std::move(d));
+    }
+    ds = std::move(uniq);
+}
+
 // ── Pass entry point ────────────────────────────────────────────────────────
 
 lir::LProgram borrow_check(lir::LProgram prog, bool generic_templates_only) {
@@ -1808,6 +1826,44 @@ lir::LProgram borrow_check(lir::LProgram prog, bool generic_templates_only) {
     // silently. Measured: 800+ such misses in one Memoria fixture.
     TypeModuleScope _type_module_scope(&prog.pkg_module_ids);
     LangItemsScope _lang_items_scope(&prog.lang_items);
+    auto wanted = [&](lir_view::FunctionView fn) {
+        if (fn.is_extern())           return false;
+        // A signature-only stub (mono's binary-symbol fast path: the body is in
+        // a linked archive, checked when that archive was built) has nothing
+        // to check; running the checker over it cost ~6.7K empty evaluations
+        // per compile of a trivial program.
+        if (!fn.body())               return false;
+        // Skip functions loaded from a precompiled binary module (.writ0 in a
+        // `-L` archive): they were already borrow-checked when THEIR layer was
+        // built, so re-checking them on every downstream/user compile is pure
+        // waste. User code + user-side generic INSTANTIATIONS
+        // (from_binary_module=false) still run.
+        if (fn.from_binary_module())  return false;
+        // The same for an INSTANCE of such a module's generic template: the
+        // template was checked generically by its library's pre-mono pass.
+        if (fn.instance_of_binary())  return false;
+        // A method of a generic impl or struct is generic by the IMPL's
+        // parameters (IMPL_TYPE_PARAMS) even with none of its own.
+        bool is_generic = !fn.type_params_empty() || !fn.impl_type_params_empty();
+        // P2-10: a dedicated PRE-mono pass (generic_templates_only) checks generic
+        // fn bodies directly — so a generic that is never instantiated (no
+        // specialization) is still borrow-checked (Rust parity). The POST-mono
+        // pass checks concrete fns + specializations and ignores leftover generics.
+        // ADR 0041: a body that holds an opaque value is checked unrevealed too.
+        return generic_templates_only ? (is_generic || fn.mentions_opaque()) : !is_generic;
+    };
+    std::vector<lir_view::FunctionView> to_check;
+    for (auto& fn : prog.functions)       if (wanted(fn)) to_check.push_back(fn);
+    for (auto& fn : prog.specializations) if (wanted(fn)) to_check.push_back(fn);
+    for (auto& sd : prog.structs)
+        sd.each_method([&](lir_view::FunctionView m) { if (wanted(m)) to_check.push_back(m); });
+    // ADR 0045 R5n: the tables below serve the checked functions only.
+    static const bool eager = [] {
+        const char* e = std::getenv("LOGOS_BC_LAZY");
+        return (e && std::string_view(e) == "0") || std::getenv("LOGOS_DUMP_FLOWS") ||
+               std::getenv("LOGOS_DUMP_FLOW_ITERS");
+    }();
+    if (to_check.empty() && !eager) { dedupe_diags(prog.diags.diags); return prog; }
     const TypeSets ts = build_type_sets(prog);
     // Escape-analysis callee index — built ONCE here, shared (const) by every
     // function's check below.
@@ -1868,29 +1924,6 @@ lir::LProgram borrow_check(lir::LProgram prog, bool generic_templates_only) {
     }
 
     auto check = [&](lir_view::FunctionView fn) {
-        if (fn.is_extern())           return;
-        // A signature-only stub (mono's binary-symbol fast path: the body is in
-        // a linked archive, checked when that archive was built) has nothing
-        // to check; running the checker over it cost ~6.7K empty evaluations
-        // per compile of a trivial program.
-        if (!fn.body())               return;
-        // Skip functions loaded from a precompiled binary module (.writ0 in a
-        // `-L` archive): they were already borrow-checked when THEIR layer was
-        // built, so re-checking them on every downstream/user compile is pure
-        // waste. User code + user-side generic INSTANTIATIONS
-        // (from_binary_module=false) still run.
-        if (fn.from_binary_module())  return;
-        // The same for an INSTANCE of such a module's generic template: the
-        // template was checked generically by its library's pre-mono pass.
-        if (fn.instance_of_binary())  return;
-        // A method of a generic impl or struct is generic by the IMPL's
-        // parameters (IMPL_TYPE_PARAMS) even with none of its own.
-        bool is_generic = !fn.type_params_empty() || !fn.impl_type_params_empty();
-        // P2-10: a dedicated PRE-mono pass (generic_templates_only) checks generic
-        // fn bodies directly — so a generic that is never instantiated (no
-        // specialization) is still borrow-checked (Rust parity). The POST-mono
-        // pass checks concrete fns + specializations and ignores leftover generics.
-        if (generic_templates_only != is_generic) return;
         // ADR 0028 S7: the BIR checker is the only one. A function it cannot
         // lower is a compiler defect, said loudly — there is no other checker
         // to answer for it, and an unchecked function is not a verdict.
@@ -1913,29 +1946,9 @@ lir::LProgram borrow_check(lir::LProgram prog, bool generic_templates_only) {
         }
     };
 
-    for (auto& fn : prog.functions)       check(fn);
-    for (auto& fn : prog.specializations) check(fn);
-    for (auto& sd : prog.structs)
-        sd.each_method([&](lir_view::FunctionView m) { check(m); });
+    for (auto fn : to_check) check(fn);
 
-    // P2-10: a generic template and each of its monomorphizations are checked
-    // separately and report the SAME borrow error (same context/line/message —
-    // `bare_fn_name` strips the mono suffix). De-duplicate identical diagnostics
-    // so the user sees one error, not one per instantiation.
-    {
-        auto& ds = prog.diags.diags;
-        std::vector<Diag> uniq;
-        uniq.reserve(ds.size());
-        std::unordered_set<std::string> seen;
-        for (auto& d : ds) {
-            std::string key = std::to_string((int)d.level) + "\x1f" +
-                              std::to_string(d.line) + "\x1f" + d.context +
-                              "\x1f" + d.message;
-            if (seen.insert(key).second) uniq.push_back(std::move(d));
-        }
-        ds = std::move(uniq);
-    }
-
+    dedupe_diags(prog.diags.diags);
     return prog;
 }
 

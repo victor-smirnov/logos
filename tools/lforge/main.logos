@@ -199,7 +199,7 @@ fn main() -> i32 {
     if str_eq_local(cmd, "run") {
         // Optional positional: bin target to run.
         let target_arg: &str = positional(1 as i32);
-        let mut run_args: Vec<String> = vec_new::<String>();
+        let mut run_args: Vec<String> = Vec::<String>::new();
         let rap: *mut Vec<String> = (&mut run_args) as *mut Vec<String>;
         let pn: i32 = positional_count();
         let mut start_k: i32 = 1;

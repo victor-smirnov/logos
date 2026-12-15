@@ -8,7 +8,7 @@
 package typeck_collect_into_vec_tc;
 
 fn main() -> i32 {
-    let mut x: Vec<i64> = vec_new::<i64>();
+    let mut x: Vec<i64> = Vec::<i64>::new();
     let mut i: i64 = 0i64;
     while i < 5i64 { x.push(i); i += 1i64; }
     let mut acc: i64 = 0i64;

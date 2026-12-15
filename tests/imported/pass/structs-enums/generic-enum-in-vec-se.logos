@@ -12,7 +12,7 @@ fn area(s: Shape<i64>) -> i64 {
     }
 }
 fn main() -> i32 {
-    let mut v: Vec<Shape<i64>> = vec_new::<Shape<i64>>();
+    let mut v: Vec<Shape<i64>> = Vec::<Shape<i64>>::new();
     v.push(Shape::Sq { side: 3i64 });
     v.push(Shape::Pt);
     v.push(Shape::Sq { side: 4i64 });

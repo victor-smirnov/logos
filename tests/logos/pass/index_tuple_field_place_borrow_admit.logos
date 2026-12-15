@@ -1,0 +1,22 @@
+// `&a[i].N` borrows the PLACE (Rust): a tuple field of an indexed element — of an array, a slice, a Vec — and of a
+// struct field is addressed in place, not through a copied temporary (reported by the deem session: a raw
+// `*const` built from `&rs[0].1` read a dead stack slot). rustc 1.98.1 --edition 2024 prints the same line.
+package index_tuple_field_place_borrow_admit;
+use logos.mem.collections.vec;
+use logos.std.fmt;
+struct S { t: (i64, i64) }
+fn main() {
+    let arr: [(i64, i64); 2] = [(1i64, 2i64), (3i64, 4i64)];
+    let mut v: Vec<(i64, i64)> = Vec::new();
+    v.push((5i64, 6i64));
+    v.push((7i64, 8i64));
+    let rs: &[(i64, i64)] = v.as_slice();
+    let s = S { t: (9i64, 10i64) };
+    let a = (&arr[1].1 as *const i64 as usize) - (&arr[0] as *const (i64, i64) as usize);
+    let b = (&rs[1].0 as *const i64 as usize) - (rs.as_ptr() as usize);
+    let c = (&v[0].1 as *const i64 as usize) - (rs.as_ptr() as usize);
+    let d = (&s.t.1 as *const i64 as usize) - (&s as *const S as usize);
+    let r: &i64 = &arr[1].0;
+    let p: *const i64 = &rs[1].1;
+    println!("{} {} {} {} {} {}", a, b, c, d, *r, unsafe { *p });
+}

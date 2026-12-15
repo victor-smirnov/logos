@@ -1,0 +1,11 @@
+// `#[must_use]` on a trait's method answers for every impl's: dropping `s.t()` is refused (DIVERGENCES A19).
+// rustc 1.98.1 under `#![deny(unused_must_use)]`: "unused return value of `T::t` that must be used".
+package must_use_trait_method_dropped;
+struct S { v: i32 }
+trait T { #[must_use] fn t(&self) -> i32; }
+impl T for S { fn t(&self) -> i32 { return self.v; } }
+fn main() -> i32 {
+    let s = S { v: 1 };
+    s.t();
+    return 0;
+}

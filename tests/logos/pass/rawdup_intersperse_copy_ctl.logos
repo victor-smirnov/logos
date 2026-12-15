@@ -11,7 +11,7 @@ use logos.mem.collections.vec;
 use logos.lang.clone;
 
 fn main() -> i32 {
-    let mut s: Vec<i64> = vec_new::<i64>();
+    let mut s: Vec<i64> = Vec::<i64>::new();
     s.push(1i64); s.push(2i64);
     let it: IntersperseIter<VecIntoIter<i64>, i64> =
         iter_intersperse::<VecIntoIter<i64>, i64>(s.into_iter(), 8i64, 0i64);

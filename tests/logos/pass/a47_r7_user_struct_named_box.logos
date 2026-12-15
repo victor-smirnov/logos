@@ -1,0 +1,25 @@
+// ADR 0047 D5: smart pointers are recognised by lang item only. A user's own
+// `Box` / `Rc` / `Arc` is an ordinary struct: field access, Drop, an enum
+// payload, a borrow unsized to `&dyn Tr` of its field (rustc 1.98.1 stdout).
+package a47_r7_user_struct_named_box;
+use logos.std.fmt;
+trait Tr { fn get(&self) -> i64; }
+struct S { n: i64 }
+impl Tr for S { fn get(&self) -> i64 { return self.n; } }
+struct Box<T> { v: T }
+struct Rc<T> { v: T }
+struct Arc<T> { v: T }
+impl<T> Drop for Box<T> { fn drop(&mut self) { println!("drop mybox"); } }
+impl<T> Drop for Rc<T> { fn drop(&mut self) { println!("drop myrc"); } }
+fn main() {
+    let b = Box { v: S { n: 1 } };
+    let r = Rc { v: S { n: 2 } };
+    let a = Arc { v: S { n: 3 } };
+    let o: Option<Box<S>> = Some(Box { v: S { n: 4 } });
+    println!("{} {} {}", b.v.get(), r.v.get(), a.v.get());
+    match o { Some(x) => println!("some {}", x.v.get()), None => println!("none") }
+    let d: &dyn Tr = &b.v;
+    println!("dyn {}", d.get());
+    let moved = r;
+    println!("moved {}", moved.v.n);
+}

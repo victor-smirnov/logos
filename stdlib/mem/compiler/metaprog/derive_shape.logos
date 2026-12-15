@@ -115,16 +115,16 @@ pub fn derive_shape_of(view: &OView, item: WAny) -> DeriveShape {
     let nm: Ident = ds_ident(view.ast_node_name(item));
     let mut sh: DeriveShape = DeriveShape {
         nm: nm, generic: false,
-        lparams: vec_new::<Ident>(), tparams: vec_new::<Ident>(), cparams: vec_new::<Ident>(),
-        ctypes: vec_new::<Ident>(), gargs: vec_new::<Ident>(),
-        unit_v: vec_new::<Ident>(),
-        tup_v: vec_new::<Ident>(), tup_a: vec_new::<Vec<Ident>>(), tup_b: vec_new::<Vec<Ident>>(),
-        st_v: vec_new::<Ident>(), st_f: vec_new::<Vec<Ident>>(),
-        st_a: vec_new::<Vec<Ident>>(), st_b: vec_new::<Vec<Ident>>(),
-        sn: vec_new::<Ident>(), sn_f: vec_new::<Vec<Ident>>(),
-        sn_a: vec_new::<Vec<Ident>>(), sn_b: vec_new::<Vec<Ident>>(),
-        en_v: vec_new::<Vec<Ident>>(),
-        tn: vec_new::<Ident>(), tn_a: vec_new::<Vec<Ident>>(), tn_b: vec_new::<Vec<Ident>>(),
+        lparams: Vec::<Ident>::new(), tparams: Vec::<Ident>::new(), cparams: Vec::<Ident>::new(),
+        ctypes: Vec::<Ident>::new(), gargs: Vec::<Ident>::new(),
+        unit_v: Vec::<Ident>::new(),
+        tup_v: Vec::<Ident>::new(), tup_a: Vec::<Vec<Ident>>::new(), tup_b: Vec::<Vec<Ident>>::new(),
+        st_v: Vec::<Ident>::new(), st_f: Vec::<Vec<Ident>>::new(),
+        st_a: Vec::<Vec<Ident>>::new(), st_b: Vec::<Vec<Ident>>::new(),
+        sn: Vec::<Ident>::new(), sn_f: Vec::<Vec<Ident>>::new(),
+        sn_a: Vec::<Vec<Ident>>::new(), sn_b: Vec::<Vec<Ident>>::new(),
+        en_v: Vec::<Vec<Ident>>::new(),
+        tn: Vec::<Ident>::new(), tn_a: Vec::<Vec<Ident>>::new(), tn_b: Vec::<Vec<Ident>>::new(),
     };
 
     // Generic header: TYPE_PARAMS(27).ITEMS(2) = TYPE_PARAM(90) / CONST_PARAM(133) /
@@ -163,10 +163,10 @@ pub fn derive_shape_of(view: &OView, item: WAny) -> DeriveShape {
 
     if ds_code(view, item) == (80 as u64) {
         // ENUM: ITEMS(2) = variant_list { ITEMS(2): [VARIANT_DEF(81) …] }.
-        let mut vars: Vec<WAny> = vec_new::<WAny>();
+        let mut vars: Vec<WAny> = Vec::<WAny>::new();
         let vl: WAny = view.tiny_map_get(item, 2 as u8);
         if !vl.is_null() { ds_collect(view, view.tiny_map_get(vl, 2 as u8), 81 as u64, &mut vars); }
-        let mut allv: Vec<Ident> = vec_new::<Ident>();
+        let mut allv: Vec<Ident> = Vec::<Ident>::new();
         let mut i: usize = 0;
         while i < vars.len() {
             let v: WAny = vars[i];
@@ -177,19 +177,19 @@ pub fn derive_shape_of(view: &OView, item: WAny) -> DeriveShape {
             let is_struct: bool = !view.tiny_map_get(v, 47 as u8).is_null();
             let pl: WAny = view.tiny_map_get(v, 2 as u8);
             if is_struct {
-                let mut flds: Vec<WAny> = vec_new::<WAny>();
+                let mut flds: Vec<WAny> = Vec::<WAny>::new();
                 if !pl.is_null() {
                     if ds_code(view, pl) == (51 as u64) { flds.push(pl); }
                     else { ds_collect(view, view.tiny_map_get(pl, 2 as u8), 51 as u64, &mut flds); }
                 }
-                let mut fs: Vec<Ident> = vec_new::<Ident>();
+                let mut fs: Vec<Ident> = Vec::<Ident>::new();
                 let mut j: usize = 0;
                 while j < flds.len() {
                     fs.push(ds_ident(view.ast_field_name(flds[j])));
                     j = j + 1;
                 }
-                let mut a: Vec<Ident> = vec_new::<Ident>();
-                let mut b: Vec<Ident> = vec_new::<Ident>();
+                let mut a: Vec<Ident> = Vec::<Ident>::new();
+                let mut b: Vec<Ident> = Vec::<Ident>::new();
                 ds_binds(fs.len() as u64, &mut a, &mut b);
                 sh.st_v.push(vname);
                 sh.st_f.push(fs);
@@ -201,8 +201,8 @@ pub fn derive_shape_of(view: &OView, item: WAny) -> DeriveShape {
                 let items: WAny = view.tiny_map_get(pl, 2 as u8);
                 let mut n: u64 = 1 as u64;
                 if !items.is_null() { n = view.array_len(items); }
-                let mut a: Vec<Ident> = vec_new::<Ident>();
-                let mut b: Vec<Ident> = vec_new::<Ident>();
+                let mut a: Vec<Ident> = Vec::<Ident>::new();
+                let mut b: Vec<Ident> = Vec::<Ident>::new();
                 ds_binds(n, &mut a, &mut b);
                 sh.tup_v.push(vname);
                 sh.tup_a.push(a);
@@ -215,18 +215,18 @@ pub fn derive_shape_of(view: &OView, item: WAny) -> DeriveShape {
     }
 
     // STRUCT: FIELDS(22) = [FIELD_DEF(51) …]; a tuple struct's fields have no NAME.
-    let mut flds: Vec<WAny> = vec_new::<WAny>();
+    let mut flds: Vec<WAny> = Vec::<WAny>::new();
     ds_collect(view, view.tiny_map_get(item, 22 as u8), 51 as u64, &mut flds);
     let is_tuple: bool = flds.len() > 0 && view.ast_field_name(flds[0]).len == (0 as u64);
-    let mut a: Vec<Ident> = vec_new::<Ident>();
-    let mut b: Vec<Ident> = vec_new::<Ident>();
+    let mut a: Vec<Ident> = Vec::<Ident>::new();
+    let mut b: Vec<Ident> = Vec::<Ident>::new();
     ds_binds(flds.len() as u64, &mut a, &mut b);
     if is_tuple {
         sh.tn.push(nm);
         sh.tn_a.push(a);
         sh.tn_b.push(b);
     } else {
-        let mut fs: Vec<Ident> = vec_new::<Ident>();
+        let mut fs: Vec<Ident> = Vec::<Ident>::new();
         let mut j: usize = 0;
         while j < flds.len() {
             fs.push(ds_ident(view.ast_field_name(flds[j])));

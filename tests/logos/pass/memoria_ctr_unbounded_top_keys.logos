@@ -19,6 +19,7 @@ use logos.lang.result;
 use logos.lang.option;
 use logos.std.io;
 use logos.std.fmt;
+use logos.mem.bt.check;               // CheckMode — the family check (ADR 0042 E6)
 
 container Top { kind ordered_map; entry { key: u64, val: str } value unbounded; measure max(key); }
 
@@ -36,7 +37,7 @@ fn key(j: u64) -> u64 { return TOP - j * 10u64; }
 fn vb(j: u64, i: u64) -> u8 { return ((j * 131u64 + i * 7u64) % 251u64) as u8; }
 fn vlen(j: u64) -> u64 { return 1u64 + (j * 7919u64) % 9000u64; }
 fn val(j: u64) -> Vec<u8> {
-    let mut v: Vec<u8> = vec_new::<u8>();
+    let mut v: Vec<u8> = Vec::<u8>::new();
     let mut i: u64 = 0u64;
     while i < vlen(j) { v.push(vb(j, i)); i = i + 1u64; }
     return v;
@@ -51,14 +52,14 @@ fn val_ok(b: &Vec<u8>, j: u64) -> bool {
 fn run_all() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut m = create_ctr::<typeof(Top)>(&snap, 1u64);
+    let mut m = create_ctr::<typeof(Top)>(&snap, 1u64).unwrap();
     let mut s: u64 = 0u64;
     while s < 200u64 {
         let j: u64 = (s * 37u64) % 200u64;
-        m.insert(key(j), val(j).as_slice());
+        m.insert(key(j), val(j).as_slice()).unwrap();
         s = s + 1u64;
     }
-    if !m.check() { return 1i32; }
+    if !m.check(CheckMode::Full).is_clean() { return 1i32; }
     if m.len() != 200u64 { return 2i32; }
     if m.level() < 1u32 { return 3i32; }
     let ks = top_keys(&m).unwrap();
@@ -68,9 +69,9 @@ fn run_all() -> i32 {
         if ks.get(i) != key(199u64 - (i as u64)) { return 5i32; }
         i = i + 1;
     }
-    let mut out: Vec<u8> = vec_new::<u8>();
+    let mut out: Vec<u8> = Vec::<u8>::new();
     if !m.get(TOP, &mut out) || !val_ok(&out, 0u64) { return 6i32; }
-    out = vec_new::<u8>();
+    out = Vec::<u8>::new();
     if !m.get(key(31u64), &mut out) || !val_ok(&out, 31u64) { return 7i32; }
     if m.contains_key(TOP - 5u64) || !m.contains_key(key(199u64)) { return 8i32; }
     let mut nhi: usize = 0;
@@ -81,11 +82,11 @@ fn run_all() -> i32 {
     while i < hi.len() { let h = hi.get(i); if !val_ok(&h.to_vec(), 9u64 - (i as u64)) { return 10i32; } i = i + 1; }
     nhi = hi.len();
     }
-    if !m.remove(TOP) || m.remove(TOP) { return 11i32; }
-    if !m.check() || m.len() != 199u64 { return 12i32; }
+    if !m.remove(TOP).unwrap() || m.remove(TOP).unwrap() { return 11i32; }
+    if !m.check(CheckMode::Full).is_clean() || m.len() != 199u64 { return 12i32; }
     if top_keys(&m).unwrap().get(198) != key(1u64) { return 13i32; }
-    m.insert(TOP, val(0u64).as_slice());
-    if !m.check() || !m.contains_key(TOP) { return 14i32; }
+    m.insert(TOP, val(0u64).as_slice()).unwrap();
+    if !m.check(CheckMode::Full).is_clean() || !m.contains_key(TOP) { return 14i32; }
     println_string(&format!("top: keys {} from {} after {}", ks.len(), nhi, m.len()));
     return 0i32;
 }

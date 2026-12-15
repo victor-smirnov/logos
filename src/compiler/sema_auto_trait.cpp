@@ -13,7 +13,8 @@
 //   Array/Slice:    element type must satisfy.
 //   Tuple:          every element must satisfy.
 //   TypeVar:        satisfied iff bounds contain the trait name.
-//   Other (TraitObject, Closure, ...): conservative false.
+//   TraitObject / UnsizedDyn: trait_object_auto (the `+ Send` / `+ Sync` bits).
+//   Other (Closure, ...): conservative false.
 
 #include "sema_impl.hpp"
 
@@ -27,6 +28,17 @@ using Kind = LogosType::Kind;
 // stdlib, to a root id the same call produces for the bound's spelling), so a
 // user's own `auto trait Send` gets the structural rule and none of the
 // reference/pointer rules written for the marker.
+void SemaChecker::check_deferred_opaque_auto_() {
+    auto pending = std::move(deferred_opaque_auto_);
+    deferred_opaque_auto_.clear();
+    for (auto& d : pending) {
+        StrSet visited;
+        TypeRef h = reveal_opaque_(d.opaque);
+        if (!h || is_auto_trait_satisfied(h, d.trait, visited)) continue;
+        result_.diags.push_back(std::move(d.diag));
+    }
+}
+
 bool SemaChecker::is_auto_trait_satisfied(
     TypeRef tv,
     std::string_view trait_name,
@@ -96,6 +108,9 @@ bool SemaChecker::is_auto_trait_satisfied(
         return 1;
     };
 
+    if (auto o = trait_object_auto(tv, auto_trait_id == kSend ? "Send" : auto_trait_id == kSync ? "Sync"
+                                       : auto_trait_id == kUnpin ? "Unpin" : auto_trait_id == kFst ? "Fst" : ""))
+        return *o;
     switch (tv.kind()) {
     // ── Scalars and fn-ptr: always Send + Sync ─────────────────────────────
     case Kind::Void:
@@ -161,6 +176,17 @@ bool SemaChecker::is_auto_trait_satisfied(
                 DefId bid = b.trait_def ? b.trait_def : impl_trait_id(b.trait_name);
                 if (bid == auto_trait_id) return true;
             }
+        }
+        // ADR 0041 D3: an opaque type's auto traits are its hidden type's (Rust leaks them).
+        if (is_opaque_(tv)) {
+            if (TypeRef h = reveal_opaque_(tv)) return is_auto_trait_satisfied(h, trait_name, visited);
+            if (!bounds_probe_)
+                deferred_opaque_auto_.push_back({tv, std::string(trait_name),
+                    Diag{Diag::Level::Error, ctx_,
+                         std::format("type '{}' does not satisfy auto trait '{}': its hidden type does not",
+                                     type_display(tv), trait_name),
+                         file_, node_line_, node_col_()}});
+            return true;
         }
         return false;
     }

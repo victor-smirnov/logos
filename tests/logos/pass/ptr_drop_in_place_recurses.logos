@@ -24,7 +24,7 @@ use logos.mem.collections.vec;
 
 struct Inner { pub n: i64, pub v: Vec<i64> }
 impl Drop for Inner { fn drop(self: &mut Inner) { println!("DROP inner n={}", self.n); } }
-fn mki(n: i64) -> Inner { let mut v: Vec<i64> = vec_new::<i64>(); v.push(n); return Inner { n: n, v: v }; }
+fn mki(n: i64) -> Inner { let mut v: Vec<i64> = Vec::<i64>::new(); v.push(n); return Inner { n: n, v: v }; }
 
 // NO `impl Drop` of its own — droppable only through the field.
 struct Outer { pub tag: i64, pub s: Inner }

@@ -24,7 +24,7 @@ pub trait EdgeSource {
 // ── source #1: a chain 1→2→3→4 ──────────────────────────────────────────────
 struct Chain { pub n: i64 }
 fn chain_edges(c: &Chain) -> Vec<(i64, i64)> {
-    let mut v: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
+    let mut v: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
     let mut i: i64 = 1i64;
     while i < c.n { v.push((i, i + 1i64)); i = i + 1i64; }
     return v;
@@ -36,7 +36,7 @@ impl EdgeSource for Chain {
 // ── source #2: a star 0→{1,2,3} ─────────────────────────────────────────────
 struct Star { pub arms: i64 }
 fn star_edges(s: &Star) -> Vec<(i64, i64)> {
-    let mut v: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
+    let mut v: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
     let mut i: i64 = 1i64;
     while i <= s.arms { v.push((0i64, i)); i = i + 1i64; }
     return v;

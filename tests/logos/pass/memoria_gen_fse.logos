@@ -44,10 +44,10 @@ fn run_all() -> i32 {
     // ── (A) u32 → i64 : bulk fill forcing multi-level growth ────────────────
     let mut astore: Arc<MemoryStore> = store_new();
     let mut as0: Rc<dyn Snapshot> = store_fork_rc(&mut astore);
-    let mut ta = create_ctr::<typeof(FseA)>(&as0, 1u64);
+    let mut ta = create_ctr::<typeof(FseA)>(&as0, 1u64).unwrap();
     let na: u32 = 100000u32;
     let mut a: u32 = 0u32;
-    while a < na { ta.insert(a, (a as i64) * 2i64 - 100i64); a = a + 1u32; }
+    while a < na { ta.insert(a, (a as i64) * 2i64 - 100i64).unwrap(); a = a + 1u32; }
     if ta.size() != na as u64 { return 1i32; }
     a = 0u32;
     while a < na {
@@ -57,7 +57,7 @@ fn run_all() -> i32 {
     if ta.get_or(na, -999i64) != -999i64 { return 4i32; }        // absent
     // replace-on-hit, size unchanged
     let bsz: u64 = ta.size();
-    ta.insert(4000u32, 777777i64);
+    ta.insert(4000u32, 777777i64).unwrap();
     if ta.size() != bsz { return 5i32; }
     if ta.get_or(4000u32, -1i64) != 777777i64 { return 6i32; }
 
@@ -65,17 +65,17 @@ fn run_all() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let m: u32 = 3000u32;
     let mut s0: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut c0 = create_ctr::<typeof(FseA)>(&s0, 1u64);
+    let mut c0 = create_ctr::<typeof(FseA)>(&s0, 1u64).unwrap();
     let mut k: u32 = 0u32;
-    while k < m { c0.insert(k, k as i64 + 5i64); k = k + 1u32; }
+    while k < m { c0.insert(k, k as i64 + 5i64).unwrap(); k = k + 1u32; }
     if c0.size() != m as u64 { return 7i32; }
-    s0.commit();
+    s0.commit().unwrap();
     let mut s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut c1 = open_ctr::<typeof(FseA)>(&s1, 1u64);
+    let mut c1 = open_ctr::<typeof(FseA)>(&s1, 1u64).unwrap();
     k = m;
-    while k < 2u32 * m { c1.insert(k, k as i64 + 5i64); k = k + 1u32; }
-    s1.commit();
-    let c0b = open_ctr::<typeof(FseA)>(&s0, 1u64);
+    while k < 2u32 * m { c1.insert(k, k as i64 + 5i64).unwrap(); k = k + 1u32; }
+    s1.commit().unwrap();
+    let c0b = open_ctr::<typeof(FseA)>(&s0, 1u64).unwrap();
     if c0b.size() != m as u64 { return 8i32; }                    // frozen A
     if c1.size() != 2u64 * m as u64 { return 9i32; }
     if c0b.get_or(m, -42i64) != -42i64 { return 10i32; }         // s1's key absent in s0
@@ -84,11 +84,11 @@ fn run_all() -> i32 {
     // ── (B) i32 → u32 : SIGNED keys spanning negative → positive ────────────
     let mut bstore: Arc<MemoryStore> = store_new();
     let mut bs0: Rc<dyn Snapshot> = store_fork_rc(&mut bstore);
-    let mut tb = create_ctr::<typeof(FseB)>(&bs0, 1u64);
+    let mut tb = create_ctr::<typeof(FseB)>(&bs0, 1u64).unwrap();
     let lo: i32 = -4000i32;
     let hi: i32 = 4000i32;
     let mut ib: i32 = lo;
-    while ib < hi { tb.insert(ib, (ib + 100000i32) as u32); ib = ib + 1i32; }
+    while ib < hi { tb.insert(ib, (ib + 100000i32) as u32).unwrap(); ib = ib + 1i32; }
     if tb.size() != (hi - lo) as u64 { return 12i32; }
     ib = lo;
     while ib < hi {
@@ -101,18 +101,18 @@ fn run_all() -> i32 {
     // ── (C) u16 → u32 : narrow key, fill + CoW roundtrip ────────────────────
     let mut cstore: Arc<MemoryStore> = store_new();
     let mut cs0: Rc<dyn Snapshot> = store_fork_rc(&mut cstore);
-    let mut tc = create_ctr::<typeof(FseC)>(&cs0, 1u64);
+    let mut tc = create_ctr::<typeof(FseC)>(&cs0, 1u64).unwrap();
     let nc: u16 = 6000u16;
     let mut c: u16 = 0u16;
-    while c < nc { tc.insert(c, c as u32 * 3u32); c = c + 1u16; }
+    while c < nc { tc.insert(c, c as u32 * 3u32).unwrap(); c = c + 1u16; }
     if tc.size() != nc as u64 { return 16i32; }
     c = 0u16;
     while c < nc {
         if tc.get_or(c, 0xFFFFu32) != c as u32 * 3u32 { return 17i32; }
         c = c + 1u16;
     }
-    cs0.commit();
-    let cc0b = open_ctr::<typeof(FseC)>(&cs0, 1u64);
+    cs0.commit().unwrap();
+    let cc0b = open_ctr::<typeof(FseC)>(&cs0, 1u64).unwrap();
     if cc0b.get_or(1500u16, 0xFFFFu32) != 1500u32 * 3u32 { return 19i32; }
 
     return 0i32;

@@ -1,0 +1,20 @@
+// An enum's type argument has the variance its definition gives it: invariant
+// behind `&'w mut T` (only the exact region passes, the `&'w` itself still
+// shortens), covariant behind `&'w T`. rustc 1.98.1 --edition 2024: legal,
+// exit 7. Twin: fail/enum_mutref_payload_invariant_fail.
+package enum_type_arg_variance_from_definition_admits;
+enum WrapMut<'w, T> { W(&'w mut T) }
+enum WrapRef<'w, T> { R(&'w T) }
+fn same<'w, 'l>(w: WrapMut<'w, &'l i64>) -> WrapMut<'w, &'l i64> { return w; }
+fn shorter_w<'long: 'short, 'short, 'l>(w: WrapMut<'long, &'l i64>) -> WrapMut<'short, &'l i64> { return w; }
+fn co<'long: 'short, 'short, 'w>(w: WrapRef<'w, &'long i64>) -> WrapRef<'w, &'short i64> { return w; }
+fn main() -> i32 {
+    let a: i64 = 3i64;
+    let b: i64 = 4i64;
+    let mut r: &i64 = &a;
+    let w: WrapMut<&i64> = shorter_w(same(WrapMut::W(&mut r)));
+    let n: i64 = match w { WrapMut::W(x) => { *x = &b; **x } };
+    let rr: &i64 = &a;
+    let c: i64 = match co(WrapRef::R(&rr)) { WrapRef::R(x) => **x };
+    return (n + c) as i32;
+}

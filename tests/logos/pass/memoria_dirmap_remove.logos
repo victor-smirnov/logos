@@ -58,7 +58,7 @@ fn nested(id: u64, fork: bool) -> bool { return id % 3u64 == 0u64 && !(fork && i
 
 // The parent's ids (1..=N) or the fork's (AGAIN, then KEEP+1..=N).
 fn want_ids(fork: bool) -> Vec<u64> {
-    let mut v: Vec<u64> = vec_new::<u64>();
+    let mut v: Vec<u64> = Vec::<u64>::new();
     let mut id: u64 = 1u64;
     if fork { v.push(AGAIN); id = KEEP + 1u64; }
     while id <= N { v.push(id); id = id + 1u64; }
@@ -79,7 +79,7 @@ fn check_ids(s: &Rc<dyn Snapshot>, fork: bool) -> i32 {
         if id != want.get(i) { return 2i32; }
         if m.ctr_top_level(id) == nested(id, fork) { return 3i32; }
         if !nested(id, fork) { top = top + 1; }
-        let h = open_ctr::<typeof(Ledger)>(s, id);
+        let h = open_ctr::<typeof(Ledger)>(s, id).unwrap();
         if h.get_or(id, 0u64) != id * 7u64 { return 4i32; }
         i = i + 1;
     }
@@ -89,7 +89,7 @@ fn check_ids(s: &Rc<dyn Snapshot>, fork: bool) -> i32 {
 }
 
 fn refs_of(p: *mut u8) -> Vec<u64> {
-    let mut out: Vec<u64> = vec_new::<u64>();
+    let mut out: Vec<u64> = Vec::<u64>::new();
     unsafe {
         let cs: u32 = node_child_slot(p);
         if cs != NODE_NO_CHILDREN {
@@ -133,35 +133,35 @@ fn run_all() -> i32 {
         let s1: Rc<dyn Snapshot> = store_fork_rc(&mut st);
         let mut j: u64 = N / 2u64 + 1u64;
         while j <= N {
-            let mut h = create_ctr::<typeof(Ledger)>(&s1, j);
-            h.insert(j, j * 7u64);
+            let mut h = create_ctr::<typeof(Ledger)>(&s1, j).unwrap();
+            h.insert(j, j * 7u64).unwrap();
             j = j + 1u64;
         }
         j = N / 2u64;
         while j >= 1u64 {
-            let mut h = create_ctr::<typeof(Ledger)>(&s1, j);
-            h.insert(j, j * 7u64);
+            let mut h = create_ctr::<typeof(Ledger)>(&s1, j).unwrap();
+            h.insert(j, j * 7u64).unwrap();
             j = j - 1u64;
         }
         let mut id: u64 = 3u64;
-        while id <= N { ms_of(&s1).set_ctr_top_level(id, false); id = id + 3u64; }
+        while id <= N { ms_of(&s1).set_ctr_top_level(id, false).unwrap(); id = id + 3u64; }
         let r1: i32 = check_ids(&s1, false);
         if r1 != 0i32 { return 10i32 + r1; }
         let lv1: u32 = ms_of(&s1).directory_level();
         if lv1 == 0u32 { return 19i32; }
-        s1.commit();
+        s1.commit().unwrap();
         v1_id = s1.snapshot_id();
 
         let s2: Rc<dyn Snapshot> = need(store_fork_from(&mut st, v1_id));
         id = 1u64;
         while id <= KEEP {
-            ms_of(&s2).remove_ctr(id);
+            ms_of(&s2).remove_ctr(id).unwrap();
             if ms_of(&s2).check_dir_count() != 0u64 { return 20i32; }
             id = id + 2u64;
         }
         id = KEEP;
         while id >= 2u64 {
-            ms_of(&s2).remove_ctr(id);
+            ms_of(&s2).remove_ctr(id).unwrap();
             if ms_of(&s2).check_dir_count() != 0u64 { return 21i32; }
             id = id - 2u64;
         }
@@ -169,12 +169,12 @@ fn run_all() -> i32 {
         if lv2 != 0u32 { return 22i32; }
         if ms_of(&s2).has_ctr(AGAIN) { return 23i32; }
         {
-            let mut h = create_ctr::<typeof(Ledger)>(&s2, AGAIN);
-            h.insert(AGAIN, AGAIN * 7u64);
+            let mut h = create_ctr::<typeof(Ledger)>(&s2, AGAIN).unwrap();
+            h.insert(AGAIN, AGAIN * 7u64).unwrap();
         }
         let r2: i32 = check_ids(&s2, true);
         if r2 != 0i32 { return 30i32 + r2; }
-        s2.commit();
+        s2.commit().unwrap();
         v2_id = s2.snapshot_id();
         let r3: i32 = check_ids(&s1, false);
         if r3 != 0i32 { return 40i32 + r3; }

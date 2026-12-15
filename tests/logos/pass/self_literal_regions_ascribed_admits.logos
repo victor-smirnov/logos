@@ -1,0 +1,28 @@
+// A literal spelled `Self` (and a `let` of the impl's self type) IS the impl
+// self type, its header regions included: each use below meets them, the
+// covariant `Self::B` as `E<'s>` through `&'s self`. rustc 1.98.1 --edition 2024:
+// legal, exit 12. Twins: the bc_0913a/b selfregion refusals, bc_selfregion_*.
+package self_literal_regions_ascribed_admits;
+enum E<'s> { A(&'s i64), B }
+struct St<'s> { r: &'s i64 }
+impl<'q> E<'q> {
+    fn mk(x: &'q i64) -> E<'q> { return Self::A(x); }
+    fn unit() -> E<'q> { return Self::B; }
+    fn copy_out(&self) -> E<'q> {
+        match self { E::A(r) => { return Self::A(*r); } E::B => { return Self::B; } }
+    }
+    fn short<'s>(&'s self) -> E<'s> { return Self::B; }
+    fn val(&self) -> i64 { match self { E::A(r) => { return **r; } E::B => { return 0i64; } } }
+}
+impl<'q> St<'q> {
+    fn mk(r: &'q i64) -> Self { let s = Self { r: r }; return s; }
+    fn re(&self) -> St<'q> { let t: Self = St { r: self.r }; return t; }
+}
+fn main() -> i32 {
+    let v: i64 = 4i64;
+    let e: E = E::mk(&v);
+    let c: E = e.copy_out();
+    let s: St = St::mk(&v).re();
+    let n: i64 = e.val() + c.val() + E::unit().val() + e.short().val() + *s.r;
+    return n as i32;
+}

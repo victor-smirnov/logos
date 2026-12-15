@@ -200,7 +200,7 @@ fn test_fmt_default() {
 // Result inspection uses `match` not `r.is_ok()` (CP-cm-17 — by-value
 // self would consume the Result, double-freeing the Vec payload).
 fn ok_three() -> Vec<Result<i32, i32>> {
-    let mut v: Vec<Result<i32, i32>> = vec_new::<Result<i32, i32>>();
+    let mut v: Vec<Result<i32, i32>> = Vec::<Result<i32, i32>>::new();
     v.push(Result::Ok(10i32));
     v.push(Result::Ok(20i32));
     v.push(Result::Ok(30i32));
@@ -209,7 +209,7 @@ fn ok_three() -> Vec<Result<i32, i32>> {
 
 fn maybe_three() -> Vec<Result<i32, i32>> {
     // 3rd entry is Err(2) — short-circuit before any later Ok.
-    let mut v: Vec<Result<i32, i32>> = vec_new::<Result<i32, i32>>();
+    let mut v: Vec<Result<i32, i32>> = Vec::<Result<i32, i32>>::new();
     v.push(Result::Ok(0i32));
     v.push(Result::Ok(1i32));
     v.push(Result::Err(2i32));

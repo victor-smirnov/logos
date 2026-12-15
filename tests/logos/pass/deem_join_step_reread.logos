@@ -85,7 +85,7 @@ pub deem q_selfstep(xs: &[Bound], d: &Dup) {
 
 fn main() -> i32 {
     let d: Dup = Dup { n: 5i64 };
-    let mut xs: Vec<Bound> = vec_new::<Bound>();
+    let mut xs: Vec<Bound> = Vec::<Bound>::new();
     xs.push(Bound { k: 1i64 });
     xs.push(Bound { k: 2i64 });
     xs.push(Bound { k: 1i64 });     // asks for key 1 a SECOND time
@@ -107,7 +107,7 @@ fn main() -> i32 {
     unsafe { if PULLED != 5i64 { return 10i32; } }
 
     // ── The same rel named by TWO steps ─────────────────────────────────────
-    let mut ys: Vec<Bound> = vec_new::<Bound>();
+    let mut ys: Vec<Bound> = Vec::<Bound>::new();
     ys.push(Bound { k: 1i64 });
     unsafe { PULLED = 0i64; }
     let r2: Vec<(i64, i64)> = match q_selfstep(ys.as_slice(), &d)

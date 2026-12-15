@@ -76,71 +76,71 @@ fn run_all() -> i32 {
     let ms: &MemorySnapshot = ms_of(&s);
 
     // a bounded map: one key
-    let mut a = create_ctr::<typeof(Ledger)>(&s, 1u64);
-    a.insert(7u64, 70u64);
-    ctr_meta_set(ms, 1u64, doc_ptr(&small));
-    if !a.remove(7u64) || a.size() != 0u64 { return 10i32; }
+    let mut a = create_ctr::<typeof(Ledger)>(&s, 1u64).unwrap();
+    a.insert(7u64, 70u64).unwrap();
+    ctr_meta_set(ms, 1u64, doc_ptr(&small)).unwrap();
+    if !a.remove(7u64).unwrap() || a.size() != 0u64 { return 10i32; }
     if cols(ms, 1u64) != 5i64 { return 11i32; }
     // a deep tree, emptied
     let mut i: u64 = 0u64;
-    while i < 3000u64 { a.insert(i * 3u64, i); i = i + 1u64; }
+    while i < 3000u64 { a.insert(i * 3u64, i).unwrap(); i = i + 1u64; }
     if cols(ms, 1u64) != 5i64 { return 12i32; }
     i = 0u64;
-    while i < 3000u64 { if !a.remove(((i * 7u64) % 3000u64) * 3u64) { return 13i32; } i = i + 1u64; }
+    while i < 3000u64 { if !a.remove(((i * 7u64) % 3000u64) * 3u64).unwrap() { return 13i32; } i = i + 1u64; }
     if a.size() != 0u64 || cols(ms, 1u64) != 5i64 { return 14i32; }
     // clear()
     i = 0u64;
-    while i < 3000u64 { a.insert(i, i); i = i + 1u64; }
-    a.clear();
+    while i < 3000u64 { a.insert(i, i).unwrap(); i = i + 1u64; }
+    a.clear().unwrap();
     if a.size() != 0u64 || cols(ms, 1u64) != 5i64 { return 15i32; }
-    a.insert(1u64, 1u64);
+    a.insert(1u64, 1u64).unwrap();
     if a.size() != 1u64 || cols(ms, 1u64) != 5i64 { return 16i32; }
 
     // a vector
-    let mut v = create_ctr::<typeof(Vled)>(&s, 2u64);
-    v.append(5u64);
-    ctr_meta_set(ms, 2u64, doc_ptr(&small));
-    v.remove_at(0u64);
+    let mut v = create_ctr::<typeof(Vled)>(&s, 2u64).unwrap();
+    v.append(5u64).unwrap();
+    ctr_meta_set(ms, 2u64, doc_ptr(&small)).unwrap();
+    v.remove_at(0u64).unwrap();
     if v.size() != 0u64 || cols(ms, 2u64) != 5i64 { return 20i32; }
     i = 0u64;
-    while i < 5000u64 { v.append(i); i = i + 1u64; }
+    while i < 5000u64 { v.append(i).unwrap(); i = i + 1u64; }
     i = 0u64;
-    while i < 5000u64 { v.remove_at(v.size() / 2u64); i = i + 1u64; }
+    while i < 5000u64 { v.remove_at(v.size() / 2u64).unwrap(); i = i + 1u64; }
     if v.size() != 0u64 || cols(ms, 2u64) != 5i64 { return 21i32; }
 
     // an unbounded map
-    let mut b = create_ctr::<typeof(Blobs)>(&s, 3u64);
+    let mut b = create_ctr::<typeof(Blobs)>(&s, 3u64).unwrap();
     let mut payload: Vec<u8> = Vec::new();
     while payload.len() < 9000 { payload.push(((payload.len() * 13) % 251) as u8); }
-    b.insert(4u64, payload.as_slice());
-    ctr_meta_set(ms, 3u64, doc_ptr(&small));
-    if !b.remove(4u64) || b.len() != 0u64 || cols(ms, 3u64) != 5i64 { return 30i32; }
+    b.insert(4u64, payload.as_slice()).unwrap();
+    ctr_meta_set(ms, 3u64, doc_ptr(&small)).unwrap();
+    if !b.remove(4u64).unwrap() || b.len() != 0u64 || cols(ms, 3u64) != 5i64 { return 30i32; }
 
     // a spilled document
-    let mut c = create_ctr::<typeof(Ledger)>(&s, 4u64);
+    let mut c = create_ctr::<typeof(Ledger)>(&s, 4u64).unwrap();
     i = 0u64;
-    while i < 400u64 { c.insert(i, i); i = i + 1u64; }
-    ctr_meta_set(ms, 4u64, doc_ptr(&big));
+    while i < 400u64 { c.insert(i, i).unwrap(); i = i + 1u64; }
+    ctr_meta_set(ms, 4u64, doc_ptr(&big)).unwrap();
     if ctr_meta_get(ms, 4u64).mode() == 1u32 { return 40i32; }
     let ids: usize = ms.all_container_ids().len();
     i = 0u64;
-    while i < 400u64 { if !c.remove(i) { return 41i32; } i = i + 1u64; }
+    while i < 400u64 { if !c.remove(i).unwrap() { return 41i32; } i = i + 1u64; }
     if cols(ms, 4u64) != 600i64 || ctr_meta_get(ms, 4u64).mode() == 1u32 { return 42i32; }
     if ms.all_container_ids().len() != ids { return 43i32; }
 
     // a fork empties; the parent keeps its entries; both keep their documents
-    a.insert(2u64, 2u64);
-    v.append(9u64);
-    s.commit();
+    a.insert(2u64, 2u64).unwrap();
+    v.append(9u64).unwrap();
+    s.commit().unwrap();
     let v1: u64 = s.snapshot_id();
     {
         let f: Rc<dyn Snapshot> = need(store_fork_from(&mut st, v1));
         let fm: &MemorySnapshot = ms_of(&f);
-        let mut fa = open_ctr::<typeof(Ledger)>(&f, 1u64);
-        let mut fv = open_ctr::<typeof(Vled)>(&f, 2u64);
-        if !fa.remove(1u64) || !fa.remove(2u64) || fa.size() != 0u64 { return 50i32; }
-        fa.clear();
-        fv.remove_at(0u64);
+        let mut fa = open_ctr::<typeof(Ledger)>(&f, 1u64).unwrap();
+        let mut fv = open_ctr::<typeof(Vled)>(&f, 2u64).unwrap();
+        if !fa.remove(1u64).unwrap() || !fa.remove(2u64).unwrap() || fa.size() != 0u64 { return 50i32; }
+        fa.clear().unwrap();
+        fv.remove_at(0u64).unwrap();
         if fv.size() != 0u64 { return 51i32; }
         if cols(fm, 1u64) != 5i64 || cols(fm, 2u64) != 5i64 { return 52i32; }
     }

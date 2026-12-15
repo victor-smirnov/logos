@@ -1,1 +1,1 @@
-aggregate slot `[]`: expected &dyn Shape, got Box<Sq>
+aggregate slot `[]`: expected Box<dyn Shape>, got Box<Sq>

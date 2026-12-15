@@ -18,7 +18,7 @@ use logos.mem.collections.vec;
 use logos.std.fmt;
 
 fn digest(s: &Rc<dyn Snapshot>, id: u64) -> u64 {
-    let h = open_ctr::<typeof(Multimap::<u64, u64>)>(s, id);
+    let h = open_ctr::<typeof(Multimap::<u64, u64>)>(s, id).unwrap();
     let mut d: u64 = 0u64;
     let mut k: u64 = 0u64;
     while k < 6000u64 {
@@ -44,30 +44,30 @@ fn main() -> i32 {
     let s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     let mut id: u64 = 1u64;
     while id <= 4u64 {
-        let h = create_ctr::<typeof(Multimap::<u64, u64>)>(&s1, id);
+        let h = create_ctr::<typeof(Multimap::<u64, u64>)>(&s1, id).unwrap();
         let mut k: u64 = 0u64;
-        while k < 4000u64 { let v: Vec<u64> = three(k); h.insert(k, &v); k = k + 2u64; }
+        while k < 4000u64 { let v: Vec<u64> = three(k); h.insert(k, &v).unwrap(); k = k + 2u64; }
         id = id + 1u64;
     }
-    s1.commit();
+    s1.commit().unwrap();
     let before: u64 = digest(&s1, 1u64);
     let mut w: u64 = 0u64;
     while w < 4u64 {
         let s2: Rc<dyn Snapshot> = store_fork_rc(&mut store);
         {
-            let mut h2 = open_ctr::<typeof(Multimap::<u64, u64>)>(&s2, w + 1u64);
-            if w == 0u64 { let v: Vec<u64> = three(1001u64); h2.insert(1001u64, &v); }
-            if w == 1u64 { h2.remove(2000u64); }
+            let mut h2 = open_ctr::<typeof(Multimap::<u64, u64>)>(&s2, w + 1u64).unwrap();
+            if w == 0u64 { let v: Vec<u64> = three(1001u64); h2.insert(1001u64, &v).unwrap(); }
+            if w == 1u64 { h2.remove(2000u64).unwrap(); }
             if w == 2u64 {
                 let mut buf = h2.make_buffer();
                 let mut k: u64 = 5000u64;
                 while k < 5100u64 { let v: Vec<u64> = three(k); buf.push(k, &v); k = k + 1u64; }
-                h2.insert_batch(&buf);
+                h2.insert_batch(&buf).unwrap();
             }
-            if w == 3u64 { let v: Vec<u64> = three(7u64); h2.insert(2000u64, &v); }
+            if w == 3u64 { let v: Vec<u64> = three(7u64); h2.insert(2000u64, &v).unwrap(); }
         }
         println!("{} fork {} committed {}", w, digest(&s2, w + 1u64) != before, digest(&s1, w + 1u64) == before);
-        s2.commit();
+        s2.commit().unwrap();
         w = w + 1u64;
     }
     return 0i32;

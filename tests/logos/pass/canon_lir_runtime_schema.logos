@@ -1,0 +1,61 @@
+// canon_lir_runtime_schema — ADR 0048 R3: where LIR meets the bytes. For each
+// BTFL family shape, the leaf schema Canon's LIR states (lir_kernel_spec) is
+// printed beside the schema read back off a live leaf of a tree created the
+// way the generated family creates it (btfl_leaf_spec). The expected text was
+// written from btfl_leaf_schema before the run: stream 0 is FSE (ordered) or
+// VLE as the key code says, the value stream VLE for a map and FSE for the
+// u64 multimap, then the SSRLE structure stream over the two.
+package test;
+
+use logos.lcm.canon.spec;
+use logos.lcm.canon.canon;
+use logos.lcm.canon.mir;
+use logos.lcm.canon.lir;
+use logos.lang.writ.container;
+use logos.mem.bt.btfl;
+use logos.mem.bt.node;
+use logos.mem.bt.memstore;
+use logos.mem.collections.vec;
+use logos.mem.pkd.pdtbuf;
+use logos.mem.string;
+use logos.std.io;
+
+fn check(snap: &mut MemorySnapshot, name: &str, spec: &str, codec: &str) {
+    let verd: Writ = canon_verdicts(&container_facts(name, spec));
+    let lir: Writ = lir_of(&mir_of(name, spec, codec, &verd), "volume", true, 4096i64, 2048i64);
+    let want: String = lir_kernel_spec(&lir, "leaf");
+    let kc: &str = lir_family_s(&lir, LK_KEY_CODE);
+    let mut t: Btfl<2, CowProfile> = if codec.len() == 0 {
+        btfl_create::<2, CowProfile>(snap, 4096u32, 2048u32)
+    } else {
+        let mut codes: Vec<u64> = Vec::<u64>::new();
+        codes.push(BTFL_KIND_VLE);
+        let k: u64 = if str_eq(kc, KEY_CODE_VLE) { BTFL_KIND_VLE }
+                     else if str_eq(kc, KEY_CODE_SUM64) { BTFL_KIND_SUM64 } else { BTFL_KIND_FSE64 };
+        btfl_create_keyed::<2, CowProfile>(snap, 4096u32, 2048u32, k, &codes)
+    };
+    let key: BtflKey = if str_eq(kc, KEY_CODE_VLE) { btfl_key_bytes("k".as_bytes()) } else { btfl_key_u64(7u64) };
+    let none: Vec<u64> = Vec::<u64>::new();
+    let mut lens: Vec<u64> = Vec::<u64>::new();
+    lens.push(0u64);
+    let _ok: bool = btfl_insert_entry_k::<2, CowProfile>(snap, &mut t, &key, &none, &lens, &pdt_vals_new());
+    let got: String = btfl_leaf_spec::<2>(t.root);
+    let mut m: String = String::new();
+    m.push_str(name);
+    m.push_str(": lir ");
+    m.push_str(want.as_str());
+    m.push_str(" leaf ");
+    m.push_str(got.as_str());
+    m.push_str(if str_eq(want.as_str(), got.as_str()) { " agree" } else { " DIFFER" });
+    println_string(&m);
+    btfl_drop::<2, CowProfile>(snap, &t);
+}
+
+fn main() -> i32 {
+    let mut snap: MemorySnapshot = MemorySnapshot::with_id(93u64);
+    check(&mut snap, "Top", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:u64:0,val:str:0|measures=max(key)|pkg=p|value=unbounded", "OrdU64");
+    check(&mut snap, "Offsets", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:u64:0,val:str:0|measures=sum(key)|pkg=p|value=unbounded", "OrdU64");
+    check(&mut snap, "Rows", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:str:0,val:str:0|measures=max(key)|pkg=p|value=unbounded", "OrdRow");
+    check(&mut snap, "Tags", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=multimap|entry=keys.key:u64:0,values.val:u64:0|measures=keys.max(key),values.count|pkg=p|streams=keys,values|ops=keys.seek(max(key)),keys.insert,values.select(count)", "");
+    return 0i32;
+}

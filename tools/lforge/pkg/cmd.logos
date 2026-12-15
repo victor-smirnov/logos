@@ -27,7 +27,7 @@ use lforge.external_build;
 // treats that as a soft pass.
 pub fn get_logosc_version(logosc: &String) -> String {
     unsafe {
-        let mut argv: Vec<String> = vec_new::<String>();
+        let mut argv: Vec<String> = Vec::<String>::new();
     push_string_arg(&mut argv, logosc);
     push_arg(&mut argv, "--version");
     let res: (i32, String) = run_child_capture_stdout(&argv);
@@ -127,11 +127,11 @@ pub fn cmd_build_selected(m: &Manifest, profile: &str, selected_idx: i64, use_lo
     // lockfile gives us a fast-path: tags pinned in lforge.lock skip
     // ls-remote, and the freshly resolved entries are written back at
     // the end of the build.
-    let mut lock_in: Vec<LockEntry> = vec_new::<LockEntry>();
+    let mut lock_in: Vec<LockEntry> = Vec::<LockEntry>::new();
     if use_lock { lock_in = read_lockfile_or_empty("./lforge.lock"); }
-    let mut lock_out: Vec<LockEntry> = vec_new::<LockEntry>();
-    let mut visited: Vec<String> = vec_new::<String>();
-    let mut winners: Vec<GitWinner> = vec_new::<GitWinner>();
+    let mut lock_out: Vec<LockEntry> = Vec::<LockEntry>::new();
+    let mut visited: Vec<String> = Vec::<String>::new();
+    let mut winners: Vec<GitWinner> = Vec::<GitWinner>::new();
     let externals: Vec<ExternalLib> = match build_all_externals(
         &m.deps, profile, &logosc,
         &lock_in,
@@ -300,7 +300,7 @@ pub fn cmd_run_named(m: &Manifest, profile: &str,
     if rc != 0 { return rc; }
 
     let bp: String = bin_path(profile, bin_nm.as_str());
-    let mut argv: Vec<String> = vec_new::<String>();
+    let mut argv: Vec<String> = Vec::<String>::new();
     push_string_arg(&mut argv, &bp);
     let an: usize = run_args.length();
     let mut i: usize = 0;
@@ -332,7 +332,7 @@ pub fn cmd_clean() -> i32 {
 
 fn install_one(src: &String, dst: &String, mode: &str) -> i32 {
     unsafe {
-        let mut argv: Vec<String> = vec_new::<String>();
+        let mut argv: Vec<String> = Vec::<String>::new();
     push_arg(&mut argv, "install");
     push_arg(&mut argv, "-D");
     push_arg(&mut argv, "-m");
@@ -426,7 +426,7 @@ pub fn cmd_install(m: &Manifest, profile: &str) -> i32 {
 pub fn test_compile_argv(test_logos: &String, test_name: &String,
                          targets: &Vec<Target>, profile: &str,
                          logosc: &String) -> Vec<String> {
-    let mut argv: Vec<String> = vec_new::<String>();
+    let mut argv: Vec<String> = Vec::<String>::new();
     let obj_path: String = test_obj_path(test_name, profile);
     push_string_arg(&mut argv, logosc);
     push_string_arg(&mut argv, test_logos);
@@ -445,7 +445,7 @@ pub fn test_compile_argv(test_logos: &String, test_name: &String,
         let ga: String = make_absolute(gd.as_str());
         argv.push(ga);
     }
-    let mut all_lib_archs: Vec<String> = vec_new::<String>();
+    let mut all_lib_archs: Vec<String> = Vec::<String>::new();
     collect_lib_archives(targets, profile, &mut all_lib_archs);
     let lan: usize = all_lib_archs.length();
     let mut li: usize = 0;
@@ -494,7 +494,7 @@ fn collect_lib_archives(targets: &Vec<Target>, profile: &str, out: &mut Vec<Stri
 /// decides whether its binary is stale (the stale-link trap: a fresh source
 /// with an old archive must still relink).
 pub fn test_link_inputs(targets: &Vec<Target>, profile: &str, lib_dir: &String) -> Vec<String> {
-    let mut out: Vec<String> = vec_new::<String>();
+    let mut out: Vec<String> = Vec::<String>::new();
     collect_lib_archives(targets, profile, &mut out);
     let lv: &str = lib_dir.as_str();
     let names: [&str; 7] = ["liblogos-std.a", "liblogos-lcm.a", "liblogos-mem.a",
@@ -539,7 +539,7 @@ fn build_test_bin(test_logos: &String,
 
     // Tests link against every lib target in the project (mimics
     // ctest pattern: tests are top-level consumers of the libs).
-    let mut all_lib_archs: Vec<String> = vec_new::<String>();
+    let mut all_lib_archs: Vec<String> = Vec::<String>::new();
     let nt: usize = targets.length();
     let mut ti: usize = 0;
     while ti < nt {
@@ -556,7 +556,7 @@ fn build_test_bin(test_logos: &String,
     }
 
     // logosc <test_logos> -o <obj> [-l <lib>]...
-    let mut argv: Vec<String> = vec_new::<String>();
+    let mut argv: Vec<String> = Vec::<String>::new();
     push_string_arg(&mut argv, logosc);
     push_string_arg(&mut argv, test_logos);
     push_arg(&mut argv, "-o");
@@ -597,7 +597,7 @@ pub fn test_link_argv(test_name: &String, targets: &Vec<Target>, profile: &str,
                       lib_dir: &String) -> Vec<String> {
     let obj_path: String = test_obj_path(test_name, profile);
     let bin_p: String = test_bin_path(test_name, profile);
-    let mut all_lib_archs: Vec<String> = vec_new::<String>();
+    let mut all_lib_archs: Vec<String> = Vec::<String>::new();
     collect_lib_archives(targets, profile, &mut all_lib_archs);
     let lan: usize = all_lib_archs.length();
     // ALL FOUR stdlib layers (std+lcm+mem+lang) inside one ld group: a test
@@ -608,7 +608,7 @@ pub fn test_link_argv(test_name: &String, targets: &Vec<Target>, profile: &str,
     // a mono instance carried only by a higher layer's archive (layer
     // dedup, e.g. Vec$G1$u64__clear living in liblogos-lcm.a) is
     // body-skipped at compile and resolves only if that layer is linked.
-    let mut largv: Vec<String> = vec_new::<String>();
+    let mut largv: Vec<String> = Vec::<String>::new();
     push_arg(&mut largv, "cc");
     push_arg(&mut largv, "-Wl,--gc-sections");
     push_string_arg(&mut largv, &obj_path);
@@ -688,7 +688,7 @@ pub fn cmd_test(m: &Manifest, profile: &str) -> i32 {
     let lib_dir: String = resolve_logos_lib_dir();
     // External deps are not threaded through cmd_test yet — that lands when
     // tests need to import from external libs (B3+).
-    let no_externals: Vec<ExternalLib> = vec_new::<ExternalLib>();
+    let no_externals: Vec<ExternalLib> = Vec::<ExternalLib>::new();
     let order: Vec<usize> = match topo_order(&m.targets, &no_externals) {
         Result::Err(e) => {
             print_str(2, "lforge: ");
@@ -724,8 +724,8 @@ pub fn cmd_test(m: &Manifest, profile: &str) -> i32 {
         return 0;
     }
 
-    let mut names: Vec<String> = vec_new::<String>();   // stem per test
-    let mut paths: Vec<String> = vec_new::<String>();   // source per test
+    let mut names: Vec<String> = Vec::<String>::new();   // stem per test
+    let mut paths: Vec<String> = Vec::<String>::new();   // source per test
     {
         let entries: Vec<DirEntry> = walk_dir("tests");
         let en: usize = entries.length();
@@ -779,7 +779,7 @@ pub fn cmd_test(m: &Manifest, profile: &str) -> i32 {
     let archives_mt: i64 = newest_mtime(&link_inputs);
     let slots: i64 = job_slots(8 as i64);
 
-    let mut stale: Vec<usize> = vec_new::<usize>();
+    let mut stale: Vec<usize> = Vec::<usize>::new();
     {
         let mut i: usize = 0;
         while i < nts {
@@ -809,9 +809,9 @@ pub fn cmd_test(m: &Manifest, profile: &str) -> i32 {
         println_string(1, &msg);
     }
 
-    let mut broken: Vec<usize> = vec_new::<usize>();
+    let mut broken: Vec<usize> = Vec::<usize>::new();
     if n_stale > 0 {
-        let mut cjobs: Vec<Vec<String>> = vec_new::<Vec<String>>();
+        let mut cjobs: Vec<Vec<String>> = Vec::<Vec<String>>::new();
         {
             let mut i: usize = 0;
             while i < n_stale {
@@ -824,8 +824,8 @@ pub fn cmd_test(m: &Manifest, profile: &str) -> i32 {
         let ccodes: Vec<i32> = run_jobs(&cjobs, slots);
 
         // ── 4. LINK the ones that compiled, in parallel ─────────────────────
-        let mut ljobs: Vec<Vec<String>> = vec_new::<Vec<String>>();
-        let mut linked: Vec<usize> = vec_new::<usize>();
+        let mut ljobs: Vec<Vec<String>> = Vec::<Vec<String>>::new();
+        let mut linked: Vec<usize> = Vec::<usize>::new();
         {
             let mut i: usize = 0;
             while i < n_stale {
@@ -857,8 +857,8 @@ pub fn cmd_test(m: &Manifest, profile: &str) -> i32 {
     // diagnostics still reach the terminal — interleaved with its neighbours',
     // which is why the verdict lines are printed afterwards, in file order,
     // with each test named.
-    let mut runnable: Vec<usize> = vec_new::<usize>();
-    let mut rjobs: Vec<Vec<String>> = vec_new::<Vec<String>>();
+    let mut runnable: Vec<usize> = Vec::<usize>::new();
+    let mut rjobs: Vec<Vec<String>> = Vec::<Vec<String>>::new();
     {
         let mut i: usize = 0;
         while i < nts {
@@ -872,7 +872,7 @@ pub fn cmd_test(m: &Manifest, profile: &str) -> i32 {
             }
             if !is_broken {
                 let bp: String = test_bin_path(names.borrow(i), profile);
-                let mut argv: Vec<String> = vec_new::<String>();
+                let mut argv: Vec<String> = Vec::<String>::new();
                 push_string_arg(&mut argv, &bp);
                 rjobs.push(argv);
                 runnable.push(i);

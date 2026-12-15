@@ -146,8 +146,8 @@ fn pair_uniq(p: &mut Vec<(i64, i64)>, a: i64, b: i64) -> bool {
 // either way — the alternation is the whole mechanism and it cannot be run for
 // one side alone, which is itself the fact this fixture is about.
 fn naive_alt(es: &[E], want_odd: bool) -> Vec<(i64, i64)> {
-    let mut o: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
-    let mut v: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
+    let mut o: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
+    let mut v: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
     let mut grew: bool = true;
     while grew {
         grew = false;
@@ -238,7 +238,7 @@ fn vcnt_of(out: &Vec<(i64, i64)>, key: i64) -> i64 {
 }
 
 fn edge(a: i64, b: i64) -> Vec<E> {
-    let mut v: Vec<E> = vec_new::<E>();
+    let mut v: Vec<E> = Vec::<E>::new();
     v.push(E { a: a, b: b });
     return v;
 }
@@ -329,14 +329,14 @@ fn step(ho: &mut OddqCircuit, he: &mut EvenqCircuit, acc: &mut Vec<E>, d: &Vec<E
 fn main() -> i32 {
     let mut ho: OddqCircuit  = OddqCircuit::new();
     let mut he: EvenqCircuit = EvenqCircuit::new();
-    let mut acc: Vec<E> = vec_new::<E>();
+    let mut acc: Vec<E> = Vec::<E>::new();
 
     // ══ THE SWAP DISCRIMINATOR, BEFORE ANY TABLE ═══════════════════════════
     // (Replaces the handle's `__tot_<m>` field lengths — see the header.)
     // After (1,2) and (2,3) in ONE tick: odd = {(1,2),(2,3)} — two rows, groups
     // 1 and 2 at count 1 — and even = {(1,3)} — one row, group 1 at count 1.
     // Swap the members' feeds and these read the other way round.
-    let mut pv: Vec<E> = vec_new::<E>();
+    let mut pv: Vec<E> = Vec::<E>::new();
     pv.push(E { a: 1i64, b: 2i64 });
     pv.push(E { a: 2i64, b: 3i64 });
     let mut hp: OddqCircuit = OddqCircuit::new();
@@ -463,7 +463,7 @@ fn main() -> i32 {
     if cnt_of(v4, 12i64) != -1i64  { return 264i32; }
     // And the INDEPENDENT witness at the deepest prefix, because everything
     // above this line is the hand table.
-    let mut ch: Vec<E> = vec_new::<E>();
+    let mut ch: Vec<E> = Vec::<E>::new();
     let mut cs: i64 = 1i64;
     while cs <= 12i64 { ch.push(E { a: cs, b: cs + 1i64 }); cs = cs + 1i64; }
     if naive_count(ch.as_slice(), true,  1i64) != 6i64 { return 265i32; }

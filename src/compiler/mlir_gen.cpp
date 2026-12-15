@@ -98,6 +98,7 @@ mlir::OwningOpRef<mlir::ModuleOp> MLIRGenImpl::generate(const LProgram& prog) {
     attach_target_data_layout(mod);
 
     prog_   = &prog;
+    link_name_cache_.clear();
     mirror_ = prog.mirror_table.get();
 
     // Coexistence: module-qualify type-keyed symbol names (drop glue, vtables,
@@ -298,15 +299,21 @@ mlir::OwningOpRef<mlir::ModuleOp> MLIRGenImpl::generate(const LProgram& prog) {
     // sharing a bare name with a stdlib symbol (`fn alloc(...)`) must be
     // emitted; the user's `.o` definition wins at link time and the
     // archive's same-named member is left out (lazy archive linking).
-    // Body-skip: a fn whose name is in `prog.binary_symbols`. The
-    // population side (main.cpp) restricts that set to user-explicit
-    // -L / -l archives so the system stdlib does NOT silently shadow a
-    // user-source bare-name fn (`fn alloc`) in projects that don't opt
-    // in to stdlib's pre-baked bodies. Generic instantiations from
+    // Body-skip: a fn whose name is in `prog.binary_symbols`: the archives
+    // of the dependency graph (main.cpp collect_syms; ADR 0046 R2), keyed by
+    // QUALIFIED link name, so a user-source bare-name fn (`fn alloc`) is not
+    // shadowed by a stdlib symbol. Generic instantiations from
     // binary-module templates are NOT in the archive and must be
     // compiled, so we use binary_symbols rather than the
     // from_binary_module flag (mono erases the flag during clone).
-    auto is_binary_skip = [&prog, this](lir_view::FunctionView fn) -> bool {
+    // ADR 0044 D2: an `#[inline]` fn the archive defines, whose body sema lowered here: emitted with its body,
+    // available_externally (LLVM may inline it; a call it keeps goes to the archive's one definition).
+    auto available_externally = [&prog, this](lir_view::FunctionView fn) -> bool {
+        namespace dk = lir_schema::decl_keys;
+        return (fn.fn_hints() & (dk::HintInline | dk::HintAlways)) && (bool)fn.body() &&
+               prog.binary_symbols.has(link_name(fn)) > 0;
+    };
+    auto is_binary_skip = [&prog, this, &available_externally](lir_view::FunctionView fn) -> bool {
         if (fn.is_extern()) return false;
         // SHARDING: a body outside this shard is forward-declared, exactly like
         // a dependency-archive symbol. The selector is a stable hash of the LINK
@@ -321,7 +328,7 @@ mlir::OwningOpRef<mlir::ModuleOp> MLIRGenImpl::generate(const LProgram& prog) {
         }
         if (prog.binary_symbols.empty()) return false;
         // Module system: archive nm carries QUALIFIED link symbols → match on link_name.
-        return prog.binary_symbols.has(link_name(fn)) > 0;
+        return prog.binary_symbols.has(link_name(fn)) > 0 && !available_externally(fn);
     };
 
     // Phase 6 (multi-arena IR) item-level lazy reach analysis.
@@ -557,16 +564,16 @@ mlir::OwningOpRef<mlir::ModuleOp> MLIRGenImpl::generate(const LProgram& prog) {
     // Phase 6: lazy fns unreached by any non-lazy caller are skipped
     // entirely (no forward-decl, no body) — nothing references them, so
     // there's nothing to link against.
-    for (auto& sd : prog.structs)
-        sd.each_method([&](lir_view::FunctionView m) {
-            if (is_lazy_skip(m)) return;
-            forward_declare(mod, m, is_binary_skip(m));
-        });
-
-    for (auto& fn : prog.functions) {
-        if (is_lazy_skip(fn)) continue;
+    auto declare = [&](lir_view::FunctionView fn) {
+        if (is_lazy_skip(fn)) return;
         forward_declare(mod, fn, is_binary_skip(fn));
-    }
+        if (!fn.is_extern() && available_externally(fn))
+            if (auto f = mod.lookupSymbol<mlir::func::FuncOp>(link_name(fn)))
+                f->setAttr("llvm.linkage", mlir::LLVM::LinkageAttr::get(builder_.getContext(),
+                                                                        mlir::LLVM::Linkage::AvailableExternally));
+    };
+    for (auto& sd : prog.structs) sd.each_method(declare);
+    for (auto& fn : prog.functions) declare(fn);
     pt.tick("pass1 forward_declare");
 
     // Pass 1b: emit vtable globals for trait impls (&dyn Trait support).
@@ -773,6 +780,29 @@ mlir::OwningOpRef<mlir::ModuleOp> MLIRGenImpl::generate(const LProgram& prog) {
         }
     }
 
+    // ADR 0044 D1: a call to a `noreturn` function ends its block with `unreachable`, as rustc's does; what the
+    // emitter wrote after it moves to a block nothing branches to.
+    {
+        mlir::SymbolTable syms(mod);
+        llvm::SmallVector<mlir::func::CallOp> ends;
+        mod.walk([&](mlir::func::CallOp c) {
+            auto f = syms.lookup<mlir::func::FuncOp>(c.getCallee());
+            auto pt = f ? f->getAttrOfType<mlir::ArrayAttr>("passthrough") : nullptr;
+            if (!pt || llvm::none_of(pt, [](mlir::Attribute a) {
+                    auto s = mlir::dyn_cast<mlir::StringAttr>(a);
+                    return s && s.getValue() == "noreturn";
+                })) return;
+            auto* next = c->getNextNode();
+            if (!next || !mlir::isa<mlir::LLVM::UnreachableOp>(next)) ends.push_back(c);
+        });
+        for (auto c : ends) {
+            mlir::Block* b = c->getBlock();
+            b->splitBlock(c->getNextNode());
+            mlir::OpBuilder ob = mlir::OpBuilder::atBlockEnd(b);
+            ob.create<mlir::LLVM::UnreachableOp>(c.getLoc());
+        }
+    }
+
     // ── R2 ENFORCED, ONCE ────────────────────────────────────────────────
     // Every `bug*()` call above printed a line marked `internal:` and counted
     // itself. A self-diagnosed malfunction is not a warning: whatever it named
@@ -859,16 +889,10 @@ mlir::OwningOpRef<mlir::ModuleOp> MLIRGenImpl::generate(const LProgram& prog) {
 mlir::Value MLIRGenImpl::get_struct_ptr(const std::string& name) {
     auto it = scope_.find(name);
     if (it == scope_.end()) {
-        // Same suppression as gen_expr_kind's EVarRefView path — stale
-        // VarRefs from mono void-payload specs.
-        // ── #103: UN-GUARDED, and measured. Both `LOGOS_MLIRGEN_DEBUG_UNDEF`
-        // arms in this file fired ZERO times over the 2275-fixture pass
-        // corpus with the var forced on (2026-08-22). Zero firings over ONE
-        // population is not zero firings, so the arm is not deleted — it is
-        // made unconditional, which is what turns 'never observed' into
-        // 'observable'. The next sweep counts it for free.
-        std::fprintf(stderr, "mlir_gen: warning: undefined '%s'"
-                     " — get_struct_ptr found no slot\n", name.c_str());
+        // A caller that needs the slot has nothing to emit into: a malfunction.
+        // (The place probe, gen_lvalue_addr_named, asks scope_ first.)
+        bug_printf("undefined '%s' — get_struct_ptr found no slot (in fn %s, line %u)",
+                   name.c_str(), cur_fn_name_.c_str(), cur_stmt_line_);
         return nullptr;
     }
     // Mutable raw-pointer locals are stored as alloca(ptr) slots.
@@ -1450,14 +1474,10 @@ mlir::Value MLIRGenImpl::gen_struct_lit(lir_view::EStructLitView v) {
 mlir::Value MLIRGenImpl::get_subscript_ptr(const std::string& name) {
     auto it = scope_.find(name);
     if (it == scope_.end()) {
-        // ── #103: UN-GUARDED, and measured. Both `LOGOS_MLIRGEN_DEBUG_UNDEF`
-        // arms in this file fired ZERO times over the 2275-fixture pass
-        // corpus with the var forced on (2026-08-22). Zero firings over ONE
-        // population is not zero firings, so the arm is not deleted — it is
-        // made unconditional, which is what turns 'never observed' into
-        // 'observable'. The next sweep counts it for free.
-        std::fprintf(stderr, "mlir_gen: warning: undefined '%s'"
-                     " — get_subscript_ptr found no slot\n", name.c_str());
+        // A caller that needs the slot has nothing to emit into: a malfunction.
+        // (The place probe, gen_lvalue_addr_named, asks scope_ first.)
+        bug_printf("undefined '%s' — get_subscript_ptr found no slot (in fn %s, line %u)",
+                   name.c_str(), cur_fn_name_.c_str(), cur_stmt_line_);
         return nullptr;
     }
     return it->second;
@@ -1629,6 +1649,13 @@ mlir::Value MLIRGenImpl::gen_arr_lit(lir_view::EArrLitView v, mlir::Type elem_ty
     uint64_t n = v.count();
     auto arr_type = mlir::LLVM::LLVMArrayType::get(elem_type, n);
     auto alloca   = create_entry_alloca(arr_type);
+    // `[(), ()]`: zero-size elements have no value to store; each is evaluated
+    // for its effects and the (zero-size) array is the slot itself.
+    if (logos_elem && TypeRef(logos_elem).kind() == LogosType::Kind::Void) {
+        for (uint64_t i = 0; i < n; ++i)
+            if (auto er = v.elem(i)) (void)gen_expr(er);
+        return alloca;
+    }
     if (gen_arr_fill_fast(v, arr_type, elem_type, alloca)) return alloca;
     bool elem_is_array  = elem_type && mlir::isa<mlir::LLVM::LLVMArrayType>(elem_type);
     bool elem_is_struct = elem_type && mlir::isa<mlir::LLVM::LLVMStructType>(elem_type);
@@ -1680,6 +1707,12 @@ mlir::Value MLIRGenImpl::gen_arr_lit(lir_view::EArrLitView v, mlir::Type elem_ty
             // ptr}] and layout_of=16). `val` is a pointer to the fat pair, so
             // memcpy the 16 bytes INTO the slot (an 8-byte store would leave the
             // vtable half uninitialised → garbage dispatch).
+            // ADR 0047 R3: a field read of a dyn handle carries the pair BY VALUE
+            // (EFieldReadView): store it.
+            if (mlir::isa<mlir::LLVM::LLVMStructType>(val.getType())) {
+                builder_.create<mlir::LLVM::StoreOp>(loc_, val, gep);
+                continue;
+            }
             auto sz = builder_.create<mlir::LLVM::ConstantOp>(
                 loc_, builder_.getI64Type(), builder_.getI64IntegerAttr(16));
             builder_.create<mlir::LLVM::MemcpyOp>(loc_, gep, val, sz, /*isVolatile=*/false);

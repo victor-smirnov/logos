@@ -26,6 +26,7 @@ use logos.mem.string;   // String — native_use_text builds the chunk's use-dec
 use logos.mem.collections.vec;   // per-module use-decl dedup
 use logos.std.wql.core;          // the planned core the emitters read (ADR 0031 R5)
 use logos.std.wql.el;          // string_as_str
+use logos.lang.cell;           // Cell — dx_door, written through `&MacroParams`
 
 fn mp_is_space(c: u8) -> bool { return c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8; }
 fn mp_is_alpha(c: u8) -> bool {
@@ -114,6 +115,10 @@ impl RelSet {
 // text (`(i64, str)` / scalar `i64` for a 1-column rel), and the column
 // window [coff, coff+ccnt) into the flat relc_* arrays.
 pub struct MacroParams<'d> {
+    // The §12 door the query's instances took: 0 none decided, 1 every instance
+    // emitted a `direct` door, -1 one did not. A statement streams its query
+    // only at 1 (ADR 0042 E3); set where the scan emitter decides `dx_on`.
+    pub dx_door: Cell<i32>,
     pub names:    Vec<&'d str>,
     pub tys:      Vec<&'d str>,     // CORE type name (deref/slice-stripped)
     pub is_slice: Vec<bool>,    // `&[T]`-family — a query SOURCE param
@@ -379,6 +384,7 @@ pub struct MacroParams<'d> {
 pub fn macro_params_new<'d>(view: &'d OView, tparams: &'d str) -> MacroParams<'d> {
     let nul: WAny = WAny::null();
     return MacroParams {
+        dx_door: Cell::new(0i32),
         names: Vec::<&str>::new(),
         tys:   Vec::<&str>::new(),
         is_slice: Vec::<bool>::new(),

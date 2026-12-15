@@ -1,0 +1,57 @@
+exit: 0
+stdout:
+drop 10
+-
+drop 11
+drop 20
+-
+drop 21
+drop 30
+-
+drop 31
+drop 40
+-
+drop 41
+drop 50
+-
+drop 51
+drop 60
+-
+drop 61
+drop 70
+-
+drop 71
+drop 80
+-
+drop 81
+drop 90
+-
+drop 91
+drop 100
+-
+drop 101
+drop 110
+-
+drop 111
+drop 120
+-
+drop 121
+drop 130
+-
+drop 140
+-
+drop 141
+drop 150
+-
+drop 151
+drop 160
+-
+drop 161
+drop 170
+-
+drop 171
+drop 180
+drop 181
+drop 182
+-
+drop 183

@@ -350,7 +350,100 @@ pub fn container_facts<'d>(name: &str, spec: &'d str) -> Writ {
         }
     }
     root.set(SEC_OPS, &*opsa);
+    let props: &mut WArray<WAny> = doc.array(8i64);
+    hir_desugar(&doc, props, name, &cs, cols);
+    root.set(SEC_PROPS, &*props);
 
     doc.set_root(WAny::from(&*root));
     return doc;
+}
+
+/// A fixed-width scalar type: the one copy of the list (ADR 0048 R4). A type
+/// parameter is treated as fixed width too; it is monomorphized later.
+pub fn ty_fixed_width(ty: &str) -> bool {
+    return str_eq(ty, "i8") || str_eq(ty, "i16") || str_eq(ty, "i32") || str_eq(ty, "i64")
+        || str_eq(ty, "u8") || str_eq(ty, "u16") || str_eq(ty, "u32") || str_eq(ty, "u64")
+        || str_eq(ty, "usize") || str_eq(ty, "isize") || str_eq(ty, "bool")
+        || str_eq(ty, "f32") || str_eq(ty, "f64") || str_eq(ty, "char");
+}
+
+fn push_prop(doc: &Writ, props: &mut WArray<WAny>, name: &str, prop: &str, stream: &str, arg: &str) {
+    let r: &mut WMap<WString, WAny> = doc.map(4i64);
+    r.set(K_CTR, name);
+    r.set(K_PROP, prop);
+    r.set(K_STREAM, stream);
+    r.set(K_ARG, arg);
+    props.push(WAny::from(&*r));
+}
+
+fn row_s<'a>(r: &'a WMap<WString, WAny>, k: &str) -> &'a str {
+    let v: WAny = r.get(k);
+    return if v.is_string() { v.as_wstr() } else { "" };
+}
+
+// ADR 0048 R4: today's clauses as HIR words, by table. `kind` gives the
+// container's words, `value unbounded` the spanning value, and each column's
+// type its width word. A multimap's key is the first stream's column.
+fn hir_desugar<'d>(doc: &Writ, props: &mut WArray<WAny>, name: &str, cs: &ContainerSpec<'d>,
+                   cols: &WArray<WAny>) {
+    let map_k: bool = str_eq(cs.kind, KIND_ORDERED_MAP);
+    let mm_k: bool = str_eq(cs.kind, KIND_MULTIMAP);
+    let n: i64 = cols.len();
+    if str_eq(cs.kind, KIND_VECTOR) {
+        push_prop(doc, props, name, P_POSITIONAL, "", "");
+    }
+    if (map_k || mm_k) && n > 0i64 {
+        let k: &WMap<WString, WAny> = cols.get(0i64).as_map();
+        push_prop(doc, props, name, P_ORDERED_BY, row_s(k, K_STREAM), row_s(k, K_NAME));
+        if map_k {
+            push_prop(doc, props, name, P_UNIQUE_BY, row_s(k, K_STREAM), row_s(k, K_NAME));
+        } else {
+            push_prop(doc, props, name, P_MANY_PER_KEY, row_s(k, K_STREAM), row_s(k, K_NAME));
+        }
+    }
+    if map_k && str_eq(cs.value, "unbounded") && n > 1i64 {
+        let v: &WMap<WString, WAny> = cols.get(1i64).as_map();
+        push_prop(doc, props, name, P_VALUE_SPANS, row_s(v, K_STREAM), row_s(v, K_NAME));
+    }
+    hir_width_props(doc, props, cols);
+}
+
+/// The width word of each `cols` row: unit, fixed_width (a type parameter or
+/// a fixed primitive) or variable_width. Also the HIR of facts built by hand.
+pub fn hir_width_props(doc: &Writ, props: &mut WArray<WAny>, cols: &WArray<WAny>) {
+    let mut i: i64 = 0i64;
+    while i < cols.len() {
+        let c: &WMap<WString, WAny> = cols.get(i).as_map();
+        let ty: &str = row_s(c, K_TY);
+        let prm: WAny = c.get(K_PARAM);
+        let word: &str = if str_eq(ty, "()") || str_eq(ty, "void") { P_UNIT }
+                         else if (prm.is_bool() && prm.as_bool()) || ty_fixed_width(ty) { P_FIXED_WIDTH }
+                         else { P_VARIABLE_WIDTH };
+        push_prop(doc, props, row_s(c, K_CTR), word, row_s(c, K_STREAM), row_s(c, K_NAME));
+        if ty_has_float(ty) {
+            push_prop(doc, props, row_s(c, K_CTR), P_FLOAT_BEARING, row_s(c, K_STREAM), row_s(c, K_NAME));
+        }
+        i = i + 1i64;
+    }
+}
+
+fn is_ident_byte(b: u8) -> bool {
+    return (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 95u8;
+}
+
+/// Whether a type spelling names f32 or f64 as a whole word: the float
+/// itself, or a tuple or array holding one. Such a type has no total order.
+pub fn ty_has_float(ty: &str) -> bool {
+    let b: &[u8] = ty.as_bytes();
+    let n: usize = b.len();
+    let mut i: usize = 0;
+    while i + 3 <= n {
+        if b[i] == 102u8 && ((b[i + 1] == 51u8 && b[i + 2] == 50u8) || (b[i + 1] == 54u8 && b[i + 2] == 52u8)) {
+            let before: bool = i > 0 && is_ident_byte(b[i - 1]);
+            let after: bool = i + 3 < n && is_ident_byte(b[i + 3]);
+            if !before && !after { return true; }
+        }
+        i = i + 1;
+    }
+    return false;
 }

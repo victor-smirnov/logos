@@ -163,7 +163,7 @@ fn tuple_shape_ok(ru: &CRule, ty: &ElTypes, h: &Writ) -> bool {
     let proj: SExpr = simplify_sexpr(sx(ru.clause.head), h).any().view::<SExpr>();
     match proj {
         SExpr::Tuple(tp) => {
-            if tp.items_arr().len() < 2i64 {
+            if tp.items_arr().len() == 1i64 {   // 0 = the unit value `()`
                 ty_error(ty, proj, "wql!: a tuple projection needs at least two components — `(e)` is grouping, not a 1-tuple");
                 return false;
             }

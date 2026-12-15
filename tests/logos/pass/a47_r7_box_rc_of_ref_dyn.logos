@@ -1,0 +1,22 @@
+// ADR 0047 D1: `&dyn Tr` written inside a Box / Rc / Arc argument is the borrowed
+// object, never the unsized pointee: `Rc<Vec<&dyn Tr>>` holds references and
+// never drops the referent (it resolved as `Rc<Vec<dyn Tr>>`). rustc 1.98.1 stdout.
+// `Box::new(x)` at `Box<&dyn Tr>`, `Rc<&dyn Tr>`, `Arc<&dyn Tr>`: pass/a47_d11_smart_pointer_of_ref_dyn.
+package a47_r7_box_rc_of_ref_dyn;
+use logos.std.fmt; use logos.lang.rc; use logos.mem.sync; use logos.mem.collections.vec;
+trait Tr { fn get(&self) -> i64; }
+struct S { n: i64 }
+impl Tr for S { fn get(&self) -> i64 { return self.n; } }
+impl Drop for S { fn drop(&mut self) { println!("drop S{}", self.n); } }
+fn main() {
+    let s = S { n: 7 };
+    let t = S { n: 8 };
+    {
+        let x: &dyn Tr = &s;
+        let v: Rc<Vec<&dyn Tr>> = Rc::new(vec![x, &t]);
+        let w: Arc<Vec<&dyn Tr>> = Arc::new(vec![&t]);
+        let v2 = v.clone();
+        println!("{} {} {}", v[0].get(), v2[1].get(), w[0].get());
+    }
+    println!("end");
+}

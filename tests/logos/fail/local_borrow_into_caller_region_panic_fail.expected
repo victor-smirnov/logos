@@ -1,0 +1,1 @@
+'a' does not live long enough: it is borrowed for a region of the caller, which outlives this function

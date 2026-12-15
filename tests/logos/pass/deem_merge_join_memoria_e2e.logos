@@ -64,15 +64,15 @@ pub deem mj_top(a: &<typeof(Map::<u64, u64>) as CtrFamily>::Handle, b: &<typeof(
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut la = create_ctr::<typeof(Map::<u64, u64>)>(&snap, 1u64);
-    let mut lb = create_ctr::<typeof(Map::<u64, u64>)>(&snap, 2u64);
-    let mut lc = create_ctr::<typeof(Map::<u64, u64>)>(&snap, 3u64);
+    let mut la = create_ctr::<typeof(Map::<u64, u64>)>(&snap, 1u64).unwrap();
+    let mut lb = create_ctr::<typeof(Map::<u64, u64>)>(&snap, 2u64).unwrap();
+    let mut lc = create_ctr::<typeof(Map::<u64, u64>)>(&snap, 3u64).unwrap();
     let mut k: u64 = 0u64;
-    while k < 5000u64 { la.insert(k * 2u64, k); lb.insert(k * 3u64, k + 7u64); k = k + 1u64; }
+    while k < 5000u64 { la.insert(k * 2u64, k).unwrap(); lb.insert(k * 3u64, k + 7u64).unwrap(); k = k + 1u64; }
     // (d) keys 1..=3001 step 1, values 1: starts below a's min? a's min is 0 —
     // use keys 0..2000 shifted: c holds 1000..=4000 odd and even alike
     let mut j: u64 = 1000u64;
-    while j <= 4000u64 { lc.insert(j, 1u64); j = j + 1u64; }
+    while j <= 4000u64 { lc.insert(j, 1u64).unwrap(); j = j + 1u64; }
     // reference by point lookups
     let mut want_n: usize = 0;
     let mut want_s: u64 = 0u64;

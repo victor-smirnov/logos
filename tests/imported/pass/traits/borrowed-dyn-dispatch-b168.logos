@@ -9,7 +9,7 @@ trait Sh { fn area(self: &Self) -> i64; }
 struct Sq { s: i64 }
 impl Sh for Sq { fn area(self: &Sq) -> i64 { return self.s * self.s; } }
 fn main() -> i32 {
-    let mut v: Vec<Box<dyn Sh>> = vec_new::<Box<dyn Sh>>();
+    let mut v: Vec<Box<dyn Sh>> = Vec::<Box<dyn Sh>>::new();
     v.push(box_new(Sq { s: 2i64 }));
     v.push(box_new(Sq { s: 3i64 }));
     // inline: v.borrow(i).area()

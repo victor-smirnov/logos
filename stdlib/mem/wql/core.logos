@@ -240,6 +240,22 @@ pub struct CProgram<'d> {
     /// Backing for the texts a resolution composes (a traversal's source
     /// expression): every `str` a literal holds outlives the program.
     pub strs: Vec<String>,
+    /// A DML statement (ADR 0020 §4.3) whose query the entry is; None for a query.
+    pub dml: Option<CDml<'d>>,
+}
+
+pub fn DML_INSERT() -> i32 { return 1i32; }
+pub fn DML_DELETE() -> i32 { return 2i32; }
+pub fn DML_UPDATE() -> i32 { return 3i32; }
+pub fn DML_UPSERT() -> i32 { return 4i32; }
+
+/// A DML statement: `kind` is a `DML_*`, `set_cols`/`set_exprs` an update's `col = expr`.
+pub struct CDml<'d> {
+    pub kind: i32,
+    pub target: &'d str,
+    pub var: &'d str,
+    pub set_cols: Vec<&'d str>,
+    pub set_exprs: Vec<WAny>,
 }
 
 // ── lowering: the four surface shapes and the rel bodies, ONCE ─────────────
@@ -390,6 +406,17 @@ pub fn lower_query<'d>(lx: &CLower<'d>, q: WAny, env: &mut CEnvelope<'d>) -> CCl
     }
 }
 
+// A DML statement's query (ADR 0020 §4.3): an insert's own; a delete's or an
+// update's reads the target under its var, filtered by the predicate. Its
+// projection is the statement's, `crewrite::core_desugar_dml`'s to write.
+fn lower_dml<'d>(lx: &CLower<'d>, d: RQDml, env: &mut CEnvelope<'d>) -> CClause<'d> {
+    if d.kind == DML_INSERT() || d.kind == DML_UPSERT() { return lower_query(lx, d.query_any(), env); }
+    let mut body: Vec<CLit> = Vec::<CLit>::new();
+    body.push(base_atom(lx, d.target, d.var_name, ""));
+    if d.has_where { body.push(CLit::Cond(CCond { e: d.where_pred.any(), site: CSite::Where })); }
+    return CClause { head: WAny::null(), body: body, group: Option::None, gpath: Option::None };
+}
+
 pub fn envelope_new<'a>() -> CEnvelope<'a> {
     return CEnvelope { mode: CMode::All, distinct: false, order: Option::None, desc: false,
                        limit: CLimit::None, result_ty: "" };
@@ -458,8 +485,20 @@ pub fn lower_program(root: WAny, h: &Writ) -> CProgram {
         r = r + 1;
     }
     let mut env: CEnvelope = envelope_new();
-    let entry: CClause = lower_query(&lx, prog.entry.any(), &mut env);
-    return CProgram { rels: rels, entry: CRule { clause: entry, env: env }, strs: Vec::<String>::new() };
+    let entry: CClause = if prog.has_dml() { lower_dml(&lx, prog.dml.any().view::<RQDml>(), &mut env) }
+                         else { lower_query(&lx, prog.entry.any(), &mut env) };
+    let dml: Option<CDml> = if !prog.has_dml() { Option::None } else {
+        let d: RQDml = prog.dml.any().view::<RQDml>();
+        let mut cols: Vec<&str> = Vec::<&str>::new();
+        let mut exprs: Vec<WAny> = Vec::<WAny>::new();
+        if !d.sets.any().is_null() {
+            let sa: RQSetArr = d.sets_arr();
+            let mut i: i64 = 0i64;
+            while i < sa.len() { let st: RQSet = sa.item_at(i); cols.push(st.col); exprs.push(st.expr.any()); i = i + 1i64; }
+        }
+        Option::Some(CDml { kind: d.kind, target: d.target, var: d.var_name, set_cols: cols, set_exprs: exprs })
+    };
+    return CProgram { rels: rels, entry: CRule { clause: entry, env: env }, strs: Vec::<String>::new(), dml: dml };
 }
 
 /// Link every atom's source to the rel of its name (the lowering's `src_of`):
@@ -834,7 +873,7 @@ pub fn core_empty<'a>() -> CProgram<'a> {
     return CProgram { rels: Vec::<CRel>::new(),
                       entry: CRule { clause: CClause { head: WAny::null(), body: Vec::<CLit>::new(), group: Option::None, gpath: Option::None },
                                      env: envelope_new() },
-                      strs: Vec::<String>::new() };
+                      strs: Vec::<String>::new(), dml: Option::None };
 }
 
 /// The PLANNED core (ADR 0031 R5) is complete: the program the walker is about

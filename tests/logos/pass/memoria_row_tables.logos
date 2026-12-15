@@ -110,7 +110,7 @@ fn refused<T>(r: Result<T, TableError>) -> bool {
 fn clustered(st: &mut Arc<MemoryStore>) -> i32 {
     let s: Rc<dyn Snapshot> = store_fork_rc(st);
     let meta: TableMetadata = order_meta();
-    let mut t: ClusteredTable<i64, OrdersH> = match clustered_new::<i64, OrdersH>(create_ctr::<typeof(Orders)>(&s, 1u64), &meta) {
+    let mut t: ClusteredTable<i64, OrdersH> = match clustered_new::<i64, OrdersH>(create_ctr::<typeof(Orders)>(&s, 1u64).unwrap(), &meta) {
         Result::Ok(t) => t,
         Result::Err(_) => { return 10i32; }
     };
@@ -200,27 +200,31 @@ fn clustered(st: &mut Arc<MemoryStore>) -> i32 {
     if t.meta().get().id_of("qty").is_some() { return 39i32; }
 
     // remove
-    if !t.remove(-20i64) || t.remove(-20i64) || t.contains(-20i64) || t.len() != 61u64 { return 40i32; }
+    if !t.remove(-20i64).unwrap() || t.remove(-20i64).unwrap() || t.contains(-20i64) || t.len() != 61u64 { return 40i32; }
 
     // a clustered schema does not make a heap table; a table is made over an
     // empty container; a container with no schema does not open
-    if !refused(heap_new::<PeopleH>(create_ctr::<typeof(People)>(&s, 2u64), &meta)) { return 41i32; }
-    if !refused(clustered_new::<i64, OrdersH>(open_ctr::<typeof(Orders)>(&s, 1u64), &meta)) { return 42i32; }
+    // the table's handle is the container's one writer (ADR 0042 E4): it goes
+    // before the container is opened again
+    let tm: TableMetaRef = t.meta();
+    drop(t);
+    if !refused(heap_new::<PeopleH>(create_ctr::<typeof(People)>(&s, 2u64).unwrap(), &meta)) { return 41i32; }
+    if !refused(clustered_new::<i64, OrdersH>(open_ctr::<typeof(Orders)>(&s, 1u64).unwrap(), &meta)) { return 42i32; }
     {
-        let _h = create_ctr::<typeof(Orders)>(&s, 3u64);
+        let _h = create_ctr::<typeof(Orders)>(&s, 3u64).unwrap();
     }
-    if !refused(clustered_open::<i64, OrdersH>(open_ctr::<typeof(Orders)>(&s, 3u64))) { return 43i32; }
+    if !refused(clustered_open::<i64, OrdersH>(open_ctr::<typeof(Orders)>(&s, 3u64).unwrap())) { return 43i32; }
     // reopened through the same wrapper: the same cached schema
-    let t2: ClusteredTable<i64, OrdersH> = match clustered_open::<i64, OrdersH>(open_ctr::<typeof(Orders)>(&s, 1u64)) {
+    let t2: ClusteredTable<i64, OrdersH> = match clustered_open::<i64, OrdersH>(open_ctr::<typeof(Orders)>(&s, 1u64).unwrap()) {
         Result::Ok(t) => t,
         Result::Err(_) => { return 44i32; }
     };
-    if !t2.meta().same(&t.meta()) || !order_ok(&got(t2.get(11i64)), 11i64, 0) { return 45i32; }
+    if !t2.meta().same(&tm) || !order_ok(&got(t2.get(11i64)), 11i64, 0) { return 45i32; }
 
     // a `str` key
     let mut nm: TableMetadata = TableMetadata::new(TableKind::Clustered);
     let _ = nm.add_column("v", ColType::Int, false);
-    let mut tn: ClusteredTable<String, NamesH> = match clustered_new::<String, NamesH>(create_ctr::<typeof(Names)>(&s, 4u64), &nm) {
+    let mut tn: ClusteredTable<String, NamesH> = match clustered_new::<String, NamesH>(create_ctr::<typeof(Names)>(&s, 4u64).unwrap(), &nm) {
         Result::Ok(t) => t,
         Result::Err(_) => { return 50i32; }
     };
@@ -278,7 +282,7 @@ fn heap_meta() -> TableMetadata {
 
 fn heap(st: &mut Arc<MemoryStore>) -> i32 {
     let s: Rc<dyn Snapshot> = store_fork_rc(st);
-    let mut t: HeapTable<PeopleH> = match heap_new::<PeopleH>(create_ctr::<typeof(People)>(&s, 1u64), &heap_meta()) {
+    let mut t: HeapTable<PeopleH> = match heap_new::<PeopleH>(create_ctr::<typeof(People)>(&s, 1u64).unwrap(), &heap_meta()) {
         Result::Ok(t) => t,
         Result::Err(_) => { return 60i32; }
     };
@@ -306,17 +310,17 @@ fn heap(st: &mut Arc<MemoryStore>) -> i32 {
     if !refused(t.update(99u64, &person(99u64, 0))) { return 67i32; }
     // emptying does not restart the OIDs
     i = 1u64;
-    while i <= 30u64 { if !t.remove(i) { return 68i32; } i = i + 1u64; }
+    while i <= 30u64 { if !t.remove(i).unwrap() { return 68i32; } i = i + 1u64; }
     if t.len() != 0u64 { return 69i32; }
     match t.insert(&person(31u64, 0)) { Result::Ok(o) => { if o != 31u64 { return 70i32; } } Result::Err(_) => { return 71i32; } }
     if !person_ok(&got(t.get(31u64)), 31u64) { return 72i32; }
-    s.commit();
+    s.commit().unwrap();
     let v1: u64 = s.snapshot_id();
 
     // a fork takes its own OIDs; the parent keeps its rows and its next OID
     {
         let f: Rc<dyn Snapshot> = need(store_fork_from(st, v1));
-        let mut tf: HeapTable<PeopleH> = match heap_open::<PeopleH>(open_ctr::<typeof(People)>(&f, 1u64)) {
+        let mut tf: HeapTable<PeopleH> = match heap_open::<PeopleH>(open_ctr::<typeof(People)>(&f, 1u64).unwrap()) {
             Result::Ok(t) => t,
             Result::Err(_) => { return 73i32; }
         };
@@ -328,13 +332,13 @@ fn heap(st: &mut Arc<MemoryStore>) -> i32 {
     // another wrapper of the committed snapshot reads the same schema and next OID
     {
         let r: Rc<dyn Snapshot> = need(store_find(st, v1));
-        let tr: HeapTable<PeopleH> = match heap_open::<PeopleH>(open_ctr::<typeof(People)>(&r, 1u64)) {
+        let tr: HeapTable<PeopleH> = match heap_open::<PeopleH>(open_ctr::<typeof(People)>(&r, 1u64).unwrap()) {
             Result::Ok(t) => t,
             Result::Err(_) => { return 80i32; }
         };
         if tr.meta().same(&t.meta()) { return 81i32; }
         if tr.meta().get().id_span() != 2i64 || !person_ok(&got(tr.get(31u64)), 31u64) { return 82i32; }
-        if !refused(clustered_open::<u64, PeopleH>(open_ctr::<typeof(People)>(&r, 1u64))) { return 83i32; }
+        if !refused(clustered_open::<u64, PeopleH>(open_ctr::<typeof(People)>(&r, 1u64).unwrap())) { return 83i32; }
     }
     println("heap: OIDs from 1, monotone through emptying, none taken by a refused row, a fork's own, the next OID read by another wrapper");
     return 0i32;

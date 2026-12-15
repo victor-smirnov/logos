@@ -69,7 +69,7 @@ struct Model {
 }
 
 fn model_new() -> Model {
-    return Model { mk: vec_new::<u64>(), mv: vec_new::<u64>() };
+    return Model { mk: Vec::<u64>::new(), mv: Vec::<u64>::new() };
 }
 
 fn model_lower_bound(md: &Model, k: u64) -> usize {
@@ -148,15 +148,15 @@ fn run_all() -> i32 {
 
     // ── 10..29: fast map ────────────────────────────────────────────────────
     {
-        let mut m = create_ctr::<FastMap>(&snap, 1u64);
+        let mut m = create_ctr::<FastMap>(&snap, 1u64).unwrap();
         let mut md: Model = model_new();
         let mut lcg: Lcg = Lcg { s: 0xBEE5u64 };
 
         // (a) bulk load into the empty container: one big sorted batch
         {
             let mut buf = m.make_buffer();
-            let mut ks: Vec<u64> = vec_new::<u64>();
-            let mut vs: Vec<u64> = vec_new::<u64>();
+            let mut ks: Vec<u64> = Vec::<u64>::new();
+            let mut vs: Vec<u64> = Vec::<u64>::new();
             let mut i: u64 = 0u64;
             while i < 4000u64 {
                 ks.push(i * 10u64);
@@ -168,7 +168,7 @@ fn run_all() -> i32 {
                 buf.push(ks.get(i as usize), vs.get(i as usize));
                 i = i + 1u64;
             }
-            if !m.insert_batch(&buf) {
+            if !m.insert_batch(&buf).unwrap() {
                 return 10i32;
             }
             model_splice(&mut md, &ks, &vs);
@@ -182,7 +182,7 @@ fn run_all() -> i32 {
             let mut bad = m.make_buffer();
             bad.push(77777u64, 1u64);
             bad.push(5u64, 2u64);
-            if m.insert_batch(&bad) {
+            if m.insert_batch(&bad).unwrap() {
                 return 12i32;
             }
             if m.size() != 4000u64 {
@@ -194,7 +194,7 @@ fn run_all() -> i32 {
             let mut bad = m.make_buffer();
             bad.push(15u64, 1u64);      // between 10 and 20
             bad.push(25u64, 2u64);      // between 20 and 30 — straddles 20
-            if m.insert_batch(&bad) {
+            if m.insert_batch(&bad).unwrap() {
                 return 14i32;
             }
             if m.size() != 4000u64 {
@@ -205,7 +205,7 @@ fn run_all() -> i32 {
         {
             let mut bad = m.make_buffer();
             bad.push(20u64, 9u64);
-            if m.insert_batch(&bad) {
+            if m.insert_batch(&bad).unwrap() {
                 return 16i32;
             }
         }
@@ -214,8 +214,8 @@ fn run_all() -> i32 {
         let mut r: i64 = 0i64;
         while r < 20i64 {
             let n: u64 = 1u64 + lcg.next() % 600u64;
-            let mut ks: Vec<u64> = vec_new::<u64>();
-            let mut vs: Vec<u64> = vec_new::<u64>();
+            let mut ks: Vec<u64> = Vec::<u64>::new();
+            let mut vs: Vec<u64> = Vec::<u64>::new();
             gen_run(&mut lcg, &md, n, &mut ks, &mut vs);
             let mut buf = m.make_buffer();
             let mut i: u64 = 0u64;
@@ -223,7 +223,7 @@ fn run_all() -> i32 {
                 buf.push(ks.get(i as usize), vs.get(i as usize));
                 i = i + 1u64;
             }
-            if !m.insert_batch(&buf) {
+            if !m.insert_batch(&buf).unwrap() {
                 return 17i32;
             }
             model_splice(&mut md, &ks, &vs);
@@ -259,13 +259,13 @@ fn run_all() -> i32 {
         }
 
         // ── 30..39: batch AFTER a commit — the CoW privatization path ──────
-        snap.commit();
+        snap.commit().unwrap();
         let s2: Rc<dyn Snapshot> = store_fork_rc(&mut store);
         {
-            let mut m2 = open_ctr::<FastMap>(&s2, 1u64);
+            let mut m2 = open_ctr::<FastMap>(&s2, 1u64).unwrap();
             let before: u64 = m2.size();
-            let mut ks: Vec<u64> = vec_new::<u64>();
-            let mut vs: Vec<u64> = vec_new::<u64>();
+            let mut ks: Vec<u64> = Vec::<u64>::new();
+            let mut vs: Vec<u64> = Vec::<u64>::new();
             gen_run(&mut lcg, &md, 400u64, &mut ks, &mut vs);
             let mut buf = m2.make_buffer();
             let mut i: u64 = 0u64;
@@ -273,7 +273,7 @@ fn run_all() -> i32 {
                 buf.push(ks.get(i as usize), vs.get(i as usize));
                 i = i + 1u64;
             }
-            if !m2.insert_batch(&buf) {
+            if !m2.insert_batch(&buf).unwrap() {
                 return 30i32;
             }
             if m2.size() != before + 400u64 {
@@ -284,7 +284,7 @@ fn run_all() -> i32 {
                 return 32i32;
             }
             // … and INVISIBLE in the committed s1 (the CoW isolation law)
-            let m1 = open_ctr::<FastMap>(&snap, 1u64);
+            let m1 = open_ctr::<FastMap>(&snap, 1u64).unwrap();
             if m1.get_or(ks.get(0), 0xDEADu64) != 0xDEADu64 {
                 return 33i32;
             }
@@ -298,7 +298,7 @@ fn run_all() -> i32 {
     {
         let mut store2: Arc<MemoryStore> = store_new();
         let snapv: Rc<dyn Snapshot> = store_fork_rc(&mut store2);
-        let mut mv = create_ctr::<VolMap>(&snapv, 1u64);
+        let mut mv = create_ctr::<VolMap>(&snapv, 1u64).unwrap();
 
         // bulk load: 600 keys, value lengths cycling 0..~60 bytes (incl.
         // empty spans — legal geometry)
@@ -316,7 +316,7 @@ fn run_all() -> i32 {
                 }
                 i = i + 1u64;
             }
-            if !mv.insert_batch(&buf) {
+            if !mv.insert_batch(&buf).unwrap() {
                 return 40i32;
             }
         }
@@ -349,7 +349,7 @@ fn run_all() -> i32 {
                 buf.push(100000u64 + i, "second-batch");
                 i = i + 1u64;
             }
-            if !mv.insert_batch(&buf) {
+            if !mv.insert_batch(&buf).unwrap() {
                 return 46i32;
             }
             if mv.size() != 800u64 {
@@ -364,7 +364,7 @@ fn run_all() -> i32 {
             let mut bad = mv.make_buffer();
             bad.push(2u64, "x");         // between 0 and 4
             bad.push(6u64, "y");         // between 4 and 8 — straddles 4
-            if mv.insert_batch(&bad) {
+            if mv.insert_batch(&bad).unwrap() {
                 return 49i32;
             }
             if mv.size() != 800u64 {
@@ -375,7 +375,7 @@ fn run_all() -> i32 {
         // ── 51..59: the METAPROG ADAPTERS (#[batch_entry] → extend_from) ────
         // Volume flavor: application Remark structs through the trait seam.
         {
-            let mut items: Vec<Remark> = vec_new::<Remark>();
+            let mut items: Vec<Remark> = Vec::<Remark>::new();
             let mut i: u64 = 0u64;
             while i < 50u64 {
                 items.push(Remark { id: 200000u64 + i, text: "adapted-remark" });
@@ -386,7 +386,7 @@ fn run_all() -> i32 {
             if buf.len() != 50u64 {
                 return 51i32;
             }
-            if !mv.insert_batch(&buf) {
+            if !mv.insert_batch(&buf).unwrap() {
                 return 52i32;
             }
             if mv.size() != 850u64 {
@@ -396,20 +396,20 @@ fn run_all() -> i32 {
                 return 54i32;
             }
         }
-        snapv.commit();
+        snapv.commit().unwrap();
     }
 
     // ── 60..79: REMOVAL — random remove vs the model + the CoW isolation law
     {
         let mut store4: Arc<MemoryStore> = store_new();
         let snapr: Rc<dyn Snapshot> = store_fork_rc(&mut store4);
-        let mut mr = create_ctr::<FastMap>(&snapr, 1u64);
+        let mut mr = create_ctr::<FastMap>(&snapr, 1u64).unwrap();
         let mut md: Model = model_new();
         let mut lcg: Lcg = Lcg { s: 0xDEAD5EEDu64 };
         // load 2500 keys (spread), then remove a random half, model-checked
         {
-            let mut ks: Vec<u64> = vec_new::<u64>();
-            let mut vs: Vec<u64> = vec_new::<u64>();
+            let mut ks: Vec<u64> = Vec::<u64>::new();
+            let mut vs: Vec<u64> = Vec::<u64>::new();
             let mut i: u64 = 0u64;
             while i < 2500u64 {
                 ks.push(i * 7u64);
@@ -422,7 +422,7 @@ fn run_all() -> i32 {
                 buf.push(ks.get(i as usize), vs.get(i as usize));
                 i = i + 1u64;
             }
-            if !mr.insert_batch(&buf) {
+            if !mr.insert_batch(&buf).unwrap() {
                 return 60i32;
             }
             model_splice(&mut md, &ks, &vs);
@@ -431,7 +431,7 @@ fn run_all() -> i32 {
         while r < 1200i64 {
             let at: usize = (lcg.next() % (md.mk.len() as u64)) as usize;
             let k: u64 = md.mk.get(at);
-            if !mr.remove(k) {
+            if !mr.remove(k).unwrap() {
                 return 61i32;
             }
             // model shift-left at `at`
@@ -443,7 +443,7 @@ fn run_all() -> i32 {
             }
             md.mk.pop();
             md.mv.pop();
-            if mr.remove(k) {
+            if mr.remove(k).unwrap() {
                 return 62i32;   // second removal of the same key must miss
             }
             if mr.size() != md.mk.len() as u64 {
@@ -464,18 +464,18 @@ fn run_all() -> i32 {
         }
         // the CoW isolation law for REMOVAL: a key removed in the next
         // snapshot stays visible in the committed one
-        snapr.commit();
+        snapr.commit().unwrap();
         let snap2: Rc<dyn Snapshot> = store_fork_rc(&mut store4);
         {
-            let mut m2 = open_ctr::<FastMap>(&snap2, 1u64);
+            let mut m2 = open_ctr::<FastMap>(&snap2, 1u64).unwrap();
             let victim: u64 = md.mk.get(0);
-            if !m2.remove(victim) {
+            if !m2.remove(victim).unwrap() {
                 return 65i32;
             }
             if m2.get_or(victim, 0xDEADu64) != 0xDEADu64 {
                 return 66i32;
             }
-            let m1 = open_ctr::<FastMap>(&snapr, 1u64);
+            let m1 = open_ctr::<FastMap>(&snapr, 1u64).unwrap();
             if m1.get_or(victim, 0xDEADu64) == 0xDEADu64 {
                 return 67i32;   // the committed snapshot must still see it
             }
@@ -490,8 +490,8 @@ fn run_all() -> i32 {
     {
         let mut store3: Arc<MemoryStore> = store_new();
         let snapf: Rc<dyn Snapshot> = store_fork_rc(&mut store3);
-        let mut mf = create_ctr::<FastMap>(&snapf, 1u64);
-        let mut items: Vec<Order> = vec_new::<Order>();
+        let mut mf = create_ctr::<FastMap>(&snapf, 1u64).unwrap();
+        let mut items: Vec<Order> = Vec::<Order>::new();
         let mut i: u64 = 0u64;
         while i < 300u64 {
             items.push(Order { id: (i * 3u64) as u32, amount: i * 100u64 });
@@ -499,7 +499,7 @@ fn run_all() -> i32 {
         }
         let mut buf = mf.make_buffer();
         buf.extend_from(&items);
-        if !mf.insert_batch(&buf) {
+        if !mf.insert_batch(&buf).unwrap() {
             return 55i32;
         }
         if mf.size() != 300u64 {
@@ -511,13 +511,13 @@ fn run_all() -> i32 {
         // single push_from on top
         let mut b2 = mf.make_buffer();
         b2.push_from(&Order { id: 100000u32, amount: 42u64 });
-        if !mf.insert_batch(&b2) {
+        if !mf.insert_batch(&b2).unwrap() {
             return 58i32;
         }
         if mf.get_or(100000u64, 0u64) != 42u64 {
             return 59i32;
         }
-        snapf.commit();
+        snapf.commit().unwrap();
     }
 
     return 0i32;

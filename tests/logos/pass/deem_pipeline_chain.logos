@@ -133,7 +133,7 @@ pub deem q2_all(s: &SeamSrc) { from s e select (e.key, e.val) }
 
 fn main() -> i32 {
     // 20 base rows; `a > 0` holds for 12 of them (a = 1..12), fails for 8.
-    let mut rows: Vec<Row> = vec_new::<Row>();
+    let mut rows: Vec<Row> = Vec::<Row>::new();
     let mut k: i64 = 0i64;
     while k < 12i64 {
         rows.push(Row { a: k + 1i64, b: (k + 1i64) * 10i64 });

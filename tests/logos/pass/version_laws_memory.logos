@@ -33,7 +33,7 @@ pub struct MemModel { st: Arc<MemoryStore>, lossy: bool }
 
 fn probe_rows(s: &Rc<dyn Snapshot>) -> Vec<(u64, u64)> {
     let mut out: Vec<(u64, u64)> = Vec::new();
-    let l = open_ctr::<typeof(LawProbe)>(s, P);
+    let l = open_ctr::<typeof(LawProbe)>(s, P).unwrap();
     let mut cu = l.seek(0u64);
     while cu.valid() { out.push((cu.key(), cu.value())); cu = l.next(&cu); }
     return out;
@@ -51,7 +51,7 @@ impl VSnapshot for MemSnap {
 impl Workspace for MemWs {
     type Snap = MemSnap;
     fn base(self: &MemWs) -> u64 { return self.base; }
-    fn commit(self: MemWs) -> MemSnap { self.s.commit(); return MemSnap { s: self.s, lossy: self.lossy }; }
+    fn commit(self: MemWs) -> MemSnap { self.s.commit().unwrap(); return MemSnap { s: self.s, lossy: self.lossy }; }
     fn abort(self: MemWs) { self.s.remove(); }
 }
 
@@ -60,8 +60,8 @@ impl VersionStore for MemModel {
     type Ws = MemWs;
     fn root(self: &mut MemModel) -> MemSnap {
         let s: Rc<dyn Snapshot> = store_fork_rc(&mut self.st);
-        { let _ = create_ctr::<typeof(LawProbe)>(&s, P); }
-        s.commit();
+        { let _ = create_ctr::<typeof(LawProbe)>(&s, P).unwrap(); }
+        s.commit().unwrap();
         return MemSnap { s: s, lossy: self.lossy };
     }
     fn fork(self: &mut MemModel, base: &MemSnap) -> MemWs {
@@ -80,13 +80,13 @@ impl VersionStore for MemModel {
 impl MapRead for MemSnap { fn rows(self: &MemSnap) -> Vec<(u64, u64)> { return probe_rows(&self.s); } }
 impl MapRead for MemWs { fn rows(self: &MemWs) -> Vec<(u64, u64)> { return probe_rows(&self.s); } }
 impl MapWrite for MemWs {
-    fn put(self: &mut MemWs, k: u64, v: u64) { let mut l = open_ctr::<typeof(LawProbe)>(&self.s, P); l.insert(k, v); }
-    fn del(self: &mut MemWs, k: u64) { let mut l = open_ctr::<typeof(LawProbe)>(&self.s, P); let _ = l.remove(k); }
+    fn put(self: &mut MemWs, k: u64, v: u64) { let mut l = open_ctr::<typeof(LawProbe)>(&self.s, P).unwrap(); l.insert(k, v).unwrap(); }
+    fn del(self: &mut MemWs, k: u64) { let mut l = open_ctr::<typeof(LawProbe)>(&self.s, P).unwrap(); let _ = l.remove(k); }
 }
 impl MapDelta for MemSnap {
     fn delta_since(self: &MemSnap, base: &MemSnap) -> Vec<(u64, u64, i64)> {
-        let hb = open_ctr::<typeof(LawProbe)>(&base.s, P);
-        let hs = open_ctr::<typeof(LawProbe)>(&self.s, P);
+        let hb = open_ctr::<typeof(LawProbe)>(&base.s, P).unwrap();
+        let hs = open_ctr::<typeof(LawProbe)>(&self.s, P).unwrap();
         let d: BtDelta<u64, u64> = hs.delta_from(&hb);
         let mut out: Vec<(u64, u64, i64)> = Vec::new();
         let mut i: usize = 0;

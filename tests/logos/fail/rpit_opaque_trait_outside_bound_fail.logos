@@ -1,0 +1,11 @@
+// ADR 0041 D3: a trait the hidden type implements but the bound does not name does not hold. rustc 1.98.1 --edition 2024: E0277.
+package rpit_opaque_trait_outside_bound_fail;
+trait Area { fn area(&self) -> i64; }
+struct Rect { w: i64 }
+impl Rect { fn side(&self) -> i64 { return self.w; } }
+impl Area for Rect { fn area(&self) -> i64 { return self.w; } }
+fn mk() -> impl Area { return Rect { w: 1i64 }; }
+trait Tag { fn tag(&self) -> i64; }
+impl Tag for Rect { fn tag(&self) -> i64 { return 9i64; } }
+fn use_tag<T: Tag>(t: T) -> i64 { return t.tag(); }
+fn main() -> i32 { return use_tag(mk()) as i32; }

@@ -20,6 +20,26 @@ pub const SEC_COLS:       &str = "cols";
 pub const SEC_MEASURES:   &str = "measures";
 pub const SEC_STREAMS:    &str = "streams";   // BTFL 8b: one row per declared stream {ctr, idx, name}
 pub const SEC_OPS:        &str = "ops";       // BTFL 8b: one row per ops entry {ctr, stream, verb, ahead, ainner}
+pub const SEC_PROPS:      &str = "props";     // ADR 0048 R4: one HIR property row {ctr, prop, stream, arg}
+
+// ── ADR 0048 R4: HIR words (the `prop` of a props row) ──────────────────────
+pub const K_PROP:            &str = "prop";
+pub const P_ORDERED_BY:      &str = "ordered_by";      // arg: the key column
+pub const P_UNIQUE_BY:       &str = "unique_by";       // arg: the key column
+pub const P_POSITIONAL:      &str = "positional";
+pub const P_MANY_PER_KEY:    &str = "many_per_key";    // arg: the key stream
+pub const P_VALUE_SPANS:     &str = "value_spans";     // arg: the value column
+pub const P_FIXED_WIDTH:     &str = "fixed_width";     // arg: a column
+pub const P_VARIABLE_WIDTH:  &str = "variable_width";  // arg: a column
+pub const P_FLOAT_BEARING:   &str = "float_bearing";   // arg: a column whose type holds f32/f64 (no total order)
+pub const P_UNIT:            &str = "unit";            // arg: a column of the unit type
+
+// MIR forms and column encodings (ADR 0048 R2), shared by mir, hir and lir.
+pub const FORM_SEQUENCE:    &str = "sequence";
+pub const FORM_INTERLEAVED: &str = "interleaved";
+pub const ENC_FSE:  &str = "fse";
+pub const ENC_VLE:  &str = "vle";
+pub const ENC_NONE: &str = "none";
 
 // ── Fact-row attribute keys ──────────────────────────────────────────────
 pub const K_NAME:  &str = "name";
@@ -140,4 +160,5 @@ pub const ERR_OP_BAD_ARG:           &str = "op_bad_arg";           // arg shape 
 pub const ERR_OP_MEASURE_REF:      &str = "op_measure_ref";        // measure-bound verb references no declared measure of its stream
 pub const ERR_OP_COLUMN_REF:       &str = "op_column_ref";         // scan references no declared entry column of its stream
 pub const ERR_MULTIMAP_STREAMS:    &str = "multimap_streams";      // kind=multimap needs ≥ 2 stream blocks
+pub const ERR_FLOAT_KEY:          &str = "float_key";            // a seek (ordered) column of a float type: no total order
 pub const ERR_MULTIMAP_SEEK:       &str = "multimap_seek_measure"; // first stream of a multimap needs an orderable (max) measure

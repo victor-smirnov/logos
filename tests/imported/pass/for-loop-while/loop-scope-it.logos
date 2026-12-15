@@ -6,7 +6,7 @@
 package fl_loop_scope_it;
 
 fn main() -> i32 {
-    let mut v: Vec<i64> = vec_new::<i64>();
+    let mut v: Vec<i64> = Vec::<i64>::new();
     v.push(0i64); v.push(2i64); v.push(3i64);
     let mut x: i64 = 0i64;
     for i in &v {

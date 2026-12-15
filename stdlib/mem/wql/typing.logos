@@ -473,7 +473,7 @@ pub struct GroupTy<'d> {
 /// Type the aggregates of a group over `t`, and record each output name's
 /// type in `t` (read by `select` / `having` / `order by`). False when a user
 /// aggregate does not resolve (diagnosed).
-pub fn type_aggs<'d>(view: &'d OView, aggs: &Vec<CAgg<'d>>, t: &mut ElTypes<'d>, h: &Writ, out: &mut GroupTy) -> bool {
+pub fn type_aggs<'d>(view: &'d OView, aggs: &Vec<CAgg<'d>>, t: &mut ElTypes<'d>, h: &Writ, out: &mut GroupTy<'d>) -> bool {
     let n: usize = aggs.len();
     out.flt = vec![false; n];
     out.cast = vec![false; n];

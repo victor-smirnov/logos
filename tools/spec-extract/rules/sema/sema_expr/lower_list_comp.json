@@ -8,7 +8,7 @@
       "id": "expr.list-comp.desugar-vec",
       "domain": "expr",
       "title": "List comprehension desugars to Vec build loop",
-      "statement": "A list comprehension `[value for x in iter (if guard)?]` desugars to a block that binds `let mut v: Vec<T> = vec_new::<T>()`, iterates `x` over `iter`, (optionally gated by `guard`) calls `Vec::push(&mut v, value)`, and evaluates to `v`. T is the iterator element type; the block's type is `Vec<T>`.",
+      "statement": "A list comprehension `[value for x in iter (if guard)?]` desugars to a block that binds `let mut v: Vec<T> = Vec::<T>::new()`, iterates `x` over `iter`, (optionally gated by `guard`) calls `Vec::push(&mut v, value)`, and evaluates to `v`. T is the iterator element type; the block's type is `Vec<T>`.",
       "evidence": [
         "src/compiler/sema_expr.cpp#L10885-L10986"
       ],
@@ -32,7 +32,7 @@
       "id": "expr.list-comp.requires-vec-import",
       "domain": "expr",
       "title": "List comprehension requires Vec in scope",
-      "statement": "A list comprehension is ill-formed unless the `Vec` struct and the generic `vec_new` function are visible (via `use logos.mem.collections.vec;`).",
+      "statement": "A list comprehension is ill-formed unless the `Vec` struct and its associated `Vec::new` are visible (via `use logos.mem.collections.vec;`).",
       "evidence": [
         "src/compiler/sema_expr.cpp#L10909-L10921"
       ],

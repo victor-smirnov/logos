@@ -49,6 +49,8 @@ AnyVal deep_copy_anyval(AnyVal src_av, DeepCopyState& dedup) noexcept {
 
 void* deep_copy_object(const uint8_t* src_obj, DeepCopyState& dedup) noexcept {
     if (void* d = dedup.resolve(src_obj)) return d;        // already copied (cycle/shared)
+    if (dedup.pre)
+        if (void* d = dedup.pre(dedup.pre_ctx, src_obj, dedup)) { dedup.map(src_obj, d); return d; }
 
     Arena&   dst  = dedup.arena();
     uint64_t code = TypeTag::read_before(src_obj).type_code();
@@ -179,13 +181,15 @@ logos::expected<WritCtr> compactify_root(AnyVal root) noexcept {
     return dst;
 }
 
-logos::expected<WritCtr> compactify(const WritCtr& src) noexcept {
+logos::expected<WritCtr> compactify(const WritCtr& src, DeepCopyState::Pre pre, void* pre_ctx) noexcept {
     // Upper bound: the compact result (live objects, tight buffers) is ≤ the source's
     // used bytes; 2× + slack is a safe over-estimate, so the single chunk never reallocs.
     size_t estimate = src.arena().total_used() * 2 + 4096;
     LOGOS_TRY(auto dst, WritCtr::make(estimate, ArenaMode::GrowableSingleChunk));
 
     DeepCopyState dedup(dst.holder());
+    dedup.pre = pre;
+    dedup.pre_ctx = pre_ctx;
     AnyVal new_root = deep_copy_anyval(src.root(), dedup);
     dst.set_root(new_root);
 

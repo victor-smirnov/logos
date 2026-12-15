@@ -197,10 +197,10 @@ pub struct SchemaCatalog<'d> {
 impl<'d> SchemaCatalog<'d> {
     pub fn new<'a>() -> SchemaCatalog<'a> {
         return SchemaCatalog {
-            s_names: vec_new::<&str>(), s_codes: vec_new::<u64>(), s_n: 0,
-            f_owner: vec_new::<usize>(), f_names: vec_new::<&str>(), f_keys: vec_new::<i64>(),
-            f_tys: vec_new::<i64>(), f_kinds: vec_new::<i64>(), f_targets: vec_new::<u64>(),
-            f_tnames: vec_new::<&str>(), f_ordw: vec_new::<bool>(), f_n: 0,
+            s_names: Vec::<&str>::new(), s_codes: Vec::<u64>::new(), s_n: 0,
+            f_owner: Vec::<usize>::new(), f_names: Vec::<&str>::new(), f_keys: Vec::<i64>::new(),
+            f_tys: Vec::<i64>::new(), f_kinds: Vec::<i64>::new(), f_targets: Vec::<u64>::new(),
+            f_tnames: Vec::<&str>::new(), f_ordw: Vec::<bool>::new(), f_n: 0,
         };
     }
 
@@ -1172,7 +1172,7 @@ pub struct QRelReg<'d> {
 fn qrelreg_new<'a>() -> QRelReg<'a> {
     return QRelReg {
         n: 0, names: [""; 16], ncols: [0; 16], coff: [0; 16],
-        cnames: vec_new::<&str>(), ctys: vec_new::<i64>(),
+        cnames: Vec::<&str>::new(), ctys: Vec::<i64>::new(),
         nscc: 0i64, comp: [0i64; 16], rec: [false; 16], order: [0i64; 16],
         rel_agg: [0i32; 16],
     };

@@ -1,0 +1,8 @@
+exit: 0
+stdout:
+rc 1
+arc 2
+drop S2
+q 1
+drop S1
+end

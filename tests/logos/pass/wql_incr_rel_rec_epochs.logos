@@ -186,7 +186,7 @@ fn pair_uniq(p: &mut Vec<(i64, i64)>, a: i64, b: i64) -> bool {
 }
 
 fn naive_closure(es: &[E]) -> Vec<(i64, i64)> {
-    let mut p: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
+    let mut p: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
     let mut i: usize = 0;
     while i < es.len() {
         pair_uniq(&mut p, es[i].a, es[i].b);
@@ -255,7 +255,7 @@ fn zcnt_of(z: &ZSet<(i64, i64)>, key: i64) -> i64 {
 }
 
 fn edge(a: i64, b: i64) -> Vec<E> {
-    let mut v: Vec<E> = vec_new::<E>();
+    let mut v: Vec<E> = Vec::<E>::new();
     v.push(E { a: a, b: b });
     return v;
 }
@@ -316,7 +316,7 @@ fn step(c: &mut TcCircuit, acc: &mut Vec<E>, d: &Vec<E>,
 
 fn main() -> i32 {
     let mut h: TcCircuit = TcCircuit::new();
-    let mut acc: Vec<E> = vec_new::<E>();
+    let mut acc: Vec<E> = Vec::<E>::new();
 
     // E1 — (1,2). One fact, one derived row.
     let r1: i32 = step(&mut h, &mut acc, &edge(1i64, 2i64), 1i64, -1i64, -1i64);

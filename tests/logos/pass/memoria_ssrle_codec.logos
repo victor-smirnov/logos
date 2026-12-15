@@ -128,7 +128,7 @@ fn check_case(bps: u32, runs: &Vec<SsrleRun>, nunits: u64, s: &str, pos: &mut us
         return 10i32;
     }
     // 2. write + byte identity vs the C++ unit stream
-    let mut target: Vec<u16> = vec_new::<u16>();
+    let mut target: Vec<u16> = Vec::<u16>::new();
     let mut j: u64 = 0u64;
     while j < nunits {
         target.push(0u16);
@@ -193,7 +193,7 @@ fn run_all() -> i32 {
             let bps: u32 = bps64 as u32;
             let nruns: i64 = next_tok(s, &mut pos) as i64;
             let nunits: u64 = next_tok(s, &mut pos);
-            let mut runs: Vec<SsrleRun> = vec_new::<SsrleRun>();
+            let mut runs: Vec<SsrleRun> = Vec::<SsrleRun>::new();
             let mut i: i64 = 0i64;
             while i < nruns {
                 let plen: u64 = next_tok(s, &mut pos);

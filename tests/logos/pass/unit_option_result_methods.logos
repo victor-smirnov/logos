@@ -1,0 +1,26 @@
+// `Option<()>` / `Result<(), E>` methods (unwrap, map, unwrap_or, ?, unwrap_err, clone, ==) lower at T = (); rustc 1.98.1: exit 248.
+package unit_option_result_methods;
+use logos.lang.option; use logos.lang.result;
+fn eff(k: &mut i32) -> () { *k += 1i32; }
+fn step(ok: bool) -> Result<(), i32> { if ok { return Result::Ok(()); } return Result::Err(7i32); }
+fn chain() -> Result<(), i32> { step(true)?; step(true)?; return Result::Ok(()); }
+fn main() -> i32 {
+    let mut k = 0i32;
+    let a: Option<()> = Option::Some(());
+    let b: Option<()> = Option::None;
+    if a.is_some() { k += 1i32; }
+    if b.is_none() { k += 10i32; }
+    a.unwrap();
+    b.unwrap_or(());
+    let m: Option<i32> = a.map(|_u: ()| 5i32);
+    k += m.unwrap_or(0i32) * 100i32;
+    let r: Result<(), i32> = step(false);
+    if r.is_err() { k += 1000i32; }
+    chain().unwrap();
+    let e = step(false).unwrap_err();
+    k += e * 10000i32;
+    eff(&mut k);
+    let c: Option<()> = a.clone();
+    if c == Option::Some(()) { k += 100000i32; }
+    return k % 256i32;
+}

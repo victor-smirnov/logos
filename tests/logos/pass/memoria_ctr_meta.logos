@@ -83,8 +83,8 @@ fn run_all() -> i32 {
     let ms: &MemorySnapshot = ms_of(&s1);
 
     // ── §A three families, three self-descriptions ──────────────────────────
-    let mut mp = create_ctr::<typeof(Ledger)>(&s1, 1u64);
-    let mm = create_ctr::<typeof(Multimap::<u64, u64>)>(&s1, 2u64);
+    let mut mp = create_ctr::<typeof(Ledger)>(&s1, 1u64).unwrap();
+    let mm = create_ctr::<typeof(Multimap::<u64, u64>)>(&s1, 2u64).unwrap();
 
     if !str_eq(kind_of(ms, 1u64).as_str(), "ordered_map") { return 10i32; }
     if !str_eq(kind_of(ms, 2u64).as_str(), "multimap") { return 11i32; }
@@ -113,7 +113,7 @@ fn run_all() -> i32 {
     // Enough entries to split the root leaf and PROMOTE a branch above it.
     {
         let mut k: u64 = 0u64;
-        while k < 2000u64 { mp.insert(k, k * 7u64); k = k + 1u64; }
+        while k < 2000u64 { mp.insert(k, k * 7u64).unwrap(); k = k + 1u64; }
     }
     if ms.root_of(1u64).level == 0u32 { return 20i32; }      // the tree did grow
     if !str_eq(kind_of(ms, 1u64).as_str(), "ordered_map") { return 21i32; }
@@ -126,14 +126,14 @@ fn run_all() -> i32 {
         return 30i32;
     }
 
-    s1.commit();
+    s1.commit().unwrap();
 
     // A forked snapshot CoW-privatizes the root; the clone byte-copies the
     // region, so the document rides along with no code involved.
     let s2: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     {
-        let mut mp2 = open_ctr::<typeof(Ledger)>(&s2, 1u64);
-        mp2.insert(999999u64, 1u64);
+        let mut mp2 = open_ctr::<typeof(Ledger)>(&s2, 1u64).unwrap();
+        mp2.insert(999999u64, 1u64).unwrap();
     }
     if !str_eq(kind_of(ms_of(&s2), 1u64).as_str(), "ordered_map") { return 31i32; }
     // …and the frozen snapshot still describes itself, on its own root.
@@ -141,12 +141,12 @@ fn run_all() -> i32 {
 
     // The collapse back to a single leaf hands the document to the child.
     {
-        let mut mp2 = open_ctr::<typeof(Ledger)>(&s2, 1u64);
+        let mut mp2 = open_ctr::<typeof(Ledger)>(&s2, 1u64).unwrap();
         let mut k: u64 = 0u64;
         while k < 2000u64 { let _ = mp2.remove(k); k = k + 1u64; }
     }
     if !str_eq(kind_of(ms_of(&s2), 1u64).as_str(), "ordered_map") { return 33i32; }
-    s2.commit();
+    s2.commit().unwrap();
 
     // ── §D a save/load round-trip preserves it ──────────────────────────────
     {
@@ -177,7 +177,7 @@ fn run_all() -> i32 {
         let ms3: &MemorySnapshot = ms_of(&s3);
         if ms3.has_ctr_user_meta(1u64) { return 50i32; }
         let doc: *const u8 = writ_static_ptr(@{ "owner": "ledger-svc", "epoch": 7 });
-        ms3.set_ctr_user_meta(1u64, doc);
+        ms3.set_ctr_user_meta(1u64, doc).unwrap();
         if !ms3.has_ctr_user_meta(1u64) { return 51i32; }
         // the schema is untouched — separate slots, neither disturbs the other
         if !str_eq(kind_of(ms3, 1u64).as_str(), "ordered_map") { return 52i32; }
@@ -188,9 +188,9 @@ fn run_all() -> i32 {
         // the FROZEN snapshot never saw it — the write went to a private root
         if ms_of(&s2).has_ctr_user_meta(1u64) { return 54i32; }
         // …and it rides a root change: refill until the tree grows again
-        let mut hh = open_ctr::<typeof(Ledger)>(&s3, 1u64);
+        let mut hh = open_ctr::<typeof(Ledger)>(&s3, 1u64).unwrap();
         let mut k: u64 = 0u64;
-        while k < 2000u64 { hh.insert(k, k); k = k + 1u64; }
+        while k < 2000u64 { hh.insert(k, k).unwrap(); k = k + 1u64; }
         if ms3.root_of(1u64).level == 0u32 { return 55i32; }
         {
             let vw: WView2 = ms3.ctr_user_meta(1u64);

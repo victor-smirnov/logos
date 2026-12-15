@@ -22,6 +22,7 @@ use logos.mem.bt.view;            // NodeView — the leaf payload, read in plac
 use logos.mem.bt.btvec;           // the nested vector
 use logos.mem.bt.map;             // DirEntry
 use logos.mem.bt.memstore;        // MemorySnapshot
+use logos.mem.bt.resolution;      // StoreError — a refused write
 use logos.mem.bt.meta;            // META_MAX_BLOCK, the CtrRef slot reads
 use logos.lang.writ.wstatic;      // writ_static_size
 use logos.lang.writ.static_view;  // WView2
@@ -43,12 +44,13 @@ const SPILL_LEAF_SLACK: u64 = 1024u64;
 
 /// Store the client's document on container `ctr_id`: inline when it fits the
 /// root block, otherwise in a nested container. `doc` is the blob pointer
-/// (`[u64 size]` before it), as `set_ctr_user_meta` takes.
-pub fn ctr_meta_set(ms: &MemorySnapshot, ctr_id: u64, doc: *const u8) {
+/// (`[u64 size]` before it), as `set_ctr_user_meta` takes. Refused, with
+/// nothing written, when the snapshot takes no writes (ADR 0042 E7).
+pub fn ctr_meta_set(ms: &MemorySnapshot, ctr_id: u64, doc: *const u8) -> Result<(), StoreError> {
+    ms.write_entry(ctr_id)?;
     let len: u64 = unsafe { writ_static_size(doc) };
     if ms.ctr_user_meta_fits(ctr_id, len) {
-        ms.set_ctr_user_meta(ctr_id, doc);
-        return;
+        return ms.set_ctr_user_meta(ctr_id, doc);
     }
     let words: u64 = (len + 7u64) / 8u64;
     let mut leaf: u64 = SPILL_LEAF_MIN;
@@ -66,8 +68,8 @@ pub fn ctr_meta_set(ms: &MemorySnapshot, ctr_id: u64, doc: *const u8) {
     btvec_insert_buf::<CowProfile>(ms, &mut t, 0u64, &buf);
     let nid: u64 = mint_nested_id(ms);
     ms.set_root(nid, t.root, t.level);
-    ms.set_ctr_top_level(nid, false);
-    ms.set_ctr_user_spill(ctr_id, nid, len);
+    ms.set_ctr_top_level(nid, false)?;
+    return ms.set_ctr_user_spill(ctr_id, nid, len);
 }
 
 // One past the largest nested id, or the base.
@@ -105,7 +107,7 @@ impl CtrMetaDoc {
     pub fn owned(self: CtrMetaDoc) -> CtrMetaDoc {
         if self.mode == 3u32 { return self; }
         let words: u64 = (self.len + 7u64) / 8u64;
-        let mut out: Vec<u64> = vec_new::<u64>();
+        let mut out: Vec<u64> = Vec::<u64>::new();
         let mut i: u64 = 0u64;
         while i < words {
             let mut w: u64 = 0u64;
@@ -129,20 +131,20 @@ pub fn ctr_meta_get(ms: &MemorySnapshot, ctr_id: u64) -> CtrMetaDoc {
     assert(user_meta_present(e.root), "container metadata: this container carries no user document");
     let nid: u64 = user_meta_spill(e.root);
     if nid == 0u64 {
-        return CtrMetaDoc { owned: vec_new::<u64>(), ptr: user_meta_ptr(e.root),
+        return CtrMetaDoc { owned: Vec::<u64>::new(), ptr: user_meta_ptr(e.root),
                             len: user_meta_size(e.root), mode: 1u32 };
     }
     let len: u64 = user_meta_spill_len(e.root);
     let n: DirEntry = ms.root_of(nid);
     if n.level == 0u32 {
         let p: *const u8 = unsafe { node_view_at(n.root).col(0u32).as_buf().cell_ptr(0u32, 0u32, 0u64) as *const u8 };
-        return CtrMetaDoc { owned: vec_new::<u64>(), ptr: p, len: len, mode: 2u32 };
+        return CtrMetaDoc { owned: Vec::<u64>::new(), ptr: p, len: len, mode: 2u32 };
     }
     let t: Btvec<CowProfile> = Btvec::<CowProfile> { root: n.root, level: n.level,
     _t: PhantomData {},
                                                      leaf_bytes: 0u32, branch_bytes: 0u32 };
     let words: u64 = (len + 7u64) / 8u64;
-    let mut out: Vec<u64> = vec_new::<u64>();
+    let mut out: Vec<u64> = Vec::<u64>::new();
     let mut c: BtvecCur = btvec_seek::<CowProfile>(ms, &t, 0u64);
     while c.found && (out.len() as u64) < words {
         out.push(btvec_cur_value::<CowProfile>(&c));

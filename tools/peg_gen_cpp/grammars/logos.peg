@@ -2072,6 +2072,14 @@
                    / PLUS LIFETIME => { CODE: AUTO_LIFE_BOUND,  NAME: $2 }
     dyn_type <- AMP LIFETIME KW_MUT KW_DYN IDENT trait_qual_seg* LT_TYPE bound_arg (COMMA bound_arg)* COMMA? GT_TYPE dyn_auto_bound*
              => { CODE: DYN_TYPE, NAME: $5, QUAL_PARTS: $6, LIFETIME: $2, IS_MUT: true, ITEMS: $..., IS_REF: true }
+              / AMP LIFETIME KW_MUT KW_DYN IDENT trait_qual_seg* LPAREN closure_type_args RPAREN ARROW type_ref dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $5, QUAL_PARTS: $6, LIFETIME: $2, IS_MUT: true, PARAMS: $8, RET_TYPE: $11, ITEMS: $..., IS_REF: true }
+              / AMP LIFETIME KW_MUT KW_DYN IDENT trait_qual_seg* LPAREN RPAREN ARROW type_ref dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $5, QUAL_PARTS: $6, LIFETIME: $2, IS_MUT: true, RET_TYPE: $10, ITEMS: $..., IS_REF: true }
+              / AMP LIFETIME KW_MUT KW_DYN IDENT trait_qual_seg* LPAREN closure_type_args RPAREN dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $5, QUAL_PARTS: $6, LIFETIME: $2, IS_MUT: true, PARAMS: $8, ITEMS: $..., IS_REF: true }
+              / AMP LIFETIME KW_MUT KW_DYN IDENT trait_qual_seg* LPAREN RPAREN dyn_auto_bound*
+             => { CODE: DYN_TYPE, NAME: $5, QUAL_PARTS: $6, LIFETIME: $2, IS_MUT: true, ITEMS: $..., IS_REF: true }
               / AMP LIFETIME KW_MUT KW_DYN IDENT trait_qual_seg* dyn_auto_bound*
              => { CODE: DYN_TYPE, NAME: $5, QUAL_PARTS: $6, LIFETIME: $2, IS_MUT: true, ITEMS: $..., IS_REF: true }
               / AMP LIFETIME KW_DYN IDENT trait_qual_seg* LPAREN closure_type_args RPAREN ARROW type_ref dyn_auto_bound*
@@ -3431,6 +3439,7 @@
 
     unary_expr_ns <- STAR  unary_expr_ns => { CODE: DEREF,      VALUE: $2 }
                    / AMP KW_MUT unary_expr_ns => { CODE: ADDR_OF_MUT, VALUE: $3 }
+                   / AND KW_MUT unary_expr_ns => { CODE: ADDR_OF_MUT, OP: $1, VALUE: $3 }
                    / MINUS unary_expr_ns => { CODE: UNARY,  OP: $1, VALUE: $2 }
                    / BANG  unary_expr_ns => { CODE: UNARY,  OP: $1, VALUE: $2 }
                    / AMP   unary_expr_ns => { CODE: UNARY,  OP: $1, VALUE: $2 }
@@ -3623,6 +3632,7 @@
                 / AMP IDENT KW_CONST unary_expr => { CODE: RAW_BORROW, REL_KW: $2, VALUE: $4 }
                 / AMP IDENT KW_MUT unary_expr => { CODE: RAW_BORROW, REL_KW: $2, VALUE: $4, MUTPTR: true }
                 / AMP KW_MUT unary_expr => { CODE: ADDR_OF_MUT, VALUE: $3 }
+                / AND KW_MUT unary_expr => { CODE: ADDR_OF_MUT, OP: $1, VALUE: $3 }
                 / MINUS unary_expr => { CODE: UNARY,  OP: $1, VALUE: $2 }
                 / BANG  unary_expr => { CODE: UNARY,  OP: $1, VALUE: $2 }
                 / AMP   unary_expr => { CODE: UNARY,  OP: $1, VALUE: $2 }
@@ -4333,6 +4343,20 @@
               => { CODE: STATIC_CALL, RECEIVER: $2, TYPE_PARAMS: $4, TYPE: $7, NAME: $10, ARGS: $12 }
                / LT IDENT KW_AS simple_type GT_TYPE COLONCOLON IDENT LPAREN call_arg_list? RPAREN
               => { CODE: STATIC_CALL, RECEIVER: $2, TYPE: $4, NAME: $7, ARGS: $9 }
+               // Rust's qualified self without a trait at a nominal type:
+               // `<Vec<i64>>::new()` is `Vec::<i64>::new()`, `<C>::m()` is `C::m()`.
+               / LT IDENT LT_TYPE type_arg_list GT_TYPE GT_TYPE COLONCOLON IDENT_ANY LPAREN call_arg_list? RPAREN
+              => { CODE: STATIC_CALL, RECEIVER: $2, TYPE_PARAMS: $4, NAME: $8, ARGS: $10 }
+               / LT IDENT GT_TYPE COLONCOLON IDENT_ANY LPAREN call_arg_list? RPAREN
+              => { CODE: STATIC_CALL, RECEIVER: $2, NAME: $5, ARGS: $7 }
+               // ... and at ANY other type: `<(A, B)>::empty()`, `<()>::m()`,
+               // `<[T; N] as Tr>::m()`, `<[T]>::m()`, `<&T>::m(x)`,
+               // `<fn(i64) -> i64>::m()`, `<dyn Tr>::m()`. The self type rides in
+               // VALUE, the trait (when written) in TYPE (lower_qself_call_).
+               / LT type_ref KW_AS simple_type GT_TYPE COLONCOLON IDENT_ANY LPAREN call_arg_list? RPAREN
+              => { CODE: STATIC_CALL, VALUE: $2, TYPE: $4, NAME: $7, ARGS: $9 }
+               / LT type_ref GT_TYPE COLONCOLON IDENT_ANY LPAREN call_arg_list? RPAREN
+              => { CODE: STATIC_CALL, VALUE: $2, NAME: $5, ARGS: $7 }
                // `Type::method::<T>(args)` — turbofish on the METHOD (its own
                // generics), distinct from `Type::<T>::method(...)` (turbofish on
                // the type). TYPE_PARAMS are the method's args; sema applies them

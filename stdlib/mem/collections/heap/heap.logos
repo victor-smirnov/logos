@@ -23,7 +23,7 @@ impl<T: Ord> BinaryHeap<T> {
 
     /// Creates an empty heap with room for at least `n` elements.
     pub fn with_capacity(n: usize) -> BinaryHeap<T> {
-        return BinaryHeap { data: vec_with_capacity::<T>(n) };
+        return BinaryHeap { data: Vec::<T>::with_capacity(n) };
     }
 
     /// The number of elements.

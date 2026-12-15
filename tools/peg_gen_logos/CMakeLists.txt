@@ -26,7 +26,7 @@ add_custom_command(
             --emit-module ${PGL_PKG_MANIFEST}
             -o ${PGL_PKG_BIN}
     DEPENDS logosc ${PGL_PKG_MANIFEST} ${PGL_PKG_SRCS}
-            stdlib_binary stdlib_uring logos_rt logos_fibers
+            stdlib_binary ${LOGOS_STDLIB_ARCHIVES} stdlib_uring logos_rt logos_fibers
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building peg_gen_logos sub-package archive: libpeg_gen_logos_pkg.a"
 )
@@ -54,7 +54,7 @@ add_custom_command(
         -l ${PGL_PKG_BIN}
         ${PGL_SRC} -o ${PGL_OBJ}
     DEPENDS logosc ${PGL_SRC} ${PGL_PKG_BIN}
-            stdlib_binary stdlib_uring logos_rt logos_fibers
+            stdlib_binary ${LOGOS_STDLIB_ARCHIVES} stdlib_uring logos_rt logos_fibers
     COMMENT "logosc: tools/peg_gen_logos/main.logos"
 )
 

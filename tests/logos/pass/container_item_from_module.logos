@@ -22,11 +22,11 @@ pub deem big<V>(v: Boxes<V>) {
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut c = create_ctr::<typeof(Boxes::<u64>)>(&snap, 1u64);
-    c.append(3u64);
-    c.append(25u64);
-    c.append(7u64);
-    c.append(42u64);
+    let mut c = create_ctr::<typeof(Boxes::<u64>)>(&snap, 1u64).unwrap();
+    c.append(3u64).unwrap();
+    c.append(25u64).unwrap();
+    c.append(7u64).unwrap();
+    c.append(42u64).unwrap();
     let rows: Vec<(i64, u64)> = match big(&c)
     { Result::Ok(r) => { r } Result::Err(_e) => { return 1i32; } };
     if rows.len() != 2 { return 2i32; }

@@ -1,131 +1,94 @@
 // logos.lcm.canon.dvmap — the runtime-typed (DView) ordered map over Canon
-// (ADR 0039 M4b; it replaces deem.data's DView containers).
+// (ADR 0039 M4b; ADR 0048 R5b/R5c: keys under the Writ order, mixed types).
 //
 // A `container M { kind ordered_map; entry { key: DView, val: DView } }` is a
 // `str`-keyed, `str`-valued Canon family underneath (both columns VLE), with a
-// DView surface the factory adds on top. This module is what that surface calls:
+// DView surface the factory adds on top. This module is what that surface and
+// the family's nodes call:
 //
-//   * TAGS. The map is homogeneous: the first insert fixes the key's and the
-//     value's (tag, meta); a later insert of another type is refused
-//     (InsertError::KeyType / ValueType, in metaclass). The four words live in the
-//     container's user-metadata slot, which rides every root change; a map
-//     emptied (clear / the last remove) loses them and accepts any type again.
+//   * CELLS. A key or a value is stored as its tag (8 bytes LE), its meta
+//     (8 bytes LE) and its object bytes. A map holds values of any types, and
+//     keys of any ordered types; equal keys of different types (i64 1, u64 1;
+//     −0.0, +0.0) are one key, which keeps the first insert's cell.
 //
-//   * KEY BYTES. The tree orders keys by plain byte comparison, so a key is
-//     stored as an ORDER-PRESERVING PREFIX followed by its raw object bytes:
-//     a fixed-width integer as big-endian (sign bit flipped for i64), then the
-//     same value little-endian as the object; a string is its bytes alone (its
-//     byte order IS its order). Equal prefixes imply equal objects (the prefix
-//     is a bijection of the value), so the suffix never decides an order — it
-//     is there so a read can hand back a view of the object in place.
+//   * ORDER. The family's leaves and branches compare two key cells under the
+//     Writ order (`logos.mem.writ.order`), reading both in place:
+//     `dv_key_cmp`. An array key's object bytes are a self-contained Writ run
+//     (`WritObjectData`); its elements are read in place too.
 //
 //   * VIEWS. A key or value read back is a DView pointing INTO the node block:
 //     valid until the map is next written, the in-container borrow contract.
 //     The object bytes are unaligned there; DView's Datum read is unaligned.
 //
-// The key bytes travel through the backing family as a `&str` that may not be
+// The cell bytes travel through the backing family as a `&str` that is not
 // UTF-8: an internal encoding that never reaches user code as text.
 package logos.lcm.canon.dvmap;
 
-use logos.lang.writ.dview;       // DView, htag_size
-use logos.lang.writ.anyval;      // W_I64 / W_STRING
+use logos.lang.writ.dview;       // DView
+use logos.mem.writ.order;        // writ_order
 use logos.mem.collections.vec;
 use logos.lang.slice;
 use logos.lang.ptr;              // read_unaligned
+use logos.mem.bt.btss;           // btss_count, btss_row_bytes
+use logos.mem.bt.check;          // KeyOrd
+use logos.mem.pkd;               // PkdAlloc
 
-/// The map's element types: the key's and the value's (tag, meta).
-pub struct DvTags {
-    pub ktag: u64,
-    pub kmeta: u64,
-    pub vtag: u64,
-    pub vmeta: u64,
-}
+/// A cell's header: tag and meta.
+pub const DV_CELL_HEAD: u64 = 16u64;
 
-/// The tag record's size in the user-metadata slot.
-pub const DV_TAGS_BYTES: u64 = 32u64;
-
-/// Read the record at `p` (the slot's first byte; unaligned).
-pub fn dv_tags_read(p: *const u8) -> DvTags {
-    unsafe {
-        return DvTags {
-            ktag: read_unaligned::<u64>(p as *const u64),
-            kmeta: read_unaligned::<u64>(p.byte_add(8) as *const u64),
-            vtag: read_unaligned::<u64>(p.byte_add(16) as *const u64),
-            vmeta: read_unaligned::<u64>(p.byte_add(24) as *const u64),
-        };
-    }
-}
-
-fn push_le(out: &mut Vec<u8>, v: u64, n: u64) {
+fn push_le(out: &mut Vec<u8>, v: u64) {
     let mut i: u64 = 0u64;
-    while i < n { out.push(((v >> (i * 8u64)) & 255u64) as u8); i = i + 1u64; }
+    while i < 8u64 { out.push(((v >> (i * 8u64)) & 255u64) as u8); i = i + 1u64; }
 }
 
-fn push_be(out: &mut Vec<u8>, v: u64, n: u64) {
-    let mut i: u64 = n;
-    while i > 0u64 { i = i - 1u64; out.push(((v >> (i * 8u64)) & 255u64) as u8); }
-}
-
-/// The record's bytes (four little-endian words).
-pub fn dv_tags_bytes(t: &DvTags, out: &mut Vec<u8>) {
-    push_le(out, t.ktag, 8u64);
-    push_le(out, t.kmeta, 8u64);
-    push_le(out, t.vtag, 8u64);
-    push_le(out, t.vmeta, 8u64);
-}
-
-fn load_le_n(p: *const u8, n: u64) -> u64 {
-    let mut v: u64 = 0u64;
-    let mut i: u64 = 0u64;
-    while i < n {
-        v = v | ((unsafe { *p.byte_add(i as usize) } as u64) << (i * 8u64));
-        i = i + 1u64;
-    }
-    return v;
-}
-
-fn is_string_tag(tag: u64) -> bool {
-    return dv_space(tag) == DV_SPACE_WRIT && dv_code(tag) == W_STRING;
-}
-
-/// `k`'s stored key bytes: the order-preserving prefix, then (for a
-/// fixed-width object) the raw object bytes.
-pub fn dv_key_bytes(k: &DView, out: &mut Vec<u8>) {
-    let tag: u64 = k.type_code();
-    let p: *const u8 = k.obj_ptr();
-    let n: u64 = k.obj_len();
-    let sz: u64 = htag_size(tag, k.meta_word());
-    if !is_string_tag(tag) && sz > 0u64 && n == sz && n <= 8u64 {
-        let mut v: u64 = load_le_n(p, n);
-        if dv_space(tag) == DV_SPACE_WRIT && dv_code(tag) == W_I64 {
-            v = v ^ (1u64 << 63u64);              // signed order as unsigned
-        }
-        push_be(out, v, n);
-        let mut i: u64 = 0u64;
-        while i < n { out.push(unsafe { *p.byte_add(i as usize) }); i = i + 1u64; }
-        return;
-    }
+/// `v`'s cell: tag, meta, object bytes.
+pub fn dv_cell_bytes(v: &DView, out: &mut Vec<u8>) {
+    push_le(out, v.type_code());
+    push_le(out, v.meta_word());
+    let p: *const u8 = v.obj_ptr();
+    let n: u64 = v.obj_len();
     let mut i: u64 = 0u64;
     while i < n { out.push(unsafe { *p.byte_add(i as usize) }); i = i + 1u64; }
 }
 
-/// The DView a stored key `b` decodes to under the map's key (tag, meta): a
-/// view of its object bytes in place (the suffix of a fixed-width key).
-pub fn dv_key_view(b: &[u8], tag: u64, meta: u64) -> DView {
-    let sz: u64 = htag_size(tag, meta);
+/// The DView a cell decodes to: its object bytes in place.
+pub fn dv_cell_view(b: &[u8]) -> DView {
     let len: u64 = b.len() as u64;
-    if !is_string_tag(tag) && sz > 0u64 && len == 2u64 * sz {
-        return DView::from_parts(unsafe { b.as_ptr().byte_add(sz as usize) }, sz, tag, meta);
+    if len < DV_CELL_HEAD { panic("dvmap: a cell shorter than its header"); }
+    unsafe {
+        let p: *const u8 = b.as_ptr();
+        let tag: u64 = read_unaligned::<u64>(p as *const u64);
+        let meta: u64 = read_unaligned::<u64>(p.byte_add(8) as *const u64);
+        return DView::from_parts(p.byte_add(DV_CELL_HEAD as usize), len - DV_CELL_HEAD, tag, meta);
     }
-    return DView::from_parts(b.as_ptr(), len, tag, meta);
 }
 
-/// A value's bytes read back as a DView under the map's value (tag, meta).
-pub fn dv_val_view(b: &[u8], tag: u64, meta: u64) -> DView {
-    return DView::from_parts(b.as_ptr(), b.len() as u64, tag, meta);
+/// Two key cells under the Writ order: <0, 0, >0.
+pub fn dv_key_cmp(a: &[u8], b: &[u8]) -> i32 {
+    return writ_order(&dv_cell_view(a), &dv_cell_view(b));
 }
 
-/// The object bytes of `v`, as the slice the backing family stores.
-pub fn dv_obj_slice<'a>(v: &DView) -> &'a [u8] {
-    return unsafe { slice_from_raw::<u8>(v.obj_ptr(), v.obj_len() as usize) };
+/// The cell of a `&str`-carried key as bytes.
+pub fn dv_str_bytes<'a>(s: &str) -> &'a [u8] {
+    return unsafe { slice_from_raw::<u8>(s.as_ptr(), s.len()) };
 }
+
+/// lower_bound over a leaf's or branch's key column (slot 0) under the Writ
+/// order: the first row whose key cell is >= `key`.
+pub unsafe fn dv_lower_bound(a: *mut PkdAlloc, key: &[u8]) -> u32 {
+    let mut lo: u32 = 0u32;
+    let mut hi: u32 = btss_count(a);
+    while lo < hi {
+        let mid: u32 = lo + (hi - lo) / 2u32;
+        if dv_key_cmp(btss_row_bytes(a, 0u32, mid), key) < 0i32 { lo = mid + 1u32; } else { hi = mid; }
+    }
+    return lo;
+}
+
+/// Is row `i` of the key column equal to `key` under the Writ order?
+pub unsafe fn dv_key_eq_at(a: *mut PkdAlloc, i: u32, key: &[u8]) -> bool {
+    return dv_key_cmp(btss_row_bytes(a, 0u32, i), key) == 0i32;
+}
+
+/// The order the tree checker holds a DView map's keys to.
+pub fn dv_key_ord() -> KeyOrd { return KeyOrd { signed: false, bytes: dv_key_cmp }; }

@@ -61,7 +61,7 @@ impl OrderedMapSource<i64, i64> for Steps {
 pub struct Probe { pub xs: Vec<(i64, i64)> }
 
 pub fn probe_rows(p: &Probe) -> Vec<(i64, i64)> {
-    let mut out: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
+    let mut out: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
     let mut i: usize = 0;
     while i < p.xs.len() { out.push(p.xs.get(i)); i = i + 1; }
     return out;
@@ -89,7 +89,7 @@ pub deem tail_count(s: &Steps) {
 
 fn main() -> i32 {
     let s: Steps = Steps { n: 200i64 };
-    let mut p: Probe = Probe { xs: vec_new::<(i64, i64)>() };
+    let mut p: Probe = Probe { xs: Vec::<(i64, i64)>::new() };
     p.xs.push((3i64, 1910i64));   // q.val matches e.val at e.key 191
     p.xs.push((4i64, 50i64));     // q.val matches e.val at e.key 5 — below the
                                   // narrowing, so the filter must exclude it

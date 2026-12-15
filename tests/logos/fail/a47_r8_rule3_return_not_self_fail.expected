@@ -1,0 +1,1 @@
+returning data from 't' requires its region to outlive the elided result's

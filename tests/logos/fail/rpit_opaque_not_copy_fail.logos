@@ -1,0 +1,9 @@
+// ADR 0041 D3: the hidden `Rect` is Copy (DIVERGENCES A16), the opaque type is not: the bound does not say `Copy`, so the first use moves. rustc 1.98.1 --edition 2024: E0382.
+package rpit_opaque_not_copy_fail;
+trait Area { fn area(&self) -> i64; }
+struct Rect { w: i64 }
+impl Rect { fn side(&self) -> i64 { return self.w; } }
+impl Area for Rect { fn area(&self) -> i64 { return self.w; } }
+fn mk() -> impl Area { return Rect { w: 1i64 }; }
+fn take<T: Area>(t: T) -> i64 { return t.area(); }
+fn main() -> i32 { let r = mk(); let a = take(r); return (a + r.area()) as i32; }

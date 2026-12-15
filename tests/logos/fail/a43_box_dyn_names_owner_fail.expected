@@ -1,0 +1,1 @@
+type 'Box<dyn Sp + Sync>' does not satisfy auto trait 'Send'

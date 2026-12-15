@@ -109,7 +109,7 @@ fn derive_graph_source_hook(target_offset: u32) -> () {
     // pointee type and the `vi`/`vs` column it fills are LITERAL in the branch
     // that owns them; the only runtime content is the field NAME (as a binding
     // via `#f` and as its own label via `##f`) and, for a Vec, the element type.
-    let mut flds: Vec<ExprBlob> = vec_new::<ExprBlob>();
+    let mut flds: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     let nf: u64 = view.ast_struct_field_count(item);
     let mut i: u64 = 0 as u64;
     while i < nf {
@@ -279,7 +279,7 @@ fn derive_graph_source_hook(target_offset: u32) -> () {
             #(fbody);
         }
         pub fn #enm<'a>(root: &'a #tnm) -> Vec<WritEdgeRow<'a>> {
-            let mut out: Vec<WritEdgeRow<'a>> = vec_new::<WritEdgeRow>();
+            let mut out: Vec<WritEdgeRow<'a>> = Vec::<WritEdgeRow>::new();
             #wnm(root, WG_ROOT_PARENT, WG_ROOT_KEY, WG_ROOT_IDX, &mut out);
             return out;
         }

@@ -1,0 +1,18 @@
+// A result position the callee declares `'static` holds 'static data: an
+// invariant one stays 'static, a covariant one shortens. rustc 1.98.1
+// --edition 2024: legal, exit 7. Twin: region-invariant-static-error-reporting.
+package call_result_static_position_admits;
+struct Invariant<'a> { p: Option<&'a mut &'a i64> }
+struct Co<'a> { r: &'a i64 }
+static K: i64 = 6i64;
+fn mk_static() -> Invariant<'static> { return Invariant { p: Option::None }; }
+fn mk_co() -> Co<'static> { return Co { r: &K }; }
+fn keep() -> Invariant<'static> { let s: Invariant<'static> = mk_static(); return s; }
+fn shorten<'a>(x: &'a i64) -> Co<'a> { return mk_co(); }
+fn main() -> i32 {
+    let v: i64 = 1i64;
+    let i: Invariant<'static> = keep();
+    let c: Co = shorten(&v);
+    let n: i64 = match i.p { Option::None => 1i64, Option::Some(_q) => 0i64 };
+    return (*c.r + n) as i32;
+}

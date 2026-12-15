@@ -7,8 +7,8 @@ fn first_or(v: &Vec<i64>, d: i64) -> i64 {
     return v.get(0);
 }
 fn main() -> i32 {
-    let mut a = vec_new::<i64>(); a.push(22i64);
-    let b = vec_new::<i64>();
+    let mut a = Vec::<i64>::new(); a.push(22i64);
+    let b = Vec::<i64>::new();
     if first_or(&a, 0i64)  != 22i64 { return 1; }
     if first_or(&b, 99i64) != 99i64 { return 2; }
     return 0;

@@ -20,7 +20,7 @@ use logos.mem.string;
 pub struct Col { pub n: i64 }
 pub trait ColSource { rel cell(pos: i64, val: i64); }
 pub fn col_all(c: &Col) -> Vec<(i64, i64)> {
-    let mut out: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
+    let mut out: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
     let mut i: i64 = 0i64;
     while i < c.n { out.push((i, i * 10i64)); i = i + 1i64; }
     return out;
@@ -29,7 +29,7 @@ impl ColSource for Col { rel cell = col_all; }
 
 // a NARROWED producer: only the rows that can match `val > 100`
 pub fn col_big(c: &Col) -> Vec<(i64, i64)> {
-    let mut out: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
+    let mut out: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
     let mut i: i64 = 11i64;
     while i < c.n { out.push((i, i * 10i64)); i = i + 1i64; }
     return out;

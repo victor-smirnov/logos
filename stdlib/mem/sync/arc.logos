@@ -75,9 +75,9 @@ unsafe impl<T: ?Sized + Send + Sync> Sync for Weak<T> {}
 pub fn arc_new<T>(val: T) -> Arc<T> {
     let inner: *mut ArcInner<T> = alloc(sizeof::<ArcInner<T>>()) as *mut ArcInner<T>;
     unsafe {
-        inner.val    = val;
-        inner.strong = atomic_i32_new(1);
-        inner.weak   = atomic_i32_new(1);   // implicit weak held by strong refs
+        logos.lang.ptr::write(&mut inner.val as *mut T, val);
+        logos.lang.ptr::write(&mut inner.strong as *mut AtomicI32, atomic_i32_new(1));
+        logos.lang.ptr::write(&mut inner.weak as *mut AtomicI32, atomic_i32_new(1));   // implicit weak held by strong refs
     }
     return Arc { inner: inner };
 }
@@ -93,8 +93,8 @@ pub fn arc_new<T>(val: T) -> Arc<T> {
 // macro-derived struct with no literal form, or incremental construction).
 pub unsafe fn arc_new_uninit<T>() -> Arc<T> {
     let inner: *mut ArcInner<T> = alloc(sizeof::<ArcInner<T>>()) as *mut ArcInner<T>;
-    inner.strong = atomic_i32_new(1);
-    inner.weak   = atomic_i32_new(1);   // implicit weak held by strong refs
+    logos.lang.ptr::write(&mut inner.strong as *mut AtomicI32, atomic_i32_new(1));
+    logos.lang.ptr::write(&mut inner.weak as *mut AtomicI32, atomic_i32_new(1));   // implicit weak held by strong refs
     return Arc { inner: inner };
 }
 

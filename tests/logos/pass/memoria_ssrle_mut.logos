@@ -70,7 +70,7 @@ fn rand_run(bps: u32, st: &mut u64, rl_cap: u64) -> SsrleRun {
 }
 
 fn rand_runs(bps: u32, st: &mut u64, n: i64, rl_cap: u64) -> Vec<SsrleRun> {
-    let mut v: Vec<SsrleRun> = vec_new::<SsrleRun>();
+    let mut v: Vec<SsrleRun> = Vec::<SsrleRun>::new();
     let mut i: i64 = 0i64;
     while i < n {
         v.push(rand_run(bps, st, rl_cap));
@@ -80,7 +80,7 @@ fn rand_runs(bps: u32, st: &mut u64, n: i64, rl_cap: u64) -> Vec<SsrleRun> {
 }
 
 fn runs_until_units(bps: u32, st: &mut u64, min_units: u64, rl_cap: u64) -> Vec<SsrleRun> {
-    let mut v: Vec<SsrleRun> = vec_new::<SsrleRun>();
+    let mut v: Vec<SsrleRun> = Vec::<SsrleRun>::new();
     let mut going: bool = true;
     while going {
         v.push(rand_run(bps, st, rl_cap));
@@ -109,7 +109,7 @@ fn syms_eq(a: &Vec<u64>, b: &Vec<u64>) -> bool {
 }
 
 fn syms_splice(base: &Vec<u64>, at: u64, ins: &Vec<u64>) -> Vec<u64> {
-    let mut v: Vec<u64> = vec_new::<u64>();
+    let mut v: Vec<u64> = Vec::<u64>::new();
     let mut i: usize = 0;
     while i < at as usize {
         v.push(base.get(i));
@@ -129,7 +129,7 @@ fn syms_splice(base: &Vec<u64>, at: u64, ins: &Vec<u64>) -> Vec<u64> {
 }
 
 fn syms_cut(base: &Vec<u64>, from: u64, to: u64) -> Vec<u64> {
-    let mut v: Vec<u64> = vec_new::<u64>();
+    let mut v: Vec<u64> = Vec::<u64>::new();
     let mut i: usize = 0;
     while i < base.length() {
         if i < from as usize || i >= to as usize {
@@ -141,7 +141,7 @@ fn syms_cut(base: &Vec<u64>, from: u64, to: u64) -> Vec<u64> {
 }
 
 fn syms_slice_of(base: &Vec<u64>, from: u64, to: u64) -> Vec<u64> {
-    let mut v: Vec<u64> = vec_new::<u64>();
+    let mut v: Vec<u64> = Vec::<u64>::new();
     let mut i: usize = from as usize;
     while i < to as usize {
         v.push(base.get(i));
@@ -158,7 +158,7 @@ fn oracle_access(bps: u32, runs: &Vec<SsrleRun>, pos: u64) -> u64 {
 
 fn test_symbols(bps: u32, st: &mut u64) -> Vec<u64> {
     let alpha: u64 = 1u64 << (bps as u64);
-    let mut syms: Vec<u64> = vec_new::<u64>();
+    let mut syms: Vec<u64> = Vec::<u64>::new();
     if bps <= 2u32 {
         let mut s: u64 = 0u64;
         while s < alpha {
@@ -226,7 +226,7 @@ fn verify_state(seq: &PkdSsrle, expect: &Vec<SsrleRun>, st: &mut u64, extra: i64
         k = k + 1;
     }
     // sampled positions: access + rank parity
-    let mut positions: Vec<u64> = vec_new::<u64>();
+    let mut positions: Vec<u64> = Vec::<u64>::new();
     positions.push(0u64);
     positions.push(size);
     if size > 0u64 {
@@ -263,7 +263,7 @@ fn verify_state(seq: &PkdSsrle, expect: &Vec<SsrleRun>, st: &mut u64, extra: i64
     while si < syms.length() {
         let sym: u64 = syms.get(si);
         let total: u64 = ssrle_rank_eq(bps, expect, size, sym);
-        let mut ranks: Vec<u64> = vec_new::<u64>();
+        let mut ranks: Vec<u64> = Vec::<u64>::new();
         ranks.push(0u64);
         if total > 0u64 {
             ranks.push(total / 2u64);
@@ -356,7 +356,7 @@ fn driver_insert_remove(bps: u32, st: &mut u64) -> i32 {
         if rc == 0i32 {
             let size: u64 = oracle.length() as u64;
             let pos: u64 = size / 3u64;
-            let mut burst: Vec<u64> = vec_new::<u64>();
+            let mut burst: Vec<u64> = Vec::<u64>::new();
             let symv: u64 = rnd(st) % (1u64 << (bps as u64));
             let mut i: i64 = 0i64;
             while i < 40i64 {
@@ -442,7 +442,7 @@ fn driver_split_merge(bps: u32, st: &mut u64, big: bool) -> i32 {
     let size: u64 = stream.length() as u64;
     let nunits: u64 = ssrle_compute_size(bps, &runs, 0u64);
     let block_size: u32 = pkd_ssrle_block_size(alphabet, nunits * 2u64 + 64u64);
-    let mut cuts: Vec<u64> = vec_new::<u64>();
+    let mut cuts: Vec<u64> = Vec::<u64>::new();
     cuts.push(0u64);
     cuts.push(1u64);
     cuts.push(size / 3u64);
@@ -656,7 +656,7 @@ fn misc_merge_shape(bps: u32, st: &mut u64, data_size: i64) -> i32 {
         if rc == 0i32 {
             let s1: Vec<u64> = ssrle_materialize(bps, &runs1);
             let s2: Vec<u64> = ssrle_materialize(bps, &runs2);
-            let mut whole: Vec<u64> = vec_new::<u64>();
+            let mut whole: Vec<u64> = Vec::<u64>::new();
             let mut j: usize = 0;
             while j < s1.length() {
                 whole.push(s1.get(j));
@@ -756,7 +756,7 @@ fn check_targeted_fixes(st: &mut u64) -> i32 {
     let bps: u32 = 2u32;
     let alphabet: u32 = 4u32;
     let pat: u64 = 3u64;
-    let mut runs: Vec<SsrleRun> = vec_new::<SsrleRun>();
+    let mut runs: Vec<SsrleRun> = Vec::<SsrleRun>::new();
     runs.push(ssrle_run_new(bps, 1u32, pat, 200u64));
     let nunits: u64 = ssrle_compute_size(bps, &runs, 0u64);
     let block_size: u32 = pkd_ssrle_block_size(alphabet, nunits + 64u64);
@@ -824,7 +824,7 @@ fn check_targeted_fixes(st: &mut u64) -> i32 {
     let bps2: u32 = 1u32;
     let alphabet2: u32 = 2u32;
     let mrl: u64 = ssrle_max_run_length(bps2, 1u32);
-    let mut runs2: Vec<SsrleRun> = vec_new::<SsrleRun>();
+    let mut runs2: Vec<SsrleRun> = Vec::<SsrleRun>::new();
     runs2.push(ssrle_run_new(bps2, 1u32, 1u64, mrl));
     let nunits2: u64 = ssrle_compute_size(bps2, &runs2, 0u64);
     let block_size2: u32 = pkd_ssrle_block_size(alphabet2, nunits2 + 64u64);

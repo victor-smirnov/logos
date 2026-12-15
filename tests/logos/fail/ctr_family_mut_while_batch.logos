@@ -56,11 +56,11 @@ pub container Led {
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64);
-    c.insert(1u64, 10u64);
+    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64).unwrap();
+    c.insert(1u64, 10u64).unwrap();
     let mut s = c.leaf_batches();
     let ok: bool = s.advance();
     let b = s.batch(&c);              // the batch borrows the leaf…
-    c.insert(3u64, 30u64);            // …so THIS must be refused
+    c.insert(3u64, 30u64).unwrap();            // …so THIS must be refused
     return if ok { b.len() as i32 } else { 9i32 };
 }

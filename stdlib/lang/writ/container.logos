@@ -240,7 +240,7 @@ impl Writ {
     pub fn put<T>(self: &mut Writ, v: T) -> Slot<T> {
         unsafe {
             let p: *mut T = allocator_alloc(self.allocator.get(), sizeof::<T>() as i64, align_of::<T>() as i64) as *mut T;
-            *p = v;
+            logos.lang.ptr::write(p, v);
             return Slot { p: p };
         }
     }

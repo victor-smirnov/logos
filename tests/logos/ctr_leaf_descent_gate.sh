@@ -203,8 +203,8 @@ callee_total() {
     awk -F'\t' -v ce="$1" '$3 ~ ce { n += $1 } END { if (n > 0) print n }' "$TMPD/edges"
 }
 
-SEEK_RE='[.]gen[.]Hs[0-9a-f]+__seek__f__'
-NEXT_RE='[.]gen[.]Hs[0-9a-f]+__next__f__'
+SEEK_RE='[.]gen[$][$]Hs[0-9a-f]+__seek__f__'
+NEXT_RE='[.]gen[$][$]Hs[0-9a-f]+__next__f__'
 
 BATCH_DESCENTS=$(edge 'LeafWalk__advance' "$SEEK_RE")
 LAND_DESCENTS=$(edge '__ctr_brows_' "$SEEK_RE")

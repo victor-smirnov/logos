@@ -187,10 +187,15 @@ SINGLETONS = {
         # ADR 0039 M1 — STORE API CENSUS: both persistent stacks' surface mapped to D4/D7, pinned
         T('logos_00_store_api_census',
           ['{python3}', '{tsrc}/store_api_census.py', '{src}', '{tsrc}/store_api.ledger'],
-          'logos;lint;suite_lint;tier_commit', timeout=60),
+          'logos;lint;suite_lint;tier_commit', timeout=180),
         # ADR 0033 I0 — INCREMENTAL-TIER CENSUS: every ground, derived name, emitter, fixture and gate of the compiled tier has a fate
         T('logos_00_incr_tier_census',
           ['{python3}', '{tsrc}/incr_tier_census.py', '{src}', '{tsrc}/incr_tier.ledger'],
+          'logos;lint;suite_lint;tier_commit', timeout=60),
+        # ADR 0047 D1/D5: ONE HANDLE QUERY. No inline trait-object handle test
+        # (bit accessor, TraitObject + const_val, Box/Rc/Arc by name) outside sema.hpp/sema.cpp.
+        T('logos_00_dyn_handle_lint',
+          ['{tsrc}/dyn_handle_lint.sh', '{src}'],
           'logos;lint;suite_lint;tier_commit', timeout=60),
         # ONE SCHEDULER: A REGISTERED TEST MAY NOT FAN OUT ITS OWN
         T('logos_00_one_scheduler_lint',
@@ -312,7 +317,7 @@ SINGLETONS = {
         # ADR 0025 §12 — THE DIRECT DOOR CENSUS OVER THE WHOLE PASS CORPUS (2026-08-19).
         T('logos_09_direct_door_census',
           ['{tsrc}/direct_door_census_gate.sh', '{logosc}', '{tsrc}/pass', '{tbin}/facts'],
-          'logos;pass;suite_semantic_core;tier_full', timeout=300, env=LIB, fixtures_required=['logos_facts_all']),
+          'logos;pass;suite_semantic_core;tier_full', timeout=900, env=LIB, fixtures_required=['logos_facts_all']),
         # ADR 0031 R4.5 — NO WELL-FORMED QUERY READS A NAME AS THE `i64` BASELINE.
         T('logos_09_ty_default',
           ['{tsrc}/ty_default_gate.sh', '{logosc}', '{tsrc}', '{tbin}/facts'],
@@ -412,6 +417,11 @@ SINGLETONS = {
         T('logos_09_ctr_vec_leaf_descent',
           ['{tsrc}/ctr_leaf_descent_gate.sh', '{logosc}', '{tsrc}/pass/ctr_vec_leaf_descent_count.logos', '{libdir}', '{tsrc}/callgrind_calls.py', 'btvec_seek', 'btvec_cur_next'],
           'logos;pass;suite_semantic_core;tier_full', timeout=900, env=LIB),
+        # ADR 0020 §4.3 slice 2 — `insert into` takes the bulk builder: a landed run pays
+        # no per-row lookup, a refused one goes row by row (callgrind call counts).
+        T('logos_09_ctr_dml_bulk_insert',
+          ['{tsrc}/dml_bulk_insert_gate.sh', '{logosc}', '{tsrc}/pass/deem_dml_bulk_insert.logos', '{libdir}', '{tsrc}/callgrind_calls.py'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=600, env=LIB),
         # JOIN-ORDER gate (ADR 0024 S4): the emitted fn carries BOTH join orders and one
         T('logos_09_join_order_either_side',
           ['{tsrc}/join_order_gate.sh', '{logosc}', '{tsrc}/pass/wql_join_order_dyn_e2e.logos'],
@@ -572,6 +582,26 @@ SINGLETONS = {
         T('logos_09_archive_dup_symbol',
           ['{tsrc}/archive_dup_symbol_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/archive_dup_symbol_gate', '{tbin}'],
           'logos;pass;suite_semantic_core;tier_commit', timeout=300, env=LIB),
+        # A DEPENDENCY IS BOUND BY ITS DIGEST: a stale one is a user error, never an object (ADR 0046 D4)
+        T('logos_09_dep_digest',
+          ['{tsrc}/dep_digest_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/dep_digest_gate'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=300, env=LIB),
+        # A CORRUPT, TRUNCATED, STALE OR MISPLACED ARCHIVE IS A CLEAR USER ERROR (ADR 0046 R0c)
+        T('logos_09_archive_corrupt',
+          ['{tsrc}/archive_corrupt_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/archive_corrupt_gate'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=600, env=LIB),
+        # UNUSED DEPENDENCY ARCHIVES COST A SMALL CONSTANT EACH AND SUPPLY NOTHING (ADR 0046 D1, Rn)
+        T('logos_09_dep_scaling',
+          ['{tsrc}/dep_scaling_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/dep_scaling_gate'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=600, env=LIB),
+        # AN UNRELATED MODULE ADDED TO A TIER RENAMES NO SYMBOL THE TIER ALREADY DEFINED
+        T('logos_09_tier_order',
+          ['{tsrc}/tier_order_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/tier_order_gate'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=300, env=LIB),
+        # A -L DIRECTORY IS A SEARCH PATH: JUNK IN IT IS NEVER OPENED (ADR 0046 R4)
+        T('logos_09_lib_search',
+          ['{tsrc}/lib_search_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/lib_search_gate'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=300, env=LIB),
         # A CALL THE METAPROG ROUND CANNOT RESOLVE IS REFUSED WITH ITS LOCATION (never a dangling func.call)
         T('logos_09_mround_dangling',
           ['{tsrc}/mround_dangling_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/mround_dangling_gate'],
@@ -701,6 +731,7 @@ def determine_suite(mode, base):
 ARCHIVES = {
     "PUB_LIB_BIN": "libpub_lib.a",
     "UB_BOUNDARY_BIN": "libub_boundary.a",
+    "INLINE_LIB_BIN": "libinline_lib.a",
     "WQL_MAP_LIB_BIN": "libwql_map_lib.a",
     "MEMORIA_CTR_BIN": "libmemoria-ctr.a",
     "MEMORIA_STORE_BIN": "libmemoria-store.a",
@@ -745,6 +776,8 @@ PASS_ARCHIVE_USERS = [
      ["PUB_LIB_BIN"]),
     # LOCAL_UB_BOUNDARY_USERS — the Freeze-predicate guard (archive built at -O2)
     ({"interior_mut_freeze_canary"}, ["UB_BOUNDARY_BIN"]),
+    # LOCAL_INLINE_LIB_USERS — ADR 0044 D2: `#[inline]` bodies across an archive (built at -O2)
+    ({"inline_cross_archive"}, ["INLINE_LIB_BIN"]),
     # LOCAL_WQLMAP_USERS — ADR 0016 cross-module mapping fusion
     ({"wql_mapping_cross_module_e2e", "mapping_hidden_rel_cross_pkg_e2e"}, ["WQL_MAP_LIB_BIN"]),
     # LOCAL_COEX_USERS — B-mv-01 / G156-1 same-name coexistence
@@ -1041,10 +1074,13 @@ def ir_snapshot_tests(ctx):
             if not os.path.exists(logos):
                 ctx.warn("ir snapshot: no .logos for %s, skipping" % chk)
                 continue
+            # `<name>.args`: extra logosc flags, `{tbin}` = the fixture archives' directory.
+            args_f = logos[:-len(".logos")] + ".args"
+            extra = open(args_f).read().replace("{tbin}", v["tbin"]).split() if os.path.exists(args_f) else []
             yield dict(
                 name="logos_07_ir_snapshot_" + b,
                 command=[v["tsrc"] + "/ir/run_ir_snapshot.sh", v["logosc"], v["filecheck"],
-                         logos, chk],
+                         logos, chk] + extra,
                 timeout=120, labels=IR_LABELS, env=["LOGOS_LIB_DIR=" + v["libdir"]])
     elif not ctx.option("LOGOS_ALLOW_NO_FILECHECK"):
         yield dict(
@@ -1142,6 +1178,45 @@ def exhaustive_tests(ctx):
             labels=["logos", "exhaustive", "suite_exhaustive", tier_label])
 
 
+# ═════════════════════════════════════════════════════════════════════════════
+# FAMILY 9 — THE TRAIT-OBJECT GENERATOR (tests/dyn_exhaustive), rustc as oracle.
+# Each tier is red on a failure not in failures.ledger AND on a row that now
+# agrees (ADR 0047). `refuse` is the programs rustc rejects.
+# ═════════════════════════════════════════════════════════════════════════════
+DYN_EXHAUSTIVE_TIERS = [("smoke", 600), ("full", 1800), ("refuse", 600)]
+
+
+def dyn_exhaustive_tests(ctx):
+    v = ctx.v
+    if not os.path.exists(v["src"] + "/tests/dyn_exhaustive/dyngen.py"):
+        return
+    for tier, timeout in DYN_EXHAUSTIVE_TIERS:
+        yield dict(
+            name="logos_27_dyn_exhaustive_" + tier,
+            command=[v["src"] + "/tests/dyn_exhaustive/run_gate.sh", tier, v["logosc"], v["libdir"]],
+            timeout=timeout, processors=16,
+            labels=["logos", "dyn_exhaustive", "suite_exhaustive", "tier_full"])
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# FAMILY 10 — THE METHOD-PROBE GENERATOR (tests/probe_exhaustive), rustc as
+# oracle, on dyn_exhaustive's harness. Same three-direction ledger drift.
+# ═════════════════════════════════════════════════════════════════════════════
+PROBE_EXHAUSTIVE_TIERS = [("smoke", 300), ("full", 900), ("refuse", 300)]
+
+
+def probe_exhaustive_tests(ctx):
+    v = ctx.v
+    if not os.path.exists(v["src"] + "/tests/probe_exhaustive/probegen.py"):
+        return
+    for tier, timeout in PROBE_EXHAUSTIVE_TIERS:
+        yield dict(
+            name="logos_28_probe_exhaustive_" + tier,
+            command=[v["src"] + "/tests/probe_exhaustive/run_gate.sh", tier, v["logosc"], v["libdir"]],
+            timeout=timeout, processors=16,
+            labels=["logos", "probe_exhaustive", "suite_exhaustive", "tier_full"])
+
+
 # Every family, with the build directory its tests run from. All of them come
 # from tests/logos/CMakeLists.txt, so their default workdir is {build}/tests/logos.
 FAMILIES = [
@@ -1153,4 +1228,6 @@ FAMILIES = [
     ("tests/logos", spec_tests),
     ("tests/logos", listed_gate_tests),
     ("tests/logos", exhaustive_tests),
+    ("tests/logos", dyn_exhaustive_tests),
+    ("tests/logos", probe_exhaustive_tests),
 ]

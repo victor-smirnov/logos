@@ -473,7 +473,7 @@ def _layout_items(c):
     if path == "slice":
         acc = _layout_access(shape, fname) % "ss[i]"
         fty = _layout_ftype(t, fname)
-        items.append(f"fn g_{shape}_{fname}(ss: &[{sn}], i: i64) -> {fty} "
+        items.append(f"fn g_{shape}_{fname}(ss: &[{sn}], i: usize) -> {fty} "
                      f"{{ return {acc}; }}")
     return items
 
@@ -519,7 +519,7 @@ def _layout_body(c):
     # long answer is then a measured disagreement, not a formatting constant.
     L.append('        let mut _acc: String = String::new();')
     L.append(f'        _acc.push_str(format!("#{c.cid}|{{}}", {n_expr}).as_str());')
-    L.append("        let mut _i: i64 = 0i64;")
+    L.append("        let mut _i: usize = 0;")
     L.append(f"        while _i < {n_expr} {{")
     if path == "slice":
         val = f"g_{shape}_{fname}(&{src}[..], _i)"
@@ -529,7 +529,7 @@ def _layout_body(c):
         val = _layout_access(shape, fname) % f"{src}[_i]"
     ph, ex = emit.print_exprs(fty, val)
     L.append(f'            _acc.push_str(format!(" {ph}", {", ".join(ex)}).as_str());')
-    L.append("            _i = _i + 1i64;")
+    L.append("            _i = _i + 1;")
     L.append("        }")
     L.append("        println_string(&_acc);")
     L.append("    }")
@@ -821,10 +821,10 @@ def _deem_body(c):
         # measured disagreement rather than a formatting crash.
         ph, ex = emit.print_exprs(elem, "r.get(_i)")
         L.append(f'        _acc.push_str(format!("#{c.cid}|{{}}", r.len()).as_str());')
-        L.append("        let mut _i: i64 = 0i64;")
+        L.append("        let mut _i: usize = 0;")
         L.append("        while _i < r.len() {")
         L.append(f'            _acc.push_str(format!(" {ph}", {", ".join(ex)}).as_str());')
-        L.append("            _i = _i + 1i64;")
+        L.append("            _i = _i + 1;")
         L.append("        }")
         L.append("        println_string(&_acc);")
     if ctx in ("padbefore", "padafter"):
@@ -832,7 +832,7 @@ def _deem_body(c):
         # query and the caller's frame interfere, so "did the query damage the
         # caller's own data" is a claim worth making, not just "was the answer
         # right".
-        L.append('        if padA[0i64] != 11i64 || padB[0i64] != 1u8 {')
+        L.append('        if padA[0] != 11i64 || padB[0] != 1u8 {')
         L.append(f'            println_string(&format!("PADCLOBBER {c.cid}"));')
         L.append("        }")
     L.append("    }")

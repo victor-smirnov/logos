@@ -212,9 +212,11 @@ impl PkdAlloc {
     unsafe fn layout_cell(self: &PkdAlloc, idx: u32) -> *mut u32 {
         return (self.buffer() as *mut u32).add(idx as usize);
     }
+    #[inline]
     pub unsafe fn element_offset(self: &PkdAlloc, idx: u32) -> u32 {
         return *self.layout_cell(idx);
     }
+    #[inline]
     pub unsafe fn element_size(self: &PkdAlloc, idx: u32) -> u32 {
         return self.element_offset(idx + 1u32) - self.element_offset(idx);
     }
@@ -236,6 +238,7 @@ impl PkdAlloc {
     // ── element addressing ───────────────────────────────────────────────
 
     /// Typed pointer to element `idx`'s payload.
+    #[inline]
     pub unsafe fn get<T>(self: &PkdAlloc, idx: u32) -> *mut T {
         return self.base().byte_add(self.element_offset(idx) as usize) as *mut T;
     }
@@ -272,7 +275,7 @@ impl PkdAlloc {
     /// Slot `idx`'s payload as `element_size / sizeof(S)` cells of `S`
     /// (pure-bytes cell types only — the FSE bound set).
     pub fn cells<S: Copy + Fst + StableLayout>(self: &PkdAlloc, idx: u32) -> &[S] {
-        assert(idx < self.elements(), "PkdAlloc::cells: bad slot index");
+        if idx >= self.elements() { panic("PkdAlloc::cells: bad slot index"); }
         return unsafe {
             slice_from_raw::<S>(self.get::<S>(idx) as *const S,
                                 (self.element_size(idx) as usize) / sizeof::<S>())
@@ -282,7 +285,7 @@ impl PkdAlloc {
     /// Slot `idx`'s payload as exclusive cells of `S`.
     pub fn cells_mut<S: Copy + Fst + StableLayout>(self: &mut PkdAlloc, idx: u32)
         -> &mut [S] {
-        assert(idx < self.elements(), "PkdAlloc::cells_mut: bad slot index");
+        if idx >= self.elements() { panic("PkdAlloc::cells_mut: bad slot index"); }
         return unsafe {
             slice_from_raw_mut::<S>(self.get::<S>(idx) as *mut S,
                                     (self.element_size(idx) as usize) / sizeof::<S>())

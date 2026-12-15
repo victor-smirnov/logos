@@ -9,7 +9,7 @@ impl Drop for Pay { fn drop(self: Pay) { } }
 struct Holder { p: Pay }
 
 fn mk(n: i64) -> Pay {
-    let mut v: Vec<i64> = vec_new::<i64>();
+    let mut v: Vec<i64> = Vec::<i64>::new();
     v.push(n);
     return Pay { n: n, v: v };
 }
@@ -45,7 +45,7 @@ fn s_nested() -> i64 {
 }
 
 fn s_vecelem() -> i64 {
-    let mut vv: Vec<Pay> = vec_new::<Pay>();
+    let mut vv: Vec<Pay> = Vec::<Pay>::new();
     vv.push(mk(1i64));
     return vv.len();
 }

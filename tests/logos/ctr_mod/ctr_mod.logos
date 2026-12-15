@@ -37,7 +37,7 @@ impl<T: Copy> BoxCtr<T> {
     }
     pub fn push(self: &mut BoxCtr<T>, v: T) {
         if self.n < self.cap {
-            unsafe { *((self.mem as *mut T).add(self.n)) = v; }
+            unsafe { logos.lang.ptr::write((self.mem as *mut T).add(self.n), v); }
             self.n = self.n + 1;
         }
     }

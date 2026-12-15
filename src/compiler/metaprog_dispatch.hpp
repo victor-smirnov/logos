@@ -67,7 +67,7 @@ struct MetaprogDispatchOpts {
     // link archives) — copy onto meta_prog.binary_symbols so mlir_gen
     // skips body emission for fns whose pre-baked impl is in those .a
     // files. Empty disables the skip (legacy behaviour).
-    StrSet binary_symbols;
+    SharedStrSet binary_symbols;
     // Optional: when non-null, dispatch records its per-phase timings here.
     CompileStats* stats_out = nullptr;
     // M5: persistent sema cache shared across every sema_lower in this

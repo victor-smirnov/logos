@@ -57,7 +57,7 @@ pub mapping Reach(es: &[E]) {
 pub deem farm(w: Reach) { from path p where p.a == 1i64 select (p.b) }
 
 fn alive(t: i64) -> Vec<E> {
-    let mut v: Vec<E> = vec_new::<E>();
+    let mut v: Vec<E> = Vec::<E>::new();
     if t < 2i64 { return v; }
     v.push(E { a: 1i64, b: 2i64 });
     if t < 4i64 { v.push(E { a: 2i64, b: 3i64 }); }
@@ -65,7 +65,7 @@ fn alive(t: i64) -> Vec<E> {
     return v;
 }
 fn delta(t: i64) -> Vec<(E, i64)> {
-    let mut v: Vec<(E, i64)> = vec_new::<(E, i64)>();
+    let mut v: Vec<(E, i64)> = Vec::<(E, i64)>::new();
     if t == 1i64 { v.push((E { a: 9i64, b: 9i64 }, -1i64)); }
     if t == 2i64 { v.push((E { a: 1i64, b: 2i64 }, 1i64)); v.push((E { a: 2i64, b: 3i64 }, 1i64)); }
     if t == 3i64 { v.push((E { a: 3i64, b: 4i64 }, 1i64)); v.push((E { a: 5i64, b: 1i64 }, 1i64)); }
@@ -73,9 +73,9 @@ fn delta(t: i64) -> Vec<(E, i64)> {
     return v;
 }
 // the hand sets: facts, far (= farm)
-fn hand_facts(t: i64) -> Vec<i64> { let mut v: Vec<i64> = vec_new::<i64>(); if t >= 2i64 { v.push(2i64); } return v; }
+fn hand_facts(t: i64) -> Vec<i64> { let mut v: Vec<i64> = Vec::<i64>::new(); if t >= 2i64 { v.push(2i64); } return v; }
 fn hand_far(t: i64) -> Vec<i64> {
-    let mut v: Vec<i64> = vec_new::<i64>();
+    let mut v: Vec<i64> = Vec::<i64>::new();
     if t >= 2i64 { v.push(2i64); }
     if t == 2i64 || t == 3i64 { v.push(3i64); }
     if t == 3i64 { v.push(4i64); }

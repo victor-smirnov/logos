@@ -184,6 +184,13 @@ struct TaggedEnumInfo {
         std::vector<TypeRef>  logos_types;   // parallel: original LogosType per field
         mlir::Type                     prefix;        // the tag, when `prefixed`
         int32_t                        field_base = 0; // index of field 0 in the struct
+        // Payload POSITION -> field index. A `()` payload is zero-size and has
+        // no field (-1), so after one the positions and the fields part ways
+        // (`V(i32, (), i64)`: fields 0 and 1 hold positions 0 and 2).
+        std::vector<int>               field_of_payload;
+        int field_at(size_t pos) const {
+            return pos < field_of_payload.size() ? field_of_payload[pos] : int(pos);
+        }
     };
     std::vector<VariantPayload> variants;
 
@@ -386,7 +393,7 @@ private:
     // (pointer), struct/tuple→DICompositeType with members+offsets; aggregates
     // not yet modelled get an opaque sized composite. Cached by TypeRef offset;
     // di_struct_inprogress_ guards self-referential structs (via pointer fields).
-    std::unordered_map<writ::arena_offset_t, mlir::LLVM::DITypeAttr> di_type_cache_;
+    std::unordered_map<const uint8_t*, mlir::LLVM::DITypeAttr> di_type_cache_;   // by type identity (address)
     std::unordered_set<std::string> di_struct_inprogress_;
     mlir::LLVM::DITypeAttr di_type(TypeRef t);
     mlir::LLVM::DITypeAttr di_struct_type(TypeRef t);
@@ -529,7 +536,7 @@ private:
     // re-computes the MLIR Type for each occurrence. Offsets are
     // stable for the lifetime of a single mlir_gen invocation (the
     // LProgram's type_pool arena isn't mutated by mlir_gen).
-    std::unordered_map<writ::arena_offset_t, mlir::Type> logos_to_mlir_cache_;
+    std::unordered_map<const uint8_t*, mlir::Type> logos_to_mlir_cache_;   // by type identity (address)
 
     // Names already forward-declared in the current generate() pass.
     // Replaces `mod.lookupSymbol(name)` as a duplicate-declaration guard:
@@ -823,6 +830,11 @@ private:
     // Emit (once) the drop_in_place glue fn for concrete type `ty` keyed on
     // `type_name`; returns its symbol (always non-empty so it can fill slot 0).
     std::string emit_drop_in_place_glue(std::string_view type_name, TypeRef ty);
+    // ADR 0044 D6: the link symbol of a per-type item mlir_gen synthesizes (`$drop_glue`,
+    // `$vtable`): `[<mid>..]<home>$$<key>__<item>`, home = the type's package, or
+    // `logos.lang.ptr` (which declares `drop_in_place`) for a type with none. An item
+    // starting with `$` is no method's name.
+    std::string type_item_symbol_(TypeRef ty, std::string_view key, std::string_view item) const;
 
     // Closure env drop glue: per closure-id, a `__closure_drop__<id>(env_ptr)`
     // fn that drops each owned droppable capture (env field i+1) then, if the
@@ -1066,6 +1078,12 @@ private:
     // A slotless (zero-width) argument is evaluated for effect only.
     bool lower_call_args(const std::vector<lir_view::ExprRef>& arg_refs, const FnSig& sig,
                          llvm::SmallVectorImpl<mlir::Value>& out);
+    // A `()`-typed call argument: its parameter is zero-width (param_abi_type
+    // is null for it), so the direct-call paths evaluate it and push nothing.
+    bool is_unit_arg_(lir_view::ExprRef a) {
+        TypeRef t = a ? a.type(pool_impl()) : TypeRef();
+        return t && t.kind() == LogosType::Kind::Void;
+    }
 
     // ONE resolution of an enum DECLARATION from a TypeRef — bare name first,
     // then the mono instance name, exactly the two steps `resolve_tagged_enum`
@@ -1192,10 +1210,13 @@ private:
     }
     // Module system (symbol-mangle rewrite, emission boundary): qualified LINK
     // symbol of a def (methods gain `<module>..`; free fns unchanged).
-    std::string link_name(lir_view::FunctionView fn) const {
-        if (!prog_) return std::string(fn.name());
-        return sym::link_name(fn, prog_->pkg_module_ids);
+    // ADR 0045 D5: computed once per function (the program is fixed while it is emitted).
+    const std::string& link_name(lir_view::FunctionView fn) const {
+        auto [it, fresh] = link_name_cache_.try_emplace(fn.self.addr());
+        if (fresh) it->second = prog_ ? sym::link_name(fn, prog_->pkg_module_ids) : std::string(fn.name());
+        return it->second;
     }
+    mutable std::unordered_map<const void*, std::string> link_name_cache_;
     // Qualify a (bare-module) method-CALL callee STRING to its exact link symbol
     // (full signature preserved) — used by the canonical() bridge before its
     // signature-stripping (ambiguous) fallback. Method shape: part before the
@@ -1229,7 +1250,10 @@ private:
     void mark_funcs_dirty() const noexcept { ffo_canon_dirty_ = true; }
     void ensure_ffo_canon_index(mlir::ModuleOp mod) const;
 
+    // ADR 0044 D6: each declared fn's name → its link symbol (forward_declare), for a callee spelled by name.
+    std::unordered_map<std::string, std::string> link_of_name_;
     std::string link_name_str(const std::string& callee) const {
+        if (auto it = link_of_name_.find(callee); it != link_of_name_.end()) return it->second;
         if (!prog_ || callee.find("..") != std::string::npos) return callee;
         // ⚠ SEPARATOR CLASS. The package head used to be "the last `.` BEFORE
         // the first `__`" — but `__` is legal inside a package SEGMENT
@@ -1243,7 +1267,7 @@ private:
         if (!pkg_sv) return callee;
         std::string_view mid = prog_->pkg_module_ids.get_str(std::string(*pkg_sv));
         if (mid.empty()) return callee;
-        return std::string(mid) + ".." + callee;
+        return sym::link_symbol(callee, *pkg_sv, mid);
     }
     // AUDIT INSTRUMENT for the retired "first `let` is spelled `__…` ⇒ the
     // block is sema-synthesized" heuristic — the way to find a NEW SBlock
@@ -1271,6 +1295,12 @@ private:
                                std::string(lir_view::EMethodCallView{er}.method()),
                                std::string(lir_view::EMethodCallView{er}.resolved_symbol()));
         return std::format(" (expr kind {})", static_cast<int>(ek));
+    }
+    // A statement whose LIR lacks an operand sema always fills: lowering it as
+    // "nothing" would drop the statement silently.
+    void lir_missing_(const char* stmt) const {
+        bug("{} in '{}' at line {} has a missing operand in its LIR — the "
+            "statement would be silently dropped", stmt, cur_fn_name_, cur_stmt_line_);
     }
     // ── R2 sink state (see bug_count() above) ───────────────────────────
     static constexpr size_t kBugLogMax = 64;
@@ -1452,6 +1482,7 @@ private:
     // residue (TypeVar / Error / AssocType) — see gen_fn_body. Template
     // residue, not an instance; the R2 silent-drop guards do not apply.
     bool cur_fn_has_residue_ = false;
+    uint32_t cur_stmt_line_ = 0;   // source line of the statement being lowered (0 = synthetic)
     Layout layout_of(TypeRef t, std::unordered_set<std::string>& seen);
     Layout layout_of(TypeRef t) { std::unordered_set<std::string> s; return layout_of(t, s); }
     // `layout_of`'s Struct case, keyed by the DEFINITION instead of a TypeRef —
@@ -2011,6 +2042,7 @@ private:
 
     // ── Expressions ───────────────────────────────────────────────
     mlir::Value gen_expr(lir_view::ExprRef er);
+    mlir::Value gen_expr_dispatch_(lir_view::ExprRef er);
 
     mlir::Value gen_expr_kind(lir_view::ELitIntView v,   TypeRef type);
     mlir::Value gen_expr_kind(lir_view::ELitFloatView v, TypeRef type);
@@ -2084,6 +2116,9 @@ private:
     };
     std::vector<CaptureFreeClosure> capture_free_closures_;
     mlir::Value closure_fnptr_thunk_(TypeRef closure_t);
+    // ADR 0047 R7: a fn item / fn pointer unsized into a `dyn Fn*` object.
+    mlir::Value fn_value_as_dyn_callable_(mlir::Value src, TypeRef fn_t, TypeRef box_t);
+    std::map<std::string, std::string> fnval_thunks_;
     void emit_llvm_return_(mlir::ValueRange vals) {
         if (!closure_once_sym_.empty() && closure_once_env_) {
             auto g = builder_.create<mlir::LLVM::AddressOfOp>(loc_, ptr_type(), closure_once_sym_);
@@ -2218,6 +2253,7 @@ private:
     // MLIR slot type for one element/field of a place (struct/tuple inline
     // aggregate type, else logos_to_mlir) — the GEP stride into an aggregate.
     mlir::Type place_slot_type(TypeRef t);
+    TypeRef ptr_index_elem_(TypeRef pe, TypeRef result);
     // Declare a LOCAL PLACE for a binding that has no initialiser
     // (`let v: T;`): allocate the slot at the STORAGE type of T and register
     // the shape the read/assign paths resolve `v` through. One site, so the

@@ -75,8 +75,9 @@ pub unsafe fn read<T>(src: *const T) -> T {
 /// Writes `src` to `dst` without reading or dropping the previous pointee.
 ///
 /// Safe to use on uninitialized destinations (`MaybeUninit` / collection internals).
+#[lang = "ptr_write"]
 pub unsafe fn write<T>(dst: *mut T, src: T) {
-    unsafe { dst[0] = src; }
+    unsafe { write(dst, src); }
 }
 
 /// Copies `count` elements from `src` to `dst`; the regions may overlap.
@@ -125,8 +126,8 @@ pub unsafe fn copy_nonoverlapping<T: Copy>(src: *const T, dst: *mut T, count: us
 pub unsafe fn swap<T>(x: *mut T, y: *mut T) {
     unsafe {
         let tmp: T = x[0];
-        x[0] = y[0];
-        y[0] = tmp;
+        write(x, y[0]);
+        write(y, tmp);
     }
 }
 
@@ -134,7 +135,7 @@ pub unsafe fn swap<T>(x: *mut T, y: *mut T) {
 pub unsafe fn replace<T>(dst: *mut T, src: T) -> T {
     unsafe {
         let old: T = dst[0];
-        dst[0] = src;
+        write(dst, src);
         return old;
     }
 }
@@ -222,7 +223,7 @@ pub unsafe fn read_volatile<T>(src: *const T) -> T {
 ///
 /// Currently a plain store — the backend has no volatile op yet (see section note).
 pub unsafe fn write_volatile<T>(dst: *mut T, src: T) {
-    unsafe { dst[0] = src; }
+    unsafe { write(dst, src); }
 }
 
 /// Reads the `T` at `src` without an alignment requirement.
@@ -236,19 +237,20 @@ pub unsafe fn read_unaligned<T>(src: *const T) -> T {
 ///
 /// Plain store today; x86-64 tolerates unaligned scalar access (see section note).
 pub unsafe fn write_unaligned<T>(dst: *mut T, src: T) {
-    unsafe { dst[0] = src; }
+    unsafe { write(dst, src); }
 }
 
 // ───────────────────────────────────────────────────────────────────
 // NonNull<T>
 // ───────────────────────────────────────────────────────────────────
 
-/// A `*mut T` that is guaranteed non-null.
+/// A `*mut T` that is guaranteed non-null; COVARIANT in `T` (it holds a
+/// `*const T`, as Rust's), which is what makes `Box`/`Vec` covariant.
 ///
 /// Type-level "never null" invariant used inside smart pointers (`Box`, `Rc`,
 /// `Arc`, `Vec`). Construct via `new` (checked) or `new_unchecked` (unsafe).
 pub struct NonNull<T> {
-    ptr: *mut T,
+    ptr: *const T,
 }
 
 impl<T> NonNull<T> {
@@ -285,7 +287,7 @@ impl<T> NonNull<T> {
 
     /// Returns the raw `*mut T`; non-null, but dereferencing it still requires `unsafe`.
     pub fn as_ptr(self: NonNull<T>) -> *mut T {
-        return self.ptr;
+        return self.ptr as *mut T;
     }
 
     /// Reborrows the pointee as `&T`.
@@ -300,7 +302,7 @@ impl<T> NonNull<T> {
     ///
     /// Same contract as `as_ref`, plus the usual `&mut` exclusivity.
     pub unsafe fn as_mut(self: &mut NonNull<T>) -> &mut T {
-        unsafe { return &mut (self.ptr)[0]; }
+        unsafe { return &mut (self.ptr as *mut T)[0]; }
     }
 
     /// Reinterprets the pointer as `NonNull<U>`, preserving the address.

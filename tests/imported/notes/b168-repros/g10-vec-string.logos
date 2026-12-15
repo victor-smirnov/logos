@@ -2,7 +2,7 @@ package g10_vec_string;
 use logos.mem.collections.vec;
 use logos.mem.string;
 fn main() -> i32 {
-    let mut v: Vec<String> = vec_new::<String>();
+    let mut v: Vec<String> = Vec::<String>::new();
     v.push(String::from("hello"));
     v.push(String::from("hi"));
     let a = v.get(0i64);

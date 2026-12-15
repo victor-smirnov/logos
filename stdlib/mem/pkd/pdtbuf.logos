@@ -440,7 +440,7 @@ pub struct PdtDescr {
 /// A descriptor with no dimensions yet — push them in physical order.
 pub fn pdt_descr_new(columns: u32, ordering: u32, indexed: bool) -> PdtDescr {
     return PdtDescr {
-        dims: vec_new::<PdtDim>(),
+        dims: Vec::<PdtDim>::new(),
         columns: columns,
         ordering: ordering,
         indexed: indexed,
@@ -548,7 +548,7 @@ impl PdtDescr {
 /// A payload geometry of all-zero byte counts: the EMPTY buffer's geometry,
 /// and the only one an all-FSE descriptor has (length 0).
 pub fn pdt_payload_zero(descr: &PdtDescr) -> Vec<u64> {
-    let mut v: Vec<u64> = vec_new::<u64>();
+    let mut v: Vec<u64> = Vec::<u64>::new();
     let n: usize = descr.payload_len();
     let mut i: usize = 0;
     while i < n {
@@ -736,7 +736,7 @@ pub fn pdtbuf_compute_block_size(descr: &PdtDescr, capacity: u64, payload: &Vec<
 pub fn pdtbuf_compute_block_size_fse(descr: &PdtDescr, capacity: u64) -> u32 {
     assert(descr.vle_dim_count() == 0u32,
            "pdtbuf_compute_block_size_fse: descriptor carries VLE dimensions — supply a payload geometry");
-    let empty: Vec<u64> = vec_new::<u64>();
+    let empty: Vec<u64> = Vec::<u64>::new();
     return pdtbuf_compute_block_size(descr, capacity, &empty);
 }
 
@@ -908,9 +908,9 @@ pub struct PdtVals {
 
 pub fn pdt_vals_new() -> PdtVals {
     return PdtVals {
-        cells: vec_new::<u64>(),
-        lens: vec_new::<u64>(),
-        bytes: vec_new::<u8>(),
+        cells: Vec::<u64>::new(),
+        lens: Vec::<u64>::new(),
+        bytes: Vec::<u8>::new(),
     };
 }
 
@@ -920,10 +920,10 @@ pub fn pdt_vals_new() -> PdtVals {
 pub fn pdt_vals_fse(cells: &Vec<u64>) -> PdtVals {
     let mut v: PdtVals = pdt_vals_new();
     let n: usize = cells.length();
-    let mut i: usize = 0;
-    while i < n {
-        v.cells.push(cells.get(i));
-        i = i + 1;
+    v.cells.reserve(n);
+    unsafe {
+        copy_bytes(v.cells.as_mut_ptr() as *mut u8, cells.as_ptr() as *const u8, n * 8);
+        v.cells.set_len(n);
     }
     return v;
 }
@@ -1364,7 +1364,7 @@ impl PdtBuf {
     /// The ACTUAL payload geometry, read back out of the block — the CONSUMED
     /// side of the exact-prepare law for variable-length dimensions.
     pub fn payload_caps(self: &PdtBuf) -> Vec<u64> {
-        let mut v: Vec<u64> = vec_new::<u64>();
+        let mut v: Vec<u64> = Vec::<u64>::new();
         let cols: u32 = self.columns();
         let dims: u32 = self.dim_count();
         let mut c: u32 = 0u32;
@@ -1464,7 +1464,32 @@ impl PdtBuf {
     pub fn reserve(self: &mut PdtBuf, capacity: u64) -> Result<u32, PkdError> {
         assert(self.vle_dim_count() == 0u32,
                "PdtBuf::reserve: buffer carries VLE dimensions — use reserve_geom");
-        let empty: Vec<u64> = vec_new::<u64>();
+        // One FSE column, no index wanted or held (every BTSS leaf column):
+        // reserve_geom's probe and apply reduce to ONE data block, priced and
+        // resized exactly as there — without rebuilding the descriptor.
+        unsafe {
+            let a: *mut PkdAlloc = self.alc();
+            let m: *mut PdtMeta = (*a).get::<PdtMeta>(PDT_SLOT_METADATA);
+            let unindexed: bool = ((*m).flags & PDT_FLAG_INDEXED) == 0u32 || (*m).ordering != PDT_ORD_SUM;
+            if (*m).columns == 1u32 && (*m).dim_count == 1u32 && unindexed
+                && (*a).element_size(PDT_SLOT_INDEX) == 0u32 {
+                let d: PdtDim = *pdt_dims_table(a);
+                let blk: u32 = PDT_LAST_HEADER_BLOCK;
+                let want: u32 = pdt_dim_block_size(&d, 0u32, capacity, 0u64);
+                // No separate probe: for ONE block resize_block_at is already
+                // all-or-nothing (an enlarge that cannot be granted anywhere up
+                // the allocator chain fails before a byte moves), which is the
+                // C++ insert_space's single resize_block pass.
+                match (*a).resize_block_at(blk, want) {
+                    Result::Ok(_) => {}
+                    Result::Err(e) => { return Result::Err(e); }
+                }
+                (*m).capacity = capacity as u32;
+                if (*m).size > (capacity as u32) { (*m).size = capacity as u32; }
+                return Result::Ok(self.consumed_bytes());
+            }
+        }
+        let empty: Vec<u64> = Vec::<u64>::new();
         return self.reserve_geom(capacity, &empty);
     }
 
@@ -1702,31 +1727,45 @@ impl PdtBuf {
 
     /// Column `column` of dimension 0 as a u64 slice of `size()` cells
     /// (C++ SO span(column) :480 — the FSE direct view).
+    ///
+    /// The hot accessor of every leaf and branch search: the checks of
+    /// dim_at / block_of are spelled inline over one metadata read (same
+    /// order, same messages), so the well-formed path makes no call but
+    /// the slot lookup. Block = LAST_HEADER + dim_blocks_total * column,
+    /// dimension 0's offset being 0.
+    #[inline]
     pub fn values(self: &PdtBuf, column: u32) -> &[u64] {
-        let d: PdtDim = self.dim_at(0u32);
-        assert(d.kind == PDT_DIM_FSE, "PdtBuf::values: dimension 0 is variable-length — use row_span");
-        assert(d.elem_size == 8u32, "PdtBuf::values: P0 narrows cells to u64");
-        let blk: u32 = self.block_of(column, 0u32, 0u32);
         unsafe {
-            return (*self.alc()).cells::<u64>(blk);
+            let a: *mut PkdAlloc = self.alc();
+            let m: *mut PdtMeta = (*a).get::<PdtMeta>(PDT_SLOT_METADATA);
+            if (*m).dim_count == 0u32 { panic("PdtBuf::dim_at: dimension out of range"); }
+            let d: *mut PdtDim = pdt_dims_table(a);
+            if (*d).kind != PDT_DIM_FSE { panic("PdtBuf::values: dimension 0 is variable-length — use row_span"); }
+            if (*d).elem_size != 8u32 { panic("PdtBuf::values: P0 narrows cells to u64"); }
+            if column >= (*m).columns { panic("PdtBuf::block_of: column out of range"); }
+            return (*a).cells::<u64>(PDT_LAST_HEADER_BLOCK + (*m).dim_blocks_total * column);
         }
     }
 
     /// Value at (column, row) (C++ SO access(column,row) :495).
     pub fn get(self: &PdtBuf, column: u32, row: u64) -> u64 {
-        assert(row < self.size(), "PdtBuf::get: row out of range");
+        if row >= self.size() { panic("PdtBuf::get: row out of range"); }
         return self.values(column)[row as usize];
     }
 
     /// Writes (column, row). No resize, no reindex — the P0 fill path.
     pub fn set(self: &mut PdtBuf, column: u32, row: u64, v: u64) {
-        assert(row < self.size(), "PdtBuf::set: row out of range");
-        let d: PdtDim = self.dim_at(0u32);
-        assert(d.kind == PDT_DIM_FSE, "PdtBuf::set: dimension 0 is variable-length");
-        assert(d.elem_size == 8u32, "PdtBuf::set: P0 narrows cells to u64");
-        let blk: u32 = self.block_of(column, 0u32, 0u32);
+        // values()'s inline checks, with set's messages.
+        if row >= self.size() { panic("PdtBuf::set: row out of range"); }
         unsafe {
-            let base: *mut u64 = (*self.alc()).get::<u64>(blk);
+            let a: *mut PkdAlloc = self.alc();
+            let m: *mut PdtMeta = (*a).get::<PdtMeta>(PDT_SLOT_METADATA);
+            if (*m).dim_count == 0u32 { panic("PdtBuf::dim_at: dimension out of range"); }
+            let d: *mut PdtDim = pdt_dims_table(a);
+            if (*d).kind != PDT_DIM_FSE { panic("PdtBuf::set: dimension 0 is variable-length"); }
+            if (*d).elem_size != 8u32 { panic("PdtBuf::set: P0 narrows cells to u64"); }
+            if column >= (*m).columns { panic("PdtBuf::block_of: column out of range"); }
+            let base: *mut u64 = (*a).get::<u64>(PDT_LAST_HEADER_BLOCK + (*m).dim_blocks_total * column);
             *base.add(row as usize) = v;
         }
     }
@@ -2301,7 +2340,7 @@ impl PdtBuf {
     /// to the node on a shrink), KEEP honours whatever the block already
     /// holds, so a fill loop that reserved once pays nothing per row.
     pub fn target_payload(self: &PdtBuf, used_after: &Vec<u64>, policy: u32) -> Vec<u64> {
-        let mut out: Vec<u64> = vec_new::<u64>();
+        let mut out: Vec<u64> = Vec::<u64>::new();
         let cols: u32 = self.columns();
         let dims: u32 = self.dim_count();
         let mut c: u32 = 0u32;
@@ -2332,7 +2371,7 @@ impl PdtBuf {
 
     /// Payload bytes the live rows use today, entry by entry.
     pub fn payload_used_all(self: &PdtBuf) -> Vec<u64> {
-        let mut out: Vec<u64> = vec_new::<u64>();
+        let mut out: Vec<u64> = Vec::<u64>::new();
         let cols: u32 = self.columns();
         let dims: u32 = self.dim_count();
         let mut c: u32 = 0u32;
@@ -2358,7 +2397,8 @@ impl PdtBuf {
         let vle: u32 = self.vle_dim_count();
         assert(vals.lens.length() == (count as usize) * (cols as usize) * (vle as usize),
                "PdtVals: span count != rows * columns * VLE dimensions");
-        let mut out: Vec<u64> = vec_new::<u64>();
+        let mut out: Vec<u64> = Vec::<u64>::new();
+        if vle == 0u32 { return out; }   // all-FSE: no payload slots, nothing to sum
         let mut k: usize = 0;
         while k < (cols as usize) * (vle as usize) {
             out.push(0u64);
@@ -2386,7 +2426,7 @@ impl PdtBuf {
     /// the C++ `length(row, size) = offs[row + size] - offs[row]`
     /// (vle_tools.hpp:135-139).
     fn payload_range_all(self: &PdtBuf, a: u64, b: u64) -> Vec<u64> {
-        let mut out: Vec<u64> = vec_new::<u64>();
+        let mut out: Vec<u64> = Vec::<u64>::new();
         let cols: u32 = self.columns();
         let dims: u32 = self.dim_count();
         let mut c: u32 = 0u32;
@@ -3114,6 +3154,29 @@ impl PdtBuf {
         }
         assert(vals.lens.length() == (count as usize) * (cols as usize) * (vle as usize),
                "PdtVals: span count != rows * columns * VLE dimensions");
+        if d0.kind == PDT_DIM_FSE && d0.elem_size == 8u32 && dims == 1u32 {
+            // every dimension is a u64 cell: one column base per column, not per cell
+            assert(at + count <= self.size(), "PdtBuf: rows written past size()");
+            let mut c: u32 = 0u32;
+            while c < cols {
+                let blk: u32 = self.block_of(c, 0u32, 0u32);
+                unsafe {
+                    let base: *mut u64 = (*self.alc()).get::<u64>(blk);
+                    let src: &[u64] = vals.cells.as_slice();
+                    if cols == 1u32 {
+                        copy_bytes(base.add(at as usize) as *mut u8, src.as_ptr() as *const u8, (count as usize) * 8);
+                        return;
+                    }
+                    let mut r: u64 = 0u64;
+                    while r < count {
+                        *base.add((at + r) as usize) = src[(r as usize) * (cols as usize) + (c as usize)];
+                        r = r + 1u64;
+                    }
+                }
+                c = c + 1u32;
+            }
+            return;
+        }
         let mut r: u64 = 0u64;
         while r < count {
             let mut c: u32 = 0u32;
@@ -3962,7 +4025,7 @@ impl PdtHolder {
             cap = 1u64;
         }
         let used: Vec<u64> = self.buf.payload_used_all();
-        let mut target: Vec<u64> = vec_new::<u64>();
+        let mut target: Vec<u64> = Vec::<u64>::new();
         let mut i: usize = 0;
         while i < used.length() {
             let need: u64 = used.get(i) + add.get(i);
@@ -3980,4 +4043,30 @@ impl PdtHolder {
         }
         *self = nh;
     }
+}
+
+// ── the owner's direct column (ADR 0018 point ops) ──────────────────────────
+// A BTSS family formats its node columns itself (`btss_fmt_slot`: one column,
+// dimension 0 FSE, 8-byte cells), so the format checks `values` repeats on
+// every call are a construction invariant there, not a question per cell.
+// These two read the buffer at `buf` without them; a reader that did not make
+// the buffer goes through `values` / `get`.
+
+/// Column 0's cells of the FSE u64 buffer at `buf`.
+#[inline]
+pub unsafe fn pdt_u64_col0(buf: *mut u8) -> *mut u64 {
+    return (*(buf as *mut PkdAlloc)).get::<u64>(PDT_LAST_HEADER_BLOCK);
+}
+
+/// Rows of the buffer at `buf`.
+#[inline]
+pub unsafe fn pdt_rows(buf: *mut u8) -> u32 {
+    return (*(*(buf as *mut PkdAlloc)).get::<PdtMeta>(PDT_SLOT_METADATA)).size;
+}
+
+/// Cell `row` of column 0 of the FSE u64 buffer at `buf`, bounds-checked.
+#[inline]
+pub unsafe fn pdt_u64_at(buf: *mut u8, row: u32) -> u64 {
+    if row >= pdt_rows(buf) { panic("PdtBuf::get: row out of range"); }
+    return *pdt_u64_col0(buf).add(row as usize);
 }

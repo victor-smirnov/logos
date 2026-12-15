@@ -15,6 +15,8 @@
 #include <optional>
 #include <utility>
 #include "emit_module.hpp"
+#include "sema_persist.hpp"
+#include <logos/writ/arena_publish.hpp>
 #include "compile_pipeline.hpp"
 #include "line_reader.hpp"
 #include "metaprog_dispatch.hpp"
@@ -28,7 +30,8 @@
 #include <logos/compiler/borrow_check.hpp>
 #include <logos/compiler/unit_graph.hpp>
 #include <logos/compiler/lir.hpp>
-#include <logos/compiler/sema.hpp>   // type_str (ABI layout sidecar)
+#include <logos/compiler/sema.hpp>   // type_str (ABI layout member)
+#include <logos/writ/clone.hpp>
 #include <logos/compiler/lir_mirror.hpp>
 #include <logos/compiler/mono.hpp>
 #include <logos/writ/compat.hpp>
@@ -265,44 +268,25 @@ static void abi_nominal_heads(
 }
 
 // ---------------------------------------------------------------------------
-// .writ0 format (version 3)
+// .writ0 format (version 5)
 //
 //   magic[8]      "WRITAST0"
-//   version       uint32_t  = 3
+//   version       uint32_t  = 5
 //   num_files     uint32_t
 //   for each file:
-//     path_len    uint32_t
-//     path        char[path_len]
-//     pkg_len     uint32_t
-//     pkg         char[pkg_len]   — dotted package name (e.g. "std.io")
-//     ast_len     uint64_t
-//     ast         uint8_t[ast_len]  (binary_codec output)
-//   // M3 (version 3 addition):
-//   exports_len   uint64_t          — bytes following; 0 = empty/no exports
-//   exports       uint8_t[exports_len]
-//                                   — see StdlibExports in module_loader.hpp
-//                                     for the inner trailer format. Loaders
-//                                     that don't know a given trailer_version
-//                                     safely skip.
-//   // M4 step 1 (no version bump — optional trailing section):
-//   lir_blob_len  uint64_t          — bytes following; 0 = empty/no blob
-//   lir_blob      uint8_t[lir_blob_len]
-//                                   — raw bytes of mono's post-mono
-//                                     prog.type_pool.arena() head chunk.
-//                                     Includes DocumentHeader at offset 0.
-//                                     Load via writ::from_bytes_copy. The
-//                                     blob holds the LIR Writ mirror
-//                                     (LStructDef / LFunction / LExpr / …)
-//                                     so user-side sema/mono can skip
-//                                     re-lowering stdlib AST once the
-//                                     register-pre-lowered path lands
-//                                     (later M4 steps).
+//     path_len u32, path, pkg_len u32, pkg (dotted package name)
+//     ast_len  u64, pad u32 + pad zero bytes, ast (a compactify() arena image)
+//   exports_len u64, exports        (StdlibExports trailer; module_loader.hpp)
+//   lir_len u64, pad, lir           (the LirArenaRoot document image)
+//   module_flags u64                (LAZY, PLACED)
+//   sema_len u64, sema              (ADR 0045 LSEC section)
+//   sema_lir_len u64, pad, sema_lir (ADR 0045 R4d LIR document image)
 //
-// v2 readers fail on v3; v3 readers accept both v2 and v3 (the file table
-// layout is identical between versions, only the trailing sections are new
-// in v3). Trailing sections beyond the exports trailer are read lazily —
-// readers that don't know about them (M3-era archives written before this
-// commit) simply have no bytes after exports and the reader stops cleanly.
+// An image's pad puts it at a multiple of 16 of the ARCHIVE file when the
+// member's payload starts at `base` (mod 16) there: a consumer maps the archive
+// and uses the image in place. PLACED says the producer wrote the archive and
+// checked that; a member put into an archive by another tool lacks it and is
+// read by a copy. v2..v4 are read without pads.
 // ---------------------------------------------------------------------------
 
 static void write_u32(std::ofstream& f, uint32_t v) {
@@ -363,13 +347,17 @@ static std::string encode_stdlib_exports(const StdlibExports& exp) {
 // adding the section is forward-compatible.
 namespace module_flag {
     constexpr uint64_t LAZY = 1ULL << 0;
+    constexpr uint64_t PLACED = 1ULL << 1;
 }
 
 static bool write_writ0(const std::string& path,
                            const std::vector<ParsedModule>& modules,
                            const StdlibExports* exports = nullptr,
                            const std::vector<uint8_t>* lir_blob = nullptr,
-                           uint64_t module_flags = 0) {
+                           uint64_t module_flags = 0,
+                           std::string_view sema = {},
+                           std::string_view sema_lir = {},
+                           uint32_t base = 0) {
     std::ofstream f(path, std::ios::binary);
     if (!f) {
         std::fprintf(stderr, "emit_module: cannot create %s\n", path.c_str());
@@ -377,8 +365,15 @@ static bool write_writ0(const std::string& path,
     }
     // header
     f.write("WRITAST0", 8);
-    write_u32(f, 4);  // version 4: each file's AST is an arena image (v3: exports trailer)
+    write_u32(f, 5);
     write_u32(f, static_cast<uint32_t>(modules.size()));
+    auto pad = [&] {
+        const uint64_t at = base + uint64_t(f.tellp()) + 4;
+        const uint32_t k = uint32_t((16 - at % 16) % 16);
+        write_u32(f, k);
+        static const char zeros[16] = {};
+        f.write(zeros, k);
+    };
 
     for (auto& mod : modules) {
         // The compacted single-segment arena, loaded by a copy (no decode).
@@ -396,6 +391,7 @@ static bool write_writ0(const std::string& path,
         f.write(mod.package.data(), pkg_len);
         uint64_t ast_len = enc->blob_size();
         write_u64(f, ast_len);
+        pad();
         f.write(reinterpret_cast<const char*>(enc->blob_data()), ast_len);
     }
     // M3 step 2: exports trailer. Empty `exports` writes a 0 length-prefix
@@ -413,18 +409,22 @@ static bool write_writ0(const std::string& path,
     // before the u64). Older archives written before M4 step 1 have no
     // bytes after exports — the loader's "8+ bytes remaining" check
     // handles both shapes.
-    if (lir_blob) {
-        write_u64(f, static_cast<uint64_t>(lir_blob->size()));
-        f.write(reinterpret_cast<const char*>(lir_blob->data()),
-                lir_blob->size());
-    } else {
-        write_u64(f, 0);
-    }
+    write_u64(f, lir_blob ? lir_blob->size() : 0);
+    pad();
+    if (lir_blob) f.write(reinterpret_cast<const char*>(lir_blob->data()), lir_blob->size());
     // Phase 6: module-flags trailing u64. Omit when zero so old archives
     // and the eager-default case stay byte-identical to pre-Phase-6
     // output (this section is recognised only when non-zero is needed).
-    if (module_flags) {
+    // ADR 0045 R4c: the sema section follows the flags, so they are always written with it.
+    if (module_flags || !sema.empty()) {
         write_u64(f, module_flags);
+    }
+    if (!sema.empty()) {
+        write_u64(f, sema.size());
+        f.write(sema.data(), sema.size());
+        write_u64(f, sema_lir.size());
+        pad();
+        f.write(sema_lir.data(), sema_lir.size());
     }
     return f.good();
 }
@@ -475,7 +475,7 @@ static void apply_only_file_filter(lir::LProgram& prog,
     auto add = [&](lir_view::FunctionView fn) {
         if (fn.is_extern()) return;
         if (fits(std::string(fn.source_file()))) return;
-        lir_mirror_map_put_null(prog, prog.binary_symbols, fn.name());
+        prog.binary_symbols.emplace(fn.name());
     };
     for (auto& sd : prog.structs)
         for (auto& m : sd.methods()) add(m);
@@ -483,7 +483,7 @@ static void apply_only_file_filter(lir::LProgram& prog,
 }
 
 // ── Doc-facts sidecar (--emit-docs, ADR 0014) ───────────────────────────────
-// Sibling of the ABI-layout sidecar: walks the SAME post-sema decl views, but
+// Sibling of the ABI-layout member: walks the SAME post-sema decl views, but
 // emits DOCUMENTATION facts (kind / qualified-path / name / parent / visibility
 // / rendered-signature / doc-text) plus trait-impl edges, as a Writ-SDN document
 // that `lforge doc` loads as a Deem EDB. Doc text is read from the `.doc()`
@@ -717,8 +717,11 @@ static std::string objcopy_binary_cmd(const std::string& section, const std::str
     fs::path op = fs::absolute(out, ec);
     if (ec) op = out;
     std::string dir = ip.has_parent_path() ? ip.parent_path().string() : std::string(".");
+    // The loader reads the member's bytes, never these symbols: local, so an
+    // archive exports none outside the ADR 0044 D6 encoding.
     return "cd '" + dir + "' && objcopy -I binary -O elf64-x86-64 --rename-section .data=" +
-           section + " '" + ip.filename().string() + "' '" + op.string() + "'";
+           section + " --wildcard --localize-symbol='_binary_*' '" + ip.filename().string() + "' '" +
+           op.string() + "'";
 }
 static std::vector<std::string>              shard_objs;
 
@@ -736,6 +739,45 @@ struct PhaseTimer {
     }
 };
 }  // namespace
+
+// The symbols an archive (its index, in place: ADR 0046 R2) or an object (`nm`) defines, into `out`.
+template <class Out> static void nm_defined(const std::string& path, Out& out) {
+    if (path.ends_with(".a")) {
+        if constexpr (std::is_same_v<Out, SharedStrSet>) out.add_archive(archive_symbol_index(path));
+        else {
+            std::fprintf(stderr, "logosc: internal compiler error: %s read into a copied symbol set\n", path.c_str());
+            std::abort();
+        }
+        return;
+    }
+    FILE* pipe = ::popen(("nm --defined-only -j " + path + " 2>/dev/null").c_str(), "r");
+    if (!pipe) return;
+    auto add = [&](std::string_view sv) {
+        while (!sv.empty() && sv.back() == ' ') sv.remove_suffix(1);
+        // ⚠ A METACALL THUNK IS NOT AN ABI SYMBOL, AND ITS NAME IS NOT
+        // UNIQUE ACROSS MODULES. `__metacall_thunk_<site_id>` is compile-
+        // time-only scaffolding; the site id is hash(ast_idx, expr_offset),
+        // deliberately round-independent — which also makes it collide the
+        // moment two modules have a metacall at the same ast index and
+        // offset. It is nonetheless emitted with external linkage into the
+        // archive, so a consumer that loads that archive finds the name in
+        // binary_symbols, skeleton-skip fires, and the consumer's OWN thunk
+        // body is never emitted. The metaprog JIT then reports
+        //     item-thunk lookup '__metacall_thunk_…': Symbols not found
+        // MEASURED: this is why EVERY cross-MODULE metafunction call failed
+        // (`use other.pkg;` + `emit!{}`), which is exactly the boundary
+        // lforge crosses for every module it builds.
+        //
+        // Skipping a thunk's body is never right: it belongs to THIS
+        // compile's JIT and nothing links it. An object's thunks are
+        // excluded here, an archive's at lookup (SharedStrSet::has).
+        if (!sv.empty() && sv.front() != '/' && sv.find("__metacall_thunk_") == std::string_view::npos)
+            out.emplace(sv);
+        return true;
+    };
+    for_each_line(pipe, add);
+    ::pclose(pipe);
+}
 
 static bool compile_to_object(std::vector<writ::Writ>& asts,
                                std::vector<std::string>& filenames,
@@ -759,7 +801,8 @@ static bool compile_to_object(std::vector<writ::Writ>& asts,
                                const std::string& target_cpu = "generic",
                                std::vector<std::optional<EmitProvenance>>*
                                    provenance_out = nullptr,
-                               const std::string& units_path = "") {
+                               const std::string& units_path = "",
+                               const std::string& self_archive_path = "") {
     std::optional<PhaseTimer> _pt_meta;
     _pt_meta.emplace("pre-dispatch prep");
     // Run metaprog discovery loop (#21 closure) so #[derive_*] hooks
@@ -808,7 +851,7 @@ static bool compile_to_object(std::vector<writ::Writ>& asts,
     // prog.binary_symbols). Collected before sema so the gate is populated by
     // the time bodies are lowered. (Was collected post-sema — too late for the
     // sema gate, which previously relied on the LIR-blob lookup_export proxy.)
-    StrSet dep_symbols;
+    SharedStrSet dep_symbols;
     // A manifest with NO `depends` lines leaves this gate EMPTY while -L still
     // loads binary-module ASTs — sema then silently RECOMPILES every dependency
     // body from the archived ASTs (slow), and the metaprog JIT of macro-heavy
@@ -826,36 +869,7 @@ static bool compile_to_object(std::vector<writ::Writ>& asts,
                 "linked. Add `depends <name>` per dependency archive "
                 "(e.g. `depends logos-std`).\n");
     }
-    for (const auto& a : dep_archives) {
-        FILE* pipe = ::popen(("nm --defined-only -j " + a + " 2>/dev/null").c_str(), "r");
-        if (!pipe) continue;
-        for_each_line(pipe, [&](std::string_view sv) {
-            while (!sv.empty() && sv.back() == ' ') sv.remove_suffix(1);
-            // ⚠ A METACALL THUNK IS NOT AN ABI SYMBOL, AND ITS NAME IS NOT
-            // UNIQUE ACROSS MODULES. `__metacall_thunk_<site_id>` is compile-
-            // time-only scaffolding; the site id is hash(ast_idx, expr_offset),
-            // deliberately round-independent — which also makes it collide the
-            // moment two modules have a metacall at the same ast index and
-            // offset. It is nonetheless emitted with external linkage into the
-            // archive, so a consumer that loads that archive finds the name in
-            // binary_symbols, skeleton-skip fires, and the consumer's OWN thunk
-            // body is never emitted. The metaprog JIT then reports
-            //     item-thunk lookup '__metacall_thunk_…': Symbols not found
-            // MEASURED: this is why EVERY cross-MODULE metafunction call failed
-            // (`use other.pkg;` + `emit!{}`), which is exactly the boundary
-            // lforge crosses for every module it builds.
-            //
-            // Skipping a thunk's body is never right: it belongs to THIS
-            // compile's JIT and nothing links it. Excluding the name here fixes
-            // both consumers of the set at once (sema's skel_skip_body and
-            // mlir_gen's is_binary_skip read the same one).
-            if (!sv.empty() && sv.front() != '/'
-                && sv.find("__metacall_thunk_") == std::string_view::npos)
-                dep_symbols.emplace(sv);
-            return true;
-        });
-        ::pclose(pipe);
-    }
+    for (const auto& a : dep_archives) nm_defined(a, dep_symbols);
 
     {
         MetaprogDispatchOpts mopts;
@@ -882,14 +896,11 @@ static bool compile_to_object(std::vector<writ::Writ>& asts,
         // clean tree), this falls through and dispatch fails on the
         // first derive trigger that demands stdlib symbol resolution.
         // Bootstrap: build once without stdlib-side derives, then with.
-        // The archive this compile writes: its layout sidecar's path less the
-        // suffix. Never loaded: this compile defines every symbol in it afresh,
-        // so the prior build's copy can only collide with them (MEASURED: a
-        // prior mem archive, pulled in for one symbol, failed the JIT with
-        // "Unexpected definitions" for the rest of its member).
-        fs::path self_archive;
-        if (constexpr std::string_view sfx = ".abi-layout"; abi_layout_path.ends_with(sfx))
-            self_archive = abi_layout_path.substr(0, abi_layout_path.size() - sfx.size());
+        // The archive this compile writes. Never loaded: this compile defines
+        // every symbol in it afresh, so the prior build's copy can only collide
+        // with them (MEASURED: a prior mem archive, pulled in for one symbol,
+        // failed the JIT with "Unexpected definitions" for the rest of its member).
+        const fs::path self_archive = self_archive_path;
         auto add_archive_dir = [&](const fs::path& d) {
             std::error_code dec;
             if (!fs::is_directory(d, dec)) return;
@@ -926,6 +937,15 @@ static bool compile_to_object(std::vector<writ::Writ>& asts,
                 char real[PATH_MAX];
                 if (::realpath(p.c_str(), real)) add_archive_dir(real);
             }
+        }
+        // ADR 0046 R4: and the archives the loader read (the dependencies whose
+        // bodies dep_symbols skips), as main.cpp's metacall JIT gets them.
+        for (const auto& a : loaded_archive_population()) {
+            std::error_code dec;
+            auto same = [&](const std::string& b) { return fs::equivalent(a, b, dec); };
+            if (a.find("_fibers.a") == std::string::npos && !same(self_archive.string()) &&
+                std::none_of(mopts.archive_paths.begin(), mopts.archive_paths.end(), same))
+                mopts.archive_paths.push_back(a);
         }
         // emit_module bundles N files — there's no single "entry"; use a
         // sentinel so the entry-only metaprog body-skip never matches an
@@ -1015,11 +1035,11 @@ static bool compile_to_object(std::vector<writ::Writ>& asts,
             prog.metacall_sites.size(), prog.metaprog_targets.size(),
             prog.metaprog_handlers.size());
 
-    // ── ABI layout sidecar (cat-2 type layouts + cat-3 vtables) ──────────────
+    // ── ABI layout member (cat-2 type layouts + cat-3 vtables) ───────────────
     // sema_lower gives prog.structs/enums/traits as decl views right here. Emit
     // the layout-DETERMINING signature — a struct's ordered field types, an
-    // enum's variants, a trait's vtable slot order — to <obj>.abi-layout, which
-    // `logosc --emit-abi` globs and merges. A reorder/retype/add/remove changes
+    // enum's variants, a trait's vtable slot order — to the .abi-layout member, which
+    // `logosc --emit-abi` merges. A reorder/retype/add/remove changes
     // the record, so the ABI differ flags the break (symbols alone miss a field
     // reorder). Non-generic only: a template's layout is per-instantiation.
     // ── Shared ABI-spec pub-scoping helpers (layout + pub-allowlist blocks) ──
@@ -1131,8 +1151,9 @@ static bool compile_to_object(std::vector<writ::Writ>& asts,
             // `HashMapKeys<K, u8>` are the same contract.
             return type_str_regions_erased(t);
         };
+        fs::create_directories(fs::path(abi_layout_path).parent_path());
         std::ofstream af(abi_layout_path);
-        // ── ABI-closure sidecar (`.abi-closure`) ────────────────────────────
+        // ── ABI-closure member (`.abi-closure`) ─────────────────────────────
         // Two line kinds, both DERIVED from the same views the records above
         // are built from (see abi_nominal_heads):
         //   ref  <referrer>  <site>  <pkg.name>   a nominal head a RECORD names
@@ -1140,7 +1161,7 @@ static bool compile_to_object(std::vector<writ::Writ>& asts,
         //                                         and why it is / is not recorded
         // Resolution is deliberately NOT done here: a module sees only its own
         // declarations, and a referrer in layer N routinely names a type from
-        // layer N-1. `logosc --abi-closure` merges every sidecar and only then
+        // layer N-1. `logosc --abi-closure` merges every archive's and only then
         // can say whether a referenced type has a record anywhere — the same
         // reason `--emit-abi` merges rather than emits.
         std::string closure_path = abi_layout_path;
@@ -1303,9 +1324,26 @@ static bool compile_to_object(std::vector<writ::Writ>& asts,
         // The body carries the declaration's inference solutions across the
         // arena boundary (stmt_keys::INFER_SUBSTS).
         auto sav = fn.self.mirror()->get(lir_schema::decl_keys::INFER_SUBSTS.code);
-        if (!sav.is_null()) {
+        const uint8_t* subs = sav.is_null() ? nullptr : sav.resolve();
+        if (archive_types_of(b.addr())) {   // ADR 0045 R5k: read in place; published from a copy
+            writ::DeepCopyState st(prog.type_pool.holder());
+            st.pre = archive_type_in_pre;
+            st.pre_ctx = &prog.type_pool;
+            auto copy = [&](const uint8_t* q) {
+                auto* p = static_cast<const uint8_t*>(writ::deep_copy_object(q, st));
+                if (!p) {
+                    std::fprintf(stderr, "internal: ADR 0045 R5k: cannot copy the body of `%.*s`\n",
+                                 int(fn.name().size()), fn.name().data());
+                    std::abort();
+                }
+                return p;
+            };
+            b = lir_view::BlockRef(prog.type_pool.arena(), copy(b.addr()));
+            if (subs) subs = copy(subs);
+        }
+        if (subs) {
             writ::AnyVal r;
-            r.set_ref(reinterpret_cast<const uint8_t*>(sav.as_ptr<const writ::ObjectArray>()));
+            r.set_ref(subs);
             (void) writ::TinyMapView(
                 reinterpret_cast<writ::TinyObjectMap*>(const_cast<uint8_t*>(b.addr())), prog.type_pool.holder())
                 .put(lir_schema::stmt_keys::INFER_SUBSTS.code, r);
@@ -1398,6 +1436,9 @@ static bool compile_to_object(std::vector<writ::Writ>& asts,
     prog.print_diags(stderr);
     if (!prog.ok()) return false;
 
+    // Metacall thunks served this compile's JIT; the archive carries none (as main.cpp MC1.2).
+    std::erase_if(prog.functions, [](const auto& f) { return f && sym::is_metacall_thunk(f.name()); });
+
     // ── UnitGraph phase B (§1.3) ────────────────────────────────────────────
     // fn → unit, over the POST-MONO program: mono clones instances no emitter
     // declared, and their owner is derived from their referrers. Same object,
@@ -1470,14 +1511,14 @@ static bool compile_to_object(std::vector<writ::Writ>& asts,
         }
     }
 
-    // ── ABI PUBLIC-symbol allowlist sidecar (`.abi-pub`) ─────────────────────
+    // ── ABI PUBLIC-symbol allowlist member (`.abi-pub`) ──────────────────────
     // `logosc --emit-abi` records EVERY external stdlib symbol as a `sym` line,
     // but Logos gives module-PRIVATE fns EXTERNAL linkage too — so a private
     // helper's removal (a legit internal refactor) reads as an ABI break. To
-    // scope the spec to the PUBLIC surface, we emit, next to the archive, the
+    // scope the spec to the PUBLIC surface, we emit, into the archive, the
     // exact mangled link-symbol of every PUBLIC item (pub free fn, pub method,
     // and their monomorphised instances — is_pub is now propagated through mono).
-    // --emit-abi intersects the raw nm symbols with the union of these sidecars.
+    // --emit-abi intersects the raw nm symbols with the union of these members.
     //
     // CRITICAL: the name MUST match `nm` byte-for-byte, so we use the compiler's
     // OWN canonical mangler — `sym::link_name(fn, prog.pkg_module_ids)` — the
@@ -1695,7 +1736,7 @@ static bool compile_to_object(std::vector<writ::Writ>& asts,
             if (!module_name.empty()) {
                 if (auto* h = prog.type_pool.holder()) {
                     auto src_view = writ::WritView(h);
-                    if (auto cl = writ::compactify(src_view)) {
+                    if (auto cl = writ::compactify(src_view, archive_type_out_pre)) {   // R5j: archive types by reference
                         const auto& cchunk = cl->holder()->arena().head();
                         out_lir_blob->assign(cchunk.data(),
                                              cchunk.data() + cchunk.used);
@@ -1723,6 +1764,10 @@ static bool compile_to_object(std::vector<writ::Writ>& asts,
                 // silently corrupting the .writ0 blob. (The compactify path above
                 // is the multi-chunk-safe route; the legacy no-module-root path
                 // simply doesn't support arenas that outgrew the initial chunk.)
+                if (archive_types_adopting()) {   // its types point into the archives (R5j)
+                    std::fprintf(stderr, "internal: ADR 0045 R5j: cannot raw-dump a type pool that adopted archive types\n");
+                    std::abort();
+                }
                 if (arena->chunk_count() > 1) {
                     std::fprintf(stderr,
                         "emit_module: cannot raw-dump a multi-chunk type-pool arena "
@@ -1755,7 +1800,7 @@ static bool compile_to_object(std::vector<writ::Writ>& asts,
     // deps, so a name match guarantees the linker (and the metacall JIT, which
     // now loads all layers) finds the body elsewhere. dep_symbols was already
     // collected up front (it doubles as the sema skeleton-skip gate).
-    for (auto& __s : dep_symbols) lir_mirror_map_put_null(prog, prog.binary_symbols, __s);
+    prog.binary_symbols = dep_symbols;
 
     // SURVEY-A instrumentation (temporary, env-gated): dump every fn the
     // backend is about to consider, with the source_file it is attributed to
@@ -1970,30 +2015,35 @@ static bool compile_to_object(std::vector<writ::Writ>& asts,
 // merged with EmitModuleOptions::extra_lib_files (depends prepended, so they
 // load before any user-supplied -l files).
 // ---------------------------------------------------------------------------
-static std::vector<std::string>
+// Each (module name, archive). ADR 0046 R5: a name is found as rustc finds a
+// crate: its --extern path, else lib<name>.a in the library dirs in order.
+static std::vector<std::pair<std::string, std::string>>
 resolve_manifest_depends(const ModuleManifest& manifest,
-                         const std::vector<std::string>& search_paths,
+                         const std::vector<std::string>& lib_dirs,
+                         const std::vector<std::pair<std::string, std::string>>& externs,
                          std::string& err_out)
 {
-    std::vector<std::string> out;
-    for (const auto& dep : manifest.depends) {
-        std::string filename = "lib" + dep + ".a";
-        bool found = false;
-        for (const auto& dir : search_paths) {
-            std::error_code ec;
-            auto p = fs::path(dir) / filename;
-            if (fs::exists(p, ec) && fs::is_regular_file(p, ec)) {
-                out.push_back(fs::weakly_canonical(p, ec).string());
-                found = true;
-                break;
-            }
-        }
-        if (!found) {
-            err_out = "manifest 'depends " + dep + "': cannot find '" + filename
-                    + "' in any search path";
-            return {};
-        }
+    std::vector<std::pair<std::string, std::string>> out;
+    // As a Rust crate depends on std unless `no_std`: the stdlib layers of the
+    // module's tier are implicit dependencies (never with `prelude none`).
+    std::vector<std::string> deps = manifest.depends;
+    if (manifest.prelude != "-")
+        for (auto& d : tier_libraries(manifest.tier))
+            if (d != manifest.name && std::find(deps.begin(), deps.end(), d) == deps.end()) deps.push_back(d);
+    for (const auto& dep : deps) {
+        std::string found = find_library(dep, lib_dirs);
+        if (!found.empty()) { out.emplace_back(dep, found); continue; }
+        if (&dep - deps.data() >= std::ptrdiff_t(manifest.depends.size())) continue;   // implicit
+        err_out = "error: can't find library for `" + dep + "` (manifest `depends " + dep
+                + "`): no `--extern " + dep + "=<path>`, and no lib" + dep + ".a in:";
+        for (const auto& d : lib_dirs) err_out += " " + d;
+        if (lib_dirs.empty()) err_out += " (no -L directory)";
+        return {};
     }
+    // A --extern names a dependency even without a `depends` line, as Cargo's do.
+    for (const auto& [name, path] : externs)
+        if (std::none_of(out.begin(), out.end(), [&](const auto& d) { return d.first == name; }))
+            out.emplace_back(name, find_library(name, lib_dirs));
     return out;
 }
 
@@ -2071,7 +2121,7 @@ bool emit_module(const ModuleManifest& manifest,
                      manifest.name.c_str(), root.c_str());
     }
 
-    // Build search paths: module root + extra paths from -I flags.
+    // Source dirs: module root + -I. The -L dirs only resolve archives by name.
     std::vector<std::string> search_paths = {root};
     for (auto& p : opts.extra_search_paths) search_paths.push_back(p);
 
@@ -2126,16 +2176,16 @@ bool emit_module(const ModuleManifest& manifest,
     std::vector<std::string> all_lib_files;
     // The module's declared dependency archives (manifest `depends`), kept for
     // the import-table member — the libraries this module imports.
-    std::vector<std::string> import_dep_archives;
+    std::vector<std::pair<std::string, std::string>> import_dep_archives;
     {
         std::string err;
-        auto dep_archives = resolve_manifest_depends(manifest, search_paths, err);
+        auto dep_archives = resolve_manifest_depends(manifest, opts.lib_dirs, opts.externs, err);
         if (!err.empty()) {
             std::fprintf(stderr, "emit_module: %s\n", err.c_str());
             return false;
         }
         import_dep_archives = dep_archives;
-        all_lib_files = std::move(dep_archives);
+        for (auto& d : dep_archives) all_lib_files.push_back(d.second);
         for (auto& f : opts.extra_lib_files) all_lib_files.push_back(f);
         if (verbose && !manifest.depends.empty()) {
             std::fprintf(stderr, "emit_module: resolved %zu depends entry(ies)\n",
@@ -2153,7 +2203,7 @@ bool emit_module(const ModuleManifest& manifest,
         std::unordered_set<std::string> seen;
         auto load_bucket = [&](const std::vector<std::string>& bucket) {
             for (auto& file : bucket) {
-                auto mods = load_modules(file, search_paths, nullptr,
+                auto mods = load_modules(file, search_paths, opts.lib_dirs, nullptr,
                                          all_lib_files, manifest.effective_prelude(),
                                          abs_excludes);
                 for (auto& m : mods) {
@@ -2311,7 +2361,9 @@ bool emit_module(const ModuleManifest& manifest,
                                /*per_ast_module_ids=*/per_ast_module_ids,
                                /*module_name_to_id=*/module_name_to_id,
                                /*module_prelude=*/module_prelude,
-                               /*abi_layout_path=*/output_path + ".abi-layout",
+                               /*abi_layout_path=*/opts.only_file.empty()
+                                   ? (tmp_guard.dir / "abi" / (manifest.name + ".abi-layout")).string()
+                                   : std::string{},
                                /*docs_path=*/opts.emit_docs
                                    ? (std::string(output_path) + ".docwr")
                                    : std::string{},
@@ -2323,7 +2375,8 @@ bool emit_module(const ModuleManifest& manifest,
                                    ? (opts.emit_units_path.empty()
                                           ? (std::string(output_path) + ".units")
                                           : opts.emit_units_path)
-                                   : std::string{})) {
+                                   : std::string{},
+                               /*self_archive_path=*/output_path)) {
             std::fprintf(stderr, "emit_module: compilation failed\n");
             return false;
         }
@@ -2493,13 +2546,61 @@ bool emit_module(const ModuleManifest& manifest,
         std::fprintf(stderr, "emit_module: writing → %s\n", h0_path.c_str());
     }
     uint64_t mflags = manifest.lazy ? module_flag::LAZY : 0;
+    // ADR 0045 R4d: the sema section is what a consumer of this archive
+    // computes: a sema over every AST the archive ships, all of them binary,
+    // against the archive's own symbols and LIR exports, armed as the producer.
+    std::string sema_section;
+    if (!manifest.lazy && !manifest.name.empty()) {
+        const std::string self_id = module_effective_id(manifest, output_path);
+        SharedStrSet syms;
+        StrSet own_syms;
+        for (const auto& a : all_lib_files) nm_defined(a, syms);
+        if (shard_objs.empty()) nm_defined(obj_path, own_syms);
+        for (const auto& so : shard_objs) nm_defined(so, own_syms);
+        // A symbol only this module defines: its mangle prefix (glue may be defined by many).
+        sema_persist::producer_probe().clear();
+        for (const auto& sy : own_syms)
+            if (sy.starts_with(self_id + "..") && (sema_persist::producer_probe().empty() || sy < sema_persist::producer_probe()))
+                sema_persist::producer_probe() = sy;
+        for (const auto& sy : own_syms) syms.emplace(sy);
+        if (!lir_blob.empty())
+            if (auto d = writ::from_bytes_copy(lir_blob.data(), lir_blob.size())) (void)writ::register_lir_arena(*d);
+        std::vector<writ::Writ> c_asts;
+        std::vector<std::string> c_files, c_ids;
+        for (size_t i = 0; i < modules_for_h0.size(); ++i) {
+            c_asts.push_back(modules_for_h0[i].ast);
+            c_files.push_back(modules_for_h0[i].path);
+            c_ids.push_back(i < per_ast_module_ids.size() ? per_ast_module_ids[i] : self_id);
+        }
+        SemaOptions copts;
+        copts.implicit_prelude = manifest.effective_prelude();
+        copts.binary_symbols = std::move(syms);
+        copts.module_name_to_id = module_name_to_id;
+        copts.module_name_to_id.emplace(manifest.name, self_id);
+        copts.module_prelude = module_prelude;
+        copts.module_prelude.emplace(self_id, manifest.effective_prelude());
+        sema_persist::producer_section().clear();
+        sema_persist::arm_producer(true);
+        auto cprog = sema_lower(c_asts, c_files, std::vector<bool>(c_asts.size(), true), copts, {}, c_ids);
+        sema_persist::arm_producer(false);
+        if (!cprog.ok() || sema_persist::producer_section().empty()) {
+            cprog.print_diags(stderr);
+            std::fprintf(stderr, "emit_module: the consumer-mode sema of `%s` failed\n", manifest.name.c_str());
+            return false;
+        }
+        sema_section = std::move(sema_persist::producer_section());
+    }
     // No exports trailer, no LIR blob: the .wr0 now ships only the own-module
     // AST (signatures + generic templates + impls). Non-generic dep bodies
     // live in the dep .o and are linked; the consumer's sema skeleton-skips
     // them via binary_symbols.
-    if (!write_writ0(h0_path, own_modules_for_h0,
-                       /*exports=*/&exports, /*lir_blob=*/&lir_blob,
-                       mflags)) {
+    // PLACED: the images are aligned in this archive (checked after `ar`).
+    mflags |= module_flag::PLACED;
+    const std::string sema_lir = std::move(sema_persist::producer_lir());
+    auto write_h0 = [&](uint32_t base) {
+        return write_writ0(h0_path, own_modules_for_h0, &exports, &lir_blob, mflags, sema_section, sema_lir, base);
+    };
+    if (!write_h0(0)) {
         std::fprintf(stderr, "emit_module: .writ0 write failed\n");
         return false;
     }
@@ -2631,8 +2732,8 @@ bool emit_module(const ModuleManifest& manifest,
     {
         std::vector<writ::ImportEntry> imports;
         imports.reserve(import_dep_archives.size());
-        for (const auto& a : import_dep_archives) {
-            imports.push_back({fs::path(a).filename().string(), std::string()});
+        for (const auto& dep : import_dep_archives) {
+            imports.push_back({fs::path(dep.second).filename().string(), std::string()});
         }
         auto blob = writ::build_import_table_blob(manifest.name, imports);
         if (!blob) {
@@ -2684,6 +2785,25 @@ bool emit_module(const ModuleManifest& manifest,
                 output_path.c_str(), rm_ec.message().c_str());
             return false;
         }
+        // ADR 0045 R5m: the digest member goes in now, zeroed, so its name is in
+        // the long-name table before the images are placed; it is replaced below.
+        const std::string dig_stem = h0_path.substr(0, h0_path.find_last_of('.'));
+        const std::string dig_raw = dig_stem + ".dig.bin", dig_obj = dig_stem + ".dig";
+        auto write_dig = [&](const std::string& d) {
+            std::ofstream(dig_raw, std::ios::binary) << d;
+            return std::system(objcopy_binary_cmd(".ldigest", dig_raw, dig_obj).c_str()) == 0;
+        };
+        // ADR 0046 R2: the symbol index `.symx`, a placeholder for the same reason; it is
+        // the LAST member, so its final size moves no payload.
+        const std::string symx_raw = dig_stem + ".symx.bin", symx_obj = dig_stem + ".symx";
+        auto write_symx = [&](const std::string& d) {
+            std::ofstream(symx_raw, std::ios::binary) << d;
+            return std::system(objcopy_binary_cmd(".lsymx", symx_raw, symx_obj).c_str()) == 0;
+        };
+        if (!write_dig(std::string(32, '\0')) || !write_symx(std::string(8, '\0'))) {
+            std::fprintf(stderr, "emit_module: objcopy dig/symx wrap failed\n");
+            return false;
+        }
         std::ostringstream cmd;
         cmd << "ar rcs " << output_path;
         if (!manifest.lazy) {
@@ -2692,13 +2812,68 @@ bool emit_module(const ModuleManifest& manifest,
             if (shard_objs.empty()) cmd << " " << obj_path;
             else for (const auto& so : shard_objs) cmd << " " << so;
         }
-        cmd << " " << h0_obj_path << " " << pkgi_obj_path << " " << imp_obj_path;
+        cmd << " " << h0_obj_path << " " << pkgi_obj_path << " " << imp_obj_path << " " << dig_obj;
+        // ADR 0045 R6: the ABI records are members, staged as `abi/<name>.abi-*`.
+        for (const char* sfx : {".abi-layout", ".abi-closure", ".abi-pub"}) {
+            const fs::path raw = tmp_guard.dir / "abi" / (manifest.name + sfx);
+            if (tmp_guard.dir.empty() || !fs::exists(raw, rm_ec) || fs::file_size(raw, rm_ec) == 0) continue;
+            const std::string obj = (tmp_guard.dir / (manifest.name + sfx)).string();
+            if (std::system(objcopy_binary_cmd(".labi", raw.string(), obj).c_str()) != 0) {
+                std::fprintf(stderr, "emit_module: objcopy %s wrap failed\n", sfx);
+                return false;
+            }
+            cmd << " " << obj;
+        }
+        cmd << " " << symx_obj;
         if (verbose) {
             std::fprintf(stderr, "emit_module: %s\n", cmd.str().c_str());
         }
         if (std::system(cmd.str().c_str()) != 0) {
             std::fprintf(stderr, "emit_module: ar failed\n");
             return false;
+        }
+        // Place the .writ0 images: rewrite it for where `ar` put its payload.
+        // The members before it do not change with its size, so one rewrite
+        // lands; the check after it is the proof.
+        const int64_t at = archive_member_payload_offset(output_path, ".wr0", ".lwrit");
+        if (at < 0) {
+            std::fprintf(stderr, "emit_module: %s has no .wr0 payload after ar\n", output_path.c_str());
+            return false;
+        }
+        if (at % 16 != 0) {
+            fs::remove(output_path, rm_ec);
+            if (!write_h0(uint32_t(at % 16)) ||
+                std::system(objcopy_binary_cmd(".lwrit", h0_path, h0_obj_path).c_str()) != 0 ||
+                std::system(cmd.str().c_str()) != 0 ||
+                archive_member_payload_offset(output_path, ".wr0", ".lwrit") != at) {
+                std::fprintf(stderr, "emit_module: cannot place the .writ0 images of %s\n", output_path.c_str());
+                return false;
+            }
+        }
+        // The payloads' digest and the symbol index replace their placeholders; then the
+        // finished archive's `.symx` must answer every name of its `ar` index.
+        {
+            auto read_all = [&] {
+                std::ifstream f(output_path, std::ios::binary);
+                std::string a(fs::file_size(output_path, rm_ec), '\0');
+                f.read(a.data(), std::streamsize(a.size()));
+                return a;
+            };
+            auto bytes = [](const std::string& a) {
+                return std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(a.data()), a.size());
+            };
+            // ADR 0046 R0c: the `.dig` record covers the final `.symx`, so `.symx` goes in first.
+            const bool symx_in = write_symx(build_symbol_index(bytes(read_all()), output_path)) &&
+                                 std::system(("ar r " + output_path + " " + symx_obj).c_str()) == 0;
+            const std::string dig = symx_in ? archive_digest_record(bytes(read_all())) : std::string();
+            if (dig.empty() || !write_dig(dig) || std::system(("ar r " + output_path + " " + dig_obj).c_str()) != 0 ||
+                archive_member_payload_offset(output_path, ".wr0", ".lwrit") != at ||
+                !symbol_index_answers_armap(bytes(read_all()), output_path) ||
+                archive_digest_record(bytes(read_all())) != dig) {
+                std::fprintf(stderr, "emit_module: cannot add the digest and symbol index members to %s\n",
+                             output_path.c_str());
+                return false;
+            }
         }
     }
 

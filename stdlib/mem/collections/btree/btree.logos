@@ -29,8 +29,8 @@ use logos.std.wql.source;        // trait OrderedMapSource — the query plane's
 ///
 /// The backing storage is freed on drop; `btreemap_free` does the same eagerly.
 pub struct BTreeMap<K, V> {
-    keys: *mut K,
-    vals: *mut V,
+    keys: *const K,
+    vals: *const V,
     len:  usize,
     cap:  usize,
 }
@@ -49,6 +49,11 @@ pub fn btreemap_new<K: Ord, V>() -> BTreeMap<K, V> {
 }
 
 impl<K: Ord, V> BTreeMap<K, V> {
+    // The arrays as `*mut`: the fields are `*const` so `BTreeMap<K, V>` is
+    // COVARIANT in `K` and `V`, as Rust's.
+    fn keys_w(&mut self) -> *mut K { return self.keys as *mut K; }
+    fn vals_w(&mut self) -> *mut V { return self.vals as *mut V; }
+
     /// Returns the number of entries in the map.
     pub fn len(&self) -> usize { return self.len; }
 
@@ -108,7 +113,7 @@ impl<K: Ord, V> BTreeMap<K, V> {
             match (&self.keys[pos]).cmp(&key) {
                 Ordering::Equal => {
                     let _old: V = self.vals[pos];   // the replaced value is dropped (and `key`)
-                    self.vals[pos] = val;
+                    self.vals_w()[pos] = val;
                     return;
                 }
                 _ => { }
@@ -125,12 +130,12 @@ impl<K: Ord, V> BTreeMap<K, V> {
         // Shift elements at [pos..len) right by one to make room.
         let mut j: usize = self.len;
         while j > pos {
-            self.keys[j] = self.keys[j - 1];
-            self.vals[j] = self.vals[j - 1];
+            logos.lang.ptr::write(self.keys_w().add(j), self.keys[j - 1]);
+            logos.lang.ptr::write(self.vals_w().add(j), self.vals[j - 1]);
             j = j - 1;
         }
-        self.keys[pos] = key;
-        self.vals[pos] = val;
+        logos.lang.ptr::write(self.keys_w().add(pos), key);
+        logos.lang.ptr::write(self.vals_w().add(pos), val);
         self.len = self.len + 1;
     } }
 
@@ -147,8 +152,8 @@ impl<K: Ord, V> BTreeMap<K, V> {
         let v: V = self.vals[pos];
         let mut j: usize = pos + 1;
         while j < self.len {
-            self.keys[j - 1] = self.keys[j];
-            self.vals[j - 1] = self.vals[j];
+            logos.lang.ptr::write(self.keys_w().add(j - 1), self.keys[j]);
+            logos.lang.ptr::write(self.vals_w().add(j - 1), self.vals[j]);
             j = j + 1;
         }
         self.len = self.len - 1;
@@ -288,8 +293,8 @@ impl<K: Ord, V> BTreeMap<K, V> {
             let v: V = p.vals[0];
             let mut j: usize = 1;
             while j < p.len {
-                p.keys[j - 1] = p.keys[j];
-                p.vals[j - 1] = p.vals[j];
+                logos.lang.ptr::write((*p).keys_w().add(j - 1), p.keys[j]);
+                logos.lang.ptr::write((*p).vals_w().add(j - 1), p.vals[j]);
                 j = j + 1;
             }
             p.len = p.len - 1;
@@ -311,13 +316,13 @@ impl<K: Ord, V> BTreeMap<K, V> {
 
     /// Iterator yielding `(&K, &mut V)` in ascending key order.
     pub fn iter_mut<'a>(self: &'a mut BTreeMap<K, V>) -> BTreeMapIterMut<'a, K, V> {
-        return BTreeMapIterMut { keys: self.keys as *const K, vals: self.vals, len: self.len,
+        return BTreeMapIterMut { keys: self.keys, vals: self.vals as *mut V, len: self.len,
                                  idx: 0, _inv: PhantomData::<&'a mut V> {} };
     }
 
     /// Iterator yielding `&mut V` in ascending key order.
     pub fn values_mut<'a>(self: &'a mut BTreeMap<K, V>) -> BTreeMapValuesMut<'a, K, V> {
-        return BTreeMapValuesMut { vals: self.vals, len: self.len, idx: 0,
+        return BTreeMapValuesMut { vals: self.vals as *mut V, len: self.len, idx: 0,
         _t: PhantomData {},
                                    _inv: PhantomData::<&'a mut V> {} };
     }
@@ -375,8 +380,8 @@ impl<'a, K: Ord, V> Iterator for BTreeMapValuesMut<'a, K, V> {
 /// Owning iterator over a `BTreeMap` (`for (k, v) in map`); yields `(K, V)` ascending.
 /// Un-yielded entries are dropped with the iterator, which frees the arrays.
 pub struct BTreeMapIntoIter<K, V> {
-    keys: *mut K,
-    vals: *mut V,
+    keys: *const K,
+    vals: *const V,
     len:  usize,
     idx:  usize,
 }

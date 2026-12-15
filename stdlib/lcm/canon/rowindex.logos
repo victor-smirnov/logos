@@ -18,6 +18,7 @@ package logos.lcm.canon.rowindex;
 use logos.lang.marker;
 use logos.lcm.canon.writcell;     // BytesMap
 use logos.mem.writ.table;         // TableError
+use logos.mem.bt.resolution;      // StoreError — the index container's refusals
 use logos.lang.writ.anyval;
 use logos.lang.writ.wstring;
 use logos.lang.option;
@@ -30,6 +31,9 @@ use logos.lang.stream;            // OrderedBy
 use logos.std.wql.source;         // OrderedMapSource
 use logos.mem.collections.vec;
 use logos.mem.string;
+
+// The index container's refusal, as a table error.
+fn ix_store(e: StoreError) -> TableError { return ixerr(e.name()); }
 
 fn ixerr(what: &str) -> TableError {
     let mut m: String = String::new();
@@ -123,11 +127,13 @@ impl<V: IndexValue, I: IndexId, M: BytesMap<(V, I)>> UniqueIndex<V, I, M> {
             Option::None => {}
         }
         let none: Vec<u8> = Vec::new();
-        self.m.bm_put((v, id), none.as_slice());
+        match self.m.bm_put((v, id), none.as_slice()) { Result::Ok(_u) => {} Result::Err(e) => { return Result::Err(ix_store(e)); } }
         return Result::Ok(());
     }
     /// False when the pair is absent.
-    pub fn remove(self: &mut Self, v: V, id: I) -> bool { return self.m.bm_remove((v, id)); }
+    pub fn remove(self: &mut Self, v: V, id: I) -> Result<bool, TableError> {
+        return match self.m.bm_remove((v, id)) { Result::Ok(b) => Result::Ok(b), Result::Err(e) => Result::Err(ix_store(e)) };
+    }
     pub fn len(self: &Self) -> u64 { return self.m.bm_len(); }
     pub fn base(self: &Self) -> &M { return &self.m; }
 }
@@ -161,16 +167,16 @@ impl<V: IndexValue, I: IndexId, M: BytesMap<V>> MultiIndex<V, I, M> {
     pub fn count(self: &Self, v: V) -> u64 { return (self.run(v).len() / 8) as u64; }
     /// Adds `id` to `v`'s identities: an append to the run (the S11 splice).
     /// Adding an identity `v` already holds changes nothing.
-    pub fn add(self: &mut Self, v: V, id: I) {
+    pub fn add(self: &mut Self, v: V, id: I) -> Result<(), TableError> {
         let mut b: Vec<u8> = self.run(v.clone());
         let mut at: usize = 0;
-        while at < b.len() { if I::id_at(&b, at) == id { return; } at = at + 8; }
+        while at < b.len() { if I::id_at(&b, at) == id { return Result::Ok(()); } at = at + 8; }
         id.id_put(&mut b);
-        self.m.bm_put(v, b.as_slice());
+        return match self.m.bm_put(v, b.as_slice()) { Result::Ok(_u) => Result::Ok(()), Result::Err(e) => Result::Err(ix_store(e)) };
     }
     /// Removes `id` from `v`'s identities; the value goes with its last one.
     /// False when `v` does not hold `id`.
-    pub fn remove(self: &mut Self, v: V, id: I) -> bool {
+    pub fn remove(self: &mut Self, v: V, id: I) -> Result<bool, TableError> {
         let b: Vec<u8> = self.run(v.clone());
         let mut rest: Vec<u8> = Vec::new();
         let mut hit: bool = false;
@@ -180,9 +186,11 @@ impl<V: IndexValue, I: IndexId, M: BytesMap<V>> MultiIndex<V, I, M> {
             if !hit && x == id { hit = true; } else { x.id_put(&mut rest); }
             at = at + 8;
         }
-        if !hit { return false; }
-        if rest.len() == 0 { let _gone: bool = self.m.bm_remove(v); } else { self.m.bm_put(v, rest.as_slice()); }
-        return true;
+        if !hit { return Result::Ok(false); }
+        let r: Result<(), StoreError> = if rest.len() == 0 {
+            match self.m.bm_remove(v) { Result::Ok(_gone) => Result::Ok(()), Result::Err(e) => Result::Err(e) }
+        } else { self.m.bm_put(v, rest.as_slice()) };
+        return match r { Result::Ok(_u) => Result::Ok(true), Result::Err(e) => Result::Err(ix_store(e)) };
     }
     /// How many distinct values the index holds.
     pub fn values(self: &Self) -> u64 { return self.m.bm_len(); }
@@ -207,8 +215,8 @@ pub trait RowIndex<K> {
     fn ix_admits(self: &Self, v: WAny, id: K) -> bool;
     /// The identities holding cell `v`, in the index's order.
     fn ix_lookup(self: &Self, v: WAny) -> Vec<K>;
-    fn ix_add(self: &mut Self, v: WAny, id: K);
-    fn ix_drop(self: &mut Self, v: WAny, id: K);
+    fn ix_add(self: &mut Self, v: WAny, id: K) -> Result<(), TableError>;
+    fn ix_drop(self: &mut Self, v: WAny, id: K) -> Result<(), TableError>;
 }
 
 impl<V: IndexValue, I: IndexId, M: BytesMap<(V, I)>> RowIndex<I> for UniqueIndex<V, I, M> {
@@ -231,14 +239,12 @@ impl<V: IndexValue, I: IndexId, M: BytesMap<(V, I)>> RowIndex<I> for UniqueIndex
         }
         return out;
     }
-    fn ix_add(self: &mut Self, v: WAny, id: I) {
-        match V::from_cell(v) {
-            Option::Some(x) => { if self.add(x, id).is_err() { panic("unique index: a value admitted is held by another row"); } }
-            Option::None => {}
-        }
+    fn ix_add(self: &mut Self, v: WAny, id: I) -> Result<(), TableError> {
+        match V::from_cell(v) { Option::Some(x) => { return self.add(x, id); } Option::None => { return Result::Ok(()); } }
     }
-    fn ix_drop(self: &mut Self, v: WAny, id: I) {
-        match V::from_cell(v) { Option::Some(x) => { let _r: bool = self.remove(x, id); } Option::None => {} }
+    fn ix_drop(self: &mut Self, v: WAny, id: I) -> Result<(), TableError> {
+        match V::from_cell(v) { Option::Some(x) => { self.remove(x, id)?; } Option::None => {} }
+        return Result::Ok(());
     }
 }
 
@@ -252,11 +258,12 @@ impl<V: IndexValue, I: IndexId, M: BytesMap<V>> RowIndex<I> for MultiIndex<V, I,
     fn ix_lookup(self: &Self, v: WAny) -> Vec<I> {
         return match V::from_cell(v) { Option::Some(x) => self.lookup(x), Option::None => Vec::new() };
     }
-    fn ix_add(self: &mut Self, v: WAny, id: I) {
-        match V::from_cell(v) { Option::Some(x) => { self.add(x, id); } Option::None => {} }
+    fn ix_add(self: &mut Self, v: WAny, id: I) -> Result<(), TableError> {
+        match V::from_cell(v) { Option::Some(x) => { return self.add(x, id); } Option::None => { return Result::Ok(()); } }
     }
-    fn ix_drop(self: &mut Self, v: WAny, id: I) {
-        match V::from_cell(v) { Option::Some(x) => { let _r: bool = self.remove(x, id); } Option::None => {} }
+    fn ix_drop(self: &mut Self, v: WAny, id: I) -> Result<(), TableError> {
+        match V::from_cell(v) { Option::Some(x) => { self.remove(x, id)?; } Option::None => {} }
+        return Result::Ok(());
     }
 }
 

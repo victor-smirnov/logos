@@ -1,0 +1,12 @@
+// ADR 0044 D2: calls into libinline_lib.a (built at -O2) from a caller compiled at -O0. Each `#[inline]` callee is
+// emitted here available_externally, which -O0 does not inline, so its call goes to the archive's definition and
+// the program must still link and run. Every callee adds a distinct amount, so a wrong pick reads as a wrong sum.
+// The -O2 half is tests/logos/ir/inline_cross_archive.
+package inline_cross_archive;
+use inline_lib;
+fn main() -> i32 {
+    let a = Acc { v: 500000 };
+    let t = add_near(0) + add_far(0) + scaled(3) + a.get() + pick::<i64>(70000, 1, true) + pick_i64(0, 9);
+    if t != 576043 { return 1; }
+    return 0;
+}

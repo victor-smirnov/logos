@@ -32,11 +32,11 @@ pub container Vled {
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut c = create_ctr::<typeof(Vled)>(&snap, 1u64);
-    c.append(10u64);
+    let mut c = create_ctr::<typeof(Vled)>(&snap, 1u64).unwrap();
+    c.append(10u64).unwrap();
     let mut s = c.leaf_batches();
     let b = s.next_batch().unwrap();    // batch out of the Option — two by-value hops
-    c.append(20u64);                    // …and THIS must be refused
+    c.append(20u64).unwrap();                    // …and THIS must be refused
     if b.len() > 0u64 { return 0i32; }
     return 1i32;
 }

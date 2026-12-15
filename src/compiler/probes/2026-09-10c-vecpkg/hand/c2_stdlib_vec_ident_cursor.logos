@@ -7,7 +7,7 @@ use logos.mem.collections.vec;
 
 #[fn_macro]
 pub fn sum3c(args: Vec<ExprBlob>) -> ExprBlob {
-    let mut names: Vec<Ident> = vec_new::<Ident>();
+    let mut names: Vec<Ident> = Vec::<Ident>::new();
     names.push(Ident::new("a1"));
     names.push(Ident::new("a2"));
     return quote_expr! {
@@ -21,7 +21,7 @@ pub fn sum3c(args: Vec<ExprBlob>) -> ExprBlob {
 
 #[fn_macro]
 pub fn runc(args: Vec<ExprBlob>) -> ExprBlob {
-    let mut frags: Vec<ExprBlob> = vec_new::<ExprBlob>();
+    let mut frags: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     frags.push(parse_expr("{ t = t + 5i64; }"));
     return quote_expr! {
         {

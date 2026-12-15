@@ -5,6 +5,7 @@
 package logos.lang.mem;
 
 use logos.lang.default;
+use logos.lang.ptr;
 
 extern fn malloc(size: usize) -> *mut u8;
 extern fn free(ptr: *mut u8);
@@ -89,8 +90,8 @@ pub fn swap<T>(a: &mut T, b: &mut T) {
         let pa = a as *mut T;
         let pb = b as *mut T;
         let tmp: T = pa[0];
-        pa[0] = pb[0];
-        pb[0] = tmp;
+        logos.lang.ptr::write(pa, pb[0]);
+        logos.lang.ptr::write(pb, tmp);
     }
 }
 
@@ -99,7 +100,7 @@ pub fn replace<T>(dst: &mut T, src: T) -> T {
     unsafe {
         let p = dst as *mut T;
         let old: T = p[0];
-        p[0] = src;
+        logos.lang.ptr::write(p, src);
         return old;
     }
 }
@@ -109,7 +110,7 @@ pub fn take<T: Default>(dst: &mut T) -> T {
     unsafe {
         let p = dst as *mut T;
         let old: T = p[0];
-        p[0] = T::default();
+        logos.lang.ptr::write(p, T::default());
         return old;
     }
 }
@@ -124,20 +125,20 @@ pub fn take_ref<T: Default>(dst: &mut T) -> T { return take(dst); }
 /// Swaps the values at two non-overlapping pointers of the same type (Rust's `ptr::swap`).
 pub unsafe fn swap_raw<T>(a: *mut T, b: *mut T) {
     let tmp: T = a[0];
-    a[0] = b[0];
-    b[0] = tmp;
+    logos.lang.ptr::write(a, b[0]);
+    logos.lang.ptr::write(b, tmp);
 }
 
 /// Replaces the value at `ptr` with `new_val`, returning the old value (Rust's `ptr::replace`).
 pub unsafe fn replace_raw<T>(ptr: *mut T, new_val: T) -> T {
     let old: T = ptr[0];
-    ptr[0] = new_val;
+    logos.lang.ptr::write(ptr, new_val);
     return old;
 }
 
 /// Replaces the value at `ptr` with `T::default()`, returning the old value.
 pub unsafe fn take_raw<T: Default>(ptr: *mut T) -> T {
     let old: T = ptr[0];
-    ptr[0] = T::default();
+    logos.lang.ptr::write(ptr, T::default());
     return old;
 }

@@ -56,7 +56,7 @@ fn first_key(s: &mut OtherWalk) -> u64 {
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64);
+    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64).unwrap();
     c.insert(1u64, 2u64);
     // ... and LED's walk is handed over. Two different families, one alias.
     let mut s: LedWalk = c.leaf_batches();

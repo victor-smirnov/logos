@@ -39,14 +39,14 @@ pub deem tall<V>(s: Series<V>) {
 fn run_all() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut s = create_ctr::<typeof(Series::<u64>)>(&snap, 1u64);
-    let mut t = create_ctr::<typeof(Series::<i64>)>(&snap, 2u64);
+    let mut s = create_ctr::<typeof(Series::<u64>)>(&snap, 1u64).unwrap();
+    let mut t = create_ctr::<typeof(Series::<i64>)>(&snap, 2u64).unwrap();
 
     // 10, 20, … 160 — past a leaf split.
     let mut i: u64 = 0u64;
     while i < 16u64 {
-        s.append((i + 1u64) * 10u64);
-        t.append(((i as i64) + 1i64) * 10i64);
+        s.append((i + 1u64) * 10u64).unwrap();
+        t.append(((i as i64) + 1i64) * 10i64).unwrap();
         i = i + 1u64;
     }
     if s.size() != 16u64 { return 1i32; }

@@ -60,7 +60,7 @@ fn need(o: Option<Rc<dyn Snapshot>>) -> Rc<dyn Snapshot> {
 }
 
 fn digest(s: &Rc<dyn Snapshot>) -> u64 {
-    let l = open_ctr::<typeof(Ledger)>(s, LEDGER);
+    let l = open_ctr::<typeof(Ledger)>(s, LEDGER).unwrap();
     let mut h: u64 = l.size();
     let mut i: u64 = 0u64;
     while i < N { h = h + (i + 1u64) * l.get_or(i * 3u64, 0u64); i = i + 1u64; }
@@ -72,7 +72,7 @@ fn window(j: u64) -> u64 { return (j * 37u64) % (N - 40u64); }
 
 // The cells the block `p` references (its child column, then its value refs).
 fn refs_of(p: *mut u8) -> Vec<u64> {
-    let mut out: Vec<u64> = vec_new::<u64>();
+    let mut out: Vec<u64> = Vec::<u64>::new();
     unsafe {
         let cs: u32 = node_child_slot(p);
         if cs != NODE_NO_CHILDREN {
@@ -120,7 +120,7 @@ fn reach(st: &mut Arc<MemoryStore>, ids: &Vec<u64>) -> HashSet<u64> {
     return reach_from(st, ids, &hashset_new::<u64>());
 }
 
-fn one(id: u64) -> Vec<u64> { let mut v: Vec<u64> = vec_new::<u64>(); v.push(id); return v; }
+fn one(id: u64) -> Vec<u64> { let mut v: Vec<u64> = Vec::<u64>::new(); v.push(id); return v; }
 
 fn minus(a: &HashSet<u64>, b: &HashSet<u64>) -> HashSet<u64> {
     let mut out: HashSet<u64> = hashset_new::<u64>();
@@ -227,22 +227,22 @@ fn main() -> i32 {
     let dev: Box<dyn BlockDevice> = box_new(CountDevice { inner: ram_device_new(DEV_RAM_SEGMENT), reads: reads });
     let mut st: Arc<MemoryStore> = store_new_on(dev);
     // ticks 1..TICKS on master; the expected digest of each from a plain model
-    let mut ids: Vec<u64> = vec_new::<u64>();
-    let mut dig: Vec<u64> = vec_new::<u64>();
-    let mut model: Vec<u64> = vec_new::<u64>();
+    let mut ids: Vec<u64> = Vec::<u64>::new();
+    let mut dig: Vec<u64> = Vec::<u64>::new();
+    let mut model: Vec<u64> = Vec::<u64>::new();
     let mut j: u64 = 1u64;
     while j <= TICKS {
         let s: Rc<dyn Snapshot> = store_fork_rc(&mut st);
         if j == 1u64 {
-            let mut l = create_ctr::<typeof(Ledger)>(&s, LEDGER);
+            let mut l = create_ctr::<typeof(Ledger)>(&s, LEDGER).unwrap();
             let mut i: u64 = 0u64;
-            while i < N { l.insert(i * 3u64, i); model.push(i); i = i + 1u64; }
+            while i < N { l.insert(i * 3u64, i).unwrap(); model.push(i); i = i + 1u64; }
         } else {
-            let mut l = open_ctr::<typeof(Ledger)>(&s, LEDGER);
+            let mut l = open_ctr::<typeof(Ledger)>(&s, LEDGER).unwrap();
             let mut i: u64 = window(j);
-            while i < window(j) + 40u64 { l.insert(i * 3u64, i + j * 1000u64); model.set(i as usize, i + j * 1000u64); i = i + 1u64; }
+            while i < window(j) + 40u64 { l.insert(i * 3u64, i + j * 1000u64).unwrap(); model.set(i as usize, i + j * 1000u64); i = i + 1u64; }
         }
-        s.commit();
+        s.commit().unwrap();
         ids.push(s.snapshot_id());
         let mut h: u64 = N;
         let mut i: u64 = 0u64;
@@ -283,7 +283,7 @@ fn main() -> i32 {
 
     // publish and reopen: the cold table comes back with the image, and open
     // reads the hot region and the cold roots, no other cold block
-    let mut hot: Vec<u64> = vec_new::<u64>();
+    let mut hot: Vec<u64> = Vec::<u64>::new();
     let mut k: usize = 0;
     while k < live.len() { if !store_is_cold(&st, live.get(k)) { hot.push(live.get(k)); } k = k + 1; }
     let before: HashMap<u64, u64> = table(&st);

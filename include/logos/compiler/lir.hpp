@@ -22,6 +22,7 @@
 #include <logos/writ/compat.hpp>  // ExternalRef, resolve_external_ref (cross-arena body refs)
 #include <unordered_set>
 #include <string>
+#include <cctype>
 #include <set>
 
 #include <array>
@@ -631,6 +632,7 @@ struct EClosure {
     lir_view::BlockRef              body;
     bool                            is_move = false;
     bool                            ret_tied = false;   // CL_RET_TIED
+    uint8_t                         ret_tied_mask = 0;  // CL_RET_TIED_MASK: which params (bit i); 0 = all
     std::vector<std::string>        captures;
     std::vector<TypeRef>   capture_types;
     // C5-cl-08: per-capture flag — set when the closure body mutates the
@@ -798,6 +800,12 @@ struct LProgram {
     // later use fixed it (`v.push(4u8)`). mono substitutes them like any type
     // argument when it clones the function, which rewrites every node's type.
     std::unordered_map<std::string, std::vector<std::pair<std::string, TypeRef>>> infer_substs;
+    // ADR 0041 D4: opaque type key -> (the defining fn's type parameters, the hidden type over them).
+    std::unordered_map<std::string, std::pair<std::vector<std::string>, TypeRef>> opaque_hidden;
+    // ADR 0041 D6: a trait method's opaque key -> each impl's Self pattern and the impl
+    // method's opaque key (its params: the impl's, then the method's).
+    struct OpaqueImpl { TypeRef self; std::string impl_key; uint32_t impl_params = 0; uint32_t trait_params = 0; };
+    std::unordered_map<std::string, std::vector<OpaqueImpl>> opaque_impls;
 
     // ADR 0030 S9 row 8 (mono → mlir, in-process): the vtable of every
     // (trait, Self) a dyn coercion names, by vtable_key: the function each
@@ -1034,8 +1042,7 @@ struct LProgram {
     // Symbol names present in binary archives on the search path.
     // mlir_gen skips functions whose mangled name is in this set (they're
     // already compiled and will be found by the linker in the .a).
-    // Stage E: heap-free — membership ObjectMap (null values).
-    lir_view::ObjectMapRef binary_symbols;
+    SharedStrSet binary_symbols;
 
     // Deferred-emission poison guard (transient, mono → mlir_gen): link names
     // of fns whose bodies reference types that are still UNRESOLVED (typically
@@ -1183,23 +1190,18 @@ struct Sym {
     bool is_extern  = false; // C ABI: no pkg/module qualification
 };
 
-// Build the canonical link symbol. Encoding:
-//   [ [<module_id>] [.<pkg> | <pkg>] {$ (free) | . (method)} ] base {__f__|__g__} sig
-// extern → no pkg/module prefix (but still carries __f__/sig as today).
-//
-// MODULE POLICY lives HERE (the single flip point): module-id is prepended to
-// the package segment when the symbol is non-extern and — for now — NOT a method
-// (methods exempt pending the bridge-free rewrite, see the doc). Flip = drop the
-// `!s.is_method` term.
+// The canonical symbol of a function. ADR 0044 D6: a LINK symbol is `[<module>..]<pkg>$<item>` — `..` ends the
+// module (a package segment is never empty), `$` ends the package (a package segment has none); a method's item
+// starts with a second `$`. A free fn's name
+// already IS its link symbol. A method's NAME is `<pkg>.<item>` (sema and mono key methods on it) and link_symbol
+// below turns it into the link form at the emission boundary. extern → the bare C name (plus __f__/sig as today).
 inline std::string mangle(const Sym& s) {
     bool with_pkg = !s.package.empty() && !s.is_extern;
     bool with_mod = !s.module_id.empty() && !s.is_extern && !s.is_method;
     std::string out;
     if (with_pkg || with_mod) {
-        std::string seg;
-        if (with_mod) seg = s.module_id;
-        if (with_pkg) { if (!seg.empty()) seg += '.'; seg += s.package; }
-        out = std::move(seg);
+        if (with_mod) { out = s.module_id; if (with_pkg) out += ".."; }
+        if (with_pkg) out += s.package;
         out += s.is_method ? '.' : '$';
     }
     out += s.base;
@@ -1215,29 +1217,72 @@ inline std::string mangle(const Sym& s) {
 // already carry the module) → unchanged. THE SINGLE definition used by both
 // mlir-gen (FuncOp names / is_binary_skip) AND the metaprog-dispatch emitted-set
 // tracking, so the two can never desync. `Fn` is FunctionDraft (has .package/.name).
-template <class Fn>
-inline std::string link_name(const Fn& fn,
-                             const lir_view::ObjectMapRef& pkg_module_ids) {
-    if (fn.package.empty()) return fn.name;
-    std::string_view mid = pkg_module_ids.get_str(fn.package);
-    if (mid.empty()) return fn.name;
-    std::string prefix = fn.package + ".";
-    if (fn.name.rfind(prefix, 0) == 0) return std::string(mid) + ".." + fn.name;
-    return fn.name;
+// ADR 0044 D6: the link symbol of the fn `name` of package `pkg` in module `mid` (empty: none). A method name
+// `<pkg>.<Owner>__<m>` becomes `[<mid>..]<pkg>$$<Owner>__<m>`: the second `$` marks a method, so `impl a { fn b }`
+// never meets a free fn spelled `a__b` (an identifier never starts with `$`). Any other name is already its symbol.
+inline std::string link_symbol(std::string_view name, std::string_view pkg, std::string_view mid) {
+    if (pkg.empty() || name.size() <= pkg.size() || name.compare(0, pkg.size(), pkg) != 0 ||
+        name[pkg.size()] != '.')
+        return std::string(name);
+    std::string r;
+    if (!mid.empty()) { r = mid; r += ".."; }
+    r += pkg;
+    r += "$$";
+    // An owner keyed by its display (`*mut T`, `$slice$&str`): a byte outside [A-Za-z0-9_$.] is `$_XX` (hex).
+    static constexpr char hex[] = "0123456789abcdef";
+    for (unsigned char ch : name.substr(pkg.size() + 1)) {
+        if (std::isalnum(ch) || ch == '_' || ch == '$' || ch == '.') { r += char(ch); continue; }
+        r += "$_"; r += hex[ch >> 4]; r += hex[ch & 15];
+    }
+    return r;
 }
 
-// FunctionView overload (Stage E: FunctionDraft storage is a Writ mirror View).
-// String fields are method-accessed; same logic as the struct template above.
+// The link symbol of the non-extern fn `name` of package `pkg`; `mid_of(p)` is p's module id (empty: none).
+// - A blanket-impl instance is named under its TYPE's package (`<tpkg>.<T>__m`), not the template's `pkg`: its
+//   package is the longest dotted prefix of the name's head (before the first `$` / `__`) with a module.
+// - A mangled name whose head has no package at all (`u8__to_string__g__T`, `Chars$M…__max`: an instance on a
+//   primitive or a package-less owner) takes `pkg`, the package that defines the item.
+template <class MidOf>
+inline std::string link_symbol_by(std::string_view name, std::string_view pkg, const MidOf& mid_of) {
+    std::string r = link_symbol(name, pkg, mid_of(pkg));
+    if (r != name || pkg.empty() || name.find("..") != std::string_view::npos) return r;
+    if (name.size() > pkg.size() && name.compare(0, pkg.size(), pkg) == 0 && name[pkg.size()] == '$') return r;
+    std::string_view head = name.substr(0, std::min(name.find('$'), name.find("__")));
+    if (head.empty()) return r;
+    if (head.find('.') == std::string_view::npos) {
+        if (name.find("__") == std::string_view::npos && name.find('$') == std::string_view::npos) return r;
+        std::string_view mid = mid_of(pkg);
+        std::string q;
+        if (!mid.empty()) { q = mid; q += ".."; }
+        q += pkg;
+        q += '$';
+        q += name;
+        return q;
+    }
+    for (size_t dot = head.rfind('.'); dot != std::string_view::npos && dot > 0; dot = head.rfind('.', dot - 1)) {
+        std::string_view cand = head.substr(0, dot);
+        if (std::string_view mid = mid_of(cand); !mid.empty()) return link_symbol(name, cand, mid);
+    }
+    // No module anywhere: a method's owner (`<pkg>.<Owner>__m`, `<Owner>$M…` / `$G…`) has no dot of its own.
+    const std::string_view tail = name.substr(head.size());
+    if (tail.starts_with("__") || tail.starts_with("$M") || tail.starts_with("$G"))
+        return link_symbol(name, head.substr(0, head.rfind('.')), {});
+    return r;
+}
+inline std::string link_symbol_of(std::string_view name, std::string_view pkg,
+                                  const lir_view::ObjectMapRef& pkg_module_ids) {
+    return link_symbol_by(name, pkg, [&](std::string_view p) { return pkg_module_ids.get_str(p); });
+}
+
+// A metacall thunk: compile-time scaffolding the metaprog JIT calls; no object
+// file carries one (its body names JIT-only host shims).
+inline bool is_metacall_thunk(std::string_view name) { return name.starts_with("__metacall_thunk_"); }
+
+// FunctionView: the emission boundary's one name → link symbol (mlir_gen, mono, emit_module, unit_graph).
 inline std::string link_name(lir_view::FunctionView fn,
                              const lir_view::ObjectMapRef& pkg_module_ids) {
-    std::string pkg(fn.package());
-    std::string nm(fn.name());
-    if (pkg.empty()) return nm;
-    std::string_view mid = pkg_module_ids.get_str(pkg);
-    if (mid.empty()) return nm;
-    std::string prefix = pkg + ".";
-    if (nm.rfind(prefix, 0) == 0) return std::string(mid) + ".." + nm;
-    return nm;
+    if (fn.is_extern()) return std::string(fn.name());
+    return link_symbol_of(fn.name(), std::string(fn.package()), pkg_module_ids);
 }
 
 } // namespace sym
@@ -1304,7 +1349,7 @@ struct SemaOptions {
     // template names and non-generic methods of generic structs are NOT
     // concrete .o symbols, so they're absent here and keep local bodies
     // (lowered for consumer-side instantiation).
-    StrSet binary_symbols;
+    SharedStrSet binary_symbols;
 
     // Three-layer split Phase 3.4: dotted package name to inject as an
     // implicit wildcard import for every NON-binary AST in this run that

@@ -123,15 +123,15 @@ fn ix_qty(h: MQtyH, col: i64) -> Box<dyn RowIndex<i64>> {
 
 fn clustered(st: &mut Arc<MemoryStore>) -> i32 {
     let s: Rc<dyn Snapshot> = store_fork_rc(st);
-    let mut t: ClusteredTable<i64, OrdersH> = match clustered_new::<i64, OrdersH>(create_ctr::<typeof(Orders)>(&s, 1u64), &order_meta()) {
+    let mut t: ClusteredTable<i64, OrdersH> = match clustered_new::<i64, OrdersH>(create_ctr::<typeof(Orders)>(&s, 1u64).unwrap(), &order_meta()) {
         Result::Ok(x) => x,
         Result::Err(_) => { return 9i32; }
     };
     let mut k: i64 = 0i64;
     while k < 300i64 { if refused(t.insert(k, &order_row(k, k, qty_of(k)))) { return 10i32; } k = k + 1i64; }
     // added over the rows present: filled from them
-    if refused(t.add_index(ix_email(create_ctr::<typeof(UEmail)>(&s, 2u64)))) { return 11i32; }
-    if refused(t.add_index(ix_qty(create_ctr::<typeof(MQty)>(&s, 3u64), 2i64))) { return 12i32; }
+    if refused(t.add_index(ix_email(create_ctr::<typeof(UEmail)>(&s, 2u64).unwrap()))) { return 11i32; }
+    if refused(t.add_index(ix_qty(create_ctr::<typeof(MQty)>(&s, 3u64).unwrap(), 2i64))) { return 12i32; }
     if t.index_len(1i64) != Option::Some(300u64) || t.index_len(2i64) != Option::Some(7u64) { return 13i32; }
     let w: Writ = writ_new(65536i64);
     k = 0i64;
@@ -161,29 +161,29 @@ fn clustered(st: &mut Arc<MemoryStore>) -> i32 {
     // clear_col: a null is not indexed
     if refused(t.clear_col(12i64, 2i64)) || has(&keys(t.lookup(2i64, w.int(5i64))), 12i64) { return 24i32; }
     // remove drops both entries
-    if !t.remove(13i64) { return 25i32; }
+    if !t.remove(13i64).unwrap() { return 25i32; }
     if keys(t.lookup(1i64, ws(&w, "e", 13i64))).len() != 0 || has(&keys(t.lookup(2i64, w.int(6i64))), 13i64) || t.index_len(1i64) != Option::Some(299u64) { return 25i32; }
     // refused definitions
-    let gb: Box<dyn RowIndex<i64>> = box_new(unique_index::<i64, i64, UGrpH>(create_ctr::<typeof(UGrp)>(&s, 4u64), 3i64));
+    let gb: Box<dyn RowIndex<i64>> = box_new(unique_index::<i64, i64, UGrpH>(create_ctr::<typeof(UGrp)>(&s, 4u64).unwrap(), 3i64));
     if !refused(t.add_index(gb)) { return 26i32; }
-    if open_ctr::<typeof(UGrp)>(&s, 4u64).len() != 0u64 { return 27i32; }
+    if open_ctr::<typeof(UGrp)>(&s, 4u64).unwrap().len() != 0u64 { return 27i32; }
     if t.meta().get().indexes().len() != 2 { return 28i32; }
-    if !refused(t.add_index(ix_qty(create_ctr::<typeof(MQty)>(&s, 5u64), 1i64))) { return 29i32; }
+    if !refused(t.add_index(ix_qty(create_ctr::<typeof(MQty)>(&s, 5u64).unwrap(), 1i64))) { return 29i32; }
     if !refused(t.drop_column(1i64)) { return 30i32; }
     // after open: writes refuse until the defined indexes are attached
-    s.commit();
+    s.commit().unwrap();
     let v1: u64 = s.snapshot_id();
     {
         let f: Rc<dyn Snapshot> = need(store_fork_from(st, v1));
-        let mut t2: ClusteredTable<i64, OrdersH> = match clustered_open::<i64, OrdersH>(open_ctr::<typeof(Orders)>(&f, 1u64)) {
+        let mut t2: ClusteredTable<i64, OrdersH> = match clustered_open::<i64, OrdersH>(open_ctr::<typeof(Orders)>(&f, 1u64).unwrap()) {
             Result::Ok(x) => x,
             Result::Err(_) => { return 31i32; }
         };
         if !refused(t2.insert(2000i64, &order_row(2000i64, 2000i64, Option::None))) || t2.len() != 299u64 { return 31i32; }
-        if !refused(t2.attach_index(ix_qty(open_ctr::<typeof(MQty)>(&f, 3u64), 3i64))) { return 32i32; }
-        if refused(t2.attach_index(ix_email(open_ctr::<typeof(UEmail)>(&f, 2u64)))) { return 33i32; }
+        if !refused(t2.attach_index(ix_qty(open_ctr::<typeof(MQty)>(&f, 3u64).unwrap(), 3i64))) { return 32i32; }
+        if refused(t2.attach_index(ix_email(open_ctr::<typeof(UEmail)>(&f, 2u64).unwrap()))) { return 33i32; }
         if !refused(t2.insert(2000i64, &order_row(2000i64, 2000i64, Option::None))) { return 33i32; }
-        if refused(t2.attach_index(ix_qty(open_ctr::<typeof(MQty)>(&f, 3u64), 2i64))) { return 33i32; }
+        if refused(t2.attach_index(ix_qty(open_ctr::<typeof(MQty)>(&f, 3u64).unwrap(), 2i64))) { return 33i32; }
         if refused(t2.insert(2000i64, &order_row(2000i64, 2000i64, Option::Some(3i64)))) { return 34i32; }
         if !same(&keys(t2.lookup(1i64, ws(&w, "e", 2000i64))), &one(2000i64)) || !has(&keys(t2.lookup(2i64, w.int(3i64))), 2000i64) { return 34i32; }
         if !refused(t2.insert(2001i64, &order_row(2001i64, 5000i64, Option::None))) { return 35i32; }
@@ -204,17 +204,18 @@ fn person(o: u64, b: Option<i64>) -> WritObjectData {
     return ser(WAny::from(&*r));
 }
 
+// ids 11..13: the head already holds clustered()'s 1..5 (create refuses a present id)
 fn heap(st: &mut Arc<MemoryStore>) -> i32 {
     let s: Rc<dyn Snapshot> = store_fork_rc(st);
     let mut pm: TableMetadata = TableMetadata::new(TableKind::Heap);
     let _ = pm.add_column("name", ColType::String, false);
     let _ = pm.add_column("badge", ColType::Int, true);
-    let mut h: HeapTable<PeopleH> = match heap_new::<PeopleH>(create_ctr::<typeof(People)>(&s, 1u64), &pm) {
+    let mut h: HeapTable<PeopleH> = match heap_new::<PeopleH>(create_ctr::<typeof(People)>(&s, 11u64).unwrap(), &pm) {
         Result::Ok(x) => x,
         Result::Err(_) => { return 39i32; }
     };
-    let ub: Box<dyn RowIndex<u64>> = box_new(unique_index::<i64, u64, UBadgeH>(create_ctr::<typeof(UBadge)>(&s, 2u64), 1i64));
-    let mn: Box<dyn RowIndex<u64>> = box_new(multi_index::<String, u64, MNameH>(create_ctr::<typeof(MName)>(&s, 3u64), 0i64));
+    let ub: Box<dyn RowIndex<u64>> = box_new(unique_index::<i64, u64, UBadgeH>(create_ctr::<typeof(UBadge)>(&s, 12u64).unwrap(), 1i64));
+    let mn: Box<dyn RowIndex<u64>> = box_new(multi_index::<String, u64, MNameH>(create_ctr::<typeof(MName)>(&s, 13u64).unwrap(), 0i64));
     if refused(h.add_index(ub)) || refused(h.add_index(mn)) { return 40i32; }
     let mut o: u64 = 1u64;
     while o <= 200u64 {
@@ -239,7 +240,7 @@ fn heap(st: &mut Arc<MemoryStore>) -> i32 {
     let p3: Vec<u64> = oids(h.lookup(0i64, ws(&w, "p", 3i64)));
     if oids(h.lookup(1i64, w.int(30i64))).len() != 0 || oids(h.lookup(1i64, w.int(9999i64))).len() != 1 || has(&oids(h.lookup(0i64, ws(&w, "p", 0i64))), 10u64) || p3[p3.len() - 1] != 10u64 { return 45i32; }
     // remove; a row without a badge is not in the badge index
-    if !h.remove(20u64) || oids(h.lookup(1i64, w.int(60i64))).len() != 0 || has(&oids(h.lookup(0i64, ws(&w, "p", 0i64))), 20u64) { return 46i32; }
+    if !h.remove(20u64).unwrap() || oids(h.lookup(1i64, w.int(60i64))).len() != 0 || has(&oids(h.lookup(0i64, ws(&w, "p", 0i64))), 20u64) { return 46i32; }
     let nb: u64 = match h.index_len(1i64) { Option::Some(x) => x, Option::None => { return 47i32; } };
     if refused(h.insert(&person(202u64, Option::None))) || h.index_len(1i64) != Option::Some(nb) { return 47i32; }
     return 0i32;

@@ -1,0 +1,31 @@
+// ADR 0047 R3: a field read of a fat handle (`&dyn Tr`, `&mut dyn Tr`, `Box<dyn Tr>`)
+// stored into a `vec!` element or captured by a move closure after a move out of the
+// field: the stored value is the loaded pair, not its address (was an MLIR verifier ICE).
+package t;
+use logos.mem.boxed; use logos.std.fmt; use logos.mem.collections.vec;
+trait Tr { fn get(&self) -> i64; }
+struct S { n: i64 }
+impl Tr for S { fn get(&self) -> i64 { return self.n; } }
+impl Drop for S { fn drop(&mut self) { println!("drop S{}", self.n); } }
+struct W<'a> { h: &'a dyn Tr }
+struct M<'a> { h: &'a mut dyn Tr }
+struct B { h: Box<dyn Tr>, tag: i64 }
+fn main() {
+    let s = S { n: 1 };
+    let w = W { h: &s };
+    let v: Vec<&dyn Tr> = vec![w.h, w.h];
+    println!("{} {}", v[0].get(), v[1].get());
+    let mut s2 = S { n: 2 };
+    let m = M { h: &mut s2 };
+    let x = m.h;
+    let c = move || -> i64 { return x.get() * 10; };
+    println!("{}", c());
+    let b = B { h: Box::new(S { n: 3 }), tag: 0 };
+    let y = b.h;
+    let d = move || -> Box<dyn Tr> { return y; };
+    let z = d();
+    println!("{} {}", z.get(), b.tag);
+    let b2 = B { h: Box::new(S { n: 4 }), tag: 1 };
+    let vb: Vec<Box<dyn Tr>> = vec![b2.h];
+    println!("{}", vb[0].get());
+}

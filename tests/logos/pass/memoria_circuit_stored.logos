@@ -139,15 +139,15 @@ struct Model { st: Arc<MemoryStore>, cg: GCircuit, cp: PCircuit, cx: XCircuit, a
 
 fn step_in<C: StoredCircuit>(s: &Rc<dyn Snapshot>, first: bool, id: u64, c: &mut C, d: &C::Tick) -> Option<Delta<C::Out>> {
     if first {
-        let mut z = create_ctr::<typeof(ZRows)>(s, id);
+        let mut z = create_ctr::<typeof(ZRows)>(s, id).unwrap();
         return match circuit_tick::<C, _>(c, d, &mut z) { Result::Ok(o) => Option::Some(o), Result::Err(_) => Option::None };
     }
-    let mut z = open_ctr::<typeof(ZRows)>(s, id);
+    let mut z = open_ctr::<typeof(ZRows)>(s, id).unwrap();
     return match circuit_tick::<C, _>(c, d, &mut z) { Result::Ok(o) => Option::Some(o), Result::Err(_) => Option::None };
 }
 
 fn open_in<C: StoredCircuit>(s: &Rc<dyn Snapshot>, id: u64, c: &mut C) -> bool {
-    let z = open_ctr::<typeof(ZRows)>(s, id);
+    let z = open_ctr::<typeof(ZRows)>(s, id).unwrap();
     return match circuit_open::<C, _>(c, &z) { Result::Ok(b) => b, Result::Err(_) => false };
 }
 
@@ -157,7 +157,7 @@ fn tick_on(s: Rc<dyn Snapshot>, first: bool, cg: &mut GCircuit, cp: &mut PCircui
     let a: bool = match step_in::<GCircuit>(&s, first, 1u64, cg, &dg(k)) { Option::Some(o) => o.eq_zset(og), Option::None => false };
     let b: bool = match step_in::<PCircuit>(&s, first, 2u64, cp, &dp(k)) { Option::Some(o) => o.eq_zset(op), Option::None => false };
     let c: bool = match step_in::<XCircuit>(&s, first, 3u64, cx, &dx(k)) { Option::Some(o) => o.eq_zset(ox), Option::None => false };
-    s.commit();
+    s.commit().unwrap();
     return a && b && c;
 }
 
@@ -229,7 +229,7 @@ fn run(name: &str, m: &mut Model, ticks: &Vec<Tick>, og: &Vec<ZSet<i64>>, op: &V
     let fork_ok: bool = moved && opens_as(&fh, eg.snapshot(), ep.snapshot(), ex.snapshot());
     let head: Rc<dyn Snapshot> = store_fork_rc(&mut m.st);
     println!("{} fork {} {}", name, fork_ok, opens_as(&head, &og[TICKS - 1], &op[TICKS - 1], &ox[TICKS - 1]));
-    head.commit();
+    head.commit().unwrap();
 }
 
 fn run_all() -> i32 {
@@ -280,17 +280,18 @@ fn run_all() -> i32 {
 
     // tampered: a stored row added outside the circuit; the circuit refuses to open
     {
-        let mut z = open_ctr::<typeof(ZRows)>(&head, 1u64);
+        let mut z = open_ctr::<typeof(ZRows)>(&head, 1u64).unwrap();
         let mut bad: Vec<(Vec<u8>, i64)> = Vec::new();
         let mut b: Vec<u8> = Vec::new();
         (2u32).rk_encode(&mut b);                  // g's output tag (two sources)
         (999999i64).rk_encode(&mut b);
         bad.push((b, 1i64));
         match zset_apply::<_>(&mut z, &bad) { Result::Ok(_) => {} Result::Err(_) => { return 8i32; } }
+        drop(z);   // one writer per container (ADR 0042 E4)
         let mut cg: GCircuit = GCircuit::new();
         println!("tampered {}", !open_in::<GCircuit>(&head, 1u64, &mut cg));
     }
-    head.commit();
+    head.commit().unwrap();
     return 0i32;
 }
 

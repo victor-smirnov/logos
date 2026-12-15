@@ -126,7 +126,7 @@ pub fn docwr_to_json(text: &str) -> String {
 pub fn cmd_doc(m: &Manifest, profile: &str) -> i32 {
     unsafe {
     let logosc: String = resolve_logosc_path();
-    let no_externals: Vec<ExternalLib> = vec_new::<ExternalLib>();
+    let no_externals: Vec<ExternalLib> = Vec::<ExternalLib>::new();
 
     let order: Vec<usize> = match topo_order(&m.targets, &no_externals) {
         Result::Err(e) => {
@@ -177,7 +177,7 @@ pub fn cmd_doc(m: &Manifest, profile: &str) -> i32 {
                 docprefix.push_u8(47 as u8);
                 docprefix.push_str(t.name.as_str());
 
-                let mut argv: Vec<String> = vec_new::<String>();
+                let mut argv: Vec<String> = Vec::<String>::new();
                 push_string_arg(&mut argv, &logosc);
                 push_arg(&mut argv, "--emit-module");
                 push_string_arg(&mut argv, &man_path);

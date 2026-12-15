@@ -137,7 +137,7 @@ pub deem q_avg(ss: &[S]) { from ss s group by s.g aggregate a = avg(s.b) select 
 // true→1.0 and false→0.0 are each pinned on their own and not only through the
 // quotient.
 fn rows() -> Vec<S> {
-    let mut v: Vec<S> = vec_new::<S>();
+    let mut v: Vec<S> = Vec::<S>::new();
     v.push(S { g: 0i64, b: true  });
     v.push(S { g: 0i64, b: true  });
     v.push(S { g: 0i64, b: true  });
@@ -159,7 +159,7 @@ fn rows() -> Vec<S> {
 // ADJACENT on purpose so a contiguity defect cannot be dismissed as "it merged
 // nothing".
 fn rows_ilv() -> Vec<S> {
-    let mut v: Vec<S> = vec_new::<S>();
+    let mut v: Vec<S> = Vec::<S>::new();
     v.push(S { g: 7i64, b: true  });
     v.push(S { g: 3i64, b: false });
     v.push(S { g: 7i64, b: false });
@@ -176,7 +176,7 @@ fn rows_ilv() -> Vec<S> {
 // lets the arm address a group WITHOUT the engine telling it which group a column
 // belongs to.
 fn ref_group_keys(ss: &Vec<S>) -> Vec<i64> {
-    let mut ks: Vec<i64> = vec_new::<i64>();
+    let mut ks: Vec<i64> = Vec::<i64>::new();
     let mut i: usize = 0;
     while i < ss.len() {
         let k: i64 = ss.get(i).g;

@@ -35,7 +35,7 @@ impl<T: Copy> SdArr<T> {
                           + (i as usize) * sizeof::<T>()) as *mut T;
     }
     pub unsafe fn get(self: &SdArr<T>, i: u32) -> T { return *self.at(i); }
-    pub unsafe fn set(self: &SdArr<T>, i: u32, v: T) { *self.at(i) = v; }
+    pub unsafe fn set(self: &SdArr<T>, i: u32, v: T) { logos.lang.ptr::write(self.at(i), v); }
     pub unsafe fn init(self: *mut SdArr<T>, n: u32) {
         unsafe { (*self).count = n; }
     }

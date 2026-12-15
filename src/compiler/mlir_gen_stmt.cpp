@@ -91,19 +91,35 @@ void MLIRGenImpl::bind_enum_payload(mlir::Value enum_ptr,
     auto evict_shapes = [&](const std::string& n) { evict_var_shapes(n); };
 
     const auto subs = pvd.subs();   // ADR 0030 S3: payload sub-patterns
-    for (size_t bi = 0; bi < bindings.size() && bi < vp->field_types.size(); ++bi) {
+    // Bindings are by payload POSITION; a `()` position has no field
+    // (field_at < 0). There a by-value binder binds nothing (a unit has no
+    // value) and a by-reference one (`ref v`, or `v` under a `&` scrutinee)
+    // refers to a zero-size place of its own.
+    for (size_t bi = 0; bi < bindings.size(); ++bi) {
+        const int fidx = vp->field_at(bi);
+        if (fidx >= int(vp->field_types.size())) break;
         if (bi < subs.size() && subs[bi]) {
-            // A position with a sub-pattern binds its names from the field's place.
-            llvm::SmallVector<mlir::LLVM::GEPArg> sfi{int32_t(0), vp->field_base + int32_t(bi)};
+            // A position with a sub-pattern binds its names from the field's
+            // place; a `()` position has no field and its sub binds no value.
+            if (fidx < 0) continue;
+            llvm::SmallVector<mlir::LLVM::GEPArg> sfi{int32_t(0), vp->field_base + int32_t(fidx)};
             auto sfp = builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), pay_struct, pay_ptr, sfi);
-            pat_bind(subs[bi], sfp, bi < vp->logos_types.size() ? vp->logos_types[bi] : TypeRef{}, shared);
+            pat_bind(subs[bi], sfp, vp->logos_types[fidx], shared);
             continue;
         }
         if (bindings[bi] == "_") continue;
-        llvm::SmallVector<mlir::LLVM::GEPArg> fi{int32_t(0), vp->field_base + int32_t(bi)};
-        auto fp = builder_.create<mlir::LLVM::GEPOp>(
-            loc_, ptr_type(), pay_struct, pay_ptr, fi);
-        TypeRef lt = bi < vp->logos_types.size() ? vp->logos_types[bi] : nullptr;
+        TypeRef lt = fidx >= 0 ? vp->logos_types[fidx] : TypeRef{};
+        mlir::Value fp;
+        if (fidx < 0) {
+            int unit_depth = 0;
+            if (bi >= pvd_binding_types.size() ||
+                !ref_bind_kind(TypeRef(pvd_binding_types[bi]), lt, unit_depth))
+                continue;
+            fp = create_entry_alloca(builder_.getI8Type());
+        } else {
+            llvm::SmallVector<mlir::LLVM::GEPArg> fi{int32_t(0), vp->field_base + int32_t(fidx)};
+            fp = builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), pay_struct, pay_ptr, fi);
+        }
 
         // `ref v` / `ref mut v` — sema wraps pvd_binding_types[bi] in
         // Ref/MutRef while the payload type stays bare. Bind the GEP address.
@@ -320,7 +336,7 @@ void MLIRGenImpl::bind_enum_payload(mlir::Value enum_ptr,
             bound_val = fp;
         } else {
             bound_val = builder_.create<mlir::LLVM::LoadOp>(
-                loc_, vp->field_types[bi], fp);
+                loc_, vp->field_types[fidx], fp);
         }
         if (is_bare_trait || is_ref_to_trait) {
             TypeRef trait_t = is_bare_trait ? lt : TypeRef(lt).pointee();
@@ -333,18 +349,18 @@ void MLIRGenImpl::bind_enum_payload(mlir::Value enum_ptr,
         }
         mlir::Value alloca;
         if (shared) { auto it = shared->find(bindings[bi]); if (it != shared->end()) alloca = it->second; }
-        if (!alloca) alloca = create_entry_alloca(vp->field_types[bi]);
+        if (!alloca) alloca = create_entry_alloca(vp->field_types[fidx]);
         builder_.create<mlir::LLVM::StoreOp>(loc_, bound_val, alloca);
         evict_shapes(bindings[bi]);
         scope_[bindings[bi]] = alloca;
         let_vars_.insert(bindings[bi]);
-        var_elem_types_[bindings[bi]] = vp->field_types[bi];
+        var_elem_types_[bindings[bi]] = vp->field_types[fidx];
         // A thin `&T` payload bound by value: the slot HOLDS the reference, as
         // a `let r: &T` local's does (rule expr.place.ref-local-slot-load), so
         // a place built on the name starts at the loaded pointer. Unmarked,
         // `row[2]` over `Some(row)` of an `Option<&[i64; 4]>` indexed the slot.
         if (lt && (TypeRef(lt).kind() == LogosType::Kind::Ref || TypeRef(lt).kind() == LogosType::Kind::MutRef) &&
-            vp->field_types[bi] == ptr_type() && ref_repr_of(TypeRef(lt)) == RefReprKind::ThinPtr)
+            vp->field_types[fidx] == ptr_type() && ref_repr_of(TypeRef(lt)) == RefReprKind::ThinPtr)
             ref_slot_vars_.insert(bindings[bi]);
         added.push_back(bindings[bi]);
     }
@@ -376,6 +392,8 @@ void MLIRGenImpl::gen_stmt(lir_view::StmtRef sr) {
     // with the current fn's DISubprogram). No-op / unknown loc when debug is off.
     // Not restored afterwards — locations are hints; the next stmt re-stamps.
     if (debug_info_ && di_subprogram_) loc_ = dbg_loc(sr.line());
+    struct LineScope { uint32_t& l; uint32_t saved; ~LineScope() { l = saved; } } line_scope{cur_stmt_line_, cur_stmt_line_};
+    if (sr.line()) cur_stmt_line_ = sr.line();
     using C = lir_schema::stmt::Code;
     switch (sr.kind()) {
     case C::Let:             gen_stmt_kind(lir_view::SLetView{sr}); return;
@@ -425,7 +443,7 @@ void MLIRGenImpl::gen_stmt_kind(lir_view::SChainFieldWriteView v) { gen_chain_fi
 void MLIRGenImpl::gen_stmt_kind(lir_view::SIndexWriteView v)      { gen_index_write(v); }
 void MLIRGenImpl::gen_stmt_kind(lir_view::SFieldIndexWriteView v) { gen_field_index_write(v); }
 void MLIRGenImpl::gen_stmt_kind(lir_view::SExprStmtView v) {
-    if (!v.expr()) return;
+    if (!v.expr()) return lir_missing_("expression statement");
     // Silent-drop guard (mlir-gen hardening). An expression evaluated purely
     // for effect is the ONLY place where a null gen_expr result is discarded
     // wholesale. That discard silently swallowed two miscompiles this week
@@ -615,7 +633,7 @@ bool MLIRGenImpl::value_needs_drop(TypeRef ty) {
     if (k == K::Ref || k == K::MutRef || k == K::Ptr) return false;
     // An owning Box<dyn Trait> (value fat-pair, heap-owned data) is droppable;
     // a borrowed &dyn is not. Distinguished by the type's owning bit.
-    if (k == K::TraitObject) return TypeRef(ty).owning_trait_object();
+    if (k == K::TraitObject) return TypeRef(ty).handle_kind().owning_object();
     // An owning `Box<[T]>` slice owns its heap buffer (free it; drop elements);
     // a borrowed `&[T]` is not droppable. Distinguished by the slice owning bit.
     if (k == K::Slice) return TypeRef(ty).owning_slice();
@@ -1050,8 +1068,8 @@ void MLIRGenImpl::gen_drop_value(mlir::Value value_ptr, TypeRef ty, bool run_use
     // struct field, return temp, Vec element, tuple/array — via the normal
     // aggregate field-recursion, not just a tagged top-level local.
     if (k == K::TraitObject) {
-        if (TypeRef(ty).owning_trait_object())
-            gen_drop_owning_dyn_handle(value_ptr, TypeRef(ty).trait_owning_kind());
+        if (TypeRef(ty).handle_kind().owning_object())
+            gen_drop_owning_dyn_handle(value_ptr, TypeRef(ty).handle_kind().owning_kind());
         return;
     }
     // Owning `Box<[T]>` fat slice: drop elements (if droppable) + free buffer.
@@ -1384,7 +1402,7 @@ void MLIRGenImpl::gen_stmt_kind(lir_view::SDropView v) {
     //    (Box→free data; Rc/Arc→dec strong + free RcInner at the last ref);
     //    the kind is read from the binding's TraitObject type.
     if (std::string(v.drop_fn()) == "__box_dyn__drop") {
-        gen_drop_owning_dyn_handle(it->second, v.type(pool_impl()).trait_owning_kind());
+        gen_drop_owning_dyn_handle(it->second, v.type(pool_impl()).handle_kind().owning_kind());
         return;
     }
     // Move-out drop of an unsized `dyn` tail (`let _v: T = self.inner.val`,
@@ -1505,7 +1523,7 @@ void MLIRGenImpl::gen_stmt_kind(lir_view::SDropView v) {
 }
 
 void MLIRGenImpl::gen_stmt_kind(lir_view::SDerefWriteView v) {
-    if (!v.ptr() || !v.value()) return;
+    if (!v.ptr() || !v.value()) return lir_missing_("`*p = v` write");
     TypeRef ptr_ty = v.ptr().type(pool_impl());
     TypeRef val_ty = v.value().type(pool_impl());
     // `place = value` evaluates the VALUE first, then the place (Rust
@@ -1961,7 +1979,8 @@ void MLIRGenImpl::gen_let_inner(lir_view::SLetView v) {
     if (val_code == lir_schema::expr::Code::StructLit) {
         lir_view::EStructLitView lit{s.value};
         auto alloca = gen_struct_lit(lit);
-        if (!alloca) return;
+        if (!alloca) return bug("`let {}` struct literal lowered to no value in '{}' at line {} — "
+                                "the `let` would be silently dropped", s.name, cur_fn_name_, cur_stmt_line_);
         evict_var_shapes(s.name);
         scope_[s.name] = alloca;
         let_vars_.insert(s.name);
@@ -1992,7 +2011,8 @@ void MLIRGenImpl::gen_let_inner(lir_view::SLetView v) {
         if (!elem_type) elem_type = builder_.getI32Type();
         auto alloca = gen_arr_lit(lit, elem_type,
                                   s.type ? TypeRef(s.type).elem() : TypeRef(nullptr));
-        if (!alloca) return;
+        if (!alloca) return bug("`let {}` array literal lowered to no value in '{}' at line {} — "
+                                "the `let` would be silently dropped", s.name, cur_fn_name_, cur_stmt_line_);
         evict_var_shapes(s.name);
         scope_[s.name] = alloca;
         let_vars_.insert(s.name);
@@ -2042,6 +2062,15 @@ void MLIRGenImpl::gen_let_inner(lir_view::SLetView v) {
     if (s.type && TypeRef(s.type).kind() == LogosType::Kind::Closure) {
         auto val = gen_expr(s.value);
         if (!val) return;
+        // The binding owns its {fn, env} pair, as the Tuple arm does: bound to
+        // the source's slot (`let old = h`, `let h = &c`), a later `h = ..`
+        // rewrote the other binding (R17).
+        if (val.getType() == ptr_type()) {
+            auto slot = create_entry_alloca(closure_llvm_type());
+            builder_.create<mlir::LLVM::StoreOp>(
+                loc_, builder_.create<mlir::LLVM::LoadOp>(loc_, closure_llvm_type(), val), slot);
+            val = slot;
+        }
         evict_var_shapes(s.name);
         scope_[s.name] = val;
         let_vars_.insert(s.name);
@@ -2499,7 +2528,7 @@ mlir::Value MLIRGenImpl::coerce_concrete_source_to_dyn(
 // ---------------------------------------------------------------------------
 
 void MLIRGenImpl::gen_assign(lir_view::SAssignView v) {
-    if (!v.value()) return;
+    if (!v.value()) return lir_missing_("assignment");
     TypeRef val_ty = v.value().type(pool_impl());
     auto val = gen_expr(v.value());
     if (!val) return;
@@ -2776,7 +2805,7 @@ void MLIRGenImpl::gen_return(lir_view::SReturnView v) {
 // ---------------------------------------------------------------------------
 
 void MLIRGenImpl::gen_if(lir_view::SIfView v) {
-    if (!v.cond() || !v.then_block()) return;
+    if (!v.cond() || !v.then_block()) return lir_missing_("`if`");
     auto cond = gen_expr(v.cond());
     // A condition that lowered to nothing in a live block is a dropped `if`, not
     // a dead instantiation: the statement is there to be executed (ADR 0030 S9
@@ -2828,7 +2857,7 @@ void MLIRGenImpl::gen_if(lir_view::SIfView v) {
 // ---------------------------------------------------------------------------
 
 void MLIRGenImpl::gen_loop(lir_view::SLoopView v) {
-    if (!v.body()) return;
+    if (!v.body()) return lir_missing_("`loop`");
     std::string break_slot_name(v.break_slot());
     std::string label(v.label());
     TypeRef result_type = v.result_type(pool_impl());
@@ -2914,7 +2943,7 @@ void MLIRGenImpl::gen_continue() {
 void MLIRGenImpl::gen_field_write(lir_view::SFieldWriteView v) {
     std::string receiver(v.receiver());
     std::string field(v.field());
-    if (!v.value()) return;
+    if (!v.value()) return lir_missing_("field write");
     TypeRef val_ty = v.value().type(pool_impl());
 
     mlir::Value ptr;
@@ -3025,7 +3054,7 @@ void MLIRGenImpl::gen_deref_field_write(lir_view::SDerefFieldWriteView v) {
     std::string receiver(v.receiver());
     std::string type_name(v.type_name());
     std::string field(v.field());
-    if (!v.value()) return;
+    if (!v.value()) return lir_missing_("`(*p).f = v` write");
 
     auto it = scope_.find(receiver);
     if (it == scope_.end()) {
@@ -3107,7 +3136,7 @@ void MLIRGenImpl::gen_chain_field_write(lir_view::SChainFieldWriteView v) {
     std::string receiver(v.receiver());
     std::string mid_field(v.mid_field());
     std::string field(v.field());
-    if (!v.value()) return;
+    if (!v.value()) return lir_missing_("chained field write");
 
     // Build the full path: [mid_field, extras..., field] (≥2 segments).
     std::vector<std::string> path;
@@ -3238,7 +3267,7 @@ void MLIRGenImpl::gen_tuple_write(lir_view::STupleWriteView v) {
                      receiver.c_str());
         return;
     }
-    if (!v.value()) return;
+    if (!v.value()) return lir_missing_("tuple-field write");
     mlir::Value base_ptr = it->second;
     auto val = gen_expr(v.value());
     if (!val) return;
@@ -3280,7 +3309,7 @@ void MLIRGenImpl::gen_index_write(lir_view::SIndexWriteView v) {
         elem_type = subscript_elem_type(arr);
     }
 
-    if (!v.index() || !v.value()) return;
+    if (!v.index() || !v.value()) return lir_missing_("index write");
     TypeRef idx_ty = v.index().type(pool_impl());
     TypeRef val_ty = v.value().type(pool_impl());
     // `place = value`: the value first, then the place (rustc; FLS
@@ -3352,7 +3381,7 @@ void MLIRGenImpl::gen_index_write(lir_view::SIndexWriteView v) {
 void MLIRGenImpl::gen_field_index_write(lir_view::SFieldIndexWriteView v) {
     std::string receiver(v.receiver());
     std::string field(v.field());
-    if (!v.index() || !v.value()) return;
+    if (!v.index() || !v.value()) return lir_missing_("field-index write");
     TypeRef idx_ty = v.index().type(pool_impl());
     TypeRef val_ty = v.value().type(pool_impl());
 
@@ -3648,11 +3677,14 @@ mlir::Value MLIRGenImpl::variant_subs_test(lir_view::PatVariantDataView pvd, mli
     auto pay_ptr = enum_payload_ptr(enum_ptr, *te);
     auto pay_struct = variant_payload_struct(*vp);
     mlir::Value cond = builder_.create<mlir::arith::ConstantIntOp>(loc_, 1, 1);
-    for (size_t i = 0; i < subs.size() && i < vp->field_types.size(); ++i) {
+    for (size_t i = 0; i < subs.size(); ++i) {
         if (!subs[i]) continue;
-        llvm::SmallVector<mlir::LLVM::GEPArg> fi{int32_t(0), vp->field_base + int32_t(i)};
+        const int fidx = vp->field_at(i);    // payload position -> field
+        if (fidx < 0) continue;              // a `()` position: every unit pattern matches
+        if (fidx >= int(vp->field_types.size())) break;
+        llvm::SmallVector<mlir::LLVM::GEPArg> fi{int32_t(0), vp->field_base + int32_t(fidx)};
         mlir::Value fp = builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), pay_struct, pay_ptr, fi);
-        TypeRef lt = i < vp->logos_types.size() ? vp->logos_types[i] : TypeRef{};
+        TypeRef lt = vp->logos_types[fidx];
         cond = builder_.create<mlir::arith::AndIOp>(loc_, cond, pat_test(subs[i], fp, lt));
     }
     return cond;
@@ -4706,6 +4738,11 @@ mlir::Value MLIRGenImpl::gen_match_door(lir_view::ExprRef scrut_e,
     auto* region = builder_.getBlock()->getParent();
     TypeRef scrut_ty = scrut_e.type(pool_impl());
     mlir::Value scrut = gen_expr(scrut_e);
+    // A `()` scrutinee has no value, but its match still runs an arm: the
+    // scrutinee is a zero-size place, which every unit pattern matches.
+    if (!scrut && scrut_ty && scrut_ty.kind() == LogosType::Kind::Void &&
+        !is_terminated(builder_.getBlock()))
+        scrut = create_entry_alloca(builder_.getI8Type());
     // G160-10: a diverging scrutinee (`match return x { … }`) already emitted a
     // terminator — the arms are dead.
     if (!scrut || is_terminated(builder_.getBlock())) {
@@ -4939,7 +4976,7 @@ mlir::Value MLIRGenImpl::store_arm_result(mlir::Value val, mlir::Type rt) {
 // scrutinee's place (match_scrut_place), `pat_test`, the else block on a miss
 // (it must diverge), then `pat_bind`.
 void MLIRGenImpl::gen_stmt_kind(lir_view::SLetElseView v) {
-    if (!v.scrut() || !v.else_block()) return;
+    if (!v.scrut() || !v.else_block()) return lir_missing_("`let … else`");
     auto pat = v.pat();
     struct ShadowLetElseReg {  // every exit: the pattern's bindings are in scope_ by then
         MLIRGenImpl* g; lir_view::PatRef p;

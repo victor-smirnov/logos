@@ -216,6 +216,12 @@ NOT_GATES = {
     "facts_fold.sh":           "a sourced bash LIBRARY (one function, no main); "
                                "its verdict is pronounced by the three "
                                "logos_09_* census gates that source it",
+    # ADR 0048 R3: an A/B between TWO compilers (the previous commit's copy and
+    # this build). ctest has one build and no previous commit, so it cannot
+    # run it; each R3 step runs it by hand and records the result in the ADR.
+    "canon-emit-ab.sh":        "a hand-run A/B tool over two compiler copies "
+                               "(ADR 0048 R3 acceptance); ctest has no "
+                               "baseline compiler to give it",
     # THE TWO POPULATIONS `ceiling-probe.sh` COULD NOT SEE, added 2026-08-30.
     # Same ground as ceiling-probe.sh itself: each prices ONE hypothesis over a
     # population that exists only while a probe is armed, so there is nothing
@@ -230,6 +236,11 @@ NOT_GATES = {
     "fail_text_oracle.py":     "records rc/stderr-SHA/.expected-match for the "
                                "`-L bc -L fail` fixtures under one armed probe; "
                                "the unarmed run is a baseline, not a verdict",
+    "dep_scaling.sh":          "ADR 0046 R1's scaling MEASUREMENT: builds up to "
+                               "100 synthetic archives (minutes at -j32) and prints "
+                               "Ir/ms slopes against N; it pronounces no verdict "
+                               "until ADR 0046 Rn fixes the per-archive constant "
+                               "it would gate",
     "workflow-audit.py":       "grades a workflow RUN from its transcript "
                                "(builds, poll loops, gate repeats) — it asserts "
                                "nothing about the tree",

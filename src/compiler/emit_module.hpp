@@ -2,6 +2,7 @@
 #pragma once
 #include "module_manifest.hpp"
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace logos::compiler {
@@ -14,13 +15,15 @@ struct EmitModuleOptions {
     // ONE build that takes minutes had no phase breakdown at all.
     bool stats = false;
 
-    std::vector<std::string> extra_search_paths;  // -I flags
+    std::vector<std::string> extra_search_paths;  // -I flags: source dirs
+    std::vector<std::string> lib_dirs;            // -L, then the stdlib dir: by-name archive lookup only
+    std::vector<std::pair<std::string, std::string>> externs;  // --extern NAME=PATH
     bool emit_mlir = false;
     bool emit_llvm = false;
     // --emit-docs: in addition to the normal module artifacts, walk the post-sema
     // decl views and write <output_path>.docwr — a Writ-SDN container of
     // documentation facts (items + impl edges) that `lforge doc` loads as a Deem
-    // EDB. Sibling of the .abi-layout sidecar; reads the `.doc()` accessors that
+    // EDB. Sibling of the .abi-layout member; reads the `.doc()` accessors that
     // sema already populates from /// //! /** */ comments (ADR 0014).
     bool emit_docs = false;
     // --emit-units: write <output_path>.units — the UnitGraph as Writ-SDN

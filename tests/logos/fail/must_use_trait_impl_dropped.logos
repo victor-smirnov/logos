@@ -1,0 +1,12 @@
+// `#[must_use]` on a trait: a dropped `impl Tr` value is refused (DIVERGENCES A19). rustc 1.98.1 under
+// `#![deny(unused_must_use)]`: "unused implementer of `Tr` that must be used", note "a critter".
+package must_use_trait_impl_dropped;
+#[must_use = "a critter"]
+trait Tr { fn v(&self) -> i32; }
+struct S { a: i32 }
+impl Tr for S { fn v(&self) -> i32 { return self.a; } }
+fn it() -> impl Tr { return S { a: 1 }; }
+fn main() -> i32 {
+    it();
+    return 0;
+}

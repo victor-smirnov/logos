@@ -1,0 +1,25 @@
+// ADR 0047 R5: an owning `Box<dyn Tr>` temporary used as a method receiver (`mk().get()`)
+// or called as a `Box<dyn FnMut>` (`(mkf())(3)`, `(pass(h))(3)` over a local capture) is dropped at the end of its statement.
+package t;
+use logos.mem.boxed; use logos.std.fmt;
+trait Tr { fn get(&self) -> i64; fn bump(&mut self); }
+struct S { n: i64 }
+impl Tr for S { fn get(&self) -> i64 { return self.n; } fn bump(&mut self) { self.n = self.n + 1; } }
+impl Drop for S { fn drop(&mut self) { println!("drop S{}", self.n); } }
+fn mk(n: i64) -> Box<dyn Tr> { return Box::new(S { n: n }); }
+fn mkf(n: i64) -> Box<dyn FnMut(i64) -> i64> { let s = S { n: n }; return Box::new(move |x: i64| -> i64 { return x + s.n; }); }
+fn pass(h: Box<dyn FnMut(i64) -> i64>) -> Box<dyn FnMut(i64) -> i64> { return h; }
+fn main() {
+    println!("{}", mk(1).get());
+    println!("after 1");
+    mk(2).bump();
+    println!("after 2");
+    let v = mk(3).get() + mk(4).get();
+    println!("{}", v);
+    println!("{}", (mkf(5))(3));
+    let mut c = S { n: 9 };
+    let h: Box<dyn FnMut(i64) -> i64> = Box::new(move |x: i64| -> i64 { c.bump(); return x + c.get(); });
+    let r = (pass(h))(3);
+    println!("{}", r);
+    println!("end");
+}

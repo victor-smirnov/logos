@@ -3376,7 +3376,7 @@ When the expected type for an untyped closure literal is not itself a bare Fn-bo
 
 ### `expr.list-comp.desugar-vec` — List comprehension desugars to Vec build loop
 
-A list comprehension `[value for x in iter (if guard)?]` desugars to a block that binds `let mut v: Vec<T> = vec_new::<T>()`, iterates `x` over `iter`, (optionally gated by `guard`) calls `Vec::push(&mut v, value)`, and evaluates to `v`. T is the type of `value` (as for a map comprehension, where K and V are the types of `key` and `value`); `x` has the iterator element type; the block's type is `Vec<T>`. Owner ruling 2026-09-14: `expr.comprehension.list-and-map` governs — the collection holds the `value` results, not the iterated elements.
+A list comprehension `[value for x in iter (if guard)?]` desugars to a block that binds `let mut v: Vec<T> = Vec::<T>::new()`, iterates `x` over `iter`, (optionally gated by `guard`) calls `Vec::push(&mut v, value)`, and evaluates to `v`. T is the type of `value` (as for a map comprehension, where K and V are the types of `key` and `value`); `x` has the iterator element type; the block's type is `Vec<T>`. Owner ruling: `expr.comprehension.list-and-map` governs — the collection holds the `value` results, not the iterated elements.
 
 *Divergence:* Logos-specific surface syntax (Python-style comprehension); not present in Rust.
 
@@ -3392,7 +3392,7 @@ The iterable of any comprehension form is iterated by the `for` desugaring (ADR 
 
 ### `expr.list-comp.requires-vec-import` — List comprehension requires Vec in scope
 
-A list comprehension is ill-formed unless the `Vec` struct and the generic `vec_new` function are visible (via `use logos.mem.collections.vec;`).
+A list comprehension is ill-formed unless the `Vec` struct and its associated `Vec::new` are visible (via `use logos.mem.collections.vec;`).
 
 *Divergence:* Logos-specific: surface sugar depends on a stdlib import being present.
 
@@ -4887,7 +4887,7 @@ A callee not matching any recognized type-intrinsic name yields no lowering here
 
 ### `intrinsic.vec.builtin-macro` — vec! is a compiler builtin list-literal macro
 
-`vec!(a, b, c)` / `vec![a, b, c]` constructs a `Vec` of its elements. A user-defined `vec` fn_macro/token_macro in scope overrides the builtin. With a known renderable element type E (from a `let v: Vec<E>` annotation), it lowers to a push-block `{ let mut __v: Vec<E> = vec_new::<E>(); __v.push(e0); …; __v }` (no Copy bound). Otherwise it lowers to `vec_from_arr([…])` (Copy-bound, inference-driven); `vec!()` empty lowers to `vec_new::<_>()`.
+`vec!(a, b, c)` / `vec![a, b, c]` constructs a `Vec` of its elements. A user-defined `vec` fn_macro/token_macro in scope overrides the builtin. With a known renderable element type E (from a `let v: Vec<E>` annotation), it lowers to a push-block `{ let mut __v: Vec<E> = Vec::<E>::new(); __v.push(e0); …; __v }` (no Copy bound). Otherwise it lowers to `vec_from_arr([…])` (Copy-bound, inference-driven); `vec!()` empty lowers to `Vec::new()`.
 
 *Source:* `src/compiler/sema_expr.cpp#L18134-L18213`
 

@@ -4989,13 +4989,13 @@ int run_metaprog_dispatch(
         // Pass binary_symbols through so the metaprog JIT's mlir_gen skips
         // body emission for fns already provided by the JIT's archive
         // generators (resolved via build_jit_from_module's archive_paths).
-        for (auto& __s : opts.binary_symbols) logos::compiler::lir_mirror_map_put_null(meta_prog, meta_prog.binary_symbols, __s);
+        meta_prog.binary_symbols = opts.binary_symbols;
         // M6.3: extend binary_symbols with the names already emitted by
         // prior iters' mlir_gen. mlir_gen will forward-declare these but
         // skip body emission — the bodies live in m6_meta_jit (from those
         // prior iters' addModule calls) and resolve through ORC's
         // existing JITDylib at link time.
-        for (auto& n : m6_prev_emitted_fns) logos::compiler::lir_mirror_map_put_null(meta_prog, meta_prog.binary_symbols, n);
+        for (auto& n : m6_prev_emitted_fns) meta_prog.binary_symbols.emplace(n);
         stat_step(_t2, "meta item-sites + re-sema", iter);
         auto _t3 = std::chrono::steady_clock::now();
         meta_prog = reflection_emit(std::move(meta_prog));
@@ -5437,6 +5437,28 @@ int run_metaprog_dispatch(
 
 } // namespace logos::compiler
 
+// ADR 0045 R6: each line of the `suffix` members of every `*.a` in `dirs`, then of `files`.
+static void for_each_abi_line(const std::vector<std::string>& dirs, const std::vector<std::string>& files,
+                              const std::string& suffix, const std::function<void(std::string_view)>& on_line) {
+    std::vector<std::string> archives;
+    for (const auto& d : dirs) {
+        std::vector<std::string> in;
+        std::error_code ec;
+        for (auto& e : std::filesystem::directory_iterator(d, ec))
+            if (e.path().extension() == ".a") in.push_back(e.path().string());
+        std::sort(in.begin(), in.end());
+        archives.insert(archives.end(), in.begin(), in.end());
+    }
+    archives.insert(archives.end(), files.begin(), files.end());
+    for (const auto& a : archives)
+        for (std::string_view m : logos::compiler::archive_abi_members(a, suffix))
+            while (!m.empty()) {
+                const size_t nl = m.find('\n');
+                if (nl != 0) on_line(m.substr(0, nl));
+                m.remove_prefix(nl == m.npos ? m.size() : nl + 1);
+            }
+}
+
 // ── ABI spec emitter (`--emit-abi`) ──────────────────────────────────────────
 // Emit the compiler's binary-ABI surface as a canonical, one-record-per-line,
 // lexically-sorted spec so its git history IS the ABI changelog and a semantic
@@ -5495,7 +5517,7 @@ static int emit_abi_spec(const std::vector<std::string>& lib_dirs,
             ",val@" + std::to_string(offsetof(logos::writ::MapEntry, val)));
     }
 
-    // Public-symbol allowlist: emit_module wrote a `.abi-pub` sidecar next to
+    // Public-symbol allowlist: emit_module wrote a `.abi-pub` member into
     // each stdlib archive listing the mangled link-symbol of every PUBLIC item
     // (pub fn / pub method + their monomorphised instances), named by the SAME
     // canonical mangler (sym::link_name) that codegen uses — so these match `nm`
@@ -5503,23 +5525,11 @@ static int emit_abi_spec(const std::vector<std::string>& lib_dirs,
     // get EXTERNAL linkage in Logos, so without this filter the spec tracks
     // internal helpers and a private-helper refactor reads as an ABI break.
     // Layouts/vtables/writ-types/schemas (cat 2/3/4/5) are already curated —
-    // untouched. If no sidecar is found (e.g. an old build tree), the set stays
+    // untouched. If no member is found (e.g. an old build tree), the set stays
     // empty and we fall back to recording ALL external symbols (fail-open: never
-    // silently drop a public symbol because a sidecar is missing).
+    // silently drop a public symbol because a member is missing).
     std::set<std::string> pub_syms;
-    {
-        auto read_pub = [&](const std::string& glob) {
-            FILE* pipe = ::popen(("cat " + glob + " 2>/dev/null").c_str(), "r");
-            if (!pipe) return;
-            logos::compiler::for_each_line(pipe, [&](std::string_view sv) {
-                if (!sv.empty()) pub_syms.insert(std::string(sv));
-                return true;
-            });
-            ::pclose(pipe);
-        };
-        for (const auto& d : lib_dirs) read_pub(d + "/*.abi-pub");
-        for (const auto& f : lib_files) read_pub(f + ".abi-pub");
-    }
+    for_each_abi_line(lib_dirs, lib_files, ".abi-pub", [&](std::string_view sv) { pub_syms.emplace(sv); });
     const bool have_pub_allowlist = !pub_syms.empty();
 
     // cat 1: stdlib exported symbols. nm -p (no sort — we sort canonically via
@@ -5556,20 +5566,11 @@ static int emit_abi_spec(const std::vector<std::string>& lib_dirs,
     for (const auto& f : lib_files)
         add_syms("nm --defined-only --extern-only -p -j " + f + " 2>/dev/null");
 
-    // cat 2 (Logos type layouts) + cat 3 (vtables): merge the *.abi-layout
-    // sidecars emit_module wrote next to the stdlib objects (it has the decl
+    // cat 2 (Logos type layouts) + cat 3 (vtables): merge the `.abi-layout`
+    // members emit_module wrote into the stdlib archives (it has the decl
     // views post-sema; --emit-abi does not). Each line is already a canonical
     // record, so just fold it into the set.
-    auto add_layout_dir = [&](const std::string& d) {
-        FILE* pipe = ::popen(("cat " + d + "/*.abi-layout 2>/dev/null").c_str(), "r");
-        if (!pipe) return;
-        logos::compiler::for_each_line(pipe, [&](std::string_view sv) {
-            if (!sv.empty()) records.insert(std::string(sv));
-            return true;
-        });
-        ::pclose(pipe);
-    };
-    for (const auto& d : lib_dirs) add_layout_dir(d);
+    for_each_abi_line(lib_dirs, {}, ".abi-layout", [&](std::string_view sv) { records.emplace(sv); });
 
     FILE* out = out_path.empty() ? stdout : std::fopen(out_path.c_str(), "w");
     if (!out) {
@@ -5596,7 +5597,7 @@ static int emit_abi_spec(const std::vector<std::string>& lib_dirs,
 //
 // The check is DERIVED, not listed. emit_module walks the structured TypeRefs
 // each record was built from and writes `ref`/`decl` lines to a `.abi-closure`
-// sidecar; here they are merged — exactly as `--emit-abi` merges `.abi-layout`,
+// member; here they are merged — exactly as `--emit-abi` merges `.abi-layout`,
 // and for the same reason: only the merged view knows every record, so only it
 // can say a referenced type has none. Every unrecorded referent is a violation
 // unless an exemption names it AND states the reason the emitter computed. An
@@ -5615,19 +5616,10 @@ static int abi_closure(const std::vector<std::string>& lib_dirs,
     std::set<std::string> ref_keys;                   // dedup: referrer\tsite\ttarget
     std::vector<Ref> refs;
 
-    auto slurp = [](const std::string& cmd, const std::function<void(std::string_view)>& on_line) {
-        FILE* pipe = ::popen(cmd.c_str(), "r");
-        if (!pipe) return;
-        logos::compiler::for_each_line(pipe, [&](std::string_view sv) {
-            if (!sv.empty()) on_line(sv);
-            return true;
-        });
-        ::pclose(pipe);
-    };
-    // Record KEYS come from the same `.abi-layout` sidecars --emit-abi merges,
+    // Record KEYS come from the same `.abi-layout` members --emit-abi merges,
     // so "has a record" here means exactly "appears in abi/logos.abi".
-    auto load_layout = [&](const std::string& glob) {
-        slurp("cat " + glob + " 2>/dev/null", [&](std::string_view sv) {
+    auto load_layout = [&] {
+        for_each_abi_line(lib_dirs, lib_files, ".abi-layout", [&](std::string_view sv) {
             size_t t1 = sv.find('\t');
             if (t1 == std::string_view::npos) return;
             std::string_view cat = sv.substr(0, t1);
@@ -5638,8 +5630,8 @@ static int abi_closure(const std::vector<std::string>& lib_dirs,
                                                           : t2 - t1 - 1)));
         });
     };
-    auto load_closure = [&](const std::string& glob) {
-        slurp("cat " + glob + " 2>/dev/null", [&](std::string_view sv) {
+    auto load_closure = [&] {
+        for_each_abi_line(lib_dirs, lib_files, ".abi-closure", [&](std::string_view sv) {
             size_t t1 = sv.find('\t');
             if (t1 == std::string_view::npos) return;
             std::string_view cat = sv.substr(0, t1);
@@ -5668,11 +5660,11 @@ static int abi_closure(const std::vector<std::string>& lib_dirs,
             }
         });
     };
-    for (const auto& d : lib_dirs) { load_layout(d + "/*.abi-layout"); load_closure(d + "/*.abi-closure"); }
-    for (const auto& f : lib_files) { load_layout(f + ".abi-layout"); load_closure(f + ".abi-closure"); }
+    load_layout();
+    load_closure();
 
     if (records.empty()) {
-        std::fprintf(stderr, "logosc: --abi-closure: no .abi-layout sidecars found "
+        std::fprintf(stderr, "logosc: --abi-closure: no .abi-layout members found "
                              "(point -L at a built lib dir)\n");
         return 2;
     }
@@ -5680,7 +5672,7 @@ static int abi_closure(const std::vector<std::string>& lib_dirs,
         // A green run and an unreachable walk print the same "0 violations".
         // They must not: no refs at all means the emitter never walked.
         std::fprintf(stderr, "logosc: --abi-closure: %zu record(s) but ZERO reference edges — "
-                             "the closure walk did not run (stale .abi-closure sidecars?)\n",
+                             "the closure walk did not run (archives without .abi-closure members?)\n",
                      records.size());
         return 2;
     }
@@ -5909,6 +5901,7 @@ static void print_usage(std::FILE* out) {
 "Modules & libraries:\n"
 "  -L, --libs <dir>       add a binary-module search directory\n"
 "  -l, --lib <file>       link a specific binary-module archive (.a)\n"
+"  --extern <name>=<path> the archive of dependency <name>; never searched for\n"
 "  -I <dir>               source-include dir (only with --emit-module)\n"
 "  --no-system            don't append the system stdlib search path\n"
 "  --emit-module <man>    build a module archive from a .module manifest\n"
@@ -5972,18 +5965,16 @@ int main(int argc, char** argv) {
     std::string dump_metaprog_filter;             // --dump-metaprog-filter <pat>: comma-separated patterns (`*` / callee substring / `file:line`); empty or `*` = match all
     std::vector<std::string> cfg_flags;            // --cfg flag=val | --cfg flag — Phase 2-4 cfg/feature flags
     std::vector<std::string> search_paths;
-    // Subset of search_paths populated only from explicit -L / --libs.
-    // Used to scope `binary_symbols` collection: only user-explicit
-    // module-library paths feed the body-skip set, so bare-name fns in
-    // the system stdlib never shadow user-source definitions in projects
-    // that don't opt in to stdlib's pre-baked bodies. The system module
-    // path is still resolved into search_paths for module discovery —
-    // only the symbol-skip side is restricted.
-    std::vector<std::string> explicit_lib_paths;
+    // ADR 0046 R4: search_paths without -I. They resolve an archive by name and
+    // are never listed (only --emit-abi / --abi-closure list a directory).
+    std::vector<std::string> lib_dirs;
     // Single-archive flags `-l FILE` / `--lib FILE`. These also feed
     // body-skip (user-explicit linkage intent) and are passed to the
     // module loader as additional binary modules.
     std::vector<std::string> explicit_lib_files;
+    // ADR 0046 R5: `--extern NAME=PATH`, a direct dependency named explicitly, as
+    // Cargo invokes rustc; PATH is opened, never searched for.
+    std::vector<std::pair<std::string, std::string>> externs;
     int opt_level = 0;
     bool overflow_checks = true;   // -C overflow-checks=off → wrapping int arith
     std::string target_cpu = "generic";  // -C target-cpu=native → host CPU (AVX…)
@@ -6039,6 +6030,7 @@ int main(int argc, char** argv) {
             auto colon = env_val.find(':', start);
             if (colon == std::string::npos) colon = env_val.size();
             if (colon > start) search_paths.push_back(env_val.substr(start, colon - start));
+            if (colon > start) lib_dirs.push_back(search_paths.back());
             start = colon + 1;
         }
     }
@@ -6053,11 +6045,20 @@ int main(int argc, char** argv) {
         }
         else if ((arg == "-L" || arg == "--libs") && i + 1 < argc) {
             search_paths.push_back(argv[i+1]);
-            explicit_lib_paths.push_back(argv[i+1]);
+            lib_dirs.push_back(argv[i+1]);
             ++i;
         }
         else if ((arg == "-l" || arg == "--lib") && i + 1 < argc) {
             explicit_lib_files.push_back(argv[++i]);
+        }
+        else if (arg == "--extern" && i + 1 < argc) {
+            const std::string spec = argv[++i];
+            const size_t eq = spec.find('=');
+            if (eq == 0 || eq == std::string::npos || eq + 1 == spec.size()) {
+                std::fprintf(stderr, "logosc: error: --extern takes NAME=PATH, got '%s'\n", spec.c_str());
+                return EXIT_USAGE;
+            }
+            externs.emplace_back(spec.substr(0, eq), spec.substr(eq + 1));
         }
         else if (arg == "--no-system") { no_system = true; }
         else if (arg == "--print-system-libdir") { print_system_libdir = true; }
@@ -6254,7 +6255,21 @@ int main(int argc, char** argv) {
     if (!no_system) {
         auto sys = resolve_system_lib_dir();
         if (!sys.empty()) search_paths.push_back(sys);
+        if (!sys.empty()) lib_dirs.push_back(sys);
     }
+    for (const auto& [name, path] : externs) {
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(path, ec)) {
+            std::fprintf(stderr, "logosc: error: --extern %s=%s: no such file\n", name.c_str(), path.c_str());
+            return EXIT_LINK_IO;
+        }
+        if (auto m = logos::compiler::archive_module_name(path); !m.empty() && m != name) {
+            std::fprintf(stderr, "logosc: error: --extern %s=%s: the archive is module `%s`\n",
+                         name.c_str(), path.c_str(), m.c_str());
+            return EXIT_LINK_IO;
+        }
+    }
+    logos::compiler::set_extern_libraries(externs);
 
     // ── emit-abi mode ───────────────────────────────────────────────
     // Dump the binary-ABI surface of the stdlib on the search path (point -L at
@@ -6280,7 +6295,9 @@ int main(int argc, char** argv) {
             return EXIT_USAGE;
         }
         logos::compiler::EmitModuleOptions mopts;
-        mopts.extra_search_paths = search_paths;
+        mopts.extra_search_paths = dashI_paths;
+        mopts.lib_dirs = lib_dirs;
+        mopts.externs = externs;
         mopts.emit_mlir = emit_mlir;
         mopts.emit_llvm = emit_llvm;
         mopts.emit_docs = emit_docs_flag;
@@ -6327,7 +6344,15 @@ int main(int argc, char** argv) {
 
     // ── Step 1-2: Load and parse all modules ────────────────────
     bool loader_had_error = false;
-    auto modules = logos::compiler::load_modules(input_path, search_paths, &loader_had_error, explicit_lib_files, implicit_prelude_pkg);
+    // A program depends on the std tier, as a Rust crate on std; then its -l files.
+    std::vector<std::string> program_archives;
+    if (!no_system)
+        for (const auto& lib : logos::compiler::tier_libraries(""))
+            if (auto f = logos::compiler::find_library(lib, lib_dirs); !f.empty())
+                program_archives.push_back(f);
+    for (const auto& e : externs) program_archives.push_back(e.second);
+    program_archives.insert(program_archives.end(), explicit_lib_files.begin(), explicit_lib_files.end());
+    auto modules = logos::compiler::load_modules(input_path, {}, lib_dirs, &loader_had_error, program_archives, implicit_prelude_pkg);
     report("load+parse");
     if (modules.empty()) {
         std::fprintf(stderr, "logosc: no modules loaded\n");
@@ -6349,7 +6374,7 @@ int main(int argc, char** argv) {
     std::unordered_map<std::string, std::string> module_name_to_id;
     std::unordered_map<std::string, std::string> module_prelude;   // archive's @prelude, by module id
     logos::compiler::StrSet binary_archives_seen;
-    logos::compiler::StrSet binary_symbols;
+    logos::compiler::SharedStrSet binary_symbols;
     for (auto& m : modules) {
         filenames.push_back(m.path);
         // Phase 6 (multi-arena IR): lazy modules came from a binary archive
@@ -6368,7 +6393,6 @@ int main(int argc, char** argv) {
         asts.push_back(std::move(m.ast));
     }
     // Collect symbol tables from binary archives on the search path.
-    // Shell glob + nm: avoids pulling in <filesystem> next to LLVM headers.
     // M.1 Stage 2 (Mode B): also collect the archive paths themselves so the
     // metaprog JIT can register them via StaticLibraryDefinitionGenerator.
     std::vector<std::string> archive_paths;
@@ -6395,130 +6419,54 @@ int main(int argc, char** argv) {
         // redundant duplicates.)
         return false;
     };
-    for (const auto& dir : search_paths) {
-        std::string cmd = "ls " + dir + "/*.a 2>/dev/null";
-        if (FILE* lp = ::popen(cmd.c_str(), "r")) {
-            logos::compiler::for_each_line(lp, [&](std::string_view sv) {
-                while (!sv.empty() && sv.back() == ' ') sv.remove_suffix(1);
-                if (!sv.empty() && !is_jit_unsafe_archive(sv))
-                    archive_paths.emplace_back(sv);
-                return true;
-            });
-            ::pclose(lp);
-        }
+    // ADR 0046 R4: the stdlib dir (the implicit tier and its native runtime
+    // archives), then the archives the loader read: no -L directory is listed.
+    const std::string stdlib_dir = no_system ? std::string() : resolve_system_lib_dir();
+    std::vector<std::string> compile_archives;
+    {
+        std::set<std::string> seen;
+        std::vector<std::string> in_stdlib;
+        std::error_code ec;
+        if (!stdlib_dir.empty())
+            for (auto& e : std::filesystem::directory_iterator(stdlib_dir, ec))
+                if (e.path().extension() == ".a") in_stdlib.push_back(std::filesystem::weakly_canonical(e.path(), ec).string());
+        std::sort(in_stdlib.begin(), in_stdlib.end());
+        for (const auto& a : in_stdlib) if (seen.insert(a).second) compile_archives.push_back(a);
+        for (const auto& a : logos::compiler::loaded_archive_population())
+            if (seen.insert(a).second) compile_archives.push_back(a);
     }
-    for (const auto& f : explicit_lib_files) {
-        if (!is_jit_unsafe_archive(f)) archive_paths.push_back(f);
-    }
+    for (const auto& a : compile_archives)
+        if (!is_jit_unsafe_archive(a)) archive_paths.push_back(a);
 
     // M3 step 3: merge .writ0 v3 exports trailers from every archive on
     // the link path. The result is name-only stdlib template catalog; future
     // M3 steps extend the trailer with mirror offsets so mono can short-
-    // circuit indexing/instantiation work. For now mono just stores it.
-    auto stdlib_exports = logos::compiler::load_archive_exports(archive_paths);
+    // circuit indexing/instantiation work. Only traces read it, on demand.
+    const logos::compiler::LazyStdlibExports stdlib_exports(archive_paths);
     if (std::getenv("LOGOS_TRACE_PHASES")) {
+        const auto& ex = stdlib_exports.get();
         std::fprintf(stderr,
             "[trace] stdlib_exports: %zu struct, %zu enum, %zu fn templates, %zu blanket, %zu concrete impls from %zu archive(s)\n",
-            stdlib_exports.struct_templates.size(),
-            stdlib_exports.enum_templates.size(),
-            stdlib_exports.fn_templates.size(),
-            stdlib_exports.blanket_impls.size(),
-            stdlib_exports.concrete_impls.size(),
+            ex.struct_templates.size(),
+            ex.enum_templates.size(),
+            ex.fn_templates.size(),
+            ex.blanket_impls.size(),
+            ex.concrete_impls.size(),
             archive_paths.size());
     }
 
-    // binary_symbols: mlir_gen consults this set to skip body emission for
-    // fns whose pre-baked implementation is already in an archive on the
-    // search path. Emitting them again duplicates work (multiply-define
-    // would happen too, but the linker resolves it; the cost is mlir_gen
-    // time on stdlib fns that are already in liblstdlib.a). We now collect
-    // from BOTH user-explicit -L/-l AND the system stdlib (LOGOS_LIB_DIR /
-    // implicit search paths) — set LOGOS_NO_LIB_BINARY_SKIP=1 to disable
-    // the system-stdlib half if a project wants to override stdlib symbols.
-    // One archive's `nm --defined-only -p -j`, cached next to it as `<archive>.nm`
-    // (first line: the archive's size and mtime). An archive changes only when
-    // rebuilt; nm over the stdlib cost ~0.25 s of every compile. A stale or
-    // missing cache is re-made (tmp + rename: parallel compiles race safely);
-    // an unwritable directory just runs nm.
-    auto archive_symbols = [](const std::string& a, const std::function<void(std::string_view)>& on_line) {
-        std::error_code ec;
-        const auto size = std::filesystem::file_size(a, ec);
-        if (ec) return;
-        const auto mtime = std::filesystem::last_write_time(a, ec).time_since_epoch().count();
-        if (ec) return;
-        const std::string stamp = std::to_string(size) + " " + std::to_string(mtime);
-        const std::string cache = a + ".nm";
-        if (std::ifstream in(cache); in) {
-            std::string line;
-            if (std::getline(in, line) && line == stamp) {
-                while (std::getline(in, line)) on_line(line);
-                return;
-            }
-        }
-        FILE* pipe = ::popen(("nm --defined-only -p -j '" + a + "' 2>/dev/null").c_str(), "r");
-        if (!pipe) return;
-        std::string body;
-        logos::compiler::for_each_line(pipe, [&](std::string_view sv) {
-            on_line(sv);
-            body.append(sv).push_back('\n');
-            return true;
-        });
-        if (::pclose(pipe) != 0) return;
-        const std::string tmp = cache + "." + std::to_string(::getpid());
-        if (std::ofstream out(tmp); out) {
-            out << stamp << '\n' << body;
-            out.close();
-            if (out) std::filesystem::rename(tmp, cache, ec);
-        }
-        std::filesystem::remove(tmp, ec);
-    };
-    auto archives_in = [](const std::string& dir) {
-        std::vector<std::string> out;
-        std::error_code ec;
-        for (auto& e : std::filesystem::directory_iterator(dir, ec))
-            if (e.path().extension() == ".a") out.push_back(e.path().string());
-        std::sort(out.begin(), out.end());
-        return out;
-    };
+    // binary_symbols: the symbols mlir_gen, mono and sema may link from an
+    // archive instead of emitting or lowering a body. Candidates: the stdlib
+    // dir and the archives the loader read (ADR 0046 R4; no -L dir is listed).
+    // ADR 0046 R2: only those in the dependency graph count (the
+    // loader bound them, the stdlib dir, or native), as Rust shares upstream
+    // monomorphizations only from crates it depends on; each is looked up in
+    // its own index, in place.
     auto collect_syms = [&](const std::string& archive) {
-        archive_symbols(archive, [&](std::string_view sv) {
-            while (!sv.empty() && sv.back() == ' ') sv.remove_suffix(1);
-            // ⚠ A METACALL THUNK IS NOT AN ABI SYMBOL — see the same guard in
-            // emit_module.cpp for the measurement. `__metacall_thunk_<site_id>`
-            // is compile-time scaffolding whose id is hash(ast_idx, expr_offset)
-            // and therefore collides across modules; treating an archive's copy
-            // as "already compiled" suppresses THIS compile's own thunk body and
-            // the metaprog JIT then cannot find the symbol it is about to call.
-            if (!sv.empty() && sv.front() != '/'
-                && sv.find("__metacall_thunk_") == std::string_view::npos) {
-                binary_symbols.emplace(sv);
-                // Module system: a METHOD symbol is emitted module-qualified as
-                // `<module>..<pkg>.<rest>` (mlir-gen link_name), but mono's
-                // precompiled-skip checks use the BARE `<pkg>.<rest>` form
-                // (function_symbol_name exempts methods from the module segment).
-                // Insert the bare alias (everything after the `..` sentinel) so a
-                // stdlib method is recognised as already compiled — else mono
-                // re-monomorphises the ENTIRE stdlib in every consumer compile
-                // (mono+borrow re-instantiation storm: borrow 12ms→1300ms). Free
-                // fns use a single `.`/`$` boundary (no `..`) and are unaffected.
-                // No bare aliases: sema's skel_skip_body now tests the
-                // QUALIFIED `<module_id>..` form directly (lockstep with
-                // mlir_gen's is_binary_skip). The old alias bridge both
-                // desynced the two gates (gap #2) and, once `$M`-guarded,
-                // matched nothing — disabling skeleton-skip entirely.
-            }
-        });
+        if (logos::compiler::archive_in_dependency_graph(archive, stdlib_dir))
+            binary_symbols.add_archive(logos::compiler::archive_symbol_index(archive));
     };
-    // `-p` (no-sort): we only build a set, so nm's default symbol sort is pure
-    // waste — and it sorts via locale-aware strcoll (the #1 cost when compiling a
-    // small stdlib consumer, ~9% of wall-clock, thousands of stdlib symbols).
-    for (const auto& dir : explicit_lib_paths)
-        for (const auto& a : archives_in(dir)) collect_syms(a);
-    for (const auto& f : explicit_lib_files) collect_syms(f);
-    if (!std::getenv("LOGOS_NO_LIB_BINARY_SKIP")) {
-        for (const auto& dir : search_paths)
-            for (const auto& a : archives_in(dir)) collect_syms(a);
-    }
+    for (const auto& a : compile_archives) collect_syms(a);
     if (trace)
         std::fprintf(stderr, "[trace] binary_symbols: %zu from %zu archive(s)\n",
                      binary_symbols.size(), binary_archives_seen.size());
@@ -7089,7 +7037,7 @@ int main(int argc, char** argv) {
             // and the final user-compile path. The metacall JIT registers
             // archive_paths via build_jit_from_module, so binary_symbols
             // covers everything mlir_gen would otherwise re-emit.
-            for (auto& __s : binary_symbols) logos::compiler::lir_mirror_map_put_null(mc_prog, mc_prog.binary_symbols, __s);
+            mc_prog.binary_symbols = binary_symbols;
             mc_prog = logos::compiler::reflection_emit(std::move(mc_prog));
             mc_stat_step(_mc_t, "reflection", mi);
             // Reachability prune: the metacall JIT only executes the thunks,
@@ -7854,7 +7802,7 @@ int main(int argc, char** argv) {
             prog.functions.end());
     }
 
-    for (auto& __s : binary_symbols) logos::compiler::lir_mirror_map_put_null(prog, prog.binary_symbols, __s);
+    prog.binary_symbols = binary_symbols;
 
     // ── Step 2b+: Reflection TypeInfo emission (pre-mono, concrete types only)
     prog = logos::compiler::reflection_emit(std::move(prog));
@@ -7876,6 +7824,8 @@ int main(int argc, char** argv) {
         logos::compiler::MonoOpts mopts;
         mopts.stdlib_exports = &stdlib_exports;
         mopts.defer_trait_item_misses = true;   // reported below, when the drain ends
+        // ADR 0045 D3. LOGOS_MONO_ALL_ROOTS=1: every function a root (the layout gate, A/B).
+        mopts.program_roots = !std::getenv("LOGOS_MONO_ALL_ROOTS");
         prog = logos::compiler::mono_pass(std::move(prog), std::move(mopts));
     }
     prog.print_diags(stderr);
@@ -8133,7 +8083,7 @@ int main(int argc, char** argv) {
     prog.functions.erase(
         std::remove_if(prog.functions.begin(), prog.functions.end(),
             [](const auto& f) {
-                return f && f.name().rfind("__metacall_thunk_", 0) == 0;
+                return f && logos::compiler::sym::is_metacall_thunk(f.name());
             }),
         prog.functions.end());
 
@@ -8266,5 +8216,8 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "%s\n", rule);
     }
 
-    return 0;
+    // Exit without unwinding main's frame: freeing the sema cache, the program
+    // and the binary-symbol set one node at a time is work the OS does at once.
+    std::fflush(nullptr);
+    std::exit(0);
 }

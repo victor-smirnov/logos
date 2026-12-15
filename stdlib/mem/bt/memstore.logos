@@ -39,6 +39,8 @@ use logos.mem.bt.blockptr;       // MemBlockPtr + trait BlockStore — the block
 use logos.mem.bt.device;         // BlockDevice, RamDevice — the device layer (ADR 0040 B2)
 use logos.mem.bt.stream;         // OutStream / InStream — virtualized save/load IO
 use logos.mem.collections.hashmap; // address → block id during serialization
+use logos.mem.bt.resolution;     // CtrError — remove_ctr's refusals; StoreError — writable
+use logos.lang.result;
 use logos.mem.collections.set;     // HashSet — a write transaction's born blocks (ADR 0040 B1)
 use logos.lang.mem;              // alloc / dealloc / copy_bytes — the block image buffer
 use logos.mem.bt.dirmap;         // the directory is a CoW container (dir_set/get/…)
@@ -83,6 +85,13 @@ extern fn getenv(name: *const u8) -> *const u8;   // LOGOS_MEM_STORE_DEVICE (mem
 pub const SNAP_ACTIVE:    u32 = 0u32;
 pub const SNAP_COMMITTED: u32 = 1u32;
 pub const SNAP_DROPPED:   u32 = 2u32;
+/// ADR 0042 §3: a structure of the snapshot is not sound. Reads stay allowed;
+/// every write and the commit are refused (`RollbackSnapshot`); the only way
+/// forward is to drop the snapshot.
+pub const SNAP_ROLLBACK_ONLY: u32 = 3u32;
+
+// An uncommitted snapshot: ACTIVE, or ROLLBACK_ONLY (still the transaction's).
+fn status_live(st: u32) -> bool { return st == SNAP_ACTIVE || st == SNAP_ROLLBACK_ONLY; }
 
 /// The store-owned snapshot descriptor: the history entry itself. A NODE in
 /// the snapshot DAG — `parent` links it to the version it forked from (0 = a
@@ -109,6 +118,16 @@ pub struct SnapDesc {
     // ADR 0040 B5: the entry is in the cold region, and its hold on its
     // directory root is counted in the cold table.
     cold: bool,
+    // The last container root this write transaction read for writing or
+    // repointed: `dc_ctr` -> `dc_cell` (dc_ok false: none). EXACT while the
+    // entry is ACTIVE because the directory changes only through this
+    // module, every change updates or clears it, and a fork shares a
+    // COMMITTED entry's directory only, so a path privatized here stays
+    // private. root_of_mut on a hit skips the privatizing walk; set_root of
+    // the same cell skips the repoint.
+    dc_ok: bool,
+    dc_ctr: u64,
+    dc_cell: u64,
 }
 
 /// The store's BLOCK PLANE at a given snapshot id — the minimal `BlockStore`
@@ -209,15 +228,15 @@ fn dev_space_bare(dev: Box<dyn BlockDevice>) -> *mut DevSpace {
     let mut ncls: u32 = 1u32;
     while dev_class_bytes(ncls - 1u32) < seg { ncls = ncls + 1u32; }
     assert(dev_class_bytes(ncls - 1u32) == seg, "device space: the segment size is not a size class");
-    let mut free: Vec<Vec<u64>> = vec_new::<Vec<u64>>();
+    let mut free: Vec<Vec<u64>> = Vec::<Vec<u64>>::new();
     let mut c: u32 = 0u32;
-    while c < ncls { free.push(vec_new::<u64>()); c = c + 1u32; }
+    while c < ncls { free.push(Vec::<u64>::new()); c = c + 1u32; }
     return box_into_raw(box_new(DevSpace {
         dev: dev, ncls: ncls, free: free, live: 0u64,
-        fresh: hashset_new::<u64>(), pending: vec_new::<u64>(), image: 0u64, seq: 0u64,
+        fresh: hashset_new::<u64>(), pending: Vec::<u64>::new(), image: 0u64, seq: 0u64,
         res: hashmap_new::<u64, u64>(), rev: hashmap_new::<u64, u64>(), rcs: hashmap_new::<u64, u32>(),
         resident: 0u64, cap: 0xFFFFFFFFFFFFFFFFu64, verify: false,
-        cold: hashmap_new::<u64, u32>(), flog: false, freed: vec_new::<u64>(),
+        cold: hashmap_new::<u64, u32>(), flog: false, freed: Vec::<u64>::new(),
     }));
 }
 
@@ -348,7 +367,7 @@ unsafe fn dev_evict(g: &mut MemoryStore) {
         let _ = keep.insert(dev_cell_at(sp, (*d).dir_root.ptr()));
         k = k + 1;
     }
-    let mut cand: Vec<u64> = vec_new::<u64>();
+    let mut cand: Vec<u64> = Vec::<u64>::new();
     for c in (*sp).res.keys() { if !keep.contains(c) { cand.push(*c); } }
     k = 0;
     while k < cand.len() && (*sp).resident > (*sp).cap {
@@ -373,7 +392,7 @@ unsafe fn dev_evict(g: &mut MemoryStore) {
 // The cells the block `p` references: its child column, then the non-null
 // cells of its value-ref column.
 unsafe fn dev_refs(p: *mut u8) -> Vec<u64> {
-    let mut out: Vec<u64> = vec_new::<u64>();
+    let mut out: Vec<u64> = Vec::<u64>::new();
     let cs: u32 = node_child_slot(p);
     if cs != NODE_NO_CHILDREN {
         let cb: PdtBuf = pdtbuf_adopt((*node_pkd(p)).get::<u8>(cs));
@@ -560,6 +579,9 @@ pub struct BranchRef { name: String, tip: u64 }
 /// The default branch name (git's `master`): every store is born with it.
 pub const MASTER_BRANCH: &str = "master";
 
+/// The live-hold word's exclusive bit; the low bits count the handles.
+const LIVE_EXCL: u32 = 0x80000000u32;
+
 /// A MemoryStore snapshot WRAPPER. `desc` points at the store-owned history
 /// entry (Box-stable); the wrapper carries no state of its own. Dropping the
 /// wrapper decrements the descriptor's counter and — only when it was the
@@ -582,6 +604,11 @@ pub struct MemorySnapshot {
     // this wrapper has touched. Per wrapper, so per snapshot and per thread:
     // a fork, or another thread, gets its own.
     pool: RefCell<HashMap<u64, Rc<CtrInstance>>>,
+    // LIVE HANDLES per container id in this wrapper: a generated handle holds
+    // one from create/open to its Drop, so `remove_ctr` refuses a container
+    // still in use (CtrError::InUse) and a handle's directory lookup cannot
+    // miss.
+    live: RefCell<HashMap<u64, u32>>,
 }
 
 /// A container's state in one snapshot wrapper: the cached metadata and any
@@ -734,7 +761,52 @@ impl MemorySnapshot {
     /// lives here; the D4 `Workspace` split makes it a type error later.
     pub fn assert_writable(self: &MemorySnapshot) {
         assert(unsafe { (*self.d()).status } == SNAP_ACTIVE,
-               "memoria: write into a committed or dropped snapshot — fork a new one to change it (ADR 0039 law 1)");
+               "memoria: write into a committed, dropped or rollback-only snapshot — fork a new one to change it (ADR 0039 law 1, ADR 0042 §3)");
+    }
+
+    /// A write's entry check (ADR 0042 Q2): every public writer of a container
+    /// handle calls it first, so a refusal writes nothing.
+    #[inline]
+    pub fn writable(self: &MemorySnapshot) -> Result<(), StoreError> {
+        let st: u32 = unsafe { (*self.d()).status };
+        if st == SNAP_ACTIVE { return Result::Ok(()); }
+        if st == SNAP_ROLLBACK_ONLY { return Result::Err(StoreError::rollback_only()); }
+        return Result::Err(StoreError::refused(StoreErrorKind::ReadOnly));
+    }
+
+    /// A container write's entry check (ADR 0042 E5): `writable`, and the
+    /// directory still holds `ctr_id`. A handle holds its container from
+    /// create / open (E2b), so a miss is a broken directory: the snapshot
+    /// turns rollback-only and the write is refused before it starts. The
+    /// directory cache answers a repeated write to one container for free.
+    #[inline]
+    pub fn write_entry(self: &MemorySnapshot, ctr_id: u64) -> Result<(), StoreError> {
+        self.writable()?;
+        unsafe {
+            let dd: *mut SnapDesc = self.d();
+            if (*dd).dc_ok && (*dd).dc_ctr == ctr_id { return Result::Ok(()); }
+        }
+        if !self.has_ctr(ctr_id) { return Result::Err(self.fail_rollback_only()); }
+        return Result::Ok(());
+    }
+
+    /// Turns this snapshot rollback-only (ADR 0042 §3) and returns the error
+    /// that says so.
+    pub fn fail_rollback_only(self: &MemorySnapshot) -> StoreError {
+        unsafe { (*self.d()).status = SNAP_ROLLBACK_ONLY; }
+        return StoreError::rollback_only();
+    }
+
+    /// FAULT INJECTION, for tests of the rollback-only path (ADR 0042 E5/E6):
+    /// removes `ctr_id` from the directory behind its handles' backs, as a
+    /// store defect would. Never used by the store itself.
+    pub unsafe fn fault_forget_ctr(self: &MemorySnapshot, ctr_id: u64) {
+        let cur: u64 = (*self.d()).id;
+        let nr: DirRoot = dir_remove::<MemBlocks>(&self.blocks(), (*self.d()).dir_root,
+                                                  (*self.d()).dir_level, ctr_id, cur);
+        (*self.d()).dc_ok = false;
+        (*self.d()).dir_root = nr.root;
+        (*self.d()).dir_level = nr.level;
     }
 
     /// True iff `h` is shared with a frozen snapshot (its stamped id differs)
@@ -771,12 +843,18 @@ impl MemorySnapshot {
     pub fn root_of_mut(self: &MemorySnapshot, ctr_id: u64) -> DirEntry {
         self.assert_writable();
         unsafe {
+            let dd: *mut SnapDesc = self.d();
+            if (*dd).dc_ok && (*dd).dc_ctr == ctr_id {
+                let hp: *mut u8 = self.blocks().resolve_at((*dd).dc_cell).ptr();
+                return DirEntry { ctr_id: ctr_id, root: hp, level: node_level(hp) };
+            }
             let cur: u64 = (*self.d()).id;
             let p: DirPriv = dir_privatize::<MemBlocks>(&self.blocks(), (*self.d()).dir_root,
                                                        (*self.d()).dir_level, ctr_id, cur);
             (*self.d()).dir_root = p.root;
             (*self.d()).dir_level = p.level;
             assert(p.val != 0u64, "directory: unknown container id");
+            (*dd).dc_ok = true; (*dd).dc_ctr = ctr_id; (*dd).dc_cell = p.val;
             let rp: *mut u8 = self.blocks().resolve_at(p.val).ptr();
             return DirEntry { ctr_id: ctr_id, root: rp, level: node_level(rp) };
         }
@@ -793,11 +871,15 @@ impl MemorySnapshot {
         self.assert_writable();
         unsafe {
             node_set_level(root, level);
+            let cell: u64 = block_cell(&self.blocks(), root);
+            let dd: *mut SnapDesc = self.d();
+            if (*dd).dc_ok && (*dd).dc_ctr == ctr_id && (*dd).dc_cell == cell { return; }   // already mapped
             let cur: u64 = (*self.d()).id;
             let nr: DirRoot = dir_set::<MemBlocks>(&self.blocks(), (*self.d()).dir_root,
-                                                  (*self.d()).dir_level, ctr_id, block_cell(&self.blocks(), root), cur);
+                                                  (*self.d()).dir_level, ctr_id, cell, cur);
             (*self.d()).dir_root = nr.root;
             (*self.d()).dir_level = nr.level;
+            (*dd).dc_ok = true; (*dd).dc_ctr = ctr_id; (*dd).dc_cell = cell;
         }
     }
 
@@ -834,7 +916,8 @@ impl MemorySnapshot {
     /// declaration. The blob is self-describing (`[u64 size][bytes]`), so the
     /// pointer loses nothing, and it is the currency `set_root_meta` already
     /// takes for the same reason.
-    pub fn set_ctr_user_meta(self: &MemorySnapshot, ctr_id: u64, doc: *const u8) {
+    pub fn set_ctr_user_meta(self: &MemorySnapshot, ctr_id: u64, doc: *const u8) -> Result<(), StoreError> {
+        self.write_entry(ctr_id)?;
         self.drop_user_spill(ctr_id);
         self.ctr_instance_reset(ctr_id);
         unsafe {
@@ -846,6 +929,7 @@ impl MemorySnapshot {
             let r: *mut u8 = user_meta_write(self, p, doc, writ_static_size(doc));
             self.set_root(ctr_id, r, e.level);
         }
+        return Result::Ok(());
     }
 
     /// Container `ctr_id`'s client document (`set_ctr_user_meta`'s peer).
@@ -868,7 +952,8 @@ impl MemorySnapshot {
     /// Point `ctr_id`'s client slot at nested container `nested`, which holds a
     /// `len`-byte document (modes 2/3; `ctrmeta::ctr_meta_set` builds it). A
     /// previous nested document is removed.
-    pub fn set_ctr_user_spill(self: &MemorySnapshot, ctr_id: u64, nested: u64, len: u64) {
+    pub fn set_ctr_user_spill(self: &MemorySnapshot, ctr_id: u64, nested: u64, len: u64) -> Result<(), StoreError> {
+        self.write_entry(ctr_id)?;
         self.drop_user_spill(ctr_id);
         self.ctr_instance_reset(ctr_id);
         unsafe {
@@ -878,12 +963,13 @@ impl MemorySnapshot {
             let r: *mut u8 = user_meta_write_spill(self, p, nested, len);
             self.set_root(ctr_id, r, e.level);
         }
+        return Result::Ok(());
     }
 
     // Remove the nested container holding `ctr_id`'s client document, if any.
     fn drop_user_spill(self: &MemorySnapshot, ctr_id: u64) {
         let nid: u64 = user_meta_spill(self.root_of(ctr_id).root);
-        if nid != 0u64 { self.remove_ctr(nid); }
+        if nid != 0u64 { self.remove_ctr_rec(nid); }
     }
 
     /// Does `ctr_id` carry a client document?
@@ -912,7 +998,7 @@ impl MemorySnapshot {
     /// nested container — one another container owns, such as a table's
     /// metadata container — is registered but not listed (ADR 0027 D7).
     pub fn container_ids(self: &MemorySnapshot) -> Vec<u64> {
-        let mut out: Vec<u64> = vec_new::<u64>();
+        let mut out: Vec<u64> = Vec::<u64>::new();
         unsafe { dir_top_keys::<MemBlocks>(&self.blocks(), (*self.d()).dir_root,
                                           (*self.d()).dir_level, &mut out); }
         return out;
@@ -920,7 +1006,7 @@ impl MemorySnapshot {
 
     /// Every registered container id, nested ones included, in key order.
     pub fn all_container_ids(self: &MemorySnapshot) -> Vec<u64> {
-        let mut out: Vec<u64> = vec_new::<u64>();
+        let mut out: Vec<u64> = Vec::<u64>::new();
         unsafe { dir_keys::<MemBlocks>(&self.blocks(), (*self.d()).dir_root,
                                       (*self.d()).dir_level, &mut out); }
         return out;
@@ -935,8 +1021,8 @@ impl MemorySnapshot {
 
     /// Mark `ctr_id` top-level or nested. A container is top-level from its
     /// first registration; its owner marks it nested. Asserts it is registered.
-    pub fn set_ctr_top_level(self: &MemorySnapshot, ctr_id: u64, top: bool) {
-        self.assert_writable();
+    pub fn set_ctr_top_level(self: &MemorySnapshot, ctr_id: u64, top: bool) -> Result<(), StoreError> {
+        self.write_entry(ctr_id)?;
         unsafe {
             let f: u64 = dir_flags::<MemBlocks>(&self.blocks(), (*self.d()).dir_root,
                                                 (*self.d()).dir_level, ctr_id);
@@ -944,9 +1030,11 @@ impl MemorySnapshot {
             let cur: u64 = (*self.d()).id;
             let nr: DirRoot = dir_set_flags::<MemBlocks>(&self.blocks(), (*self.d()).dir_root,
                                                          (*self.d()).dir_level, ctr_id, nf, cur);
+            (*self.d()).dc_ok = false;
             (*self.d()).dir_root = nr.root;
             (*self.d()).dir_level = nr.level;
         }
+        return Result::Ok(());
     }
 
     /// Container `ctr_id`'s instance in this wrapper: the same `Rc` on every
@@ -958,7 +1046,7 @@ impl MemorySnapshot {
             Option::None => {}
         }
         let inst: Rc<CtrInstance> = rc_new::<CtrInstance>(CtrInstance {
-            ctr_id: ctr_id, slots: RefCell::new(vec_new::<CtrSlot>()) });
+            ctr_id: ctr_id, slots: RefCell::new(Vec::<CtrSlot>::new()) });
         let _ = p.insert(ctr_id, inst.clone_ref());
         return inst;
     }
@@ -972,20 +1060,111 @@ impl MemorySnapshot {
         }
     }
 
+    /// Drop every update this snapshot made to container `ctr_id` (ADR 0042
+    /// §2). The container's directory slot is pointed back at the root the
+    /// PARENT holds for it. Releasing the root it displaces is the walk: a node
+    /// this snapshot wrote has no other holder and is freed, together with what
+    /// only it reaches; a node shared with the parent loses one reference and
+    /// stays. A client document spilled in this snapshot goes with it, and the
+    /// container's instance state is reset.
+    ///
+    /// False when the parent has no such container (it was created in this
+    /// snapshot): nothing is changed but the instance state, and the family
+    /// resets the container to its empty created state (`revert_updates`).
+    /// Called by the client, never by the store: a cursor on the container
+    /// would be left on a freed leaf.
+    pub fn revert_ctr(self: &MemorySnapshot, ctr_id: u64) -> Result<bool, StoreError> {
+        self.write_entry(ctr_id)?;
+        self.ctr_instance_reset(ctr_id);
+        unsafe {
+            let pid: u64 = (*self.d()).parent;
+            if pid == 0u64 { return Result::Ok(false); }
+            let mut hold: Arc<MemoryStore> = self.store.clone_ref();
+            let g: &mut MemoryStore = store_mut(&hold);
+            let pd: *mut SnapDesc = g.desc_of(pid);
+            if pd == (0 as *mut SnapDesc) { return Result::Ok(false); }
+            let proot: u64 = dir_get::<MemBlocks>(&self.blocks(), (*pd).dir_root, (*pd).dir_level, ctr_id);
+            if proot == 0u64 { return Result::Ok(false); }
+            let pp: *mut u8 = self.blocks().resolve_at(proot).ptr();
+            if self.root_of(ctr_id).root == pp { return Result::Ok(true); }
+            let cs: u64 = user_meta_spill(self.root_of(ctr_id).root);
+            if cs != 0u64 && cs != user_meta_spill(pp) { self.remove_ctr_rec(cs); }
+            // The generated handles' discipline: own the slot (root_of_mut),
+            // repoint it, then retire the displaced root — dir_set never frees
+            // a container root.
+            let e: DirEntry = self.root_of_mut(ctr_id);
+            self.blocks().share(self.blocks().id_at(proot));
+            self.set_root(ctr_id, pp, node_level(pp));
+            block_retire(&self.blocks(), e.root, e.level);
+            return Result::Ok(true);
+        }
+    }
+
+    /// A generated handle of `ctr_id` is being made (ADR 0042 E4, a RefCell over
+    /// handles). In a writable snapshot `excl` (create / open) takes the
+    /// container only when no other handle holds it, and a shared one
+    /// (open_read) only when no exclusive one does. A committed snapshot
+    /// cannot be written, so every handle into it is shared and none is
+    /// refused. Answers 0 = refused (the caller says `CtrError::InUse`),
+    /// 1 = held shared, 2 = held exclusive; the handle releases it as it got it.
+    pub fn ctr_hold(self: &MemorySnapshot, ctr_id: u64, excl: bool) -> u32 {
+        let writable: bool = status_live(unsafe { (*self.d()).status });
+        let mut l = self.live.borrow_mut();
+        let n: u32 = match l.get(&ctr_id) { Option::Some(c) => *c, Option::None => 0u32 };
+        if excl && writable {
+            if n != 0u32 { return 0u32; }
+            l.insert(ctr_id, LIVE_EXCL | 1u32);
+            return 2u32;
+        }
+        if writable && (n & LIVE_EXCL) != 0u32 { return 0u32; }
+        l.insert(ctr_id, n + 1u32);
+        return 1u32;
+    }
+
+    /// A generated handle of `ctr_id` was dropped; `excl` = it was held exclusive.
+    pub fn ctr_unhold(self: &MemorySnapshot, ctr_id: u64, excl: bool) {
+        let mut l = self.live.borrow_mut();
+        let n: u32 = match l.get(&ctr_id) { Option::Some(c) => *c, Option::None => 0u32 };
+        assert((n & !LIVE_EXCL) != 0u32, "live handles: a drop without its hold");
+        let mut m: u32 = n - 1u32;
+        if excl {
+            assert((n & LIVE_EXCL) != 0u32, "live handles: an exclusive drop without its hold");
+            m = m & !LIVE_EXCL;
+        }
+        if m == 0u32 { let _ = l.remove(&ctr_id); } else { l.insert(ctr_id, m); }
+    }
+
+    /// Live handles of `ctr_id` in this wrapper (exclusive or shared).
+    pub fn ctr_holds(self: &MemorySnapshot, ctr_id: u64) -> u32 {
+        return match self.live.borrow().get(&ctr_id) { Option::Some(c) => *c & !LIVE_EXCL, Option::None => 0u32 };
+    }
+
     /// Unregister `ctr_id` and release its root (CoW on the directory: a frozen
-    /// snapshot keeps the container). Asserts it is registered.
-    pub fn remove_ctr(self: &MemorySnapshot, ctr_id: u64) {
+    /// snapshot keeps the container). Refuses an unknown id (NotFound) and a
+    /// container a live handle still uses (InUse).
+    pub fn remove_ctr(self: &MemorySnapshot, ctr_id: u64) -> Result<(), CtrError> {
+        match self.writable() { Result::Ok(_u) => {} Result::Err(e) => { return Result::Err(ctr_write_refused(e)); } }
+        if !self.has_ctr(ctr_id) { return Result::Err(CtrError::NotFound); }
+        if self.ctr_holds(ctr_id) != 0u32 { return Result::Err(CtrError::InUse); }
+        self.remove_ctr_rec(ctr_id);
+        return Result::Ok(());
+    }
+
+    // remove_ctr past its checks; also the store's own removal of a
+    // container's client-document container (never handled by user code).
+    fn remove_ctr_rec(self: &MemorySnapshot, ctr_id: u64) {
         self.assert_writable();
         let nid: u64 = user_meta_spill(self.root_of(ctr_id).root);
         unsafe {
             let cur: u64 = (*self.d()).id;
             let nr: DirRoot = dir_remove::<MemBlocks>(&self.blocks(), (*self.d()).dir_root,
                                                       (*self.d()).dir_level, ctr_id, cur);
+            (*self.d()).dc_ok = false;
             (*self.d()).dir_root = nr.root;
             (*self.d()).dir_level = nr.level;
         }
         let _ = self.pool.borrow_mut().remove(&ctr_id);
-        if nid != 0u64 { self.remove_ctr(nid); }   // its client document's container
+        if nid != 0u64 { self.remove_ctr_rec(nid); }   // its client document's container
     }
 
     // — debugging: dump node data to structured text (Memoria dump_*) —
@@ -1041,6 +1220,53 @@ impl MemorySnapshot {
         let e: DirEntry = self.root_of(ctr_id);
         let mut s: String = String::new();
         return unsafe { check_tree(&self.blocks(), e.root, e.level, &mut s) };
+    }
+
+    /// `check_ctr_count` with the key column compared under `signed`: the
+    /// plain form compares keys unsigned, which misorders negative signed keys.
+    pub fn check_ctr_count_keyed(self: &MemorySnapshot, ctr_id: u64, signed: bool) -> u64 {
+        let e: DirEntry = self.root_of(ctr_id);
+        let mut s: String = String::new();
+        return unsafe { check_tree_keyed(&self.blocks(), e.root, e.level, signed, &mut s) };
+    }
+
+    /// Container `ctr_id`'s invariants as a report (ADR 0042 §5): `Full`
+    /// walks the whole tree, `Snapshot` only the nodes this snapshot wrote.
+    /// Keys compare under `signed` (bytes keys compare as bytes); a branch
+    /// keeps its entry counts in slot `cnt` (`check_tree_counted`).
+    pub fn check_ctr_report(self: &MemorySnapshot, ctr_id: u64, signed: bool, cnt: u32, mode: CheckMode) -> CheckReport {
+        let e: DirEntry = self.root_of(ctr_id);
+        let mut rep: CheckReport = CheckReport::new(mode, unsafe { (*self.d()).id });
+        check_tree_counted(&self.blocks(), e.root, e.level, signed, cnt, &mut rep);
+        return rep;
+    }
+
+    /// `check_ctr_report` with the keys checked under `ko` (a DView map's key
+    /// cells compare under the Writ order, not bytewise).
+    pub fn check_ctr_report_by(self: &MemorySnapshot, ctr_id: u64, ko: KeyOrd, cnt: u32, mode: CheckMode) -> CheckReport {
+        let e: DirEntry = self.root_of(ctr_id);
+        let mut rep: CheckReport = CheckReport::new(mode, unsafe { (*self.d()).id });
+        check_tree_counted_by(&self.blocks(), e.root, e.level, ko, cnt, &mut rep);
+        return rep;
+    }
+
+    /// The directory's invariants as a report: its tree, and every entry
+    /// pointing at a live container root.
+    pub fn check_dir_report(self: &MemorySnapshot, mode: CheckMode) -> CheckReport {
+        let mut rep: CheckReport = CheckReport::new(mode, unsafe { (*self.d()).id });
+        unsafe {
+            let r: MemBlockPtr = (*self.d()).dir_root;
+            let lv: u32 = (*self.d()).dir_level;
+            check_tree_into(&self.blocks(), r.ptr(), lv, false, &mut rep);
+            dir_check_entries_into::<MemBlocks>(&self.blocks(), r, lv, &mut rep);
+        }
+        return rep;
+    }
+
+    /// FAULT INJECTION, for tests of `check` (ADR 0042 E6): the directory's
+    /// root node and level, to be corrupted in place.
+    pub unsafe fn fault_dir_root(self: &MemorySnapshot) -> (*mut u8, u32) {
+        return ((*self.d()).dir_root.ptr(), (*self.d()).dir_level);
     }
 
     // — lifecycle lives on `impl Snapshot for MemorySnapshot` below (the PUBLIC
@@ -1115,11 +1341,14 @@ impl Snapshot for MemorySnapshot {
     /// the store is the honest mutation point, reached via a local Arc hold).
     /// The wrapper stays open afterwards: store_find / open_ctr now resolve
     /// this snapshot's trees.
-    pub fn commit(self: &MemorySnapshot) {
+    /// A rollback-only snapshot is refused (`RollbackSnapshot`, ADR 0042 §3).
+    pub fn commit(self: &MemorySnapshot) -> Result<(), StoreError> {
+        if unsafe { (*self.d()).status } == SNAP_ROLLBACK_ONLY { return Result::Err(StoreError::rollback_only()); }
         // LOCK POINT (v1): branch-tip advance vs concurrent fork/find.
         let mut hold: Arc<MemoryStore> = self.store.clone_ref();
         let g: &mut MemoryStore = unsafe { store_mut(&hold) };
         g.commit(self);
+        return Result::Ok(());
     }
 
     pub fn snapshot_parent(self: &MemorySnapshot) -> u64 {
@@ -1167,11 +1396,15 @@ impl Snapshot for MemorySnapshot {
 
 impl NodeStore for MemorySnapshot {
     fn assert_writable(self: &MemorySnapshot) { MemorySnapshot::assert_writable(self); }
+    fn writable(self: &MemorySnapshot) -> Result<(), StoreError> { return MemorySnapshot::writable(self); }
+    fn write_entry(self: &MemorySnapshot, ctr_id: u64) -> Result<(), StoreError> { return MemorySnapshot::write_entry(self, ctr_id); }
     fn root_of(self: &MemorySnapshot, ctr_id: u64) -> DirEntry { return MemorySnapshot::root_of(self, ctr_id); }
     fn root_of_mut(self: &MemorySnapshot, ctr_id: u64) -> DirEntry { return MemorySnapshot::root_of_mut(self, ctr_id); }
     fn set_root(self: &MemorySnapshot, ctr_id: u64, root: *mut u8, level: u32) {
         MemorySnapshot::set_root(self, ctr_id, root, level);
     }
+    fn ctr_hold(self: &MemorySnapshot, ctr_id: u64, excl: bool) -> u32 { return MemorySnapshot::ctr_hold(self, ctr_id, excl); }
+    fn ctr_unhold(self: &MemorySnapshot, ctr_id: u64, excl: bool) { MemorySnapshot::ctr_unhold(self, ctr_id, excl); }
     fn as_any(self: &MemorySnapshot) -> &dyn Any { return self as &dyn Any; }
 }
 
@@ -1211,9 +1444,9 @@ impl MemoryStore {
     // which wraps it in the Arc every parent hold clones. Born with an empty
     // `master` branch (tip 0 = no commit yet).
     static fn new_guts() -> MemoryStore {
-        let mut brs: Vec<BranchRef> = vec_new::<BranchRef>();
+        let mut brs: Vec<BranchRef> = Vec::<BranchRef>::new();
         brs.push(BranchRef { name: String::from(MASTER_BRANCH), tip: 0u64 });
-        return MemoryStore { next_id: 1u64, snaps: vec_new::<u64>(), branches: brs, space: 0 as *mut DevSpace };
+        return MemoryStore { next_id: 1u64, snaps: Vec::<u64>::new(), branches: brs, space: 0 as *mut DevSpace };
     }
 
     // ── branch table (linear scan; branches are few) ──────────────────────
@@ -1281,9 +1514,9 @@ impl MemoryStore {
         let mut pd: *mut SnapDesc = 0 as *mut SnapDesc;
         if parent != 0u64 { pd = self.desc_of(parent); }
         let d: *mut SnapDesc = box_into_raw(box_new(SnapDesc {
-            id: id, parent: parent, merged: vec_new::<u64>(), label: String::new(),
+            id: id, parent: parent, merged: Vec::<u64>::new(), label: String::new(),
             branch: String::from(branch), dir_root: dr, dir_level: dl,
-            status: SNAP_ACTIVE, wrappers: atomic_i32_new(1), born: hashset_new::<u64>(), cold: false,
+            status: SNAP_ACTIVE, wrappers: atomic_i32_new(1), born: hashset_new::<u64>(), cold: false, dc_ok: false, dc_ctr: 0u64, dc_cell: 0u64,
         }));
         unsafe {
             if pd == (0 as *mut SnapDesc) {
@@ -1392,7 +1625,7 @@ impl Drop for MemoryStore {
 // (a node's level is not stamped in every header), so a share such a block
 // took is leaked — a counter left too high — and nothing is corrupted.
 unsafe fn mem_free_unreached(bs: &MemBlocks) {
-    let mut left: Vec<u64> = vec_new::<u64>();
+    let mut left: Vec<u64> = Vec::<u64>::new();
     for a in (*bs.d).born.iter() { left.push(*a); }
     let n: usize = left.len();
     let mut i: usize = 0;
@@ -1485,7 +1718,7 @@ pub fn store_fork(st: &mut Arc<MemoryStore>) -> MemorySnapshot {
     let g: &mut MemoryStore = unsafe { store_mut(&*st) };
     let tip: u64 = g.branch_tip(MASTER_BRANCH);
     let d: *mut SnapDesc = g.fork_desc(tip, MASTER_BRANCH);
-    return MemorySnapshot { desc: d, store: hold, pool: ctr_pool_new() };
+    return MemorySnapshot { desc: d, store: hold, pool: ctr_pool_new(), live: RefCell::new(hashmap_new::<u64, u32>()) };
 }
 
 /// The wrapper on the single-threaded Rc plane, ERASED to `Rc<dyn Snapshot>`
@@ -1507,7 +1740,7 @@ pub fn store_find(st: &mut Arc<MemoryStore>, id: u64) -> Option<Rc<dyn Snapshot>
         return Option::None;
     }
     let hold: Arc<MemoryStore> = st.clone_ref();
-    let snap: MemorySnapshot = MemorySnapshot { desc: d, store: hold, pool: ctr_pool_new() };
+    let snap: MemorySnapshot = MemorySnapshot { desc: d, store: hold, pool: ctr_pool_new(), live: RefCell::new(hashmap_new::<u64, u32>()) };
     return Option::Some(rc_new::<MemorySnapshot>(snap) as Rc<dyn Snapshot>);
 }
 
@@ -1529,7 +1762,7 @@ pub fn store_fork_branch(st: &mut Arc<MemoryStore>, name: &str) -> Option<Rc<dyn
     if g.branch_index(name).is_none() { return Option::None; }
     let tip: u64 = g.branch_tip(name);
     let d: *mut SnapDesc = g.fork_desc(tip, name);
-    let snap: MemorySnapshot = MemorySnapshot { desc: d, store: hold, pool: ctr_pool_new() };
+    let snap: MemorySnapshot = MemorySnapshot { desc: d, store: hold, pool: ctr_pool_new(), live: RefCell::new(hashmap_new::<u64, u32>()) };
     return Option::Some(rc_new::<MemorySnapshot>(snap) as Rc<dyn Snapshot>);
 }
 
@@ -1545,7 +1778,7 @@ pub fn store_fork_from(st: &mut Arc<MemoryStore>, parent_id: u64) -> Option<Rc<d
     if unsafe { (*pd).status } != SNAP_COMMITTED { return Option::None; }
     let br: &str = unsafe { (*pd).branch.as_str() };
     let d: *mut SnapDesc = g.fork_desc(parent_id, br);
-    let snap: MemorySnapshot = MemorySnapshot { desc: d, store: hold, pool: ctr_pool_new() };
+    let snap: MemorySnapshot = MemorySnapshot { desc: d, store: hold, pool: ctr_pool_new(), live: RefCell::new(hashmap_new::<u64, u32>()) };
     return Option::Some(rc_new::<MemorySnapshot>(snap) as Rc<dyn Snapshot>);
 }
 
@@ -1606,7 +1839,7 @@ pub fn store_drop(st: &mut Arc<MemoryStore>, id: u64) {
 /// All branch names (Memoria `branch_names`).
 pub fn store_branches(st: &Arc<MemoryStore>) -> Vec<String> {
     let g: &MemoryStore = &**st;
-    let mut out: Vec<String> = vec_new::<String>();
+    let mut out: Vec<String> = Vec::<String>::new();
     let n: usize = g.branches.len();
     let mut i: usize = 0;
     while i < n {
@@ -1625,7 +1858,7 @@ pub fn store_branch_head(st: &Arc<MemoryStore>, name: &str) -> u64 {
 /// Every branch's tip id (Memoria `branch_heads`).
 pub fn store_branch_heads(st: &Arc<MemoryStore>) -> Vec<u64> {
     let g: &MemoryStore = &**st;
-    let mut out: Vec<u64> = vec_new::<u64>();
+    let mut out: Vec<u64> = Vec::<u64>::new();
     let n: usize = g.branches.len();
     let mut i: usize = 0;
     while i < n { out.push(g.branches.borrow(i).tip); i = i + 1; }
@@ -1662,7 +1895,7 @@ fn desc_has_parent(d: *mut SnapDesc, id: u64) -> bool {
 /// unknown id.
 pub fn store_parents(st: &Arc<MemoryStore>, id: u64) -> Vec<u64> {
     let g: &MemoryStore = &**st;
-    let mut out: Vec<u64> = vec_new::<u64>();
+    let mut out: Vec<u64> = Vec::<u64>::new();
     let d: *mut SnapDesc = g.desc_of(id);
     if d == (0 as *mut SnapDesc) { return out; }
     unsafe {
@@ -1724,7 +1957,7 @@ pub fn store_label(st: &Arc<MemoryStore>, id: u64) -> String {
 /// (`git log --first-parent`).
 pub fn store_log(st: &Arc<MemoryStore>, from: u64) -> Vec<u64> {
     let g: &MemoryStore = &**st;
-    let mut out: Vec<u64> = vec_new::<u64>();
+    let mut out: Vec<u64> = Vec::<u64>::new();
     let mut cur: u64 = from;
     while cur != 0u64 {
         let d: *mut SnapDesc = g.desc_of(cur);
@@ -1738,7 +1971,7 @@ pub fn store_log(st: &Arc<MemoryStore>, from: u64) -> Vec<u64> {
 /// The committed snapshots with no parent — every root of the history.
 pub fn store_roots(st: &Arc<MemoryStore>) -> Vec<u64> {
     let g: &MemoryStore = &**st;
-    let mut out: Vec<u64> = vec_new::<u64>();
+    let mut out: Vec<u64> = Vec::<u64>::new();
     let n: usize = g.snaps.len();
     let mut i: usize = 0;
     while i < n {
@@ -1755,7 +1988,7 @@ pub fn store_roots(st: &Arc<MemoryStore>) -> Vec<u64> {
 /// with `id` among its parents (a merge commit is a child of each).
 pub fn store_children_of(st: &Arc<MemoryStore>, id: u64) -> Vec<u64> {
     let g: &MemoryStore = &**st;
-    let mut out: Vec<u64> = vec_new::<u64>();
+    let mut out: Vec<u64> = Vec::<u64>::new();
     let n: usize = g.snaps.len();
     let mut i: usize = 0;
     while i < n {
@@ -1787,7 +2020,7 @@ pub fn store_root_id(st: &Arc<MemoryStore>) -> u64 {
 /// a branch ref (a dangling head after a concurrent commit).
 pub fn store_heads(st: &Arc<MemoryStore>) -> Vec<u64> {
     let g: &MemoryStore = &**st;
-    let mut out: Vec<u64> = vec_new::<u64>();
+    let mut out: Vec<u64> = Vec::<u64>::new();
     let n: usize = g.snaps.len();
     let mut i: usize = 0;
     while i < n {
@@ -1815,7 +2048,7 @@ pub fn store_heads(st: &Arc<MemoryStore>) -> Vec<u64> {
 /// returned oldest→newest. Empty if `start` is not an ancestor of `stop`.
 pub fn store_linear_history(st: &Arc<MemoryStore>, start_id: u64, stop_id: u64) -> Vec<u64> {
     let g: &MemoryStore = &**st;
-    let mut rev: Vec<u64> = vec_new::<u64>();
+    let mut rev: Vec<u64> = Vec::<u64>::new();
     let mut cur: u64 = stop_id;
     let mut reached: bool = false;
     loop {
@@ -1826,7 +2059,7 @@ pub fn store_linear_history(st: &Arc<MemoryStore>, start_id: u64, stop_id: u64) 
         if cur == start_id { reached = true; break; }
         cur = unsafe { (*d).parent };
     }
-    let mut out: Vec<u64> = vec_new::<u64>();
+    let mut out: Vec<u64> = Vec::<u64>::new();
     if !reached { return out; }              // start not on stop's ancestry
     let mut k: usize = rev.len();
     while k > 0 { k = k - 1; out.push(rev.get(k)); }
@@ -1850,7 +2083,7 @@ pub fn store_active_snapshots(st: &Arc<MemoryStore>) -> i64 {
     let mut i: usize = 0;
     while i < n {
         let d: *mut SnapDesc = g.snaps.get(i) as *mut SnapDesc;
-        if unsafe { (*d).status } == SNAP_ACTIVE { c = c + 1i64; }
+        if status_live(unsafe { (*d).status }) { c = c + 1i64; }
         i = i + 1;
     }
     return c;
@@ -1954,7 +2187,7 @@ pub fn store_is_cold(st: &Arc<MemoryStore>, id: u64) -> bool {
 /// The cold table as (cell, count) pairs, flattened (empty for a heap store).
 pub fn store_cold_table(st: &Arc<MemoryStore>) -> Vec<u64> {
     let sp: *mut DevSpace = (**st).space;
-    let mut out: Vec<u64> = vec_new::<u64>();
+    let mut out: Vec<u64> = Vec::<u64>::new();
     if sp == (0 as *mut DevSpace) { return out; }
     unsafe {
         for c in (*sp).cold.keys() {
@@ -1972,7 +2205,7 @@ pub fn store_log_frees(st: &mut Arc<MemoryStore>, on: bool) -> Vec<u64> {
     assert(sp != (0 as *mut DevSpace), "store_log_frees: a heap store has no device");
     unsafe {
         (*sp).flog = on;
-        return replace_ref(&mut (*sp).freed, vec_new::<u64>());
+        return replace_ref(&mut (*sp).freed, Vec::<u64>::new());
     }
 }
 
@@ -1988,7 +2221,7 @@ pub fn store_verify_counters(st: &mut Arc<MemoryStore>) -> bool {
     unsafe {
         let bs: MemBlocks = g.blocks();
         let mut seen: HashSet<u64> = hashset_new::<u64>();
-        let mut order: Vec<u64> = vec_new::<u64>();
+        let mut order: Vec<u64> = Vec::<u64>::new();
         let mut rc: HashMap<u64, u32> = hashmap_new::<u64, u32>();
         let mut cc: HashMap<u64, u32> = hashmap_new::<u64, u32>();
         let mut k: usize = 0;
@@ -2134,7 +2367,7 @@ unsafe fn ser_walk(bs: &MemBlocks, a: u64, ids: *mut HashMap<u64, u64>, order: &
 unsafe fn ser_map_refs(bs: &MemBlocks, img: *mut u8, ids: *mut HashMap<u64, u64>, to_id: bool,
                        addrs: &Vec<u64>) {
     let slots: Vec<u32> = {
-        let mut s: Vec<u32> = vec_new::<u32>();
+        let mut s: Vec<u32> = Vec::<u32>::new();
         let cs: u32 = node_child_slot(img);
         if cs != NODE_NO_CHILDREN { s.push(cs); }
         let vr: u32 = node_value_ref_slot(img);
@@ -2213,7 +2446,7 @@ fn ser_read_desc<R: InStream>(inp: &mut R) -> Option<DescRec> {
     let level: u32 = inp.read_u32();
     let branch: String = match ser_read_str(inp) { Option::Some(x) => { x } Option::None => { return Option::None; } };
     let mcount: u32 = inp.read_u32();
-    let mut merged: Vec<u64> = vec_new::<u64>();
+    let mut merged: Vec<u64> = Vec::<u64>::new();
     let mut j: u32 = 0u32;
     while j < mcount { merged.push(inp.read_u64()); j = j + 1u32; }
     let label: String = match ser_read_str(inp) { Option::Some(x) => { x } Option::None => { return Option::None; } };
@@ -2236,7 +2469,7 @@ fn ser_write_refs<W: OutStream>(out: &mut W, g: &MemoryStore) -> bool {
 // The branch refs (replacing `g`'s) and the id sequence.
 fn ser_read_refs<R: InStream>(inp: &mut R, g: &mut MemoryStore) -> bool {
     let brs: u64 = inp.read_u64();
-    g.branches = vec_new::<BranchRef>();
+    g.branches = Vec::<BranchRef>::new();
     let mut i: u64 = 0u64;
     while i < brs {
         let nm: String = match ser_read_str(inp) { Option::Some(x) => { x } Option::None => { return false; } };
@@ -2256,7 +2489,7 @@ pub fn store_save<W: OutStream>(st: &Arc<MemoryStore>, out: &mut W) -> bool {
         let g: &MemoryStore = &**st;
         let bs: MemBlocks = g.blocks();
         // committed entries, in history order
-        let mut descs: Vec<u64> = vec_new::<u64>();
+        let mut descs: Vec<u64> = Vec::<u64>::new();
         {
             let n: usize = g.snaps.len();
             let mut i: usize = 0;
@@ -2268,7 +2501,7 @@ pub fn store_save<W: OutStream>(st: &Arc<MemoryStore>, out: &mut W) -> bool {
         }
         // pass 1 — dense block ids over the union of every snapshot's graph
         let mut ids: HashMap<u64, u64> = hashmap_new::<u64, u64>();
-        let mut order: Vec<u64> = vec_new::<u64>();
+        let mut order: Vec<u64> = Vec::<u64>::new();
         {
             let mut i: usize = 0;
             while i < descs.len() {
@@ -2285,7 +2518,7 @@ pub fn store_save<W: OutStream>(st: &Arc<MemoryStore>, out: &mut W) -> bool {
         // are never mutated)
         if !out.write_u64(order.len() as u64) { return false; }
         {
-            let empty: Vec<u64> = vec_new::<u64>();
+            let empty: Vec<u64> = Vec::<u64>::new();
             let mut i: usize = 0;
             while i < order.len() {
                 let src: *mut u8 = bs.resolve_at(order.get(i)).ptr();
@@ -2329,7 +2562,7 @@ pub fn store_load<R: InStream>(inp: &mut R) -> Option<Arc<MemoryStore>> {
 
         let mut st: Arc<MemoryStore> = store_new();
         let blocks: u64 = inp.read_u64();
-        let mut addrs: Vec<u64> = vec_new::<u64>();
+        let mut addrs: Vec<u64> = Vec::<u64>::new();
         let bs: MemBlocks = (*st).blocks();   // images carry their own snap stamp
         // pass 1 — materialize every block image (refs still ids), rc zeroed
         {
@@ -2370,7 +2603,7 @@ pub fn store_load<R: InStream>(inp: &mut R) -> Option<Arc<MemoryStore>> {
                 let d: *mut SnapDesc = box_into_raw(box_new(SnapDesc {
                     id: rec.id, parent: rec.parent, merged: rec.merged, label: rec.label, branch: rec.branch,
                     dir_root: root, dir_level: rec.level,
-                    status: rec.status, wrappers: atomic_i32_new(0), born: hashset_new::<u64>(), cold: false,
+                    status: rec.status, wrappers: atomic_i32_new(0), born: hashset_new::<u64>(), cold: false, dc_ok: false, dc_ctr: 0u64, dc_cell: 0u64,
                 }));
                 g.snaps.push(d as u64);
                 i = i + 1u64;
@@ -2440,7 +2673,7 @@ fn dev_read_header(dev: &mut Box<dyn BlockDevice>, k: u64) -> Option<DevHeader> 
 // switch, the born blocks of open write transactions, and the image the
 // switch retires. The image being written is placed already.
 unsafe fn dev_cut_free(g: &mut MemoryStore, sp: *mut DevSpace) -> Vec<u64> {
-    let mut out: Vec<u64> = vec_new::<u64>();
+    let mut out: Vec<u64> = Vec::<u64>::new();
     let mut c: u32 = 0u32;
     while c < (*sp).ncls {
         let fl: *mut Vec<u64> = (*sp).free.at(c as usize);
@@ -2453,7 +2686,7 @@ unsafe fn dev_cut_free(g: &mut MemoryStore, sp: *mut DevSpace) -> Vec<u64> {
     let mut k: usize = 0;
     while k < g.snaps.len() {
         let d: *mut SnapDesc = g.snaps.get(k) as *mut SnapDesc;
-        if (*d).status == SNAP_ACTIVE { for b in (*d).born.iter() { out.push(*b); } }
+        if status_live((*d).status) { for b in (*d).born.iter() { out.push(*b); } }
         k = k + 1;
     }
     if (*sp).image != 0u64 { out.push((*sp).image); }
@@ -2472,7 +2705,7 @@ pub fn store_publish(st: &mut Arc<MemoryStore>) -> bool {
         let bs: MemBlocks = g.blocks();
         let mut img: MemStream = mem_stream_new();
         let _ = img.write_u64(DEV_IMG_MAGIC) && img.write_u32(DEV_IMG_FORMAT);
-        let mut descs: Vec<u64> = vec_new::<u64>();
+        let mut descs: Vec<u64> = Vec::<u64>::new();
         let mut k: usize = 0;
         while k < g.snaps.len() {
             let d: *mut SnapDesc = g.snaps.get(k) as *mut SnapDesc;
@@ -2488,7 +2721,7 @@ pub fn store_publish(st: &mut Arc<MemoryStore>) -> bool {
         }
         if !ser_write_refs(&mut img, g) { return false; }
         // the cold region: its entries, then the cold table (ADR 0040 B5)
-        let mut colds: Vec<u64> = vec_new::<u64>();
+        let mut colds: Vec<u64> = Vec::<u64>::new();
         k = 0;
         while k < descs.len() {
             let d: *mut SnapDesc = descs.get(k) as *mut SnapDesc;
@@ -2506,7 +2739,7 @@ pub fn store_publish(st: &mut Arc<MemoryStore>) -> bool {
         // the image that may reach it; one no longer resident was written
         // when it was evicted. Each lies in an extent free at the last cut, so
         // no published block is overwritten.
-        let mut out: Vec<u64> = vec_new::<u64>();
+        let mut out: Vec<u64> = Vec::<u64>::new();
         for f in (*sp).fresh.iter() { if (*sp).res.contains_key(f) { out.push(*f); } }
         k = 0;
         while k < out.len() {
@@ -2544,7 +2777,7 @@ pub fn store_publish(st: &mut Arc<MemoryStore>) -> bool {
         k = 0;
         while k < g.snaps.len() {
             let d: *mut SnapDesc = g.snaps.get(k) as *mut SnapDesc;
-            if (*d).status == SNAP_ACTIVE { for b in (*d).born.iter() { let _ = (*sp).fresh.insert(*b); } }
+            if status_live((*d).status) { for b in (*d).born.iter() { let _ = (*sp).fresh.insert(*b); } }
             k = k + 1;
         }
         (*sp).image = icell;
@@ -2588,7 +2821,7 @@ pub fn store_open(dev0: Box<dyn BlockDevice>) -> Option<Arc<MemoryStore>> {
             let d: *mut SnapDesc = box_into_raw(box_new(SnapDesc {
                 id: rec.id, parent: rec.parent, merged: rec.merged, label: rec.label, branch: rec.branch,
                 dir_root: bs.resolve_at(rec.root), dir_level: rec.level,
-                status: rec.status, wrappers: atomic_i32_new(0), born: hashset_new::<u64>(), cold: false,
+                status: rec.status, wrappers: atomic_i32_new(0), born: hashset_new::<u64>(), cold: false, dc_ok: false, dc_ctr: 0u64, dc_cell: 0u64,
             }));
             g.snaps.push(d as u64);
             i = i + 1u64;
@@ -2622,7 +2855,7 @@ pub fn store_open(dev0: Box<dyn BlockDevice>) -> Option<Arc<MemoryStore>> {
         // (ADR 0040 D4): each reference a hot block holds, and each hot
         // entry's hold, adds one. No cold block is read but a cold root.
         let mut seen: HashSet<u64> = hashset_new::<u64>();
-        let mut order: Vec<u64> = vec_new::<u64>();
+        let mut order: Vec<u64> = Vec::<u64>::new();
         let mut cnt: HashMap<u64, u32> = hashmap_new::<u64, u32>();
         for c in (*sp).cold.keys() { let _ = cnt.insert(*c, count_of(&(*sp).cold, *c)); }
         let mut k: usize = 0;
@@ -2678,7 +2911,7 @@ impl BlockDevice for DetachedDevice {
 
 // One bit per 256-byte unit of a device of `size` bytes.
 fn dev_units_new(size: u64) -> Vec<u64> {
-    let mut v: Vec<u64> = vec_new::<u64>();
+    let mut v: Vec<u64> = Vec::<u64>::new();
     let n: u64 = (size / 256u64 + 63u64) / 64u64;
     let mut i: u64 = 0u64;
     while i < n { v.push(0u64); i = i + 1u64; }

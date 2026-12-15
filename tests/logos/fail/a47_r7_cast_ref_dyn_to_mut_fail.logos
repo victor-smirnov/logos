@@ -1,0 +1,6 @@
+// ADR 0047 D5: `&dyn Tr as &mut dyn Tr` is rustc E0605; it was admitted.
+package a47_r7_cast_ref_dyn_to_mut_fail;
+trait Tr { fn get(&self) -> i64; }
+struct S { n: i64 }
+impl Tr for S { fn get(&self) -> i64 { return self.n; } }
+fn main() -> i64 { let s = S { n: 1 }; let r: &dyn Tr = &s; let m = r as &mut dyn Tr; return m.get(); }

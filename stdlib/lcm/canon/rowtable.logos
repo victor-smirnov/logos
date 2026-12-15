@@ -21,7 +21,8 @@ package logos.lcm.canon.rowtable;
 use logos.lang.marker;
 use logos.lcm.canon.writcell;
 use logos.lcm.canon.rowindex;   // RowIndex (S12(b))
-use logos.lcm.canon.metaclass;    // InsertError
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.resolution;      // StoreError — put_err
 use logos.mem.bt.map;             // Snapshot
 use logos.mem.bt.memstore;        // MemorySnapshot, CtrInstance
 use logos.mem.bt.ctrmeta;
@@ -85,8 +86,10 @@ pub fn table_meta(ms: &MemorySnapshot, ctr_id: u64) -> Result<TableMetaRef, Tabl
 /// Writes the schema; the container's instance is emptied by the write.
 fn table_meta_write(ms: &MemorySnapshot, ctr_id: u64, t: &TableMetadata) -> Result<(), TableError> {
     let b: Vec<u8> = t.blob()?;
-    ctr_meta_set(ms, ctr_id, ((b.as_ptr() as i64) + 8i64) as *const u8);
-    return Result::Ok(());
+    match ctr_meta_set(ms, ctr_id, ((b.as_ptr() as i64) + 8i64) as *const u8) {
+        Result::Ok(_) => { return Result::Ok(()); }
+        Result::Err(e) => { return Result::Err(put_err(e)); }
+    }
 }
 
 /// A fresh, owned copy of the stored schema, for a change to write back.
@@ -109,11 +112,14 @@ fn row_checked(t: &TableMetadata, v: &WritObjectData) -> Result<(), TableError> 
     return t.check(unsafe { &*(v.as_ptr() as *const WRow) });
 }
 
-fn put_err(e: InsertError) -> TableError {
-    return match e {
-        InsertError::FrameLimit => rterr("the row is over the container's frame limit"),
-        InsertError::KeyType => rterr("the key is outside the container's key type"),
-        InsertError::ValueType => rterr("the row is outside the container's value type"),
+fn put_err(e: StoreError) -> TableError {
+    return match e.kind {
+        StoreErrorKind::FrameLimit => rterr("the row is over the container's frame limit"),
+        StoreErrorKind::KeyType => rterr("the key is outside the container's key type"),
+        StoreErrorKind::ValueType => rterr("the row is outside the container's value type"),
+        StoreErrorKind::ReadOnly => rterr("the table's snapshot is read-only"),
+        StoreErrorKind::RollbackOnly => rterr("the table's snapshot is rollback-only"),
+        StoreErrorKind::KeyOrder => rterr("the table's keys are out of order"),
     };
 }
 
@@ -121,6 +127,35 @@ fn row_of(o: Option<WritObjectData>) -> Option<RowBuf> {
     return match o {
         Option::Some(v) => RowBuf::from_obj(v),
         Option::None => Option::None,
+    };
+}
+
+/// A row read from a table (ADR 0048 R5e): in place in the leaf when the map
+/// keeps it in one, else the assembled copy. The in-place form borrows the
+/// table, so no write can happen while it lives.
+pub enum RowRead<'a> { Ref(RowRef<'a>), Buf(RowBuf) }
+
+impl<'a> RowRead<'a> {
+    /// True when the row is read in the leaf, without a copy.
+    pub fn in_place(self: &Self) -> bool { return match self { RowRead::Ref(_r) => true, RowRead::Buf(_b) => false }; }
+    pub fn span(self: &Self) -> i64 { return match self { RowRead::Ref(r) => r.span(), RowRead::Buf(b) => b.span() }; }
+    pub fn count(self: &Self) -> i64 { return match self { RowRead::Ref(r) => r.count(), RowRead::Buf(b) => b.count() }; }
+    pub fn contains(self: &Self, col: i64) -> bool { return match self { RowRead::Ref(r) => r.contains(col), RowRead::Buf(b) => b.contains(col) }; }
+    /// The value at column `col`; null when absent.
+    pub fn get(self: &Self, col: i64) -> WAny { return match self { RowRead::Ref(r) => r.get(col), RowRead::Buf(b) => b.get(col) }; }
+}
+
+fn read_of<'a, K: Clone, M: WritMap<K>>(m: &'a M, key: K) -> Option<RowRead<'a>> {
+    return match m.wm_cell(key.clone()) {
+        CellAt::Absent => Option::None,
+        CellAt::At(b) => match row_ref_of_cell(b) {
+            Option::Some(r) => Option::Some(RowRead::Ref(r)),
+            Option::None => Option::None,
+        },
+        CellAt::Spans => match row_of(m.wm_get(key)) {
+            Option::Some(b) => Option::Some(RowRead::Buf(b)),
+            Option::None => Option::None,
+        },
     };
 }
 
@@ -171,14 +206,15 @@ fn ixs_admit<K: Clone>(ixs: &Vec<Box<dyn RowIndex<K>>>, t: &TableMetadata, row: 
     return Result::Ok(());
 }
 
-fn ixs_apply<K: Clone>(ixs: &mut Vec<Box<dyn RowIndex<K>>>, t: &TableMetadata, old: &Option<WritObjectData>, now: Option<&WritObjectData>, id: &K) {
+fn ixs_apply<K: Clone>(ixs: &mut Vec<Box<dyn RowIndex<K>>>, t: &TableMetadata, old: &Option<WritObjectData>, now: Option<&WritObjectData>, id: &K) -> Result<(), TableError> {
     let mut i: usize = 0;
     while i < ixs.len() {
         let c: i64 = ixs[i].ix_col();
-        match old { Option::Some(o) => { ixs[i].ix_drop(t.get(wrow(o), c), id.clone()); } Option::None => {} }
-        match now { Option::Some(n) => { ixs[i].ix_add(t.get(wrow(n), c), id.clone()); } Option::None => {} }
+        match old { Option::Some(o) => { ixs[i].ix_drop(t.get(wrow(o), c), id.clone())?; } Option::None => {} }
+        match now { Option::Some(n) => { ixs[i].ix_add(t.get(wrow(n), c), id.clone())?; } Option::None => {} }
         i = i + 1;
     }
+    return Result::Ok(());
 }
 
 /// Re-attaches an index the schema defines, checked against its definition.
@@ -248,7 +284,7 @@ fn ixs_fill<K: Clone, M: WritMap<K>>(m: &M, t: &TableMetadata, ix: &mut Box<dyn 
                 let row: Option<WritObjectData> = m.wm_get(k.clone());
                 match row {
                     Option::Some(o) => {
-                        if ix.ix_admits(t.get(wrow(&o), c), k.clone()) { ix.ix_add(t.get(wrow(&o), c), k); n = n + 1u64; } else { clash = true; }
+                        if ix.ix_admits(t.get(wrow(&o), c), k.clone()) { ix.ix_add(t.get(wrow(&o), c), k)?; n = n + 1u64; } else { clash = true; }
                     }
                     Option::None => { panic("table: a key walked has no row"); }
                 }
@@ -262,7 +298,7 @@ fn ixs_fill<K: Clone, M: WritMap<K>>(m: &M, t: &TableMetadata, ix: &mut Box<dyn 
         match bk {
             Option::Some(k) => {
                 let row: Option<WritObjectData> = m.wm_get(k.clone());
-                match row { Option::Some(o) => { ix.ix_drop(t.get(wrow(&o), c), k); } Option::None => {} }
+                match row { Option::Some(o) => { ix.ix_drop(t.get(wrow(&o), c), k)?; } Option::None => {} }
             }
             Option::None => { n = 1u64; }
         }
@@ -314,20 +350,22 @@ impl<K: Clone, M: WritMap<K>> ClusteredTable<K, M> {
             Result::Ok(_u) => {}
             Result::Err(e) => { return Result::Err(put_err(e)); }
         }
-        ixs_apply(&mut self.ixs, r.get(), &old, Option::Some(row), &key);
+        ixs_apply(&mut self.ixs, r.get(), &old, Option::Some(row), &key)?;
         return Result::Ok(());
     }
     /// The row at `key`, owned; None when absent.
     pub fn get(self: &Self, key: K) -> Option<RowBuf> { return row_of(self.m.wm_get(key)); }
+    /// The row at `key` without a copy where the map allows; None when absent.
+    pub fn get_ref<'a>(self: &'a Self, key: K) -> Option<RowRead<'a>> { return read_of(&self.m, key); }
     pub fn contains(self: &Self, key: K) -> bool { return self.m.wm_has(key); }
     /// False when absent. Panics while a defined index is not attached.
-    pub fn remove(self: &mut Self, key: K) -> bool {
+    pub fn remove(self: &mut Self, key: K) -> Result<bool, TableError> {
         let r: TableMetaRef = self.meta();
         match ixs_ready(&self.ixs, r.get()) { Result::Ok(_u) => {} Result::Err(e) => { panic(e.message.as_str()) } }
         let old: Option<WritObjectData> = if self.ixs.len() > 0 { self.m.wm_get(key.clone()) } else { Option::None };
-        if !self.m.wm_remove(key.clone()) { return false; }
-        ixs_apply(&mut self.ixs, r.get(), &old, Option::None, &key);
-        return true;
+        match self.m.wm_remove(key.clone()) { Result::Ok(hit) => { if !hit { return Result::Ok(false); } } Result::Err(e) => { return Result::Err(put_err(e)); } }
+        ixs_apply(&mut self.ixs, r.get(), &old, Option::None, &key)?;
+        return Result::Ok(true);
     }
     pub fn len(self: &Self) -> u64 { return self.m.wm_len(); }
     /// Defines an index over the table and fills it from the rows present; its
@@ -409,7 +447,7 @@ impl<M: WritMap<u64>> HeapTable<M> {
         }
         table_meta_write(self.ms(), self.m.wm_ctr_id(), &t)?;
         let none: Option<WritObjectData> = Option::None;
-        ixs_apply(&mut self.ixs, &t, &none, Option::Some(row), &oid);
+        ixs_apply(&mut self.ixs, &t, &none, Option::Some(row), &oid)?;
         return Result::Ok(oid);
     }
     /// Replaces the row at an existing `oid`; refuses an OID with no row.
@@ -424,19 +462,21 @@ impl<M: WritMap<u64>> HeapTable<M> {
             Result::Ok(_u) => {}
             Result::Err(e) => { return Result::Err(put_err(e)); }
         }
-        ixs_apply(&mut self.ixs, r.get(), &old, Option::Some(row), &oid);
+        ixs_apply(&mut self.ixs, r.get(), &old, Option::Some(row), &oid)?;
         return Result::Ok(());
     }
     pub fn get(self: &Self, oid: u64) -> Option<RowBuf> { return row_of(self.m.wm_get(oid)); }
+    /// The row at `oid` without a copy where the map allows; None when absent.
+    pub fn get_ref<'a>(self: &'a Self, oid: u64) -> Option<RowRead<'a>> { return read_of(&self.m, oid); }
     pub fn contains(self: &Self, oid: u64) -> bool { return self.m.wm_has(oid); }
     /// False when absent. Panics while a defined index is not attached.
-    pub fn remove(self: &mut Self, oid: u64) -> bool {
+    pub fn remove(self: &mut Self, oid: u64) -> Result<bool, TableError> {
         let r: TableMetaRef = self.meta();
         match ixs_ready(&self.ixs, r.get()) { Result::Ok(_u) => {} Result::Err(e) => { panic(e.message.as_str()) } }
         let old: Option<WritObjectData> = if self.ixs.len() > 0 { self.m.wm_get(oid) } else { Option::None };
-        if !self.m.wm_remove(oid) { return false; }
-        ixs_apply(&mut self.ixs, r.get(), &old, Option::None, &oid);
-        return true;
+        match self.m.wm_remove(oid) { Result::Ok(hit) => { if !hit { return Result::Ok(false); } } Result::Err(e) => { return Result::Err(put_err(e)); } }
+        ixs_apply(&mut self.ixs, r.get(), &old, Option::None, &oid)?;
+        return Result::Ok(true);
     }
     pub fn len(self: &Self) -> u64 { return self.m.wm_len(); }
     pub fn add_index(self: &mut Self, ix: Box<dyn RowIndex<u64>>) -> Result<(), TableError> {
@@ -566,6 +606,13 @@ impl<'a, K: Copy, M: WritMap<K>> TableRow<'a, K, M> {
     /// The row, owned.
     pub fn row(self: &TableRow<'a, K, M>) -> RowBuf {
         return match row_of(self.m.wm_get(self.k)) {
+            Option::Some(r) => r,
+            Option::None => { panic("table row: the key is gone") }
+        };
+    }
+    /// The row without a copy where the map allows (ADR 0048 R5e).
+    pub fn read(self: &TableRow<'a, K, M>) -> RowRead<'a> {
+        return match read_of(self.m, self.k) {
             Option::Some(r) => r,
             Option::None => { panic("table row: the key is gone") }
         };

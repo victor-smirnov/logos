@@ -1,0 +1,15 @@
+// SOUNDNESS QUEUE row unique_borrow_capture_needs_mut_binding (tier 3, `refuses`). A non-`move` closure that
+// reborrows through a captured `x: &mut T` (`let r: &mut i64 = x;`) is "cannot borrow 'x' as mutable, as it is
+// not declared as mutable": the capture is recorded as MutBorrow of `x`, where rustc's capture is a unique
+// immutable borrow (the mutation goes through `*x`, so `x` itself need not be `mut`).
+// rustc 1.98.1 --edition 2024: compiles, exit 3.
+// Found at ADR 0047 R9 beside A07 (not a dyn defect: `&mut i64` too); rowed with reason 3: a capture
+// mode for the unique borrow is a sema + BIR change of its own, unpriced.
+package unique_borrow_capture_needs_mut_binding;
+fn main() -> i32 {
+    let mut a = 1i64;
+    let y: &mut i64 = &mut a;
+    let mut d = || { let r: &mut i64 = y; *r = *r + 1; };
+    d(); d();
+    return a as i32;
+}

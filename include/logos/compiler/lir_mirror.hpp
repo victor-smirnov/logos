@@ -133,25 +133,28 @@ struct LirMirrorTable {
 // mirror nodes; no de-duplication — L-IR has no interning).
 LirMirrorTable lir_mirror_emit(lir::LProgram& prog);
 
+// ADR 0045 R5k: a struct read in place from an archive is copied into the pool
+// before any of the three changes below, and `sv` re-pointed at the copy.
+
 // Append a method (already-emitted FunctionView) to a stored struct's mutable
 // METHODS array IN PLACE — for the sema/mono passes that collect struct methods
 // AFTER the struct is stored. Sound: the ObjectArray header is stable across
 // grow(). Replaces `target->methods.push_back(fn)` once structs are StructViews.
 void lir_mirror_struct_append_method(lir::LProgram& prog,
-                                     lir_view::StructView sv,
+                                     lir_view::StructView& sv,
                                      lir_view::FunctionView m);
 
 // Replace a stored struct's METHODS array with exactly `ms` (SemaCache reset's
 // filter_methods, which keeps only binary-origin methods). Old array → garbage.
 void lir_mirror_struct_set_methods(lir::LProgram& prog,
-                                   lir_view::StructView sv,
+                                   lir_view::StructView& sv,
                                    const std::vector<lir_view::FunctionView>& ms);
 
 // Set/overwrite a stored struct's TYPE_CODE scalar in place. Used by sema when
 // a trait-declared / explicit type_code is applied to a struct AFTER it is
 // stored (sema_decl trait type_code inheritance + explicit_type_codes_ apply).
 void lir_mirror_struct_set_type_code(lir::LProgram& prog,
-                                     lir_view::StructView sv,
+                                     lir_view::StructView& sv,
                                      uint64_t code);
 
 // Run the full emit driver but extend an existing table rather than create a

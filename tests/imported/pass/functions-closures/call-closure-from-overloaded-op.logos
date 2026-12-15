@@ -14,7 +14,7 @@ use logos.mem.collections.vec;
 fn foo() -> isize { return 22isize; }
 
 fn main() -> i32 {
-    let mut x: Vec<fn() -> isize> = vec_new::<fn() -> isize>();
+    let mut x: Vec<fn() -> isize> = Vec::<fn() -> isize>::new();
     x.push(foo);
     let f: fn() -> isize = x.get(0);
     assert_eq!(f(), 22isize);

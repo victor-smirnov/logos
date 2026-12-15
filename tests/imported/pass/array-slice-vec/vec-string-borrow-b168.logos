@@ -7,7 +7,7 @@ package vec_string_borrow_b168;
 use logos.mem.collections.vec;
 use logos.mem.string;
 fn main() -> i32 {
-    let mut v: Vec<String> = vec_new::<String>();
+    let mut v: Vec<String> = Vec::<String>::new();
     v.push(String::from("hello"));
     v.push(String::from("hi"));
     let a: &String = v.borrow(0);

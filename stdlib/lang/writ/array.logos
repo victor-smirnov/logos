@@ -371,12 +371,12 @@ unsafe fn warr_push<T: WArrTag>(a: *mut WArray<T>, alloc: *mut Allocator, v: T) 
         let nbuf: *mut T = allocator_alloc(alloc, newcap * (sizeof::<T>() as i64), align_of::<T>() as i64) as *mut T;
         let obuf: *mut T = a.data;
         let mut i: i64 = 0i64;
-        while i < a.len { *(nbuf.add(i as usize)) = logos.lang.ptr::read(obuf.add(i as usize) as *const T); i = i + 1i64; }   // #463
+        while i < a.len { logos.lang.ptr::write(nbuf.add(i as usize), logos.lang.ptr::read(obuf.add(i as usize) as *const T)); i = i + 1i64; }   // #463
         a.data = nbuf;
         a.cap  = newcap;
     }
     let buf: *mut T = a.data;
-    *(buf.add(a.len as usize)) = v;
+    logos.lang.ptr::write(buf.add(a.len as usize), v);
     a.len = a.len + 1i64;
 }
 

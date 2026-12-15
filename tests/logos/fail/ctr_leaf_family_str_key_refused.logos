@@ -47,7 +47,7 @@ pub type SkWalk = <typeof(Sk1) as CtrLeafFamily>::LeafWalk;
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut c = create_ctr::<typeof(Sk1)>(&snap, 1u64);
+    let mut c = create_ctr::<typeof(Sk1)>(&snap, 1u64).unwrap();
     let mut s: SkWalk = c.leaf_batches();
     return 0i32;
 }

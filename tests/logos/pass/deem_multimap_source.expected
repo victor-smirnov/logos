@@ -1,0 +1,5 @@
+exit: 0
+stdout:
+pairs: 1494 rows
+key 13: 6 values; key 14: 0 values; key 499: 2 values
+key >= 490: 24 rows; key <= 6: 21 rows; 100..=110: 35 rows; key >= 500: 0 rows; key <= 1000: 1494 rows

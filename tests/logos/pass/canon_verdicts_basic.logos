@@ -265,6 +265,9 @@ fn main() -> i32 {
         fact_col(&da, cols, "Map", 0i64, "key", "i64", false);
         fact_col(&da, cols, "Map", 1i64, "val", "str", false);
         root.set("cols", &*cols);
+        let props: &mut WArray<WAny> = da.array(4i64);
+        hir_width_props(&da, props, cols);   // the HIR width words (ADR 0048 R4)
+        root.set("props", &*props);
         let meas: &mut WArray<WAny> = da.array(3i64);
         fact_meas(&da, meas, "Vector", "count", "");
         fact_meas(&da, meas, "Map", "count", "");
@@ -298,6 +301,9 @@ fn main() -> i32 {
         fact_col(&db, cols, "Map", 0i64, "key", "K", true);
         fact_col(&db, cols, "Map", 1i64, "val", "V", true);
         root.set("cols", &*cols);
+        let props: &mut WArray<WAny> = db.array(4i64);
+        hir_width_props(&db, props, cols);   // the HIR width words (ADR 0048 R4)
+        root.set("props", &*props);
         let meas: &mut WArray<WAny> = db.array(1i64);
         fact_meas(&db, meas, "Map", "count", "");
         root.set("measures", &*meas);
@@ -350,6 +356,9 @@ fn main() -> i32 {
         fact_col(&dd, cols, "VecM", 0i64, "a", "i64", false);
         fact_col(&dd, cols, "VecM", 1i64, "b", "i64", false);
         root.set("cols", &*cols);
+        let props: &mut WArray<WAny> = dd.array(4i64);
+        hir_width_props(&dd, props, cols);   // the HIR width words (ADR 0048 R4)
+        root.set("props", &*props);
         let meas: &mut WArray<WAny> = dd.array(3i64);
         fact_meas(&dd, meas, "VecS", "count", "");
         fact_meas(&dd, meas, "VecB", "count", "");

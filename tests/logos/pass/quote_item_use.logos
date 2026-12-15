@@ -18,7 +18,7 @@ fn use_inject_hook(target_offset: u32) -> () {
         struct #id { }
         impl #id {
             pub static fn sum() -> i64 {
-                let mut v: Vec<i64> = vec_new::<i64>();
+                let mut v: Vec<i64> = Vec::<i64>::new();
                 v.push(41i64);
                 v.push(1i64);
                 return v.get(0) + v.get(1);

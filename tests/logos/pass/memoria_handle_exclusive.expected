@@ -1,0 +1,5 @@
+writer held: open and open_read refused
+two readers: 3 and 3 rows, open and remove_ctr refused
+last reader dropped: open writes, size 4
+no handle: removed
+committed: the writer and two more handles, 3 live

@@ -1,0 +1,9 @@
+// ADR 0043 R2: `impl<T: Sp> Name for Box<T>` (T Sized) does not reach `Box<dyn Sp>` (rustc E0599).
+package t;
+use logos.mem.boxed; use logos.std.fmt;
+trait Sp { fn v(&self) -> i64; }
+trait Name { fn name(&self) -> i64; }
+struct A { x: i64 }
+impl Sp for A { fn v(&self) -> i64 { return self.x; } }
+impl<T: Sp> Name for Box<T> { fn name(&self) -> i64 { return (**self).v() + 100; } }
+fn main() { let b: Box<dyn Sp> = Box::new(A { x: 5 }); println!("{}", b.name()); }

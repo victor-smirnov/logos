@@ -323,7 +323,7 @@ pub fn read_dir(path: *const u8) -> Result<ReadDir, i32> {
 /// usable in FS ops. Skips `"."`/`".."`. Directory checks are `stat`-based, so symlinks
 /// to directories are traversed.
 pub fn walk_dir(path: &str) -> Vec<DirEntry> {
-    let mut out: Vec<DirEntry> = vec_new::<DirEntry>();
+    let mut out: Vec<DirEntry> = Vec::<DirEntry>::new();
     walk_dir_into(path, &mut out);
     return out;
 }

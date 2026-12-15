@@ -25,7 +25,7 @@ package test;
 use logos.std.compiler.metaprog;
 
 fn gen() -> QuoteItemBlob {
-    let mut us: Vec<Ident> = vec_new::<Ident>();
+    let mut us: Vec<Ident> = Vec::<Ident>::new();
     us.push(Ident::new("logos.lang.writ.container"));
     us.push(Ident::new("logos.mem.collections.vec"));
     return quote_item! {
@@ -35,7 +35,7 @@ fn gen() -> QuoteItemBlob {
             // (NOT in the prelude — a quote with no imports fails to resolve
             // it), `Vec`/`vec_new` from the second.
             let _w: Writ = writ_new(1024i64);
-            let mut v: Vec<i64> = vec_new::<i64>();
+            let mut v: Vec<i64> = Vec::<i64>::new();
             v.push(41i64);
             return v.get(0) + 1i64;
         }

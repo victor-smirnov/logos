@@ -1,0 +1,8 @@
+// ADR 0043 R4 (D7): `dyn Sp: Sp` is the pointee's fact. `&r` against `t: &T` with T: Sp binds T = `&dyn Sp`,
+// which has no impl of Sp (rustc 1.98.1: E0277 "the trait bound `&dyn Sp: Sp` is not satisfied").
+package t;
+trait Sp { fn v(&self) -> i64; }
+struct A { x: i64 }
+impl Sp for A { fn v(&self) -> i64 { return self.x; } }
+fn use_it<T: Sp>(t: &T) -> i64 { return t.v(); }
+fn main() -> i32 { let q = A { x: 3 }; let r: &dyn Sp = &q; return use_it(&r) as i32; }

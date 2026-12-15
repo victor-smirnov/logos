@@ -1,0 +1,19 @@
+// ADR 0047 R2 (D7): `*h` over `Rc<dyn Tr>` / `Arc<dyn Tr>` / `&dyn Tr` is the unsized
+// place; it may be borrowed and called through, never moved.
+package t;
+use logos.mem.boxed; use logos.std.fmt; use logos.lang.rc; use logos.mem.sync;
+trait Tr { fn get(&self) -> i64; fn bump(&mut self); }
+struct S { n: i64 }
+impl Drop for S { fn drop(&mut self) { println!("drop S{}", self.n); } }
+impl Tr for S { fn get(&self) -> i64 { return self.n; } fn bump(&mut self) { self.n = self.n + 1; } }
+fn show(t: &dyn Tr) -> i64 { return t.get(); }
+fn main() {
+    let r: Rc<dyn Tr> = Rc::new(S { n: 1 });
+    let a: Arc<dyn Tr> = Arc::new(S { n: 2 });
+    let s = S { n: 3 };
+    let x: &dyn Tr = &s;
+    let rr: &dyn Tr = &*r;
+    println!("{} {} {}", (*r).get(), show(&*r), rr.get());
+    println!("{} {}", (*a).get(), show(&*a));
+    println!("{} {}", (*x).get(), show(&*x));
+}

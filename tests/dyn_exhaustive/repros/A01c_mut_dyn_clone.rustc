@@ -1,0 +1,1 @@
+refuses error[E0599]: no method named `clone` found for mutable reference `&mut dyn Tr` in the current scope

@@ -38,8 +38,7 @@ fn main() -> i32 {
     let err_r: Result<i32, i32> = Result::<i32, i32>::Err(99);
     let r = check(fmt_debug_to_string::<Result<i32, i32>>(&err_r), "Err(99)", 44); if r != 0 { return r; }
 
-    // Unit `()` Display + Debug.
-    let r = check(fmt_display_to_string::<()>(&()), "()", 45); if r != 0 { return r; }
+    // Unit `()`: Debug only, as Rust (no Display — fail/unit_display_fail).
     let r = check(fmt_debug_to_string::<()>(&()),   "()", 46); if r != 0 { return r; }
 
     // Vec Debug.

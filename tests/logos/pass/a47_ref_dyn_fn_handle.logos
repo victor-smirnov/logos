@@ -1,0 +1,42 @@
+// ADR 0047 R6b: the borrowed `dyn Fn*` handle. A `&dyn Fn` copies its pair (R17), owns nothing at drop (R17),
+// clones as `&T` (R19), binds `F` of `&F` (H01); `&(dyn Fn + Sync)` is the borrowed object; `Option<&mut dyn FnMut>` matches.
+package t;
+use logos.std.fmt; use logos.mem.collections.vec; use logos.lang.mem; use logos.lang.option;
+struct S { n: i64 }
+impl S { fn k(&self) -> i64 { return self.n; } }
+impl Drop for S { fn drop(&mut self) { println!("drop S{}", self.n); } }
+struct W<'a> { h: &'a (dyn Fn(i64) -> i64 + Sync) }
+fn pass(h: &(dyn Fn(i64) -> i64 + Send)) -> &(dyn Fn(i64) -> i64 + Send) { return h; }
+fn gr<F: Fn(i64) -> i64 + ?Sized>(f: &F) -> i64 { return f(5); }
+fn gm<F: FnMut(i64) -> i64 + ?Sized>(f: &mut F) -> i64 { return f(6); }
+fn main() {
+    let s1 = S { n: 1 };
+    let s2 = S { n: 2 };
+    let c1 = move |x: i64| -> i64 { return x + s1.k(); };
+    let c2 = move |x: i64| -> i64 { return x + s2.k(); };
+    let mut h: &dyn Fn(i64) -> i64 = &c1;
+    let old = h;
+    h = &c2;
+    println!("copy {} {}", old(10), h(10));
+    let prev = replace(&mut h, &c1);
+    println!("replace {} {}", prev(10), h(10));
+    drop(h);
+    let v: Vec<&dyn Fn(i64) -> i64> = vec![h, old, &c2];
+    println!("vec {}", v[2](1));
+    let hs: &(dyn Fn(i64) -> i64 + Sync) = &c1;
+    let hc = hs.clone();
+    let w = W { h: hc };
+    println!("clone {} {}", hc(1), (w.h)(2));
+    println!("infer {} {}", gr(h), gr(&*h));
+    println!("pass {}", pass(&c2)(3));
+    let mut n = 0i64;
+    let mut cm = |x: i64| -> i64 { n = n + x; return n; };
+    let hm: &mut dyn FnMut(i64) -> i64 = &mut cm;
+    println!("infer mut {}", gm(hm));
+    let mut cm2 = |x: i64| -> i64 { return x * 2; };
+    let mut o: Option<&mut (dyn FnMut(i64) -> i64 + Send)> = Some(&mut cm2);
+    if let Some(p) = &mut o { println!("opt {} {}", p(4), gm(&mut **p)); } else { println!("opt miss"); }
+    let ro: Option<&dyn Fn(i64) -> i64> = Some(&c2);
+    if let Some(q) = ro { println!("opt ref {}", gr(&*q)); }
+    println!("end");
+}

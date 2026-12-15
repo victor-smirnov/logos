@@ -99,8 +99,8 @@ fn pair_has(p: &Vec<(i64, i64)>, a: i64, b: i64) -> bool {
 // odd  = { (a,b) : some walk a→b of ODD length } (the even walks are the `v`
 // side of the same alternation).
 fn parity_odd(es: &[E]) -> Vec<(i64, i64)> {
-    let mut o: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
-    let mut v: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
+    let mut o: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
+    let mut v: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
     let mut i: usize = 0;
     while i < es.len() { pair_uniq(&mut o, es[i].a, es[i].b); i = i + 1; }
     let mut grew: bool = true;
@@ -148,8 +148,8 @@ fn same_set(x: &Vec<(i64, i64)>, y: &Vec<(i64, i64)>) -> bool {
 }
 
 fn groups_of(cl: &Vec<(i64, i64)>) -> Vec<(i64, i64)> {
-    let mut ks: Vec<i64> = vec_new::<i64>();
-    let mut cs: Vec<i64> = vec_new::<i64>();
+    let mut ks: Vec<i64> = Vec::<i64>::new();
+    let mut cs: Vec<i64> = Vec::<i64>::new();
     let mut i: usize = 0;
     while i < cl.len() {
         let p: (i64, i64) = cl.get(i);
@@ -160,7 +160,7 @@ fn groups_of(cl: &Vec<(i64, i64)>) -> Vec<(i64, i64)> {
         else { let f: usize = f.unwrap(); cs.set(f, cs.get(f) + 1i64); }
         i = i + 1;
     }
-    let mut o: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
+    let mut o: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
     let mut k: usize = 0;
     while k < ks.len() { o.push((ks.get(k), cs.get(k))); k = k + 1; }
     return o;
@@ -179,7 +179,7 @@ fn edge_has(v: &[E], a: i64, b: i64) -> bool {
 }
 
 fn survivors(all: &[E], de: &[E]) -> Vec<E> {
-    let mut out: Vec<E> = vec_new::<E>();
+    let mut out: Vec<E> = Vec::<E>::new();
     let mut i: usize = 0;
     while i < all.len() {
         let e: E = all[i];
@@ -226,7 +226,7 @@ fn tick(c: &mut OddqCircuit, de: &[E], w: i64) -> i32 {
 // The answer against the oracle. Codes 1..2.
 fn check(c: &OddqCircuit, cur: &[E]) -> i32 {
     let wo: Vec<(i64, i64)> = parity_odd(cur);
-    let mut snap: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
+    let mut snap: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
     if !snap_set(c.snapshot(), &mut snap) { return 1i32; }
     let want: Vec<(i64, i64)> = groups_of(&wo);
     if !same_set(&snap, &want) { return 2i32; }
@@ -257,30 +257,30 @@ fn ret(c: &mut OddqCircuit, cur: &mut Vec<E>, de: &[E]) -> i32 {
 fn main() -> i32 {
     // ══ A: A 3-CYCLE.
     let mut h: OddqCircuit = OddqCircuit::new();
-    let mut c: Vec<E> = vec_new::<E>();
-    let mut d: Vec<E> = vec_new::<E>();
+    let mut c: Vec<E> = Vec::<E>::new();
+    let mut d: Vec<E> = Vec::<E>::new();
     d.push(ed(1i64, 2i64)); d.push(ed(2i64, 3i64)); d.push(ed(3i64, 1i64));
     let r: i32 = ins(&mut h, &mut c, d.as_slice());
     if r != 0i32 { return 20i32 + r; }
 
     // Retract the closing edge: the cycle opens and BOTH members shrink.
-    let mut r1: Vec<E> = vec_new::<E>();
+    let mut r1: Vec<E> = Vec::<E>::new();
     r1.push(ed(3i64, 1i64));
     let v1: i32 = ret(&mut h, &mut c, r1.as_slice());
     if v1 != 0i32 { return 40i32 + v1; }
 
     // ⚠ AND NOW INSERT AGAIN — across ticks.
-    let mut d2: Vec<E> = vec_new::<E>();
+    let mut d2: Vec<E> = Vec::<E>::new();
     d2.push(ed(3i64, 4i64));
     let v2: i32 = ins(&mut h, &mut c, d2.as_slice());
     if v2 != 0i32 { return 60i32 + v2; }
 
     // ══ B: RE-CLOSE THE CYCLE, then retract a MID edge (the whole SCC moves).
-    let mut d3: Vec<E> = vec_new::<E>();
+    let mut d3: Vec<E> = Vec::<E>::new();
     d3.push(ed(4i64, 1i64));
     let v3: i32 = ins(&mut h, &mut c, d3.as_slice());
     if v3 != 0i32 { return 80i32 + v3; }
-    let mut r2: Vec<E> = vec_new::<E>();
+    let mut r2: Vec<E> = Vec::<E>::new();
     r2.push(ed(2i64, 3i64));
     let v4: i32 = ret(&mut h, &mut c, r2.as_slice());
     if v4 != 0i32 { return 100i32 + v4; }
@@ -288,18 +288,18 @@ fn main() -> i32 {
     // ══ C: A SECOND CIRCUIT — a 2-cycle, where `even` contains reflexive pairs
     // the transitive closure fixture cannot produce.
     let mut h2: OddqCircuit = OddqCircuit::new();
-    let mut c2: Vec<E> = vec_new::<E>();
-    let mut e2: Vec<E> = vec_new::<E>();
+    let mut c2: Vec<E> = Vec::<E>::new();
+    let mut e2: Vec<E> = Vec::<E>::new();
     e2.push(ed(1i64, 2i64)); e2.push(ed(2i64, 1i64)); e2.push(ed(2i64, 5i64));
     let v5: i32 = ins(&mut h2, &mut c2, e2.as_slice());
     if v5 != 0i32 { return 120i32 + v5; }
-    let mut r3: Vec<E> = vec_new::<E>();
+    let mut r3: Vec<E> = Vec::<E>::new();
     r3.push(ed(2i64, 1i64));
     let v6: i32 = ret(&mut h2, &mut c2, r3.as_slice());
     if v6 != 0i32 { return 140i32 + v6; }
 
     // ══ D: TOTAL WIPE of the second circuit, the answer must empty.
-    let mut r4: Vec<E> = vec_new::<E>();
+    let mut r4: Vec<E> = Vec::<E>::new();
     r4.push(ed(1i64, 2i64)); r4.push(ed(2i64, 5i64));
     let v7: i32 = ret(&mut h2, &mut c2, r4.as_slice());
     if v7 != 0i32 { return 160i32 + v7; }
@@ -308,12 +308,12 @@ fn main() -> i32 {
     // ══ E: A DERIVED PAIR IS NOT AN INPUT over a MUTUALLY RECURSIVE SCC — a
     // pair DERIVED in `odd` (1→2→3→4 gives odd(1,4)) but never an INPUT.
     let mut h3: OddqCircuit = OddqCircuit::new();
-    let mut c3: Vec<E> = vec_new::<E>();
-    let mut e3: Vec<E> = vec_new::<E>();
+    let mut c3: Vec<E> = Vec::<E>::new();
+    let mut e3: Vec<E> = Vec::<E>::new();
     e3.push(ed(1i64, 2i64)); e3.push(ed(2i64, 3i64)); e3.push(ed(3i64, 4i64));
     let v8: i32 = ins(&mut h3, &mut c3, e3.as_slice());
     if v8 != 0i32 { return 180i32 + v8; }
-    let mut bad: Vec<E> = vec_new::<E>();
+    let mut bad: Vec<E> = Vec::<E>::new();
     bad.push(ed(1i64, 4i64));
     let tb: i32 = tick(&mut h3, bad.as_slice(), 0i64 - 1i64);
     if tb == 0i32 { return 200i32; }
@@ -327,13 +327,13 @@ fn main() -> i32 {
     //   even before = {14}           after = {14}, now only over 1→3→4
     // `even(1,4)` keeps an independent support and must stay; `odd(2,4)` goes.
     let mut h4: OddqCircuit = OddqCircuit::new();
-    let mut c4: Vec<E> = vec_new::<E>();
-    let mut e4: Vec<E> = vec_new::<E>();
+    let mut c4: Vec<E> = Vec::<E>::new();
+    let mut e4: Vec<E> = Vec::<E>::new();
     e4.push(ed(1i64, 2i64)); e4.push(ed(1i64, 3i64));
     e4.push(ed(2i64, 4i64)); e4.push(ed(3i64, 4i64));
     let va: i32 = ins(&mut h4, &mut c4, e4.as_slice());
     if va != 0i32 { return 210i32 + va; }
-    let mut r5: Vec<E> = vec_new::<E>();
+    let mut r5: Vec<E> = Vec::<E>::new();
     r5.push(ed(2i64, 4i64));
     let vb: i32 = ret(&mut h4, &mut c4, r5.as_slice());
     if vb != 0i32 { return 230i32 + vb; }

@@ -102,7 +102,7 @@ impl BatchStream for EdgeStream {
 impl RowMajor for EdgeStream {}
 
 fn five_rows() -> Vec<(i64, i64)> {
-    let mut v: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
+    let mut v: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
     v.push((1i64, 20i64));
     v.push((1i64, 30i64));
     v.push((2i64, 40i64));

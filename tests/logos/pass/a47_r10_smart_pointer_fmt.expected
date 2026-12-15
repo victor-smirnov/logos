@@ -1,0 +1,6 @@
+exit: 0
+stdout:
+5 "s" P3 p4 P4 t "t"
+6 7
+p8 p9|P9 p4|P4
+[P3, P10] 3

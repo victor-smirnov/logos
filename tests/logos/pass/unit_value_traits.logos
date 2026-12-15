@@ -1,0 +1,47 @@
+// `()` implements Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Default
+// and Debug, as in Rust; the default methods of Ord (max/min/clamp, `self:
+// Self` by value) resolve `Self = ()`. `S<V: Copy>` used at `V = ()` is the
+// BTreeSet-as-map-at-V=() shape.
+package unit_value_traits;
+use logos.std.io;
+use logos.std.fmt;
+use logos.mem.collections.vec;
+use logos.lang.cmp;
+use logos.lang.clone;
+use logos.lang.default;
+use logos.lang.hash;
+pub struct S<V> { v: Vec<V> }
+impl<V: Copy> S<V> { fn put(self: &mut S<V>, val: V) { self.v.push(val); } }
+trait Tag { fn tag(&self) -> i32; fn twice(self: Self) -> i32 where Self: Sized { return 2i32; } fn thrice(self: Self) -> i32 where Self: Sized { return 3i32; } }
+impl Tag for () { fn tag(&self) -> i32 { return 5i32; } }
+fn need_copy<T: Copy>(x: T) -> T { let y = x; return y; }
+fn need_clone<T: Clone>(x: &T) -> T { return x.clone(); }
+fn need_eq<T: Eq>(a: &T, b: &T) -> bool { return a == b; }
+fn need_ord<T: Ord>(a: &T, b: &T) -> Ordering { return a.cmp(b); }
+fn need_pord<T: PartialOrd>(a: &T, b: &T) -> bool { return a <= b; }
+fn need_default<T: Default>() -> T { return T::default(); }
+fn need_hash<T: Hash>(_x: &T) -> i32 { return 1i32; }
+fn main() -> i32 {
+    let u: () = need_copy(());
+    let c: () = need_clone(&u);
+    let d: () = need_default::<()>();
+    let mut code = 0i32;
+    if need_eq(&u, &c) { code = code + 1i32; }
+    match need_ord(&c, &d) { Ordering::Equal => { code = code + 10i32; } _ => {} }
+    if need_pord(&u, &d) { code = code + 100i32; }
+    code = code + need_hash(&u) * 1000i32;
+    if () == () { code = code + 10000i32; }
+    let mut ops = 0i32;
+    if () != () { ops = ops + 1i32; }
+    if () < () { ops = ops + 2i32; }
+    if () <= () { ops = ops + 4i32; }
+    if () > () { ops = ops + 8i32; }
+    if () >= () { ops = ops + 16i32; }
+    let m: () = ().max(()).min(()).clamp((), ());
+    let mut s: S<()> = S { v: Vec::new() };
+    s.put(());
+    s.put(m);
+    let dt: &dyn Tag = &();
+    println!("{:?} {} {} {} {} {}", d, code, ops, s.v.len(), dt.tag() + ().tag(), ().twice() * 10i32 + ().thrice());
+    return 3i32;
+}

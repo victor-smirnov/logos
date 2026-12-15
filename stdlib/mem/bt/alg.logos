@@ -9,6 +9,7 @@ package logos.mem.bt.alg;
 use logos.mem.pkd.pdtbuf;        // PdtVals — the VLE span carrier (reused)
 use logos.mem.pkd.ssrle;         // SsrleRun — the structure-stream run form
 use logos.mem.collections.vec;
+use logos.mem.string;            // String — the schema's compact spelling
 
 // ── NodeSchema — the node's physical stream composition ─────────────────────
 //
@@ -52,7 +53,7 @@ pub struct NodeSchema {
 }
 
 pub fn node_schema_new() -> NodeSchema {
-    return NodeSchema { streams: vec_new::<StreamDescr>() };
+    return NodeSchema { streams: Vec::<StreamDescr>::new() };
 }
 
 pub fn sd_fse(width: u32, ordered: bool) -> StreamDescr {
@@ -66,6 +67,37 @@ pub fn sd_ssrle(alphabet: u32) -> StreamDescr {
 }
 pub fn sd_child() -> StreamDescr {
     return StreamDescr { kind: SK_CHILD, width: 8u32, alphabet: 0u32, ordered: false };
+}
+
+fn push_dec(out: &mut String, v: u32) {
+    if v >= 10u32 { push_dec(out, v / 10u32); }
+    out.push_u8(48u8 + ((v % 10u32) as u8));
+}
+
+/// The compact spelling of a schema, as Canon's LIR prints its kernel schema
+/// (ADR 0048 R3): `fse<width>[o]`, `vle`, `ssrle<alphabet>`, `child`, in slot
+/// order, comma-separated.
+pub fn node_schema_spec(s: &NodeSchema) -> String {
+    let mut out: String = String::new();
+    let mut i: usize = 0usize;
+    while i < s.streams.len() {
+        let d: &StreamDescr = s.streams.borrow(i);
+        if i > 0usize { out.push_str(","); }
+        if d.kind == SK_FSE {
+            out.push_str("fse");
+            push_dec(&mut out, d.width);
+            if d.ordered { out.push_str("o"); }
+        } else if d.kind == SK_VLE {
+            out.push_str("vle");
+        } else if d.kind == SK_SSRLE {
+            out.push_str("ssrle");
+            push_dec(&mut out, d.alphabet);
+        } else {
+            out.push_str("child");
+        }
+        i = i + 1usize;
+    }
+    return out;
 }
 
 // ── Datum carriers (ADR 0023 §Objects — three, split by execution path) ─────
@@ -85,9 +117,9 @@ pub struct DatumCol {
 
 pub fn datum_col_new() -> DatumCol {
     return DatumCol {
-        cells: vec_new::<u64>(),
+        cells: Vec::<u64>::new(),
         spans: pdt_vals_new(),
-        runs: vec_new::<SsrleRun>(),
+        runs: Vec::<SsrleRun>::new(),
     };
 }
 
@@ -99,7 +131,7 @@ pub struct LeafBatchDatum {
 }
 
 pub fn leaf_batch_datum_new() -> LeafBatchDatum {
-    return LeafBatchDatum { cols: vec_new::<DatumCol>() };
+    return LeafBatchDatum { cols: Vec::<DatumCol>::new() };
 }
 
 /// The BRANCH row form — ONE carrier for branch batch AND individual ops:
@@ -199,5 +231,5 @@ pub struct NodeBatch {
 }
 
 pub fn node_batch_new() -> NodeBatch {
-    return NodeBatch { ops: vec_new::<NodeOp>() };
+    return NodeBatch { ops: Vec::<NodeOp>::new() };
 }

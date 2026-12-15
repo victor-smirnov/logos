@@ -1,0 +1,9 @@
+// `<(bool, i64)>::name()` where only `(i64, bool)` implements Named: no item
+// of that name exists for the qualified self type.
+// CORRECT (rustc 1.98.1): error[E0599] no associated function or constant named `name`.
+package qualified_self_no_item_fail;
+use logos.std.fmt;
+
+trait Named { fn name() -> i64; }
+impl Named for (i64, bool) { fn name() -> i64 { return 2; } }
+fn main() { let n: i64 = <(bool, i64)>::name(); println!("{}", n); }

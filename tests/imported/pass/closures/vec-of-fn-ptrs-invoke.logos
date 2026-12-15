@@ -4,7 +4,7 @@
 package vec_of_fn_ptrs_invoke;
 use logos.mem.collections.vec;
 fn main() -> i32 {
-    let mut fns: Vec<fn(i64) -> i64> = vec_new::<fn(i64) -> i64>();
+    let mut fns: Vec<fn(i64) -> i64> = Vec::<fn(i64) -> i64>::new();
     fns.push(|x: i64| x + 1i64);
     fns.push(|x: i64| x * 3i64);
     let mut acc: i64 = 2i64;

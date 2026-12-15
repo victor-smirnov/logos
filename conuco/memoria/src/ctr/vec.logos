@@ -103,9 +103,9 @@ impl<T: Copy + Fst + StableLayout> VecCtr<T> {
                 return false;
             }
             let mut cell: u64 = 0u64;
-            *((&mut cell) as *mut u64 as *mut T) = v;
+            logos.lang.ptr::write((&mut cell) as *mut u64 as *mut T, v);
             let mut b2: PdtBuf = self.vb();
-            let mut row: Vec<u64> = vec_new::<u64>();
+            let mut row: Vec<u64> = Vec::<u64>::new();
             row.push(cell);
             b2.commit_insert(&us, &row);
             return true;
@@ -141,7 +141,7 @@ impl<T: Copy + Fst + StableLayout> VecCtr<T> {
                     Result::Ok(u) => u,
                     Result::Err(_e) => { assert(false, "VecCtr::grow: copy prepare"); return; }
                 };
-                let mut cells: Vec<u64> = vec_new::<u64>();
+                let mut cells: Vec<u64> = Vec::<u64>::new();
                 let mut i: u64 = 0u64;
                 while i < n {
                     cells.push(ob.get(0u32, i));

@@ -76,7 +76,7 @@ pub deem q(ss: &[S]) {
 }
 
 fn rows() -> Vec<S> {
-    let mut v: Vec<S> = vec_new::<S>();
+    let mut v: Vec<S> = Vec::<S>::new();
     v.push(S { g: 0i64, v:  5i64 });
     v.push(S { g: 1i64, v: 10i64 });
     v.push(S { g: 0i64, v: -3i64 });
@@ -88,7 +88,7 @@ fn rows() -> Vec<S> {
 }
 
 fn slice_of(all: &Vec<S>, lo: usize, hi: usize) -> Vec<S> {
-    let mut v: Vec<S> = vec_new::<S>();
+    let mut v: Vec<S> = Vec::<S>::new();
     let mut i: usize = lo;
     while i < hi { v.push(all.get(i)); i = i + 1; }
     return v;

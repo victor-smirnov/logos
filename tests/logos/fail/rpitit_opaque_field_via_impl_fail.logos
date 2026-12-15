@@ -1,0 +1,11 @@
+// Was squeue row rpitit_hidden_type_visible_admitted (tier 4, closed, ADR 0041 D6). A trait impl's method
+// returning `impl Trait` is opaque through the concrete impl too: `m.make().w` reads no field of the hidden `Rect`.
+// rustc 1.98.1 --edition 2024: E0609.
+package rpitit_opaque_field_via_impl_fail;
+trait Area { fn area(&self) -> i64; }
+struct Rect { w: i64 }
+impl Area for Rect { fn area(&self) -> i64 { return self.w; } }
+trait Maker { fn make(&self) -> impl Area; }
+struct M {}
+impl Maker for M { fn make(&self) -> impl Area { return Rect { w: 4i64 }; } }
+fn main() -> i32 { let m = M {}; return m.make().w as i32; }

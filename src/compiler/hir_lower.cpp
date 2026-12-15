@@ -98,6 +98,7 @@ bool Lowering::is_surface(TinyMapView n) noexcept {
     if (c == la::FIELD_SHORTHAND.code) return true;
     if (c == la::LABELED_BLOCK.code) return true;
     if (c == la::RAW_BORROW.code) return true;
+    if (c == la::ADDR_OF_MUT.code && n.has_key(la::OP)) return true;   // `&&mut v`
     if (c == la::FOR.code || c == la::FOR_EACH.code) return true;
     if (c == la::TRY_EXPR.code) return true;
     if (c == la::LIST_COMP.code || c == la::MAP_COMP.code || c == la::WRIT_LIST_COMP.code ||
@@ -509,6 +510,10 @@ AnyVal Lowering::desugar(AnyVal v, Ctx ctx) {
                     {{la::VALUE.code, m.get(la::VALUE.code)}, {la::ITEMS.code, array({arm2})}});
     }
     if (c == la::DESTRUCTURE_ASSIGN.code) return destructure(n);
+    if (c == la::ADDR_OF_MUT.code)                // `&&mut v` -> `&(&mut v)`, as rustc splits `&&`
+        return node(la::UNARY.code, n, origin_of(n),
+                    {{la::OP.code, str("&")},
+                     {la::VALUE.code, node(la::ADDR_OF_MUT.code, n, origin_of(n), {{la::VALUE.code, n.get(la::VALUE.code)}})}});
     if (c == la::RAW_BORROW.code) {              // &raw const p / &raw mut p
         const bool mut_ = n.has_key(la::MUTPTR) && n.get(la::MUTPTR.code).is_value() &&
                           n.get(la::MUTPTR.code).as_value<uint8_t>() != 0;
@@ -663,7 +668,7 @@ AnyVal Lowering::try_expr(TinyMapView n) {
 // A comprehension (ADR 0030 S10 row 3; a Logos addition, DIVERGENCES
 // expr.comprehension.list-and-map) is a block that builds the collection with
 // a `for` over the iterable (row 1's desugaring) and evaluates to it:
-//   [v for x in it if g]   { let mut c = vec_new(); for x in it { if g { c.push(v); } } c }
+//   [v for x in it if g]   { let mut c = Vec::new(); for x in it { if g { c.push(v); } } c }
 //   {k: v for x in it}     the same over hashmap_new() / c.insert(k, v)
 //   @[v for x in it]       writ_list_comp_new(128) / writ_list_comp_push(&c, v)
 //   @{k: v for x in it}    writ_map_comp_new(4096, 64) / writ_map_comp_put(&c, k, v)
@@ -689,15 +694,19 @@ AnyVal Lowering::comprehension(TinyMapView n) {
     auto call = [&](std::string_view fn, std::vector<AnyVal> a) {
         return node(la::CALL.code, n, o, {{la::CALLEE.code, str(fn)}, {la::ARGS.code, array(a)}, {la::RES.code, res(fn)}});
     };
-    // `vec_new::<_>()` / `hashmap_new::<_, _>()`: the element types are holes the
-    // pushes / inserts solve (vec!'s own expansion of `vec![]`).
+    // `Vec::new()` / `hashmap_new::<_, _>()`: the element types are what the
+    // pushes / inserts solve (vec!'s own expansion of `vec![]`). `Vec` is named
+    // by path, as rustc's `$crate::vec::Vec`.
     auto hole = [&]() { return node(la::TYPE_REF.code, n, o, {{la::NAME.code, str("_")}}); };
     auto generic_call = [&](std::string_view fn, std::vector<AnyVal> tps) {
         return node(la::GENERIC_CALL.code, n, o, {{la::CALLEE.code, str(fn)}, {la::TYPE_PARAMS.code, list_map(tps)},
                                                   {la::ARGS.code, list_map({})}, {la::RES.code, res(fn)}});
     };
     AnyVal init = writ ? (map ? call("writ_map_comp_new", {lit(4096), lit(64)}) : call("writ_list_comp_new", {lit(128)}))
-                       : map ? generic_call("hashmap_new", {hole(), hole()}) : generic_call("vec_new", {hole()});
+                       : map ? generic_call("hashmap_new", {hole(), hole()})
+                             : node(la::STATIC_CALL.code, n, o,
+                                    {{la::RECEIVER.code, str("logos.mem.collections.vec::Vec")},
+                                     {la::NAME.code, str("new")}, {la::ARGS.code, list_map({})}});
     std::vector<AnyVal> vals;
     if (map) vals.push_back(n.get(la::KEY.code));
     vals.push_back(n.get(la::VALUE.code));

@@ -141,6 +141,14 @@ inline ChildLoc resolve_child(const RefBase& parent, writ::AnyVal av) noexcept {
     if (av.is_null()) return ChildLoc::null();
     if (!writ::is_external_ref_av(av)) [[likely]] {
         // Local ref — the child av already resolves self-relatively (no base).
+        if (av.is_ref()) {   // ADR 0045 R5j: a type whose home is another archive
+            const uint8_t* t = archive_type_deref(av.resolve());
+            if (t != av.resolve()) {
+                writ::AnyVal c; c.set_ref(t);
+                const ArchiveTypeDoc* d = archive_types_of(t);
+                return ChildLoc{d->arena, c, archive_type_adopted(d) ? writ::INVALID_ARENA_ID : d->arena_id};
+            }
+        }
         return ChildLoc{parent.arena(), av, writ::INVALID_ARENA_ID};
     }
     // Cross-arena dispatch — writ ExternalRef is an AnyVal Pod niche (no arena
@@ -161,10 +169,20 @@ inline ChildLoc resolve_child(const RefBase& parent, writ::AnyVal av) noexcept {
 inline TypeRef make_child_typeref(const RefBase& parent,
                                   writ::AnyVal av,
                                   const TypePoolImpl* pool) noexcept {
-    if (parent.is_external()) {
-        return TypeRef(parent.arena(), av, /*pool=*/nullptr, parent.arena_id());
+    const writ::Arena* a = parent.arena();
+    if (av.is_ref()) {   // ADR 0045 R5j: a type whose home is another archive
+        const uint8_t* t = archive_type_deref(av.resolve());
+        if (t != av.resolve()) {
+            const ArchiveTypeDoc* d = archive_types_of(t);
+            av.set_ref(t);
+            if (!archive_type_adopted(d)) return TypeRef(d->arena, av, /*pool=*/nullptr, d->arena_id);
+            a = d->arena;
+        }
     }
-    return TypeRef(parent.arena(), av, pool);
+    if (parent.is_external()) {
+        return TypeRef(a, av, /*pool=*/nullptr, parent.arena_id());
+    }
+    return TypeRef(a, av, pool);
 }
 
 // Construct a same-kind child Ref from (parent, child AnyVal). The child av resolves
@@ -760,6 +778,9 @@ struct FunctionView {
     bool closure_ret_tied() const noexcept {
         return detail::read_bool(self, lir_schema::decl_keys::CLOSURE_RET_TIED.code);
     }
+    uint64_t closure_ret_tied_mask() const noexcept {   // 0 = every parameter
+        return static_cast<uint64_t>(detail::read_i64(self, lir_schema::decl_keys::CLOSURE_RET_TIED_MASK.code));
+    }
     std::string_view package() const noexcept {
         return detail::read_string(self, lir_schema::decl_keys::PKG.code);
     }
@@ -807,6 +828,8 @@ struct FunctionView {
     bool from_binary_module() const noexcept { return detail::read_bool(self, lir_schema::decl_keys::FROM_BINARY_MODULE.code); }
     bool from_lazy_module() const noexcept   { return detail::read_bool(self, lir_schema::decl_keys::FROM_LAZY_MODULE.code); }
     bool instance_of_binary() const noexcept { return detail::read_bool(self, lir_schema::decl_keys::INSTANCE_OF_BINARY.code); }
+    bool mentions_opaque() const noexcept    { return detail::read_bool(self, lir_schema::decl_keys::MENTIONS_OPAQUE.code); }
+    int64_t fn_hints() const noexcept        { return detail::read_i64(self, lir_schema::decl_keys::FN_HINTS.code); }
     std::string_view traitdecl_of() const noexcept { return detail::read_string(self, lir_schema::decl_keys::TRAITDECL_OF.code); }
     bool is_test() const noexcept            { return detail::read_bool(self, lir_schema::decl_keys::IS_TEST.code); }
     bool should_panic() const noexcept       { return detail::read_bool(self, lir_schema::decl_keys::SHOULD_PANIC.code); }
@@ -953,6 +976,9 @@ struct FunctionView {
     // ── lifetime_params / lifetime_outlives ──
     std::vector<std::string_view> lifetime_params() const noexcept {
         return detail::read_string_array(self, lir_schema::decl_keys::LIFETIME_PARAMS.code);
+    }
+    std::vector<std::string_view> impl_lifetimes() const noexcept {
+        return detail::read_string_array(self, lir_schema::decl_keys::IMPL_LIFETIMES.code);
     }
     // flat array (2i=long, 2i+1=short) → pairs.
     std::vector<std::pair<std::string_view, std::string_view>> lifetime_outlives() const noexcept {
@@ -2254,6 +2280,13 @@ public:
         auto av = m->get(lir_schema::closure_keys::RET_TIED.code);
         if (av.is_null()) return false;
         return av.as_value<uint8_t>() != 0;
+    }
+    uint8_t ret_tied_mask() const noexcept {   // 0 = every parameter
+        auto* m = cl_map();
+        if (!m) return 0;
+        auto av = m->get(lir_schema::closure_keys::RET_TIED_MASK.code);
+        if (av.is_null()) return 0;
+        return av.as_value<uint8_t>();
     }
 
     bool fn_once() const noexcept {

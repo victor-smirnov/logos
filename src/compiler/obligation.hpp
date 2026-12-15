@@ -112,6 +112,9 @@ struct Env {
     // `[E]` for a `&[E]` (Slice): a `&T` pattern takes a slice with T = `[E]`,
     // as Rust's `impl<T: ?Sized> Tr for &T` does (the phase's pool allocates).
     std::function<TypeRef(TypeRef slice)> unsized_of;
+    // ADR 0043 D1: `dyn Tr` for a trait object, which meets `Box<T>` / `&T` /
+    // `&mut T` (its form) at T = `dyn Tr` (the phase's pool allocates).
+    std::function<TypeRef(TypeRef object)> unsized_dyn_of;
     // A trait's direct supertraits by identity: an item a supertrait declares
     // projects through it (`<I as DoubleEndedIterator>::Item` is Iterator's).
     std::function<std::vector<std::string>(std::string_view trait)> supertraits;
@@ -141,6 +144,11 @@ private:
     std::vector<ImplFact> facts_;
     std::unordered_map<std::string, OfTrait> by_trait_;
 };
+
+// ADR 0043 D1: the pattern's `T` slot when `pattern` is the form of the trait
+// object `concrete` (`Box<T>` for `Box<dyn Tr>`, `&T` / `&mut T` for a borrowed
+// one), which then binds T to `dyn Tr`; null otherwise.
+TypeRef object_form_slot(TypeRef concrete, TypeRef pattern);
 
 // Unify a concrete (or partly generic) type with an impl pattern, binding the
 // pattern's generics in `s`. Nominal types match by name AND package.

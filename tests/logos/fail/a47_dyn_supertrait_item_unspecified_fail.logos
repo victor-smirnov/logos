@@ -1,0 +1,12 @@
+// ADR 0047 D6: E0191 asks every associated type of the supertrait closure: `dyn Tr<Own = u8>`
+// leaves `Sup::Out` unspecified (rustc 1.98.1: E0191). Logos admitted it.
+package a47_dyn_supertrait_item_unspecified_fail;
+use logos.mem.boxed;
+trait Sup { type Out; fn get(&self) -> Self::Out; }
+trait Mid: Sup { fn mid(&self) -> i64 { return 50; } }
+trait Tr: Mid { type Own; fn tag(&self) -> Self::Own; }
+struct S { n: i64 }
+impl Sup for S { type Out = i64; fn get(&self) -> i64 { return self.n; } }
+impl Mid for S { }
+impl Tr for S { type Own = u8; fn tag(&self) -> u8 { return 7; } }
+fn main() { let b: Box<dyn Tr<Own = u8>> = Box::new(S { n: 1 }); }

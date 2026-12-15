@@ -180,7 +180,7 @@ impl Headers {
     pub static fn new() -> Headers {
         return Headers {
             buf:     String::new(),
-            entries: vec_new::<Header>(),
+            entries: Vec::<Header>::new(),
         };
     }
 
@@ -350,7 +350,7 @@ impl Request {
             method:        method,
             url:           u,
             headers:       Headers::new(),
-            body:          vec_new::<u8>(),
+            body:          Vec::<u8>::new(),
             version_minor: 1 as i32,
         };
     }
@@ -365,7 +365,7 @@ impl Response {
             status:  status,
             reason:  r,
             headers: Headers::new(),
-            body:    vec_new::<u8>(),
+            body:    Vec::<u8>::new(),
         };
     }
 }

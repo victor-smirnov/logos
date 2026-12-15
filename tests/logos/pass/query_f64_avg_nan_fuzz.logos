@@ -138,7 +138,7 @@ fn ieq2(a: &mut Vec<i64>, b: &mut Vec<i64>) -> bool {
 //   * a NaN on one side and a number on the other still fails, because the
 //     canonical NaN key equals no ordinary bit pattern.
 fn f_bits(v: &Vec<f64>) -> Vec<u64> {
-    let mut o: Vec<u64> = vec_new::<u64>();
+    let mut o: Vec<u64> = Vec::<u64>::new();
     let mut i: usize = 0;
     while i < v.len() {
         let x: f64 = v.get(i);
@@ -151,12 +151,12 @@ fn f_bits(v: &Vec<f64>) -> Vec<u64> {
 
 // static slabs
 fn slabA(gs: &Vec<i64>, vi: &Vec<i64>) -> Vec<SA> {
-    let mut v: Vec<SA> = vec_new::<SA>(); let n: usize = gs.len(); let mut i: usize = 0;
+    let mut v: Vec<SA> = Vec::<SA>::new(); let n: usize = gs.len(); let mut i: usize = 0;
     while i < n { v.push(SA { g: gs.get(i), v: poolf(vi.get(i)) }); i = i + 1; }
     return v;
 }
 fn slabB(gs: &Vec<i64>, vi: &Vec<i64>) -> Vec<SB> {
-    let mut v: Vec<SB> = vec_new::<SB>(); let n: usize = gs.len(); let mut i: usize = 0;
+    let mut v: Vec<SB> = Vec::<SB>::new(); let n: usize = gs.len(); let mut i: usize = 0;
     while i < n { v.push(SB { g: gs.get(i), v: poolf(vi.get(i)) }); i = i + 1; }
     return v;
 }
@@ -179,12 +179,12 @@ fn main() -> i32 {
         let na: usize = rng.upto(MAXROWS) as usize;
         let nb: usize = rng.upto(MAXROWS) as usize;
 
-        let mut ga: Vec<i64> = vec_new::<i64>();
-        let mut va: Vec<i64> = vec_new::<i64>();
+        let mut ga: Vec<i64> = Vec::<i64>::new();
+        let mut va: Vec<i64> = Vec::<i64>::new();
         let mut r0: usize = 0;
         while r0 < na { ga.push(rng.upto(3i64)); va.push(rng.upto(10i64)); r0 = r0 + 1; }
-        let mut gb: Vec<i64> = vec_new::<i64>();
-        let mut vb: Vec<i64> = vec_new::<i64>();
+        let mut gb: Vec<i64> = Vec::<i64>::new();
+        let mut vb: Vec<i64> = Vec::<i64>::new();
         let mut r1: usize = 0;
         while r1 < nb { gb.push(rng.upto(3i64)); vb.push(rng.upto(10i64)); r1 = r1 + 1; }
 
@@ -194,7 +194,7 @@ fn main() -> i32 {
         if shape == 0i64 {
             // SELECT f64
             let st: Vec<f64> = s_sel(sla.as_slice()).unwrap();
-            let mut nv: Vec<f64> = vec_new::<f64>();
+            let mut nv: Vec<f64> = Vec::<f64>::new();
             let mut r: usize = 0;
             while r < na { nv.push(poolf(va.get(r))); r = r + 1; }
             let mut sb: Vec<u64> = f_bits(&st); let mut nb2: Vec<u64> = f_bits(&nv);
@@ -202,7 +202,7 @@ fn main() -> i32 {
         } else if shape == 1i64 {
             // FILTER f64: v > 0.5
             let st: Vec<f64> = s_flt(sla.as_slice()).unwrap();
-            let mut nv: Vec<f64> = vec_new::<f64>();
+            let mut nv: Vec<f64> = Vec::<f64>::new();
             let mut r: usize = 0;
             while r < na { let x: f64 = poolf(va.get(r)); if x > 0.5f64 { nv.push(x); } r = r + 1; }
             let mut sb: Vec<u64> = f_bits(&st); let mut nb2: Vec<u64> = f_bits(&nv);
@@ -210,7 +210,7 @@ fn main() -> i32 {
         } else if shape == 2i64 {
             // JOIN on f64 key (nested-loop tier), project x.g
             let mut st: Vec<i64> = s_join(sla.as_slice(), slb.as_slice()).unwrap();
-            let mut nv: Vec<i64> = vec_new::<i64>();
+            let mut nv: Vec<i64> = Vec::<i64>::new();
             let mut ra: usize = 0;
             while ra < na {
                 let mut rb: usize = 0;
@@ -272,16 +272,16 @@ fn pg_ord_lt(a: f64, b: f64) -> bool {
 // Accumulates in INPUT order per group (matches engine accumulation order).
 fn naive_agg(gs: &Vec<i64>, vi: &Vec<i64>, fnid: i64) -> Vec<f64> {
     let n: usize = gs.len();
-    let mut keys: Vec<i64> = vec_new::<i64>();
+    let mut keys: Vec<i64> = Vec::<i64>::new();
     let mut r: usize = 0;
     while r < n { let k: i64 = gs.get(r); if !contains_i(&keys, k) { keys.push(k); } r = r + 1; }
-    let mut out: Vec<f64> = vec_new::<f64>();
+    let mut out: Vec<f64> = Vec::<f64>::new();
     let mut ki: usize = 0;
     while ki < keys.len() {
         let k: i64 = keys.get(ki);
         let mut acc: f64 = 0.0f64;
         let mut cnt: i64 = 0i64;
-        let mut xs: Vec<f64> = vec_new::<f64>();
+        let mut xs: Vec<f64> = Vec::<f64>::new();
         let mut r2: usize = 0;
         while r2 < n {
             if gs.get(r2) == k {
@@ -376,8 +376,8 @@ fn naive_agg(gs: &Vec<i64>, vi: &Vec<i64>, fnid: i64) -> Vec<f64> {
 // grouping here is written from `==` and mirrors nothing that still exists.)
 fn naive_group_fkey_count(vi: &Vec<i64>) -> Vec<i64> {
     let n: usize = vi.len();
-    let mut kf: Vec<f64> = vec_new::<f64>();
-    let mut cnt: Vec<i64> = vec_new::<i64>();
+    let mut kf: Vec<f64> = Vec::<f64>::new();
+    let mut cnt: Vec<i64> = Vec::<i64>::new();
     let mut r: usize = 0;
     while r < n {
         let x: f64 = poolf(vi.get(r));

@@ -271,6 +271,11 @@ impl Ord for bool {
 impl PartialOrd for bool {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
 }
+// `()` has one value, so every comparison is Equal (Rust `impl Ord for ()`).
+impl Ord for () { fn cmp(&self, _other: &Self) -> Ordering { return Ordering::Equal; } }
+impl PartialOrd for () {
+    fn partial_cmp(&self, _other: &Self) -> Option<Ordering> { return Option::Some(Ordering::Equal); }
+}
 // `str` orders byte-lexicographically (Rust parity: `Ord for str`). The native
 // `<`/`>` relationals already lower to the byte-lexicographic `str_cmp`, so
 // this trait impl just wraps them — it is what BTreeMap<str, V> (and any other

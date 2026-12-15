@@ -1,0 +1,27 @@
+// ADR 0043 R5: `&&dyn Tr` reaches a bound through the `&T` impl at each level (the vtable only at Self = dyn),
+// and `&dd` of a `&&dyn` local is the address of its own slot (interactions pairs-4_13, pairs-4_27).
+package t;
+use logos.std.fmt;
+trait Hd { fn h(&self) -> i64; }
+impl Hd for i64 { fn h(&self) -> i64 { return *self + 1; } }
+impl<T: Hd + ?Sized> Hd for &T { fn h(&self) -> i64 { return (**self).h() + 100; } }
+fn by_ref<T: Hd>(t: &T) -> i64 { return t.h(); }
+fn by_value<T: Hd>(t: T) -> i64 { return t.h(); }
+fn f(t: &&&dyn Hd) -> i64 { return (***t).h(); }
+fn g(o: Option<&&dyn Hd>) -> i64 { match o { Some(it) => { return f(&it); } None => { return 0; } } }
+fn main() {
+    let k = 3i64;
+    let d: &dyn Hd = &k;
+    let dd: &&dyn Hd = &d;
+    println!("{} {} {}", by_ref(dd), by_ref(&dd), by_value(dd));
+    println!("{} {}", f(&dd), f(&&d));
+    let n = 42i64;
+    let e: &dyn Display = &n;
+    let ee: &&dyn Display = &e;
+    println!("e {} ee {}", e, ee);
+    let j = 7i64;
+    let items: [&dyn Hd; 2] = [&k, &j];
+    let mut acc = 0i64;
+    for it in &items { acc = acc * 10 + f(&it); }
+    println!("for {} match {}", acc, g(Some(&d)));
+}

@@ -60,10 +60,10 @@ struct Model {
 }
 
 fn model_new() -> Model {
-    let mut vo: Vec<u64> = vec_new::<u64>();
+    let mut vo: Vec<u64> = Vec::<u64>::new();
     vo.push(0u64);
     return Model {
-        mk: vec_new::<u64>(),
+        mk: Vec::<u64>::new(),
         voff: vo,
     };
 }
@@ -86,7 +86,7 @@ fn model_insert(md: &mut Model, k: u64, m: u64) {
     while pos < n && md.mk.get(pos) < k {
         pos = pos + 1;
     }
-    let mut nk: Vec<u64> = vec_new::<u64>();
+    let mut nk: Vec<u64> = Vec::<u64>::new();
     let mut i: usize = 0;
     while i < pos {
         nk.push(md.mk.get(i));
@@ -97,7 +97,7 @@ fn model_insert(md: &mut Model, k: u64, m: u64) {
         nk.push(md.mk.get(i));
         i = i + 1;
     }
-    let mut nvo: Vec<u64> = vec_new::<u64>();
+    let mut nvo: Vec<u64> = Vec::<u64>::new();
     let mut w: usize = 0;
     while w <= pos {
         nvo.push(md.voff.get(w));
@@ -209,14 +209,14 @@ fn drive(snap: &mut MemorySnapshot, t: &mut Btfl<2, CowProfile>, md: &mut Model,
         let m: u64 = lcg.next() % (vmax + 1u64);
         // the entry: no FSE cells beyond the key; the VLE stream's rows ride
         // the span carrier in row order
-        let flat: Vec<u64> = vec_new::<u64>();
-        let mut lens: Vec<u64> = vec_new::<u64>();
+        let flat: Vec<u64> = Vec::<u64>::new();
+        let mut lens: Vec<u64> = Vec::<u64>::new();
         lens.push(m);
         let mut spans: PdtVals = pdt_vals_new();
         let mut l: u64 = 0u64;
         while l < m {
             let wl: u64 = val_len(k, l);
-            let mut bytes: Vec<u8> = vec_new::<u8>();
+            let mut bytes: Vec<u8> = Vec::<u8>::new();
             let mut b: u64 = 0u64;
             while b < wl {
                 bytes.push(val_byte(k, l, b));
@@ -255,7 +255,7 @@ fn section(code_base: i32, rc: i32) -> i32 {
 
 fn run_all() -> i32 {
     let mut snap: MemorySnapshot = MemorySnapshot::with_id(78u64);
-    let mut codes: Vec<u64> = vec_new::<u64>();
+    let mut codes: Vec<u64> = Vec::<u64>::new();
     codes.push(BTFL_KIND_VLE);
 
     // ── 10..19: empty tree ──────────────────────────────────────────────────

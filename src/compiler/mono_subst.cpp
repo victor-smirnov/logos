@@ -66,6 +66,39 @@ TypeRef Mono::subst_type(TypeRef tv, const SubstMap& s) noexcept {
         }
         auto it = s.find(tv.type_var_name());   // transparent: no std::string
         if (it != s.end()) return it->second;
+        // ADR 0041 D4: an opaque type reveals to its hidden type, over its arguments.
+        if (std::string_view(tv.struct_name()).starts_with("impl#")) {
+            auto hit = in_.opaque_hidden.find(std::string(tv.struct_name()));
+            auto ta = tv.type_args();
+            SubstMap hs;
+            if (hit == in_.opaque_hidden.end() && !ta.empty()) {
+                // A trait's opaque type (D6): the impl for this Self supplies it.
+                auto iit = in_.opaque_impls.find(std::string(tv.struct_name()));
+                TypeRef self = subst_type(ta[0], s);
+                if (iit == in_.opaque_impls.end() || !self || self.kind() == LogosType::Kind::TypeVar) return tv;
+                for (auto& oi : iit->second) {
+                    SubstMap b;
+                    if (!unify_impl_target(self, oi.self, b)) continue;
+                    hit = in_.opaque_hidden.find(oi.impl_key);
+                    if (hit == in_.opaque_hidden.end()) break;
+                    auto& ps = hit->second.first;
+                    for (size_t i = 0; i < ps.size(); ++i) {
+                        if (i < oi.impl_params) { if (auto bi = b.find(ps[i]); bi != b.end()) hs[ps[i]] = bi->second; }
+                        else if (size_t j = 1 + oi.trait_params + (i - oi.impl_params); j < ta.size()) hs[ps[i]] = subst_type(ta[j], s);
+                    }
+                    break;
+                }
+                if (hit == in_.opaque_hidden.end() || reveal_depth_ > 32) return tv;
+            } else {
+                if (hit == in_.opaque_hidden.end() || reveal_depth_ > 32) return tv;
+                for (size_t i = 0; i < hit->second.first.size() && i < ta.size(); ++i)
+                    hs[hit->second.first[i]] = subst_type(ta[i], s);
+            }
+            ++reveal_depth_;
+            TypeRef r = subst_type(hit->second.second, hs);
+            --reveal_depth_;
+            return r;
+        }
         return tv;
     }
     if (tv.kind() == LogosType::Kind::Array) {
@@ -122,6 +155,8 @@ TypeRef Mono::subst_type(TypeRef tv, const SubstMap& s) noexcept {
             tnt.assoc_type_name = std::string(inner.assoc_type_name());
             if (raw_ptr) { tnt.mut_ptr = tv.mut_ptr(); tnt.const_val = int64_t(TypeRef::RAW_FAT_BIT); }
             else if (tv.kind() == LogosType::Kind::MutRef) tnt.const_val = int64_t(TypeRef::DYN_MUT_BORROW_BIT);   // #741
+            if (const int64_t bits = inner.const_val().value_or(0) & int64_t(0x300))   // `+ Send` / `+ Sync`
+                tnt.const_val = tnt.const_val.value_or(0) | bits;
             return out_.type_pool.alloc(std::move(tnt));
         }
         // Phase 1B-14: when substitution lands a custom-DST struct as the
@@ -166,23 +201,11 @@ TypeRef Mono::subst_type(TypeRef tv, const SubstMap& s) noexcept {
                                        i < args.size(); ++i) {
                         if (sit_tps[i].name() == tvn) {
                             auto ak = args[i].kind();
-                            // TraitObject = a `dyn Trait` arg canonicalised to
-                            // the uniform fat form (the common case for
-                            // `Arc<dyn>`/`Rc<dyn>`, esp. cross-module). Bound to
-                            // the bare tail param it still makes the instance a
-                            // custom-DST → `*mut/&` to it is FAT. Mirror of
-                            // sema is_effective_dst. (A `&[T]`/Slice arg is a
-                            // SIZED fat-ptr value, not an unsized tail — excluded.)
-                            // A TraitObject arg counts ONLY when it's a BARE
-                            // `dyn` (owning kind Borrow — the unsized object). An
-                            // owning `Box<dyn>`/`Rc<dyn>`/`Arc<dyn>` arg (owning
-                            // Box/Rc/Arc) is a SIZED fat handle VALUE held inline
-                            // (e.g. `HashMap`'s entry value), NOT an unsized tail.
+                            // Only the unsized pointee is a tail: a TraitObject arg
+                            // (`&dyn Tr`, `Box<dyn Tr>`) or a `&[T]` Slice is a SIZED
+                            // fat value held inline (ADR 0047 D11).
                             inst_dst = (ak == LogosType::Kind::UnsizedDyn ||
-                                        ak == LogosType::Kind::UnsizedSlice ||
-                                        (ak == LogosType::Kind::TraitObject &&
-                                         TypeRef(args[i]).trait_owning_kind() ==
-                                             TypeRef::OwningKind::Borrow));
+                                        ak == LogosType::Kind::UnsizedSlice);
                             break;
                         }
                     }
@@ -238,8 +261,7 @@ TypeRef Mono::subst_type(TypeRef tv, const SubstMap& s) noexcept {
         // subst_type_sema collapses it the same way).
         if (new_args.size() == 1 && new_args[0] && is_stdlib_box(tv)) {
             TypeRef ti(new_args[0]);
-            if (ti.kind() == LogosType::Kind::UnsizedDyn ||
-                (ti.kind() == LogosType::Kind::TraitObject && !ti.owning_trait_object())) {
+            if (ti.kind() == LogosType::Kind::UnsizedDyn) {   // `Box<&dyn Tr>` owns a reference (ADR 0047 D11)
                 LogosTypeBuilder to = ti.to_builder();
                 to.kind = LogosType::Kind::TraitObject;
                 // owning kind in the low byte; the Send/Sync bound bits (8, 9) ride along
@@ -312,11 +334,10 @@ TypeRef Mono::subst_type(TypeRef tv, const SubstMap& s) noexcept {
         }
         for (auto g : tv.gat_args()) { auto ng = subst_type(g, s); changed |= (ng != g); new_binds.push_back(ng); }
         if (!changed) return tv;
-        LogosTypeBuilder nt; nt.kind = LogosType::Kind::UnsizedDyn;
-        nt.trait_name = std::string(tv.trait_name());
+        // ADR 0047 D3: the package, region and `+ Send` / `+ Sync` bits are kept.
+        LogosTypeBuilder nt = tv.to_builder();
         nt.type_args = std::move(new_args);
         nt.gat_args = std::move(new_binds);   // `dyn P<Out = T>`'s bindings
-        nt.assoc_type_name = std::string(tv.assoc_type_name());
         return out_.type_pool.alloc(std::move(nt));
     }
     case LogosType::Kind::DstRef: {
@@ -450,6 +471,20 @@ TypeRef Mono::subst_type(TypeRef tv, const SubstMap& s) noexcept {
         }
         // ADR 0030 S9 row 5: the item of the impl C-OBL selects for the
         // concrete base, by the trait's identity and arguments.
+        // `<dyn P<Out = T> as P>::Out` is T: the object's binding, named in
+        // assoc_type_name (as sema's dyn_bound_assoc_).
+        if (sbv && (sbv.kind() == LogosType::Kind::UnsizedDyn || sbv.kind() == LogosType::Kind::TraitObject)) {
+            auto binds = sbv.gat_args();
+            const std::string names(sbv.assoc_type_name());
+            size_t pos = 0;
+            for (size_t i = 0; i < binds.size() && pos <= names.size(); ++i) {
+                size_t c = names.find(',', pos);
+                if (c == std::string::npos) c = names.size();
+                if (std::string_view(names).substr(pos, c - pos) == tv.assoc_type_name() && binds[i])
+                    return subst_type(binds[i], s);
+                pos = c + 1;
+            }
+        }
         if (sbv && !contains_typevar(subbed_base)) {
             std::string bare(tv.trait_name());
             if (auto p = bare.find("$G"); p != std::string::npos) bare.resize(p);

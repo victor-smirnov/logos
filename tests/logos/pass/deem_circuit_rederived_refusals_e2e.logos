@@ -79,7 +79,7 @@ fn zs<X: Hash + Eq + Clone>(v: &Vec<X>) -> ZSet<X> {
     return z;
 }
 fn fz(v: &Vec<(i64, f64)>) -> Vec<(i64, F64Data)> {
-    let mut o: Vec<(i64, F64Data)> = vec_new::<(i64, F64Data)>();
+    let mut o: Vec<(i64, F64Data)> = Vec::<(i64, F64Data)>::new();
     let mut i: usize = 0;
     while i < v.len() { o.push((v.get(i).0, F64Data(v.get(i).1))); i = i + 1; }
     return o;
@@ -87,7 +87,7 @@ fn fz(v: &Vec<(i64, f64)>) -> Vec<(i64, F64Data)> {
 
 // The edges alive after each tick, and each tick's delta.
 fn alive(t: i64) -> Vec<E> {
-    let mut v: Vec<E> = vec_new::<E>();
+    let mut v: Vec<E> = Vec::<E>::new();
     if t == 4i64 { return v; }
     v.push(E { a: 1i64, b: 2i64 });
     v.push(E { a: 2i64, b: 3i64 });
@@ -97,7 +97,7 @@ fn alive(t: i64) -> Vec<E> {
 }
 // (edge, weight) of tick t
 fn delta(t: i64) -> Vec<(E, i64)> {
-    let mut v: Vec<(E, i64)> = vec_new::<(E, i64)>();
+    let mut v: Vec<(E, i64)> = Vec::<(E, i64)>::new();
     if t == 1i64 { v.push((E { a: 1i64, b: 2i64 }, 1i64)); v.push((E { a: 2i64, b: 3i64 }, 1i64)); }
     if t == 2i64 { v.push((E { a: 3i64, b: 1i64 }, 1i64)); v.push((E { a: 2i64, b: 4i64 }, 1i64)); }
     if t == 3i64 { v.push((E { a: 2i64, b: 4i64 }, -1i64)); }
@@ -111,7 +111,7 @@ fn delta(t: i64) -> Vec<(E, i64)> {
 
 // The hand values: (group, max, avg) per tick.
 fn hand(t: i64) -> Vec<(i64, i64, f64)> {
-    let mut v: Vec<(i64, i64, f64)> = vec_new::<(i64, i64, f64)>();
+    let mut v: Vec<(i64, i64, f64)> = Vec::<(i64, i64, f64)>::new();
     if t == 1i64 { v.push((1i64, 3i64, 2.5f64)); v.push((2i64, 3i64, 3.0f64)); }
     if t == 2i64 { v.push((1i64, 4i64, 2.5f64)); v.push((2i64, 4i64, 2.5f64)); v.push((3i64, 4i64, 2.5f64)); }
     if t == 3i64 { v.push((1i64, 3i64, 2.0f64)); v.push((2i64, 3i64, 2.0f64)); v.push((3i64, 3i64, 2.0f64)); }

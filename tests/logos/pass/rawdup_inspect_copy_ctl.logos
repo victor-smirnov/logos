@@ -12,7 +12,7 @@ use logos.mem.collections.vec;
 fn vis(x: &i64) -> () { println!("see {}", *x); }
 
 fn main() -> i32 {
-    let mut s: Vec<i64> = vec_new::<i64>();
+    let mut s: Vec<i64> = Vec::<i64>::new();
     s.push(1i64); s.push(2i64);
     let t: InspectIter<VecIntoIter<i64>, i64, _> =
         unsafe { iter_inspect::<VecIntoIter<i64>, i64, _>(s.into_iter(), vis) };

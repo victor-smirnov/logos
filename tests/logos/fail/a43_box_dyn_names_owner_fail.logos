@@ -1,0 +1,9 @@
+// ADR 0043 R5 (D8): a message names the owning object as Rust spells it, with its auto bounds:
+// `Box<dyn Sp + Sync>` is not Send (rustc 1.98.1: E0277 "`(dyn Sp + Sync + 'static)` cannot be sent between threads safely").
+package t;
+use logos.mem.boxed;
+trait Sp { fn v(&self) -> i64; }
+struct A { x: i64 }
+impl Sp for A { fn v(&self) -> i64 { return self.x; } }
+fn need<T: Send>(t: T) -> T { return t; }
+fn main() -> i32 { let b: Box<dyn Sp + Sync> = Box::new(A { x: 5 }); let c = need(b); return c.v() as i32; }

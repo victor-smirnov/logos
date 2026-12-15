@@ -11,7 +11,7 @@ use logos.mem.collections.vec;
 
 fn cmpf(a: &i64, b: &i64) -> i32 { if *a < *b { return -1i32; } if *a > *b { return 1i32; } return 0i32; }
 fn src() -> VecIntoIter<i64> {
-    let mut s: Vec<i64> = vec_new::<i64>();
+    let mut s: Vec<i64> = Vec::<i64>::new();
     s.push(3i64); s.push(1i64); s.push(2i64);
     return s.into_iter();
 }

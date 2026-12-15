@@ -50,7 +50,7 @@ struct RowSet<'d> {
 }
 
 fn rs_new<'a>() -> RowSet<'a> {
-    return RowSet { vars: [""; 32], nvars: 0, cells: vec_new::<RtVal>(), nrows: 0 };
+    return RowSet { vars: [""; 32], nvars: 0, cells: Vec::<RtVal>::new(), nrows: 0 };
 }
 
 // FNV-1a's mixing step. Shared: the walker's synthetic leaf id (ts_edge_row,
@@ -327,7 +327,7 @@ fn ts_scan<'d>(scratch: &'d Writ, var: &'d str, root_w: i64) -> RowSet<'d> {
 // bought nothing, and moved a measured constant.
 pub fn dyn_graph_edges<'d>(root: WAny, scratch: &'d Writ) -> Vec<WritEdgeRow<'d>> {
     let rs: RowSet<'d> = ts_scan(scratch, "e", root.raw());
-    let mut out: Vec<WritEdgeRow> = vec_new::<WritEdgeRow>();
+    let mut out: Vec<WritEdgeRow> = Vec::<WritEdgeRow>::new();
     let mut r: usize = 0;
     while r < rs.nrows {
         let b: usize = r * rs.nvars;
@@ -374,7 +374,7 @@ pub struct DynEdge<'d> {
 // than by a fixture.
 pub fn dyn_graph_edge_rows(root: WAny, scratch: &Writ) -> Vec<DynEdge> {
     let t: Vec<WritEdgeRow> = dyn_graph_edges(root, scratch);
-    let mut out: Vec<DynEdge> = vec_new::<DynEdge>();
+    let mut out: Vec<DynEdge> = Vec::<DynEdge>::new();
     let mut i: usize = 0;
     while i < t.len() {
         let r: WritEdgeRow = t.get(i);

@@ -10,6 +10,7 @@
 #include <logos/compiler/lir_mirror.hpp>
 #include <logos/compiler/lir_schema.hpp>
 #include <logos/compiler/lir_view.hpp>  // header-compile smoke until 3d uses it
+#include <logos/writ/clone.hpp>
 #include <logos/writ/compat.hpp>
 #include <logos/writ/compat.hpp>
 #include <logos/writ/compat.hpp>
@@ -1723,6 +1724,7 @@ const uint8_t* LirMirrorEmitter::emit_closure(const EClosure& c) {
     if (c.ret_type) put(map_off, ck::RET_TYPE, type_av(c.ret_type));
     put(map_off, ck::IS_MOVE,   put_bool(c.is_move));
     if (c.ret_tied) put(map_off, ck::RET_TIED, put_bool(true));
+    if (c.ret_tied && c.ret_tied_mask) put(map_off, ck::RET_TIED_MASK, put_u8(c.ret_tied_mask));
     put(map_off, ck::AS_FN_PTR, put_bool(c.as_fn_ptr));
     if (c.escapes) put(map_off, ck::ESCAPES, put_bool(c.escapes));
     if (c.fn_once) put(map_off, ck::FN_ONCE, put_bool(true));
@@ -1888,25 +1890,51 @@ LirMirrorTable lir_mirror_emit(lir::LProgram& prog) {
     return table;
 }
 
+namespace {
+// The struct map and its METHODS array are copied; everything else stays where it lies.
+struct OwnCtx { const uint8_t* root; const uint8_t* methods; };
+void* own_struct_pre(void* ctx, const uint8_t* src, writ::DeepCopyState&) {
+    auto* c = static_cast<OwnCtx*>(ctx);
+    return src == c->root || src == c->methods ? nullptr : const_cast<uint8_t*>(src);
+}
+void own_struct(lir::LProgram& prog, lir_view::StructView& sv) {
+    if (!archive_types_of(sv.self.addr())) return;
+    const writ::AnyVal m = sv.self.mirror()->get(lir_schema::struct_keys::METHODS.code);
+    OwnCtx c{sv.self.addr(), m.is_ref() ? m.resolve() : nullptr};
+    writ::DeepCopyState st(prog.type_pool.holder());
+    st.pre = own_struct_pre;
+    st.pre_ctx = &c;
+    auto* p = static_cast<const uint8_t*>(writ::deep_copy_object(sv.self.addr(), st));
+    if (!p) {
+        std::fprintf(stderr, "internal: ADR 0045 R5k: cannot copy struct `%.*s`\n", int(sv.name().size()), sv.name().data());
+        std::abort();
+    }
+    sv = lir_view::StructView{lir_view::DeclRef(prog.type_pool.arena(), p)};
+}
+}  // namespace
+
 void lir_mirror_struct_append_method(lir::LProgram& prog,
-                                     lir_view::StructView sv,
+                                     lir_view::StructView& sv,
                                      lir_view::FunctionView m) {
+    own_struct(prog, sv);
     auto& ctr = prog.type_pool.ctr_or_init();
     LirMirrorEmitter em(ctr, *prog.mirror_table, prog.type_pool);
     em.struct_append_method_direct(sv, m);
 }
 
 void lir_mirror_struct_set_methods(lir::LProgram& prog,
-                                   lir_view::StructView sv,
+                                   lir_view::StructView& sv,
                                    const std::vector<lir_view::FunctionView>& ms) {
+    own_struct(prog, sv);
     auto& ctr = prog.type_pool.ctr_or_init();
     LirMirrorEmitter em(ctr, *prog.mirror_table, prog.type_pool);
     em.struct_set_methods_direct(sv, ms);
 }
 
 void lir_mirror_struct_set_type_code(lir::LProgram& prog,
-                                     lir_view::StructView sv,
+                                     lir_view::StructView& sv,
                                      uint64_t code) {
+    own_struct(prog, sv);
     auto& ctr = prog.type_pool.ctr_or_init();
     LirMirrorEmitter em(ctr, *prog.mirror_table, prog.type_pool);
     em.struct_set_type_code_direct(sv, code);
@@ -2624,6 +2652,7 @@ lir_view::FunctionView lir_emit_closure_body_fn(lir::LProgram& prog, lir_view::E
     f.str(dk::UNIT_KEY, unit_key);
     f.str_always(dk::CLOSURE_OF, parent);
     f.flag(dk::CLOSURE_RET_TIED, v.ret_tied());
+    if (v.ret_tied() && v.ret_tied_mask()) f.i64(dk::CLOSURE_RET_TIED_MASK, v.ret_tied_mask());
     f.type(dk::RET_TYPE, v.ret_type(pool));
     {
         // R3: the captures are the env's fields, not parameters.

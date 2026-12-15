@@ -19,10 +19,10 @@ fn put(o: Option<&[u8]>) -> Option<&str> { return Option::Some("v"); }
 fn main() -> i32 {
     let mut st: Arc<MemoryStore> = store_new();
     let s: Rc<dyn Snapshot> = store_fork_rc(&mut st);
-    let mut b = create_ctr::<typeof(Keys)>(&s, 1u64);
+    let mut b = create_ctr::<typeof(Keys)>(&s, 1u64).unwrap();
     let mut k: String = String::new();
     let mut i: u64 = 0u64;
     while i < 300u64 { k.push_str("k"); i = i + 1u64; }
-    b.with_entry(k.as_str(), put);
+    b.with_entry(k.as_str(), put).unwrap();
     return 0i32;
 }

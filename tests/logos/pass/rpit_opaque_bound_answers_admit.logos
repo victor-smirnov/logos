@@ -1,0 +1,37 @@
+// ADR 0041: a caller of `-> impl Tr` sees only the bound, and every legal use answers from it — a caller
+// lowered before the defining fn, a bound method and its supertrait's, a second `+` bound, an associated
+// type binding, an `impl Fn` call, a bounded generic argument, a nested opaque, two instantiations of a
+// generic one, a recursion that returns its own opaque, an opaque whose hidden type is another opaque,
+// and `+ Copy` letting a value be used twice. rustc 1.98.1 --edition 2024 prints the same line.
+package rpit_opaque_bound_answers_admit;
+use logos.std.fmt;
+use logos.lang.iter;
+fn main() {
+    let a = mk(3i64);
+    let w = wrap(4i64);
+    let s: i64 = evens(5i64).sum();
+    let f = adder(10i64);
+    let c = pair();
+    let d = c;
+    println!("{} {} {} {} {} {} {} {} {} {}", a.area(), a.name(), a.clone().area(), w.get(), s, f(1i64),
+             total(mk(2i64)), lookup(6i64).unwrap().area(), down(3i64).area() + again().area(), c.area() + d.area());
+}
+trait Named { fn name(&self) -> i64; }
+trait Area: Named { fn area(&self) -> i64; }
+struct Rect { w: i64 }
+impl Clone for Rect { fn clone(&self) -> Rect { return Rect { w: self.w }; } }
+impl Copy for Rect {}
+impl Named for Rect { fn name(&self) -> i64 { return 100i64 + self.w; } }
+impl Area for Rect { fn area(&self) -> i64 { return self.w * 2i64; } }
+fn mk(w: i64) -> impl Area + Clone { return Rect { w: w }; }
+struct Cell<T> { v: T }
+trait Get<T> { fn get(&self) -> T; }
+impl<T: Copy> Get<T> for Cell<T> { fn get(&self) -> T { return self.v; } }
+fn wrap<T: Copy>(v: T) -> impl Get<T> { return Cell { v: v }; }
+fn evens(n: i64) -> impl Iterator<Item = i64> { return (0i64..n).map(|x: i64| -> i64 { x * 2i64 }); }
+fn adder(k: i64) -> impl Fn(i64) -> i64 { return move |x: i64| -> i64 { x + k }; }
+fn total<A: Area>(a: A) -> i64 { return a.area() + a.name(); }
+fn lookup(n: i64) -> Option<impl Area> { if n > 0 { return Some(Rect { w: n }); } return None; }
+fn down(n: i64) -> impl Area { if n == 0 { return Rect { w: 7i64 }; } return down(n - 1i64); }
+fn again() -> impl Area { return down(1i64); }
+fn pair() -> impl Area + Copy { return Rect { w: 1i64 }; }

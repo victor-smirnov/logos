@@ -1,1 +1,1 @@
-aggregate slot `.0`: expected &dyn Shape, got Box<Sq>
+aggregate slot `.0`: expected Box<dyn Shape>, got Box<Sq>

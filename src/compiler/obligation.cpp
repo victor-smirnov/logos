@@ -62,6 +62,11 @@ void ImplTable::of_head(std::string_view trait, TypeRef self, std::vector<uint32
     out.insert(out.end(), o.wild.begin(), o.wild.end());
     if (std::string h = head_key(self); !h.empty()) add(h);
     if (self && self.kind() == K::Slice) add(std::string(1, static_cast<char>(static_cast<int>(K::Ref) + 1)));
+    // ADR 0043 D1: a trait object meets the impls of its form (`Box<T>`, `&T`, `&mut T`).
+    if (self && self.kind() == K::TraitObject && !self.raw_fat()) {
+        if (self.handle_kind().owning_object()) add(std::string(1, static_cast<char>(static_cast<int>(K::Struct) + 1)) + "Box");
+        else add(std::string(1, static_cast<char>(static_cast<int>(self.handle_kind().mut_object() ? K::MutRef : K::Ref) + 1)));
+    }
     std::sort(out.begin(), out.end());
 }
 
@@ -101,6 +106,17 @@ static bool same_type(TypeRef a, TypeRef b) {
     return types_equal(a, b);
 }
 
+TypeRef object_form_slot(TypeRef c, TypeRef p) {
+    if (!c || !p || c.kind() != K::TraitObject || c.raw_fat()) return {};
+    const auto own = c.handle_kind().owning_kind();
+    if (own == TypeRef::OwningKind::Box && p.kind() == K::Struct && p.type_args().size() == 1 &&
+        type_is_lang_item(p, "owned_box"))
+        return p.type_args()[0];
+    if (own == TypeRef::OwningKind::Borrow && p.kind() == (c.handle_kind().mut_object() ? K::MutRef : K::Ref))
+        return p.pointee();
+    return {};
+}
+
 bool unify(TypeRef c, TypeRef p, const std::vector<std::string>& generics, Subst& s, std::string_view pack) {
     if (!c || !p) return false;
     // `(A...)`: the one-element tuple of the pack takes the whole tuple.
@@ -118,6 +134,9 @@ bool unify(TypeRef c, TypeRef p, const std::vector<std::string>& generics, Subst
         s.emplace(std::move(n), c);
         return true;
     }
+    // ADR 0043 D1: `Box<dyn Tr>` is `Box<T>` at T = `dyn Tr`; `&dyn Tr` is `&T`, `&mut dyn Tr` `&mut T`.
+    if (TypeRef inner = object_form_slot(c, p); inner && t_env && t_env->unsized_dyn_of)
+        return unify(t_env->unsized_dyn_of(c), inner, generics, s, pack);
     if (p.kind() != c.kind()) return false;   // `[T]` and `&[T]` are two types, as in Rust
     switch (p.kind()) {
     case K::Ptr:
@@ -302,13 +321,13 @@ struct Solver {
         // so it holds only by an impl whose method can be called.
         const bool copy = !l.copy.empty() && trait == l.copy;
         if (copy) {
+            if (self.exclusive_borrow()) return false;
             if (scalar(self) || k == K::Never || k == K::Ref || k == K::Ptr || k == K::FnPtr || k == K::FnItem)
                 return true;
             if (k == K::Slice) return !self.owning_slice();
-            if (k == K::TraitObject) return !self.owning_trait_object();
+            if (k == K::TraitObject) return self.trait_object_copy();
             if (k == K::Tuple) return all_hold(trait, self.tuple_elems());
             if (k == K::Array) return all_hold(trait, {self.elem()});
-            if (k == K::MutRef) return false;
             return std::nullopt;
         }
         const bool fn = !l.fn.empty() && trait == l.fn;
@@ -318,6 +337,8 @@ struct Solver {
             if (k == K::FnPtr || k == K::FnItem) return sig_matches(self);
             if (k == K::Closure) {
                 if (!sig_matches(self)) return false;
+                // `&mut dyn Fn*` is `&mut F`: FnMut / FnOnce at most, never Fn (A06).
+                if (fn && self.mut_borrowed_dyn_callable()) return false;
                 // The family the closure's body admits: Fn ⊂ FnMut ⊂ FnOnce.
                 using F = TypeRef::FnFamily;
                 const int need = fn ? 0 : fn_mut ? 1 : 2;
@@ -477,6 +498,18 @@ struct Solver {
     std::optional<TypeRef> project(std::string_view trait, TypeRef self, const std::vector<TypeRef>& args,
                                    std::string_view name, const std::vector<TypeRef>& item_args = {},
                                    const std::vector<std::string>& item_lts = {}) {
+        // `<dyn Tr<Out = X> as Tr>::Out` is X: the object candidate, its own binding.
+        if (self.kind() == K::UnsizedDyn && env.object_implements && env.object_implements(self, trait)) {
+            const std::string_view names = self.assoc_type_name();
+            const auto vals = self.gat_args();
+            size_t pos = 0;
+            for (TypeRef v : vals) {
+                if (pos > names.size()) break;
+                const size_t c = std::min(names.find(',', pos), names.size());
+                if (names.substr(pos, c - pos) == name) return v;
+                pos = c + 1;
+            }
+        }
         TypeRef best{};
         bool ambiguous = false;
         for (auto& c : candidates(trait, self, args))
@@ -523,12 +556,14 @@ struct Solver {
             if (auto b = builtin(trait, self, args); b && *b) return {Kind::Builtin, nullptr, {}};
             return by_impls(trait, self, args);   // a blanket impl over a bare parameter
         }
+        if (self.kind() == K::AssocType && env.param_holds && env.param_holds(self, trait, args))
+            return {Kind::Param, nullptr, {}};
         if (auto b = builtin(trait, self, args)) {
             if (*b) return {Kind::Builtin, nullptr, {}};
             // A builtin "no" still lets an explicit impl answer (`impl Copy for MyStruct`).
         }
-        if ((self.kind() == K::TraitObject || self.kind() == K::UnsizedDyn) && env.object_implements &&
-            env.object_implements(self, trait))
+        // `dyn Tr: Tr` is the pointee's fact; `&dyn Tr` meets Tr only through an impl for `&T`.
+        if (self.kind() == K::UnsizedDyn && env.object_implements && env.object_implements(self, trait))
             return {Kind::Builtin, nullptr, {}};
         Selection s = by_impls(trait, self, args);
         if (s.holds()) return s;

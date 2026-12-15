@@ -1,0 +1,176 @@
+package test;
+
+// memoria_set — a set is an ordered map to `()` (Rust's BTreeSet is a
+// BTreeMap to a ZST), and the unit value has NO storage: the leaf is one
+// slot, the key column; the batch buffer, the DML run and the leaf batch read
+// and stage keys only. Checked against a model after every step:
+//   * i64 keys over several levels: insert (a present key is left as is),
+//     contains_key / find, remove, a batch past the end, tree_violations and
+//     check(Full) clean;
+//   * the same keys in a map to i64 take twice the leaves the set takes;
+//   * str keys: insert, a repeated insert, contains_key, remove;
+//   * in a fork: remove_range, a DML insert `select (a.k, ())` and a DML
+//     delete, `(e.key, ())` rows read back, with_entry inserting on
+//     Some and removing on None, replace_and_return / remove_and_return,
+//     revert_updates back to the parent's content; the parent still reads
+//     every key.
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.bt.check;
+use logos.std.wql.wql;
+use logos.std.wql.dml;
+use logos.mem.collections.vec;
+use logos.mem.sync;
+use logos.mem.string;
+use logos.lang.result;
+use logos.lang.option;
+use logos.std.io;
+use logos.std.fmt;
+
+container Ks { kind ordered_map; entry { key: i64, val: () } measure max(key); }
+container Kv { kind ordered_map; entry { key: i64, val: i64 } measure max(key); }
+container Ns { kind ordered_map; entry { key: str, val: () } measure max(key); }
+
+pub deem keys(t: &<typeof(Ks) as CtrFamily>::Handle) {
+    from t e select e.key
+}
+
+pub struct Row { pub k: i64 }
+pub deem add(t: &mut <typeof(Ks) as CtrFamily>::Handle, src: &[Row]) {
+    insert into t from src a select (a.k, ())
+}
+pub deem pairs(t: &<typeof(Ks) as CtrFamily>::Handle) {
+    from t e select (e.key, ())
+}
+pub deem drop_lt(t: &mut <typeof(Ks) as CtrFamily>::Handle, lim: i64) {
+    delete from t e where e.key < lim
+}
+fn put(o: Option<()>) -> Option<()> { return Option::Some(()); }
+fn del(o: Option<()>) -> Option<()> { return Option::None; }
+
+fn need(o: Option<Rc<dyn Snapshot>>) -> Rc<dyn Snapshot> {
+    return match o { Option::Some(s) => s, Option::None => { panic("no snapshot") } };
+}
+
+fn same(t: &<typeof(Ks) as CtrFamily>::Handle, m: &Vec<bool>) -> bool {
+    let rows: Vec<i64> = match keys(t) { Result::Ok(v) => v, Result::Err(_e) => { return false; } };
+    let mut j: usize = 0;
+    let mut i: usize = 0;
+    while i < m.len() {
+        if m[i] {
+            if j >= rows.len() || rows[j] != i as i64 { return false; }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return j == rows.len() && t.size() == j as u64 && t.tree_violations() == 0u64 && t.check(CheckMode::Full).is_clean();
+}
+
+fn set_leaves(c: &<typeof(Ks) as CtrFamily>::Handle) -> u64 {
+    let mut n: u64 = 0u64;
+    let mut s = c.leaf_batches();
+    while s.advance() { let b = s.batch(c); if b.len() > 0u64 { n = n + 1u64; } }
+    return n;
+}
+fn map_leaves(c: &<typeof(Kv) as CtrFamily>::Handle) -> u64 {
+    let mut n: u64 = 0u64;
+    let mut s = c.leaf_batches();
+    while s.advance() { let b = s.batch(c); if b.len() > 0u64 { n = n + 1u64; } }
+    return n;
+}
+
+fn run_all() -> i32 {
+    let n: i64 = 40000i64;
+    let mut st: Arc<MemoryStore> = store_new();
+    let mut m: Vec<bool> = Vec::<bool>::new();
+    let mut i: i64 = 0i64;
+    while i < n + 4096i64 { m.push(false); i = i + 1i64; }
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let mut t = create_ctr::<typeof(Ks)>(&s1, 1u64).unwrap();
+    i = 0i64;
+    while i < n { let k: i64 = (i * 7919i64) % n; t.insert(k, ()).unwrap(); m.set(k as usize, true); i = i + 1i64; }
+    t.insert(5i64, ()).unwrap();
+    {
+        // The same keys in a map to i64: a set's leaf carries no value
+        // column, so it holds the keys in about half the leaves.
+        let mut kv = create_ctr::<typeof(Kv)>(&s1, 3u64).unwrap();
+        i = 0i64;
+        while i < n { kv.insert((i * 7919i64) % n, 0i64).unwrap(); i = i + 1i64; }
+        let sl: u64 = set_leaves(&t);
+        let ml: u64 = map_leaves(&kv);
+        if sl * 10u64 > ml * 6u64 { return 20i32; }
+    }
+    if !same(&t, &m) { return 1i32; }
+    if !t.contains_key(17i64) || t.contains_key(n + 3i64) { return 2i32; }
+    if t.find(17i64).is_none() { return 3i32; }
+    i = 0i64;
+    while i < n { if i % 3i64 == 0i64 { if !t.remove(i).unwrap() { return 4i32; } m.set(i as usize, false); } i = i + 1i64; }
+    if t.remove(3i64).unwrap() { return 5i32; }
+    if !same(&t, &m) { return 6i32; }
+    let mut b = t.make_buffer();
+    i = n;
+    while i < n + 4096i64 { b.push(i); m.set(i as usize, true); i = i + 1i64; }
+    if !t.insert_batch(&b).unwrap() { return 7i32; }
+    if !same(&t, &m) { return 8i32; }
+    let size1: u64 = t.size();
+    let mut ns = create_ctr::<typeof(Ns)>(&s1, 2u64).unwrap();
+    ns.insert("pear", ()).unwrap();
+    ns.insert("apple", ()).unwrap();
+    ns.insert("fig", ()).unwrap();
+    ns.insert("apple", ()).unwrap();
+    if ns.size() != 3u64 || !ns.contains_key("fig") || ns.contains_key("kiwi") { return 9i32; }
+    if !ns.remove("pear").unwrap() || ns.size() != 2u64 { return 10i32; }
+    drop(t);
+    drop(ns);
+    s1.commit().unwrap();
+    let v1: u64 = s1.snapshot_id();
+    let s2: Rc<dyn Snapshot> = need(store_fork_from(&mut st, v1));
+    let mut u = open_ctr::<typeof(Ks)>(&s2, 1u64).unwrap();
+    // positional removal [100, 9000) of the present keys, in the fork
+    let mut pos: u64 = 0u64;
+    i = 0i64;
+    while i < n + 4096i64 { if m[i as usize] { if pos >= 100u64 && pos < 9000u64 { m.set(i as usize, false); } pos = pos + 1u64; } i = i + 1i64; }
+    if !u.remove_range(100u64, 9000u64).unwrap() { return 11i32; }
+    if !same(&u, &m) { return 12i32; }
+    // DML inserts 3000 keys past the end (`select (a.k, ())`), then deletes
+    // every key below them; `(e.key, ())` reads the rows back
+    let mut rs: Vec<Row> = Vec::<Row>::new();
+    i = 1000000i64;
+    while i < 1003000i64 { rs.push(Row { k: i }); i = i + 1i64; }
+    let before: u64 = u.size();
+    add(&mut u, rs.as_slice()).unwrap();
+    if u.size() != before + 3000u64 || !u.contains_key(1002999i64) { return 16i32; }
+    drop_lt(&mut u, 1000000i64).unwrap();
+    if u.size() != 3000u64 || u.tree_violations() != 0u64 { return 17i32; }
+    let pr: Vec<(i64, ())> = pairs(&u).unwrap();
+    if pr.len() != 3000 || pr[0].0 != 1000000i64 || pr[2999].0 != 1002999i64 { return 27i32; }
+    // with_entry: insert on Some for a miss, remove on None for a hit
+    u.with_entry(7i64, put).unwrap();
+    if !u.contains_key(7i64) { return 18i32; }
+    u.with_entry(7i64, del).unwrap();
+    if u.contains_key(7i64) || u.size() != 3000u64 { return 19i32; }
+    if u.replace_and_return(8i64, ()).unwrap().is_some() { return 21i32; }
+    if u.replace_and_return(8i64, ()).unwrap().is_none() { return 22i32; }
+    if u.remove_and_return(8i64).unwrap().is_none() { return 23i32; }
+    if u.remove_and_return(8i64).unwrap().is_some() { return 24i32; }
+    if !u.check(CheckMode::Full).is_clean() { return 25i32; }
+    if !u.remove_from(0u64).unwrap() || u.size() != 0u64 { return 13i32; }
+    u.insert(-7i64, ()).unwrap();
+    if u.size() != 1u64 || !u.contains_key(-7i64) { return 14i32; }
+    // revert_updates: back to the parent's content
+    u.revert_updates().unwrap();
+    if u.size() != size1 || u.tree_violations() != 0u64 { return 26i32; }
+    let p = open_ctr::<typeof(Ks)>(&s1, 1u64).unwrap();
+    if p.size() != size1 || p.tree_violations() != 0u64 { return 15i32; }
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let c: i32 = run_all();
+    if c != 0i32 { println_string(&format!("FAIL memoria_set: diagnostic code {}", c)); return 1i32; }
+    println("set: insert, remove, batch, ranges, fork, str keys");
+    return 0i32;
+}

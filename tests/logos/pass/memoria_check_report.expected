@@ -1,0 +1,10 @@
+clean: full and snapshot reports empty; snapshot mode entered the written path only (2 nodes)
+written leaf, keys swapped: keys not strictly increasing in both modes, data invariant, resolution revert container
+shared leaf, keys swapped: full reports keys not strictly increasing, snapshot mode does not enter it
+separator off by one: separator != child subtree, structural, resolution rollback snapshot
+size column: count column != child entry count
+header: child snapshot > parent snapshot, child stamped level mismatch, refcount is zero, node shape (child slot) wrong for its level
+branch: separator count != child count, branch has no child
+str keys: keys not strictly increasing, separator != child subtree
+btfl: count column != child entry count; with the index stale also column index inconsistent; column size != structure stream rank; keys not strictly increasing
+directory: directory entry without a live root, keys not strictly increasing

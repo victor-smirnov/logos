@@ -15,6 +15,7 @@ use logos.lang.clone;
 /// Represents either success (`Ok(T)`) or failure (`Err(E)`).
 ///
 /// The `?` operator propagates `Err` early from functions returning `Result<_, E>`.
+#[must_use = "this `Result` may be an `Err` variant, which should be handled"]
 #[lang = "Result"]
 pub enum Result<T, E> {
     /// Contains the success value.

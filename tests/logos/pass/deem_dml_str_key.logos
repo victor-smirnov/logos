@@ -1,0 +1,204 @@
+// deem_dml_str_key — ADR 0020 §4.3: a map keyed by `str` with an `i64` value
+// (the Z-set's shape, ADR 0039 M9) is a Deem source and a statement's target.
+// A row lends its key as `&str` out of the leaf; a statement owns it before
+// it writes. Checked against a model (a sorted list of (key, value)) after
+// every statement: 400 inserts of keys "k<n>" in scrambled order (string
+// order, not number order), an insert of a present key (refused), a delete
+// by value, an update of values over a key range (`ge`), a point update
+// (`eq`), a key move and a move onto a present key (refused), an insert into
+// a second map from the first, an upsert that reads its own target, and a
+// delete with no predicate.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.std.wql.dml;
+use logos.mem.collections.vec;
+use logos.lang.result;
+use logos.lang.option;
+use logos.lang.str;
+use logos.mem.string;
+use logos.std.io;
+use logos.std.fmt;
+
+container Edges { kind ordered_map; entry { key: str, val: i64 } measure max(key); }
+
+pub struct Row { pub key: String, pub w: i64 }
+
+pub deem add(z: &mut <typeof(Edges) as CtrFamily>::Handle, src: &[Row]) {
+    insert into z from src a select (a.key, a.w)
+}
+pub deem drop_low(z: &mut <typeof(Edges) as CtrFamily>::Handle, lo: i64) {
+    delete from z e where e.val < lo
+}
+pub deem double_from(z: &mut <typeof(Edges) as CtrFamily>::Handle, k0: &str) {
+    update z e set val = e.val * 2 where e.key >= k0
+}
+pub deem set_one(z: &mut <typeof(Edges) as CtrFamily>::Handle, k0: &str, w: i64) {
+    update z e set val = w where e.key == k0
+}
+pub deem rename(z: &mut <typeof(Edges) as CtrFamily>::Handle, k0: &str, k1: &str) {
+    update z e set key = k1 where e.key == k0
+}
+pub deem copy_upto(out: &mut <typeof(Edges) as CtrFamily>::Handle, z: &<typeof(Edges) as CtrFamily>::Handle, hi: &str) {
+    insert into out from z e where e.key <= hi select (e.key, e.val)
+}
+pub deem bump_one(z: &mut <typeof(Edges) as CtrFamily>::Handle, k0: &str) {
+    upsert into z from z e where e.key == k0 select (e.key, e.val + 1)
+}
+pub deem clear_all(z: &mut <typeof(Edges) as CtrFamily>::Handle) {
+    delete from z e
+}
+pub deem dump(z: &<typeof(Edges) as CtrFamily>::Handle) {
+    from z e select (e.key, e.val)
+}
+
+fn key_of(n: i64) -> String {
+    let mut s: String = String::new();
+    s.push_str("k");
+    s.push_i64(n);
+    return s;
+}
+
+// Byte order of two strings.
+fn str_lt(a: &str, b: &str) -> bool {
+    let n: usize = if a.len() < b.len() { a.len() } else { b.len() };
+    let mut i: usize = 0;
+    while i < n {
+        let x: u8 = a.as_bytes()[i];
+        let y: u8 = b.as_bytes()[i];
+        if x != y { return x < y; }
+        i = i + 1;
+    }
+    return a.len() < b.len();
+}
+
+// The model: (key, value), kept sorted by key.
+fn model_put(m: &mut Vec<(String, i64)>, k: &str, v: i64) {
+    let mut i: usize = 0;
+    while i < m.len() && str_lt(m[i].0.as_str(), k) { i = i + 1; }
+    if i < m.len() && str_eq(m[i].0.as_str(), k) { m[i] = (String::from_str(k), v); return; }
+    m.insert(i, (String::from_str(k), v));
+}
+fn model_find(m: &Vec<(String, i64)>, k: &str) -> i64 {
+    let mut i: usize = 0;
+    while i < m.len() { if str_eq(m[i].0.as_str(), k) { return i as i64; } i = i + 1; }
+    return -1i64;
+}
+
+fn same(z: &<typeof(Edges) as CtrFamily>::Handle, m: &Vec<(String, i64)>) -> bool {
+    let rows: Vec<(&str, i64)> = match dump(z) { Result::Ok(v) => v, Result::Err(_e) => { return false; } };
+    if rows.len() != m.len() { return false; }
+    let mut i: usize = 0;
+    while i < rows.len() {
+        if !str_eq(rows[i].0, m[i].0.as_str()) || rows[i].1 != m[i].1 { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn report(what: &str, r: Result<u64, DmlError>) -> i64 {
+    match r {
+        Result::Ok(n) => { println!("{}: {} rows", what, n); return n as i64; }
+        Result::Err(e) => {
+            // Every refusal here is found before the first write (ADR 0042 §1).
+            let nm: &str = if e.resolution.code() != 0u32 { "not retry" } else { match &e.kind { DmlErrorKind::QueryFailed(_q) => "query", DmlErrorKind::KeyPresent => "key present", DmlErrorKind::KeyRepeated => "key repeated", DmlErrorKind::TooLarge => "too large", DmlErrorKind::Store(_s) => "store" } };
+            println!("{}: {}", what, nm);
+            return -1i64;
+        }
+    }
+}
+
+fn run_all() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut z = create_ctr::<typeof(Edges)>(&snap, 1u64).unwrap();
+    let mut z2 = create_ctr::<typeof(Edges)>(&snap, 2u64).unwrap();
+    let mut m: Vec<(String, i64)> = Vec::<(String, i64)>::new();
+
+    // 400 keys "k<n>", n = 37 i mod 400 (scrambled), value n mod 50
+    let mut src: Vec<Row> = Vec::<Row>::new();
+    let mut i: i64 = 0i64;
+    while i < 400i64 {
+        let n: i64 = (i * 37i64) % 400i64;
+        src.push(Row { key: key_of(n), w: n % 50i64 });
+        model_put(&mut m, key_of(n).as_str(), n % 50i64);
+        i = i + 1i64;
+    }
+    if report("insert", add(&mut z, src.as_slice())) != 400i64 { return 10i32; }
+    if !same(&z, &m) { return 11i32; }
+    // the scan crosses leaves
+    if z.seek(0u64).leaf_block() == z.seek(399u64).leaf_block() { return 12i32; }
+
+    let mut one: Vec<Row> = Vec::<Row>::new();
+    one.push(Row { key: key_of(5000i64), w: 1i64 });
+    one.push(Row { key: key_of(7i64), w: 1i64 });
+    if report("insert of a present key", add(&mut z, one.as_slice())) != -1i64 { return 13i32; }
+    if !same(&z, &m) { return 14i32; }
+
+    // delete every value below 10
+    let mut kept: Vec<(String, i64)> = Vec::<(String, i64)>::new();
+    let mut gone: i64 = 0i64;
+    let mut r: usize = 0;
+    while r < m.len() { if m[r].1 < 10i64 { gone = gone + 1i64; } else { kept.push((m[r].0.clone(), m[r].1)); } r = r + 1; }
+    m = kept;
+    if report("delete", drop_low(&mut z, 10i64)) != gone { return 15i32; }
+    if !same(&z, &m) { return 16i32; }
+
+    // double every value with key >= "k7" (string order: k7, k70.., k8, k9..)
+    let mut nd: i64 = 0i64;
+    r = 0;
+    while r < m.len() { if !str_lt(m[r].0.as_str(), "k7") { m[r] = (m[r].0.clone(), m[r].1 * 2i64); nd = nd + 1i64; } r = r + 1; }
+    if report("update from a key", double_from(&mut z, "k7")) != nd { return 17i32; }
+    if !same(&z, &m) { return 18i32; }
+
+    // a point update
+    let p: i64 = model_find(&m, "k123");
+    if p < 0i64 { return 19i32; }
+    m[p as usize] = (m[p as usize].0.clone(), -5i64);
+    if report("update one key", set_one(&mut z, "k123", -5i64)) != 1i64 { return 20i32; }
+    if !same(&z, &m) { return 21i32; }
+
+    // move k123 to "a-first", then try onto a present key
+    let w: i64 = m[p as usize].1;
+    m.remove(p as usize);
+    model_put(&mut m, "a-first", w);
+    if report("move a key", rename(&mut z, "k123", "a-first")) != 1i64 { return 22i32; }
+    if !same(&z, &m) { return 23i32; }
+    if report("move onto a present key", rename(&mut z, "a-first", "k399")) != -1i64 { return 24i32; }
+    if !same(&z, &m) { return 25i32; }
+
+    // a second map from the first: every key <= "k2"
+    let mut m2: Vec<(String, i64)> = Vec::<(String, i64)>::new();
+    r = 0;
+    while r < m.len() { if !str_lt("k2", m[r].0.as_str()) { m2.push((m[r].0.clone(), m[r].1)); } r = r + 1; }
+    if report("insert into another map", copy_upto(&mut z2, &z, "k2")) != m2.len() as i64 { return 26i32; }
+    if !same(&z2, &m2) { return 27i32; }
+    if !same(&z, &m) { return 28i32; }
+
+    // an upsert that reads its own target
+    let q: i64 = model_find(&m, "k399");
+    if q < 0i64 { return 29i32; }
+    m[q as usize] = (m[q as usize].0.clone(), m[q as usize].1 + 1i64);
+    if report("upsert from the target", bump_one(&mut z, "k399")) != 1i64 { return 30i32; }
+    if !same(&z, &m) { return 31i32; }
+
+    if report("delete everything", clear_all(&mut z)) != m.len() as i64 { return 32i32; }
+    m.clear();
+    if !same(&z, &m) { return 33i32; }
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 { return 0i32; }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL deem_dml_str_key: diagnostic code ");
+    msg.push_i64(code as i64);
+    eprintln_string(&msg);
+    return 1i32;
+}

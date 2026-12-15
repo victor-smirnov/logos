@@ -37,6 +37,7 @@ inline constexpr char kSelfTypeParamName[] = "Self";
 #include <logos/compiler/source_map.hpp>
 #include "hir_lower.hpp"
 #include <logos/compiler/str_map.hpp>
+#include "lazy_fn_map.hpp"
 #include <logos/writ/compat.hpp>
 #include <logos/writ/compat.hpp>
 #include <logos/writ/compat.hpp>
@@ -85,7 +86,7 @@ std::string type_str(TypeRef t, bool source_form);
 // falls back to plain type_str.  Returns {expected_str, got_str}.
 inline std::pair<std::string, std::string>
 type_str_pair(TypeRef expected, TypeRef got) {
-    if (!expected || !got) return {type_str(expected), type_str(got)};
+    if (!expected || !got) return {type_display(expected), type_display(got)};
     auto need_qual = [&](TypeRef a, TypeRef b) -> bool {
         auto ka = TypeRef(a).kind();
         auto kb = TypeRef(b).kind();
@@ -100,12 +101,12 @@ type_str_pair(TypeRef expected, TypeRef got) {
         }
         return false;
     };
-    if (!need_qual(expected, got)) return {type_str(expected), type_str(got)};
+    if (!need_qual(expected, got)) return {type_display(expected), type_display(got)};
     auto qualify = [](TypeRef t) {
         std::string r;
         auto pkg = TypeRef(t).pkg_name();
         if (!pkg.empty()) { r.append(pkg); r += '.'; }
-        r += type_str(t);
+        r += type_display(t);
         return r;
     };
     return {qualify(expected), qualify(got)};
@@ -170,6 +171,7 @@ inline bool pat_byval_mut(writ::TinyMapView n) {
 // etc. directly. PIMPL-style: SemaChecker exposes only take/install
 // methods, never the field types.
 class SemaCheckerSnapshot;
+namespace sema_persist { struct ArchiveSema; }
 
 // Stage E: the LProgram::MetaprogHandler / MetaprogTarget structs were deleted
 // (those tables now live as Writ mirror views — MetaprogHandlerView /
@@ -192,6 +194,31 @@ struct MetaprogTargetStage  { size_t ast_idx; uint32_t item_offset; std::string 
 class SemaChecker {
 public:
     friend class SemaCheckerSnapshot;
+    friend struct SemaPersistAccess;
+    void sema_persist_check_(const SemaCheckerSnapshot& snap, TypePool& pool,
+                             const std::vector<writ::Writ>& asts);
+    // ADR 0045 R4c: the producer persists its packages' tables; a consumer
+    // installs them for the binary ASTs they cover instead of collecting them.
+    void persist_produce_(const std::vector<writ::Writ>& asts, lir::LProgram& prog);
+    void persist_install_(const std::vector<writ::Writ>& asts, lir::LProgram& prog);
+    // ADR 0045 R4d: an armed producer records each own AST's LIR contribution
+    // (lir_capture_*); a consumer splices it for a binary AST instead of
+    // lowering it (lir_install_, false = lower it). LOGOS_LIR_PERSIST=0: lower.
+    struct LirOut;
+    std::shared_ptr<LirOut> lir_out_;
+    std::unordered_map<const void*, std::shared_ptr<writ::DeepCopyState>> lir_in_;
+    std::unordered_set<std::string> lir_installed_wkeys_;
+    std::unordered_set<const writ::MemHolder*> lir_covered_;   // the ASTs persist_install_ installed
+    LirOut& lir_out_doc_(lir::LProgram& prog);
+    uint32_t lir_type_rid_(lir::LProgram& prog, TypeRef t);   // R5j: its TYPE_RID in this archive
+    void lir_capture_begin_(lir::LProgram& prog);
+    void lir_capture_end_(lir::LProgram& prog);
+    std::string lir_finish_(lir::LProgram& prog);
+    bool lir_install_(lir::LProgram& prog);
+    writ::DeepCopyState& lir_in_for_(const sema_persist::ArchiveSema& a, lir::LProgram& prog);
+    void persist_dump_(const std::vector<writ::Writ>& asts);
+    static bool node_key_parse_(std::string_view k, const writ::MemHolder*& h, const uint8_t*& node,
+                                std::string_view& sfx);
 
     lir::LProgram run(const std::vector<writ::Writ>& asts,
                       const std::vector<std::string>& filenames,
@@ -201,7 +228,7 @@ public:
     // into an opaque snapshot. Called at the end of run() when cache is
     // bound; the cache stores the result and feeds it back via
     // install_snapshot on the next sema_lower invocation.
-    std::unique_ptr<SemaCheckerSnapshot> take_snapshot();
+    std::unique_ptr<SemaCheckerSnapshot> take_snapshot(bool whole = false);
     // M5: move-in the snapshot — replaces this checker's symbol tables
     // wholesale. Called at start of run() when cache is bound and
     // already has a snapshot from a prior invocation.
@@ -215,7 +242,7 @@ public:
     // A from_binary fn whose symbol is here has its body in that .o, so sema
     // skips lowering it and the linker resolves the symbol (codegen
     // forward-declares it — same predicate as mlir_gen's is_binary_skip).
-    void set_binary_symbols(const logos::compiler::StrSet* s) { binary_symbols_ = s; }
+    void set_binary_symbols(const logos::compiler::SharedStrSet* s) { binary_symbols_ = s; }
     // G156-1: dependency-archive nominal decls (pkg,name) for the ambiguity universe.
     void set_metaprog_keep_fns(std::vector<std::string> names) {
         metaprog_keep_fns_ = std::move(names);
@@ -541,6 +568,20 @@ private:
         if (!pkg.empty()) t.pkg_name = std::string(pkg);
         else if (auto rp = resolve_enum_pkg_(name); !rp.empty()) t.pkg_name = std::move(rp);
         return pool_->alloc(std::move(t));
+    }
+    // `t` (a literal of the self type, regions inferred) with the impl self
+    // type's lifetime arguments: a literal spelled `Self` IS Self.
+    TypeRef with_self_regions_(TypeRef t, TypeRef self) {
+        if (!t || !self || TypeRef(t).kind() != TypeRef(self).kind() ||
+            TypeRef(self).lifetime_args().empty())
+            return t;
+        if (TypeRef(t).kind() == LogosType::Kind::Enum && TypeRef(t).enum_name() == TypeRef(self).enum_name())
+            return make_generic_enum(TypeRef(t).enum_name(), TypeRef(t).type_args(), TypeRef(self).lifetime_args(),
+                                     TypeRef(t).pkg_name());
+        if (TypeRef(t).kind() == LogosType::Kind::Struct && TypeRef(t).struct_name() == TypeRef(self).struct_name())
+            return make_generic_struct(TypeRef(t).struct_name(), TypeRef(t).type_args(), TypeRef(self).lifetime_args(),
+                                       TypeRef(t).pkg_name());
+        return t;
     }
     TypeRef make_tuple_type(std::vector<TypeRef> elems) {
         LogosTypeBuilder t; t.kind = LogosType::Kind::Tuple;
@@ -903,7 +944,7 @@ private:
             return t;
         }
         case K::TraitObject: {
-            if (t.trait_owning_kind() == TypeRef::OwningKind::Borrow && !t.raw_fat()) {
+            if (t.handle_kind().owning_kind() == TypeRef::OwningKind::Borrow && !t.raw_fat()) {
                 std::string dlt(t.lifetime());
                 if (dlt == "'_" || dlt == "_") dlt.clear();
                 if (dlt.empty()) { dlt = fresh(); logos::probe::census("mint.traitobject.elided"); }
@@ -913,7 +954,7 @@ private:
                 for (auto a : t.type_args()) as.push_back(mint_type_lts_(a, out, fixed, depth + 1));
                 return dyn_mut_(dyn_binds_(make_trait_object(t.trait_name(), std::move(as), TraitOwningKind::Borrow,
                                                   t.trait_requires_send(), t.trait_requires_sync(), dlt,
-                                                  t.pkg_name()), t), t.mut_borrowed_trait_object());
+                                                  t.pkg_name()), t), t.handle_kind().mut_object());
             }
             return t;
         }
@@ -1171,11 +1212,15 @@ private:
                         if (rl[i] == lp && !hl[i].empty() && hl[i] != "'_" &&
                             (outlives_is_static(hl[i]) || current_lt_binders().count(outlives_norm(hl[i]))))
                             { hinted = hl[i]; named = true; }
+                } else if (TypeRef h = ret_hint_(); h && ret && TypeRef(h).kind() == TypeRef(ret).kind() &&
+                           (TypeRef(h).kind() == LogosType::Kind::Ref || TypeRef(h).kind() == LogosType::Kind::MutRef)) {
+                    // The same at a reference: `return bar()` in `-> &'a i64`.
+                    std::string hl(TypeRef(h).lifetime());
+                    if (TypeRef(ret).lifetime() == lp && !hl.empty() && hl != "'_" &&
+                        (outlives_is_static(hl) || current_lt_binders().count(outlives_norm(hl))))
+                        { hinted = hl; named = true; }
                 }
-                if (named) ls[lp] = hinted;
-                else if (auto v = fn_binder_variance_(param_types, ret, lp);
-                         v && *v != Variance::Co && *v != Variance::BiVar) ls[lp] = "";
-                else ls[lp] = "'static";
+                ls[lp] = named ? hinted : "";
             } else
                 ls[lp] = mint_lt_();
         }
@@ -2531,7 +2576,8 @@ private:
                                   std::string_view pkg = {}) {
         LogosTypeBuilder t; t.kind = LogosType::Kind::UnsizedDyn;
         t.trait_name = std::string(tname);
-        t.pkg_name = std::string(pkg);   // the trait's package when it must be said (a homonym)
+        t.pkg_name = std::string(pkg);   // as make_trait_object: a written name resolves here
+        if (pkg.empty()) if (auto* ti = resolve_trait(tname)) t.pkg_name = ti->package;
         t.type_args = std::move(args);
         t.lifetime = std::move(lt);
         // `dyn Trait + Send/Sync` inside an owning container (`Box<dyn …>`):
@@ -2960,11 +3006,83 @@ private:
     // #741: the `&mut dyn Tr` form of a borrowed trait object (the borrow's
     // mutability is part of the type); `t` unchanged when `m` is false.
     TypeRef dyn_mut_(TypeRef t, bool m) {
-        if (!m || !t || TypeRef(t).kind() != LogosType::Kind::TraitObject || TypeRef(t).owning_trait_object() ||
+        if (!m || !t || TypeRef(t).kind() != LogosType::Kind::TraitObject || TypeRef(t).handle_kind().owning_object() ||
             TypeRef(t).raw_fat())
             return t;
         LogosTypeBuilder b = TypeRef(t).to_builder();
         b.const_val = int64_t(uint64_t(b.const_val.value_or(0)) | TypeRef::DYN_MUT_BORROW_BIT);
+        return pool_->alloc(std::move(b));
+    }
+    // G168-A: an enum payload hint that is an object (`&dyn Tr`, `Box<dyn Tr>`,
+    // `&mut dyn FnMut`, `Box<dyn Fn>`): the variant takes the hint, not the
+    // concrete argument's type. One answer for both enum-literal paths.
+    bool payload_wraps_dyn_(TypeRef t) {
+        if (!t) return false;
+        TypeRef u(t);
+        if ((u.kind() == LogosType::Kind::Ref || u.kind() == LogosType::Kind::MutRef) && u.pointee()) u = u.pointee();
+        if (is_stdlib_box(u) && u.type_args().size() == 1) u = u.type_args()[0];
+        const HandleKind h = u.handle_kind();   // ADR 0047 R7: the Rc / Arc object too (R10)
+        return h && h.form != HandleKind::Form::Pointee;
+    }
+    // ADR 0047 R6c: the `dyn Fn*` object a slot holds — a borrowed `&dyn Fn*`
+    // itself, or the object in a Box / Rc / Arc. Null otherwise.
+    TypeRef dyn_callable_in_(TypeRef t) {
+        if (!t) return TypeRef(nullptr);
+        if ((is_stdlib_box(t) || is_stdlib_rc_or_arc(t)) && TypeRef(t).type_args().size() == 1) t = TypeRef(t).type_args()[0];
+        else if (is_ref_like(TypeRef(t).kind()) && TypeRef(t).pointee()) t = TypeRef(t).pointee();   // `&Closure` spellings
+        return t && TypeRef(t).dyn_callable() ? t : TypeRef(nullptr);
+    }
+    // The source an unsize into `slot` erases: `src` under the slot's own form
+    // (`&` / `&mut` for a borrowed object, the same Box / Rc / Arc). Null otherwise.
+    TypeRef unsize_source_in_(TypeRef src, TypeRef slot) {
+        if (!src || !slot) return TypeRef(nullptr);
+        auto sk = TypeRef(src).kind();
+        if (TypeRef(slot).borrowed_dyn_callable())
+            return (sk == LogosType::Kind::MutRef || (sk == LogosType::Kind::Ref && !TypeRef(slot).mut_borrowed_dyn_callable()))
+                ? TypeRef(src).pointee() : TypeRef(nullptr);
+        if (sk == LogosType::Kind::Struct && TypeRef(src).type_args().size() == 1 &&
+            TypeRef(src).struct_name() == TypeRef(slot).struct_name() && (is_stdlib_box(src) || is_stdlib_rc_or_arc(src)))
+            return TypeRef(src).type_args()[0];
+        return TypeRef(nullptr);
+    }
+    // A type parameter whose Fn-family bound fits the object `obj`: the same
+    // signature, a family no wider than the object's (an `F: Fn` is a `dyn FnMut`).
+    bool fn_bound_fits_(TypeRef tv, TypeRef obj) {
+        // KEY-IDENTITY: a TYPE-PARAMETER name, scoped to the signature being
+        // checked — see SemaChecker::normalize_assoc_eq.
+        auto bit = current_type_bounds_.find(std::string(TypeRef(tv).type_var_name()));
+        if (bit == current_type_bounds_.end()) return false;
+        for (auto& b : bit->second) {
+            if (!b.is_fn_family) continue;
+            const int fam = int(b.fn_level) + 1;
+            auto ps = TypeRef(obj).closure_params();
+            bool ok = fam <= int(TypeRef(obj).closure_fn_family()) && b.fn_params.size() == ps.size() &&
+                      types_equal(b.fn_ret ? b.fn_ret : void_t(), TypeRef(obj).closure_ret());
+            for (size_t i = 0; ok && i < ps.size(); ++i) ok = types_equal(b.fn_params[i], ps[i]);
+            if (ok) return true;
+        }
+        return false;
+    }
+    // A fn item or fn pointer of the object's signature: it implements every Fn
+    // trait, so it unsizes into any `dyn Fn*` (rustc: `Box::new(f) as Box<dyn Fn>`).
+    bool fn_value_fits_(TypeRef src, TypeRef obj) {
+        if (!src || !LogosType::is_fn_value_kind(TypeRef(src).kind()) || TypeRef(src).c_variadic()) return false;
+        auto sp = TypeRef(src).closure_params(), op = TypeRef(obj).closure_params();
+        bool ok = sp.size() == op.size() && types_equal(TypeRef(src).closure_ret() ? TypeRef(src).closure_ret() : void_t(),
+                                                       TypeRef(obj).closure_ret() ? TypeRef(obj).closure_ret() : void_t());
+        for (size_t i = 0; ok && i < sp.size(); ++i) ok = types_equal(sp[i], op[i]);
+        return ok;
+    }
+    // `&(dyn Fn* + Sync)` / `&mut (dyn Fn* ..)`: the parenthesised `dyn Fn*`
+    // resolved as the bare (owning Box) form; behind a borrow it is the borrowed
+    // object, as `&dyn Fn*` written without parentheses is (R19). Null otherwise.
+    TypeRef dyn_callable_behind_ref_(TypeRef inner, bool m, const std::string& lt) {
+        if (!inner || !TypeRef(inner).dyn_callable() ||
+            (uint64_t(TypeRef(inner).const_val().value_or(0)) & 0xffull) != uint64_t(TraitOwningKind::Box))
+            return TypeRef(nullptr);
+        LogosTypeBuilder b = TypeRef(inner).to_builder();
+        b.const_val = int64_t((uint64_t(*b.const_val) & ~0xffull) | (m ? TypeRef::DYN_MUT_BORROW_BIT : 0));
+        b.lifetime = lt;
         return pool_->alloc(std::move(b));
     }
     // A trait object's associated-type bindings (`dyn P<Out = i64>`: gat_args, in
@@ -2978,21 +3096,30 @@ private:
         if (!o || (TypeRef(o).kind() != LogosType::Kind::TraitObject && TypeRef(o).kind() != LogosType::Kind::UnsizedDyn))
             return nullptr;
         auto binds = TypeRef(o).gat_args();
-        if (binds.empty()) return nullptr;
-        std::string tn(TypeRef(o).trait_name());
-        const SemaTraitInfo* ti = TypeRef(o).pkg_name().empty() ? find_trait_iter_scoped(tn)
-                                                                 : resolve_trait(std::string(TypeRef(o).pkg_name()) + "::" + tn);
-        if (!ti) ti = find_trait_iter_scoped(tn);
-        if (!ti) return nullptr;
-        for (size_t i = 0; i < ti->assoc_types.size() && i < binds.size(); ++i)
-            if (ti->assoc_types[i].name == assoc) return binds[i];
+        const std::string names(TypeRef(o).assoc_type_name());   // `Out,Len`, in the order of dyn_assoc_items_
+        size_t pos = 0;
+        for (TypeRef b : binds) {
+            const size_t c = std::min(names.find(',', pos), names.size());
+            if (std::string_view(names).substr(pos, c - pos) == assoc) return b;
+            pos = c + 1;
+        }
         return nullptr;
     }
+    // The object's identity a rebuild carries from its source: the bindings and
+    // the `+ Send` / `+ Sync` bits (`&(dyn Tr + Sync)` is still `+ Sync`).
     TypeRef dyn_binds_(TypeRef rebuilt, TypeRef src) {
-        if (!rebuilt || !src || TypeRef(src).gat_args().empty()) return rebuilt;
+        if (!rebuilt || !src) return rebuilt;
+        const int64_t bits = (TypeRef(src).kind() == LogosType::Kind::TraitObject ||
+                              TypeRef(src).kind() == LogosType::Kind::UnsizedDyn)
+                                 ? TypeRef(src).const_val().value_or(0) & int64_t(TRAIT_BOUND_SEND_BIT | TRAIT_BOUND_SYNC_BIT) : 0;
+        const int64_t cv = TypeRef(rebuilt).const_val().value_or(0);
+        if (TypeRef(src).gat_args().empty() && (cv | bits) == cv) return rebuilt;
         auto b = TypeRef(rebuilt).to_builder();
-        b.gat_args = TypeRef(src).gat_args();
-        b.assoc_type_name = std::string(TypeRef(src).assoc_type_name());
+        if (!TypeRef(src).gat_args().empty()) {
+            b.gat_args = TypeRef(src).gat_args();
+            b.assoc_type_name = std::string(TypeRef(src).assoc_type_name());
+        }
+        if (bits) b.const_val = cv | bits;
         return pool_->alloc(std::move(b));
     }
     TypeRef make_trait_object(std::string_view tname,
@@ -3245,8 +3372,7 @@ private:
             while (t && (t.kind() == LogosType::Kind::Ref ||
                          t.kind() == LogosType::Kind::MutRef))
                 t = t.pointee();
-            return t && t.kind() == LogosType::Kind::Struct &&
-                   std::string(t.struct_name()) == "Box";
+            return is_stdlib_box(t);   // ADR 0047 D5: the lang item, not the name
         };
         std::function<bool(lir_view::ExprRef)> recv_unowned_ =
             [&](lir_view::ExprRef x) -> bool {
@@ -3969,7 +4095,7 @@ private:
     static TypeRef shared_owner_dyn_pointee_(TypeRef got, TypeRef want) {
         using K = LogosType::Kind;
         if (!got || !want || TypeRef(want).kind() != K::TraitObject ||
-            TypeRef(want).owning_trait_object()) return nullptr;
+            TypeRef(want).handle_kind().owning_object()) return nullptr;
         if (TypeRef(got).kind() != K::Ref && TypeRef(got).kind() != K::MutRef) return nullptr;
         TypeRef p = TypeRef(got).pointee();
         if (!p || !is_stdlib_rc_or_arc(p) || TypeRef(p).type_args().size() != 1) return nullptr;
@@ -4473,7 +4599,8 @@ private:
     // only fires for fns currently; struct/enum unused-param checks need
     // more thought (phantom-data convention may legitimately exist).
     void check_unused_generics_in_funcs() {
-        for (auto& [_k, fi] : generic_funcs_) {
+        for (auto& [_k, fi] : generic_funcs_.materialized()) {
+            if (fi.from_archive) continue;
             // Skip synthetic blanket-impl methods — the typeparam is
             // implicit from the impl bound and intentionally absent from
             // the signature when the method only forwards to a trait fn.
@@ -4602,8 +4729,9 @@ private:
                 }
             }
         };
-        for (auto& [_k, fi] : generic_funcs_) check_bounds(fi.type_params,
-            std::format("fn {}", fi.base_name));
+        // An archive's functions were checked by its producer, against the same traits.
+        for (auto& [_k, fi] : generic_funcs_.materialized())
+            if (!fi.from_archive) check_bounds(fi.type_params, std::format("fn {}", fi.base_name));
         for (auto& [_d, si] : structs_)      check_bounds(si.type_params,
             std::format("struct {}", defs_.path(_d)));
         for (auto& [_d, ei] : enums_)        check_bounds(ei.type_params,
@@ -4759,8 +4887,9 @@ private:
                 continue;
             }
             if ((tgts & target_bit) == 0) {
-                error(std::format("attribute '#[{}]' is not valid on {} '{}'",
-                                  aname, attr_target_name(target), target_name));
+                error(std::format("attribute '#[{}]' is not valid on {} '{}'{}",
+                                  aname, attr_target_name(target), target_name,
+                                  aname == "inline" ? " (E0518)" : ""));
                 continue;
             }
             // Per-attribute extra checks:
@@ -5030,7 +5159,8 @@ private:
     // A mention's predicates instantiated: on_tv(actual type arg, region) / on_lt(long, short).
     void expand_wf_preds(TypeRef x,
                          const std::function<void(TypeRef, const std::string&)>& on_tv,
-                         const std::function<void(const std::string&, const std::string&)>& on_lt);
+                         const std::function<void(const std::string&, const std::string&)>& on_lt,
+                         bool minted_ok = false);
     static bool wf_lt_usable(std::string_view r) {
         return !r.empty() && !lt_is_minted(r) && r != "'_" && r != "_";
     }
@@ -5090,12 +5220,15 @@ private:
     std::vector<std::string> metaprog_keep_fns_;
     std::unordered_map<size_t, StrSet> metaprog_reach_;   // per AST index
     size_t cur_ast_idx_             = static_cast<size_t>(-1);
+    // Each package's LAST AST index in this lowering: a struct whose package is
+    // still ahead of cur_ast_idx_ is lowered later in this program.
+    StrMap<size_t> pkg_last_ast_;
 
     // Skeleton-skip gate: symbol names already compiled into a linked
     // archive's .o (nm --defined-only). Caller-owned; outlives sema. When a
     // from_binary fn's name is in here, lower_fn skips its body (mlir_gen
     // forward-declares it on the same predicate; the linker resolves it).
-    const logos::compiler::StrSet* binary_symbols_ = nullptr;
+    const logos::compiler::SharedStrSet* binary_symbols_ = nullptr;
     // G156-1: dep-archive nominal decls (pkg,name) from the v3 exports trailer.
     // How many from_binary fn bodies were skeleton-skipped this run. Surfaced
     // under LOGOS_SEMA_PHASE_TIMING as an observability hook for the skip path.
@@ -5533,7 +5666,7 @@ private:
         }
         if (!pt) return {};
         bool droppable =
-            (TypeRef(pt).owning_trait_object() ||
+            (TypeRef(pt).handle_kind().owning_object() ||
              (path_owning_dyn &&
               TypeRef(pt).kind() == LogosType::Kind::TraitObject) ||
              !drop_fn_for(pt).empty() || has_droppable_fields(pt));
@@ -5942,11 +6075,10 @@ private:
             // predicate, as the call form in lower_call.
             // A BORROWED trait object is not an owner — PROBES.md 2026-09-11b
             // "A BORROW OF AN OWNING `Box<dyn>` IS THE OWNER'S OWN VarRef".
-            const bool borrowed_dyn =
-                vt_ && TypeRef(vt_).kind() == LogosType::Kind::TraitObject &&
-                !TypeRef(vt_).owning_trait_object();
+            // ADR 0047 D4: a `&mut dyn Tr` is an exclusive borrow, handled as `&mut T`.
+            const bool borrowed_dyn = vt_ && TypeRef(vt_).trait_object_copy();
             if (!borrowed_dyn && guard_binding_(nm, false) &&
-                (is_move_type(vt_) || (vt_ && TypeRef(vt_).kind() == LogosType::Kind::MutRef))) {
+                (is_move_type(vt_) || (vt_ && TypeRef(vt_).exclusive_borrow()))) {
                 error(std::format("cannot move out of `{}` in pattern guard: a guard sees its arm's "
                                   "bindings by reference (rustc E0507)", nm));
                 return;
@@ -5959,7 +6091,7 @@ private:
             // not sema's) — but a closure body's use of a CAPTURED one decides
             // the capture: `|| { let bar = b; }` takes `b` by value, as rustc
             // does, not by reference (a `&mut` copied out of a shared borrow).
-            else if (vt_ && TypeRef(vt_).kind() == LogosType::Kind::MutRef)
+            else if (vt_ && TypeRef(vt_).exclusive_borrow())
                 for (auto it = scope_.rbegin(); it != scope_.rend(); ++it) {
                     if (it->vars.count(nm)) break;
                     if (it->closure_boundary) {
@@ -6260,6 +6392,7 @@ private:
             if (!scope_.back().vars.count(sname))
                 scope_.back().var_order.push_back(sname);
             scope_.back().vars[sname] = {t, is_mut, false, slot};
+            if (!fn_mentions_opaque_ && mentions_opaque_(t)) fn_mentions_opaque_ = true;
         }
     }
 
@@ -6408,6 +6541,7 @@ private:
                             bool non_exhaustive = false;  // #[non_exhaustive]
                             bool is_data_plain = true;  // false if any field is Kind::ZonedStruct
                             bool is_annotation_type = false;  // #[annotation] datatype (see StructDraft::is_annotation_type)
+                            std::optional<std::string> must_use;   // `#[must_use]` / `#[must_use = "why"]`
                             DefId def;   // #438: this declaration's identity
                             bool is_tuple_struct = false;  // B-ts-01: `struct Foo(T1, T2);` — positional fields, ctor is `Foo(a, b)` and pattern is `Foo(x, y)`
                             bool no_auto_drop = false;  // `#[no_auto_drop]` — compiler emits NO auto-Drop (user drop + field drop) for this struct. ManuallyDrop<T> lang-item shape.
@@ -6524,6 +6658,7 @@ private:
                             TypeRef     owner_self = nullptr;   // the impl's (struct body's) Self, its parameters as type variables
                             std::vector<TypeParam> type_params; bool is_vararg = false;
                             std::string decl_key;   // ADR 0030 S9 row 1: see decl_symbols_
+                            TypeRef rpit_written = nullptr;   // ADR 0041: the return type as written; ret_type holds the opaque types
                             // CP-cm-16 follow-up: full impl-target pattern (with
                             // TypeVars unsubstituted) for impl-block-derived
                             // methods on partial-spec impls
@@ -6559,6 +6694,7 @@ private:
                             bool is_module_only = false;
                             bool is_extern = false;
                             bool is_fn_macro = false;  // #[fn_macro] callee for name!(...)
+                            int64_t fn_hints = 0;      // ADR 0044 D1: lir_schema::decl_keys::FnHint bits
                             bool is_token_macro = false; // #[token_macro] callee (str RAW_TEXT)
                             std::string base_name;
                             // SEPARATOR CLASS — the two facts every consumer
@@ -6614,6 +6750,9 @@ private:
                             // (T → ! via fallback) from `fn f<T>() -> T
                             // { return 0; }` (T unbound → ambiguous error).
                             bool body_always_diverges = false;
+                            // ADR 0045: installed from an archive's snapshot, whose producer
+                            // already ran the collect sweeps over it. Not persisted.
+                            bool from_archive = false;
                           };
     struct SemaVariantInfo{
         std::string_view name; int64_t value;
@@ -6641,6 +6780,7 @@ private:
         bool explicit_disc = false;      // some variant states `= value`
         std::string doc;     // outer `///` doc-comment
         bool zoned2 = false; // #[zoned2]: niche enum's Ref arm self-relative at-rest (F3)
+        std::optional<std::string> must_use;   // `#[must_use]` / `#[must_use = "why"]`
         bool borrow_carrying = false; // #[borrow_carrying]: a value (WAny) may hold a Ref into an arena
         bool non_exhaustive = false;  // #[non_exhaustive]
     };
@@ -6682,6 +6822,7 @@ private:
         std::vector<std::pair<std::string, TraitBound>> self_proj_bounds;
         writ::AnyVal default_ast{};    // AST node for default method (valid when has_default)
         writ::MemHolder* default_holder = nullptr;  // zone that owns default_ast
+        int64_t fn_hints = 0;   // ADR 0044 D1: the default body's hints
         std::string doc;     // Phase A.2: outer `///` doc-comment
     };
     struct SemaAssocTypeInfo {
@@ -6715,6 +6856,7 @@ private:
         std::vector<TraitBound> supertraits;  // e.g. [{Display,[]}, {Into,[i32]}] for trait Foo: Display + Into<i32>
         bool is_unsafe = false;               // declared as `unsafe trait`
         bool is_auto   = false;               // declared with `auto trait`
+        std::optional<std::string> must_use;   // `#[must_use]` / `#[must_use = "why"]` on the trait
         bool is_writ = false;               // trait carries #[type_code] —
                                               // Writ-tagged datatype family;
                                               // reflect::<T>() routes through
@@ -6729,6 +6871,33 @@ private:
         // #438: this trait's identity; defs_[def] is (package, name).
         DefId def;
     };
+    // The associated types a `dyn Tr<..>` binds: Tr's own, then those of its supertrait
+    // closure (rustc: E0191 asks every one, E0220 accepts any), each with the trait that
+    // declares it and that trait's arguments in terms of the object's.
+    struct DynAssocItem { const SemaTraitInfo* decl; std::vector<TypeRef> args; std::string name; };
+    std::vector<DynAssocItem> dyn_assoc_items_(const SemaTraitInfo* ti, std::vector<TypeRef> args) {
+        std::vector<DynAssocItem> out;
+        std::vector<std::pair<const SemaTraitInfo*, std::vector<TypeRef>>> work{{ti, std::move(args)}};
+        StrSet seen;
+        for (size_t w = 0; w < work.size(); ++w) {
+            const SemaTraitInfo* t = work[w].first;
+            if (!t || !seen.insert(trait_path(*t)).second) continue;
+            for (auto& at : t->assoc_types)
+                if (std::none_of(out.begin(), out.end(), [&](const DynAssocItem& i) { return i.name == at.name; }))
+                    out.push_back({t, work[w].second, at.name});
+            SemaSubst sub;
+            for (size_t i = 0; i < t->type_params.size() && i < work[w].second.size(); ++i)
+                sub[t->type_params[i].name] = work[w].second[i];
+            for (auto& s : t->supertraits) {
+                const SemaTraitInfo* st = s.trait_def ? trait_info(s.trait_def)
+                                                      : trait_by_key(s.canonical_trait.empty() ? s.trait_name : s.canonical_trait);
+                std::vector<TypeRef> sa;
+                for (auto a : s.type_args) sa.push_back(sub.empty() ? a : subst_type_sema(a, sub));
+                work.push_back({st, std::move(sa)});
+            }
+        }
+        return out;
+    }
     struct SemaImplInfo {
         std::string trait_name;
         std::string target_type;
@@ -6832,8 +7001,8 @@ private:
     // target is the OWNING trait object, keyed apart from the generic `Box`
     // (whose name it spells) and from `dyn Tr2`; empty for any other type.
     static std::string box_dyn_impl_target_(TypeRef t) {
-        if (!t || TypeRef(t).kind() != LogosType::Kind::TraitObject || !TypeRef(t).owning_trait_object() ||
-            TypeRef(t).trait_owning_kind() != TypeRef::OwningKind::Box) return {};
+        if (!t || TypeRef(t).kind() != LogosType::Kind::TraitObject || !TypeRef(t).handle_kind().owning_object() ||
+            TypeRef(t).handle_kind().owning_kind() != TypeRef::OwningKind::Box) return {};
         return "$boxdyn$" + std::string(TypeRef(t).trait_name());
     }
     std::string impl_method_base_(writ::TinyMapView tnode, const std::string& target, TypeRef target_resolved) {
@@ -6879,6 +7048,17 @@ private:
     // collect_fn consumes it onto SemaFuncInfo.is_fn_macro. Function-style
     // macros `name!(...)` resolve only callees with this flag set.
     bool pending_fn_macro_ = false;
+    int64_t pending_fn_hints_ = 0;   // ADR 0044 D1: `#[inline]` / `#[cold]` before the next fn
+    int64_t fn_hint_of_(writ::TinyMapView ann);
+    std::optional<std::string> must_use_attr_(const std::vector<writ::TinyMapView>& annots);
+    std::string must_use_type_desc_(TypeRef t, std::string* why, bool plural = false);
+    void check_unused_must_use_(writ::TinyMapView stmt, lir_view::ExprRef e, TypeRef t);
+    // Lint levels as rustc's: `#[allow|expect|warn|deny|forbid(lint, ..)]` on an item, impl, trait, member or
+    // statement, and `#![..]` in a module or block; the innermost on the site's ancestors wins, a `forbid` holds.
+    enum class LintLevel : uint8_t { Allow, Warn, Deny };
+    std::unordered_map<const writ::MemHolder*, writ::TinyMapView> ast_roots_;   // each AST holder's module root
+    LintLevel lint_level_(std::string_view lint, LintLevel dflt, writ::TinyMapView site);
+    void lint_(std::string_view lint, LintLevel dflt, writ::TinyMapView site, std::string msg);
     // Set when the upcoming collect_fn carries `#[token_macro]`. Reset
     // after collect_fn consumes it. Token-macros receive their raw
     // source text directly as a `str` arg (slice 3b of fn-macros);
@@ -6988,6 +7168,7 @@ private:
     // collect_trait reads + clears it; SemaTraitInfo.is_writ carries the
     // result through to reflect::<T>() dispatch.
     bool pending_trait_is_writ_ = false;
+    std::optional<std::string> pending_trait_must_use_;
     // Mangled name of the currently-being-lowered fn. Used by make_drop_stmt
     // to skip auto-drop on the `self` parameter of a Drop fn (would be
     // infinite self-recursion).
@@ -7028,7 +7209,7 @@ private:
     // base decl revisited in a later pass" (its own bounds are ordinary
     // param bounds) from "a genuine SECOND decl" (a bound-discriminated
     // specialization).
-    logos::compiler::StrMap<std::pair<void*, uint32_t>> first_struct_decl_;
+    logos::compiler::StrMap<writ::TinyMapView> first_struct_decl_;
     bool struct_has_specs(std::string_view base_name) const {
         for (auto& [k, info] : struct_specs_sema_)
             if (info.base_name == base_name) return true;
@@ -7081,11 +7262,11 @@ private:
         return out;
     }
     std::map<DefId, SemaEnumInfo>             enums_;
-    logos::compiler::StrMap<SemaFuncInfo>     funcs_;
+    LazyFnMap<SemaFuncInfo>                   funcs_;
     // base name -> concrete overload symbols stored in funcs_.
     logos::compiler::StrMap<std::vector<std::string>> func_overloads_;
     // symbol_name -> generic function info.
-    logos::compiler::StrMap<SemaFuncInfo>     generic_funcs_;
+    LazyFnMap<SemaFuncInfo>                   generic_funcs_;
     // base name -> generic overload symbols stored in generic_funcs_.
     logos::compiler::StrMap<std::vector<std::string>> generic_overloads_;
     // Trait-aware method mangling: the plain bases `<target>__<method>` on
@@ -7534,7 +7715,7 @@ private:
         case K::Array:                           return "[;]";
         case K::Tuple:                           return "(" + std::to_string(b.tuple_elems().size()) + ")";
         case K::TraitObject:
-            if (b.owning_trait_object()) return "Box<dyn " + std::string(b.trait_name()) + ">";
+            if (b.handle_kind().owning_object()) return "Box<dyn " + std::string(b.trait_name()) + ">";
             return "dyn " + std::string(b.trait_name());
         case K::UnsizedDyn:                      return "dyn " + std::string(b.trait_name());
         case K::Ptr:                             return b.mut_ptr() ? "*mut" : "*const";
@@ -7542,6 +7723,30 @@ private:
         }
     }
     struct MethodRef { std::string key; bool generic = false; };
+    // ADR 0045 R5l: an archive's functions are read on demand; what a sweep of
+    // the registries would index is in the archive's indexes, by these names.
+    static std::string method_index_name_(const OwnerId& o, std::string_view m) {
+        return std::format("{:016x}{}{}\x1f{}", o.nominal.v, int(o.ref), o.shape, m);
+    }
+    static bool unsafe_fn_(const SemaFuncInfo& fi) { return fi.is_unsafe || !fi.target_features.empty(); }
+    static bool raw_self_fn_(const SemaFuncInfo& fi) {
+        return fi.is_method && !fi.param_types.empty() && fi.param_types[0] &&
+               TypeRef(fi.param_types[0]).kind() == LogosType::Kind::Ptr;
+    }
+    // (generic, key) of what an archive's index `kind` names `name`.
+    std::vector<std::pair<bool, std::string>> archive_index_(char kind, std::string_view name) const {
+        std::vector<std::pair<bool, std::string>> r;
+        if (auto* s = funcs_.source()) s->index(kind, name, r);
+        return r;
+    }
+    // An index names it, so it resolves, unless the program erased it.
+    const SemaFuncInfo* archive_fn_(bool generic, const std::string& key) const {
+        auto& reg = generic ? generic_funcs_ : funcs_;
+        if (auto f = reg.find(key); f != reg.end()) return &f->second;
+        if (reg.erased(key)) return nullptr;
+        std::fprintf(stderr, "internal compiler error: an archive index names `%s`, which does not resolve\n", key.c_str());
+        std::abort();
+    }
     std::map<std::pair<OwnerId, std::string>, std::vector<MethodRef>> method_index_;
     bool method_index_valid_ = false;
     uint64_t reg_seq_next_ = 0;   // SemaFuncInfo::reg_seq   // false after the registries were replaced (restore)
@@ -7554,8 +7759,9 @@ private:
     void ensure_method_index_() {
         if (method_index_valid_) return;
         method_index_.clear();
-        for (auto& [k, fi] : funcs_) index_method_(fi, k, false);
-        for (auto& [k, fi] : generic_funcs_) index_method_(fi, k, true);
+        // R5l: an archive's methods are in its index (archive_index_).
+        for (auto& [k, fi] : funcs_.materialized()) if (!fi.from_archive) index_method_(fi, k, false);
+        for (auto& [k, fi] : generic_funcs_.materialized()) if (!fi.from_archive) index_method_(fi, k, true);
         method_index_valid_ = true;
     }
     // A registration: appended while the index is live (a stale key — an
@@ -7572,12 +7778,14 @@ private:
         if (!o) return out;
         ensure_method_index_();
         auto take = [&](const OwnerId& q) {
-            auto it = method_index_.find({q, std::string(m)});
-            if (it == method_index_.end()) return;
-            for (auto& r : it->second) {
-                if (r.generic) { if (auto g = generic_funcs_.find(r.key); g != generic_funcs_.end()) out.push_back(&g->second); }
-                else if (auto f = funcs_.find(r.key); f != funcs_.end()) out.push_back(&f->second);
-            }
+            if (auto it = method_index_.find({q, std::string(m)}); it != method_index_.end())
+                for (auto& r : it->second) {
+                    if (r.generic) { if (auto g = generic_funcs_.find(r.key); g != generic_funcs_.end()) out.push_back(&g->second); }
+                    else if (auto f = funcs_.find(r.key); f != funcs_.end()) out.push_back(&f->second);
+                }
+            for (auto& [g, key] : archive_index_('m', method_index_name_(q, m)))
+                if (auto* fi = archive_fn_(g, key); fi && std::find(out.begin(), out.end(), fi) == out.end())
+                    out.push_back(fi);
         };
         take(o);
         // A `Box<dyn Tr>` receiver reaches `impl … for dyn Tr` through its deref.
@@ -7769,7 +7977,7 @@ private:
     // under, with the impl's trait arguments — a trait default is one node
     // collected once per impl). lower_fn
     // reads it; nothing re-searches the candidates by name.
-    logos::compiler::StrMap<std::string> decl_symbols_;
+    logos::compiler::LazyKeyMap<std::string> decl_symbols_;
     // ADR 0030 S9 row 3: each impl's Self (its C-OBL fact), by the impl's node,
     // for lower_impl_block to put on the L-IR.
     logos::compiler::StrMap<TypeRef> impl_self_by_node_;
@@ -7789,12 +7997,52 @@ private:
     // str` is Self = `[u8]`): lowering synthesizes no `Self: Sized` default for
     // them, as collect registers none.
     logos::compiler::StrSet impl_unsized_self_;
-    std::string node_key_(sema_detail::TinyMapView node) const {
-        return std::format("{}:{}", reinterpret_cast<uintptr_t>(holder_), node.offset().value());
+    // ADR 0045 R4a: a node is named by its AST's id, never by the holder's
+    // address. An archive's AST (the state a producer persists and a consumer
+    // installs): the FNV hash of its file name, `.<k>` for the k-th repeat of
+    // the name — the same in every process. Any other document (the program's
+    // ASTs, an emission): `u<n>`, n in first-seen order. The map is the
+    // process's, as the address was: a document keeps its id across metaprog
+    // rounds (each round's SemaChecker installs the previous one's keys). The
+    // id lives in the holder's ResourceIds (`unit`), so it dies with the holder.
+    static inline size_t units_ = 0;
+    void index_holders_(const std::vector<writ::Writ>& asts) {
+        std::unordered_map<std::string_view, size_t> seen;
+        for (size_t ai = 0; ai < asts.size(); ++ai) {
+            const bool bin = from_binary_ && ai < from_binary_->size() && (*from_binary_)[ai];
+            const std::string& fname = (filenames_ && ai < filenames_->size()) ? (*filenames_)[ai] : std::string();
+            auto& rids = const_cast<writ::MemHolder*>(asts[ai].holder())->resource_ids();
+            if (!bin || fname.empty() || !rids.unit.empty()) continue;
+            const size_t k = seen[fname]++;
+            std::string id = std::format("{:016x}", writ::fnv1a_hash(fname));
+            if (k) id += std::format(".{}", k);
+            ++units_;
+            rids.name(std::move(id));
+        }
     }
+    const std::string& holder_id_(const writ::MemHolder* h) const {
+        auto& rids = const_cast<writ::MemHolder*>(h)->resource_ids();
+        if (rids.unit.empty()) rids.name(std::format("u{}", ++units_));
+        return rids.unit;
+    }
+    const std::string& holder_id_() const { return holder_id_(holder_); }
+    // The AST holding `node` (its view's, else `h`) and the node's ResourceID there.
+    static std::pair<const writ::MemHolder*, uint64_t> node_at_(sema_detail::TinyMapView node,
+                                                              const writ::MemHolder* h) {
+        const writ::MemHolder* nh = h;
+        if (node.holder() && node.holder()->arena().contains(node.ptr())) nh = node.holder();
+        return {nh, const_cast<writ::MemHolder*>(nh)->resource_ids().id_of(node.ptr())};
+    }
+    // The node `node` of the AST `h` (default: the current one).
+    std::string node_key_(sema_detail::TinyMapView node, const writ::MemHolder* h) const {
+        auto [nh, id] = node_at_(node, h);
+        return std::format("{}:{}", holder_id_(nh), id);
+    }
+    std::string node_key_(sema_detail::TinyMapView node) const { return node_key_(node, holder_); }
     std::string decl_key_(sema_detail::TinyMapView node, std::string_view struct_ctx,
                           const std::vector<TypeRef>& trait_args) const {
-        return std::format("{}:{}:{}{}", reinterpret_cast<uintptr_t>(holder_), node.offset().value(), struct_ctx,
+        auto [nh, id] = node_at_(node, holder_);
+        return std::format("{}:{}:{}{}", holder_id_(nh), id, struct_ctx,
                            struct_ctx.empty() || struct_ctx.starts_with("$traitdef$")
                                ? std::string() : trait_targ_suffix(trait_args));
     }
@@ -8785,7 +9033,7 @@ private:
             if (kind == LogosType::Kind::Struct || kind == LogosType::Kind::ZonedStruct ||
                 kind == LogosType::Kind::Enum)
                 expand_wf_preds(t, [&](TypeRef ty, const std::string& r) { walk(ty, r); },
-                                [](const std::string&, const std::string&) {});
+                                [](const std::string&, const std::string&) {}, /*minted_ok=*/true);
             if (t.pointee()) walk(t.pointee(), under);
             if (t.elem())    walk(t.elem(), under);
             for (auto a : t.type_args())      walk(a, under);
@@ -10641,7 +10889,9 @@ private:
         if (pat.kind() == K::ImplTrait) {
             const auto vk = val.kind();
             if (vk == K::ImplTrait || vk == K::Never || vk == K::Error || vk == K::InferredType ||
-                vk == K::TypeVar) return true;
+                is_own_opaque_(val) ||
+                (vk == K::TypeVar && !is_opaque_(val) && std::string_view(val.type_var_name()).starts_with("?")))
+                return true;
             if (!hidden) { hidden = val; return true; }
             return types_equal(val, hidden);
         }
@@ -10666,6 +10916,110 @@ private:
         return pool_->alloc(std::move(b));
     }
     TypeRef impl_ret_type_inferred_ = nullptr;
+    // ADR 0041: a return-position `impl Trait` at a use site is an OPAQUE type: a
+    // TypeVar keyed `impl#<fn>#<i>` (struct_name), named `impl Tr@<fn><args>`, whose bounds are the written ones, registered in
+    // current_type_bounds_ under its name, so every question sema asks of a bounded
+    // type variable answers from the bounds. Mono reveals it (LProgram::opaque_hidden).
+    static bool is_opaque_(TypeRef t) {
+        return t && t.kind() == LogosType::Kind::TypeVar &&
+               std::string_view(t.struct_name()).starts_with("impl#");
+    }
+    struct OpaqueDef { std::vector<std::string> params; std::vector<TraitBound> bounds; std::string shown; };
+    logos::compiler::StrMap<OpaqueDef> opaque_defs_;
+    // The hidden type an opaque type reveals to, its arguments substituted; null
+    // while the defining fn's body is not lowered yet.
+    TypeRef reveal_opaque_(TypeRef t) {
+        if (!cur_prog_) return nullptr;
+        auto hit = cur_prog_->opaque_hidden.find(std::string(t.struct_name()));
+        if (hit == cur_prog_->opaque_hidden.end()) return nullptr;
+        SemaSubst s;
+        auto ta = t.type_args();
+        for (size_t i = 0; i < hit->second.first.size() && i < ta.size(); ++i) s[hit->second.first[i]] = ta[i];
+        return subst_type_sema(hit->second.second, s);
+    }
+    // An auto trait asked of an opaque type before its hidden type is known:
+    // answered yes, and asked again once every body is lowered (Rust leaks the
+    // hidden type's auto traits). The diagnostic is the one the site would give.
+    struct DeferredOpaqueAuto { TypeRef opaque; std::string trait; Diag diag; };
+    std::vector<DeferredOpaqueAuto> deferred_opaque_auto_;
+    void check_deferred_opaque_auto_();
+    static std::string trait_opaque_key_(std::string_view pkg, std::string_view trait,
+                                         std::string_view method, size_t i) {
+        return "impl#" + sema_key(pkg, trait) + "::" + std::string(method) + "#" + std::to_string(i);
+    }
+    bool fn_mentions_opaque_ = false;   // a local of the fn being lowered has an opaque type in its type
+    static bool mentions_opaque_(TypeRef t, int d = 0) {
+        if (!t || d > 24) return false;
+        if (is_opaque_(t)) return true;
+        for (auto a : t.type_args()) if (mentions_opaque_(a, d + 1)) return true;
+        for (auto e : t.tuple_elems()) if (mentions_opaque_(e, d + 1)) return true;
+        return mentions_opaque_(t.pointee(), d + 1) || mentions_opaque_(t.elem(), d + 1);
+    }
+    std::string own_opaque_prefix_;   // `impl#<fn>#` of the fn being lowered; "" when it has none
+    bool is_own_opaque_(TypeRef t) const {
+        return !own_opaque_prefix_.empty() && is_opaque_(t) &&
+               std::string_view(t.struct_name()).starts_with(own_opaque_prefix_);
+    }
+    std::vector<TypeParam>* rpit_bounds_sink_ = nullptr;   // set while a signature's return type resolves
+    TraitBound subst_bound_(const TraitBound& b, const SemaSubst& s) {
+        TraitBound r = b;
+        for (auto& a : r.type_args) a = subst_type_sema(a, s);
+        for (auto& e : r.assoc_eqs) e.second = subst_type_sema(e.second, s);
+        for (auto& p : r.fn_params) p = subst_type_sema(p, s);
+        if (r.fn_ret) r.fn_ret = subst_type_sema(r.fn_ret, s);
+        for (auto& ab : r.assoc_bounds) for (auto& x : ab.second) x = subst_bound_(x, s);
+        return r;
+    }
+    TypeRef make_opaque_(const std::string& key, std::vector<TypeRef> args) {
+        auto dit = opaque_defs_.find(key);
+        if (dit == opaque_defs_.end()) return nullptr;
+        // Shown as written plus its defining fn: `impl Display@pkg::mk__i64` (a name must be one type).
+        std::string name = "impl " + dit->second.shown + "@" + key.substr(5);
+        if (name.ends_with("#0")) name.resize(name.size() - 2);
+        if (!args.empty()) {
+            name += "<";
+            for (size_t i = 0; i < args.size(); ++i) name += (i ? ", " : "") + type_str(args[i]);
+            name += ">";
+        }
+        LogosTypeBuilder t; t.kind = LogosType::Kind::TypeVar;
+        t.type_var_name = name;
+        t.struct_name = key;
+        t.trait_name = dit->second.shown;
+        t.type_args = std::move(args);
+        // A `+ Copy` bound, for the borrow checker, which sees no bounds: the TypeVar's mut_ptr slot.
+        for (auto& b : dit->second.bounds)
+            if (bound_is_copy_lang_item(b.trait_name, b.canonical_trait)) t.mut_ptr = true;
+        TypeRef r = pool_->alloc(std::move(t));
+        if (!current_type_bounds_.count(name)) {
+            SemaSubst s;
+            auto ta = r.type_args();
+            for (size_t i = 0; i < dit->second.params.size() && i < ta.size(); ++i) s[dit->second.params[i]] = ta[i];
+            std::vector<TraitBound> bs;
+            for (auto& b : dit->second.bounds) bs.push_back(subst_bound_(b, s));
+            current_type_bounds_[name] = std::move(bs);
+        }
+        return r;
+    }
+    // The written return type with its i-th `impl` position replaced by the
+    // function's i-th opaque type (pre-order, the order resolve_type met them).
+    TypeRef opaque_positions_(TypeRef t, const std::vector<TypeRef>& ops, size_t& i, int d = 0) {
+        if (!t || d > 24 || !contains_impl_trait_(t)) return t;
+        if (t.kind() == LogosType::Kind::ImplTrait) return i < ops.size() ? ops[i++] : t;
+        auto b = t.to_builder();
+        for (auto& a : b.type_args) a = opaque_positions_(a, ops, i, d + 1);
+        for (auto& e : b.tuple_elems) e = opaque_positions_(e, ops, i, d + 1);
+        if (b.pointee) b.pointee = opaque_positions_(b.pointee, ops, i, d + 1);
+        if (b.elem) b.elem = opaque_positions_(b.elem, ops, i, d + 1);
+        return pool_->alloc(std::move(b));
+    }
+    static size_t count_impl_positions_(TypeRef t, int d = 0) {
+        if (!t || d > 24) return 0;
+        if (t.kind() == LogosType::Kind::ImplTrait) return 1;
+        size_t n = 0;
+        for (auto a : t.type_args()) n += count_impl_positions_(a, d + 1);
+        for (auto e : t.tuple_elems()) n += count_impl_positions_(e, d + 1);
+        return n + count_impl_positions_(t.pointee(), d + 1) + count_impl_positions_(t.elem(), d + 1);
+    }
     // CP-cm-14: when lowering a closure-arg whose params lack type
     // annotations (`|x| body` rather than `|x: T| body`), check this
     // hint. Set by the call-site path (lower_call / lower_method_call)
@@ -10795,6 +11149,9 @@ private:
         return solved;
     }
     lir::LExprPtr lower_typed_const_(sema_detail::TinyMapView ast, TypeRef declared);
+    // `e` names a module const whose value is a promotable constant
+    // (const_promote::is_const_value): that value, lowered under the declared type.
+    lir::LExprPtr promotable_const_of_(lir::LExprPtr e);
     // `&[E; N]` payload under a hint that pins the parameter to `&[E]`: the
     // payload is coerced (unsized) to the hint; true when it was.
     bool unsize_payload_to_hint_(lir::LExprPtr& e, TypeRef inferred, TypeRef hint) {
@@ -10842,6 +11199,16 @@ private:
     std::vector<LitDeferredBound> lit_deferred_bounds_;
     // The same, for bounds whose argument holds an open inference variable.
     std::vector<LitDeferredBound> infer_deferred_bounds_;
+    // Phase 1 of collect meets a bound before the impl that meets it may be collected:
+    // it is checked when phase 1 ends.
+    bool type_sweep_defers_bounds_ = false;
+    std::vector<LitDeferredBound> type_sweep_bounds_;
+    struct ImplBeforeTrait {
+        sema_detail::TinyMapView node; size_t ast; std::string file, unit_key; bool from_binary, from_lazy;
+        std::string module_id, package; decltype(cur_imports_) imports; std::string doc;
+    };
+    std::vector<ImplBeforeTrait> impls_before_trait_;
+    bool impl_precedes_its_trait_(sema_detail::TinyMapView node);
     // C-INF: inside generic-argument inference an unsuffixed literal fixes a
     // type parameter to a fresh integer variable instead of i32.
     bool unify_mint_lit_ = false;
@@ -11217,9 +11584,13 @@ private:
         };
         add(func_overloads_, funcs_);
         add(generic_overloads_, generic_funcs_);
-        if (out.empty())
-            for (const auto& [sym, fi] : funcs_)
-                if (fi.package == pkg && fi.base_name == name) out.push_back(&fi);
+        if (out.empty()) {
+            for (const auto& [sym, fi] : funcs_.materialized())
+                if (!fi.from_archive && fi.package == pkg && fi.base_name == name) out.push_back(&fi);
+            for (auto& [g, key] : archive_index_('b', std::format("{}\x1f{}", pkg, name)))
+                if (auto* fi = archive_fn_(g, key); fi && std::find(out.begin(), out.end(), fi) == out.end())
+                    out.push_back(fi);
+        }
         return out;
     }
     // The function collected for a declaration (SemaFuncInfo::decl_key); null when none.
@@ -11228,9 +11599,8 @@ private:
     // above follows the registry: an insert extends it, an erase (a re-key
     // frees the node it points at) unlinks it, an overwrite drops it for a
     // rebuild. take_func_ erases the entry and returns its value.
-    void put_func_(logos::compiler::StrMap<SemaFuncInfo>& tbl, const std::string& key, SemaFuncInfo&& info);
-    SemaFuncInfo take_func_(logos::compiler::StrMap<SemaFuncInfo>& tbl,
-                            logos::compiler::StrMap<SemaFuncInfo>::iterator it);
+    void put_func_(LazyFnMap<SemaFuncInfo>& tbl, const std::string& key, SemaFuncInfo&& info);
+    SemaFuncInfo take_func_(LazyFnMap<SemaFuncInfo>& tbl, LazyFnMap<SemaFuncInfo>::iterator it);
     logos::compiler::StrMap<std::pair<const SemaFuncInfo*, std::string>> func_by_decl_index_;   // decl -> (fn, registry key)
     size_t func_by_decl_size_ = SIZE_MAX;
     // The `<Type>__<op>_assign(&mut Self, Rhs)` impl for a compound assignment:
@@ -11361,6 +11731,7 @@ private:
                                       std::vector<lir::LExprPtr> arg_exprs,
                                       const lir::TraitItemRef* trait_item = nullptr);
     lir::LExprPtr lower_generic_call(writ::TinyMapView node);
+    lir::LExprPtr lower_qself_call_(writ::TinyMapView node);   // `<(A, B)>::m(..)`, `<[T] as Tr>::m(..)`
     // The leading magic-builtin / type-trait intrinsic dispatch of
     // lower_generic_call (is_same, type_of, has_trait, typelist_*, tuple_*, …).
     // Returns the lowered call when `callee` is such an intrinsic; nullopt to
@@ -11435,6 +11806,8 @@ private:
     std::vector<size_t> viable_blanket_impls(std::string_view method_name, TypeRef self);
     lir::LExprPtr lower_invoke_expr(writ::TinyMapView node);
     lir::LExprPtr lower_invoke_on(lir::LExprPtr recv, std::vector<lir::LExprPtr> arg_exprs);
+    SemaLifetimeSubst fnptr_binder_subst_(TypeRef fp, const std::vector<lir::LExprPtr>& args);
+    lir::LExprPtr call_box_fn_once_(const std::string& box_var, TypeRef box_t, lir::LExprPtr call, TypeRef ret);
     // A synthesized default's `where Self::Item: B` with the item an impl parameter:
     // push_type_params adds B to that parameter (sema env only, not the LIR).
     std::map<std::string, std::vector<TraitBound>> assumed_param_bounds_;
@@ -12196,7 +12569,7 @@ private:
             (inner.struct_name() == "Writ" ||
              inner.struct_name() == "WritView" ||
              inner.struct_name() == "WritStatic" ||
-             inner.struct_name() == "Rc"))   // writ runtime container Rc<Writ>
+             type_is_lang_item(inner, "rc")))   // writ runtime container Rc<Writ>
             return inner;
         return nullptr;
     }
@@ -12310,6 +12683,9 @@ private:
     // lower_deref returned its operand as the UNSIZED place (`*r`, r: &dyn /
     // Box<dyn> / &[T]); read and cleared by the enclosing deref (E0614).
     bool deref_yielded_unsized_ = false;
+    // lower_field_read_impl projected a custom DST's `dyn` tail: the value is
+    // already the `&dyn` of the place, so the enclosing `&` takes it as is.
+    bool dyn_tail_projected_ = false;
     std::string unsized_place_name_(TypeRef t) {
         if (t && TypeRef(t).kind() == LogosType::Kind::TraitObject)
             return std::format("dyn {}", TypeRef(t).trait_name());
@@ -12452,6 +12828,7 @@ private:
     struct ProbePick { const SemaFuncInfo* fi = nullptr; int derefs = 0; int autoref = 0; std::string key;
                        std::vector<const SemaFuncInfo*> tied; bool via_arm = false; bool dyn_mut = false; };
     ProbePick probe_method_(TypeRef recv_t, std::string_view name);
+    static bool probe_reborrows_(int derefs, int autoref, LogosType::Kind rk) noexcept;
     bool type_param_bounds_viable_(const SemaFuncInfo& fi, const SemaSubst& binds, int* bound_count);
     const SemaFuncInfo* resolve_trait_item_(std::string_view trait, TypeRef self, std::string_view name,
                                             std::string* key_out = nullptr,
@@ -12475,6 +12852,9 @@ private:
     lir_view::StmtRef lower_if(writ::TinyMapView node);
     lir_view::StmtRef lower_loop(writ::TinyMapView node);
     lir_view::StmtRef lower_place_assign(writ::TinyMapView node);
+    lir_view::StmtRef lower_deref_write_(writ::TinyMapView ptr_node, writ::TinyMapView val_node);
+    std::optional<bool> old_value_live_through_indirection_(lir_view::ExprRef place);
+    std::optional<lir_view::StmtRef> lower_ptr_write_intrinsic_(lir_view::ExprRef e);
     bool place_write_supported(writ::TinyMapView place);
     bool check_place_writable(writ::TinyMapView place);
     TypeRef resolve_place_type(writ::TinyMapView place);
@@ -12572,8 +12952,8 @@ private:
     // A type as written: an owning trait object prints as `Box<dyn Tr>` /
     // `Rc<dyn Tr>` / `Arc<dyn Tr>` (type_str gives every trait object as `&dyn Tr`).
     std::string type_str_owning_(TypeRef t) {
-        if (t && TypeRef(t).kind() == LogosType::Kind::TraitObject && TypeRef(t).owning_trait_object()) {
-            const auto k = TypeRef(t).trait_owning_kind();
+        if (t && TypeRef(t).kind() == LogosType::Kind::TraitObject && TypeRef(t).handle_kind().owning_object()) {
+            const auto k = TypeRef(t).handle_kind().owning_kind();
             const char* w = k == TypeRef::OwningKind::Rc ? "Rc" : k == TypeRef::OwningKind::Arc ? "Arc" : "Box";
             return std::format("{}<dyn {}>", w, TypeRef(t).trait_name());
         }
@@ -12648,6 +13028,7 @@ private:
     void lower_impl_block(writ::TinyMapView node, lir::LProgram& prog);
     void lower_program(const std::vector<writ::Writ>& asts, lir::LProgram& prog);
     void lower_module_items(writ::TinyMapView mod, lir::LProgram& prog);
+    void lower_module_prescan_(writ::TinyMapView mod);
     lir::LAnnotationValue parse_annot_literal(writ::TinyMapView v);
     std::optional<lir::LAnnotationInstance>
         build_annotation_instance(writ::TinyMapView ann,
@@ -13342,11 +13723,11 @@ public:
     StrMap<SemaChecker::SemaStructInfo>   struct_specs_sema;
     StrMap<uint64_t>                       explicit_type_codes;
     std::map<DefId, SemaChecker::SemaEnumInfo>     enums;
-    StrMap<SemaChecker::SemaFuncInfo>     funcs;
+    LazyFnMap<SemaChecker::SemaFuncInfo>  funcs;
     StrMap<std::vector<std::string>>       func_overloads;
-    StrMap<SemaChecker::SemaFuncInfo>     generic_funcs;
+    LazyFnMap<SemaChecker::SemaFuncInfo>  generic_funcs;
     StrMap<std::vector<std::string>>       generic_overloads;
-    StrMap<std::string>                    decl_symbols;   // ADR 0030 S9 row 1
+    LazyKeyMap<std::string>                decl_symbols;   // ADR 0030 S9 row 1
     StrMap<TypeRef>                        impl_self_by_node;   // ADR 0030 S9 row 3
     StrMap<SemaChecker::ImplItems>         impl_items_by_node;  // ADR 0030 S9 row 5
     StrSet                                 impl_unsized_self;
@@ -13377,6 +13758,11 @@ public:
     std::unordered_map<std::string, std::vector<SemaChecker::SourceRelBind>> source_impls;
     std::unordered_map<std::string, SemaChecker::MappingInfo>                mappings;
     bool builtin_sources_seeded = false;
+    // ADR 0045 R4c: collect's records a consumer that installs needs to lower.
+    StrMap<writ::TinyMapView>              first_struct_decl;
+    StrMap<std::string>                    module_statics;
+    std::unordered_set<std::string>        module_static_muts;
+    std::set<std::string>                  module_extern_statics;
     // Holders whose collect_module() contribution is already in these
     // tables. SemaChecker's per-AST loops skip walks for holders in
     // this set — re-walking would be deduped but the walk itself is

@@ -1,0 +1,243 @@
+// logos.mem.algebra.measure — measures as monoids (ADR 0048 R1)
+//
+// The algebra of tree measures: a measure maps an element into a monoid, a
+// node's summary is the combine of its children's, and a search is a
+// predicate over accumulated prefix summaries.
+
+package logos.mem.algebra.measure;
+
+use logos.lang.option;
+use logos.lang.clone;
+use logos.lang.cmp;
+use logos.mem.collections.vec;
+
+pub trait Monoid: Clone {
+    fn empty() -> Self;
+    fn combine(&self, other: &Self) -> Self;
+}
+
+/// `a ⊕ b = b ⊕ a`.
+pub trait Commutative: Monoid { }
+
+/// `a ⊕ a = a`; with `Commutative`, a join-semilattice.
+pub trait Idempotent: Monoid { }
+
+/// `a ⊕ inverse(a) = e`: range summaries as differences of prefixes, gaps.
+pub trait Group: Monoid {
+    fn inverse(&self) -> Self;
+}
+
+/// `x ≤ x ⊕ y`: prefix summaries never decrease, so a monotone predicate
+/// over them is found by one descent.
+pub trait OrderedMonoid: Monoid + PartialOrd { }
+
+/// The element map `μ: E → M`.
+pub trait Measure<E> {
+    type M: Monoid;
+    fn measure(e: &E) -> Self::M;
+}
+
+/// A search condition over an accumulated prefix summary.
+pub trait Predicate<M> {
+    fn holds(&self, acc: &M) -> bool;
+}
+
+// ── instances ───────────────────────────────────────────────────────────────
+
+/// The maximum of an ordered type; `None` is the bottom.
+pub struct Max<T> { pub v: Option<T> }
+
+impl<T> Max<T> {
+    pub fn of(v: T) -> Max<T> { return Max { v: Option::Some(v) }; }
+}
+impl<T: Clone> Clone for Max<T> {
+    fn clone(&self) -> Max<T> { return Max { v: self.v.clone() }; }
+}
+impl<T: PartialEq> PartialEq for Max<T> {
+    fn eq(&self, o: &Max<T>) -> bool { return self.v == o.v; }
+}
+impl<T: PartialOrd> PartialOrd for Max<T> {
+    fn partial_cmp(&self, o: &Max<T>) -> Option<Ordering> { return self.v.partial_cmp(&o.v); }
+}
+impl<T: Ord + Clone> Monoid for Max<T> {
+    fn empty() -> Max<T> { return Max { v: Option::None }; }
+    fn combine(&self, o: &Max<T>) -> Max<T> {
+        if self.v >= o.v { return self.clone(); }
+        return o.clone();
+    }
+}
+impl<T: Ord + Clone> Commutative for Max<T> { }
+impl<T: Ord + Clone> Idempotent for Max<T> { }
+impl<T: Ord + Clone> OrderedMonoid for Max<T> { }
+
+/// A count (`u64`, wrapping, so a group as well as ordered while it does
+/// not overflow).
+pub struct Count { pub n: u64 }
+
+impl Clone for Count {
+    fn clone(&self) -> Count { return Count { n: self.n }; }
+}
+impl PartialEq for Count {
+    fn eq(&self, o: &Count) -> bool { return self.n == o.n; }
+}
+impl PartialOrd for Count {
+    fn partial_cmp(&self, o: &Count) -> Option<Ordering> { return self.n.partial_cmp(&o.n); }
+}
+impl Monoid for Count {
+    fn empty() -> Count { return Count { n: 0u64 }; }
+    fn combine(&self, o: &Count) -> Count { return Count { n: self.n.wrapping_add(o.n) }; }
+}
+impl Commutative for Count { }
+impl Group for Count {
+    fn inverse(&self) -> Count { return Count { n: 0u64.wrapping_sub(self.n) }; }
+}
+impl OrderedMonoid for Count { }
+
+/// A sum of non-negative values (BTFL's gap sum): ordered and a group.
+pub struct SumU64 { pub s: u64 }
+
+impl Clone for SumU64 {
+    fn clone(&self) -> SumU64 { return SumU64 { s: self.s }; }
+}
+impl PartialEq for SumU64 {
+    fn eq(&self, o: &SumU64) -> bool { return self.s == o.s; }
+}
+impl PartialOrd for SumU64 {
+    fn partial_cmp(&self, o: &SumU64) -> Option<Ordering> { return self.s.partial_cmp(&o.s); }
+}
+impl Monoid for SumU64 {
+    fn empty() -> SumU64 { return SumU64 { s: 0u64 }; }
+    fn combine(&self, o: &SumU64) -> SumU64 { return SumU64 { s: self.s.wrapping_add(o.s) }; }
+}
+impl Commutative for SumU64 { }
+impl Group for SumU64 {
+    fn inverse(&self) -> SumU64 { return SumU64 { s: 0u64.wrapping_sub(self.s) }; }
+}
+impl OrderedMonoid for SumU64 { }
+
+/// A signed sum: a group, not ordered (a negative element lowers a prefix).
+pub struct SumI64 { pub s: i64 }
+
+impl Clone for SumI64 {
+    fn clone(&self) -> SumI64 { return SumI64 { s: self.s }; }
+}
+impl PartialEq for SumI64 {
+    fn eq(&self, o: &SumI64) -> bool { return self.s == o.s; }
+}
+impl Monoid for SumI64 {
+    fn empty() -> SumI64 { return SumI64 { s: 0i64 }; }
+    fn combine(&self, o: &SumI64) -> SumI64 { return SumI64 { s: self.s.wrapping_add(o.s) }; }
+}
+impl Commutative for SumI64 { }
+impl Group for SumI64 {
+    fn inverse(&self) -> SumI64 { return SumI64 { s: 0i64.wrapping_sub(self.s) }; }
+}
+
+/// `count^σ`: one count per symbol, absent trailing symbols counting zero.
+pub struct Counts { pub c: Vec<u64> }
+
+impl Counts {
+    /// The measure of one symbol `s`: the unit vector `e_s`.
+    pub fn unit(s: usize) -> Counts {
+        let mut c: Vec<u64> = Vec::<u64>::new();
+        let mut i: usize = 0;
+        while i < s { c.push(0u64); i = i + 1; }
+        c.push(1u64);
+        return Counts { c: c };
+    }
+    /// The count of symbol `s`.
+    pub fn of(&self, s: usize) -> u64 { if s < self.c.len() { return self.c[s]; } return 0u64; }
+}
+impl Clone for Counts {
+    fn clone(&self) -> Counts { return Counts { c: self.c.clone() }; }
+}
+impl PartialEq for Counts {
+    fn eq(&self, o: &Counts) -> bool {
+        let n: usize = if self.c.len() > o.c.len() { self.c.len() } else { o.c.len() };
+        let mut i: usize = 0;
+        while i < n { if self.of(i) != o.of(i) { return false; } i = i + 1; }
+        return true;
+    }
+}
+impl Monoid for Counts {
+    fn empty() -> Counts { return Counts { c: Vec::<u64>::new() }; }
+    fn combine(&self, o: &Counts) -> Counts {
+        let n: usize = if self.c.len() > o.c.len() { self.c.len() } else { o.c.len() };
+        let mut c: Vec<u64> = Vec::<u64>::with_capacity(n);
+        let mut i: usize = 0;
+        while i < n { c.push(self.of(i).wrapping_add(o.of(i))); i = i + 1; }
+        return Counts { c: c };
+    }
+}
+impl Commutative for Counts { }
+impl Group for Counts {
+    fn inverse(&self) -> Counts {
+        let mut c: Vec<u64> = Vec::<u64>::with_capacity(self.c.len());
+        let mut i: usize = 0;
+        while i < self.c.len() { c.push(0u64.wrapping_sub(self.c[i])); i = i + 1; }
+        return Counts { c: c };
+    }
+}
+
+/// The product monoid: componentwise.
+impl<A: Monoid, B: Monoid> Monoid for (A, B) {
+    fn empty() -> (A, B) { return (A::empty(), B::empty()); }
+    fn combine(&self, o: &(A, B)) -> (A, B) { return (self.0.combine(&o.0), self.1.combine(&o.1)); }
+}
+impl<A: Commutative, B: Commutative> Commutative for (A, B) { }
+impl<A: Idempotent, B: Idempotent> Idempotent for (A, B) { }
+impl<A: Group, B: Group> Group for (A, B) {
+    fn inverse(&self) -> (A, B) { return (self.0.inverse(), self.1.inverse()); }
+}
+
+// ── laws, checked on samples ────────────────────────────────────────────────
+
+pub fn law_associative<M: Monoid + PartialEq>(a: &M, b: &M, c: &M) -> bool {
+    return a.combine(b).combine(c) == a.combine(&b.combine(c));
+}
+pub fn law_identity<M: Monoid + PartialEq>(a: &M) -> bool {
+    let e: M = M::empty();
+    return a.combine(&e) == *a && e.combine(a) == *a;
+}
+pub fn law_commutative<M: Commutative + PartialEq>(a: &M, b: &M) -> bool {
+    return a.combine(b) == b.combine(a);
+}
+pub fn law_idempotent<M: Idempotent + PartialEq>(a: &M) -> bool {
+    return a.combine(a) == *a;
+}
+pub fn law_inverse<M: Group + PartialEq>(a: &M) -> bool {
+    return a.combine(&a.inverse()) == M::empty() && a.inverse().combine(a) == M::empty();
+}
+pub fn law_ordered<M: OrderedMonoid>(a: &M, b: &M) -> bool {
+    return *a <= a.combine(b);
+}
+
+// ── search over prefix summaries ────────────────────────────────────────────
+
+/// The first index whose prefix summary `ms[0] ⊕ … ⊕ ms[i]` satisfies `p`;
+/// `ms.len()` when none does. The reference a tree descent must agree with.
+pub fn prefix_search<M: Monoid, P: Predicate<M>>(ms: &[M], p: &P) -> usize {
+    let mut acc: M = M::empty();
+    let mut i: usize = 0;
+    while i < ms.len() {
+        acc = acc.combine(&ms[i]);
+        if p.holds(&acc) { return i; }
+        i = i + 1;
+    }
+    return ms.len();
+}
+
+/// Is `p` monotone along the prefixes of `ms` (false … false, true … true)?
+pub fn is_monotone<M: Monoid, P: Predicate<M>>(ms: &[M], p: &P) -> bool {
+    let mut acc: M = M::empty();
+    let mut seen: bool = p.holds(&acc);
+    let mut i: usize = 0;
+    while i < ms.len() {
+        acc = acc.combine(&ms[i]);
+        let h: bool = p.holds(&acc);
+        if seen && !h { return false; }
+        seen = h;
+        i = i + 1;
+    }
+    return true;
+}

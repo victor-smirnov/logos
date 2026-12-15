@@ -105,9 +105,9 @@ fn val_of(i: u64) -> u64 { return i * 10u64 + 3u64; }
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64);
+    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64).unwrap();
     let mut i: u64 = 0u64;
-    while i < N { c.insert(key_of(i), val_of(i)); i = i + 1u64; }
+    while i < N { c.insert(key_of(i), val_of(i)).unwrap(); i = i + 1u64; }
 
     // ── ORACLE: the container's own per-row cursor ──────────────────────
     let mut rows_w: u64 = 0u64;

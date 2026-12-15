@@ -1,0 +1,21 @@
+// Closed squeue projection_forwarding_impl_other_trait_skipped_run: `t.get()` over `t: &mut G::X`
+// with `type X: A` is `<&mut G::X as A>::get` (4000 + 11); `impl<U: B> B for &mut U` is no candidate, since
+// nothing proves `G::X: B`. The obligation solver answers a projection from its declared bounds and
+// where-clauses, and the probe asks it for every binding that depends on the generic environment.
+// rustc 1.98.1 --edition 2024 (twin with `std::process::exit`): exit 171 (4011 % 256).
+package projection_forwarding_impl_other_trait_skipped_run;
+trait A { fn get(&self) -> i64; }
+trait B { fn get(&self) -> i64; }
+trait Has { type X: A; }
+struct S { n: i64 }
+struct H;
+impl Has for H { type X = S; }
+impl A for S { fn get(&self) -> i64 { return self.n; } }
+impl<U: A + ?Sized> A for &mut U { fn get(&self) -> i64 { return (**self).get() + 4000; } }
+impl<U: B + ?Sized> B for &mut U { fn get(&self) -> i64 { return (**self).get() + 20000; } }
+fn via<G: Has>(t: &mut G::X) -> i64 { return t.get(); }
+fn main() -> i32 {
+    let mut s = S { n: 11 };
+    let v: i64 = via::<H>(&mut s);
+    return (v % 256) as i32;
+}

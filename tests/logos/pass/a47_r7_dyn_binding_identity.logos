@@ -1,0 +1,32 @@
+// ADR 0047 D2/D3: a trait object's bindings and auto-trait bits are part of its
+// identity in a symbol: `Box<dyn Iterator<Item = i64>>` and `<Item = String>`
+// (and `dyn Sp` / `dyn Sp + Send`) are distinct instances. They shared one
+// spec name and the second segfaulted (rustc 1.98.1 stdout).
+package a47_r7_dyn_binding_identity;
+use logos.std.fmt; use logos.lang.rc; use logos.mem.boxed; use logos.mem.collections.vec; use logos.mem.string; use logos.lang.iter; use logos.lang.option;
+trait Sp { fn get(&self) -> i64; }
+struct T { n: i64 }
+impl Sp for T { fn get(&self) -> i64 { return self.n; } }
+struct C { n: i64 }
+impl Iterator for C { type Item = i64; fn next(&mut self) -> Option<i64> { if self.n > 0 { self.n -= 1; return Some(self.n); } return None; } }
+struct D { n: i64 }
+impl Iterator for D { type Item = String; fn next(&mut self) -> Option<String> { if self.n > 0 { self.n -= 1; return Some(String::from("x")); } return None; } }
+fn main() {
+    let mut a: Box<dyn Iterator<Item = i64>> = Box::new(C { n: 2 });
+    let mut b: Box<dyn Iterator<Item = String>> = Box::new(D { n: 2 });
+    let x = a.next().unwrap();
+    let y = b.next().unwrap();
+    println!("{} {}", x, y);
+    let mut va: Vec<Box<dyn Iterator<Item = i64>>> = Vec::new();
+    va.push(a);
+    let mut vb: Vec<Box<dyn Iterator<Item = String>>> = Vec::new();
+    vb.push(b);
+    println!("{} {}", va.len(), vb.len());
+    let mut s1: Vec<Box<dyn Sp>> = Vec::new();
+    s1.push(Box::new(T { n: 1 }));
+    let mut s2: Vec<Box<dyn Sp + Send>> = Vec::new();
+    s2.push(Box::new(T { n: 2 }));
+    let r1: Rc<dyn Sp> = Rc::new(T { n: 3 });
+    let r2: Rc<dyn Sp + Send> = Rc::new(T { n: 4 });
+    println!("{} {} {} {}", s1[0].get(), s2[0].get(), r1.get(), r2.get());
+}

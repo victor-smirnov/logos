@@ -1,0 +1,21 @@
+// `dyn Iterator<Item = T>` is dyn compatible (Rust): every adapter of Iterator is `where Self: Sized`, so the
+// vtable holds `next` (and `nth`). A `&mut dyn` and a `Box<dyn>` both drive it. Was squeue row
+// dyn_iterator_not_object_safe_refused (closed). rustc 1.98.1 --edition 2024 prints the same line.
+package dyn_iterator_object_safe_admit;
+use logos.lang.iter;
+use logos.std.fmt;
+struct Up { i: i64, n: i64 }
+impl Iterator for Up {
+    type Item = i64;
+    fn next(&mut self) -> Option<i64> { if self.i < self.n { self.i += 1; return Some(self.i); } return None; }
+}
+fn drain(it: &mut dyn Iterator<Item = i64>) -> i64 { let mut s = 0i64; while let Some(x) = it.next() { s += x; } return s; }
+fn pick(which: i64) -> Box<dyn Iterator<Item = i64>> { if which == 0 { return Box::new(Up { i: 0i64, n: 3i64 }); } return Box::new(10i64..13i64); }
+fn main() {
+    let mut r = 0i64..4i64;
+    let mut a = pick(0);
+    let mut b = pick(1);
+    let mut t = 0i64;
+    while let Some(x) = a.next() { t += x; }
+    println!("{} {} {} {}", drain(&mut r), t, b.next().unwrap(), drain(&mut Up { i: 5i64, n: 7i64 }));
+}

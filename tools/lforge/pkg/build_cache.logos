@@ -106,7 +106,7 @@ pub fn cache_populate(key: &str, src_archive: &String, archive_basename: &str,
     let mut dst: String = String::new();
     dst.push_str(dir.as_str());
     append_path(&mut dst, archive_basename);
-    let mut argv: Vec<String> = vec_new::<String>();
+    let mut argv: Vec<String> = Vec::<String>::new();
     push_arg(&mut argv, "cp");
     push_arg(&mut argv, "-f");
     push_string_arg(&mut argv, src_archive);

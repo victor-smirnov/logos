@@ -1,0 +1,245 @@
+package test;
+
+// Reverting one container's updates in a snapshot (ADR 0042 §2), checked
+// against models:
+//   * a container the parent holds (an i64 -> i64 map of several levels and an
+//     i64 -> str map) is written in a fork: new keys, removals, overwrites, a
+//     range removal across branches; `revert_updates` gives back exactly the
+//     parent's entries and a well-formed tree; writing and reverting again, and
+//     reverting with no updates, do the same;
+//   * a container created in the fork, written, then reverted, is empty and
+//     still takes writes;
+//   * the parent snapshot is untouched, and no block leaks: after both commits
+//     the device's live blocks are exactly those reachable from the two
+//     snapshots, and every counter matches.
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.bt.device;
+use logos.mem.bt.node;
+use logos.mem.pkd;
+use logos.mem.pkd.pdtbuf;
+use logos.std.wql.wql;
+use logos.std.wql.dml;
+use logos.mem.collections.vec;
+use logos.mem.collections.set;
+use logos.mem.sync;
+use logos.mem.boxed;
+use logos.mem.string;
+use logos.lang.result;
+use logos.lang.option;
+use logos.std.io;
+use logos.std.fmt;
+
+container Stock { kind ordered_map; entry { key: i64, val: i64 } measure max(key); }
+container Names { kind ordered_map; entry { key: i64, val: str } measure max(key); }
+
+const N_STOCK: i64 = 120000i64;
+const N_NAMES: i64 = 1500i64;
+
+pub struct Arrival { pub sku: i64, pub qty: i64 }
+pub struct Named { pub sku: i64, pub name: String }
+
+pub deem restock(t: &mut <typeof(Stock) as CtrFamily>::Handle, src: &[Arrival]) {
+    insert into t from src a select (a.sku, a.qty)
+}
+pub deem dump(t: &<typeof(Stock) as CtrFamily>::Handle) {
+    from t e select (e.key, e.val)
+}
+pub deem add(t: &mut <typeof(Names) as CtrFamily>::Handle, src: &[Named]) {
+    insert into t from src a select (a.sku, a.name)
+}
+pub deem dump_names(t: &<typeof(Names) as CtrFamily>::Handle) {
+    from t e select (e.key, e.val)
+}
+
+fn ms_of(s: &Rc<dyn Snapshot>) -> &MemorySnapshot {
+    return memory_snapshot_of(&**s);
+}
+
+fn need(o: Option<Rc<dyn Snapshot>>) -> Rc<dyn Snapshot> {
+    return match o {
+        Option::Some(s) => s,
+        Option::None => { panic("ctr_revert: snapshot not found") }
+    };
+}
+
+fn name_of(k: i64) -> String {
+    let mut s: String = String::new();
+    s.push_str("n");
+    s.push_i64(k);
+    let mut j: i64 = 0i64;
+    while j < k % 37i64 { s.push_str("z"); j = j + 1i64; }
+    return s;
+}
+
+fn same(t: &<typeof(Stock) as CtrFamily>::Handle, m: &Vec<(i64, i64)>) -> bool {
+    let rows: Vec<(i64, i64)> = match dump(t) { Result::Ok(v) => v, Result::Err(_e) => { return false; } };
+    if rows.len() != m.len() { return false; }
+    let mut i: usize = 0;
+    while i < rows.len() {
+        if rows[i].0 != m[i].0 || rows[i].1 != m[i].1 { return false; }
+        i = i + 1;
+    }
+    return t.size() == m.len() as u64;
+}
+
+fn same_names(t: &<typeof(Names) as CtrFamily>::Handle, m: &Vec<i64>) -> bool {
+    let rows = match dump_names(t) { Result::Ok(v) => v, Result::Err(_e) => { return false; } };
+    if rows.len() != m.len() { return false; }
+    let mut i: usize = 0;
+    while i < rows.len() {
+        if rows[i].0 != m[i] { return false; }
+        let s: String = rows[i].1.dml_own();
+        let w: String = name_of(m[i]);
+        if s.as_str() != w.as_str() { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+// The model's positions [from, to), `to` clamped to its length.
+fn cut<T: Clone>(m: &Vec<T>, from: u64, to: u64) -> Vec<T> {
+    let hi: usize = if (to as usize) < m.len() { to as usize } else { m.len() };
+    let mut out: Vec<T> = Vec::<T>::new();
+    let mut i: usize = 0;
+    while i < m.len() {
+        if i < (from as usize) || i >= hi { out.push(m[i].clone()); }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn refs_of(p: *mut u8) -> Vec<u64> {
+    let mut out: Vec<u64> = Vec::<u64>::new();
+    unsafe {
+        let cs: u32 = node_child_slot(p);
+        if cs != NODE_NO_CHILDREN {
+            let cb: PdtBuf = pdtbuf_adopt((*node_pkd(p)).get::<u8>(cs));
+            let mut i: u64 = 0u64;
+            while i < cb.size() { out.push(cb.get(0u32, i)); i = i + 1u64; }
+        }
+        let vr: u32 = node_value_ref_slot(p);
+        if vr != NODE_NO_CHILDREN {
+            let vb: PdtBuf = pdtbuf_adopt((*node_pkd(p)).get::<u8>(vr));
+            let mut j: u64 = 0u64;
+            while j < vb.size() { let c: u64 = vb.get(0u32, j); if c != 0u64 { out.push(c); } j = j + 1u64; }
+        }
+    }
+    return out;
+}
+
+fn walk(ms: &MemorySnapshot, cell: u64, seen: &mut HashSet<u64>) {
+    if !seen.insert(cell) { return; }
+    let rs: Vec<u64> = refs_of(ms.get_child(cell));
+    let mut i: usize = 0;
+    while i < rs.len() { walk(ms, rs.get(i), seen); i = i + 1; }
+}
+
+fn reach(st: &mut Arc<MemoryStore>, a: u64, b: u64) -> u64 {
+    let mut seen: HashSet<u64> = hashset_new::<u64>();
+    let sa: Rc<dyn Snapshot> = need(store_find(st, a));
+    walk(ms_of(&sa), ms_of(&sa).directory_cell(), &mut seen);
+    let sb: Rc<dyn Snapshot> = need(store_find(st, b));
+    walk(ms_of(&sb), ms_of(&sb).directory_cell(), &mut seen);
+    return seen.len() as u64;
+}
+
+
+// The fork's writes to the stock map: every kind of update, then a check that
+// the map really changed.
+fn scribble(t: &mut <typeof(Stock) as CtrFamily>::Handle, full: &Vec<(i64, i64)>) -> bool {
+    let mut k: i64 = 0i64;
+    while k < 3000i64 { t.insert(k * 3i64 - 179999i64, k).unwrap(); k = k + 1i64; }      // new keys between the old ones
+    k = 0i64;
+    while k < 2000i64 { t.insert(k * 3i64 - 180000i64, -1i64).unwrap(); k = k + 1i64; }  // overwrites
+    k = 0i64;
+    while k < 500i64 { let _ = t.remove(k * 30i64 + 6000i64); k = k + 1i64; }   // removals
+    if !t.remove_range(50000u64, 90000u64).unwrap() { return false; }                    // across branches
+    return !same(t, full);
+}
+
+fn run_all() -> i32 {
+    let dev: Box<dyn BlockDevice> = box_new(ram_device_new(DEV_RAM_SEGMENT));
+    let mut st: Arc<MemoryStore> = store_new_on(dev);
+    let mut full: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
+    let mut full_names: Vec<i64> = Vec::<i64>::new();
+    let mut v1_id: u64 = 0u64;
+    let mut v2_id: u64 = 0u64;
+    {
+        let s1: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+        let mut t = create_ctr::<typeof(Stock)>(&s1, 1u64).unwrap();
+        let mut a: Vec<Arrival> = Vec::<Arrival>::new();
+        let mut k: i64 = 0i64;
+        while k < N_STOCK { a.push(Arrival { sku: k * 3i64 - 180000i64, qty: (k * 7i64) % 1000i64 }); full.push((k * 3i64 - 180000i64, (k * 7i64) % 1000i64)); k = k + 1i64; }
+        match restock(&mut t, a.as_slice()) { Result::Ok(_n) => {} Result::Err(_e) => { return 10i32; } }
+        let mut nt = create_ctr::<typeof(Names)>(&s1, 2u64).unwrap();
+        let mut g: Vec<Named> = Vec::<Named>::new();
+        k = 0i64;
+        while k < N_NAMES { g.push(Named { sku: k * 2i64, name: name_of(k * 2i64) }); full_names.push(k * 2i64); k = k + 1i64; }
+        match add(&mut nt, g.as_slice()) { Result::Ok(_n) => {} Result::Err(_e) => { return 11i32; } }
+        if !same(&t, &full) { return 12i32; }
+        if !same_names(&nt, &full_names) { return 13i32; }
+        s1.commit().unwrap();
+        v1_id = s1.snapshot_id();
+
+        let s2: Rc<dyn Snapshot> = need(store_fork_from(&mut st, v1_id));
+        let mut u = open_ctr::<typeof(Stock)>(&s2, 1u64).unwrap();
+        if !scribble(&mut u, &full) { return 20i32; }
+        println!("written in the fork: {} -> {}", full.len(), u.size());
+        u.revert_updates().unwrap();
+        if !same(&u, &full) { return 21i32; }
+        if u.tree_violations() != 0u64 { return 22i32; }
+        println!("reverted: {}", u.size());
+        if !scribble(&mut u, &full) { return 23i32; }
+        u.revert_updates().unwrap();
+        if !same(&u, &full) { return 24i32; }
+        u.revert_updates().unwrap();
+        if !same(&u, &full) { return 25i32; }
+        println("written and reverted again, then reverted with no updates");
+        u.insert(7i64, 70i64).unwrap();
+        if u.size() != (full.len() as u64) + 1u64 { return 26i32; }
+        println!("a write after the revert: {}", u.size());
+
+        let mut nu = open_ctr::<typeof(Names)>(&s2, 2u64).unwrap();
+        k = 0i64;
+        while k < 300i64 { let w: String = name_of(k + 5i64); nu.insert(k * 2i64, w.as_str()).unwrap(); k = k + 1i64; }
+        let _ = nu.remove_range(800u64, 1200u64);
+        if same_names(&nu, &full_names) { return 30i32; }
+        nu.revert_updates().unwrap();
+        if !same_names(&nu, &full_names) { return 31i32; }
+        if nu.tree_violations() != 0u64 { return 32i32; }
+        println!("str values reverted: {}", nu.size());
+
+        let mut fresh = create_ctr::<typeof(Stock)>(&s2, 3u64).unwrap();
+        k = 0i64;
+        while k < 5000i64 { fresh.insert(k, k).unwrap(); k = k + 1i64; }
+        fresh.revert_updates().unwrap();
+        if fresh.size() != 0u64 { return 40i32; }
+        if fresh.tree_violations() != 0u64 { return 41i32; }
+        fresh.insert(1i64, 2i64).unwrap();
+        if fresh.size() != 1u64 { return 42i32; }
+        println!("created in the fork, reverted: empty, then {}", fresh.size());
+
+        s2.commit().unwrap();
+        v2_id = s2.snapshot_id();
+        let p = open_ctr::<typeof(Stock)>(&s1, 1u64).unwrap();
+        if !same(&p, &full) { return 50i32; }
+        let pn = open_ctr::<typeof(Names)>(&s1, 2u64).unwrap();
+        if !same_names(&pn, &full_names) { return 51i32; }
+        println("the parent snapshot is untouched");
+    }
+    let live: u64 = store_device_blocks(&st);
+    if live != reach(&mut st, v1_id, v2_id) { return 60i32; }
+    if !store_verify_counters(&mut st) { return 61i32; }
+    println("blocks: every live block is reachable, every counter matches");
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let r: i32 = run_all();
+    if r != 0i32 { println!("FAIL memoria_ctr_revert: diagnostic code {}", r); return 1i32; }
+    return 0i32;
+}

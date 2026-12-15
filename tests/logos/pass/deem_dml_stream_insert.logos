@@ -1,0 +1,111 @@
+// deem_dml_stream_insert — ADR 0042 E3: a statement whose query takes the
+// §12 `direct` door writes it packet by packet, and a refusal answers the
+// resolution of the point where it was found:
+//   * a container-to-container `insert into` copies every row;
+//   * a present key in a LATE packet refuses with RevertContainer and leaves
+//     the earlier packets written (only a streaming statement can: a buffered
+//     one checks the whole answer first); revert_updates() then empties the
+//     target, which this snapshot created;
+//   * a present key in the FIRST packet refuses with Retry, nothing written;
+//   * the same rows from a slice source (one packet) refuse with Retry even
+//     when the present key is the last row — the buffered control;
+//   * `upsert into` streams too, and replaces the present key.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.std.wql.dml;
+use logos.mem.bt.resolution;
+use logos.mem.collections.vec;
+use logos.lang.result;
+use logos.lang.option;
+use logos.std.io;
+use logos.std.fmt;
+
+const N: u64 = 6000u64;
+
+container Src { kind ordered_map; entry { key: u64, val: u64 } measure max(key); }
+container Dst { kind ordered_map; entry { key: u64, val: u64 } measure max(key); }
+
+pub struct Pair { pub k: u64, pub v: u64 }
+
+pub deem copy(t: &mut <typeof(Dst) as CtrFamily>::Handle, s: &<typeof(Src) as CtrFamily>::Handle) {
+    insert into t from s e select (e.key, e.val)
+}
+pub deem copy_up(t: &mut <typeof(Dst) as CtrFamily>::Handle, s: &<typeof(Src) as CtrFamily>::Handle) {
+    upsert into t from s e select (e.key, e.val)
+}
+pub deem copy_sl(t: &mut <typeof(Dst) as CtrFamily>::Handle, src: &[Pair]) {
+    insert into t from src a select (a.k, a.v)
+}
+
+fn last_key() -> u64 { return (N - 1u64) * 2u64; }
+
+// "kind/resolution" of a refusal, "ok n" of a success.
+fn verdict(r: Result<u64, DmlError>) -> String {
+    let mut s: String = String::new();
+    match r {
+        Result::Ok(n) => { s.push_str("ok "); s.push_str(n.to_string().as_str()); }
+        Result::Err(e) => {
+            match &e.kind { DmlErrorKind::KeyPresent => { s.push_str("key present"); } _ => { s.push_str("other"); } }
+            s.push_str("/"); s.push_str(e.resolution.name());
+        }
+    }
+    return s;
+}
+
+fn run_all() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let mut src = create_ctr::<typeof(Src)>(&snap, 1u64).unwrap();
+    let mut rows: Vec<Pair> = Vec::<Pair>::new();
+    let mut i: u64 = 0u64;
+    while i < N { src.insert(i * 2u64, i + 7u64).unwrap(); rows.push(Pair { k: i * 2u64, v: i + 7u64 }); i = i + 1u64; }
+
+    let mut d1 = create_ctr::<typeof(Dst)>(&snap, 2u64).unwrap();
+    let v1: String = verdict(copy(&mut d1, &src));
+    if d1.size() != N { return 10i32; }
+    i = 0u64;
+    while i < N { match d1.find(i * 2u64) { Option::Some(v) => { if v != i + 7u64 { return 11i32; } } Option::None => { return 12i32; } } i = i + 1u64; }
+    println!("copy: {}", v1);
+
+    let mut d2 = create_ctr::<typeof(Dst)>(&snap, 3u64).unwrap();
+    d2.insert(last_key(), 1u64).unwrap();
+    let v2: String = verdict(copy(&mut d2, &src));
+    let part: u64 = d2.size();
+    if part <= 1u64 || part > N { return 20i32; }
+    match d2.find(last_key()) { Option::Some(v) => { if v != 1u64 { return 21i32; } } Option::None => { return 22i32; } }
+    d2.revert_updates().unwrap();
+    if d2.size() != 0u64 { return 23i32; }
+    println!("late present key: {}, earlier packets kept, reverted to {}", v2, d2.size());
+
+    let mut d3 = create_ctr::<typeof(Dst)>(&snap, 4u64).unwrap();
+    d3.insert(0u64, 1u64).unwrap();
+    let v3: String = verdict(copy(&mut d3, &src));
+    if d3.size() != 1u64 { return 30i32; }
+    println!("first-packet present key: {}, size {}", v3, d3.size());
+
+    let mut d4 = create_ctr::<typeof(Dst)>(&snap, 5u64).unwrap();
+    d4.insert(last_key(), 1u64).unwrap();
+    let v4: String = verdict(copy_sl(&mut d4, rows.as_slice()));
+    if d4.size() != 1u64 { return 40i32; }
+    println!("slice source, late present key: {}, size {}", v4, d4.size());
+
+    let mut d5 = create_ctr::<typeof(Dst)>(&snap, 6u64).unwrap();
+    d5.insert(last_key(), 1u64).unwrap();
+    let v5: String = verdict(copy_up(&mut d5, &src));
+    if d5.size() != N { return 50i32; }
+    match d5.find(last_key()) { Option::Some(v) => { if v != N - 1u64 + 7u64 { return 51i32; } } Option::None => { return 52i32; } }
+    println!("upsert: {}", v5);
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let r: i32 = run_all();
+    if r != 0i32 { println!("FAIL deem_dml_stream_insert: diagnostic code {}", r); return 1i32; }
+    return 0i32;
+}

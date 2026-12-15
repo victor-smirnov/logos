@@ -1,0 +1,38 @@
+// ADR 0047 D6: `dyn Tr<Out = X>` binds every associated type of Tr's supertrait closure
+// (E0220 accepts a supertrait's item, E0191 asks for each), and the erased type's
+// projection is checked against the declaring trait (`<S as Sup<i64>>::Out`). rustc 1.98.1 stdout.
+package a47_dyn_supertrait_binding;
+use logos.std.fmt; use logos.lang.rc; use logos.mem.sync; use logos.mem.boxed; use logos.mem.collections.vec;
+trait Sup { type Out; fn get(&self) -> Self::Out; }
+trait Mid: Sup { fn mid(&self) -> i64 { return 50; } }
+trait Tr: Mid { type Own; fn tag(&self) -> Self::Own; }
+struct S { n: i64 }
+impl Sup for S { type Out = i64; fn get(&self) -> i64 { return self.n; } }
+impl Mid for S { }
+impl Tr for S { type Own = u8; fn tag(&self) -> u8 { return 7; } }
+trait GSup<T> { type Out; fn gget(&self, t: T) -> Self::Out; }
+trait GTr: GSup<i64> { fn gtag(&self) -> i64; }
+impl GSup<i64> for S { type Out = i64; fn gget(&self, t: i64) -> i64 { return self.n + t; } }
+impl GTr for S { fn gtag(&self) -> i64 { return 8; } }
+struct C { i: i64 }
+impl Iterator for C { type Item = i64; fn next(&mut self) -> Option<i64> { if self.i >= 3 { return None; } self.i = self.i + 1; return Some(self.i); } }
+trait Sub: Iterator { fn k(&self) -> i64 { return 10; } }
+impl Sub for C { }
+fn take(t: &dyn Tr<Own = u8, Out = i64>) -> i64 { return t.get() + t.mid() + (t.tag() as i64); }
+fn up(t: &dyn Sup<Out = i64>) -> i64 { return t.get(); }
+fn main() {
+    let s = S { n: 4 };
+    let b: Box<dyn Tr<Out = i64, Own = u8>> = Box::new(S { n: 1 });
+    let r: Rc<dyn Tr<Own = u8, Out = i64>> = Rc::new(S { n: 2 });
+    let x: i64 = b.get();
+    println!("{} {} {} {}", take(&s), x, r.get(), b.tag());
+    let g: Box<dyn GTr<Out = i64>> = Box::new(S { n: 4 });
+    let gv: i64 = g.gget(10);
+    println!("{} {}", gv, g.gtag());
+    let mut it: Box<dyn Sub<Item = i64>> = Box::new(C { i: 0 });
+    let mut t: i64 = 0;
+    while let Some(v) = it.next() { t = t + v; }
+    println!("{} {}", t, it.k());
+    let rt: &dyn Tr<Out = i64, Own = u8> = &*b;
+    println!("{}", up(rt));
+}

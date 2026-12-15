@@ -14,11 +14,13 @@ use logos.lang.writ.objdata;
 use logos.lang.option;
 use logos.lang.slice;
 use logos.mem.collections.vec;
-use logos.lcm.canon.metaclass;    // InsertError
+use logos.mem.bt.resolution;      // StoreError — the writers' refusals (ADR 0042 Q2)
 use logos.mem.bt.map;             // Snapshot
 use logos.lang.rc;
 use logos.lang.result;
 use logos.lang.iter;
+use logos.lang.writ.row;          // RowRef — a row read in place (ADR 0048 R5e)
+use logos.lang.writ.anyval;       // W_ROW
 
 /// Appends the cell bytes of `v` to `out`: its tag, then its run.
 pub fn writ_cell_bytes(v: &WritObjectData, out: &mut Vec<u8>) {
@@ -40,6 +42,20 @@ pub fn writ_of_cell(b: &[u8]) -> Option<WritObjectData> {
     return Option::Some(unsafe { wod_from_raw(b.as_ptr().byte_add(8), (b.len() - 8) as i64, t) });
 }
 
+/// Where a cell can be read: absent, in place in one leaf, or only assembled
+/// (a `value unbounded` map, whose value may span leaves).
+pub enum CellAt<'a> { Absent, At(&'a [u8]), Spans }
+
+/// The row a cell holds, read in place; None when the cell is not a row.
+pub fn row_ref_of_cell<'a>(b: &'a [u8]) -> Option<RowRef<'a>> {
+    if b.len() < 8 { return Option::None; }
+    let mut t: u64 = 0u64;
+    let mut i: usize = 0;
+    while i < 8 { t = t | ((b[i] as u64) << (8u64 * (i as u64))); i = i + 1; }
+    if t != W_ROW { return Option::None; }
+    return Option::Some(unsafe { row_ref_at(b.as_ptr().byte_add(8)) });
+}
+
 /// A Writ-valued map seen through its key type (ADR 0027 S6/S7): the face a
 /// library wrapper over the base container calls, since a family's handle type
 /// carries its config hash and cannot be named by hand. The factory implements
@@ -51,12 +67,12 @@ pub fn writ_of_cell(b: &[u8]) -> Option<WritObjectData> {
 /// `K` is the key as the codec reads it back (`String` for a `str` key).
 pub trait BytesMap<K> {
     /// Insert or replace `key` -> `v`.
-    fn bm_put(self: &mut Self, key: K, v: &[u8]);
+    fn bm_put(self: &mut Self, key: K, v: &[u8]) -> Result<(), StoreError>;
     /// The value at `key` appended to `out`; false when absent.
     fn bm_get(self: &Self, key: K, out: &mut Vec<u8>) -> bool;
     fn bm_has(self: &Self, key: K) -> bool;
     /// False when absent.
-    fn bm_remove(self: &mut Self, key: K) -> bool;
+    fn bm_remove(self: &mut Self, key: K) -> Result<bool, StoreError>;
     fn bm_len(self: &Self) -> u64;
     /// The keys in key order, a leaf at a time: all of them, `>= lo`, `<= hi`.
     type BKeys: Iterator<Item = K>;
@@ -70,12 +86,14 @@ pub trait BytesMap<K> {
 pub trait WritMap<K> {
     /// Insert or replace `key` -> `v`; a bounded map refuses an object over its
     /// frame limit and is left unchanged.
-    fn wm_put(self: &mut Self, key: K, v: &WritObjectData) -> Result<(), InsertError>;
+    fn wm_put(self: &mut Self, key: K, v: &WritObjectData) -> Result<(), StoreError>;
     /// The object at `key`, an owned copy; None when absent.
     fn wm_get(self: &Self, key: K) -> Option<WritObjectData>;
+    /// The cell at `key` without a copy, when the map keeps it in one leaf.
+    fn wm_cell<'a>(self: &'a Self, key: K) -> CellAt<'a>;
     fn wm_has(self: &Self, key: K) -> bool;
     /// False when absent.
-    fn wm_remove(self: &mut Self, key: K) -> bool;
+    fn wm_remove(self: &mut Self, key: K) -> Result<bool, StoreError>;
     fn wm_len(self: &Self) -> u64;
     /// The snapshot and the container id, for the container's metadata.
     fn wm_snap(self: &Self) -> &Rc<dyn Snapshot>;

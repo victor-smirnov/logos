@@ -517,7 +517,7 @@ fn n_ins_epochs() -> i64 { return 3i64; }
 fn n_epochs()     -> i64 { return 5i64; }
 
 fn deltas() -> Vec<Delta> {
-    let mut v: Vec<Delta> = vec_new::<Delta>();
+    let mut v: Vec<Delta> = Vec::<Delta>::new();
     v.push(Delta { ep: 0i64, sign: 1i64, id: 0i64, g: 0i64,
                    xi: i64_min(), xs: 0i64, xf: 0.5f64, xu: 0u64 });
     v.push(Delta { ep: 0i64, sign: 1i64, id: 1i64, g: 0i64,
@@ -837,7 +837,7 @@ fn cmp_cells(t: &mut Tally, a: &Vec<Cell>, b: &Vec<Cell>) -> i64 {
 // before this file was run. Nothing here folds with either engine's arithmetic.
 // ═══════════════════════════════════════════════════════════════════════════
 fn arm_hand(ep: i64) -> Vec<Cell> {
-    let mut v: Vec<Cell> = vec_new::<Cell>();
+    let mut v: Vec<Cell> = Vec::<Cell>::new();
 
     // ── Q1  min/max over xi, the i64 EXTREMES ──────────────────────────────
     // g0 xi: ep0 {MIN, −1}         → min MIN, max −1
@@ -1024,7 +1024,7 @@ fn arm_hand(ep: i64) -> Vec<Cell> {
 //        g1  avg(xs) {4} = 4.0   sum(xf) 1.0   avg(xf) 1.0
 // ═══════════════════════════════════════════════════════════════════════════
 fn arm_hand_r(ep: i64) -> Vec<Cell> {
-    let mut v: Vec<Cell> = vec_new::<Cell>();
+    let mut v: Vec<Cell> = Vec::<Cell>::new();
     if ep == 2i64 {
         v.push(ci(0i64, 0i32, i64_min()));      v.push(ci(0i64, 1i32, 0i64));
         v.push(ci(0i64, 2i32, 3i64));           v.push(ci(0i64, 3i32, 3i64));
@@ -1140,7 +1140,7 @@ fn arm_static(h1: &Q1IminmaxCircuit, h2: &Q2IsumCircuit, h3: &Q3FaggCircuit) -> 
 // many times as its weight (a weight other than 1 then shows as a LENGTH
 // mismatch in `cells_eq`, never as a quietly merged cell).
 fn snap_1(h: &Q1IminmaxCircuit) -> Vec<(i64, i64, i64)> {
-    let mut v: Vec<(i64, i64, i64)> = vec_new::<(i64, i64, i64)>();
+    let mut v: Vec<(i64, i64, i64)> = Vec::<(i64, i64, i64)>::new();
     let mut it = h.snapshot().iter();
     loop {
         match it.next() {
@@ -1151,7 +1151,7 @@ fn snap_1(h: &Q1IminmaxCircuit) -> Vec<(i64, i64, i64)> {
     return v;
 }
 fn snap_2(h: &Q2IsumCircuit) -> Vec<(i64, i64, i64, f64)> {
-    let mut v: Vec<(i64, i64, i64, f64)> = vec_new::<(i64, i64, i64, f64)>();
+    let mut v: Vec<(i64, i64, i64, f64)> = Vec::<(i64, i64, i64, f64)>::new();
     let mut it = h.snapshot().iter();
     loop {
         match it.next() {
@@ -1162,7 +1162,7 @@ fn snap_2(h: &Q2IsumCircuit) -> Vec<(i64, i64, i64, f64)> {
     return v;
 }
 fn snap_3(h: &Q3FaggCircuit) -> Vec<(i64, f64, f64, f64, f64)> {
-    let mut v: Vec<(i64, f64, f64, f64, f64)> = vec_new::<(i64, f64, f64, f64, f64)>();
+    let mut v: Vec<(i64, f64, f64, f64, f64)> = Vec::<(i64, f64, f64, f64, f64)>::new();
     let mut it = h.snapshot().iter();
     loop {
         match it.next() {
@@ -1173,7 +1173,7 @@ fn snap_3(h: &Q3FaggCircuit) -> Vec<(i64, f64, f64, f64, f64)> {
     return v;
 }
 fn snap_4(h: &Q4FextCircuit) -> Vec<(i64, f64, f64)> {
-    let mut v: Vec<(i64, f64, f64)> = vec_new::<(i64, f64, f64)>();
+    let mut v: Vec<(i64, f64, f64)> = Vec::<(i64, f64, f64)>::new();
     let mut it = h.snapshot().iter();
     loop {
         match it.next() {
@@ -1184,7 +1184,7 @@ fn snap_4(h: &Q4FextCircuit) -> Vec<(i64, f64, f64)> {
     return v;
 }
 fn snap_5(h: &Q5IcntCircuit) -> Vec<(i64, i64, i64)> {
-    let mut v: Vec<(i64, i64, i64)> = vec_new::<(i64, i64, i64)>();
+    let mut v: Vec<(i64, i64, i64)> = Vec::<(i64, i64, i64)>::new();
     let mut it = h.snapshot().iter();
     loop {
         match it.next() {
@@ -1197,7 +1197,7 @@ fn snap_5(h: &Q5IcntCircuit) -> Vec<(i64, i64, i64)> {
 
 // ── THE BATCH WITNESS: the P0 arm, kept ────────────────────────────────────
 fn arm_batch(rows: &Vec<Row>) -> Vec<Cell> {
-    let mut v: Vec<Cell> = vec_new::<Cell>();
+    let mut v: Vec<Cell> = Vec::<Cell>::new();
     let r1: Vec<(i64, i64, i64)> = match q1_iminmax(rows.as_slice()) {
         Result::Ok(x) => { x } Result::Err(_e) => { v.push(cerr(0i64, 0i32, K_MATH_ERR())); return v; }
     };
@@ -1230,7 +1230,7 @@ fn arm_static_r(h1: &Q1IminmaxCircuit, h5: &Q5IcntCircuit, h4: &Q4FextCircuit,
 // can leave. Checked once, at the end of phase B, for the same eight-bit reason
 // phase A's is checked once.
 fn arm_batch_r(rows: &Vec<Row>) -> Vec<Cell> {
-    let mut v: Vec<Cell> = vec_new::<Cell>();
+    let mut v: Vec<Cell> = Vec::<Cell>::new();
     let r1: Vec<(i64, i64, i64)> = match q1_iminmax(rows.as_slice()) {
         Result::Ok(x) => { x } Result::Err(_e) => { v.push(cerr(0i64, 0i32, K_MATH_ERR())); return v; }
     };
@@ -1258,7 +1258,7 @@ fn rcells_of(r1: &Vec<(i64, i64, i64)>,
              r4: &Vec<(i64, f64, f64)>,
              r2: &Vec<(i64, i64, i64, f64)>,
              r3: &Vec<(i64, f64, f64, f64, f64)>) -> Vec<Cell> {
-    let mut v: Vec<Cell> = vec_new::<Cell>();
+    let mut v: Vec<Cell> = Vec::<Cell>::new();
     let mut i: usize = 0;
     while i < r1.len() {
         let t: (i64, i64, i64) = r1.get(i);
@@ -1300,7 +1300,7 @@ fn rcells_of(r1: &Vec<(i64, i64, i64)>,
 fn cells_of(r1: &Vec<(i64, i64, i64)>,
             r2: &Vec<(i64, i64, i64, f64)>,
             r3: &Vec<(i64, f64, f64, f64, f64)>) -> Vec<Cell> {
-    let mut v: Vec<Cell> = vec_new::<Cell>();
+    let mut v: Vec<Cell> = Vec::<Cell>::new();
     let mut i: usize = 0;
     while i < r1.len() {
         let t: (i64, i64, i64) = r1.get(i);
@@ -1371,7 +1371,7 @@ fn apply_insert(rows: &mut Vec<Row>, d: Delta) {
 // the same rows the store's changelog hands the interpreter, so the two arms
 // fold identical sequences and a disagreement cannot be blamed on the input.
 fn ep_inserts(ds: &Vec<Delta>, ep: i64) -> Vec<Row> {
-    let mut v: Vec<Row> = vec_new::<Row>();
+    let mut v: Vec<Row> = Vec::<Row>::new();
     let n: usize = ds.len();
     let mut i: usize = 0;
     while i < n {
@@ -1393,7 +1393,7 @@ fn ep_inserts(ds: &Vec<Delta>, ep: i64) -> Vec<Row> {
 // promise's scope — see the D4 block in the header for why only three of the
 // five handles can be handed this.
 fn ep_retract_rows(ds: &Vec<Delta>, ep: i64) -> Vec<Row> {
-    let mut v: Vec<Row> = vec_new::<Row>();
+    let mut v: Vec<Row> = Vec::<Row>::new();
     let n: usize = ds.len();
     let mut i: usize = 0;
     while i < n {
@@ -1451,7 +1451,7 @@ fn pump(h1: &mut Q1IminmaxCircuit, h2: &mut Q2IsumCircuit, h3: &mut Q3FaggCircui
 // what makes the static batch fold order well defined after a retraction — the
 // very thing `arm_batch_r` turns on.
 fn apply_retract(rows: &mut Vec<Row>, d: Delta) {
-    let mut out: Vec<Row> = vec_new::<Row>();
+    let mut out: Vec<Row> = Vec::<Row>::new();
     let n: usize = rows.len();
     let mut i: usize = 0;
     while i < n {
@@ -1460,7 +1460,7 @@ fn apply_retract(rows: &mut Vec<Row>, d: Delta) {
         i = i + 1;
     }
     let m: usize = out.len();
-    let mut fresh: Vec<Row> = vec_new::<Row>();
+    let mut fresh: Vec<Row> = Vec::<Row>::new();
     let mut k: usize = 0;
     while k < m { fresh.push(out.get(k)); k = k + 1; }
     *rows = fresh;
@@ -1468,7 +1468,7 @@ fn apply_retract(rows: &mut Vec<Row>, d: Delta) {
 
 fn run_spine(t: &mut Tally) -> i32 {
     let ds: Vec<Delta> = deltas();
-    let mut rows: Vec<Row> = vec_new::<Row>();
+    let mut rows: Vec<Row> = Vec::<Row>::new();
 
     // ARM (1)'s state. Constructed EMPTY — `<q>_incremental()` does not base-fill
     // (rexpr_walk.logos:4470-4479) — and pumped once per epoch, epoch 0 included.
@@ -1492,7 +1492,7 @@ fn run_spine(t: &mut Tally) -> i32 {
         i0 = i0 + 1;
     }
     let er0: Vec<Row> = ep_inserts(&ds, 0i64);
-    let none: Vec<Row> = vec_new::<Row>();
+    let none: Vec<Row> = Vec::<Row>::new();
     let pr0: i32 = pump(&mut h1, &mut h2, &mut h3, &mut h4, &mut h5, &er0, &none, true);
     if pr0 != 0i32 { return pr0; }
 
@@ -1624,7 +1624,7 @@ fn run_spine(t: &mut Tally) -> i32 {
 pub deem q_ovf(rs: &[Row]) { from rs s group by s.g aggregate sm = sum(s.xs) select (key, sm) }
 
 fn ovf_rows() -> Vec<Row> {
-    let mut v: Vec<Row> = vec_new::<Row>();
+    let mut v: Vec<Row> = Vec::<Row>::new();
     v.push(Row { id: 0i64, g: 7i64, xi: 0i64, xs: i64_max(), xf: 0.0f64, xu: 0u64 });
     v.push(Row { id: 1i64, g: 7i64, xi: 0i64, xs: 1i64,      xf: 0.0f64, xu: 0u64 });
     return v;

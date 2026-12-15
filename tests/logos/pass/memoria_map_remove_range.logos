@@ -1,0 +1,275 @@
+package test;
+
+// The ordered map's positional range removal (C++ Map::remove(from, to),
+// remove_from, remove_up_to), checked against a model after every step:
+//   * an i64 -> i64 map of several levels and an i64 -> str map (VLE values):
+//     a range inside one leaf, across leaves, across branches, a prefix, a
+//     suffix, a range clamped at the size, the empty and out-of-range calls
+//     (false, nothing changed), the whole map, and inserts after it emptied;
+//   * every tree stays well formed (the family's tree_violations, keys compared
+//     as signed: a plain check_ctr_count compares them unsigned);
+//   * the removals run in a fork: the parent snapshot still reads every entry;
+//   * no block leaks: after both commits the device's live blocks are exactly
+//     those reachable from the two snapshots, and every counter matches.
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.bt.device;
+use logos.mem.bt.node;
+use logos.mem.pkd;
+use logos.mem.pkd.pdtbuf;
+use logos.std.wql.wql;
+use logos.std.wql.dml;
+use logos.mem.collections.vec;
+use logos.mem.collections.set;
+use logos.mem.sync;
+use logos.mem.boxed;
+use logos.mem.string;
+use logos.lang.result;
+use logos.lang.option;
+use logos.std.io;
+use logos.std.fmt;
+
+container Stock { kind ordered_map; entry { key: i64, val: i64 } measure max(key); }
+container Names { kind ordered_map; entry { key: i64, val: str } measure max(key); }
+
+const N_STOCK: i64 = 120000i64;
+const N_NAMES: i64 = 1500i64;
+
+pub struct Arrival { pub sku: i64, pub qty: i64 }
+pub struct Named { pub sku: i64, pub name: String }
+
+pub deem restock(t: &mut <typeof(Stock) as CtrFamily>::Handle, src: &[Arrival]) {
+    insert into t from src a select (a.sku, a.qty)
+}
+pub deem dump(t: &<typeof(Stock) as CtrFamily>::Handle) {
+    from t e select (e.key, e.val)
+}
+pub deem add(t: &mut <typeof(Names) as CtrFamily>::Handle, src: &[Named]) {
+    insert into t from src a select (a.sku, a.name)
+}
+pub deem dump_names(t: &<typeof(Names) as CtrFamily>::Handle) {
+    from t e select (e.key, e.val)
+}
+
+fn ms_of(s: &Rc<dyn Snapshot>) -> &MemorySnapshot {
+    return memory_snapshot_of(&**s);
+}
+
+fn need(o: Option<Rc<dyn Snapshot>>) -> Rc<dyn Snapshot> {
+    return match o {
+        Option::Some(s) => s,
+        Option::None => { panic("map_remove_range: snapshot not found") }
+    };
+}
+
+fn name_of(k: i64) -> String {
+    let mut s: String = String::new();
+    s.push_str("n");
+    s.push_i64(k);
+    let mut j: i64 = 0i64;
+    while j < k % 37i64 { s.push_str("z"); j = j + 1i64; }
+    return s;
+}
+
+fn same(t: &<typeof(Stock) as CtrFamily>::Handle, m: &Vec<(i64, i64)>) -> bool {
+    let rows: Vec<(i64, i64)> = match dump(t) { Result::Ok(v) => v, Result::Err(_e) => { return false; } };
+    if rows.len() != m.len() { return false; }
+    let mut i: usize = 0;
+    while i < rows.len() {
+        if rows[i].0 != m[i].0 || rows[i].1 != m[i].1 { return false; }
+        i = i + 1;
+    }
+    return t.size() == m.len() as u64;
+}
+
+fn same_names(t: &<typeof(Names) as CtrFamily>::Handle, m: &Vec<i64>) -> bool {
+    let rows = match dump_names(t) { Result::Ok(v) => v, Result::Err(_e) => { return false; } };
+    if rows.len() != m.len() { return false; }
+    let mut i: usize = 0;
+    while i < rows.len() {
+        if rows[i].0 != m[i] { return false; }
+        let s: String = rows[i].1.dml_own();
+        let w: String = name_of(m[i]);
+        if s.as_str() != w.as_str() { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+// The model's positions [from, to), `to` clamped to its length.
+fn cut<T: Clone>(m: &Vec<T>, from: u64, to: u64) -> Vec<T> {
+    let hi: usize = if (to as usize) < m.len() { to as usize } else { m.len() };
+    let mut out: Vec<T> = Vec::<T>::new();
+    let mut i: usize = 0;
+    while i < m.len() {
+        if i < (from as usize) || i >= hi { out.push(m[i].clone()); }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn refs_of(p: *mut u8) -> Vec<u64> {
+    let mut out: Vec<u64> = Vec::<u64>::new();
+    unsafe {
+        let cs: u32 = node_child_slot(p);
+        if cs != NODE_NO_CHILDREN {
+            let cb: PdtBuf = pdtbuf_adopt((*node_pkd(p)).get::<u8>(cs));
+            let mut i: u64 = 0u64;
+            while i < cb.size() { out.push(cb.get(0u32, i)); i = i + 1u64; }
+        }
+        let vr: u32 = node_value_ref_slot(p);
+        if vr != NODE_NO_CHILDREN {
+            let vb: PdtBuf = pdtbuf_adopt((*node_pkd(p)).get::<u8>(vr));
+            let mut j: u64 = 0u64;
+            while j < vb.size() { let c: u64 = vb.get(0u32, j); if c != 0u64 { out.push(c); } j = j + 1u64; }
+        }
+    }
+    return out;
+}
+
+fn walk(ms: &MemorySnapshot, cell: u64, seen: &mut HashSet<u64>) {
+    if !seen.insert(cell) { return; }
+    let rs: Vec<u64> = refs_of(ms.get_child(cell));
+    let mut i: usize = 0;
+    while i < rs.len() { walk(ms, rs.get(i), seen); i = i + 1; }
+}
+
+fn reach(st: &mut Arc<MemoryStore>, a: u64, b: u64) -> u64 {
+    let mut seen: HashSet<u64> = hashset_new::<u64>();
+    let sa: Rc<dyn Snapshot> = need(store_find(st, a));
+    walk(ms_of(&sa), ms_of(&sa).directory_cell(), &mut seen);
+    let sb: Rc<dyn Snapshot> = need(store_find(st, b));
+    walk(ms_of(&sb), ms_of(&sb).directory_cell(), &mut seen);
+    return seen.len() as u64;
+}
+
+// One positional removal on the stock map and its model, then the checks.
+// `want` = whether anything was to be removed.
+fn step(s: &Rc<dyn Snapshot>, t: &mut <typeof(Stock) as CtrFamily>::Handle, m: &mut Vec<(i64, i64)>,
+        from: u64, to: u64, want: bool, what: &str) -> bool {
+    let before: u64 = t.size();
+    if t.remove_range(from, to).unwrap() != want { println!("{}: remove_range returned the wrong verdict", what); return false; }
+    *m = cut(m, from, to);
+    if !same(t, m) { println!("{}: the map differs from the model", what); return false; }
+    if t.tree_violations() != 0u64 { println!("{}: the tree is malformed", what); return false; }
+    println!("{}: {} -> {}", what, before, t.size());
+    return true;
+}
+
+fn run_all() -> i32 {
+    let dev: Box<dyn BlockDevice> = box_new(ram_device_new(DEV_RAM_SEGMENT));
+    let mut st: Arc<MemoryStore> = store_new_on(dev);
+    let mut full: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
+    let mut full_names: Vec<i64> = Vec::<i64>::new();
+    let mut v1_id: u64 = 0u64;
+    let mut v2_id: u64 = 0u64;
+    {
+        let s1: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+        let mut t = create_ctr::<typeof(Stock)>(&s1, 1u64).unwrap();
+        let mut a: Vec<Arrival> = Vec::<Arrival>::new();
+        let mut k: i64 = 0i64;
+        while k < N_STOCK { a.push(Arrival { sku: k * 3i64 - 180000i64, qty: (k * 7i64) % 1000i64 }); full.push((k * 3i64 - 180000i64, (k * 7i64) % 1000i64)); k = k + 1i64; }
+        match restock(&mut t, a.as_slice()) { Result::Ok(_n) => {} Result::Err(_e) => { return 10i32; } }
+        let mut nt = create_ctr::<typeof(Names)>(&s1, 2u64).unwrap();
+        let mut g: Vec<Named> = Vec::<Named>::new();
+        k = 0i64;
+        while k < N_NAMES { g.push(Named { sku: k * 2i64, name: name_of(k * 2i64) }); full_names.push(k * 2i64); k = k + 1i64; }
+        match add(&mut nt, g.as_slice()) { Result::Ok(_n) => {} Result::Err(_e) => { return 11i32; } }
+        if !same(&t, &full) { return 12i32; }
+        if !same_names(&nt, &full_names) { return 13i32; }
+        s1.commit().unwrap();
+        v1_id = s1.snapshot_id();
+
+        let s2: Rc<dyn Snapshot> = need(store_fork_from(&mut st, v1_id));
+        let mut u = open_ctr::<typeof(Stock)>(&s2, 1u64).unwrap();
+        let mut m: Vec<(i64, i64)> = full.clone();
+        if !step(&s2, &mut u, &mut m, 10u64, 20u64, true, "inside a leaf") { return 20i32; }
+        if !step(&s2, &mut u, &mut m, 100u64, 2100u64, true, "across leaves") { return 21i32; }
+        if !step(&s2, &mut u, &mut m, 2500u64, 2501u64, true, "one entry") { return 22i32; }
+        if !step(&s2, &mut u, &mut m, 30000u64, 70000u64, true, "across two upper subtrees") { return 35i32; }
+        if !step(&s2, &mut u, &mut m, 7u64, 7u64, false, "empty range") { return 23i32; }
+        let n: u64 = u.size();
+        if !step(&s2, &mut u, &mut m, n, n + 5u64, false, "past the end") { return 24i32; }
+        if !step(&s2, &mut u, &mut m, n - 3u64, n + 100u64, true, "clamped at the size") { return 25i32; }
+        // remove_up_to / remove_from: the model takes the same cuts
+        let before: u64 = u.size();
+        if !u.remove_up_to(5u64).unwrap() { return 26i32; }
+        m = cut(&m, 0u64, 5u64);
+        if !same(&u, &m) { return 27i32; }
+        let n2: u64 = u.size();
+        if !u.remove_from(n2 - 7u64).unwrap() { return 28i32; }
+        m = cut(&m, n2 - 7u64, n2);
+        if !same(&u, &m) { return 29i32; }
+        println!("prefix and suffix: {} -> {}", before, u.size());
+        let n3: u64 = u.size();
+        if !step(&s2, &mut u, &mut m, 50u64, n3 - 50u64, true, "across branches") { return 30i32; }
+        let n4: u64 = u.size();
+        if !step(&s2, &mut u, &mut m, 0u64, n4, true, "everything") { return 31i32; }
+        if !u.is_empty() { return 32i32; }
+        // the emptied map takes inserts again
+        let mut j: i64 = 0i64;
+        while j < 40i64 { u.insert(j, j + 1i64).unwrap(); m.push((j, j + 1i64)); j = j + 1i64; }
+        if !same(&u, &m) { return 33i32; }
+        if u.tree_violations() != 0u64 { return 34i32; }
+        println!("refilled: {}", u.size());
+        // remove_and_return / replace_and_return (C++ Map), against the model
+        match u.remove_and_return(5i64).unwrap() { Option::Some(v) => { if v != 6i64 { return 70i32; } } Option::None => { return 71i32; } }
+        if u.remove_and_return(5i64).unwrap().is_some() { return 72i32; }
+        m = cut(&m, 5u64, 6u64);
+        match u.replace_and_return(7i64, 70i64).unwrap() { Option::Some(v) => { if v != 8i64 { return 73i32; } } Option::None => { return 74i32; } }
+        m.set(6, (7i64, 70i64));
+        if u.replace_and_return(1000i64, 1i64).unwrap().is_some() { return 75i32; }
+        m.push((1000i64, 1i64));
+        if !same(&u, &m) { return 76i32; }
+        println!("remove_and_return, replace_and_return: {}", u.size());
+
+        // VLE values: the same cuts on the str-valued map
+        let mut nu = open_ctr::<typeof(Names)>(&s2, 2u64).unwrap();
+        let mut mn: Vec<i64> = full_names.clone();
+        if !nu.remove_range(3u64, 700u64).unwrap() { return 40i32; }
+        mn = cut(&mn, 3u64, 700u64);
+        if !same_names(&nu, &mn) { return 41i32; }
+        if !nu.remove_from(500u64).unwrap() { return 42i32; }
+        mn = cut(&mn, 500u64, 0xFFFFFFFFu64);
+        if !same_names(&nu, &mn) { return 43i32; }
+        if nu.tree_violations() != 0u64 { return 44i32; }
+        // the owned bytes of a removed / replaced str value
+        let k0: i64 = mn[0];
+        match nu.remove_and_return(k0).unwrap() {
+            Option::Some(b) => { let w: String = name_of(k0); if b.len() != w.len() { return 77i32; } let mut i: usize = 0; for c in w.as_str().bytes() { if b[i] != c { return 78i32; } i = i + 1; } }
+            Option::None => { return 79i32; }
+        }
+        mn = cut(&mn, 0u64, 1u64);
+        let k1: i64 = mn[0];
+        let w1: String = name_of(k1);
+        match nu.replace_and_return(k1, w1.as_str()).unwrap() { Option::Some(b) => { if b.len() != w1.len() { return 80i32; } } Option::None => { return 81i32; } }
+        let w2: String = name_of(999999i64);
+        if nu.replace_and_return(999999i64, w2.as_str()).unwrap().is_some() { return 82i32; }
+        mn.push(999999i64);
+        if !same_names(&nu, &mn) { return 83i32; }
+        println!("str values: {} -> {}", full_names.len(), nu.size());
+
+        s2.commit().unwrap();
+        v2_id = s2.snapshot_id();
+        // the parent still reads every entry
+        let p = open_ctr::<typeof(Stock)>(&s1, 1u64).unwrap();
+        if !same(&p, &full) { return 50i32; }
+        let pn = open_ctr::<typeof(Names)>(&s1, 2u64).unwrap();
+        if !same_names(&pn, &full_names) { return 51i32; }
+        println("the parent snapshot is untouched");
+    }
+    let live: u64 = store_device_blocks(&st);
+    if live != reach(&mut st, v1_id, v2_id) { return 60i32; }
+    if !store_verify_counters(&mut st) { return 61i32; }
+    println("blocks: every live block is reachable, every counter matches");
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let r: i32 = run_all();
+    if r != 0i32 { println!("FAIL memoria_map_remove_range: diagnostic code {}", r); return 1i32; }
+    return 0i32;
+}

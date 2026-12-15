@@ -1,0 +1,4 @@
+disordered: check names keys not strictly increasing in both trees, resolution revert container
+ordered map: finds, inserts, removals, scans, DML and a positional removal ran
+multimap: appends, inserts, takes, a batch, a scan and DML ran; a delete refused: keys out of order, revert container
+reverted: 3000 and 1500 keys, both clean

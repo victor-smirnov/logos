@@ -130,7 +130,7 @@ fn chan_ring_write<T>(ch: *mut Chan<T>, val: T) {
     let cap:  i64     = unsafe { ch.cap };
     let buf:  *mut u8 = unsafe { ch.buf };
     let slot: *mut T  = (buf as i64 + tail * sz) as *mut T;
-    unsafe { *slot = val; }
+    unsafe { logos.lang.ptr::write(slot, val); }
     unsafe { ch.tail = (tail + 1) % cap; }
     // Bug 1 fix: read len into local before incrementing (no nested unsafe).
     let old_len: i64 = unsafe { ch.len };
@@ -179,7 +179,7 @@ pub fn chan_send<T>(ch: *mut Chan<T>, val: T) {
 
     // Channel full — heap-copy val and suspend.
     let vp: *mut T = alloc(sizeof::<T>()) as *mut T;
-    unsafe { *vp = val; }
+    unsafe { logos.lang.ptr::write(vp, val); }
     let s: *mut Scheduler = unsafe { logos_sched_get() } as *mut Scheduler;
     let cur: i64 = unsafe { s.current };
     unsafe {

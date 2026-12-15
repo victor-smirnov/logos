@@ -55,7 +55,7 @@ impl<T> VecDeque<T> {
         if self.len == self.cap { unsafe { self.grow(); } }
         let mask: usize = self.cap - 1;
         let idx: usize = (self.head + self.len) & mask;
-        unsafe { self.buf[idx] = val; }
+        unsafe { logos.lang.ptr::write(self.buf.add(idx), val); }
         self.len = self.len + 1;
     }
 
@@ -64,7 +64,7 @@ impl<T> VecDeque<T> {
         if self.len == self.cap { unsafe { self.grow(); } }
         let mask: usize = self.cap - 1;
         self.head = (self.head + self.cap - 1) & mask;
-        unsafe { self.buf[self.head] = val; }
+        unsafe { logos.lang.ptr::write(self.buf.add(self.head), val); }
         self.len = self.len + 1;
     }
 
@@ -96,7 +96,7 @@ impl<T> VecDeque<T> {
         let mask: usize = self.cap - 1;
         let mut i: usize = 0;
         while i < self.len {
-            new_buf[i] = self.buf[(self.head + i) & mask];
+            logos.lang.ptr::write(new_buf.add(i), self.buf[(self.head + i) & mask]);
             i = i + 1;
         }
         dealloc(self.buf as *mut u8);

@@ -24,9 +24,17 @@ enum class ArenaMode {
     MultiChunk,
 };
 
-// A contiguous block of memory owned by an Arena.
+// Frees an owned chunk; a borrowed one (read-only bytes over a mapping) is not freed.
+struct ChunkFree {
+    bool owned = true;
+    void operator()(uint8_t* p) const noexcept { if (owned) delete[] p; }
+};
+
+// A contiguous block of memory owned by an Arena, or borrowed: then `keep` holds
+// what keeps the bytes alive (a file mapping), and the block is never written.
 struct Chunk {
-    std::unique_ptr<uint8_t[]> memory;
+    std::unique_ptr<uint8_t[], ChunkFree> memory;
+    std::shared_ptr<const void> keep;
     size_t capacity = 0;
     size_t used     = 0;
 
@@ -71,6 +79,11 @@ public:
     // the blob is the first chunk and growth appends chunks (it never moves).
     static logos::expected<Arena> from_bytes(const void* data, size_t size,
                                              ArenaMode mode = ArenaMode::GrowableSingleChunk) noexcept;
+
+    // The same over borrowed read-only bytes, no copy: the head chunk IS `data`
+    // (full: used == capacity), kept alive by `keep`. Growth never writes into it.
+    static logos::expected<Arena> over_bytes(const void* data, size_t size, std::shared_ptr<const void> keep,
+                                             ArenaMode mode) noexcept;
 
     // Non-copyable, movable.
     Arena(const Arena&)            = delete;
@@ -150,6 +163,14 @@ public:
     const Chunk& tail() const noexcept { return chunks_.back(); }
 
     size_t chunk_count() const noexcept { return chunks_.size(); }
+
+    // True when `p` lies in one of the arena's chunks.
+    bool contains(const void* p) const noexcept {
+        auto* b = static_cast<const uint8_t*>(p);
+        for (const auto& c : chunks_)
+            if (b >= c.data() && b < c.data() + c.capacity) return true;
+        return false;
+    }
     size_t total_used()  const noexcept;
 
     // Ensure the (GrowableSingleChunk) head chunk has at least `free_bytes`

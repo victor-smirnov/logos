@@ -1,0 +1,10 @@
+// ADR 0047 R2 (D6): a trait with a generic method is not dyn compatible; it used to ICE at the vtable (rustc E0038).
+package t;
+use logos.mem.boxed; use logos.std.fmt; use logos.lang.rc; use logos.mem.sync;
+trait Tr { fn get(&self) -> i64; fn bump(&mut self); }
+struct S { n: i64 }
+impl Drop for S { fn drop(&mut self) { println!("drop S{}", self.n); } }
+impl Tr for S { fn get(&self) -> i64 { return self.n; } fn bump(&mut self) { self.n = self.n + 1; } }
+trait NG { fn g<T>(&self, t: T); }
+impl NG for S { fn g<T>(&self, t: T) {} }
+fn main() { let b: Box<dyn NG> = Box::new(S { n: 1 }); }

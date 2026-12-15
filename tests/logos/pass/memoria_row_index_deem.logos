@@ -136,19 +136,23 @@ const N: i64 = 400i64;
 fn run_all() -> i32 {
     let mut st: Arc<MemoryStore> = store_new();
     let s: Rc<dyn Snapshot> = store_fork_rc(&mut st);
-    let mut t: ClusteredTable<i64, OrdersH> = match clustered_new::<i64, OrdersH>(create_ctr::<typeof(Orders)>(&s, 1u64), &order_meta()) {
+    let mut t: ClusteredTable<i64, OrdersH> = match clustered_new::<i64, OrdersH>(create_ctr::<typeof(Orders)>(&s, 1u64).unwrap(), &order_meta()) {
         Result::Ok(x) => x,
         Result::Err(_) => { return 9i32; }
     };
-    let ue: Box<dyn RowIndex<i64>> = box_new(unique_index::<String, i64, UEmailH>(create_ctr::<typeof(UEmail)>(&s, 2u64), 1i64));
-    let mq: Box<dyn RowIndex<i64>> = box_new(multi_index::<i64, i64, MQtyH>(create_ctr::<typeof(MQty)>(&s, 3u64), 2i64));
+    let ue: Box<dyn RowIndex<i64>> = box_new(unique_index::<String, i64, UEmailH>(create_ctr::<typeof(UEmail)>(&s, 2u64).unwrap(), 1i64));
+    let mq: Box<dyn RowIndex<i64>> = box_new(multi_index::<i64, i64, MQtyH>(create_ctr::<typeof(MQty)>(&s, 3u64).unwrap(), 2i64));
     if refused(t.add_index(ue)) || refused(t.add_index(mq)) { return 10i32; }
     // scrambled inserts: the qty runs hold keys in insertion order
     let mut i: i64 = 0i64;
     while i < N { let k: i64 = (i * 151i64) % N; if refused(t.insert(k, &order_row(k))) { return 11i32; } i = i + 1i64; }
-    // readers over the index containers, in the same snapshot as the writer
-    let ex: UniqueIndex<String, i64, UEmailH> = unique_index::<String, i64, UEmailH>(open_ctr::<typeof(UEmail)>(&s, 2u64), 1i64);
-    let qx: MultiIndex<i64, i64, MQtyH> = multi_index::<i64, i64, MQtyH>(open_ctr::<typeof(MQty)>(&s, 3u64), 2i64);
+    // readers over the index containers, in the same snapshot as the table.
+    // The table's indexes hold each container's one writer (ADR 0042 E4), so
+    // the snapshot is committed first: a committed snapshot takes any number
+    // of handles.
+    s.commit().unwrap();
+    let ex: UniqueIndex<String, i64, UEmailH> = unique_index::<String, i64, UEmailH>(open_ctr::<typeof(UEmail)>(&s, 2u64).unwrap(), 1i64);
+    let qx: MultiIndex<i64, i64, MQtyH> = multi_index::<i64, i64, MQtyH>(open_ctr::<typeof(MQty)>(&s, 3u64).unwrap(), 2i64);
     // the unique index: point, miss, range from, range up to
     let a: Vec<i64> = email_at(&ex, str_of("e", 123i64)).unwrap();
     if a.len() != 1 || a[0] != 123i64 { return 12i32; }

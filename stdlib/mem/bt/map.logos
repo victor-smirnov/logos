@@ -46,6 +46,8 @@ use logos.mem.collections.vec;   // Vec — the Multimap boundary signatures
 use logos.lang.option;           // Option — the WITH_ENTRY quad signature
 use logos.lang.panic;            // assert — the with_entry default
 use logos.lang.any;              // Any — NodeStore::as_any, the checked model recovery
+use logos.lang.result;
+use logos.mem.bt.resolution;     // StoreError — NodeStore::writable (ADR 0042 Q2)
 
 /// Owns blocks and the snapshot lifecycle. The concrete factory methods
 /// (`fork`, `commit`, …) live on the implementor — stores are FEW and very
@@ -76,11 +78,12 @@ pub trait Snapshot {
     }
     /// Publishes this snapshot as the store's new HEAD and marks its history
     /// entry COMMITTED. Lifecycle — the concrete impl reaches its store.
-    fn commit(self: &Self);
+    /// Refused for a rollback-only snapshot (ADR 0042 §3).
+    fn commit(self: &Self) -> Result<(), StoreError>;
     /// Marks this history entry for deletion (Memoria snapshot drop): the entry
     /// survives until its last wrapper closes.
     fn remove(self: &Self);
-    /// The entry's lifecycle status (ACTIVE / COMMITTED / DROPPED).
+    /// The entry's lifecycle status (ACTIVE / COMMITTED / DROPPED / ROLLBACK_ONLY).
     fn status(self: &Self) -> u32;
 
     /// The id of the snapshot this one forked from (0 = a root, forked from the
@@ -91,7 +94,7 @@ pub trait Snapshot {
     /// True iff this snapshot has a parent (is not a root).
     fn has_parent(self: &Self) -> bool { return self.snapshot_parent() != 0u64; }
     /// Is container `ctr_id` registered in this snapshot? The question
-    /// `try_open_ctr` asks. A model that cannot answer it refuses loudly — a
+    /// a container handle's `open` asks. A model that cannot answer it refuses loudly — a
     /// default "no" would be a look-alike answer.
     fn has_container(self: &Self, ctr_id: u64) -> bool {
         assert(false, "Snapshot::has_container: this snapshot model does not answer container existence");
@@ -153,9 +156,18 @@ pub struct DirEntry { pub ctr_id: u64, pub root: *mut u8, pub level: u32 }
 /// by type id (`logos.mem.bt.memstore::memory_snapshot_of`).
 pub trait NodeStore: Snapshot {
     fn assert_writable(self: &Self);
+    /// A write's entry check (ADR 0042 Q2): Err when the snapshot takes no
+    /// writes, before anything is written.
+    fn writable(self: &Self) -> Result<(), StoreError>;
+    /// `writable`, and the directory holds `ctr_id` (ADR 0042 E5).
+    fn write_entry(self: &Self, ctr_id: u64) -> Result<(), StoreError>;
     fn root_of(self: &Self, ctr_id: u64) -> DirEntry;
     fn root_of_mut(self: &Self, ctr_id: u64) -> DirEntry;
     fn set_root(self: &Self, ctr_id: u64, root: *mut u8, level: u32);
+    // A container handle's hold on `ctr_id`, from create / open to its Drop:
+    // the model refuses to remove a held container.
+    fn ctr_hold(self: &Self, ctr_id: u64, excl: bool) -> u32;
+    fn ctr_unhold(self: &Self, ctr_id: u64, excl: bool);
     fn as_any(self: &Self) -> &dyn Any;
 }
 
@@ -179,9 +191,19 @@ pub fn node_store_of(s: &dyn Snapshot) -> &dyn NodeStore {
 /// The store of model `S` behind `s` — checked by type id; panics when `s`
 /// belongs to another model than the profile a container was built for.
 pub fn store_of<S>(s: &dyn Snapshot) -> &S {
-    match downcast_ref::<S>(node_store_of(s).as_any()) {
+    match try_store_of::<S>(s) {
         Option::Some(m) => { return m; }
         Option::None => { panic("memoria: the snapshot belongs to another memory model than the container's profile"); }
+    }
+}
+
+/// `store_of` that answers None for a snapshot of another memory model or
+/// one without a node plane — what a container handle's create / open turn
+/// into `CtrError::WrongModel`.
+pub fn try_store_of<S>(s: &dyn Snapshot) -> Option<&S> {
+    match s.node_store() {
+        Option::Some(n) => { return downcast_ref::<S>(n.as_any()); }
+        Option::None => { return Option::None; }
     }
 }
 
@@ -270,7 +292,7 @@ pub trait Multimap: Ctr {
     /// Inserts `key → vals`; false when the key already exists. Takes `&self`:
     /// a handle is a thread-local VIEW onto snapshot-owned state (Rc-shared —
     /// several clones of one handle may write; the snapshot is the owner).
-    fn insert(self: &Self, key: u64, vals: &Vec<u64>) -> bool;
+    fn insert(self: &Self, key: u64, vals: &Vec<u64>) -> Result<bool, StoreError>;
 }
 
 // ── b+tree node contracts (ADR 0021 ops-reshape) ─────────────────────────────
@@ -305,6 +327,11 @@ pub trait BtLeaf<K, VIn, VOut> {
     fn val_at(self: &Self, i: u32) -> VOut;
     /// First index whose key is `>= key` (or `count()` if none).
     fn lower_bound(self: &Self, key: K) -> u32;
+    /// Whether entry `i`'s key equals `key` under the leaf's key order (a
+    /// DView key's order is the Writ order, not `K`'s).
+    fn key_eq_at(self: &Self, i: u32, key: K) -> bool;
+    /// Whether `key` sorts at or before entry `i`'s key under that order.
+    fn key_le_at(self: &Self, key: K, i: u32) -> bool;
     /// Upsert in place; `false` iff there is no room (caller must split).
     fn try_insert(self: &mut Self, key: K, val: VIn) -> bool;
     /// The WITH_ENTRY quad at this leaf (ADR 0023 §Derived forms): `f` maps

@@ -28,7 +28,7 @@ pub trait EdgeSource {
 }
 struct Chain { pub n: i64 }
 fn chain_edges(c: &Chain) -> Vec<(i64, i64)> {
-    let mut v: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
+    let mut v: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
     let mut i: i64 = 1i64;
     while i < c.n { v.push((i, i + 1i64)); i = i + 1i64; }
     return v;

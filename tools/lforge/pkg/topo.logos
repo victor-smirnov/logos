@@ -47,7 +47,7 @@ pub fn topo_order(targets: &Vec<Target>, externals: &Vec<ExternalLib>) -> Result
     let mut s_init: usize = 0;
     while s_init < n { state[s_init] = 0 as u8; s_init = s_init + 1; }
 
-    let mut order: Vec<usize> = vec_new::<usize>();
+    let mut order: Vec<usize> = Vec::<usize>::new();
 
     // Recursion helper. Returns Err on cycle / unknown.
     let mut err_buf: String = String::new();

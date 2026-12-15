@@ -471,7 +471,12 @@ census_raw() {   # census_raw <src> [canary-engine]; sets RC and, when the verdi
     # shell's "Aborted (core dumped)" job report goes to that shell's stderr and
     # not into this gate's output, where it would read as a finding. logosc's own
     # stderr still lands in $TMPD/err, which is the only thing read below.
-    env LOGOS_VERIFY_LAYOUT=1 ${canary:+LOGOS_LAYOUT_CANARY="$canary"} \
+    # LOGOS_MONO_ALL_ROOTS=1: every function of the program and of what it
+    # imports is a mono root, as before ADR 0045 D3. The verifier's population
+    # is what mono materialises; from the program's roots an importer of every
+    # stdlib package materialises 840 of its 3170 struct types (MEASURED
+    #), and the floors below are over the whole population.
+    env LOGOS_VERIFY_LAYOUT=1 LOGOS_MONO_ALL_ROOTS=1 ${canary:+LOGOS_LAYOUT_CANARY="$canary"} \
         bash -c '"$0" "$1" -o "$2" >"$3" 2>"$4"' \
         "$LOGOSC" "$src" "$TMPD/x.o" "$TMPD/out" "$TMPD/err" 2>/dev/null
     RC=$?

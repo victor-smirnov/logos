@@ -1,0 +1,8 @@
+// ADR 0047 R1 (D4): `&mut dyn FnMut()` is an exclusive borrow, not Copy (rustc E0382).
+package t;
+use logos.mem.boxed; use logos.std.fmt; use logos.mem.collections.vec;
+trait Tr { fn get(&self) -> i64; fn bump(&mut self); }
+struct S { n: i64 }
+impl Drop for S { fn drop(&mut self) { println!("drop S{}", self.n); } }
+impl Tr for S { fn get(&self) -> i64 { return self.n; } fn bump(&mut self) { self.n = self.n + 1; } }
+fn main() { let mut n = 0; let mut c = || { n = n + 1; }; let x: &mut dyn FnMut() = &mut c; let y = x; let z = x; z(); y(); }

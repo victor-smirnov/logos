@@ -36,8 +36,8 @@ const LEDGER: u64 = 1u64;
 const VEC: u64 = 2u64;
 
 fn digest(s: &Rc<dyn Snapshot>) -> u64 {
-    let l = open_ctr::<typeof(Ledger)>(s, LEDGER);
-    let v = open_ctr::<typeof(Vled)>(s, VEC);
+    let l = open_ctr::<typeof(Ledger)>(s, LEDGER).unwrap();
+    let v = open_ctr::<typeof(Vled)>(s, VEC).unwrap();
     let mut h: u64 = l.size() * 31u64 + v.size();
     let mut i: u64 = 0u64;
     while i < 2000u64 { h = h + (i + 1u64) * l.get_or(i * 3u64, 0u64); i = i + 1u64; }
@@ -59,15 +59,15 @@ fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     {
-        let mut l = create_ctr::<typeof(Ledger)>(&s1, LEDGER);
+        let mut l = create_ctr::<typeof(Ledger)>(&s1, LEDGER).unwrap();
         let mut i: u64 = 0u64;
-        while i < 2000u64 { l.insert(i * 3u64, i + 5u64); i = i + 1u64; }
-        let mut v = create_ctr::<typeof(Vled)>(&s1, VEC);
+        while i < 2000u64 { l.insert(i * 3u64, i + 5u64).unwrap(); i = i + 1u64; }
+        let mut v = create_ctr::<typeof(Vled)>(&s1, VEC).unwrap();
         i = 0u64;
-        while i < 3000u64 { v.append(i * 7u64 + 1u64); i = i + 1u64; }
+        while i < 3000u64 { v.append(i * 7u64 + 1u64).unwrap(); i = i + 1u64; }
     }
     println!("tick0 provisional {} {}", born(&s1) > 0u64, root_provisional(&s1, LEDGER));
-    s1.commit();
+    s1.commit().unwrap();
     println!("commit published {} {}", born(&s1) == 0u64, !root_provisional(&s1, LEDGER));
     let before: u64 = digest(&s1);
 
@@ -77,13 +77,13 @@ fn main() -> i32 {
         let s2: Rc<dyn Snapshot> = store_fork_rc(&mut store);
         println!("fork born nothing {}", born(&s2) == 0u64);
         {
-            let mut l2 = open_ctr::<typeof(Ledger)>(&s2, LEDGER);
+            let mut l2 = open_ctr::<typeof(Ledger)>(&s2, LEDGER).unwrap();
             let mut i: u64 = 0u64;
-            while i < 1500u64 { l2.insert(i * 3u64 + 1u64, i); i = i + 1u64; }
-            let mut v2 = open_ctr::<typeof(Vled)>(&s2, VEC);
-            v2.insert_at(10u64, 5u64);
+            while i < 1500u64 { l2.insert(i * 3u64 + 1u64, i).unwrap(); i = i + 1u64; }
+            let mut v2 = open_ctr::<typeof(Vled)>(&s2, VEC).unwrap();
+            v2.insert_at(10u64, 5u64).unwrap();
             i = 0u64;
-            while i < 2000u64 { v2.append(i); i = i + 1u64; }
+            while i < 2000u64 { v2.append(i).unwrap(); i = i + 1u64; }
         }
         println!("tick1 provisional {} {} {}", born(&s2) > 0u64, root_provisional(&s2, LEDGER),
                  !root_provisional(&s1, LEDGER));
@@ -101,10 +101,10 @@ fn main() -> i32 {
     let s4: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     println!("after aborts {} {}", digest(&s4) == before, digest(&s1) == before);
     {
-        let mut l4 = open_ctr::<typeof(Ledger)>(&s4, LEDGER);
-        l4.insert(1u64, 77u64);
+        let mut l4 = open_ctr::<typeof(Ledger)>(&s4, LEDGER).unwrap();
+        l4.insert(1u64, 77u64).unwrap();
     }
-    s4.commit();
+    s4.commit().unwrap();
     println!("tick3 committed {} {}", born(&s4) == 0u64, digest(&s4) != before);
     return 0i32;
 }

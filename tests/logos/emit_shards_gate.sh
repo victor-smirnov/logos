@@ -104,13 +104,13 @@
 #     count and the NAME SET were both still perfectly green — C is blind to it,
 #     C2 is not. CONTROL 2 drove it to 2.
 #
-#  D. EVERY `__drop_in_place__*` DEFINED IN A SHARD OBJECT IS `W` (LinkOnceODR),
-#     AND THE SAME NAMES ARE `T` AT ONE SHARD. That is exactly what
-#     compile_pipeline.cpp does under `if (opts.shard_count > 1)`, and why:
-#     the glue is synthesised on demand while lowering, so every shard that
-#     drops a T emits its own copy, and internal linkage will not do because a
-#     vtable in another shard holds a pointer to it. CONTROL 2 (that `if`
-#     disabled) leaves them `T` in all four shards and fires here.
+#  D. EVERY DROP GLUE (`…__$drop_glue`) DEFINED IN ANY OBJECT IS `W` (LinkOnceODR),
+#     sharded or not. mlir_gen's emit_drop_in_place_glue sets it, and why:
+#     the glue is synthesised on demand while lowering, so every object (shard,
+#     archive, program) that holds a vtable of T emits its own copy, and internal
+#     linkage will not do because a vtable in another object holds a pointer to
+#     it. (Until it was W only under sharding and T otherwise; two
+#     archives with one T's vtable were a duplicate definition.)
 #     WITH A FIXTURE FLOOR: at least 2 distinct such names must have been
 #     examined. "0 mismatches" over 0 names is not a pass — that is the
 #     `tags=0` lesson from unit_graph_gate.sh, restated.
@@ -224,16 +224,16 @@ for spec in "$A1 1 1" "$A4 4 4" "$A4W1 4 1"; do
 done
 note "built: S=1, S=4/W=4, S=4/W=1"
 
-# ── A. member count == shards + 3 ──────────────────────────────────────────
+# ── A. member count == shards + 8 ──────────────────────────────────────────
 ar t "$A1"   > "$WORK/t1.txt" 2>/dev/null
 ar t "$A4"   > "$WORK/t4.txt" 2>/dev/null
 ar t "$A4W1" > "$WORK/t4w1.txt" 2>/dev/null
 n1=$(count_lines "$WORK/t1.txt")
 n4=$(count_lines "$WORK/t4.txt")
 n4w1=$(count_lines "$WORK/t4w1.txt")
-[ "$n1" = "4" ] || bad "S=1: archive has $n1 members, expected 4 (one object + .writ0 + .pkgi + .imp)"
-[ "$n4" = "7" ] || bad "S=4: archive has $n4 members, expected 7 (four shard objects + the same three) — LOGOS_EMIT_SHARDS was not read"
-[ "$n4w1" = "7" ] || bad "S=4/W=1: archive has $n4w1 members, expected 7"
+[ "$n1" = "9" ] || bad "S=1: archive has $n1 members, expected 9 (one object + .writ0 + .pkgi + .imp + .dig + .abi-layout/-closure/-pub + .symx)"
+[ "$n4" = "12" ] || bad "S=4: archive has $n4 members, expected 12 (four shard objects + the same eight) — LOGOS_EMIT_SHARDS was not read"
+[ "$n4w1" = "12" ] || bad "S=4/W=1: archive has $n4w1 members, expected 12"
 note "members: S=1 -> $n1, S=4 -> $n4, S=4/W=1 -> $n4w1"
 
 # ── A2. negative control: the knob CHANGED the artifact ────────────────────
@@ -297,9 +297,10 @@ if [ "${#SHARDS[@]}" = "4" ] && [ -f "$OBJ1" ]; then
     o4=$(count_lines "$WORK/only4.txt")
     # The fixture floor. If nm returned nothing at all, "0 differences" would be
     # a pass over an empty comparison — the exact shape this gate exists to
-    # refuse. 32 authored bodies plus their glue and vtables; the measured value
-    # is in the thousands, so 100 is a floor on the DERIVATION, not a target.
-    [ "${c1:-0}" -ge 100 ] || bad "the S=1 object defines only ${c1:-0} globals — nm examined essentially nothing, so every set comparison below is vacuous"
+    # refuse. 32 authored bodies plus their glue and vtables (62 measured since
+    # the stdlib layers are implicit dependencies and no longer recompiled into
+    # the fixture), so 32 is a floor on the DERIVATION, not a target.
+    [ "${c1:-0}" -ge 32 ] || bad "the S=1 object defines only ${c1:-0} globals — nm examined essentially nothing, so every set comparison below is vacuous"
     [ "${o1:-0}" = "0" ] || {
         bad "$o1 name(s) defined at S=1 are defined by NO shard object — bodies vanished when the module was split:"
         head -5 "$WORK/only1.txt"
@@ -335,33 +336,33 @@ if [ "${#SHARDS[@]}" = "4" ] && [ -f "$OBJ1" ]; then
     # A FLOOR ON THE DUPLICATION ITSELF. `nstrong == 0` is also what an archive
     # with NO repeated symbol at all reports, and that archive would prove
     # nothing about linkage. The fixture guarantees repetition by construction:
-    # `__drop_in_place__A/B` and `__logos_vtable__Sp__A/B` are synthesised in
+    # the drop glue and vtables of A and B are synthesised in
     # every shard that touches the type. MEASURED at HEAD: 4 repeated names.
     [ "${ndup:-0}" -ge 4 ] || bad "only ${ndup:-0} name(s) are defined by more than one shard object — the fixture stopped producing cross-shard duplicates, so 'no STRONG duplicate' is a statement about an empty set"
     note "cross-shard duplicates: $ndup name(s), $nstrong of them strong"
 
-    # ── D. drop glue is LinkOnceODR under sharding, and strong without it ───
-    grep -P '^.\t__drop_in_place__' "$WORK/pairs4.txt" | sort -u > "$WORK/glue4.txt"
-    nm_pairs "$OBJ1" | grep -P '^.\t__drop_in_place__' | sort -u > "$WORK/glue1.txt"
+    # ── D. drop glue is LinkOnceODR, sharded or not ─────────────────────────
+    grep -P '^.\t.*__\$drop_glue$' "$WORK/pairs4.txt" | sort -u > "$WORK/glue4.txt"
+    nm_pairs "$OBJ1" | grep -P '^.\t.*__\$drop_glue$' | sort -u > "$WORK/glue1.txt"
     gnames4=$(cut -f2 "$WORK/glue4.txt" | sort -u | grep -c '' || true)
     gnames1=$(cut -f2 "$WORK/glue1.txt" | sort -u | grep -c '' || true)
     # FIXTURE FLOOR, and it is not decoration: the fixture defines exactly two
     # concrete types behind `dyn Sp`, both with a `String` field, so there are at
-    # least `__drop_in_place__A` and `__drop_in_place__B`. If this were 0 the two
+    # least the glue of A and of B. If this were 0 the two
     # letter assertions below would examine nothing and report clean.
-    [ "${gnames4:-0}" -ge 2 ] || bad "only ${gnames4:-0} distinct __drop_in_place__ name(s) in the shard objects — the fixture stopped generating drop glue, so the linkage assertion is examining nothing"
-    [ "${gnames1:-0}" -ge 2 ] || bad "only ${gnames1:-0} distinct __drop_in_place__ name(s) in the S=1 object"
+    [ "${gnames4:-0}" -ge 2 ] || bad "only ${gnames4:-0} distinct drop-glue name(s) in the shard objects — the fixture stopped generating drop glue, so the linkage assertion is examining nothing"
+    [ "${gnames1:-0}" -ge 2 ] || bad "only ${gnames1:-0} distinct drop-glue name(s) in the S=1 object"
     nbadglue=$(grep -vP '^W\t' "$WORK/glue4.txt" | grep -c '' || true)
     [ "${nbadglue:-0}" = "0" ] || {
         bad "$nbadglue drop-glue definition(s) in a shard object are not W (LinkOnceODR) — every shard that drops a T emits its own copy, so a strong one is a duplicate-definition link error:"
         head -5 "$WORK/glue4.txt"
     }
-    nbadglue1=$(grep -vP '^T\t' "$WORK/glue1.txt" | grep -c '' || true)
+    nbadglue1=$(grep -vP '^W\t' "$WORK/glue1.txt" | grep -c '' || true)
     [ "${nbadglue1:-0}" = "0" ] || {
-        bad "$nbadglue1 drop-glue definition(s) in the SINGLE-object build are not T — the relinkage is supposed to apply only when sharding, so the unsharded path stays byte-identical and the ABI does not move:"
+        bad "$nbadglue1 drop-glue definition(s) in the SINGLE-object build are not W — another archive or the program may hold the same T's vtable, so a strong one is a duplicate-definition link error:"
         head -5 "$WORK/glue1.txt"
     }
-    note "drop glue: $gnames4 name(s) in shards (all W), $gnames1 in the single object (all T)"
+    note "drop glue: $gnames4 name(s) in shards (all W), $gnames1 in the single object (all W)"
 fi
 
 # ── E. the consumer links and prints the hand-derived answer ───────────────

@@ -1,0 +1,57 @@
+// canon_lir_layouts — ADR 0048 R3: Canon's LIR of the vector, the bounded
+// and the unbounded ordered_map, the multimap, and a bare node and branch. The expected text was written from the R3
+// rules before the code:
+//   * a slot's kind is its MIR column encoding; a set's unit value has no slot;
+//     only an FSE key slot keeps an order index; an FSE cell is 8 bytes;
+//   * the leaf splits by count when Canon says fast, by volume otherwise, and
+//     by volume over its columns when it has one slot;
+//   * a branch is (key, count, child) and splits by count; a vector has no
+//     key slot and no key order;
+//   * the key compares as bytes when VLE, as i64 when a signed integer, as
+//     its u64 cell otherwise;
+//   * an FSE key inserts directly (fse1 for a set, fse2 over an FSE value);
+//     everything else goes through the generic kernel;
+//   * a CoW leaf with a VLE value guards the frame limit at with_entry;
+//   * the kernel schema is printed from the slots;
+//   * an unbounded map and a multimap are BTFL trees whose splits are btfl's
+//     own: a data slot per column in stream order, then the SSRLE structure
+//     stream over them; an unbounded map's key slot holds the codec's output
+//     (VLE bytes for OrdRow, an ordered u64 cell for OrdU64), its value is
+//     VLE; the key code is vle, sum64 (a sum(key) measure) or fse64.
+package test;
+
+use logos.lcm.canon.spec;
+use logos.lcm.canon.canon;
+use logos.lcm.canon.mir;
+use logos.lcm.canon.lir;
+use logos.lang.writ.container;
+use logos.mem.string;
+use logos.std.io;
+
+fn show(name: &str, spec: &str, policy: &str, cow: bool) { show_c(name, spec, "", policy, cow); }
+
+fn show_c(name: &str, spec: &str, codec: &str, policy: &str, cow: bool) {
+    let verd: Writ = canon_verdicts(&container_facts(name, spec));
+    let lir: Writ = lir_of(&mir_of(name, spec, codec, &verd), policy, cow, 4096i64, 2048i64);
+    let mut t: String = String::new();
+    t.push_str(name);
+    t.push_str(":\n");
+    let l: String = lir_print(&lir);
+    t.push_str(l.as_str());
+    print_string(&t);
+}
+
+fn main() -> i32 {
+    show("Vec", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=vector|entry=val:u64:0|measures=count|pkg=p", "fast", true);
+    show("Ledger", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:u64:0,val:u64:0|measures=max(key)|pkg=p", "fast", true);
+    show("Notes", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:i64:0,val:str:0|measures=max(key)|pkg=p", "volume", true);
+    show("Set", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:i32:0,val:():0|measures=max(key)|pkg=p", "volume", false);
+    show("Names", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:str:0,val:u64:0|measures=max(key)|pkg=p", "volume", true);
+    show("Node", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=node|entry=key:u64:0,val:str:0|pkg=p", "volume", false);
+    show("Branch", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=branch|entry=key:u16:0|pkg=p", "fast", false);
+    show_c("Offsets", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:u64:0,val:str:0|measures=sum(key)|pkg=p|value=unbounded", "OrdU64", "volume", true);
+    show_c("Top", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:u64:0,val:str:0|measures=max(key)|pkg=p|value=unbounded", "OrdU64", "volume", true);
+    show_c("Rows", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:str:0,val:str:0|measures=max(key)|pkg=p|value=unbounded", "OrdRow", "volume", true);
+    show("Tags", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=multimap|entry=keys.key:u64:0,values.val:u64:0|measures=keys.max(key),values.count|pkg=p|streams=keys,values|ops=keys.seek(max(key)),keys.insert,values.select(count)", "volume", true);
+    return 0i32;
+}

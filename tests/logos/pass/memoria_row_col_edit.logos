@@ -111,7 +111,7 @@ fn name_of(k: i64, pad: usize) -> String {
 
 fn clustered(st: &mut Arc<MemoryStore>) -> i32 {
     let s: Rc<dyn Snapshot> = store_fork_rc(st);
-    let mut t: ClusteredTable<i64, OrdersH> = match clustered_new::<i64, OrdersH>(create_ctr::<typeof(Orders)>(&s, 1u64), &order_meta()) {
+    let mut t: ClusteredTable<i64, OrdersH> = match clustered_new::<i64, OrdersH>(create_ctr::<typeof(Orders)>(&s, 1u64).unwrap(), &order_meta()) {
         Result::Ok(t) => t,
         Result::Err(_) => { return 10i32; }
     };
@@ -189,7 +189,7 @@ fn heap_meta() -> TableMetadata {
 
 fn heap(st: &mut Arc<MemoryStore>) -> i32 {
     let s: Rc<dyn Snapshot> = store_fork_rc(st);
-    let mut h: HeapTable<PeopleH> = match heap_new::<PeopleH>(create_ctr::<typeof(People)>(&s, 2u64), &heap_meta()) {
+    let mut h: HeapTable<PeopleH> = match heap_new::<PeopleH>(create_ctr::<typeof(People)>(&s, 2u64).unwrap(), &heap_meta()) {
         Result::Ok(t) => t,
         Result::Err(_) => { return 40i32; }
     };

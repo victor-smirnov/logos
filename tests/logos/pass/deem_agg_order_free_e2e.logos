@@ -40,7 +40,7 @@ fn inf(neg: bool) -> f64 { if neg { return f64_from_bits(0xFFF0000000000000u64);
 
 // `perm` false: group 0 in descending order; true: the same multiset permuted
 fn rows(perm: bool) -> Vec<S> {
-    let mut v: Vec<S> = vec_new::<S>();
+    let mut v: Vec<S> = Vec::<S>::new();
     if perm {
         v.push(S { g: 0i64, x: 0.2f64 }); v.push(S { g: 1i64, x: inf(true) });
         v.push(S { g: 0i64, x: 0.1f64 }); v.push(S { g: 0i64, x: 0.3f64 }); v.push(S { g: 1i64, x: inf(false) });
@@ -59,7 +59,7 @@ fn bits_ok(r: Result<Vec<f64>, ElError>, b0: u64, b1: u64) -> bool {
 }
 
 fn main() -> i32 {
-    let mut gs: Vec<G> = vec_new::<G>();
+    let mut gs: Vec<G> = Vec::<G>::new();
     gs.push(G { g: 0i64 }); gs.push(G { g: 1i64 });
     let mut k: i64 = 0i64;
     while k < 2i64 {
@@ -74,11 +74,11 @@ fn main() -> i32 {
         if !bits_ok(q_jsum(gs.as_slice(), ss.as_slice()), 0x3fe3333333333334u64, 0x7ff8000000000000u64) { return 4i32 + c; }
         k = k + 1i64;
     }
-    let mut is: Vec<I> = vec_new::<I>();
+    let mut is: Vec<I> = Vec::<I>::new();
     is.push(I { g: 0i64, v: 1i64 }); is.push(I { g: 0i64, v: 9007199254740992i64 }); is.push(I { g: 0i64, v: 9007199254740992i64 });
     is.push(I { g: 1i64, v: -7i64 }); is.push(I { g: 1i64, v: 0i64 });
     if !bits_ok(q_iavg(is.as_slice()), 0x4335555555555556u64, 0xc00c000000000000u64) { return 30i32; }
-    let mut us: Vec<U> = vec_new::<U>();
+    let mut us: Vec<U> = Vec::<U>::new();
     us.push(U { g: 0i64, v: 9007199254740992u64 }); us.push(U { g: 0i64, v: 9007199254740992u64 }); us.push(U { g: 0i64, v: 1u64 });
     us.push(U { g: 1i64, v: 18446744073709551615u64 }); us.push(U { g: 1i64, v: 18446744073709551615u64 });
     if !bits_ok(q_uavg(us.as_slice()), 0x4335555555555556u64, 0x43f0000000000000u64) { return 31i32; }

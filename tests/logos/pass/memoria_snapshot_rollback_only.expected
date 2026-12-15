@@ -1,0 +1,6 @@
+active: both containers take writes (101 and 11 rows)
+directory lost container 5: its write refused, the snapshot is rollback-only
+container 6: writes refused (rollback snapshot), reads see its 11 rows
+metadata writers and revert_updates refused (rollback snapshot)
+create_ctr, remove_ctr, insert into and commit refused
+fork of the last commit: 100 and 10 rows, writes land (101)

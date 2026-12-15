@@ -115,7 +115,7 @@ fn run_all() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let mut snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
 
-    let mut m = create_ctr_rc::<typeof(Map::<u64, u64>)>(&snap, 1u64);
+    let mut m = create_ctr_rc::<typeof(Map::<u64, u64>)>(&snap, 1u64).unwrap();
 
     // ── §2 the typed surface (through the Rc, auto-deref) ───────────────────
     // upsert semantics: insert-new + replace-on-hit; ordered by key (the
@@ -123,12 +123,12 @@ fn run_all() -> i32 {
     let n: u64 = 4000u64;                 // enough to force leaf+branch splits
     let mut i: u64 = 0u64;
     while i < n {
-        m.borrow_mut().insert(i, i * 3u64);
+        m.borrow_mut().insert(i, i * 3u64).unwrap();
         i = i + 1u64;
     }
     if m.borrow_mut().size() != n { return 1i32; }
     if m.borrow_mut().get_or(1234u64, 0u64) != 3702u64 { return 2i32; }
-    m.borrow_mut().insert(1234u64, 7u64);              // replace-on-hit
+    m.borrow_mut().insert(1234u64, 7u64).unwrap();              // replace-on-hit
     if m.borrow_mut().get_or(1234u64, 0u64) != 7u64 { return 3i32; }
     if m.borrow_mut().size() != n { return 4i32; }
     if m.borrow_mut().get_or(999_999u64, 11u64) != 11u64 { return 5i32; }   // miss → sentinel
@@ -136,19 +136,19 @@ fn run_all() -> i32 {
     // an Rc CLONE is the same thread-local view — writes through the clone
     // are visible through the original (shared-view semantics).
     let mut m_clone = m.clone_ref();
-    m_clone.borrow_mut().insert(500_000u64, 42u64);
+    m_clone.borrow_mut().insert(500_000u64, 42u64).unwrap();
     if m.borrow_mut().get_or(500_000u64, 0u64) != 42u64 { return 6i32; }
     if m.borrow_mut().size() != n + 1u64 { return 7i32; }
 
     // ── §3 snapshot lifecycle: commit publishes, open sees the same trees ───
-    snap.commit();
-    let m2 = open_ctr::<typeof(Map::<u64, u64>)>(&snap, 1u64);
+    snap.commit().unwrap();
+    let m2 = open_ctr::<typeof(Map::<u64, u64>)>(&snap, 1u64).unwrap();
     if m2.size() != n + 1u64 { return 8i32; }
     if m2.get_or(4u64, 0u64) != 12u64 { return 9i32; }
     // The committed snapshot never changes (ADR 0039 law 1): the sections
     // below write into a FORK of it, which shares its trees.
     let snap2: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    m = open_ctr_rc::<typeof(Map::<u64, u64>)>(&snap2, 1u64);
+    m = open_ctr_rc::<typeof(Map::<u64, u64>)>(&snap2, 1u64).unwrap();
 
     // ── §4 the dyn plane in action ──────────────────────────────────────────
     if report_via(&*m.borrow()) != n + 1u64 { return 10i32; }
@@ -162,12 +162,12 @@ fn run_all() -> i32 {
     // ── §6 WITH_ENTRY — the quad boundary (ADR 0023): ONE function drives
     // insert/update/remove/no-op; the transition itself runs on the
     // generated algebra kernels through the same CoW walk as insert ────────
-    m.borrow_mut().with_entry(777_777u64, half_or_seed);        // miss → seed 100
+    m.borrow_mut().with_entry(777_777u64, half_or_seed).unwrap();        // miss → seed 100
     if m.borrow_mut().get_or(777_777u64, 0u64) != 100u64 { return 12i32; }
-    m.borrow_mut().with_entry(777_777u64, half_or_seed);        // hit, even → half
+    m.borrow_mut().with_entry(777_777u64, half_or_seed).unwrap();        // hit, even → half
     if m.borrow_mut().get_or(777_777u64, 0u64) != 50u64 { return 13i32; }
-    m.borrow_mut().with_entry(777_777u64, half_or_seed);        // 50 → 25 (odd next time)
-    m.borrow_mut().with_entry(777_777u64, half_or_seed);        // odd → REMOVE
+    m.borrow_mut().with_entry(777_777u64, half_or_seed).unwrap();        // 50 → 25 (odd next time)
+    m.borrow_mut().with_entry(777_777u64, half_or_seed).unwrap();        // odd → REMOVE
     if m.borrow_mut().get_or(777_777u64, 0u64) != 0u64 { return 14i32; }
     if m.borrow_mut().size() != n + 1u64 { return 15i32; }
 
@@ -201,7 +201,7 @@ fn run_all() -> i32 {
     // (a violating batch is REJECTED with the tree untouched).
     let mut buf = m.borrow_mut().make_buffer();
     buf.push(600_000u64, 1u64);                    // the typed direct push …
-    let mut deps: Vec<Deposit> = vec_new::<Deposit>();
+    let mut deps: Vec<Deposit> = Vec::<Deposit>::new();
     let mut d: u64 = 1u64;
     while d < 100u64 {
         deps.push(Deposit { account: (600_000u64 + d) as u32, cents: d * 25u64 });
@@ -209,14 +209,14 @@ fn run_all() -> i32 {
     }
     buf.extend_from(&deps);                        // … and the §8-prelude adapters
     if buf.len() != 100u64 { return 21i32; }
-    if !m.borrow_mut().insert_batch(&buf) { return 22i32; }
+    if !m.borrow_mut().insert_batch(&buf).unwrap() { return 22i32; }
     if m.borrow_mut().size() != n + 101u64 { return 23i32; }
     if m.borrow_mut().get_or(600_042u64, 0u64) != 42u64 * 25u64 { return 24i32; }
     // the sorted-run contract: an unsorted batch is rejected, tree untouched
     let mut bad = m.borrow_mut().make_buffer();
     bad.push(9u64, 9u64);
     bad.push(3u64, 3u64);
-    if m.borrow_mut().insert_batch(&bad) { return 25i32; }
+    if m.borrow_mut().insert_batch(&bad).unwrap() { return 25i32; }
     if m.borrow_mut().size() != n + 101u64 { return 26i32; }
 
     // ── §9 REMOVAL: delete + the neighbor MERGE (the C++ remove-then-merge
@@ -225,14 +225,14 @@ fn run_all() -> i32 {
     // walk is the same CoW privatize/repoint as insert; the root collapses
     // while it is a one-child branch. An absent key returns false with
     // NOTHING mutated.
-    if !m.borrow_mut().remove(600_042u64) { return 27i32; }        // a batch row from §8
-    if m.borrow_mut().remove(600_042u64) { return 28i32; }         // second time: absent
+    if !m.borrow_mut().remove(600_042u64).unwrap() { return 27i32; }        // a batch row from §8
+    if m.borrow_mut().remove(600_042u64).unwrap() { return 28i32; }         // second time: absent
     if m.borrow_mut().get_or(600_042u64, 0xDEADu64) != 0xDEADu64 { return 29i32; }
     if m.borrow_mut().size() != n + 100u64 { return 30i32; }
     // remove a spread of §2 keys — merges fire as leaves drain
     i = 0u64;
     while i < n {
-        if !m.borrow_mut().remove(i) { return 31i32; }
+        if !m.borrow_mut().remove(i).unwrap() { return 31i32; }
         i = i + 5u64;
     }
     if m.borrow_mut().size() != n + 100u64 - 800u64 { return 32i32; }

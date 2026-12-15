@@ -39,7 +39,7 @@ fn cmp_u64(a: u64, b: u64) -> i32 {
 }
 
 fn two_codecs() -> i32 {
-    let mut xs: Vec<i64> = vec_new::<i64>();
+    let mut xs: Vec<i64> = Vec::<i64>::new();
     xs.push(-9223372036854775807i64 - 1i64);
     xs.push(-4611686018427387904i64);
     xs.push(-65536i64);
@@ -134,7 +134,7 @@ fn name_of(i: i64) -> String {
 
 fn rows_in_tree() -> i32 {
     let mut snap: MemorySnapshot = MemorySnapshot::with_id(7u64);
-    let mut codes: Vec<u64> = vec_new::<u64>();
+    let mut codes: Vec<u64> = Vec::<u64>::new();
     codes.push(BTFL_KIND_FSE64);
     let mut t: Btfl<2, CowProfile> = btfl_create_keyed::<2, CowProfile>(&mut snap, 1024u32, 1280u32, BTFL_KIND_VLE, &codes);
     let mut rows: Vec<(String, i32)> = Vec::new();
@@ -148,9 +148,9 @@ fn rows_in_tree() -> i32 {
             q = q + 1;
         }
         let kb: Vec<u8> = kc_enc_bytes::<OrdRow, (String, i32)>((r.0.clone(), r.1));
-        let mut flat: Vec<u64> = vec_new::<u64>();
+        let mut flat: Vec<u64> = Vec::<u64>::new();
         flat.push(i as u64);
-        let mut lens: Vec<u64> = vec_new::<u64>();
+        let mut lens: Vec<u64> = Vec::<u64>::new();
         lens.push(1u64);
         let ok: bool = btfl_insert_entry_k::<2, CowProfile>(&mut snap, &mut t, &btfl_key_bytes(kb.as_slice()), &flat, &lens, &pdt_vals_new());
         if ok == dup { return 21i32; }

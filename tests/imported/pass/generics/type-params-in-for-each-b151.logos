@@ -21,7 +21,7 @@ fn range_<F: FnMut(i64)>(lo: i64, hi: i64, mut it: F) {
 
 fn create_index<T>() {
     range_(0i64, 256i64, |_i: i64| {
-        let _bucket: Vec<T> = vec_new::<T>();
+        let _bucket: Vec<T> = Vec::<T>::new();
     });
 }
 

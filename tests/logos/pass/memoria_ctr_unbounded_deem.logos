@@ -26,6 +26,7 @@ use logos.lang.result;
 use logos.lang.option;
 use logos.std.io;
 use logos.std.fmt;
+use logos.mem.bt.check;               // CheckMode — the family check (ADR 0042 E6)
 
 container Blobs { kind ordered_map; entry { key: u64, val: str } value unbounded; measure max(key); }
 container Docs { kind ordered_map; entry { key: u64, val: WritObjectData } value unbounded; measure max(key); }
@@ -63,7 +64,7 @@ fn blen(k: u64) -> u64 {
     return 1u64 + (k * 7919u64) % 30000u64;
 }
 fn blob(k: u64) -> Vec<u8> {
-    let mut v: Vec<u8> = vec_new::<u8>();
+    let mut v: Vec<u8> = Vec::<u8>::new();
     let mut i: u64 = 0u64;
     let n: u64 = blen(k);
     while i < n { v.push(bb(k, i)); i = i + 1u64; }
@@ -83,11 +84,11 @@ fn ser(v: WAny) -> WritObjectData {
 fn run_all() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut b = create_ctr::<typeof(Blobs)>(&snap, 1u64);
+    let mut b = create_ctr::<typeof(Blobs)>(&snap, 1u64).unwrap();
     // keys 3, 6, …, 120 (40 keys)
     let mut k: u64 = 3u64;
-    while k <= 120u64 { b.insert(k, blob(k).as_slice()); k = k + 3u64; }
-    if !b.check() { return 1i32; }
+    while k <= 120u64 { b.insert(k, blob(k).as_slice()).unwrap(); k = k + 3u64; }
+    if !b.check(CheckMode::Full).is_clean() { return 1i32; }
 
     // full scan: one handle per key, in key order, each value intact
     let all = all_vals(&b).unwrap();
@@ -116,7 +117,7 @@ fn run_all() -> i32 {
     if upto.len() != 3 || upto.get(2).key() != 9u64 { return 13i32; }
     let hit = val_at(&b, 57u64).unwrap();
     if hit.len() != 1 { return 14i32; }
-    let mut got: Vec<u8> = vec_new::<u8>();
+    let mut got: Vec<u8> = Vec::<u8>::new();
     hit.get(0).read(&mut got);
     if !blob_ok(&got, 57u64) { return 15i32; }
     if val_at(&b, 58u64).unwrap().len() != 0 { return 16i32; }
@@ -138,7 +139,7 @@ fn run_all() -> i32 {
     // Writ values through the handle
     let src: Rc<Writ> = writ_rc(262144);
     let h: &Writ = src.deref();
-    let mut d = create_ctr::<typeof(Docs)>(&snap, 2u64);
+    let mut d = create_ctr::<typeof(Docs)>(&snap, 2u64).unwrap();
     let mut objs: Vec<WritObjectData> = Vec::new();
     let mut j: u64 = 0u64;
     while j < 6u64 {
@@ -146,7 +147,7 @@ fn run_all() -> i32 {
         let mut q: u64 = 0u64;
         while q < 4000u64 * j + 5u64 { s.push_u8(97u8 + ((j + q) % 26u64) as u8); q = q + 1u64; }
         objs.push(ser(WAny::from(h.wstring(s.as_str()))));
-        d.insert_obj(j, objs.borrow(j as usize));
+        d.insert_obj(j, objs.borrow(j as usize)).unwrap();
         j = j + 1u64;
     }
     let ds = docs(&d).unwrap();

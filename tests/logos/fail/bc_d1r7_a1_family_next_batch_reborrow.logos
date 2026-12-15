@@ -38,12 +38,12 @@ pub container Led {
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64);
-    c.insert(1u64, 10u64);
+    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64).unwrap();
+    c.insert(1u64, 10u64).unwrap();
     let mut s = c.leaf_batches();
     let r = &mut s;                     // the NAMED reborrow — the only difference
     let b = r.next_batch().unwrap();    // two by-value hops, now BEHIND a hop
-    c.insert(2u64, 20u64);              // …and THIS must still be refused
+    c.insert(2u64, 20u64).unwrap();              // …and THIS must still be refused
     if b.len() > 0u64 { return 0i32; }
     return 1i32;
 }

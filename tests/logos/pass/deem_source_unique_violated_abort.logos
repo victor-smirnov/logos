@@ -13,7 +13,7 @@ use logos.std.fmt;
 pub trait LedgerSource { rel entry(id: i64, who: str, amt: i64); }
 struct Ledger { pub rows: Vec<(i64, &'static str, i64)> }   // ids unique
 pub fn ledger_rows(l: &Ledger) -> Vec<(i64, &str, i64)> {
-    let mut out: Vec<(i64, &str, i64)> = vec_new::<(i64, &str, i64)>();
+    let mut out: Vec<(i64, &str, i64)> = Vec::<(i64, &str, i64)>::new();
     let mut i: usize = 0;
     while i < l.rows.len() { out.push(l.rows.get(i)); i = i + 1; }
     return out;
@@ -32,7 +32,7 @@ pub deem owed(l: &Ledger, users: &[User]) {
 }
 
 fn main() -> i32 {
-    let mut rows: Vec<(i64, &str, i64)> = vec_new::<(i64, &str, i64)>();
+    let mut rows: Vec<(i64, &str, i64)> = Vec::<(i64, &str, i64)>::new();
     rows.push((1i64, "ann", 5i64)); rows.push((2i64, "bob", 7i64)); rows.push((3i64, "cy", 4i64)); rows.push((3i64, "dup", 1i64));
     let l: Ledger = Ledger { rows: rows };
     let users: [User; 5] = [ User { name: "dan", lid: 3 }, User { name: "eve", lid: 2 }, User { name: "zed", lid: 9 },

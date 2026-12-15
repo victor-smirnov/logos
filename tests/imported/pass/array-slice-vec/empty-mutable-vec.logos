@@ -7,6 +7,6 @@ package empty_mutable_vec;
 use logos.mem.collections.vec;
 
 fn main() -> i32 {
-    let mut _v: Vec<isize> = vec_new::<isize>();
+    let mut _v: Vec<isize> = Vec::<isize>::new();
     return 0;
 }

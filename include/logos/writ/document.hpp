@@ -50,6 +50,14 @@ public:
         return WritCtr(h, hdr);
     }
 
+    // The same over borrowed read-only bytes, no copy (a mapped archive member).
+    [[nodiscard]] static logos::expected<WritCtr>
+    over_bytes(const void* data, size_t size, std::shared_ptr<const void> keep, ArenaMode mode) noexcept {
+        LOGOS_TRY(auto* h, MemHolder::over_bytes(data, size, std::move(keep), mode));
+        auto* hdr = reinterpret_cast<DocumentHeader*>(h->arena().head().data());
+        return WritCtr(h, hdr);
+    }
+
     // Wrap an EXISTING holder as a shared-owning doc handle (the legacy
     // `WritView(holder)` / `Writ(holder)` spelling): takes a +1 ref, so the
     // holder outlives this handle; the header is at offset 0. Used by emit_module /

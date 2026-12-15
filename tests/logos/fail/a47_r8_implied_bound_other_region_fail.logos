@@ -1,0 +1,6 @@
+// ADR 0047 D8: `&'a T` implies `T: 'a` only. Unsizing into an object of
+// another region `'b` still needs `T: 'b` (rustc: lifetime may not live long enough).
+package a47_r8_implied_bound_other_region_fail;
+trait Tr { fn get(&self) -> i64; }
+fn n2<'a, 'b, T: Tr>(t: &'a T, _u: &'b i64) -> &'b dyn Tr { return t; }
+fn main() {}

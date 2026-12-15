@@ -51,29 +51,29 @@ fn run_all() -> i32 {
 
     // ── v1: fork, CREATE both containers in the snapshot, fill, commit ──
     let mut s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut ledger = create_ctr::<typeof(Ledger)>(&s1, LEDGER);
-    let mut journal = create_ctr::<typeof(Journal)>(&s1, JOURNAL);
+    let mut ledger = create_ctr::<typeof(Ledger)>(&s1, LEDGER).unwrap();
+    let mut journal = create_ctr::<typeof(Journal)>(&s1, JOURNAL).unwrap();
     let n: u64 = 5000u64;
     let mut k: u64 = 0u64;
-    while k < n { ledger.insert(k, k * 2u64); k = k + 1u64; }
-    journal.insert(1u64, "opened");
-    journal.insert(2u64, "funded");
+    while k < n { ledger.insert(k, k * 2u64).unwrap(); k = k + 1u64; }
+    journal.insert(1u64, "opened").unwrap();
+    journal.insert(2u64, "funded").unwrap();
     if ledger.size() != n { return 1i32; }
     if journal.size() != 2u64 { return 2i32; }
-    s1.commit();
+    s1.commit().unwrap();
 
     // ── v2: branch, mutate BOTH — CoW copies only the touched paths ──
     let mut s2: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut l2 = open_ctr::<typeof(Ledger)>(&s2, LEDGER);
-    let mut j2 = open_ctr::<typeof(Journal)>(&s2, JOURNAL);
-    l2.insert(0u64, 999u64);              // overwrite in v2
-    j2.insert(2u64, "frozen");            // VLE replace-on-hit (grows)
-    j2.insert(3u64, "closed");
-    s2.commit();
+    let mut l2 = open_ctr::<typeof(Ledger)>(&s2, LEDGER).unwrap();
+    let mut j2 = open_ctr::<typeof(Journal)>(&s2, JOURNAL).unwrap();
+    l2.insert(0u64, 999u64).unwrap();              // overwrite in v2
+    j2.insert(2u64, "frozen").unwrap();            // VLE replace-on-hit (grows)
+    j2.insert(3u64, "closed").unwrap();
+    s2.commit().unwrap();
 
     // ── isolation: v1 is frozen, v2 sees the new state ──
-    let l1 = open_ctr::<typeof(Ledger)>(&s1, LEDGER);
-    let j1 = open_ctr::<typeof(Journal)>(&s1, JOURNAL);
+    let l1 = open_ctr::<typeof(Ledger)>(&s1, LEDGER).unwrap();
+    let j1 = open_ctr::<typeof(Journal)>(&s1, JOURNAL).unwrap();
     if l1.get_or(0u64, 0xDEADu64) != 0u64 { return 3i32; }
     if l2.get_or(0u64, 0xDEADu64) != 999u64 { return 4i32; }
     if l2.get_or(4999u64, 0xDEADu64) != 9998u64 { return 5i32; }

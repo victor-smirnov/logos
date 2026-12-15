@@ -1,0 +1,10 @@
+# failures.ledger — every generated program that does NOT agree with rustc today.
+# Format: <program-id> <verdict> <cluster>   (clusters: CENSUS.md; ADR 0047 steps)
+# program-id: axis values joined by `_` (handle pos mark trait impl origin op),
+# or `neg_<template>` for the refuse tier. One ledger serves all three tiers; a
+# tier checks the rows naming its own programs (full contains smoke).
+# The gate (run_gate.sh) is red on: a failure not listed (NEW), a listed program
+# that now agrees (CLOSED: delete the row in the fixing commit), a changed
+# verdict, a row naming no program. THIS FILE IS MEANT TO SHRINK TO NOTHING.
+# Measured (ADR 0047 R10 merged with R9) on logosc 0.120.0-preview+snapshot.20261108T175855Z (a47r10),
+# rustc 1.98.1 (48a229cea): full 1761/1761 agree, refuse 81/81 refused. No rows.

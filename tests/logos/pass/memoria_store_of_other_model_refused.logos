@@ -1,0 +1,75 @@
+// ADR 0039 D7 (row M3b): a Canon family recovers the store of ITS node
+// profile (`store_of::<<P as StoreProfile>::Store>`), checked by type id. A
+// snapshot of another model — one that does have a node plane — is refused when
+// the handle is made — `create`/`open` answer Err(CtrError::WrongModel),
+// Resolution Retry — instead of being reinterpreted as the profile's store. Twin of memoria_node_store_absent_refused (no node plane at all); every
+// memoria_* fixture is the admitted side.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.pkd;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.lang.str;
+use logos.mem.string;
+use logos.std.io;
+use logos.lang.any;
+use logos.lang.option;
+use logos.lang.result;
+use logos.mem.bt.resolution;
+use logos.std.fmt;
+
+container Ledger {
+    kind ordered_map;
+    entry { key: u64, val: u64 }
+    measure max(key);
+}
+
+struct Other { id: u64 }
+
+impl Snapshot for Other {
+    fn snapshot_id(self: &Other) -> u64 { return self.id; }
+    fn commit(self: &Other) -> Result<(), StoreError> { return Result::Ok(()); }
+    fn remove(self: &Other) { }
+    fn status(self: &Other) -> u32 { return 0u32; }
+    fn snapshot_parent(self: &Other) -> u64 { return 0u64; }
+    fn set_as_branch(self: &Other, name: &str) { }
+    fn node_store(self: &Other) -> Option<&dyn NodeStore> { return Option::Some(self as &dyn NodeStore); }
+}
+
+impl NodeStore for Other {
+    fn assert_writable(self: &Other) { }
+    fn writable(self: &Other) -> Result<(), StoreError> { return Result::Ok(()); }
+    fn write_entry(self: &Other, ctr_id: u64) -> Result<(), StoreError> { return Result::Ok(()); }
+    fn root_of(self: &Other, ctr_id: u64) -> DirEntry { return DirEntry { ctr_id: ctr_id, root: 0 as *mut u8, level: 0u32 }; }
+    fn root_of_mut(self: &Other, ctr_id: u64) -> DirEntry { return DirEntry { ctr_id: ctr_id, root: 0 as *mut u8, level: 0u32 }; }
+    fn set_root(self: &Other, ctr_id: u64, root: *mut u8, level: u32) { }
+    fn ctr_hold(self: &Other, ctr_id: u64, excl: bool) -> u32 { return 1u32; }
+    fn ctr_unhold(self: &Other, ctr_id: u64, excl: bool) { }
+    fn as_any(self: &Other) -> &dyn Any { return self as &dyn Any; }
+}
+
+fn run_all() -> i32 {
+    let s: Rc<dyn Snapshot> = rc_new::<Other>(Other { id: 7u64 }) as Rc<dyn Snapshot>;
+    match create_ctr::<typeof(Ledger)>(&s, 1u64) {
+        Result::Err(CtrError::WrongModel) => {}
+        _ => { return 10i32; }
+    }
+    match open_ctr::<typeof(Ledger)>(&s, 1u64) {
+        Result::Err(e) => {
+            match e { CtrError::WrongModel => {} _ => { return 11i32; } }
+            if e.resolution().code() != 0u32 { return 12i32; }
+            println!("other model: {}, {}", e.name(), e.resolution().name());
+        }
+        Result::Ok(_) => { return 13i32; }
+    }
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let r: i32 = run_all();
+    if r != 0i32 { println!("FAIL memoria_store_of_other_model_refused: diagnostic code {}", r); return 1i32; }
+    return 0i32;
+}

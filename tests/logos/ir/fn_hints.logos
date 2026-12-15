@@ -1,0 +1,26 @@
+// IR snapshot for ADR 0044 D1 (fn_hints.check): each hint becomes its LLVM attribute; `!` becomes `noreturn` on
+// the definition and on the declaration of a function from another layer, and each call to one ends its block.
+package fn_hints;
+#[inline]
+fn a(x: i64) -> i64 { return x + 1; }
+#[inline(always)]
+fn b(x: i64) -> i64 { return x + 20; }
+#[inline(never)]
+fn c(x: i64) -> i64 { return x + 300; }
+#[cold]
+fn d(x: i64) -> i64 { return x + 4000; }
+fn die() -> ! { panic("unreachable in this run"); }
+trait Tw { #[inline] fn tw(&self) -> i64 { return 50000; } }
+struct S { v: i64 }
+impl S {
+    #[inline]
+    fn get(&self) -> i64 { return self.v; }
+}
+impl Tw for S {}
+fn main() -> i32 {
+    let s = S { v: 600000 };
+    if s.get() == 7 { die(); }
+    let t = a(0) + b(0) + c(0) + d(0) + s.tw() + s.get();
+    if t != 654321 { return 1; }
+    return 0;
+}

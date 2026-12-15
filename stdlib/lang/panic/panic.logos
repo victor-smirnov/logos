@@ -29,6 +29,7 @@ extern fn logos_panic_last_msg_len() -> i64;
 /// Aborts execution with an unrecoverable error, printing `panic: <msg>` to stderr.
 /// If a recovery handler is installed (`catch_unwind` or the `#[test]` runner), control
 /// longjmps to it instead of aborting the process.
+#[cold]
 pub fn panic(msg: &str) -> ! {
     unsafe {
         let prefix: &str = "panic: ";
@@ -42,6 +43,7 @@ pub fn panic(msg: &str) -> ! {
 }
 
 /// Panics with `msg` if `cond` is false.
+#[inline]
 pub fn assert(cond: bool, msg: &str) {
     if !cond { panic(msg); }
 }

@@ -220,12 +220,12 @@ def data_escapes(path):
 def entries(funcs):
     names = set()
     for f in funcs:
-        m = re.search(r'\$([A-Za-z_0-9]+)_run__f', f)
+        m = re.search(r'(?<!\$)\$([A-Za-z_0-9]+)_run__f', f)   # a free fn: a method's owner follows `$$` (ADR 0044 D6)
         if m: names.add(m.group(1))
     ents = []
     for f in funcs:
         for n in names:
-            if re.search(r'\$' + re.escape(n) + r'(_prepare|_run|_stream)?__f', f):
+            if re.search(r'(?<!\$)\$' + re.escape(n) + r'(_prepare|_run|_stream)?__f', f):
                 ents.append(f); break
     return names, ents
 

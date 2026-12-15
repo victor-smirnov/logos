@@ -1,0 +1,56 @@
+// A trait-object handle is a sized implementor like any other: `&Box<dyn Sp>`,
+// `&mut Box<dyn Sp>`, `&Rc<dyn Sp>`, `&Arc<dyn Sp>`, `&&dyn Sp` unsize to `&dyn Name`
+// through `impl<T: Sp + ?Sized> Name for Box<T>` (Rc, Arc, &T), and `Box<Box<dyn Sp>>`
+// to `Box<dyn Name>` (also through a generic `N: Name`), each with the handle's own
+// vtable; the drop of the outer box drops the inner one. rustc 1.98.1 stdout.
+package a47_handle_as_implementor;
+use logos.std.fmt; use logos.lang.rc; use logos.mem.sync; use logos.mem.boxed; use logos.mem.collections.vec;
+trait Sp { fn v(&self) -> i64; fn inc(&mut self); }
+trait Name { fn name(&self) -> i64; }
+trait NameMut { fn bump(&mut self) -> i64; }
+struct A { x: i64 }
+impl Sp for A { fn v(&self) -> i64 { return self.x; } fn inc(&mut self) { self.x = self.x + 1; } }
+impl Drop for A { fn drop(&mut self) { println!("drop A{}", self.x); } }
+impl<T: Sp + ?Sized> Name for Box<T> { fn name(&self) -> i64 { return (**self).v() + 100; } }
+impl<T: Sp + ?Sized> Name for Rc<T> { fn name(&self) -> i64 { return (**self).v() + 200; } }
+impl<T: Sp + ?Sized> Name for Arc<T> { fn name(&self) -> i64 { return (**self).v() + 400; } }
+impl<T: Sp + ?Sized> Name for &T { fn name(&self) -> i64 { return (**self).v() + 300; } }
+impl<T: Sp + ?Sized> NameMut for Box<T> { fn bump(&mut self) -> i64 { (**self).inc(); return (**self).v() + 100; } }
+fn show(n: &dyn Name) -> i64 { return n.name(); }
+fn up<N: Name + 'static>(n: N) -> Box<dyn Name> { return Box::new(n); }
+fn main() {
+    {
+        let mut b: Box<dyn Sp> = Box::new(A { x: 5 });
+        {
+            let n: &dyn Name = &b;
+            println!("{} {}", n.name(), show(&b));
+        }
+        {
+            let m: &mut dyn NameMut = &mut b;
+            m.bump();
+            println!("{}", m.bump());
+        }
+        println!("{}", b.v());
+        let bb: Box<dyn Name> = Box::new(b);
+        println!("{}", bb.name());
+    }
+    {
+        let r: Rc<dyn Sp> = Rc::new(A { x: 6 });
+        let a: Arc<dyn Sp> = Arc::new(A { x: 2 });
+        let rn: &dyn Name = &r;
+        let an: &dyn Name = &a;
+        println!("{} {} {}", rn.name(), an.name(), Rc::strong_count(&r));
+    }
+    {
+        let s = A { x: 1 };
+        let d: &dyn Sp = &s;
+        let dn: &dyn Name = &d;
+        println!("{}", dn.name());
+    }
+    {
+        let g1 = up(Box::new(A { x: 8 }) as Box<dyn Sp>);
+        let g2 = up(Box::new(A { x: 9 }));
+        println!("{} {}", g1.name(), g2.name());
+    }
+    println!("end");
+}

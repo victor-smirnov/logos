@@ -1,0 +1,37 @@
+// ADR 0047 R1 (D4): `&mut dyn Tr` moves, so every coercion site REBORROWS it as `&mut T`
+// is: a call argument (to `&mut dyn`, `&dyn`, `&mut T`), an annotated `let`, a returned
+// reborrow, and `&*m` / `&mut *m` over the places `v[0]` and `*p`.
+package t;
+use logos.mem.boxed; use logos.std.fmt; use logos.mem.collections.vec;
+trait Tr { fn get(&self) -> i64; fn bump(&mut self); }
+struct S { n: i64 }
+impl Drop for S { fn drop(&mut self) { println!("drop S{}", self.n); } }
+impl Tr for S { fn get(&self) -> i64 { return self.n; } fn bump(&mut self) { self.n = self.n + 1; } }
+fn bt(x: &mut dyn Tr) { x.bump(); }
+fn sh(x: &dyn Tr) -> i64 { return x.get(); }
+fn gm<T: Tr + ?Sized>(t: &mut T) { t.bump(); }
+fn g<T: Tr + ?Sized>(t: &T) -> i64 { return t.get(); }
+fn re(x: &mut dyn Tr) -> &mut dyn Tr { return x; }
+fn main() {
+    let mut s = S { n: 1 };
+    {
+        let x: &mut dyn Tr = &mut s;
+        bt(x);
+        bt(x);
+        println!("{}", sh(x));
+        gm(x);
+        { let y: &mut dyn Tr = x; y.bump(); }
+        re(x).bump();
+        println!("{} {}", x.get(), g(&*x));
+    }
+    let mut s2 = S { n: 10 };
+    {
+        let mut v: Vec<&mut dyn Tr> = vec![&mut s2];
+        gm(&mut *v[0]);
+        println!("{}", g(&*v[0]));
+        let mut w: &mut dyn Tr = &mut s;
+        let p = &mut w;
+        gm(&mut *(*p));
+        println!("{} {}", g(&*(*p)), g(&**p));
+    }
+}

@@ -40,7 +40,7 @@ pub struct RamDevice {
 }
 
 pub fn ram_device_new(segment: u64) -> RamDevice {
-    return RamDevice { seg: segment, segs: vec_new::<u64>() };
+    return RamDevice { seg: segment, segs: Vec::<u64>::new() };
 }
 
 impl BlockDevice for RamDevice {

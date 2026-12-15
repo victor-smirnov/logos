@@ -1,0 +1,12 @@
+// An alias hole is ONE inference variable in all its positions, regions included: `DoubleCell<_>` = `Cell<(_, _)>`
+// at `Cell<(&'b i64, &'static i64)>` makes `'b` equal `'static` (Cell is invariant), so `b` must outlive main.
+// The local region fills the hole first (the twin of imported nll/var-appears-twice). rustc 1.98.1 --edition 2024: E0597.
+package alias_hole_one_region_local_first_fail;
+use logos.lang.cell;
+type DoubleCell<A> = Cell<(A, A)>;
+fn make_cell<'b>(x: &'b i64) -> Cell<(&'b i64, &'static i64)> { panic("no"); }
+fn main() -> i32 {
+    let b: i64 = 44i64;
+    let x: DoubleCell<_> = make_cell(&b);
+    return 0i32;
+}

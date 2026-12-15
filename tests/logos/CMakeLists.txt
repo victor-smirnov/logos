@@ -18,8 +18,8 @@ set(STDLIB      ${CMAKE_SOURCE_DIR}/stdlib)
 set(PUB_LIB     ${CMAKE_CURRENT_SOURCE_DIR}/pub_lib)
 
 # Three-layer split Step 8 (2026-05-17): build order FLIPPED.
-# Single modular stdlib: three layers lang → mem → std (each built with -L
-# referencing the lower archives; the std layer's .o is self-contained — it
+# Single modular stdlib: three layers lang → mem → std (each built with
+# `--extern` naming the lower archives, ADR 0046 R5; the std layer's .o is self-contained — it
 # re-embeds lang+mem — so the metacall JIT can load liblogos-std.a alone, the
 # way it used the former monolith). The monolith (liblstdlib.a) was folded
 # into the std layer 2026-05-20: stdlib/std now holds ALL logos.std.* packages
@@ -52,7 +52,7 @@ add_custom_command(
     COMMAND $<TARGET_FILE:logosc>
             ${LOGOS_LIB_OPT}
             --emit-module ${LOGOS_MEM_MANIFEST}
-            -L ${STDLIB_BIN_DIR}
+            --extern logos-lang=${LOGOS_LANG_BIN}
             -o ${LOGOS_MEM_BIN}
     DEPENDS $<TARGET_FILE:logosc> ${LOGOS_MEM_MANIFEST} ${LOGOS_MEM_SOURCES} ${LOGOS_LANG_BIN} logos_rt logos_fibers
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
@@ -63,7 +63,7 @@ add_custom_command(
     COMMAND $<TARGET_FILE:logosc>
             ${LOGOS_LIB_OPT}
             --emit-module ${LOGOS_LCM_MANIFEST}
-            -L ${STDLIB_BIN_DIR}
+            --extern logos-lang=${LOGOS_LANG_BIN} --extern logos-mem=${LOGOS_MEM_BIN}
             -o ${LOGOS_LCM_BIN}
     DEPENDS $<TARGET_FILE:logosc> ${LOGOS_LCM_MANIFEST} ${LOGOS_LCM_SOURCES} ${LOGOS_MEM_BIN} ${LOGOS_LANG_BIN} logos_rt logos_fibers
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
@@ -74,20 +74,21 @@ add_custom_command(
     COMMAND $<TARGET_FILE:logosc>
             ${LOGOS_LIB_OPT}
             --emit-module ${LOGOS_STD_MANIFEST}
-            -L ${STDLIB_BIN_DIR}
+            --extern logos-lang=${LOGOS_LANG_BIN} --extern logos-mem=${LOGOS_MEM_BIN}
+            --extern logos-lcm=${LOGOS_LCM_BIN}
             -o ${LOGOS_STD_BIN}
     DEPENDS $<TARGET_FILE:logosc> ${LOGOS_STD_MANIFEST} ${LOGOS_STD_SOURCES} ${LOGOS_LCM_BIN} ${LOGOS_MEM_BIN} ${LOGOS_LANG_BIN} logos_rt logos_fibers
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building stdlib layer: liblogos-std.a (depends logos-lcm + logos-mem + logos-lang via manifest)"
 )
 add_custom_target(stdlib_layers ALL DEPENDS
-    ${LOGOS_LANG_BIN} ${LOGOS_MEM_BIN} ${LOGOS_LCM_BIN} ${LOGOS_STD_BIN})
+    ${LOGOS_STDLIB_ARCHIVES})
 
 # The monolith `stdlib_binary` target is gone (folded into the std layer);
 # keep the name as an alias to the layer set so existing
 # `add_dependencies(... stdlib_binary)` / DEPENDS sites still resolve.
 add_custom_target(stdlib_binary ALL DEPENDS
-    ${LOGOS_LANG_BIN} ${LOGOS_MEM_BIN} ${LOGOS_LCM_BIN} ${LOGOS_STD_BIN})
+    ${LOGOS_STDLIB_ARCHIVES})
 
 # Build libpub_lib.a from the pub_lib test fixture manifest. Used as a
 # realistic `-l <user-archive>` smoke test in the publib suite, replacing
@@ -104,8 +105,7 @@ add_custom_command(
     # the cross-CU WRef mono-bug regression) `use`s logos.std.wql.ir + logos.lang.writ.*,
     # so the fixture must build AFTER the stdlib and see it (matches coex2a/2b). Without
     # this a clean build schedules libpub_lib before liblogos-* -> module-loader misses.
-    DEPENDS logosc ${PUB_LIB_MANIFEST} ${PUB_LIB_SOURCES} ${LOGOS_LANG_BIN} ${LOGOS_MEM_BIN} ${LOGOS_STD_BIN}
-            ${LOGOS_LANG_BIN} ${LOGOS_MEM_BIN} ${LOGOS_STD_BIN}
+    DEPENDS logosc ${PUB_LIB_MANIFEST} ${PUB_LIB_SOURCES} ${LOGOS_STDLIB_ARCHIVES}
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building test fixture: libpub_lib.a"
 )
@@ -143,11 +143,29 @@ add_custom_command(
             --emit-module ${UB_BOUNDARY_MANIFEST} -O2 -L ${STDLIB_BIN_DIR}
             -o ${UB_BOUNDARY_BIN}
     DEPENDS logosc ${UB_BOUNDARY_MANIFEST} ${UB_BOUNDARY_SOURCES}
-            ${LOGOS_LANG_BIN} ${LOGOS_MEM_BIN} ${LOGOS_STD_BIN}
+            ${LOGOS_STDLIB_ARCHIVES}
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building test fixture: libub_boundary.a (-O2, Freeze-predicate boundary)"
 )
 add_custom_target(ub_boundary_binary ALL DEPENDS ${UB_BOUNDARY_BIN})
+
+# ADR 0044 D2 fixture: `#[inline]` bodies published across an archive boundary (-O2, like ub_boundary).
+# Users: pass/inline_cross_archive (-O0 caller: the calls link to the archive) and
+# ir/inline_cross_archive (-O2 caller: the hinted calls are inlined away).
+set(INLINE_LIB_DIR ${CMAKE_CURRENT_SOURCE_DIR}/inline_lib)
+set(INLINE_LIB_BIN ${CMAKE_CURRENT_BINARY_DIR}/libinline_lib.a)
+file(GLOB INLINE_LIB_SOURCES ${INLINE_LIB_DIR}/*.logos)
+add_custom_command(
+    OUTPUT  ${INLINE_LIB_BIN}
+    COMMAND $<TARGET_FILE:logosc>
+            --emit-module ${INLINE_LIB_DIR}/inline_lib.module -O2 -L ${STDLIB_BIN_DIR}
+            -o ${INLINE_LIB_BIN}
+    DEPENDS logosc ${INLINE_LIB_DIR}/inline_lib.module ${INLINE_LIB_SOURCES}
+            ${LOGOS_STDLIB_ARCHIVES}
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    COMMENT "Building test fixture: libinline_lib.a (-O2, ADR 0044 cross-archive inline)"
+)
+add_custom_target(inline_lib_binary ALL DEPENDS ${INLINE_LIB_BIN})
 
 # ADR 0016 cross-module mapping fixture: a `pub mapping` published from a
 # binary module; consumers fuse its rules from the archived AST (the
@@ -160,8 +178,7 @@ add_custom_command(
     COMMAND $<TARGET_FILE:logosc>
             --emit-module ${WQL_MAP_LIB}/maplib.module -L ${STDLIB_BIN_DIR}
             -o ${WQL_MAP_LIB_BIN}
-    DEPENDS logosc ${WQL_MAP_LIB}/maplib.module ${WQL_MAP_LIB_SOURCES} ${LOGOS_LANG_BIN} ${LOGOS_MEM_BIN} ${LOGOS_STD_BIN}
-            ${LOGOS_LANG_BIN} ${LOGOS_MEM_BIN} ${LOGOS_STD_BIN}
+    DEPENDS logosc ${WQL_MAP_LIB}/maplib.module ${WQL_MAP_LIB_SOURCES} ${LOGOS_STDLIB_ARCHIVES}
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building test fixture: libwql_map_lib.a"
 )
@@ -194,21 +211,21 @@ add_custom_command(
             --emit-module ${MEMORIA_MOD}/memoria-ctr.module -L ${STDLIB_BIN_DIR}
             -o ${MEMORIA_CTR_BIN}
     DEPENDS logosc ${MEMORIA_MOD}/memoria-ctr.module ${MEMORIA_CTR_SOURCES}
-            ${LOGOS_LANG_BIN} ${LOGOS_MEM_BIN} ${LOGOS_LCM_BIN} ${LOGOS_STD_BIN}
+            ${LOGOS_STDLIB_ARCHIVES}
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building test fixture: libmemoria-ctr.a"
 )
-# `depends memoria-ctr` is resolved through -L, so the store archive needs the
-# ctr archive's DIRECTORY on the search path as well as its build dependency.
+# `depends memoria-ctr` is named with --extern (ADR 0046 R5): the -L directory
+# is never listed, and naming the file keeps the build from reading another.
 add_custom_command(
     OUTPUT  ${MEMORIA_STORE_BIN}
     COMMAND $<TARGET_FILE:logosc>
             --emit-module ${MEMORIA_MOD}/memoria-store.module -L ${STDLIB_BIN_DIR}
-            -L ${CMAKE_CURRENT_BINARY_DIR}
+            --extern memoria-ctr=${MEMORIA_CTR_BIN}
             -o ${MEMORIA_STORE_BIN}
     DEPENDS logosc ${MEMORIA_MOD}/memoria-store.module ${MEMORIA_STORE_SOURCES}
             ${MEMORIA_CTR_BIN}
-            ${LOGOS_LANG_BIN} ${LOGOS_MEM_BIN} ${LOGOS_LCM_BIN} ${LOGOS_STD_BIN}
+            ${LOGOS_STDLIB_ARCHIVES}
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building test fixture: libmemoria-store.a"
 )
@@ -218,7 +235,7 @@ add_custom_command(
             --emit-module ${MEMORIA_MOD}/memoria-testkit.module -L ${STDLIB_BIN_DIR}
             -o ${MEMORIA_TESTKIT_BIN}
     DEPENDS logosc ${MEMORIA_MOD}/memoria-testkit.module ${MEMORIA_TESTKIT_SOURCES}
-            ${LOGOS_LANG_BIN} ${LOGOS_MEM_BIN} ${LOGOS_LCM_BIN} ${LOGOS_STD_BIN}
+            ${LOGOS_STDLIB_ARCHIVES}
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building test fixture: libmemoria-testkit.a"
 )
@@ -238,7 +255,7 @@ add_custom_command(
     COMMAND $<TARGET_FILE:logosc>
             --emit-module ${COEX_MANIFEST}
             -o ${COEX_BIN}
-    DEPENDS logosc ${COEX_MANIFEST} ${COEX_SOURCES} ${LOGOS_LANG_BIN} ${LOGOS_MEM_BIN} ${LOGOS_STD_BIN}
+    DEPENDS logosc ${COEX_MANIFEST} ${COEX_SOURCES} ${LOGOS_STDLIB_ARCHIVES}
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building test fixture: libcoex.a"
 )
@@ -259,14 +276,14 @@ add_custom_command(
     OUTPUT  ${COEX2A_BIN}
     COMMAND $<TARGET_FILE:logosc>
             --emit-module ${COEX2A_MANIFEST} -L ${STDLIB_BIN_DIR} -o ${COEX2A_BIN}
-    DEPENDS logosc ${COEX2A_MANIFEST} ${COEX2A_SOURCES} ${LOGOS_LANG_BIN} ${LOGOS_MEM_BIN} ${LOGOS_STD_BIN}
+    DEPENDS logosc ${COEX2A_MANIFEST} ${COEX2A_SOURCES} ${LOGOS_STDLIB_ARCHIVES}
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building test fixture: libcoex2a.a")
 add_custom_command(
     OUTPUT  ${COEX2B_BIN}
     COMMAND $<TARGET_FILE:logosc>
             --emit-module ${COEX2B_MANIFEST} -L ${STDLIB_BIN_DIR} -o ${COEX2B_BIN}
-    DEPENDS logosc ${COEX2B_MANIFEST} ${COEX2B_SOURCES} ${LOGOS_LANG_BIN} ${LOGOS_MEM_BIN} ${LOGOS_STD_BIN}
+    DEPENDS logosc ${COEX2B_MANIFEST} ${COEX2B_SOURCES} ${LOGOS_STDLIB_ARCHIVES}
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building test fixture: libcoex2b.a")
 add_custom_target(coex2_binary ALL DEPENDS ${COEX2A_BIN} ${COEX2B_BIN})
@@ -288,7 +305,7 @@ add_custom_command(
     # logos.lang.ops), the stale name in this archive collides with the
     # fresh name at consumer sema time. Add STDLIB_SOURCES so any stdlib
     # change triggers rebuild. Phase 7 cleanup removes the need.
-    DEPENDS logosc ${LAZY_PKG_MANIFEST} ${LAZY_PKG_SOURCES} ${STDLIB_SOURCES} ${LOGOS_LANG_BIN} ${LOGOS_MEM_BIN} ${LOGOS_STD_BIN}
+    DEPENDS logosc ${LAZY_PKG_MANIFEST} ${LAZY_PKG_SOURCES} ${STDLIB_SOURCES} ${LOGOS_STDLIB_ARCHIVES}
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building test fixture: liblazy_pkg.a"
 )
@@ -310,7 +327,7 @@ add_custom_command(
     # logos.lang.marker, so ninja must order it after the stdlib layers
     # (the sources-only dep raced on CI — the coex2 fixtures are the model).
     DEPENDS logosc ${SD_DST_MOD_MANIFEST} ${SD_DST_MOD_SOURCES}
-            ${LOGOS_LANG_BIN} ${LOGOS_MEM_BIN} ${LOGOS_STD_BIN}
+            ${LOGOS_STDLIB_ARCHIVES}
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building test fixture: libsd_dst_mod.a"
 )
@@ -329,7 +346,7 @@ add_custom_command(
             --emit-module ${CTR_MOD_MANIFEST}
             -o ${CTR_MOD_BIN}
     DEPENDS logosc ${CTR_MOD_MANIFEST} ${CTR_MOD_SOURCES}
-            ${LOGOS_LANG_BIN} ${LOGOS_MEM_BIN} ${LOGOS_STD_BIN}
+            ${LOGOS_STDLIB_ARCHIVES}
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building test fixture: libctr_mod.a"
 )
@@ -349,7 +366,7 @@ add_custom_command(
             --emit-module ${PMAP_MOD_MANIFEST}
             -o ${PMAP_MOD_BIN}
     DEPENDS logosc ${PMAP_MOD_MANIFEST} ${PMAP_MOD_SOURCES}
-            ${LOGOS_LANG_BIN} ${LOGOS_MEM_BIN} ${LOGOS_LCM_BIN} ${LOGOS_STD_BIN}
+            ${LOGOS_STDLIB_ARCHIVES}
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building test fixture: libpmap_mod.a"
 )
@@ -371,7 +388,7 @@ add_custom_command(
     COMMAND $<TARGET_FILE:logosc>
             --emit-module ${LAZY_LOWER_MANIFEST}
             -o ${LAZY_LOWER_BIN}
-    DEPENDS logosc ${LAZY_LOWER_MANIFEST} ${LAZY_LOWER_SOURCES} ${STDLIB_SOURCES} ${LOGOS_LANG_BIN} ${LOGOS_MEM_BIN} ${LOGOS_STD_BIN}
+    DEPENDS logosc ${LAZY_LOWER_MANIFEST} ${LAZY_LOWER_SOURCES} ${STDLIB_SOURCES} ${LOGOS_STDLIB_ARCHIVES}
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building test fixture: liblazy_lower.a"
 )
@@ -380,8 +397,8 @@ add_custom_command(
     COMMAND $<TARGET_FILE:logosc>
             --emit-module ${LAZY_UPPER_MANIFEST}
             -o ${LAZY_UPPER_BIN}
-            -l ${LAZY_LOWER_BIN}
-    DEPENDS logosc ${LAZY_UPPER_MANIFEST} ${LAZY_UPPER_SOURCES} ${LAZY_LOWER_BIN} ${STDLIB_SOURCES} ${LOGOS_LANG_BIN} ${LOGOS_MEM_BIN} ${LOGOS_STD_BIN}
+            --extern lazy_lower=${LAZY_LOWER_BIN}
+    DEPENDS logosc ${LAZY_UPPER_MANIFEST} ${LAZY_UPPER_SOURCES} ${LAZY_LOWER_BIN} ${STDLIB_SOURCES} ${LOGOS_STDLIB_ARCHIVES}
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building test fixture: liblazy_upper.a"
 )
@@ -390,8 +407,8 @@ add_custom_target(lazy_chain_binary ALL DEPENDS ${LAZY_LOWER_BIN} ${LAZY_UPPER_B
 # Three-layer fixture (Phase 1 of the three-layer stdlib split): builds
 # liblow.a → libmid.a (manifest `depends low`) → libhi.a (depends mid + low).
 # Validates the manifest.depends → emit_module → load_modules wiring.
-# The mid and hi manifests carry no `-l` flags — depends resolution alone
-# must locate liblow.a / libmid.a in the build directory.
+# Each `depends` is named with `--extern <name>=<archive>` (ADR 0046 R5), as
+# Cargo invokes rustc; logos_09_lib_search checks the -L search form.
 set(THREE_LAYER_DIR     ${CMAKE_CURRENT_SOURCE_DIR}/three_layer)
 set(THREE_LAYER_OUT_DIR ${CMAKE_CURRENT_BINARY_DIR})
 set(THREE_LAYER_LOW_MANIFEST ${THREE_LAYER_DIR}/low.module)
@@ -408,7 +425,7 @@ add_custom_command(
     COMMAND $<TARGET_FILE:logosc>
             --emit-module ${THREE_LAYER_LOW_MANIFEST}
             -o ${THREE_LAYER_LOW_BIN}
-    DEPENDS logosc ${THREE_LAYER_LOW_MANIFEST} ${THREE_LAYER_LOW_SOURCES} ${LOGOS_LANG_BIN} ${LOGOS_MEM_BIN} ${LOGOS_STD_BIN}
+    DEPENDS logosc ${THREE_LAYER_LOW_MANIFEST} ${THREE_LAYER_LOW_SOURCES} ${LOGOS_STDLIB_ARCHIVES}
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building test fixture: liblow.a (three_layer)"
 )
@@ -416,9 +433,9 @@ add_custom_command(
     OUTPUT  ${THREE_LAYER_MID_BIN}
     COMMAND $<TARGET_FILE:logosc>
             --emit-module ${THREE_LAYER_MID_MANIFEST}
-            -L ${THREE_LAYER_OUT_DIR}
+            --extern low=${THREE_LAYER_LOW_BIN}
             -o ${THREE_LAYER_MID_BIN}
-    DEPENDS logosc ${THREE_LAYER_MID_MANIFEST} ${THREE_LAYER_MID_SOURCES} ${THREE_LAYER_LOW_BIN} ${LOGOS_LANG_BIN} ${LOGOS_MEM_BIN} ${LOGOS_STD_BIN}
+    DEPENDS logosc ${THREE_LAYER_MID_MANIFEST} ${THREE_LAYER_MID_SOURCES} ${THREE_LAYER_LOW_BIN} ${LOGOS_STDLIB_ARCHIVES}
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building test fixture: libmid.a (three_layer; depends low)"
 )
@@ -426,9 +443,9 @@ add_custom_command(
     OUTPUT  ${THREE_LAYER_HI_BIN}
     COMMAND $<TARGET_FILE:logosc>
             --emit-module ${THREE_LAYER_HI_MANIFEST}
-            -L ${THREE_LAYER_OUT_DIR}
+            --extern mid=${THREE_LAYER_MID_BIN} --extern low=${THREE_LAYER_LOW_BIN}
             -o ${THREE_LAYER_HI_BIN}
-    DEPENDS logosc ${THREE_LAYER_HI_MANIFEST} ${THREE_LAYER_HI_SOURCES} ${THREE_LAYER_MID_BIN} ${THREE_LAYER_LOW_BIN} ${LOGOS_LANG_BIN} ${LOGOS_MEM_BIN} ${LOGOS_STD_BIN}
+    DEPENDS logosc ${THREE_LAYER_HI_MANIFEST} ${THREE_LAYER_HI_SOURCES} ${THREE_LAYER_MID_BIN} ${THREE_LAYER_LOW_BIN} ${LOGOS_STDLIB_ARCHIVES}
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building test fixture: libhi.a (three_layer; depends mid + low)"
 )
@@ -457,7 +474,7 @@ add_custom_command(
     COMMAND $<TARGET_FILE:logosc>
             --emit-module ${TRAIT_IDENT_CHAIN_LHOM_MANIFEST}
             -o ${TRAIT_IDENT_CHAIN_LHOM_BIN}
-    DEPENDS logosc ${TRAIT_IDENT_CHAIN_LHOM_MANIFEST} ${TRAIT_IDENT_CHAIN_LHOM_SOURCES} ${LOGOS_LANG_BIN} ${LOGOS_MEM_BIN} ${LOGOS_STD_BIN}
+    DEPENDS logosc ${TRAIT_IDENT_CHAIN_LHOM_MANIFEST} ${TRAIT_IDENT_CHAIN_LHOM_SOURCES} ${LOGOS_STDLIB_ARCHIVES}
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building test fixture: liblhom.a (trait_ident_chain)"
 )
@@ -465,9 +482,9 @@ add_custom_command(
     OUTPUT  ${TRAIT_IDENT_CHAIN_HMID_BIN}
     COMMAND $<TARGET_FILE:logosc>
             --emit-module ${TRAIT_IDENT_CHAIN_HMID_MANIFEST}
-            -L ${TRAIT_IDENT_CHAIN_OUT_DIR}
+            --extern lhom=${TRAIT_IDENT_CHAIN_LHOM_BIN}
             -o ${TRAIT_IDENT_CHAIN_HMID_BIN}
-    DEPENDS logosc ${TRAIT_IDENT_CHAIN_HMID_MANIFEST} ${TRAIT_IDENT_CHAIN_HMID_SOURCES} ${TRAIT_IDENT_CHAIN_LHOM_BIN} ${LOGOS_LANG_BIN} ${LOGOS_MEM_BIN} ${LOGOS_STD_BIN}
+    DEPENDS logosc ${TRAIT_IDENT_CHAIN_HMID_MANIFEST} ${TRAIT_IDENT_CHAIN_HMID_SOURCES} ${TRAIT_IDENT_CHAIN_LHOM_BIN} ${LOGOS_STDLIB_ARCHIVES}
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building test fixture: libhmid.a (trait_ident_chain; depends lhom)"
 )
@@ -494,7 +511,7 @@ add_custom_command(
     COMMAND $<TARGET_FILE:logosc>
             --emit-module ${TRAIT_BLANKET_CHAIN_BMID_MANIFEST}
             -o ${TRAIT_BLANKET_CHAIN_BMID_BIN}
-    DEPENDS logosc ${TRAIT_BLANKET_CHAIN_BMID_MANIFEST} ${TRAIT_BLANKET_CHAIN_BMID_SOURCES} ${LOGOS_LANG_BIN} ${LOGOS_MEM_BIN} ${LOGOS_STD_BIN}
+    DEPENDS logosc ${TRAIT_BLANKET_CHAIN_BMID_MANIFEST} ${TRAIT_BLANKET_CHAIN_BMID_SOURCES} ${LOGOS_STDLIB_ARCHIVES}
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building test fixture: libbmid.a (trait_blanket_chain)"
 )
@@ -518,7 +535,7 @@ add_custom_command(
     COMMAND $<TARGET_FILE:logosc>
             --emit-module ${TRAIT_BLANKET_CHAIN_BPROBE_MANIFEST}
             -o ${TRAIT_BLANKET_CHAIN_BPROBE_BIN}
-    DEPENDS logosc ${TRAIT_BLANKET_CHAIN_BPROBE_MANIFEST} ${TRAIT_BLANKET_CHAIN_BPROBE_SOURCES} ${LOGOS_LANG_BIN} ${LOGOS_MEM_BIN} ${LOGOS_STD_BIN}
+    DEPENDS logosc ${TRAIT_BLANKET_CHAIN_BPROBE_MANIFEST} ${TRAIT_BLANKET_CHAIN_BPROBE_SOURCES} ${LOGOS_STDLIB_ARCHIVES}
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building test fixture: libbprobe.a (trait_blanket_chain)"
 )
@@ -551,7 +568,7 @@ add_custom_command(
     COMMAND $<TARGET_FILE:logosc>
             --emit-module ${BCXA_MANIFEST}
             -o ${BCXA_BIN}
-    DEPENDS logosc ${BCXA_MANIFEST} ${BCXA_SOURCES} ${LOGOS_LANG_BIN} ${LOGOS_MEM_BIN} ${LOGOS_STD_BIN}
+    DEPENDS logosc ${BCXA_MANIFEST} ${BCXA_SOURCES} ${LOGOS_STDLIB_ARCHIVES}
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building test fixture: libbcxa.a (bc_cross_archive)"
 )

@@ -857,16 +857,25 @@ void MLIRGenImpl::emit_trait_vtables(mlir::ModuleOp /*mod*/, const LProgram& pro
 // gen_drop_value, then returns. Becomes slot 0 of every vtable (Rust-faithful;
 // size/align slots omitted because Logos `dealloc` = libc `free`). For a Copy /
 // drop-less type the body is an empty no-op — still emitted so slot 0 is valid.
+std::string MLIRGenImpl::type_item_symbol_(TypeRef ty, std::string_view key, std::string_view item) const {
+    using K = LogosType::Kind;
+    std::string home;
+    if (ty && (ty.kind() == K::Struct || ty.kind() == K::ZonedStruct || ty.kind() == K::Enum))
+        home = std::string(ty.pkg_name());
+    if (home.empty()) home = "logos.lang.ptr";
+    const std::string mid = prog_ ? std::string(prog_->pkg_module_ids.get_str(home)) : std::string();
+    return sym::link_symbol(home + "." + std::string(key) + "__" + std::string(item), home, mid);
+}
+
 std::string MLIRGenImpl::emit_drop_in_place_glue(std::string_view type_name,
                                                   TypeRef ty) {
     DebugScopeSuspend _dbg(this);  // -g: its own function, not the caller's scope
-    std::string key(type_name);
-    if (auto it = dyn_drop_glue_.find(key); it != dyn_drop_glue_.end())
+    // Keyed by the symbol, which carries the type's package: two types of one
+    // spelling in two packages are two glues.
+    std::string sym = type_item_symbol_(ty, type_name, "$drop_glue");
+    if (auto it = dyn_drop_glue_.find(sym); it != dyn_drop_glue_.end())
         return it->second;
-    std::string sym = "__drop_in_place__";
-    for (char c : key)
-        sym += (std::isalnum((unsigned char)c) || c == '_' || c == '$') ? c : '_';
-    dyn_drop_glue_[key] = sym;
+    dyn_drop_glue_[sym] = sym;
     auto parent_mod = builder_.getBlock()->getParent()->getParentOfType<mlir::ModuleOp>();
     if (parent_mod.lookupSymbol(sym)) return sym;
     auto* ctx = builder_.getContext();
@@ -874,7 +883,8 @@ std::string MLIRGenImpl::emit_drop_in_place_glue(std::string_view type_name,
     builder_.setInsertionPointToEnd(parent_mod.getBody());
     auto fn_type = mlir::FunctionType::get(ctx, {ptr_type()}, {});
     auto fn = builder_.create<mlir::func::FuncOp>(loc_, sym, fn_type);
-    fn->setAttr("sym_visibility", mlir::StringAttr::get(ctx, "private"));
+    // Every object whose vtable names it emits it; the linker keeps one.
+    fn->setAttr("llvm.linkage", mlir::LLVM::LinkageAttr::get(ctx, mlir::LLVM::Linkage::LinkonceODR));
     auto* entry = fn.addEntryBlock();
     builder_.setInsertionPointToStart(entry);
     if (ty) gen_drop_value(entry->getArgument(0), ty, /*run_user_drop=*/true);
@@ -1010,11 +1020,7 @@ std::string MLIRGenImpl::ensure_vtable_global(std::string_view trait_name,
     if (auto git = dyn_vtable_globals_.find(key); git != dyn_vtable_globals_.end()) {
         sym = git->second;
     } else {
-        sym = "__logos_vtable__";
-        sym.reserve(sym.size() + key.size());
-        for (char c : key)   // `<trait>[$<arg>…]@<self>` → `<trait>…__<self>`
-            if (c == '@') sym += "__";
-            else sym += (std::isalnum((unsigned char)c) || c == '_' || c == '$') ? c : '_';
+        sym = type_item_symbol_(concrete_ty, key, "$vtable");
         if (!parent_mod.lookupSymbol(sym)) {
             auto arr_type = mlir::LLVM::LLVMArrayType::get(ptr_type(), n ? n : 1);
             mlir::OpBuilder::InsertionGuard guard(builder_);
@@ -1176,13 +1182,7 @@ mlir::Value MLIRGenImpl::gen_tagged_dispatch(lir_view::EMethodCallView v,
         // Method names may be bare (`Base__read_tag[__f__sig]`) or pkg-qualified
         // (`pkg.Base__read_tag[__f__sig]`). Concrete trait impls land in
         // prog_->functions (not sd.methods), so scan both.
-        std::string rtc_f = rtc_base + "__f__";
-        std::string rtc_g = rtc_base + "__g__";
-        auto try_match = [&](const std::string& nm) {
-            return nm == rtc_base ||
-                   nm.find(rtc_f) != std::string::npos ||
-                   nm.find(rtc_g) != std::string::npos;
-        };
+        auto try_match = [&](const std::string& nm) { return mname::is_tag_read_fn(nm, v.tag_system()); };
         for (auto& sd : prog_->structs) {
             if (sd.name() != v.tag_system()) continue;
             for (auto& mp : sd.methods()) {
@@ -1473,6 +1473,74 @@ mlir::Value MLIRGenImpl::closure_fnptr_thunk_(TypeRef closure_t) {
         c->thunk = std::move(thunk);
     }
     return builder_.create<mlir::LLVM::AddressOfOp>(loc_, ptr_type(), c->thunk);
+}
+
+// A fn item or fn pointer as a `dyn Fn*` object {thunk, env}; the thunk takes
+// the env and calls the fn value it holds. Borrowed (`&f`): env = the slot of
+// `f` (never dropped). Owning (`Box::new(f)` as `box_t`, the `Box<dyn Fn*>` whose
+// cell holds the pair): env = a fresh {free-glue, f} the object's drop frees; the
+// source's cell is freed here.
+mlir::Value MLIRGenImpl::fn_value_as_dyn_callable_(mlir::Value src, TypeRef fn_t, TypeRef box_t) {
+    if (!src) return nullptr;
+    const bool borrowed = !box_t;
+    auto ctype = closure_llvm_type();
+    auto params = TypeRef(fn_t).closure_params();
+    TypeRef ret = TypeRef(fn_t).closure_ret();
+    FnSig outer = fn_sig(params, ret, 0), inner = fn_sig(params, ret, 1);
+    if (inner.args.size() != outer.args.size() + 1) return bug_null("fn value as dyn Fn*: thunk signatures disagree");
+    auto mod = builder_.getBlock()->getParent()->getParentOfType<mlir::ModuleOp>();
+    auto in_module = [&](const std::string& name, mlir::LLVM::LLVMFunctionType ft, auto body) {
+        if (mod.lookupSymbol(name)) return;
+        auto save = builder_.saveInsertionPoint();
+        builder_.setInsertionPointToEnd(mod.getBody());
+        auto fn = builder_.create<mlir::LLVM::LLVMFuncOp>(loc_, name, ft);
+        fn.setLinkage(mlir::LLVM::Linkage::Private);
+        builder_.setInsertionPointToStart(fn.addEntryBlock(builder_));
+        body(fn);
+        builder_.restoreInsertionPoint(save);
+    };
+    std::string key = (borrowed ? "r" : "o") + type_str(fn_t);
+    auto it = fnval_thunks_.try_emplace(key, "__logos_fnval_dyn$" + std::to_string(fnval_thunks_.size())).first;
+    in_module(it->second, llvm_fn_type(inner), [&](mlir::LLVM::LLVMFuncOp fn) {
+        mlir::Value env = fn.getArgument(0), slot = env;
+        if (!borrowed) {
+            llvm::SmallVector<mlir::LLVM::GEPArg> i1{int32_t(0), int32_t(1)};
+            slot = builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), ctype, env, i1);
+        }
+        auto fp = builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(), slot);
+        llvm::SmallVector<mlir::Value> args(fn.getArguments().begin() + 1, fn.getArguments().end());
+        auto r = emit_indirect_call(fp, outer, args);
+        if (r) builder_.create<mlir::LLVM::ReturnOp>(loc_, mlir::ValueRange{r});
+        else   builder_.create<mlir::LLVM::ReturnOp>(loc_, mlir::ValueRange{});
+    });
+    mlir::Value env = src;
+    if (!borrowed && mlir::isa<mlir::LLVM::LLVMStructType>(src.getType()))   // the Box {ptr} by value
+        src = builder_.create<mlir::LLVM::ExtractValueOp>(loc_, src, llvm::ArrayRef<int64_t>{0});
+    if (!borrowed) {
+        const std::string glue = "__logos_fnval_env_free";
+        auto void_t = mlir::LLVM::LLVMVoidType::get(builder_.getContext());
+        in_module(glue, mlir::LLVM::LLVMFunctionType::get(void_t, {ptr_type()}, false), [&](mlir::LLVM::LLVMFuncOp fn) {
+            call_free(fn.getArgument(0));
+            builder_.create<mlir::LLVM::ReturnOp>(loc_, mlir::ValueRange{});
+        });
+        auto fp = builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(), src);
+        env = call_malloc(sizeof_struct(mlir::cast<mlir::LLVM::LLVMStructType>(ctype)));
+        if (!env) return bug_null("fn value as dyn Fn*: no malloc");
+        llvm::SmallVector<mlir::LLVM::GEPArg> i1{int32_t(0), int32_t(1)};
+        builder_.create<mlir::LLVM::StoreOp>(loc_, builder_.create<mlir::LLVM::AddressOfOp>(loc_, ptr_type(), glue), env);
+        builder_.create<mlir::LLVM::StoreOp>(loc_, fp, builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), ctype, env, i1));
+        call_free(src);
+    }
+    auto pair = borrowed ? create_entry_alloca(ctype) : call_malloc(sizeof_struct(mlir::cast<mlir::LLVM::LLVMStructType>(ctype)));
+    if (!pair) return bug_null("fn value as dyn Fn*: no malloc");
+    llvm::SmallVector<mlir::LLVM::GEPArg> i0{int32_t(0), int32_t(0)}, i1{int32_t(0), int32_t(1)};
+    builder_.create<mlir::LLVM::StoreOp>(loc_, builder_.create<mlir::LLVM::AddressOfOp>(loc_, ptr_type(), it->second),
+                                         builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), ctype, pair, i0));
+    builder_.create<mlir::LLVM::StoreOp>(loc_, env, builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), ctype, pair, i1));
+    if (borrowed) return pair;
+    auto box = create_entry_alloca(ptr_type());   // the Box {cell} storage a consumer copies
+    builder_.create<mlir::LLVM::StoreOp>(loc_, pair, box);
+    return box;
 }
 
 mlir::Value MLIRGenImpl::gen_closure(lir_view::EClosureBoxView v, TypeRef closure_t) {
@@ -2085,6 +2153,9 @@ mlir::Value MLIRGenImpl::gen_closure(lir_view::EClosureBoxView v, TypeRef closur
                     sz  = size_const(capture_field_ts[i]);
                 }
             }
+            // ADR 0047 R3: a binding moved out of a dyn field holds the pair BY VALUE
+            // (EFieldReadView's dyn convention); the copy needs its address.
+            if (mlir::isa<mlir::LLVM::LLVMStructType>(src.getType())) src = spill_to_alloca(src);
             builder_.create<mlir::LLVM::MemcpyOp>(
                 loc_, dst, src, sz, /*isVolatile=*/false);
             continue;

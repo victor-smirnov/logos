@@ -325,7 +325,7 @@ fn tick_tq(c: &mut TqCircuit, rows: &[I], w: i64) -> Result<(), ElError> {
 // The snapshot as a Vec, one entry per unit of weight, in the Z-set's (hash)
 // order: every multi-row read below matches rows by KEY, never by position.
 fn snap_uq(c: &UqCircuit) -> Vec<(i64, i64, u64, u64)> {
-    let mut o: Vec<(i64, i64, u64, u64)> = vec_new::<(i64, i64, u64, u64)>();
+    let mut o: Vec<(i64, i64, u64, u64)> = Vec::<(i64, i64, u64, u64)>::new();
     let mut it = c.snapshot().iter();
     loop {
         match it.next() {
@@ -336,7 +336,7 @@ fn snap_uq(c: &UqCircuit) -> Vec<(i64, i64, u64, u64)> {
     return o;
 }
 fn snap_iq(c: &IqCircuit) -> Vec<(i64, i64, i64, i64, i64)> {
-    let mut o: Vec<(i64, i64, i64, i64, i64)> = vec_new::<(i64, i64, i64, i64, i64)>();
+    let mut o: Vec<(i64, i64, i64, i64, i64)> = Vec::<(i64, i64, i64, i64, i64)>::new();
     let mut it = c.snapshot().iter();
     loop {
         match it.next() {
@@ -347,7 +347,7 @@ fn snap_iq(c: &IqCircuit) -> Vec<(i64, i64, i64, i64, i64)> {
     return o;
 }
 fn snap_fq(c: &FqCircuit) -> Vec<(i64, f64, f64)> {
-    let mut o: Vec<(i64, f64, f64)> = vec_new::<(i64, f64, f64)>();
+    let mut o: Vec<(i64, f64, f64)> = Vec::<(i64, f64, f64)>::new();
     let mut it = c.snapshot().iter();
     loop {
         match it.next() {
@@ -358,7 +358,7 @@ fn snap_fq(c: &FqCircuit) -> Vec<(i64, f64, f64)> {
     return o;
 }
 fn snap_sq(c: &SqCircuit) -> Vec<(i64, i64, u64)> {
-    let mut o: Vec<(i64, i64, u64)> = vec_new::<(i64, i64, u64)>();
+    let mut o: Vec<(i64, i64, u64)> = Vec::<(i64, i64, u64)>::new();
     let mut it = c.snapshot().iter();
     loop {
         match it.next() {
@@ -369,7 +369,7 @@ fn snap_sq(c: &SqCircuit) -> Vec<(i64, i64, u64)> {
     return o;
 }
 fn snap_tq(c: &TqCircuit) -> Vec<(i64, i64)> {
-    let mut o: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
+    let mut o: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
     let mut it = c.snapshot().iter();
     loop {
         match it.next() {

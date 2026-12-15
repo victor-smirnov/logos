@@ -115,6 +115,10 @@ impl Hash for i8 {
 impl Hash for bool {
     fn hash<H: Hasher>(&self, state: &mut H) { state.write_bool(*self); }
 }
+// `()` feeds the hasher nothing, as Rust's `impl Hash for ()` does.
+impl Hash for () {
+    fn hash<H: Hasher>(&self, _state: &mut H) { }
+}
 impl Hash for usize {
     fn hash<H: Hasher>(&self, state: &mut H) { state.write_u64(*self as u64); }
 }

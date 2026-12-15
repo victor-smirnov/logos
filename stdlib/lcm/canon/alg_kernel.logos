@@ -127,7 +127,7 @@ fn ak_name(base: &str, tag: &str) -> Ident {
 // The row-count exprs of the DATA streams, in symbol order — the structure
 // fragments derive the entry's run segment from these.
 fn ak_row_exprs(sts: &Vec<AkStream>, ss: i64) -> Vec<ExprBlob> {
-    let mut rowexprs: Vec<ExprBlob> = vec_new::<ExprBlob>();
+    let mut rowexprs: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     let mut s: i64 = 0i64;
     while s < sts.length() as i64 {
         if s != ss {
@@ -219,7 +219,7 @@ fn ak_driver(out: &mut ItemList, drv: Ident, pfrags: Vec<ExprBlob>, cfrags: Vec<
 // violation, not a capacity condition.
 
 fn ak_rows_arr(rowexprs: &Vec<ExprBlob>) -> ExprBlob {
-    let mut rx: Vec<ExprBlob> = vec_new::<ExprBlob>();
+    let mut rx: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     let mut i: usize = 0;
     while i < rowexprs.length() {
         rx.push(rowexprs.get(i));
@@ -469,8 +469,8 @@ const AK_OP_SET: u32 = 2u32;
 fn ak_emit_op(out: &mut ItemList, name: &str, tag: &str, op: u32, sts: &Vec<AkStream>) {
     let ss: i64 = ak_sseq_at(sts);
     let rowexprs: Vec<ExprBlob> = ak_row_exprs(sts, ss);
-    let mut pfrags: Vec<ExprBlob> = vec_new::<ExprBlob>();
-    let mut cfrags: Vec<ExprBlob> = vec_new::<ExprBlob>();
+    let mut pfrags: Vec<ExprBlob> = Vec::<ExprBlob>::new();
+    let mut cfrags: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     let mut s: i64 = 0i64;
     let mut dord: i64 = 0i64;
     while s < sts.length() as i64 {
@@ -509,7 +509,7 @@ fn ak_emit_op(out: &mut ItemList, name: &str, tag: &str, op: u32, sts: &Vec<AkSt
 /// `metacall alg_kernel_entry_ins("Name", "fse8o,vle,ssrle2");`
 pub fn alg_kernel_entry_ins(name: &str, spec: &str) -> ItemList {
     let mut out: ItemList = item_list_new();
-    let mut sts: Vec<AkStream> = vec_new::<AkStream>();
+    let mut sts: Vec<AkStream> = Vec::<AkStream>::new();
     if !ak_parse(spec, &mut sts) {
         return out;
     }
@@ -520,7 +520,7 @@ pub fn alg_kernel_entry_ins(name: &str, spec: &str) -> ItemList {
 /// The full entry family: <name>_entry_ins / _entry_del / _entry_set.
 pub fn alg_kernel_family(name: &str, spec: &str) -> ItemList {
     let mut out: ItemList = item_list_new();
-    let mut sts: Vec<AkStream> = vec_new::<AkStream>();
+    let mut sts: Vec<AkStream> = Vec::<AkStream>::new();
     if !ak_parse(spec, &mut sts) {
         return out;
     }

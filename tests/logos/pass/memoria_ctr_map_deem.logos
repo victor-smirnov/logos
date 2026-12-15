@@ -62,14 +62,14 @@ pub deem hot_slots(w: &<typeof(Tally) as CtrFamily>::Handle) {
 fn run_all() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut led = create_ctr::<typeof(Ledger)>(&snap, 1u64);
-    let mut tal = create_ctr::<typeof(Tally)>(&snap, 2u64);
+    let mut led = create_ctr::<typeof(Ledger)>(&snap, 1u64).unwrap();
+    let mut tal = create_ctr::<typeof(Tally)>(&snap, 2u64).unwrap();
 
     // Past a leaf split, so the query reads a real tree and not one node.
     let mut k: u64 = 0u64;
-    while k < 200u64 { led.insert(k, k * 3u64); k = k + 1u64; }
+    while k < 200u64 { led.insert(k, k * 3u64).unwrap(); k = k + 1u64; }
     let mut s: u64 = 0u64;
-    while s < 50u64 { tal.insert(s, s as i64); s = s + 1u64; }
+    while s < 50u64 { tal.insert(s, s as i64).unwrap(); s = s + 1u64; }
 
     // keys 101..199 → 99 rows, each val == key * 3.
     let rows: Vec<(u64, u64)> = match big_entries(&led)

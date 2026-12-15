@@ -296,6 +296,18 @@ fn names_query_region(t: &str) -> bool {
     return false;
 }
 
+// The fn's generic params with the query region `'a` first, declared once:
+// params that already name it (a row type of the item's own, `{N}Value<'a>`)
+// are kept as they are.
+fn tps_with_query_region(tps: &str) -> String {
+    let mut out: String = String::new();
+    if tps.len() == 0 { out.push_str("<'a>"); return out; }
+    if names_query_region(tps) { out.push_str(tps); return out; }
+    out.push_str("<'a, ");
+    out.push_str(unsafe { str_from_raw(tps.as_ptr().add(1), tps.len() - 1) });
+    return out;
+}
+
 fn has_elided_ref(t: &str) -> bool {
     let b: &[u8] = t.as_bytes();
     let n: usize = t.len();
@@ -331,20 +343,14 @@ fn emit_fn_quote_blob(fn_name: &str, params_text: &str, tps: &str, ret_ty: &str,
         region_annotate(params_text, false, &mut ps_a);
         let mut ret_a: String = String::new();
         region_annotate(ret_ty, false, &mut ret_a);
-        let mut tps_a: String = String::new();
-        if tps.len() == 0 {
-            tps_a.push_str("<'a>");
-        } else {
-            tps_a.push_str("<'a, ");
-            tps_a.push_str(unsafe { str_from_raw(tps.as_ptr().add(1), tps.len() - 1) });
-        }
+        let tps_a: String = tps_with_query_region(tps);
         emit_fn_quote_blob(fn_name, string_as_str(&ps_a), string_as_str(&tps_a), string_as_str(&ret_a), body, prm);
         return;
     }
     // The imports a native source's materializer needs are a RUNTIME list —
     // one module per source the query binds — carried by a repeat rather than
     // by a row of slots sized for the worst case.
-    let mut uses: Vec<Ident> = vec_new::<Ident>();
+    let mut uses: Vec<Ident> = Vec::<Ident>::new();
     let mut uk: i64 = 0i64;
     loop {
         let um: &str = prm.native_use_at(uk);
@@ -1105,13 +1111,7 @@ fn emit_prepared_fns(fn_name: &str, params_text: &str, tps: &str, ret_ty: &str,
     }
     let mut ret_a: String = String::new();
     region_annotate(ret_ty, true, &mut ret_a);
-    let mut tps_a: String = String::new();
-    if tps.len() == 0 {
-        tps_a.push_str("<'a>");
-    } else {
-        tps_a.push_str("<'a, ");
-        tps_a.push_str(unsafe { str_from_raw(tps.as_ptr().add(1), tps.len() - 1) });
-    }
+    let tps_a: String = tps_with_query_region(tps);
     emit_fn_quote_blob(string_as_str(&runnm), string_as_str(&rps_a), string_as_str(&tps_a),
                        string_as_str(&ret_a), body, prm);
 
@@ -1151,13 +1151,7 @@ fn emit_prepared_fns(fn_name: &str, params_text: &str, tps: &str, ret_ty: &str,
         // the run fn does (the plan stays a local, unannotated).
         let mut dps_a: String = String::new();
         region_annotate(params_text, false, &mut dps_a);
-        let mut dtps_a: String = String::new();
-        if tps.len() == 0 {
-            dtps_a.push_str("<'a>");
-        } else {
-            dtps_a.push_str("<'a, ");
-            dtps_a.push_str(unsafe { str_from_raw(tps.as_ptr().add(1), tps.len() - 1) });
-        }
+        let dtps_a: String = tps_with_query_region(tps);
         emit_fn_quote_blob(fn_name, string_as_str(&dps_a), string_as_str(&dtps_a), ret_ty,
                            parse_block(string_as_str(&db)), prm);
     } else {
@@ -1431,7 +1425,7 @@ fn emit_stream_direct(fn_name: &str, params_text: &str, tps: &str, elem_ty: &str
     // per source the query binds. `logos.gen` arrives through it — the natspec
     // carries the container family's defining package — and it is what makes
     // `<C>LeafWalk` nameable as a FIELD TYPE in the consumer module.
-    let mut uses: Vec<Ident> = vec_new::<Ident>();
+    let mut uses: Vec<Ident> = Vec::<Ident>::new();
     let mut uk: i64 = 0i64;
     loop {
         let um: &str = prm.native_use_at(uk);
@@ -1482,18 +1476,18 @@ fn emit_stream_direct(fn_name: &str, params_text: &str, tps: &str, elem_ty: &str
     // and are re-bound under their own names at the top of `next_batch`: the
     // clause text is spliced unchanged. Before, it read them as free names and
     // the door did not compile (`where e.key >= lo && e.key <= hi`).
-    let mut cap_n: Vec<String> = vec_new::<String>();
-    let mut cap_t: Vec<String> = vec_new::<String>();
+    let mut cap_n: Vec<String> = Vec::<String>::new();
+    let mut cap_t: Vec<String> = Vec::<String>::new();
     clause_param_reads(params_text, proj_txt, &mut cap_n, &mut cap_t);
     if has_where { clause_param_reads(params_text, pred_txt, &mut cap_n, &mut cap_t); }
-    let mut pf1: Vec<Ident> = vec_new::<Ident>();
-    let mut pf2: Vec<Ident> = vec_new::<Ident>();
-    let mut pf3: Vec<Ident> = vec_new::<Ident>();
-    let mut pn1: Vec<Ident> = vec_new::<Ident>();
-    let mut pn2: Vec<Ident> = vec_new::<Ident>();
-    let mut pt1: Vec<Ident> = vec_new::<Ident>();
-    let mut pt2: Vec<Ident> = vec_new::<Ident>();
-    let mut cap_f: Vec<String> = vec_new::<String>();
+    let mut pf1: Vec<Ident> = Vec::<Ident>::new();
+    let mut pf2: Vec<Ident> = Vec::<Ident>::new();
+    let mut pf3: Vec<Ident> = Vec::<Ident>::new();
+    let mut pn1: Vec<Ident> = Vec::<Ident>::new();
+    let mut pn2: Vec<Ident> = Vec::<Ident>::new();
+    let mut pt1: Vec<Ident> = Vec::<Ident>::new();
+    let mut pt2: Vec<Ident> = Vec::<Ident>::new();
+    let mut cap_f: Vec<String> = Vec::<String>::new();
     let mut ci: usize = 0;
     while ci < cap_n.len() {
         let mut dup: bool = false;
@@ -1703,8 +1697,8 @@ fn ty_plain_ident(t: &str) -> bool {
 /// into the state struct, so each must be a plain-named type (`u64`, a user
 /// `Copy` struct); a reference or a generic type is declined.
 fn clause_params_holdable(params_text: &str, body: &str, pred: &str) -> bool {
-    let mut nm: Vec<String> = vec_new::<String>();
-    let mut ty: Vec<String> = vec_new::<String>();
+    let mut nm: Vec<String> = Vec::<String>::new();
+    let mut ty: Vec<String> = Vec::<String>::new();
     clause_param_reads(params_text, body, &mut nm, &mut ty);
     clause_param_reads(params_text, pred, &mut nm, &mut ty);
     let mut i: usize = 0;
@@ -2033,9 +2027,9 @@ fn key_eq_frag(key_ty: &str, a: ExprBlob, b: ExprBlob) -> ExprBlob {
 }
 
 fn sort_perm_frag(key_ty: &str, desc: bool, nidx: usize) -> ExprBlob {
-    let mut saves: Vec<ExprBlob>  = vec_new::<ExprBlob>();
-    let mut shifts: Vec<ExprBlob> = vec_new::<ExprBlob>();
-    let mut lands: Vec<ExprBlob>  = vec_new::<ExprBlob>();
+    let mut saves: Vec<ExprBlob>  = Vec::<ExprBlob>::new();
+    let mut shifts: Vec<ExprBlob> = Vec::<ExprBlob>::new();
+    let mut lands: Vec<ExprBlob>  = Vec::<ExprBlob>::new();
     let mut k: usize = 0;
     while k < nidx {
         let sx: String = nk_str("__ix", k as i64);
@@ -3259,6 +3253,7 @@ fn emit_simple(scan_e: RExpr, pred: WRef<SExpr>, has_where: bool, sel: WRef<SExp
     else if dx_slice               { dx_no = "the source is a `deem` slice param, whose `SliceStream` wrap hands out the whole slice as ONE packet by construction — a direct door there removes no fill-to-completion pull (107 of the 118 plain-shape doors measured at `fb8dc2b7`)"; }
     else if dx_walk.len() == 0  { dx_no = "the source is not a forward batch producer — no packet boundary exists to hand out"; }
     let dx_on: bool = dx_no.len() == 0;
+    if !first { if dx_on { if prm.dx_door.get() == 0i32 { prm.dx_door.set(1i32); } } else { prm.dx_door.set(-1i32); } }
 
     if !first { out_node_query(fn_name, result_elem, mods, dx_on, dx_class, dx_no); }
     let body_f: ExprBlob = quote_block! {
@@ -3571,10 +3566,10 @@ struct NestSteps {
 /// `base + k`, instead of inside the body, where it ran every round.
 struct Hoist { on: bool, base: i64, inv: Vec<bool>, builds: Vec<ExprBlob> }
 
-fn hoist_off() -> Hoist { return Hoist { on: false, base: 0i64, inv: Vec::<bool>::new(), builds: vec_new::<ExprBlob>() }; }
+fn hoist_off() -> Hoist { return Hoist { on: false, base: 0i64, inv: Vec::<bool>::new(), builds: Vec::<ExprBlob>::new() }; }
 
 fn empty_blobs(n: i64) -> Vec<ExprBlob> {
-    let mut v: Vec<ExprBlob> = vec_new::<ExprBlob>();
+    let mut v: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     let mut i: i64 = 0i64;
     while i < n { v.push(quote_block! { }); i = i + 1i64; }
     return v;
@@ -3627,7 +3622,7 @@ fn nest_builds(prm: &MacroParams, ch: &DNest, ns: &NestSteps, bps: &mut Vec<Expr
 fn outer_rebind_frag(t: &ElTypes, var: &str, src: &str, rowty: &str, ix: &str) -> ExprBlob {
     let mut tp: ElTypes = el_types_clone(t);
     tp.opt_set_live(var, false);
-    let mut bs: Vec<ExprBlob> = vec_new::<ExprBlob>();
+    let mut bs: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     let mut k: usize = 0;
     while k < t.ov_var.len() {
         if str_eq(t.ov_var[k].as_str(), var) {
@@ -3657,8 +3652,8 @@ fn outer_rebind_frag(t: &ElTypes, var: &str, src: &str, rowty: &str, ix: &str) -
 // Option<T> = Option::Some(v.f);` on a match, `= Option::None;` without one.
 // `t` lists the fields (with the var live); `tp` reads them present.
 fn outer_bindings(t: &ElTypes, tp: &ElTypes, var: &str, some: &mut ExprBlob, none: &mut ExprBlob) {
-    let mut sb: Vec<ExprBlob> = vec_new::<ExprBlob>();
-    let mut nb: Vec<ExprBlob> = vec_new::<ExprBlob>();
+    let mut sb: Vec<ExprBlob> = Vec::<ExprBlob>::new();
+    let mut nb: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     let mut k: usize = 0;
     while k < t.ov_var.len() {
         if str_eq(t.ov_var[k].as_str(), var) {
@@ -4939,10 +4934,10 @@ fn str_has_byte(s: &str, b: u8) -> bool {
 // select the same group.
 fn group_fold_frag(keyt_f: ExprBlob, key_f: ExprBlob, key_ty: &str, cnt_seed: ExprBlob, row_seed: ExprBlob,
                    seeds_r: &Vec<ExprBlob>, cnt_bump: ExprBlob, folds_r: &Vec<ExprBlob>) -> ExprBlob {
-    let mut seeds: Vec<ExprBlob> = vec_new::<ExprBlob>();
+    let mut seeds: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     let mut si: usize = 0;
     while si < seeds_r.len() { seeds.push(seeds_r.get(si)); si = si + 1; }
-    let mut folds: Vec<ExprBlob> = vec_new::<ExprBlob>();
+    let mut folds: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     let mut fi: usize = 0;
     while fi < folds_r.len() { folds.push(folds_r.get(fi)); fi = fi + 1; }
     if !group_key_indexable(key_ty) {
@@ -5009,7 +5004,7 @@ fn cand_branch<'d>(ch: &DNest<'d>, jo: &JoinOrder<'d>, cix: i64, ty: &ElTypes<'d
                lim_f: ExprBlob, has_lim_use: bool, qvars: &Vec<&'d str>, nq: usize,
                out: &mut ExprBlob) -> bool {
     let cch: DNest = chain_reorder(ch, jo, cix);
-    let mut bps: Vec<ExprBlob> = vec_new::<ExprBlob>();
+    let mut bps: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     let mut nst: ExprBlob = quote_block! { };
     if !chain_nest_frag(&cch, ty, prm, h, has_sort, first, distinct, has_where,
                         where_body, where_w, key_body, proj_f, result_ty, lim_f, has_lim_use,
@@ -5084,7 +5079,7 @@ fn chain_nest_frag(ch: &DNest, ty: &ElTypes, prm: &MacroParams, h: &Writ,
     // distinct-limit push — then the `where` guard around it.
     let mut inner: ExprBlob = quote_block! { };
     if has_sort {
-        let mut coll: Vec<ExprBlob> = vec_new::<ExprBlob>();
+        let mut coll: Vec<ExprBlob> = Vec::<ExprBlob>::new();
         let mut pk: usize = 0;
         while pk < nb {
             let sx: String = nk_str("__ix", bslot[pk]);
@@ -5544,7 +5539,7 @@ fn emit_join_chain<'d>(ch: DNest<'d>, jp: JoinPlan<'d>, where_ref: WRef<SExpr>, 
     if jo.dynamic { order_census(fn_name, jo.ncand, jo.deferred); }
     else          { order_census(fn_name, 1i64, false); }
 
-    let mut top_bps: Vec<ExprBlob> = vec_new::<ExprBlob>();
+    let mut top_bps: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     let mut nest_all: ExprBlob = quote_block! { };
     let mut defer_f: ExprBlob = quote_block! { };
     if jo.dynamic {
@@ -5625,7 +5620,7 @@ fn emit_join_chain<'d>(ch: DNest<'d>, jp: JoinPlan<'d>, where_ref: WRef<SExpr>, 
     let mut sortout:  ExprBlob = quote_block! { };
     if has_sort {
         // Phase 1 collects matched bound-row index tuples + sort keys.
-        let mut ixd: Vec<ExprBlob> = vec_new::<ExprBlob>();
+        let mut ixd: Vec<ExprBlob> = Vec::<ExprBlob>::new();
         let mut dk: usize = 0;
         while dk < nb {
             let sx: String = nk_str("__ix", dk as i64);
@@ -5642,7 +5637,7 @@ fn emit_join_chain<'d>(ch: DNest<'d>, jp: JoinPlan<'d>, where_ref: WRef<SExpr>, 
         // Phase 2/3: order the index tuples, re-bind every bound source, project.
         let sortp: ExprBlob = sort_perm_frag(key_ty, mods.sort_desc, nb);
         if first {
-            let mut rb: Vec<ExprBlob> = vec_new::<ExprBlob>();
+            let mut rb: Vec<ExprBlob> = Vec::<ExprBlob>::new();
             let mut rk: usize = 0;
             while rk < nb {
                 let sx: String = nk_str("__ix", rk as i64);
@@ -5669,7 +5664,7 @@ fn emit_join_chain<'d>(ch: DNest<'d>, jp: JoinPlan<'d>, where_ref: WRef<SExpr>, 
                 }
             };
         } else {
-            let mut rb: Vec<ExprBlob> = vec_new::<ExprBlob>();
+            let mut rb: Vec<ExprBlob> = Vec::<ExprBlob>::new();
             let mut rk2: usize = 0;
             while rk2 < nb {
                 let sx: String = nk_str("__ix", rk2 as i64);
@@ -6061,7 +6056,7 @@ fn emit_aggregate(ch0: DNest, key_ref: WRef<SExpr>, aggs: RAggArr,
     rty.push_str(">, ElError>");
 
     // ⚠ The `// join strategy: …` trace line is GONE — see emit_join_chain.
-    let mut bps: Vec<ExprBlob> = vec_new::<ExprBlob>();
+    let mut bps: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     nest_builds(prm, &ch, &ns, &mut bps);
 
     // Accumulator columns: one Vec per aggregate, plus the group key, the row
@@ -6119,10 +6114,10 @@ fn emit_aggregate(ch0: DNest, key_ref: WRef<SExpr>, aggs: RAggArr,
         row_seed = quote_block! { __g_row.push(__i0 as i64); };
     }
 
-    let mut acols: Vec<ExprBlob> = vec_new::<ExprBlob>();
-    let mut seeds: Vec<ExprBlob> = vec_new::<ExprBlob>();
-    let mut folds: Vec<ExprBlob> = vec_new::<ExprBlob>();
-    let mut settles: Vec<ExprBlob> = vec_new::<ExprBlob>();
+    let mut acols: Vec<ExprBlob> = Vec::<ExprBlob>::new();
+    let mut seeds: Vec<ExprBlob> = Vec::<ExprBlob>::new();
+    let mut folds: Vec<ExprBlob> = Vec::<ExprBlob>::new();
+    let mut settles: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     let mut gd: usize = 0;
     while gd < acount {
         let a: RAgg = aggs.agg_at(gd as i64);
@@ -6740,7 +6735,7 @@ fn group_binds_frag(idx: ExprBlob, aggs: &RAggArr, acount: usize, act: &Vec<&str
                     key_ty: &str, rep: bool, has_cnt: bool, acc: &Vec<&str>,
                     base_var: &str, base_ty: &str, base_src: &str) -> ExprBlob {
     let keyt_f: ExprBlob = parse_col_ty(key_ty);
-    let mut binds: Vec<ExprBlob> = vec_new::<ExprBlob>();
+    let mut binds: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     let mut gi: usize = 0;
     while gi < acount {
         let a: RAgg = aggs.agg_at(gi as i64);
@@ -7392,10 +7387,10 @@ fn rel_body_group_frag<'d>(cl: &CClause<'d>, g: &CGroup<'d>, ch: &DNest, ri: usi
         row_decl = quote_block! { let mut __g_row: Vec<i64> = Vec::<i64>::new(); };
         row_seed = quote_block! { __g_row.push(__i0 as i64); };
     }
-    let mut acols: Vec<ExprBlob> = vec_new::<ExprBlob>();
-    let mut seeds: Vec<ExprBlob> = vec_new::<ExprBlob>();
-    let mut folds: Vec<ExprBlob> = vec_new::<ExprBlob>();
-    let mut settles: Vec<ExprBlob> = vec_new::<ExprBlob>();
+    let mut acols: Vec<ExprBlob> = Vec::<ExprBlob>::new();
+    let mut seeds: Vec<ExprBlob> = Vec::<ExprBlob>::new();
+    let mut folds: Vec<ExprBlob> = Vec::<ExprBlob>::new();
+    let mut settles: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     let mut gd: usize = 0;
     while gd < acount {
         let a: RAgg = aggs.agg_at(gd as i64);
@@ -7448,7 +7443,7 @@ fn rel_body_group_frag<'d>(cl: &CClause<'d>, g: &CGroup<'d>, ch: &DNest, ri: usi
     let body_inner: ExprBlob = inner;
     inner = nest_wrap(prm, ch, &ns, inner, no_lim, false);
     if full { let xsome: ExprBlob = fp.xsome; inner = quote_block! { #(xsome); #(inner) }; }
-    let mut bps: Vec<ExprBlob> = vec_new::<ExprBlob>();
+    let mut bps: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     let mut bpi: usize = 0;
     while bpi < ch.n as usize {
         arrange_node(prm, ch.src[bpi], ch.var[bpi], ns.strat[bpi]);
@@ -7604,7 +7599,7 @@ fn chain_body_frag(ch: &DNest, ri: usize, b: usize, prm: &MacroParams,
     }
     push_f = nest_wrap(prm, ch, &ns, push_f, no_lim, false);
     if full { let xs: ExprBlob = fp.xsome; push_f = quote_block! { #(xs); #(push_f) }; }
-    let mut bps: Vec<ExprBlob> = vec_new::<ExprBlob>();
+    let mut bps: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     let mut bpi: usize = 0;
     while bpi < ch.n as usize {
         arrange_node(prm, ch.src[bpi], ch.var[bpi], ns.strat[bpi]);
@@ -7815,7 +7810,7 @@ fn emit_rel_fn_oneshot(ri: usize, fn_name: &str,
     let rt5: ExprBlob = parse_col_ty(row_ty);
     let rt6: ExprBlob = parse_col_ty(row_ty);
     let nbod: usize = rel_nrules(prm, ri);
-    let mut runs: Vec<ExprBlob> = vec_new::<ExprBlob>();
+    let mut runs: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     let mut b: usize = 0;
     while b < nbod {
         let mut f: ExprBlob = quote_block! { };
@@ -7891,7 +7886,7 @@ fn variant_blocks<'d>(pl: &DScc<'d>, prm: &MacroParams<'d>, h: &Writ, out: &mut 
     let mut m: usize = 0;
     while m < pl.members.len() {
         let pm: &DSccMember = &pl.members.as_slice()[m];
-        let mut runs: Vec<ExprBlob> = vec_new::<ExprBlob>();
+        let mut runs: Vec<ExprBlob> = Vec::<ExprBlob>::new();
         let mut v: usize = 0;
         while v < pm.variants.len() {
             let run: &DRun = &pm.variants.as_slice()[v];
@@ -7900,7 +7895,7 @@ fn variant_blocks<'d>(pl: &DScc<'d>, prm: &MacroParams<'d>, h: &Writ, out: &mut 
             let mut q: usize = 0;
             while q < run.inv.len() { inv.push(run.inv.get(q)); q = q + 1; }
             nrun = nrun + 1i64;
-            let mut hx: Hoist = Hoist { on: hoist, base: 100i64 * nrun, inv: inv, builds: vec_new::<ExprBlob>() };
+            let mut hx: Hoist = Hoist { on: hoist, base: 100i64 * nrun, inv: inv, builds: Vec::<ExprBlob>::new() };
             let ok: bool = match &run.clause {
                 Option::Some(rc) => rel_clause_frag(pm.rel as usize, run.rule as usize, rc, &run.ovr, prm, &mut f, h, &mut hx),
                 Option::None => rel_body_frag(pm.rel as usize, run.rule as usize, &run.ovr, prm, &mut f, h, &mut hx),
@@ -7997,7 +7992,7 @@ fn emit_scc_fn<'d>(c: i64, fn_name: &str,
     // (the map mutators take `*mut self`), a distinct-KEY roster (the post-loop
     // argmin/argmax materialization of the total), the improvement deltas, and a
     // round counter (the runtime convergence guard — termination is sacred).
-    let mut state: Vec<ExprBlob> = vec_new::<ExprBlob>();
+    let mut state: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     let mut m1: usize = 0;
     while m1 < nm {
         let rn: &str = prm.rel_names[mem[m1]];
@@ -8061,12 +8056,12 @@ fn emit_scc_fn<'d>(c: i64, fn_name: &str,
     // a seed is a body with NO in-SCC source. CROSS-EPOCH: EVERY body runs, at
     // its canonical (total) source names — round 0 is a full naïve pass, see
     // (2) in this fn's header.
-    let mut seeds: Vec<ExprBlob> = vec_new::<ExprBlob>();
+    let mut seeds: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     let mut m2: usize = 0;
     while m2 < pl.members.len() {
         let pm: &DSccMember = &pl.members.as_slice()[m2];
         let sel: &Vec<i64> = &pm.seeds;
-        let mut runs: Vec<ExprBlob> = vec_new::<ExprBlob>();
+        let mut runs: Vec<ExprBlob> = Vec::<ExprBlob>::new();
         let mut b1: usize = 0;
         while b1 < sel.len() {
             let mut f: ExprBlob = quote_block! { };
@@ -8085,7 +8080,7 @@ fn emit_scc_fn<'d>(c: i64, fn_name: &str,
 
     // ── The fixpoint loop ──
     // PROMOTE: dl ← nd, nd ← fresh, total ∪= dl (rows already in the set).
-    let mut promote: Vec<ExprBlob> = vec_new::<ExprBlob>();
+    let mut promote: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     let mut m3: usize = 0;
     while m3 < nm {
         let rn3: &str = prm.rel_names[mem[m3]];
@@ -8213,7 +8208,7 @@ fn emit_scc_fn<'d>(c: i64, fn_name: &str,
     // forever — capped generously (never false-fires on a valid graph; the
     // execution ABORTS with a diagnostic rather than hanging — termination is
     // sacred, design §5).
-    let mut guard: Vec<ExprBlob> = vec_new::<ExprBlob>();
+    let mut guard: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     let mut mg: usize = 0;
     while mg < nm {
         if prm.rel_is_agg[mem[mg]] {
@@ -8238,7 +8233,7 @@ fn emit_scc_fn<'d>(c: i64, fn_name: &str,
     // BIND the round's slices. A plain member binds BOTH total + delta; an
     // AGGREGATE member's recursive body reads only the improvement DELTA (the
     // total is materialized post-loop), so bind the delta only.
-    let mut binds: Vec<ExprBlob> = vec_new::<ExprBlob>();
+    let mut binds: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     let mut m5: usize = 0;
     while m5 < nm {
         let rn5: &str = prm.rel_names[mem[m5]];
@@ -8259,14 +8254,14 @@ fn emit_scc_fn<'d>(c: i64, fn_name: &str,
         m5 = m5 + 1;
     }
     // VARIANTS: every recursive body × its in-SCC occurrences.
-    let mut variants: Vec<ExprBlob> = vec_new::<ExprBlob>();
-    let mut hoisted: Vec<ExprBlob> = vec_new::<ExprBlob>();
+    let mut variants: Vec<ExprBlob> = Vec::<ExprBlob>::new();
+    let mut hoisted: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     if !variant_blocks(pl, prm, h, &mut variants, !env_on("LOGOS_DEEM_NO_HOIST"), &mut hoisted) { return false; }
     // ── Materialize each AGGREGATE member's total = argmin/argmax per key ──
     // The fixpoint left the best value per key in the map; walk the distinct-key
     // roster and emit one `(key, best)` row into the caller's total Vec (the
     // entry/later strata scan its `as_slice()`, unchanged contract).
-    let mut matz: Vec<ExprBlob> = vec_new::<ExprBlob>();
+    let mut matz: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     let mut mt: usize = 0;
     while mt < nm {
         if prm.rel_is_agg[mem[mt]] {

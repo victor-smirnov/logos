@@ -1,0 +1,1 @@
+float_key: the key `key: f64` orders the tree, and a float has no total order

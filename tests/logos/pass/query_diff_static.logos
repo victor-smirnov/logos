@@ -96,7 +96,7 @@ impl Rng {
 
 // raw data: flat row-major, stride 3
 fn gen_rows(rng: &mut Rng, n: usize, vrange: i64) -> Vec<i64> {
-    let mut v: Vec<i64> = vec_new::<i64>();
+    let mut v: Vec<i64> = Vec::<i64>::new();
     let mut i: usize = 0;
     while i < n * 3 { v.push(rng.upto(vrange)); i = i + 1; }
     return v;
@@ -237,24 +237,24 @@ fn pair_ms_eq(ak: &mut Vec<&str>, an: &mut Vec<i64>, bk: &mut Vec<&str>, bn: &mu
 
 // static-side plain-struct slices from raw
 fn slabA(raw: &Vec<i64>) -> Vec<SA> {
-    let mut v: Vec<SA> = vec_new::<SA>(); let n: usize = nrows_of(raw); let mut i: usize = 0;
+    let mut v: Vec<SA> = Vec::<SA>::new(); let n: usize = nrows_of(raw); let mut i: usize = 0;
     while i < n { v.push(SA { a0: rg(raw, i, 0), a1: rg(raw, i, 1), a2: rg(raw, i, 2) }); i = i + 1; }
     return v;
 }
 fn slabB(raw: &Vec<i64>) -> Vec<SB> {
-    let mut v: Vec<SB> = vec_new::<SB>(); let n: usize = nrows_of(raw); let mut i: usize = 0;
+    let mut v: Vec<SB> = Vec::<SB>::new(); let n: usize = nrows_of(raw); let mut i: usize = 0;
     while i < n { v.push(SB { b0: rg(raw, i, 0), b1: rg(raw, i, 1), b2: rg(raw, i, 2) }); i = i + 1; }
     return v;
 }
 
 // static-side str slabs from pool indices
 fn slabS(idx: &Vec<i64>, nv: &Vec<i64>) -> Vec<SS> {
-    let mut v: Vec<SS> = vec_new::<SS>(); let mut i: usize = 0;
+    let mut v: Vec<SS> = Vec::<SS>::new(); let mut i: usize = 0;
     while i < idx.len() { v.push(SS { s: pool(idx.get(i)), n: nv.get(i) }); i = i + 1; }
     return v;
 }
 fn slabT(idx: &Vec<i64>, nv: &Vec<i64>) -> Vec<ST> {
-    let mut v: Vec<ST> = vec_new::<ST>(); let mut i: usize = 0;
+    let mut v: Vec<ST> = Vec::<ST>::new(); let mut i: usize = 0;
     while i < idx.len() { v.push(ST { t: pool(idx.get(i)), m: nv.get(i) }); i = i + 1; }
     return v;
 }
@@ -271,10 +271,10 @@ fn main() -> i32 {
         let span: i64 = rng.range(2i64, POOLN() + 1i64);   // pool[0..span)
         let ns: usize = rng.upto(MAXROWS) as usize;
         let nt: usize = rng.upto(MAXROWS) as usize;
-        let mut si: Vec<i64> = vec_new::<i64>(); let mut sn: Vec<i64> = vec_new::<i64>();
+        let mut si: Vec<i64> = Vec::<i64>::new(); let mut sn: Vec<i64> = Vec::<i64>::new();
         let mut r0: usize = 0;
         while r0 < ns { si.push(rng.upto(span)); sn.push(rng.range(0i64, 5i64)); r0 = r0 + 1; }
-        let mut ti: Vec<i64> = vec_new::<i64>(); let mut tn: Vec<i64> = vec_new::<i64>();
+        let mut ti: Vec<i64> = Vec::<i64>::new(); let mut tn: Vec<i64> = Vec::<i64>::new();
         let mut r1: usize = 0;
         while r1 < nt { ti.push(rng.upto(span)); tn.push(rng.range(0i64, 5i64)); r1 = r1 + 1; }
         let sls: Vec<SS> = slabS(&si, &sn);
@@ -284,14 +284,14 @@ fn main() -> i32 {
             // FOLD `emit_binop`: ordered compare on a str column vs a str PARAM.
             let q: &str = pool(rng.upto(span));
             let mut stat: Vec<i64> = ss_lt(sls.as_slice(), q).unwrap();
-            let mut want: Vec<i64> = vec_new::<i64>();
+            let mut want: Vec<i64> = Vec::<i64>::new();
             let mut r: usize = 0;
             while r < ns { if b_lt(pool(si.get(r)), q) { want.push(sn.get(r)); } r = r + 1; }
             if !eq2(&mut stat, &mut want) { return 46i32; }
         } else if sshape == 1i64 {
             // FOLD `key_norm_body` + the hash probe: equi-JOIN on a str key.
             let mut stat: Vec<i64> = ss_join(sls.as_slice(), slt.as_slice()).unwrap();
-            let mut want: Vec<i64> = vec_new::<i64>();
+            let mut want: Vec<i64> = Vec::<i64>::new();
             let mut ra: usize = 0;
             while ra < ns {
                 let mut rb: usize = 0;
@@ -305,13 +305,13 @@ fn main() -> i32 {
         } else if sshape == 2i64 {
             // FOLD the group-key hash: `group by` a str key.
             let g: Vec<(&str, i64)> = ss_grp(sls.as_slice()).unwrap();
-            let mut gk: Vec<&str> = vec_new::<&str>(); let mut gc: Vec<i64> = vec_new::<i64>();
+            let mut gk: Vec<&str> = Vec::<&str>::new(); let mut gc: Vec<i64> = Vec::<i64>::new();
             let mut i: usize = 0;
             while i < g.len() { gk.push(g.get(i).0); gc.push(g.get(i).1); i = i + 1; }
-            let mut keys: Vec<&str> = vec_new::<&str>();
+            let mut keys: Vec<&str> = Vec::<&str>::new();
             let mut r: usize = 0;
             while r < ns { let k: &str = pool(si.get(r)); if !contains_str(&keys, k) { keys.push(k); } r = r + 1; }
-            let mut wk: Vec<&str> = vec_new::<&str>(); let mut wc: Vec<i64> = vec_new::<i64>();
+            let mut wk: Vec<&str> = Vec::<&str>::new(); let mut wc: Vec<i64> = Vec::<i64>::new();
             let mut ki: usize = 0;
             while ki < keys.len() {
                 let k: &str = keys.get(ki); let mut cnt: i64 = 0i64; let mut r2: usize = 0;
@@ -324,7 +324,7 @@ fn main() -> i32 {
             // ORDER-SENSITIVE — the engine's sequence is compared position by
             // position against a byte-lexicographic sort written here.
             let got: Vec<&str> = ss_ord(sls.as_slice()).unwrap();
-            let mut want: Vec<&str> = vec_new::<&str>();
+            let mut want: Vec<&str> = Vec::<&str>::new();
             let mut r: usize = 0;
             while r < ns { want.push(pool(si.get(r))); r = r + 1; }
             strv_sort(&mut want);
@@ -346,8 +346,8 @@ fn main() -> i32 {
         let sla: Vec<SA> = slabA(&av);
         let slb: Vec<SB> = slabB(&bv);
 
-        let mut stat: Vec<i64> = vec_new::<i64>();
-        let mut naive: Vec<i64> = vec_new::<i64>();
+        let mut stat: Vec<i64> = Vec::<i64>::new();
+        let mut naive: Vec<i64> = Vec::<i64>::new();
 
         if shape == 0i64 {
             stat = sf(sla.as_slice(), thr).unwrap();
@@ -372,7 +372,7 @@ fn main() -> i32 {
             }
         } else if shape == 3i64 {
             stat = sg(sla.as_slice()).unwrap();
-            let mut keys: Vec<i64> = vec_new::<i64>(); let mut r: usize = 0;
+            let mut keys: Vec<i64> = Vec::<i64>::new(); let mut r: usize = 0;
             while r < na { let k: i64 = rg(&av, r, 0); if !contains(&keys, k) { keys.push(k); } r = r + 1; }
             let mut ki: usize = 0;
             while ki < keys.len() {
@@ -382,7 +382,7 @@ fn main() -> i32 {
             }
         } else if shape == 4i64 {
             stat = sm(sla.as_slice()).unwrap();
-            let mut keys: Vec<i64> = vec_new::<i64>(); let mut r: usize = 0;
+            let mut keys: Vec<i64> = Vec::<i64>::new(); let mut r: usize = 0;
             while r < na { let k: i64 = rg(&av, r, 0); if !contains(&keys, k) { keys.push(k); } r = r + 1; }
             let mut ki: usize = 0;
             while ki < keys.len() {

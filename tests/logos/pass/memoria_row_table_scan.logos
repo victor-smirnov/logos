@@ -161,7 +161,7 @@ fn through_deem(t: &ClusteredTable<i64, OrdersH>) -> i32 {
 
 fn clustered(st: &mut Arc<MemoryStore>) -> i32 {
     let s: Rc<dyn Snapshot> = store_fork_rc(st);
-    let mut t: ClusteredTable<i64, OrdersH> = match clustered_new::<i64, OrdersH>(create_ctr::<typeof(Orders)>(&s, 1u64), &order_meta()) {
+    let mut t: ClusteredTable<i64, OrdersH> = match clustered_new::<i64, OrdersH>(create_ctr::<typeof(Orders)>(&s, 1u64).unwrap(), &order_meta()) {
         Result::Ok(t) => t,
         Result::Err(_) => { return 10i32; }
     };
@@ -218,7 +218,7 @@ fn heap_walk(rs: TableRows<u64, PeopleH>, from: u64) -> bool {
 
 fn heap(st: &mut Arc<MemoryStore>) -> i32 {
     let s: Rc<dyn Snapshot> = store_fork_rc(st);
-    let mut h: HeapTable<PeopleH> = match heap_new::<PeopleH>(create_ctr::<typeof(People)>(&s, 2u64), &heap_meta()) {
+    let mut h: HeapTable<PeopleH> = match heap_new::<PeopleH>(create_ctr::<typeof(People)>(&s, 2u64).unwrap(), &heap_meta()) {
         Result::Ok(t) => t,
         Result::Err(_) => { return 30i32; }
     };
@@ -232,7 +232,7 @@ fn heap(st: &mut Arc<MemoryStore>) -> i32 {
         i = i + 1i64;
     }
     let mut o: u64 = 7u64;
-    while o <= 2000u64 { if !h.remove(o) { return 34i32; } o = o + 7u64; }
+    while o <= 2000u64 { if !h.remove(o).unwrap() { return 34i32; } o = o + 7u64; }
     if h.len() != 2000u64 - 285u64 { return 35i32; }
     if !heap_walk(h.rows(), 1u64) { return 36i32; }
     if !heap_walk(h.rows_ge(1400u64), 1400u64) { return 37i32; }   // 1400 = 7 * 200, removed

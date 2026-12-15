@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <format>
 #include <set>
+#include <deque>
 #include <string>
 #include <utility>
 #include <unordered_map>
@@ -48,12 +49,16 @@ public:
         // restores eager mode for bisecting / regression isolation.
         if (const char* e = std::getenv("LOGOS_LAZY_METHODS"); e && e[0] == '0')
             lazy_methods_ = false;
+        if (const char* e = std::getenv("LOGOS_LAZY_ENUM_METHODS"); e && e[0] == '0')
+            lazy_enum_methods_ = false;
         if (const char* e = std::getenv("LOGOS_MONO_STATS"); e && e[0] != '0' && e[0] != '\0')
             stats_enabled_ = true;
     }
     // Opt-in: restrict non-generic free fn processing to those reachable
     // from the given names. Empty → eager (all non-generic fns processed).
     void set_entry_points(StrSet ep) { entry_points_ = std::move(ep); }
+    void set_program_roots(bool on) { program_roots_ = on; }
+    bool pruning_() const { return program_roots_ || !entry_points_.empty(); }
     // M6.2: when set, run() seeds out_ with the previous iter's mono
     // output (preserving cloned generic instances + passed-through
     // non-generics) and seeds done_/struct_done_/enum_done_ from it so
@@ -63,7 +68,7 @@ public:
     // M3 step 3: non-owning pointer to the stdlib template catalog decoded
     // from .writ0 v3 trailers (see mono.hpp). Stored only for now; future
     // M3 steps use it to skip in_-walks for stdlib content.
-    void set_stdlib_exports(const StdlibExports* e) { stdlib_exports_ = e; }
+    void set_stdlib_exports(const LazyStdlibExports* e) { stdlib_exports_ = e; }
 
     lir::LProgram run(lir::LProgram&& in, int max_depth);
 
@@ -112,7 +117,7 @@ private:
     // M3 step 3: non-owning pointer to the stdlib template catalog merged
     // from .writ0 v3 trailers. Caller (main.cpp) keeps the value alive
     // for the duration of run(). Null = no exports available.
-    const StdlibExports* stdlib_exports_ = nullptr;
+    const LazyStdlibExports* stdlib_exports_ = nullptr;
     // Mirror of in_'s L-IR. Stage 3g.1: in_.mirror_table is the canonical
     // home — pre-populated by sema's LirBuilder for LExprs and topped up
     // by lir_mirror_emit_into() in run() for stmts/blocks/patterns.
@@ -120,18 +125,6 @@ private:
     int            depth_ = 0;
     PackMap        cur_packs_;
 
-    // Module system: module-qualify a package for synthesised symbols. Returns
-    // `<module_id>.<pkg>` when pkg belongs to a non-global module, else pkg
-    // unchanged — mirroring function_symbol_name's definition-side mangle so a
-    // method-call symbol synthesised from a type's package matches the emitted
-    // definition. Reads the package→module map handed over by sema.
-    std::string mq(const std::string& pkg) const {
-        if (pkg.empty()) return pkg;
-        std::string_view mid = in_.pkg_module_ids.get_str(pkg);
-        if (!mid.empty())
-            return std::string(mid) + "." + pkg;
-        return pkg;
-    }
 
     // Archive-membership gate for a mono-synthesised symbol. binary_symbols
     // carries the archives' LINK names (nm output): method-shaped symbols are
@@ -152,19 +145,18 @@ private:
     }
     std::unordered_set<uint64_t> factory_demand_hashes_;  // demand dedup (raw CFG hashes)
 
+    // ADR 0044 D2/D5: an `#[inline]` fn the archive defines is still cloned with its body (mlir_gen emits it
+    // available_externally), never reduced to a signature stub.
+    static bool inline_hinted(lir_view::FunctionView fn) {
+        namespace dk = lir_schema::decl_keys;
+        return (fn.fn_hints() & (dk::HintInline | dk::HintAlways)) != 0;
+    }
     bool binary_has_link(const std::string& name, std::string_view pkg) const {
         if (in_.binary_symbols.empty()) return false;
         if (in_.binary_symbols.has(name)) return true;
         if (pkg.empty()) return false;
-        std::string_view mid = in_.pkg_module_ids.get_str(pkg);
-        if (mid.empty()) return false;
-        if (name.size() <= pkg.size() || name.compare(0, pkg.size(), pkg) != 0 ||
-            name[pkg.size()] != '.')
-            return false;
-        std::string q;
-        q.reserve(mid.size() + 2 + name.size());
-        q.append(mid); q.append(".."); q.append(name);
-        return in_.binary_symbols.has(q);
+        std::string q = sym::link_symbol_of(name, pkg, in_.pkg_module_ids);
+        return q != name && in_.binary_symbols.has(q);
     }
 
 protected:
@@ -648,6 +640,8 @@ private:
     // (concrete-cname, method-name) here; the L1.1 fixpoint resolves them
     // after each instantiate_struct_templates pass.
     std::vector<std::pair<std::string, std::string>> deferred_method_enqueues_;
+    size_t deferred_split_tried_ = 0;           // leading entries already split-tried
+    size_t deferred_split_registry_size_ = 0;   // concrete_struct_types_ size at that try
 
     // Pinned method roots: "ConcreteStruct__method" set populated by
     // L1.2 (trait dispatch entries) and L1.3 (is_root_pin annotations).
@@ -668,6 +662,7 @@ private:
     // `__metacall_thunk_*` names) so it stops cloning the whole user program
     // (test fns + their iterator monomorphizations) it never executes.
     StrSet entry_points_;
+    bool program_roots_ = false;
 
     // Deferred-emission poison guard. A generic call whose substituted type
     // args still contain Error (an unresolved name — typically a type a
@@ -719,13 +714,24 @@ private:
     };
     InFnIndex in_fn_index_;
     const InFnIndex& in_fn_index_now_();
-    std::vector<std::string> free_fn_queue_;
+    std::deque<std::string> free_fn_queue_;   // FIFO: output order = discovery order from source-ordered roots
     StrSet free_fn_queued_;
     void enqueue_free_fn(const std::string& name);
+    // Prune mode: an enum instance's methods are emitted when a name demands
+    // them (ADR 0045 D3). A demand that precedes its instance waits in
+    // unresolved_demands_. LOGOS_LAZY_ENUM_METHODS=0 restores eager emission.
+    struct LazyEnumFn { lir_view::FunctionView fn; SubstMap subst; PackMap packs; int depth; };
+    std::unordered_map<std::string, LazyEnumFn> lazy_enum_fns_;
+    StrSet unresolved_demands_;
+    bool lazy_enum_methods_ = true;
+    void materialize_enum_fn_(const std::string& name);
+    // A stdlib fn mlir_gen calls on its own (writ_runtime_fns.hpp), by package and declared name.
+    void enqueue_pkg_fn_(std::string_view pkg, std::string_view base);
     void drain_free_fn_queue();
 
     // ── Type substitution (large — defined in mono_subst.cpp) ────────────
     TypeRef subst_type(TypeRef tv, const SubstMap& s) noexcept;
+    int reveal_depth_ = 0;   // ADR 0041: an opaque whose hidden type is another opaque
     TypeRef erase_regions_(TypeRef t);
 
     // Phase 5.B step 3: when a TypeRef points into a foreign arena (cross-
@@ -960,6 +966,7 @@ private:
 
     // FQN-checked stdlib `logos.mem.boxed.Box<T>` (not a user struct named Box).
     static bool is_stdlib_box(TypeRef t) { return type_is_lang_item(t, "owned_box"); }
+    TypeRef box_obj_borrow_(TypeRef ref_to_box_obj, bool mut_);
 
     // ── Mangling (static — inline) ────────────────────────────────────────
 public:
@@ -1168,6 +1175,13 @@ private:
                                    const std::vector<TypeRef>* trait_args = nullptr,
                                    const std::vector<TypeRef>* method_args = nullptr,
                                    const std::vector<TypeRef>* param_arg_types = nullptr);
+    // The selection itself; trait_item_symbol_ also makes the selected fn
+    // reachable (ADR 0045 D3: a vtable slot, a destructor, a resolved call).
+    std::string select_trait_item_(std::string_view trait, TypeRef self, std::string_view method,
+                                   int64_t arity, const std::vector<TypeRef>* arg_types,
+                                   const std::vector<TypeRef>* trait_args,
+                                   const std::vector<TypeRef>* method_args,
+                                   const std::vector<TypeRef>* param_arg_types);
     std::string shape_trait_item_symbol_(std::string_view trait, TypeRef self, std::string_view method,
                                          int64_t arity, const std::vector<TypeRef>* trait_args,
                                          const std::vector<TypeRef>* method_args,

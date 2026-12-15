@@ -56,3 +56,9 @@ move_drop_errors(X, P) :- move_out_of_drop(X, P).
 .decl partial_reinit_errors(x: Path, p: Point)
 .output partial_reinit_errors
 partial_reinit_errors(X, P) :- partial_reinit(X, P).
+
+// A borrow of the body's own storage (a local, no deref on the way). It dies
+// before any region of the caller ends, so a universal region holding it is
+// E0597 even where the storage's end is never reached (`loop {}`, a panic).
+.decl local_storage_loan(l: Loan)
+.input local_storage_loan

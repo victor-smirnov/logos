@@ -58,7 +58,7 @@ fn uval(j: i64) -> i64 {
 
 fn unique(st: &mut Arc<MemoryStore>) -> i32 {
     let s: Rc<dyn Snapshot> = store_fork_rc(st);
-    let mut u: UniqueIndex<i64, u64, UQtyH> = unique_index::<i64, u64, UQtyH>(create_ctr::<typeof(UQty)>(&s, 1u64), 2i64);
+    let mut u: UniqueIndex<i64, u64, UQtyH> = unique_index::<i64, u64, UQtyH>(create_ctr::<typeof(UQty)>(&s, 1u64).unwrap(), 2i64);
     let mut i: i64 = 0i64;
     while i < 1500i64 {
         let j: i64 = (i * 733i64) % 1500i64;
@@ -78,12 +78,12 @@ fn unique(st: &mut Arc<MemoryStore>) -> i32 {
     if refused(u.add(uval(500i64), 600u64)) { return 16i32; }
     if u.len() != 1500u64 || u.lookup(uval(500i64)) != Option::Some(600u64) { return 17i32; }
     // removed, then given to another row
-    if !u.remove(uval(500i64), 600u64) || u.remove(uval(500i64), 600u64) { return 18i32; }
+    if !u.remove(uval(500i64), 600u64).unwrap() || u.remove(uval(500i64), 600u64).unwrap() { return 18i32; }
     if u.lookup(uval(500i64)).is_some() { return 19i32; }
     if refused(u.add(uval(500i64), 77u64)) || u.lookup(uval(500i64)) != Option::Some(77u64) { return 20i32; }
 
     // a str column: a prefix of a present value is not found
-    let mut n: UniqueIndex<String, i64, UNameH> = unique_index::<String, i64, UNameH>(create_ctr::<typeof(UName)>(&s, 2u64), 1i64);
+    let mut n: UniqueIndex<String, i64, UNameH> = unique_index::<String, i64, UNameH>(create_ctr::<typeof(UName)>(&s, 2u64).unwrap(), 1i64);
     if refused(n.add(String::from_str("abc"), -4i64)) || refused(n.add(String::from_str("abd"), 5i64)) { return 21i32; }
     if n.lookup(String::from_str("ab")).is_some() { return 22i32; }
     if n.lookup(String::from_str("abc")) != Option::Some(-4i64) || n.lookup(String::from_str("abd")) != Option::Some(5i64) { return 23i32; }
@@ -97,10 +97,10 @@ fn mval(k: u64) -> i64 { return if k % 3u64 == 0u64 { 7i64 } else { ((k % 400u64
 
 fn multi(st: &mut Arc<MemoryStore>) -> i32 {
     let s: Rc<dyn Snapshot> = store_fork_rc(st);
-    let mut m: MultiIndex<i64, u64, MQtyH> = multi_index::<i64, u64, MQtyH>(create_ctr::<typeof(MQty)>(&s, 3u64), 3i64);
+    let mut m: MultiIndex<i64, u64, MQtyH> = multi_index::<i64, u64, MQtyH>(create_ctr::<typeof(MQty)>(&s, 3u64).unwrap(), 3i64);
     let mut k: u64 = 0u64;
-    while k < 9000u64 { m.add(mval(k), k); k = k + 1u64; }
-    m.add(mval(5u64), 5u64);   // a repeat: no-op
+    while k < 9000u64 { m.add(mval(k), k).unwrap(); k = k + 1u64; }
+    m.add(mval(5u64), 5u64).unwrap();   // a repeat: no-op
     // every value's identities, in the order added
     let mut v: i64 = -200i64;
     while v < 200i64 {
@@ -117,7 +117,7 @@ fn multi(st: &mut Arc<MemoryStore>) -> i32 {
     if m.count(7i64) != m.lookup(7i64).len() as u64 || m.count(7i64) <= 3000u64 { return 32i32; }
     if m.lookup(5000i64).len() != 0 { return 33i32; }
     // removal from the middle; the value goes with its last identity
-    if !m.remove(7i64, 4500u64) || m.remove(7i64, 4500u64) { return 34i32; }
+    if !m.remove(7i64, 4500u64).unwrap() || m.remove(7i64, 4500u64).unwrap() { return 34i32; }
     let after: Vec<u64> = m.lookup(7i64);
     let mut t: usize = 0;
     while t < after.len() { if after.get(t) == 4500u64 { return 35i32; } t = t + 1; }
@@ -125,19 +125,19 @@ fn multi(st: &mut Arc<MemoryStore>) -> i32 {
     let lone: i64 = mval(1u64);   // held by identities k % 400 == 1, k % 3 != 0
     let ids: Vec<u64> = m.lookup(lone);
     t = 0;
-    while t < ids.len() { if !m.remove(lone, ids.get(t)) { return 36i32; } t = t + 1; }
+    while t < ids.len() { if !m.remove(lone, ids.get(t)).unwrap() { return 36i32; } t = t + 1; }
     if m.count(lone) != 0u64 || m.values() != vals - 1u64 { return 37i32; }
 
     // a str column; a fork's changes leave the parent alone
-    let mut nm: MultiIndex<String, i64, MNameH> = multi_index::<String, i64, MNameH>(create_ctr::<typeof(MName)>(&s, 4u64), 1i64);
-    nm.add(String::from_str("x"), 1i64); nm.add(String::from_str("x"), -2i64); nm.add(String::from_str("xy"), 3i64);
-    s.commit();
+    let mut nm: MultiIndex<String, i64, MNameH> = multi_index::<String, i64, MNameH>(create_ctr::<typeof(MName)>(&s, 4u64).unwrap(), 1i64);
+    nm.add(String::from_str("x"), 1i64).unwrap(); nm.add(String::from_str("x"), -2i64).unwrap(); nm.add(String::from_str("xy"), 3i64).unwrap();
+    s.commit().unwrap();
     let v1: u64 = s.snapshot_id();
     {
         let f: Rc<dyn Snapshot> = need(store_fork_from(st, v1));
-        let mut fm: MultiIndex<String, i64, MNameH> = multi_index::<String, i64, MNameH>(open_ctr::<typeof(MName)>(&f, 4u64), 1i64);
-        fm.add(String::from_str("x"), 9i64);
-        if !fm.remove(String::from_str("xy"), 3i64) { return 38i32; }
+        let mut fm: MultiIndex<String, i64, MNameH> = multi_index::<String, i64, MNameH>(open_ctr::<typeof(MName)>(&f, 4u64).unwrap(), 1i64);
+        fm.add(String::from_str("x"), 9i64).unwrap();
+        if !fm.remove(String::from_str("xy"), 3i64).unwrap() { return 38i32; }
         if fm.count(String::from_str("x")) != 3u64 || fm.values() != 1u64 { return 39i32; }
     }
     let xs: Vec<i64> = nm.lookup(String::from_str("x"));

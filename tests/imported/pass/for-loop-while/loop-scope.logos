@@ -9,7 +9,7 @@ use logos.lang.str;
 use logos.mem.collections.vec;
 
 fn main() -> i32 {
-    let mut x: Vec<i64> = vec_new::<i64>();
+    let mut x: Vec<i64> = Vec::<i64>::new();
     x.push(10i64);
     x.push(20i64);
     x.push(30i64);

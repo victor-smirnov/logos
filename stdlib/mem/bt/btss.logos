@@ -69,7 +69,7 @@ pub unsafe fn btss_split_col(a: *mut PkdAlloc, ra: *mut PkdAlloc, slot: u32, at:
     if rb.vle_dim_count() > 0u32 {
         let moving: u64 = lb.payload_used(0u32, 0u32)
                         - lb.row_offset(0u32, 0u32, at as u64);
-        let mut pay: Vec<u64> = vec_new::<u64>();
+        let mut pay: Vec<u64> = Vec::<u64>::new();
         pay.push(moving);
         match rb.reserve_geom(n - (at as u64), &pay) {
             Result::Ok(_u) => {}
@@ -107,6 +107,71 @@ pub unsafe fn btss_count(a: *mut PkdAlloc) -> u32 {
     return pdtbuf_adopt((*a).get::<u8>(0u32)).size() as u32;
 }
 
+/// A NEW key at `pos` of an all-FSE (u64 key, u64 value) leaf, without the
+/// algebra kernel: grow both columns to n+1 rows (the EXACT geometry the
+/// kernel's insert ends at, so the tree's shape is the same), open the gap,
+/// write the row. Neither column carries an index (MAX is index-free, the
+/// value column unordered), so there is nothing else to maintain. False iff
+/// the grown geometry does not fit the node; the leaf is then as it was, and
+/// the caller takes the general path, which splits.
+pub unsafe fn btss_fse2_insert_at(a: *mut PkdAlloc, pos: u32, key: u64, val: u64) -> bool {
+    let mut kb: PdtBuf = pdtbuf_adopt((*a).get::<u8>(0u32));
+    let n: u64 = kb.size();
+    let grew: bool = kb.capacity() <= n;
+    if grew {
+        match kb.reserve(n + 1u64) { Result::Ok(_x) => {} Result::Err(_e) => { return false; } }
+    }
+    // Re-adopt after the key column's growth: the node allocator may have
+    // moved the value column's slot.
+    let mut vb: PdtBuf = pdtbuf_adopt((*a).get::<u8>(1u32));
+    if vb.capacity() <= n {
+        match vb.reserve(n + 1u64) {
+            Result::Ok(_x) => {}
+            Result::Err(_e) => {
+                if grew {
+                    let mut kr: PdtBuf = pdtbuf_adopt((*a).get::<u8>(0u32));
+                    let _ = kr.reserve(n);   // a shrink always fits
+                }
+                return false;
+            }
+        }
+    }
+    let mut kb2: PdtBuf = pdtbuf_adopt((*a).get::<u8>(0u32));
+    kb2.set_size(n + 1u64);
+    vb.set_size(n + 1u64);
+    let kp: *mut u64 = pdt_u64_col0((*a).get::<u8>(0u32));
+    let vp: *mut u64 = pdt_u64_col0((*a).get::<u8>(1u32));
+    let tail: usize = ((n - (pos as u64)) as usize) * 8;
+    if tail > 0 {
+        move_bytes(kp.add((pos + 1u32) as usize) as *mut u8, kp.add(pos as usize) as *const u8, tail);
+        move_bytes(vp.add((pos + 1u32) as usize) as *mut u8, vp.add(pos as usize) as *const u8, tail);
+    }
+    *kp.add(pos as usize) = key;
+    *vp.add(pos as usize) = val;
+    return true;
+}
+
+/// A NEW key at `pos` of a key-only all-FSE leaf (a set: the map at value
+/// `()`, which has no value column): `btss_fse2_insert_at` over one column.
+/// False iff the grown key column does not fit the node; the leaf is then as
+/// it was.
+pub unsafe fn btss_fse1_insert_at(a: *mut PkdAlloc, pos: u32, key: u64) -> bool {
+    let mut kb: PdtBuf = pdtbuf_adopt((*a).get::<u8>(0u32));
+    let n: u64 = kb.size();
+    if kb.capacity() <= n {
+        match kb.reserve(n + 1u64) { Result::Ok(_x) => {} Result::Err(_e) => { return false; } }
+    }
+    let mut kb2: PdtBuf = pdtbuf_adopt((*a).get::<u8>(0u32));
+    kb2.set_size(n + 1u64);
+    let kp: *mut u64 = pdt_u64_col0((*a).get::<u8>(0u32));
+    let tail: usize = ((n - (pos as u64)) as usize) * 8;
+    if tail > 0 {
+        move_bytes(kp.add((pos + 1u32) as usize) as *mut u8, kp.add(pos as usize) as *const u8, tail);
+    }
+    *kp.add(pos as usize) = key;
+    return true;
+}
+
 // btss_upsert_at / btss_upsert_vals_at died into the node stream-CRUD
 // algebra (ADR 0023 S4): the factory now emits per-schema fused kernels
 // (logos.lcm.canon.alg_kernel) and generated try_insert calls them; the
@@ -116,18 +181,24 @@ pub unsafe fn btss_count(a: *mut PkdAlloc) -> u32 {
 /// byte weight (key cell or key bytes + value payload) crosses half the
 /// total. Pure geometry — sign-free.
 pub unsafe fn btss_split_index_volume(a: *mut PkdAlloc) -> u32 {
+    return btss_split_index_volume_cols(a, true);
+}
+
+/// `btss_split_index_volume` over the key column alone when `vals` is false:
+/// a set's leaf (the map at value `()`) has no value column to weigh.
+pub unsafe fn btss_split_index_volume_cols(a: *mut PkdAlloc, vals: bool) -> u32 {
     let n: u32 = btss_count(a);
     if n <= 1u32 {
         return n;
     }
-    let total: u32 = btss_key_weight(a, n) + btss_val_weight(a, n);
+    let total: u32 = btss_key_weight(a, n) + if vals { btss_val_weight(a, n) } else { 0u32 };
     let half: u32 = total / 2u32;
     let mut lo: u32 = 1u32;
     let mut hi: u32 = n - 1u32;
     let mut at: u32 = 1u32;
     while lo <= hi {
         let mid: u32 = lo + (hi - lo) / 2u32;
-        let cv: u32 = btss_key_weight(a, mid) + btss_val_weight(a, mid);
+        let cv: u32 = btss_key_weight(a, mid) + if vals { btss_val_weight(a, mid) } else { 0u32 };
         if cv <= half {
             at = mid;
             lo = mid + 1u32;
@@ -198,30 +269,32 @@ pub unsafe fn btss_lower_bound_bytes(a: *mut PkdAlloc, key: &[u8]) -> u32 {
 /// the key type's verdict — a blind u64 compare would invert negative i64
 /// keys, so the signed twin below exists and nothing here guesses.
 pub unsafe fn btss_lower_bound_u64(a: *mut PkdAlloc, key: u64) -> u32 {
-    let kb: PdtBuf = pdtbuf_adopt((*a).get::<u8>(0u32));
-    let n: u32 = kb.size() as u32;
-    let mut i: u32 = 0u32;
-    while i < n {
-        if kb.get(0u32, i as u64) >= key {
-            return i;
-        }
-        i = i + 1u32;
+    let col: *mut u8 = (*a).get::<u8>(0u32);
+    let n: u32 = pdt_rows(col);
+    if n == 0u32 { return 0u32; }
+    let ks: *const u64 = pdt_u64_col0(col);
+    let mut lo: u32 = 0u32;
+    let mut hi: u32 = n;
+    while lo < hi {
+        let mid: u32 = lo + (hi - lo) / 2u32;
+        if *ks.add(mid as usize) < key { lo = mid + 1u32; } else { hi = mid; }
     }
-    return n;
+    return lo;
 }
 
 /// lower_bound over the key column, SIGNED domain (cells reinterpreted i64).
 pub unsafe fn btss_lower_bound_i64(a: *mut PkdAlloc, key: i64) -> u32 {
-    let kb: PdtBuf = pdtbuf_adopt((*a).get::<u8>(0u32));
-    let n: u32 = kb.size() as u32;
-    let mut i: u32 = 0u32;
-    while i < n {
-        if (kb.get(0u32, i as u64) as i64) >= key {
-            return i;
-        }
-        i = i + 1u32;
+    let col: *mut u8 = (*a).get::<u8>(0u32);
+    let n: u32 = pdt_rows(col);
+    if n == 0u32 { return 0u32; }
+    let ks: *const u64 = pdt_u64_col0(col);
+    let mut lo: u32 = 0u32;
+    let mut hi: u32 = n;
+    while lo < hi {
+        let mid: u32 = lo + (hi - lo) / 2u32;
+        if (*ks.add(mid as usize) as i64) < key { lo = mid + 1u32; } else { hi = mid; }
     }
-    return n;
+    return lo;
 }
 
 /// A one-cell two-phase append/insert into column `slot` (priced by the
@@ -236,7 +309,7 @@ pub unsafe fn btss_put_cell(a: *mut PkdAlloc, slot: u32, pos: u32, v: u64) {
         }
     };
     let mut b2: PdtBuf = pdtbuf_adopt((*a).get::<u8>(slot));
-    let mut row: Vec<u64> = vec_new::<u64>();
+    let mut row: Vec<u64> = Vec::<u64>::new();
     row.push(v);
     b2.commit_insert(&us, &row);
 }

@@ -349,7 +349,7 @@ unsafe fn generic_child_index(node: *mut u8, key: u64) -> u32 {
 /// indented one level deeper.
 pub fn path_dump<S: BlockStore>(s: &S, root: *mut u8, level: u32, key: u64, keep: u32, out: &mut String) {
     unsafe {
-        let mut path: Vec<u64> = vec_new::<u64>();
+        let mut path: Vec<u64> = Vec::<u64>::new();
         let mut node: *mut u8 = root;
         let mut lvl: u32 = level;
         loop {

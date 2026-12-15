@@ -48,7 +48,7 @@ fn main() -> i32 {
     if !s0.has_ctr(7u64) || !s0.has_ctr(9u64) { return 11i32; }
     if s0.root_of(7u64).root != a || s0.root_of(9u64).level != 0u32 { return 12i32; }
 
-    s0.commit();                                         // master tip → s0; NO tree transfer
+    s0.commit().unwrap();                                         // master tip → s0; NO tree transfer
     if unsafe { node_rc(a) } != 1u32 { return 13i32; }         // the directory leaf owns a alone
     if unsafe { node_rc(b) } != 1u32 { return 14i32; }
 
@@ -102,7 +102,7 @@ fn main() -> i32 {
             Result::Err(_e) => { return 20i32; }
         };
         let mut cb2: PdtBuf = pdtbuf_adopt((*pa).get::<u8>(2u32));
-        let mut row: Vec<u64> = vec_new::<u64>();
+        let mut row: Vec<u64> = Vec::<u64>::new();
         row.push(s.child_ref_of(leaf));                        // br adopts leaf (leaf's rc 1 = this ref)
         cb2.commit_insert(&us, &row);
     }

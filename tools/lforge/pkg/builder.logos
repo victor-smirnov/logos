@@ -69,7 +69,7 @@ pub fn build_lib(t: &Target, profile: &str, logosc: &String,
     let lib_name_view: &str = t.name.as_str();
 
     // ── Walk Logos source dir, if any ────────────────────────────────────
-    let mut sources: Vec<String> = vec_new::<String>();
+    let mut sources: Vec<String> = Vec::<String>::new();
     if t.src.len() > 0 {
         let src_view: &str = t.src.as_str();
         sources = collect_logos_files(src_view);
@@ -148,7 +148,7 @@ pub fn build_lib(t: &Target, profile: &str, logosc: &String,
 
     // ── For each source: determine whether per-file .o is up-to-date.   ──
     // Spawn the rebuilds in parallel; collect Child handles to wait on.
-    let mut children: Vec<Child> = vec_new::<Child>();
+    let mut children: Vec<Child> = Vec::<Child>::new();
     let mut rebuilt_count: i32 = 0;
 
     // Logos files via logosc --only-file
@@ -169,7 +169,7 @@ pub fn build_lib(t: &Target, profile: &str, logosc: &String,
         };
         if !force && output_is_fresh(obj_path.as_str(), src_mt) { continue; }
 
-        let mut argv: Vec<String> = vec_new::<String>();
+        let mut argv: Vec<String> = Vec::<String>::new();
         push_string_arg(&mut argv, logosc);
         push_arg(&mut argv, "--emit-module");
         push_string_arg(&mut argv, &man_path);
@@ -364,7 +364,7 @@ pub fn build_lib(t: &Target, profile: &str, logosc: &String,
     }
 
     // Build `ar rcs <arch> <logos_obj> <logos_writ0> ... <native_obj> ...`
-    let mut ar_argv: Vec<String> = vec_new::<String>();
+    let mut ar_argv: Vec<String> = Vec::<String>::new();
     push_arg(&mut ar_argv, "ar");
     push_arg(&mut ar_argv, "rcs");
     push_string_arg(&mut ar_argv, &arch);
@@ -485,7 +485,7 @@ pub fn build_bin(t: &Target,
     // Transitive closure: every external archive (direct + indirect) must
     // be visible to logosc and cc, so the consumer's source can resolve
     // symbols across the whole closure. Dedupe against dep_archs.
-    let mut all_archs: Vec<String> = vec_new::<String>();
+    let mut all_archs: Vec<String> = Vec::<String>::new();
     let mut di: usize = 0;
     while di < dep_archs.length() {
         let s: &String = dep_archs.borrow(di);
@@ -516,7 +516,7 @@ pub fn build_bin(t: &Target,
     }
 
     // logosc <entry> -o <obj> [-l <dep_arch>]...
-    let mut argv: Vec<String> = vec_new::<String>();
+    let mut argv: Vec<String> = Vec::<String>::new();
     push_string_arg(&mut argv, logosc);
     push_string_arg(&mut argv, &entry_path);
     push_arg(&mut argv, "-o");
@@ -560,7 +560,7 @@ pub fn build_bin(t: &Target,
     }
 
     // cc <obj> [<dep_arch>...] <stdlib_archives> -lpthread -lm -o <bin>
-    let mut largv: Vec<String> = vec_new::<String>();
+    let mut largv: Vec<String> = Vec::<String>::new();
     push_arg(&mut largv, "cc");
     push_arg(&mut largv, "-Wl,--gc-sections");
     push_string_arg(&mut largv, &obj_path);

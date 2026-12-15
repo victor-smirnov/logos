@@ -1,0 +1,6 @@
+// `impl<'s> Own for &'s str`: Self is `&'s str`, the trait's `self: &Self` is `&&'s str`; `&&&'s str` is one
+// reference too deep. rustc 1.98.1 --edition 2024: E0053 (method `own` has an incompatible type for trait).
+package impl_ref_target_receiver_too_deep_fail;
+trait Own { fn own(self: &Self) -> i64; }
+impl<'s> Own for &'s str { fn own(self: &&&'s str) -> i64 { return 1i64; } }
+fn main() -> i32 { return 0i32; }

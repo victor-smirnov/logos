@@ -50,9 +50,9 @@ const LEAVES: u64 = 8u64;
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64);
+    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64).unwrap();
     let mut i: u64 = 0u64;
-    while i < N { c.insert(i * 2u64, i * 10u64); i = i + 1u64; }
+    while i < N { c.insert(i * 2u64, i * 10u64).unwrap(); i = i + 1u64; }
 
     // ── ORACLE: the container's own per-row cursor, ONE full walk ───────
     let mut rows_w: u64 = 0u64;

@@ -1,0 +1,50 @@
+// ADR 0047 D9 on the primitive / enum / object receiver path: a generic pick made at the
+// autoref step of a reference receiver (`impl<T: Tr + ?Sized> Tr for &mut T`'s `&self` over
+// `p: &mut X`) is called with `&p`, Self = `&mut X` (it was skipped: "receiver is not a
+// struct"). The by-value step still wins first (`&Box<dyn Tr>` meets the Box impl, `&i64`
+// meets i64's). rustc 1.98.1 stdout.
+package a47_d9_forwarding_impl_on_ref_receiver;
+use logos.std.fmt; use logos.lang.rc; use logos.mem.sync; use logos.mem.boxed; use logos.mem.collections.vec;
+trait Tr { fn get(&self) -> i64; }
+struct S { n: i64 }
+enum E { A(i64), B }
+impl Tr for S { fn get(&self) -> i64 { return self.n; } }
+impl Tr for i64 { fn get(&self) -> i64 { return *self; } }
+impl Tr for E { fn get(&self) -> i64 { match self { E::A(n) => *n, E::B => 1 } } }
+impl<T: Tr + ?Sized> Tr for &mut T { fn get(&self) -> i64 { return (**self).get() + 4000; } }
+impl<T: Tr + ?Sized> Tr for &T { fn get(&self) -> i64 { return (**self).get() + 20000; } }
+impl<T: Tr + ?Sized> Tr for Box<T> { fn get(&self) -> i64 { return (**self).get() + 100; } }
+impl<T: Tr + ?Sized> Tr for Rc<T> { fn get(&self) -> i64 { return (**self).get() + 300000; } }
+fn main() {
+    let mut b: Box<dyn Tr> = Box::new(S { n: 11 });
+    {
+        let p: &mut Box<dyn Tr> = &mut b;
+        println!("{}", p.get());
+    }
+    let q: &Box<dyn Tr> = &b;
+    println!("{} {}", q.get(), (*q).get());
+    let mut c: Box<S> = Box::new(S { n: 12 });
+    let pc: &mut Box<S> = &mut c;
+    println!("{}", pc.get());
+    let mut r: Rc<dyn Tr> = Rc::new(S { n: 13 });
+    {
+        let pr: &mut Rc<dyn Tr> = &mut r;
+        println!("{}", pr.get());
+    }
+    let mut s = S { n: 14 };
+    {
+        let mut d: &mut dyn Tr = &mut s;
+        let pd: &mut &mut dyn Tr = &mut d;
+        println!("{}", pd.get());
+    }
+    let mut x: i64 = 5;
+    {
+        let px: &mut i64 = &mut x;
+        println!("{}", px.get());
+    }
+    let rx: &i64 = &x;
+    println!("{}", rx.get());
+    let mut e = E::A(9);
+    let pe: &mut E = &mut e;
+    println!("{}", pe.get());
+}

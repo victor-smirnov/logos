@@ -154,11 +154,11 @@ impl<K: Hash + Eq, V> HashMap<K, V> {
             // new `key` drops at the end of this call). A raw field write does not
             // drop, so the old value is moved out first — it leaked before.
             let old: V = logos.lang.ptr::read(&e.val as *const V);
-            e.val = val;
+            logos.lang.ptr::write(&mut e.val as *mut V, val);
             return Option::Some(old);
         }
-        e.key = key;
-        e.val = val;
+        logos.lang.ptr::write(&mut e.key as *mut K, key);
+        logos.lang.ptr::write(&mut e.val as *mut V, val);
         self.occupy(idx);
         return Option::None;
     } }
@@ -454,8 +454,8 @@ impl<'a, K: Hash + Eq, V> Entry<'a, K, V> {
             let p: *mut HashMap<K, V> = e.map;
             let slot: *mut Slot<K, V> = &mut p.entries[e.idx];
             if !e.found {
-                slot.key = e.key;
-                slot.val = default;
+                logos.lang.ptr::write(&mut slot.key as *mut K, e.key);
+                logos.lang.ptr::write(&mut slot.val as *mut V, default);
                 (*p).occupy(e.idx);
             }
             let vp: *mut V = &mut slot.val as *mut V;
@@ -470,8 +470,8 @@ impl<'a, K: Hash + Eq, V> Entry<'a, K, V> {
             let p: *mut HashMap<K, V> = e.map;
             let slot: *mut Slot<K, V> = &mut p.entries[e.idx];
             if !e.found {
-                slot.key = e.key;
-                slot.val = f();
+                logos.lang.ptr::write(&mut slot.key as *mut K, e.key);
+                logos.lang.ptr::write(&mut slot.val as *mut V, f());
                 (*p).occupy(e.idx);
             }
             let vp: *mut V = &mut slot.val as *mut V;
@@ -501,8 +501,8 @@ impl<'a, K: Hash + Eq, V: Default> Entry<'a, K, V> {
             let p: *mut HashMap<K, V> = e.map;
             let slot: *mut Slot<K, V> = &mut p.entries[e.idx];
             if !e.found {
-                slot.key = e.key;
-                slot.val = V::default();
+                logos.lang.ptr::write(&mut slot.key as *mut K, e.key);
+                logos.lang.ptr::write(&mut slot.val as *mut V, V::default());
                 (*p).occupy(e.idx);
             }
             let vp: *mut V = &mut slot.val as *mut V;
@@ -671,7 +671,7 @@ impl<K: Hash + Eq, V> FromIterator<(K, V)> for HashMap<K, V> {
 /// Every entry as a row, in the table's internal order — which is to say, in
 /// no order a caller may rely on.
 pub fn hashmap_rows<K: Hash + Eq + Copy, V: Copy>(m: &HashMap<K, V>) -> Vec<(K, V)> {
-    let mut out: Vec<(K, V)> = vec_new::<(K, V)>();
+    let mut out: Vec<(K, V)> = Vec::<(K, V)>::new();
     unsafe {
         let mut it: HashMapIter<K, V> = (*(m as *const HashMap<K, V>)).iter();
         loop {
@@ -703,7 +703,7 @@ pub fn hashmap_clone<K: Hash + Eq + Copy, V: Copy>(m: &HashMap<K, V>) -> HashMap
 /// The point probe: the row for `k`, or none. EXACT — it returns precisely the
 /// rows satisfying `key == k`, so a query narrowed by it needs no filter.
 pub fn hashmap_at<K: Hash + Eq + Copy, V: Copy>(m: &HashMap<K, V>, k: K) -> Vec<(K, V)> {
-    let mut out: Vec<(K, V)> = vec_new::<(K, V)>();
+    let mut out: Vec<(K, V)> = Vec::<(K, V)>::new();
     if let Option::Some(v) = m.get(&k) { out.push((k, *v)); }
     return out;
 }

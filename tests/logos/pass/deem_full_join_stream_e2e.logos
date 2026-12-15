@@ -33,10 +33,10 @@ pub deem fj(a: &<typeof(Map::<u64, u64>) as CtrFamily>::Handle, b: &<typeof(Map:
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut la = create_ctr::<typeof(Map::<u64, u64>)>(&snap, 1u64);
-    let mut lb = create_ctr::<typeof(Map::<u64, u64>)>(&snap, 2u64);
+    let mut la = create_ctr::<typeof(Map::<u64, u64>)>(&snap, 1u64).unwrap();
+    let mut lb = create_ctr::<typeof(Map::<u64, u64>)>(&snap, 2u64).unwrap();
     let mut k: u64 = 1u64;
-    while k <= 3000u64 { la.insert(k * 2u64, k); lb.insert(k * 3u64, k); k = k + 1u64; }
+    while k <= 3000u64 { la.insert(k * 2u64, k).unwrap(); lb.insert(k * 3u64, k).unwrap(); k = k + 1u64; }
     // reference
     let mut both: i64 = 0i64; let mut aonly: i64 = 0i64; let mut bonly: i64 = 0i64;
     let mut sa: u64 = 0u64; let mut sb: u64 = 0u64;

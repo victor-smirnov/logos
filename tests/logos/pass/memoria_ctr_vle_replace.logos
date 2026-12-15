@@ -51,26 +51,26 @@ fn one_leaf(st: &mut Arc<MemoryStore>) -> i32 {
     // how many 200-byte values one leaf holds
     let mut n: u64 = 0u64;
     {
-        let mut p = create_ctr::<typeof(Vols)>(&s, 1u64);
-        while ms.root_of(1u64).level == 0u32 { n = n + 1u64; p.insert(n, val(n, 0u64, 200u64).as_str()); }
+        let mut p = create_ctr::<typeof(Vols)>(&s, 1u64).unwrap();
+        while ms.root_of(1u64).level == 0u32 { n = n + 1u64; p.insert(n, val(n, 0u64, 200u64).as_str()).unwrap(); }
         n = n - 1u64;
     }
     if n < 4u64 { return 10i32; }
-    let mut m = create_ctr::<typeof(Vols)>(&s, 2u64);
+    let mut m = create_ctr::<typeof(Vols)>(&s, 2u64).unwrap();
     let mut k: u64 = 1u64;
-    while k <= n { m.insert(k, val(k, 0u64, 200u64).as_str()); k = k + 1u64; }
+    while k <= n { m.insert(k, val(k, 0u64, 200u64).as_str()).unwrap(); k = k + 1u64; }
     if ms.root_of(2u64).level != 0u32 { return 11i32; }
     // same length
     k = 1u64;
-    while k <= n { m.insert(k, val(k, 1u64, 200u64).as_str()); k = k + 1u64; }
+    while k <= n { m.insert(k, val(k, 1u64, 200u64).as_str()).unwrap(); k = k + 1u64; }
     if ms.root_of(2u64).level != 0u32 { return 12i32; }
     // shorter
     k = 1u64;
-    while k <= n { m.insert(k, val(k, 2u64, 150u64).as_str()); k = k + 1u64; }
+    while k <= n { m.insert(k, val(k, 2u64, 150u64).as_str()).unwrap(); k = k + 1u64; }
     if ms.root_of(2u64).level != 0u32 { return 13i32; }
     // grown back
     k = 1u64;
-    while k <= n { m.insert(k, val(k, 3u64, 200u64).as_str()); k = k + 1u64; }
+    while k <= n { m.insert(k, val(k, 3u64, 200u64).as_str()).unwrap(); k = k + 1u64; }
     if ms.root_of(2u64).level != 0u32 || m.size() != n { return 14i32; }
     k = 1u64;
     while k <= n { if !val_ok(m.get_or(k), k, 3u64, 200u64) { return 15i32; } k = k + 1u64; }
@@ -81,13 +81,13 @@ fn one_leaf(st: &mut Arc<MemoryStore>) -> i32 {
 fn churn(st: &mut Arc<MemoryStore>) -> i32 {
     let s: Rc<dyn Snapshot> = store_fork_rc(st);
     let ms: &MemorySnapshot = ms_of(&s);
-    let mut m = create_ctr::<typeof(Vols)>(&s, 3u64);
+    let mut m = create_ctr::<typeof(Vols)>(&s, 3u64).unwrap();
     let mut gen: Vec<u64> = Vec::new();
     let mut len: Vec<u64> = Vec::new();
     let mut k: u64 = 0u64;
     while k < 3000u64 {
         let l: u64 = 1u64 + (k * 7919u64) % 400u64;
-        m.insert(k, val(k, 0u64, l).as_str());
+        m.insert(k, val(k, 0u64, l).as_str()).unwrap();
         gen.push(0u64); len.push(l);
         k = k + 1u64;
     }
@@ -95,7 +95,7 @@ fn churn(st: &mut Arc<MemoryStore>) -> i32 {
     while i < 20000u64 {
         let kk: u64 = (i * 2654435761u64) % 3000u64;
         let l: u64 = 1u64 + (i * 104729u64 + kk) % 400u64;
-        m.insert(kk, val(kk, i + 1u64, l).as_str());
+        m.insert(kk, val(kk, i + 1u64, l).as_str()).unwrap();
         gen.set(kk as usize, i + 1u64); len.set(kk as usize, l);
         i = i + 1u64;
     }
@@ -104,13 +104,13 @@ fn churn(st: &mut Arc<MemoryStore>) -> i32 {
     while k < 3000u64 { if !val_ok(m.get_or(k), k, gen.get(k as usize), len.get(k as usize)) { return 21i32; } k = k + 1u64; }
     if ms.check_ctr_count(3u64) != 0u64 { return 22i32; }
     // a fork replaces its copy; the frozen parent keeps its values
-    s.commit();
+    s.commit().unwrap();
     let v1: u64 = s.snapshot_id();
     {
         let f: Rc<dyn Snapshot> = need(store_fork_from(st, v1));
-        let mut fm = open_ctr::<typeof(Vols)>(&f, 3u64);
+        let mut fm = open_ctr::<typeof(Vols)>(&f, 3u64).unwrap();
         k = 0u64;
-        while k < 3000u64 { fm.insert(k, val(k, 99999u64, 37u64).as_str()); k = k + 7u64; }
+        while k < 3000u64 { fm.insert(k, val(k, 99999u64, 37u64).as_str()).unwrap(); k = k + 7u64; }
         k = 0u64;
         while k < 3000u64 { if !val_ok(fm.get_or(k), k, 99999u64, 37u64) { return 23i32; } k = k + 7u64; }
         if ms_of(&f).check_ctr_count(3u64) != 0u64 { return 24i32; }

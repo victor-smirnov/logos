@@ -1,0 +1,1 @@
+refuses error[E0161]: cannot move a value of type `dyn FnOnce(i64) -> i64`

@@ -116,13 +116,13 @@ pub deem w_unproven(xs: &[Bag], s: &Steps) {
     from xs x where x.k > 0 select x.k
 }
 
-fn bag(k: i64) -> Bag { return Bag { k: k, ks: vec_new::<i64>() }; }
+fn bag(k: i64) -> Bag { return Bag { k: k, ks: Vec::<i64>::new() }; }
 
 fn main() -> i32 {
     let s: Steps = Steps { n: 6i64 };          // keys 0..5, vals key*10
 
     // ── MG_REL_BLOCK: rows, and the drain that the rel block forces ─────────
-    let mut xs1: Vec<Bag> = vec_new::<Bag>();
+    let mut xs1: Vec<Bag> = Vec::<Bag>::new();
     xs1.push(bag(0i64));                        // filtered out by the rel body
     xs1.push(bag(2i64));
     xs1.push(bag(4i64));
@@ -141,7 +141,7 @@ fn main() -> i32 {
     // allowed to consume `s` in place, element 1 would answer and element 3
     // would find an exhausted iterator — rows, not a crash, which is why the
     // second row is the assertion that matters.
-    let mut xs2: Vec<Bag> = vec_new::<Bag>();
+    let mut xs2: Vec<Bag> = Vec::<Bag>::new();
     let mut b2: Bag = bag(7i64);
     b2.ks.push(1i64);
     b2.ks.push(3i64);
@@ -155,7 +155,7 @@ fn main() -> i32 {
     unsafe { if PULLED < 6i64 { return 10i32; } }
 
     // ── MG_UNPROVEN: a source the query never names is drained anyway ───────
-    let mut xs3: Vec<Bag> = vec_new::<Bag>();
+    let mut xs3: Vec<Bag> = Vec::<Bag>::new();
     xs3.push(bag(0i64));
     xs3.push(bag(5i64));
     xs3.push(bag(8i64));

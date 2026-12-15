@@ -23,5 +23,5 @@ pub struct ItemList {
 
 /// Creates an empty `ItemList` with no blobs.
 pub fn item_list_new() -> ItemList {
-    return ItemList { blobs: vec_new::<QuoteItemBlob>() };
+    return ItemList { blobs: Vec::<QuoteItemBlob>::new() };
 }

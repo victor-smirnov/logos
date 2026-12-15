@@ -1,0 +1,158 @@
+// deem_dml_str_str — ADR 0020 §4.3: a map keyed by `str` with a `str` value
+// is a Deem source and a statement's target. A row lends its key as `&str`
+// out of the leaf and its value as the lazy handle `{N}Value` (ADR 0027
+// S5(d3)); a statement owns both before it writes. Checked against a sorted
+// model after every statement: 300 inserts of keys "k<n>" with values of
+// varying length in scrambled order, a delete over a key range (`le`), an
+// update of values from a parameter (`ge`), a key move that keeps its value
+// (the value handle owned before the write), and a delete with no predicate.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.std.wql.dml;
+use logos.mem.collections.vec;
+use logos.lang.result;
+use logos.lang.option;
+use logos.lang.str;
+use logos.mem.string;
+use logos.std.io;
+use logos.std.fmt;
+
+container Labels { kind ordered_map; entry { key: str, val: str } measure max(key); }
+
+pub struct Row { pub key: String, pub val: String }
+
+pub deem add(z: &mut <typeof(Labels) as CtrFamily>::Handle, src: &[Row]) {
+    insert into z from src a select (a.key, a.val)
+}
+pub deem drop_upto(z: &mut <typeof(Labels) as CtrFamily>::Handle, hi: &str) {
+    delete from z e where e.key <= hi
+}
+pub deem relabel_from(z: &mut <typeof(Labels) as CtrFamily>::Handle, k0: &str, v: &str) {
+    update z e set val = v where e.key >= k0
+}
+pub deem rename(z: &mut <typeof(Labels) as CtrFamily>::Handle, k0: &str, k1: &str) {
+    update z e set key = k1 where e.key == k0
+}
+pub deem clear_all(z: &mut <typeof(Labels) as CtrFamily>::Handle) {
+    delete from z e
+}
+pub deem dump(z: &<typeof(Labels) as CtrFamily>::Handle) {
+    from z e select (e.key, e.val)
+}
+
+fn key_of(n: i64) -> String {
+    let mut s: String = String::new();
+    s.push_str("k");
+    s.push_i64(n);
+    return s;
+}
+// A value of n mod 17 + 1 letters.
+fn val_of(n: i64) -> String {
+    let mut s: String = String::new();
+    let mut j: i64 = 0i64;
+    while j < n % 17i64 + 1i64 { s.push_str("v"); j = j + 1i64; }
+    return s;
+}
+
+fn str_lt(a: &str, b: &str) -> bool {
+    let n: usize = if a.len() < b.len() { a.len() } else { b.len() };
+    let mut i: usize = 0;
+    while i < n {
+        let x: u8 = a.as_bytes()[i];
+        let y: u8 = b.as_bytes()[i];
+        if x != y { return x < y; }
+        i = i + 1;
+    }
+    return a.len() < b.len();
+}
+
+fn model_put(m: &mut Vec<(String, String)>, k: &str, v: &str) {
+    let mut i: usize = 0;
+    while i < m.len() && str_lt(m[i].0.as_str(), k) { i = i + 1; }
+    m.insert(i, (String::from_str(k), String::from_str(v)));
+}
+
+fn same(z: &<typeof(Labels) as CtrFamily>::Handle, m: &Vec<(String, String)>) -> bool {
+    let rows = match dump(z) { Result::Ok(v) => v, Result::Err(_e) => { return false; } };
+    if rows.len() != m.len() { return false; }
+    let mut i: usize = 0;
+    while i < rows.len() {
+        let b: &[u8] = rows[i].1.bytes();
+        if !str_eq(rows[i].0, m[i].0.as_str()) || !str_eq(unsafe { str_from_raw(b.as_ptr(), b.len()) }, m[i].1.as_str()) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn report(what: &str, r: Result<u64, DmlError>) -> i64 {
+    match r {
+        Result::Ok(n) => { println!("{}: {} rows", what, n); return n as i64; }
+        Result::Err(_e) => { println!("{}: refused", what); return -1i64; }
+    }
+}
+
+fn run_all() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut z = create_ctr::<typeof(Labels)>(&snap, 1u64).unwrap();
+    let mut m: Vec<(String, String)> = Vec::<(String, String)>::new();
+
+    let mut src: Vec<Row> = Vec::<Row>::new();
+    let mut i: i64 = 0i64;
+    while i < 300i64 {
+        let n: i64 = (i * 37i64) % 300i64;
+        src.push(Row { key: key_of(n), val: val_of(n) });
+        model_put(&mut m, key_of(n).as_str(), val_of(n).as_str());
+        i = i + 1i64;
+    }
+    if report("insert", add(&mut z, src.as_slice())) != 300i64 { return 10i32; }
+    if !same(&z, &m) { return 11i32; }
+    if z.seek(0u64).leaf_block() == z.seek(299u64).leaf_block() { return 12i32; }
+
+    // every key <= "k15" (string order: k0, k1, k10..k15, ... k100..k149)
+    let mut kept: Vec<(String, String)> = Vec::<(String, String)>::new();
+    let mut gone: i64 = 0i64;
+    let mut r: usize = 0;
+    while r < m.len() { if !str_lt("k15", m[r].0.as_str()) { gone = gone + 1i64; } else { kept.push((m[r].0.clone(), m[r].1.clone())); } r = r + 1; }
+    m = kept;
+    if report("delete up to a key", drop_upto(&mut z, "k15")) != gone { return 13i32; }
+    if !same(&z, &m) { return 14i32; }
+
+    // every key >= "k8" gets the value "late"
+    let mut nu: i64 = 0i64;
+    r = 0;
+    while r < m.len() { if !str_lt(m[r].0.as_str(), "k8") { m[r] = (m[r].0.clone(), String::from_str("late")); nu = nu + 1i64; } r = r + 1; }
+    if report("update from a key", relabel_from(&mut z, "k8", "late")) != nu { return 15i32; }
+    if !same(&z, &m) { return 16i32; }
+
+    // move k20 to "a-first", keeping its value
+    let mut p: usize = 0;
+    while p < m.len() && !str_eq(m[p].0.as_str(), "k20") { p = p + 1; }
+    if p == m.len() { return 17i32; }
+    let v20: String = m[p].1.clone();
+    m.remove(p);
+    model_put(&mut m, "a-first", v20.as_str());
+    if report("move a key", rename(&mut z, "k20", "a-first")) != 1i64 { return 18i32; }
+    if !same(&z, &m) { return 19i32; }
+
+    if report("delete everything", clear_all(&mut z)) != m.len() as i64 { return 20i32; }
+    m.clear();
+    if !same(&z, &m) { return 21i32; }
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 { return 0i32; }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL deem_dml_str_str: diagnostic code ");
+    msg.push_i64(code as i64);
+    eprintln_string(&msg);
+    return 1i32;
+}

@@ -40,16 +40,16 @@ pub deem at_7<V>(s: Series<V>)     { from s r where r.pos == 7 select (r.pos, r.
 fn run_all() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut s = create_ctr::<typeof(Series::<u64>)>(&snap, 1u64);
+    let mut s = create_ctr::<typeof(Series::<u64>)>(&snap, 1u64).unwrap();
 
     let n: u64 = 300u64;                       // several leaves
     let mut i: u64 = 0u64;
-    while i < n { s.append(i * 2u64); i = i + 1u64; }
+    while i < n { s.append(i * 2u64).unwrap(); i = i + 1u64; }
 
     // The reference: walked through the container's own cursor.
-    let mut want_from: Vec<(i64, u64)> = vec_new::<(i64, u64)>();
-    let mut want_above: Vec<(i64, u64)> = vec_new::<(i64, u64)>();
-    let mut want_upto: Vec<(i64, u64)> = vec_new::<(i64, u64)>();
+    let mut want_from: Vec<(i64, u64)> = Vec::<(i64, u64)>::new();
+    let mut want_above: Vec<(i64, u64)> = Vec::<(i64, u64)>::new();
+    let mut want_upto: Vec<(i64, u64)> = Vec::<(i64, u64)>::new();
     {
         let mut cu = s.seek(0u64);
         while cu.valid() {

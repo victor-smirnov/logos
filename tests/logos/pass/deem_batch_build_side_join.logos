@@ -96,7 +96,7 @@ impl RowMajor for StepStream {}
 // Key 1 occurs TWICE, once in each batch — the batch boundary is inside a
 // bucket, which is the property the answer check turns into a red.
 fn seven_rows() -> Vec<(i64, i64)> {
-    let mut v: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
+    let mut v: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
     v.push((0i64, 0i64));
     v.push((1i64, 10i64));
     v.push((2i64, 20i64));
@@ -131,7 +131,7 @@ fn expect(got: i64, want: i64, code: i32) -> i32 {
 
 fn main() -> i32 {
     let s: Steps = Steps { n: 7i64 };
-    let mut bs: Vec<Bound> = vec_new::<Bound>();
+    let mut bs: Vec<Bound> = Vec::<Bound>::new();
     bs.push(Bound { k: 1i64, tag: 7i64 });   // two hits, one per batch
     bs.push(Bound { k: 9i64, tag: 8i64 });   // no hit
     bs.push(Bound { k: 3i64, tag: 9i64 });   // one hit, second batch

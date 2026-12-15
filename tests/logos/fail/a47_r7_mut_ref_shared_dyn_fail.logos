@@ -1,0 +1,7 @@
+// ADR 0047 D17: a `&mut self` slot through `&mut &dyn Tr` borrows the shared
+// object mutably (rustc E0596); try_method_on_dyn admitted it.
+package a47_r7_mut_ref_shared_dyn_fail;
+trait Tr { fn get(&self) -> i64; fn bump(&mut self); }
+struct S { n: i64 }
+impl Tr for S { fn get(&self) -> i64 { return self.n; } fn bump(&mut self) { self.n += 1; } }
+fn main() -> i64 { let s = S { n: 1 }; let mut r: &dyn Tr = &s; let m = &mut r; m.bump(); return m.get(); }

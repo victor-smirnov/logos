@@ -14,7 +14,7 @@ cmake_minimum_required(VERSION 3.28)
 # not and owe no bump). Authorised: the library API has no users outside Logos.
 # `scripts/abi-check.sh`'s BUMP GATE compares MAJOR.MINOR against the base ref,
 # so the MINOR is what has to move.
-project(logos VERSION 0.101.0 LANGUAGES CXX C ASM)
+project(logos VERSION 0.122.0 LANGUAGES CXX C ASM)
 
 # ── Version & parallel-install slot ──────────────────────────────────────
 # Single source of truth: project(VERSION) above + the pre-release marker
@@ -244,6 +244,15 @@ endif()
 if(NOT DEFINED LOGOS_LLVM_MAJOR AND LOGOS_LLVM_DIR MATCHES "llvm-([0-9]+)")
     set(LOGOS_LLVM_MAJOR "${CMAKE_MATCH_1}")
 endif()
+# An explicit LOGOS_LLVM_DIR names the toolchain: its MLIR and Clang packages are
+# the siblings, never whatever series the system search path finds first.
+foreach(_pkg MLIR CLANG)
+    string(TOLOWER "${_pkg}" _sub)
+    if(NOT LOGOS_${_pkg}_DIR AND EXISTS "${LOGOS_LLVM_DIR}/../${_sub}")
+        get_filename_component(_sib "${LOGOS_LLVM_DIR}/../${_sub}" ABSOLUTE)
+        set(LOGOS_${_pkg}_DIR "${_sib}" CACHE PATH "" FORCE)
+    endif()
+endforeach()
 
 # ── System module path (bin-relative, baked into logosc) ─────────────────
 #
@@ -255,6 +264,13 @@ endif()
 set(LOGOS_LIB_RELDIR "lib/logos" CACHE STRING
     "Path under install prefix (and mirrored in build tree) for the Logos system module library")
 set(LOGOS_BUILD_LIB_DIR ${CMAKE_BINARY_DIR}/${LOGOS_LIB_RELDIR})
+# The stdlib layer archives as FILES: a command that compiles against them lists
+# this in DEPENDS. The `stdlib_binary` target only orders the build; after a
+# stdlib edit it does not rebuild a dependent, which the digest check (ADR 0046
+# D4) then refuses.
+set(LOGOS_STDLIB_ARCHIVES
+    ${LOGOS_BUILD_LIB_DIR}/liblogos-lang.a ${LOGOS_BUILD_LIB_DIR}/liblogos-mem.a
+    ${LOGOS_BUILD_LIB_DIR}/liblogos-lcm.a ${LOGOS_BUILD_LIB_DIR}/liblogos-std.a)
 file(MAKE_DIRECTORY ${LOGOS_BUILD_LIB_DIR})
 
 # Find dependencies. PkgConfig is used by sub-targets (reactor/hrpc) which

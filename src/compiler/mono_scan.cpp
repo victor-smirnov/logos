@@ -11,6 +11,7 @@
 #include "mono_impl.hpp"
 
 #include "mangled_name.hpp"
+#include "writ_runtime_fns.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -235,7 +236,7 @@ void Mono::scan_expr(lir_view::ExprRef e) {
         } else if (v.has_type_args()) {
             // Post-substitution generic call: callee is already mangled.
             enqueue_if_needed(std::string(v.callee()), v.type_args(out_.type_pool.impl()));
-        } else if (!entry_points_.empty()) {
+        } else if (pruning_()) {
             // Prune mode: a direct (non-generic) call to a free fn makes that
             // fn reachable. No-op for callees that aren't non-generic free fns
             // (externs, methods, generic instances) — those flow through the
@@ -267,14 +268,15 @@ void Mono::scan_expr(lir_view::ExprRef e) {
                              : std::string(om->pkg) + "." + std::string(om->owner);
                 method_part = std::string(om->method);
                 have_owner  = true;
-            } else if (auto sep = callee.find("__"); sep != std::string::npos) {
-                concrete    = callee.substr(0, sep);
-                method_part = callee.substr(sep + 2);
-                if (auto sig = method_part.find("__f__"); sig != std::string::npos)
-                    method_part.resize(sig);
-                else if (auto sig = method_part.find("__g__"); sig != std::string::npos)
-                    method_part.resize(sig);
-                have_owner = true;
+            } else if (callee.find("$G") != std::string::npos) {
+                // No registered owner is a prefix YET: defer the WHOLE callee and
+                // split it by the registry once the instance exists. A cut at the
+                // first `__` is a guess — an owner's arguments may spell `__`
+                // (a fn item `fnitem_<pkg>$dbl__f__i64`).
+                ++stats_.defer_pushes;
+                deferred_method_enqueues_.emplace_back(std::move(callee), std::string{});
+                if (deferred_method_enqueues_.size() > stats_.peak_deferred)
+                    stats_.peak_deferred = deferred_method_enqueues_.size();
             }
             if (have_owner) {
                 auto cit = concrete_struct_types_.find(concrete);
@@ -320,6 +322,10 @@ void Mono::scan_expr(lir_view::ExprRef e) {
         lir_view::EMethodCallView v{e};
         scan_expr(v.receiver());
         v.each_arg([&](lir_view::ExprRef a) { scan_expr(a); });
+        if (pruning_() && !v.resolved_symbol().empty()) enqueue_free_fn(std::string(v.resolved_symbol()));
+        if (pruning_() && !v.tag_system().empty())
+            for (auto& [name, fn] : free_fn_index_)
+                if (mname::is_tag_read_fn(name, v.tag_system())) enqueue_free_fn(name);
         if (lazy_methods_) {
             // L1.1: hook for lazy method instantiation. Default off; only fires
             // when LOGOS_LAZY_METHODS=1. Resolve the receiver type to a concrete
@@ -350,9 +356,9 @@ void Mono::scan_expr(lir_view::ExprRef e) {
         // (writ_build_map_*/writ_build_arr_*) — see mlir_gen's ECast path.
         // It's not a Call node, so make it reachable explicitly or the JIT
         // calls a forward-decl-only symbol → NULL.
-        if (!entry_points_.empty()) {
+        if (pruning_()) {
             auto bf = cv.writ_build_fn();
-            if (!bf.empty()) enqueue_free_fn(std::string(bf));
+            if (!bf.empty()) enqueue_pkg_fn_(writ_rt::kTypedArrPkg, bf);
         }
         // A coercion to `dyn Trait` needs Self's vtable (ADR 0030 S9 row 8).
         // Self as the coercion derives it: the pointee of a `&` / `*` source,
@@ -381,8 +387,10 @@ void Mono::scan_expr(lir_view::ExprRef e) {
         }
         if (tgt && (TypeRef(tgt).kind() == LogosType::Kind::TraitObject ||
                     TypeRef(tgt).kind() == LogosType::Kind::UnsizedDyn) && src &&
-            TypeRef(src).kind() != LogosType::Kind::TraitObject &&
-            TypeRef(src).kind() != LogosType::Kind::UnsizedDyn) {
+            TypeRef(src).kind() != LogosType::Kind::UnsizedDyn &&
+            // A handle behind `&` / in a Box is the implementor (`&Box<dyn Sp> as &dyn Name`);
+            // a bare object source is an upcast, whose vtable is the source's.
+            (TypeRef(src).kind() != LogosType::Kind::TraitObject || src != cv.operand().type(out_.type_pool.impl()))) {
             std::string id(TypeRef(tgt).trait_name());
             if (!TypeRef(tgt).pkg_name().empty()) id = std::string(TypeRef(tgt).pkg_name()) + "::" + id;
             demand_vtable_(std::move(id), TypeRef(tgt).type_args(), src);
@@ -415,6 +423,8 @@ void Mono::scan_expr(lir_view::ExprRef e) {
         // path is enqueued at the wrapping ECast — see above.)
         lir_view::EWritLitView{e}.each_capture_expr(
             [&](lir_view::ExprRef c) { scan_expr(c); });
+        if (pruning_())
+            for (auto f : writ_rt::kTmplFns) enqueue_pkg_fn_(writ_rt::kTmplPkg, f);
         break;
     case ECode::ClosureCall: {
         lir_view::EClosureCallView v{e};
@@ -512,8 +522,10 @@ void Mono::scan_expr(lir_view::ExprRef e) {
     case ECode::LitInt:
     case ECode::LitFloat:
     case ECode::LitBool:
+    case ECode::VarRef:   // a fn item used as a value reaches it
+        if (pruning_()) enqueue_free_fn(std::string(lir_view::EVarRefView{e}.name()));
+        break;
     case ECode::LitStr:
-    case ECode::VarRef:
     case ECode::EnumLit:
     case ECode::PackExpand:
     case ECode::SizeOf:
@@ -582,6 +594,7 @@ lir_view::FunctionView Mono::find_best_spec(
 void Mono::enqueue_if_needed(const std::string& mangled_callee,
                        const std::vector<TypeRef>& type_args) {
     if (done_.count(mangled_callee)) return;
+    if (lazy_enum_fns_.count(mangled_callee)) { enqueue_free_fn(mangled_callee); return; }
 
     // Deferred-emission poison guard (see mono_impl.hpp): an Error inside the
     // type args means an unresolved name survived substitution — do NOT
@@ -1219,7 +1232,7 @@ std::string Mono::method_instance_name(std::string_view concrete, std::string_vi
 std::string Mono::eq_instance_for(TypeRef et, TypeRef et_ref) {
     // Types are interned, so the handle itself is the identity of the element
     // type within this pool; `type_str` would be a spelling again.
-    const uint64_t key = et ? uint64_t(TypeRef(et).offset().value()) : 0;
+    const uint64_t key = uint64_t(reinterpret_cast<uintptr_t>(TypeRef(et).addr()));
     if (auto it = eq_instance_cache_.find(key); it != eq_instance_cache_.end())
         return it->second;
     const bool by_value = et && TypeRef(et).kind() == LogosType::Kind::Slice;
@@ -1234,8 +1247,8 @@ std::string Mono::eq_instance_for(TypeRef et, TypeRef et_ref) {
     for (auto& fn : out_.functions)
         if (matches(fn, out_.type_pool.impl())) { sym = std::string(fn.name()); break; }
     if (sym.empty())
-        for (auto& fn : in_.functions)
-            if (matches(fn, in_.type_pool.impl())) { sym = std::string(fn.name()); break; }
+        for (auto& fn : in_.functions)   // in_.type_pool was moved into out_
+            if (matches(fn, out_.type_pool.impl())) { sym = std::string(fn.name()); enqueue_free_fn(sym); break; }
     // A GENERIC impl (`impl<T: Eq> Eq for Option<T>`) has no instance until one
     // is demanded: unify its `eq` template's `&Option<T>` with the element and
     // request that instance, named as a generic call names it.
@@ -1308,6 +1321,17 @@ bool Mono::impl_trait_args_match_(lir_view::ImplView impl, const TypePoolImpl* p
 }
 
 std::string Mono::trait_item_symbol_(std::string_view trait, TypeRef self, std::string_view method,
+                                     int64_t arity, const std::vector<TypeRef>* arg_types,
+                                     const std::vector<TypeRef>* trait_args,
+                                     const std::vector<TypeRef>* method_args,
+                                     const std::vector<TypeRef>* param_arg_types) {
+    std::string sym = select_trait_item_(trait, self, method, arity, arg_types, trait_args, method_args,
+                                         param_arg_types);
+    if (pruning_() && !sym.empty()) enqueue_free_fn(sym);
+    return sym;
+}
+
+std::string Mono::select_trait_item_(std::string_view trait, TypeRef self, std::string_view method,
                                      int64_t arity, const std::vector<TypeRef>* arg_types,
                                      const std::vector<TypeRef>* trait_args,
                                      const std::vector<TypeRef>* method_args,
@@ -1579,6 +1603,15 @@ std::string Mono::shape_trait_item_symbol_(std::string_view trait, TypeRef self,
                 for (auto* pr : {&out_, &in_})
                     for (auto& f : pr->functions)
                         if (!fn && f.name() == sym) fn = f;
+                // ADR 0043 D5: a `Box<T>` impl's method at T = `dyn Tr` travels on the
+                // struct template (no instance exists); its impl parameters lead.
+                std::vector<lir_view::FnTParamView> impl_tps;
+                if (!fn && obl::object_form_slot(self, pat))
+                    for (auto* pr : {&out_, &in_})
+                        for (auto& sd : pr->structs)
+                            sd.each_method([&](lir_view::FunctionView m) {
+                                if (!fn && m.name() == sym) { fn = m; impl_tps = m.impl_type_params(); }
+                            });
                 if (!fn) continue;
                 if (fn.method_base() != method) continue;
                 if (arity >= 0 && !fn.is_vararg() && int64_t(fn.param_count()) != arity) continue;
@@ -1611,6 +1644,8 @@ std::string Mono::shape_trait_item_symbol_(std::string_view trait, TypeRef self,
                     us.kind = K::UnsizedSlice;
                     us.elem = TypeRef(self).elem();
                     if (!unify_impl_target(out_.type_pool.alloc(us), TypeRef(pat).pointee(), b)) continue;
+                } else if (TypeRef slot = obl::object_form_slot(self, pat)) {
+                    if (!unify_impl_target(obl_env_().unsized_dyn_of(self), slot, b)) continue;
                 } else if (!nominal && !unify_impl_target(self, pat, b)) {
                     continue;
                 }
@@ -1626,6 +1661,9 @@ std::string Mono::shape_trait_item_symbol_(std::string_view trait, TypeRef self,
                 std::vector<TypeRef> targs;
                 bool bound = true;
                 size_t mi = 0;
+                for (auto& tp : impl_tps)
+                    if (auto it = b.find(std::string(tp.name())); it != b.end()) targs.push_back(it->second);
+                    else bound = false;
                 fn.each_type_param([&](lir_view::FnTParamView tp) {
                     if (!bound) return;
                     if (tp.is_variadic()) { targs.insert(targs.end(), pack.begin(), pack.end()); return; }
@@ -1744,7 +1782,7 @@ void Mono::drain_method_worklist() {
         // Binary-symbol fast path: pre-baked struct-method instance in the
         // archive. Push a signature-only stub so mlir_gen can forward-declare
         // it; skip the deep body clone + scan_fn.
-        if (binary_has_link(dest_name, item.struct_pkg)) {
+        if (!inline_hinted(tmpl) && binary_has_link(dest_name, item.struct_pkg)) {
             auto stub = clone_fn_signature(tmpl, item.subst, item.packs);
             stub.str_always(lir_schema::decl_keys::NAME, dest_name);
             lir_mirror_struct_append_method(out_, *target, stub.view<lir_view::FunctionView>());

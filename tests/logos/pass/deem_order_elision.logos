@@ -78,12 +78,12 @@ pub deem head_three(m: &<typeof(Led) as CtrFamily>::Handle) {
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64);
+    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64).unwrap();
     // val = 100 - key*7 — strictly DECREASING in key, so key order and val
     // order are exact reverses of one another. An elision that fired on the
     // wrong column cannot produce a sequence that passes both blocks below.
     let mut k: u64 = 0u64;
-    while k < 8u64 { c.insert(k, 100u64 - k * 7u64); k = k + 1u64; }
+    while k < 8u64 { c.insert(k, 100u64 - k * 7u64).unwrap(); k = k + 1u64; }
 
     // ── THE ADMIT: key-ascending, every row, in order ──────────────────────
     let a: Vec<(u64, u64)> = match by_key(&c)

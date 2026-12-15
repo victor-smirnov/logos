@@ -34,23 +34,23 @@ container Ledger {
 fn put_range(st: &mut Arc<MemoryStore>, parent: u64, lo: u64, hi: u64, mul: u64) -> u64 {
     let s: Rc<dyn Snapshot> = if parent == 0u64 { store_fork_rc(st) } else { store_fork_from(st, parent).unwrap() };
     {
-        let mut l = if parent == 0u64 { create_ctr::<typeof(Ledger)>(&s, 1u64) } else { open_ctr::<typeof(Ledger)>(&s, 1u64) };
+        let mut l = if parent == 0u64 { create_ctr::<typeof(Ledger)>(&s, 1u64).unwrap() } else { open_ctr::<typeof(Ledger)>(&s, 1u64).unwrap() };
         let mut k: u64 = lo;
-        while k < hi { l.insert(k, k * mul); k = k + 1u64; }
+        while k < hi { l.insert(k, k * mul).unwrap(); k = k + 1u64; }
     }
-    s.commit();
+    s.commit().unwrap();
     return s.snapshot_id();
 }
 
 fn ctr_len(st: &mut Arc<MemoryStore>, at: u64) -> u64 {
     let s: Rc<dyn Snapshot> = store_find(st, at).unwrap();
-    let l = open_ctr::<typeof(Ledger)>(&s, 1u64);
+    let l = open_ctr::<typeof(Ledger)>(&s, 1u64).unwrap();
     return l.size();
 }
 
 fn ctr_get(st: &mut Arc<MemoryStore>, at: u64, k: u64) -> Option<u64> {
     let s: Rc<dyn Snapshot> = store_find(st, at).unwrap();
-    let l = open_ctr::<typeof(Ledger)>(&s, 1u64);
+    let l = open_ctr::<typeof(Ledger)>(&s, 1u64).unwrap();
     return l.find(k);
 }
 
@@ -69,7 +69,7 @@ fn run() -> i32 {
     if ctr_get(&mut st, br_a, 52u64).is_some() { return 12i32; }          // b's keys not in a
 
     // (b)+(c) select-one merge: a wins, b becomes a further parent.
-    let mut losers: Vec<u64> = vec_new::<u64>();
+    let mut losers: Vec<u64> = Vec::<u64>::new();
     losers.push(br_b);
     let m: u64 = store_merge(&mut st, br_a, &losers);
     store_set_branch(&mut st, "main", m);

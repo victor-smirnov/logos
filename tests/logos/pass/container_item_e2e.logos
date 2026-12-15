@@ -22,7 +22,7 @@ pub struct VecCtr<T> { buf: Vec<T> }
 
 impl<T> VecCtr<T> {
     pub static fn new() -> VecCtr<T> {
-        return VecCtr { buf: vec_new::<T>() };
+        return VecCtr { buf: Vec::<T>::new() };
     }
     pub fn count(self: &VecCtr<T>) -> i64 { return self.buf.len() as i64; }
     // Bitwise-copy read (Vec::get's own mechanics) so the backing stays
@@ -70,11 +70,11 @@ pub deem tail<V>(v: Vector<V>) {
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut c = create_ctr::<typeof(Vector::<u64>)>(&snap, 1u64);
-    c.append(5u64);
-    c.append(25u64);
-    c.append(7u64);
-    c.append(42u64);
+    let mut c = create_ctr::<typeof(Vector::<u64>)>(&snap, 1u64).unwrap();
+    c.append(5u64).unwrap();
+    c.append(25u64).unwrap();
+    c.append(7u64).unwrap();
+    c.append(42u64).unwrap();
     let rows: Vec<(i64, u64)> = match big(&c)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
     if rows.len() != 2 { return 2i32; }

@@ -576,6 +576,53 @@ pub schema RQProgram : code(0x0012_0000_0000_0019) {
     // own right rather than a fragment whose position only the compiler can
     // interpret.
     src_text: &str            = 5,
+    // A DML statement (ADR 0020 §4.3) in place of the entry query; null otherwise.
+    dml:      WRef<RQDml>     = 6,
+}
+
+// ── RQDml — `insert into T Q` / `delete from T v where P` / `update T v set …`
+// kind: `core::DML_*` (1 insert, 2 delete, 3 update). `query` is an insert's; the
+// var, predicate and sets are a delete's or an update's.
+pub schema RQDml : code(0x0012_0000_0000_0023) {
+    kind:       i32           = 0,
+    target:     &str          = 1,
+    var_name:   &str          = 2,
+    query:      WRef<RQuery>  = 3,
+    has_where:  bool          = 4,
+    where_pred: WRef<SExpr>   = 5,
+    sets:       WRef<RQSetArr> = 6,
+}
+
+// One `col = E` of an update's `set`.
+pub schema RQSet : code(0x0012_0000_0000_0024) {
+    col:  &str        = 0,
+    expr: WRef<SExpr> = 1,
+}
+
+pub schema RQSetArr : code(0x0012_0000_0000_0025) {
+    count: i32 = 0,
+    items: WAny = 1,
+}
+
+impl RQDml {
+    pub fn query_any(self: RQDml) -> WAny { return unsafe { WAny::ref_to(self.query.any().raw() as *const u8) }; }
+    pub fn sets_arr(self: RQDml) -> RQSetArr { return self.sets.any().view::<RQSetArr>(); }
+    pub fn as_ref(self: RQDml) -> WAny { return unsafe { WAny::ref_to((self.m as i64) as *const u8) }; }
+}
+
+impl RQSet {
+    pub fn as_ref(self: RQSet) -> WAny { return unsafe { WAny::ref_to((self.m as i64) as *const u8) }; }
+}
+
+impl RQSetArr {
+    pub fn len(self: &RQSetArr) -> i64 { return self.count as i64; }
+    pub fn item_at(self: RQSetArr, i: i64) -> RQSet { return list_get(self.items, i).view::<RQSet>(); }
+    pub fn set_item(self: &mut RQSetArr, i: i64, h: WAny) {
+        let z: *mut u8 = unsafe { (*(self as *const RQSetArr as *const WSchemaH)).z };
+        self.items = list_set(self.items, z, i, h);
+    }
+    pub fn set_len(self: &mut RQSetArr, n: i64) { self.count = n as i32; }
+    pub fn as_ref(self: RQSetArr) -> WAny { return unsafe { WAny::ref_to((self.m as i64) as *const u8) }; }
 }
 
 // One PREPENDED segment of the fused query text. `enrich_deem_params` splices
@@ -636,6 +683,7 @@ impl RQSrcSegArr {
 impl RQProgram {
     // True iff the block declared ≥ 1 rel (the rels edge is non-null).
     pub fn has_rels(self: &RQProgram) -> bool { return !self.rels.any().is_null(); }
+    pub fn has_dml(self: &RQProgram) -> bool { return !self.dml.any().is_null(); }
     pub fn rels_arr(self: RQProgram) -> RQRelArr { return self.rels.any().view::<RQRelArr>(); }
     // The entry query's raw edge handle (provenance-laundered — the walker
     // fat-wraps it per shape for the fn_name / row_ty stamps).

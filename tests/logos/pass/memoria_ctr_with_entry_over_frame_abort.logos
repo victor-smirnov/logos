@@ -20,7 +20,7 @@ fn huge(o: Option<&[u8]>) -> Option<&str> { return Option::Some(BIG); }
 fn main() -> i32 {
     let mut st: Arc<MemoryStore> = store_new();
     let s: Rc<dyn Snapshot> = store_fork_rc(&mut st);
-    let mut b = create_ctr::<typeof(Keys)>(&s, 1u64);
-    b.with_entry("k", huge);
+    let mut b = create_ctr::<typeof(Keys)>(&s, 1u64).unwrap();
+    b.with_entry("k", huge).unwrap();
     return 0i32;
 }

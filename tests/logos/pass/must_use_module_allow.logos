@@ -1,0 +1,11 @@
+// A module's inner `#![allow(unused_must_use)]` covers its fns, as rustc's crate-level one does.
+// rustc 1.98.1 --edition 2024 (`#![deny(unused_must_use)]` then `#![allow(unused_must_use)]`): compiles silently, exit 0.
+#![allow(unused_must_use)]
+package must_use_module_allow;
+use logos.std.fmt;
+fn r(x: i32) -> Result<i32, i32> { if x > 0 { return Ok(x); } return Err(x); }
+fn main() -> i32 {
+    r(1);
+    println!("ok");
+    return 0;
+}

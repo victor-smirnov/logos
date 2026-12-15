@@ -369,6 +369,7 @@ struct LogosTypeBuilder;  // defined below TypeRef
 // Identity is the arena offset: two TypeRefs are equal iff they point at
 // the same mirror node.
 
+struct HandleKind;
 class TypeRef {
     const writ::Arena*      arena_ = nullptr;
     // Stage B (self-relative handles): the interned type's mirror is addressed by
@@ -483,14 +484,8 @@ public:
     // Carried in const_val (overloaded for TraitObject only; no schema change),
     // folded into TypeUID + equality so the four forms intern distinctly.
     enum class OwningKind : uint8_t { Borrow = 0, Box = 1, Rc = 2, Arc = 3 };
-    OwningKind trait_owning_kind() const noexcept {
-        if (kind() != LogosType::Kind::TraitObject) return OwningKind::Borrow;
-        auto cv = const_val();
-        return cv ? OwningKind(uint8_t(*cv)) : OwningKind::Borrow;
-    }
-    bool owning_trait_object() const noexcept {
-        return trait_owning_kind() != OwningKind::Borrow;
-    }
+    // ADR 0047 D1: the one handle query (HandleKind, below; defined in sema.cpp).
+    HandleKind handle_kind() const noexcept;
     // ADR 0028: a `dyn Fn*` object resolves to Kind::Closure (not TraitObject),
     // and the FORM it was written in is part of its identity, as it is for a
     // trait object: `Box<dyn Fn>` carries OwningKind::Box in const_val, a
@@ -562,15 +557,17 @@ public:
     }
     // #741: a `&mut dyn Tr` (a borrowed trait object written `&mut`); `&dyn Tr`
     // and `&mut dyn Tr` are distinct types, as in Rust.
-    bool mut_borrowed_trait_object() const noexcept {
-        if (kind() != LogosType::Kind::TraitObject) return false;
-        auto cv = const_val();
-        return cv && (uint64_t(*cv) & DYN_MUT_BORROW_BIT);
-    }
     bool mut_borrowed_dyn_callable() const noexcept {
         auto cv = const_val();
         return borrowed_dyn_callable() && cv && (uint64_t(*cv) & DYN_MUT_BORROW_BIT);
     }
+    // ADR 0047 D4: an EXCLUSIVE borrow (`&mut T`, `&mut dyn Tr`, `&mut dyn FnMut`)
+    // owns nothing but is not Copy: a by-value use moves it. A raw fat pointer is
+    // not a borrow. The one answer every Copy / move classifier asks.
+    bool exclusive_borrow() const noexcept;
+    // ADR 0047 D4: a trait-object handle is Copy iff it neither owns (Box/Rc/Arc)
+    // nor borrows exclusively: `&dyn Tr` and `*const dyn Tr` are Copy.
+    bool trait_object_copy() const noexcept;
     // ADR 0028: a RAW fat pointer — `*const/*mut [T]`, `*const/*mut dyn T`,
     // `*const/*mut DstStruct` — shares its representation with `&[T]` /
     // `&dyn T` / `&DstStruct` but is not a reference: no lifetime, no loan.
@@ -635,13 +632,7 @@ public:
     // A fat pointer that IS a borrow — `&[T]`, `&str`, `&dyn T` — and so a
     // lifetime (elision) position. An owning `Box<[T]>` / `Box<dyn T>` or a
     // raw fat pointer shares the representation but carries no lifetime.
-    bool fat_borrow() const noexcept {
-        auto k = kind();
-        if (k == LogosType::Kind::UnsizedSlice) return true;
-        if (k == LogosType::Kind::Slice) return !owning_slice() && !raw_fat();
-        if (k == LogosType::Kind::TraitObject) return !owning_trait_object() && !raw_fat();
-        return false;
-    }
+    bool fat_borrow() const noexcept;
     uint64_t arr_size() const noexcept {
         auto av = mirror()->get(sema_schema::ARR_SIZE.code);
         if (av.is_null()) return 0;
@@ -679,6 +670,47 @@ public:
 
     LogosTypeBuilder to_builder() const;
 };
+// ADR 0047 D1: THE handle query. What a type is as a trait-object handle:
+// its form, its carrier, its bits and the object it names. sema, obl, mono,
+// mlir_gen and BIR ask this; an inline test of the TraitObject const_val bits
+// outside this header and its definition is refused (dyn_handle_lint.sh).
+struct HandleKind {
+    enum class Form : uint8_t { None, OwnBox, OwnRc, OwnArc, Ref, RefMut, Raw, Pointee };
+    Form form = Form::None;
+    bool callable = false;   // a `dyn Fn*` object (Kind::Closure, ADR 0047 D2 pending)
+    bool smart = false;      // the Rc / Arc STRUCT at T = `dyn Tr` (lang items rc / arc)
+    bool mut = false;        // `&mut dyn` / `*mut dyn`
+    bool send = false, sync = false;
+    TypeRef object;          // trait, arguments, bindings: the pair, the closure or the `dyn Tr`
+    explicit operator bool() const noexcept { return form != Form::None; }
+    bool owning() const noexcept { return form == Form::OwnBox || form == Form::OwnRc || form == Form::OwnArc; }
+    bool borrowed() const noexcept { return form == Form::Ref || form == Form::RefMut; }
+    // The 16-byte TraitObject pair, any form: not the pointee, the smart struct or a `dyn Fn*`.
+    bool trait_object() const noexcept { return form != Form::None && form != Form::Pointee && !smart && !callable; }
+    bool owning_object() const noexcept { return trait_object() && owning(); }
+    bool mut_object() const noexcept { return trait_object() && mut; }
+    TypeRef::OwningKind owning_kind() const noexcept {
+        if (!trait_object()) return TypeRef::OwningKind::Borrow;
+        return form == Form::OwnBox ? TypeRef::OwningKind::Box : form == Form::OwnRc ? TypeRef::OwningKind::Rc
+             : form == Form::OwnArc ? TypeRef::OwningKind::Arc : TypeRef::OwningKind::Borrow;
+    }
+};
+inline bool TypeRef::exclusive_borrow() const noexcept {
+    if (kind() == LogosType::Kind::MutRef) return true;
+    const HandleKind h = handle_kind();
+    return h.form == HandleKind::Form::RefMut && (h.trait_object() || h.callable);
+}
+inline bool TypeRef::trait_object_copy() const noexcept {
+    const HandleKind h = handle_kind();
+    return h.trait_object() && !h.owning() && h.form != HandleKind::Form::RefMut;
+}
+inline bool TypeRef::fat_borrow() const noexcept {
+    auto k = kind();
+    if (k == LogosType::Kind::UnsizedSlice) return true;
+    if (k == LogosType::Kind::Slice) return !owning_slice() && !raw_fat();
+    const HandleKind h = handle_kind();
+    return h.borrowed() && (h.trait_object() || h.callable);   // `&dyn Tr`, `&dyn Fn*` (ADR 0047 R6b)
+}
 
 // Resolving a symbolic array length against a substitution was implemented
 // TWICE — once in sema (subst_type_sema) and once in mono (subst_type) — and
@@ -953,6 +985,11 @@ bool types_equal(TypeRef a, TypeRef b) noexcept;
 // generic enum nested inside a type argument is rendered too.
 std::string type_str(TypeRef t, bool source_form = false);
 
+// The user-facing rendering of a type, for diagnostics: type_str's name form
+// with the unit type written `()` (and a fn type's `-> ()` omitted), as rustc
+// prints them. The name form keeps `void`: impl keys and symbol names read it.
+std::string type_display(TypeRef t, bool source_form = false);
+
 // type_str with every region elided. The trait-argument token that names and
 // selects an impl among `Trait<A> for T` siblings is built from it: impl
 // selection ignores regions (Rust erases them before selection), so `&'a i32`
@@ -1047,6 +1084,13 @@ std::vector<std::string> array_impl_lookup_keys(TypeRef concrete);
 // item? A package-less TypeRef matches on the name alone.
 const lir_view::ObjectMapRef* set_lang_items(const lir_view::ObjectMapRef* m);
 bool type_is_lang_item(TypeRef t, std::string_view lang);
+// ADR 0043 D1: the `dyn Tr` a trait object stands for (trait, arguments,
+// associated bindings and the Send/Sync bits kept; form and region dropped).
+LogosTypeBuilder unsized_dyn_builder(TypeRef object);
+// Rust's auto traits of a trait object, both phases: `dyn Tr + Send` is Send,
+// `Box<dyn Tr>` is what it holds, `&dyn Tr` is Send/Sync iff the object is Sync,
+// `&mut dyn Tr` iff it is that trait. Null for any other type.
+std::optional<bool> trait_object_auto(TypeRef t, std::string_view auto_trait);
 // The `pkg::Name` the active lang-item table binds `lang` to, or empty.
 std::string_view lang_item_identity(std::string_view lang);
 // The same, for a TypeRef that carries its package (a package-less one is not).
@@ -1166,6 +1210,48 @@ public:
     // Component-metaprog slice 1B: public access to per-type 32-byte UID.
     LogosType::TypeUID uid_of(TypeRef t) const noexcept;
 };
+
+// ADR 0045 R5j: an archive's type table is the home of the types its compile
+// minted; a pool adopts one in place on an intern miss (pointer equality holds).
+struct ArchiveTypeDoc {
+    std::string module;
+    const writ::Arena* arena = nullptr;
+    writ::arena_id_t arena_id;
+    const writ::ObjectArray* types = nullptr;   // by TYPE_RID
+    const writ::ObjectMap* index = nullptr;     // bucket key -> a type or an array of them
+    std::vector<std::string> deps;              // the archives its producer adopted from
+    bool adopt = false;   // pools adopt its types; else they are interned (a home clash, a hatch)
+};
+// `adopt` false (LOGOS_ARCHIVE_TYPES=0): its imports resolve, pools never adopt from it.
+// A doc whose types clash with an earlier sibling's, or that depends on a doc not
+// adopted, is not adopted either (decided once, at the first use).
+void archive_types_register(ArchiveTypeDoc d, bool adopt);
+const ArchiveTypeDoc* archive_types_find(std::string_view module);
+const ArchiveTypeDoc* archive_types_of(const void* p);
+bool archive_types_adopting();
+bool archive_type_adopted(const ArchiveTypeDoc* d);
+// A CAT_TYPE_IMPORT object's target; ICE when its archive is not registered.
+const uint8_t* archive_type_import(const uint8_t* stub);
+// `p` itself, or the target when it is a CAT_TYPE_IMPORT object.
+inline const uint8_t* archive_type_deref(const uint8_t* p) noexcept {
+    if (!p || writ::TypeTag::read_before(p).type_code() != writ::tc::TINYMAP) return p;
+    const uint64_t c = reinterpret_cast<const writ::TinyObjectMap*>(p)->schema_type_code();
+    return writ::schema::category_of(c) == writ::schema::CAT_TYPE_IMPORT ? archive_type_import(p) : p;
+}
+std::vector<std::string> archive_types_modules();   // registered, in order
+// Copy hooks (writ::DeepCopyState::pre). Out of this compile into a document
+// it writes: an archive type becomes a CAT_TYPE_IMPORT reference; ctx, an
+// ArchiveTypeOut or null, records every other type object in copy order.
+struct ArchiveTypeOut {
+    std::vector<const uint8_t*> own;
+    std::unordered_map<const uint8_t*, uint32_t> rid;
+};
+void* archive_type_out_pre(void* ctx, const uint8_t* src, writ::DeepCopyState& st);
+// Out of an archive document into the pool (ctx: the TypePool): a type is used
+// in place (or interned, LOGOS_ARCHIVE_TYPES=0), a reference resolves.
+void* archive_type_in_pre(void* ctx, const uint8_t* src, writ::DeepCopyState& st);
+// The bucket TypePool::alloc interns `t` under (its UID plus the region slot).
+LogosType::TypeUID type_bucket_key(LogosType::TypeUID uid, const LogosTypeBuilder& t);
 
 // ── M5 sema cache ─────────────────────────────────────────────────────────
 //

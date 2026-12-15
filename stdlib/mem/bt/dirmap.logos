@@ -51,6 +51,7 @@ use logos.mem.bt.view;           // NodeView / ColRef — the borrow-checked col
 use logos.mem.collections.vec;
 use logos.lang.mem;              // copy_bytes — the region byte-copy on clone
 use logos.lang.panic;
+use logos.mem.bt.check;          // CheckReport — the directory's own invariants
 
 // Column slots (shared leaf/branch layout: key column, then ref column; a leaf
 // adds the flags column).
@@ -243,6 +244,37 @@ fn dir_keys_masked<S: BlockStore>(st: &S, root: MemBlockPtr, level: u32, mask: u
     let mut i: u64 = 0u64;
     while i < n {
         dir_keys_masked::<S>(st, dir_child_at::<S>(st, &nv, i), level - 1u32, mask, out);
+        i = i + 1u64;
+    }
+}
+
+/// The directory's own invariant beside the tree's (ADR 0042 E6): every leaf
+/// row points at a live container root (a non-zero cell, a block with a
+/// reference). Walks the directory nodes `rep`'s mode admits.
+pub fn dir_check_entries_into<S: BlockStore>(st: &S, root: MemBlockPtr, level: u32, rep: &mut CheckReport) {
+    let p: *mut u8 = root.ptr();
+    if !rep.enters(p) { return; }
+    let nv: NodeView = node_view(root);
+    if level == 0u32 {
+        let rb: ColRef = nv.col(DIR_REF);
+        let n: u64 = rb.size();
+        let mut i: u64 = 0u64;
+        while i < n {
+            let cell: u64 = rb.get(0u32, i);
+            if cell == 0u64 {
+                rep.push(ViolationKind::DirEntry, p, 0u32, i, 0u64, 1u64);
+            } else {
+                let rc: u32 = unsafe { node_rc(st.resolve_at(cell).ptr()) };
+                if rc == 0u32 { rep.push(ViolationKind::DirEntry, p, 0u32, i, 0u64, 1u64); }
+            }
+            i = i + 1u64;
+        }
+        return;
+    }
+    let n: u64 = nv.col(DIR_REF).size();
+    let mut i: u64 = 0u64;
+    while i < n {
+        dir_check_entries_into::<S>(st, dir_child_at::<S>(st, &nv, i), level - 1u32, rep);
         i = i + 1u64;
     }
 }

@@ -44,7 +44,7 @@ pub fn bt_descend_get<K: Copy + PartialOrd, VIn: Copy, VOut: Copy, L: BtLeaf<K, 
     }
     let lf: L = L::adopt(node);
     let p: u32 = lf.lower_bound(key);
-    if p < lf.count() && lf.key_at(p) == key { return lf.val_at(p); }
+    if p < lf.count() && lf.key_eq_at(p, key) { return lf.val_at(p); }
     return sentinel;
 }
 
@@ -65,7 +65,7 @@ pub fn bt_descend_find<K: Copy + PartialOrd, VIn: Copy, VOut: Copy, L: BtLeaf<K,
     }
     let lf: L = L::adopt(node);
     let p: u32 = lf.lower_bound(key);
-    if p < lf.count() && lf.key_at(p) == key { return Option::Some(lf.val_at(p)); }
+    if p < lf.count() && lf.key_eq_at(p, key) { return Option::Some(lf.val_at(p)); }
     return Option::None;
 }
 
@@ -266,7 +266,7 @@ pub fn step_upsert<K: Copy + PartialOrd, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn
     }
     let mut rt: L = lf.new_sibling(s, snp);
     lf.split_into(&mut rt);
-    let landed: bool = if key <= lf.key_at(lf.count() - 1u32) { lf.try_insert(key, val) } else { rt.try_insert(key, val) };
+    let landed: bool = if lf.key_le_at(key, lf.count() - 1u32) { lf.try_insert(key, val) } else { rt.try_insert(key, val) };
         // A split exists to make room: a row that still does not fit is a
         // broken weight law or an oversized row, never a silent no-op.
         assert(landed, "bt insert: the entry does not fit even after the leaf split");
@@ -327,15 +327,43 @@ pub unsafe fn bt_branch_private<K: Copy, B: BtBranch<K, 1>, P: NodeProfile, S: B
 /// Mirrors `GenCow_cow_insert`.
 pub unsafe fn bt_cow_insert<K: Copy + PartialOrd, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 1>, P: NodeProfile, S: BlockStore>(
     s: &S, node: *mut u8, level: u32, key: K, val: VIn, cur: u64) -> BtInsRet<K, 1> {
+    let mut old: Option<VOut> = Option::None;
+    return bt_cow_insert_old::<K, VIn, VOut, L, B, P, S>(s, node, level, key, val, cur, false, &mut old);
+}
+
+/// `bt_cow_insert` that, when `want`, also hands back the value `key` held
+/// before the write (None = it was absent) — read at the leaf the insert
+/// lands on, so a replace-and-return costs one descent (C++
+/// Map::replace_and_return).
+pub unsafe fn bt_cow_insert_old<K: Copy + PartialOrd, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 1>, P: NodeProfile, S: BlockStore>(
+    s: &S, node: *mut u8, level: u32, key: K, val: VIn, cur: u64, want: bool, old: &mut Option<VOut>) -> BtInsRet<K, 1> {
+    return bt_cow_insert_rec::<K, VIn, VOut, L, B, P, S>(s, node, level, key, val, cur, want, old, BT_TOT_UNKNOWN);
+}
+
+/// "This node's entry count is not known": the root, whose count no parent
+/// row records.
+const BT_TOT_UNKNOWN: u64 = 0xFFFFFFFFFFFFFFFFu64;
+
+/// bt_cow_insert_old's walk. `tot` is this node's entry count as its
+/// parent's row records it (BT_TOT_UNKNOWN at the root). A branch that does
+/// not split reports `tot - before + after` for the child it descended into
+/// instead of re-summing every child row (Branch::total_size is a linear
+/// sum); the root and a split still sum.
+unsafe fn bt_cow_insert_rec<K: Copy + PartialOrd, VIn: Copy, VOut: Copy, L: BtLeaf<K, VIn, VOut>, B: BtBranch<K, 1>, P: NodeProfile, S: BlockStore>(
+    s: &S, node: *mut u8, level: u32, key: K, val: VIn, cur: u64, want: bool, old: &mut Option<VOut>, tot: u64) -> BtInsRet<K, 1> {
     if level == 0u32 {
         let work: *mut u8 = bt_leaf_private::<K, VIn, VOut, L, P, S>(s, node, cur);
         let mut lf: L = L::adopt(work);
+        if want {
+            let p: u32 = lf.lower_bound(key);
+            if p < lf.count() && lf.key_eq_at(p, key) { *old = Option::Some(lf.val_at(p)); }
+        }
         if lf.try_insert(key, val) {
             return BtInsRet { ok: true, addr: work, lsep: lf.key_at(lf.count() - 1u32), lcnt: [lf.count() as u64], split: false, rsep: key, rcnt: [0u64], rptr: work };
         }
         let mut rt: L = lf.new_sibling(s, cur);
         lf.split_into(&mut rt);
-        let landed: bool = if key <= lf.key_at(lf.count() - 1u32) { lf.try_insert(key, val) } else { rt.try_insert(key, val) };
+        let landed: bool = if lf.key_le_at(key, lf.count() - 1u32) { lf.try_insert(key, val) } else { rt.try_insert(key, val) };
         // A split exists to make room: a row that still does not fit is a
         // broken weight law or an oversized row, never a silent no-op.
         assert(landed, "bt insert: the entry does not fit even after the leaf split");
@@ -346,18 +374,21 @@ pub unsafe fn bt_cow_insert<K: Copy + PartialOrd, VIn: Copy, VOut: Copy, L: BtLe
     let ci: u32 = br.find_child(key);
     let old_cell: u64 = br.child_cell(ci);
     let old_child: *mut u8 = s.resolve_at(old_cell).ptr();
-    let r: BtInsRet<K, 1> = bt_cow_insert::<K, VIn, VOut, L, B, P, S>(s, old_child, level - 1u32, key, val, cur);
+    let before: u64 = br.count_at(ci, 0u32);
+    let r: BtInsRet<K, 1> = bt_cow_insert_rec::<K, VIn, VOut, L, B, P, S>(s, old_child, level - 1u32, key, val, cur, want, old, before);
     br.update_row(ci, r.lsep, &r.lcnt);
     if r.addr != old_child {
         br.set_child_cell(ci, bt_cell(s, r.addr));
         s.retire(s.id_at(old_cell), level - 1u32);
     }
     if !r.split {
-        return BtInsRet { ok: true, addr: work, lsep: br.max_sep(), lcnt: [br.total_size()], split: false, rsep: key, rcnt: [0u64], rptr: work };
+        let t: u64 = if tot == BT_TOT_UNKNOWN { br.total_size() } else { tot - before + r.lcnt[0] };
+        return BtInsRet { ok: true, addr: work, lsep: br.max_sep(), lcnt: [t], split: false, rsep: key, rcnt: [0u64], rptr: work };
     }
     if br.can_insert_child() {
         br.insert_row(ci + 1u32, r.rsep, &r.rcnt, bt_cell(s, r.rptr));
-        return BtInsRet { ok: true, addr: work, lsep: br.max_sep(), lcnt: [br.total_size()], split: false, rsep: key, rcnt: [0u64], rptr: work };
+        let t: u64 = if tot == BT_TOT_UNKNOWN { br.total_size() } else { tot - before + r.lcnt[0] + r.rcnt[0] };
+        return BtInsRet { ok: true, addr: work, lsep: br.max_sep(), lcnt: [t], split: false, rsep: key, rcnt: [0u64], rptr: work };
     }
     let mut rb: B = br.new_sibling(s, cur);
     let _ = br.split_into(&mut rb);
@@ -390,7 +421,7 @@ pub unsafe fn bt_cow_with_entry<K: Copy + PartialOrd, VIn: Copy, VOut: Copy, L: 
         }
         let mut rt: L = lf.new_sibling(s, cur);
         lf.split_into(&mut rt);
-        let landed: bool = if key <= lf.key_at(lf.count() - 1u32) { lf.with_entry(key, f) } else { rt.with_entry(key, f) };
+        let landed: bool = if lf.key_le_at(key, lf.count() - 1u32) { lf.with_entry(key, f) } else { rt.with_entry(key, f) };
         assert(landed, "bt with_entry: the entry does not fit even after the leaf split");
         return BtInsRet { ok: true, addr: work, lsep: lf.key_at(lf.count() - 1u32), lcnt: [lf.count() as u64], split: true, rsep: rt.key_at(rt.count() - 1u32), rcnt: [rt.count() as u64], rptr: rt.block() };
     }

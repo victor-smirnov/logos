@@ -3,7 +3,7 @@ use logos.mem.collections.vec;
 use logos.mem.string;
 use logos.lang.str;
 fn main() -> i32 {
-    let mut v: Vec<String> = vec_new::<String>();
+    let mut v: Vec<String> = Vec::<String>::new();
     v.push(String::new());
     return v.length() as i32 - 1i32;
 }

@@ -24,18 +24,18 @@ use logos.std.io;
 fn drive(m: &dyn Multimap, base: u64, n: u64) -> u64 {
     let mut k: u64 = 0u64;
     while k < n {
-        let mut vals: Vec<u64> = vec_new::<u64>();
+        let mut vals: Vec<u64> = Vec::<u64>::new();
         vals.push(base + k);
         vals.push(base + k + 1u64);
-        assert(m.insert(base + k, &vals), "dyn insert must succeed");
+        assert(m.insert(base + k, &vals).unwrap(), "dyn insert must succeed");
         k = k + 1u64;
     }
     // duplicate rejects through the boundary
-    let mut dup: Vec<u64> = vec_new::<u64>();
+    let mut dup: Vec<u64> = Vec::<u64>::new();
     dup.push(7u64);
-    assert(!m.insert(base, &dup), "dyn duplicate insert must reject");
+    assert(!m.insert(base, &dup).unwrap(), "dyn duplicate insert must reject");
     // read back
-    let mut out: Vec<u64> = vec_new::<u64>();
+    let mut out: Vec<u64> = Vec::<u64>::new();
     assert(m.find(base + (n / 2u64), &mut out), "dyn find must hit");
     assert(out.length() == 2, "dyn find run length");
     assert(out.get(0) == base + (n / 2u64), "dyn find value 0");
@@ -71,14 +71,14 @@ fn run_all() -> i32 {
     let mut snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
 
     // the THREAD-LOCAL plane: the container handle rides Rc
-    let mut h = create_ctr_rc::<typeof(Multimap::<u64, u64>)>(&snap, 1u64);
+    let mut h = create_ctr_rc::<typeof(Multimap::<u64, u64>)>(&snap, 1u64).unwrap();
     let got: u64 = drive_via(&*h.borrow(), 1000u64, 50u64);
     if got != 50u64 { return 1i32; }
     // an Rc CLONE of the same handle writes too (shared-view semantics)
     let mut h2 = h.clone_ref();
-    let mut more: Vec<u64> = vec_new::<u64>();
+    let mut more: Vec<u64> = Vec::<u64>::new();
     more.push(9u64);
-    assert(h2.borrow_mut().insert(2000u64, &more), "insert via the Rc clone");
+    assert(h2.borrow_mut().insert(2000u64, &more).unwrap(), "insert via the Rc clone");
     if h.borrow_mut().size() != 51u64 { return 6i32; }
 
     // the supertrait plane over the same object

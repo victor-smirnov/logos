@@ -534,6 +534,31 @@ serialize for keys (key-ordered rehash + exact-size copies — a cost decision
 inside the ONE shared clone walker), or (b) a structural comparator that walks
 the two runs instead of `memcmp`. Decide at S5.
 
+## OPEN-2 — the row type a query sees
+
+Blocks ADR 0020 step 5 (an index as an access path).
+
+- **Decision so far (User).** The table's Deem view is typed. Its row type is not a Logos `struct`, which is too poor for the job. The candidate is a dedicated schema in the Writ format. It needs a design stage of its own.
+- **The mechanism (User).** The same as a container's configuration (ADR 0021): a Writ document embedded in Logos, which may hold language types as values (`@type(T)`), and a type parameterized by a `WritStatic` document is identified by the document's byte hash (`type.identity.wstatic-config`). The difficulty is that a table's metadata then comes in two fragments:
+  - a TYPE-level fragment, which makes the type the query is checked against;
+  - an INSTANCE-level fragment, which describes one table and does not make a new type.
+- **Today's fields against the two fragments** (a starting point for the design, not a decision):
+  - plainly instance-level: `next_oid` and each index's `ctr`;
+  - what a query reads, so candidates for the type: the kind, each column's id, name, type and nullability, and which columns are indexed and whether uniquely;
+  - in tension with a fixed type: `add_column`, `drop_column` and `retype` change the schema at runtime, and `retype` gives the column a new id (D3). If the type fragment names only the columns a query reads and is checked against the instance's schema at open, schema evolution does not make a new type, and a dropped or retyped column the type names fails at open.
+- **Why the view must change.** The table's source is `entry(key, val)`, and `val` is a `TableRow` handle. A query cannot name a column, so `where r.qty == 4` cannot be written and the planner has no predicate to answer with an index. The planner side exists: a source may declare `op entry.<col> eq|ge|le = f exact` on any column, and `access_plan` prefers a point probe over a range over a scan.
+- **What the schema holds today** (`logos.mem.writ.table`):
+  - a `Column` has `name`, `ty: ColType` (`int`, `bool`, `float`, `string`, `array`, `map`, `row`), `nullable` and `live`;
+  - a dropped column stays as `live = false`, so an absent cell (the column is not in the row's era, D3) differs from a present null (SQL NULL);
+  - an `IndexDef` has `col`, `unique` and `ctr`;
+  - `array`, `map` and `row` carry no element or field types;
+  - the schema is runtime data, but a Deem plan is fixed at macro expansion.
+- **Questions for the design stage.**
+  - How a query names the schema at compile time, and how the schema is checked against `TableMetadata` at open.
+  - How the absent-versus-null distinction reaches a column's type.
+  - Whether the schema declares the indexed columns, so that the view declares their `op`s, and how that is checked against the attached indexes.
+  - Element and field types of `array`, `map` and `row` columns.
+
 ---
 
 ## Slices

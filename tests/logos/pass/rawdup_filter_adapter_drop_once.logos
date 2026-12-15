@@ -15,19 +15,19 @@ use logos.mem.collections.vec;
 // this family is the EXACT set of destructor lines — "it stopped crashing" is not it.
 struct Inner { pub n: i64, pub v: Vec<i64> }
 impl Drop for Inner { fn drop(self: &mut Inner) { println!("DROP n={}", self.n); } }
-fn mk(n: i64) -> Inner { let mut v: Vec<i64> = vec_new::<i64>(); v.push(n); return Inner { n: n, v: v }; }
+fn mk(n: i64) -> Inner { let mut v: Vec<i64> = Vec::<i64>::new(); v.push(n); return Inner { n: n, v: v }; }
 
 fn keep(x: &Inner) -> bool { return x.n != 2i64; }
 
 fn main() -> i32 {
     println!("-- forward");
-    let mut s: Vec<Inner> = vec_new::<Inner>();
+    let mut s: Vec<Inner> = Vec::<Inner>::new();
     s.push(mk(1i64)); s.push(mk(2i64)); s.push(mk(3i64));
     let f: FilterIter<VecIntoIter<Inner>, Inner, _> =
         iter_filter::<VecIntoIter<Inner>, Inner, _>(s.into_iter(), keep);
     println!("count={}", f.count());
     println!("-- backward");
-    let mut s2: Vec<Inner> = vec_new::<Inner>();
+    let mut s2: Vec<Inner> = Vec::<Inner>::new();
     s2.push(mk(11i64)); s2.push(mk(2i64)); s2.push(mk(13i64));
     let mut f2: FilterIter<VecIntoIter<Inner>, Inner, _> =
         iter_filter::<VecIntoIter<Inner>, Inner, _>(s2.into_iter(), keep);

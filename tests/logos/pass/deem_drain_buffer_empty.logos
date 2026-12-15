@@ -108,7 +108,7 @@ pub deem selfstep(xs: &[Bound], s: &Src) {
 }
 
 fn main() -> i32 {
-    let mut xs: Vec<Bound> = vec_new::<Bound>();
+    let mut xs: Vec<Bound> = Vec::<Bound>::new();
     xs.push(Bound { k: 1i64 });
 
     // ── EMPTY LANDING: built, never pushed to, read by index ────────────────

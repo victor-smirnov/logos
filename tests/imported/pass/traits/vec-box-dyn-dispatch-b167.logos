@@ -25,7 +25,7 @@ impl Shape for Square { fn area(self: &Square) -> i64 { return self.side * self.
 impl Shape for Rect { fn area(self: &Rect) -> i64 { return self.w * self.h; } }
 
 fn main() -> i32 {
-    let mut v: Vec<Box<dyn Shape>> = vec_new::<Box<dyn Shape>>();
+    let mut v: Vec<Box<dyn Shape>> = Vec::<Box<dyn Shape>>::new();
     v.push(box_new(Square { side: 3i64 }));
     v.push(box_new(Rect { w: 4i64, h: 5i64 }));
     let mut acc: i64 = 0i64;

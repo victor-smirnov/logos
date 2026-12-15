@@ -18,7 +18,7 @@
 ; ── FREEZE across an import boundary: the full bundle on BOTH parameters. ───
 ; The mangled name is pinned as far as `i64__cmp`, so the line cannot drift
 ; onto some other comparison function.
-; CHECK-DAG: declare {{.*}}@{{[^(]*}}logos.lang.cmp.i64__cmp{{[^(]*}}(ptr noalias noundef readonly align 8 dereferenceable(8), ptr noalias noundef readonly align 8 dereferenceable(8))
+; CHECK-DAG: declare {{.*}}@{{[^(]*}}logos.lang.cmp$$i64__cmp{{[^(]*}}(ptr noalias noundef readonly align 8 dereferenceable(8), ptr noalias noundef readonly align 8 dereferenceable(8))
 
 ; ── NON-FREEZE across the SAME import boundary: the layout half survives
 ;    (noundef/align/dereferenceable are orthogonal to interior mutability),

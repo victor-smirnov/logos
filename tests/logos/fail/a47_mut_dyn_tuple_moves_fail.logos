@@ -1,0 +1,8 @@
+// ADR 0047 R1 (D4): a tuple holding `&mut dyn Tr` is not Copy (rustc E0382).
+package t;
+use logos.mem.boxed; use logos.std.fmt; use logos.mem.collections.vec;
+trait Tr { fn get(&self) -> i64; fn bump(&mut self); }
+struct S { n: i64 }
+impl Drop for S { fn drop(&mut self) { println!("drop S{}", self.n); } }
+impl Tr for S { fn get(&self) -> i64 { return self.n; } fn bump(&mut self) { self.n = self.n + 1; } }
+fn main() { let mut s = S { n: 1 }; let x: &mut dyn Tr = &mut s; let t = (x, 1); let u = t; let v = t; u.0.bump(); }

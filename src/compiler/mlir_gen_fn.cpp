@@ -548,6 +548,7 @@ void MLIRGenImpl::forward_declare(mlir::ModuleOp mod, lir_view::FunctionView fn,
     // key off `link`; only the diagnostic keeps the raw fn.name.
     const std::string link = link_name(fn);
     if (!declared_fn_names_.insert(link).second) return;
+    if (link != fn_name) link_of_name_.emplace(fn_name, link);
     if (fn.is_vararg()) {
         // Vararg extern fns use llvm.func (func dialect doesn't support varargs)
         llvm::SmallVector<mlir::Type> param_types;
@@ -570,6 +571,17 @@ void MLIRGenImpl::forward_declare(mlir::ModuleOp mod, lir_view::FunctionView fn,
     // creation time to avoid the separate setPrivate-by-name pass.
     if (fn.is_extern() || is_binary_skip) f.setPrivate();
     apply_param_attrs(f, fn);
+    // ADR 0044 D1: the hints, and `noreturn` from a `!` return, on the definition and on every declaration.
+    {
+        namespace dk = lir_schema::decl_keys;
+        llvm::SmallVector<mlir::Attribute> pt;
+        const int64_t h = fn.fn_hints();
+        for (auto [bit, name] : {std::pair{dk::HintInline, "inlinehint"}, {dk::HintAlways, "alwaysinline"},
+                                 {dk::HintNever, "noinline"}, {dk::HintCold, "cold"}})
+            if (h & bit) pt.push_back(builder_.getStringAttr(name));
+        if (fn_ret && fn_ret.kind() == LogosType::Kind::Never) pt.push_back(builder_.getStringAttr("noreturn"));
+        if (!pt.empty()) f->setAttr("passthrough", builder_.getArrayAttr(pt));
+    }
     mod.push_back(f);
     mark_funcs_dirty();   // invalidate the canonical-resolution index
     // Record Logos-level param types for dyn coercion at call sites.
@@ -828,10 +840,14 @@ bool MLIRGenImpl::gen_function_body(mlir::func::FuncOp func, lir_view::FunctionV
     // branches may remap).
     if (debug_info_ && di_subprogram_) {
         for (size_t i = 0; i < fn_params.size(); ++i) {
-            if (i >= entry->getNumArguments()) break;
+            // The same slot map as the binding above: a zero-width (`()`)
+            // param has no argument, and the ones after it are shifted.
+            int arg_i = arg_of_param ? (*arg_of_param)[i] : (int)i;
+            if (arg_i < 0) continue;
+            if ((unsigned)arg_i >= entry->getNumArguments()) break;
             emit_param_dbg_declare(std::string(fn_params[i].name()),
                                    fn_params[i].type(gfb_pool),
-                                   entry->getArgument(i), (unsigned)i + 1,
+                                   entry->getArgument((unsigned)arg_i), (unsigned)i + 1,
                                    di_scope_line_);
         }
     }

@@ -48,7 +48,7 @@ impl Rng {
 
 // raw data flat stride 3; col2 forced to row index (unique tag).
 fn gen_rows(rng: &mut Rng, n: usize, vrange: i64) -> Vec<i64> {
-    let mut v: Vec<i64> = vec_new::<i64>();
+    let mut v: Vec<i64> = Vec::<i64>::new();
     let mut i: usize = 0;
     while i < n {
         v.push(rng.upto(vrange));   // a0
@@ -75,7 +75,7 @@ fn eq_ord(a: &Vec<i64>, b: &Vec<i64>) -> bool {
 }
 
 fn slabA(raw: &Vec<i64>) -> Vec<SA> {
-    let mut v: Vec<SA> = vec_new::<SA>(); let n: usize = nrows_of(raw); let mut i: usize = 0;
+    let mut v: Vec<SA> = Vec::<SA>::new(); let n: usize = nrows_of(raw); let mut i: usize = 0;
     while i < n { v.push(SA { a0: rg(raw, i, 0), a1: rg(raw, i, 1), a2: rg(raw, i, 2) }); i = i + 1; }
     return v;
 }
@@ -84,7 +84,7 @@ fn slabA(raw: &Vec<i64>) -> Vec<SA> {
 // preserves input order among equal keys (== engine's stable insertion sort).
 fn stable_order(raw: &Vec<i64>, kc: usize, desc: bool) -> Vec<usize> {
     let n: usize = nrows_of(raw);
-    let mut ord: Vec<usize> = vec_new::<usize>();
+    let mut ord: Vec<usize> = Vec::<usize>::new();
     let mut i: usize = 0;
     while i < n {
         // insertion of i keeping stability
@@ -121,8 +121,8 @@ fn main() -> i32 {
 
         let sla: Vec<SA> = slabA(&av);
 
-        let mut stat: Vec<i64> = vec_new::<i64>();
-        let mut naive: Vec<i64> = vec_new::<i64>();
+        let mut stat: Vec<i64> = Vec::<i64>::new();
+        let mut naive: Vec<i64> = Vec::<i64>::new();
 
         if shape == 0i64 {
             // order by a0 ASC
@@ -164,7 +164,7 @@ fn main() -> i32 {
             // group by a0 aggregate sum(a1), order by key DESC
             stat = sg_ord(sla.as_slice()).unwrap();
             // distinct keys, then order desc
-            let mut keys: Vec<i64> = vec_new::<i64>(); let mut r: usize = 0;
+            let mut keys: Vec<i64> = Vec::<i64>::new(); let mut r: usize = 0;
             while r < na { let k: i64 = rg(&av, r, 0); if !contains(&keys, k) { keys.push(k); } r = r + 1; }
             // selection sort keys DESC (keys unique, stability irrelevant)
             let mut i2: usize = 0;
@@ -183,7 +183,7 @@ fn main() -> i32 {
         } else if shape == 6i64 {
             // group by a0 aggregate count, having c>=2, order by key ASC
             stat = sg_hav(sla.as_slice()).unwrap();
-            let mut keys: Vec<i64> = vec_new::<i64>(); let mut r: usize = 0;
+            let mut keys: Vec<i64> = Vec::<i64>::new(); let mut r: usize = 0;
             while r < na { let k: i64 = rg(&av, r, 0); if !contains(&keys, k) { keys.push(k); } r = r + 1; }
             // sort keys ASC
             let mut i2: usize = 0;

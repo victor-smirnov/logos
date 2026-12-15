@@ -149,7 +149,7 @@ impl<T: Copy> Cell<T> {
         unsafe {
             let p: *mut T = self.inner.get();
             let old: T = logos.lang.ptr::read(p as *const T);   // #463
-            *p = val;
+            logos.lang.ptr::write(p, val);
             return old;
         }
     }
@@ -160,8 +160,8 @@ impl<T: Copy> Cell<T> {
             let a: *mut T = self.inner.get();
             let b: *mut T = other.inner.get();
             let tmp: T = logos.lang.ptr::read(a as *const T);   // #463
-            *a = logos.lang.ptr::read(b as *const T);
-            *b = tmp;
+            logos.lang.ptr::write(a, logos.lang.ptr::read(b as *const T));
+            logos.lang.ptr::write(b, tmp);
         }
     }
 
@@ -181,7 +181,7 @@ pub fn cell_take<T: Copy + Default>(c: &Cell<T>) -> T {
     unsafe {
         let p: *mut T = c.as_ptr();
         let old: T = logos.lang.ptr::read(p as *const T);   // #463
-        *p = T::default();
+        logos.lang.ptr::write(p, T::default());
         return old;
     }
 }
@@ -333,7 +333,7 @@ impl<T> RefCell<T> {
         let mut g: RefMut<T> = self.borrow_mut();
         unsafe {
             let old: T = logos.lang.ptr::read(g.value as *const T);   // #463
-            *g.value = t;
+            logos.lang.ptr::write(g.value, t);
             return old;
         }
     }
@@ -345,8 +345,8 @@ impl<T> RefCell<T> {
         let mut b: RefMut<T> = other.borrow_mut();
         unsafe {
             let tmp: T = logos.lang.ptr::read(a.value as *const T);   // #463
-            *a.value = logos.lang.ptr::read(b.value as *const T);
-            *b.value = tmp;
+            logos.lang.ptr::write(a.value, logos.lang.ptr::read(b.value as *const T));
+            logos.lang.ptr::write(b.value, tmp);
         }
     }
 }
@@ -568,7 +568,7 @@ impl<T> OnceCell<T> {
                 return Result::<(), T>::Err(value);
             }
             drop_in_place::<T>(self.storage.get());
-            *self.storage.get() = value;
+            logos.lang.ptr::write(self.storage.get(), value);
             *self.present.get() = true;
             return Result::<(), T>::Ok(());
         }
@@ -586,7 +586,7 @@ impl<T> OnceCell<T> {
                 // destroyed value across a call the cell does not control.
                 let v: T = f();
                 drop_in_place::<T>(self.storage.get());
-                *self.storage.get() = v;
+                logos.lang.ptr::write(self.storage.get(), v);
                 *self.present.get() = true;
             }
             return &*self.storage.get();

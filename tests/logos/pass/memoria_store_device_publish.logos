@@ -37,7 +37,7 @@ fn need(o: Option<Rc<dyn Snapshot>>) -> Rc<dyn Snapshot> {
 
 // sum over the first N keys k = 3i of (i + 1) * value(k), plus the size
 fn digest(s: &Rc<dyn Snapshot>) -> u64 {
-    let l = open_ctr::<typeof(Ledger)>(s, LEDGER);
+    let l = open_ctr::<typeof(Ledger)>(s, LEDGER).unwrap();
     let mut h: u64 = l.size();
     let mut i: u64 = 0u64;
     while i < N { h = h + (i + 1u64) * l.get_or(i * 3u64, 0u64); i = i + 1u64; }
@@ -60,21 +60,21 @@ fn main() -> i32 {
     {
         let s1: Rc<dyn Snapshot> = store_fork_rc(&mut st);
         {
-            let mut l = create_ctr::<typeof(Ledger)>(&s1, LEDGER);
+            let mut l = create_ctr::<typeof(Ledger)>(&s1, LEDGER).unwrap();
             let mut i: u64 = 0u64;
-            while i < N { l.insert(i * 3u64, i + 5u64); i = i + 1u64; }
+            while i < N { l.insert(i * 3u64, i + 5u64).unwrap(); i = i + 1u64; }
         }
-        s1.commit();
+        s1.commit().unwrap();
         s1_id = s1.snapshot_id();
         // X: a side branch rewriting every value, so its tree is its own
         let x: Rc<dyn Snapshot> = need(store_fork_from(&mut st, s1_id));
         x.set_as_branch("tmp");
         {
-            let mut l = open_ctr::<typeof(Ledger)>(&x, LEDGER);
+            let mut l = open_ctr::<typeof(Ledger)>(&x, LEDGER).unwrap();
             let mut i: u64 = 0u64;
-            while i < N { l.insert(i * 3u64, i + 9u64); i = i + 1u64; }
+            while i < N { l.insert(i * 3u64, i + 9u64).unwrap(); i = i + 1u64; }
         }
-        x.commit();
+        x.commit().unwrap();
         x_id = x.snapshot_id();
         println!("before publish {} {}", digest(&s1) == expect(5u64, N), digest(&x) == expect(9u64, N));
     }
@@ -92,11 +92,11 @@ fn main() -> i32 {
     {
         let s3: Rc<dyn Snapshot> = need(store_fork_from(&mut st, s1_id));
         {
-            let mut l = open_ctr::<typeof(Ledger)>(&s3, LEDGER);
+            let mut l = open_ctr::<typeof(Ledger)>(&s3, LEDGER).unwrap();
             let mut i: u64 = 0u64;
-            while i < 3u64 * N { l.insert(i * 3u64 + 1u64, i); i = i + 1u64; }
+            while i < 3u64 * N { l.insert(i * 3u64 + 1u64, i).unwrap(); i = i + 1u64; }
         }
-        s3.commit();
+        s3.commit().unwrap();
     }
 
     // restart: the published state, X included; the later commit is gone
@@ -117,11 +117,11 @@ fn main() -> i32 {
     {
         let s4: Rc<dyn Snapshot> = store_fork_rc(&mut st2);
         {
-            let mut l = open_ctr::<typeof(Ledger)>(&s4, LEDGER);
+            let mut l = open_ctr::<typeof(Ledger)>(&s4, LEDGER).unwrap();
             let mut i: u64 = 0u64;
-            while i < N { l.insert(i * 3u64, i + 11u64); i = i + 1u64; }
+            while i < N { l.insert(i * 3u64, i + 11u64).unwrap(); i = i + 1u64; }
         }
-        s4.commit();
+        s4.commit().unwrap();
     }
     println!("publish again {}", store_publish(&mut st2));
     let mut st3: Arc<MemoryStore> = match store_reopen(st2) {

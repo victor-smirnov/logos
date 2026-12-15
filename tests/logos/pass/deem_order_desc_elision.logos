@@ -110,11 +110,11 @@ const N: u64 = 8u64;
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut c = create_ctr::<typeof(Ded)>(&snap, 1u64);
+    let mut c = create_ctr::<typeof(Ded)>(&snap, 1u64).unwrap();
     // val = 100 - key*7 — strictly DECREASING in key, so `key desc` and
     // `val desc` are exact reverses and no single sequence satisfies both.
     let mut k: u64 = 0u64;
-    while k < N { c.insert(k, 100u64 - k * 7u64); k = k + 1u64; }
+    while k < N { c.insert(k, 100u64 - k * 7u64).unwrap(); k = k + 1u64; }
 
     // ── ADMIT, ascending: unchanged by this stage ──────────────────────────
     let a: Vec<(u64, u64)> = match desc_asc(&c)

@@ -69,7 +69,7 @@ impl Lcg {
 }
 
 // A source and its model: every write goes to both.
-fn put(h: &mut <typeof(Kv) as CtrFamily>::Handle, m: &mut HashMap<i64, i64>, k: i64, v: i64) { h.insert(k, v); let _ = m.insert(k, v); }
+fn put(h: &mut <typeof(Kv) as CtrFamily>::Handle, m: &mut HashMap<i64, i64>, k: i64, v: i64) { h.insert(k, v).unwrap(); let _ = m.insert(k, v); }
 fn del(h: &mut <typeof(Kv) as CtrFamily>::Handle, m: &mut HashMap<i64, i64>, k: i64) { let _ = h.remove(k); let _ = m.remove(&k); }
 
 fn change(rng: &mut Lcg, h: &mut <typeof(Kv) as CtrFamily>::Handle, m: &mut HashMap<i64, i64>, keys: u64, vals: u64) {
@@ -110,7 +110,7 @@ fn zt(v: &Vec<(i64, i64)>) -> ZSet<(i64, i64)> {
     return z;
 }
 
-fn kv(s: &Rc<dyn Snapshot>, id: u64) -> <typeof(Kv) as CtrFamily>::Handle { return open_ctr::<typeof(Kv)>(s, id); }
+fn kv(s: &Rc<dyn Snapshot>, id: u64) -> <typeof(Kv) as CtrFamily>::Handle { return open_ctr::<typeof(Kv)>(s, id).unwrap(); }
 
 // The one-shot queries over a snapshot's containers.
 struct Want { g: ZSet<i64>, p: ZSet<i64>, x: ZSet<(i64, i64)> }
@@ -140,10 +140,10 @@ fn deltas(s: &Rc<dyn Snapshot>, base: &Rc<dyn Snapshot>) -> (GDeltaIn, PDeltaIn,
 
 fn step_in<C: StoredCircuit>(s: &Rc<dyn Snapshot>, first: bool, id: u64, c: &mut C, d: &C::Tick) -> bool {
     if first {
-        let mut z = create_ctr::<typeof(ZRows)>(s, id);
+        let mut z = create_ctr::<typeof(ZRows)>(s, id).unwrap();
         return match circuit_tick::<C, _>(c, d, &mut z) { Result::Ok(_) => true, Result::Err(_) => false };
     }
-    let mut z = open_ctr::<typeof(ZRows)>(s, id);
+    let mut z = open_ctr::<typeof(ZRows)>(s, id).unwrap();
     return match circuit_tick::<C, _>(c, d, &mut z) { Result::Ok(_) => true, Result::Err(_) => false };
 }
 // One stored step of the three circuits on the writable snapshot `s`.
@@ -164,9 +164,9 @@ fn step_plain(s: &Rc<dyn Snapshot>, base: &Rc<dyn Snapshot>, c: &mut Circuits) -
 }
 fn open_all(s: &Rc<dyn Snapshot>) -> Option<Circuits> {
     let mut c: Circuits = circuits_new();
-    let za = open_ctr::<typeof(ZRows)>(s, 11u64);
-    let zb = open_ctr::<typeof(ZRows)>(s, 12u64);
-    let zc = open_ctr::<typeof(ZRows)>(s, 13u64);
+    let za = open_ctr::<typeof(ZRows)>(s, 11u64).unwrap();
+    let zb = open_ctr::<typeof(ZRows)>(s, 12u64).unwrap();
+    let zc = open_ctr::<typeof(ZRows)>(s, 13u64).unwrap();
     let a: bool = match circuit_open::<GCircuit, _>(&mut c.cg, &za) { Result::Ok(b) => b, Result::Err(_) => false };
     let b: bool = match circuit_open::<PCircuit, _>(&mut c.cp, &zb) { Result::Ok(b) => b, Result::Err(_) => false };
     let e: bool = match circuit_open::<XCircuit, _>(&mut c.cx, &zc) { Result::Ok(b) => b, Result::Err(_) => false };
@@ -182,7 +182,7 @@ fn run(name: &str, mut st: Arc<MemoryStore>) {
     // the empty snapshot every source starts from
     let e0: Rc<dyn Snapshot> = store_fork_rc(&mut st);
     let empty: u64 = e0.snapshot_id();
-    e0.commit();
+    e0.commit().unwrap();
     let mut rng: Lcg = Lcg { s: 4321u64 };
     let mut mr: HashMap<i64, i64> = HashMap::new();
     let mut ms: HashMap<i64, i64> = HashMap::new();
@@ -200,10 +200,10 @@ fn run(name: &str, mut st: Arc<MemoryStore>) {
         {
             let br: HashMap<i64, i64> = copy_map(&mr); let bs: HashMap<i64, i64> = copy_map(&ms);
             let be: HashMap<i64, i64> = copy_map(&me); let bt: HashMap<i64, i64> = copy_map(&mt);
-            let mut hr = if i == 0i64 { create_ctr::<typeof(Kv)>(&s, RS) } else { kv(&s, RS) };
-            let mut hs = if i == 0i64 { create_ctr::<typeof(Kv)>(&s, SS) } else { kv(&s, SS) };
-            let mut he = if i == 0i64 { create_ctr::<typeof(Kv)>(&s, ES) } else { kv(&s, ES) };
-            let mut ht = if i == 0i64 { create_ctr::<typeof(Kv)>(&s, TS) } else { kv(&s, TS) };
+            let mut hr = if i == 0i64 { create_ctr::<typeof(Kv)>(&s, RS).unwrap() } else { kv(&s, RS) };
+            let mut hs = if i == 0i64 { create_ctr::<typeof(Kv)>(&s, SS).unwrap() } else { kv(&s, SS) };
+            let mut he = if i == 0i64 { create_ctr::<typeof(Kv)>(&s, ES).unwrap() } else { kv(&s, ES) };
+            let mut ht = if i == 0i64 { create_ctr::<typeof(Kv)>(&s, TS).unwrap() } else { kv(&s, TS) };
             change(&mut rng, &mut hr, &mut mr, 12u64, 8u64);
             change(&mut rng, &mut hs, &mut ms, 8u64, 4u64);
             change(&mut rng, &mut he, &mut me, 8u64, 8u64);
@@ -215,7 +215,7 @@ fn run(name: &str, mut st: Arc<MemoryStore>) {
         if !equal(&c, &want(&s)) { tok = false; }
         prev = s.snapshot_id();
         if i == CHECK { at_check = prev; }
-        s.commit();
+        s.commit().unwrap();
         i = i + 1i64;
     }
     println!("{} deltas {}", name, dok);
@@ -256,7 +256,7 @@ fn run(name: &str, mut st: Arc<MemoryStore>) {
         }
         Option::None => false
     };
-    f.commit();
+    f.commit().unwrap();
     let fh: Rc<dyn Snapshot> = find(&mut st, fid);
     fok = fok && match open_all(&fh) { Option::Some(k) => equal(&k, &want(&fh)), Option::None => false };
     let still: Want = want(&head);

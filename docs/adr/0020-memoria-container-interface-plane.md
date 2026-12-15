@@ -317,6 +317,94 @@ Consequences for the interface language:
   INSERT FROM SELECT + DBSP = a materialized view with automatic
   maintenance — the write and incremental planes converge.
 
+**Decided (User):**
+
+- *Surface.* A statement is the body of a `deem` item, at the top level only: never inside a `rel` or a recursion. The target is a `&mut` parameter.
+  ```logos
+  pub deem restock(t: &mut Stock, src: &[Arrival]) { insert into t from src a select (a.sku, a.qty) }
+  pub deem purge(t: &mut Stock, lo: i64) { delete from t e where e.val < lo }
+  pub deem bump(t: &mut Stock) { update t e set val = e.val + 1 where e.key > 10 }
+  ```
+  The statement's delta is checked whole before the first write, so a refused statement writes nothing. The commit is the caller's, as with `circuit_tick`.
+  The streaming `insert into` / `upsert into` is the exception (ADR 0042 E3). When the source query takes the §12 direct door and does not read the target, the statement writes packet by packet. Each packet is checked whole before it writes. A refusal after an earlier packet wrote leaves those packets in place and carries `RevertContainer`; `revert_updates()` drops them. A buffered source is one packet, so its refusal writes nothing and says `Retry`.
+- *A present key.* An INSERT of a key already in an `ordered_map`, or in a table with a unique key, refuses the whole statement, as in SQL. Replacing a row is an UPDATE. An explicit upsert form may come later.
+- *First slice.* The targets are the Canon containers whose entry is typed: `ordered_map`, `multimap` and the Z-set (`str -> i64`). Tables wait for their row type (ADR 0027 OPEN-2). CTAS and the bulk pipe are the second slice, together with the ingestion gate.
+
+**Slice 1a, an `ordered_map` with a fixed-width key and value:**
+
+- *Grammar* (`wql.peg`). A program ends in a query or in a statement (`dml_stmt`), after any rels. A rel body is a `query`, so a statement there does not parse. New keywords: `insert`, `into`, `delete`, `update` and `set`.
+- *Lowering.*
+  - `core::lower_program` lowers the statement's query into the entry and records the statement as `CProgram.dml`.
+  - An insert keeps its own `select`.
+  - `crewrite::core_desugar_dml` writes the other two projections: `e.key` for a delete, `(e.key, new key, new value)` for an update. `set` names the target's columns, `key` and `val`.
+- *Emission* (`wql::deem_dml`). The query is emitted as a private `__dml_<name>` that takes the target as `&`. An insert whose query does not read its target is not handed it, and its natspec entry is dropped: every native source the query is handed is scanned, so passing an unread target would drain the whole map on each insert. The fn under the written name runs it and hands the rows to `dml_insert`, `dml_delete` or `dml_update`, which live in `logos.std.wql.dml`. The fn returns `Result<u64, DmlError>`, the row count. A failed query is `DmlError::QueryFailed`. The variant is not named `Query`, which is a cut symbol of the interpreter census.
+- *Refusal before the first write.*
+  - An insert refuses a present key (`KeyPresent`) and a key the statement writes twice (`KeyRepeated`).
+  - An update refuses a new key written twice. It also refuses a new key held by a row the statement leaves alone. It admits a key that another of its rows vacates.
+- *The target.* `impl DmlMap<K, V>` is emitted on every BTSS `ordered_map` family whose key and value are fixed-width (`container_item::emit_cow_map`).
+- *Fixtures.* Each expected count was computed by hand from the fixture's data, independently of the compiler.
+  - `pass/deem_dml_ordered_map`, checked against a `BTreeMap` model after every statement: 300 scrambled inserts, the two insert refusals, a delete by value, an update of values, a key move, a move onto a kept key (refused), a shift onto vacated keys, an insert from a rel, an insert that reads its own target, a private statement, and a delete with no predicate.
+  - `fail/deem_dml_target_not_mut`, `fail/deem_dml_update_column` and `fail/deem_dml_in_rel`.
+  - `pass/deem_mut_container_param`: a `&mut` container parameter keeps its `mut` and its native source.
+- *Controls.* Each one turned the pass fixture red through `lt`:
+  - the present-key check removed;
+  - the repeat check removed;
+  - the kept-key check removed;
+  - vacated keys not admitted.
+- *Compiler.* The compiler fix, from the peer session, lands with this slice. Two places in `sema_expr.cpp` lost a parameter's `&mut`:
+  - the respelling of a `<typeof(C) as CtrFamily>::Handle` projection by its struct name;
+  - the native-source lookup, which read `&mut H` as `mut H`. Both natspec copies now strip the reference spelling with `deem_param_base_type_` (`&`, `&'a`, `&mut`).
+- *Pins.* Measured leave-one-out per fixture, with the attribution in each pin's comment in `plan_ground_census_gate.sh`. The DML fixture adds 8 query outputs: 3 are direct doors and 5 refused. It adds no drain.
+
+**Slice 1b, a `str` value:**
+
+- *Owned rows.* A query row that reads the target holds a lazy `{N}Value` handle, which borrows the map, while the write takes it mutably. The wrapper first turns the rows into owned rows with `DmlOwn`: `dml_own_pairs` for an insert, `dml_own_triples` for an update. Then it writes. `DmlOwn` is implemented for the primitives, `String` and `&str` in `logos.std.wql.dml`; Canon implements it for each family's `{N}Value` (to `String`).
+- *The target.* A volume family implements `DmlMap<K, String>`. `DmlMap::dml_put` takes the value by reference.
+  - A volume family gains `contains_key`. Its `get_or` cannot tell an empty value from a miss.
+- *Frame limit.* `DmlMap::dml_fits` is checked with the other refusals before the first write. A row over the frame limit refuses the statement as `DmlError::TooLarge`, instead of tripping `insert`'s assert halfway through.
+- *Fixture.* `pass/deem_dml_str_value`, checked against a `BTreeMap<i64, String>` model:
+  - 200 inserts with values of varying length;
+  - a present key (refused);
+  - a delete;
+  - a key move that carries the stored value;
+  - an insert that copies values out of the target;
+  - an update that sets a value from a `&str` parameter;
+  - a value over the frame limit (refused, together with its small sibling row).
+- *Controls.* Each turned the fixture red through `lt`: `dml_fits` always true (the assert aborts mid-statement), and a `{N}Value` owned as an empty string.
+- *Compiler divergence, closed.* `impl DmlOwn for &'s str` once had to spell its receiver `self: &Self`, because the Rust spelling `&&'s str` was refused as not matching the trait. Closed by `4150b665e` (squeue `impl_ref_target_self_receiver`); the impl now spells `self: &&'s str`.
+
+**Slice 1c, upsert:**
+
+- *Surface.* `upsert into t <query>`, the spelling CockroachDB uses. It is the explicit form of replacing on a present key, so `insert into` keeps SQL's refusal. New keyword: `upsert`.
+- *Semantics* (`dml_upsert`). A present key's value is replaced and an absent key is added. A key the statement writes twice still refuses (`KeyRepeated`): otherwise the result would depend on the order of the query's rows, which a relation does not have. The frame limit is checked before the first write, as for an insert.
+- *Fixture.* `pass/deem_dml_str_value` covers two present keys replaced (one with an empty value) plus a new key, and a repeated key (refused). A control removed the repeat check and turned the fixture red.
+- *Left in slice 1:*
+  - `multimap` and the Z-set, which were not Deem sources at slice 1c (a `str` key did not project; a multimap emitted no source). Both landed below.
+- *The multimap source, as measured *
+  - *No new hub trait.* A multimap implements `OrderedMapSource<K, V>`, with `rel entry(key, val)` giving one row per (key, value) pair, in key order and then stored value order. The hub does not promise one row per key: uniqueness is a separate `unique <rel> = <col>` declaration, which the Canon map families make and the multimap does not. The planner's consumers of order accept equal keys in a row. The merge join keeps a run of equal step rows (`__mr`), and `order by` and DESC elision hold under ties.
+  - *What it needs first is a forward walk.* The BTFL runtime has positional seeks only (`btfl_seek_nth`, `btfl_row_at`, `btfl_key_run`). A source built on the family's `seek(n)` cursors would pay one descent per row, O(n log n) for a scan. The step is a leaf-to-leaf walk over the key stream and its value runs (`btfl_walk_*`). The source's `rel entry` materializer and its `op entry.key eq/ge/le` ride on that walk.
+  - *Landed:*
+    - `btfl_walk_pairs` / `btfl_walk_next` in `logos.mem.bt.btfl`: one descent to the first leaf, then leaf to leaf through the path. A value run that continues into the next leaf keeps its key.
+    - The multimap family emits `{N}PairWalk`, a row-major `BatchStream` (ADR 0025 §1): each pull fills a window of up to 256 (key, value) rows from the walk. It also implements `OrderedBy<u64>`, `SizedStream` and `RowMajor`. It is row-major because a leaf's key column is run-encoded, and a row's key is its run's. The family also emits `impl OrderedMapSource<u64, u64>` with `rel entry = __ctr_mmrows_{N}` and `size entry = __ctr_mmsize_{N}` (the value stream's count, read off the root). The emitted scans call `next_batch()`, never a per-row `.next()`. `op entry.key eq = __ctr_mmat_{N} exact` answers `key == k` with the key's value run (`find`: one descent plus the run). The plan takes it and drops the residual filter. `op entry.key ge = __ctr_mmfrom_{N} exact` and `le = __ctr_mmupto_{N} exact` open the walk at a key: `btfl_walk_pairs_from(krank)` descends by the key symbol's count column, as `btfl_select` does, and keeps the path. The walk carries the rows still to come, counted off the root (`__ctr_mmbefore_{N}`: the value stream's rank at the key's symbol), which is also its exact `size`. `ge` starts at `seek_key(lo)`'s rank, and `le` stops before the first key above `hi`.
+    - Fixture: `pass/deem_multimap_source` has 500 keys, key k holding k mod 7 values, inserted in scrambled order, with a tree of level > 0. Every row is checked against the rule, and the counts are derived by hand (1494 pairs). A control whose walk stops at the first leaf turned it red.
+  - *The statement target, as landed *
+    - *A row is named by its key only when the key is unique.* The Canon `ordered_map` families (BTSS fixed-width, BTSS volume, BTFL) now declare `unique entry = key;`, as `BTreeMap` and `HashMap` already did. The multimap does not. The DML wrapper reads the target's `?key` natspec flag (`wql::dml_natspec_unique`). With it, a delete projects the key and an update `(old key, new key, new value)`, as before. Without it, a delete projects the pair `(key, val)` and an update `(old key, old value, new key, new value)` (`crewrite::core_desugar_dml`).
+    - *`DmlBag<K, V>`* (`logos.std.wql.dml`) is the write trait of a target with many values per key: `dml_fits`, `dml_add`, `dml_take`. A query keeps a repeated pair as two rows (measured), so a statement's row is one occurrence. `dml_bag_insert` adds pairs to present and new keys alike, with no present-key or repeated-key refusal. `dml_bag_delete` takes one occurrence per row. `dml_bag_update` takes every old pair before it adds the first new one. A row the query found and the target lacks is an assert.
+    - The multimap family emits `impl DmlBag<u64, u64>` and `take(key, val)`, which removes the first occurrence in stored order (`btfl_remove_rows` on the value stream). The key goes with its last value. `dml_add` appends to a present key's run and inserts a new key.
+    - `upsert into` a target whose key is not unique is refused at compile time: there is no one value to replace (`fail/deem_dml_upsert_multimap_fail`).
+    - Fixture: `pass/deem_dml_multimap` has 2000 pairs over 60 keys, the first 50 inserted twice, with a tree of level > 0. It is checked after every statement against a model, a list of pairs compared as a multiset, and the counts are derived independently. It covers a delete by value that takes both copies of a repeated pair, an update of values, an update of keys that merges runs and one that makes new keys, an insert that reads its target, and a delete of everything.
+- *A `str` key and the Z-set, as landed *
+  - *Semantics.* The Z-set is an `ordered_map` `entry { key: str, val: i64 }` (ADR 0039 M9), and a statement writes it as it writes any map: a row is a key and a value, and a present key refuses an insert. Weight arithmetic stays with `zset_apply`, which adds weights and drops a row that cancels to zero. A statement that wants that arithmetic says it, as `upsert` with `e.val + w`.
+  - *The source.* A BTSS `ordered_map` with a `str` key and a fixed-width value projects `rel entry(key, val)`, one row per entry in key order. A key is a VLE cell of its leaf, and the row lends it as `&'a str` (`key_at`), which is Copy, so a scan copies no key. The producer `{N}LeafWalk` is a `BatchStream` of one leaf's window per pull, with `SizedStream` and `OrderedBy<&str>`. `op entry.key eq/ge/le` land with one `seek_key` descent each. The family declares `order entry = key` and `unique entry = key`. A `str` value (a volume family) projects as the lazy handle `{N}Value<'a>` (ADR 0027 S5(d3)), whose `bytes()` reads the value when it is used; that family implements `DmlMap<String, String>` and `DmlOwn` for the handle. A private query fn whose generic params already named the query region (`{N}Value<'a>` in its row) was emitted with `<'a, 'a>`; `rexpr_walk::tps_with_query_region` now declares it once at the three sites that prefix it. Fixture: `pass/deem_dml_str_str` (300 keys, delete over `le`, update over `ge`, a key move that keeps its value, delete of everything; a control whose value handle named the window's first key turned it red).
+  - *Column vocabulary.* A hub trait's argument that is a borrowed `str` (`&'a str`) is written into the natspec as the column type `str`, the spelling a deem's own rel uses (`SemaChecker::native_source_spec`, `resolve_col_ty`). Spelled `&str`, it is not a type of the EL lattice, and the column was typed `i64`.
+  - *The target.* `DmlMap` now takes its key by reference, and the writes need `K: Ord + Clone`, not `Copy`. Every query column is owned before the write (`dml_own_keys`, `dml_own_pairs`, `dml_own_triples`, `dml_own_quads`, each over `DmlOwn`), because a key the query read from the target borrows it. The `str`-key family implements `DmlMap<String, V>`.
+  - Fixture: `pass/deem_dml_str_key` has 400 keys `"k<n>"` inserted in scrambled order, whose string order is not their number order, spanning leaves. It is checked after every statement against a sorted model, with counts derived independently. It covers an insert of a present key (refused), a delete by value, an update over a key range (`ge`), a point update (`eq`), a key move and a move onto a present key (refused), an insert into a second map from the first, an upsert that reads its own target, and a delete of everything.
+- *Slice 2, the bulk pipe for `insert into`, as landed *
+  - *The path.* `dml_insert` first hands its rows to the target's bulk builder, in key order. It does this when no key repeats and each row fits: `DmlMap::dml_put_run(rows, ord)`, which stages a buffer and calls `insert_batch`. `ord` is the rows' positions in key order (`dml_key_order`). Rows already in key order are not sorted. Other rows are sorted by a stable sort of their positions, and the rows themselves are not moved. A run that lands whole between two adjacent keys of the target holds no present key, so it needs no per-row lookup. A run that interleaves the target's keys is refused by the builder, which leaves the tree untouched. That run, and a statement that repeats a key or holds a row that does not fit, take the per-row path in the query's row order. That path refuses a present or repeated key as before, with the same first error. On a multimap, `dml_bag_insert` calls `DmlBag::dml_add_run`: the rows, in the same key order, are grouped into one entry per key, with the values in row order, and given to the BTFL `insert_batch`. A `str`-key map has no batch surface yet, and its `dml_put_run` returns false. A `str` value longer than the staging buffer's entry bound (1/4 block) also sends its statement row by row.
+  - *Read in place.* The splice reads its run from a `PkSrc`: a key cell pointer, a value cell pointer and a stride, or for VLE values a staging column. A staged buffer is a `PkSrc` of stride 1. When the rows are already in key order, `dml_key_order` returns an empty order, meaning the rows' own order. For a map of 8-byte integer keys and values, `dml_put_run` then points a `PkSrc` at the rows' key and value fields. The data is copied once, from the rows into the leaves. At 200k rows, the whole statement measures 291 Ir/row under callgrind, against about 321 for C++ Memoria's `Map::append` (`examples/ingest_map.cpp`).
+  - *What it is not yet.* The rows are still materialized as a `Vec` first. Other key and value types, and rows not in key order, are copied into the buffer. The library sorts at run time. The planner does not yet match plan order against a `builder(C, order_req)` fact, which would drop that sort when the plan already yields key order. The CTAS surface (`create … from`) and the ingestion gate against C++ Memoria are open.
+  - *Gate.* `logos_09_ctr_dml_bulk_insert` (`dml_bulk_insert_gate.sh`) counts calls with callgrind over `pass/deem_dml_bulk_insert`. That fixture checks every statement against a model: an i64 map, a str-value map and a multimap, with ascending, above-every-key, between-keys, present-key, repeated-key and out-of-order statements. The fixture also has out-of-order statements on all three families; the multimap one repeats each key. The gate asserts, exactly and from counts derived by hand: seven map runs and three multimap runs given to the builder; of the seven, four i64 runs read in place and three staged; per-row lookups only for the refused statements (34), 30 per-row writes and 60 adds. Two controls turned it red: one skipped the builder (2104 lookups), and one skipped the sort. A third control disabled the in-place read, and the gate refused (no `dml_put_run -> insert_run` edge).
+
 ### 4.4 DDL: managed tables vs mapped externals
 
 Two source classes in the plane:

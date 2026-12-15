@@ -1,0 +1,13 @@
+exit: 0
+stdout:
+insert: 300 rows
+insert of a present key: key present
+insert of a key twice: key repeated
+delete: 30 rows
+update values: 45 rows
+update keys: 8 rows
+update onto a kept key: key present
+update keys onto vacated keys: 8 rows
+insert from a rel: 147 rows
+insert from the target: 9 rows
+delete everything: 426 rows

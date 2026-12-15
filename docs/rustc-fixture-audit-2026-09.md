@@ -216,6 +216,7 @@ The shapes are `enum E { N, S(&[i64]) }`, `struct P { a: &i64, b: &i64 }`, `stru
 **What rustc says.** `error[E0106]: missing lifetime specifier` for eleven of them; `E0621` for `l7`
 (explicit-lifetime-required through an array element); `E0637` for `g_w01`
 (`where &T: Show` needs `&'a T` with a named binder). `d12` fails on a related elision shape.
+(`d12` now names its shared parameter region and is legal Rust; it leans on no divergence.)
 
 **Clause.** The family is canonised four times over:
 `grammar.generic.hrtb-binder` (grammar.md:117 — the `for<'a>` binder is parsed and **discarded**),

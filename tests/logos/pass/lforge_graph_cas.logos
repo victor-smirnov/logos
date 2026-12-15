@@ -189,13 +189,13 @@ unsafe fn write_text(path: &str, body: &str) {
     let p_cs: *mut u8 = cstr_of(path);
     let mut s: String = String::new();
     s.push_str(body);
-    write_string(p_cs as *const u8, &s);
+    let _ = write_string(p_cs as *const u8, &s);
     dealloc(p_cs);
 }
 
 fn main() -> i32 { unsafe {
-    rm_rf("/tmp/__lf_b04__");
-    mkdir_p("/tmp/__lf_b04__/src");
+    let _ = rm_rf("/tmp/__lf_b04__");
+    let _ = mkdir_p("/tmp/__lf_b04__/src");
 
     // Two input files.
     write_text("/tmp/__lf_b04__/src/a.logos", "package a;\n");
@@ -256,6 +256,6 @@ fn main() -> i32 { unsafe {
         }
     }
 
-    rm_rf("/tmp/__lf_b04__");
+    let _ = rm_rf("/tmp/__lf_b04__");
     return 0;
 } }

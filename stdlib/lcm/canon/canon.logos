@@ -20,6 +20,9 @@
 //   missing_measure  ← kind(C, ordered_map) ∧ ¬measure(C, max, first key col)
 //                      (first key col = entry col idx 0 — wave-0 positional
 //                      convention; stratified negation)
+//   float_key        ← seek measure(C, max|sum, col) ∧ float_bearing(col)
+//                      (ADR 0048 OQ16: as Rust's Ord, a float has no total
+//                      order; a DView key orders floats as data)
 //
 // Fact doc shape (flat rows, scalar leaves — the deem-over-&Writ convenience
 // shape):
@@ -108,19 +111,23 @@ mapping CanonFacts(g: &Writ) {
         select (c.vs, f.vs, a.vs);
     }
 
-    // by_value: type param (monomorphized later — wave-0 treats it as small)
-    // or a member of the fixed primitive list. (The primitive-name list is a
-    // local value enumeration — a wave-0 approximation of Fst ∧ sizeof ≤ 32B,
-    // replaced by real layout facts later — not a builder seam, so it stays
-    // literal.)
+    // by_value: the HIR word fixed_width (ADR 0048 R4) — a type parameter
+    // (monomorphized later) or a fixed primitive (spec.logos:ty_fixed_width,
+    // a wave-0 approximation of Fst ∧ sizeof ≤ 32B until real layout facts).
     pub rel mode_value(ctr: str, col: str) {
-        from col_fact c
-        where c.prm == 1
-           || c.ty == "i8"  || c.ty == "i16" || c.ty == "i32" || c.ty == "i64"
-           || c.ty == "u8"  || c.ty == "u16" || c.ty == "u32" || c.ty == "u64"
-           || c.ty == "usize" || c.ty == "isize"
-           || c.ty == "bool"  || c.ty == "f32" || c.ty == "f64" || c.ty == "char"
-        select (c.ctr, c.col);
+        from att c join att p on p.row == c.row
+            join att a on a.row == c.row
+        where c.sec == SEC_PROPS && c.k == K_CTR && p.k == K_PROP && p.vs == P_FIXED_WIDTH
+              && a.k == K_ARG
+        select (c.vs, a.vs);
+    }
+    // float_bearing: the column's type holds f32/f64 (spec.logos:ty_has_float).
+    pub rel float_col(ctr: str, col: str) {
+        from att c join att p on p.row == c.row
+            join att a on a.row == c.row
+        where c.sec == SEC_PROPS && c.k == K_CTR && p.k == K_PROP && p.vs == P_FLOAT_BEARING
+              && a.k == K_ARG
+        select (c.vs, a.vs);
     }
     // Declared seek measures — `max`, or `sum` (SUM keys, ADR 0027 S14) — the
     // RHS of both can_seek and the completeness negation.
@@ -314,6 +321,13 @@ deem canon_missing_max(w: CanonFacts) {
     where x.kind == KIND_ORDERED_MAP && c.idx == 0
     select (x.ctr, c.col)
 }
+// A seek column orders the tree, so its type needs a total order. A float has
+// none (as in Rust, f32/f64 are not `Ord`): refused at the declaration (OQ16).
+deem canon_float_key(w: CanonFacts) {
+    from col_fact c join seek_meas m on m.ctr == c.ctr && m.col == c.col
+         join float_col f on f.ctr == c.ctr && f.col == c.col
+    select (c.ctr, c.col, c.ty)
+}
 // Wave-0 scan-projection verdicts, per VECTOR column (the handler consumes
 // these rows verbatim — it holds NO type vocabulary of its own; ADR 0020 §5).
 // direct: rel-native column types (str is by_view but rel-native; bool is
@@ -474,6 +488,8 @@ pub fn canon_verdicts(facts: &Writ) -> Writ {
     { Result::Ok(v) => { v } Result::Err(_e) => { return doc; } };
     let mmseek: Vec<(&str, &str)> = match canon_mm_seek(facts)
     { Result::Ok(v) => { v } Result::Err(_e) => { return doc; } };
+    let fkey: Vec<(&str, &str, &str)> = match canon_float_key(facts)
+    { Result::Ok(v) => { v } Result::Err(_e) => { return doc; } };
     let sdom: Vec<(&str, &str)> = match canon_streams(facts)
     { Result::Ok(v) => { v } Result::Err(_e) => { return doc; } };
     let sscan: Vec<(&str, &str)> = match canon_stream_scan(facts)
@@ -587,7 +603,7 @@ pub fn canon_verdicts(facts: &Writ) -> Writ {
 
     let errs: &mut WArray<WAny> = doc.array((missing.len() + unpr.len() + multi.len()
         + opunk.len() + opbad.len() + opmref.len() + opcref.len()
-        + mmstr.len() + mmseek.len()) as i64);
+        + mmstr.len() + mmseek.len() + fkey.len()) as i64);
     i = 0;
     while i < missing.len() {
         let r: (&str, &str) = missing.get(i);
@@ -749,10 +765,27 @@ pub fn canon_verdicts(facts: &Writ) -> Writ {
         errs.push(WAny::from(&*m));
         i = i + 1;
     }
+    i = 0;
+    while i < fkey.len() {
+        let r: (&str, &str, &str) = fkey.get(i);
+        let mut reason: String = String::new();
+        reason.push_str("the key `");
+        reason.push_str(r.1);
+        reason.push_str(": ");
+        reason.push_str(r.2);
+        reason.push_str("` orders the tree, and a float has no total order (as in Rust, f32 and f64 are not `Ord`, nor a tuple or array holding one) — key by integers or decimals, or by a `DView`, whose Writ order treats floats as data");
+        let m: &mut WMap<WString, WAny> = doc.map(4i64);
+        m.set(K_CTR, r.0);
+        m.set(K_CODE, ERR_FLOAT_KEY);
+        m.set(K_DETAIL, r.1);
+        m.set(K_REASON, reason.as_str());
+        errs.push(WAny::from(&*m));
+        i = i + 1;
+    }
     root.set(V_ERRORS, &*errs);
     root.set("ok", missing.len() == 0 && unpr.len() == 0 && multi.len() == 0
         && opunk.len() == 0 && opbad.len() == 0 && opmref.len() == 0
-        && opcref.len() == 0 && mmstr.len() == 0 && mmseek.len() == 0);
+        && opcref.len() == 0 && mmstr.len() == 0 && mmseek.len() == 0 && fkey.len() == 0);
 
     doc.set_root(WAny::from(&*root));
     return doc;

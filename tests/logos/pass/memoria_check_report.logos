@@ -1,0 +1,309 @@
+// memoria_check_report — ADR 0042 E6 (§5): a container's check(mode) returns a
+// CheckReport naming every broken invariant, its node and row, and whether it
+// is structural (the snapshot is rolled back) or a data invariant (only the
+// container). Full walks every node; Snapshot walks only the nodes stamped
+// with the snapshot's id and does not enter a node shared with the parent.
+// Each invariant is broken on purpose in place, the report must name it (and
+// nothing else where the break is isolated), then the node is restored and
+// the report must be clean again:
+//   * an i64 -> i64 ordered map (BTSS): keys out of order in a written leaf
+//     and in a shared one (Full only), a separator, a count column with and
+//     without its index, a CoW stamp, a level stamp, a refcount, a leaf that
+//     declares a child slot, separators fewer than children, an empty branch;
+//   * a str -> i64 ordered map (BTSS, bytes keys): keys out of order, a
+//     separator;
+//   * a u64 multimap (BTFL): a branch count column, a leaf column against its
+//     structure stream, keys out of order;
+//   * the directory: an entry without a root, keys out of order.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.bt.node;
+use logos.mem.bt.blockptr;
+use logos.mem.bt.check;
+use logos.mem.bt.resolution;
+use logos.mem.pkd;
+use logos.mem.pkd.pdtbuf;
+use logos.mem.sync;
+use logos.mem.collections.vec;
+use logos.mem.string;
+use logos.lang.option;
+use logos.lang.result;
+use logos.std.io;
+use logos.std.fmt;
+
+container Stock { kind ordered_map; entry { key: i64, val: i64 } measure max(key); }
+container Names { kind ordered_map; entry { key: str, val: i64 } measure max(key); }
+container Tags {
+    kind multimap;
+    stream keys {
+        entry { key: u64 }
+        measure max(key);
+        ops { seek(max(key)); insert; remove; }
+    }
+    stream values {
+        entry { val: u64 }
+        measure count;
+        ops { select(count); scan(val); bulk_append; }
+    }
+}
+
+unsafe fn col(node: *mut u8, slot: u32) -> PdtBuf { return pdtbuf_adopt((*node_pkd(node)).get::<u8>(slot)); }
+
+unsafe fn child(ms: &MemorySnapshot, node: *mut u8, i: u64) -> *mut u8 {
+    return ms.blocks().resolve_at(col(node, node_child_slot(node)).get(0u32, i)).ptr();
+}
+
+// The leftmost leaf under (root, level).
+unsafe fn first_leaf(ms: &MemorySnapshot, root: *mut u8, level: u32) -> *mut u8 {
+    let mut p: *mut u8 = root;
+    let mut l: u32 = level;
+    while l > 0u32 { p = child(ms, p, 0u64); l = l - 1u32; }
+    return p;
+}
+
+unsafe fn swap_cells(node: *mut u8, slot: u32, i: u64, j: u64) {
+    let mut b: PdtBuf = col(node, slot);
+    let x: u64 = b.get(0u32, i);
+    b.set(0u32, i, b.get(0u32, j));
+    b.set(0u32, j, x);
+    b.reindex();
+}
+
+unsafe fn add_cell(node: *mut u8, slot: u32, column: u32, i: u64, d: u64, reindex: bool) {
+    let mut b: PdtBuf = col(node, slot);
+    b.set(column, i, b.get(column, i) + d);
+    if reindex { b.reindex(); }
+}
+
+unsafe fn sub_cell(node: *mut u8, slot: u32, column: u32, i: u64, d: u64) {
+    let mut b: PdtBuf = col(node, slot);
+    b.set(column, i, b.get(column, i) - d);
+    b.reindex();
+}
+
+unsafe fn resize(node: *mut u8, slot: u32, n: u64) {
+    let mut b: PdtBuf = col(node, slot);
+    b.set_size(n);
+    b.reindex();
+}
+
+// A bytes key's byte `at` in row `row` of slot 0, overwritten; the old byte.
+unsafe fn poke_key(node: *mut u8, row: u64, at: u64, v: u8) -> u8 {
+    let b: PdtBuf = col(node, 0u32);
+    let p: *mut u8 = (b.row_span(0u32, 0u32, row).as_ptr() as *mut u8).byte_add(at as usize);
+    let old: u8 = *p;
+    *p = v;
+    return old;
+}
+
+// The report holds exactly `n` violations, all of `kind`.
+fn only(r: &CheckReport, kind: ViolationKind, n: u64) -> bool {
+    return r.len() == n && r.count(kind) == n;
+}
+
+fn rollback(r: &CheckReport) -> bool {
+    return match r.resolution() { Option::Some(x) => x.code() == 2u32, Option::None => false };
+}
+
+fn revert(r: &CheckReport) -> bool {
+    return match r.resolution() { Option::Some(x) => x.code() == 1u32, Option::None => false };
+}
+
+fn name5(i: u64) -> String {
+    let mut s: String = String::new();
+    s.push_str("k");
+    let mut d: u64 = 10000u64;
+    while d > 0u64 { s.push_u8(48u8 + ((i / d) % 10u64) as u8); d = d / 10u64; }
+    return s;
+}
+
+fn run_all() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    {
+        let s0: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+        let mut a = create_ctr::<typeof(Stock)>(&s0, 5u64).unwrap();
+        let mut k: i64 = 0i64;
+        while k < 3000i64 { a.insert(k * 2i64, k).unwrap(); k = k + 1i64; }
+        let mut b = create_ctr::<typeof(Names)>(&s0, 6u64).unwrap();
+        let mut j: u64 = 0u64;
+        while j < 2000u64 { b.insert(name5(j * 2u64).as_str(), j as i64).unwrap(); j = j + 1u64; }
+        let t = create_ctr::<typeof(Tags)>(&s0, 7u64).unwrap();
+        let mut q: u64 = 0u64;
+        while q < 2500u64 {
+            let mut vs: Vec<u64> = Vec::new();
+            vs.push(q); vs.push(q + 1u64); vs.push(q + 2u64);
+            t.insert(q * 2u64, &vs).unwrap();
+            q = q + 1u64;
+        }
+        drop(a); drop(b); drop(t);
+        s0.commit().unwrap();
+    }
+    let s: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let ms: &MemorySnapshot = memory_snapshot_of(&*s);
+    let mut w = open_ctr::<typeof(Stock)>(&s, 5u64).unwrap();
+    let mut nm = open_ctr::<typeof(Names)>(&s, 6u64).unwrap();
+    let t = open_ctr::<typeof(Tags)>(&s, 7u64).unwrap();
+
+    // clean, both modes; Snapshot enters nothing in an untouched container
+    let f0: CheckReport = nm.check(CheckMode::Full);
+    let p0: CheckReport = nm.check(CheckMode::Snapshot);
+    if !f0.is_clean() || f0.nodes_checked() < 3u64 { eprintln_string(&f0.render()); return 10i32; }
+    if !p0.is_clean() || p0.nodes_checked() != 0u64 { return 11i32; }
+    w.insert(1i64, 1i64).unwrap();
+    nm.insert("k00001", 1i64).unwrap();
+    let mut vs: Vec<u64> = Vec::new();
+    vs.push(9u64);
+    t.append(0u64, &vs).unwrap();
+    let e: DirEntry = ms.root_of(5u64);
+    if e.level < 1u32 { return 12i32; }
+    let fw: CheckReport = w.check(CheckMode::Full);
+    let pw: CheckReport = w.check(CheckMode::Snapshot);
+    if !fw.is_clean() || !pw.is_clean() { eprintln_string(&fw.render()); return 13i32; }
+    if pw.nodes_checked() != (e.level as u64) + 1u64 || fw.nodes_checked() <= pw.nodes_checked() { return 14i32; }
+    if !nm.check(CheckMode::Full).is_clean() || !t.check(CheckMode::Full).is_clean() { return 15i32; }
+    if !t.check(CheckMode::Snapshot).is_clean() || !ms.check_dir_report(CheckMode::Full).is_clean() { return 16i32; }
+    println!("clean: full and snapshot reports empty; snapshot mode entered the written path only ({} nodes)",
+             pw.nodes_checked());
+
+    unsafe {
+        // ── Stock: the root branch, its written first child, its shared last child
+        let root: *mut u8 = e.root;
+        let n: u64 = col(root, 0u32).size();
+        let c0: *mut u8 = child(ms, root, 0u64);
+        let cl: *mut u8 = child(ms, root, n - 1u64);
+        if node_snapshot(c0) != s.snapshot_id() || node_snapshot(cl) == s.snapshot_id() { return 20i32; }
+        if e.level != 1u32 { return 21i32; }
+        let sz: u32 = 1u32;   // the branch's count column
+        if col(root, sz).columns() != 1u32 { return 22i32; }
+
+        swap_cells(c0, 0u32, 0u64, 1u64);
+        let r1: CheckReport = w.check(CheckMode::Full);
+        let r2: CheckReport = w.check(CheckMode::Snapshot);
+        if !only(&r1, ViolationKind::KeyOrder, 1u64) || !only(&r2, ViolationKind::KeyOrder, 1u64) { eprintln_string(&r1.render()); return 23i32; }
+        if r1.structural() || !revert(&r1) || r1.get(0u64).index != 1u64 || r1.get(0u64).node != c0 as u64 { return 24i32; }
+        swap_cells(c0, 0u32, 0u64, 1u64);
+        println!("written leaf, keys swapped: {} in both modes, data invariant, resolution {}",
+                 r1.get(0u64).kind.name(), r1.resolution().unwrap().name());
+
+        swap_cells(cl, 0u32, 0u64, 1u64);
+        let r3: CheckReport = w.check(CheckMode::Full);
+        let r4: CheckReport = w.check(CheckMode::Snapshot);
+        if !only(&r3, ViolationKind::KeyOrder, 1u64) || !r4.is_clean() { eprintln_string(&r3.render()); return 25i32; }
+        swap_cells(cl, 0u32, 0u64, 1u64);
+        println!("shared leaf, keys swapped: full reports {}, snapshot mode does not enter it", r3.get(0u64).kind.name());
+
+        add_cell(root, 0u32, 0u32, 0u64, 1u64, true);
+        let r5: CheckReport = w.check(CheckMode::Snapshot);
+        if !only(&r5, ViolationKind::Separator, 1u64) || !rollback(&r5) || r5.get(0u64).got != r5.get(0u64).exp + 1u64 { eprintln_string(&r5.render()); return 26i32; }
+        sub_cell(root, 0u32, 0u32, 0u64, 1u64);
+        println!("separator off by one: {}, structural, resolution {}", r5.get(0u64).kind.name(), r5.resolution().unwrap().name());
+
+        add_cell(root, sz, 0u32, 0u64, 1u64, true);
+        let r6: CheckReport = w.check(CheckMode::Full);
+        if !only(&r6, ViolationKind::SumCount, 1u64) { eprintln_string(&r6.render()); return 27i32; }
+        sub_cell(root, sz, 0u32, 0u64, 1u64);
+        println!("size column: {}", r6.get(0u64).kind.name());
+
+        let snap0: u64 = node_snapshot(c0);
+        node_set_snapshot(c0, snap0 + 5u64);
+        let r8: CheckReport = w.check(CheckMode::Snapshot);
+        if !only(&r8, ViolationKind::CowStamp, 1u64) { eprintln_string(&r8.render()); return 29i32; }
+        node_set_snapshot(c0, snap0);
+        node_set_level(c0, 3u32);
+        let r9: CheckReport = w.check(CheckMode::Full);
+        if !only(&r9, ViolationKind::LevelStamp, 1u64) || r9.get(0u64).got != 3u64 { eprintln_string(&r9.render()); return 30i32; }
+        node_set_level(c0, 0u32);
+        let rc0: u32 = node_rc(c0);
+        node_set_rc(c0, 0u32);
+        let r10: CheckReport = w.check(CheckMode::Full);
+        if !only(&r10, ViolationKind::RefCount, 1u64) { eprintln_string(&r10.render()); return 31i32; }
+        node_set_rc(c0, rc0);
+        node_set_child_slot(c0, 1u32);
+        let r11: CheckReport = w.check(CheckMode::Full);
+        if !only(&r11, ViolationKind::NodeShape, 1u64) { eprintln_string(&r11.render()); return 32i32; }
+        node_set_child_slot(c0, NODE_NO_CHILDREN);
+        println!("header: {}, {}, {}, {}", r8.get(0u64).kind.name(), r9.get(0u64).kind.name(),
+                 r10.get(0u64).kind.name(), r11.get(0u64).kind.name());
+
+        resize(root, 0u32, n - 1u64);
+        let r12: CheckReport = w.check(CheckMode::Full);
+        if !only(&r12, ViolationKind::ChildCount, 1u64) || r12.get(0u64).got != n - 1u64 || r12.get(0u64).exp != n { eprintln_string(&r12.render()); return 33i32; }
+        resize(root, 0u32, n);
+        let cs: u32 = node_child_slot(root);
+        resize(root, 0u32, 0u64); resize(root, cs, 0u64); resize(root, sz, 0u64);
+        let r13: CheckReport = w.check(CheckMode::Full);
+        if !only(&r13, ViolationKind::EmptyBranch, 1u64) { eprintln_string(&r13.render()); return 34i32; }
+        resize(root, 0u32, n); resize(root, cs, n); resize(root, sz, n);
+        println!("branch: {}, {}", r12.get(0u64).kind.name(), r13.get(0u64).kind.name());
+        let rs: CheckReport = w.check(CheckMode::Full);
+        if !rs.is_clean() { eprintln_string(&rs.render()); return 35i32; }
+
+        // ── Names: bytes keys
+        let en: DirEntry = ms.root_of(6u64);
+        let n0: *mut u8 = first_leaf(ms, en.root, en.level);
+        let old: u8 = poke_key(n0, 0u64, 0u64, 122u8);          // 'z'
+        let r14: CheckReport = nm.check(CheckMode::Snapshot);
+        if !only(&r14, ViolationKind::KeyOrder, 1u64) || r14.get(0u64).index != 1u64 { eprintln_string(&r14.render()); return 40i32; }
+        let _r: u8 = poke_key(n0, 0u64, 0u64, old);
+        let last: u64 = col(en.root, 0u32).row_len(0u32, 0u32, 0u64) - 1u64;
+        let ob: u8 = poke_key(en.root, 0u64, last, 33u8);        // '!'
+        let r15: CheckReport = nm.check(CheckMode::Full);
+        if !only(&r15, ViolationKind::Separator, 1u64) { eprintln_string(&r15.render()); return 41i32; }
+        let _r2: u8 = poke_key(en.root, 0u64, last, ob);
+        if !nm.check(CheckMode::Full).is_clean() { return 42i32; }
+        println!("str keys: {}, {}", r14.get(0u64).kind.name(), r15.get(0u64).kind.name());
+
+        // ── Tags: btfl
+        let et: DirEntry = ms.root_of(7u64);
+        if et.level < 1u32 { return 50i32; }
+        if et.level != 1u32 { return 56i32; }
+        let t0: *mut u8 = child(ms, et.root, 0u64);
+        add_cell(et.root, 2u32, 1u32, 0u64, 1u64, true);          // CNT1 of child 0
+        let r16: CheckReport = t.check(CheckMode::Snapshot);
+        if !only(&r16, ViolationKind::SumCount, 1u64) { eprintln_string(&r16.render()); return 51i32; }
+        sub_cell(et.root, 2u32, 1u32, 0u64, 1u64);
+        if !col(et.root, 2u32).has_index() { return 57i32; }
+        add_cell(et.root, 2u32, 1u32, 0u64, 1u64, false);         // its SUM index left stale
+        let r7: CheckReport = t.check(CheckMode::Full);
+        if !r7.has(ViolationKind::NodeIndex) || !r7.has(ViolationKind::SumCount) || r7.len() != 2u64 { eprintln_string(&r7.render()); return 55i32; }
+        sub_cell(et.root, 2u32, 1u32, 0u64, 1u64);
+        let nv: u64 = col(t0, 1u32).size();
+        resize(t0, 1u32, nv - 1u64);
+        let r17: CheckReport = t.check(CheckMode::Full);
+        if !r17.has(ViolationKind::StreamCount) || !r17.structural() { eprintln_string(&r17.render()); return 52i32; }
+        resize(t0, 1u32, nv);
+        swap_cells(t0, 0u32, 0u64, 1u64);
+        let r18: CheckReport = t.check(CheckMode::Full);
+        if !only(&r18, ViolationKind::KeyOrder, 1u64) { eprintln_string(&r18.render()); return 53i32; }
+        swap_cells(t0, 0u32, 0u64, 1u64);
+        if !t.check(CheckMode::Full).is_clean() { return 54i32; }
+        println!("btfl: {}; with the index stale also {}; {}; {}", r16.get(0u64).kind.name(), ViolationKind::NodeIndex.name(),
+                 ViolationKind::StreamCount.name(), r18.get(0u64).kind.name());
+
+        // ── the directory
+        let dr: (*mut u8, u32) = ms.fault_dir_root();
+        if dr.1 != 0u32 { return 60i32; }
+        let cell: u64 = col(dr.0, 1u32).get(0u32, 0u64);
+        col(dr.0, 1u32).set(0u32, 0u64, 0u64);
+        let r19: CheckReport = ms.check_dir_report(CheckMode::Snapshot);
+        if !only(&r19, ViolationKind::DirEntry, 1u64) { eprintln_string(&r19.render()); return 61i32; }
+        col(dr.0, 1u32).set(0u32, 0u64, cell);
+        swap_cells(dr.0, 0u32, 0u64, 1u64);
+        let r20: CheckReport = ms.check_dir_report(CheckMode::Full);
+        if !only(&r20, ViolationKind::KeyOrder, 1u64) { eprintln_string(&r20.render()); return 62i32; }
+        swap_cells(dr.0, 0u32, 0u64, 1u64);
+        if !ms.check_dir_report(CheckMode::Full).is_clean() { return 63i32; }
+        println!("directory: {}, {}", r19.get(0u64).kind.name(), r20.get(0u64).kind.name());
+    }
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let r: i32 = run_all();
+    if r != 0i32 { println!("FAIL memoria_check_report: diagnostic code {}", r); return 1i32; }
+    return 0i32;
+}

@@ -42,10 +42,10 @@ pub container Led {
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64);
-    c.insert(1u64, 10u64);
+    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64).unwrap();
+    c.insert(1u64, 10u64).unwrap();
     let cu = c.seek(0u64);          // cursor: shared borrow of `c`, holds the leaf
-    c.insert(2u64, 20u64);          // ERROR: `c` has a live cursor
+    c.insert(2u64, 20u64).unwrap();          // ERROR: `c` has a live cursor
     if cu.valid() { return 0; }
     return 1;
 }

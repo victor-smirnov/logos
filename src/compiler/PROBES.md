@@ -46081,3 +46081,12 @@ fires: r1 152 (137 "call: a place for a reference parameter without a borrow nod
 ceiling: n/a
 cost: 0 (every one of the 11674 corpus files exits with the same code in r1 and r3: 8443 rc 0, 3101 rc 1, 130 rc 4)
 verdict: ADR 0028 S7 — with LOGOS_BC_FALLBACK_LOG set, every function the old checker still answers is logged. The 137 were mono's operator call (`a == b` / `a <= b` over a tuple, enum or struct instance, 99 of them WQL `apply_in`) and the Fn-family call on a struct instance (`f(x)` -> `call` / `call_mut`), both passing the aggregate bare to a `&self` / `&mut self` parameter; the 15 were `args...` / `N...` in variadic templates. After the fixes the old checker answers no function of the corpus. Driver: ~/.claude/jobs/3202196e/tools/s7/census.sh (compile only, -P16, 300 s per file).
+
+## rpitopaque
+site: src/compiler/sema_decl.cpp::lower_fn ("Resolve impl Trait return type", and the nested-impl substitution above it)
+build: logosc 0.101.0-preview+main-gc369f6ec-dirty.d061d9650b3e
+measured:
+fires: armed by LOGOS_PROBE=rpitopaque; the defining function's signature keeps the as-written `impl Trait` return, so every caller sees the opaque type
+ceiling: n/a
+cost: 92 of the 124 RPIT test files change diagnostics; 8 sites rely on the hidden type (all already rowed), the rest are legal sites ADR 0041 D3 must answer from the bounds
+verdict: ADR 0041 R0. Per-category result in docs/adr/0041-rpit-opaque-types.md, "R0 census". RETIRED by R2: call sites are typed opaque, the probe is gone.

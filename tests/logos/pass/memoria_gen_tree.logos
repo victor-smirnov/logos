@@ -30,14 +30,14 @@ container GenBt {
 fn run_all() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let mut s0: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut t = create_ctr::<typeof(GenBt)>(&s0, 1u64);
+    let mut t = create_ctr::<typeof(GenBt)>(&s0, 1u64).unwrap();
     if t.size() != 0u64 { return 2i32; }
 
     // ── grow: ascending insert forces repeated rightmost splits + root growth
     let n: u64 = 60000u64;
     let mut k: u64 = 0u64;
     while k < n {
-        t.insert(k, k + 7u64);
+        t.insert(k, k + 7u64).unwrap();
         k = k + 1u64;
     }
     if t.size() != n { return 3i32; }             // SUM measure == entry count
@@ -56,7 +56,7 @@ fn run_all() -> i32 {
     let before: u64 = t.size();
     k = 0u64;
     while k < n {
-        t.insert(k, k + 1000000u64);              // new value for the same key
+        t.insert(k, k + 1000000u64).unwrap();              // new value for the same key
         k = k + 777u64;                           // a scattered subset
     }
     if t.size() != before { return 8i32; }        // no growth on replace
@@ -65,12 +65,12 @@ fn run_all() -> i32 {
     if t.get_or(778u64, 0u64) != 778u64 + 7u64 { return 11i32; }   // untouched neighbour
 
     // ── a second container with interleaved (non-ascending) key order ────
-    let mut t2 = create_ctr::<typeof(GenBt)>(&s0, 2u64);
+    let mut t2 = create_ctr::<typeof(GenBt)>(&s0, 2u64).unwrap();
     let m: u64 = 20000u64;
     let mut i: u64 = 0u64;
     let mut key: u64 = 0u64;
     while i < m {
-        t2.insert(key, key + 3u64);
+        t2.insert(key, key + 3u64).unwrap();
         key = (key + 7919u64) % m;                // pseudo-scatter over [0, m)
         i = i + 1u64;
     }

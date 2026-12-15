@@ -34,7 +34,7 @@ fn mm_datum(key: u64, vals: i64, tag: u8) -> LeafBatchDatum {
     let mut cv: DatumCol = datum_col_new();
     let mut i: i64 = 0i64;
     while i < vals {
-        let mut vb: Vec<u8> = vec_new::<u8>();
+        let mut vb: Vec<u8> = Vec::<u8>::new();
         vb.push(tag);
         vb.push(i as u8);
         cv.spans.push_span(vb.as_slice());

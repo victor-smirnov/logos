@@ -1,0 +1,19 @@
+// ADR 0047 R7 (R10): `Some(Rc::new(S))` / `Some(Arc::new(S))` unsize to
+// `Option<Rc<dyn Tr>>` / `Option<Arc<dyn Tr>>`, as `Some(Box::new(S))` did
+// (the enum payload asks handle_kind, which knows the Rc/Arc object).
+package a47_r7_some_rc_arc_unsize;
+use logos.std.fmt; use logos.lang.rc; use logos.mem.sync; use logos.lang.option;
+trait Tr { fn get(&self) -> i64; }
+struct S { n: i64 }
+impl Tr for S { fn get(&self) -> i64 { return self.n; } }
+impl Drop for S { fn drop(&mut self) { println!("drop S{}", self.n); } }
+fn main() {
+    let o: Option<Rc<dyn Tr>> = Some(Rc::new(S { n: 1 }));
+    let p: Option<Arc<dyn Tr>> = Some(Arc::new(S { n: 2 }));
+    let q = o.clone();
+    match &o { Some(h) => println!("rc {}", h.get()), None => println!("none") }
+    match p { Some(h) => println!("arc {}", h.get()), None => println!("none") }
+    drop(o);
+    println!("q {}", q.unwrap().get());
+    println!("end");
+}

@@ -86,7 +86,7 @@ fn veq(a: &mut Vec<i64>, b: &mut Vec<i64>) -> bool {
 
 // naive transitive closure over N nodes (length >= 1)
 fn naive_tc(sv: &Vec<i64>, dv: &Vec<i64>, N: i64) -> Vec<i64> {
-    let mut reach: Vec<bool> = vec_new::<bool>();
+    let mut reach: Vec<bool> = Vec::<bool>::new();
     let mut z: i64 = 0i64;
     while z < N * N { reach.push(false); z = z + 1i64; }
     let ne: usize = sv.len();
@@ -106,7 +106,7 @@ fn naive_tc(sv: &Vec<i64>, dv: &Vec<i64>, N: i64) -> Vec<i64> {
         }
         k = k + 1i64;
     }
-    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut out: Vec<i64> = Vec::<i64>::new();
     let mut a2: i64 = 0i64;
     while a2 < N {
         let mut b2: i64 = 0i64;
@@ -121,8 +121,8 @@ fn naive_tc(sv: &Vec<i64>, dv: &Vec<i64>, N: i64) -> Vec<i64> {
 
 // naive mutual recursion: odd/even length paths (>=1 hop), fixpoint
 fn naive_odd(sv: &Vec<i64>, dv: &Vec<i64>, N: i64) -> Vec<i64> {
-    let mut odd: Vec<bool> = vec_new::<bool>();
-    let mut evn: Vec<bool> = vec_new::<bool>();
+    let mut odd: Vec<bool> = Vec::<bool>::new();
+    let mut evn: Vec<bool> = Vec::<bool>::new();
     let mut z: i64 = 0i64;
     while z < N * N { odd.push(false); evn.push(false); z = z + 1i64; }
     let ne: usize = sv.len();
@@ -170,7 +170,7 @@ fn naive_odd(sv: &Vec<i64>, dv: &Vec<i64>, N: i64) -> Vec<i64> {
             a2 = a2 + 1i64;
         }
     }
-    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut out: Vec<i64> = Vec::<i64>::new();
     let mut i: i64 = 0i64;
     while i < N {
         let mut j: i64 = 0i64;
@@ -188,9 +188,9 @@ fn main() -> i32 {
     let mut it: i64 = 0i64;
     while it < NITER {
         let ne: i64 = rng.upto(8i64);   // 0..7 edges, includes empty graph
-        let mut sv: Vec<i64> = vec_new::<i64>();
-        let mut dv: Vec<i64> = vec_new::<i64>();
-        let mut sl: Vec<SE> = vec_new::<SE>();
+        let mut sv: Vec<i64> = Vec::<i64>::new();
+        let mut dv: Vec<i64> = Vec::<i64>::new();
+        let mut sl: Vec<SE> = Vec::<SE>::new();
         let mut k: i64 = 0i64;
         while k < ne {
             let s: i64 = rng.upto(N); let t: i64 = rng.upto(N);

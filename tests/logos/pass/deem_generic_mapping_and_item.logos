@@ -27,7 +27,7 @@ pub struct Col<T: Copy> { pub xs: Vec<T> }
 pub trait ColSource { rel cell(pos: i64, val: i64); }
 
 pub fn col_rows<T: Copy + CanonCol>(c: &Col<T>) -> Vec<(i64, i64)> {
-    let mut out: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
+    let mut out: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
     let mut i: usize = 0;
     while i < (&c.xs).length() {
         let v: T = (&c.xs).get(i);
@@ -51,14 +51,14 @@ pub deem big_u64(w: Big<Col<u64>>) { from big b select (b.p, b.e) }
 pub deem big_any<V: Copy + CanonCol>(w: Big<Col<V>>) { from big b select (b.p, b.e) }
 
 fn fill_u64() -> Col<u64> {
-    let mut xs: Vec<u64> = vec_new::<u64>();
+    let mut xs: Vec<u64> = Vec::<u64>::new();
     let mut i: i64 = 0i64;
     while i < 16i64 { xs.push((((i + 1i64) * 10i64) as u64)); i = i + 1i64; }
     return Col { xs: xs };
 }
 
 fn fill_i64() -> Col<i64> {
-    let mut xs: Vec<i64> = vec_new::<i64>();
+    let mut xs: Vec<i64> = Vec::<i64>::new();
     let mut i: i64 = 0i64;
     while i < 16i64 { xs.push((i + 1i64) * 10i64); i = i + 1i64; }
     return Col { xs: xs };

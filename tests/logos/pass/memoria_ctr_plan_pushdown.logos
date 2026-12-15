@@ -58,16 +58,16 @@ fn same(a: &Vec<(u64, u64)>, b: &Vec<(u64, u64)>) -> bool {
 fn run_all() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut m = create_ctr::<typeof(Ledger::<u64, u64>)>(&snap, 1u64);
+    let mut m = create_ctr::<typeof(Ledger::<u64, u64>)>(&snap, 1u64).unwrap();
 
     let mut k: u64 = 0u64;
-    while k < 300u64 { m.insert(k, k * 3u64); k = k + 1u64; }   // past a split
-    m.insert(7u64, 18446744073709551615u64);                    // value == u64::MAX
+    while k < 300u64 { m.insert(k, k * 3u64).unwrap(); k = k + 1u64; }   // past a split
+    m.insert(7u64, 18446744073709551615u64).unwrap();                    // value == u64::MAX
 
     // The reference, walked through the container's own cursor — inline,
     // because naming the family's handle type is precisely what this arc
     // removed, and a test may not reach for what a user cannot write.
-    let mut want: Vec<(u64, u64)> = vec_new::<(u64, u64)>();
+    let mut want: Vec<(u64, u64)> = Vec::<(u64, u64)>::new();
     {
         let n: u64 = m.size();
         let mut i: u64 = 0u64;
@@ -105,8 +105,8 @@ fn run_all() -> i32 {
     if byval.len() != 0 { return 10i32; }
 
     // ── the range window, against a reference walk ──────────────────────────
-    let mut want_hi: Vec<(u64, u64)> = vec_new::<(u64, u64)>();
-    let mut want_lo: Vec<(u64, u64)> = vec_new::<(u64, u64)>();
+    let mut want_hi: Vec<(u64, u64)> = Vec::<(u64, u64)>::new();
+    let mut want_lo: Vec<(u64, u64)> = Vec::<(u64, u64)>::new();
     {
         let n2: u64 = m.size();
         let mut i2: u64 = 0u64;

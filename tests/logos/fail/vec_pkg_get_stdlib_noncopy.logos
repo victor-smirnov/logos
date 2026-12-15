@@ -12,7 +12,7 @@ pub struct Own { p: *mut u8 }
 impl Drop for Own { fn drop(&mut self) { } }
 
 fn main() -> i32 {
-    let mut v = vec_new::<Own>();
+    let mut v = Vec::<Own>::new();
     v.push(Own { p: (0 as *mut u8) });
     let e: Own = v.get(0i64);
     return 0i32;

@@ -1,0 +1,17 @@
+exit: 0
+stdout:
+105 105 105
+drop 1
+12 6
+drop 7
+6 7
+9 9 9
+drop 9
+18
+drop 20
+40
+drop 30
+31
+drop 40
+10400
+end

@@ -14,7 +14,7 @@ pub trait PairSource { rel entry(k: i64, v: i64); }
 
 struct Sized { pub rows: Vec<(i64, i64)>, pub n_size: Cell<i64> }
 pub fn sized_rows(s: &Sized) -> Vec<(i64, i64)> {
-    let mut out: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
+    let mut out: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
     let mut i: usize = 0;
     while i < s.rows.len() { out.push(s.rows.get(i)); i = i + 1; }
     return out;
@@ -24,7 +24,7 @@ impl PairSource for Sized { rel entry = sized_rows; size entry = sized_len; }
 
 struct Unsized { pub rows: Vec<(i64, i64)> }
 pub fn unsized_rows(s: &Unsized) -> Vec<(i64, i64)> {
-    let mut out: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
+    let mut out: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
     let mut i: usize = 0;
     while i < s.rows.len() { out.push(s.rows.get(i)); i = i + 1; }
     return out;
@@ -37,9 +37,9 @@ pub deem joined(a: &Sized, b: &Unsized) { from a x join b y on y.k == x.k select
 pub deem scanned(a: &Sized) { from a x where x.v > 1 select x.k order by x.k }
 
 fn main() -> i32 {
-    let mut ra: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
+    let mut ra: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
     ra.push((1i64, 10i64)); ra.push((2i64, 20i64)); ra.push((3i64, 1i64));
-    let mut rb: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
+    let mut rb: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
     rb.push((2i64, 7i64)); rb.push((3i64, 8i64)); rb.push((4i64, 9i64));
     let a: Sized = Sized { rows: ra, n_size: Cell::<i64>::new(0i64) };
     let b: Unsized = Unsized { rows: rb };

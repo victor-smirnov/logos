@@ -78,7 +78,7 @@ impl Copy for ElTokCell {}
 pub struct Lexer<'s> { pub src: &'s str, pub pos: i64, pub line: i64, pub la: Token, pub have_la: bool, pub memo: HashMap<i64, ElMemoCell>, pub tbuf: Vec<ElTokCell>, pub far: Token, pub base: i64 }
 
 pub fn lexer_new(src: &str) -> Lexer {
-    let mut tb: Vec<ElTokCell> = vec_new::<ElTokCell>();
+    let mut tb: Vec<ElTokCell> = Vec::<ElTokCell>::new();
     let sent: ElTokCell = ElTokCell { tk: 0i32, tstart: 0i64, tlen: 0i64, tline: 0i64, endpos: 0i64 - 1i64, endline: 0i64 };
     let mut i: usize = 0;
     while i <= src.len() { tb.push(sent); i = i + 1; }
@@ -1345,6 +1345,24 @@ fn alt_primary_3(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     let sln: i64 = lex.save_line();
     let fline: i64 = lex.peek().line;
     let fstart: i64 = lex.peek().start + lex.base;
+    if lex.peek().kind != ElTK_LPAREN { lex.reset(sp, sln); return ElNULLP; }
+    let tk1: Token = lex.next();
+    let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
+    let cap2: *const u8 = rule_arglist(lex, doc);
+    if lex.peek().kind != ElTK_RPAREN { lex.reset(sp, sln); return ElNULLP; }
+    let tk3: Token = lex.next();
+    let cap3: *const u8 = wstr_p(doc, tk3.text(lex.src));
+    let node: STuple = doc.make::<STuple>();
+    node.items = WRef::<SExprArr>::from_any(hand_any(cap2));
+    node.soff = fstart;
+    return node.as_ref().raw() as *const u8;
+}
+
+fn alt_primary_4(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+    let sp: i64 = lex.save_pos();
+    let sln: i64 = lex.save_line();
+    let fline: i64 = lex.peek().line;
+    let fstart: i64 = lex.peek().start + lex.base;
     if lex.peek().kind != ElTK_TRUE { lex.reset(sp, sln); return ElNULLP; }
     let tk1: Token = lex.next();
     let cap1: *const u8 = wstr_p(doc, tk1.text(lex.src));
@@ -1354,7 +1372,7 @@ fn alt_primary_3(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     return node.as_ref().raw() as *const u8;
 }
 
-fn alt_primary_4(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+fn alt_primary_5(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     let sp: i64 = lex.save_pos();
     let sln: i64 = lex.save_line();
     let fline: i64 = lex.peek().line;
@@ -1368,7 +1386,7 @@ fn alt_primary_4(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     return node.as_ref().raw() as *const u8;
 }
 
-fn alt_primary_5(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+fn alt_primary_6(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     let sp: i64 = lex.save_pos();
     let sln: i64 = lex.save_line();
     let fline: i64 = lex.peek().line;
@@ -1382,7 +1400,7 @@ fn alt_primary_5(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     return node.as_ref().raw() as *const u8;
 }
 
-fn alt_primary_6(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+fn alt_primary_7(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     let sp: i64 = lex.save_pos();
     let sln: i64 = lex.save_line();
     let fline: i64 = lex.peek().line;
@@ -1397,7 +1415,7 @@ fn alt_primary_6(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     return node.as_ref().raw() as *const u8;
 }
 
-fn alt_primary_7(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+fn alt_primary_8(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     let sp: i64 = lex.save_pos();
     let sln: i64 = lex.save_line();
     let fline: i64 = lex.peek().line;
@@ -1412,7 +1430,7 @@ fn alt_primary_7(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     return node.as_ref().raw() as *const u8;
 }
 
-fn alt_primary_8(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+fn alt_primary_9(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     let sp: i64 = lex.save_pos();
     let sln: i64 = lex.save_line();
     let fline: i64 = lex.peek().line;
@@ -1429,7 +1447,7 @@ fn alt_primary_8(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     return node.as_ref().raw() as *const u8;
 }
 
-fn alt_primary_9(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+fn alt_primary_10(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     let sp: i64 = lex.save_pos();
     let sln: i64 = lex.save_line();
     let fline: i64 = lex.peek().line;
@@ -1451,7 +1469,7 @@ fn alt_primary_9(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     return node.as_ref().raw() as *const u8;
 }
 
-fn alt_primary_10(lex: &mut Lexer, doc: &Writ) -> *const u8 {
+fn alt_primary_11(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     let sp: i64 = lex.save_pos();
     let sln: i64 = lex.save_line();
     let fline: i64 = lex.peek().line;
@@ -1478,6 +1496,7 @@ fn rule_primary(lex: &mut Lexer, doc: &Writ) -> *const u8 {
     { let r: *const u8 = alt_primary_8(lex, doc); if r != ElNULLP { return r; } }
     { let r: *const u8 = alt_primary_9(lex, doc); if r != ElNULLP { return r; } }
     { let r: *const u8 = alt_primary_10(lex, doc); if r != ElNULLP { return r; } }
+    { let r: *const u8 = alt_primary_11(lex, doc); if r != ElNULLP { return r; } }
     return ElNULLP;
 }
 

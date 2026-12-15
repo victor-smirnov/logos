@@ -1,0 +1,11 @@
+exit: 0
+stdout:
+cnt 4
+for 1234
+drop 9
+map 42
+by_ref 1 14
+nth Some(13) Some(14)
+mut box 31 Some(17)
+mut dyn 35
+for mut 3 12

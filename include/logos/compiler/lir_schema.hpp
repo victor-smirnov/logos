@@ -358,6 +358,9 @@ inline constexpr Key CAPTURE_WIDENED   {"CL_CAPTURE_WIDENED", 14}; // Array<u8>
 // parameter's (sema's (H)/(C) arms). Without it a closure signature is not
 // elided: returning a parameter's data is "lifetime may not live long enough".
 inline constexpr Key RET_TIED          {"CL_RET_TIED",      15}; // u8
+// …and WHICH parameters the bound tied it to, bit i for parameter i (sparse;
+// absent = all of them): `for<'a> Fn(&'a T, &U) -> &'a T` ties parameter 0 only.
+inline constexpr Key RET_TIED_MASK     {"CL_RET_TIED_MASK", 22}; // u8
 // Each parameter's binding SLOT (parallel to PARAM_NAMES): an SDrop resolves its
 // binding by slot, and a local shadowing a parameter must not answer for it.
 inline constexpr Key PARAM_SLOTS       {"CL_PARAM_SLOTS",   16}; // Array<u32>
@@ -678,6 +681,7 @@ inline constexpr Key ORIGIN             {"ORIGIN",             45}; // Varchar (
 // (P_CAPTURE_MODE set), then the literal's own.
 inline constexpr Key CLOSURE_OF         {"CLOSURE_OF",         46}; // Varchar (sparse)
 inline constexpr Key CLOSURE_RET_TIED   {"CLOSURE_RET_TIED",   47}; // bool (sparse)
+inline constexpr Key CLOSURE_RET_TIED_MASK {"CLOSURE_RET_TIED_MASK", 51}; // i64 (sparse): CL_RET_TIED_MASK
 // ADR 0029 S3.2 R3: the literal's captures (param sub-maps: name — for
 // diagnostics only, type, P_CAPTURE_MODE, P_CAPTURE_REPR), in env field order.
 // The body reaches them through its env parameter, never by name.
@@ -687,6 +691,16 @@ inline constexpr Key CLOSURE_CAPTURES   {"CLOSURE_CAPTURES",   48}; // Array<par
 // 'c' co-, 'x' contra-, 'i' invariant. The borrow checker reads it rather than
 // re-deriving it.
 inline constexpr Key VARIANCES {"VARIANCES", 49};  // Varchar (sparse)
+// A method's impl header lifetimes as its `Self` spells them (`['q]` for a
+// method of `impl<'q> E<'q>`): a literal or binding written `Self` carries
+// them, and they are free regions of the body.
+inline constexpr Key IMPL_LIFETIMES {"IMPL_LIFETIMES", 50};  // Array<Varchar> (sparse) — Func
+// ADR 0041: a local's type names an opaque return type, so the body is also
+// borrow-checked before mono, where the opaque type is not revealed.
+inline constexpr Key MENTIONS_OPAQUE {"MENTIONS_OPAQUE", 10};  // bool (sparse) — Func; the slot ZONED2 has on an Enum (the key space is full)
+// ADR 0044 D1: the code-generation hints, a bitset (FnHint); the slot BACKING_TYPE has on an Enum.
+inline constexpr Key FN_HINTS {"FN_HINTS", 14};  // i64 (sparse) — Func
+enum FnHint : int64_t { HintInline = 1, HintAlways = 2, HintNever = 4, HintCold = 8, HintMustUse = 16 };
 } // namespace decl_keys
 
 // Function PARAM sub-map keys (own small key space — distinct map schema).

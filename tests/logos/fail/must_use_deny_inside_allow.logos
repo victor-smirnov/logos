@@ -1,0 +1,9 @@
+// The innermost lint level wins: `#[deny(unused_must_use)]` on a fn inside a module's `#![allow(unused_must_use)]`.
+// rustc 1.98.1 --edition 2024: "unused `Result` that must be used" at `loud`'s statement only.
+#![allow(unused_must_use)]
+package must_use_deny_inside_allow;
+fn r(x: i32) -> Result<i32, i32> { if x > 0 { return Ok(x); } return Err(x); }
+fn quiet() { r(1); }
+#[deny(unused_must_use)]
+fn loud() { r(2); }
+fn main() -> i32 { quiet(); loud(); return 0; }

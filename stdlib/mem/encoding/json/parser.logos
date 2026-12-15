@@ -287,7 +287,7 @@ unsafe fn parse_array(p: &mut Parser) -> Result<Json, JsonError> {
         return Result::Err(err_at(p.pos, "expected '['"));
     }
     p.pos = p.pos + 1;
-    let mut items: Vec<Json> = vec_new::<Json>();
+    let mut items: Vec<Json> = Vec::<Json>::new();
     let mut err_pos: Option<usize> = Option::None;
     let mut err_msg: String = String::new();
     {
@@ -332,7 +332,7 @@ unsafe fn parse_object(p: &mut Parser) -> Result<Json, JsonError> {
         return Result::Err(err_at(p.pos, "expected '{'"));
     }
     p.pos = p.pos + 1;
-    let mut fields: Vec<JsonField> = vec_new::<JsonField>();
+    let mut fields: Vec<JsonField> = Vec::<JsonField>::new();
     let mut err_pos: Option<usize> = Option::None;
     let mut err_msg: String = String::new();
     {

@@ -1,0 +1,11 @@
+// An unsized coercion to `Box<dyn Iterator<Item = i64>>` fixes the payload's open integer variables by the
+// binding (Rust inference): `Box::new(0..4)` is a range of i64. Was the first half of squeue row
+// box_dyn_iterator_int_literal_range_refused. rustc 1.98.1 --edition 2024: exit 18.
+package box_dyn_iterator_int_literal_range_admit;
+use logos.lang.iter;
+fn main() -> i32 {
+    let mut b: Box<dyn Iterator<Item = i64>> = Box::new(0..4);
+    let mut s = 0i64;
+    while let Some(x) = b.next() { s += x * 3; }
+    return s as i32;
+}

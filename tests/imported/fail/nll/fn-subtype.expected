@@ -1,1 +1,1 @@
-let 'y': variance mismatch — expected fn(&'a i64) -> void, got fn(&'static i64) -> void — lifetime structure incompatible (check &mut invariance / contravariance rules)
+let 'y': variance mismatch — expected fn(&'a i64), got fn(&'static i64) — lifetime structure incompatible (check &mut invariance / contravariance rules)

@@ -33,10 +33,10 @@ fn has(v: &Vec<u64>, x: u64) -> bool {
 fn commit_with(st: &mut Arc<MemoryStore>, parent: u64, k: u64) -> u64 {
     let s: Rc<dyn Snapshot> = if parent == 0u64 { store_fork_rc(st) } else { store_fork_from(st, parent).unwrap() };
     {
-        let mut l = if parent == 0u64 { create_ctr::<typeof(Ledger)>(&s, 7u64) } else { open_ctr::<typeof(Ledger)>(&s, 7u64) };
-        l.insert(k, k * 2u64);
+        let mut l = if parent == 0u64 { create_ctr::<typeof(Ledger)>(&s, 7u64).unwrap() } else { open_ctr::<typeof(Ledger)>(&s, 7u64).unwrap() };
+        l.insert(k, k * 2u64).unwrap();
     }
-    s.commit();
+    s.commit().unwrap();
     return s.snapshot_id();
 }
 
@@ -68,7 +68,7 @@ fn run() -> i32 {
     let mut i: usize = 0;
     while i < 6 {
         let s: Rc<dyn Snapshot> = store_find(&mut st, cids[i]).unwrap();
-        let l = open_ctr::<typeof(Ledger)>(&s, 7u64);
+        let l = open_ctr::<typeof(Ledger)>(&s, 7u64).unwrap();
         if l.find(probes[i]).is_none() { return 60i32; }
         i = i + 1;
     }

@@ -48,7 +48,7 @@ pub deem loads(g: &Cfg) {
 
 
 fn main() -> i32 {
-    let mut reps: Vec<i64> = vec_new::<i64>();
+    let mut reps: Vec<i64> = Vec::<i64>::new();
     reps.push(9001i64); reps.push(9002i64);
     let cfg: Cfg = Cfg { name: "prod", db: Db { host: "h1", port: 5432i64, load: 0.75f64 }, replicas: reps };
 
@@ -131,7 +131,7 @@ fn main() -> i32 {
     // is one string column of one row, and it is a VALUE catch, not a count.
     let exp: Vec<WritEdgeRow> = expect_rows(&cfg);
     if rows.len() != exp.len() { return 20i32; }
-    let mut used: Vec<i64> = vec_new::<i64>();
+    let mut used: Vec<i64> = Vec::<i64>::new();
     let mut z: usize = 0;
     while z < rows.len() { used.push(0i64); z = z + 1; }
     let mut e: usize = 0;
@@ -174,7 +174,7 @@ fn expect_rows(c: &Cfg) -> Vec<WritEdgeRow> {
     let idd: i64 = (&c.db as *const Db) as i64;
     let vid: i64 = (&c.replicas as *const Vec<i64>) as i64;
     let s = c.replicas.as_slice();
-    let mut e: Vec<WritEdgeRow> = vec_new::<WritEdgeRow>();
+    let mut e: Vec<WritEdgeRow> = Vec::<WritEdgeRow>::new();
     e.push((0i64, "", -1i64, idc, "struct", 0i64, 0i64, ""));
     e.push((idc, "name", -1i64, (&c.name as *const &str) as i64, "str", 0i64, 0i64, "prod"));
     e.push((idc, "db", -1i64, idd, "struct", 0i64, 0i64, ""));

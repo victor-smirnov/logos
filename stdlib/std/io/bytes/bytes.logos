@@ -30,7 +30,7 @@ unsafe fn inner_alloc(cap: usize) -> *mut BytesInner {
     if cap > 0 { data = alloc(cap); }
     inner.data     = data;
     inner.cap      = cap;
-    inner.refcount = atomic_i32_new(1);
+    logos.lang.ptr::write(&mut inner.refcount as *mut AtomicI32, atomic_i32_new(1));
     return inner;
 }
 

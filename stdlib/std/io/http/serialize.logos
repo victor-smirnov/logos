@@ -108,7 +108,7 @@ pub fn serialize_response(resp: &Response, out: &mut Vec<u8>) {
 /// Serializes the full request into one buffer and writes it to `w` via a single `write_all`.
 /// Returns `0` on success, negative `errno` on error.
 pub fn serialize_request_stream<W: Write>(req: &Request, w: &mut W) -> i64 {
-    let mut buf: Vec<u8> = vec_new::<u8>();
+    let mut buf: Vec<u8> = Vec::<u8>::new();
     serialize_request(req, &mut buf);
     let n: i64 = vec_len_u8(&buf);
     if n == 0 as i64 { return 0 as i64; }
@@ -119,7 +119,7 @@ pub fn serialize_request_stream<W: Write>(req: &Request, w: &mut W) -> i64 {
 /// Serializes the full response into one buffer and writes it to `w` via a single `write_all`.
 /// Returns `0` on success, negative `errno` on error.
 pub fn serialize_response_stream<W: Write>(resp: &Response, w: &mut W) -> i64 {
-    let mut buf: Vec<u8> = vec_new::<u8>();
+    let mut buf: Vec<u8> = Vec::<u8>::new();
     serialize_response(resp, &mut buf);
     let n: i64 = vec_len_u8(&buf);
     if n == 0 as i64 { return 0 as i64; }
@@ -132,7 +132,7 @@ pub fn serialize_response_stream<W: Write>(resp: &Response, w: &mut W) -> i64 {
 /// file, ...); the caller writes the body afterwards through the same writer.
 /// Returns `0` on success, negative `errno` on error.
 pub fn serialize_response_head_stream<W: Write>(resp: &Response, w: &mut W) -> i64 {
-    let mut buf: Vec<u8> = vec_new::<u8>();
+    let mut buf: Vec<u8> = Vec::<u8>::new();
     write_str_bytes("HTTP/1.1 ", &mut buf);
     write_i64_decimal(resp.status as i64, &mut buf);
     vec_push_u8(&mut buf, 32 as u8);
@@ -149,7 +149,7 @@ pub fn serialize_response_head_stream<W: Write>(resp: &Response, w: &mut W) -> i
 /// Request counterpart of `serialize_response_head_stream`; the caller writes the body afterwards.
 /// Returns `0` on success, negative `errno` on error.
 pub fn serialize_request_head_stream<W: Write>(req: &Request, w: &mut W) -> i64 {
-    let mut buf: Vec<u8> = vec_new::<u8>();
+    let mut buf: Vec<u8> = Vec::<u8>::new();
     write_str_bytes(s2str(&req.method.name), &mut buf);
     vec_push_u8(&mut buf, 32 as u8);
     if (&req.url.path).len() == 0 {

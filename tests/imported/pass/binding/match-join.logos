@@ -8,7 +8,7 @@ package binding_match_join;
 
 fn foo<T>(y: Option<T>) {
     let mut x: i64 = 0i64;
-    let mut rs: Vec<i64> = vec_new::<i64>();
+    let mut rs: Vec<i64> = Vec::<i64>::new();
     if true {
     } else {
         match y {

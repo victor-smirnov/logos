@@ -9,6 +9,7 @@
 package test;
 
 use logos.lcm.canon.canon;
+use logos.lcm.canon.spec;   // hir_width_props
 use logos.lang.writ.container;
 use logos.lang.writ.wmap;
 use logos.lang.writ.array;
@@ -88,6 +89,9 @@ fn main() -> i32 {
         fact_col(&d, cols, "MapKV",  1i64, "val", "str", false);   // VLE
         fact_col(&d, cols, "Vec",    0i64, "elem", "u64", false);
         root.set("cols", &*cols);
+        let props: &mut WArray<WAny> = d.array(4i64);
+        hir_width_props(&d, props, cols);   // the HIR width words (ADR 0048 R4)
+        root.set("props", &*props);
         let meas: &mut WArray<WAny> = d.array(0i64);
         root.set("measures", &*meas);
         d.set_root(WAny::from(&*root));

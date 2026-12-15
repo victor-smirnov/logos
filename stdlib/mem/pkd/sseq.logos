@@ -246,7 +246,7 @@ fn ssrle_index_build(
     sizes: &mut Vec<u64>,
     sums: &mut Vec<u64>,
 ) {
-    let mut acc: Vec<u64> = vec_new::<u64>();
+    let mut acc: Vec<u64> = Vec::<u64>::new();
     let mut a: u64 = 0u64;
     while a < alphabet {
         acc.push(0u64);
@@ -499,7 +499,7 @@ impl PkdSsrle {
         // Phase 1 — out of block: encode the stream, then walk it for the
         // index buffers (the reindex walk needs UNIT positions, which only
         // the encoded stream carries — the run vector has no padding info).
-        let mut scratch: Vec<u16> = vec_new::<u16>();
+        let mut scratch: Vec<u16> = Vec::<u16>::new();
         let mut i: u64 = 0u64;
         while i < code_units {
             scratch.push(0u16);
@@ -507,8 +507,8 @@ impl PkdSsrle {
         }
         let written: u64 = ssrle_write_segments(bps, runs, &mut scratch, 0u64);
         assert(written == code_units, "pkd_ssrle: writer diverged from compute_size");
-        let mut sizes: Vec<u64> = vec_new::<u64>();
-        let mut sums: Vec<u64> = vec_new::<u64>();
+        let mut sizes: Vec<u64> = Vec::<u64>::new();
+        let mut sums: Vec<u64> = Vec::<u64>::new();
         if code_units > apb {
             ssrle_index_build(bps, scratch.as_slice(), code_units, alphabet, apb,
                               &mut sizes, &mut sums);
@@ -892,7 +892,7 @@ impl PkdSsrle {
         let bps: u32 = self.bps();
         let alphabet: u64 = self.alphabet_size() as u64;
         let limit: u64 = self.code_units();
-        let mut out: Vec<u64> = vec_new::<u64>();
+        let mut out: Vec<u64> = Vec::<u64>::new();
         let mut a: u64 = 0u64;
         while a < alphabet {
             out.push(0u64);
@@ -1260,8 +1260,8 @@ impl PkdSsrle {
         }
         let bps: u32 = self.bps();
         let cur: Vec<SsrleRun> = self.as_runs();
-        let mut left: Vec<SsrleRun> = vec_new::<SsrleRun>();
-        let mut right: Vec<SsrleRun> = vec_new::<SsrleRun>();
+        let mut left: Vec<SsrleRun> = Vec::<SsrleRun>::new();
+        let mut right: Vec<SsrleRun> = Vec::<SsrleRun>::new();
         ssrle_seq_split(bps, &cur, at, &mut left, &mut right);
         ssrle_compactify(bps, &mut left);
         ssrle_compactify(bps, &mut right);

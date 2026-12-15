@@ -94,7 +94,7 @@ fn rand_run(bps: u32, st: &mut u64, rl_cap: u64) -> SsrleRun {
 }
 
 fn rand_runs(bps: u32, st: &mut u64, n: i64, rl_cap: u64) -> Vec<SsrleRun> {
-    let mut v: Vec<SsrleRun> = vec_new::<SsrleRun>();
+    let mut v: Vec<SsrleRun> = Vec::<SsrleRun>::new();
     let mut i: i64 = 0i64;
     while i < n {
         v.push(rand_run(bps, st, rl_cap));
@@ -198,13 +198,13 @@ fn check_fixture_body(seq: &PkdSsrle, bps: u32, runs: &Vec<SsrleRun>, nunits: u6
             return 21i32;
         }
     }
-    let mut syms: Vec<u64> = vec_new::<u64>();
+    let mut syms: Vec<u64> = Vec::<u64>::new();
     syms.push(0u64);
     syms.push((1u64 << bps) - 1u64);
     if runs.length() > 0 {
         syms.push(runs.borrow(0).symbol(bps, 0u64));
     }
-    let mut positions: Vec<u64> = vec_new::<u64>();
+    let mut positions: Vec<u64> = Vec::<u64>::new();
     positions.push(0u64);
     positions.push(size);
     if size > 0u64 {
@@ -226,7 +226,7 @@ fn check_fixture_body(seq: &PkdSsrle, bps: u32, runs: &Vec<SsrleRun>, nunits: u6
         if seq.rank_eq_all(sym) != total {
             return 23i32;
         }
-        let mut ranks: Vec<u64> = vec_new::<u64>();
+        let mut ranks: Vec<u64> = Vec::<u64>::new();
         ranks.push(0u64);
         if total > 0u64 {
             ranks.push(total / 2u64);
@@ -286,7 +286,7 @@ fn check_seeded_body(seq: &PkdSsrle, bps: u32, runs: &Vec<SsrleRun>, stream: &Ve
         p = p + 1u64;
     }
     // symbols under test: full alphabet for bps <= 3, edges + present else
-    let mut syms: Vec<u64> = vec_new::<u64>();
+    let mut syms: Vec<u64> = Vec::<u64>::new();
     if bps <= 3u32 {
         let mut sv: u64 = 0u64;
         while sv < (1u64 << bps) {
@@ -361,7 +361,7 @@ fn check_empty() -> i32 {
     let block_size: u32 = pkd_ssrle_block_size(4u32, 0u64);
     unsafe {
         let mem: *mut u8 = alloc(block_size as usize);
-        let empty: Vec<SsrleRun> = vec_new::<SsrleRun>();
+        let empty: Vec<SsrleRun> = Vec::<SsrleRun>::new();
         let seq: PkdSsrle = match pkd_ssrle_create(mem, block_size, 4u32, &empty) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
@@ -513,7 +513,7 @@ fn run_all() -> i32 {
             let cbps: u32 = bps64 as u32;
             let nruns: i64 = next_tok(s, &mut pos) as i64;
             let nunits: u64 = next_tok(s, &mut pos);
-            let mut runs: Vec<SsrleRun> = vec_new::<SsrleRun>();
+            let mut runs: Vec<SsrleRun> = Vec::<SsrleRun>::new();
             let mut i: i64 = 0i64;
             while i < nruns {
                 let plen: u64 = next_tok(s, &mut pos);

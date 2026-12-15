@@ -1,0 +1,6 @@
+package dynx;
+use logos.mem.boxed; use logos.std.fmt; use logos.mem.collections.vec;
+use logos.lang.rc; use logos.mem.sync; use logos.lang.mem; use logos.mem.string;
+use logos.lang.option; use logos.lang.iter;
+
+fn main() { let a: Arc<dyn Display> = Arc::new(5i64); println!("{}", a); }

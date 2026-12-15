@@ -1,0 +1,6 @@
+// `()` implements the derivable traits, not arithmetic (rustc E0277); the
+// diagnostic names the type as Rust does.
+package unit_value_missing_trait_fail;
+use logos.lang.ops;
+fn need_add<T: Add>(x: T) -> T { return x; }
+fn main() -> i32 { need_add(()); return 0i32; }

@@ -26,6 +26,7 @@
 //   primary  := float | int | bool | string | '$' ident | ident ( '(' args ')' )?
 //             | '(' expr ',' expr ( ',' expr )* ')'  // TUPLE (≥1 comma) → STuple
 //             | '(' expr ')'                         // grouping (no comma)
+//             | '(' ')'                              // the unit value `()` → STuple of 0
 //             | '[' expr 'for' ident 'in' postfix ( 'if' expr )? ']'  // SComp
 //
 // LEFT-ASSOCIATIVITY is expressed with fold-mode `$0` (the fold accumulator =
@@ -300,6 +301,7 @@
     primary <- comprehension
              / LPAREN tuple_body RPAREN => { CODE: "STuple", items: $2 }
              / LPAREN expr RPAREN                     // grouping (value passes through)
+             / LPAREN arglist RPAREN => { CODE: "STuple", items: $2 }   // `()` — the unit value, a 0-tuple (only an empty arglist reaches here)
              / TRUE    => { CODE: "SLit", val: true }
              / FALSE   => { CODE: "SLit", val: false }
              / STRING  => { CODE: "SLit", val: $1 }   // faithful: interned WString ref
@@ -320,7 +322,8 @@
 
     // tuple_body := expr ',' expr ( ',' expr )*  →  SExprArr backing (STuple items)
     // ≥ 2 components REQUIRED (the leading `expr COMMA expr`): `(e)` never reaches
-    // here (grouping), `()` fails the parse. Same argfan spread as arglist.
+    // here (grouping); `()` is the unit alternative after grouping. Same argfan
+    // spread as arglist.
     tuple_body <- expr COMMA expr ( COMMA expr )*
                 => { CODE: "SExprArr", args: $... }
 

@@ -123,12 +123,12 @@ fn main() -> i32 { unsafe {
     println!("store");
     let mut store: Arc<MemoryStore> = store_new();
     let s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let _ = create_ctr::<typeof(Ledger)>(&s1, 1u64);
-    s1.commit();
+    let _ = create_ctr::<typeof(Ledger)>(&s1, 1u64).unwrap();
+    s1.commit().unwrap();
     let s2: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     let ms2: &MemorySnapshot = memory_snapshot_of(&*s2);
     let blob: Vec<u8> = t.blob().ok().unwrap();
-    ms2.set_ctr_user_meta(1u64, ((blob.as_ptr() as i64) + 8i64) as *const u8);
+    ms2.set_ctr_user_meta(1u64, ((blob.as_ptr() as i64) + 8i64) as *const u8).unwrap();
     drop(blob);
     match from_writ(ms2.ctr_user_meta(1u64).root()) { Result::Ok(back) => { show(&back); } Result::Err(e) => { println!("refused: {}", e.message); } }
     println!("  parent sees it {}", memory_snapshot_of(&*s1).has_ctr_user_meta(1u64));

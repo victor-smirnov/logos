@@ -15,7 +15,7 @@ use logos.mem.string;
 use logos.std.io;
 
 fn tree(snap: &mut MemorySnapshot, branch: u32) -> Btfl<2, CowProfile> {
-    let mut codes: Vec<u64> = vec_new::<u64>();
+    let mut codes: Vec<u64> = Vec::<u64>::new();
     codes.push(BTFL_KIND_FSE64);
     return btfl_create_keyed::<2, CowProfile>(snap, 2048u32, branch, BTFL_KIND_VLE, &codes);
 }
@@ -26,13 +26,13 @@ fn run_all(snap: &mut MemorySnapshot) -> i32 {
     while i < 300u64 {
         // 200-byte keys, inserted out of order: the first two bytes differ
         let id: u64 = (i * 113u64) % 300u64;
-        let mut kb: Vec<u8> = vec_new::<u8>();
+        let mut kb: Vec<u8> = Vec::<u8>::new();
         kb.push((id / 256u64) as u8);
         kb.push((id % 256u64) as u8);
         while kb.len() < 200 { kb.push(120u8); }
-        let mut flat: Vec<u64> = vec_new::<u64>();
+        let mut flat: Vec<u64> = Vec::<u64>::new();
         flat.push(id);
-        let mut lens: Vec<u64> = vec_new::<u64>();
+        let mut lens: Vec<u64> = Vec::<u64>::new();
         lens.push(1u64);
         if !btfl_insert_entry_k::<2, CowProfile>(snap, &mut t, &btfl_key_bytes(kb.as_slice()), &flat, &lens, &pdt_vals_new()) {
             return 1i32;

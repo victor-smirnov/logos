@@ -86,3 +86,4 @@ lforge	label:lforge
 diagnostics	label:suite_diagnostics
 spec	^tests/spec/
 exhaustive	label:exhaustive
+dyn_exhaustive	label:dyn_exhaustive

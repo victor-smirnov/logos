@@ -58,9 +58,9 @@ pub deem at_three(m: &<typeof(Led) as CtrFamily>::Handle) {
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64);
+    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64).unwrap();
     let mut k: u64 = 0u64;
-    while k < 8u64 { c.insert(k, k * 10u64); k = k + 1u64; }
+    while k < 8u64 { c.insert(k, k * 10u64).unwrap(); k = k + 1u64; }
 
     // Landed at 5 in one descent, then walked — never past the end, and the
     // rows must still be exactly the suffix, in key order.

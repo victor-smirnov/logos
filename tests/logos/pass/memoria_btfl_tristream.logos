@@ -67,14 +67,14 @@ struct Model {
 }
 
 fn model_new() -> Model {
-    let mut vo: Vec<u64> = vec_new::<u64>();
+    let mut vo: Vec<u64> = Vec::<u64>::new();
     vo.push(0u64);
-    let mut to: Vec<u64> = vec_new::<u64>();
+    let mut to: Vec<u64> = Vec::<u64>::new();
     to.push(0u64);
     return Model {
-        mk: vec_new::<u64>(),
-        mv: vec_new::<u64>(),
-        mt: vec_new::<u64>(),
+        mk: Vec::<u64>::new(),
+        mv: Vec::<u64>::new(),
+        mt: Vec::<u64>::new(),
         voff: vo,
         toff: to,
     };
@@ -103,7 +103,7 @@ fn model_insert(md: &mut Model, k: u64, vals: &Vec<u64>, tags: &Vec<u64>) {
     }
     let vcut: u64 = md.voff.get(pos);
     let tcut: u64 = md.toff.get(pos);
-    let mut nk: Vec<u64> = vec_new::<u64>();
+    let mut nk: Vec<u64> = Vec::<u64>::new();
     let mut i: usize = 0;
     while i < pos {
         nk.push(md.mk.get(i));
@@ -114,7 +114,7 @@ fn model_insert(md: &mut Model, k: u64, vals: &Vec<u64>, tags: &Vec<u64>) {
         nk.push(md.mk.get(i));
         i = i + 1;
     }
-    let mut nv: Vec<u64> = vec_new::<u64>();
+    let mut nv: Vec<u64> = Vec::<u64>::new();
     let mut j: usize = 0;
     while j < vcut as usize {
         nv.push(md.mv.get(j));
@@ -129,7 +129,7 @@ fn model_insert(md: &mut Model, k: u64, vals: &Vec<u64>, tags: &Vec<u64>) {
         nv.push(md.mv.get(j));
         j = j + 1;
     }
-    let mut nt: Vec<u64> = vec_new::<u64>();
+    let mut nt: Vec<u64> = Vec::<u64>::new();
     let mut j2: usize = 0;
     while j2 < tcut as usize {
         nt.push(md.mt.get(j2));
@@ -144,7 +144,7 @@ fn model_insert(md: &mut Model, k: u64, vals: &Vec<u64>, tags: &Vec<u64>) {
         nt.push(md.mt.get(j2));
         j2 = j2 + 1;
     }
-    let mut nvo: Vec<u64> = vec_new::<u64>();
+    let mut nvo: Vec<u64> = Vec::<u64>::new();
     let mut w: usize = 0;
     while w <= pos {
         nvo.push(md.voff.get(w));
@@ -155,7 +155,7 @@ fn model_insert(md: &mut Model, k: u64, vals: &Vec<u64>, tags: &Vec<u64>) {
         nvo.push(md.voff.get(w) + (m as u64));
         w = w + 1;
     }
-    let mut nto: Vec<u64> = vec_new::<u64>();
+    let mut nto: Vec<u64> = Vec::<u64>::new();
     let mut w2: usize = 0;
     while w2 <= pos {
         nto.push(md.toff.get(w2));
@@ -187,9 +187,9 @@ fn model_remove(md: &mut Model, j: usize, key: bool, tf: u64, tc: u64) {
         d1 = md.toff.get(j + 1);
     }
     let dv: u64 = if key { v1 - v0 } else { 0u64 };
-    let mut nk: Vec<u64> = vec_new::<u64>();
-    let mut nvo: Vec<u64> = vec_new::<u64>();
-    let mut nto: Vec<u64> = vec_new::<u64>();
+    let mut nk: Vec<u64> = Vec::<u64>::new();
+    let mut nvo: Vec<u64> = Vec::<u64>::new();
+    let mut nto: Vec<u64> = Vec::<u64>::new();
     let mut i: usize = 0;
     while i <= n {
         if !(key && i == j) {
@@ -202,7 +202,7 @@ fn model_remove(md: &mut Model, j: usize, key: bool, tf: u64, tc: u64) {
         }
         i = i + 1;
     }
-    let mut nv: Vec<u64> = vec_new::<u64>();
+    let mut nv: Vec<u64> = Vec::<u64>::new();
     let mut q: usize = 0;
     while q < md.mv.len() {
         if (q as u64) < v0 || (q as u64) >= v0 + dv {
@@ -210,7 +210,7 @@ fn model_remove(md: &mut Model, j: usize, key: bool, tf: u64, tc: u64) {
         }
         q = q + 1;
     }
-    let mut nt: Vec<u64> = vec_new::<u64>();
+    let mut nt: Vec<u64> = Vec::<u64>::new();
     q = 0;
     while q < md.mt.len() {
         if (q as u64) < d0 || (q as u64) >= d1 {
@@ -357,8 +357,8 @@ fn drive(snap: &mut MemorySnapshot, t: &mut Btfl<3, CowProfile>, md: &mut Model,
         let k: u64 = (lcg.next() % span) * 2u64;
         let mv: u64 = lcg.next() % (vmax + 1u64);
         let mt: u64 = lcg.next() % (tmax + 1u64);
-        let mut flat: Vec<u64> = vec_new::<u64>();
-        let mut lens: Vec<u64> = vec_new::<u64>();
+        let mut flat: Vec<u64> = Vec::<u64>::new();
+        let mut lens: Vec<u64> = Vec::<u64>::new();
         let mut v: u64 = 0u64;
         while v < mv {
             flat.push(k * 1000u64 + v);
@@ -377,8 +377,8 @@ fn drive(snap: &mut MemorySnapshot, t: &mut Btfl<3, CowProfile>, md: &mut Model,
             return 91i32;   // insert accepted a dup or rejected a fresh key
         }
         if ok {
-            let mut vals: Vec<u64> = vec_new::<u64>();
-            let mut tags: Vec<u64> = vec_new::<u64>();
+            let mut vals: Vec<u64> = Vec::<u64>::new();
+            let mut tags: Vec<u64> = Vec::<u64>::new();
             let mut v2: u64 = 0u64;
             while v2 < mv {
                 vals.push(k * 1000u64 + v2);

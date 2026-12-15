@@ -1,0 +1,12 @@
+// ADR 0047 D6: a supertrait item bound on the object is checked against the erased type
+// (rustc 1.98.1: E0271 `<S as Sup>::Out == bool`).
+package a47_dyn_supertrait_binding_mismatch_fail;
+use logos.mem.boxed;
+trait Sup { type Out; fn get(&self) -> Self::Out; }
+trait Mid: Sup { fn mid(&self) -> i64 { return 50; } }
+trait Tr: Mid { type Own; fn tag(&self) -> Self::Own; }
+struct S { n: i64 }
+impl Sup for S { type Out = i64; fn get(&self) -> i64 { return self.n; } }
+impl Mid for S { }
+impl Tr for S { type Own = u8; fn tag(&self) -> u8 { return 7; } }
+fn main() { let b: Box<dyn Tr<Own = u8, Out = bool>> = Box::new(S { n: 1 }); }

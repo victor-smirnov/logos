@@ -30,15 +30,15 @@ pub container Led {
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64);
-    c.insert(1u64, 10u64);
-    c.insert(2u64, 20u64);
+    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64).unwrap();
+    c.insert(1u64, 10u64).unwrap();
+    c.insert(2u64, 20u64).unwrap();
     {
         let cu = c.seek(0u64);      // shared borrow of `c`…
         if !cu.valid() { return 1i32; }
         if cu.key() != 1u64 || cu.value() != 10u64 { return 2i32; }
     }                               // …ends HERE, with the scope
-    c.insert(3u64, 35u64);          // admitted: no live cursor
+    c.insert(3u64, 35u64).unwrap();          // admitted: no live cursor
     let cu2 = c.seek(2u64);         // 0-based ordinal: the third entry
     if !cu2.valid() { return 3i32; }
     if cu2.key() != 3u64 || cu2.value() != 35u64 { return 4i32; }

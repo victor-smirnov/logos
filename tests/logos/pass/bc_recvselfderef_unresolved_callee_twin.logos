@@ -20,7 +20,7 @@ fn fill(target: &mut Vec<i64>, n: usize) {
 }
 
 fn main() -> i32 {
-    let mut v: Vec<i64> = vec_new::<i64>();
+    let mut v: Vec<i64> = Vec::<i64>::new();
     v.push(0i64);
     v.push(0i64);
     v.push(0i64);

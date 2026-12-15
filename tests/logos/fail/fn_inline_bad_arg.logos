@@ -1,0 +1,5 @@
+// ADR 0044 D1: `#[inline(...)]` takes `always` or `never` only (rustc E0535).
+package fn_inline_bad_arg;
+#[inline(sometimes)]
+fn f() -> i32 { return 0; }
+fn main() -> i32 { return f(); }

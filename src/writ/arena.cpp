@@ -63,6 +63,18 @@ logos::expected<Arena> Arena::from_bytes(const void* data, size_t size, ArenaMod
     return arena;
 }
 
+logos::expected<Arena> Arena::over_bytes(const void* data, size_t size, std::shared_ptr<const void> keep,
+                                         ArenaMode mode) noexcept {
+    Chunk c;
+    c.memory = std::unique_ptr<uint8_t[], ChunkFree>(static_cast<uint8_t*>(const_cast<void*>(data)), ChunkFree{false});
+    c.keep = std::move(keep);
+    c.capacity = c.used = size;
+    Arena arena;
+    arena.mode_ = mode;
+    arena.chunks_.push_back(std::move(c));
+    return arena;
+}
+
 void Arena::rollback(size_t pos) noexcept {
     LOGOS_ASSERT(mode_ == ArenaMode::GrowableSingleChunk, "WRIT-ARENA-004",
         "Arena::rollback requires GrowableSingleChunk mode");
@@ -189,7 +201,8 @@ logos::expected<void> Arena::grow(size_t needed) noexcept {
         // copied live prefix matters; the tail commits lazily as it's allocated into.
         std::memcpy(new_mem, chunk.data(), chunk.used);
 
-        chunk.memory.reset(new_mem);
+        chunk.memory = std::unique_ptr<uint8_t[], ChunkFree>(new_mem);
+        chunk.keep.reset();
         chunk.capacity = new_cap;
     } else {
         // MultiChunk: append a new chunk (existing chunks never move). Size it to

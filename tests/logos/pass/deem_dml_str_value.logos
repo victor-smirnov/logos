@@ -1,0 +1,172 @@
+// deem_dml_str_value — ADR 0020 §4.3 slice 1: DML statements over an
+// ordered_map whose value is a `str`. A query row that reads the map holds a
+// lazy `{N}Value` handle borrowing it; the statement owns each row's bytes
+// (`DmlOwn`) before it writes. Checked against a BTreeMap model: 200 inserts
+// with values of varying length, a present key (refused), a delete, a key move
+// that carries the stored value, an insert that copies values out of the
+// target itself, an update that sets the value from a parameter, an upsert
+// that replaces present keys and adds a new one, an upsert naming a key twice
+// (refused), and a value
+// over the frame limit (refused before any write, the statement's other rows
+// included).
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.std.wql.dml;
+use logos.mem.collections.vec;
+use logos.mem.collections.btree;
+use logos.lang.result;
+use logos.lang.option;
+use logos.mem.string;
+use logos.std.io;
+use logos.std.fmt;
+
+container Names { kind ordered_map; entry { key: i64, val: str } measure max(key); }
+
+pub struct Arrival { pub sku: i64, pub name: String }
+
+pub deem add(t: &mut <typeof(Names) as CtrFamily>::Handle, src: &[Arrival]) {
+    insert into t from src a select (a.sku, a.name)
+}
+pub deem put_all(t: &mut <typeof(Names) as CtrFamily>::Handle, src: &[Arrival]) {
+    upsert into t from src a select (a.sku, a.name)
+}
+pub deem drop_below(t: &mut <typeof(Names) as CtrFamily>::Handle, lo: i64) {
+    delete from t e where e.key < lo
+}
+pub deem shift(t: &mut <typeof(Names) as CtrFamily>::Handle, lo: i64, hi: i64, d: i64) {
+    update t e set key = e.key + d where e.key >= lo && e.key <= hi
+}
+pub deem copy_out(t: &mut <typeof(Names) as CtrFamily>::Handle, hi: i64) {
+    insert into t from t e where e.key < hi select (e.key + 5000, e.val)
+}
+pub deem rename(t: &mut <typeof(Names) as CtrFamily>::Handle, k0: i64, nm: &str) {
+    update t e set val = nm where e.key == k0
+}
+pub deem dump(t: &<typeof(Names) as CtrFamily>::Handle) {
+    from t e select (e.key, e.val)
+}
+
+// A name per key, its length varying with the key.
+fn name_of(k: i64) -> String {
+    let mut s: String = String::new();
+    s.push_str("n");
+    s.push_i64(k);
+    let mut j: i64 = 0i64;
+    while j < k % 37i64 { s.push_str("x"); j = j + 1i64; }
+    return s;
+}
+
+// The map equals the model, entry by entry, in key order.
+fn same(t: &<typeof(Names) as CtrFamily>::Handle, m: &BTreeMap<i64, String>) -> bool {
+    let rows = match dump(t) { Result::Ok(v) => v, Result::Err(_e) => { return false; } };
+    if rows.len() != m.len() { return false; }
+    let mut it = m.iter();
+    let mut i: usize = 0;
+    while let Option::Some(e) = it.next() {
+        if rows[i].0 != *e.0 { return false; }
+        let s: String = rows[i].1.dml_own();
+        if s.as_str() != e.1.as_str() { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn err_name(e: &DmlError) -> &'static str {
+    // Every refusal here is found before the first write (ADR 0042 §1).
+    if e.resolution.code() != 0u32 { return "not retry"; }
+    match &e.kind { DmlErrorKind::QueryFailed(_q) => "query", DmlErrorKind::KeyPresent => "key present", DmlErrorKind::KeyRepeated => "key repeated", DmlErrorKind::TooLarge => "too large", DmlErrorKind::Store(_s) => "store" }
+}
+
+fn run_all() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut t = create_ctr::<typeof(Names)>(&snap, 1u64).unwrap();
+    let mut m: BTreeMap<i64, String> = BTreeMap::<i64, String>::new();
+
+    // 200 rows, keys scrambled (a step coprime with 200)
+    let mut src: Vec<Arrival> = Vec::<Arrival>::new();
+    let mut i: i64 = 0i64;
+    while i < 200i64 {
+        let k: i64 = (i * 13i64) % 200i64;
+        src.push(Arrival { sku: k, name: name_of(k) });
+        m.insert(k, name_of(k));
+        i = i + 1i64;
+    }
+    match add(&mut t, src.as_slice()) { Result::Ok(n) => { println!("insert: {} rows", n); } Result::Err(_e) => { return 10i32; } }
+    if !same(&t, &m) { return 11i32; }
+
+    // a present key refuses the whole statement
+    let mut one: Vec<Arrival> = Vec::<Arrival>::new();
+    one.push(Arrival { sku: 900i64, name: name_of(900i64) });
+    one.push(Arrival { sku: 7i64, name: name_of(7i64) });
+    match add(&mut t, one.as_slice()) { Result::Ok(_n) => { return 12i32; } Result::Err(e) => { println!("insert of a present key: {}", err_name(&e)); } }
+    if !same(&t, &m) { return 13i32; }
+
+    // delete the low keys
+    let mut k: i64 = 0i64;
+    while k < 20i64 { m.remove(&k); k = k + 1i64; }
+    match drop_below(&mut t, 20i64) { Result::Ok(n) => { println!("delete: {} rows", n); } Result::Err(_e) => { return 14i32; } }
+    if !same(&t, &m) { return 15i32; }
+
+    // move keys 20..=29 to 1020..=1029, each carrying its stored value
+    k = 20i64;
+    while k <= 29i64 { m.remove(&k); m.insert(k + 1000i64, name_of(k)); k = k + 1i64; }
+    match shift(&mut t, 20i64, 29i64, 1000i64) { Result::Ok(n) => { println!("update keys: {} rows", n); } Result::Err(_e) => { return 16i32; } }
+    if !same(&t, &m) { return 17i32; }
+
+    // copy the values of keys under 40 out of the target itself
+    k = 30i64;
+    while k < 40i64 { m.insert(k + 5000i64, name_of(k)); k = k + 1i64; }
+    match copy_out(&mut t, 40i64) { Result::Ok(n) => { println!("insert from the target: {} rows", n); } Result::Err(_e) => { return 18i32; } }
+    if !same(&t, &m) { return 19i32; }
+
+    // set one value from a parameter
+    m.insert(1025i64, String::from_str("renamed"));
+    match rename(&mut t, 1025i64, "renamed") { Result::Ok(n) => { println!("update value: {} rows", n); } Result::Err(_e) => { return 20i32; } }
+    if !same(&t, &m) { return 21i32; }
+
+    // upsert: two present keys replaced, one new key added
+    let mut up: Vec<Arrival> = Vec::<Arrival>::new();
+    up.push(Arrival { sku: 50i64, name: String::from_str("fifty") });
+    up.push(Arrival { sku: 8000i64, name: String::from_str("new") });
+    up.push(Arrival { sku: 1025i64, name: String::from_str("") });
+    m.insert(50i64, String::from_str("fifty"));
+    m.insert(8000i64, String::from_str("new"));
+    m.insert(1025i64, String::from_str(""));
+    match put_all(&mut t, up.as_slice()) { Result::Ok(n) => { println!("upsert: {} rows", n); } Result::Err(_e) => { return 24i32; } }
+    if !same(&t, &m) { return 25i32; }
+    // an upsert naming one key twice refuses: the result would depend on row order
+    let mut dup: Vec<Arrival> = Vec::<Arrival>::new();
+    dup.push(Arrival { sku: 60i64, name: String::from_str("a") });
+    dup.push(Arrival { sku: 60i64, name: String::from_str("b") });
+    match put_all(&mut t, dup.as_slice()) { Result::Ok(_n) => { return 26i32; } Result::Err(e) => { println!("upsert of a key twice: {}", err_name(&e)); } }
+    if !same(&t, &m) { return 27i32; }
+
+    // a value over the frame limit refuses the statement, its small row too
+    let mut big: String = String::new();
+    let lim: u64 = t.frame_limit();
+    let mut b: u64 = 0u64;
+    while b <= lim { big.push_str("y"); b = b + 1u64; }
+    let mut two: Vec<Arrival> = Vec::<Arrival>::new();
+    two.push(Arrival { sku: 7000i64, name: String::from_str("small") });
+    two.push(Arrival { sku: 7001i64, name: big });
+    match add(&mut t, two.as_slice()) { Result::Ok(_n) => { return 22i32; } Result::Err(e) => { println!("insert over the frame limit: {}", err_name(&e)); } }
+    if !same(&t, &m) { return 23i32; }
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 { return 0i32; }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL deem_dml_str_value: diagnostic code ");
+    msg.push_i64(code as i64);
+    eprintln_string(&msg);
+    return 1i32;
+}

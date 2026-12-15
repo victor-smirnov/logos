@@ -384,12 +384,12 @@ pub trait Iterator {
 
     /// Creates an adapter yielding only items for which `pred` returns `true`.
     /// `pred` BORROWS the item (Rust: `FnMut(&Self::Item) -> bool`); nothing is duplicated.
-    fn filter<FilterPred: FnMut(&Self::Item) -> bool>(self: Self, pred: FilterPred) -> FilterIter<Self, Self::Item, FilterPred> {
+    fn filter<FilterPred: FnMut(&Self::Item) -> bool>(self: Self, pred: FilterPred) -> FilterIter<Self, Self::Item, FilterPred> where Self: Sized {
         return FilterIter { inner: self, pred: pred, _t: PhantomData {} };
     }
 
     /// Creates an adapter yielding `f` applied to each item.
-    fn map<MapOut, MapFn: FnMut(Self::Item) -> MapOut>(self: Self, f: MapFn) -> MapIter<Self, Self::Item, MapOut, MapFn> {
+    fn map<MapOut, MapFn: FnMut(Self::Item) -> MapOut>(self: Self, f: MapFn) -> MapIter<Self, Self::Item, MapOut, MapFn> where Self: Sized {
         return MapIter { inner: self, f: f, _t: PhantomData {} };
     }
 
@@ -397,27 +397,27 @@ pub trait Iterator {
     // need a phantom T field — these methods construct them inline with
     // Self::Item already in scope, so no zero-sentinel workaround.
     /// Creates an adapter yielding at most the first `n` items.
-    fn take(self: Self, n: usize) -> TakeIter<Self, Self::Item> {
+    fn take(self: Self, n: usize) -> TakeIter<Self, Self::Item> where Self: Sized {
         return TakeIter::<Self, Self::Item> { inner: self, remaining: n, _t: PhantomData {} };
     }
 
     /// Creates an adapter skipping the first `n` items, then yielding the rest.
-    fn skip(self: Self, n: usize) -> SkipIter<Self, Self::Item> {
+    fn skip(self: Self, n: usize) -> SkipIter<Self, Self::Item> where Self: Sized {
         return SkipIter::<Self, Self::Item> { inner: self, remaining: n, _t: PhantomData {} };
     }
 
     // §8.2: `.enumerate()` — yield (idx, item) pairs.
     /// Creates an adapter yielding `(idx, item)` tuples with `idx` counting from `0` (Rust).
-    fn enumerate(self: Self) -> EnumIter<Self, Self::Item> {
+    fn enumerate(self: Self) -> EnumIter<Self, Self::Item> where Self: Sized {
         return EnumIter::<Self, Self::Item> { inner: self, idx: 0, _t: PhantomData {} };
     }
 
     /// Creates an adapter yielding all of `self`, then all of `other`.
-    fn chain<ChainOther>(self: Self, other: ChainOther) -> ChainIter<Self, ChainOther, Self::Item> {
+    fn chain<ChainOther>(self: Self, other: ChainOther) -> ChainIter<Self, ChainOther, Self::Item> where Self: Sized {
         return ChainIter { first: self, second: other, first_done: false, _t: PhantomData {} };
     }
     /// Creates an adapter yielding `(a, b)` tuples until either input is exhausted.
-    fn zip<ZipOther: Iterator<Item = ZipOtherItem>, ZipOtherItem>(self: Self, other: ZipOther) -> ZipIter<Self, ZipOther, Self::Item, ZipOtherItem> {
+    fn zip<ZipOther: Iterator<Item = ZipOtherItem>, ZipOtherItem>(self: Self, other: ZipOther) -> ZipIter<Self, ZipOther, Self::Item, ZipOtherItem> where Self: Sized {
         return ZipIter { left: self, right: other, _t: PhantomData {} };
     }
 
@@ -426,11 +426,11 @@ pub trait Iterator {
     // `Chunks__min` etc. if the impl's concrete Self::Item satisfies the
     // bound (Rust-conformant conditional default-method semantics).
     /// Returns the maximum item, or `None` if empty; of equal maxima the last is kept (Rust).
-    fn max(self: Self) -> Option<Self::Item> where Self::Item: Ord {
+    fn max(self: Self) -> Option<Self::Item> where Self: Sized, Self::Item: Ord {
         return iter_max::<Self, Self::Item>(self);
     }
     /// Returns the minimum item, or `None` if empty; of equal minima the first is kept.
-    fn min(self: Self) -> Option<Self::Item> where Self::Item: Ord {
+    fn min(self: Self) -> Option<Self::Item> where Self: Sized, Self::Item: Ord {
         return iter_min::<Self, Self::Item>(self);
     }
 
@@ -440,7 +440,7 @@ pub trait Iterator {
     // it with `Option::None` — no placeholder T needed.
 
     /// Wraps the iterator in a `PeekableIter` supporting one-item lookahead via `peek`.
-    fn peekable(self: Self) -> PeekableIter<Self, Self::Item> {
+    fn peekable(self: Self) -> PeekableIter<Self, Self::Item> where Self: Sized {
         return PeekableIter::<Self, Self::Item> {
             inner: self,
             peeked: Option::<Self::Item>::None,
@@ -451,7 +451,7 @@ pub trait Iterator {
     // any `B: FromIterator<Self::Item>`. Standard impls: Vec<T>, plus user-
     // defined collections.
     /// Drains the iterator into a fresh `C` via `C::from_iter`.
-    fn collect<C: FromIterator<Self::Item>>(self: Self) -> C {
+    fn collect<C: FromIterator<Self::Item>>(self: Self) -> C where Self: Sized {
         return C::from_iter(self);
     }
 
@@ -460,11 +460,11 @@ pub trait Iterator {
     // CP-cm-14's primitive-receiver extension makes the trait-static
     // dispatch work for `S = i32 / i64` etc.
     /// Sums the items into `S: Sum<Self::Item>`; an empty iterator yields the additive identity.
-    fn sum<S: Sum<Self::Item>>(self: Self) -> S {
+    fn sum<S: Sum<Self::Item>>(self: Self) -> S where Self: Sized {
         return S::sum(self);
     }
     /// Multiplies the items into `S: Product<Self::Item>`; empty yields the multiplicative identity.
-    fn product<S: Product<Self::Item>>(self: Self) -> S {
+    fn product<S: Product<Self::Item>>(self: Self) -> S where Self: Sized {
         return S::product(self);
     }
 
@@ -483,7 +483,7 @@ pub trait Iterator {
     /// returns one makes every path an unconditional move; the loser dies as a parameter.
     /// `iter_pick_by` below carries the full argument, including why it is called at
     /// `Option<Self::Item>` and why the comparison uses `match &best` rather than `as_ref()`.
-    fn min_by(self: Self, cmp: fn(&Self::Item, &Self::Item) -> i32) -> Option<Self::Item> {
+    fn min_by(self: Self, cmp: fn(&Self::Item, &Self::Item) -> i32) -> Option<Self::Item> where Self: Sized {
         let mut it: Self = self;
         let mut best: Option<Self::Item> = Option::None;
         loop {
@@ -505,7 +505,7 @@ pub trait Iterator {
     /// `cmp` contract: negative = less, zero = equal, positive = greater.
     /// `cmp` BORROWS both sides; see `min_by` for the ownership argument and for why the
     /// winner goes through `iter_pick_by` instead of a conditional assignment.
-    fn max_by(self: Self, cmp: fn(&Self::Item, &Self::Item) -> i32) -> Option<Self::Item> {
+    fn max_by(self: Self, cmp: fn(&Self::Item, &Self::Item) -> i32) -> Option<Self::Item> where Self: Sized {
         let mut it: Self = self;
         let mut best: Option<Self::Item> = Option::None;
         loop {
@@ -524,44 +524,43 @@ pub trait Iterator {
     }
 
     /// Creates an adapter yielding items while `pred` holds; stops for good at the first failure.
-    fn take_while<TakeWhilePred: FnMut(&Self::Item) -> bool>(self: Self, pred: TakeWhilePred) -> TakeWhileIter<Self, Self::Item, TakeWhilePred> {
+    fn take_while<TakeWhilePred: FnMut(&Self::Item) -> bool>(self: Self, pred: TakeWhilePred) -> TakeWhileIter<Self, Self::Item, TakeWhilePred> where Self: Sized {
         return TakeWhileIter { inner: self, pred: pred, done: false, _t: PhantomData {} };
     }
 
     /// Creates an adapter dropping items while `pred` holds, then yielding all the rest.
-    fn skip_while<SkipWhilePred: FnMut(&Self::Item) -> bool>(self: Self, pred: SkipWhilePred) -> SkipWhileIter<Self, Self::Item, SkipWhilePred> {
+    fn skip_while<SkipWhilePred: FnMut(&Self::Item) -> bool>(self: Self, pred: SkipWhilePred) -> SkipWhileIter<Self, Self::Item, SkipWhilePred> where Self: Sized {
         return SkipWhileIter { inner: self, pred: pred, primed: false, _t: PhantomData {} };
     }
 
     /// Creates an adapter yielding the first item, then every `step`-th item after it.
     /// Panics if `step` is not positive (Rust: `step_by(0)` panics).
-    fn step_by(self: Self, step: usize) -> StepByIter<Self, Self::Item> {
+    fn step_by(self: Self, step: usize) -> StepByIter<Self, Self::Item> where Self: Sized {
         if step == 0 { iter_step_by_zero(); }
         return StepByIter { inner: self, step: step, first: true, _t: PhantomData {} };
     }
 
     /// Creates a pass-through adapter calling `visit` on a BORROW of each item.
-    fn inspect<InspectFn: FnMut(&Self::Item) -> ()>(self: Self, visit: InspectFn) -> InspectIter<Self, Self::Item, InspectFn> {
+    fn inspect<InspectFn: FnMut(&Self::Item) -> ()>(self: Self, visit: InspectFn) -> InspectIter<Self, Self::Item, InspectFn> where Self: Sized {
         return InspectIter { inner: self, visit: visit, _t: PhantomData {} };
     }
 
     /// Creates an adapter copying each `&T` item into an owned `T` (Rust's `Iterator::copied`).
     /// Only an iterator over `&T` with `T: Copy` yields anything: `Copied<I, &T>` is the
     /// shape the `Iterator` impl is written for.
-    fn copied(self: Self) -> Copied<Self, Self::Item> {
+    fn copied(self: Self) -> Copied<Self, Self::Item> where Self: Sized {
         return Copied { inner: self, _t: PhantomData {} };
     }
 
     /// Creates an adapter cloning each `&T` item into an owned `T` (Rust's `Iterator::cloned`).
-    fn cloned(self: Self) -> Cloned<Self, Self::Item> {
+    fn cloned(self: Self) -> Cloned<Self, Self::Item> where Self: Sized {
         return Cloned { inner: self, _t: PhantomData {} };
     }
 
     /// Creates an adapter mapping each item to an iterator with `f` and yielding the
     /// elements of those iterators in order (Rust's `Iterator::flat_map`).
     fn flat_map<FmIter: Iterator<Item = FmOut>, FmOut, FmFn: FnMut(Self::Item) -> FmIter>(self: Self, f: FmFn)
-        -> FlatMapIter<Self, Self::Item, FmFn, FmIter, FmOut>
-    {
+        -> FlatMapIter<Self, Self::Item, FmFn, FmIter, FmOut> where Self: Sized {
         return FlatMapIter { outer: self, f: f, cur: Option::None, _t: PhantomData {} };
     }
 
@@ -572,7 +571,7 @@ pub trait Iterator {
     // sema treats same-name method/impl tparams as specialisation and
     // silently loses the method-level generic.
     /// Folds every item into an accumulator, starting from `init`; returns the final value.
-    fn fold<Acc, FoldFn: FnMut(Acc, Self::Item) -> Acc>(self: Self, init: Acc, f: FoldFn) -> Acc {
+    fn fold<Acc, FoldFn: FnMut(Acc, Self::Item) -> Acc>(self: Self, init: Acc, f: FoldFn) -> Acc where Self: Sized {
         let mut it: Self = self;
         let mut acc: Acc = init;
         let mut g: FoldFn = f;
@@ -599,8 +598,7 @@ pub trait Iterator {
     /// Short-circuiting fold: `Continue(acc)` proceeds, `Break(bv)` returns immediately.
     /// Exhaustion yields `Continue(final_acc)`. Takes `ControlFlow` directly (no `Try` trait yet).
     fn try_fold<Acc, BV, TryFoldFn: FnMut(Acc, Self::Item) -> ControlFlow<BV, Acc>>(
-        self: Self, init: Acc, f: TryFoldFn) -> ControlFlow<BV, Acc>
-    {
+        self: Self, init: Acc, f: TryFoldFn) -> ControlFlow<BV, Acc> where Self: Sized {
         let mut it: Self = self;
         let mut acc: Acc = init;
         let mut g: TryFoldFn = f;
@@ -631,7 +629,7 @@ pub trait Iterator {
     // Sema treats same-name method/impl tparams as specialisation,
     // silently losing the method-level generic.
     /// Applies `f` to each item, returning the first `Some` result, or `None` if none fires.
-    fn find_map<Out, FindMapFn: FnMut(Self::Item) -> Option<Out>>(self: Self, f: FindMapFn) -> Option<Out> {
+    fn find_map<Out, FindMapFn: FnMut(Self::Item) -> Option<Out>>(self: Self, f: FindMapFn) -> Option<Out> where Self: Sized {
         let mut it: Self = self;
         let mut g: FindMapFn = f;
         loop {
@@ -660,7 +658,7 @@ pub trait Iterator {
     // this pattern IS fixed (see the method_generic_trait_default_chain
     // compiler test); the generic-struct facet remains.
     /// Folds all items with `f`, seeding the accumulator from the first item; empty yields `None`.
-    fn reduce<ReduceFn: FnMut(Self::Item, Self::Item) -> Self::Item>(self: Self, f: ReduceFn) -> Option<Self::Item> {
+    fn reduce<ReduceFn: FnMut(Self::Item, Self::Item) -> Self::Item>(self: Self, f: ReduceFn) -> Option<Self::Item> where Self: Sized {
         let mut it: Self = self;
         let mut g: ReduceFn = f;
         let first: Option<Self::Item> = it.next();
@@ -714,7 +712,7 @@ pub trait Iterator {
     /// Returns the item whose `f` key is maximal, or `None` if empty; the last of equals wins (Rust).
     /// `f` BORROWS the item (Rust: `FnMut(&Self::Item) -> B`); the winner goes through `iter_pick_by`
     /// (see `min_by` for why a conditional assignment would leak the loser).
-    fn max_by_key<MaxKey: Ord, MaxKeyFn: FnMut(&Self::Item) -> MaxKey>(self: Self, f: MaxKeyFn) -> Option<Self::Item> {
+    fn max_by_key<MaxKey: Ord, MaxKeyFn: FnMut(&Self::Item) -> MaxKey>(self: Self, f: MaxKeyFn) -> Option<Self::Item> where Self: Sized {
         let mut it: Self = self;
         let mut g: MaxKeyFn = f;
         let mut best: Option<Self::Item> = Option::None;
@@ -742,7 +740,7 @@ pub trait Iterator {
     }
 
     /// Returns the item whose `f` key is minimal, or `None` if empty; the first of equals wins (Rust).
-    fn min_by_key<MinKey: Ord, MinKeyFn: FnMut(&Self::Item) -> MinKey>(self: Self, f: MinKeyFn) -> Option<Self::Item> {
+    fn min_by_key<MinKey: Ord, MinKeyFn: FnMut(&Self::Item) -> MinKey>(self: Self, f: MinKeyFn) -> Option<Self::Item> where Self: Sized {
         let mut it: Self = self;
         let mut g: MinKeyFn = f;
         let mut best: Option<Self::Item> = Option::None;
@@ -771,7 +769,7 @@ pub trait Iterator {
 
     /// Splits the items into two collections: those for which `f` returns `true`, and the
     /// rest (Rust's `Iterator::partition`). `f` BORROWS the item; each item has one owner.
-    fn partition<PB: Default + Extend<Self::Item>, PartFn: FnMut(&Self::Item) -> bool>(self: Self, f: PartFn) -> (PB, PB) {
+    fn partition<PB: Default + Extend<Self::Item>, PartFn: FnMut(&Self::Item) -> bool>(self: Self, f: PartFn) -> (PB, PB) where Self: Sized {
         let mut it: Self = self;
         let mut g: PartFn = f;
         let mut yes: PB = PB::default();
@@ -788,7 +786,7 @@ pub trait Iterator {
 
     /// Splits an iterator of pairs into two collections (Rust's `Iterator::unzip`).
     fn unzip<UA, UB, FromA: Default + Extend<UA>, FromB: Default + Extend<UB>>(self: Self) -> (FromA, FromB)
-        where Self::Item: IntoPair<UA, UB>
+        where Self: Sized, Self::Item: IntoPair<UA, UB>
     {
         // Through a free fn whose own `P: IntoPair<UA, UB>` bound supplies
         // `into_pair` (the pattern `max` uses for `Self::Item: Ord`).
@@ -797,7 +795,7 @@ pub trait Iterator {
 
     // Terminal: count items.
     /// Consumes the iterator, returning the number of items yielded.
-    fn count(self: Self) -> usize {
+    fn count(self: Self) -> usize where Self: Sized {
         let mut it: Self = self;
         let mut n: usize = 0;
         loop {
@@ -812,7 +810,7 @@ pub trait Iterator {
     // Terminal: visit each item. Tparam `EachFn` avoids clashing with
     // a struct-level `F` on Iterator implementors.
     /// Consumes the iterator, calling `f` on each item.
-    fn for_each<EachFn: FnMut(Self::Item) -> ()>(self: Self, f: EachFn) {
+    fn for_each<EachFn: FnMut(Self::Item) -> ()>(self: Self, f: EachFn) where Self: Sized {
         let mut it: Self = self;
         let mut g: EachFn = f;
         loop {
@@ -829,8 +827,7 @@ pub trait Iterator {
     // the Try-trait indirection (see try_fold rationale above).
     /// Short-circuiting `for_each`: `Break(bv)` stops and is returned, else `Continue(())`.
     fn try_for_each<BV, TryEachFn: FnMut(Self::Item) -> ControlFlow<BV, ()>>(
-        self: Self, f: TryEachFn) -> ControlFlow<BV, ()>
-    {
+        self: Self, f: TryEachFn) -> ControlFlow<BV, ()> where Self: Sized {
         let mut it: Self = self;
         let mut g: TryEachFn = f;
         loop {
@@ -851,7 +848,7 @@ pub trait Iterator {
 
     // Terminal: any item satisfies the predicate?
     /// Returns `true` if any item satisfies `pred`; short-circuits on the first match.
-    fn any<AnyFn: FnMut(Self::Item) -> bool>(self: Self, pred: AnyFn) -> bool {
+    fn any<AnyFn: FnMut(Self::Item) -> bool>(self: Self, pred: AnyFn) -> bool where Self: Sized {
         let mut it: Self = self;
         let mut p: AnyFn = pred;
         loop {
@@ -864,7 +861,7 @@ pub trait Iterator {
 
     // Terminal: every item satisfies the predicate?
     /// Returns `true` if every item satisfies `pred`; short-circuits on the first failure.
-    fn all<AllFn: FnMut(Self::Item) -> bool>(self: Self, pred: AllFn) -> bool {
+    fn all<AllFn: FnMut(Self::Item) -> bool>(self: Self, pred: AllFn) -> bool where Self: Sized {
         let mut it: Self = self;
         let mut p: AllFn = pred;
         loop {
@@ -874,6 +871,9 @@ pub trait Iterator {
             }
         }
     }
+
+    /// Borrows the iterator; adapters over the borrow leave it usable afterwards.
+    fn by_ref(self: &mut Self) -> &mut Self where Self: Sized { return self; }
 
     // Terminal: skip first `n` items, then return next.
     // Rust signature: `fn nth(&mut self, n: usize) -> Option<Self::Item>` — takes
@@ -898,7 +898,7 @@ pub trait Iterator {
     /// Returns the first item satisfying `pred`, advancing past it, or `None` if exhausted.
     /// `pred` BORROWS the probed item (Rust: `FnMut(&Self::Item) -> bool`); a rejected item is
     /// destroyed exactly once at the end of the arm, the accepted one is handed to the caller.
-    fn find<FindFn: FnMut(&Self::Item) -> bool>(self: &mut Self, pred: FindFn) -> Option<Self::Item> {
+    fn find<FindFn: FnMut(&Self::Item) -> bool>(self: &mut Self, pred: FindFn) -> Option<Self::Item> where Self: Sized {
         let mut p: FindFn = pred;
         loop {
             match self.next() {
@@ -912,7 +912,7 @@ pub trait Iterator {
 
     // Terminal: index of first item satisfying the predicate. `&mut self`.
     /// Returns the zero-based index (from the current position) of the first match, or `None`.
-    fn position<PosFn: FnMut(Self::Item) -> bool>(self: &mut Self, pred: PosFn) -> Option<usize> {
+    fn position<PosFn: FnMut(Self::Item) -> bool>(self: &mut Self, pred: PosFn) -> Option<usize> where Self: Sized {
         let mut p: PosFn = pred;
         let mut idx: usize = 0;
         loop {
@@ -928,7 +928,7 @@ pub trait Iterator {
 
     // Terminal: last item, consuming the iterator.
     /// Consumes the iterator, returning its final item, or `None` if empty.
-    fn last(self: Self) -> Option<Self::Item> {
+    fn last(self: Self) -> Option<Self::Item> where Self: Sized {
         let mut it: Self = self;
         let mut acc: Option<Self::Item> = Option::None;
         loop {
@@ -941,7 +941,7 @@ pub trait Iterator {
 
     /// Creates an adapter yielding the elements of each item in order, the items being
     /// `IntoIterator` (Rust's `Iterator::flatten`).
-    fn flatten(self: Self) -> Flatten<Self, Self::Item> where Self::Item: IntoIterator {
+    fn flatten(self: Self) -> Flatten<Self, Self::Item> where Self: Sized, Self::Item: IntoIterator {
         return Flatten { outer: self, cur: Option::None };
     }
 
@@ -974,6 +974,14 @@ impl<I: Iterator> IntoIterator for I {
     type Item = I::Item;
     type IntoIter = I;
     fn into_iter(self: I) -> I { return self; }
+}
+
+// Rust's `impl<I: Iterator + ?Sized> Iterator for &mut I`: a mutable borrow of an
+// iterator (`&mut dyn Iterator` too) is one.
+impl<'a, I: Iterator + ?Sized> Iterator for &'a mut I {
+    type Item = I::Item;
+    fn next(self: &mut Self) -> Option<I::Item> { return (**self).next(); }
+    fn nth(self: &mut Self, n: usize) -> Option<I::Item> { return (**self).nth(n); }
 }
 
 // ── DoubleEndedIterator ──────────────────────────────────────────────────────

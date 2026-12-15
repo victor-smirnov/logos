@@ -1,0 +1,34 @@
+// Generic methods instantiated at a fn ITEM: W::new / get / put, Box::new(dbl) (and as Box<dyn Fn>, in a Vec),
+// Rc::new(dbl), a two-parameter owner. Neighbours of squeue generic_method_fn_item_arg_undeclared; stdout
+// matches rustc 1.98.1 --edition 2024.
+package generic_method_fn_item_instances;
+use logos.std.fmt; use logos.mem.boxed; use logos.lang.rc; use logos.mem.collections.vec;
+use logos.lang.rc;
+struct W<T> { v: T }
+impl<T> W<T> { fn new(v: T) -> W<T> { return W { v: v }; } fn get(self) -> T { return self.v; } fn put(&mut self, v: T) { self.v = v; } }
+struct P<A, B> { a: A, b: B }
+impl<A, B> P<A, B> { fn mk(a: A, b: B) -> P<A, B> { return P { a: a, b: b }; } }
+fn dbl(x: i64) -> i64 { return x * 2; }
+fn inc(x: i64) -> i64 { return x + 1; }
+fn main() -> i32 {
+    let w = W::new(dbl);
+    println!("{}", (w.v)(4));
+    let f = W::new(inc).get();
+    println!("{}", f(5));
+    let mut m = W::new(dbl);
+    m.put(dbl);
+    println!("{}", (m.v)(3));
+    let b = Box::new(dbl);
+    println!("{}", b(6));
+    let bd: Box<dyn Fn(i64) -> i64> = Box::new(inc);
+    println!("{}", bd(7));
+    let mut v: Vec<Box<dyn Fn(i64) -> i64>> = Vec::new();
+    v.push(Box::new(dbl));
+    v.push(Box::new(inc));
+    println!("{}", v[0](3) + v[1](3));
+    let r = Rc::new(dbl);
+    println!("{}", r(12));
+    let p = P::mk(inc, 3i64);
+    println!("{}", (p.a)(p.b));
+    return 0;
+}

@@ -13,7 +13,7 @@ pub trait NoteSource { rel entry(id: i64, note: Option<i64>); }
 
 struct Notes { pub rows: Vec<(i64, Option<i64>)> }
 pub fn notes_rows(n: &Notes) -> Vec<(i64, Option<i64>)> {
-    let mut out: Vec<(i64, Option<i64>)> = vec_new::<(i64, Option<i64>)>();
+    let mut out: Vec<(i64, Option<i64>)> = Vec::<(i64, Option<i64>)>::new();
     let mut i: usize = 0;
     while i < n.rows.len() { out.push(n.rows.get(i)); i = i + 1; }
     return out;
@@ -22,7 +22,7 @@ impl NoteSource for Notes { rel entry = notes_rows; }
 
 struct Tags { pub rows: Vec<(i64, Option<i64>)> }
 pub fn tags_rows(t: &Tags) -> Vec<(i64, Option<i64>)> {
-    let mut out: Vec<(i64, Option<i64>)> = vec_new::<(i64, Option<i64>)>();
+    let mut out: Vec<(i64, Option<i64>)> = Vec::<(i64, Option<i64>)>::new();
     let mut i: usize = 0;
     while i < t.rows.len() { out.push(t.rows.get(i)); i = i + 1; }
     return out;
@@ -39,11 +39,11 @@ fn some_is(o: Option<i64>, v: i64) -> bool { match o { Option::Some(x) => { retu
 fn is_none(o: Option<i64>) -> bool { match o { Option::Some(_x) => { return false; } Option::None => { return true; } } }
 
 fn main() -> i32 {
-    let mut nr: Vec<(i64, Option<i64>)> = vec_new::<(i64, Option<i64>)>();
+    let mut nr: Vec<(i64, Option<i64>)> = Vec::<(i64, Option<i64>)>::new();
     nr.push((1i64, Option::Some(7i64))); nr.push((2i64, Option::None));
     nr.push((3i64, Option::Some(7i64))); nr.push((4i64, Option::None)); nr.push((5i64, Option::Some(8i64)));
     let n: Notes = Notes { rows: nr };
-    let mut tr: Vec<(i64, Option<i64>)> = vec_new::<(i64, Option<i64>)>();
+    let mut tr: Vec<(i64, Option<i64>)> = Vec::<(i64, Option<i64>)>::new();
     tr.push((1i64, Option::None)); tr.push((2i64, Option::Some(8i64))); tr.push((3i64, Option::Some(9i64)));
     let t: Tags = Tags { rows: tr };
 

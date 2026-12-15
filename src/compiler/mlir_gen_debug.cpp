@@ -267,7 +267,7 @@ mlir::LLVM::DITypeAttr MLIRGenImpl::di_struct_type(TypeRef t) {
 mlir::LLVM::DITypeAttr MLIRGenImpl::di_type(TypeRef t) {
     if (!t) return {};                  // void / null
     auto* ctx = builder_.getContext();
-    auto off = t.offset();
+    auto off = t.addr();
     if (auto it = di_type_cache_.find(off); it != di_type_cache_.end()) return it->second;
 
     auto basic = [&](const char* nm, uint64_t bits, unsigned enc) {
@@ -569,9 +569,14 @@ MLIRGenImpl::di_subroutine_type(lir_view::FunctionView fn) {
     llvm::SmallVector<mlir::LLVM::DITypeAttr> types;
     // Index 0 = return type (null = void).
     TypeRef ret = fn.ret_type(pool);
-    types.push_back(ret ? di_type(ret) : mlir::LLVM::DITypeAttr{});
+    // A type with no DI form is `#llvm.di_null_type`, never a null attribute:
+    // the MLIR printer dereferences every element (--dump-metaprog SIGSEGV).
+    auto or_null = [&](mlir::LLVM::DITypeAttr t) -> mlir::LLVM::DITypeAttr {
+        return t ? t : mlir::LLVM::DINullTypeAttr::get(ctx);
+    };
+    types.push_back(or_null(ret ? di_type(ret) : mlir::LLVM::DITypeAttr{}));
     for (auto& p : fn.params())
-        types.push_back(di_type(p.type(pool)));
+        types.push_back(or_null(di_type(p.type(pool))));
     return mlir::LLVM::DISubroutineTypeAttr::get(ctx, /*callingConvention=*/0, types);
 }
 

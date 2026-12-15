@@ -95,7 +95,7 @@ pub deem q_loop(xs: &[Bound], s: &Steps) {
 
 fn main() -> i32 {
     let s: Steps = Steps { n: 6i64 };          // keys 0..5, vals key*10
-    let mut xs: Vec<Bound> = vec_new::<Bound>();
+    let mut xs: Vec<Bound> = Vec::<Bound>::new();
     xs.push(Bound { k: 2i64, tag: 1i64 });
     xs.push(Bound { k: 4i64, tag: 2i64 });
     xs.push(Bound { k: 9i64, tag: 3i64 });     // no match at all

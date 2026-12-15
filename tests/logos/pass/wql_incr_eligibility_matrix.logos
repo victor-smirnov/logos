@@ -374,7 +374,7 @@ fn zs<X: Hash + Eq + Clone>(v: &Vec<X>) -> ZSet<X> {
     return z;
 }
 fn fz(v: &Vec<(i64, f64)>) -> Vec<(i64, F64Data)> {
-    let mut o: Vec<(i64, F64Data)> = vec_new::<(i64, F64Data)>();
+    let mut o: Vec<(i64, F64Data)> = Vec::<(i64, F64Data)>::new();
     let mut i: usize = 0;
     while i < v.len() { o.push((v.get(i).0, F64Data(v.get(i).1))); i = i + 1; }
     return o;
@@ -388,25 +388,25 @@ fn verdict(name: &str, agree: bool, gone: bool, code: i32) -> i32 {
 }
 
 fn rows() -> Vec<S> {
-    let mut v: Vec<S> = vec_new::<S>();
+    let mut v: Vec<S> = Vec::<S>::new();
     v.push(S { g: 0i64, v:  5i64, nm: "a" });
     v.push(S { g: 1i64, v: -2i64, nm: "b" });
     v.push(S { g: 0i64, v:  7i64, nm: "a" });
     return v;
 }
 fn one_row(g: i64, v: i64) -> Vec<S> {
-    let mut r: Vec<S> = vec_new::<S>();
+    let mut r: Vec<S> = Vec::<S>::new();
     r.push(S { g: g, v: v, nm: "a" });
     return r;
 }
 fn trows() -> Vec<T> {
-    let mut v: Vec<T> = vec_new::<T>();
+    let mut v: Vec<T> = Vec::<T>::new();
     v.push(T { g: 0i64, w: 3i64 });
     v.push(T { g: 1i64, w: 4i64 });
     return v;
 }
 fn urows() -> Vec<U> {
-    let mut v: Vec<U> = vec_new::<U>();
+    let mut v: Vec<U> = Vec::<U>::new();
     v.push(U { g: 0i64, v:  5i64 });
     v.push(U { g: 1i64, v: -2i64 });
     v.push(U { g: 0i64, v:  7i64 });
@@ -417,13 +417,13 @@ fn urows() -> Vec<U> {
 // discriminating would be visible in the group total rather than only in the
 // row count.
 fn frows() -> Vec<F> {
-    let mut v: Vec<F> = vec_new::<F>();
+    let mut v: Vec<F> = Vec::<F>::new();
     v.push(F { g: 0i64, k: 1.5f64, w: 3i64 });
     v.push(F { g: 1i64, k: 2.5f64, w: 4i64 });
     return v;
 }
 fn vrows() -> Vec<V> {
-    let mut v: Vec<V> = vec_new::<V>();
+    let mut v: Vec<V> = Vec::<V>::new();
     v.push(V { g: 0i64, z: 9i64 });
     return v;
 }
@@ -433,7 +433,7 @@ fn vrows() -> Vec<V> {
 // edges exercises neither. The duplicate also makes the `no_rel_oneshot`
 // assertion below bite: without it, dedup and no-dedup give the same count.
 fn erows() -> Vec<E> {
-    let mut v: Vec<E> = vec_new::<E>();
+    let mut v: Vec<E> = Vec::<E>::new();
     v.push(E { a: 1i64, b: 2i64 });
     v.push(E { a: 2i64, b: 3i64 });
     v.push(E { a: 3i64, b: 1i64 });
@@ -446,7 +446,7 @@ fn erows() -> Vec<E> {
 // the first round gives d(3) = 9 through 1→3, and only the second improves it to
 // 8 through 1→2→3. Node 1 has no in-edge, so its only derivation is the seed.
 fn wrows() -> Vec<W> {
-    let mut v: Vec<W> = vec_new::<W>();
+    let mut v: Vec<W> = Vec::<W>::new();
     v.push(W { src: 1i64, dst: 2i64, w: 7i64 });
     v.push(W { src: 1i64, dst: 3i64, w: 9i64 });
     v.push(W { src: 3i64, dst: 2i64, w: 2i64 });

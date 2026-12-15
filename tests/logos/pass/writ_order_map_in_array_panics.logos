@@ -1,0 +1,54 @@
+// writ_order_map_in_array_panics — ADR 0048 R5 OQ15: maps are never keys, so
+// the Writ order refuses one inside an array key loudly (a panic) instead of
+// ordering it by its slot-order bytes. Arrays that differ before the map still
+// compare without reaching it; arrays whose first difference is a map panic.
+package test;
+
+use logos.lang.panic;
+use logos.lang.result;
+use logos.lang.str;
+use logos.mem.writ.order;
+use logos.lang.writ.dview;
+use logos.lang.writ.anyval;
+use logos.lang.writ.container;
+use logos.lang.writ.array;
+use logos.lang.writ.wmap;
+
+fn view(a: &WArray<WAny>) -> DView {
+    return DView::from_parts(a as *const WArray<WAny> as *const u8, 0u64, W_ARRAY, 0u64);
+}
+
+fn decided_before_the_map() {
+    let w: Writ = writ_new(1024i64);
+    let a: &mut WArray<WAny> = w.array(2i64);
+    a.push(1i64);
+    a.push(WAny::from(&*w.map(1i64)));
+    let b: &mut WArray<WAny> = w.array(2i64);
+    b.push(2i64);
+    b.push(WAny::from(&*w.map(1i64)));
+    if writ_order(&view(a), &view(b)) != -1 { panic("wrong"); }
+}
+
+fn reaches_the_map() {
+    let w: Writ = writ_new(1024i64);
+    let a: &mut WArray<WAny> = w.array(2i64);
+    a.push(1i64);
+    a.push(WAny::from(&*w.map(1i64)));
+    let b: &mut WArray<WAny> = w.array(2i64);
+    b.push(1i64);
+    b.push(WAny::from(&*w.map(1i64)));
+    let _r: i32 = writ_order(&view(a), &view(b));
+}
+
+fn main() -> i32 {
+    let r1: Result<(), &str> = catch_unwind(decided_before_the_map);
+    match r1 { Ok(_) => {} Err(_) => { return 1; } }
+    let r2: Result<(), &str> = catch_unwind(reaches_the_map);
+    match r2 {
+        Ok(_) => { return 2; }
+        Err(msg) => {
+            if !str_eq(msg, "writ order: an array key holds a map or another unordered object (ADR 0048 OQ15: maps are never keys)") { return 3; }
+        }
+    }
+    return 42;
+}

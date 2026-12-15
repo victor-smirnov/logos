@@ -1,0 +1,21 @@
+// A callee region no argument mentions (`cl_new<'a>() -> Cl<'a>`) is an
+// inference variable at the call, as in rustc, whatever its variance: pinned
+// to 'static, a later `&mut Cl<'d>` use could never meet `&Env<'d>`.
+// rustc 1.98.1 --edition 2024: legal, exit 6.
+package call_unmentioned_binder_stays_inferred_admits;
+struct Env<'d> { name: &'d str }
+struct Cl<'d> { last: Option<&'d str>, why: &'d str, n: usize }
+fn cl_new<'a>() -> Cl<'a> { return Cl { last: None, why: "", n: 0 }; }
+fn cl_term<'d>(env: &Env<'d>, cl: &mut Cl<'d>) { cl.last = Some(env.name); cl.n = cl.n + env.name.len(); }
+fn outer<'d>(env: &Env<'d>) -> usize {
+    let mut cl: Cl = cl_new();
+    cl_term(env, &mut cl);
+    let mut c2 = cl_new();
+    cl_term(env, &mut c2);
+    return cl.n + c2.n + cl.why.len();
+}
+fn main() -> i32 {
+    let s: String = String::from("abc");
+    let e: Env = Env { name: s.as_str() };
+    return outer(&e) as i32;
+}

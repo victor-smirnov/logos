@@ -1,0 +1,7 @@
+exit: 0
+stdout:
+insert: 300 rows
+delete up to a key: 58 rows
+update from a key: 22 rows
+move a key: 1 rows
+delete everything: 242 rows

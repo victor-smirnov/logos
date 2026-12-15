@@ -66,7 +66,7 @@ fn dyn_root_vi(root: WAny, scratch: &Writ) -> Vec<i64> {
     let rows: Vec<DynEdge> = dyn_graph_edge_rows(root, scratch);
     match root_vi_dyn(rows.as_slice()) {
         Result::Ok(v)   => { return v; }
-        Result::Err(_e) => { return vec_new::<i64>(); }
+        Result::Err(_e) => { return Vec::<i64>::new(); }
     }
 }
 

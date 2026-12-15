@@ -111,7 +111,7 @@ fn drain_count<S>(s: &mut S) -> (i64, i64, i64, i64) where S: for<'a> BatchStrea
 }
 
 fn main() -> i32 {
-    let mut rows: Vec<Row> = vec_new::<Row>();
+    let mut rows: Vec<Row> = Vec::<Row>::new();
     rows.push(Row { a: 1i64, b: 10i64 });
     rows.push(Row { a: 2i64, b: 20i64 });
     rows.push(Row { a: 0i64, b: 99i64 });   // fails the predicate

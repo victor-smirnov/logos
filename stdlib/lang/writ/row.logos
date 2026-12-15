@@ -471,6 +471,10 @@ impl<'a> RowRef<'a> {
     }
 }
 
+/// A row read in place at `p`, the root of a row object in a tagless run
+/// (a container cell). The caller vouches that the bytes live for `'a`.
+pub unsafe fn row_ref_at<'a>(p: *const u8) -> RowRef<'a> { return RowRef { r: &*(p as *const WRow) }; }
+
 impl RowBuf {
     /// The owned row, resolved from the arena base and this buffer's offset —
     /// recomputed, never cached, exactly as `WritObjectData::as_ptr` does it.

@@ -372,15 +372,15 @@ pub struct Codegen {
 pub fn codegen_new() -> Codegen {
     return Codegen {
         name: String::new(), output: String::new(), pclass: String::new(),
-        exports: vec_new::<String>(), imports: vec_new::<ImportDecl>(),
-        fields: vec_new::<NameDecl>(),
-        nodes: vec_new::<NameDecl>(), tokens: vec_new::<TokenDecl>(),
-        rules: vec_new::<Rule>(), alts: vec_new::<Alt>(), items: vec_new::<Item>(),
+        exports: Vec::<String>::new(), imports: Vec::<ImportDecl>::new(),
+        fields: Vec::<NameDecl>::new(),
+        nodes: Vec::<NameDecl>::new(), tokens: Vec::<TokenDecl>::new(),
+        rules: Vec::<Rule>::new(), alts: Vec::<Alt>::new(), items: Vec::<Item>::new(),
         lc: 0i64,
         uses_gt_type: false, uses_lt_type: false, uses_raw_group: false,
         uses_embed: false, uses_raw_text: false, uses_kw_embed: false,
         cur_fold: String::new(),
-        schema_mode: false, schemas: vec_new::<SchemaDecl>(),
+        schema_mode: false, schemas: Vec::<SchemaDecl>::new(),
         schema_use: String::new(), arena_ext: false, ref_wrap: String::new(),
         pkg: String::new(), gp: String::new(),
     };
@@ -797,7 +797,7 @@ fn read_item(cg: &mut Codegen, v: WAny) -> Option<usize> {
     }
 
     // Group alternatives.
-    let mut alt_idxs: Vec<usize> = vec_new::<usize>();
+    let mut alt_idxs: Vec<usize> = Vec::<usize>::new();
     let alts_v: WAny = node.get(ALTS);
     if !alts_v.is_null() && alts_v.is_array() {
         let arr: &WArray<WAny> = alts_v.as_array();
@@ -823,8 +823,8 @@ fn read_item(cg: &mut Codegen, v: WAny) -> Option<usize> {
 
 // Append one Alt built from an ALT node WAny; returns its pool index.
 fn read_alt(cg: &mut Codegen, v: WAny) -> usize {
-    let mut seq: Vec<usize> = vec_new::<usize>();
-    let mut fields: Vec<ActionField> = vec_new::<ActionField>();
+    let mut seq: Vec<usize> = Vec::<usize>::new();
+    let mut fields: Vec<ActionField> = Vec::<ActionField>::new();
     let mut has_action: bool = false;
 
     if !v.is_null() && v.is_tinymap() {
@@ -981,7 +981,7 @@ fn read_grammar(cg: &mut Codegen, grammar: &Writ) {
                 let node: &WMap<Wu6, WAny> = as_tinymap(rv);
                 let rname: String = fld_str(node, NAME);
                 let rgroup: String = fld_str(node, GROUP_NAME);
-                let mut ralts: Vec<usize> = vec_new::<usize>();
+                let mut ralts: Vec<usize> = Vec::<usize>::new();
                 let alts_v: WAny = node.get(ALTS);
                 if !alts_v.is_null() && alts_v.is_array() {
                     let aarr: &WArray<WAny> = alts_v.as_array();
@@ -1009,7 +1009,7 @@ fn read_grammar(cg: &mut Codegen, grammar: &Writ) {
             if !sv.is_null() && sv.is_tinymap() {
                 let node: &WMap<Wu6, WAny> = as_tinymap(sv);
                 let sname: String = fld_str(node, NAME);
-                let mut sfields: Vec<SchemaField> = vec_new::<SchemaField>();
+                let mut sfields: Vec<SchemaField> = Vec::<SchemaField>::new();
                 let fv: WAny = node.get(FIELDS);
                 if !fv.is_null() && fv.is_array() {
                     let farr: &WArray<WAny> = fv.as_array();
@@ -1332,7 +1332,7 @@ fn emit_runtime(cg: &mut Codegen, w: &mut CodeWriter) {
     }
     w.blank();
     w.line("pub fn lexer_new(src: &str) -> Lexer {");
-    w.line("    let mut tb: Vec<TokCell> = vec_new::<TokCell>();");
+    w.line("    let mut tb: Vec<TokCell> = Vec::<TokCell>::new();");
     if cg.uses_raw_text {
         w.line("    let sent: TokCell = TokCell { tk: 0i32, tstart: 0i64, tlen: 0i64, tline: 0i64, endpos: 0i64 - 1i64, endline: 0i64, intag_after: false };");
     } else {
@@ -2153,7 +2153,7 @@ fn emit_template_raw_text(cg: &mut Codegen, w: &mut CodeWriter) {
     let mut stopcond: String = String::new();
     let order: Vec<usize> = literals_by_len_desc(cg);
     let m: usize = order.len();
-    let mut seen: Vec<i64> = vec_new::<i64>();
+    let mut seen: Vec<i64> = Vec::<i64>::new();
     let mut k: usize = 0;
     let mut any: bool = false;
     while k < m {
@@ -2252,7 +2252,7 @@ fn template_neg_char(cg: &Codegen) -> u8 {
 // match-first), shared by the template literal emitters.
 fn literals_by_len_desc(cg: &Codegen) -> Vec<usize> {
     let n: usize = cg.tokens.len();
-    let mut order: Vec<usize> = vec_new::<usize>();
+    let mut order: Vec<usize> = Vec::<usize>::new();
     let mut i: usize = 0;
     while i < n {
         let t: &TokenDecl = cg.tokens.borrow(i);
@@ -2288,7 +2288,7 @@ fn emit_lex_literals(cg: &mut Codegen, w: &mut CodeWriter) {
     w.line("        // Keyword / punctuation literals (longest match first).");
     // Selection sort by unquoted pattern length, descending — over a small token set.
     let n: usize = cg.tokens.len();
-    let mut order: Vec<usize> = vec_new::<usize>();
+    let mut order: Vec<usize> = Vec::<usize>::new();
     let mut i: usize = 0;
     while i < n {
         let t: &TokenDecl = cg.tokens.borrow(i);

@@ -1,0 +1,91 @@
+// canon_hir_rules — ADR 0048 R4: the HIR properties spec.logos desugars from
+// one declaration per family, and the decisions Canon's HIR rules derive from
+// them. The expected text was written from the rule table in ADR 0048 R4
+// before the code ran:
+//   * a vector is positional; a map is ordered_by and unique_by its key, a
+//     multimap ordered_by and many_per_key; an unbounded map's value spans;
+//     each column is unit, fixed_width (a parameter or a fixed primitive) or
+//     variable_width;
+//   * sequence <- positional, or ordered_by+unique_by without value_spans;
+//     interleaved <- value_spans or many_per_key;
+//   * a sequence without a declared count gets an implicit count;
+//   * positional searches by count; a unique ordered key by its declared sum,
+//     else by max; a sequence map ranks by count; a multimap keeps its
+//     declared seek/rank/select/range ops in order (the R2 refusal of
+//     select(max) is MIR's, not a rule's);
+//   * fse <- fixed_width without value_spans; vle <- variable_width or
+//     value_spans; none <- unit.
+// The last two lines are HIR built by hand, not by the desugar: a column both
+// fixed_width and unit (two encodings), and a key ordered_by, unique_by
+// and many_per_key (both forms). hir_derive reports each as a
+// hir_conflict error row (OQ12) instead of picking one.
+package test;
+
+use logos.lcm.canon.spec;
+use logos.lcm.canon.hir;
+use logos.lang.writ.container;
+use logos.lang.writ.wmap;
+use logos.lang.writ.array;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wstring;
+use logos.lang.result;
+use logos.mem.string;
+use logos.std.io;
+
+fn show(name: &str, spec: &str) {
+    let facts: Writ = container_facts(name, spec);
+    match hir_derive(&facts) {
+        Result::Ok(d) => { print_string(&hir_print(name, &facts, &d)); }
+        Result::Err(e) => { print_string(&e); print("\n"); }
+    }
+}
+
+fn prop(doc: &Writ, a: &mut WArray<WAny>, word: &str) {
+    let r: &mut WMap<WString, WAny> = doc.map(4i64);
+    r.set("ctr", "Clash");
+    r.set("prop", word);
+    r.set("stream", "");
+    r.set("arg", "v");
+    a.push(WAny::from(&*r));
+}
+
+fn clash(label: &str, w1: &str, w2: &str, w3: &str) {
+    let doc: Writ = writ_new(4096i64);
+    let root: &mut WMap<WString, WAny> = doc.map(2i64);
+    let ps: &mut WArray<WAny> = doc.array(3i64);
+    prop(&doc, ps, w1);
+    prop(&doc, ps, w2);
+    if w3.len() > 0 { prop(&doc, ps, w3); }
+    root.set("props", &*ps);
+    doc.set_root(WAny::from(&*root));
+    match hir_derive(&doc) {
+        Result::Ok(d) => {
+            let es: &WArray<WAny> = d.root().as_map().get(H_ERRORS).as_array();
+            if es.len() == 0i64 { print(label); print(": no conflict\n"); }
+            let mut i: i64 = 0i64;
+            while i < es.len() {
+                let r: &WMap<WString, WAny> = es.get(i).as_map();
+                print(label); print(": ");
+                print(r.get("code").as_wstr()); print(": ");
+                print(r.get("detail").as_wstr()); print("\n");
+                i = i + 1i64;
+            }
+        }
+        Result::Err(e) => { print(label); print(": "); print_string(&e); print("\n"); }
+    }
+}
+
+fn main() -> i32 {
+    show("Vec", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=vector|entry=val:u64:0|pkg=p");
+    show("Map", "pub=1|generics=<K, V>|gnames=K,V|backing=u8|backing_pkg=|kind=ordered_map|entry=key:K:1,val:V:1|measures=max(key)|pkg=p");
+    show("Set", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:i64:0,val:():0|measures=max(key)|pkg=p");
+    show("Names", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:str:0,val:str:0|measures=count,max(key)|pkg=p");
+    show("Views", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:DView:0,val:DView:0|measures=max(key)|pkg=p");
+    show("Docs", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:u64:0,val:WritObjectData:0|measures=max(key)|pkg=p");
+    show("Offsets", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:u64:0,val:str:0|measures=sum(key)|pkg=p|value=unbounded");
+    show("Tags", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=multimap|entry=keys.key:u64:0,values.val:u64:0|measures=keys.max(key),values.count|pkg=p|streams=keys,values|ops=keys.seek(max(key)),keys.insert,values.select(count)");
+    show("Bad", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=multimap|entry=keys.key:u64:0,values.val:u64:0|measures=keys.max(key),values.count|pkg=p|streams=keys,values|ops=keys.seek(max(key)),keys.select(max(key)),values.select(count)");
+    clash("Clash", "fixed_width", "unit", "");
+    clash("Clash2", "ordered_by", "unique_by", "many_per_key");
+    return 0i32;
+}

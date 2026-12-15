@@ -56,7 +56,7 @@ fn rand_run(bps: u32, st: &mut u64, rl_cap: u64) -> SsrleRun {
 }
 
 fn rand_runs(bps: u32, st: &mut u64, n: i64, rl_cap: u64) -> Vec<SsrleRun> {
-    let mut v: Vec<SsrleRun> = vec_new::<SsrleRun>();
+    let mut v: Vec<SsrleRun> = Vec::<SsrleRun>::new();
     let mut i: i64 = 0i64;
     while i < n {
         v.push(rand_run(bps, st, rl_cap));
@@ -69,7 +69,7 @@ fn rand_runs(bps: u32, st: &mut u64, n: i64, rl_cap: u64) -> Vec<SsrleRun> {
 // {rl>1,plen>1}, plus random fillers.
 fn shape_runs(bps: u32, st: &mut u64) -> Vec<SsrleRun> {
     let cap: u64 = ssrle_encodable_pattern_length(bps) as u64;
-    let mut v: Vec<SsrleRun> = vec_new::<SsrleRun>();
+    let mut v: Vec<SsrleRun> = Vec::<SsrleRun>::new();
     v.push(ssrle_run_new(bps, 1u32, rnd_pattern(st), 1u64));
     v.push(ssrle_run_new(bps, cap as u32, rnd_pattern(st), 1u64));
     v.push(ssrle_run_new(bps, 1u32, rnd_pattern(st), 5u64));
@@ -93,7 +93,7 @@ fn shape_runs(bps: u32, st: &mut u64) -> Vec<SsrleRun> {
 // ── naive symbol-stream helpers ─────────────────────────────────────────────
 
 fn one_run(run: SsrleRun) -> Vec<SsrleRun> {
-    let mut v: Vec<SsrleRun> = vec_new::<SsrleRun>();
+    let mut v: Vec<SsrleRun> = Vec::<SsrleRun>::new();
     v.push(run);
     return v;
 }
@@ -104,7 +104,7 @@ fn syms_of_run(bps: u32, run: SsrleRun) -> Vec<u64> {
 }
 
 fn runs_copy(src: &Vec<SsrleRun>) -> Vec<SsrleRun> {
-    let mut v: Vec<SsrleRun> = vec_new::<SsrleRun>();
+    let mut v: Vec<SsrleRun> = Vec::<SsrleRun>::new();
     ssrle_runs_append(&mut v, src);
     return v;
 }
@@ -125,7 +125,7 @@ fn syms_eq(a: &Vec<u64>, b: &Vec<u64>) -> bool {
 }
 
 fn syms_concat(a: &Vec<u64>, b: &Vec<u64>) -> Vec<u64> {
-    let mut v: Vec<u64> = vec_new::<u64>();
+    let mut v: Vec<u64> = Vec::<u64>::new();
     let mut i: usize = 0;
     while i < a.length() {
         v.push(a.get(i));
@@ -141,7 +141,7 @@ fn syms_concat(a: &Vec<u64>, b: &Vec<u64>) -> Vec<u64> {
 
 // base[0..at) ++ ins ++ base[at..)
 fn syms_splice(base: &Vec<u64>, at: u64, ins: &Vec<u64>) -> Vec<u64> {
-    let mut v: Vec<u64> = vec_new::<u64>();
+    let mut v: Vec<u64> = Vec::<u64>::new();
     let mut i: usize = 0;
     while i < at as usize {
         v.push(base.get(i));
@@ -162,7 +162,7 @@ fn syms_splice(base: &Vec<u64>, at: u64, ins: &Vec<u64>) -> Vec<u64> {
 
 // base without [from, to)
 fn syms_cut(base: &Vec<u64>, from: u64, to: u64) -> Vec<u64> {
-    let mut v: Vec<u64> = vec_new::<u64>();
+    let mut v: Vec<u64> = Vec::<u64>::new();
     let mut i: usize = 0;
     while i < base.length() {
         if i < from as usize || i >= to as usize {
@@ -183,7 +183,7 @@ fn rle_suite_scenarios() -> i32 {
         return 1i32;
     }
     // the shared run: pattern 1,0,1,1,0,1,0 (LSB-first), run_length 10
-    let mut syms: Vec<u64> = vec_new::<u64>();
+    let mut syms: Vec<u64> = Vec::<u64>::new();
     syms.push(1u64);
     syms.push(0u64);
     syms.push(1u64);
@@ -237,8 +237,8 @@ fn check_run_split(bps: u32, st: &mut u64) -> i32 {
         let full: u64 = run.full_run_length();
         let mut at: u64 = 0u64;
         while at <= full {
-            let mut left: Vec<SsrleRun> = vec_new::<SsrleRun>();
-            let mut right: Vec<SsrleRun> = vec_new::<SsrleRun>();
+            let mut left: Vec<SsrleRun> = Vec::<SsrleRun>::new();
+            let mut right: Vec<SsrleRun> = Vec::<SsrleRun>::new();
             ssrle_run_split_to(bps, &run, at, &mut left, &mut right);
             if left.length() > 2 || right.length() > 2 {
                 return 10i32;
@@ -305,7 +305,7 @@ fn check_run_extract_remove(bps: u32, st: &mut u64) -> i32 {
             while to <= full {
                 // extract [from, to)
                 if to > from {
-                    let mut ext: Vec<SsrleRun> = vec_new::<SsrleRun>();
+                    let mut ext: Vec<SsrleRun> = Vec::<SsrleRun>::new();
                     ssrle_run_extract_to(bps, &run, from, to - from, &mut ext);
                     let es: Vec<u64> = ssrle_materialize(bps, &ext);
                     let no_tail: Vec<u64> = syms_cut(&expect, to, full);
@@ -315,7 +315,7 @@ fn check_run_extract_remove(bps: u32, st: &mut u64) -> i32 {
                     }
                 }
                 // remove [from, to)
-                let mut rem: Vec<SsrleRun> = vec_new::<SsrleRun>();
+                let mut rem: Vec<SsrleRun> = Vec::<SsrleRun>::new();
                 ssrle_run_remove_to(bps, &run, from, to, &mut rem);
                 let rems: Vec<u64> = ssrle_materialize(bps, &rem);
                 let naive_rem: Vec<u64> = syms_cut(&expect, from, to);
@@ -348,7 +348,7 @@ fn check_run_insert(bps: u32, st: &mut u64) -> i32 {
             let mut at: u64 = 0u64;
             let mut done: bool = false;
             while !done {
-                let mut out: Vec<SsrleRun> = vec_new::<SsrleRun>();
+                let mut out: Vec<SsrleRun> = Vec::<SsrleRun>::new();
                 ssrle_run_insert_to(bps, &host, &guest, at, &mut out);
                 let os: Vec<u64> = ssrle_materialize(bps, &out);
                 let naive: Vec<u64> = syms_splice(&host_syms, at, &guest_syms);
@@ -371,7 +371,7 @@ fn check_run_insert(bps: u32, st: &mut u64) -> i32 {
         let mut at2: u64 = 0u64;
         let plen: u64 = host.pattern_length as u64;
         while at2 <= plen && at2 <= full {
-            let mut out2: Vec<SsrleRun> = vec_new::<SsrleRun>();
+            let mut out2: Vec<SsrleRun> = Vec::<SsrleRun>::new();
             ssrle_run_insert_to(bps, &host, &host, at2, &mut out2);
             let os2: Vec<u64> = ssrle_materialize(bps, &out2);
             let naive2: Vec<u64> = syms_splice(&host_syms, at2, &host_syms);
@@ -404,7 +404,7 @@ fn check_run_insert(bps: u32, st: &mut u64) -> i32 {
     // materialize)
     let mut at3: u64 = 0u64;
     while at3 <= mrl {
-        let mut out3: Vec<SsrleRun> = vec_new::<SsrleRun>();
+        let mut out3: Vec<SsrleRun> = Vec::<SsrleRun>::new();
         ssrle_run_insert_to(bps, &hostm, &guestm, at3, &mut out3);
         let mut logical: u64 = 0u64;
         let mut k3: usize = 0;
@@ -560,7 +560,7 @@ fn check_compactify(bps: u32, st: &mut u64) -> i32 {
     let pat: u64 = rnd_pattern(st) & ssrle_make_mask(bps as u64);
     let a: SsrleRun = ssrle_run_new(bps, 1u32, pat, 3u64);
     let b: SsrleRun = ssrle_run_new(bps, 1u32, pat, 4u64);
-    let mut v: Vec<SsrleRun> = vec_new::<SsrleRun>();
+    let mut v: Vec<SsrleRun> = Vec::<SsrleRun>::new();
     v.push(a);
     v.push(b);
     ssrle_compactify(bps, &mut v);
@@ -580,8 +580,8 @@ fn check_seq_split(bps: u32, st: &mut u64) -> i32 {
     let size: u64 = ssrle_count_symbols(&x);
     let mut pos: u64 = 0u64;
     while pos <= size {
-        let mut left: Vec<SsrleRun> = vec_new::<SsrleRun>();
-        let mut right: Vec<SsrleRun> = vec_new::<SsrleRun>();
+        let mut left: Vec<SsrleRun> = Vec::<SsrleRun>::new();
+        let mut right: Vec<SsrleRun> = Vec::<SsrleRun>::new();
         ssrle_seq_split(bps, &x, pos, &mut left, &mut right);
         let ls: Vec<u64> = ssrle_materialize(bps, &left);
         let rs: Vec<u64> = ssrle_materialize(bps, &right);
@@ -701,7 +701,7 @@ fn check_rank_select(bps: u32, st: &mut u64) -> i32 {
     let syms: Vec<u64> = ssrle_materialize(bps, &runs);
     let alpha: u64 = 1u64 << (bps as u64);
     // test symbols: 0, 1, alpha-1, one random (dups just re-run the check)
-    let mut tested: Vec<u64> = vec_new::<u64>();
+    let mut tested: Vec<u64> = Vec::<u64>::new();
     tested.push(0u64);
     if alpha > 2u64 {
         tested.push(1u64);
@@ -727,7 +727,7 @@ fn check_rank_select(bps: u32, st: &mut u64) -> i32 {
 // factorization-tolerant per assert_spans_equal.
 fn roundtrip_stream_eq(bps: u32, runs: &Vec<SsrleRun>) -> bool {
     let nunits: u64 = ssrle_compute_size(bps, runs, 0u64);
-    let mut target: Vec<u16> = vec_new::<u16>();
+    let mut target: Vec<u16> = Vec::<u16>::new();
     let mut j: u64 = 0u64;
     while j < nunits {
         target.push(0u16);
@@ -753,8 +753,8 @@ fn check_codec_composition(bps: u32, st: &mut u64) -> i32 {
     let step: u64 = size / 5u64 + 1u64;
     let mut pos: u64 = 0u64;
     while pos <= size {
-        let mut left: Vec<SsrleRun> = vec_new::<SsrleRun>();
-        let mut right: Vec<SsrleRun> = vec_new::<SsrleRun>();
+        let mut left: Vec<SsrleRun> = Vec::<SsrleRun>::new();
+        let mut right: Vec<SsrleRun> = Vec::<SsrleRun>::new();
         ssrle_seq_split(bps, &x, pos, &mut left, &mut right);
         if !roundtrip_stream_eq(bps, &left) {
             return 91i32;
@@ -805,7 +805,7 @@ fn rand_run_bounded(bps: u32, st: &mut u64, rl_cap: u64, sym_bound: u64) -> Ssrl
 }
 
 fn rand_runs_bounded(bps: u32, st: &mut u64, n: i64, rl_cap: u64, sym_bound: u64) -> Vec<SsrleRun> {
-    let mut v: Vec<SsrleRun> = vec_new::<SsrleRun>();
+    let mut v: Vec<SsrleRun> = Vec::<SsrleRun>::new();
     let mut i: i64 = 0i64;
     while i < n {
         v.push(rand_run_bounded(bps, st, rl_cap, sym_bound));
@@ -870,7 +870,7 @@ fn check_op_sym(bps: u32, runs: &Vec<SsrleRun>, stream: &Vec<u64>, sym: u64, op:
 fn check_ranks_vector(bps: u32, runs: &Vec<SsrleRun>, stream: &Vec<u64>) -> i32 {
     let size: u64 = stream.length() as u64;
     let alpha: u64 = 1u64 << (bps as u64);
-    let mut samples: Vec<u64> = vec_new::<u64>();
+    let mut samples: Vec<u64> = Vec::<u64>::new();
     samples.push(0u64);
     samples.push(size / 3u64);
     samples.push(size / 2u64);
@@ -904,7 +904,7 @@ fn check_ranks_vector(bps: u32, runs: &Vec<SsrleRun>, stream: &Vec<u64>) -> i32 
 }
 
 fn ops_list() -> Vec<u32> {
-    let mut v: Vec<u32> = vec_new::<u32>();
+    let mut v: Vec<u32> = Vec::<u32>::new();
     v.push(SSRLE_OP_EQ);
     v.push(SSRLE_OP_NEQ);
     v.push(SSRLE_OP_LT);
@@ -920,7 +920,7 @@ fn check_op_family(bps: u32, st: &mut u64) -> i32 {
     // full-alphabet corpus
     let runs: Vec<SsrleRun> = rand_runs(bps, st, 8i64, 12u64);
     let stream: Vec<u64> = ssrle_materialize(bps, &runs);
-    let mut tested: Vec<u64> = vec_new::<u64>();
+    let mut tested: Vec<u64> = Vec::<u64>::new();
     tested.push(0u64);
     tested.push(alpha - 1u64);
     if alpha > 2u64 {
@@ -950,7 +950,7 @@ fn check_op_family(bps: u32, st: &mut u64) -> i32 {
     }
     let bruns: Vec<SsrleRun> = rand_runs_bounded(bps, st, 8i64, 12u64, bound);
     let bstream: Vec<u64> = ssrle_materialize(bps, &bruns);
-    let mut btested: Vec<u64> = vec_new::<u64>();
+    let mut btested: Vec<u64> = Vec::<u64>::new();
     btested.push(0u64);
     btested.push(bound);       // absent
     btested.push(alpha - 1u64); // absent (== bound when alpha == 2)

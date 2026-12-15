@@ -30,10 +30,10 @@ pub fn parse_lockfile(text: &str) -> Vec<LockEntry> {
     let ctr: Rc<Writ> = writ_rc(32768);
     let h: &Writ = ctr.deref();
     let root: WAny = parse(h, text);
-    if !root.is_map() { return vec_new::<LockEntry>(); }
+    if !root.is_map() { return Vec::<LockEntry>::new(); }
     let pinned_av: WAny = lf_get(root, "pinned");
-    if !pinned_av.is_array() { return vec_new::<LockEntry>(); }
-    let mut out: Vec<LockEntry> = vec_new::<LockEntry>();
+    if !pinned_av.is_array() { return Vec::<LockEntry>::new(); }
+    let mut out: Vec<LockEntry> = Vec::<LockEntry>::new();
     let pinned: &WArray<WAny> = pinned_av.as_array();
     let n: u64 = pinned.len() as u64;
     let mut i: u64 = 0 as u64;
@@ -51,9 +51,9 @@ pub fn parse_lockfile(text: &str) -> Vec<LockEntry> {
 }
 
 pub fn read_lockfile_or_empty(path: &str) -> Vec<LockEntry> {
-    if !is_file(path) { return vec_new::<LockEntry>(); }
+    if !is_file(path) { return Vec::<LockEntry>::new(); }
     match read_to_string(path) {
-        Result::Err(_) => { return vec_new::<LockEntry>(); }
+        Result::Err(_) => { return Vec::<LockEntry>::new(); }
         Result::Ok(s)  => { return parse_lockfile(s.as_str()); }
     }
 }

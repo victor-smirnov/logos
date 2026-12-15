@@ -31,11 +31,11 @@ pub deem big<V>(v: Vector<V>) {
 fn run_all() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut c = create_ctr::<typeof(Vector::<u64>)>(&snap, 1u64);
+    let mut c = create_ctr::<typeof(Vector::<u64>)>(&snap, 1u64).unwrap();
     let mut i: usize = 0;
     while i < 16 {
         // values 10,20,…,160 — rows above 100: (10,110)…(15,160)
-        c.append(((i + 1) * 10) as u64);
+        c.append(((i + 1) * 10) as u64).unwrap();
         i = i + 1;
     }
     if c.size() != 16u64 { return 1i32; }

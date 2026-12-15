@@ -4,7 +4,7 @@
 // vec! -> vec_new+push; assert->return-code.
 package while_let_pop_pat;
 fn main() -> i32 {
-    let mut v: Vec<i64> = vec_new();
+    let mut v: Vec<i64> = Vec::new();
     v.push(1i64); v.push(2i64); v.push(3i64);
     let mut sum: i64 = 0i64;
     while let Some(x) = v.pop() { sum = sum + x; }

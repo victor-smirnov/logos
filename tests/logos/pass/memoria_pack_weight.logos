@@ -51,7 +51,7 @@ unsafe fn fse_case(lcg: &mut Lcg, ordered: bool) -> i32 {
 
     let n: u64 = 64u64 + lcg.next() % 700u64;
     // staging cells (ascending when MAX-ordered — the key-column shape)
-    let mut cells: Vec<u64> = vec_new::<u64>();
+    let mut cells: Vec<u64> = Vec::<u64>::new();
     let mut acc: u64 = 0u64;
     let mut i: u64 = 0u64;
     while i < n {
@@ -96,7 +96,7 @@ unsafe fn fse_case(lcg: &mut Lcg, ordered: bool) -> i32 {
             Result::Ok(u) => u,
             Result::Err(_e) => { return 14i32; }   // weight rejected the priced rows
         };
-        let mut rng: Vec<u64> = vec_new::<u64>();
+        let mut rng: Vec<u64> = Vec::<u64>::new();
         let mut j: u64 = 0u64;
         while j < k {
             rng.push(cells.get((i0 + j) as usize));
@@ -135,13 +135,13 @@ unsafe fn vle_case(lcg: &mut Lcg) -> i32 {
     let n: u64 = 32u64 + lcg.next() % 300u64;
     // staging spans: lengths 0..80 (incl. empty spans — legal geometry)
     let mut vals: PdtVals = pdt_vals_new();
-    let mut model: Vec<u64> = vec_new::<u64>();  // flat bytes, span-major
-    let mut lens: Vec<u64> = vec_new::<u64>();
+    let mut model: Vec<u64> = Vec::<u64>::new();  // flat bytes, span-major
+    let mut lens: Vec<u64> = Vec::<u64>::new();
     let mut i: u64 = 0u64;
     while i < n {
         let l: u64 = lcg.next() % 80u64;
         lens.push(l);
-        let mut sp: Vec<u8> = vec_new::<u8>();
+        let mut sp: Vec<u8> = Vec::<u8>::new();
         let mut j: u64 = 0u64;
         while j < l {
             let b: u8 = (lcg.next() % 251u64) as u8;
@@ -162,7 +162,7 @@ unsafe fn vle_case(lcg: &mut Lcg) -> i32 {
     }
 
     // staging block through the real VLE path
-    let mut pay: Vec<u64> = vec_new::<u64>();
+    let mut pay: Vec<u64> = Vec::<u64>::new();
     pay.push(paytot);
     let sbytes: u32 = pdtbuf_compute_block_size(&d, n, &pay);
     let smem: *mut u8 = alloc(sbytes as usize);
@@ -241,7 +241,7 @@ unsafe fn ssrle_case(lcg: &mut Lcg, alphabet: u32) -> i32 {
     // symbol stream in the BTFL shape: entries = one 0-symbol + a random run
     // of higher symbols (incl. zero-length runs → adjacent 0s → mid-run cuts)
     let ecount: u64 = 40u64 + lcg.next() % 200u64;
-    let mut syms: Vec<u64> = vec_new::<u64>();
+    let mut syms: Vec<u64> = Vec::<u64>::new();
     let mut e: u64 = 0u64;
     while e < ecount {
         syms.push(0u64);
@@ -310,7 +310,7 @@ unsafe fn region_case(lcg: &mut Lcg) -> i32 {
     let mut r: i64 = 0i64;
     while r < 20i64 {
         let slots: u32 = 1u32 + (lcg.next() % 6u64) as u32;
-        let mut ws: Vec<u32> = vec_new::<u32>();
+        let mut ws: Vec<u32> = Vec::<u32>::new();
         let mut i: u32 = 0u32;
         while i < slots {
             ws.push(16u32 + (lcg.next() % 700u64) as u32);

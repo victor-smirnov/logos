@@ -31,6 +31,9 @@
 #   `Result__i32__F` — `F` is an unsubstituted fn-type param.
 #   6 the missing instance also has no drop-table entry, and
 #   drop glue asking for it is now an ICE (two lines) instead of a name scan.
+#   9 gen_expr's value witness names the three expressions of
+#   that type that lowered to no value (the call, its receiver, the match
+#   scrutinee); same root, no new defect.
 # pat_6 — ROW DELETED 2026-08-20 (#60). The cause was the bare-name struct
 #   lookup: `struct_types_.find(ps.struct_name())` keyed on `GPair`, while a
 #   generic instance is registered under `GPair$G2$u8$u16`, so the lookup MISSED
@@ -55,4 +58,4 @@
 #   KIND LIST (Void, Never). `()` is a zero-arity Tuple and an empty struct is
 #   a Struct — both zero-width. The predicate is now the structural one its
 #   sibling guard already used (`logos_to_mlir(ty)` non-null).
-res-and-or-comb-or                   6 tests/imported/pass/option-result/res-and-or-comb-or
+res-and-or-comb-or                   9 tests/imported/pass/option-result/res-and-or-comb-or

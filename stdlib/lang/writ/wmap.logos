@@ -629,7 +629,7 @@ impl<K: WIntKeyTag> WMap<K, WAny> {
             }
             if self.size >= self.cap { return; }   // full — no growth
             let n: i64 = self.size;
-            *(self.keys.add(n as usize)) = key;
+            logos.lang.ptr::write(self.keys.add(n as usize), key);
             *(self.vals.add(n as usize)) = val;
             self.size = n + 1i64;
         }

@@ -41,29 +41,29 @@ fn main() -> i32 {
     section("commit C0: two containers");
     let s0: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     {
-        let mut scores = create_ctr::<typeof(Scores)>(&s0, 1u64);
+        let mut scores = create_ctr::<typeof(Scores)>(&s0, 1u64).unwrap();
         let mut i: u64 = 0u64;
-        while i < 30u64 { scores.insert(i, i * 2u64); i = i + 1u64; }
+        while i < 30u64 { scores.insert(i, i * 2u64).unwrap(); i = i + 1u64; }
         unsafe { printf("  scores.len = %lu\n" as *const u8, scores.size()); }
     }
     {
-        let mut tags = create_ctr::<typeof(Scores)>(&s0, 2u64);
+        let mut tags = create_ctr::<typeof(Scores)>(&s0, 2u64).unwrap();
         let mut k: u64 = 0u64;
-        while k < 10u64 { tags.insert(k, k + 100u64); k = k + 1u64; }
+        while k < 10u64 { tags.insert(k, k + 100u64).unwrap(); k = k + 1u64; }
         unsafe { printf("  tags.len   = %lu\n" as *const u8, tags.size()); }
     }
-    s0.commit();
+    s0.commit().unwrap();
     let c0: u64 = s0.snapshot_id();
     unsafe { printf("  -> commit id = %lu\n" as *const u8, c0); }
 
     section("read fork of C0");
     match store_fork_from(&mut store, c0) {
         Option::Some(sf) => {
-            let scores = open_ctr::<typeof(Scores)>(&sf, 1u64);
+            let scores = open_ctr::<typeof(Scores)>(&sf, 1u64).unwrap();
             show(0u64, scores.find(0u64));
             show(15u64, scores.find(15u64));
             show(29u64, scores.find(29u64));
-            let absent: bool = try_open_ctr::<typeof(Scores)>(&sf, 99u64).is_none();
+            let absent: bool = open_ctr::<typeof(Scores)>(&sf, 99u64).is_err();
             unsafe { printf("  open(99) absent = %d\n" as *const u8, absent as i32); }
         }
         Option::None => { return 1; }
@@ -72,22 +72,22 @@ fn main() -> i32 {
     section("mutating fork from C0");
     let s1: Rc<dyn Snapshot> = match store_fork_from(&mut store, c0) { Option::Some(s) => { s } Option::None => { return 2; } };
     {
-        let mut scores = open_ctr::<typeof(Scores)>(&s1, 1u64);
+        let mut scores = open_ctr::<typeof(Scores)>(&s1, 1u64).unwrap();
         let mut i: u64 = 30u64;
-        while i < 60u64 { scores.insert(i, i * 5u64); i = i + 1u64; }
-        scores.insert(7u64, 9999u64);
+        while i < 60u64 { scores.insert(i, i * 5u64).unwrap(); i = i + 1u64; }
+        scores.insert(7u64, 9999u64).unwrap();
         show(7u64, scores.find(7u64));
         let mut rk: u64 = 10u64;
         while rk < 15u64 { let _ = scores.remove(rk); rk = rk + 1u64; }
         unsafe { printf("  fork scores.len = %lu\n" as *const u8, scores.size()); }
     }
-    s1.commit();
+    s1.commit().unwrap();
     let c1: u64 = s1.snapshot_id();
 
     section("re-fork C0 -- isolation check");
     match store_fork_from(&mut store, c0) {
         Option::Some(sf) => {
-            let scores = open_ctr::<typeof(Scores)>(&sf, 1u64);
+            let scores = open_ctr::<typeof(Scores)>(&sf, 1u64).unwrap();
             unsafe { printf("  C0 scores.len = %lu (expect 30)\n" as *const u8, scores.size()); }
             show(7u64, scores.find(7u64));
             show(12u64, scores.find(12u64));

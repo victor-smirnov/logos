@@ -1,0 +1,65 @@
+// A QUALIFIED SELF AT ANY TYPE HEADS AN EXPRESSION PATH (Rust).
+//
+// `<(A, B)>::empty()` inside a tuple impl or a generic fn was a syntax error:
+// the grammar took `<T as Tr>::m(..)` only with a bare identifier for T. Here
+// every type form rustc accepts in that position: a tuple (concrete and
+// generic), `()`, `[T; N]`, `[T]`, `&T`, `fn(..) -> R`, `dyn Tr`, a nominal
+// `<C>` / `<W<i64>>` / `<Vec<i64>>`, a type parameter `<T>`, each with and
+// without `as Trait`, and a type's own method through the receiver
+// (`<[i64]>::len(..)`).
+//
+// CORRECT (rustc 1.98.1, the same program without the package line): the
+// stdout below. Each impl answers its own number, so a form that resolved to
+// the wrong impl cannot print the right line.
+package qualified_self_any_type;
+use logos.std.fmt;
+
+trait Named { fn name() -> i64; }
+trait Monoid: Clone { fn empty() -> Self; fn combine(&self, o: &Self) -> Self; }
+struct C { n: i64 }
+impl Clone for C { fn clone(&self) -> C { return C { n: self.n }; } }
+impl Monoid for C {
+    fn empty() -> C { return C { n: 0 }; }
+    fn combine(&self, o: &C) -> C { return C { n: self.n + o.n }; }
+}
+impl<A: Monoid, B: Monoid> Monoid for (A, B) {
+    fn empty() -> (A, B) { return (<A>::empty(), <B as Monoid>::empty()); }
+    fn combine(&self, o: &(A, B)) -> (A, B) { return (self.0.combine(&o.0), self.1.combine(&o.1)); }
+}
+fn pair_empty<A: Monoid, B: Monoid>() -> (A, B) { return <(A, B)>::empty(); }
+fn pair_sum<A: Monoid, B: Monoid>(x: &(A, B), y: &(A, B)) -> (A, B) { return <(A, B) as Monoid>::combine(x, y); }
+fn one<T: Monoid>() -> T { return <T>::empty(); }
+impl Named for (i64, bool) { fn name() -> i64 { return 2; } }
+impl Named for () { fn name() -> i64 { return 10; } }
+impl Named for [i64; 3] { fn name() -> i64 { return 3; } }
+impl Named for [i64] { fn name() -> i64 { return 4; } }
+impl Named for &i64 { fn name() -> i64 { return 5; } }
+impl Named for fn(i64) -> i64 { fn name() -> i64 { return 6; } }
+trait Show { fn show(&self) -> i64; }
+impl Named for dyn Show { fn name() -> i64 { return 7; } }
+struct W<T> { v: T }
+impl<T> W<T> { fn wrap(v: T) -> W<T> { return W { v: v }; } }
+impl Named for W<i64> { fn name() -> i64 { return 8; } }
+fn main() {
+    let e: (C, C) = <(C, C)>::empty();
+    println!("{} {}", e.0.n, e.1.n);
+    let g: (C, C) = pair_empty::<C, C>();
+    println!("{} {}", g.0.n, g.1.n);
+    let x = <(C, C) as Monoid>::combine(&(C { n: 1 }, C { n: 2 }), &(C { n: 10 }, C { n: 20 }));
+    println!("{} {}", x.0.n, x.1.n);
+    let y = pair_sum(&x, &(C { n: 100 }, C { n: 200 }));
+    println!("{} {}", y.0.n, y.1.n);
+    let c: C = one::<C>();
+    println!("{} {}", c.n, <C>::empty().n);
+    println!("{} {}", <(i64, bool)>::name(), <(i64, bool) as Named>::name());
+    println!("{} {}", <()>::name(), <() as Named>::name());
+    println!("{} {}", <[i64; 3]>::name(), <[i64; 3] as Named>::name());
+    println!("{} {}", <[i64]>::name(), <[i64] as Named>::name());
+    println!("{} {}", <&i64>::name(), <&i64 as Named>::name());
+    println!("{} {}", <fn(i64) -> i64>::name(), <fn(i64) -> i64 as Named>::name());
+    println!("{} {}", <dyn Show>::name(), <dyn Show as Named>::name());
+    let w: W<i64> = <W<i64>>::wrap(9);
+    println!("{} {}", w.v, <W<i64>>::name());
+    let v: Vec<i64> = <Vec<i64>>::new();
+    println!("{} {}", v.len(), <[i64]>::len(&[1, 2, 3]));
+}

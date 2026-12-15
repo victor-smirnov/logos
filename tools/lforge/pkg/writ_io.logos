@@ -45,7 +45,7 @@ pub fn read_str_opt(root: WAny, key: &str) -> String {
 }
 
 pub fn read_str_array(root: WAny, key: &str) -> Vec<String> {
-    let mut out: Vec<String> = vec_new::<String>();
+    let mut out: Vec<String> = Vec::<String>::new();
     let v: WAny = map_get2(root, key);
     if !v.is_null() && v.is_array() {
         let arr: &WArray<WAny> = v.as_array();

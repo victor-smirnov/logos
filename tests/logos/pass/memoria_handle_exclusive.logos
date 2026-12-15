@@ -1,0 +1,99 @@
+// memoria_handle_exclusive — ADR 0042 E4: the handles of one container in one
+// snapshot wrapper are counted like a RefCell. create / open give an
+// EXCLUSIVE handle (it writes); open_read gives a shared, read-only one
+// (CtrRead lends `&` only), any number of them. A handle that would break
+// the rule is refused at open with CtrError::InUse:
+//   * while an exclusive handle lives, open and open_read are refused;
+//   * while readers live, open is refused and more readers are not;
+//   * the last reader's drop lets open in again;
+//   * remove_ctr refuses a container a reader holds;
+//   * another container id in the same snapshot is not affected;
+//   * a committed snapshot cannot be written, so every handle into it is
+//     shared, beside the writer that was live at the commit.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.lang.option;
+use logos.mem.bt.resolution;   // CtrError
+use logos.lang.result;
+use logos.std.io;
+use logos.std.fmt;
+
+container Stock {
+    kind ordered_map;
+    entry { key: u64, val: u64 }
+    measure max(key);
+}
+
+fn ms_of(s: &Rc<dyn Snapshot>) -> &MemorySnapshot {
+    return memory_snapshot_of(&**s);
+}
+
+fn in_use<T>(r: Result<T, CtrError>) -> bool {
+    return match r { Result::Err(CtrError::InUse) => true, _ => false };
+}
+
+fn run_all() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let s: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    {
+        let mut w = create_ctr::<typeof(Stock)>(&s, 5u64).unwrap();
+        w.insert(1u64, 10u64).unwrap();
+        w.insert(2u64, 20u64).unwrap();
+        if !in_use(open_ctr::<typeof(Stock)>(&s, 5u64)) { return 10i32; }
+        if !in_use(open_ctr_read::<typeof(Stock)>(&s, 5u64)) { return 11i32; }
+        // another container id is its own count
+        let mut o = create_ctr::<typeof(Stock)>(&s, 6u64).unwrap();
+        o.insert(7u64, 70u64).unwrap();
+        w.insert(3u64, 30u64).unwrap();
+        if w.size() != 3u64 || o.size() != 1u64 { return 12i32; }
+    }
+    println!("writer held: open and open_read refused");
+
+    let r1 = open_ctr_read::<typeof(Stock)>(&s, 5u64).unwrap();
+    let r2 = open_ctr_read::<typeof(Stock)>(&s, 5u64).unwrap();
+    if ms_of(&s).ctr_holds(5u64) != 2u32 { return 20i32; }
+    match r1.find(2u64) { Option::Some(v) => { if v != 20u64 { return 21i32; } } Option::None => { return 22i32; } }
+    if r2.size() != 3u64 { return 23i32; }
+    if !in_use(open_ctr::<typeof(Stock)>(&s, 5u64)) { return 24i32; }
+    if !in_use(ms_of(&s).remove_ctr(5u64)) { return 25i32; }
+    println!("two readers: {} and {} rows, open and remove_ctr refused", r1.size(), r2.size());
+
+    drop(r1);
+    if ms_of(&s).ctr_holds(5u64) != 1u32 { return 30i32; }
+    if !in_use(open_ctr::<typeof(Stock)>(&s, 5u64)) { return 31i32; }
+    drop(r2);
+    if ms_of(&s).ctr_holds(5u64) != 0u32 { return 32i32; }
+    let mut w2 = open_ctr::<typeof(Stock)>(&s, 5u64).unwrap();
+    w2.insert(4u64, 40u64).unwrap();
+    println!("last reader dropped: open writes, size {}", w2.size());
+    drop(w2);
+    if ms_of(&s).remove_ctr(5u64).is_err() { return 33i32; }
+    println!("no handle: removed");
+
+    // a committed snapshot cannot be written: every handle into it is shared,
+    // beside the writer that was live at the commit
+    let mut w3 = create_ctr::<typeof(Stock)>(&s, 9u64).unwrap();
+    w3.insert(1u64, 1u64).unwrap();
+    s.commit().unwrap();
+    let c1 = open_ctr::<typeof(Stock)>(&s, 9u64).unwrap();
+    let c2 = open_ctr_read::<typeof(Stock)>(&s, 9u64).unwrap();
+    if ms_of(&s).ctr_holds(9u64) != 3u32 { return 40i32; }
+    if c1.size() != 1u64 || c2.size() != 1u64 || w3.size() != 1u64 { return 41i32; }
+    drop(w3);
+    drop(c1);
+    drop(c2);
+    if ms_of(&s).ctr_holds(9u64) != 0u32 { return 42i32; }
+    println!("committed: the writer and two more handles, 3 live");
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let r: i32 = run_all();
+    if r != 0i32 { println!("FAIL memoria_handle_exclusive: diagnostic code {}", r); return 1i32; }
+    return 0i32;
+}

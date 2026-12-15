@@ -52,7 +52,7 @@ fn parse_ipv4(s: &str) -> Option<u32> {
 /// Reads until the peer closes or a complete message is buffered.
 /// `host_ip` must be numeric IPv4 — DNS resolution is not implemented.
 pub fn http_send(host_ip: u32, port: u16, req: &Request) -> Result<Response, HttpError> {
-    let mut buf: Vec<u8> = vec_new::<u8>();
+    let mut buf: Vec<u8> = Vec::<u8>::new();
     serialize_request(req, &mut buf);
 
     let mut s: TcpStream = async_tcp_connect(host_ip, port);
@@ -67,7 +67,7 @@ pub fn http_send(host_ip: u32, port: u16, req: &Request) -> Result<Response, Htt
         off = off + nw;
     }
 
-    let mut rx: Vec<u8> = vec_new::<u8>();
+    let mut rx: Vec<u8> = Vec::<u8>::new();
     let mut chunk: [u8; 4096] = [0 as u8; 4096];
     loop {
         let n: i64 = (&s).async_recv(&mut chunk[0], 4096 as i64);
@@ -119,7 +119,7 @@ pub fn http_get(url_str: &str) -> Result<Response, HttpError> {
     host_hdr.push_str(s2str(&req.url.host));
     if req.url.port != 0 && req.url.port != 80 {
         host_hdr.push_str(":");
-        let mut tmp: Vec<u8> = vec_new::<u8>();
+        let mut tmp: Vec<u8> = Vec::<u8>::new();
         write_i64_decimal(req.url.port as i64, &mut tmp);
         let np: i64 = vec_len_u8(&tmp);
         let mut k: i64 = 0;

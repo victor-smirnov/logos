@@ -1,0 +1,28 @@
+// ADR 0047 R7 neighbour: a fn item or fn pointer unsizes into `dyn Fn*` as in
+// rustc, concretely (`Box::new(dbl)`, `&inc`) and through a generic `F` that a
+// fn item or pointer instantiates (rustc 1.98.1 stdout). `Box::new(dbl)` (a fn
+// ITEM in any generic struct's method) is squeue generic_method_fn_item_arg_undeclared.
+package a47_r7_fn_value_into_dyn_fn;
+use logos.std.fmt; use logos.mem.boxed; use logos.mem.collections.vec;
+fn dbl(x: i64) -> i64 { return x * 2; }
+fn inc(x: i64) -> i64 { return x + 1; }
+fn wrap<F: Fn(i64) -> i64 + 'static>(f: F) -> Box<dyn Fn(i64) -> i64> { return Box::new(f); }
+fn wrapr<F: Fn(i64) -> i64>(f: &F) -> &dyn Fn(i64) -> i64 { return f; }
+fn wrapm<F: FnMut(i64) -> i64 + 'static>(f: F) -> Box<dyn FnMut(i64) -> i64> { return Box::new(f); }
+fn main() {
+    let p: fn(i64) -> i64 = inc;
+    let pd: fn(i64) -> i64 = dbl;
+    let f: Box<dyn Fn(i64) -> i64> = Box::new(pd);
+    let g: &dyn Fn(i64) -> i64 = &inc;
+    let v: Vec<Box<dyn Fn(i64) -> i64>> = vec![Box::new(pd), Box::new(p), Box::new(|x| x - 1)];
+    let q: Box<dyn Fn(i64) -> i64> = Box::new(p);
+    let rp: &dyn Fn(i64) -> i64 = &p;
+    println!("{} {} {} {} {} {} {}", f(3), g(3), v[0](5), v[1](5), v[2](5), q(9), rp(1));
+    let a = wrap(pd);
+    let b = wrap(|x| x + 10);
+    let c = wrap(p);
+    let dd = dbl;
+    let d = wrapr(&dd);
+    let mut m = wrapm(pd);
+    println!("{} {} {} {} {}", a(1), b(1), c(2), d(4), m(5));
+}

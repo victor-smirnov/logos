@@ -1,0 +1,14 @@
+package ug.zb;
+
+use ug.show;
+
+pub struct Bx<T> { pub v: T }
+
+impl<T> Bx<T> {
+    pub fn get(&self) -> &T { return &self.v; }
+}
+
+pub fn zb_total() -> i64 {
+    let b: Bx<i64> = Bx { v: 3i64 };
+    return show_of(&b);
+}

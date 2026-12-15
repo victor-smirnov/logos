@@ -1,0 +1,5 @@
+active: 200 rows written, an entry over the frame limit refused (retry), size 1
+committed: insert, remove, remove_range, clear, revert_updates refused (read-only, retry); 200 rows kept
+committed: create_ctr and remove_ctr refused (read-only)
+committed: insert into refused by the store (retry)
+fork: writes land, size 201

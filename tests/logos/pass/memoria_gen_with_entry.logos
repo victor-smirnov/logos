@@ -69,7 +69,7 @@ fn run_all() -> i32 {
     // ── FSE: counter map, every mutation through with_entry ──
     let mut store: Arc<MemoryStore> = store_new();
     let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut m = create_ctr::<typeof(WeFse)>(&snap, 1u64);
+    let mut m = create_ctr::<typeof(WeFse)>(&snap, 1u64).unwrap();
     let n: u64 = 20000u64;
     // two bump passes over n keys: first inserts (None→Some 1), second
     // updates (Some→Some 2); interleaved order stresses interior positions
@@ -78,7 +78,7 @@ fn run_all() -> i32 {
         let mut k: u64 = 0u64;
         while k < n {
             let key: u64 = (k * 7919u64) % (n * 4u64);   // scattered keys
-            m.with_entry(key, bump);
+            m.with_entry(key, bump).unwrap();
             k = k + 1u64;
         }
         pass = pass + 1u64;
@@ -98,27 +98,27 @@ fn run_all() -> i32 {
         let mut k3: u64 = 0u64;
         while k3 < n {
             let key: u64 = (k3 * 7919u64) % (n * 4u64);
-            m.with_entry(key, bump);
-            m.with_entry(key, drop_odd);
+            m.with_entry(key, bump).unwrap();
+            m.with_entry(key, drop_odd).unwrap();
             k3 = k3 + 1u64;
         }
     }
     if m.size() != 0u64 { return 3i32; }
     // no-op probes on the now-empty map (None→None)
-    m.with_entry(42u64, drop_odd);
+    m.with_entry(42u64, drop_odd).unwrap();
     if m.size() != 0u64 { return 4i32; }
 
     // ── VLE: str values — insert-then-grow through the quad ──
-    let mut v = create_ctr::<typeof(WeVol)>(&snap, 2u64);
+    let mut v = create_ctr::<typeof(WeVol)>(&snap, 2u64).unwrap();
     let mut j: u64 = 0u64;
     while j < 500u64 {
-        v.with_entry(j * 3u64, set_hello);       // None→Some "hi"
+        v.with_entry(j * 3u64, set_hello).unwrap();       // None→Some "hi"
         j = j + 1u64;
     }
     if v.size() != 500u64 { return 5i32; }
     let mut j2: u64 = 0u64;
     while j2 < 500u64 {
-        v.with_entry(j2 * 3u64, set_hello);      // Some→Some' (longer span)
+        v.with_entry(j2 * 3u64, set_hello).unwrap();      // Some→Some' (longer span)
         j2 = j2 + 1u64;
     }
     if v.size() != 500u64 { return 6i32; }

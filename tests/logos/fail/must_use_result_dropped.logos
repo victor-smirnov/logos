@@ -1,0 +1,8 @@
+// A `Result` dropped in statement position: an error in Logos (DIVERGENCES A19, as `#![deny(unused_must_use)]`).
+// rustc 1.98.1 under `#![deny(unused_must_use)]`: "unused `Result` that must be used".
+package must_use_result_dropped;
+fn r(x: i32) -> Result<i32, i32> { if x > 0 { return Ok(x); } return Err(x); }
+fn main() -> i32 {
+    r(1);
+    return 0;
+}

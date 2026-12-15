@@ -68,7 +68,7 @@ pub deem iavg(ss: &[S]) {
 }
 
 fn rows() -> Vec<S> {
-    let mut v: Vec<S> = vec_new::<S>();
+    let mut v: Vec<S> = Vec::<S>::new();
     v.push(S { g: 0i64, v:  5i64, x: 2.5f64 });
     v.push(S { g: 1i64, v: -2i64, x: 0.5f64 });
     v.push(S { g: 0i64, v:  7i64, x: 1.0f64 });

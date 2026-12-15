@@ -1,0 +1,6 @@
+exit: 0
+stdout:
+7 8 8
+end
+drop S8
+drop S7

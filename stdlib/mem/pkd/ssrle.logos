@@ -440,7 +440,7 @@ pub fn ssrle_decode_runs(bps: u32, units: &Vec<u16>, limit: u64) -> Vec<SsrleRun
 /// as_vector over any u16 storage (the packed SYMBOLS slot reads through
 /// this; the Vec form above delegates).
 pub fn ssrle_decode_runs_units(bps: u32, units: &[u16], limit: u64) -> Vec<SsrleRun> {
-    let mut out: Vec<SsrleRun> = vec_new::<SsrleRun>();
+    let mut out: Vec<SsrleRun> = Vec::<SsrleRun>::new();
     let mut idx: u64 = 0u64;
     let mut run: SsrleRun = ssrle_make_null();
     while ssrle_next_run(bps, units, limit, &mut idx, &mut run) {
@@ -1041,8 +1041,8 @@ pub fn ssrle_seq_split(
 /// (C++ prepare_insert :713).
 pub fn ssrle_seq_insert(bps: u32, runs: &Vec<SsrleRun>, pos: u64, new_runs: &Vec<SsrleRun>) -> Vec<SsrleRun> {
     assert(pos <= ssrle_count_symbols(runs), "ssrle: seq insert position out of range");
-    let mut left: Vec<SsrleRun> = vec_new::<SsrleRun>();
-    let mut right: Vec<SsrleRun> = vec_new::<SsrleRun>();
+    let mut left: Vec<SsrleRun> = Vec::<SsrleRun>::new();
+    let mut right: Vec<SsrleRun> = Vec::<SsrleRun>::new();
     ssrle_seq_split(bps, runs, pos, &mut left, &mut right);
     ssrle_runs_append(&mut left, new_runs);
     ssrle_runs_append(&mut left, &right);
@@ -1055,21 +1055,21 @@ pub fn ssrle_seq_insert(bps: u32, runs: &Vec<SsrleRun>, pos: u64, new_runs: &Vec
 pub fn ssrle_seq_remove(bps: u32, runs: &Vec<SsrleRun>, start: u64, end: u64) -> Vec<SsrleRun> {
     let size: u64 = ssrle_count_symbols(runs);
     assert(start <= end && end <= size, "ssrle: seq remove range invalid");
-    let mut dst: Vec<SsrleRun> = vec_new::<SsrleRun>();
-    let mut right: Vec<SsrleRun> = vec_new::<SsrleRun>();
+    let mut dst: Vec<SsrleRun> = Vec::<SsrleRun>::new();
+    let mut right: Vec<SsrleRun> = Vec::<SsrleRun>::new();
     if end < size {
         if start > 0u64 {
-            let mut right1: Vec<SsrleRun> = vec_new::<SsrleRun>();
+            let mut right1: Vec<SsrleRun> = Vec::<SsrleRun>::new();
             ssrle_seq_split(bps, runs, start, &mut dst, &mut right1);
-            let mut left2: Vec<SsrleRun> = vec_new::<SsrleRun>();
+            let mut left2: Vec<SsrleRun> = Vec::<SsrleRun>::new();
             ssrle_seq_split(bps, &right1, end - start, &mut left2, &mut right);
         } else {
-            let mut left: Vec<SsrleRun> = vec_new::<SsrleRun>();
+            let mut left: Vec<SsrleRun> = Vec::<SsrleRun>::new();
             ssrle_seq_split(bps, runs, end, &mut left, &mut right);
         }
     } else {
         if start > 0u64 {
-            let mut tail: Vec<SsrleRun> = vec_new::<SsrleRun>();
+            let mut tail: Vec<SsrleRun> = Vec::<SsrleRun>::new();
             ssrle_seq_split(bps, runs, start, &mut dst, &mut tail);
         }
     }
@@ -1129,7 +1129,7 @@ pub fn ssrle_select_fw_eq(bps: u32, runs: &Vec<SsrleRun>, rank: u64, sym: u64) -
 pub fn ssrle_runs_from_symbols(bps: u32, syms: &Vec<u64>) -> Vec<SsrleRun> {
     let cap: u64 = ssrle_max_run_length(bps, 1u32);
     let mask: u64 = ssrle_make_mask(bps as u64);
-    let mut out: Vec<SsrleRun> = vec_new::<SsrleRun>();
+    let mut out: Vec<SsrleRun> = Vec::<SsrleRun>::new();
     let n: usize = syms.length();
     let mut i: usize = 0;
     while i < n {
@@ -1363,7 +1363,7 @@ pub fn ssrle_select_fw_op(bps: u32, runs: &Vec<SsrleRun>, rank: u64, sym: u64, o
 /// (the scan model of C++ SO ranks :322; the packed form adds the index fast
 /// path). Every stream symbol must be < alphabet.
 pub fn ssrle_ranks(bps: u32, runs: &Vec<SsrleRun>, pos: u64, alphabet: u64) -> Vec<u64> {
-    let mut out: Vec<u64> = vec_new::<u64>();
+    let mut out: Vec<u64> = Vec::<u64>::new();
     let mut a: u64 = 0u64;
     while a < alphabet {
         out.push(0u64);
@@ -1392,7 +1392,7 @@ pub fn ssrle_ranks(bps: u32, runs: &Vec<SsrleRun>, pos: u64, alphabet: u64) -> V
 /// factorization-INSENSITIVE view; two run vectors are equivalent iff their
 /// materializations agree (C++ assert_spans_equal semantics).
 pub fn ssrle_materialize(bps: u32, runs: &Vec<SsrleRun>) -> Vec<u64> {
-    let mut out: Vec<u64> = vec_new::<u64>();
+    let mut out: Vec<u64> = Vec::<u64>::new();
     let n: usize = runs.length();
     let mut c: usize = 0;
     while c < n {

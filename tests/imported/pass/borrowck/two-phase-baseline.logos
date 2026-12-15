@@ -11,7 +11,7 @@ use logos.lang.str;
 use logos.mem.collections.vec;
 
 fn main() -> i32 {
-    let mut v: Vec<usize> = vec_new::<usize>();
+    let mut v: Vec<usize> = Vec::<usize>::new();
     v.push(0);
     v.push(1);
     v.push(2);

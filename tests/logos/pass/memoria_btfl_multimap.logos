@@ -63,11 +63,11 @@ struct Model {
 }
 
 fn model_new() -> Model {
-    let mut off: Vec<u64> = vec_new::<u64>();
+    let mut off: Vec<u64> = Vec::<u64>::new();
     off.push(0u64);
     return Model {
-        mk: vec_new::<u64>(),
-        mv: vec_new::<u64>(),
+        mk: Vec::<u64>::new(),
+        mv: Vec::<u64>::new(),
         moff: off,
     };
 }
@@ -92,7 +92,7 @@ fn model_insert(md: &mut Model, k: u64, vals: &Vec<u64>) {
         pos = pos + 1;
     }
     let cut: u64 = md.moff.get(pos);
-    let mut nk: Vec<u64> = vec_new::<u64>();
+    let mut nk: Vec<u64> = Vec::<u64>::new();
     let mut i: usize = 0;
     while i < pos {
         nk.push(md.mk.get(i));
@@ -103,7 +103,7 @@ fn model_insert(md: &mut Model, k: u64, vals: &Vec<u64>) {
         nk.push(md.mk.get(i));
         i = i + 1;
     }
-    let mut nv: Vec<u64> = vec_new::<u64>();
+    let mut nv: Vec<u64> = Vec::<u64>::new();
     let mut j: usize = 0;
     while j < cut as usize {
         nv.push(md.mv.get(j));
@@ -119,7 +119,7 @@ fn model_insert(md: &mut Model, k: u64, vals: &Vec<u64>) {
         j = j + 1;
     }
     // new offsets: [moff[0..=pos], moff[pos]+m, moff[pos+1]+m, .., moff[n]+m]
-    let mut no: Vec<u64> = vec_new::<u64>();
+    let mut no: Vec<u64> = Vec::<u64>::new();
     let mut w: usize = 0;
     while w <= pos {
         no.push(md.moff.get(w));
@@ -154,7 +154,7 @@ fn check_full(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model) -> i32
     while i < n {
         let k: u64 = md.mk.get(i);
         // find → exact value list
-        let mut got: Vec<u64> = vec_new::<u64>();
+        let mut got: Vec<u64> = Vec::<u64>::new();
         if !btfl_key_stream::<2, CowProfile>(snap, t, k, 1u32, &mut got) {
             return 4i32;
         }
@@ -259,7 +259,7 @@ fn drive(snap: &mut MemorySnapshot, t: &mut Btfl<2, CowProfile>, md: &mut Model,
     while r < rounds {
         let k: u64 = (lcg.next() % keyspace) * 2u64;
         let m: u64 = lcg.next() % (maxm + 1u64);
-        let mut vals: Vec<u64> = vec_new::<u64>();
+        let mut vals: Vec<u64> = Vec::<u64>::new();
         let mut j: u64 = 0u64;
         while j < m {
             vals.push(k * 1000u64 + j);
@@ -282,7 +282,7 @@ fn drive(snap: &mut MemorySnapshot, t: &mut Btfl<2, CowProfile>, md: &mut Model,
         if miss.found {
             return 33i32;
         }
-        let mut none: Vec<u64> = vec_new::<u64>();
+        let mut none: Vec<u64> = Vec::<u64>::new();
         if btfl_key_stream::<2, CowProfile>(snap, t, k + 1u64, 1u32, &mut none) {
             return 34i32;
         }
@@ -326,7 +326,7 @@ fn p6b_stage_from_model(md: &Model) -> BtflStage {
     while i < n {
         let a: u64 = md.moff.get(i);
         let b: u64 = md.moff.get(i + 1);
-        let mut vals: Vec<u64> = vec_new::<u64>();
+        let mut vals: Vec<u64> = Vec::<u64>::new();
         let mut j: u64 = a;
         while j < b {
             vals.push(md.mv.get(j as usize));
@@ -372,7 +372,7 @@ fn check_bulk_build(rng: &mut Lcg, entries: u64, maxvals: u64,
     let mut e: u64 = 0u64;
     while e < entries {
         let m: u64 = rng.next() % (maxvals + 1u64);
-        let mut vals: Vec<u64> = vec_new::<u64>();
+        let mut vals: Vec<u64> = Vec::<u64>::new();
         let mut j: u64 = 0u64;
         while j < m {
             vals.push(key * 1000u64 + j);
@@ -425,7 +425,7 @@ fn check_bulk_build(rng: &mut Lcg, entries: u64, maxvals: u64,
     while q < ni {
         let a: u64 = md.moff.get(q);
         let b: u64 = md.moff.get(q + 1);
-        let mut vals: Vec<u64> = vec_new::<u64>();
+        let mut vals: Vec<u64> = Vec::<u64>::new();
         let mut w: u64 = a;
         while w < b {
             vals.push(md.mv.get(w as usize));
@@ -499,7 +499,7 @@ fn run_all() -> i32 {
         if sel.found {
             return 15i32;
         }
-        let mut none: Vec<u64> = vec_new::<u64>();
+        let mut none: Vec<u64> = Vec::<u64>::new();
         if btfl_key_stream::<2, CowProfile>(&snap, &t0, 7u64, 1u32, &mut none) {
             return 16i32;
         }
@@ -619,7 +619,7 @@ fn run_all() -> i32 {
 // The multimap container's insert, expressed over the btfl prototype (one key
 // entry + `vals` as stream 1) — the container layer btfl itself no longer carries.
 fn mm_insert(snap: &mut MemorySnapshot, t: &mut Btfl<2, CowProfile>, key: u64, vals: &Vec<u64>) -> bool {
-    let mut lens: Vec<u64> = vec_new::<u64>();
+    let mut lens: Vec<u64> = Vec::<u64>::new();
     lens.push(vals.length() as u64);
     return btfl_insert_n::<2, CowProfile>(snap, t, key, vals, &lens);
 }

@@ -187,7 +187,7 @@ pub fn git_resolve_sha(fetch_url: &str, ref_str: &str) -> Result<String, i32> {
         return Result::Ok(s);
     }
 
-    let mut argv: Vec<String> = vec_new::<String>();
+    let mut argv: Vec<String> = Vec::<String>::new();
     push_arg(&mut argv, "git");
     push_arg(&mut argv, "ls-remote");
     push_arg(&mut argv, "--exit-code");
@@ -233,7 +233,7 @@ pub fn git_resolve_sha(fetch_url: &str, ref_str: &str) -> Result<String, i32> {
 // must not exist.
 pub fn git_clone_at_sha(fetch_url: &str, sha: &str, dest_dir: &str) -> i32 {
     unsafe {
-        let mut a1: Vec<String> = vec_new::<String>();
+        let mut a1: Vec<String> = Vec::<String>::new();
     push_arg(&mut a1, "git");
     push_arg(&mut a1, "clone");
     push_arg(&mut a1, "--quiet");
@@ -244,7 +244,7 @@ pub fn git_clone_at_sha(fetch_url: &str, sha: &str, dest_dir: &str) -> i32 {
     let rc1: i32 = run_child(&a1);
     if rc1 != 0 { return rc1; }
 
-    let mut a2: Vec<String> = vec_new::<String>();
+    let mut a2: Vec<String> = Vec::<String>::new();
     push_arg(&mut a2, "git");
     push_arg(&mut a2, "-C");
     push_string_arg(&mut a2, &dst_s);

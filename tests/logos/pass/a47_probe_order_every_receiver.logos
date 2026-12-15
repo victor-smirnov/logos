@@ -1,0 +1,31 @@
+// ADR 0047 R4 (D9): the forwarding impls for `&T`, `&mut T` and `Box<T>` are probed before
+// the vtable on every receiver form, as rustc's method probe does: `&mut dyn Tr` meets
+// `impl Tr for &mut T` at the autoref step for a `&self` method but its own slot first for a
+// `&mut self` one; `&dyn Tr` meets its slot first; the places `(*p)` / `(*r)` over a
+// `Box<dyn Tr>` meet `impl Tr for Box<T>`; `(*b)` over the box itself is `dyn Tr`.
+package t;
+use logos.mem.boxed; use logos.std.fmt; use logos.lang.option;
+trait Tr { fn get(&self) -> i64; fn bump(&mut self); }
+struct S { n: i64 }
+impl Tr for S { fn get(&self) -> i64 { return self.n; } fn bump(&mut self) { self.n = self.n + 1; } }
+impl Drop for S { fn drop(&mut self) { println!("drop S{}", self.n); } }
+impl<'a, T: Tr + ?Sized> Tr for &'a mut T { fn get(&self) -> i64 { return (**self).get() + 1000; } fn bump(&mut self) { println!("fwd bump"); (**self).bump(); } }
+impl<'a, T: Tr + ?Sized> Tr for &'a T { fn get(&self) -> i64 { return (**self).get() + 2000; } fn bump(&mut self) { println!("ref bump"); } }
+impl<T: Tr + ?Sized> Tr for Box<T> { fn get(&self) -> i64 { return (**self).get() + 3000; } fn bump(&mut self) { println!("box bump"); (**self).bump(); } }
+fn main() {
+    let mut s = S { n: 1 };
+    {
+        let h: &mut dyn Tr = &mut s;
+        h.bump();
+        println!("{}", h.get());
+    }
+    {
+        let r: &dyn Tr = &s;
+        println!("{}", r.get());
+    }
+    let mut o: Option<Box<dyn Tr>> = Some(Box::new(S { n: 10 }));
+    if let Some(p) = &mut o { (*p).bump(); println!("{}", (*p).get()); }
+    let b: Box<dyn Tr> = Box::new(S { n: 20 });
+    let r = &b;
+    println!("{} {} {}", b.get(), (*r).get(), (*b).get());
+}

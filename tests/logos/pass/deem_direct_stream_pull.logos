@@ -64,9 +64,9 @@ pub deem scan_all(m: &<typeof(Dsp) as CtrFamily>::Handle) {
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut c = create_ctr::<typeof(Dsp)>(&snap, 1u64);
+    let mut c = create_ctr::<typeof(Dsp)>(&snap, 1u64).unwrap();
     let mut i: u64 = 0u64;
-    while i < N { c.insert(i * 3u64, i * 10u64); i = i + 1u64; }
+    while i < N { c.insert(i * 3u64, i * 10u64).unwrap(); i = i + 1u64; }
 
     // ── THE ORACLE: the container's OWN cursor, same predicate ──────────────
     let mut rows_o: u64 = 0u64;

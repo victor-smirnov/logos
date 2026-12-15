@@ -22,14 +22,14 @@ impl MyFoo for Vec<i32> {
 }
 
 fn call_foo_uint() -> i32 {
-    let mut x: Vec<u32> = vec_new::<u32>();
+    let mut x: Vec<u32> = Vec::<u32>::new();
     let y = x.my_foo();
     x.push(0u32);
     return y;
 }
 
 fn call_foo_int() -> i32 {
-    let mut x: Vec<i32> = vec_new::<i32>();
+    let mut x: Vec<i32> = Vec::<i32>::new();
     let y = x.my_foo();
     x.push(0i32);
     return y;

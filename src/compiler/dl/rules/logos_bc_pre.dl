@@ -5,3 +5,9 @@
 #include "polonius_base.dl"
 #include "polonius_ins.dl"
 #include "logos_bc_rules.dl"
+
+.decl potential_escape_errors(l: Loan)
+.output potential_escape_errors
+potential_escape_errors(L) :- ocl_ins(O, L), universal_region(O), local_storage_loan(L).
+.decl escape_errors(l: Loan)
+.output escape_errors

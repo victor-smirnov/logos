@@ -118,17 +118,17 @@ fn run_all() -> i32 {
     // s0: N random entries
     let s0: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     {
-        let mut m = create_ctr::<typeof(Ledger)>(&s0, L);
+        let mut m = create_ctr::<typeof(Ledger)>(&s0, L).unwrap();
         let mut n: i64 = 0i64;
         while n < N {
             let k: usize = (rng.next() % (D as u64)) as usize;
             let v: i64 = (rng.next() % 1000000u64) as i64;
             if model.get(k) == -1i64 { n = n + 1i64; }
             model.set(k, v);
-            m.insert(k as u64, v as u64);
+            m.insert(k as u64, v as u64).unwrap();
         }
     }
-    s0.commit();
+    s0.commit().unwrap();
     let m0: Vec<i64> = model_copy(&model);
 
     // s1, s2, s3: each a fork of the previous with random inserts / replaces / removes
@@ -141,7 +141,7 @@ fn run_all() -> i32 {
         let ops: i64 = if step == 3i64 { 5i64 } else { 300i64 };
         let s: Rc<dyn Snapshot> = store_fork_rc(&mut store);
         {
-            let mut m = open_ctr::<typeof(Ledger)>(&s, L);
+            let mut m = open_ctr::<typeof(Ledger)>(&s, L).unwrap();
             let mut o: i64 = 0i64;
             while o < ops {
                 let k: usize = (rng.next() % (D as u64)) as usize;
@@ -151,13 +151,13 @@ fn run_all() -> i32 {
                     model.set(k, -1i64);
                 } else {
                     let v: i64 = (rng.next() % 1000000u64) as i64;
-                    m.insert(k as u64, v as u64);
+                    m.insert(k as u64, v as u64).unwrap();
                     model.set(k, v);
                 }
                 o = o + 1i64;
             }
         }
-        s.commit();
+        s.commit().unwrap();
         snaps.push(s);
         models.push(model_copy(&model));
         step = step + 1i64;
@@ -168,8 +168,8 @@ fn run_all() -> i32 {
     while v < 4 {
         let mut w: usize = v;
         while w < 4 {
-            let hv = open_ctr::<typeof(Ledger)>(snaps.borrow(v), L);
-            let hw = open_ctr::<typeof(Ledger)>(snaps.borrow(w), L);
+            let hv = open_ctr::<typeof(Ledger)>(snaps.borrow(v), L).unwrap();
+            let hw = open_ctr::<typeof(Ledger)>(snaps.borrow(w), L).unwrap();
             let d: BtDelta<u64, u64> = hw.delta_from(&hv);
             if v == w && d.keys.len() != 0 { return 10i32; }             // law 4
             let mut mm: Vec<i64> = model_copy(models.borrow(v));
@@ -187,9 +187,9 @@ fn run_all() -> i32 {
         while v2 < 4 {
             let mut w2: usize = v2;
             while w2 < 4 {
-                let hu = open_ctr::<typeof(Ledger)>(snaps.borrow(u), L);
-                let hv = open_ctr::<typeof(Ledger)>(snaps.borrow(v2), L);
-                let hw = open_ctr::<typeof(Ledger)>(snaps.borrow(w2), L);
+                let hu = open_ctr::<typeof(Ledger)>(snaps.borrow(u), L).unwrap();
+                let hv = open_ctr::<typeof(Ledger)>(snaps.borrow(v2), L).unwrap();
+                let hw = open_ctr::<typeof(Ledger)>(snaps.borrow(w2), L).unwrap();
                 let mut zl: HashMap<u64, i64> = HashMap::new();
                 zadd(&mut zl, &hw.delta_from(&hu));
                 let mut zr: HashMap<u64, i64> = HashMap::new();
@@ -204,13 +204,13 @@ fn run_all() -> i32 {
     }
 
     // cost: s2 -> s3 is five point changes over ~20000 entries
-    let h2 = open_ctr::<typeof(Ledger)>(snaps.borrow(2), L);
-    let h3 = open_ctr::<typeof(Ledger)>(snaps.borrow(3), L);
+    let h2 = open_ctr::<typeof(Ledger)>(snaps.borrow(2), L).unwrap();
+    let h3 = open_ctr::<typeof(Ledger)>(snaps.borrow(3), L).unwrap();
     let d23: BtDelta<u64, u64> = h3.delta_from(&h2);
     if d23.visited > 60u64 { return 30i32; }
     // from an absent base (container 2 is in no cut) the delta is the whole state, all +1
-    let hb = open_ctr::<typeof(Ledger)>(snaps.borrow(0), 2u64);
-    let full: BtDelta<u64, u64> = h3.delta_from(&hb);
+    if open_ctr::<typeof(Ledger)>(snaps.borrow(0), 2u64).is_ok() { return 33i32; }
+    let full: BtDelta<u64, u64> = h3.delta_from_cut(&**snaps.borrow(0), 2u64);
     let mut live: usize = 0;
     let mut q: usize = 0;
     while q < D { if models.borrow(3).get(q) != -1i64 { live = live + 1; } q = q + 1; }

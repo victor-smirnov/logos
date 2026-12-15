@@ -1413,7 +1413,7 @@ fn dx_rule<'d>(p: &CProgram, ru: &CRule<'d>, head: &str, arity: i64, env: &DxEnv
 // `dx_aggr_rule`). A rel body's envelope must be the default one; the entry's
 // is the caller's (`__out`'s first/limit comments).
 fn dx_rule_in<'d>(p: &CProgram, ru: &CRule<'d>, head: &str, arity: i64, env: &DxEnv<'d>, out: &mut String,
-              cl0: &mut DxClause, why: &mut String) -> bool {
+              cl0: &mut DxClause<'d>, why: &mut String) -> bool {
     let cl: &mut DxClause = cl0;
     cl.udf_ok = true;
     let mut hd: String = String::new();
@@ -1912,7 +1912,7 @@ fn dx_outer_clause<'d>(p: &CProgram, c: &CClause<'d>, head: &str, arity: i64, en
 // The body of one outer clause into `cl`: 1 built, 0 the clause keeps nothing
 // (an `is_some` / `is_none` that is false in it), -1 outside the fragment.
 fn dx_outer_body<'d>(p: &CProgram, c: &CClause<'d>, env: &DxEnv<'d>, oi: usize, ov: &Vec<&str>, some: &Vec<bool>,
-                 mname: &str, mvars: &str, cl0: &mut DxClause, why: &mut String) -> i32 {
+                 mname: &str, mvars: &str, cl0: &mut DxClause<'d>, why: &mut String) -> i32 {
     let cl: &mut DxClause = cl0;
     cl.udf_ok = true;
     let bs: &[CLit] = c.body.as_slice();

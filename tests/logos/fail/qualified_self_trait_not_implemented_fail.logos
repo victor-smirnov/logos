@@ -1,0 +1,9 @@
+// `<[i64; 2] as Named>::name()` where only `[i64; 3]` implements Named: the
+// written trait is not implemented for the qualified self type.
+// CORRECT (rustc 1.98.1): error[E0277] the trait bound `[i64; 2]: Named` is not satisfied.
+package qualified_self_trait_not_implemented_fail;
+use logos.std.fmt;
+
+trait Named { fn name() -> i64; }
+impl Named for [i64; 3] { fn name() -> i64 { return 3; } }
+fn main() { let n: i64 = <[i64; 2] as Named>::name(); println!("{}", n); }

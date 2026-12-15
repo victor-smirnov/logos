@@ -26,6 +26,7 @@ use logos.lang.result;
 use logos.mem.collections.vec;
 use logos.std.io;
 use logos.std.fmt;
+use logos.mem.bt.check;               // CheckMode — the family check (ADR 0042 E6)
 
 container Docs { kind ordered_map; entry { key: u64, val: WritObjectData } value unbounded; measure max(key); }
 container Blobs { kind ordered_map; entry { key: u64, val: str } value unbounded; measure max(key); }
@@ -57,7 +58,7 @@ fn bb(k: u64, i: u64) -> u8 {
 }
 
 fn blob(k: u64, n: u64) -> Vec<u8> {
-    let mut v: Vec<u8> = vec_new::<u8>();
+    let mut v: Vec<u8> = Vec::<u8>::new();
     let mut i: u64 = 0u64;
     while i < n { v.push(bb(k, i)); i = i + 1u64; }
     return v;
@@ -107,21 +108,21 @@ fn run_all() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     {
-        let mut m = create_ctr::<typeof(Docs)>(&s1, 1u64);
+        let mut m = create_ctr::<typeof(Docs)>(&s1, 1u64).unwrap();
         let mut i: usize = 0;
         while i < objs.len() {
-            m.insert_obj((10 * (i + 1)) as u64, objs.borrow(i));
-            if !m.check() { return 1i32; }
+            m.insert_obj((10 * (i + 1)) as u64, objs.borrow(i)).unwrap();
+            if !m.check(CheckMode::Full).is_clean() { return 1i32; }
             i = i + 1;
         }
         report("docs", m.size(), m.level());
         if m.level() == 0u32 { return 2i32; }
     }
-    s1.commit();
+    s1.commit().unwrap();
 
     let s2: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     {
-        let m = open_ctr::<typeof(Docs)>(&s1, 1u64);
+        let m = open_ctr::<typeof(Docs)>(&s1, 1u64).unwrap();
         let mut i: usize = 0;
         while i < objs.len() {
             if !same(&got(m.get_obj((10 * (i + 1)) as u64)), objs.borrow(i)) { return 10i32 + i as i32; }
@@ -137,21 +138,21 @@ fn run_all() -> i32 {
     // a fork replaces the large text by a small one and the small one by the
     // array; removes the middle key; the parent sees none of it
     {
-        let mut f = open_ctr::<typeof(Docs)>(&s2, 1u64);
-        f.insert_obj(40u64, objs.borrow(1));
-        if !f.check() { return 30i32; }
-        f.insert_obj(20u64, objs.borrow(4));
-        if !f.check() { return 31i32; }
-        if !f.remove(30u64) { return 32i32; }
-        if f.remove(30u64) { return 33i32; }
-        if !f.check() { return 34i32; }
+        let mut f = open_ctr::<typeof(Docs)>(&s2, 1u64).unwrap();
+        f.insert_obj(40u64, objs.borrow(1)).unwrap();
+        if !f.check(CheckMode::Full).is_clean() { return 30i32; }
+        f.insert_obj(20u64, objs.borrow(4)).unwrap();
+        if !f.check(CheckMode::Full).is_clean() { return 31i32; }
+        if !f.remove(30u64).unwrap() { return 32i32; }
+        if f.remove(30u64).unwrap() { return 33i32; }
+        if !f.check(CheckMode::Full).is_clean() { return 34i32; }
         if !same(&got(f.get_obj(40u64)), objs.borrow(1)) { return 35i32; }
         if !same(&got(f.get_obj(20u64)), objs.borrow(4)) { return 36i32; }
         if !absent(f.get_obj(30u64)) { return 37i32; }
         if !same(&got(f.get_obj(50u64)), objs.borrow(4)) { return 38i32; }
         if !same(&got(f.get_obj(10u64)), objs.borrow(0)) { return 39i32; }
         report("fork", f.size(), f.level());
-        let p = open_ctr::<typeof(Docs)>(&s1, 1u64);
+        let p = open_ctr::<typeof(Docs)>(&s1, 1u64).unwrap();
         let mut i: usize = 0;
         while i < objs.len() {
             if !same(&got(p.get_obj((10 * (i + 1)) as u64)), objs.borrow(i)) { return 40i32 + i as i32; }
@@ -159,45 +160,45 @@ fn run_all() -> i32 {
         }
         // remove everything: an empty tree, then a value again
         let mut k: u64 = 10u64;
-        while k <= 50u64 { f.remove(k); k = k + 10u64; }
+        while k <= 50u64 { f.remove(k).unwrap(); k = k + 10u64; }
         report("emptied", f.size(), f.level());
-        if f.size() != 0u64 || f.level() != 0u32 || !f.check() { return 50i32; }
-        f.insert_obj(5u64, objs.borrow(3));
+        if f.size() != 0u64 || f.level() != 0u32 || !f.check(CheckMode::Full).is_clean() { return 50i32; }
+        f.insert_obj(5u64, objs.borrow(3)).unwrap();
         if !same(&got(f.get_obj(5u64)), objs.borrow(3)) { return 51i32; }
     }
 
     // byte strings: lengths around the row cut and far past a leaf
     {
-        let mut b = create_ctr::<typeof(Blobs)>(&s2, 2u64);
-        let mut lens: Vec<u64> = vec_new::<u64>();
+        let mut b = create_ctr::<typeof(Blobs)>(&s2, 2u64).unwrap();
+        let mut lens: Vec<u64> = Vec::<u64>::new();
         lens.push(0u64); lens.push(1u64); lens.push(511u64); lens.push(512u64); lens.push(513u64);
         lens.push(4096u64); lens.push(65537u64); lens.push(400000u64);
         let mut i: usize = 0;
         while i < lens.len() {
             let k: u64 = (i as u64) + 1u64;
-            b.insert(k, blob(k, lens.get(i)).as_slice());
+            b.insert(k, blob(k, lens.get(i)).as_slice()).unwrap();
             i = i + 1;
         }
-        if !b.check() { return 60i32; }
+        if !b.check(CheckMode::Full).is_clean() { return 60i32; }
         report("blobs", b.size(), b.level());
         i = 0;
         while i < lens.len() {
             let k: u64 = (i as u64) + 1u64;
-            let mut out: Vec<u8> = vec_new::<u8>();
+            let mut out: Vec<u8> = Vec::<u8>::new();
             if !b.get(k, &mut out) { return 61i32; }
             if !blob_ok(&out, k, lens.get(i)) { return 62i32 + i as i32; }
             i = i + 1;
         }
-        let mut none: Vec<u8> = vec_new::<u8>();
+        let mut none: Vec<u8> = Vec::<u8>::new();
         if b.get(100u64, &mut none) || none.len() != 0 { return 75i32; }
         if !b.contains_key(1u64) || b.contains_key(100u64) { return 76i32; }
         // the longest value replaced by a short one under another key's seed
-        b.insert(8u64, blob(3u64, 700u64).as_slice());
-        let mut out: Vec<u8> = vec_new::<u8>();
+        b.insert(8u64, blob(3u64, 700u64).as_slice()).unwrap();
+        let mut out: Vec<u8> = Vec::<u8>::new();
         if !b.get(8u64, &mut out) || !blob_ok(&out, 3u64, 700u64) { return 77i32; }
-        let mut nxt: Vec<u8> = vec_new::<u8>();
+        let mut nxt: Vec<u8> = Vec::<u8>::new();
         if !b.get(7u64, &mut nxt) || !blob_ok(&nxt, 7u64, 65537u64) { return 78i32; }
-        if !b.check() { return 79i32; }
+        if !b.check(CheckMode::Full).is_clean() { return 79i32; }
         report("blobs replaced", b.size(), b.level());
     }
     return 0i32;

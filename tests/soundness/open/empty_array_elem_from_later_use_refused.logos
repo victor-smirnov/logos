@@ -1,0 +1,14 @@
+// SOUNDNESS QUEUE row empty_array_elem_from_later_use_refused (tier 3, `refuses`). An empty array literal `[]` takes its
+// element type from a later use, as any inference variable does: `vec_from_arr([])` is `Vec<?T>`, and `b.push(4i64)`
+// solves ?T = i64.
+// Logos: "warning: empty array literal: element type unknown", then mlir_gen self-diagnoses "call to undeclared
+// 'vec_from_arr'" and COMPILE FAILED. A sema warning that lets an unsolved type reach codegen is itself a second defect
+// (UNRESOLVED must be an error at the latest at the end of the body's inference). rustc 1.98.1 --edition 2024
+// (`Vec::from([])`): compiles, exit 7. Control `vec_from_arr([1i64])`: exit 5. Found during the vec_* removal.
+package empty_array_elem_from_later_use_refused;
+fn main() -> i32 {
+    let mut b = vec_from_arr([]);
+    b.push(4i64);
+    b.push(3i64);
+    return (b[0] + b[1]) as i32;
+}

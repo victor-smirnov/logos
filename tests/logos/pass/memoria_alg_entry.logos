@@ -28,7 +28,7 @@ fn mm_datum(key: u64, vals: i64, tag: u8) -> LeafBatchDatum {
     let mut cv: DatumCol = datum_col_new();
     let mut i: i64 = 0i64;
     while i < vals {
-        let mut vb: Vec<u8> = vec_new::<u8>();
+        let mut vb: Vec<u8> = Vec::<u8>::new();
         vb.push(tag);
         vb.push(i as u8);
         vb.push(0x33u8);
@@ -187,7 +187,7 @@ fn run_all() -> i32 {
             fk.cells.push(10u64);
             f0.cols.push(fk);
             let mut fv: DatumCol = datum_col_new();
-            let mut sb: Vec<u8> = vec_new::<u8>();
+            let mut sb: Vec<u8> = Vec::<u8>::new();
             sb.push(0x51u8); sb.push(0x52u8);
             fv.spans.push_span(sb.as_slice());
             f0.cols.push(fv);
@@ -196,7 +196,7 @@ fn run_all() -> i32 {
             let mut f1: LeafBatchDatum = leaf_batch_datum_new();
             f1.cols.push(datum_col_new());
             let mut fv1: DatumCol = datum_col_new();
-            let mut sb1: Vec<u8> = vec_new::<u8>();
+            let mut sb1: Vec<u8> = Vec::<u8>::new();
             let mut q: i64 = 0i64;
             while q < 7i64 { sb1.push(0x66u8); q = q + 1i64; }
             fv1.spans.push_span(sb1.as_slice());
@@ -223,16 +223,16 @@ fn run_all() -> i32 {
         let a4: *mut PkdAlloc = pkd_format(mem4, 4096u32, 4u32);
         alg_fmt_node(a4, &bsch);
         {
-            let mut c0: Vec<u64> = vec_new::<u64>();
+            let mut c0: Vec<u64> = Vec::<u64>::new();
             c0.push(3u64); c0.push(7u64);
             let mut r0: LeafBatchDatum = branch_datum_lower(&bsch, &branch_datum(100u64, c0, 0xAAu64));
             if !alg_entry_ins(a4, &bsch, 0u64, &mut r0) { return 40i32; }
-            let mut c1: Vec<u64> = vec_new::<u64>();
+            let mut c1: Vec<u64> = Vec::<u64>::new();
             c1.push(5u64); c1.push(11u64);
             let mut r1: LeafBatchDatum = branch_datum_lower(&bsch, &branch_datum(200u64, c1, 0xBBu64));
             if !alg_entry_ins(a4, &bsch, 1u64, &mut r1) { return 41i32; }
             // update_row analog: row 0's counts+sep change after child growth
-            let mut c2: Vec<u64> = vec_new::<u64>();
+            let mut c2: Vec<u64> = Vec::<u64>::new();
             c2.push(4u64); c2.push(9u64);
             let r2: LeafBatchDatum = branch_datum_lower(&bsch, &branch_datum(150u64, c2, 0xAAu64));
             if !alg_entry_set(a4, &bsch, 0u64, &r2) { return 42i32; }

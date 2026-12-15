@@ -1,0 +1,10 @@
+exit: 0
+stdout:
+insert: 2050 rows
+insert onto present keys: 3 rows
+delete: 212 rows
+update values: 879 rows
+update keys onto present keys: 159 rows
+update keys onto new keys: 296 rows
+insert from the target: 153 rows
+delete everything: 1994 rows

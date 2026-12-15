@@ -33,7 +33,7 @@ allow='^(mem/bt/node|mem/bt/memstore|mem/bt/blockptr|mem/bt/check|mem/bt/dump)\.
 diag_allow='^(mem/bt/memstore|mem/bt/check|mem/bt/dump)\.logos$'
 re_a='\b(tree_release|tree_release_tracked|node_inc_rc|node_dec_rc|node_set_rc|node_copy_region|node_alloc|node_init|node_set_extent|node_free|node_grow)\('
 re_b='\.get\([^,();]+,[^;]*\)[[:space:]]*as[[:space:]]+\*mut[[:space:]]+u8'
-re_c='\b(check_tree|check_tree_report|tree_dump|tree_dump_string|path_dump|path_dump_string|node_dump)\('
+re_c='\b(check_tree|check_tree_keyed|check_tree_report|tree_dump|tree_dump_string|path_dump|path_dump_string|node_dump)\('
 
 # scan DIR ALLOW_RE PATTERN -> prints "file:line: text" for code (non-comment) hits
 scan() {

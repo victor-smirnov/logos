@@ -62,7 +62,7 @@ impl Copy for TrTokCell {}
 pub struct Lexer<'s> { pub src: &'s str, pub pos: i64, pub line: i64, pub la: Token, pub have_la: bool, pub in_tag: bool, pub memo: HashMap<i64, TrMemoCell>, pub tbuf: Vec<TrTokCell>, pub far: Token, pub base: i64 }
 
 pub fn lexer_new(src: &str) -> Lexer {
-    let mut tb: Vec<TrTokCell> = vec_new::<TrTokCell>();
+    let mut tb: Vec<TrTokCell> = Vec::<TrTokCell>::new();
     let sent: TrTokCell = TrTokCell { tk: 0i32, tstart: 0i64, tlen: 0i64, tline: 0i64, endpos: 0i64 - 1i64, endline: 0i64, intag_after: false };
     let mut i: usize = 0;
     while i <= src.len() { tb.push(sent); i = i + 1; }

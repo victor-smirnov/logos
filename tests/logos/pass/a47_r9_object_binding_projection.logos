@@ -1,0 +1,26 @@
+// ADR 0047 R9: `<dyn Tr<Out = X> as Tr>::Out` is X, the object's own binding, so a
+// forwarding impl's `T: Tr<Out = i64>` bound holds at T = `dyn Tr<Out = i64>` behind
+// every handle (rustc 1.98.1).
+package a47_r9_object_binding_projection;
+use logos.mem.boxed; use logos.std.fmt; use logos.mem.collections.vec;
+use logos.lang.rc; use logos.mem.sync; use logos.lang.mem;
+trait Tr { type Out; fn get(&self) -> Self::Out; }
+struct S { n: i64 }
+impl Tr for S { type Out = i64; fn get(&self) -> i64 { return self.n; } }
+impl<T: Tr<Out = i64> + ?Sized> Tr for Box<T> { type Out = i64; fn get(&self) -> i64 { return (**self).get() + 1000; } }
+impl<'a, T: Tr<Out = i64> + ?Sized> Tr for &'a T { type Out = i64; fn get(&self) -> i64 { return (**self).get() + 2000; } }
+impl<'a, T: Tr<Out = i64> + ?Sized> Tr for &'a mut T { type Out = i64; fn get(&self) -> i64 { return (**self).get() + 3000; } }
+impl<T: Tr<Out = i64> + ?Sized> Tr for Rc<T> { type Out = i64; fn get(&self) -> i64 { return (**self).get() + 4000; } }
+impl<T: Tr<Out = i64> + ?Sized> Tr for Arc<T> { type Out = i64; fn get(&self) -> i64 { return (**self).get() + 5000; } }
+fn g2<T: Tr<Out = i64>>(t: &T) -> i64 { return t.get(); }
+fn main() {
+    let b: Box<dyn Tr<Out = i64>> = Box::new(S { n: 1 });
+    let s = S { n: 2 };
+    let r: &dyn Tr<Out = i64> = &s;
+    let mut s3 = S { n: 3 };
+    let m: &mut (dyn Tr<Out = i64> + Send) = &mut s3;
+    let rc: Rc<dyn Tr<Out = i64>> = Rc::new(S { n: 4 });
+    let ac: Arc<dyn Tr<Out = i64> + Send + Sync> = Arc::new(S { n: 5 });
+    println!("{} {} {} {} {}", g2(&b), g2(&r), g2(&m), g2(&rc), g2(&ac));
+    println!("{} {}", b.get(), r.get());
+}

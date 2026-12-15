@@ -191,6 +191,85 @@ pub fn core_desugar_subsume<'d>(p: &mut CProgram<'d>, h: &'d Writ, err: &mut Str
 
 // ── FACTS (R3.1) ───────────────────────────────────────────────────────────
 
+/// A DML statement's projection (ADR 0020 §4.3), on the entry `lower_dml`
+/// left without one. The target is `entry(key, val)`; `set` names its
+/// columns. A row is named by its key when the target declares the key
+/// unique (`key_unique`, a map), else by the whole pair (a multimap): a
+/// delete's projection is that name, an update's the old name, the new key
+/// and the new value. An insert keeps its own `select`, which must answer
+/// every row; an upsert needs a unique key to replace a value at.
+pub fn core_desugar_dml<'d>(p: &mut CProgram<'d>, h: &'d Writ, key_unique: bool, err: &mut String) -> bool {
+    let mut kind: i32 = 0i32;
+    let mut v: &str = "";
+    let mut cols: Vec<&str> = Vec::<&str>::new();
+    let mut exprs: Vec<WAny> = Vec::<WAny>::new();
+    match &p.dml {
+        Option::Some(d) => {
+            kind = d.kind; v = d.var;
+            let mut j: usize = 0;
+            while j < d.set_cols.len() { cols.push(d.set_cols[j]); exprs.push(d.set_exprs[j]); j = j + 1; }
+        }
+        Option::None => { return true; }
+    }
+    if kind == DML_INSERT() || kind == DML_UPSERT() {
+        let all: bool = match p.entry.env.mode { CMode::All => true, _ => false };
+        if !all {
+            err.push_str(if kind == DML_INSERT() { "deem: `insert into`" } else { "deem: `upsert into`" });
+            err.push_str(" reads every row of its query: `select first` and `find` answer one");
+        }
+        if all && kind == DML_UPSERT() && !key_unique {
+            err.push_str("deem: `upsert into` replaces the value at a key, and the target holds many values per key — insert the pair, or update the rows");
+            return false;
+        }
+        return all;
+    }
+    if kind == DML_DELETE() {
+        if key_unique {
+            p.entry.clause.head = gp_field(h, v, "key").any();
+        } else {
+            let mut da: SExprArr = h.make::<SExprArr>();
+            da.set_arg(0i64, gp_field(h, v, "key").any());
+            da.set_arg(1i64, gp_field(h, v, "val").any());
+            da.count = 2i32;
+            let dt: STuple = h.make::<STuple>();
+            dt.items = WRef::<SExprArr>::from_any(da.as_ref());
+            p.entry.clause.head = WRef::<SExpr>::from_any(dt.as_ref()).any();
+        }
+        return true;
+    }
+    let mut nk: WAny = gp_field(h, v, "key").any();
+    let mut nv: WAny = gp_field(h, v, "val").any();
+    let mut seen_k: bool = false;
+    let mut seen_v: bool = false;
+    let mut i: usize = 0;
+    while i < cols.len() {
+        let c: &str = cols[i];
+        let ek: bool = str_eq(c, "key");
+        if !ek && !str_eq(c, "val") {
+            err.push_str("deem: `update` sets the target's columns, `key` and `val`; `");
+            err.push_str(c); err.push_str("` is not one");
+            return false;
+        }
+        if (ek && seen_k) || (!ek && seen_v) {
+            err.push_str("deem: `update` sets `"); err.push_str(c); err.push_str("` twice");
+            return false;
+        }
+        if ek { nk = exprs[i]; seen_k = true; } else { nv = exprs[i]; seen_v = true; }
+        i = i + 1;
+    }
+    let mut arr: SExprArr = h.make::<SExprArr>();
+    let mut a: i64 = 0i64;
+    arr.set_arg(a, gp_field(h, v, "key").any()); a = a + 1i64;
+    if !key_unique { arr.set_arg(a, gp_field(h, v, "val").any()); a = a + 1i64; }
+    arr.set_arg(a, nk); a = a + 1i64;
+    arr.set_arg(a, nv); a = a + 1i64;
+    arr.count = a as i32;
+    let t: STuple = h.make::<STuple>();
+    t.items = WRef::<SExprArr>::from_any(arr.as_ref());
+    p.entry.clause.head = WRef::<SExpr>::from_any(t.as_ref()).any();
+    return true;
+}
+
 /// A FROM-less `select` reads the one-row relation `__unit`, bound to `__u`:
 /// every `Unit` atom becomes a read of the source parameter `__unit`, in rel
 /// rules and the entry alike. True iff any was found — the handler then

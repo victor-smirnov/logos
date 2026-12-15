@@ -1,0 +1,8 @@
+// `()` implements Debug but not Display (rustc 1.98.1: E0277 "`()` doesn't implement `std::fmt::Display`").
+package unit_display_fail;
+use logos.std.fmt;
+fn main() -> i32 {
+    println!("{:?}", ());
+    println!("{}", ());
+    return 0i32;
+}

@@ -150,7 +150,7 @@ struct Model {
 }
 
 fn model_new(cols: u32, rows: u64) -> Model {
-    let mut d: Vec<u64> = vec_new::<u64>();
+    let mut d: Vec<u64> = Vec::<u64>::new();
     let total: i64 = (cols as i64) * (rows as i64);
     let mut i: i64 = 0i64;
     while i < total {
@@ -843,7 +843,7 @@ fn check_case_body(b: &PdtBuf, m: &Model, ordering: u32) -> i32 {
     let mut c4: u32 = 0u32;
     while c4 < cols {
         let total: u64 = b.sum_all(c4);
-        let mut probes: Vec<u64> = vec_new::<u64>();
+        let mut probes: Vec<u64> = Vec::<u64>::new();
         probes.push(0u64);
         probes.push(1u64);
         if ordering == PDT_ORD_SUM {
@@ -1463,7 +1463,7 @@ fn check_three_way_body(bi: &PdtBuf, bs2: &PdtBuf, m: &Model, dense: bool) -> i3
     let mut c3: u32 = 0u32;
     while c3 < cols {
         let total: u64 = model_prefix(m, c3, rows);
-        let mut probes: Vec<u64> = vec_new::<u64>();
+        let mut probes: Vec<u64> = Vec::<u64>::new();
         probes.push(0u64);
         probes.push(1u64);
         probes.push(total);
@@ -1571,7 +1571,7 @@ fn push_if(out: &mut Vec<u64>, v: u64, top: u64) {
 /// range [0, rows) over the forward form's [0, rows].
 fn starts_for(rows: u64, dense: bool, inclusive_end: bool) -> Vec<u64> {
     let top: u64 = if inclusive_end { rows } else { rows + 1u64 };
-    let mut out: Vec<u64> = vec_new::<u64>();
+    let mut out: Vec<u64> = Vec::<u64>::new();
     if top == 0u64 {
         return out;
     }
@@ -1612,7 +1612,7 @@ fn starts_for(rows: u64, dense: bool, inclusive_end: bool) -> Vec<u64> {
 fn probes_for(m: &Model, c: u32, dense: bool) -> Vec<u64> {
     let rows: u64 = m.rows;
     let total: u64 = model_prefix(m, c, rows);
-    let mut probes: Vec<u64> = vec_new::<u64>();
+    let mut probes: Vec<u64> = Vec::<u64>::new();
     probes.push(0u64);
     probes.push(1u64);
     probes.push(total);
@@ -1620,7 +1620,7 @@ fn probes_for(m: &Model, c: u32, dense: bool) -> Vec<u64> {
     if total > 0u64 {
         probes.push(total - 1u64);
     }
-    let mut cuts: Vec<u64> = vec_new::<u64>();
+    let mut cuts: Vec<u64> = Vec::<u64>::new();
     if dense {
         let mut k: u64 = 0u64;
         while k <= rows {
@@ -2597,7 +2597,7 @@ fn check_mut_fixture_case(s: &str, pos: &mut usize) -> i32 {
             let a: u64 = next_tok(s, pos);
             let bb: u64 = next_tok(s, pos);
             let nin: i64 = next_tok(s, pos) as i64;
-            let mut inputs: Vec<u64> = vec_new::<u64>();
+            let mut inputs: Vec<u64> = Vec::<u64>::new();
             let mut k: i64 = 0i64;
             while k < nin {
                 inputs.push(next_tok(s, pos));
@@ -2847,7 +2847,7 @@ fn check_fixtures() -> i32 {
 // comparison against an actual rebuild would separate them.
 
 fn rand_vals(cols: u32, count: u64, seed: &mut u64) -> Vec<u64> {
-    let mut v: Vec<u64> = vec_new::<u64>();
+    let mut v: Vec<u64> = Vec::<u64>::new();
     let n: i64 = (count as i64) * (cols as i64);
     let mut i: i64 = 0i64;
     while i < n {
@@ -3178,7 +3178,7 @@ fn check_mut_ops_max(cols: u32, rows: u64, seed: &mut u64) -> i32 {
             let at: u64 = ats[ai];
             if rows > 0u64 {
                 let src: u64 = if at < rows { at } else { rows - 1u64 };
-                let mut vals: Vec<u64> = vec_new::<u64>();
+                let mut vals: Vec<u64> = Vec::<u64>::new();
                 let mut c: u32 = 0u32;
                 while c < cols {
                     vals.push(model_get(&m0, c, src));
@@ -4013,9 +4013,9 @@ fn vm_new(cols: u32, vle: u32, fse: bool) -> VModel {
         vle: vle,
         fse: fse,
         rows: 0u64,
-        cells: vec_new::<u64>(),
-        lens: vec_new::<u64>(),
-        bytes: vec_new::<u8>(),
+        cells: Vec::<u64>::new(),
+        lens: Vec::<u64>::new(),
+        bytes: Vec::<u8>::new(),
     };
 }
 
@@ -4419,7 +4419,7 @@ fn assert_vle_mutation(b: &PdtBuf, m: &VModel, shape: u32, prepared: u32, base: 
 /// Bytes enough for `m`'s rows plus `slack` rows of headroom, priced through
 /// the module's own function so the gate never invents a size of its own.
 fn vle_block_for(d: &PdtDescr, m: &VModel, slack: u64, extra: u64) -> u32 {
-    let mut pay: Vec<u64> = vec_new::<u64>();
+    let mut pay: Vec<u64> = Vec::<u64>::new();
     let n: usize = d.payload_len();
     let mut i: usize = 0;
     while i < n {
@@ -4494,7 +4494,7 @@ fn check_vle_geometry() -> i32 {
                 return 1202i32;
             }
             // payload_slot is COLUMN-major and a bijection onto [0, payload_len).
-            let mut seen: Vec<u64> = vec_new::<u64>();
+            let mut seen: Vec<u64> = Vec::<u64>::new();
             let mut z: usize = 0;
             while z < d.payload_len() {
                 seen.push(0u64);
@@ -4531,7 +4531,7 @@ fn check_vle_geometry() -> i32 {
             // differ; the slot map is the thing actually being claimed, so it
             // is asserted directly: every (column, dim, sub) triple lands on a
             // DISTINCT allocator slot, and they exactly fill the data region.
-            let mut slots: Vec<u64> = vec_new::<u64>();
+            let mut slots: Vec<u64> = Vec::<u64>::new();
             let total: u32 = d.slots();
             let mut zz: u32 = 0u32;
             while zz < total {
@@ -5220,7 +5220,7 @@ fn check_vle_policy(cols: u32, shape: u32, seed: &mut u64) -> i32 {
             }
         };
         // Reserve generous payload headroom explicitly, then grow into it.
-        let mut want: Vec<u64> = vec_new::<u64>();
+        let mut want: Vec<u64> = Vec::<u64>::new();
         let mut z: usize = 0;
         while z < d.payload_len() {
             want.push(0u64);
@@ -5616,7 +5616,7 @@ fn check_vle_sequences(cols: u32, shape: u32, policy: u32, steps: i64, seed: &mu
 
 /// A flat payload-geometry vector with the same byte budget in every entry.
 fn vle_pay_flat(d: &PdtDescr, bytes: u64) -> Vec<u64> {
-    let mut v: Vec<u64> = vec_new::<u64>();
+    let mut v: Vec<u64> = Vec::<u64>::new();
     let n: usize = d.payload_len();
     let mut i: usize = 0;
     while i < n {
@@ -6202,7 +6202,7 @@ fn p6_code(law: u32, cols: u32) -> i32 {
 }
 
 fn p6_zero_payload(d: &PdtDescr) -> Vec<u64> {
-    let mut v: Vec<u64> = vec_new::<u64>();
+    let mut v: Vec<u64> = Vec::<u64>::new();
     let n: usize = d.payload_len();
     let mut i: usize = 0;
     while i < n {
@@ -6287,7 +6287,7 @@ fn check_fill_and_holder(cols: u32, shape: u32, rows: u64, maxlen: u64,
             // MAXIMALITY: one more row must NOT fit. The delta is derived
             // from the MODEL, not the module — the gate stays independent.
             if consumed + k < rows {
-                let mut add1: Vec<u64> = vec_new::<u64>();
+                let mut add1: Vec<u64> = Vec::<u64>::new();
                 let nxt: u64 = consumed + k;
                 let mut ac: u32 = 0u32;
                 while ac < vm.cols {

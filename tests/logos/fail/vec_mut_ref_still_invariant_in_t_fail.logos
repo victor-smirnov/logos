@@ -1,0 +1,10 @@
+// `&mut Vec<T>` stays invariant in T with Vec covariant: widening the element
+// region through it is refused (rustc 1.98.1 --edition 2024: "lifetime may not
+// live long enough"). Twin: pass/vec_box_btree_covariant_in_t_admits.
+package vec_mut_ref_still_invariant_in_t_fail;
+fn widen<'a>(v: &'a mut Vec<&'static i64>) -> &'a mut Vec<&'a i64> { return v; }
+fn main() -> i32 {
+    let mut v: Vec<&'static i64> = Vec::new();
+    let w: &mut Vec<&i64> = widen(&mut v);
+    return w.len() as i32;
+}

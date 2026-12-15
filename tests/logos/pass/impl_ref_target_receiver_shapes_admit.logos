@@ -1,0 +1,21 @@
+// `impl<'s> Tr for &'s str` / `&'s [i64]` with the receiver spelled through Self's written reference: `&&'s str`,
+// `&&'s [i64]`, `&mut &'s str` (a store through it reseats the caller's `&str`), called directly and through a
+// generic `T: Own` with T := `&str` / `&[i64]`. rustc 1.98.1 --edition 2024: compiles; a=4 b=4 c=12 d=12 e=21.
+package impl_ref_target_receiver_shapes_admit;
+use logos.std.fmt;
+trait Own { fn own(self: &Self) -> i64; }
+impl<'s> Own for &'s str { fn own(self: &&'s str) -> i64 { return self.len() as i64; } }
+impl<'s> Own for &'s [i64] { fn own(self: &&'s [i64]) -> i64 { return self[0] + self.len() as i64; } }
+trait M { fn m(self: &mut Self) -> i64; }
+impl<'s> M for &'s str { fn m(self: &mut &'s str) -> i64 { *self = "xy"; return 1i64; } }
+fn call_own<T: Own>(t: &T) -> i64 { return t.own(); }
+fn main() -> i32 {
+    let s: &str = "abcd";
+    let v: Vec<i64> = vec![10i64, 20i64];
+    let sl: &[i64] = v.as_slice();
+    println!("{} {} {} {}", s.own(), call_own(&s), sl.own(), call_own(&sl));
+    let mut t: &str = "abcd";
+    let r = t.m();
+    println!("{}", t.len() as i64 * 10 + r);
+    return 0i32;
+}

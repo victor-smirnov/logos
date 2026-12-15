@@ -247,7 +247,7 @@ fn wg_walk<'d>(v: WAny, out: &mut Vec<WritEdgeRow<'d>>, seen: &mut Vec<u64>) {
 /// the row vocabulary and the graph discipline). Row `str` cells are views
 /// into the document — keep `root` alive while the rows live.
 pub fn writ_graph_edges(root: &Writ) -> Vec<WritEdgeRow> {
-    let mut out: Vec<WritEdgeRow> = vec_new::<WritEdgeRow>();
+    let mut out: Vec<WritEdgeRow> = Vec::<WritEdgeRow>::new();
     let rv: WAny = root.root();
     // The VIRTUAL ROOT EDGE (parent = 0 → the root node): makes the root
     // itself queryable (it has no real incoming edge) and gives graph paths
@@ -274,7 +274,7 @@ pub fn writ_graph_edges(root: &Writ) -> Vec<WritEdgeRow> {
     out.push((WG_ROOT_PARENT, WG_ROOT_KEY, WG_ROOT_IDX,
               wg_node_id(WG_ROOT_PARENT, rv, WG_ROOT_ORD), wg_kind(rv),
               rv.type_code() as i64, wg_vi(rv), rv.as_wstr()));
-    let mut seen: Vec<u64> = vec_new::<u64>();
+    let mut seen: Vec<u64> = Vec::<u64>::new();
     seen.push(rv.raw() as u64);
     wg_walk(rv, &mut out, &mut seen);
     return out;
@@ -401,9 +401,9 @@ impl<'a> WritWalk<'a> {
     pub fn new(root: &'a Writ) -> WritWalk<'a> {
         return WritWalk {
             doc: root,
-            stack: vec_new::<WgFrame>(),
-            seen: vec_new::<u64>(),
-            buf: vec_new::<WritEdgeRowIn<'a>>(),
+            stack: Vec::<WgFrame>::new(),
+            seen: Vec::<u64>::new(),
+            buf: Vec::<WritEdgeRowIn<'a>>::new(),
             armed: false,
         };
     }

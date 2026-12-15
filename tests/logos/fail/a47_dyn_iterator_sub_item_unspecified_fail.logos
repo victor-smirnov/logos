@@ -1,0 +1,9 @@
+// ADR 0047 D6: `dyn Sub` over `trait Sub: Iterator` must bind `Item` (rustc 1.98.1: E0191).
+// Logos admitted it.
+package a47_dyn_iterator_sub_item_unspecified_fail;
+use logos.mem.boxed;
+struct C { i: i64 }
+impl Iterator for C { type Item = i64; fn next(&mut self) -> Option<i64> { return None; } }
+trait Sub: Iterator { fn k(&self) -> i64 { return 10; } }
+impl Sub for C { }
+fn main() { let b: Box<dyn Sub> = Box::new(C { i: 0 }); let _k = b.k(); }

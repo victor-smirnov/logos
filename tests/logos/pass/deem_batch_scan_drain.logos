@@ -107,9 +107,9 @@ pub deem tail_desc(m: &<typeof(Bed) as CtrFamily>::Handle, lo: u64) {
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut c = create_ctr::<typeof(Bed)>(&snap, 1u64);
+    let mut c = create_ctr::<typeof(Bed)>(&snap, 1u64).unwrap();
     let mut i: u64 = 0u64;
-    while i < N { c.insert(i * 3u64, i * 10u64); i = i + 1u64; }
+    while i < N { c.insert(i * 3u64, i * 10u64).unwrap(); i = i + 1u64; }
 
     // ── ORACLE: the container's own per-row cursor. Shares no code with the
     // query plane — it is the same surface `ctr_family_leaf_batches` measures

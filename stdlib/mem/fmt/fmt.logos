@@ -24,6 +24,7 @@ use logos.mem.string;
 use logos.mem.collections.vec;
 use logos.mem.boxed;
 use logos.lang.rc;
+use logos.mem.sync;
 use logos.lang.cell;
 use logos.lang.ops;
 use logos.lang.num.error;
@@ -772,12 +773,7 @@ impl Debug for f32 {
 }
 
 // ── unit `()` ────────────────────────────────────────────────────────
-// Rust renders both Display and Debug as "()".
-impl Display for () {
-    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
-        return f.pad("()", "");
-    }
-}
+// Debug only, as Rust: `()` has no Display (`{}` of a unit is E0277).
 impl Debug for () {
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
         return f.pad("()", "");
@@ -858,7 +854,7 @@ impl<T: Debug> Debug for [T] {
     }
 }
 
-// Smart pointers format as their pointee (Rust: `impl<T: ?Sized + Display> Display for Box<T>` / `Rc<T>`).
+// Smart pointers format as their pointee (Rust: `impl<T: ?Sized + Display> Display for Box<T>` / `Rc<T>` / `Arc<T>`).
 impl<T: Debug + ?Sized> Debug for Box<T> {
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return (**self).fmt(f); }
 }
@@ -869,6 +865,12 @@ impl<T: Debug + ?Sized> Debug for Rc<T> {
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return (**self).fmt(f); }
 }
 impl<T: Display + ?Sized> Display for Rc<T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return (**self).fmt(f); }
+}
+impl<T: Debug + ?Sized> Debug for Arc<T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return (**self).fmt(f); }
+}
+impl<T: Display + ?Sized> Display for Arc<T> {
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return (**self).fmt(f); }
 }
 

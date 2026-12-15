@@ -89,6 +89,9 @@ public:
         return it == entries_.end() ? kNone : it->second;
     }
     size_t size() const noexcept { return entries_.size(); }
+    // ADR 0045 R4b: the snapshot codec writes and restores the entries as they are.
+    const std::unordered_map<uint64_t, DefEntry>& entries() const noexcept { return entries_; }
+    void restore(uint64_t id, DefEntry e) { entries_.emplace(id, std::move(e)); }
 
     // `package::name`, or `name` for the root: the spelling a diagnostic and
     // the L-IR's identity fields use.

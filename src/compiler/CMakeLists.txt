@@ -110,6 +110,7 @@ add_executable(logosc
     sema_render.cpp
     sema_stmt.cpp
     sema_decl.cpp
+    sema_persist.cpp
     ctfe.cpp
     rule_ir.cpp
     ${LOGOS_PARSER_CPP}

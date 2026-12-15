@@ -39,7 +39,7 @@ fn entry_batch(kpos: u64, vpos: u64, spos: u64, key: u64, vlen: i64) -> Eb {
     ck.cells.push(key);
     d.cols.push(ck);
     let mut cv: DatumCol = datum_col_new();
-    let mut vb: Vec<u8> = vec_new::<u8>();
+    let mut vb: Vec<u8> = Vec::<u8>::new();
     let mut i: i64 = 0i64;
     while i < vlen {
         vb.push((0x40i64 + i) as u8);
@@ -117,7 +117,7 @@ fn run_all() -> i32 {
         {
             let mut dv: LeafBatchDatum = leaf_batch_datum_new();
             let mut cv: DatumCol = datum_col_new();
-            let mut nb: Vec<u8> = vec_new::<u8>();
+            let mut nb: Vec<u8> = Vec::<u8>::new();
             let mut i2: i64 = 0i64;
             while i2 < 9i64 {
                 nb.push(0x70u8);

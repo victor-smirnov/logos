@@ -109,7 +109,7 @@ pub fn build_external(dep: &ExternalDep, profile: &str, logosc: &String,
             // version already wins. Either way: skip without recursing or
             // building. Symbols of this project are already covered by the
             // existing winner.
-            return Result::Ok(vec_new::<ExternalLib>());
+            return Result::Ok(Vec::<ExternalLib>::new());
         }
         if verdict == 0 as i32 - 1 as i32 {
             print_str(2, "lforge: project '");
@@ -140,7 +140,7 @@ pub fn build_external(dep: &ExternalDep, profile: &str, logosc: &String,
         let s: &String = (*visited).borrow(vi);
         let sv: &str = s.as_str();
         if str_eq_local(sv, abs_view) {
-            return Result::Ok(vec_new::<ExternalLib>());
+            return Result::Ok(Vec::<ExternalLib>::new());
         }
         vi = vi + 1;
     }
@@ -172,7 +172,7 @@ pub fn build_external(dep: &ExternalDep, profile: &str, logosc: &String,
     // Recurse into the external's own project-level deps before building.
     // We're currently chdir'd in the external; child resolutions chdir
     // further and restore back to here.
-    let mut out: Vec<ExternalLib> = vec_new::<ExternalLib>();
+    let mut out: Vec<ExternalLib> = Vec::<ExternalLib>::new();
     if m.deps.length() > 0 {
         match build_all_externals(&m.deps, profile, logosc, lock_in, lock_out, visited, winners, replaces) {
             Result::Err(rc) => {
@@ -202,7 +202,7 @@ pub fn build_external(dep: &ExternalDep, profile: &str, logosc: &String,
     // the build path unconditionally.
     let cache_eligible: bool = resolved_sha.len() > 0;
     let lc_mtime: i64 = logosc_mtime(logosc);
-    let mut sub_dep_keys: Vec<String> = vec_new::<String>();
+    let mut sub_dep_keys: Vec<String> = Vec::<String>::new();
     if cache_eligible {
         let on: usize = out.length();
         let mut oi: usize = 0;
@@ -338,7 +338,7 @@ pub fn build_all_externals(deps: &Vec<ExternalDep>, profile: &str, logosc: &Stri
                                   lock_out: &mut Vec<LockEntry>,
                                   visited:  &mut Vec<String>,
                                   winners:  &mut Vec<GitWinner>,
-                                  replaces: &Vec<ReplaceEntry>) -> Result<Vec<ExternalLib>, i32> { unsafe {    let mut all: Vec<ExternalLib> = vec_new::<ExternalLib>();
+                                  replaces: &Vec<ReplaceEntry>) -> Result<Vec<ExternalLib>, i32> { unsafe {    let mut all: Vec<ExternalLib> = Vec::<ExternalLib>::new();
     let n: usize = deps.length();
     let mut i: usize = 0;
     while i < n {

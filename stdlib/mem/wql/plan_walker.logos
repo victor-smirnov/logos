@@ -365,7 +365,7 @@ fn resolve_source<'a>(prm: &'a MacroParams, src: &'a str, cur_rel: i64, deps: &m
 // clause may read is `check::core_scope_ok`'s (ADR 0031 R2).
 fn check_steps<'d>(cl: &CClause<'d>, base_var: &str, base_ty: &str, prm: &MacroParams,
                cur_rel: i64, deps: &mut RelDeps,
-               relvars: &mut Vec<&str>, nrelv: &mut usize,
+               relvars: &mut Vec<&'d str>, nrelv: &mut usize,
                cv: &mut ClauseVars<'d>) -> bool {
     let bs: &[CLit] = cl.body.as_slice();
     let mut vars: Vec<&str> = Vec::<&str>::new();

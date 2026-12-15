@@ -58,7 +58,7 @@ pub deem q_max(ss: &[S]) { from ss s group by s.g aggregate a = max(s.x) select 
 // is representable exactly, so `==` on f64 is the right comparison here.
 // g3's two values BOTH truncate to 0 — that is what makes it the identity probe.
 fn rows() -> Vec<S> {
-    let mut v: Vec<S> = vec_new::<S>();
+    let mut v: Vec<S> = Vec::<S>::new();
     v.push(S { g: 0i64, x: 0.5f64  });
     v.push(S { g: 0i64, x: 1.5f64  });
     v.push(S { g: 1i64, x: 2.25f64 });

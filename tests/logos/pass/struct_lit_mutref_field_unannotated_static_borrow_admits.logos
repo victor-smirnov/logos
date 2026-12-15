@@ -1,0 +1,12 @@
+// Was squeue row struct_lit_mutref_field_unannotated_static_borrow_refused (tier 3, closed).
+// `let mut s: &i64 = &G;` (G a `static`, NO region written on `s`) leaves `s`'s region an inference variable, as
+// rustc does, so `HM { m: &mut s }` with `struct HM<'a> { m: &'a mut &'a i64 }` picks the local borrow's region.
+// rustc 1.98.1 --edition 2024: compiles, exit 7. Twin: fail/let_elided_region_from_static_init_outlived_fail.
+package struct_lit_mutref_field_unannotated_static_borrow_admits;
+static G: i64 = 7i64;
+struct HM<'a> { m: &'a mut &'a i64 }
+fn main() -> i32 {
+    let mut s: &i64 = &G;
+    let hm: HM = HM { m: &mut s };
+    return **hm.m as i32;
+}

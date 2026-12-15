@@ -58,7 +58,7 @@ fn main() -> i64 {
     // IndexMut on a plain variable takes &mut of the real slot, so the write
     // through index persists in the variable.
     {
-        let mut pv: Vec<i64> = vec_new::<i64>();
+        let mut pv: Vec<i64> = Vec::<i64>::new();
         pv.push(10i64);
         pv.push(20i64);
         pv[0i64] = 77i64;                                       // IndexMut via real slot
@@ -78,7 +78,7 @@ fn main() -> i64 {
     // A struct at index position w/o its own Index impl is deref'd to an
     // indexable type (array) and indexed.
     {
-        let mut inner: Vec<i64> = vec_new::<i64>();
+        let mut inner: Vec<i64> = Vec::<i64>::new();
         inner.push(11i64);
         inner.push(22i64);
         inner.push(33i64);
@@ -89,7 +89,7 @@ fn main() -> i64 {
     // @rule expr.index.generic-index-via-method
     // Vec<T> has a generic Index impl; v[i] lowers to *v.index(i) yielding T.
     {
-        let mut gv: Vec<i64> = vec_new::<i64>();
+        let mut gv: Vec<i64> = Vec::<i64>::new();
         gv.push(9i64);
         gv.push(8i64);
         if gv[1] != 8i64 { return 8; }                      // element type i64

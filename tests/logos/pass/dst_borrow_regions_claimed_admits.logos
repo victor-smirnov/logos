@@ -1,0 +1,14 @@
+// A borrowed DST (`&Foo`, Foo with an unsized tail) is a reference whose region
+// is a universal of the signature like `&T`'s: written ones are honoured and an
+// elided one follows elision. Legal in rustc 1.98.1 --edition 2024 (exit 5).
+// Twin: bc_slitfat_dst_field_fail (the elided region stored as `'a`).
+package dst_borrow_regions_claimed_admits;
+struct Foo { a: i64, tail: [u8] }
+struct Holder<'a> { r: &'a Foo, k: i64 }
+fn mk<'a>(f: &'a Foo, x: &i64) -> Holder<'a> { return Holder { r: f, k: *x }; }
+fn first(f: &Foo) -> &Foo { return f; }
+fn pick<'a>(f: &'a Foo, g: &Foo) -> &'a Foo { return f; }
+impl Foo {
+    fn me(&self) -> &Foo { return self; }
+}
+fn main() -> i32 { return 5i32; }

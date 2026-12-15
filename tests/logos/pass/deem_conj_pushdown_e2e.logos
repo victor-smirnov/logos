@@ -24,21 +24,21 @@ struct Ledger { pub rows: Vec<(i64, i64, bool)>, pub n_rows: Cell<i64>, pub n_at
 
 pub fn ledger_rows(l: &Ledger) -> Vec<(i64, i64, bool)> {
     l.n_rows.set(l.n_rows.get() + 1i64);
-    let mut out: Vec<(i64, i64, bool)> = vec_new::<(i64, i64, bool)>();
+    let mut out: Vec<(i64, i64, bool)> = Vec::<(i64, i64, bool)>::new();
     let mut i: usize = 0;
     while i < l.rows.len() { out.push(l.rows.get(i)); i = i + 1; }
     return out;
 }
 pub fn ledger_at(l: &Ledger, k: i64) -> Vec<(i64, i64, bool)> {
     l.n_at.set(l.n_at.get() + 1i64);
-    let mut out: Vec<(i64, i64, bool)> = vec_new::<(i64, i64, bool)>();
+    let mut out: Vec<(i64, i64, bool)> = Vec::<(i64, i64, bool)>::new();
     let mut i: usize = 0;
     while i < l.rows.len() { if l.rows.get(i).0 == k { out.push(l.rows.get(i)); } i = i + 1; }
     return out;
 }
 pub fn ledger_from(l: &Ledger, lo: i64) -> Vec<(i64, i64, bool)> {
     l.n_from.set(l.n_from.get() + 1i64);
-    let mut out: Vec<(i64, i64, bool)> = vec_new::<(i64, i64, bool)>();
+    let mut out: Vec<(i64, i64, bool)> = Vec::<(i64, i64, bool)>::new();
     let mut i: usize = 0;
     while i < l.rows.len() { if l.rows.get(i).0 >= lo { out.push(l.rows.get(i)); } i = i + 1; }
     return out;
@@ -65,7 +65,7 @@ fn calls(l: &Ledger, at: i64, from: i64) -> bool {
 }
 
 fn main() -> i32 {
-    let mut rows: Vec<(i64, i64, bool)> = vec_new::<(i64, i64, bool)>();
+    let mut rows: Vec<(i64, i64, bool)> = Vec::<(i64, i64, bool)>::new();
     rows.push((1i64, 5i64, true)); rows.push((2i64, 7i64, false));
     rows.push((3i64, 4i64, true)); rows.push((4i64, 9i64, true)); rows.push((5i64, 6i64, true));
     let l: Ledger = Ledger { rows: rows, n_rows: Cell::<i64>::new(0i64), n_at: Cell::<i64>::new(0i64), n_from: Cell::<i64>::new(0i64) };

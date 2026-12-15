@@ -1,0 +1,13 @@
+// ADR 0048 OQ16: a container keyed by a float is refused at the declaration.
+// The key orders the tree and a float has no total order (as in Rust, f64 is
+// not Ord). Before, a bounded map of f64 keys failed later, in delta_since
+// (Hash/Eq on the key).
+package test;
+
+use logos.lcm.canon.container_item;
+
+container Prices { kind ordered_map; entry { key: f64, val: u64 } measure max(key); }
+
+fn main() -> i32 {
+    return 0i32;
+}

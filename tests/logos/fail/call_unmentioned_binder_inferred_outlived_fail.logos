@@ -1,0 +1,16 @@
+// The inferred callee region (`cl_new<'a>() -> Cl<'a>`) still meets every use:
+// a borrow of a block-scoped String stored through `&mut Cl` dies before the
+// later read. rustc 1.98.1 --edition 2024: E0597. Twin:
+// pass/call_unmentioned_binder_stays_inferred_admits.
+package call_unmentioned_binder_inferred_outlived_fail;
+struct Cl<'d> { last: Option<&'d str>, n: usize }
+fn cl_new<'a>() -> Cl<'a> { return Cl { last: None, n: 0 }; }
+fn cl_put<'d>(cl: &mut Cl<'d>, s: &'d str) { cl.last = Some(s); }
+fn main() -> i32 {
+    let mut cl: Cl = cl_new();
+    {
+        let t: String = String::from("x");
+        cl_put(&mut cl, t.as_str());
+    }
+    match cl.last { Some(s) => { return s.len() as i32; } None => { return 0i32; } }
+}

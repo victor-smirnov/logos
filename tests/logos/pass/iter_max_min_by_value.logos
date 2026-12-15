@@ -1,0 +1,12 @@
+// `Iterator::max` / `Iterator::min` are the trait's provided methods: `"abzc".chars().max()` is `Some('z')`, and
+// `Iterator::min(it)` is the same method by path. rustc 1.98.1 --edition 2024: exit 25. Was squeue row
+// iter_max_min_shadowed_by_ord_refused.
+package iter_max_min_by_value;
+fn main() -> i32 {
+    let m = "abzc".chars().max();
+    let a: i32 = match m { Some(c) => c as i32, None => 0 };
+    let it = "abzc".chars();
+    let n = Iterator::min(it);
+    let b: i32 = match n { Some(c) => c as i32, None => 0 };
+    return a - b;
+}

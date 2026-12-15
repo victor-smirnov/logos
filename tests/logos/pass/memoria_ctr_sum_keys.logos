@@ -23,6 +23,7 @@ use logos.lang.result;
 use logos.lang.option;
 use logos.std.io;
 use logos.std.fmt;
+use logos.mem.bt.check;               // CheckMode — the family check (ADR 0042 E6)
 
 container Pos { kind ordered_map; entry { key: u64, val: str } value unbounded; measure sum(key); }
 container Pos32 { kind ordered_map; entry { key: u32, val: str } value unbounded; measure sum(key); }
@@ -49,7 +50,7 @@ fn vlen(id: u64) -> u64 {
     return 1u64 + (id * 7919u64) % 6000u64;
 }
 fn val(id: u64) -> Vec<u8> {
-    let mut v: Vec<u8> = vec_new::<u8>();
+    let mut v: Vec<u8> = Vec::<u8>::new();
     let mut i: u64 = 0u64;
     while i < vlen(id) { v.push(vb(id, i)); i = i + 1u64; }
     return v;
@@ -68,8 +69,8 @@ struct Model {
 }
 
 fn model_put(md: &mut Model, k: u64, id: u64) {
-    let mut nk: Vec<u64> = vec_new::<u64>();
-    let mut ni: Vec<u64> = vec_new::<u64>();
+    let mut nk: Vec<u64> = Vec::<u64>::new();
+    let mut ni: Vec<u64> = Vec::<u64>::new();
     let mut done: bool = false;
     let mut i: usize = 0;
     while i < md.keys.len() {
@@ -83,8 +84,8 @@ fn model_put(md: &mut Model, k: u64, id: u64) {
 }
 
 fn model_drop(md: &mut Model, k: u64) {
-    let mut nk: Vec<u64> = vec_new::<u64>();
-    let mut ni: Vec<u64> = vec_new::<u64>();
+    let mut nk: Vec<u64> = Vec::<u64>::new();
+    let mut ni: Vec<u64> = Vec::<u64>::new();
     let mut i: usize = 0;
     while i < md.keys.len() {
         if md.keys.get(i) != k { nk.push(md.keys.get(i)); ni.push(md.ids.get(i)); }
@@ -104,7 +105,7 @@ fn model_shift(md: &mut Model, from: u64, by: u64, down: bool) {
 }
 
 fn check(m: &<typeof(Pos) as CtrFamily>::Handle, md: &Model) -> i32 {
-    if !m.check() { return 1i32; }
+    if !m.check(CheckMode::Full).is_clean() { return 1i32; }
     let n: usize = md.keys.len();
     if m.len() != n as u64 { return 2i32; }
     let ks = p_keys(m).unwrap();
@@ -113,7 +114,7 @@ fn check(m: &<typeof(Pos) as CtrFamily>::Handle, md: &Model) -> i32 {
     while i < n {
         let k: u64 = md.keys.get(i);
         if ks.get(i) != k || m.key_at(i as u64) != k { return 4i32; }
-        let mut out: Vec<u8> = vec_new::<u8>();
+        let mut out: Vec<u8> = Vec::<u8>::new();
         if !m.get(k, &mut out) || !val_ok(&out, md.ids.get(i)) { return 5i32; }
         if !m.contains_key(k) { return 6i32; }
         if (i + 1 == n || md.keys.get(i + 1) != k + 1u64) && m.contains_key(k + 1u64) { return 7i32; }
@@ -137,14 +138,14 @@ fn check(m: &<typeof(Pos) as CtrFamily>::Handle, md: &Model) -> i32 {
 fn run_all() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut m = create_ctr::<typeof(Pos)>(&snap, 1u64);
-    let mut md: Model = Model { keys: vec_new::<u64>(), ids: vec_new::<u64>() };
+    let mut m = create_ctr::<typeof(Pos)>(&snap, 1u64).unwrap();
+    let mut md: Model = Model { keys: Vec::<u64>::new(), ids: Vec::<u64>::new() };
 
     // keys 0, 1000, …, 79000, inserted in a scrambled order
     let mut j: u64 = 0u64;
     while j < 80u64 {
         let id: u64 = (j * 37u64) % 80u64;
-        m.insert(id * 1000u64, val(id).as_slice());
+        m.insert(id * 1000u64, val(id).as_slice()).unwrap();
         model_put(&mut md, id * 1000u64, id);
         j = j + 1u64;
     }
@@ -153,14 +154,14 @@ fn run_all() -> i32 {
     let level: u32 = m.level();
 
     // up from 40000 by 7; then 40007 on down by 1000, to 39007 above 39000
-    if !m.shift(40000u64, 7u64, false) { return 20i32; }
+    if !m.shift(40000u64, 7u64, false).unwrap() { return 20i32; }
     model_shift(&mut md, 40000u64, 7u64, false);
-    if !m.shift(40007u64, 1000u64, true) { return 21i32; }
+    if !m.shift(40007u64, 1000u64, true).unwrap() { return 21i32; }
     model_shift(&mut md, 40007u64, 1000u64, true);
     rc = check(&m, &md);
     if rc != 0i32 { return 200i32 + rc; }
     // refused, nothing moved: 39007 onto 39000; key 0 below 0
-    if m.shift(39001u64, 7u64, true) || m.shift(0u64, 1u64, true) { return 22i32; }
+    if m.shift(39001u64, 7u64, true).unwrap() || m.shift(0u64, 1u64, true).unwrap() { return 22i32; }
     rc = check(&m, &md);
     if rc != 0i32 { return 300i32 + rc; }
 
@@ -168,30 +169,30 @@ fn run_all() -> i32 {
     let mut i: usize = md.keys.len();
     while i > 0 {
         let k: u64 = md.keys.get(i - 1);
-        if !m.remove(k) || m.remove(k) { return 23i32; }
+        if !m.remove(k).unwrap() || m.remove(k).unwrap() { return 23i32; }
         model_drop(&mut md, k);
         i = if i > 3 { i - 3 } else { 0 };
     }
     j = 0u64;
     while j < 20u64 {
         let k: u64 = j * 4000u64 + 500u64;
-        m.insert(k, val(100u64 + j).as_slice());
+        m.insert(k, val(100u64 + j).as_slice()).unwrap();
         model_put(&mut md, k, 100u64 + j);
         j = j + 1u64;
     }
     // every fifth value replaced (a splice of the key's run)
     i = 0;
     while i < md.keys.len() {
-        m.insert(md.keys.get(i), val(md.ids.get(i) + 500u64).as_slice());
+        m.insert(md.keys.get(i), val(md.ids.get(i) + 500u64).as_slice()).unwrap();
         md.ids.set(i, md.ids.get(i) + 500u64);
         i = i + 5;
     }
     // key 0 out; the first key, now 500, down to 0; then all of them up
-    if !m.remove(0u64) { return 26i32; }
+    if !m.remove(0u64).unwrap() { return 26i32; }
     model_drop(&mut md, 0u64);
-    if !m.shift(0u64, 500u64, true) { return 24i32; }
+    if !m.shift(0u64, 500u64, true).unwrap() { return 24i32; }
     model_shift(&mut md, 0u64, 500u64, true);
-    if !m.shift(0u64, 123456789u64, false) { return 25i32; }
+    if !m.shift(0u64, 123456789u64, false).unwrap() { return 25i32; }
     model_shift(&mut md, 0u64, 123456789u64, false);
     rc = check(&m, &md);
     if rc != 0i32 { return 400i32 + rc; }
@@ -199,37 +200,37 @@ fn run_all() -> i32 {
                             m.key_at(0u64), m.key_at(m.len() - 1u64)));
 
     // u32: a shift up stops at the key type's largest value
-    let mut s = create_ctr::<typeof(Pos32)>(&snap, 2u64);
-    s.insert(5u32, val(1u64).as_slice());
-    s.insert(4294967000u32, val(2u64).as_slice());
-    if s.shift(5u32, 296u64, false) { return 30i32; }
+    let mut s = create_ctr::<typeof(Pos32)>(&snap, 2u64).unwrap();
+    s.insert(5u32, val(1u64).as_slice()).unwrap();
+    s.insert(4294967000u32, val(2u64).as_slice()).unwrap();
+    if s.shift(5u32, 296u64, false).unwrap() { return 30i32; }
     if s.key_at(1u64) != 4294967000u32 { return 31i32; }
-    if !s.shift(6u32, 295u64, false) || s.key_at(1u64) != 4294967295u32 || s.key_at(0u64) != 5u32 { return 32i32; }
-    if !s.shift(5u32, 5u32 as u64, true) || s.key_at(0u64) != 0u32 || s.key_at(1u64) != 4294967290u32 { return 33i32; }
+    if !s.shift(6u32, 295u64, false).unwrap() || s.key_at(1u64) != 4294967295u32 || s.key_at(0u64) != 5u32 { return 32i32; }
+    if !s.shift(5u32, 5u32 as u64, true).unwrap() || s.key_at(0u64) != 0u32 || s.key_at(1u64) != 4294967290u32 { return 33i32; }
     // past every key: nothing moves, even at the largest key
-    if !s.shift(4294967291u32, 100u64, false) || s.key_at(1u64) != 4294967290u32 { return 35i32; }
-    let mut out: Vec<u8> = vec_new::<u8>();
-    if !s.get(4294967290u32, &mut out) || !val_ok(&out, 2u64) || !s.check() { return 34i32; }
+    if !s.shift(4294967291u32, 100u64, false).unwrap() || s.key_at(1u64) != 4294967290u32 { return 35i32; }
+    let mut out: Vec<u8> = Vec::<u8>::new();
+    if !s.get(4294967290u32, &mut out) || !val_ok(&out, 2u64) || !s.check(CheckMode::Full).is_clean() { return 34i32; }
     println_string(&format!("u32: keys {} last {}", s.len(), s.key_at(1u64)));
 
     // i32: keys either side of 0; shifts across 0, to the least value and
     // not below it, to the largest and not past it
-    let mut o = create_ctr::<typeof(Off)>(&snap, 3u64);
-    o.insert(-50i32, val(3u64).as_slice());
-    o.insert(0i32, val(4u64).as_slice());
-    o.insert(70i32, val(5u64).as_slice());
+    let mut o = create_ctr::<typeof(Off)>(&snap, 3u64).unwrap();
+    o.insert(-50i32, val(3u64).as_slice()).unwrap();
+    o.insert(0i32, val(4u64).as_slice()).unwrap();
+    o.insert(70i32, val(5u64).as_slice()).unwrap();
     // -50, 0, 70 → 50, 100, 170 → 50, 60, 130
-    if !o.shift(-50i32, 100u64, false) || o.key_at(0u64) != 50i32 || o.key_at(2u64) != 170i32 { return 40i32; }
-    if !o.shift(100i32, 40u64, true) || o.key_at(1u64) != 60i32 || o.key_at(2u64) != 130i32 { return 41i32; }
-    if o.shift(60i32, 10u64, true) || o.key_at(1u64) != 60i32 { return 42i32; }      // 60 onto 50 before it: refused
+    if !o.shift(-50i32, 100u64, false).unwrap() || o.key_at(0u64) != 50i32 || o.key_at(2u64) != 170i32 { return 40i32; }
+    if !o.shift(100i32, 40u64, true).unwrap() || o.key_at(1u64) != 60i32 || o.key_at(2u64) != 130i32 { return 41i32; }
+    if o.shift(60i32, 10u64, true).unwrap() || o.key_at(1u64) != 60i32 { return 42i32; }      // 60 onto 50 before it: refused
     // all down to the least i32: MIN, MIN + 10, MIN + 80; not one below it
-    if !o.shift(-2147483648i32, 2147483698u64, true) || o.key_at(0u64) != -2147483648i32 || o.key_at(2u64) != -2147483568i32 { return 43i32; }
-    if o.shift(-2147483648i32, 1u64, true) { return 44i32; }
+    if !o.shift(-2147483648i32, 2147483698u64, true).unwrap() || o.key_at(0u64) != -2147483648i32 || o.key_at(2u64) != -2147483568i32 { return 43i32; }
+    if o.shift(-2147483648i32, 1u64, true).unwrap() { return 44i32; }
     // the last up to the largest i32; not one past it
-    if !o.shift(-2147483568i32, 4294967215u64, false) || o.key_at(2u64) != 2147483647i32 { return 45i32; }
-    if o.shift(0i32, 1u64, false) || o.key_at(2u64) != 2147483647i32 { return 46i32; }
-    out = vec_new::<u8>();
-    if !o.get(2147483647i32, &mut out) || !val_ok(&out, 5u64) || o.contains_key(130i32) || !o.check() { return 47i32; }
+    if !o.shift(-2147483568i32, 4294967215u64, false).unwrap() || o.key_at(2u64) != 2147483647i32 { return 45i32; }
+    if o.shift(0i32, 1u64, false).unwrap() || o.key_at(2u64) != 2147483647i32 { return 46i32; }
+    out = Vec::<u8>::new();
+    if !o.get(2147483647i32, &mut out) || !val_ok(&out, 5u64) || o.contains_key(130i32) || !o.check(CheckMode::Full).is_clean() { return 47i32; }
     println_string(&format!("i32: keys {} first {} last {}", o.len(), o.key_at(0u64), o.key_at(2u64)));
     return 0i32;
 }

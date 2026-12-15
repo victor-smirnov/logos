@@ -65,13 +65,13 @@ fn run_all() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     {
-        let mut m = create_ctr::<typeof(Names)>(&s1, NAMES);
+        let mut m = create_ctr::<typeof(Names)>(&s1, NAMES).unwrap();
         if m.size() != 0u64 { return 1i32; }
         // out of order: a stride through the indices
         let mut j: usize = 0;
         let mut p: usize = 0;
         while j < N {
-            m.insert(keys.borrow(p).as_str(), p as u64);
+            m.insert(keys.borrow(p).as_str(), p as u64).unwrap();
             p = (p + 389) % N;
             j = j + 1;
         }
@@ -85,9 +85,9 @@ fn run_all() -> i32 {
         if m.get_or("no-such-key", MISS) != MISS { return 4i32; }
         if m.get_or("", MISS) != MISS { return 5i32; }
         // replace-on-hit keeps the count
-        m.insert(keys.borrow(17).as_str(), 999u64);
+        m.insert(keys.borrow(17).as_str(), 999u64).unwrap();
         if m.size() != N as u64 || m.get_or(keys.borrow(17).as_str(), MISS) != 999u64 { return 6i32; }
-        m.insert(keys.borrow(17).as_str(), 17u64);
+        m.insert(keys.borrow(17).as_str(), 17u64).unwrap();
         // the walk in key order, against the sorted model
         let mut cu = m.seek(0u64);
         let mut r: usize = 0;
@@ -112,11 +112,11 @@ fn run_all() -> i32 {
         r = 0;
         while r < N {
             if r % 3 == 0 {
-                if !m.remove(keys.borrow(order.get(r)).as_str()) { return 11i32; }
+                if !m.remove(keys.borrow(order.get(r)).as_str()).unwrap() { return 11i32; }
             }
             r = r + 1;
         }
-        if m.remove("no-such-key") { return 12i32; }
+        if m.remove("no-such-key").unwrap() { return 12i32; }
         let kept: usize = N - (N + 2) / 3;
         if m.size() != kept as u64 { return 13i32; }
         let mut cw = m.seek(0u64);
@@ -130,25 +130,25 @@ fn run_all() -> i32 {
         // drain to zero (merges down to a root collapse), then refill
         while m.size() > 0u64 {
             let k0: String = String::from_str(m.seek(0u64).key());
-            if !m.remove(k0.as_str()) { return 15i32; }
+            if !m.remove(k0.as_str()).unwrap() { return 15i32; }
         }
         if m.seek(0u64).valid() { return 16i32; }
         j = 0;
-        while j < N { m.insert(keys.borrow(j).as_str(), j as u64); j = j + 1; }
+        while j < N { m.insert(keys.borrow(j).as_str(), j as u64).unwrap(); j = j + 1; }
         if m.size() != N as u64 || m.get_or(keys.borrow(5).as_str(), MISS) != 5u64 { return 17i32; }
     }
-    s1.commit();
+    s1.commit().unwrap();
 
     // fork isolation: a child's writes do not reach the committed parent
     let s2: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     {
-        let mut m2 = open_ctr::<typeof(Names)>(&s2, NAMES);
-        m2.insert("zzz-only-in-the-child", 1u64);
-        m2.insert(keys.borrow(3).as_str(), 333u64);
+        let mut m2 = open_ctr::<typeof(Names)>(&s2, NAMES).unwrap();
+        m2.insert("zzz-only-in-the-child", 1u64).unwrap();
+        m2.insert(keys.borrow(3).as_str(), 333u64).unwrap();
         if m2.size() != (N + 1) as u64 { return 20i32; }
     }
     {
-        let p = open_ctr::<typeof(Names)>(&s1, NAMES);
+        let p = open_ctr::<typeof(Names)>(&s1, NAMES).unwrap();
         if p.size() != N as u64 { return 21i32; }
         if p.get_or("zzz-only-in-the-child", MISS) != MISS { return 22i32; }
         if p.get_or(keys.borrow(3).as_str(), MISS) != 3u64 { return 23i32; }

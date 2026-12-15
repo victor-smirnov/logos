@@ -38,6 +38,9 @@
 # and there is no bare-name lookup left to pin. That takes every B#98 row with
 # it — the cell whose ground was "bare and reachable, a KNOWN OPEN DEFECT".
 # 30 rows / 32 sites. Cells: O 13, D 8, B#90 2, Q 3, B#98 0.
+# (+2 D rows: sema.cpp / sema_decl.cpp `pkg_last_ast_`, each package's
+#  last AST index in a lowering, keyed by the package's full dotted name — a
+#  package's identity; nothing qualifies a package further.)
 # (+2 D rows 2026-10-01: sema_expr.cpp infer_type_args reads a CALLER's type
 #  parameter's Fn bound as the callable's signature, and sema_stmt.cpp
 #  typevar_op_assign_ reads a type parameter's `AddAssign`-family bound — both
@@ -437,7 +440,11 @@
 #   entity names: no user item is looked up by them.
 #: +1 `nm == "target_feature"` — an ATTRIBUTE name in the fn-attribute loop, beside `no_mangle`.
 #: +1 `tname == "Self"` in read_concrete_where_ — the `Self` keyword as a where subject (not a concrete type).
-#SCAN sema_collect.cpp 40 b6ba753f
+#, ADR 0044 R1: +3 `nm != "inline"`, `nm != "cold"`, `nm == "cold"` in fn_hint_of_ — ATTRIBUTE names of the
+#   code-generation hints, beside `target_feature` and `no_mangle`; no user item is looked up by them.
+# 43 -> 44: must_use_attr_ compares an ATTRIBUTE name (`#[must_use]`), as every attribute is
+# read; not an entity name, nothing a user declaration can spell into it. Carried decision.
+#SCAN sema_collect.cpp 44 ad83ee1c
 #: +1 `nm != "_"` — the wildcard pattern name in the E0415 parameter-list check, not an entity name.
 #SCAN sema_decl.cpp 3 2def26da
 # sema_expr.cpp 162 -> 160, 2026-09-10h. The Deref/DerefMut bound-autoderef
@@ -569,7 +576,8 @@
 #: +1 `n == "non_exhaustive"` in parse_struct_attr_flags — an ATTRIBUTE name, like its neighbours.
 #: +1 `name == "deem_source"` in attr_builtin_targets — an ATTRIBUTE name (read by sema's
 #   deem_source_override_; it was reported as an unknown attribute once that became an error).
-#SCAN sema_impl.hpp 56 2987741f
+# ADR 0047 R7 (D5): sema_impl.hpp 56 -> 55, roster 2987741f -> 9edc07ad — `is_box_deref_call_` and `writ_view_inner` recognise Box / Rc by lang item (`is_stdlib_box`, `type_is_lang_item(.., "rc")`), not by the bare struct name.
+#SCAN sema_impl.hpp 55 9edc07ad
 # 2026-09-06d, -4 (15 -> 11), roster fa9e12e1 -> 1ff7800a: four `nm == "_"`
 # discard-name tests vanished with mark_match_scrutinee_moved's AST re-derivation
 # (the move question is now read off the LIR pattern by `pattern_moves_out`, whose
@@ -648,7 +656,8 @@
 # `emit_nested_variant_lets`) went, and with them their wildcard-keyword tests (`n != "_"` before
 # defining a synth's names). Nothing replaced them: the tester binds those sub-patterns.
 # (`if let` match guards): sema_stmt.cpp 20 -> 22, roster 01487839 -> 5059542b — lower_guard_let_commit_ reads the `Some` / `None` discriminants off the variants of the LANG enum lang_enum_("Option") returned (v.name over that enum's own variant list), as get_annotation does in sema_expr.cpp; no name is resolved in scope.
-#SCAN sema_stmt.cpp 22 5059542b
+# ADR 0047 R7 (D5): sema_stmt.cpp 22 -> 21, roster 5059542b -> 682b0488 — the writ `Rc<Writ>` pattern root asks `type_is_lang_item(.., "rc")`, not the bare name.
+#SCAN sema_stmt.cpp 21 682b0488
 borrow_bir.inc	const_packs_	D	1	v.var_name()
 mlir_gen_dyn.cpp	all_struct_defs_	O	1	std::string(TypeRef(cur_t).struct_name())
 mlir_gen_dyn.cpp	struct_types_	B#98	1	concrete_struct_name(tv)
@@ -685,6 +694,8 @@ mono.cpp	poisoned_fns_	Q	1	sym::link_name(m, out_.pkg_module_ids)
 # reader left (the auto-trait engine asks the type since S2), so the map is deleted.
 sema_auto_trait.cpp	current_type_bounds_	D	1	std::string(tv.type_var_name())
 sema.cpp	current_type_bounds_	D	2	std::string(TypeRef(base).type_var_name())
+sema.cpp	pkg_last_ast_	D	1	read_package_name(asts[i].root_object().as_tiny_map())
+sema_decl.cpp	pkg_last_ast_	D	1	std::string(TypeRef(tt).pkg_name())
 sema.cpp	current_type_bounds_	D	2	std::string(TypeRef(x).type_var_name())
 #, associated-type bounds at a call (check_type_bounds): an argument that is the
 #   calling scope's own type parameter is answered by that scope's bounds on it — a type-parameter name.
@@ -704,8 +715,11 @@ sema_expr.cpp	current_type_relaxed_sized_	D	1	std::string(TypeRef(t).type_var_na
 sema_expr.cpp	infer_solved_	D	1	std::string(TypeRef(t).type_var_name())
 sema_stmt.cpp	current_type_bounds_	D	1	std::string(TypeRef(t).type_var_name())
 sema_stmt.cpp	current_type_relaxed_sized_	D	1	std::string(TypeRef(ann).type_var_name())
+#: must_use_type_desc_ reads an opaque type's bounds by its key `impl#<qualified defining fn>#n`
+# (make_opaque_ minted it), an identity, not an entity name.
+sema_stmt.cpp	opaque_defs_	D	1	std::string(TypeRef(t).struct_name())
 sema_impl.hpp	current_type_bounds_	D	2	std::string(TypeRef(t).type_var_name())
-sema_impl.hpp	current_type_bounds_	D	1	std::string(TypeRef(tv).type_var_name())
+sema_impl.hpp	current_type_bounds_	D	2	std::string(TypeRef(tv).type_var_name())
 
 # ── FACT 5 (task #106) — BARE ENTITY NAME IN CALL-ARGUMENT POSITION ─────────
 # One row per CALLEE: how many nominal-entity-shaped string literals it is

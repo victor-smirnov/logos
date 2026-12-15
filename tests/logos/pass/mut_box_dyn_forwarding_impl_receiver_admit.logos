@@ -1,0 +1,16 @@
+// SOUNDNESS QUEUE row mut_box_dyn_forwarding_impl_receiver_refused, closed (ADR 0047 D9): `p.get()` over
+// `p: &mut Box<dyn Tr>` is `<&mut Box<dyn Tr> as Tr>::get`, the generic pick at the probe's autoref step,
+// called with `&p` (4000 + 100 + 11). rustc 1.98.1 --edition 2024: compiles, exit 15 (4111 % 256).
+package mut_box_dyn_forwarding_impl_receiver_admit;
+use logos.mem.boxed;
+trait Tr { fn get(&self) -> i64; }
+struct S { n: i64 }
+impl Tr for S { fn get(&self) -> i64 { return self.n; } }
+impl<T: Tr + ?Sized> Tr for &mut T { fn get(&self) -> i64 { return (**self).get() + 4000; } }
+impl<T: Tr + ?Sized> Tr for Box<T> { fn get(&self) -> i64 { return (**self).get() + 100; } }
+fn main() -> i32 {
+    let mut b: Box<dyn Tr> = Box::new(S { n: 11 });
+    let p: &mut Box<dyn Tr> = &mut b;
+    let v = p.get();
+    return (v % 256) as i32;
+}

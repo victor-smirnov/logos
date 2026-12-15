@@ -22,7 +22,7 @@ add_custom_command(
             --emit-module ${LFORGE_PKG_MANIFEST}
             -o ${LFORGE_PKG_BIN}
     DEPENDS logosc ${LFORGE_PKG_MANIFEST} ${LFORGE_PKG_SRCS}
-            stdlib_binary stdlib_uring logos_rt logos_fibers
+            stdlib_binary ${LOGOS_STDLIB_ARCHIVES} stdlib_uring logos_rt logos_fibers
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building lforge sub-package archive: liblforge_pkg.a"
 )
@@ -51,7 +51,7 @@ add_custom_command(
         -l ${LFORGE_PKG_BIN}
         ${LFORGE_SRC} -o ${LFORGE_OBJ}
     DEPENDS logosc ${LFORGE_SRC} ${LFORGE_PKG_BIN}
-            stdlib_binary stdlib_uring logos_rt logos_fibers
+            stdlib_binary ${LOGOS_STDLIB_ARCHIVES} stdlib_uring logos_rt logos_fibers
     COMMENT "logosc: tools/lforge/main.logos"
 )
 

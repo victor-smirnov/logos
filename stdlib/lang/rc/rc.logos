@@ -62,7 +62,7 @@ pub fn rc_new<T>(val: T) -> Rc<T> {
     unsafe {
         p.strong = 1;
         p.weak   = 1;   // the implicit weak held collectively by the strong refs
-        p.val    = val;
+        logos.lang.ptr::write(&mut p.val as *mut T, val);
     }
     return Rc { inner: p };
 }

@@ -2,8 +2,8 @@
 // ported from deem.data's data_dview_str / data_dview_map / dview_try_insert:
 // String keys in byte order, i64 keys in NUMERIC order (signed, across leaves),
 // u64 values, point reads and misses, `get_at` in key order, commit + reopen in
-// a fork, the homogeneous-type refusals (InsertError::KeyType / ValueType)
-// leaving the map untouched, and removal.
+// a fork, mixed types (ADR 0048 R5c: an i64 key in a string-keyed map orders
+// before the strings; an i64 value replaces a u64 one), and removal.
 package test;
 use logos.lcm.canon.container_item;
 use logos.lcm.canon.metaclass;
@@ -15,8 +15,10 @@ use logos.lang.option;
 use logos.lang.result;
 use logos.lang.cmp;
 use logos.lang.writ.dview;
+use logos.lang.writ.anyval;
 use logos.mem.string;
 use logos.std.io;
+use logos.mem.bt.resolution;
 container Dyn {
     kind ordered_map;
     entry { key: DView, val: DView }
@@ -26,21 +28,23 @@ fn run_all() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     {
-        let mut m = create_ctr::<typeof(Dyn)>(&s1, 1u64);
-        let v1: u64 = 10u64; m.dv_insert(DView::from_str("banana"), DView::from(&v1));
-        let v2: u64 = 20u64; m.dv_insert(DView::from_str("apple"), DView::from(&v2));
-        let v3: u64 = 30u64; m.dv_insert(DView::from_str("cherry"), DView::from(&v3));
+        let mut m = create_ctr::<typeof(Dyn)>(&s1, 1u64).unwrap();
+        let v1: u64 = 10u64; m.try_insert(DView::from_str("banana"), DView::from(&v1)).unwrap();
+        let v2: u64 = 20u64; m.try_insert(DView::from_str("apple"), DView::from(&v2)).unwrap();
+        let v3: u64 = 30u64; m.try_insert(DView::from_str("cherry"), DView::from(&v3)).unwrap();
         if m.len() != 3u64 { return 10i32; }
         match m.get(DView::from_str("apple")) { Option::Some(dv) => { if dv.to::<u64>() != 20u64 { return 11i32; } } Option::None => { return 12i32; } }
-        let bad: i64 = 5i64;
-        match m.try_insert(DView::from(&bad), DView::from(&v1)) { Result::Ok(_) => { return 13i32; } Result::Err(e) => { match e { InsertError::KeyType => {} _ => { return 14i32; } } } }
+        let five: i64 = 5i64;
+        m.try_insert(DView::from(&five), DView::from(&v1)).unwrap();
+        if m.len() != 4u64 { return 13i32; }
+        match m.get_at(0u64) { Option::Some(kv) => { if kv.0.to::<i64>() != 5i64 { return 14i32; } } Option::None => { return 15i32; } }
     }
-    s1.commit();
+    s1.commit().unwrap();
     let s2: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     {
-        let m = open_ctr::<typeof(Dyn)>(&s2, 1u64);
-        if m.len() != 3u64 { return 20i32; }
-        match m.get_at(0u64) {
+        let m = open_ctr::<typeof(Dyn)>(&s2, 1u64).unwrap();
+        if m.len() != 4u64 { return 20i32; }
+        match m.get_at(1u64) {
             Option::Some(kv) => {
                 match kv.0.compare(&DView::from_str("apple")) { Ordering::Equal => {} _ => { return 22i32; } }
                 if kv.1.to::<u64>() != 20u64 { return 23i32; }
@@ -52,9 +56,9 @@ fn run_all() -> i32 {
     // signed integer keys order as numbers
     let s3: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     {
-        let mut n = create_ctr::<typeof(Dyn)>(&s3, 2u64);
+        let mut n = create_ctr::<typeof(Dyn)>(&s3, 2u64).unwrap();
         let mut i: i64 = -50i64;
-        while i < 50i64 { let v: u64 = (i + 100i64) as u64; n.dv_insert(DView::from(&i), DView::from(&v)); i = i + 1i64; }
+        while i < 50i64 { let v: u64 = (i + 100i64) as u64; n.try_insert(DView::from(&i), DView::from(&v)).unwrap(); i = i + 1i64; }
         if n.len() != 100u64 { return 30i32; }
         let absent: i64 = 12345i64;
         match n.get(DView::from(&absent)) { Option::Some(_) => { return 41i32; } Option::None => {} }
@@ -63,9 +67,10 @@ fn run_all() -> i32 {
         let q: i64 = -7i64;
         match n.get(DView::from(&q)) { Option::Some(dv) => { if dv.to::<u64>() != 93u64 { return 35i32; } } Option::None => { return 36i32; } }
         let okk: i64 = 4i64; let badv: i64 = 1i64;
-        match n.try_insert(DView::from(&okk), DView::from(&badv)) { Result::Ok(_) => { return 37i32; } Result::Err(e) => { match e { InsertError::ValueType => {} _ => { return 38i32; } } } }
-        if n.len() != 100u64 { return 42i32; }   // a refused insert leaves the map as it was
-        if !n.dv_remove(DView::from(&q)) { return 39i32; }
+        n.try_insert(DView::from(&okk), DView::from(&badv)).unwrap();
+        if n.len() != 100u64 { return 42i32; }   // a replacement, not a new entry
+        match n.get(DView::from(&okk)) { Option::Some(dv) => { if dv.type_code() != W_I64 || dv.to::<i64>() != 1i64 { return 37i32; } } Option::None => { return 38i32; } }
+        if !n.dv_remove(DView::from(&q)).unwrap() { return 39i32; }
         match n.get(DView::from(&q)) { Option::Some(_) => { return 40i32; } Option::None => {} }
     }
     return 0i32;

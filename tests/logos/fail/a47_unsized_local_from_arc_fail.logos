@@ -1,0 +1,8 @@
+// ADR 0047 R2 (D7): `*x` over `Arc<dyn Tr>` is the unsized place: it cannot be a local (rustc E0277).
+package t;
+use logos.mem.boxed; use logos.std.fmt; use logos.lang.rc; use logos.mem.sync;
+trait Tr { fn get(&self) -> i64; fn bump(&mut self); }
+struct S { n: i64 }
+impl Drop for S { fn drop(&mut self) { println!("drop S{}", self.n); } }
+impl Tr for S { fn get(&self) -> i64 { return self.n; } fn bump(&mut self) { self.n = self.n + 1; } }
+fn main() { let x: Arc<dyn Tr> = Arc::new(S { n: 1 }); let y = *x; }

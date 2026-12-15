@@ -117,7 +117,7 @@ fn run_all() -> i32 {
 
     let s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     {
-        let mut z = create_ctr::<typeof(Edges)>(&s1, 1u64);
+        let mut z = create_ctr::<typeof(Edges)>(&s1, 1u64).unwrap();
         let mut round: i64 = 0i64;
         while round < 40i64 {
             let mut batch: Vec<(Edge, i64)> = Vec::new();
@@ -140,13 +140,13 @@ fn run_all() -> i32 {
             round = round + 1i64;
         }
     }
-    s1.commit();
+    s1.commit().unwrap();
     let m1: Vec<(Edge, i64)> = model_copy(&model);
 
     // a fork applies more; the committed parent keeps its rows
     let s2: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     {
-        let mut z = open_ctr::<typeof(Edges)>(&s2, 1u64);
+        let mut z = open_ctr::<typeof(Edges)>(&s2, 1u64).unwrap();
         let mut round: i64 = 0i64;
         while round < 20i64 {
             let mut batch: Vec<(Edge, i64)> = Vec::new();
@@ -158,7 +158,7 @@ fn run_all() -> i32 {
             round = round + 1i64;
         }
         if !matches(&zset_rows::<Edge, _>(&z), &model) { return 11i32; }
-        let p = open_ctr::<typeof(Edges)>(&s1, 1u64);
+        let p = open_ctr::<typeof(Edges)>(&s1, 1u64).unwrap();
         if !matches(&zset_rows::<Edge, _>(&p), &m1) { return 12i32; }
 
         // cancel every stored row: the Z-set becomes empty, not zero-weighted

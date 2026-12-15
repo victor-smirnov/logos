@@ -1,0 +1,8 @@
+// ADR 0041 D3: an inherent method of the hidden type is not visible through `impl Area`. rustc 1.98.1 --edition 2024: E0599.
+package rpit_opaque_inherent_method_fail;
+trait Area { fn area(&self) -> i64; }
+struct Rect { w: i64 }
+impl Rect { fn side(&self) -> i64 { return self.w; } }
+impl Area for Rect { fn area(&self) -> i64 { return self.w; } }
+fn mk() -> impl Area { return Rect { w: 1i64 }; }
+fn main() -> i32 { return mk().side() as i32; }

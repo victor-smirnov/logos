@@ -37,7 +37,7 @@ impl Lcg {
 // The key of `id`: its decimal digits, then a pad of one letter. Digits never
 // collide with the pad, so the digit run names the id.
 fn key_bytes(id: u64) -> Vec<u8> {
-    let mut d: Vec<u8> = vec_new::<u8>();
+    let mut d: Vec<u8> = Vec::<u8>::new();
     let mut m: u64 = id;
     if m == 0u64 {
         d.push(48u8);
@@ -46,7 +46,7 @@ fn key_bytes(id: u64) -> Vec<u8> {
         d.push(48u8 + ((m % 10u64) as u8));
         m = m / 10u64;
     }
-    let mut out: Vec<u8> = vec_new::<u8>();
+    let mut out: Vec<u8> = Vec::<u8>::new();
     let mut i: usize = d.len();
     while i > 0 {
         out.push(d.get(i - 1));
@@ -88,8 +88,8 @@ fn model_find(md: &Model, id: u64) -> i64 {
 }
 
 fn model_remove(md: &mut Model, at: usize) {
-    let mut ni: Vec<u64> = vec_new::<u64>();
-    let mut nc: Vec<u64> = vec_new::<u64>();
+    let mut ni: Vec<u64> = Vec::<u64>::new();
+    let mut nc: Vec<u64> = Vec::<u64>::new();
     let mut i: usize = 0;
     while i < md.ids.len() {
         if i != at {
@@ -148,7 +148,7 @@ fn check_keys(snap: &MemorySnapshot, t: &Btfl<2, CowProfile>, md: &Model) -> i32
         if bytes_cmp(btfl_key_slice(&lk), kb.as_slice()) != 0i32 {
             return 6i32;
         }
-        let mut out: Vec<u64> = vec_new::<u64>();
+        let mut out: Vec<u64> = Vec::<u64>::new();
         if !btfl_key_stream_k::<2, CowProfile>(snap, t, &k, 1u32, &mut out) {
             return 7i32;
         }
@@ -185,7 +185,7 @@ fn drive(snap: &mut MemorySnapshot, t: &mut Btfl<2, CowProfile>, md: &mut Model,
             // a long append: the run continues in keyless leaves
             let have: u64 = md.cnt.get(at as usize);
             let m: u64 = 1u64 + (lcg.next() % 300u64);
-            let mut cells: Vec<u64> = vec_new::<u64>();
+            let mut cells: Vec<u64> = Vec::<u64>::new();
             let mut l: u64 = 0u64;
             while l < m {
                 cells.push(val(id, have + l));
@@ -197,13 +197,13 @@ fn drive(snap: &mut MemorySnapshot, t: &mut Btfl<2, CowProfile>, md: &mut Model,
             md.cnt.set(at as usize, have + m);
         } else {
             let m: u64 = lcg.next() % 4u64;
-            let mut flat: Vec<u64> = vec_new::<u64>();
+            let mut flat: Vec<u64> = Vec::<u64>::new();
             let mut l: u64 = 0u64;
             while l < m {
                 flat.push(val(id, l));
                 l = l + 1u64;
             }
-            let mut lens: Vec<u64> = vec_new::<u64>();
+            let mut lens: Vec<u64> = Vec::<u64>::new();
             lens.push(m);
             let ok: bool = btfl_insert_entry_k::<2, CowProfile>(snap, t, &k, &flat, &lens, &pdt_vals_new());
             if ok == (at >= 0i64) {
@@ -230,13 +230,13 @@ fn drive(snap: &mut MemorySnapshot, t: &mut Btfl<2, CowProfile>, md: &mut Model,
 }
 
 fn run(snap: &mut MemorySnapshot, leaf: u32, branch: u32, seed: u64, steps: i64, span: u64, tag: &str) -> i32 {
-    let mut codes: Vec<u64> = vec_new::<u64>();
+    let mut codes: Vec<u64> = Vec::<u64>::new();
     codes.push(BTFL_KIND_FSE64);
     let mut t: Btfl<2, CowProfile> = btfl_create_keyed::<2, CowProfile>(snap, leaf, branch, BTFL_KIND_VLE, &codes);
     if !btfl_key_vle::<2, CowProfile>(&t) {
         return 1i32;
     }
-    let mut md: Model = Model { ids: vec_new::<u64>(), cnt: vec_new::<u64>() };
+    let mut md: Model = Model { ids: Vec::<u64>::new(), cnt: Vec::<u64>::new() };
     let mut lcg: Lcg = Lcg { s: seed };
     let rc: i32 = drive(snap, &mut t, &mut md, &mut lcg, steps, span);
     if rc != 0i32 {

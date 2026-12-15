@@ -106,9 +106,9 @@ pub deem q2_all(s: &SeamSrc) { from s e select (e.key, e.val) }
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64);
+    let mut c = create_ctr::<typeof(Led)>(&snap, 1u64).unwrap();
     let mut k: u64 = 0u64;
-    while k < 10u64 { c.insert(k, k * 10u64); k = k + 1u64; }
+    while k < 10u64 { c.insert(k, k * 10u64).unwrap(); k = k + 1u64; }
 
     // q1's Vec surface first — the reference the stream packet is checked
     // against.
@@ -183,9 +183,9 @@ fn main() -> i32 {
     // could never have caught. Rows: keys 0..1999, `where e.key >= 2` keeps
     // 1998 — computed from the same rule the container was filled with, not
     // typed as a magic number.
-    let mut c2 = create_ctr::<typeof(Led)>(&snap, 2u64);
+    let mut c2 = create_ctr::<typeof(Led)>(&snap, 2u64).unwrap();
     let mut k2: u64 = 0u64;
-    while k2 < 2000u64 { c2.insert(k2, k2 * 10u64); k2 = k2 + 1u64; }
+    while k2 < 2000u64 { c2.insert(k2, k2 * 10u64).unwrap(); k2 = k2 + 1u64; }
 
     let mut s2 = match q1_stream(&c2)
     { Result::Ok(v) => { v } Result::Err(_e) => { return 27i32; } };

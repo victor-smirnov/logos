@@ -1,0 +1,16 @@
+// ADR 0043 R5: an untyped closure through a forwarding impl (`Box<I: ?Sized>`, `&mut I`) takes its parameter
+// type from the impl's binding (I = the object, its Item = i64; I = Range). Origin: interactions pairs-12_18.
+package t;
+use logos.lang.iter; use logos.mem.boxed; use logos.std.fmt;
+fn main() {
+    let b: Box<dyn Iterator<Item = i64>> = Box::new(0..4);
+    let s: i64 = b.map(|x| x * 3).sum();
+    let mut r = 1i64..5i64;
+    let d: &mut dyn Iterator<Item = i64> = &mut r;
+    let t: i64 = d.map(|x| x * 10).take(2).sum();
+    let mut q = 2i64..6i64;
+    let u: i64 = (&mut q).filter(|x| *x % 2 == 0).map(|x| x + 100).sum();
+    let bb = Box::new(0i64..3i64);
+    let v: i64 = bb.map(|x| x * x).sum();
+    println!("{} {} {} {:?} {:?} {}", s, t, u, r.next(), q.next(), v);
+}

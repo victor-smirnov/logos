@@ -73,7 +73,7 @@ fn rand_run_alpha(bps: u32, st: &mut u64, rl_cap: u64, sym_bound: u64) -> SsrleR
 }
 
 fn rand_runs_alpha(bps: u32, st: &mut u64, n: i64, rl_cap: u64, sym_bound: u64) -> Vec<SsrleRun> {
-    let mut v: Vec<SsrleRun> = vec_new::<SsrleRun>();
+    let mut v: Vec<SsrleRun> = Vec::<SsrleRun>::new();
     let mut i: i64 = 0i64;
     while i < n {
         v.push(rand_run_alpha(bps, st, rl_cap, sym_bound));
@@ -84,7 +84,7 @@ fn rand_runs_alpha(bps: u32, st: &mut u64, n: i64, rl_cap: u64, sym_bound: u64) 
 
 // Grow a corpus until its encoded stream passes `min_units` code units.
 fn runs_until_units_alpha(bps: u32, st: &mut u64, min_units: u64, rl_cap: u64, sym_bound: u64) -> Vec<SsrleRun> {
-    let mut v: Vec<SsrleRun> = vec_new::<SsrleRun>();
+    let mut v: Vec<SsrleRun> = Vec::<SsrleRun>::new();
     let mut going: bool = true;
     while going {
         v.push(rand_run_alpha(bps, st, rl_cap, sym_bound));
@@ -128,7 +128,7 @@ fn naive_select_fw(stream: &Vec<u64>, rank: u64, sym: u64, op: u32) -> u64 {
 
 // One-pass per-symbol counts over [0, pos).
 fn naive_ranks(stream: &Vec<u64>, pos: u64, alphabet: u64) -> Vec<u64> {
-    let mut out: Vec<u64> = vec_new::<u64>();
+    let mut out: Vec<u64> = Vec::<u64>::new();
     let mut a: u64 = 0u64;
     while a < alphabet {
         out.push(0u64);
@@ -168,7 +168,7 @@ fn naive_count_bw(stream: &Vec<u64>, idx: u64, sym: u64) -> u64 {
 
 fn reverse_stream(stream: &Vec<u64>) -> Vec<u64> {
     let n: usize = stream.length();
-    let mut out: Vec<u64> = vec_new::<u64>();
+    let mut out: Vec<u64> = Vec::<u64>::new();
     let mut i: usize = n;
     while i > 0 {
         i = i - 1;
@@ -180,7 +180,7 @@ fn reverse_stream(stream: &Vec<u64>) -> Vec<u64> {
 // ── probe sets ──────────────────────────────────────────────────────────────
 
 fn ops_list() -> Vec<u32> {
-    let mut v: Vec<u32> = vec_new::<u32>();
+    let mut v: Vec<u32> = Vec::<u32>::new();
     v.push(SSRLE_OP_EQ);
     v.push(SSRLE_OP_NEQ);
     v.push(SSRLE_OP_LT);
@@ -191,7 +191,7 @@ fn ops_list() -> Vec<u32> {
 }
 
 fn test_symbols(alphabet: u64, sym_bound: u64, st: &mut u64) -> Vec<u64> {
-    let mut syms: Vec<u64> = vec_new::<u64>();
+    let mut syms: Vec<u64> = Vec::<u64>::new();
     syms.push(0u64);
     syms.push(alphabet - 1u64);
     if alphabet > 2u64 {
@@ -208,7 +208,7 @@ fn test_symbols(alphabet: u64, sym_bound: u64, st: &mut u64) -> Vec<u64> {
 // and `extra` random ones.
 fn probe_positions(seq: &PkdSsrle, st: &mut u64, extra: i64) -> Vec<u64> {
     let size: u64 = seq.size();
-    let mut pos: Vec<u64> = vec_new::<u64>();
+    let mut pos: Vec<u64> = Vec::<u64>::new();
     pos.push(0u64);
     pos.push(size);
     if size > 0u64 {
@@ -284,7 +284,7 @@ fn check_rank_select(
         return 14i32;
     }
     // 30.. select_fw_op three-way at sampled ranks
-    let mut rks: Vec<u64> = vec_new::<u64>();
+    let mut rks: Vec<u64> = Vec::<u64>::new();
     rks.push(0u64);
     rks.push(total);
     rks.push(total + 3u64);
@@ -389,7 +389,7 @@ fn check_rank_select(
 fn check_eq_nlt(seq: &PkdSsrle, stream: &Vec<u64>, sym: u64, st: &mut u64, extra: i64) -> i32 {
     let size: u64 = stream.length() as u64;
     let tot_eq: u64 = naive_rank(stream, size, sym, SSRLE_OP_EQ);
-    let mut rks: Vec<u64> = vec_new::<u64>();
+    let mut rks: Vec<u64> = Vec::<u64>::new();
     rks.push(0u64);
     rks.push(tot_eq);
     rks.push(tot_eq + 2u64);
@@ -591,7 +591,7 @@ fn check_corpus(
 // ── main ────────────────────────────────────────────────────────────────────
 
 fn alpha_list() -> Vec<u64> {
-    let mut v: Vec<u64> = vec_new::<u64>();
+    let mut v: Vec<u64> = Vec::<u64>::new();
     v.push(2u64);
     v.push(3u64);
     v.push(4u64);

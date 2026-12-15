@@ -1,0 +1,1 @@
+the trait bound `f64: Ord` is not satisfied (E0277): `Iterator::max` requires it of `F`'s item

@@ -48,21 +48,21 @@ fn build(store: &mut Arc<MemoryStore>) {
     {
         let mut c: u64 = 1u64;
         while c <= N_CTRS {
-            let mut h = create_ctr::<typeof(Ledger)>(&s1, c);
+            let mut h = create_ctr::<typeof(Ledger)>(&s1, c).unwrap();
             let mut k: u64 = 0u64;
-            while k < N_KEYS { h.insert(k, c * 1000u64 + k); k = k + 1u64; }
+            while k < N_KEYS { h.insert(k, c * 1000u64 + k).unwrap(); k = k + 1u64; }
             c = c + 1u64;
         }
     }
-    s1.commit();
+    s1.commit().unwrap();
 
     let s2: Rc<dyn Snapshot> = store_fork_rc(store);
     s2.set_as_branch("feature");
     {
-        let mut h = open_ctr::<typeof(Ledger)>(&s2, 7u64);
-        h.insert(3u64, 999999u64);
+        let mut h = open_ctr::<typeof(Ledger)>(&s2, 7u64).unwrap();
+        h.insert(3u64, 999999u64).unwrap();
     }
-    s2.commit();
+    s2.commit().unwrap();
 }
 
 // Verify a store (fresh or restored) against the fixture's expectations.
@@ -88,7 +88,7 @@ fn verify(store: &mut Arc<MemoryStore>) -> i32 {
     {
         let mut c: u64 = 1u64;
         while c <= N_CTRS {
-            let mut h = open_ctr::<typeof(Ledger)>(&m, c);
+            let mut h = open_ctr::<typeof(Ledger)>(&m, c).unwrap();
             if h.size() != N_KEYS { return 8i32; }
             let mut k: u64 = 0u64;
             while k < N_KEYS {
@@ -100,12 +100,12 @@ fn verify(store: &mut Arc<MemoryStore>) -> i32 {
     }
     // the edit is visible in v2 only
     {
-        let h2 = open_ctr::<typeof(Ledger)>(&f, 7u64);
+        let h2 = open_ctr::<typeof(Ledger)>(&f, 7u64).unwrap();
         if h2.get_or(3u64, 0u64) != 999999u64 { return 10i32; }
-        let h1 = open_ctr::<typeof(Ledger)>(&m, 7u64);
+        let h1 = open_ctr::<typeof(Ledger)>(&m, 7u64).unwrap();
         if h1.get_or(3u64, 0u64) != 7003u64 { return 11i32; }
         // an untouched container reads the same through both
-        let u2 = open_ctr::<typeof(Ledger)>(&f, 20u64);
+        let u2 = open_ctr::<typeof(Ledger)>(&f, 20u64).unwrap();
         if u2.get_or(5u64, 0u64) != 20005u64 { return 12i32; }
     }
     // well-formed after restore

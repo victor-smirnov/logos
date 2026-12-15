@@ -117,9 +117,9 @@ fn run_all() -> i32 {
 
     // 500 rows — past a leaf split, so the queries read a real tree rather than
     // a single node.
-    let mut led = create_ctr::<typeof(Map::<u64, u64>)>(&snap, 1u64);
+    let mut led = create_ctr::<typeof(Map::<u64, u64>)>(&snap, 1u64).unwrap();
     let mut k: u64 = 0u64;
-    while k < 500u64 { led.insert(k, k * 3u64); k = k + 1u64; }
+    while k < 500u64 { led.insert(k, k * 3u64).unwrap(); k = k + 1u64; }
 
     // The join's other side: even keys only, so the join itself does work.
     let mut side: BTreeMap<u64, u64> = btreemap_new::<u64, u64>();

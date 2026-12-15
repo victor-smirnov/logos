@@ -83,6 +83,9 @@ impl PartialEq for i16 { fn eq(&self, other: &Self) -> bool { return *self == *o
 impl Eq for i16 {}
 impl PartialEq for bool { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for bool {}
+// `()` has one value: every two units are equal (Rust `impl PartialEq for ()`).
+impl PartialEq for () { fn eq(&self, _other: &Self) -> bool { return true; } }
+impl Eq for () {}
 impl PartialEq for usize { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for usize {}
 impl PartialEq for isize { fn eq(&self, other: &Self) -> bool { return *self == *other; } }

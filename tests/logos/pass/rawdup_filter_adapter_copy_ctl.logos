@@ -12,7 +12,7 @@ use logos.mem.collections.vec;
 fn keep(x: &i64) -> bool { return *x != 2i64; }
 
 fn main() -> i32 {
-    let mut s: Vec<i64> = vec_new::<i64>();
+    let mut s: Vec<i64> = Vec::<i64>::new();
     s.push(1i64); s.push(2i64); s.push(3i64);
     let f: FilterIter<VecIntoIter<i64>, i64, _> = iter_filter::<VecIntoIter<i64>, i64, _>(s.into_iter(), keep);
     println!("count={}", f.count());

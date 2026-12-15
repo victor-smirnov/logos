@@ -1,0 +1,13 @@
+// `#[must_use]` on a trait: boxed trait objects in an array in a tuple; rustc pluralises inside an array
+// (DIVERGENCES A19). rustc 1.98.1 under `#![deny(unused_must_use)]`:
+// "unused array of boxed `Tr` trait objects in tuple element 1 that must be used".
+package must_use_trait_dyn_array_in_tuple_dropped;
+#[must_use]
+trait Tr { fn v(&self) -> i32; }
+struct S { a: i32 }
+impl Tr for S { fn v(&self) -> i32 { return self.a; } }
+fn arr() -> (i32, [Box<dyn Tr>; 1]) { return (1, [Box::new(S { a: 1 })]); }
+fn main() -> i32 {
+    arr();
+    return 0;
+}

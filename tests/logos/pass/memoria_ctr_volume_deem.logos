@@ -89,10 +89,10 @@ fn ser(v: WAny) -> WritObjectData {
 fn run_all() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let mut m = create_ctr::<typeof(Vols)>(&snap, 1u64);
+    let mut m = create_ctr::<typeof(Vols)>(&snap, 1u64).unwrap();
     // keys 3, 6, …, 6000 (2000 keys)
     let mut k: u64 = 3u64;
-    while k <= 6000u64 { m.insert(k, val(k).as_str()); k = k + 3u64; }
+    while k <= 6000u64 { m.insert(k, val(k).as_str()).unwrap(); k = k + 3u64; }
 
     // the leaf family: batches in key order, as many rows as keys
     let mut w: VolWalk = m.leaf_batches();
@@ -141,7 +141,7 @@ fn run_all() -> i32 {
     if upto.len() != 3 || upto.get(2).key() != 9u64 { return 13i32; }
     let hit = val_at(&m, 3000u64).unwrap();
     if hit.len() != 1 { return 14i32; }
-    let mut got: Vec<u8> = vec_new::<u8>();
+    let mut got: Vec<u8> = Vec::<u8>::new();
     hit.get(0).read(&mut got);
     if !val_ok(got.as_slice(), 3000u64) { return 15i32; }
     if val_at(&m, 3001u64).unwrap().len() != 0 { return 16i32; }
@@ -161,9 +161,9 @@ fn run_all() -> i32 {
     println_string(&format!("ranges: between {} from {} upto {} pairs {}", mid.len(), from.len(), upto.len(), ps.len()));
 
     // a signed key: the handle's key keeps the key type
-    let mut sv = create_ctr::<typeof(SVols)>(&snap, 3u64);
+    let mut sv = create_ctr::<typeof(SVols)>(&snap, 3u64).unwrap();
     let mut sk: i64 = -500i64;
-    while sk <= 500i64 { sv.insert(sk, val((sk + 1000i64) as u64).as_str()); sk = sk + 5i64; }
+    while sk <= 500i64 { sv.insert(sk, val((sk + 1000i64) as u64).as_str()).unwrap(); sk = sk + 5i64; }
     let neg = neg_vals(&sv).unwrap();                      // -500 … -5
     if neg.len() != 100 || neg.get(0).key() != -500i64 || neg.get(99).key() != -5i64 { return 25i32; }
     i = 0;
@@ -173,7 +173,7 @@ fn run_all() -> i32 {
     // Writ values through the handle
     let src: Rc<Writ> = writ_rc(262144);
     let h: &Writ = src.deref();
-    let mut d = create_ctr::<typeof(Docs)>(&snap, 2u64);
+    let mut d = create_ctr::<typeof(Docs)>(&snap, 2u64).unwrap();
     let mut objs: Vec<WritObjectData> = Vec::new();
     let mut j: u64 = 0u64;
     while j < 300u64 {
@@ -181,7 +181,7 @@ fn run_all() -> i32 {
         let mut q: u64 = 0u64;
         while q < (j % 40u64) * 5u64 + 1u64 { s.push_u8(97u8 + ((j + q) % 26u64) as u8); q = q + 1u64; }
         objs.push(ser(WAny::from(h.wstring(s.as_str()))));
-        d.insert_obj(j, objs.borrow(j as usize));
+        d.insert_obj(j, objs.borrow(j as usize)).unwrap();
         j = j + 1u64;
     }
     let ds = docs(&d).unwrap();

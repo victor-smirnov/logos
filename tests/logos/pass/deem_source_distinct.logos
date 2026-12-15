@@ -13,7 +13,7 @@ use logos.lang.result;
 pub struct Steps { pub n: i64 }
 pub trait StepSource { rel entry(key: i64, val: i64); }
 pub fn steps_rows(s: &Steps) -> Vec<(i64, i64)> {
-    let mut out: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
+    let mut out: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
     let mut i: i64 = 0i64;
     while i < s.n { out.push((i % 3i64, i)); i = i + 1i64; }
     return out;

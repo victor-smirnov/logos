@@ -1,0 +1,11 @@
+// Was squeue row impl_ref_target_self_receiver_refused (tier 3, closed).
+// In `impl<'s> Own for &'s str` Self is `&'s str`, so the trait's `self: &Self` is `&&'s str` and the impl's spelling
+// `self: &&'s str` conforms; `&self` (own2) keeps working. rustc 1.98.1 --edition 2024: compiles, exit 5.
+// Reported by the deem session. Neighbours: pass/impl_ref_target_receiver_shapes_admit,
+// fail/impl_ref_target_receiver_too_deep_fail.
+package impl_ref_target_self_receiver_admits;
+trait Own { fn own(self: &Self) -> i64; }
+impl<'s> Own for &'s str { fn own(self: &&'s str) -> i64 { return self.len() as i64; } }
+trait Own2 { fn own2(&self) -> i64; }
+impl<'s> Own2 for &'s str { fn own2(&self) -> i64 { return 2i64; } }
+fn main() -> i32 { let s: &str = "abc"; return (s.own() + s.own2()) as i32; }

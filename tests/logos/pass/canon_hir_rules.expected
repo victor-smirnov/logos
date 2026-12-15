@@ -1,0 +1,20 @@
+Vec props: positional, fixed_width(val)
+Vec hir: form sequence; implicit count; search seek(count), range(count); enc val fse
+Map props: ordered_by(key), unique_by(key), fixed_width(key), fixed_width(val)
+Map hir: form sequence; implicit count; search seek(max(key)), range(max(key)), rank(count); enc key fse, val fse
+Set props: ordered_by(key), unique_by(key), fixed_width(key), unit(val)
+Set hir: form sequence; implicit count; search seek(max(key)), range(max(key)), rank(count); enc key fse, val none
+Names props: ordered_by(key), unique_by(key), variable_width(key), variable_width(val)
+Names hir: form sequence; implicit -; search seek(max(key)), range(max(key)), rank(count); enc key vle, val vle
+Views props: ordered_by(key), unique_by(key), variable_width(key), variable_width(val)
+Views hir: form sequence; implicit count; search seek(max(key)), range(max(key)), rank(count); enc key vle, val vle
+Docs props: ordered_by(key), unique_by(key), fixed_width(key), variable_width(val)
+Docs hir: form sequence; implicit count; search seek(max(key)), range(max(key)), rank(count); enc key fse, val vle
+Offsets props: ordered_by(key), unique_by(key), value_spans(val), fixed_width(key), variable_width(val)
+Offsets hir: form interleaved; implicit -; search seek(sum(key)), range(sum(key)); enc key fse, val vle
+Tags props: ordered_by(keys.key), many_per_key(keys.key), fixed_width(keys.key), fixed_width(values.val)
+Tags hir: form interleaved; implicit -; search keys.seek(max(key)), values.select(count); enc keys.key fse, values.val fse
+Bad props: ordered_by(keys.key), many_per_key(keys.key), fixed_width(keys.key), fixed_width(values.val)
+Bad hir: form interleaved; implicit -; search keys.seek(max(key)), keys.select(max(key)), values.select(count); enc keys.key fse, values.val fse
+Clash: hir_conflict: column v derives both fse and none
+Clash2: hir_conflict: the form is both sequence and interleaved

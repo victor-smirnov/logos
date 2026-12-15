@@ -22,7 +22,7 @@ pub trait Rows<K, V> { rel item(k: K, v: V); }
 struct Led { pub xs: Vec<(i64, i64)> }
 
 pub fn led_all(l: &Led) -> Vec<(i64, i64)> {
-    let mut out: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
+    let mut out: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
     let mut i: usize = 0;
     while i < l.xs.len() { out.push(l.xs.get(i)); i = i + 1; }
     return out;
@@ -39,7 +39,7 @@ impl Rows<i64, i64> for Led {
 pub deem big(l: &Led) { from l e where e.v > 20 select (e.k, e.v) }
 
 fn main() -> i32 {
-    let mut xs: Vec<(i64, i64)> = vec_new::<(i64, i64)>();
+    let mut xs: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
     xs.push((1i64, 10i64));
     xs.push((2i64, 30i64));
     xs.push((3i64, 50i64));

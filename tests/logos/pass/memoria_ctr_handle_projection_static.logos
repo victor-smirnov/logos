@@ -36,10 +36,10 @@ fn st<T: 'static>(t: T) -> i64 { return 1i64; }
 fn main() -> i32 {
     let mut store: Arc<MemoryStore> = store_new();
     let s: Rc<dyn Snapshot> = store_fork_rc(&mut store);
-    let a = st::<MQtyH>(create_ctr::<typeof(MQty)>(&s, 2u64));
-    let u: MultiIndex<i64, i64, MQtyH> = multi_index::<i64, i64, MQtyH>(create_ctr::<typeof(MQty)>(&s, 3u64), 2i64);
+    let a = st::<MQtyH>(create_ctr::<typeof(MQty)>(&s, 2u64).unwrap());
+    let u: MultiIndex<i64, i64, MQtyH> = multi_index::<i64, i64, MQtyH>(create_ctr::<typeof(MQty)>(&s, 3u64).unwrap(), 2i64);
     let b: Box<dyn RI<i64>> = box_new(u);
-    let v: MultiIndex<i64, i64, MQtyH> = multi_index::<i64, i64, MQtyH>(create_ctr::<typeof(MQty)>(&s, 4u64), 2i64);
+    let v: MultiIndex<i64, i64, MQtyH> = multi_index::<i64, i64, MQtyH>(create_ctr::<typeof(MQty)>(&s, 4u64).unwrap(), 2i64);
     let c: Box<dyn RI<i64>> = boxit::<i64, i64, MQtyH>(v);
     println!("{} {} {}", a, b.ix_len(), c.ix_len());
     return 0i32;

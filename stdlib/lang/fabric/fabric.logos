@@ -347,7 +347,7 @@ impl<T> PrimVec<T> {
                 self.cap  = new_cap;
             }
             let slot: *mut T = self.data.add(self.len as usize);
-            *slot = v;
+            logos.lang.ptr::write(slot, v);
             self.len = self.len + 1 as u64;
         }
     }
@@ -405,11 +405,11 @@ impl<T> PrimVec<T> {
             while i > idx {
                 let dst: *mut T = self.data.add(i as usize);
                 let src: *const T = self.data.add((i - 1u64) as usize);
-                *dst = logos.lang.ptr::read(src);   // #463
+                logos.lang.ptr::write(dst, logos.lang.ptr::read(src));   // #463
                 i = i - 1u64;
             }
             let slot: *mut T = self.data.add(idx as usize);
-            *slot = v;
+            logos.lang.ptr::write(slot, v);
             self.len = self.len + 1u64;
         }
     }
@@ -423,7 +423,7 @@ impl<T> PrimVec<T> {
             while i + 1u64 < self.len {
                 let dst: *mut T = self.data.add(i as usize);
                 let src: *const T = self.data.add((i + 1u64) as usize);
-                *dst = logos.lang.ptr::read(src);   // #463
+                logos.lang.ptr::write(dst, logos.lang.ptr::read(src));   // #463
                 i = i + 1u64;
             }
             self.len = self.len - 1u64;

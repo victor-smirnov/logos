@@ -28,19 +28,19 @@ fn run_all() -> i32 {
     let mut s0: Rc<dyn Snapshot> = store_fork_rc(&mut store);
 
     // fast family (u64/u64), enough inserts to force splits.
-    let mut m = create_ctr::<typeof(Map::<u64, u64>)>(&s0, 1u64);
+    let mut m = create_ctr::<typeof(Map::<u64, u64>)>(&s0, 1u64).unwrap();
     let n: u64 = 4000u64;
     let mut i: u64 = 0u64;
-    while i < n { m.insert(i, i * 3u64); i = i + 1u64; }
+    while i < n { m.insert(i, i * 3u64).unwrap(); i = i + 1u64; }
     if m.size() != n { return 1i32; }
     if m.get_or(1234u64, 0u64) != 3702u64 { return 2i32; }
-    m.insert(1234u64, 7u64);              // replace-on-hit
+    m.insert(1234u64, 7u64).unwrap();              // replace-on-hit
     if m.get_or(1234u64, 0u64) != 7u64 { return 3i32; }
     if m.size() != n { return 4i32; }
-    s0.commit();
+    s0.commit().unwrap();
 
     // open_ctr through the same cross-module alias sees the same container.
-    let m2 = open_ctr::<typeof(Map::<u64, u64>)>(&s0, 1u64);
+    let m2 = open_ctr::<typeof(Map::<u64, u64>)>(&s0, 1u64).unwrap();
     if m2.size() != n { return 5i32; }
     if m2.get_or(4u64, 0u64) != 12u64 { return 6i32; }
 

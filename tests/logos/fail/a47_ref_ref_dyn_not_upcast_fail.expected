@@ -1,0 +1,1 @@
+expected &dyn Su, got &&dyn Sb

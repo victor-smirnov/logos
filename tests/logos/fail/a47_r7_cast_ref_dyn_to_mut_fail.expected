@@ -1,0 +1,1 @@
+casting `&dyn Tr` as `&mut dyn Tr` is invalid (E0606)

@@ -24,7 +24,7 @@ use logos.mem.collections.vec;
 struct Inner { pub n: i64, pub v: Vec<i64> }
 impl Drop for Inner { fn drop(self: &mut Inner) { println!("DROP n={}", self.n); } }
 impl Default for Inner {
-    fn default() -> Inner { let mut v: Vec<i64> = vec_new::<i64>(); v.push(0i64); return Inner { n: 0i64, v: v }; }
+    fn default() -> Inner { let mut v: Vec<i64> = Vec::<i64>::new(); v.push(0i64); return Inner { n: 0i64, v: v }; }
 }
 
 // 3 values constructed below, one seed per arm; 3 destructor lines pinned.

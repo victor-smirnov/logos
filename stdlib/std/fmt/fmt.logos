@@ -213,7 +213,7 @@ pub fn eprintln(args: Vec<ExprBlob>) -> ExprBlob {
 #[fn_macro]
 pub fn write(args: Vec<ExprBlob>) -> ExprBlob {
     let sink: ExprBlob = args.get(0);
-    let mut rest: Vec<ExprBlob> = vec_new::<ExprBlob>();
+    let mut rest: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     let n: usize = args.length();
     let mut i: usize = 1;
     while i < n { rest.push(args.get(i)); i = i + 1; }
@@ -227,7 +227,7 @@ pub fn write(args: Vec<ExprBlob>) -> ExprBlob {
 #[fn_macro]
 pub fn writeln(args: Vec<ExprBlob>) -> ExprBlob {
     let sink: ExprBlob = args.get(0);
-    let mut rest: Vec<ExprBlob> = vec_new::<ExprBlob>();
+    let mut rest: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     let n: usize = args.length();
     let mut i: usize = 1;
     while i < n { rest.push(args.get(i)); i = i + 1; }
@@ -287,7 +287,7 @@ pub fn assert(args: Vec<ExprBlob>) -> ExprBlob {
         };
     }
     let cond: ExprBlob = args.get(0);
-    let mut tail: Vec<ExprBlob> = vec_new::<ExprBlob>();
+    let mut tail: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     let mut i: usize = 1;
     while i < n {
         tail.push(args.get(i));

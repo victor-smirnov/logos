@@ -834,6 +834,45 @@ private:
         return {};
     }
 
+    // Raw-pointer locals that point at storage a parameter OWNS (a call's or a
+    // field's pointer), not at the parameter's own referent (`a as *mut T`):
+    // the summary has no levels, so `*pa = *pb` through the latter would charge
+    // the caller's `&mut` loan itself.
+    std::set<std::string> buffer_ptrs_;
+    void note_buffer_ptr_(const std::string& name, lir_view::ExprRef val) {
+        using Code = lir_schema::expr::Code;
+        if (!val) return;
+        TypeRef t = val.type(prog_.type_pool.impl());
+        if (!t || TypeRef(t).kind() != LogosType::Kind::Ptr) return;
+        for (;;) {   // `a as *mut T`, `&mut *a as *mut T`: the parameter's referent
+            if (!val) return;
+            if (val.kind() == Code::Cast) val = lir_view::ECastView{val}.operand();
+            else if (val.kind() == Code::AddrOfTemp) val = lir_view::EAddrOfTempView{val}.inner();
+            else if (val.kind() == Code::Deref) val = lir_view::EDerefView{val}.operand();
+            else break;
+        }
+        if (val.kind() != Code::VarRef && val.kind() != Code::AddrOf) buffer_ptrs_.insert(name);
+    }
+    // The type of the variable root_of finds, when a VarRef names it.
+    TypeRef root_var_type_(lir_view::ExprRef e) const {
+        using namespace lir_view;
+        using Code = lir_schema::expr::Code;
+        const auto* pool = prog_.type_pool.impl();
+        while (e) {
+            switch (e.kind()) {
+                case Code::VarRef:     return e.type(pool);
+                case Code::AddrOfTemp: e = EAddrOfTempView{e}.inner();      continue;
+                case Code::FieldRead:  e = EFieldReadView{e}.receiver();    continue;
+                case Code::TupleIndex: e = ETupleIndexView{e}.receiver();   continue;
+                case Code::IndexRead:  e = EIndexReadView{e}.receiver();    continue;
+                case Code::SliceIndex: e = ESliceIndexView{e}.slice();      continue;
+                case Code::Deref:      e = EDerefView{e}.operand();         continue;
+                case Code::Cast:       e = ECastView{e}.operand();          continue;
+                default: return {};
+            }
+        }
+        return {};
+    }
     // X3: the DOTTED destination place a write names ("h.i.r"), falling back
     // to the root whenever the shape walker cannot name one (an index or a
     // tuple step makes the rest unnameable, and `ref_source_places` says so by
@@ -1423,6 +1462,7 @@ private:
         switch (sr.kind()) {
             case Code::Let: {
                 SLetView v{sr};
+                note_buffer_ptr_(std::string(v.name()), v.value());
                 note_alias(std::string(v.name()), v.value());   // H0, before the deposit
                 add_taint(std::string(v.name()), taint_of(v.value()));
                 call_effects(v.value());
@@ -1438,6 +1478,7 @@ private:
             }
             case Code::Assign: {
                 SAssignView v{sr};
+                note_buffer_ptr_(std::string(v.name()), v.value());
                 note_alias(std::string(v.name()), v.value());   // H0, before the deposit
                 add_taint(std::string(v.name()), taint_of(v.value()));
                 call_effects(v.value());
@@ -1539,6 +1580,21 @@ private:
                 // are not paid until a witness shows OVER-refusal.
                 SDerefWriteView v{sr};
                 std::string dw_dst = dest_place_of(v.ptr());        // X3
+                // A RAW pointer is no alias (note_alias keeps `&mut` only), so
+                // a write through a BUFFER pointer (`let p = self.ptr_w(); p[i] =
+                // v`, storage a parameter owns) lands in the parameters it was
+                // derived from — as `self.ptr[i] = v` through a field does. A raw
+                // pointer that names no root (`ptr::write(self.ptr_w().add(i), v)`)
+                // is the same buffer pointer, unbound.
+                const std::string dw_root = root_of(v.ptr());
+                TypeRef dw_pt = dw_root.empty() ? v.ptr().type(prog_.type_pool.impl()) : root_var_type_(v.ptr());
+                if (dw_pt && TypeRef(dw_pt).kind() == LogosType::Kind::Ptr &&
+                    (dw_root.empty() || buffer_ptrs_.count(dw_root))) {
+                    const uint64_t via = taint_of(v.ptr()), val = taint_of(v.value());
+                    for (uint32_t j = 0; j < pnames_.size() && j < 64; ++j)
+                        if (via & (1ull << j)) add_taint(pnames_[j], val);
+                }
+                if (dw_dst.empty()) { call_effects(v.ptr()); call_effects(v.value()); break; }
                 note_alias(dw_dst, v.value());                     // r10 / 1c
                 add_taint(dw_dst, taint_of(v.value()));
                 call_effects(v.value());
@@ -1624,6 +1680,7 @@ private:
         auto params = f.params();
         taint_.clear();
         alias_.clear();
+        buffer_ptrs_.clear();
         loop_slots_.clear();          // A1: per-function, like taint_
         result_taint_ = 0;
         body_over_approx_ = false;      // #77

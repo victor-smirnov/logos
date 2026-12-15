@@ -33,7 +33,7 @@ mlir::Type MLIRGenImpl::logos_to_mlir(TypeRef tv) {
     // the registration itself is idempotent, so this is safe. Hit rate
     // is very high in forward_declare (same TypeRef appears across many
     // fn signatures: `&self`, common return types, etc).
-    auto off = tv.offset();
+    auto off = tv.addr();
     if (auto it = logos_to_mlir_cache_.find(off);
         it != logos_to_mlir_cache_.end())
         return it->second;
@@ -153,6 +153,11 @@ mlir::Type MLIRGenImpl::logos_to_mlir(TypeRef tv) {
         // mismatch sizeof, so vec_from_arr's memcpy would overflow / alias.
         if (elem_tv && elem_tv.kind() == LogosType::Kind::TraitObject)
             return cache_ret(mlir::LLVM::LLVMArrayType::get(dyn_llvm_type(), tv.arr_size()));
+        // `[(); N]`: a zero-size element, laid out as the `()` struct field /
+        // tuple element is (`[0 x i8]`), so the array exists with size 0.
+        if (elem_tv && elem_tv.kind() == LogosType::Kind::Void)
+            return cache_ret(mlir::LLVM::LLVMArrayType::get(
+                mlir::LLVM::LLVMArrayType::get(builder_.getI8Type(), 0), tv.arr_size()));
         auto elem = logos_to_mlir(elem_tv);
         if (!elem) return nullptr;
         return cache_ret(mlir::LLVM::LLVMArrayType::get(elem, tv.arr_size()));
@@ -1154,7 +1159,11 @@ void MLIRGenImpl::register_tagged_enum(lir_view::EnumView ed) {
         vp.disc = v.disc();
         if (info.prefixed) { vp.prefix = info.tag_type; vp.field_base = 1; }
         v.each_payload_type(pool_impl(), [&](TypeRef pt) {
-            if (TypeRef(pt).kind() == LogosType::Kind::Void) return;  // () unit — no field
+            if (TypeRef(pt).kind() == LogosType::Kind::Void) {   // () unit — no field
+                vp.field_of_payload.push_back(-1);
+                return;
+            }
+            vp.field_of_payload.push_back(int(vp.field_types.size()));
             auto ft = logos_to_mlir(pt);
             if (!ft) ft = builder_.getI32Type();
             vp.field_types.push_back(ft);

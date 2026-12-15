@@ -1,0 +1,4 @@
+bounded: 40 read, 40 in place, 40 equal, miss none
+scan: 40 rows, 40 in place, 40 keyed
+unbounded: 10 read, 0 in place, 10 equal
+heap: 5 read, 5 in place, 5 equal

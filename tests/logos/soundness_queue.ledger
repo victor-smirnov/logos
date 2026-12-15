@@ -17,9 +17,7 @@
 # ⚠ A ROW IS NOT AN EXCUSE, AND THIS FILE IS MEANT TO SHRINK. The bc ledger's
 # discipline, copied: every row's program must STILL exhibit the recorded wrong
 # behaviour or the gate reds — a defect that stopped reproducing is either FIXED
-struct_lit_mutref_field_unannotated_static_borrow_refused 3 tests/soundness/open/struct_lit_mutref_field_unannotated_static_borrow_refused refuses
 
-vec_box_invariant_in_t_refused 3 tests/soundness/open/vec_box_invariant_in_t_refused refuses
 
 
 
@@ -107,7 +105,6 @@ vec_box_invariant_in_t_refused 3 tests/soundness/open/vec_box_invariant_in_t_ref
 
 
 
-rpit_hidden_type_visible_admitted 4 tests/soundness/open/rpit_hidden_type_visible_admitted admits
 
 # ── 2026-09-27 FEATURE-INTERACTION AUDIT, clusters OUTSIDE ADR 0030 (docs/audit/2026-09-26-feature-interactions.md; the other 200 clusters are tracked by tests/interactions/clusters.json and close with the ADR 0030 steps) ──
 
@@ -290,5 +287,31 @@ rpit_hidden_type_visible_admitted 4 tests/soundness/open/rpit_hidden_type_visibl
 
 # ── found by the usize-len stage-2 corpus pass
 
-# TOTAL 3
-# SYNC-HASH 743719562ed8037095044d1b77299e39
+# ── the interactions battery (852 matrix pairs vs rustc 1.98.1, tests/interactions)
+
+# ── ADR 0043 R0 probes (owning and borrowed trait objects vs rustc 1.98.1)
+
+# ── vec_* removal: an empty array literal's element type from a later use (rustc: compiles, exit 7)
+empty_array_elem_from_later_use_refused 3 tests/soundness/open/empty_array_elem_from_later_use_refused refuses
+
+# ── ADR 0043 R2: an owning object as the implementor of an unsize (rustc: compiles, exit 105)
+
+# ── ADR 0044 D6 symbol census: Iterator::max/min shadowed by Ord's (rustc: compiles, exit 25)
+
+# ── tests/dyn_exhaustive (trait-object generator): two defects it met that are not dyn-specific
+qualified_call_static_arg_refused 3 tests/soundness/open/qualified_call_static_arg_refused refuses
+
+# ── ADR 0047 R4 neighbour: a `&mut Box<dyn Tr>` receiver against `impl Tr for &mut T` + `impl Tr for Box<T>` (rustc: compiles, exit 15)
+
+# ── ADR 0047 R7: fn-item generic method, Box/Rc/Arc of a borrowed object, Rc<dyn Fn> from a fn value (rustc: compiles, exit 8 / 7 / 7 / 6)
+rc_dyn_fn_from_fn_value_refused 3 tests/soundness/open/rc_dyn_fn_from_fn_value_refused refuses
+unique_borrow_capture_needs_mut_binding 3 tests/soundness/open/unique_borrow_capture_needs_mut_binding refuses
+
+# ── beside squeue paren_deref_assign_skips_old_drop_run: a raw-pointer store skips the old value's drop (rustc: exit 21)
+raw_ptr_assign_skips_old_drop_run 1 tests/soundness/open/raw_ptr_assign_skips_old_drop_run run 20
+
+# ── found by the ptr::write migration: sema admits an unsized non-tail tuple element (`S<(str, usize)>`; rustc: E0277), mlir_gen's layout verifier aborts
+unsized_tuple_elem_admitted_layout_abort 4 tests/soundness/open/unsized_tuple_elem_admitted_layout_abort diag the compiler's layout engines disagree
+
+# TOTAL 6
+# SYNC-HASH f7fb65c5d9f8a335b215a00f9389d6fa

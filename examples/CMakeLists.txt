@@ -34,7 +34,7 @@ function(logos_add_example NAME)
     # because its bodies reference host-only externs); they get -I source.
     # Native runtime archives (fiber switch, liburing wrappers) sit
     # alongside liblstdlib.a and feed the link line.
-    set(_compile_deps logosc ${SRC} ${WRIT_STDLIB} stdlib_binary stdlib_uring logos_rt logos_fibers)
+    set(_compile_deps logosc ${SRC} ${WRIT_STDLIB} stdlib_binary ${LOGOS_STDLIB_ARCHIVES} stdlib_uring logos_rt logos_fibers)
     set(_compile_extra)
     foreach(_a IN LISTS EX_ARCHIVES)
         list(APPEND _compile_extra -l ${_a})

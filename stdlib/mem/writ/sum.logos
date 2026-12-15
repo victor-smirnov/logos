@@ -1,0 +1,176 @@
+// logos.mem.writ.sum — the sum of Writ numbers as a monoid (ADR 0048 R5d)
+//
+// The result type follows OQ14:
+//   integers only          -> an integer, read back as i64 (checked: out of
+//                             range is an overflow, never a wrap);
+//   any decimal, no float  -> a decimal (integers enter at scale 0);
+//   any float, no decimal  -> f64, canonical (−0.0 is +0.0, one NaN);
+//   a float and a decimal  -> refused (`WS_MIXED`).
+// Null is the identity (ignored); a non-number is `WS_NOTNUM`. Errors absorb;
+// of two errors the larger code wins, so combine stays commutative.
+//
+// Integers and decimal coefficients accumulate in i128, bounded by 10^37:
+// integer sums of fewer than 2^64 elements never reach it, so the integer
+// sum is exact and associative; the i64 check happens when the result is
+// read. A decimal sum whose aligned coefficients pass the bound is an
+// overflow, sticky.
+
+package logos.mem.writ.sum;
+
+use logos.lang.option;
+use logos.lang.clone;
+use logos.lang.cmp;
+use logos.lang.num.float;
+use logos.lang.writ.dview;
+use logos.lang.writ.anyval;
+use logos.mem.algebra.measure;
+
+pub const WS_EMPTY: u32 = 0u32;
+pub const WS_INT: u32 = 1u32;
+pub const WS_DEC: u32 = 2u32;
+pub const WS_FLT: u32 = 3u32;
+pub const WS_OVERFLOW: u32 = 4u32;
+pub const WS_MIXED: u32 = 5u32;
+pub const WS_NOTNUM: u32 = 6u32;
+
+/// A partial sum: `kind`, the integer or decimal coefficient `c` at `scale`, or the float `f`.
+pub struct WritSum { pub kind: u32, pub c: i128, pub scale: u32, pub f: f64 }
+
+/// The element map of the sum: a Writ view to its one-element sum.
+pub struct WritSumOf { }
+
+fn ws(kind: u32, c: i128, scale: u32, f: f64) -> WritSum {
+    return WritSum { kind: kind, c: c, scale: scale, f: f };
+}
+
+fn bound() -> i128 {
+    let t: i128 = 1000000000000000000i64 as i128;
+    return t * t * (10i64 as i128);
+}
+
+fn canon(f: f64) -> f64 {
+    if f64_is_nan(f) { return f64_from_bits(0x7FF8000000000000u64); }
+    if f == 0.0f64 { return 0.0f64; }
+    return f;
+}
+
+fn to_f(s: &WritSum) -> f64 {
+    if s.kind == WS_FLT { return s.f; }
+    return s.c as f64;
+}
+
+// c · 10^k, or None past the bound.
+fn rescale(c: i128, k: u32) -> Option<i128> {
+    let lim: i128 = bound() / (10i64 as i128);
+    let mut x: i128 = c;
+    let mut i: u32 = 0u32;
+    while i < k {
+        if x > lim || x < (0i64 as i128) - lim { return Option::None; }
+        x = x * (10i64 as i128);
+        i = i + 1u32;
+    }
+    return Option::Some(x);
+}
+
+impl WritSum {
+    /// The sum as i64, when it is an integer sum within range.
+    pub fn as_i64(&self) -> Option<i64> {
+        let hi: i128 = 9223372036854775807i64 as i128;
+        let lo: i128 = (0i64 - 9223372036854775807i64 - 1i64) as i128;
+        if self.kind != WS_INT || self.c > hi || self.c < lo { return Option::None; }
+        return Option::Some(self.c as i64);
+    }
+    /// The sum as f64, when it is a float sum.
+    pub fn as_f64(&self) -> Option<f64> {
+        if self.kind != WS_FLT { return Option::None; }
+        return Option::Some(self.f);
+    }
+    /// The sum as a Writ decimal (negative, coefficient, scale), when the coefficient fits u64.
+    pub fn as_decimal(&self) -> Option<(bool, u64, u32)> {
+        if self.kind != WS_DEC { return Option::None; }
+        let neg: bool = self.c < (0i64 as i128);
+        let m: i128 = if neg { (0i64 as i128) - self.c } else { self.c };
+        if m > (18446744073709551615u64 as i128) { return Option::None; }
+        return Option::Some((neg, m as u64, self.scale));
+    }
+}
+
+impl Clone for WritSum {
+    fn clone(&self) -> WritSum { return ws(self.kind, self.c, self.scale, self.f); }
+}
+impl PartialEq for WritSum {
+    fn eq(&self, o: &WritSum) -> bool {
+        return self.kind == o.kind && self.c == o.c && self.scale == o.scale
+            && f64_to_bits(self.f) == f64_to_bits(o.f);
+    }
+}
+
+impl Monoid for WritSum {
+    fn empty() -> WritSum { return ws(WS_EMPTY, 0i64 as i128, 0u32, 0.0f64); }
+    fn combine(&self, o: &WritSum) -> WritSum {
+        let z: i128 = 0i64 as i128;
+        if self.kind == WS_EMPTY { return o.clone(); }
+        if o.kind == WS_EMPTY { return self.clone(); }
+        if self.kind >= WS_OVERFLOW || o.kind >= WS_OVERFLOW {
+            return ws(if self.kind > o.kind { self.kind } else { o.kind }, z, 0u32, 0.0f64);
+        }
+        if (self.kind == WS_FLT && o.kind == WS_DEC) || (self.kind == WS_DEC && o.kind == WS_FLT) {
+            return ws(WS_MIXED, z, 0u32, 0.0f64);
+        }
+        if self.kind == WS_FLT || o.kind == WS_FLT {
+            return ws(WS_FLT, z, 0u32, canon(to_f(self) + to_f(o)));
+        }
+        let sc: u32 = if self.scale > o.scale { self.scale } else { o.scale };
+        let a: Option<i128> = rescale(self.c, sc - self.scale);
+        let b: Option<i128> = rescale(o.c, sc - o.scale);
+        if a.is_none() || b.is_none() { return ws(WS_OVERFLOW, z, 0u32, 0.0f64); }
+        let s: i128 = a.unwrap() + b.unwrap();
+        if s > bound() || s < z - bound() { return ws(WS_OVERFLOW, z, 0u32, 0.0f64); }
+        let k: u32 = if self.kind == WS_DEC || o.kind == WS_DEC { WS_DEC } else { WS_INT };
+        return ws(k, s, sc, 0.0f64);
+    }
+}
+impl Commutative for WritSum { }
+
+unsafe fn load_le(p: *const u8, n: u64) -> u64 {
+    let mut v: u64 = 0u64;
+    let mut i: u64 = 0u64;
+    while i < n && i < 8u64 {
+        v = v | ((*(((p as i64) + (i as i64)) as *const u8) as u64) << (i * 8u64));
+        i = i + 1u64;
+    }
+    return v;
+}
+
+impl Measure<DView> for WritSumOf {
+    type M = WritSum;
+    fn measure(e: &DView) -> WritSum {
+        let t: u64 = e.type_code();
+        let z: i128 = 0i64 as i128;
+        if dv_space(t) != DV_SPACE_WRIT { return ws(WS_NOTNUM, z, 0u32, 0.0f64); }
+        let c: u64 = dv_code(t);
+        let p: *const u8 = e.obj_ptr();
+        let len: u64 = e.obj_len();
+        if c == 0u64 { return WritSum::empty(); }
+        if c == W_U64 || c == WT_U8 as u64 || c == WT_U16 as u64 || c == WT_U24 as u64 {
+            return ws(WS_INT, unsafe { load_le(p, len) } as i128, 0u32, 0.0f64);
+        }
+        if c == W_I64 || c == WA_I56 as u64 || c == WT_I8 as u64 || c == WT_I16 as u64 || c == WT_I24 as u64 {
+            let raw: u64 = unsafe { load_le(p, len) };
+            let sh: u64 = if len > 0u64 && len < 8u64 { 64u64 - len * 8u64 } else { 0u64 };
+            return ws(WS_INT, (((raw << sh) as i64) >> (sh as i64)) as i128, 0u32, 0.0f64);
+        }
+        if c == W_F64 { return ws(WS_FLT, z, 0u32, canon(f64_from_bits(unsafe { load_le(p, 8u64) }))); }
+        if c == W_F32 {
+            let b: u32 = unsafe { load_le(p, 4u64) } as u32;
+            return ws(WS_FLT, z, 0u32, canon(f32_from_bits(b) as f64));
+        }
+        if c == W_DECIMAL {
+            let spec: u64 = unsafe { load_le(p, 4u64) };
+            let m: i128 = unsafe { load_le(((p as i64) + 8i64) as *const u8, 8u64) } as i128;
+            let neg: bool = (spec & 0x80000000u64) != 0u64;
+            return ws(WS_DEC, if neg { z - m } else { m }, (spec & 0xFFFu64) as u32, 0.0f64);
+        }
+        return ws(WS_NOTNUM, z, 0u32, 0.0f64);
+    }
+}

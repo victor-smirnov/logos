@@ -1,0 +1,8 @@
+// ADR 0043 R1: `impl<T: Clone> Clone for Box<T>` is not `Box<dyn Sp>`'s (T = `dyn Sp` is not Clone).
+package t;
+use logos.mem.boxed; use logos.std.fmt;
+trait Sp { fn v(&self) -> i64; }
+struct A { x: i64 }
+impl Sp for A { fn v(&self) -> i64 { return self.x; } }
+fn dup<T: Clone>(t: &T) -> T { return t.clone(); }
+fn main() { let b: Box<dyn Sp> = Box::new(A { x: 5 }); let c = dup(&b); println!("{}", b.v() + c.v()); }
