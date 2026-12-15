@@ -64,7 +64,7 @@ get 1
   title         Good Omens
   subtitle      The Nice and Accurate Prophecies of Agnes Nutter, Witch
   authors       Terry Pratchett, Neil Gaiman
-  published
+  published     1990-05
   isbn          (none)
   copies        1
   on the wire   keys 0 1 2 6
@@ -76,7 +76,7 @@ stats           4 books, 7 copies; Pratchett 2, Gaiman 2, Herbert 1
 view partial    not a Book (a required field is missing)
 round trips     10
 v1 add          id 4, sent keys 0 1 2 5
-v1 get 4        Mort, shelf (none)
+v1 get 4        Mort (1987-11), shelf (none)
 v1 get 1        Good Omens, keys 0 1 2 6 (6 is v2's subtitle)
 v1 search       Good Omens, Small Gods, Mort
 v1 stats        5 books
