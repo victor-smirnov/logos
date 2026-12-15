@@ -1,0 +1,371 @@
+fm lit -100 100: n 61 sum 92155
+fm rev -100 100: n 61 sum 92155
+fm cc min max: n 3004 sum 4860502
+fm co min max: n 3003 sum 4769502
+fm oc min max: n 3003 sum 4770502
+fm oo min max: n 3002 sum 4679502
+fm cc -100 100: n 61 sum 92155
+fm co -100 100: n 61 sum 92155
+fm oc -100 100: n 61 sum 92155
+fm oo -100 100: n 61 sum 92155
+fm cc 0 0: n 0 sum 0
+fm co 0 0: n 0 sum 0
+fm oc 0 0: n 0 sum 0
+fm oo 0 0: n 0 sum 0
+fm cc 17 17: n 0 sum 0
+fm co 17 17: n 0 sum 0
+fm oc 17 17: n 0 sum 0
+fm oo 17 17: n 0 sum 0
+fm cc 100 -100: n 0 sum 0
+fm co 100 -100: n 0 sum 0
+fm oc 100 -100: n 0 sum 0
+fm oo 100 -100: n 0 sum 0
+fm cc 4000 5006: n 302 sum 450891
+fm co 4000 5006: n 301 sum 449851
+fm oc 4000 5006: n 302 sum 450891
+fm oo 4000 5006: n 301 sum 449851
+fm cc min min: n 1 sum 90000
+fm co min min: n 0 sum 0
+fm oc min min: n 0 sum 0
+fm oo min min: n 0 sum 0
+fm cc max max: n 1 sum 91000
+fm co max max: n 0 sum 0
+fm oc max max: n 0 sum 0
+fm oo max max: n 0 sum 0
+fm cc 9223372036854775806 max: n 2 sum 182001
+fm co 9223372036854775806 max: n 1 sum 91001
+fm oc 9223372036854775806 max: n 1 sum 91000
+fm oo 9223372036854775806 max: n 0 sum 0
+fm cc -5000 -4990: n 4 sum 5061
+fm co -5000 -4990: n 4 sum 5061
+fm oc -5000 -4990: n 3 sum 5061
+fm oo -5000 -4990: n 3 sum 5061
+fm cc 5007 max: n 2 sum 182001
+fm co 5007 max: n 1 sum 91001
+fm oc 5007 max: n 2 sum 182001
+fm oo 5007 max: n 1 sum 91001
+tk k0cc min max: n 3012 sum 5588520 b 179700937
+tk k0co min max: n 3006 sum 5040510 b 597356927
+tk k0oc min max: n 3007 sum 5138510 b 179700927
+tk k0oo min max: n 3001 sum 4590500 b 597356917
+tk k0cc -21 21: n 344 sum 604442 b 584064776
+tk k0co -21 21: n 295 sum 531089 b 583828537
+tk k0oc -21 21: n 295 sum 531383 b 583805078
+tk k0oo -21 21: n 246 sum 458030 b 583568839
+tk k0cc 14 14: n 50 sum 165304 b 582582488
+tk k0co 14 14: n 0 sum 0 b 0
+tk k0oc 14 14: n 0 sum 0 b 0
+tk k0oo 14 14: n 0 sum 0 b 0
+tk k0cc 21 -21: n 0 sum 0 b 0
+tk k0co 21 -21: n 0 sum 0 b 0
+tk k0oc 21 -21: n 0 sum 0 b 0
+tk k0oo 21 -21: n 0 sum 0 b 0
+tk k0cc min min: n 5 sum 450010 b 10
+tk k0co min min: n 0 sum 0 b 0
+tk k0oc min min: n 0 sum 0 b 0
+tk k0oo min min: n 0 sum 0 b 0
+tk k0cc max max: n 6 sum 548010 b 582344017
+tk k0co max max: n 0 sum 0 b 0
+tk k0oc max max: n 0 sum 0 b 0
+tk k0oo max max: n 0 sum 0 b 0
+tk k0cc 200 210: n 98 sum 149303 b 483743
+tk k0co 200 210: n 49 sum 74627 b 247996
+tk k0oc 200 210: n 98 sum 149303 b 483743
+tk k0oo 200 210: n 49 sum 74627 b 247996
+tk k0cc 203 max: n 104 sum 697313 b 582827760
+tk k0co 203 max: n 98 sum 149303 b 483743
+tk k0oc 203 max: n 55 sum 622686 b 582579764
+tk k0oo 203 max: n 49 sum 74676 b 235747
+tk k0cc min -203: n 105 sum 599510 b 502718
+tk k0co min -203: n 55 sum 524735 b 253529
+tk k0oc min -203: n 100 sum 149500 b 502708
+tk k0oo min -203: n 50 sum 74725 b 253519
+tk k1cc 14 0 umax: n 50 sum 165304 b 582582488
+tk k1co 14 0 umax: n 49 sum 73304 b 238481
+tk k1oc 14 0 umax: n 50 sum 165304 b 582582488
+tk k1oo 14 0 umax: n 49 sum 73304 b 238481
+tk k1cc 14 1000 5000: n 22 sum 34193 b 65003
+tk k1co 14 1000 5000: n 22 sum 34193 b 65003
+tk k1oc 14 1000 5000: n 22 sum 34193 b 65003
+tk k1oo 14 1000 5000: n 22 sum 34193 b 65003
+tk k1cc 14 3233 3233: n 1 sum 32 b 3233
+tk k1co 14 3233 3233: n 0 sum 0 b 0
+tk k1oc 14 3233 3233: n 0 sum 0 b 0
+tk k1oo 14 3233 3233: n 0 sum 0 b 0
+tk k1cc 14 5000 1000: n 0 sum 0 b 0
+tk k1co 14 5000 1000: n 0 sum 0 b 0
+tk k1oc 14 5000 1000: n 0 sum 0 b 0
+tk k1oo 14 5000 1000: n 0 sum 0 b 0
+tk k1cc 14 0 4: n 0 sum 0 b 0
+tk k1co 14 0 4: n 0 sum 0 b 0
+tk k1oc 14 0 4: n 0 sum 0 b 0
+tk k1oo 14 0 4: n 0 sum 0 b 0
+tk k1cc 14 5 9: n 0 sum 0 b 0
+tk k1co 14 5 9: n 0 sum 0 b 0
+tk k1oc 14 5 9: n 0 sum 0 b 0
+tk k1oo 14 5 9: n 0 sum 0 b 0
+tk k1cc 14 9000 umax: n 5 sum 97618 b 582381855
+tk k1co 14 9000 umax: n 4 sum 5618 b 37848
+tk k1oc 14 9000 umax: n 5 sum 97618 b 582381855
+tk k1oo 14 9000 umax: n 4 sum 5618 b 37848
+tk k1cc 14 umax umax: n 1 sum 92000 b 582344007
+tk k1co 14 umax umax: n 0 sum 0 b 0
+tk k1oc 14 umax umax: n 0 sum 0 b 0
+tk k1oo 14 umax umax: n 0 sum 0 b 0
+tk k1cc 3 0 umax: n 0 sum 0 b 0
+tk k1co 3 0 umax: n 0 sum 0 b 0
+tk k1oc 3 0 umax: n 0 sum 0 b 0
+tk k1oo 3 0 umax: n 0 sum 0 b 0
+tk k1cc 3 1000 5000: n 0 sum 0 b 0
+tk k1co 3 1000 5000: n 0 sum 0 b 0
+tk k1oc 3 1000 5000: n 0 sum 0 b 0
+tk k1oo 3 1000 5000: n 0 sum 0 b 0
+tk k1cc 3 3233 3233: n 0 sum 0 b 0
+tk k1co 3 3233 3233: n 0 sum 0 b 0
+tk k1oc 3 3233 3233: n 0 sum 0 b 0
+tk k1oo 3 3233 3233: n 0 sum 0 b 0
+tk k1cc 3 5000 1000: n 0 sum 0 b 0
+tk k1co 3 5000 1000: n 0 sum 0 b 0
+tk k1oc 3 5000 1000: n 0 sum 0 b 0
+tk k1oo 3 5000 1000: n 0 sum 0 b 0
+tk k1cc 3 0 4: n 0 sum 0 b 0
+tk k1co 3 0 4: n 0 sum 0 b 0
+tk k1oc 3 0 4: n 0 sum 0 b 0
+tk k1oo 3 0 4: n 0 sum 0 b 0
+tk k1cc 3 5 9: n 0 sum 0 b 0
+tk k1co 3 5 9: n 0 sum 0 b 0
+tk k1oc 3 5 9: n 0 sum 0 b 0
+tk k1oo 3 5 9: n 0 sum 0 b 0
+tk k1cc 3 9000 umax: n 0 sum 0 b 0
+tk k1co 3 9000 umax: n 0 sum 0 b 0
+tk k1oc 3 9000 umax: n 0 sum 0 b 0
+tk k1oo 3 9000 umax: n 0 sum 0 b 0
+tk k1cc 3 umax umax: n 0 sum 0 b 0
+tk k1co 3 umax umax: n 0 sum 0 b 0
+tk k1oc 3 umax umax: n 0 sum 0 b 0
+tk k1oo 3 umax umax: n 0 sum 0 b 0
+tk k1cc min 0 umax: n 5 sum 450010 b 10
+tk k1co min 0 umax: n 5 sum 450010 b 10
+tk k1oc min 0 umax: n 4 sum 360010 b 10
+tk k1oo min 0 umax: n 4 sum 360010 b 10
+tk k1cc min 1000 5000: n 0 sum 0 b 0
+tk k1co min 1000 5000: n 0 sum 0 b 0
+tk k1oc min 1000 5000: n 0 sum 0 b 0
+tk k1oo min 1000 5000: n 0 sum 0 b 0
+tk k1cc min 3233 3233: n 0 sum 0 b 0
+tk k1co min 3233 3233: n 0 sum 0 b 0
+tk k1oc min 3233 3233: n 0 sum 0 b 0
+tk k1oo min 3233 3233: n 0 sum 0 b 0
+tk k1cc min 5000 1000: n 0 sum 0 b 0
+tk k1co min 5000 1000: n 0 sum 0 b 0
+tk k1oc min 5000 1000: n 0 sum 0 b 0
+tk k1oo min 5000 1000: n 0 sum 0 b 0
+tk k1cc min 0 4: n 5 sum 450010 b 10
+tk k1co min 0 4: n 4 sum 360006 b 6
+tk k1oc min 0 4: n 4 sum 360010 b 10
+tk k1oo min 0 4: n 3 sum 270006 b 6
+tk k1cc min 5 9: n 0 sum 0 b 0
+tk k1co min 5 9: n 0 sum 0 b 0
+tk k1oc min 5 9: n 0 sum 0 b 0
+tk k1oo min 5 9: n 0 sum 0 b 0
+tk k1cc min 9000 umax: n 0 sum 0 b 0
+tk k1co min 9000 umax: n 0 sum 0 b 0
+tk k1oc min 9000 umax: n 0 sum 0 b 0
+tk k1oo min 9000 umax: n 0 sum 0 b 0
+tk k1cc min umax umax: n 0 sum 0 b 0
+tk k1co min umax umax: n 0 sum 0 b 0
+tk k1oc min umax umax: n 0 sum 0 b 0
+tk k1oo min umax umax: n 0 sum 0 b 0
+tk k1cc max 0 umax: n 6 sum 548010 b 582344017
+tk k1co max 0 umax: n 5 sum 455010 b 10
+tk k1oc max 0 umax: n 5 sum 457010 b 582344017
+tk k1oo max 0 umax: n 4 sum 364010 b 10
+tk k1cc max 1000 5000: n 0 sum 0 b 0
+tk k1co max 1000 5000: n 0 sum 0 b 0
+tk k1oc max 1000 5000: n 0 sum 0 b 0
+tk k1oo max 1000 5000: n 0 sum 0 b 0
+tk k1cc max 3233 3233: n 0 sum 0 b 0
+tk k1co max 3233 3233: n 0 sum 0 b 0
+tk k1oc max 3233 3233: n 0 sum 0 b 0
+tk k1oo max 3233 3233: n 0 sum 0 b 0
+tk k1cc max 5000 1000: n 0 sum 0 b 0
+tk k1co max 5000 1000: n 0 sum 0 b 0
+tk k1oc max 5000 1000: n 0 sum 0 b 0
+tk k1oo max 5000 1000: n 0 sum 0 b 0
+tk k1cc max 0 4: n 5 sum 455010 b 10
+tk k1co max 0 4: n 4 sum 364006 b 6
+tk k1oc max 0 4: n 4 sum 364010 b 10
+tk k1oo max 0 4: n 3 sum 273006 b 6
+tk k1cc max 5 9: n 0 sum 0 b 0
+tk k1co max 5 9: n 0 sum 0 b 0
+tk k1oc max 5 9: n 0 sum 0 b 0
+tk k1oo max 5 9: n 0 sum 0 b 0
+tk k1cc max 9000 umax: n 1 sum 93000 b 582344007
+tk k1co max 9000 umax: n 0 sum 0 b 0
+tk k1oc max 9000 umax: n 1 sum 93000 b 582344007
+tk k1oo max 9000 umax: n 0 sum 0 b 0
+tk k1cc max umax umax: n 1 sum 93000 b 582344007
+tk k1co max umax umax: n 0 sum 0 b 0
+tk k1oc max umax umax: n 0 sum 0 b 0
+tk k1oo max umax umax: n 0 sum 0 b 0
+tk kkcc (14,1000) (21,500): n 49 sum 162103 b 582581500
+tk kkco (14,1000) (21,500): n 49 sum 162103 b 582581500
+tk kkoc (14,1000) (21,500): n 49 sum 162103 b 582581500
+tk kkoo (14,1000) (21,500): n 49 sum 162103 b 582581500
+tk kkcc (min,0) (min,3): n 4 sum 360006 b 6
+tk kkco (min,0) (min,3): n 3 sum 270003 b 3
+tk kkoc (min,0) (min,3): n 3 sum 270006 b 6
+tk kkoo (min,0) (min,3): n 2 sum 180003 b 3
+tk kkcc (max,3) (max,umax): n 3 sum 275007 b 582344014
+tk kkco (max,3) (max,umax): n 2 sum 182007 b 7
+tk kkoc (max,3) (max,umax): n 2 sum 184004 b 582344011
+tk kkoo (max,3) (max,umax): n 1 sum 91004 b 4
+tk kkcc (21,0) (14,0): n 0 sum 0 b 0
+tk kkco (21,0) (14,0): n 0 sum 0 b 0
+tk kkoc (21,0) (14,0): n 0 sum 0 b 0
+tk kkoo (21,0) (14,0): n 0 sum 0 b 0
+tk kkcc (-7,5000) (-7,5000): n 0 sum 0 b 0
+tk kkco (-7,5000) (-7,5000): n 0 sum 0 b 0
+tk kkoc (-7,5000) (-7,5000): n 0 sum 0 b 0
+tk kkoo (-7,5000) (-7,5000): n 0 sum 0 b 0
+tk kkcc (min,0) (max,umax): n 3012 sum 5588520 b 179700937
+tk kkco (min,0) (max,umax): n 3011 sum 5495520 b 597356937
+tk kkoc (min,0) (max,umax): n 3011 sum 5498520 b 179700937
+tk kkoo (min,0) (max,umax): n 3010 sum 5405520 b 597356937
+sk s0cc '' 'b': n 21 sum 4294967623
+sk s0co '' 'b': n 17 sum 4294967559
+sk s0oc '' 'b': n 17 sum 4294967563
+sk s0oo '' 'b': n 13 sum 4294967499
+sk s0cc 'a' 'ab': n 9 sum 4294967427
+sk s0co 'a' 'ab': n 4 sum 64
+sk s0oc 'a' 'ab': n 5 sum 4294967363
+sk s0oo 'a' 'ab': n 0 sum 0
+sk s0cc 'ab' 'ab': n 5 sum 4294967363
+sk s0co 'ab' 'ab': n 0 sum 0
+sk s0oc 'ab' 'ab': n 0 sum 0
+sk s0oo 'ab' 'ab': n 0 sum 0
+sk s0cc 'ab' 'abc': n 9 sum 4294967435
+sk s0co 'ab' 'abc': n 5 sum 4294967363
+sk s0oc 'ab' 'abc': n 4 sum 72
+sk s0oo 'ab' 'abc': n 0 sum 0
+sk s0cc 'abc' 'a': n 0 sum 0
+sk s0co 'abc' 'a': n 0 sum 0
+sk s0oc 'abc' 'a': n 0 sum 0
+sk s0oo 'abc' 'a': n 0 sum 0
+sk s0cc '' '': n 4 sum 60
+sk s0co '' '': n 0 sum 0
+sk s0oc '' '': n 0 sum 0
+sk s0oo '' '': n 0 sum 0
+sk s0cc 'abd' 'z': n 4 sum 64
+sk s0co 'abd' 'z': n 4 sum 64
+sk s0oc 'abd' 'z': n 4 sum 64
+sk s0oo 'abd' 'z': n 4 sum 64
+sk s0cc 'aa' 'abb': n 5 sum 4294967363
+sk s0co 'aa' 'abb': n 5 sum 4294967363
+sk s0oc 'aa' 'abb': n 5 sum 4294967363
+sk s0oo 'aa' 'abb': n 5 sum 4294967363
+sk s1cc '' 0 umax: n 4 sum 60
+sk s1co '' 0 umax: n 4 sum 60
+sk s1oc '' 0 umax: n 3 sum 60
+sk s1oo '' 0 umax: n 3 sum 60
+sk s1cc '' 12 22: n 1 sum 20
+sk s1co '' 12 22: n 1 sum 20
+sk s1oc '' 12 22: n 1 sum 20
+sk s1oo '' 12 22: n 1 sum 20
+sk s1cc '' 13 13: n 0 sum 0
+sk s1co '' 13 13: n 0 sum 0
+sk s1oc '' 13 13: n 0 sum 0
+sk s1oo '' 13 13: n 0 sum 0
+sk s1cc '' 22 12: n 0 sum 0
+sk s1co '' 22 12: n 0 sum 0
+sk s1oc '' 22 12: n 0 sum 0
+sk s1oo '' 22 12: n 0 sum 0
+sk s1cc '' 32 umax: n 0 sum 0
+sk s1co '' 32 umax: n 0 sum 0
+sk s1oc '' 32 umax: n 0 sum 0
+sk s1oo '' 32 umax: n 0 sum 0
+sk s1cc '' umax umax: n 0 sum 0
+sk s1co '' umax umax: n 0 sum 0
+sk s1oc '' umax umax: n 0 sum 0
+sk s1oo '' umax umax: n 0 sum 0
+sk s1cc 'ab' 0 umax: n 5 sum 4294967363
+sk s1co 'ab' 0 umax: n 4 sum 68
+sk s1oc 'ab' 0 umax: n 5 sum 4294967363
+sk s1oo 'ab' 0 umax: n 4 sum 68
+sk s1cc 'ab' 12 22: n 2 sum 34
+sk s1co 'ab' 12 22: n 1 sum 12
+sk s1oc 'ab' 12 22: n 1 sum 22
+sk s1oo 'ab' 12 22: n 0 sum 0
+sk s1cc 'ab' 13 13: n 0 sum 0
+sk s1co 'ab' 13 13: n 0 sum 0
+sk s1oc 'ab' 13 13: n 0 sum 0
+sk s1oo 'ab' 13 13: n 0 sum 0
+sk s1cc 'ab' 22 12: n 0 sum 0
+sk s1co 'ab' 22 12: n 0 sum 0
+sk s1oc 'ab' 22 12: n 0 sum 0
+sk s1oo 'ab' 22 12: n 0 sum 0
+sk s1cc 'ab' 32 umax: n 2 sum 4294967327
+sk s1co 'ab' 32 umax: n 1 sum 32
+sk s1oc 'ab' 32 umax: n 1 sum 4294967295
+sk s1oo 'ab' 32 umax: n 0 sum 0
+sk s1cc 'ab' umax umax: n 1 sum 4294967295
+sk s1co 'ab' umax umax: n 0 sum 0
+sk s1oc 'ab' umax umax: n 0 sum 0
+sk s1oo 'ab' umax umax: n 0 sum 0
+sk s1cc 'abc' 0 umax: n 4 sum 72
+sk s1co 'abc' 0 umax: n 4 sum 72
+sk s1oc 'abc' 0 umax: n 4 sum 72
+sk s1oo 'abc' 0 umax: n 4 sum 72
+sk s1cc 'abc' 12 22: n 1 sum 13
+sk s1co 'abc' 12 22: n 1 sum 13
+sk s1oc 'abc' 12 22: n 1 sum 13
+sk s1oo 'abc' 12 22: n 1 sum 13
+sk s1cc 'abc' 13 13: n 1 sum 13
+sk s1co 'abc' 13 13: n 0 sum 0
+sk s1oc 'abc' 13 13: n 0 sum 0
+sk s1oo 'abc' 13 13: n 0 sum 0
+sk s1cc 'abc' 22 12: n 0 sum 0
+sk s1co 'abc' 22 12: n 0 sum 0
+sk s1oc 'abc' 22 12: n 0 sum 0
+sk s1oo 'abc' 22 12: n 0 sum 0
+sk s1cc 'abc' 32 umax: n 1 sum 33
+sk s1co 'abc' 32 umax: n 1 sum 33
+sk s1oc 'abc' 32 umax: n 1 sum 33
+sk s1oo 'abc' 32 umax: n 1 sum 33
+sk s1cc 'abc' umax umax: n 0 sum 0
+sk s1co 'abc' umax umax: n 0 sum 0
+sk s1oc 'abc' umax umax: n 0 sum 0
+sk s1oo 'abc' umax umax: n 0 sum 0
+sk s1cc 'abd' 0 umax: n 0 sum 0
+sk s1co 'abd' 0 umax: n 0 sum 0
+sk s1oc 'abd' 0 umax: n 0 sum 0
+sk s1oo 'abd' 0 umax: n 0 sum 0
+sk s1cc 'abd' 12 22: n 0 sum 0
+sk s1co 'abd' 12 22: n 0 sum 0
+sk s1oc 'abd' 12 22: n 0 sum 0
+sk s1oo 'abd' 12 22: n 0 sum 0
+sk s1cc 'abd' 13 13: n 0 sum 0
+sk s1co 'abd' 13 13: n 0 sum 0
+sk s1oc 'abd' 13 13: n 0 sum 0
+sk s1oo 'abd' 13 13: n 0 sum 0
+sk s1cc 'abd' 22 12: n 0 sum 0
+sk s1co 'abd' 22 12: n 0 sum 0
+sk s1oc 'abd' 22 12: n 0 sum 0
+sk s1oo 'abd' 22 12: n 0 sum 0
+sk s1cc 'abd' 32 umax: n 0 sum 0
+sk s1co 'abd' 32 umax: n 0 sum 0
+sk s1oc 'abd' 32 umax: n 0 sum 0
+sk s1oo 'abd' 32 umax: n 0 sum 0
+sk s1cc 'abd' umax umax: n 0 sum 0
+sk s1co 'abd' umax umax: n 0 sum 0
+sk s1oc 'abd' umax umax: n 0 sum 0
+sk s1oo 'abd' umax umax: n 0 sum 0
+fm eqb 2919 0 3000: n 1 sum 1
+fm eqb 2919 3000 4000: n 0 sum 0
+fm eqb 17 min max: n 0 sum 0
+fm eqb max 0 max: n 1 sum 91000
+fm eqb max min 100: n 0 sum 0
+tk k0eqb 14 -21 21: n 50 sum 165304 b 582582488
+tk k0eqb 14 20 30: n 0 sum 0 b 0
+tk k0eqb max min max: n 6 sum 548010 b 582344017
+tk k0eqb 15 min max: n 0 sum 0 b 0

@@ -1,0 +1,13 @@
+// Closed squeue row closure_raw_fat_capture_object_lifetime_refused (tier 3): a `move` closure over `q: *const [i64]`
+// boxed as `Box<dyn Fn() -> i64 + 'a>` was refused "lifetime `'_` may not live long enough". A raw fat pointer or an
+// owning `Box<[T]>` / `Box<S<..>>` has no region of its own: it outlives the bound when what it holds does.
+// rustc 1.98.1 --edition 2021: exit 22.
+package closure_raw_fat_capture_object_lifetime_refused;
+fn mkc<'a>(q: *const [i64]) -> Box<dyn Fn() -> i64 + 'a> {
+    return Box::new(move || -> i64 { unsafe { let s: &[i64] = &*q; return s[1]; } });
+}
+fn main() -> i32 {
+    let a: [i64; 3] = [11, 22, 33];
+    let c = mkc(&a);
+    return c() as i32;
+}

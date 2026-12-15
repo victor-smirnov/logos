@@ -1,4 +1,4 @@
-// Writ — never-move segment Allocator: bump-alloc, append-on-full, and the
+// Writ — never-move segment WritZone: bump-alloc, append-on-full, and the
 // invariant that growth (a new segment) NEVER invalidates earlier pointers.
 package test;
 
@@ -7,7 +7,7 @@ use logos.lang.writ.allocator;
 fn main() -> i32 {
     unsafe {
         // small segments (32 data bytes) so a third 8-byte alloc forces append
-        let mut h: Allocator = allocator_new(32);
+        let mut h: WritZone = allocator_new(32);
 
         let p0: *mut i64 = allocator_alloc(&mut h, 8, 8) as *mut i64;
         *p0 = 100;

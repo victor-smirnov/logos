@@ -1,0 +1,1 @@
+operator '&': no implementation for `f64 & {integer}`

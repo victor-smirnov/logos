@@ -3,6 +3,7 @@
 
 package lforge.cmd;
 use logos.lang.mem;
+use logos.lang.alloc;
 
 use logos.mem.string;
 use logos.lang.str;
@@ -162,7 +163,7 @@ pub fn cmd_build_selected(m: &Manifest, profile: &str, selected_idx: i64, use_lo
     // Compute which targets to actually build. If selected_idx < 0 → all.
     // Else mark selected + transitively close over deps and intersect.
     let nt: usize = m.targets.length();
-    let want: *mut u8 = alloc(nt);
+    let want: *mut u8 = alloc(Layout::from_size_align_unchecked(nt, 8));
     let mut wi: usize = 0;
     while wi < nt {
         if selected_idx < 0 as i64 { want[wi] = 1 as u8; }
@@ -291,10 +292,10 @@ pub fn cmd_build_selected(m: &Manifest, profile: &str, selected_idx: i64, use_lo
     }
     sched.finish();
     if failed != 0 {
-        dealloc(want);
+        dealloc(want, Layout::from_size_align_unchecked(nt, 8));
         return failed;
     }
-    dealloc(want);
+    dealloc(want, Layout::from_size_align_unchecked(nt, 8));
     // Record the compiler version that produced these outputs (best-effort; the
     // profile dir exists once a target has built). Next build compares against it.
     if cur_ver.len() > 0 {
@@ -591,7 +592,7 @@ pub fn test_link_argv(test_name: &String, targets: &Vec<Target>, profile: &str,
     collect_lib_archives(targets, profile, &mut all_lib_archs);
     let lan: usize = all_lib_archs.length();
     // ALL FOUR stdlib layers (std+lcm+mem+lang) inside one ld group: a test
-    // may reference any layer directly (e.g. logos.lang.mem::alloc), and
+    // may reference any layer directly (e.g. logos.lang.alloc::alloc), and
     // archive cross-references make single-pass left-to-right ordering
     // fragile — the group mirrors the repo ctest harness (run_test.sh).
     // The set must equal logosc's symbol-discovery glob (all liblogos-*.a):

@@ -1,0 +1,9 @@
+// Closed squeue row static_generic_fn_item_init_refused (tier 3): `static F: fn(i64) -> i64 = idf::<i64>;` was
+// refused. A generic fn item is a value; mono instantiates the fn an initializer names and rewrites the node to its
+// instance. rustc 1.98.1 --edition 2021: exit 11.
+package static_generic_fn_item_init_refused;
+fn idf<T>(t: T) -> T { return t; }
+static F: fn(i64) -> i64 = idf::<i64>;
+fn main() -> i32 {
+    return F(11) as i32;
+}

@@ -19,7 +19,7 @@
 package logos.lang.writ.wstring;
 
 use logos.lang.writ.container;   // Writ, writ_alloc_bytes
-use logos.lang.writ.allocator;   // Allocator, allocator_alloc
+use logos.lang.writ.allocator;   // WritZone, allocator_alloc
 use logos.lang.cell;
 use logos.lang.writ.anyval;      // WAny (heterogeneous element)
 use logos.lang.str;                 // str_from_raw
@@ -46,11 +46,11 @@ impl SelfDescribing for WString {
     }
 }
 
-/// Interns `s` through a raw `Allocator`: allocates `vlen_encode_size(n) + n` bytes in
+/// Interns `s` through a raw `WritZone`: allocates `vlen_encode_size(n) + n` bytes in
 /// one arena chunk, writes the vlen length prefix, then copies the payload after it.
-/// Taking `*mut Allocator` (not the whole `Writ`) lets a container that holds only its
+/// Taking `*mut WritZone` (not the whole `Writ`) lets a container that holds only its
 /// allocator back-pointer — e.g. `WArray<WAny>` — intern strings without the full handle.
-pub unsafe fn wstring_in_alloc(alloc: *mut Allocator, s: &str) -> *mut WString {
+pub unsafe fn wstring_in_alloc(alloc: *mut WritZone, s: &str) -> *mut WString {
     let n: u64 = s.len() as u64;
     let total: i64 = (vlen_encode_size(n) as i64) + (n as i64);
     let raw: *mut u8 = alloc_tagged(alloc, total, W_STRING);   // in-band Ref tag

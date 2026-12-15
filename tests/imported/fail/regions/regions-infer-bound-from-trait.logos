@@ -5,8 +5,11 @@
 // own type-outlives bounds were carried by `push_type_params` for nobody
 // to read; plus `in_generic_context` deferred the whole call so the bound
 // was checked nowhere at all.
+// RE-PORTED: the first port wrote `Inv<'a> { x: &'a mut i64 }`, COVARIANT in 'a, for upstream's
+// `Option<&'a mut &'a isize>`; rustc 1.98.1 ADMITS the covariant program. Invariant in 'a, as upstream,
+// the callee's 'a is the caller's and A: 'a is required. Checked by a run of this program under rustc 1.98.1.
 package regions_infer_bound_from_trait;
-struct Inv<'a> { x: &'a mut i64 }
+struct Inv<'a> { x: &'a mut &'a i64 }
 fn check_bound<'a, A: 'a>(x: Inv<'a>, a: A) { }
 fn bar1<'a, A>(x: Inv<'a>, a: A) { check_bound(x, a); }
 fn main() -> i32 { return 0i32; }

@@ -1,0 +1,18 @@
+// Closed squeue row box_dyn_field_of_lifetime_struct_refused (tier 3): `rd(&cs.e)` with `struct C<'a> { e: Box<dyn Tr>,
+// z: &'a i64 }` and `fn rd(x: &Box<dyn Tr>)` was refused "'zz' does not live long enough": the borrow checker read
+// the field's region as the struct's 'a. An owning object's region is its bound, 'static here (rustc's default).
+// rustc 1.98.1 --edition 2021: exit 1.
+package box_dyn_field_of_lifetime_struct_refused;
+use logos.mem.boxed;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+struct C<'a> { e: Box<dyn Tr>, z: &'a i64 }
+fn mkb(k: i64) -> Box<dyn Tr> { return Box::new(D { k: k }); }
+fn rd(x: &Box<dyn Tr>) -> i64 { return x.get(); }
+fn main() -> i32 {
+    let zz: i64 = 3;
+    let cs: C = C { e: mkb(1), z: &zz };
+    let r = rd(&cs.e);
+    return r as i32;
+}

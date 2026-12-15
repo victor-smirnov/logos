@@ -1,0 +1,90 @@
+// quote_item! `#( e1, e2 ),*` / `#( m1 m2 )*`: every group kind takes a
+// sequence body, each iteration emitting all of it in order (Rust quote!):
+// call args, array elements, params, fields (both separators), struct-literal
+// fields, struct-pattern fields, variant-pattern args, type args, type params,
+// match arms, items, impl items, use decls, and a quote_block! statement group.
+package main;
+
+use logos.std.compiler.metaprog;
+use logos.mem.collections.vec;
+use logos.std.fmt;
+
+fn gen() -> QuoteItemBlob {
+    let mut f: Vec<Ident> = Vec::<Ident>::new(); f.push(Ident::new("a")); f.push(Ident::new("ccc"));
+    let mut g: Vec<Ident> = Vec::<Ident>::new(); g.push(Ident::new("bb")); g.push(Ident::new("d"));
+    let mut tf: Vec<Ident> = Vec::<Ident>::new(); tf.push(Ident::new("u8")); tf.push(Ident::new("u32"));
+    let mut tg: Vec<Ident> = Vec::<Ident>::new(); tg.push(Ident::new("u16")); tg.push(Ident::new("u64"));
+    let mut pf: Vec<Ident> = Vec::<Ident>::new(); pf.push(Ident::new("A")); pf.push(Ident::new("C"));
+    let mut pg: Vec<Ident> = Vec::<Ident>::new(); pg.push(Ident::new("B")); pg.push(Ident::new("D"));
+    let mut nf: Vec<Ident> = Vec::<Ident>::new(); nf.push(Ident::new("fa")); nf.push(Ident::new("fccc"));
+    let mut ng: Vec<Ident> = Vec::<Ident>::new(); ng.push(Ident::new("fbb")); ng.push(Ident::new("fd"));
+    let mut ua: Vec<Ident> = Vec::<Ident>::new(); ua.push(Ident::new("logos.lang.writ.container"));
+    let mut ub: Vec<Ident> = Vec::<Ident>::new(); ub.push(Ident::new("logos.mem.collections.vec"));
+    let mut fr: Vec<ExprBlob> = Vec::<ExprBlob>::new();
+    fr.push(quote_block! { t = t + 1i64; });
+    fr.push(quote_block! { t = t + 3i64; });
+    let blk: ExprBlob = quote_block! { let mut t: i64 = 0i64; #( t = t * 10i64; #fr; )* return t; };
+    return quote_item! {
+        #( use #ua; use #ub; )*
+        fn digits(w: u64, x: u64, y: u64, z: u64) -> u64 { return w * 1000u64 + x * 100u64 + y * 10u64 + z; }
+        fn l_args() -> u64 { return digits(#( ##f.len() as u64, ##g.len() as u64 ),*); }
+        fn l_array() -> u64 {
+            let v: [u64; 4] = [#( ##f.len() as u64, ##g.len() as u64 + 4u64 ),*];
+            return digits(v[0], v[1], v[2], v[3]);
+        }
+        fn p(#( #f: u64, #g: u64 ),*) -> u64 { return digits(a, bb, ccc, d); }
+        fn l_params() -> u64 { return p(1u64, 2u64, 3u64, 4u64); }
+        struct S1 { #( #f: u64, #g: u64, )* }
+        struct S2 { #( #f: u64, #g: u64 ),* }
+        fn l_fields() -> u64 {
+            let s: S1 = S1 { a: 5u64, bb: 6u64, ccc: 7u64, d: 8u64 };
+            let r: S2 = S2 { a: 1u64, bb: 1u64, ccc: 1u64, d: 1u64 };
+            return digits(s.a, s.bb, s.ccc, s.d) + digits(r.a, r.bb, r.ccc, r.d);
+        }
+        fn l_lit_and_pat() -> u64 {
+            let s: S1 = S1 { #( #f: ##f.len() as u64, #g: ##g.len() as u64 + 5u64 ),* };
+            let S1 { #( #f, #g ),* } = s;
+            return digits(a, bb, ccc, d);
+        }
+        enum V { T(u64, u64, u64, u64) }
+        fn l_variant_args() -> u64 {
+            let v: V = V::T(9u64, 8u64, 7u64, 6u64);
+            match v { V::T(#( #f, #g ),*) => { return digits(a, bb, ccc, d); } }
+        }
+        struct Q<W, X, Y, Z> { a: W, b: X, c: Y, d: Z }
+        struct R<#( #pf, #pg ),*> { a: A, b: B, c: C, d: D }
+        fn l_types() -> u64 {
+            let q: Q<#( #tf, #tg ),*> = Q { a: 1u8, b: 2u16, c: 3u32, d: 4u64 };
+            let r: R<u8, u16, u32, u64> = R { a: 4u8, b: 3u16, c: 2u32, d: 1u64 };
+            return digits(q.a as u64, q.b as u64, q.c as u64, q.d) * 10000u64 + digits(r.a as u64, r.b as u64, r.c as u64, r.d);
+        }
+        enum E { a, bb, ccc, d }
+        fn pick(e: E) -> u64 { match e { #( E::#f => 1u64, E::#g => 2u64, )* } }
+        fn l_arms() -> u64 { return digits(pick(E::a), pick(E::bb), pick(E::ccc), pick(E::d)); }
+        #( fn #nf() -> u64 { return ##nf.len() as u64; } fn #ng() -> u64 { return ##ng.len() as u64 + 5u64; } )*
+        fn l_items() -> u64 { return digits(fa(), fbb(), fccc(), fd()); }
+        fn l_uses() -> i64 {
+            let _w: Writ = writ_new(1024i64);
+            let mut v: Vec<i64> = Vec::<i64>::new();
+            v.push(41i64);
+            return v.get(0) + 1i64;
+        }
+        fn l_block() -> i64 #(blk)
+        struct M { x: u64 }
+        impl M {
+            #( fn #f(&self) -> u64 { return ##f.len() as u64 + self.x; } fn #g(&self) -> u64 { return ##g.len() as u64 + 5u64; } )*
+            #( fn #nf(&self) -> u64 { return 9u64; } )*
+        }
+        fn l_impl() -> u64 { let m: M = M { x: 0u64 }; return digits(m.a(), m.bb(), m.ccc(), m.d()) * 10u64 + m.fa(); }
+    };
+}
+
+metacall gen();
+
+fn main() -> i32 {
+    println!("{} {} {} {}", l_args(), l_array(), l_params(), l_fields());
+    println!("{} {} {}", l_lit_and_pat(), l_variant_args(), l_types());
+    println!("{} {} {} {}", l_arms(), l_items(), l_uses(), l_block());
+    println!("{}", l_impl());
+    return 0;
+}

@@ -1,0 +1,19 @@
+// ADR 0048 R19 (OQ57): an access operation's tuple index is a plain decimal integer.
+package test;
+use logos.mem.collections.vec;
+
+pub struct Steps { pub n: i64 }
+pub trait StepSource { rel entry(key: (i64, i64), ts: i64); }
+pub fn steps_rows(s: &Steps) -> Vec<((i64, i64), i64)> {
+    let mut out: Vec<((i64, i64), i64)> = Vec::<((i64, i64), i64)>::new();
+    let mut i: i64 = 0i64;
+    while i < s.n { out.push(((i % 3i64, i % 2i64), i)); i = i + 1i64; }
+    return out;
+}
+pub fn steps_at(s: &Steps, a: i64) -> Vec<((i64, i64), i64)> { return steps_rows(s); }
+impl StepSource for Steps {
+    rel entry = steps_rows;
+    op entry.key.0u8 eq = steps_at exact;
+}
+
+fn main() -> i32 { return 0i32; }

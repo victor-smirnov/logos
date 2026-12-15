@@ -34,7 +34,8 @@ use logos.mem.bt.view;       // NodeView / ColRef — the borrow-checked column 
 use logos.mem.pkd;           // PkdAlloc — staging-heap buffers only
 use logos.mem.pkd.pdtbuf;    // PdtBuf — the staging (non-node) column store
 use logos.mem.collections.vec;
-use logos.lang.mem;          // alloc/dealloc — the staging heap block
+use logos.lang.mem;          // the heap (logos.lang.alloc): the staging heap block
+use logos.lang.alloc;
 use logos.lang.result;
 use logos.lang.panic;
 
@@ -451,7 +452,7 @@ pub fn btvec_buf_new(cap_rows: u64) -> BtvecBuf {
     }
     let zero: Vec<u64> = pdt_payload_zero(&d);
     let bytes: u32 = pdtbuf_compute_block_size(&d, cap, &zero);
-    let mem: *mut u8 = alloc(bytes as usize);
+    let mem: *mut u8 = unsafe { alloc(pkd_block_layout(bytes)) };
     unsafe {
         match pdtbuf_format(mem, bytes, &d) {
             Result::Ok(b0) => {
@@ -508,7 +509,7 @@ impl BtvecBuf {
             let ncap: u64 = self.cap_rows * 2u64;
             let zero: Vec<u64> = pdt_payload_zero(&d);
             let bytes: u32 = pdtbuf_compute_block_size(&d, ncap, &zero);
-            let nmem: *mut u8 = alloc(bytes as usize);
+            let nmem: *mut u8 = alloc(pkd_block_layout(bytes));
             let n: u64 = self.b().size();
             match pdtbuf_format(nmem, bytes, &d) {
                 Result::Ok(b) => {
@@ -542,7 +543,7 @@ impl BtvecBuf {
                     assert(false, "btvec_buf: grow format failed");
                 }
             }
-            dealloc(self.mem);
+            dealloc(self.mem, pkd_block_layout_at(self.mem));
             self.mem = nmem;
             self.cap_rows = ncap;
         }
@@ -553,7 +554,7 @@ impl BtvecBuf {
 /// make_buffer product needs no manual free at the user surface).
 impl Drop for BtvecBuf {
     fn drop(&mut self) {
-        dealloc(self.mem);
+        unsafe { dealloc(self.mem, pkd_block_layout_at(self.mem)); }
     }
 }
 

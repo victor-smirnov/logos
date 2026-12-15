@@ -1,0 +1,53 @@
+// `type_decl_kind`: what DECLARES a type name, local and imported, from the
+// host's lowered declaration tables. Returns the 1-based index of the first
+// wrong answer, 77 when all are right. An unknown name is a compile error
+// (fail/metaprog_query_unknown_name_fail).
+package metaprog_type_decl_kind;
+
+use logos.std.compiler.metaprog;
+use logos.mem.deem;
+use logos.lang.cmp;
+use logos.lang.alloc;
+use logos.lang.clone;
+use logos.lang.num.nonzero;
+
+pub struct LStruct { pub a: i64 }
+pub struct LTuple(i64, u8);
+pub struct LUnit;
+pub enum LEnum { A, B }
+pub union LUnion { pub a: i64, pub b: u64 }
+pub type LAlias = i64;
+pub trait LTrait { fn f(self: &Self) -> i64; }
+
+fn probe() -> i64 {
+    let want: [(&str, i32); 17] = [
+        ("LStruct", TYPE_DECL_STRUCT),
+        ("LTuple", TYPE_DECL_TUPLE_STRUCT),
+        ("LUnit", TYPE_DECL_UNIT_STRUCT),
+        ("LEnum", TYPE_DECL_ENUM),
+        ("LUnion", TYPE_DECL_UNION),
+        ("LAlias", TYPE_DECL_ALIAS),
+        ("LTrait", TYPE_DECL_TRAIT),
+        ("i64", TYPE_DECL_BUILTIN),
+        ("bool", TYPE_DECL_BUILTIN),
+        ("str", TYPE_DECL_BUILTIN),
+        ("DynEdge", TYPE_DECL_STRUCT),
+        ("logos.mem.deem.DynEdge", TYPE_DECL_STRUCT),
+        ("logos.lang.cmp.Ordering", TYPE_DECL_ENUM),
+        ("Layout", TYPE_DECL_STRUCT),
+        ("LayoutError", TYPE_DECL_UNIT_STRUCT),
+        ("Clone", TYPE_DECL_TRAIT),
+        ("NonZeroI64", TYPE_DECL_ALIAS),
+    ];
+    let mut i: usize = 0;
+    while i < 17 {
+        if type_decl_kind(want[i].0) != want[i].1 { return (i + 1) as i64; }
+        i = i + 1;
+    }
+    return 77i64;
+}
+
+fn main() -> i32 { unsafe {
+    let n: i64 = metacall probe();
+    return n as i32;
+} }

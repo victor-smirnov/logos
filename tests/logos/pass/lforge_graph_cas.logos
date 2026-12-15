@@ -16,6 +16,7 @@
 
 package lforge_graph_cas;
 use logos.lang.mem;
+use logos.lang.alloc;
 
 use logos.std.io.fs;
 use logos.std.io.fs.path;
@@ -51,25 +52,32 @@ pub struct ActionKey {
 
 unsafe fn cstr_of(s: &str) -> *mut u8 {
     let n: usize = s.len();
-    let h: *mut u8 = alloc(n + 1);
+    let h: *mut u8 = alloc(Layout::from_size_align_unchecked(n + 1, 8));
     let mut i: usize = 0;
     while i < n { h[i] = s.as_ptr()[i]; i = i + 1; }
     h[n] = 0 as u8;
     return h;
 }
 
+// Frees a `cstr_of` copy: its block is the string's bytes and the terminator.
+unsafe fn cstr_free(h: *mut u8) {
+    let mut n: usize = 0;
+    while h[n] != 0 as u8 { n = n + 1; }
+    dealloc(h, Layout::from_size_align_unchecked(n + 1, 8));
+}
+
 pub unsafe fn file_node_of(path: &str) -> Result<FileNode, i32> {
     let cs: *const u8 = cstr_of(path) as *const u8;
     let size: i64 = match file_size(cs) {
-        Result::Err(e) => { dealloc(cs as *mut u8); return Result::Err(e); }
+        Result::Err(e) => { cstr_free(cs as *mut u8); return Result::Err(e); }
         Result::Ok(n)  => { n }
     };
     let mt: i64 = match mtime_ns(cs) {
-        Result::Err(e) => { dealloc(cs as *mut u8); return Result::Err(e); }
+        Result::Err(e) => { cstr_free(cs as *mut u8); return Result::Err(e); }
         Result::Ok(n)  => { n }
     };
     let body: Result<String, i32> = read_to_string(cs);
-    dealloc(cs as *mut u8);
+    cstr_free(cs as *mut u8);
     let bytes: String = match body {
         Result::Err(e) => { return Result::Err(e); }
         Result::Ok(s)  => { s }
@@ -98,7 +106,7 @@ pub unsafe fn make_action_key(inputs: &Vec<FileNode>, args: &Vec<String>) -> Act
     let ip: *const Vec<FileNode> = inputs as *const Vec<FileNode>;
     while i < nin {
         let f: *const FileNode = (*ip).at_const(i);
-        buf.push_bytes((*f).hash.as_ptr(), (*f).hash.len());
+        buf.push_bytes((*f).hash.as_ptr(), (&(*f).hash).len());
         buf.push_u8(10 as u8);
         i = i + 1;
     }
@@ -108,7 +116,7 @@ pub unsafe fn make_action_key(inputs: &Vec<FileNode>, args: &Vec<String>) -> Act
     let mut k: usize = 0;
     while k < nar {
         let s: *const String = (*ap).at_const(k);
-        buf.push_bytes((*s).as_ptr(), (*s).len());
+        buf.push_bytes((*s).as_ptr(), (&*s).len());
         buf.push_u8(10 as u8);
         k = k + 1;
     }
@@ -145,7 +153,7 @@ pub unsafe fn cas_has(root: &str, key: &ActionKey) -> bool {
     let p: String = cas_path(root, key);
     let cs: *mut u8 = cstr_of(unsafe { str_from_raw(p.as_ptr(), p.len()) });
     let r: bool = exists(cs as *const u8);
-    dealloc(cs);
+    cstr_free(cs);
     return r;
 }
 
@@ -168,7 +176,7 @@ pub unsafe fn cas_put(root: &str, key: &ActionKey, src_path: &str) -> Result<Str
     // Read src content, write to dst.
     let src_cs: *mut u8 = cstr_of(src_path);
     let body: Result<String, i32> = read_to_string(src_cs as *const u8);
-    dealloc(src_cs);
+    cstr_free(src_cs);
     let bytes: String = match body {
         Result::Err(e) => { return Result::Err(e); }
         Result::Ok(s)  => { s }
@@ -176,7 +184,7 @@ pub unsafe fn cas_put(root: &str, key: &ActionKey, src_path: &str) -> Result<Str
     let dst: String = cas_path(root, key);
     let dst_cs: *mut u8 = cstr_of(str_from_raw(dst.as_ptr(), dst.len()));
     let wr: Result<i32, i32> = write_string(dst_cs as *const u8, &bytes);
-    dealloc(dst_cs);
+    cstr_free(dst_cs);
     match wr {
         Result::Err(e) => { return Result::Err(e); }
         Result::Ok(_)  => { return Result::Ok(dst); }
@@ -190,7 +198,7 @@ unsafe fn write_text(path: &str, body: &str) {
     let mut s: String = String::new();
     s.push_str(body);
     let _ = write_string(p_cs as *const u8, &s);
-    dealloc(p_cs);
+    cstr_free(p_cs);
 }
 
 fn main() -> i32 { unsafe {
@@ -248,7 +256,7 @@ fn main() -> i32 { unsafe {
     let cp: String = cas_path(cache_root, &key1);
     let cp_cs: *mut u8 = cstr_of(str_from_raw(cp.as_ptr(), cp.len()));
     let read_back: Result<String, i32> = read_to_string(cp_cs as *const u8);
-    dealloc(cp_cs);
+    cstr_free(cp_cs);
     match read_back {
         Result::Err(_) => { return 23; }
         Result::Ok(content) => {

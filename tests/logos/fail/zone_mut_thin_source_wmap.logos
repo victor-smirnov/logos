@@ -6,7 +6,7 @@
 // → no carried zone"). That second half is the abuse direction and is pinned green
 // in tests/logos/pass/zone_mut_thin_source_admits_wmap.logos.
 // MEASURED before the rule: this file compiled and ran rc=139.
-package test;
+package test; use logos.lang.ops;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
 use logos.lang.writ.wstring;

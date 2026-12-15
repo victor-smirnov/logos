@@ -1,0 +1,59 @@
+// ADR 0059 R0 battery (D1a/D2, R1a): `target_type()` of a generic hook target is the
+// declaration over PARAM handles; a PARAM holds its declared bounds (inline and
+// where-clause) and their supertraits, in the target's parameter environment; the
+// target's own parameters are in scope for `type_named` and shadow module items.
+package mp_bridge_target_param;
+
+use logos.std.compiler.metaprog;
+use logos.mem.string;
+use logos.std.io;
+use logos.lang.cmp;
+
+pub struct K { pub z: u8 }
+
+fn check(at: u32) -> i64 {
+    let t: TypeH = target_type();
+    if t.kind() != TYPE_KIND_STRUCT { return 1i64; }
+    if !str_eq(t.decl_path(), "mp_bridge_target_param::Anchor") { return 2i64; }
+    if t.arg_count() != 2u64 { return 3i64; }
+    let k: TypeH = t.arg(0u64);
+    let v: TypeH = t.arg(1u64);
+    if k.kind() != TYPE_KIND_PARAM || v.kind() != TYPE_KIND_PARAM { return 4i64; }
+    if k.param_index() != 0u64 || v.param_index() != 1u64 { return 5i64; }
+    if !k.has_trait("Ord") { return 6i64; }
+    if !k.has_trait("PartialOrd") { return 7i64; }
+    if !v.has_trait("Copy") || !v.has_trait("Clone") { return 8i64; }
+    if v.has_trait("Ord") || k.has_trait("Copy") { return 9i64; }
+    if t.field_type(0u64).ix != k.ix { return 10i64; }
+    if type_named("K", at).ix != k.ix { return 11i64; }
+    if k.param_bound_count() != 1u64 { return 12i64; }
+    if !str_eq(k.param_bound(0u64), "logos.lang.cmp::Ord") { return 13i64; }
+    if t.stable_id() == 0u64 { return 14i64; }
+    return 0i64;
+}
+
+#[metaprog_handler("mpb")]
+fn mpb_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder == (0 as *mut u8) { return; }
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    em.buf.push_str("pub fn probe() -> i64 { return ");
+    em.buf.push_i64(check(target_offset));
+    em.buf.push_str("i64; }");
+    em.commit();
+    return;
+}
+
+#[mpb]
+pub struct Anchor<K: Ord, V> where V: Copy { pub k: K, pub v: V }
+
+fn main() -> i32 {
+    let code: i64 = probe();
+    if code == 0i64 { return 0i32; }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL mp_bridge_target_param: check ");
+    msg.push_i64(code);
+    eprintln_string(&msg);
+    return 1i32;
+}

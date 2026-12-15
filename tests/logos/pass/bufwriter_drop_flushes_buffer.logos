@@ -16,6 +16,7 @@ package test;
 use logos.std.io.buffered;
 use logos.std.io;
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.lcm.io.write;
 
 extern fn write(fd: i32, buf: *const u8, n: i64) -> i64;
@@ -42,7 +43,7 @@ unsafe fn emit_digit(n: i64) {
 
 fn main() -> i32 {
     unsafe {
-        let craw: *mut u8 = alloc(8);
+        let craw: *mut u8 = alloc(Layout::from_size_align_unchecked(8, 8));
         let c: *mut i64 = craw as *mut i64;
         c[0 as i64] = 0 as i64;
 
@@ -56,7 +57,7 @@ fn main() -> i32 {
         print(" flushes=");
         let n: i64 = c[0 as i64];
         emit_digit(n);
-        dealloc(craw);
+        dealloc(craw, Layout::from_size_align_unchecked(8, 8));
         if n != 1 as i64 { return 3; }
     }
     return 42;

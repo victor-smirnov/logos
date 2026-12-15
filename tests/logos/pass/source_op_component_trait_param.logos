@@ -1,0 +1,36 @@
+// ADR 0048 R19 (OQ57): an access operation on `c.N` over a column whose type is a TRAIT
+// PARAMETER. The stdlib `OrderedMapSource<K, V>` declares `rel entry(key: K, val: V)`; at an
+// impl with K = (i64, u64) the column `key` is a 2-tuple, so `key.0` is its component (the
+// R18 estimate check, read at the impl's argument). Compiling is the check; the run checks the fns.
+package test;
+use logos.std.wql.source;      // trait OrderedMapSource
+use logos.mem.collections.vec;
+
+pub struct Hs { pub n: i64 }
+pub fn hs_rows(s: &Hs) -> Vec<((i64, u64), u64)> {
+    let mut out: Vec<((i64, u64), u64)> = Vec::<((i64, u64), u64)>::new();
+    let mut i: i64 = 0i64;
+    while i < s.n { out.push(((i % 3i64, 7u64), 1u64)); i = i + 1i64; }
+    return out;
+}
+pub fn hs_at(s: &Hs, a: i64) -> Vec<((i64, u64), u64)> {
+    let mut out: Vec<((i64, u64), u64)> = Vec::<((i64, u64), u64)>::new();
+    let mut i: i64 = 0i64;
+    while i < s.n { if i % 3i64 == a { out.push(((a, 7u64), 1u64)); } i = i + 1i64; }
+    return out;
+}
+pub fn hs_from(s: &Hs, a: i64) -> Vec<((i64, u64), u64)> { return hs_rows(s); }
+pub fn hs_upto(s: &Hs, a: i64) -> Vec<((i64, u64), u64)> { return hs_rows(s); }
+impl OrderedMapSource<(i64, u64), u64> for Hs {
+    rel entry = hs_rows;
+    op entry.key.0 eq = hs_at exact;
+    op entry.key.0 ge = hs_from;
+    op entry.key.0 le = hs_upto;
+}
+
+fn main() -> i32 {
+    let s: Hs = Hs { n: 9i64 };
+    if hs_at(&s, 1i64).len() != 3 { return 2i32; }
+    if hs_from(&s, 0i64).len() != 9 { return 3i32; }
+    return 0i32;
+}

@@ -1,0 +1,9 @@
+exit: 4
+stdout:
+205 201 406 101 0 2 203 206 812 101
+204 406 608 102 true true false 416
+drop V 24
+1072 true 32
+drop V 32
+drop V 24
+4.5 true

@@ -1,0 +1,37 @@
+// ADR 0058 R2 (D3): inside a `#[define_opaque]` item an opaque alias is defined in every position: a struct
+// field, a generic argument (`Vec<It>`, `W<It>`, `Option<D>`, a tuple), a `let` annotation, a call argument.
+// rustc 1.98.1 --edition 2021, RUSTC_BOOTSTRAP=1, `#![feature(type_alias_impl_trait)]`: the stdout below, exit 0.
+package tait_positions_define;
+#![feature(type_alias_impl_trait)]
+use logos.std.fmt;
+use logos.lang.iter;
+use logos.mem.collections.vec;
+type It = impl Iterator<Item = i64>;
+type D = impl Debug;
+struct H { it: It, d: D }
+struct W<T> { t: T }
+fn take(i: It) -> i64 { i.sum() }
+#[define_opaque(It, D)]
+fn mk() -> H { H { it: vec![1i64, 2, 3].into_iter(), d: 7i32 } }
+#[define_opaque(It)]
+fn nested() -> Vec<It> { let v: Vec<It> = vec![vec![4i64, 5].into_iter()]; v }
+#[define_opaque(It)]
+fn arg() -> i64 { take(vec![6i64].into_iter()) }
+#[define_opaque(It)]
+fn generic() -> W<It> { W { t: vec![8i64].into_iter() } }
+#[define_opaque(D)]
+fn payload() -> Option<D> { let o: Option<D> = Some(9i32); o }
+#[define_opaque(D)]
+fn tuple() -> (D, i32) { let t: (D, i32) = (10i32, 1); t }
+fn main() {
+    let h = mk();
+    let s: i64 = h.it.sum();
+    println!("{} {:?}", s, h.d);
+    let mut n: i64 = 0;
+    for it in nested() { for x in it { n += x; } }
+    println!("{}", n);
+    println!("{}", arg());
+    let g: i64 = generic().t.sum();
+    println!("{}", g);
+    println!("{:?} {:?}", payload(), tuple());
+}

@@ -1,6 +1,6 @@
 // Test: Writ string pattern — @"str" matches WritString root.
 
-package writ_match_str;
+package writ_match_str; use logos.lang.ops;
 
 use logos.lang.writ.anyval;
 use logos.lang.writ.pat;   // writ_pat_eq_str — `@"str"` pattern helper

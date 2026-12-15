@@ -726,6 +726,10 @@ void MLIRGenImpl::emit_static_globals(mlir::ModuleOp mod, const LProgram& prog) 
             auto* blk = builder_.createBlock(&g.getInitializerRegion());
             builder_.setInsertionPointToStart(blk);
             if (mlir::Value v = build_promoted_value_(c.value(), c_ty, llty)) {
+                if (v.getType() != llty) {   // a byte-image struct (promoted_packed_): its type, llty's alignment
+                    g.setGlobalType(v.getType());
+                    g.setAlignment(mlir_abi_align(llty));
+                }
                 builder_.create<mlir::LLVM::ReturnOp>(loc_, mlir::ValueRange{v});
                 const_data.insert(c_sym);
                 continue;
@@ -773,7 +777,9 @@ void MLIRGenImpl::emit_static_globals(mlir::ModuleOp mod, const LProgram& prog) 
     auto* entry = init_fn.addEntryBlock();
     builder_.setInsertionPointToStart(entry);
     auto save_fn = cur_fn_name_;
+    auto save_entry = cur_entry_block_;
     cur_fn_name_ = "__logos_static_init";
+    cur_entry_block_ = static_init_entry_ = entry;
     for (auto& c : with_init) {
         auto val = gen_expr(c.value());
         if (!val) continue;
@@ -799,6 +805,8 @@ void MLIRGenImpl::emit_static_globals(mlir::ModuleOp mod, const LProgram& prog) 
     }
     builder_.create<mlir::func::ReturnOp>(loc_);
     cur_fn_name_ = save_fn;
+    cur_entry_block_ = save_entry;
+    static_init_entry_ = nullptr;
     has_static_init_ = true;
 }
 
@@ -840,6 +848,11 @@ void MLIRGenImpl::emit_trait_vtables(mlir::ModuleOp /*mod*/, const LProgram& pro
             for (auto& [owner, mname] : vmo) mn.push_back(std::string(mname));
         else
             td.each_method([&](lir_view::TraitMethodSigView m) { mn.push_back(std::string(m.name())); });
+        {
+            auto& sr = trait_slot_recv_[tname];
+            sr.clear();
+            for (auto r : td.vtable_slot_recv()) sr.push_back(std::string(r));
+        }
         {
             auto& us = trait_upcast_supers_[tname];
             us.clear();
@@ -884,14 +897,20 @@ std::string MLIRGenImpl::emit_drop_in_place_glue(std::string_view type_name,
     auto* ctx = builder_.getContext();
     mlir::OpBuilder::InsertionGuard guard(builder_);
     builder_.setInsertionPointToEnd(parent_mod.getBody());
-    auto fn_type = mlir::FunctionType::get(ctx, {ptr_type()}, {});
+    // An unsized `ty` (a Box's content, ADR 0055 D6) takes its metadata too.
+    const bool fat = ty && pointee_meta_(ty) != logos::compiler::layout::Meta::Thin;
+    auto fn_type = fat ? mlir::FunctionType::get(ctx, {ptr_type(), builder_.getI64Type()}, {})
+                       : mlir::FunctionType::get(ctx, {ptr_type()}, {});
     auto fn = builder_.create<mlir::func::FuncOp>(loc_, sym, fn_type);
     // Every object whose vtable names it emits it; the linker keeps one.
     fn->setAttr("llvm.linkage", mlir::LLVM::LinkageAttr::get(ctx, mlir::LLVM::Linkage::LinkonceODR));
     auto* entry = fn.addEntryBlock();
     builder_.setInsertionPointToStart(entry);
-    if (ty) gen_drop_value(entry->getArgument(0), ty, /*run_user_drop=*/true);
+    auto* outer_entry = cur_entry_block_;
+    cur_entry_block_ = entry;   // its allocas are its own
+    if (ty) gen_drop_in_place_(entry->getArgument(0), ty, fat ? mlir::Value(entry->getArgument(1)) : mlir::Value{});
     builder_.create<mlir::func::ReturnOp>(loc_);
+    cur_entry_block_ = outer_entry;
     return sym;
 }
 
@@ -1095,7 +1114,7 @@ mlir::Value MLIRGenImpl::coerce_value_to_dyn_if_needed(
     using K = LogosType::Kind;
     if (!val || !slot_lt || !val_lt) return val;
     auto unbox = [](TypeRef t) -> TypeRef {
-        if (is_stdlib_box(t) && TypeRef(t).type_args().size() == 1)
+        if (is_box(t))
             return TypeRef(t).type_args()[0];
         return t;
     };
@@ -1105,13 +1124,13 @@ mlir::Value MLIRGenImpl::coerce_value_to_dyn_if_needed(
     TypeRef vt_type = val_lt;
     if (TypeRef(vt_type).kind() == K::Ref || TypeRef(vt_type).kind() == K::MutRef)
         vt_type = TypeRef(vt_type).pointee();
-    if (is_stdlib_box(vt_type) && TypeRef(vt_type).type_args().size() == 1)
+    if (is_box(vt_type))
         vt_type = TypeRef(vt_type).type_args()[0];
     if (!vt_type) return val;
     if (val.getType() != ptr_type() &&
         TypeRef(val_lt).kind() != K::Ref &&
         TypeRef(val_lt).kind() != K::MutRef &&
-        !is_stdlib_box(val_lt))
+        !is_box(val_lt))
         val = spill_to_alloca(val);
     std::string vt_name =
         (TypeRef(vt_type).kind() == K::Struct ||
@@ -1386,7 +1405,8 @@ mlir::Value MLIRGenImpl::dyn_storage_ptr(lir_view::ExprRef recv_ref) {
     //  - A `&(&dyn)` (Ref<TraitObject>) is a pointer to a slot holding the fat
     //    pointer value; in the value model that slot IS the 16-byte storage, so
     //    it is likewise already the pointer we want — use as-is.
-    if (recv_alloca.getType() == dyn_struct)
+    // A `Box<dyn Tr>` value (the struct around the pair, same bytes) likewise.
+    if (recv_alloca.getType() == dyn_struct || mlir::isa<mlir::LLVM::LLVMStructType>(recv_alloca.getType()))
         recv_alloca = spill_to_alloca(recv_alloca);
     return recv_alloca;
 }
@@ -1431,6 +1451,25 @@ mlir::Value MLIRGenImpl::gen_dyn_dispatch(lir_view::EMethodCallView v,
     FnSig sig = sig_from_args(arg_refs, ret_logos_type, /*leading_ptrs=*/1);
     llvm::SmallVector<mlir::Value> args;
     args.push_back(data_ptr);
+    // ADR 0057 D4 (DispatchFromDyn): a slot whose receiver is a handle by value (`self: Rc<Self>`)
+    // takes `R[S]`, the receiver's value with the metadata dropped, i.e. the data pointer, in R's
+    // own parameter ABI (an aggregate: by pointer to its bytes).
+    TypeRef rt = recv_ref.type(pool_impl());
+    if (rt && (rt.kind() == LogosType::Kind::Ref || rt.kind() == LogosType::Kind::MutRef) && rt.pointee())
+        rt = TypeRef(rt.pointee());
+    if (TypeRef o = dyn_object_in(rt)) {
+        std::string tid(o.trait_name());
+        if (!o.pkg_name().empty()) tid = std::string(o.pkg_name()) + "::" + tid;
+        auto sit = trait_slot_recv_.find(tid);
+        if (sit != trait_slot_recv_.end() && size_t(v.vtable_index()) < sit->second.size() &&
+            sit->second[v.vtable_index()] == "v") {
+            if (!mlir::isa<mlir::LLVM::LLVMPointerType>(param_abi_type(rt)))
+                return bug_null("dyn call of `{}`: the receiver `{}` is not passed by pointer", v.method(), type_str(rt));
+            auto slot = create_entry_alloca(ptr_type());
+            builder_.create<mlir::LLVM::StoreOp>(loc_, data_ptr, slot);
+            args[0] = slot;
+        }
+    }
     if (!lower_call_args(arg_refs, sig, args)) return nullptr;
     return emit_indirect_call(fn_ptr, sig, args);
 }
@@ -1615,7 +1654,7 @@ mlir::Value MLIRGenImpl::gen_closure(lir_view::EClosureBoxView v, TypeRef closur
     auto bind_closure_params = [&](mlir::Block* entry, const FnSig& sig) {
         for (size_t i = 0; i < params.size(); ++i) {
             int ai = sig.arg_of_param[i];
-            if (ai < 0) continue;
+            if (ai < 0) { bind_zero_width_param_(params[i].first, params[i].second, param_slots[i]); continue; }
             bind_param(params[i].first, params[i].second, entry->getArgument((unsigned)ai),
                        param_slots[i]);
         }
@@ -1623,6 +1662,9 @@ mlir::Value MLIRGenImpl::gen_closure(lir_view::EClosureBoxView v, TypeRef closur
 
     // Non-capturing closure coerced to fn ptr: emit as plain function (no env_ptr).
     if (as_fn_ptr_flag) {
+        // One literal, one function: a const's literal is lowered at each read.
+        if (parent_mod.lookupSymbol(closure_id))
+            return builder_.create<mlir::LLVM::AddressOfOp>(loc_, ptr_type(), closure_id);
         FnSig sig = fn_sig(param_types, ret_t, /*leading_ptrs=*/0);
         builder_.setInsertionPointToEnd(parent_mod.getBody());
         auto fn = builder_.create<mlir::LLVM::LLVMFuncOp>(loc_, closure_id, llvm_fn_type(sig));
@@ -1867,6 +1909,11 @@ mlir::Value MLIRGenImpl::gen_closure(lir_view::EClosureBoxView v, TypeRef closur
             // A narrow capture (ADR 0053 R6b): its source is its place (R8b: through a
             // deref too); the field holds the place's value (by value) or its address.
             auto dst = builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), self_struct, self_alloca, idx);
+            if (auto src = v.capture_source(i); v.capture_field_repr(i) != 0 && src &&
+                src.kind() == lir_schema::expr::Code::SliceLit && lir_view::dst_field_of(src).second) {
+                builder_.create<mlir::LLVM::StoreOp>(loc_, gen_expr(src), dst);   // an unsized tail: its fat reference
+                continue;
+            }
             auto lp = gen_lvalue_addr(v.capture_source(i));
             if (!lp) return bug_null("closure `{}`: capture place `{}` has no address", closure_id, v.capture_path(i));
             if (v.capture_field_repr(i) != 0) builder_.create<mlir::LLVM::StoreOp>(loc_, lp, dst);

@@ -1,0 +1,8 @@
+// `a[..4].reverse()` over `[i64; 3]`: the `&mut` receiver's range is checked as the shared one is (squeue
+// slice_range_receiver_mut_method_refused's battery). rustc 1.98.1 --edition 2021: prints `b`, panics, exit 101
+// (Logos: abort).
+package slice_range_receiver_oob_panics;
+use logos.std.fmt;
+fn k(x: usize) -> usize { return x; }
+fn run() -> i32 { let mut a: [i64; 3] = [1, 2, 3]; println!("b"); a[..k(4)].reverse(); println!("{}", a[0]); return 7; }
+fn main() -> i32 { return run(); }

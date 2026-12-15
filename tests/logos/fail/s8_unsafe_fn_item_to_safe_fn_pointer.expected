@@ -1,1 +1,1 @@
-expected fn() -> i32, got unsafe fn ITEM<
+expected fn() -> i32, got unsafe fn() -> i32 {f}

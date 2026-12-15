@@ -119,7 +119,7 @@ fn main() -> i64 {
     // Box<[T]> shares the {data,len} fat layout of &[T]: len and indexed reads
     // round-trip and it derefs to &[T].
     {
-        let b: Box<[i32]> = box_new::<[i32; 4]>([1i32, 2i32, 3i32, 4i32]) as Box<[i32]>;
+        let b: Box<[i32]> = Box::<[i32; 4]>::new([1i32, 2i32, 3i32, 4i32]) as Box<[i32]>;
         if b.len() != 4 { return 16; }
         if sum_slice(&b) != 10i32 { return 17; }
     }

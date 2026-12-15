@@ -1,0 +1,7 @@
+package restreexp;
+
+// ADR 0054 R4 neighbour (D4): restricted re-exports reach their scope only.
+// A pub(crate) fn re-exported within the module, and a pub fn re-exported
+// within the module only: a consumer of the mylib module sees neither here.
+pub(crate) use mylib.module_secret;
+pub(crate) use mylib.make_point as mp_crate;

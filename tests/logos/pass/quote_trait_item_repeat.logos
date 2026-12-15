@@ -1,0 +1,17 @@
+// quote_trait_item_repeat — closed squeue quote_trait_item_repeat_refused (tier 3, refuses): the `#(...)*` group was a syntax error at this item-list position; Rust's quote! repeats it. Fixed by a group rule at the position and `name_slot` (IDENT or `#name`, spread into the item's map). Expected exit 12, rustc's (the original row's oracle).
+// SOUNDNESS QUEUE row quote_trait_item_repeat_refused (tier 3, `refuses`). A quote_item! repetition over trait items, `trait T { #( fn #f(&self) -> u64; )* }`, is a syntax error: a trait body has neither a name antiquote (`fn #f`) nor a group rule. Rust's quote! repeats any token run there.
+// Rust (quote! semantics): emits `trait T { fn a(&self) -> u64; fn bb(&self) -> u64; }` and its impl; exit 12.
+// Found by the quote group sequence audit (every item-list position). Rowed with reason 3, its own cost: a `#name` twin of every trait_method alternative before a group rule means anything.
+package quote_trait_item_repeat;
+use logos.std.compiler.metaprog;
+use logos.mem.collections.vec;
+fn gen() -> QuoteItemBlob {
+    let mut f: Vec<Ident> = Vec::<Ident>::new(); f.push(Ident::new("a")); f.push(Ident::new("bb"));
+    return quote_item! {
+        trait T { #( fn #f(&self) -> u64; )* }
+        struct S { x: u64 }
+        impl T for S { #( fn #f(&self) -> u64 { return ##f.len() as u64; } )* }
+    };
+}
+metacall gen();
+fn main() -> i32 { let s: S = S { x: 0u64 }; return (s.a() * 10u64 + s.bb()) as i32; }

@@ -31,13 +31,13 @@ trait Checksum {
 }
 
 impl Checksum for Widget {
-    pub unsafe fn checksum(self: *const Widget) -> i32 {
+    unsafe fn checksum(self: *const Widget) -> i32 {
         return self.a + self.b;
     }
 }
 
 impl Checksum for Gadget {
-    pub unsafe fn checksum(self: *const Gadget) -> i32 {
+    unsafe fn checksum(self: *const Gadget) -> i32 {
         return self.x + self.y + self.z;
     }
 }

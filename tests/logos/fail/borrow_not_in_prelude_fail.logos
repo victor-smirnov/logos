@@ -1,0 +1,7 @@
+// `Borrow` is not in the prelude (rustc's is not either): without `use logos.lang.convert;` its method is no
+// candidate, rustc E0599. Base: the prelude re-exported all of logos.lang.convert and this compiled.
+package borrow_not_in_prelude_fail;
+fn main() -> i32 {
+    let x: i64 = 4;
+    return *x.borrow() as i32;
+}

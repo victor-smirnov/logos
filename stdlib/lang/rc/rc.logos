@@ -17,6 +17,7 @@
 package logos.lang.rc;
 
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.lang.drop;
 use logos.lang.clone;
 use logos.lang.ops;
@@ -57,10 +58,12 @@ pub struct Rc<T: ?Sized> {
 pub struct Weak<T: ?Sized> {
     inner: *mut RcInner<T>,
 }
+impl<T: ?Sized, U: ?Sized> DispatchFromDyn<Rc<U>> for Rc<T> {}
+impl<T: ?Sized, U: ?Sized> DispatchFromDyn<Weak<U>> for Weak<T> {}
 
 /// Creates a new `Rc<T>` owning `val` in a fresh single-block heap allocation (strong = 1).
 pub fn rc_new<T>(val: T) -> Rc<T> {
-    let p: *mut RcInner<T> = alloc(sizeof::<RcInner<T>>()) as *mut RcInner<T>;
+    let p: *mut RcInner<T> = unsafe { alloc(Layout::new::<RcInner<T>>()) } as *mut RcInner<T>;
     unsafe {
         p.strong = 1;
         p.weak   = 1;   // the implicit weak held collectively by the strong refs
@@ -148,7 +151,7 @@ impl<T: ?Sized> Rc<T> {
             // Release the collective implicit weak; free if it was the last.
             self.inner.weak = self.inner.weak - 1;
             if self.inner.weak == 0 {
-                dealloc(self.inner as *mut u8);
+                dealloc(self.inner as *mut u8, Layout::for_value_raw::<RcInner<T>>(self.inner as *const RcInner<T>));
             }
         }
         *((&mut self.inner) as *mut *mut RcInner<T> as *mut *mut u8) = 0 as *mut u8;
@@ -181,7 +184,7 @@ impl<T> Rc<T> {
             let v: T = logos.lang.ptr::read(&p.val as *const T);
             p.strong = 0;
             p.weak = p.weak - 1;   // the implicit weak of the strong handles
-            if p.weak == 0 { dealloc(p as *mut u8); }
+            if p.weak == 0 { dealloc(p as *mut u8, Layout::new::<RcInner<T>>()); }
             logos.lang.mem::forget::<Rc<T>>(this);
             return Result::Ok(v);
         }
@@ -250,7 +253,7 @@ impl<T: ?Sized> Weak<T> {
         if (self.inner as *mut u8) as usize == usize::MAX { return; }
         self.inner.weak = self.inner.weak - 1;
         if self.inner.weak == 0 {
-            dealloc(self.inner as *mut u8);
+            dealloc(self.inner as *mut u8, Layout::for_value_raw::<RcInner<T>>(self.inner as *const RcInner<T>));
         }
         *((&mut self.inner) as *mut *mut RcInner<T> as *mut *mut u8) = usize::MAX as *mut u8;
     }

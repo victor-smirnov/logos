@@ -280,17 +280,17 @@ A `#name` antiquot inside `quote_expr!` is an error unless `name` is a variable 
 
 **Source:** `src/compiler/sema_expr.cpp#L16510-L16514`
 
-### `metaprog.quote-expr.scalar-antiquot-type` — Scalar antiquot must be Ident, or Ident/ExprBlob outside ident-only positions
+### `metaprog.quote-expr.scalar-antiquot-type` — Scalar antiquot must be Ident; Ident, ExprBlob or a literal in expression positions; TypeH in type positions
 
-A `#name` antiquot outside a repetition group, in a general expression position, must bind a value of type `Ident` or `ExprBlob`; in ident-only positions (field names, struct type name, field-read selector) it must bind an `Ident`. Otherwise it is rejected ("expected Ident" / "expected Ident or ExprBlob").
+A `#name` antiquot outside a repetition group, in a general expression position, must bind a value of type `Ident` or `ExprBlob`, or a literal value (an integer, `bool`, `&str` or `String`), which splices as the literal token; a `TypeH` antiquot splices only into a type position (Logos design, ADR 0059 R2). In ident-only positions (field names, struct type name, field-read selector) it must bind an `Ident`. Any other type is rejected ("expected Ident" / "expected Ident or ExprBlob"); a literal or `TypeH` in the wrong position is rejected naming the position it splices into.
 
 **Divergence:** A3/A6
 
 **Source:** `src/compiler/sema_expr.cpp#L16549-L16560`, `src/compiler/sema_expr.cpp#L16618-L16621`, `src/compiler/sema_expr.cpp#L16661-L16685`
 
-### `metaprog.quote-expr.repeat-cursor-type` — Repetition cursor must be [Ident;N], `Vec<Ident>`, or `Vec<ExprBlob>`
+### `metaprog.quote-expr.repeat-cursor-type` — Repetition cursor must be [Ident;N], `Vec<Ident>`, `Vec<ExprBlob>` or `Vec<TypeH>`
 
-A `#name` antiquot inside a `#(...)*` repetition group (a cursor) must bind a value of type `[Ident; N]` (fixed count N), `Vec<Ident>`, or `Vec<ExprBlob>` (dynamic count); any other type is rejected ("expected [Ident; N], `Vec<Ident>`, or `Vec<ExprBlob>`").
+A `#name` antiquot inside a `#(...)*` repetition group (a cursor) must bind a value of type `[Ident; N]` (fixed count N), `Vec<Ident>`, `Vec<ExprBlob>` or `Vec<TypeH>` (dynamic count; a `Vec<TypeH>` only in a type position, Logos design, ADR 0059 R2b); any other type is rejected ("expected [Ident; N], `Vec<Ident>`, `Vec<ExprBlob>` or `Vec<TypeH>`").
 
 **Divergence:** A3/A6
 
@@ -334,13 +334,21 @@ Antiquots and repetition groups are recognized only within the supported carrier
 
 ### `metaprog.quote-expr.subst-runtime` — quote_expr! with antiquots substitutes at runtime via logos_quote_expr_subst
 
-`quote_expr!` containing N>0 antiquots lowers to a block that binds the static template blob and one `IdentSpan { ptr, count, kind }` per placeholder, then calls `logos_quote_expr_subst(template_ptr, size, &spans[0], N) -> *const u8` and wraps the result as `ExprBlob { ptr }`. Span kind is 0 for Ident slots, 1 for ExprBlob slots, 2 for `Vec<ExprBlob>` cursors.
+`quote_expr!` containing N>0 antiquots lowers to a block that binds the static template blob and one `IdentSpan { ptr, count, kind }` per placeholder, then calls `logos_quote_expr_subst(template_ptr, size, &spans[0], N) -> *const u8` and wraps the result as `ExprBlob { ptr }`. Span kind is 0 for Ident slots, 1 for ExprBlob slots, 2 for `Vec<ExprBlob>` cursors, 3 for a value antiquote, 4 for `Vec<TypeH>` cursors.
 
 **Divergence:** A3/A6
 
 **Source:** `src/compiler/sema_expr.cpp#L16815-L16981`, `src/compiler/sema_expr.cpp#L16866-L16943`
 
 ## `quote_item!` — item-AST quoting
+
+### `metaprog.quote-item.vis-antiquote` — `pub(#v)`: the visibility of a quoted item is an Ident antiquote
+
+In `quote_item!`, an item's visibility may be `pub(#v)` with `v: Ident` (every item kind, at any depth: an impl's or a trait's items too). The ident's text is the visibility: `""` private, `"pub"` plain `pub`, `"crate"` / `"super"` / `"self"` / `"in <path>"` the restricted forms `pub(crate)` / `pub(super)` / `pub(self)` / `pub(in path)`, checked as written ones (an unknown word is "unsupported visibility"; `"module"` is not a value, ADR 0054 Q2).
+
+**Divergence:** Logos metaprogramming construct; no Rust equivalent.
+
+**Source:** `src/compiler/main.cpp#L2168-L2176`
 
 ### `metaprog.quote-item.name-antiquot-forms` — quote_item! accepts #name and #(expr) name antiquotations
 
@@ -352,7 +360,7 @@ Within `quote_item! { ... }`, a NAME_VAR placeholder accepts two forms: `#name` 
 
 ### `metaprog.quote-item.repeat-cursor-depth` — #(...)* repetition binds cursor placeholders by Vec nesting depth
 
-Inside a `#(...)*` repetition group, a `#name` placeholder becomes a Cursor whose depth equals its Vec nesting (1 for `Vec<Ident>`, 2 for `Vec<Vec<Ident>>`); the variable's cursor depth d must be non-zero and ≤ the current repeat depth, else an error. Outside any repetition group, `#name` must be a scalar Ident.
+Inside a `#(...)*` repetition group, a `#name` placeholder becomes a Cursor whose depth equals its Vec nesting (1 for `Vec<Ident>`, `Vec<ExprBlob>` or `Vec<TypeH>`, 2 for `Vec<Vec<Ident>>` or `Vec<Vec<TypeH>>`; a `TypeH` cursor only in a type position, Logos design, ADR 0059 R2b); the variable's cursor depth d must be non-zero and ≤ the current repeat depth, else an error. Outside any repetition group, `#name` must be a scalar Ident.
 
 **Source:** `src/compiler/sema_expr.cpp#L15582-L15606`, `src/compiler/sema_expr.cpp#L15523-L15533`
 

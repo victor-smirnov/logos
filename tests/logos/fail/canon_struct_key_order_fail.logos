@@ -1,0 +1,14 @@
+// ADR 0048 R22: a user type keys an ordered map only through its `RowKey`
+// (the tree orders the key's bytes). `Foo` has none: refused at the
+// declaration with `key_order`, not taken as a byte-string key.
+package test;
+
+use logos.lcm.canon.container_item;
+
+pub struct Foo { pub a: i64 }
+
+container S { kind ordered_map; entry { key: Foo, val: u64 } measure max(key); }
+
+fn main() -> i32 {
+    return 0i32;
+}

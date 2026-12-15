@@ -1,0 +1,8 @@
+// ADR 0058 R1 D2: a defining use's arguments are the item's own type parameters.
+// rustc 1.98.1 --edition 2021, RUSTC_BOOTSTRAP=1, `#![feature(type_alias_impl_trait)]`: E0792 "expected generic type parameter, found `i32`".
+package tait_nondefining_concrete_arg_refused;
+use logos.std.fmt;
+type It<T> = impl Debug;
+#[define_opaque(It)]
+fn mk<T>(_t: T) -> It<i32> { 5i32 }
+fn main() { println!("{:?}", mk(0u8)); }

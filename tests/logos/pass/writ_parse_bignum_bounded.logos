@@ -11,7 +11,7 @@
 //   - typed-array element    : saturates to i64::MAX (accum_digit_sat)
 // This test drives all three and asserts they return WITHOUT crashing, and that
 // ordinary in-range integers still parse to the exact value.
-package writ_parse_bignum_bounded;
+package writ_parse_bignum_bounded; use logos.lang.ops;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
 use logos.lang.writ.array;

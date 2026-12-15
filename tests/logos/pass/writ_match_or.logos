@@ -1,6 +1,6 @@
 // Test: OR-pattern with Writ scalars must short-circuit correctly.
 
-package writ_match_or;
+package writ_match_or; use logos.lang.ops;
 
 use logos.lang.writ.anyval;
 use logos.lang.writ.pat;

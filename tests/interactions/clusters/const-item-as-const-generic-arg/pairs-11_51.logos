@@ -1,4 +1,4 @@
-package z71;
+package z71; use logos.lang.ops;
 use logos.std.fmt;
 use logos.lang.rc;
 use logos.lang.cell;

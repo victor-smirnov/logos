@@ -21,8 +21,8 @@ impl Sh for Rect { fn area(self: &Rect) -> i64 { return self.w * self.h; } }
 fn main() -> i32 {
     let mut m: HashMap<i64, Box<dyn Sh>> = hashmap_new::<i64, Box<dyn Sh>>();
     unsafe {
-        m.insert(1i64, box_new(Sq { s: 3i64 }));
-        m.insert(2i64, box_new(Rect { w: 4i64, h: 5i64 }));
+        m.insert(1i64, Box::new(Sq { s: 3i64 }));
+        m.insert(2i64, Box::new(Rect { w: 4i64, h: 5i64 }));
         // get returns `Option<&Box<dyn Sh>>`: a BORROW of the stored handle (the
         // map keeps ownership — binding by value would move out of the container
         // → double-free when both the copy and the map's Drop free it). Dispatch

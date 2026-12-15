@@ -30,8 +30,10 @@
 # `el_total_order` could only ever refuse f64 and the "every unnamed class" branch
 # was dead code with a comment claiming it protected you. The licence now reads the
 # key's DECLARED TYPE NAME, so a name the lattice does not admit arrives and is
-# refused — query `qn`, whose key is declared `Wrap<i64>` over `type Wrap<T> = T;` and
-# so reaches the lattice as the unresolvable spelling `Wrap`.
+# refused — query `qc`, whose key is a `char`. (The query `qn`, keyed `Wrap<i64>` over
+# `type Wrap<T> = T;`, carried this branch until ADR 0059 R1a: the reflection kept
+# the bare spelling `Wrap` and the refusal was WRONG — the key is an i64. It is
+# asserted ADMITTED now, both nests carried.)
 #
 # ⚠ THAT KEY USED TO BE OBTAINED FROM A DEFECT: the other source declared a struct
 # field of the SAME NAME and the type dict, keyed on the bare field name, handed the
@@ -41,8 +43,8 @@
 #
 # ⚠ ATTRIBUTION IS BY ROW VAR. `plan_trace` names a decision by its base var, so the
 # fixture gives each query its own (`a` = f64, `p` = i64, `x` = str, `u` = u32,
-# `d` = unnamed). A gate that grepped for a verdict without an owner would pass on
-# five queries deciding the same way.
+# `d` = Wrap<i64>, `o` = char = unnamed). A gate that grepped for a verdict without an owner would pass on
+# six queries deciding the same way.
 set -euo pipefail
 . "$(dirname "$0")/deem_fn_sig.sh"   # deem_fn_re / deem_fn_count / deem_fn_body
 
@@ -67,7 +69,7 @@ if [ "${#DUMPS[@]}" -lt 1 ]; then
 fi
 
 # ── THE TWO REFUSALS: fixed order, each naming ITS OWN failed condition ─────
-for owner in 'a' 'd'; do
+for owner in 'a' 'o'; do
     if ! grep -q "^\[plan\] ${owner} -> drive fixed on " "$TMPD/err"; then
         echo "FAIL: the query based on \`${owner}\` does not report a fixed order — the licence is not being refused"
         grep "^\[plan\] ${owner} ->" "$TMPD/err" || true
@@ -108,7 +110,7 @@ done
 # The DEFAULT-DENY refusal's own ground — a different failed condition, so a
 # different mechanism and a different remedy. This is the branch that could not fire
 # from this caller before the licence read the key's declared type NAME.
-for clause in 'This key (`Wrap`) fails it' \
+for clause in 'This key (`char`) fails it' \
               'outside the EL scalar lattice' \
               'The default is deny' \
               'cannot inherit a licence resting on a comparison nobody has checked' \
@@ -123,6 +125,17 @@ done
 # message that collapsed them would be a justification that misstates one of them.
 if grep -Fq 'This key (`f64`) fails it: this type is outside' "$TMPD/err"; then
     echo "FAIL: the f64 refusal is carrying the default-deny ground"
+    fail=1
+fi
+
+# ── THE ALIAS KEY (`d`, `Wrap<i64>` = i64): licensed, both nests carried ─────
+if ! grep -q "^\[plan\] d -> order search on .*2 permutations of 2 floatable sources enumerated, 2 admissible, 2 carried as nests" "$TMPD/err"; then
+    echo "FAIL: the query based on \`d\` (key \`Wrap<i64>\`, an i64) does not carry both nests — the alias key is not read as its type"
+    grep "^\[plan\] d ->" "$TMPD/err" || true
+    fail=1
+fi
+if grep -q "^\[plan\] d -> drive fixed on " "$TMPD/err"; then
+    echo "FAIL: the query based on \`d\` is refused — \`Wrap<i64>\` is an i64"
     fail=1
 fi
 
@@ -149,7 +162,7 @@ done
 # admitted (file, fn) pairs are asserted after the loop.
 n_art=0
 for f in "${DUMPS[@]}"; do
-    for r in 'qf_run' 'qn_run'; do
+    for r in 'qf_run' 'qc_run'; do
         grep -Eq "^pub fn ${r}(<[^>]*>)?\(" "$f" || continue
         n_art=$((n_art + 1))
         n_disc=$(grep -Ec '\(__pl\.order_ix == [0-9]+i64\)' "$f" || true)
@@ -174,7 +187,7 @@ for f in "${DUMPS[@]}"; do
     done
 done
 if [ "$n_art" -ne 5 ]; then
-    echo "FAIL: the artifact assertions ran on $n_art emitted queries (want 5: qf, qn, qi, qs, qu)."
+    echo "FAIL: the artifact assertions ran on $n_art emitted queries (want 5: qf, qc, qi, qs, qu)."
     echo "      A guard that admits nothing skips every check inside it."
     grep -hE "$(deem_fn_re q._run)" "${DUMPS[@]}" || true
     fail=1
@@ -206,7 +219,7 @@ fi
 # never ask for it. Same literal, same strength, read where it now lives: the impl
 # block's header ties the body to the type, so the assertion is still per-plan and not
 # "somewhere in the dump".
-for pl in 'QfPlan' 'QnPlan'; do
+for pl in 'QfPlan' 'QcPlan'; do
     if ! grep -Fq "return ${pl} { dyn_order: false," "${DUMPS[@]}"; then
         echo "FAIL: the ${pl} prepare does not return a non-dynamic plan"
         grep -n "return ${pl}" "${DUMPS[@]}" || true

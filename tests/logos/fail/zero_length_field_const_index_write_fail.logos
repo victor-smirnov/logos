@@ -1,0 +1,5 @@
+// unconditional_panic over a zero-length array FIELD, read and written at a known index (squeue
+// zero_length_array_const_index_admitted's battery). rustc 1.98.1 --edition 2021: error.
+package zero_length_field_const_index_write_fail;
+struct S { a: [i64; 0], b: i64 }
+fn main() -> i32 { let mut s = S { a: [], b: 3 }; s.a[0] = 1; return s.b as i32; }

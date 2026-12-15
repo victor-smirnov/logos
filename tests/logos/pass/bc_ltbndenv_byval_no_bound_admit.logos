@@ -1,0 +1,10 @@
+// tests/logos/pass/bc_ltbndenv_legal_shapes (4) with `v: T` for `v: &'a T`. Was a fail fixture ("upstream
+// E0310"); rustc 1.98.1 admits it: the callee's `'x` is in no parameter type and not in the result, so the
+// call infers it as short as it likes and `T: 'x` holds for the caller's T without a bound.
+package bc_ltbndenv_byval_no_bound_admit;
+
+fn callee<'x, T>(y: &T) where T: 'x { }
+
+fn c4<'a, T>(v: T) -> i64 { callee(&v); return 4i64; }
+
+fn main() -> i32 { return 0i32; }

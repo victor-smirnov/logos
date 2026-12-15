@@ -7,7 +7,7 @@
 // `WMap<K, V>` BASE, or that keyed on the name instead of the resolved spec, would
 // either red these two green paths or stop catching the fat one — so both
 // directions are exercised in ONE file and RUN.
-package test;
+package test; use logos.lang.ops;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
 use logos.lang.writ.wstring;

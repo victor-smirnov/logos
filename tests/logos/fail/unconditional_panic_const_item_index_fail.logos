@@ -1,0 +1,9 @@
+// unconditional_panic with a `const` length and index, and the index through a destructuring `let`:
+// `let (i, _j) = (N, 0);`. rustc 1.98.1 --edition 2021: error.
+package unconditional_panic_const_item_index_fail;
+const N: usize = 3;
+fn main() -> i32 {
+    let a: [i64; N] = [1, 2, 3];
+    let (i, _j): (usize, usize) = (N, 0);
+    return a[i] as i32;
+}

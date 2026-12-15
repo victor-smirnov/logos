@@ -180,6 +180,7 @@ struct WVType {
     uint32_t    kind;
     uint64_t    uid;   // first 8 bytes of full 32-byte type UID
     std::string name;
+    TypeRef     type = nullptr;   // the resolved type (ADR 0060 D1); null when it did not resolve
 };
 
 struct WritVal {
@@ -612,11 +613,6 @@ struct LParam {
     std::string      name;
     TypeRef type;
     bool             is_variadic = false;  // variadic pack parameter
-    // A by-value `Box<dyn Trait>` param: the type collapses to a bare
-    // TraitObject, but the callee OWNS the heap handle (frees it via
-    // __box_dyn__drop). Call sites must coerce the arg to a HEAP fat handle
-    // (not a stack fat pair) so the callee's free() is valid.
-    bool             owning_box_dyn = false;
     uint32_t         slot = 0xFFFFFFFFu;   // Phase-1: dense var slot (sema-assigned)
     TypeRef          decl_type;            // declared type before mono substitution (sparse)
     int              capture_mode = -1;    // ADR 0029 S3.1: a closure body's capture (0/1/2), else -1
@@ -685,6 +681,10 @@ struct LField {
     TypeRef type;
     bool             is_variadic = false;
     std::string      doc;     // Phase A.2: outer `///` doc-comment
+    // ADR 0054 D2 visibility (ADR 0059 R1a reads it): restricted to `vis_scope`
+    // ("" = the module root, `pub(crate)`) unless public.
+    bool             vis_restricted = false;
+    std::string      vis_scope;
 };
 
 // User annotation (Java-like). Values are literal-only (variant a of the plan):
@@ -1043,6 +1043,13 @@ struct LProgram {
     // ever is, and — unlike a declaration — it can't be satisfied by a STALE
     // same-named symbol from a prior build's archive on the JIT search path.
     std::set<std::string> poisoned_fns;
+    // A metaprog round's deferred "call to undefined function" diagnostics per
+    // function (sema defers them: a later round may emit the callee). Sema keys
+    // them by decl, the driver by link name (mono carries that map). mlir_gen
+    // reports those of every body the round's JIT closure reaches: it runs this
+    // round, so no later round can supply its callee.
+    std::unordered_map<const uint8_t*, std::vector<Diag>> metaprog_deferred_by_decl;
+    std::unordered_map<std::string, std::vector<Diag>> metaprog_deferred_diags;
     // ADR 0030 S8 row 6: trait items mono found no impl for (a `T::m(..)` at a
     // concrete Self). Left here — not reported — when the driver will run
     // another mono round (MonoOpts::defer_trait_item_misses); the driver reports
@@ -1303,6 +1310,7 @@ namespace logos::compiler {
 // M5: opaque pointer to the sema cache shared across multiple sema_lower
 // invocations in one compile session (defined in sema.hpp).
 class SemaCache;
+class SemaResolver;
 
 struct SemaOptions {
     bool metaprog_mode = false;
@@ -1374,6 +1382,52 @@ struct SemaOptions {
     // BLOCK-LOCAL target, that target as "<ast idx>:<item offset>" (its items
     // are items of that block); empty otherwise. Indices past the end read empty.
     std::vector<std::string> ast_home;
+    // ADR 0059 R1c: when set, sema_lower keeps its checker there for the round's type queries.
+    std::unique_ptr<SemaResolver>* resolver_out = nullptr;
+};
+
+// ADR 0059 R1c: a round's checker, kept after sema_lower for its metaprogram's type queries: a name
+// resolves as written code at that point resolves it (Logos design, ADR 0059 D2; the precedent is
+// C++26 P2996, whose `^^T` names T in the reflecting context). Queries run on the creating thread.
+// ADR 0059 R3: one relation a source type offers (stdlib metaprog source_rels), the facts the
+// natspec spells, with the types resolved: column types and reporters' return types at the source
+// type the question names. A null `ret` = the fn does not resolve.
+struct SourceRelRec {
+    struct Fn  { std::string fn; TypeRef ret = nullptr; bool iter = false, batch = false; };
+    struct Col { std::string name; TypeRef ty = nullptr; };
+    struct Op  { std::string col, cmp; bool exact = false; Fn f; };
+    struct Rep { std::string col; Fn f; };
+    std::string rel, trait, module, ord;
+    Fn mat, size, est;
+    bool ordered = false, bidir = false, randacc = false, rowmajor = false;
+    std::vector<Col> cols;
+    std::vector<Op> ops;
+    std::vector<std::string> uniq, est_cols;
+    std::vector<Rep> ndv, aggs;
+};
+
+struct ContainerDeclRec;
+class SemaResolver {
+public:
+    struct Impl;
+    explicit SemaResolver(std::unique_ptr<Impl> impl);
+    ~SemaResolver();
+    // A TYPE node's type as written in the file zone `file` (null: the root scope, pub items and no
+    // imports), `tparams` in scope as type variables; sema's errors go to `errs`.
+    TypeRef type_at(writ::TinyMapView node, const writ::MemHolder* file, const std::vector<std::string>& tparams,
+                    const lir_view::ObjectMapRef* lang, std::vector<std::string>& errs);
+    // The identity (`pkg::Name`) of the trait `path` (`Ord`, `pkg::Ord`, `pkg.Ord`) names there; "" after an error.
+    std::string trait_at(std::string_view path, const writ::MemHolder* file, std::vector<std::string>& errs);
+    // The declaration (`pkg::Name`) the path `node` names there, an alias itself (not its target): a type,
+    // trait or alias, or with `value` a const or static; "" after an error.
+    std::string item_at(writ::TinyMapView node, const writ::MemHolder* file, bool value, std::vector<std::string>& errs);
+    // The relations the source type `site` offers; empty when it implements no source trait.
+    std::vector<SourceRelRec> source_rels(TypeRef site, std::vector<std::string>& errs);
+    // ADR 0060 Q4: the declaration record of the container `pkg::Name` an import declares (its columns resolved
+    // in the declaring package); false after an error.
+    bool container_decl(const std::string& key, ContainerDeclRec& out, std::vector<std::string>& errs);
+private:
+    std::unique_ptr<Impl> impl_;
 };
 
 // Run semantic analysis and produce L-IR from all parsed module ASTs.

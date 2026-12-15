@@ -1,0 +1,28 @@
+// Trait static call at a type-parameter result, the first argument's type with no impl (`b: bool`): a `let`
+// and a struct literal field of type T, each `&mut` reborrowed (base b252cd443: "use of moved value: 'at'").
+// rustc 1.98.1: exit 0.
+package trait_static_self_let_and_field_t_m_noimpl_arg;
+pub trait K { fn k(b: bool, at: &mut i64) -> Self; }
+impl K for i64 { fn k(b: bool, at: &mut i64) -> i64 { if b { *at = *at + 1i64; } else { *at = *at + 2i64; } return *at + 1000i64; } }
+impl K for u8 { fn k(b: bool, at: &mut i64) -> u8 { if b { *at = *at + 1i64; } else { *at = *at + 2i64; } return 90u8; } }
+pub struct S<T> { a: T, c: T }
+fn two<T: K>(b: bool, at: &mut i64) -> T {
+    let a: T = K::k(b, at);
+    let c: T = K::k(b, at);
+    return c;
+}
+fn lit<T: K>(b: bool, at: &mut i64) -> S<T> {
+    return S { a: K::k(b, at), c: K::k(b, at) };
+}
+fn main() -> i32 {
+    let mut at: i64 = 0i64;
+    let x: u8 = two::<u8>(true, &mut at);
+    if x != 90u8 { return 1i32; }
+    if at != 2i64 { return 2i32; }
+    let s: S<u8> = lit::<u8>(false, &mut at);
+    if s.a != 90u8 || s.c != 90u8 { return 3i32; }
+    if at != 6i64 { return 4i32; }
+    let y: i64 = two::<i64>(true, &mut at);
+    if y != 1008i64 { return 5i32; }
+    return 0i32;
+}

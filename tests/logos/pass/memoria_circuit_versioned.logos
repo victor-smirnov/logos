@@ -265,6 +265,6 @@ fn run(name: &str, mut st: Arc<MemoryStore>) {
 
 fn main() -> i32 {
     run("heap", store_new());
-    run("device", store_new_on(box_new(ram_device_new(DEV_RAM_SEGMENT))));
+    run("device", store_new_on(Box::new(ram_device_new(DEV_RAM_SEGMENT))));
     return 0i32;
 }

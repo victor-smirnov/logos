@@ -1,0 +1,61 @@
+// logos.std.compiler.metaprog — a handle's type document (ADR 0060 D2).
+//
+// `type_doc(h)` builds at compile time the document `<type:T>` lowers to at run
+// time (logos.lang.writ.type_doc), so a document a metaprogram builds and one the
+// program reads are equal by `writ_equal` for the same type (bytes may differ).
+// A type parameter is the column marker `{"param": i}`, i its index among its
+// owner's parameters. Logos design (ADR 0060), no precedent elsewhere.
+
+package logos.std.compiler.metaprog;
+
+use logos.lang.writ.container;
+use logos.lang.writ.wmap;
+use logos.lang.writ.array;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wstring;
+use logos.lang.writ.allocator;
+
+/// The type document of `h` (its root), in a document of its own.
+pub fn type_doc(h: TypeH) -> Writ {
+    let doc: Writ = writ_new(4096i64);
+    let root: WAny = doc_of(&doc, h);
+    doc.set_root(root);
+    return doc;
+}
+
+/// The type document of `h`, built in `doc`.
+pub fn type_doc_in(doc: &Writ, h: TypeH) -> WAny { return doc_of(doc, h); }
+
+fn doc_of(doc: &Writ, h: TypeH) -> WAny {
+    if h.kind() == TYPE_KIND_PARAM {
+        let pm: &mut WMap<WString, WAny> = doc.map(1i64);
+        pm.set("param", h.param_index() as i64);
+        return WAny::from(&*pm);
+    }
+    let m: &mut WMap<Wu6, WAny> = doc.tinymap(8i64);
+    m.set_schema_type_code(107u64);
+    let z: *mut WritZone = doc.allocator.get();
+    m.set(0u8, unsafe { make_int(z, h.kind() as i64) });
+    m.set(1u8, unsafe { make_int(z, h.doc_uid() as i64) });
+    m.set(2u8, unsafe { WAny::ref_to(wstring_in_alloc(z, h.doc_name()) as *const u8) });
+    if h.doc_sized() {
+        m.set(3u8, unsafe { make_int(z, h.size() as i64) });
+        m.set(4u8, unsafe { make_int(z, h.align() as i64) });
+    }
+    let ne: u64 = h.doc_elem_count();
+    if ne > 0u64 {
+        let a: &mut WArray<WAny> = doc.array(ne as i64);
+        let mut i: u64 = 0u64;
+        while i < ne { a.push(doc_of(doc, h.doc_elem(i))); i = i + 1u64; }
+        m.set(5u8, WAny::from(&*a));
+    }
+    let na: u64 = h.doc_arg_count();
+    if na > 0u64 {
+        let a: &mut WArray<WAny> = doc.array(na as i64);
+        let mut i: u64 = 0u64;
+        while i < na { a.push(doc_of(doc, h.doc_arg(i))); i = i + 1u64; }
+        m.set(6u8, WAny::from(&*a));
+    }
+    if h.kind() == TYPE_KIND_ARRAY { m.set(7u8, unsafe { make_int(z, h.array_len() as i64) }); }
+    return unsafe { WAny::ref_to(m as *const WMap<Wu6, WAny> as *const u8) };
+}

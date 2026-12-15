@@ -1,0 +1,7 @@
+// A caller's `T: 'a` does not prove a callee's `U: 'static`: `go<'a, T: 'a>(t: T)` calling `keep<U: 'static>(t)` is refused.
+// rustc 1.98.1 --edition 2021: error[E0310] the parameter type `T` may not live long enough.
+package tparam_region_bound_for_static_bound_fail;
+use logos.std.fmt;
+fn keep<U: 'static>(u: U) -> i64 { 7 }
+fn go<'a, T: 'a>(t: T) -> i64 { keep(t) }
+fn main() { let r = go(7i64); println!("{}", r); }

@@ -10,7 +10,7 @@
 //   store     the blob rides a Memoria container's metadata slot and reads back
 //             equal; the frozen parent snapshot never sees it;
 //   refused   malformed documents, each with its reason.
-package test;
+package test; use logos.lang.ops;
 
 use logos.mem.writ.table;
 use logos.mem.writ.parser;

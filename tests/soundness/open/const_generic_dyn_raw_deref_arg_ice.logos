@@ -1,0 +1,24 @@
+// SOUNDNESS QUEUE row const_generic_dyn_raw_deref_arg_ice (tier 3, `refuses`). In an impl over a const
+// parameter, `sz(&*self.p)` with `p: *mut dyn Tr<C>` and `fn sz<T: ?Sized>(_: &T)` is an internal compiler
+// error: "cannot be lowered to BIR (call: a place for a reference parameter without a borrow node)". The
+// same call without the const parameter compiles and runs. Main e089e3c36 fails the same way.
+// rustc 1.98.1 --edition 2021: compiles, prints `24`, exit 0.
+// Found by ADR 0056 R2a: zz_btree_dyn_probe's Drop wanted `Layout::for_value(&*self.p)`.
+// Rowed with reason 3, its own cost: BIR lowering of a reborrow through a raw dyn pointer under a const
+// generic, not an allocator fact.
+package const_generic_dyn_raw_deref_arg_ice;
+use logos.std.fmt;
+
+trait Tr<const C: i64> { fn v(&self) -> i64; }
+struct S { a: i64, b: i64, c: i32 }
+impl<const C: i64> Tr<C> for S { fn v(&self) -> i64 { self.a + C } }
+struct H<const C: i64> { p: *mut dyn Tr<C> }
+fn sz<T: ?Sized>(_x: &T) -> usize { 24 }
+impl<const C: i64> H<C> {
+    fn lay(&mut self) -> usize { unsafe { sz(&*self.p) } }
+}
+fn main() {
+    let mut s = S { a: 1, b: 2, c: 3 };
+    let mut h = H::<5> { p: &mut s as *mut dyn Tr<5> };
+    println!("{}", h.lay());
+}

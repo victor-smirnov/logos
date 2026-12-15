@@ -24,6 +24,7 @@ use logos.lang.option;
 use logos.lang.str;                // str_from_raw (String materialization)
 use logos.lang.fabric;             // Datatype / Container / ContainerOrd / PrimVec / Storage
 use logos.lang.writ.anyval;      // W_U64 / W_I64 / WA_BOOL / W_STRING type codes
+use logos.lang.num.float;          // f64_data_key / f32_data_key — a float compares as data (ADR 0048 R23b)
 
 // ── tag layout: (space, code) ────────────────────────────────────────────────
 // DView.tag is u64 but a Writ in-band datatag only carries ≤56 bits (the
@@ -200,6 +201,17 @@ pub unsafe fn htag_cmp(tag: u64, meta: u64, a: *const u8, alen: u64, b: *const u
         if x > y { return Ordering::Greater; }
         return Ordering::Equal;
     }
+    // A float compares as DATA (ADR 0048 R23b, User's option A): every NaN
+    // one value and the greatest, -0.0 == +0.0 — the Writ order's float rule
+    // (logos.mem.writ.order). Its LE bytes compared unsigned misordered every
+    // negative value.
+    if dv_space(tag) == DV_SPACE_WRIT && (code == W_F64 || code == W_F32) {
+        let x: i64 = if code == W_F64 { f64_data_key(f64_from_bits(load_le(a, 8u64))) } else { f32_data_key(f32_from_bits(load_le(a, 4u64) as u32)) };
+        let y: i64 = if code == W_F64 { f64_data_key(f64_from_bits(load_le(b, 8u64))) } else { f32_data_key(f32_from_bits(load_le(b, 4u64) as u32)) };
+        if x < y { return Ordering::Less; }
+        if x > y { return Ordering::Greater; }
+        return Ordering::Equal;
+    }
     if dv_space(tag) == DV_SPACE_WRIT && code == W_STRING {
         // lexicographic byte compare; shorter is less on a common prefix.
         let n: u64 = if alen < blen { alen } else { blen };
@@ -229,6 +241,8 @@ pub fn htag_size(tag: u64, meta: u64) -> u64 {
         let code: u64 = dv_code(tag);
         if code == W_I64       { return 8u64; }
         if code == W_U64       { return 8u64; }
+        if code == W_F64       { return 8u64; }
+        if code == W_F32       { return 4u64; }
         if code == WA_BOOL as u64 { return 1u64; }
     }
     return 0u64;
@@ -242,6 +256,8 @@ pub fn htag_align(tag: u64, meta: u64) -> u64 {
         let code: u64 = dv_code(tag);
         if code == W_I64       { return 8u64; }
         if code == W_U64       { return 8u64; }
+        if code == W_F64       { return 8u64; }
+        if code == W_F32       { return 4u64; }
         if code == WA_BOOL as u64 { return 1u64; }
         if code == W_STRING    { return 1u64; }   // UTF-8 bytes
     }

@@ -1,6 +1,6 @@
 // List-comprehension edges: empty result, no-op guard, growth past 8/16
 // (writ Rc<Writ> builder; WArray grow path).
-package writ_list_comp_edge;
+package writ_list_comp_edge; use logos.lang.ops;
 
 use logos.lang.writ.comp_builder;
 use logos.lang.writ.container;

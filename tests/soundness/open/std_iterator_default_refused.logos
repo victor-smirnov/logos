@@ -1,0 +1,17 @@
+// SOUNDNESS QUEUE row std_iterator_default_refused (tier 3, `refuses`). std's iterators are Default in Rust (an empty iterator: `vec::IntoIter`, `slice::Iter` / `IterMut`, every `hash_map` / `btree_map` / set iterator, `binary_heap` ones, `Range`, `Empty`, `RepeatN`, and `Chain` / `Rev` / `Fuse` / `Enumerate` / `Copied` / `Cloned` at a Default inner); Logos's are not: `T::default()` at `T = VecIter<i64>` is refused ("does not implement trait 'Default'").
+// rustc 1.98.1 --edition 2021: prints `0 0 0`, exit 3.
+// Found by the battery that closed vec_into_iter_not_debug_not_send. Rowed with reason 3, its own cost: about 25 impls, the adapter ones after iter_adapter_clone_debug_refused's layout.
+package std_iterator_default_refused;
+use logos.std.fmt;
+use logos.mem.collections.vec;
+use logos.mem.collections.hashmap;
+fn dflt<T: Default>(_t: &T) -> T { return T::default(); }
+fn main() -> i32 {
+    let v = vec![1i64, 2, 3];
+    let a = dflt(&v.iter());
+    let m: HashMap<i64, i64> = HashMap::new();
+    let b = dflt(&m.keys());
+    let c = dflt(&(0i64..3));
+    println!("{} {} {}", a.count(), b.count(), c.count());
+    return 3;
+}

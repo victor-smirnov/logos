@@ -46,7 +46,7 @@
 package logos.lang.writ.compactify;
 
 use logos.lang.writ.container;   // Writ, alloc_tagged, writ_alloc_bytes
-use logos.lang.writ.allocator;   // Allocator
+use logos.lang.writ.allocator;   // WritZone
 use logos.lang.writ.anyval;      // WAny, w_type_code, W_* codes
 use logos.lang.writ.array;       // WArray<WAny>
 use logos.lang.writ.wmap;        // WMap<WString, WAny>
@@ -177,7 +177,7 @@ pub unsafe fn compactify_obj(dst: &Writ, p: *const u8, tc: u64, depth: i64) -> R
     if depth > COMPACTIFY_MAX_DEPTH { return refuse_depth(); }
 
     let hp: *mut Writ = dst as *const Writ as *mut Writ;
-    let ap: *mut Allocator = hp.allocator.get();
+    let ap: *mut WritZone = hp.allocator.get();
 
     // Boxed wide scalars — an 8-byte payload behind the tag. Copy the BITS and
     // KEEP THE TAG: re-encoding through `as_i64`/`as_f64` is what destroyed

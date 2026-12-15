@@ -1,0 +1,25 @@
+// ADR 0059 R2 (D5): a type with no spelling cannot splice. `impl Tr` in a return
+// position is an opaque type: there are no tokens that name exactly it, so `#ty`
+// refuses loudly, naming what it is, instead of guessing a spelling.
+package quote_typeh_unspellable_fail;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.anyval;
+
+pub trait Tr { fn v(&self) -> i64; }
+impl Tr for i64 { fn v(&self) -> i64 { return *self; } }
+
+#[metaprog_handler("unsp")]
+fn unsp_hook(t: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder == (0 as *mut u8) { return; }
+    let rt: WAny = view.tiny_map_get(view.node_at(t), 6 as u8);   // RET_TYPE
+    let op: TypeH = type_of_node((rt.raw() - view.base_ptr() as i64) as u32);
+    let blob: QuoteItemBlob = quote_item! { fn g(x: &#op) -> i64 { return 0; } };
+    unsafe { logos_emit_item_blob_subst(&blob); }
+    return;
+}
+
+#[unsp]
+fn make() -> impl Tr { return 3i64; }
+
+fn main() -> i32 { return make().v() as i32; }

@@ -1,0 +1,11 @@
+// ADR 0054 R3: `<T as a.b.Tr>::m(..)` resolves the trait by its whole path, and a
+// path names its trait whether or not it is in scope (rustc). Describe is not
+// imported here.
+package ufcs_trait_path_not_imported;
+
+use mylib.Gadget;
+
+fn main() -> i32 {
+    let g = Gadget { g: 42 };
+    return <Gadget as mylib.Describe>::describe(&g);
+}

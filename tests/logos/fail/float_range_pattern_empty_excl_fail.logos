@@ -1,0 +1,6 @@
+// An exclusive float range pattern with lo >= hi (rustc E0579).
+package float_range_pattern_empty_excl_fail;
+fn main() -> i32 {
+    let x: f64 = 1.0;
+    return match x { 1.0..1.0 => 1, _ => 0 };
+}

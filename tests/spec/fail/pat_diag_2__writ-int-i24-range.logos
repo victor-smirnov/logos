@@ -1,5 +1,5 @@
 // @rule pat.writ.int-i24-range
-package pat_diag_2_writ_i24;
+package pat_diag_2_writ_i24; use logos.lang.ops;
 
 use logos.lang.writ.anyval;
 use logos.lang.writ.pat;

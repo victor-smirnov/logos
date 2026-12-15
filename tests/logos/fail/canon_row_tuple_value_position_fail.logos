@@ -1,0 +1,10 @@
+// ADR 0059 R3a: the row-tuple exemption is a container column's own tuple only. The same `(str, i64)` in a value
+// position, a fn's return type beside a container that declares it as its key, is refused by written code's tuple
+// rule (E0277). Logos design (ADR 0059 D3).
+package canon_row_tuple_value_position_fail;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+container N { kind ordered_map; entry { key: (str, i64), val: () } measure max(key); }
+fn row() -> (str, i64) { loop {} }
+fn main() -> i32 { return 0i32; }

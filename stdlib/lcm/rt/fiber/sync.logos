@@ -11,6 +11,7 @@ package logos.lcm.fiber;
 
 use logos.lang.marker;
 use logos.lang.mem;
+use logos.lang.alloc;
 
 extern fn logos_fiber_switch(from: *mut FiberCtx, to: *const FiberCtx);
 extern fn logos_sched_get() -> *mut u8;
@@ -27,14 +28,14 @@ pub struct Latch {
 
 /// Creates a heap-allocated `Latch` with the given initial count; free with `latch_free`.
 pub fn latch_new(count: i64) -> *mut Latch {
-    let l: *mut Latch = alloc(sizeof::<Latch>()) as *mut Latch;
+    let l: *mut Latch = unsafe { alloc(Layout::new::<Latch>()) } as *mut Latch;
     unsafe { l.count = count; l.waiter = 0; }
     return l;
 }
 
 /// Deallocates a `Latch` created by `latch_new`.
 pub fn latch_free(l: *mut Latch) {
-    dealloc(l as *mut u8);
+    unsafe { dealloc(l as *mut u8, Layout::new::<Latch>()); }
 }
 
 /// Decrements the count (called by workers); wakes the waiter when the count reaches 0.
@@ -97,8 +98,8 @@ pub struct Chan<T> {
 /// Creates a heap-allocated channel holding up to `cap` items; free with `chan_free`.
 pub fn chan_new<T>(cap: i64) -> *mut Chan<T> {
     let sz: i64 = sizeof::<T>() as i64;
-    let ch: *mut Chan<T> = alloc(sizeof::<Chan<T>>()) as *mut Chan<T>;
-    let buf: *mut u8 = alloc((cap * sz) as usize);
+    let ch: *mut Chan<T> = unsafe { alloc(Layout::new::<Chan<T>>()) } as *mut Chan<T>;
+    let buf: *mut u8 = unsafe { alloc(Layout::from_size_align_unchecked((cap * sz) as usize, align_of::<T>())) };
     unsafe {
         ch.buf        = buf;
         ch.head       = 0;
@@ -117,10 +118,11 @@ pub fn chan_new<T>(cap: i64) -> *mut Chan<T> {
 pub fn chan_free<T>(ch: *mut Chan<T>) {
     // Bug 3 fix: free any heap-allocated pending send value.
     let sv: i64 = unsafe { ch.send_val };
-    if sv != 0 { dealloc(sv as *mut u8); }
-    let buf: *mut u8 = unsafe { ch.buf };
-    dealloc(buf);
-    dealloc(ch as *mut u8);
+    unsafe {
+        if sv != 0 { dealloc(sv as *mut u8, Layout::new::<T>()); }
+        dealloc(ch.buf, Layout::from_size_align_unchecked((ch.cap * ch.elem_size) as usize, align_of::<T>()));
+        dealloc(ch as *mut u8, Layout::new::<Chan<T>>());
+    }
 }
 
 // Write one item into the ring (caller guarantees len < cap).
@@ -178,7 +180,7 @@ pub fn chan_send<T>(ch: *mut Chan<T>, val: T) {
     if existing_sf != 0 { return; }  // caller error: multiple concurrent senders
 
     // Channel full — heap-copy val and suspend.
-    let vp: *mut T = alloc(sizeof::<T>()) as *mut T;
+    let vp: *mut T = unsafe { alloc(Layout::new::<T>()) } as *mut T;
     unsafe { logos.lang.ptr::write(vp, val); }
     let s: *mut Scheduler = unsafe { logos_sched_get() } as *mut Scheduler;
     let cur: i64 = unsafe { s.current };
@@ -210,7 +212,7 @@ pub fn chan_recv<T>(ch: *mut Chan<T>) -> T {
             // Write the pending value into the ring.
             let vp: *mut T = sv as *mut T;
             let pval: T = unsafe { logos.lang.ptr::read(vp as *const T) };   // #463
-            dealloc(vp as *mut u8);
+            unsafe { dealloc(vp as *mut u8, Layout::new::<T>()); }
             chan_ring_write::<T>(ch, pval);
             let s: *mut Scheduler = unsafe { logos_sched_get() } as *mut Scheduler;
             sched_enqueue(s, sf);

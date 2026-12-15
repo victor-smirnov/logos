@@ -1,0 +1,27 @@
+// quote_repeat_cursor_length_mismatch_long_first_fail — the twin of
+// quote_repeat_cursor_length_mismatch_fail with the LONGER cursor met first
+// (`#b` before `#a`): it ICE'd ("repeat cursor 1 (pin 0) survived its
+// `#(...)*` expansion") and dropped the item; refused by the same rule.
+package main;
+use logos.std.compiler.metaprog;
+use logos.mem.collections.vec;
+
+fn id(s: &str) -> Ident { return Ident { ptr: s.as_ptr(), len: s.len() as u64 }; }
+
+#[metaprog_handler("gen")]
+fn gen_hook(t: u32) -> () {
+    let mut a: Vec<Ident> = Vec::<Ident>::new();
+    a.push(id("x")); a.push(id("y"));
+    let mut b: Vec<Ident> = Vec::<Ident>::new();
+    b.push(id("p")); b.push(id("q")); b.push(id("r"));
+    let blob: QuoteItemBlob = quote_item! {
+        struct S { #( #b: i64, #a: i64, )* }
+    };
+    unsafe { logos_emit_item_blob_subst(&blob); }
+    return;
+}
+
+#[gen]
+struct T {}
+
+fn main() -> i32 { return 0; }

@@ -51,15 +51,15 @@ trait Checksum { unsafe fn checksum(self: *const Self) -> i32; }
 #[type_code=130] #[datatype] struct Point { a: i32, b: i32 }
 #[type_code=131] #[datatype] struct Color { r: i32, g: i32 }
 
-impl Checksum for Point { pub unsafe fn checksum(self: *const Point) -> i32 { return self.a + self.b; } }
-impl Checksum for Color { pub unsafe fn checksum(self: *const Color) -> i32 { return self.r + self.g; } }
+impl Checksum for Point { unsafe fn checksum(self: *const Point) -> i32 { return self.a + self.b; } }
+impl Checksum for Color { unsafe fn checksum(self: *const Color) -> i32 { return self.r + self.g; } }
 
 // Tier-2: auto-hash type_codes >= 256 -> sorted (code, fn) binary-search table.
 #[tag_dispatch(DataTypeTagSystem)]
 trait Hashed { unsafe fn hashed(self: *const Self) -> i32; }
 
 #[datatype] struct Widget { p: i32, q: i32 }        // no #[type_code]: auto-hash >= 256
-impl Hashed for Widget { pub unsafe fn hashed(self: *const Widget) -> i32 { return self.p * self.q; } }
+impl Hashed for Widget { unsafe fn hashed(self: *const Widget) -> i32 { return self.p * self.q; } }
 
 unsafe fn dispatch_checksum(o: &tagged<DataTypeTagSystem> Checksum) -> i32 { return o.checksum(); }
 unsafe fn dispatch_hashed(o: &tagged<DataTypeTagSystem> Hashed) -> i32 { return o.hashed(); }
@@ -156,7 +156,7 @@ fn main() -> i64 {
     // concrete on scope exit (drop_in_place glue runs the concrete Drop); the
     // value is usable through the fat pointer before the drop.
     {
-        let bd: Box<dyn Animal> = box_new(Concrete { x: 51i64, y: 52i64 }) as Box<dyn Animal>;
+        let bd: Box<dyn Animal> = Box::new(Concrete { x: 51i64, y: 52i64 }) as Box<dyn Animal>;
         if bd.legs() != 51i64 { return 13; }
     }                                                   // bd dropped here via slot-0 glue
 

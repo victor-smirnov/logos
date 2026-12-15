@@ -35,6 +35,7 @@ static inline std::string make_pack_arg_name(std::string_view base, size_t idx) 
 }
 
 class Mono {
+    friend class MonoTypeOracle;   // ADR 0059 R1a
 public:
     // ADR 0030 H0: where mono is when it reports — the source file of the
     // function being instantiated and the line of the statement being cloned.
@@ -123,6 +124,10 @@ private:
     // by lir_mirror_emit_into() in run() for stmts/blocks/patterns.
     int            max_depth_;
     int            depth_ = 0;
+    // A const's / static's initializer is moved verbatim, not cloned: while it
+    // is scanned, a closure literal in it gets its body function in out_ here.
+    const lir_view::ConstView* scanning_const_ = nullptr;
+    bool const_names_generic_ = false;   // scan_expr met a GenericRef in scanning_const_
     PackMap        cur_packs_;
 
 
@@ -152,6 +157,10 @@ private:
     static bool inline_hinted(lir_view::FunctionView fn) {
         namespace dk = lir_schema::decl_keys;
         return (fn.fn_hints() & (dk::HintInline | dk::HintAlways)) != 0;
+    }
+    // ADR 0056 R2c: a definition of a bare symbol an archive defines weakly is the program's own.
+    static bool over_weak(lir_view::FunctionView fn) {
+        return (fn.fn_hints() & lir_schema::decl_keys::HintOverWeak) != 0;
     }
     bool binary_has_link(const std::string& name, std::string_view pkg) const {
         if (in_.binary_symbols.empty()) return false;
@@ -276,23 +285,15 @@ private:
                                  std::string key);
     // Mono's half of the niche rule (see SemaChecker::sema_niche_arm).
     logos::compiler::layout::ArmDesc mono_niche_arm(TypeRef t);
-    // ADR 0052 D8: a custom-DST pointer whose tail (at any depth) is `dyn`: its meta is a vtable.
-    bool dst_tail_is_dyn_(TypeRef t, int depth = 0);
-    // A generic struct instance whose tail type parameter is bound to an unsized type, or to an
-    // instance that is itself one (`RcInner<S<dyn Tr>>`, ADR 0052 R3b).
-    bool inst_is_dst_(TypeRef inner, int depth = 0);
-    // The align of a `dyn`-tail struct's sized fields, its nested tail's included.
+    // ADR 0055 D2: the metadata of a pointer to `t`, by the layout law over `struct_tail_`, the last field
+    // of the struct instance `t` names (a custom-DST pointer names its pointee's) after substitution (null: none).
+    logos::compiler::layout::Meta pointee_meta_(TypeRef t);
+    TypeRef struct_tail_(TypeRef t);
+    TypeRef dst_struct_(TypeRef t);   // a custom-DST pointer's pointee struct; any other type as is
+    // The static align of an unsized struct: its sized fields', its nested tail's, a slice tail's element's.
     uint64_t dst_static_align_(TypeRef dst, int depth = 0);
     bool mono_dst_prefix_field(TypeRef dstref, std::string_view field,
                                uint64_t& off_out, TypeRef& ftype_out);
-    // True when the let-binding `var`'s initializer is an owned DST-tail dyn
-    // projection (`self.inner.val` where the receiver substitutes to a fat
-    // DstRef and the projected field is the unsized `dyn` tail). Used to gate
-    // drop-in-place for a moved-out tail typed as TraitObject(Borrow) — telling
-    // it apart from a genuine borrowed `&dyn` local of the same type.
-    bool let_init_is_owned_dyn_tail(const std::string& var, const SubstMap& s);
-    // ADR 0052 R3b: `let var: T = *p` at T = a `dyn`-tail struct, `p` its raw fat pointer: that type.
-    TypeRef owned_dst_place_(const std::string& var, TypeRef ty, const SubstMap& s);
     // Resolve a concrete struct TypeRef to its definition + the substitution that
     // binds the chosen def's type-vars to `t`'s type-args. Prefers the best-matching
     // partial SPECIALISATION (find_best_struct_spec) over the generic base — the same
@@ -478,6 +479,7 @@ private:
     // std::pair<TraitName, TypeName>, so the pair propagates unchanged.
     using ImplFactKey = std::pair<std::string, std::string>;
     std::set<ImplFactKey> concrete_impls_;
+    std::set<ImplFactKey> negative_impls_;   // `impl !Send for N`: implements nothing
     bool has_concrete_impl_(std::string_view trait, std::string_view target) const {
         return concrete_impls_.count(ImplFactKey{std::string(trait),
                                                  std::string(target)}) > 0;
@@ -763,6 +765,8 @@ private:
     // meaningful when stored in local LIR mirrors. Recurses through every
     // child type. No-op for local TypeRefs.
     TypeRef localize_type(TypeRef tv) noexcept;
+    // An instance's FN_BOUND_RETS, from its template's type parameters (or a clone's own).
+    void write_fn_bound_rets_(DeclBuilder& nf, lir_view::FunctionView fn);
 
     // Structural FNV-1a-64 hash of T (mini-Memoria block_type_hash). Layout-
     // stable: ignores struct/field names, recurses into field types using
@@ -895,22 +899,7 @@ private:
     // The pre-existing shallow check `t.kind() == Kind::TypeVar` only
     // caught immediate top-level TypeVars; this recurses through
     // every kind so nested forms get blocked too.
-    static bool contains_typevar(TypeRef tv) noexcept {
-        if (!tv) return false;
-        if (tv.kind() == LogosType::Kind::TypeVar) return true;
-        // Phase 1: Error-kind types are sema's placeholder for unresolved
-        // references; mangling them produces `<error>` in spec names which
-        // the mlir-gen layer can't lower. Treat them as "unresolved" for
-        // gating purposes — same hazard class as TypeVar.
-        if (tv.kind() == LogosType::Kind::Error) return true;
-        for (auto a : tv.type_args()) if (contains_typevar(a)) return true;
-        if (tv.pointee() && contains_typevar(tv.pointee())) return true;
-        if (tv.elem()    && contains_typevar(tv.elem()))    return true;
-        for (auto e : tv.tuple_elems())    if (contains_typevar(e)) return true;
-        for (auto p : tv.closure_params()) if (contains_typevar(p)) return true;
-        if (tv.closure_ret() && contains_typevar(tv.closure_ret())) return true;
-        return false;
-    }
+    static bool contains_typevar(TypeRef tv) noexcept { return type_contains_typevar(tv); }
 
     // A pattern arg carrying an associated-type projection (`D::Resources`
     // in `impl<D: Device> Tr for Foo<D, D::Resources>`) can't be structurally
@@ -988,9 +977,13 @@ private:
         }
     }
 
-    // FQN-checked stdlib `logos.mem.boxed.Box<T>` (not a user struct named Box).
-    static bool is_stdlib_box(TypeRef t) { return type_is_lang_item(t, "owned_box"); }
-    TypeRef box_obj_borrow_(TypeRef ref_to_box_obj, bool mut_);
+    // A pointee whose pointer is fat (`dyn`, `[T]`, `str`, a struct over an unsized tail; ADR 0055 D2).
+    bool unsized_pointee_(TypeRef t) {
+        const auto k = t ? t.kind() : LogosType::Kind::Error;
+        return k == LogosType::Kind::UnsizedDyn || k == LogosType::Kind::UnsizedSlice ||
+               ((k == LogosType::Kind::Struct || k == LogosType::Kind::ZonedStruct) &&
+                pointee_meta_(t) != logos::compiler::layout::Meta::Thin);
+    }
 
     // ── Mangling (static — inline) ────────────────────────────────────────
 public:

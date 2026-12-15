@@ -85,10 +85,10 @@ mapping CanonHir(g: &Writ) {
     pub rel alpha_col(ctr: str, stream: str, arg: str) {
         from prop_fact p where p.prop == P_ALPHABET select (p.ctr, p.stream, p.arg);
     }
-    // R7: an ordered tuple column, the key of its container.
+    // R7: an ordered tuple column, the key of its container; R22: a user type with `RowKey`.
     pub rel rowkey_col(ctr: str, stream: str, arg: str) {
         from prop_fact o join prop_fact t on t.ctr == o.ctr && t.stream == o.stream && t.arg == o.arg
-        where o.prop == P_ORDERED_BY && t.prop == P_TUPLE
+        where o.prop == P_ORDERED_BY && (t.prop == P_TUPLE || t.prop == P_ROWKEY_TYPE)
         select (o.ctr, o.stream, o.arg);
     }
     pub rel seq_map(ctr: str) {

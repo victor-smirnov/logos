@@ -1,6 +1,7 @@
 package test;
 use logos.mem.boxed;
 use logos.lang.mem;
+use logos.lang.alloc;
 struct Buf { hdr: i32, tail: [u8] }
 unsafe fn read(b: &Buf) -> i32 {
     let mut acc: i32 = b.hdr;
@@ -10,12 +11,12 @@ unsafe fn read(b: &Buf) -> i32 {
     return acc;
 }
 fn main() -> i32 { unsafe {
-    let raw: *mut u8 = alloc(4 + 4) as *mut u8;
+    let raw: *mut u8 = alloc(Layout::from_size_align_unchecked(4 + 4, 4)) as *mut u8;
     raw[0] = 50u8; raw[1] = 0u8; raw[2] = 0u8; raw[3] = 0u8;   // hdr=50
     raw[4] = 1u8; raw[5] = 2u8; raw[6] = 3u8; raw[7] = 4u8;    // tail
     let fr: &Buf = dst_from_raw_parts::<Buf>(raw as *const u8, 4 as i64);
     {
-        let bb: Box<Buf> = fr as Box<Buf>;   // owning
+        let bb: Box<Buf> = box_from_raw::<Buf>(fr as *const Buf as *mut Buf);   // owning
         let r: i32 = read(&bb);              // deref-coerce &Box<Buf> → &Buf
         if r != 60 { return 99; }
     }   // bb drops → frees raw

@@ -1,0 +1,4 @@
+// Operator-trait refusal, named as rustc's core::ops on_unimplemented table names it (squeue
+// float_int_operator_wrong_diag, closed). rustc 1.98.1 --edition 2021: E0277 cannot add `{float}` to `i32`.
+package opdiag_add_int_float_lit_fail;
+fn main() -> i32 { let mut x: f64 = 2.0; let mut y: i32 = 3; let z: i64 = 4; let mut b: bool = true; let r = y + 1.0; return 0; }

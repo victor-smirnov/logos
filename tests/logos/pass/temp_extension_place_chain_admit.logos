@@ -1,0 +1,82 @@
+// Temporary lifetime extension through every extending place (Rust destructors.scope.lifetime-extension.exprs): the
+// indexed operand of a range or element index, a field and tuple-index base (Copy or not), the operand of a deref
+// of an extending borrow, a user `Index` receiver, the arguments of a tuple-struct and variant constructor, an `as`
+// cast. Each temporary is built once and dropped at the end of the block, after its use; a non-extending index
+// base still drops at the end of its statement. rustc 1.98.1 --edition 2021: stdout below.
+package temp_extension_place_chain_admit;
+use logos.std.fmt; use logos.lang.ops; use logos.mem.collections.vec;
+struct D { k: i64, a: [i64; 3] }
+impl Drop for D { fn drop(&mut self) { println!("drop{}", self.k); } }
+fn mk(k: i64) -> D { println!("mk{}", k); return D { k: k, a: [1, 2, 3] }; }
+struct V { k: i64, a: [i64; 3] }
+impl Drop for V { fn drop(&mut self) { println!("dropV{}", self.k); } }
+impl Index<usize> for V { type Output = i64; fn index(&self, i: usize) -> &i64 { return &self.a[i]; } }
+fn mkv(k: i64) -> V { println!("mkV{}", k); return V { k: k, a: [5, 7, 9] }; }
+struct H { v: V }
+fn mkh(k: i64) -> H { return H { v: mkv(k) }; }
+struct C { a: [i64; 3] }
+impl Clone for C { fn clone(&self) -> C { return *self; } }
+impl Copy for C {}
+fn mkc() -> C { return C { a: [4, 5, 6] }; }
+fn mka() -> [i64; 3] { return [4, 5, 6]; }
+fn mkt() -> ([i64; 3], i64) { return ([4, 5, 6], 1); }
+fn mkvec() -> Vec<i64> { return vec![1, 2, 3, 4, 5]; }
+struct T1<'a>(&'a D, i64);
+trait Tr { fn get(&self) -> i64; }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+fn ranges() {
+    let s = &mk(1).a[1..];
+    let t: &[i64] = &mk(2).a[..2];
+    let u = &mut mk(3).a[1..];
+    u[0] = u[0] + 10;
+    let w = &mk(4).a[1..][0..1];
+    let x = (&mk(5).a[1..], 5);
+    println!("ranges {} {} {} {} {}", s[0], t[1], u[0], w[0], x.0[0] + x.1);
+}
+fn elements() {
+    let s = &mk(6).a[2];
+    let i: usize = 1;
+    let t = &mk(7).a[i];
+    let u = &mut mk(8).a[0];
+    *u = *u + 20;
+    println!("elements {} {} {}", s, t, u);
+}
+fn derefs() {
+    let s = &*&mk(9);
+    let t = &(*&mk(10)).a[0];
+    println!("derefs {} {}", s.k, t);
+}
+fn index_impls() {
+    let s = &mkv(11)[1];
+    let t = &mkh(12).v[2];
+    let u = (&mkv(13)[0], 0);
+    println!("index {} {} {}", s, t, u.0);
+}
+fn ctors() {
+    let h = Some(&mk(14));
+    let g = Some((&mk(15), 0));
+    let t = T1(&mk(16), 0);
+    let c = &mk(17) as &dyn Tr;
+    println!("ctors {} {} {} {}", h.unwrap().k, g.unwrap().0.k, t.0.k, c.get());
+}
+fn copies() {
+    let a = &mkc().a[1..];
+    let b = &mkt().0[2..];
+    let c = &mka()[1];
+    let d = &mka()[1..];
+    let e = &mkvec()[2..];
+    println!("copies {} {} {} {} {}", a[0], b[0], c, d[1], e.len());
+}
+fn statement() {
+    let n = mk(18).a[1..].len() as i64;
+    println!("statement {}", n);
+}
+fn main() {
+    ranges();
+    elements();
+    derefs();
+    index_impls();
+    ctors();
+    copies();
+    statement();
+}

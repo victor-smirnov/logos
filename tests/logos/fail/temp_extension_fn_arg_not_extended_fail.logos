@@ -1,0 +1,12 @@
+// The argument of a plain fn call is not an extending position (only a tuple-struct or variant constructor's is):
+// `t1(&mk(1), 0)` drops `mk(1)` at the end of the `let`. rustc 1.98.1: E0716 temporary value dropped while borrowed.
+package temp_extension_fn_arg_not_extended_fail;
+use logos.std.fmt;
+struct D { k: i64 }
+impl Drop for D { fn drop(&mut self) { println!("drop{}", self.k); } }
+fn mk(k: i64) -> D { return D { k: k }; }
+fn t1<'a>(d: &'a D, _x: i64) -> (&'a D, i64) { return (d, 0); }
+fn main() {
+    let h = t1(&mk(1), 0);
+    println!("use {}", h.0.k);
+}

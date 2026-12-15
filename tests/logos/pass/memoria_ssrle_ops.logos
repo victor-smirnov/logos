@@ -40,6 +40,7 @@ use logos.mem.pkd.sseq;
 use logos.mem.pkd;
 use logos.lang.arith;
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.lang.result;
 use logos.mem.collections.vec;
 use logos.mem.string;
@@ -566,11 +567,11 @@ fn check_corpus(
     let nunits: u64 = ssrle_compute_size(bps, runs, 0u64);
     let block_size: u32 = pkd_ssrle_block_size(alphabet as u32, nunits);
     unsafe {
-        let mem: *mut u8 = alloc(block_size as usize);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(block_size as usize, 8));
         let seq: PkdSsrle = match pkd_ssrle_create(mem, block_size, alphabet as u32, runs) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(block_size as usize, 8));
                 return 8i32;
             }
         };
@@ -583,7 +584,7 @@ fn check_corpus(
         if rc == 0i32 {
             rc = check_corpus_body(&seq, runs, alphabet, sym_bound, st, extra, exhaustive);
         }
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(block_size as usize, 8));
         return rc;
     }
 }

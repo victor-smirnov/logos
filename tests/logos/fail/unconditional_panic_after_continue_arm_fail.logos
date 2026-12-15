@@ -1,0 +1,17 @@
+// A `for` body's `match` over `enum E { B, A }` whose `A => continue` arm is walked first: the back edge
+// keeps the outer locals, so rustc reports the `B` arm; the walk took the arm's block as falling through and
+// deferred `B` past the `for`'s `None => break`, which killed them.
+// rustc 1.98.1 --edition 2021: error, unconditional_panic (the base compiled it).
+package unconditional_panic_after_continue_arm_fail;
+use logos.std.fmt;
+#[allow(dead_code)]
+enum E { B, A }
+fn e() -> E { E::A }
+fn k() -> usize { 9 }
+fn f() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    for _q in 0..k() { match e() { E::A => continue, E::B => { let _x = a[i]; } } }
+    return 7;
+}
+fn main() -> i32 { println!("{}", f()); let _ = k(); return 0; }

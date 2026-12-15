@@ -1,0 +1,4 @@
+// `a[0..2].reverse()` with `let a` (not `mut`): the `&mut self` receiver borrows `a` mutably (squeue
+// slice_range_receiver_mut_method_refused's battery). rustc 1.98.1 --edition 2021: E0596.
+package slice_range_receiver_not_mut_fail;
+fn main() -> i32 { let a: [i64; 3] = [1, 2, 3]; a[0..2].reverse(); return a[0] as i32; }

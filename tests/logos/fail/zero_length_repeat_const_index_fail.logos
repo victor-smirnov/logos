@@ -1,0 +1,4 @@
+// unconditional_panic over `[0i64; 0]`, a repeat literal of length 0, at index 0 (squeue
+// zero_length_array_const_index_admitted's battery). rustc 1.98.1 --edition 2021: error.
+package zero_length_repeat_const_index_fail;
+fn main() -> i32 { let a = [0i64; 0]; return a[0] as i32; }

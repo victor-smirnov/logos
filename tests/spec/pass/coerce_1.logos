@@ -82,7 +82,7 @@ fn main() -> i64 {
     // coerced to dyn: Box<T> is unwrapped to its concrete pointee to form the fat
     // pair; an already-dyn value passes through unchanged.
     {
-        let r: i64 = take_box_dyn(box_new(Speaker { v: 31i64 }));  // Box<Speaker>→Box<dyn>
+        let r: i64 = take_box_dyn(Box::new(Speaker { v: 31i64 }));  // Box<Speaker>→Box<dyn>
         if r != 31i64 { return 8; }
     }
 
@@ -141,7 +141,7 @@ fn main() -> i64 {
     // `Box<[T;N]>` cast to owning `Box<[T]>` builds a {data,len} fat pair: data =
     // the box's heap pointer, len = N.
     {
-        let b: Box<[i64]> = box_new::<[i64; 3]>([4i64, 5i64, 6i64]) as Box<[i64]>;
+        let b: Box<[i64]> = Box::<[i64; 3]>::new([4i64, 5i64, 6i64]) as Box<[i64]>;
         if b.len() != 3 { return 14; }                      // len = N
         if b[0] != 4i64 { return 15; }                         // data half usable
         if b[2] != 6i64 { return 16; }
@@ -188,7 +188,7 @@ fn main() -> i64 {
     // value fat pair {data,vtable}; dispatch through it reaches the concrete impl
     // and the handle drops cleanly.
     {
-        let bd: Box<dyn Sayer> = box_new(Speaker { v: 81i64 }) as Box<dyn Sayer>;
+        let bd: Box<dyn Sayer> = Box::new(Speaker { v: 81i64 }) as Box<dyn Sayer>;
         if bd.say() != 81i64 { return 22; }                    // Box<T> → Box<dyn>
         let rd: Rc<dyn Sayer> = rc_new(Speaker { v: 82i64 }) as Rc<dyn Sayer>;
         if rd.say() != 82i64 { return 23; }                    // Rc<T> → Rc<dyn>
@@ -216,7 +216,7 @@ fn main() -> i64 {
         let arr: [i64; 4] = [3i64, 4i64, 5i64, 6i64];
         let ap: *const [i64; 4] = &arr as *const [i64; 4];
         let sp: *const [i64] = ap as *const [i64];             // thin array ptr → slice
-        unsafe { if (*sp).len() != 4 { return 26; } }       // len = N
+        unsafe { if (&*sp).len() != 4 { return 26; } }       // len = N
     }
 
     // @rule coerce.cast.identity-noop

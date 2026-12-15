@@ -1,0 +1,9 @@
+// Closed squeue row static_closure_init_refused (tier 3): a non-capturing closure borrowed as a static
+// `&(dyn Fn(i64) -> i64 + Sync)` was refused "initializer must be a literal expression": B-ca-03's whitelist had no
+// arm for a closure literal (at module scope it captures nothing), and mono dropped the body of a closure in a
+// const or static initializer. rustc 1.98.1 --edition 2021: exit 8.
+package static_closure_init_refused;
+static F: &(dyn Fn(i64) -> i64 + Sync) = &|x: i64| -> i64 { return x * 2; };
+fn main() -> i32 {
+    return F(4) as i32;
+}

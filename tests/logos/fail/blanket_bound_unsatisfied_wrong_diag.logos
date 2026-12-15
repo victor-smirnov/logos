@@ -1,0 +1,11 @@
+// Closed squeue blanket_bound_unsatisfied_wrong_diag (tier 4, diag). A blanket impl's method at a type its bounds refuse
+// (`a.t()`, `a: u64`, `impl<T: Copy + Into<i64>> Pt for T`) was refused "method call: receiver is not a struct (got u64)".
+// It is now rustc's E0599 "the method `t` exists for type `u64`, but its trait bounds were not satisfied", naming the
+// unmet bound `u64: Into<i64>`. rustc 1.98.1 --edition 2021: error[E0599].
+package blanket_bound_unsatisfied_wrong_diag;
+trait Pt { fn t(&self) -> i32; }
+impl<T: Copy + Into<i64>> Pt for T { fn t(&self) -> i32 { let v: i64 = (*self).into(); return v as i32; } }
+fn main() -> i32 {
+    let a: u64 = 76;
+    return a.t();
+}

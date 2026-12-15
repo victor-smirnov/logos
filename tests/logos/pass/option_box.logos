@@ -3,7 +3,7 @@ use logos.lang.option;
 use logos.mem.boxed;
 
 fn main() -> i32 {
-    let b: Box<i32> = box_new(42i32);
+    let b: Box<i32> = Box::new(42i32);
     let o: Option<Box<i32>> = Option::Some(b);
     match o {
         Option::Some(_) => { return 0i32; }

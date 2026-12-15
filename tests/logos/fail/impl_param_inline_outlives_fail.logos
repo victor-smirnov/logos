@@ -1,0 +1,10 @@
+// An inline bound on the impl's parameter (`impl<'a, A: 'a>`) binds its methods' calls (rustc 1.98.1: refused).
+package impl_param_inline_outlives_fail;
+use logos.std.fmt;
+static mut G: i64 = 7;
+static P: i64 = 5;
+fn g<'a>() -> &'a i64 { unsafe { &*(&raw const G) } }
+struct W<A> { a: A }
+struct S;
+impl<'a, A: 'a> W<A> { fn lk(w: W<A>) -> &'a i64 { g() } }
+fn main() { let p = 5i64; let r: &'static i64 = W::lk(W { a: &p }); println!("{}", *r); }

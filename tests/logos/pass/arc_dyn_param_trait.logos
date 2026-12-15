@@ -6,7 +6,7 @@
 //       TWO separate temporaries → garbage iterator range → std::length_error.
 // Exercises construct + unsize-cast + auto-deref dispatch + explicit deref +
 // clone + drop + a function parameter of the type.
-package arc_dyn_param_trait;
+package arc_dyn_param_trait; use logos.lang.ops;
 
 use logos.mem.sync;
 use logos.lang.writ.wstatic;

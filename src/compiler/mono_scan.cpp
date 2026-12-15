@@ -336,7 +336,7 @@ void Mono::scan_expr(lir_view::ExprRef e) {
                           TypeRef(rt).kind() == LogosType::Kind::MutRef) &&
                    TypeRef(rt).pointee())
                 rt = TypeRef(rt).pointee();
-            enqueue_method_inst(rt, std::string(v.method()));
+            enqueue_method_inst(dst_struct_(rt), std::string(v.method()));
         }
         break;
     }
@@ -367,7 +367,14 @@ void Mono::scan_expr(lir_view::ExprRef e) {
         if (tgt && TypeRef(tgt).kind() == LogosType::Kind::Ptr && TypeRef(tgt).pointee())
             tgt = TypeRef(tgt).pointee();
         TypeRef src = cv.operand().type(out_.type_pool.impl());
-        if (tgt && TypeRef(tgt).kind() == LogosType::Kind::DstRef && !TypeRef(tgt).type_args().empty()) {
+        if (tgt && src && TypeRef(tgt).kind() == LogosType::Kind::Struct && TypeRef(src).kind() == LogosType::Kind::Struct &&
+            TypeRef(tgt).struct_name() == TypeRef(src).struct_name()) {
+            // ADR 0056 D4: a struct cast whole (`Box<A, X>` to `Box<dyn Tr, X>`): the argument it changes.
+            TypeRef tail, concrete;
+            unsize_changed_arg(tgt, src, tail, concrete);
+            tgt = tail;
+            src = concrete;
+        } else if (tgt && TypeRef(tgt).kind() == LogosType::Kind::DstRef && !TypeRef(tgt).type_args().empty()) {
             // ADR 0052 W4/R3b: the argument the unsize changes, at any depth.
             TypeRef sp = src && TypeRef(src).pointee() ? TypeRef(TypeRef(src).pointee()) : TypeRef{};
             TypeRef tail, concrete;
@@ -379,8 +386,8 @@ void Mono::scan_expr(lir_view::ExprRef e) {
                            TypeRef(src).kind() == LogosType::Kind::MutRef) &&
                    TypeRef(src).pointee()) {
             src = TypeRef(src).pointee();
-        } else if ((is_stdlib_box(src) || type_is_lang_item(src, "rc") || type_is_lang_item(src, "arc")) &&
-                   TypeRef(src).type_args().size() == 1) {
+        } else if ((is_box(src) || type_is_lang_item(src, "rc") || type_is_lang_item(src, "arc")) &&
+                   !TypeRef(src).type_args().empty()) {
             src = TypeRef(src).type_args()[0];
         }
         if (tgt && (TypeRef(tgt).kind() == LogosType::Kind::TraitObject ||
@@ -410,6 +417,8 @@ void Mono::scan_expr(lir_view::ExprRef e) {
         scan_expr(lir_view::ETupleIndexView{e}.receiver());
         break;
     case ECode::ClosureBox: {
+        if (scanning_const_)
+            lir_emit_closure_body_fn(out_, e, scanning_const_->sym(), scanning_const_->pkg(), "", "");
         // Walk the captured closure body's statements.
         scan_block(lir_view::EClosureBoxView{e}.body());
         break;
@@ -528,7 +537,9 @@ void Mono::scan_expr(lir_view::ExprRef e) {
     case ECode::PackExpand:
     case ECode::SizeOf:
     case ECode::AlignOf:
-    case ECode::GenericRef:  // rewritten to VarRef during subst_expr; never reaches here
+    case ECode::GenericRef:  // a body's is rewritten to VarRef by subst_expr; a const's is met here
+        if (scanning_const_) const_names_generic_ = true;
+        break;
     case ECode::EnvField:    // a closure body's env field: nothing to instantiate
     case ECode::TypeCodeOf:
     case ECode::ReflectOf:
@@ -1113,8 +1124,9 @@ void Mono::enqueue_method_inst(TypeRef concrete_struct_t,
                         mismatch = true;
                         break;
                     }
-                    for (auto& [bk, bv] : b)
-                        if (!subst.count(bk)) subst[bk] = bv;
+                    // The pattern's binding wins: `impl<T> Box<[T]>` names the element `T`,
+                    // not the struct's own `T` (ADR 0055 D3).
+                    for (auto& [bk, bv] : b) subst[bk] = bv;
                 }
                 if (mismatch) continue;
             }
@@ -1665,15 +1677,6 @@ std::string Mono::shape_trait_item_symbol_(std::string_view trait, TypeRef self,
                 for (auto* pr : {&out_, &in_})
                     for (auto& f : pr->functions)
                         if (!fn && f.name() == sym) fn = f;
-                // ADR 0043 D5: a `Box<T>` impl's method at T = `dyn Tr` travels on the
-                // struct template (no instance exists); its impl parameters lead.
-                std::vector<lir_view::FnTParamView> impl_tps;
-                if (!fn && obl::object_form_slot(self, pat))
-                    for (auto* pr : {&out_, &in_})
-                        for (auto& sd : pr->structs)
-                            sd.each_method([&](lir_view::FunctionView m) {
-                                if (!fn && m.name() == sym) { fn = m; impl_tps = m.impl_type_params(); }
-                            });
                 if (!fn) continue;
                 if (fn.method_base() != method) continue;
                 if (arity >= 0 && !fn.is_vararg() && int64_t(fn.param_count()) != arity) continue;
@@ -1699,9 +1702,11 @@ std::string Mono::shape_trait_item_symbol_(std::string_view trait, TypeRef self,
                     nl.kind = K::IntLit;
                     nl.const_val = int64_t(TypeRef(self).arr_size());
                     b[std::string(TypeRef(pat).arr_size_var())] = out_.type_pool.alloc(nl);
-                } else if (pk == K::Ref && TypeRef(self).kind() == K::Slice) {
+                } else if (TypeRef(self).kind() == K::Slice &&
+                           pk == (TypeRef(self).mut_ptr() ? K::MutRef : K::Ref)) {
                     // `&[E]` is a reference to `[E]` (Rust's `&str` is `&` over
-                    // `str`): a `&T` pattern binds T to the unsized slice.
+                    // `str`): a `&T` pattern binds T to the unsized slice; a
+                    // `&mut [E]` meets `&mut T` the same way, as sema's selection.
                     LogosTypeBuilder us;
                     us.kind = K::UnsizedSlice;
                     us.elem = TypeRef(self).elem();
@@ -1723,9 +1728,6 @@ std::string Mono::shape_trait_item_symbol_(std::string_view trait, TypeRef self,
                 std::vector<TypeRef> targs;
                 bool bound = true;
                 size_t mi = 0;
-                for (auto& tp : impl_tps)
-                    if (auto it = b.find(std::string(tp.name())); it != b.end()) targs.push_back(it->second);
-                    else bound = false;
                 fn.each_type_param([&](lir_view::FnTParamView tp) {
                     if (!bound) return;
                     if (tp.is_variadic()) { targs.insert(targs.end(), pack.begin(), pack.end()); return; }
@@ -1749,6 +1751,13 @@ std::string Mono::shape_trait_item_symbol_(std::string_view trait, TypeRef self,
     return best;
 }
 
+TypeRef Mono::dst_struct_(TypeRef t) {
+    if (!t || t.kind() != LogosType::Kind::DstRef) return t;
+    auto ta = t.type_args();
+    return build_generic_struct_typeref(std::string(t.struct_name()), std::vector<TypeRef>(ta.begin(), ta.end()),
+                                        std::string(t.pkg_name()));
+}
+
 std::string Mono::exact_method_instance(TypeRef recv_t, std::string_view method,
                                         std::string_view tmpl_name) {
     TypeRef rt = recv_t;
@@ -1757,6 +1766,7 @@ std::string Mono::exact_method_instance(TypeRef recv_t, std::string_view method,
                   TypeRef(rt).kind() == LogosType::Kind::MutRef ||
                   TypeRef(rt).kind() == LogosType::Kind::Ptr) && TypeRef(rt).pointee())
         rt = TypeRef(rt).pointee();
+    rt = dst_struct_(rt);
     if (!rt || (TypeRef(rt).kind() != LogosType::Kind::Struct &&
                 TypeRef(rt).kind() != LogosType::Kind::ZonedStruct))
         return {};

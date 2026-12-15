@@ -1,0 +1,5 @@
+// `&mut st[1..]` with `let st` (not `mut`): DerefMut needs a mutable place (squeue string_deref_mut_refused's
+// battery). rustc 1.98.1 --edition 2021: E0596, cannot borrow `st` as mutable.
+package string_range_mut_not_mut_fail;
+use logos.mem.string;
+fn main() -> i32 { let st = String::from("abc"); let r = &mut st[1..]; return r.len() as i32; }

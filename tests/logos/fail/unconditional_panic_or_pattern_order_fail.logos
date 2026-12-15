@@ -1,0 +1,17 @@
+// An or-pattern arm `E::A | E::C` of `enum E { A, B, C }`: its block is a target of `C`, the last variant,
+// so rustc walks it first; the walk keyed a non-variant pattern by its arm position and took
+// `E::B => return` first.
+// rustc 1.98.1 --edition 2021: error, unconditional_panic (the base compiled it).
+package unconditional_panic_or_pattern_order_fail;
+use logos.std.fmt;
+#[allow(dead_code)]
+enum E { A, B, C }
+fn e() -> E { E::B }
+fn k() -> usize { 9 }
+fn f() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match e() { E::B => return 1, E::A | E::C => { let _x = a[i]; } }
+    return 7;
+}
+fn main() -> i32 { println!("{}", f()); let _ = k(); return 0; }

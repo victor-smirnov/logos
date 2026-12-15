@@ -1,0 +1,1 @@
+call to 'f' arg 1: this arithmetic operation will overflow: `255 + 1` = 256 does not fit in u8 (arithmetic_overflow)

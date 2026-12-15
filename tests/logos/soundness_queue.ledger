@@ -18,93 +18,9 @@
 # discipline, copied: every row's program must STILL exhibit the recorded wrong
 # behaviour or the gate reds — a defect that stopped reproducing is either FIXED
 
-
-
-
-
 # ── 2026-09-26 RUST-PARITY AUDIT (behaviour audit, 14 areas + FLS 1.98 paragraph-by-paragraph comparison, 58 units) ──
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 # ── 2026-10-01 long-red fail fixtures re-triaged: holes owned by a later step
-
-
-
 
 # ── 2026-09-27 FEATURE-INTERACTION AUDIT, clusters OUTSIDE ADR 0030 (docs/audit/2026-09-26-feature-interactions.md; the other 200 clusters are tracked by tests/interactions/clusters.json and close with the ADR 0030 steps) ──
 
@@ -140,6 +56,9 @@
 #   run <rc>        compiles clean, links, and the binary exits <rc> (wrong)
 #   diag <text...>  refused, and stderr contains <text> — the program is
 #                   illegal, the SENTENCE is the defect
+#   ir <ERE>        compiles clean, and a line of its pre-optimization LLVM IR
+#                   (`--emit-llvm`) matches <ERE>: the emitted code is the defect
+#                   where no run can see it (an ABI or cost fact)
 # The reader compiles the way the pass tier does (LOGOS_VERIFY_LAYOUT=1), so a
 # compiler crash the fixture corpus would meet is a `refuses` here.
 #
@@ -270,12 +189,10 @@
 # 2026-09-14 owner ruling on A6 (a list comprehension's element type is the VALUE's type): re-filed from
 # listcomp_nonscalar_elem_internal_verifier_diag (tier 4 diag) as a legal program refused; re-measured on 0230e503bd682184 43.
 
-
 # ── found while probing ADR 0030 S9b row 2 (two `From<_>` impls of one type) ──
 
 # ── (found fixing a default method's `-> K` under an impl header's elided region): an impl method's signature is compared with the trait's without the header's regions
 # ── (main_signature_unchecked_admitted narrowed): a defined fn's `extern "ABI"` is parsed and dropped; `unsafe fn main` is the corpus's idiom (807 programs)
-
 
 # ── the deem session's lending-GAT probe (BatchStream as a GAT, ADR 0025; User: as Rust)
 
@@ -328,73 +245,184 @@
 # ── ADR 0052 R7b neighbour: `[&S<dyn Tr>; 2]` is laid out as `[ptr; 2]` (size_of says 32), so `arr[1] = r2` does not write the element (rustc exit 28)
 
 # ── found by the census of squeue dst_ref_array_elem_write_lost: `rd(&cs.e)` with `struct C<'a> { e: Box<dyn Tr>, z: &'a i64 }` and `fn rd(x: &Box<dyn Tr>)` is refused as 'zz' does not live long enough (rustc exit 1)
-box_dyn_field_of_lifetime_struct_refused 3 tests/soundness/open/box_dyn_field_of_lifetime_struct_refused refuses
 
 # ── found by the census of squeue dst_ref_array_elem_write_lost: `let r: &S<[i64]> = &q` with `q: S<[i64; 2]>` is refused (no slice-tail unsize) and `r.a` asks for unsafe (rustc exit 12)
-slice_tail_dst_unsize_refused 3 tests/soundness/open/slice_tail_dst_unsize_refused refuses
 
 # ── found by the coercion-site battery of squeue dst_unsize_in_some_arg_refused: a closure `|s: &S<D>| -> &S<dyn Tr> { return s; }` is admitted (rustc: lifetime may not live long enough; the same closure over `&i64` or `&dyn Tr` is refused)
 
 # ── found by the autoderef battery of squeue dst_unsize_in_some_arg_refused: `rb(&b)` with `b: Box<S<dyn Tr>>` and `fn rb(x: &Box<S<dyn Tr>>)` is refused (`&b` typed `&S<dyn Tr>` at the borrow; rustc exit 27)
-addr_of_box_dst_to_ref_box_param_refused 3 tests/soundness/open/addr_of_box_dst_to_ref_box_param_refused refuses
 
 # ── found by the closure battery of squeue closure_dst_unsize_return_region_admitted: `|| q.a` capturing `q: &S<dyn Tr>` by reference segfaults (rustc exit 40; `move` and a `&dyn Tr` capture run)
 
 # ── found by the closure capture battery of squeue closure_byref_capture_dst_ref_crash (330 whole-binding + 99 narrow cells vs rustc; the 35 cells still differing after that fix are the first four rows; the rest were met on the way)
-# `Box<dyn Fn() -> i64 + 'a>` from a `move` closure over `*const [i64]` / `*const S<dyn Tr>` / `Box<S<dyn Tr>>` is refused, lifetime `'_` (rustc exit 22)
-closure_raw_fat_capture_object_lifetime_refused 3 tests/soundness/open/closure_raw_fat_capture_object_lifetime_refused refuses
-# `rsl(&h.f)` with a field `f: Box<[i64]>` is refused, cannot move out (rustc exit 58)
-box_slice_field_deref_coerce_refused 3 tests/soundness/open/box_slice_field_deref_coerce_refused refuses
-# a body local `let q: &dyn Tr = s;` captured by a `move` closure boxed as `Box<dyn Fn() -> i64 + 'a>` is refused, lifetime `'_` (rustc exit 23)
-closure_body_dyn_local_object_lifetime_refused 3 tests/soundness/open/closure_body_dyn_local_object_lifetime_refused refuses
-# `let i = 2; arr[i as usize]; n + i` with `n: i64` is refused, the cast typed `i` as usize (rustc exit 7)
-int_var_cast_operand_pins_type_refused 3 tests/soundness/open/int_var_cast_operand_pins_type_refused refuses
 
 # ── found by the closure capture / Box battery of squeue closure_mut_dst_ref_capture_escape_admitted
-# `q.a = 7;` / `q.t.set(9);` through an owning `Box<S<dyn Tr>>` is refused as a write through `&DstStruct` (rustc exit 16)
-box_dst_field_write_refused 3 tests/soundness/open/box_dst_field_write_refused refuses
 
 # ── found by the closure store battery of squeue closure_mut_ref_store_into_capture_admitted (240 cells: 6 reference kinds x captured/parameter x 5 store targets x 4 closure kinds vs rustc)
 
-
 # ── found by the fat-initializer battery of squeue static_dyn_ref_init_crash (228 cells: static/const x 19 forms x 6 uses vs rustc)
-# `static F: fn(i64) -> i64 = add3;` (and `&add3` as `&(dyn Fn(i64) -> i64 + Sync)`) is refused by the const-evaluable whitelist (rustc exit 7)
-static_fn_item_init_refused 3 tests/soundness/open/static_fn_item_init_refused refuses
-# `static F: &(dyn Fn(i64) -> i64 + Sync) = &|x: i64| -> i64 { .. };` is refused by the const-evaluable whitelist (rustc exit 8)
-static_closure_init_refused 3 tests/soundness/open/static_closure_init_refused refuses
-# `static O: Option<i64> = Some(5);` is refused by the const-evaluable whitelist (rustc exit 5)
-static_variant_ctor_init_refused 3 tests/soundness/open/static_variant_ctor_init_refused refuses
 
 # ── found by the static/const x type battery of squeue static_non_sync_type_admitted (280 cells: static / static mut / const / `T: Sync` bound x 70 types vs rustc)
-# `static mut C: Cell<i64> = Cell::new(5);` (and AtomicI64 / Mutex / String / Vec constructors) is refused by the const-evaluable whitelist; `metacall` returns scalars only (rustc exit 5)
-static_ctor_call_init_refused 3 tests/soundness/open/static_ctor_call_init_refused refuses
-
-# ── found by the raw-place battery of squeue raw_slice_deref_index_hang (16 cells vs rustc)
-# `(*y).len()` / `&(*y)[1..]` with `y: *const [i64]` (and `(*s).len()`, `s: *const str`) auto-borrows the raw deref; rustc refuses (dangerous_implicit_autorefs, deny by default)
-raw_deref_implicit_autoref_admitted 2 tests/soundness/open/raw_deref_implicit_autoref_admitted admits
 
 # ── found by the const-borrow battery of squeue const_ref_type_addr_of_ice (55 cells: 9 const types x let/arg/value/return/&mut + 10 neighbours vs rustc)
-# `&R` of a reference-carrying const (`const R: &i64 = &7;`) is a temporary, not a promoted `'static`: `fn g() -> &'static &'static i64 { return &R; }` refused (rustc exit 67)
-const_ref_borrow_not_promoted_refused 3 tests/soundness/open/const_ref_borrow_not_promoted_refused refuses
 
 # ── found by the binding-slot battery of squeue closure_box_dst_addr_of_capture_ice (37 cells vs rustc)
-# `G { a: 20, ..base }` with `base: G<i64>` types the unsuffixed `20` as i32, not `T = i64` from the base; `s.a + s.b` refused E0277 (rustc exit 27)
-generic_struct_update_literal_infer_refused 3 tests/soundness/open/generic_struct_update_literal_infer_refused refuses
 
 # ── found by ADR 0053 R1's closure generator (tests/closure_exhaustive, logos_29)
-# `N { f: 3, g: 4 }` with `struct N<T> { f: T, g: i64 }` types the unsuffixed `3` as i32 whatever a later use asks; `x + a.f` with `x: i64` refused E0277 (rustc infers T = i64, exit 17)
-generic_struct_literal_int_infer_refused 3 tests/soundness/open/generic_struct_literal_int_infer_refused refuses
 
 # ── found by the const-array battery of squeue const_array_index_fmt_arg_ice (26 cells vs rustc)
-# `let s = &mk()[1..];` (and `&XX[1..]` over a const) is refused "temporary value dropped while borrowed"; rustc extends the temporary through the index (exit 4)
-range_index_temp_extension_refused 3 tests/soundness/open/range_index_temp_extension_refused refuses
-
-# `a[i]` with `let i: usize = 3;`, `a: [i64; 3]` (local or const) compiles and traps; rustc refuses at compile time (unconditional_panic, deny by default)
-const_index_out_of_bounds_admitted 2 tests/soundness/open/const_index_out_of_bounds_admitted admits
 
 # ── found as ADR 0053 R8's neighbour N18 (the W6 fixture's two-hole variant), rowed in R8b
-# `-> (Holder<impl Fn(i64) -> i64>, Holder<impl Fn(i64) -> i64>)` returning two different closures is refused, one hidden type for the return type (rustc exit 19)
-nested_impl_trait_two_holes_refused 3 tests/soundness/open/nested_impl_trait_two_holes_refused refuses
 
-# TOTAL 19
-# SYNC-HASH 7c98af4ae4d2f41b2fd00c5b782b980a
+# ── found by the batteries of squeue box_int_literal_into_dyn_refused, int_literal_trait_method_receiver_refused, qualified_fn_path_value_refused (closed)
+
+# ── found by the batteries of squeue blanket_impl_into_bound_method_ice, qualified_fn_value_turbofish_refused (closed)
+
+# ── found by the batteries of squeue raw_deref_implicit_autoref_admitted, const_index_out_of_bounds_admitted (closed)
+
+# ── found by the battery of squeue int_literal_float_expectation_admitted (closed; 92 hand programs by shape vs rustc)
+
+# ── found by the battery of squeue int_literal_operator_later_fix_refused (closed; 41 hand programs by shape vs rustc)
+
+# ── found by the battery of squeue int_literal_operator_output_method_admitted (narrowed; 72 hand programs by shape vs rustc)
+
+# ── found by the batteries of squeue zero_length_array_const_index_admitted, string_deref_mut_refused, slice_range_receiver_mut_method_refused, box_slice_range_index_moves_refused (closed; programs by shape vs rustc)
+
+# ── found by the static/const initializer battery of squeue static_{fn_item,closure,variant_ctor,ctor_call}_init_refused (closed; 61 cells: 31 shapes x static / static mut / const vs rustc)
+# `const C: Cell<i64> = Cell::new(5);` (and a user fn) is refused: B-ca-03 refuses a const that calls a fn, and `metacall` returns scalars only (rustc exit 5)
+const_ctor_call_init_refused 3 tests/soundness/open/const_ctor_call_init_refused refuses
+
+# ── found by the batteries of squeue addr_of_box_dst_to_ref_box_param_refused, box_dst_field_write_refused, box_slice_addr_of_typed_as_slice_refused, box_slice_field_deref_coerce_refused, slice_tail_dst_unsize_refused, slice_sort_missing_refused (closed; 94 programs by shape vs rustc)
+
+# ── found by the battery of squeue closure_body_dyn_local_object_lifetime_refused, closure_raw_fat_capture_object_lifetime_refused, box_dyn_field_of_lifetime_struct_refused (closed; 77 programs by shape vs rustc)
+
+# ── found by the battery of squeue dst_field_place_borrow_unchecked_admitted (closed; 84 programs by shape vs rustc)
+
+# ── found by the const-borrow battery of squeue const_ref_borrow_not_promoted_refused (closed; 72 cells vs rustc)
+
+# ── found by the promotion battery of squeue const_enum_value_borrow_not_promoted_refused (closed; 120 hand programs by value kind vs rustc)
+# `let o: Option<&dyn Tr> = Some(&x);` fails in mlir_gen: the variant constructor's argument is not unsized to `&dyn Tr` under the expectation (rustc exit 6)
+some_ref_into_option_dyn_let_refused 3 tests/soundness/open/some_ref_into_option_dyn_let_refused refuses
+
+# ── found by the batteries of squeue ge_token_after_type_args_refused, float_range_pattern_refused, str_ref_as_ref_str_refused (closed; 108 hand programs by shape vs rustc)
+
+# ── found by the battery of squeue int_literal_operator_output_method_admitted, int_literal_operator_open_output_operand_refused (closed; 111 hand programs by shape vs rustc)
+
+# ── found by the batteries of squeue borrow_identity_ref_impls_refused, into_boxed_slice_missing_refused, const_generic_unit_struct_value_refused (closed; 69 hand programs by shape vs rustc)
+
+# ── found by the battery of squeue int_literal_operator_open_output_shift_assign_count_refused (closed; 75 hand programs by shape vs rustc)
+# an operator in a generic body whose impl is a where-clause predicate on a concrete type (`where S: Add<C, Output = i64>`, `x + c`) is refused; rustc exit 3
+where_clause_concrete_self_operator_refused 3 tests/soundness/open/where_clause_concrete_self_operator_refused refuses
+# trait-form operators over a reference operand (`a.add(&b)`, `a.shl(&n)`) are refused: no forward-ref impls (`Add<&i64> for i64`); rustc exit 13
+operator_ref_operand_impls_refused 3 tests/soundness/open/operator_ref_operand_impls_refused refuses
+
+# ── found by the battery of squeue boxed_str_method_refused (closed; 43 hand programs by shape vs rustc)
+# `Box<str>` has no `Clone` and no `From<&str>` (rustc's alloc has both); `b.clone()` is refused; rustc exit 3
+boxed_str_clone_from_impls_refused 3 tests/soundness/open/boxed_str_clone_from_impls_refused refuses
+# an inherent impl of a foreign type (`impl Box<str>`, `impl String`, `impl i64`) is admitted; rustc E0116
+foreign_type_inherent_impl_admitted 2 tests/soundness/open/foreign_type_inherent_impl_admitted admits
+# `impl T for &str { fn m(self) }` is refused in its body: `self` reads as unsized `str` (E0277); rustc exit 5
+ref_str_impl_by_value_self_refused 3 tests/soundness/open/ref_str_impl_by_value_self_refused refuses
+
+# ── found by the battery of squeue box_slice_eq_compares_pointers (closed; 109 hand programs by shape vs rustc)
+# `Vec<i64> == &[i64]`, `&[i64] == &[i64; 2]`, `&[i64] == [i64; 1]` (rustc's `PartialEq<Rhs>` impls over slices) are refused; rustc exit 7
+slice_compare_mixed_rhs_refused 3 tests/soundness/open/slice_compare_mixed_rhs_refused refuses
+# `fn same<T: PartialEq + ?Sized>(a: &T, b: &T) -> bool { a == b }` at `T = [i64]` is refused; rustc exit 1
+generic_unsized_ref_eq_refused 3 tests/soundness/open/generic_unsized_ref_eq_refused refuses
+# `let b: &[u8] = b"ab";` is refused: "expected &[u8], got [u8; 2]"; rustc exit 2
+byte_string_literal_slice_let_refused 3 tests/soundness/open/byte_string_literal_slice_let_refused refuses
+
+# ── found by ADR 0055 R2a's probes (Box never collapses)
+# `&Box<{closure}>` to `&dyn Fn(i64) -> i64` is an internal error: the vtable has no call slots (no `Fn for Box<F>`); rustc exit 3
+box_closure_ref_as_dyn_fn_ice 3 tests/soundness/open/box_closure_ref_as_dyn_fn_ice refuses
+
+# ── found by ADR 0055 R1's battery (references into `*q` of a Box, the `inv_*` loan axis)
+# a trait's second default spelling `Self` (`-> &mut Self`) inherited by `impl Look for dyn Tr`: "unknown type 'Self'"; rustc exit 3
+trait_default_mut_self_ret_dyn_impl_refused 3 tests/soundness/open/trait_default_mut_self_ret_dyn_impl_refused refuses
+
+# ── ADR 0056 G0: the survey's two neighbours, re-measured on main dbc5f92bf (rustc 1.98.1 by a run)
+# a `&` field inside a struct is never the niche of `Option<..>`: `Option<{i64, &i64}>` etc. are 24 bytes, rustc 16; rustc exit 0
+struct_ref_field_niche_unused_run 1 tests/soundness/open/struct_ref_field_niche_unused_run run 7
+
+# ── found by the logos_30 XDEF probes (a body checked where it is written)
+# `[7i32; WG_BATCH_CAP]`, a const of another package named bare after `use`, is an internal error at mono; rustc exit 7
+array_len_imported_const_ice 3 tests/soundness/open/array_len_imported_const_ice refuses
+
+# ── ADR 0056 R2a
+# `Layout::for_value::<dyn Tr>(r)` / `for_value_raw::<dyn Tr>(p)` refused (`dyn Tr` read as `&dyn Tr`); `for_value_raw(p)` cannot infer T; rustc exit 0
+layout_of_dyn_type_argument_refused 3 tests/soundness/open/layout_of_dyn_type_argument_refused refuses
+
+# `sz(&*self.p)` with `p: *mut dyn Tr<C>` in a const-generic impl is a BIR ICE; without the const parameter it runs; rustc exit 0
+const_generic_dyn_raw_deref_arg_ice 3 tests/soundness/open/const_generic_dyn_raw_deref_arg_ice refuses
+
+# ── ADR 0057 G0: the survey's rows and the `rcv_*` family's neighbours, measured on main e089e3c36
+# `self: D<i32>` in `impl S` (no Receiver chain to Self) is admitted and callable as `S::m(d)`; rustc E0307 (ADR 0057 R2)
+invalid_self_type_admitted 2 tests/soundness/open/invalid_self_type_admitted admits
+# `self.n` through `Pin<Rc<S>>`: "no field `n` on type `T`" (E0609); `Pin<Box<S>>` reads; rustc exit 0 (ADR 0055 R6)
+pin_rc_self_field_read_refused 3 tests/soundness/open/pin_rc_self_field_read_refused refuses
+
+# ── ADR 0057 R1's battery (b28): `Pin<Box<S>>` into `Pin<Box<dyn Tr>>`
+# `let b: Pin<Box<dyn Tr>> = Box::pin(S { .. })`: "type mismatch"; rustc unsizes through Pin's CoerceUnsized, exit 0 (ADR 0055 R4)
+pin_box_unsize_coercion_refused 3 tests/soundness/open/pin_box_unsize_coercion_refused refuses
+
+# ── the std iterator / collection trait battery (closed vec_into_iter_not_debug_not_send; 273 cells vs rustc 1.98.1)
+# the adapters (`map`, `skip`, `chain`, ...) and `Bytes` / `Lines` / split are neither Clone nor Debug; rustc prints `Skip { iter: Map { .. }, n: 1 }`, exit 3
+iter_adapter_clone_debug_refused 3 tests/soundness/open/iter_adapter_clone_debug_refused refuses
+# std's iterators (vec / slice / map / set / heap ones, `Range`, `Empty`, ...) are not Default; rustc prints `0 0 0`, exit 3
+std_iterator_default_refused 3 tests/soundness/open/std_iterator_default_refused refuses
+# `iter::empty` / `once` / `repeat_n`, `Iterator::fuse` / `cycle`, `Option::iter` are missing; rustc prints `5 4 4`, exit 3
+iter_std_surface_missing_refused 3 tests/soundness/open/iter_std_surface_missing_refused refuses
+
+# ── ADR 0056 R2c (a block-local `#[global_allocator]`'s shims)
+# an `unsafe fn` in a fn body is a syntax error (nested_fn_stmt takes no qualifier); rustc prints `42`, exit 3
+block_local_unsafe_fn_refused 3 tests/soundness/open/block_local_unsafe_fn_refused refuses
+# ErrorKind / FpCategory / Infallible have Copy + Clone but not Rust's other derives: `==` on them is refused; rustc exit 7
+std_enum_derives_missing 3 tests/soundness/open/std_enum_derives_missing refuses
+# a `#[global_allocator]` static a metacall's quote_item! produces is refused loudly ("produced by an expansion is not supported yet"); rustc accepts the proc-macro form, and the static written directly prints `true`, exit 3
+global_allocator_from_expansion_refused 3 tests/soundness/open/global_allocator_from_expansion_refused refuses
+
+# ── ADR 0056 R3 (`Box<T, A>` with a printing allocator)
+# a method with its own type parameter on an impl whose self type fixes or defaults a struct argument (`impl<A> F<A, i32>`, `impl<T> Tr for W<T>` at `W<T, U = i64>`) is never instantiated ("call to undeclared"); rustc prints `5 13`, `4 10 11`, exit 3
+generic_method_on_impl_with_fixed_self_arg_refused 3 tests/soundness/open/generic_method_on_impl_with_fixed_self_arg_refused refuses
+
+# ── outlives bounds on inherited parameters (the battery of method_where_impl_param_outlives_admitted)
+# a default method of `trait Tr<A>` under `impl<A> Tr<A> for S {}` (S not generic) is lowered with Self = `S<A>`: `S.lk(5i64)` is refused, "expected &S<i64>, got &S"; rustc prints 7, exit 0
+trait_default_generic_impl_nongeneric_self_refused 3 tests/soundness/open/trait_default_generic_impl_nongeneric_self_refused refuses
+
+# ── a trait method's outlives bounds (the battery of trait_method_outlives_at_generic_dispatch_admitted)
+# a trait method's `where Self: 'a` at a `dyn` receiver is not checked: `go<'b>(t: &(dyn Tk7 + 'b)) -> &'static i64 { t.lk() }` compiles; rustc E0521. The borrowed TraitObject's one region slot loses the object lifetime (owner ADR 0055 R5c)
+dyn_object_lifetime_lost_at_trait_method_outlives_admitted 1 tests/soundness/open/dyn_object_lifetime_lost_at_trait_method_outlives_admitted admits
+# `T::lk(t)` with a by-value `self` under `T: Tk` is refused "call to undefined static method 'T::lk'"; rustc prints 7, exit 0
+tparam_path_call_by_value_self_refused 3 tests/soundness/open/tparam_path_call_by_value_self_refused refuses
+
+# ── ADR 0055 R2c (`*b` move battery)
+# an FnOnce body that moves a by-value capture on some paths only (`if c { eat(s); }`) or only part of it (`let d = *b;` over a captured Box) never drops the rest; rustc prints `start`, `in 2`, `drops 1 live 0`, exit 3; here `drops 0 live 1`, exit 7
+closure_once_body_moved_capture_leaks 2 tests/soundness/open/closure_once_body_moved_capture_leaks run 7
+
+# ── ADR 0059 D5a fixtures (Canon keys naming another package's types; owner: sema resolving entry types at the declaration)
+# a Canon key naming another package's PUB alias is refused: Canon's R22 qualifier spells it with the container's package ("no declaration named"); expected exit 0
+
+
+# ── the rigid-type-parameter fix's leak probe (owner: main, sema)
+# an untyped `let o = mk();` (`fn mk<T>() -> Vec<T>`) whose only use `return o;` under `-> Vec<T>` fixes T is refused "could not infer all type arguments"; rustc infers it and exits 0; pre-existing on b252cd443
+let_generic_call_inferred_from_return_refused 3 tests/soundness/open/let_generic_call_inferred_from_return_refused diag could not infer all type arguments
+
+# ── closing closure_loan_through_fn_bound_result_admitted (the closure value through an `F: Fn*() -> &'x` bound)
+# a closure that borrows the dying `l` but returns `&G` is refused through `F: Fn() -> &'x i64`: every origin of the closure value is taken to reach 'x, as at a call of the literal (`(|| { let _u = &l; &G })()`, refused on base b252cd443 too); rustc admits. Census of 15448 files: no other member
+closure_value_origins_coarse_through_fn_bound_refused 3 tests/soundness/open/closure_value_origins_coarse_through_fn_bound_refused refuses
+# sema: a call of `f: F` with `F: for<'b> Fn(&'b i64) -> &'b i64` returns the binder 'b uninstantiated, "variance mismatch — expected &'x i64, got &'b i64"; rustc admits; the elided `Fn(&i64) -> &i64` is admitted
+fn_bound_hrtb_call_result_region_refused 3 tests/soundness/open/fn_bound_hrtb_call_result_region_refused refuses
+
+# ── ADR 0059 R1c step 3 (left out of R1c): the legacy name-keyed metaprog queries, owned by deem R5/R7
+# struct_field_count / struct_field_name / field_type_name / type_decl_kind / type_alias_target / value_type_name answer a bare name exactly one loaded package declares, whatever the hook module imports (here `KS`, refused by written code at the target); routing them through the resolver failed the stdlib build with 436 `struct_field_count: `ElError`: unknown type` errors (wql spells names of the emitted code's scope); patch /home/logos/sandbox/adr0059/r1cw/step3_wip.patch
+
+# ── ADR 0059 R1c step 3 (mcscope): TypeH inside a metacall
+# type_named of a non-builtin type in a `metacall` is refused "type queries run only in a metaprogram hook": the metacall loop has the round's resolver but no metaprog program / type oracle; reason 1, no carrier
+metaprog_type_named_in_metacall_refused 3 tests/soundness/open/metaprog_type_named_in_metacall_refused refuses
+
+# ── quote item-list position audit (deem; owner main: the %fields key budget)
+# a `where` clause on ANY quoted fn, `quote_item! { fn g<A>(x: A) -> i64 where A: Clone { return 7i64; } }`, is refused "quote_item!: `#(expr)` — expected Ident or ExprBlob" with no `#` in the source: NAME_VAR reuses WHERE's key 38 (%fields, MAX_KEYS 52 all taken), so the substitution reads the where clause as a name antiquote; written code prints 7, exit 7
+quote_item_fn_where_clause_refused 3 tests/soundness/open/quote_item_fn_where_clause_refused refuses
+
+# TOTAL 35
+# SYNC-HASH bda0e582801c66a54ebf880d0fd49155

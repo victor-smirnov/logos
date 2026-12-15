@@ -1,0 +1,8 @@
+// ADR 0058 R1 D2: a defining use's arguments are distinct parameters.
+// rustc 1.98.1 --edition 2021, RUSTC_BOOTSTRAP=1, `#![feature(type_alias_impl_trait)]`: "non-defining opaque type use in defining scope" (type used multiple times).
+package tait_nondefining_repeated_param_refused;
+use logos.std.fmt;
+type It<A, B> = impl Debug;
+#[define_opaque(It)]
+fn mk<T: Debug>(t: T) -> It<T, T> { t }
+fn main() { println!("{:?}", mk(1)); }

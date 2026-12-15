@@ -1,0 +1,20 @@
+// ADR 0059 R1c: a bare name two glob imports both bring is ambiguous. Written code at the same node refuses it the same way (Logos design, ADR 0059 D2).
+package mp_type_named_ambiguous_fail;
+
+use logos.std.compiler.metaprog;
+use logos.mem.bt.map;
+use logos.std.io.fs;
+type Priv = u16;
+
+#[metaprog_handler("mpb")]
+fn mpb_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder == (0 as *mut u8) { return; }
+    let _n: u64 = type_named("DirEntry", target_offset).size();
+    return;
+}
+
+#[mpb]
+pub struct Anchor { pub a: i64 }
+
+fn main() -> i32 { return 0i32; }

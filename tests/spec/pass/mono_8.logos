@@ -210,7 +210,7 @@ fn main() -> i64 {
     {
         let d: Dog = Dog { n: 42i64 };
         if via_ref(&d) != 42i64 { return 26; }
-        let bd: Box<dyn Speak> = box_new::<Dog>(Dog { n: 13i64 }) as Box<dyn Speak>;
+        let bd: Box<dyn Speak> = Box::<Dog>::new(Dog { n: 13i64 }) as Box<dyn Speak>;
         if via_box(bd) != 13i64 { return 27; }
     }
 

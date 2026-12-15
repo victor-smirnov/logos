@@ -1,0 +1,16 @@
+// SOUNDNESS QUEUE row quote_item_fn_where_clause_refused (tier 3, `refuses`). A
+// `where` clause on a quoted fn is refused "quote_item!: `#(expr)` — expected
+// Ident or ExprBlob" although the source has no `#`: %fields gives NAME_VAR the
+// key WHERE uses (38; MAX_KEYS 52 are all taken), on the stated assumption that
+// a node never carries both. A quoted fn with a where clause carries WHERE, and
+// the substitution reads it as a name antiquote. The same fn written directly
+// returns 7 (exit 7), as rustc.
+// Found by the quote item-list position audit (deem). Owner: main
+// (the %fields key budget: NAME_VAR needs a key no antiquotable node uses).
+package quote_item_fn_where_clause_refused;
+use logos.std.compiler.metaprog;
+fn gen() -> QuoteItemBlob {
+    return quote_item! { fn g<A>(x: A) -> i64 where A: Clone { return 7i64; } };
+}
+metacall gen();
+fn main() -> i32 { return g(1i64) as i32; }

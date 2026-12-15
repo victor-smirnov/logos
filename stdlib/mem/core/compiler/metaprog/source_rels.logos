@@ -1,0 +1,112 @@
+// logos.std.compiler.metaprog — the relations a source type offers (ADR 0059 D3).
+//
+// The facts a deem plan reads instead of the natspec: a source type's rels as
+// its source impls declare them, every type a `TypeH` resolved at that type (a
+// trait-parameter column is the impl's argument for it). Logos design (ADR 0059
+// D3), no precedent elsewhere. Valid in a metaprogram hook.
+//
+//   { ty, rels: [ { rel, trait, module, ord,
+//                   ordered, bidir, randacc, rowmajor,
+//                   mat:  F,
+//                   cols: [ { name, ty } ],
+//                   ops:  [ { col, cmp, exact, f: F } ],
+//                   uniq: [ { name } ],
+//                   size: F, ndv: [ { col, f: F } ], aggs: [ { col, f: F } ],
+//                   est:  { cols: [ { name } ], f: F } } ] }
+//   F = { fn, ret, iter, batch }   // fn "" = none; ret = TypeH.ix, 0 = does not resolve
+//
+// `rels` is empty for a type that implements no source trait.
+
+package logos.std.compiler.metaprog;
+
+use logos.lang.str;
+use logos.lang.writ.container;
+use logos.lang.writ.wmap;
+use logos.lang.writ.array;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wstring;
+
+pub extern fn logos_metaprog_src_open(h: u32) -> u32;
+pub extern fn logos_metaprog_src_query(rec: u32, op: u32, rel: u64, i: u64) -> i64;
+pub extern fn logos_metaprog_src_text(rec: u32, op: u32, rel: u64, i: u64, out_len: *mut u64) -> *const u8;
+
+fn sq(r: u32, op: u32, rel: i64, i: i64) -> i64 { return unsafe { logos_metaprog_src_query(r, op, rel as u64, i as u64) }; }
+fn st(r: u32, op: u32, rel: i64, i: i64) -> &'static str {
+    let mut len: u64 = 0u64;
+    let p: *const u8 = unsafe { logos_metaprog_src_text(r, op, rel as u64, i as u64, &mut len as *mut u64) };
+    return unsafe { str_from_raw(p, len as usize) };
+}
+
+/// The relations the source type `h` offers.
+pub fn source_rels(h: TypeH) -> Writ {
+    let r: u32 = unsafe { logos_metaprog_src_open(h.ix) };
+    let doc: Writ = writ_new(16384i64);
+    let root: &mut WMap<WString, WAny> = doc.map(4i64);
+    root.set("ty", h.ix as i64);
+    let n: i64 = sq(r, 0u32, 0i64, 0i64);
+    let rels: &mut WArray<WAny> = doc.array(n + 1i64);
+    let mut k: i64 = 0i64;
+    while k < n {
+        rels.push(WAny::from(&*rel_doc(&doc, r, k)));
+        k = k + 1i64;
+    }
+    root.set("rels", &*rels);
+    doc.set_root(WAny::from(&*root));
+    return doc;
+}
+
+// Reporter `slot` (0 mat, 1 size, 2 estimate, 3 op, 4 distinct, 5 agg), entry `i`.
+fn fn_doc<'d>(doc: &'d Writ, r: u32, k: i64, slot: u32, i: i64) -> &'d mut WMap<WString, WAny> {
+    let m: &'d mut WMap<WString, WAny> = doc.map(4i64);
+    let fl: i64 = sq(r, 30u32 + slot, k, i);
+    m.set("fn", st(r, 20u32 + slot, k, i));
+    m.set("ret", sq(r, 20u32 + slot, k, i));
+    m.set("iter", fl % 2i64 == 1i64);
+    m.set("batch", fl / 2i64 % 2i64 == 1i64);
+    return m;
+}
+
+// `cnt` rows of { key: text op `o` } (and for `slot` >= 0 an `f` reporter).
+fn named<'d>(doc: &'d Writ, r: u32, k: i64, cnt: u32, key: &str, o: u32, slot: i64) -> &'d mut WArray<WAny> {
+    let n: i64 = sq(r, cnt, k, 0i64);
+    let a: &'d mut WArray<WAny> = doc.array(n + 1i64);
+    let mut i: i64 = 0i64;
+    while i < n {
+        let m: &mut WMap<WString, WAny> = doc.map(6i64);
+        m.set(key, st(r, o, k, i));
+        if cnt == 1u32 { m.set("ty", sq(r, 2u32, k, i)); }
+        if cnt == 3u32 {
+            m.set("cmp", st(r, 6u32, k, i));
+            m.set("exact", sq(r, 9u32, k, i) != 0i64);
+        }
+        if slot >= 0i64 { m.set("f", &*fn_doc(doc, r, k, slot as u32, i)); }
+        a.push(WAny::from(&*m));
+        i = i + 1i64;
+    }
+    return a;
+}
+
+fn rel_doc<'d>(doc: &'d Writ, r: u32, k: i64) -> &'d mut WMap<WString, WAny> {
+    let m: &'d mut WMap<WString, WAny> = doc.map(20i64);
+    let fl: i64 = sq(r, 8u32, k, 0i64);
+    m.set("rel", st(r, 0u32, k, 0i64));
+    m.set("trait", st(r, 1u32, k, 0i64));
+    m.set("module", st(r, 2u32, k, 0i64));
+    m.set("ord", st(r, 3u32, k, 0i64));
+    m.set("ordered", fl % 2i64 == 1i64);
+    m.set("bidir", fl / 2i64 % 2i64 == 1i64);
+    m.set("randacc", fl / 4i64 % 2i64 == 1i64);
+    m.set("rowmajor", fl / 8i64 % 2i64 == 1i64);
+    m.set("mat", &*fn_doc(doc, r, k, 0u32, 0i64));
+    m.set("size", &*fn_doc(doc, r, k, 1u32, 0i64));
+    m.set("cols", &*named(doc, r, k, 1u32, "name", 4u32, -1i64));
+    m.set("ops", &*named(doc, r, k, 3u32, "col", 5u32, 3i64));
+    m.set("uniq", &*named(doc, r, k, 4u32, "name", 7u32, -1i64));
+    m.set("ndv", &*named(doc, r, k, 5u32, "col", 9u32, 4i64));
+    m.set("aggs", &*named(doc, r, k, 6u32, "col", 10u32, 5i64));
+    let e: &mut WMap<WString, WAny> = doc.map(2i64);
+    e.set("cols", &*named(doc, r, k, 7u32, "name", 8u32, -1i64));
+    e.set("f", &*fn_doc(doc, r, k, 2u32, 0i64));
+    m.set("est", &*e);
+    return m;
+}

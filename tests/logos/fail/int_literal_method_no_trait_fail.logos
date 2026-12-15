@@ -1,0 +1,8 @@
+// `74.t()` where no integer type implements a trait with a method `t` (only a struct does): rustc E0689
+// "can't call method `t` on ambiguous numeric type `{integer}`" (rustc 1.98.1 --edition 2021). The
+// receiver-class probe (squeue int_literal_trait_method_receiver_refused) asks trait methods only.
+package int_literal_method_no_trait_fail;
+trait Pt { fn t(&self) -> i32; }
+struct S;
+impl Pt for S { fn t(&self) -> i32 { 0 } }
+fn main() -> i32 { return 74.t(); }

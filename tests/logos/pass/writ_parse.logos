@@ -1,6 +1,6 @@
 // SDN text parsing on writ (successor of Writ::parse): scalars, strings,
 // arrays, maps (quoted + bare keys), nesting; parse -> read/verify.
-package writ_parse;
+package writ_parse; use logos.lang.ops;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
 use logos.lang.writ.array;

@@ -1,6 +1,6 @@
 // Imported from rust-lang/rust@4b0c9d76ae7d387229caea55cfa73c280b08b8a7
 // Original path: tests/ui/coercion/issue-3794.rs
-// Modifications: isize->i64; `&self`->`self:&S`; dropped `#[derive(Debug)]`/`println!`;
+// Modifications: isize->i64; dropped `#[derive(Debug)]`/`println!`;
 //   the method prints in upstream — here it returns the field so we can assert it
 //   reached through the `&dyn T` dispatch; `Box<S>`/`Box<dyn T>` -> stack `S` + a
 //   `&dyn T` coercion (Box known-open B111); nonzero return.
@@ -8,7 +8,7 @@
 package dyn_trait_object_coercion_3794_b146;
 
 trait T {
-    fn val(self: &S) -> i64;
+    fn val(&self) -> i64;
 }
 
 struct S {

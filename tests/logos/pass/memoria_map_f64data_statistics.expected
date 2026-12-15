@@ -1,0 +1,12 @@
+stdout:
+fk before: 0 2003 2003
+fk mid: true 55 ok
+fk low tail: true 731 ok
+fk nan: true 1 ok
+fk zero: true 1 ok
+fk inverted: true 0 ok
+fk all: true 2003 ok
+fk quantiles monotone
+tk first: true 250 ok
+tk both: true 149 ok
+tk second: true 158 ok

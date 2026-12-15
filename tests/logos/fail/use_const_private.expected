@@ -1,1 +1,1 @@
-error []: `SECRET` is private to package 'myvis' (E0603)
+error []: 'SECRET' is private to package 'myvis' (E0603)

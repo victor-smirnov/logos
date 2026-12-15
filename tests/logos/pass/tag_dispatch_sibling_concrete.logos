@@ -17,10 +17,10 @@ pub trait Sibling {
 #[datatype] struct Beta  { v: i32, w: i32 }
 
 impl Sibling for Alpha {
-    pub unsafe fn sib_value(self: *const Alpha) -> i32 { return self.v; }
+    unsafe fn sib_value(self: *const Alpha) -> i32 { return self.v; }
 }
 impl Sibling for Beta {
-    pub unsafe fn sib_value(self: *const Beta) -> i32 { return self.v + self.w; }
+    unsafe fn sib_value(self: *const Beta) -> i32 { return self.v + self.w; }
 }
 
 fn main() -> i32 { unsafe {

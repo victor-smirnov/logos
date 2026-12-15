@@ -1,0 +1,10 @@
+// ADR 0058 R1 D2: the hidden types agree over the alias's parameters (`i32` and `T` differ).
+// rustc 1.98.1 --edition 2021, RUSTC_BOOTSTRAP=1, `#![feature(type_alias_impl_trait)]`: "concrete type differs from previous defining opaque type use".
+package taitg_defs_differ_refused;
+use logos.std.fmt;
+type It<T> = impl Debug;
+#[define_opaque(It)]
+fn mk<T: Debug>(_t: T) -> It<T> { 5i32 }
+#[define_opaque(It)]
+fn mk2<T: Debug>(t: T) -> It<T> { t }
+fn main() { println!("{:?} {:?}", mk(1u8), mk2(2u8)); }

@@ -2,7 +2,7 @@
 // a `*const u8` capture — the arm that always worked. It was green before the
 // fix and is green after. Without it, the sibling's green would say only that
 // the program compiles, not that the StringView arm specifically was repaired.
-package svcapctl;
+package svcapctl; use logos.lang.ops;
 use logos.lang.writ.tmpl;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;

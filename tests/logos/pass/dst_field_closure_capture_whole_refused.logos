@@ -1,0 +1,14 @@
+// Closed squeue row dst_field_closure_capture_whole_refused (tier 3): `|| p.b` over `p: &mut S<dyn Tr>` captured `p`
+// whole, so `let r = &mut p.a; let c = || p.b; *r = 1;` was refused. The closure captures the place `(*p).b`, as
+// rustc 2021. rustc 1.98.1 --edition 2021: exit 6.
+package dst_field_closure_capture_whole_refused;
+use logos.mem.boxed;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+struct S<T: ?Sized> { a: i64, b: i64, t: T }
+fn f(p: &mut S<dyn Tr>) -> i64 { let r = &mut p.a; let c = || p.b; *r = 1; return c() + p.a; }
+fn main() -> i32 {
+    let mut q: Box<S<dyn Tr>> = Box::new(S { a: 4, b: 5, t: D { k: 3 } });
+    return f(&mut *q) as i32;
+}

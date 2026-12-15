@@ -10,6 +10,7 @@ package logos.lang.fabric;
 use logos.lang.drop;
 use logos.lang.cmp;
 use logos.lang.mem;
+use logos.lang.alloc;
 
 // ---------------------------------------------------------------------------
 // Storage hierarchy — three orthogonal axes factored into a trait hierarchy.
@@ -338,9 +339,9 @@ impl<T> PrimVec<T> {
                 let new_cap: u64 = if self.cap == 0 as u64 { 4 as u64 } else { self.cap * 2 as u64 };
                 let bytes: usize = (new_cap as usize) * sizeof::<T>();
                 let new_buf: *mut u8 = if self.data == 0 as *mut T {
-                    alloc(bytes)
+                    alloc(Layout::from_size_align_unchecked(bytes, align_of::<T>()))
                 } else {
-                    realloc_buf(self.data as *mut u8, bytes)
+                    realloc(self.data as *mut u8, Layout::from_size_align_unchecked((self.cap as usize) * sizeof::<T>(), align_of::<T>()), bytes)
                 };
                 if new_buf == 0 as *mut u8 { return; }
                 self.data = new_buf as *mut T;
@@ -364,7 +365,7 @@ impl<T> PrimVec<T> {
     pub fn clear(&mut self) {
         unsafe {
             if self.data != 0 as *mut T {
-                dealloc(self.data as *mut u8);
+                dealloc(self.data as *mut u8, Layout::from_size_align_unchecked((self.cap as usize) * sizeof::<T>(), align_of::<T>()));
                 self.data = 0 as *mut T;
                 self.len  = 0 as u64;
                 self.cap  = 0 as u64;
@@ -392,9 +393,9 @@ impl<T> PrimVec<T> {
                 let new_cap: u64 = if self.cap == 0u64 { 4u64 } else { self.cap * 2u64 };
                 let bytes: usize = (new_cap as usize) * sizeof::<T>();
                 let new_buf: *mut u8 = if self.data == 0 as *mut T {
-                    alloc(bytes)
+                    alloc(Layout::from_size_align_unchecked(bytes, align_of::<T>()))
                 } else {
-                    realloc_buf(self.data as *mut u8, bytes)
+                    realloc(self.data as *mut u8, Layout::from_size_align_unchecked((self.cap as usize) * sizeof::<T>(), align_of::<T>()), bytes)
                 };
                 if new_buf == 0 as *mut u8 { return; }
                 self.data = new_buf as *mut T;

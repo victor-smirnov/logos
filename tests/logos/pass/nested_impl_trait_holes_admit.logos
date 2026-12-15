@@ -1,0 +1,42 @@
+// Each `impl Trait` hole of a return type is its own opaque type with its own hidden type (squeue
+// nested_impl_trait_two_holes_refused, closed): `(impl Tr, impl Tr)` returning `(i64, bool)`, three holes,
+// `Option<..>` + `Vec<..>`, a struct's two type arguments, a nested tuple, two closures, a generic
+// argument, holes beside plain types, an array of one hole, a method, two returns agreeing per hole.
+// Base: one hidden type for every hole ("every return must have the same hidden concrete type").
+// Rust twin (same lines) checked with rustc 1.98.1 --edition 2021.
+package nested_impl_trait_holes_admit;
+use logos.std.fmt;
+
+trait Tr { fn v(&self) -> i64; }
+impl Tr for i64 { fn v(&self) -> i64 { *self } }
+impl Tr for bool { fn v(&self) -> i64 { if *self { 100 } else { 200 } } }
+struct Pr<A, B> { a: A, b: B }
+struct S;
+impl S { fn mk(&self) -> (impl Tr, impl Tr) { (7i64, false) } }
+
+fn two() -> (impl Tr, impl Tr) { (5i64, true) }
+fn three() -> (impl Tr, impl Tr, impl Tr) { (5i64, true, 3i64) }
+fn opt_vec() -> (Option<impl Tr>, Vec<impl Tr>) { (Some(7i64), vec![true]) }
+fn pair() -> Pr<impl Tr, impl Tr> { Pr { b: 1i64, a: false } }
+fn nested() -> ((impl Tr, i64), impl Tr) { ((true, 1), 5i64) }
+fn fns() -> (impl Fn(i64) -> i64, impl Fn(i64) -> i64) { (|x: i64| x + 1, |x: i64| x * 2) }
+fn gen<T: Tr>(t: T) -> (impl Tr, impl Tr) { (t, 9i64) }
+fn arr() -> ([impl Tr; 2], impl Tr) { ([5i64, 6i64], 1i64) }
+fn branch(c: bool) -> (impl Tr, impl Tr) { if c { return (5i64, true); } (6i64, false) }
+
+fn main() -> i32 {
+    let (a, b) = two();
+    let (c, d, e) = three();
+    let (f, g) = opt_vec();
+    let p = pair();
+    let ((h, n), i) = nested();
+    let (j, k) = fns();
+    let (l, m) = gen(true);
+    let (q, r) = arr();
+    let (s, t) = branch(false);
+    let (u, w) = S.mk();
+    println!("{} {} {} {} {} {}", a.v() + b.v(), c.v() + d.v() + e.v(), f.unwrap().v() + g[0].v(),
+             p.a.v() + p.b.v(), h.v() + n + i.v(), j(3) + k(3));
+    println!("{} {} {} {}", l.v() + m.v(), q[0].v() + q[1].v() + r.v(), s.v() + t.v(), u.v() + w.v());
+    return 0;
+}

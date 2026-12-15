@@ -223,8 +223,8 @@ fn contents_ok(st: &mut Arc<MemoryStore>, live: &Vec<u64>, ids: &Vec<u64>, dig: 
 }
 
 fn main() -> i32 {
-    let reads: *mut u64 = box_into_raw(box_new(0u64));
-    let dev: Box<dyn BlockDevice> = box_new(CountDevice { inner: ram_device_new(DEV_RAM_SEGMENT), reads: reads });
+    let reads: *mut u64 = Box::into_raw(Box::new(0u64));
+    let dev: Box<dyn BlockDevice> = Box::new(CountDevice { inner: ram_device_new(DEV_RAM_SEGMENT), reads: reads });
     let mut st: Arc<MemoryStore> = store_new_on(dev);
     // ticks 1..TICKS on master; the expected digest of each from a plain model
     let mut ids: Vec<u64> = Vec::<u64>::new();

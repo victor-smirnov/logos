@@ -6,7 +6,7 @@
 // decision at lower_unary (Neg / Not) and at lower_compound_assign / lower_place_compound_assign (*Assign rhs) landed with it.
 // The destructor COUNT is the oracle: 1001, exit 0. Fail twin: bc_0915f_consumeland_operator_operands_moved_refuse (reads `a` after).
 // rustc 1.98.1 --edition 2024 on the twin src/compiler/probes/2026-09-15f-consumeland/rust/closed_operator_operands_moved_admit.rs: compiles, runs, n=1001.
-package bc_0915f_consumeland_operator_operands_moved_admit;
+package bc_0915f_consumeland_operator_operands_moved_admit; use logos.lang.ops;
 extern fn printf(fmt: *const u8, ...) -> i32;
 struct A { v: i64, c: *mut i64 }
 impl Drop for A { fn drop(self: &mut A) { unsafe { *self.c = *self.c + self.v; } } }

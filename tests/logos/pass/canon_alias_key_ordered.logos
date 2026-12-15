@@ -1,0 +1,29 @@
+// A key spelled through non-generic aliases (`type Ix = Id; type Id = i64;`, a tuple alias over one) orders the
+// tree: Canon follows the compiler's alias target (type_alias_target) per tuple component, as it reads the spelling
+// sema writes. Before, `ty_named` saw `Ix` as a user type with no RowKey impl and refused key_order. Exit 0.
+package canon_alias_key_ordered;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.lang.result;
+use logos.lang.option;
+pub type Id = i64;
+pub type Ix = Id;
+pub type Pair = (Ix, u64);
+container S { kind ordered_map; entry { key: Ix, val: i64 } measure max(key); }
+container T { kind ordered_map; entry { key: Pair, val: () } measure max(key); }
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let mut s = create_ctr::<typeof(S)>(&s1, 2u64).unwrap();
+    s.insert(5i64, 50i64).unwrap();
+    s.insert(-3i64, 30i64).unwrap();
+    let mut t = create_ctr::<typeof(T)>(&s1, 3u64).unwrap();
+    t.insert((7i64, 1u64)).unwrap();
+    t.insert((-2i64, 9u64)).unwrap();
+    let a: (i64, u64) = t.last().unwrap();
+    if a.0 != 7i64 { return 1i32; }
+    return 0i32;
+}

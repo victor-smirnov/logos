@@ -1,0 +1,10 @@
+// dangerous_implicit_autorefs over an overloaded index: `(*p)[1]` with `p: *const Vec<i64>` is `Index::index(&*p, 1)`,
+// an implicit autoref of the raw deref (the built-in index into an array or a slice is not). rustc 1.98.1 --edition 2021: error.
+package raw_deref_autoref_vec_index_fail;
+fn f(p: *const Vec<i64>) -> i64 { unsafe { (*p)[1] } }
+fn main() -> i32 {
+    let mut v: Vec<i64> = Vec::new();
+    v.push(1);
+    v.push(2);
+    return f(&v) as i32;
+}

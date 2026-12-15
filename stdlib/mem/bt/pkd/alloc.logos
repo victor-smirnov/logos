@@ -29,6 +29,7 @@
 package logos.mem.pkd;
 
 use logos.lang.mem;      // move_bytes — the ONE overlap-safe byte move (dedup 07-20)
+use logos.lang.alloc;
 use logos.lang.marker;   // Fst (negative impl below) + SelfDescribing
 use logos.lang.result;   // Result/PkdError plumbing
 use logos.lang.slice;    // slice_from_raw (safe slot views)
@@ -91,13 +92,13 @@ impl PkdAllocatable {
     }
 
     /// The owning allocator (undefined for top-level; check has_allocator).
-    pub fn allocator(self: &mut PkdAllocatable) -> *mut PkdAlloc {
-        let sp: *mut PkdAllocatable = self;
+    pub fn allocator(self: &PkdAllocatable) -> *mut PkdAlloc {
+        let sp: *const PkdAllocatable = self;
         return unsafe { (sp as *mut u8).byte_sub((&*sp).alc_off as usize) } as *mut PkdAlloc;
     }
 
     /// The owning allocator or null for a top-level structure.
-    pub fn allocator_or_null(self: &mut PkdAllocatable) -> *mut PkdAlloc {
+    pub fn allocator_or_null(self: &PkdAllocatable) -> *mut PkdAlloc {
         if self.alc_off > 0u32 { return self.allocator(); }
         return 0i64 as *mut PkdAlloc;
     }
@@ -132,6 +133,17 @@ impl SelfDescribing for PkdAlloc {
 /// sizeof the fixed header (C++ my_size(); for a self-describing DST,
 /// sizeof::<PkdAlloc>() IS the header size — the tail is not counted).
 fn my_size() -> u32 { return sizeof::<PkdAlloc>() as u32; }
+
+/// The layout of a heap block of `block_size` bytes that holds a formatted allocator (a
+/// staging column, a node): malloc's alignment, which the block's words rely on.
+pub fn pkd_block_layout(block_size: u32) -> Layout {
+    unsafe { return Layout::from_size_align_unchecked(block_size as usize, 16); }
+}
+
+/// The layout of the heap block at `mem`, formatted by `pkd_format`: its recorded block size.
+pub unsafe fn pkd_block_layout_at(mem: *const u8) -> Layout {
+    return pkd_block_layout((*(mem as *const PkdAlloc)).block_size());
+}
 
 /// Formats `mem[0..block_size)` as a top-level allocator with `blocks` slots;
 /// returns the typed view. (C++ init() + setTopLevelAllocator.)

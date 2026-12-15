@@ -1,0 +1,34 @@
+// The rustc spellings of a float where an `{integer}` used to be retyped (squeue
+// int_literal_float_expectation_admitted, closed): `x as f64`, `3f32`, `3.0`, `1e3`, a float literal at
+// an f32 argument, field, array element, compound assignment, comparison and const. `tag` reads each
+// type through an impl, so a wrong type prints a different line. Rust twin (same lines) checked with
+// rustc 1.98.1 --edition 2021.
+package int_literal_float_expectation_admit;
+use logos.std.fmt;
+trait W { fn w(&self) -> i32; }
+impl W for i32 { fn w(&self) -> i32 { 1 } }
+impl W for i64 { fn w(&self) -> i32 { 2 } }
+impl W for f32 { fn w(&self) -> i32 { 5 } }
+impl W for f64 { fn w(&self) -> i32 { 6 } }
+fn tag<T: W>(t: &T) -> i32 { t.w() }
+struct P { a: f64, b: f32 }
+const C: f64 = 3.0;
+fn half(a: f32) -> f32 { a / 2.0 }
+fn three() -> f64 { 3f64 }
+fn main() -> i32 {
+    let x = 3;
+    let y: f64 = x as f64;
+    let z = 3f32;
+    let e = 1e3;
+    let p = P { a: 2.0, b: 7f32 };
+    let a: [f64; 2] = [1.0, 2.0];
+    let mut c: f64 = 2.0;
+    c += 1.0;
+    let s = y + 1.0;
+    let lt = if s < 5.0 { 1 } else { 0 };
+    let k = x + 1;
+    println!("{} {} {} {} {} {}", tag(&x), tag(&y), tag(&z), tag(&e), tag(&k), lt);
+    println!("{} {} {} {} {} {} {}", y, z, e, p.a + p.b as f64, a[1], c, s);
+    println!("{} {} {} {}", C, half(5.0), three(), (x as f32) * 2.5);
+    return 0;
+}

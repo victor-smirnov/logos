@@ -82,6 +82,11 @@ pub extern fn logos_qib_free_blobs(blob: *const u8);
 pub extern fn logos_qib_pack_cursors(arr: *const *const u8, depths: *const u8, n: u64) -> *const u8;
 pub extern fn logos_qib_free_cursors(blob: *const u8);
 
+// ADR 0059 R2: pack `[*const u8; N]` value addresses with their `[u8; N]` tags
+// (TypeH, bool, &str/String, an integer width) into an owned heap blob; the
+// compiler emits this call directly. Freed by `logos_qib_free_blobs`.
+pub extern fn logos_qib_pack_values(arr: *const *const u8, tags: *const u8, n: u64) -> *const u8;
+
 // Slice 5c+8: substitution + repetition shim for `quote_expr!`.
 // `kind` discriminates the substitution mode:
 //   0 — Ident (scalar or [Ident; N] cursor). `ptr` is a *const Ident
@@ -101,7 +106,8 @@ pub struct IdentSpan {
     pub ptr: *const Ident,
     /// Slot count at `ptr` for kind 0 (1 = scalar, M = cursor); unused for kind 1.
     pub count: u64,
-    /// Substitution mode: 0 = `Ident` (scalar or cursor), 1 = `ExprBlob` splice.
+    /// Substitution mode: 0 = `Ident` (scalar or cursor), 1 = `ExprBlob` splice,
+    /// 3 = a value (ADR 0059 R2: `ptr` is its address, `count` its tag).
     pub kind: u64,
 }
 

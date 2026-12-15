@@ -4,6 +4,7 @@
 package box_drop_raii;
 use logos.mem.boxed;
 use logos.lang.mem;
+use logos.lang.alloc;
 
 struct Noisy { counter: *mut i64, }
 impl Drop for Noisy {
@@ -12,14 +13,14 @@ impl Drop for Noisy {
 
 fn main() -> i32 {
     unsafe {
-        let c: *mut i64 = alloc(sizeof::<i64>()) as *mut i64;
+        let c: *mut i64 = alloc(Layout::new::<i64>()) as *mut i64;
         c[0] = 0i64;
         {
-            let b: Box<Noisy> = box_new(Noisy { counter: c });
+            let b: Box<Noisy> = Box::new(Noisy { counter: c });
             if c[0] != 0i64 { return 1i32; }   // not dropped yet
         }   // b out of scope → Box::drop → Noisy::drop
         if c[0] != 1i64 { return 2i32; }       // dropped exactly once
-        dealloc(c as *mut u8);
+        dealloc(c as *mut u8, Layout::new::<i64>());
     }
     return 42i32;
 }

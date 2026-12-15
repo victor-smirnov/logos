@@ -1,0 +1,43 @@
+// The AsRef / AsMut / Borrow / BorrowMut impls rustc's std has (squeue str_ref_as_ref_str_refused, closed):
+// `AsRef<U>` through `&T` / `&mut T` and `AsMut<U>` through `&mut T` (a `&mut [T]` / `&mut str` too);
+// `str: AsRef<str> + AsRef<[u8]> + AsMut<str>`; `String: AsRef<[u8]> + AsMut<str> + Borrow<str> +
+// BorrowMut<str>`; `[T; N]: AsRef<[T]> + AsMut<[T]> + Borrow<[T]> + BorrowMut<[T]>`;
+// `Vec<T>: AsRef<Vec<T>> + AsMut<Vec<T>> + Borrow<[T]> + BorrowMut<[T]>`. Base: every one of these
+// bounds but the identity `Borrow<i64>` was refused.
+// Rust twin (same lines) checked with rustc 1.98.1 --edition 2021.
+package as_ref_family_admit;
+use logos.std.fmt;
+use logos.lang.convert;
+
+fn gs<T: AsRef<str>>(t: T) -> usize { t.as_ref().len() }
+fn gb<T: AsRef<[u8]>>(t: T) -> usize { t.as_ref().len() }
+fn gsl<T: AsRef<[i64]>>(t: T) -> i64 { t.as_ref()[0] }
+fn gv<T: AsRef<Vec<i64>>>(t: T) -> usize { t.as_ref().len() }
+fn gm<T: AsMut<[i64]>>(mut t: T) -> i64 { t.as_mut()[0] = 7; t.as_mut()[0] }
+fn gms<T: AsMut<str>>(mut t: T) -> usize { t.as_mut().len() }
+fn bstr<T: Borrow<str>>(t: T) -> usize { t.borrow().len() }
+fn bsl<T: Borrow<[i64]>>(t: T) -> i64 { t.borrow()[0] }
+fn bi<T: Borrow<i64>>(t: T) -> i64 { *t.borrow() }
+fn bmi<T: BorrowMut<i64>>(mut t: T) -> i64 { *t.borrow_mut() += 1; *t.borrow() }
+fn bmsl<T: BorrowMut<[i64]>>(mut t: T) -> i64 { t.borrow_mut()[0] = 3; t.borrow()[0] }
+
+fn main() -> i32 {
+    let s = String::from("abc");
+    let r: &str = "ab";
+    let mut ms = String::from("abcd");
+    println!("{} {} {} {} {}", gs("abcd"), gs(String::from("abc")), gs(&s), gs(&r), gs(&mut ms));
+    let v8: Vec<u8> = vec![1, 2];
+    let a8 = [1u8, 2, 3];
+    println!("{} {} {} {} {}", gb("abcd"), gb(String::from("abc")), gb(&v8[..]), gb(a8), gb(&a8));
+    let v = vec![5i64, 6];
+    println!("{} {} {} {}", gsl(vec![5i64]), gsl(&v), gsl(&v[..]), gv(&v));
+    let mut mv = vec![1i64, 2];
+    let x = gm(&mut mv);
+    let y = gm(&mut mv[..]);
+    println!("{} {} {} {} {}", gm(vec![1i64]), x + y, mv[0], gm([1i64, 2]), gms(String::from("abc")));
+    let mut t = String::from("xyz");
+    println!("{} {} {}", gms(&mut t), gms(t.as_mut_str()), gms(&mut ms));
+    println!("{} {} {} {}", bstr(String::from("abc")), bsl(vec![5i64]), bsl([4i64, 6]), bi(4i64));
+    println!("{} {} {}", bmi(4i64), bmsl(vec![1i64]), bmsl([1i64]));
+    return 0;
+}

@@ -109,6 +109,18 @@ impl From<u16> for i32 { fn from(val: u16) -> i32 { return val as i32; } }
 impl From<u16> for i64 { fn from(val: u16) -> i64 { return val as i64; } }
 impl From<u32> for u64 { fn from(val: u32) -> u64 { return val as u64; } }
 impl From<u32> for i64 { fn from(val: u32) -> i64 { return val as i64; } }
+// Integer → float, where every source value is exact in the target (Rust's set).
+impl From<i8> for f32 { fn from(val: i8) -> f32 { return val as f32; } }
+impl From<i16> for f32 { fn from(val: i16) -> f32 { return val as f32; } }
+impl From<u8> for f32 { fn from(val: u8) -> f32 { return val as f32; } }
+impl From<u16> for f32 { fn from(val: u16) -> f32 { return val as f32; } }
+impl From<i8> for f64 { fn from(val: i8) -> f64 { return val as f64; } }
+impl From<i16> for f64 { fn from(val: i16) -> f64 { return val as f64; } }
+impl From<i32> for f64 { fn from(val: i32) -> f64 { return val as f64; } }
+impl From<u8> for f64 { fn from(val: u8) -> f64 { return val as f64; } }
+impl From<u16> for f64 { fn from(val: u16) -> f64 { return val as f64; } }
+impl From<u32> for f64 { fn from(val: u32) -> f64 { return val as f64; } }
+impl From<f32> for f64 { fn from(val: f32) -> f64 { return val as f64; } }
 
 // ─── TryFrom — range-checked integer conversions ────────────────────────
 // Every ordered pair outside the `From` set, failing with `TryFromIntError`.
@@ -645,52 +657,35 @@ impl TryFrom<char> for u16 {
 // where `K: Borrow<Q>`) so a `HashMap<String, V>` can be queried with
 // a `&str` without re-allocating a String.
 //
-// Divergence from Rust: Rust ships an identity blanket `impl<T:?Sized>
-// Borrow<T> for T`. In Logos a `impl<T> Borrow<T> for T` blanket
-// causes mlir-gen failures (mono auto-instantiates `T__borrow` for
-// every stdlib type and some `(ptr) -> (ptr)` body shapes fail to
-// lower — operand-type mismatch in the synthetic body). Filed as a
-// follow-up; for now identity impls are per-primitive. Cross-shape
-// impls (`impl Borrow<str> for String`, `impl Borrow<[T]> for
-// Vec<T>`) ship alongside the consuming collections (mem/core/string,
-// mem/core/collections).
+// As rustc's core::borrow: the identity `T: Borrow<T>`, and a reference / Box borrows its
+// referent. Cross-shape impls (`impl Borrow<str> for String`, `impl Borrow<[T]> for Vec<T>`)
+// ship with their types (mem/core/string, mem/core/collections). Not in the prelude: the
+// methods are in scope where `logos.lang.convert` is imported (rustc's `use std::borrow::Borrow`).
 
 /// Borrows `self` as a `&Borrowed` view.
 ///
 /// Contract (as in Rust): `Eq`/`Ord`/`Hash` of the borrowed view must agree with
 /// the owned value — keyed collection lookups (`HashMap::get`) rely on it.
-pub trait Borrow<Borrowed> {
+pub trait Borrow<Borrowed: ?Sized> {
     /// Immutably borrows `self` in the `Borrowed` form.
     fn borrow(&self) -> &Borrowed;
 }
 
 /// Borrows `self` as a `&mut Borrowed` view; mutable counterpart of `Borrow`.
-pub trait BorrowMut<Borrowed>: Borrow<Borrowed> {
+pub trait BorrowMut<Borrowed: ?Sized>: Borrow<Borrowed> {
     /// Mutably borrows `self` in the `Borrowed` form.
     fn borrow_mut(&mut self) -> &mut Borrowed;
 }
 
-// Identity impls for primitives — `T: Borrow<T>` holds for every
-// scalar. Per-type rather than blanket; see header note.
-impl Borrow<i8>   for i8   { fn borrow(&self) -> &i8   { return self; } }
-impl Borrow<i16>  for i16  { fn borrow(&self) -> &i16  { return self; } }
-impl Borrow<i32>  for i32  { fn borrow(&self) -> &i32  { return self; } }
-impl Borrow<i64>  for i64  { fn borrow(&self) -> &i64  { return self; } }
-impl Borrow<u8>   for u8   { fn borrow(&self) -> &u8   { return self; } }
-impl Borrow<u16>  for u16  { fn borrow(&self) -> &u16  { return self; } }
-impl Borrow<u32>  for u32  { fn borrow(&self) -> &u32  { return self; } }
-impl Borrow<u64>  for u64  { fn borrow(&self) -> &u64  { return self; } }
-impl Borrow<bool> for bool { fn borrow(&self) -> &bool { return self; } }
+impl<T: ?Sized> Borrow<T> for T { fn borrow(&self) -> &T { return self; } }
+impl<T: ?Sized> BorrowMut<T> for T { fn borrow_mut(&mut self) -> &mut T { return self; } }
+impl<T: ?Sized> Borrow<T> for &T { fn borrow(&self) -> &T { return &**self; } }
+impl<T: ?Sized> Borrow<T> for &mut T { fn borrow(&self) -> &T { return &**self; } }
+impl<T: ?Sized> BorrowMut<T> for &mut T { fn borrow_mut(&mut self) -> &mut T { return &mut **self; } }
 
-impl BorrowMut<i8>   for i8   { fn borrow_mut(&mut self) -> &mut i8   { return self; } }
-impl BorrowMut<i16>  for i16  { fn borrow_mut(&mut self) -> &mut i16  { return self; } }
-impl BorrowMut<i32>  for i32  { fn borrow_mut(&mut self) -> &mut i32  { return self; } }
-impl BorrowMut<i64>  for i64  { fn borrow_mut(&mut self) -> &mut i64  { return self; } }
-impl BorrowMut<u8>   for u8   { fn borrow_mut(&mut self) -> &mut u8   { return self; } }
-impl BorrowMut<u16>  for u16  { fn borrow_mut(&mut self) -> &mut u16  { return self; } }
-impl BorrowMut<u32>  for u32  { fn borrow_mut(&mut self) -> &mut u32  { return self; } }
-impl BorrowMut<u64>  for u64  { fn borrow_mut(&mut self) -> &mut u64  { return self; } }
-impl BorrowMut<bool> for bool { fn borrow_mut(&mut self) -> &mut bool { return self; } }
+// Rust's `Borrow<[T]>` / `BorrowMut<[T]>` for `[T; N]`.
+impl<E, const N: usize> Borrow<[E]> for [E; N] { fn borrow(&self) -> &[E] { return self; } }
+impl<E, const N: usize> BorrowMut<[E]> for [E; N] { fn borrow_mut(&mut self) -> &mut [E] { return self; } }
 
 // ── AsRef / AsMut (Rust's cheap reference-to-reference conversions) ─────────
 // Impls for the owning types ship with them (Vec / String / Box); the slice
@@ -714,4 +709,34 @@ impl<E> AsRef<[E]> for [E] {
 
 impl<E> AsMut<[E]> for [E] {
     fn as_mut(self: &mut [E]) -> &mut [E] { return self; }
+}
+
+// Rust's `AsRef<[T]>` / `AsMut<[T]>` for `[T; N]`.
+impl<E, const N: usize> AsRef<[E]> for [E; N] {
+    fn as_ref(&self) -> &[E] { return self; }
+}
+impl<E, const N: usize> AsMut<[E]> for [E; N] {
+    fn as_mut(&mut self) -> &mut [E] { return self; }
+}
+
+// Rust's `AsRef<str>` / `AsRef<[u8]>` / `AsMut<str>` for `str`.
+impl AsRef<str> for str {
+    fn as_ref(&self) -> &str { return self; }
+}
+impl AsRef<[u8]> for str {
+    fn as_ref(&self) -> &[u8] { return self.as_bytes(); }
+}
+impl AsMut<str> for str {
+    fn as_mut(&mut self) -> &mut str { return self; }
+}
+
+// Rust's blanket `AsRef<U>` through `&T` / `&mut T` and `AsMut<U>` through `&mut T`.
+impl<T: ?Sized + AsRef<U>, U: ?Sized> AsRef<U> for &T {
+    fn as_ref(&self) -> &U { return (**self).as_ref(); }
+}
+impl<T: ?Sized + AsRef<U>, U: ?Sized> AsRef<U> for &mut T {
+    fn as_ref(&self) -> &U { return (**self).as_ref(); }
+}
+impl<T: ?Sized + AsMut<U>, U: ?Sized> AsMut<U> for &mut T {
+    fn as_mut(&mut self) -> &mut U { return (**self).as_mut(); }
 }

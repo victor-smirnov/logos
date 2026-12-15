@@ -1,0 +1,23 @@
+// An operator over a deferred operator's open `Output` consumes it by value: with x fixed to u16 the `Output` is V,
+// which owns a destructor, so a second `r + 2` uses a moved value (rustc E0382). The operator marks its open
+// operand moved at the operator, so the scope-end drop does not run V's destructor a second time either.
+// rustc 1.98.1 --edition 2021: error[E0382] use of moved value: `r`.
+package int_literal_operator_open_output_moved_fail;
+use logos.lang.ops;
+use logos.std.fmt;
+struct W { v: i32 }
+struct V { v: i32 }
+struct S;
+impl Drop for V { fn drop(&mut self) { println!("drop V {}", self.v); } }
+impl Add<u8> for S { type Output = W; fn add(self, x: u8) -> W { W { v: x as i32 + 100 } } }
+impl Add<u16> for S { type Output = V; fn add(self, x: u16) -> V { V { v: x as i32 + 200 } } }
+impl Add<i32> for W { type Output = i32; fn add(self, x: i32) -> i32 { self.v + x } }
+impl Add<i32> for V { type Output = i32; fn add(self, x: i32) -> i32 { self.v + x } }
+fn main() -> i32 {
+    let x = 3;
+    let r = S + x;
+    let q = r + 1;
+    let p = r + 2;
+    let _z: u16 = x;
+    return q + p;
+}

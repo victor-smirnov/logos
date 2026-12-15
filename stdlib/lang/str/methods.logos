@@ -13,23 +13,72 @@ package logos.lang.str;
 use logos.lang.iter;
 use logos.lang.option;
 use logos.lang.panic;
+use logos.lang.clone;
 
-/// `s[lo..hi]` on a `str`: the range index of a `str` receiver (the compiler
-/// names it). Clamped as `slice_get_range` clamps; a bound that splits a
-/// codepoint panics, as Rust's does ("byte index is not a char boundary").
+/// `s[lo..hi]` (and `s[..hi]` with `lo = 0`) on a `str`: the range index of a `str` receiver (the
+/// compiler names it). Panics as Rust's: `lo > hi`, a bound past the end, or one that splits a codepoint.
 pub fn str_get_range(s: &str, lo: usize, hi: usize) -> &str {
+    if lo > hi { panic("begin <= end when slicing a str"); }
+    if hi > s.len() { panic("byte index is out of bounds of the str"); }
+    if !s.is_char_boundary(lo) || !s.is_char_boundary(hi) { panic("byte index is not a char boundary"); }
+    unsafe { return str_from_raw(s.as_ptr().add(lo), hi - lo); }
+}
+
+/// `s[lo..]` (and `s[..]` with `lo = 0`) on a `str`; panics when `lo` is past the end or splits a codepoint.
+pub fn str_get_range_from(s: &str, lo: usize) -> &str {
     let n: usize = s.len();
-    let l0: usize = if lo > n { n } else { lo };
-    let h0: usize = if hi > n { n } else { hi };
-    if !s.is_char_boundary(l0) || !s.is_char_boundary(h0) {
-        panic("byte index is not a char boundary");
-    }
-    let cnt: usize = if h0 > l0 { h0 - l0 } else { 0 };
-    unsafe { return str_from_raw(s.as_ptr().add(l0), cnt); }
+    if lo > n { panic("byte index is out of bounds of the str"); }
+    if !s.is_char_boundary(lo) { panic("byte index is not a char boundary"); }
+    unsafe { return str_from_raw(s.as_ptr().add(lo), n - lo); }
+}
+
+/// `s[lo..=hi]` (and `s[..=hi]` with `lo = 0`) on a `str`: `s[lo..hi + 1]`; panics when `hi` is `usize::MAX`.
+pub fn str_get_range_incl(s: &str, lo: usize, hi: usize) -> &str {
+    if hi == usize::MAX { panic("attempted to index str up to maximum usize"); }
+    return str_get_range(s, lo, hi + 1);
+}
+
+/// `&mut s[lo..hi]` on a `str`: `str_get_range`'s checks, the same bytes as `&mut str`.
+pub fn str_get_range_mut(s: &mut str, lo: usize, hi: usize) -> &mut str {
+    let r: &str = str_get_range(s, lo, hi);
+    unsafe { return str_from_raw_mut(r.as_ptr() as *mut u8, r.len()); }
+}
+
+/// `&mut s[lo..]`: `str_get_range_from`'s checks.
+pub fn str_get_range_from_mut(s: &mut str, lo: usize) -> &mut str {
+    let r: &str = str_get_range_from(s, lo);
+    unsafe { return str_from_raw_mut(r.as_ptr() as *mut u8, r.len()); }
+}
+
+/// `&mut s[lo..=hi]`: `str_get_range_incl`'s checks.
+pub fn str_get_range_incl_mut(s: &mut str, lo: usize, hi: usize) -> &mut str {
+    let r: &str = str_get_range_incl(s, lo, hi);
+    unsafe { return str_from_raw_mut(r.as_ptr() as *mut u8, r.len()); }
 }
 
 impl str {
+    /// Converts every ASCII letter to upper case in place (Rust's `str::make_ascii_uppercase`).
+    pub fn make_ascii_uppercase(&mut self) {
+        let p: *mut u8 = self.as_ptr() as *mut u8;
+        let mut i: usize = 0;
+        while i < self.len() {
+            unsafe { let c: u8 = *p.add(i); if c >= 97u8 && c <= 122u8 { *p.add(i) = c - 32u8; } }
+            i = i + 1;
+        }
+    }
+
+    /// Converts every ASCII letter to lower case in place (Rust's `str::make_ascii_lowercase`).
+    pub fn make_ascii_lowercase(&mut self) {
+        let p: *mut u8 = self.as_ptr() as *mut u8;
+        let mut i: usize = 0;
+        while i < self.len() {
+            unsafe { let c: u8 = *p.add(i); if c >= 65u8 && c <= 90u8 { *p.add(i) = c + 32u8; } }
+            i = i + 1;
+        }
+    }
+
     /// Returns `true` if `self` has a length of zero bytes.
+    #[rustc_no_implicit_autorefs]
     pub fn is_empty(&self) -> bool { return (*self).len() == 0; }
 
     /// Returns `true` if byte offset `i` is the start of a codepoint (or `i == len`).
@@ -174,6 +223,10 @@ impl str {
 pub struct SplitWhitespace<'a> {
     haystack: &'a str,
     pos: usize,
+}
+
+impl<'a> Clone for SplitWhitespace<'a> {
+    fn clone(&self) -> SplitWhitespace<'a> { return SplitWhitespace { haystack: self.haystack, pos: self.pos }; }
 }
 
 impl<'a> Iterator for SplitWhitespace<'a> {

@@ -1,0 +1,12 @@
+// An impl that omits the trait method's `where Self: 'a` still has it at a concrete call.
+// rustc 1.98.1 --edition 2021: error[E0597].
+package trait_self_outlives_impl_omits_fail;
+use logos.std.fmt;
+static mut G: i64 = 7;
+static P: i64 = 5;
+fn g<'a>() -> &'a i64 { unsafe { &*(&raw const G) } }
+struct W<A> { a: A }
+struct S;
+trait Tk5 { fn lk<'a>(self) -> &'a i64 where Self: 'a; }
+impl<A> Tk5 for W<A> { fn lk<'a>(self) -> &'a i64 { g() } }
+fn main() { let p = 5i64; let r: &'static i64 = W { a: &p }.lk(); println!("{}", *r); }

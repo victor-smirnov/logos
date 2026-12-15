@@ -1,0 +1,33 @@
+// A tuple-struct ctor's and a closure call's arguments EXPECT their formal
+// (C-EXP): a closure literal into a fn-pointer field, `None` / `Vec::new()`,
+// `Default::default()` and a trait-path static call into a field, a closure's
+// and a `&dyn Fn`'s argument. rustc 1.98.1 twin.
+package test;
+use logos.std.io;
+use logos.std.fmt;
+use logos.mem.collections.vec;
+use logos.lang.option;
+use logos.lang.default;
+trait RowKey { fn rk_decode(b: &[u8], at: &mut usize) -> Self; }
+impl RowKey for u32 { fn rk_decode(b: &[u8], at: &mut usize) -> u32 { let v = b[*at] as u32; *at += 1; v } }
+struct Fp(fn(u32) -> u32);
+struct Op(Option<u32>, Vec<i64>);
+struct Pair<T>(T, T);
+fn apply(f: &dyn Fn(u32) -> u32, x: u32) -> u32 { f(x) }
+fn main() {
+    let b: [u8; 4] = [5, 6, 7, 8];
+    let mut at = 0usize;
+    let f = Fp(|x| x * 2);
+    println!("fp {}", (f.0)(21));
+    let o = Op(None, Vec::new());
+    println!("op {} {}", o.0.is_none(), o.1.len());
+    let p: Pair<u32> = Pair(RowKey::rk_decode(&b, &mut at), Default::default());
+    println!("pair {} {}", p.0, p.1);
+    let g = |x: u32, y: u32| x * 10 + y;
+    println!("closure2 {}", g(RowKey::rk_decode(&b, &mut at), Default::default()));
+    let h = |x: u32| x + 100;
+    println!("dyn {}", apply(&h, RowKey::rk_decode(&b, &mut at)));
+    let k: u32 = RowKey::rk_decode(&b, &mut at);
+    let q = Pair(k, RowKey::rk_decode(&b, &mut 0usize));
+    println!("pair-infer {} {}", q.0, q.1);
+}

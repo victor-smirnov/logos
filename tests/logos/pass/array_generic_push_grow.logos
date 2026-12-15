@@ -1,7 +1,7 @@
 // Typed-array growth past capacity (successor of the legacy push_grow test):
 // the writ WArray<T> grows its element buffer in the never-move arena;
 // old elements survive the re-buffer (copy, not move).
-package array_generic_push_grow;
+package array_generic_push_grow; use logos.lang.ops;
 use logos.lang.writ.container;
 use logos.lang.writ.array;
 use logos.lang.rc;

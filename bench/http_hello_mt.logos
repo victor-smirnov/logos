@@ -16,6 +16,7 @@ use logos.lang.result;
 use logos.std.rt.fiber;
 use logos.lcm.fiber;
 use logos.mem.mem;
+use logos.lang.alloc;
 
 const PORT:      u16 = 18080 as u16;
 const N_WORKERS: i32 = 4 as i32;
@@ -44,7 +45,7 @@ fn conn_fiber(arg: i64) {
     let t: *mut ConnTask = arg as *mut ConnTask;
     let fd: i32 = unsafe { t.fd };
     let svc_raw: i64 = unsafe { t.svc };
-    dealloc(t as *mut u8);
+    unsafe { dealloc(t as *mut u8, Layout::new::<ConnTask>()); }
     let stream: TcpStream = tcp_stream_from_fd(fd);
     let svc: &mut FnService = unsafe { &mut *(svc_raw as *mut FnService) };
     let _: i64 = serve_connection::<FnService>(stream, svc);
@@ -65,7 +66,7 @@ fn worker_accept_fiber(arg: i64) {
         let stream: TcpStream = (&listener).async_accept();
         if !(&stream).is_valid() { break; }
         let task: *mut ConnTask =
-            alloc(sizeof::<ConnTask>()) as *mut ConnTask;
+            unsafe { alloc(Layout::new::<ConnTask>()) } as *mut ConnTask;
         unsafe {
             task.fd  = (&stream).raw_fd();
             task.pad = 0 as i32;

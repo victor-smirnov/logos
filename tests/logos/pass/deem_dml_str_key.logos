@@ -106,7 +106,7 @@ fn report(what: &str, r: Result<u64, DmlError>) -> i64 {
         Result::Ok(n) => { println!("{}: {} rows", what, n); return n as i64; }
         Result::Err(e) => {
             // Every refusal here is found before the first write (ADR 0042 §1).
-            let nm: &str = if e.resolution.code() != 0u32 { "not retry" } else { match &e.kind { DmlErrorKind::QueryFailed(_q) => "query", DmlErrorKind::KeyPresent => "key present", DmlErrorKind::KeyRepeated => "key repeated", DmlErrorKind::TooLarge => "too large", DmlErrorKind::Store(_s) => "store" } };
+            let nm: &str = if e.resolution.code() != 0u32 { "not retry" } else { match &e.kind { DmlErrorKind::QueryFailed(_q) => "query", DmlErrorKind::KeyPresent => "key present", DmlErrorKind::KeyRepeated => "key repeated", DmlErrorKind::TooLarge => "too large", DmlErrorKind::Store(_s) => "store", DmlErrorKind::NoParent => "no parent", DmlErrorKind::HasChildren => "has children" } };
             println!("{}: {}", what, nm);
             return -1i64;
         }

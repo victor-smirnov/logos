@@ -1,5 +1,6 @@
 // `pub(#v)` — visibility antiquote (v: Ident). The ident IS the visibility
-// syntax: "" → private, "pub" → plain pub, "module" → pub(module). One
+// syntax: "" → private, "pub" → plain pub, "crate" / "self" / "super" /
+// "in <path>" → the Rust restricted forms (ADR 0054 R1; `pub(module)` is gone). One
 // grammar alt (pub_vis) parameterizes visibility for every item kind, so an
 // emitter needs ONE blob instead of a pub/non-pub variant pair.
 // Failure modes without the VIS resolution in the subst walk:
@@ -20,16 +21,25 @@ use logos.lang.writ.wstatic;
 fn vis_gen_hook(target_offset: u32) -> () {
     let s_priv: &str = "";
     let s_pub: &str = "pub";
-    let s_mod: &str = "module";
+    let s_mod: &str = "crate";
+    let s_self: &str = "self";
+    let s_sup: &str = "super";
+    let s_in: &str = "in main";
     let vpriv: Ident = Ident::new(s_priv);
     let vpub: Ident = Ident::new(s_pub);
     let vmod: Ident = Ident::new(s_mod);
+    let vself: Ident = Ident::new(s_self);
+    let vsup: Ident = Ident::new(s_sup);
+    let vin: Ident = Ident::new(s_in);
     let sn: &str = "VisGen";
     let snid: Ident = Ident::new(sn);
     let blob: QuoteItemBlob = quote_item! {
         pub(#vpriv) fn vis_f_priv() -> i64 { return 1i64; }
         pub(#vpub) fn vis_f_pub() -> i64 { return 2i64; }
         pub(#vmod) fn vis_f_mod() -> i64 { return 4i64; }
+        pub(#vself) fn vis_f_self() -> i64 { return 32i64; }
+        pub(#vsup) fn vis_f_sup() -> i64 { return 64i64; }
+        pub(#vin) fn vis_f_in() -> i64 { return 128i64; }
         pub(#vpub) struct #snid {}
         impl #snid {
             pub(#vpriv) static fn probe() -> i64 { return 8i64; }
@@ -48,6 +58,6 @@ struct Marker {}
 fn main() -> i32 {
     let s: VisS = VisS {};
     let total: i64 = vis_f_priv() + vis_f_pub() + vis_f_mod() + VisGen::probe()
-                   + s.tag();
-    return total as i32 - 31i32;
+                   + s.tag() + vis_f_self() + vis_f_sup() + vis_f_in();
+    return total as i32 - 255i32;
 }

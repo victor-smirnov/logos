@@ -31,6 +31,10 @@ pub enum DmlErrorKind {
     /// The target's store refused a write (ADR 0042 Q2), e.g. a committed or
     /// rollback-only snapshot.
     Store(StoreError),
+    /// A tree insert names a parent that is no node (ADR 0048 R25).
+    NoParent,
+    /// A tree delete finds a node and not every child of it (ADR 0048 R25).
+    HasChildren,
 }
 
 /// A refused statement: what went wrong, and what the caller does about it
@@ -436,4 +440,213 @@ pub fn dml_upsert_packet<K: Ord + Clone, V: Clone, M: DmlMap<K, V>>(t: &mut M, r
 /// One packet of a streaming `insert into` a multimap.
 pub fn dml_bag_insert_packet<K: Ord + Clone, V: Clone, M: DmlBag<K, V>>(t: &mut M, rows: &[(K, V)], wrote: &mut bool) -> Result<u64, DmlError> {
     return dml_packet_done(dml_bag_insert(t, &dml_packet_rows(rows)), wrote);
+}
+
+// ── ADR 0048 R24: a POSITIONAL target (a vector, a sequence) ─────────────────
+//
+// Rows are values at positions 0..size, and a statement names them by
+// position: an insert appends its query's values in query order, a delete
+// removes the positions its query found, an update sets them. Every position
+// is the snapshot's before the statement: the query runs whole first, a delete
+// removes from the highest run down (a lower position does not move), and an
+// update does not shift. A streaming insert does not read its target (E3).
+
+/// A target whose rows are values at positions.
+pub trait DmlSeq<V> {
+    fn dml_size(self: &Self) -> u64;
+    /// Whether the target can hold the value; checked before the first write.
+    fn dml_fits(self: &Self, v: &V) -> bool;
+    /// Appends the values in order.
+    fn dml_append_run(self: &mut Self, vals: &Vec<V>) -> Result<(), StoreError>;
+    /// Removes the positions `from..to`.
+    fn dml_remove_range(self: &mut Self, from: u64, to: u64) -> Result<(), StoreError>;
+    /// Sets the value at `pos`.
+    fn dml_set(self: &mut Self, pos: u64, v: &V) -> Result<(), StoreError>;
+}
+
+/// `insert into s …` on a positional target: the rows, appended in query order.
+pub fn dml_seq_insert<V, M: DmlSeq<V>>(t: &mut M, rows: &Vec<V>) -> Result<u64, DmlError> {
+    let mut i: usize = 0;
+    while i < rows.len() {
+        if !t.dml_fits(&rows[i]) { return Result::Err(dml_refused(DmlErrorKind::TooLarge)); }
+        i = i + 1;
+    }
+    if rows.len() == 0 { return Result::Ok(0u64); }
+    match t.dml_append_run(rows) { Result::Ok(_) => {} Result::Err(e) => { return Result::Err(dml_store_error(e, false)); } }
+    return Result::Ok(rows.len() as u64);
+}
+
+/// One packet of a streaming `insert into` a positional target.
+pub fn dml_seq_insert_packet<V: Clone, M: DmlSeq<V>>(t: &mut M, rows: &[V], wrote: &mut bool) -> Result<u64, DmlError> {
+    let mut own: Vec<V> = Vec::<V>::new();
+    let mut i: usize = 0;
+    while i < rows.len() { own.push(rows[i].clone()); i = i + 1; }
+    return dml_packet_done(dml_seq_insert(t, &own), wrote);
+}
+
+// The positions in ascending order, as u64. A position the statement's own
+// scan produced is in 0..size; one outside is a lowering defect, not data.
+fn dml_seq_positions(ps: &Vec<i64>, size: u64) -> Vec<u64> {
+    let mut out: Vec<u64> = Vec::<u64>::new();
+    let mut i: usize = 0;
+    while i < ps.len() {
+        assert(ps[i] >= 0i64 && (ps[i] as u64) < size, "deem: a positional statement named a position outside its target (ICE)");
+        out.push(ps[i] as u64);
+        i = i + 1;
+    }
+    out.sort();
+    return out;
+}
+
+/// `delete from s e where P` on a positional target: the positions the query
+/// found, removed in maximal runs from the highest down. A position found twice
+/// is removed once.
+pub fn dml_seq_delete<V, M: DmlSeq<V>>(t: &mut M, pos: &Vec<i64>) -> Result<u64, DmlError> {
+    let ps: Vec<u64> = dml_seq_positions(pos, t.dml_size());
+    let mut n: u64 = 0u64;
+    let mut w: bool = false;
+    let mut j: usize = ps.len();
+    while j > 0 {
+        let hi: u64 = ps[j - 1];
+        let mut lo: u64 = hi;
+        j = j - 1;
+        while j > 0 && (ps[j - 1] == lo || ps[j - 1] + 1u64 == lo) { lo = ps[j - 1]; j = j - 1; }
+        match t.dml_remove_range(lo, hi + 1u64) { Result::Ok(_) => { w = true; } Result::Err(e) => { return Result::Err(dml_store_error(e, w)); } }
+        n = n + (hi + 1u64 - lo);
+    }
+    return Result::Ok(n);
+}
+
+/// `update s e set val = E where P` on a positional target: each row is
+/// (position, new value). A position appears once.
+pub fn dml_seq_update<V, M: DmlSeq<V>>(t: &mut M, rows: &Vec<(i64, V)>) -> Result<u64, DmlError> {
+    let mut pv: Vec<i64> = Vec::<i64>::new();
+    let mut i: usize = 0;
+    while i < rows.len() {
+        if !t.dml_fits(&rows[i].1) { return Result::Err(dml_refused(DmlErrorKind::TooLarge)); }
+        pv.push(rows[i].0);
+        i = i + 1;
+    }
+    let ps: Vec<u64> = dml_seq_positions(&pv, t.dml_size());
+    i = 1;
+    while i < ps.len() { if ps[i] == ps[i - 1] { return Result::Err(dml_refused(DmlErrorKind::KeyRepeated)); } i = i + 1; }
+    let mut w: bool = false;
+    i = 0;
+    while i < rows.len() {
+        match t.dml_set(rows[i].0 as u64, &rows[i].1) { Result::Ok(_) => { w = true; } Result::Err(e) => { return Result::Err(dml_store_error(e, w)); } }
+        i = i + 1;
+    }
+    return Result::Ok(rows.len() as u64);
+}
+
+// ── ADR 0048 R25: the tree as a DML target. A row is a node, named by its id
+// (its BFS rank) in the snapshot before the statement. An unlabelled tree is
+// `DmlTree<()>`.
+pub trait DmlTree<L> {
+    fn dml_nodes(self: &Self) -> u64;
+    fn dml_children(self: &Self, v: u64) -> Vec<u64>;
+    /// A new leaf labelled `l`, the last child of `v`.
+    fn dml_add_leaf(self: &mut Self, v: u64, l: &L) -> Result<(), StoreError>;
+    fn dml_remove_leaf(self: &mut Self, v: u64) -> Result<(), StoreError>;
+    fn dml_set_label(self: &mut Self, v: u64, l: &L) -> Result<(), StoreError>;
+}
+
+/// An unlabelled tree's insert rows, parents only, as `(parent, ())`.
+pub fn dml_tree_unit_rows(ps: &Vec<i64>) -> Vec<(i64, ())> {
+    let mut out: Vec<(i64, ())> = Vec::<(i64, ())>::new();
+    let mut i: usize = 0;
+    while i < ps.len() { out.push((ps[i], ())); i = i + 1; }
+    return out;
+}
+
+/// `insert into t <query>` on a tree: each row (parent, label) adds a leaf as
+/// the last child of its parent, the leaves of one parent in query order. The
+/// rows go by descending parent: a new child of p has an id above p, so it
+/// shifts no parent still to come.
+pub fn dml_tree_insert<L, M: DmlTree<L>>(t: &mut M, rows: &Vec<(i64, L)>) -> Result<u64, DmlError> {
+    let n: u64 = t.dml_nodes();
+    let mut ord: Vec<(u64, u64)> = Vec::<(u64, u64)>::new();
+    let mut i: usize = 0;
+    while i < rows.len() {
+        let p: i64 = rows[i].0;
+        if p < 0i64 || (p as u64) >= n { return Result::Err(dml_refused(DmlErrorKind::NoParent)); }
+        ord.push((n - 1u64 - (p as u64), i as u64));
+        i = i + 1;
+    }
+    ord.sort();
+    let mut w: bool = false;
+    i = 0;
+    while i < ord.len() {
+        let r: usize = ord[i].1 as usize;
+        match t.dml_add_leaf(rows[r].0 as u64, &rows[r].1) { Result::Ok(_) => { w = true; } Result::Err(e) => { return Result::Err(dml_store_error(e, w)); } }
+        i = i + 1;
+    }
+    return Result::Ok(rows.len() as u64);
+}
+
+// The ids a delete or an update found, ascending, each once. An id outside the
+// tree is an ICE: the statement's own scan produced it.
+fn dml_tree_ids(cs: &Vec<i64>, n: u64, repeat: &mut bool) -> Vec<u64> {
+    let mut ids: Vec<u64> = Vec::<u64>::new();
+    let mut i: usize = 0;
+    while i < cs.len() {
+        assert(cs[i] >= 0i64 && (cs[i] as u64) < n, "deem: a tree statement named a node outside its target (ICE)");
+        ids.push(cs[i] as u64);
+        i = i + 1;
+    }
+    ids.sort();
+    let mut out: Vec<u64> = Vec::<u64>::new();
+    i = 0;
+    while i < ids.len() {
+        if out.len() > 0 && out[out.len() - 1] == ids[i] { *repeat = true; } else { out.push(ids[i]); }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn dml_ids_has(ids: &Vec<u64>, v: u64) -> bool {
+    let mut lo: usize = 0;
+    let mut hi: usize = ids.len();
+    while lo < hi { let m: usize = (lo + hi) / 2; if ids[m] < v { lo = m + 1; } else { hi = m; } }
+    return lo < ids.len() && ids[lo] == v;
+}
+
+/// `delete from t e where P` on a tree: the nodes found, each with all its
+/// children found too, removed by descending id, so each goes as a leaf and
+/// shifts only ids already removed.
+pub fn dml_tree_delete<L, M: DmlTree<L>>(t: &mut M, cs: &Vec<i64>) -> Result<u64, DmlError> {
+    let mut rep: bool = false;
+    let ids: Vec<u64> = dml_tree_ids(cs, t.dml_nodes(), &mut rep);
+    let mut i: usize = 0;
+    while i < ids.len() {
+        let ch: Vec<u64> = t.dml_children(ids[i]);
+        let mut j: usize = 0;
+        while j < ch.len() { if !dml_ids_has(&ids, ch[j]) { return Result::Err(dml_refused(DmlErrorKind::HasChildren)); } j = j + 1; }
+        i = i + 1;
+    }
+    let mut w: bool = false;
+    i = ids.len();
+    while i > 0 {
+        i = i - 1;
+        match t.dml_remove_leaf(ids[i]) { Result::Ok(_) => { w = true; } Result::Err(e) => { return Result::Err(dml_store_error(e, w)); } }
+    }
+    return Result::Ok(ids.len() as u64);
+}
+
+/// `update t e set label = E where P` on a labelled tree: each row is
+/// (node, new label); a node appears once.
+pub fn dml_tree_update<L, M: DmlTree<L>>(t: &mut M, rows: &Vec<(i64, L)>) -> Result<u64, DmlError> {
+    let mut cs: Vec<i64> = Vec::<i64>::new();
+    let mut i: usize = 0;
+    while i < rows.len() { cs.push(rows[i].0); i = i + 1; }
+    let mut rep: bool = false;
+    let _ids: Vec<u64> = dml_tree_ids(&cs, t.dml_nodes(), &mut rep);
+    if rep { return Result::Err(dml_refused(DmlErrorKind::KeyRepeated)); }
+    let mut w: bool = false;
+    i = 0;
+    while i < rows.len() {
+        match t.dml_set_label(rows[i].0 as u64, &rows[i].1) { Result::Ok(_) => { w = true; } Result::Err(e) => { return Result::Err(dml_store_error(e, w)); } }
+        i = i + 1;
+    }
+    return Result::Ok(rows.len() as u64);
 }

@@ -1,0 +1,11 @@
+// a captured `Box<P<[&'a i64]>>` into `Box<dyn Fn()>` is refused (trait-object lifetime class of squeue box_dyn_field_of_lifetime_struct_refused /
+// closure_body_dyn_local_object_lifetime_refused). rustc: lifetime may not live long enough.
+package objlt_box_dst_type_arg_into_static_fail;
+use logos.mem.boxed;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+struct S<T: ?Sized> { a: i64, t: T }
+struct P<T: ?Sized> { r: i64, t: T }
+fn mkc<'a>(q: Box<P<[&'a i64]>>) -> Box<dyn Fn() -> i64> { return Box::new(move || -> i64 { return q.r; }); }
+fn main() -> i32 { let x: i64 = 1; let b: Box<P<[&i64]>> = Box::new(P { r: 1, t: [&x] }); let c = mkc(b); return c() as i32; }

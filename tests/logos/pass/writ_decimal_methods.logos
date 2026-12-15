@@ -1,6 +1,6 @@
 // WDecimal accessor surface (writ): scale/coeff/is_neg/tag + container
 // membership + is_decimal discrimination.
-package writ_decimal_methods;
+package writ_decimal_methods; use logos.lang.ops;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
 use logos.lang.writ.decimal;

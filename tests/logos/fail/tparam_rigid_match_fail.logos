@@ -1,0 +1,6 @@
+// A type parameter is RIGID inside its own body at every depth of type arguments:
+// match arms `Option<T>` and `Option<i64>`. rustc 1.98.1: error[E0308]. Base admitted it and ran with garbage.
+package tparam_rigid_match_fail;
+use logos.lang.iter;
+fn g<T>(c: bool, a: Option<T>, b: Option<i64>) -> Option<T> { let r = match c { true => a, false => b }; return r; }
+fn main() -> i32 { return 0; }

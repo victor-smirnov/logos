@@ -110,7 +110,7 @@ fn main() -> i32 {
 ### B-pt-06: Float literal in pattern syntax error
 
 **Severity**: P2 design
-**Status**: parses-in-Sprint4.2 (FLOAT alt in pat_single_base; sema rejects with "IEEE equality semantics undecided"). Test: tests/logos/fail/float_pattern.
+**Status**: accepted as rustc (squeue float_range_pattern_refused: float literal / range patterns, ordered compares). Test: tests/logos/pass/float_pattern, pass/float_pattern_admit.
 **Repro**: `B16/` —
 ```logos
 fn main() -> i32 {

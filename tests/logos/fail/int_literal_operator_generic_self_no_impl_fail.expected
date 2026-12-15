@@ -1,0 +1,1 @@
+the trait bound `G<i32>: Add<i32>` is not satisfied (E0277)

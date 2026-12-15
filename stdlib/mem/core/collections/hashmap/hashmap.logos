@@ -10,6 +10,7 @@
 package logos.mem.collections.hashmap;
 
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.lang.hash;
 use logos.lang.cmp;
 use logos.lang.option;
@@ -17,6 +18,9 @@ use logos.lang.iter;
 use logos.lang.ops;
 use logos.lang.marker;
 use logos.lang.default;
+use logos.lang.clone;
+use logos.lang.result;
+use logos.mem.fmt;
 use logos.mem.collections.vec;   // Vec — the relational projection's rows
 use logos.std.wql.source;        // trait MapSource — the query plane's source vocabulary (#342)
 
@@ -50,13 +54,13 @@ pub fn hashmap_with_capacity<K: Hash + Eq, V>(cap_hint: usize) -> HashMap<K, V> 
     // Round up to next power of two, min 8.
     let mut cap: usize = 8;
     while cap < cap_hint { cap = cap * 2; }
-    let states_raw: *mut u8 = alloc(cap);
+    let states_raw: *mut u8 = unsafe { alloc(Layout::from_size_align_unchecked(cap, 1)) };
     unsafe {
         let mut i: usize = 0;
         while i < cap { states_raw[i] = SLOT_EMPTY; i = i + 1; }
     }
     let entries_bytes: usize = cap * sizeof::<Slot<K, V>>();
-    let entries_raw: *mut u8 = alloc(entries_bytes);
+    let entries_raw: *mut u8 = unsafe { alloc(Layout::from_size_align_unchecked(cap * sizeof::<Slot<K, V>>(), align_of::<Slot<K, V>>())) };
     return HashMap {
         states:  states_raw,
         entries: entries_raw as *mut Slot<K, V>,
@@ -217,12 +221,12 @@ impl<K: Hash + Eq, V> HashMap<K, V> {
         let old_entries: *mut Slot<K, V> = self.entries;
         let old_cap:     usize = self.cap;
 
-        let new_states: *mut u8 = alloc(new_cap);
+        let new_states: *mut u8 = alloc(Layout::from_size_align_unchecked(new_cap, 1));
         let mut i: usize = 0;
         while i < new_cap { new_states[i] = SLOT_EMPTY; i = i + 1; }
         let new_entries_bytes: usize = new_cap * sizeof::<Slot<K, V>>();
         let new_entries: *mut Slot<K, V> =
-            alloc(new_entries_bytes) as *mut Slot<K, V>;
+            alloc(Layout::from_size_align_unchecked(new_cap * sizeof::<Slot<K, V>>(), align_of::<Slot<K, V>>())) as *mut Slot<K, V>;
 
         self.states  = new_states;
         self.entries = new_entries;
@@ -239,8 +243,8 @@ impl<K: Hash + Eq, V> HashMap<K, V> {
             j = j + 1;
         }
 
-        dealloc(old_states);
-        dealloc(old_entries as *mut u8);
+        dealloc(old_states, Layout::from_size_align_unchecked(old_cap, 1));
+        dealloc(old_entries as *mut u8, Layout::from_size_align_unchecked(old_cap * sizeof::<Slot<K, V>>(), align_of::<Slot<K, V>>()));
     }
 }
 
@@ -394,8 +398,8 @@ impl<K, V> Drop for HashMap<K, V> {
                     }
                     i = i + 1;
                 }
-                dealloc(self.states);
-                dealloc(self.entries as *mut u8);
+                dealloc(self.states, Layout::from_size_align_unchecked(self.cap, 1));
+                dealloc(self.entries as *mut u8, Layout::from_size_align_unchecked(self.cap * sizeof::<Slot<K, V>>(), align_of::<Slot<K, V>>()));
             }
         }
     }
@@ -613,8 +617,8 @@ impl<K, V> Drop for HashMapIntoIter<K, V> {
                     }
                     i = i + 1;
                 }
-                dealloc(self.states);
-                dealloc(self.entries as *mut u8);
+                dealloc(self.states, Layout::from_size_align_unchecked(self.cap, 1));
+                dealloc(self.entries as *mut u8, Layout::from_size_align_unchecked(self.cap * sizeof::<Slot<K, V>>(), align_of::<Slot<K, V>>()));
                 self.states = 0 as *mut u8;
             }
         }
@@ -720,4 +724,161 @@ impl<K: Hash + Eq + Copy, V: Copy> MapSource<K, V> for HashMap<K, V> {
     op entry.key eq = hashmap_at  exact;
     size entry = hashmap_len;
     unique entry = key;   // a map holds one value per key (#322, ADR 0026 F8)
+}
+
+// ── Rust's trait surface: Send / Sync, Clone, Debug ─────────────────────────
+// The table and its owning iterator follow K and V; the borrowing iterators are shared borrows (K, V: Sync);
+// `IterMut` / `ValuesMut` / `Entry` are Send at K, V: Send, as std's (hashbrown's) are.
+unsafe impl<K: Send, V: Send> Send for HashMap<K, V> {}
+unsafe impl<K: Sync, V: Sync> Sync for HashMap<K, V> {}
+unsafe impl<K: Send, V: Send> Send for HashMapIntoIter<K, V> {}
+unsafe impl<K: Sync, V: Sync> Sync for HashMapIntoIter<K, V> {}
+unsafe impl<'a, K: Sync, V: Sync> Send for HashMapIter<'a, K, V> {}
+unsafe impl<'a, K: Sync, V: Sync> Sync for HashMapIter<'a, K, V> {}
+unsafe impl<'a, K: Sync, V: Sync> Send for HashMapKeys<'a, K, V> {}
+unsafe impl<'a, K: Sync, V: Sync> Sync for HashMapKeys<'a, K, V> {}
+unsafe impl<'a, K: Sync, V: Sync> Send for HashMapValues<'a, K, V> {}
+unsafe impl<'a, K: Sync, V: Sync> Sync for HashMapValues<'a, K, V> {}
+unsafe impl<'a, K: Send, V: Send> Send for HashMapIterMut<'a, K, V> {}
+unsafe impl<'a, K: Sync, V: Sync> Sync for HashMapIterMut<'a, K, V> {}
+unsafe impl<'a, K: Send, V: Send> Send for HashMapValuesMut<'a, K, V> {}
+unsafe impl<'a, K: Sync, V: Sync> Sync for HashMapValuesMut<'a, K, V> {}
+unsafe impl<'a, K: Send, V: Send> Send for Entry<'a, K, V> {}
+unsafe impl<'a, K: Sync, V: Sync> Sync for Entry<'a, K, V> {}
+
+// The first occupied slot at or after `i`, or `cap`.
+fn next_occupied(states: *const u8, cap: usize, i: usize) -> usize {
+    let mut j: usize = i;
+    unsafe { while j < cap && states[j] != SLOT_OCCUPIED { j = j + 1; } }
+    return j;
+}
+
+// The slot `i` of `entries`, borrowed for as long as the caller says.
+fn slot_at<'a, K, V>(entries: *const Slot<K, V>, i: usize) -> &'a Slot<K, V> {
+    unsafe { return &*(&entries[i] as *const Slot<K, V>); }
+}
+
+// The same table layout, each occupied slot cloned: no rehash, so no `Hash` bound (Rust's has none).
+impl<K: Clone, V: Clone> Clone for HashMap<K, V> {
+    fn clone(&self) -> HashMap<K, V> {
+        unsafe {
+            let states: *mut u8 = alloc(Layout::from_size_align_unchecked(self.cap, 1));
+            let entries: *mut Slot<K, V> = alloc(Layout::from_size_align_unchecked(self.cap * sizeof::<Slot<K, V>>(),
+                                                                                   align_of::<Slot<K, V>>())) as *mut Slot<K, V>;
+            let mut i: usize = 0;
+            while i < self.cap {
+                states[i] = self.states[i];
+                if self.states[i] == SLOT_OCCUPIED {
+                    let e: &Slot<K, V> = slot_at(self.entries as *const Slot<K, V>, i);
+                    logos.lang.ptr::write(&mut entries[i] as *mut Slot<K, V>, Slot { key: e.key.clone(), val: e.val.clone() });
+                }
+                i = i + 1;
+            }
+            return HashMap { states: states, entries: entries, len: self.len, cap: self.cap, tombs: self.tombs };
+        }
+    }
+}
+
+impl<'a, K, V> Clone for HashMapIter<'a, K, V> {
+    fn clone(&self) -> HashMapIter<'a, K, V> {
+        return HashMapIter { states: self.states, entries: self.entries, cap: self.cap, idx: self.idx, _t: PhantomData {} };
+    }
+}
+impl<'a, K, V> Clone for HashMapKeys<'a, K, V> {
+    fn clone(&self) -> HashMapKeys<'a, K, V> {
+        return HashMapKeys { states: self.states, entries: self.entries, cap: self.cap, idx: self.idx, _t: PhantomData {} };
+    }
+}
+impl<'a, K, V> Clone for HashMapValues<'a, K, V> {
+    fn clone(&self) -> HashMapValues<'a, K, V> {
+        return HashMapValues { states: self.states, entries: self.entries, cap: self.cap, idx: self.idx, _t: PhantomData {} };
+    }
+}
+
+// Rust: the map is `{1: 2}`; an iterator lists what it has not yet yielded: `[(1, 2)]`, keys `[1]`, values `[2]`.
+impl<K: Debug, V: Debug> Debug for HashMap<K, V> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        let mut m: DebugMap = f.debug_map();
+        let mut i: usize = next_occupied(self.states as *const u8, self.cap, 0);
+        while i < self.cap {
+            let e: &Slot<K, V> = slot_at(self.entries as *const Slot<K, V>, i);
+            let _ = m.entry(&e.key, &e.val);
+            i = next_occupied(self.states as *const u8, self.cap, i + 1);
+        }
+        return m.finish();
+    }
+}
+
+// The pairs of the occupied slots from `i` on, as a list.
+fn debug_pairs<K: Debug, V: Debug>(f: &mut Formatter, states: *const u8, entries: *const Slot<K, V>, cap: usize, from: usize)
+        -> Result<(), Error> {
+    let mut l: DebugList = f.debug_list();
+    let mut i: usize = next_occupied(states, cap, from);
+    while i < cap {
+        let e: &Slot<K, V> = slot_at(entries, i);
+        let _ = l.entry(&(&e.key, &e.val));
+        i = next_occupied(states, cap, i + 1);
+    }
+    return l.finish();
+}
+
+// The keys of the occupied slots from `i` on, as a list.
+fn debug_keys<K: Debug, V>(f: &mut Formatter, states: *const u8, entries: *const Slot<K, V>, cap: usize, from: usize)
+        -> Result<(), Error> {
+    let mut l: DebugList = f.debug_list();
+    let mut i: usize = next_occupied(states, cap, from);
+    while i < cap { let _ = l.entry(&slot_at(entries, i).key); i = next_occupied(states, cap, i + 1); }
+    return l.finish();
+}
+
+// The values of the occupied slots from `i` on, as a list.
+fn debug_values<K, V: Debug>(f: &mut Formatter, states: *const u8, entries: *const Slot<K, V>, cap: usize, from: usize)
+        -> Result<(), Error> {
+    let mut l: DebugList = f.debug_list();
+    let mut i: usize = next_occupied(states, cap, from);
+    while i < cap { let _ = l.entry(&slot_at(entries, i).val); i = next_occupied(states, cap, i + 1); }
+    return l.finish();
+}
+
+impl<'a, K: Debug, V: Debug> Debug for HashMapIter<'a, K, V> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return debug_pairs(f, self.states, self.entries, self.cap, self.idx); }
+}
+impl<'a, K: Debug, V: Debug> Debug for HashMapIterMut<'a, K, V> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        return debug_pairs(f, self.states, self.entries as *const Slot<K, V>, self.cap, self.idx);
+    }
+}
+impl<K: Debug, V: Debug> Debug for HashMapIntoIter<K, V> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        return debug_pairs(f, self.states as *const u8, self.entries as *const Slot<K, V>, self.cap, self.idx);
+    }
+}
+impl<'a, K: Debug, V> Debug for HashMapKeys<'a, K, V> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return debug_keys(f, self.states, self.entries, self.cap, self.idx); }
+}
+impl<'a, K, V: Debug> Debug for HashMapValues<'a, K, V> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return debug_values(f, self.states, self.entries, self.cap, self.idx); }
+}
+impl<'a, K, V: Debug> Debug for HashMapValuesMut<'a, K, V> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        return debug_values(f, self.states, self.entries as *const Slot<K, V>, self.cap, self.idx);
+    }
+}
+
+// HashSet's Debug (`{1}`, and its IntoIter's `[1]`), with no `Hash` bound, as Rust's.
+impl<K: Debug, V> HashMap<K, V> {
+    pub(crate) fn fmt_key_set(&self, f: &mut Formatter) -> Result<(), Error> {
+        let mut l: DebugSet = f.debug_set();
+        let mut i: usize = next_occupied(self.states as *const u8, self.cap, 0);
+        while i < self.cap {
+            let _ = l.entry(&slot_at(self.entries as *const Slot<K, V>, i).key);
+            i = next_occupied(self.states as *const u8, self.cap, i + 1);
+        }
+        return l.finish();
+    }
+}
+impl<K: Debug, V> HashMapIntoIter<K, V> {
+    pub(crate) fn fmt_keys(&self, f: &mut Formatter) -> Result<(), Error> {
+        return debug_keys(f, self.states as *const u8, self.entries as *const Slot<K, V>, self.cap, self.idx);
+    }
 }

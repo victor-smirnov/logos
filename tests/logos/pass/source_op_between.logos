@@ -1,0 +1,67 @@
+// ADR 0048 R21 (OQ59): `between`, both ends inclusive, on a plain column (`ts`), a component
+// (`key.0`) and a pair (`(key.0, key.1)`, `(key.0, ts)`; the first column `==`); exact and not.
+// The fn takes the two ends after the handle, `fn(c, lo, hi)`, on a pair `fn(c, a, b1, b2)`;
+// collect checks that shape, so compiling is that check. Carried as `ts` / `key.0` /
+// `key.0+key.1` / `key.0+ts` with cmp `between` (asserted by tests/logos/source_agg_gate.sh,
+// section R); the run is the queries' oracle (each fn answers exactly its range, or a superset
+// where not exact, so any plan gives the brute-force rows), and `lo > hi` is an empty answer.
+package test;
+use logos.std.wql.wql;
+use logos.mem.collections.vec;
+use logos.lang.result;
+
+pub struct Steps { pub n: i64 }
+pub trait StepSource { rel entry(key: (i64, i64), ts: i64); }
+pub fn steps_rows(s: &Steps) -> Vec<((i64, i64), i64)> {
+    let mut out: Vec<((i64, i64), i64)> = Vec::<((i64, i64), i64)>::new();
+    let mut i: i64 = 0i64;
+    while i < s.n { out.push(((i % 3i64, i % 2i64), i)); i = i + 1i64; }
+    return out;
+}
+// The rows whose `which` (0 ts, 1 key.0, 2 key.1, 3 ts) lies in [lo, hi], and, when `pin`,
+// whose key.0 == a. `wide` widens the range by one at each end (a superset, not exact).
+fn steps_pick(s: &Steps, pin: bool, a: i64, which: i64, lo: i64, hi: i64, wide: bool) -> Vec<((i64, i64), i64)> {
+    let mut out: Vec<((i64, i64), i64)> = Vec::<((i64, i64), i64)>::new();
+    let l: i64 = if wide { lo - 1i64 } else { lo };
+    let h: i64 = if wide { hi + 1i64 } else { hi };
+    let mut i: i64 = 0i64;
+    while i < s.n {
+        let v: i64 = if which == 1i64 { i % 3i64 } else if which == 2i64 { i % 2i64 } else { i };
+        if (!pin || i % 3i64 == a) && l <= v && v <= h { out.push(((i % 3i64, i % 2i64), i)); }
+        i = i + 1i64;
+    }
+    return out;
+}
+pub fn steps_ts_between(s: &Steps, lo: i64, hi: i64) -> Vec<((i64, i64), i64)> { return steps_pick(s, false, 0i64, 0i64, lo, hi, false); }
+pub fn steps_k0_between(s: &Steps, lo: i64, hi: i64) -> Vec<((i64, i64), i64)> { return steps_pick(s, false, 0i64, 1i64, lo, hi, true); }
+pub fn steps_k01_between(s: &Steps, a: i64, b1: i64, b2: i64) -> Vec<((i64, i64), i64)> { return steps_pick(s, true, a, 2i64, b1, b2, false); }
+pub fn steps_k0ts_between(s: &Steps, a: i64, t1: i64, t2: i64) -> Vec<((i64, i64), i64)> { return steps_pick(s, true, a, 3i64, t1, t2, true); }
+impl StepSource for Steps {
+    rel entry = steps_rows;
+    op entry.ts between = steps_ts_between exact;
+    op entry.key.0 between = steps_k0_between;
+    op entry.(key.0, key.1) between = steps_k01_between exact;
+    op entry.(key.0, ts) between = steps_k0ts_between;
+}
+
+pub deem ts_in(c: &Steps) { from c r where r.ts >= 2 && r.ts <= 5 select r.ts }
+pub deem k0_in(c: &Steps) { from c r where r.key.0 >= 1 && r.key.0 <= 1 select r.ts }
+pub deem k01_in(c: &Steps) { from c r where r.key.0 == 2 && r.key.1 >= 0 && r.key.1 <= 0 select r.ts }
+pub deem k0ts_in(c: &Steps) { from c r where r.key.0 == 0 && r.ts >= 1 && r.ts <= 6 select r.ts }
+
+fn main() -> i32 {
+    let s: Steps = Steps { n: 9i64 };
+    let a: Vec<i64> = match ts_in(&s) { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
+    if a.len() != 4 || a.get(0) != 2i64 || a.get(3) != 5i64 { return 2i32; }
+    let b: Vec<i64> = match k0_in(&s) { Result::Ok(v) => { v } Result::Err(_e) => { return 3i32; } };
+    if b.len() != 3 || b.get(0) != 1i64 || b.get(1) != 4i64 || b.get(2) != 7i64 { return 4i32; }
+    let c: Vec<i64> = match k01_in(&s) { Result::Ok(v) => { v } Result::Err(_e) => { return 5i32; } };
+    if c.len() != 2 || c.get(0) != 2i64 || c.get(1) != 8i64 { return 6i32; }
+    let d: Vec<i64> = match k0ts_in(&s) { Result::Ok(v) => { v } Result::Err(_e) => { return 7i32; } };
+    if d.len() != 2 || d.get(0) != 3i64 || d.get(1) != 6i64 { return 8i32; }
+    // The fns themselves: exact ranges, `lo == hi`, `lo > hi` empty, the superset widening.
+    if steps_ts_between(&s, 3i64, 3i64).len() != 1 || steps_ts_between(&s, 5i64, 2i64).len() != 0 { return 9i32; }
+    if steps_k01_between(&s, 1i64, 1i64, 1i64).len() != 2 || steps_k01_between(&s, 1i64, 1i64, 0i64).len() != 0 { return 10i32; }
+    if steps_k0_between(&s, 1i64, 1i64).len() != 9 { return 11i32; }
+    return 0i32;
+}

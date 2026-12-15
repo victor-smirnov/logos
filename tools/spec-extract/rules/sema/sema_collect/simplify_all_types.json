@@ -29,7 +29,7 @@
       "id": "module.visibility.same-package",
       "domain": "module",
       "title": "Same-package access is always permitted",
-      "statement": "Visibility checks are skipped when scope context is absent (empty defining or current package); access to any item whose defining package equals the current package is always allowed regardless of `pub`.",
+      "statement": "Visibility checks are skipped when scope context is absent (empty defining or current package); an item is always visible in its own package (and, D1, in that package's descendants of the same module), regardless of `pub`.",
       "evidence": [
         "src/compiler/sema_collect.cpp#L746-L750"
       ]
@@ -37,8 +37,8 @@
     {
       "id": "module.visibility.private-cross-package",
       "domain": "module",
-      "title": "Non-pub items are private across packages",
-      "statement": "An item not marked `pub` (and not `pub(module)`) is inaccessible from a different package; cross-package reference is an error.",
+      "title": "Non-pub items are private to their package and its descendants",
+      "statement": "An item not marked `pub` is visible in its own package and every descendant package of the same module (`a.b.d` reads a private item of `a.b`; `ab` is not a child of `a`); a reference from any other package is an error \"'f' is private to package 'a.b'\".",
       "evidence": [
         "src/compiler/sema_collect.cpp#L760-L761"
       ],
@@ -228,8 +228,8 @@
     {
       "id": "module.visibility.pub-module-linkage",
       "domain": "module",
-      "title": "pub(module) has module-linkage across packages",
-      "statement": "A `pub(module)` item has module-linkage: across package boundaries it is visible iff the defining module id equals the consuming (current) module id, otherwise it is module-private and access is an error. The module-linkage check runs before the plain `pub` test (a `pub(module)` item also sets is_pub), and the package's owning module id is consulted on each cross-package resolution.",
+      "title": "pub(crate) is visible within the item's module",
+      "statement": "A `pub(crate)` item is Restricted to its module's root: visible from every package of the module that declares it, refused from another module (\"'f' is private to its module (declared in package 'p')\"). Packages of different modules are never related, whatever their dotted names (ADR 0054 D1).",
       "evidence": [
         "src/compiler/sema_collect.cpp#L751-L759",
         "src/compiler/sema_impl.hpp#L3119-L3129"

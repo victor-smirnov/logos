@@ -1,0 +1,10 @@
+// ADR 0058 R1 Q2: a `let x: It = v` in the defining item defines It, and `x` is of the opaque type: no inherent method.
+// rustc 1.98.1 --edition 2021, RUSTC_BOOTSTRAP=1, `#![feature(type_alias_impl_trait)]`: E0599.
+package tait_let_binding_opaque_refused;
+use logos.std.fmt;
+struct R { w: i32 }
+impl R { fn get(&self) -> i32 { self.w } }
+type It = impl Sized;
+#[define_opaque(It)]
+fn mk() -> It { let x: It = R { w: 1 }; x.get(); x }
+fn main() { let _ = mk(); }

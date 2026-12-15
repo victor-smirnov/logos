@@ -1,0 +1,17 @@
+// ADR 0059 R0 battery (R1a): the size of a type parameter is a compile error, never 0 (D1a).
+package mp_bridge_param_size_fail;
+
+use logos.std.compiler.metaprog;
+
+#[metaprog_handler("mpb")]
+fn mpb_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder == (0 as *mut u8) { return; }
+    let _n: u64 = target_type().arg(0u64).size();
+    return;
+}
+
+#[mpb]
+pub struct Anchor<K> { pub k: K }
+
+fn main() -> i32 { return 0i32; }

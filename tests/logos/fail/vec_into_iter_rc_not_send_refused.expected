@@ -1,0 +1,1 @@
+type 'VecIntoIter<Rc<i64>>' does not satisfy auto trait 'Send'

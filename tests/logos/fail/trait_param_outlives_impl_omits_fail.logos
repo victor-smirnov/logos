@@ -1,0 +1,12 @@
+// An impl that omits the trait method's `where U: 'a` on a trait parameter still has it at a concrete call.
+// rustc 1.98.1 --edition 2021: error[E0597].
+package trait_param_outlives_impl_omits_fail;
+use logos.std.fmt;
+static mut G: i64 = 7;
+static P: i64 = 5;
+fn g<'a>() -> &'a i64 { unsafe { &*(&raw const G) } }
+struct W<A> { a: A }
+struct S;
+trait Tk8<U> { fn lk<'a>(self, u: U) -> &'a i64 where U: 'a; }
+impl<U> Tk8<U> for S { fn lk<'a>(self, u: U) -> &'a i64 { g() } }
+fn main() { let p = 5i64; let r: &'static i64 = S.lk(&p); println!("{}", *r); }

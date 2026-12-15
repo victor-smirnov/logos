@@ -2,6 +2,7 @@
 package test;
 
 use logos.lcm.canon.container_item;
+use logos.mem.bt.keycodec;        // the codec types the `codec` clause names (ADR 0059 R3a)
 
 container Offsets { kind ordered_map; entry { key: u64, val: str } value unbounded; codec OrdRow; measure sum(key); }
 

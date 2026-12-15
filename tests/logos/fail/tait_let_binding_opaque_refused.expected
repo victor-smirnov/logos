@@ -1,0 +1,1 @@
+no method named `get` found for opaque type `impl Sized@tait_let_binding_opaque_refused::It`

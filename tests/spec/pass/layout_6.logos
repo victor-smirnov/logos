@@ -5,7 +5,7 @@ use logos.mem.boxed;
 
 extern fn malloc(n: i64) -> *mut u8;
 
-// --- #[zone_mut]: a &mut T to this type is a fat {data, zone=*mut Allocator}. ---
+// --- #[zone_mut]: a &mut T to this type is a fat {data, zone=*mut WritZone}. ---
 #[zone_mut] struct Cell { v: i64 }
 impl Cell {
     fn zone_i(self: &mut Cell) -> i64 { return zone_of(self) as i64; }  // zone cascades
@@ -39,7 +39,7 @@ fn main() -> i64 { unsafe {
     // through that niche correctly (None = null pointer, Some = live pointer).
     if sizeof::<Option<Box<i32>>>() != 8 { return 5; }
     if sizeof::<Box<i32>>() != sizeof::<Option<Box<i32>>>() { return 6; }
-    let some: Option<Box<i32>> = Option::Some(box_new::<i32>(7));
+    let some: Option<Box<i32>> = Option::Some(Box::<i32>::new(7));
     let none: Option<Box<i32>> = Option::None;
     if unwrap_or(some, -1) != 7 { return 7; }
     if unwrap_or(none, -1) != -1 { return 8; }

@@ -23,7 +23,7 @@ package logos.std.wql.ir;
 
 use logos.lang.marker;
 use logos.lang.writ.container;
-use logos.lang.writ.allocator;   // Allocator (WritField::to_wany param)
+use logos.lang.writ.allocator;   // WritZone (WritField::to_wany param)
 use logos.lang.writ.anyval;
 use logos.lang.writ.wmap;
 use logos.lang.writ.array;   // WArray — a schema's list field
@@ -65,7 +65,7 @@ impl<S> WRef<S> {
 // `WRef<S>` is a schema field: the at-rest value IS the WAny handle (identity).
 impl<S> WritField for WRef<S> {
     fn from_wany(v: WAny) -> Self { return WRef::<S> { h: v, _t: PhantomData {} }; }
-    fn to_wany(self: Self, z: *mut Allocator) -> WAny { return self.h; }
+    fn to_wany(self: Self, z: *mut WritZone) -> WAny { return self.h; }
 }
 
 // `n` empty names. A plain loop rather than `vec![""; n]`: instantiated for

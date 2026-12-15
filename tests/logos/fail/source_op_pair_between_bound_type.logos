@@ -1,0 +1,14 @@
+// ADR 0048 R21 (OQ59): the two ends of a pair `between` are one type; `b1: i64, b2: i32` is refused.
+package test;
+use logos.mem.collections.vec;
+
+pub struct Steps { pub n: i64 }
+pub trait StepSource { rel entry(key: (i64, i64), ts: i64); }
+pub fn steps_rows(s: &Steps) -> Vec<((i64, i64), i64)> { return Vec::<((i64, i64), i64)>::new(); }
+pub fn steps_at(s: &Steps, a: i64, b1: i64, b2: i32) -> Vec<((i64, i64), i64)> { return Vec::<((i64, i64), i64)>::new(); }
+impl StepSource for Steps {
+    rel entry = steps_rows;
+    op entry.(key.0, ts) between = steps_at;
+}
+
+fn main() -> i32 { return 0i32; }

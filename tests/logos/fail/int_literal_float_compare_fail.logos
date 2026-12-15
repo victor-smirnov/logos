@@ -1,0 +1,8 @@
+// Neighbour of closed squeue row int_literal_float_expectation_admitted: an `{integer}` at a float
+// expectation (a comparison operand). rustc 1.98.1 --edition 2021: error[E0308] mismatched types.
+package int_literal_float_compare_fail;
+fn main() -> i32 {
+    let x: f32 = 2.0;
+    if x < 3 { return 1; }
+    return 0;
+}

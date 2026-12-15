@@ -6,6 +6,7 @@
 package logos.lcm.fiber;
 
 use logos.lang.mem;
+use logos.lang.alloc;
 
 // ── Native symbols from fiber_ctx.S ────────────────────────────────────────
 
@@ -186,13 +187,13 @@ fn stack_pool_push(s: *mut Scheduler, base: *mut u8) -> bool {
 // Retire a fiber: free FLS, push stack to pool (or munmap), free fiber struct.
 fn retire_fiber(s: *mut Scheduler, dead: *mut Fiber) {
     unsafe {
-        dealloc(dead.fls as *mut u8);
+        dealloc(dead.fls as *mut u8, Layout::from_size_align_unchecked(FLS_SLOTS as usize * 8, 8));
         let size: i64 = dead.stack_size;
         let base: *mut u8 = dead.stack_base;
         if !stack_pool_push(s, base) {
             logos_fiber_stack_free(base, size);
         }
-        dealloc(dead as *mut u8);
+        dealloc(dead as *mut u8, Layout::new::<Fiber>());
     }
 }
 
@@ -201,7 +202,7 @@ fn retire_fiber(s: *mut Scheduler, dead: *mut Fiber) {
 /// Allocates and initialises a new scheduler.
 /// The caller owns it and must call `sched_free()` when done.
 pub fn sched_new() -> *mut Scheduler {
-    let raw: *mut u8 = alloc(sizeof::<Scheduler>());
+    let raw: *mut u8 = unsafe { alloc(Layout::new::<Scheduler>()) };
     let s: *mut Scheduler = raw as *mut Scheduler;
     unsafe {
         s.ready_head = 0 as *mut Fiber;
@@ -243,13 +244,13 @@ pub fn sched_set_stack_pool_cap(s: *mut Scheduler, cap: i64) {
                 logos_fiber_stack_free((*slot) as *mut u8, STACK_SIZE + GUARD_SIZE);
                 i = i + 1 as i64;
             }
-            dealloc(s.stack_pool_buf as *mut u8);
+            dealloc(s.stack_pool_buf as *mut u8, Layout::from_size_align_unchecked(s.stack_pool_cap as usize * 8, 8));
             s.stack_pool_buf = 0 as *mut i64;
         }
         s.stack_pool_len = 0 as i64;
         s.stack_pool_cap = cap;
         if cap > 0 as i64 {
-            let pool_buf: *mut u8 = alloc(cap as usize * 8);
+            let pool_buf: *mut u8 = alloc(Layout::from_size_align_unchecked(cap as usize * 8, 8));
             s.stack_pool_buf = pool_buf as *mut i64;
         }
     }
@@ -267,9 +268,9 @@ pub fn sched_free(s: *mut Scheduler) {
                 logos_fiber_stack_free((*slot) as *mut u8, STACK_SIZE + GUARD_SIZE);
                 i = i + 1 as i64;
             }
-            dealloc(s.stack_pool_buf as *mut u8);
+            dealloc(s.stack_pool_buf as *mut u8, Layout::from_size_align_unchecked(s.stack_pool_cap as usize * 8, 8));
         }
-        dealloc(s as *mut u8);
+        dealloc(s as *mut u8, Layout::new::<Scheduler>());
     }
 }
 
@@ -279,7 +280,7 @@ pub fn spawn(f: fn(i64) -> (), arg: i64) {
     let s: *mut Scheduler = unsafe { logos_sched_get() } as *mut Scheduler;
 
     // Allocate fiber struct.
-    let fiber: *mut Fiber = alloc(sizeof::<Fiber>()) as *mut Fiber;
+    let fiber: *mut Fiber = unsafe { alloc(Layout::new::<Fiber>()) } as *mut Fiber;
 
     // Allocate stack: try the pool first (already provisioned, guard armed by
     // the std backend); fall back to a fresh stack from the provisioning hook.
@@ -314,7 +315,7 @@ pub fn spawn(f: fn(i64) -> (), arg: i64) {
         fiber.stack_size = total;
 
         // Allocate and zero FLS slot array (64 bytes).
-        let fls_buf: *mut u8 = alloc(FLS_SLOTS as usize * 8);
+        let fls_buf: *mut u8 = alloc(Layout::from_size_align_unchecked(FLS_SLOTS as usize * 8, 8));
         let fls_i64: *mut i64 = fls_buf as *mut i64;
         let mut k: i64 = 0;
         while k < FLS_SLOTS {

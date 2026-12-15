@@ -1,35 +1,13 @@
 // logos.std.compiler.metaprog — derive(Default) for plain and
-// generic structs.
-//
-// Hook for `#[derive_default]`. Emits
-//
-//   impl<const N: usize, T1: Default, ...> Default for Name<N, T1, ...> {
-//       fn default() -> Name<N, T1, ...> {
-//           unsafe {
-//               return MaybeUninit::<Name<T1, ...>>::zeroed()
-//                       .assume_init();
-//           }
-//       }
-//   }
-//
-// Zero-initialization model: every field is bitwise-zero. For
-// POD struct types (primitives + nested POD), this matches Rust's
-// per-field `Default::default()` chain — i32::default() = 0,
-// bool::default() = false, etc. all yield bitwise-zero.
-// Non-POD field types (Vec / Box / etc. with non-zero defaults)
-// will get a zero bitmask, which differs from Rust's per-field
-// init — that requires the `quote_expr` type-position antiquot
-// extension (Wave 9 follow-up) to dispatch `T::default()` per
-// field. Slice 1 covers the common port shape (POD structs).
-//
-// §6.10 sub-deliverable 7/8.
+// generic structs, as rustc's: each field is its own `Default::default()`
+// (a named, tuple or unit struct), and each type parameter is bounded by
+// `Default`.
 
 package logos.std.compiler.metaprog;
 
 use logos.mem.collections.vec;
 use logos.lang.writ.anyval;
 use logos.lang.default;
-use logos.mem.uninit;
 
 #[metaprog_handler("derive_default", "logos.lang.default::Default")]
 fn derive_default_hook(target_offset: u32) -> () {
@@ -54,12 +32,16 @@ fn derive_default_hook(target_offset: u32) -> () {
     let ctypes: Vec<Ident> = sh.ctypes;
     let gargs: Vec<Ident> = sh.gargs;
 
+    let sn: Vec<Ident> = sh.sn;
+    let sn_f: Vec<Vec<Ident>> = sh.sn_f;
+    let tn: Vec<Ident> = sh.tn;
+    let tn_a: Vec<Vec<Ident>> = sh.tn_a;
+
     let blob: QuoteItemBlob = quote_item! {
         impl<#( #lparams ),*, #( const #cparams: #ctypes ),*, #( #tparams: Default ),*> Default for #nm<#( #gargs ),*> {
             fn default() -> #nm<#( #gargs ),*> {
-                unsafe {
-                    return MaybeUninit::<#nm<#( #gargs ),*>>::zeroed().assume_init();
-                }
+                #( return #sn { #( #sn_f: Default::default() ),* }; )*
+                #( return #tn( #( { let #tn_a = Default::default(); #tn_a } ),* ); )*
             }
         }
     };

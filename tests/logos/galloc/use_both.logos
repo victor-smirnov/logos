@@ -1,0 +1,5 @@
+package galloc_use_both;
+use logos.std.fmt;
+use galloc_a;
+use galloc_b;
+fn main() { println!("{} {}", allocations_a(), allocations_b()); }

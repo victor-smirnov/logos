@@ -1,0 +1,1 @@
+operator '+': this arithmetic operation will overflow: `200 + 100` = 300 does not fit in u8 (arithmetic_overflow)

@@ -22,6 +22,7 @@ use logos.lang.writ.wmap;
 use logos.lang.writ.wstring;
 use logos.mem.writ.parser;
 use logos.lang.rc;
+use logos.lang.ops;
 
 // The sibling tool `<name>` next to THIS lforge binary, found via current_exe()
 // (/proc/self/exe — resolves the alternatives/versioned symlink chain to the

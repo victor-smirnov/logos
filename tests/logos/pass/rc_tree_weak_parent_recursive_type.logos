@@ -3,6 +3,7 @@
 // minutes. Explored once per type now. Both nodes drop (weak parent, no strong cycle). rustc twin: 42.
 package rc_tree_weak_parent_recursive_type;
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.lang.rc;
 use logos.lang.cell;
 use logos.lang.option;
@@ -20,7 +21,7 @@ impl Drop for Node {
 
 fn main() -> i32 {
     unsafe {
-        let c: *mut i64 = alloc(8) as *mut i64;
+        let c: *mut i64 = alloc(Layout::from_size_align_unchecked(8, 8)) as *mut i64;
         *c = 0i64;
         {
             let root: Rc<Node> = rc_new::<Node>(Node { id: 1, c: c, parent: RefCell::new(Option::None), children: RefCell::new(Vec::<Rc<Node>>::new()) });
@@ -43,7 +44,7 @@ fn main() -> i32 {
         }
         // root and child should have dropped: id 1 and 2 in some order
         if *c != 12i64 && *c != 21i64 { return 4; }
-        dealloc(c as *mut u8);
+        dealloc(c as *mut u8, Layout::from_size_align_unchecked(8, 8));
     }
     return 42;
 }

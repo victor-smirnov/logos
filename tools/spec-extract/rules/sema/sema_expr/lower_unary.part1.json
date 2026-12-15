@@ -270,8 +270,8 @@
     {
       "id": "expr.deref.box-move-out",
       "domain": "expr",
-      "title": "`*b` for `b: Box<T>` (T non-Copy) moves T out and frees the box",
-      "statement": "`*b` where `b` is a bare-VarRef binding of type `Box<T>` and `T` is a move-type (not Copy) lowers to a call to the generic free function `box_take::<T>(b)` (the matching candidate is chosen by 1 param / 1 type-param; the type-arg is inferred from the arg via `infer_type_args` and the call emitted via `finish_generic_call`, exactly as a real `box_take::<T>(b)` call site would be, so it mangles/monomorphizes correctly) — this consumes `b`, moves the T value out of the heap block, and frees the block. A Copy element type, or any operand more complex than a bare variable, is left to the ordinary (copying) deref path instead — the caller re-lowers the whole deref on a null return.",
+      "title": "`*b` for `b: Box<T>` (T non-Copy) moves T out of the place `b.*`; `b` keeps its block",
+      "statement": "A whole move out of `*b`, where `b` is a place of type `Box<T, A>` and `T` is a sized move-type, moves the place `b.*` (ADR 0055 R2c, rustc's drop elaboration): the block stays with `b`, whose drop skips the moved content (under a drop flag when the move is conditional) and frees the block with `b`'s allocator. `*b = v` after the move re-initialises the place. A Copy `T` is copied and `*b` stays live.",
       "evidence": [
         "src/compiler/sema_expr.cpp#L2721-L2758"
       ],

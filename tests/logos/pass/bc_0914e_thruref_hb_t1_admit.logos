@@ -5,7 +5,7 @@ package bc_0914e_thruref_hb_t1_admit;
 use logos.mem.boxed;
 enum List { Cons(i64, Box<List>), Nil }
 fn main() -> i32 {
-    let lst: List = List::Cons(1i64, box_new(List::Cons(2i64, box_new(List::Nil))));
+    let lst: List = List::Cons(1i64, Box::new(List::Cons(2i64, Box::new(List::Nil))));
     let mut sum: i64 = 0i64;
     let mut cur: &List = &lst;
     loop {

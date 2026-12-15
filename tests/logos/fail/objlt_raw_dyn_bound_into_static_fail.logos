@@ -1,0 +1,10 @@
+// a captured `*const (dyn Tr + 'a)` into `Box<dyn Fn()>`: the written bound stays is refused (trait-object lifetime class of squeue box_dyn_field_of_lifetime_struct_refused /
+// closure_body_dyn_local_object_lifetime_refused). rustc: lifetime may not live long enough.
+package objlt_raw_dyn_bound_into_static_fail;
+use logos.mem.boxed;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+struct S<T: ?Sized> { a: i64, t: T }
+fn mkc<'a>(q: *const (dyn Tr + 'a)) -> Box<dyn Fn() -> i64> { return Box::new(move || -> i64 { unsafe { return (*q).get(); } }); }
+fn main() -> i32 { let d = D { k: 29 }; let c = mkc(&d); return c() as i32; }

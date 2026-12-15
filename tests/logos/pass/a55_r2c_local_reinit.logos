@@ -1,0 +1,24 @@
+// ADR 0055 R2c neighbours over locals and fields: a conditional re-initialisation after a move (a drop flag set by the branch that re-initialises), and an assignment over a partly moved value (its other parts drop first, the new value's moved part is live again). Expected stdout: rustc 1.98.1.
+package a55_r2c_local_reinit; use logos.std.fmt;
+struct D { n: i64 }
+impl Drop for D { fn drop(&mut self) { println!("drop D{}", self.n); } }
+struct Q { a: D, b: D }
+fn f(c: bool) {
+    let mut x = D { n: 1 };
+    let d = x;
+    if c { x = D { n: 2 }; }
+    println!("d {}", d.n);
+}
+fn g(c: bool) {
+    let mut q = Q { a: D { n: 1 }, b: D { n: 2 } };
+    let d = q.a;
+    if c { q.a = D { n: 3 }; }
+    println!("d {}", d.n);
+}
+fn h() {
+    let mut q = Q { a: D { n: 1 }, b: D { n: 2 } };
+    let d = q.a;
+    q = Q { a: D { n: 3 }, b: D { n: 4 } };
+    println!("d {} {}", d.n, q.a.n);
+}
+fn main() { f(true); f(false); println!("--"); g(true); g(false); println!("--"); h(); }

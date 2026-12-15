@@ -13,12 +13,13 @@ package logos.lang.prelude;
 // Marker traits: Copy, Sized, Send, Sync, Unpin
 pub use logos.lang.marker;
 
-// Operator + drop/Fn traits: Drop, Fn/FnMut/FnOnce, Index, Deref,
-// Add/Sub/Mul/Div/Rem, Range family.
-pub use logos.lang.ops;
+// From core::ops, rustc's prelude has Fn / FnMut / FnOnce (and Drop, in logos.lang.drop) only: an
+// operator trait is in scope where imported (`use logos.lang.ops;`), as `std::ops::Add`.
+pub use logos.lang.ops.{Fn, FnMut, FnOnce};
 
-// Conversion: AsRef, AsMut, From, Into, TryFrom, TryInto
-pub use logos.lang.convert;
+// Conversion: AsRef, AsMut, From, Into, TryFrom, TryInto — rustc's prelude items, not the package:
+// `Borrow` / `BorrowMut` are in scope only where imported (`use logos.lang.convert;`), as `std::borrow`'s.
+pub use logos.lang.convert.{AsRef, AsMut, From, Into, TryFrom, TryInto};
 
 // Default
 pub use logos.lang.default;
@@ -39,7 +40,7 @@ pub use logos.lang.range;
 pub use logos.lang.option;
 pub use logos.lang.result;
 
-// Explicit-drop free fn (the Drop *trait* lives in logos.lang.ops above)
+// The Drop trait and the explicit-drop free fn
 pub use logos.lang.drop;
 pub use logos.lang.option.Option.{Some, None};
 pub use logos.lang.result.Result.{Ok, Err};

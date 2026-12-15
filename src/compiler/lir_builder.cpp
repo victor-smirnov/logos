@@ -105,9 +105,9 @@ lir_view::ExprRef LirBuilder::unary(std::string op, lir::LExprPtr operand, TypeR
         [&](auto& p, TypeRef t){ return lir_mirror_emit_unary(p, t, op, operand); });
 }
 
-lir_view::ExprRef LirBuilder::deref(lir::LExprPtr operand, TypeRef ty) {
+lir_view::ExprRef LirBuilder::deref(lir::LExprPtr operand, TypeRef ty, std::string_view dst_field) {
     return direct(prog_, ty,
-        [&](auto& p, TypeRef t){ return lir_mirror_emit_deref(p, t, operand); });
+        [&](auto& p, TypeRef t){ return lir_mirror_emit_deref(p, t, operand, dst_field); });
 }
 
 lir_view::ExprRef LirBuilder::cast(lir_view::ExprRef operand, TypeRef ty) {
@@ -251,9 +251,9 @@ lir_view::ExprRef LirBuilder::reuse_mut_ref(const lir::LExprPtr& orig) {
                         lir_schema::expr::BorrowOrigin::Reborrow);
 }
 
-lir_view::ExprRef LirBuilder::slice_lit(lir::LExprPtr base, lir::LExprPtr len, TypeRef ty) {
+lir_view::ExprRef LirBuilder::slice_lit(lir::LExprPtr base, lir::LExprPtr len, TypeRef ty, std::string_view dst_field) {
     return direct(prog_, ty,
-        [&](auto& p, TypeRef t){ return lir_mirror_emit_slice_lit(p, t, base, len); });
+        [&](auto& p, TypeRef t){ return lir_mirror_emit_slice_lit(p, t, base, len, dst_field); });
 }
 
 lir_view::ExprRef LirBuilder::slice_len(lir::LExprPtr slice, TypeRef ty) {

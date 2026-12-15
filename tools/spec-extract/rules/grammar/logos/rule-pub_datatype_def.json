@@ -161,15 +161,14 @@
     {
       "id": "item.visibility.pub-module",
       "domain": "item",
-      "title": "Visibility marker pub / pub(module)",
-      "statement": "Item visibility is `pub` (fully exported) or `pub(IDENT)` where IDENT is a contextual keyword validated == \"module\" in sema, meaning module-linkage: visible to other packages of the SAME module but not exported to consumers.",
+      "title": "Visibility marker pub / pub(crate|super|self|in path)",
+      "statement": "Item visibility is `pub` (fully exported) or `pub(W)` with W one of Rust's `crate` / `super` / `self` / `in path`, resolved as rustc's `ty::Visibility`: Public, or Restricted to a package and its descendants within the item's module (ADR 0054 D2). `pub(module)` is not recognised.",
       "evidence": [
         "tools/peg_gen_cpp/grammars/logos.peg#L1273-L1284"
       ],
       "examples": [
-        "pub(module) fn helper() {}"
-      ],
-      "divergence": "Logos uses `pub(module)` for module-linkage; Rust uses `pub(crate)`/path-restricted visibilities."
+        "pub(crate) fn helper() {}"
+      ]
     },
     {
       "id": "item.fn.def",

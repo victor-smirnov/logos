@@ -1,0 +1,20 @@
+// Closed squeue row dst_field_place_borrow_unchecked_admitted (tier 2, was `admits`; a custom-DST field is the BIR place `(*R).field` now). A field of a custom DST reached
+// through its fat pointer (`p.a` with `p: &mut S<dyn Tr>`, `q.a` with `q: Box<S<dyn Tr>>` or `&S<[i64]>`) is lowered as
+// a raw-pointer projection off the pointer's data half (`*(cast(ptr(p) + offset))`), so the borrow checker sees no
+// place under `p`: `let r = &mut p.a; let x = p.a; *r = 1;` compiles (rustc E0503), as do `let r = &q.a; q.a = 5;
+// *r` (E0506) and `let p = &mut q.a; let x = q.a; *p = 1;` (E0503) over an owning `Box<S<dyn Tr>>`.
+// rustc 1.98.1 --edition 2021: E0503.
+// Found by the battery of squeue box_dst_field_write_refused (closed), whose refusal of every write through
+// an owning `Box<S<dyn Tr>>` had masked the Box form; the `&mut S<dyn Tr>` form below compiled on the base too.
+// Rowed with reason 3: the borrow checker's place model of a custom-DST field, not sema's place typing.
+package dst_field_place_borrow_unchecked_admitted;
+use logos.mem.boxed;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+struct S<T: ?Sized> { a: i64, t: T }
+fn f(p: &mut S<dyn Tr>) -> i64 { let r = &mut p.a; let x = p.a; *r = 1; return x; }
+fn main() -> i32 {
+    let mut q: Box<S<dyn Tr>> = Box::new(S { a: 4, t: D { k: 3 } });
+    return f(&mut *q) as i32;
+}

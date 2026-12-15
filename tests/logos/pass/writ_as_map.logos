@@ -1,6 +1,6 @@
 // Writ C6: parallel slices -> typed writ map via `as <K,AnyVal>{}`.
 // MapSlice values are VALUE-FORM WAny (the writ re-design).
-package writ_as_map;
+package writ_as_map; use logos.lang.ops;
 use logos.lang.writ.typed_arr;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;

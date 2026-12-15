@@ -1,0 +1,18 @@
+// SOUNDNESS QUEUE row operator_ref_operand_impls_refused (tier 3, `refuses`). rustc's core forwards every
+// primitive operator impl to references (`impl Add<&i64> for i64`, `impl Add<i64> for &i64`, `&i64 + &i64`,
+// and `Shl<&i32> for i64`); the stdlib has the by-value impls only, so the trait forms over a reference operand
+// are refused: `a.add(&b)` "method 'i64__add' arg 1", `a.shl(&n)` "no implementation for `i64 << &i32`". The
+// builtin operators (`a + &b`, `a << &n`) already take them.
+// rustc 1.98.1 --edition 2021: exit 13.
+// Found by the battery of squeue int_literal_operator_open_output_shift_assign_count_refused (closed);
+// rowed with reason 3: the forward-ref impls of every operator trait, not the shift counts.
+package operator_ref_operand_impls_refused;
+use logos.lang.ops;
+fn main() -> i32 {
+    let a: i64 = 3;
+    let b: i64 = 4;
+    let n: i32 = 1;
+    let c = a.add(&b);
+    let d = a.shl(&n);
+    return (c + d) as i32;
+}

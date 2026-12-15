@@ -1,0 +1,14 @@
+// Closed squeue row int_literal_operator_later_fix_refused (tier 3): `S + x` over `Add<u8>`, `Add<u16>`, x fixed to
+// u16 by a LATER `let _z: u16 = x;`, was refused (the operator fell back to i32 at once). The obligation now waits
+// for x as rustc's (lit_operator_deferred_). rustc 1.98.1 --edition 2021: exit 203.
+package int_literal_operator_later_fix_refused;
+use logos.lang.ops;
+struct S;
+impl Add<u8> for S { type Output = i32; fn add(self, x: u8) -> i32 { x as i32 + 100 } }
+impl Add<u16> for S { type Output = i32; fn add(self, x: u16) -> i32 { x as i32 + 200 } }
+fn main() -> i32 {
+    let x = 3;
+    let r = S + x;
+    let _z: u16 = x;
+    return r;
+}

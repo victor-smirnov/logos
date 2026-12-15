@@ -31,6 +31,12 @@ pub unsafe fn str_from_raw<'a>(ptr: *const u8, len: usize) -> &'a str {
     return "";
 }
 
+/// The `&mut str` twin of `str_from_raw` (Rust's `from_utf8_unchecked_mut` over `from_raw_parts_mut`); the same
+/// intrinsic. Safety: as `str_from_raw`, and nothing else reaches the bytes for the `&mut str` lifetime.
+pub unsafe fn str_from_raw_mut<'a>(ptr: *mut u8, len: usize) -> &'a mut str {
+    return str_from_raw_mut(ptr, len);
+}
+
 /// Constructs a `str` from a null-terminated C string (length via `str_len`).
 /// Safety: `ptr` must be a valid, non-null, null-terminated byte string.
 pub unsafe fn str_from_cstr<'a>(ptr: *const u8) -> &'a str {

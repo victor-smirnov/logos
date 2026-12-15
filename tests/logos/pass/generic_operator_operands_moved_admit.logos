@@ -5,7 +5,7 @@
 // NEIGHBOUR of 2026-09-15e-consume's opmove, ROWED WITH REASON 1 (the fact has no carrier there): sema lowers a TypeVar `+` to a plain BinOp
 // (no impl lookup, no push_operand, no by-value formal to read); the call is re-dispatched after substitution in mono_clone's BinOp case,
 // which builds `D__add(lhs, rhs)` with no move record. opmove / consumex leave it at 122 (measured, hand programs c19 c20). rustc 1.98.1 --edition 2024 on the twin src/compiler/probes/2026-09-15e-consume/rust/generic_operator_mono_redispatch_operands_double_drop.rs: compiles, runs, exit 0.
-package generic_operator_mono_redispatch_operands_double_drop;
+package generic_operator_mono_redispatch_operands_double_drop; use logos.lang.ops;
 struct D { v: i64, c: *mut i64 }
 impl Drop for D { fn drop(self: &mut D) { unsafe { *self.c = *self.c + self.v; } } }
 impl Add for D { type Output = D; fn add(self: D, o: D) -> D { return D { v: 100i64, c: self.c }; } }

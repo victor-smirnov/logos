@@ -1,0 +1,119 @@
+// memoria_map_tuple_key_statistics — ADR 0048 R18: `statistics (key.0, key.1)`
+// on a tuple-keyed ordered map gives its family the R11 count tree over the
+// key's integer components, rebuilt by analyze() from the entry walk:
+// estimate(lo0, hi0, lo1, hi1) -> (lo, point, hi) and quantile_key_N. Tk: key
+// (i64, u64), entry i < 20000: (((i % 200) − 100)·1000, (i·7919) % 100003).
+// Before analyze() the estimate is (0, size, size). Sk: key (str, u32), a
+// string first, `statistics (key.1)` over the second component only; entry
+// i < 3000: ("n" + i % 50, (i·13) % 5000). Expected text from an independent
+// model (sandbox/r18/tkstat_model.py over the nested-dict zhist of
+// sandbox/r11/zhist_model_lib.py), written before the code.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.mem.collections.vec;
+use logos.lang.option;
+use logos.lang.result;
+use logos.mem.string;
+use logos.std.io;
+use logos.std.fmt;
+
+pub container Tk {
+    kind ordered_map;
+    entry { key: (i64, u64), val: u64 }
+    measure max(key);
+    statistics (key.0, key.1);
+}
+
+pub container Sk {
+    kind ordered_map;
+    entry { key: (str, u32), val: () }
+    measure max(key);
+    statistics (key.1);
+}
+
+const IMIN: i64 = -9223372036854775807i64 - 1i64;
+const IMAX: i64 = 9223372036854775807i64;
+const UMAX: u64 = 0xFFFFFFFFFFFFFFFFu64;
+
+fn opt<T: Display>(o: Option<T>) -> String {
+    return match o { Option::Some(v) => format!("{}", v), Option::None => String::from("none") };
+}
+
+fn verdict(e: (u64, u64, u64), t: u64) -> &'static str { return if e.0 <= t && t <= e.2 { "ok" } else { "BAD" }; }
+
+fn tk(snap: &Rc<dyn Snapshot>) {
+    let mut ka: Vec<i64> = Vec::<i64>::new();
+    let mut kb: Vec<u64> = Vec::<u64>::new();
+    let mut c = create_ctr::<typeof(Tk)>(snap, 1u64).unwrap();
+    let mut i: u64 = 0u64;
+    while i < 20000u64 {
+        let a: i64 = (((i % 200u64) as i64) - 100i64) * 1000i64;
+        let b: u64 = (i * 7919u64) % 100003u64;
+        c.insert((a, b), i).unwrap();
+        ka.push(a); kb.push(b);
+        i = i + 1u64;
+    }
+    let e0: (u64, u64, u64) = c.estimate(IMIN, IMAX, 0u64, UMAX);
+    println!("tk before: {} {} {}, q key_0 {}", e0.0, e0.1, e0.2, opt(c.quantile_key_0(1u64, 10u64)));
+    c.analyze().unwrap();
+    let names: [&str; 4] = ["first component", "second component", "both", "empty"];
+    let al: [i64; 4] = [-10000i64, IMIN, 0i64, 5i64];
+    let ah: [i64; 4] = [10000i64, IMAX, 50000i64, 4i64];
+    let bl: [u64; 4] = [0u64, 0u64, 50000u64, 0u64];
+    let bh: [u64; 4] = [UMAX, 20000u64, 80000u64, UMAX];
+    let mut k: usize = 0usize;
+    while k < 4usize {
+        let e: (u64, u64, u64) = c.estimate(al[k], ah[k], bl[k], bh[k]);
+        let mut t: u64 = 0u64;
+        let mut j: usize = 0usize;
+        while j < ka.len() { if ka.get(j) >= al[k] && ka.get(j) <= ah[k] && kb.get(j) >= bl[k] && kb.get(j) <= bh[k] { t = t + 1u64; } j = j + 1usize; }
+        println!("tk {}: {} {} {} true {} {}", names[k], e.0, e.1, e.2, t, verdict(e, t));
+        k = k + 1usize;
+    }
+    let nums: [u64; 3] = [1u64, 5u64, 9u64];
+    k = 0usize;
+    while k < 3usize { println!("tk q key_0 {}/10: {}", nums[k], opt(c.quantile_key_0(nums[k], 10u64))); k = k + 1usize; }
+    k = 0usize;
+    while k < 3usize { println!("tk q key_1 {}/10: {}", nums[k], opt(c.quantile_key_1(nums[k], 10u64))); k = k + 1usize; }
+}
+
+fn sk(snap: &Rc<dyn Snapshot>) {
+    let mut kn: Vec<u32> = Vec::<u32>::new();
+    let mut c = create_ctr::<typeof(Sk)>(snap, 2u64).unwrap();
+    let mut i: u32 = 0u32;
+    while i < 3000u32 {
+        let n: u32 = (i * 13u32) % 5000u32;
+        let _f: bool = c.insert((format!("n{}", i % 50u32), n)).unwrap();
+        kn.push(n);
+        i = i + 1u32;
+    }
+    c.analyze().unwrap();
+    let names: [&str; 3] = ["low", "high", "all"];
+    let lo: [u32; 3] = [0u32, 1000u32, 0u32];
+    let hi: [u32; 3] = [999u32, 4999u32, 0xFFFFFFFFu32];
+    let mut k: usize = 0usize;
+    while k < 3usize {
+        let e: (u64, u64, u64) = c.estimate(lo[k], hi[k]);
+        let mut t: u64 = 0u64;
+        let mut j: usize = 0usize;
+        while j < kn.len() { if kn.get(j) >= lo[k] && kn.get(j) <= hi[k] { t = t + 1u64; } j = j + 1usize; }
+        println!("sk {}: {} {} {} true {} {}", names[k], e.0, e.1, e.2, t, verdict(e, t));
+        k = k + 1usize;
+    }
+    let nums: [u64; 3] = [1u64, 5u64, 9u64];
+    k = 0usize;
+    while k < 3usize { println!("sk q key_1 {}/10: {}", nums[k], opt(c.quantile_key_1(nums[k], 10u64))); k = k + 1usize; }
+}
+
+fn main() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    tk(&snap);
+    sk(&snap);
+    return 0i32;
+}

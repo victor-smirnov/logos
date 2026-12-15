@@ -1,0 +1,10 @@
+// Closed squeue row static_ctor_call_init_refused (tier 3): `static mut C: Cell<i64> = Cell::new(5);` was refused
+// "initializer must be a literal expression": B-ca-03 guards a CONST, whose initializer is evaluated again at every
+// read; a static's runs once, in __logos_static_init (DIVERGENCES A2: a plain fn stands for a `const fn`).
+// rustc 1.98.1 --edition 2021: exit 5.
+package static_ctor_call_init_refused;
+use logos.lang.cell;
+static mut C: Cell<i64> = Cell::new(5);
+fn main() -> i32 {
+    return unsafe { C.get() } as i32;
+}

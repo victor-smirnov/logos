@@ -1,7 +1,7 @@
 // B0.3: SDN manifest schema for lforge, on the writ parser.
 // { name: "...", version: "...", src: "...", entry: "..." } — required string
 // fields; unknown fields ignored; missing/badly-typed fields are errors.
-package lforge_manifest;
+package lforge_manifest; use logos.lang.ops;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
 use logos.lang.writ.wmap;

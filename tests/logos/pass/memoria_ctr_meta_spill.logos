@@ -247,7 +247,7 @@ fn run_all() -> i32 {
     let big: Vec<u8> = sized(3000000);
     let d: Docs = Docs { cs: cols_of(&small), cm: cols_of(&mid), cb: cols_of(&big),
                          small: small, mid: mid, big: big };
-    let dev: Box<dyn BlockDevice> = box_new(ram_device_new(DEV_RAM_SEGMENT));
+    let dev: Box<dyn BlockDevice> = Box::new(ram_device_new(DEV_RAM_SEGMENT));
     let mut st: Arc<MemoryStore> = store_new_on(dev);
     let mut v1_id: u64 = 0u64;
     let mut v2_id: u64 = 0u64;

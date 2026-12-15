@@ -1,0 +1,8 @@
+// ADR 0048 R18 — Canon: `key.N` past the tuple key's arity names no component.
+package test;
+
+use logos.lcm.canon.container_item;
+
+container M { kind ordered_map; entry { key: (i64, u64), val: u64 } measure max(key); statistics (key.2); }
+
+fn main() -> i32 { return 0i32; }

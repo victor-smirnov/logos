@@ -14,6 +14,7 @@
 #pragma once
 
 #include <logos/compiler/lir_schema.hpp>
+#include <cstring>
 #include <logos/compiler/sema.hpp>  // TypeRef, TypePoolImpl
 #include <logos/writ/compat.hpp>
 #include <logos/writ/compat.hpp>   // arena_id_t (multi-arena IR)
@@ -403,6 +404,16 @@ public:
         return lir_schema::writ_val::Code(
             int32_t(writ::schema::variant_of(schema_type_code())));
     }
+    // A RelPtr<LogosType> field as a TypeRef, as DeclRef::decl_type reads one.
+    TypeRef field_type(uint8_t key, const TypePoolImpl* pool) const noexcept {
+        auto av = mirror()->get(key);
+        if (av.is_null()) return TypeRef{};
+        auto loc = detail::resolve_child(*this, av);
+        if (!loc) return TypeRef{};
+        if (loc.aid.is_valid()) return TypeRef(loc.arena, loc.av, /*pool=*/nullptr, loc.aid);
+        if (is_external())      return TypeRef(loc.arena, loc.av, /*pool=*/nullptr, arena_id());
+        return TypeRef(loc.arena, loc.av, pool);
+    }
 };
 
 // ── Declaration views (Stage E: LProgram decl layer → Writ mirror) ────────
@@ -461,6 +472,9 @@ struct TypeAliasView {
     TypeRef type(const TypePoolImpl* pool) const noexcept {
         return self.decl_type(lir_schema::decl_keys::TYPE_REF.code, pool);
     }
+    std::string_view pkg() const noexcept {   // the declaring package
+        return detail::read_string(self, lir_schema::decl_keys::PKG.code);
+    }
 };
 
 // LConst { name: Varchar, type: RelPtr<LogosType>, value: RelPtr<LExpr>,
@@ -510,6 +524,10 @@ struct EnumVariantView {
     }
     bool is_variadic() const noexcept {
         return detail::read_bool(self, lir_schema::variant_keys::V_IS_VARIADIC.code);
+    }
+    // A struct-shape variant's field names, parallel to payload_types(); empty otherwise.
+    std::vector<std::string_view> field_names() const noexcept {
+        return detail::read_string_array(self, lir_schema::variant_keys::V_FIELD_NAMES.code);
     }
     // True if this variant carries any payload (drives enum has_payload()).
     bool has_payload() const noexcept {
@@ -632,7 +650,7 @@ struct EnumView {
 
 // ── Function decl views (Stage E LFunction migration) ────────────────────
 
-// LParam sub-map view { P_NAME, P_TYPE, P_IS_VARIADIC, P_OWNING_BOX_DYN, P_SLOT }.
+// LParam sub-map view { P_NAME, P_TYPE, P_IS_VARIADIC, P_SLOT }.
 struct LParamView {
     DeclRef self;
     std::string_view name() const noexcept {
@@ -648,9 +666,6 @@ struct LParamView {
     }
     bool is_variadic() const noexcept {
         return detail::read_bool(self, lir_schema::param_keys::P_IS_VARIADIC.code);
-    }
-    bool owning_box_dyn() const noexcept {
-        return detail::read_bool(self, lir_schema::param_keys::P_OWNING_BOX_DYN.code);
     }
     uint32_t slot() const noexcept {
         auto av = self.mirror()->get(lir_schema::param_keys::P_SLOT.code);
@@ -698,6 +713,10 @@ struct FnTraitBoundView {
         for (size_t i = 0; i < names.size() && i < types.size(); ++i) out.emplace_back(names[i], types[i]);
         return out;
     }
+    // `Fn*(..) -> R`: R as written; null when absent or `()`.
+    TypeRef fn_ret(const TypePoolImpl* pool) const noexcept {
+        return self.decl_type(lir_schema::fn_tbound_keys::TB_FN_RET.code, pool);
+    }
     // Derived (not stored): trait is one of Fn / FnMut / FnOnce.
     bool is_fn_family() const noexcept {
         auto t = trait_name();
@@ -743,6 +762,16 @@ struct FnTParamView {
         return detail::read_string_array(self, lir_schema::fn_tparam_keys::FTP_LIFETIME_OUTLIVES.code);
     }
 };
+
+// ADR 0059 R1a: an enum type parameter's bounds (TP_BOUNDS).
+template <class F>
+void each_enum_tparam_bound(const EnumTParamView& tp, F&& f) noexcept {
+    auto av = tp.self.mirror()->get(lir_schema::enum_tparam_keys::TP_BOUNDS.code);
+    if (av.is_null()) return;
+    auto* arr = av.as_ptr<const writ::ObjectArray>();
+    for (uint64_t i = 0; i < arr->size(); ++i)
+        if (auto el = arr->get(i); !el.is_null()) f(FnTraitBoundView{detail::make_sub_ref<DeclRef>(tp.self, el)});
+}
 
 // where_type_bounds sub-map view { WB_TYPE (subject), WB_TRAIT }.
 struct FnWhereBoundView {
@@ -876,10 +905,11 @@ struct FunctionView {
         }
         return out;
     }
-    // The solved inference variables sema recorded with the body (INFER_SUBSTS).
+    // The solved inference variables sema recorded with the body (INFER_SUBSTS); with
+    // `key`, another (name, type) param sub-map array (FN_BOUND_RETS).
     template <class F>
-    void each_infer_subst(F&& f) const noexcept {
-        auto av = self.mirror()->get(lir_schema::decl_keys::INFER_SUBSTS.code);
+    void each_infer_subst(F&& f, lir_schema::Key key = lir_schema::decl_keys::INFER_SUBSTS) const noexcept {
+        auto av = self.mirror()->get(key.code);
         if (av.is_null()) return;
         auto* arr = av.as_ptr<const writ::ObjectArray>();
         for (uint64_t i = 0; i < arr->size(); ++i) {
@@ -1014,6 +1044,13 @@ struct LFieldView {
     std::string_view doc() const noexcept {
         return detail::read_string(self, lir_schema::field_keys::F_DOC.code);
     }
+    // ADR 0054 D2: `pub`, or restricted to vis_scope() ("" = the module root).
+    bool vis_restricted() const noexcept {
+        return detail::read_bool(self, lir_schema::field_keys::F_VIS_RESTRICTED.code);
+    }
+    std::string_view vis_scope() const noexcept {
+        return detail::read_string(self, lir_schema::field_keys::F_VIS_SCOPE.code);
+    }
 };
 
 // LAnnotationValue sub-map view (annval_keys; RECURSIVE via each_arr).
@@ -1118,7 +1155,6 @@ struct StructView {
     bool is_zoned() const noexcept           { return detail::read_bool(self, lir_schema::struct_keys::IS_ZONED.code); }
     bool is_data_plain() const noexcept      { return detail::read_bool(self, lir_schema::struct_keys::IS_DATA_PLAIN.code); }
     bool from_binary_module() const noexcept { return detail::read_bool(self, lir_schema::struct_keys::FROM_BINARY_MODULE.code); }
-    bool is_dst() const noexcept             { return detail::read_bool(self, lir_schema::struct_keys::IS_DST.code); }
     bool self_describing() const noexcept    { return detail::read_bool(self, lir_schema::struct_keys::SELF_DESCRIBING.code); }
     bool rel_ptr() const noexcept            { return detail::read_bool(self, lir_schema::struct_keys::REL_PTR.code); }
     bool borrow_carrying() const noexcept    { return detail::read_bool(self, lir_schema::struct_keys::BORROW_CARRYING.code); }
@@ -1304,6 +1340,9 @@ struct TraitView {
     }
     std::vector<std::string_view> upcast_supertraits() const noexcept {
         return detail::read_string_array(self, lir_schema::trait_keys::UPCAST_SUPERTRAITS.code);
+    }
+    std::vector<std::string_view> vtable_slot_recv() const noexcept {
+        return detail::read_string_array(self, lir_schema::trait_keys::VTABLE_SLOT_RECV.code);
     }
     // flat array (2i=owner, 2i+1=method) → pairs.
     std::vector<std::pair<std::string_view, std::string_view>> vtable_method_order() const noexcept {
@@ -1866,6 +1905,7 @@ struct EFieldReadView {
 struct EDerefView {
     ExprRef self;
     ExprRef operand() const noexcept { return self.sub_expr(ek::OPERAND.code); }
+    std::string_view dst_field() const noexcept { return detail::read_string(self, ek::DST_FIELD.code); }
 };
 
 // ETupleIndex { receiver: LExpr, index: u32 }
@@ -1976,6 +2016,7 @@ struct ESliceLitView {
     ExprRef self;
     ExprRef base() const noexcept { return self.sub_expr(ek::BASE_PTR.code); }
     ExprRef len()  const noexcept { return self.sub_expr(ek::LEN.code); }
+    std::string_view dst_field() const noexcept { return detail::read_string(self, ek::DST_FIELD.code); }
 };
 
 struct ESliceIndexView {
@@ -2628,6 +2669,8 @@ struct WVTypeView {
     uint32_t kind() const noexcept { return detail::read_u32(self, hvk::TYPE_KIND.code); }
     uint64_t uid()  const noexcept { return detail::read_u64(self, hvk::TYPE_UID.code); }
     std::string_view name() const noexcept { return detail::read_string(self, hvk::STR_VALUE.code); }
+    // The resolved type (ADR 0060 D1); null for a literal that did not resolve.
+    TypeRef type(const TypePoolImpl* pool) const noexcept { return self.field_type(hvk::TYPE_REF.code, pool); }
 };
 
 // WVMap entries are stored as two parallel arrays:
@@ -2739,6 +2782,15 @@ struct PatBoolView {
 struct PatStrView {
     PatRef self;
     std::string_view value() const noexcept { return detail::read_string(self, pk::STR_VALUE.code); }
+};
+
+// PatFloatRange { lo, hi: f64 (an open side is -inf / +inf), hi_excl }
+struct PatFloatRangeView {
+    PatRef self;
+    static double as_f64(int64_t b) noexcept { double d; std::memcpy(&d, &b, sizeof d); return d; }
+    double lo() const noexcept { return as_f64(detail::read_i64(self, pk::LO.code)); }
+    double hi() const noexcept { return as_f64(detail::read_i64(self, pk::HI.code)); }
+    bool hi_excl() const noexcept { return detail::read_bool(self, pk::HI_EXCL.code); }
 };
 
 // PatWild { name: Varchar (optional) }
@@ -3451,7 +3503,9 @@ inline uint8_t closure_capture_field_repr(uint8_t mode, TypeRef t, bool binding_
     if (mode == 2) return 0;
     const bool ref_like = k == K::Ref || k == K::MutRef || k == K::Ptr;
     if (mode == 1) return (ref_like && !binding_stored) ? 0 : 2;
-    return (ref_like || (k == K::Slice && !t.owning_slice())) ? 0 : 1;
+    // A shared `&dyn Tr` is Copy, and a reference to a custom DST is held as a reference is: its copy, as
+    // `&T` (rustc captures the place behind it, `*q`).
+    return (ref_like || k == K::Slice || t.trait_object_copy() || (k == K::DstRef && !t.raw_fat())) ? 0 : 1;
 }
 
 // ADR 0053 R8b: a capture path spells a deref as the step `*`. A field or tuple read of a
@@ -3461,6 +3515,38 @@ inline bool capture_place_step_deref(TypeRef t, bool explicit_deref) noexcept {
     using K = LogosType::Kind;
     const K k = t ? t.kind() : K::Void;
     return k == K::Ref || k == K::MutRef || (explicit_deref && k == K::Struct);
+}
+
+// A custom-DST field projection (DST_FIELD on a prefix `*cast(ptr(R) + off)` Deref or a tail
+// `{.., len(R)}` SliceLit): its field and the fat pointer R it is taken off; {} for any other node.
+inline std::pair<std::string_view, ExprRef> dst_field_of(ExprRef e) noexcept {
+    using C = lir_schema::expr::Code;
+    if (!e) return {};
+    if (e.kind() == C::SliceLit && !ESliceLitView{e}.dst_field().empty()) {
+        auto l = ESliceLitView{e}.len();
+        return {ESliceLitView{e}.dst_field(), l && l.kind() == C::SliceLen ? ESliceLenView{l}.slice() : ExprRef{}};
+    }
+    if (e.kind() != C::Deref || EDerefView{e}.dst_field().empty()) return {};
+    ExprRef r;
+    if (auto c = EDerefView{e}.operand(); c && c.kind() == C::Cast)
+        if (auto a = ECastView{c}.operand(); a && a.kind() == C::PtrArith)
+            if (auto sp = EPtrArithView{a}.ptr(); sp && sp.kind() == C::SlicePtr) r = ESlicePtrView{sp}.slice();
+    return {EDerefView{e}.dst_field(), r};
+}
+
+// ADR 0055 R3, deleted by R5a (D1). The ONE re-spelling of an unsized Box place: until D1 a custom-DST
+// projection takes a fat REFERENCE (`dst_field_of`'s R), so `(*b).f` at `Box<S<dyn Tr>>` arrives as
+// `dst_field(&*b, f)`; this returns the place `*b` (the Deref node) that `&*b` reborrows, null otherwise.
+// (A `Deref` node over a struct is a built-in Box's, the only struct it takes.) Every consumer naming the
+// place under a DST field — BIR loans, capture paths, the capture rewrite, move paths — asks this.
+template <class Pool>
+inline ExprRef dst_place_of_fat_ref_(ExprRef r, const Pool& pool) noexcept {
+    using C = lir_schema::expr::Code;
+    if (!r || r.kind() != C::AddrOfTemp) return {};
+    ExprRef d = EAddrOfTempView{r}.inner();
+    if (!d || d.kind() != C::Deref) return {};
+    TypeRef bt = EDerefView{d}.operand().type(pool);
+    return bt && bt.kind() == LogosType::Kind::Struct ? d : ExprRef{};
 }
 
 // A PLACE is the root or a projection of one. VarRef is the ROOT and is not a

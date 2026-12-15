@@ -1,0 +1,18 @@
+// ADR 0059 R0 battery (R1a): a bare generic alias names no type: a compile error, not a silent "no" (D4; today has_impl answered false on `Wrap`, and the WQL planner refused a `Wrap<i64>` key).
+package mp_bridge_generic_alias_fail;
+
+use logos.std.compiler.metaprog;
+
+pub type Wrap<T> = T;
+#[metaprog_handler("mpb")]
+fn mpb_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder == (0 as *mut u8) { return; }
+    let _n: u64 = type_named("Wrap", target_offset).size();
+    return;
+}
+
+#[mpb]
+pub struct Anchor { pub a: i64 }
+
+fn main() -> i32 { return 0i32; }

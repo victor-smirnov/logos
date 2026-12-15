@@ -1,0 +1,5 @@
+// NEIGHBOUR of squeue float_int_operator_wrong_diag (closed in the same commit): on the base this program was an
+// internal error of mlir_gen (the operands' widths differ): BitOr is never `{integer} | bool`. rustc 1.98.1 --edition
+// 2021: E0277 no implementation for `{integer} | bool`.
+package opdiag_bitor_int_bool_fail;
+fn main() -> i32 { let mut x: f64 = 2.0; let mut y: i32 = 3; let z: i64 = 4; let mut b: bool = true; let r = 1 | b; return 0; }

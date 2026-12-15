@@ -1,0 +1,20 @@
+// A write to a sibling field through two Box derefs, `q.tag = 9` with `q: Box<Box<S<dyn Tr>>>`,
+// is disjoint from a held `&q.t` (rustc 1.98.1 compiles it). The inner `Box<S<dyn Tr>>` deref is an
+// owning place step, not a `deref_mut` call that reborrows the whole inner box (logos_31 inv_bb_*_sib_*).
+package t;
+use logos.std.fmt; use logos.mem.boxed;
+trait Tr { fn get(&self) -> i64; }
+struct A { x: i64 }
+impl Tr for A { fn get(&self) -> i64 { self.x } }
+struct S<T: ?Sized> { tag: i64, t: T }
+fn main() {
+    let mut q: Box<Box<S<dyn Tr>>> = Box::new(Box::new(S { tag: 1, t: A { x: 3 } }));
+    let r = &q.t;
+    q.tag = 9;
+    println!("{} {}", r.get(), q.tag);
+    let mut s: Box<Box<S<[i64]>>> = Box::new(Box::new(S { tag: 1, t: [3i64, 4] }));
+    let m = &mut s.t;
+    (**s).tag = 5;
+    m[0] = 7;
+    println!("{} {} {}", s.tag, s.t[0], s.t[1]);
+}

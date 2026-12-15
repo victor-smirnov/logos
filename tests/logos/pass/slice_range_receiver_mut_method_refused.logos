@@ -1,0 +1,10 @@
+// Closed squeue row slice_range_receiver_mut_method_refused (tier 3): `a[0..2].reverse()` was refused "call to
+// 'T__reverse' arg 1: expected &mut [i64], got &[i64]": the receiver was lowered as a shared range index, and the
+// mutable-use re-lowering of an indexed receiver read a `&mut self` only as a MutRef, never as the fat `&mut [T]`
+// of a slice method. rustc 1.98.1 --edition 2021: exit 21.
+package slice_range_receiver_mut_method_refused;
+fn main() -> i32 {
+    let mut a: [i64; 3] = [1, 2, 3];
+    a[0..2].reverse();
+    return (a[0] * 10 + a[1]) as i32;
+}

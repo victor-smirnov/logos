@@ -1,0 +1,10 @@
+// Closed squeue row generic_struct_update_literal_infer_refused (tier 3): `G { a: 20, ..base }` with `base: G<i64>`
+// typed the unsuffixed `20` as i32 and `s.a + s.b` was refused E0277. The literal's `{integer}` variable is the
+// struct's type argument and the base's `G<i64>` solves it, `T = i64`. rustc 1.98.1 --edition 2021: exit 27.
+package generic_struct_update_literal_infer_refused;
+struct G<T> { a: T, b: T, c: i64 }
+fn main() -> i32 {
+    let base: G<i64> = G { a: 1, b: 2, c: 5 };
+    let s = G { a: 20, ..base };
+    return (s.a + s.b + s.c) as i32;
+}

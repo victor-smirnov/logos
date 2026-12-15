@@ -18,6 +18,7 @@
 package logos.std.io.linux.uring;
 
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.lang.result;
 use logos.lang.drop;
 
@@ -74,11 +75,11 @@ impl IoRing {
     pub static fn new(entries: i32) -> Result<IoRing, IoUringError> {
         unsafe {
             let sz:   i32     = logos_io_uring_sizeof();
-            let ring: *mut u8 = alloc(sz as usize);
+            let ring: *mut u8 = alloc(Layout::from_size_align_unchecked(sz as usize, 16));
             zero_bytes(ring, sz as usize);
             let rc: i32 = logos_io_uring_init(entries, ring);
             if rc < 0 {
-                dealloc(ring);
+                dealloc(ring, Layout::from_size_align_unchecked(sz as usize, 16));
                 return Result::Err(IoUringError::Errno(rc));
             }
             return Result::Ok(IoRing { ring: ring });
@@ -189,7 +190,7 @@ impl Drop for IoRing {
         unsafe {
             if self.ring == 0 as *mut u8 { return; }
             logos_io_uring_exit(self.ring);
-            dealloc(self.ring);
+            dealloc(self.ring, Layout::from_size_align_unchecked(logos_io_uring_sizeof() as usize, 16));
         }
     }
 }

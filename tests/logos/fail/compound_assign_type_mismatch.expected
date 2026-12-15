@@ -1,1 +1,1 @@
-type mismatch
+cannot add-assign `bool` to `i32` (E0277)

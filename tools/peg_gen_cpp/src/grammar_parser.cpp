@@ -54,6 +54,7 @@ enum class TK {
     ColonColon,     // ::
     DollarN,        // $1, $2, ... (digits follow $)
     DollarDots,     // $...
+    Spread,         // ...$N — a map spread in an action (text = "...$N")
 };
 
 struct Token {
@@ -196,6 +197,13 @@ private:
             }
             eat();
             return make(TK::Slash, start, ln, cn);
+        }
+
+        // ── ...$N map spread (an action entry: the captured sub-rule's map) ──
+        if (c == '.' && cur(1) == '.' && cur(2) == '.' && cur(3) == '$') {
+            eat(); eat(); eat(); eat();
+            while (pos_ < src_.size() && std::isdigit(cur())) eat();
+            return make(TK::Spread, start, ln, cn);
         }
 
         // ── $ captures ───────────────────────────────────────────────────
@@ -900,6 +908,19 @@ private:
         expect(TK::LBrace, "{");
         auto action = doc_.make_object_map().get();
         while (!lex_.at_end() && lex_.peek().kind != TK::RBrace) {
+            if (lex_.peek().kind == TK::Spread) {
+                // `...$N`: kept as the entry `...$N` → CAPTURE N; codegen merges
+                // the captured map's keys and refuses a collision or a non-map.
+                Token sp = lex_.next();
+                if (sp.text.size() <= 4) error(sp, "`...$` needs a capture number (`...$3`)");
+                auto node = make_tm(2);
+                node.put(ast::CODE,  AnyVal::from_value(ast::CAPTURE)).get();
+                node.put(ast::INDEX, AnyVal::from_value(parse_int(sp.text.substr(4)))).get();
+                if (action.has(sp.text)) error(sp, std::format("`{}` spread twice", sp.text));
+                action.put(sp.text, node.to_anyval()).get();
+                try_eat(TK::Comma);
+                continue;
+            }
             Token field = expect(TK::Ident, "field name");
             expect(TK::Colon, ":");
             auto expr = parse_action_expr();

@@ -1,5 +1,5 @@
 // Writ comprehension auto-coercion: i32, bool, str values (writ).
-package writ_comp_coerce;
+package writ_comp_coerce; use logos.lang.ops;
 
 use logos.lang.writ.comp_builder;
 use logos.lang.writ.container;

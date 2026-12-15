@@ -1,0 +1,9 @@
+// rustc's private_interfaces lint under `#[deny]` (ADR 0054 D6): a `pub` field of a `pub(crate)` struct
+// whose type is private is an error; reachable at the struct's `pub(crate)`.
+// rustc 1.98.1 --edition 2021: error: type `P` is more private than the item `W::p`, note: field `W::p` is
+// reachable at visibility `pub(crate)`, note: but type `P` is only usable at visibility `pub(self)`.
+package private_interfaces_deny_fail;
+struct P { v: i32 }
+#[deny(private_interfaces)]
+pub(crate) struct W { pub p: P }
+fn main() -> i32 { return W { p: P { v: 0 } }.p.v; }

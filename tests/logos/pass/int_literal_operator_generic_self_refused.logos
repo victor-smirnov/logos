@@ -1,0 +1,16 @@
+// Closed squeue row int_literal_operator_generic_self_refused (tier 3): `G { t: 0 } + x` over
+// `impl Add<u8> for G<i32>`, `impl Add<u16> for G<i32>`, x fixed to u16 later, was refused (the left operand's own
+// `{integer}` made the selection give up and x fell back at once). The obligation now waits for both variables
+// as rustc's: x's solution leaves one impl, which solves Self's (lit_joint_pick_). rustc 1.98.1 --edition 2021:
+// exit 203.
+package int_literal_operator_generic_self_refused;
+use logos.lang.ops;
+struct G<T> { t: T }
+impl Add<u8> for G<i32> { type Output = i32; fn add(self, x: u8) -> i32 { x as i32 + 100 } }
+impl Add<u16> for G<i32> { type Output = i32; fn add(self, x: u16) -> i32 { x as i32 + 200 } }
+fn main() -> i32 {
+    let x = 3;
+    let r = G { t: 0 } + x;
+    let _z: u16 = x;
+    return r;
+}

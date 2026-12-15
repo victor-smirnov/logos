@@ -1,0 +1,10 @@
+// ADR 0054 R4 neighbour (D4): `pub(crate) use` re-exports reach the packages of
+// their module (restreader reads restreexp::module_secret, restreexp::mp_crate),
+// as `pub(crate) use crate::mylib::f;` does in Rust.
+package vis_restricted_reexport_within_module;
+
+use restreader;
+
+fn main() -> i32 {
+    return restreader::through_restricted() - 68;   // 99 + 3 - 68 = 34
+}

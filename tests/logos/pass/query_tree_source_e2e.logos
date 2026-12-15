@@ -58,7 +58,7 @@
 //   (f) PARITY — every leg answers identically over the static walker and over
 //       the dynamic one, row for row.
 // Exit 0 iff every assertion holds; a nonzero code names the first failure.
-package test;
+package test; use logos.lang.ops;
 
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;

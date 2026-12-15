@@ -1,0 +1,88 @@
+// An owning `Box<dyn Tr>` / `Box<dyn Fn()>` field of a lifetime-generic struct is `+ 'static` and owes nothing to the
+// struct's lifetime (squeue box_dyn_field_of_lifetime_struct_refused, closed): the borrow checker gives the field the
+// 'static region (a written `+ 'a` the struct's), and reading it out of a parameter retains nothing of that
+// parameter. A `&'static` field likewise. rustc 1.98.1 --edition 2021 twin: the same stdout, exit 0.
+package objlt_box_dyn_field_admit;
+use logos.std.fmt; use logos.mem.boxed;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+struct S<T: ?Sized> { a: i64, t: T }
+// c1_box_dyn_field_ref_arg (rustc exit 1)
+struct C_0<'a> { e: Box<dyn Tr>, z: &'a i64 }
+fn mkb_0(k: i64) -> Box<dyn Tr> { return Box::new(D { k: k }); }
+fn rd_0(x: &Box<dyn Tr>) -> i64 { return x.get(); }
+fn cell_0() -> i32 { let zz: i64 = 3; let cs: C_0 = C_0 { e: mkb_0(1), z: &zz }; let r = rd_0(&cs.e); return r as i32; }
+// c3_box_dyn_field_move_out_past_scope (rustc exit 4)
+struct C_1<'a> { e: Box<dyn Tr>, z: &'a i64 }
+fn mkb_1(k: i64) -> Box<dyn Tr> { return Box::new(D { k: k }); }
+fn cell_1() -> i32 { let b: Box<dyn Tr>; { let zz: i64 = 3; let cs: C_1 = C_1 { e: mkb_1(4), z: &zz }; b = cs.e; } return b.get() as i32; }
+// c5_box_dyn_fn_field_ref_arg (rustc exit 5)
+struct C_2<'a> { e: Box<dyn Fn() -> i64>, z: &'a i64 }
+fn rd_2(x: &Box<dyn Fn() -> i64>) -> i64 { return x(); }
+fn cell_2() -> i32 { let zz: i64 = 3; let cs: C_2 = C_2 { e: Box::new(|| -> i64 { return 5; }), z: &zz }; return rd_2(&cs.e) as i32; }
+// c6_box_dyn_field_take_fn (rustc exit 6)
+struct C_3<'a> { e: Box<dyn Tr>, z: &'a i64 }
+fn mkb_3(k: i64) -> Box<dyn Tr> { return Box::new(D { k: k }); }
+fn take_3<'a>(c: C_3<'a>) -> Box<dyn Tr> { return c.e; }
+fn cell_3() -> i32 { let b: Box<dyn Tr>; { let zz: i64 = 3; let cs: C_3 = C_3 { e: mkb_3(6), z: &zz }; b = take_3(cs); } return b.get() as i32; }
+// c7_enum_box_dyn_payload_ref_arg (rustc exit 7)
+enum E_4<'a> { A(Box<dyn Tr>), B(&'a i64) }
+fn mkb_4(k: i64) -> Box<dyn Tr> { return Box::new(D { k: k }); }
+fn rd_4(x: &Box<dyn Tr>) -> i64 { return x.get(); }
+fn cell_4() -> i32 { let zz: i64 = 3; let e: E_4 = E_4::A(mkb_4(7)); let mut r: i64 = 0; let _u = E_4::B(&zz); match &e { E_4::A(b) => { r = rd_4(b); } E_4::B(z) => { r = **z; } } return r as i32; }
+// c8_box_dyn_field_mut_ref_arg (rustc exit 8)
+struct C_5<'a> { e: Box<dyn Tr>, z: &'a i64 }
+fn mkb_5(k: i64) -> Box<dyn Tr> { return Box::new(D { k: k }); }
+fn wr_5(x: &mut Box<dyn Tr>) { *x = mkb_5(8); }
+fn cell_5() -> i32 { let zz: i64 = 3; let mut cs: C_5 = C_5 { e: mkb_5(1), z: &zz }; wr_5(&mut cs.e); return cs.e.get() as i32; }
+// c9_box_dyn_tuple_with_ref_arg (rustc exit 9)
+fn mkb_6(k: i64) -> Box<dyn Tr> { return Box::new(D { k: k }); }
+fn rd_6(x: &Box<dyn Tr>) -> i64 { return x.get(); }
+fn cell_6() -> i32 { let zz: i64 = 3; let t: (Box<dyn Tr>, &i64) = (mkb_6(9), &zz); return rd_6(&t.0) as i32; }
+// c10_box_dyn_field_ret_ref_from_fn (rustc exit 10)
+struct C_7<'a> { e: Box<dyn Tr>, z: &'a i64 }
+fn mkb_7(k: i64) -> Box<dyn Tr> { return Box::new(D { k: k }); }
+fn pick_7<'c, 'a>(c: &'c C_7<'a>) -> &'c Box<dyn Tr> { return &c.e; }
+fn cell_7() -> i32 { let zz: i64 = 3; let cs: C_7 = C_7 { e: mkb_7(10), z: &zz }; let r = pick_7(&cs); return r.get() as i32; }
+// c11_box_dyn_plus_a_field_rd_plus_b (rustc exit 11)
+struct C_8<'a> { e: Box<dyn Tr + 'a>, z: &'a i64 }
+fn mkb_8(k: i64) -> Box<dyn Tr> { return Box::new(D { k: k }); }
+fn rd_8<'b>(x: &Box<dyn Tr + 'b>) -> i64 { return x.get(); }
+fn cell_8() -> i32 { let zz: i64 = 3; let cs: C_8 = C_8 { e: mkb_8(11), z: &zz }; return rd_8(&cs.e) as i32; }
+// c12_box_dyn_field_store_into_static_vec (rustc exit 12)
+struct C_9<'a> { e: Box<dyn Tr>, z: &'a i64 }
+fn mkb_9(k: i64) -> Box<dyn Tr> { return Box::new(D { k: k }); }
+fn keep_9(v: &mut Vec<Box<dyn Tr>>, c: C_9) { v.push(c.e); }
+fn cell_9() -> i32 { let mut v: Vec<Box<dyn Tr>> = Vec::new(); { let zz: i64 = 3; let cs: C_9 = C_9 { e: mkb_9(12), z: &zz }; keep_9(&mut v, cs); } return v[0].get() as i32; }
+// c13_static_ref_field_of_lt_struct (rustc exit 13)
+struct C_10<'a> { s: &'static i64, z: &'a i64 }
+static X_10: i64 = 13;
+fn keep_10(x: &'static i64) -> i64 { return *x; }
+fn cell_10() -> i32 { let r: i64; { let zz: i64 = 3; let cs: C_10 = C_10 { s: &X_10, z: &zz }; r = keep_10(cs.s); } return r as i32; }
+// c17_box_dyn_plus_a_field_kept_ok (rustc exit 17)
+struct C_11<'a> { e: Box<dyn Tr + 'a>, z: &'a i64 }
+struct W_11<'b> { r: &'b i64 }
+impl<'b> Tr for W_11<'b> { fn get(&self) -> i64 { return *self.r; } }
+fn cell_11() -> i32 { let zz: i64 = 17; let cs: C_11 = C_11 { e: Box::new(W_11 { r: &zz }), z: &zz }; return cs.e.get() as i32; }
+// c21_box_dyn_field_into_plus_a_result (rustc exit 21)
+struct C_12<'a> { e: Box<dyn Tr>, z: &'a i64 }
+fn mkb_12(k: i64) -> Box<dyn Tr> { return Box::new(D { k: k }); }
+fn take_12<'a>(c: C_12<'a>) -> Box<dyn Tr + 'a> { return c.e; }
+fn cell_12() -> i32 { let zz: i64 = 3; let cs: C_12 = C_12 { e: mkb_12(21), z: &zz }; let b = take_12(cs); return b.get() as i32; }
+fn main() -> i32 {
+    println!("{}", cell_0());
+    println!("{}", cell_1());
+    println!("{}", cell_2());
+    println!("{}", cell_3());
+    println!("{}", cell_4());
+    println!("{}", cell_5());
+    println!("{}", cell_6());
+    println!("{}", cell_7());
+    println!("{}", cell_8());
+    println!("{}", cell_9());
+    println!("{}", cell_10());
+    println!("{}", cell_11());
+    println!("{}", cell_12());
+    return 0;
+}

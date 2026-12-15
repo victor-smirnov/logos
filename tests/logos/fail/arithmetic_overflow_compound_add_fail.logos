@@ -1,0 +1,7 @@
+// arithmetic_overflow at a compound assignment: `x += 10` with `x: u8 = 250`. rustc 1.98.1 --edition 2021: error.
+package arithmetic_overflow_compound_add_fail;
+fn main() -> i32 {
+    let mut x: u8 = 250;
+    x += 10;
+    return x as i32;
+}

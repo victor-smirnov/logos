@@ -1,0 +1,71 @@
+// ADR 0048 R24 (OQ36): the vector as a Deem DML target. Its rows are values at
+// positions, so an insert appends its query's values in query order, a delete
+// removes the positions its query found, and an update sets them; every
+// position is the one before the statement. 3000 values (i·7919) % 10007; a
+// delete by value (scattered positions), a delete of positions 100..=1099 (one
+// run), an update by value, an insert that reads its own target, and a delete
+// with no predicate. Expected from /home/logos/sandbox/r24/vdml_model.py, a Python list.
+package test;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.std.wql.dml;
+use logos.mem.collections.vec;
+use logos.lang.result;
+use logos.std.io;
+use logos.std.fmt;
+
+container V { kind vector; entry { val: u64 } measure count; }
+pub struct Src { pub x: u64 }
+
+pub deem add(v: &mut <typeof(V) as CtrFamily>::Handle, src: &[Src]) { insert into v from src a select a.x }
+pub deem drop3(v: &mut <typeof(V) as CtrFamily>::Handle) { delete from v e where e.val % 3 == 0 }
+pub deem cut(v: &mut <typeof(V) as CtrFamily>::Handle, lo: i64, hi: i64) { delete from v e where e.pos >= lo && e.pos <= hi }
+pub deem shrink(v: &mut <typeof(V) as CtrFamily>::Handle) { update v e set val = e.val - 9000 where e.val > 9000 }
+pub deem dup(v: &mut <typeof(V) as CtrFamily>::Handle) { insert into v from v e where e.val < 50 select e.val * 2 }
+pub deem clear(v: &mut <typeof(V) as CtrFamily>::Handle) { delete from v e }
+pub deem vals(v: &<typeof(V) as CtrFamily>::Handle) { from v e select e.val }
+
+fn list(xs: &Vec<u64>, from: usize, to: usize) -> String {
+    let mut s: String = String::from("[");
+    let mut i: usize = from;
+    while i < to { if i > from { s.push_str(", "); } s.push_str(format!("{}", xs[i]).as_str()); i = i + 1; }
+    s.push_str("]");
+    return s;
+}
+fn summ(tag: &str, v: &<typeof(V) as CtrFamily>::Handle) {
+    let xs: Vec<u64> = vals(v).unwrap();
+    let mut sum: u64 = 0u64;
+    let mut i: usize = 0;
+    while i < xs.len() { sum = sum.wrapping_add(xs[i]); i = i + 1; }
+    let n: usize = xs.len();
+    let f: usize = if n < 5 { n } else { 5 };
+    let l: usize = if n < 3 { 0 } else { n - 3 };
+    println_string(&format!("{}: n={} sum={} first={} last={}", tag, n, sum, list(&xs, 0, f), list(&xs, l, n)));
+}
+
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let mut v = create_ctr::<typeof(V)>(&s1, 2u64).unwrap();
+    let mut src: Vec<Src> = Vec::new();
+    let mut i: u64 = 0u64;
+    while i < 3000u64 { src.push(Src { x: (i * 7919u64) % 10007u64 }); i = i + 1u64; }
+    println_string(&format!("add {}", add(&mut v, src.as_slice()).unwrap()));
+    summ("after add", &v);
+    println_string(&format!("drop3 {}", drop3(&mut v).unwrap()));
+    summ("after drop3", &v);
+    println_string(&format!("cut {}", cut(&mut v, 100i64, 1099i64).unwrap()));
+    summ("after cut", &v);
+    println_string(&format!("shrink {}", shrink(&mut v).unwrap()));
+    summ("after shrink", &v);
+    println_string(&format!("dup {}", dup(&mut v).unwrap()));
+    summ("after dup", &v);
+    println_string(&format!("clear {}", clear(&mut v).unwrap()));
+    summ("after clear", &v);
+    if !v.check() { return 1i32; }
+    return 0i32;
+}

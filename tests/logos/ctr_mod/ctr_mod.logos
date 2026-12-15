@@ -10,8 +10,16 @@ use logos.lang.marker;
 use logos.std.wql.wql;
 use logos.lcm.canon.container_item;
 use logos.lang.mem;
+use logos.lang.alloc;
 
 pub container Boxes<V> {
+    kind vector;
+    entry { elem: V }
+}
+
+// ADR 0054 D3: a restricted container is named only inside this module
+// (container_private_from_module_fail).
+pub(crate) container Crates<V> {
     kind vector;
     entry { elem: V }
 }
@@ -29,7 +37,7 @@ pub struct BoxCtr<T: Copy> {
 impl<T: Copy> BoxCtr<T> {
     pub static fn new(cap: usize) -> BoxCtr<T> {
         let bytes: usize = cap * sizeof::<T>();
-        return BoxCtr { mem: unsafe { alloc(bytes) }, n: 0, cap: cap, _t: PhantomData {} };
+        return BoxCtr { mem: unsafe { alloc(Layout::from_size_align_unchecked(bytes, 8)) }, n: 0, cap: cap, _t: PhantomData {} };
     }
     pub fn count(self: &BoxCtr<T>) -> i64 { return self.n as i64; }
     pub fn get(self: &BoxCtr<T>, i: i64) -> T {

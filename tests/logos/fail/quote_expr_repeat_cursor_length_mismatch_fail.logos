@@ -1,0 +1,22 @@
+// quote_expr_repeat_cursor_length_mismatch_fail — quote_expr!'s own copy of
+// the repeat count (logos_quote_expr_subst) had the same hole as quote_item!'s:
+// Vec cursors xs = [a, b], ys = [p, q, r] in one `#(...),*` compiled and
+// dropped `r` (exit 33 = a+p + b+q); the other order failed as "metacall
+// thunk returned null", the reason never printed (the null-thunk path
+// returned before draining the metacall's diagnostics). Fixed-size arrays
+// are refused by sema already; a Vec's length is only known at expansion.
+package quote_expr_repeat_cursor_length_mismatch_fail;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.wstatic;
+use logos.mem.collections.vec;
+fn build_expr() -> ExprBlob {
+    let mut xs: Vec<Ident> = Vec::<Ident>::new(); xs.push(Ident::new("a")); xs.push(Ident::new("b"));
+    let mut ys: Vec<Ident> = Vec::<Ident>::new(); ys.push(Ident::new("p")); ys.push(Ident::new("q")); ys.push(Ident::new("r"));
+    return quote_expr! { tot(&[#(#xs + #ys),*]) };
+}
+fn tot(s: &[i32]) -> i32 { let mut t: i32 = 0; let mut i: usize = 0; while i < s.len() { t = t + s[i]; i = i + 1; } return t; }
+fn main() -> i32 { unsafe {
+    let a: i32 = 1; let b: i32 = 2; let p: i32 = 10; let q: i32 = 20; let r: i32 = 40;
+    let s: i32 = metacall build_expr();
+    return s;
+} }

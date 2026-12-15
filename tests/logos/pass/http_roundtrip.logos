@@ -44,7 +44,7 @@ fn client_fiber(arg: i64) {
                 if (*bp).length() != expected.len() { *rp = 11; return; }
                 let mut i: usize = 0;
                 while i < expected.len() {
-                    if (*bp).get(i) != expected.as_ptr()[i] { *rp = 12; return; }
+                    if (&*bp).get(i) != expected.as_ptr()[i] { *rp = 12; return; }
                     i = i + 1;
                 }
                 *rp = 42;

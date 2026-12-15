@@ -1,0 +1,42 @@
+// ADR 0056 R1: logos.std.alloc::System as GlobalAlloc (over-aligned alloc, alloc_zeroed, realloc) and as
+// Allocator (a ZST layout is the dangling pointer), Global's allocate_zeroed / grow / shrink defaults, the
+// Layout-carrying free fns, Layout::repeat / dangling_ptr. Expected stdout is rustc 1.98.1's.
+package alloc_system_global_api;
+use logos.std.fmt;
+use logos.lang.mem;
+use logos.lang.ptr;
+use logos.lang.alloc;
+use logos.std.alloc;
+
+fn main() {
+    unsafe {
+        let l = Layout::from_size_align(64, 64).unwrap();
+        let p = System.alloc(l);
+        println!("{}", (p as usize) % 64);
+        let z = System.alloc_zeroed(Layout::from_size_align(32, 8).unwrap());
+        println!("{}", *z.add(31));
+        let q = System.realloc(z, Layout::from_size_align(32, 8).unwrap(), 128);
+        println!("{}", (q as usize) != 0);
+        System.dealloc(q, Layout::from_size_align(128, 8).unwrap());
+        System.dealloc(p, l);
+        let b = System.allocate(Layout::new::<u64>()).unwrap();
+        println!("{}", b.len());
+        System.deallocate(b.cast::<u8>(), Layout::new::<u64>());
+        let e = System.allocate(Layout::new::<()>()).unwrap();
+        println!("{} {}", e.len(), e.cast::<u8>().as_ptr() as usize);
+        let g = Global.allocate_zeroed(Layout::new::<u64>()).unwrap();
+        println!("{}", *(g.cast::<u64>().as_ptr()));
+        let g2 = Global.grow(g.cast::<u8>(), Layout::new::<u64>(), Layout::new::<[u64; 4]>()).unwrap();
+        println!("{}", g2.len());
+        let g3 = Global.shrink(g2.cast::<u8>(), Layout::new::<[u64; 4]>(), Layout::new::<u32>()).unwrap();
+        println!("{}", g3.len());
+        Global.deallocate(g3.cast::<u8>(), Layout::new::<u32>());
+        let r = alloc(Layout::new::<u64>());
+        dealloc(r, Layout::new::<u64>());
+        let (rl, st) = Layout::from_size_align(5, 4).unwrap().repeat(3).unwrap();
+        println!("{} {} {}", rl.size(), rl.align(), st);
+        println!("{}", Layout::array::<u64>(usize::MAX).is_err());
+        let d = Layout::from_size_align(3, 8).unwrap().dangling_ptr();
+        println!("{}", d.as_ptr() as usize);
+    }
+}

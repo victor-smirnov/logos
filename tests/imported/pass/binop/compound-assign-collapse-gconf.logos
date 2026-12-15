@@ -8,7 +8,7 @@
 // semantics; struct places with an `*Assign` impl get `op_assign(&mut place, rhs)`).
 // ~450 lines of specialised lowerings removed. (Bare `*p op= v` stays in
 // deref_write_stmt — `*p` is not an `atom`.)
-package binop_compound_collapse;
+package binop_compound_collapse; use logos.lang.ops;
 
 struct Inner { v: i64 }
 struct Outer { inner: Inner }

@@ -1,0 +1,14 @@
+// Closed squeue row box_dst_field_move_out_refused (tier 3): `let b = q.s;` moving a non-Copy field out of an owning
+// `Box<M<dyn Tr>>` was refused. The move is the path `q.*.s`, as a sized Box's; the box's drop skips it and drops the
+// rest. rustc 1.98.1 --edition 2021: exit 5.
+package box_dst_field_move_out_refused;
+use logos.mem.boxed;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+struct M<T: ?Sized> { s: Box<i64>, t: T }
+fn main() -> i32 {
+    let q: Box<M<dyn Tr>> = Box::new(M { s: Box::new(5), t: D { k: 1 } });
+    let b = q.s;
+    return *b as i32;
+}

@@ -1,0 +1,11 @@
+// Squeue zero_length_array_index_unchecked's class: an index into a zero-length array had no bounds check (mlir-gen's
+// array length read 0 as "no static length"; the storage's own extent now bounds a metaprogram's `[Type; 0]`-typed local).
+// `a[i]` with `a: &[i64; 0]` (the length behind the reference). rustc 1.98.1 --edition 2021: prints `b`, exit 101.
+package zero_length_array_ref_param_traps;
+use logos.std.fmt;
+fn k(x: usize) -> usize { return x; }
+fn f(a: &[i64; 0], i: usize) -> i64 { return a[i]; }
+fn run() -> i32 {
+    let a: [i64; 0] = []; println!("b"); println!("{}", f(&a, k(0))); return 18;
+}
+fn main() -> i32 { return run(); }

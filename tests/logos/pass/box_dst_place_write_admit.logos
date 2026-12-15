@@ -1,0 +1,37 @@
+// A write through an owning `Box<S<dyn Tr>>` is as mutable as the box's place (squeue box_dst_field_write_refused,
+// closed): `q.a = ..`, `q.a += ..`, `q.t.set(..)` (`&mut self` on the `dyn` tail), inside a closure, after a move
+// into a `let mut`, through a field of a `let mut` struct, `&mut q.a`, `&mut *q` (a reborrow, not a move of q),
+// `&mut b` at `&mut Box<S<dyn Tr>>` and at `&mut S<dyn Tr>`. rustc 1.98.1 --edition 2021 twin: the same stdout, exit 0.
+package box_dst_place_write_admit;
+use logos.std.fmt; use logos.mem.boxed;
+trait Tr { fn get(&self) -> i64; fn set(&mut self, v: i64); }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } fn set(&mut self, v: i64) { self.k = v; } }
+struct S<T: ?Sized> { a: i64, t: T }
+struct H { z: i64, f: Box<S<dyn Tr>> }
+fn wb(x: &mut Box<S<dyn Tr>>) { x.a = 5; x.t.set(6); }
+fn ws(x: &mut S<dyn Tr>) { x.a = x.a + 100; x.t.set(x.t.get() + 100); }
+fn run() -> i32 {
+    let mut q: Box<S<dyn Tr>> = Box::new(S { a: 40, t: D { k: 30 } });
+    q.a = 7;
+    q.t.set(9);
+    println!("{} {}", q.a, q.t.get());
+    q.a += 1;
+    { let mut c = || { q.a = 30; q.t.set(31); }; c(); }
+    println!("{} {}", q.a, q.t.get());
+    let mut z = q;
+    z.t.set(5);
+    { let p = &mut z.a; *p = 4; }
+    { let p = &mut *z; p.a = p.a + 1; }
+    println!("{} {}", z.a, z.t.get());
+    wb(&mut z);
+    ws(&mut z);
+    println!("{} {}", z.a, z.t.get());
+    let mut h = H { z: 1, f: Box::new(S { a: 20, t: D { k: 7 } }) };
+    h.f.a = 3;
+    h.f.t.set(8);
+    ws(&mut h.f);
+    println!("{} {} {}", h.z, h.f.a, h.f.t.get());
+    return 0;
+}
+fn main() -> i32 { return run(); }

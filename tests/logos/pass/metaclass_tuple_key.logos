@@ -1,0 +1,20 @@
+// ADR 0048 R18: a WritStatic CFG whose key is a written tuple type
+// `<type:(i64, u64)>` names a container family. Two byte-identical tuple-key
+// CFGs — one through a const, one inline at the type-arg position — resolve to
+// the SAME CtrClass type (identity keyed by the CFG content hash).
+package main;
+
+use logos.lcm.canon.metaclass;
+use logos.lcm.canon.container_item;
+use logos.lang.writ.wstatic;
+
+pub const PairsCfg: WritStatic = @{ "kind": "ordered_map", "key": <type:(i64, u64)>, "value": <type:u64> };
+pub type Pairs = CtrClass<PairsCfg>;
+pub type PairsTwin = CtrClass<@{ "kind": "ordered_map", "key": <type:(i64, u64)>, "value": <type:u64> }>;
+
+fn take_pairs(x: Pairs) -> i32 { return 43i32; }
+
+fn main() -> i32 {
+    let p: PairsTwin = PairsTwin {};
+    return take_pairs(p);
+}

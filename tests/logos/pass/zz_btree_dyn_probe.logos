@@ -23,6 +23,7 @@ package zz_btree_dyn_probe;
 
 use logos.mem.collections.vec;
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.lang.ptr;
 use logos.lang.drop;
 use logos.lang.cmp; use logos.lang.cmp; use logos.lang.fabric;
@@ -87,7 +88,7 @@ impl<const STORE_CFG: WritStatic> BTreeNode<STORE_CFG> for LeafN<STORE_CFG> {
 }
 
 unsafe fn leaf_new(id: u64, snap_id: u64, tag: u64, counter: *mut u64) -> *mut LeafN<StoreCfg> {
-    let p: *mut LeafN<StoreCfg> = alloc(sizeof::<LeafN<StoreCfg>>()) as *mut LeafN<StoreCfg>;
+    let p: *mut LeafN<StoreCfg> = alloc(Layout::new::<LeafN<StoreCfg>>()) as *mut LeafN<StoreCfg>;
     p.base.rc          = 1u64;
     p.base.id          = id;
     p.base.snapshot_id = snap_id;
@@ -118,7 +119,7 @@ impl<const STORE_CFG: WritStatic> BTreeNode<STORE_CFG> for BranchN<STORE_CFG> {
 }
 
 unsafe fn branch_new(id: u64, snap_id: u64, counter: *mut u64) -> *mut BranchN<StoreCfg> {
-    let p: *mut BranchN<StoreCfg> = alloc(sizeof::<BranchN<StoreCfg>>()) as *mut BranchN<StoreCfg>;
+    let p: *mut BranchN<StoreCfg> = alloc(Layout::new::<BranchN<StoreCfg>>()) as *mut BranchN<StoreCfg>;
     p.base.rc          = 1u64;
     p.base.id          = id;
     p.base.snapshot_id = snap_id;
@@ -159,8 +160,15 @@ impl<const STORE_CFG: WritStatic> Drop for NodeARC<STORE_CFG> {
             let rcp: *mut u64 = data_p as *mut u64;
             *rcp = *rcp - 1u64;
             if *rcp == 0u64 {
+                // the block's layout off the header (`Layout::for_value(&*self.p)` here is
+                // squeue const_generic_dyn_raw_deref_arg_ice)
+                let layout: Layout = if (*(data_p as *mut NodeBase<STORE_CFG>)).is_leaf {
+                    Layout::new::<LeafN<STORE_CFG>>()
+                } else {
+                    Layout::new::<BranchN<STORE_CFG>>()
+                };
                 self.p.__drop_in_place();   // dyn dispatch — fires user Drop + field destructors
-                dealloc(data_p);
+                dealloc(data_p, layout);
             }
         }
     }

@@ -1,0 +1,11 @@
+stdout:
+ctor 1 20
+variant 3 40
+fn 560
+method 87
+array 9 10
+tuple 11 120
+deferred 13 140
+field 15 160
+ret 17
+at 17

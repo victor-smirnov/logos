@@ -1,0 +1,13 @@
+exit: 0
+stdout:
+str_is_str=[1]
+u8s_is_slice=[1]
+str_ne_u8s=[1]
+u8s_elem_u8=[1]
+i64s_elem_i64=[1]
+arr_elem_i64=[1]
+arr_len_3=[1]
+str_unsized=[1]
+rstr_pointee_str=[1]
+ru8s_pointee_slice=[1]
+rstr_pointee_is_str=[1]

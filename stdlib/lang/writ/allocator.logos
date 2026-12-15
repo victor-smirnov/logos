@@ -1,6 +1,6 @@
 // Logos Writ stdlib — writ.allocator
 //
-// Allocator: the never-move segment arena that owns a Writ container's bytes.
+// WritZone: the never-move segment arena that owns a Writ container's bytes.
 //
 // Writ never relocates live data. Growth does NOT realloc/move: when the
 // current segment is full, a fresh segment is malloc'd and APPENDED. Existing
@@ -13,8 +13,8 @@
 // Object references stored in the data are self-relative (compiler-derived for
 // #[zoned] fields — see docs/internals/ref-repr-design.md §6).
 //
-// (Renamed from `Holder` 2026-06-04: "Allocator" is the accurate name for the
-// segment arena, and frees "holder" for the residency root of writ §5-6.)
+// (Renamed from `Holder`, then from `Allocator` to `WritZone` by
+// ADR 0056 D2: `Allocator` is core's trait, logos.lang.alloc.)
 //
 // See docs/internals/writ-design.md §3.
 
@@ -22,9 +22,9 @@ package logos.lang.writ.allocator;
 
 use logos.lang.panic;
 use logos.lang.ptr;
+use logos.lang.mem;
+use logos.lang.alloc;
 
-extern fn malloc(size: i64) -> *mut u8;
-extern fn free(ptr: *mut u8);
 
 // A never-moved chunk: an inline header followed immediately by `cap` data
 // bytes (one malloc per segment). This is a real custom-DST — `data: [u8]` is
@@ -62,10 +62,15 @@ unsafe fn seg_data(seg: *mut Segment) -> i64 {
     return (seg as i64) + (sizeof::<Segment>() as i64);
 }
 
+// The layout of a segment chunk of `cap` data bytes: the header, then the data.
+fn segment_layout(cap: i64) -> Layout {
+    unsafe { return Layout::from_size_align_unchecked(sizeof::<Segment>() + (cap as usize), align_of::<i64>()); }
+}
+
 // Allocate one never-moved segment chunk: header + `cap` data bytes.
 // Returns null on OOM.
 unsafe fn segment_make(cap: i64) -> *mut Segment {
-    let raw: *mut u8 = malloc((sizeof::<Segment>() as i64) + cap);
+    let raw: *mut u8 = alloc(segment_layout(cap));
     if raw.is_null() { return null_mut::<Segment>(); }
     let seg: *mut Segment = raw as *mut Segment;
     seg.next = null_mut::<Segment>();
@@ -76,7 +81,7 @@ unsafe fn segment_make(cap: i64) -> *mut Segment {
 
 /// Owns a singly-linked list of never-moved segments.
 /// Bump-allocates within `current`, appends a new segment when full, frees all on drop.
-pub struct Allocator {
+pub struct WritZone {
     /// First segment — the walk start for freeing all segments en masse.
     pub head:     *mut Segment,   // first segment (free-en-masse walk start)
     /// The segment currently being bump-allocated into.
@@ -87,14 +92,14 @@ pub struct Allocator {
 
 /// Creates an allocator with an initial segment of `seg_size` data bytes.
 /// On OOM the returned allocator has a null `head` (`allocator_alloc` then returns null).
-pub unsafe fn allocator_new(seg_size: i64) -> Allocator {
+pub unsafe fn allocator_new(seg_size: i64) -> WritZone {
     let seg: *mut Segment = segment_make(seg_size);
-    return Allocator { head: seg, current: seg, seg_size: seg_size };
+    return WritZone { head: seg, current: seg, seg_size: seg_size };
 }
 
 // Append a fresh segment with at least `min_cap` data bytes after `current`,
 // make it current. Returns the new segment, or null on OOM.
-unsafe fn allocator_append(a: *mut Allocator, min_cap: i64) -> *mut Segment {
+unsafe fn allocator_append(a: *mut WritZone, min_cap: i64) -> *mut Segment {
     let cap: i64 = if a.seg_size >= min_cap { a.seg_size } else { min_cap };
     let seg: *mut Segment = segment_make(cap);
     if seg.is_null() { return null_mut::<Segment>(); }
@@ -122,7 +127,7 @@ unsafe fn allocator_append(a: *mut Allocator, min_cap: i64) -> *mut Segment {
 /// allocator floors it to 2 (a Ref'd object's low bit must be 0). Returns a
 /// pointer into a never-moved segment (stable for the allocator's lifetime), or
 /// null on OOM.
-pub unsafe fn allocator_alloc(a: *mut Allocator, size: i64, align: i64) -> *mut u8 {
+pub unsafe fn allocator_alloc(a: *mut WritZone, size: i64, align: i64) -> *mut u8 {
     let al: i64 = if align < 2i64 { 2i64 } else { align };
     let seg: *mut Segment = a.current;
     // `allocator_new` documents "on OOM head is null, allocator_alloc then returns
@@ -153,7 +158,7 @@ pub unsafe fn allocator_alloc(a: *mut Allocator, size: i64, align: i64) -> *mut 
 }
 
 /// Whether `p` lies inside one of this allocator's segment data regions.
-pub unsafe fn allocator_owns(a: *const Allocator, p: *const u8) -> bool {
+pub unsafe fn allocator_owns(a: *const WritZone, p: *const u8) -> bool {
     let x: i64 = p as i64;
     let mut seg: *mut Segment = a.head;
     while !seg.is_null() {
@@ -167,30 +172,30 @@ pub unsafe fn allocator_owns(a: *const Allocator, p: *const u8) -> bool {
 /// Frees all segments en masse. The allocator must not be used afterwards.
 /// Idempotent: nulls `head`/`current`, so a second call (or the `Drop` impl after
 /// an explicit free) walks a null list and is a no-op — no double-free.
-pub unsafe fn allocator_free(a: *mut Allocator) {
+pub unsafe fn allocator_free(a: *mut WritZone) {
     let mut seg: *mut Segment = a.head;
     while !seg.is_null() {
         let nxt: *mut Segment = seg.next;
-        free(seg as *mut u8);
+        dealloc(seg as *mut u8, segment_layout(seg.cap));
         seg = nxt;
     }
     a.head    = null_mut::<Segment>();
     a.current = null_mut::<Segment>();
 }
 
-// RAII: the Allocator owns its segments; dropping it frees them en masse. A
-// `Writ` container holds the Allocator by value, so dropping the container
+// RAII: the WritZone owns its segments; dropping it frees them en masse. A
+// `Writ` container holds the WritZone by value, so dropping the container
 // (scope exit) auto-frees the whole never-move arena — no manual free needed.
 // Composes with an explicit `allocator_free`/`writ_free`: that call nulls
 // `head`, so this drop then walks an empty list (idempotent — no double-free).
-impl Drop for Allocator {
+impl Drop for WritZone {
     /// Frees all segments en masse; a no-op if `allocator_free` already ran (idempotent).
-    fn drop(self: &mut Allocator) {
+    fn drop(self: &mut WritZone) {
         unsafe {
             let mut seg: *mut Segment = self.head;
             while !seg.is_null() {
                 let nxt: *mut Segment = seg.next;
-                free(seg as *mut u8);
+                dealloc(seg as *mut u8, segment_layout(seg.cap));
                 seg = nxt;
             }
         }

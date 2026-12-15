@@ -762,6 +762,57 @@ def archives():
     return sorted(os.path.join(LIBDIR, a) for a in os.listdir(LIBDIR) if a.endswith(".a"))
 
 
+# ── RUSTC ORACLE CACHE ──────────────────────────────────────────────────────
+# rustc's answer for a program is a function of the rustc build, the runner and
+# the program text; a gate used to re-ask it for every unchanged program on every
+# run. Keyed by all of them (`rustc -vV`, the runner's own source, RUSTC_BOOTSTRAP,
+# the text). LOGOS_RUSTC_CACHE=<dir> moves the store, =off bypasses it. Only a
+# final answer is stored: a run that timed out or died on a signal, and a refusal
+# that is not a rustc diagnostic (linker, resources, rustc ICE), are re-asked.
+RUST_CACHE = os.environ.get("LOGOS_RUSTC_CACHE") or os.path.join(
+    os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "logos", "rustc-oracle")
+RUST_TRANSIENT = re.compile(r"linking with|could not exec|internal compiler error|panicked at|"
+                            r"Resource temporarily|No space left|Cannot allocate|failed to (?:spawn|run|write)")
+_rustc_id = []
+
+
+def cached_rust(fn):
+    import inspect
+    tag = hashlib.sha256(inspect.getsource(fn).encode()).hexdigest()
+
+    def run(d, src):
+        if RUST_CACHE == "off":
+            return fn(d, src)
+        if not _rustc_id:
+            _rustc_id.append(subprocess.run([RUSTC, "-vV"], capture_output=True, text=True).stdout)
+        key = hashlib.sha256(json.dumps([_rustc_id[0], tag, os.environ.get("RUSTC_BOOTSTRAP", ""), src],
+                                        sort_keys=True).encode()).hexdigest()
+        path = os.path.join(RUST_CACHE, key[:2], key + ".json")
+        try:
+            hit = json.load(open(path))
+            for name, text in ({"p.rs": src} if isinstance(src, str) else src).items():  # kept for reading
+                os.makedirs(os.path.dirname(os.path.join(d, name)), exist_ok=True)
+                open(os.path.join(d, name), "w").write(text)
+            return {k: v.replace("\0D\0", d) if isinstance(v, str) else v for k, v in hit.items()}
+        except (OSError, ValueError):
+            pass
+        r = fn(d, src)
+        final = (isinstance(r.get("rc"), int) and r["rc"] >= 0) if r["compiled"] else \
+            ("error" in r["err"] and not RUST_TRANSIENT.search(r["err"]))
+        if final:
+            try:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                tmp = f"{path}.{os.getpid()}.{id(r)}"
+                with open(tmp, "w") as f:
+                    json.dump({k: v.replace(d, "\0D\0") if isinstance(v, str) else v for k, v in r.items()}, f)
+                os.replace(tmp, path)
+            except OSError:
+                pass
+        return r
+    return run
+
+
+@cached_rust
 def run_rust(d, src):
     path = os.path.join(d, "p.rs")
     open(path, "w").write(src)
@@ -914,7 +965,7 @@ CLUSTER_RULES = [
     ("R16", lambda r, s, n: r["verdict"] == "CRASH" and _ax(n, 0) in ("rc", "arc") and _ax(n, 3) in ("fn", "fnmut")),
     ("R17", lambda r, s, n: _ax(n, 0) in ("ref", "mut") and _ax(n, 3) in ("fn", "fnmut") and r["verdict"] in ("DIFFERS", "CRASH")),
     ("R18", lambda r, s, n: "unsupported cast" in s),
-    ("R19", lambda r, s, n: "receiver is not a struct" in s),
+    ("R19", lambda r, s, n: "no method named" in s and "found for type" in s),
 ]
 # The refuse tier: one cluster per template family (CENSUS.md, "admits").
 REFUSE_CLUSTERS = [

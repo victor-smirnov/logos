@@ -16,7 +16,8 @@
 // the io modules are split out.)
 package logos.mem.bt.stream;
 
-use logos.lang.mem;                // alloc / dealloc / copy_bytes
+use logos.lang.mem;                // copy_bytes
+use logos.lang.alloc;
 use logos.lang.panic;
 
 /// A byte sink. `write_all` returns false on failure; the fixed-width helpers
@@ -93,11 +94,11 @@ impl MemStream {
         let mut nc: i64 = if self.cap == 0i64 { 4096i64 } else { self.cap * 2i64 };
         while nc < self.len + need { nc = nc * 2i64; }
         unsafe {
-            let nm: *mut u8 = alloc(nc as usize);
+            let nm: *mut u8 = alloc(Layout::from_size_align_unchecked(nc as usize, 8));
             if self.mem != (0 as *mut u8) && self.len > 0i64 {
                 copy_bytes(nm, self.mem as *const u8, self.len as usize);
             }
-            if self.mem != (0 as *mut u8) && self.cap > 0i64 { dealloc(self.mem); }
+            if self.mem != (0 as *mut u8) && self.cap > 0i64 { dealloc(self.mem, Layout::from_size_align_unchecked(self.cap as usize, 8)); }
             self.mem = nm;
             self.cap = nc;
         }
@@ -127,6 +128,6 @@ impl InStream for MemStream {
 impl Drop for MemStream {
     fn drop(self: &mut MemStream) {
         // cap > 0 marks an OWNED buffer (mem_stream_over borrows).
-        if self.cap > 0i64 && self.mem != (0 as *mut u8) { unsafe { dealloc(self.mem); } }
+        if self.cap > 0i64 && self.mem != (0 as *mut u8) { unsafe { dealloc(self.mem, Layout::from_size_align_unchecked(self.cap as usize, 8)); } }
     }
 }

@@ -1,0 +1,1 @@
+5:19: error [fn h_hook]: call to undefined function 'no_such_fn'

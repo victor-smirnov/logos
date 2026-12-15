@@ -1,0 +1,12 @@
+// A range index receiving a `&mut self` slice method (squeue slice_range_receiver_mut_method_refused, closed):
+// `fill`, `swap`, `reverse` over an array, a `&mut [i64]`, a Vec, `copy_from_slice`, `iter_mut`, through a
+// `&mut [i64; 3]` parameter, a struct field, a nested range, a `Box<[i64]>`. rustc 1.98.1 --edition 2021 twin:
+// the same stdout, exit 0.
+package slice_range_receiver_mut_admit;
+use logos.std.fmt; use logos.mem.boxed; use logos.mem.collections.vec;
+struct S { a: [i64; 3] }
+fn g(a: &mut [i64; 3]) { a[0..2].reverse(); }
+fn run() -> i32 {
+    let mut a: [i64; 3] = [1, 2, 3]; a[..2].fill(0); let mut b: [i64; 3] = [1, 2, 3]; b[1..].swap(0, 1); println!("{} {} {} {} {} {}", a[0], a[1], a[2], b[0], b[1], b[2]); let mut c: [i64; 3] = [1, 2, 3]; { let s: &mut [i64] = &mut c; s[0..2].reverse(); } let mut v: Vec<i64> = Vec::new(); v.push(1); v.push(2); v.push(3); v[1..].reverse(); let mut d: [i64; 3] = [1, 2, 3]; let e: [i64; 2] = [7, 8]; d[..2].copy_from_slice(&e); println!("{} {} {} | {} {} {} | {} {} {}", c[0], c[1], c[2], v[0], v[1], v[2], d[0], d[1], d[2]); let mut f: [i64; 3] = [1, 2, 3]; for x in f[1..].iter_mut() { *x = *x * 2; } let mut h: [i64; 3] = [1, 2, 3]; g(&mut h); let mut s = S { a: [1, 2, 3] }; s.a[0..2].reverse(); let mut n: [i64; 3] = [1, 2, 3]; n[1..][..].reverse(); let mut bx: Box<[i64]> = Box::new([1, 2, 3]); bx[1..].reverse(); println!("{} {} {} | {} {} {} | {} {} {} | {} {} {} | {} {} {}", f[0], f[1], f[2], h[0], h[1], h[2], s.a[0], s.a[1], s.a[2], n[0], n[1], n[2], bx[0], bx[1], bx[2]); return 0;
+}
+fn main() -> i32 { return run(); }

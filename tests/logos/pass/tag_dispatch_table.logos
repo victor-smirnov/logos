@@ -31,13 +31,13 @@ trait Checksum {
 }
 
 impl Checksum for Point {
-    pub fn checksum(self: &Point) -> i32 {
+    fn checksum(self: &Point) -> i32 {
         return self.x + self.y;
     }
 }
 
 impl Checksum for Color {
-    pub fn checksum(self: &Color) -> i32 {
+    fn checksum(self: &Color) -> i32 {
         return self.r as i32 + self.g as i32 + self.b as i32 + self.a as i32;
     }
 }

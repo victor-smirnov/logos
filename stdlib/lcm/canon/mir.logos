@@ -236,7 +236,16 @@ fn layout_of<'a>(verdicts: &'a Writ, ctr: &str, stream: &str) -> &'a str {
 /// rules' decisions (ADR 0048 R4); their conflicts are its error rows. A rule
 /// that fails to run is an ICE row.
 pub fn mir_of(name: &str, spec: &str, codec: &str, verdicts: &Writ) -> Writ {
-    let facts: Writ = container_facts(name, spec);
+    return mir_of_(name, spec, codec, verdicts, container_facts(name, spec));
+}
+
+/// `mir_of` inside the compiler: its facts follow each column type through
+/// its aliases (`container_facts_in_program`).
+pub fn mir_of_in_program(name: &str, spec: &str, codec: &str, verdicts: &Writ) -> Writ {
+    return mir_of_(name, spec, codec, verdicts, container_facts_in_program(name, spec));
+}
+
+fn mir_of_(name: &str, spec: &str, codec: &str, verdicts: &Writ, facts: Writ) -> Writ {
     return match hir_derive(&facts) {
         Result::Ok(d) => { mir_build(name, spec, codec, verdicts, &d, "") }
         Result::Err(e) => {
@@ -300,6 +309,14 @@ fn mir_build(name: &str, spec: &str, codec: &str, verdicts: &Writ, d: &Writ, ice
     root.set(MIR_CONTAINER, &*ctr);
     let errs: &mut WArray<WAny> = doc.array(2i64);
     if ice.len() > 0 { err_row(&doc, errs, ERR_CONTAINER_ITEM, ice); }
+    // ADR 0059 R4b: a caller of the analysis spells its columns in Canon's vocabulary.
+    let nc: &str = spec_noncanonical_col(spec);
+    if nc.len() > 0 {
+        let mut m: String = String::from_str("a column type is not canonical (ADR 0059 R4b): `");
+        m.push_str(nc);
+        m.push_str("`");
+        err_row(&doc, errs, ERR_CONTAINER_ITEM, m.as_str());
+    }
     {
         let he: &WArray<WAny> = hir_rows(d, H_ERRORS);
         let mut i: i64 = 0i64;
@@ -464,7 +481,8 @@ fn push_kv(out: &mut String, k: &str, v: &str) { out.push_str(","); push_q(out, 
 fn push_ty(out: &mut String, ty: &str) {
     // `str`, or a type holding it (a tuple key `(str, i64)`): not a value
     // type, so its spelling is a string, as the emitter writes it.
-    if str_eq(ty, "str") || ty_has_str(ty) { push_q(out, ty); return; }
+    // R22: a user type named from its package (`pkg.Name`) rides as a string, as a str tuple does.
+    if str_eq(ty, "str") || ty_has_str(ty) || cf_find(ty, 0i64, 46u8) >= 0i64 { push_q(out, ty); return; }
     out.push_str("<type:"); out.push_str(ty); out.push_str(">");
 }
 

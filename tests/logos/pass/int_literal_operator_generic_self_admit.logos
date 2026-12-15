@@ -1,0 +1,61 @@
+// An operator whose Self holds an open `{integer}` (`G { t: 0 } + x`) selects over both variables as rustc
+// (squeue int_literal_operator_generic_self_refused, closed): a later fix of either variable leaves one impl,
+// which solves the other; a generic impl fixes the operand alone; an enum, `==`, `+=`. Base: E0277 / "left
+// must be numeric".
+// Rust twin (same lines) checked with rustc 1.98.1 --edition 2021.
+package int_literal_operator_generic_self_admit;
+use logos.lang.ops;
+use logos.std.fmt;
+use logos.lang.cmp;
+struct G<T> { t: T }
+impl Add<u8> for G<i32> { type Output = i32; fn add(self, x: u8) -> i32 { x as i32 + 100 } }
+impl Add<u16> for G<i32> { type Output = i32; fn add(self, x: u16) -> i32 { x as i32 + 200 } }
+struct H<T> { t: T }
+impl Add<u8> for H<i32> { type Output = i32; fn add(self, x: u8) -> i32 { x as i32 + self.t + 100 } }
+impl Add<u16> for H<i64> { type Output = i32; fn add(self, x: u16) -> i32 { x as i32 + self.t as i32 + 200 } }
+struct K<T> { t: T }
+impl Add<u8> for K<i32> { type Output = i32; fn add(self, x: u8) -> i32 { x as i32 + 100 } }
+impl Add<u8> for K<i64> { type Output = i32; fn add(self, x: u8) -> i32 { x as i32 + 300 } }
+struct L<T> { t: T }
+impl<T> Add<u8> for L<T> { type Output = i32; fn add(self, x: u8) -> i32 { x as i32 + 100 } }
+enum E<T> { A(T), B }
+impl Add<u8> for E<i32> { type Output = i32; fn add(self, x: u8) -> i32 { x as i32 + 100 } }
+impl Add<u16> for E<i32> { type Output = i32; fn add(self, x: u16) -> i32 { x as i32 + 200 } }
+impl PartialEq<u8> for G<i32> { fn eq(&self, x: &u8) -> bool { *x == 3 } }
+impl PartialEq<u16> for G<i32> { fn eq(&self, x: &u16) -> bool { *x == 4 } }
+struct M<T> { t: T }
+impl AddAssign<u8> for M<i32> { fn add_assign(&mut self, x: u8) { self.t += x as i32 + 100; } }
+impl AddAssign<u16> for M<i32> { fn add_assign(&mut self, x: u16) { self.t += x as i32 + 200; } }
+fn m() -> i32 {
+    let x = 3;
+    let a = G { t: 0 } + x;
+    let _za: u16 = x;
+    let x2 = 3;
+    let b = G { t: 0 } + x2;
+    let _zb: u8 = x2;
+    let x3 = 3;
+    let v3 = 5;
+    let c = H { t: v3 } + x3;
+    let _zc: i64 = v3;
+    let x4 = 3;
+    let d = H { t: 5 } + x4;
+    let _zd: u16 = x4;
+    let v5 = 0;
+    let e = K { t: v5 } + 3u8;
+    let _ze: i64 = v5;
+    let f = K { t: 0 } + 3u8;
+    let g = L { t: 0 } + 3;
+    let x8 = 3;
+    let h = E::A(0) + x8;
+    let _zh: u16 = x8;
+    let x9 = 4;
+    let i = G { t: 0 } == x9;
+    let _zi: u16 = x9;
+    let x10 = 3;
+    let mut m = M { t: 0 };
+    m += x10;
+    let _zm: u16 = x10;
+    println!("{} {} {} {} {} {} {} {} {} {}", a, b, c, d, e, f, g, h, i, m.t);
+    return 0;
+}
+fn main() -> i32 { return m(); }

@@ -1,0 +1,23 @@
+// Closed squeue tait_hidden_type_visible_admitted by ADR 0058 R1: outside its defining item an opaque alias is its own
+// opaque type, never its hidden type: a field of it (lt01), a `let` of the hidden type (lt10, lt15), a use after a
+// move with only the hidden type Copy (lt12) are refused.
+// rustc 1.98.1 --edition 2021, RUSTC_BOOTSTRAP=1, `#![feature(type_alias_impl_trait)]`: E0609 (then E0308, E0308, E0382).
+package tait_hidden_type_visible_admitted;
+use logos.std.fmt;
+struct R { w: i32 }
+impl Clone for R { fn clone(&self) -> R { R { w: self.w } } }
+impl Copy for R {}
+type A = impl Copy;
+#[define_opaque(A)]
+fn mka() -> A { R { w: 1 } }
+type B = impl Debug;
+#[define_opaque(B)]
+fn mkb() -> B { 5i32 }
+fn main() {
+    let x = mka().w;
+    let r: R = mka();
+    let n: i32 = mkb();
+    let a = mkb();
+    let b = a;
+    println!("{:?} {:?} {} {} {}", a, b, x, r.w, n);
+}

@@ -1,1 +1,1 @@
-error [fn main]: undefined variable 'HIDDEN'
+error [fn main]: 'HIDDEN' is private to package 'myvis'

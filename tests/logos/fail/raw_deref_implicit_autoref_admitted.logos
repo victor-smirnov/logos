@@ -1,0 +1,9 @@
+// Closed squeue row raw_deref_implicit_autoref_admitted (tier 2): `(*y).len()` with `y: *const [i64]` auto-borrows
+// the place behind a raw pointer with no `&` in the source. rustc refuses it: dangerous_implicit_autorefs, deny
+// by default (the slice and str `len` are `#[rustc_no_implicit_autorefs]`). rustc 1.98.1 --edition 2021: error.
+package raw_deref_implicit_autoref_admitted;
+fn n(y: *const [i64]) -> usize { unsafe { return (*y).len(); } }
+fn main() -> i32 {
+    let a: [i64; 3] = [11, 22, 33];
+    return n(&a) as i32;
+}

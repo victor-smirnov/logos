@@ -56,7 +56,7 @@
 // exit 0 = the eligible query's handle exists, agrees with its batch fn and
 // retracts; the retract-declined query still has its handle; and every
 // ineligible query still compiles and still answers.
-package test;
+package test; use logos.lang.hash;
 
 use logos.std.wql.wql;
 use logos.std.wql.el;

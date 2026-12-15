@@ -1,0 +1,20 @@
+exit: 0
+stdout:
+r 1
+bb 4
+o 9
+t 16 7
+c 25
+arr 49
+b 2 2
+m 8
+n 164
+f -1 -1
+drop Sq8
+drop Sq6
+drop Sq7
+drop Sq5
+drop Sq4
+drop Sq3
+drop Sq2
+drop Sq1

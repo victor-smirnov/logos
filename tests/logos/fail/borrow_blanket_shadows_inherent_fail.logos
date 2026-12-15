@@ -1,0 +1,10 @@
+// With `Borrow` imported, `b.borrow(3)` over `Box<S>` takes `Borrow::borrow` at the step `&Box<S>`, before the
+// inherent `S::borrow` one deref further (rustc E0061: it takes 0 arguments). Base: no `Borrow<T> for T`.
+package borrow_blanket_shadows_inherent_fail;
+use logos.lang.convert;
+struct S { v: i32 }
+impl S { fn borrow(&self, i: i32) -> i32 { return self.v + i; } }
+fn main() -> i32 {
+    let b: Box<S> = Box::new(S { v: 5 });
+    return b.borrow(3);
+}

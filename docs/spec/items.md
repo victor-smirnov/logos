@@ -12,15 +12,13 @@ Evidence: `tools/peg_gen_cpp/grammars/logos.peg#L535`
 
 ## Visibility
 
-### `item.visibility.pub-module` — Visibility marker pub / pub(module)
+### `item.visibility.pub-module` — Visibility marker pub / pub(crate|super|self|in path)
 
-Item visibility is `pub` (fully exported) or `pub(IDENT)` where IDENT is a contextual keyword validated == "module" in sema, meaning module-linkage: visible to other packages of the SAME module but not exported to consumers.
+Item visibility is `pub` (fully exported) or `pub(W)` with W one of Rust's `crate` / `super` / `self` / `in path`, resolved as rustc's `ty::Visibility`: Public, or Restricted to a package and its descendants within the item's module (ADR 0054 D2). `pub(module)` is not recognised.
 
 ```logos
-pub(module) fn helper() {}
+pub(crate) fn helper() {}
 ```
-
-**Divergence:** Logos uses `pub(module)` for module-linkage; Rust uses `pub(crate)`/path-restricted visibilities.
 
 Evidence: `tools/peg_gen_cpp/grammars/logos.peg#L1273-L1284`
 
@@ -916,9 +914,9 @@ Evidence: `src/compiler/sema_expr.cpp` (`SemaChecker::reconstruct_mapping_def`: 
 
 A rel without `pub` is an INTERNAL of the vocabulary (other rels of the same mapping may reference it); `pub rel` marks the rels a consumer is meant to query. Enforced at the consumption seam: a consumer in another package whose query or rels name a non-`pub` rel of a fused mapping is refused, naming the rel and the mapping (the package boundary, as for the mapping's own visibility; within the mapping's package every rel is visible).
 
-### `item.mapping.visibility` — three-tier visibility, incl. across binary modules
+### `item.mapping.visibility` — Rust visibility, incl. across binary modules
 
-`mapping M` is private to its package; `pub(module) mapping M` is visible to every package of its own module and nowhere else; `pub mapping M` is consumable anywhere — including from another module compiled against this module's archive (the consumed item survives the metacall flip as MAPPING_DEF_DONE with its identity intact, so consumers register its rules from the archived AST). Violations are named errors stating the tier and the fix.
+`mapping M` is private to its package and its descendants; `pub(crate) mapping M` is visible to every package of its own module and nowhere else (one visibility value and predicate, as every item, ADR 0054 D2); `pub mapping M` is consumable anywhere — including from another module compiled against this module's archive (the consumed item survives the metacall flip as MAPPING_DEF_DONE with its identity intact, so consumers register its rules from the archived AST). Violations are named errors stating the tier and the fix.
 
 Evidence: `tests/logos/pass/wql_mapping_cross_module_e2e.logos`, `tests/logos/fail/wql_mapping_cross_module_{priv,modvis}_fail.logos`, `tests/logos/wql_map_lib/`
 
@@ -1346,7 +1344,7 @@ Evidence: `src/compiler/sema_collect.cpp#L367-L373`, `src/compiler/sema_collect.
 
 ### `item.attr.unknown-error` — unknown attribute is an error
 
-A user `#[name]` attribute that is neither a builtin attribute target, a registered metaprog-handler trigger, nor the name of an `#[annotation]` datatype is an error, as rustc's "cannot find attribute" (likely a typo, or a missing `use` of the package that registers the handler). A Rust attribute whose effect Logos does not implement — `global_allocator`, `link`, `link_name`, `link_section`, `export_name` — is an error too ("not supported"): compiling without its effect would compile a different program. Evaluated only after all modules are collected, so the handler/annotation-type registries are complete.
+A user `#[name]` attribute that is neither a builtin attribute target, a registered metaprog-handler trigger, nor the name of an `#[annotation]` datatype is an error, as rustc's "cannot find attribute" (likely a typo, or a missing `use` of the package that registers the handler). A Rust attribute whose effect Logos does not implement — `link`, `link_name`, `link_section`, `export_name` — is an error too ("not supported"): compiling without its effect would compile a different program. `#[global_allocator] static G: T` (T: GlobalAlloc) is rustc's: the module gets strong `__logos_alloc` / `__logos_dealloc` / `__logos_alloc_zeroed` / `__logos_realloc` definitions calling G's methods, which replace logos.lang.mem's weak ones; a static in a fn body gets them in its block, as rustc's expansion; on an item that is not a static, at a non-GlobalAlloc type and twice in the crate graph it is refused with rustc's texts (ADR 0056 R2c). Evaluated only after all modules are collected, so the handler/annotation-type registries are complete.
 
 Evidence: `src/compiler/sema_collect.cpp#L628-L686`
 

@@ -41,10 +41,12 @@
 //   4. A GENERIC ALIAS WHOSE TARGET IS A FIXED TYPE (`type Ph<T> = i64`) keeps the
 //      licence: the arguments are dropped before this compiler sees the field, and
 //      they could not have changed the answer.
-//   5. A GENERIC ALIAS WHOSE TARGET IS ITS OWN PARAMETER (`type El<T> = T`) is
-//      refused. The answer IS an argument and the reflection boundary cannot see
-//      it, so the honest answer is default-deny — asked of the declaration's
-//      parameter list, not guessed.
+//   5. A GENERIC ALIAS WHOSE TARGET IS ITS OWN PARAMETER (`type El<T> = T`) is the
+//      type its argument names: `El<i64>` IS `i64`, and it keeps the licence. The
+//      reflection asks the struct's type handle (ADR 0059 R1a, `TypeH::field_type`)
+//      for the field's type as the compiler resolved it. (Before R1a the argument
+//      was dropped at the reflection boundary and the key was refused as `El`, a
+//      wrong verdict on a key whose order is known.)
 //   6. THE OTHER TWO CONSUMERS OF A DECLARED NAME. A UDF returning an alias
 //      (`fn sc(i64) -> Score`) is callable from the EL and licences a reorder —
 //      before the fix `el_ret_class("Score")` was -1 and the call was refused at its
@@ -274,18 +276,21 @@ fn main() -> i32 {
         c2 = c2 + 1i64;
     }
 
-    // ── 5. A GENERIC ALIAS NAMING ITS OWN PARAMETER IS REFUSED ──────────────
-    // The type argument is dropped before the reflection boundary sees the field,
-    // so the target `T` is a name this compiler has no binding for. Default-deny,
-    // and the ground names the spelling because the spelling is all there is.
-    let pe: QePlan = qe_prepare(&as_[..], &bs[..], &cs[..]);
-    if pe.considered() != 0i64 { return 50i32; }
-    if !str_contains(pe.explain(), "This key (`El`) fails it") { return 51i32; }
-    if !str_contains(pe.explain(), "outside the EL scalar lattice") { return 52i32; }
+    // ── 5. A GENERIC ALIAS NAMING ITS OWN PARAMETER IS ITS ARGUMENT ─────────
+    // `e: El<i64>` is an i64: the key is identified, all four nests are carried as
+    // for claim 4, and each, forced in turn, answers the i64 oracle's order.
+    let mut pe: QePlan = qe_prepare(&as_[..], &bs[..], &cs[..]);
+    if pe.considered() != 4i64 { return 50i32; }
+    if str_contains(pe.explain(), "fails it") { return 51i32; }
     let mut ke: Vec<i64> = Vec::new();
     let mut we: Vec<i64> = Vec::new();
     oracle(&as_[..], &bs[..], &cs[..], &mut ke, &mut we, 3i64);
-    if !same(&qe_run(&pe, &as_[..], &bs[..], &cs[..]).unwrap(), &we) { return 53i32; }
+    let mut c5: i64 = 0i64;
+    while c5 < pe.considered() {
+        pe.order_ix = c5;
+        if !same(&qe_run(&pe, &as_[..], &bs[..], &cs[..]).unwrap(), &we) { return 53i32; }
+        c5 = c5 + 1i64;
+    }
 
     // ── 6. THE OTHER TWO CONSUMERS ──────────────────────────────────────────
     // A UDF returning an alias: callable at all (its class was -1 before the fix,

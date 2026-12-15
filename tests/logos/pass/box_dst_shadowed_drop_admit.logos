@@ -1,0 +1,91 @@
+// A shadowed owning Box<custom DST> / Box<[T]> / Box<dyn> local drops its own value (squeue
+// box_dst_shadowed_local_drop_run, closed): shadowed by a reference, a scalar, another box, a tuple, a struct, an
+// if-let binding; in loops, match arms, blocks; moved then shadowed, reassigned then shadowed; a parameter shadowed.
+// rustc 1.98.1 --edition 2021 twin: the same stdout, exit 0.
+package box_dst_shadowed_drop_admit;
+use logos.mem.boxed; use logos.std.fmt;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+impl Drop for D { fn drop(&mut self) { println!("dropD {}", self.k); } }
+struct N { v: i64 }
+impl Drop for N { fn drop(&mut self) { println!("dropN {}", self.v); } }
+struct S<T: ?Sized> { a: i64, n: N, t: T }
+struct M<T: ?Sized> { s: N, u: N, t: T }
+struct P { x: N, y: N }
+struct M2<T: ?Sized> { p: P, t: T }
+struct C<T: ?Sized> { a: i64, b: i64, t: T }
+fn mks(v: i64) -> Box<S<[i64]>> { let b: Box<S<[i64]>> = Box::new(S { a: v, n: N { v: v }, t: [1i64, 2, 3] }); return b; }
+fn mkd(v: i64) -> Box<S<dyn Tr>> { return Box::new(S { a: v, n: N { v: v }, t: D { k: v + 100 } }); }
+fn mkn(v: i64) -> Box<S<[N]>> { let b: Box<S<[N]>> = Box::new(S { a: v, n: N { v: v }, t: [N { v: 7 }, N { v: 8 }] }); return b; }
+fn mmd() -> Box<M<dyn Tr>> { return Box::new(M { s: N { v: 1 }, u: N { v: 2 }, t: D { k: 3 } }); }
+fn mms() -> Box<M<[N]>> { let b: Box<M<[N]>> = Box::new(M { s: N { v: 1 }, u: N { v: 2 }, t: [N { v: 7 }, N { v: 8 }] }); return b; }
+fn mcd() -> Box<C<dyn Tr>> { return Box::new(C { a: 4, b: 5, t: D { k: 3 } }); }
+fn mcs() -> Box<C<[i64]>> { let b: Box<C<[i64]>> = Box::new(C { a: 4, b: 5, t: [1i64, 2, 3] }); return b; }
+// B01
+fn run_b01() -> i32 { let s = mks(1); println!("{}", s.a); let x: i64 = 7; let s = &x; println!("{}", *s); return 0; }
+// B02
+fn run_b02() -> i32 { let s = mks(1); println!("{}", s.a); let s = mks(2); println!("{}", s.a); let x: i64 = 7; let s = &x; println!("{}", *s); return 0; }
+// B03
+fn run_b03() -> i32 { let s = mkd(1); println!("{}", s.a); let x: i64 = 7; let s = &x; println!("{}", *s); return 0; }
+// B04
+fn run_b04() -> i32 { let s = mks(1); println!("{}", s.a); let s: i64 = 5; println!("{}", s); return 0; }
+// B05
+fn run_b05() -> i32 { let s: Box<[N]> = Box::new([N { v: 1 }, N { v: 2 }]); let x: i64 = 7; let s = &x; println!("{}", *s); return 0; }
+// B06
+fn run_b06() -> i32 { let s: Box<dyn Tr> = Box::new(D { k: 1 }); let x: i64 = 7; let s = &x; println!("{}", *s); return 0; }
+// B07
+fn run_b07() -> i32 { let s = mks(1); let s: Box<[N]> = Box::new([N { v: 5 }, N { v: 6 }]); println!("{}", s.len()); return 0; }
+// B08
+fn run_b08() -> i32 { for i in 0..2i64 { let s = mks(i); let x = i; let s = &x; println!("{}", *s); } return 0; }
+// B09
+fn run_b09() -> i32 { let k: i64 = 1; match k { 1 => { let s = mks(3); let y: i64 = 4; let s = &y; println!("{}", *s); } _ => {} } return 0; }
+// B10
+fn run_b10() -> i32 { let s = mks(1); let t = s; let x: i64 = 2; let s = &x; println!("{} {}", t.a, *s); return 0; }
+// B11
+fn run_b11() -> i32 { let mut s = mks(1); s = mks(2); let x: i64 = 3; let s = &x; println!("{}", *s); return 0; }
+// B12
+fn run_b12() -> i32 { let s = mks(1); { let s: i64 = 5; println!("{}", s); } println!("{}", s.a); return 0; }
+// B13
+fn g_b13(s: Box<S<[i64]>>) -> i64 { let x: i64 = 9; let s = &x; return *s; }
+fn run_b13() -> i32 { println!("{}", g_b13(mks(1))); return 0; }
+// B14
+fn run_b14() -> i32 { let s = mkd(1); let s: Box<dyn Tr> = Box::new(D { k: 5 }); println!("{}", s.get()); return 0; }
+// B15
+fn run_b15() -> i32 { let s = mks(1); let s = (1i64, 2i64); println!("{}", s.0); return 0; }
+// B16
+fn run_b16() -> i32 { let s = mks(1); let s = N { v: 9 }; println!("{}", s.v); return 0; }
+// B17
+fn run_b17() -> i32 { let s = mks(1); let o: Option<i64> = Some(5); if let Some(s) = o { println!("{}", s); } return 0; }
+// B18
+fn run_b18() -> i32 { let s = mkn(1); let x: i64 = 7; let s = &x; println!("{}", *s); return 0; }
+// B19
+fn run_b19() -> i32 { let s = mks(1); let s = mkd(2); let x: i64 = 3; let s = &x; println!("{}", *s); return 0; }
+// B20
+fn run_b20() -> i32 { let x: i64 = 4; { let s = mks(1); let s = &x; } println!("{}", x); return 0; }
+// B21
+fn run_b21() -> i32 { let mut i: i64 = 1; while i < 3 { let s = mkd(i); let s = i; i = i + 1; } println!("{}", 8); return 0; }
+fn main() -> i32 {
+    println!("{} {}", "B01", run_b01());
+    println!("{} {}", "B02", run_b02());
+    println!("{} {}", "B03", run_b03());
+    println!("{} {}", "B04", run_b04());
+    println!("{} {}", "B05", run_b05());
+    println!("{} {}", "B06", run_b06());
+    println!("{} {}", "B07", run_b07());
+    println!("{} {}", "B08", run_b08());
+    println!("{} {}", "B09", run_b09());
+    println!("{} {}", "B10", run_b10());
+    println!("{} {}", "B11", run_b11());
+    println!("{} {}", "B12", run_b12());
+    println!("{} {}", "B13", run_b13());
+    println!("{} {}", "B14", run_b14());
+    println!("{} {}", "B15", run_b15());
+    println!("{} {}", "B16", run_b16());
+    println!("{} {}", "B17", run_b17());
+    println!("{} {}", "B18", run_b18());
+    println!("{} {}", "B19", run_b19());
+    println!("{} {}", "B20", run_b20());
+    println!("{} {}", "B21", run_b21());
+    return 0;
+}

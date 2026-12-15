@@ -4,7 +4,7 @@
 // COERCION, i.e. a `&self` method call on `val`, and the receiver was never
 // asked about `val.first` being gone.
 // port of tests/ui/moves/move-deref-coercion.rs
-package move_deref_coercion;
+package move_deref_coercion; use logos.lang.ops;
 struct NotCopy { inner: bool }
 impl Drop for NotCopy { fn drop(self: &mut NotCopy) {} }
 struct Foo { first: NotCopy, second: NotCopy }

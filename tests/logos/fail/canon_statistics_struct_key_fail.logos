@@ -1,0 +1,21 @@
+// ADR 0048 R23c: a statistic column is an integer, or an ordered map's
+// F64Data/F32Data key or key component. A user struct key (R22) orders the
+// map through its RowKey but has no u64 key for the count tree: refused at
+// the declaration by name, not built over a guessed projection.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.mem.collections.rowkey;
+use logos.mem.collections.vec;
+
+pub struct K { pub a: i64 }
+impl RowKey for K {
+    fn rk_encode(self: &K, out: &mut Vec<u8>) { self.a.rk_encode(out); }
+    fn rk_decode(b: &[u8], at: &mut i64) -> K { return K { a: RowKey::rk_decode(b, at) }; }
+}
+
+container S { kind ordered_map; entry { key: K, val: u64 } measure max(key); statistics (key); }
+
+fn main() -> i32 {
+    return 0i32;
+}

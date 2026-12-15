@@ -155,7 +155,7 @@ fn main() -> i64 {
     {
         let mut hits: i64 = 0i64;
         {
-            let b: Box<dyn Sayer> = box_new(Speaker { v: 5i64, slot: &mut hits }) as Box<dyn Sayer>;
+            let b: Box<dyn Sayer> = Box::new(Speaker { v: 5i64, slot: &mut hits }) as Box<dyn Sayer>;
             if b.say() != 5i64 { return 13; }
         } // b dropped here -> owning dyn drop -> Speaker::drop runs once
         if hits != 1i64 { return 14; }

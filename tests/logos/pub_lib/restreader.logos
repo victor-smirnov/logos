@@ -1,0 +1,8 @@
+package restreader;
+
+use restreexp;
+
+// Another package of the same module reads through the restricted re-exports.
+pub fn through_restricted() -> i32 {
+    return restreexp::module_secret() + restreexp::mp_crate(1, 2);
+}

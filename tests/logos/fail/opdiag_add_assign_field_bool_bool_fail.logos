@@ -1,0 +1,6 @@
+// NEIGHBOUR of squeue float_int_operator_wrong_diag (closed in the same commit): on the base this program COMPILED (`p.b
+// += true`, the place path). rustc 1.98.1 --edition 2021: E0368 binary assignment operation `+=` cannot be applied to
+// type `bool`.
+package opdiag_add_assign_field_bool_bool_fail;
+struct P { b: bool }
+fn main() -> i32 { let mut p = P { b: true }; p.b += true; return 0; }

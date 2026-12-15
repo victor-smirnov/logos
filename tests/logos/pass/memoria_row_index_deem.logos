@@ -140,8 +140,8 @@ fn run_all() -> i32 {
         Result::Ok(x) => x,
         Result::Err(_) => { return 9i32; }
     };
-    let ue: Box<dyn RowIndex<i64>> = box_new(unique_index::<String, i64, UEmailH>(create_ctr::<typeof(UEmail)>(&s, 2u64).unwrap(), 1i64));
-    let mq: Box<dyn RowIndex<i64>> = box_new(multi_index::<i64, i64, MQtyH>(create_ctr::<typeof(MQty)>(&s, 3u64).unwrap(), 2i64));
+    let ue: Box<dyn RowIndex<i64>> = Box::new(unique_index::<String, i64, UEmailH>(create_ctr::<typeof(UEmail)>(&s, 2u64).unwrap(), 1i64));
+    let mq: Box<dyn RowIndex<i64>> = Box::new(multi_index::<i64, i64, MQtyH>(create_ctr::<typeof(MQty)>(&s, 3u64).unwrap(), 2i64));
     if refused(t.add_index(ue)) || refused(t.add_index(mq)) { return 10i32; }
     // scrambled inserts: the qty runs hold keys in insertion order
     let mut i: i64 = 0i64;

@@ -15,6 +15,7 @@
 package logos.std.wql.el;
 
 use logos.lang.str;
+use logos.std.compiler.metaprog;   // type_decl_kind, TYPE_DECL_*
 use logos.mem.string;   // String — wql_upper/wql_lower/wql_f64_to_str results
 use logos.mem.collections.vec;   // ElTypes.tns
 use logos.lang.option;  // Option — checked_* return type (el_add/…/el_neg)
@@ -439,8 +440,8 @@ pub fn el_wmag(w: i64) -> Result<u64, ElError> {
 // backends map it to one of these builtin ids. The id table is small + stable;
 // unknown names diagnose in the caller. Lives HERE (not codegen) because it is
 // shared by the STATIC emitters (logos.std.wql.codegen) and the DYNAMIC
-// interpreter (logos.std.deem) — this package is metaprog-free, so the
-// runtime side imports it without dragging compiler hooks into the link.
+// interpreter (logos.std.deem). Only `el_class_of_declared` (compile-time
+// ElTypes) asks the host; the runtime side never reaches it.
 pub fn BFN_UNKNOWN()     -> i32 { return 0i32; }
 pub fn BFN_LEN()         -> i32 { return 1i32; }
 pub fn BFN_UPPER()       -> i32 { return 2i32; }
@@ -680,6 +681,27 @@ pub fn el_is_generic_spelling(ty: &str) -> bool {
     let mut i: usize = 0;
     while i < n { if tb[i] == 60u8 { return true; } i = i + 1; }   // '<'
     return false;
+}
+
+/// The class of an out-of-lattice name, from what DECLARES it (the host's
+/// tables, imported modules included): a struct, enum or union is NAMED, a
+/// language type keeps the INT baseline. A non-generic alias was resolved to
+/// its target by the caller; a GENERIC alias reached by its bare name (`Wrap`
+/// for `type Wrap<T> = T`) keeps the lenient INT: the key checks then refuse it
+/// by its lattice class, with a diagnostic (wql_key_spelling_e2e,
+/// wql_join_order_key_fidelity_e2e assert that refusal). A trait has no class
+/// the EL can carry: an ICE, never a guess.
+pub fn el_class_of_declared(ty: &str) -> i32 {
+    let k: i32 = type_decl_kind(ty);
+    if k == TYPE_DECL_STRUCT || k == TYPE_DECL_TUPLE_STRUCT || k == TYPE_DECL_UNIT_STRUCT
+        || k == TYPE_DECL_ENUM || k == TYPE_DECL_UNION { return EL_TY_NAMED(); }
+    // 0: the host already reported the name as unresolved, at this hook.
+    if k == TYPE_DECL_BUILTIN || k == TYPE_DECL_ALIAS || k == 0i32 { return EL_TY_INT(); }
+    let mut m: String = String::from_str("ICE: wql: no class for type name `");
+    m.push_str(ty);
+    m.push_str("`: a trait is not a value type");
+    logos.lang.panic::panic(m.as_str());
+    return EL_TY_INT();
 }
 
 // Map a Logos type NAME (as written in the surface) to an EL value-type tag.
@@ -2187,6 +2209,8 @@ impl<'d> ElTypes<'d> {
     /// The class of a type NAME: the lattice's, `EL_TY_NAMED` for a declared
     /// plain struct/enum or a generic instantiation, the lenient INT otherwise.
     pub fn class_of_name(self: &Self, ty: &str) -> i32 {
+        // A borrowed `str` (`&str`, `&'static str`) is the lattice's `str`.
+        if ty.len() > 1 && ty.as_bytes()[0] == 38u8 { return self.class_of_name(type_referent(ty)); }
         let c: i32 = el_class_lookup(ty);
         if c >= 0i32 { return c; }
         if self.is_named(ty) { return EL_TY_NAMED(); }
@@ -2196,7 +2220,10 @@ impl<'d> ElTypes<'d> {
         if el_is_generic_spelling(ty) { return EL_TY_NAMED(); }
         // `(A, B)` likewise: a tuple is no lattice class either.
         if ty.len() > 2 && ty.as_bytes()[0] == 40u8 { return EL_TY_NAMED(); }
-        return EL_TY_INT();
+        // A non-generic alias is its target, transitively (`type K = Layout;`).
+        let tgt: &str = type_alias_target(ty);
+        if tgt.len() > 0 { return self.class_of_name(tgt); }
+        return el_class_of_declared(ty);
     }
 
     pub fn is_named(self: &Self, ty: &str) -> bool {

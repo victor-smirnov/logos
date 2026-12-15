@@ -8,6 +8,6 @@
 package box_gen_gap;
 use logos.mem.boxed;
 fn main() -> i32 {
-    let b: Box<i32> = box_new(7i32);
+    let b: Box<i32> = Box::new(7i32);
     return *b - 7i32;
 }

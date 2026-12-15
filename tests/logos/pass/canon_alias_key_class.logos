@@ -1,0 +1,72 @@
+// canon_alias_key_class — ADR 0059 R4: Canon classes a key by its TYPE, not
+// its spelling. Every key here is declared through an alias (`Gap` = u64,
+// `Off` = i32, `Name` = str). Read by spelling, `key: Gap` under `value unbounded`
+// was refused ("the key codec does not admit the key type") and `key: Off`'s `shift` bounds came from u64; by
+// type, each alias is its target. Written code resolves them so.
+//
+// Expected by hand:
+//   GapA: keys 9, 5 inserted -> len 2, key_at(0) 5, key_at(1) 9.
+//   OffA: -50, 0, 70; shift(-50, 100, down=false) -> 50, 100, 170;
+//         shift(50, 2147483698, down) -> MIN, MIN+50, MIN+120;
+//         shift(MIN, 1, down) refused (below i32::MIN);
+//         shift(MIN+120, 4294967175, up) -> last = 2147483647;
+//         shift(0, 1, up) refused (past i32::MAX), last unchanged.
+//   NameA: "b", "a" -> len 2, key_at(0) "a".
+package test;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.mem.collections.vec;
+use logos.mem.string;
+use logos.lang.str;
+use logos.lang.result;
+use logos.lang.option;
+use logos.std.io;
+
+type Gap = u64;
+type Off = i32;
+type Name = str;
+
+container GapA { kind ordered_map; entry { key: Gap, val: str } value unbounded; measure sum(key); }
+container OffA { kind ordered_map; entry { key: Off, val: str } value unbounded; measure sum(key); }
+container NameA { kind ordered_map; entry { key: Name, val: str } value unbounded; measure max(key); }
+
+fn fail(n: i64) -> i32 {
+    let mut msg: String = String::from("FAIL canon_alias_key_class: check ");
+    msg.push_i64(n);
+    eprintln_string(&msg);
+    return 1i32;
+}
+
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let mut v: Vec<u8> = Vec::<u8>::new();
+    v.push(1u8); v.push(2u8); v.push(3u8);
+
+    let mut g = create_ctr::<typeof(GapA)>(&snap, 1u64).unwrap();
+    g.insert(9u64, v.as_slice()).unwrap();
+    g.insert(5u64, v.as_slice()).unwrap();
+    if g.len() != 2u64 || g.key_at(0u64) != 5u64 || g.key_at(1u64) != 9u64 { return fail(1i64); }
+
+    let mut o = create_ctr::<typeof(OffA)>(&snap, 2u64).unwrap();
+    o.insert(-50i32, v.as_slice()).unwrap();
+    o.insert(0i32, v.as_slice()).unwrap();
+    o.insert(70i32, v.as_slice()).unwrap();
+    if !o.shift(-50i32, 100u64, false).unwrap() || o.key_at(0u64) != 50i32 || o.key_at(2u64) != 170i32 { return fail(2i64); }
+    if !o.shift(50i32, 2147483698u64, true).unwrap() || o.key_at(0u64) != -2147483648i32 || o.key_at(2u64) != -2147483528i32 { return fail(3i64); }
+    if o.shift(-2147483648i32, 1u64, true).unwrap() || o.key_at(0u64) != -2147483648i32 { return fail(4i64); }
+    if !o.shift(-2147483528i32, 4294967175u64, false).unwrap() || o.key_at(2u64) != 2147483647i32 { return fail(5i64); }
+    if o.shift(0i32, 1u64, false).unwrap() || o.key_at(2u64) != 2147483647i32 { return fail(6i64); }
+
+    let mut n = create_ctr::<typeof(NameA)>(&snap, 3u64).unwrap();
+    n.insert("b", v.as_slice()).unwrap();
+    n.insert("a", v.as_slice()).unwrap();
+    if n.len() != 2u64 { return fail(7i64); }
+    let k0: String = n.key_at(0u64);
+    if !str_eq(k0.as_str(), "a") { return fail(8i64); }
+
+    return 0i32;
+}

@@ -1,0 +1,9 @@
+// Closed squeue const_enum_value_borrow_not_promoted_refused: `&O` of an enum-valued const is a promoted
+// `'static` constant — const_promote::is_const_value takes enum values and the promoted-constant emitter builds
+// the enum's storage (tag, payload blob, niche) as read-only data. rustc 1.98.1 --edition 2021: exit 3.
+package const_enum_value_borrow_not_promoted_refused;
+const O: Option<i64> = Some(3);
+fn g() -> &'static Option<i64> { return &O; }
+fn main() -> i32 {
+    match g() { Some(v) => { return *v as i32; } None => { return 0; } }
+}

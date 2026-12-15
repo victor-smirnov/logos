@@ -12,9 +12,13 @@
 package logos.mem.collections.deque;
 
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.lang.option;
 use logos.lang.iter;
 use logos.lang.default;
+use logos.lang.clone;
+use logos.lang.result;
+use logos.mem.fmt;
 
 /// Double-ended queue backed by a power-of-two-capacity ring buffer.
 pub struct VecDeque<T> {
@@ -27,7 +31,7 @@ pub struct VecDeque<T> {
 /// Creates an empty `VecDeque` with an initial capacity of 8.
 pub fn vecdeque_new<T>() -> VecDeque<T> {
     let init_cap: usize = 8;
-    let raw: *mut u8 = alloc(init_cap * sizeof::<T>());
+    let raw: *mut u8 = unsafe { alloc(Layout::from_size_align_unchecked(init_cap * sizeof::<T>(), align_of::<T>())) };
     return VecDeque {
         buf:  raw as *mut T,
         head: 0,
@@ -91,7 +95,7 @@ impl<T> VecDeque<T> {
     // Linearise the ring into a fresh 2× buffer.
     unsafe fn grow(&mut self) {
         let new_cap: usize = self.cap * 2;
-        let new_raw: *mut u8 = alloc(new_cap * sizeof::<T>());
+        let new_raw: *mut u8 = alloc(Layout::from_size_align_unchecked(new_cap * sizeof::<T>(), align_of::<T>()));
         let new_buf: *mut T = new_raw as *mut T;
         let mask: usize = self.cap - 1;
         let mut i: usize = 0;
@@ -99,7 +103,7 @@ impl<T> VecDeque<T> {
             logos.lang.ptr::write(new_buf.add(i), self.buf[(self.head + i) & mask]);
             i = i + 1;
         }
-        dealloc(self.buf as *mut u8);
+        dealloc(self.buf as *mut u8, Layout::from_size_align_unchecked(self.cap * sizeof::<T>(), align_of::<T>()));
         self.buf  = new_buf;
         self.head = 0;
         self.cap  = new_cap;
@@ -120,7 +124,7 @@ impl<T> Drop for VecDeque<T> {
                     let _x: T = p[(self.head + i) & mask];   // move-and-drop
                     i = i + 1;
                 }
-                dealloc(p as *mut u8);
+                dealloc(p as *mut u8, Layout::from_size_align_unchecked(self.cap * sizeof::<T>(), align_of::<T>()));
             }
         }
     }
@@ -173,3 +177,39 @@ impl<T> Default for VecDeque<T> {
     fn default() -> VecDeque<T> { return vecdeque_new::<T>(); }
 }
 
+// Rust's `VecDeque<T>` owns its ring: Send at `T: Send`, Sync at `T: Sync`. Its IntoIter follows from the field.
+unsafe impl<T: Send> Send for VecDeque<T> {}
+unsafe impl<T: Sync> Sync for VecDeque<T> {}
+
+impl<T> VecDeque<T> {
+    // The element at logical index `i` (0 = front), `i < len`.
+    fn at(&self, i: usize) -> &T { unsafe { return &*self.buf.add((self.head + i) & (self.cap - 1)); } }
+}
+
+impl<T: Clone> Clone for VecDeque<T> {
+    fn clone(&self) -> VecDeque<T> {
+        let mut out: VecDeque<T> = vecdeque_new::<T>();
+        let mut i: usize = 0;
+        while i < self.len { out.push_back(self.at(i).clone()); i = i + 1; }
+        return out;
+    }
+}
+
+// Rust: `[1, 2]`, front to back.
+impl<T: Debug> Debug for VecDeque<T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        let mut l: DebugList = f.debug_list();
+        let mut i: usize = 0;
+        while i < self.len { let _ = l.entry(self.at(i)); i = i + 1; }
+        return l.finish();
+    }
+}
+
+impl<T: Clone> Clone for VecDequeIntoIter<T> {
+    fn clone(&self) -> VecDequeIntoIter<T> { return VecDequeIntoIter { dq: self.dq.clone() }; }
+}
+
+// Rust: `IntoIter([1, 2])`.
+impl<T: Debug> Debug for VecDequeIntoIter<T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_tuple("IntoIter").field(&self.dq).finish(); }
+}

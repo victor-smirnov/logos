@@ -5,7 +5,7 @@
 // stays invisible to its parent; the tree passes btfl_check after each step.
 // Contents differ per key and per byte, so a run read from the wrong place or
 // cut at the wrong row fails the comparison.
-package test;
+package test; use logos.lang.ops;
 
 use logos.lcm.canon.container_item;
 use logos.lcm.canon.metaclass;

@@ -1,0 +1,11 @@
+// A sized `Box<C>` reassigned (its old content dropped and freed) while a borrow of `(*q).b` is live: admitted on
+// main before ADR 0055 R2a, a use after free (a Box's drop reached no loan through its `*`). rustc 1.98.1: E0506.
+package a55_r2a_box_reassign_while_content_borrowed_fail;
+use logos.mem.boxed;
+struct C { a: i64, b: i64 }
+fn main() -> i32 {
+    let mut q = Box::new(C { a: 4, b: 5 });
+    let r = &q.b;
+    q = Box::new(C { a: 1, b: 2 });
+    return (*r + q.a) as i32;
+}

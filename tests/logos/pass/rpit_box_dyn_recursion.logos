@@ -1,0 +1,6 @@
+// ADR 0058 R1's E0720 check: a recursion through `Box<dyn Debug>` is no cycle.
+// rustc 1.98.1 --edition 2021: `5`, exit 0.
+package rpit_box_dyn_recursion;
+use logos.std.fmt;
+fn mk(n: i32) -> impl Debug { if n > 0 { return Box::new(5i32) as Box<dyn Debug>; } Box::new(mk(n - 1)) as Box<dyn Debug> }
+fn main() { println!("{:?}", mk(1)); }

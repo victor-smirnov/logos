@@ -1,5 +1,5 @@
 // With `T: Add + Copy` the operands are copies: `x` stays usable after `x + y`.
-package generic_operator_copy_operands_reusable;
+package generic_operator_copy_operands_reusable; use logos.lang.ops;
 use logos.lang.clone;
 extern fn printf(fmt: *const u8, ...) -> i32;
 struct P { v: i64 }

@@ -1,0 +1,38 @@
+// ADR 0056 R1: logos.lang.alloc as core::alloc — Layout (from_size_align, array, for_value, extend,
+// pad_to_align), an `unsafe impl Allocator` over Global, the `&A` forwarding impl, allocate_zeroed, and the
+// `Option<NonNull<[u8]>>` niche. Expected stdout is rustc 1.98.1's (RUSTC_BOOTSTRAP=1, allocator_api).
+package alloc_layout_allocator_api;
+use logos.std.fmt;
+use logos.lang.mem;
+use logos.lang.ptr;
+use logos.lang.alloc;
+
+fn need<A: Allocator>(a: A) -> i64 { 1 }
+
+struct Bump { id: i64 }
+unsafe impl Allocator for Bump {
+    fn allocate(&self, l: Layout) -> Result<NonNull<[u8]>, AllocError> { println!("alloc {} {}", l.size(), l.align()); Global.allocate(l) }
+    unsafe fn deallocate(&self, p: NonNull<u8>, l: Layout) { println!("dealloc {} {}", l.size(), l.align()); unsafe { Global.deallocate(p, l) } }
+}
+
+fn main() {
+    let l = Layout::from_size_align(16, 8).unwrap();
+    println!("{} {} {}", l.size(), l.align(), need(Global));
+    println!("{}", Layout::from_size_align(8, 3).is_err());
+    let a = Layout::array::<u32>(4).unwrap();
+    println!("{} {}", a.size(), a.align());
+    let v = Layout::for_value(&[1u8, 2, 3][..]);
+    println!("{} {}", v.size(), v.align());
+    let b = Bump { id: 1 };
+    let p = b.allocate(Layout::new::<i64>()).unwrap();
+    println!("len {}", p.len());
+    unsafe { b.deallocate(p.cast::<u8>(), Layout::new::<i64>()); }
+    let r = &b;
+    let q = r.allocate_zeroed(Layout::new::<u32>()).unwrap();
+    unsafe { println!("z {}", *(q.cast::<u32>().as_ptr())); r.deallocate(q.cast::<u8>(), Layout::new::<u32>()); }
+    println!("{}", size_of::<Option<NonNull<[u8]>>>());
+    println!("{}", need(&b));
+    let (e, off) = Layout::new::<u8>().extend(Layout::new::<u64>()).unwrap();
+    println!("{} {} {}", e.size(), e.align(), off);
+    println!("{}", e.pad_to_align().size());
+}

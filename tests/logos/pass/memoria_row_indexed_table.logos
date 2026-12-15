@@ -113,11 +113,11 @@ fn order_meta() -> TableMetadata {
 }
 
 fn ix_email(h: UEmailH) -> Box<dyn RowIndex<i64>> {
-    let b: Box<dyn RowIndex<i64>> = box_new(unique_index::<String, i64, UEmailH>(h, 1i64));
+    let b: Box<dyn RowIndex<i64>> = Box::new(unique_index::<String, i64, UEmailH>(h, 1i64));
     return b;
 }
 fn ix_qty(h: MQtyH, col: i64) -> Box<dyn RowIndex<i64>> {
-    let b: Box<dyn RowIndex<i64>> = box_new(multi_index::<i64, i64, MQtyH>(h, col));
+    let b: Box<dyn RowIndex<i64>> = Box::new(multi_index::<i64, i64, MQtyH>(h, col));
     return b;
 }
 
@@ -164,7 +164,7 @@ fn clustered(st: &mut Arc<MemoryStore>) -> i32 {
     if !t.remove(13i64).unwrap() { return 25i32; }
     if keys(t.lookup(1i64, ws(&w, "e", 13i64))).len() != 0 || has(&keys(t.lookup(2i64, w.int(6i64))), 13i64) || t.index_len(1i64) != Option::Some(299u64) { return 25i32; }
     // refused definitions
-    let gb: Box<dyn RowIndex<i64>> = box_new(unique_index::<i64, i64, UGrpH>(create_ctr::<typeof(UGrp)>(&s, 4u64).unwrap(), 3i64));
+    let gb: Box<dyn RowIndex<i64>> = Box::new(unique_index::<i64, i64, UGrpH>(create_ctr::<typeof(UGrp)>(&s, 4u64).unwrap(), 3i64));
     if !refused(t.add_index(gb)) { return 26i32; }
     if open_ctr::<typeof(UGrp)>(&s, 4u64).unwrap().len() != 0u64 { return 27i32; }
     if t.meta().get().indexes().len() != 2 { return 28i32; }
@@ -214,8 +214,8 @@ fn heap(st: &mut Arc<MemoryStore>) -> i32 {
         Result::Ok(x) => x,
         Result::Err(_) => { return 39i32; }
     };
-    let ub: Box<dyn RowIndex<u64>> = box_new(unique_index::<i64, u64, UBadgeH>(create_ctr::<typeof(UBadge)>(&s, 12u64).unwrap(), 1i64));
-    let mn: Box<dyn RowIndex<u64>> = box_new(multi_index::<String, u64, MNameH>(create_ctr::<typeof(MName)>(&s, 13u64).unwrap(), 0i64));
+    let ub: Box<dyn RowIndex<u64>> = Box::new(unique_index::<i64, u64, UBadgeH>(create_ctr::<typeof(UBadge)>(&s, 12u64).unwrap(), 1i64));
+    let mn: Box<dyn RowIndex<u64>> = Box::new(multi_index::<String, u64, MNameH>(create_ctr::<typeof(MName)>(&s, 13u64).unwrap(), 0i64));
     if refused(h.add_index(ub)) || refused(h.add_index(mn)) { return 40i32; }
     let mut o: u64 = 1u64;
     while o <= 200u64 {

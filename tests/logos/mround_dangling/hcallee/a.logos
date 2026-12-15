@@ -1,0 +1,11 @@
+package mround_dangling_hcallee_a;
+use logos.std.compiler.metaprog;
+use mround_dangling_hcallee_b;
+#[metaprog_handler("h")]
+fn h_hook(target_offset: u32) -> () {
+    let _x: i64 = mround_dangling_hcallee_b::helper2();
+    return;
+}
+#[h]
+pub struct Anchor { pub a: i64 }
+pub fn entry() -> i64 { return 0i64; }

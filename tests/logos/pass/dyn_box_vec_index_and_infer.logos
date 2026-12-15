@@ -14,11 +14,11 @@ impl R<i64> for C { fn rget(&self) -> i64 { return self.n * 100; } }
 fn f<K>(v: &Vec<Box<dyn R<K>>>) -> i64 { return v.len() as i64 + v[0].rget(); }
 fn main() -> i32 {
     let mut v: Vec<Box<dyn T>> = Vec::new();
-    v.push(box_new(C { n: 1 }));
+    v.push(Box::new(C { n: 1 }));
     v[0].bump();
     v[0].bump();
     let mut r: Vec<Box<dyn R<i64>>> = Vec::new();
-    r.push(box_new(C { n: 2 }));
+    r.push(Box::new(C { n: 2 }));
     println!("{} {}", v[0].get(), f(&r));
     return 0;
 }

@@ -1,0 +1,42 @@
+// c1: variant_payload_types_flat_of::<E<..>>() must substitute E's OWN params.
+// Before the fix the payloads were substituted with the CALLER's map: E<u16> answered
+// its parameter A unsubstituted (rc 1). Expected by hand: rc 0.
+package meta_variant_payload_own_args;
+use logos.std.compiler.metaprog;
+use logos.lang.str;
+
+pub enum E<A> { X(A), Y(u8, A), }
+
+fn probe_main() -> i32 {
+    let pts = variant_payload_types_flat_of::<E<u16>>();
+    if pts[0].uid != type_of::<u16>().uid { return 1; }
+    if pts[1].uid != type_of::<u8>().uid { return 2; }
+    if pts[2].uid != type_of::<u16>().uid { return 3; }
+    if !str_eq(pts[0].name, "u16") { return 4; }
+    if pts[0].size != 2 { return 5; }
+    return 0;
+}
+// Enclosing generic fn whose param is ALSO named A (bound to i64).
+fn in_generic<A>() -> i32 {
+    let pts = variant_payload_types_flat_of::<E<u16>>();
+    if pts[0].uid != type_of::<u16>().uid { return 11; }
+    if pts[2].uid != type_of::<u16>().uid { return 13; }
+    return 0;
+}
+// Enclosing generic fn passes its own param through: E<T> at T = bool.
+fn through<T>() -> i32 {
+    let pts = variant_payload_types_flat_of::<E<T>>();
+    if pts[0].uid != type_of::<bool>().uid { return 21; }
+    if pts[1].uid != type_of::<u8>().uid { return 22; }
+    if pts[2].uid != type_of::<bool>().uid { return 23; }
+    return 0;
+}
+fn main() -> i32 {
+    let a = probe_main(); if a != 0 { return a; }
+    let b = in_generic::<i64>(); if b != 0 { return b; }
+    let c = through::<bool>(); if c != 0 { return c; }
+    // Option<T> from the stdlib.
+    let po = variant_payload_types_flat_of::<Option<i32>>();
+    if po[0].uid != type_of::<i32>().uid { return 31; }
+    return 0;
+}

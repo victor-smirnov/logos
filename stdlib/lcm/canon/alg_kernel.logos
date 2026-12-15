@@ -23,7 +23,7 @@ package logos.lcm.canon.alg_kernel;
 
 use logos.std.compiler.metaprog;   // ItemList, quote_item!/quote_expr!, parse_expr
 use logos.lang.str;                // str_byte_at, str_eq
-use logos.lang.mem;                // alloc — leaked Ident backings
+use logos.lang.alloc;              // alloc — leaked Ident backings
 use logos.mem.string;              // String — literal composition
 use logos.mem.fmt;                 // fmt_display_to_string — slot literals
 use logos.mem.collections.vec;
@@ -108,7 +108,7 @@ fn ak_lit(n: i64, suffix: &str) -> ExprBlob {
 // metafn's lifetime (the discipline every name-building derive hook follows).
 unsafe fn ak_leak_ident(s: &String) -> Ident {
     let n: usize = s.len();
-    let p: *mut u8 = alloc(n);
+    let p: *mut u8 = alloc(Layout::from_size_align_unchecked(n, 1));
     let mut i: usize = 0;
     while i < n {
         p[i] = s.as_str().as_ptr()[i];

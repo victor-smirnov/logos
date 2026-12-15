@@ -1,0 +1,57 @@
+// Float literal and range patterns as rustc (squeue float_range_pattern_refused, closed):
+// `a..=b`, `a..b`, `a..`, `..=b`, `..b`, a literal, negative bounds, an f32 bound in the
+// scrutinee's precision, a float const bound; NaN matches nothing, -0.0 matches 0.0; in a
+// tuple, a variant payload, a slice, a struct field, an or-pattern, `n @`, under `&`/`&&`,
+// with a guard, in if-let / let-else / while-let / matches!.
+// Rust twin (same lines) checked with rustc 1.98.1 --edition 2021.
+package float_pattern_admit;
+use logos.std.fmt;
+
+const LO: f64 = 1.0;
+struct P { a: f64 }
+
+fn cls(x: f64) -> i32 {
+    match x {
+        ..=-1.0 => 1,
+        -1.0..0.0 => 2,
+        0.0 => 3,
+        0.0..=1.0 => 4,
+        LO..2.0 => 5,
+        2.0.. => 6,
+        _ => 7,
+    }
+}
+
+fn f32c(x: f32) -> i32 {
+    match x { 0.1 => 1, 0.1..=0.2f32 => 2, _ => 3 }
+}
+
+fn main() -> i32 {
+    let z: f64 = 0.0;
+    let nan = z / z;
+    println!("{} {} {} {} {} {} {} {} {} {}", cls(-5.0), cls(-0.5), cls(-0.0), cls(0.5), cls(1.0), cls(1.5),
+             cls(2.0), cls(f64::INFINITY), cls(nan), cls(f64::NEG_INFINITY));
+    println!("{} {} {}", f32c(0.1), f32c(0.15), f32c(0.3));
+    let t = (1.5f64, 3i32);
+    let a = match t { (1.0..=2.0, 3) => 1, _ => 0 };
+    let o: Option<f64> = Some(1.5);
+    let b = match o { Some(1.5) => 1, Some(_) => 2, None => 0 };
+    let s = [0.5f64, 2.0];
+    let c = match s { [0.0..=1.0, 2.0] => 1, _ => 0 };
+    let p = P { a: 0.25 };
+    let d = match p { P { a: 0.0..=0.5 } => 1, _ => 0 };
+    let x: f64 = 2.0;
+    let e = match x { 1.0 | 2.0 => 1, _ => 0 };
+    let g = match x { v @ 1.0..=3.0 => (v * 10.0) as i32, _ => 0 };
+    let r = &&x;
+    let h = match r { 1.5..=2.5 => 1, _ => 0 };
+    let i = match x { 1.0..=3.0 if x > 2.5 => 1, 1.0..=3.0 => 2, _ => 0 };
+    let j = if let 1.5..=2.5 = x { 1 } else { 0 };
+    let k = if matches!(x, 0.0..=1.0) { 1 } else { 0 };
+    let mut y: f64 = 0.0;
+    let mut n = 0;
+    while let 0.0..=2.0 = y { y += 1.0; n += 1; }
+    println!("{} {} {} {} {} {} {} {} {} {} {}", a, b, c, d, e, g, h, i, j, k, n);
+    let 1.0..=2.0 = x else { return 9; };
+    return 0;
+}

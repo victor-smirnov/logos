@@ -1,0 +1,53 @@
+// quote_item! depth-2 `#( #( e ),* ),*` / `#( #( f, )* )*` whose outer body
+// IS the inner group, in every list position: call arguments, array elements,
+// struct fields, fn parameters. Ragged cursor [[a, bb], [ccc]].
+package main;
+
+use logos.std.compiler.metaprog;
+use logos.mem.collections.vec;
+use logos.lang.writ.wstatic;
+use logos.lang.writ.anyval;
+use logos.lang.fabric;
+use logos.std.fmt;
+
+fn id(s: &str) -> Ident { return Ident{ptr:s.as_ptr(),len:s.len() as u64}; }
+
+#[metaprog_handler("gen_lists")]
+fn gen_lists_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder == (0 as *mut u8) { return; }
+    let item: WAny = view.node_at(target_offset);
+    if view.ast_node_name(item).len == (0 as u64) { return; }
+    let mut x: Vec<Vec<Ident>> = Vec::<Vec<Ident>>::new();
+    let mut x0: Vec<Ident> = Vec::<Ident>::new();
+    let mut x1: Vec<Ident> = Vec::<Ident>::new();
+    x0.push(id("a")); x0.push(id("bb")); x1.push(id("ccc"));
+    x.push(x0); x.push(x1);
+    let blob: QuoteItemBlob = quote_item! {
+        fn digits(a: u32, b: u32, c: u32) -> u32 { return a * 100u32 + b * 10u32 + c; }
+        fn l_args() -> u32 {
+            return digits(#( #( ##x.len() as u32 ),* ),*);
+        }
+        fn l_array() -> u32 {
+            let v: [u32; 3] = [#( #( ##x.len() as u32 + 1u32 ),* ),*];
+            return digits(v[0], v[1], v[2]);
+        }
+        struct S { #( #( #x: u32, )* )* }
+        fn l_fields() -> u32 {
+            let s: S = S { a: 4u32, bb: 5u32, ccc: 6u32 };
+            return digits(s.a, s.bb, s.ccc);
+        }
+        fn p(#( #( #x: u32 ),* ),*) -> u32 { return digits(a, bb, ccc); }
+        fn l_params() -> u32 { return p(7u32, 8u32, 9u32); }
+    };
+    unsafe { logos_emit_item_blob_subst(&blob); }
+    return;
+}
+
+#[gen_lists]
+struct Trigger { n: u64 }
+
+fn main() -> i32 {
+    println!("{} {} {} {}", l_args(), l_array(), l_fields(), l_params());
+    return 0;
+}

@@ -1,6 +1,6 @@
 // One generic array shape, several element types (successor of the legacy
 // polymorphic Array<T> test): i32 / i64 / u8 instantiations behave alike.
-package array_i32_polymorphic;
+package array_i32_polymorphic; use logos.lang.ops;
 use logos.lang.writ.container;
 use logos.lang.writ.array;
 use logos.lang.rc;

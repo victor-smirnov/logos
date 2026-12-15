@@ -1,0 +1,40 @@
+// rustc's owned-buffer conversions (squeue into_boxed_slice_missing_refused, closed): `Vec::into_boxed_slice`
+// (excess capacity dropped, an empty Vec too), `Box<[T]>::into_vec`, `Vec::from_raw_parts`, `String::into_bytes`,
+// `String::into_boxed_str`; each element dropped exactly once through Vec -> Box<[T]> -> Vec. Base: every
+// conversion below was "has no method".
+// Rust twin (same lines) checked with rustc 1.98.1 --edition 2021.
+package into_boxed_slice_family_admit;
+use logos.std.fmt;
+use logos.lang.cell;
+
+struct D<'a> { c: &'a Cell<i32> }
+impl<'a> Drop for D<'a> { fn drop(&mut self) { self.c.set(self.c.get() + 1); } }
+
+fn main() -> i32 {
+    let b: Box<[i64]> = vec![5i64, 6, 7].into_boxed_slice();
+    let mut w: Vec<i64> = Vec::with_capacity(10);
+    w.push(1);
+    w.push(2);
+    let mut bw: Box<[i64]> = w.into_boxed_slice();
+    bw[1] = 8;
+    let e: Vec<i64> = Vec::new();
+    let be: Box<[i64]> = e.into_boxed_slice();
+    println!("{} {} {} {} {}", b.len(), b[0] + b[2], bw[0] + bw[1], be.len(), bw.len());
+    let mut v: Vec<i64> = bw.into_vec();
+    v.push(3);
+    let ve: Vec<i64> = be.into_vec();
+    println!("{} {} {}", v.len(), v[2], ve.len());
+    let bytes: Vec<u8> = String::from("abc").into_bytes();
+    let bs: Box<str> = String::from("hello").into_boxed_str();
+    let be2: Box<str> = String::new().into_boxed_str();
+    println!("{} {} {} {} {}", bytes.len(), bytes[2], bs.len(), bs.as_bytes()[1], be2.len());
+    let c = Cell::new(0);
+    {
+        let bd: Box<[D]> = vec![D { c: &c }, D { c: &c }, D { c: &c }].into_boxed_slice();
+        let vd: Vec<D> = bd.into_vec();
+        println!("{} {}", vd.len(), c.get());
+    }
+    let bs2: Box<[String]> = vec![String::from("ab"), String::from("cde")].into_boxed_slice();
+    println!("{} {}", c.get(), bs2[0].len() + bs2[1].len());
+    return 0;
+}

@@ -1,0 +1,10 @@
+// A trait-path static call whose Self nothing fixes: rustc E0790.
+package test;
+trait RowKey { fn rk_decode(b: &[u8], at: &mut usize) -> Self; }
+impl RowKey for u32 { fn rk_decode(b: &[u8], at: &mut usize) -> u32 { let v = b[*at] as u32; *at += 1; v } }
+fn main() {
+    let b: [u8; 4] = [5, 6, 7, 8];
+    let mut at = 0usize;
+    let x = RowKey::rk_decode(&b, &mut at);
+    let _ = &x;
+}

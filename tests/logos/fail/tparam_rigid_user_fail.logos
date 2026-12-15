@@ -1,0 +1,7 @@
+// A type parameter is RIGID inside its own body at every depth of type arguments:
+// a user `S<i64>` returned as `S<T>`. rustc 1.98.1: error[E0308]. Base admitted it and ran with garbage.
+package tparam_rigid_user_fail;
+use logos.lang.iter;
+struct S<T> { a: T, b: i64 }
+fn g<T>() -> S<T> { let s = S { a: 1i64, b: 2 }; return s; }
+fn main() -> i32 { return 0; }

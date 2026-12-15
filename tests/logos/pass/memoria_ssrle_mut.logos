@@ -41,6 +41,7 @@ use logos.mem.pkd.sseq;
 use logos.mem.pkd;
 use logos.lang.arith;
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.lang.result;
 use logos.mem.collections.vec;
 use logos.mem.string;
@@ -313,11 +314,11 @@ fn driver_insert_remove(bps: u32, st: &mut u64) -> i32 {
     // generous block: initial + inserts, all growth priced in
     let block_size: u32 = pkd_ssrle_block_size(alphabet, nunits * 4u64 + 512u64);
     unsafe {
-        let mem: *mut u8 = alloc(block_size as usize);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(block_size as usize, 8));
         let mut seq: PkdSsrle = match pkd_ssrle_create(mem, block_size, alphabet, &initial) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(block_size as usize, 8));
                 return 13i32;
             }
         };
@@ -377,7 +378,7 @@ fn driver_insert_remove(bps: u32, st: &mut u64) -> i32 {
             }
         }
         if rc != 0i32 {
-            dealloc(mem);
+            dealloc(mem, Layout::from_size_align_unchecked(block_size as usize, 8));
             return rc;
         }
         // 30.. removes: edges then random ranges, then remove-all
@@ -423,7 +424,7 @@ fn driver_insert_remove(bps: u32, st: &mut u64) -> i32 {
                 rc = 45i32;
             }
         }
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(block_size as usize, 8));
         return rc;
     }
 }
@@ -453,21 +454,21 @@ fn driver_split_merge(bps: u32, st: &mut u64, big: bool) -> i32 {
     while ci < cuts.length() {
         let cut: u64 = cuts.get(ci);
         unsafe {
-            let mem_l: *mut u8 = alloc(block_size as usize);
-            let mem_r: *mut u8 = alloc(block_size as usize);
+            let mem_l: *mut u8 = alloc(Layout::from_size_align_unchecked(block_size as usize, 8));
+            let mem_r: *mut u8 = alloc(Layout::from_size_align_unchecked(block_size as usize, 8));
             let mut left: PkdSsrle = match pkd_ssrle_create(mem_l, block_size, alphabet, &runs) {
                 Result::Ok(q) => { q }
                 Result::Err(_) => {
-                    dealloc(mem_l);
-                    dealloc(mem_r);
+                    dealloc(mem_l, Layout::from_size_align_unchecked(block_size as usize, 8));
+                    dealloc(mem_r, Layout::from_size_align_unchecked(block_size as usize, 8));
                     return 50i32;
                 }
             };
             let mut right: PkdSsrle = match pkd_ssrle_format(mem_r, block_size, alphabet) {
                 Result::Ok(q) => { q }
                 Result::Err(_) => {
-                    dealloc(mem_l);
-                    dealloc(mem_r);
+                    dealloc(mem_l, Layout::from_size_align_unchecked(block_size as usize, 8));
+                    dealloc(mem_r, Layout::from_size_align_unchecked(block_size as usize, 8));
                     return 51i32;
                 }
             };
@@ -506,8 +507,8 @@ fn driver_split_merge(bps: u32, st: &mut u64, big: bool) -> i32 {
                     }
                 }
             }
-            dealloc(mem_l);
-            dealloc(mem_r);
+            dealloc(mem_l, Layout::from_size_align_unchecked(block_size as usize, 8));
+            dealloc(mem_r, Layout::from_size_align_unchecked(block_size as usize, 8));
             if rc != 0i32 {
                 return rc + 50i32;
             }
@@ -530,11 +531,11 @@ fn misc_insert_shape(bps: u32, st: &mut u64, data_size: i64) -> i32 {
     let block_size: u32 = pkd_ssrle_block_size(
         alphabet, nunits + (times as u64) * src_units_bound + 128u64);
     unsafe {
-        let mem: *mut u8 = alloc(block_size as usize);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(block_size as usize, 8));
         let mut seq: PkdSsrle = match pkd_ssrle_create(mem, block_size, alphabet, &syms_runs) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(block_size as usize, 8));
                 return 70i32;
             }
         };
@@ -560,7 +561,7 @@ fn misc_insert_shape(bps: u32, st: &mut u64, data_size: i64) -> i32 {
             }
             cc = cc + 1i64;
         }
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(block_size as usize, 8));
         return rc;
     }
 }
@@ -572,11 +573,11 @@ fn misc_remove_shape(bps: u32, st: &mut u64, data_size: i64) -> i32 {
     // removes can transiently GROW the stream by the cut fringe
     let block_size: u32 = pkd_ssrle_block_size(alphabet, nunits + 128u64);
     unsafe {
-        let mem: *mut u8 = alloc(block_size as usize);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(block_size as usize, 8));
         let mut seq: PkdSsrle = match pkd_ssrle_create(mem, block_size, alphabet, &syms_runs) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(block_size as usize, 8));
                 return 90i32;
             }
         };
@@ -602,7 +603,7 @@ fn misc_remove_shape(bps: u32, st: &mut u64, data_size: i64) -> i32 {
             }
             cc = cc + 1i64;
         }
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(block_size as usize, 8));
         return rc;
     }
 }
@@ -617,21 +618,21 @@ fn misc_merge_shape(bps: u32, st: &mut u64, data_size: i64) -> i32 {
     let bs1: u32 = pkd_ssrle_block_size(alphabet, units1 + units2 + 64u64);
     let bs2: u32 = pkd_ssrle_block_size(alphabet, units2 + 8u64);
     unsafe {
-        let mem1: *mut u8 = alloc(bs1 as usize);
-        let mem2: *mut u8 = alloc(bs2 as usize);
+        let mem1: *mut u8 = alloc(Layout::from_size_align_unchecked(bs1 as usize, 8));
+        let mem2: *mut u8 = alloc(Layout::from_size_align_unchecked(bs2 as usize, 8));
         let mut a: PkdSsrle = match pkd_ssrle_create(mem1, bs1, alphabet, &runs1) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(mem1);
-                dealloc(mem2);
+                dealloc(mem1, Layout::from_size_align_unchecked(bs1 as usize, 8));
+                dealloc(mem2, Layout::from_size_align_unchecked(bs2 as usize, 8));
                 return 110i32;
             }
         };
         let b: PkdSsrle = match pkd_ssrle_create(mem2, bs2, alphabet, &runs2) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(mem1);
-                dealloc(mem2);
+                dealloc(mem1, Layout::from_size_align_unchecked(bs1 as usize, 8));
+                dealloc(mem2, Layout::from_size_align_unchecked(bs2 as usize, 8));
                 return 111i32;
             }
         };
@@ -676,8 +677,8 @@ fn misc_merge_shape(bps: u32, st: &mut u64, data_size: i64) -> i32 {
                 rc = 128i32;
             }
         }
-        dealloc(mem1);
-        dealloc(mem2);
+        dealloc(mem1, Layout::from_size_align_unchecked(bs1 as usize, 8));
+        dealloc(mem2, Layout::from_size_align_unchecked(bs2 as usize, 8));
         return rc;
     }
 }
@@ -692,11 +693,11 @@ fn check_oom_discipline(st: &mut u64) -> i32 {
     // exact fit: no headroom beyond the current stream
     let block_size: u32 = pkd_ssrle_block_size(alphabet, nunits);
     unsafe {
-        let mem: *mut u8 = alloc(block_size as usize);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(block_size as usize, 8));
         let mut seq: PkdSsrle = match pkd_ssrle_create(mem, block_size, alphabet, &initial) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(block_size as usize, 8));
                 return 130i32;
             }
         };
@@ -742,7 +743,7 @@ fn check_oom_discipline(st: &mut u64) -> i32 {
                 }
             }
         }
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(block_size as usize, 8));
         return rc;
     }
 }
@@ -761,22 +762,22 @@ fn check_targeted_fixes(st: &mut u64) -> i32 {
     let nunits: u64 = ssrle_compute_size(bps, &runs, 0u64);
     let block_size: u32 = pkd_ssrle_block_size(alphabet, nunits + 64u64);
     unsafe {
-        let mem_l: *mut u8 = alloc(block_size as usize);
-        let mem_r: *mut u8 = alloc(block_size as usize);
+        let mem_l: *mut u8 = alloc(Layout::from_size_align_unchecked(block_size as usize, 8));
+        let mem_r: *mut u8 = alloc(Layout::from_size_align_unchecked(block_size as usize, 8));
         let mut rc: i32 = 0i32;
         let mut left: PkdSsrle = match pkd_ssrle_create(mem_l, block_size, alphabet, &runs) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(mem_l);
-                dealloc(mem_r);
+                dealloc(mem_l, Layout::from_size_align_unchecked(block_size as usize, 8));
+                dealloc(mem_r, Layout::from_size_align_unchecked(block_size as usize, 8));
                 return 150i32;
             }
         };
         let mut right: PkdSsrle = match pkd_ssrle_format(mem_r, block_size, alphabet) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(mem_l);
-                dealloc(mem_r);
+                dealloc(mem_l, Layout::from_size_align_unchecked(block_size as usize, 8));
+                dealloc(mem_r, Layout::from_size_align_unchecked(block_size as usize, 8));
                 return 151i32;
             }
         };
@@ -811,8 +812,8 @@ fn check_targeted_fixes(st: &mut u64) -> i32 {
                 rc = 157i32;
             }
         }
-        dealloc(mem_l);
-        dealloc(mem_r);
+        dealloc(mem_l, Layout::from_size_align_unchecked(block_size as usize, 8));
+        dealloc(mem_r, Layout::from_size_align_unchecked(block_size as usize, 8));
         if rc != 0i32 {
             return rc;
         }
@@ -829,12 +830,12 @@ fn check_targeted_fixes(st: &mut u64) -> i32 {
     let nunits2: u64 = ssrle_compute_size(bps2, &runs2, 0u64);
     let block_size2: u32 = pkd_ssrle_block_size(alphabet2, nunits2 + 64u64);
     unsafe {
-        let mem: *mut u8 = alloc(block_size2 as usize);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(block_size2 as usize, 8));
         let mut rc: i32 = 0i32;
         let mut seq: PkdSsrle = match pkd_ssrle_create(mem, block_size2, alphabet2, &runs2) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(block_size2 as usize, 8));
                 return 158i32;
             }
         };
@@ -875,7 +876,7 @@ fn check_targeted_fixes(st: &mut u64) -> i32 {
                 }
             }
         }
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(block_size2 as usize, 8));
         return rc;
     }
 }

@@ -19,7 +19,7 @@
 package logos.lang.writ.wmap;
 
 use logos.lang.writ.container;   // Writ, writ_alloc / _n
-use logos.lang.writ.allocator;   // Allocator, allocator_alloc
+use logos.lang.writ.allocator;   // WritZone, allocator_alloc
 use logos.lang.writ.anyval;      // WAny (niche enum), WAnyMut, WA_I56 — at-rest via *zoned
 use logos.lang.writ.wstring;     // WString, wstring_in_alloc
 use logos.lang.writ.array;       // WArray<WAny> + WAny::from(&Array) — for nested values
@@ -110,7 +110,7 @@ unsafe fn key_str<'a>(stored: WAny) -> &'a str { return (&*(stored.resolve() as 
 
 // Grow to 2× capacity, rehashing every live entry into the fresh buffer (no key
 // compare — all existing keys are distinct).
-unsafe fn om_grow(m: *mut WMap<WString, WAny>, alloc: *mut Allocator) {
+unsafe fn om_grow(m: *mut WMap<WString, WAny>, alloc: *mut WritZone) {
     let oldcap: i64 = m.cap;
     let newcap: i64 = if oldcap == 0i64 { 8i64 } else { oldcap * 2i64 };
     let nbuf: *mut WMapEntry =
@@ -144,7 +144,7 @@ unsafe fn om_grow(m: *mut WMap<WString, WAny>, alloc: *mut Allocator) {
 }
 
 // Insert or update. On a NEW key the str is interned into THIS map's arena.
-unsafe fn om_set(m: *mut WMap<WString, WAny>, alloc: *mut Allocator, key: &str, val: WAny) {
+unsafe fn om_set(m: *mut WMap<WString, WAny>, alloc: *mut WritZone, key: &str, val: WAny) {
     if (m.count + 1i64) * 4i64 > m.cap * 3i64 { om_grow(m, alloc); }   // load > 0.75
     let cap_u: u64 = m.cap as u64;
     let hh: u64 = fnv1a_bytes(key.as_ptr(), key.len() as u64);
@@ -233,7 +233,7 @@ impl WMap<WString, WAny> {
     /// Inserts or updates `key → val`; a new key's `str` is interned into this map's arena.
     /// Grows (2×, rehash) when load would exceed 0.75.
     pub fn set(self: &mut WMap<WString, WAny>, key: &str, val: WAny) {
-        unsafe { let z: *mut Allocator = zone_of(self) as *mut Allocator; om_set(self as *mut WMap<WString, WAny>, z, key, val); }
+        unsafe { let z: *mut WritZone = zone_of(self) as *mut WritZone; om_set(self as *mut WMap<WString, WAny>, z, key, val); }
     }
     /// Returns the value at `key`, or a null `WAny` if absent.
     pub fn get(self: &WMap<WString, WAny>, key: &str) -> WAny { return unsafe { om_get(self as *const WMap<WString, WAny>, key) }; }
@@ -280,9 +280,9 @@ impl WMap<WString, WAny> {
     // Overloaded set for the common value types (no manual WAny::from), mirroring
     // WArray<WAny>::push. A `str` VALUE is interned into the same arena as a Ref.
     /// Inserts or updates `key` with an integer value (inline i56 Pod, boxed when wider).
-    pub fn set(self: &mut WMap<WString, WAny>, key: &str, v: i64)  { unsafe { let z: *mut Allocator = zone_of(self) as *mut Allocator; self.set(key, make_int(z, v)); } }
+    pub fn set(self: &mut WMap<WString, WAny>, key: &str, v: i64)  { unsafe { let z: *mut WritZone = zone_of(self) as *mut WritZone; self.set(key, make_int(z, v)); } }
     /// Inserts or updates `key` with an `f64` value (boxed into this map's arena).
-    pub fn set(self: &mut WMap<WString, WAny>, key: &str, v: f64)  { unsafe { let z: *mut Allocator = zone_of(self) as *mut Allocator; self.set(key, box_f64(z, v)); } }
+    pub fn set(self: &mut WMap<WString, WAny>, key: &str, v: f64)  { unsafe { let z: *mut WritZone = zone_of(self) as *mut WritZone; self.set(key, box_f64(z, v)); } }
     /// Inserts or updates `key` with a `bool` value.
     pub fn set(self: &mut WMap<WString, WAny>, key: &str, v: bool) { self.set(key, WAny::from(v)); }
     /// Inserts or updates `key` with a Ref to an existing `WString`.
@@ -294,7 +294,7 @@ impl WMap<WString, WAny> {
     /// Inserts or updates `key` with a `str` value, interning it into this map's arena.
     pub fn set(self: &mut WMap<WString, WAny>, key: &str, v: &str) {
         unsafe {
-            let z: *mut Allocator = zone_of(self) as *mut Allocator;
+            let z: *mut WritZone = zone_of(self) as *mut WritZone;
             let hs: *mut WString = wstring_in_alloc(z, v);
             self.set(key, WAny::ref_to(hs as *const u8));
         }
@@ -493,46 +493,46 @@ pub trait WritField {
     /// Materialises `Self` from a stored `WAny`.
     fn from_wany(v: WAny) -> Self;
     /// Lowers `self` to a `WAny`; wide values box into allocator `z` (inline impls ignore it).
-    fn to_wany(self: Self, z: *mut Allocator) -> WAny;
+    fn to_wany(self: Self, z: *mut WritZone) -> WAny;
 }
 
 impl WritField for bool {
     fn from_wany(v: WAny) -> bool { return v.as_bool(); }
-    fn to_wany(self: bool, z: *mut Allocator) -> WAny { return WAny::from(self); }
+    fn to_wany(self: bool, z: *mut WritZone) -> WAny { return WAny::from(self); }
 }
 impl WritField for i64 {
     fn from_wany(v: WAny) -> i64 { return v.as_i64(); }
-    fn to_wany(self: i64, z: *mut Allocator) -> WAny { return unsafe { make_int(z, self) }; }
+    fn to_wany(self: i64, z: *mut WritZone) -> WAny { return unsafe { make_int(z, self) }; }
 }
 // Rust shape: the field type is the borrowed `&'a str` (a by-value `str` has no size);
 // the slice points into the WAny's arena, so its region is the impl's own.
 impl<'a> WritField for &'a str {
     fn from_wany(v: WAny) -> &'a str { return v.as_wstr(); }
-    fn to_wany(self: &'a str, z: *mut Allocator) -> WAny {
+    fn to_wany(self: &'a str, z: *mut WritZone) -> WAny {
         return unsafe { WAny::ref_to(wstring_in_alloc(z, self) as *const u8) };
     }
 }
 impl WritField for WAny {
     fn from_wany(v: WAny) -> WAny { return v; }
-    fn to_wany(self: WAny, z: *mut Allocator) -> WAny { return self; }
+    fn to_wany(self: WAny, z: *mut WritZone) -> WAny { return self; }
 }
 // Inline-fitting integers (WAny::from has a Pod ctor; allocator unused).
-impl WritField for i8  { fn from_wany(v: WAny) -> i8  { return v.as_i64() as i8;  } fn to_wany(self: i8,  z: *mut Allocator) -> WAny { return WAny::from(self); } }
-impl WritField for u8  { fn from_wany(v: WAny) -> u8  { return v.as_u64() as u8;  } fn to_wany(self: u8,  z: *mut Allocator) -> WAny { return WAny::from(self); } }
-impl WritField for i16 { fn from_wany(v: WAny) -> i16 { return v.as_i64() as i16; } fn to_wany(self: i16, z: *mut Allocator) -> WAny { return WAny::from(self); } }
-impl WritField for u16 { fn from_wany(v: WAny) -> u16 { return v.as_u64() as u16; } fn to_wany(self: u16, z: *mut Allocator) -> WAny { return WAny::from(self); } }
-impl WritField for i24 { fn from_wany(v: WAny) -> i24 { return v.as_i64() as i24; } fn to_wany(self: i24, z: *mut Allocator) -> WAny { return WAny::from(self); } }
-impl WritField for u24 { fn from_wany(v: WAny) -> u24 { return v.as_u64() as u24; } fn to_wany(self: u24, z: *mut Allocator) -> WAny { return WAny::from(self); } }
-impl WritField for i56 { fn from_wany(v: WAny) -> i56 { return v.as_i64() as i56; } fn to_wany(self: i56, z: *mut Allocator) -> WAny { return WAny::from(self); } }
+impl WritField for i8  { fn from_wany(v: WAny) -> i8  { return v.as_i64() as i8;  } fn to_wany(self: i8,  z: *mut WritZone) -> WAny { return WAny::from(self); } }
+impl WritField for u8  { fn from_wany(v: WAny) -> u8  { return v.as_u64() as u8;  } fn to_wany(self: u8,  z: *mut WritZone) -> WAny { return WAny::from(self); } }
+impl WritField for i16 { fn from_wany(v: WAny) -> i16 { return v.as_i64() as i16; } fn to_wany(self: i16, z: *mut WritZone) -> WAny { return WAny::from(self); } }
+impl WritField for u16 { fn from_wany(v: WAny) -> u16 { return v.as_u64() as u16; } fn to_wany(self: u16, z: *mut WritZone) -> WAny { return WAny::from(self); } }
+impl WritField for i24 { fn from_wany(v: WAny) -> i24 { return v.as_i64() as i24; } fn to_wany(self: i24, z: *mut WritZone) -> WAny { return WAny::from(self); } }
+impl WritField for u24 { fn from_wany(v: WAny) -> u24 { return v.as_u64() as u24; } fn to_wany(self: u24, z: *mut WritZone) -> WAny { return WAny::from(self); } }
+impl WritField for i56 { fn from_wany(v: WAny) -> i56 { return v.as_i64() as i56; } fn to_wany(self: i56, z: *mut WritZone) -> WAny { return WAny::from(self); } }
 // Wide / boxing integers + floats (need the arena allocator z).
-impl WritField for i32   { fn from_wany(v: WAny) -> i32   { return v.as_i64() as i32;   } fn to_wany(self: i32,   z: *mut Allocator) -> WAny { return unsafe { make_int(z, self as i64) }; } }
-impl WritField for isize { fn from_wany(v: WAny) -> isize { return v.as_i64() as isize; } fn to_wany(self: isize, z: *mut Allocator) -> WAny { return unsafe { make_int(z, self as i64) }; } }
-impl WritField for u32   { fn from_wany(v: WAny) -> u32   { return v.as_u64() as u32;   } fn to_wany(self: u32,   z: *mut Allocator) -> WAny { return unsafe { box_u64(z, self as u64) }; } }
-impl WritField for u56   { fn from_wany(v: WAny) -> u56   { return v.as_u64() as u56;   } fn to_wany(self: u56,   z: *mut Allocator) -> WAny { return unsafe { box_u64(z, self as u64) }; } }
-impl WritField for u64   { fn from_wany(v: WAny) -> u64   { return v.as_u64();          } fn to_wany(self: u64,   z: *mut Allocator) -> WAny { return unsafe { box_u64(z, self) }; } }
-impl WritField for usize { fn from_wany(v: WAny) -> usize { return v.as_u64() as usize; } fn to_wany(self: usize, z: *mut Allocator) -> WAny { return unsafe { box_u64(z, self as u64) }; } }
-impl WritField for f32   { fn from_wany(v: WAny) -> f32   { return v.as_f32();          } fn to_wany(self: f32,   z: *mut Allocator) -> WAny { return unsafe { box_f32(z, self) }; } }
-impl WritField for f64   { fn from_wany(v: WAny) -> f64   { return v.as_f64();          } fn to_wany(self: f64,   z: *mut Allocator) -> WAny { return unsafe { box_f64(z, self) }; } }
+impl WritField for i32   { fn from_wany(v: WAny) -> i32   { return v.as_i64() as i32;   } fn to_wany(self: i32,   z: *mut WritZone) -> WAny { return unsafe { make_int(z, self as i64) }; } }
+impl WritField for isize { fn from_wany(v: WAny) -> isize { return v.as_i64() as isize; } fn to_wany(self: isize, z: *mut WritZone) -> WAny { return unsafe { make_int(z, self as i64) }; } }
+impl WritField for u32   { fn from_wany(v: WAny) -> u32   { return v.as_u64() as u32;   } fn to_wany(self: u32,   z: *mut WritZone) -> WAny { return unsafe { box_u64(z, self as u64) }; } }
+impl WritField for u56   { fn from_wany(v: WAny) -> u56   { return v.as_u64() as u56;   } fn to_wany(self: u56,   z: *mut WritZone) -> WAny { return unsafe { box_u64(z, self as u64) }; } }
+impl WritField for u64   { fn from_wany(v: WAny) -> u64   { return v.as_u64();          } fn to_wany(self: u64,   z: *mut WritZone) -> WAny { return unsafe { box_u64(z, self) }; } }
+impl WritField for usize { fn from_wany(v: WAny) -> usize { return v.as_u64() as usize; } fn to_wany(self: usize, z: *mut WritZone) -> WAny { return unsafe { box_u64(z, self as u64) }; } }
+impl WritField for f32   { fn from_wany(v: WAny) -> f32   { return v.as_f32();          } fn to_wany(self: f32,   z: *mut WritZone) -> WAny { return unsafe { box_f32(z, self) }; } }
+impl WritField for f64   { fn from_wany(v: WAny) -> f64   { return v.as_f64();          } fn to_wany(self: f64,   z: *mut WritZone) -> WAny { return unsafe { box_f64(z, self) }; } }
 
 impl WAny {
     /// Wraps a tiny map as a heterogeneous `WAny` value (a Ref to its header).

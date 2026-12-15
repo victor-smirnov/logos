@@ -104,9 +104,9 @@ struct AB { p: i64, q: i64 }
 impl A1 for AB { fn a1(&self) -> i64 { return self.p; } }
 impl A2 for AB { fn a2(&self) -> i64 { return self.q; } }
 
-// ── pub(module) visibility (IDENT validated == "module") ────────────────────
+// ── pub(crate) visibility (Rust spelling; `pub(module)` deleted, ADR 0054 Q2) ─
 // @rule item.visibility.pub-module
-pub(module) fn module_helper() -> i64 { return 9; }
+pub(crate) fn module_helper() -> i64 { return 9; }
 
 // ── fn item: pub + unsafe + generics + where + return type ─────────────────
 // @rule item.fn.def

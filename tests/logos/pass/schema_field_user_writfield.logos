@@ -9,7 +9,7 @@ use logos.lang.writ.allocator;
 struct Cnt { n: i64 }
 impl WritField for Cnt {
     fn from_wany(v: WAny) -> Cnt { return Cnt { n: v.as_i64() }; }
-    fn to_wany(self: Cnt, z: *mut Allocator) -> WAny { return WAny::from(self.n as i56); }
+    fn to_wany(self: Cnt, z: *mut WritZone) -> WAny { return WAny::from(self.n as i56); }
 }
 schema P : code(0x0044000000000201) { c: Cnt = 0, }
 fn main() -> i32 {

@@ -1,0 +1,65 @@
+// ADR 0059 R1b (D2): type_of_node answers the type sema resolved for a TYPE node
+// of the hook's AST. Each field's type node of the hook's target, by hand:
+//   a: NonZeroUsize  — an IMPORTED alias (logos.lang.num.nonzero) of NonZero<usize>:
+//                      Struct, logos.lang.num.nonzero::NonZero, 1 argument, usize;
+//   b: Option<i64>   — a generic instance: Enum, logos.lang.option::Option, 1 argument, i64;
+//   c: Wrap<i64>     — a module generic alias `type Wrap<T> = T` written at an instance:
+//                      it IS i64 (as rustc: size_of::<Wrap<i64>>() == 8);
+//   d: &'a str       — the string slice reference: Slice, no declaration.
+package metaprog_type_of_node;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.anyval;
+use logos.mem.string;
+use logos.lang.str;
+use logos.lang.option;
+use logos.lang.num.nonzero;
+extern fn printf(fmt: *const u8, ...) -> i32;
+
+type Wrap<T> = T;
+
+fn line(em: &mut Emitter, tag: &str, h: TypeH) {
+    em.buf.push_str("    printf(\"");
+    em.buf.push_str(tag);
+    em.buf.push_str(" kind=");
+    em.buf.push_str(kind_name(h.kind()));
+    em.buf.push_str(" decl=");
+    em.buf.push_str(h.decl_path());
+    em.buf.push_str(" args=");
+    if h.kind() == TYPE_KIND_STRUCT || h.kind() == TYPE_KIND_ENUM {
+        em.buf.push_u64(h.arg_count());
+        if h.arg_count() > 0u64 {
+            em.buf.push_str(" arg0=");
+            em.buf.push_str(kind_name(h.arg(0u64).kind()));
+        }
+    } else {
+        em.buf.push_str("-");
+    }
+    em.buf.push_str("\\n\".as_ptr());\n");
+}
+
+#[metaprog_handler("ton")]
+fn ton_hook(t: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder == (0 as *mut u8) { return; }
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    em.buf.push_str("pub fn report() { unsafe {\n");
+    let item: WAny = view.node_at(t);
+    let n: u64 = view.ast_struct_field_count(item);
+    let tags: [&str; 4] = ["a", "b", "c", "d"];
+    let mut i: u64 = 0u64;
+    while i < n {
+        let tn: WAny = view.ast_type_child(view.ast_struct_field(item, i));
+        let off: u32 = (tn.raw() - view.base_ptr() as i64) as u32;
+        line(&mut em, tags[i as usize], type_of_node(off));
+        i = i + 1u64;
+    }
+    em.buf.push_str("} }\n");
+    em.commit();
+    return;
+}
+
+#[ton]
+pub struct Row<'a> { pub a: NonZeroUsize, pub b: Option<i64>, pub c: Wrap<i64>, pub d: &'a str }
+
+fn main() -> i32 { report(); return 0; }

@@ -29,7 +29,7 @@ type MQtyH = <typeof(MQty) as CtrFamily>::Handle;
 pub trait RI<K> { fn ix_len(&self) -> i64; }
 impl<V: IndexValue, I: IndexId, M: BytesMap<V>> RI<I> for MultiIndex<V, I, M> { fn ix_len(&self) -> i64 { return 5i64; } }
 fn boxit<V: IndexValue + 'static, I: IndexId + 'static, M: BytesMap<V> + 'static>(u: MultiIndex<V, I, M>) -> Box<dyn RI<I>> {
-    let b: Box<dyn RI<I>> = box_new(u);
+    let b: Box<dyn RI<I>> = Box::new(u);
     return b;
 }
 fn st<T: 'static>(t: T) -> i64 { return 1i64; }
@@ -38,7 +38,7 @@ fn main() -> i32 {
     let s: Rc<dyn Snapshot> = store_fork_rc(&mut store);
     let a = st::<MQtyH>(create_ctr::<typeof(MQty)>(&s, 2u64).unwrap());
     let u: MultiIndex<i64, i64, MQtyH> = multi_index::<i64, i64, MQtyH>(create_ctr::<typeof(MQty)>(&s, 3u64).unwrap(), 2i64);
-    let b: Box<dyn RI<i64>> = box_new(u);
+    let b: Box<dyn RI<i64>> = Box::new(u);
     let v: MultiIndex<i64, i64, MQtyH> = multi_index::<i64, i64, MQtyH>(create_ctr::<typeof(MQty)>(&s, 4u64).unwrap(), 2i64);
     let c: Box<dyn RI<i64>> = boxit::<i64, i64, MQtyH>(v);
     println!("{} {} {}", a, b.ix_len(), c.ix_len());

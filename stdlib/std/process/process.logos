@@ -5,6 +5,7 @@
 
 package logos.std.process;
 use logos.lang.mem;
+use logos.lang.alloc;
 
 use logos.std.io.pipe;
 use logos.mem.string;
@@ -336,7 +337,7 @@ impl Iterator for LineReader {
                 // Grow if buffer is full (long line, no newline yet).
                 if self.tail >= self.cap {
                     let new_cap: i64 = self.cap * 2 as i64;
-                    let new_buf: *mut u8 = realloc_buf(self.buf, new_cap as usize);
+                    let new_buf: *mut u8 = realloc(self.buf, Layout::from_size_align_unchecked(self.cap as usize, 1), new_cap as usize);
                     if new_buf == 0 as *mut u8 {
                         // Allocation failed: treat as EOF, surface what we have.
                         self.eof = true;
@@ -363,14 +364,14 @@ impl Iterator for LineReader {
 impl Drop for LineReader {
     fn drop(self: &mut LineReader) {
         if self.buf != 0 as *mut u8 {
-            unsafe { dealloc(self.buf); }
+            unsafe { dealloc(self.buf, Layout::from_size_align_unchecked(self.cap as usize, 1)); }
         }
     }
 }
 
 fn line_reader_new(fd: i32) -> LineReader {
     let cap: i64 = 4096 as i64;
-    let buf: *mut u8 = unsafe { alloc(cap as usize) };
+    let buf: *mut u8 = unsafe { alloc(Layout::from_size_align_unchecked(cap as usize, 1)) };
     return LineReader { fd: fd, buf: buf, cap: cap, head: 0 as i64, tail: 0 as i64, eof: false };
 }
 

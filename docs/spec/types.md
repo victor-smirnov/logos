@@ -2012,7 +2012,7 @@ If an `if` expression's result type is an unresolved integer literal and either 
 
 ### `type.let.floatlit-default-f64` — Unannotated float literal binding defaults to f64
 
-An unannotated let whose RHS is a float literal binds at type f64.
+An unannotated let whose RHS is a float literal binds at the literal's type: in a function body a `{float}` variable that a later use solves, f64 when nothing does (see `expr.litfloat.f32-vs-f64`).
 
 **Source:** `src/compiler/sema_stmt.cpp#L2203-L2207`
 
@@ -2208,7 +2208,7 @@ A thin reference (plain `&T`/`&mut T`/`*T`/fn-ptr to a Sized pointee) occupies o
 
 ### `layout.ref.zone-mut-fat-pair` — &mut T to a zone_mut type carries its allocator as a fat reference
 
-A &mut T where T is a `#[zone_mut]` type has a 16-byte {data, zone=*mut Allocator} fat representation, returned by value like a slice fat pair; the allocator rides the &mut so grow-style methods reach it from &mut self.
+A &mut T where T is a `#[zone_mut]` type has a 16-byte {data, zone=*mut WritZone} fat representation, returned by value like a slice fat pair; the allocator rides the &mut so grow-style methods reach it from &mut self.
 
 **Divergence:** Logos addition: zone/allocator-carrying mutable reference, no Rust analogue.
 
@@ -2231,7 +2231,7 @@ A `DstRef` to a `#[self_describing]` pointee is physically THIN: an 8-byte point
 
 ### `layout.refrepr.mut-ref-zone-fat` — `&mut T` to a zone-mut type is a fat {data,zone} pair
 
-`&mut T` where `T` is a struct/zoned-struct flagged `zone_mut` is a FAT reference carrying {data, zone=*mut Allocator} -- the mutable reference rides its Writ allocator so grow-methods can reach it from `&mut self`. Shared `&T`, `*T`, and `&mut T` to non-`zone_mut` types stay thin (a read path never grows the allocation).
+`&mut T` where `T` is a struct/zoned-struct flagged `zone_mut` is a FAT reference carrying {data, zone=*mut WritZone} -- the mutable reference rides its Writ allocator so grow-methods can reach it from `&mut self`. Shared `&T`, `*T`, and `&mut T` to non-`zone_mut` types stay thin (a read path never grows the allocation).
 
 **Source:** `src/compiler/mlir_gen_types.cpp#L631-L641`
 
@@ -3079,7 +3079,7 @@ A `#[zoned2]` struct (or a `#[zoned2]` enum's Ref arm) stores all of its thin-po
 
 ### `layout.zone-mut.fat-mut-ref` — #[zone_mut] gives &mut T a zone-carrying fat ref
 
-For a `#[zone_mut]` type, `&mut T` is a fat reference {data, zone=*mut Allocator} carrying its zone so grow methods can reach the allocator from `&mut self`; a read `&T` stays thin.
+For a `#[zone_mut]` type, `&mut T` is a fat reference {data, zone=*mut WritZone} carrying its zone so grow methods can reach the allocator from `&mut self`; a read `&T` stays thin.
 
 **Source:** `src/compiler/sema_impl.hpp#L2462-L2466`
 
@@ -3298,9 +3298,9 @@ In overload/dispatch argument compatibility, an arg of Kind IntLit (unsuffixed l
 
 **Source:** `src/compiler/sema_impl.hpp#L4465-L4486`
 
-### `coerce.intlit.to-integer-typevar-float` — Integer/float literal coercion to numeric, type-var, float
+### `coerce.intlit.to-integer-typevar-float` — Integer literal to integer / type-var, float literal to float
 
-An IntLit coerces to any integer kind, to a TypeVar, and to F32/F64. A FloatLit coerces to F32/F64 and to a TypeVar.
+An IntLit coerces to any integer kind and to a TypeVar; a FloatLit coerces to F32/F64 and to a TypeVar. An IntLit (an `{integer}` literal or a variable bound to one) never coerces to F32/F64: `let y: f64 = 3;`, `f(4)` at `a: f64`, `x + 1` with `x: f64` are refused as rustc (E0308 / E0277); write `3.0`, `3f64` or `x as f64`.
 
 **Source:** `src/compiler/sema.cpp#L1902-L1908`
 
@@ -4135,12 +4135,6 @@ At a let-init coercion site, a concrete (non-IntLit, non-enum) integer RHS whose
 **Divergence:** Rust requires an explicit `as` cast for any integer width change; Logos performs implicit safe widening.
 
 **Source:** `src/compiler/sema_stmt.cpp#L2054-L2061`
-
-### `coerce.let.literal-retype-to-float` — Numeric literal RHS retyped to float annotation
-
-A FloatLit RHS is retyped to an `f32`/`f64` annotation; an IntLit RHS under a float annotation becomes a float literal (simple literal) or an `as`-cast to float (non-literal IntLit expression).
-
-**Source:** `src/compiler/sema_stmt.cpp#L2062-L2082`
 
 ### `coerce.let.reborrow-mut-at-ascription` — Type-ascription let reborrows &mut RHS
 

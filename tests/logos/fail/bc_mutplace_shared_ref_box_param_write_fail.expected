@@ -1,1 +1,1 @@
-'b' is written or mutably borrowed behind a `&` reference (line 4)
+assignment through a shared reference

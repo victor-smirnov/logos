@@ -1,0 +1,85 @@
+// A sized field moved out of an owning Box<custom DST> (squeue box_dst_field_move_out_refused, closed): the rest
+// drops with the box, in declaration order, the moved field once; two fields, a nested field, a conditional move (if,
+// match), a parameter, a deferred-init target, re-initialisation after the move (and of a sized Box's field), field
+// writes with and without a prior move. rustc 1.98.1 --edition 2021 twin: the same stdout, exit 0.
+package box_dst_field_move_admit;
+use logos.mem.boxed; use logos.std.fmt;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+impl Drop for D { fn drop(&mut self) { println!("dropD {}", self.k); } }
+struct N { v: i64 }
+impl Drop for N { fn drop(&mut self) { println!("dropN {}", self.v); } }
+struct S<T: ?Sized> { a: i64, n: N, t: T }
+struct M<T: ?Sized> { s: N, u: N, t: T }
+struct P { x: N, y: N }
+struct M2<T: ?Sized> { p: P, t: T }
+struct C<T: ?Sized> { a: i64, b: i64, t: T }
+fn mks(v: i64) -> Box<S<[i64]>> { let b: Box<S<[i64]>> = Box::new(S { a: v, n: N { v: v }, t: [1i64, 2, 3] }); return b; }
+fn mkd(v: i64) -> Box<S<dyn Tr>> { return Box::new(S { a: v, n: N { v: v }, t: D { k: v + 100 } }); }
+fn mkn(v: i64) -> Box<S<[N]>> { let b: Box<S<[N]>> = Box::new(S { a: v, n: N { v: v }, t: [N { v: 7 }, N { v: 8 }] }); return b; }
+fn mmd() -> Box<M<dyn Tr>> { return Box::new(M { s: N { v: 1 }, u: N { v: 2 }, t: D { k: 3 } }); }
+fn mms() -> Box<M<[N]>> { let b: Box<M<[N]>> = Box::new(M { s: N { v: 1 }, u: N { v: 2 }, t: [N { v: 7 }, N { v: 8 }] }); return b; }
+fn mcd() -> Box<C<dyn Tr>> { return Box::new(C { a: 4, b: 5, t: D { k: 3 } }); }
+fn mcs() -> Box<C<[i64]>> { let b: Box<C<[i64]>> = Box::new(C { a: 4, b: 5, t: [1i64, 2, 3] }); return b; }
+// M01
+fn run_m01() -> i32 { let q = mmd(); let b = q.s; println!("got {}", b.v); return 0; }
+// M02
+fn run_m02() -> i32 { let q = mms(); let b = q.s; println!("got {}", b.v); return 0; }
+// M03
+fn run_m03() -> i32 { let q = mmd(); { let b = q.s; } println!("x"); return 0; }
+// M04
+fn run_m04() -> i32 { let q = mmd(); let b = q.s; let c = q.u; return 0; }
+// M05
+fn f_m05(flag: bool) { let q = mmd(); if flag { let b = q.s; println!("got {}", b.v); } }
+fn run_m05() -> i32 { f_m05(true); println!("|"); f_m05(false); return 0; }
+// M06
+fn run_m06() -> i32 { let mut q = mmd(); let b = q.s; println!("got {}", b.v); q.s = N { v: 9 }; return 0; }
+// M07
+fn take_m07(q: Box<M<dyn Tr>>) -> i64 { let b = q.s; return b.v; }
+fn run_m07() -> i32 { println!("{}", take_m07(mmd())); return 0; }
+// M13
+fn run_m13() -> i32 { let q = mmd(); let b = q.s; println!("{} {}", b.v, q.u.v); return 0; }
+// M14
+fn run_m14() -> i32 { let q: Box<M2<dyn Tr>> = Box::new(M2 { p: P { x: N { v: 1 }, y: N { v: 2 } }, t: D { k: 3 } }); let b = q.p.x; return 0; }
+// M15
+fn run_m15() -> i32 { let q: Box<M<D>> = Box::new(M { s: N { v: 1 }, u: N { v: 2 }, t: D { k: 3 } }); let b = q.s; println!("got {}", b.v); return 0; }
+// M16
+fn run_m16() -> i32 { let q = mmd(); let b = q.s; let r = &q.u; return (r.v + 3) as i32; }
+// M17
+fn run_m17() -> i32 { let b: N; { let q = mmd(); b = q.s; } println!("got {}", b.v); return 0; }
+// M18
+fn run_m18() -> i32 { let mut q: Box<M<D>> = Box::new(M { s: N { v: 1 }, u: N { v: 2 }, t: D { k: 3 } }); let b = q.s; println!("got {}", b.v); q.s = N { v: 9 }; return 0; }
+// M20
+fn f_m20(k: i64) { let q = mmd(); match k { 0 => { let b = q.s; } _ => {} } }
+fn run_m20() -> i32 { f_m20(1); f_m20(0); println!("|"); return 0; }
+// M21
+fn run_m21() -> i32 { let mut q = mms(); let b = q.s; println!("got {}", b.v); q.s = N { v: 9 }; return 0; }
+// M22
+fn run_m22() -> i32 { let mut q = mmd(); q.u = N { v: 9 }; println!("x"); return 0; }
+// M23
+fn w_m23(p: &mut M<dyn Tr>) { p.u = N { v: 9 }; }
+fn run_m23() -> i32 { let mut q = mmd(); w_m23(&mut *q); println!("x"); return 0; }
+// M24
+fn run_m24() -> i32 { let mut q = mmd(); let b = q.s; println!("got {}", b.v); (*q).s = N { v: 9 }; return 0; }
+fn main() -> i32 {
+    println!("{} {}", "M01", run_m01());
+    println!("{} {}", "M02", run_m02());
+    println!("{} {}", "M03", run_m03());
+    println!("{} {}", "M04", run_m04());
+    println!("{} {}", "M05", run_m05());
+    println!("{} {}", "M06", run_m06());
+    println!("{} {}", "M07", run_m07());
+    println!("{} {}", "M13", run_m13());
+    println!("{} {}", "M14", run_m14());
+    println!("{} {}", "M15", run_m15());
+    println!("{} {}", "M16", run_m16());
+    println!("{} {}", "M17", run_m17());
+    println!("{} {}", "M18", run_m18());
+    println!("{} {}", "M20", run_m20());
+    println!("{} {}", "M21", run_m21());
+    println!("{} {}", "M22", run_m22());
+    println!("{} {}", "M23", run_m23());
+    println!("{} {}", "M24", run_m24());
+    return 0;
+}

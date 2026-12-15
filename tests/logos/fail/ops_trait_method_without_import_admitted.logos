@@ -1,0 +1,9 @@
+// Closed squeue row ops_trait_method_without_import_admitted (tier 2): `x.add(3)` with no `use logos.lang.ops;`
+// compiled — the prelude re-exported all of logos.lang.ops. It now re-exports rustc 2021's items from it
+// (Fn / FnMut / FnOnce; Drop is logos.lang.drop's); the operators resolve their lang-item trait regardless of
+// scope. rustc 1.98.1 --edition 2021: E0599.
+package ops_trait_method_without_import_admitted;
+fn main() -> i32 {
+    let x: i64 = 4;
+    return x.add(3) as i32;
+}

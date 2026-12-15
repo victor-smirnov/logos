@@ -53,7 +53,7 @@ fn yn(label: &str, b: bool) {
 // ── a tagged, dispatchable object that lives IN the arena ─────────────────────
 #[tag_dispatch(WritTagSystem)] trait Area { unsafe fn area(self: *const Self) -> i64; }
 #[type_code=170] #[datatype] struct Rect { w: i64, h: i64 }
-impl Area for Rect { pub unsafe fn area(self: *const Rect) -> i64 { return self.w * self.h; } }
+impl Area for Rect { unsafe fn area(self: *const Rect) -> i64 { return self.w * self.h; } }
 
 // Resolve a Ref WAny to a tagged object and dispatch through WritTagSystem.
 unsafe fn dispatch_area(e: WAny) -> i64 {

@@ -455,7 +455,7 @@ mlir::Value MLIRGenImpl::gen_var_named(std::string name, TypeRef type) {
     }
     // Module constant: re-evaluate inline. (Statics are NOT inlined — they have
     // real storage and never reach here as a bare VarRef.)
-    // G156-1: resolve current-function-package first (same as sema).
+    // By the key sema resolved (lower_var_ref).
     if (auto* cv = resolve_const_(name); cv && !cv->is_static())
         return gen_expr(cv->value());
 
@@ -1578,9 +1578,9 @@ mlir::Value MLIRGenImpl::gen_lvalue_addr(lir_view::ExprRef e) {
         // `*b` over a `Box<T>` it is the heap pointer the box holds.
         auto op = lir_view::EDerefView{e}.operand();
         if (!op) return nullptr;
-        if (is_stdlib_box(op.type(pool_impl()))) {
+        if (is_box(op.type(pool_impl()))) {
             auto box_v = is_place_chain(op) ? gen_lvalue_addr(op) : gen_expr(op);
-            return box_v ? box_heap_ptr(box_v) : mlir::Value{};
+            return box_v ? box_heap_ptr(box_v, op.type(pool_impl())) : mlir::Value{};
         }
         return gen_expr(op);
     }
@@ -1713,7 +1713,7 @@ mlir::Value MLIRGenImpl::gen_lvalue_addr(lir_view::ExprRef e) {
             base = builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(), pp);
         } else if (rk == LogosType::Kind::Array) {
             // base is the array storage; stride is the element slot.
-            blen = array_len_of_type(recv_t);
+            blen = array_len_of_type(recv_t, base);
             stride = place_slot_type(elem_t);
         } else if (bool(var_name_of_(recv)) &&
                    (rk == LogosType::Kind::Ptr || rk == LogosType::Kind::MutRef ||
@@ -1770,7 +1770,7 @@ mlir::Value MLIRGenImpl::gen_expr_kind(lir_view::EAddrOfView v, TypeRef addr_t) 
     if (it == scope_.end()) {
         // B98.2: module-level const — materialize a temporary stack slot
         // and store the const value, then return the slot address.
-        auto* cv = resolve_const_(var_name);   // G156-1: cur-fn-package first
+        auto* cv = resolve_const_(var_name);
         if (cv) {
             auto val = gen_expr(cv->value());
             if (!val) {
@@ -1871,7 +1871,9 @@ mlir::Value MLIRGenImpl::gen_promoted_const(lir_view::ExprRef e, TypeRef t) {
     // elements are not all scalars: its value is built in the global's
     // initializer region, at the same LLVM type the frame temporary would have.
     bool flat = e.kind() != ec::Code::StructLit && e.kind() != ec::Code::TupleLit &&
-                e.kind() != ec::Code::LitStr;
+                e.kind() != ec::Code::LitStr && e.kind() != ec::Code::AddrOfTemp &&
+                e.kind() != ec::Code::SliceLit && e.kind() != ec::Code::Cast &&
+                e.kind() != ec::Code::EnumLit && e.kind() != ec::Code::EnumLitData;
     if (e.kind() == ec::Code::ArrLit)
         lir_view::EArrLitView{e}.each_elem([&](lir_view::ExprRef el) {
             if (el.kind() != ec::Code::LitInt && el.kind() != ec::Code::LitFloat &&
@@ -1880,6 +1882,7 @@ mlir::Value MLIRGenImpl::gen_promoted_const(lir_view::ExprRef e, TypeRef t) {
     if (!flat) {
         gty = promoted_llvm_type_(e, t);
         if (!gty) return nullptr;
+        align = std::max<uint64_t>(align, mlir_abi_align(gty));
         auto save_pt = builder_.saveInsertionPoint();
         builder_.setInsertionPointToStart(parent_mod.getBody());
         auto g = builder_.create<mlir::LLVM::GlobalOp>(
@@ -1894,6 +1897,7 @@ mlir::Value MLIRGenImpl::gen_promoted_const(lir_view::ExprRef e, TypeRef t) {
             g.erase();
             return nullptr;
         }
+        if (val.getType() != gty) g.setGlobalType(val.getType());   // a byte-image struct (promoted_packed_)
         builder_.create<mlir::LLVM::ReturnOp>(loc_, val);
         builder_.restoreInsertionPoint(save_pt);
         return builder_.create<mlir::LLVM::AddressOfOp>(loc_, ptr_type(), gname);
@@ -1974,12 +1978,252 @@ mlir::Type MLIRGenImpl::promoted_llvm_type_(lir_view::ExprRef e, TypeRef t) {
     namespace ec = lir_schema::expr;
     if (!e || !t) return {};
     if (e.kind() == ec::Code::TupleLit) return tuple_llvm_type(t);
-    if (e.kind() == ec::Code::LitStr) return slice_llvm_type();
+    if (e.kind() == ec::Code::LitStr || e.kind() == ec::Code::SliceLit) return slice_llvm_type();
+    if (e.kind() == ec::Code::AddrOfTemp) return ptr_type();
+    if (e.kind() == ec::Code::Cast)   // a `&dyn` is stored as its `{data, vtable}` pair
+        return TypeRef(t).kind() == LogosType::Kind::TraitObject
+            ? mlir::Type(mlir::LLVM::LLVMStructType::getLiteral(builder_.getContext(), {ptr_type(), ptr_type()}))
+            : logos_to_mlir(t);
     if (e.kind() == ec::Code::StructLit) {
         auto sit = struct_types_.find(mlir_struct_key(t));
         return sit == struct_types_.end() ? mlir::Type{} : sit->second.llvm_type;
     }
-    return logos_to_mlir(t);
+    if (e.kind() == ec::Code::EnumLit || e.kind() == ec::Code::EnumLitData) {
+        std::string en(e.kind() == ec::Code::EnumLit ? lir_view::EEnumLitView{e}.enum_name()
+                                                     : lir_view::EEnumLitDataView{e}.enum_name());
+        if (auto* te = resolve_tagged_enum(en, t)) return te->llvm_type;
+        return builder_.getIntegerType(enum_disc_bits(en, t));   // C-like: the discriminant
+    }
+    if (auto ty = logos_to_mlir(t)) return ty;
+    // `[(); 3]`: zero-sized, as a `()` member is (tuple_llvm_type).
+    return TypeRef(t).kind() == LogosType::Kind::Array ? mlir::LLVM::LLVMArrayType::get(builder_.getI8Type(), 0)
+                                                       : mlir::Type{};
+}
+
+// ── An ENUM value in static storage ────────────────────────────────────────
+//
+// A tagged enum's storage type is `{i32 tag, [n x iW]}` (`{[n x iW]}` niche-packed
+// or under a primitive repr): the payload is a BLOB, so a variant's fields cannot
+// be inserted into it by type. The variant's payload struct is built as a constant
+// (the same builder every other promoted value uses), laid into a byte image with
+// the pointers it holds kept by offset, and the blob's words are read back out of
+// the image — the bytes `gen_expr_kind(EEnumLitDataView)` stores at run time. A
+// pointer becomes its word only when it fills a whole 8-byte word (`ptrtoint` of
+// its global); a shape where it does not fails closed.
+mlir::Value MLIRGenImpl::build_promoted_enum_(lir_view::ExprRef e, TypeRef t, mlir::Type lty) {
+    namespace ec = lir_schema::expr;
+    const bool data = e.kind() == ec::Code::EnumLitData;
+    std::string en(data ? lir_view::EEnumLitDataView{e}.enum_name() : lir_view::EEnumLitView{e}.enum_name());
+    const int64_t disc = data ? lir_view::EEnumLitDataView{e}.disc() : lir_view::EEnumLitView{e}.disc();
+    std::vector<lir_view::ExprRef> payload;
+    if (data) lir_view::EEnumLitDataView{e}.each_payload([&](lir_view::ExprRef p) { payload.push_back(p); });
+    const TaggedEnumInfo* te = resolve_tagged_enum(en, t);
+    if (!te) {   // C-like (a brace-empty data variant included): the discriminant
+        auto ity = mlir::dyn_cast<mlir::IntegerType>(lty);
+        if (!ity || !payload.empty()) return nullptr;
+        return builder_.create<mlir::LLVM::ConstantOp>(loc_, ity, builder_.getIntegerAttr(ity, disc));
+    }
+    if (lty != mlir::Type(te->llvm_type)) return nullptr;
+    const TaggedEnumInfo::VariantPayload* vp = nullptr;
+    for (auto& v : te->variants) if (v.disc == disc) { vp = &v; break; }
+    if (!vp) return nullptr;
+    PromotedImage img;
+    img.bytes.assign(mlir_abi_size(lty), 0);
+    const bool at0 = te->niche.packed || te->prefixed;
+    if (!at0) {   // the separate tag word (enum_store_disc)
+        unsigned w = te->tag_type ? te->tag_type.getIntOrFloatBitWidth() : 32;
+        for (unsigned i = 0; i < w / 8; ++i) img.bytes[i] = uint8_t(uint64_t(disc) >> (8 * i));
+    }
+    // A null-pointer niche's `none` is the zero image; every other variant writes its payload struct.
+    if (!payload.empty() || vp->prefix) {
+        auto pst = variant_payload_struct(*vp);
+        auto body = pst.getBody();
+        mlir::Value pv = builder_.create<mlir::LLVM::UndefOp>(loc_, pst);
+        std::vector<std::pair<uint64_t, mlir::Value>> odd;
+        if (vp->prefix) {
+            auto pty = mlir::dyn_cast<mlir::IntegerType>(vp->prefix);
+            if (!pty) return nullptr;
+            auto tag = builder_.create<mlir::LLVM::ConstantOp>(loc_, pty, builder_.getIntegerAttr(pty, disc));
+            pv = builder_.create<mlir::LLVM::InsertValueOp>(loc_, pv, tag, llvm::ArrayRef<int64_t>{0});
+        }
+        for (size_t i = 0; i < payload.size(); ++i) {
+            const int fidx = vp->field_at(i);
+            if (fidx < 0) continue;   // a `()` payload has no field
+            const int64_t slot = vp->field_base + fidx;
+            if (!payload[i] || fidx >= int(vp->logos_types.size()) || slot >= int64_t(body.size())) return nullptr;
+            auto ev = build_promoted_value_(payload[i], vp->logos_types[fidx], body[slot]);
+            if (!ev) return nullptr;
+            if (ev.getType() != body[slot]) {   // a byte-image member: laid at its offset directly
+                odd.emplace_back(mlir_field_offset(pst, unsigned(slot)), ev);
+                continue;
+            }
+            pv = builder_.create<mlir::LLVM::InsertValueOp>(loc_, pv, ev, llvm::ArrayRef<int64_t>{slot});
+        }
+        const uint64_t base = at0 ? 0 : mlir_field_offset(te->llvm_type, 1);
+        if (!promoted_image_(pv, base, img)) return nullptr;
+        for (auto& [off, v] : odd) if (!promoted_image_(v, base + off, img)) return nullptr;
+    }
+    // LowBit niche: the value arm's word is `(v << 1) | 1` (RAW mode: the word as written).
+    if (te->niche.packed && te->niche.kind == TaggedEnumInfo::Niche::LowBit && disc == te->niche.val_disc &&
+        !te->niche.val_raw) {
+        if (img.bytes.size() < 8 || !img.ptrs.empty()) return nullptr;
+        uint64_t v = 0;
+        for (unsigned i = 0; i < 8; ++i) v |= uint64_t(img.bytes[i]) << (8 * i);
+        const unsigned bits = te->niche.val_bits ? te->niche.val_bits : 64;
+        if (bits < 64) {
+            v &= (uint64_t(1) << bits) - 1;
+            if (te->niche.val_signed && (v >> (bits - 1)) & 1) v |= ~((uint64_t(1) << bits) - 1);
+        }
+        v = (v << 1) | 1;
+        for (unsigned i = 0; i < 8; ++i) img.bytes[i] = uint8_t(v >> (8 * i));
+    }
+    if (auto v = promoted_from_image_(img, 0, lty)) return v;
+    return promoted_packed_(img);
+}
+
+// The bytes of `img` as a PACKED literal struct: runs of bytes as `[k x i8]`,
+// each pointer as itself. Layout-equal to whatever the image was laid from; the
+// global it initialises takes this type and the value's own alignment.
+mlir::Value MLIRGenImpl::promoted_packed_(const PromotedImage& img) {
+    auto i8 = builder_.getI8Type();
+    std::vector<mlir::Value> parts;
+    auto run = [&](uint64_t from, uint64_t to) {
+        if (to <= from) return;
+        llvm::SmallVector<llvm::APInt> vals;
+        for (uint64_t i = from; i < to; ++i) vals.push_back(llvm::APInt(8, img.bytes[i]));
+        auto aty = mlir::LLVM::LLVMArrayType::get(i8, to - from);
+        auto tt = mlir::RankedTensorType::get({int64_t(to - from)}, i8);
+        parts.push_back(builder_.create<mlir::LLVM::ConstantOp>(loc_, aty, mlir::DenseElementsAttr::get(tt, vals)));
+    };
+    uint64_t at = 0;
+    for (auto& [off, p] : img.ptrs) {
+        if (off < at) return nullptr;
+        run(at, off);
+        parts.push_back(p);
+        at = off + 8;
+    }
+    run(at, img.bytes.size());
+    llvm::SmallVector<mlir::Type> tys;
+    for (auto p : parts) tys.push_back(p.getType());
+    auto sty = mlir::LLVM::LLVMStructType::getLiteral(builder_.getContext(), tys, /*isPacked=*/true);
+    mlir::Value v = builder_.create<mlir::LLVM::UndefOp>(loc_, sty);
+    for (size_t i = 0; i < parts.size(); ++i)
+        v = builder_.create<mlir::LLVM::InsertValueOp>(loc_, v, parts[i], llvm::ArrayRef<int64_t>{int64_t(i)});
+    return v;
+}
+
+// Lay the constant `v` (an undef / insertvalue tree over constants and global
+// addresses, as build_promoted_value_ makes it) into `img` at byte `off`.
+bool MLIRGenImpl::promoted_image_(mlir::Value v, uint64_t off, PromotedImage& img) {
+    auto* op = v ? v.getDefiningOp() : nullptr;
+    if (!op) return false;
+    const uint64_t n = mlir_abi_size(v.getType());
+    if (off + n > img.bytes.size()) return false;
+    auto put = [&](uint64_t at, const llvm::APInt& a) {
+        for (unsigned i = 0; i * 8 < a.getBitWidth(); ++i)
+            img.bytes[at + i] = uint8_t(a.extractBitsAsZExtValue(std::min(8u, a.getBitWidth() - 8 * i), 8 * i));
+    };
+    if (mlir::isa<mlir::LLVM::UndefOp, mlir::LLVM::ZeroOp>(op)) {
+        std::fill(img.bytes.begin() + off, img.bytes.begin() + off + n, 0);
+        img.ptrs.erase(img.ptrs.lower_bound(off), img.ptrs.lower_bound(off + n));
+        return true;
+    }
+    if (mlir::isa<mlir::LLVM::AddressOfOp>(op)) {
+        img.ptrs[off] = v;
+        return true;
+    }
+    if (auto iv = mlir::dyn_cast<mlir::LLVM::InsertValueOp>(op)) {
+        auto pos = iv.getPosition();
+        if (pos.size() != 1 || !promoted_image_(iv.getContainer(), off, img)) return false;
+        uint64_t at = off;
+        if (auto st = mlir::dyn_cast<mlir::LLVM::LLVMStructType>(iv.getContainer().getType()))
+            at += mlir_field_offset(st, unsigned(pos[0]));
+        else if (auto aty = mlir::dyn_cast<mlir::LLVM::LLVMArrayType>(iv.getContainer().getType()))
+            at += uint64_t(pos[0]) * mlir_abi_size(aty.getElementType());
+        else
+            return false;
+        return promoted_image_(iv.getValue(), at, img);
+    }
+    if (auto c = mlir::dyn_cast<mlir::LLVM::ConstantOp>(op)) {
+        auto attr = c.getValue();
+        if (auto ia = mlir::dyn_cast<mlir::IntegerAttr>(attr)) { put(off, ia.getValue()); return true; }
+        if (auto fa = mlir::dyn_cast<mlir::FloatAttr>(attr)) { put(off, fa.getValue().bitcastToAPInt()); return true; }
+        if (auto da = mlir::dyn_cast<mlir::DenseElementsAttr>(attr)) {
+            auto aty = mlir::dyn_cast<mlir::LLVM::LLVMArrayType>(v.getType());
+            if (!aty) return false;
+            const uint64_t stride = mlir_abi_size(aty.getElementType());
+            uint64_t i = 0;
+            if (mlir::isa<mlir::IntegerType>(da.getElementType()))
+                for (const llvm::APInt& a : da.getValues<llvm::APInt>()) put(off + stride * i++, a);
+            else if (mlir::isa<mlir::FloatType>(da.getElementType()))
+                for (const llvm::APFloat& f : da.getValues<llvm::APFloat>()) put(off + stride * i++, f.bitcastToAPInt());
+            else
+                return false;
+            return true;
+        }
+    }
+    return false;
+}
+
+// The constant of type `ty` whose bytes are `img` from `off`.
+mlir::Value MLIRGenImpl::promoted_from_image_(const PromotedImage& img, uint64_t off, mlir::Type ty) {
+    const uint64_t n = mlir_abi_size(ty);
+    if (off + n > img.bytes.size()) return nullptr;
+    auto pit = img.ptrs.lower_bound(off);
+    const bool ptr_here = pit != img.ptrs.end() && pit->first == off;
+    const bool ptr_inside = pit != img.ptrs.end() && pit->first < off + n;
+    auto bits = [&](uint64_t at, unsigned w) {
+        llvm::APInt a(w, 0);
+        for (unsigned i = 0; i * 8 < w; ++i)
+            a.insertBits(llvm::APInt(std::min(8u, w - 8 * i), img.bytes[at + i]), 8 * i);
+        return a;
+    };
+    if (auto st = mlir::dyn_cast<mlir::LLVM::LLVMStructType>(ty)) {
+        mlir::Value v = builder_.create<mlir::LLVM::UndefOp>(loc_, st);
+        auto body = st.getBody();
+        for (unsigned i = 0; i < body.size(); ++i) {
+            auto ev = promoted_from_image_(img, off + mlir_field_offset(st, i), body[i]);
+            if (!ev) return nullptr;
+            v = builder_.create<mlir::LLVM::InsertValueOp>(loc_, v, ev, llvm::ArrayRef<int64_t>{int64_t(i)});
+        }
+        return v;
+    }
+    if (auto aty = mlir::dyn_cast<mlir::LLVM::LLVMArrayType>(ty)) {
+        auto et = aty.getElementType();
+        const uint64_t stride = mlir_abi_size(et);
+        auto ity = mlir::dyn_cast<mlir::IntegerType>(et);
+        if (ity && !ptr_inside && aty.getNumElements() > 0) {   // one dense constant
+            llvm::SmallVector<llvm::APInt> vals;
+            for (uint64_t i = 0; i < aty.getNumElements(); ++i) vals.push_back(bits(off + i * stride, ity.getWidth()));
+            auto tt = mlir::RankedTensorType::get({int64_t(vals.size())}, ity);
+            return builder_.create<mlir::LLVM::ConstantOp>(loc_, aty, mlir::DenseElementsAttr::get(tt, vals));
+        }
+        mlir::Value v = builder_.create<mlir::LLVM::UndefOp>(loc_, aty);
+        for (uint64_t i = 0; i < aty.getNumElements(); ++i) {
+            auto ev = promoted_from_image_(img, off + i * stride, et);
+            if (!ev) return nullptr;
+            v = builder_.create<mlir::LLVM::InsertValueOp>(loc_, v, ev, llvm::ArrayRef<int64_t>{int64_t(i)});
+        }
+        return v;
+    }
+    if (mlir::isa<mlir::LLVM::LLVMPointerType>(ty)) {
+        if (ptr_here) return pit->second;
+        if (ptr_inside) return nullptr;
+        for (uint64_t i = 0; i < n; ++i) if (img.bytes[off + i]) return nullptr;
+        return builder_.create<mlir::LLVM::ZeroOp>(loc_, ty);
+    }
+    if (auto ity = mlir::dyn_cast<mlir::IntegerType>(ty)) {
+        if (ptr_here && ity.getWidth() == 64)   // a pointer filling the whole word
+            return builder_.create<mlir::LLVM::PtrToIntOp>(loc_, ity, pit->second);
+        if (ptr_inside) return nullptr;
+        return builder_.create<mlir::LLVM::ConstantOp>(loc_, ity, builder_.getIntegerAttr(ity, bits(off, ity.getWidth())));
+    }
+    if (auto fty = mlir::dyn_cast<mlir::FloatType>(ty)) {
+        if (ptr_inside) return nullptr;
+        return builder_.create<mlir::LLVM::ConstantOp>(
+            loc_, fty, builder_.getFloatAttr(fty, llvm::APFloat(fty.getFloatSemantics(), bits(off, fty.getWidth()))));
+    }
+    return nullptr;
 }
 
 // The value of a promotable constant at LLVM type `lty`, emitted at the current
@@ -1988,6 +2232,24 @@ mlir::Type MLIRGenImpl::promoted_llvm_type_(lir_view::ExprRef e, TypeRef t) {
 mlir::Value MLIRGenImpl::build_promoted_value_(lir_view::ExprRef e, TypeRef t, mlir::Type lty) {
     namespace ec = lir_schema::expr;
     if (!e || !lty) return nullptr;
+    // A member built as a byte-image struct (an enum whose pointer shares a wide
+    // blob word: promoted_packed_) has no slot of its type: its aggregate is
+    // re-laid as a byte image too, every member at its offset in `lty`.
+    std::vector<std::pair<uint64_t, mlir::Value>> kids;
+    bool odd = false;
+    auto kid = [&](uint64_t off, mlir::Value v, mlir::Type slot) {
+        kids.emplace_back(off, v);
+        odd = odd || v.getType() != slot;
+    };
+    auto repack = [&](mlir::Type ty) -> mlir::Value {
+        PromotedImage img;
+        img.bytes.assign(mlir_abi_size(ty), 0);
+        for (auto& [off, v] : kids) if (!promoted_image_(v, off, img)) return nullptr;
+        return promoted_packed_(img);
+    };
+    // A zero-sized value (`()`, `[(); 3]`, a field-less struct) has no bytes to build.
+    if (mlir::isa<mlir::LLVM::LLVMStructType, mlir::LLVM::LLVMArrayType>(lty) && mlir_abi_size(lty) == 0)
+        return builder_.create<mlir::LLVM::ZeroOp>(loc_, lty);
     switch (e.kind()) {
     case ec::Code::LitInt: case ec::Code::LitBool: {
         auto ity = mlir::dyn_cast<mlir::IntegerType>(lty);
@@ -2011,6 +2273,52 @@ mlir::Value MLIRGenImpl::build_promoted_value_(lir_view::ExprRef e, TypeRef t, m
         auto i64 = builder_.getIntegerType(64);
         auto n = builder_.create<mlir::LLVM::ConstantOp>(
             loc_, i64, builder_.getIntegerAttr(i64, (int64_t)text.size()));
+        v = builder_.create<mlir::LLVM::InsertValueOp>(loc_, v, p, llvm::ArrayRef<int64_t>{0});
+        return builder_.create<mlir::LLVM::InsertValueOp>(loc_, v, n, llvm::ArrayRef<int64_t>{1});
+    }
+    case ec::Code::Cast: {         // a widened literal: its value at the slot's type
+        auto op = lir_view::ECastView{e}.operand();
+        TypeRef ct = e.type(pool_impl());
+        // `&dyn Tr` over a promoted referent: in memory, the `{data, vtable}` pair.
+        if (ct && ct.kind() == LogosType::Kind::TraitObject && op && op.kind() == ec::Code::AddrOfTemp) {
+            auto pty = mlir::dyn_cast<mlir::LLVM::LLVMStructType>(lty);
+            TypeRef pointee = TypeRef(op.type(pool_impl())).pointee();
+            if (!pty || pty.getBody().size() != 2 || !pointee) return nullptr;
+            const bool st = pointee.kind() == LogosType::Kind::Struct || pointee.kind() == LogosType::Kind::ZonedStruct;
+            auto data = build_promoted_value_(op, op.type(pool_impl()), ptr_type());
+            auto vt = build_inline_vtable(std::string(ct.trait_name()), st ? concrete_struct_name(pointee) : type_str(pointee),
+                                          pointee, ct.pkg_name(), ct.type_args());
+            if (!data || !vt) return nullptr;
+            mlir::Value pv = builder_.create<mlir::LLVM::UndefOp>(loc_, pty);
+            pv = builder_.create<mlir::LLVM::InsertValueOp>(loc_, pv, data, llvm::ArrayRef<int64_t>{0});
+            return builder_.create<mlir::LLVM::InsertValueOp>(loc_, pv, vt, llvm::ArrayRef<int64_t>{1});
+        }
+        if (auto ity = mlir::dyn_cast<mlir::IntegerType>(lty); ity && op && op.kind() == ec::Code::LitInt &&
+                                                              ity.getWidth() <= 64)
+            return builder_.create<mlir::LLVM::ConstantOp>(
+                loc_, ity, builder_.getIntegerAttr(ity, llvm::APInt(64, (uint64_t)lir_view::ELitIntView{op}.value(),
+                                                               true).trunc(ity.getWidth())));   // `as`: truncate
+        if (auto fty = mlir::dyn_cast<mlir::FloatType>(lty); fty && op && op.kind() == ec::Code::LitFloat) {
+            llvm::APFloat f(lir_view::ELitFloatView{op}.value());
+            bool lost = false;
+            f.convert(fty.getFloatSemantics(), llvm::APFloat::rmNearestTiesToEven, &lost);
+            return builder_.create<mlir::LLVM::ConstantOp>(loc_, fty, builder_.getFloatAttr(fty, f));
+        }
+        return nullptr;
+    }
+    case ec::Code::AddrOfTemp: {   // the address of the referent's own promoted global
+        auto in = lir_view::EAddrOfTempView{e}.inner();
+        if (!mlir::isa<mlir::LLVM::LLVMPointerType>(lty) || !in) return nullptr;
+        return gen_promoted_const(in, in.type(pool_impl()));
+    }
+    case ec::Code::SliceLit: {     // `{ptr, len}` over a promoted array
+        auto sty = mlir::dyn_cast<mlir::LLVM::LLVMStructType>(lty);
+        lir_view::ESliceLitView sv{e};
+        if (!sty || sty.getBody().size() != 2 || !sv.base() || !sv.len()) return nullptr;
+        auto p = build_promoted_value_(sv.base(), sv.base().type(pool_impl()), sty.getBody()[0]);
+        auto n = build_promoted_value_(sv.len(), sv.len().type(pool_impl()), sty.getBody()[1]);
+        if (!p || !n) return nullptr;
+        mlir::Value v = builder_.create<mlir::LLVM::UndefOp>(loc_, sty);
         v = builder_.create<mlir::LLVM::InsertValueOp>(loc_, v, p, llvm::ArrayRef<int64_t>{0});
         return builder_.create<mlir::LLVM::InsertValueOp>(loc_, v, n, llvm::ArrayRef<int64_t>{1});
     }
@@ -2044,9 +2352,11 @@ mlir::Value MLIRGenImpl::build_promoted_value_(lir_view::ExprRef e, TypeRef t, m
             if (!ok) return;
             auto ev = build_promoted_value_(el, TypeRef(t).elem(), aty.getElementType());
             if (!ev) { ok = false; return; }
-            v = builder_.create<mlir::LLVM::InsertValueOp>(loc_, v, ev, llvm::ArrayRef<int64_t>{i++});
+            kid(uint64_t(i) * mlir_abi_size(aty.getElementType()), ev, aty.getElementType());
+            if (!odd) v = builder_.create<mlir::LLVM::InsertValueOp>(loc_, v, ev, llvm::ArrayRef<int64_t>{i});
+            ++i;
         });
-        return ok ? v : nullptr;
+        return !ok ? nullptr : odd ? repack(lty) : v;
     }
     case ec::Code::TupleLit: {
         auto sty = mlir::dyn_cast<mlir::LLVM::LLVMStructType>(lty);
@@ -2060,10 +2370,11 @@ mlir::Value MLIRGenImpl::build_promoted_value_(lir_view::ExprRef e, TypeRef t, m
             if (!ok || i >= (int64_t)ets.size()) { ok = false; return; }
             auto ev = build_promoted_value_(el, ets[i], sty.getBody()[i]);
             if (!ev) { ok = false; return; }
-            v = builder_.create<mlir::LLVM::InsertValueOp>(loc_, v, ev, llvm::ArrayRef<int64_t>{i});
+            kid(mlir_field_offset(sty, unsigned(i)), ev, sty.getBody()[i]);
+            if (!odd) v = builder_.create<mlir::LLVM::InsertValueOp>(loc_, v, ev, llvm::ArrayRef<int64_t>{i});
             ++i;
         });
-        return ok ? v : nullptr;
+        return !ok ? nullptr : odd ? repack(lty) : v;
     }
     case ec::Code::StructLit: {
         auto sit = struct_types_.find(mlir_struct_key(t));
@@ -2081,13 +2392,17 @@ mlir::Value MLIRGenImpl::build_promoted_value_(lir_view::ExprRef e, TypeRef t, m
             if (!fi || fi->index >= sty.getBody().size() || !fv) { ok = false; return; }
             auto ev = build_promoted_value_(fv, fv.type(pool_impl()), sty.getBody()[fi->index]);
             if (!ev) { ok = false; return; }
-            v = builder_.create<mlir::LLVM::InsertValueOp>(loc_, v, ev,
-                                                           llvm::ArrayRef<int64_t>{(int64_t)fi->index});
+            kid(mlir_field_offset(sty, fi->index), ev, sty.getBody()[fi->index]);
+            if (!odd)
+                v = builder_.create<mlir::LLVM::InsertValueOp>(loc_, v, ev, llvm::ArrayRef<int64_t>{(int64_t)fi->index});
             ++n;
         });
         // Every slot written: an unwritten one would be undef in the global.
-        return ok && n == sty.getBody().size() ? v : nullptr;
+        return ok && n == sty.getBody().size() ? (odd ? repack(lty) : v) : nullptr;
     }
+    case ec::Code::EnumLit:
+    case ec::Code::EnumLitData:
+        return build_promoted_enum_(e, t, lty);
     default:
         return nullptr;
     }
@@ -2218,7 +2533,7 @@ mlir::Value MLIRGenImpl::gen_expr_kind(lir_view::EAddrOfTempView v, TypeRef resu
             }
             // `&*b` / `&mut *b` / `(*b) = v` over a built-in Box deref (ADR 0028):
             // the place is the heap block, never a copy of its value.
-            if (dt && is_stdlib_box(dt))
+            if (dt && is_box(dt))
                 if (auto addr = gen_lvalue_addr(inner_ref)) return addr;
         }
     }
@@ -2315,7 +2630,7 @@ mlir::Value MLIRGenImpl::gen_expr_kind(lir_view::EAddrOfTempView v, TypeRef resu
             if (!idx) return nullptr;
             TypeRef ir_idx_t = ir_index.type(pool_impl());
             // `[T; N]` or `&[mut] [T; N]` receiver: N bounds the index (null for a raw pointer).
-            index_bounds_check(idx, ir_idx_t, array_len_of_type(ir_recv_t));
+            index_bounds_check(idx, ir_idx_t, array_len_of_type(ir_recv_t, base_ptr));
             bool idx_unsigned = ir_idx_t &&
                 LogosType::is_unsigned_repr_kind(ir_idx_t.kind());
             if (idx_unsigned && idx.getType() != builder_.getI64Type())
@@ -2438,9 +2753,19 @@ bool MLIRGenImpl::deref_operand_is_ptr_to_dyn_handle(lir_view::ExprRef operand) 
 
 // The heap pointer a stdlib `Box<T>` holds. A box arrives either as the
 // address of its `{ptr}` slot (a place) or as the `{ptr}` value itself (a call
-// result, a loaded field); both name the same block.
-mlir::Value MLIRGenImpl::box_heap_ptr(mlir::Value box) {
-    if (mlir::isa<mlir::LLVM::LLVMStructType>(box.getType()))
+// result, a loaded field); both name the same block. At an unsized pointee
+// (`box_t` given) the pointer is fat, and a fat reference is the address of its
+// `{data, meta}` pair: the box's own `ptr` slot (a box value is spilled first).
+mlir::Value MLIRGenImpl::box_heap_ptr(mlir::Value box, TypeRef box_t) {
+    TypeRef pt = box_t && is_box(box_t) ? TypeRef(box_t).type_args()[0] : TypeRef{};
+    const auto k = pt ? TypeRef(pt).kind() : LogosType::Kind::Error;
+    const bool fat = k == LogosType::Kind::UnsizedDyn || k == LogosType::Kind::UnsizedSlice ||
+                     (k == LogosType::Kind::Struct && pointee_meta_(pt) != logos::compiler::layout::Meta::Thin);
+    const bool value = mlir::isa<mlir::LLVM::LLVMStructType>(box.getType());
+    if (fat)
+        return value ? spill_to_alloca(builder_.create<mlir::LLVM::ExtractValueOp>(loc_, box, llvm::ArrayRef<int64_t>{0}))
+                     : box;   // `Box { ptr }`: the pair is at the box's own address
+    if (value)
         return builder_.create<mlir::LLVM::ExtractValueOp>(loc_, box, llvm::ArrayRef<int64_t>{0});
     return builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(), box);
 }
@@ -2451,7 +2776,7 @@ mlir::Value MLIRGenImpl::gen_expr_kind(lir_view::EDerefView v, TypeRef type) {
     if (!ptr) return nullptr;
     // Built-in `*b` over a `Box<T>` (ADR 0028): the box is a pointer-represented
     // `{ptr}`; the place is at the heap pointer it holds.
-    if (is_stdlib_box(v.operand().type(pool_impl()))) {
+    if (is_box(v.operand().type(pool_impl()))) {
         ptr = box_heap_ptr(ptr);
     }
     // Structs/datatypes are always pointer-represented in MLIR/LLVM; the
@@ -3150,7 +3475,8 @@ mlir::Value MLIRGenImpl::gen_expr_kind(lir_view::ECallView v, TypeRef ret_logos_
     // what we emit here.
     // ADR 0053 N1: Rust's size_of_val / align_of_val. A value behind a fat reference is sized by its
     // metadata: a slice's length times its element, a `dyn`'s vtable slots (size 1, align 2), a custom
-    // DST's sized prefix then its tail, rounded to the whole's alignment.
+    // DST's sized prefix then its tail, rounded to the whole's alignment; the tail recursively (ADR 0055
+    // D2, rustc's `size_and_align_of_dst`).
     if ((bare_intrinsic == "sizeof_val" || bare_intrinsic == "alignof_val") && arg_les.size() == 1) {
         using K = LogosType::Kind;
         TypeRef rt = arg_les[0].type(pool_impl());
@@ -3168,47 +3494,26 @@ mlir::Value MLIRGenImpl::gen_expr_kind(lir_view::ECallView v, TypeRef ret_logos_
         llvm::SmallVector<mlir::LLVM::GEPArg> i1{int32_t(0), int32_t(1)};
         auto meta = builder_.create<mlir::LLVM::LoadOp>(loc_, i64t,
             builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), slice_llvm_type(), v, i1)).getResult();
-        // The tail: the slice itself, or a custom DST's last field after its sized prefix.
-        TypeRef tail = rt.kind() == K::Slice ? TypeRef(rt.elem()) : TypeRef{};
-        bool tail_dyn = rt.kind() == K::TraitObject;
-        layout::Agg prefix;
-        if (rt.kind() == K::DstRef) {
-            auto targs = rt.type_args();
-            std::string pkg(rt.pkg_name());
-            std::string conc = concrete_struct_name_raw(std::string(rt.struct_name()), {targs.begin(), targs.end()}, pkg);
-            auto sd = all_struct_defs_.end();
-            for (const std::string& nm : {qualify_pkg(pkg, conc), conc, std::string(rt.struct_name())})
-                if (sd = all_struct_defs_.find(nm); sd != all_struct_defs_.end() && sd->second.valid()) break;
-            if (sd == all_struct_defs_.end() || sd->second.fields().empty()) return bug_null("size_of_val: no layout for `{}`", type_str(rt));
-            auto fs = sd->second.fields();
-            for (size_t k = 0; k + 1 < fs.size(); ++k) { Layout l = layout_of(TypeRef(fs[k].type(pool_impl()))); prefix.place({l.size, l.align}); }
-            TypeRef ft = fs.back().type(pool_impl());
-            tail_dyn = ft.kind() == K::UnsizedDyn || ft.kind() == K::TraitObject;
-            tail = tail_dyn ? TypeRef{} : TypeRef(ft.elem());
-        }
-        mlir::Value tsize, talign;
-        if (tail_dyn) {
-            auto vt = builder_.create<mlir::LLVM::IntToPtrOp>(loc_, ptr_type(), meta);
-            auto slot = [&](int32_t k) -> mlir::Value {
-                llvm::SmallVector<mlir::LLVM::GEPArg> si{k};
-                return builder_.create<mlir::LLVM::PtrToIntOp>(loc_, i64t, builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(),
-                    builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), ptr_type(), vt, si)));
-            };
-            tsize = slot(1); talign = slot(2);
+        auto sa = size_align_of_val_(rt, meta);
+        if (!sa) return bug_null("size_of_val: no layout for `{}`", type_str(rt));
+        return bare_intrinsic == "alignof_val" ? sa->second : sa->first;
+    }
+    // ADR 0055 D6: `ptr::drop_in_place`'s body, rustc's drop glue of `*p` by the pointee's metadata.
+    if (bare_intrinsic == "drop_in_place_glue" && arg_les.size() == 1) {
+        TypeRef rt = arg_les[0].type(pool_impl());
+        auto v = gen_expr(arg_les[0]);
+        if (!v || !rt) return nullptr;
+        if (rt.kind() == LogosType::Kind::Ptr) {
+            gen_drop_in_place_(v, rt.pointee(), {});
         } else {
-            Layout el = tail ? layout_of(tail) : Layout{1, 1};
-            tsize = builder_.create<mlir::arith::MulIOp>(loc_, meta, c(int64_t(el.size)));
-            talign = c(int64_t(el.align));
+            if (v.getType() != ptr_type()) v = spill_to_alloca(v);
+            llvm::SmallVector<mlir::LLVM::GEPArg> i0{int32_t(0), int32_t(0)}, i1{int32_t(0), int32_t(1)};
+            gen_drop_in_place_(builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(),
+                                   builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), slice_llvm_type(), v, i0)), rt,
+                               builder_.create<mlir::LLVM::LoadOp>(loc_, builder_.getI64Type(),
+                                   builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), slice_llvm_type(), v, i1)));
         }
-        auto align = builder_.create<mlir::arith::MaxUIOp>(loc_, talign, c(int64_t(prefix.align()))).getResult();
-        if (bare_intrinsic == "alignof_val") return align;
-        auto up = [&](mlir::Value x, mlir::Value a) -> mlir::Value {   // (x + a - 1) & -a
-            auto am1 = builder_.create<mlir::arith::SubIOp>(loc_, a, c(1));
-            return builder_.create<mlir::arith::AndIOp>(loc_, builder_.create<mlir::arith::AddIOp>(loc_, x, am1),
-                builder_.create<mlir::arith::SubIOp>(loc_, c(0), a));
-        };
-        auto end = builder_.create<mlir::arith::AddIOp>(loc_, up(c(int64_t(prefix.next_offset({0, 1}))), talign), tsize);
-        return up(end, align);
+        return builder_.create<mlir::arith::ConstantIntOp>(loc_, 0, 32);
     }
     if (bare_intrinsic == "pdep_u64" || bare_intrinsic == "pext_u64") {
         if (arg_les.size() == 2) {
@@ -3394,7 +3699,7 @@ mlir::Value MLIRGenImpl::gen_expr_kind(lir_view::ECallView v, TypeRef ret_logos_
             // garbage vtable on later dispatch (SIGSEGV).
             TypeRef ptl = param_lt, alt = arg_lt;
             auto unbox = [](TypeRef& t){
-                if (is_stdlib_box(t) && TypeRef(t).type_args().size() == 1)
+                if (is_box(t))
                     t = TypeRef(t).type_args()[0];
             };
             unbox(ptl); unbox(alt);
@@ -3408,7 +3713,7 @@ mlir::Value MLIRGenImpl::gen_expr_kind(lir_view::ECallView v, TypeRef ret_logos_
                 if (TypeRef(vt_type).kind() == LogosType::Kind::Ref ||
                     TypeRef(vt_type).kind() == LogosType::Kind::MutRef)
                     vt_type = TypeRef(vt_type).pointee();
-                if (is_stdlib_box(vt_type) && TypeRef(vt_type).type_args().size() == 1)
+                if (is_box(vt_type))
                     vt_type = TypeRef(vt_type).type_args()[0];
                 // If the source is a struct value (not a pointer) — applies to
                 // bare-struct → &dyn (the original C6-cc-09 surface) — spill
@@ -3420,7 +3725,7 @@ mlir::Value MLIRGenImpl::gen_expr_kind(lir_view::ECallView v, TypeRef ret_logos_
                 if (v.getType() != ptr_type() &&
                     TypeRef(arg_lt).kind() != LogosType::Kind::Ref &&
                     TypeRef(arg_lt).kind() != LogosType::Kind::MutRef &&
-                    !is_stdlib_box(arg_lt))
+                    !is_box(arg_lt))
                     v = spill_to_alloca(v);
                 // Key the vtable on the mono-mangled concrete name
                 // (`Gen$G1$i64`), not the angle-bracket `type_str` form
@@ -3552,7 +3857,7 @@ mlir::Value MLIRGenImpl::gen_expr_kind(lir_view::EMethodCallView v, TypeRef ret_
     // (`Ref<TraitObject>`) routes to the same vtable dispatch (gen_dyn_dispatch
     // loads the handle once).
     if (recv_t && vtable_index >= 0 &&
-        (recv_t.kind() == LogosType::Kind::TraitObject ||
+        (recv_t.kind() == LogosType::Kind::TraitObject || recv_t.kind() == LogosType::Kind::Struct ||
          ((recv_t.kind() == LogosType::Kind::Ref ||
            recv_t.kind() == LogosType::Kind::MutRef) && recv_t.pointee() &&
           TypeRef(recv_t.pointee()).kind() == LogosType::Kind::TraitObject)))
@@ -3595,6 +3900,8 @@ mlir::Value MLIRGenImpl::gen_expr_kind(lir_view::EMethodCallView v, TypeRef ret_
         // ADR 0043 D1: a trait object whose call names an impl of its form
         // (`impl<T: ?Sized> Clone for &T` at T = `dyn Tr`) passes as it stands.
         if (k == K::TraitObject) primitive_recv = true;
+        // A fat custom-DST reference (`&S<dyn Tr>`, ADR 0055 D2) too: the callee's `&self` is the pair.
+        if (k == K::DstRef && !dstref_pointee_self_describing(recv_t)) primitive_recv = true;
         // A `str` receiver is `[u8]` — NOT a struct, so `gen_recv_struct`
         // below returns an empty type name and the whole method call lowers to
         // NOTHING, silently. Measured: `fmt_debug_to_string::<(i64,str,i64)>`
@@ -3619,7 +3926,10 @@ mlir::Value MLIRGenImpl::gen_expr_kind(lir_view::EMethodCallView v, TypeRef ret_
                     all_args.push_back(create_entry_alloca(builder_.getI8Type()));
                 for (auto& le : arg_les) {
                     auto av = gen_expr(le);
+                    if (is_unit_arg_(le)) continue;   // zero-width: effect only (see gen_call)
                     if (!av) return nullptr;
+                    if (all_args.size() < want)
+                        av = coerce_to_param_abi(av, fnty.getInput(all_args.size()), le.type(pool_impl()), le.type(pool_impl()));
                     all_args.push_back(av);
                 }
                 auto call = builder_.create<mlir::func::CallOp>(loc_, callee_fn, all_args);
@@ -3657,7 +3967,11 @@ mlir::Value MLIRGenImpl::gen_expr_kind(lir_view::EMethodCallView v, TypeRef ret_
                 all_args.push_back(self_arg);
                 for (auto& le : arg_les) {
                     auto av = gen_expr(le);
+                    if (is_unit_arg_(le)) continue;   // zero-width: effect only (see gen_call)
                     if (!av) return nullptr;
+                    // Each argument in its parameter's ABI (a by-value aggregate is passed by pointer).
+                    if (all_args.size() < fnty.getNumInputs())
+                        av = coerce_to_param_abi(av, fnty.getInput(all_args.size()), le.type(pool_impl()), le.type(pool_impl()));
                     all_args.push_back(av);
                 }
                 auto call = builder_.create<mlir::func::CallOp>(
@@ -3735,6 +4049,8 @@ mlir::Value MLIRGenImpl::gen_expr_kind(lir_view::EMethodCallView v, TypeRef ret_
     if (recv_is_fat_zone && m_fpit != fn_param_types_.end() && !m_fpit->second.empty() &&
         ref_repr_of(m_fpit->second[0]) != RefReprKind::FatZoneMut)
         args[0] = repr_data(RefReprKind::FatZoneMut, args[0]);
+    if (m_fpit != fn_param_types_.end() && !m_fpit->second.empty() && zero_width_param_(m_fpit->second[0]))
+        args.clear();                             // a by-value zero-width `self` has no input (see gen_call)
     for (size_t i = 0; i < arg_les.size(); ++i) {
         auto val = gen_expr(arg_les[i]);
         if (is_unit_arg_(arg_les[i])) continue;   // zero-width: effect only (see gen_call)
@@ -3753,10 +4069,10 @@ mlir::Value MLIRGenImpl::gen_expr_kind(lir_view::EMethodCallView v, TypeRef ret_
             auto param_lt = m_fpit->second[pi];
             auto arg_lt   = arg_refs[i].type(pool_impl());
             TypeRef ptl = param_lt;
-            if (is_stdlib_box(ptl) && TypeRef(ptl).type_args().size() == 1)
+            if (is_box(ptl))
                 ptl = TypeRef(ptl).type_args()[0];
             TypeRef alt = arg_lt;
-            if (is_stdlib_box(alt) && TypeRef(alt).type_args().size() == 1)
+            if (is_box(alt))
                 alt = TypeRef(alt).type_args()[0];
             if (ptl && TypeRef(ptl).kind() == LogosType::Kind::TraitObject &&
                 alt && TypeRef(alt).kind() != LogosType::Kind::TraitObject) {
@@ -3764,12 +4080,12 @@ mlir::Value MLIRGenImpl::gen_expr_kind(lir_view::EMethodCallView v, TypeRef ret_
                 if (TypeRef(vt_type).kind() == LogosType::Kind::Ref ||
                     TypeRef(vt_type).kind() == LogosType::Kind::MutRef)
                     vt_type = TypeRef(vt_type).pointee();
-                if (is_stdlib_box(vt_type) && TypeRef(vt_type).type_args().size() == 1)
+                if (is_box(vt_type))
                     vt_type = TypeRef(vt_type).type_args()[0];
                 if (val.getType() != ptr_type() &&
                     TypeRef(arg_lt).kind() != LogosType::Kind::Ref &&
                     TypeRef(arg_lt).kind() != LogosType::Kind::MutRef &&
-                    !is_stdlib_box(arg_lt))
+                    !is_box(arg_lt))
                     val = spill_to_alloca(val);
                 std::string vt_name =
                     (TypeRef(vt_type).kind() == LogosType::Kind::Struct ||
@@ -3935,7 +4251,7 @@ mlir::Value MLIRGenImpl::gen_expr_kind(lir_view::EIndexReadView v, TypeRef type)
         // Module constant carrying an array literal — re-materialise the
         // value as a fresh on-stack alloca, walk into it like a normal
         // local. The const's TypeRef is what drives elem_type.
-        if (auto* cv = resolve_const_(name)) {   // G156-1: cur-fn-package first
+        if (auto* cv = resolve_const_(name)) {
             arr_ptr = gen_expr(cv->value());
             if (!arr_ptr) return nullptr;
             TypeRef ct = cv->type(pool_impl());
@@ -4024,7 +4340,7 @@ mlir::Value MLIRGenImpl::gen_expr_kind(lir_view::EIndexReadView v, TypeRef type)
     if (!idx || !arr_ptr) return nullptr;
     // Bounds: a static array length, or a slice local's {ptr, len} pair.
     {
-        mlir::Value blen = array_len_of_type(recv_t);
+        mlir::Value blen = array_len_of_type(recv_t, arr_ptr);
         if (!blen && recv_t && recv_t.kind() == LogosType::Kind::Slice && !recv_t.raw_fat() &&
             bool(var_name_of_(recv_ref))) {
             std::string bn((*var_name_of_(recv_ref)));
@@ -4362,6 +4678,40 @@ mlir::Value MLIRGenImpl::gen_expr_kind(lir_view::ECastView v, TypeRef type) {
 
     auto val    = gen_expr(v.operand());
     if (!val) return nullptr;
+    return gen_cast_value_(val, op_ty, type);
+}
+
+mlir::Value MLIRGenImpl::gen_cast_value_(mlir::Value val, TypeRef op_ty, TypeRef type) {
+    // ADR 0056 D4, rustc's CoerceUnsized of a struct of several fields, one of which changes type (`Box<A, X>` to
+    // `Box<dyn Tr, X>`): the other fields move as they are, the changed one is cast.
+    if (op_ty && type && (TypeRef(op_ty).kind() == LogosType::Kind::Struct) && TypeRef(type).kind() == LogosType::Kind::Struct &&
+        TypeRef(op_ty).struct_name() == TypeRef(type).struct_name() && type_str(op_ty) != type_str(type)) {
+        auto ss = struct_instance_(op_ty), ts = struct_instance_(type);
+        auto si = struct_types_.find(mlir_struct_key(op_ty)), ti = struct_types_.find(mlir_struct_key(type));
+        if (!ss.valid() || !ts.valid() || ss.fields().size() != ts.fields().size() || si == struct_types_.end() ||
+            ti == struct_types_.end())
+            return bug_null("the unsize of a struct reached a struct without its instance or layout");
+        mlir::Value src = val.getType() == ptr_type() ? val : spill_to_alloca(val);
+        auto out = create_entry_alloca(ti->second.llvm_type);
+        for (size_t i = 0; i < ss.fields().size(); ++i) {
+            const std::string fname(ss.fields()[i].name());
+            auto fit = [&](const StructInfo& in) -> const FieldInfo* {
+                for (auto& f : in.fields) if (f.name == fname) return &f;
+                return nullptr;
+            };
+            const FieldInfo *sf_i = fit(si->second), *tf_i = fit(ti->second);
+            if (!sf_i || !tf_i) continue;   // zero-sized: no storage
+            TypeRef sf(ss.fields()[i].type(pool_impl())), tf(ts.fields()[i].type(pool_impl()));
+            mlir::Value fv = builder_.create<mlir::LLVM::LoadOp>(loc_, sf_i->type, gep_field(src, si->second, fname));
+            if (type_str(sf) != type_str(tf)) {
+                if (!(fv = gen_cast_value_(fv, sf, tf))) return nullptr;
+                if (fv.getType() == ptr_type() && tf_i->type != ptr_type())
+                    fv = builder_.create<mlir::LLVM::LoadOp>(loc_, tf_i->type, fv);
+            }
+            builder_.create<mlir::LLVM::StoreOp>(loc_, fv, gep_field(out, ti->second, fname));
+        }
+        return out;
+    }
 
     // ── Supertrait upcast: `&dyn Sub`/`dyn Sub` → `&dyn Super` ───────────
     // Source is a {data,vtable} fat pair for trait `Sub`; recover `Super`'s
@@ -4418,40 +4768,6 @@ mlir::Value MLIRGenImpl::gen_expr_kind(lir_view::ECastView v, TypeRef type) {
         }
     }
 
-    // `Box<[T;N]>` → `Box<[T]>` (owning fat slice): unsize coercion. The operand
-    // is the stdlib Box struct {ptr:*mut [T;N]} (a thin heap ptr to the N-element
-    // array); the target is an OWNING Slice {data,len}. Take the box's heap ptr as
-    // `data` and the array length N as `len` — Rust's `Box::new([..]) as Box<[T]>`.
-    if (type && TypeRef(type).kind() == LogosType::Kind::Slice &&
-        TypeRef(type).owning_slice() && op_ty &&
-        stdlib_smart_ptr_kind(op_ty) == TypeRef::OwningKind::Box &&
-        TypeRef(op_ty).type_args().size() == 1 &&
-        TypeRef(TypeRef(op_ty).type_args()[0]).kind() == LogosType::Kind::Array) {
-        uint64_t n = TypeRef(TypeRef(op_ty).type_args()[0]).arr_size();
-        mlir::Value data_ptr;
-        if (val.getType() == ptr_type()) {
-            auto bt = find_struct_it(op_ty);  // pkg-qualified-first (avoid same-name alias)
-            mlir::Type sp_ty = bt != struct_types_.end() ? bt->second.llvm_type
-                : mlir::LLVM::LLVMStructType::getLiteral(builder_.getContext(), {ptr_type()});
-            llvm::SmallVector<mlir::LLVM::GEPArg> gi{int32_t(0), int32_t(0)};
-            auto fp = builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), sp_ty, val, gi);
-            data_ptr = builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(), fp);
-        } else {
-            data_ptr = builder_.create<mlir::LLVM::ExtractValueOp>(
-                loc_, val, llvm::ArrayRef<int64_t>{0});
-        }
-        auto stype = slice_llvm_type();
-        auto out = create_entry_alloca(stype);
-        llvm::SmallVector<mlir::LLVM::GEPArg> i0{int32_t(0), int32_t(0)};
-        llvm::SmallVector<mlir::LLVM::GEPArg> i1{int32_t(0), int32_t(1)};
-        auto p0 = builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), stype, out, i0);
-        builder_.create<mlir::LLVM::StoreOp>(loc_, data_ptr, p0);
-        auto p1 = builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), stype, out, i1);
-        auto nval = builder_.create<mlir::arith::ConstantIntOp>(loc_, (int64_t)n, 64);
-        builder_.create<mlir::LLVM::StoreOp>(loc_, nval, p1);
-        return out;
-    }
-
     // str (Slice<u8> = fat pointer {ptr, i64}) as *const u8 → extract field 0.
     // Must be checked BEFORE the val.getType() == target early-return because
     // both the alloca ptr (fat struct) and *const u8 are !llvm.ptr in LLVM 17.
@@ -4469,12 +4785,10 @@ mlir::Value MLIRGenImpl::gen_expr_kind(lir_view::ECastView v, TypeRef type) {
     auto target = logos_to_mlir(type);
     if (!target) return val;
 
-    // ADR 0053 N10: `Box<S<[T; N]>>` -> `Box<S<[T]>>` (and `&S<[T; N]>` -> `&S<[T]>`), the slice-tail
-    // custom-DST unsize: the pair {the struct's address, N}.
+    // ADR 0053 N10: `&S<[T; N]>` -> `&S<[T]>`, the slice-tail custom-DST unsize: the pair
+    // {the struct's address, N}.
     if (type && TypeRef(type).kind() == LogosType::Kind::DstRef && op_ty) {
-        const bool boxed = stdlib_smart_ptr_kind(op_ty) == TypeRef::OwningKind::Box && TypeRef(op_ty).type_args().size() == 1;
-        TypeRef inner = boxed ? TypeRef(TypeRef(op_ty).type_args()[0])
-                      : TypeRef(op_ty).kind() == LogosType::Kind::Ref || TypeRef(op_ty).kind() == LogosType::Kind::MutRef ||
+        TypeRef inner = TypeRef(op_ty).kind() == LogosType::Kind::Ref || TypeRef(op_ty).kind() == LogosType::Kind::MutRef ||
                         TypeRef(op_ty).kind() == LogosType::Kind::Ptr
                       ? TypeRef(TypeRef(op_ty).pointee()) : TypeRef{};
         std::function<int64_t(TypeRef, TypeRef)> tail_len = [&](TypeRef t, TypeRef s) -> int64_t {
@@ -4489,16 +4803,6 @@ mlir::Value MLIRGenImpl::gen_expr_kind(lir_view::ECastView v, TypeRef type) {
         };
         if (int64_t n = inner ? tail_len(TypeRef(type), inner) : -1; n >= 0) {
             mlir::Value data = val;
-            if (boxed && val.getType() == ptr_type()) {
-                auto bt = find_struct_it(op_ty);
-                mlir::Type sp_ty = bt != struct_types_.end() ? bt->second.llvm_type
-                    : mlir::LLVM::LLVMStructType::getLiteral(builder_.getContext(), {ptr_type()});
-                llvm::SmallVector<mlir::LLVM::GEPArg> gi{int32_t(0), int32_t(0)};
-                data = builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(),
-                    builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), sp_ty, val, gi));
-            } else if (boxed) {
-                data = builder_.create<mlir::LLVM::ExtractValueOp>(loc_, val, llvm::ArrayRef<int64_t>{0});
-            }
             auto stype = slice_llvm_type();
             auto out = create_entry_alloca(stype);
             llvm::SmallVector<mlir::LLVM::GEPArg> i0{int32_t(0), int32_t(0)}, i1{int32_t(0), int32_t(1)};
@@ -4591,56 +4895,6 @@ mlir::Value MLIRGenImpl::gen_expr_kind(lir_view::ECastView v, TypeRef type) {
                                         TypeRef(type).type_args())) return alloca;
     }
 
-    // `box_new(x) as Box<dyn Trait>` (and `concrete as dyn`/`*dyn`): the source is
-    // a Box<concrete> / concrete struct VALUE (Kind::Struct), not a Ref/Ptr, so
-    // the two branches above don't fire — they require a reference source. In
-    // RETURN / arg / any non-let position the cast must coerce itself (a `let b:
-    // Box<dyn> = …` works only because gen_let's TraitObject path coerces). Mirror
-    // that path here: unwrap a Box<T> to its inner concrete T for the vtable key,
-    // pass the box value as the data pointer, and build the fat handle.
-    if (target == ptr_type() && op_ty &&
-        stdlib_smart_ptr_kind(op_ty) != TypeRef::OwningKind::Borrow &&
-        TypeRef(op_ty).type_args().size() == 1) {
-        auto sp_kind = stdlib_smart_ptr_kind(op_ty);
-        TypeRef tgt_to(type);
-        if (tgt_to.kind() == LogosType::Kind::Ptr && tgt_to.pointee())
-            tgt_to = tgt_to.pointee();
-        TypeRef boxed = TypeRef(op_ty).type_args()[0];
-        // A smart pointer over the unsized `dyn` is already a handle — don't re-wrap;
-        // over a handle (`Box<Box<dyn Sp>>` as `Box<dyn Name>`) the handle is the implementor.
-        if (tgt_to && tgt_to.kind() == LogosType::Kind::TraitObject &&
-            boxed && TypeRef(boxed).kind() != LogosType::Kind::UnsizedDyn) {
-            // ADR 0052 R4: `Rc<A> as Rc<dyn Tr>` is the struct unsize (sema rebuilds the
-            // struct; ADR 0047), never this owning-object cast.
-            if (sp_kind != TypeRef::OwningKind::Box)
-                return bug_null("a {} source reached the Box<dyn> cast", type_str(op_ty));
-            // Field 0 of `Box<T>` = {*mut T} IS the data pointer.
-            mlir::Value field0;
-            if (val.getType() == ptr_type()) {
-                auto bt = find_struct_it(op_ty);  // pkg-qualified-first (avoid same-name alias)
-                mlir::Type sp_ty = bt != struct_types_.end() ? bt->second.llvm_type
-                    : mlir::LLVM::LLVMStructType::getLiteral(builder_.getContext(), {ptr_type()});
-                llvm::SmallVector<mlir::LLVM::GEPArg> gi{int32_t(0), int32_t(0)};
-                auto fp = builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), sp_ty, val, gi);
-                field0 = builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(), fp);
-            } else {
-                field0 = builder_.create<mlir::LLVM::ExtractValueOp>(
-                    loc_, val, llvm::ArrayRef<int64_t>{0});
-            }
-            mlir::Value data_ptr = field0;
-            std::string src_struct =
-                (TypeRef(boxed).kind() == LogosType::Kind::Struct ||
-                 TypeRef(boxed).kind() == LogosType::Kind::ZonedStruct)
-                    ? concrete_struct_name(boxed)
-                    : type_str(boxed);
-            std::string trait = std::string(tgt_to.trait_name());
-            // `Box<dyn Tr>` = VALUE fat-pair {data,vtable} (like &dyn, but droppable);
-            // see gen_drop_owning_dyn_handle.
-            if (auto alloca = coerce_to_dyn(data_ptr, trait, src_struct, boxed, tgt_to.pkg_name(),
-                                            tgt_to.type_args())) return alloca;
-        }
-    }
-
     // C6-cc-08 follow-up: fat-pointer → thin-pointer cast.
     //
     //   * `*mut dyn Trait` / `*const dyn Trait` (Ptr<TraitObject>) → `*mut ()`
@@ -4678,6 +4932,10 @@ mlir::Value MLIRGenImpl::gen_expr_kind(lir_view::ECastView v, TypeRef type) {
         if (src_dyn && dst_thin && st.getBody().size() == 2)
             return builder_.create<mlir::LLVM::ExtractValueOp>(
                 loc_, val, llvm::ArrayRef<int64_t>{0});
+        // A loaded fat pair to the same fat kind (`self.ptr as *mut T` at T = `dyn Tr`, ADR 0055 D3):
+        // the pair is unchanged, its slot is the value.
+        if (fkv == tkv && fkv == LogosType::Kind::TraitObject && st.getBody().size() == 2)
+            return spill_to_alloca(val);
     }
 
     bool fat_to_thin = false;
@@ -5090,7 +5348,7 @@ mlir::Value MLIRGenImpl::gen_expr_kind(lir_view::EClosureCallView v, TypeRef typ
         clo_t = clo_t.pointee();
     // `<Box<F> as FnOnce>::call_once` (mono calls the Box itself): the callable
     // is the block's content, and the block is freed after the call.
-    const bool box_once = is_stdlib_box(callee_t) && callee_t.type_args().size() == 1;
+    const bool box_once = is_box(callee_t);
     if (box_once) clo_t = callee_t.type_args()[0];
     if (clo_t && LogosType::is_fn_value_kind(clo_t.kind())) {
         if (!box_once) return bug_null("closure call of a `{}`", type_str(callee_t));
@@ -5886,6 +6144,13 @@ struct WritZoneBuild {
 // from_raw(off) resolve to &slot+off = garbage.
 static AnyVal build_writ_val(lir_view::WritValRef v,
                                logos::writ::Writ& doc);
+// ADR 0060 D1: a `<type:T>` lowers to T's document, built by the literal's emitter (it knows
+// layouts); null outside one, and a literal without a resolved type keeps keys 0-2.
+struct WritTypeDocs {
+    const TypePoolImpl* pool;
+    std::function<AnyVal(TypeRef, logos::writ::Writ&)> doc;
+};
+static thread_local const WritTypeDocs* t_writ_type_docs = nullptr;
 
 // Self-relative Ref to an in-arena object (single-segment doc → base+off is absolute).
 static AnyVal ptr_anyval(const void* obj) {
@@ -6026,6 +6291,8 @@ static AnyVal build_writ_val(lir_view::WritValRef v,
         //   key 1: uid  (u64, ptr-mode AnyVal)
         //   key 2: name (ArenaString ptr-mode AnyVal)
         lir_view::WVTypeView tv{v};
+        if (t_writ_type_docs)
+            if (TypeRef t = tv.type(t_writ_type_docs->pool)) return t_writ_type_docs->doc(t, doc);
         auto mv = doc.make_tiny_map_view(/*cap=*/4).get();
         mv.set_schema_type_code(logos::writ::type_hash::Type);
         uint32_t m_off = mv.offset().value();
@@ -6416,6 +6683,47 @@ mlir::Value MLIRGenImpl::gen_expr_kind(lir_view::EWritLitView v, TypeRef ret_typ
         return materialize_static(global_name);
     }
 
+    // ADR 0060 D1: { 0 kind, 1 uid, 2 name, 3 size, 4 align, 5 elems, 6 args, 7 len }; size and
+    // align for a sized type only; one document per type in the literal, shared by reference.
+    std::unordered_map<const void*, uint32_t> type_docs;
+    std::function<AnyVal(TypeRef, logos::writ::Writ&)> type_doc = [&](TypeRef t, logos::writ::Writ& doc) -> AnyVal {
+        using K = LogosType::Kind;
+        if (auto it = type_docs.find(t.addr()); it != type_docs.end())
+            return logos::writ::TinyMapView(arena_offset_t(it->second), doc.holder()).to_anyval();
+        std::vector<TypeRef> elems = type_doc_elems(t), args = t.type_args();
+        auto arr = [&](const std::vector<TypeRef>& ts) -> AnyVal {
+            std::vector<AnyVal> subs;
+            for (TypeRef e : ts) subs.push_back(e ? type_doc(e, doc) : AnyVal::null());   // build FIRST (may realloc)
+            const uint32_t a_off = doc.make_array(uint64_t(subs.size())).get().offset().value();
+            for (auto& s : subs) logos::writ::ArrayView(arena_offset_t(a_off), doc.holder()).push_back(s).get();
+            return ptr_anyval(WritAccess::base(doc) + a_off);
+        };
+        const bool sized = type_doc_sized(t, [&](TypeRef x) { return pointee_meta_(x) != logos::compiler::layout::Meta::Thin; });
+        auto uid = prog_->type_pool.uid_of(t);
+        uint64_t uid64 = 0;
+        std::memcpy(&uid64, uid.bytes, sizeof(uid64));
+        std::vector<std::pair<uint8_t, AnyVal>> kv{
+            {0, AnyVal::from_value<uint32_t>(uint32_t(reflected_kind(t)))},
+            {1, doc.box<uint64_t>(uid64).get()},
+            {2, doc.make_string(type_doc_name(t)).get().to_anyval()}};
+        if (sized) {
+            Layout l = layout_of(t);
+            kv.push_back({3, doc.box<uint64_t>(l.size).get()});
+            kv.push_back({4, doc.box<uint64_t>(l.align).get()});
+        }
+        if (!elems.empty()) kv.push_back({5, arr(elems)});
+        if (!args.empty()) kv.push_back({6, arr(args)});
+        if (t.kind() == K::Array) kv.push_back({7, doc.box<uint64_t>(t.arr_size()).get()});
+        auto mv = doc.make_tiny_map_view(uint8_t(kv.size())).get();
+        mv.set_schema_type_code(logos::writ::type_hash::Type);
+        const uint32_t m_off = mv.offset().value();
+        for (auto& [k, av] : kv) logos::writ::TinyMapView(arena_offset_t(m_off), doc.holder()).put(k, av).get();
+        type_docs.emplace(t.addr(), m_off);
+        return logos::writ::TinyMapView(arena_offset_t(m_off), doc.holder()).to_anyval();
+    };
+    const WritTypeDocs docs{pool_impl(), type_doc};
+    struct DocsScope { const WritTypeDocs* prev; ~DocsScope() { t_writ_type_docs = prev; } } docs_scope{t_writ_type_docs};
+    t_writ_type_docs = &docs;
     auto [blob, param_slots] = build_writ_zone(v);
     bool has_captures = v.has_captures();
     std::vector<TypeRef> capture_types;

@@ -196,6 +196,12 @@ std::string find_library(const std::string& name, const std::vector<std::string>
 // ADR 0050 D3: NAME's (module, archive)s: a group's members, else NAME itself.
 std::vector<std::pair<std::string, std::string>>
 resolve_library(const std::string& name, const std::vector<std::string>& dirs);
+// ADR 0056 D3: a source file this process parsed defines a `#[global_allocator]`.
+bool parsed_global_allocator();
+// The `#[global_allocator] static <name>` at <line> was expanded at parse (its shims exist).
+bool global_allocator_expanded(std::string_view name, uint32_t line);
+// ...and one in the crate graph: rustc's text when the loaded archives and the sources define two.
+std::string global_allocator_conflict();
 // ADR 0050 D4: the group an archive's `.pkgi` stamps ("" if none).
 std::string archive_group(const std::string& archive_path);
 // The module name an archive's `.pkgi` declares ("" for a native archive).
@@ -229,8 +235,9 @@ LirBlobOpt extract_writ0_lir_blob(std::span<const uint8_t> data,
 //   `lang/`, `mem/`, `std-new/` sub-trees so layer archives win.)
 // Returns all modules in dependency order (dependencies first, root last).
 // If `out_had_error` is non-null, it is set to true when at least one
-// `use <pkg>;` could not be resolved (B-mv-03/04). The diagnostic is still
-// printed to stderr; the flag lets the caller treat it as fatal.
+// `use <pkg>;` could not be resolved (B-mv-03/04) or a source file could not
+// be read or parsed. The diagnostic is still printed to stderr; the flag lets
+// the caller treat it as fatal.
 // ADR 0046 R4: `source_dirs` are walked for `.logos` packages (the module root
 // and -I); `lib_dirs` (-L, then the stdlib dir) are never listed or walked:
 // they only resolve an archive NAMED by a dependency's import table, as rustc's

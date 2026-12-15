@@ -1,1 +1,1 @@
-error [fn mk]: coercion to `dyn FnMut` requires `|| -> (): 'static` — lifetime `'_` may not live long enough (object lifetime bound)
+cannot return reference to local variable 'books'

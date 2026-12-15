@@ -1,0 +1,12 @@
+// Closed squeue vec_into_iter_not_debug_not_send: `VecIntoIter<T>` is Debug at `T: Debug` and Send at `T: Send`, as Rust's vec::IntoIter.
+// rustc 1.98.1 --edition 2021: prints `IntoIter([1, 2, 3])`, exit 3.
+package vec_into_iter_not_debug_not_send;
+use logos.std.fmt;
+use logos.mem.collections.vec;
+fn need<T: Send>(_t: T) {}
+fn main() -> i32 {
+    let it = vec![1i64, 2, 3].into_iter();
+    println!("{:?}", it);
+    need(it);
+    return 3;
+}

@@ -401,12 +401,29 @@ fi
 # capture whose place has no address under its root binding. mlir_gen_dyn.cpp 8 -> 9.
 #, added (ADR 0053 R8 N1): `size_of_val` / `align_of_val` report a custom-DST reference whose
 # unsized instance has no struct record (mono demands it at the call). mlir_gen_expr.cpp 24 -> 25.
+#, deleted with its path (ADR 0055 R2a, Box never collapses): the `Box<T> as Box<dyn Tr>`
+# owning-object cast and its "a {Rc|Arc} source reached the Box<dyn> cast" report — no type is an
+# owning object any more, `box as Box<dyn>` is the struct unsize sema rebuilds. mlir_gen_expr.cpp 25 -> 24.
+#, added (ADR 0057 R1, a vtable slot in its receiver's ABI): `gen_dyn_dispatch` reports a
+# by-value handle receiver (`self: Box<Self>`) whose type is not passed by pointer, where the data
+# pointer is spilled for the callee. mlir_gen_dyn.cpp 9 -> 10.
+#, added (ADR 0056 R2b, the free carries its layout): `free_box_block_` reports an unsized
+# pointee with no layout under its metadata (mlir_gen_fn.cpp 0 -> 1); `gen_field_write` reports a tagged
+# enum written into a pointer-typed slot, where it heap-promoted the value with malloc (mlir_gen_stmt.cpp
+# 15 -> 16).
+#, added (ADR 0055 R2b, D6 drop): `gen_drop_in_place_` reports a custom-DST pointee with no struct
+# instance and an unsized tail with no layout under its metadata. The owning-handle drop arms it replaces
+# (gen_drop_owning_dyn_handle / _slice / _dst, gen_drop_box_after_deref_move) held no report.
+# mlir_gen_stmt.cpp 16 -> 18.
+#, added (ADR 0056 R3, a struct unsize copies its other fields): `gen_cast_value_` reports a
+# Struct -> Struct cast whose source or target has no instance or layout. mlir_gen_expr.cpp 24 -> 25.
 REPORT_PIN=$(cat <<'REPORTS'
 mlir_gen.cpp 8
-mlir_gen_dyn.cpp 9
+mlir_gen_dyn.cpp 10
 mlir_gen_expr.cpp 25
+mlir_gen_fn.cpp 1
 mlir_gen_impl.hpp 11
-mlir_gen_stmt.cpp 15
+mlir_gen_stmt.cpp 18
 mlir_gen_types.cpp 5
 REPORTS
 )

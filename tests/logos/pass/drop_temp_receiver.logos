@@ -17,6 +17,7 @@
 //    Return from lower_block's drop insertion -> outer local leaked.
 package drop_temp_receiver;
 use logos.lang.mem;
+use logos.lang.alloc;
 
 struct Noisy { c: *mut i64, v: i64 }
 impl Drop for Noisy {
@@ -121,7 +122,7 @@ fn t_nested(c: *mut i64) -> i64 {
 
 fn main() -> i32 {
     unsafe {
-        let c: *mut i64 = alloc(sizeof::<i64>()) as *mut i64;
+        let c: *mut i64 = alloc(Layout::new::<i64>()) as *mut i64;
         c[0] = 0i64;
         if t_let(c) != 7i64 { return 1i32; }
         if c[0] != 1i64 { return 2i32; }
@@ -174,7 +175,7 @@ fn main() -> i32 {
         c[0] = 0i64;
         if t_nested(c) != 3i64 { return 33i32; }
         if c[0] != 1i64 { return 34i32; }
-        dealloc(c as *mut u8);
+        dealloc(c as *mut u8, Layout::new::<i64>());
     }
     return 0i32;
 }

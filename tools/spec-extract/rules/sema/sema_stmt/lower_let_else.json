@@ -160,15 +160,6 @@
       "divergence": "Rust requires an explicit `as` cast for any integer width change; Logos performs implicit safe widening."
     },
     {
-      "id": "coerce.let.literal-retype-to-float",
-      "domain": "coerce",
-      "title": "Numeric literal RHS retyped to float annotation",
-      "statement": "A FloatLit RHS is retyped to an `f32`/`f64` annotation; an IntLit RHS under a float annotation becomes a float literal (simple literal) or an `as`-cast to float (non-literal IntLit expression).",
-      "evidence": [
-        "src/compiler/sema_stmt.cpp#L2062-L2082"
-      ]
-    },
-    {
       "id": "const.let.intlit-fits-annotation",
       "domain": "const",
       "title": "Integer literal must fit the annotated type",

@@ -329,7 +329,8 @@
 //     six entry points, not as further walks.
 package logos.mem.pkd.pdtbuf;
 
-use logos.lang.mem;             // alloc / dealloc (PdtHolder owns its block)
+use logos.lang.mem;             // copy_bytes and friends; the heap is logos.lang.alloc
+use logos.lang.alloc;
 use logos.mem.pkd;              // PkdAlloc, pkd_format, SlotKind, PkdError, round_up_bytes
 use logos.lang.marker;          // Fst / StableLayout
 use logos.lang.slice;           // slice_from_raw (VLE row spans)
@@ -3952,7 +3953,7 @@ pub struct PdtHolder {
 impl Drop for PdtHolder {
     fn drop(self: &mut PdtHolder) {
         unsafe {
-            dealloc(self.mem);
+            dealloc(self.mem, pkd_block_layout(self.block));
         }
     }
 }
@@ -3963,7 +3964,7 @@ pub fn pdt_holder_create(descr: &PdtDescr, capacity: u64,
                          payload: &Vec<u64>) -> PdtHolder {
     let bs: u32 = pdtbuf_compute_block_size(descr, capacity, payload);
     unsafe {
-        let mem: *mut u8 = alloc(bs as usize);
+        let mem: *mut u8 = alloc(pkd_block_layout(bs));
         // EMPTY buffer over a block priced for (capacity, payload) of
         // HEADROOM — rows arrive through the same two-phase insert every
         // consumer uses, never as pre-sized zero rows.
@@ -3972,7 +3973,7 @@ pub fn pdt_holder_create(descr: &PdtDescr, capacity: u64,
                 return PdtHolder { mem: mem, block: bs, buf: b };
             }
             Result::Err(_e) => {
-                dealloc(mem);
+                dealloc(mem, pkd_block_layout(bs));
                 assert(false, "PdtHolder: pdtbuf_format failed at its own priced size");
                 return pdt_holder_create(descr, capacity, payload);
             }

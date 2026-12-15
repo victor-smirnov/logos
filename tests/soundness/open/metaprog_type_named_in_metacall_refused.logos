@@ -1,0 +1,24 @@
+// SOUNDNESS QUEUE row metaprog_type_named_in_metacall_refused (tier 3, `refuses`). `type_named` of a non-builtin
+// type inside a `metacall` is refused ("type_named: type queries run only in a metaprogram hook"): the metacall
+// loop runs before the metaprog program and its type oracle exist (no g_mp_prog / g_mp_oracle), though since
+// ADR 0059 R1c step 3 the round's resolver is live there and the legacy name queries (`type_decl_kind`, ...)
+// answer at the metacall's module root. A builtin (`i64`) answers, as it needs no oracle.
+// Found by ADR 0059 R1c step 3 (mcscope: a metacall's queries resolve at its own module). Rowed with
+// reason 1, the fact has no carrier: TypeH handles need the oracle over the metacall's program.
+// Logos design (ADR 0059 D2; cf. C++26 P2996 `^^T` in a consteval function), not a Rust parity claim.
+// Expected once fixed (by hand): compiles, `probe` returns 0, exit 0.
+package metaprog_type_named_in_metacall_refused;
+use logos.std.compiler.metaprog;
+
+pub struct LS { pub a: i64 }
+
+fn probe() -> i64 {
+    if type_named("metaprog_type_named_in_metacall_refused.LS", 0u32).kind() != TYPE_KIND_STRUCT { return 1i64; }
+    if type_named("i64", 0u32).kind() != TYPE_KIND_I64 { return 2i64; }
+    return 0i64;
+}
+
+fn main() -> i32 { unsafe {
+    let n: i64 = metacall probe();
+    return n as i32;
+} }

@@ -1,0 +1,9 @@
+// Neighbour of closed squeue row int_literal_float_expectation_admitted: an `{integer}` at a float
+// expectation (a struct field). rustc 1.98.1 --edition 2021: error[E0308] mismatched types.
+package int_literal_float_field_fail;
+struct P { a: f64 }
+fn main() -> i32 {
+    let x = 3;
+    let p = P { a: x };
+    return p.a as i32;
+}

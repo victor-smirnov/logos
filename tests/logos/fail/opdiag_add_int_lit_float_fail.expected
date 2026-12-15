@@ -1,0 +1,1 @@
+operator '+': cannot add `f64` to `{integer}` (E0277)

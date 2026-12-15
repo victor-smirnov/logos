@@ -1,0 +1,49 @@
+// `&b` of an owning `Box<[T]>` / `Box<S<dyn Tr>>` is `&Box<..>`; the deref coercion to `&[T]` / `&S<dyn Tr>` happens
+// at the coercion site (squeues addr_of_box_dst_to_ref_box_param_refused, box_slice_addr_of_typed_as_slice_refused,
+// box_slice_field_deref_coerce_refused, closed): a local and a field, at a `&Box<..>` and at a `&[T]` / `&S<dyn Tr>`
+// parameter, a `let`, a return, a struct field, `&mut` both ways, `&**r`, a closure, Drop elements dropped once.
+// rustc 1.98.1 --edition 2021 twin: the same stdout, exit 0.
+package box_dst_addr_of_admit;
+use logos.std.fmt; use logos.mem.boxed;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+struct S<T: ?Sized> { a: i64, t: T }
+struct E { k: i64 }
+impl Drop for E { fn drop(&mut self) { println!("drop {}", self.k); } }
+struct H { x: i64, f: Box<[i64]>, g: Box<S<dyn Tr>> }
+struct W<'a> { s: &'a [i64] }
+fn rb(p: &Box<[i64]>) -> usize { return p.len(); }
+fn rs(p: &[i64]) -> i64 { return p[0] + p[p.len() - 1]; }
+fn wb(p: &mut Box<[i64]>) { p[0] = 9; }
+fn ws(p: &mut [i64]) { p[1] = 8; }
+fn rbd(x: &Box<S<dyn Tr>>) -> i64 { return x.a + x.t.get(); }
+fn rsd(x: &S<dyn Tr>) -> i64 { return x.a * x.t.get(); }
+fn get_f(h: &H) -> &[i64] { return &h.f; }
+fn get_g(h: &H) -> &Box<S<dyn Tr>> { return &h.g; }
+fn re(p: &Box<[E]>) -> i64 { return p[0].k + p[1].k; }
+fn se(p: &[E]) -> i64 { return p[1].k; }
+fn run() -> i32 {
+    let mut v: Box<[i64]> = Box::new([1, 2, 3]);
+    let r: &Box<[i64]> = &v;
+    let s: &[i64] = r;
+    let t: &[i64] = &**r;
+    println!("{} {} {} {}", rb(&v), rs(&v), s.len(), t[2]);
+    wb(&mut v);
+    ws(&mut v);
+    let w = W { s: &v };
+    println!("{} {} {}", v[0], v[1], w.s[2]);
+    let c = || v.len();
+    println!("{}", c());
+    let mut h = H { x: 3, f: Box::new([11i64, 22, 33]) as Box<[i64]>, g: Box::new(S { a: 20, t: D { k: 7 } }) };
+    ws(&mut h.f);
+    println!("{} {} {} {}", rb(&h.f), rs(&h.f), get_f(&h)[1], h.x);
+    let b: Box<S<dyn Tr>> = Box::new(S { a: 2, t: D { k: 5 } });
+    let rr: &Box<S<dyn Tr>> = &b;
+    let sd: &S<dyn Tr> = rr;
+    println!("{} {} {} {} {}", rbd(&b), rsd(&b), sd.a, rbd(&h.g), rsd(get_g(&h)));
+    let e: Box<[E]> = Box::new([E { k: 1 }, E { k: 2 }]) as Box<[E]>;
+    println!("{} {}", re(&e), se(&e));
+    return 0;
+}
+fn main() -> i32 { return run(); }

@@ -24,6 +24,7 @@ use logos.lang.ops;        // Deref / DerefMut
 pub struct Pin<P> {
     pointer: P,
 }
+impl<P: DispatchFromDyn<U>, U> DispatchFromDyn<Pin<U>> for Pin<P> {}
 
 // Rust-conformant: Pin<P> is Copy only when P is (refs yes, Box NO). The
 // earlier blanket `impl<P> Copy` made Pin<Box<T>> Copy — a "move" of it

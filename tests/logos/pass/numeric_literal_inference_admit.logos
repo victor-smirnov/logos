@@ -1,0 +1,101 @@
+// An unsuffixed literal is an inference variable, `{integer}` or `{float}`, that every later use may
+// solve and that falls back to i32 / f64 only at the end of the function, as rustc infers (squeue
+// generic_struct_update_literal_infer_refused, generic_struct_literal_int_infer_refused,
+// int_var_cast_operand_pins_type_refused, float_literal_variable_refused,
+// int_var_receiver_method_fallback_refused, closed with their variants): a generic struct literal's
+// field, its `..base`, a cast operand (which the cast does not type), a shift's two operands (each its
+// own), a float binding, a trait method on a variable several types of its class answer. Each line
+// reads the type through an impl that answers differently per type, so a wrong type prints a
+// different line; the statement and the expression forms of `if` / `match` are both here.
+// Rust twin (same lines) checked with rustc 1.98.1 --edition 2021.
+package numeric_literal_inference_admit;
+use logos.std.fmt;
+trait W { fn w(&self) -> i32; }
+impl W for i32 { fn w(&self) -> i32 { 1 } }
+impl W for i64 { fn w(&self) -> i32 { 2 } }
+impl W for u8 { fn w(&self) -> i32 { 3 } }
+impl W for usize { fn w(&self) -> i32 { 4 } }
+impl W for f32 { fn w(&self) -> i32 { 5 } }
+impl W for f64 { fn w(&self) -> i32 { 6 } }
+fn tag<T: W>(t: &T) -> i32 { t.w() }
+trait Pt { fn t(&self) -> i32; }
+impl Pt for i64 { fn t(&self) -> i32 { *self as i32 } }
+impl Pt for i32 { fn t(&self) -> i32 { *self + 100 } }
+trait H { fn h(&self) -> i32; }
+impl H for f32 { fn h(&self) -> i32 { *self as i32 } }
+fn gh<T: H>(t: T) -> i32 { t.h() }
+struct N<T> { f: T }
+struct G<T> { a: T, b: T }
+fn takef(n: N<f32>) -> i32 { n.f as i32 }
+fn main() -> i32 {
+    // a generic struct literal's field, solved by a later use / by `..base`
+    let a = N { f: 3 };
+    let x: i64 = 10;
+    let y = x + a.f;
+    let base: G<i64> = G { a: 1, b: 2 };
+    let s = G { a: 20, ..base };
+    let fa = N { f: 2.5 };
+    println!("{} {} {} {}", tag(&a.f), y, tag(&s.a), takef(fa));
+    // a cast operand keeps its own variable; a literal operand takes the cast's type
+    let i = 2;
+    let u = i as usize;
+    let n: i64 = 5;
+    let m = n + i;
+    let j = 300;
+    let b = j as u8;
+    let k = 200 as u8;
+    println!("{} {} {} {} {} {}", tag(&i), u, m, tag(&j), b, tag(&k) * 1000 + k as i32);
+    // a shift's operands are independent; the result is the left one's
+    let sh = 3;
+    let one: i64 = 1;
+    let v = one << sh;
+    let cnt: u8 = sh;
+    let l = 1;
+    let r: u8 = 2;
+    let c = l << r;
+    let d: i64 = c;
+    let mut e: u8 = 1;
+    let e_by: i32 = 2;
+    e <<= e_by;
+    println!("{} {} {} {} {}", tag(&sh) + cnt as i32, v, tag(&l), d, e);
+    // `{float}` variables
+    let f1 = 0.1;
+    let f2: f32 = 0.2;
+    let f3 = f1 + f2;
+    let p = 16777217.0;
+    let p32: f32 = p;
+    let q = 0.1;
+    let q2 = q + 0.2;
+    let hb: Box<dyn H> = Box::new(41.0);
+    let hv = 7.5;
+    let hr: &dyn H = &43.0;
+    let hx = 6.5;
+    println!("{} {} {} {} {} {} {} {} {}", f3, p, p32, q2, gh(42.0), hb.h(), hv.h(), hr.h(), gh(hx));
+    // a trait method on a variable: the choice waits for the variable
+    let t1 = 63;
+    let t2 = 63;
+    let r2 = t2.t();
+    let z2: i64 = t2;
+    let t3 = 86;
+    let c3 = t3.clone();
+    let t4 = 63;
+    let tf = 7.5;
+    let tup = (63, 1);
+    println!("{} {} {} {} {} {}", t1.t(), r2 + 0 * z2 as i32, tag(&c3) * 100 + c3, (&t4).t(), tf.w(), tup.0.t());
+    // statement and expression forms
+    let kk = 0;
+    let me = match kk { 0 => 1, _ => 2 };
+    let me8: u8 = me;
+    let mut ms = 0;
+    match kk { 0 => { ms = 3; } _ => { ms = 4; } }
+    let ms64: i64 = ms;
+    let mf = match kk { 0 => 1.5, _ => 2.5 };
+    let mf32: f32 = mf;
+    let mut fs = 0.0;
+    if kk == 0 { fs = 1.5; } else { fs = 2.5; }
+    let fs32: f32 = fs;
+    let ie = if kk == 0 { N { f: 1 } } else { N { f: 2 } };
+    let ie64: i64 = ie.f;
+    println!("{} {} {} {} {}", tag(&me), tag(&ms), tag(&mf), tag(&fs), tag(&ie.f));
+    return me8 as i32 + ms64 as i32 + mf32 as i32 + fs32 as i32 + ie64 as i32 - 7;
+}

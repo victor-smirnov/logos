@@ -17,7 +17,7 @@
 package logos.mem.writ.wbs;
 
 use logos.lang.writ.container;     // Writ, alloc_tagged, writ_alloc_bytes
-use logos.lang.writ.allocator;     // Allocator
+use logos.lang.writ.allocator;     // WritZone
 use logos.lang.writ.anyval;        // WAny, WA_I56, w_type_code
 use logos.lang.writ.array;         // WArray<WAny>
 use logos.lang.writ.wmap;          // WMap<WString, WAny>
@@ -296,7 +296,7 @@ unsafe fn read_val(h: &Writ, data: *const u8, pos: *mut i64, end: i64, err: *mut
         let nbytes: i64 = size * w;
         if nbytes < 0i64 || *pos + nbytes > end { *err = true; return WAny::ref_to(0i64 as *const u8); }
         let hp: *mut Writ = h as *const Writ as *mut Writ;
-        let ap: *mut Allocator = hp.allocator.get();
+        let ap: *mut WritZone = hp.allocator.get();
         let mut buf: i64 = 0i64;
         if nbytes > 0i64 {
             buf = writ_alloc_bytes(hp, nbytes) as i64;
@@ -321,7 +321,7 @@ unsafe fn read_val(h: &Writ, data: *const u8, pos: *mut i64, end: i64, err: *mut
         if size < 0i64 || size > end - *pos { *err = true; return WAny::ref_to(0i64 as *const u8); }
         let kw: i64 = if tc == 3101u64 || tc == 3102u64 { 4i64 } else { 8i64 };
         let hp: *mut Writ = h as *const Writ as *mut Writ;
-        let ap: *mut Allocator = hp.allocator.get();
+        let ap: *mut WritZone = hp.allocator.get();
         // Writ segments never move (growth appends), so kbuf/vbuf stay valid across
         // the nested read_val allocations below — fill them incrementally.
         let mut kbuf: i64 = 0i64;

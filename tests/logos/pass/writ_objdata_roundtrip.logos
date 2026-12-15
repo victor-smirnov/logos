@@ -12,7 +12,7 @@
 //   • bit preservation for a boxed u64 (the compactify story: u64::MAX must NOT
 //     come back as the inline Pod -1).
 // Mutation is materialise → edit → re-serialize; case 8 exercises that cycle.
-package writ_objdata_roundtrip;
+package writ_objdata_roundtrip; use logos.lang.ops;
 use logos.lang.writ.objdata;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;

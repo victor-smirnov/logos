@@ -1,0 +1,36 @@
+// A shift's count is any integer type (Rust's `Shl<Rhs>` / `ShlAssign<Rhs>` / `Shr*` for every integer pair):
+// compound on a local, a field, an element, a tuple field and a deferred operator's open `Output`; the trait
+// methods with a typed and a literal count (the open projection); generic bounds. Battery of the closed squeue
+// row int_literal_operator_open_output_shift_assign_count_refused. Stdout = the rustc 1.98.1 --edition 2021 twin.
+package shift_count_any_integer_admit;
+use logos.lang.ops;
+use logos.std.fmt;
+struct S;
+impl Add<u8> for S { type Output = i64; fn add(self, x: u8) -> i64 { return x as i64 + 100; } }
+impl Add<u16> for S { type Output = i64; fn add(self, x: u16) -> i64 { return x as i64 + 200; } }
+struct T;
+impl Add<u8> for T { type Output = i64; fn add(self, x: u8) -> i64 { return x as i64; } }
+impl Add<i32> for T { type Output = i64; fn add(self, x: i32) -> i64 { return x as i64 + 5; } }
+struct P { f: u64 }
+fn f<X: Shl<u32, Output = X>>(x: X) -> X { return x << 2u32; }
+fn g<X: ShrAssign<i64>>(x: &mut X) { *x >>= 2i64; }
+fn h<X: ShlAssign<u8> + Copy>(mut x: X) -> X { x <<= 2u8; return x; }
+fn main() -> i32 {
+    let mut a: u8 = 200; let n: u64 = 3; a >>= n;
+    let mut b: u32 = 9; let m: i8 = 2; b.shl_assign(m);
+    let c: i64 = f(7i64);
+    let mut d: u16 = 40; g(&mut d);
+    let e: i32 = h(5i32);
+    let mut p = P { f: 3 }; let k: usize = 4; p.f <<= k;
+    let q: u16 = 12; let j: i64 = 1; let r = q.shr(j);
+    println!("{} {} {} {} {} {} {}", a, b, c, d, e, p.f, r);
+    let x = 3; let mut o = S + x; let z: i128 = 1; o <<= z; let _w: u16 = x;
+    let mut v: [u32; 2] = [3, 0]; let i: i16 = 3; v[0] <<= i;
+    let mut t: (i32, u8) = (20, 0); let s: usize = 2; t.0 >>= s;
+    let y: u8 = 3; let yy: u8 = y.shl(2);
+    let tt = T; let ty: i64 = tt.add(2);
+    let mut l: i64 = 1; let lk = 3; l <<= lk;
+    let mut w: i128 = 1; let wn: usize = 5; w <<= wn;
+    println!("{} {} {} {} {} {} {}", o, v[0], t.0, yy, ty, l, w);
+    return 0;
+}

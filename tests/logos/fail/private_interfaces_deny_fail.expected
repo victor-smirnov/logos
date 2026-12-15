@@ -1,0 +1,1 @@
+private_interfaces_deny_fail.logos:8:1: error [field W::p]: type `P` is more private than the item `W::p`: field `W::p` is reachable at visibility `pub(crate)`, but type `P` is only usable at visibility `pub(self)` (private_interfaces)

@@ -20,11 +20,14 @@
 #  B.  every unit object is >= 64 bytes (an ELF header) — truncation only; a
 #      bodyless unit is ~500 bytes, which C sees.
 #  C.  D3: the defined-global name set of the units, less the locals ThinLTO
-#      promoted (`<name>.llvm.<digits>`), equals the single object's; >= 8 units
+#      promoted (`<name>.llvm.<digits>`) and the linkonce data objects (`V`) S=1 dropped, equals the single object's; >= 8 units
 #      define a global; the single object defines >= 32.
 #  G.  every logos layer archive in STDLIB_BIN_DIR (built at the default) has P
-#      unit members, P = physical cores counted here by lscpu, each defining a
-#      global: the corpus runs against a ThinLTO stdlib. P = 1: one object.
+#      unit members, P = physical cores counted here by lscpu, and at least half
+#      of min(P, its globals) of them define a global: the corpus runs against a
+#      ThinLTO stdlib. Units are buckets of a link-name hash, so a small layer
+#      leaves some empty (lcm-rt,: 27 globals, two of 16 units empty), as in C;
+#      one unit taking all is no partition. P = 1: one object.
 #  C2. no strong (T/D/R/B) name is defined by two units of a layer.
 #  D.  drop glue in the layers' units is W (weak), >= 2 names examined.
 #  H.  tests/logos/shardgate_iso: no call to a tiny function of another unit is
@@ -143,12 +146,17 @@ if [ "${#UOBJ[@]}" = "$UNITS" ] && [ -f "$OBJ1" ]; then
     npro=$(cut -f2 "$WORK/pairsd.txt" | grep -cE "$promoted" || true)
     c1=$(count_lines "$WORK/names1.txt"); cd_=$(count_lines "$WORK/namesd.txt")
     comm -23 "$WORK/names1.txt" "$WORK/namesd.txt" > "$WORK/only1.txt"
-    comm -13 "$WORK/names1.txt" "$WORK/namesd.txt" > "$WORK/onlyd.txt"
+    # A linkonce DATA object (`V`: a vtable; since ADR 0055 R2a the `Box<dyn Sp>` ones here) is discardable — collect_defined lists it
+    # apart from the defined set — and S=1 drops it once every use is devirtualised, while a unit that exported it
+    # before ThinLTO keeps its copy. Only that one direction, and only `V`, is excused; it is counted.
+    awk -F'\t' '$1 == "V" { print $2 }' "$WORK/pairsd.txt" | sort -u > "$WORK/discardd.txt"
+    comm -13 "$WORK/names1.txt" "$WORK/namesd.txt" | comm -23 - "$WORK/discardd.txt" > "$WORK/onlyd.txt"
+    ndis=$(comm -13 "$WORK/names1.txt" "$WORK/discardd.txt" | grep -c '' || true)
     o1=$(count_lines "$WORK/only1.txt"); od=$(count_lines "$WORK/onlyd.txt")
     [ "${c1:-0}" -ge 32 ] || bad "the S=1 object defines only ${c1:-0} globals — the comparison is vacuous"
     [ "${o1:-0}" = "0" ] || { bad "$o1 name(s) defined at S=1 are defined by no unit:"; head -5 "$WORK/only1.txt"; }
     [ "${od:-0}" = "0" ] || { bad "$od name(s) defined by a unit are not defined at S=1 (beyond promoted locals):"; head -5 "$WORK/onlyd.txt"; }
-    note "defined globals: S=1 -> $c1, units -> $cd_ (+$npro promoted locals), only-S1 $o1, only-units $od"
+    note "defined globals: S=1 -> $c1, units -> $cd_ (+$npro promoted locals), only-S1 $o1, only-units $od (+$ndis discardable linkonce data)"
 
 fi
 
@@ -165,11 +173,15 @@ for a in "$LIBDIR"/liblogos-*.a; do
     XL="$WORK/x_$la"; mkdir -p "$XL" && ( cd "$XL" && ar x "$a" ) || { bad "ar x failed on $la"; continue; }
     : > "$XL.pairs"
     uo=("$XL"/*.s[0-9]*.o); [ "$P" -gt 1 ] || uo=("$XL"/*.o)   # P = 1: the one object
+    lne=0
     for f in "${uo[@]}"; do
         nm_pairs "$f" | sort -u > "$f.pairs"
-        [ -s "$f.pairs" ] || bad "$la: unit $(basename "$f") defines NO globals"
+        [ -s "$f.pairs" ] && lne=$((lne + 1))
         cat "$f.pairs" >> "$XL.pairs"
     done
+    lg=$(cut -f2 "$XL.pairs" | sort -u | grep -c '' || true)
+    lneed=$(( (${lg:-0} < ${#uo[@]} ? ${lg:-0} : ${#uo[@]}) / 2 )); [ "$lneed" -ge 1 ] || lneed=1
+    [ "$lne" -ge "$lneed" ] || bad "$la: only $lne of ${#uo[@]} units define a global (${lg:-0} globals; need $lneed)"
     cut -f2 "$XL.pairs" | sort | uniq -d > "$XL.dups"
     ns=0
     [ -s "$XL.dups" ] && ns=$(awk -F'\t' 'NR==FNR{d[$0]=1; next} ($2 in d) && $1 ~ /^[TDRB]$/' \

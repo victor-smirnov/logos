@@ -1,0 +1,62 @@
+// tuple_trait_impls_by_arity — every trait Rust implements for tuples, at the
+// arities stdlib lacked: the 1-tuple's Clone, Copy, Hash (and RowKey, Logos's
+// row codec), and Default at arities 1..12. Values are distinct per check, so
+// a component taken from the wrong position or a default of the wrong type
+// shows. Expected by hand:
+//   clone of (7,) is (7,); a copied (3,) leaves the source usable (checks 1, 2)
+//   hash of (7,) equals hash of 7 fed alone, unlike (8,) (checks 3, 4: no length prefix, as Rust)
+//   HashMap<(i64,), i64>: {(1,):10, (2,):20} answers 20 for (2,), 2 entries (checks 5, 6)
+//   RowKey: (-5,) round-trips; (-5,) encodes below (4,) (checks 7, 8)
+//   Default: (0,), (0, false), (0u8, 0i32, 0i64), and 12 zeros of mixed width (checks 9..12)
+package test;
+use logos.lang.hash;
+use logos.lang.clone;
+use logos.lang.default;
+use logos.mem.collections.hashmap;
+use logos.mem.collections.rowkey;
+use logos.mem.collections.vec;
+use logos.mem.string;
+use logos.std.io;
+
+fn h<T: Hash>(t: &T) -> u64 { let mut s: FxHasher = fx_hasher_new(); t.hash(&mut s); return s.finish(); }
+fn dflt<T: Default>() -> T { return T::default(); }
+fn bytes_lt(a: &Vec<u8>, b: &Vec<u8>) -> bool {
+    let mut i: usize = 0;
+    while i < a.len() && i < b.len() { if a[i] != b[i] { return a[i] < b[i]; } i = i + 1; }
+    return a.len() < b.len();
+}
+
+fn fail(n: i64) -> i32 {
+    let mut msg: String = String::from("FAIL tuple_trait_impls_by_arity: check ");
+    msg.push_i64(n);
+    eprintln_string(&msg);
+    return 1i32;
+}
+
+fn main() -> i32 {
+    let a: (i64,) = (7i64,);
+    let b: (i64,) = a.clone();
+    if b.0 != 7i64 { return fail(1i64); }
+    let c: (i64,) = (3i64,);
+    let d: (i64,) = c;
+    if c.0 + d.0 != 6i64 { return fail(2i64); }
+    if h(&(7i64,)) != h(&7i64) { return fail(3i64); }
+    if h(&(7i64,)) == h(&(8i64,)) { return fail(4i64); }
+    let mut m: HashMap<(i64,), i64> = HashMap::new();
+    let _ = m.insert((1i64,), 10i64);
+    let _ = m.insert((2i64,), 20i64);
+    match m.get(&(2i64,)) { Option::Some(v) => { if *v != 20i64 { return fail(5i64); } } Option::None => { return fail(5i64); } }
+    if m.len() != 2 { return fail(6i64); }
+    let r: (i64,) = row_of::<(i64,)>(row_bytes::<(i64,)>(&(-5i64,)).as_slice());
+    if r.0 != -5i64 { return fail(7i64); }
+    if !bytes_lt(&row_bytes::<(i64,)>(&(-5i64,)), &row_bytes::<(i64,)>(&(4i64,))) { return fail(8i64); }
+    let d1: (i64,) = dflt::<(i64,)>();
+    if d1.0 != 0i64 { return fail(9i64); }
+    let d2: (i64, bool) = dflt::<(i64, bool)>();
+    if d2.0 != 0i64 || d2.1 { return fail(10i64); }
+    let d3: (u8, i32, i64) = dflt::<(u8, i32, i64)>();
+    if d3.0 != 0u8 || d3.1 != 0i32 || d3.2 != 0i64 { return fail(11i64); }
+    let d12: (u8, u16, u32, u64, i8, i16, i32, i64, usize, isize, bool, i64) = dflt::<(u8, u16, u32, u64, i8, i16, i32, i64, usize, isize, bool, i64)>();
+    if d12.0 != 0u8 || d12.3 != 0u64 || d12.7 != 0i64 || d12.10 || d12.11 != 0i64 { return fail(12i64); }
+    return 0i32;
+}

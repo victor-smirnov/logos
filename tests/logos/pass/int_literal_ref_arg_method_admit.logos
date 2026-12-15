@@ -1,0 +1,39 @@
+// A trait method whose parameter is `&X` / `&mut X` given `&` of an `{integer}` / `{float}` selects the impl
+// as rustc (squeue int_literal_ref_arg_trait_method_refused, closed): one impl fixes the variable, two wait for a
+// later use or fall back (u8 + i32 takes i32); a `&S` receiver, `&(1 + 2)`, `&mut x`, a float. Base: E0599.
+// Rust twin (same lines) checked with rustc 1.98.1 --edition 2021.
+package int_literal_ref_arg_method_admit;
+use logos.lang.ops;
+use logos.std.fmt;
+use logos.lang.cmp;
+trait Tk<X> { fn g(&self, o: &X) -> i32; }
+struct S;
+impl Tk<u8> for S { fn g(&self, o: &u8) -> i32 { *o as i32 + 100 } }
+trait Tw<X> { fn g(&self, o: &X) -> i32; }
+struct P;
+impl Tw<u8> for P { fn g(&self, o: &u8) -> i32 { *o as i32 + 100 } }
+impl Tw<u16> for P { fn g(&self, o: &u16) -> i32 { *o as i32 + 200 } }
+struct Q;
+impl Tw<u8> for Q { fn g(&self, o: &u8) -> i32 { *o as i32 + 100 } }
+impl Tw<i32> for Q { fn g(&self, o: &i32) -> i32 { *o + 200 } }
+trait Tm<X> { fn h(&self, o: &mut X) -> i32; }
+impl Tm<u8> for S { fn h(&self, o: &mut u8) -> i32 { *o += 1; *o as i32 + 100 } }
+trait Tf<X> { fn f(&self, o: &X) -> i32; }
+impl Tf<f32> for S { fn f(&self, o: &f32) -> i32 { (*o * 2.0) as i32 } }
+fn m() -> i32 {
+    let a = S.g(&3);
+    let x = 4;
+    let b = S.g(&x);
+    let y = 5;
+    let c = P.g(&y);
+    let _z: u16 = y;
+    let d = Q.g(&6);
+    let mut m = 7;
+    let e = S.h(&mut m);
+    let s = &S;
+    let f = s.g(&(1 + 2));
+    let g = S.f(&1.5);
+    println!("{} {} {} {} {} {} {} {}", a, b, c, d, e, f, g, x + 1);
+    return 0;
+}
+fn main() -> i32 { return m(); }

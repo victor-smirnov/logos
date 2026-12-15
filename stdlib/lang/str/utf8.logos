@@ -15,6 +15,7 @@ use logos.lang.iter;
 use logos.lang.ops;
 use logos.lang.option;
 use logos.lang.result;
+use logos.lang.clone;
 
 // ── Encoding / decoding ───────────────────────────────────────────────────
 
@@ -207,6 +208,15 @@ pub fn str_chars(s: &str) -> Chars {
     return Chars { ptr: s.as_ptr(), pos: 0, len: s.len() };
 }
 
+// Rust's `str::Chars`, `CharIndices`, `Bytes`, `Lines` and `Utf8Chunks` borrow a `str`: Send, Sync and Clone.
+unsafe impl Send for Chars {}
+unsafe impl Sync for Chars {}
+impl Clone for Chars { fn clone(&self) -> Chars { return Chars { ptr: self.ptr, pos: self.pos, len: self.len }; } }
+impl Chars {
+    /// The rest of the string (Rust's `Chars::as_str`).
+    pub fn as_str(&self) -> &str { unsafe { return str_from_raw(self.ptr.add(self.pos), self.len - self.pos); } }
+}
+
 impl Iterator for Chars {
     type Item = char;
     fn next(self: &mut Chars) -> Option<char> {
@@ -244,6 +254,16 @@ pub struct CharIndices {
 /// Returns an iterator over the codepoints of `s` and their byte offsets.
 pub fn str_char_indices(s: &str) -> CharIndices {
     return CharIndices { ptr: s.as_ptr(), pos: 0, len: s.len() };
+}
+
+unsafe impl Send for CharIndices {}
+unsafe impl Sync for CharIndices {}
+impl Clone for CharIndices { fn clone(&self) -> CharIndices { return CharIndices { ptr: self.ptr, pos: self.pos, len: self.len }; } }
+impl CharIndices {
+    /// The byte offset of the next char (Rust's `CharIndices::offset`).
+    pub fn offset(&self) -> usize { return self.pos; }
+    /// The rest of the string (Rust's `CharIndices::as_str`).
+    pub fn as_str(&self) -> &str { unsafe { return str_from_raw(self.ptr.add(self.pos), self.len - self.pos); } }
 }
 
 impl Iterator for CharIndices {
@@ -288,6 +308,10 @@ pub fn str_bytes(s: &str) -> Bytes {
     return Bytes { ptr: s.as_ptr(), pos: 0, len: s.len() };
 }
 
+unsafe impl Send for Bytes {}
+unsafe impl Sync for Bytes {}
+impl Clone for Bytes { fn clone(&self) -> Bytes { return Bytes { ptr: self.ptr, pos: self.pos, len: self.len }; } }
+
 impl Iterator for Bytes {
     type Item = u8;
     fn next(self: &mut Bytes) -> Option<u8> {
@@ -321,6 +345,12 @@ pub struct Lines<'a> {
     len: usize,
     /// Mentions the parameters no other field reaches (E0392; their variance).
     _t: PhantomData<&'a u8>,
+}
+
+unsafe impl<'a> Send for Lines<'a> {}
+unsafe impl<'a> Sync for Lines<'a> {}
+impl<'a> Clone for Lines<'a> {
+    fn clone(&self) -> Lines<'a> { return Lines { ptr: self.ptr, pos: self.pos, len: self.len, _t: PhantomData {} }; }
 }
 
 /// Returns an iterator over the lines of `s`, without terminators.
@@ -481,6 +511,12 @@ pub struct Utf8Chunks<'a> {
     len: usize,
     /// Mentions the parameters no other field reaches (E0392; their variance).
     _t: PhantomData<&'a u8>,
+}
+
+unsafe impl<'a> Send for Utf8Chunks<'a> {}
+unsafe impl<'a> Sync for Utf8Chunks<'a> {}
+impl<'a> Clone for Utf8Chunks<'a> {
+    fn clone(&self) -> Utf8Chunks<'a> { return Utf8Chunks { ptr: self.ptr, pos: self.pos, len: self.len, _t: PhantomData {} }; }
 }
 
 /// Returns a `Utf8Chunks` iterator over the bytes of `s`.
@@ -674,6 +710,10 @@ pub struct Matches<'a, P> {
     pos: usize,
 }
 
+impl<'a, P: Clone> Clone for Matches<'a, P> {
+    fn clone(&self) -> Matches<'a, P> { return Matches { haystack: self.haystack, pat: self.pat.clone(), pos: self.pos }; }
+}
+
 /// Returns an iterator over the non-overlapping matches of `p` in `s`.
 pub fn str_matches<'a, P: Pattern>(s: &'a str, p: P) -> Matches<'a, P> {
     return Matches::<P> { haystack: s, pat: p, pos: 0 };
@@ -702,6 +742,10 @@ pub struct MatchIndices<'a, P> {
     haystack: &'a str,
     pat: P,
     pos: usize,
+}
+
+impl<'a, P: Clone> Clone for MatchIndices<'a, P> {
+    fn clone(&self) -> MatchIndices<'a, P> { return MatchIndices { haystack: self.haystack, pat: self.pat.clone(), pos: self.pos }; }
 }
 
 /// Returns an iterator over the matches of `p` in `s` and their byte offsets.

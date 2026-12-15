@@ -9,6 +9,7 @@ use logos.mem.pkd;
 use memoria.ctr;
 use memoria.store;
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.lang.result;
 use logos.mem.string;
 use logos.std.io;
@@ -19,7 +20,7 @@ fn run_all() -> i32 {
     if store_stage() < 0i64 { return 92i32; }
 
     unsafe {
-        let mem: *mut u8 = alloc(4096);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(4096, 8));
         let a: *mut PkdAlloc = pkd_format(mem, 4096u32, 4u32);
         if (*a).block_size() != 4096u32 { return 1i32; }
         if (*a).elements() < 4u32 { return 2i32; }
@@ -91,7 +92,7 @@ fn run_all() -> i32 {
 
         // ── relocatability: byte-copy the block; ALL views (incl. nested
         // back-refs) work at the new address ──
-        let copy: *mut u8 = alloc(4096);
+        let copy: *mut u8 = alloc(Layout::from_size_align_unchecked(4096, 8));
         let mut i: usize = 0;
         while i < 4096 {
             *copy.byte_add(i) = *mem.byte_add(i);
@@ -102,8 +103,8 @@ fn run_all() -> i32 {
         let cinner: *mut PkdAlloc = (*ca2).get::<PkdAlloc>(1u32);
         if ((*cinner).allocator() as i64) != (ca2 as i64) { return 31i32; }
         if *((*cinner).get::<u8>(0u32)) != 0xCDu8 { return 32i32; }
-        dealloc(copy);
-        dealloc(mem);
+        dealloc(copy, Layout::from_size_align_unchecked(4096, 8));
+        dealloc(mem, Layout::from_size_align_unchecked(4096, 8));
     }
     return 0i32;
 }

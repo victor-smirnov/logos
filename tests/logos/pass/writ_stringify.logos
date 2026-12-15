@@ -1,7 +1,7 @@
 // writ stringify over every value kind (successor of the legacy
 // StringifyCtx test): scalars, strings with escapes, arrays, maps, nesting,
 // boxed wide ints, typed arrays/maps.
-package writ_stringify;
+package writ_stringify; use logos.lang.ops;
 use logos.lang.writ.wstatic;
 use logos.lang.writ.anyval;
 use logos.lang.writ.container;

@@ -4,7 +4,7 @@
 // replacement stays invisible to its parent; an object over the frame limit is
 // refused at INSERT (the container unchanged) while the largest one under it
 // lands and reads back intact.
-package test;
+package test; use logos.lang.ops;
 
 use logos.lcm.canon.container_item;
 use logos.lcm.canon.metaclass;

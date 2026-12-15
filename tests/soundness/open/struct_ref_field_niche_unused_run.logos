@@ -1,0 +1,20 @@
+// SOUNDNESS QUEUE row struct_ref_field_niche_unused_run (tier 1, `run 7`). A reference field inside a
+// struct is never taken as the niche of an `Option` around the struct: `Option<{i64, &i64}>`,
+// `Option<{&i64, i64}>` and `Option<{*const i64, &G}>` are 24 bytes each in Logos, 16 in rustc (the
+// null value of the `&` field is the `None`). `size_of` answers differently, and every such Option
+// costs a word. `Option<Box<T, &Bump>>` keeps its niche only because Box's `ptr` is `#[non_null]`.
+// rustc 1.98.1 --edition 2021 (`std::process::exit`): compiles, exit 0; Logos exits 7 (one bit per shape).
+// Found by ADR 0056's survey; re-measured and rowed by ADR 0056 G0.
+package struct_ref_field_niche_unused_run;
+use logos.lang.mem; use logos.lang.option;
+struct Pa<'a> { a: i64, r: &'a i64 }
+struct Pb<'a> { r: &'a i64, a: i64 }
+struct G;
+struct Pc<'a> { p: *const i64, g: &'a G }
+fn main() -> i32 {
+    let mut bad: i32 = 0;
+    if size_of::<Option<Pa<'static>>>() != 16 { bad = bad + 1; }
+    if size_of::<Option<Pb<'static>>>() != 16 { bad = bad + 2; }
+    if size_of::<Option<Pc<'static>>>() != 16 { bad = bad + 4; }
+    return bad;
+}

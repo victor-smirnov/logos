@@ -1,1 +1,1 @@
-range pattern bound `lo` is not an integer constant
+range pattern bound `lo` is not an integer or float constant

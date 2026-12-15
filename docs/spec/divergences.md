@@ -138,9 +138,9 @@ Registered: `docs/DIVERGENCES.md` §A row **A3** (replaced). 16 rule(s).
 - **Rule**: Within a single `#(...)*` group, all fixed-size `[Ident; N]` cursors must share the same length N; a sibling cursor with a different N is rejected ("cursor length mismatches sibling cursor in same #(...)*"). A `Vec`-backed (dynamic) cursor makes the group dynamic and waives the fixed-length agreement check.
 - **Source**: `src/compiler/sema_expr.cpp#L16539-L16548`
 
-### `metaprog.quote-expr.repeat-cursor-type` — Repetition cursor must be [Ident;N], Vec&lt;Ident&gt;, or Vec&lt;ExprBlob&gt;
+### `metaprog.quote-expr.repeat-cursor-type` — Repetition cursor must be [Ident;N], Vec&lt;Ident&gt;, Vec&lt;ExprBlob&gt; or Vec&lt;TypeH&gt;
 - **Divergence**: A3/A6
-- **Rule**: A `#name` antiquot inside a `#(...)*` repetition group (a cursor) must bind a value of type `[Ident; N]` (fixed count N), `Vec<Ident>`, or `Vec<ExprBlob>` (dynamic count); any other type is rejected ("expected [Ident; N], Vec&lt;Ident&gt;, or Vec&lt;ExprBlob&gt;").
+- **Rule**: A `#name` antiquot inside a `#(...)*` repetition group (a cursor) must bind a value of type `[Ident; N]` (fixed count N), `Vec<Ident>`, `Vec<ExprBlob>` or `Vec<TypeH>` (dynamic count; a `Vec<TypeH>` only in a type position, Logos design, ADR 0059 R2b); any other type is rejected ("expected [Ident; N], Vec&lt;Ident&gt;, Vec&lt;ExprBlob&gt; or Vec&lt;TypeH&gt;").
 - **Source**: `src/compiler/sema_expr.cpp#L16523-L16538`, `src/compiler/sema_expr.cpp#L16469-L16492`
 
 ### `metaprog.quote-expr.repeat-needs-cursor` — A repetition group must contain at least one cursor antiquot
@@ -148,9 +148,9 @@ Registered: `docs/DIVERGENCES.md` §A row **A3** (replaced). 16 rule(s).
 - **Rule**: A `#(...)*` repetition group body must contain at least one cursor antiquot `#x` of a cursor type; an empty-cursor body is rejected ("`#(...)*` body has no cursor `#x`").
 - **Source**: `src/compiler/sema_expr.cpp#L16600-L16605`
 
-### `metaprog.quote-expr.scalar-antiquot-type` — Scalar antiquot must be Ident, or Ident/ExprBlob outside ident-only positions
+### `metaprog.quote-expr.scalar-antiquot-type` — Scalar antiquot must be Ident; Ident, ExprBlob or a literal in expression positions; TypeH in type positions
 - **Divergence**: A3/A6
-- **Rule**: A `#name` antiquot outside a repetition group, in a general expression position, must bind a value of type `Ident` or `ExprBlob`; in ident-only positions (field names, struct type name, field-read selector) it must bind an `Ident`. Otherwise it is rejected ("expected Ident" / "expected Ident or ExprBlob").
+- **Rule**: A `#name` antiquot outside a repetition group, in a general expression position, must bind a value of type `Ident` or `ExprBlob`, or a literal value (an integer, `bool`, `&str` or `String`), which splices as the literal token; a `TypeH` antiquot splices only into a type position (Logos design, ADR 0059 R2). In ident-only positions (field names, struct type name, field-read selector) it must bind an `Ident`. Any other type is rejected ("expected Ident" / "expected Ident or ExprBlob"); a literal or `TypeH` in the wrong position is rejected naming the position it splices into.
 - **Source**: `src/compiler/sema_expr.cpp#L16549-L16560`, `src/compiler/sema_expr.cpp#L16618-L16621`, `src/compiler/sema_expr.cpp#L16661-L16685`
 
 ### `metaprog.quote-expr.subst-runtime` — quote_expr! with antiquots substitutes at runtime via logos_quote_expr_subst
@@ -1278,7 +1278,7 @@ Untagged divergence notes whose text marks a Logos-only capability (Writ fabric,
 
 ### `grammar.writ.type-literal` — Writ embedded type literal `<type: T>`
 - **Divergence**: No Rust analogue; type-as-value embedding.
-- **Rule**: A Writ value may embed a Logos Type as a first-class value via `'<' 'type' ':' simple_type '>'`, producing a WRIT_TYPE_LIT node carrying the rendered type T. Any simple_type is accepted, including generic instantiations (e.g. Vec&lt;u8&gt;, Result&lt;T,E&gt;); it renders back as `<type: T>`.
+- **Rule**: A Writ value may embed a Logos Type as a first-class value via `'<' 'type' ':' type_ref '>'`, producing a WRIT_TYPE_LIT node carrying the rendered type T. Any type_ref is accepted, including generic instantiations (e.g. Vec&lt;u8&gt;, Result&lt;T,E&gt;) and tuples (e.g. (i64, u64), a tuple key column); the closing `>` may be the second half of a `>>` that also closes a generic (`<type:Vec<(i64, u64)>>`); it renders back as `<type: T>`.
 - **Source**: `tools/peg_gen_cpp/grammars/logos.peg#L2941-L2948`, `src/compiler/sema_render.cpp#L1526-L1531`
 
 ### `grammar.writ.type-slot-path` — Writ CFG type-slot
@@ -1583,7 +1583,7 @@ Untagged divergence notes whose text marks a Logos-only capability (Writ fabric,
 
 ### `layout.ref.zone-mut-fat-pair` — &mut T to a zone_mut type carries its allocator as a fat reference
 - **Divergence**: Logos addition: zone/allocator-carrying mutable reference, no Rust analogue.
-- **Rule**: A &mut T where T is a `#[zone_mut]` type has a 16-byte {data, zone=*mut Allocator} fat representation, returned by value like a slice fat pair; the allocator rides the &mut so grow-style methods reach it from &mut self.
+- **Rule**: A &mut T where T is a `#[zone_mut]` type has a 16-byte {data, zone=*mut WritZone} fat representation, returned by value like a slice fat pair; the allocator rides the &mut so grow-style methods reach it from &mut self.
 - **Source**: `src/compiler/mlir_gen_impl.hpp#L881-L883`
 
 ### `layout.zone-mut-ref.fat-data-zone` — &mut T of a #[zone_mut] type is a fat {data, zone} pair
@@ -2003,7 +2003,7 @@ Untagged divergence notes whose text marks a Logos-only capability (Writ fabric,
 
 ## Unregistered — needs triage
 
-Untagged behavioral differences from Rust that are neither marked as additions nor tied to any `docs/DIVERGENCES.md` row. Per the register's rule, each must be triaged into a §A blessed row (with a tag) or a §B catch-up TODO — none may remain a silent divergence. Notable clusters: implicit integer widening, structural auto-`Copy`, free-fn signature overloading, `i64` where Rust uses `usize`, lifetimes not structurally tracked. 67 rule(s).
+Untagged behavioral differences from Rust that are neither marked as additions nor tied to any `docs/DIVERGENCES.md` row. Per the register's rule, each must be triaged into a §A blessed row (with a tag) or a §B catch-up TODO — none may remain a silent divergence. Notable clusters: implicit integer widening, structural auto-`Copy`, free-fn signature overloading, `i64` where Rust uses `usize`, lifetimes not structurally tracked. 64 rule(s).
 
 ### `borrow.closure.capture-by-ref-loan` — Non-move closure captures register field-path (RFC-2229) borrows
 - **Divergence**: RFC-2229 disjoint closure capture: field-path precision, but a whole-var SHARED capture is a liveness check only (not a recorded shared borrow) to avoid blocking sibling mutation
@@ -2072,11 +2072,6 @@ Untagged behavioral differences from Rust that are neither marked as additions n
 - **Divergence**: Rust additionally permits `.*` and `.N$` precision forms; Logos here requires a literal number after `.`.
 - **Rule**: A `.` in the format spec must be followed by an unsigned-integer precision; a `.` not followed by a digit is a compile error.
 - **Source**: `src/compiler/sema_fmt.cpp#L224-L235`
-
-### `expr.index.range-slice` — Range indexing produces a sub-slice
-- **Divergence**: Range-slicing relies on stdlib `slice_get_range`; open/inclusive ends are clamped to length rather than panicking on out-of-range as Rust does.
-- **Rule**: A range index `recv[lo..hi]`, `recv[lo..]`, `recv[..hi]`, `recv[..]`, or inclusive `recv[lo..=hi]` produces a sub-slice `&[T]` via `slice_get_range(recv, lo, hi)`. The receiver must be a slice, array (decayed to `&[T]` via addr-of + slice-coercion), or reference-to-slice; otherwise an error is reported. Missing `lo` defaults to 0; missing `hi` defaults to INT64_MAX (clamped to len); an inclusive upper bound is lowered as `hi+1`. Bounds are widened to i64. `slice_get_range` must be in scope (`use logos.lang.slice`).
-- **Source**: `src/compiler/sema_expr.cpp#L10328-L10389`
 
 ### `expr.comprehension.iterable-into-iterator` — A comprehension iterates as `for` does
 - **Divergence**: Logos-specific surface syntax; the iteration itself is Rust's `for`.
@@ -2178,11 +2173,6 @@ Untagged behavioral differences from Rust that are neither marked as additions n
 - **Rule**: A struct is `[pub] struct NAME [<type-params>] { fields... }`, or `[pub] struct NAME [<type-params>] ;` when field-less; each field is `[pub] NAME : TYPE [...]`. Inherent methods may be declared in the struct body, which is equivalent to a separate `impl NAME { ... }` block.
 - **Source**: `src/compiler/sema_render.cpp#L1140-L1150`, `src/compiler/sema_render.cpp#L1251-L1308`
 
-### `item.visibility.pub-module` — Visibility marker pub / pub(module)
-- **Divergence**: Logos uses `pub(module)` for module-linkage; Rust uses `pub(crate)`/path-restricted visibilities.
-- **Rule**: Item visibility is `pub` (fully exported) or `pub(IDENT)` where IDENT is a contextual keyword validated == "module" in sema, meaning module-linkage: visible to other packages of the SAME module but not exported to consumers.
-- **Source**: `tools/peg_gen_cpp/grammars/logos.peg#L1273-L1284`
-
 ### `layout.dstref.fat-only-with-slice-tail` — Custom-DST reference is a 16-byte fat slot unless #[self_describing]
 - **Divergence**: Logos `#[self_describing]` custom DST: its reference is thin.
 - **Rule**: A custom-DST reference (`&Foo`, `&mut Foo`, `*const Foo`, `*mut Foo`, `Box<Foo>`, the `inner` of `Rc<Foo>`/`Arc<Foo>`/`Weak<Foo>`) is a 16-byte `{data, meta}` fat pointer, stored and copied as its pair wherever it is stored: `meta` is the tail length for a `[T]` tail and the vtable for a `dyn` tail, also through a nested struct (`Rc<S<dyn Tr>>`). `size_of::<Rc<dyn Tr>>()` is 16, as rustc. Only a `#[self_describing]` DST is physically thin (8-byte pointer; tail length recovered in-band).
@@ -2238,29 +2228,14 @@ Untagged behavioral differences from Rust that are neither marked as additions n
 - **Rule**: In a USE_VARIANTS group `use pkg.X.{...};`, the bracketed target `X` is classified by its first character: lowercase-leading `X` is treated as a grouped sub-package import (each member becomes `pkg.X.<member>`); uppercase-leading `X` is treated as an enum-variant import, importing the enclosing package `pkg` as a wildcard so the type is in scope. This relies on the convention that enum/type names are capitalized.
 - **Source**: `src/compiler/module_loader.cpp#L167-L204`
 
-### `module.visibility.pub-marker-only-module` — Restricted-visibility markers: pub(module) and Rust's forms
-- **Divergence**: Logos has no module tree (A9): Rust's `pub(super)` / `pub(self)` / `pub(in path)` widen to the module; `pub(crate)` is the module's linkage.
-- **Rule**: `pub(W)` is accepted for W = `module`, `crate`, `super`, `self` or `in path`, all module-linkage; any other word is rejected ("unsupported visibility `pub(W)` — …").
-- **Source**: `SemaChecker::read_module_vis`
-
 ### `pat.bytes.scrutinee-must-be-u8-array` — Byte-string pattern requires `[u8; N]` scrutinee
 - **Divergence**: Rust permits byte-string patterns against `&[u8]`/`&[u8; N]`; Logos requires fixed `[u8; N]` and rejects dynamic slices.
 - **Rule**: A byte-string pattern requires the scrutinee (after peeling a single `&`/`&mut` reference) to be a fixed-size array `[u8; N]`; otherwise it is an error. Dynamic `&[u8]` slice scrutinees are not supported.
 - **Source**: `src/compiler/sema_stmt.cpp#L4025-L4050`
 
-### `pat.float.literal-rejected` — Float-literal patterns are rejected
-- **Divergence**: Rust deprecated-but-still-accepts float patterns; Logos hard-rejects them.
-- **Rule**: A float-literal pattern is parsed but rejected as unsupported (IEEE-equality pattern semantics undecided).
-- **Source**: `src/compiler/sema_stmt.cpp#L4286-L4294`
-
-### `pat.lit.float-rejected` — Float-literal pattern rejected
-- **Divergence**: Rust deprecated float patterns; Logos rejects them outright.
-- **Rule**: A float-literal pattern parses but is rejected by sema with a diagnostic: float equality matching in patterns is deliberately not supported (IEEE equality semantics undefined).
-- **Source**: `tools/peg_gen_cpp/grammars/logos.peg#L2195-L2199`, `tools/peg_gen_cpp/grammars/logos.peg#L2255-L2259`
-
 ### `pat.range.scrutinee-integer` — Range pattern requires integer scrutinee
 - **Divergence**: Logos char ranges are handled separately (PAT_CHAR_RANGE); PAT_RANGE is integer-only.
-- **Rule**: A range pattern requires an integer scrutinee type; a non-integer, non-error scrutinee is an error. A `never` scrutinee is exempted from this check.
+- **Rule**: An integer range pattern requires an integer scrutinee type (a float range: `pat.float.literal-and-range`); a non-integer, non-error scrutinee is an error. A `never` scrutinee is exempted from this check.
 - **Source**: `src/compiler/sema_stmt.cpp#L4685-L4689`
 
 ### `region.impl.trait-arg-lifetime-erased` — Lifetime arguments at trait-argument position are not tracked for trait dispatch
@@ -2283,9 +2258,9 @@ Untagged behavioral differences from Rust that are neither marked as additions n
 - **Rule**: `for<'a, 'b, ...> Trait<...>` (HRTB) is accepted as a bound prefix on every trait_bound alternative, but Logos does not track lifetimes structurally: the binder is parsed into a disposable head and dropped, so `for<'a> Fn(&'a T)` is semantically identical to `Fn(&T)`.
 - **Source**: `tools/peg_gen_cpp/grammars/logos.peg#L3137-L3150`, `tools/peg_gen_cpp/grammars/logos.peg#L3157-L3168`
 
-### `trait.impl.foreign-private-trait-error` — impl of a foreign private trait is an error
+### `trait.impl.foreign-private-trait-error` — a trait named where it is not accessible is an error
 - **Divergence**: Note: §4 module/package visibility model; trait must be pub-accessible to be implemented across package boundaries.
-- **Rule**: In `impl Trait for T`, if `Trait` resolves to a trait that is not accessible from the impl site (not pub, or module-only and outside its module), the impl is rejected (privacy error). The check fires at the impl site that introduces the foreign trait name.
+- **Rule**: A trait is checked with `is_accessible_from` wherever it is named (ADR 0054 D3): an impl header, a bound, `dyn Trait`, `impl Trait` and the trait of a qualified call `<T as Tr>::m` naming an inaccessible trait report "'Tr' is private to package 'p'"; a method call finds no method of an inaccessible trait (rustc E0599).
 - **Source**: `src/compiler/sema_collect.cpp#L2685-L2699`
 
 ### `trait.impl.target-ref` — impl for reference types

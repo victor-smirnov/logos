@@ -1,0 +1,17 @@
+// ADR 0059 R3a: `container_decl()` is the declaration of the container item running the metaprogram. A hook on a
+// struct has none, and asking is a compile error at the hook, never an empty document (ADR 0059 D4). Logos design
+// (ADR 0059 D3).
+package container_decl_outside_item_fail;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.container;
+
+#[metaprog_handler("mpb")]
+fn mpb_hook(target_offset: u32) -> () {
+    let d: Writ = container_decl();
+    return;
+}
+
+#[mpb]
+pub struct Anchor { pub a: i64 }
+
+fn main() -> i32 { return 0i32; }

@@ -905,7 +905,7 @@ tests/imported/fail/nll/two-mut-borrows			none	none	no
 tests/imported/fail/nll/two-mut-borrows-outside-loop	tests/ui/borrowck/mut-borrow-outside-loop.rs	4b0c9d76ae7d387229caea55cfa73c280b08b8a7	header-path	high	no
 tests/imported/fail/nll/two-mut-borrows-sequential-use			native	not-a-port	no
 tests/imported/fail/nll/two-shared-and-mut			native	not-a-port	no
-tests/imported/fail/nll/ty-param-closure-approximate-lower-bound	tests/ui/nll/ty-outlives/ty-param-closure-approximate-lower-bound.rs	4b0c9d76ae7d387229caea55cfa73c280b08b8a7	header-path	high	no
+tests/imported/pass/nll/ty-param-closure-approximate-lower-bound	tests/ui/nll/ty-outlives/ty-param-closure-approximate-lower-bound.rs	4b0c9d76ae7d387229caea55cfa73c280b08b8a7	header-path	high	no
 tests/imported/fail/nll/ty-param-fn	tests/ui/nll/ty-outlives/ty-param-fn.rs	4b0c9d76ae7d387229caea55cfa73c280b08b8a7	header-path	high	no
 tests/imported/fail/nll/ty-param-fn-body	tests/ui/nll/ty-outlives/ty-param-fn-body.rs	4b0c9d76ae7d387229caea55cfa73c280b08b8a7	header-path	high	no
 tests/imported/fail/nll/type-ascription-static-lifetime	tests/ui/nll/user-annotations/type_ascription_static_lifetime.rs	4b0c9d76ae7d387229caea55cfa73c280b08b8a7	header-path	high	no
@@ -971,7 +971,7 @@ tests/imported/fail/regions/regions-close-over-type-parameter-1	tests/ui/regions
 tests/imported/fail/regions/regions-close-over-type-parameter-multiple	tests/ui/regions/regions-close-over-type-parameter-multiple.rs	4b0c9d76ae7d387229caea55cfa73c280b08b8a7	header-path	high	no
 tests/imported/fail/regions/regions-close-param-into-object--b-object-dangles	tests/ui/regions/regions-close-param-into-object.rs	4b0c9d76ae7d387229caea55cfa73c280b08b8a7	header-path	high	no
 tests/imported/fail/regions/regions-close-param-into-object--close-param-into-object	tests/ui/regions/regions-close-param-into-object.rs	4b0c9d76ae7d387229caea55cfa73c280b08b8a7	header-path	high	no
-tests/imported/fail/regions/regions-creating-enums	tests/ui/regions/regions-creating-enums.rs	4b0c9d76ae7d387229caea55cfa73c280b08b8a7	header-path	high	no
+tests/imported/pass/regions/regions-creating-enums	tests/ui/regions/regions-creating-enums.rs	4b0c9d76ae7d387229caea55cfa73c280b08b8a7	header-path	high	no
 tests/imported/fail/regions/regions-creating-enums4	tests/ui/regions/regions-creating-enums4.rs	4b0c9d76ae7d387229caea55cfa73c280b08b8a7	header-path	high	no
 tests/imported/fail/regions/regions-double-where-mismatch			native	not-a-port	no
 tests/imported/fail/regions/regions-early-bound-error	tests/ui/regions/regions-early-bound-error.rs	4b0c9d76ae7d387229caea55cfa73c280b08b8a7	header-path	high	no

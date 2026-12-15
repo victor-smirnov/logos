@@ -3,9 +3,10 @@
 // `s[a..=b]`. Logos previously rejected (`index must be integer, got RangeI64`)
 // and open-ended forms didn't parse. Now: range_expr accepts the full family
 // (closed + half-open), and lower_index_read desugars a RANGE_EXPR index to
-// `slice_get_range(recv_as_slice, lo, hi)` — the stdlib helper clamps bounds, so
-// open ends pass 0 / i64::MAX and resolve against the length. Arrays decay to a
-// slice; `&[T]` slices are sliced directly.
+// a range getter (`slice_get_range`, `_from`, `_incl`) that panics as Rust's
+// `SliceIndex` when a bound is past the length or the start is after the end
+// (the past-end case: tests/logos/pass/range_index_closed_past_end_panics).
+// Arrays decay to a slice; `&[T]` slices are sliced directly.
 package av_range_slicing;
 
 use logos.lang.slice;
@@ -32,9 +33,10 @@ fn main() -> i32 {
     if mid[0] != 20i64 { return 7i32; }
     if mid[2] != 40i64 { return 8i32; }
 
-    // empty / clamped
+    // empty / up to the length
     if sum(a[3..3]) != 0i64 { return 9i32; }     // empty
-    if sum(a[2..100]) != 120i64 { return 10i32; } // hi clamped to len
+    if sum(a[2..5]) != 120i64 { return 10i32; }  // hi == len
+    if sum(a[5..]) != 0i64 { return 11i32; }     // lo == len: empty
 
     return 0i32;
 }

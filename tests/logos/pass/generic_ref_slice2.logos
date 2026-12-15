@@ -2,7 +2,7 @@
 // `id::<T>` lives inside `get_id_ref<T>()` — the TypeVar T is substituted
 // to i32/u64 at each instantiation; mono_clone subst_expr rewrites the
 // EGenericRef into a VarRef of the mangled symbol.
-package generic_ref_slice2;
+package generic_ref_slice2; use logos.lang.ops;
 
 fn id<T>(x: T) -> T { return x; }
 

@@ -1,0 +1,12 @@
+// No closure: a method's `where T: 'x` through an AUTOREF receiver (`q.get()`, `q: D<T>` by value).
+// rustc 1.98.1 --edition 2021: error[E0311] the parameter type `T` may not live long enough.
+// The borrow checker's type test at a call, propagated from the closure body to its parent (ClosureTyReqs).
+package tparam_outlives_method_autoref_fail;
+use logos.std.fmt;
+static mut G: i64 = 7;
+fn g<'a>() -> &'a i64 { unsafe { &*(&raw const G) } }
+fn mk<'x, U: 'x>(_u: &U) -> &'x i64 { g() }
+struct D<T> { v: T }
+impl<T> D<T> { fn get<'x>(&self) -> &'x i64 where T: 'x { g() } }
+fn go<T>(q: D<T>, out: &mut &i64) { *out = q.get(); }
+fn main() { let p = 5i64; let mut r: &i64 = &p; go(D { v: &p }, &mut r); println!("{}", *r); }

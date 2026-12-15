@@ -1,0 +1,10 @@
+// The admit twin of fail/a47_r8_rule3_return_not_self_fail: with `t: &'b T` and the result `&'b dyn Tr`
+// the coercion's `T: 'b` is implied by `&'b T`, and the returned region is 'b. rustc 1.98.1 prints 7.
+package a47_r8_return_param_same_region_admit;
+use logos.std.fmt;
+use logos.lang.option;
+trait Tr { fn get(&self) -> i64; }
+impl Tr for i64 { fn get(&self) -> i64 { *self } }
+struct H<T> { _p: Option<T> }
+impl<T: Tr> H<T> { fn mm<'b>(&'b self, t: &'b T) -> &'b dyn Tr { t } }
+fn main() { let h: H<i64> = H { _p: None }; let v = 7i64; println!("{}", h.mm(&v).get()); }

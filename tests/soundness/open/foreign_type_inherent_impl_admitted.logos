@@ -1,0 +1,11 @@
+// SOUNDNESS QUEUE row foreign_type_inherent_impl_admitted (tier 2, `admits`). An inherent impl of a type
+// defined outside the package (`impl Box<str>`, `impl String`, `impl i64`) is rustc's E0116 / E0390; logosc
+// has no such check and admits it.
+// rustc 1.98.1 --edition 2021: error[E0116].
+// Found by the battery of squeue boxed_str_method_refused (closed); rowed with reason 1: the
+// fact (the impl target's defining package against the impl's) has no carrier in the method probe; the
+// check is coherence's, at impl collection.
+package foreign_type_inherent_impl_admitted;
+use logos.mem.string;
+impl Box<str> { fn z(&self) -> i32 { return 1; } }
+fn main() -> i32 { let b: Box<str> = String::from("a").into_boxed_str(); return b.z(); }

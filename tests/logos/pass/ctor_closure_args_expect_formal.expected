@@ -1,0 +1,7 @@
+stdout:
+fp 42
+op true 0
+pair 5 0
+closure2 60
+dyn 107
+pair-infer 8 5

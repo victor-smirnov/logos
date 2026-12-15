@@ -1,0 +1,8 @@
+// Closed squeue row static_variant_ctor_init_refused (tier 3): `static O: Option<i64> = Some(5);` was refused
+// "initializer must be a literal expression": B-ca-03's whitelist read a tuple-variant constructor as a call.
+// rustc 1.98.1 --edition 2021: exit 5.
+package static_variant_ctor_init_refused;
+static O: Option<i64> = Some(5);
+fn main() -> i32 {
+    return match O { Some(v) => v as i32, None => 1 };
+}

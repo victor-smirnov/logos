@@ -1,6 +1,6 @@
 // hand battery: round 2026-09-15f-consumeland, program i03 — caught: its sentence moved between base and the landing: base borrow_check "use of moved value 'a' (moved on line 27)", landing sema "use of moved variable 'a'" (a conditionally-moved operator operand is now marked moved at SemaChecker::lower_binop)
 // legality: rustc 1.98.1 --edition 2024 on the twin src/compiler/probes/2026-09-15f-consumeland/rust/i03_cond_op_then_op.rs: REFUSED error[E0382]: use of moved value: `a`
-package bc_0915f_consumeland_hb_i03_refuse;
+package bc_0915f_consumeland_hb_i03_refuse; use logos.lang.ops;
 extern fn printf(fmt: *const u8, ...) -> i32;
 struct D { v: i64, c: *mut i64 }
 impl Drop for D { fn drop(self: &mut D) { unsafe { *self.c = *self.c + self.v; } } }

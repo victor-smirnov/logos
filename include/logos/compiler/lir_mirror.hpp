@@ -198,7 +198,7 @@ const uint8_t* lir_mirror_macro_arg_get(const lir_view::ObjectMapRef& ref,
 
 // Stage E — declaration-layer mirror writers.
 const uint8_t* lir_mirror_emit_type_alias(lir::LProgram& prog, std::string_view name,
-                                          TypeRef type, std::string_view doc);
+                                          TypeRef type, std::string_view doc, std::string_view pkg);
 const uint8_t* lir_mirror_emit_size_of      (lir::LProgram& prog, TypeRef ty, TypeRef elem);
 const uint8_t* lir_mirror_emit_align_of     (lir::LProgram& prog, TypeRef ty, TypeRef elem);
 const uint8_t* lir_mirror_emit_generic_ref  (lir::LProgram& prog, TypeRef ty, std::string_view name, const std::vector<TypeRef>& type_args);
@@ -218,9 +218,9 @@ const uint8_t* lir_mirror_emit_bin_op       (lir::LProgram& prog, TypeRef ty, st
 const uint8_t* lir_mirror_emit_field_read   (lir::LProgram& prog, TypeRef ty, lir_view::ExprRef receiver, std::string_view field);
 const uint8_t* lir_mirror_emit_index_read   (lir::LProgram& prog, TypeRef ty, lir_view::ExprRef receiver, lir_view::ExprRef index);
 const uint8_t* lir_mirror_emit_writ_lit   (lir::LProgram& prog, TypeRef ty, const lir::WritValPtr& root, bool has_captures, const std::vector<lir_view::ExprRef>& capture_exprs, const std::vector<TypeRef>& capture_types, uint32_t capture_param_count, std::string_view static_blob = {});
-const uint8_t* lir_mirror_emit_deref        (lir::LProgram& prog, TypeRef ty, lir_view::ExprRef operand);
+const uint8_t* lir_mirror_emit_deref        (lir::LProgram& prog, TypeRef ty, lir_view::ExprRef operand, std::string_view dst_field = {});
 const uint8_t* lir_mirror_emit_cast         (lir::LProgram& prog, TypeRef ty, lir_view::ExprRef operand, std::string_view writ_build_fn);
-const uint8_t* lir_mirror_emit_slice_lit    (lir::LProgram& prog, TypeRef ty, lir_view::ExprRef base, lir_view::ExprRef len);
+const uint8_t* lir_mirror_emit_slice_lit    (lir::LProgram& prog, TypeRef ty, lir_view::ExprRef base, lir_view::ExprRef len, std::string_view dst_field = {});
 const uint8_t* lir_mirror_emit_slice_index  (lir::LProgram& prog, TypeRef ty, lir_view::ExprRef slice, lir_view::ExprRef index);
 const uint8_t* lir_mirror_emit_slice_len    (lir::LProgram& prog, TypeRef ty, lir_view::ExprRef slice);
 const uint8_t* lir_mirror_emit_slice_ptr    (lir::LProgram& prog, TypeRef ty, lir_view::ExprRef slice);
@@ -298,7 +298,7 @@ const uint8_t* lir_mirror_emit_hv_str     (lir::LProgram& prog, std::string_view
 const uint8_t* lir_mirror_emit_hv_map     (lir::LProgram& prog, const std::vector<lir::WVMapEntry>& entries, std::string_view key_type);
 const uint8_t* lir_mirror_emit_hv_array   (lir::LProgram& prog, const std::vector<lir::WritValPtr>& elements, std::string_view elem_type);
 const uint8_t* lir_mirror_emit_hv_capture (lir::LProgram& prog, uint32_t param_index, uint32_t value_index);
-const uint8_t* lir_mirror_emit_hv_type    (lir::LProgram& prog, uint32_t kind, uint64_t uid, std::string_view name);
+const uint8_t* lir_mirror_emit_hv_type    (lir::LProgram& prog, uint32_t kind, uint64_t uid, std::string_view name, TypeRef type = nullptr);
 
 // Stage B.6 — Pattern direct mirror writers. Allocate a fresh mirror map for a
 // single Pattern variant from primitive args, without reading Pattern::kind.
@@ -313,6 +313,7 @@ const uint8_t* lir_mirror_emit_pat_variant_data (lir::LProgram& prog, std::strin
 const uint8_t* lir_mirror_emit_pat_or           (lir::LProgram& prog, const std::vector<lir::Pattern>& alts);
 const uint8_t* lir_mirror_emit_pat_tuple        (lir::LProgram& prog, const std::vector<std::string>& bindings, const std::vector<TypeRef>& binding_types, const std::vector<lir::Pattern>& subs, const std::vector<uint32_t>& bind_slots = {});
 const uint8_t* lir_mirror_emit_pat_range        (lir::LProgram& prog, __int128 lo, __int128 hi);
+const uint8_t* lir_mirror_emit_pat_float_range  (lir::LProgram& prog, double lo, double hi, bool hi_excl);
 const uint8_t* lir_mirror_emit_pat_struct       (lir::LProgram& prog, std::string_view struct_name, const std::vector<lir::PatFieldBinding>& fields, bool has_rest);
 const uint8_t* lir_mirror_emit_pat_slice        (lir::LProgram& prog, const std::vector<lir::Pattern>& prefix, const std::vector<lir::Pattern>& rest, const std::vector<lir::Pattern>& suffix);
 const uint8_t* lir_mirror_emit_pat_at           (lir::LProgram& prog, std::string_view name, const std::vector<lir::Pattern>& sub, TypeRef type, uint32_t slot = 0xFFFFFFFFu, bool is_mut = false, uint8_t ref_mode = 0);

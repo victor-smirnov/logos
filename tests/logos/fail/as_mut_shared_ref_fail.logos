@@ -1,0 +1,8 @@
+// `&Vec<i64>` is not `AsMut<[i64]>`: the blanket `AsMut` goes through `&mut T` only (rustc E0277).
+package as_mut_shared_ref_fail;
+use logos.lang.convert;
+fn gm<T: AsMut<[i64]>>(mut t: T) -> i64 { t.as_mut()[0] }
+fn main() -> i32 {
+    let v = vec![1i64];
+    return gm(&v) as i32;
+}

@@ -1,0 +1,29 @@
+// A HANDLER TARGET FIRES ONCE PER COMPILE. A `deem` over a container family
+// defers its round until the family is generated; the retry round re-collects
+// every ast, and the derive targets on `Foo` used to fire a second time
+// ("duplicate function 'Foo__clone'", "conflicting implementations of trait
+// 'Clone'"). The deem session's repro, verbatim in shape.
+package test;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.mem.collections.vec;
+use logos.std.compiler.metaprog;
+use logos.std.wql.wql;
+use logos.lang.result;
+use logos.lang.cmp;
+use logos.lang.clone;
+#[derive_clone] #[derive_copy] pub struct Foo { pub a: i32, pub b: u32 }
+container S { kind ordered_map; entry { key: i64, val: u64 } measure max(key); }
+pub deem sk(t: &<typeof(S) as CtrFamily>::Handle) { from t e select (e.key, e.val) }
+fn main() -> i32 {
+    let f: Foo = Foo { a: 7i32, b: 2u32 };
+    let g: Foo = f.clone();
+    let h: Foo = f;
+    if g.a != 7i32 { return 1i32; }
+    if h.b != 2u32 { return 2i32; }
+    if f.a + g.a + h.a != 21i32 { return 3i32; }
+    return 0i32;
+}

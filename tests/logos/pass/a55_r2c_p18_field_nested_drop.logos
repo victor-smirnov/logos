@@ -1,0 +1,19 @@
+// ADR 0055 R2c: a move out of `*b` and its re-initialisation (the `*b` move battery, p18_field_nested_drop). Expected stdout: rustc 1.98.1 (RUSTC_BOOTSTRAP=1, allocator_api).
+package a55_r2c_p18_field_nested_drop;
+use logos.mem.boxed; use logos.std.fmt; use logos.lang.alloc; use logos.lang.ptr;
+struct Pr;
+unsafe impl Allocator for Pr {
+    fn allocate(&self, l: Layout) -> Result<NonNull<[u8]>, AllocError> { println!("alloc {}", l.size()); Global.allocate(l) }
+    unsafe fn deallocate(&self, p: NonNull<u8>, l: Layout) { println!("dealloc {}", l.size()); unsafe { Global.deallocate(p, l) } }
+}
+struct D { n: i64 }
+impl Drop for D { fn drop(&mut self) { println!("drop D{}", self.n); } }
+struct E { n: i64, m: i64 }
+impl Drop for E { fn drop(&mut self) { println!("drop E{}", self.n); } }
+fn bx(n: i64) -> Box<D, Pr> { Box::new_in(D { n: n }, Pr) }
+struct Q { d: D, e: D }
+fn main() {
+    { let b = Box::new_in(Q { d: D { n: 1 }, e: D { n: 2 } }, Pr); let q = *b; println!("q {}", q.d.n); }
+    { let b = Box::new_in(Q { d: D { n: 3 }, e: D { n: 4 } }, Pr); let x = b.d; println!("x {}", x.n); }
+    println!("end");
+}

@@ -162,7 +162,7 @@ fn scribble(t: &mut <typeof(Stock) as CtrFamily>::Handle, full: &Vec<(i64, i64)>
 }
 
 fn run_all() -> i32 {
-    let dev: Box<dyn BlockDevice> = box_new(ram_device_new(DEV_RAM_SEGMENT));
+    let dev: Box<dyn BlockDevice> = Box::new(ram_device_new(DEV_RAM_SEGMENT));
     let mut st: Arc<MemoryStore> = store_new_on(dev);
     let mut full: Vec<(i64, i64)> = Vec::<(i64, i64)>::new();
     let mut full_names: Vec<i64> = Vec::<i64>::new();

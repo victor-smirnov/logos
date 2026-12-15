@@ -1,0 +1,16 @@
+; FileCheck spec for heap_shim_elision.logos (ADR 0056 R2b), optimized IR at -O2: the heap shims are
+; declared as rustc declares __rust_alloc, so a Box that does not escape costs no allocation.
+
+; CHECK-LABEL: define {{.*}}@"heap_shim_elision$mk__
+; CHECK: call {{.*}}@__logos_alloc(i64 8, i64 8)
+; CHECK: {{^}}}
+; CHECK-LABEL: define {{.*}}@"heap_shim_elision$loc__
+; CHECK-NOT: __logos_
+; CHECK: {{^}}}
+; CHECK-LABEL: define {{.*}}@"heap_shim_elision$locs__
+; CHECK-NOT: __logos_
+; CHECK: {{^}}}
+; CHECK-DAG: declare void @__logos_dealloc(ptr allocptr, i64, i64) {{.*}}#[[FREE:[0-9]+]]
+; CHECK-DAG: declare noalias noundef ptr @__logos_alloc(i64, i64 allocalign) {{.*}}#[[ALLOC:[0-9]+]]
+; CHECK-DAG: attributes #[[FREE]] = { nounwind allockind("free") "alloc-family"="__logos_alloc" }
+; CHECK-DAG: attributes #[[ALLOC]] = { nounwind allockind("alloc,uninitialized,aligned") allocsize(0) "alloc-family"="__logos_alloc" }

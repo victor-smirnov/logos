@@ -23,7 +23,7 @@
 package logos.lang.writ.tmpl;
 
 use logos.lang.writ.anyval;       // WAny
-use logos.lang.writ.allocator;    // Allocator
+use logos.lang.writ.allocator;    // WritZone
 use logos.lang.cell;
 use logos.lang.writ.container;    // Writ, writ_rc, writ_alloc_bytes, box_f64
 use logos.lang.writ.wstring;      // wstring_in_alloc

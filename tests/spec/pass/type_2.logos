@@ -89,7 +89,7 @@ fn main() -> i64 {
     // The size-bearing array form `[T; N]` is tried first, so a sized array stays
     // sized — Box<[i64;3]> coerces to the unsized Box<[i64]>.
     {
-        let b: Box<[i64]> = box_new::<[i64; 3]>([4i64, 5i64, 6i64]) as Box<[i64]>;
+        let b: Box<[i64]> = Box::<[i64; 3]>::new([4i64, 5i64, 6i64]) as Box<[i64]>;
         if b.len() != 3 { return 4; }
         if b[0] != 4i64 { return 5; }
     }

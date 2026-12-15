@@ -1,0 +1,28 @@
+// SOUNDNESS QUEUE row global_allocator_from_expansion_refused (tier 3, `refuses`). A `#[global_allocator]` static that an expansion produces (a `metacall` of a `quote_item!`) is refused: "`#[global_allocator]` on a static produced by an expansion is not supported yet". module_loader expands the shims only for statics written in the parsed source, and sema refuses any it did not expand, so the attribute is never accepted without its effect.
+// rustc 1.98.1 --edition 2021 accepts the proc-macro form (an attribute or function-like proc macro emitting `#[global_allocator] static Q: C = C;`); the same program with the static written directly prints `true`, exit 3.
+// Found by ADR 0056 R2c (the backstop). Rowed with reason 3, its own cost: expanding the shims for an item a metacall splices, after module_loader's parse, outside R2c.
+package main;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.wstatic;
+use logos.lang.alloc;
+use logos.std.alloc;
+use logos.std.fmt;
+pub static mut N: usize = 0;
+pub struct C;
+unsafe impl GlobalAlloc for C {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 { unsafe { N += 1; System.alloc(l) } }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { unsafe { System.dealloc(p, l) } }
+}
+fn emit_ga() -> QuoteItemBlob {
+    return quote_item! {
+        #[global_allocator]
+        static Q: C = C;
+    };
+}
+metacall emit_ga();
+fn main() -> i32 {
+    let n = unsafe { N };
+    let b = Box::new(1i64);
+    println!("{}", unsafe { N } > n);
+    return 3;
+}

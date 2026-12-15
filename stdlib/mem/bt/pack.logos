@@ -43,7 +43,8 @@ use logos.mem.bt.map;            // trait Snapshot — `snapshot_id` is its meth
 use logos.mem.bt.blockptr;       // BlockStore — resolve on `P::Store`
 use logos.mem.bt.memstore;       // MemorySnapshot (CoW discipline)
 use logos.mem.collections.vec;
-use logos.lang.mem;              // alloc/dealloc/copy_bytes — staging + privatize
+use logos.lang.mem;              // copy_bytes — staging + privatize
+use logos.lang.alloc;
 use logos.lang.slice;            // slice_from_raw — span reads without a local-borrow chain
 use logos.lang.result;
 use logos.lang.panic;
@@ -263,7 +264,7 @@ fn pk_col_new(d: &PdtDescr, cap_rows: u64, payload: u64) -> *mut u8 {
         pay.push(payload);
     }
     let bytes: u32 = pdtbuf_compute_block_size(d, cap_rows, &pay);
-    let mem: *mut u8 = alloc(bytes as usize);
+    let mem: *mut u8 = unsafe { alloc(pkd_block_layout(bytes)) };
     unsafe {
         match pdtbuf_format(mem, bytes, d) {
             Result::Ok(b0) => {
@@ -522,7 +523,7 @@ impl BtssBuf {
                 dst2.commit_insert(&us, &cells);
             }
             if self.keys_only() {
-                dealloc(self.kmem);
+                dealloc(self.kmem, pkd_block_layout_at(self.kmem));
                 self.kmem = nk;
                 self.cap_rows = ncap;
                 return;
@@ -567,8 +568,8 @@ impl BtssBuf {
                 let mut dst2: PdtBuf = pdtbuf_adopt(nv);
                 dst2.commit_insert(&us, &cells);
             }
-            dealloc(self.kmem);
-            dealloc(self.vmem);
+            dealloc(self.kmem, pkd_block_layout_at(self.kmem));
+            dealloc(self.vmem, pkd_block_layout_at(self.vmem));
             self.kmem = nk;
             self.vmem = nv;
             self.cap_rows = ncap;
@@ -659,8 +660,10 @@ impl PkSrc {
 
 impl Drop for BtssBuf {
     fn drop(&mut self) {
-        dealloc(self.kmem);
-        if !self.keys_only() { dealloc(self.vmem); }
+        unsafe {
+            dealloc(self.kmem, pkd_block_layout_at(self.kmem));
+            if !self.keys_only() { dealloc(self.vmem, pkd_block_layout_at(self.vmem)); }
+        }
     }
 }
 

@@ -1,1 +1,1 @@
-coercion to `dyn Fn` requires
+cannot return reference to local variable 'owned'

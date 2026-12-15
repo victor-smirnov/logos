@@ -1,0 +1,8 @@
+// ADR 0054 R4 (D5): a value whose type is a private type of another package is
+// refused where it appears, though the type is never named (rustc type privacy,
+// "type `Secret` is private").
+package vis_type_private_method_fail;
+
+use mylib;
+
+fn main() -> i32 { mylib::make_secret().peek() }

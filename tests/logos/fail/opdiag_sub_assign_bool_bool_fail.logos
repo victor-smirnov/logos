@@ -1,0 +1,5 @@
+// NEIGHBOUR of squeue float_int_operator_wrong_diag (closed in the same commit): on the base this program COMPILED
+// (`bool -= bool`). rustc 1.98.1 --edition 2021: E0368 binary assignment operation `-=` cannot be applied to type
+// `bool`.
+package opdiag_sub_assign_bool_bool_fail;
+fn main() -> i32 { let mut x: f64 = 2.0; let mut y: i32 = 3; let z: i64 = 4; let mut b: bool = true; b -= false; return 0; }

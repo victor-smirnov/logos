@@ -3,7 +3,7 @@
 // shelf: fail — REFUSED since 2026-08-30: an `Index` impl is not a writable place (E0594):
 // lower_place_assign refuses an index write on a type with no `IndexMut`
 // instead of falling through to the raw address machinery. Was bck.NEW-3.
-package borrowck_overloaded_index_ref_index;
+package borrowck_overloaded_index_ref_index; use logos.lang.ops;
 struct Bar { x: i64 }
 impl Index<i64> for Bar { type Output = i64; fn index(self: &Self, z: i64) -> &i64 { return &self.x; } }
 fn main() -> i32 {

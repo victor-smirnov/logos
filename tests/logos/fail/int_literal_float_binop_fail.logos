@@ -1,0 +1,8 @@
+// Neighbour of closed squeue row int_literal_float_expectation_admitted: an `{integer}` at a float
+// expectation (an arithmetic operand). rustc 1.98.1 --edition 2021: error[E0277] cannot add `{integer}` to `f64`.
+package int_literal_float_binop_fail;
+fn main() -> i32 {
+    let x: f64 = 2.0;
+    let y = x + 1;
+    return y as i32;
+}

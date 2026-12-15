@@ -8,28 +8,73 @@ use logos.lang.default;
 use logos.lang.ptr;
 
 extern fn malloc(size: usize) -> *mut u8;
+extern fn calloc(n: usize, size: usize) -> *mut u8;
 extern fn free(ptr: *mut u8);
 extern fn realloc(ptr: *mut u8, size: usize) -> *mut u8;
+extern fn posix_memalign(out: *mut *mut u8, align: usize, size: usize) -> i32;
 extern fn memcpy(dst: *mut u8, src: *const u8, n: usize) -> *mut u8;
 extern fn memmove(dst: *mut u8, src: *const u8, n: usize) -> *mut u8;
 extern fn memset(ptr: *mut u8, val: i32, n: usize) -> *mut u8;
 extern fn memcmp(a: *const u8, b: *const u8, n: usize) -> i32;
 
-/// Allocates `size` bytes of uninitialized memory. Returns null on allocation failure.
-pub fn alloc(size: usize) -> *mut u8 {
-    unsafe { return malloc(size); }
+// ── The global allocator's shims (ADR 0056 D3) ───────────────────────────
+// Every heap allocation goes through these four, rustc's `__rust_alloc` family; they are called
+// through logos.lang.alloc's `alloc` / `alloc_zeroed` / `dealloc` / `realloc`. They are weak
+// definitions with the C allocator's bodies (`System`'s; logos.std.alloc is a higher tier),
+// which a `#[global_allocator]` replaces by strong ones (logos.lang.alloc::__rg_*).
+
+const MIN_ALIGN: usize = 16usize;
+
+unsafe fn aligned_malloc(size: usize, align: usize) -> *mut u8 {
+    unsafe {
+        let mut out: *mut u8 = 0 as *mut u8;
+        if posix_memalign(&mut out as *mut *mut u8, if align > 8 { align } else { 8 }, size) != 0 { return 0 as *mut u8; }
+        return out;
+    }
 }
 
-/// Frees memory previously returned by `alloc` or `realloc_buf`. Null is a no-op.
-#[lang = "dealloc"]
-pub fn dealloc(ptr: *mut u8) {
+/// Allocates `size` bytes aligned to `align` from the global allocator; null on failure.
+#[no_mangle]
+#[linkage = "weak"]
+pub unsafe fn __logos_alloc(size: usize, align: usize) -> *mut u8 {
+    unsafe {
+        if align <= MIN_ALIGN && align <= size { return malloc(size); }
+        return aligned_malloc(size, align);
+    }
+}
+
+/// `__logos_alloc`, with the block zeroed.
+#[no_mangle]
+#[linkage = "weak"]
+pub unsafe fn __logos_alloc_zeroed(size: usize, align: usize) -> *mut u8 {
+    unsafe {
+        if align <= MIN_ALIGN && align <= size { return calloc(size, 1); }
+        let p: *mut u8 = aligned_malloc(size, align);
+        if (p as usize) != 0 { memset(p, 0, size); }
+        return p;
+    }
+}
+
+/// Frees a block of `size` bytes aligned to `align` that `__logos_alloc` gave out.
+#[no_mangle]
+#[linkage = "weak"]
+pub unsafe fn __logos_dealloc(ptr: *mut u8, size: usize, align: usize) {
     unsafe { free(ptr); }
 }
 
-/// Resizes the allocation at `ptr` to `size` bytes, moving it if necessary.
-/// Returns the new pointer; on failure returns null and leaves the original allocation intact.
-pub fn realloc_buf(ptr: *mut u8, size: usize) -> *mut u8 {
-    unsafe { return realloc(ptr, size); }
+/// Resizes a block of `size` bytes aligned to `align` to `new_size` bytes; null on failure, the block intact.
+#[no_mangle]
+#[linkage = "weak"]
+pub unsafe fn __logos_realloc(ptr: *mut u8, size: usize, align: usize, new_size: usize) -> *mut u8 {
+    unsafe {
+        if align <= MIN_ALIGN && align <= new_size { return realloc(ptr, new_size); }
+        let p: *mut u8 = aligned_malloc(new_size, align);
+        if (p as usize) != 0 {
+            memcpy(p, ptr as *const u8, if size < new_size { size } else { new_size });
+            free(ptr);
+        }
+        return p;
+    }
 }
 
 /// Copies `n` bytes from `src` to `dst`; regions must not overlap (use `move_bytes` if they may).

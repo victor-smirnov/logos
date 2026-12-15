@@ -10,6 +10,9 @@ use logos.lang.cmp;
 use logos.lang.iter;
 use logos.lang.option;
 use logos.lang.default;
+use logos.lang.clone;
+use logos.lang.result;
+use logos.mem.fmt;
 use logos.mem.collections.btree;
 use logos.mem.collections.vec;
 
@@ -233,5 +236,41 @@ impl<K: Ord> FromIterator<K> for BTreeSet<K> {
                 Option::Some(k) => { s.insert(k); }
             }
         }
+    }
+}
+
+// Rust's trait surface: Send / Sync follow the inner map; Clone; Debug `{1, 3}`, `Iter([1, 3])`, and
+// `IntoIter { iter: [(1, SetValZST), (3, SetValZST)] }` (std's own text, its zero-sized value included).
+impl<K: Clone> Clone for BTreeSet<K> {
+    fn clone(&self) -> BTreeSet<K> { return BTreeSet { inner: self.inner.clone() }; }
+}
+impl<'a, K> Clone for BTreeSetIter<'a, K> {
+    fn clone(&self) -> BTreeSetIter<'a, K> { return BTreeSetIter { inner: self.inner.clone(), _t: PhantomData {} }; }
+}
+impl<K: Debug> Debug for BTreeSet<K> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return self.inner.fmt_key_set(f); }
+}
+
+struct SetKeys<'a, K> { it: &'a BTreeMapIter<'a, K, u8> }
+impl<'a, K: Debug> Debug for SetKeys<'a, K> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return self.it.fmt_keys(f); }
+}
+impl<'a, K: Debug> Debug for BTreeSetIter<'a, K> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        return f.debug_tuple("Iter").field(&SetKeys { it: &self.inner }).finish();
+    }
+}
+
+struct SetValZST {}
+impl Debug for SetValZST {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_str("SetValZST"); }
+}
+struct SetPairs<'a, K> { it: &'a BTreeMapIntoIter<K, u8> }
+impl<'a, K: Debug> Debug for SetPairs<'a, K> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return self.it.fmt_keys_with(f, &SetValZST {}); }
+}
+impl<K: Debug> Debug for BTreeSetIntoIter<K> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        return f.debug_struct("IntoIter").field("iter", &SetPairs { it: &self.inner }).finish();
     }
 }

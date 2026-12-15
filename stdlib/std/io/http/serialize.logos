@@ -38,7 +38,7 @@ fn write_headers(h: &Headers, out: &mut Vec<u8>) {
         let total: usize = (*ep).length();
         let mut i: usize = 0;
         while i < total {
-            let e: Header = (*ep).get(i);
+            let e: Header = (&*ep).get(i);
             let np: *const u8 = (&h.buf).as_ptr().byte_add(e.name_off as usize);
             let vp: *const u8 = (&h.buf).as_ptr().byte_add(e.value_off as usize);
             let mut k: i64 = 0;

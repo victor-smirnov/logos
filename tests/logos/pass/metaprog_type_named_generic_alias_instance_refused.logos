@@ -1,0 +1,31 @@
+// Closed squeue row metaprog_type_named_generic_alias_instance_refused (ADR 0059 R1c). A generic alias
+// applied to arguments names a type: `Wrap<i64>` over `type Wrap<T> = T` IS i64 (rustc: size_of::<Wrap<i64>>()
+// is 8). `type_named("Wrap<i64>", target)` refused it ("`Wrap` is a generic alias: name an instance"): the host
+// had no alias expander. It now resolves through the round's sema (resolve_type_generic_inst), as written code.
+// Truth: compiles, prints `wrap_size=[8]`, exit 0.
+package metaprog_type_named_generic_alias_instance_refused;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.anyval;
+use logos.mem.string;
+use logos.lang.str;
+extern fn printf(fmt: *const u8, ...) -> i32;
+
+type Wrap<T> = T;
+
+#[metaprog_handler("wsz")]
+fn wsz_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder == (0 as *mut u8) { return; }
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    em.buf.push_str("pub fn report() { unsafe { printf(\"wrap_size=[%llu]\\n\".as_ptr(), ");
+    em.buf.push_u64(type_named("Wrap<i64>", target_offset).size());
+    em.buf.push_str("u64); } }\n");
+    em.commit();
+    return;
+}
+
+#[wsz]
+pub struct Anchor { pub x: i64 }
+
+fn main() -> i32 { report(); return 0; }

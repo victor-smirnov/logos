@@ -157,8 +157,8 @@
     {
       "id": "module.vis.pub-module",
       "domain": "module",
-      "title": "`pub(module)` module-linkage visibility",
-      "statement": "Item visibility is `pub(module)` or plain `pub`. `pub(module)` grants module-linkage: visible to other packages within the same module but not exported to external consumers; plain `pub` is fully exported. `module` is a contextual keyword (matched as a bare IDENT, validated == \"module\" in sema).",
+      "title": "Restricted visibility: Rust's forms",
+      "statement": "Item visibility is plain `pub` (fully exported) or one of Rust's restricted forms: `pub(crate)` (every package of the item's module), `pub(super)` (the parent package and its descendants), `pub(self)` (private), `pub(in path)` (the named ancestor package and its descendants; the path is dotted `a.b` or `crate::a::b`, with `self` / `super` segments as Rust). `pub(module)` is deleted (ADR 0054 Q2): `module` is an unsupported visibility word.",
       "evidence": [
         "tools/peg_gen_cpp/grammars/logos.peg#L1336-L1344"
       ]

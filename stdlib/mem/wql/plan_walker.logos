@@ -822,8 +822,25 @@ fn core_bound_vars<'d>(cl: &CClause<'d>) -> Vec<&'d str> {
 fn rel_col_ty_ok(rel_name: &str, col_name: &str, t: &str) -> bool {
     let view: OView = oview_module_ast();
     let rt: &str = resolve_alias_name(&view, t);
-    let eq: bool = named_has_eq_strict(rt);
-    let hs: bool = has_trait_named("logos.lang.hash::Hash", rt);
+    let mut eq: bool = false;
+    let mut hs: bool = false;
+    if str_eq(rt, t) {
+        eq = named_has_eq_strict(rt);
+        hs = has_trait_named("logos.lang.hash::Hash", rt);
+    } else {
+        // An alias names an instance (`type ONote = Option<i64>`): the bounds are
+        // asked of the type it stands for, not of its target's bare head (ADR 0059).
+        let mut q: String = String::new();
+        view.module_package_append(&mut q);
+        q.push_str("."); q.push_str(t);
+        // Scope: the module's root node. A rel declared in wql! text has no node
+        // of its own; the column TEXT is re-resolved here until R3b's
+        // source_rels hands each column its TypeH.
+        let scope: u32 = (view.root().raw() - view.base_ptr() as i64) as u32;
+        let h: TypeH = type_named(string_as_str(&q), scope);
+        eq = h.has_trait("logos.lang.cmp::Eq");
+        hs = h.has_trait("logos.lang.hash::Hash");
+    }
     if eq && hs { return true; }
     let mut m: String = String::new();
     m.push_str("wql!: rel '");
@@ -1998,11 +2015,40 @@ fn plan_decide_access(prm: &MacroParams, pc: &CProgram, argb: &mut String) -> Ac
 /// `plan_narrow_rel`'s ground facts, which record one access's reasons.
 fn pw_conj_bound<'a>(prm: &MacroParams, r: usize, w: WAny, col_out: &mut &'a str,
                      cmp_out: &mut &'static str, arg_out: &mut String) -> bool {
+    let mut comp: i64 = -1i64;
+    return pw_conj_bound_c(prm, r, w, col_out, &mut comp, cmp_out, arg_out) && comp < 0i64;
+}
+
+// ADR 0048 R18: `x.c.N`, component N of a tuple column `c`, as (c, N).
+fn pw_field_comp<'a>(e: SExpr, comp: &mut i64) -> &'a str {
+    *comp = -1i64;
+    match e {
+        SExpr::Field(f) => {
+            if f.base.any().is_null() || !is_index_name(f.name) { return pw_field_col(e); }
+            let c: &str = pw_field_col(f.base_expr());
+            if c.len() > 0 { *comp = cf_index_of(f.name); }
+            return c;
+        }
+        _ => { return ""; }
+    }
+}
+
+fn cf_index_of(n: &str) -> i64 {
+    let mut v: i64 = 0i64;
+    let mut i: i64 = 0i64;
+    while i < n.len() as i64 { v = v * 10i64 + ((str_byte_at(n, i) - 48u8) as i64); i = i + 1i64; }
+    return v;
+}
+
+// A bound on a column, or (R18) on component `comp_out` of a tuple column.
+fn pw_conj_bound_c<'a>(prm: &MacroParams, r: usize, w: WAny, col_out: &mut &'a str, comp_out: &mut i64,
+                       cmp_out: &mut &'static str, arg_out: &mut String) -> bool {
     match w.view::<SExpr>() {
         SExpr::Bin(b) => {
-            let mut col: &str = pw_field_col(b.lhs_expr());
+            let mut comp: i64 = -1i64;
+            let mut col: &str = pw_field_comp(b.lhs_expr(), &mut comp);
             let col_left: bool = col.len() > 0;
-            if !col_left { col = pw_field_col(b.rhs_expr()); }
+            if !col_left { col = pw_field_comp(b.rhs_expr(), &mut comp); }
             if col.len() == 0 { return false; }
             let cti: usize = prm.rel_coff[r] as usize;
             let cn: usize = prm.rel_ccnt[r] as usize;
@@ -2012,6 +2058,7 @@ fn pw_conj_bound<'a>(prm: &MacroParams, r: usize, w: WAny, col_out: &mut &'a str
                 if str_eq(prm.relc_name[cti + c0], col) { colty = prm.relc_ty[cti + c0]; c0 = cn; }
                 else { c0 = c0 + 1; }
             }
+            if comp >= 0i64 { colty = tuple_component_ty(colty, comp); }
             if colty.len() == 0 { return false; }
             let other: SExpr = if col_left { b.rhs_expr() } else { b.lhs_expr() };
             let mut done: bool = false;
@@ -2038,10 +2085,12 @@ fn pw_conj_bound<'a>(prm: &MacroParams, r: usize, w: WAny, col_out: &mut &'a str
                 let pnm: &str = pw_bare_name(other);
                 if pnm.len() == 0 || !str_eq(prm.ty_of(pnm), colty) { return false; }
                 arg_out.push_str(pnm);
+                if !has_trait_named("logos.lang.clone::Copy", colty) { arg_out.push_str(".clone()"); }
             }
             let cmp: &'static str = pw_cmp_name(b.op, col_left);
             if cmp.len() == 0 { return false; }
             *col_out = col;
+            *comp_out = comp;
             *cmp_out = cmp;
             return true;
         }
@@ -2050,55 +2099,94 @@ fn pw_conj_bound<'a>(prm: &MacroParams, r: usize, w: WAny, col_out: &mut &'a str
 }
 
 /// ADR 0048 R9.3 — an op over a PAIR of columns (`op row.(sym, rk) eq`, natspec
-/// col `sym+rk`): two equality conjuncts, one per column, answered by one call
-/// with both bounds. The whole filter retires when it is exactly those two and
-/// the shape may drop it.
+/// col `sym+rk`): an equality on the first column and a bound on the second,
+/// answered by one call with both bounds. R20: a column may be a component
+/// (`key.0+key.1`), and the op's comparison (`eq`, `ge`, `le`) is the second
+/// column's. Among the pair ops that cover the conjuncts the narrowest wins,
+/// exactness breaks a tie. The whole filter retires when it is exactly those
+/// conjuncts, the op is exact for them and the shape may drop it. R21: a
+/// `between` op (on one column, or on a pair's second) takes a lower and an
+/// upper bound, exact when both are non-strict, and is not taken under an `==` on
+/// its column.
 fn plan_pair_op(prm: &MacroParams, argb: &mut String, ap: &mut AccessPlan, ri: i64,
                 cj: &Vec<WAny>, may_drop: bool) -> bool {
     if ri < 0i64 { return false; }
     let r: usize = ri as usize;
     let off: i64 = prm.op_off[r];
+    let mut best: i64 = -1i64;
+    let mut bcard: i32 = CARD_ALL();
+    let mut bex: bool = false;
+    let mut bcmp: &'static str = "";
+    let mut barg: String = String::new();
+    let mut bneed: usize = 2usize;
     let mut k: i64 = 0i64;
     while k < prm.op_cnt[r] {
         let o: usize = (off + k) as usize;
         let oc: &str = prm.opc_col[o];
         let plus: i64 = str_index_of(oc, "+");
-        if plus > 0i64 && str_eq(prm.opc_cmp[o], "eq") {
-            let c1: &str = unsafe { str_from_raw(oc.as_ptr(), plus as usize) };
-            let c2: &str = unsafe { str_from_raw(((oc.as_ptr() as i64) + plus + 1i64) as *const u8,
-                                                 oc.len() - (plus as usize) - 1usize) };
+        // R21: `between` takes a lower and an upper bound on its (last) column.
+        let btw: bool = str_eq(prm.opc_cmp[o], "between");
+        if plus > 0i64 || btw {
+            let c1: &str = if plus > 0i64 { unsafe { str_from_raw(oc.as_ptr(), plus as usize) } } else { "" };
+            let c2: &str = if plus > 0i64 { unsafe { str_from_raw(((oc.as_ptr() as i64) + plus + 1i64) as *const u8,
+                                                 oc.len() - (plus as usize) - 1usize) } } else { oc };
             let mut a1: String = String::new();
             let mut a2: String = String::new();
-            let mut h1: bool = false;
-            let mut h2: bool = false;
+            let mut a3: String = String::new();
+            let mut cmp2: &'static str = "";
+            let mut cmp3: &'static str = "";
+            let mut h1: bool = plus <= 0i64;
+            let mut e2: bool = false;
             let mut j: usize = 0;
             while j < cj.len() {
                 let mut col: &str = "";
+                let mut comp: i64 = -1i64;
                 let mut cmp: &'static str = "";
                 let mut a: String = String::new();
-                if pw_conj_bound(prm, r, cj.get(j), &mut col, &mut cmp, &mut a) && str_eq(cmp, "eq") {
-                    if !h1 && str_eq(col, c1) { a1 = a; h1 = true; }
-                    else if !h2 && str_eq(col, c2) { a2 = a; h2 = true; }
+                if pw_conj_bound_c(prm, r, cj.get(j), &mut col, &mut comp, &mut cmp, &mut a) {
+                    let mut nm: String = String::from(col);
+                    if comp >= 0i64 { nm.push_str("."); nm.push_i64(comp); }
+                    let on2: bool = str_eq(string_as_str(&nm), c2);
+                    let lower: bool = str_eq(cmp, "ge") || str_eq(cmp, "gt");
+                    let upper: bool = str_eq(cmp, "le") || str_eq(cmp, "lt");
+                    if btw && on2 && str_eq(cmp, "eq") { e2 = true; }
+                    if !h1 && str_eq(cmp, "eq") && str_eq(string_as_str(&nm), c1) { a1 = a; h1 = true; }
+                    else if btw && on2 && lower && cmp2.len() == 0 { a2 = a; cmp2 = cmp; }
+                    else if btw && on2 && upper && cmp3.len() == 0 { a3 = a; cmp3 = cmp; }
+                    else if !btw && on2 && ap_covers(prm.opc_cmp[o], cmp)
+                            && (cmp2.len() == 0 || (str_eq(cmp, prm.opc_cmp[o]) && !str_eq(cmp2, prm.opc_cmp[o]))) {
+                        a2 = a; cmp2 = cmp;
+                    }
                 }
                 j = j + 1;
             }
-            if h1 && h2 {
-                argb.push_str(string_as_str(&a1));
-                argb.push_str(", ");
-                argb.push_str(string_as_str(&a2));
-                let mut g: AccessGround = ag_new();
-                let ex: bool = prm.opc_exact[o];
-                ag_fact(&mut g, AA_EXACT(), ex);
-                let drops: bool = ex && cj.len() == 2 && ag_fact(&mut g, AA_MAY_DROP(), may_drop);
-                g.rule = if drops { AR_EXACT_DROP() } else if ex { AR_EXACT_CONJ() } else { AR_SUPERSET() };
-                ap.choose(ri, off + k, prm.opc_fn[o], string_as_str(argb), oc, "eq", "eq", ex, &g);
-                if drops { ap.drop_where = true; }
-                return true;
+            // A point on the between's column is narrower than any range: leave it to the eq op.
+            if h1 && cmp2.len() > 0 && (!btw || (cmp3.len() > 0 && !e2)) {
+                let c: i32 = ap_card_of_cmp(prm.opc_cmp[o]);
+                let ex: bool = if btw { prm.rel_op_is_exact(off + k, "between") && str_eq(cmp2, "ge") && str_eq(cmp3, "le") }
+                               else { prm.rel_op_is_exact(off + k, cmp2) };
+                if best < 0i64 || (c as i64) < (bcard as i64) || ((c as i64) == (bcard as i64) && ex && !bex) {
+                    best = off + k; bcard = c; bex = ex; bcmp = if btw { "between" } else { cmp2 };
+                    bneed = (if plus > 0i64 { 1usize } else { 0usize }) + (if btw { 2usize } else { 1usize });
+                    barg = String::new();
+                    if plus > 0i64 { barg.push_str(string_as_str(&a1)); barg.push_str(", "); }
+                    barg.push_str(string_as_str(&a2));
+                    if btw { barg.push_str(", "); barg.push_str(string_as_str(&a3)); }
+                }
             }
         }
         k = k + 1i64;
     }
-    return false;
+    if best < 0i64 { return false; }
+    let o: usize = best as usize;
+    argb.push_str(string_as_str(&barg));
+    let mut g: AccessGround = ag_new();
+    ag_fact(&mut g, AA_EXACT(), bex);
+    let drops: bool = bex && cj.len() == bneed && ag_fact(&mut g, AA_MAY_DROP(), may_drop);
+    g.rule = if drops { AR_EXACT_DROP() } else if bex { AR_EXACT_CONJ() } else { AR_SUPERSET() };
+    ap.choose(ri, best, prm.opc_fn[o], string_as_str(argb), prm.opc_col[o], bcmp, prm.opc_cmp[o], bex, &g);
+    if drops { ap.drop_where = true; }
+    return true;
 }
 
 /// ADR 0048 R9.3 — the call of rel `ri`'s declared `count` reporter for the
@@ -2239,6 +2327,18 @@ fn pw_ty_bound(ty: &str, upper: bool) -> String {
 /// out, so the box only widens. A column with no bound spans its type. `.1` of
 /// the call, the point estimate, goes to `out`; the number of conjuncts taken
 /// is returned (0: no call).
+// R18: the estimate column `nm` names `col` (comp < 0) or `col.comp`.
+fn pw_col_is(nm: &str, col: &str, comp: i64) -> bool {
+    let dot: i64 = cf_dot(nm);
+    if comp < 0i64 { return dot < 0i64 && str_eq(nm, col); }
+    return dot >= 0i64 && str_eq(pw_slice(nm, 0i64, dot), col) && cf_index_of(pw_slice(nm, dot + 1i64, nm.len() as i64)) == comp;
+}
+fn cf_dot(s: &str) -> i64 {
+    let mut i: i64 = 0i64;
+    while i < s.len() as i64 { if str_byte_at(s, i) == 46u8 { return i; } i = i + 1i64; }
+    return -1i64;
+}
+
 fn pw_estimate_call(prm: &MacroParams, ri: i64, cj: &Vec<WAny>, out: &mut String) -> i64 {
     let r: usize = ri as usize;
     let cols: &str = prm.rel_est_cols[r];
@@ -2261,8 +2361,12 @@ fn pw_estimate_call(prm: &MacroParams, ri: i64, cj: &Vec<WAny>, out: &mut String
     while k < names.len() {
         lo.push(String::new()); hi.push(String::new());
         let mut ty: &str = "";
+        let nk: &str = names.get(k);
+        let dot: i64 = cf_dot(nk);   // R18: `c.N`
+        let base: &str = if dot < 0i64 { nk } else { pw_slice(nk, 0i64, dot) };
         let mut c0: usize = 0;
-        while c0 < cn { if str_eq(prm.relc_name[cti + c0], names.get(k)) { ty = prm.relc_ty[cti + c0]; } c0 = c0 + 1; }
+        while c0 < cn { if str_eq(prm.relc_name[cti + c0], base) { ty = prm.relc_ty[cti + c0]; } c0 = c0 + 1; }
+        if dot >= 0i64 { ty = tuple_component_ty(ty, cf_index_of(pw_slice(nk, dot + 1i64, nk.len() as i64))); }
         if pw_ty_bound(ty, true).len() == 0 { return 0i64; }
         tys.push(ty);
         k = k + 1;
@@ -2274,9 +2378,10 @@ fn pw_estimate_call(prm: &MacroParams, ri: i64, cj: &Vec<WAny>, out: &mut String
         let mut col: &str = "";
         let mut cmp: &'static str = "";
         let mut a: String = String::new();
-        if pw_conj_bound(prm, r, cj.get(j), &mut col, &mut cmp, &mut a) {
+        let mut comp: i64 = -1i64;
+        if pw_conj_bound_c(prm, r, cj.get(j), &mut col, &mut comp, &mut cmp, &mut a) {
             let mut x: usize = 0;
-            while x < names.len() && !str_eq(names.get(x), col) { x = x + 1; }
+            while x < names.len() && !pw_col_is(names.get(x), col, comp) { x = x + 1; }
             if x < names.len() {
                 let ty: &str = tys.get(x);
                 let at: &str = string_as_str(&a);
@@ -2465,9 +2570,14 @@ fn plan_narrow_rel(prm: &MacroParams, argb: &mut String, ap: &mut AccessPlan,
     }
     match wexpr.view::<SExpr>() {
         SExpr::Bin(b) => {
-            let mut col: &str = pw_field_col(b.lhs_expr());
-            let mut col_left: bool = col.len() > 0;
-            if !col_left { col = pw_field_col(b.rhs_expr()); }
+            // ADR 0048 R19: `x.c.N` is component N of column c; its op column is `c.N`.
+            let mut comp: i64 = -1i64;
+            let mut base: &str = pw_field_comp(b.lhs_expr(), &mut comp);
+            let col_left: bool = base.len() > 0;
+            if !col_left { base = pw_field_comp(b.rhs_expr(), &mut comp); }
+            let mut colbuf: String = String::from(base);
+            if comp >= 0i64 { colbuf.push_str("."); colbuf.push_i64(comp); }
+            let col: &str = string_as_str(&colbuf);
             if !ag_fact(&mut g, AA_COL(), col.len() != 0) {
                 ap.scan(ri, &mut g, AR_SCAN_NO_COL());
                 return;
@@ -2481,11 +2591,12 @@ fn plan_narrow_rel(prm: &MacroParams, argb: &mut String, ap: &mut AccessPlan,
             let mut colty: &str = "";
             let mut c0: usize = 0;
             while c0 < cn {
-                if str_eq(prm.relc_name[cti + c0], col) {
+                if str_eq(prm.relc_name[cti + c0], base) {
                     colty = prm.relc_ty[cti + c0];
                     c0 = cn;
                 } else { c0 = c0 + 1; }
             }
+            if comp >= 0i64 && colty.len() > 0 { colty = tuple_component_ty(colty, comp); }
             if !ag_fact(&mut g, AA_OWN_COL(), colty.len() != 0) {
                 ap.scan(ri, &mut g, AR_SCAN_FOREIGN());
                 return;
@@ -2591,7 +2702,10 @@ fn plan_narrow_rel(prm: &MacroParams, argb: &mut String, ap: &mut AccessPlan,
                 argb.push_i64(lit);
                 argb.push_str(colty);
             } else {
+                // A non-Copy parameter (`a: String`) is cloned: the residual
+                // filter and a streamed walk's state read it after the call.
                 argb.push_str(pnm);
+                if !has_trait_named("logos.lang.clone::Copy", colty) { argb.push_str(".clone()"); }
             }
             // EXACTNESS (ADR 0024 S6): when the operation returns precisely the
             // rows of THIS comparison, the query's own filter re-tests what the

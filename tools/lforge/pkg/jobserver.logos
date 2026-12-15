@@ -10,6 +10,7 @@
 package lforge.jobserver;
 
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.mem.string;
 use logos.lang.str;
 use logos.lang.option;
@@ -312,7 +313,7 @@ fn pump(r: &mut Running, done: &mut Vec<(i64, i32)>) {
         p.push(r.pidfd);
         all = *poll_readable(&p, 0).borrow(0);
     }
-    let buf: *mut u8 = alloc(4096);
+    let buf: *mut u8 = unsafe { alloc(Layout::from_size_align_unchecked(4096, 8)) };
     while all || *poll_readable(&one, 0).borrow(0) {
         let n: i64 = r.child.read_stdout(buf, 4096 as i64);
         if n <= 0 as i64 { break; }
@@ -326,7 +327,7 @@ fn pump(r: &mut Running, done: &mut Vec<(i64, i32)>) {
             r.line = String::new();
         }
     }
-    dealloc(buf);
+    unsafe { dealloc(buf, Layout::from_size_align_unchecked(4096, 8)) };
 }
 
 /// `lforge jobserver [-j N] -- <cmd> [args]`: runs `<cmd>` under an own pool (ADR 0051

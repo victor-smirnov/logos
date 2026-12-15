@@ -1,0 +1,8 @@
+// SOUNDNESS QUEUE row byte_string_literal_slice_let_refused (tier 3, `refuses`). `let b: &[u8] = b"ab";` is refused: "expected &[u8], got [u8; 2]".
+// rustc 1.98.1 --edition 2021: exit 2 (the twin's `main` returns it through `process::exit`).
+// Found by the battery of squeue box_slice_eq_compares_pointers (ADR 0055 R0; 109 hand programs by shape vs rustc). Rowed with reason 3, not a comparison: a byte string literal is not coerced to `&[u8]` at a let.
+package byte_string_literal_slice_let_refused;
+fn main() -> i32 {
+    let b: &[u8] = b"ab";
+    return b.len() as i32;
+}

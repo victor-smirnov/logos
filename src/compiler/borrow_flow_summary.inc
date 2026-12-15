@@ -1388,9 +1388,9 @@ private:
     // underneath was already wrong. The isolating shape manufactures the
     // `Wrap` INSIDE the callee.
     //
-    // ENUMERATED FROM THE SCHEMA (pat::Code::Count == 14), not guessed, and
-    // written as an exhaustive switch WITHOUT a default: the five kinds that
-    // legitimately bind nothing are explicit no-op arms, so a future 14th kind
+    // ENUMERATED FROM THE SCHEMA (pat::Code::Count == 15), not guessed, and
+    // written as an exhaustive switch WITHOUT a default: the six kinds that
+    // legitimately bind nothing are explicit no-op arms, so a future 16th kind
     // is a compile-time hole rather than another silent permissive default.
     // Three carrier mechanisms: a BINDINGS string array (VariantData, Tuple),
     // a NAME (Wild, At, RefBind, PatFieldBinding's shorthand), and SUB-PATTERNS
@@ -1406,7 +1406,7 @@ private:
         };
         switch (pr.kind()) {
             // Bind nothing — the only five, stated rather than defaulted.
-            case PC::Variant: case PC::Int: case PC::Bool: case PC::Range: case PC::Str:
+            case PC::Variant: case PC::Int: case PC::Bool: case PC::Range: case PC::Str: case PC::FloatRange:
                 return;
             case PC::Wild:
                 bind_name(PatWildView{pr}.name());

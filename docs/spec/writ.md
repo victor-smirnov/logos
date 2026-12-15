@@ -116,7 +116,7 @@ A schema field write `p.f = v` desugars to `self.m.set(KEY, T::to_wany(v, z))`: 
 
 ### `writ.schema.writfield-trait` — WritField is the WAny↔T field conversion seam
 
-Field conversions go through `trait WritField { fn from_wany(v: WAny) -> Self; fn to_wany(self: Self, z: *mut Allocator) -> WAny; }`. Stdlib impls cover `bool`, `str`, `WAny` (identity), all integer widths (i8..i64/u8..u64/i24/i56/u24/u56/isize/usize), and floats (f32/f64). Inline-fitting values ignore `z`; wide/boxing values (i32/u32/u56/u64/isize/usize/f32/f64) allocate through it; `str` interns via `wstring_in_alloc(z, …)`. A user type becomes schema-storable by implementing `WritField`.
+Field conversions go through `trait WritField { fn from_wany(v: WAny) -> Self; fn to_wany(self: Self, z: *mut WritZone) -> WAny; }`. Stdlib impls cover `bool`, `str`, `WAny` (identity), all integer widths (i8..i64/u8..u64/i24/i56/u24/u56/isize/usize), and floats (f32/f64). Inline-fitting values ignore `z`; wide/boxing values (i32/u32/u56/u64/isize/usize/f32/f64) allocate through it; `str` interns via `wstring_in_alloc(z, …)`. A user type becomes schema-storable by implementing `WritField`.
 
 *Divergence:* EXTENSION — a serde-`Serialize`/`Deserialize`-shaped seam specialised to the `WAny` slot; extensible per type.
 
@@ -282,7 +282,7 @@ A `WritStatic` blob is read with `WView2` (`static_view`): `wview2_from_ptr(hs.p
 
 ### `writ.container.writ-root` — Writ is the owned never-move root container
 
-`Writ` is the owned, mutable root container (Vec/Box-like) for a never-move zoned document: it owns an `Allocator` (a segment arena) by value and places typed objects into it. A placed object never moves, so a pointer to it — and any self-relative zoned ref into it — stays valid for the container's lifetime; growth appends a fresh segment rather than reallocating. Both fields are `UnsafeCell` (interior-mutable, non-Freeze) so a shared `&Writ` may mutate the arena and root word. `writ_new(seg_size)` builds one (RAII-freed on drop); `set_root`/`root` hold the top-level `WAny` as a raw 8-byte word (0 = unset).
+`Writ` is the owned, mutable root container (Vec/Box-like) for a never-move zoned document: it owns an `WritZone` (a segment arena) by value and places typed objects into it. A placed object never moves, so a pointer to it — and any self-relative zoned ref into it — stays valid for the container's lifetime; growth appends a fresh segment rather than reallocating. Both fields are `UnsafeCell` (interior-mutable, non-Freeze) so a shared `&Writ` may mutate the arena and root word. `writ_new(seg_size)` builds one (RAII-freed on drop); `set_root`/`root` hold the top-level `WAny` as a raw 8-byte word (0 = unset).
 
 *Divergence:* EXTENSION — an arena/document root (bump-region owner); adjacent to a typed_arena, no direct Rust std analog.
 

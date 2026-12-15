@@ -5,6 +5,7 @@
 package test;
 
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.lang.ptr;
 
 struct Inner<T> {
@@ -18,7 +19,7 @@ struct Holder<T> {
 
 fn make_holder<T>(v: T) -> Holder<T> {
     unsafe {
-        let ip: *mut Inner<T> = alloc(sizeof::<Inner<T>>()) as *mut Inner<T>;
+        let ip: *mut Inner<T> = alloc(Layout::new::<Inner<T>>()) as *mut Inner<T>;
         logos.lang.ptr::write(&mut ip.val as *mut T, v);
         ip.count = 1;
         return Holder { inner: ip };
@@ -67,7 +68,7 @@ fn main() -> i32 {
         ph2.inner.count = ph2.inner.count - 1;
         ph1.inner.count = ph1.inner.count - 1;
         if ph1.inner.count != 0 { return 9; }
-        dealloc(ph1.inner as *mut u8);
+        dealloc(ph1.inner as *mut u8, Layout::new::<Inner<i32>>());
 
         // ── T = i64 ──────────────────────────────────────────────────────────
         let mut g1: Holder<i64> = make_holder::<i64>(100 as i64);
@@ -82,7 +83,7 @@ fn main() -> i32 {
 
         pg2.inner.count = pg2.inner.count - 1;
         pg1.inner.count = pg1.inner.count - 1;
-        dealloc(pg1.inner as *mut u8);
+        dealloc(pg1.inner as *mut u8, Layout::new::<Inner<i64>>());
     }
     return 42;
 }

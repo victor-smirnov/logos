@@ -101,7 +101,7 @@
       "id": "writ.val.type-literal",
       "domain": "writ",
       "title": "Embedded Type literal in Writ value",
-      "statement": "`<type:IDENT path_step*>` (CFG_SLOT_TYPE) embeds a type path with an IDENT-only head plus additional path segments, used for CFG.path slot extraction; `<type:simple_type>` (WRIT_TYPE_LIT) is the general form accepting any simple_type so generic instantiations (e.g. `Vec<u8>`, `Result<T,E>`) reach sema as a structured TYPE child. Both embed a Logos Type as a first-class Writ value.",
+      "statement": "`<type:IDENT path_step*>` (CFG_SLOT_TYPE) embeds a type path with an IDENT-only head plus additional path segments, used for CFG.path slot extraction; `<type:type_ref>` (WRIT_TYPE_LIT) is the general form accepting any type_ref so generic instantiations (e.g. `Vec<u8>`, `Result<T,E>`) and tuples (e.g. `(i64, u64)`) reach sema as a structured TYPE child. Both embed a Logos Type as a first-class Writ value.",
       "evidence": [
         "tools/peg_gen_cpp/grammars/logos.peg#L3001-L3008"
       ]

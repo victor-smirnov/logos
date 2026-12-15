@@ -1,5 +1,5 @@
 // The expected type flows into what builds a value: struct fields (generic under an annotation too), a generic call's arguments (`Box::new(Vec::new())`), a variant's payload; a Rust-style `Index<Idx>` with `type Output` on a generic struct (rustc 1.98.1: 1 3 11 0).
-package expected_type_flows_into_builders;
+package expected_type_flows_into_builders; use logos.lang.ops;
 extern fn printf(fmt: *const u8, ...) -> i32;
 struct S { v: Vec<i64>, o: Option<Vec<i64>> }
 struct G2<T> { d: Vec<T> }

@@ -1,0 +1,17 @@
+// ADR 0059 R2 (D5): a TypeH splices into a TYPE position only. In an expression
+// position (`#ty` as a value) it is refused when the quote is lowered.
+package quote_typeh_expr_position_fail;
+use logos.std.compiler.metaprog;
+
+#[metaprog_handler("tyexpr")]
+fn tyexpr_hook(t: u32) -> () {
+    let ty: TypeH = type_named("i64", t);
+    let blob: QuoteItemBlob = quote_item! { fn g() -> i64 { return #ty; } };
+    unsafe { logos_emit_item_blob_subst(&blob); }
+    return;
+}
+
+#[tyexpr]
+struct S {}
+
+fn main() -> i32 { return 0; }

@@ -1,0 +1,10 @@
+// ADR 0058 R1 (ta19): a `let` of the alias type in a `#[define_opaque]` item defines it; a second item agrees.
+// rustc 1.98.1 --edition 2021, RUSTC_BOOTSTRAP=1, `#![feature(type_alias_impl_trait)]`: `5`, exit 0.
+package tait_let_defines;
+use logos.std.fmt;
+type It = impl Debug;
+#[define_opaque(It)]
+fn mk() -> It { let x: It = 5i32; x }
+#[define_opaque(It)]
+fn d() { let _x: It = 6i32; }
+fn main() { d(); println!("{:?}", mk()); }

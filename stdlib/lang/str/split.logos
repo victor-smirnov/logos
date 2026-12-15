@@ -16,6 +16,7 @@ package logos.lang.str;
 use logos.lang.iter;
 use logos.lang.option;
 use logos.lang.ops;
+use logos.lang.clone;
 
 /// Yields substrings of the input separated by a fixed multi-byte `str` separator.
 ///
@@ -24,6 +25,11 @@ pub struct Splitter<'a> {
     rest: &'a str,  // remaining input
     sep: &'a str,   // separator
     done: bool,     // true after final segment yielded
+}
+
+// Rust's `str::Split` and its kin are Clone (at a Clone pattern).
+impl<'a> Clone for Splitter<'a> {
+    fn clone(&self) -> Splitter<'a> { return Splitter { rest: self.rest, sep: self.sep, done: self.done }; }
 }
 
 impl<'a> Iterator for Splitter<'a> {
@@ -67,6 +73,10 @@ pub struct ByteSplitter<'a> {
     rest: &'a str,
     sep: u8,
     done: bool,
+}
+
+impl<'a> Clone for ByteSplitter<'a> {
+    fn clone(&self) -> ByteSplitter<'a> { return ByteSplitter { rest: self.rest, sep: self.sep, done: self.done }; }
 }
 
 impl<'a> Iterator for ByteSplitter<'a> {
@@ -114,6 +124,12 @@ pub struct SplitPat<'a, P> {
     pat:      P,
     pos:      usize,
     done:     bool,
+}
+
+impl<'a, P: Clone> Clone for SplitPat<'a, P> {
+    fn clone(&self) -> SplitPat<'a, P> {
+        return SplitPat { haystack: self.haystack, pat: self.pat.clone(), pos: self.pos, done: self.done };
+    }
 }
 
 /// Splits `s` on each match of pattern `p`, yielding sub-`str` views into `s`.

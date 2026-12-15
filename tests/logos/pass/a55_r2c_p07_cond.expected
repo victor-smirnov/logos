@@ -1,0 +1,12 @@
+exit: 0
+stdout:
+alloc 8
+took 7
+drop D7
+after
+dealloc 8
+--
+alloc 8
+after
+drop D7
+dealloc 8

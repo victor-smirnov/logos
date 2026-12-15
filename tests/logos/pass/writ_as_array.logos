@@ -1,7 +1,7 @@
 // Writ C6: Logos &[T] slice → typed writ array via `as <T>[]` cast.
 // The result is an Rc<Writ> whose root is a TypedArray<T>; verify content
 // via writ stringify.
-package writ_as_array;
+package writ_as_array; use logos.lang.ops;
 use logos.lang.writ.typed_arr;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;

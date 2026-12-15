@@ -17,7 +17,8 @@ package logos.mem.bt.node;
 
 use logos.mem.pkd;          // PkdAlloc, pkd_format
 use logos.lang.marker;      // SelfDescribing — MemNode is a DST ending in PkdAlloc
-use logos.lang.mem;         // alloc, dealloc, realloc_buf — node growth
+use logos.lang.mem;         // copy_bytes
+use logos.lang.alloc;
 
 /// A node with no children — every leaf. Reading a child column off such a
 /// node is a structural error, not a silently empty walk.
@@ -105,7 +106,7 @@ unsafe fn mn(base: *mut u8) -> *mut MemNode { return base as *mut MemNode; }
 /// reader needs no header field and no per-engine stamping. A node cloned from
 /// another must therefore pass `node_ncols(src)`, not `elements()`.
 pub unsafe fn node_alloc(block_size: u32, ncols: u32, snp: u64) -> *mut u8 {
-    let base: *mut u8 = alloc(block_size as usize);
+    let base: *mut u8 = alloc(pkd_block_layout(block_size));
     node_init(base, block_size, ncols, snp);
     return base;
 }
@@ -184,7 +185,7 @@ pub unsafe fn node_parts_slot(base: *mut u8) -> u32 {
 pub unsafe fn node_grow(base: *mut u8, total: u32) -> *mut u8 {
     let cur: u32 = node_block_size(base);
     if total <= cur { return base; }
-    let nb: *mut u8 = realloc_buf(base, total as usize);
+    let nb: *mut u8 = realloc(base, pkd_block_layout(cur), total as usize);
     node_set_extent(nb, total);
     return nb;
 }
@@ -249,7 +250,7 @@ pub unsafe fn node_dec_rc(base: *mut u8) -> u32 {
 }
 
 /// Frees a node block (header + region). Children are released by the caller.
-pub unsafe fn node_free(base: *mut u8) { dealloc(base); }
+pub unsafe fn node_free(base: *mut u8) { dealloc(base, pkd_block_layout(node_block_size(base))); }
 
 /// Copy the node at `root` into the fresh block `n` (allocated by the store
 /// with the same size and column count), stamped `cur`: the region

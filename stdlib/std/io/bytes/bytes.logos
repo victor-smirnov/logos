@@ -11,6 +11,7 @@
 package logos.std.io.bytes;
 
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.lang.atomic;
 use logos.mem.string;
 use logos.lang.str;
@@ -24,10 +25,10 @@ struct BytesInner {
 }
 
 unsafe fn inner_alloc(cap: usize) -> *mut BytesInner {
-    let inner: *mut BytesInner = alloc(sizeof::<BytesInner>()) as *mut BytesInner;
+    let inner: *mut BytesInner = alloc(Layout::new::<BytesInner>()) as *mut BytesInner;
     if inner == 0 as *mut BytesInner { return inner; }
     let mut data: *mut u8 = 0 as *mut u8;
-    if cap > 0 { data = alloc(cap); }
+    if cap > 0 { data = alloc(Layout::from_size_align_unchecked(cap, 1)); }
     inner.data     = data;
     inner.cap      = cap;
     logos.lang.ptr::write(&mut inner.refcount as *mut AtomicI32, atomic_i32_new(1));
@@ -42,8 +43,8 @@ unsafe fn inner_release(inner: *mut BytesInner) {
     if inner == 0 as *mut BytesInner { return; }
     let prev: i32 = (&mut inner.refcount).fetch_sub(1);
     if prev == 1 {
-        if inner.data != 0 as *mut u8 { dealloc(inner.data); }
-        dealloc(inner as *mut u8);
+        if inner.data != 0 as *mut u8 { dealloc(inner.data, Layout::from_size_align_unchecked(inner.cap, 1)); }
+        dealloc(inner as *mut u8, Layout::new::<BytesInner>());
     }
 }
 
@@ -193,7 +194,8 @@ impl BytesMut {
         if self.inner == 0 as *mut BytesInner {
             self.inner = inner_alloc(new_cap);
         } else {
-            self.inner.data = realloc_buf(self.inner.data, new_cap);
+            self.inner.data = if self.inner.data == 0 as *mut u8 { alloc(Layout::from_size_align_unchecked(new_cap, 1)) }
+                              else { realloc(self.inner.data, Layout::from_size_align_unchecked(cur_cap, 1), new_cap) };
             self.inner.cap  = new_cap;
         }
     }

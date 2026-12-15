@@ -9,7 +9,7 @@ fn sum(s: &[i32]) -> i32 {
 }
 
 fn main() -> i32 {
-    let b: Box<[i32]> = box_new::<[i32; 4]>([1,2,3,4]) as Box<[i32]>;
+    let b: Box<[i32]> = Box::<[i32; 4]>::new([1,2,3,4]) as Box<[i32]>;
     let n: usize = b.len();         // 4
     let s: i32 = sum(&b);         // deref Box<[i32]> → &[i32]; 1+2+3+4=10
     return s + (n as i32);        // 14

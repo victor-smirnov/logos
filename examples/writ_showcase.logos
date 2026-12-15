@@ -23,6 +23,7 @@ use logos.lang.rc;
 use logos.mem.string;
 use logos.lang.str;
 use logos.std.io;
+use logos.lang.ops;
 
 unsafe fn show(label: &str, root: WAny) {
     let s: String = stringify(root);

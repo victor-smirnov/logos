@@ -1,6 +1,6 @@
 // Owned holder handle (writ successor of DataOwn): the Held<T> couples the
 // object's lifetime to the holder Rc; reads stay valid as handles move around.
-package datatype_own;
+package datatype_own; use logos.lang.ops;
 use logos.lang.writ.container;
 use logos.lang.rc;
 

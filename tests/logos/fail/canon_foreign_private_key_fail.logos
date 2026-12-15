@@ -1,0 +1,12 @@
+// ADR 0059 R3a: a container's entry types resolve at the declaration, as written code naming them does. A key
+// naming another package's PRIVATE alias `P` (`use mycanonkey;`) is refused there: `let x: P = 0i64;` gives
+// "unknown type 'P'" in this module, and so does the column. Closed squeue row canon_foreign_private_key_admitted
+// (tier 2: the declaration compiled clean, its entry types travelled to Canon as text and nothing resolved them).
+// Logos design (ADR 0059 D3), not a Rust parity claim.
+package canon_foreign_private_key_fail;
+use mycanonkey;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+container S { kind ordered_map; entry { key: P, val: i64 } measure max(key); }
+fn main() -> i32 { return 0i32; }

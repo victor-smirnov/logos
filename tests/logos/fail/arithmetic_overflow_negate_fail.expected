@@ -1,0 +1,1 @@
+this arithmetic operation will overflow: attempt to negate `i16::MIN`, which would overflow (arithmetic_overflow)

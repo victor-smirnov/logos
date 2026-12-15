@@ -10,7 +10,7 @@ use logos.lang.ptr;
 
 #[tag_dispatch(WritTagSystem)] trait Sum2 { unsafe fn s(self: *const Self) -> i64; }
 #[type_code=161] #[datatype] struct Pair { a: i64, b: i64 }
-impl Sum2 for Pair { pub unsafe fn s(self: *const Pair) -> i64 { return self.a + self.b; } }
+impl Sum2 for Pair { unsafe fn s(self: *const Pair) -> i64 { return self.a + self.b; } }
 
 unsafe fn dispatch(za: WAny) -> i64 {
     let t: &tagged<WritTagSystem> Sum2 = za.resolve();

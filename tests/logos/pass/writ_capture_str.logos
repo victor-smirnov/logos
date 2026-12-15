@@ -1,6 +1,6 @@
 // Writ capture: str captured as WString into @-literals (writ template path).
 // C7-fix2: added stringify verification of captured string values.
-package writ_capture_str;
+package writ_capture_str; use logos.lang.ops;
 use logos.lang.writ.tmpl;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;

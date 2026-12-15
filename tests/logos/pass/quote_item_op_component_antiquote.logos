@@ -1,0 +1,44 @@
+// ADR 0048 R19 (OQ57): the `#fn` form of an access operation on a component, `op entry.key.0
+// <cmp> = #f [exact];`, inside a quote body: the antiquote substituter writes the fn into NAME, and
+// the column keeps its FIELD + INDEX. A component the rel lacks is refused at collect, so
+// compiling is the check.
+package main;
+
+use logos.std.compiler.metaprog;
+use logos.mem.collections.vec;
+
+pub struct Steps { pub n: i64 }
+pub trait StepSource { rel entry(key: (i64, i64), ts: i64); fn width(&self) -> i64; }
+pub fn steps_rows(s: &Steps) -> Vec<((i64, i64), i64)> {
+    let mut out: Vec<((i64, i64), i64)> = Vec::<((i64, i64), i64)>::new();
+    let mut i: i64 = 0i64;
+    while i < s.n { out.push(((i % 2i64, i % 3i64), i)); i = i + 1i64; }
+    return out;
+}
+pub fn steps_at(s: &Steps, a: i64) -> Vec<((i64, i64), i64)> { return steps_rows(s); }
+
+#[metaprog_handler("src_inject")]
+fn src_inject_hook(target_offset: u32) -> () {
+    let f: Ident = Ident::new("steps_at");
+    let blob: QuoteItemBlob = quote_item! {
+        impl StepSource for Steps {
+            rel entry = steps_rows;
+            op entry.key.0 eq = #f exact;
+            op entry.key.0 ge = #f;
+            op entry.key.0 le = #f;
+            fn width(&self) -> i64 { return self.n; }
+        }
+    };
+    unsafe { logos_emit_item_blob_subst(&blob); }
+    return;
+}
+
+#[src_inject]
+struct Marker {}
+
+fn main() -> i32 {
+    let s: Steps = Steps { n: 9i64 };
+    if s.width() != 9i64 { return 1i32; }
+    if steps_at(&s, 1i64).len() != 9 { return 2i32; }
+    return 0i32;
+}

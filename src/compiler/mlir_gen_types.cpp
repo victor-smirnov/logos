@@ -537,29 +537,6 @@ MLIRGenImpl::Layout MLIRGenImpl::struct_def_layout(
     return { ans.layout.size, ans.layout.align };
 }
 
-// Is this struct UNSIZED — does it carry an `[T]` / `dyn` tail, at any depth?
-// `MemNode`'s last field is a `PkdAlloc`, whose last field is a `[u8]`, so the
-// property has to be transitive: MemNode has no static size either. TRANSITIVE
-// and CONSERVATIVE — an unresolvable field type answers "not unsized", which
-// keeps the type IN the comparison rather than silently out of it.
-bool MLIRGenImpl::struct_is_unsized(lir_view::StructView sv,
-                                    std::unordered_set<std::string>& seen) {
-    using K = LogosType::Kind;
-    if (!seen.insert(qualify_pkg(sv.pkg(), sv.name())).second) return false;
-    const TypePoolImpl* p = pool_impl();
-    for (auto f : sv.fields()) {
-        TypeRef ft = f.type(p);
-        auto k = TypeRef(ft).kind();
-        if (k == K::UnsizedSlice || k == K::UnsizedDyn) return true;
-        if (k == K::Struct || k == K::ZonedStruct) {
-            auto it = find_struct_def_it(ft);
-            if (it != all_struct_defs_.end() && struct_is_unsized(it->second, seen))
-                return true;
-        }
-    }
-    return false;
-}
-
 // The layout of an ENUM from its declaration. Split out of `layout_of`'s Enum
 // case for the same reason `struct_def_layout` was split out of the Struct
 // case: `verify_layout_engines` asks this engine, by registry name, at the
@@ -913,7 +890,7 @@ MLIRGenImpl::RefReprKind MLIRGenImpl::ref_repr_of(TypeRef t) {
         // classification is by the OUTER kind, matching today's field layout
         // (a Ptr-to-TraitObject field is an 8B thin slot; a bare TraitObject
         // field is the 16B inline fat pair).
-        // `&mut T` to a #[zone_mut] type is a FAT ref {data, zone=*mut Allocator}
+        // `&mut T` to a #[zone_mut] type is a FAT ref {data, zone=*mut WritZone}
         // carrying its Writ zone (the allocator rides the &mut → grow methods
         // reach it from &mut self). Shared `&T` / `*T` stay thin (read never grows).
         case K::MutRef: {
@@ -1116,25 +1093,28 @@ lay::ArmDesc MLIRGenImpl::niche_arm_desc(TypeRef t) {
         }
     }
     const bool raw_dst = k == K::DstRef && TypeRef(t).raw_fat();
-    return lay::arm_desc_of_kind(t, pointee_align, nonnull_wrapper, raw_dst && dst_tail_is_dyn_(t));
+    return lay::arm_desc_of_kind(t, pointee_align, nonnull_wrapper, raw_dst && pointee_meta_(struct_tail_(t)) == lay::Meta::VTable);
 }
-bool MLIRGenImpl::dst_tail_is_dyn_(TypeRef t, int depth) {
-    using K = LogosType::Kind;
-    if (!t || depth > 16) return false;
-    auto it = all_struct_defs_.end();   // the instance, keyed by its concrete name: its fields are substituted
-    if (!t.type_args().empty()) {
-        auto ta = t.type_args();
-        const std::string pkg(t.pkg_name());
-        const std::string c = concrete_struct_name_raw(t.struct_name(), std::vector<TypeRef>(ta.begin(), ta.end()), pkg);
-        it = all_struct_defs_.find(qualify_pkg(pkg, c));
-        if (it == all_struct_defs_.end()) it = all_struct_defs_.find(c);
-    }
+lay::Meta MLIRGenImpl::pointee_meta_(TypeRef t) {
+    return lay::pointee_meta(t, [this](TypeRef s) { return struct_tail_(s); });
+}
+
+TypeRef MLIRGenImpl::struct_tail_(TypeRef t) {
+    auto sv = struct_instance_(t);
+    return sv.valid() && !sv.fields().empty() ? TypeRef(sv.fields().back().type(pool_impl())) : TypeRef{};
+}
+
+lir_view::StructView MLIRGenImpl::struct_instance_(TypeRef t) {
+    if (!t || t.struct_name().empty()) return {};
+    // The instance, keyed by its concrete name (its fields are substituted), for any kind naming a struct
+    // (a custom-DST pointer `&Buf` too, which `concrete_struct_name` declines).
+    auto ta = t.type_args();
+    const std::string pkg(t.pkg_name());
+    const std::string c = concrete_struct_name_raw(t.struct_name(), std::vector<TypeRef>(ta.begin(), ta.end()), pkg);
+    auto it = all_struct_defs_.find(qualify_pkg(pkg, c));
+    if (it == all_struct_defs_.end()) it = all_struct_defs_.find(c);
     if (it == all_struct_defs_.end()) it = find_struct_def_it(t);
-    if (it == all_struct_defs_.end() || !it->second.valid() || it->second.fields().empty()) return false;
-    TypeRef last(it->second.fields().back().type(pool_impl()));
-    if (!last) return false;
-    if (last.kind() == K::UnsizedDyn) return true;
-    return (last.kind() == K::Struct || last.kind() == K::ZonedStruct) && dst_tail_is_dyn_(last, depth + 1);
+    return it == all_struct_defs_.end() ? lir_view::StructView{} : it->second;
 }
 
 void MLIRGenImpl::register_tagged_enum(lir_view::EnumView ed) {
@@ -1621,10 +1601,11 @@ void MLIRGenImpl::verify_layout_engines() {
         std::unordered_set<std::string> seen;
         Layout a = struct_def_layout(dit->second, seen);
         if (dit->second.is_union()) continue;
-        {
-            std::unordered_set<std::string> dseen;
-            if (struct_is_unsized(dit->second, dseen)) continue;
-        }
+        // An unsized struct has no static size: `layout_of` (the sized PREFIX) and the LLVM stand-in
+        // aggregate answer different questions. Any field, not only the tail: a `#[self_describing]`
+        // DST may sit before it (`W { b: B, _t: PhantomData<T> }`).
+        if (std::ranges::any_of(dit->second.fields(), [&](auto f) { return pointee_meta_(f.type(pool_impl())) != lay::Meta::Thin; }))
+            continue;
         ++n_defs;
         if (canary_a && n_defs == 1) a.size += 1;
         if (a.size != c_size)

@@ -420,6 +420,23 @@ inline bool int_arm_of_kind(LogosType::Kind k, uint32_t& bits, bool& sgn) noexce
     }
 }
 
+// ADR 0055 D2: the metadata a pointer to `t` carries, as rustc's `ptr_metadata_ty` over `struct_tail`:
+// none for a sized pointee, the length for `[T]` / `str`, the vtable for `dyn`, and a struct's tail's,
+// recursively. `tail_of(s)`: the last field of the struct instance `s` after substitution (null: none);
+// the engine's registry answers it, the law walks it. A type parameter is Thin: asked after substitution.
+enum class Meta : uint8_t { Thin, Len, VTable };
+template <class TailOf>
+Meta pointee_meta(TypeRef t, TailOf&& tail_of) {
+    using K = LogosType::Kind;
+    for (int depth = 0; t && depth < 32; ++depth, t = tail_of(t)) {
+        const K k = t.kind();
+        if (k == K::UnsizedSlice) return Meta::Len;
+        if (k == K::UnsizedDyn) return Meta::VTable;
+        if (k != K::Struct && k != K::ZonedStruct) return Meta::Thin;
+    }
+    return Meta::Thin;
+}
+
 // ADR 0052 D8: the word of a fat pointer that is never null by the handle's
 // form, as rustc's niche: the data half (0) of `&`/`&mut`/Box/Rc/Arc of `dyn`,
 // `[T]`, `str` or a custom DST; the vtable half (8) of a raw `*const/*mut dyn`
@@ -433,10 +450,10 @@ inline int nonnull_fat_word(TypeRef t, bool dyn_tail) noexcept {
     if (!t.raw_fat()) return 0;
     return k == K::TraitObject || (k == K::DstRef && dyn_tail) ? 8 : -1;
 }
-// A `#[non_null]` struct is one pointer, thin (8) or fat (16, `Rc<dyn Tr>`),
-// whose first word is never null.
+// A `#[non_null]` struct's first word is a pointer that is never null: thin (8), fat (16, `Rc<dyn Tr>`), and
+// followed by an allocator (`Box<[T], &A>`, 24; ADR 0056 D4: rustc's niche is the data pointer at any size).
 constexpr bool nonnull_wrapper_size(uint64_t size) noexcept {
-    return size == 8 || size == 16;
+    return size >= 8;
 }
 
 // Build an `ArmDesc` for the payload types every engine can classify without

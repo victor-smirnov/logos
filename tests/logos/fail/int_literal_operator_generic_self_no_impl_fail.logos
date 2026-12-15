@@ -1,0 +1,15 @@
+// `G { t: 0 } + x` over `Add<u8>`, `Add<u16>` for G<i32> with x never fixed: both variables fall back to i32 and
+// no impl answers. rustc 1.98.1: error[E0277] cannot add `i32` to `G<i32>`.
+package int_literal_operator_generic_self_no_impl_fail;
+use logos.lang.ops;
+use logos.std.fmt;
+use logos.lang.cmp;
+struct G<T> { t: T }
+impl Add<u8> for G<i32> { type Output = i32; fn add(self, x: u8) -> i32 { x as i32 + 100 } }
+impl Add<u16> for G<i32> { type Output = i32; fn add(self, x: u16) -> i32 { x as i32 + 200 } }
+fn m() -> i32 {
+    let x = 3;
+    let r = G { t: 0 } + x;
+    return r;
+}
+fn main() -> i32 { return m(); }

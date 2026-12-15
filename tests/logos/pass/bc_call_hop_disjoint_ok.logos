@@ -5,7 +5,7 @@
 //   · a shared field borrow live across a disjoint read
 //   · two disjoint index borrows of one array
 //   · a shared user-`Deref` borrow live across a disjoint field read
-package bc_call_hop_disjoint_ok;
+package bc_call_hop_disjoint_ok; use logos.lang.ops;
 struct S { f: i64, g: i64 }
 struct T { tf: i64 }
 struct C { t: T, cf: i64 }

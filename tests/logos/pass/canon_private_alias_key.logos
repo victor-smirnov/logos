@@ -1,0 +1,29 @@
+// canon_private_alias_key — ADR 0059 D5a: a PRIVATE alias as a Canon key (`type Ix = Id; type Id = i64;`, and a tuple alias over one). Since ADR 0059 R3a the key resolves to i64 at the declaration, so the CFG document spells `i64`, names no private alias, and the family is the shared i64 one (before R3a it named the declaring package as its `"home"` and the family was emitted there). Before D5a the family lived in logos.gen and was refused 99 x "'Ix' is private to package" (squeue row canon_private_alias_key_refused, closed here). The public twin is canon_alias_key_ordered.
+// Logos design, not a Rust parity claim: Rust has no Canon; the rule is ADR 0054 visibility applied to generated items.
+// Expected by hand: T holds (7,1) and (-2,9); its last (max key) is (7,1) -> exit 0; a wrong last -> 1.
+package canon_private_alias_key;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.lang.result;
+use logos.lang.option;
+type Id = i64;
+type Ix = Id;
+type Pair = (Ix, u64);
+container S { kind ordered_map; entry { key: Ix, val: i64 } measure max(key); }
+container T { kind ordered_map; entry { key: Pair, val: () } measure max(key); }
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let mut s = create_ctr::<typeof(S)>(&s1, 2u64).unwrap();
+    s.insert(5i64, 50i64).unwrap();
+    s.insert(-3i64, 30i64).unwrap();
+    let mut t = create_ctr::<typeof(T)>(&s1, 3u64).unwrap();
+    t.insert((7i64, 1u64)).unwrap();
+    t.insert((-2i64, 9u64)).unwrap();
+    let a: (i64, u64) = t.last().unwrap();
+    if a.0 != 7i64 || a.1 != 1u64 { return 1i32; }
+    return 0i32;
+}

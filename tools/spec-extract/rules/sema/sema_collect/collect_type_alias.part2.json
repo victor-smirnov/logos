@@ -7,8 +7,8 @@
     {
       "id": "trait.impl.foreign-private-trait-error",
       "domain": "trait",
-      "title": "impl of a foreign private trait is an error",
-      "statement": "In `impl Trait for T`, if `Trait` resolves to a trait that is not accessible from the impl site (not pub, or module-only and outside its module), the impl is rejected (privacy error). The check fires at the impl site that introduces the foreign trait name.",
+      "title": "a trait named where it is not accessible is an error",
+      "statement": "A trait is checked with `is_accessible_from` wherever it is named (ADR 0054 D3): an impl header, a bound, `dyn Trait`, `impl Trait` and the trait of a qualified call `<T as Tr>::m` naming an inaccessible trait report \"'Tr' is private to package 'p'\"; a method call finds no method of an inaccessible trait (rustc E0599).",
       "evidence": [
         "src/compiler/sema_collect.cpp#L2685-L2699"
       ],
@@ -126,7 +126,7 @@
       "id": "trait.impl.method-visibility-inherits-trait",
       "domain": "trait",
       "title": "trait-impl methods inherit trait accessibility",
-      "statement": "Methods in a trait impl take their accessibility from the trait: if the trait is reachable, its impl methods are public (forced is_pub). `pub fn` is disallowed inside trait/trait-impl blocks. Methods of an inherent impl (no trait) keep their explicit pub/private status.",
+      "statement": "The items of a trait impl take the trait's visibility (ADR 0054 D3). A visibility marker on one (`pub fn`, `pub const`, `pub(crate) fn`) is refused: \"visibility qualifiers are not permitted here (E0449)\". Methods of an inherent impl (no trait) keep their own visibility.",
       "evidence": [
         "src/compiler/sema_collect.cpp#L3175-L3212"
       ],

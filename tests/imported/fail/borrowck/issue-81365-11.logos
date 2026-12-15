@@ -3,7 +3,7 @@
 // shelf: fail — REFUSED since 2026-08-29 (was root bck.B: a place reached
 //   through a reference-returning CALL recorded no loan, because the walker
 //   stopped at the call and `bp.root` stayed empty)
-package issue_81365_11;
+package issue_81365_11; use logos.lang.ops;
 struct DerefTarget { target_field: bool }
 struct Container { target: DerefTarget, container_field: bool }
 impl Deref for Container { type Target = DerefTarget; fn deref(self: &Self) -> &DerefTarget { return &self.target; } }

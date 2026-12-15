@@ -1,0 +1,16 @@
+// A tuple scrutinee `(e(), 0)`: rustc tests the tuple's enum field and walks its variants last first, so
+// `(E::B, _)` is walked before `(E::A, _) => return`; the walk keyed a tuple pattern by its arm position.
+// rustc 1.98.1 --edition 2021: error, unconditional_panic (the base compiled it).
+package unconditional_panic_tuple_pattern_order_fail;
+use logos.std.fmt;
+#[allow(dead_code)]
+enum E { A, B }
+fn e() -> E { E::A }
+fn k() -> usize { 9 }
+fn f() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    match (e(), 0) { (E::B, _) => { let _x = a[i]; } (E::A, _) => return 1, }
+    return 7;
+}
+fn main() -> i32 { println!("{}", f()); let _ = k(); return 0; }

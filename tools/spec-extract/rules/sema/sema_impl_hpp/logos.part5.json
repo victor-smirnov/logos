@@ -318,8 +318,8 @@
     {
       "id": "module.visibility.pub-module-only",
       "domain": "module",
-      "title": "pub(module) exports within the owning module only",
-      "statement": "An item marked `pub(module)` is exported within its owning module only (module-linkage: visibility crosses package boundaries inside the same module) but is not visible to external consumers; `pub(module)` implies `pub` at the package level.",
+      "title": "Restricted items are visible in their scope package and its descendants",
+      "statement": "A restricted item (`pub(crate)`, `pub(super)`, `pub(in path)`) is visible from its scope package and every descendant of it in the item's own module, and from nowhere else; one predicate, `is_accessible_from`, decides every check (ADR 0054 D2).",
       "evidence": [
         "src/compiler/sema_impl.hpp#L2428",
         "src/compiler/sema_impl.hpp#L2548-L2551"

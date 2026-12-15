@@ -1,0 +1,9 @@
+// Closed squeue row box_int_literal_into_dyn_refused (tier 3): `Box::new(30)` where a `Box<dyn TD>` is
+// expected (`impl TD for i32`) took the expected `dyn TD` for Box::new's `T` and was refused ("unsized type").
+// The expectation is a coercion target: a `Sized` parameter takes no unsized type from it, `T` is the
+// literal's, and the unsize selects the one integer type implementing TD. rustc 1.98.1 --edition 2021: exit 30.
+package box_int_literal_into_dyn_refused;
+trait TD { fn d(&self) -> i32; }
+impl TD for i32 { fn d(&self) -> i32 { *self } }
+fn mktd() -> Box<dyn TD> { Box::new(30) }
+fn main() -> i32 { return mktd().d(); }

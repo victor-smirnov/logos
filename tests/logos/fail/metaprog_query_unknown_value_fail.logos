@@ -1,0 +1,21 @@
+// Name-keyed host queries are loud on a miss (metaprog audit c3, ADR 0059 D4):
+// an unknown const name is a compile error (before: "").
+package metaprog_query_unknown_value_fail;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.anyval;
+use logos.lang.str;
+
+pub struct Pt { pub x: i64 }
+pub enum Ordering { Lt, Gt }
+
+#[metaprog_handler("q")]
+fn q_hook(target_offset: u32) -> () {
+    let r: &str = value_type_name("NO_SUCH_CONST");
+    if r.len() == 99 { return; }
+    return;
+}
+
+#[q]
+pub struct Anchor { pub a: i64 }
+
+fn main() -> i32 { let o = 1i64.cmp(&2i64); return 0; }

@@ -2,7 +2,7 @@
 // zone_seal test): objects allocated in a container stay valid while a holder
 // handle (Held<T> / the Rc) is alive; the never-move arena needs no seal step —
 // immutability-of-the-past is structural.
-package writ_zone_seal;
+package writ_zone_seal; use logos.lang.ops;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
 use logos.lang.rc;

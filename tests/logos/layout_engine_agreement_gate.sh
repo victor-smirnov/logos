@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# layout_engine_agreement_gate.sh LOGOSC LIB_DIR
+# layout_engine_agreement_gate.sh LOGOSC LIB_DIR PART
+#   PART = scan (0, 0b) | census (1..2b) | run (3, 4) | all. Each part is its own
+#   lt test (one_scheduler_lint: lt runs them at once); the parts share nothing
+#   but the selftested parser, and each floors the canaries it fires.
 #
 # THE ENGINES THAT SIZE A VALUE MUST AGREE — ALL OF THEM — AND THE CHECK MUST
 # PROVE, IN THE SAME RUN, THAT IT COULD STILL SEE A DISAGREEMENT.
@@ -248,6 +251,9 @@ set -euo pipefail
 
 LOGOSC="${1:?logosc path}"
 LIB_DIR="${2:?lib dir}"
+PART="${3:?part: scan|census|run|all}"
+case "$PART" in scan|census|run|all) ;; *) echo "FAIL: unknown part $PART"; exit 1;; esac
+in_part() { [ "$PART" = all ] || [ "$PART" = "$1" ]; }
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 # ── FLOORS: MEASURED VALUES, WITH THE MEASUREMENT ────────────────────────────
@@ -392,9 +398,12 @@ VERDICT_KEYS='struct_types,fields,defs,enum_types,unmatched,declined,disagreemen
 # that stops firing already fails the gate at its own site, and one that is
 # DELETED drops the tally under this floor.
 # MEASURED 2026-08-01: dl-reach 4, engines 4, rule-selector 1, declined 1, enum
-# rows 1, inverted run-oracle probe 1 = 12.
+# rows 1, inverted run-oracle probe 1 = 12. Per part: scan 5, census 6, run 1.
 MIN_DLREACH_CANARIES=4
-MIN_CANARIES=12
+MIN_CANARIES=0
+in_part scan   && MIN_CANARIES=$((MIN_CANARIES + 5))
+in_part census && MIN_CANARIES=$((MIN_CANARIES + 6))
+in_part run    && MIN_CANARIES=$((MIN_CANARIES + 1))
 N_CANARIES=0
 CANARY_NAMES=()
 caught() {   # caught <name> <detail…> — THE ONLY WAY TO ANNOUNCE A CAUGHT CANARY
@@ -565,6 +574,30 @@ canary() {   # the SAME path with one engine moved by one byte: the census MUST
     caught "$engine" "$N_BAD disagreement(s), e.g. $(grep -m1 -- "$engine says" "$TMPD/err" | sed 's/^ *//')"
 }
 
+floor() {   # floor <what> <got> <want>
+    # ⚠ THE NON-NUMBER IS CHECKED FIRST, EXPLICITLY. `[ "$got" -lt N ]` on
+    # anything that is not an integer exits 2 with "integer expression expected"
+    # and `if` reads a non-zero status as FALSE — the floor then never fires.
+    # That is exactly how this gate stayed green with `defs` unparsed. Every
+    # value reaching here now comes from verdict.py and IS an integer; this
+    # guard is so that a future arithmetic path cannot re-open the hole.
+    case "$2" in
+        ''|*[!0-9-]*)
+            echo "FAIL: $1 — the measured value is '$2', which is NOT A NUMBER."
+            echo "       A floor cannot be applied to it, and a floor that cannot"
+            echo "       be applied must never read as a floor that held."
+            exit 1 ;;
+    esac
+    if [ "$2" -lt "$3" ]; then
+        echo "FAIL: $1 — observed $2, floor $3 (MEASURED)."
+        echo "       A floor here is the value this gate actually saw, not a"
+        echo "       fraction of it. If the drop is deliberate, edit the floor and"
+        echo "       put its ground in the commit message."
+        exit 1
+    fi
+}
+
+if in_part scan; then
 # ── 0. WHO CAN REACH AN llvm::DataLayout — ASKED OF THE BUILD ────────────────
 # `mlir::DataLayout` accumulates a struct's members at their STORE size while
 # `llvm::StructLayout` — the layout the object is emitted with — accumulates
@@ -716,6 +749,8 @@ echo "[layout-gate] the rule selectors (Uni / niche_enum / tagged_enum) are name
 echo "              ONLY by layout_law.hpp"
 caught "rule-selector scan" "the planted TU naming lay::Uni and both enum rules"
 
+fi
+if in_part census; then
 # ── 1. THE BASELINE, AND ITS POPULATION IS DERIVED FROM THE STDLIB TREE ──────
 #
 # ⚠⚠ THE PREVIOUS BASELINE IMPORTED NOTHING, AND ITS ZERO SAID SO.
@@ -785,28 +820,6 @@ EOF
 census "$TMPD/base.logos"
 BASE_TYPES=$N_TYPES; BASE_FIELDS=$N_FIELDS; BASE_DEFS=$N_DEFS
 echo "[layout-gate] empty-program reference: $BASE_TYPES struct types, $BASE_FIELDS fields, $BASE_DEFS defs"
-floor() {   # floor <what> <got> <want>
-    # ⚠ THE NON-NUMBER IS CHECKED FIRST, EXPLICITLY. `[ "$got" -lt N ]` on
-    # anything that is not an integer exits 2 with "integer expression expected"
-    # and `if` reads a non-zero status as FALSE — the floor then never fires.
-    # That is exactly how this gate stayed green with `defs` unparsed. Every
-    # value reaching here now comes from verdict.py and IS an integer; this
-    # guard is so that a future arithmetic path cannot re-open the hole.
-    case "$2" in
-        ''|*[!0-9-]*)
-            echo "FAIL: $1 — the measured value is '$2', which is NOT A NUMBER."
-            echo "       A floor cannot be applied to it, and a floor that cannot"
-            echo "       be applied must never read as a floor that held."
-            exit 1 ;;
-    esac
-    if [ "$2" -lt "$3" ]; then
-        echo "FAIL: $1 — observed $2, floor $3 (MEASURED 2026-08-01)."
-        echo "       A floor here is the value this gate actually saw, not a"
-        echo "       fraction of it. If the drop is deliberate, edit the floor and"
-        echo "       put its ground in the commit message."
-        exit 1
-    fi
-}
 floor "baseline struct types the verifier walked" "$BASE_TYPES"  "$MIN_BASELINE_TYPES"
 floor "baseline fields compared (B vs C)"         "$BASE_FIELDS" "$MIN_BASELINE_FIELDS"
 floor "baseline defs compared (A vs C)"           "$BASE_DEFS"   "$MIN_BASELINE_DEFS"
@@ -982,6 +995,8 @@ if ! grep -qE 'layout_gate_lattice\.(EB_|GB_)[a-z0-9]+:' "$TMPD/err"; then
 fi
 caught "enum rows reach the comparison" "e.g. $(grep -m1 -E 'layout_gate_lattice\.(EB_|GB_)' "$TMPD/err" | sed 's/^ *//')"
 
+fi
+if in_part run; then
 # ── 3. the RUN oracle: measured tail offsets and measured field offsets ──────
 # `size_of` is a CLAIM. Where the tail lands is a FACT: the program writes
 # through the fat pointer and scans the allocation for the byte it wrote.
@@ -1113,6 +1128,9 @@ for f in layout_adjacent_narrow_fields layout_zero_size_enum_payload \
     echo "[layout-gate] $f: exit 0, $N_TYPES struct types verified"
 done
 floor "authored layout fixtures run" "$NFIX" 4
+fi
+
+if in_part census; then
 
 echo "[layout-gate] OK — stdlib baseline $STD_TYPES/$STD_FIELDS/$STD_DEFS over"
 echo "              $N_PKGS packages DERIVED from the stdlib tree (nobody maintains"
@@ -1126,6 +1144,7 @@ echo "              WAS READ BY verdict.py OUT OF A JSON VERDICT — no sed on"
 echo "              prose, no grep -c as a measurement — and the parser passed"
 echo "              its own selftest first — whose case count it PRINTS, so no"
 echo "              number here restates a measurement nothing pins."
+fi
 # ⚠ AND NEITHER DOES THIS ONE. Both the count and the list are what `caught`
 # accumulated during THIS run; the floor is the only maintained number, and a
 # canary that was deleted rather than fixed lands under it.

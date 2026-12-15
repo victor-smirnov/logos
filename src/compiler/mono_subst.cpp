@@ -6,6 +6,8 @@
 
 namespace logos::compiler {
 
+namespace lay = logos::compiler::layout;
+
 // Phase 5.B step 3: thin wrapper around TypePool::intern_foreign so all
 // "pull a foreign TypeRef into our local pool" calls have a uniform name
 // at the call site. Recursion lives on TypePool itself (so non-Mono
@@ -19,7 +21,8 @@ TypeRef Mono::subst_type(TypeRef tv, const SubstMap& s) noexcept {
     if (!tv) return tv;
     // An integer inference variable (`?lK`, ADR 0030 S7): the function's
     // solution (sema's infer_substs), never `{integer}` past this point.
-    if (tv.kind() == LogosType::Kind::IntLit && !std::string_view(tv.type_var_name()).empty()) {
+    if ((tv.kind() == LogosType::Kind::IntLit || tv.kind() == LogosType::Kind::FloatLit) &&
+        !std::string_view(tv.type_var_name()).empty()) {
         auto it = s.find(std::string(tv.type_var_name()));
         return it != s.end() ? it->second : tv;
     }
@@ -143,6 +146,7 @@ TypeRef Mono::subst_type(TypeRef tv, const SubstMap& s) noexcept {
             LogosTypeBuilder snt; snt.kind = LogosType::Kind::Slice;
             snt.elem = inner.elem();
             if (raw_ptr) { snt.mut_ptr = tv.mut_ptr(); snt.const_val = int64_t(TypeRef::RAW_FAT_BIT); }
+            else snt.mut_ptr = tv.kind() == LogosType::Kind::MutRef;   // `&mut X` at `X = [U]` (sema's subst_type_sema)
             return out_.type_pool.alloc(std::move(snt));
         }
         // Phase 1B-4: same canonicalisation for UnsizedDyn → TraitObject.
@@ -160,41 +164,19 @@ TypeRef Mono::subst_type(TypeRef tv, const SubstMap& s) noexcept {
             return out_.type_pool.alloc(std::move(tnt));
         }
         // Phase 1B-14: when substitution lands a custom-DST struct as the
-        // pointee (is_dst on its LStructDef), canonicalise to DstRef.
-        // Mirror of sema_decl's resolve_type canonicalisation, applied at
-        // mono substitution time when T binds to a DST struct.
+        // pointee, canonicalise to DstRef. Mirror of sema_decl's resolve_type
+        // canonicalisation, applied at mono substitution time.
         if (inner && (inner.kind() == LogosType::Kind::Struct ||
                       inner.kind() == LogosType::Kind::ZonedStruct)) {
             std::string sn(inner.struct_name());
-            // Phase 1B-14: trust the template's is_dst flag. For generic
-            // DST instantiations (post-subst last field unsized), sema's
-            // canonicalisation already produced DstRef at type-resolution
-            // time; we don't repeat the recursive check here (it would
-            // re-walk the struct's field type, potentially deep into
-            // self-referential generic types).
-            // M2: bare-first lookup preserves prior behavior for this
-            // specific call (DST flag is pkg-independent in practice, but
-            // bare-first is the historical ordering here).
             auto sit_ptr = find_struct_template_bare_first(inner.pkg_name(), sn);
-            // Per-instance DST: the template is NOT flagged is_dst (its tail is
-            // a generic `T`, not a literal `[U]`), but THIS instantiation bound
-            // that tail param to an unsized type — `Inner<dyn Tr>` /
-            // `RcInner<dyn Tr>`. The instance is then a custom-DST and `*mut/&`
-            // to it is a fat pointer (inst_is_dst_: the template's last field is
-            // the tail type-param, and this instance binds it to an unsized type
-            // or to such an instance — never through a pointer).
-            // Without this, a generic method's `self.inner.field` baked a thin
-            // GEP at sema-lower time and reads the fat pointer's data half as
-            // the field → garbage. Mirrors sema is_effective_dst at mono time.
-            const bool inst_dst = !(sit_ptr.valid() && sit_ptr.is_dst()) && inst_is_dst_(inner);
-            // Non-generic custom-DST (`*mut Foo`, Foo has a `[u8]`/`dyn` tail):
-            // struct_templates_ is generics-only, so sit_ptr is null here —
-            // consult the all-structs index so a non-generic DST pointee
-            // canonicalises to DstRef too (matches sema's PTR_TYPE resolve;
-            // prevents the field-repr divergence that left it thin Ptr).
+            // A DST pointee — declared (`struct Buf { .., tail: [u8] }`) or by THIS instantiation
+            // (`RcInner<dyn Tr>`, `O<S<[T]>>`) — makes `*mut/&` to it a fat pointer. Without this, a
+            // generic method's `self.inner.field` baked a thin GEP at sema-lower time and reads the fat
+            // pointer's data half as the field → garbage.
             auto any_sit = find_any_struct(inner.pkg_name(), sn);
-            bool tmpl_dst = (sit_ptr.valid() && sit_ptr.is_dst()) ||
-                            (any_sit.valid() && any_sit.is_dst());
+            const bool dst = (inner.kind() == LogosType::Kind::Struct || inner.kind() == LogosType::Kind::ZonedStruct) &&
+                             pointee_meta_(inner) != lay::Meta::Thin;
             // Writ / RefRepr: a `#[self_describing]` DST recovers its tail
             // length from an in-band prefix field, so a RAW `*const/*mut Self`
             // stays THIN (kind=Ptr, 8B) — do NOT canonicalise to fat DstRef.
@@ -207,7 +189,7 @@ TypeRef Mono::subst_type(TypeRef tv, const SubstMap& s) noexcept {
                 LogosTypeBuilder nt = tv.to_builder(); nt.pointee = inner;
                 return out_.type_pool.alloc(nt);
             }
-            if (tmpl_dst || inst_dst) {
+            if (dst) {
                 LogosTypeBuilder dn; dn.kind = LogosType::Kind::DstRef;
                 dn.struct_name = sn;
                 dn.pkg_name = std::string(inner.pkg_name());
@@ -233,18 +215,6 @@ TypeRef Mono::subst_type(TypeRef tv, const SubstMap& s) noexcept {
             new_args.push_back(na);
         }
         if (!changed) return tv;
-        // `Box<T>` at T := `dyn Tr` is the owning trait object (sema's
-        // subst_type_sema collapses it the same way).
-        if (new_args.size() == 1 && new_args[0] && is_stdlib_box(tv)) {
-            TypeRef ti(new_args[0]);
-            if (ti.kind() == LogosType::Kind::UnsizedDyn) {   // `Box<&dyn Tr>` owns a reference (ADR 0047 D11)
-                LogosTypeBuilder to = ti.to_builder();
-                to.kind = LogosType::Kind::TraitObject;
-                // owning kind in the low byte; the Send/Sync bound bits (8, 9) ride along
-                to.const_val = int64_t(uint8_t(TypeRef::OwningKind::Box)) | (ti.const_val().value_or(0) & int64_t(0x300));
-                return out_.type_pool.alloc(std::move(to));
-            }
-        }
         LogosTypeBuilder nt = tv.to_builder();
         nt.type_args = std::move(new_args);
         // Track this instantiation for struct monomorphization.
@@ -582,6 +552,8 @@ TypeRef Mono::subst_type(TypeRef tv, const SubstMap& s) noexcept {
             if (!found) return tv;
         }
         if (cur.kind() == lir_schema::writ_val::Code::Type) {
+            // ADR 0060 D1: the literal carries its resolved type; the name is for a literal without one.
+            if (TypeRef r = lir_view::WVTypeView{cur}.type(out_.type_pool.impl())) return subst_type(r, s);
             std::string tname(lir_view::WVTypeView{cur}.name());
             if (TypeRef r = mono_typeref_by_name_(tname)) return r;
             return tv;
@@ -591,33 +563,6 @@ TypeRef Mono::subst_type(TypeRef tv, const SubstMap& s) noexcept {
     default:
         return tv;
     }
-}
-
-bool Mono::inst_is_dst_(TypeRef inner, int depth) {
-    if (!inner || depth > 16) return false;
-    if (inner.kind() != LogosType::Kind::Struct && inner.kind() != LogosType::Kind::ZonedStruct) return false;
-    auto sit = find_struct_template_bare_first(inner.pkg_name(), std::string(inner.struct_name()));
-    if (!sit.valid() || sit.is_dst() || sit.fields().empty() || sit.type_params_empty()) return false;
-    TypeRef lastf = sit.fields().back().type(out_.type_pool.impl());
-    if (!lastf) return false;
-    auto tps = sit.type_params();
-    auto args = inner.type_args();
-    if (lastf.kind() == LogosType::Kind::TypeVar) {
-        for (size_t i = 0; i < tps.size() && i < args.size(); ++i) {
-            if (tps[i].name() != lastf.type_var_name()) continue;
-            // Only the unsized pointee is a tail: a TraitObject arg (`&dyn Tr`, `Box<dyn Tr>`) or a
-            // `&[T]` Slice is a SIZED fat value held inline (ADR 0047 D11).
-            const auto ak = args[i].kind();
-            return ak == LogosType::Kind::UnsizedDyn || ak == LogosType::Kind::UnsizedSlice ||
-                   inst_is_dst_(args[i], depth + 1);
-        }
-        return false;
-    }
-    // ADR 0052 R3b: a struct tail over the params (`O<T> { .., s: S<T> }`).
-    if (lastf.kind() != LogosType::Kind::Struct && lastf.kind() != LogosType::Kind::ZonedStruct) return false;
-    SubstMap m;
-    for (size_t i = 0; i < tps.size() && i < args.size(); ++i) m[std::string(tps[i].name())] = args[i];
-    return inst_is_dst_(subst_type(lastf, m), depth + 1);
 }
 
 } // namespace logos::compiler

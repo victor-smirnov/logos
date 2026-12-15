@@ -1,1 +1,1 @@
-operator '<': type mismatch (fn() -> i64 vs fn(i64) -> i64)
+operator '<': mismatched types — expected `fn() -> i64`, found `fn(i64) -> i64` (E0308)

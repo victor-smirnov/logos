@@ -1,0 +1,19 @@
+// SOUNDNESS QUEUE row trait_default_mut_self_ret_dyn_impl_refused (tier 3, `refuses`). A trait's SECOND
+// default method spelling `Self` (`fn me_m(&mut self) -> &mut Self { self }` after `fn me(&self) -> &Self`),
+// inherited by `impl Look for dyn Tr`, is refused: "unknown type 'Self'" in `$dyn$Tr__me_m`.
+// rustc 1.98.1 --edition 2021: exit 3.
+// Found by ADR 0055 R1's battery (the `inv_*` loan axis); main before R1 fails the same way. Rowed
+// with reason 3, its own cost: the inherited default's `Self` is bound for named and listed structural impl
+// targets only (sema_collect, the G160-3 leak), not for `dyn Tr`; binding it for every unnamed target is a
+// change of every inherited default, priced by its own census.
+package trait_default_mut_self_ret_dyn_impl_refused;
+use logos.mem.boxed;
+trait Tr { fn get(&self) -> i64; }
+struct A { x: i64 }
+impl Tr for A { fn get(&self) -> i64 { self.x } }
+trait Look { fn look(&self) -> i64; fn me(&self) -> &Self { self } fn me_m(&mut self) -> &mut Self { self } }
+impl Look for dyn Tr { fn look(&self) -> i64 { self.get() } }
+fn main() -> i32 {
+    let mut q: Box<dyn Tr> = Box::new(A { x: 3 });
+    return q.me_m().look() as i32;
+}

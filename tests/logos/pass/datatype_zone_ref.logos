@@ -1,6 +1,6 @@
 // Typed holder handle (writ successor of DataRef): Held<T> pins the
 // container while reads flow through a plain &T.
-package datatype_zone_ref;
+package datatype_zone_ref; use logos.lang.ops;
 use logos.lang.writ.container;
 use logos.lang.rc;
 

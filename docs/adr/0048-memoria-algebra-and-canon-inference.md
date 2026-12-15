@@ -188,12 +188,24 @@ Each row is a commit with gates. No row changes behaviour of an existing contain
 | R15 | a keyless count reporter on a source with no `order` (OQ54): the reporter call is not offered and the count folds, instead of i64-typed bounds that do not compile against a non-i64 reporter. LANDED. Detail below |
 | R16 | the R11 statistic on the multimap (OQ53): `statistics (key[, val])` on `kind multimap`, rebuilt from the pair walk, its estimate declared on `entry`; a value box priced in a join. Detail below |
 | R17 | one meaning for the multimap's `size()` (OQ56): `size` counts keys on every surface, as C++ Memoria's `sizes()[0]`; the row count is `rows()`; the statistic is told which member counts its population. LANDED. Detail below |
+| R18 | a tuple key's integer components as statistic columns (OQ46): `statistics (key.0, key.1)` on a tuple-keyed ordered map, its estimate declared on `entry(key.0, key.1)`, the planner reading `x.key.N` bounds. The parse of `c.N` in a column list is main's (compiler). LANDED. Detail below |
+| R19 | the leading component of a tuple key as an access path (OQ57): `op entry.key.0 eq/ge/le` on a tuple-keyed ordered map, a range over the key's byte order; the planner narrows `x.key.0 <cmp> a` with it. The parse of `op <rel>.c.N` is main's (compiler). LANDED. Detail below |
+| R20 | a compound prefix of a tuple key as an access path (OQ58): `op entry.(key.0, key.1) eq/ge/le` on a tuple-keyed ordered map, `key.0 == a && key.1 <cmp> b` as one range over the key's byte order. The pair's parse with components and with `ge`/`le` is main's. LANDED. Detail below |
+| R21 | a two-ended range as an access path (OQ59): `op entry.key between`, `op entry.key.0 between` and `op entry.(key.0, key.1) between` on the ordered maps, `lo <= c <= hi` (and `key.0 == a && b1 <= key.1 <= b2`) as one range over the key order instead of one bound and a filter. The `between` comparison and its two-bound signature are main's (compiler). LANDED. Detail below |
+| R22 | a user type as a key (OQ27): a struct or enum key with a `RowKey` impl, `#[derive_row_key]` writing one in field order (the order `#[derive_ord]` gives), admitted by asking metaprog (`has_trait_named`); any other named key refused with `key_order`. Detail below |
+| R23 | a float key as data (OQ16/OQ48, User option A): `F64Data`/`F32Data` as keys and tuple components through `RowKey` by `f64_data_key`; bare `f64` stays refused; `DView` orders f64/f32 by the same key; float statistic columns. Detail after R22 |
+| R24 | the sequence and the vector as Deem DML targets (OQ36): append in query order, delete as retain, update as set; the statement reads the snapshot before it. Detail after R23 |
+| R25 | the tree as a Deem DML target (OQ39): a leaf under a parent, delete of a leaf, label update; parent ids from the snapshot before the statement. Detail after R24 |
 
 ## Recorded, not fixed
 
 Recorded for User under the float rule; D6 (key order from the type's algebra) removes the mechanism behind both:
 - `DView::compare` orders an f64 as the unsigned compare of its LE bytes (from the code), and a DView map stores an f64 key as raw LE bytes, which the tree compares bytewise. Both misorder negative floats.
 - A bounded `Map<f64, V>` does not compile: `delta_since` needs `Hash`/`Eq` on the key (run). The emitter would otherwise write the key as `key as u64`, a saturating conversion, but that path is unreachable. The first-letter signed test the older text named was removed in R3a (eb094cfb1). See OQ16.
+
+Status after R23:
+- `DView::compare` orders f64/f32 by the data key since R23b (`writ_dview_compare_float`). The DView map's storage of an f64 key was not re-measured, so it stays recorded.
+- Under option A a bare `f64` key stays refused, and `F64Data`/`F32Data` are the keys (R23a). The bounded `Map<f64, V>` path is therefore refused by design and is not a defect to fix.
 
 ## R1 detail
 
@@ -625,7 +637,7 @@ Budget, declared before the code: R7.1 about 120 lines in Canon plus about 20 in
 
 Open questions:
 - **OQ26** (proposed: one `rowkey` byte column now; columnar later): the encoding of an all-fixed-width tuple. The alternative splits it into one FSE column per component, compared lexicographically across columns, which is faster to compare, compresses per column, and is Memoria's columnar leaf. It needs a multi-column key in the leaf, the branch separators and the checker. The byte column reuses the existing path and makes one form for both BTSS and BTFL. Proposed: bytes in R7; columnar as a later row, as the cost model's (OQ7) first real choice between two encodings of one key.
-- **OQ27** (proposed: not in R7): a user type as a key (a struct with `Ord` and `RowKey` impls). Canon sees type spellings and cannot ask whether a type implements a trait. One option needs no new mechanism: admit any non-scalar key as `rowkey`, and let the compiler check `Ord`/`RowKey` where the family calls them, as Rust checks a bound at its use. That removes an admission list (D6), but the error appears in emitted code. R7 admits scalars and tuples of them, and refuses the rest with `key_order`.
+- **OQ27** (proposed: not in R7): a user type as a key (a struct with `Ord` and `RowKey` impls). Canon sees type spellings and cannot ask whether a type implements a trait. One option needs no new mechanism: admit any non-scalar key as `rowkey`, and let the compiler check `Ord`/`RowKey` where the family calls them, as Rust checks a bound at its use. That removes an admission list (D6), but the error appears in emitted code. R7 admits scalars and tuples of them, and refuses the rest with `key_order`. **Corrected ** the premise is wrong. Canon can ask: metaprog's `has_trait_named(trait, type)` (`logos.mem.core.compiler.metaprog.ast`) answers it, and the wql planner already asks it nine times. Taken as R22.
 - **OQ28** (proposed: not in R7): the six traits of the Problem section (`KeyCodec`, `RowKey`, `IndexValue`/`IndexId`, `BatchMapEntry`, `DmlOwn`, `Datum`) as instances of D6's two families. R7 uses Rust `Ord` as the order and `RowKey` as the order-preserving encoding, and leaves the other four as they are. Consolidating them is its own row, after R7, with a census of their users.
 - **OQ29** (proposed: yes): `char`, `usize` and `isize` as key components, added to `RowKey` (`char` as its u32 code point, `usize`/`isize` as u64/i64).
 
@@ -1403,3 +1415,333 @@ Open questions:
 - **OQ48** (float columns) falls under the float rule: recorded for User, not fixed.
 - **OQ42, OQ52, OQ55** wait for a use; **OQ43, OQ45** are answered no.
 - **`EQ_NLT`** (C++ `SeqOpType`): `select_fw_eq_nlt` returns the earlier of the rank-th `== s` and the rank-th `< s`. In `~/cxx/memoria` it is called only inside `core/packed` (the SSRLE sequence and the datatype buffer); no container calls it. Logos's `SeqOp` stays without it until a container needs it.
+
+## R18 detail (ACCEPTED, User «согласен на OQ46, согласуй правку разбора с main»): a tuple key's components as statistic columns (OQ46); LANDED
+
+**Today.** A tuple-keyed ordered map (`key: (A, B)`, R7) is the `{N}Raw` byte-key map plus a typed wrapper (`emit_rowkey_surface`) and its source (`emit_rowkey_source`: rel `entry(key, val)`, `key` one column of the tuple type, `order entry = key`, `unique entry = key`, no `estimate`, no `agg count`). Canon refuses `statistics (key)` on it (`ERR_STATISTICS_TYPE`: a statistic column is an integer; fixture `container_statistics_tuple_key_fail`). The rowkey path passes `""` as statistics and returns before the `emit_ctr_statistics` call.
+
+**Spelling.** `statistics (key.0, key.1);` in the container, `estimate entry(key.0, key.1) = <fn>;` in the source. A column `c.N` names component `N` of column `c`. One level only.
+
+**Parts.**
+- **Compiler (main).** `rel_col` in `logos.peg` accepts `IDENT . <tuple index>` as one NAME `"c.N"`, so the statistics clause, `render_col_list_` and the persisted estimate columns carry it as text. The `estimate` member check accepts `c.N` when `c` is a rel column. Requested from main; R18 code on deem waits for it.
+- **Canon** (`cv_vocab`'s statistics check). On an ordered map whose key is a tuple: `key.N` is admitted when `N` is below the arity and component `N` is an integer type. Refusals, each with its own message: `key.N` on a non-tuple key; `N` out of range; a non-integer component. `val` keeps its R12 rule. Bare `key` on a tuple key keeps its refusal. At most two columns (the statistic takes two).
+- **Family.** The rowkey path passes the statistics on. The wrapper gets the members the statistic reads (`ms()`, `ctr_id` access, `leaf_batches()` over the raw map's walk with per-component accessors `key<N>_at(i)` that decode the key once per row), then `emit_ctr_statistics` with those accessors and the component types, `popm = size`. The source impl declares `estimate entry(key.0[, key.1])` when a statistic is declared, in the same three forms as the map's.
+- **Planner** (`plan_walker.logos`). `pw_conj_bound` reads `x.c.N` (a field of a field) as column `c` component `N`, typed by the tuple's component `N`; `pw_estimate_call` matches an estimate column `c.N` to it. A component bound never reaches a reporter or an access path in this row: `op entry.key` stays a whole-key operation.
+
+**Not in this row.** A key-prefix range as an access path (`key.0 == a` as a range over the byte order) is a separate question (OQ57, recorded): the statistic prices it, but the scan stays a scan.
+
+**Budget.** Canon 25, family 50, planner 45: about 120 code lines on deem, excluding main's part. Fixtures, expected from a model before the code:
+- `memoria_map_tuple_key_statistics`: a `(i64, u64)`-keyed map, estimates over component boxes against brute force, quantiles of both components, before and after `analyze()`.
+- `deem_join_tuple_key_estimate`: a join whose size for a tuple-keyed source is priced by the component estimate (trace `size from box estimate`), and the unpriced control without the clause.
+- `container_statistics_tuple_component_fail` (+ two more refusals in the same family of fixtures).
+
+**Controls.** Drop the `estimate` member: the join's size goes back to the full row count. Swap the component accessors: the estimate fixture fails.
+
+### R18 as landed
+- **Compiler (main), three commits.** 61234d12d: `rel_col` takes `c.N`, read as the text `c.N` by the statistics clause, `render_col_list_` and the `estimate` check. 99c1b7795: a Writ literal's `<type:T>` takes any `type_ref`, so a tuple key can be written in a cfg document. 12350d0e9: the `estimate` check reads a trait-parameter column at the impl's trait argument (`K` → `(i64, u64)`). The second and third were found by this row's fixtures, not foreseen in the detail.
+- **Deem, +222/−32 in stdlib (net 190, 15 of them comments; budget 120, so 1.58×, reported before the commit).** Without the comments and the neighbour below, about 163 lines (1.36×). The overrun:
+  - the source impl in three forms (no estimate, one column, two columns), as for the map and the multimap;
+  - per-component batch accessors `key_N_at`, and `leaf_batches()` on the wrapper;
+  - `emit_ctr_statistics` gained `hs`, the store handle expression (`self`, or `self.raw` under the tuple-key wrapper); its 8 `ms()` and 6 `ctr_id` reads go through it;
+  - `quantile_key_N` names (`.` → `_`), written with a byte loop because `String::replace` added an ABI symbol;
+  - the cfg document of a tuple key holding `str` (its own text branch) carries `statistics` too.
+  - Canon 12, spec helpers 26 (`cf_parse_index`, `ty_tuple_comp`), planner 48 (`pw_conj_bound_c`, `pw_field_comp`, `pw_col_is`; the old `pw_conj_bound` refuses a component, so reporters and access paths are unchanged).
+- **Neighbour fixed in the same commit** (`rexpr_walk.logos`, `base_only_conjunct`). A conjunct over a nested path (`x.key.0`) was judged "base only", because `root_ident_name` of the base `x.key` is "". So it was hoisted to the outer loop of a join where `x` is not bound, and the query did not compile ("undefined variable 'x'"). This was so before R18 too: same failure with the HEAD planner and no statistic. The fix walks the path to its root name.
+- **Fixtures**, expected from models written before the code (`sandbox/r18/tkstat_model.py`, `jointk_model.py`). Both matched on the first green run.
+  - `memoria_map_tuple_key_statistics`: Tk `(i64, u64)`, estimates over component boxes, quantiles of both components; Sk `(str, u32)` with `statistics (key.1)`.
+  - `memoria_join_tuple_key_estimate`: the three component boxes price Big at 24710, 9998 and 2471; no filter prices it at 100000.
+  - Refusals: `container_statistics_tuple_component_range_fail`, `_type_fail` (a `str` component), `container_statistics_scalar_component_fail`. main's pinned refusal `container_statistics_tuple_component_fail` is removed: Canon now admits `key.0`.
+- **Controls.**
+  - The two-column `estimate` member dropped: the join's boxed lines go back to n 100000 (fixture red).
+  - Tk's `key_1_at` reading component 0: the estimates go wrong ("BAD" on two boxes) and so do the quantiles (fixture red).
+- ABI: `git diff abi/` empty. Store ledger mem.bt 2778 → 2791 (the fixtures' calls).
+
+## R19 detail (User «согласен, пиши OQ57»): the leading component of a tuple key as an access path (OQ57)
+
+**Today.** A tuple-keyed ordered map's source (`emit_rowkey_source`) declares `op entry.key eq/ge/le` on the whole key only. A filter on a component (`x.key.0 == a`) is priced by the R18 statistic, but the plan scans: `plan_narrow_rel` reads the column with `pw_field_col`, which for `x.key.0` gives the name `0`, no column of the rel, so the rule is `AR_SCAN_FOREIGN`.
+
+**Why a range.** The row codec (`rowkey.logos`) writes a tuple as its components' encodings concatenated, each prefix-free and order-preserving (fixed-width integers; a string escaped and ended by `00 00`). So with `p = row_bytes(&a)`:
+- `key.0 == a` ⇔ the key's bytes start with `p` ⇔ `p <= bytes < succ(p)`;
+- `key.0 >= a` ⇔ `bytes >= p`;
+- `key.0 <= a` ⇔ `bytes < succ(p)`.
+
+`succ(p)` is `p` with its trailing `FF` bytes dropped and the last byte incremented; none when `p` is all `FF` (`u64::MAX`, `i64::MAX`), and then the upper end is the end of the map. No stored key equals `succ(p)`: a stored key holds at least one more component, so it is longer than `p`. Only component 0 is a range by itself; a bound on `key.1` is a range only under an equality on `key.0` (not in this row).
+
+**Spelling.** `op entry.key.0 eq = <fn> exact;` (and `ge`, `le`), the column written `c.N` as R18 writes it in `statistics` and `estimate`.
+
+**Parts.**
+- **Compiler (main).** `rel_op` accepts `<rel>.<c>.<N>` as the op's column, carried as the text `c.N` (as `rel_col` does since R18). Sema checks the base `c` is a column of the rel and `N` below the arity of its type, with the messages of the R18 `estimate` check. The natspec already carries the column as text. Requested from main; deem's part waits for it.
+- **Codec** (`rowkey.logos`). `row_prefix_end(p: &Vec<u8>) -> Vec<u8>`: `succ(p)`, empty for none. An added symbol (ABI spec regenerated in the same commit).
+- **Family.** The `{N}Raw` byte map gets `__ctr_bin_<raw>(c, lo, hi)`: the entries of `[lo, hi)`, the third walk beside `bfrom` and `bupto` (only on a tuple key's raw map). The wrapper gets three fns over component 0's type: `eq` = `bin(p, succ(p))` (`bfrom(p)` when none), `ge` = `bfrom(p)`, `le` = `bin("", succ(p))` (all rows when none). Every source impl form (plain, volume value, one- and two-column estimate) declares the three ops.
+- **Planner** (`plan_walker.logos`, `plan_narrow_rel`). The column is read with `pw_field_comp`: a component `N` of column `c` looks up the op column `c.N`, typed by the tuple's component (`tuple_component_ty`); a parameter bound must have that type. The rest of the rule (cover, exactness, retiring the filter) is unchanged, so `>`/`<` take `ge`/`le` with the filter kept, as on any column.
+
+**Not in this row.** A bound on `key.1` under `key.0 == a` (a compound prefix); component ops on a tuple-keyed set (its face has no source ops) or multimap; a component bound as a join's probe.
+
+**Budget.** Codec 10, family 45, planner 20: about 75 code lines on deem, excluding main's part. Fixture expected from a model written before the code:
+- `memoria_map_tuple_key_prefix`: Tk `(i64, u64)` and Sk `(str, u32)`; `==`, `>=`, `<=`, `>`, `<` on `key.0` with a literal and a parameter, against brute force; edges: a value absent, `i64::MIN`/`i64::MAX` (all-`FF` prefix), strings where one is a prefix of another (`"ab"` / `"abc"`), an empty string; the plan line for each query names the op, not a scan.
+
+**Controls.** Drop the three `op entry.key.0` declarations: the plan lines go back to a scan (fixture red, rows equal). `succ(p)` = `p` (no increment): `==` and `<=` return no rows of `a` (fixture red).
+
+### R19 as landed
+- **Compiler (main), b16d62f1b.** `rel_op` takes `<rel>.<c>.<N>`; `so.col` is the text `c.N`, checked by the R18 `estimate` check (trait-parameter column included); 5 refusal fixtures and 4 admits on main's side.
+- **Deem, +77 code lines in stdlib (budget 75).** Codec `row_prefix_end` (12, one added ABI symbol; additions do not move the version). Family 55: `__ctr_bin_<raw>` on a tuple key's raw map, the wrapper's `__ctr_bpeq_`/`__ctr_bpge_`/`__ctr_bple_`, and the three `op entry.key.0` lines in each of the four source impl forms. Planner 10 (`plan_narrow_rel` reads the column with `pw_field_comp`, types it with `tuple_component_ty`).
+- **Side effect, recorded.** A component filter on a source without a component op now reads as its own column with no covering op (`AR_SCAN_NO_COVER`) instead of a foreign column (`AR_SCAN_FOREIGN`). The ground census gates stay green. The eq op's card is `[one key]`, the card of any `eq`; it is used only to pick among covering ops.
+- **Neighbour fixed in the same commit** (`rexpr_walk.logos`, the streamed walk's state). A query parameter is re-bound once per packet from `&mut self`; a non-Copy one (`a: String`) was moved out (`let a: String = self.p_a;`, E0507), so a deem with a `String` parameter in its filter did not compile. Same failure on HEAD with no R19 code. It is now cloned when its type is not `Copy`; a `Copy` parameter's code is unchanged.
+- **Fixture** `memoria_map_tuple_key_prefix`, expected from `sandbox/r19/prefix_model.py` (comparisons on component 0 by brute force, no codec), written before the code. It matched first time. 11 queries; edges `i64::MIN`, `i64::MAX` (all-`FF` prefix, no successor), absent values, `""`/`"a"`/`"ab"`/`"abc"`. The plan lines are counted in `logos_09_seq_access_path`: `==` 3, `>=`/`>` 4, `<=`/`<` 4, no scan.
+- **Controls.**
+  - The three `op entry.key.0` declarations dropped: the gate goes red with 11 scans, and the fixture's rows stay equal.
+  - `row_prefix_end` without the increment: the fixture goes red.
+- Store ledger mem.bt 2791 → 2797 (the fixture's calls).
+
+## R20 detail (User «согласен, пиши OQ58»): a compound prefix of a tuple key as an access path (OQ58)
+
+**Today.** R19 narrows `x.key.0 <cmp> a`. In `key.0 == a && key.1 >= b` the planner tries each conjunct alone (ADR 0026 F1), lands on R19's `key.0 eq` and keeps `key.1 >= b` as a filter over every row of `a`. The pair op of R9.3 (`op <rel>.(c1, c2) eq`, carried as `c1+c2`, taken by `plan_pair_op`) takes only two plain columns and only `eq`.
+
+**Why one range.** With the codec of R19, `p0 = enc(a)` and `p01 = enc(a)·enc(b)` (concatenation; each encoding is prefix-free and order-preserving):
+- `key.0 == a && key.1 == b` ⇔ `p01 <= bytes < succ(p01)`;
+- `key.0 == a && key.1 >= b` ⇔ `p01 <= bytes < succ(p0)`;
+- `key.0 == a && key.1 <= b` ⇔ `p0 <= bytes < succ(p01)`.
+
+An empty `succ` (all-`FF` prefix) means the end of the map, as in R19.
+
+**Spelling.** `op entry.(key.0, key.1) eq = <fn> exact;` (and `ge`, `le`): the pair of R9.3 with components as columns. On a pair, the comparison is the second column's; the first is always `==`. For `eq` this is today's meaning, so existing pair ops are unchanged.
+
+**Parts.**
+- **Compiler (main).** The pair's two columns may be components `c.N` (checked by `rel_col_bad_` as a single `op` column is since R19), and a pair takes `ge`/`le` besides `eq` (the "a column pair answers only `eq`" refusal narrows to `gt`/`lt`). The natspec column stays `c1+c2`, now e.g. `key.0+key.1`. Requested from main; deem's part waits for it.
+- **Family** (`emit_rowkey_source`). Three wrapper fns over the types of components 0 and 1: `eq` = `bin(p01, succ(p01))`, `ge` = `bin(p01, succ(p0))`, `le` = `bin(p0, succ(p01))`, with `p01` the concatenation of `row_bytes(&a)` and `row_bytes(&b)`. Every source impl form declares the three ops.
+- **Planner** (`plan_pair_op`). Each pair op `c1+c2 <cmp>` is a candidate when the conjuncts hold `c1 == a` and a bound `c2 <cmp2> b` that the op covers (`ap_covers`); the columns are read with components (`pw_conj_bound_c`). The narrowest candidate wins (`eq` before `ge`/`le`), exactness breaks a tie. The op is exact for the query when its comparison is the conjunct's (`>`/`<` take `ge`/`le` and keep the filter), and the filter is dropped only when the query is these two conjuncts alone, as today.
+
+**Not in this row.** Both bounds on `key.1` under `key.0 == a` (`b1 <= key.1 <= b2`, one range with two ends): the planner takes one of them and keeps the other as a filter. Three components or more, or a prefix not starting at component 0; tuple-keyed sets and multimaps; a join probe.
+
+**Budget.** Family 35, planner 30: about 65 code lines on deem, excluding main's part. Fixture expected from a model written before the code:
+- `memoria_map_tuple_key_compound`: Tk `(i64, u64)` and Sk `(str, u32)` as in R19; `key.0 == a` with `key.1` under `==`, `>=`, `<=`, `>`, `<`, by literal and parameter, against brute force; edges: `a` absent, `b` absent, `b` at `u64::MAX` (all-`FF` `p01`), `a = i64::MAX` (all-`FF` `p0`), a string `a` that is a prefix of another (`"ab"` / `"abc"`), the empty string; the plan line for each query names the pair op.
+
+**Controls.** Drop the three pair declarations: the plan lines go back to R19's `key.0 eq` with the `key.1` filter kept (gate red, rows equal). `ge` built as `bin(p01, succ(p01))`: `key.1 >= b` returns only `b` (fixture red).
+
+### R20 as landed
+- **Compiler (main), d8e697e3c + e30cea86e.** A pair's columns are `rel_col` nodes read by `rel_col_text_` and checked by the shared `rel_col_bad_`; a pair answers `eq`, `ge`, `le` (`gt`/`lt` refused); natspec `key.0+key.1 <cmp>`, mixed pairs (`key.0+ts`) too. e30cea86e closed an ICE in `agg <rel>.(c1, c2)` the node change opened.
+- **Deem, +69 −18 code lines in stdlib (budget 65).** Family 34: `__ctr_bqeq_`/`__ctr_bqge_`/`__ctr_bqle_` (the prefix bytes are `row_bytes(&(a, b))`, the tuple codec's concatenation) and the three `op entry.(key.0, key.1)` lines in each of the four source impl forms. Planner 35 − 18: `plan_pair_op` reads both conjuncts with components (`pw_conj_bound_c`), takes a second-column bound the op covers, and chooses the narrowest pair op, exactness breaking a tie; a pair `eq` over plain columns plans as before.
+- **Neighbour fixed in the same commit** (`plan_narrow_rel`, `pw_conj_bound_c`). A non-Copy query parameter given to an op as its bound was passed by value, so a filter or a streamed walk's state that read it after the call did not compile (`use of moved value: 'a'` in `sk_eq_run`, R19's `key.0 eq` under a kept filter, on HEAD before any R20 code). It is passed as `a.clone()` when its type is not `Copy`.
+- **Fixture** `memoria_map_tuple_key_compound`, expected from `sandbox/r20/compound_model.py` (brute force, no codec), written before the code; it matched on HEAD through R19's op and the kept filter, and again with R20. 11 queries over 178 lines; edges `u64::MAX` and `u32::MAX` as `b` (all-`FF` tail), `(i64::MAX, u64::MAX)` (all-`FF` key, no successor), `i64::MIN`, absent `a` and `b`, `""`/`"ab"`/`"abc"`/`"abd"`. The plan lines are counted in `logos_09_seq_access_path`: `eq` 3 (exact), `ge` 4, `le` 4, none on R19's `key.0` walk, no scan.
+- **Controls.**
+  - The three pair declarations dropped: the gate goes red (all 11 back on `key.0`), the fixture's rows stay equal.
+  - `ge` built as `[p01, succ(p01))`: the fixture goes red.
+- Store ledger mem.bt 2797 → 2803. ABI unchanged (no new symbol).
+
+## R21 detail (User «согласен, пиши OQ59»): a two-ended range as an access path (OQ59)
+
+**Today.** An op answers one bound: `eq`, `ge` or `le` (`gt`/`lt` through `ge`/`le` and a kept filter). In `lo <= key <= hi` the planner (ADR 0026 F1, `plan_narrow_rel`) narrows by one conjunct and keeps the other as a filter, so `key >= lo` walks from `lo` to the end of the map and filters every row after `hi`. The same holds for `key.0` (R19) and for `key.1` under `key.0 == a` (R20, "Not in this row"). R13's count reporter already takes both ends; a walk does not.
+
+**OQ59** (User: an op with two bounds): `between`, inclusive at both ends, as SQL's `BETWEEN`. The op's fn takes the two bounds after the handle: `fn(c, lo, hi)`; on a pair, `fn(c, a, b1, b2)` (the first column `==`, the second between). `lo > hi` is an empty walk, not an error. The alternative, a planner that intersects a `ge` walk with an `le` end, needs no new comparison, but the walk types have no common "stop at" face across families, and a declared op keeps the family the only one that knows its order.
+
+**Ranges.**
+- Fixed-width ordered map (`emit_cow_map`, the `kid` key form): land at `seek_key(lo)` as `ge` does; the end is the `le` end of `hi` (`seek_key(hi)`, +1 when it lands on `hi`); `endr = max(st, e)`.
+- Tuple-keyed map (`emit_rowkey_source`), with `enc` = `row_bytes` and `succ` = `row_prefix_end` (empty = the end):
+  - `key between`: `[enc(lo), succ(enc(hi)))`;
+  - `key.0 between`: `[enc(lo), succ(enc(hi)))` over component 0;
+  - `(key.0, key.1) between`: `[enc(a)·enc(b1), succ(enc(a)·enc(b2)))`.
+  - `bin(p, q)` with `p >= q` (as bytes, `q` non-empty) is an empty walk; checked in the fixture, not assumed.
+
+**Parts.**
+- **Compiler (main).** `between` is a comparison of a single `op` column (plain or `c.N`) and of a pair; the op's fn takes one more bound than for `eq`/`ge`/`le`. Sema reads no other op fn's parameters (natspec carries only the return type), so the check is `between`'s alone: arity `fn(c, lo, hi)` / `fn(c, a, b1, b2)`, both ends of one type, not compared with the column's type. Natspec cmp `between`. `gt`/`lt` stay refused on a pair. Requested from main; deem's part waits for it.
+- **Family.** One `between` wrapper per form above and the op lines in every source impl form of those two families (the cow map's `kid`-keyed forms and the rowkey source's four).
+- **Planner.** `ap_covers("between", want)` is false for every single bound: `between` is taken only when the conjuncts give both ends on the same column (or on `key.1` under `key.0 == a`). A new step before F1's one-conjunct narrowing: for each `between` op, find a lower conjunct (`>=`/`>`) and an upper one (`<=`/`<`) on its column (`pw_conj_bound_c`); argb `lo, hi`. Exact when both are non-strict; the two conjuncts are dropped only when they are the whole conjunction, as R20 does. A `between` beats one bound (`ap_card_of_cmp`: narrower than `ge`/`le`, wider than `eq`); `eq` on the same column still wins.
+
+**Not in this row.** The str-keyed map, the multimap (BTFL), the bytes-keyed BTFL family, the sequence's `pos`; a three-component prefix; a join probe; `between` with a strict end as its own comparison (strict ends take `between` and keep the filter).
+
+**Budget.** Family 40, planner 45: about 85 code lines on deem, excluding main's part. Fixture expected from a brute-force model written before the code:
+- `memoria_map_between`: an `i64 → u32` map (fixed-width) and the R20 maps Tk `(i64, u64)`, Sk `(str, u32)`; `lo <= c <= hi` with every mix of `<`/`<=` at each end, by literal and parameter, on `key`, `key.0` and `key.1` under `key.0 == a`; edges: `lo > hi`, `lo == hi`, `lo`/`hi` absent, `hi` at `MAX` (no successor), `lo` at `MIN`, strings sharing a prefix (`"ab"`/`"abc"`), `""`; the plan line of each query names the `between` op.
+
+**Controls.** Drop the `between` declarations: the plan lines go back to one bound with the other kept (gate red, rows equal). Build `between`'s end as `succ(enc(lo))`: the fixture goes red.
+
+### R21 as landed
+- **Compiler (main), 432ec21c9 (fix of babfccbec).** `op <rel>.c between` (c or `c.N`) and `op <rel>.(c1, c2) between`; natspec cmp `between`; only `between`'s fn is checked (arity, both ends one type).
+- **Deem, +93 −15 lines in stdlib (budget 85; comments included).**
+  - Family 56 (budget 40): `__ctr_bbtw_` on the cow map (`seek_key(lo)` to the `le` end of `hi`, clamped to an empty walk when `lo > hi`) and on the tuple key, `__ctr_bpbt_` on `key.0`, `__ctr_bqbt_` on `(key.0, key.1)` over `__ctr_bin_` (which already clamps `p >= q` to empty); 17 op lines (five cow map forms, four rowkey forms × 3). Over budget by the op lines, which the budget did not count per form.
+  - Planner 37 − 15 (budget 45): `CARD_SPAN` ("a bounded range") between `CARD_ONE` and `CARD_PART`; `plan_pair_op` takes a `between` op on one column or on a pair's second, with a lower (`>=`/`>`) and an upper (`<=`/`<`) conjunct; exact when both are non-strict; the filter is dropped when the conjunction is exactly those conjuncts.
+- **Fixture** `memoria_map_between`, expected from `sandbox/r21/between_model.py` (brute force, no codec), written before the code; it matched on HEAD by one bound and a kept filter, and again with R21. 26 queries over 362 lines. Plan lines counted in `logos_09_seq_access_path`: `bbtw` 4 exact + 6 with a strict end, `bpbt` 2 + 6, `bqbt` 2 + 6, no one-sided walk, no scan. 23 direct doors (the 3 whole-key queries with a strict end take a tuple parameter and are buffered).
+- **Controls.**
+  - The `between` declarations dropped: the gate goes red (all 26 back on one-sided walks), the fixture's rows stay equal.
+  - `key.0 between` ending at `succ(enc(lo))`: the fixture goes red.
+- **Corrected (run, not read):** a conjunction with `==` and both bounds on the same column took `between` (pair candidates are tried before ADR 0026 F1): right rows, a range walk where a point would do, on `key` and `key.0`. `plan_pair_op` now leaves a `between` candidate under an `==` on its column; `bat`/`bpeq` answer. memoria_map_between +2 queries (9 rows from the model), the gate counts both points; control: the guard removed → those 2 wants red, rows unchanged. +4 −1 in the planner.
+- Store ledger mem.bt 2803 → 2810. ABI unchanged.
+
+## After R21: `between` on the other ordered families
+
+- **OQ60** (recorded, User «запиши как OQ60 и не делай»; waits for a use): `op … between` on the families R21 left out: the u64 multimap (`emit_btfl_family`: `[seek_key(lo).rank, e(hi))`, the rows from R14's `mmbefore`), the bytes-keyed BTFL map, the str-keyed cow map, the sequences' `row.pos` (symseq, btvec). Each needs only a wrapper and its op lines; `plan_pair_op` takes `between` on any declared column. Today `lo <= c <= hi` there walks from one bound to the end of the container and filters the rest: the right rows, priced by the tail instead of the range. No query in the corpus reaches that cost, and C++ Memoria offers no `between` either (a seek and a hand-written stop), so the floor holds. Not taken now: no consumer, results unchanged.
+
+## R22 detail (User «делать»): a user type as a key (OQ27)
+
+**Today (run,, logosc 0.144.0+deem-g75b128af).** A tuple key with a struct component is refused (`key_order`, R7). A bare struct key is not: `container S { kind ordered_map; entry { key: Foo, val: u64 } … }` compiles, Canon takes the non-scalar column as variable width and builds a `&str`-keyed map, and the errors appear in emitted code (`expected &str, got Foo`; `no field a on type &str`). Over-acceptance with the error in the wrong place.
+
+**The question.** The tree compares stored bytes, so a key type needs an encoding whose byte order is its order. A tuple has one by construction (R7). For a user type the encoding is `RowKey` (`logos.mem.collections.rowkey`), whose contract is that byte order equals the type's order. Whether a type has an `Ord` does not answer it: a hand-written `Ord` (one field reversed, say) and a field-order encoding disagree, and the tree would return wrong ranges silently. So the rule asks for `RowKey`, not `Ord`.
+
+**Parts.**
+- **`#[derive_row_key]`** (stdlib metaprog handler beside `derive_ord`): `impl RowKey for T` over the fields in declaration order, each through its own `RowKey`; an enum writes its variant index (u32 BE) and then the variant's fields, which is `#[derive_ord]`'s order. A field with no `RowKey` is a compile error in the impl, as Rust's derive reports a missing bound.
+- **Canon.** `hir_width_props`: a key column whose type is a named type (not a scalar, `str`, a tuple, or a type parameter) gets `P_ROWKEY_TYPE` when `has_trait_named("logos.mem.collections.rowkey::RowKey", ty)`, else `P_UNORDERED`. A tuple component is judged the same way, so `(i64, Foo)` is admitted when `Foo` has `RowKey`. `P_ROWKEY_TYPE` takes the `ENC_ROWKEY` encoding, as a tuple does. The `key_order` refusal names the way out: `#[derive_row_key]` or an `impl RowKey`.
+- **Family.** `emit_rowkey_surface`/`emit_rowkey_source` with a non-tuple key: the whole-key ops only (`key eq/ge/le/between`); `key.N` forms are not emitted. A field condition (`e.key.a == 3`) stays a filter.
+- **Order of facts.** `has_trait_named` sees the impls lowered so far; the derive handler's impl must be a fact when the container handler runs. Checked by a probe before the code, with the impl written by hand and by the derive, before and after the container in the file.
+
+**Not in this row.** A key field as an access path (`key.a == x` as a prefix range, as R19 does for `key.0`); generic user key types (`Foo<T>`); `F64Data` (R23).
+
+**Budget.** Derive 70, Canon 30, family 20: about 120 lines on deem. Fixtures, with the expected output from a model written before the code (Python, sorting by the field tuple):
+- `memoria_map_struct_key`: a struct key `{ a: i32, s: String }` with `#[derive_row_key]` (negative `a`, strings sharing a prefix, `""`), an enum key (unit and data variants), a tuple `(Foo, u64)`, and a type with a hand-written `RowKey` that orders `a` descending (the scan follows its encoding). Ops `eq/ge/le/between` by parameter; a field filter; the plan line of each query in `logos_09_seq_access_path`.
+- `canon_struct_key_order_fail`: a struct key without `RowKey`, refused with `key_order` naming the derive.
+
+**Controls.** The derive writing the fields in reverse: the fixture goes red. `P_ROWKEY_TYPE` without the `has_trait_named` test (every named type admitted): the fail fixture goes green → its gate red.
+
+### R22 as landed
+- **`#[derive_row_key]`** (`stdlib/mem/core/compiler/metaprog/derive_row_key.logos`, 107 lines with comments): named, tuple and unit structs and fieldless enums; an enum writes its variant index (u32) first. Decoding builds each form with field syntax (`T { 0: … }` for a tuple struct), so each `rk_decode` is typed by its field. An enum with fields is refused by name: a tuple variant has no field syntax, and the compiler does not type a ctor argument from the variant (reported to main with the let-inference gap; main fixes both). `memoria_derive_row_key`: on every pair of values, byte order equals `#[derive_ord]`'s, and each value decodes to itself (named, tuple, unit, enum, nested).
+- **Canon.** The handler asks metaprog (`has_trait_named`, by the bare name or the last path segment) which named types in the key implement `RowKey`, before the facts are built (`container_item_run`), and passes the list in the spec line (`rowkey=`). The key column gets `P_ROWKEY_TYPE` (encoding `rowkey`, as a tuple) or `P_UNORDERED` (`key_order`, whose text now names the derive). A tuple component is judged the same way. `DView` and type parameters are not named types.
+- **Family.** The CFG document names a user key type from its package as a string (`"key": "test.Foo"`, as a `str` tuple key is spelled): the family is emitted into `logos.gen`, where the bare name does not resolve, and a `<type:…>` slot takes no path; the MIR re-derivation spells it the same way. The rowkey source emits the component ops (`key.0`, `(key.0, key.1)`) only for a tuple; a user type gets `key eq/ge/le/between`.
+- **Neighbour fixed.** `value_at` on a rowkey map with a `str` value returned a view of a local cursor and did not compile, on any tuple key (`(i64, u64) -> str`, main and deem alike); it reads through the map now.
+- **Found, main's:** derive handlers fire twice when a container and a deem query over it share the file (duplicate impls; also on main 0.129.0). The container fixture writes its impls by hand until main's fix lands; then it moves to the derives, and the derive takes enums with fields.
+- **Fixtures.** `memoria_map_struct_key` (struct `P`, `Desc` ordered descending by its own `RowKey`, fieldless `Color` with a `str` value, `(P, u64)`; 13 deems), expected from `sandbox/r22/struct_key_model.py` (orders by the type's order as a Python tuple, no codec), written before the fixture ran. `canon_struct_key_order_fail`, `derive_row_key_enum_fields_fail`. `logos_09_seq_access_path` counts the 13 plan lines (bat 1, bfrom 3, bupto 2 + 1 covering, bbtw 1, the field filter scans, 4 full scans).
+- **Controls.** The derive writing the variant index reversed: `memoria_derive_row_key` red. Every named type admitted: `canon_struct_key_order_fail` red. The `bbtw` line removed from a copy of the facts: the gate red.
+- **Budget: 120, landed +219 −38 in stdlib plus the 107-line derive (2.7×).** Over by three things the detail did not foresee: the facts must be asked in the handler, not in Canon (the spec plumbing, ~40); the family lives in `logos.gen`, so the key is named from its package through the CFG document and the MIR check (~45); the tuple-only component ops had to be split from the whole-key ones in the rowkey source (~40). Reported to User.
+- Store ledger mem.bt 2810 → 2818 (the fixture's store). ABI +1 symbol, no break.
+
+## R23 detail (option A, User «(A). И по остальным пунктам -- делать»): a float key as data
+
+What exists:
+- `F64Data`/`F32Data` (`logos.lang.num.float`): `Ord` by `f64_data_key`/`f32_data_key` (PostgreSQL data semantics: all NaNs one value and last, −0.0 == +0.0), `Eq`/`Hash` by `*_canon_bits`. No `RowKey`.
+- Canon refuses a float seek column (`float_key`, OQ16), and the refusal stays for bare `f32`/`f64`, as in Rust.
+- After R22, a named key type with a `RowKey` impl takes the rowkey encoding. But the family is emitted into `logos.gen` and names the key from the user's package (`test.F64Data`), which is wrong for a stdlib type. Metaprog has no query that answers which package declares a name.
+- The "Recorded, not fixed" DView item is half stale. The DView map orders its keys by the Writ order since R5a–R5c, and that order already treats floats as data (`memoria_dview_map_writ_order`: −0.0 and 0.0 are one key). Only `DView::compare` (`htag_cmp`) still compares an f64 as unsigned LE bytes, so negatives misorder.
+
+Rows, each a commit with its fixtures:
+- **R23a: keys.**
+  - `impl RowKey for F64Data/F32Data`: the i64 encoding of `*_data_key`. The decode inverts the total key (`b = k ^ m(k)`), so it returns the class's canonical member (+0.0, the quiet NaN), as `*_canon_bits` does.
+  - Canon names the two types in its vocabulary, as it names `DView`: the key and tuple components take `P_ROWKEY_TYPE` with no metaprog question, are not qualified by the user's package, and the rowkey families import `logos.lang.num.float`.
+  - Fixtures: `memoria_map_f64data_key` (−0.0/+0.0 one key, NaN last, ±inf, subnormals, a `(F64Data, i64)` tuple, `F32Data`; eq/ge/le/between), with expected from a Python model; `canon_float_key_fail` stays as is.
+  - About 50 lines.
+- **R23b: `DView::compare`.**
+  - `htag_cmp` takes W_F64/W_F32 arms by `*_data_key`.
+  - `htag_size`/`htag_align` know the two widths.
+  - Fixture: `writ_dview_compare_float` (pairs across sign, zeros, NaN, inf), checked against the Writ order on the same pairs.
+  - About 20 lines.
+- **R23c: statistic columns (OQ48).**
+  - `statistics_type` admits `F64Data`/`F32Data`.
+  - The zhist key is `*_data_key` flipped to u64, and its inverse goes through the total key.
+  - Scope is the families that already store such a column (the rowkey map's key and its key components). A family that does not store floats stays refused by name.
+  - About 40 lines.
+- **Budget: about 110 lines of stdlib in all.** An overrun past 1.5× of a row is reported before that row's commit.
+- **Canon naming the two types is a vocabulary choice, as for `DView`.** A user type named `F64Data` would shadow it. The general cure is a metaprog query for a name's declaring package; that is main's compiler, and I ask only if a use needs it.
+
+### R23a as landed
+- `impl RowKey for F64Data/F32Data` (rowkey.logos), as the detail says. Canon names the two types from their own package (`logos.lang.num.float.F64Data`), through the R22 path: the CFG string tag, the MIR spelling, and `has_trait_named` by the last segment.
+- **Found and fixed (deem's wql).** `ElTypes::class_of_name` read a type name the module view does not declare as INT. A deem over a source whose column is a struct from another module (`F64Data`) typed its output `(i64, u64)`, and the build failed. A struct the compiler knows (`struct_field_count > 0`) is NAMED now. An imported enum still falls to INT: main adds a host query `type_decl_kind` and makes an unknown name loud (main's).
+- Fixture `memoria_map_f64data_key`: ±inf, ±subnormal min, ±0.0 (one key), two NaNs of different sign and payload (one key, last), `F32Data`, `(F64Data, i64)`; eq/ge/le/between/lt. Expected from `sandbox/r23/f64key_model.py` (order from the rule, no codec), matched on the first run. Control: the encoding switched to raw `f64_to_bits` turns it red.
+- Budget: about 50, landed about 35 stdlib lines. ABI +4 symbols, no break. Store ledger mem.bt 2818 → 2825.
+
+### R23b as landed
+- `htag_cmp` (`DView::compare`) compares W_F64/W_F32 by `*_data_key`, the Writ order's float rule. `htag_size`/`htag_align` know the two widths. The "Recorded, not fixed" DView item is closed: the map half had been closed since R5a–R5c (Writ order), and this closes the compare half.
+- Fixture `writ_dview_compare_float`: `compare` agrees with `writ_order` on all 144 f64 pairs and all 100 f32 pairs (sign, zeros, subnormals, infinities, NaNs of both signs and two payloads). Control: the float arm disabled turns it red.
+- `f64` has no `Datum` impl, so `DView::from(&x)` does not take a float; a view is built from its parts. Not changed here.
+- Budget: about 20, landed 18 lines. ABI unchanged.
+
+### R23c as landed (OQ48 closed for keys)
+- `statistics_type` admits an ordered map's `F64Data`/`F32Data` key or key component (`key`, `key.N`). A value column and every other non-integer type are still refused, the message naming the new case.
+- The zhist key of such a column is its data key flipped as an i64 is. The inverse is the new `f64_from_data_key`/`f32_from_data_key` (logos.lang.num.float), which the R23a decode now uses as well.
+- The R22 non-tuple rowkey source declares `estimate entry(key)` when a statistic is declared; it had no statistic.
+- Fixture `memoria_map_f64data_statistics`: whole `F64Data` key (2000 values, -0.0 merged into +0.0, two NaNs as one, ±inf) and `(F64Data, i64)` with `statistics (key.0, key.1)`. True counts come from `sandbox/r23/fstat_model.py` (the data rule); each estimate brackets its truth and the quantiles are monotone. `canon_statistics_struct_key_fail`: a struct key's statistic is refused by name.
+- Control: the zhist key switched to the raw bits makes the first range's estimate miss (`BAD`).
+- Budget: about 40, landed +71 −13 (1.45×). The non-tuple estimate wiring was not in the detail. R23 in all: about 110 planned, about 111 landed. ABI +2 symbols, no break. Store ledger mem.bt 2825 → 2831.
+
+## R24 detail (OQ36, User «по остальным пунктам — делать»): the sequence and the vector as Deem DML targets
+
+What exists:
+- A DML statement is a query plus a write (`logos.std.wql.dml`). The handler (`wql.logos`, `deem_dml`) picks the write by the target's natspec. A unique `key` gives `DmlMap` (insert/upsert/delete/update by key). Otherwise it is `DmlBag` (by (key, val) pair). `crewrite::core_desugar_dml` sets the query's head: delete → `e.key` or `(e.key, e.val)`; update → old and new key and value.
+- The vector family's source is `rel row(pos, val)`, `order row = pos`. Its handle has `append`, `insert(pos, &buf)`, `insert_at`, `remove_at` and `set`.
+- The sequence family's source is `rel row(pos, sym, rk)`, `order row = pos`. Its handle has `append(&Vec)`, `insert(pos, &Vec)` and `remove(from, to)`, and no `set`.
+- Neither family implements a DML trait, so `insert into v …` on either is refused today: "not unique, not a bag", and no impl.
+
+Rule:
+- A target whose source is ordered by `pos` is positional. Its statements are:
+  - `insert into s <query>`: the query's rows are values (`val` or `sym`), appended in query order. A row is not a position.
+  - `delete from s e where P`: the query yields `e.pos`. The positions are removed in runs, from the highest down, so each position refers to the snapshot before the statement. That is delete as retain, in O(runs) tree edits.
+  - `update s e set val = E where P` (`sym` for the sequence): the query yields `(e.pos, E)`, and each position is set. Setting `pos` is refused: a position is not a column a row owns.
+  - `upsert into` is refused: there is no key to replace at.
+- The statement's query runs to completion before the first write, except the streaming insert, and that one does not read the target (E3's `dml_reads` check stays). So every position is in the snapshot before the statement.
+
+Parts:
+- `dml.logos`: trait `DmlSeq<V>`, with `dml_size`, `dml_fits`, `dml_append_run(&Vec<V>)`, `dml_remove_range(from, to)` and `dml_set(pos, &V)`; and `dml_seq_insert/delete/update` with the same refusal-before-write checks as the map writes: a position past the end, a position set twice, a row too large. About 70 lines.
+- `crewrite`: the positional head (`e.pos`, `(e.pos, E)`) and the refusals (setting `pos`, upsert). About 35.
+- `wql.logos`: the positional branch, picked by the natspec order `^pos`. About 30.
+- Families: `impl DmlSeq` for the vector (bulk append through its buffer; ranges through `remove_at`) and the sequence (`append`; `remove`; set as remove plus insert at the position). About 50.
+- **Budget: about 185 lines.** Split into R24a (traits, desugar, handler and the vector) and R24b (the sequence), each with its fixtures.
+
+Fixtures:
+- `memoria_vector_dml` and `memoria_sequence_dml`: insert from a query, delete with a predicate over `val` and over `pos` (adjacent and scattered positions), update `val`/`sym` from an expression of the row; then a statement over a target its own query reads. Expected comes from a Python list model written first.
+- `deem_dml_update_pos_fail` and `deem_dml_upsert_positional_fail`.
+- Controls: deleting positions in ascending order (the shift must turn the fixture red), and an update that reads the target after the first write.
+
+### R24a as landed (the vector)
+- `DmlSeq<V>` and `dml_seq_insert/insert_packet/delete/update` (dml.logos). The positional head and its refusals are in `crewrite::core_desugar_dml`. The handler picks the positional branch by the natspec order `^pos` (`dml_natspec_order`), for a target whose key is not unique. `deem_in` takes the flag beside `key_unique`.
+- A delete sorts its positions and removes maximal runs from the highest down. A position found twice is removed once. A position outside the target is an ICE: the statement's own scan produced it. An update refuses a repeated position (`KeyRepeated`).
+- The vector family implements `DmlSeq`: an append run is one buffered splice at the end, and a range is removed by `remove_at` from its top.
+- Fixture `memoria_vector_dml`: 3000 values, a delete by value (scattered), a delete of one position run, an update by value, an insert that reads its own target, and a delete with no predicate; size, sum, head and tail after each statement. Expected from `sandbox/r24/vdml_model.py` (a Python list), matched on the first run. `deem_dml_update_pos_fail`, `deem_dml_upsert_positional_fail`.
+- Control: runs removed from the lowest up (no shift correction) trap past the end (red).
+- The planned second control (an update that reads its target after the first write) has no code to break: every positional statement but the streaming insert runs its query whole first, and the streaming insert reads no target. Not run.
+- Budget: about 160 for these parts, landed +198 −6 (1.2×). ABI +3 symbols, no break. Store ledger mem.bt 2831 → 2836.
+
+### R22 follow-up (after main ce50d61f3)
+- `#[derive_row_key]` takes enums with tuple and struct variants. A struct variant decodes with field syntax. A tuple variant decodes its fields into untyped locals, typed by the constructor's formals (main's inference fix). The variant index is compared with one local per variant, `__rkx_<V>`, emitted at one quote level: the same `let` under two repetition levels fails substitution, a compiler defect main took.
+- `memoria_derive_row_key` adds a data enum (unit, tuple and struct variants, a `String` field): byte order equals `#[derive_ord]` on all 100 pairs, and each value decodes to itself. Control: a tuple variant whose fields are not encoded makes the round trip fail.
+- `memoria_map_struct_key` uses the derives for `P` and `Color` beside its container and deem queries (main's derive-once fix). `Desc` keeps its hand-written order. `derive_row_key_enum_fields_fail` is removed: the refusal it tested is gone.
+
+### R24b as landed (the sequence)
+- The sequence family implements `DmlSeq`. A symbol fits when it is below σ, checked before any write: the statement is refused `TooLarge` and the sequence is unchanged. The tree has no in-place write, so a set is a remove and a one-symbol insert at the position. An append is `append`, a range is `remove(from, to)`.
+- Fixture `memoria_sequence_dml`: 3000 symbols, alphabet 5. It runs a delete by symbol, a delete of one position run, an update by symbol and position, an insert reading its own target, a refused insert (symbol 5), and a delete with no predicate. After each step it prints size, a position-weighted sum, the per-symbol counts, the head and the tail. Expected from `sandbox/r24/sdml_model.py`; matched on the first run.
+- Controls (both red): `dml_fits` always true makes the over-σ insert abort; a set that inserts one position too far moves the stdout.
+- Budget: R24 about 185 planned, landed +225 −6 in stdlib (R24a +198 −6, R24b +27), 1.2×. ABI unchanged. Store ledger mem.bt 2836 → 2841.
+
+## R25 detail (OQ39, User «по остальным пунктам — делать»): the tree as a Deem DML target
+
+What exists:
+- The tree's source is `rel edge(parent, child)`, and the labelled tree's is `rel edge(parent, child, label)`, both `order edge = child` (R10). A node id is its BFS rank (OQ22). The root is no child, so it has no row (OQ37).
+- The handles have `insert_leaf(v, i[, ℓ])` (a new leaf as the i-th child of v; later ids shift up), `remove_leaf(v)` (a node with children traps; later ids shift down), `degree`, `children`, `is_leaf`, and on the labelled tree `set_label(v, ℓ)`.
+- R24's positional branch is picked by the order `^pos`. A target ordered by `child` gets neither branch today and is refused.
+
+Rule. A target whose source is ordered by `child` is a tree. Every id in a statement is the snapshot's before the statement.
+- `insert into t <query>`: the query's rows are `parent` (unlabelled) or `(parent, label)`. Each row adds a leaf as the last child of `parent`, and the leaves of one parent keep query order. A parent that names no node refuses the statement before any write (`NoParent`). The insert runs its query whole first, so it may read its target.
+  - The rows are applied by descending parent. A new child of p has an id above p, so it shifts only ids above p, and every parent not yet applied is below p and keeps its id.
+- `delete from t e where P`: the query yields `e.child`. A node is removed only with all its children: a found node with a child that was not found refuses the statement before any write (`HasChildren`), so a whole subtree goes when its query finds all of it. The nodes are removed by descending id: a child's id is above its parent's, so every node goes as a leaf, and each removal shifts only ids already removed.
+- `update t e set label = E where P` (the labelled tree): the query yields `(e.child, E)`, and each node's label is set. Setting `parent` or `child` is refused, as setting `pos` is. An update on an unlabelled tree is refused: it has no column to set.
+- `upsert into` a tree is refused, as on a positional target.
+- The root is neither inserted nor deleted by a statement. An empty tree has no parent to insert under (`NoParent`). A root as a row is OQ37's later row.
+
+Parts:
+- `dml.logos`: `DmlErrorKind::NoParent` and `HasChildren`. Trait `DmlTree<L>` with `dml_nodes`, `dml_degree(v)`, `dml_children(v)`, `dml_add_leaf(v, &L)`, `dml_remove_leaf(v)` and `dml_set_label(v, &L)`. `dml_tree_insert/delete/update`, with the refusals checked before the first write. An unlabelled tree is `DmlTree<()>`. About 95 lines.
+- `crewrite`: the tree heads (`e.child`, `(e.child, E)`) and the refusals (setting `parent` or `child`, update on an unlabelled tree, upsert). About 30.
+- `wql.logos`: the tree branch, picked by the natspec order `^child`, which feeds the unlabelled rows as `(parent, ())`. About 35.
+- Families: `impl DmlTree<()>` for the tree and `impl DmlTree<L>` for the labelled tree. About 40.
+- The five fixtures that match `DmlErrorKind` exhaustively gain the two arms. About 10.
+- **Budget: about 210 lines.** ABI: two new variants of a public enum, a break: minor version bump in the same commit.
+
+Fixtures:
+- `memoria_tree_dml` (labelled) and its unlabelled twin `memoria_tree_dml_bits` (or one fixture with both trees):
+  - inserts under scattered parents, several rows per parent, including a parent that gains its first child;
+  - a delete of leaves found by label, and of a whole subtree found by a range of ids;
+  - an update of labels by an expression of the row;
+  - an insert that reads its own target;
+  - refusals: a delete that finds a node and not its child (`HasChildren`), and an insert under a parent past the last id (`NoParent`), each leaving the tree unchanged.
+  - Expected from a Python model written first: a pointer tree (parent array, child lists in order), renumbered by BFS after the statement, with no LOUDS.
+- `deem_dml_update_tree_parent_fail`, `deem_dml_update_unlabelled_tree_fail`, `deem_dml_upsert_tree_fail`.
+- Controls: inserts applied by ascending parent, and deletes applied by ascending id, must each turn the fixture red.
+
+### R25 as landed (the tree)
+- `DmlErrorKind::NoParent` and `HasChildren`. `DmlTree<L>` and `dml_tree_insert/delete/update` (dml.logos), with `dml_tree_unit_rows` for an unlabelled insert's parents. The tree heads and their refusals are in `crewrite::core_desugar_dml` (a `tree` argument: 1 unlabelled, 2 labelled). The handler picks the tree branch by the natspec order `^child`, and `dml_natspec_has_col` tells labelled from unlabelled by the `label` column of the parameter's natspec entry (`(<name> <ty>,…)`).
+- Both tree families implement `DmlTree`. A leaf goes in by `insert_leaf(v, child_count(v)[, ℓ])`. On an unlabelled tree, `dml_set_label` is an ICE: the desugar refuses that update first.
+- Fixture `memoria_tree_dml`, on a labelled and an unlabelled tree of 300 nodes each:
+  - inserts under scattered and repeated parents, one of them a leaf;
+  - a delete of those leaves by label, which restores the built tree exactly;
+  - a node and its children deleted by `child == v || parent == v`;
+  - a relabel;
+  - an insert reading its own target;
+  - `HasChildren` and `NoParent` refusals, each leaving the tree unchanged.
+  - After each step it prints n, Σ(parent·n + child), Σ label·(id+1), the leaf count and the max degree, read through the handle. Expected from `sandbox/r25/tdml_model.py` (a pointer tree renumbered by BFS); it matched once the handler read the natspec's column spelling (`name ty`, not `name: ty`).
+- `deem_dml_update_tree_parent_fail`, `deem_dml_update_unlabelled_tree_fail`, `deem_dml_upsert_tree_fail`.
+- Controls (both red): inserts by ascending parent move the stdout; deletes by ascending id remove a node with a child (abort).
+- ABI: the detail expected a break from the two new variants. The spec records no layout for `DmlErrorKind` (it is not among its type records), and the regenerated spec shows +37 symbols only, from the `(i64, ())` rows. So there is no break and no version bump.
+- Budget: about 210 planned; landed +245 −6 in stdlib, plus the new match arms in five fixtures (1.15×). Store ledger mem.bt 2841 → 2847.

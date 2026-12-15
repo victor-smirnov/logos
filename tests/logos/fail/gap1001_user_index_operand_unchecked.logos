@@ -1,4 +1,4 @@
-package gap1001_user_index_operand_unchecked;
+package gap1001_user_index_operand_unchecked; use logos.lang.ops;
 // ADR 0030 S0-S7 gap audit 2026-10-01, cluster `user-index-operand-unchecked`; rustc refuses (the cluster .rs).
 use logos.std.fmt;
 

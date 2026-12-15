@@ -5,7 +5,7 @@
 // handles, key ranges (ge / le / both, eq hit and miss), key-only, and the
 // (key, value) pair. Every handle's bytes are checked against a model whose
 // bytes differ per key and position.
-package test;
+package test; use logos.lang.ops;
 
 use logos.lcm.canon.container_item;
 use logos.lcm.canon.metaclass;

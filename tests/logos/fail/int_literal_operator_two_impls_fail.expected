@@ -1,0 +1,1 @@
+the trait bound `P: Add<i32>` is not satisfied (E0277)

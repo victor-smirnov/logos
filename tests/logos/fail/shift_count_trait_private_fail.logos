@@ -1,0 +1,7 @@
+// The shift-count trait behind `impl<C: IntCount> Shl<C> for i64` is not the user's to implement
+// (rustc 1.98.1 --edition 2021: E0405, core has no such trait).
+package shift_count_trait_private_fail;
+use logos.lang.ops;
+struct S;
+impl IntCount for S { fn shift_count(self) -> u32 { return 0; } }
+fn main() -> i32 { return 0; }

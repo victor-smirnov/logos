@@ -1,0 +1,11 @@
+// SOUNDNESS QUEUE row block_local_unsafe_fn_refused (tier 3, `refuses`). An `unsafe fn` declared in a fn body is a syntax error ("syntax error near 'unsafe'"): the grammar's `nested_fn_stmt` takes no qualifier, though a module-level `unsafe fn` parses.
+// rustc 1.98.1 --edition 2021: prints `42`, exit 3.
+// Found by ADR 0056 R2c (a block-local `#[global_allocator]`'s shims are plain `fn`s for it). Rowed with reason 3, its own cost: a grammar rule (and its PEG regeneration) plus sema's unsafe-call check over a hoisted nested fn, outside R2c.
+package block_local_unsafe_fn_refused;
+use logos.std.fmt;
+fn main() -> i32 {
+    unsafe fn twice(p: *const i64) -> i64 { unsafe { return *p * 2; } }
+    let x = 21i64;
+    println!("{}", unsafe { twice(&x) });
+    return 3;
+}

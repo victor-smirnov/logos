@@ -1,0 +1,12 @@
+// `Box::new(w)` of a local `w: W` holding `&'a i64`, returned as `Box<dyn Tr>` is refused (trait-object lifetime class of squeue box_dyn_field_of_lifetime_struct_refused /
+// closure_body_dyn_local_object_lifetime_refused). rustc: lifetime may not live long enough.
+package objlt_local_struct_into_box_dyn_tr_fail;
+use logos.mem.boxed;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+struct S<T: ?Sized> { a: i64, t: T }
+struct W<'b> { r: &'b i64 }
+impl<'b> Tr for W<'b> { fn get(&self) -> i64 { return *self.r; } }
+fn mk<'a>(r: &'a i64) -> Box<dyn Tr> { let w: W = W { r: r }; return Box::new(w); }
+fn main() -> i32 { let x: i64 = 1; let b = mk(&x); return b.get() as i32; }

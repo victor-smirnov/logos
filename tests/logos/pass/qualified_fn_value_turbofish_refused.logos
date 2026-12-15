@@ -1,0 +1,10 @@
+// Closed squeue row qualified_fn_value_turbofish_refused (tier 3): a package-qualified generic fn with a
+// turbofish as a value, `logos.lang.mem::replace::<i64>` not followed by a call, was a syntax error.
+// rustc 1.98.1 --edition 2021 twin (`std::mem::replace::<i64>`): exit 13.
+package qualified_fn_value_turbofish_refused;
+use logos.lang.mem;
+fn main() -> i32 {
+    let f: fn(&mut i64, i64) -> i64 = logos.lang.mem::replace::<i64>;
+    let mut a: i64 = 13;
+    return f(&mut a, 0) as i32;
+}

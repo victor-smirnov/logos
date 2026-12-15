@@ -23,12 +23,17 @@ use logos.lang.ffi;
 use logos.mem.string;
 use logos.mem.collections.vec;
 use logos.mem.boxed;
+use logos.lang.alloc;
 use logos.lang.rc;
 use logos.mem.sync;
 use logos.lang.cell;
 use logos.lang.ops;
 use logos.lang.num.error;
 use logos.lang.convert;
+use logos.lang.range;
+use logos.lang.iter;
+use logos.lang.slice;
+use logos.lang.array;
 
 // f32/f64 extern decls — same symbols mem.string uses for legacy
 // Display. The forward decls live up here so they precede the impl
@@ -855,10 +860,10 @@ impl<T: Debug> Debug for [T] {
 }
 
 // Smart pointers format as their pointee (Rust: `impl<T: ?Sized + Display> Display for Box<T>` / `Rc<T>` / `Arc<T>`).
-impl<T: Debug + ?Sized> Debug for Box<T> {
+impl<T: Debug + ?Sized, A: Allocator> Debug for Box<T, A> {
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return (**self).fmt(f); }
 }
-impl<T: Display + ?Sized> Display for Box<T> {
+impl<T: Display + ?Sized, A: Allocator> Display for Box<T, A> {
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return (**self).fmt(f); }
 }
 impl<T: Debug + ?Sized> Debug for Rc<T> {
@@ -895,6 +900,136 @@ impl<T: Debug> Debug for Vec<T> {
         while i < n { let v: &T = self.borrow(i); let _ = l.entry(v); i = i + 1; }
         return l.finish();
     }
+}
+
+// The slice-shaped iterators format as Rust's: `IntoIter([1, 2])`, `Iter([1, 2])`, `IterMut([1, 2])`,
+// the elements not yet yielded.
+impl<T: Debug> Debug for VecIntoIter<T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_tuple("IntoIter").field(&self.as_slice()).finish(); }
+}
+impl<'a, T: Debug> Debug for VecIter<'a, T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_tuple("Iter").field(&self.as_slice()).finish(); }
+}
+impl<'a, T: Debug> Debug for VecIterMut<'a, T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_tuple("IterMut").field(&self.as_slice()).finish(); }
+}
+impl<'a, T: Debug> Debug for SliceIter<'a, T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_tuple("Iter").field(&self.as_slice()).finish(); }
+}
+impl<'a, T: Debug> Debug for SliceIterMut<'a, T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_tuple("IterMut").field(&self.as_slice()).finish(); }
+}
+impl<T: Debug, const N: usize> Debug for ArrayIntoIter<T, N> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.debug_tuple("IntoIter").field(&self.as_slice()).finish(); }
+}
+// Rust: `Chunks { v: [1, 2, 3], chunk_size: 2 }`, `Windows { v: [1, 2, 3], size: 2 }`, `v` the slice not yet walked.
+impl<'a, T: Debug> Debug for Chunks<'a, T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        let v: &[T] = unsafe { slice_from_raw::<T>(&self.data[self.pos] as *const T, self.len - self.pos) };
+        return f.debug_struct("Chunks").field("v", &v).field("chunk_size", &self.step).finish();
+    }
+}
+impl<'a, T: Debug> Debug for Windows<'a, T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        let v: &[T] = unsafe { slice_from_raw::<T>(&self.data[self.pos] as *const T, self.len - self.pos) };
+        return f.debug_struct("Windows").field("v", &v).field("size", &self.size).finish();
+    }
+}
+// Rust: `Chars(['a', 'b'])` (written literally, not through a tuple builder), and
+// `CharIndices { front_offset: 0, iter: Chars(['a', 'b']) }`.
+impl Debug for Chars {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        f.write_str("Chars(")?;
+        let mut l: DebugList = f.debug_list();
+        for c in self.clone() { let _ = l.entry(&c); }
+        l.finish()?;
+        return f.write_str(")");
+    }
+}
+impl Debug for CharIndices {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        let rest: Chars = self.as_str().chars();
+        return f.debug_struct("CharIndices").field("front_offset", &self.offset()).field("iter", &rest).finish();
+    }
+}
+// The integer range iterators format as the range they still cover: `0..3`, `0..=3` (` (exhausted)` once
+// it is), `0..`, and a reversed one `Rev { iter: 0..3 }`.
+impl Debug for RangeI32 {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { Debug::fmt(&self.current, f)?; f.write_str("..")?; return Debug::fmt(&self.end, f); }
+}
+impl Debug for RangeI64 {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { Debug::fmt(&self.current, f)?; f.write_str("..")?; return Debug::fmt(&self.end, f); }
+}
+impl Debug for RangeInclI32 {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        Debug::fmt(&self.current, f)?; f.write_str("..=")?; Debug::fmt(&self.end, f)?;
+        if self.done { f.write_str(" (exhausted)")?; }
+        return Result::Ok(());
+    }
+}
+impl Debug for RangeInclI64 {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        Debug::fmt(&self.current, f)?; f.write_str("..=")?; Debug::fmt(&self.end, f)?;
+        if self.done { f.write_str(" (exhausted)")?; }
+        return Result::Ok(());
+    }
+}
+impl Debug for RangeFromI32 {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { Debug::fmt(&self.current, f)?; return f.write_str(".."); }
+}
+impl Debug for RangeFromI64 {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { Debug::fmt(&self.current, f)?; return f.write_str(".."); }
+}
+impl Debug for RevRangeI32 {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        let r: RangeI32 = RangeI32 { current: self.start, end: self.current };
+        return f.debug_struct("Rev").field("iter", &r).finish();
+    }
+}
+impl Debug for RevRangeI64 {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        let r: RangeI64 = RangeI64 { current: self.start, end: self.current };
+        return f.debug_struct("Rev").field("iter", &r).finish();
+    }
+}
+
+// The range values format as Rust's: `0..5`, `1..=5`, `5..`, `..5`, `..=5`, `..`.
+impl<T: Debug + Copy> Debug for RangeOf<T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        self.start.fmt(f)?;
+        f.write_str("..")?;
+        return self.end.fmt(f);
+    }
+}
+impl<T: Debug + Copy> Debug for RangeOfIncl<T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        self.start.fmt(f)?;
+        f.write_str("..=")?;
+        self.end.fmt(f)?;
+        if self.done { f.write_str(" (exhausted)")?; }
+        return Result::Ok(());
+    }
+}
+impl<T: Debug + Copy> Debug for RangeOfFrom<T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        self.start.fmt(f)?;
+        return f.write_str("..");
+    }
+}
+impl<T: Debug + Copy> Debug for RangeOfTo<T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        f.write_str("..")?;
+        return self.end.fmt(f);
+    }
+}
+impl<T: Debug + Copy> Debug for RangeOfToIncl<T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        f.write_str("..=")?;
+        return self.end.fmt(f);
+    }
+}
+impl Debug for RangeOfFull {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return f.write_str(".."); }
 }
 
 // String — Display is content pass-through (with width/precision via

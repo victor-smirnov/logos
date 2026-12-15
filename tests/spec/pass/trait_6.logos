@@ -109,7 +109,7 @@ trait Kind {
     unsafe fn kind2(self: *const Self) -> i32 { return 5i32; }   // default body -> still emits an entry
 }
 #[type_code=140] #[datatype] struct Blob { d: i32 }
-impl Kind for Blob { pub unsafe fn kind(self: *const Blob) -> i32 { return self.d; } }
+impl Kind for Blob { unsafe fn kind(self: *const Blob) -> i32 { return self.d; } }
 unsafe fn dispatch_kind (o: &tagged<DataTypeTagSystem> Kind) -> i32 { return o.kind();  }
 unsafe fn dispatch_kind2(o: &tagged<DataTypeTagSystem> Kind) -> i32 { return o.kind2(); }
 

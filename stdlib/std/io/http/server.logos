@@ -17,6 +17,7 @@ use logos.lcm.io.write;
 use logos.std.io.buffered;
 use logos.std.rt.fiber;
 use logos.lang.mem;
+use logos.lang.alloc;
 
 /// Drains a full HTTP/1.1 request message from `s` into `buf`.
 /// Reads until headers are complete AND the entire Content-Length body (or chunked
@@ -332,7 +333,7 @@ fn serve_mt_conn_fnservice(arg: i64) {
     let t: *mut ConnTask = arg as *mut ConnTask;
     let fd: i32 = unsafe { t.fd };
     let svc_raw: i64 = unsafe { t.svc };
-    dealloc(t as *mut u8);
+    unsafe { dealloc(t as *mut u8, Layout::new::<ConnTask>()); }
     let stream: TcpStream = tcp_stream_from_fd(fd);
     let svc: &mut FnService = unsafe { &mut *(svc_raw as *mut FnService) };
     let _: i64 = serve_connection::<FnService>(stream, svc);
@@ -359,7 +360,7 @@ pub fn serve_mt(port: u16, n_workers: i32, svc: &mut FnService,
             let stream: TcpStream = (&listener).async_accept();
             if !(&stream).is_valid() { break; }
             let task: *mut ConnTask =
-                alloc(sizeof::<ConnTask>()) as *mut ConnTask;
+                alloc(Layout::new::<ConnTask>()) as *mut ConnTask;
             task.fd  = (&stream).raw_fd();
             task.pad = 0 as i32;
             task.svc = svc_raw;
@@ -396,7 +397,7 @@ pub fn serve_mt_bounded(port: u16, n_workers: i32, count: i64,
         let stream: TcpStream = (&listener).async_accept();
         if !(&stream).is_valid() { break; }
         let task: *mut ConnTask =
-            alloc(sizeof::<ConnTask>()) as *mut ConnTask;
+            unsafe { alloc(Layout::new::<ConnTask>()) } as *mut ConnTask;
         unsafe {
             task.fd  = (&stream).raw_fd();
             task.pad = 0 as i32;

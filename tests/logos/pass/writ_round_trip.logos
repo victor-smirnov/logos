@@ -1,6 +1,6 @@
 // parse -> stringify -> parse fixed point on writ (successor of the legacy
 // round-trip test): the second parse is structurally equal to the first.
-package writ_round_trip;
+package writ_round_trip; use logos.lang.ops;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
 use logos.mem.writ.parser;

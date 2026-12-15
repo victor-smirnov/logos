@@ -1,0 +1,13 @@
+// SOUNDNESS QUEUE row invalid_self_type_admitted (tier 2, `admits`). A receiver type that does not reach
+// `Self` through `Receiver` (`self: D<i32>` in `impl S`, `self: Vec<Self>`) is rustc's E0307; logosc never
+// checks a declared `self` type and admits the method, callable as `S::m(d)`.
+// rustc 1.98.1 --edition 2021: error[E0307].
+// Found by ADR 0057's survey; re-measured by G0 (logos_28 rcvneg_e0307_other, rcvneg_e0307_vec)
+// on main e089e3c36; rowed with reason 2, doors in series: ADR 0057 R2 (D2 receiver validity).
+package invalid_self_type_admitted;
+use logos.mem.boxed; use logos.std.fmt; use logos.lang.ops;
+struct D<T: ?Sized> { v: Box<T> }
+impl<T: ?Sized> Deref for D<T> { type Target = T; fn deref(&self) -> &T { &*self.v } }
+struct S { n: i64 }
+impl S { fn m(self: D<i32>) -> i64 { 1 } }
+fn main() { println!("{}", S::m(D { v: Box::new(5i32) })); }

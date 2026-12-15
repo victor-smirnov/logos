@@ -1,7 +1,7 @@
 // Box DerefMove (Rust parity): `let s = *b` / `return *b` move the boxed value
 // OUT of the Box — content ownership transfers to s, the heap block is freed,
 // and the content is NOT dropped via the Box (no double-free; valgrind-clean).
-// Desugars to box_take(b), which consumes b.
+// The move is of the place `b.*`: the block stays with b, whose drop frees it (ADR 0055 R2c).
 package box_deref_move;
 use logos.mem.string;
 fn unbox(b: Box<String>) -> String { return *b; }

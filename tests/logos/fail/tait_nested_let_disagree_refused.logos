@@ -1,0 +1,10 @@
+// ADR 0058 R2 (D3): two `let`s in one defining item name the alias inside `Vec<_>` with different hidden types.
+// rustc 1.98.1: error[E0308] mismatched types.
+package tait_nested_let_disagree_refused;
+#![feature(type_alias_impl_trait)]
+use logos.std.fmt;
+use logos.mem.collections.vec;
+type D = impl Debug;
+#[define_opaque(D)]
+fn mk() -> D { let v: Vec<D> = vec![1i32]; let w: Vec<D> = vec![2i64]; 0i32 }
+fn main() { println!("{:?}", mk()); }

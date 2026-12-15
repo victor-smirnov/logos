@@ -103,7 +103,7 @@ fn main() -> i32 { unsafe {
         while k < 2i64 {
             let v: u64 = if k == 0i64 { u64_2p63 } else { u64_max };
             let src: Writ = writ_new(4096i64);
-            let ap: *mut Allocator = (&src as *const Writ as *mut Writ).allocator.get();
+            let ap: *mut WritZone = (&src as *const Writ as *mut Writ).allocator.get();
             match of_writ(box_u64(ap, v)) {
                 Result::Ok(w) => {
                     let native: AnyBox = AnyBox::from(v);
@@ -227,7 +227,7 @@ fn main() -> i32 { unsafe {
         while k < 2i64 {
             let v: f32 = if k == 0i64 { 1.5f32 } else { 0.1f32 };
             let src: Writ = writ_new(4096i64);
-            let ap: *mut Allocator = (&src as *const Writ as *mut Writ).allocator.get();
+            let ap: *mut WritZone = (&src as *const Writ as *mut Writ).allocator.get();
             match of_writ(box_f32(ap, v)) {
                 Result::Ok(w) => {
                     let native: AnyBox = AnyBox::from(v);
@@ -315,7 +315,7 @@ fn main() -> i32 { unsafe {
     // ── the reserved structural TypeId: a code no Logos type names ────────────
     {
         let src: Writ = writ_new(4096i64);
-        let ap: *mut Allocator = (&src as *const Writ as *mut Writ).allocator.get();
+        let ap: *mut WritZone = (&src as *const Writ as *mut Writ).allocator.get();
         // A W_DECIMAL object — a real Writ code the walker copies but that no view
         // type in this table names, so it must land on the reserved marker.
         let obj: *mut u8 = alloc_tagged(ap, 16i64, W_DECIMAL);
@@ -339,7 +339,7 @@ fn main() -> i32 { unsafe {
     // ── REFUSAL propagates: the box must not hold what could not be copied. ───
     {
         let src: Writ = writ_new(65536i64);
-        let ap: *mut Allocator = (&src as *const Writ as *mut Writ).allocator.get();
+        let ap: *mut WritZone = (&src as *const Writ as *mut Writ).allocator.get();
         // unknown tag
         let obj: *mut u8 = alloc_tagged(ap, 8i64, 7301u64);
         match of_writ(unsafe { WAny::ref_to(obj as *const u8) }) {
@@ -392,7 +392,7 @@ unsafe fn make_string_box() -> AnyBox {
 
 unsafe fn make_array_box() -> AnyBox {
     let src: Writ = writ_new(8192i64);
-    let ap: *mut Allocator = (&src as *const Writ as *mut Writ).allocator.get();
+    let ap: *mut WritZone = (&src as *const Writ as *mut Writ).allocator.get();
     let a: &mut WArray<WAny> = src.array(8i64);
     a.push(7i64);
     a.push(box_u64(ap, 18446744073709551615u64));

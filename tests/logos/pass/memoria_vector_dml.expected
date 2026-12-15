@@ -1,0 +1,13 @@
+stdout:
+add 3000
+after add: n=3000 sum=15012910 first=[0, 7919, 5831, 3743, 1655] last=[6646, 4558, 2470]
+drop3 999
+after drop3: n=2001 sum=10018969 first=[7919, 5831, 3743, 1655, 9574] last=[6646, 4558, 2470]
+cut 1000
+after cut: n=1001 sum=5007578 first=[7919, 5831, 3743, 1655, 9574] last=[6646, 4558, 2470]
+shrink 100
+after shrink: n=1001 sum=4107578 first=[7919, 5831, 3743, 1655, 574] last=[6646, 4558, 2470]
+dup 9
+after dup: n=1010 sum=4107954 first=[7919, 5831, 3743, 1655, 574] last=[46, 14, 52]
+clear 1010
+after clear: n=0 sum=0 first=[] last=[]

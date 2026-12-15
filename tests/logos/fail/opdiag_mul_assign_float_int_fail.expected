@@ -1,0 +1,1 @@
+cannot multiply-assign `f64` by `{integer}` (E0277)

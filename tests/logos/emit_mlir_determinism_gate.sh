@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# emit_mlir_determinism_gate.sh LOGOSC STDLIB_BIN_DIR PROGRAM WORK_DIR [N]
+# emit_mlir_determinism_gate.sh LOGOSC STDLIB_BIN_DIR PROGRAM WORK_DIR N [RUN]
+#   with RUN (1..N): one run, its dump kept in WORK_DIR (a fixture-setup test);
+#   without: the fold — every run present, from THIS binary and program, and equal.
 #
 # ONE BINARY, ONE PROGRAM, N RUNS: `--emit-mlir` IS BYTE-IDENTICAL.
 #
@@ -22,13 +24,26 @@ LOGOSC="${1:?logosc}"
 LIBDIR="${2:?stdlib bin dir}"
 PROG="${3:?program}"
 WORK="${4:?work dir}"
-N="${5:-5}"
+N="${5:?N}"
 fail() { echo "FAIL: $*"; exit 1; }
-rm -rf "$WORK" && mkdir -p "$WORK" || fail "cannot make $WORK"
+RUN="${6:-}"
+# The stamp ties a kept dump to the binary and program that made it, written LAST:
+# a dump left by an older build or an interrupted run reads as missing.
+stamp() { stat -c '%s %Y' "$LOGOSC" "$PROG"; }
+
+if [ -n "$RUN" ]; then
+    mkdir -p "$WORK" || fail "cannot make $WORK"
+    rm -f "$WORK/out.$RUN" "$WORK/mlir.$RUN" "$WORK/stamp.$RUN"
+    "$LOGOSC" --emit-mlir "$PROG" -L "$LIBDIR" > "$WORK/out.$RUN" 2> "$WORK/mlir.$RUN" \
+        || { tail -5 "$WORK/mlir.$RUN"; fail "run $RUN: logosc exited non-zero"; }
+    stamp > "$WORK/stamp.$RUN"
+    echo "ok: run $RUN kept ($(wc -c < "$WORK/mlir.$RUN") bytes)"
+    exit 0
+fi
 
 for i in $(seq 1 "$N"); do
-    "$LOGOSC" --emit-mlir "$PROG" -L "$LIBDIR" > "$WORK/out.$i" 2> "$WORK/mlir.$i" \
-        || { tail -5 "$WORK/mlir.$i"; fail "run $i: logosc exited non-zero"; }
+    [ -f "$WORK/stamp.$i" ] || fail "run $i: no dump in $WORK (its setup test did not run or failed)"
+    [ "$(cat "$WORK/stamp.$i")" = "$(stamp)" ] || fail "run $i: its dump is from another binary or program"
     first=$(head -1 "$WORK/mlir.$i")
     grep -q 'dlti\.dl_spec = #dlti\.dl_spec<.*, .*>' <<< "$first" \
         || fail "run $i: first line carries no multi-entry dlti.dl_spec — the gate would compare nothing"

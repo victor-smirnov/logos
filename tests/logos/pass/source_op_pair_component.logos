@@ -1,0 +1,61 @@
+// ADR 0048 R20 (OQ58): a pair op's columns may be components, `op <rel>.(key.0, key.1) <cmp>`, and a
+// pair answers `eq`, `ge` and `le` — the comparison is the second column's, the first is always `==`.
+// A pair may mix a component and a column, `(key.0, ts)`. Carried as `key.0+key.1` / `key.0+ts`; a
+// component the rel lacks is refused at collect, so compiling is that check; the run is the queries'
+// oracle (each fn answers exactly its range, so any plan gives the brute-force rows); the natspec line
+// is asserted by tests/logos/source_agg_gate.sh.
+package test;
+use logos.std.wql.wql;
+use logos.mem.collections.vec;
+use logos.lang.result;
+
+pub struct Steps { pub n: i64 }
+pub trait StepSource { rel entry(key: (i64, i64), ts: i64); }
+pub fn steps_rows(s: &Steps) -> Vec<((i64, i64), i64)> {
+    let mut out: Vec<((i64, i64), i64)> = Vec::<((i64, i64), i64)>::new();
+    let mut i: i64 = 0i64;
+    while i < s.n { out.push(((i % 3i64, i % 2i64), i)); i = i + 1i64; }
+    return out;
+}
+// The rows with key.0 == a whose second column compares to b as `c` says (0 eq, 1 ge, 2 le).
+fn steps_pick(s: &Steps, a: i64, b: i64, by_ts: bool, c: i64) -> Vec<((i64, i64), i64)> {
+    let mut out: Vec<((i64, i64), i64)> = Vec::<((i64, i64), i64)>::new();
+    let mut i: i64 = 0i64;
+    while i < s.n {
+        let v: i64 = if by_ts { i } else { i % 2i64 };
+        let ok: bool = if c == 0i64 { v == b } else if c == 1i64 { v >= b } else { v <= b };
+        if i % 3i64 == a && ok { out.push(((a, i % 2i64), i)); }
+        i = i + 1i64;
+    }
+    return out;
+}
+pub fn steps_eq(s: &Steps, a: i64, b: i64) -> Vec<((i64, i64), i64)> { return steps_pick(s, a, b, false, 0i64); }
+pub fn steps_ge(s: &Steps, a: i64, b: i64) -> Vec<((i64, i64), i64)> { return steps_pick(s, a, b, false, 1i64); }
+pub fn steps_le(s: &Steps, a: i64, b: i64) -> Vec<((i64, i64), i64)> { return steps_pick(s, a, b, false, 2i64); }
+pub fn steps_ts_ge(s: &Steps, a: i64, t: i64) -> Vec<((i64, i64), i64)> { return steps_pick(s, a, t, true, 1i64); }
+impl StepSource for Steps {
+    rel entry = steps_rows;
+    op entry.(key.0, key.1) eq = steps_eq exact;
+    op entry.(key.0, key.1) ge = steps_ge exact;
+    op entry.(key.0, key.1) le = steps_le exact;
+    op entry.(key.0, ts) ge = steps_ts_ge;
+}
+
+pub deem k_eq(c: &Steps) { from c r where r.key.0 == 1 && r.key.1 == 0 select r.ts }
+pub deem k_ge(c: &Steps) { from c r where r.key.0 == 1 && r.key.1 >= 1 select r.ts }
+pub deem k_le(c: &Steps) { from c r where r.key.0 == 2 && r.key.1 <= 0 select r.ts }
+pub deem ts_ge(c: &Steps) { from c r where r.key.0 == 0 && r.ts >= 4 select r.ts }
+
+fn main() -> i32 {
+    let s: Steps = Steps { n: 9i64 };
+    let a: Vec<i64> = match k_eq(&s) { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
+    if a.len() != 1 || a.get(0) != 4i64 { return 2i32; }
+    let b: Vec<i64> = match k_ge(&s) { Result::Ok(v) => { v } Result::Err(_e) => { return 3i32; } };
+    if b.len() != 2 || b.get(0) != 1i64 || b.get(1) != 7i64 { return 4i32; }
+    let c: Vec<i64> = match k_le(&s) { Result::Ok(v) => { v } Result::Err(_e) => { return 5i32; } };
+    if c.len() != 2 || c.get(0) != 2i64 || c.get(1) != 8i64 { return 6i32; }
+    let d: Vec<i64> = match ts_ge(&s) { Result::Ok(v) => { v } Result::Err(_e) => { return 7i32; } };
+    if d.len() != 1 || d.get(0) != 6i64 { return 8i32; }
+    if steps_ge(&s, 1i64, 1i64).len() != 2 || steps_le(&s, 1i64, 0i64).len() != 1 { return 9i32; }
+    return 0i32;
+}

@@ -1,0 +1,31 @@
+// ADR 0054 R1: every restricted visibility form parses and resolves to a scope
+// that admits its own package: `pub(self)`, `pub(super)`, `pub(crate)`, and
+// `pub(in path)` dotted, `crate::`-rooted, with `self` / `super` segments.
+// R2: the same forms on named and tuple fields, inherent consts and aliases.
+package vis_restricted_forms.inner;
+
+pub(self) fn a() -> i32 { return 1i32; }
+pub(super) fn b() -> i32 { return 2i32; }
+pub(crate) fn c() -> i32 { return 4i32; }
+pub(in vis_restricted_forms) fn d() -> i32 { return 8i32; }
+pub(in vis_restricted_forms.inner) fn e() -> i32 { return 16i32; }
+pub(in crate::vis_restricted_forms) fn f() -> i32 { return 32i32; }
+pub(in self) fn g() -> i32 { return 64i32; }
+pub(in super) fn h() -> i32 { return 1i32; }
+pub(in crate) const K: i32 = 2i32;
+pub(super) struct P { pub v: i32 }
+pub struct T(pub(in vis_restricted_forms) i32, pub(crate) i32);
+pub struct F { pub(super) w: i32 }
+impl P {
+    pub(in vis_restricted_forms) const N: i32 = 20i32;
+    pub(self) const M: i32 = 7i32;
+}
+pub(super) type Al = i32;
+
+fn main() -> i32 {
+    let p: P = P { v: 3i32 };
+    let t: T = T(5i32, 6i32);
+    let fw: F = F { w: 1i32 };
+    let x: Al = 3i32;
+    return a() + b() + c() + d() + e() + f() + g() + h() + K + p.v + t.0 + t.1 + P::N + P::M + fw.w + x;
+}

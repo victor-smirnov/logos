@@ -12,6 +12,7 @@ package logos.std.io.error;
 
 use logos.lang.error;
 use logos.lang.option;
+use logos.lang.clone;
 
 // ── ErrorKind ───────────────────────────────────────────────────────
 //
@@ -61,6 +62,9 @@ pub enum ErrorKind {
     /// Any I/O error not covered above; also the fallback for unmapped `errno` values.
     Other,
 }
+// Rust derives Clone, Copy for ErrorKind.
+impl Copy for ErrorKind {}
+impl Clone for ErrorKind { fn clone(&self) -> ErrorKind { return *self; } }
 
 // ── IoError ─────────────────────────────────────────────────────────
 //

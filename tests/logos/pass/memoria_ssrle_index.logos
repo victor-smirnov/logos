@@ -29,6 +29,7 @@ use logos.mem.pkd.sseq;
 use logos.mem.pkd;
 use logos.lang.arith;
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.lang.result;
 use logos.mem.collections.vec;
 use logos.mem.string;
@@ -291,11 +292,11 @@ fn check_corpus(bps: u32, runs: &Vec<SsrleRun>, st: &mut u64, extra: i64) -> i32
     let nunits: u64 = ssrle_compute_size(bps, runs, 0u64);
     let block_size: u32 = pkd_ssrle_block_size(alphabet, nunits);
     unsafe {
-        let mem: *mut u8 = alloc(block_size as usize);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(block_size as usize, 8));
         let mut seq: PkdSsrle = match pkd_ssrle_create(mem, block_size, alphabet, runs) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(block_size as usize, 8));
                 return 9i32;
             }
         };
@@ -342,7 +343,7 @@ fn check_corpus(bps: u32, runs: &Vec<SsrleRun>, st: &mut u64, extra: i64) -> i32
                 }
             }
         }
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(block_size as usize, 8));
         return rc;
     }
 }
@@ -358,16 +359,16 @@ fn check_exhaustive(bps: u32, st: &mut u64) -> i32 {
     let nunits: u64 = ssrle_compute_size(bps, &runs, 0u64);
     let block_size: u32 = pkd_ssrle_block_size(alphabet, nunits);
     unsafe {
-        let mem: *mut u8 = alloc(block_size as usize);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(block_size as usize, 8));
         let seq: PkdSsrle = match pkd_ssrle_create(mem, block_size, alphabet, &runs) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(block_size as usize, 8));
                 return 40i32;
             }
         };
         let rc: i32 = check_exhaustive_body(&seq, bps, &runs, &stream, size, st);
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(block_size as usize, 8));
         return rc;
     }
 }
@@ -429,12 +430,12 @@ fn check_oom_indexed() -> i32 {
     // room for the stream but NOT for the index slots
     let block_size: u32 = pkd_ssrle_empty_size() + round_up_bytes((nunits * 2u64) as u32);
     unsafe {
-        let mem: *mut u8 = alloc(block_size as usize);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(block_size as usize, 8));
         let mut rc: i32 = 0i32;
         let seq: PkdSsrle = match pkd_ssrle_format(mem, block_size, alphabet) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(block_size as usize, 8));
                 return 70i32;
             }
         };
@@ -455,7 +456,7 @@ fn check_oom_indexed() -> i32 {
         if rc == 0i32 && seq2.rank_eq(0u64, 1u64) != 0u64 {
             rc = 74i32;
         }
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(block_size as usize, 8));
         return rc;
     }
 }

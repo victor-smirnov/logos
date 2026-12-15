@@ -1,0 +1,50 @@
+// `&C` of a const whose value holds references is a promoted `'static` constant (Rust destructors.scope.const-promotion):
+// nested borrows, a `&[T]` over a promoted array, a `&dyn Tr` pair, widened literals in tuples, structs and arrays,
+// late-initialised and struct-field uses, a `static` of a borrowed slice. rustc 1.98.1 --edition 2021: stdout below.
+package const_ref_promotion_admit;
+use logos.std.fmt; use logos.mem.collections.vec;
+trait Tr { fn get(&self) -> i64; }
+impl Tr for i64 { fn get(&self) -> i64 { return *self; } }
+struct W { r: &'static i64 }
+struct P { a: i64, r: &'static [i64] }
+struct Hh<'a> { r: &'a &'static i64 }
+const R: &i64 = &7;
+const S: &[i64] = &[1, 2, 3];
+const T: (&i64, i64) = (&8, 2);
+const A: [&i64; 2] = [&1, &2];
+const WW: W = W { r: &8 };
+const D: &dyn Tr = &5i64;
+const R2: &&i64 = &&9;
+const PP: P = P { a: 1, r: &[2, 3] };
+const N: &(i64, &i64) = &(5, &7);
+const PD: (&dyn Tr, i64) = (&6i64, 1);
+const F: &(f64, u8) = &(1.5, 2);
+const AS: &[&str] = &["ab", "cde"];
+static SS: &[i64] = &[4, 5, 6];
+const CU: (&u8, &i64) = (&(300i32 as u8), &(-3i32 as i64));
+fn cu() -> &'static (&'static u8, &'static i64) { return &CU; }
+fn r() -> &'static &'static i64 { return &R; }
+fn s() -> &'static &'static [i64] { return &S; }
+fn t() -> &'static (&'static i64, i64) { return &T; }
+fn a() -> &'static [&'static i64; 2] { return &A; }
+fn w() -> &'static W { return &WW; }
+fn d() -> &'static &'static dyn Tr { return &D; }
+fn r2() -> &'static &'static &'static i64 { return &R2; }
+fn pp() -> &'static P { return &PP; }
+fn n() -> &'static &'static (i64, &'static i64) { return &N; }
+fn pd() -> &'static (&'static dyn Tr, i64) { return &PD; }
+fn f() -> &'static &'static (f64, u8) { return &F; }
+fn as_() -> &'static &'static [&'static str] { return &AS; }
+fn hh<'a>() -> Hh<'a> { return Hh { r: &R }; }
+fn st() -> &'static i64 { let x: &'static &'static i64 = &R; return *x; }
+fn main() {
+    println!("{} {} {}", **r(), s()[2] + s().len() as i64, *t().0 + t().1);
+    println!("{} {} {}", *a()[0] + *a()[1], *w().r, d().get());
+    println!("{} {} {}", ***r2(), pp().a + pp().r[0] + pp().r[1], n().0 + *n().1);
+    println!("{} {} {} {}", pd().0.get() + pd().1, f().0, f().1, as_()[1].len());
+    let q: &&i64;
+    q = &R;
+    let v: Vec<&'static &'static i64> = vec![&R, &R];
+    println!("{} {} {} {} {}", **q, **hh().r, *st(), **v[1], SS.len() as i64 + SS[2]);
+    println!("{} {}", *cu().0, *cu().1);
+}

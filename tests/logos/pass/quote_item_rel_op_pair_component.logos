@@ -1,0 +1,67 @@
+// ADR 0048 R20 (OQ58): a source impl emitted through quote_item! carrying pair ops over components,
+// `op entry.(key.0, key.1) ge = #f exact;` and `le`, and one mixing a component and a column,
+// `op entry.(key.0, ts) eq = #g;`. Under -g the emitted impl is RENDERED and reparsed, so the
+// renderer must print each pair column as `c.N` or `c`; the gendir variant
+// (logos_09_gendir_quote_item_rel_op_pair_component) holds the round trip to AST equality.
+// A component the rel lacks is refused at collect, so compiling is that check; the run is the
+// oracle for the plain compile.
+package main;
+
+use logos.std.compiler.metaprog;
+use logos.mem.collections.vec;
+
+pub struct Steps { pub n: i64 }
+pub trait StepSource { rel entry(key: (i64, i64), ts: i64); fn width(&self) -> i64; }
+pub fn steps_rows(s: &Steps) -> Vec<((i64, i64), i64)> {
+    let mut out: Vec<((i64, i64), i64)> = Vec::<((i64, i64), i64)>::new();
+    let mut i: i64 = 0i64;
+    while i < s.n { out.push(((i % 3i64, i % 2i64), i)); i = i + 1i64; }
+    return out;
+}
+pub fn steps_from(s: &Steps, a: i64, b: i64) -> Vec<((i64, i64), i64)> {
+    let mut out: Vec<((i64, i64), i64)> = Vec::<((i64, i64), i64)>::new();
+    let mut i: i64 = 0i64;
+    while i < s.n { if i % 3i64 == a && i % 2i64 >= b { out.push(((a, i % 2i64), i)); } i = i + 1i64; }
+    return out;
+}
+pub fn steps_upto(s: &Steps, a: i64, b: i64) -> Vec<((i64, i64), i64)> {
+    let mut out: Vec<((i64, i64), i64)> = Vec::<((i64, i64), i64)>::new();
+    let mut i: i64 = 0i64;
+    while i < s.n { if i % 3i64 == a && i % 2i64 <= b { out.push(((a, i % 2i64), i)); } i = i + 1i64; }
+    return out;
+}
+pub fn steps_at(s: &Steps, a: i64, t: i64) -> Vec<((i64, i64), i64)> {
+    let mut out: Vec<((i64, i64), i64)> = Vec::<((i64, i64), i64)>::new();
+    if t >= 0i64 && t < s.n && t % 3i64 == a { out.push(((a, t % 2i64), t)); }
+    return out;
+}
+
+#[metaprog_handler("src_inject")]
+fn src_inject_hook(target_offset: u32) -> () {
+    let f: Ident = Ident::new("steps_from");
+    let u: Ident = Ident::new("steps_upto");
+    let g: Ident = Ident::new("steps_at");
+    let blob: QuoteItemBlob = quote_item! {
+        impl StepSource for Steps {
+            rel entry = steps_rows;
+            op entry.(key.0, key.1) ge = #f exact;
+            op entry.(key.0, key.1) le = #u exact;
+            op entry.(key.0, ts) eq = #g;
+            fn width(&self) -> i64 { return self.n; }
+        }
+    };
+    unsafe { logos_emit_item_blob_subst(&blob); }
+    return;
+}
+
+#[src_inject]
+struct Marker {}
+
+fn main() -> i32 {
+    let s: Steps = Steps { n: 9i64 };
+    if steps_from(&s, 1i64, 1i64).len() != 2 { return 1i32; }
+    if steps_upto(&s, 1i64, 0i64).len() != 1 { return 2i32; }
+    if steps_at(&s, 1i64, 4i64).len() != 1 { return 3i32; }
+    if s.width() != 9i64 { return 4i32; }
+    return 0i32;
+}

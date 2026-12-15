@@ -1,4 +1,4 @@
-package m77e;
+package m77e; use logos.lang.ops;
 use logos.std.fmt;
 
 #[derive_debug] #[derive_clone] #[derive_copy]

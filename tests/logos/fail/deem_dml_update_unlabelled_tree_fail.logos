@@ -1,0 +1,11 @@
+// ADR 0048 R25: an unlabelled tree has no column an update could set.
+package test;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.std.wql.wql;
+use logos.std.wql.dml;
+use logos.mem.collections.vec;
+use logos.lang.result;
+container T { kind tree; }
+pub deem mv(t: &mut <typeof(T) as CtrFamily>::Handle) { update t e set child = e.child + 1 where e.parent == 0 }
+fn main() -> i32 { return 0i32; }

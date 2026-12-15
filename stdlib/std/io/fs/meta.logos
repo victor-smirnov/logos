@@ -14,6 +14,7 @@ use logos.lang.option;
 use logos.std.io.fs.path;
 use logos.mem.collections.vec;
 use logos.lang.mem;
+use logos.lang.alloc;
 
 // ── External C helpers (stdlib/rt/fs_meta.c) ──────────────────────────────
 
@@ -223,7 +224,7 @@ pub fn rm_rf(path: &str) -> Result<i32, i32> {
     // Directory: walk, remove children, then rmdir self.
     let dh: *mut u8 = unsafe { logos_opendir(buf.as_ptr()) };
     if dh == 0 as *mut u8 { return Result::Err(0 - 1); }
-    let nb_ptr: *mut u8 = unsafe { alloc(1024) };
+    let nb_ptr: *mut u8 = unsafe { alloc(Layout::from_size_align_unchecked(1024, 1)) };
     let mut is_dir_flag: i32 = 0;
     let mut err: i32 = 0;
     let mut going: bool = true;
@@ -250,7 +251,7 @@ pub fn rm_rf(path: &str) -> Result<i32, i32> {
         }
     }
     unsafe { logos_closedir(dh); }
-    unsafe { dealloc(nb_ptr); }
+    unsafe { dealloc(nb_ptr, Layout::from_size_align_unchecked(1024, 1)); }
     if err != 0 { return Result::Err(err); }
     let r2: i32 = unsafe { logos_rmdir(buf.as_ptr()) };
     if r2 != 0 && r2 != 0 - 2 { return Result::Err(r2); }
@@ -280,19 +281,19 @@ impl Iterator for ReadDir {
     fn next(self: &mut ReadDir) -> Option<DirEntry> {
         if self.done { return Option::None; }
         if self.handle == 0 as *mut u8 { return Option::None; }
-        let nb_ptr: *mut u8 = unsafe { alloc(1024) };
+        let nb_ptr: *mut u8 = unsafe { alloc(Layout::from_size_align_unchecked(1024, 1)) };
         let mut is_dir_flag: i32 = 0;
         let r: i32 = unsafe { logos_readdir_name(self.handle, nb_ptr, 1024 as i64, &mut is_dir_flag) };
         if r <= 0 {
             unsafe { logos_closedir(self.handle); }
-            unsafe { dealloc(nb_ptr); }
+            unsafe { dealloc(nb_ptr, Layout::from_size_align_unchecked(1024, 1)); }
             self.handle = 0 as *mut u8;
             self.done = true;
             return Option::None;
         }
         let mut name: String = String::new();
         unsafe { name.push_cstr(nb_ptr as *const u8); }
-        unsafe { dealloc(nb_ptr); }
+        unsafe { dealloc(nb_ptr, Layout::from_size_align_unchecked(1024, 1)); }
         return Option::Some(DirEntry { name: name, is_dir: is_dir_flag != 0 });
     }
 }
@@ -344,7 +345,7 @@ fn walk_dir_into(path: &str, out: *mut Vec<DirEntry>) {
 
         // Recurse directly inside the readdir loop. Each level uses its own
         // dir handle; depth is bounded by FS depth, well within fd limits.
-        let nb_ptr: *mut u8 = alloc(1024);
+        let nb_ptr: *mut u8 = alloc(Layout::from_size_align_unchecked(1024, 1));
         let mut is_dir_flag: i32 = 0;
         let mut going: bool = true;
         while going {
@@ -364,7 +365,7 @@ fn walk_dir_into(path: &str, out: *mut Vec<DirEntry>) {
                 walk_dir_into(cv, out);
             }
         }
-        dealloc(nb_ptr);
+        dealloc(nb_ptr, Layout::from_size_align_unchecked(1024, 1));
         logos_closedir(h);
     }
 }
@@ -375,17 +376,17 @@ fn walk_dir_into(path: &str, out: *mut Vec<DirEntry>) {
 /// Returns `Err(-errno)` on failure.
 pub fn canonical(path: *const u8) -> Result<String, i32> {
     let cap: usize = 4096;
-    let buf: *mut u8 = unsafe { alloc(cap + 1) };
+    let buf: *mut u8 = unsafe { alloc(Layout::from_size_align_unchecked(cap + 1, 1)) };
     if buf == 0 as *mut u8 { return Result::Err(0 - 12); }   // -ENOMEM
     let n: i64 = unsafe { logos_realpath(path, buf, cap as i64) };
     if n < 0 as i64 {
-        unsafe { dealloc(buf); }
+        unsafe { dealloc(buf, Layout::from_size_align_unchecked(cap + 1, 1)); }
         return Result::Err(n as i32);
     }
     let mut out: String = String::new();
     unsafe {
         out.push_bytes(buf, n as usize);
-        dealloc(buf);
+        dealloc(buf, Layout::from_size_align_unchecked(cap + 1, 1));
     }
     return Result::Ok(out);
 }

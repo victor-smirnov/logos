@@ -19,6 +19,7 @@ use logos.lang.rc;
 use lforge.schema_types;
 use lforge.util;
 use lforge.writ_io;
+use logos.lang.ops;
 
 fn lf_get(root: WAny, key: &str) -> WAny {
     if !root.is_map() { return unsafe { WAny::ref_to(0i64 as *const u8) }; }

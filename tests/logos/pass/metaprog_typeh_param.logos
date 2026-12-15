@@ -1,0 +1,84 @@
+// ADR 0059 R1a D1a: the target of a hook on a generic item is the item's own
+// type with its parameters as PARAM handles (owner, index, bounds), and
+// has_trait answers in the item's parameter environment: through a bound, a
+// bound's supertrait, and an impl whose own bound a parameter meets. rustc's
+// answers inside `impl<T: Ord + Copy, U: Solid> S<T, U>` are the oracle (see the
+// trailer); the hook's are printed by report().
+package metaprog_typeh_param;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.anyval;
+use logos.mem.string;
+use logos.lang.str;
+extern fn printf(fmt: *const u8, ...) -> i32;
+
+pub trait Shape {}
+pub trait Solid: Shape {}
+
+fn show(em: &mut Emitter, tag: &str, v: &str) {
+    em.buf.push_str("    printf(\"");
+    em.buf.push_str(tag);
+    em.buf.push_str("=[");
+    em.buf.push_str(v);
+    em.buf.push_str("]\\n\".as_ptr());\n");
+}
+
+fn show_n(em: &mut Emitter, tag: &str, n: u64) {
+    em.buf.push_str("    printf(\"");
+    em.buf.push_str(tag);
+    em.buf.push_str("=[%llu]\\n\".as_ptr(), ");
+    em.buf.push_u64(n);
+    em.buf.push_str("u64);\n");
+}
+
+fn show_b(em: &mut Emitter, tag: &str, b: bool) { show(em, tag, if b { "1" } else { "0" }); }
+
+#[metaprog_handler("prm")]
+fn prm_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder == (0 as *mut u8) { return; }
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    em.buf.push_str("pub fn report() { unsafe {\n");
+    let s: TypeH = target_type();
+    show(&mut em, "s", s.spelling());
+    show(&mut em, "s_decl", s.decl_path());
+    show_n(&mut em, "s_args", s.arg_count());
+    let t: TypeH = s.arg(0u64);
+    let u: TypeH = s.arg(1u64);
+    show_b(&mut em, "t_param", t.kind() == TYPE_KIND_PARAM);
+    show(&mut em, "t_owner", t.param_owner());
+    show_n(&mut em, "t_index", t.param_index());
+    show_n(&mut em, "u_index", u.param_index());
+    show_n(&mut em, "t_bounds", t.param_bound_count());
+    show(&mut em, "t_bound0", t.param_bound(0u64));
+    show(&mut em, "t_bound1", t.param_bound(1u64));
+    show_b(&mut em, "t_field_is_t", s.field_type(0u64).ix == t.ix);
+    show_b(&mut em, "t_ord", t.has_trait("Ord"));
+    show_b(&mut em, "t_partial_ord", t.has_trait("PartialOrd"));
+    show_b(&mut em, "t_clone", t.has_trait("Clone"));
+    show_b(&mut em, "t_hash", t.has_trait("logos.lang.hash::Hash"));
+    show_b(&mut em, "u_solid", u.has_trait("Solid"));
+    show_b(&mut em, "u_shape", u.has_trait("Shape"));
+    show_b(&mut em, "u_ord", u.has_trait("Ord"));
+    show_b(&mut em, "u_clone", u.has_trait("Clone"));
+    let v: TypeH = s.field_type(2u64);
+    show(&mut em, "v", v.spelling());
+    show_b(&mut em, "v_clone", v.has_trait("Clone"));
+    show_b(&mut em, "v_arg_is_t", v.arg(0u64).ix == t.ix);
+    show_b(&mut em, "t_unsized", t.is_unsized());
+    em.buf.push_str("} }\n");
+    em.commit();
+    return;
+}
+
+#[prm]
+pub struct S<T: Ord + Copy, U: Solid> { pub t: T, pub u: U, pub v: Vec<T> }
+
+fn main() -> i32 { report(); return 0; }
+
+// rustc 1.98.1 oracle (holds = compiles):
+//   trait Shape {} trait Solid: Shape {}
+//   struct S<T: Ord + Copy, U: Solid> { t: T, u: U, v: Vec<T> }
+//   fn ord<X: Ord>() {} fn pord<X: PartialOrd>() {} fn cl<X: Clone>() {} fn sh<X: Shape>() {}
+//   impl<T: Ord + Copy, U: Solid> S<T, U> { fn f() { ord::<T>(); pord::<T>(); cl::<T>(); sh::<U>(); cl::<Vec<T>>(); } }
+// compiles; each of `hash::<T>()`, `ord::<U>()`, `cl::<U>()` alone is E0277.

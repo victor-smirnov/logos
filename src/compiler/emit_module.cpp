@@ -2294,8 +2294,13 @@ bool emit_module(const ModuleManifest& manifest,
         PhaseTimer _pt_parse("parse (load_modules)");
         std::vector<std::string> roots = codegen_files;
         roots.insert(roots.end(), ast_only_files.begin(), ast_only_files.end());
-        modules = load_modules(roots, search_paths, opts.lib_dirs, nullptr, all_lib_files,
+        bool load_error = false;
+        modules = load_modules(roots, search_paths, opts.lib_dirs, &load_error, all_lib_files,
                                manifest.effective_prelude(), abs_excludes);
+        if (load_error) {   // the loader printed the cause; no archive without a member
+            std::fprintf(stderr, "emit_module: error: module '%s' did not load\n", manifest.name.c_str());
+            return false;
+        }
 
         // Stamp this module's OWN (source) files with the manifest identity so
         // downstream sema mangles their symbols under this module. Binary deps
@@ -2326,6 +2331,10 @@ bool emit_module(const ModuleManifest& manifest,
                 return false;
             }
         }
+    if (auto ga = global_allocator_conflict(); !ga.empty()) {
+        std::fprintf(stderr, "emit_module: error: %s\n", ga.c_str());
+        return false;
+    }
     if (verbose) {
         std::fprintf(stderr, "emit_module: loaded %zu module(s) total\n", modules.size());
     }
@@ -2780,6 +2789,7 @@ bool emit_module(const ModuleManifest& manifest,
         if (!manifest.effective_prelude().empty())
             f << "@prelude " << manifest.effective_prelude() << "\n";
         if (!manifest.group.empty()) f << "@group " << manifest.group << "\n";
+        if (parsed_global_allocator()) f << "@global_allocator\n";   // ADR 0056 D3
         for (size_t i = 0; i < modules_for_h0.size(); ++i) {
             auto& m = modules_for_h0[i];
             // Skip dependency modules embedded from a lower-layer archive.

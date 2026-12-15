@@ -11,6 +11,7 @@ package d4shapes;
 
 use logos.std.fmt;
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.mem.collections.vec;
 
 struct Item { pub id: i64, pub qty: i64 }
@@ -70,7 +71,7 @@ fn main() -> i32 {
 
     // F — a raw `*mut Item` FIELD of a user struct, indexed write then read.
     unsafe {
-        let raw: *mut u8 = alloc(256);
+        let raw: *mut u8 = alloc(Layout::from_size_align_unchecked(256, 8));
         let mut rb: RawBuf = RawBuf { p: raw as *mut Item, n: 5i64 };
         let mut i: i64 = 0i64;
         while i < 5i64 { rb.p[i] = Item { id: i + 1i64, qty: (i + 1i64) * 100i64 }; i = i + 1i64; }

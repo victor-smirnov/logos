@@ -1,0 +1,67 @@
+// ADR 0059 R1c: `type_named(text, scope)` parses the text as one type and resolves it as written
+// code at `scope` resolves it: sema's resolver, not a host table (Logos design, ADR 0059 D2). The
+// oracle of each line is written code at the same node: a generic alias instance is its target with
+// the arguments substituted, `(T)` is T and `(T,)` a tuple, a rename names its item, an absolute
+// path needs no `use`, an own private item resolves in its own package, scope 0 takes pub paths and
+// language types, and over the target's subtree its type parameters are in scope.
+package mp_type_named_scopes;
+
+use logos.std.compiler.metaprog;
+use logos.mem.string;
+use logos.lang.writ.anyval;
+use logos.std.io;
+use mycanonkey.K as MyK;
+
+extern fn printf(fmt: *const u8, ...) -> i32;
+
+type Wrap<T> = T;
+type Delta2<T> = Vec<T>;
+type Priv = u16;
+
+fn line(em: &mut Emitter, n: i64, ok: bool) {
+    em.buf.push_str(if ok { "printf(\"ok " } else { "printf(\"FAIL " });
+    em.buf.push_i64(n);
+    em.buf.push_str("\\n\".as_ptr());\n");
+}
+
+fn checks(em: &mut Emitter, at: u32, field_ty: u32) {
+    let i: TypeH = type_named("i64", 0u32);
+    let w: TypeH = type_named("Wrap<i64>", at);
+    line(em, 1i64, w.ix == i.ix && w.size() == 8u64);
+    let d: TypeH = type_named("Delta2<(i64, u64)>", at);
+    line(em, 2i64, d.ix != 0u32 && d.ix == type_named("logos.mem.collections.vec.Vec<(i64, u64)>", at).ix);
+    let one: TypeH = type_named("(i64,)", at);
+    line(em, 3i64, type_named("(i64)", at).ix == i.ix && one.kind() == TYPE_KIND_TUPLE && one.tuple_len() == 1u64
+        && one.ix != i.ix);
+    line(em, 4i64, type_named("MyK", at).ix == i.ix && type_named("mycanonkey.K", at).ix == i.ix);
+    let v: TypeH = type_named("logos.mem.collections.vec.Vec<i64>", at);
+    line(em, 5i64, v.kind() == TYPE_KIND_STRUCT && v.ix == type_named("logos.mem.collections.vec.Vec<i64>", 0u32).ix);
+    line(em, 6i64, type_named(type_path(v.decl_path()).as_str(), at).arg_count() == 1u64);
+    line(em, 7i64, type_named("Priv", at).kind() == TYPE_KIND_U16);
+    let nz: TypeH = type_named("logos.lang.num.nonzero.NonZeroI64", 0u32);
+    line(em, 8i64, nz.kind() == TYPE_KIND_STRUCT && nz.arg(0u64).ix == i.ix);
+    let t: TypeH = type_named("T", at);
+    line(em, 9i64, t.kind() == TYPE_KIND_PARAM && str_eq(t.param_owner(), "mp_type_named_scopes::Anchor"));
+    // Written code in the field's type `a: T` sees T: the parameters are in scope over the item.
+    line(em, 10i64, type_named("T", field_ty).ix == t.ix);
+}
+
+#[metaprog_handler("mpb")]
+fn mpb_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder == (0 as *mut u8) { return; }
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    em.buf.push_str("pub fn report() { unsafe {\n");
+    let item: WAny = view.node_at(target_offset);
+    let tn: WAny = view.ast_type_child(view.ast_struct_field(item, 0u64));
+    checks(&mut em, target_offset, (tn.raw() - view.base_ptr() as i64) as u32);
+    em.buf.push_str("} }\n");
+    em.commit();
+    return;
+}
+
+#[mpb]
+pub struct Anchor<T> { pub a: T }
+
+fn main() -> i32 { report(); return 0i32; }

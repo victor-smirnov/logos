@@ -58,7 +58,7 @@ fn main() -> i64 {
     // @rule coerce.deref.box-slice-borrow
     // `&b` where b: Box<[T]> yields a borrowed &[T] view over the same {data,len}.
     {
-        let b: Box<[i64]> = box_new::<[i64; 3]>([5i64, 6i64, 7i64]) as Box<[i64]>;
+        let b: Box<[i64]> = Box::<[i64; 3]>::new([5i64, 6i64, 7i64]) as Box<[i64]>;
         if slen(&b) != 3 { return 3; }
         if sread0(&b) != 5i64 { return 3; }
     }
@@ -124,7 +124,7 @@ fn main() -> i64 {
     // `bx as Box<dyn Sp>` consumes bx; ownership transfers, so the program runs
     // and drops cleanly (no double-free), returning the payload.
     {
-        let bx: Box<A> = box_new::<A>(A { x: 42i64 });
+        let bx: Box<A> = Box::<A>::new(A { x: 42i64 });
         if take_box_dyn(bx as Box<dyn Sp>) != 42i64 { return 10; }
     }
 

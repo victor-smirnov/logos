@@ -20,7 +20,7 @@ impl Sp for A { fn v(&self) -> i64 { return self.x; } }
 fn g<T: Sp>(x: &T) -> i64 { return x.v(); }
 
 fn main() -> i32 {
-    let b: Box<dyn Sp> = box_new(A { x: 42i64 });
+    let b: Box<dyn Sp> = Box::new(A { x: 42i64 });
     if g(&*b) != 42i64 { return 3i32; }
     return 0i32;
 }

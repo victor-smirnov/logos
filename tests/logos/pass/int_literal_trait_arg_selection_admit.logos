@@ -1,0 +1,50 @@
+// An `{integer}` / `{float}` giving a trait's parameter selects the impl as rustc (squeue
+// from_int_literal_first_impl_admitted, closed): exactly one numeric type an impl holds for takes it
+// (`u8::from(10)` through `impl<T> From<T> for T`, `T::mk(8)` beside `Mk<bool>`, `S::fl(7.0)`); otherwise
+// the variable stays open, a later use may fix it (`u64::from(x)` with `let g: u8 = x`, `S::mk(y)` with
+// `let _k: u16 = y`), and it falls back to i32 / f64 at the fn's end (`i64::from(70000)`, `S::mk(5)` over
+// `Mk<u8>`, `Mk<u16>`, `Mk<i32>`, `P + 11` over `Add<u8>`, `Add<i32>`). Static call, method, operator,
+// `<u8 as From<_>>::`, `From::from` at u8, `.into()`, a where-clause on a concrete type, a bound `A: Into<u8>`.
+// Rust twin (same lines) checked with rustc 1.98.1 --edition 2021.
+package int_literal_trait_arg_selection_admit;
+use logos.std.fmt;
+use logos.lang.ops;
+use logos.lang.convert;
+use logos.lang.result;
+trait Mk<X> { fn mk(x: X) -> i32; fn me(&self, x: X) -> i32; }
+struct S;
+impl Mk<u8> for S { fn mk(x: u8) -> i32 { x as i32 + 100 } fn me(&self, x: u8) -> i32 { x as i32 + 100 } }
+impl Mk<u16> for S { fn mk(x: u16) -> i32 { x as i32 + 200 } fn me(&self, x: u16) -> i32 { x as i32 + 200 } }
+impl Mk<i32> for S { fn mk(x: i32) -> i32 { x + 300 } fn me(&self, x: i32) -> i32 { x + 300 } }
+trait Fl<X> { fn fl(x: X) -> i32; }
+impl Fl<f32> for S { fn fl(x: f32) -> i32 { x as i32 + 100 } }
+impl Fl<f64> for S { fn fl(x: f64) -> i32 { x as i32 + 200 } }
+struct T;
+impl Mk<u8> for T { fn mk(x: u8) -> i32 { x as i32 + 400 } fn me(&self, x: u8) -> i32 { x as i32 + 400 } }
+impl Mk<bool> for T { fn mk(_x: bool) -> i32 { 7 } fn me(&self, _x: bool) -> i32 { 7 } }
+struct P;
+impl Add<u8> for P { type Output = i32; fn add(self, x: u8) -> i32 { x as i32 + 100 } }
+impl Add<i32> for P { type Output = i32; fn add(self, x: i32) -> i32 { x + 50 } }
+fn via_bound<X>(x: X) -> i32 where T: Mk<X> { T::mk(x) }
+fn into_u8<A: Into<u8>>(a: A) -> u8 { a.into() }
+fn main() -> i32 {
+    let a = i64::from(70000);
+    let b = u8::from(10);
+    let c = char::from(65);
+    let e = f64::from(2.5);
+    let x = 3;
+    let f = u64::from(x);
+    let g: u8 = x;
+    println!("{} {} {} {} {} {}", a, b, c, e, f, g);
+    let y = 4;
+    let h = S::mk(y);
+    let _k: u16 = y;
+    println!("{} {} {} {} {}", S::mk(5), S.me(6), h, S::fl(7.0), T::mk(8));
+    println!("{} {} {}", via_bound(9), into_u8(10), P + 11);
+    let i = <u8 as From<_>>::from(12);
+    let j: u8 = From::from(13);
+    let l: u8 = 14.into();
+    let m = u64::try_from(15).unwrap();
+    println!("{} {} {} {}", i, j, l, m);
+    return 0;
+}

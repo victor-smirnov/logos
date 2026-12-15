@@ -4,7 +4,7 @@
 // UFCS form dropped (kept `S[bar]` indexing); assert→ret-guard.
 // Tests an `impl Index<fn()->i64> for S` — overloaded indexing keyed on a fn-POINTER index type,
 // invoked as `s[bar]` where `bar` is a fn item.
-package issue_40085_b143;
+package issue_40085_b143; use logos.lang.ops;
 
 fn bar() -> i64 { return 7i64; }
 

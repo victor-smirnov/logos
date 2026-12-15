@@ -19,12 +19,14 @@
 package logos.mem.sync;
 
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.lang.atomic;
 use logos.lang.marker;
 use logos.lang.drop;
 use logos.lang.clone;
 use logos.lang.option;
 use logos.lang.result;
+use logos.lang.ops;
 
 // ── Internal heap block ───────────────────────────────────────────────────────
 
@@ -55,6 +57,8 @@ pub struct Arc<T: ?Sized> {
 pub struct Weak<T: ?Sized> {
     inner: *mut ArcInner<T>,
 }
+impl<T: ?Sized, U: ?Sized> DispatchFromDyn<Arc<U>> for Arc<T> {}
+impl<T: ?Sized, U: ?Sized> DispatchFromDyn<Weak<U>> for Weak<T> {}
 
 // logos-core 2.4 (b): `Arc<T>` carries a raw `*mut ArcInner<T>` field that
 // would otherwise make the structural derivation reject it from `Send` /
@@ -74,7 +78,7 @@ unsafe impl<T: ?Sized + Send + Sync> Sync for Weak<T> {}
 // build an `Arc<T>` for a non-thread-safe `T`; the resulting handle just isn't
 // itself `Send`/`Sync`.
 pub fn arc_new<T>(val: T) -> Arc<T> {
-    let inner: *mut ArcInner<T> = alloc(sizeof::<ArcInner<T>>()) as *mut ArcInner<T>;
+    let inner: *mut ArcInner<T> = unsafe { alloc(Layout::new::<ArcInner<T>>()) } as *mut ArcInner<T>;
     unsafe {
         logos.lang.ptr::write(&mut inner.val as *mut T, val);
         logos.lang.ptr::write(&mut inner.strong as *mut AtomicUsize, atomic_usize_new(1));
@@ -93,7 +97,7 @@ pub fn arc_new<T>(val: T) -> Arc<T> {
 // build — useful when T can't be produced as a single value first (e.g. a
 // macro-derived struct with no literal form, or incremental construction).
 pub unsafe fn arc_new_uninit<T>() -> Arc<T> {
-    let inner: *mut ArcInner<T> = alloc(sizeof::<ArcInner<T>>()) as *mut ArcInner<T>;
+    let inner: *mut ArcInner<T> = alloc(Layout::new::<ArcInner<T>>()) as *mut ArcInner<T>;
     logos.lang.ptr::write(&mut inner.strong as *mut AtomicUsize, atomic_usize_new(1));
     logos.lang.ptr::write(&mut inner.weak as *mut AtomicUsize, atomic_usize_new(1));   // implicit weak held by strong refs
     return Arc { inner: inner };
@@ -216,7 +220,7 @@ impl<T: ?Sized> Arc<T> {
             logos.lang.ptr::drop_in_place((&mut self.inner.val) as *mut T);   // fires T's Drop; T may be unsized (#463)
             let pw: usize = (&mut self.inner.weak).fetch_sub(1);
             if pw == 1 {
-                dealloc(self.inner as *mut u8);
+                dealloc(self.inner as *mut u8, Layout::for_value_raw::<ArcInner<T>>(self.inner as *const ArcInner<T>));
             }
         }
         *((&mut self.inner) as *mut *mut ArcInner<T> as *mut *mut u8) = 0 as *mut u8;
@@ -250,7 +254,7 @@ impl<T> Arc<T> {
             let v: T = logos.lang.ptr::read(&p.val as *const T);
             (&mut p.strong).fetch_sub(1);
             let pw: usize = (&mut p.weak).fetch_sub(1);
-            if pw == 1 { dealloc(p as *mut u8); }
+            if pw == 1 { dealloc(p as *mut u8, Layout::new::<ArcInner<T>>()); }
             logos.lang.mem::forget::<Arc<T>>(this);
             return Result::Ok(v);
         }
@@ -280,7 +284,7 @@ impl<T: Clone> Arc<T> {
                 let v: T = logos.lang.ptr::read(&p.val as *const T);
                 (&mut p.strong).fetch_sub(1);
                 let pw: usize = (&mut p.weak).fetch_sub(1);
-                if pw == 1 { dealloc(p as *mut u8); }
+                if pw == 1 { dealloc(p as *mut u8, Layout::new::<ArcInner<T>>()); }
                 logos.lang.ptr::write(this as *mut Arc<T>, arc_new::<T>(v));
             }
             return &mut this.inner.val;
@@ -321,7 +325,7 @@ impl<T: ?Sized> Weak<T> {
         if (self.inner as *mut u8) as usize == usize::MAX { return; }
         let pw: usize = (&mut self.inner.weak).fetch_sub(1);
         if pw == 1 {
-            dealloc(self.inner as *mut u8);
+            dealloc(self.inner as *mut u8, Layout::for_value_raw::<ArcInner<T>>(self.inner as *const ArcInner<T>));
         }
         *((&mut self.inner) as *mut *mut ArcInner<T> as *mut *mut u8) = usize::MAX as *mut u8;
     }

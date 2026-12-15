@@ -1,0 +1,8 @@
+// ADR 0048 R18 — Canon: `key.N` on a key that is not a tuple names no component.
+package test;
+
+use logos.lcm.canon.container_item;
+
+container M { kind ordered_map; entry { key: u64, val: u64 } measure max(key); statistics (key.0); }
+
+fn main() -> i32 { return 0i32; }

@@ -1,0 +1,1 @@
+compound assignment to 'x': cannot add-assign `{integer}` to `f64` (E0277) — expected f64, got {integer}

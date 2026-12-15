@@ -6,7 +6,7 @@
 //   assert_eq!→distinct nonzero return; negative literal via the Sub result.
 // Tests a SUPERTRAIT bound over operator traits — `trait MyNum: Add + Sub + Mul + PartialEq` — and a
 //   generic fn `f<T: MyNum>` that dispatches `+`/`*` through the bound on the abstract type `T`.
-package inheritance_overloading_b148;
+package inheritance_overloading_b148; use logos.lang.ops;
 
 trait MyNum : Add<Output=Self> + Sub<Output=Self> + Mul<Output=Self> + PartialEq { }
 

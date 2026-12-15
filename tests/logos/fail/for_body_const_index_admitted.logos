@@ -1,0 +1,13 @@
+// Closed squeue row for_body_const_index_admitted (tier 2): a `for` body indexing out of bounds at every
+// run, `for _q in 0..k() { let _x = a[i]; }` with `let i: usize = 3;` and `a: [i64; 3]`, compiled. The lint
+// walks a match's arms in rustc's order, by discriminant, the last first; Logos declared `Option` as
+// `Some, None`, so the `for` desugaring's `None => break` arm was walked first and its path killed the
+// locals. `Option` is now Rust's `None, Some(T)`. rustc 1.98.1 --edition 2021: error, unconditional_panic.
+package for_body_const_index_admitted;
+fn k() -> usize { 9 }
+fn main() -> i32 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    for _q in 0..k() { let _x = a[i]; }
+    return 0;
+}

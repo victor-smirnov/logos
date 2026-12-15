@@ -157,15 +157,21 @@ fn check_limit_param(mods: &QMods, prm: &MacroParams) -> bool {
 // `muts` = whether a `&mut` gains it too: a private helper's `&mut` out-param
 // keeps its own elided region (`&'a mut` would hold the caller's buffer
 // borrowed for as long as the rows it receives live).
-fn region_annotate(src: &str, muts: bool, out: &mut String) {
+fn region_annotate(src: &str, muts: bool, tps: &str, out: &mut String) {
     let b: &[u8] = src.as_bytes();
     let n: usize = src.len();
     let mut i: usize = 0;
     while i < n {
         let c: u8 = b[i];
         if ra_ident_start(c) && (i == 0 || (!ra_ident_byte(b[i - 1]) && b[i - 1] != 39u8)) {
+            // A qualified path (`logos.std.wql.el.ElError`, `m::T`) is one
+            // word: its region is asked of the path, not of its last segment.
             let s0: usize = i;
-            while i < n && ra_ident_byte(b[i]) { i = i + 1; }
+            while i < n && ra_ident_byte(b[i]) {
+                i = i + 1;
+                if i + 1 < n && b[i] == 46u8 && ra_ident_start(b[i + 1]) { i = i + 1; }
+                else if i + 2 < n && b[i] == 58u8 && b[i + 1] == 58u8 && ra_ident_start(b[i + 2]) { i = i + 2; }
+            }
             let w: &str = unsafe { str_from_raw(src.as_ptr().add(s0), i - s0) };
             out.push_str(w);
             let mut j: usize = i;
@@ -174,7 +180,9 @@ fn region_annotate(src: &str, muts: bool, out: &mut String) {
             // A param name (`x:`), a path prefix (`m::`) or a type already given
             // its arguments (`T<`) takes nothing.
             if nx != 58u8 && nx != 60u8 && nx != 46u8 {
-                let k: i64 = type_region_arity(w);
+                // A type parameter of the query (`V` in `<V: Copy>`) is no
+                // declared type: it carries no region of its own.
+                let k: i64 = if tps_declares(tps, w) { 0i64 } else { type_region_arity(w) };
                 if k > 0i64 {
                     out.push_str("<'a");
                     let mut r: i64 = 1i64;
@@ -193,13 +201,43 @@ fn region_annotate(src: &str, muts: bool, out: &mut String) {
     }
 }
 
+// Does the type-parameter list `tps` (`<V: Copy, const N: usize>`) declare `w`?
+fn tps_declares(tps: &str, w: &str) -> bool {
+    let b: &[u8] = tps.as_bytes();
+    let n: usize = tps.len();
+    let mut i: usize = 0;
+    let mut depth: i64 = 0i64;
+    let mut head: bool = false;
+    while i < n {
+        let c: u8 = b[i];
+        if c == 60u8 { depth = depth + 1i64; if depth == 1i64 { head = true; } i = i + 1; continue; }
+        if c == 62u8 { depth = depth - 1i64; i = i + 1; continue; }
+        if c == 44u8 && depth == 1i64 { head = true; i = i + 1; continue; }
+        if ra_ident_start(c) {
+            let s0: usize = i;
+            while i < n && ra_ident_byte(b[i]) { i = i + 1; }
+            let id: &str = unsafe { str_from_raw(tps.as_ptr().add(s0), i - s0) };
+            if head && depth == 1i64 && !str_eq(id, "const") {
+                if str_eq(id, w) { return true; }
+                head = false;
+            }
+            continue;
+        }
+        if c == 39u8 { head = false; }   // a lifetime parameter
+        i = i + 1;
+    }
+    return false;
+}
+
 // The number of distinct named regions struct `ty` declares, read off its
 // fields: every lifetime parameter is used by a field (E0392), so a struct
 // carries a region exactly when a field's type names one. A type written
 // without its arguments (`e: &[DynEdge]`, `DynEdge<'d>`) hides that region
 // from the text; this is how the emitter sees it. 'static and '_ are not
-// parameters. 0 for anything the host does not know as a struct.
+// parameters. 0 for a declared type that is no struct; a keyword of a type
+// (`&mut T`, `dyn Tr`, `impl Tr`) is no type name to ask the host about.
 fn type_region_arity(ty: &str) -> i64 {
+    if str_eq(ty, "mut") || str_eq(ty, "dyn") || str_eq(ty, "impl") || str_eq(ty, "fn") || str_eq(ty, "const") { return 0i64; }
     let nf: i64 = struct_field_count(ty);
     let mut seen: Vec<String> = Vec::<String>::new();
     let mut f: i64 = 0i64;
@@ -340,9 +378,9 @@ fn emit_fn_quote_blob(fn_name: &str, params_text: &str, tps: &str, ret_ty: &str,
     let pub_rows: bool = !vis_is_priv(fn_name) && (has_elided_ref(ret_ty) || (names_query_region(ret_ty) && !names_query_region(tps))) && elided_ref_count(params_text) >= 1;
     if priv_rows || pub_rows {
         let mut ps_a: String = String::new();
-        region_annotate(params_text, false, &mut ps_a);
+        region_annotate(params_text, false, tps, &mut ps_a);
         let mut ret_a: String = String::new();
-        region_annotate(ret_ty, false, &mut ret_a);
+        region_annotate(ret_ty, false, tps, &mut ret_a);
         let tps_a: String = tps_with_query_region(tps);
         emit_fn_quote_blob(fn_name, string_as_str(&ps_a), string_as_str(&tps_a), string_as_str(&ret_a), body, prm);
         return;
@@ -1107,10 +1145,10 @@ fn emit_prepared_fns(fn_name: &str, params_text: &str, tps: &str, ret_ty: &str,
     rps_a.push_str(tyn);
     if params_text.len() > 0 {
         rps_a.push_str(", ");
-        region_annotate(params_text, true, &mut rps_a);
+        region_annotate(params_text, true, tps, &mut rps_a);
     }
     let mut ret_a: String = String::new();
-    region_annotate(ret_ty, true, &mut ret_a);
+    region_annotate(ret_ty, true, tps, &mut ret_a);
     let tps_a: String = tps_with_query_region(tps);
     emit_fn_quote_blob(string_as_str(&runnm), string_as_str(&rps_a), string_as_str(&tps_a),
                        string_as_str(&ret_a), body, prm);
@@ -1150,7 +1188,7 @@ fn emit_prepared_fns(fn_name: &str, params_text: &str, tps: &str, ret_ty: &str,
         // The result names the sources' region: the direct fn declares it as
         // the run fn does (the plan stays a local, unannotated).
         let mut dps_a: String = String::new();
-        region_annotate(params_text, false, &mut dps_a);
+        region_annotate(params_text, false, tps, &mut dps_a);
         let dtps_a: String = tps_with_query_region(tps);
         emit_fn_quote_blob(fn_name, string_as_str(&dps_a), string_as_str(&dtps_a), ret_ty,
                            parse_block(string_as_str(&db)), prm);
@@ -1264,7 +1302,7 @@ fn emit_stream_surface(fn_name: &str, params_text: &str, tps: &str,
     let mut rty: String = String::new();
     rty.push_str("Result<Buffer<");
     rty.push_str(elem_ty);
-    rty.push_str(">, ElError>");
+    rty.push_str(">, logos.std.wql.el.ElError>");
 
     // `?` and not a `match`: the facade adds a REPRESENTATION, never an error
     // path, and spelling the propagation as two arms would put a second
@@ -1481,12 +1519,9 @@ fn emit_stream_direct(fn_name: &str, params_text: &str, tps: &str, elem_ty: &str
     clause_param_reads(params_text, proj_txt, &mut cap_n, &mut cap_t);
     if has_where { clause_param_reads(params_text, pred_txt, &mut cap_n, &mut cap_t); }
     let mut pf1: Vec<Ident> = Vec::<Ident>::new();
-    let mut pf2: Vec<Ident> = Vec::<Ident>::new();
     let mut pf3: Vec<Ident> = Vec::<Ident>::new();
-    let mut pn1: Vec<Ident> = Vec::<Ident>::new();
     let mut pn2: Vec<Ident> = Vec::<Ident>::new();
     let mut pt1: Vec<Ident> = Vec::<Ident>::new();
-    let mut pt2: Vec<Ident> = Vec::<Ident>::new();
     let mut cap_f: Vec<String> = Vec::<String>::new();
     let mut ci: usize = 0;
     while ci < cap_n.len() {
@@ -1503,19 +1538,29 @@ fn emit_stream_direct(fn_name: &str, params_text: &str, tps: &str, elem_ty: &str
     }
     ci = 0;
     let mut fk: usize = 0;
+    let mut pb_s: String = String::from("{ ");
     while ci < cap_n.len() {
         let mut dup: bool = false;
         let mut cj: usize = 0;
         while cj < ci { if string_as_str(cap_n.borrow(cj)) == string_as_str(cap_n.borrow(ci)) { dup = true; } cj = cj + 1; }
         if !dup {
             let fs: &str = string_as_str(cap_f.borrow(fk));
-            pf1.push(Ident::new(fs)); pf2.push(Ident::new(fs)); pf3.push(Ident::new(fs));
-            pn1.push(Ident::new(string_as_str(cap_n.borrow(ci)))); pn2.push(Ident::new(string_as_str(cap_n.borrow(ci))));
-            pt1.push(Ident::new(string_as_str(cap_t.borrow(ci)))); pt2.push(Ident::new(string_as_str(cap_t.borrow(ci))));
+            pf1.push(Ident::new(fs)); pf3.push(Ident::new(fs));
+            pn2.push(Ident::new(string_as_str(cap_n.borrow(ci))));
+            pt1.push(Ident::new(string_as_str(cap_t.borrow(ci))));
+            // Re-bound once per packet from `&mut self`: a non-Copy parameter
+            // (a `String` bound) is cloned, never moved out of the state.
+            pb_s.push_str("let "); pb_s.push_str(string_as_str(cap_n.borrow(ci)));
+            pb_s.push_str(": "); pb_s.push_str(string_as_str(cap_t.borrow(ci)));
+            pb_s.push_str(" = self."); pb_s.push_str(fs);
+            if !has_trait_named("logos.lang.clone::Copy", string_as_str(cap_t.borrow(ci))) { pb_s.push_str(".clone()"); }
+            pb_s.push_str("; ");
             fk = fk + 1;
         }
         ci = ci + 1;
     }
+    pb_s.push_str("}");
+    let pb_f: ExprBlob = parse_block(string_as_str(&pb_s));
 
     let proj_f: ExprBlob = parse_expr(proj_txt);
     let mut hit_f: ExprBlob = quote_block! { self.sc.push(#(proj_f)); };
@@ -1550,7 +1595,7 @@ fn emit_stream_direct(fn_name: &str, params_text: &str, tps: &str, elem_ty: &str
             /// contract, not a shortcut.
             pub fn next_batch(self: &mut #dnm) -> Option<&[#(e2)]> {
                 if self.done { return Option::None; }
-                #( let #pn1: #pt2 = self.#pf2; )*
+                #(pb_f);
                 let #n_ob = (self.w).next_batch();
                 if #n_ob.is_some() {
                     {
@@ -2146,12 +2191,12 @@ fn emit_empty(scan_e: RExpr, sel: WRef<SExpr>, axis: i32,
         // Single-row mode: constant None (no scan loop).
         rty.push_str("Result<Option<");
         rty.push_str(result_elem);
-        rty.push_str(">, ElError>");
+        rty.push_str(">, logos.std.wql.el.ElError>");
         quote_block! { return Result::Ok(Option::None); }
     } else {
         rty.push_str("Result<Vec<");
         rty.push_str(result_elem);
-        rty.push_str(">, ElError>");
+        rty.push_str(">, logos.std.wql.el.ElError>");
         // The const-false filter proved emptiness: return the empty Vec directly.
         let et: ExprBlob = parse_col_ty(result_elem);
         quote_block! { return Result::Ok(Vec::<#(et)>::new()); }
@@ -2175,7 +2220,7 @@ fn emit_none_find(scan_e: RExpr, fn_name: &str, params_text: &str,
     let mut rty: String = String::new();
     rty.push_str("Result<Option<&");
     rty.push_str(sc.row_ty);
-    rty.push_str(">, ElError>");
+    rty.push_str(">, logos.std.wql.el.ElError>");
     // ⚠ The chunk route passed NO natspec uses here ("find/first fast paths
     // scan plain slices only"), but the source is not the only thing a
     // signature names: `params_text` is VERBATIM, so any param type defined in
@@ -2202,7 +2247,7 @@ fn emit_head_row(scan_e: RExpr, fn_name: &str, params_text: &str,
     let mut rty: String = String::new();
     rty.push_str("Result<Option<&");
     rty.push_str(row_ty);
-    rty.push_str(">, ElError>");
+    rty.push_str(">, logos.std.wql.el.ElError>");
     // ⚠ ONE blob per SLOT: a spliced fragment is consumed where it lands, so
     // the two occurrences of the source expression need two reifications.
     let s1: ExprBlob = parse_expr(src_name);
@@ -2234,7 +2279,7 @@ fn emit_identity(scan_e: RExpr,
     let mut rty: String = String::new();
     rty.push_str("Result<&[");
     rty.push_str(row_ty);
-    rty.push_str("], ElError>");
+    rty.push_str("], logos.std.wql.el.ElError>");
     let s1: ExprBlob = parse_expr(src_name);
     emit_query_fn(fn_name, params_text, prm.tparams, rty.as_str(), "",
                   quote_block! { return Result::Ok(#(s1)); }, prm,
@@ -2966,11 +3011,11 @@ fn emit_simple(scan_e: RExpr, pred: WRef<SExpr>, has_where: bool, sel: WRef<SExp
     if first {
         rty.push_str("Result<Option<");
         rty.push_str(result_elem);
-        rty.push_str(">, ElError>");
+        rty.push_str(">, logos.std.wql.el.ElError>");
     } else {
         rty.push_str("Result<Vec<");
         rty.push_str(result_elem);
-        rty.push_str(">, ElError>");
+        rty.push_str(">, logos.std.wql.el.ElError>");
     }
 
     // The per-row TAIL — what happens once a row is bound and the filter
@@ -3392,7 +3437,7 @@ fn emit_find(scan_e: RExpr, pred: WRef<SExpr>, has_pred: bool,
     let mut rty: String = String::new();
     rty.push_str("Result<Option<&");
     rty.push_str(row_ty);
-    rty.push_str(">, ElError>");
+    rty.push_str(">, logos.std.wql.el.ElError>");
     emit_query_fn(fn_name, params_text, prm.tparams, rty.as_str(), "", body_f, prm,
                   prep_ground(WG_SCAN(), chain_axis(0i64)));
     return true;
@@ -4915,13 +4960,25 @@ fn where_conjuncts(w: WAny, out: &mut Vec<WAny>) {
     out.push(w);
 }
 
+// The root name of a field path: `x` of `x.key.0`; "" when the root is not a name.
+fn path_root_name<'a>(e: SExpr) -> &'a str {
+    match e {
+        SExpr::Field(f) => {
+            if f.base.any().is_null() { return f.name; }
+            return path_root_name(f.base_expr());
+        }
+        _ => { return root_ident_name(e); }
+    }
+}
+
 // Does conjunct `e` read no step variable of the nest (only the base row,
 // parameters, constants) and call no UDF? (ADR 0026 F7.)
 fn base_only_conjunct(e: SExpr, ch: &DNest) -> bool {
     match e {
         SExpr::Field(f) => {
             let bref: WRef<SExpr> = f.base;
-            let rn: &str = if bref.any().is_null() { f.name } else { root_ident_name(f.base_expr()) };
+            // A nested path (`x.key.0`) reads its ROOT's row (ADR 0048 R18).
+            let rn: &str = if bref.any().is_null() { f.name } else { path_root_name(f.base_expr()) };
             let mut i: usize = 0;
             while i < ch.n as usize { if str_eq(ch.var.as_slice()[i], rn) { return false; } i = i + 1; }
             return true;
@@ -5475,11 +5532,11 @@ fn emit_join_chain<'d>(ch: DNest<'d>, jp: JoinPlan<'d>, where_ref: WRef<SExpr>, 
     if first {
         rty.push_str("Result<Option<");
         rty.push_str(result_ty);
-        rty.push_str(">, ElError>");
+        rty.push_str(">, logos.std.wql.el.ElError>");
     } else {
         rty.push_str("Result<Vec<");
         rty.push_str(result_ty);
-        rty.push_str(">, ElError>");
+        rty.push_str(">, logos.std.wql.el.ElError>");
     }
 
     // 7. THE JOIN ORDER — one nest, or a set of them under a discriminant.
@@ -6082,7 +6139,7 @@ fn emit_aggregate(ch0: DNest, key_ref: WRef<SExpr>, aggs: RAggArr,
     let mut rty: String = String::new();
     rty.push_str("Result<Vec<");
     rty.push_str(result_ty);
-    rty.push_str(">, ElError>");
+    rty.push_str(">, logos.std.wql.el.ElError>");
 
     // ⚠ The `// join strategy: …` trace line is GONE — see emit_join_chain.
     let mut bps: Vec<ExprBlob> = Vec::<ExprBlob>::new();
@@ -7846,7 +7903,7 @@ fn emit_rel_fn_oneshot(ri: usize, fn_name: &str,
     let mut rty: String = String::new();
     rty.push_str("Result<Vec<");
     rty.push_str(row_ty);
-    rty.push_str(">, ElError>");
+    rty.push_str(">, logos.std.wql.el.ElError>");
     // ── the BODY is a QUOTE too (ADR 0024 S5) ─────────────────────────────
     let rt: ExprBlob  = parse_col_ty(row_ty);
     let rt2: ExprBlob = parse_col_ty(row_ty);
@@ -8351,7 +8408,7 @@ fn emit_scc_fn<'d>(c: i64, fn_name: &str,
         #( #matz; )*
         return Result::Ok(());
     };
-    emit_fn_quote_blob(hn.as_str(), ps.as_str(), prm.tparams, "Result<(), ElError>",
+    emit_fn_quote_blob(hn.as_str(), ps.as_str(), prm.tparams, "Result<(), logos.std.wql.el.ElError>",
                        body_f, prm);
     return true;
 }

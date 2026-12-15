@@ -1,0 +1,10 @@
+// Closed squeue row static_fn_item_init_refused (tier 3): `static F: fn(i64) -> i64 = add3;` was refused
+// "initializer must be a literal expression": B-ca-03's whitelist asked whether a bare name is a fn while the fns
+// were not yet collected, and a call through a static or const of fn-pointer type read the bare name, not the item.
+// rustc 1.98.1 --edition 2021: exit 7.
+package static_fn_item_init_refused;
+fn add3(x: i64) -> i64 { return x + 3; }
+static F: fn(i64) -> i64 = add3;
+fn main() -> i32 {
+    return F(4) as i32;
+}

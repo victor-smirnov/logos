@@ -12,40 +12,8 @@
 
 package logos.std.compiler.metaprog;
 
-// ── Kind tag → printable name ──────────────────────────────────────────
-//
-// Diagnostic aid for metaprograms: turn a `t.kind` tag into a short
-// printable string. Mirrors `LogosType::Kind` enum order from
-// `include/logos/compiler/sema.hpp`. Unknown tags → "?".
-/// Returns a short printable name for a `Type` kind tag; unknown tags yield `"?"`.
-pub fn kind_name(k: u32) -> &'static str {
-    if k == (0 as u32)  { return "Void"; }
-    if k == (1 as u32)  { return "i32"; }
-    if k == (2 as u32)  { return "i64"; }
-    if k == (3 as u32)  { return "f64"; }
-    if k == (4 as u32)  { return "f32"; }
-    if k == (5 as u32)  { return "bool"; }
-    if k == (6 as u32)  { return "u8"; }
-    if k == (7 as u32)  { return "i8"; }
-    if k == (8 as u32)  { return "i16"; }
-    if k == (9 as u32)  { return "u16"; }
-    if k == (10 as u32) { return "u32"; }
-    if k == (11 as u32) { return "u64"; }
-    if k == (12 as u32) { return "i24"; }
-    if k == (13 as u32) { return "u24"; }
-    if k == (14 as u32) { return "i56"; }
-    if k == (15 as u32) { return "u56"; }
-    if k == (16 as u32) { return "i128"; }
-    if k == (17 as u32) { return "u128"; }
-    if k == (18 as u32) { return "Ptr"; }
-    if k == (19 as u32) { return "Ref"; }
-    if k == (20 as u32) { return "MutRef"; }
-    if k == (21 as u32) { return "Array"; }
-    if k == (22 as u32) { return "Struct"; }
-    if k == (23 as u32) { return "ZonedStruct"; }
-    if k == (24 as u32) { return "Enum"; }
-    return "?";
-}
+// `kind_name` (a kind tag → a short printable name) is generated with the
+// TYPE_KIND_* constants in type_kind.logos.
 
 // ── Byte-slice equality (used by name lookups) ─────────────────────────
 //
@@ -161,67 +129,42 @@ pub fn fold_to_type<T...>(init: Type, f: fn(Type, Type) -> Type) -> Type {
 
 // ── Kind predicates (over the `t.kind` tag) ────────────────────────────
 //
-// Kind tag values mirror `LogosType::Kind` from
-// `include/logos/compiler/sema.hpp`:
-//   Void=0, I32=1, I64=2, F64=3, F32=4, Bool=5, U8=6,
-//   I8=7, I16=8, U16=9, U32=10, U64=11,
-//   I24=12, U24=13, I56=14, U56=15, I128=16, U128=17,
-//   Ptr=18, Ref=19, MutRef=20, Array=21,
-//   Struct=22, ZonedStruct=23, Enum=24, ...
-//
-// Exposing them as `fn(Type) -> bool` lets user code feed predicates into
-// any of the B-folds above without re-deriving magic numbers each time.
+// Over the TYPE_KIND_* constants generated from the compiler's LogosType::Kind
+// (type_kind.logos). Exposed as `fn(Type) -> bool` so user code can feed them
+// into any of the B-folds above.
 
 /// Returns `true` iff `t` is the `Void` kind.
-pub fn is_void(t: Type) -> bool { return t.kind == (0 as u32); }
+pub fn is_void(t: Type) -> bool { return t.kind == TYPE_KIND_VOID; }
 
 /// Returns `true` iff `t` is the `bool` kind.
-pub fn is_bool_kind(t: Type) -> bool { return t.kind == (5 as u32); }
+pub fn is_bool_kind(t: Type) -> bool { return t.kind == TYPE_KIND_BOOL; }
 
-/// Returns `true` iff `t` is any integer kind (signed/unsigned, 8–128 bits incl. 24/56).
-pub fn is_integer(t: Type) -> bool {
-    let k: u32 = t.kind;
-    return k == (1 as u32)  || k == (2 as u32)  || k == (6 as u32)
-        || k == (7 as u32)  || k == (8 as u32)  || k == (9 as u32)
-        || k == (10 as u32) || k == (11 as u32)
-        || k == (12 as u32) || k == (13 as u32)
-        || k == (14 as u32) || k == (15 as u32)
-        || k == (16 as u32) || k == (17 as u32);
-}
+/// Returns `true` iff `t` is any integer kind (signed/unsigned, every width, `usize`/`isize`).
+pub fn is_integer(t: Type) -> bool { return kind_is_signed_int(t.kind) || kind_is_unsigned_int(t.kind); }
 
 /// Returns `true` iff `t` is `f32` or `f64`.
 pub fn is_float_kind(t: Type) -> bool {
-    return t.kind == (3 as u32) || t.kind == (4 as u32);
+    return t.kind == TYPE_KIND_F64 || t.kind == TYPE_KIND_F32;
 }
 
-/// Returns `true` iff `t` is a primitive scalar kind (integer, float, or `bool`; not `Void`).
-pub fn is_primitive_kind(t: Type) -> bool {
-    let k: u32 = t.kind;
-    return k == (1 as u32)  || k == (2 as u32)  || k == (3 as u32)
-        || k == (4 as u32)  || k == (5 as u32)  || k == (6 as u32)
-        || k == (7 as u32)  || k == (8 as u32)  || k == (9 as u32)
-        || k == (10 as u32) || k == (11 as u32)
-        || k == (12 as u32) || k == (13 as u32)
-        || k == (14 as u32) || k == (15 as u32)
-        || k == (16 as u32) || k == (17 as u32);
-}
+/// Returns `true` iff `t` is a primitive scalar kind (integer, float, `bool` or `char`; not `Void`).
+pub fn is_primitive_kind(t: Type) -> bool { return is_integer(t) || is_float_kind(t) || is_bool_kind(t) || t.kind == TYPE_KIND_CHAR; }
 
 /// Returns `true` iff `t` is a struct or zoned-struct kind.
 pub fn is_struct(t: Type) -> bool {
-    return t.kind == (22 as u32) || t.kind == (23 as u32);
+    return t.kind == TYPE_KIND_STRUCT || t.kind == TYPE_KIND_ZONED_STRUCT;
 }
 
 /// Returns `true` iff `t` is the `Enum` kind.
-pub fn is_enum(t: Type) -> bool { return t.kind == (24 as u32); }
+pub fn is_enum(t: Type) -> bool { return t.kind == TYPE_KIND_ENUM; }
 
 /// Returns `true` iff `t` is `Ptr`, `Ref`, or `MutRef`.
 pub fn is_pointer(t: Type) -> bool {
-    let k: u32 = t.kind;
-    return k == (18 as u32) || k == (19 as u32) || k == (20 as u32);
+    return t.kind == TYPE_KIND_PTR || t.kind == TYPE_KIND_REF || t.kind == TYPE_KIND_MUT_REF;
 }
 
 /// Returns `true` iff `t` is the `Array` kind.
-pub fn is_array(t: Type) -> bool { return t.kind == (21 as u32); }
+pub fn is_array(t: Type) -> bool { return t.kind == TYPE_KIND_ARRAY; }
 
 /// Counts pack members for which `pred` returns `true`.
 pub fn count_if<T...>(pred: fn(Type) -> bool) -> i64 {

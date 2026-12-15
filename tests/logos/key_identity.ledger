@@ -38,6 +38,9 @@
 # and there is no bare-name lookup left to pin. That takes every B#98 row with
 # it — the cell whose ground was "bare and reachable, a KNOWN OPEN DEFECT".
 # 30 rows / 32 sites. Cells: O 13, D 8, B#90 2, Q 3, B#98 0.
+# (+1 D row: sema.cpp mp_source_rels_ (ADR 0059 R3b) reads source_impls_ by the impl
+#  target's bare name, the index's own key as the natspec site reads it; a candidate whose impl Self
+#  is a same-named type of another package is skipped.)
 # (+2 D rows: sema.cpp / sema_decl.cpp `pkg_last_ast_`, each package's
 #  last AST index in a lowering, keyed by the package's full dotted name — a
 #  package's identity; nothing qualifies a package further.)
@@ -104,7 +107,11 @@
 # third is the one that matters most — a bare-name intrinsic comparison written
 # outside BOTH guards is the wrong-answer instance regrowing.
 # 14 -> 16, ADR 0053 R8 N1: `sizeof_val` / `alignof_val`, inside the guard beside `pdep_u64`.
-#GUARD sema_expr_callee_eq_in_lower_call_guard 16
+# 16 -> 17, squeue string_deref_mut_refused: `str_from_raw_mut`, the `&mut str` twin of the stdlib
+#   intrinsic `str_from_raw` (logos.lang.str), intercepted beside it inside the guard.
+# 17 -> 18, ADR 0055 R2b (D6): `drop_in_place_glue`, `ptr::drop_in_place`'s body, inside the guard
+#   beside `sizeof_val`.
+#GUARD sema_expr_callee_eq_in_lower_call_guard 18
 # 2026-09-29, ADR 0030 S4.5: 66 -> 68 — `slice_from_raw_mut` (intercept + flag), inside the
 #   type-intrinsic guard beside `slice_from_raw`.
 # 2026-10-14, #745: 68 -> 65 — the three `slice_from_raw`/`slice_from_raw_mut` tests left for
@@ -278,7 +285,10 @@
 # the pass expands (rustc's asm!, to the inline_asm lang item's call); the same vocabulary
 # as above: a MACRO name, dispatched before any macro resolution.
 #SCAN hir_lower.cpp 28 9fa76b51
-#SCAN main.cpp 4 04f2bc11
+#, type_decl_kind: main.cpp 4 -> 5, roster 04f2bc11 -> a1322329. The new site compares a FIELD
+# name with "0" in note_metaprog_impl_facts: a struct's first field named `0` is a TUPLE struct (sema names
+# positional fields by index; StructView carries no tuple flag). Not an entity name: a field index spelling.
+#SCAN main.cpp 5 a1322329
 #SCAN mlir_gen_debug.cpp 2 c5f7c386
 #SCAN mlir_gen_dyn.cpp 1 fad58de7
 # 2026-09-28, ADR 0030 S3.4a: 3 -> 2, roster 86ae8aa2 -> 077ff06b — the expression match door is gone
@@ -356,7 +366,10 @@
 # 94 -> 96, ADR 0053 R8 N1: collect_struct_needs_from_expr's `c.callee() == "sizeof_val"` /
 #   `"alignof_val"`: the ECall sema's intrinsic intercept builds carries the bare name (a user fn's call
 #   carries its qualified symbol); it demands the unsized instance whose prefix mlir-gen lays out.
-#SCAN mono_clone.cpp 96 d713877a
+# 96 -> 97, ADR 0055 R2b (D6): collect_struct_needs_from_expr's `c.callee() == "drop_in_place_glue"`, the
+#   intrinsic `ptr::drop_in_place`'s body calls (its ECall carries the bare name, as `sizeof_val`'s); it demands the
+#   unsized instance whose prefix the drop glue lays out. The `__dyn_drop_in_place__` pseudo-callee arm went with R2b.
+#SCAN mono_clone.cpp 97 403dff55
 # 2026-09-27, ADR 0030 L0 slice 2a: UnsafeCell / PhantomPinned / Box / Rc / Arc / the atomic Ordering
 # are asked by lang identity (type_is_lang_item[_exact]); the bare-name tests leave: mono_impl.hpp 15 -> 14
 # (is_stdlib_box).
@@ -421,7 +434,8 @@
 # (`logos.mem.boxed`, or empty on internal paths where it was stripped): a
 # user `struct Box` elsewhere does not match. One shared predicate for sema,
 # codegen and both borrow checkers instead of a literal at each.
-#SCAN sema.hpp 1 3cfce651
+#, ADR 0055 R2a: sema.hpp RETIRED (its row deleted) — is_stdlib_box_type's `Box` literal is gone;
+# `is_box` asks the `owned_box` lang item (identity, not the name).
 # 2026-09-27, ADR 0030 L0 slice 2a: UnsafeCell / PhantomPinned / Box / Rc / Arc / the atomic Ordering
 # are asked by lang identity (type_is_lang_item[_exact]); the bare-name tests leave: sema.cpp 48 -> 45
 # (the Box/Rc/Arc owning-kind table ×3; UnsafeCell variance compared inside std::string()).
@@ -455,7 +469,11 @@
 # read; not an entity name, nothing a user declaration can spell into it. Carried decision.
 # 44 -> 45, ADR 0053 R8 W6: check_type_bounds' impl-Trait-argument arm skips a `Sized` bound by
 #   `bound.trait_name == "Sized"`, the same carried decision as the bound loop after it in the same function.
-#SCAN sema_collect.cpp 45 8e55a44b
+# 45 -> 46, roster 8e55a44b -> 88484bd5: `nm == "rustc_no_implicit_autorefs"` in fn_hint_of_ — an ATTRIBUTE
+#   name (rustc's marker for dangerous_implicit_autorefs), beside `must_use`; no user item is looked up by it.
+# 46 -> 47, roster 88484bd5 -> 8b8d2802, ADR 0056 R2a: `nm == "linkage"` in fn_hint_of_ — an ATTRIBUTE name (rustc's
+#   `#[linkage = "weak"]`, the global allocator's shims), beside `rustc_no_implicit_autorefs`; no user item is looked up by it.
+#SCAN sema_collect.cpp 47 8b8d2802
 #: +1 `nm != "_"` — the wildcard pattern name in the E0415 parameter-list check, not an entity name.
 #SCAN sema_decl.cpp 3 2def26da
 # sema_expr.cpp 162 -> 160, 2026-09-10h. The Deref/DerefMut bound-autoderef
@@ -535,7 +553,12 @@
 #   intercepts beside `pdep_u64` inside lower_call's intrinsic guard (a user fn of that name is a function).
 # 132 -> 134, ADR 0053 R8b: `fname == "*"` (place_walk) and `seg == "*"` (the capture source
 #   builder) read a capture path's deref step `*`, a path spelling, not an entity name.
-#SCAN sema_expr.cpp 134 58bcbe80
+# 134 -> 135, squeue string_deref_mut_refused: `callee == "str_from_raw_mut"`, the stdlib intrinsic
+#   intercept beside `str_from_raw` inside lower_call's intrinsic guard (a user fn of that name is a function).
+# 135 -> 136, ADR 0055 R2b (D6): `callee == "drop_in_place_glue"`, the stdlib intrinsic intercept
+#   beside `sizeof_val` inside lower_call's intrinsic guard: `ptr::drop_in_place<T: ?Sized>`'s body, the
+#   compiler's drop glue of `*p` by the pointee's metadata (a user fn of that name is a function).
+#SCAN sema_expr.cpp 136 995034bb
 # sema_impl.hpp 29 -> 32, 2026-09-07s. THREE new comparisons of a trait name
 # against a literal, all inside `typevar_only_fn_once` / `callable_is_fn_once`,
 # the predicate that answers "is this callable consumed by its call?":
@@ -592,7 +615,15 @@
 #: +1 `name == "deem_source"` in attr_builtin_targets — an ATTRIBUTE name (read by sema's
 #   deem_source_override_; it was reported as an unknown attribute once that became an error).
 # ADR 0047 R7 (D5): sema_impl.hpp 56 -> 55, roster 2987741f -> 9edc07ad — `is_box_deref_call_` and `writ_view_inner` recognise Box / Rc by lang item (`is_stdlib_box`, `type_is_lang_item(.., "rc")`), not by the bare struct name.
-#SCAN sema_impl.hpp 55 9edc07ad
+# 55 -> 56, roster 9edc07ad -> 816fb4c4: `name == "rustc_no_implicit_autorefs"` in attr_builtin_targets — an
+#   ATTRIBUTE name, beside `used` and `must_use`.
+# 56 -> 57, roster 816fb4c4 -> d6f8c395, ADR 0056 R2a: `name == "linkage"` in attr_builtin_targets — an ATTRIBUTE name, beside
+#   `rustc_no_implicit_autorefs`.
+# 57 -> 58, roster d6f8c395 -> 44cf3db2, ADR 0058 R1: `name == "define_opaque"` in attr_builtin_targets — an
+#   ATTRIBUTE name, beside `fn_macro`.
+# 58 -> 59, roster 44cf3db2 -> 4305c41c, ADR 0056 R2c: `name == "global_allocator"` in attr_builtin_targets — an
+#   ATTRIBUTE name, beside `used` (the attribute targets a static).
+#SCAN sema_impl.hpp 59 4305c41c
 # 2026-09-06d, -4 (15 -> 11), roster fa9e12e1 -> 1ff7800a: four `nm == "_"`
 # discard-name tests vanished with mark_match_scrutinee_moved's AST re-derivation
 # (the move question is now read off the LIR pattern by `pattern_moves_out`, whose
@@ -675,8 +706,14 @@
 # A19 unfulfilled_lint_expectations: sema_stmt.cpp 21 -> 23, roster 682b0488 -> 4ffcbc74, REGEX ONLY (a rustc lint
 #   name, no entity key): check_lint_expectations_ asks whether the expected lint is `unused_must_use` (the one sema judges)
 #   or `unfulfilled_lint_expectations` (which rustc reports as never expectable); `e.name` is the attribute's lint name.
-#SCAN sema_stmt.cpp 23 4ffcbc74
+# ADR 0054 R5 (D6): sema_stmt.cpp 23 -> 22, roster 4ffcbc74 -> e12078f2 — check_lint_expectations_ asks whether the
+#   expected lint is one sema judges by membership in a list (`unused_must_use`, `private_interfaces`, `private_bounds`),
+#   not by `e.name != "unused_must_use"`; the `unfulfilled_lint_expectations` test stays. Lint names, no entity key.
+#SCAN sema_stmt.cpp 22 e12078f2
 borrow_bir.inc	const_packs_	D	1	v.var_name()
+# the type test at a call: + borrow_bir.inc tv_univ_ D — type_test_call_ asks whether a type argument's
+#   TypeVar is a parameter of THIS template (tv_lt / tv_univ_ are per body), as const_packs_ does.
+borrow_bir.inc	tv_univ_	D	1	std::string(ty.type_var_name())
 # ADR 0053 R8b: mlir_gen_dyn.cpp all_struct_defs_ / struct_types_ (gep_field_chain's bare struct-name
 #   lookups) retired with it: a narrow capture's creation-site source is its place, read by gen_lvalue_addr.
 mlir_gen_expr.cpp	struct_types_	O	1	std::string(TypeRef(ret_type).struct_name())
@@ -712,6 +749,7 @@ mono.cpp	poisoned_fns_	Q	1	sym::link_name(m, out_.pkg_module_ids)
 sema_auto_trait.cpp	current_type_bounds_	D	1	std::string(tv.type_var_name())
 sema.cpp	current_type_bounds_	D	2	std::string(TypeRef(base).type_var_name())
 sema.cpp	pkg_last_ast_	D	1	read_package_name(asts[i].root_object().as_tiny_map())
+sema.cpp	source_impls_	D	1	sname.empty() ? type_str(site) : sname
 sema_decl.cpp	pkg_last_ast_	D	1	std::string(TypeRef(tt).pkg_name())
 sema.cpp	current_type_bounds_	D	2	std::string(TypeRef(x).type_var_name())
 #, associated-type bounds at a call (check_type_bounds): an argument that is the
@@ -729,8 +767,12 @@ sema_expr.cpp	current_type_bounds_	D	1	std::string(TypeRef(tv).type_var_name())
 # parameters (an opaque `T::Item`, rustc E0308) — a type-parameter name in the signature scope.
 sema_expr.cpp	current_type_params_	D	1	std::string(TypeRef(TypeRef(expected).assoc_base()).type_var_name())
 #: ADR 0052 R4 pointee_width_ asks whether a pointee's type parameter is `?Sized` in the signature scope.
-sema_expr.cpp	current_type_relaxed_sized_	D	2	std::string(TypeRef(t).type_var_name())
+sema_expr.cpp	current_type_relaxed_sized_	D	1	std::string(TypeRef(t).type_var_name())
 sema_expr.cpp	infer_solved_	D	1	std::string(TypeRef(t).type_var_name())
+#: lower_unary's E0282 over a deferred operator's open `Output` reads the origin of its `?iN` (minted name).
+sema_expr.cpp	infer_origin_	D	1	std::string(TypeRef(zonk_(vt)).type_var_name())
+#: a trait-path static call's unfixed `Self` (`?iN`) records its `Tr::m` for the E0790 at close.
+sema_expr.cpp	infer_trait_self_	D	1	std::string(TypeRef(sv).type_var_name())
 sema_stmt.cpp	current_type_bounds_	D	1	std::string(TypeRef(t).type_var_name())
 sema_stmt.cpp	current_type_relaxed_sized_	D	1	std::string(TypeRef(ann).type_var_name())
 #: must_use_type_desc_ reads an opaque type's bounds by its key `impl#<qualified defining fn>#n`
@@ -738,6 +780,15 @@ sema_stmt.cpp	current_type_relaxed_sized_	D	1	std::string(TypeRef(ann).type_var_
 sema_stmt.cpp	opaque_defs_	D	1	std::string(TypeRef(t).struct_name())
 #, ADR 0052 R6 (W11): the object-lifetime walk reads an opaque's definition by the same key.
 sema_expr.cpp	opaque_defs_	D	1	std::string(TypeRef(t).struct_name())
+#, ADR 0054 R5 (D6): the private_interfaces walk (type_names_) reads an opaque result's bounds by the same key.
+sema_impl.hpp	opaque_defs_	D	1	std::string(t.struct_name())
+#, ADR 0058 R1: an opaque alias (`type X = impl B`) is keyed `impl#<package-qualified alias>#i`
+# (make_opaque_); tait_written_ret_ and lower_fn read its definition and its hidden type by that key.
+sema_impl.hpp	opaque_defs_	D	1	std::string(ret.struct_name())
+sema_impl.hpp	tait_defs_	D	1	std::string(ret.struct_name())
+sema_decl.cpp	tait_rec_	D	1	std::string(tait_uses[0].struct_name())
+#, ADR 0058 R2: tait_reveal_ reads the hidden type of an alias the item defines by the same key.
+sema_impl.hpp	tait_rec_	D	1	std::string(t.struct_name())
 sema_impl.hpp	current_type_bounds_	D	2	std::string(TypeRef(t).type_var_name())
 #, ADR 0052 R5b: 2 -> 1, `fn_bound_fits_` (a closure against a `dyn Fn*` by the bound set) deleted with the
 # erased-closure model; the remaining read is typevar_only_fn_once's.
@@ -772,7 +823,10 @@ sema_impl.hpp	current_type_bounds_	D	1	std::string(TypeRef(tv).type_var_name())
 # the same three registrations reach TraitRules too. Same traits, same names,
 # no new site: the literals moved into the loop's array, where this ARGSCAN
 # does not look. The three that remain are trait_engine_test.cpp.
-#ARGSCAN at 3 7a506430
+#, ADR 0054 R3: at 3 -> 2, count 12 -> 11: collect_impl's post-pass that re-resolved a trait-impl
+# method's parameters to give it the trait's visibility (reading `current_type_params_.count("Self")` /
+# `.at("Self")`, the type-parameter slot) is deleted; collect_fn sets the visibility at registration.
+#ARGSCAN at 2 6affcd01
 #, ADR 0052 R5b: emplace_back 0 -> 1, `dyn_binds.emplace_back("Output", ..)` in resolve_type: the
 # `dyn Fn(A) -> R` sugar's binding of the ASSOCIATED TYPE `Output` (as `dyn Fn<A, Output = R>` binds it), only after
 # `trait_key_is_lang_item` proved the trait the lang Fn family; no entity is resolved by the string.
@@ -786,7 +840,7 @@ sema_impl.hpp	current_type_bounds_	D	1	std::string(TypeRef(tv).type_var_name())
 #   generic const is not promoted, so a homonym can only send `&K` down the old (frame) path.
 #: +1 `s.count(tparams[i].name)` in subst_trait_param_defaults_ — a TRAIT PARAMETER's name in a
 # substitution keyed by parameter names (not an entity name).
-#ARGSCAN count 12 78ef1b43
+#ARGSCAN count 11 f4ae94e0
 # (`if let` match guards): enum_lit 3 -> 4 (`None`) — lower_guard_let_commit_ builds the guard's binding storage as the LANG `Option` (lang_enum_("Option"), the `#[lang]` key; its package from the lang item), as get_annotation does: no entity name is resolved in scope.
 #ARGSCAN enum_lit 4 88d38868
 # 2026-10-06 (ADR 0030 S10 row 2): enum_lit_data 3 -> 2: sema's name-based `?` lowering (the two
@@ -842,7 +896,8 @@ sema_impl.hpp	current_type_bounds_	D	1	std::string(TypeRef(tv).type_var_name())
 #ARGSCAN make_synth_datatype 1 f40e89e1
 #ARGSCAN make_synth_enum 10 c24a7b9e
 #ARGSCAN make_synth_generic_struct 14 c908e29d
-#ARGSCAN make_synth_struct 42 06543857
+#, ADR 0056 R1 (D2): roster 06543857 -> a6441c02, count 42 unchanged — Writ's zone struct `Allocator` is renamed `WritZone` (sema_stmt to_wany/from_wany lowering); `Allocator` is core's trait.
+#ARGSCAN make_synth_struct 42 a6441c02
 #ARGSCAN make_typevar 3 7a506430
 #ARGSCAN mk 1 bd8ed301
 #ARGSCAN pick 1 616dd64d
@@ -930,6 +985,8 @@ sema_expr.cpp	current_type_bounds_	D	1	type_str(proj)
 sema_expr.cpp	lit_more_values_	D	1	std::string(TypeRef(var).type_var_name())
 sema_impl.hpp	lit_negated_	D	1	std::string(TypeRef(r).type_var_name())
 sema_expr.cpp	lit_solved_	D	1	std::string(TypeRef(t).type_var_name())
+# (squeue folded_literal_overflow_wrong_diag): a folded literal's operands, keyed by the same minted `?lK`.
+sema_expr.cpp	folded_lit_vars_	D	1	std::string(TypeRef(ft).type_var_name())
 
 # 2026-10-06, ADR 0030 S9 row 8: mono_scan.cpp dyn_coerced_targets_ (B#98, keyed by the bare trait name)
 # RETIRED — a dyn coercion now demands its vtable by vtable_key, the trait object's identity.

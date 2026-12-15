@@ -16,7 +16,7 @@ extern fn malloc(size: i64) -> *mut u8;
 #[tag_dispatch(WritTypeTagSystem)] trait SumH1 { unsafe fn total(self: *const Self, base: *const u8) -> i32; }
 #[type_code=171] #[datatype] struct NodeH1 { val: i32, leaf_off: u32 }
 impl SumH1 for NodeH1 {
-    pub unsafe fn total(self: *const NodeH1, base: *const u8) -> i32 {
+    unsafe fn total(self: *const NodeH1, base: *const u8) -> i32 {
         let leaf: *const Leaf = base.byte_add(self.leaf_off as usize) as *const Leaf;  // base + off
         return self.val + leaf.v;
     }
@@ -26,7 +26,7 @@ impl SumH1 for NodeH1 {
 #[tag_dispatch(WritTagSystem)] trait SumH2 { unsafe fn total(self: *const Self) -> i32; }
 #[type_code=171] #[datatype] struct NodeH2 { val: i32, leaf: RelAny }
 impl SumH2 for NodeH2 {
-    pub unsafe fn total(self: *const NodeH2) -> i32 {
+    unsafe fn total(self: *const NodeH2) -> i32 {
         let lp: *const u8 = self.leaf;               // self-relative materialise (&self.leaf + off)
         let leaf: *const Leaf = lp as *const Leaf;
         return self.val + leaf.v;

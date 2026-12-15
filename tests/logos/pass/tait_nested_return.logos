@@ -1,0 +1,11 @@
+// ADR 0058 R1: the alias nested in the defining item's return type, and two returns.
+// rustc 1.98.1 --edition 2021, RUSTC_BOOTSTRAP=1, `#![feature(type_alias_impl_trait)]`: `Some(5) 1`, exit 0.
+package tait_nested_return;
+use logos.std.fmt;
+type It = impl Debug;
+#[define_opaque(It)]
+fn mk() -> Option<It> { Some(5i32) }
+type Jt = impl Debug;
+#[define_opaque(Jt)]
+fn mj(b: bool) -> Jt { if b { return 1i32; } 2i32 }
+fn main() { println!("{:?} {:?}", mk(), mj(true)); }

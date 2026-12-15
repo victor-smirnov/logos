@@ -1,4 +1,4 @@
-// ADR 0048 R12 — Canon: a tuple key is one column of a tuple type; its components as statistic columns are OQ46.
+// ADR 0048 R12 — Canon: a tuple key is one column of a tuple type; bare `key` stays refused (R18 admits `key.N`, an integer component).
 package test;
 
 use logos.lcm.canon.container_item;

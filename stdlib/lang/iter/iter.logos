@@ -2876,6 +2876,23 @@ pub struct SliceIter<'a, T> {
     pub _t: PhantomData<&'a T>,
 }
 
+// Rust's `slice::Iter<'a, T>` is a shared borrow of the elements: Send and Sync at `T: Sync`.
+unsafe impl<'a, T: Sync> Send for SliceIter<'a, T> {}
+unsafe impl<'a, T: Sync> Sync for SliceIter<'a, T> {}
+
+impl<'a, T> SliceIter<'a, T> {
+    /// The elements not yet yielded (Rust's `slice::Iter::as_slice`).
+    pub fn as_slice(&self) -> &'a [T] {
+        unsafe { return logos.lang.slice::slice_from_raw::<T>(&self.data[self.idx] as *const T, self.back_idx - self.idx); }
+    }
+}
+
+impl<'a, T> Clone for SliceIter<'a, T> {
+    fn clone(&self) -> SliceIter<'a, T> {
+        return SliceIter { data: self.data, len: self.len, idx: self.idx, back_idx: self.back_idx, _t: PhantomData {} };
+    }
+}
+
 // Yields `&T` (Rust-conformant: `[T]::iter()` borrows). A slice is borrowed
 // storage, so there is no owning `into_iter` — the only form is by-ref.
 impl<'a, T> Iterator for SliceIter<'a, T> {

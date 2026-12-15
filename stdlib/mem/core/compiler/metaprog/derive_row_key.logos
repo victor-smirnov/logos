@@ -1,0 +1,171 @@
+// logos.std.compiler.metaprog — derive(RowKey) (ADR 0048 R22).
+//
+// Hook for `#[derive_row_key]`: an order-preserving byte encoding of a struct
+// or an enum, so the type can key an ordered container. The bytes follow
+// `#[derive_ord]`'s order: an enum writes its variant's declaration index (a
+// u32, big-endian) and then that variant's fields; every form writes its
+// fields in declaration order, each through its own `RowKey`. A field type
+// without `RowKey` is an error in the emitted impl, where the bound is missing.
+//
+// Decoding builds each form with field syntax (`T { 0: …, 1: … }` for a tuple
+// struct, `E::V { f: … }` for a struct variant), so every `RowKey::rk_decode`
+// call is typed by its field. A tuple variant has no field syntax: its fields
+// are decoded into locals in order, typed by the constructor's formals. The
+// variant index is read once and compared with one local per variant,
+// `__rkx_<Variant>`, numbered in declaration order.
+
+package logos.std.compiler.metaprog;
+
+use logos.mem.collections.vec;
+use logos.lang.writ.anyval;
+use logos.mem.string;
+
+fn rk_push_num(s: &mut String, n: usize) {
+    if n >= 10 { rk_push_num(s, n / 10); }
+    s.push_u8(48u8 + ((n % 10) as u8));
+}
+
+// The positional field names `0`, `1`, … of each tuple form, parallel to its bindings.
+fn rk_positions(names: &Vec<String>, binds: &Vec<Vec<Ident>>) -> Vec<Vec<Ident>> {
+    let mut out: Vec<Vec<Ident>> = Vec::new();
+    let mut v: usize = 0;
+    while v < binds.len() {
+        let mut row: Vec<Ident> = Vec::new();
+        let mut i: usize = 0;
+        while i < binds[v].len() { row.push(Ident::new(names[i].as_str())); i = i + 1; }
+        out.push(row);
+        v = v + 1;
+    }
+    return out;
+}
+
+// `__rkx_<name>`: the local holding a variant's declaration index.
+fn rk_ix_name(v: &Ident) -> String {
+    let mut s: String = String::from("__rkx_");
+    s.push_str(unsafe { str_from_raw(v.ptr, v.len as usize) });
+    return s;
+}
+
+fn rk_idents(names: &Vec<String>) -> Vec<Ident> {
+    let mut out: Vec<Ident> = Vec::new();
+    let mut i: usize = 0;
+    while i < names.len() { out.push(Ident::new(names[i].as_str())); i = i + 1; }
+    return out;
+}
+
+// Each variant's payload types in declaration order, from the target's handle (ADR 0059 R6):
+// a decoded local is declared at its payload's type, never left to inference
+// from the constructor it feeds (a generic payload inferred as `T`).
+fn rk_payload_types(vs: &Vec<Ident>) -> Vec<Vec<TypeH>> {
+    let tt: TypeH = target_type();
+    let mut out: Vec<Vec<TypeH>> = Vec::new();
+    let mut k: usize = 0;
+    while k < vs.len() {
+        let nm: &str = unsafe { str_from_raw(vs[k].ptr, vs[k].len as usize) };
+        let mut i: u64 = 0u64;
+        while i < tt.variant_count() && !str_eq(tt.variant_name(i), nm) { i = i + 1u64; }
+        assert(i < tt.variant_count(), "derive_row_key: a variant the target type does not declare");
+        let mut ts: Vec<TypeH> = Vec::new();
+        let mut j: u64 = 0u64;
+        while j < tt.variant_payload_count(i) { ts.push(tt.variant_payload(i, j)); j = j + 1u64; }
+        out.push(ts);
+        k = k + 1;
+    }
+    return out;
+}
+
+#[metaprog_handler("derive_row_key", "logos.mem.collections.rowkey::RowKey")]
+fn derive_row_key_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder == (0 as *mut u8) { return; }
+    let item: WAny = view.node_at(target_offset);
+    if view.ast_node_name(item).len == (0 as u64) { return; }
+    let sh: DeriveShape = derive_shape_of(&view, item);
+    let nm: Ident = sh.nm;
+    let lparams: Vec<Ident> = sh.lparams;
+    let tparams: Vec<Ident> = sh.tparams;
+    let cparams: Vec<Ident> = sh.cparams;
+    let ctypes: Vec<Ident> = sh.ctypes;
+    let gargs: Vec<Ident> = sh.gargs;
+    let sn: Vec<Ident> = sh.sn;
+    let sn_f: Vec<Vec<Ident>> = sh.sn_f;
+    let sn_a: Vec<Vec<Ident>> = sh.sn_a;
+    let tn: Vec<Ident> = sh.tn;
+    let tn_a: Vec<Vec<Ident>> = sh.tn_a;
+    let unit_v: Vec<Ident> = sh.unit_v;
+    let tup_v: Vec<Ident> = sh.tup_v;
+    let tup_a: Vec<Vec<Ident>> = sh.tup_a;
+    let st_v: Vec<Ident> = sh.st_v;
+    let st_f: Vec<Vec<Ident>> = sh.st_f;
+    let st_a: Vec<Vec<Ident>> = sh.st_a;
+    let en_v: Vec<Vec<Ident>> = sh.en_v;
+    // One local per variant holding its declaration index (the names live here
+    // until the emit, as an Ident borrows its text).
+    let mut ixn: Vec<String> = Vec::new();
+    let mut e: usize = 0;
+    while e < en_v.len() {
+        let mut j: usize = 0;
+        while j < en_v[e].len() { ixn.push(rk_ix_name(&en_v[e][j])); j = j + 1; }
+        e = e + 1;
+    }
+    let mut ux: Vec<String> = Vec::new();
+    let mut i: usize = 0;
+    while i < unit_v.len() { ux.push(rk_ix_name(&unit_v[i])); i = i + 1; }
+    let mut tx: Vec<String> = Vec::new();
+    i = 0;
+    while i < tup_v.len() { tx.push(rk_ix_name(&tup_v[i])); i = i + 1; }
+    let mut sx: Vec<String> = Vec::new();
+    i = 0;
+    while i < st_v.len() { sx.push(rk_ix_name(&st_v[i])); i = i + 1; }
+    let en_ix: Vec<Ident> = rk_idents(&ixn);   // flat: one quote level
+    let unit_ix: Vec<Ident> = rk_idents(&ux);
+    let tup_ix: Vec<Ident> = rk_idents(&tx);
+    let st_ix: Vec<Ident> = rk_idents(&sx);
+
+    // An Ident borrows its text: the names live here until the emit.
+    let mut posn: Vec<String> = Vec::new();
+    i = 0;
+    while i < 64 { let mut p: String = String::new(); rk_push_num(&mut p, i); posn.push(p); i = i + 1; }
+    assert(tn_a.len() == 0 || tn_a[0].len() <= 64, "derive_row_key: a tuple struct with more than 64 fields");
+    let tn_i: Vec<Vec<Ident>> = rk_positions(&posn, &tn_a);
+    let tup_t: Vec<Vec<TypeH>> = rk_payload_types(&tup_v);
+    let st_t: Vec<Vec<TypeH>> = rk_payload_types(&st_v);
+
+    let blob: QuoteItemBlob = quote_item! {
+        impl<#( #lparams ),*, #( const #cparams: #ctypes ),*, #( #tparams: RowKey ),*> RowKey for #nm<#( #gargs ),*> {
+            fn rk_encode(self: &#nm<#( #gargs ),*>, out: &mut Vec<u8>) {
+                #( {
+                    let mut __k: u32 = 0u32; let mut __r: u32 = 0u32;
+                    #( {
+                        if let Self::#en_v { .. } = self { __r = __k; }
+                        __k = __k + 1u32;
+                    } )*
+                    __r.rk_encode(out);
+                } )*
+                match self {
+                    #( Self::#unit_v => { } )*
+                    #( Self::#tup_v( #( #tup_a ),* ) => { #( #tup_a.rk_encode(out); )* } )*
+                    #( Self::#st_v { #( #st_f: #st_a ),* } => { #( #st_a.rk_encode(out); )* } )*
+                    #( #sn { #( #sn_f: #sn_a ),* } => { #( #sn_a.rk_encode(out); )* } )*
+                    #( #tn( #( #tn_a ),* ) => { #( #tn_a.rk_encode(out); )* } )*
+                    _ => { }
+                }
+            }
+            fn rk_decode(b: &[u8], at: &mut i64) -> #nm<#( #gargs ),*> {
+                #( return #sn { #( #sn_f: RowKey::rk_decode(b, at) ),* }; )*
+                #( return #tn { #( #tn_i: RowKey::rk_decode(b, at) ),* }; )*
+                // An enum (a struct returned above): its variant index, then each
+                // variant's own index in declaration order.
+                let __rk_i: u32 = RowKey::rk_decode(b, at);
+                let mut __k: u32 = 0u32;
+                #( let #en_ix: u32 = { __k = __k + 1u32; __k - 1u32 }; )*
+                #( if __rk_i == #unit_ix { return Self::#unit_v; } )*
+                #( if __rk_i == #tup_ix { #( let #tup_a: #tup_t = RowKey::rk_decode(b, at); )* return Self::#tup_v( #( #tup_a ),* ); } )*
+                #( if __rk_i == #st_ix { #( let #st_a: #st_t = RowKey::rk_decode(b, at); )* return Self::#st_v { #( #st_f: #st_a ),* }; } )*
+                logos.lang.panic::panic("row key: the bytes name no variant of this type");
+            }
+        }
+    };
+    unsafe { logos_emit_item_blob_subst(&blob); }
+    return;
+}

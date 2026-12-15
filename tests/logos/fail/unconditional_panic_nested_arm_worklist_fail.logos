@@ -1,0 +1,17 @@
+// A nested `match` in a `loop`: rustc's one worklist walks the inner match's deferred arm `E::A => a[i]`
+// before the outer one's `E::A => break`; the walk queued the outer arm on top of the inner one, and the
+// `break` killed the locals first.
+// rustc 1.98.1 --edition 2021: error, unconditional_panic (the base compiled it).
+package unconditional_panic_nested_arm_worklist_fail;
+use logos.std.fmt;
+#[allow(dead_code)]
+enum E { A, B }
+fn e() -> E { E::A }
+fn k() -> usize { 9 }
+fn f() -> i64 {
+    let a: [i64; 3] = [1, 2, 3];
+    let i: usize = 3;
+    loop { match e() { E::B => { match e() { E::A => { let _x = a[i]; } E::B => {} } } E::A => break, } }
+    return 7;
+}
+fn main() -> i32 { println!("{}", f()); let _ = k(); return 0; }

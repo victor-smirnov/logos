@@ -13,6 +13,9 @@ use logos.lang.iter;
 use logos.lang.ops;
 use logos.lang.option;
 use logos.lang.default;
+use logos.lang.clone;
+use logos.lang.result;
+use logos.mem.fmt;
 use logos.mem.collections.vec;
 
 /// Unordered set of unique keys, backed by `HashMap<K, u8>`.
@@ -208,3 +211,19 @@ impl<K: Hash + Eq> FromIterator<K> for HashSet<K> {
     }
 }
 
+// Rust's trait surface: Send / Sync follow the inner map; Clone; Debug `{1}`, an iterator `[1]`.
+impl<K: Clone> Clone for HashSet<K> {
+    fn clone(&self) -> HashSet<K> { return HashSet { inner: self.inner.clone() }; }
+}
+impl<'a, K> Clone for HashSetIter<'a, K> {
+    fn clone(&self) -> HashSetIter<'a, K> { return HashSetIter { inner: self.inner.clone(), _t: PhantomData {} }; }
+}
+impl<K: Debug> Debug for HashSet<K> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return self.inner.fmt_key_set(f); }
+}
+impl<'a, K: Debug> Debug for HashSetIter<'a, K> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return self.inner.fmt(f); }
+}
+impl<K: Debug> Debug for HashSetIntoIter<K> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return self.inner.fmt_keys(f); }
+}

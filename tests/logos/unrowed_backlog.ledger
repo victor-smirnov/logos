@@ -434,16 +434,11 @@ emit_module_unimported_type_resolves  defect  1  stdlib/mem with ctrmeta lacking
     # the lowered body's own), so the type resolves, but to a key mlir cannot lay out. Repro: copy
     # stdlib/mem into a scratch tree, drop that `use`, run the --emit-module command from build.ninja.
 
-global_allocator_hook_absent  feature    1  tests/logos/fail/attr_global_allocator_unsupported_fail
-    # — `#[global_allocator]` is refused as not supported (it was silently
-    # ignored: squeue global_allocator_attr_ignored_admitted). Rust's way needs a
-    # GlobalAlloc trait and a Layout at EVERY dealloc: lang.mem dealloc(ptr) takes no
-    # size today (~200 stdlib call sites) and mlir_gen calls malloc/free itself.
 link_attr_absent  feature    1  tests/logos/fail/attr_link_unsupported_fail
     # — `#[link(name = ..)]` (also link_name / link_section / export_name)
     # is refused as not supported (squeue link_attr_ignored_admitted). Needs a
     # toolchain choice: logosc links executables itself (as rustc), or the build links
     # with lld and logosc emits `.deplibs` (GNU ld ignores it).
 
-# TOTAL 29
-# SYNC-HASH f2a1688ec0cf49d62dbe9576ec62567d
+# TOTAL 28
+# SYNC-HASH df0694575b1897a3762f71dda04c8aae

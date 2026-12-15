@@ -1,0 +1,37 @@
+// ADR 0059 R2 (A): a WritStatic's family identity hashes the CANONICAL SPELLING
+// of each scalar's value, not its token. Value-equal spellings are one family:
+// `16` / `0x10` / `1_6` / `0b1_0000` / `16u32`; `-16` / `-0x10`; `0` / `-0`;
+// `1.0` / `1.00` / `1_0.0e-1`; two overflowing floats (both +inf); `"\q"` /
+// `"\\q"` / `r"\q"` (all store backslash-q). Distinct values stay distinct:
+// 17, 16 vs -16, 0.0 vs 5.0e-324 (shortest round-trip: the least subnormal is
+// not zero), "a" vs "b". -0.0 and NaN have no Writ literal spelling (writ_val
+// takes MINUS INTEGER only; FLOAT is digits, strtod of it finite or +inf); were
+// one hashed, -0.0 spells "-0.0" (not "0.0") and a NaN its bit pattern.
+// By hand: each failed check returns its own code 1..14; exit 0.
+package writ_hash_canonical_spelling;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.wstatic;
+
+pub struct Foo<const CFG: WritStatic> { pub x: i32, }
+
+fn main() -> i32 { unsafe {
+    let i16a: u64 = type_of::<Foo<@{"n": 16}>>().uid;
+    if type_of::<Foo<@{"n": 0x10}>>().uid != i16a { return 1; }
+    if type_of::<Foo<@{"n": 1_6}>>().uid != i16a { return 2; }
+    if type_of::<Foo<@{"n": 0b1_0000}>>().uid != i16a { return 3; }
+    if type_of::<Foo<@{"n": 16u32}>>().uid != i16a { return 4; }
+    if type_of::<Foo<@{"n": 17}>>().uid == i16a { return 5; }
+    let m16: u64 = type_of::<Foo<@{"n": -16}>>().uid;
+    if type_of::<Foo<@{"n": -0x10}>>().uid != m16 { return 6; }
+    if m16 == i16a { return 7; }
+    if type_of::<Foo<@{"n": -0}>>().uid != type_of::<Foo<@{"n": 0}>>().uid { return 8; }
+    let f1: u64 = type_of::<Foo<@{"f": 1.0}>>().uid;
+    if type_of::<Foo<@{"f": 1.00}>>().uid != f1 || type_of::<Foo<@{"f": 1_0.0e-1}>>().uid != f1 { return 9; }
+    if type_of::<Foo<@{"f": 0.0}>>().uid != type_of::<Foo<@{"f": 0.00}>>().uid { return 10; }
+    if type_of::<Foo<@{"f": 0.0}>>().uid == type_of::<Foo<@{"f": 5.0e-324}>>().uid { return 14; }
+    if type_of::<Foo<@{"f": 1.0e999}>>().uid != type_of::<Foo<@{"f": 2.0e999}>>().uid { return 11; }
+    let sq: u64 = type_of::<Foo<@{"s": "\q"}>>().uid;
+    if type_of::<Foo<@{"s": "\\q"}>>().uid != sq || type_of::<Foo<@{"s": r"\q"}>>().uid != sq { return 12; }
+    if type_of::<Foo<@{"s": "a"}>>().uid == type_of::<Foo<@{"s": "b"}>>().uid { return 13; }
+    return 0;
+} }

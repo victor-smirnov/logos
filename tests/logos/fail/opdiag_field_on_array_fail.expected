@@ -1,0 +1,1 @@
+field read: no field `foo` on type `[i32; 3]` (E0609)

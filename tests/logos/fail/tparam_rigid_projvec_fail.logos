@@ -1,0 +1,6 @@
+// A type parameter is RIGID inside its own body at every depth of type arguments:
+// `Vec<I::Item>` returned as `Vec<T>`. rustc 1.98.1: error[E0308]. Base admitted it and ran with garbage.
+package tparam_rigid_projvec_fail;
+use logos.lang.iter;
+fn g<I: Iterator, T>(mut i: I) -> Vec<T> { let mut o = Vec::new(); match i.next() { Some(x) => o.push(x), None => {} } return o; }
+fn main() -> i32 { return 0; }

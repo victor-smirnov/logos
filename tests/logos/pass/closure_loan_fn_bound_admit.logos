@@ -1,0 +1,47 @@
+// A closure passed for `F: Fn*(..) -> &'x i64` returns a borrow of a capture: legal when the result does not outlive
+// the captured local. The admit twins of fail/closure_loan_fn_bound_*_fail, each form used inside the frame that owns `l`;
+// hrtb_get / hrtb_for: an elided `Fn(&i64) -> &i64` and a `for<'b> Fn(&'b i64) -> &'b i64` bind their region per
+// call of F, not the callee's 'x: the closure's capture of the dying `l` does not reach the result.
+// rustc 1.98.1 --edition 2021: compiles clean, prints 15.
+package closure_loan_fn_bound_admit;
+use logos.std.fmt;
+fn apply<'x, F: Fn() -> &'x i64>(f: F) -> &'x i64 { f() }
+fn apply_mut<'x, F: FnMut() -> &'x i64>(mut f: F) -> &'x i64 { f() }
+fn apply_once<'x, F: FnOnce() -> &'x i64>(f: F) -> &'x i64 { f() }
+fn apply_where<'x, F>(f: F) -> &'x i64 where F: Fn() -> &'x i64 { f() }
+fn apply_ref<'x, F: Fn() -> &'x i64>(f: &F) -> &'x i64 { f() }
+fn apply_opt<'x, F: Fn() -> Option<&'x i64>>(f: F) -> Option<&'x i64> { f() }
+struct S { z: i64 }
+impl S { fn apply<'x, F: Fn() -> &'x i64>(&self, f: F) -> &'x i64 { f() } }
+struct T<'x> { d: &'x i64 }
+impl<'x> T<'x> { fn apply<F: Fn() -> &'x i64>(&self, f: F) -> &'x i64 { let _u = self.d; f() } }
+fn hrtb<'x, F: Fn(&i64) -> &i64>(f: F, a: &'x i64) -> &'x i64 { f(a) }
+fn hrtb_get<'a>(q: &'a i64) -> &'a i64 { let l = 5i64; hrtb(|z: &i64| -> &i64 { let _u = &l; z }, q) }
+fn hrtb_for<F: for<'b> Fn(&'b i64) -> &'b i64>(f: F, a: &i64) -> i64 { *f(a) }
+fn hrtb_for_get() -> i64 { let l = 5i64; let q = 2i64; hrtb_for(|z: &i64| -> &i64 { let _u = &l; z }, &q) }
+fn main() -> i32 {
+    let l = 1i64;
+    let mut sum = 0i64;
+    sum += *apply(|| &l);
+    sum += *apply_mut(|| &l);
+    sum += *apply_once(|| &l);
+    sum += *apply_where(|| &l);
+    sum += *apply_ref(&|| &l);
+    sum += *apply(|| { let g = || &l; g() });
+    sum += *apply_opt(|| Some(&l)).unwrap();
+    let c = || &l;
+    sum += *apply(c);
+    let s = S { z: 0 };
+    sum += *s.apply(|| &l) + s.z;
+    let p = 1i64;
+    let t = T { d: &p };
+    sum += *t.apply(|| &l);
+    let r: &i64;
+    { r = apply(|| &l); }
+    sum += *r;
+    let q = 2i64;
+    sum += *hrtb_get(&q);
+    sum += hrtb_for_get();
+    println!("{}", sum);
+    if sum == 15 { 0 } else { 1 }
+}

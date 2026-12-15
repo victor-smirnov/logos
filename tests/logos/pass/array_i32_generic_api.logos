@@ -1,6 +1,6 @@
 // Generic typed array API on writ (successor of Array<i32>::init/push/get):
 // h.tarray::<i32>() + push/len/get.
-package array_i32_generic_api;
+package array_i32_generic_api; use logos.lang.ops;
 use logos.lang.writ.container;
 use logos.lang.writ.array;
 use logos.lang.rc;

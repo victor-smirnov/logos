@@ -2,7 +2,7 @@
 // Original path: tests/ui/traits/trait-object-mut-to-shared-coercion.rs
 // Modifications: usize→u64; `impl Foo for usize` → a wrapper struct Slot (a primitive
 //   can't carry the in-place &mut self mutation here; `Cell` would shadow stdlib's
-//   prelude Cell and crash); &self→self:&Slot, &mut self→self:&mut Slot; `&mut x as
+//   prelude Cell and crash); the impl writes &self as self:&Slot, &mut self as self:&mut Slot; `&mut x as
 //   &mut dyn Foo` coercion kept; assert_eq! → ret.
 // Tests coercing `&mut dyn Foo` to `&dyn Foo` (passing a &mut trait object where a &dyn
 //   is expected) and dispatching both &self and &mut self trait methods.
@@ -11,8 +11,8 @@ package trait_object_mut_to_shared_b147;
 struct Slot { v: u64 }
 
 trait Foo {
-    fn foo(self: &Slot) -> u64;
-    fn bar(self: &mut Slot) -> u64;
+    fn foo(&self) -> u64;
+    fn bar(&mut self) -> u64;
 }
 
 impl Foo for Slot {

@@ -1,0 +1,1 @@
+type 'VecDeque<Cell<i64>>' does not satisfy auto trait 'Sync'

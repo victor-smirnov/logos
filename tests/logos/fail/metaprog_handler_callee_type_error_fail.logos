@@ -1,0 +1,14 @@
+package metaprog_handler_callee_type_error_fail;
+use logos.std.compiler.metaprog;
+fn helper() -> i64 {
+    let _y: i64 = true;
+    return 0i64;
+}
+#[metaprog_handler("h")]
+fn h_hook(target_offset: u32) -> () {
+    let _x: i64 = helper();
+    return;
+}
+#[h]
+pub struct Anchor { pub a: i64 }
+fn main() -> i32 { return 0i32; }

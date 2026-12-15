@@ -101,8 +101,8 @@ fn t003() -> i32 {
             unsafe {
                 let bp: *mut Vec<u8> = &r.body as *const Vec<u8> as *mut Vec<u8>;
                 if (*bp).length() != 5 { return 3; }
-                if (*bp).get(0) != 104 as u8 { return 3; }  // 'h'
-                if (*bp).get(4) != 111 as u8 { return 3; }  // 'o'
+                if (&*bp).get(0) != 104 as u8 { return 3; }  // 'h'
+                if (&*bp).get(4) != 111 as u8 { return 3; }  // 'o'
             }
             return 0;
         }
@@ -119,8 +119,8 @@ fn t004() -> i32 {
             unsafe {
                 let bp: *mut Vec<u8> = &r.body as *const Vec<u8> as *mut Vec<u8>;
                 if (*bp).length() != 5 { return 4; }
-                if (*bp).get(0) != 104 as u8 { return 4; }
-                if (*bp).get(4) != 111 as u8 { return 4; }
+                if (&*bp).get(0) != 104 as u8 { return 4; }
+                if (&*bp).get(4) != 111 as u8 { return 4; }
             }
             return 0;
         }
@@ -216,8 +216,8 @@ fn t010() -> i32 {
             unsafe {
                 let bp: *mut Vec<u8> = &r.body as *const Vec<u8> as *mut Vec<u8>;
                 if (*bp).length() != 512 { return 10; }
-                if (*bp).get(0) != 65 as u8 { return 10; }
-                if (*bp).get(511) != 65 as u8 { return 10; }
+                if (&*bp).get(0) != 65 as u8 { return 10; }
+                if (&*bp).get(511) != 65 as u8 { return 10; }
             }
             return 0;
         }
@@ -329,8 +329,8 @@ fn t021() -> i32 {
             unsafe {
                 let bp: *mut Vec<u8> = &r.body as *const Vec<u8> as *mut Vec<u8>;
                 if (*bp).length() != 6 { return 21; }
-                if (*bp).get(0) != 102 as u8 { return 21; } // 'f'
-                if (*bp).get(3) != 98 as u8  { return 21; } // 'b'
+                if (&*bp).get(0) != 102 as u8 { return 21; } // 'f'
+                if (&*bp).get(3) != 98 as u8  { return 21; } // 'b'
             }
             return 0;
         }

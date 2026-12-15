@@ -1,0 +1,68 @@
+// ADR 0059 R0 battery (D1, R1a): field types of a generic instance are substituted with
+// the instance's own arguments; on the declaration they are PARAM handles; `generic_head`
+// joins an instance to its declaration; visibility is raw. Today's defect class: the host
+// answered field spellings keyed by name, `Gen<i64>` was no key, and derive_shape kept
+// payload counts, not types.
+package mp_bridge_generic_fields;
+
+use logos.std.compiler.metaprog;
+use logos.mem.string;
+use logos.std.io;
+use logos.lang.cmp;
+
+pub struct Gen<T> { pub a: T, pub b: (T, u8), c: u32 }
+pub struct Use { pub g: Gen<i64>, h: Gen<bool> }
+
+fn check(at: u32) -> i64 {
+    let u: TypeH = type_named("Use", at);
+    if u.kind() != TYPE_KIND_STRUCT { return 1i64; }
+    if u.field_count() != 2u64 { return 2i64; }
+    if !str_eq(u.field_name(0u64), "g") || !str_eq(u.field_name(1u64), "h") { return 3i64; }
+    if u.field_vis(0u64) != VIS_PUB || u.field_vis(1u64) != VIS_PRIVATE { return 4i64; }
+    let g: TypeH = u.field_type(0u64);
+    if g.kind() != TYPE_KIND_STRUCT { return 5i64; }
+    if !str_eq(g.decl_path(), "mp_bridge_generic_fields::Gen") { return 6i64; }
+    if g.arg_count() != 1u64 || g.arg(0u64).ix != type_named("i64", 0u32).ix { return 7i64; }
+    if g.field_type(0u64).ix != type_named("i64", 0u32).ix { return 8i64; }
+    let b: TypeH = g.field_type(1u64);
+    if b.tuple_len() != 2u64 || b.tuple_elem(0u64).ix != type_named("i64", 0u32).ix { return 9i64; }
+    if b.tuple_elem(1u64).ix != type_named("u8", 0u32).ix { return 10i64; }
+    let h: TypeH = u.field_type(1u64);
+    if h.ix == g.ix { return 11i64; }
+    if h.field_type(0u64).ix != type_named("bool", 0u32).ix { return 12i64; }
+    if g.generic_head().ix != h.generic_head().ix { return 13i64; }
+    let d: TypeH = type_named("Gen", at);
+    if d.ix != g.generic_head().ix { return 14i64; }
+    let t: TypeH = d.field_type(0u64);
+    if t.kind() != TYPE_KIND_PARAM { return 15i64; }
+    if t.param_index() != 0u64 || !str_eq(t.param_owner(), "mp_bridge_generic_fields::Gen") { return 16i64; }
+    if d.field_vis(2u64) != VIS_PRIVATE { return 17i64; }
+    if g.size() != 32u64 { return 18i64; }
+    return 0i64;
+}
+
+#[metaprog_handler("mpb")]
+fn mpb_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder == (0 as *mut u8) { return; }
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    em.buf.push_str("pub fn probe() -> i64 { return ");
+    em.buf.push_i64(check(target_offset));
+    em.buf.push_str("i64; }");
+    em.commit();
+    return;
+}
+
+#[mpb]
+pub struct Anchor { pub a: i64 }
+
+fn main() -> i32 {
+    let code: i64 = probe();
+    if code == 0i64 { return 0i32; }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL mp_bridge_generic_fields: check ");
+    msg.push_i64(code);
+    eprintln_string(&msg);
+    return 1i32;
+}

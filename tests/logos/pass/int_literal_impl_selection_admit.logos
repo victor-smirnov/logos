@@ -1,0 +1,63 @@
+// An unsuffixed literal meeting a trait obligation takes the one type of its class implementing the
+// trait, else the fallback (i32 / f64), as rustc selects (squeue box_int_literal_into_dyn_refused and
+// int_literal_trait_method_receiver_refused, closed with their variants): `Box::new(lit)` at a
+// `Box<dyn Tr>` (the expectation no longer pins Box::new's `T` to `dyn Tr`), a literal nested in a
+// tuple / array / Option at an unsize or a generic bound, a method on a literal receiver, `Tr::m(&lit)`.
+// Each trait's impls answer differently, so a wrong selection prints a different line.
+// Rust twin (same lines) checked with rustc 1.98.1 --edition 2021.
+package int_literal_impl_selection_admit;
+use logos.std.fmt;
+use logos.lang.rc;
+trait A { fn a(&self) -> i64; }
+impl A for i64 { fn a(&self) -> i64 { *self } }
+trait B { fn b(&self) -> i64; }
+impl B for i64 { fn b(&self) -> i64 { *self } }
+impl B for i32 { fn b(&self) -> i64 { *self as i64 + 100 } }
+trait C { fn c(&self) -> i64; }
+impl C for u8 { fn c(&self) -> i64 { *self as i64 } }
+trait D { fn d(&self) -> i64; }
+impl D for (i32, i64) { fn d(&self) -> i64 { self.0 as i64 + self.1 } }
+trait E { fn e(&self) -> i64; }
+impl E for [i64; 2] { fn e(&self) -> i64 { self[0] + self[1] } }
+trait F { fn f(&self) -> i64; }
+impl F for Option<u8> { fn f(&self) -> i64 { self.unwrap() as i64 } }
+trait G { fn g(&self) -> i64; }
+impl G for f64 { fn g(&self) -> i64 { *self as i64 } }
+impl G for f32 { fn g(&self) -> i64 { *self as i64 + 100 } }
+trait H { fn h(&self) -> i64; }
+impl H for f32 { fn h(&self) -> i64 { *self as i64 } }
+trait K { fn k(&self) -> i64; }
+impl K for &i32 { fn k(&self) -> i64 { **self as i64 } }
+trait M { fn m(&mut self) -> i64; }
+impl M for i64 { fn m(&mut self) -> i64 { *self += 1; *self } }
+trait N { fn n(&self) -> i64; }
+impl N for (f64, i64) { fn n(&self) -> i64 { self.0 as i64 + self.1 } }
+fn mk_a() -> Box<dyn A> { Box::new(31) }
+fn mk_b() -> Box<dyn B> { Box::new(32) }
+fn take_c(c: Box<dyn C>) -> i64 { c.c() }
+fn gen_d<T: D>(t: T) -> i64 { t.d() }
+fn main() -> i32 {
+    println!("{}", mk_a().a());
+    println!("{}", mk_b().b());
+    println!("{}", take_c(Box::new(38)));
+    let v: Vec<Box<dyn A>> = vec![Box::new(39)];
+    println!("{}", v[0].a());
+    let r: Rc<dyn B> = Rc::new(46);
+    println!("{}", r.b());
+    let d1: Box<dyn D> = Box::new((20, 28));
+    let d2: &dyn D = &(20, 29);
+    println!("{} {} {}", d1.d(), d2.d(), gen_d((20, 30)));
+    let e: Box<dyn E> = Box::new([20, 26]);
+    let f: Box<dyn F> = Box::new(Some(47));
+    println!("{} {}", e.e(), f.f());
+    let g: &dyn G = &41.0;
+    let n: &dyn N = &(1.5, 41);
+    println!("{} {}", g.g(), n.n());
+    println!("{} {} {}", 61.a(), 63.b(), 64.c());
+    println!("{} {}", 66.0.g(), 67.0.h());
+    let x = 70;
+    println!("{} {}", x.a(), (&84).k());
+    println!("{} {}", (&mut 87).m(), 76.clone());
+    println!("{} {}", A::a(&80), B::b(&81));
+    return 0;
+}

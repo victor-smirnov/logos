@@ -13,6 +13,7 @@ use logos.mem.pkd.sseq;
 use logos.mem.pkd.ssrle;
 use logos.mem.collections.vec;
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.lang.result;
 use logos.lang.panic;
 use logos.mem.string;
@@ -61,7 +62,7 @@ fn entry_batch(kpos: u64, vpos: u64, spos: u64, key: u64, vlen: i64) -> Eb {
 fn run_all() -> i32 {
     let sch: NodeSchema = mm_schema();
     unsafe {
-        let mem: *mut u8 = alloc(4096);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(4096, 8));
         let a: *mut PkdAlloc = pkd_format(mem, 4096u32, 3u32);
         alg_fmt_node(a, &sch);
 
@@ -156,7 +157,7 @@ fn run_all() -> i32 {
         // ── law 2: a batch that cannot fit is rejected WHOLE, node
         // untouched. Tiny node: after formatting, almost no free space. ──
         {
-            let mem2: *mut u8 = alloc(4096);
+            let mem2: *mut u8 = alloc(Layout::from_size_align_unchecked(4096, 8));
             // just enough for the three formatted streams + a little slack
             let a2: *mut PkdAlloc = pkd_format(mem2, 640u32, 3u32);
             alg_fmt_node(a2, &sch);
@@ -179,10 +180,10 @@ fn run_all() -> i32 {
             if kb2.size() != applied as u64 { return 29i32; }
             if vb2.size() != applied as u64 { return 30i32; }
             if sq2.size() != 2u64 * (applied as u64) { return 31i32; }
-            dealloc(mem2);
+            dealloc(mem2, Layout::from_size_align_unchecked(4096, 8));
         }
 
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(4096, 8));
     }
     return 0i32;
 }

@@ -161,7 +161,7 @@
       "id": "expr.deref.box-move-out-non-copy",
       "domain": "expr",
       "title": "Dereferencing a bare move-typed Box local moves its contents out",
-      "statement": "`*box_var` where `box_var` is a bare local of type `Box<T>` with non-Copy `T` lowers to a move-out (`box_take`) rather than a borrowing deref. When the operand is not a bare Box-typed variable, or its element type is Copy, this special case does not apply and the caller falls through to normal deref lowering.",
+      "statement": "`*box_var` with a non-Copy `T` in a moving position (a `let`, `return`, a block tail, a match arm, an `if` branch, a call argument) marks the path `box_var.*` moved, as a move of a field marks `x.f`; there is no desugaring to a call.",
       "evidence": ["src/compiler/sema_impl.hpp#L3836-L3839"]
     },
     {

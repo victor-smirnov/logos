@@ -1,0 +1,17 @@
+tk before: 0 20000 20000, q key_0 none
+tk first component: 1669 2031 2728 true 2100 ok
+tk second component: 3261 3990 4264 true 4001 ok
+tk both: 1132 1507 1829 true 1530 ok
+tk empty: 0 0 0 true 0 ok
+tk q key_0 1/10: -80769
+tk q key_0 5/10: -1
+tk q key_0 9/10: 79992
+tk q key_1 1/10: 10119
+tk q key_1 5/10: 50115
+tk q key_1 9/10: 90111
+sk low: 591 615 630 true 615 ok
+sk high: 2365 2379 2409 true 2385 ok
+sk all: 3000 3000 3000 true 3000 ok
+sk q key_1 1/10: 487
+sk q key_1 5/10: 2436
+sk q key_1 9/10: 4443

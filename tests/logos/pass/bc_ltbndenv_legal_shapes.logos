@@ -23,7 +23,7 @@
 // deposits it (`deposit_implied_type_outlives`).
 //
 // ⚠ THE REFUSE HALVES ARE ONE TOKEN AWAY:
-//   tests/logos/fail/bc_ltbndenv_byval_no_bound_fail  — (3) with `t: T` for `t: &'a T`
+//   tests/logos/pass/bc_ltbndenv_byval_no_bound_admit — (3) with `t: T`: legal too, `'x` is free (rustc 1.98.1)
 //   tests/logos/fail/bc_ltbndenv_static_needed_fail   — (8) with `T` for `T: 'static`
 package bc_ltbndenv_legal_shapes;
 

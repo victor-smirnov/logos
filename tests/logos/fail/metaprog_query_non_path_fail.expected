@@ -1,0 +1,1 @@
+type_decl_kind: `Vec<u8>`: expects a path, got `Vec<u8>`

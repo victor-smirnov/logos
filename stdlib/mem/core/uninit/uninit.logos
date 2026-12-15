@@ -32,6 +32,7 @@
 package logos.mem.uninit;
 
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.lang.ptr;
 
 /// Wraps a possibly-uninitialized `T`; mirrors `core::mem::MaybeUninit`.
@@ -53,11 +54,9 @@ impl<T> MaybeUninit<T> {
     /// bit-pattern for `T` (integer/pointer primitives yes; not generally enums/refs).
     pub fn zeroed() -> MaybeUninit<T> {
         unsafe {
-            let sz: usize = sizeof::<MaybeUninit<T>>();
-            let raw: *mut u8 = alloc(sz);
-            zero_bytes(raw, sz);
+            let raw: *mut u8 = alloc_zeroed(Layout::new::<MaybeUninit<T>>());
             let m: MaybeUninit<T> = logos.lang.ptr::read(raw as *const MaybeUninit<T>);   // #463
-            dealloc(raw);
+            dealloc(raw, Layout::new::<MaybeUninit<T>>());
             return m;
         }
     }

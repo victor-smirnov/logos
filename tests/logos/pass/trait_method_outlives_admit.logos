@@ -1,0 +1,113 @@
+// A trait method's outlives bounds at bound dispatch, at an impl that omits them, and at dyn dispatch:
+// the shapes rustc 1.98.1 admits; prints rustc's line.
+package trait_method_outlives_admit;
+use logos.std.fmt;
+use logos.mem.boxed;
+static mut G: i64 = 7;
+static P: i64 = 5;
+fn g<'a>() -> &'a i64 { unsafe { &*(&raw const G) } }
+struct W_0<A> { a: A }
+struct S_0;
+trait Tk_0 { fn lk_0<'a>(self) -> &'a i64 where Self: 'a; }
+impl<A> Tk_0 for W_0<A> { fn lk_0<'a>(self) -> &'a i64 where Self: 'a { g() } }
+fn go_0<'a, T: Tk_0 + 'a>(t: T) -> &'a i64 { t.lk_0() }
+fn run0() { let p = 5i64; let r = go_0(W_0 { a: &p }); print!("{}", *r); }
+struct W_1<A> { a: A }
+struct S_1;
+trait Tk_1 { fn lk_1<'a>(self) -> &'a i64 where Self: 'a; }
+impl<A> Tk_1 for W_1<A> { fn lk_1<'a>(self) -> &'a i64 where Self: 'a { g() } }
+fn go_1<T: Tk_1>(t: T) -> i64 { let r = t.lk_1(); *r }
+fn run1() { let p = 5i64; let v = go_1(W_1 { a: &p }); let r = &v; print!("{}", *r); }
+struct W_2<A> { a: A }
+struct S_2;
+trait Tk_2 { fn lk_2<'a>(self) -> &'a i64 where Self: 'a; }
+impl<A> Tk_2 for W_2<A> { fn lk_2<'a>(self) -> &'a i64 where Self: 'a { g() } }
+fn go_2<'a, T>(t: T) -> &'a i64 where T: Tk_2 + 'a { t.lk_2() }
+fn run2() { let p = 5i64; let r = go_2(W_2 { a: &p }); print!("{}", *r); }
+struct W_3<A> { a: A }
+struct S_3;
+trait Tk2_3 { fn lk_3<'a, X: 'a>(self, x: X) -> &'a i64; }
+impl Tk2_3 for S_3 { fn lk_3<'a, X: 'a>(self, x: X) -> &'a i64 { g() } }
+fn go_3<'a, T: Tk2_3, B: 'a>(t: T, b: B) -> &'a i64 { t.lk_3(b) }
+fn run3() { let p = 5i64; let r = go_3(S_3, &p); print!("{}", *r); }
+struct W_4<A> { a: A }
+struct S_4;
+trait Tk3_4<U> { fn lk_4<'a>(self, u: U) -> &'a i64 where U: 'a; }
+impl<U> Tk3_4<U> for S_4 { fn lk_4<'a>(self, u: U) -> &'a i64 where U: 'a { g() } }
+fn go_4<'a, T: Tk3_4<B>, B: 'a>(t: T, b: B) -> &'a i64 { t.lk_4(b) }
+fn run4() { let p = 5i64; let r = go_4(S_4, &p); print!("{}", *r); }
+struct W_5<A> { a: A }
+struct S_5;
+trait Tk4_5 { fn lk_5<'a>(self) -> &'a i64 where Self: 'a, Self: Sized { g() } }
+impl<A> Tk4_5 for W_5<A> {}
+fn go_5<'a, T: Tk4_5 + 'a>(t: T) -> &'a i64 { t.lk_5() }
+fn run5() { let p = 5i64; let r = go_5(W_5 { a: &p }); print!("{}", *r); }
+struct W_6<A> { a: A }
+struct S_6;
+trait Tk5_6 { fn lk_6<'a>(self) -> &'a i64 where Self: 'a; }
+impl<A> Tk5_6 for W_6<A> { fn lk_6<'a>(self) -> &'a i64 { g() } }
+fn run6() { let p = 5i64; let r = W_6 { a: &p }.lk_6(); print!("{}", *r); }
+struct W_7<A> { a: A }
+struct S_7;
+trait Tk5_7 { fn lk_7<'a>(self) -> &'a i64 where Self: 'a; }
+impl<A> Tk5_7 for W_7<A> { fn lk_7<'a>(self) -> &'a i64 { g() } }
+fn run7() { let r: &'static i64 = W_7 { a: &P }.lk_7(); print!("{}", *r); }
+struct W_8<A> { a: A }
+struct S_8;
+trait Tk5b { fn lk_8<'a>(self) -> &'a i64 where Self: 'a; }
+impl Tk5b for S_8 { fn lk_8<'a>(self) -> &'a i64 { g() } }
+fn run8() { let r: &'static i64 = S_8.lk_8(); print!("{}", *r); }
+struct W_9<A> { a: A }
+struct S_9;
+trait Tk5_9 { fn lk_9<'a>(self) -> &'a i64 where Self: 'a; }
+impl<A> Tk5_9 for W_9<A> { fn lk_9<'a>(self) -> &'a i64 { g() } }
+fn go_9<'a, B: 'a>(w: W_9<B>) -> &'a i64 { w.lk_9() }
+fn run9() { let p = 5i64; let r = go_9(W_9 { a: &p }); print!("{}", *r); }
+struct W_10<A> { a: A }
+struct S_10;
+trait Tk8_10<U> { fn lk_10<'a>(self, u: U) -> &'a i64 where U: 'a; }
+impl<U> Tk8_10<U> for S_10 { fn lk_10<'a>(self, u: U) -> &'a i64 { g() } }
+fn run10() { let p = 5i64; let r = S_10.lk_10(&p); print!("{}", *r); }
+struct W_11<A> { a: A }
+struct S_11;
+trait Tk9_11 { fn lk_11<'a>(&'a self) -> &'a i64 where Self: 'a; }
+impl<A> Tk9_11 for W_11<A> { fn lk_11<'a>(&'a self) -> &'a i64 where Self: 'a { g() } }
+fn go_11<T: Tk9_11>(t: &T) -> i64 { *t.lk_11() }
+fn run11() { let p = 5i64; let v = go_11(&W_11 { a: &p }); let r = &v; print!("{}", *r); }
+struct W_12<A> { a: A }
+struct S_12;
+trait Tk9_12 { fn lk_12<'a>(&'a self) -> &'a i64 where Self: 'a; }
+impl<A> Tk9_12 for W_12<A> { fn lk_12<'a>(&'a self) -> &'a i64 where Self: 'a { g() } }
+fn go_12<'b, T: Tk9_12>(t: &'b T) -> &'b i64 { t.lk_12() }
+fn run12() { let p = 5i64; let w = W_12 { a: &p }; let r = go_12(&w); print!("{}", *r); }
+struct W_13<A> { a: A }
+struct S_13;
+trait Tk10_13 { fn lk_13<'a>(&'a mut self) -> &'a i64 where Self: 'a; }
+impl<A> Tk10_13 for W_13<A> { fn lk_13<'a>(&'a mut self) -> &'a i64 where Self: 'a { g() } }
+fn go_13<T: Tk10_13>(mut t: T) -> i64 { *t.lk_13() }
+fn run13() { let p = 5i64; let v = go_13(W_13 { a: &p }); let r = &v; print!("{}", *r); }
+struct W_14<A> { a: A }
+struct S_14;
+trait Tk6_14 { fn lk_14(&self) -> &'static i64 where Self: 'static; }
+impl<A> Tk6_14 for W_14<A> { fn lk_14(&self) -> &'static i64 where Self: 'static { g() } }
+fn go_14(t: &(dyn Tk6_14 + 'static)) -> &'static i64 { t.lk_14() }
+fn run14() { let w = W_14 { a: &P }; let r = go_14(&w); print!("{}", *r); }
+struct W_15<A> { a: A }
+struct S_15;
+trait Tk7_15 { fn lk_15<'a>(&self) -> &'a i64 where Self: 'a; }
+impl<A> Tk7_15 for W_15<A> { fn lk_15<'a>(&self) -> &'a i64 where Self: 'a { g() } }
+fn go_15(t: &(dyn Tk7_15 + 'static)) -> &'static i64 { t.lk_15() }
+fn run15() { let w = W_15 { a: &P }; let r = go_15(&w); print!("{}", *r); }
+struct W_16<A> { a: A }
+struct S_16;
+trait Tk7_16 { fn lk_16<'a>(&self) -> &'a i64 where Self: 'a; }
+impl<A> Tk7_16 for W_16<A> { fn lk_16<'a>(&self) -> &'a i64 where Self: 'a { g() } }
+fn go_16<'b>(t: &(dyn Tk7_16 + 'b)) -> i64 { let r = t.lk_16(); *r }
+fn run16() { let w = W_16 { a: &P }; let v = go_16(&w); let r = &v; print!("{}", *r); }
+struct W_17<A> { a: A }
+struct S_17;
+trait Tk7_17 { fn lk_17<'a>(&self) -> &'a i64 where Self: 'a; }
+impl<A> Tk7_17 for W_17<A> { fn lk_17<'a>(&self) -> &'a i64 where Self: 'a { g() } }
+fn go_17(t: Box<dyn Tk7_17>) -> &'static i64 { t.lk_17() }
+fn run17() { let r = go_17(Box::new(W_17 { a: &P })); print!("{}", *r); }
+fn main() { run0(); run1(); run2(); run3(); run4(); run5(); run6(); run7(); run8(); run9(); run10(); run11(); run12(); run13(); run14(); run15(); run16(); run17(); println!(""); }

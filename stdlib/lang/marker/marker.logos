@@ -13,6 +13,7 @@
 //   unsafe impl Send for MyType {}
 
 package logos.lang.marker;
+use logos.lang.clone;
 
 /// Marks a type safe to transfer across thread boundaries.
 /// Auto trait: the compiler synthesizes impls from field types. Raw pointers are `!Send`;
@@ -111,6 +112,9 @@ pub struct PhantomData<T: ?Sized> {}
 /// Not the never type — Logos has a real `!` (type of a divergent `fn … -> !`); use `!`
 /// for divergence and `Infallible` only as a "this variant is impossible" stand-in.
 pub enum Infallible {}
+// Rust derives Clone, Copy for Infallible (no value exists to copy).
+impl Copy for Infallible {}
+impl Clone for Infallible { fn clone(&self) -> Infallible { return *self; } }
 
 // SelfDescribing — a custom-DST (`struct Foo { hdr…, tail: [T] }`) whose tail
 // length is recoverable from its own in-band header. Marking the struct

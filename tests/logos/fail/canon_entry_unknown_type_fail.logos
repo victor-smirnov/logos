@@ -1,0 +1,9 @@
+// ADR 0059 R3a: a container's entry types resolve at the declaration, as written code naming them does. A column
+// naming a type nothing declares is refused there with written code's own sentence, once, before Canon sees the
+// declaration. Logos design (ADR 0059 D3).
+package canon_entry_unknown_type_fail;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+container S { kind ordered_map; entry { key: Nope, val: i64 } measure max(key); }
+fn main() -> i32 { return 0i32; }

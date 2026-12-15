@@ -66,7 +66,8 @@ public:
                             lir_view::ExprRef rhs,
                             TypeRef ty);
     lir_view::ExprRef unary    (std::string op, lir_view::ExprRef operand, TypeRef ty);
-    lir_view::ExprRef deref    (lir_view::ExprRef operand, TypeRef ty);
+    // dst_field: the custom-DST field this deref / slice_lit projects (lir_schema DST_FIELD).
+    lir_view::ExprRef deref    (lir_view::ExprRef operand, TypeRef ty, std::string_view dst_field = {});
     lir_view::ExprRef cast     (lir_view::ExprRef operand, TypeRef ty);
     lir_view::ExprRef field_read(lir_view::ExprRef receiver, std::string field, TypeRef ty);
     lir_view::ExprRef index_read(lir_view::ExprRef receiver, lir_view::ExprRef index, TypeRef ty);
@@ -150,7 +151,7 @@ public:
     // needed) or has no pointee (degenerate); callers can ignore the
     // distinction and always wrap.
     lir_view::ExprRef reuse_mut_ref(const lir_view::ExprRef& orig);
-    lir_view::ExprRef slice_lit(lir_view::ExprRef base, lir_view::ExprRef len, TypeRef ty);
+    lir_view::ExprRef slice_lit(lir_view::ExprRef base, lir_view::ExprRef len, TypeRef ty, std::string_view dst_field = {});
     lir_view::ExprRef slice_len(lir_view::ExprRef slice, TypeRef ty);
     lir_view::ExprRef slice_ptr(lir_view::ExprRef slice, TypeRef ty);
     lir_view::ExprRef ptr_arith(lir::EPtrArith::Op op, lir_view::ExprRef lhs,

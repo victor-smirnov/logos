@@ -33,13 +33,13 @@ trait Checksum {
 }
 
 impl Checksum for Point {
-    pub unsafe fn checksum(self: *const Point) -> i32 {
+    unsafe fn checksum(self: *const Point) -> i32 {
         return self.x + self.y;
     }
 }
 
 impl Checksum for Color {
-    pub unsafe fn checksum(self: *const Color) -> i32 {
+    unsafe fn checksum(self: *const Color) -> i32 {
         return self.r as i32 + self.g as i32 + self.b as i32 + self.a as i32;
     }
 }

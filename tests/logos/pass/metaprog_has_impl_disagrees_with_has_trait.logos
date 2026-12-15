@@ -1,0 +1,66 @@
+// CLOSED squeue row metaprog_has_impl_disagrees_with_has_trait (was tier 2, `run 93`; closed by ADR 0059 R1a, has_impl is a wrapper over TypeH::has_trait). The host query has_impl (stdlib has_trait_named) answers "does T implement Tr" by its own string rule, not from the candidate set that consteval has_trait::<T, Tr>() and method dispatch use (C-OBL, obligation.hpp). It leaves out blanket impls, checks a generic impl's arguments for the SAME trait instead of the impl's bounds, ignores where-clauses, and has no auto-trait rule.
+// Seven questions, each asked both ways; the exit code has bit i set where answer i (from the left) differs. rustc's truth, and has_trait's answer: 1010101. The host on 1263062d9: 0001000, so bits 0,2,3,4,6 = 93. Truth: exit 0.
+// Found by the metaprog audit (deem, c2), measured by this run. Owned by ADR 0059 R1a: has_impl becomes a wrapper over has_trait on a type handle. R1a input: the host sees only a SPELLING. Each dispatch round's sema_lower gets a fresh TypePool, so impl TypeRefs do not survive a round, and the host keeps a cross-round string union of (trait identity, target spelling) facts (g_metaprog_impl_facts) plus derive handlers' pending (trait, target name) promises (prog.pending_trait_facts). obl::select needs a TypeRef for the query type and for every impl, so answering by the same code needs a spelling-to-type resolver into a host-owned pool (R1a's type_named).
+package metaprog_has_impl_disagrees_with_has_trait;
+use logos.lang.clone;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.anyval;
+use logos.mem.string;
+use logos.lang.str;
+use logos.lang.marker;
+
+pub trait Mark {}
+impl<T: Copy> Mark for T {}
+pub trait Tag {}
+pub struct W<T> { pub v: T }
+impl<T: Copy> Tag for W<T> {}
+pub struct V<T> { pub v: T }
+impl<T> Tag for V<T> where T: Copy {}
+pub struct P { pub a: i64 }
+impl Tag for P {}
+
+#[metaprog_handler("c2h")]
+fn c2_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder == (0 as *mut u8) { return; }
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    em.buf.push_str("pub fn host() -> i64 { return 1");
+    em.buf.push_str(if has_trait_named("metaprog_has_impl_disagrees_with_has_trait::Mark", "i64") { "1" } else { "0" });
+    em.buf.push_str(if has_trait_named("metaprog_has_impl_disagrees_with_has_trait::Mark", "String") { "1" } else { "0" });
+    em.buf.push_str(if has_trait_named("metaprog_has_impl_disagrees_with_has_trait::Tag", "W<i64>") { "1" } else { "0" });
+    em.buf.push_str(if has_trait_named("metaprog_has_impl_disagrees_with_has_trait::Tag", "W<P>") { "1" } else { "0" });
+    em.buf.push_str(if has_trait_named("metaprog_has_impl_disagrees_with_has_trait::Tag", "V<i64>") { "1" } else { "0" });
+    em.buf.push_str(if has_trait_named("metaprog_has_impl_disagrees_with_has_trait::Tag", "V<String>") { "1" } else { "0" });
+    em.buf.push_str(if has_trait_named("logos.lang.marker::Send", "i64") { "1" } else { "0" });
+    em.buf.push_str("i64; }");
+    em.commit();
+    return;
+}
+
+#[c2h]
+pub struct Anchor { pub a: i64 }
+
+fn consteval() -> i64 {
+    let mut r: i64 = 1;
+    r = r * 10 + (if has_trait::<i64, Mark>() { 1 } else { 0 });
+    r = r * 10 + (if has_trait::<String, Mark>() { 1 } else { 0 });
+    r = r * 10 + (if has_trait::<W<i64>, Tag>() { 1 } else { 0 });
+    r = r * 10 + (if has_trait::<W<P>, Tag>() { 1 } else { 0 });
+    r = r * 10 + (if has_trait::<V<i64>, Tag>() { 1 } else { 0 });
+    r = r * 10 + (if has_trait::<V<String>, Tag>() { 1 } else { 0 });
+    r = r * 10 + (if has_trait::<i64, Send>() { 1 } else { 0 });
+    return r;
+}
+
+fn main() -> i32 {
+    let mut h: i64 = host();
+    let mut c: i64 = consteval();
+    let mut mask: i32 = 0;
+    let mut bit: i32 = 64;
+    while bit > 0 {
+        if h % 10 != c % 10 { mask = mask + bit; }
+        h = h / 10; c = c / 10; bit = bit / 2;
+    }
+    return mask;
+}

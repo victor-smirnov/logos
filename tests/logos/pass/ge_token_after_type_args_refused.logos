@@ -1,0 +1,9 @@
+// Closed squeue row ge_token_after_type_args_refused (tier 3): `let mut v:Vec<i64>=Vec::new();` was a syntax
+// error, the lexer's `>=` never closed the list. A compound token that starts with `>` (`>>`, `>=`, `>>=`)
+// closes a generic list and leaves its rest, as rustc's break_and_eat. rustc 1.98.1 --edition 2021: exit 4.
+package ge_token_after_type_args_refused;
+fn main() -> i32 {
+    let mut v:Vec<i64>=Vec::new();
+    v.push(4);
+    return v[0] as i32;
+}

@@ -1,0 +1,28 @@
+// ADR 0059 R2 (A) neighbour: a Writ integer's STORED value. lower_writ_val read
+// WRIT_NEG_INT with std::stoll (`-0x10` stored 0, `-1_000` stored -1) and
+// WRIT_INT with std::stoull (`1_000` stored 1). Both now read the token through
+// writ_int_value (parse_int_literal: base, `_`, suffix), the same reading the
+// family hash spells. By hand: -0x10 = -16, -1_000 = -1000, 1_000 = 1000,
+// 0x1_0u8 = 16; a wrong value returns its code 1..4; exit 0.
+package writ_neg_int_value;
+use logos.lang.writ.pat;
+use logos.lang.writ.wstatic;
+
+unsafe fn k_of(d: &WritStatic) -> i64 {
+    match d {
+        @{"k": v} => if v.is_int() { v.as_i64() } else { 7777 },
+        _ => 9999,
+    }
+}
+
+fn main() -> i32 { unsafe {
+    let a: WritStatic = @{"k": -0x10};
+    let b: WritStatic = @{"k": -1_000};
+    let c: WritStatic = @{"k": 1_000};
+    let d: WritStatic = @{"k": 0x1_0u8};
+    if k_of(&a) != -16i64 { return 1; }
+    if k_of(&b) != -1000i64 { return 2; }
+    if k_of(&c) != 1000i64 { return 3; }
+    if k_of(&d) != 16i64 { return 4; }
+    return 0;
+} }

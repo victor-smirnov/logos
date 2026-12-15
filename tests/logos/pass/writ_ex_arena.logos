@@ -1,6 +1,6 @@
 // Arena-layer exerciser on writ (successor of the legacy ex_arena):
 // self-relative links, WAny wire encodings, vlen datatag raw byte layout.
-package writ_ex_arena;
+package writ_ex_arena; use logos.lang.ops;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
 use logos.mem.writ.tag_system;

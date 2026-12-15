@@ -1,0 +1,13 @@
+// Neighbour of closed squeue row int_literal_operator_later_fix_refused: `s += 3` over `AddAssign<u8>` and
+// `AddAssign<u16>` waits for the literal, which falls back to i32 (base: E0368 "cannot be applied to type").
+// rustc 1.98.1 --edition 2021: error[E0277] cannot add-assign `i32` to `S`.
+package int_literal_compound_two_impls_fail;
+use logos.lang.ops;
+struct S { v: i32 }
+impl AddAssign<u8> for S { fn add_assign(&mut self, x: u8) { self.v = x as i32 + 100; } }
+impl AddAssign<u16> for S { fn add_assign(&mut self, x: u16) { self.v = x as i32 + 200; } }
+fn main() -> i32 {
+    let mut s = S { v: 0 };
+    s += 3;
+    return s.v;
+}

@@ -1,0 +1,15 @@
+// An `impl Gauge` returned from another module, Gauge glob-imported: its method
+// is callable, a generic fn's opaque result too, and the opaque value meets a
+// `X: Gauge` bound (rustc 1.98.1 twin: exit 21).
+package opaque_cross_module_glob;
+
+use myopaque;
+
+fn g<X: Gauge>(x: X) -> i32 { x.level() }
+
+fn main() -> i32 {
+    let a = myopaque::tank(5).level();      // 10
+    let b = myopaque::wrap(4i32).level();   // 5
+    let c = g(myopaque::tank(3));           // 6
+    return a + b + c;
+}

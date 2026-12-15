@@ -510,10 +510,8 @@ static TypeSets build_type_sets(const lir::LProgram& prog) {
         auto has_any = [&](TypeRef t) -> bool {
             return t && (t.kind() == LogosType::Kind::Ref ||
                          t.kind() == LogosType::Kind::MutRef ||
-                         t.kind() == LogosType::Kind::Slice ||
-                         (t.kind() == LogosType::Kind::DstRef && !t.owning_dst()) ||
-                         (t.kind() == LogosType::Kind::TraitObject &&
-                          !t.handle_kind().owning_object())) && !t.raw_fat();   // ADR 0028
+                         t.kind() == LogosType::Kind::Slice || t.kind() == LogosType::Kind::DstRef ||
+                         t.kind() == LogosType::Kind::TraitObject) && !t.raw_fat();   // ADR 0028
         };
         std::function<bool(TypeRef)> type_is_ha = [&](TypeRef t) -> bool {
             if (has_any(t)) return true;
@@ -692,9 +690,6 @@ static bool is_move_type(TypeRef t, const lir::LProgram& prog, const TypeSets& t
         // AddrOfTemp(Deref(r)), which the AddrOfTemp handler routes to a
         // borrow on r — they don't pass through the move path.
         if (x && x.exclusive_borrow()) return true;   // ADR 0047 D4: `&mut dyn Tr` too
-        // An OWNING `Box<dyn Tr>`, `Box<[T]>` or custom-DST box owns its heap
-        // data; the borrowed forms are Copy. sema's leaf carries the twin.
-        if (x && (x.handle_kind().owning_object() || x.owning_slice() || x.owning_dst())) return true;
         // A callable whose ONLY Fn-family capability is `FnOnce` is AFFINE, for
         // the same reason `&mut T` above is: `call_once` takes self BY VALUE, so
         // the call consumes it. sema's leaf carries the twin of this line; the
@@ -850,10 +845,8 @@ static bool is_ref_kind(TypeRef t) {
     if (t && t.raw_fat()) return false;
     return t && (t.kind() == LogosType::Kind::Ref ||
                  t.kind() == LogosType::Kind::MutRef ||
-                 t.kind() == LogosType::Kind::Slice ||
-                 (t.kind() == LogosType::Kind::DstRef && !t.owning_dst()) ||
-                 (t.kind() == LogosType::Kind::TraitObject &&
-                  !t.handle_kind().owning_object()));
+                 t.kind() == LogosType::Kind::Slice || t.kind() == LogosType::Kind::DstRef ||
+                 t.kind() == LogosType::Kind::TraitObject);
 }
 
 // The `&`/`&mut`/borrowed-dyn subset of is_ref_kind — WITHOUT the fat value
@@ -865,8 +858,7 @@ static bool is_ref_kind(TypeRef t) {
 static bool is_plain_ref_kind(TypeRef t) {
     return t && (t.kind() == LogosType::Kind::Ref ||
                  t.kind() == LogosType::Kind::MutRef ||
-                 (t.kind() == LogosType::Kind::TraitObject &&
-                  !t.handle_kind().owning_object()));
+                 t.kind() == LogosType::Kind::TraitObject);
 }
 
 static bool is_mut_ref(TypeRef t) {
@@ -1024,7 +1016,7 @@ static BorrowPlace extract_borrow_place(lir_view::ExprRef inner,
                 // The built-in `*b` of a stdlib Box is a step of the place
                 // under `b` (ADR 0028, DerefMove): `&(*b).t` borrows `b.*.t`,
                 // disjoint from a moved-out `b.*.s`.
-                if (is_stdlib_box_type(ok)) {
+                if (is_box(ok)) {
                     path_parts.push_back("*");
                     cur = op;
                     continue;

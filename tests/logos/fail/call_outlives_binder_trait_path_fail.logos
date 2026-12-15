@@ -1,0 +1,11 @@
+// A trait method's `where Self: 'a` called by its trait path at a tail, `Tk::lk(t)` with `T: Tk`: the result's 'a is
+// the caller's, so `T: 'a` is required. rustc 1.98.1 --edition 2021: error[E0309] the parameter type `T` may not live long enough.
+package call_outlives_binder_trait_path_fail;
+use logos.std.fmt;
+static mut G: i64 = 7;
+fn g<'a>() -> &'a i64 { unsafe { &*(&raw const G) } }
+struct W<A> { a: A }
+trait Tk { fn lk<'a>(self) -> &'a i64 where Self: 'a; }
+impl<A> Tk for W<A> { fn lk<'a>(self) -> &'a i64 where Self: 'a { g() } }
+fn go<'a, T: Tk>(t: T) -> &'a i64 { Tk::lk(t) }
+fn main() { let p = 5i64; let r: &'static i64 = go(W { a: &p }); println!("{}", *r); }

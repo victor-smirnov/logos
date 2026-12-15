@@ -2,14 +2,14 @@
 # symbol	stack	area	uses	files	target
 MemoryStore	mem.bt	stdlib/mem/bt	130	1	VersionStore (in-memory model, D10)
 MemoryStore	mem.bt	tests/logos/fail	16	16	VersionStore (in-memory model, D10)
-MemoryStore	mem.bt	tests/logos/pass	237	168	VersionStore (in-memory model, D10)
+MemoryStore	mem.bt	tests/logos/pass	257	188	VersionStore (in-memory model, D10)
 MemorySnapshot	mem.bt	stdlib/lcm/canon	9	1	Snapshot + Workspace instance; NodeStore (D7)
 MemorySnapshot	mem.bt	stdlib/mem/bt	126	2	Snapshot + Workspace instance; NodeStore (D7)
 MemorySnapshot	mem.bt	tests/logos/pass	130	39	Snapshot + Workspace instance; NodeStore (D7)
 dyn Snapshot	mem.bt	stdlib/lcm/canon	66	4	Snapshot (read) / Workspace (write) — split at M2
 dyn Snapshot	mem.bt	stdlib/mem/bt	15	2	Snapshot (read) / Workspace (write) — split at M2
 dyn Snapshot	mem.bt	tests/logos/fail	18	16	Snapshot (read) / Workspace (write) — split at M2
-dyn Snapshot	mem.bt	tests/logos/pass	443	171	Snapshot (read) / Workspace (write) — split at M2
+dyn Snapshot	mem.bt	tests/logos/pass	465	191	Snapshot (read) / Workspace (write) — split at M2
 NodeStore	mem.bt	stdlib/mem/bt	8	2	NodeStore (D7): node placement + the directory
 NodeStore	mem.bt	tests/logos/pass	3	1	NodeStore (D7): node placement + the directory
 node_store_of	mem.bt	stdlib/mem/bt	1	1	NodeStore (D7): the checked step to the privileged tier
@@ -22,12 +22,12 @@ memory_snapshot_of	mem.bt	stdlib/mem/bt	1	1	the in-memory model's tools and engi
 memory_snapshot_of	mem.bt	tests/logos/pass	36	26	the in-memory model's tools and engine tests only
 store_new	mem.bt	stdlib/mem/bt	3	1	VersionStore construction (model)
 store_new	mem.bt	tests/logos/fail	16	16	VersionStore construction (model)
-store_new	mem.bt	tests/logos/pass	172	160	VersionStore construction (model)
+store_new	mem.bt	tests/logos/pass	192	180	VersionStore construction (model)
 store_fork	mem.bt	stdlib/mem/bt	3	1	VersionStore::fork -> Workspace
 store_fork	mem.bt	tests/logos/pass	5	1	VersionStore::fork -> Workspace
 store_fork_rc	mem.bt	stdlib/mem/bt	1	1	VersionStore::fork -> Workspace
 store_fork_rc	mem.bt	tests/logos/fail	16	16	VersionStore::fork -> Workspace
-store_fork_rc	mem.bt	tests/logos/pass	233	167	VersionStore::fork -> Workspace
+store_fork_rc	mem.bt	tests/logos/pass	253	187	VersionStore::fork -> Workspace
 store_fork_branch	mem.bt	stdlib/mem/bt	1	1	VersionStore::fork(branch head) -> Workspace
 store_fork_branch	mem.bt	tests/logos/pass	1	1	VersionStore::fork(branch head) -> Workspace
 store_fork_from	mem.bt	stdlib/mem/bt	1	1	VersionStore::fork(&Snapshot) -> Workspace
@@ -113,11 +113,11 @@ store_verify_counters	mem.bt	tests/logos/pass	8	6	device-model counter recount (
 create_ctr	compiler	src/compiler	1	1	Ctr: create in a Workspace
 create_ctr	mem.bt	stdlib/lcm/canon	1	1	Ctr: create in a Workspace
 create_ctr	mem.bt	tests/logos/fail	15	15	Ctr: create in a Workspace
-create_ctr	mem.bt	tests/logos/pass	331	166	Ctr: create in a Workspace
+create_ctr	mem.bt	tests/logos/pass	371	186	Ctr: create in a Workspace
 open_ctr	mem.bt	stdlib/lcm/canon	1	1	Ctr: open in a Snapshot / Workspace
 open_ctr	mem.bt	tests/logos/pass	186	66	Ctr: open in a Snapshot / Workspace
 create_ctr_rc	mem.bt	stdlib/lcm/canon	1	1	Ctr: create in a Workspace
 create_ctr_rc	mem.bt	tests/logos/pass	3	3	Ctr: create in a Workspace
 open_ctr_rc	mem.bt	stdlib/lcm/canon	1	1	Ctr: open in a Snapshot / Workspace
 open_ctr_rc	mem.bt	tests/logos/pass	1	1	Ctr: open in a Snapshot / Workspace
-# totals	compiler=1	mem.bt=2778
+# totals	compiler=1	mem.bt=2900

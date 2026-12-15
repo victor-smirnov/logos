@@ -14,7 +14,10 @@ use logos.lang.option;
 use logos.lang.iter;
 use logos.lang.ops;
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.lang.ptr;
+use logos.lang.clone;
+use logos.lang.slice;
 
 // ── ArrayIntoIter<T, const N> — owned-array iterator ─────────────────────
 
@@ -122,6 +125,32 @@ impl<T, const N: usize> ExactSizeIterator for ArrayIntoIter<T, N> {
 
 impl<T, const N: usize> FusedIterator for ArrayIntoIter<T, N> {}
 
+impl<T, const N: usize> ArrayIntoIter<T, N> {
+    /// The elements not yet yielded (Rust's `array::IntoIter::as_slice`).
+    pub fn as_slice(&self) -> &[T] {
+        unsafe {
+            let base: *const T = (&self.buf.a) as *const T;
+            return slice_from_raw::<T>(&base[self.idx] as *const T, N - self.idx);
+        }
+    }
+}
+
+// Rust's `impl<T: Clone, const N: usize> Clone for array::IntoIter<T, N>`: the remaining elements' clones.
+impl<T: Clone, const N: usize> Clone for ArrayIntoIter<T, N> {
+    fn clone(&self) -> ArrayIntoIter<T, N> {
+        unsafe {
+            // The slots before `idx` belong to neither iterator (Drop walks `[idx, N)` only),
+            // so the bitwise copy there is inert; every slot from `idx` gets a clone.
+            let mut out: ArrayIntoIter<T, N> = read::<ArrayIntoIter<T, N>>(self as *const ArrayIntoIter<T, N>);
+            let src: *const T = (&self.buf.a) as *const T;
+            let dst: *mut T = (&mut out.buf.a) as *mut [T; N] as *mut T;
+            let mut i: usize = self.idx;
+            while i < N { write::<T>(&mut dst[i] as *mut T, src[i].clone()); i = i + 1; }
+            return out;
+        }
+    }
+}
+
 // ── from_ref / from_mut ─────────────────────────────────────────────────
 //
 // Reinterpret a single reference as a 1-element array reference. The
@@ -168,7 +197,7 @@ pub trait ArrayMap<T, const N: usize> {
 
 impl<T, const N: usize> ArrayMap<T, N> for [T; N] {
     fn map<U, F: FnMut(T) -> U>(self: [T; N], mut f: F) -> [U; N] {
-        let buf: *mut U = alloc(sizeof::<[U; N]>()) as *mut U;
+        let buf: *mut U = unsafe { alloc(Layout::new::<[U; N]>()) } as *mut U;
         let mut it = array_into_iter::<T, N>(self);
         let mut i: usize = 0;
         while let Some(x) = it.next() {
@@ -176,7 +205,7 @@ impl<T, const N: usize> ArrayMap<T, N> for [T; N] {
             i = i + 1;
         }
         let out: [U; N] = unsafe { read(buf as *const [U; N]) };
-        dealloc(buf as *mut u8);
+        unsafe { dealloc(buf as *mut u8, Layout::new::<[U; N]>()); }
         return out;
     }
 }

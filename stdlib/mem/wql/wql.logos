@@ -153,7 +153,7 @@ pub fn deem<'d>(name: &'d str, params: &'d str, enrich: &'d str, natspec: &'d st
     let mut uses: Vec<String> = Vec::<String>::new();
     if rq.has_dml() { return deem_dml(&view, &h, rq.dml.any().view::<RQDml>(), name, params, enrich, natspec, tparams, ir); }
     let mut dx: bool = false;
-    return deem_in(&view, &h, name, params, enrich, natspec, tparams, ir, false, &mut done, &mut uses, &mut dx);
+    return deem_in(&view, &h, name, params, enrich, natspec, tparams, ir, false, false, 0i32, &mut done, &mut uses, &mut dx);
 }
 
 // ── DML (ADR 0020 §4.3) ────────────────────────────────────────────────────
@@ -282,6 +282,66 @@ fn dml_natspec_unique(natspec: &str, pn: &str, col: &str) -> bool {
     return false;
 }
 
+// Whether parameter `pn`'s rows have a column `col` (its entry's
+// `(<name> <ty>,…)`).
+fn dml_natspec_has_col(natspec: &str, pn: &str, col: &str) -> bool {
+    let n: i64 = natspec.len() as i64;
+    let mut s0: i64 = 0i64;
+    while s0 < n {
+        let mut c: i64 = 0i64;
+        let mut i: i64 = 0i64;
+        let mut e: i64 = 0i64;
+        let param: &str = dml_natspec_entry(natspec, s0, &mut c, &mut i, &mut e);
+        if str_eq(param, pn) {
+            let mut o: i64 = c;
+            while o < i && str_byte_at(natspec, o) != 40u8 { o = o + 1i64; }   // '('
+            let cols: &str = unsafe { str_from_raw(((natspec.as_ptr() as i64) + o + 1i64) as *const u8, (i - o - 1i64) as usize) };
+            let ps: Vec<&str> = dml_pieces(cols);
+            let mut k: usize = 0;
+            while k < ps.len() {                                                // `<name> <ty>`
+                let pc: &str = ps[k];
+                let mut j: i64 = 0i64;
+                while j < (pc.len() as i64) && str_byte_at(pc, j) != 32u8 { j = j + 1i64; }
+                if str_eq(unsafe { str_from_raw(pc.as_ptr(), j as usize) }, col) { return true; }
+                k = k + 1;
+            }
+            return false;
+        }
+        s0 = e;
+    }
+    return false;
+}
+
+// The column parameter `pn`'s source orders its rows by: its entry's `^<col>`,
+// after the ops `{…}`, as `dml_natspec_unique` reads it; "" when none.
+fn dml_natspec_order<'d>(natspec: &'d str, pn: &str) -> &'d str {
+    let n: i64 = natspec.len() as i64;
+    let mut s0: i64 = 0i64;
+    while s0 < n {
+        let mut c: i64 = 0i64;
+        let mut i: i64 = 0i64;
+        let mut e: i64 = 0i64;
+        let param: &str = dml_natspec_entry(natspec, s0, &mut c, &mut i, &mut e);
+        if str_eq(param, pn) {
+            i = i + 1i64;                                                       // ')'
+            if i < e && str_byte_at(natspec, i) == 123u8 {                      // '{'
+                while i < e && str_byte_at(natspec, i) != 125u8 { i = i + 1i64; }
+                i = i + 1i64;
+            }
+            if i < e && str_byte_at(natspec, i) == 94u8 {                       // '^'
+                i = i + 1i64;
+                let q0: i64 = i;
+                while i < e && str_byte_at(natspec, i) != 36u8 && str_byte_at(natspec, i) != 63u8
+                      && str_byte_at(natspec, i) != 59u8 { i = i + 1i64; }
+                return unsafe { str_from_raw(((natspec.as_ptr() as i64) + q0) as *const u8, (i - q0) as usize) };
+            }
+            return "";
+        }
+        s0 = e;
+    }
+    return "";
+}
+
 fn dml_intern<'d>(h: &'d Writ, s: &String) -> &'d str {
     let ws: &WString = h.wstring(string_as_str(s));
     let wv: &str = ws.as_str();
@@ -366,10 +426,17 @@ fn deem_dml<'d>(view: &'d OView, h: &'d Writ, d: RQDml, name: &'d str, params: &
     // A map declares its key unique and a row is named by its key; a multimap
     // does not, and a row is its (key, value) pair.
     let key_unique: bool = dml_natspec_unique(natspec, d.target, "key");
+    // ADR 0048 R24: a target ordered by position (a vector, a sequence) names its rows by it.
+    let positional: bool = !key_unique && str_eq(dml_natspec_order(natspec, d.target), "pos");
+    // ADR 0048 R25: a target ordered by child (a tree) names its rows by node;
+    // 2 when its rows carry a label.
+    let tree: i32 = if !key_unique && str_eq(dml_natspec_order(natspec, d.target), "child") {
+        if dml_natspec_has_col(natspec, d.target, "label") { 2i32 } else { 1i32 }
+    } else { 0i32 };
     let mut done: bool = false;
     let mut um: Vec<String> = Vec::<String>::new();
     let mut dx: bool = false;
-    let out: ItemList = deem_in(view, h, qname, qparams, enrich, qnat, tparams, ir, key_unique, &mut done, &mut um, &mut dx);
+    let out: ItemList = deem_in(view, h, qname, qparams, enrich, qnat, tparams, ir, key_unique, positional, tree, &mut done, &mut um, &mut dx);
     if !done { return out; }
     // The modules the query's native sources come from: a parameter may be
     // spelled by a generated family's name, which only they make visible.
@@ -402,10 +469,27 @@ fn deem_dml<'d>(view: &'d OView, h: &'d Writ, d: RQDml, name: &'d str, params: &
     let qs: Ident = Ident::new(string_as_str(&qsn));
     let scall: ExprBlob = quote_expr! { #qs(#(#args),*) };
     let stream: bool = dx && !pass_t;
-    let pkt: Ident = Ident::new(if d.kind == DML_UPSERT() { "dml_upsert_packet" } else if key_unique { "dml_insert_packet" } else { "dml_bag_insert_packet" });
+    let pkt: Ident = Ident::new(if d.kind == DML_UPSERT() { "dml_upsert_packet" } else if key_unique { "dml_insert_packet" } else if positional { "dml_seq_insert_packet" } else { "dml_bag_insert_packet" });
     let ps: ExprBlob = parse_params(params);
     let tp: ExprBlob = parse_type_params(tparams);
-    let body: ExprBlob = if stream && (d.kind == DML_INSERT() || d.kind == DML_UPSERT()) {
+    let body: ExprBlob = if tree == 1i32 && d.kind == DML_INSERT() {
+        quote_block! {
+            let own = match #(call) { Result::Ok(rows) => dml_tree_unit_rows(&rows), Result::Err(e) => { return Result::Err(dml_refused(DmlErrorKind::QueryFailed(e))); } };
+            return dml_tree_insert(#t, &own);
+        }
+    } else if tree > 0i32 && d.kind == DML_INSERT() {
+        quote_block! {
+            let own = match #(call) { Result::Ok(rows) => dml_own_pairs(&rows), Result::Err(e) => { return Result::Err(dml_refused(DmlErrorKind::QueryFailed(e))); } };
+            return dml_tree_insert(#t, &own);
+        }
+    } else if tree > 0i32 && d.kind == DML_DELETE() {
+        quote_block! { return match #(call) { Result::Ok(cs) => dml_tree_delete(#t, &cs), Result::Err(e) => Result::Err(dml_refused(DmlErrorKind::QueryFailed(e))) }; }
+    } else if tree > 0i32 {
+        quote_block! {
+            let own = match #(call) { Result::Ok(rows) => dml_own_pairs(&rows), Result::Err(e) => { return Result::Err(dml_refused(DmlErrorKind::QueryFailed(e))); } };
+            return dml_tree_update(#t, &own);
+        }
+    } else if stream && (d.kind == DML_INSERT() || d.kind == DML_UPSERT()) {
         quote_block! {
             let mut __dml_s = match #(scall) { Result::Ok(s) => s, Result::Err(e) => { return Result::Err(dml_refused(DmlErrorKind::QueryFailed(e))); } };
             let mut __n: u64 = 0u64;
@@ -418,6 +502,18 @@ fn deem_dml<'d>(view: &'d OView, h: &'d Writ, d: RQDml, name: &'d str, params: &
                 }
             }
             return Result::Ok(__n);
+        }
+    } else if positional && d.kind == DML_INSERT() {
+        quote_block! {
+            let own = match #(call) { Result::Ok(rows) => dml_own_keys(&rows), Result::Err(e) => { return Result::Err(dml_refused(DmlErrorKind::QueryFailed(e))); } };
+            return dml_seq_insert(#t, &own);
+        }
+    } else if positional && d.kind == DML_DELETE() {
+        quote_block! { return match #(call) { Result::Ok(ps) => dml_seq_delete(#t, &ps), Result::Err(e) => Result::Err(dml_refused(DmlErrorKind::QueryFailed(e))) }; }
+    } else if positional {
+        quote_block! {
+            let own = match #(call) { Result::Ok(rows) => dml_own_pairs(&rows), Result::Err(e) => { return Result::Err(dml_refused(DmlErrorKind::QueryFailed(e))); } };
+            return dml_seq_update(#t, &own);
         }
     } else if d.kind == DML_INSERT() && key_unique {
         quote_block! {
@@ -471,7 +567,7 @@ fn deem_dml<'d>(view: &'d OView, h: &'d Writ, d: RQDml, name: &'d str, params: &
 }
 
 fn deem_in<'d>(view: &'d OView, h: &'d Writ, name: &'d str, params: &'d str, enrich: &'d str, natspec: &'d str, tparams: &'d str,
-            ir: *const u8, key_unique: bool, done: &mut bool, uses: &mut Vec<String>, dx: &mut bool) -> ItemList {
+            ir: *const u8, key_unique: bool, positional: bool, tree: i32, done: &mut bool, uses: &mut Vec<String>, dx: &mut bool) -> ItemList {
     let out: ItemList = item_list_new();
     if name.len() == 0 {
         error("deem: needs a name — write `pub deem <name>(<params>) { from … select … }`");
@@ -556,7 +652,7 @@ fn deem_in<'d>(view: &'d OView, h: &'d Writ, name: &'d str, params: &'d str, enr
     let mut core: CProgram = lower_program(root, h);
     if rq.has_dml() {
         let mut dmerr: String = String::new();
-        if !core_desugar_dml(&mut core, h, key_unique, &mut dmerr) { error(string_as_str(&dmerr)); return out; }
+        if !core_desugar_dml(&mut core, h, key_unique, positional, tree, &mut dmerr) { error(string_as_str(&dmerr)); return out; }
     }
     let mut fu: usize = 0;
     while fu < fu_old.len() { core_fuse(&mut core, fu_lo[fu], fu_hi[fu], fu_old[fu], fu_new[fu]); fu = fu + 1; }

@@ -36,6 +36,7 @@ pub const P_UNIT:            &str = "unit";            // arg: a column of the u
 pub const P_ALPHABET:        &str = "alphabet";        // arg: the symbol column; K_ALPHABET: σ (ADR 0048 R6)
 pub const P_ORDERED_TREE:    &str = "ordered_tree";    // the ordered tree form (ADR 0048 R6b)
 pub const P_LABEL:           &str = "label";           // a tree's node label column (ADR 0048 R8)
+pub const P_ROWKEY_TYPE:     &str = "rowkey_type";     // arg: a column of a named type with a `RowKey` impl (ADR 0048 R22)
 pub const P_TUPLE:           &str = "tuple";           // arg: a tuple column; K_ARITY: its components (ADR 0048 R7)
 pub const P_UNORDERED:       &str = "unordered";       // arg: a column with a component Canon sees no order for (R7)
 
@@ -58,6 +59,7 @@ pub const K_LABEL_TY: &str = "label_ty"; // ADR 0048 R8: its type
 pub const K_PART_FAMILY: &str = "family"; // ADR 0048 R8: a part container's family
 pub const PART_LABELS: &str = "labels";  // ADR 0048 R8: the role of a tree's label part
 pub const K_ENCODING: &str = "encoding"; // ADR 0048 R6b: a tree's encoding over a sequence ("louds"); "" when the rule did not fire
+pub const K_ROWKEY: &str = "rowkey";   // ADR 0048 R22: the named types with a `RowKey` impl, ","-separated, as the handler asked metaprog
 pub const K_STATISTICS: &str = "statistics"; // ADR 0048 R11.2: the declared statistic columns, "c1,c2"; "" = none
 pub const K_ALPHABET: &str = "alphabet"; // ADR 0048 R6: a sequence's σ — the raw spec text on the container row, the number on a props row
 pub const K_CTR:   &str = "ctr";
@@ -146,6 +148,11 @@ pub const MEAS_SUBTREE_SIZE: &str = "subtree_size";
 // i64 through CanonCol) ──────────────────────────────────────────────────
 pub const TY_STR:  &str = "str";
 pub const TY_BOOL: &str = "bool";
+// ADR 0048 R23: the stdlib's floats as data (logos.lang.num.float), named by
+// Canon as it names `DView`: never qualified by the user's package.
+pub const TY_F64DATA: &str = "F64Data";
+pub const TY_F32DATA: &str = "F32Data";
+pub const PKG_NUM_FLOAT: &str = "logos.lang.num.float";
 
 // ── Ops vocabulary (BTFL 8b): the CLOSED, measure-bound operation set a
 // stream may declare. seek/rank/select/range take a measure REFERENCE of the

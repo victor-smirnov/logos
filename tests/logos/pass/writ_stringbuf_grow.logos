@@ -1,6 +1,6 @@
 // String buffer growth during stringify (successor of the legacy StringBuf
 // grow test): render a document much larger than the initial String capacity.
-package writ_stringbuf_grow;
+package writ_stringbuf_grow; use logos.lang.ops;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
 use logos.lang.writ.array;

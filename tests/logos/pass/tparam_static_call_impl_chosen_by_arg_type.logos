@@ -1,0 +1,18 @@
+// Closed squeue tparam_static_call_impl_chosen_by_arg_type (tier 3, rowed by ADR 0059 R6).
+// Was: (tier 3, `diag`). A trait's static `Self`-returning fn called into a local declared at a type parameter (`let a: T = K::k(at);`, `at: &mut i64`) is resolved to `impl K for i64` from the ARGUMENT's type, then refused "let 'a': type mismatch — expected T, got i64". The declared type `T` must select `<T as K>::k`. rustc 1.98.1 accepts the program and it exits 0. Likely the same root as let_trait_static_return_not_inferred_from_use (there the untyped local takes the argument's impl too).
+// Fixed: a receiver-less trait item's Self is the expectation, else an inference variable a later use solves, never the first argument's type nor a guess at the one bounded type parameter; with Self = T each argument is checked and coerced at its parameter (a `&mut` reborrowed). rustc 1.98.1: exit 0.
+package tparam_static_call_impl_chosen_by_arg_type;
+pub trait K { fn k(at: &mut i64) -> Self; }
+impl K for u8 { fn k(at: &mut i64) -> u8 { *at = *at + 1i64; return 1u8; } }
+impl K for i64 { fn k(at: &mut i64) -> i64 { *at = *at + 1i64; return 2i64; } }
+fn d<T: K>(at: &mut i64) -> (T, u8) {
+    let a: T = K::k(at);
+    let b: u8 = K::k(at);
+    return (a, b);
+}
+fn main() -> i32 {
+    let mut at: i64 = 0i64;
+    let r: (i64, u8) = d::<i64>(&mut at);
+    if at != 2i64 || r.0 != 2i64 || r.1 != 1u8 { return 1i32; }
+    return 0i32;
+}

@@ -1,0 +1,7 @@
+// Neighbour of closed squeue row from_int_literal_first_impl_admitted: `f32::from(3)`: f32's integer `From` impls are i8, i16, u8, u16. rustc 1.98.1 --edition 2021:
+// error[E0277] the trait bound `f32: From<i32>` is not satisfied.
+package int_literal_from_float_target_fail;
+fn main() -> i32 {
+    let y = f32::from(3);
+    return y as i32;
+}

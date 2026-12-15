@@ -2,6 +2,7 @@
 package test;
 
 use logos.lcm.canon.container_item;
+use logos.mem.bt.keycodec;        // the codec types the `codec` clause names (ADR 0059 R3a)
 
 container Named { kind ordered_map; entry { key: str, val: str } value unbounded; codec OrdU64; measure max(key); }
 

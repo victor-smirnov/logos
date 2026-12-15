@@ -1,0 +1,8 @@
+stdout:
+named n=8 order_bad=0 roundtrip=8
+tuple n=5 order_bad=0 roundtrip=5
+unit n=2 order_bad=0 roundtrip=2
+unit bytes=0
+enum n=4 order_bad=0 roundtrip=4
+data enum n=10 order_bad=0 roundtrip=10
+nested n=4 order_bad=0 roundtrip=4

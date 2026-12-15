@@ -1,0 +1,7 @@
+// The value `N` of `struct N<const K: i64>;` with nothing fixing `K` (rustc E0284 / E0282).
+package const_generic_unit_uninferred_fail;
+struct N<const K: i64>;
+fn main() -> i32 {
+    let n = N;
+    return 0;
+}

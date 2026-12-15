@@ -49,7 +49,7 @@ fn main() -> i32 {
 
     // The niche must still round-trip through the FIELD: None reads as null,
     // Some carries the live pointer.
-    let h: HolderBox = HolderBox { a: 7i32, next: Option::Some(box_new::<i64>(42i64)) };
+    let h: HolderBox = HolderBox { a: 7i32, next: Option::Some(Box::<i64>::new(42i64)) };
     let n: HolderBox = HolderBox { a: 9i32, next: Option::None };
     match h.next {
         Option::Some(b) => { println!("some a={} v={}", h.a, *b); }

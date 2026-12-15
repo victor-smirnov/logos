@@ -1,0 +1,25 @@
+// ADR 0059 R3a: the declaration document and the spec line agree on a column naming another package's PUB
+// alias through `use` (`val: K`, `mycanonkey::K = i64`): the line spells `K`, the document carries the
+// handle sema resolved, and the gate names `K` in the declaration's scope to the same handle. Logos design
+// (ADR 0059 D3). Expected by hand: find(5) = 50, find(-3) = 30 -> exit 0; a missing key -> 1, a wrong value -> 2.
+package canon_decl_imported_alias;
+use mycanonkey;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.lang.result;
+use logos.lang.option;
+container S { kind ordered_map; entry { key: i64, val: K } measure max(key); }
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let mut s = create_ctr::<typeof(S)>(&s1, 2u64).unwrap();
+    s.insert(5i64, 50i64).unwrap();
+    s.insert(-3i64, 30i64).unwrap();
+    let a: K = match s.find(5i64) { Option::Some(v) => v, Option::None => { return 1i32; } };
+    let b: K = match s.find(-3i64) { Option::Some(v) => v, Option::None => { return 1i32; } };
+    if a != 50i64 || b != 30i64 { return 2i32; }
+    return 0i32;
+}

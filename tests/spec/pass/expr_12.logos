@@ -1,4 +1,4 @@
-package expr_12;
+package expr_12; use logos.lang.ops;
 
 use logos.lang.option;
 use logos.lang.result;
@@ -79,7 +79,7 @@ fn main() -> i64 {
     // Hint pins T to Box<dyn Area> but the payload arg is a concrete Box<Sq>; the
     // payload unsize-fattens into the dyn slot and dispatch finds Sq::area.
     {
-        let c: Carry<Box<dyn Area>> = Carry::Has(box_new(Sq { s: 6i64 }) as Box<dyn Area>);
+        let c: Carry<Box<dyn Area>> = Carry::Has(Box::new(Sq { s: 6i64 }) as Box<dyn Area>);
         match c {
             Carry::Has(b) => { if b.area() != 36i64 { return 8; } }
             Carry::No     => { return 9; }

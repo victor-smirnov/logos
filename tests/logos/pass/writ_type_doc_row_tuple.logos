@@ -1,0 +1,28 @@
+// ADR 0060 U1 (User): `<type:..>` resolves with the container-column rule everywhere: its own
+// top-level tuple is a row, whose components may be unsized (Canon's `(str, i64)` keys). A document makes no
+// value. Written code keeps refusing `(str, i64)` (fail/canon_row_tuple_value_position_fail, nested_fail).
+// Expected by hand: names "(str, i64)" / "(str, i32)" / "(u64, str)"; 2 elements each, element 0 of the first
+// named "str" and unsized; the rows themselves unsized (no size key); `(u64, i32)` stays sized, size 16.
+package writ_type_doc_row_tuple;
+use logos.lang.writ.type_doc;
+use logos.lang.writ.anyval;
+use logos.lang.writ.static_view;
+use logos.lang.writ.wstatic;
+use logos.lang.str;
+
+fn main() -> i32 {
+    let d: WritStatic = @{ "a": <type:(str, i64)>, "b": <type:(str, i32)>, "c": <type:(u64, str)>, "s": <type:(u64, i32)> };
+    let v: WView2 = wview2_from_ptr(d.ptr);
+    let a: TypeDoc = TypeDoc::of(v.map_get(v.root(), "a"));
+    let b: TypeDoc = TypeDoc::of(v.map_get(v.root(), "b"));
+    let c: TypeDoc = TypeDoc::of(v.map_get(v.root(), "c"));
+    let s: TypeDoc = TypeDoc::of(v.map_get(v.root(), "s"));
+    if !str_eq(a.name(), "(str, i64)") { return 1i32; }
+    if !str_eq(b.name(), "(str, i32)") { return 2i32; }
+    if !str_eq(c.name(), "(u64, str)") { return 3i32; }
+    if a.elem_count() != 2u64 || b.elem_count() != 2u64 || c.elem_count() != 2u64 { return 4i32; }
+    if !str_eq(a.elem(0u64).name(), "str") || a.elem(0u64).is_sized() { return 5i32; }
+    if a.is_sized() || b.is_sized() || c.is_sized() { return 6i32; }
+    if !s.is_sized() || s.size() != 16u64 { return 7i32; }
+    return 0i32;
+}

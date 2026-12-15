@@ -2,6 +2,7 @@
 package test;
 
 use logos.lang.mem;
+use logos.lang.alloc;
 
 struct A { x: i32 }
 struct B { a: *mut A }
@@ -10,16 +11,16 @@ struct D { c: *mut C }
 
 fn main() -> i32 {
     unsafe {
-        let pa: *mut A = alloc(sizeof::<A>()) as *mut A;
+        let pa: *mut A = alloc(Layout::new::<A>()) as *mut A;
         pa.x = 1;
 
-        let pb: *mut B = alloc(sizeof::<B>()) as *mut B;
+        let pb: *mut B = alloc(Layout::new::<B>()) as *mut B;
         pb.a = pa;
 
-        let pc: *mut C = alloc(sizeof::<C>()) as *mut C;
+        let pc: *mut C = alloc(Layout::new::<C>()) as *mut C;
         pc.b = pb;
 
-        let pd: *mut D = alloc(sizeof::<D>()) as *mut D;
+        let pd: *mut D = alloc(Layout::new::<D>()) as *mut D;
         pd.c = pc;
 
         // 3-deep write
@@ -40,10 +41,10 @@ fn main() -> i32 {
         pd.c.b.a.x = pd.c.b.a.x - 4;
         if pa.x != 100 { return 6; }
 
-        dealloc(pd as *mut u8);
-        dealloc(pc as *mut u8);
-        dealloc(pb as *mut u8);
-        dealloc(pa as *mut u8);
+        dealloc(pd as *mut u8, Layout::new::<D>());
+        dealloc(pc as *mut u8, Layout::new::<C>());
+        dealloc(pb as *mut u8, Layout::new::<B>());
+        dealloc(pa as *mut u8, Layout::new::<A>());
     }
     return 42;
 }

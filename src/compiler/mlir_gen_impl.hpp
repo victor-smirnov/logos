@@ -540,38 +540,14 @@ private:
     std::unordered_map<std::string, TaggedEnumInfo>    tagged_enums_;
     std::unordered_map<std::string, std::string>       tagged_enum_alias_;
     std::unordered_map<std::string, mlir::Type>        type_aliases_;
-    // G156-1: package-scoped consts. module_consts_ is keyed by the
-    // package-qualified `pkg::name` (matches sema). const_pkg_of_ maps a bare
-    // name → its sole owning package; ambiguous_const_names_ holds names in ≥2
-    // packages. A const VarRef (BARE in the LIR) is resolved current-function-
-    // package first, then a uniquely-named const — identical to sema's
-    // resolve_const_key, so both layers pick the SAME const by construction.
+    // Module consts by the identity sema resolved: `pkg::name`, or `name` for
+    // the root. A const VarRef carries that key (lower_var_ref); nothing here
+    // resolves a bare spelling.
     std::unordered_map<std::string, lir_view::ConstView> module_consts_;
-    std::unordered_map<std::string, std::string> const_pkg_of_;
-    std::unordered_set<std::string> ambiguous_const_names_;
     std::string cur_fn_pkg_;   // owning package of the function being lowered
-    void const_index_add_(std::string_view pkg, std::string_view name) {
-        auto [it, ins] = const_pkg_of_.emplace(std::string(name), std::string(pkg));
-        if (!ins && it->second != pkg) ambiguous_const_names_.insert(std::string(name));
-    }
     const lir_view::ConstView* resolve_const_(std::string_view name) const {
-        // An identity `pkg::C` sema resolved (an import, a qualified path).
-        if (name.find("::") != std::string_view::npos) {
-            auto it = module_consts_.find(std::string(name));
-            return it != module_consts_.end() ? &it->second : nullptr;
-        }
-        std::string q = cur_fn_pkg_.empty() ? std::string(name)
-                                            : cur_fn_pkg_ + "::" + std::string(name);
-        if (auto it = module_consts_.find(q); it != module_consts_.end()) return &it->second;
-        if (!ambiguous_const_names_.count(std::string(name))) {
-            auto pit = const_pkg_of_.find(std::string(name));
-            if (pit != const_pkg_of_.end()) {
-                std::string k = pit->second.empty() ? std::string(name)
-                                                    : pit->second + "::" + std::string(name);
-                if (auto it = module_consts_.find(k); it != module_consts_.end()) return &it->second;
-            }
-        }
-        return nullptr;
+        auto it = module_consts_.find(std::string(name));
+        return it != module_consts_.end() ? &it->second : nullptr;
     }
     // logos_to_mlir cache keyed by TypeRef offset. Same TypeRef
     // value appears in many fn signatures (e.g. `&self` across 50+
@@ -613,19 +589,21 @@ private:
     // Function name → per-param owning-Box<dyn> flag: the param collapsed to a
     // bare TraitObject but the callee owns+frees the heap handle, so the call
     // site must coerce the arg to a HEAP fat handle (heap=true).
-    std::unordered_map<std::string, std::vector<bool>> fn_param_owning_box_dyn_;
 
     // Per-function state.
     std::unordered_map<std::string, mlir::Value>  scope_;
     // A binding's SLOT -> (name, value), registered where a name is bound; an SDrop resolves its binding by slot. PROBES.md 2026-09-14p-shadowslot.
     std::unordered_map<uint32_t, std::pair<std::string, mlir::Value>> shadow_slot_val_;
     llvm::DenseMap<mlir::Value, uint32_t> shadow_slot_of_val_;
+    // The name-keyed shape bits a drop reads (var_tuple_, let_vars_), as they were for the slot's own binding.
+    std::unordered_map<uint32_t, std::pair<bool, bool>> shadow_slot_shape_;
     void shadow_register_slot(uint32_t s, const std::string& n) {
         if (s == 0xFFFFFFFFu) return;
         auto it = scope_.find(n);
         if (it == scope_.end() || !it->second) return;
         shadow_slot_val_[s] = {n, it->second};
         shadow_slot_of_val_[it->second] = s;
+        shadow_slot_shape_[s] = {var_tuple_.count(n) != 0, let_vars_.count(n) != 0};
     }
     void shadow_register_pattern(lir_view::PatRef p);
     mlir::Value shadow_resolve_drop(uint32_t s, const std::string& n, mlir::Value cur);
@@ -861,6 +839,8 @@ private:
     std::vector<std::pair<std::string, std::vector<std::string>>> dyn_vtable_specs_;
     // Trait name → its method names in vtable slot order (the upcast slot index).
     std::unordered_map<std::string, std::vector<std::string>> trait_method_names_;
+    // ADR 0057 D4: per trait, per vtable slot, "v" when the slot takes its receiver handle by value.
+    std::unordered_map<std::string, std::vector<std::string>> trait_slot_recv_;
     // Trait name → ordered transitive supertraits (LTraitDef.upcast_supertraits,
     // single-sourced by sema). Drives the stored super-vtable-pointer slots that
     // each `dyn Trait` vtable carries after its method slots, and the upcast
@@ -920,6 +900,7 @@ private:
     // alloca pointer.  The builder's insertion point is restored before
     // returning so the caller can continue emitting at its original site.
     mlir::Value create_entry_alloca(mlir::Type elem_type, int64_t count = 1) {
+        if (cur_entry_block_ && cur_entry_block_ == static_init_entry_) return static_init_slot_(elem_type, count);
         if (!cur_entry_block_) {
             // Fallback for callers outside a tracked function body (should
             // not happen in practice; preserve old behaviour just in case).
@@ -1095,6 +1076,10 @@ private:
     };
     mlir::Type ret_abi_type(TypeRef t);
     mlir::Type param_abi_type(TypeRef t);
+    // ADR 0056 D5: `()` and a zero-sized struct / tuple / array take no slot (rustc's PassMode::Ignore);
+    // the body binds such a param to a local of its own.
+    bool zero_width_param_(TypeRef t);
+    void bind_zero_width_param_(const std::string& pname, TypeRef ptype, uint32_t slot);
     FnSig fn_sig(const std::vector<TypeRef>& params, TypeRef ret, unsigned leading_ptrs = 0);
     mlir::LLVM::LLVMFunctionType llvm_fn_type(const FnSig& sig);
     // The signature of a value CALLED indirectly, read off its Logos type
@@ -1122,10 +1107,7 @@ private:
                          llvm::SmallVectorImpl<mlir::Value>& out);
     // A `()`-typed call argument: its parameter is zero-width (param_abi_type
     // is null for it), so the direct-call paths evaluate it and push nothing.
-    bool is_unit_arg_(lir_view::ExprRef a) {
-        TypeRef t = a ? a.type(pool_impl()) : TypeRef();
-        return t && t.kind() == LogosType::Kind::Void;
-    }
+    bool is_unit_arg_(lir_view::ExprRef a) { return a && zero_width_param_(a.type(pool_impl())); }
 
     // ONE resolution of an enum DECLARATION from a TypeRef — bare name first,
     // then the mono instance name, exactly the two steps `resolve_tagged_enum`
@@ -1551,11 +1533,6 @@ private:
     // `verify_layout_engines`, when every registry is complete — which is the
     // same moment, and the same call, the A-vs-C arm has always used.
     bool layout_ledger_open_ = false;
-    // Does this struct carry an `[T]` / `dyn` tail at any depth? Such a type has
-    // no static size, so `layout_of` (the sized PREFIX) and the LLVM stand-in
-    // aggregate answer different questions and are not comparable.
-    bool struct_is_unsized(lir_view::StructView sv,
-                           std::unordered_set<std::string>& seen);
     // THE ENGINE-AGREEMENT GATE. Compares, for every registered struct type,
     // the TypeRef engine (layout_of), the MLIR-type engine (mlir_abi_size) and
     // `llvm::DataLayout` on the mirrored llvm::Type — the layout the object is
@@ -1589,8 +1566,11 @@ private:
     // `#[non_null]` 8-byte wrapper? what does its pointee align to?); the
     // eligibility DECISION is the shared law's.
     logos::compiler::layout::ArmDesc niche_arm_desc(TypeRef t);
-    // ADR 0052 D8: a custom-DST pointer whose tail (at any depth) is `dyn`: its meta is a vtable.
-    bool dst_tail_is_dyn_(TypeRef t, int depth = 0);
+    // ADR 0055 D2: the metadata of a pointer to `t`, by the layout law over `struct_tail_`, the last field
+    // of the struct instance `t` names (a custom-DST pointer names its pointee's; fields substituted; null: none).
+    logos::compiler::layout::Meta pointee_meta_(TypeRef t);
+    TypeRef struct_tail_(TypeRef t);
+    lir_view::StructView struct_instance_(TypeRef t);   // invalid: none
 
     // ── RefRepr — reference-representation registry (Phase 0 scaffold) ────────
     // Consolidates the ~50 per-kind switches that hardcode how a reference-like
@@ -1604,7 +1584,7 @@ private:
         FatSlice,       // &[T] (Slice) — {data,len} 16B
         FatDyn,         // &dyn / TraitObject — {data,vtable} 16B
         FatCustomDst,   // &CustomDst (DstRef) — {data,meta} 16B
-        FatZoneMut,     // &mut T for a #[zone_mut] type — {data, zone=*mut Allocator}
+        FatZoneMut,     // &mut T for a #[zone_mut] type — {data, zone=*mut WritZone}
                         // 16B, returned by value (like FatSlice). The zone (allocator)
                         // rides the &mut so grow methods reach it from &mut self.
         RelOffset,      // self-relative pointer — storage = i64 byte offset from
@@ -1840,6 +1820,24 @@ private:
     void emit_static_globals(mlir::ModuleOp mod, const LProgram& prog);
     bool has_static_init_ = false;  // set by emit_static_globals if any non-
                                     // extern static needs runtime init
+    // A static's initializer runs once, in __logos_static_init, and what it
+    // borrows lives as long as the static (rustc extends a static initializer's
+    // temporaries to 'static): there a slot is a module global, not the frame.
+    mlir::Block* static_init_entry_ = nullptr;
+    int          static_init_slots_ = 0;
+    mlir::Value static_init_slot_(mlir::Type elem_type, int64_t count) {
+        auto mod = static_init_entry_->getParentOp()->getParentOfType<mlir::ModuleOp>();
+        mlir::Type ty = count == 1 ? elem_type : mlir::LLVM::LLVMArrayType::get(elem_type, count);
+        std::string sym = "__logos_static_init$slot" + std::to_string(static_init_slots_++);
+        mlir::OpBuilder::InsertionGuard guard(builder_);
+        builder_.setInsertionPointToEnd(mod.getBody());
+        auto g = builder_.create<mlir::LLVM::GlobalOp>(loc_, ty, /*isConstant=*/false, mlir::LLVM::Linkage::Private,
+                                                       sym, mlir::Attribute{}, /*alignment=*/0);
+        builder_.setInsertionPointToStart(builder_.createBlock(&g.getInitializerRegion()));
+        builder_.create<mlir::LLVM::ReturnOp>(loc_, mlir::ValueRange{builder_.create<mlir::LLVM::ZeroOp>(loc_, ty)});
+        builder_.setInsertionPointToStart(static_init_entry_);
+        return builder_.create<mlir::LLVM::AddressOfOp>(loc_, ptr_type(), sym);
+    }
     // #438: `trait_pkg` is the package of the dispatched trait, taken from the
     // trait-object TYPE (which carries it since step 7). Empty ⇒ the lookup
     // falls back to the bare `<trait>::<type>` key, as an archive without the
@@ -1889,12 +1887,14 @@ private:
     // by-value fat pair (spill). Returns null on failure.
     mlir::Value dyn_storage_ptr(lir_view::ExprRef recv_ref);
 
-    // ── malloc / free helpers ─────────────────────────────────────
-    void ensure_malloc_free(mlir::ModuleOp mod);
-    mlir::Value call_malloc(mlir::Value size);
-    void call_free(mlir::Value ptr);
-    // A Box's block: none for a zero-sized value (`t`'s layout, `vtable`'s size slot, or `len` elements `t`).
-    void free_box_block_(mlir::Value ptr, TypeRef t, mlir::Value vtable = {}, mlir::Value len = {});
+    // ── heap (ADR 0056 D3): the `__logos_*` shims, declared as rustc declares `__rust_alloc` ──
+    void mark_heap_shim_(mlir::func::FuncOp f);
+    void call_dealloc_(mlir::Value ptr, mlir::Value size, mlir::Value align);
+    // {size, align} of the pointee `t` under its metadata `meta` (i64; a null `t` is `dyn`): rustc's
+    // `size_and_align_of_dst`.
+    std::optional<std::pair<mlir::Value, mlir::Value>> size_align_of_val_(TypeRef t, mlir::Value meta, int depth = 0);
+    // A Box's block of pointee `t` (`meta`: its length or vtable, if unsized); none when it is zero-sized.
+    void free_box_block_(mlir::Value ptr, TypeRef t, mlir::Value meta = {});
     mlir::Value sizeof_struct(mlir::LLVM::LLVMStructType struct_type);
 
     // Cheap allocation-free replacement for `type_str(t) == "AnyVal"`.
@@ -1928,28 +1928,6 @@ private:
             return false;
         return t.struct_name() == "StringView" &&
                t.pkg_name() == "logos.lang.writ.wstatic";
-    }
-    // FQN-checked stdlib `logos.mem.boxed.Box<T>` (not a user struct named Box).
-    // See the sema-side twin for rationale. pkg tolerated empty for internal
-    // paths (mlir-gen sometimes strips struct pkg); a user Box keeps its own.
-    static bool is_stdlib_box(TypeRef t) noexcept { return type_is_lang_item(t, "owned_box"); }
-    // NOTE: `Box<dyn Trait>` does NOT appear as a Box<TraitObject> struct in
-    // mlir-gen — sema collapses it to an OWNING bare `TraitObject` (16-byte
-    // {data,vtable} fat pair, IDENTICAL repr to `&dyn`; differs only by ownership
-    // → drop calls vtable[0] then deallocs `data`). So all dyn representation /
-    // dispatch / stride code keys uniformly on Kind::TraitObject; no Box special-
-    // casing is needed here.
-    // FQN-checked stdlib smart-pointer struct (name + package; pkg tolerated
-    // empty for internal paths where it was stripped).
-    // Smart-pointer kind of a CONCRETE Rc<T>/Arc<T>/Box<T> struct value (the
-    // SOURCE of a `as Rc<dyn>` unsize cast), or Borrow if not a smart pointer.
-    static TypeRef::OwningKind stdlib_smart_ptr_kind(TypeRef t) noexcept {
-        // The lang items (ADR 0030 L0). `Rc` was probed under `logos.mem.rc`,
-        // a package it is not declared in: only a package-less TypeRef passed.
-        if (type_is_lang_item(t, "owned_box")) return TypeRef::OwningKind::Box;
-        if (type_is_lang_item(t, "rc"))        return TypeRef::OwningKind::Rc;
-        if (type_is_lang_item(t, "arc"))       return TypeRef::OwningKind::Arc;
-        return TypeRef::OwningKind::Borrow;
     }
 
     // ── Function type from LFunction ─────────────────────────────
@@ -2011,32 +1989,9 @@ private:
     // so only the moved leaf is suppressed and its siblings still drop.
     void gen_drop_value(mlir::Value value_ptr, TypeRef ty, bool run_user_drop = true,
                         const std::set<std::string>* skip_paths = nullptr);
-    // Box DerefMove (ADR 0028): a stdlib `Box<T>` at `box_slot` whose content
-    // was moved out whole (`*` in `paths`) or in part (`*.s`) does not run
-    // Box::drop — what is left of the pointee drops in place and the heap block
-    // is freed. False (nothing emitted) when `paths` names no `*` step.
-    bool gen_drop_box_after_deref_move(mlir::Value box_slot, TypeRef ty,
-                                       const std::set<std::string>& paths);
-    // Drop an OWNING `Box<dyn Trait>` whose binding storage `handle` IS the
-    // 8-byte heap handle to a 16-byte {data,vtable} fat pair. Sequence (null-
-    // guarded): load data(field0)+vtable(field1); call vtable[0](data)
-    // (drop_in_place runs the concrete's destructor + its owned fields);
-    // free(data) (the boxed concrete); free(handle) (the fat slot).
-    void gen_drop_owning_dyn_handle(mlir::Value handle, TypeRef::OwningKind kind);
-    // Drop an owning `Box<[T]>` fat slice: drop each element (runtime loop, if T
-    // is droppable) then free the heap buffer. `slice_ptr` points at {data,len}.
-    void gen_drop_owning_slice(mlir::Value slice_ptr, TypeRef ty);
-    // Drop an owning `Box<Foo>` custom-DST: drop droppable prefix fields + tail
-    // elements (runtime loop over the fat-pointer length) then free the block.
-    // `dst_ptr` points at the {data,len} fat pair (DstRef value = slice repr).
-    void gen_drop_owning_dst(mlir::Value dst_ptr, TypeRef ty, bool at_pair = false, bool free_block = true);
-    // Drop the concrete payload behind a `&dyn` fat pair IN PLACE — run
-    // vtable[0](data) (the concrete Drop) only, with NO free and NO refcount
-    // change. This is the move-out-drop of an unsized `dyn` tail (`let _v: T =
-    // self.inner.val` with T = dyn): same "run Drop, don't free the block"
-    // semantics as the sized case (the block is freed separately by the caller).
-    // `fat_ptr` points at the 16-byte {data,vtable} pair.
-    void gen_drop_dyn_in_place(mlir::Value fat_ptr);
+    // ADR 0055 D6: drop the place of type `t` at `data` (`meta`: an unsized `t`'s metadata) by its metadata.
+    void gen_drop_in_place_(mlir::Value data, TypeRef t, mlir::Value meta, const std::set<std::string>* skips = nullptr);
+    bool value_needs_drop_in_place_(TypeRef t);   // whether that drop does anything
     // Codegen-side "does a value of this type own anything droppable" — mirrors
     // sema's has_droppable_fields; gates gen_drop_value recursion to avoid empty
     // GEP/loop emission for non-droppable members.
@@ -2046,7 +2001,7 @@ private:
     // so a negative index traps too. The len sources: a static array type
     // (behind & too), a slice's {ptr, len} pair, an array alloca's LLVM type.
     void index_bounds_check(mlir::Value idx, TypeRef idx_t, mlir::Value len);
-    mlir::Value array_len_of_type(TypeRef t);
+    mlir::Value array_len_of_type(TypeRef t, mlir::Value storage = nullptr);
     mlir::Value slice_len_of_pair(mlir::Value pair_ptr);
     mlir::Value array_len_of_alloca(mlir::Value base);
     // #123 — `#[no_auto_drop]` on the struct behind `ty` (see mlir_gen_stmt.cpp).
@@ -2186,6 +2141,14 @@ private:
     llvm::APInt promoted_int_(lir_view::ExprRef e, unsigned width);
     std::string str_global_(const std::string& text);
     mlir::Value build_promoted_value_(lir_view::ExprRef e, TypeRef t, mlir::Type lty);
+    // An enum value in static storage: its variant's payload built as a constant,
+    // laid into a byte image (+ the pointers it holds, by offset), and the enum's
+    // blob-typed storage read back out of the image.
+    struct PromotedImage { std::vector<uint8_t> bytes; std::map<uint64_t, mlir::Value> ptrs; };
+    mlir::Value build_promoted_enum_(lir_view::ExprRef e, TypeRef t, mlir::Type lty);
+    bool promoted_image_(mlir::Value v, uint64_t off, PromotedImage& img);
+    mlir::Value promoted_from_image_(const PromotedImage& img, uint64_t off, mlir::Type ty);
+    mlir::Value promoted_packed_(const PromotedImage& img);
     mlir::Value gen_expr_kind(lir_view::EDerefView v, TypeRef type);
     // True when `*operand` over a `*const/*mut dyn` is a genuine pointer-INTO-
     // storage (a container accessor return, e.g. `HashMap::get → *const Box<dyn>`)
@@ -2199,6 +2162,8 @@ private:
     mlir::Value gen_expr_kind(lir_view::EStructLitView v, TypeRef);
     mlir::Value gen_expr_kind(lir_view::EArrLitView v, TypeRef type);
     mlir::Value gen_expr_kind(lir_view::ECastView v, TypeRef type);
+    // A lowered value of `op_ty` cast to `type` (the cast's lowering after its operand).
+    mlir::Value gen_cast_value_(mlir::Value val, TypeRef op_ty, TypeRef type);
     mlir::Value gen_expr_kind(lir_view::EIfExprView v, TypeRef type);
     mlir::Value gen_expr_kind(lir_view::EMatchExprView v, TypeRef type);
     mlir::Value gen_expr_kind(lir_view::ETupleLitView v, TypeRef type);
@@ -2301,7 +2266,7 @@ private:
     // A GEP base for an aggregate scrutinee: the PLACE's address when the
     // scrutinee is one, a spilled copy only for a genuine rvalue.
     bool        is_place_chain(lir_view::ExprRef e);
-    mlir::Value box_heap_ptr(mlir::Value box);
+    mlir::Value box_heap_ptr(mlir::Value box, TypeRef box_t = {});
     mlir::Value aggregate_scrut_base(lir_view::ExprRef e, mlir::Value v);
     // MLIR slot type for one element/field of a place (struct/tuple inline
     // aggregate type, else logos_to_mlir) — the GEP stride into an aggregate.

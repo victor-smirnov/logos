@@ -1,0 +1,9 @@
+// Closed squeue row from_int_literal_first_impl_admitted (tier 2): `u64::from(3)` took the first `From<_>`
+// impl the literal fits (`From<u8>`). rustc: `u64: From<?int>` has several candidates, so the `{integer}`
+// stays open, falls back to i32, and `u64: From<i32>` does not hold. rustc 1.98.1 --edition 2021:
+// error[E0277] the trait bound `u64: From<i32>` is not satisfied.
+package from_int_literal_first_impl_admitted;
+fn main() -> i32 {
+    let y = u64::from(3);
+    return y as i32;
+}

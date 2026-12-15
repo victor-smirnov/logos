@@ -1,0 +1,8 @@
+// ADR 0059 R3a: a container's entry types resolve at the declaration, under the container's own type parameters.
+// `T` is declared; `U` is not, so the column is refused as written code naming `U` in `V<T>` is. Logos design
+// (ADR 0059 D3).
+package canon_entry_generic_undeclared_fail;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+container V<T> { kind vector; entry { v: U } }
+fn main() -> i32 { return 0i32; }

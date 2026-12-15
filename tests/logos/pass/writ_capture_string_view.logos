@@ -16,7 +16,7 @@
 // document to be built and its root to be non-null, which the pre-fix compiler
 // could not produce at all. The `*const u8` capture spelling — the arm that
 // always worked — is pinned beside this one as writ_capture_cstr_ctl.
-package svcap;
+package svcap; use logos.lang.ops;
 use logos.lang.writ.tmpl;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;

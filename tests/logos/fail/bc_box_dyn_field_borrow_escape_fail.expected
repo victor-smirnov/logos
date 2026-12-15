@@ -1,1 +1,1 @@
-coercion to `dyn Tr` requires `W<'_>: 'static`
+'x' does not live long enough

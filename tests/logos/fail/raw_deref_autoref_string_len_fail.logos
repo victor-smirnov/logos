@@ -1,0 +1,8 @@
+// dangerous_implicit_autorefs at String's `len` (`#[rustc_no_implicit_autorefs]`): `(*p).len()` with
+// `p: *const String`. rustc 1.98.1 --edition 2021: error.
+package raw_deref_autoref_string_len_fail;
+fn f(p: *const String) -> usize { unsafe { (*p).len() } }
+fn main() -> i32 {
+    let s = String::from("ab");
+    return f(&s) as i32;
+}

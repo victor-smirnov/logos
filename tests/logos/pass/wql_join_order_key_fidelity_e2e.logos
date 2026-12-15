@@ -43,7 +43,7 @@
 // answers in u32 order, with a row whose i64 value is negative and whose u32 value
 // is the largest present.
 //
-// The six claims, in order:
+// The seven claims, in order:
 //   1. f64 key over a join: the reorder is REFUSED (`considered() == 0`), the
 //      answer is the same for two data shapes that used to pick different nests,
 //      and it equals the query-order stable sort.
@@ -57,21 +57,23 @@
 //   5. u32 key through a UDF: the licence STANDS (four nests, all agreeing) and the
 //      sequence is the UNSIGNED one — `w32(-1)` is the largest key and sorts LAST,
 //      where an i64 reading of the same key would sort it first.
-//   6. a key whose DECLARED type is out of the lattice: DEFAULT-DENY is live from
-//      this caller and not only in the table. The key is declared `Wrap<i64>` over
-//      `type Wrap<T> = T;` — `reflect::resolve_alias_name` stops at an alias whose
-//      target names the alias's OWN type parameter, so what reaches the lattice is
-//      the spelling `Wrap`, which it does not admit. It refuses rather than
-//      guessing, and says which.
+//   6. a key DECLARED through a generic alias is the type the alias stands for.
+//      The key is declared `Wrap<i64>` over `type Wrap<T> = T;`, which IS `i64`:
+//      the reflection asks the struct's type handle (ADR 0059 R1a,
+//      `TypeH::field_type`) for the field's type as the compiler resolved it, so the
+//      lattice sees `i64`, the licence stands (both nests carried, every one forced
+//      in turn, all agreeing), and the answer is the i64 order.
 //
-//      ⚠ THIS CLAIM USED TO STAND ON A DEFECT. `E.n` was an i64 and `F.n` a struct
-//      `P`, and the comment here said so outright: "the per-query field dict is
-//      keyed on the NAME, so the key's recorded type is `P`". That dict is keyed on
-//      (row var, column) now, `d.n` resolves to E's own i64, and the query is
-//      correctly LICENSED — so the construction stopped exercising default-deny the
-//      moment the collision was fixed. The claim is unchanged; only the way the
-//      out-of-lattice key is obtained is, and it is now a property of the key's own
-//      declaration rather than of another source's field list.
+//      ⚠ THIS CLAIM ONCE ASSERTED A REFUSAL, and that refusal was wrong. Before R1a
+//      the reflection dropped the alias's arguments and kept the bare spelling
+//      `Wrap`, which the lattice does not admit, so the planner refused a key whose
+//      order it did know; the metaprog has_impl query answered a silent false about
+//      the same spelling. Default-deny itself is untouched — it still refuses a key
+//      the planner cannot identify; this key is identifiable. Claim 7 now carries it.
+//   7. a key whose type is outside the EL scalar lattice — `char` — is refused by
+//      default-deny with its OWN ground (`This key (`char`) fails it`, not the f64
+//      one): `considered() == 0`, the query's own nest, and the answer is still the
+//      key's order (code points 'a' < 'm' < 'z').
 package test;
 
 use logos.std.wql.wql;
@@ -84,16 +86,15 @@ struct A { pub k: i64, pub v: i64, pub f: f64, pub s: &'static str, pub g: i64 }
 struct B { pub k: i64, pub m: i64 }
 struct C { pub m: i64, pub w: i64 }
 
-// Claim 6's sources. `Wrap<T> = T` is a generic alias, and `resolve_alias_name`
-// STOPS at an alias whose target names the alias's own parameter (`names_own_param`)
-// — there is nothing to resolve `T` to without an instantiation the reflection does
-// not carry. So the key's declared type reaches the lattice as the spelling `Wrap`,
-// which it does not admit, and the planner has no fact about the key's order to
-// license a reorder from. The FIELD is an i64 at run time, which is why the query
-// still compiles and still answers: what is withdrawn is a licence, not a capability.
+// Claim 6's sources. `Wrap<T> = T` is a generic alias: `E.n: Wrap<i64>` is an i64,
+// and the reflection reads it so from the struct's type handle (the field's type
+// after the compiler substituted the alias), not from the spelling.
 type Wrap<T> = T;
 struct E { pub k: i64, pub n: Wrap<i64> }
 struct F { pub k: i64, pub m: i64 }
+
+// Claim 7's source: a `char` key, a type the EL lattice does not admit.
+struct G { pub k: i64, pub c: char }
 
 // The u32 key of claim 5. A value-PRESERVING widening: every u32 fits i64, so the
 // emitted i64 comparison is the u32 order — which is not the i64 order of the same
@@ -133,11 +134,17 @@ pub deem qu(as_: &[A], bs: &[B], cs: &[C]) {
     join cs j on h.m == j.m
     select u.v * 1000 + j.w order by w32(u.g) }
 
-// Claim 6 — the key whose declared type the planner cannot identify.
+// Claim 6 — a key declared through a generic alias (`Wrap<i64>`), which is its i64.
 pub deem qn(es: &[E], fs: &[F]) {
     from es d
     join fs t on d.k == t.k
     select d.n order by d.n }
+
+// Claim 7 — a key outside the lattice (`char`): default-deny, its own row var.
+pub deem qc(gs: &[G], fs: &[F]) {
+    from gs o
+    join fs t2 on o.k == t2.k
+    select o.k order by o.c }
 
 // One source: no join, so no order to decide — the f64 sort itself.
 pub deem q1f(as_: &[A]) {
@@ -432,25 +439,40 @@ fn main() -> i32 {
     }
     if !same(&qu(&as_[..], bsp.as_slice(), &cs[..]).unwrap(), &wu) { return 45i32; }
 
-    // ── 6. THE KEY THE PLANNER CANNOT IDENTIFY: default-deny, and it is LIVE ───
-    // Not a table row nobody reaches: `E.n` is declared `Wrap<i64>`, whose spelling
-    // survives alias resolution unresolved, so the lattice is asked about `Wrap` and
-    // does not admit it. The query still compiles and still answers — the refusal
-    // removes a LICENCE, never a capability — and the plan states which type it
-    // could not identify.
+    // ── 6. A KEY DECLARED THROUGH A GENERIC ALIAS IS ITS TYPE: licensed ─────────
+    // `E.n` is declared `Wrap<i64>`, which is an i64: the key is identified, the
+    // licence stands, and both join nests (es then fs, fs then es) are carried.
+    // Each nest, forced in turn, answers the i64 order of `n` over the three
+    // joined rows (every E row meets exactly one F row on k): 2, 5, 9.
     let es: [E; 3] = [ E { k: 1i64, n: 9i64 }, E { k: 1i64, n: 2i64 },
                        E { k: 2i64, n: 5i64 } ];
     let fs: [F; 2] = [ F { k: 1i64, m: 0i64 }, F { k: 2i64, m: 0i64 } ];
-    let pn: QnPlan = qn_prepare(&es[..], &fs[..]);
-    if pn.considered() != 0i64 { return 50i32; }
-    if !str_contains(pn.explain(), "This key (`Wrap`) fails it") { return 51i32; }
-    if !str_contains(pn.explain(), "outside the EL scalar lattice") { return 52i32; }
-    if !str_contains(pn.explain(), "The default is deny") { return 53i32; }
-    let gn: Vec<i64> = qn_run(&pn, &es[..], &fs[..]).unwrap();
-    if gn.len() != 3 { return 54i32; }
-    if gn.get(0) != 2i64 { return 55i32; }
-    if gn.get(1) != 5i64 { return 56i32; }
-    if gn.get(2) != 9i64 { return 57i32; }
+    let mut pn: QnPlan = qn_prepare(&es[..], &fs[..]);
+    if pn.considered() != 2i64 { return 50i32; }
+    if str_contains(pn.explain(), "fails it") { return 51i32; }
+    let mut cn: i64 = 0i64;
+    while cn < pn.considered() {
+        pn.order_ix = cn;
+        let gn: Vec<i64> = qn_run(&pn, &es[..], &fs[..]).unwrap();
+        if gn.len() != 3 { return 54i32; }
+        if gn.get(0) != 2i64 { return 55i32; }
+        if gn.get(1) != 5i64 { return 56i32; }
+        if gn.get(2) != 9i64 { return 57i32; }
+        cn = cn + 1i64;
+    }
+
+    // ── 7. A KEY OUTSIDE THE LATTICE IS REFUSED BY DEFAULT-DENY ─────────────────
+    // `char` is not admitted by `el_class_lookup`: the reorder is refused with the
+    // default-deny ground, and the one nest answers the rows by code point:
+    // 'a' (k 1), 'm' (k 2), 'z' (k 1).
+    let gs: [G; 3] = [ G { k: 1i64, c: 'z' }, G { k: 1i64, c: 'a' }, G { k: 2i64, c: 'm' } ];
+    let pc: QcPlan = qc_prepare(&gs[..], &fs[..]);
+    if pc.considered() != 0i64 { return 60i32; }
+    if !str_contains(pc.explain(), "This key (`char`) fails it") { return 61i32; }
+    if !str_contains(pc.explain(), "The default is deny") { return 62i32; }
+    let gc: Vec<i64> = qc_run(&pc, &gs[..], &fs[..]).unwrap();
+    if gc.len() != 3 { return 63i32; }
+    if gc.get(0) != 1i64 || gc.get(1) != 2i64 || gc.get(2) != 1i64 { return 64i32; }
 
     return 0i32;
 }

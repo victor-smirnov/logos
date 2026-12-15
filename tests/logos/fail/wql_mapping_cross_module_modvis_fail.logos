@@ -1,4 +1,4 @@
-// `pub(module)` is the middle visibility tier: a mapping so marked is visible
+// `pub(crate)` is the middle visibility tier: a mapping so marked is visible
 // to its module's packages but NOT across the module boundary.
 package test;
 

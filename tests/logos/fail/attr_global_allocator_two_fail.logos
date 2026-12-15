@@ -1,0 +1,14 @@
+package attr_global_allocator_two_fail;
+// Two global allocators in one program (rustc's text).
+use logos.lang.alloc;
+use logos.std.alloc;
+struct C;
+unsafe impl GlobalAlloc for C {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 { unsafe { System.alloc(l) } }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { unsafe { System.dealloc(p, l) } }
+}
+#[global_allocator]
+static A: C = C;
+#[global_allocator]
+static B: C = C;
+fn main() -> i32 { return 0i32; }

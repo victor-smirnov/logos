@@ -98,6 +98,7 @@ add_executable(logosc
     mono.cpp
     mono_subst.cpp
     mono_clone.cpp
+    mono_type_oracle.cpp
     mono_scan.cpp
     obligation.cpp
     mono_const_arg.cpp

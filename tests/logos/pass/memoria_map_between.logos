@@ -1,0 +1,246 @@
+// memoria_map_between — ADR 0048 R21: `lo <= c <= hi` (each end `<`/`<=`)
+// is answered by the source's `between` op, one range over the key order,
+// on a fixed-width map's key, a tuple key's key.0, key.1 under key.0 == a,
+// and the whole tuple key. The plan lines are counted by
+// logos_09_seq_access_path; here the rows. Fm: i64 → u64, entry i < 3000:
+// ((i·7919) % 10007 − 5000, i), plus MIN, MIN+1, MAX−1, MAX (vals 90000,
+// 90001, 91001, 91000). Tk and Sk as in memoria_map_tuple_key_compound.
+// Expected text from an independent model (sandbox/r21/between_model.py: the
+// comparisons by brute force, no codec), written before the code.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.std.wql.source;
+use logos.mem.collections.vec;
+use logos.lang.option;
+use logos.lang.result;
+use logos.lang.panic;
+use logos.mem.string;
+use logos.std.io;
+use logos.std.fmt;
+
+pub container Fm {
+    kind ordered_map;
+    entry { key: i64, val: u64 }
+    measure max(key);
+}
+
+pub container Tk {
+    kind ordered_map;
+    entry { key: (i64, u64), val: u64 }
+    measure max(key);
+}
+
+pub container Sk {
+    kind ordered_map;
+    entry { key: (str, u32), val: () }
+    measure max(key);
+}
+
+const IMIN: i64 = -9223372036854775807i64 - 1i64;
+const IMAX: i64 = 9223372036854775807i64;
+const UMAX: u64 = 18446744073709551615u64;
+const U32MAX: u32 = 4294967295u32;
+const MD: u64 = 1000000007u64;
+
+pub deem fm_lit(m: Fm) { from m x where x.key >= -100 && x.key <= 100 select (x.val, x.val) }
+pub deem fm_rev(m: Fm) { from m x where x.key <= 100 && x.key >= -100 select (x.val, x.val) }
+pub deem fm_cc(m: Fm, lo: i64, hi: i64) { from m x where x.key >= lo && x.key <= hi select (x.val, x.val) }
+pub deem k0_cc(m: Tk, lo: i64, hi: i64) { from m x where x.key.0 >= lo && x.key.0 <= hi select (x.key.1, x.val) }
+pub deem k1_cc(m: Tk, a: i64, lo: u64, hi: u64) { from m x where x.key.0 == a && x.key.1 >= lo && x.key.1 <= hi select (x.key.1, x.val) }
+pub deem kk_cc(m: Tk, lo: (i64, u64), hi: (i64, u64)) { from m x where x.key >= lo && x.key <= hi select (x.key.1, x.val) }
+pub deem s0_cc(m: Sk, lo: String, hi: String) { from m x where x.key.0 >= lo && x.key.0 <= hi select (x.key.1, x.key.1) }
+pub deem s1_cc(m: Sk, a: String, lo: u32, hi: u32) { from m x where x.key.0 == a && x.key.1 >= lo && x.key.1 <= hi select (x.key.1, x.key.1) }
+pub deem fm_co(m: Fm, lo: i64, hi: i64) { from m x where x.key >= lo && x.key < hi select (x.val, x.val) }
+pub deem k0_co(m: Tk, lo: i64, hi: i64) { from m x where x.key.0 >= lo && x.key.0 < hi select (x.key.1, x.val) }
+pub deem k1_co(m: Tk, a: i64, lo: u64, hi: u64) { from m x where x.key.0 == a && x.key.1 >= lo && x.key.1 < hi select (x.key.1, x.val) }
+pub deem kk_co(m: Tk, lo: (i64, u64), hi: (i64, u64)) { from m x where x.key >= lo && x.key < hi select (x.key.1, x.val) }
+pub deem s0_co(m: Sk, lo: String, hi: String) { from m x where x.key.0 >= lo && x.key.0 < hi select (x.key.1, x.key.1) }
+pub deem s1_co(m: Sk, a: String, lo: u32, hi: u32) { from m x where x.key.0 == a && x.key.1 >= lo && x.key.1 < hi select (x.key.1, x.key.1) }
+pub deem fm_oc(m: Fm, lo: i64, hi: i64) { from m x where x.key > lo && x.key <= hi select (x.val, x.val) }
+pub deem k0_oc(m: Tk, lo: i64, hi: i64) { from m x where x.key.0 > lo && x.key.0 <= hi select (x.key.1, x.val) }
+pub deem k1_oc(m: Tk, a: i64, lo: u64, hi: u64) { from m x where x.key.0 == a && x.key.1 > lo && x.key.1 <= hi select (x.key.1, x.val) }
+pub deem kk_oc(m: Tk, lo: (i64, u64), hi: (i64, u64)) { from m x where x.key > lo && x.key <= hi select (x.key.1, x.val) }
+pub deem s0_oc(m: Sk, lo: String, hi: String) { from m x where x.key.0 > lo && x.key.0 <= hi select (x.key.1, x.key.1) }
+pub deem s1_oc(m: Sk, a: String, lo: u32, hi: u32) { from m x where x.key.0 == a && x.key.1 > lo && x.key.1 <= hi select (x.key.1, x.key.1) }
+pub deem fm_oo(m: Fm, lo: i64, hi: i64) { from m x where x.key > lo && x.key < hi select (x.val, x.val) }
+pub deem k0_oo(m: Tk, lo: i64, hi: i64) { from m x where x.key.0 > lo && x.key.0 < hi select (x.key.1, x.val) }
+pub deem k1_oo(m: Tk, a: i64, lo: u64, hi: u64) { from m x where x.key.0 == a && x.key.1 > lo && x.key.1 < hi select (x.key.1, x.val) }
+pub deem kk_oo(m: Tk, lo: (i64, u64), hi: (i64, u64)) { from m x where x.key > lo && x.key < hi select (x.key.1, x.val) }
+pub deem s0_oo(m: Sk, lo: String, hi: String) { from m x where x.key.0 > lo && x.key.0 < hi select (x.key.1, x.key.1) }
+pub deem s1_oo(m: Sk, a: String, lo: u32, hi: u32) { from m x where x.key.0 == a && x.key.1 > lo && x.key.1 < hi select (x.key.1, x.key.1) }
+pub deem fm_eqb(m: Fm, k: i64, lo: i64, hi: i64) { from m x where x.key == k && x.key >= lo && x.key <= hi select (x.val, x.val) }
+pub deem k0_eqb(m: Tk, a: i64, lo: i64, hi: i64) { from m x where x.key.0 == a && x.key.0 >= lo && x.key.0 <= hi select (x.key.1, x.val) }
+
+fn rows<T, E>(r: Result<Vec<T>, E>) -> Vec<T> {
+    return match r { Result::Ok(v) => v, Result::Err(_e) => { panic("deem query failed"); } };
+}
+
+fn lab(a: i64) -> String { return if a == IMIN { String::from("min") } else if a == IMAX { String::from("max") } else { format!("{}", a) }; }
+fn ulab(b: u64) -> String { return if b == UMAX || b == (U32MAX as u64) { String::from("umax") } else { format!("{}", b) }; }
+
+fn fmp(tag: &str, lo: i64, hi: i64, v: Vec<(u64, u64)>) {
+    let mut s: u64 = 0u64;
+    let mut i: usize = 0usize;
+    while i < v.len() { s = s + v.get(i).0; i = i + 1usize; }
+    println!("fm {} {} {}: n {} sum {}", tag, lab(lo), lab(hi), v.len(), s);
+}
+
+fn tkp(tag: String, v: Vec<(u64, u64)>) {
+    let mut s: u64 = 0u64;
+    let mut b: u64 = 0u64;
+    let mut i: usize = 0usize;
+    while i < v.len() { let r: (u64, u64) = v.get(i); b = (b + r.0 % MD) % MD; s = s + r.1; i = i + 1usize; }
+    println!("tk {}: n {} sum {} b {}", tag, v.len(), s, b);
+}
+
+fn skp(tag: String, v: Vec<(u32, u32)>) {
+    let mut s: u64 = 0u64;
+    let mut i: usize = 0usize;
+    while i < v.len() { s = s + (v.get(i).0 as u64); i = i + 1usize; }
+    println!("sk {}: n {} sum {}", tag, v.len(), s);
+}
+
+fn main() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut f = create_ctr::<typeof(Fm)>(&snap, 1u64).unwrap();
+    let mut i: u64 = 0u64;
+    while i < 3000u64 {
+        let _o = f.insert(((i * 7919u64) % 10007u64) as i64 - 5000i64, i).unwrap();
+        i = i + 1u64;
+    }
+    let _o1 = f.insert(IMIN, 90000u64).unwrap();
+    let _o2 = f.insert(IMAX, 91000u64).unwrap();
+    let _o3 = f.insert(IMAX - 1i64, 91001u64).unwrap();
+    let _o4 = f.insert(IMIN + 1i64, 90001u64).unwrap();
+    fmp("lit", -100i64, 100i64, rows(fm_lit(&f)));
+    fmp("rev", -100i64, 100i64, rows(fm_rev(&f)));
+    let fl: [i64; 11] = [IMIN, -100i64, 0i64, 17i64, 100i64, 4000i64, IMIN, IMAX, IMAX - 1i64, -5000i64, 5007i64];
+    let fh: [i64; 11] = [IMAX, 100i64, 0i64, 17i64, -100i64, 5006i64, IMIN, IMAX, IMAX, -4990i64, IMAX];
+    let mut k: usize = 0usize;
+    while k < 11usize {
+        let (l, h) = (fl[k], fh[k]);
+        fmp("cc", l, h, rows(fm_cc(&f, l, h)));
+        fmp("co", l, h, rows(fm_co(&f, l, h)));
+        fmp("oc", l, h, rows(fm_oc(&f, l, h)));
+        fmp("oo", l, h, rows(fm_oo(&f, l, h)));
+        k = k + 1usize;
+    }
+    let mut t = create_ctr::<typeof(Tk)>(&snap, 2u64).unwrap();
+    i = 0u64;
+    while i < 3000u64 {
+        t.insert((((i % 61u64) as i64 - 30i64) * 7i64, (i * 7919u64) % 10007u64), i).unwrap();
+        i = i + 1u64;
+    }
+    let mut b: u64 = 0u64;
+    while b < 5u64 {
+        t.insert((IMIN, b), 90000u64 + b).unwrap();
+        t.insert((IMAX, b), 91000u64 + b).unwrap();
+        b = b + 1u64;
+    }
+    t.insert((14i64, UMAX), 92000u64).unwrap();
+    t.insert((IMAX, UMAX), 93000u64).unwrap();
+    let k0l: [i64; 9] = [IMIN, -21i64, 14i64, 21i64, IMIN, IMAX, 200i64, 203i64, IMIN];
+    let k0h: [i64; 9] = [IMAX, 21i64, 14i64, -21i64, IMIN, IMAX, 210i64, IMAX, -203i64];
+    k = 0usize;
+    while k < 9usize {
+        let (l, h) = (k0l[k], k0h[k]);
+        tkp(format!("k0cc {} {}", lab(l), lab(h)), rows(k0_cc(&t, l, h)));
+        tkp(format!("k0co {} {}", lab(l), lab(h)), rows(k0_co(&t, l, h)));
+        tkp(format!("k0oc {} {}", lab(l), lab(h)), rows(k0_oc(&t, l, h)));
+        tkp(format!("k0oo {} {}", lab(l), lab(h)), rows(k0_oo(&t, l, h)));
+        k = k + 1usize;
+    }
+    let av: [i64; 4] = [14i64, 3i64, IMIN, IMAX];
+    let k1l: [u64; 8] = [0u64, 1000u64, 3233u64, 5000u64, 0u64, 5u64, 9000u64, UMAX];
+    let k1h: [u64; 8] = [UMAX, 5000u64, 3233u64, 1000u64, 4u64, 9u64, UMAX, UMAX];
+    k = 0usize;
+    while k < 4usize {
+        let a: i64 = av[k];
+        let mut q: usize = 0usize;
+        while q < 8usize {
+            let (l, h) = (k1l[q], k1h[q]);
+            tkp(format!("k1cc {} {} {}", lab(a), ulab(l), ulab(h)), rows(k1_cc(&t, a, l, h)));
+            tkp(format!("k1co {} {} {}", lab(a), ulab(l), ulab(h)), rows(k1_co(&t, a, l, h)));
+            tkp(format!("k1oc {} {} {}", lab(a), ulab(l), ulab(h)), rows(k1_oc(&t, a, l, h)));
+            tkp(format!("k1oo {} {} {}", lab(a), ulab(l), ulab(h)), rows(k1_oo(&t, a, l, h)));
+            q = q + 1usize;
+        }
+        k = k + 1usize;
+    }
+    let kl: [(i64, u64); 6] = [(14i64, 1000u64), (IMIN, 0u64), (IMAX, 3u64), (21i64, 0u64), (-7i64, 5000u64), (IMIN, 0u64)];
+    let kh: [(i64, u64); 6] = [(21i64, 500u64), (IMIN, 3u64), (IMAX, UMAX), (14i64, 0u64), (-7i64, 5000u64), (IMAX, UMAX)];
+    k = 0usize;
+    while k < 6usize {
+        let (l, h) = (kl[k], kh[k]);
+        let tg: String = format!("({},{}) ({},{})", lab(l.0), ulab(l.1), lab(h.0), ulab(h.1));
+        tkp(format!("kkcc {}", tg), rows(kk_cc(&t, l, h)));
+        tkp(format!("kkco {}", tg), rows(kk_co(&t, l, h)));
+        tkp(format!("kkoc {}", tg), rows(kk_oc(&t, l, h)));
+        tkp(format!("kkoo {}", tg), rows(kk_oo(&t, l, h)));
+        k = k + 1usize;
+    }
+    let mut s = create_ctr::<typeof(Sk)>(&snap, 3u64).unwrap();
+    let strs: [&str; 5] = ["", "a", "ab", "abc", "b"];
+    k = 0usize;
+    while k < 5usize {
+        let mut j: u32 = 0u32;
+        while j < 4u32 {
+            let _f: bool = s.insert((String::from(strs[k]), j * 10u32 + (strs[k].len() as u32))).unwrap();
+            j = j + 1u32;
+        }
+        k = k + 1usize;
+    }
+    let _g: bool = s.insert((String::from("ab"), U32MAX)).unwrap();
+    let s0l: [&str; 8] = ["", "a", "ab", "ab", "abc", "", "abd", "aa"];
+    let s0h: [&str; 8] = ["b", "ab", "ab", "abc", "a", "", "z", "abb"];
+    k = 0usize;
+    while k < 8usize {
+        let (l, h) = (s0l[k], s0h[k]);
+        skp(format!("s0cc '{}' '{}'", l, h), rows(s0_cc(&s, String::from(l), String::from(h))));
+        skp(format!("s0co '{}' '{}'", l, h), rows(s0_co(&s, String::from(l), String::from(h))));
+        skp(format!("s0oc '{}' '{}'", l, h), rows(s0_oc(&s, String::from(l), String::from(h))));
+        skp(format!("s0oo '{}' '{}'", l, h), rows(s0_oo(&s, String::from(l), String::from(h))));
+        k = k + 1usize;
+    }
+    let sa: [&str; 4] = ["", "ab", "abc", "abd"];
+    let s1l: [u32; 6] = [0u32, 12u32, 13u32, 22u32, 32u32, U32MAX];
+    let s1h: [u32; 6] = [U32MAX, 22u32, 13u32, 12u32, U32MAX, U32MAX];
+    k = 0usize;
+    while k < 4usize {
+        let mut q: usize = 0usize;
+        while q < 6usize {
+            let (a, l, h) = (sa[k], s1l[q], s1h[q]);
+            skp(format!("s1cc '{}' {} {}", a, ulab(l as u64), ulab(h as u64)), rows(s1_cc(&s, String::from(a), l, h)));
+            skp(format!("s1co '{}' {} {}", a, ulab(l as u64), ulab(h as u64)), rows(s1_co(&s, String::from(a), l, h)));
+            skp(format!("s1oc '{}' {} {}", a, ulab(l as u64), ulab(h as u64)), rows(s1_oc(&s, String::from(a), l, h)));
+            skp(format!("s1oo '{}' {} {}", a, ulab(l as u64), ulab(h as u64)), rows(s1_oo(&s, String::from(a), l, h)));
+            q = q + 1usize;
+        }
+        k = k + 1usize;
+    }
+    let ek: [i64; 5] = [2919i64, 2919i64, 17i64, IMAX, IMAX];
+    let el: [i64; 5] = [0i64, 3000i64, IMIN, 0i64, IMIN];
+    let eh: [i64; 5] = [3000i64, 4000i64, IMAX, IMAX, 100i64];
+    k = 0usize;
+    while k < 5usize {
+        let tg: String = format!("eqb {}", lab(ek[k]));
+        fmp(tg.as_str(), el[k], eh[k], rows(fm_eqb(&f, ek[k], el[k], eh[k])));
+        k = k + 1usize;
+    }
+    let ea: [i64; 4] = [14i64, 14i64, IMAX, 15i64];
+    let eal: [i64; 4] = [-21i64, 20i64, IMIN, IMIN];
+    let eah: [i64; 4] = [21i64, 30i64, IMAX, IMAX];
+    k = 0usize;
+    while k < 4usize {
+        tkp(format!("k0eqb {} {} {}", lab(ea[k]), lab(eal[k]), lab(eah[k])), rows(k0_eqb(&t, ea[k], eal[k], eah[k])));
+        k = k + 1usize;
+    }
+    return 0i32;
+}

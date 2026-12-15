@@ -1,0 +1,6 @@
+module galloc-b
+id galloc_b_fixture
+version 0.1
+root tests/logos/galloc/b/
+depends logos-lang
+depends logos-std

@@ -1,0 +1,10 @@
+// ADR 0054 R3: a bare const resolves by scope, the one import that supplies it,
+// not by how many packages of the program declare the name (alpha and beta both
+// declare LIMIT; only alpha is imported here). rustc: `use alpha::*;`.
+package main;
+
+use alpha;
+
+fn main() -> i32 {
+    return LIMIT + 32;   // alpha::LIMIT = 10
+}

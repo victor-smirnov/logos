@@ -317,7 +317,7 @@ Source: `src/compiler/sema_stmt.cpp#L2242-L2247`
 
 ### `borrow.let.box-dyn-owning-drop` — Owning `Box<dyn Trait>` binding drops only when ownership is transferred
 
-An `let x: Box<dyn Trait>` binding (which collapses to a bare owning TraitObject) is marked for drop (drop_in_place + free) only when the RHS genuinely transfers ownership — a `box_new(..) as Box<dyn>` cast or a value-returning constructor call. Reads of a handle copy out of a container (deref / index / method-call) are excluded to avoid double-free.
+An `let x: Box<dyn Trait>` binding (which collapses to a bare owning TraitObject) is marked for drop (drop_in_place + free) only when the RHS genuinely transfers ownership — a `Box::new(..) as Box<dyn>` cast or a value-returning constructor call. Reads of a handle copy out of a container (deref / index / method-call) are excluded to avoid double-free.
 
 Source: `src/compiler/sema_stmt.cpp#L1706-L1712`, `src/compiler/sema_stmt.cpp#L2223-L2240`
 
@@ -1196,7 +1196,7 @@ Source: `src/compiler/sema_expr.cpp#L14233-L14241`, `src/compiler/sema_expr.cpp#
 
 A closure is a value of its capture struct, so returning it, storing it in a struct, `Vec`, `Option` or array, or boxing it carries its captures with it; nothing it holds by value lives in the creating frame, and no closure allocates. A by-reference capture is a borrow the borrow checker holds to the closure value's lifetime (`borrow.closure.capture-by-ref-loan`), so a closure borrowing a local cannot leave the local's frame. `Box<F>` allocates one block for the struct, none when it is zero-sized. The id is historical.
 
-Source: `MLIRGenImpl::gen_closure` (`src/compiler/mlir_gen_dyn.cpp`), `box_new` (`stdlib/mem/core/boxed/boxed.logos`)
+Source: `MLIRGenImpl::gen_closure` (`src/compiler/mlir_gen_dyn.cpp`), `Box::new` (`stdlib/mem/core/boxed/boxed.logos`)
 
 ## Non-movable (pinned) types (`pin`)
 
@@ -1306,7 +1306,7 @@ Source: `src/compiler/borrow_check.cpp#L1634-L1659`
 
 ### `region.escape.value-local-root-walk` — Value-local root of a borrow place
 
-value_local_root(e): strips one optional leading AddrOfTemp, then follows a FieldRead/TupleIndex/IndexRead/Deref chain to its terminal. A Deref of a raw-pointer-typed operand stops the walk and returns empty (the pointee is not tied to the pointer's stack lifetime, e.g. box_leak's `&mut *into_raw(b)`). If the terminal is a VarRef naming a tracked VALUE local that is NOT a function parameter and NOT a tracked ref-binding (absent from prov_), its name is returned; otherwise empty. A reference rooted at such a local is treated as dangling once the local's scope ends.
+value_local_root(e): strips one optional leading AddrOfTemp, then follows a FieldRead/TupleIndex/IndexRead/Deref chain to its terminal. A Deref of a raw-pointer-typed operand stops the walk and returns empty (the pointee is not tied to the pointer's stack lifetime, e.g. `Box::leak`'s `&mut *(ptr as *mut T)`). If the terminal is a VarRef naming a tracked VALUE local that is NOT a function parameter and NOT a tracked ref-binding (absent from prov_), its name is returned; otherwise empty. A reference rooted at such a local is treated as dangling once the local's scope ends.
 
 Source: `src/compiler/borrow_check.cpp#L1661-L1697`
 

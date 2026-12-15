@@ -1,0 +1,7 @@
+// ADR 0054 R4 neighbour (D4): a `pub(crate) use` re-export does not reach another
+// module, though the item it names is pub (rustc E0603, "function import is private").
+package vis_restricted_reexport_other_module_fail;
+
+use restreexp;
+
+fn main() -> i32 { restreexp::mp_crate(1, 2) }

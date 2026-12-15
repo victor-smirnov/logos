@@ -1,5 +1,5 @@
 // `-> impl Get<T>` / `-> impl Fn(T) -> T`: the bound's arguments name the fn's own type parameters (they were read before those were in scope: 'unknown type T').
-package m;
+package m; use logos.lang.ops;
 use logos.std.fmt;
 trait Get<T> { fn get(&self) -> T; }
 struct W<T> { t: T }

@@ -8,6 +8,7 @@ package sema_assign_move_track;
 
 use logos.mem.collections.vec;
 use logos.lang.mem;
+use logos.lang.alloc;
 
 struct Owner {
     pub p: *mut u8,
@@ -16,7 +17,7 @@ struct Owner {
 impl Drop for Owner {
     fn drop(self: &mut Owner) {
         unsafe {
-            if self.p != 0 as *mut u8 { dealloc(self.p); }
+            if self.p != 0 as *mut u8 { dealloc(self.p, Layout::from_size_align_unchecked(8, 8)); }
         }
     }
 }
@@ -28,10 +29,10 @@ pub struct Frame {
 
 unsafe fn make() {
     let mut path: Vec<Frame> = Vec::<Frame>::new();
-    let mut cur: Owner = Owner { p: alloc(8) };
+    let mut cur: Owner = Owner { p: alloc(Layout::from_size_align_unchecked(8, 8)) };
     let mut i: i64 = 0;
     while i < 3 {
-        let next: Owner = Owner { p: alloc(8) };
+        let next: Owner = Owner { p: alloc(Layout::from_size_align_unchecked(8, 8)) };
         path.push(Frame { o: cur, i: i });
         cur = next;
         i = i + 1;

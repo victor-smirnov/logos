@@ -1,1 +1,1 @@
-error [fn f]: coercion to `dyn X` requires `B<'_>: 'static` — lifetime `'_` may not live long enough (object lifetime bound)
+'*v' does not live long enough

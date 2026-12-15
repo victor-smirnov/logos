@@ -1,0 +1,8 @@
+exit: 0
+stdout:
+string 4 5
+clone D4
+drop D4
+d 114
+drop D14
+end

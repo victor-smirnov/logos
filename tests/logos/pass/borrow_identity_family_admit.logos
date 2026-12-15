@@ -1,0 +1,39 @@
+// rustc's Borrow / BorrowMut impls (squeue borrow_identity_ref_impls_refused, closed): the identity
+// `T: Borrow<T> + BorrowMut<T>`, `&T: Borrow<T>`, `&mut T: Borrow<T> + BorrowMut<T>`, `Box<T>: Borrow<T> +
+// BorrowMut<T>`; with `Borrow` imported an inherent method still wins at its own autoderef step (`RefCell::borrow`
+// at `&RefCell`). A generic trait implemented for `T` and for `&T` does not overlap (the coherence occurs check:
+// `T = &T` has no solution). Base: every `bi`/`bm`/`bs`/`bv` call below but `bi(4i64)` was refused, and
+// `impl<T> Tw<T> for &T` beside `impl<T> Tw<T> for T` was E0119.
+// Rust twin (same lines) checked with rustc 1.98.1 --edition 2021.
+package borrow_identity_family_admit;
+use logos.std.fmt;
+use logos.lang.convert;
+use logos.lang.cell;
+
+struct S { a: i32 }
+fn bi<T: Borrow<i64>>(t: T) -> i64 { *t.borrow() }
+fn bm<T: BorrowMut<i64>>(mut t: T) -> i64 { *t.borrow_mut() += 10; *t.borrow() }
+fn bs<T: Borrow<S>>(t: T) -> i32 { t.borrow().a }
+fn bst<T: Borrow<String>>(t: T) -> usize { t.borrow().len() }
+fn bv<T: Borrow<Vec<i64>>>(t: T) -> usize { t.borrow().len() }
+
+trait Tw<T> { fn tw(&self) -> i32; }
+impl<T> Tw<T> for T { fn tw(&self) -> i32 { 1 } }
+impl<T> Tw<T> for &T { fn tw(&self) -> i32 { 2 } }
+fn tw_own<T: Tw<T>>(t: T) -> i32 { t.tw() }
+fn tw_ref<'a, T: 'a>(t: &'a T) -> i32 where &'a T: Tw<T> { <&'a T as Tw<T>>::tw(&t) }
+
+fn main() -> i32 {
+    let mut x: i64 = 4;
+    let s = S { a: 3 };
+    let st = String::from("ab");
+    let v: Vec<i64> = vec![1, 2, 3];
+    println!("{} {} {} {}", bi(4i64), bi(&x), bi(&mut x), bi(Box::new(5i64)));
+    println!("{} {} {}", bm(&mut x), bm(Box::new(1i64)), x);
+    println!("{} {} {} {}", bs(S { a: 7 }), bs(&s), bst(&st), bv(&v));
+    let c = RefCell::new(9i32);
+    let r: &RefCell<i32> = &c;
+    println!("{} {}", *c.borrow(), *r.borrow());
+    println!("{} {}", tw_own(5i32), tw_ref(&5i32));
+    return 0;
+}

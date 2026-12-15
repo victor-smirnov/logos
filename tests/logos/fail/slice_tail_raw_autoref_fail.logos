@@ -1,0 +1,5 @@
+// `(*p).t.len()` with `p: *const S<[i64]>` autorefs the dereference of a raw pointer. rustc 1.98.1: dangerous_implicit_autorefs (deny).
+package slice_tail_raw_autoref_fail;
+use logos.mem.boxed;
+struct S<T: ?Sized> { a: i64, t: T }
+fn main() -> i32 { let q: S<[i64; 2]> = S { a: 10, t: [1, 2] }; let p: *const S<[i64]> = &q; return unsafe { (*p).t.len() } as i32; }

@@ -1,0 +1,43 @@
+exit: 0
+stdout:
+IntoIter(["b", "c"])
+IntoIter(
+    [
+        1,
+        2,
+    ],
+)
+IntoIter([1, 2])
+Iter([3]) Iter([2, 3])
+IterMut([2, 3])
+Iter([2, 3]) 2
+{"k": "v"} 1
+{"a": [1], "b": [2]}
+[(3, 4)]
+[0, 1, 2] IntoIter([1, 2])
+IntoIter(["y"]) IntoIter(["y"])
+2..=2 (exhausted)
+4..
+Chars(['é', 'l', 'l', 'o']) éllo
+CharIndices { front_offset: 3, iter: Chars(['l', 'l', 'o']) }
+{"a"}
+IntoIter { iter: [(3, SetValZST)] }
+Chunks { v: [3], chunk_size: 2 }
+[5] 1
+send
+send
+sync
+send
+sync
+send
+sync
+send
+send
+send
+sync
+send
+sync
+send
+sync
+send
+sync

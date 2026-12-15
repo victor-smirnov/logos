@@ -1,4 +1,4 @@
-package generic_pow;
+package generic_pow; use logos.lang.ops;
 
 // `T: Copy` is required: `base` is used TWICE (`base * pow(base, …)`), and
 // rustc answers E0382 "use of moved value: `base`" without the bound.

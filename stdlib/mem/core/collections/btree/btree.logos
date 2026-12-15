@@ -13,12 +13,16 @@
 package logos.mem.collections.btree;
 
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.lang.cmp;
 use logos.lang.iter;
 use logos.lang.ops;
 use logos.lang.option;
 use logos.lang.marker;
 use logos.lang.default;
+use logos.lang.clone;
+use logos.lang.result;
+use logos.mem.fmt;
 use logos.lang.stream;           // OrderedBy — the walk's order fact
 use logos.std.wql.source;        // trait OrderedMapSource — the query plane's source vocabulary (#342)
 
@@ -38,8 +42,8 @@ pub struct BTreeMap<K, V> {
 /// Creates a new, empty `BTreeMap` with initial capacity 8.
 pub fn btreemap_new<K: Ord, V>() -> BTreeMap<K, V> {
     let init_cap: usize = 8;
-    let kraw: *mut u8 = alloc(init_cap * sizeof::<K>());
-    let vraw: *mut u8 = alloc(init_cap * sizeof::<V>());
+    let kraw: *mut u8 = unsafe { alloc(Layout::from_size_align_unchecked(init_cap * sizeof::<K>(), align_of::<K>())) };
+    let vraw: *mut u8 = unsafe { alloc(Layout::from_size_align_unchecked(init_cap * sizeof::<V>(), align_of::<V>())) };
     return BTreeMap {
         keys: kraw as *mut K,
         vals: vraw as *mut V,
@@ -120,9 +124,9 @@ impl<K: Ord, V> BTreeMap<K, V> {
         }
         // Grow if needed.
         if self.len == self.cap {
+            let new_kraw: *mut u8 = realloc(self.keys as *mut u8, Layout::from_size_align_unchecked(self.cap * sizeof::<K>(), align_of::<K>()), self.cap * 2 * sizeof::<K>());
+            let new_vraw: *mut u8 = realloc(self.vals as *mut u8, Layout::from_size_align_unchecked(self.cap * sizeof::<V>(), align_of::<V>()), self.cap * 2 * sizeof::<V>());
             self.cap = self.cap * 2;
-            let new_kraw: *mut u8 = realloc_buf(self.keys as *mut u8, self.cap * sizeof::<K>());
-            let new_vraw: *mut u8 = realloc_buf(self.vals as *mut u8, self.cap * sizeof::<V>());
             self.keys = new_kraw as *mut K;
             self.vals = new_vraw as *mut V;
         }
@@ -220,11 +224,11 @@ impl<'a, K: Ord, V> Iterator for BTreeMapIter<'a, K, V> {
 pub unsafe fn btreemap_free<K: Ord, V>(m: *mut BTreeMap<K, V>) {
     if m.keys as usize != 0 { (*m).clear(); }
     if m.keys as usize != 0 {
-        dealloc(m.keys as *mut u8);
+        dealloc(m.keys as *mut u8, Layout::from_size_align_unchecked(m.cap * sizeof::<K>(), align_of::<K>()));
         m.keys = 0 as *mut K;
     }
     if m.vals as usize != 0 {
-        dealloc(m.vals as *mut u8);
+        dealloc(m.vals as *mut u8, Layout::from_size_align_unchecked(m.cap * sizeof::<V>(), align_of::<V>()));
         m.vals = 0 as *mut V;
     }
 }
@@ -245,11 +249,11 @@ impl<K, V> Drop for BTreeMap<K, V> {
                 self.len = 0;
             }
             if self.keys as usize != 0 {
-                dealloc(self.keys as *mut u8);
+                dealloc(self.keys as *mut u8, Layout::from_size_align_unchecked(self.cap * sizeof::<K>(), align_of::<K>()));
                 self.keys = 0 as *mut K;
             }
             if self.vals as usize != 0 {
-                dealloc(self.vals as *mut u8);
+                dealloc(self.vals as *mut u8, Layout::from_size_align_unchecked(self.cap * sizeof::<V>(), align_of::<V>()));
                 self.vals = 0 as *mut V;
             }
         }
@@ -381,6 +385,7 @@ impl<'a, K: Ord, V> Iterator for BTreeMapValuesMut<'a, K, V> {
 pub struct BTreeMapIntoIter<K, V> {
     keys: *const K,
     vals: *const V,
+    cap:  usize,     // the capacity the arrays were allocated with
     len:  usize,
     idx:  usize,
 }
@@ -407,8 +412,8 @@ impl<K, V> Drop for BTreeMapIntoIter<K, V> {
                     let _v: V = self.vals[self.idx];
                     self.idx = self.idx + 1;
                 }
-                dealloc(self.keys as *mut u8);
-                dealloc(self.vals as *mut u8);
+                dealloc(self.keys as *mut u8, Layout::from_size_align_unchecked(self.cap * sizeof::<K>(), align_of::<K>()));
+                dealloc(self.vals as *mut u8, Layout::from_size_align_unchecked(self.cap * sizeof::<V>(), align_of::<V>()));
                 self.keys = 0 as *mut K;
             }
         }
@@ -422,7 +427,7 @@ impl<K: Ord, V> IntoIterator for BTreeMap<K, V> {
     type IntoIter = BTreeMapIntoIter<K, V>;
     fn into_iter(self: BTreeMap<K, V>) -> BTreeMapIntoIter<K, V> {
         let it: BTreeMapIntoIter<K, V> = BTreeMapIntoIter {
-            keys: self.keys, vals: self.vals, len: self.len, idx: 0,
+            keys: self.keys, vals: self.vals, cap: self.cap, len: self.len, idx: 0,
         };
         let mut m: BTreeMap<K, V> = self;
         m.keys = 0 as *mut K;
@@ -555,4 +560,106 @@ impl<K: Ord + Copy, V: Copy> OrderedMapSource<K, V> for BTreeMap<K, V> {
     size entry = btree_len;
     unique entry = key;   // a map holds one value per key (#322, ADR 0026 F8)
     order entry = key;    // the walk is `OrderedBy<K>` (ADR 0026 F6)
+}
+
+// ── Rust's trait surface: Send / Sync, Clone, Debug ─────────────────────────
+// The map and its owning iterator follow K and V; `Iter` is a shared borrow (K, V: Sync); `IterMut` /
+// `ValuesMut` borrow `(K, V)` mutably (Send at K, V: Send).
+unsafe impl<K: Send, V: Send> Send for BTreeMap<K, V> {}
+unsafe impl<K: Sync, V: Sync> Sync for BTreeMap<K, V> {}
+unsafe impl<K: Send, V: Send> Send for BTreeMapIntoIter<K, V> {}
+unsafe impl<K: Sync, V: Sync> Sync for BTreeMapIntoIter<K, V> {}
+unsafe impl<'a, K: Sync, V: Sync> Send for BTreeMapIter<'a, K, V> {}
+unsafe impl<'a, K: Sync, V: Sync> Sync for BTreeMapIter<'a, K, V> {}
+unsafe impl<'a, K: Send, V: Send> Send for BTreeMapIterMut<'a, K, V> {}
+unsafe impl<'a, K: Sync, V: Sync> Sync for BTreeMapIterMut<'a, K, V> {}
+unsafe impl<'a, K: Send, V: Send> Send for BTreeMapValuesMut<'a, K, V> {}
+unsafe impl<'a, K: Sync, V: Sync> Sync for BTreeMapValuesMut<'a, K, V> {}
+
+// Arrays of the same capacity, each entry cloned; no `Ord` bound (Rust's has none).
+impl<K: Clone, V: Clone> Clone for BTreeMap<K, V> {
+    fn clone(&self) -> BTreeMap<K, V> {
+        unsafe {
+            let ks: *mut K = alloc(Layout::from_size_align_unchecked(self.cap * sizeof::<K>(), align_of::<K>())) as *mut K;
+            let vs: *mut V = alloc(Layout::from_size_align_unchecked(self.cap * sizeof::<V>(), align_of::<V>())) as *mut V;
+            let mut i: usize = 0;
+            while i < self.len {
+                logos.lang.ptr::write(&mut ks[i] as *mut K, self.keys[i].clone());
+                logos.lang.ptr::write(&mut vs[i] as *mut V, self.vals[i].clone());
+                i = i + 1;
+            }
+            return BTreeMap { keys: ks as *const K, vals: vs as *const V, len: self.len, cap: self.cap };
+        }
+    }
+}
+
+impl<'a, K, V> Clone for BTreeMapIter<'a, K, V> {
+    fn clone(&self) -> BTreeMapIter<'a, K, V> {
+        return BTreeMapIter { keys: self.keys, vals: self.vals, len: self.len, idx: self.idx, _t: PhantomData {} };
+    }
+}
+
+// The entries `[from, len)` of the parallel arrays, as Rust lists an iterator's rest: `[(1, 2), (3, 4)]`.
+fn debug_entries<K: Debug, V: Debug>(f: &mut Formatter, keys: *const K, vals: *const V, from: usize, len: usize)
+        -> Result<(), Error> {
+    let mut l: DebugList = f.debug_list();
+    let mut i: usize = from;
+    while i < len { unsafe { let _ = l.entry(&(&keys[i], &vals[i])); } i = i + 1; }
+    return l.finish();
+}
+
+// Rust: `{1: 2, 3: 4}`.
+impl<K: Debug, V: Debug> Debug for BTreeMap<K, V> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        let mut m: DebugMap = f.debug_map();
+        let mut i: usize = 0;
+        while i < self.len { unsafe { let _ = m.entry(&self.keys[i], &self.vals[i]); } i = i + 1; }
+        return m.finish();
+    }
+}
+impl<'a, K: Debug, V: Debug> Debug for BTreeMapIter<'a, K, V> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return debug_entries(f, self.keys, self.vals, self.idx, self.len); }
+}
+impl<'a, K: Debug, V: Debug> Debug for BTreeMapIterMut<'a, K, V> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        return debug_entries(f, self.keys, self.vals as *const V, self.idx, self.len);
+    }
+}
+impl<K: Debug, V: Debug> Debug for BTreeMapIntoIter<K, V> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return debug_entries(f, self.keys, self.vals, self.idx, self.len); }
+}
+impl<'a, K, V: Debug> Debug for BTreeMapValuesMut<'a, K, V> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
+        let mut l: DebugList = f.debug_list();
+        let mut i: usize = self.idx;
+        while i < self.len { unsafe { let _ = l.entry(&self.vals[i]); } i = i + 1; }
+        return l.finish();
+    }
+}
+
+// BTreeSet's Debug: the set `{1, 3}`, its Iter's `[1, 3]`, and its IntoIter's `[(1, u), (3, u)]` (Rust's
+// pairs each key with its zero-sized value `SetValZST`).
+impl<K: Debug, V> BTreeMap<K, V> {
+    pub(crate) fn fmt_key_set(&self, f: &mut Formatter) -> Result<(), Error> {
+        let mut l: DebugSet = f.debug_set();
+        let mut i: usize = 0;
+        while i < self.len { unsafe { let _ = l.entry(&self.keys[i]); } i = i + 1; }
+        return l.finish();
+    }
+}
+impl<'a, K: Debug, V> BTreeMapIter<'a, K, V> {
+    pub(crate) fn fmt_keys(&self, f: &mut Formatter) -> Result<(), Error> {
+        let mut l: DebugList = f.debug_list();
+        let mut i: usize = self.idx;
+        while i < self.len { unsafe { let _ = l.entry(&self.keys[i]); } i = i + 1; }
+        return l.finish();
+    }
+}
+impl<K: Debug, V> BTreeMapIntoIter<K, V> {
+    pub(crate) fn fmt_keys_with<U: Debug>(&self, f: &mut Formatter, u: &U) -> Result<(), Error> {
+        let mut l: DebugList = f.debug_list();
+        let mut i: usize = self.idx;
+        while i < self.len { unsafe { let _ = l.entry(&(&self.keys[i], u)); } i = i + 1; }
+        return l.finish();
+    }
 }

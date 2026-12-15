@@ -1,0 +1,1 @@
+the trait bound `i32: GlobalAlloc` is not satisfied

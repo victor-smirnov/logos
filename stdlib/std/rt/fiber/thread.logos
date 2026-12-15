@@ -11,6 +11,7 @@
 package logos.std.rt.fiber;
 
 use logos.lang.mem;
+use logos.lang.alloc;
 // The cooperative scheduler/fiber core moved down to the lcm tier; the thread
 // pool (pthread/eventfd/poll, an OS backend) stays in std and depends downward.
 use logos.lcm.fiber;
@@ -64,8 +65,8 @@ pub struct SpscRing {
 }
 
 fn spsc_ring_new(cap: i64) -> *mut SpscRing {
-    let r: *mut SpscRing = alloc(sizeof::<SpscRing>()) as *mut SpscRing;
-    let buf: *mut u8 = alloc(cap as usize * 16);
+    let r: *mut SpscRing = unsafe { alloc(Layout::new::<SpscRing>()) } as *mut SpscRing;
+    let buf: *mut u8 = unsafe { alloc(Layout::from_size_align_unchecked(cap as usize * 16, 8)) };
     unsafe {
         r.buf  = buf as *mut i64;
         r.head = 0;
@@ -76,9 +77,10 @@ fn spsc_ring_new(cap: i64) -> *mut SpscRing {
 }
 
 fn spsc_ring_free(r: *mut SpscRing) {
-    let buf: *mut u8 = unsafe { r.buf } as *mut u8;
-    dealloc(buf);
-    dealloc(r as *mut u8);
+    unsafe {
+        dealloc(r.buf as *mut u8, Layout::from_size_align_unchecked(r.cap as usize * 16, 8));
+        dealloc(r as *mut u8, Layout::new::<SpscRing>());
+    }
 }
 
 fn spsc_empty(r: *const SpscRing) -> bool {
@@ -125,7 +127,7 @@ fn wait_eventfd(notify_fd: i32) {
     let lo_ptr: *mut i32 = &mut pfd_lo as *mut i32;
     let hi_ptr: *mut i32 = &mut pfd_hi as *mut i32;
     // poll wants a single contiguous 8-byte struct — use alloc for simplicity.
-    let pfd: *mut u8 = alloc(8);
+    let pfd: *mut u8 = unsafe { alloc(Layout::from_size_align_unchecked(8, 4)) };
     unsafe {
         let p0: *mut i32 = pfd as *mut i32;
         let p1: *mut i32 = (pfd as i64 + 4) as *mut i32;
@@ -133,7 +135,7 @@ fn wait_eventfd(notify_fd: i32) {
         *p1 = POLLIN as i32;
     }
     let _: i32 = unsafe { poll(pfd, 1, 0 - 1) };  // timeout=-1: block forever
-    dealloc(pfd);
+    unsafe { dealloc(pfd, Layout::from_size_align_unchecked(8, 4)); }
 
     // Drain the eventfd counter so it doesn't fire again immediately.
     let mut ev: i64 = 0;
@@ -305,8 +307,8 @@ pub fn thread_pool_new(n: i32) -> *mut ThreadPool {
     // (same fn each time); a cross-thread waiter cannot exist without a pool.
     unsafe { logos_xwake_set(cross_thread_enqueue as *const u8 as i64); }
 
-    let pool: *mut ThreadPool = alloc(sizeof::<ThreadPool>()) as *mut ThreadPool;
-    let buf:  *mut u8         = alloc(n as usize * 8);
+    let pool: *mut ThreadPool = unsafe { alloc(Layout::new::<ThreadPool>()) } as *mut ThreadPool;
+    let buf:  *mut u8         = unsafe { alloc(Layout::from_size_align_unchecked(n as usize * 8, 8)) };
     unsafe {
         pool.count    = n;
         pool.shutdown = 0;
@@ -315,7 +317,7 @@ pub fn thread_pool_new(n: i32) -> *mut ThreadPool {
 
     let mut i: i32 = 0;
     while i < n {
-        let t:    *mut Thread   = alloc(sizeof::<Thread>()) as *mut Thread;
+        let t:    *mut Thread   = unsafe { alloc(Layout::new::<Thread>()) } as *mut Thread;
         let ring: *mut SpscRing = spsc_ring_new(SPSC_CAP);
         let rct: *mut Reactor = unsafe { reactor_new(REACTOR_URING_ENTRIES) };
         unsafe {
@@ -435,9 +437,11 @@ pub fn thread_pool_free(pool: *mut ThreadPool) {
         sched_free(s);
         let _: i32 = unsafe { close(nfd) };
         if rct != 0 as *mut Reactor { unsafe { reactor_free(rct); } }
-        dealloc(t as *mut u8);
+        unsafe { dealloc(t as *mut u8, Layout::new::<Thread>()); }
         i = i + 1;
     }
-    dealloc(threads_buf as *mut u8);
-    dealloc(pool as *mut u8);
+    unsafe {
+        dealloc(threads_buf as *mut u8, Layout::from_size_align_unchecked(n as usize * 8, 8));
+        dealloc(pool as *mut u8, Layout::new::<ThreadPool>());
+    }
 }

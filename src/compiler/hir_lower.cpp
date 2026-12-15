@@ -179,8 +179,8 @@ AnyVal Lowering::lower_map(AnyVal v, Ctx ctx) {
     if (opaque(c)) return v;
     if (c == la::FN_MACRO_CALL.code) return expand_macro(v);
     // A range pattern bound that names a const (`LO ..= HI`, rustc) becomes
-    // its integer, so every pattern reader sees the literal form.
-    if (c == la::PAT_RANGE.code && const_int_) {
+    // its literal (integer or float), so every pattern reader sees that form.
+    if (c == la::PAT_RANGE.code && const_bound_) {
         auto named = [&](uint8_t k) {
             std::string_view t = text_of(n, k);
             return !t.empty() && (std::isalpha(static_cast<unsigned char>(t[0])) || t[0] == '_');
@@ -201,15 +201,14 @@ AnyVal Lowering::lower_map(AnyVal v, Ctx ctx) {
                     return;
                 }
                 std::string_view nm = text_of(n, key);
-                auto val = const_int_(nm);
+                auto val = const_bound_(nm);
                 if (!val) {
-                    diags_.push_back({line_of(n), std::format("range pattern bound `{}` is not an integer constant", nm)});
+                    diags_.push_back({line_of(n), std::format("range pattern bound `{}` is not an integer or float constant", nm)});
                     ok = false;
                     return;
                 }
-                const bool neg = *val < 0;
-                const uint64_t mag = neg ? (uint64_t)0 - (uint64_t)*val : (uint64_t)*val;
-                kv.push_back({key, str(std::to_string(mag))});
+                const bool neg = !val->empty() && (*val)[0] == '-';
+                kv.push_back({key, str(neg ? val->substr(1) : *val)});
                 if (neg) kv.push_back({neg_key, AnyVal::from_value(true)});
             };
             bound(la::LHS.code, la::LO_NEG.code);

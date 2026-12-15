@@ -37,6 +37,10 @@ TIER_VALUES = ("tier_commit", "tier_full", "tier_explicit")
 LIB = ["LOGOS_LIB_DIR={libdir}"]
 # logos_09_souffle_oracle_<k>: the gate pins one floor per shard (souffle_oracle_gate.sh)
 SOUFFLE_SHARDS = 16
+# logos_09_bench_compiles_<kind>_<b>: one test per live bench (bench_compiles_gate.sh's PARITY line)
+BENCH_PROGRAMS = ([('parity', b) for b in re.search(r'^PARITY="([^"]*)"', open(os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), 'logos', 'bench_compiles_gate.sh')).read(), re.M).group(1).split()]
+    + [('dpg', '%s_%d' % (s, m)) for s in ('btree', 'memoria') for m in (0, 1, 2)])
 
 
 def T(name, command, labels, timeout=None, env=(), processors=1, skip_rc=None,
@@ -112,6 +116,10 @@ SINGLETONS = {
         T('peg_ast_header_fresh',
           ['{cmake}', '-DPEG={build}/tools/peg_gen_cpp/peg_gen_cpp', '-DGRAMMAR={src}/tools/peg_gen_cpp/grammars/logos.peg', '-DHEADER={src}/include/logos/compiler/ast.hpp', '-DWORK={build}/tools/peg_gen_cpp/ast_fresh_check', '-P', '{src}/tools/peg_gen_cpp/check_ast_header.cmake'],
           'lint;tier_full'),
+        # `...$N` map spread: a malformed spread is a generator error, not an overwrite.
+        T('peg_spread_refusals',
+          ['{bash}', '{src}/tests/peg/spread/run.sh', '{build}/tools/peg_gen_cpp/peg_gen_cpp', '{src}/tests/peg/spread'],
+          'lint;tier_commit'),
         T('peg_schema_mirror_el',
           ['{build}/tools/peg_gen_cpp/peg_gen_cpp', '{src}/stdlib/mem/wql/grammars/el.peg', '--check-schema', '{src}/stdlib/mem/wql/ir.logos'],
           'lint;tier_full'),
@@ -197,7 +205,21 @@ SINGLETONS = {
         T('logos_00_dyn_handle_lint',
           ['{tsrc}/dyn_handle_lint.sh', '{src}'],
           'logos;lint;suite_lint;tier_commit', timeout=60),
+        # ADR 0055 R0: the per-pointer-kind special cases (owning bits, fat kinds,
+        # private Box/DST/str predicates, per-class copies) may only fall.
+        T('logos_00_fat_kind_lint',
+          ['{python3}', '{tsrc}/fat_kind_lint.py', '{src}'],
+          'logos;lint;suite_lint;tier_commit', timeout=60),
+        # ADR 0059 R1a: metaprog's TYPE_KIND_* constants are generated from sema.hpp.
+        T('logos_00_type_kind_constants_lint',
+          ['{python3}', '{src}/scripts/gen_type_kinds.py', '--check'],
+          'logos;lint;suite_lint;tier_commit', timeout=60),
         # ONE SCHEDULER: A REGISTERED TEST MAY NOT FAN OUT ITS OWN
+        # ADR 0059 G: metaprog stdlib re-parsing a spelling built at run time
+        # (parse_type/parse_expr of a host answer, spec line, natspec) may only fall.
+        T('logos_00_mp_spelling_parse_census',
+          ['{python3}', '{tsrc}/mp_spelling_parse_census.py', '{src}'],
+          'logos;lint;suite_lint;tier_commit', timeout=60),
         T('logos_00_one_scheduler_lint',
           ['{tsrc}/one_scheduler_lint.sh', '{src}'],
           'logos;lint;suite_lint;tier_commit', timeout=60),
@@ -259,6 +281,10 @@ SINGLETONS = {
         T('logos_00_abi_reachability',
           ['{tsrc}/abi_closure_gate.sh', '{logosc}', '{libdir}', '{src}/abi/logos.abi-closure-exempt'],
           'logos;lint;suite_lint;tier_commit', timeout=120),
+        # ADR 0054 D2: `.abi-pub` lists Public items only, not `pub(crate)` etc.
+        T('logos_00_abi_pub_visibility',
+          ['{tsrc}/abi_pub_visibility_gate.sh', '{logosc}', '{libdir}'],
+          'logos;lint;suite_lint;tier_commit', timeout=120),
         # Lint: inline `LogosTypeBuilder` Struct/Enum/ZonedStruct sites outside
         T('logos_08_lint_inline_typebuilder',
           ['{src}/tools/check_typebuilder_lint.sh', '{src}'],
@@ -299,9 +325,11 @@ SINGLETONS = {
           'logos;pass;suite_semantic_core;tier_full', timeout=180, env=LIB),
         # SEQUENCE ACCESS-PATH gate (ADR 0048 R9.2): each query over a sequence family
         # is planned onto its declared producer (pos point/range, the sym select walk).
+        # timeout 360: eight fixtures compiled in series; 58-85s alone, 100-180s inside the
+        # full logos_09 run (two 180s timeouts, after R19 added the eighth).
         T('logos_09_seq_access_path',
-          ['{tsrc}/seq_access_path_gate.sh', '{logosc}', '{tsrc}/pass/memoria_deem_sequence.logos', '{tsrc}/pass/memoria_deem_sequence_rank.logos', '{tsrc}/pass/memoria_deem_count_keyless.logos', '{tsrc}/pass/memoria_map_key_count.logos', '{tsrc}/pass/memoria_multimap_key_count.logos', '{tsrc}/pass/memoria_multimap_merge_dup.logos', '{tsrc}/pass/deem_source_count_no_order.logos'],
-          'logos;pass;suite_semantic_core;tier_full', timeout=180, env=LIB),
+          ['{tsrc}/seq_access_path_gate.sh', '{logosc}', '{tsrc}/pass/memoria_deem_sequence.logos', '{tsrc}/pass/memoria_deem_sequence_rank.logos', '{tsrc}/pass/memoria_deem_count_keyless.logos', '{tsrc}/pass/memoria_map_key_count.logos', '{tsrc}/pass/memoria_multimap_key_count.logos', '{tsrc}/pass/memoria_multimap_merge_dup.logos', '{tsrc}/pass/deem_source_count_no_order.logos', '{tsrc}/pass/memoria_map_tuple_key_prefix.logos', '{tsrc}/pass/memoria_map_tuple_key_compound.logos', '{tsrc}/pass/memoria_map_between.logos', '{tsrc}/pass/memoria_map_struct_key.logos', '{tbin}/facts'],
+          'logos;pass;suite_semantic_core;tier_full', timeout=120, env=LIB, fixtures_required=['logos_facts_memoria_deem_sequence', 'logos_facts_memoria_deem_sequence_rank', 'logos_facts_memoria_deem_count_keyless', 'logos_facts_memoria_map_key_count', 'logos_facts_memoria_multimap_key_count', 'logos_facts_memoria_multimap_merge_dup', 'logos_facts_deem_source_count_no_order', 'logos_facts_memoria_map_tuple_key_prefix', 'logos_facts_memoria_map_tuple_key_compound', 'logos_facts_memoria_map_between', 'logos_facts_memoria_map_struct_key']),
         # TREE ACCESS-PATH gate (ADR 0048 R10): each query over a tree family is planned
         # onto its declared producer (child point/range; parent run and counts from R10.2).
         T('logos_09_tree_access_path',
@@ -317,9 +345,9 @@ SINGLETONS = {
         T('logos_09_seq_count_descent',
           ['{tsrc}/seq_count_descent_gate.sh', '{logosc}', '{tsrc}/pass/memoria_seq_count_descent.logos', '{libdir}', '{tsrc}/callgrind_calls.py'],
           'logos;pass;suite_semantic_core;tier_full', timeout=600, env=LIB),
-        # AGG (keyed, keyless) + PAIR-OP + ESTIMATE declarations (ADR 0048 R9.3/R9.3b/R11.3) reach the natspec; agg's reader state pinned.
+        # AGG (keyed, keyless) + PAIR-OP + ESTIMATE + COMPONENT-OP declarations (ADR 0048 R9.3/R9.3b/R11.3/R19) reach the natspec; agg's reader state pinned.
         T('logos_09_source_agg_natspec',
-          ['{tsrc}/source_agg_gate.sh', '{logosc}', '{tsrc}/source_agg/agg_count.logos', '{tsrc}/source_agg/agg_count_sized.logos', '{tsrc}/pass/source_op_pair_eq.logos', '{tsrc}/source_agg/agg_keyless.logos', '{tsrc}/pass/source_estimate_box.logos'],
+          ['{tsrc}/source_agg_gate.sh', '{logosc}', '{tsrc}/source_agg/agg_count.logos', '{tsrc}/source_agg/agg_count_sized.logos', '{tsrc}/pass/source_op_pair_eq.logos', '{tsrc}/source_agg/agg_keyless.logos', '{tsrc}/pass/source_estimate_box.logos', '{tsrc}/pass/source_op_tuple_component.logos', '{tsrc}/pass/source_op_pair_component.logos', '{tsrc}/pass/source_op_between.logos'],
           'logos;pass;suite_semantic_core;tier_full', timeout=180, env=LIB),
         # CONTAINER ACCESS-PATH gate (ADR 0024 S6): WHICH rows the container was asked
         T('logos_09_ctr_access_path',
@@ -647,9 +675,11 @@ SINGLETONS = {
           ['{tsrc}/plan_independence_gate.sh', '{logosc}', '{tsrc}/pass', '{tsrc}/run_test.sh', '12'],
           'logos;pass;suite_semantic_core;tier_full', timeout=900, env=['LOGOS_LIB_DIR={libdir}', 'LOGOS_TEST_LIB_DIR={tbin}'], processors=12),
         # Layout-engine agreement (see layout_engine_agreement_gate.sh for the full
-        T('logos_09_layout_engine_agreement',
-          ['{tsrc}/layout_engine_agreement_gate.sh', '{logosc}', '{libdir}'],
-          'logos;pass;suite_semantic_core;tier_full', timeout=300, env=LIB),
+        # Three independent parts, each its own test (one_scheduler_lint); each floors its own canaries.
+        *[T('logos_09_layout_engine_agreement_%s' % part,
+            ['{tsrc}/layout_engine_agreement_gate.sh', '{logosc}', '{libdir}', part],
+            'logos;pass;suite_semantic_core;tier_full', timeout=300, env=LIB)
+          for part in ('scan', 'census', 'run')],
         # The compile-UNIT partition and the ORDER it derives (unit_graph.cpp). Before
         T('logos_09_unit_graph',
           ['{tsrc}/unit_graph_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/unit_graph_gate'],
@@ -670,6 +700,10 @@ SINGLETONS = {
         T('logos_09_archive_dup_symbol',
           ['{tsrc}/archive_dup_symbol_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/archive_dup_symbol_gate', '{tbin}'],
           'logos;pass;suite_semantic_core;tier_commit', timeout=300, env=LIB),
+        # ONE #[global_allocator] IN THE CRATE GRAPH: the .pkgi record, rustc's texts (ADR 0056 R2c)
+        T('logos_09_global_allocator_graph',
+          ['{tsrc}/global_allocator_graph_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/global_allocator_graph_gate'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=300, env=LIB),
         # A DEPENDENCY IS BOUND BY ITS DIGEST: a stale one is a user error, never an object (ADR 0046 D4)
         T('logos_09_dep_digest',
           ['{tsrc}/dep_digest_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/dep_digest_gate'],
@@ -678,6 +712,10 @@ SINGLETONS = {
         T('logos_09_module_groups',
           ['{tsrc}/module_groups_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/module_groups_gate'],
           'logos;pass;suite_semantic_core;tier_commit', timeout=300, env=LIB),
+        # A SOURCE MEMBER THAT DOES NOT LOAD FAILS THE BUILD; a second input file is refused (census)
+        T('logos_09_emit_member_fail',
+          ['{tsrc}/emit_member_fail_gate.sh', '{logosc}', '{libdir}', '{tbin}/emit_member_fail_gate'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=120, env=LIB),
         # AN UPSTREAM GENERIC INSTANCE IS INLINABLE AT -O1+, rustc share_generics() (ADR 0050 D9)
         T('logos_09_share_generics',
           ['{tsrc}/share_generics_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/share_generics_gate'],
@@ -713,15 +751,25 @@ SINGLETONS = {
         # EVERY LIVE bench/ PROGRAM COMPILES AND ANSWERS; stale ones skipped by a list bench/README.md matches
         T('logos_09_bench_compiles',
           ['{tsrc}/bench_compiles_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/bench_compiles_gate'],
-          'logos;pass;suite_semantic_core;tier_commit', timeout=300, env=LIB),
+          'logos;pass;suite_semantic_core;tier_commit', timeout=60, env=LIB),
+        # ...and each live program is its own test, read off the gate's PARITY line.
+        *[T('logos_09_bench_compiles_%s_%s' % (k, b),
+            ['{tsrc}/bench_compiles_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/bench_compiles_gate', k, b],
+            'logos;pass;suite_semantic_core;tier_commit', timeout=300, env=LIB)
+          for k, b in BENCH_PROGRAMS],
         # AN UNRELATED MODULE ADDED TO A TIER RENAMES NO SYMBOL THE TIER ALREADY DEFINED
         T('logos_09_tier_order',
           ['{tsrc}/tier_order_gate.sh', '{logosc}', '{libdir}', '{src}', '{tbin}/tier_order_gate'],
           'logos;pass;suite_semantic_core;tier_commit', timeout=300, env=LIB),
         # ONE BINARY, ONE PROGRAM, FIVE RUNS: --emit-mlir IS BYTE-IDENTICAL (dlti.dl_spec entry order)
+        # Each run is its own test (one_scheduler_lint: lt schedules them); the gate folds the five dumps.
+        *[T('logos_09_emit_mlir_determinism_run_%d' % k,
+            ['{tsrc}/emit_mlir_determinism_gate.sh', '{logosc}', '{libdir}', '{tsrc}/pass/wql_incr_eligibility_matrix.logos', '{tbin}/emit_mlir_determinism_gate', '5', str(k)],
+            'logos;pass;suite_semantic_core;tier_commit', timeout=300, env=LIB, fixtures_setup=['emit_mlir_determinism_runs'])
+          for k in range(1, 6)],
         T('logos_09_emit_mlir_determinism',
           ['{tsrc}/emit_mlir_determinism_gate.sh', '{logosc}', '{libdir}', '{tsrc}/pass/wql_incr_eligibility_matrix.logos', '{tbin}/emit_mlir_determinism_gate', '5'],
-          'logos;pass;suite_semantic_core;tier_commit', timeout=300, env=LIB),
+          'logos;pass;suite_semantic_core;tier_commit', timeout=120, env=LIB, fixtures_required=['emit_mlir_determinism_runs']),
         # A MODULE BUILD PARSES EACH OF ITS SOURCE FILES ONCE (--stats "parse: N files, N parses")
         T('logos_09_parse_once',
           ['{tsrc}/parse_once_gate.sh', '{logosc}', '{libdir}', '{tbin}/parse_once_gate'],
@@ -916,7 +964,11 @@ PASS_ARCHIVE_USERS = [
       "pkg_multifile", "pub_reexport", "pub_enum_trait_cross_pkg", "tuple_field_pub_cross_pkg",
       "pub_static_cross_module", "pub_dyn_cross_module", "wql_wref_field_pkg",
       "use_item_reexported", "pkg_one_segment_call", "extern_pub_cross_pkg", "const_static_pub_cross_pkg",
-      "const_static_qualified_path", "non_exhaustive_cross_module"},
+      "const_static_qualified_path", "non_exhaustive_cross_module", "pub_reexport_qualified_path",
+      "ufcs_trait_path_not_imported", "trait_impl_twin_method_vis", "vis_type_private_reachable_ok",
+      "vis_restricted_reexport_within_module", "opaque_cross_module_glob", "opaque_cross_module_item",
+      "canon_decl_imported_alias", "canon_foreign_pub_key_misqualified", "canon_foreign_struct_key",
+      "mp_type_named_scopes"},
      ["PUB_LIB_BIN"]),
     # LOCAL_UB_BOUNDARY_USERS — the Freeze-predicate guard (archive built at -O2)
     ({"interior_mut_freeze_canary"}, ["UB_BOUNDARY_BIN"]),
@@ -932,7 +984,7 @@ PASS_ARCHIVE_USERS = [
       "qualified_impl_target_shadowed", "renamed_impl_target_shadowed",
       "qualified_impl_target_shadowed_enum", "renamed_impl_target_shadowed_enum",
       "renamed_impl_target_with_bare_import", "block_local_use", "block_local_use_shadows_import",
-      "block_local_pub_use"}, ["COEX_BIN"]),
+      "block_local_pub_use", "cross_pkg_const_one_import"}, ["COEX_BIN"]),
     # LOCAL_COEX2_USERS — same-pkg-same-name TYPE coexistence across two modules
     ({"coex_from_a", "coex_from_b"}, ["COEX2A_BIN", "COEX2B_BIN"]),
     # LOCAL_LAZY_PKG_USERS — Phase 6 lazy-mode archive
@@ -940,7 +992,7 @@ PASS_ARCHIVE_USERS = [
     # LOCAL_SD_DST_MOD_USERS — generic self-describing DST from an archive
     ({"sd_dst_module_methods"}, ["SD_DST_MOD_BIN"]),
     # LOCAL_CTR_MOD_USERS — ADR 0020 container from a binary module
-    ({"container_item_from_module"}, ["CTR_MOD_BIN"]),
+    ({"container_item_from_module", "container_decl_named_imported"}, ["CTR_MOD_BIN"]),
     # LOCAL_PMAP_MOD_USERS — ADR 0021 Phase 4a generic container alias
     ({"metaclass_pmap_from_module"}, ["PMAP_MOD_BIN"]),
     # LOCAL_LAZY_CHAIN_USERS — lazy→lazy chain
@@ -979,8 +1031,16 @@ FAIL_ARCHIVE_USERS = [
       "tuple_field_private_cross_pkg_read", "tuple_field_private_cross_pkg_write",
       "tuple_ctor_private_cross_pkg", "extern_private_cross_pkg", "extern_block_private_cross_pkg",
       "const_private_cross_pkg", "static_private_cross_pkg", "use_const_private",
-      "const_qualified_private", "static_qualified_private"},
+      "const_qualified_private", "static_qualified_private", "vis_use_private_fn_fail",
+      "method_trait_not_reachable_fail", "vis_type_private_method_fail", "vis_type_private_binding_fail",
+      "vis_restricted_reexport_other_module_fail", "opaque_cross_module_trait_not_imported_fail",
+      "canon_foreign_private_key_fail", "canon_entry_qualified_private_fail",
+      "metaprog_type_named_private_alias_fail", "mp_type_named_private_qualified_fail",
+      "mp_type_named_unimported_fail", "mp_type_named_rename_hides_fail",
+      "metaprog_legacy_name_query_scope_fail"},
      ["PUB_LIB_BIN"]),
+    # FAIL_CTR_MOD_USERS — ADR 0054 D3: a restricted container from another module
+    ({"container_private_from_module_fail"}, ["CTR_MOD_BIN"]),
     # FAIL_WQLMAP_USERS
     ({"wql_mapping_cross_module_priv_fail", "wql_mapping_cross_module_modvis_fail",
       "wql_mapping_hidden_rel_fail"},
@@ -1281,8 +1341,13 @@ GENDIR_CASES = [
     "deem_circuit_join_e2e",
     # ADR 0048 R9.3: a column-pair op and an `agg` in an emitted source impl.
     "quote_item_rel_op_pair",
+    # ADR 0048 R20: a pair op over components (`(key.0, key.1)`, `(key.0, ts)`).
+    "quote_item_rel_op_pair_component",
     # ADR 0048 R11.3: `estimate <rel>(#c, …)` — an antiquote in the column list.
     "quote_item_estimate_antiquote",
+    # ADR 0048 R18: a resolved tuple `<type:(i64, u64)>` in a spliced CFG reparses
+    # as a TUPLE_TYPE child and compares equal by its spelling.
+    "metaclass_tuple_key",
 ]
 # `FLATBODY_CASE`: a Deem-emitted fn body is FLAT (ADR 0024 S5), one per emitter family.
 FLATBODY_CASES = [
@@ -1351,7 +1416,8 @@ def dyn_exhaustive_tests(ctx):
 # FAMILY 10 — THE METHOD-PROBE GENERATOR (tests/probe_exhaustive), rustc as
 # oracle, on dyn_exhaustive's harness. Same three-direction ledger drift.
 # ═════════════════════════════════════════════════════════════════════════════
-PROBE_EXHAUSTIVE_TIERS = [("smoke", 300), ("full", 900), ("refuse", 300)]
+PROBE_EXHAUSTIVE_TIERS = [("smoke", 300), ("full", 900), ("refuse", 300),
+                          ("rcv_smoke", 300), ("rcv_full", 900), ("rcv_refuse", 300)]   # ADR 0057 G0
 
 
 def probe_exhaustive_tests(ctx):
@@ -1385,6 +1451,85 @@ def closure_exhaustive_tests(ctx):
             labels=["logos", "closure_exhaustive", "suite_exhaustive", "tier_full"])
 
 
+# ═════════════════════════════════════════════════════════════════════════════
+# FAMILY 12 — THE VISIBILITY GENERATOR (tests/visibility_exhaustive, ADR 0054
+# R0), rustc as oracle, on dyn_exhaustive's helpers; multi-package programs.
+# Same ledger drift, plus the class column.
+# ═════════════════════════════════════════════════════════════════════════════
+VISIBILITY_EXHAUSTIVE_TIERS = [("smoke", 300), ("full", 1200)]
+
+
+def visibility_exhaustive_tests(ctx):
+    v = ctx.v
+    if not os.path.exists(v["src"] + "/tests/visibility_exhaustive/visgen.py"):
+        return
+    for tier, timeout in VISIBILITY_EXHAUSTIVE_TIERS:
+        yield dict(
+            name="logos_30_visibility_" + tier,
+            command=[v["src"] + "/tests/visibility_exhaustive/run_gate.sh", tier, v["logosc"], v["libdir"]],
+            timeout=timeout, processors=16,
+            labels=["logos", "visibility_exhaustive", "suite_exhaustive", "tier_full"])
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# FAMILY 13 — THE BOX GENERATOR (tests/box_exhaustive, ADR 0055 R0), rustc as
+# oracle, on dyn_exhaustive's harness. Same three-direction ledger drift.
+# ═════════════════════════════════════════════════════════════════════════════
+BOX_EXHAUSTIVE_TIERS = [("smoke", 300), ("full", 2400), ("refuse", 300)]
+
+
+def box_exhaustive_tests(ctx):
+    v = ctx.v
+    if not os.path.exists(v["src"] + "/tests/box_exhaustive/boxgen.py"):
+        return
+    for tier, timeout in BOX_EXHAUSTIVE_TIERS:
+        yield dict(
+            name="logos_31_box_exhaustive_" + tier,
+            command=[v["src"] + "/tests/box_exhaustive/run_gate.sh", tier, v["logosc"], v["libdir"]],
+            timeout=timeout, processors=16,
+            labels=["logos", "box_exhaustive", "suite_exhaustive", "tier_full"])
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# FAMILY 14 — THE ALLOCATOR GENERATOR (tests/alloc_exhaustive, ADR 0056 G0),
+# rustc (RUSTC_BOOTSTRAP=1, allocator_api) as oracle, on boxgen's pointees and
+# ops. Same three-direction ledger drift; the D7 hard facts before any verdict.
+# ═════════════════════════════════════════════════════════════════════════════
+ALLOC_EXHAUSTIVE_TIERS = [("smoke", 300), ("full", 2400), ("refuse", 300)]
+
+
+def alloc_exhaustive_tests(ctx):
+    v = ctx.v
+    if not os.path.exists(v["src"] + "/tests/alloc_exhaustive/allocgen.py"):
+        return
+    for tier, timeout in ALLOC_EXHAUSTIVE_TIERS:
+        yield dict(
+            name="logos_32_alloc_exhaustive_" + tier,
+            command=[v["src"] + "/tests/alloc_exhaustive/run_gate.sh", tier, v["logosc"], v["libdir"]],
+            timeout=timeout, processors=16,
+            labels=["logos", "alloc_exhaustive", "suite_exhaustive", "tier_full"])
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# FAMILY 15 — THE OPAQUE-TYPE GENERATOR (tests/opaque_exhaustive, ADR 0058 G0):
+# RPIT, RPITIT, TAIT, ATPIT; rustc (RUSTC_BOOTSTRAP=1, type_alias_impl_trait,
+# impl_trait_in_assoc_type) as oracle. Same three-direction ledger drift.
+# ═════════════════════════════════════════════════════════════════════════════
+OPAQUE_EXHAUSTIVE_TIERS = [("smoke", 300), ("full", 2400), ("refuse", 300)]
+
+
+def opaque_exhaustive_tests(ctx):
+    v = ctx.v
+    if not os.path.exists(v["src"] + "/tests/opaque_exhaustive/opaquegen.py"):
+        return
+    for tier, timeout in OPAQUE_EXHAUSTIVE_TIERS:
+        yield dict(
+            name="logos_33_opaque_exhaustive_" + tier,
+            command=[v["src"] + "/tests/opaque_exhaustive/run_gate.sh", tier, v["logosc"], v["libdir"]],
+            timeout=timeout, processors=16,
+            labels=["logos", "opaque_exhaustive", "suite_exhaustive", "tier_full"])
+
+
 # Every family, with the build directory its tests run from. All of them come
 # from tests/logos/CMakeLists.txt, so their default workdir is {build}/tests/logos.
 FAMILIES = [
@@ -1399,4 +1544,8 @@ FAMILIES = [
     ("tests/logos", dyn_exhaustive_tests),
     ("tests/logos", probe_exhaustive_tests),
     ("tests/logos", closure_exhaustive_tests),
+    ("tests/logos", visibility_exhaustive_tests),
+    ("tests/logos", box_exhaustive_tests),
+    ("tests/logos", alloc_exhaustive_tests),
+    ("tests/logos", opaque_exhaustive_tests),
 ]

@@ -1,1 +1,1 @@
-the trait `Fn` is not implemented for `|| -> i64` (required for the unsize to `Box<dyn Fn() -> i64>`, E0277)
+the trait bound `|| -> i64: Fn` is not satisfied — required for the unsize from `Box<|| -> i64>` to `Box<dyn Fn() -> i64>` (E0277)

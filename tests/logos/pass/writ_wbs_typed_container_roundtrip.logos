@@ -13,7 +13,7 @@
 // 0x50/0x51/0x52) so `writ_equal(v, wbs_read(wbs_write(v)))` holds for them too.
 // Before the fix every typed-container case below returns `null` from wbs_read,
 // which is NOT writ_equal to the source → the corresponding return code fires.
-package writ_wbs_typed_container_roundtrip;
+package writ_wbs_typed_container_roundtrip; use logos.lang.ops;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
 use logos.mem.writ.wbs;

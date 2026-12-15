@@ -1,0 +1,11 @@
+// Closed squeue row int_literal_ref_arg_trait_method_refused (tier 3): `S.g(&3)` with
+// `trait Tk<X> { fn g(&self, o: &X) -> i32; }` and one `impl Tk<u8> for S` was refused E0599: the method probe
+// dropped the candidate for a `&{integer}` argument before the literal selection. lit_method_select_ now reads
+// the variable behind the `&` as lit_trait_item_call_ does. rustc 1.98.1 --edition 2021: exit 103.
+package int_literal_ref_arg_trait_method_refused;
+trait Tk<X> { fn g(&self, o: &X) -> i32; }
+struct S;
+impl Tk<u8> for S { fn g(&self, o: &u8) -> i32 { *o as i32 + 100 } }
+fn main() -> i32 {
+    return S.g(&3);
+}

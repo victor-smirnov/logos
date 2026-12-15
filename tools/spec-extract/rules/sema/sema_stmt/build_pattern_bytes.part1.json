@@ -92,16 +92,6 @@
       ]
     },
     {
-      "id": "pat.float.literal-rejected",
-      "domain": "pat",
-      "title": "Float-literal patterns are rejected",
-      "statement": "A float-literal pattern is parsed but rejected as unsupported (IEEE-equality pattern semantics undecided).",
-      "evidence": [
-        "src/compiler/sema_stmt.cpp#L4286-L4294"
-      ],
-      "divergence": "Rust deprecated-but-still-accepts float patterns; Logos hard-rejects them."
-    },
-    {
       "id": "pat.int.scrutinee-must-be-integer",
       "domain": "pat",
       "title": "Integer pattern requires an integer scrutinee",

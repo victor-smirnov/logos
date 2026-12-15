@@ -1,6 +1,6 @@
 // Trait-walker edge regressions on writ: empty containers, null inside
 // containers, key-order independence of equal/hash, scalar/container kind walls.
-package writ_traits_bugfix;
+package writ_traits_bugfix; use logos.lang.ops;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
 use logos.mem.writ.parser;

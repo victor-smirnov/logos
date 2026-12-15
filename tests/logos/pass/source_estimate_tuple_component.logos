@@ -1,0 +1,31 @@
+// ADR 0048 R18 (OQ46): an estimate column may be a component `c.N` of a tuple column `c`; it is
+// carried as the text `key.0`. Compiling is the check (a column the rel lacks is refused at
+// collect); the run checks the reporter.
+package test;
+use logos.mem.collections.vec;
+
+pub struct Steps { pub n: i64 }
+pub trait StepSource { rel entry(key: (i64, i64), ts: i64); }
+pub fn steps_rows(s: &Steps) -> Vec<((i64, i64), i64)> {
+    let mut out: Vec<((i64, i64), i64)> = Vec::<((i64, i64), i64)>::new();
+    let mut i: i64 = 0i64;
+    while i < s.n { out.push(((i % 3i64, i % 2i64), i)); i = i + 1i64; }
+    return out;
+}
+pub fn steps_box(s: &Steps, klo: i64, khi: i64, tlo: i64, thi: i64) -> (u64, u64, u64) {
+    let mut c: u64 = 0u64;
+    let mut i: i64 = 0i64;
+    while i < s.n { if i % 3i64 >= klo && i % 3i64 <= khi && i >= tlo && i <= thi { c = c + 1u64; } i = i + 1i64; }
+    return (c, c, c);
+}
+impl StepSource for Steps {
+    rel entry = steps_rows;
+    estimate entry(key.0, ts) = steps_box;
+}
+
+fn main() -> i32 {
+    let s: Steps = Steps { n: 9i64 };
+    let (lo, pt, hi) = steps_box(&s, 1i64, 1i64, 2i64, 7i64);
+    if lo != 2u64 || pt != 2u64 || hi != 2u64 { return 2i32; }
+    return 0i32;
+}

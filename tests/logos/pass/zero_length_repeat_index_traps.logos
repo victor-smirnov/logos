@@ -1,0 +1,11 @@
+// `[x; 0]` has no element: it was lowered as a one-element literal, whose slot (1) bounded the index instead of
+// the type's 0, so `a[k(0)]` read the operand (found by the battery of squeue zero_length_array_const_index_admitted).
+// The operand is still evaluated once. rustc 1.98.1 --edition 2021: prints `f` `b 0`, panics, exit 101 (Logos: trap).
+package zero_length_repeat_index_traps;
+use logos.std.fmt;
+fn k(x: usize) -> usize { return x; }
+fn f() -> i64 { println!("f"); return 5; }
+fn run() -> i32 {
+    let a = [f(); 0]; println!("b {}", a.len()); let x = a[k(0)]; println!("{}", x); return 7;
+}
+fn main() -> i32 { return run(); }

@@ -1,0 +1,9 @@
+// ADR 0059 R3a: the row-tuple exemption covers a column's top-level tuple only. A tuple NESTED inside a component is
+// a value and keeps written code's rule: `((str, i64), u8)` is refused (E0277) at the declaration. Logos design (ADR
+// 0059 D3).
+package canon_row_tuple_nested_fail;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+container N { kind ordered_map; entry { key: ((str, i64), u8), val: () } measure max(key); }
+fn main() -> i32 { return 0i32; }

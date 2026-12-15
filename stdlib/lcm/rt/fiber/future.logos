@@ -12,6 +12,7 @@
 package logos.lcm.fiber;
 
 use logos.lang.mem;
+use logos.lang.alloc;
 
 // Externs needed from fiber_ctx.S (also declared in fiber.logos; safe to repeat).
 extern fn logos_fiber_switch(from: *mut FiberCtx, to: *const FiberCtx);
@@ -34,7 +35,7 @@ pub struct FutureSlot<T: Send> {
 
 /// Allocates a new `FutureSlot<T>`, shared between the producer and consumer.
 pub fn future_slot_new<T: Send>() -> *mut FutureSlot<T> {
-    let raw: *mut u8 = alloc(sizeof::<FutureSlot<T>>());
+    let raw: *mut u8 = unsafe { alloc(Layout::new::<FutureSlot<T>>()) };
     let slot: *mut FutureSlot<T> = raw as *mut FutureSlot<T>;
     unsafe {
         slot.value_ptr  = 0 as *mut T;
@@ -47,7 +48,7 @@ pub fn future_slot_new<T: Send>() -> *mut FutureSlot<T> {
 /// Stores `val` into `slot` and wakes its waiting consumer, if any.
 /// Wakes cross-thread via `cross_thread_enqueue` when the waiter lives on another thread.
 pub fn future_complete<T: Send>(slot: *mut FutureSlot<T>, val: T) {
-    let vp: *mut T = alloc(sizeof::<T>()) as *mut T;
+    let vp: *mut T = unsafe { alloc(Layout::new::<T>()) } as *mut T;
     unsafe { logos.lang.ptr::write(vp, val); }
     unsafe { slot.value_ptr = vp; }
 
@@ -81,7 +82,7 @@ pub fn future_get<T: Send>(slot: *mut FutureSlot<T>) -> T {
     if vp0 != 0 {
         let vp: *mut T = vp0 as *mut T;
         let val: T = unsafe { logos.lang.ptr::read(vp as *const T) };   // #463
-        dealloc(vp as *mut u8);
+        unsafe { dealloc(vp as *mut u8, Layout::new::<T>()); }
         return val;
     }
 
@@ -105,6 +106,6 @@ pub fn future_get<T: Send>(slot: *mut FutureSlot<T>) -> T {
     // Resumed by future_complete — value is now ready.
     let vp: *mut T = unsafe { slot.value_ptr };
     let val: T = unsafe { logos.lang.ptr::read(vp as *const T) };   // #463
-    dealloc(vp as *mut u8);
+    unsafe { dealloc(vp as *mut u8, Layout::new::<T>()); }
     return val;
 }

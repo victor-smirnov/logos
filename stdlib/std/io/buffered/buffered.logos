@@ -11,6 +11,7 @@
 package logos.std.io.buffered;
 
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.mem.string;
 use logos.lang.str;
 use logos.lcm.io.read;
@@ -58,7 +59,7 @@ pub struct BufWriter<W: Write> {
 
 /// Wraps any `Write` sink in a `BufWriter` with a `cap`-byte buffer.
 pub fn buf_writer_wrap<W: Write>(w: W, cap: i64) -> BufWriter<W> {
-    let buf: *mut u8 = alloc(cap as usize);
+    let buf: *mut u8 = unsafe { alloc(Layout::from_size_align_unchecked(cap as usize, 1)) };
     return BufWriter { writer: w, buf: buf, pos: 0 as i64, cap: cap };
 }
 
@@ -134,7 +135,7 @@ impl<W: Write> BufWriter<W> {
         let r: i64 = buf_writer_flush_inner::<W>(self);
         unsafe {
             if self.buf as i64 != 0 as i64 {
-                dealloc(self.buf);
+                dealloc(self.buf, Layout::from_size_align_unchecked(self.cap as usize, 1));
                 self.buf = 0 as *mut u8;
             }
         }
@@ -151,7 +152,7 @@ impl<W: Write> Drop for BufWriter<W> {
         unsafe {
             if self.buf as i64 != 0 as i64 {
                 let _r: i64 = buf_writer_flush_inner::<W>(self);
-                dealloc(self.buf);
+                dealloc(self.buf, Layout::from_size_align_unchecked(self.cap as usize, 1));
                 self.buf = 0 as *mut u8;
             }
         }
@@ -172,7 +173,7 @@ pub struct BufReader<R> {
 
 /// Wraps any `Read` source in a `BufReader` with a `cap`-byte buffer.
 pub fn buf_reader_wrap<R: Read>(r: R, cap: i64) -> BufReader<R> {
-    let buf: *mut u8 = alloc(cap as usize);
+    let buf: *mut u8 = unsafe { alloc(Layout::from_size_align_unchecked(cap as usize, 1)) };
     return BufReader { reader: r, buf: buf, start: 0 as i64, end: 0 as i64, cap: cap };
 }
 
@@ -277,7 +278,7 @@ impl<R: Read> BufReader<R> {
     pub fn close(self: &mut BufReader<R>) {
         unsafe {
             if self.buf as i64 != 0 as i64 {
-                dealloc(self.buf);
+                dealloc(self.buf, Layout::from_size_align_unchecked(self.cap as usize, 1));
                 self.buf = 0 as *mut u8;
             }
         }
@@ -290,7 +291,7 @@ impl<R> Drop for BufReader<R> {
     fn drop(self: &mut BufReader<R>) {
         unsafe {
             if self.buf as i64 != 0 as i64 {
-                dealloc(self.buf);
+                dealloc(self.buf, Layout::from_size_align_unchecked(self.cap as usize, 1));
                 self.buf = 0 as *mut u8;
             }
         }

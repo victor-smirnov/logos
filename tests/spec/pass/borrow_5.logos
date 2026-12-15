@@ -70,7 +70,7 @@ fn main() -> i64 {
         let mut cdyn: i64 = 0i64;
         let pdyn: *mut i64 = &mut cdyn;
         {
-            let b: Box<dyn Speak> = box_new(Sp { v: 7i64, t: pdyn }) as Box<dyn Speak>;
+            let b: Box<dyn Speak> = Box::new(Sp { v: 7i64, t: pdyn }) as Box<dyn Speak>;
             let r: i64 = consume_dyn(b);  // moves `b`; callee frees → drop once
             if r != 7i64 { return 4; }
         }
@@ -127,14 +127,14 @@ fn main() -> i64 {
     }
 
     // @rule borrow.let.box-dyn-owning-drop
-    // `let bd: Box<dyn Trait> = box_new(..) as Box<dyn>` genuinely transfers
+    // `let bd: Box<dyn Trait> = Box::new(..) as Box<dyn>` genuinely transfers
     // ownership, so bd is marked for drop and the inner Sp drops once at scope
     // exit (a non-consumed owning trait object).
     {
         let mut cbox: i64 = 0i64;
         let pbox: *mut i64 = &mut cbox;
         {
-            let bd: Box<dyn Speak> = box_new(Sp { v: 5i64, t: pbox }) as Box<dyn Speak>;
+            let bd: Box<dyn Speak> = Box::new(Sp { v: 5i64, t: pbox }) as Box<dyn Speak>;
             if bd.val() != 5i64 { return 12; }
         }                                 // bd owns → drop_in_place + free here
         if cbox != 1i64 { return 13; }    // owning box dropped exactly once

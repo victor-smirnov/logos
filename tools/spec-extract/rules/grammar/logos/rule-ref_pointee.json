@@ -135,17 +135,6 @@
       "uncertainty": "Rejection is stated as provisional (\"until codegen ... lands\"); reflects current compiler behavior, not necessarily a permanent restriction."
     },
     {
-      "id": "pat.lit.float-rejected",
-      "domain": "pat",
-      "title": "Float-literal pattern rejected",
-      "statement": "A float-literal pattern (PAT_FLOAT) parses successfully but is rejected by sema with a diagnostic: float-equality matching in patterns is deliberately not supported because IEEE float-equality semantics as a pattern are not committed to.",
-      "evidence": [
-        "tools/peg_gen_cpp/grammars/logos.peg#L2195-L2199",
-        "tools/peg_gen_cpp/grammars/logos.peg#L2255-L2259"
-      ],
-      "divergence": "Rust historically deprecated float patterns (accept-with-lint); Logos rejects them outright with a hard diagnostic."
-    },
-    {
       "id": "pat.lit.integer",
       "domain": "pat",
       "title": "Integer literal patterns",

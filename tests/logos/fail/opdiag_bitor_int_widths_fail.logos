@@ -1,0 +1,4 @@
+// Operator-trait refusal, named as rustc's core::ops on_unimplemented table names it (squeue
+// float_int_operator_wrong_diag, closed). rustc 1.98.1 --edition 2021: E0308 + E0277 no implementation for `i32 | i64`.
+package opdiag_bitor_int_widths_fail;
+fn main() -> i32 { let mut x: f64 = 2.0; let mut y: i32 = 3; let z: i64 = 4; let mut b: bool = true; let r = y | z; return 0; }

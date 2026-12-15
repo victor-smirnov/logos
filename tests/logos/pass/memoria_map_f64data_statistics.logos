@@ -1,0 +1,96 @@
+// ADR 0048 R23c (OQ48, option A): `statistics` over an ordered map's float key
+// as data — the whole key `F64Data`, or the `F64Data` component of a tuple key
+// beside an integer one. The zhist keys a float by its data key, so its
+// ranges follow F64Data's order: NaN one value and last, -0.0 == +0.0.
+// Fk: 2000 keys (i − 1000)·0.37, then -0.0 (one key with +0.0), two NaNs (one
+// key), ±inf. Tk: ((i % 30 − 15)·1.5, (i·7) % 1000), i < 1500. Each range
+// prints its true count, from /home/logos/sandbox/r23/fstat_model.py (the data rule, no
+// zhist), and whether the estimate (lo, hi) brackets it, as R18's fixture.
+package test;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.mem.collections.vec;
+use logos.mem.collections.rowkey;
+use logos.lang.num.float;
+use logos.lang.option;
+use logos.lang.result;
+use logos.lang.cmp;
+use logos.std.io;
+use logos.std.fmt;
+
+pub container Fk { kind ordered_map; entry { key: F64Data, val: u64 } measure max(key); statistics (key); }
+pub container Tk { kind ordered_map; entry { key: (F64Data, i64), val: u64 } measure max(key); statistics (key.0, key.1); }
+
+fn verdict(e: (u64, u64, u64), t: u64) -> &'static str { return if e.0 <= t && t <= e.2 { "ok" } else { "BAD" }; }
+fn cls_le(a: F64Data, b: F64Data) -> bool { return a <= b; }
+
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let nan: f64 = 0.0f64 / 0.0f64;
+    let inf: f64 = 1.0f64 / 0.0f64;
+    let mut f = create_ctr::<typeof(Fk)>(&s1, 2u64).unwrap();
+    let mut keys: Vec<F64Data> = Vec::new();
+    let mut i: u64 = 0u64;
+    while i < 2000u64 { f.insert(F64Data(((i as i64) - 1000i64) as f64 * 0.37f64), i).unwrap(); i = i + 1u64; }
+    f.insert(F64Data(-0.0f64), 1u64).unwrap(); f.insert(F64Data(nan), 2u64).unwrap(); f.insert(F64Data(-nan), 3u64).unwrap();
+    f.insert(F64Data(inf), 4u64).unwrap(); f.insert(F64Data(-inf), 5u64).unwrap();
+    // the stored keys, for the true counts below
+    i = 0u64;
+    while i < 2000u64 { keys.push(F64Data(((i as i64) - 1000i64) as f64 * 0.37f64)); i = i + 1u64; }
+    keys.push(F64Data(nan)); keys.push(F64Data(inf)); keys.push(F64Data(-inf));
+    let e0: (u64, u64, u64) = f.estimate(F64Data(-inf), F64Data(nan));
+    println_string(&format!("fk before: {} {} {}", e0.0, e0.1, e0.2));
+    f.analyze().unwrap();
+    let names: [&str; 6] = ["mid", "low tail", "nan", "zero", "inverted", "all"];
+    let lo: [f64; 6] = [-10.0f64, -inf, nan, -0.0f64, 100.0f64, -inf];
+    let hi: [f64; 6] = [10.0f64, -100.0f64, nan, -0.0f64, -100.0f64, nan];
+    let mut k: usize = 0usize;
+    while k < 6usize {
+        let e: (u64, u64, u64) = f.estimate(F64Data(lo[k]), F64Data(hi[k]));
+        let mut t: u64 = 0u64;
+        let mut j: usize = 0usize;
+        while j < keys.len() { if F64Data(lo[k]) <= keys[j] && keys[j] <= F64Data(hi[k]) { t = t + 1u64; } j = j + 1usize; }
+        println_string(&format!("fk {}: true {} {}", names[k], t, verdict(e, t)));
+        k = k + 1usize;
+    }
+    let q1: Option<F64Data> = f.quantile_key(1u64, 10u64);
+    let q5: Option<F64Data> = f.quantile_key(5u64, 10u64);
+    let q9: Option<F64Data> = f.quantile_key(9u64, 10u64);
+    let mono: bool = match (q1, q5, q9) {
+        (Option::Some(a), Option::Some(b), Option::Some(c)) => { cls_le(a, b) && cls_le(b, c) }
+        _ => { false }
+    };
+    println_string(&String::from(if mono { "fk quantiles monotone" } else { "fk quantiles BAD" }));
+
+    let mut tk = create_ctr::<typeof(Tk)>(&s1, 3u64).unwrap();
+    let mut ka: Vec<F64Data> = Vec::new();
+    let mut kb: Vec<i64> = Vec::new();
+    i = 0u64;
+    while i < 1500u64 {
+        let a: F64Data = F64Data((((i % 30u64) as i64) - 15i64) as f64 * 1.5f64);
+        let b: i64 = ((i * 7u64) % 1000u64) as i64;
+        tk.insert((a, b), i).unwrap();
+        ka.push(a); kb.push(b);
+        i = i + 1u64;
+    }
+    tk.analyze().unwrap();
+    let tn: [&str; 3] = ["first", "both", "second"];
+    let al: [f64; 3] = [-3.0f64, 0.0f64, -inf];
+    let ah: [f64; 3] = [3.0f64, 10.0f64, nan];
+    let bl: [i64; 3] = [-9223372036854775807i64 - 1i64, 100i64, 0i64];
+    let bh: [i64; 3] = [9223372036854775807i64, 500i64, 99i64];
+    k = 0usize;
+    while k < 3usize {
+        let e: (u64, u64, u64) = tk.estimate(F64Data(al[k]), F64Data(ah[k]), bl[k], bh[k]);
+        let mut t: u64 = 0u64;
+        let mut j: usize = 0usize;
+        while j < ka.len() { if F64Data(al[k]) <= ka[j] && ka[j] <= F64Data(ah[k]) && kb[j] >= bl[k] && kb[j] <= bh[k] { t = t + 1u64; } j = j + 1usize; }
+        println_string(&format!("tk {}: true {} {}", tn[k], t, verdict(e, t)));
+        k = k + 1usize;
+    }
+    return 0i32;
+}

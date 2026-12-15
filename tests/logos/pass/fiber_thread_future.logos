@@ -8,6 +8,7 @@
 
 package fiber_thread_future;
 use logos.lang.mem;
+use logos.lang.alloc;
 
 use logos.std.rt.fiber;
 use logos.lcm.fiber;
@@ -36,7 +37,7 @@ fn consumer(arg: i64) {
     let val: i32 = future_get::<i32>(slot);
 
     unsafe { *result_ptr = val; }
-    unsafe { dealloc(slot as *mut u8); }
+    unsafe { dealloc(slot as *mut u8, Layout::new::<FutureSlot<i32>>()); }
 
     // Signal all threads to shut down once queues drain.
     thread_pool_signal_done(pool);

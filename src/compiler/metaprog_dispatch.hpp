@@ -6,6 +6,8 @@
 
 #include <cstddef>
 #include <optional>
+#include <set>
+#include <tuple>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -117,6 +119,12 @@ struct MetaprogDispatchOpts {
     // Module id -> the prelude its archived files were resolved in (the
     // archive's `@prelude`). Files compiled in this run use implicit_prelude.
     std::unordered_map<std::string, std::string> module_prelude;
+    // The (ast, item, trigger) targets whose handler has already run. A round
+    // that re-collects every ast (a deferral retry, a re-entered dispatch after
+    // a factory or plan drain) sees the same annotations again; a target fires
+    // ONCE. Caller-owned so it spans every dispatch over the same asts; null =
+    // this call's own set.
+    std::set<std::tuple<size_t, uint32_t, std::string>>* fired_targets = nullptr;
 };
 
 // Run the metaprog discovery loop:

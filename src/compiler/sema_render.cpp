@@ -690,7 +690,7 @@ std::string SemaChecker::render_expr_src(TinyMapView node) {
             // ADR 0021 C1: an unsized/VLE value column canonicalizes to the
             // string tag ("str") — the same representation the concrete-decl
             // doc carries — so identity holds across arrival paths.
-            std::string tag = cfg_str_tag_(resolve_type(tnode));
+            std::string tag = cfg_str_tag_(resolve_column_type_(tnode));   // the slot rule (ADR 0060 U1)
             if (!tag.empty()) return "\"" + tag + "\"";
             std::string sub;
             if (tnode.has_key(la::NAME) && !tnode.has_key(la::ITEMS)) {
@@ -701,6 +701,9 @@ std::string SemaChecker::render_expr_src(TinyMapView node) {
                     TypeRef(pit->second).kind() != LogosType::Kind::ConstVar)
                     sub = type_str(pit->second);
             }
+            // The slot rule (ADR 0060 U1): a row tuple renders, resolved as a slot is.
+            if (sub.empty() && !dump_syntactic_types_)
+                if (TypeRef st = resolve_column_type_(tnode)) sub = type_str(st, /*source_form=*/true);
             return "<type:" + (sub.empty() ? render_type_src(tnode) : sub) + ">";
         }
         // The resolved form a WritStatic carries (VALUE = the spelling).
@@ -1473,7 +1476,14 @@ std::string SemaChecker::render_type_arg_src_(TinyMapView node) {
         return "{" + render_expr_src(map_of(node.get(la::VALUE.code))) + "}";
     case la::REPEAT_GROUP: {
         // quote-only `#(T),*` splice cursor. OP: 0 = no separator, 1 = comma.
-        std::string inner = render_type_arg_src_(map_of(node.get(la::VALUE.code)));
+        // The body is VALUE, or ITEMS for a sequence `#( A, B ),*`.
+        std::string inner;
+        if (node.has_key(la::VALUE)) inner = render_type_arg_src_(map_of(node.get(la::VALUE.code)));
+        else if (node.has_key(la::ITEMS)) {
+            auto items = arr_of(node.get(la::ITEMS.code));
+            for (uint64_t i = 0; i < items.size(); ++i)
+                inner += (i ? ", " : "") + render_type_arg_src_(map_of(items.get(i)));
+        }
         bool comma = false;
         if (node.has_key(la::OP)) {
             AnyVal op = node.get(la::OP.code);
@@ -1671,7 +1681,7 @@ std::string SemaChecker::render_field_def_src_(TinyMapView node) {
     // FIELD_DEF: NAME, TYPE, IS_PUB, IS_VARIADIC.
     std::string s;
     if (node.is_null()) return s;
-    if (flag_set(node, la::IS_PUB)) s += "pub ";
+    s += render_vis_prefix_(node);
     s += std::string(str_of(node.get(la::NAME.code)));
     s += ": ";
     s += render_type_src(map_of(node.get(la::TYPE.code)));
@@ -1685,7 +1695,11 @@ std::string SemaChecker::render_variant_def_src_(TinyMapView node) {
     if (node.is_null()) return {};
     std::string s(str_of(node.get(la::NAME.code)));
     if (node.has_key(la::ITEMS)) {
-        auto items = arr_of(node.get(la::ITEMS.code));
+        // `variant_payload_list`'s own node `{ITEMS: [...]}`, as ENUM's ITEMS.
+        AnyVal iv = node.get(la::ITEMS.code);
+        if (iv.is_pointer() && writ::TypeTag::read_before(iv.resolve()).type_code() == writ::type_hash::TinyObjectMap)
+            iv = map_of(iv).get(la::ITEMS.code);
+        auto items = arr_of(iv);
         if (items.size() > 0) {
             s += "(";
             for (uint64_t i = 0; i < items.size(); ++i) {
@@ -1710,6 +1724,12 @@ std::string SemaChecker::render_vis_prefix_(TinyMapView node) {
         auto v = map_of(node.get(la::VIS.code));
         if (!v.is_null() && v.has_key(la::NAME))
             scope = std::string(str_of(v.get(la::NAME.code)));
+        if (scope == "in") {   // `pub(in path)`: VALUE + ITEMS, re-read dotted
+            scope += " " + std::string(str_of(v.get(la::VALUE.code)));
+            auto parts = arr_of(v.has_key(la::ITEMS) ? v.get(la::ITEMS.code) : AnyVal{});
+            for (uint64_t i = 0; i < parts.size(); ++i)
+                scope += "." + std::string(str_of(map_of(parts.get(i)).get(la::NAME.code)));
+        }
     }
     return scope.empty() ? std::string("pub ") : "pub(" + scope + ") ";
 }
@@ -1794,7 +1814,11 @@ std::string SemaChecker::render_item_src(TinyMapView node) {
         }
         s += " {\n";
         if (node.has_key(la::ITEMS)) {
-            auto items = arr_of(node.get(la::ITEMS.code));
+            // The parser's ITEMS is `variant_list`'s own node `{ITEMS: [...]}`.
+            AnyVal iv = node.get(la::ITEMS.code);
+            if (iv.is_pointer() && writ::TypeTag::read_before(iv.resolve()).type_code() == writ::type_hash::TinyObjectMap)
+                iv = map_of(iv).get(la::ITEMS.code);
+            auto items = arr_of(iv);
             for (uint64_t i = 0; i < items.size(); ++i) {
                 s += "    ";
                 s += render_variant_def_src_(map_of(items.get(i)));
@@ -2154,11 +2178,11 @@ std::string SemaChecker::render_item_src(TinyMapView node) {
             s += render_col_list_(node);
         if (node.has_key(la::FIELD)) {   // absent: a keyless agg (ADR 0048 R9.3b)
             s += ".";
-            if (node.has_key(la::VALUE))   // a column pair (ADR 0048 R9.3)
-                s += std::format("({}, {})", str_of(node.get(la::FIELD.code)),
-                                 str_of(node.get(la::VALUE.code)));
+            if (node.has_key(la::VALUE))   // a column pair (ADR 0048 R9.3), each `c` or `c.N` (R20)
+                s += std::format("({}, {})", rel_col_text_(map_of(node.get(la::FIELD.code))),
+                                 rel_col_text_(map_of(node.get(la::VALUE.code))));
             else
-                s += std::string(str_of(node.get(la::FIELD.code)));
+                s += rel_col_text_(node, true);
         }
         if (node.has_key(la::OP)) {
             s += " ";
@@ -2231,10 +2255,18 @@ std::string SemaChecker::render_col_list_(TinyMapView node) {
     for (uint64_t i = 0; i < cols.size(); ++i) {
         if (i) s += ", ";
         auto col = map_of(cols.get(i));
-        if (col.has_key(la::NAME)) s += std::string(str_of(col.get(la::NAME.code)));
+        if (col.has_key(la::NAME)) s += rel_col_text_(col);
         else if (col.has_key(la::NAME_VAR)) s += "<antiquot>";
     }
     return s + ")";
+}
+
+// One column of that list: `c`, or `c.N` (OQ46) — the text both its parse and an antiquoted `c.N` give.
+// `field`: an `op <rel>.<c>[.<N>]` node's column (R19), whose base rides FIELD.
+std::string SemaChecker::rel_col_text_(TinyMapView col, bool field) {
+    std::string s(str_of(col.get(field ? la::FIELD.code : la::NAME.code)));
+    if (col.has_key(la::INDEX)) { s += '.'; s += str_of(col.get(la::INDEX.code)); }
+    return s;
 }
 
 // One container clause line (BTFL 8b): dispatched on the node's structural
@@ -2388,7 +2420,7 @@ std::string SemaChecker::render_writ_val_inner_(TinyMapView node) {
                 if (ts == "str") return "\"str\"";
                 return "<type:" + ts + ">";
             }
-            TypeRef vt = resolve_type(tnode);
+            TypeRef vt = resolve_column_type_(tnode);   // the slot rule (ADR 0060 U1)
             // ADR 0021 C1: an unsized/VLE value column canonicalizes to the
             // string tag ("str"), byte-identical to the concrete-decl doc's
             // WRIT_STR — so the captured CFG source (wstatic_cfgs → factory

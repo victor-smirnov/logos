@@ -15,7 +15,7 @@ package t03_boxed_capturing_factory;
 use logos.mem.boxed;
 
 fn adder(n: i64) -> Box<dyn Fn(i64) -> i64> {
-    return box_new(move |x| -> i64 { return x + n; });
+    return Box::new(move |x| -> i64 { return x + n; });
 }
 
 fn main() -> i32 {

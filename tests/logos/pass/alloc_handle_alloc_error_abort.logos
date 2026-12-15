@@ -1,0 +1,10 @@
+// ADR 0056 R1: handle_alloc_error prints `memory allocation of N bytes failed` to stderr and aborts
+// (SIGABRT, 134 as rustc 1.98.1; not a panic, DIVERGENCES A7 does not apply).
+package alloc_handle_alloc_error_abort;
+use logos.std.fmt;
+use logos.lang.alloc;
+
+fn main() {
+    println!("before");
+    handle_alloc_error(Layout::from_size_align(1024, 8).unwrap());
+}

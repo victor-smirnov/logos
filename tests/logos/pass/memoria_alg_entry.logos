@@ -13,6 +13,7 @@ use logos.mem.pkd.pdtbuf;
 use logos.mem.pkd.sseq;
 use logos.mem.collections.vec;
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.lang.result;
 use logos.lang.panic;
 use logos.mem.string;
@@ -65,7 +66,7 @@ fn run_all() -> i32 {
         sch.streams.push(sd_vle());
         sch.streams.push(sd_ssrle(2u32));
 
-        let mem: *mut u8 = alloc(4096);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(4096, 8));
         let a: *mut PkdAlloc = pkd_format(mem, 4096u32, 3u32);
         alg_fmt_node(a, &sch);
 
@@ -129,13 +130,13 @@ fn run_all() -> i32 {
             if sq.size() != 5u64 { return 25i32; }        // 0 1 1 | 0 1
             if sq.rank_eq_all(1u64) != 3u64 { return 26i32; }
         }
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(4096, 8));
 
         // ── the map shape (degenerate: no structure stream) + the quad ──
         let mut msch: NodeSchema = node_schema_new();
         msch.streams.push(sd_fse(8u32, true));
         msch.streams.push(sd_fse(8u32, false));
-        let mem2: *mut u8 = alloc(4096);
+        let mem2: *mut u8 = alloc(Layout::from_size_align_unchecked(4096, 8));
         let a2: *mut PkdAlloc = pkd_format(mem2, 4096u32, 2u32);
         alg_fmt_node(a2, &msch);
 
@@ -170,7 +171,7 @@ fn run_all() -> i32 {
             let kb2: PdtBuf = pdtbuf_adopt((*a2).get::<u8>(0u32));
             if kb2.size() != 0u64 { return 34i32; }
         }
-        dealloc(mem2);
+        dealloc(mem2, Layout::from_size_align_unchecked(4096, 8));
 
         // ── the VLE map shape (FSE key + VLE value, no structure stream) —
         // the btss_upsert_vals_at unrolling as algebra: ET_INS on miss,
@@ -178,7 +179,7 @@ fn run_all() -> i32 {
         let mut vsch: NodeSchema = node_schema_new();
         vsch.streams.push(sd_fse(8u32, true));
         vsch.streams.push(sd_vle());
-        let mem3: *mut u8 = alloc(4096);
+        let mem3: *mut u8 = alloc(Layout::from_size_align_unchecked(4096, 8));
         let a3: *mut PkdAlloc = pkd_format(mem3, 4096u32, 2u32);
         alg_fmt_node(a3, &vsch);
         {
@@ -208,7 +209,7 @@ fn run_all() -> i32 {
             let kb3: PdtBuf = pdtbuf_adopt((*a3).get::<u8>(0u32));
             if kb3.get(0u32, 0u64) != 10u64 { return 39i32; }
         }
-        dealloc(mem3);
+        dealloc(mem3, Layout::from_size_align_unchecked(4096, 8));
 
         // ── the BRANCH shape (MAXKEY + 2 CNT columns + CHILD) — the
         // btfl_branch_insert_child/update_row unrollings as algebra:
@@ -219,7 +220,7 @@ fn run_all() -> i32 {
         bsch.streams.push(sd_fse(8u32, false));  // cnt[0]
         bsch.streams.push(sd_fse(8u32, false));  // cnt[1]
         bsch.streams.push(sd_child());           // child refs
-        let mem4: *mut u8 = alloc(4096);
+        let mem4: *mut u8 = alloc(Layout::from_size_align_unchecked(4096, 8));
         let a4: *mut PkdAlloc = pkd_format(mem4, 4096u32, 4u32);
         alg_fmt_node(a4, &bsch);
         {
@@ -254,7 +255,7 @@ fn run_all() -> i32 {
             if mk2.size() != 1u64 { return 52i32; }
             if mk2.get(0u32, 0u64) != 200u64 { return 53i32; }
         }
-        dealloc(mem4);
+        dealloc(mem4, Layout::from_size_align_unchecked(4096, 8));
 
         // ── RANGE_DEL, and a DEL gives its bytes back to the node ──
         // FSE keys + FSE values + SSRLE(2). A node DEL is PDT_CAP_EXACT (the
@@ -265,7 +266,7 @@ fn run_all() -> i32 {
         fsch.streams.push(sd_fse(8u32, true));
         fsch.streams.push(sd_fse(8u32, false));
         fsch.streams.push(sd_ssrle(2u32));
-        let mem5: *mut u8 = alloc(1024);
+        let mem5: *mut u8 = alloc(Layout::from_size_align_unchecked(1024, 8));
         let a5: *mut PkdAlloc = pkd_format(mem5, 1024u32, 3u32);
         alg_fmt_node(a5, &fsch);
         let free0: u32 = (*a5).free_space();
@@ -298,7 +299,7 @@ fn run_all() -> i32 {
             if sq.size() != 6u64 { return 73i32; }
             if sq.access(3u64) != 0u64 || sq.access(4u64) != 1u64 || sq.access(5u64) != 1u64 { return 74i32; }
         }
-        dealloc(mem5);
+        dealloc(mem5, Layout::from_size_align_unchecked(1024, 8));
     }
     return 0i32;
 }

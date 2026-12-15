@@ -22,7 +22,8 @@ use logos.mem.pkd.pdtbuf;        // PdtBuf — staging + materialization
 use logos.mem.pkd.sseq;          // PkdSsrle
 use logos.mem.pkd.ssrle;         // SsrleRun, runs_from_symbols, compute_size
 use logos.lang.arith;
-use logos.lang.mem;              // alloc/dealloc — heap staging blocks
+use logos.lang.mem;              // the heap (logos.lang.alloc): heap staging blocks
+use logos.lang.alloc;
 use logos.lang.result;
 use logos.mem.collections.vec;
 use logos.mem.string;
@@ -67,7 +68,7 @@ unsafe fn fse_case(lcg: &mut Lcg, ordered: bool) -> i32 {
     // staging block: priced by the same oracle, filled through the real path
     let zero: Vec<u64> = pdt_payload_zero(&d);
     let sbytes: u32 = pdtbuf_compute_block_size(&d, n, &zero);
-    let smem: *mut u8 = alloc(sbytes as usize);
+    let smem: *mut u8 = alloc(Layout::from_size_align_unchecked(sbytes as usize, 8));
     let sb: PdtBuf = match pdtbuf_format(smem, sbytes, &d) {
         Result::Ok(b) => b,
         Result::Err(_e) => { return 11i32; }
@@ -87,7 +88,7 @@ unsafe fn fse_case(lcg: &mut Lcg, ordered: bool) -> i32 {
         let k: u64 = 1u64 + lcg.next() % (n - i0);
         let w: u32 = pack_col_weight(&stg, i0, k);
 
-        let mem: *mut u8 = alloc(w as usize);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(w as usize, 8));
         let mb: PdtBuf = match pdtbuf_format(mem, w, &d) {
             Result::Ok(b) => b,
             Result::Err(_e) => { return 13i32; }   // weight too small to even format
@@ -119,10 +120,10 @@ unsafe fn fse_case(lcg: &mut Lcg, ordered: bool) -> i32 {
             }
             j = j + 1u64;
         }
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(w as usize, 8));
         r = r + 1i64;
     }
-    dealloc(smem);
+    dealloc(smem, Layout::from_size_align_unchecked(sbytes as usize, 8));
     return 0i32;
 }
 
@@ -165,7 +166,7 @@ unsafe fn vle_case(lcg: &mut Lcg) -> i32 {
     let mut pay: Vec<u64> = Vec::<u64>::new();
     pay.push(paytot);
     let sbytes: u32 = pdtbuf_compute_block_size(&d, n, &pay);
-    let smem: *mut u8 = alloc(sbytes as usize);
+    let smem: *mut u8 = alloc(Layout::from_size_align_unchecked(sbytes as usize, 8));
     let sb: PdtBuf = match pdtbuf_format(smem, sbytes, &d) {
         Result::Ok(b) => b,
         Result::Err(_e) => { return 21i32; }
@@ -192,7 +193,7 @@ unsafe fn vle_case(lcg: &mut Lcg) -> i32 {
             j = j + 1u64;
         }
 
-        let mem: *mut u8 = alloc(w as usize);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(w as usize, 8));
         let mb: PdtBuf = match pdtbuf_format(mem, w, &d) {
             Result::Ok(b) => b,
             Result::Err(_e) => { return 23i32; }
@@ -227,10 +228,10 @@ unsafe fn vle_case(lcg: &mut Lcg) -> i32 {
             }
             j = j + 1u64;
         }
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(w as usize, 8));
         r = r + 1i64;
     }
-    dealloc(smem);
+    dealloc(smem, Layout::from_size_align_unchecked(sbytes as usize, 8));
     return 0i32;
 }
 
@@ -274,7 +275,7 @@ unsafe fn ssrle_case(lcg: &mut Lcg, alphabet: u32) -> i32 {
         let units: u64 = ssrle_compute_size(bps, &cut, 0u64);
         let wb: u32 = pack_seq_weight(alphabet, &cut);
 
-        let mem: *mut u8 = alloc(wb as usize);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(wb as usize, 8));
         let mut sq: PkdSsrle = match pkd_ssrle_format(mem, wb, alphabet) {
             Result::Ok(q) => q,
             Result::Err(_e) => { return 33i32; }   // weight too small to format
@@ -298,7 +299,7 @@ unsafe fn ssrle_case(lcg: &mut Lcg, alphabet: u32) -> i32 {
             }
             j = j + 1u64;
         }
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(wb as usize, 8));
         r = r + 1i64;
     }
     return 0i32;
@@ -317,7 +318,7 @@ unsafe fn region_case(lcg: &mut Lcg) -> i32 {
             i = i + 1u32;
         }
         let total: u32 = pack_region_weight(&ws);
-        let mem: *mut u8 = alloc(total as usize);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(total as usize, 8));
         let a: *mut PkdAlloc = pkd_format(mem, total, slots);
         i = 0u32;
         while i < slots {
@@ -330,7 +331,7 @@ unsafe fn region_case(lcg: &mut Lcg) -> i32 {
         if (*a).free_space() != 0u32 {
             return 42i32;   // the price must be EXACT, not merely sufficient
         }
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(total as usize, 8));
         r = r + 1i64;
     }
     return 0i32;

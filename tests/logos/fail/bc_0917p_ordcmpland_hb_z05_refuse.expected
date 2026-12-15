@@ -1,1 +1,1 @@
-operator '<': type mismatch (*mut i64 vs *mut u8)
+operator '<': mismatched types — expected `*mut i64`, found `*mut u8` (E0308)

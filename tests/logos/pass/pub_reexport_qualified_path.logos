@@ -1,0 +1,11 @@
+// ADR 0054 R3 (ledger class PKG_REEXPORT): a path through a package re-export.
+// mybridge has `pub use mylib;`, so `mybridge::make_point` is mylib's fn, as
+// `crate::mybridge::make_point` is in Rust when mybridge holds `pub use crate::mylib::*;`.
+package pub_reexport_qualified_path;
+
+use mybridge;
+
+fn main() -> i32 {
+    let p: mybridge.Point = mybridge.Point { x: 30, y: 4 };
+    return mybridge::make_point(p.x, p.y) + mybridge::MYLIB_CONST - 1234;   // 34
+}

@@ -25,6 +25,9 @@ pub enum FpCategory {
     /// Normal: neither zero, infinite, subnormal, nor NaN.
     Normal,
 }
+// Rust derives Clone, Copy for FpCategory.
+impl Copy for FpCategory {}
+impl Clone for FpCategory { fn clone(&self) -> FpCategory { return *self; } }
 
 // ── Bit-pattern access ───────────────────────────────────────────────────
 //
@@ -156,6 +159,22 @@ pub fn f32_data_key(x: f32) -> i64 {
     if x != x { return 0x7FC00000i64; }           // > f32_total_key(+inf)
     if x == 0.0f32 { return 0i64; }
     return f32_total_key(x);
+}
+
+/// The value whose `f64_data_key` is `k`: the class's canonical member (+0.0
+/// for the zeros, the quiet NaN for the NaNs). `f64_total_key` is its own
+/// inverse on the bits (`b ^ m` keeps the sign bit), and the data key is the
+/// total key of that member (ADR 0048 R23).
+pub fn f64_from_data_key(k: i64) -> f64 {
+    let m: i64 = (((k >> 63i64) as u64) >> 1u64) as i64;
+    return f64_from_bits((k ^ m) as u64);
+}
+
+/// The value whose `f32_data_key` is `k`, for `f32` (see `f64_from_data_key`).
+pub fn f32_from_data_key(k: i64) -> f32 {
+    let x: i32 = k as i32;
+    let m: i32 = (((x >> 31i32) as u32) >> 1u32) as i32;
+    return f32_from_bits((x ^ m) as u32);
 }
 
 // ── Data IDENTITY (the same quotient as `*_data_key`, but as BITS) ────────

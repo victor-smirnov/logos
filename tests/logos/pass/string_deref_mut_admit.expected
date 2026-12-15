@@ -1,0 +1,4 @@
+exit: 0
+stdout:
+ABC aBc Abc ABc
+ABC ABC ABC abc aBC aéBC

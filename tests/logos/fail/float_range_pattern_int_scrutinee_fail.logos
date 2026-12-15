@@ -1,0 +1,6 @@
+// A float range pattern over an integer scrutinee (rustc E0308).
+package float_range_pattern_int_scrutinee_fail;
+fn main() -> i32 {
+    let x: i32 = 3;
+    return match x { 1.0..=4.0 => 1, _ => 0 };
+}

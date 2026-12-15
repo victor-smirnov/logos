@@ -1,4 +1,4 @@
-package expr_10;
+package expr_10; use logos.lang.ops;
 
 // expr_10 — execution-locked conformance for the `expr` deref / call / Writ rules.
 // main returns i64; every rule has a marker comment immediately above its

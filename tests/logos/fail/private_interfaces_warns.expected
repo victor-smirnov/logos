@@ -1,0 +1,1 @@
+private_interfaces_warns.logos:7:1: warning [function mk]: type `P` is more private than the item `mk`: function `mk` is reachable at visibility `pub`, but type `P` is only usable at visibility `pub(self)` (private_interfaces)

@@ -1,0 +1,18 @@
+// Closed squeue row closure_body_dyn_local_object_lifetime_refused (tier 3): a body local `let q: &dyn Tr = s;`
+// captured by a `move` closure boxed as `Box<dyn Fn() -> i64 + 'a>` was refused "lifetime `'_` may not live long
+// enough (object lifetime bound)". The local's region is inferred: sema leaves it to the borrow checker, whose
+// return region of an owning object now claims its bound ('static or the written one).
+// rustc 1.98.1 --edition 2021: exit 23.
+package closure_body_dyn_local_object_lifetime_refused;
+trait Tr { fn get(&self) -> i64; }
+struct D { k: i64 }
+impl Tr for D { fn get(&self) -> i64 { return self.k; } }
+fn mkc<'a>(s: &'a D) -> Box<dyn Fn() -> i64 + 'a> {
+    let q: &dyn Tr = s;
+    return Box::new(move || -> i64 { return q.get(); });
+}
+fn main() -> i32 {
+    let d = D { k: 23 };
+    let c = mkc(&d);
+    return c() as i32;
+}

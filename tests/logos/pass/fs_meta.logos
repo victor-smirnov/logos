@@ -2,6 +2,7 @@
 
 package fs_meta;
 use logos.lang.mem;
+use logos.lang.alloc;
 
 use logos.std.io.fs;
 use logos.std.io.fs.path;
@@ -19,7 +20,7 @@ unsafe fn cstr(s: &str) -> *const u8 {
     let p: *const u8 = buf.as_ptr();
     // Drop will free; we copy the data into a fresh heap allocation.
     let len: usize = buf.len();
-    let h: *mut u8 = alloc(len + 1);
+    let h: *mut u8 = alloc(Layout::from_size_align_unchecked(len + 1, 8));
     let mut i: usize = 0;
     while i < len {
         h[i] = p[i];

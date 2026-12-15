@@ -1,0 +1,22 @@
+// A temporary a static's initializer borrows lives as long as the static (rustc extends it to 'static): the slot
+// __logos_static_init borrows is a module global, not its frame. Read after a call has reused that stack.
+// rustc 1.98.1 --edition 2021 (`const fn mk`, DIVERGENCES A2): the same stdout.
+package static_init_borrowed_temp_lives;
+use logos.std.fmt;
+struct W(i64);
+fn mk(v: i64) -> W { return W(v); }
+static R: &W = &mk(7);
+static T: &(W, W) = &(mk(8), mk(9));
+static O: Option<&W> = Some(&mk(10));
+fn clobber() -> i64 {
+    let a: [i64; 64] = [-1; 64];
+    let mut s: i64 = 0;
+    for i in 0..64 { s = s + a[i]; }
+    return s;
+}
+fn main() -> i32 {
+    let c = clobber();
+    let o = match O { Some(w) => w.0, None => 0 };
+    println!("{} {} {} {} {}", c, R.0, T.0.0, T.1.0, o);
+    return 0;
+}

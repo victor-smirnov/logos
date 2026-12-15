@@ -1,1 +1,1 @@
-aggregate slot `[]`: expected Box<dyn Shape>, got Box<Sq>
+call to 'take' arg 1: expected [Box<dyn Shape>; 1], got [Box<Sq>; 1]

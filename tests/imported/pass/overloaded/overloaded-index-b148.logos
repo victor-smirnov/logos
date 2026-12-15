@@ -5,7 +5,7 @@
 //   IndexMut assign, and `&f[1]` / `&mut f[1]` borrows).
 // Tests user `impl Index`/`impl IndexMut` operator overloading: indexed read `f[1]`, indexed assign
 //   `f[0] = 3`, and shared/exclusive borrows of an indexed place `&f[1]` / `&mut f[1]`.
-package overloaded_index_b148;
+package overloaded_index_b148; use logos.lang.ops;
 
 struct Foo { x: i64, y: i64 }
 

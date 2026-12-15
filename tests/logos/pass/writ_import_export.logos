@@ -1,7 +1,7 @@
 // Cross-container subtree import on writ (successor of import_from):
 // clone a SUBTREE of one document into another container; both stay live and
 // independent.
-package writ_import_export;
+package writ_import_export; use logos.lang.ops;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
 use logos.lang.writ.array;

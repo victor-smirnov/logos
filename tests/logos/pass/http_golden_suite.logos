@@ -37,7 +37,7 @@ fn body_eq_str(body: &Vec<u8>, want: &str) -> bool {
         if (*bp).length() != want.len() { return false; }
         let mut i: usize = 0;
         while i < want.len() {
-            if (*bp).get(i) != want.as_ptr()[i] { return false; }
+            if (&*bp).get(i) != want.as_ptr()[i] { return false; }
             i = i + 1;
         }
     }

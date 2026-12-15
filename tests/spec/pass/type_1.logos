@@ -175,7 +175,7 @@ fn main() -> i64 { unsafe {
     {
         let arr: [i64; 4] = [3i64, 4i64, 5i64, 6i64];
         let sp: *const [i64] = &arr as *const [i64];
-        if (*sp).len() != 4 { return 30; }              // len half
+        if (&*sp).len() != 4 { return 30; }              // len half
     }
 
     // @rule type.ptr.raw
@@ -235,7 +235,7 @@ fn main() -> i64 { unsafe {
         DROP_LOG = 0i64;
         {
             let b: Box<[Noisy]> =
-                box_new::<[Noisy; 2]>([Noisy { id: 6i64 }, Noisy { id: 1i64 }]) as Box<[Noisy]>;
+                Box::<[Noisy; 2]>::new([Noisy { id: 6i64 }, Noisy { id: 1i64 }]) as Box<[Noisy]>;
             if b.len() != 2 { return 39; }
         }
         if DROP_LOG != 61i64 { return 40; }                // both owned elements dropped

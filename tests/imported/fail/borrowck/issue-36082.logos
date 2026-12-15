@@ -25,7 +25,7 @@
 //   · `println!("{}", val)` -> `return *val as i32` (assert -> exit code)
 // ⚠ THE `Ref` DROP RUNS: `impl<T> Drop for Ref<T>` decrements the borrow flag, so
 // the admitted program also releases the RefCell's borrow state while `val` is live.
-package issue_36082;
+package issue_36082; use logos.lang.ops;
 use logos.lang.cell;
 fn main() -> i32 {
     let x: RefCell<i64> = RefCell::new(5i64);

@@ -1,0 +1,24 @@
+// Trait item by path whose Self only the argument names: `Clone::clone(&c)` of a closure is `<closure as Clone>::clone`,
+// its result the closure type. Base b252cd443: refused "call to undefined function 'u1'" (the result kept the open
+// `Self` variable), or, with `impl Clone for D` and a generic `-> impl Fn + Clone` fn in scope, compiled and SEGFAULTED.
+// rustc 1.98.1 --edition 2024 prints the .expected stdout.
+package trait_static_self_clone_closure_by_path;
+use logos.std.fmt; use logos.mem.string;
+struct D { n: i64 }
+impl Drop for D { fn drop(&mut self) { println!("drop D{}", self.n); } }
+impl Clone for D { fn clone(&self) -> D { println!("clone D{}", self.n); D { n: self.n + 10 } } }
+fn mks(n: i64) -> String { let mut s = String::new(); let mut j = 0; while j < n { s.push('a'); j += 1; } s }
+fn main() {
+    let a = mks(3);
+    let d = move |x: i64| -> i64 { x + (a.len() as i64) };
+    let u1 = Clone::clone(&d);
+    println!("string {} {}", d(1), u1(2));
+    {
+        let e = D { n: 4 };
+        let f = move |x: i64| -> i64 { let r = &e; x + r.n };
+        let g = Clone::clone(&f);
+        drop(f);
+        println!("d {}", g(100));
+    }
+    println!("end");
+}

@@ -1,0 +1,29 @@
+// An operator names its lang-item trait whatever the file imports (rustc: `a + b`, `*r`, `v[i]`, autoderef need no
+// `use std::ops::…`), and a trait's default bodies read names in the trait's file, not the implementing one (an
+// `Iterator` impl here, in a file that does not import logos.lang.ops, gets `step_by` / `find` / `position`).
+// Only method-call syntax (`x.add(3)`) needs the trait in scope. Stdout = the rustc 1.98.1 --edition 2021 twin.
+package ops_operator_without_import_admit;
+use logos.lang.rc;
+use logos.std.fmt;
+struct Ctr { n: i64 }
+impl Iterator for Ctr {
+    type Item = i64;
+    fn next(&mut self) -> Option<i64> { if self.n == 0 { return None; } self.n = self.n - 1; return Some(self.n); }
+}
+fn main() -> i32 {
+    let mut s = String::from("abc") + "def";
+    s += "g";
+    let r = Rc::new(7i64);
+    let b = Box::new(8i64);
+    let mut v = vec![1i64, 9, 3];
+    v[2] = 4;
+    let rs = Rc::new(String::from("xyz"));
+    println!("{} {} {} {} {} {}", s.len(), *r, *b, v[1], v[2], rs.len());
+    let a = Ctr { n: 4 }.sum::<i64>();
+    let d = Ctr { n: 5 }.step_by(2).count();
+    let mut c = Ctr { n: 4 };
+    let f = c.find(|x| *x < 3).unwrap();
+    let p = Ctr { n: 4 }.position(|x| x == 1).unwrap();
+    println!("{} {} {} {}", a, d, f, p);
+    return 0;
+}

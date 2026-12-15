@@ -84,7 +84,7 @@ fn check_roles(s: &Rc<dyn Snapshot>, v2: bool) -> i32 {
 }
 
 fn run_all() -> i32 {
-    let dev: Box<dyn BlockDevice> = box_new(ram_device_new(DEV_RAM_SEGMENT));
+    let dev: Box<dyn BlockDevice> = Box::new(ram_device_new(DEV_RAM_SEGMENT));
     let mut st: Arc<MemoryStore> = store_new_on(dev);
     let mut v1_id: u64 = 0u64;
     let mut v2_id: u64 = 0u64;

@@ -1,5 +1,5 @@
 // Chained generic calls — inner result feeds outer inference
-package type_infer_chained;
+package type_infer_chained; use logos.lang.ops;
 
 fn identity<T>(x: T) -> T { return x; }
 

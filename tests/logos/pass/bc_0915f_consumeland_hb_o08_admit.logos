@@ -1,6 +1,6 @@
 // hand battery: round 2026-09-15f-consumeland, program o08 — caught: its destructor count moved to Rust's answer between base 7eb6735b16576c45 and the landing (a by-value operator / *Assign operand now marked moved); pricing round 2026-09-15e-consume's program, statements re-flowed one per line
 // legality: rustc 1.98.1 --edition 2024 on the twin src/compiler/probes/2026-09-15e-consume/rust/o08_add_field_of_struct.rs: compiles, runs, exit 0 (the twin asserts the same destructor count)
-package bc_0915f_consumeland_hb_o08_admit;
+package bc_0915f_consumeland_hb_o08_admit; use logos.lang.ops;
 extern fn printf(fmt: *const u8, ...) -> i32;
 struct D { v: i64, c: *mut i64 }
 impl Drop for D { fn drop(self: &mut D) { unsafe { *self.c = *self.c + self.v; } } }

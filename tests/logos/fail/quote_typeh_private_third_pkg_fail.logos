@@ -1,0 +1,26 @@
+// ADR 0059 R2 (D5a): a spliced type is privacy-checked where the item lands, with
+// no exemption. Key is private to this package; the hook emits into another one
+// (`quote_typeh_private_third_side`, a sibling: a child package would see it, as a
+// Rust child module does), so the absolute path `quote_typeh_private_third_pkg_fail.Key`
+// names a type private to a third package there: rustc E0603.
+package quote_typeh_private_third_pkg_fail;
+use logos.std.compiler.metaprog;
+use logos.mem.string;
+
+struct Key { a: i64 }
+
+#[metaprog_handler("third")]
+fn third_hook(t: u32) -> () {
+    let ty: TypeH = type_named("Key", t);
+    let blob: QuoteItemBlob = quote_item! { pub fn mk(a: i64) -> i64 { let k: Option<#ty> = None; return a; } };
+    let mut pkg: String = String::new();
+    pkg.push_str("quote_typeh_private_third_side");
+    pkg.push_u8(0u8);
+    unsafe { logos_emit_item_blob_subst_pkg(&blob, pkg.as_ptr()); }
+    return;
+}
+
+#[third]
+struct S {}
+
+fn main() -> i32 { return 0; }

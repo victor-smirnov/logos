@@ -1,0 +1,8 @@
+// A crate's inner attribute after `package`, before the first `use`, as rustc takes `#![..]` before the first
+// item (`#![feature]` is accepted and ignored, DIVERGENCES A5). ADR 0056 R1.
+package crate_inner_attr_after_package;
+#![feature(allocator_api)]
+#![allow(dead_code)]
+use logos.std.fmt;
+
+fn main() { println!("ok"); }

@@ -84,7 +84,7 @@ fn main() -> i64 {
     {
         let c = |x: i64| -> i64 { return x * 2i64; };
         if call_dyn_fn(&c, 5i64) != 10i64 { return 5; }
-        let bf: Box<dyn Fn(i64) -> i64> = box_new(|x: i64| -> i64 { return x + 100i64; });
+        let bf: Box<dyn Fn(i64) -> i64> = Box::new(|x: i64| -> i64 { return x + 100i64; });
         if bf(1i64) != 101i64 { return 6; }
     }
 

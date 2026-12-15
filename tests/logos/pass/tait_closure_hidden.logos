@@ -1,0 +1,8 @@
+// ADR 0058 R1: a closure as the hidden type (its literal's type is solved for the callers).
+// rustc 1.98.1 --edition 2021, RUSTC_BOOTSTRAP=1, `#![feature(type_alias_impl_trait)]`: `7`, exit 0.
+package tait_closure_hidden;
+use logos.std.fmt;
+type It = impl Fn() -> i32;
+#[define_opaque(It)]
+fn mk() -> It { || 7 }
+fn main() { let x = mk(); println!("{}", (x)()); }

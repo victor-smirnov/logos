@@ -18,6 +18,7 @@ use logos.mem.collections.vec;
 use logos.mem.string;
 use logos.lang.slice;
 use logos.lang.char;               // char::from_u32_unchecked (R7)
+use logos.lang.num.float;          // F64Data / F32Data keys (ADR 0048 R23)
 
 /// A type that is a row of a Z-set: an order-preserving byte encoding.
 pub trait RowKey {
@@ -47,6 +48,22 @@ impl RowKey for u64 {
 impl RowKey for i64 {
     fn rk_encode(self: &i64, out: &mut Vec<u8>) { rk_put_be(out, (*self as u64) ^ 9223372036854775808u64, 8u64); }
     fn rk_decode(b: &[u8], at: &mut i64) -> i64 { return (rk_get_be(b, at, 8) ^ 9223372036854775808u64) as i64; }
+}
+// A float as DATA (ADR 0048 R23): the bytes of `*_data_key`, so the tree's
+// order is `F64Data`'s `Ord` (all NaNs one value and last, -0.0 == +0.0). The
+// decode yields the class's canonical member (+0.0, the quiet NaN) through
+// `*_from_data_key`.
+impl RowKey for F64Data {
+    fn rk_encode(self: &F64Data, out: &mut Vec<u8>) { rk_put_be(out, (f64_data_key(self.0) as u64) ^ 9223372036854775808u64, 8u64); }
+    fn rk_decode(b: &[u8], at: &mut i64) -> F64Data {
+        return F64Data(f64_from_data_key((rk_get_be(b, at, 8) ^ 9223372036854775808u64) as i64));
+    }
+}
+impl RowKey for F32Data {
+    fn rk_encode(self: &F32Data, out: &mut Vec<u8>) { rk_put_be(out, ((f32_data_key(self.0) as i32 as u32) ^ 2147483648u32) as u64, 4u64); }
+    fn rk_decode(b: &[u8], at: &mut i64) -> F32Data {
+        return F32Data(f32_from_data_key((((rk_get_be(b, at, 4) as u32) ^ 2147483648u32) as i32) as i64));
+    }
 }
 impl RowKey for u32 {
     fn rk_encode(self: &u32, out: &mut Vec<u8>) { rk_put_be(out, *self as u64, 4u64); }
@@ -128,6 +145,18 @@ pub fn row_bytes<T: RowKey>(r: &T) -> Vec<u8> {
     return b;
 }
 
+/// ADR 0048 R19: the least bytes above every row whose bytes start with `p`
+/// (`p` with its trailing FF dropped, the last byte then incremented); empty
+/// when there is none (`p` all FF).
+pub fn row_prefix_end(p: &Vec<u8>) -> Vec<u8> {
+    let mut n: usize = p.len();
+    while n > 0usize && p.get(n - 1usize) == 255u8 { n = n - 1usize; }
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0usize;
+    while i < n { out.push(if i + 1usize == n { p.get(i) + 1u8 } else { p.get(i) }); i = i + 1usize; }
+    return out;
+}
+
 /// The row whose bytes are `b`; panics unless they hold exactly one row.
 pub fn row_of<T: RowKey>(b: &[u8]) -> T {
     let mut at: i64 = 0i64;
@@ -137,6 +166,10 @@ pub fn row_of<T: RowKey>(b: &[u8]) -> T {
 }
 
 // Per arity, as tuple Hash is (a variadic decode would build Self from a pack).
+impl<A: RowKey> RowKey for (A,) {
+    fn rk_encode(self: &(A,), out: &mut Vec<u8>) { self.0.rk_encode(out); }
+    fn rk_decode(b: &[u8], at: &mut i64) -> (A,) { return (A::rk_decode(b, at),); }
+}
 impl<A: RowKey, B: RowKey> RowKey for (A, B) {
     fn rk_encode(self: &(A, B), out: &mut Vec<u8>) { self.0.rk_encode(out); self.1.rk_encode(out); }
     fn rk_decode(b: &[u8], at: &mut i64) -> (A, B) { return (A::rk_decode(b, at), B::rk_decode(b, at)); }

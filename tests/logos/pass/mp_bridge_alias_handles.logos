@@ -1,0 +1,67 @@
+// ADR 0059 R0 battery (D1/D2, R1a): an alias is no type of its own. `type_named` of an
+// alias, transitive, qualified (at the target and at scope 0), and of a tuple of aliases, is the handle
+// of the target type itself (equal `ix`), with its kind, layout and traits. Today's
+// defect class: Canon refused `key: Id` over `type Id = i64` (ty_named), and the host
+// alias table was keyed by the bare name only (`pkg.Ix` missed). An imported alias of a
+// generic instance (`NonZeroI64 = NonZero<i64>`) is that instance.
+package mp_bridge_alias_handles;
+
+use logos.std.compiler.metaprog;
+use logos.mem.string;
+use logos.std.io;
+use logos.lang.cmp;
+use logos.lang.num.nonzero;
+
+pub type Id = i64;
+pub type Ix = Id;
+pub type Pair = (Ix, u64);
+
+fn check(at: u32) -> i64 {
+    let i: TypeH = type_named("i64", 0u32);
+    let ix: TypeH = type_named("Ix", at);
+    if ix.ix == 0u32 || ix.ix != i.ix { return 1i64; }
+    if ix.kind() != TYPE_KIND_I64 { return 2i64; }
+    if type_named("mp_bridge_alias_handles.Ix", 0u32).ix != i.ix { return 3i64; }
+    if type_named("mp_bridge_alias_handles.Ix", at).ix != i.ix { return 4i64; }
+    let p: TypeH = type_named("Pair", at);
+    if p.kind() != TYPE_KIND_TUPLE { return 5i64; }
+    if p.tuple_len() != 2u64 { return 6i64; }
+    if p.tuple_elem(0u64).ix != i.ix { return 7i64; }
+    if p.tuple_elem(1u64).ix != type_named("u64", 0u32).ix { return 8i64; }
+    if !ix.has_trait("Ord") { return 9i64; }
+    if ix.size() != 8u64 || ix.align() != 8u64 { return 10i64; }
+    if !ix.is_integer() || !ix.is_signed() || ix.is_float() { return 11i64; }
+    if p.size() != 16u64 { return 12i64; }
+    if ix.decl_path().len() != 0 { return 13i64; }
+    let nz: TypeH = type_named("NonZeroI64", at);
+    if nz.kind() != TYPE_KIND_STRUCT || !str_eq(nz.decl_path(), "logos.lang.num.nonzero::NonZero") { return 14i64; }
+    if nz.arg_count() != 1u64 || nz.arg(0u64).ix != i.ix { return 15i64; }
+    if type_named("logos.lang.num.nonzero.NonZeroI64", 0u32).ix != nz.ix { return 16i64; }
+    return 0i64;
+}
+
+#[metaprog_handler("mpb")]
+fn mpb_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder == (0 as *mut u8) { return; }
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    em.buf.push_str("pub fn probe() -> i64 { return ");
+    em.buf.push_i64(check(target_offset));
+    em.buf.push_str("i64; }");
+    em.commit();
+    return;
+}
+
+#[mpb]
+pub struct Anchor { pub a: i64 }
+
+fn main() -> i32 {
+    let code: i64 = probe();
+    if code == 0i64 { return 0i32; }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL mp_bridge_alias_handles: check ");
+    msg.push_i64(code);
+    eprintln_string(&msg);
+    return 1i32;
+}

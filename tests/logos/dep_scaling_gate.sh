@@ -29,7 +29,7 @@ LOGOSC="${1:?logosc}"
 LIBDIR="${2:?stdlib bin dir}"
 REPO="${3:?repo}"
 WORK="${4:?work dir}"
-K=2 P=4 I=13   # I=13: 3,283 symbols per archive since library builds root mono at their own items (I=8 gave 2,063)
+K=2 P=4 I=14   # I=14: ~3,230 symbols per archive since unbounded blankets instance at use, not per type (I=13 gave 2,999; before, 3,701)
 BOUND=1000000 MIN_SYMS=3000
 fail() { echo "FAIL: $*"; exit 1; }
 rm -rf "$WORK" && mkdir -p "$WORK/lib" "$WORK/tmp" || fail "cannot make $WORK"

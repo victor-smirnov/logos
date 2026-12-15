@@ -21,7 +21,7 @@ fn main() -> i64 {
     // String::new comes from the desugared `logos.mem.string.*` wildcard.
     // Both resolving + behaving correctly confirms the lowercase brace-group
     // head was treated as a package path and expanded to N wildcard imports.
-    let b: Box<i64> = box_new(7i64);
+    let b: Box<i64> = Box::new(7i64);
     if *b != 7i64 { return 1; }
     let s: String = String::new();
     if s.len() != 0 { return 2; }

@@ -1,0 +1,13 @@
+// A range of floats does not step: iterating it is refused at the `Iterator` impl's `Step` bound. rustc 1.98.1:
+// error[E0277] `Range<{float}>` is not an iterator.
+package float_range_iterate_fail;
+use logos.lang.ops;
+use logos.std.fmt;
+use logos.lang.cmp;
+
+fn m() -> i32 {
+    let mut n = 0;
+    for _x in 0.0..1.0 { n += 1; }
+    return n;
+}
+fn main() -> i32 { return m(); }

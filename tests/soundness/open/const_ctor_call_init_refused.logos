@@ -1,0 +1,14 @@
+// SOUNDNESS QUEUE row const_ctor_call_init_refused (tier 3, `refuses`). `const C: Cell<i64> = Cell::new(5);` is
+// refused "const 'C': initializer must be a literal expression": B-ca-03 refuses a const whose lowered initializer
+// calls a fn (a const is evaluated again at every read), and the DIVERGENCES A2 route, `metacall Cell::new(5)`, is
+// refused too: metacall returns scalars only. The same for a user `fn mk(v) -> W` (`const W1: W = mk(7);`) and
+// `const R: &W = &mk(7);`. rustc 1.98.1 --edition 2021 (`const fn`): compiles, exit 5.
+// Found by the static/const initializer battery of squeue static_ctor_call_init_refused (closed: a
+// static runs its initializer once); rowed with reason 2: doors in series, metacall's aggregate return first.
+package const_ctor_call_init_refused;
+use logos.lang.cell;
+const C: Cell<i64> = Cell::new(5);
+fn main() -> i32 {
+    C.set(9);
+    return C.get() as i32;
+}

@@ -1,6 +1,6 @@
 // Writ map comprehension: fixed key per iteration (put path, last-write-wins)
 // + guard. writ Rc<Writ> builder.
-package writ_map_comp_basic;
+package writ_map_comp_basic; use logos.lang.ops;
 
 use logos.lang.writ.comp_builder;
 use logos.lang.writ.container;

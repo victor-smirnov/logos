@@ -7,6 +7,6 @@ package boxed_struct_gap;
 use logos.mem.boxed;
 struct S { v: i32 }
 fn main() -> i32 {
-    let b: Box<S> = box_new(S { v: 5i32 });
+    let b: Box<S> = Box::new(S { v: 5i32 });
     return b.v - 5i32;
 }

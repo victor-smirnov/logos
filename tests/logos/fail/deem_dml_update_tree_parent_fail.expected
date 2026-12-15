@@ -1,0 +1,1 @@
+deem: `update` on a tree sets its `label`; `parent` and `child` are its structure, not columns a node owns (ADR 0048 R25)

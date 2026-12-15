@@ -147,7 +147,7 @@ fn main() -> i64 {
     // owning Box<dyn> run through a by-value param drops via vtable[0] (the
     // Tracked.String is freed) and the trait method still dispatches.
     {
-        let r: i64 = take_box(box_new(Tracked { name: String::from("zz"), v: 64i64 }));
+        let r: i64 = take_box(Box::new(Tracked { name: String::from("zz"), v: 64i64 }));
         if r != 64i64 { return 20; }
     }
 

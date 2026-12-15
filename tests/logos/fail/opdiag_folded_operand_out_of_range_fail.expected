@@ -1,0 +1,1 @@
+let 'x': literal `512` out of range for `u8` (overflowing_literals)

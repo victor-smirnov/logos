@@ -1,0 +1,129 @@
+// ADR 0059 R1a: a type handle (TypeH) sees the program's types, not their
+// spellings. A hook on `Holder` navigates its field types: an alias is already
+// its target (`Id` is `i64`, `K` is `(i64, i64)`), an imported alias likewise
+// (`NonZeroUsize` is `NonZero<usize>`), a generic instance's fields and an enum
+// instance's payloads are substituted with the instance's own arguments.
+// Layout and stable_id are checked by an independent RUN: main prints
+// size_of / align_of / type_of::<T>().uid beside the hook's answers.
+package metaprog_typeh_navigate;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.anyval;
+use logos.mem.string;
+use logos.lang.str;
+use logos.lang.num.nonzero;
+use logos.lang.mem;
+extern fn printf(fmt: *const u8, ...) -> i32;
+
+pub type Id = i64;
+pub type K = (Id, Id);
+pub struct P { pub a: i32, pub b: u8 }
+pub struct W<T> { pub v: T, pub n: i64 }
+pub enum E<T> { A(T, i64), B { x: T }, C }
+
+fn show(em: &mut Emitter, tag: &str, v: &str) {
+    em.buf.push_str("    printf(\"");
+    em.buf.push_str(tag);
+    em.buf.push_str("=[");
+    em.buf.push_str(v);
+    em.buf.push_str("]\\n\".as_ptr());\n");
+}
+
+fn show_n(em: &mut Emitter, tag: &str, n: u64) {
+    em.buf.push_str("    printf(\"");
+    em.buf.push_str(tag);
+    em.buf.push_str("=[%llu]\\n\".as_ptr(), ");
+    em.buf.push_u64(n);
+    em.buf.push_str("u64);\n");
+}
+
+fn show_b(em: &mut Emitter, tag: &str, b: bool) { show(em, tag, if b { "1" } else { "0" }); }
+
+#[metaprog_handler("nav")]
+fn nav_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder == (0 as *mut u8) { return; }
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    em.buf.push_str("pub fn report() { unsafe {\n");
+    let i64h: TypeH = type_named("i64", target_offset);
+    let id: TypeH = type_named("Id", target_offset);
+    show_b(&mut em, "id_is_i64", id.ix == i64h.ix);
+    show_b(&mut em, "id_kind_i64", id.kind() == TYPE_KIND_I64);
+    show_b(&mut em, "id_signed", id.is_signed());
+    show_b(&mut em, "id_integer", id.is_integer());
+    let k: TypeH = type_named("metaprog_typeh_navigate.K", target_offset);
+    show(&mut em, "k_spelling", k.spelling());
+    show_n(&mut em, "k_len", k.tuple_len());
+    show_b(&mut em, "k1_is_i64", k.tuple_elem(1u64).ix == i64h.ix);
+    show_n(&mut em, "k_size", k.size());
+    show_n(&mut em, "k_align", k.align());
+    let nz: TypeH = type_named("NonZeroUsize", target_offset);
+    show(&mut em, "nz_spelling", nz.spelling());
+    show(&mut em, "nz_decl", nz.decl_path());
+    show_b(&mut em, "nz_head", nz.generic_head().ix == type_named("NonZero", target_offset).ix);
+    show_b(&mut em, "nz_arg_usize", nz.arg(0u64).ix == type_named("usize", target_offset).ix);
+    show_n(&mut em, "nz_size", nz.size());
+
+    let h: TypeH = target_type();
+    show(&mut em, "holder", h.spelling());
+    show_n(&mut em, "holder_fields", h.field_count());
+    show_n(&mut em, "holder_size", h.size());
+    show_n(&mut em, "holder_align", h.align());
+    show_b(&mut em, "holder_is_named", h.ix == type_named("Holder", target_offset).ix);
+    let w: TypeH = h.field_type(0u64);
+    show(&mut em, "w", w.spelling());
+    show(&mut em, "w_f0", w.field_name(0u64));
+    show(&mut em, "w_t0", w.field_type(0u64).spelling());
+    show(&mut em, "w_t1", w.field_type(1u64).spelling());
+    show_n(&mut em, "w_size", w.size());
+    let wd: TypeH = w.generic_head();
+    show(&mut em, "w_head", wd.spelling());
+    show_b(&mut em, "w_head_t0_param", wd.field_type(0u64).kind() == TYPE_KIND_PARAM);
+    let e: TypeH = h.field_type(1u64);
+    show(&mut em, "e", e.spelling());
+    show_n(&mut em, "e_variants", e.variant_count());
+    show(&mut em, "e_v0", e.variant_name(0u64));
+    show_n(&mut em, "e_v0_disc", e.variant_disc(0u64) as u64);
+    show_n(&mut em, "e_v0_n", e.variant_payload_count(0u64));
+    show(&mut em, "e_v0_p0", e.variant_payload(0u64, 0u64).spelling());
+    show_b(&mut em, "e_v0_p0_is_p", e.variant_payload(0u64, 0u64).ix == type_named("P", target_offset).ix);
+    show(&mut em, "e_v0_p1", e.variant_payload(0u64, 1u64).spelling());
+    show(&mut em, "e_v1", e.variant_name(1u64));
+    show(&mut em, "e_v1_f0", e.variant_field_name(1u64, 0u64));
+    show(&mut em, "e_v1_p0", e.variant_payload(1u64, 0u64).spelling());
+    show_n(&mut em, "e_v2_n", e.variant_payload_count(2u64));
+    show_n(&mut em, "e_size", e.size());
+    show_b(&mut em, "k_field_is_k", h.field_type(2u64).ix == k.ix);
+    let r: TypeH = h.field_type(3u64);
+    show(&mut em, "r", r.spelling());
+    show(&mut em, "r_pointee", r.ref_pointee().spelling());
+    show_b(&mut em, "r_mut", r.ref_mut());
+    show_b(&mut em, "r_pointee_unsized", r.ref_pointee().is_unsized());
+    let a: TypeH = h.field_type(4u64);
+    show(&mut em, "a_elem", a.array_elem().spelling());
+    show_n(&mut em, "a_len", a.array_len());
+    show_b(&mut em, "a_elem_float", a.array_elem().is_float());
+    em.buf.push_str("} }\npub const P_UID: u64 = ");
+    em.buf.push_u64(type_named("P", target_offset).stable_id());
+    em.buf.push_str("u64;\n");
+    em.commit();
+    return;
+}
+
+#[nav]
+pub struct Holder { pub w: W<u8>, pub e: E<P>, pub k: K, pub r: &'static str, pub a: [f32; 3] }
+
+fn main() -> i32 {
+    report();
+    unsafe {
+        printf("run_k_size=[%llu]\n".as_ptr(), size_of::<K>() as u64);
+        printf("run_k_align=[%llu]\n".as_ptr(), align_of::<K>() as u64);
+        printf("run_nz_size=[%llu]\n".as_ptr(), size_of::<NonZeroUsize>() as u64);
+        printf("run_holder_size=[%llu]\n".as_ptr(), size_of::<Holder>() as u64);
+        printf("run_holder_align=[%llu]\n".as_ptr(), align_of::<Holder>() as u64);
+        printf("run_w_size=[%llu]\n".as_ptr(), size_of::<W<u8>>() as u64);
+        printf("run_e_size=[%llu]\n".as_ptr(), size_of::<E<P>>() as u64);
+        printf("p_uid_eq=[%d]\n".as_ptr(), if P_UID == type_of::<P>().uid { 1i32 } else { 0i32 });
+    }
+    return 0;
+}

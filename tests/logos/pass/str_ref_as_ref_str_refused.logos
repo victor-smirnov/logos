@@ -1,0 +1,8 @@
+// Closed squeue row str_ref_as_ref_str_refused (tier 3): `g("abcd")` with `fn g<T: AsRef<str>>(t: T)` was refused,
+// `&str` did not implement `AsRef<str>`. The stdlib carries rustc's `impl<T: ?Sized + AsRef<U>, U: ?Sized> AsRef<U>
+// for &T` and `impl AsRef<str> for str`. rustc 1.98.1 --edition 2021: exit 4.
+package str_ref_as_ref_str_refused;
+fn g<T: AsRef<str>>(t: T) -> usize { return t.as_ref().len(); }
+fn main() -> i32 {
+    return g("abcd") as i32;
+}

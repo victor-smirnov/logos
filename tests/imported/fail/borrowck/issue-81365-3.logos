@@ -5,7 +5,7 @@
 //   stopped at the call and `bp.root` stayed empty)
 // upstream: borrowck/issue-81365-3.rs (E0506 cannot assign to `self.container.container_field`
 // because it is borrowed — the borrow was created through a user `Deref`)
-package issue_81365_3;
+package issue_81365_3; use logos.lang.ops;
 struct DerefTarget { target_field: bool }
 struct Container { target: DerefTarget, container_field: bool }
 impl Deref for Container { type Target = DerefTarget; fn deref(self: &Container) -> &DerefTarget { return &self.target; } }

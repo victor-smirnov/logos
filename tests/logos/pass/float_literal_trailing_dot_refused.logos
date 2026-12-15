@@ -1,0 +1,7 @@
+// Closed squeue row float_literal_trailing_dot_refused (tier 3): `let y = 3.;` was a syntax error. The lexer reads
+// `3.` as a float unless `.` or an identifier start follows, as rustc's. rustc 1.98.1 --edition 2021: exit 3.
+package float_literal_trailing_dot_refused;
+fn main() -> i32 {
+    let y = 3.;
+    return y as i32;
+}

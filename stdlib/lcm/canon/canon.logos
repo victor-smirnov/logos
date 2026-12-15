@@ -577,19 +577,29 @@ fn cv_vocab(doc: &Writ, errs: &mut WArray<WAny>, facts: &Writ) -> i64 {
             let mut b: i64 = cf_find(stats, a, 44u8);   // ','
             if b < 0i64 { b = n; }
             let col: &str = unsafe { cf_sub(stats, a, b) };
-            let cty: &str = if str_eq(col, "val") { vty } else if smap { kty } else { "i64" };
-            if !str_eq(col, c0) && !str_eq(col, "val") {
+            let mut cty: &str = if str_eq(col, "val") { vty } else if smap { kty } else { "i64" };
+            // R18: `key.N`, component N of an ordered map's tuple key.
+            let kc: bool = smap && !smm && col.len() > 4 && str_eq(unsafe { cf_sub(col, 0i64, 4i64) }, "key.");
+            if kc { cty = ty_tuple_comp(kty, cf_parse_index(unsafe { cf_sub(col, 4i64, col.len() as i64) })); }
+            if kc && cty.len() == 0 {
+                let mut r: String = String::from("`statistics`: '");
+                r.push_str(col);
+                r.push_str("' names no component of the key `");
+                r.push_str(kty);
+                r.push_str("` (`key.N` takes a component of a tuple key)");
+                cv_err(doc, errs, name, ERR_STATISTICS_COL, col, r.as_str());
+            } else if !kc && !str_eq(col, c0) && !str_eq(col, "val") {
                 let mut r: String = String::from("`statistics`: '");
                 r.push_str(col);
                 r.push_str("' is not a column of ");
                 r.push_str(rel);
                 cv_err(doc, errs, name, ERR_STATISTICS_COL, col, r.as_str());
-            } else if !ty_integer(cty) {
+            } else if !ty_integer(cty) && !(smap && !str_eq(col, "val") && ty_data_float(cty) != 0) {
                 let mut r: String = String::from("`statistics`: the column `");
                 r.push_str(col);
                 r.push_str("` is `");
                 r.push_str(cty);
-                r.push_str("`; a statistic column is an integer (`u8`..`u64`, `i8`..`i64`)");
+                r.push_str("`; a statistic column is an integer (`u8`..`u64`, `i8`..`i64`), or an ordered map's `F64Data`/`F32Data` key or key component (ADR 0048 R23c)");
                 cv_err(doc, errs, name, ERR_STATISTICS_TYPE, cty, r.as_str());
             }
             a = b + 1i64;
@@ -989,7 +999,7 @@ pub fn canon_verdicts(facts: &Writ) -> Writ {
         reason.push_str(r.1);
         reason.push_str(": ");
         reason.push_str(r.2);
-        reason.push_str("` orders the tree, and a component has no order Canon can see (an integer, bool, char, str, or a tuple of these); a user type as a key is a later row (ADR 0048 OQ27)");
+        reason.push_str("` orders the tree, and it or a component has no order Canon can see (an integer, bool, char, str, a tuple of these, or a type with a `RowKey` impl, which `#[derive_row_key]` writes in field order; ADR 0048 R22)");
         let m: &mut WMap<WString, WAny> = doc.map(4i64);
         m.set(K_CTR, r.0);
         m.set(K_CODE, ERR_KEY_ORDER);

@@ -10,6 +10,9 @@ use logos.lang.option;
 use logos.lang.iter;
 use logos.lang.convert;
 use logos.lang.default;
+use logos.lang.clone;
+use logos.lang.result;
+use logos.mem.fmt;
 use logos.mem.collections.vec;
 
 /// A priority queue: `pop` returns the greatest element (Rust's `BinaryHeap`).
@@ -118,4 +121,12 @@ impl<T: Ord> IntoIterator for BinaryHeap<T> {
     type Item = T;
     type IntoIter = VecIntoIter<T>;
     fn into_iter(self: BinaryHeap<T>) -> VecIntoIter<T> { return self.into_vec().into_iter(); }
+}
+
+// Rust: Clone, and Debug lists the elements in heap order, `[3, 1, 2]`.
+impl<T: Clone> Clone for BinaryHeap<T> {
+    fn clone(&self) -> BinaryHeap<T> { return BinaryHeap { data: self.data.clone() }; }
+}
+impl<T: Debug> Debug for BinaryHeap<T> {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), Error> { return self.data.fmt(f); }
 }

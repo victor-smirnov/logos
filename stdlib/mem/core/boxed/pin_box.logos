@@ -56,6 +56,11 @@ impl<T: Unpin> DerefMut<T> for Pin<Box<T>> {
 /// Heap-pins `val`, moving it into a new `Box` first.
 /// Sound for any `T`: the value's unpinned phase ends at this call, before pinning.
 pub fn box_pin<T>(val: T) -> Pin<Box<T>> {
-    let b: Box<T> = box_new(val);
+    let b: Box<T> = Box::new(val);
     return unsafe { Pin::new_unchecked(b) };
+}
+
+impl<T> Box<T> {
+    /// Rust's `Box::pin`: heap-pins `x` (see `box_pin`).
+    pub fn pin(x: T) -> Pin<Box<T>> { return box_pin(x); }
 }

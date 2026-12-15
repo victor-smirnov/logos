@@ -104,7 +104,13 @@ observe() {
     O_ERR="$d/cc.err"; O_RUN="-"; O_CC=0; O_DIAG=0
     # A compile that never finishes (row raw_slice_deref_index_hang) is a refusal:
     # `timeout` gives it exit 124 inside the per-row test's own 120 s budget.
-    timeout 60 "$LOGOSC" "$src" -o "$d/t.o" >"$d/cc.out" 2>"$O_ERR" || O_CC=$?
+    # A row whose defect needs a SECOND package names the test library on a
+    # `// squeue-link: pub_lib` line: the reader links it, as the pass tier does.
+    local lib=()
+    if grep -q '^// squeue-link: pub_lib$' "$src"; then
+        lib=(-l "$(dirname "$LOGOSC")/../tests/logos/libpub_lib.a")
+    fi
+    timeout 60 "$LOGOSC" "$src" "${lib[@]}" -o "$d/t.o" >"$d/cc.out" 2>"$O_ERR" || O_CC=$?
     grep -q -E "error( \[|:)" "$O_ERR" && O_DIAG=1
     if [ "$O_CC" -ne 0 ] || [ "$O_DIAG" -ne 0 ]; then return 0; fi
     if ! cc "$d/t.o" -Wl,--start-group "${LINK_ARCHIVES[@]}" -Wl,--end-group \
@@ -233,8 +239,14 @@ while IFS= read -r line; do
         diag)
             if { [ "$O_CC" -ne 0 ] || [ "$O_DIAG" -ne 0 ]; } && grep -qF -- "$arg" "$O_ERR"; then ok=1; fi
             why="stderr no longer carries '$arg' (cc=$O_CC diag=$O_DIAG run=$O_RUN)" ;;
+        ir)
+            # the emitted code is the defect (rustc's differs; the run cannot see it): the pre-opt IR
+            O_IR="$(dirname "$O_ERR")/t.ll"
+            timeout 60 "$LOGOSC" "$src" --emit-llvm >"$O_IR" 2>/dev/null || true
+            if [ "$O_CC" -eq 0 ] && [ "$O_DIAG" -eq 0 ] && grep -qE -- "$arg" "$O_IR"; then ok=1; fi
+            why="the IR no longer matches '$arg' (cc=$O_CC diag=$O_DIAG run=$O_RUN)" ;;
         *)
-            echo "GATE BROKEN: row '$id' has an unknown observed-kind '$kind' (admits|refuses|run <rc>|diag <text>)."
+            echo "GATE BROKEN: row '$id' has an unknown observed-kind '$kind' (admits|refuses|run <rc>|diag <text>|ir <ERE>)."
             exit 4 ;;
     esac
     if [ "$ok" -ne 1 ]; then

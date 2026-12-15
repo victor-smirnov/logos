@@ -1,0 +1,16 @@
+exit: 0
+stdout:
+alloc 16
+alloc 8
+m 3
+drop E3
+dealloc 16
+dealloc 8
+--
+alloc 16
+alloc 8
+m 4
+drop E4
+dealloc 16
+dealloc 8
+end

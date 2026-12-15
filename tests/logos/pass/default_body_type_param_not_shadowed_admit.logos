@@ -1,0 +1,14 @@
+// A trait default's own type parameter (Iterator::collect's `C`) is declared in the trait's file: the implementing
+// file's `struct C` does not shadow it (the B-gn-05 shadow warning fired for it; rustc resolves a default body in
+// the trait's module). Exit = the rustc 1.98.1 --edition 2021 twin's.
+package default_body_type_param_not_shadowed_admit;
+struct C { n: i64 }
+impl Iterator for C {
+    type Item = i64;
+    fn next(&mut self) -> Option<i64> { if self.n == 0 { return None; } self.n = self.n - 1; return Some(self.n); }
+}
+fn main() -> i32 {
+    let v: Vec<i64> = C { n: 4 }.collect::<Vec<i64>>();
+    let s: i64 = C { n: 3 }.map(|x| x * 2).sum::<i64>();
+    return (v.len() as i64 + v[0] + s) as i32;
+}

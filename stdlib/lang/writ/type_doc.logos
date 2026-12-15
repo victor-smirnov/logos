@@ -1,0 +1,50 @@
+// logos.lang.writ.type_doc — a type's document, the value `<type:T>` lowers to (ADR 0060 D1).
+//
+// A schema-107 tiny map in the program image:
+//   0 kind   TYPE_KIND_* (the codes `TypeH::kind` answers)
+//   1 uid    first 8 bytes of the type UID
+//   2 name   the resolved type's spelling (`<type:Gap>` over `type Gap = u64` names `u64`)
+//   3 size, 4 align   bytes, a sized type only
+//   5 elems  tuple components; an array's or slice's element; a reference's or pointer's pointee
+//   6 args   a nominal type's generic arguments
+//   7 len    an array's static length
+// Logos design (ADR 0060); the precedent is Zig's `@typeInfo`, a comptime type's facts as a value.
+
+package logos.lang.writ.type_doc;
+
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+use logos.lang.writ.array;
+use logos.lang.writ.wstring;
+
+/// The schema code of a type document.
+pub const W_TYPE_DOC: u64 = 107u64;
+
+/// A view of one type document.
+pub struct TypeDoc { pub v: WAny }
+impl Copy for TypeDoc {}
+
+impl TypeDoc {
+    /// The document `v` holds; a panic for anything else.
+    pub fn of(v: WAny) -> TypeDoc {
+        if !v.is_tinymap() || unsafe { (&*(v.resolve() as *const WMap<Wu6, WAny>)).schema_type_code() } != W_TYPE_DOC {
+            panic("TypeDoc::of: the value is not a type document (`<type:T>`)");
+        }
+        return TypeDoc { v: v };
+    }
+    fn at(self, k: u8) -> WAny { return unsafe { (&*(self.v.resolve() as *const WMap<Wu6, WAny>)).get(k) }; }
+    fn has(self, k: u8) -> bool { return unsafe { (&*(self.v.resolve() as *const WMap<Wu6, WAny>)).contains(k) }; }
+    pub fn kind(self) -> u32 { return self.at(0u8).as_u64() as u32; }
+    pub fn uid(self) -> u64 { return self.at(1u8).as_u64(); }
+    pub fn name<'a>(self) -> &'a str { return self.at(2u8).as_wstr(); }
+    /// False for an unsized type (`str`, `[T]`, `dyn Tr`): it has no size or align.
+    pub fn is_sized(self) -> bool { return self.has(3u8); }
+    pub fn size(self) -> u64 { return self.at(3u8).as_u64(); }
+    pub fn align(self) -> u64 { return self.at(4u8).as_u64(); }
+    pub fn elem_count(self) -> u64 { return if self.has(5u8) { self.at(5u8).as_array().len() as u64 } else { 0u64 }; }
+    pub fn elem(self, i: u64) -> TypeDoc { return TypeDoc::of(self.at(5u8).as_array().get(i as i64)); }
+    pub fn arg_count(self) -> u64 { return if self.has(6u8) { self.at(6u8).as_array().len() as u64 } else { 0u64 }; }
+    pub fn arg(self, i: u64) -> TypeDoc { return TypeDoc::of(self.at(6u8).as_array().get(i as i64)); }
+    /// An array's static length; 0 for any other type.
+    pub fn len(self) -> u64 { return self.at(7u8).as_u64(); }
+}

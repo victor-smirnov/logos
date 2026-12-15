@@ -4,7 +4,7 @@
 //   through a reference-returning CALL recorded no loan, because the walker
 //   stopped at the call and `bp.root` stayed empty)
 // upstream: issue-81365-2.rs E0506 (borrow through user Deref, then assign sibling)
-package issue_81365_2;
+package issue_81365_2; use logos.lang.ops;
 struct DerefTarget { target_field: bool }
 struct Container { target: DerefTarget, container_field: bool }
 impl Deref for Container {

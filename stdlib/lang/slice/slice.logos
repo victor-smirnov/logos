@@ -55,35 +55,45 @@ pub fn slice_split_at<T>(s: &[T], mid: usize) -> SplitPair<T> {
     }
 }
 
-/// Returns the sub-slice `s[lo..hi]` (backs the range-indexing desugar).
-/// Bounds are clamped to `[0, len]`: open range forms pass `lo=0` / `hi=i64::MAX as usize` and the
-/// clamp resolves them against the true length. Inclusive `..=hi` passes `hi+1`.
-/// Empty when `hi <= lo` after clamping.
+/// `s[lo..hi]` (and `s[..hi]` with `lo = 0`): the range index of a slice (the compiler names it).
+/// Panics as Rust's `SliceIndex<[T]>`: `lo > hi`, then `hi > len`.
 pub fn slice_get_range<T>(s: &[T], lo: usize, hi: usize) -> &[T] {
-    let n: usize = s.len();
-    let l0: usize = if lo > n { n } else { lo };
-    let h0: usize = if hi > n { n } else { hi };
-    let cnt: usize = if h0 > l0 { h0 - l0 } else { 0 };
-    unsafe {
-        let base: *const T = s.as_ptr() as *const T;
-        let start_p: *const T = base.add(l0);
-        return slice_from_raw::<T>(start_p, cnt);
-    }
+    if lo > hi { panic("slice index starts at a greater index than it ends"); }
+    if hi > s.len() { panic("range end index out of range for slice"); }
+    unsafe { return slice_from_raw::<T>((s.as_ptr() as *const T).add(lo), hi - lo); }
 }
 
-/// Returns the mutable sub-slice `s[lo..hi]` (the `&mut s[lo..hi]` form).
-/// Same clamping rules as `slice_get_range`; empty when `hi <= lo` after
-/// clamping. The result borrows `s` exclusively for its lifetime.
-pub fn slice_get_range_mut<T>(s: &mut [T], lo: usize, hi: usize) -> &mut [T] {
+/// `s[lo..]` (and `s[..]` with `lo = 0`); panics when `lo > len`.
+pub fn slice_get_range_from<T>(s: &[T], lo: usize) -> &[T] {
     let n: usize = s.len();
-    let l0: usize = if lo > n { n } else { lo };
-    let h0: usize = if hi > n { n } else { hi };
-    let cnt: usize = if h0 > l0 { h0 - l0 } else { 0 };
-    unsafe {
-        let base: *const T = s.as_ptr() as *const T;
-        let start_p: *const T = base.add(l0);
-        return slice_from_raw_mut::<T>(start_p as *mut T, cnt);
-    }
+    if lo > n { panic("range start index out of range for slice"); }
+    unsafe { return slice_from_raw::<T>((s.as_ptr() as *const T).add(lo), n - lo); }
+}
+
+/// `s[lo..=hi]` (and `s[..=hi]` with `lo = 0`): `s[lo..hi + 1]`; panics when `hi` is `usize::MAX`.
+pub fn slice_get_range_incl<T>(s: &[T], lo: usize, hi: usize) -> &[T] {
+    if hi == usize::MAX { panic("attempted to index slice up to maximum usize"); }
+    return slice_get_range::<T>(s, lo, hi + 1);
+}
+
+/// `&mut s[lo..hi]`: `slice_get_range`'s checks; the result borrows `s` exclusively.
+pub fn slice_get_range_mut<T>(s: &mut [T], lo: usize, hi: usize) -> &mut [T] {
+    if lo > hi { panic("slice index starts at a greater index than it ends"); }
+    if hi > s.len() { panic("range end index out of range for slice"); }
+    unsafe { let base: *const T = s.as_ptr() as *const T; return slice_from_raw_mut::<T>(base.add(lo) as *mut T, hi - lo); }
+}
+
+/// `&mut s[lo..]`: `slice_get_range_from`'s check.
+pub fn slice_get_range_from_mut<T>(s: &mut [T], lo: usize) -> &mut [T] {
+    let n: usize = s.len();
+    if lo > n { panic("range start index out of range for slice"); }
+    unsafe { let base: *const T = s.as_ptr() as *const T; return slice_from_raw_mut::<T>(base.add(lo) as *mut T, n - lo); }
+}
+
+/// `&mut s[lo..=hi]`: `slice_get_range_incl`'s check.
+pub fn slice_get_range_incl_mut<T>(s: &mut [T], lo: usize, hi: usize) -> &mut [T] {
+    if hi == usize::MAX { panic("attempted to index slice up to maximum usize"); }
+    return slice_get_range_mut::<T>(s, lo, hi + 1);
 }
 
 /// Copies all of `src` into `dst` (`slice::copy_from_slice`). Panics when the
@@ -176,6 +186,15 @@ pub fn slice_chunks<'a, T: 'a>(s: &'a [T], size: usize) -> Chunks<'a, T> {
     };
 }
 
+// Rust's `slice::Chunks` / `Windows` are shared borrows of the elements: Send and Sync at `T: Sync`.
+unsafe impl<'a, T: Sync> Send for Chunks<'a, T> {}
+unsafe impl<'a, T: Sync> Sync for Chunks<'a, T> {}
+impl<'a, T> Clone for Chunks<'a, T> {
+    fn clone(&self) -> Chunks<'a, T> {
+        return Chunks { data: self.data, len: self.len, pos: self.pos, step: self.step, _t: PhantomData {} };
+    }
+}
+
 impl<'a, T: 'a> Iterator for Chunks<'a, T> {
     type Item = &'a [T];
     fn next(self: &mut Chunks<'a, T>) -> Option<&'a [T]> {
@@ -222,6 +241,14 @@ pub fn slice_windows<'a, T: 'a>(s: &'a [T], size: usize) -> Windows<'a, T> {
         size: size,
         _t:   PhantomData {},
     };
+}
+
+unsafe impl<'a, T: Sync> Send for Windows<'a, T> {}
+unsafe impl<'a, T: Sync> Sync for Windows<'a, T> {}
+impl<'a, T> Clone for Windows<'a, T> {
+    fn clone(&self) -> Windows<'a, T> {
+        return Windows { data: self.data, len: self.len, pos: self.pos, size: self.size, _t: PhantomData {} };
+    }
 }
 
 impl<'a, T: 'a> Iterator for Windows<'a, T> {
@@ -345,6 +372,17 @@ pub struct SliceIterMut<'a, T> {
     _inv: PhantomData<&'a mut T>,
 }
 
+// Rust's `slice::IterMut<'a, T>`: Send at `T: Send`, Sync at `T: Sync`.
+unsafe impl<'a, T: Send> Send for SliceIterMut<'a, T> {}
+unsafe impl<'a, T: Sync> Sync for SliceIterMut<'a, T> {}
+
+impl<'a, T> SliceIterMut<'a, T> {
+    /// The elements not yet yielded, shared (Rust's `slice::IterMut::as_slice`).
+    pub fn as_slice(&self) -> &[T] {
+        unsafe { return slice_from_raw::<T>(&self.data[self.idx] as *const T, self.back_idx - self.idx); }
+    }
+}
+
 impl<'a, T> Iterator for SliceIterMut<'a, T> {
     type Item = &'a mut T;
     fn next(self: &mut SliceIterMut<'a, T>) -> Option<&'a mut T> {
@@ -408,9 +446,14 @@ pub trait SliceMethods<T> {
     fn rotate_left(&mut self, k: usize);
     /// Rotates right by `k`: `self[len - k]` becomes the first element. Panics if `k > len`.
     fn rotate_right(&mut self, k: usize);
+    /// Unstable sort by the comparator `cmp`, in place (a heapsort, O(n log n), no allocation).
+    fn sort_unstable_by<F: FnMut(&T, &T) -> Ordering>(&mut self, cmp: F);
+    /// Unstable sort by a key, in place.
+    fn sort_unstable_by_key<K: Ord, F: FnMut(&T) -> K>(&mut self, key: F);
 }
 
 impl<T> SliceMethods<T> for [T] {
+    #[rustc_no_implicit_autorefs]
     fn is_empty(&self) -> bool { return self.len() == 0; }
     fn iter(&self) -> SliceIter<T> {
         unsafe { return iter_over_slice::<T>(self); }
@@ -420,6 +463,7 @@ impl<T> SliceMethods<T> for [T] {
         return SliceIterMut { data: self.as_ptr() as *mut T, idx: 0, back_idx: n,
                               _inv: PhantomData::<&mut T> {} };
     }
+    #[rustc_no_implicit_autorefs]
     fn get(&self, i: usize) -> Option<&T> {
         if i >= self.len() { return Option::None; }
         unsafe {
@@ -427,6 +471,7 @@ impl<T> SliceMethods<T> for [T] {
             return Option::Some(&*p.add(i));
         }
     }
+    #[rustc_no_implicit_autorefs]
     fn get_mut(&mut self, i: usize) -> Option<&mut T> {
         if i >= self.len() { return Option::None; }
         unsafe {
@@ -502,6 +547,33 @@ impl<T> SliceMethods<T> for [T] {
         if k > n { panic("slice::rotate_right: k > len"); }
         self.rotate_left(n - k);
     }
+    fn sort_unstable_by<F: FnMut(&T, &T) -> Ordering>(&mut self, mut cmp: F) {
+        let n: usize = self.len();
+        if n < 2 { return; }
+        // One loop builds the max-heap (i >= n: sift down i - n) and then pops it (i < n: move the
+        // root to i, sift down 0 within i).
+        let mut i: usize = n + n / 2;
+        while i > 0 {
+            i = i - 1;
+            let mut node: usize = 0;
+            let mut end: usize = n;
+            if i < n { self.swap(0, i); end = i; } else { node = i - n; }
+            loop {
+                let mut child: usize = 2 * node + 1;
+                if child >= end { break; }
+                if child + 1 < end {
+                    if let Ordering::Less = cmp(&self[child], &self[child + 1]) { child = child + 1; }
+                }
+                let below: bool = match cmp(&self[node], &self[child]) { Ordering::Less => true, _ => false };
+                if !below { break; }
+                self.swap(node, child);
+                node = child;
+            }
+        }
+    }
+    fn sort_unstable_by_key<K: Ord, F: FnMut(&T) -> K>(&mut self, mut key: F) {
+        self.sort_unstable_by(|a: &T, b: &T| -> Ordering { return key(a).cmp(&key(b)); });
+    }
 }
 
 /// `[T]` methods that compare elements (`T: PartialEq`, as Rust's).
@@ -562,6 +634,8 @@ impl<T: PartialEq> SliceEqMethods<T> for [T] {
 pub trait SliceOrdMethods<T> {
     /// Binary search of a sorted slice: `Ok(index)` of a match, else `Err(insertion point)`.
     fn binary_search(&self, x: &T) -> Result<usize, usize>;
+    /// Unstable ascending sort, in place.
+    fn sort_unstable(&mut self);
 }
 
 impl<T: Ord> SliceOrdMethods<T> for [T] {
@@ -581,6 +655,7 @@ impl<T: Ord> SliceOrdMethods<T> for [T] {
         }
         return Result::Err(lo);
     }
+    fn sort_unstable(&mut self) { self.sort_unstable_by(|a: &T, b: &T| -> Ordering { return a.cmp(b); }); }
 }
 
 /// `[T]` methods that clone elements (`T: Clone`).

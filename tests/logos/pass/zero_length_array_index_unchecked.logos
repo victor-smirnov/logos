@@ -1,0 +1,10 @@
+// Closed squeue row zero_length_array_index_unchecked (tier 1): `a[i]` with `a: [i64; 0]` and a run-time `i` had
+// no bounds check and read past the array (array_len_of_type read the length 0 as "no static length"). Now it
+// traps. rustc 1.98.1 --edition 2021: prints `b`, panics, exit 101 (Logos: trap, 132).
+package zero_length_array_index_unchecked;
+use logos.std.fmt;
+fn k(x: usize) -> usize { return x; }
+fn run() -> i32 {
+    let a: [i64; 0] = []; println!("b"); let x = a[k(9)]; println!("{}", x); return 7;
+}
+fn main() -> i32 { return run(); }

@@ -1,0 +1,10 @@
+// Closed squeue generic_rc_self_receiver_refused by ADR 0057 R1: `self: Rc<Self>` through `T: Tr` takes `r: Rc<T>`
+// by value at its own step (`<T as Tr>::m(r)`), no autoref. rustc 1.98.1: `drop 5`, `5`, exit 0.
+package generic_rc_self_receiver_refused;
+use logos.lang.rc; use logos.std.fmt;
+struct S { n: i64 }
+impl Drop for S { fn drop(&mut self) { println!("drop {}", self.n); } }
+trait Tr { fn m(self: Rc<Self>) -> i64; }
+impl Tr for S { fn m(self: Rc<Self>) -> i64 { self.n } }
+fn g<T: Tr>(r: Rc<T>) -> i64 { r.m() }
+fn main() { println!("{}", g(Rc::new(S { n: 5 }))); }

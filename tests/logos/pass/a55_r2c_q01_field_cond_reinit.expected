@@ -1,0 +1,12 @@
+exit: 0
+stdout:
+took 1
+drop D1
+now 3
+drop D3
+drop D2
+--
+drop D1
+now 3
+drop D3
+drop D2

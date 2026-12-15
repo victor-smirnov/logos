@@ -14,6 +14,8 @@ package logos.lang.range;
 use logos.lang.option;
 use logos.lang.iter;
 use logos.lang.ops;
+use logos.lang.cmp;
+use logos.lang.clone;
 
 // §6.12: `Step` trait — Rust's iterator-element shape for ranges.
 // Three primitives: forward step, backward step, and ordered-lt
@@ -130,8 +132,8 @@ impl Step for u128 {
 // code can also use the concrete `RangeI32`/`RangeI64` (below) for
 // for-loop interop; the generic shape covers iterators over u32 /
 // u64 / char / user types that impl Step.
-/// Iterates the half-open range `[start, end)` for any `T: Step + Copy`.
-pub struct RangeOf<T: Step + Copy> {
+/// The half-open range `[start, end)` (Rust's `Range<T>`); an iterator for `T: Step`.
+pub struct RangeOf<T: Copy> {
     /// Next value to yield.
     pub start: T,
     /// Exclusive upper bound.
@@ -139,7 +141,7 @@ pub struct RangeOf<T: Step + Copy> {
 }
 
 /// Creates the half-open range `[start, end)`.
-pub fn range_of<T: Step + Copy>(start: T, end: T) -> RangeOf<T> {
+pub fn range_of<T: Copy>(start: T, end: T) -> RangeOf<T> {
     return RangeOf { start: start, end: end };
 }
 
@@ -165,8 +167,8 @@ impl<T: Step + Copy> DoubleEndedIterator for RangeOf<T> {
 
 // §6.12: generic inclusive range `[start, end]` — yields `end`
 // as the last value, then stops.
-/// Iterates the inclusive range `[start, end]` for any `T: Step + Copy`.
-pub struct RangeOfIncl<T: Step + Copy> {
+/// The inclusive range `[start, end]` (Rust's `RangeInclusive<T>`); an iterator for `T: Step`.
+pub struct RangeOfIncl<T: Copy> {
     /// Next value to yield.
     pub start: T,
     /// Inclusive upper bound.
@@ -176,25 +178,30 @@ pub struct RangeOfIncl<T: Step + Copy> {
 }
 
 /// Creates the inclusive range `[start, end]`; empty when `end` precedes `start`.
-pub fn range_incl_of<T: Step + Copy>(start: T, end: T) -> RangeOfIncl<T> {
+pub fn range_incl_of<T: Copy>(start: T, end: T) -> RangeOfIncl<T> {
     return RangeOfIncl { start: start, end: end, done: false };
 }
 
-impl<T: Step + Copy> RangeOf<T> {
+impl<T: PartialOrd + Copy> RangeOf<T> {
     /// Returns `true` if `item` lies in `[start, end)` (Rust's `Range::contains`).
     pub fn contains(&self, item: &T) -> bool {
-        return !(*item).step_lt(self.start) && (*item).step_lt(self.end);
+        return self.start <= *item && *item < self.end;
     }
+    /// Returns `true` if the range holds no value (Rust's `Range::is_empty`).
+    pub fn is_empty(&self) -> bool { return !(self.start < self.end); }
 }
 
-impl<T: Step + Copy> RangeOfIncl<T> {
+impl<T: Copy> RangeOfIncl<T> {
     /// The lower bound (Rust's `RangeInclusive::start`).
     pub fn start(&self) -> &T { return &self.start; }
     /// The upper bound (Rust's `RangeInclusive::end`).
     pub fn end(&self) -> &T { return &self.end; }
+}
+
+impl<T: PartialOrd + Copy> RangeOfIncl<T> {
     /// Returns `true` if `item` lies in `[start, end]` (Rust's `RangeInclusive::contains`).
     pub fn contains(&self, item: &T) -> bool {
-        return !(*item).step_lt(self.start) && !self.end.step_lt(*item);
+        return self.start <= *item && *item <= self.end;
     }
 }
 
@@ -217,13 +224,13 @@ impl<T: Step + Copy> Iterator for RangeOfIncl<T> {
 // returns None — callers must impose their own termination
 // (`.take(n)` etc.).
 /// Iterates unboundedly from `start`; `next()` never returns `None`.
-pub struct RangeOfFrom<T: Step + Copy> {
+pub struct RangeOfFrom<T: Copy> {
     /// Next value to yield.
     pub start: T,
 }
 
 /// Creates the unbounded range `[start, ..)`; terminate externally (e.g. `.take(n)`).
-pub fn range_from_of<T: Step + Copy>(start: T) -> RangeOfFrom<T> {
+pub fn range_from_of<T: Copy>(start: T) -> RangeOfFrom<T> {
     return RangeOfFrom { start: start };
 }
 
@@ -244,13 +251,13 @@ impl<T: Step + Copy> Iterator for RangeOfFrom<T> {
 // either; it's mainly used as a slicing-index shape).
 /// Carries the exclusive upper bound of a start-less range `[.., end)`.
 /// Slicing-index shape; not an iterator.
-pub struct RangeOfTo<T: Step + Copy> {
+pub struct RangeOfTo<T: Copy> {
     /// Exclusive upper bound.
     pub end: T,
 }
 
 /// Creates a `RangeOfTo<T>` carrying the exclusive upper bound `end`.
-pub fn range_to_of<T: Step + Copy>(end: T) -> RangeOfTo<T> {
+pub fn range_to_of<T: Copy>(end: T) -> RangeOfTo<T> {
     return RangeOfTo { end: end };
 }
 
@@ -258,14 +265,29 @@ pub fn range_to_of<T: Step + Copy>(end: T) -> RangeOfTo<T> {
 // Same caller-supplied-start model as RangeOfTo.
 /// Carries the inclusive upper bound of a start-less range `[.., end]`.
 /// Slicing-index shape; not an iterator.
-pub struct RangeOfToIncl<T: Step + Copy> {
+pub struct RangeOfToIncl<T: Copy> {
     /// Inclusive upper bound.
     pub end: T,
 }
 
 /// Creates a `RangeOfToIncl<T>` carrying the inclusive upper bound `end`.
-pub fn range_to_incl_of<T: Step + Copy>(end: T) -> RangeOfToIncl<T> {
+pub fn range_to_incl_of<T: Copy>(end: T) -> RangeOfToIncl<T> {
     return RangeOfToIncl { end: end };
+}
+
+impl<T: PartialOrd + Copy> RangeOfFrom<T> {
+    /// Returns `true` if `item` lies in `[start, ..)` (Rust's `RangeFrom::contains`).
+    pub fn contains(&self, item: &T) -> bool { return self.start <= *item; }
+}
+
+impl<T: PartialOrd + Copy> RangeOfTo<T> {
+    /// Returns `true` if `item` lies in `[.., end)` (Rust's `RangeTo::contains`).
+    pub fn contains(&self, item: &T) -> bool { return *item < self.end; }
+}
+
+impl<T: PartialOrd + Copy> RangeOfToIncl<T> {
+    /// Returns `true` if `item` lies in `[.., end]` (Rust's `RangeToInclusive::contains`).
+    pub fn contains(&self, item: &T) -> bool { return *item <= self.end; }
 }
 
 // §6.12: `RangeOfFull` — unbounded `[…, …)`. Stateless; carries
@@ -615,3 +637,26 @@ impl FusedIterator for RangeFromI32 {}
 impl FusedIterator for RangeFromI64 {}
 impl FusedIterator for RangeInclI32 {}
 impl FusedIterator for RangeInclI64 {}
+
+// Rust's `Range` / `RangeInclusive` / `RangeFrom` / `Rev` iterators are Clone (not Copy).
+impl Clone for RangeI32 { fn clone(&self) -> RangeI32 { return RangeI32 { current: self.current, end: self.end }; } }
+impl Clone for RangeI64 { fn clone(&self) -> RangeI64 { return RangeI64 { current: self.current, end: self.end }; } }
+impl Clone for RevRangeI32 { fn clone(&self) -> RevRangeI32 { return RevRangeI32 { current: self.current, start: self.start }; } }
+impl Clone for RevRangeI64 { fn clone(&self) -> RevRangeI64 { return RevRangeI64 { current: self.current, start: self.start }; } }
+impl Clone for RangeFromI32 { fn clone(&self) -> RangeFromI32 { return RangeFromI32 { current: self.current }; } }
+impl Clone for RangeFromI64 { fn clone(&self) -> RangeFromI64 { return RangeFromI64 { current: self.current }; } }
+impl Clone for RangeInclI32 {
+    fn clone(&self) -> RangeInclI32 { return RangeInclI32 { current: self.current, end: self.end, done: self.done }; }
+}
+impl Clone for RangeInclI64 {
+    fn clone(&self) -> RangeInclI64 { return RangeInclI64 { current: self.current, end: self.end, done: self.done }; }
+}
+// Rust's `Range<T>` and its kin are Clone (T is Copy here).
+impl<T: Copy> Clone for RangeOf<T> { fn clone(&self) -> RangeOf<T> { return RangeOf { start: self.start, end: self.end }; } }
+impl<T: Copy> Clone for RangeOfIncl<T> {
+    fn clone(&self) -> RangeOfIncl<T> { return RangeOfIncl { start: self.start, end: self.end, done: self.done }; }
+}
+impl<T: Copy> Clone for RangeOfFrom<T> { fn clone(&self) -> RangeOfFrom<T> { return RangeOfFrom { start: self.start }; } }
+impl<T: Copy> Clone for RangeOfTo<T> { fn clone(&self) -> RangeOfTo<T> { return RangeOfTo { end: self.end }; } }
+impl<T: Copy> Clone for RangeOfToIncl<T> { fn clone(&self) -> RangeOfToIncl<T> { return RangeOfToIncl { end: self.end }; } }
+impl Clone for RangeOfFull { fn clone(&self) -> RangeOfFull { return RangeOfFull {}; } }

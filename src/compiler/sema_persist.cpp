@@ -40,6 +40,7 @@ struct SemaPersistAccess {
     using BlanketImpl = SC::BlanketImpl;
     using TraitRelCol = SC::TraitRelCol;
     using TraitRelSig = SC::TraitRelSig;
+    using OpaqueDef = SC::OpaqueDef;
     using SourceRelOp = SC::SourceRelOp;
     using SourceRelBind = SC::SourceRelBind;
     using MappingInfo = SC::MappingInfo;
@@ -75,17 +76,19 @@ FIELDS(LogosTypeBuilder, F(kind), F(mut_ptr), F(pointee), F(lifetime), F(elem), 
        F(type_var_name), F(assoc_base), F(assoc_type_name), F(gat_args), F(const_val));
 FIELDS(TraitBound, F(trait_name), F(canonical_trait), F(identity_trait), F(trait_def), F(type_args),
        F(lifetime_args), F(hrtb_binders), F(assoc_eqs), F(assoc_bounds), F(fn_params), F(fn_ret),
-       F(is_fn_family), F(fn_level), F(is_relaxed), F(on_ref_subject), F(is_ref_mut));
+       F(is_fn_family), F(fn_level), F(is_relaxed), F(unresolved_in_scope), F(on_ref_subject), F(is_ref_mut));
 FIELDS(TypeParam, F(name), F(bounds), F(is_variadic), F(is_const), F(const_type), F(default_type),
        F(lifetime_outlives), F(implicit_sized), F(spelling));
+FIELDS(Visibility, F(is_public), F(scope));
 FIELDS(DefEntry, F(kind), F(package), F(name), F(vis));
+FIELDS(Reexport, F(pkg), F(item), F(vis));
 FIELDS(obl::AssocItem, F(name), F(type), F(params), F(lt_params));
 FIELDS(MetaprogHandlerStage, F(trigger), F(hook_fn), F(def_ast_idx), F(def_source_file), F(implements));
 FIELDS(MetaprogTargetStage, F(ast_idx), F(item_offset), F(trigger), F(target_name), F(home));
-FIELDS(A::FieldInfo, F(name), F(type), F(is_pub), F(is_variadic), F(doc));
-FIELDS(A::StructInfo, F(fields), F(type_params), F(lifetime_params), F(lifetime_outlives), F(is_pub),
-       F(is_module_only), F(source_file), F(package), F(module_id), F(non_exhaustive), F(is_data_plain),
-       F(is_annotation_type), F(must_use), F(def), F(is_tuple_struct), F(no_auto_drop), F(is_dst),
+FIELDS(A::FieldInfo, F(name), F(type), F(vis), F(is_variadic), F(doc));
+FIELDS(A::StructInfo, F(fields), F(type_params), F(lifetime_params), F(lifetime_outlives), F(vis),
+       F(source_file), F(package), F(module_id), F(non_exhaustive), F(is_data_plain),
+       F(is_annotation_type), F(must_use), F(def), F(is_tuple_struct), F(no_auto_drop),
        F(self_describing), F(rel_ptr), F(pinned), F(zone_mut), F(zoned2), F(borrow_carrying),
        F(non_null), F(is_union), F(repr_transparent), F(base_name), F(spec_patterns), F(doc),
        F(is_schema), F(schema_type_code), F(schema_fields), F(schema_keys), F(is_schema_enum),
@@ -94,24 +97,24 @@ FIELDS(A::OwnerId, F(nominal), F(ref), F(shape));
 FIELDS(A::FuncInfo, F(param_types), F(ret_type), F(owner_id), F(def), F(method_name), F(reg_seq),
        F(owner_self), F(type_params), F(is_vararg), FK(decl_key, NK_STR), F(rpit_written),
        F(impl_target_pattern), F(written_ref_slice), F(impl_tparam_count), F(lifetime_params),
-       F(lifetime_outlives), F(is_pub), F(is_unsafe), F(target_features), F(concrete_where),
-       F(is_module_only), F(is_extern), F(is_fn_macro), F(fn_hints), F(is_token_macro), F(base_name),
+       F(lifetime_outlives), F(vis), F(is_unsafe), F(target_features), F(concrete_where),
+       F(is_extern), F(is_fn_macro), F(fn_hints), F(is_token_macro), F(base_name),
        F(owner_struct), F(is_method), F(signature_key), F(symbol_name), F(source_file), F(package),
        F(unit_key), F(module_id), F(doc), F(trait_name), F(trait_package), F(trait_type_args),
        F(body_always_diverges));
 FIELDS(A::VariantInfo, F(name), F(value), F(payload_types), F(payload_field_names), F(is_variadic),
        F(is_struct_shape), F(doc));
-FIELDS(A::EnumInfo, F(variants), F(is_pub), F(is_module_only), F(package), F(def), F(module_id),
+FIELDS(A::EnumInfo, F(variants), F(vis), F(package), F(def), F(module_id),
        F(type_params), F(lifetime_params), F(backing_type), F(explicit_disc), F(doc), F(zoned2),
        F(must_use), F(borrow_carrying), F(non_exhaustive));
 FIELDS(A::ParamBound, F(param_name), F(trait_name), F(canonical_trait), F(identity_trait), F(trait_def));
 FIELDS(A::TraitMethodInfo, F(name), F(type_params), F(param_types), F(ret_type), F(has_default),
        F(is_unsafe), F(lifetime_params), F(lifetime_outlives), F(has_self_receiver),
        F(requires_sized_self), F(where_param_bounds), F(self_proj_bounds), F(default_ast),
-       F(default_holder), F(fn_hints), F(doc));
+       F(default_holder), F(fn_hints), F(doc), F(tparam_outlives));
 FIELDS(A::AssocTypeInfo, F(name), F(bounds), F(type_params), F(default_type), F(doc));
 FIELDS(A::AssocConstInfo, F(name), F(type), F(has_default), F(default_value_ast), F(type_ast), F(doc));
-FIELDS(A::TraitInfo, F(name), F(is_pub), F(is_module_only), F(package), F(type_params),
+FIELDS(A::TraitInfo, F(name), F(vis), F(package), F(type_params),
        F(lifetime_params), F(methods), F(assoc_types), F(assoc_consts), F(supertraits), F(is_unsafe),
        F(is_auto), F(must_use), F(is_writ), F(doc), F(predeclared), F(def));
 FIELDS(A::ImplInfo, F(trait_name), F(target_type), F(is_unsafe), F(is_negative), F(target_typeref),
@@ -121,21 +124,22 @@ FIELDS(A::ImplInfo, F(trait_name), F(target_type), F(is_unsafe), F(is_negative),
        F(line), F(from_binary), F(module_id));
 FIELDS(A::ImplItems, F(types), F(consts), FK(methods, NK_VALS), F(trait_type_args), F(lifetime_params),
        F(lifetime_outlives));
-FIELDS(A::TypeAliasEntry, F(type), F(type_params), F(lifetime_params), F(package), F(def), F(rhs_node),
+FIELDS(A::TypeAliasEntry, F(type), F(type_params), F(lifetime_params), F(package), F(vis), F(def), F(rhs_node),
        F(holder));
 FIELDS(A::GenericConstEntry, F(type_params), F(value_node), F(holder));
 // cached_value: a lazily filled LIR cache, never persisted (decodes empty).
-FIELDS(A::AssocConstEntry, F(type), F(value_ast), F(doc));
+FIELDS(A::AssocConstEntry, F(type), F(value_ast), F(doc), F(vis), F(package));
 FIELDS(A::BlanketImpl, F(trait_name), F(target_typevar), F(bound_trait), F(extra_bounds),
        F(canonical_trait), F(canonical_bound_trait), F(canonical_extra_bounds), F(method_name),
        F(mangled_name), FK(impl_node, NK_STR), F(primary_assoc_eqs), F(extra_assoc_eqs));
 FIELDS(A::TraitRelCol, F(name), F(ty), F(node));
 FIELDS(A::TraitRelSig, F(rel), F(cols), F(file), F(line));
+FIELDS(A::OpaqueDef, F(params), F(bounds), F(shown), F(captures_regions));
 FIELDS(A::SourceRelOp, F(col), F(cmp), F(fn), F(exact));
 FIELDS(A::SourceRelBind, F(trait_name), F(trait_key), F(rel), F(mat_fn), F(mat_module), F(ops),
        F(size_fn), F(ord_col), F(uniq_cols), F(ndv), F(aggs), F(est_cols), F(est_fn), F(cols));
 FIELDS(A::MappingInfo, F(src_param_name), F(src_param_type), F(body_text), F(nrels), F(pub_mask),
-       F(enrichable), F(type_param), F(bound), F(is_pub), F(is_module_only), F(package), F(module_id),
+       F(enrichable), F(type_param), F(bound), F(vis), F(package), F(module_id),
        F(scalars));
 FIELDS(A::ImplKey, F(trait_def), F(target));
 FIELDS(A::AssocKey, F(trait_def), F(targs), F(target), F(name));
@@ -146,7 +150,7 @@ FIELDS(SemaCheckerSnapshot, F(structs), F(datatypes), F(struct_specs_sema), F(ex
        F(module_consts), F(module_const_values), F(generic_consts), F(traits), F(defs), F(impls),
        F(impls_all), F(assoc_const_impls), F(impl_assoc_consts), F(blanket_impls), F(metaprog_handlers),
        F(metaprog_targets), F(copy_types), F(conditional_copy), F(pkg_reexports), F(pub_variant_aliases),
-       F(pub_item_aliases), F(trait_rels), F(source_impls), F(mappings), F(builtin_sources_seeded),
+       F(pub_item_aliases), F(trait_rels), F(opaque_defs), F(opaque_hidden), F(source_impls), F(mappings), F(builtin_sources_seeded),
        F(first_struct_decl), F(module_statics), F(module_static_muts), F(module_extern_statics),
        F(collected_holders));
 #undef FIELDS
@@ -164,14 +168,14 @@ template <class T, class... X> constexpr size_t field_count() {
 template <class T> constexpr size_t listed() { return std::tuple_size_v<std::decay_t<decltype(Fields<T>::list)>>; }
 #define CHECK_COUNT(T, extra) static_assert(field_count<T>() == listed<T>() + (extra), #T)
 CHECK_COUNT(LogosTypeBuilder, 0); CHECK_COUNT(TraitBound, 0); CHECK_COUNT(TypeParam, 0);
-CHECK_COUNT(DefEntry, 0); CHECK_COUNT(obl::AssocItem, 0); CHECK_COUNT(MetaprogHandlerStage, 0);
+CHECK_COUNT(Visibility, 0); CHECK_COUNT(Reexport, 0); CHECK_COUNT(DefEntry, 0); CHECK_COUNT(obl::AssocItem, 0); CHECK_COUNT(MetaprogHandlerStage, 0);
 CHECK_COUNT(MetaprogTargetStage, 0); CHECK_COUNT(A::FieldInfo, 0); CHECK_COUNT(A::StructInfo, 0);
 CHECK_COUNT(A::OwnerId, 0); CHECK_COUNT(A::FuncInfo, 1); CHECK_COUNT(A::VariantInfo, 0);
 CHECK_COUNT(A::EnumInfo, 0); CHECK_COUNT(A::ParamBound, 0); CHECK_COUNT(A::TraitMethodInfo, 0);
 CHECK_COUNT(A::AssocTypeInfo, 0); CHECK_COUNT(A::AssocConstInfo, 0); CHECK_COUNT(A::TraitInfo, 0);
 CHECK_COUNT(A::ImplInfo, 0); CHECK_COUNT(A::ImplItems, 0); CHECK_COUNT(A::TypeAliasEntry, 0);
 CHECK_COUNT(A::GenericConstEntry, 0); CHECK_COUNT(A::AssocConstEntry, 1); CHECK_COUNT(A::BlanketImpl, 0);
-CHECK_COUNT(A::TraitRelCol, 0); CHECK_COUNT(A::TraitRelSig, 0); CHECK_COUNT(A::SourceRelOp, 0);
+CHECK_COUNT(A::TraitRelCol, 0); CHECK_COUNT(A::TraitRelSig, 0); CHECK_COUNT(A::OpaqueDef, 0); CHECK_COUNT(A::SourceRelOp, 0);
 CHECK_COUNT(A::SourceRelBind, 0); CHECK_COUNT(A::MappingInfo, 0); CHECK_COUNT(A::ImplKey, 0);
 CHECK_COUNT(A::AssocKey, 0); CHECK_COUNT(SemaCheckerSnapshot, 2);
 #undef CHECK_COUNT
@@ -758,6 +762,12 @@ struct Splitter {
         by(s.pub_variant_aliases, &Snap::pub_variant_aliases, [](auto& x) { return x.first; });
         by(s.pub_item_aliases, &Snap::pub_item_aliases, [](auto& x) { return x.first; });
         by(s.trait_rels, &Snap::trait_rels, [&](auto& x) { return of_def(x.first); });
+        auto opaque_pkg = [](auto& x) {   // `impl#<pkg>::<signature>#<n>`
+            const auto p = x.first.find("::");
+            return p == std::string::npos ? std::string() : x.first.substr(5, p - 5);
+        };
+        by(s.opaque_defs, &Snap::opaque_defs, opaque_pkg);
+        by(s.opaque_hidden, &Snap::opaque_hidden, opaque_pkg);
         for (auto& [k, vs] : s.source_impls)
             for (auto& v : vs)
                 if (Snap* f = to(!v.mat_module.empty() ? v.mat_module : prefix(k))) f->source_impls[k].push_back(v);
@@ -919,7 +929,7 @@ namespace {
 // key -> [fragment index, record], with the indexes a consumer's sweeps would
 // build: name -> [fragment index, generic, key]*.
 enum SemaRootKey : uint8_t { SR_VERSION = 1, SR_DEPS, SR_FRAGS, SR_PKGS, SR_FUNCS, SR_GFUNCS, SR_INDEX, SR_DECLS };
-constexpr int64_t kSemaVersion = 11;  // 11: a source rel's estimate (ADR 0048 R11.3); 10: a source rel's aggs (ADR 0048 R9.3); 9: a trait's must_use; 8: deps carry digests (ADR 0046 D4); 7: decl_symbols in place (R5o); 6: archive-wide function maps and index (R5l-c); 5: a Writ tree; 4: LEB128
+constexpr int64_t kSemaVersion = 15;  // 15: an fn's opaque result types (ADR 0054 R5); 14: a re-export carries its visibility (ADR 0054 R4); 13: field, alias and inherent const visibility (ADR 0054 R2); 12: one Visibility value per item (ADR 0054 R1); 11: a source rel's estimate (ADR 0048 R11.3); 10: a source rel's aggs (ADR 0048 R9.3); 9: a trait's must_use; 8: deps carry digests (ADR 0046 D4); 7: decl_symbols in place (R5o); 6: archive-wide function maps and index (R5l-c); 5: a Writ tree; 4: LEB128
 using FuncInfo = A::FuncInfo;
 
 [[noreturn]] void fn_ice(const std::string& why) {
@@ -1748,6 +1758,7 @@ void SemaChecker::persist_install_(const std::vector<writ::Writ>& asts, lir::LPr
         if (b.mangled_name.starts_with("$marker$")) b.mangled_name.clear();
     lir_covered_ = covered;
     merged->collected_holders = std::move(covered);
+    prog.opaque_hidden.insert(merged->opaque_hidden.begin(), merged->opaque_hidden.end());
     install_snapshot(std::move(merged));
     // R4d: the WritStatic literals these packages registered (collect no longer sees them).
     std::set<Arch> archs;
@@ -1815,13 +1826,14 @@ template <class F> void for_lir_vectors(lir::LProgram& p, F&& f) {
     f(8, p.impls); f(9, p.inst_annotations); f(10, p.dispatch_entries); f(11, p.module_inner_docs);
 }
 static_assert(sp::kLirVectors == 12);
-// The rest of an LProgram: lowering an AST R4d persists must not touch it.
+// The rest of an LProgram: lowering an AST R4d persists must not touch it (opaque_hidden is
+// the sema section's).
 std::vector<size_t> lir_side_state(const lir::LProgram& p) {
     return {p.trait_decls.size(), p.method_templates.size(), p.closure_bodies.size(), p.reflect_requests.size(),
             p.reflection_globals.size(), p.metaprog_handlers.size(), p.metaprog_targets.size(),
             p.pending_trait_facts.size(), p.metacall_sites.size(), p.pending.size(), p.factory_demands.size(),
             p.deem_plans.size(), p.cfg_classes.size(), p.deem_plan_insts.size(), p.macro_arg_blobs.size(),
-            p.opaque_hidden.size(), p.opaque_impls.size(), p.vtables.size(),
+            p.opaque_impls.size(), p.vtables.size(),
             p.drop_symbols.size(), p.dst_len_symbols.size(), p.lang_items.size()};
 }
 const writ::TinyObjectMap* tmap(writ::AnyVal v) {
@@ -2069,6 +2081,13 @@ bool SemaChecker::lir_install_(lir::LProgram& prog) {
         body = body || fn_is_metaprog_handler(n) || fn_is_metaprog_keep(n);
     });
     if (body) return false;
+    // A method appended to a struct another file declares (`impl Box<str>` beside `Box`): when that
+    // struct is not lowered yet in this compile, the file is lowered from its AST instead.
+    if (auto* ops0 = tarr(frag->get(sp::LF_OPS)))
+        for (uint64_t i = 0; i + 3 < ops0->size(); i += 4)
+            if (std::none_of(prog.structs.begin(), prog.structs.end(), [&](auto& x) {
+                    return x.pkg() == tstr(ops0->get(i + 1)) && x.name() == tstr(ops0->get(i + 2)); }))
+                return false;
     writ::DeepCopyState& ds = lir_in_for_(*b->archive, prog);
     lower_module_prescan_(cur_root_);
     const writ::Arena* pa = prog.type_pool.arena();

@@ -1,0 +1,1 @@
+deem: `update` on a positional target sets its value; `pos` is the row's position, not a column it owns (ADR 0048 R24)

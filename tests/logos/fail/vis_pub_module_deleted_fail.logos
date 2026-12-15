@@ -1,0 +1,6 @@
+// ADR 0054 Q2: `pub(module)` is deleted; Rust's `pub(crate)` is the spelling.
+package vis_pub_module_deleted_fail;
+
+pub(module) fn g() -> i32 { return 1i32; }
+
+fn main() -> i32 { return g(); }

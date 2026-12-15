@@ -112,8 +112,8 @@
     {
       "id": "module.vis.struct-pub-and-module-only",
       "domain": "module",
-      "title": "Struct/datatype/schema items record pub and pub(module) independently",
-      "statement": "Every struct, datatype, schema, and schema-enum item independently records an is_pub flag (parsed from an IS_PUB value node, default false) and an is_module_only flag (`pub(module)`, via read_module_vis) — the two visibility axes are orthogonal per item.",
+      "title": "Every item records one visibility value",
+      "statement": "Every struct, datatype, schema, schema-enum, enum, trait, fn and mapping item records one visibility value (`Visibility`: Public, or Restricted to a package scope; private = Restricted to the own package, `pub(crate)` = the module root), read by `read_vis` from IS_PUB and the VIS sub-node.",
       "evidence": [
         "src/compiler/sema_collect.cpp#L3913-L3917",
         "src/compiler/sema_collect.cpp#L4027-L4031",

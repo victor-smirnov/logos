@@ -1,0 +1,11 @@
+// ADR 0059 R4b: an entry column's text is written from its resolved type, component by component. A tuple reached
+// through an alias has no written component text, so a nominal component in it is refused rather than given a
+// spelling the compiler invented; a builtin-only tuple alias (`(u64, str)`) is written out. Logos design (ADR 0059 D3).
+package canon_entry_tuple_alias_nominal_fail;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+pub struct Id { pub v: u64 }
+type P = (u64, Id);
+container S { kind ordered_map; entry { key: P, val: str } value unbounded; measure max(key); }
+fn main() -> i32 { return 0i32; }

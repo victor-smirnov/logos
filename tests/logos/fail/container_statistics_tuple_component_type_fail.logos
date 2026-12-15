@@ -1,0 +1,8 @@
+// ADR 0048 R18 — Canon: a `str` component of a tuple key is not a statistic column.
+package test;
+
+use logos.lcm.canon.container_item;
+
+container M { kind ordered_map; entry { key: (str, u32), val: () } measure max(key); statistics (key.0); }
+
+fn main() -> i32 { return 0i32; }

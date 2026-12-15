@@ -13,3 +13,12 @@ pub fn use_internal(x: i32) -> i32 {
     // intra-package visibility works across files.
     return internal_helper(x) + 1;
 }
+
+// ADR 0054 R3: two traits of one type sharing a method name (the second impl's
+// method is filed under a trait-qualified base); each impl's methods still take
+// their trait's visibility, so another module calls both.
+pub trait TwinA { fn twin(&self) -> i32; }
+pub trait TwinB { fn twin(&self) -> i32; }
+pub struct Twins { pub v: i32 }
+impl TwinA for Twins { fn twin(&self) -> i32 { self.v } }
+impl TwinB for Twins { fn twin(&self) -> i32 { self.v * 10 } }

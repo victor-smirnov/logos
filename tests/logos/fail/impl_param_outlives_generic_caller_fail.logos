@@ -1,0 +1,11 @@
+// A generic caller must prove the method's `A: 'a` for its own B (rustc E0309) (rustc 1.98.1: refused).
+package impl_param_outlives_generic_caller_fail;
+use logos.std.fmt;
+static mut G: i64 = 7;
+static P: i64 = 5;
+fn g<'a>() -> &'a i64 { unsafe { &*(&raw const G) } }
+struct W<A> { a: A }
+struct S;
+impl<A> W<A> { fn lk<'a>(self) -> &'a i64 where A: 'a { g() } }
+fn go<'a, B>(w: W<B>) -> &'a i64 { w.lk() }
+fn main() { let r: &'static i64 = go(W { a: &P }); println!("{}", *r); }

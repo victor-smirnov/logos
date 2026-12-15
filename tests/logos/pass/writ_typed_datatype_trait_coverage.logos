@@ -1,6 +1,6 @@
 // TypedValue across the trait walkers (writ): stringify + equal + hash +
 // clone all traverse @Type values.
-package writ_typed_datatype_trait_coverage;
+package writ_typed_datatype_trait_coverage; use logos.lang.ops;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
 use logos.mem.writ.parser;

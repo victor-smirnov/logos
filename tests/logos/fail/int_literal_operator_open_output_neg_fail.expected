@@ -1,0 +1,1 @@
+type annotations needed: the operand of `-` is the `Output` of `S: Add<{integer}>` (E0282)

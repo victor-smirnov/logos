@@ -1,7 +1,0 @@
-package attr_global_allocator_unsupported_fail;
-// `#[global_allocator]` routes every heap allocation through the static in
-// Rust; Logos has no GlobalAlloc hook, so the attribute is refused rather than
-// compiled without its effect (it was an ignored unknown annotation).
-#[global_allocator]
-pub static THE_ANSWER: i32 = 42;
-fn main() -> i32 { return 0i32; }

@@ -1,0 +1,8 @@
+// `let x = 2.0; x.sqrt()`: a `{float}` variable has no inherent methods until its type is known; rustc
+// E0689 "can't call method `sqrt` on ambiguous numeric type `{float}`" (rustc 1.98.1 --edition 2021).
+// The binding was typed f64 at the `let` and the call compiled (squeue float_literal_variable_refused).
+package float_var_inherent_method_fail;
+fn main() -> i32 {
+    let x = 2.0;
+    return x.sqrt() as i32;
+}

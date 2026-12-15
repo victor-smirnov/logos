@@ -9,7 +9,8 @@
 //   - both maps (ObjectMap) of equal size where every key of `a` maps to an
 //     equal value in `b` (order- and capacity-independent);
 //   - both typed arrays of the same element code with identical raw bytes;
-//   - both TypedValues with equal {type_name, params, init}.
+//   - both TypedValues with equal {type_name, params, init};
+//   - both tiny maps (a type document) of one schema with the same keys and equal values.
 //
 // Self-relative WAny needs no bases — works across documents (rodata blob vs
 // runtime container alike). Follows the same direct-walker foundation as
@@ -77,6 +78,22 @@ fn writ_equal_d(a: WAny, b: WAny, depth: i64) -> bool {
             while i < n {
                 if !writ_equal_d(aa.get(i), ab.get(i), depth + 1i64) { return false; }
                 i = i + 1;
+            }
+            return true;
+        }
+    }
+    // A bitmap-indexed tiny map (a type document, ADR 0060): same schema, same keys, equal values.
+    if a.is_tinymap() || b.is_tinymap() {
+        if !(a.is_tinymap() && b.is_tinymap()) { return false; }
+        unsafe {
+            let ta: &WMap<Wu6, WAny> = &*(a.resolve() as *const WMap<Wu6, WAny>);
+            let tb: &WMap<Wu6, WAny> = &*(b.resolve() as *const WMap<Wu6, WAny>);
+            if ta.schema_type_code() != tb.schema_type_code() || ta.size() != tb.size() { return false; }
+            let mut k: u8 = 0u8;
+            while k < 52u8 {
+                if ta.contains(k) != tb.contains(k) { return false; }
+                if ta.contains(k) && !writ_equal_d(ta.get(k), tb.get(k), depth + 1i64) { return false; }
+                k = k + 1u8;
             }
             return true;
         }

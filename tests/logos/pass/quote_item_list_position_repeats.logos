@@ -1,0 +1,84 @@
+// quote_item_list_position_repeats — a `#(...)*` repetition at every item-list
+// position Rust's quote! repeats over, each run against its hand-written twin.
+// Closes squeue quote_trait_item_repeat_refused, quote_extern_item_repeat_refused,
+// quote_enum_variant_repeat_refused, and three positions the audit missed
+// (enum struct-variant fields, enum tuple payload, tuple struct fields): each was
+// a syntax error with its plain form parsing. A name is `name_slot` (IDENT or
+// `#name`, spread into the item's map), so no `#name` twin per alternative.
+// Expected by hand (generated / twin alike):
+//   trait fns a, bb -> 1, 2 (their names' lengths)        check 1
+//   trait consts a, bb = 3 by default -> 3 + 3 = 6         check 2
+//   extern "C" labs, llabs at -5 -> 5, 5                    check 3
+//   enum variants Va, Vb, Vc -> ordinals 0, 1, 2           check 4
+//   struct-variant fields x, y of V { x: 1, y: 2 } -> 3    check 5
+//   payload V(i64, u8) of V(7, 1) -> 8                      check 6
+//   tuple struct (i64, u8) of (5, 3) -> 8                   check 7
+package quote_item_list_position_repeats;
+use logos.std.compiler.metaprog;
+use logos.mem.collections.vec;
+use logos.mem.string;
+use logos.std.io;
+
+fn gen() -> QuoteItemBlob {
+    let mut f: Vec<Ident> = Vec::<Ident>::new(); f.push(Ident::new("a")); f.push(Ident::new("bb"));
+    let mut e: Vec<Ident> = Vec::<Ident>::new(); e.push(Ident::new("labs")); e.push(Ident::new("llabs"));
+    let mut v: Vec<Ident> = Vec::<Ident>::new(); v.push(Ident::new("Va")); v.push(Ident::new("Vb")); v.push(Ident::new("Vc"));
+    let mut g: Vec<Ident> = Vec::<Ident>::new(); g.push(Ident::new("x")); g.push(Ident::new("y"));
+    let mut t: Vec<TypeH> = Vec::<TypeH>::new(); t.push(type_named("i64", 0u32)); t.push(type_named("u8", 0u32));
+    return quote_item! {
+        trait GT { #( fn #f(&self) -> u64; )* }
+        struct GS { k: u64 }
+        impl GT for GS { #( fn #f(&self) -> u64 { return ##f.len() as u64; } )* }
+        trait GC { #( const #f: u64 = 3u64; )* }
+        impl GC for GS {}
+        extern "C" { #( fn #e(x: i64) -> i64; )* }
+        enum GE { #( #v ),* }
+        enum GF { V { #( #g: i64, )* } }
+        enum GP { V(#(#t),*) }
+        struct GU( #(#t),* );
+    };
+}
+metacall gen();
+
+trait HT { fn a(&self) -> u64; fn bb(&self) -> u64; }
+struct HS { k: u64 }
+impl HT for HS { fn a(&self) -> u64 { return 1u64; } fn bb(&self) -> u64 { return 2u64; } }
+trait HC { const a: u64 = 3u64; const bb: u64 = 3u64; }
+impl HC for HS {}
+enum HE { Va, Vb, Vc }
+enum HF { V { x: i64, y: i64 } }
+enum HP { V(i64, u8) }
+struct HU(i64, u8);
+
+fn ge_ord(x: GE) -> i64 { return match x { GE::Va => 0i64, GE::Vb => 1i64, GE::Vc => 2i64 }; }
+fn he_ord(x: HE) -> i64 { return match x { HE::Va => 0i64, HE::Vb => 1i64, HE::Vc => 2i64 }; }
+
+fn fail(n: i64) -> i32 {
+    let mut msg: String = String::from("FAIL quote_item_list_position_repeats: check ");
+    msg.push_i64(n);
+    eprintln_string(&msg);
+    return 1i32;
+}
+
+fn main() -> i32 { unsafe {
+    let gs: GS = GS { k: 0u64 };
+    let hs: HS = HS { k: 0u64 };
+    if gs.a() != 1u64 || gs.bb() != 2u64 || gs.a() != hs.a() || gs.bb() != hs.bb() { return fail(1i64); }
+    if GS::a + GS::bb != 6u64 || HS::a + HS::bb != 6u64 { return fail(2i64); }
+    if labs(-5i64) != 5i64 || llabs(-5i64) != 5i64 { return fail(3i64); }
+    if ge_ord(GE::Va) != 0i64 || ge_ord(GE::Vc) != 2i64 || ge_ord(GE::Vb) != he_ord(HE::Vb) { return fail(4i64); }
+    let gf: GF = GF::V { x: 1i64, y: 2i64 };
+    let hf: HF = HF::V { x: 1i64, y: 2i64 };
+    let sf: i64 = match gf { GF::V { x, y } => x + y };
+    let tf: i64 = match hf { HF::V { x, y } => x + y };
+    if sf != 3i64 || sf != tf { return fail(5i64); }
+    let gp: GP = GP::V(7i64, 1u8);
+    let hp: HP = HP::V(7i64, 1u8);
+    let sp: i64 = match gp { GP::V(a, b) => a + b as i64 };
+    let tp: i64 = match hp { HP::V(a, b) => a + b as i64 };
+    if sp != 8i64 || sp != tp { return fail(6i64); }
+    let gu: GU = GU(5i64, 3u8);
+    let hu: HU = HU(5i64, 3u8);
+    if gu.0 + gu.1 as i64 != 8i64 || gu.0 + gu.1 as i64 != hu.0 + hu.1 as i64 { return fail(7i64); }
+    return 0i32;
+} }

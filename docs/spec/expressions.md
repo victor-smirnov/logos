@@ -108,7 +108,7 @@ A negative integer literal with an unsigned suffix (u8/u16/u32/u64/u128) is a co
 
 ### `expr.int-lit.unsuffixed-type` — Unsuffixed integer literal has inferred-integer type
 
-An integer literal without a suffix is given a polymorphic integer-literal type whose concrete type is resolved later by destination-type coercion; only suffixed literals get a fixed primitive type at lowering.
+An integer literal without a suffix is given a polymorphic integer-literal type whose concrete type is resolved later by destination-type coercion; only suffixed literals get a fixed primitive type at lowering. In a function body it is an `{integer}` inference variable, as rustc: every later use in the body may solve it (a binding, an operand, a struct field, a call argument, a trait obligation), and one still open at the end of the function falls back to i32. A cast `v as T` does not solve its operand's variable (`let i = 2; a[i as usize]; n + i` with `n: i64` makes `i` i64); only a literal operand, through parentheses, unary minus or a block's tail, takes the cast's integer type. A shift's two operands are independent variables, its result is the left one's (`let l = 1; let r: u8 = 2; let c = l << r;` leaves `l` and `c` open).
 
 *Source:* `src/compiler/sema_expr.cpp#L256-L258`, `src/compiler/sema_expr.cpp#L292-L293`
 
@@ -122,7 +122,7 @@ An integer literal whose textual form is not a valid integer literal is a compil
 
 ### `expr.litfloat.f32-vs-f64` — Float literal precision from type, default f64
 
-A float literal typed f32 is encoded as a 32-bit float; otherwise it is encoded as a 64-bit float (f64 is the default).
+A float literal typed f32 is encoded as a 32-bit float; otherwise it is encoded as a 64-bit float (f64 is the default). An unsuffixed float literal in a function body is a `{float}` inference variable, as rustc: solved by f32 / f64 only (`let x = 4.5; let y: f32 = x;` makes `x` f32), by an impl selection (the one float type implementing the trait), a struct field or a join like an `{integer}`, and f64 at the end of the function. An inherent method on an unsolved one is E0689 'can't call method on ambiguous numeric type `{float}`'.
 
 *Source:* `src/compiler/mlir_gen_expr.cpp#L301-L311`
 
@@ -354,7 +354,7 @@ If all type args of a generic struct are explicitly supplied and a matching (ful
 
 ### `expr.struct-lit.infer-typevar-from-field` — Infer struct type-param from a directly-typed field value
 
-A struct type-param `T` used directly as a field's declared type is inferred from that field's value type; an uninferred-T field value of IntLit type defaults to T's hint (else i32), and of FloatLit type defaults to T's hint (else f64).
+A struct type-param `T` used directly as a field's declared type is inferred from that field's value type; a field value that is an `{integer}` / `{float}` variable is solved by T's hint when there is one, else `T` is that variable, which a later use (`x + a.f` with `x: i64`) or the struct update's base (`G { a: 20, ..base }` with `base: G<i64>`) solves, i32 / f64 at the end of the function. Outside a function body (no variables) the value defaults to T's hint, else i32 / f64.
 
 *Source:* `src/compiler/sema_expr.cpp#L9779-L9791`
 
@@ -1245,7 +1245,7 @@ s[..]
 
 ### `expr.range.desugar-range-struct` — lo..hi / lo..=hi desugar to stdlib Range constructors
 
-A range expression's bounds are one `Step` type: an integer or a `char` (two different concrete types are E0308; nothing is widened). Unsuffixed bounds (`0..3`) stay one `{integer}` variable that a later use solves. Exclusive `lo..hi` lowers to the generic `range_of` (`RangeOf<T>`, pub `start` / `end`), except that two concrete `i32` or two concrete `i64` bounds still lower to `range_i32` / `range_i64`; inclusive `lo..=hi` lowers to the generic `range_incl_of` (`RangeOfIncl<T>`, `start()` / `end()`), which stores the real end plus a `done` flag (avoiding an overflow-prone `hi+1` encoding at the bound type's maximum value). Missing stdlib constructors are an error.
+A range expression's bounds are one type (two different concrete types are E0308; nothing is widened). An integer or a `char` bound steps (`Step`); a float range (`0.0..1.5`) is a value only: `contains` / `is_empty` (`PartialOrd`), its bounds and `Debug`, and iterating it is refused at the `Iterator` impl's `Step` bound, as rustc's `Range<f64>`. Unsuffixed bounds (`0..3`) stay one `{integer}` variable that a later use solves. Exclusive `lo..hi` lowers to the generic `range_of` (`RangeOf<T>`, pub `start` / `end`), except that two concrete `i32` or two concrete `i64` bounds still lower to `range_i32` / `range_i64`; inclusive `lo..=hi` lowers to the generic `range_incl_of` (`RangeOfIncl<T>`, `start()` / `end()`), which stores the real end plus a `done` flag (avoiding an overflow-prone `hi+1` encoding at the bound type's maximum value). Missing stdlib constructors are an error.
 
 *Source:* `src/compiler/sema_expr.cpp#L1327-L1404`
 
@@ -1307,7 +1307,7 @@ For receiver `p: DataRef<T>` where T is a zoned struct having field `f`, `p.f` i
 
 ### `expr.field.not-a-struct-error` — Field read receiver must be a struct/class
 
-A field read whose receiver does not resolve to a struct or class type is an error ('receiver is not a struct or class'), except during metaprog discovery when the receiver (or its pointee) is already of error type, in which case the error type is propagated silently.
+A field read whose receiver does not resolve to a struct or class type is an error (rustc E0610 "`T` is a primitive type and therefore doesn't have fields" for a scalar, else E0609 "no field `f` on type `T`"), except during metaprog discovery when the receiver (or its pointee) is already of error type, in which case the error type is propagated silently.
 
 *Source:* `src/compiler/sema_expr.cpp#L9460-L9478`
 
@@ -1425,7 +1425,7 @@ A struct field declared variadic with base name `f` additionally matches any acc
 
 ### `expr.field.non-struct-receiver-error` — Diagnostic: field read on a non-struct/class receiver
 
-Reading a field on a receiver whose (dereferenced) type is not a struct or class is a compile error: "field read: receiver is not a struct or class (got &lt;T&gt;)"; the error is suppressed (result silently propagated as `<error>`) when metaprog discovery mode is active and the receiver's type is already `<error>` (a not-yet-derived struct in a chain).
+Reading a field on a receiver whose (dereferenced) type is not a struct or class is a compile error: "field read: `T` is a primitive type and therefore doesn't have fields (E0610)" for a scalar, else "field read: no field `f` on type `T` (E0609)"; the error is suppressed (result silently propagated as `<error>`) when metaprog discovery mode is active and the receiver's type is already `<error>` (a not-yet-derived struct in a chain).
 
 *Source:* `src/compiler/sema_expr.cpp#L9793-L9810`
 
@@ -1585,9 +1585,7 @@ When the receiver type is a reference to a slice (`Ref/MutRef -> Slice`, e.g. `&
 
 ### `expr.index.range-slice` — Range indexing produces a sub-slice
 
-A range index `recv[lo..hi]`, `recv[lo..]`, `recv[..hi]`, `recv[..]`, or inclusive `recv[lo..=hi]` produces a sub-slice `&[T]` via `slice_get_range(recv, lo, hi)`. The receiver must be a slice, array (decayed to `&[T]` via addr-of + slice-coercion), or reference-to-slice; otherwise an error is reported. Missing `lo` defaults to 0; missing `hi` defaults to INT64_MAX (clamped to len); an inclusive upper bound is lowered as `hi+1`. Bounds are widened to i64. `slice_get_range` must be in scope (`use logos.lang.slice`).
-
-*Divergence:* Range-slicing relies on stdlib `slice_get_range`; open/inclusive ends are clamped to length rather than panicking on out-of-range as Rust does.
+A range index `recv[lo..hi]`, `recv[lo..]`, `recv[..hi]`, `recv[..]`, `recv[lo..=hi]` or `recv[..=hi]` produces a sub-slice `&[T]` (`&mut [T]` in a mutable use) through the getter of its shape: `slice_get_range(recv, lo, hi)` (a missing `lo` is 0), `slice_get_range_from(recv, lo)` (`..` is `0..`), `slice_get_range_incl(recv, lo, hi)`, each with a `_mut` twin, named by path in `logos.lang.slice`; a `str` receiver takes `str_get_range`, `str_get_range_from`, `str_get_range_incl` of `logos.lang.str`. The receiver must be a slice, array (decayed to `&[T]` via addr-of + slice-coercion), or reference-to-slice; otherwise an error is reported. The bounds are `usize`. Each getter panics as Rust's `SliceIndex`: `lo > hi`, an end past the length, a start past the length, an inclusive end of `usize::MAX`, and for a `str` a bound that is not a char boundary.
 
 *Source:* `src/compiler/sema_expr.cpp#L10328-L10389`
 
@@ -1669,15 +1667,15 @@ A tagged (payload-carrying) enum is pointer-to-inline-storage, so `*p` over a `&
 
 *Source:* `src/compiler/sema_expr.cpp#L2714-L2716`
 
-### `expr.deref.box-move-out` — `*b` for `b: Box<T>` (T non-Copy) moves T out and frees the box
+### `expr.deref.box-move-out` — `*b` for `b: Box<T>` (T non-Copy) moves T out of the place `b.*`; `b` keeps its block
 
-`*b` where `b` is a bare-VarRef binding of type `Box<T>` and `T` is a move-type (not Copy) lowers to a call to the generic free function `box_take::<T>(b)` (the matching candidate is chosen by 1 param / 1 type-param; the type-arg is inferred from the arg via `infer_type_args` and the call emitted via `finish_generic_call`, exactly as a real `box_take::<T>(b)` call site would be, so it mangles/monomorphizes correctly) — this consumes `b`, moves the T value out of the heap block, and frees the block. A Copy element type, or any operand more complex than a bare variable, is left to the ordinary (copying) deref path instead — the caller re-lowers the whole deref on a null return.
+A whole move out of `*b`, where `b` is a place of type `Box<T, A>` and `T` is a sized move-type, moves the place `b.*` (ADR 0055 R2c, rustc's drop elaboration): the block stays with `b`, whose drop skips the moved content (under a drop flag when the move is conditional) and frees the block with `b`'s allocator. `*b = v` after the move re-initialises the place. A Copy `T` is copied and `*b` stays live.
 
 *Source:* `src/compiler/sema_expr.cpp#L2721-L2758`
 
 ### `expr.deref.box-move-out-non-copy` — Dereferencing a bare move-typed Box local moves its contents out
 
-`*box_var` where `box_var` is a bare local of type `Box<T>` with non-Copy `T` lowers to a move-out (`box_take`) rather than a borrowing deref. When the operand is not a bare Box-typed variable, or its element type is Copy, this special case does not apply and the caller falls through to normal deref lowering.
+`*box_var` with a non-Copy `T` in a moving position (a `let`, `return`, a block tail, a match arm, an `if` branch, a call argument) marks the path `box_var.*` moved, as a move of a field marks `x.f`; there is no desugaring to a call.
 
 *Source:* `src/compiler/sema_impl.hpp#L3836-L3839`
 
@@ -2296,7 +2294,7 @@ A value blanket impl (`impl<T> Trait for T`) is reachable on a primitive receive
 
 ### `expr.method.not-a-struct-error` — Method on non-struct receiver with no resolution is an error
 
-If no method resolves for a primitive/non-struct receiver, it is a compile error 'receiver is not a struct'. Exception: in metaprog mode, an `<error>`-typed receiver (or `&`/`*` to an `<error>` pointee) silently propagates `<error>` without diagnostic.
+If no method resolves for a primitive/non-struct receiver, it is a compile error, rustc E0599 "no method named `m` found for type `T` in the current scope" (or "the method `m` exists for type `T`, but its trait bounds were not satisfied", naming the first unmet bound, when a blanket impl provides it). Exception: in metaprog mode, an `<error>`-typed receiver (or `&`/`*` to an `<error>` pointee) silently propagates `<error>` without diagnostic.
 
 *Source:* `src/compiler/sema_expr.cpp#L8336-L8349`
 
@@ -2452,7 +2450,7 @@ If the resolved method's formal parameter 0 is a raw pointer type (`*const Self`
 
 ### `expr.method-call.non-struct-receiver-diagnostic` — Method call on a non-struct receiver with no resolvable method is a diagnostic
 
-If a method-call receiver is a primitive/ref/pointer type and no method-info is found through any lookup path (direct, ref-mangled, generic, deref, blanket), sema reports "method call: receiver is not a struct (got &lt;type&gt;)" — suppressed only when in metaprog-discovery mode and the receiver (or, for ref/ptr receivers, its pointee) is already the error type, to avoid cascading diagnostics.
+If a method-call receiver is a primitive/ref/pointer type and no method-info is found through any lookup path (direct, ref-mangled, generic, deref, blanket), sema reports "no method named `m` found for type `T` in the current scope (E0599)" — suppressed only when in metaprog-discovery mode and the receiver (or, for ref/ptr receivers, its pointee) is already the error type, to avoid cascading diagnostics.
 
 *Source:* `src/compiler/sema_expr.cpp#L8383-L8396`
 
@@ -3165,7 +3163,7 @@ let f: fn(i32) -> i32 = |x| x + 1;
 When inferring closure param types from an expected type, the expected type is peeled (up to 8 levels) through `&T`/`&mut T`/`*T` (to pointee) and through a Struct/ZonedStruct with exactly one type argument (to that argument) until a Closure or FnPtr type, or a `dyn Fn*` object (its parameters and `Output`), is reached; the resulting callable's parameter list supplies the param-type hints. This lets `Box<dyn Fn(..)>`/`&dyn Fn(..)`-typed contexts drive inference.
 
 ```logos
-let b: Box<dyn Fn(i32) -> i32> = box_new(|x| x + 1);
+let b: Box<dyn Fn(i32) -> i32> = Box::new(|x| x + 1);
 ```
 
 *Source:* `SemaChecker::peel_to_callable`, `SemaChecker::fn_object_sig_`
@@ -3318,7 +3316,7 @@ A closure moves each by-value capture (a `move` closure's captures, or a place t
 
 A closure lowered against an expected `Box<..>` / struct / `dyn Fn*` type is built as its capture struct, as everywhere; `Box::new(c)` moves the struct into one heap block (none for a capture-free closure: `Box::new` of a zero-sized value allocates nothing and holds a dangling aligned pointer, as Rust's), and `Box<dyn Fn*>` points its data half at that block. A closure's expected type decides its signature, never where its captures live. The id is historical.
 
-*Source:* `box_new` (`stdlib/mem/core/boxed/boxed.logos`), `SemaChecker::lower_closure_expr` (`src/compiler/sema_expr.cpp`)
+*Source:* `Box::new` (`stdlib/mem/core/boxed/boxed.logos`), `SemaChecker::lower_closure_expr` (`src/compiler/sema_expr.cpp`)
 
 ### `expr.closure.narrow-move-requires-escape` — Precise (place) captures apply to every closure; a Drop type ends a by-value place
 
@@ -3348,7 +3346,7 @@ An untyped closure literal (`|x| ..`) appearing where an Fn-family-bounded type-
 
 ### `expr.closure.infer-through-wrapped-callable` — Closure-literal Fn-bound inference peels through Ref/MutRef and single-arg generic wrappers
 
-When the expected type for an untyped closure literal is not itself a bare Fn-bounded TypeVar but a Ref/MutRef or a single-type-arg generic wrapper around a callable (e.g. `Box<dyn Fn(..)>`), the compiler first peels the reference and the wrapper to expose the inner Closure/FnPtr signature or `dyn Fn*` object (its parameters and `Output`), then applies Fn-bound parameter inference (rule expr.closure.infer-params-from-fn-bound) against that signature — e.g. inferring closure param types for `box_new(|x| ..)` where the enclosing fn's return type is `Box<dyn Fn(..)>`.
+When the expected type for an untyped closure literal is not itself a bare Fn-bounded TypeVar but a Ref/MutRef or a single-type-arg generic wrapper around a callable (e.g. `Box<dyn Fn(..)>`), the compiler first peels the reference and the wrapper to expose the inner Closure/FnPtr signature or `dyn Fn*` object (its parameters and `Output`), then applies Fn-bound parameter inference (rule expr.closure.infer-params-from-fn-bound) against that signature — e.g. inferring closure param types for `Box::new(|x| ..)` where the enclosing fn's return type is `Box<dyn Fn(..)>`.
 
 *Related:* `expr.closure.infer-params-from-fn-bound`
 

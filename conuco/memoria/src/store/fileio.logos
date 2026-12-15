@@ -11,7 +11,8 @@ package memoria.store;
 
 use logos.mem.bt.stream;     // OutStream / InStream — the contract
 use logos.std.io.fs;         // File / open / create
-use logos.lang.mem;          // alloc / dealloc / copy_bytes
+use logos.lang.mem;          // copy_bytes
+use logos.lang.alloc;
 use logos.lang.result;
 use logos.lang.option;      // Option — open/create may fail
 use logos.lang.panic;
@@ -31,7 +32,7 @@ pub fn file_out_create(path: &str) -> Option<FileOut> {
     match create(path.as_ptr()) {
         Result::Ok(f) => {
             return Option::Some(FileOut {
-                f: f, buf: unsafe { alloc(FIO_BUF as usize) }, fill: 0i64, off: 0i64, ok: true,
+                f: f, buf: unsafe { alloc(Layout::from_size_align_unchecked(FIO_BUF as usize, 8)) }, fill: 0i64, off: 0i64, ok: true,
             });
         }
         Result::Err(_e) => { return Option::None; }
@@ -80,7 +81,7 @@ impl Drop for FileOut {
     fn drop(self: &mut FileOut) {
         if self.buf != (0 as *mut u8) {
             let _ = self.flush_buf();
-            unsafe { dealloc(self.buf); }
+            unsafe { dealloc(self.buf, Layout::from_size_align_unchecked(FIO_BUF as usize, 8)); }
         }
     }
 }
@@ -99,7 +100,7 @@ pub fn file_in_open(path: &str) -> Option<FileIn> {
     match open(path.as_ptr()) {
         Result::Ok(f) => {
             return Option::Some(FileIn {
-                f: f, buf: unsafe { alloc(FIO_BUF as usize) },
+                f: f, buf: unsafe { alloc(Layout::from_size_align_unchecked(FIO_BUF as usize, 8)) },
                 fill: 0i64, pos: 0i64, off: 0i64, eof: false,
             });
         }
@@ -149,6 +150,6 @@ impl InStream for FileIn {
 
 impl Drop for FileIn {
     fn drop(self: &mut FileIn) {
-        if self.buf != (0 as *mut u8) { unsafe { dealloc(self.buf); } }
+        if self.buf != (0 as *mut u8) { unsafe { dealloc(self.buf, Layout::from_size_align_unchecked(FIO_BUF as usize, 8)); } }
     }
 }

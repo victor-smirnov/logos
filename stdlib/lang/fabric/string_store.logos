@@ -10,9 +10,7 @@ package logos.lang.fabric.string_store;
 use logos.lang.fabric;
 use logos.lang.writ.wstatic;   // StringView
 use logos.lang.mem;
-
-extern fn malloc(size: i64) -> *mut u8;
-extern fn free(ptr: *mut u8);
+use logos.lang.alloc;
 
 /// SoA storage for strings: one packed byte buffer plus parallel end offsets.
 /// Owns `bytes` and `ends`; call `storage_drop` to free them before dropping the struct.
@@ -57,11 +55,11 @@ impl OwningStorage for WritStringStorage {
     fn storage_drop(s: *mut WritStringStorage) {
         unsafe {
             if s.bytes != 0 as *mut u8 {
-                dealloc(s.bytes);
+                dealloc(s.bytes, Layout::from_size_align_unchecked(s.b_cap as usize, 1));
                 s.bytes = 0 as *mut u8;
             }
             if s.ends != 0 as *mut u32 {
-                dealloc(s.ends as *mut u8);
+                dealloc(s.ends as *mut u8, Layout::from_size_align_unchecked((s.o_cap * 4) as usize, 4));
                 s.ends = 0 as *mut u32;
             }
             s.b_len = 0; s.b_cap = 0;
@@ -84,11 +82,11 @@ impl DynamicStorage for WritStringStorage {
     fn storage_clear(s: *mut WritStringStorage) {
         unsafe {
             if s.bytes != 0 as *mut u8 {
-                dealloc(s.bytes);
+                dealloc(s.bytes, Layout::from_size_align_unchecked(s.b_cap as usize, 1));
                 s.bytes = 0 as *mut u8;
             }
             if s.ends != 0 as *mut u32 {
-                dealloc(s.ends as *mut u8);
+                dealloc(s.ends as *mut u8, Layout::from_size_align_unchecked((s.o_cap * 4) as usize, 4));
                 s.ends = 0 as *mut u32;
             }
             s.b_len = 0; s.b_cap = 0;
@@ -103,9 +101,9 @@ impl DynamicStorage for WritStringStorage {
                 let mut new_cap: u64 = if s.b_cap == 0 { 16 } else { s.b_cap * 2 };
                 while new_cap < need_b { new_cap = new_cap * 2; }
                 let new_buf: *mut u8 = if s.bytes == 0 as *mut u8 {
-                    alloc(new_cap as usize)
+                    alloc(Layout::from_size_align_unchecked(new_cap as usize, 1))
                 } else {
-                    realloc_buf(s.bytes, new_cap as usize)
+                    realloc(s.bytes, Layout::from_size_align_unchecked(s.b_cap as usize, 1), new_cap as usize)
                 };
                 if new_buf == 0 as *mut u8 { return; }
                 s.bytes = new_buf;
@@ -115,9 +113,9 @@ impl DynamicStorage for WritStringStorage {
             if s.o_len == s.o_cap {
                 let new_cap: u64 = if s.o_cap == 0 { 4 } else { s.o_cap * 2 };
                 let new_buf: *mut u8 = if s.ends == 0 as *mut u32 {
-                    alloc((new_cap * 4) as usize)
+                    alloc(Layout::from_size_align_unchecked((new_cap * 4) as usize, 4))
                 } else {
-                    realloc_buf(s.ends as *mut u8, (new_cap * 4) as usize)
+                    realloc(s.ends as *mut u8, Layout::from_size_align_unchecked((s.o_cap * 4) as usize, 4), (new_cap * 4) as usize)
                 };
                 if new_buf == 0 as *mut u8 { return; }
                 s.ends  = new_buf as *mut u32;

@@ -100,7 +100,15 @@ BASE="${1:-origin/main}"
 # the P5 lowering recorded just above: this floor is a "this is not a blob" bound, not a
 # coverage claim, and it is set to the value measured on the tree that carries
 # the deliberate removal — not rounded down, so it still refuses anything thinner.
-MIN_SYM=12058
+# ⚠ MIN_SYM LOWERED 12058 -> 9040 and this is its "say why".
+# cc10a212c (ADR 0046 R6) roots a library build's mono at its own
+# items: no generic instance is emitted into an archive any more, and the
+# committed spec lost 16,697 instance `sym` records by design (25,778 -> 9,081).
+# The floor was not lowered with it, so this gate refused at the floor on every
+# run from cc10a212c to here (found by the ADR 0059 R1c agent, base fails alike):
+# ten days in which its bump gate below gave no verdict. Set to the value
+# MEASURED on 9f295a36e, not rounded down; type/vtable/schema are above theirs.
+MIN_SYM=9040
 MIN_TYPE=359
 MIN_VTABLE=115
 MIN_SCHEMA=2

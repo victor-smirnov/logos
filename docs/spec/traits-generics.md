@@ -492,9 +492,9 @@ When checking an impl's supertrait obligations, the trait definition consulted i
 
 *Source:* `src/compiler/sema_collect.cpp#L5175-L5181`
 
-### `trait.impl.default-method-visibility` — Default trait methods inherit trait visibility
+### `trait.impl.default-method-visibility` — Default trait methods take the trait's visibility
 
-A default trait method registered into an impl is marked public (inheriting trait accessibility); all newly-registered overloads of that method are marked pub, not only the first.
+A default trait method registered into an impl takes the trait's visibility (ADR 0054 D3); every newly-registered overload of that method does, not only the first.
 
 *Source:* `src/compiler/sema_collect.cpp#L3601-L3608`
 
@@ -516,9 +516,9 @@ An impl targeting an fn-pointer value type (`fn(A,B)->C`) is looked up under key
 
 *Source:* `src/compiler/mono_clone.cpp#L5109-L5113`
 
-### `trait.impl.foreign-private-trait-error` — impl of a foreign private trait is an error
+### `trait.impl.foreign-private-trait-error` — a trait named where it is not accessible is an error
 
-In `impl Trait for T`, if `Trait` resolves to a trait that is not accessible from the impl site (not pub, or module-only and outside its module), the impl is rejected (privacy error). The check fires at the impl site that introduces the foreign trait name.
+A trait is checked with `is_accessible_from` wherever it is named (ADR 0054 D3): an impl header, a bound, `dyn Trait`, `impl Trait` and the trait of a qualified call `<T as Tr>::m` naming an inaccessible trait report "'Tr' is private to package 'p'"; a method call finds no method of an inaccessible trait (rustc E0599).
 
 **Divergence.** Note: §4 module/package visibility model; trait must be pub-accessible to be implemented across package boundaries.
 
@@ -560,9 +560,9 @@ An impl method's `unsafe` qualifier must match the trait method's: a safe trait 
 
 *Source:* `src/compiler/sema_collect.cpp#L3495-L3501`
 
-### `trait.impl.method-visibility-inherits-trait` — trait-impl methods inherit trait accessibility
+### `trait.impl.method-visibility-inherits-trait` — trait-impl items take the trait's visibility; `pub` on one is E0449
 
-Methods in a trait impl take their accessibility from the trait: if the trait is reachable, its impl methods are public (forced is_pub). `pub fn` is disallowed inside trait/trait-impl blocks. Methods of an inherent impl (no trait) keep their explicit pub/private status.
+The items of a trait impl take the trait's visibility (ADR 0054 D3). A visibility marker on one (`pub fn`, `pub const`, `pub(crate) fn`) is refused: "visibility qualifiers are not permitted here (E0449)". Methods of an inherent impl (no trait) keep their own visibility.
 
 *Source:* `src/compiler/sema_collect.cpp#L3175-L3212`
 
@@ -817,7 +817,7 @@ environment.
 
 ### `trait.resolve.derivation-modes` — Trait satisfaction derivation modes
 
-`Self: Trait<A…>` holds iff one derivation succeeds: (I) an impl whose pattern unifies with Self and the arguments and whose own bounds hold at that substitution; (B) a compiler rule — `Sized` (every type but `[T]` / `dyn Tr`), `Copy` (scalars, shared references, raw and fn pointers, tuples and arrays of `Copy`), the Fn family (fn items, fn pointers, closures by their family and call shape, `&F` / `&mut F`), a trait object implementing its trait and its supertraits, an auto trait's structural rule; (P) a bound of the enclosing generic scope; (D) Self still carries an open inference variable — the answer waits. A negative impl that unifies refutes (I).
+`Self: Trait<A…>` holds iff one derivation succeeds: (I) an impl whose pattern unifies with Self and the arguments and whose own bounds hold at that substitution; (B) a compiler rule — `Sized` (every type but `[T]` / `dyn Tr`), `Copy` (scalars, shared references, raw and fn pointers, tuples and arrays of `Copy`), the Fn family (fn items, fn pointers, closures by their family and call shape, `&F` / `&mut F`), a trait object implementing its trait and its supertraits, an auto trait's structural rule; (P) a bound of the enclosing generic scope; (D) Self still carries an open inference variable — the answer waits. A trait method called on an `{integer}` / `{float}` variable that several types of its class implement waits the same way: the call dispatches through the variable and `Self: Trait` is checked when the function ends (`let x = 63; x.t()` with impls for i32 and i64 calls i32's; a later `let _: i64 = x;` calls i64's; a later `let _: u8 = x;` with no u8 impl is E0277). One implementing type fixes the variable at the call. A negative impl that unifies refutes (I).
 
 *Source:* `src/compiler/obligation.cpp`, `src/compiler/obligation.hpp`
 
@@ -2569,7 +2569,7 @@ When the context hint for type-param T is `&U`/`&mut U` and inference produced b
 
 ### `generic.enum-lit.intlit-payload-pin` — Integer/float-literal payload type-param resolution
 
-When a variant payload whose formal is a type-param T receives an unresolved integer- or float-literal argument, T is bound to the type the surrounding hint pins for T (widening the literal accordingly) if available; otherwise T defaults to i32 for an integer literal and f64 for a float literal.
+When a variant payload whose formal is a type-param T receives an unresolved integer- or float-literal argument, T is bound to the type the surrounding hint pins for T (widening the literal accordingly) if available; otherwise T is the literal's `{integer}` / `{float}` variable in a function body (a later use solves it, i32 / f64 at the end of the function) and defaults to i32 / f64 outside one.
 
 *Source:* `src/compiler/sema_expr.cpp#L12407-L12427`
 

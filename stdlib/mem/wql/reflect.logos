@@ -224,7 +224,7 @@ pub fn host_field_type(view: &OView, struct_name: &str, field: &str) -> &'static
     let mut q: String = String::new();
     view.module_package_append(&mut q);
     if q.len() > 0 {
-        q.push_str("::"); q.push_str(struct_name);
+        q.push_str("."); q.push_str(struct_name);
         let a: &str = logos.std.compiler.metaprog::field_type_name(string_as_str(&q), field);
         if a.len() > 0 { return unsafe { str_from_raw(a.as_ptr(), a.len()) }; }
     }
@@ -258,6 +258,13 @@ pub fn field_type_spelling<'a>(view: &'a OView, struct_name: &str, fld: WAny) ->
     // no name) and dropped out of every field enumeration: a row identity lost
     // the column. See `type_node_name`.
     if nm.len() == 0 && !tn.is_null() { return type_node_name(view, tn); }
+    // A generic alias applied to arguments (`Wrap<i64>` over `type Wrap<T> = T`)
+    // is the type the compiler resolved the field's type node to (ADR 0059),
+    // never re-derived from the spelling here.
+    if !tn.is_null() && (view.ast_node_code(tn) & (0xFFFF as u64)) == LA_GENERIC_INST()
+       && is_module_type_alias(view, nm) {
+        return type_of_node((tn.raw() - view.base_ptr() as i64) as u32).spelling();
+    }
     if !tn.is_null() && (view.ast_node_code(tn) & (0xFFFF as u64)) == LA_GENERIC_INST() && !str_eq(nm, "Vec")
        && !is_module_type_alias(view, nm) {
         let fnm: &str = sview_str(view.ast_field_name(fld));
@@ -842,29 +849,14 @@ pub fn stamp_udfs_from_module<'d>(view: &'d OView, t: &mut ElTypes<'d>) {
 /// asking the compiler for its fields (ADR 0031 R4.5): the module view the
 /// handler holds is one module, and every field of such a struct used to read
 /// as the dictionary's `i64` baseline.
-// A borrowed field (`&'d str`) is read as its referent, as the AST path reads
-// the type node's NAME: the suffix after `&`, a lifetime and `mut`.
-fn peel_ref(ft: &str) -> &str {
-    let fb: &[u8] = ft.as_bytes();
-    let n: usize = ft.len();
-    if n == 0 || fb[0] != 38u8 { return ft; }          // '&'
-    let mut i: usize = 1;
-    if i < n && fb[i] == 39u8 {                               // '\''
-        while i < n && fb[i] != 32u8 { i = i + 1; }
-        i = i + 1;
-    }
-    if i + 4 <= n && fb[i] == 109u8 && fb[i + 1] == 117u8
-       && fb[i + 2] == 116u8 && fb[i + 3] == 32u8 { i = i + 4; }   // "mut "
-    if i >= n { return ft; }
-    return unsafe { str_from_raw(ft.as_ptr().add(i), n - i) };
-}
-
 fn stamp_imported_fields<'d>(t: &mut ElTypes<'d>, struct_name: &'d str, row_var: &'d str) {
     let n: i64 = struct_field_count(struct_name);
     let mut i: i64 = 0i64;
     while i < n {
         let f: &str = struct_field_name(struct_name, i);
-        let ft: &str = peel_ref(logos.std.compiler.metaprog::field_type_name(struct_name, f));
+        // A borrowed field (`&'d str`) is read as its referent, as the AST path
+        // reads the type node's NAME.
+        let ft: &str = type_referent(logos.std.compiler.metaprog::field_type_name(struct_name, f));
         if f.len() > 0 && ft.len() > 0 {
             if row_var.len() > 0 { t.field_bind_named(row_var, f, ft); }
             t.set_ty_named(f, ft);
@@ -892,7 +884,8 @@ pub fn stamp_types_from_schema<'d>(view: &'d OView, t: &mut ElTypes<'d>, struct_
     // 0: the loop body then never runs and every field silently keeps the i64
     // baseline. That is the miscompile recorded on `find_struct_decl`.
     let decl: WAny = find_struct_decl(view, struct_name);
-    if decl.is_null() { stamp_imported_fields(t, struct_name, row_var); return; }
+    // A tuple or other compound row type declares no fields to ask the host for.
+    if decl.is_null() { if is_type_path(struct_name) { stamp_imported_fields(t, struct_name, row_var); } return; }
     let nf: u64 = view.ast_struct_field_count(decl);
     let mut i: u64 = 0 as u64;
     while i < nf {

@@ -53,7 +53,7 @@ fn expect(off: u64, size: u64) -> u64 {
 }
 
 fn main() -> i32 {
-    let dev: Box<dyn BlockDevice> = box_new(ram_device_new(DEV_RAM_SEGMENT));
+    let dev: Box<dyn BlockDevice> = Box::new(ram_device_new(DEV_RAM_SEGMENT));
     let mut st: Arc<MemoryStore> = store_new_on(dev);
     let mut s1_id: u64 = 0u64;
     let mut x_id: u64 = 0u64;
@@ -135,7 +135,7 @@ fn main() -> i32 {
     }
 
     // a device that never published opens to nothing
-    let blank: Box<dyn BlockDevice> = box_new(ram_device_new(DEV_RAM_SEGMENT));
+    let blank: Box<dyn BlockDevice> = Box::new(ram_device_new(DEV_RAM_SEGMENT));
     println!("blank {}", store_open(blank).is_none());
     return 0i32;
 }

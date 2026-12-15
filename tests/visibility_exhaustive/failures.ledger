@@ -1,0 +1,55 @@
+# failures.ledger — every generated program whose verdict does NOT agree with rustc today.
+# Format: <program-id> <verdict> <class>   (classes: README "Classes"; ADR 0054 §Census)
+# program-id: `kind.vis.site.form` for the grid, `xNN_<shape>` for the hand-written programs.
+# verdict: ADMITS (rustc refuses, logosc compiles), REFUSES (rustc compiles, logosc refuses);
+# a REFUSES whose message is a syntax error is class V2 or V4.
+# One ledger serves both tiers; a tier checks the rows naming its own programs (full contains smoke).
+# The gate (run_gate.sh) is red on: a failure not listed (NEW), a listed program that now agrees
+# (CLOSED: delete the row in the fixing commit), a changed verdict or class, a row naming no program.
+# THIS FILE IS MEANT TO SHRINK TO NOTHING (ADR 0054 acceptance: empty at R5).
+# ADR 0054 R0, measured on logosc 0.131.0-preview+worktree-agent-a5f8e1be3b0d57e0d-g61234d12
+# (clean full build of main eecee2cf6), rustc 1.98.1 (48a229cea):
+# full 1458 (grid 1435 + hand 23) = AGREE 841, BOTH_REFUSE 259, ADMITS 276, REFUSES 82.
+# Grid alone: agree 1088 (28 of them both refuse, logosc by a syntax error), over-accept 269,
+# over-refuse 78 (29 privacy/name + 49 syntax): the census of ADR 0054, verdict for verdict.
+# Rows: V1 73, G_SELF 63, V5 56, V4 35, G_CHILD_PRIV 28, V6 28, G_IN 21, G_SUPER 21, V2 14, V3 8,
+# V7 2, V8 2, V11 2, V12 2, V9 1, V10 1, PKG_REEXPORT 1 = 358.
+# ADR 0054 R1 deleted `pub(module)` (Q2) and with it the generator's `module` axis: full 1253 (grid 1230
+# + hand 23); its 23 rows went (V1 8, V4 9, V5 4, V6 2), x21 reads a `pub(crate)` field. The other 335
+# re-measured on the R0 compiler, row for row: V1 65, G_SELF 63, V5 52, G_CHILD_PRIV 28, V4 26, V6 26,
+# G_IN 21, G_SUPER 21, V2 14, V3 8, V7 2, V8 2, V11 2, V12 2, V9 1, V10 1, PKG_REEXPORT 1 = 335.
+# ADR 0054 R1 (package tree, one Visibility value, one predicate), logosc 0.132.0: 137 rows closed
+# (G_SELF 63, G_CHILD_PRIV 28, G_IN 21, G_SUPER 21, V8 2, V12 2), none opened: full 1253 = AGREE 712,
+# BOTH_REFUSE 343, ADMITS 155, REFUSES 43. Rows: V1 65, V5 52, V4 26, V6 26, V2 14, V3 8, V7 2, V11 2,
+# V9 1, V10 1, PKG_REEXPORT 1 = 198. V12 closed with the predicate: a bare const / static name resolves
+# through value_item_visible_, so a child's read of a private one now finds it.
+# ADR 0054 R2 step 1 (fields, inherent associated consts and type aliases carry the Visibility value; the
+# grammar takes the restricted forms on tuple fields and on `impl` consts), logosc 0.133.0: 139 rows closed
+# (V1 65, V4 26, V6 26, V2 14, V3 8), none opened. Rows: V5 52, V7 2, V11 2, V9 1, V10 1, PKG_REEXPORT 1 = 59.
+# ADR 0054 R2 step 2 (a trait is checked wherever it is named: impl header, bound, `dyn`, `impl Trait`,
+# `<T as Tr>::m`; a method of an inaccessible trait is not in scope): V5 52 closed, none opened. Two
+# hand-written programs added (x22 `dyn` of a private trait, x23 `impl Trait` of one; both agree, both
+# refuse): full 1255 (grid 1230 + hand 25). Rows: V7 2, V11 2, V9 1, V10 1, PKG_REEXPORT 1 = 7.
+# ADR 0054 R2 step 3 (a trait impl's items take the trait's visibility; `pub` on one is E0449): V9 1
+# closed, none opened. Rows: V7 2, V11 2, V10 1, PKG_REEXPORT 1 = 6.
+# ADR 0054 R3 (imports as Rust: `pub use` E0364 / E0603 at the declaration, a glob brings only the items
+# visible here, a path through a package re-export): V7 2, V11 2, PKG_REEXPORT 1 closed, none opened.
+# Rows: V10 1 = 1.
+# ADR 0054 R4 (type privacy, D5: an expression's or a binding's type names no type or trait inaccessible
+# here): V10 1 closed, none opened. Grid kinds tpriv_method, tpriv_generic, tpriv_dyn (a private type
+# reached through a pub fn's result, as a generic argument, a private trait behind `Box<dyn>`) and 12
+# hand-written programs x24..x35 added: full 1465 (grid 1428 + hand 37) = AGREE 880, BOTH_REFUSE 585,
+# smoke 175. Rows: 0.
+# ADR 0054 R4 neighbour (`pub(crate|super|in path) use`, D4): hand programs x36..x47 added (class V7), all
+# agree: full 1477 (grid 1428 + hand 49) = AGREE 886, BOTH_REFUSE 591, smoke 187. Rows: 0.
+# A body checked where it is WRITTEN: hand programs y01..y38 (class XDEF, 74) added: an
+# item of `a.b` whose body names a.b's private items or a name the site also declares, used from `x`
+# and from another module. Before the fix (logosc 0.143.0, main e089e3c36): 53 XDEF failures, 47
+# REFUSES ("'h' is private to package 'a.b'": a trait's default method, its signature and its default
+# const; an inherent and a trait-impl const's value lowered, matched or folded at the reader) and 6
+# DIFFERS (the body ran the site's own `h` / `C`); generic fns and methods, blanket impls, consts and
+# statics agreed. The fix (DefaultBodyScope sets the package and module as well as the imports) closes
+# all 53: full 1571 (grid 1428 + hand 143) = AGREE 966, BOTH_REFUSE 604, ICE 1; smoke 281. One row
+# stays, no visibility class: `--emit-module` of a trait whose default body holds a closure, no impl
+# of it in the module, is an ICE.
+y14_dflt_closure_other ICE DFLT_CLOSURE_ICE

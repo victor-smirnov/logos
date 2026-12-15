@@ -1,0 +1,21 @@
+// meta.logos's hand copy of the kind numbering stopped at Enum (24): is_integer
+// answered false for usize/isize, is_primitive_kind false for char, and kind_name
+// gave "?" for usize, char and a tuple. The kinds are LogosType::Kind's order
+// (sema.hpp): Tuple 25, Usize 40, Isize 41, Char 42. Each check has its own exit.
+package meta_kind_pointer_sized;
+
+use logos.std.compiler.metaprog;
+
+fn main() -> i32 { unsafe {
+    if !is_integer(type_of::<usize>()) { return 1; }
+    if !is_integer(type_of::<isize>()) { return 2; }
+    if is_integer(type_of::<char>()) { return 3; }
+    if !is_primitive_kind(type_of::<char>()) { return 4; }
+    if !is_primitive_kind(type_of::<usize>()) { return 5; }
+    if !name_eq(kind_name(type_of::<usize>().kind), "usize") { return 6; }
+    if !name_eq(kind_name(type_of::<isize>().kind), "isize") { return 7; }
+    if !name_eq(kind_name(type_of::<char>().kind), "char") { return 8; }
+    if !name_eq(kind_name(type_of::<(i32, u8)>().kind), "Tuple") { return 9; }
+    if count_if::<u8, usize, isize, char, bool>(is_integer) != 3 { return 10; }
+    return 0;
+} }

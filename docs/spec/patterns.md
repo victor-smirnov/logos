@@ -74,19 +74,11 @@ A char-literal pattern requires the scrutinee type to be `char` or an integer ty
 
 *Source: src/compiler/sema_stmt.cpp#L4414-L4426*
 
-### `pat.float.literal-rejected` — Float-literal patterns are rejected
+### `pat.float.literal-and-range` — Float literal and range patterns
 
-A float-literal pattern is parsed but rejected as unsupported (IEEE-equality pattern semantics undecided).
+A float literal (`1.5`, `-0.5`, `1.0f32`) or a range of float bounds (`a..=b`, `a..b`, `a..`, `..=b`, `..b`; a bound may name a float const) matches a float scrutinee by ORDERED comparison in the scrutinee's type: a literal is `lo == hi`, so NaN matches nothing and `-0.0` matches `0.0`. A bound's suffix must agree with the scrutinee (E0308); an integer scrutinee is E0308; an empty range is E0030 / E0579. A float column is covered only by a wildcard (E0004 otherwise), as rustc.
 
-**Divergence from Rust:** Rust deprecated-but-still-accepts float patterns; Logos hard-rejects them.
-
-*Source: src/compiler/sema_stmt.cpp#L4286-L4294*
-
-### `pat.float.rejected-at-sema` — Float-literal pattern parses but is rejected at sema
-
-A float literal in match-arm pattern position (PAT_FLOAT) is grammatically accepted but rejected by sema (float equality patterns are not permitted).
-
-*Source: tools/peg_gen_cpp/grammars/logos.peg#L284*
+*Source: src/compiler/sema_stmt.cpp; src/compiler/mlir_gen_stmt.cpp*
 
 ### `pat.int.scrutinee-must-be-integer` — Integer pattern requires an integer scrutinee
 
@@ -111,14 +103,6 @@ The value of an integer-literal pattern must be representable in the scrutinee's
 A byte-string-literal pattern parses (PAT_BYTES) but sema currently rejects it, pending &[u8]-equality-matching codegen.
 
 *Source: tools/peg_gen_cpp/grammars/logos.peg#L2200-L2203; tools/peg_gen_cpp/grammars/logos.peg#L2260-L2263*
-
-### `pat.lit.float-rejected` — Float-literal pattern rejected
-
-A float-literal pattern parses but is rejected by sema with a diagnostic: float equality matching in patterns is deliberately not supported (IEEE equality semantics undefined).
-
-**Divergence from Rust:** Rust historically deprecated float patterns; Logos rejects them outright rather than accept-with-lint.
-
-*Source: tools/peg_gen_cpp/grammars/logos.peg#L2195-L2199; tools/peg_gen_cpp/grammars/logos.peg#L2255-L2259*
 
 ### `pat.lit.integer` — Integer literal patterns
 
@@ -194,7 +178,7 @@ Integer range patterns include closed inclusive `lo..=hi`, closed exclusive `lo.
 
 ### `pat.range.scrutinee-integer` — Range pattern requires integer scrutinee
 
-A range pattern requires an integer scrutinee type; a non-integer, non-error scrutinee is an error. A `never` scrutinee is exempted from this check.
+An integer range pattern requires an integer scrutinee type (a float range: `pat.float.literal-and-range`); a non-integer, non-error scrutinee is an error. A `never` scrutinee is exempted from this check.
 
 **Divergence from Rust:** Logos char ranges are handled separately (PAT_CHAR_RANGE); PAT_RANGE is integer-only.
 

@@ -1,0 +1,1 @@
+quote_item!: a `#(...)*` group repeats one cursor 2 times ([x, y]), but another 3 times ([p, q, r]): every cursor of one repetition must have the same length

@@ -167,8 +167,9 @@ enum class Code : int32_t {
     RefBind     = 11,
     RefPat      = 12,
     Str         = 13,   // a string literal (ADR 0030 S3): tested by content
+    FloatRange  = 14,   // a float literal / range (rustc): [LO, HI] as f64 bits, HI_EXCL
 };
-inline constexpr int32_t Count = 14;
+inline constexpr int32_t Count = 15;
 } // namespace pat
 
 // ── Sparse keys ───────────────────────────────────────────────────────────
@@ -268,6 +269,11 @@ inline constexpr Key TRAIT_ITEM_ARGS   {"TRAIT_ITEM_ARGS",   34};   // Array<Rel
 // the trait identity of a bound-dispatched call (lir::EMethodCall::trait_identity).
 inline constexpr Key MC_TRAIT_IDENTITY {"MC_TRAIT_IDENTITY", 23};   // Varchar
 
+// Reuses slot 5 inside Deref / SliceLit maps only (neither carries a name): the
+// custom-DST field the node projects off a fat pointer — a sized prefix field
+// (Deref) or the unsized tail (SliceLit) — so the borrow checker sees the place.
+inline constexpr Key DST_FIELD         {"DST_FIELD",        5};   // Varchar (sparse)
+
 // ECast
 inline constexpr Key WRIT_BUILD_FN   {"WRIT_BUILD_FN", 46};   // Varchar (empty for plain cast)
 
@@ -325,6 +331,7 @@ inline constexpr Key PARAM_INDEX       {"WV_PARAM_INDEX",   8};   // u32 (WVCapt
 inline constexpr Key VALUE_INDEX       {"WV_VALUE_INDEX",   9};   // u32 (WVCapture)
 inline constexpr Key TYPE_KIND         {"WV_TYPE_KIND",    10};   // u32 (WVType.kind)
 inline constexpr Key TYPE_UID          {"WV_TYPE_UID",     11};   // u64 (WVType.uid — first 8 bytes of full UID)
+inline constexpr Key TYPE_REF          {"WV_TYPE_REF",     12};   // RelPtr<LogosType> (WVType.type, ADR 0060 D1)
 } // namespace hv_keys
 
 // Keys for the EClosure synthetic mirror map.
@@ -700,10 +707,16 @@ inline constexpr Key VARIANCES {"VARIANCES", 49};  // Varchar (sparse)
 inline constexpr Key IMPL_LIFETIMES {"IMPL_LIFETIMES", 50};  // Array<Varchar> (sparse) — Func
 // ADR 0041: a local's type names an opaque return type, so the body is also
 // borrow-checked before mono, where the opaque type is not revealed.
+// A mono instance's `F: Fn*(..) -> R` bounds, which it loses with its type parameters: param
+// sub-maps, name `F` (then `:b` per `for<'b>` binder), type R as written. The slot VARIANTS has on an Enum.
+inline constexpr Key FN_BOUND_RETS {"FN_BOUND_RETS", 12};  // Array<param sub-map> (sparse) — Func
 inline constexpr Key MENTIONS_OPAQUE {"MENTIONS_OPAQUE", 10};  // bool (sparse) — Func; the slot ZONED2 has on an Enum (the key space is full)
 // ADR 0044 D1: the code-generation hints, a bitset (FnHint); the slot BACKING_TYPE has on an Enum.
 inline constexpr Key FN_HINTS {"FN_HINTS", 14};  // i64 (sparse) — Func
-enum FnHint : int64_t { HintInline = 1, HintAlways = 2, HintNever = 4, HintCold = 8, HintMustUse = 16 };
+enum FnHint : int64_t { HintInline = 1, HintAlways = 2, HintNever = 4, HintCold = 8, HintMustUse = 16,
+                        HintNoImplicitAutorefs = 32,     // `#[rustc_no_implicit_autorefs]`
+                        HintWeak = 64,                   // `#[linkage = "weak"]`: a weak definition
+                        HintOverWeak = 128 };            // defines a bare symbol an archive defines weakly: emitted
 } // namespace decl_keys
 
 // Function PARAM sub-map keys (own small key space — distinct map schema).
@@ -711,7 +724,6 @@ namespace param_keys {
 inline constexpr Key P_NAME          {"P_NAME",          1};  // Varchar
 inline constexpr Key P_TYPE          {"P_TYPE",          2};  // RelPtr<LogosType>
 inline constexpr Key P_IS_VARIADIC   {"P_IS_VARIADIC",   3};  // bool (sparse)
-inline constexpr Key P_OWNING_BOX_DYN{"P_OWNING_BOX_DYN",4};  // bool (sparse)
 inline constexpr Key P_SLOT          {"P_SLOT",          5};  // i64 (sparse: omit when 0xFFFFFFFF)
 inline constexpr Key P_DECL_TYPE     {"P_DECL_TYPE",     6};  // RelPtr<LogosType> (sparse) — see DECL_RET_TYPE
 inline constexpr Key P_CAPTURE_MODE  {"P_CAPTURE_MODE",  7};  // i64 (sparse): a closure body's capture, its CAPTURE_MODES value
@@ -742,6 +754,8 @@ inline constexpr Key TB_IDENTITY     {"TB_IDENTITY",     4};  // Varchar (sparse
 // `Tr<Name = X>`: the associated-type equalities, names and types in step.
 inline constexpr Key TB_ASSOC_NAMES  {"TB_ASSOC_NAMES",  5};  // Array<Varchar> (sparse)
 inline constexpr Key TB_ASSOC_TYPES  {"TB_ASSOC_TYPES",  6};  // Array<RelPtr<LogosType>> (sparse)
+// `Fn*(..) -> R`: R as written (the borrow checker reads its named lifetimes).
+inline constexpr Key TB_FN_RET       {"TB_FN_RET",       7};  // RelPtr<LogosType> (sparse)
 } // namespace fn_tbound_keys
 
 // where_type_bounds sub-map keys (own space) — pair (subject type, trait name).
@@ -756,6 +770,7 @@ inline constexpr Key V_NAME         {"V_NAME",         1};  // Varchar
 inline constexpr Key V_DISC         {"V_DISC",         2};  // i64
 inline constexpr Key V_PAYLOAD_TYPES{"V_PAYLOAD_TYPES",3};  // Array<RelPtr<LogosType>>
 inline constexpr Key V_IS_VARIADIC  {"V_IS_VARIADIC",  4};  // bool (sparse)
+inline constexpr Key V_FIELD_NAMES  {"V_FIELD_NAMES",  5};  // Array<Varchar> (sparse): a struct-shape variant's field names
 } // namespace variant_keys
 
 // Enum TYPE_PARAM sub-map keys (own small key space). Only the fields READ
@@ -764,6 +779,7 @@ inline constexpr Key V_IS_VARIADIC  {"V_IS_VARIADIC",  4};  // bool (sparse)
 namespace enum_tparam_keys {
 inline constexpr Key TP_NAME        {"TP_NAME",        1};  // Varchar
 inline constexpr Key TP_IS_VARIADIC {"TP_IS_VARIADIC", 2};  // bool (sparse)
+inline constexpr Key TP_BOUNDS      {"TP_BOUNDS",      3};  // Array<RelPtr<tbound sub-map>> (sparse; ADR 0059 R1a)
 } // namespace enum_tparam_keys
 
 // ── LStructDef (Code::Struct) decl keys — OWN key space ─────────────────────
@@ -813,6 +829,8 @@ inline constexpr Key F_NAME        {"F_NAME",        1};  // Varchar
 inline constexpr Key F_TYPE        {"F_TYPE",        2};  // RelPtr<LogosType>
 inline constexpr Key F_IS_VARIADIC {"F_IS_VARIADIC", 3};  // bool (sparse)
 inline constexpr Key F_DOC         {"F_DOC",         4};  // Varchar (sparse)
+inline constexpr Key F_VIS_RESTRICTED {"F_VIS_RESTRICTED", 5};  // bool (sparse): not `pub`
+inline constexpr Key F_VIS_SCOPE   {"F_VIS_SCOPE",   6};  // Varchar (sparse): the restricted scope
 } // namespace field_keys
 
 // LAnnotationInstance sub-map keys (own space — element schema of ANNOTATIONS).
@@ -855,6 +873,9 @@ inline constexpr Key METHODS             {"METHODS",             9};  // Array<R
 inline constexpr Key SUPERTRAITS         {"SUPERTRAITS",         10}; // Array<Varchar>
 inline constexpr Key VTABLE_METHOD_ORDER {"VTABLE_METHOD_ORDER", 11}; // Array<Varchar> flat pairs (2i=owner, 2i+1=method)
 inline constexpr Key UPCAST_SUPERTRAITS  {"UPCAST_SUPERTRAITS",  12}; // Array<Varchar>
+// ADR 0057 D4: per VTABLE_METHOD_ORDER slot, "v" when its receiver is a handle by value
+// (`self: Box<Self>`: the call passes the handle), "r" when it is `&` / `&mut` / raw (the data pointer).
+inline constexpr Key VTABLE_SLOT_RECV    {"VTABLE_SLOT_RECV",    13}; // Array<Varchar>
 } // namespace trait_keys
 
 // LAssocTypeDef sub-map keys (own space — element schema of ASSOC_TYPES).
@@ -1045,6 +1066,9 @@ inline constexpr Key BINDING_REF_MODES {"BINDING_REF_MODES",27};   // Array<u32>
 inline constexpr Key AT_REF_MODE       {"AT_REF_MODE",      28};   // i64 (PatAt)
 // PatStr: the literal as written (escapes undecoded, as a LitStr's value).
 inline constexpr Key STR_VALUE         {"STR_VALUE",        29};   // Varchar (PatStr)
+// PatFloatRange: LO / HI hold the bounds' f64 bit patterns (an open side is -inf / +inf);
+// HI_EXCL marks an exclusive upper bound (`a..b`, `..b`).
+inline constexpr Key HI_EXCL           {"HI_EXCL",          30};   // u8 (PatFloatRange)
 } // namespace pat_keys
 
 } // namespace logos::compiler::lir_schema

@@ -35,6 +35,7 @@ use logos.mem.pkd.sseq;
 use logos.mem.pkd;
 use logos.lang.arith;
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.lang.result;
 use logos.lang.str;
 use logos.mem.collections.vec;
@@ -130,16 +131,16 @@ fn check_fixture_case(bps: u32, runs: &Vec<SsrleRun>, nunits: u64, s: &str, pos:
     let alphabet: u32 = 1u32 << bps;
     let block_size: u32 = pkd_ssrle_block_size(alphabet, nunits);
     unsafe {
-        let mem: *mut u8 = alloc(block_size as usize);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(block_size as usize, 8));
         let seq: PkdSsrle = match pkd_ssrle_create(mem, block_size, alphabet, runs) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(block_size as usize, 8));
                 return 10i32;
             }
         };
         let rc: i32 = check_fixture_body(&seq, bps, runs, nunits, s, pos);
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(block_size as usize, 8));
         return rc;
     }
 }
@@ -259,16 +260,16 @@ fn check_seeded(bps: u32, st: &mut u64) -> i32 {
     let nunits: u64 = ssrle_compute_size(bps, &runs, 0u64);
     let block_size: u32 = pkd_ssrle_block_size(alphabet, nunits);
     unsafe {
-        let mem: *mut u8 = alloc(block_size as usize);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(block_size as usize, 8));
         let seq: PkdSsrle = match pkd_ssrle_create(mem, block_size, alphabet, &runs) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(block_size as usize, 8));
                 return 30i32;
             }
         };
         let rc: i32 = check_seeded_body(&seq, bps, &runs, &stream, size);
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(block_size as usize, 8));
         return rc;
     }
 }
@@ -360,12 +361,12 @@ fn check_seeded_body(seq: &PkdSsrle, bps: u32, runs: &Vec<SsrleRun>, stream: &Ve
 fn check_empty() -> i32 {
     let block_size: u32 = pkd_ssrle_block_size(4u32, 0u64);
     unsafe {
-        let mem: *mut u8 = alloc(block_size as usize);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(block_size as usize, 8));
         let empty: Vec<SsrleRun> = Vec::<SsrleRun>::new();
         let seq: PkdSsrle = match pkd_ssrle_create(mem, block_size, 4u32, &empty) {
             Result::Ok(q) => { q }
             Result::Err(_) => {
-                dealloc(mem);
+                dealloc(mem, Layout::from_size_align_unchecked(block_size as usize, 8));
                 return 50i32;
             }
         };
@@ -390,7 +391,7 @@ fn check_empty() -> i32 {
                 rc = 54i32;
             }
         }
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(block_size as usize, 8));
         return rc;
     }
 }
@@ -400,7 +401,7 @@ fn check_oom() -> i32 {
     // create must fail cleanly through the resize protocol.
     let block_size: u32 = pkd_ssrle_empty_size() + 8u32;
     unsafe {
-        let mem: *mut u8 = alloc(block_size as usize);
+        let mem: *mut u8 = alloc(Layout::from_size_align_unchecked(block_size as usize, 8));
         let mut st: u64 = 7u64;
         let runs: Vec<SsrleRun> = rand_runs(2u32, &mut st, 64i64, 6u64);
         let mut rc: i32 = 0i32;
@@ -410,7 +411,7 @@ fn check_oom() -> i32 {
             }
             Result::Err(_) => {}
         }
-        dealloc(mem);
+        dealloc(mem, Layout::from_size_align_unchecked(block_size as usize, 8));
         return rc;
     }
 }

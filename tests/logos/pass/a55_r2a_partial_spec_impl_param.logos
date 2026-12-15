@@ -1,0 +1,16 @@
+// ADR 0055 R2a neighbour: a partial-spec impl's parameter named as the struct's (`impl<T> W<[T]>` over
+// `struct W<T: ?Sized>`) binds by the impl's pattern: `T` is the element, not `[i64]` (sema and mono).
+package a55_r2a_partial_spec_impl_param;
+use logos.std.fmt; use logos.mem.collections.vec;
+struct W<T: ?Sized> { n: i64, p: *const T }
+impl<T> W<[T]> {
+    fn f(self) -> Vec<T> { let mut v: Vec<T> = Vec::new(); v.reserve(self.n as usize); v }
+}
+fn main() {
+    let a = [1i64, 2];
+    let w: W<[i64]> = W { n: 4, p: &a[..] as *const [i64] };
+    let mut v = w.f();
+    v.push(3);
+    v.push(9);
+    println!("{} {} {}", v.len(), v[0], v[1]);
+}

@@ -1,0 +1,15 @@
+// A unary operator on a deferred operator's open `Output` before its operand is fixed is E0282 as rustc's
+// (rustc resolves a unary operand's type at once). Base ran `-r` as the candidates' common `Output`.
+// rustc 1.98.1 --edition 2021: error[E0282] type annotations needed.
+package int_literal_operator_open_output_neg_fail;
+use logos.lang.ops;
+struct S;
+impl Add<u8> for S { type Output = i32; fn add(self, x: u8) -> i32 { x as i32 + 100 } }
+impl Add<u16> for S { type Output = i32; fn add(self, x: u16) -> i32 { x as i32 + 200 } }
+fn main() -> i32 {
+    let x = 3;
+    let r = S + x;
+    let q = -r;
+    let _z: u16 = x;
+    return q + 300;
+}

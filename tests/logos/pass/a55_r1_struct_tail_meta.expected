@@ -1,0 +1,11 @@
+exit: 0
+stdout:
+run 8 8 16 3
+tl 3
+drop A3
+run 16 8 24 6
+tl 6
+nest 24 8 9 17
+drop A9
+nest 40 8 9 33
+conc 40 8 3 3

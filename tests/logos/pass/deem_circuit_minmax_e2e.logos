@@ -7,7 +7,7 @@
 // retractions of the best); after every tick each maintained output equals its
 // one-shot query over the integrated inputs, as multisets, and step(Δ) then
 // step(-Δ) is the identity. Hand checks pin the duplicate and next-best cases.
-package test;
+package test; use logos.lang.hash;
 
 use logos.std.wql.wql;
 use logos.std.wql.el;

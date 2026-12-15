@@ -1,0 +1,5 @@
+package mround_dangling_hcallee_b;
+pub fn helper2() -> i64 {
+    if no_such_fn(1i64) { return 1i64; }
+    return 0i64;
+}

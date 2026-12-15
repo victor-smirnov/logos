@@ -1,0 +1,40 @@
+// squeue-link: pub_lib
+// ADR 0059 R3a: a Canon key naming ANOTHER package's pub struct through `use mycanonkey;` (`key: KS`, and `KS`
+// inside a tuple). The CFG document spells the key as sema resolved it, `mycanonkey.KS`, the struct's own
+// package; Canon's former qualifier spelled it with the container's package (`test.KS`), which declares no KS.
+// A foreign pub name is never private, so the document names no `"home"` and the family lives in logos.gen.
+// Logos design (ADR 0059 D3, D5a).
+// Expected by hand: M gets a=5 -> 50, a=-3 -> 30, a=9 -> 90: size 3, find(-3) = 30, find(9) = 90, find(4) absent;
+// MT gets (a=2, 7) and (a=2, 1): size 2, find((a=2, 1)) = 11. Exit 0; a wrong size of M 1, a wrong M value 2,
+// a present a=4 3, a wrong T 4.
+package test;
+use mycanonkey;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.lang.result;
+use logos.lang.option;
+container M { kind ordered_map; entry { key: KS, val: u64 } measure max(key); }
+container MT { kind ordered_map; entry { key: (KS, u64), val: u64 } measure max(key); }
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let mut m = create_ctr::<typeof(M)>(&s1, 2u64).unwrap();
+    m.insert(KS { a: 5i64 }, 50u64).unwrap();
+    m.insert(KS { a: -3i64 }, 30u64).unwrap();
+    m.insert(KS { a: 9i64 }, 90u64).unwrap();
+    if m.size() != 3u64 { return 1i32; }
+    let x: u64 = match m.find(&KS { a: -3i64 }) { Option::Some(v) => v, Option::None => { return 2i32; } };
+    let y: u64 = match m.find(&KS { a: 9i64 }) { Option::Some(v) => v, Option::None => { return 2i32; } };
+    if x != 30u64 || y != 90u64 { return 2i32; }
+    match m.find(&KS { a: 4i64 }) { Option::Some(_) => { return 3i32; } Option::None => {} }
+    let mut t = create_ctr::<typeof(MT)>(&s1, 3u64).unwrap();
+    t.insert((KS { a: 2i64 }, 7u64), 17u64).unwrap();
+    t.insert((KS { a: 2i64 }, 1u64), 11u64).unwrap();
+    if t.size() != 2u64 { return 4i32; }
+    let z: u64 = match t.find(&(KS { a: 2i64 }, 1u64)) { Option::Some(v) => v, Option::None => { return 4i32; } };
+    if z != 11u64 { return 4i32; }
+    return 0i32;
+}

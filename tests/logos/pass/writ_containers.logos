@@ -1,7 +1,7 @@
 // writ container kit (successor of the legacy zone-containers test):
 // TinyObjectMap (WMap<Wu6>), ObjectArray (WArray), ObjectMap (WMap<WString>)
 // built in one container and read back through WAny.
-package writ_containers;
+package writ_containers; use logos.lang.ops;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
 use logos.lang.writ.array;

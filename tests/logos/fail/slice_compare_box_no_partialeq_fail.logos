@@ -1,0 +1,4 @@
+// `==` over two `Box<[N]>` whose element has no `PartialEq` (rustc 1.98.1: E0369). ADR 0055 R0.
+package slice_compare_box_no_partialeq_fail;
+struct N { k: i64 }
+fn main() { let a: Box<[N]> = Box::new([N { k: 1 }]); let e = a == a; }

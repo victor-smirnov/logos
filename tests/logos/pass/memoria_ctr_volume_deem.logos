@@ -6,7 +6,7 @@
 // signed key, and Writ values. The family is also a `CtrLeafFamily` now (the
 // admit side of the volume arm; the refusal moved to
 // `fail/ctr_leaf_family_str_key_refused`). Values differ per key and position; 2000 keys span many leaves.
-package test;
+package test; use logos.lang.ops;
 
 use logos.lcm.canon.container_item;
 use logos.lcm.canon.metaclass;

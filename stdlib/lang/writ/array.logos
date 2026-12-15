@@ -128,7 +128,7 @@ unsafe fn array_len(a: *const WArray<WAny>) -> i64 { return a.len; }
 // Append `v`. On overflow, allocate a fresh 2× buffer THROUGH THE STORED ALLOCATOR
 // and re-point `data`, copying each existing slot through the absolute intermediate
 // (re-anchoring).
-unsafe fn array_push(a: *mut WArray<WAny>, alloc: *mut Allocator, v: WAny) {
+unsafe fn array_push(a: *mut WArray<WAny>, alloc: *mut WritZone, v: WAny) {
     if a.len >= a.cap {
         let newcap: i64 = if a.cap == 0i64 { 4i64 } else { a.cap * 2i64 };
         let nbuf: *zoned mut WAny =
@@ -158,10 +158,10 @@ unsafe fn array_get(a: *const WArray<WAny>, i: i64) -> WAny {
 // A view carries its arena's ALLOCATOR (`WSchemaH.z`), not the Writ, so the
 // array behind a list field is created and grown through that allocator. `z` is
 // the view's raw `*mut u8`, cast here (callers outside the writ package do not
-// name `Allocator`).
+// name `WritZone`).
 /// An empty array of capacity `cap` in the arena whose allocator is `z`.
 pub unsafe fn warray_new_in(z: *mut u8, cap: i64) -> *mut WArray<WAny> {
-    let alloc: *mut Allocator = z as *mut Allocator;
+    let alloc: *mut WritZone = z as *mut WritZone;
     let hdr: *mut WArray<WAny> =
         alloc_tagged(alloc, sizeof::<WArray<WAny>>() as i64, W_ARRAY) as *mut WArray<WAny>;
     let buf: *zoned mut WAny =
@@ -173,7 +173,7 @@ pub unsafe fn warray_new_in(z: *mut u8, cap: i64) -> *mut WArray<WAny> {
 }
 /// Appends `v`, growing through the arena allocator `z`.
 pub unsafe fn warray_push_in(a: *mut WArray<WAny>, z: *mut u8, v: WAny) {
-    array_push(a, z as *mut Allocator, v);
+    array_push(a, z as *mut WritZone, v);
 }
 /// Replaces element `i` (< len) with `v`.
 pub unsafe fn warray_set(a: *mut WArray<WAny>, i: i64, v: WAny) {
@@ -229,7 +229,7 @@ impl WArray<WAny> {
     // zone FIRST, and let the cast be self's LAST use inside `array_push(...)`.
     /// Appends a `WAny` element, growing the buffer 2× via the zone carried by the fat `&mut`.
     pub fn push(self: &mut WArray<WAny>, v: WAny) {
-        unsafe { let z: *mut Allocator = zone_of(self) as *mut Allocator; array_push(self as *mut WArray<WAny>, z, v); }
+        unsafe { let z: *mut WritZone = zone_of(self) as *mut WritZone; array_push(self as *mut WArray<WAny>, z, v); }
     }
 
     // Overloaded push for the common element types — each wraps the value into an
@@ -239,40 +239,40 @@ impl WArray<WAny> {
     //   • bool → an inline Pod
     //   • &WString / &WArray<WAny> → a Ref to an already-interned arena object
     /// Appends an `i64` — inline Pod when it fits i56, else boxed (`W_I64`) into the arena.
-    pub fn push(self: &mut WArray<WAny>, v: i64)  { unsafe { let z: *mut Allocator = zone_of(self) as *mut Allocator; array_push(self as *mut WArray<WAny>, z, make_int(z, v)); } }
+    pub fn push(self: &mut WArray<WAny>, v: i64)  { unsafe { let z: *mut WritZone = zone_of(self) as *mut WritZone; array_push(self as *mut WArray<WAny>, z, make_int(z, v)); } }
     /// Appends a `u64` — always boxed (`W_U64`); there is no inline unsigned Pod form.
-    pub fn push(self: &mut WArray<WAny>, v: u64)  { unsafe { let z: *mut Allocator = zone_of(self) as *mut Allocator; array_push(self as *mut WArray<WAny>, z, box_u64(z, v)); } }
+    pub fn push(self: &mut WArray<WAny>, v: u64)  { unsafe { let z: *mut WritZone = zone_of(self) as *mut WritZone; array_push(self as *mut WArray<WAny>, z, box_u64(z, v)); } }
     /// Appends an `f32` — boxed (`W_F32`) into the arena.
-    pub fn push(self: &mut WArray<WAny>, v: f32)  { unsafe { let z: *mut Allocator = zone_of(self) as *mut Allocator; array_push(self as *mut WArray<WAny>, z, box_f32(z, v)); } }
+    pub fn push(self: &mut WArray<WAny>, v: f32)  { unsafe { let z: *mut WritZone = zone_of(self) as *mut WritZone; array_push(self as *mut WArray<WAny>, z, box_f32(z, v)); } }
     /// Appends an `f64` — boxed (`W_F64`) into the arena; never fits the inline Pod.
-    pub fn push(self: &mut WArray<WAny>, v: f64)  { unsafe { let z: *mut Allocator = zone_of(self) as *mut Allocator; array_push(self as *mut WArray<WAny>, z, box_f64(z, v)); } }
+    pub fn push(self: &mut WArray<WAny>, v: f64)  { unsafe { let z: *mut WritZone = zone_of(self) as *mut WritZone; array_push(self as *mut WArray<WAny>, z, box_f64(z, v)); } }
     /// Appends a `bool` as an inline Pod.
-    pub fn push(self: &mut WArray<WAny>, v: bool) { unsafe { let z: *mut Allocator = zone_of(self) as *mut Allocator; array_push(self as *mut WArray<WAny>, z, WAny::from(v)); } }
+    pub fn push(self: &mut WArray<WAny>, v: bool) { unsafe { let z: *mut WritZone = zone_of(self) as *mut WritZone; array_push(self as *mut WArray<WAny>, z, WAny::from(v)); } }
     // Exact-width inline integers — value-form WAny (no boxing); the zone is only
     // needed for a potential grow inside array_push.
     /// Appends an `i8` as an exact-width inline Pod (no boxing).
-    pub fn push(self: &mut WArray<WAny>, v: i8)  { unsafe { let z: *mut Allocator = zone_of(self) as *mut Allocator; array_push(self as *mut WArray<WAny>, z, WAny::from(v)); } }
+    pub fn push(self: &mut WArray<WAny>, v: i8)  { unsafe { let z: *mut WritZone = zone_of(self) as *mut WritZone; array_push(self as *mut WArray<WAny>, z, WAny::from(v)); } }
     /// Appends a `u8` as an exact-width inline Pod (no boxing).
-    pub fn push(self: &mut WArray<WAny>, v: u8)  { unsafe { let z: *mut Allocator = zone_of(self) as *mut Allocator; array_push(self as *mut WArray<WAny>, z, WAny::from(v)); } }
+    pub fn push(self: &mut WArray<WAny>, v: u8)  { unsafe { let z: *mut WritZone = zone_of(self) as *mut WritZone; array_push(self as *mut WArray<WAny>, z, WAny::from(v)); } }
     /// Appends an `i16` as an exact-width inline Pod (no boxing).
-    pub fn push(self: &mut WArray<WAny>, v: i16) { unsafe { let z: *mut Allocator = zone_of(self) as *mut Allocator; array_push(self as *mut WArray<WAny>, z, WAny::from(v)); } }
+    pub fn push(self: &mut WArray<WAny>, v: i16) { unsafe { let z: *mut WritZone = zone_of(self) as *mut WritZone; array_push(self as *mut WArray<WAny>, z, WAny::from(v)); } }
     /// Appends a `u16` as an exact-width inline Pod (no boxing).
-    pub fn push(self: &mut WArray<WAny>, v: u16) { unsafe { let z: *mut Allocator = zone_of(self) as *mut Allocator; array_push(self as *mut WArray<WAny>, z, WAny::from(v)); } }
+    pub fn push(self: &mut WArray<WAny>, v: u16) { unsafe { let z: *mut WritZone = zone_of(self) as *mut WritZone; array_push(self as *mut WArray<WAny>, z, WAny::from(v)); } }
     /// Appends an `i24` as an exact-width inline Pod (no boxing).
-    pub fn push(self: &mut WArray<WAny>, v: i24) { unsafe { let z: *mut Allocator = zone_of(self) as *mut Allocator; array_push(self as *mut WArray<WAny>, z, WAny::from(v)); } }
+    pub fn push(self: &mut WArray<WAny>, v: i24) { unsafe { let z: *mut WritZone = zone_of(self) as *mut WritZone; array_push(self as *mut WArray<WAny>, z, WAny::from(v)); } }
     /// Appends a `u24` as an exact-width inline Pod (no boxing).
-    pub fn push(self: &mut WArray<WAny>, v: u24) { unsafe { let z: *mut Allocator = zone_of(self) as *mut Allocator; array_push(self as *mut WArray<WAny>, z, WAny::from(v)); } }
+    pub fn push(self: &mut WArray<WAny>, v: u24) { unsafe { let z: *mut WritZone = zone_of(self) as *mut WritZone; array_push(self as *mut WArray<WAny>, z, WAny::from(v)); } }
     /// Appends a Ref to an already-interned arena `WString` (no copy).
-    pub fn push(self: &mut WArray<WAny>, v: &WString)      { unsafe { let z: *mut Allocator = zone_of(self) as *mut Allocator; array_push(self as *mut WArray<WAny>, z, WAny::from(v)); } }
+    pub fn push(self: &mut WArray<WAny>, v: &WString)      { unsafe { let z: *mut WritZone = zone_of(self) as *mut WritZone; array_push(self as *mut WArray<WAny>, z, WAny::from(v)); } }
     /// Appends a Ref to an arena-resident nested array (no copy).
-    pub fn push(self: &mut WArray<WAny>, v: &WArray<WAny>)  { unsafe { let z: *mut Allocator = zone_of(self) as *mut Allocator; array_push(self as *mut WArray<WAny>, z, WAny::from(v)); } }
+    pub fn push(self: &mut WArray<WAny>, v: &WArray<WAny>)  { unsafe { let z: *mut WritZone = zone_of(self) as *mut WritZone; array_push(self as *mut WArray<WAny>, z, WAny::from(v)); } }
 
     // (A `String` caller passes `s.as_str()` — String lives in the `mem` tier, above `lang`.)
     /// Appends a `str` by interning its bytes into this array's zone as a `WString`, pushing a Ref.
     /// The interned copy lives as long as the container.
     pub fn push(self: &mut WArray<WAny>, v: &str) {
         unsafe {
-            let z: *mut Allocator = zone_of(self) as *mut Allocator;
+            let z: *mut WritZone = zone_of(self) as *mut WritZone;
             let hs: *mut WString = wstring_in_alloc(z, v);
             array_push(self as *mut WArray<WAny>, z, WAny::ref_to(hs as *const u8));
         }
@@ -365,7 +365,7 @@ unsafe fn warr_new<T: WArrTag>(h: *mut Writ, cap: i64) -> *mut WArray<T> {
 
 // Append `v`; on overflow allocate a fresh 2× buffer and PLAIN-copy the elements
 // (primitives are position-independent — no re-anchor, unlike WArray<WAny>).
-unsafe fn warr_push<T: WArrTag>(a: *mut WArray<T>, alloc: *mut Allocator, v: T) {
+unsafe fn warr_push<T: WArrTag>(a: *mut WArray<T>, alloc: *mut WritZone, v: T) {
     if a.len >= a.cap {
         let newcap: i64 = if a.cap == 0i64 { 8i64 } else { a.cap * 2i64 };
         let nbuf: *mut T = allocator_alloc(alloc, newcap * (sizeof::<T>() as i64), align_of::<T>() as i64) as *mut T;
@@ -390,7 +390,7 @@ impl<T: WArrTag> WArray<T> {
     /// Appends `v`, growing the buffer 2× via the zone carried by the fat `&mut`.
     /// Growth is a plain element copy (primitives are position-independent).
     pub fn push(self: &mut WArray<T>, v: T) {
-        unsafe { let z: *mut Allocator = zone_of(self) as *mut Allocator; warr_push::<T>(self as *mut WArray<T>, z, v); }
+        unsafe { let z: *mut WritZone = zone_of(self) as *mut WritZone; warr_push::<T>(self as *mut WArray<T>, z, v); }
     }
 }
 

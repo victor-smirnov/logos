@@ -35,7 +35,7 @@
 //
 // exit 0 = all three circuits retract, and agree with the batch and the hand
 //          values at every tick.
-package test;
+package test; use logos.lang.hash;
 
 use logos.std.wql.wql;
 use logos.std.wql.el;

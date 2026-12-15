@@ -1,0 +1,7 @@
+// A type parameter is RIGID inside its own body at every depth of type arguments:
+// `Option<i64>` assigned to a field `Option<T>` of `W<T>`. rustc 1.98.1: error[E0308]. Base admitted it and ran with garbage.
+package tparam_rigid_fieldassign_fail;
+use logos.lang.iter;
+struct W<T> { a: Option<T> }
+impl<T> W<T> { fn set(&mut self, v: Option<i64>) { self.a = v; } }
+fn main() -> i32 { return 0; }

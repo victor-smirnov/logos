@@ -1,0 +1,15 @@
+// SOUNDNESS QUEUE row boxed_str_clone_from_impls_refused (tier 3, `refuses`). rustc's alloc has
+// `impl Clone for Box<str>` and `impl From<&str> for Box<str>`; the stdlib has neither, so `b.clone()` is
+// "slice has no method 'clone'" and `Box::<str>::from("abcd")` is refused.
+// rustc 1.98.1 --edition 2021: exit 3.
+// Found by the battery of squeue boxed_str_method_refused (closed); rowed with reason 2 (doors in
+// series), measured: both impls written in logos.mem.string are E0117 (the orphan unit is the package, and
+// `Box` is logos.mem.boxed's, which cannot see `String`), and `From<&str> for Box<str>` is also E0119
+// ("conflicting implementations of trait 'From' for type 'Box<str>'"); coherence must open first.
+package boxed_str_clone_from_impls_refused;
+use logos.mem.string;
+fn main() -> i32 {
+    let b: Box<str> = String::from("abc").into_boxed_str();
+    let c: Box<str> = b.clone();
+    return (b.len() + c.len()) as i32 / 2;
+}

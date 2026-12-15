@@ -113,7 +113,15 @@ pub fn __deem_bind<'d>(name: &str, params: &str, query: &str, family: &str,
     let priv0: bool = str_byte_at(name, 0i64) == 45u8;
     let vis_name: &str = if priv0 { unsafe { cf_sub(name, 1i64, name.len() as i64) } } else { name };
 
-    let facts: Writ = container_facts(family, spec);
+    let nc: &str = spec_noncanonical_col(spec);
+    if nc.len() > 0 {
+        let mut m: String = String::from_str("deem bind: ICE — a class column type is not canonical (ADR 0059 R4b): `");
+        m.push_str(nc);
+        m.push_str("`");
+        error(m.as_str());
+        return out;
+    }
+    let facts: Writ = container_facts_in_program(family, spec);
     let froot: WAny = facts.root();
     if froot.is_null() || !froot.is_map() {
         error("deem bind: the class spec did not reconstruct into facts (spec drift?)");

@@ -1,0 +1,4 @@
+exit: 3
+stdout:
+1 2 delta 0
+drop P

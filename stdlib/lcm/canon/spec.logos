@@ -31,6 +31,8 @@ use logos.lang.writ.anyval;        // WAny
 use logos.lang.writ.wstring;       // WString
 use logos.lang.str;                // str_byte_at, str_eq, str_from_raw
 use logos.lcm.canon.vocab;         // the shared fact vocabulary (no bare strings)
+use logos.std.compiler.metaprog;   // type_decl_kind, type_alias_target
+use logos.mem.string;              // String
 
 pub unsafe fn cf_sub(s: &str, a: i64, b: i64) -> &str {
     let l: i64 = if b > a { b - a } else { 0i64 };
@@ -89,6 +91,7 @@ pub struct ContainerSpec<'d> {
     pub encoding:    &'d str,   // ADR 0048 R6b: "louds" for a tree the encoding rule took; "" otherwise
     pub label:       &'d str,   // ADR 0048 R8: a labelled tree's declared column, raw "name:ty:p"; "" = none
     pub statistics:  &'d str,   // ADR 0048 R11.2: `statistics (c1, …);` as "c1,c2"; "" = absent
+    pub rowkey:      &'d str,   // ADR 0048 R22: the key's named types with a `RowKey` impl, "A,B"; "" = none
 }
 
 pub fn container_spec_new<'d>() -> ContainerSpec<'d> {
@@ -96,7 +99,7 @@ pub fn container_spec_new<'d>() -> ContainerSpec<'d> {
         is_pub: false, generics: "", gnames: "", backing: "",
         backing_pkg: "", kind: "", entry: "", measures: "", pkg: "",
         streams: "", ops: "", value: "", codec: "", alphabet: "", encoding: "", label: "",
-        statistics: "",
+        statistics: "", rowkey: "",
     };
 }
 
@@ -162,6 +165,9 @@ pub fn parse_container_spec<'d>(spec: &'d str, out: &mut ContainerSpec<'d>) -> b
         else if str_eq(key, "statistics") {
             out.statistics = val;
         }
+        else if str_eq(key, "rowkey") {
+            out.rowkey = val;
+        }
         else {
             return false;
         }
@@ -223,6 +229,17 @@ pub fn cf_dot(s: &str, from: i64, to: i64) -> i64 {
 /// leaves only. A malformed spec yields a doc with a NULL root — the caller
 /// diagnoses.
 pub fn container_facts<'d>(name: &str, spec: &'d str) -> Writ {
+    return container_facts_(name, spec, false);
+}
+
+/// `container_facts` inside the compiler, for a declaration sema wrote: each
+/// column type is followed through its aliases (`ty_unaliased`), which asks
+/// the compiler and so runs only in a metaprogram.
+pub fn container_facts_in_program<'d>(name: &str, spec: &'d str) -> Writ {
+    return container_facts_(name, spec, true);
+}
+
+fn container_facts_<'d>(name: &str, spec: &'d str, unalias: bool) -> Writ {
     let doc: Writ = writ_new(65536i64);
     let mut cs: ContainerSpec<'d> = container_spec_new();
     if !parse_container_spec(spec, &mut cs) {
@@ -278,8 +295,10 @@ pub fn container_facts<'d>(name: &str, spec: &'d str) -> Writ {
                 r.set(K_STREAM, "");
                 r.set(K_NAME, unsafe { cf_sub(cs.entry, a, c1) });
             }
-            r.set(K_TY, unsafe { cf_sub(cs.entry, c1 + 1i64, c2) });
+            let ty: &str = unsafe { cf_sub(cs.entry, c1 + 1i64, c2) };
+            if unalias { let tyu: String = ty_unaliased(ty, cs.gnames); r.set(K_TY, tyu.as_str()); } else { r.set(K_TY, ty); }
             r.set(K_PARAM, str_eq(unsafe { cf_sub(cs.entry, c2 + 1i64, b) }, "1"));
+            if idx == 0i64 && str_eq(cs.kind, KIND_ORDERED_MAP) { r.set(K_ROWKEY, cs.rowkey); }
             cols.push(WAny::from(&*r));
             idx = idx + 1i64;
             a = b + 1i64;
@@ -408,6 +427,55 @@ pub fn alphabet_of(s: &str) -> i64 {
     return v;
 }
 
+/// ADR 0059 R4b: Canon's column-type VOCABULARY, the one definition. A column
+/// type reaching spec/mir/lir is canonical: no surrounding space; no borrow (a
+/// borrowed string column is `str`); the unit `()`; a tuple spelled `(a,)` / `(a, b)`, its components
+/// canonical and joined by ", " exactly. The metaprogram boundary writes every
+/// column so (container_item canon_spec, from the declaration's handles: an
+/// alias is its target); the runtime callers of the analysis must too. An alias
+/// NAME is not detectable here (no handle at run time); a spelling this predicate
+/// refuses is.
+pub fn is_canonical_col_ty(ty: &str) -> bool {
+    let n: i64 = ty.len() as i64;
+    if n == 0i64 || str_byte_at(ty, 0i64) == 32u8 || str_byte_at(ty, n - 1i64) == 32u8 { return false; }
+    if str_byte_at(ty, 0i64) == 38u8 { return false; }
+    let ar: i64 = ty_tuple_arity(ty);
+    if ar <= 0i64 { return str_byte_at(ty, 0i64) != 40u8 || str_eq(ty, "()"); }
+    let mut s: String = String::from_str("(");
+    let mut k: i64 = 0i64;
+    while k < ar {
+        let c: &str = ty_tuple_comp(ty, k);
+        if !is_canonical_col_ty(c) { return false; }
+        if k > 0i64 { s.push_str(", "); }
+        s.push_str(c);
+        k = k + 1i64;
+    }
+    if ar == 1i64 { s.push_str(","); }   // a one-element tuple is `(a,)`; `(a)` is `a` parenthesized
+    s.push_str(")");
+    return str_eq(s.as_str(), ty);
+}
+
+/// The first `entry=` column type of `spec` that is not canonical, "" when all are.
+pub fn spec_noncanonical_col<'d>(spec: &'d str) -> &'d str {
+    let mut cs: ContainerSpec<'d> = container_spec_new();
+    if !parse_container_spec(spec, &mut cs) { return ""; }
+    let e: &'d str = cs.entry;
+    let n: i64 = e.len() as i64;
+    let mut a: i64 = 0i64;
+    while a < n {
+        let b: i64 = cf_next_comma(e, a, n);
+        let c1: i64 = cf_find(e, a, 58u8);
+        let mut c2: i64 = b - 1i64;
+        while c2 > c1 && str_byte_at(e, c2) != 58u8 { c2 = c2 - 1i64; }
+        if c1 >= 0i64 && c2 > c1 {
+            let t: &'d str = unsafe { cf_sub(e, c1 + 1i64, c2) };
+            if !is_canonical_col_ty(t) { return t; }
+        }
+        a = b + 1i64;
+    }
+    return "";
+}
+
 /// A fixed-width scalar type: the one copy of the list (ADR 0048 R4). A type
 /// parameter is treated as fixed width too; it is monomorphized later.
 pub fn ty_fixed_width(ty: &str) -> bool {
@@ -502,7 +570,7 @@ pub fn label_part<'d>(raw: &'d str, ty: bool) -> &'d str {
 // ADR 0048 R7: a tuple type's components. `ty` without its outer parens is
 // split at the top-level commas, each part trimmed. -1 when `ty` is not a
 // tuple (no outer parens, or the unit `()`).
-fn ty_tuple_arity(ty: &str) -> i64 {
+pub fn ty_tuple_arity(ty: &str) -> i64 {
     let n: i64 = ty.len() as i64;
     if n < 3i64 || str_byte_at(ty, 0i64) != 40u8 || str_byte_at(ty, n - 1i64) != 41u8 { return -1i64; }
     if cf_next_comma(ty, 0i64, n) != n { return -1i64; }   // `(a), (b)` is not one tuple
@@ -516,6 +584,70 @@ fn ty_tuple_arity(ty: &str) -> i64 {
     return k;
 }
 
+/// The type a column spelling denotes: sema writes the entry as spelled, and a
+/// non-generic alias (`type Id = i64;`) is followed through the compiler's
+/// `type_alias_target`, transitively and per tuple component. Only a path
+/// spelling that is not one of the container's type parameters (`gnames`) is
+/// asked: a host name query is loud on a non-path key and on an unknown name.
+pub fn ty_unaliased(ty: &str, gnames: &str) -> String {
+    let ar: i64 = ty_tuple_arity(ty);
+    if ar > 0i64 {
+        let mut s: String = String::from_str("(");
+        let mut k: i64 = 0i64;
+        while k < ar {
+            if k > 0i64 { s.push_str(", "); }
+            let c: String = ty_unaliased(ty_tuple_comp(ty, k), gnames);
+            s.push_str(c.as_str());
+            k = k + 1i64;
+        }
+        s.push_str(")");
+        return s;
+    }
+    let mut cur: &str = ty;
+    let mut hops: i64 = 0i64;
+    // Only a named type can be an alias: a primitive, `str`/`String` and
+    // Canon's own surface types `DView` and `WritObjectData` (structs, which
+    // the factory spells into its synthetic spec, where no `use` names them)
+    // are not asked about.
+    while hops < 64i64 && is_type_path(cur) && ty_named(cur) && !str_eq(cur, "WritObjectData") && !ty_listed(gnames, cur)
+          && type_decl_kind(cur) == TYPE_DECL_ALIAS {
+        let t: &str = type_alias_target(cur);
+        if t.len() == 0 { break; }
+        cur = t;
+        hops = hops + 1i64;
+    }
+    if hops > 0i64 && ty_tuple_arity(cur) > 0i64 { return ty_unaliased(cur, gnames); }
+    return String::from_str(cur);
+}
+
+
+
+// ADR 0048 R18: a decimal tuple index; -1 unless `s` is all digits.
+pub fn cf_parse_index(s: &str) -> i64 {
+    let n: i64 = s.len() as i64;
+    if n == 0i64 || n > 3i64 { return -1i64; }
+    let mut v: i64 = 0i64;
+    let mut i: i64 = 0i64;
+    while i < n {
+        let c: u8 = str_byte_at(s, i);
+        if c < 48u8 || c > 57u8 { return -1i64; }
+        v = v * 10i64 + ((c - 48u8) as i64);
+        i = i + 1i64;
+    }
+    return v;
+}
+
+// ADR 0048 R18: component `k` of a tuple type, trimmed; "" when `ty` is not
+// a tuple or has no component `k`.
+pub fn ty_tuple_comp<'d>(ty: &'d str, k: i64) -> &'d str {
+    let n: i64 = ty.len() as i64;
+    if ty_tuple_arity(ty) <= k || k < 0i64 { return ""; }
+    let mut a: i64 = 1i64;
+    let mut i: i64 = 0i64;
+    while i < k { a = cf_next_comma(ty, a, n - 1i64) + 1i64; i = i + 1i64; }
+    return ty_trim(ty, a, cf_next_comma(ty, a, n - 1i64));
+}
+
 fn ty_trim<'d>(ty: &'d str, a: i64, b: i64) -> &'d str {
     let mut x: i64 = a;
     let mut y: i64 = b;
@@ -527,17 +659,40 @@ fn ty_trim<'d>(ty: &'d str, a: i64, b: i64) -> &'d str {
 /// Whether Canon sees an order for every component of `ty` (R7): an integer,
 /// `bool`, `char`, `str`/`String`, a float (refused as a key by `float_key`,
 /// not here), or a tuple of these. A user type is not seen (OQ27).
-pub fn ty_key_ordered(ty: &str) -> bool {
+pub fn ty_key_ordered(ty: &str, rk: &str) -> bool {
     if ty_fixed_width(ty) || str_eq(ty, "str") || str_eq(ty, "String") { return true; }
+    if ty_named(ty) { return ty_listed(rk, ty); }
     let n: i64 = ty.len() as i64;
     if ty_tuple_arity(ty) < 1i64 { return false; }
     let mut a: i64 = 1i64;
     while a < n - 1i64 {
         let b: i64 = cf_next_comma(ty, a, n - 1i64);
-        if !ty_key_ordered(ty_trim(ty, a, b)) { return false; }
+        if !ty_key_ordered(ty_trim(ty, a, b), rk) { return false; }
         a = b + 1i64;
     }
     return true;
+}
+
+/// ADR 0048 R22: a type spelled by a name (a struct or an enum, maybe
+/// path-qualified), not a primitive, `str`, `String`, a tuple, an array or a
+/// reference; `DView` orders under the Writ order (R5b), not through `RowKey`.
+pub fn ty_named(ty: &str) -> bool {
+    if ty.len() == 0 || ty_fixed_width(ty) || str_eq(ty, "str") || str_eq(ty, "String") || str_eq(ty, "DView") { return false; }
+    let c: u8 = str_byte_at(ty, 0i64);
+    return (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) || c == 95u8;
+}
+
+/// Whether `ty` is one of the ","-separated names in `rk`.
+pub fn ty_listed(rk: &str, ty: &str) -> bool {
+    let n: i64 = rk.len() as i64;
+    let mut a: i64 = 0i64;
+    while a < n {
+        let mut b: i64 = cf_find(rk, a, 44u8);
+        if b < 0i64 { b = n; }
+        if str_eq(ty_trim(rk, a, b), ty) { return true; }
+        a = b + 1i64;
+    }
+    return false;
 }
 
 /// The width word of each `cols` row: unit, fixed_width (a type parameter or
@@ -561,9 +716,13 @@ pub fn hir_width_props(doc: &Writ, props: &mut WArray<WAny>, cols: &WArray<WAny>
             r.set(K_ARG, row_s(c, K_NAME));
             r.set(K_ARITY, ar);
             props.push(WAny::from(&*r));
-            if !ty_key_ordered(ty) {
+            if !ty_key_ordered(ty, row_s(c, K_ROWKEY)) {
                 push_prop(doc, props, row_s(c, K_CTR), P_UNORDERED, row_s(c, K_STREAM), row_s(c, K_NAME));
             }
+        } else if ty_named(ty) && c.get(K_ROWKEY).is_string() && !(prm.is_bool() && prm.as_bool()) {
+            // ADR 0048 R22: a user type orders the tree only through its `RowKey`.
+            let w: &str = if ty_listed(row_s(c, K_ROWKEY), ty) { P_ROWKEY_TYPE } else { P_UNORDERED };
+            push_prop(doc, props, row_s(c, K_CTR), w, row_s(c, K_STREAM), row_s(c, K_NAME));
         }
         if ty_has_float(ty) {
             push_prop(doc, props, row_s(c, K_CTR), P_FLOAT_BEARING, row_s(c, K_STREAM), row_s(c, K_NAME));
@@ -593,6 +752,18 @@ pub fn ty_has_str(ty: &str) -> bool {
         i = i + 1;
     }
     return false;
+}
+
+/// ADR 0048 R23c: 64 or 32 when `ty` is `F64Data`/`F32Data` (bare or
+/// path-qualified, as the factory names it), else 0.
+pub fn ty_data_float(ty: &str) -> i32 {
+    let n: i64 = ty.len() as i64;
+    let mut a: i64 = n;
+    while a > 0i64 && str_byte_at(ty, a - 1i64) != 46u8 && str_byte_at(ty, a - 1i64) != 58u8 { a = a - 1i64; }
+    let last: &str = unsafe { cf_sub(ty, a, n) };
+    if str_eq(last, TY_F64DATA) { return 64; }
+    if str_eq(last, TY_F32DATA) { return 32; }
+    return 0;
 }
 
 pub fn ty_has_float(ty: &str) -> bool {

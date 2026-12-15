@@ -268,7 +268,7 @@ fn run_all() -> i32 {
 
     let mut heap: Model = model_new(store_new());
     run("heap", &mut heap, &ticks, &og, &op, &ox, &dg_, &dp_, &dx_);
-    let mut dev: Model = model_new(store_new_on(box_new(ram_device_new(DEV_RAM_SEGMENT))));
+    let mut dev: Model = model_new(store_new_on(Box::new(ram_device_new(DEV_RAM_SEGMENT))));
     run("device", &mut dev, &ticks, &og, &op, &ox, &dg_, &dp_, &dx_);
 
     // restart: the device store published and reopened; its head's circuits open

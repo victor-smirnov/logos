@@ -93,6 +93,7 @@ How to read a run:
 
 Toolchain:
 - The defaults are `build/bin/logosc` and `/home/logos/.cargo/bin/rustc`. `LOGOSC`, `LOGOS_LIB_DIR` and `RUSTC` override them.
+- rustc's answers are cached in `~/.cache/logos/rustc-oracle` (`cached_rust`). The key is `rustc -vV`, the runner's own source, `RUSTC_BOOTSTRAP` and the program text. A timeout, a signal or a non-diagnostic refusal (linker, resources, rustc ICE) is never stored. `LOGOS_RUSTC_CACHE=<dir>` moves the store; `=off` bypasses it. The logos_27..33 generators all share this.
 - When another session may rebuild `build/`, copy `bin/logosc` and `lib/logos/*.a` to a directory of your own and point `LOGOSC` at the copy. logosc finds `../lib/logos` next to itself.
 
 ## First census

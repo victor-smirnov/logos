@@ -1,0 +1,5 @@
+package attr_global_allocator_not_globalalloc_fail;
+// The static of a `#[global_allocator]` must have a GlobalAlloc type (rustc E0277).
+#[global_allocator]
+pub static THE_ANSWER: i32 = 42;
+fn main() -> i32 { return 0i32; }

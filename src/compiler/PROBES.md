@@ -34274,10 +34274,10 @@ the gate and L1 instead, which is weaker and is said so here.
 
 ## vecqual — QUALIFY THE FIVE `struct_name() != "Vec"` INTERCEPTS BY PACKAGE
 
-site: src/compiler/sema_expr.cpp::is_vec_ident_type (and its four siblings
-`is_vec_ident_qi`, `is_vec_exprblob_qi`, `is_vec_exprblob_type`,
-`is_vec_exprblob` — one predicate, five call sites, all five rewritten to
-`is_stdlib_vec`)
+site: src/compiler/sema_impl.hpp::classify_antiquote_value_ (the four
+lambdas `is_vec_ident_qi`, `is_vec_exprblob_qi`, `is_vec_ident_type`,
+`is_vec_exprblob_type` merged into it by ADR 0059 R2; the fifth site is
+`is_vec_exprblob` — one predicate, all rewritten to `is_stdlib_vec`)
 build: 985dbfa59a273565 (armed) from base 6f9c16bc77c96dae
 fires: 6406
 ceiling: 0 rows — and CORRECTLY so: this defect has no row in either ledger,

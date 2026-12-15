@@ -285,16 +285,11 @@ mlir::OwningOpRef<mlir::ModuleOp> MLIRGenImpl::generate(const LProgram& prog) {
             logos_to_mlir(tav.type(prog.type_pool.impl()));
 
     for (auto& cv : prog.consts) {  // Stage E: ConstView over the Writ mirror
-        // G156-1: key by package-qualified name so same-name cross-package
-        // consts coexist; build the uniqueness index for bare-name resolution.
+        // G156-1: keyed by sema's identity, so same-name consts coexist.
         std::string cpkg(cv.pkg()), cname(cv.name());
-        std::string ckey = cpkg.empty() ? cname : cpkg + "::" + cname;
-        module_consts_[ckey] = cv;
-        const_index_add_(cpkg, cname);
+        module_consts_[cpkg.empty() ? cname : cpkg + "::" + cname] = cv;
     }
 
-    // Declare malloc and free for 'new' and 'delete'.
-    ensure_malloc_free(mod);
     pt.tick("pass0 aliases+consts+ensure");
 
     // Pass 1: forward-declare all functions (structs, free fns).
@@ -337,7 +332,7 @@ mlir::OwningOpRef<mlir::ModuleOp> MLIRGenImpl::generate(const LProgram& prog) {
     std::unordered_set<std::string> unit_reach;
     bool unit_reach_ready = false;
     auto is_binary_skip = [&prog, this, &available_externally, &unit_reach, &unit_reach_ready](lir_view::FunctionView fn) -> bool {
-        if (fn.is_extern()) return false;
+        if (fn.is_extern() || (fn.fn_hints() & lir_schema::decl_keys::HintOverWeak)) return false;
         if (unit_reach_ready && available_externally(fn) && !unit_reach.count(std::string(fn.name()))) return true;
         // Codegen units (ADR 0049): a body outside this unit is declared, as a
         // dependency-archive symbol is. The unit is a hash of the link name, so
@@ -673,9 +668,17 @@ mlir::OwningOpRef<mlir::ModuleOp> MLIRGenImpl::generate(const LProgram& prog) {
         builder_.create<mlir::LLVM::UnreachableOp>(loc_);
     };
     // One body; false = the body failed to lower.
+    // A body the round's JIT reaches whose sema deferred a call: the call is the
+    // program's error, reported as the final pass would, and the round fails.
+    SemaResult reached_deferred;
     auto emit_body = [&](lir_view::FunctionView fn, bool method) {
         auto func = func_of(fn);
-        if (prog.poisoned_fns.count(link_name(fn))) {
+        auto deferred = metaprog_round_ && body_roots_ ? prog.metaprog_deferred_diags.find(link_name(fn))
+                                        : prog.metaprog_deferred_diags.end();
+        if (deferred != prog.metaprog_deferred_diags.end()) {
+            for (const auto& d : deferred->second) reached_deferred.diags.push_back(d);
+            emit_trap_body(func);
+        } else if (prog.poisoned_fns.count(link_name(fn))) {
             trap_demotion_check(link_name(fn));
             emit_trap_body(func);
         } else if (!gen_function_body(func, fn)) {
@@ -767,6 +770,7 @@ mlir::OwningOpRef<mlir::ModuleOp> MLIRGenImpl::generate(const LProgram& prog) {
             f->removeAttr("llvm.linkage");
         }
     }
+    if (!reached_deferred.diags.empty()) { reached_deferred.print(stderr); return nullptr; }
     pt.tick("pass2 body emit");
     if (pt.enabled) {
         std::fprintf(stderr, "[mlir-phase]   bodies_emitted=%zu (methods=%zu fns=%zu) scan_lookups=%zu\n",

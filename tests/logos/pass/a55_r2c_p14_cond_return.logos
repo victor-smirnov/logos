@@ -1,0 +1,15 @@
+// ADR 0055 R2c: a move out of `*b` and its re-initialisation (the `*b` move battery, p14_cond_return). Expected stdout: rustc 1.98.1 (RUSTC_BOOTSTRAP=1, allocator_api).
+package a55_r2c_p14_cond_return;
+use logos.mem.boxed; use logos.std.fmt; use logos.lang.alloc; use logos.lang.ptr;
+struct Pr;
+unsafe impl Allocator for Pr {
+    fn allocate(&self, l: Layout) -> Result<NonNull<[u8]>, AllocError> { println!("alloc {}", l.size()); Global.allocate(l) }
+    unsafe fn deallocate(&self, p: NonNull<u8>, l: Layout) { println!("dealloc {}", l.size()); unsafe { Global.deallocate(p, l) } }
+}
+struct D { n: i64 }
+impl Drop for D { fn drop(&mut self) { println!("drop D{}", self.n); } }
+struct E { n: i64, m: i64 }
+impl Drop for E { fn drop(&mut self) { println!("drop E{}", self.n); } }
+fn bx(n: i64) -> Box<D, Pr> { Box::new_in(D { n: n }, Pr) }
+fn f(b: Box<D, Pr>, c: bool) -> D { if c { return *b; } D { n: 0 } }
+fn main() { let x = f(bx(1), true); println!("got {}", x.n); let y = f(bx(2), false); println!("got {}", y.n); }

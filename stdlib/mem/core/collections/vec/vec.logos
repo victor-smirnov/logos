@@ -6,6 +6,7 @@
 package logos.mem.collections.vec;
 
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.lang.marker;
 use logos.lang.slice;
 use logos.lang.option;
@@ -78,9 +79,10 @@ impl<T> Vec<T> {
         unsafe {
             if self.len == self.cap {
                 let had: bool = self.cap != 0;
+                let old: Layout = Layout::from_size_align_unchecked(self.cap * sizeof::<T>(), align_of::<T>());
                 self.cap = if had { self.cap * 2 } else { 8 };
                 let byte_size: usize = self.cap * sizeof::<T>();
-                let raw: *mut u8 = if had { realloc_buf(self.ptr as *mut u8, byte_size) } else { alloc(byte_size) };
+                let raw: *mut u8 = if had { realloc(self.ptr as *mut u8, old, byte_size) } else { alloc(Layout::from_size_align_unchecked(self.cap * sizeof::<T>(), align_of::<T>())) };
                 self.ptr = raw as *mut T;
             }
             logos.lang.ptr::write(self.ptr_w().add(self.len), val);
@@ -89,6 +91,7 @@ impl<T> Vec<T> {
     }
 
     /// Returns the element at index `i` by value. Panics on out-of-bounds.
+    #[rustc_no_implicit_autorefs]
     pub fn get(&self, i: usize) -> T {
         if i >= self.len {
             panic("Vec::get: index out of bounds");
@@ -138,6 +141,7 @@ impl<T> Vec<T> {
     }
 
     /// `Some(&mut self[i])` for an in-bounds index, `None` otherwise (Rust's `Vec::get_mut`).
+    #[rustc_no_implicit_autorefs]
     pub fn get_mut(&mut self, i: usize) -> Option<&mut T> {
         if i >= self.len { return Option::None; }
         unsafe { return Option::Some(&mut self.ptr[i]); }
@@ -300,6 +304,31 @@ impl<T> Vec<T> {
         unsafe { return slice_from_raw_mut::<T>(self.ptr as *mut T, self.len); }
     }
 
+    /// Builds a `Vec` owning `ptr`'s buffer of `capacity` elements, `length` of them live
+    /// (Rust's `Vec::from_raw_parts`). Safety: the buffer came from `alloc` (or is dangling at capacity 0).
+    pub unsafe fn from_raw_parts(ptr: *mut T, length: usize, capacity: usize) -> Vec<T> {
+        return Vec { ptr: ptr as *const T, len: length, cap: capacity };
+    }
+
+    /// Converts into a `Box<[T]>`, dropping the excess capacity (Rust's `Vec::into_boxed_slice`).
+    pub fn into_boxed_slice(self: Vec<T>) -> Box<[T]> {
+        let n: usize = self.len;
+        let mut p: *mut T = self.ptr as *mut T;
+        unsafe {
+            if n == 0 || sizeof::<T>() == 0 {
+                // No block: a Box of nothing (or of zero-sized elements) owns none.
+                if self.cap != 0 { dealloc(p as *mut u8, Layout::from_size_align_unchecked(self.cap * sizeof::<T>(), align_of::<T>())); }
+                p = align_of::<T>() as *mut T;
+            } else if self.cap != n {
+                p = realloc(p as *mut u8, Layout::from_size_align_unchecked(self.cap * sizeof::<T>(), align_of::<T>()), n * sizeof::<T>()) as *mut T;
+            }
+            forget::<Vec<T>>(self);
+            // A `Box<[T]>` is the owning fat pointer {data, len}, laid out as `&mut [T]` (Box::from_raw).
+            let s: &mut [T] = slice_from_raw_mut::<T>(p, n);
+            return logos.lang.ptr::read::<Box<[T]>>(&s as *const &mut [T] as *const Box<[T]>);
+        }
+    }
+
     /// Returns a borrowing iterator yielding `&T`.
     pub fn iter<'a>(self: &'a Vec<T>) -> VecIter<'a, T> {
         return VecIter {
@@ -365,6 +394,23 @@ pub struct VecIter<'a, T> {
     _t: PhantomData<&'a ()>,
 }
 
+// Rust's `slice::Iter<'a, T>` is a shared borrow of the elements: Send and Sync at `T: Sync`.
+unsafe impl<'a, T: Sync> Send for VecIter<'a, T> {}
+unsafe impl<'a, T: Sync> Sync for VecIter<'a, T> {}
+
+impl<'a, T> VecIter<'a, T> {
+    /// The elements not yet yielded (Rust's `slice::Iter::as_slice`).
+    pub fn as_slice(&self) -> &'a [T] {
+        unsafe { return slice_from_raw::<T>(&self.data[self.idx] as *const T, self.back_idx - self.idx); }
+    }
+}
+
+impl<'a, T> Clone for VecIter<'a, T> {
+    fn clone(&self) -> VecIter<'a, T> {
+        return VecIter { data: self.data, len: self.len, idx: self.idx, back_idx: self.back_idx, _t: PhantomData {} };
+    }
+}
+
 impl<'a, T> Iterator for VecIter<'a, T> {
     type Item = &'a T;
     fn next(self: &mut VecIter<'a, T>) -> Option<&'a T> {
@@ -407,9 +453,29 @@ impl<'a, T> ExactSizeIterator for VecIter<'a, T> {
 /// On drop, un-yielded elements are dropped and the buffer is deallocated.
 pub struct VecIntoIter<T> {
     data: *const T,
-    len:  usize,
+    cap:  usize,     // the capacity the buffer was allocated with
     idx:  usize,
     back_idx: usize,
+}
+
+// Rust's `vec::IntoIter<T>` owns its elements: Send at `T: Send`, Sync at `T: Sync`.
+unsafe impl<T: Send> Send for VecIntoIter<T> {}
+unsafe impl<T: Sync> Sync for VecIntoIter<T> {}
+
+impl<T> VecIntoIter<T> {
+    /// The elements not yet yielded (Rust's `vec::IntoIter::as_slice`).
+    pub fn as_slice(&self) -> &[T] {
+        unsafe { return slice_from_raw::<T>(&self.data[self.idx] as *const T, self.back_idx - self.idx); }
+    }
+}
+
+// Rust's `impl<T: Clone> Clone for vec::IntoIter<T>`: a new buffer of the remaining elements' clones.
+impl<T: Clone> Clone for VecIntoIter<T> {
+    fn clone(&self) -> VecIntoIter<T> {
+        let mut out: Vec<T> = Vec::<T>::new();
+        for e in self.as_slice() { out.push(e.clone()); }
+        return out.into_iter();
+    }
 }
 
 impl<T> Iterator for VecIntoIter<T> {
@@ -453,9 +519,21 @@ impl<T> Drop for VecIntoIter<T> {
                     let _x: T = p[i];   // move-and-drop on scope exit
                     i = i + 1;
                 }
-                dealloc(p as *mut u8);
+                dealloc(p as *mut u8, Layout::from_size_align_unchecked(self.cap * sizeof::<T>(), align_of::<T>()));
             }
         }
+    }
+}
+
+/// Rust's `<[T]>::into_vec`: a boxed slice becomes a `Vec` of its block, no copy.
+impl<T> Box<[T]> {
+    pub fn into_vec(self: Box<[T]>) -> Vec<T> {
+        let n: usize = self.len();
+        let d: *const T = self.as_ptr() as *const T;
+        forget::<Box<[T]>>(self);
+        // A boxed slice of nothing (or of zero-sized elements) owns no block (into_boxed_slice).
+        let cap: usize = if n == 0 || sizeof::<T>() == 0 { 0 } else { n };
+        return Vec { ptr: d, len: n, cap: cap };
     }
 }
 
@@ -471,6 +549,17 @@ pub struct VecIterMut<'a, T> {
     // elements): a raw `*mut T` alone reads as covariant, so `*r = &x` through
     // the iterator would put a shorter-lived reference into the Vec unseen.
     _inv: PhantomData<&'a mut T>,
+}
+
+// Rust's `slice::IterMut<'a, T>`: Send at `T: Send`, Sync at `T: Sync`.
+unsafe impl<'a, T: Send> Send for VecIterMut<'a, T> {}
+unsafe impl<'a, T: Sync> Sync for VecIterMut<'a, T> {}
+
+impl<'a, T> VecIterMut<'a, T> {
+    /// The elements not yet yielded, shared (Rust's `slice::IterMut::as_slice`).
+    pub fn as_slice(&self) -> &[T] {
+        unsafe { return slice_from_raw::<T>(&self.data[self.idx] as *const T, self.len - self.idx); }
+    }
 }
 
 impl<'a, T> Iterator for VecIterMut<'a, T> {
@@ -502,7 +591,7 @@ impl<T> IntoIterator for Vec<T> {
         // A cap-0 Vec owns nothing: the iterator gets a null (= unowned) buffer.
         let owned: *const T = if self.cap == 0 { 0 as *const T } else { self.ptr as *const T };
         let it: VecIntoIter<T> = VecIntoIter {
-            data: owned, len: self.len,
+            data: owned, cap: self.cap,
             idx: 0, back_idx: self.len,
         };
         unsafe {
@@ -572,6 +661,12 @@ impl<T: PartialEq> PartialEq for Vec<T> {
     }
 }
 impl<T: Eq> Eq for Vec<T> {}
+// Lexicographic order (Rust's `impl<T: PartialOrd> PartialOrd for Vec<T>`).
+impl<T: PartialOrd> PartialOrd for Vec<T> {
+    fn partial_cmp(&self, other: &Vec<T>) -> Option<Ordering> {
+        return slice_partial_cmp::<T>(self.as_slice(), other.as_slice());
+    }
+}
 
 // Hashes its length, then its elements in order (Rust's `impl<T: Hash> Hash
 // for Vec<T>`, through `[T]`), so equal vectors hash equally.
@@ -620,7 +715,7 @@ impl<T> Drop for Vec<T> {
                     let _x: T = p[i];   // move-and-drop on scope exit
                     i = i + 1;
                 }
-                if self.cap != 0 { dealloc(p as *mut u8); }   // dangling at cap 0
+                if self.cap != 0 { dealloc(p as *mut u8, Layout::from_size_align_unchecked(self.cap * sizeof::<T>(), align_of::<T>())); }   // dangling at cap 0
             }
         }
     }
@@ -699,7 +794,7 @@ impl<T> Vec<T> {
     /// Creates an empty vector with room for at least `n` elements (Rust's `Vec::with_capacity`).
     pub fn with_capacity(n: usize) -> Vec<T> {
         if n == 0 { return Vec::<T>::new(); }   // Rust: with_capacity(0) does not allocate
-        let raw: *mut u8 = alloc(n * sizeof::<T>());
+        let raw: *mut u8 = unsafe { alloc(Layout::from_size_align_unchecked(n * sizeof::<T>(), align_of::<T>())) };
         return Vec { ptr: raw as *mut T, len: 0, cap: n };
     }
 
@@ -714,7 +809,7 @@ impl<T> Vec<T> {
             let had: bool = self.cap != 0;
             let mut c: usize = if had { self.cap } else { 8 };
             while c < need { c = c * 2; }
-            let raw: *mut u8 = if had { realloc_buf(self.ptr as *mut u8, c * sizeof::<T>()) } else { alloc(c * sizeof::<T>()) };
+            let raw: *mut u8 = if had { realloc(self.ptr as *mut u8, Layout::from_size_align_unchecked(self.cap * sizeof::<T>(), align_of::<T>()), c * sizeof::<T>()) } else { alloc(Layout::from_size_align_unchecked(c * sizeof::<T>(), align_of::<T>())) };
             self.ptr = raw as *mut T;
             self.cap = c;
         }
@@ -812,83 +907,11 @@ impl<T> Vec<T> {
         }
     }
 
-    /// Stable sort by the comparator `cmp` (Rust's `sort_by`; a merge sort, O(n log n)).
-    pub fn sort_by<F: FnMut(&T, &T) -> Ordering>(&mut self, mut cmp: F) {
-        let n: usize = self.len;
-        if n < 2 { return; }
-        unsafe {
-            let a: *mut T = self.ptr as *mut T;
-            let tmp: *mut T = alloc(n * sizeof::<T>()) as *mut T;
-            let mut src: *mut T = a;
-            let mut dst: *mut T = tmp;
-            let mut width: usize = 1;
-            while width < n {
-                let mut lo: usize = 0;
-                while lo < n {
-                    let mid: usize = if lo + width < n { lo + width } else { n };
-                    let hi: usize = if lo + 2 * width < n { lo + 2 * width } else { n };
-                    let mut i: usize = lo;
-                    let mut j: usize = mid;
-                    let mut k: usize = lo;
-                    while i < mid && j < hi {
-                        let right_first: bool = match cmp(&src[j], &src[i]) { Ordering::Less => true, _ => false };
-                        if right_first { logos.lang.ptr::write(dst.add(k), src[j]); j = j + 1; } else { logos.lang.ptr::write(dst.add(k), src[i]); i = i + 1; }
-                        k = k + 1;
-                    }
-                    while i < mid { logos.lang.ptr::write(dst.add(k), src[i]); i = i + 1; k = k + 1; }
-                    while j < hi { logos.lang.ptr::write(dst.add(k), src[j]); j = j + 1; k = k + 1; }
-                    lo = hi;
-                }
-                let t: *mut T = src; src = dst; dst = t;
-                width = width * 2;
-            }
-            if src != a {
-                let mut m: usize = 0;
-                while m < n { logos.lang.ptr::write(a.add(m), src[m]); m = m + 1; }
-            }
-            dealloc(tmp as *mut u8);
-        }
-    }
+    /// Stable sort by the comparator `cmp` (Rust's `sort_by`, through the slice's).
+    pub fn sort_by<F: FnMut(&T, &T) -> Ordering>(&mut self, cmp: F) { self.as_mut_slice().sort_by(cmp); }
 
-    /// Stable sort by a key (Rust's `sort_by_key`).
-    pub fn sort_by_key<K: Ord, F: FnMut(&T) -> K>(&mut self, mut key: F) {
-        let n: usize = self.len;
-        if n < 2 { return; }
-        unsafe {
-            let a: *mut T = self.ptr as *mut T;
-            let tmp: *mut T = alloc(n * sizeof::<T>()) as *mut T;
-            let mut src: *mut T = a;
-            let mut dst: *mut T = tmp;
-            let mut width: usize = 1;
-            while width < n {
-                let mut lo: usize = 0;
-                while lo < n {
-                    let mid: usize = if lo + width < n { lo + width } else { n };
-                    let hi: usize = if lo + 2 * width < n { lo + 2 * width } else { n };
-                    let mut i: usize = lo;
-                    let mut j: usize = mid;
-                    let mut k: usize = lo;
-                    while i < mid && j < hi {
-                        let kj: K = key(&src[j]);
-                        let ki: K = key(&src[i]);
-                        let right_first: bool = match kj.cmp(&ki) { Ordering::Less => true, _ => false };
-                        if right_first { logos.lang.ptr::write(dst.add(k), src[j]); j = j + 1; } else { logos.lang.ptr::write(dst.add(k), src[i]); i = i + 1; }
-                        k = k + 1;
-                    }
-                    while i < mid { logos.lang.ptr::write(dst.add(k), src[i]); i = i + 1; k = k + 1; }
-                    while j < hi { logos.lang.ptr::write(dst.add(k), src[j]); j = j + 1; k = k + 1; }
-                    lo = hi;
-                }
-                let t: *mut T = src; src = dst; dst = t;
-                width = width * 2;
-            }
-            if src != a {
-                let mut m: usize = 0;
-                while m < n { logos.lang.ptr::write(a.add(m), src[m]); m = m + 1; }
-            }
-            dealloc(tmp as *mut u8);
-        }
-    }
+    /// Stable sort by a key (Rust's `sort_by_key`, through the slice's).
+    pub fn sort_by_key<K: Ord, F: FnMut(&T) -> K>(&mut self, key: F) { self.as_mut_slice().sort_by_key(key); }
 }
 
 impl<T: Ord> Vec<T> {
@@ -958,6 +981,19 @@ impl<E> AsRef<[E]> for Vec<E> {
 impl<E> AsMut<[E]> for Vec<E> {
     fn as_mut(&mut self) -> &mut [E] { return self.as_mut_slice(); }
 }
+impl<E> AsRef<Vec<E>> for Vec<E> {
+    fn as_ref(&self) -> &Vec<E> { return self; }
+}
+impl<E> AsMut<Vec<E>> for Vec<E> {
+    fn as_mut(&mut self) -> &mut Vec<E> { return self; }
+}
+// Rust's `Borrow<[T]>` / `BorrowMut<[T]>` for `Vec<T>`.
+impl<E> Borrow<[E]> for Vec<E> {
+    fn borrow(&self) -> &[E] { return self.as_slice(); }
+}
+impl<E> BorrowMut<[E]> for Vec<E> {
+    fn borrow_mut(&mut self) -> &mut [E] { return self.as_mut_slice(); }
+}
 
 /// `[T]` → `Vec<T>` (Rust's `<[T]>::to_vec`).
 pub trait SliceToVec<T> {
@@ -971,4 +1007,84 @@ impl<T: Clone> SliceToVec<T> for [T] {
         out.extend_from_slice(self);
         return out;
     }
+}
+
+/// The stable `[T]` sorts (Rust's `<[T]>::sort_by` family, in `alloc`: they take a buffer of `len` elements).
+pub trait SliceSort<T> {
+    /// Stable sort by the comparator `cmp` (a merge sort, O(n log n)).
+    fn sort_by<F: FnMut(&T, &T) -> Ordering>(&mut self, cmp: F);
+    /// Stable sort by a key, the key computed per comparison.
+    fn sort_by_key<K: Ord, F: FnMut(&T) -> K>(&mut self, key: F);
+    /// Stable sort by a key, the key computed once per element.
+    fn sort_by_cached_key<K: Ord, F: FnMut(&T) -> K>(&mut self, key: F);
+}
+
+impl<T> SliceSort<T> for [T] {
+    fn sort_by<F: FnMut(&T, &T) -> Ordering>(&mut self, mut cmp: F) {
+        let n: usize = self.len();
+        if n < 2 { return; }
+        unsafe {
+            let a: *mut T = self.as_ptr() as *mut T;
+            let tmp: *mut T = alloc(Layout::from_size_align_unchecked(n * sizeof::<T>(), align_of::<T>())) as *mut T;
+            let mut src: *mut T = a;
+            let mut dst: *mut T = tmp;
+            let mut width: usize = 1;
+            while width < n {
+                let mut lo: usize = 0;
+                while lo < n {
+                    let mid: usize = if lo + width < n { lo + width } else { n };
+                    let hi: usize = if lo + 2 * width < n { lo + 2 * width } else { n };
+                    let mut i: usize = lo;
+                    let mut j: usize = mid;
+                    let mut k: usize = lo;
+                    while i < mid && j < hi {
+                        let right_first: bool = match cmp(&src[j], &src[i]) { Ordering::Less => true, _ => false };
+                        if right_first { logos.lang.ptr::write(dst.add(k), src[j]); j = j + 1; } else { logos.lang.ptr::write(dst.add(k), src[i]); i = i + 1; }
+                        k = k + 1;
+                    }
+                    while i < mid { logos.lang.ptr::write(dst.add(k), src[i]); i = i + 1; k = k + 1; }
+                    while j < hi { logos.lang.ptr::write(dst.add(k), src[j]); j = j + 1; k = k + 1; }
+                    lo = hi;
+                }
+                let t: *mut T = src; src = dst; dst = t;
+                width = width * 2;
+            }
+            if src != a {
+                let mut m: usize = 0;
+                while m < n { logos.lang.ptr::write(a.add(m), src[m]); m = m + 1; }
+            }
+            dealloc(tmp as *mut u8, Layout::from_size_align_unchecked(n * sizeof::<T>(), align_of::<T>()));
+        }
+    }
+    fn sort_by_key<K: Ord, F: FnMut(&T) -> K>(&mut self, mut key: F) {
+        self.sort_by(|a: &T, b: &T| -> Ordering { return key(a).cmp(&key(b)); });
+    }
+    fn sort_by_cached_key<K: Ord, F: FnMut(&T) -> K>(&mut self, mut key: F) {
+        let n: usize = self.len();
+        if n < 2 { return; }
+        // Sort the (key, index) pairs, then move each element to its place.
+        let mut ks: Vec<(K, usize)> = Vec::<(K, usize)>::with_capacity(n);
+        let mut i: usize = 0;
+        while i < n { ks.push((key(&self[i]), i)); i = i + 1; }
+        ks.sort_by(|x: &(K, usize), y: &(K, usize)| -> Ordering { return x.0.cmp(&y.0); });
+        unsafe {
+            let a: *mut T = self.as_ptr() as *mut T;
+            let tmp: *mut T = alloc(Layout::from_size_align_unchecked(n * sizeof::<T>(), align_of::<T>())) as *mut T;
+            let mut m: usize = 0;
+            while m < n { logos.lang.ptr::write(tmp.add(m), a[ks[m].1]); m = m + 1; }
+            m = 0;
+            while m < n { logos.lang.ptr::write(a.add(m), tmp[m]); m = m + 1; }
+            dealloc(tmp as *mut u8, Layout::from_size_align_unchecked(n * sizeof::<T>(), align_of::<T>()));
+        }
+    }
+}
+
+/// The stable `[T]` sort over an ordered element type (Rust's `<[T]>::sort`).
+pub trait SliceSortOrd<T> {
+    /// Stable ascending sort.
+    fn sort(&mut self);
+}
+
+impl<T: Ord> SliceSortOrd<T> for [T] {
+    fn sort(&mut self) { self.sort_by(|a: &T, b: &T| -> Ordering { return a.cmp(b); }); }
 }

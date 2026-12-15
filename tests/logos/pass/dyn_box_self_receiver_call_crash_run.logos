@@ -1,0 +1,17 @@
+// Closed squeue dyn_box_self_receiver_call_crash_run by ADR 0057 R1: a `self: Box<Self>` method called
+// through `Box<dyn Dsp>` gets the box of the object's data pointer (its vtable slot takes the receiver
+// by value), and the box is moved into the call. rustc 1.98.1: `go 3`, `scope end`, `end`, exit 0.
+package dyn_box_self_receiver_call_crash_run;
+use logos.mem.boxed; use logos.std.fmt;
+
+struct A { x: i64 }
+trait Dsp { fn go(self: Box<Self>) -> i64; }
+impl Dsp for A { fn go(self: Box<Self>) -> i64 { self.x } }
+fn main() {
+    {
+        let d: Box<dyn Dsp> = Box::new(A { x: 3 });
+        println!("go {}", d.go());
+        println!("scope end");
+    }
+    println!("end");
+}

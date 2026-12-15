@@ -4,7 +4,7 @@
 // 70-entry map came back with 64. The buffers are Vecs now.
 //
 // exit 0 = both containers hold 70 entries and the 70th is the one written.
-package writ_parse_typed_wide;
+package writ_parse_typed_wide; use logos.lang.ops;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
 use logos.mem.writ.parser;

@@ -1,1 +1,1 @@
-type '()' does not implement trait 'Add'
+cannot add `()` to `()` (E0277)

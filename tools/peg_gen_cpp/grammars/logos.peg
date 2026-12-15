@@ -91,7 +91,7 @@
     DOC            = 50    // doc-comment text on item-level decls (reuses HI_NEG slot — PAT_RANGE never appears at item level)
     TYPE_NAME      = 3     // CP-cm-02: enum-type name in USE_VARIANTS (`use pkg.Path.Type.{V1,…}`). Reuses TYPE slot — USE never carries a type AST node.
     VARIANTS       = 22    // CP-cm-02: array of variant-name sub-nodes (each with NAME field) in USE_VARIANTS. Reuses FIELDS slot — USE never carries struct fields.
-    VIS            = 10    // §4 module system: visibility sub-node on item decls (FN/STRUCT/ENUM/TRAIT/CONST/…) from the `pub_vis` rule. NAME="module" → `pub(module)` (module-linkage); absent NAME → plain `pub`. Reuses ELSE slot — item decls never carry an else-branch.
+    VIS            = 10    // §4 module system: visibility sub-node on item decls (FN/STRUCT/ENUM/TRAIT/CONST/…) from the `pub_vis` rule. absent NAME → plain `pub`; NAME="crate"/"super"/"self" → Rust's restricted forms; NAME="in" + VALUE (first segment) + ITEMS (further segments) → `pub(in path)` (ADR 0054). Reuses ELSE slot — item decls never carry an else-branch.
     // ── Group: mod ────────────────────────────────────────────────────────
     // Fields scoped to MODULE and USE nodes.  Slot numbers in a group reuse
     // the same 0..51 space as global fields; peg_gen resolves action field
@@ -358,6 +358,7 @@
     QUAL_TYPE                   = 272   // ADR 0030 Q1: a package-qualified generic type `pkg.path.Type<A>`. NAME = the first package segment; QUAL_PARTS = the other package segments (absent for a one-segment package); TYPE = the GENERIC_INST (NAME = the type, ITEMS = its arguments).
     TRAIT_QUAL_SEG              = 273   // ADR 0030 Q1: one `.Seg` of a package-qualified trait path in a trait slot (impl header, bound, `dyn`, `impl Trait`) — `logos.lang.clone.Clone`. The slot's NAME = the first segment, QUAL_PARTS = these (empty for a bare trait); the LAST segment is the trait. A REP inside a `$...` alt also lands in ITEMS: readers of ITEMS skip this code.
     RAW_BORROW                  = 274   // `&raw const place` / `&raw mut place` (Rust): REL_KW = the contextual lead ident (must be "raw", HIR-validated — a keyword would break the identifier `raw`); VALUE = the place; MUTPTR = the `mut` form. The HIR pass lowers it to `&place as *const _` / `&mut place as *mut _`.
+    WRIT_ANTIQUOT               = 278   // ADR 0059 R2: `#v` / `#(e)` in a Writ VALUE position of a quote: NAME_VAR = the name or the expression. The splice replaces it with WRIT_STR / WRIT_INT / WRIT_NEG_INT / WRIT_BOOL / WRIT_TYPE_LIT; outside a quote it is refused.
     ASSOC_BOUND                 = 277   // `Name: Bound + Bound` inside a trait bound's `<...>` (Rust's associated-type bound, `T: Iterator<Item: Copy>`): NAME = the associated type, ITEMS = the TRAIT_BOUNDs. Sema reads it as `where <T as Trait>::Name: Bound`.
     GUARD_LET_FAIL              = 276   // HIR-internal (no production): the head of an `if let` match guard's else branch (a segment failed). Sema drops the guard's scrutinee temporaries there (rustc drops them when the guard fails; a guard that holds keeps them to the end of the arm).
     GUARD_LET_COMMIT            = 275   // HIR-internal (no production): the innermost point of an `if let` match guard's chain, every segment matched. Sema moves the bindings the chain made into hidden, flagged storage; the arm body takes them back under their names.
@@ -512,7 +513,8 @@
     // LIT_CHAR / PAT_CHAR with the prefix kept; sema decodes it to the byte.
     BYTE_CHAR   = /b'(\\.|[^'\\])'/
     STRING      = /"([^"\\]|\\.)*"/
-    FLOAT       = /[-]?[0-9][0-9_]*\.[0-9][0-9_]*([eE][+-]?[0-9][0-9_]*)?(f32|f64)?/
+    // `3.` (no fraction) is a float too, unless `.` or an identifier start follows (rustc's lexer).
+    FLOAT       = /[-]?[0-9][0-9_]*\.([0-9][0-9_]*([eE][+-]?[0-9][0-9_]*)?(f32|f64)?)?/
     INTEGER     = /[-]?(0x[0-9a-fA-F_]+|0b[01_]+|0o[0-7_]+|[0-9][0-9_]*)(i8|i16|i24|i32|i56|i64|i128|u8|u16|u24|u32|u56|u64|u128|usize|isize)?/
     // Char literal — must be matched BEFORE LIFETIME so `'A'` (closing
     // apostrophe present) wins over `'A` (lifetime). codegen.cpp has a
@@ -553,9 +555,11 @@
     // sweeps them into LProgram.module_inner_docs.
     // Three-layer split Phase 3.2: inner attributes `#![...]` (currently only
     // `#![no_implicit_prelude]`) may also appear before `package`. They land
-    // in the same item stream via $... and sema_collect sweeps them.
-    module :group mod: <- (inner_doc_decl / inner_doc_block_decl / inner_annotation)* KW_PACKAGE IDENT path_dot_ident* SEMI any_use_decl* item*
-           => { CODE: MODULE, NAME: $3, PATH_PARTS: $4, USES: $6, ITEMS: $... }
+    // in the same item stream via $... and sema_collect sweeps them. They may
+    // also follow `package` and precede the first `use`, as rustc takes a
+    // crate's inner attributes before its first item.
+    module :group mod: <- (inner_doc_decl / inner_doc_block_decl / inner_annotation)* KW_PACKAGE IDENT path_dot_ident* SEMI inner_annotation* any_use_decl* item*
+           => { CODE: MODULE, NAME: $3, PATH_PARTS: $4, USES: $7, ITEMS: $... }
 
     // `#( use #us; )*` — a repeat over IMPORTS inside a quote body, the same
     // shape `field_def` already has for fields. An emitter's import list is
@@ -565,18 +569,21 @@
     // disjoint from every real use-decl, so ordinary code is unaffected.
     any_use_decl <- HASH LPAREN any_use_decl RPAREN STAR
                  => { CODE: REPEAT_GROUP, VALUE: $3, OP: 0 }
+                  / HASH LPAREN any_use_decl any_use_decl+ RPAREN STAR
+                 => { CODE: REPEAT_GROUP, ITEMS: $..., OP: 0 }
                   / pub_use_decl / use_variants_decl / use_decl
 
     // §3: `[pub] use pkg.path [from <module>];`. The from-bearing alt is tried
     // FIRST. After `path_dot_ident*`, a bare IDENT can only be the contextual
     // `from` keyword (path_dot_ident requires a leading DOT, so it never eats it);
     // `use_module` is the target (bare name or quoted string for hyphenated ids).
-    pub_use_decl :group mod: <- KW_PUB KW_USE IDENT path_dot_ident* IDENT use_module SEMI
-                 => { CODE: USE, IS_PUB: 1, NAME: $3, PATH_PARTS: $4, FROM_KW: $5, FROM_MODULE: $6 }
-                              / KW_PUB KW_USE IDENT path_dot_ident* KW_AS IDENT SEMI
-                 => { CODE: USE, IS_PUB: 1, NAME: $3, PATH_PARTS: $4, ALIAS: $6 }
-                              / KW_PUB KW_USE IDENT path_dot_ident* SEMI
-                 => { CODE: USE, IS_PUB: 1, NAME: $3, PATH_PARTS: $4 }
+    // `pub(crate|super|self|in path) use` as Rust (ADR 0054 D4): the VIS sub-node.
+    pub_use_decl :group mod: <- pub_vis KW_USE IDENT path_dot_ident* IDENT use_module SEMI
+                 => { CODE: USE, IS_PUB: 1, VIS: $1, NAME: $3, PATH_PARTS: $4, FROM_KW: $5, FROM_MODULE: $6 }
+                              / pub_vis KW_USE IDENT path_dot_ident* KW_AS IDENT SEMI
+                 => { CODE: USE, IS_PUB: 1, VIS: $1, NAME: $3, PATH_PARTS: $4, ALIAS: $6 }
+                              / pub_vis KW_USE IDENT path_dot_ident* SEMI
+                 => { CODE: USE, IS_PUB: 1, VIS: $1, NAME: $3, PATH_PARTS: $4 }
 
     // CP-cm-02: `use pkg.Path.Type.{V1, V2, ...};` — enum variant bare-name
     // shorthand. The last `path_dot_ident` before `{...}` is the enum type
@@ -683,7 +690,15 @@
     // ANNOTATION entry before the item; sema accepts Rust's hint / lint
     // attributes there and refuses any other.
     trait_method_or_doc     <- doc_line_decl / doc_block_decl / annotation / rel_sig / trait_method
+                             / HASH LPAREN trait_method RPAREN STAR
+                            => { CODE: REPEAT_GROUP, VALUE: $3, OP: 0 }
+                             / HASH LPAREN trait_method trait_method+ RPAREN STAR
+                            => { CODE: REPEAT_GROUP, ITEMS: $..., OP: 0 }
     impl_item_or_doc        <- doc_line_decl / doc_block_decl / annotation / impl_item
+                             / HASH LPAREN impl_item RPAREN STAR
+                            => { CODE: REPEAT_GROUP, VALUE: $3, OP: 0 }
+                             / HASH LPAREN impl_item impl_item+ RPAREN STAR
+                            => { CODE: REPEAT_GROUP, ITEMS: $..., OP: 0 }
 
     // Slice 6 of fn-macros — item-position macro invocation. Brace
     // delimiter only (parens / brackets stay at expression position).
@@ -918,11 +933,11 @@
               / KW_ENUM IDENT type_param_list? where_clause? LBRACE variant_list? RBRACE
              => { CODE: ENUM, NAME: $2, TYPE_PARAMS: $3, WHERE: $4, ITEMS: $6 }
 
-    variant_list <- (doc_line_decl / doc_block_decl / annotation)* variant_def (COMMA (doc_line_decl / doc_block_decl / annotation)* variant_def)* COMMA?
+    variant_list <- (doc_line_decl / doc_block_decl / annotation)* variant_elem (COMMA (doc_line_decl / doc_block_decl / annotation)* variant_elem)* COMMA?
                  => { ITEMS: $... }
 
 
-    variant_payload_list <- type_ref (COMMA type_ref)*
+    variant_payload_list <- variant_payload_elem (COMMA variant_payload_elem)*
                          => { ITEMS: $... }
 
     // S8-en-02: `X::Y` reference at enum-discriminant position.
@@ -934,10 +949,14 @@
     // Reuses variant_struct_field_list to collect FIELD_DEF entries
     // (each carries NAME + TYPE). Sema sets payload_types[] in
     // declaration order and parallel payload_field_names[].
-    variant_struct_field <- KW_PUB IDENT COLON type_ref COMMA?
-                         => { CODE: FIELD_DEF, IS_PUB: 1, NAME: $2, TYPE: $4 }
-                          / IDENT COLON type_ref COMMA?
-                         => { CODE: FIELD_DEF, NAME: $1, TYPE: $3 }
+    variant_struct_field <- HASH LPAREN variant_struct_field RPAREN STAR
+                         => { CODE: REPEAT_GROUP, VALUE: $3, OP: 0 }
+                          / HASH LPAREN variant_struct_field variant_struct_field+ RPAREN STAR
+                         => { CODE: REPEAT_GROUP, ITEMS: $..., OP: 0 }
+                          / KW_PUB name_slot COLON type_ref COMMA?
+                         => { CODE: FIELD_DEF, IS_PUB: 1, ...$2, TYPE: $4 }
+                          / name_slot COLON type_ref COMMA?
+                         => { CODE: FIELD_DEF, ...$1, TYPE: $3 }
 
     variant_struct_field_list <- variant_struct_field+
                               => { ITEMS: $... }
@@ -946,48 +965,57 @@
     // primitive-representation enums; sema refuses it without one (E0732).
     variant_disc <- ASSIGN expr
 
-    variant_def :group variant: <- IDENT LPAREN DOTDOTDOT type_ref RPAREN
-                => { CODE: VARIANT_DEF, NAME: $1, IS_VARIADIC: 1, ITEMS: $4 }
-                 / IDENT LPAREN variant_payload_list RPAREN variant_disc
-                => { CODE: VARIANT_DEF, NAME: $1, ITEMS: $3, BODY: $5 }
-                 / IDENT LPAREN variant_payload_list RPAREN
-                => { CODE: VARIANT_DEF, NAME: $1, ITEMS: $3 }
-                 / IDENT LBRACE variant_struct_field_list RBRACE variant_disc
-                => { CODE: VARIANT_DEF, NAME: $1, IS_STRUCT_SHAPE: 1, ITEMS: $3, BODY: $5 }
-                 / IDENT LBRACE variant_struct_field_list RBRACE
-                => { CODE: VARIANT_DEF, NAME: $1, IS_STRUCT_SHAPE: 1, ITEMS: $3 }
+    // quote_*! bodies: `#( #v ),*` repeats variants; `V(#(#t),*)` repeats a
+    // payload (the field_def / tuple_type_repeat forms).
+    variant_elem <- HASH LPAREN variant_def RPAREN COMMA STAR
+                 => { CODE: REPEAT_GROUP, VALUE: $3, OP: 1 }
+                  / variant_def
+    variant_payload_elem <- HASH LPAREN type_ref RPAREN COMMA STAR
+                         => { CODE: REPEAT_GROUP, VALUE: $3, OP: 1 }
+                          / type_ref
+
+    variant_def :group variant: <- name_slot LPAREN DOTDOTDOT type_ref RPAREN
+                => { CODE: VARIANT_DEF, ...$1, IS_VARIADIC: 1, ITEMS: $4 }
+                 / name_slot LPAREN variant_payload_list RPAREN variant_disc
+                => { CODE: VARIANT_DEF, ...$1, ITEMS: $3, BODY: $5 }
+                 / name_slot LPAREN variant_payload_list RPAREN
+                => { CODE: VARIANT_DEF, ...$1, ITEMS: $3 }
+                 / name_slot LBRACE variant_struct_field_list RBRACE variant_disc
+                => { CODE: VARIANT_DEF, ...$1, IS_STRUCT_SHAPE: 1, ITEMS: $3, BODY: $5 }
+                 / name_slot LBRACE variant_struct_field_list RBRACE
+                => { CODE: VARIANT_DEF, ...$1, IS_STRUCT_SHAPE: 1, ITEMS: $3 }
                  // G139-3: empty struct-like variant `Empty {}` (parallels the
                  // empty struct-item `struct S {}`). Zero payload, struct-shape.
-                 / IDENT LBRACE RBRACE
-                => { CODE: VARIANT_DEF, NAME: $1, IS_STRUCT_SHAPE: 1 }
+                 / name_slot LBRACE RBRACE
+                => { CODE: VARIANT_DEF, ...$1, IS_STRUCT_SHAPE: 1 }
                  // G159-3: a bare (`-`)literal discriminant only matches when
                  // it's the COMPLETE value — a trailing binary operator
                  // (`1 << 1`) falls through to the general const-expr alt below.
-                 / IDENT ASSIGN MINUS INTEGER !(SHL / SHR / PIPE / AMP / CARET / PLUS / MINUS / STAR / SLASH / PERCENT)
-                => { CODE: VARIANT_DEF, NAME: $1, VALUE: $4, LO_NEG: true }
-                 / IDENT ASSIGN INTEGER !(SHL / SHR / PIPE / AMP / CARET / PLUS / MINUS / STAR / SLASH / PERCENT)
-                => { CODE: VARIANT_DEF, NAME: $1, VALUE: $3 }
-                 / IDENT ASSIGN KW_METACALL block
-                => { CODE: VARIANT_DEF, NAME: $1, BODY: $4 }
+                 / name_slot ASSIGN MINUS INTEGER !(SHL / SHR / PIPE / AMP / CARET / PLUS / MINUS / STAR / SLASH / PERCENT)
+                => { CODE: VARIANT_DEF, ...$1, VALUE: $4, LO_NEG: true }
+                 / name_slot ASSIGN INTEGER !(SHL / SHR / PIPE / AMP / CARET / PLUS / MINUS / STAR / SLASH / PERCENT)
+                => { CODE: VARIANT_DEF, ...$1, VALUE: $3 }
+                 / name_slot ASSIGN KW_METACALL block
+                => { CODE: VARIANT_DEF, ...$1, BODY: $4 }
                  // S8-en-02: cross-enum disc reference — `X::Variant (as T)?`.
                  // Stored as a sub-map under BODY with NAME=enum, FIELD=variant
                  // so the disc lowerer can look it up in the already-collected
                  // enums. The `as T` cast suffix is consumed but the type
                  // dropped — width is governed by the enclosing enum's
                  // backing_type / repr.
-                 / IDENT ASSIGN enum_xref KW_AS type_ref
-                => { CODE: VARIANT_DEF, NAME: $1, BODY: $3 }
-                 / IDENT ASSIGN enum_xref
-                => { CODE: VARIANT_DEF, NAME: $1, BODY: $3 }
+                 / name_slot ASSIGN enum_xref KW_AS type_ref
+                => { CODE: VARIANT_DEF, ...$1, BODY: $3 }
+                 / name_slot ASSIGN enum_xref
+                => { CODE: VARIANT_DEF, ...$1, BODY: $3 }
                  // G159-3: a general const expression discriminant
                  // (`Purple = 1 << 1`). Stored under BODY (an expr node — NOT a
                  // metacall BLOCK nor an enum_xref NAME+FIELD map); sema
                  // evaluates it via the existing CTFE channel (ctfe::eval_expr),
                  // the same one metacall discriminants use.
-                 / IDENT ASSIGN expr
-                => { CODE: VARIANT_DEF, NAME: $1, BODY: $3 }
-                 / IDENT
-                => { CODE: VARIANT_DEF, NAME: $1 }
+                 / name_slot ASSIGN expr
+                => { CODE: VARIANT_DEF, ...$1, BODY: $3 }
+                 / name_slot
+                => { CODE: VARIANT_DEF, ...$1 }
 
     // ── Trait definition ─────────────────────────────────────────
     // trait Name { fn method(self: Self) -> T; }
@@ -1064,52 +1092,68 @@
     // consistent with the body-less alt order below.
     trait_method <- KW_UNSAFE KW_FN IDENT type_param_list LPAREN param_list? RPAREN ARROW type_ref where_clause block
                  => { CODE: FN, IS_UNSAFE: 1, NAME: $3, TYPE_PARAMS: $4, PARAMS: $6, RET_TYPE: $9, WHERE: $10, BODY: $11 }
-                  / KW_UNSAFE KW_FN IDENT type_param_list LPAREN param_list? RPAREN ARROW type_ref block
-                 => { CODE: FN, IS_UNSAFE: 1, NAME: $3, TYPE_PARAMS: $4, PARAMS: $6, RET_TYPE: $9, BODY: $10 }
+                  / KW_UNSAFE KW_FN name_slot type_param_list LPAREN param_list? RPAREN ARROW type_ref block
+                 => { CODE: FN, IS_UNSAFE: 1, ...$3, TYPE_PARAMS: $4, PARAMS: $6, RET_TYPE: $9, BODY: $10 }
                   / KW_UNSAFE KW_FN IDENT type_param_list LPAREN param_list? RPAREN ARROW type_ref where_clause? SEMI
                  => { CODE: FN, IS_UNSAFE: 1, NAME: $3, TYPE_PARAMS: $4, PARAMS: $6, RET_TYPE: $9, WHERE: $10 }
+                  / KW_UNSAFE KW_FN name_slot type_param_list LPAREN param_list? RPAREN ARROW type_ref SEMI
+                 => { CODE: FN, IS_UNSAFE: 1, ...$3, TYPE_PARAMS: $4, PARAMS: $6, RET_TYPE: $9 }
                   / KW_UNSAFE KW_FN IDENT type_param_list LPAREN param_list? RPAREN where_clause block
                  => { CODE: FN, IS_UNSAFE: 1, NAME: $3, TYPE_PARAMS: $4, PARAMS: $6, WHERE: $8, BODY: $9 }
-                  / KW_UNSAFE KW_FN IDENT type_param_list LPAREN param_list? RPAREN block
-                 => { CODE: FN, IS_UNSAFE: 1, NAME: $3, TYPE_PARAMS: $4, PARAMS: $6, BODY: $8 }
+                  / KW_UNSAFE KW_FN name_slot type_param_list LPAREN param_list? RPAREN block
+                 => { CODE: FN, IS_UNSAFE: 1, ...$3, TYPE_PARAMS: $4, PARAMS: $6, BODY: $8 }
                   / KW_UNSAFE KW_FN IDENT type_param_list LPAREN param_list? RPAREN where_clause? SEMI
                  => { CODE: FN, IS_UNSAFE: 1, NAME: $3, TYPE_PARAMS: $4, PARAMS: $6, WHERE: $8 }
+                  / KW_UNSAFE KW_FN name_slot type_param_list LPAREN param_list? RPAREN SEMI
+                 => { CODE: FN, IS_UNSAFE: 1, ...$3, TYPE_PARAMS: $4, PARAMS: $6 }
                   / KW_UNSAFE KW_FN IDENT LPAREN param_list? RPAREN ARROW type_ref where_clause block
                  => { CODE: FN, IS_UNSAFE: 1, NAME: $3, PARAMS: $5, RET_TYPE: $8, WHERE: $9, BODY: $10 }
-                  / KW_UNSAFE KW_FN IDENT LPAREN param_list? RPAREN ARROW type_ref block
-                 => { CODE: FN, IS_UNSAFE: 1, NAME: $3, PARAMS: $5, RET_TYPE: $8, BODY: $9 }
+                  / KW_UNSAFE KW_FN name_slot LPAREN param_list? RPAREN ARROW type_ref block
+                 => { CODE: FN, IS_UNSAFE: 1, ...$3, PARAMS: $5, RET_TYPE: $8, BODY: $9 }
                   / KW_UNSAFE KW_FN IDENT LPAREN param_list? RPAREN ARROW type_ref where_clause? SEMI
                  => { CODE: FN, IS_UNSAFE: 1, NAME: $3, PARAMS: $5, RET_TYPE: $8, WHERE: $9 }
+                  / KW_UNSAFE KW_FN name_slot LPAREN param_list? RPAREN ARROW type_ref SEMI
+                 => { CODE: FN, IS_UNSAFE: 1, ...$3, PARAMS: $5, RET_TYPE: $8 }
                   / KW_UNSAFE KW_FN IDENT LPAREN param_list? RPAREN where_clause block
                  => { CODE: FN, IS_UNSAFE: 1, NAME: $3, PARAMS: $5, WHERE: $7, BODY: $8 }
-                  / KW_UNSAFE KW_FN IDENT LPAREN param_list? RPAREN block
-                 => { CODE: FN, IS_UNSAFE: 1, NAME: $3, PARAMS: $5, BODY: $7 }
+                  / KW_UNSAFE KW_FN name_slot LPAREN param_list? RPAREN block
+                 => { CODE: FN, IS_UNSAFE: 1, ...$3, PARAMS: $5, BODY: $7 }
                   / KW_UNSAFE KW_FN IDENT LPAREN param_list? RPAREN where_clause? SEMI
                  => { CODE: FN, IS_UNSAFE: 1, NAME: $3, PARAMS: $5, WHERE: $7 }
+                  / KW_UNSAFE KW_FN name_slot LPAREN param_list? RPAREN SEMI
+                 => { CODE: FN, IS_UNSAFE: 1, ...$3, PARAMS: $5 }
                   / KW_FN IDENT type_param_list LPAREN param_list? RPAREN ARROW type_ref where_clause block
                  => { CODE: FN, NAME: $2, TYPE_PARAMS: $3, PARAMS: $5, RET_TYPE: $8, WHERE: $9, BODY: $10 }
-                  / KW_FN IDENT type_param_list LPAREN param_list? RPAREN ARROW type_ref block
-                 => { CODE: FN, NAME: $2, TYPE_PARAMS: $3, PARAMS: $5, RET_TYPE: $8, BODY: $9 }
+                  / KW_FN name_slot type_param_list LPAREN param_list? RPAREN ARROW type_ref block
+                 => { CODE: FN, ...$2, TYPE_PARAMS: $3, PARAMS: $5, RET_TYPE: $8, BODY: $9 }
                   / KW_FN IDENT type_param_list LPAREN param_list? RPAREN ARROW type_ref where_clause? SEMI
                  => { CODE: FN, NAME: $2, TYPE_PARAMS: $3, PARAMS: $5, RET_TYPE: $8, WHERE: $9 }
+                  / KW_FN name_slot type_param_list LPAREN param_list? RPAREN ARROW type_ref SEMI
+                 => { CODE: FN, ...$2, TYPE_PARAMS: $3, PARAMS: $5, RET_TYPE: $8 }
                   / KW_FN IDENT type_param_list LPAREN param_list? RPAREN where_clause block
                  => { CODE: FN, NAME: $2, TYPE_PARAMS: $3, PARAMS: $5, WHERE: $7, BODY: $8 }
-                  / KW_FN IDENT type_param_list LPAREN param_list? RPAREN block
-                 => { CODE: FN, NAME: $2, TYPE_PARAMS: $3, PARAMS: $5, BODY: $7 }
+                  / KW_FN name_slot type_param_list LPAREN param_list? RPAREN block
+                 => { CODE: FN, ...$2, TYPE_PARAMS: $3, PARAMS: $5, BODY: $7 }
                   / KW_FN IDENT type_param_list LPAREN param_list? RPAREN where_clause? SEMI
                  => { CODE: FN, NAME: $2, TYPE_PARAMS: $3, PARAMS: $5, WHERE: $7 }
+                  / KW_FN name_slot type_param_list LPAREN param_list? RPAREN SEMI
+                 => { CODE: FN, ...$2, TYPE_PARAMS: $3, PARAMS: $5 }
                   / KW_FN IDENT LPAREN param_list? RPAREN ARROW type_ref where_clause block
                  => { CODE: FN, NAME: $2, PARAMS: $4, RET_TYPE: $7, WHERE: $8, BODY: $9 }
-                  / KW_FN IDENT LPAREN param_list? RPAREN ARROW type_ref block
-                 => { CODE: FN, NAME: $2, PARAMS: $4, RET_TYPE: $7, BODY: $8 }
+                  / KW_FN name_slot LPAREN param_list? RPAREN ARROW type_ref block
+                 => { CODE: FN, ...$2, PARAMS: $4, RET_TYPE: $7, BODY: $8 }
                   / KW_FN IDENT LPAREN param_list? RPAREN ARROW type_ref where_clause? SEMI
                  => { CODE: FN, NAME: $2, PARAMS: $4, RET_TYPE: $7, WHERE: $8 }
+                  / KW_FN name_slot LPAREN param_list? RPAREN ARROW type_ref SEMI
+                 => { CODE: FN, ...$2, PARAMS: $4, RET_TYPE: $7 }
                   / KW_FN IDENT LPAREN param_list? RPAREN where_clause block
                  => { CODE: FN, NAME: $2, PARAMS: $4, WHERE: $6, BODY: $7 }
-                  / KW_FN IDENT LPAREN param_list? RPAREN block
-                 => { CODE: FN, NAME: $2, PARAMS: $4, BODY: $6 }
+                  / KW_FN name_slot LPAREN param_list? RPAREN block
+                 => { CODE: FN, ...$2, PARAMS: $4, BODY: $6 }
                   / KW_FN IDENT LPAREN param_list? RPAREN where_clause? SEMI
                  => { CODE: FN, NAME: $2, PARAMS: $4, WHERE: $6 }
+                  / KW_FN name_slot LPAREN param_list? RPAREN SEMI
+                 => { CODE: FN, ...$2, PARAMS: $4 }
                   / KW_FN KW_NEW LPAREN param_list? RPAREN ARROW type_ref block
                  => { CODE: FN, NAME: $2, PARAMS: $4, RET_TYPE: $7, BODY: $8 }
                   // G158-8: body-less keyword-named (`new`/`null`) trait-method
@@ -1137,20 +1181,20 @@
                  => { CODE: FN, NAME: $2, PARAMS: $4, WHERE: $6 }
                   / KW_FN KW_UNION LPAREN param_list? RPAREN where_clause? SEMI
                  => { CODE: FN, NAME: $2, PARAMS: $4, WHERE: $6 }
-                  / KW_TYPE IDENT type_param_list ASSIGN type_ref SEMI
-                 => { CODE: ASSOC_TYPE_DEF, NAME: $2, TYPE_PARAMS: $3, TYPE: $5 }
+                  / KW_TYPE name_slot type_param_list ASSIGN type_ref SEMI
+                 => { CODE: ASSOC_TYPE_DEF, ...$2, TYPE_PARAMS: $3, TYPE: $5 }
                   / KW_TYPE IDENT type_param_list where_clause SEMI
                  => { CODE: ASSOC_TYPE_DEF, NAME: $2, TYPE_PARAMS: $3, WHERE: $4 }
-                  / KW_TYPE IDENT type_param_list (COLON trait_bound (PLUS trait_bound)*)? SEMI
-                 => { CODE: ASSOC_TYPE_DEF, NAME: $2, TYPE_PARAMS: $3, ITEMS: $... }
-                  / KW_TYPE IDENT ASSIGN type_ref SEMI
-                 => { CODE: ASSOC_TYPE_DEF, NAME: $2, TYPE: $4 }
-                  / KW_TYPE IDENT (COLON trait_bound (PLUS trait_bound)*)? SEMI
-                 => { CODE: ASSOC_TYPE_DEF, NAME: $2, ITEMS: $... }
-                  / KW_CONST IDENT COLON type_ref ASSIGN expr SEMI
-                 => { CODE: ASSOC_CONST_DEF, NAME: $2, TYPE: $4, VALUE: $6 }
-                  / KW_CONST IDENT COLON type_ref SEMI
-                 => { CODE: ASSOC_CONST_DEF, NAME: $2, TYPE: $4 }
+                  / KW_TYPE name_slot type_param_list (COLON trait_bound (PLUS trait_bound)*)? SEMI
+                 => { CODE: ASSOC_TYPE_DEF, ...$2, TYPE_PARAMS: $3, ITEMS: $... }
+                  / KW_TYPE name_slot ASSIGN type_ref SEMI
+                 => { CODE: ASSOC_TYPE_DEF, ...$2, TYPE: $4 }
+                  / KW_TYPE name_slot (COLON trait_bound (PLUS trait_bound)*)? SEMI
+                 => { CODE: ASSOC_TYPE_DEF, ...$2, ITEMS: $... }
+                  / KW_CONST name_slot COLON type_ref ASSIGN expr SEMI
+                 => { CODE: ASSOC_CONST_DEF, ...$2, TYPE: $4, VALUE: $6 }
+                  / KW_CONST name_slot COLON type_ref SEMI
+                 => { CODE: ASSOC_CONST_DEF, ...$2, TYPE: $4 }
 
     // ── Impl block ──────────────────────────────────────────────
     // impl Trait for Type { fn method(...) { ... } }
@@ -1283,8 +1327,8 @@
               => { CODE: ASSOC_TYPE_IMPL, NAME: $2, TYPE_PARAMS: $3, TYPE: $5 }
                / KW_TYPE IDENT ASSIGN type_ref SEMI
               => { CODE: ASSOC_TYPE_IMPL, NAME: $2, TYPE: $4 }
-               / KW_PUB KW_CONST IDENT COLON type_ref ASSIGN expr SEMI
-              => { CODE: ASSOC_CONST_IMPL, NAME: $3, TYPE: $5, VALUE: $7, IS_PUB: 1 }
+               / pub_vis KW_CONST IDENT COLON type_ref ASSIGN expr SEMI
+              => { CODE: ASSOC_CONST_IMPL, NAME: $3, TYPE: $5, VALUE: $7, IS_PUB: 1, VIS: $1 }
                / KW_CONST IDENT COLON type_ref ASSIGN expr SEMI
               => { CODE: ASSOC_CONST_IMPL, NAME: $2, TYPE: $4, VALUE: $6 }
 
@@ -1505,11 +1549,18 @@
            => { CODE: REL_OP, REL_KW: $1, TYPE_NAME: $2, FIELD: $4, OP: $5, NAME_VAR: $8, RET_TYPE: $9 }
             / IDENT IDENT_ANY DOT IDENT_ANY IDENT ASSIGN IDENT_ANY IDENT_ANY? SEMI
            => { CODE: REL_OP, REL_KW: $1, TYPE_NAME: $2, FIELD: $4, OP: $5, NAME: $7, RET_TYPE: $8 }
-            // `op <rel>.(<c1>, <c2>) eq = <fn> [exact];` (ADR 0048 R9.3): an
-            // operation keyed on a column PAIR; the second column rides VALUE.
-            / IDENT IDENT_ANY DOT LPAREN IDENT_ANY COMMA IDENT_ANY RPAREN IDENT ASSIGN HASH IDENT IDENT_ANY? SEMI
+            // `op <rel>.<c>.<N> <cmp> = <fn> [exact];` (ADR 0048 R19, OQ57): component N of
+            // tuple column `c`, FIELD plus INDEX as `rel_col` carries it; sema reads the text `c.N`.
+            / IDENT IDENT_ANY DOT IDENT_ANY DOT INTEGER IDENT ASSIGN HASH IDENT IDENT_ANY? SEMI
+           => { CODE: REL_OP, REL_KW: $1, TYPE_NAME: $2, FIELD: $4, INDEX: $6, OP: $7, NAME_VAR: $10, RET_TYPE: $11 }
+            / IDENT IDENT_ANY DOT IDENT_ANY DOT INTEGER IDENT ASSIGN IDENT_ANY IDENT_ANY? SEMI
+           => { CODE: REL_OP, REL_KW: $1, TYPE_NAME: $2, FIELD: $4, INDEX: $6, OP: $7, NAME: $9, RET_TYPE: $10 }
+            // `op <rel>.(<c1>, <c2>) <cmp> = <fn> [exact];` (ADR 0048 R9.3): an
+            // operation keyed on a column PAIR; the second column rides VALUE. Each is
+            // a `rel_col` node, so `c.N` names a component (R20, OQ58).
+            / IDENT IDENT_ANY DOT LPAREN rel_col COMMA rel_col RPAREN IDENT ASSIGN HASH IDENT IDENT_ANY? SEMI
            => { CODE: REL_OP, REL_KW: $1, TYPE_NAME: $2, FIELD: $5, VALUE: $7, OP: $9, NAME_VAR: $12, RET_TYPE: $13 }
-            / IDENT IDENT_ANY DOT LPAREN IDENT_ANY COMMA IDENT_ANY RPAREN IDENT ASSIGN IDENT_ANY IDENT_ANY? SEMI
+            / IDENT IDENT_ANY DOT LPAREN rel_col COMMA rel_col RPAREN IDENT ASSIGN IDENT_ANY IDENT_ANY? SEMI
            => { CODE: REL_OP, REL_KW: $1, TYPE_NAME: $2, FIELD: $5, VALUE: $7, OP: $9, NAME: $11, RET_TYPE: $12 }
             // `agg <rel> count = <fn> [exact];` (ADR 0048 R9.3b): KEYLESS — no
             // column, so no FIELD; sema stores the column as `*`.
@@ -1533,8 +1584,11 @@
     rel_col_list <- rel_col (COMMA rel_col)* COMMA?
                  => { ITEMS: $... }
     // `#c` is an antiquote: the substituter writes the resolved ident into NAME.
+    // `c.N` (OQ46): a tuple column's component; sema reads it as the text `c.N`.
     rel_col <- HASH IDENT
             => { NAME_VAR: $2 }
+             / IDENT_ANY DOT INTEGER
+            => { NAME: $1, INDEX: $3 }
              / IDENT_ANY
             => { NAME: $1 }
 
@@ -1635,8 +1689,10 @@
     // Sema synthesises field names "0", "1", … so `foo.0` / pattern
     // `Foo(a, b)` work uniformly with named-field structs.
     tuple_field <- annotation+ tuple_field
-                 / KW_PUB LPAREN IDENT RPAREN type_ref
-                => { CODE: FIELD_DEF, IS_PUB: 1, TYPE: $5 }
+                 / HASH LPAREN tuple_field RPAREN COMMA STAR
+                => { CODE: REPEAT_GROUP, VALUE: $3, OP: 1 }
+                 / pub_vis type_ref
+                => { CODE: FIELD_DEF, IS_PUB: 1, VIS: $1, TYPE: $2 }
                  / KW_PUB type_ref
                 => { CODE: FIELD_DEF, IS_PUB: 1, TYPE: $2 }
                  / type_ref
@@ -1645,9 +1701,13 @@
 
     field_def <- HASH LPAREN field_def RPAREN COMMA STAR
               => { CODE: REPEAT_GROUP, VALUE: $3, OP: 1 }
+               / HASH LPAREN field_def field_def+ RPAREN COMMA STAR
+              => { CODE: REPEAT_GROUP, ITEMS: $..., OP: 1 }
                / annotation
                / HASH LPAREN field_def RPAREN STAR
               => { CODE: REPEAT_GROUP, VALUE: $3, OP: 0 }
+               / HASH LPAREN field_def field_def+ RPAREN STAR
+              => { CODE: REPEAT_GROUP, ITEMS: $..., OP: 0 }
                / KW_PUB HASH IDENT COLON type_ref COMMA?
               => { CODE: FIELD_DEF, IS_PUB: 1, NAME_VAR: $3, TYPE: $5 }
                / HASH IDENT COLON type_ref COMMA?
@@ -1656,7 +1716,7 @@
               => { CODE: FIELD_DEF, IS_PUB: 1, NAME: $2, TYPE: $4 }
                // Rust's restricted visibilities on a field (`pub(crate) x: T`).
                / pub_vis IDENT COLON type_ref COMMA?
-              => { CODE: FIELD_DEF, IS_PUB: 1, NAME: $2, TYPE: $4 }
+              => { CODE: FIELD_DEF, IS_PUB: 1, VIS: $1, NAME: $2, TYPE: $4 }
                / KW_PUB KW_NEW COLON type_ref COMMA?
               => { CODE: FIELD_DEF, IS_PUB: 1, NAME: $2, TYPE: $4 }
                / KW_PUB KW_NULL COLON type_ref COMMA?
@@ -1701,20 +1761,24 @@
     // `safe` / `unsafe` qualifier (Rust 2024, `unsafe extern` blocks): REL_KW is
     // the contextual `safe` (sema checks the text); `unsafe` is the default.
     extern_block_item <- annotation
-                      / pub_vis? IDENT KW_FN IDENT LPAREN param_list? RPAREN ARROW type_ref SEMI
-                     => { CODE: EXTERN_FN, VIS: $1, REL_KW: $2, NAME: $4, PARAMS: $6, RET_TYPE: $9 }
-                      / pub_vis? IDENT KW_FN IDENT LPAREN param_list? RPAREN SEMI
-                     => { CODE: EXTERN_FN, VIS: $1, REL_KW: $2, NAME: $4, PARAMS: $6 }
-                      / pub_vis? KW_UNSAFE KW_FN IDENT LPAREN param_list? RPAREN ARROW type_ref SEMI
-                     => { CODE: EXTERN_FN, VIS: $1, NAME: $4, PARAMS: $6, RET_TYPE: $9 }
-                      / pub_vis? KW_UNSAFE KW_FN IDENT LPAREN param_list? RPAREN SEMI
-                     => { CODE: EXTERN_FN, VIS: $1, NAME: $4, PARAMS: $6 }
-                      / pub_vis? KW_FN IDENT LPAREN param_list COMMA DOTDOTDOT RPAREN ARROW type_ref SEMI
-                     => { CODE: EXTERN_FN, VIS: $1, NAME: $3, PARAMS: $5, RET_TYPE: $10, IS_VARARG: true }
-                      / pub_vis? KW_FN IDENT LPAREN param_list? RPAREN ARROW type_ref SEMI
-                     => { CODE: EXTERN_FN, VIS: $1, NAME: $3, PARAMS: $5, RET_TYPE: $8 }
-                      / pub_vis? KW_FN IDENT LPAREN param_list? RPAREN SEMI
-                     => { CODE: EXTERN_FN, VIS: $1, NAME: $3, PARAMS: $5 }
+                      / HASH LPAREN extern_block_item RPAREN STAR
+                     => { CODE: REPEAT_GROUP, VALUE: $3, OP: 0 }
+                      / HASH LPAREN extern_block_item extern_block_item+ RPAREN STAR
+                     => { CODE: REPEAT_GROUP, ITEMS: $..., OP: 0 }
+                      / pub_vis? IDENT KW_FN name_slot LPAREN param_list? RPAREN ARROW type_ref SEMI
+                     => { CODE: EXTERN_FN, VIS: $1, REL_KW: $2, ...$4, PARAMS: $6, RET_TYPE: $9 }
+                      / pub_vis? IDENT KW_FN name_slot LPAREN param_list? RPAREN SEMI
+                     => { CODE: EXTERN_FN, VIS: $1, REL_KW: $2, ...$4, PARAMS: $6 }
+                      / pub_vis? KW_UNSAFE KW_FN name_slot LPAREN param_list? RPAREN ARROW type_ref SEMI
+                     => { CODE: EXTERN_FN, VIS: $1, ...$4, PARAMS: $6, RET_TYPE: $9 }
+                      / pub_vis? KW_UNSAFE KW_FN name_slot LPAREN param_list? RPAREN SEMI
+                     => { CODE: EXTERN_FN, VIS: $1, ...$4, PARAMS: $6 }
+                      / pub_vis? KW_FN name_slot LPAREN param_list COMMA DOTDOTDOT RPAREN ARROW type_ref SEMI
+                     => { CODE: EXTERN_FN, VIS: $1, ...$3, PARAMS: $5, RET_TYPE: $10, IS_VARARG: true }
+                      / pub_vis? KW_FN name_slot LPAREN param_list? RPAREN ARROW type_ref SEMI
+                     => { CODE: EXTERN_FN, VIS: $1, ...$3, PARAMS: $5, RET_TYPE: $8 }
+                      / pub_vis? KW_FN name_slot LPAREN param_list? RPAREN SEMI
+                     => { CODE: EXTERN_FN, VIS: $1, ...$3, PARAMS: $5 }
                       / pub_vis? KW_STATIC KW_MUT IDENT COLON type_ref SEMI
                      => { CODE: STATIC_DEF, VIS: $1, IS_MUT: 1, NAME: $4, TYPE: $6 }
                       // Extern immutable static: STATIC_DEF with no VALUE —
@@ -1785,11 +1849,20 @@
     // (before the generic walk): "" → private (IS_PUB←0), "pub" → plain pub,
     // "module" → pub(module), anything else → sema's usual VIS error. One alt
     // parameterizes visibility for EVERY item kind that uses pub_vis.
+    // An item's name, or `#name` inside a quote_*! body: spread (`...$k`) into
+    // the item's map, so one alternative serves both (no `#name` twin).
+    name_slot <- IDENT => { NAME: $1 }
+               / HASH IDENT => { NAME_VAR: $2 }
+
     pub_vis <- KW_PUB LPAREN HASH IDENT RPAREN => { NAME_VAR: $4 }
              / KW_PUB LPAREN IDENT RPAREN  => { NAME: $3 }
-             // `pub(in path)` — a module path (DIVERGENCES A9); read as `pub(crate)`.
-             / KW_PUB LPAREN KW_IN IDENT (COLONCOLON IDENT)* RPAREN => { NAME: "crate" }
+             // `pub(in path)` (ADR 0054 Q3): dotted `a.b` or Rust's `crate::a::b`;
+             // sema resolves `crate` / `self` / `super` segments.
+             / KW_PUB LPAREN KW_IN IDENT path_dot_ident+ RPAREN => { NAME: "in", VALUE: $4, ITEMS: $5 }
+             / KW_PUB LPAREN KW_IN IDENT vis_colon_seg* RPAREN => { NAME: "in", VALUE: $4, ITEMS: $5 }
              / KW_PUB                       => { }
+
+    vis_colon_seg <- COLONCOLON IDENT => { NAME: $2 }
 
     pub_fn_def <- pub_vis unsafe_kw fn_kw HASH LPAREN expr RPAREN type_param_list? LPAREN param_list? RPAREN ARROW type_ref block
                => { CODE: FN, IS_PUB: 1, VIS: $1, IS_UNSAFE: 1, NAME_VAR: $6, TYPE_PARAMS: $8, PARAMS: $10, RET_TYPE: $13, BODY: $14, ABI: $3 }
@@ -1894,6 +1967,8 @@
     // (as `field_def`'s); `HASH LPAREN` never begins a plain parameter.
     param <- HASH LPAREN param RPAREN COMMA STAR
           => { CODE: REPEAT_GROUP, VALUE: $3, OP: 1 }
+           / HASH LPAREN param (COMMA param)+ RPAREN COMMA STAR
+          => { CODE: REPEAT_GROUP, ITEMS: $..., OP: 1 }
            / HASH LPAREN param RPAREN STAR
           => { CODE: REPEAT_GROUP, VALUE: $3, OP: 0 }
            / annotation+ param
@@ -2349,6 +2424,13 @@
                => { CODE: TUPLE_TYPE, ITEMS: $... }
                / LPAREN type_ref COMMA RPAREN
                => { CODE: TUPLE_TYPE, ITEMS: $... }
+               / LPAREN tuple_type_repeat RPAREN
+               => { CODE: TUPLE_TYPE, ITEMS: $... }
+
+    // `(#(#ts),*)` inside a quote body: a tuple of a Vec<TypeH>'s handles
+    // (ADR 0059 R2b); one element splices a 1-tuple, none the unit type.
+    tuple_type_repeat <- HASH LPAREN type_ref RPAREN COMMA STAR
+                      => { CODE: REPEAT_GROUP, VALUE: $3, OP: 1 }
 
     // Raw fat-pointer to a slice: `*const [T]` / `*mut [T]`. Same fat
     // ptr ABI (`{*const T, usize}`) as `&[T]` — the type just drops
@@ -2439,6 +2521,8 @@
     // so sema can skip them when resolving concrete type arguments.
     type_or_lt_arg <- HASH LPAREN type_or_lt_arg RPAREN COMMA STAR
                    => { CODE: REPEAT_GROUP, VALUE: $3, OP: 1 }
+                    / HASH LPAREN type_or_lt_arg (COMMA type_or_lt_arg)+ RPAREN COMMA STAR
+                   => { CODE: REPEAT_GROUP, ITEMS: $..., OP: 1 }
                     / LIFETIME
                    => { CODE: LIFETIME_PARAM, NAME: $1 }
                     / IDENT DOTDOTDOT
@@ -2593,6 +2677,8 @@
     // ── Statements ───────────────────────────────────────────────
     stmt <- HASH LPAREN stmt RPAREN STAR
              => { CODE: REPEAT_GROUP, VALUE: $3, OP: 0 }
+          / HASH LPAREN stmt stmt+ RPAREN STAR
+             => { CODE: REPEAT_GROUP, ITEMS: $..., OP: 0 }
           / nested_fn_stmt
           / nested_const_stmt
           / nested_deem_stmt
@@ -2718,6 +2804,8 @@
     // one-arm-per-variant). HASH LPAREN never begins a pattern.
     match_arm <- HASH LPAREN match_arm RPAREN STAR
               => { CODE: REPEAT_GROUP, VALUE: $3, OP: 0 }
+              / HASH LPAREN match_arm match_arm+ RPAREN STAR
+              => { CODE: REPEAT_GROUP, ITEMS: $..., OP: 0 }
               / annotation
               / pattern KW_IF guard_let_chain FATARROW block COMMA?
               => { CODE: MATCH_ARM, LHS: $1, GUARD: $3, BODY: $5 }
@@ -2776,6 +2864,8 @@
     // recurses via build_pattern, which already handles PAT_OR).
     pat_variant_arg <- HASH LPAREN pat_variant_arg RPAREN COMMA STAR
                     => { CODE: REPEAT_GROUP, VALUE: $3, OP: 1 }
+                     / HASH LPAREN pat_variant_arg (COMMA pat_variant_arg)+ RPAREN COMMA STAR
+                    => { CODE: REPEAT_GROUP, ITEMS: $..., OP: 1 }
                      / DOTDOT
                     => { CODE: PAT_REST }
                      / pat_single PIPE pat_single (PIPE pat_single)*
@@ -2796,6 +2886,8 @@
     // ── Single field in a struct pattern ─────────────────────────────────
     pat_field <- HASH LPAREN pat_field RPAREN COMMA STAR
               => { CODE: REPEAT_GROUP, VALUE: $3, OP: 1 }
+               / HASH LPAREN pat_field (COMMA pat_field)+ RPAREN COMMA STAR
+              => { CODE: REPEAT_GROUP, ITEMS: $..., OP: 1 }
                / DOTDOT
               => { CODE: PAT_REST }
               // T2-27: `S { 0: a }` — tuple-struct field by index in struct-
@@ -3019,6 +3111,54 @@
         => { CODE: PAT_SLICE, ITEMS: $2 }
         / LBRACKET RBRACKET
         => { CODE: PAT_SLICE }
+        // Float range patterns (rustc): a FLOAT bound on either side, a const
+        // (IDENT) on the other; sema reads a float bound from its text.
+        / MINUS FLOAT DOTDOTEQ MINUS FLOAT
+        => { CODE: PAT_RANGE, LHS: $2, RHS: $5, LO_NEG: true, HI_NEG: true, INCLUSIVE: true }
+        / MINUS FLOAT DOTDOTEQ FLOAT
+        => { CODE: PAT_RANGE, LHS: $2, RHS: $4, LO_NEG: true, INCLUSIVE: true }
+        / FLOAT DOTDOTEQ MINUS FLOAT
+        => { CODE: PAT_RANGE, LHS: $1, RHS: $4, HI_NEG: true, INCLUSIVE: true }
+        / FLOAT DOTDOTEQ FLOAT
+        => { CODE: PAT_RANGE, LHS: $1, RHS: $3, INCLUSIVE: true }
+        / IDENT DOTDOTEQ MINUS FLOAT
+        => { CODE: PAT_RANGE, LHS: $1, RHS: $4, HI_NEG: true, INCLUSIVE: true }
+        / IDENT DOTDOTEQ FLOAT
+        => { CODE: PAT_RANGE, LHS: $1, RHS: $3, INCLUSIVE: true }
+        / MINUS FLOAT DOTDOTEQ IDENT
+        => { CODE: PAT_RANGE, LHS: $2, RHS: $4, LO_NEG: true, INCLUSIVE: true }
+        / FLOAT DOTDOTEQ IDENT
+        => { CODE: PAT_RANGE, LHS: $1, RHS: $3, INCLUSIVE: true }
+        / MINUS FLOAT DOTDOT MINUS FLOAT
+        => { CODE: PAT_RANGE, LHS: $2, RHS: $5, LO_NEG: true, HI_NEG: true, INCLUSIVE: false }
+        / MINUS FLOAT DOTDOT FLOAT
+        => { CODE: PAT_RANGE, LHS: $2, RHS: $4, LO_NEG: true, INCLUSIVE: false }
+        / FLOAT DOTDOT MINUS FLOAT
+        => { CODE: PAT_RANGE, LHS: $1, RHS: $4, HI_NEG: true, INCLUSIVE: false }
+        / FLOAT DOTDOT FLOAT
+        => { CODE: PAT_RANGE, LHS: $1, RHS: $3, INCLUSIVE: false }
+        / IDENT DOTDOT MINUS FLOAT
+        => { CODE: PAT_RANGE, LHS: $1, RHS: $4, HI_NEG: true, INCLUSIVE: false }
+        / IDENT DOTDOT FLOAT
+        => { CODE: PAT_RANGE, LHS: $1, RHS: $3, INCLUSIVE: false }
+        / MINUS FLOAT DOTDOT IDENT
+        => { CODE: PAT_RANGE, LHS: $2, RHS: $4, LO_NEG: true, INCLUSIVE: false }
+        / FLOAT DOTDOT IDENT
+        => { CODE: PAT_RANGE, LHS: $1, RHS: $3, INCLUSIVE: false }
+        / MINUS FLOAT DOTDOT
+        => { CODE: PAT_RANGE, LHS: $2, LO_NEG: true, INCLUSIVE: true }
+        / FLOAT DOTDOT
+        => { CODE: PAT_RANGE, LHS: $1, INCLUSIVE: true }
+        / DOTDOTEQ MINUS FLOAT
+        => { CODE: PAT_RANGE, RHS: $3, HI_NEG: true, INCLUSIVE: true }
+        / DOTDOTEQ FLOAT
+        => { CODE: PAT_RANGE, RHS: $2, INCLUSIVE: true }
+        / DOTDOT MINUS FLOAT
+        => { CODE: PAT_RANGE, RHS: $3, HI_NEG: true, INCLUSIVE: false }
+        / DOTDOT FLOAT
+        => { CODE: PAT_RANGE, RHS: $2, INCLUSIVE: false }
+        / MINUS FLOAT
+        => { CODE: PAT_FLOAT, VALUE: $2, LO_NEG: true }
         // range patterns (inclusive ..=): must come before bare INTEGER
         / MINUS INTEGER DOTDOTEQ MINUS INTEGER
         => { CODE: PAT_RANGE, LHS: $2, RHS: $5, LO_NEG: true, HI_NEG: true, INCLUSIVE: true }
@@ -3587,6 +3727,8 @@
                            => { CODE: REPEAT_GROUP, VALUE: $3, OP: 2 }
                      / HASH LPAREN expr RPAREN COMMA STAR
                            => { CODE: REPEAT_GROUP, VALUE: $3, OP: 1 }
+                     / HASH LPAREN expr (COMMA expr)+ RPAREN COMMA STAR
+                           => { CODE: REPEAT_GROUP, ITEMS: $..., OP: 1 }
                      / HASH LPAREN expr RPAREN STAR
                            => { CODE: REPEAT_GROUP, VALUE: $3, OP: 0 }
                      / HASH LPAREN expr RPAREN
@@ -3821,6 +3963,8 @@
                         => { CODE: REPEAT_GROUP, VALUE: $3, OP: 2 }
                   / HASH LPAREN expr RPAREN COMMA STAR
                         => { CODE: REPEAT_GROUP, VALUE: $3, OP: 1 }
+                  / HASH LPAREN expr (COMMA expr)+ RPAREN COMMA STAR
+                        => { CODE: REPEAT_GROUP, ITEMS: $..., OP: 1 }
                   / HASH LPAREN expr RPAREN STAR
                         => { CODE: REPEAT_GROUP, VALUE: $3, OP: 0 }
                   / HASH LPAREN expr RPAREN
@@ -3865,6 +4009,8 @@
              => { CODE: ENUM_LIT_DATA, NAME: $1, NAME_VAR: $4, IS_STRUCT_SHAPE: 1, ITEMS: $... }
               / IDENT COLONCOLON HASH IDENT
              => { CODE: ENUM_LIT, NAME: $1, NAME_VAR: $4 }
+              / IDENT path_dot_ident+ COLONCOLON IDENT COLONCOLON LT_TYPE type_arg_list GT_TYPE
+             => { CODE: ENUM_LIT, NAME: $1, QUAL_PARTS: $2, FIELD: $4, TYPE_PARAMS: $7 }
               / IDENT path_dot_ident+ COLONCOLON IDENT
              => { CODE: ENUM_LIT, NAME: $1, QUAL_PARTS: $2, FIELD: $4 }
               / IDENT COLONCOLON IDENT
@@ -3918,6 +4064,8 @@
     // `#(field_init),*` for cursor-expanded field-init lists in struct literals.
     field_init <- HASH LPAREN field_init RPAREN COMMA STAR
                => { CODE: REPEAT_GROUP, VALUE: $3, OP: 1 }
+              / HASH LPAREN field_init (COMMA field_init)+ RPAREN COMMA STAR
+               => { CODE: REPEAT_GROUP, ITEMS: $..., OP: 1 }
               / HASH LPAREN expr RPAREN COLON expr
                => { CODE: FIELD_INIT, NAME_VAR: $3, VALUE: $6 }
               / HASH IDENT COLON expr
@@ -4010,14 +4158,16 @@
     // $ident and ${expr} are runtime capture placeholders
     // <type:T> embeds a Logos Type as a first-class Writ value.
     // Slot extraction (CFG.path) keeps the IDENT-only head; the general
-    // form accepts any simple_type so generic instantiations like
-    // Vec<u8> / Result<T,E> reach sema as a structured TYPE child (3a').
+    // form accepts any type_ref, so a generic instantiation (Vec<u8>) or a
+    // tuple key ((i64, u64)) reaches sema as a structured TYPE child (3a').
     writ_val <- LT KW_TYPE COLON IDENT path_step path_step* GT_TYPE
                => { CODE: CFG_SLOT_TYPE, NAME: $4, ITEMS: $... }
-               / LT KW_TYPE COLON simple_type GT_TYPE
+               / LT KW_TYPE COLON type_ref GT_TYPE
                => { CODE: WRIT_TYPE_LIT, TYPE: $4 }
                / DOLLAR LBRACE expr RBRACE => { CODE: WRIT_CAP_EXPR, VALUE: $3 }
                / DOLLAR IDENT              => { CODE: WRIT_CAP_IDENT, NAME: $2 }
+               / HASH LPAREN expr RPAREN   => { CODE: WRIT_ANTIQUOT, NAME_VAR: $3 }
+               / HASH IDENT                => { CODE: WRIT_ANTIQUOT, NAME_VAR: $2 }
                / AT writ_typed_array
                / AT writ_map
                / AT writ_array
@@ -4128,8 +4278,16 @@
     // those items into a fresh Writ module, serialises bytes, and
     // emits a WritStatic literal — the expression value is the byte
     // slice that Slice 3's logos_emit_item_blob consumes.
-    quote_item_expr <- KW_QUOTE_ITEM BANG LBRACE any_use_decl* item* RBRACE
+    quote_item_expr <- KW_QUOTE_ITEM BANG LBRACE any_use_decl* quote_item_member* RBRACE
                     => { CODE: QUOTE_ITEM, USES: $4, ITEMS: $5 }
+
+    // A quote's item repetition `#( item+ )*`. Quote-only: `item` itself has no
+    // group, so a module outside a quote still refuses `#(` at item position.
+    quote_item_member <- HASH LPAREN item RPAREN STAR
+                      => { CODE: REPEAT_GROUP, VALUE: $3, OP: 0 }
+                       / HASH LPAREN item item+ RPAREN STAR
+                      => { CODE: REPEAT_GROUP, ITEMS: $..., OP: 0 }
+                       / item
 
     // ── quote_expr! { expr } — typed AST literal (Slice 7) ─────────
     // Body is a single expression. Sema deep-clones the parsed expr
@@ -4169,7 +4327,7 @@
     // ── Type parameter list: <T, U: Bound1 + Bound2> ─────────────
     // Also used for specialisation patterns: <i32>, <*T>, <[T; 4]>, etc.
     // Detection (TypeVar vs concrete) is done in sema, not in the grammar.
-    type_param_list <- LT type_param (COMMA type_param)* COMMA? GT
+    type_param_list <- LT type_param (COMMA type_param)* COMMA? GT_TYPE
                     => { ITEMS: $... }
                      // Whole-list splice: `#(blob)` where blob is an ExprBlob
                      // carrying a serialized `type_param_list` AST (produced by
@@ -4280,6 +4438,8 @@
                          / IDENT   => { CODE: VAR_REF, NAME: $1 }
     type_param <- HASH LPAREN type_param RPAREN COMMA STAR
                => { CODE: REPEAT_GROUP, VALUE: $3, OP: 1 }
+                / HASH LPAREN type_param (COMMA type_param)+ RPAREN COMMA STAR
+               => { CODE: REPEAT_GROUP, ITEMS: $..., OP: 1 }
                 / lifetime_param
                 / ptr_type
                 / arr_type

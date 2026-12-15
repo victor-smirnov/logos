@@ -1,0 +1,9 @@
+// A `#( ... )*` group outside a quote body parses (the group rules are
+// global) but nothing lowers it; it was silently dropped.
+package repeat_group_outside_quote_fail;
+
+fn main() -> i32 {
+    let mut t: i32 = 0i32;
+    #( t = t + 1i32; t = t + 2i32; )*
+    return t;
+}

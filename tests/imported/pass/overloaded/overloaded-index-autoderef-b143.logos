@@ -3,7 +3,7 @@
 // Modifications: isize→i64; `&self`→`self: &Foo`; IndexMut + the Int-trait autoderef facets
 // dropped; distilled to the read-side `Index` overload; assert→ret-guards.
 // Tests an `impl Index<i64> for Foo` so that `f[z]` dispatches to the overloaded `index`.
-package overloaded_index_autoderef_b143;
+package overloaded_index_autoderef_b143; use logos.lang.ops;
 
 struct Foo { x: i64, y: i64 }
 

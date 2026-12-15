@@ -1,4 +1,4 @@
-package grammar_1;
+package grammar_1; use logos.lang.ops;
 
 // Conformance test for the `grammar_1` rule group. Each rule is locked by
 // EXECUTING a program whose observable result only holds if the grammar

@@ -1,0 +1,7 @@
+// `into_boxed_slice` takes the Vec by value: a use after it is E0382 (borrow of moved value).
+package into_boxed_slice_moves_fail;
+fn main() -> i32 {
+    let v: Vec<i64> = vec![1i64];
+    let b: Box<[i64]> = v.into_boxed_slice();
+    return v.len() as i32;
+}

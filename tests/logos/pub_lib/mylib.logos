@@ -17,6 +17,13 @@ fn internal_helper(x: i32) -> i32 {
     return x * 2;
 }
 
+// ADR 0054 R4 (type privacy): a private type reached through pub items, never named.
+impl Secret { pub fn peek(&self) -> i32 { self.hidden } }
+pub fn make_secret() -> Secret { Secret { hidden: 7 } }
+pub struct Holder { pub s: Secret, pub n: i32 }
+pub fn make_holder() -> Holder { Holder { s: Secret { hidden: 8 }, n: 40 } }
+pub fn holder_total(h: &Holder) -> i32 { h.s.peek() + h.n }
+
 // T1-9 visibility fixtures: private vs pub enum / trait.
 enum PrivEnum { PA, PB }
 
@@ -26,14 +33,14 @@ trait PrivTrait { fn ph(&self) -> i32; }
 
 pub trait PubTrait { fn qh(&self) -> i32; }
 
-// §4 module system: `pub(module)` — visible to other packages in the SAME module
+// §4 module system: `pub(crate)` — visible to other packages in the SAME module
 // (here package `mybridge`), but NOT to consumers of the mylib module.
-pub(module) fn module_secret() -> i32 {
+pub(crate) fn module_secret() -> i32 {
     return 99i32;
 }
 
-// §4.1b: a pub(module) STRUCT — usable within the mylib module, hidden from consumers.
-pub(module) struct ModuleData {
+// §4.1b: a pub(crate) STRUCT — usable within the mylib module, hidden from consumers.
+pub(crate) struct ModuleData {
     pub val: i32,
 }
 

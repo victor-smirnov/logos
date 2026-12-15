@@ -85,7 +85,7 @@
       "id": "metaprog.quote-item.repeat-cursor-depth",
       "domain": "metaprog",
       "title": "#(...)* repetition binds cursor placeholders by Vec nesting depth",
-      "statement": "Inside a `#(...)*` repetition group, a `#name` placeholder becomes a Cursor whose depth equals its Vec nesting (1 for Vec<Ident>, 2 for Vec<Vec<Ident>>); the variable's cursor depth d must be non-zero and ≤ the current repeat depth, else an error. Outside any repetition group, `#name` must be a scalar Ident.",
+      "statement": "Inside a `#(...)*` repetition group, a `#name` placeholder becomes a Cursor whose depth equals its Vec nesting (1 for Vec<Ident>, Vec<ExprBlob> or Vec<TypeH>, 2 for Vec<Vec<Ident>> or Vec<Vec<TypeH>>; a TypeH cursor only in a type position, Logos design, ADR 0059 R2b); the variable's cursor depth d must be non-zero and ≤ the current repeat depth, else an error. Outside any repetition group, `#name` must be a scalar Ident.",
       "evidence": [
         "src/compiler/sema_expr.cpp#L15582-L15606",
         "src/compiler/sema_expr.cpp#L15523-L15533"
@@ -109,6 +109,21 @@
         "src/compiler/sema_expr.cpp#L15541-L15661"
       ],
       "testability": "transitive"
+    },
+    {
+      "id": "metaprog.quote-item.vis-antiquote",
+      "domain": "metaprog",
+      "title": "`pub(#v)`: the visibility of a quoted item is an Ident antiquote",
+      "statement": "In `quote_item!`, an item's visibility may be `pub(#v)` with `v: Ident` (every item kind, at any depth: an impl's or a trait's items too). The ident's text is the visibility: `\"\"` private, `\"pub\"` plain `pub`, `\"crate\"` / `\"super\"` / `\"self\"` / `\"in <path>\"` the restricted forms `pub(crate)` / `pub(super)` / `pub(self)` / `pub(in path)`, checked as written ones (an unknown word is \"unsupported visibility\"; `\"module\"` is not a value, ADR 0054 Q2).",
+      "evidence": [
+        "src/compiler/main.cpp#L2168-L2176"
+      ],
+      "testability": "behavioral",
+      "related": [
+        "metaprog.quote-item.name-antiquot-forms",
+        "module.visibility.pub-marker-only-module"
+      ],
+      "divergence": "Logos metaprogramming construct; no Rust equivalent."
     }
   ]
 }

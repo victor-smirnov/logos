@@ -19,6 +19,7 @@
 package logos.lcm.sync;
 
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.lang.marker;
 use logos.lang.option;
 use logos.lang.cell;
@@ -55,7 +56,7 @@ pub struct Mutex<T> {
 
 /// Creates a new `Mutex` wrapping `data`, initializing the underlying `pthread_mutex_t`.
 pub fn mutex_new<T: Send>(data: T) -> Mutex<T> {
-    let raw: *mut u8 = alloc(40);
+    let raw: *mut u8 = unsafe { alloc(Layout::from_size_align_unchecked(40, 8)) };
     unsafe {
         let null_attr: *const u8 = 0 as *const u8;
         pthread_mutex_init(raw, null_attr);
@@ -96,7 +97,7 @@ unsafe impl<T: Send> Sync for Mutex<T> {}
 /// Destroys the underlying `pthread_mutex_t` and frees the raw heap block.
 pub unsafe fn mutex_destroy<T: Send>(m: *mut Mutex<T>) {
     pthread_mutex_destroy(m.raw);
-    dealloc(m.raw);
+    dealloc(m.raw, Layout::from_size_align_unchecked(40, 8));
     m.raw = 0 as *mut u8;
 }
 
@@ -112,7 +113,7 @@ impl<T> Drop for Mutex<T> {
         unsafe {
             if self.raw != 0 as *mut u8 {
                 pthread_mutex_destroy(self.raw);
-                dealloc(self.raw);
+                dealloc(self.raw, Layout::from_size_align_unchecked(40, 8));
             }
         }
     }
@@ -131,7 +132,7 @@ pub struct RwLock<T> {
 
 /// Creates a new `RwLock` wrapping `data`, initializing the underlying `pthread_rwlock_t`.
 pub fn rwlock_new<T: Send + Sync>(data: T) -> RwLock<T> {
-    let raw: *mut u8 = alloc(56);
+    let raw: *mut u8 = unsafe { alloc(Layout::from_size_align_unchecked(56, 8)) };
     unsafe {
         let null_attr: *const u8 = 0 as *const u8;
         pthread_rwlock_init(raw, null_attr);
@@ -183,7 +184,7 @@ unsafe impl<T: Send + Sync> Sync for RwLock<T> {}
 /// Destroys the underlying `pthread_rwlock_t` and frees the raw heap block.
 pub unsafe fn rwlock_destroy<T: Send + Sync>(rw: *mut RwLock<T>) {
     pthread_rwlock_destroy(rw.raw);
-    dealloc(rw.raw);
+    dealloc(rw.raw, Layout::from_size_align_unchecked(56, 8));
     rw.raw = 0 as *mut u8;
 }
 
@@ -195,7 +196,7 @@ impl<T> Drop for RwLock<T> {
         unsafe {
             if self.raw != 0 as *mut u8 {
                 pthread_rwlock_destroy(self.raw);
-                dealloc(self.raw);
+                dealloc(self.raw, Layout::from_size_align_unchecked(56, 8));
             }
         }
     }
@@ -264,7 +265,7 @@ impl<T: Send> Mutex<T> {
             let cp: *mut T = mp.data.get();
             let v: T = cp[0];
             pthread_mutex_destroy(m.raw);
-            dealloc(m.raw);
+            dealloc(m.raw, Layout::from_size_align_unchecked(40, 8));
             m.raw = 0 as *mut u8;
             logos.lang.mem::forget::<Mutex<T>>(m);
             return Result::Ok(v);

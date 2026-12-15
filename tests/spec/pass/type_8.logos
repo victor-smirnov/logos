@@ -183,7 +183,7 @@ fn main() -> i64 {
     // Self-reference through a pointer (Box) field is finite-size and legal: a
     // recursive enum holding Box<Self> compiles and the chain is traversable.
     {
-        let chain: Link = Link::Cons(1i64, box_new(Link::Cons(2i64, box_new(Link::Cons(3i64, box_new(Link::Nil))))));
+        let chain: Link = Link::Cons(1i64, Box::new(Link::Cons(2i64, Box::new(Link::Cons(3i64, Box::new(Link::Nil))))));
         let mut sum: i64 = 0i64;
         let mut cur: &Link = &chain;
         loop {
@@ -199,7 +199,7 @@ fn main() -> i64 {
     // The owning kinds (Borrow/Box/Rc/Arc) are distinct types over the same trait
     // but share the fat {data,vtable} dispatch; each reaches the concrete impl.
     {
-        let bd: Box<dyn Sayer> = box_new(Speaker { v: 41i64 }) as Box<dyn Sayer>;
+        let bd: Box<dyn Sayer> = Box::new(Speaker { v: 41i64 }) as Box<dyn Sayer>;
         let rd: Rc<dyn Sayer>  = rc_new(Speaker { v: 42i64 }) as Rc<dyn Sayer>;
         let ad: Arc<dyn Sayer> = arc_new(Speaker { v: 43i64 }) as Arc<dyn Sayer>;
         let sp: Speaker = Speaker { v: 44i64 };

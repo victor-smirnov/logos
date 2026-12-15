@@ -1,0 +1,16 @@
+// SOUNDNESS QUEUE row some_ref_into_option_dyn_let_refused (tier 3, `refuses`). `let o: Option<&dyn Tr> =
+// Some(&x);` (x: i64, `impl Tr for i64`) fails to compile: mlir_gen reports "an aggregate slot of type `&dyn Tr`
+// received a `&i64` value without its unsize — sema owes the coercion at the element" and "no vtable for 'i64'".
+// rustc unsizes the variant constructor's argument under the `Option<&dyn Tr>` expectation; the same `Some(&5)`
+// in a const (`const C: Option<&dyn Tr> = Some(&5);`) is refused by sema ("slot type &dyn Tr needs an unsize").
+// rustc 1.98.1 --edition 2021: compiles, exit 6.
+// Found by the promotion battery of squeue const_enum_value_borrow_not_promoted_refused (closed); not
+// a neighbour (a coercion-site decision, not a value kind the promoted emitter builds).
+package some_ref_into_option_dyn_let_refused;
+trait Tr { fn k(&self) -> i64; }
+impl Tr for i64 { fn k(&self) -> i64 { return *self + 1; } }
+fn main() -> i32 {
+    let x: i64 = 5;
+    let o: Option<&dyn Tr> = Some(&x);
+    return match o { Some(t) => t.k() as i32, None => 0 };
+}

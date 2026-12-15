@@ -1,0 +1,8 @@
+// SOUNDNESS QUEUE row closure_value_origins_coarse_through_fn_bound_refused (tier 3, `refuses`). A closure passed for `F: Fn() -> &'x i64` that BORROWS the dying local `l` but RETURNS `&G` (a static): every origin of the closure value is taken to reach 'x, so the capture's loan reaches the result and `fn get<'a>(_q: &'a i64) -> &'a i64 { let l = 5i64; apply(|| { let _u = &l; &G }) }` is refused ("cannot return reference to local variable 'l'").
+// rustc 1.98.1 --edition 2021: compiles clean, exit 0 (the closure's return region is related to 'x, not its captures').
+// Found closing closure_loan_through_fn_bound_result_admitted: the fix relates the closure value's origins into the bound's 'x, as a call of the literal already relates them into its result. The literal-call twin `(|| { let _u = &l; &G })()` is refused the same way on base b252cd443. Fixed: a closure region requirement saying which capture origins reach the closure's return (rustc's closure requirements), used at both the literal call and the Fn-bound tie.
+package closure_value_origins_coarse_through_fn_bound_refused;
+static G: i64 = 5;
+fn apply<'x, F: Fn() -> &'x i64>(f: F) -> &'x i64 { f() }
+fn get<'a>(_q: &'a i64) -> &'a i64 { let l = 5i64; apply(|| { let _u = &l; &G }) }
+fn main() -> i32 { let p = 5i64; let r = get(&p); if *r == 5 { 0 } else { 1 } }

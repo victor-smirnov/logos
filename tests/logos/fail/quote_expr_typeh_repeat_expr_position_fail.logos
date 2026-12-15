@@ -1,0 +1,23 @@
+// ADR 0059 R2b: in quote_expr! too a Vec<TypeH> repeats into a TYPE position
+// only. Here `#(#ts),*` sits in call arguments and is refused when the quote
+// is lowered.
+package quote_expr_typeh_repeat_expr_position_fail;
+use logos.std.compiler.metaprog;
+use logos.mem.collections.vec;
+
+fn one(x: i64) -> i64 { return x; }
+
+#[metaprog_handler("extyexpr")]
+fn extyexpr_hook(t: u32) -> () {
+    let mut ts: Vec<TypeH> = Vec::<TypeH>::new();
+    ts.push(type_named("i64", t));
+    let e: ExprBlob = quote_expr! { one(#(#ts),*) };
+    let blob: QuoteItemBlob = quote_item! { fn g() -> i64 { return #(e); } };
+    unsafe { logos_emit_item_blob_subst(&blob); }
+    return;
+}
+
+#[extyexpr]
+struct S {}
+
+fn main() -> i32 { return 0; }

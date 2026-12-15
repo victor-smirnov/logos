@@ -17,9 +17,9 @@ fn take_box(b: Box<dyn Sp>) -> i64 { return b.v(); }
 
 fn main() -> i32 {
     // implicit coercion (Box<A> → Box<dyn Sp>, no `as`):
-    let r1: i64 = take_box(box_new(A { name: String::from("aa"), x: 1 }));
+    let r1: i64 = take_box(Box::new(A { name: String::from("aa"), x: 1 }));
     // moved var (explicit cast at the let):
-    let g: Box<dyn Sp> = box_new(A { name: String::from("bb"), x: 2 }) as Box<dyn Sp>;
+    let g: Box<dyn Sp> = Box::new(A { name: String::from("bb"), x: 2 }) as Box<dyn Sp>;
     let r2: i64 = take_box(g);
     return (r1 + r2) as i32;
 }

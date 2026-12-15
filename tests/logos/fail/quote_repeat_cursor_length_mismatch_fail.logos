@@ -1,0 +1,30 @@
+// quote_repeat_cursor_length_mismatch_fail — one quote_item! `#(...)*` group
+// repeats two Vec<Ident> cursors of different lengths (a = [x, y],
+// b = [p, q, r]). The count was the FIRST cursor's and no sibling was
+// compared: `r` was silently dropped from the generated struct (closed
+// squeue row quote_repeat_cursor_length_mismatch_unchecked). Refused at
+// expansion, as macro_rules: "meta-variable `a` repeats 2 times, but `b`
+// repeats 3 times". The longer-first order is quote_repeat_cursor_length_mismatch_long_first_fail.
+package main;
+use logos.std.compiler.metaprog;
+use logos.mem.collections.vec;
+
+fn id(s: &str) -> Ident { return Ident { ptr: s.as_ptr(), len: s.len() as u64 }; }
+
+#[metaprog_handler("gen")]
+fn gen_hook(t: u32) -> () {
+    let mut a: Vec<Ident> = Vec::<Ident>::new();
+    a.push(id("x")); a.push(id("y"));
+    let mut b: Vec<Ident> = Vec::<Ident>::new();
+    b.push(id("p")); b.push(id("q")); b.push(id("r"));
+    let blob: QuoteItemBlob = quote_item! {
+        struct S { #( #a: i64, #b: i64, )* }
+    };
+    unsafe { logos_emit_item_blob_subst(&blob); }
+    return;
+}
+
+#[gen]
+struct T {}
+
+fn main() -> i32 { return 0; }

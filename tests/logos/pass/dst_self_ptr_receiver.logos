@@ -25,6 +25,7 @@ package dst_self_ptr_receiver;
 
 use logos.lang.marker;
 use logos.lang.mem;
+use logos.lang.alloc;
 
 #[self_describing]
 pub struct Hdr { n: i64, tail: [u8] }
@@ -45,14 +46,14 @@ pub fn via_ref(p: *const Hdr) -> i64 { return unsafe { (*p).ref_n() }; }
 
 fn main() -> i32 {
     unsafe {
-        let m: *mut u8 = alloc(64);
+        let m: *mut u8 = alloc(Layout::from_size_align_unchecked(64, 8));
         let h: *mut Hdr = m as *mut Hdr;
         (*h).n = 7i64;
-        if via_raw(h as *const Hdr) != 70i64 { dealloc(m); return 1i32; }
-        if via_ref(h as *const Hdr) != 70i64 { dealloc(m); return 2i32; }
+        if via_raw(h as *const Hdr) != 70i64 { dealloc(m, Layout::from_size_align_unchecked(64, 8)); return 1i32; }
+        if via_ref(h as *const Hdr) != 70i64 { dealloc(m, Layout::from_size_align_unchecked(64, 8)); return 2i32; }
         // the two spellings must agree, not merely each be non-zero
-        if via_raw(h as *const Hdr) != via_ref(h as *const Hdr) { dealloc(m); return 3i32; }
-        dealloc(m);
+        if via_raw(h as *const Hdr) != via_ref(h as *const Hdr) { dealloc(m, Layout::from_size_align_unchecked(64, 8)); return 3i32; }
+        dealloc(m, Layout::from_size_align_unchecked(64, 8));
     }
     return 0i32;
 }

@@ -173,7 +173,7 @@ fn main() -> i64 {
     // pkg-qualified keys; each keeps its own layout/methods.
     {
         let ub: Box<i64> = Box::<i64> { v: 13i64 };
-        let sb = box_new::<i64>(29i64);       // stdlib Box (distinct pkg key)
+        let sb = logos.mem.boxed.Box::<i64>::new(29i64);   // stdlib Box (distinct pkg key; the user Box shadows the bare name, as in rustc)
         if ub.heft() != 13i64 { return 17; }  // user field v
         if *sb != 29i64 { return 18; }        // stdlib Deref
     }

@@ -1,0 +1,21 @@
+// Closed squeue row int_literal_operator_open_output_operand_refused (tier 3, `refuses`). `S + x` over
+// `impl Add<u8> for S { type Output = W; }`, `impl Add<u16> for S { type Output = V; }` (W and V each `Add<i32>`)
+// waits for x and its result is an open `Output`; `r + 1` before x is fixed waits for it as rustc's deferred
+// `?R: Add<{integer}>` (lit_operator_open_self_) and becomes V's `add` once x is u16. Base refused it E0308
+// ("expected `{integer}`, found `V`"). rustc 1.98.1 --edition 2021: exit 204.
+package int_literal_operator_open_output_operand_refused;
+use logos.lang.ops;
+struct W { v: i32 }
+struct V { v: i32 }
+impl Add<i32> for W { type Output = i32; fn add(self, x: i32) -> i32 { self.v + x } }
+impl Add<i32> for V { type Output = i32; fn add(self, x: i32) -> i32 { self.v + x + 1000 } }
+struct S;
+impl Add<u8> for S { type Output = W; fn add(self, x: u8) -> W { W { v: x as i32 + 100 } } }
+impl Add<u16> for S { type Output = V; fn add(self, x: u16) -> V { V { v: x as i32 + 200 } } }
+fn main() -> i32 {
+    let x = 3;
+    let r = S + x;
+    let q = r + 1;
+    let _z: u16 = x;
+    return q - 1000;
+}

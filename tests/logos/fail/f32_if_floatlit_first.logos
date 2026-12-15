@@ -1,7 +1,7 @@
 package f32_if_floatlit_first;
 // Bug: unify_int(FloatLit, F32) returned FloatLit in if-expression type unification.
-// Fix: unify_numeric promotes FloatLit to the concrete type F32.
-// After fix: if-expr type is f32, not assignable to f64 without explicit cast.
+// The `f64` expectation solves the `{float}` branch, and the `2.0f32` branch disagrees with it:
+// E0308 (rustc 1.98.1 --edition 2021: "expected `f64`, found `f32`" at the else branch).
 
 fn main() -> i32 {
     let cond: bool = true;

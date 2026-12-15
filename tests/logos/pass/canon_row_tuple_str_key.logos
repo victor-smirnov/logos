@@ -1,0 +1,32 @@
+// ADR 0059 R3a: a container column's own tuple is a ROW layout, not a value type. Its components resolve as written
+// code resolves them (names, privacy, generics), and only the sizedness rule, "every element but the last is Sized",
+// is skipped there, so Canon's `(str, i64)` key is declared and works. A tuple nested inside a component and every
+// non-column position keep written code's rule (fail/canon_row_tuple_value_position_fail,
+// fail/canon_row_tuple_nested_fail). Logos design (ADR 0059 D3).
+// Expected by hand: inserts ("b",2) ("a",9) ("ab",-1) ("a",-4); order (a,-4) (a,9) (ab,-1) (b,2): size 4, first
+// ("a",-4), last ("b",2) -> exit 0. A wrong size exits 1, a wrong first 2, a wrong last 3.
+package canon_row_tuple_str_key;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.mem.string;
+use logos.lang.result;
+use logos.lang.option;
+container N { kind ordered_map; entry { key: (str, i64), val: () } measure max(key); }
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let mut n = create_ctr::<typeof(N)>(&s1, 2u64).unwrap();
+    n.insert((String::from("b"), 2i64)).unwrap();
+    n.insert((String::from("a"), 9i64)).unwrap();
+    n.insert((String::from("ab"), -1i64)).unwrap();
+    n.insert((String::from("a"), -4i64)).unwrap();
+    if n.size() != 4u64 { return 1i32; }
+    let f: (String, i64) = n.first().unwrap();
+    if !(f.0 == String::from("a")) || f.1 != -4i64 { return 2i32; }
+    let l: (String, i64) = n.last().unwrap();
+    if !(l.0 == String::from("b")) || l.1 != 2i64 { return 3i32; }
+    return 0i32;
+}

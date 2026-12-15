@@ -25,6 +25,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <functional>
 #include <queue>
 #include <sstream>
@@ -69,9 +70,9 @@ static void strip_bom_and_shebang(std::string& src) {
     }
 }
 
-static std::string read_file(const std::string& path) {
+static std::optional<std::string> read_file(const std::string& path) {
     std::ifstream f(path);
-    if (!f) return {};
+    if (!f) return std::nullopt;
     std::ostringstream ss;
     ss << f.rdbuf();
     std::string src = ss.str();
@@ -127,6 +128,110 @@ static bool file_opts_out_of_implicit_prelude(const writ::WritView& ast) {
         if (name == "no_implicit_prelude") return true;
     }
     return false;
+}
+
+// `#[global_allocator]` (ADR 0056 D3), rustc's builtin macro, expanded as rustc expands it: the
+// module defining `#[global_allocator] static G: T` gets strong definitions of the four `__logos_*`
+// shims, each calling logos.lang.alloc's `__rg_*` on `&G` (sema checks the static, its type and
+// the count). The text goes past the file's last line, so the file's own spans are unchanged.
+// A block-local static's shims go into its block after its `;`, on its line (as rustc's, in scope of
+// the static); a module item's go past the last line (`at` npos). The static's `#[cfg(p)]` and the
+// `#[cfg_attr(p, global_allocator)]` that names it guard the shims (`all(p, ..)`), as sema decides it.
+struct GlobalAllocSite { std::string name, cfg; size_t at = std::string::npos; uint32_t line = 0; };
+static std::vector<GlobalAllocSite> global_allocator_statics(const writ::WritView& ast, const std::string& src) {
+    auto holder = ast.holder();
+    auto str = [&](TinyMapView n, auto key) {
+        return n.has_key(key) && n.get(key).is_pointer() ? StringView(n.get(key), holder).view() : std::string_view();
+    };
+    auto text = [&](AnyVal v) {   // a node's source text (SRC_SPAN: offset << 23 | length)
+        if (v.is_null() || !v.is_pointer() || !TinyMapView(v, holder).has_key(la::SRC_SPAN)) return std::string();
+        const uint64_t sp = TinyMapView(v, holder).get(la::SRC_SPAN).as_i56();
+        return src.substr(std::min<size_t>(sp >> 23, src.size()), sp & ((1u << 23) - 1));
+    };
+    std::vector<GlobalAllocSite> found;   // every one: their cfgs decide which is live (sema counts them)
+    std::function<void(AnyVal, int)> walk = [&](AnyVal v, int depth) {
+        if ( depth > 256 || v.is_null() || !v.is_pointer()) return;
+        const auto tc = writ::TypeTag::read_before(v.resolve()).type_code();
+        if (tc == writ::type_hash::TinyObjectMap) {
+            auto n = TinyMapView(v, holder);
+            const int32_t c = n.has_key(la::CODE) ? n.get(la::CODE).as_value<int32_t>() : -1;
+            if (c == la::QUOTE_ITEM.code || c == la::QUOTE_EXPR.code || c == la::QUOTE_TY.code || c == la::REPEAT_GROUP.code)
+                return;   // a template: its items are an expansion's (refused by sema)
+            const uint64_t bits = n.bitmap();
+            for (uint8_t k = 0; k < writ::TinyObjectMap::MAX_KEYS; ++k)
+                if ((bits & (1ull << k)) && k != la::CODE.code) walk(n.get(k), depth + 1);
+            return;
+        }
+        if (tc != writ::type_hash::Array) return;
+        auto items = ArrayView(v, holder);
+        bool pending = false;
+        std::string cfg;
+        for (uint64_t i = 0; i < items.size(); ++i) {
+            if (items.get(i).is_null() || !items.get(i).is_pointer()) continue;
+            auto node = TinyMapView(items.get(i), holder);
+            const int32_t c = node.has_key(la::CODE) ? node.get(la::CODE).as_value<int32_t>() : -1;
+            if (c == la::ANNOTATION.code) {
+                const auto an = str(node, la::NAME);
+                pending |= an == "global_allocator";
+                if ((an == "cfg" || an == "cfg_attr") && node.has_key(la::ARGS) && node.get(la::ARGS).is_pointer()) {
+                    auto args = TinyMapView(node.get(la::ARGS), holder);
+                    if (!args.has_key(la::ITEMS) || !args.get(la::ITEMS).is_pointer()) continue;
+                    auto av = ArrayView(args.get(la::ITEMS), holder);
+                    bool names = an == "cfg";
+                    for (uint64_t k = 1; k < av.size(); ++k)
+                        names |= av.get(k).is_pointer() && str(TinyMapView(av.get(k), holder), la::NAME) == "global_allocator";
+                    if (names && av.size() > 0) { pending |= an == "cfg_attr"; cfg += (cfg.empty() ? "" : ", ") + text(av.get(0)); }
+                }
+                continue;
+            }
+            if (c == la::DOC_LINE_LIT.code || c == la::DOC_BLOCK_LIT.code) continue;
+            if (pending && c == la::STATIC_DEF.code) {
+                size_t at = std::string::npos;
+                if (depth > 1 && node.has_key(la::SRC_SPAN) && !node.get(la::SRC_SPAN).is_null()) {
+                    const uint64_t sp = node.get(la::SRC_SPAN).as_i56();
+                    at = std::min<size_t>((sp >> 23) + (sp & ((1u << 23) - 1)), src.size());
+                    while (at < src.size() && (at == 0 || src[at - 1] != ';')) ++at;
+                }
+                const uint32_t ln = node.has_key(la::SRC_LINE) ? node.get(la::SRC_LINE).as_value<uint32_t>() : 0;
+                found.push_back({std::string(str(node, la::NAME)), cfg, at, ln});
+            }
+            pending = false;
+            cfg.clear();
+            walk(items.get(i), depth + 1);
+        }
+    };
+    auto root = ast.root_object().as_tiny_map();
+    if (root.has_key(la::ITEMS)) walk(root.get(la::ITEMS), 1);
+    return found;
+}
+static std::string global_allocator_shims(const std::string& g, bool local, const std::string& cfg) {
+    const std::string a = "logos.lang.alloc::__rg_", r = "(&" + g;
+    std::string t = "#[no_mangle]\nunsafe fn __logos_alloc(size: usize, align: usize) -> *mut u8 { unsafe { return " +
+           a + "alloc" + r + ", size, align); } }\n"
+           "#[no_mangle]\nunsafe fn __logos_dealloc(ptr: *mut u8, size: usize, align: usize) { unsafe { " +
+           a + "dealloc" + r + ", ptr, size, align); } }\n"
+           "#[no_mangle]\nunsafe fn __logos_alloc_zeroed(size: usize, align: usize) -> *mut u8 { unsafe { return " +
+           a + "alloc_zeroed" + r + ", size, align); } }\n"
+           "#[no_mangle]\nunsafe fn __logos_realloc(ptr: *mut u8, size: usize, align: usize, new_size: usize) -> *mut u8 "
+           "{ unsafe { return " + a + "realloc" + r + ", ptr, size, align, new_size); } }\n";
+    for (size_t at = 0; !cfg.empty() && (at = t.find("#[no_mangle]", at)) != std::string::npos; at += 26 + cfg.size())
+        t.insert(at, "#[cfg(all(" + cfg + "))] ");
+    if (!local) return t;
+    for (size_t at; (at = t.find("unsafe fn")) != std::string::npos;) t.erase(at, 7);   // no block-local `unsafe fn` yet
+    std::replace(t.begin(), t.end(), '\n', ' ');
+    return " " + t;
+}
+static bool& parsed_global_allocator_flag() {
+    static bool b = false;
+    return b;
+}
+bool parsed_global_allocator() { return parsed_global_allocator_flag(); }
+static std::set<std::string>& expanded_global_allocators() {
+    static std::set<std::string> s;
+    return s;
+}
+bool global_allocator_expanded(std::string_view name, uint32_t line) {
+    return expanded_global_allocators().count(std::format("{}@{}", name, line)) != 0;
 }
 
 // Three-layer split Phase 3.4: extract `use` deps from an AST, optionally
@@ -1526,7 +1631,8 @@ parse_pkgi_member(std::span<const uint8_t> data,
                   std::string* out_module_id   = nullptr,
                   std::string* out_abi_version = nullptr,
                   std::string* out_prelude     = nullptr,
-                  std::string* out_group       = nullptr) {
+                  std::string* out_group       = nullptr,
+                  bool*        out_global_alloc = nullptr) {
     std::vector<std::string> out;
     std::string line;
     auto handle = [&](std::string& ln) {
@@ -1545,6 +1651,10 @@ parse_pkgi_member(std::span<const uint8_t> data,
         }
         if (ln.rfind("@group ", 0) == 0) {   // ADR 0050 D4
             if (out_group) *out_group = ln.substr(7);
+            return;
+        }
+        if (ln == "@global_allocator") {   // ADR 0056 D3: the archive defines one
+            if (out_global_alloc) *out_global_alloc = true;
             return;
         }
         if (ln.rfind("@abi ", 0) == 0) {   // builder's version stamp
@@ -1675,6 +1785,24 @@ std::string archive_group(const std::string& archive_path) {
     for (auto& m : ar_members(archive_path, ".pkgi", ".lpkgindex"))
         parse_pkgi_member(unwrap_elf_section(m, ".lpkgindex"), nullptr, nullptr, nullptr, nullptr, &group);
     return group;
+}
+
+static std::vector<std::string>& archive_population();
+// ADR 0056 D3: one `#[global_allocator]` in the archives this compile loaded and its own sources;
+// rustc's text for a second, "" if there is none.
+std::string global_allocator_conflict() {
+    std::vector<std::string> owners;
+    for (const auto& a : archive_population()) {
+        bool g = false;
+        for (auto& m : ar_members(a, ".pkgi", ".lpkgindex"))
+            parse_pkgi_member(unwrap_elf_section(m, ".lpkgindex"), nullptr, nullptr, nullptr, nullptr, nullptr, &g);
+        if (g) owners.push_back(archive_module_name(a));
+    }
+    if (parsed_global_allocator() && !owners.empty())
+        return "the `#[global_allocator]` in this crate conflicts with global allocator in: " + owners[0];
+    if (owners.size() > 1)
+        return "the `#[global_allocator]` in " + owners[0] + " conflicts with global allocator in: " + owners[1];
+    return {};
 }
 
 // An import table names an archive by its file name: an --extern path of that
@@ -1909,6 +2037,7 @@ std::vector<ParsedModule> load_modules(
     std::unordered_set<std::string> visited_packages;
     std::unordered_set<std::string> visited_files;
     std::unordered_map<std::string, std::pair<writ::Writ, std::vector<UseRef>>> parsed;
+    std::unordered_set<std::string> empty_units;   // files with no token: loaded, nothing to add
 
     // Cache: binary module name → decoded ParsedModules (loaded lazily once per archive).
     std::unordered_map<std::string, std::vector<ParsedModule>> binary_cache;
@@ -1921,14 +2050,16 @@ std::vector<ParsedModule> load_modules(
     auto parse_file = [&](const std::string& canonical)
         -> std::pair<writ::Writ, std::vector<UseRef>>
     {
-        auto source = read_file(canonical);
-        if (source.empty()) {
+        auto read = read_file(canonical);
+        if (!read) {
             std::fprintf(stderr, "module_loader: cannot read '%s'\n", canonical.c_str());
             return {};
         }
+        const std::string& source = *read;
         // ADR 0030 H0: the line table SRC_SPAN offsets are resolved against.
         SourceMap::global().add(canonical, source);
         LogosParser parser(source);
+        if (parser.at_eof()) { empty_units.insert(canonical); return {}; }   // no token: an empty unit
         auto pt0 = std::chrono::steady_clock::now();
         auto ast = parser.parse_module();
         ++g_parses;
@@ -1989,6 +2120,63 @@ std::vector<ParsedModule> load_modules(
         // LOGOS_PARSE_ONLY: the first file parsed is the input; stop there —
         // the Rust-superset grammar census asks only whether a SOURCE parses.
         if (std::getenv("LOGOS_PARSE_ONLY")) std::exit(0);
+        // A `#( … )*` group outside a quote body: the group rules are global (a
+        // quote's body IS ordinary syntax), so the parse accepts one anywhere and
+        // nothing downstream lowers it; refuse it rather than drop it.
+        if (source.find("#(") != std::string::npos) {
+            uint32_t stray = 0;
+            std::function<void(AnyVal, int)> walk = [&](AnyVal v, int depth) {
+                if (stray || depth > 512 || v.is_null() || !v.is_pointer()) return;
+                const auto tc = writ::TypeTag::read_before(v.resolve()).type_code();
+                if (tc == writ::type_hash::Array) {
+                    auto a = ArrayView(v, ast.holder());
+                    for (uint64_t i = 0; i < a.size(); ++i) walk(a.get(i), depth + 1);
+                    return;
+                }
+                if (tc != writ::type_hash::TinyObjectMap) return;
+                auto n = TinyMapView(v, ast.holder());
+                AnyVal cv = n.has_key(la::CODE) ? n.get(la::CODE) : AnyVal{};
+                const int32_t c = !cv.is_null() && !cv.is_pointer() ? cv.as_value<int32_t>() : -1;
+                if (c == la::QUOTE_ITEM.code || c == la::QUOTE_EXPR.code || c == la::QUOTE_TY.code) return;
+                if (c == la::REPEAT_GROUP.code) {
+                    stray = n.has_key(la::SRC_LINE) ? n.get(la::SRC_LINE).as_value<uint32_t>() : 1;
+                    return;
+                }
+                for (uint8_t k = 0; k < writ::TinyObjectMap::MAX_KEYS; ++k)
+                    if ((n.bitmap() & (1ull << k)) && k != la::CODE.code) walk(n.get(k), depth + 1);
+            };
+            auto root = ast.root_object().as_tiny_map();
+            for (uint8_t k = 0; k < writ::TinyObjectMap::MAX_KEYS; ++k)
+                if ((root.bitmap() & (1ull << k)) && k != la::CODE.code) walk(root.get(k), 1);
+            if (stray) {
+                std::fprintf(stderr, "error [%s]: `#( ... )` repetition outside a quote body at line %u\n",
+                             canonical.c_str(), stray);
+                return {};
+            }
+        }
+        // Only a file that spells the attribute is walked; one that does not and still yields one
+        // (an expansion's) is refused by sema (global_allocator_expanded).
+        if (auto gas = source.find("global_allocator") == std::string::npos ? std::vector<GlobalAllocSite>()
+                                                                           : global_allocator_statics(ast, source);
+            !gas.empty()) {
+            std::string text = source + (source.ends_with('\n') ? "" : "\n");
+            std::sort(gas.begin(), gas.end(), [](auto& x, auto& y) { return x.at > y.at; });   // npos (append) first
+            std::set<std::string> cfgs;   // one set of shims per guard: two live ones are refused anyway
+            for (auto& ga : gas) {
+                expanded_global_allocators().insert(std::format("{}@{}", ga.name, ga.line));
+                if (!cfgs.insert(ga.cfg).second) continue;
+                text = ga.at == std::string::npos ? text + global_allocator_shims(ga.name, false, ga.cfg)
+                    : text.substr(0, ga.at) + global_allocator_shims(ga.name, true, ga.cfg) + text.substr(ga.at);
+            }
+            LogosParser expanded(text);
+            ast = expanded.parse_module();
+            if (ast.is_null() || !expanded.at_eof()) {
+                std::fprintf(stderr, "module_loader: `#[global_allocator]` expansion failed for '%s'\n", canonical.c_str());
+                return {};
+            }
+            SourceMap::global().add(canonical, text);
+            parsed_global_allocator_flag() = true;
+        }
         auto uses = extract_uses(ast, implicit_prelude);
         return {std::move(ast), std::move(uses)};
     };
@@ -1996,6 +2184,7 @@ std::vector<ParsedModule> load_modules(
     auto parse_one = [&](const std::string& canonical) {
         auto it = parsed.find(canonical);
         if (it == parsed.end()) it = parsed.emplace(canonical, parse_file(canonical)).first;
+        if (it->second.first.is_null() && !empty_units.count(canonical)) had_error = true;   // a file that does not load fails the load
         return it->second;
     };
 
@@ -2348,6 +2537,7 @@ std::vector<ParsedModule> load_modules(
         // the item, and reports one its package lacks).
         if (auto dot = pkg.rfind('.'); dot != std::string::npos) {
             const std::string owner = pkg.substr(0, dot);
+            if (!owner.empty() && owner == root_pkg) return;   // an item of the entry file's own package
             if (index.count(owner) || binary_index.count(owner)) {
                 visit_package(owner, from_module);
                 return;

@@ -32,10 +32,10 @@ pub struct Item {
 
 /// Type-level value handle produced by `type_of::<T>()`.
 ///
-/// `kind` mirrors `LogosType::Kind` (Void=0, I32=1, ...); `name`/`size`/`align`/`uid`
-/// are filled by the compiler when materialising a `Type` literal.
+/// `kind` is a TYPE_KIND_* constant (generated from the compiler's `LogosType::Kind`);
+/// `name`/`size`/`align`/`uid` are filled by the compiler when materialising a `Type` literal.
 pub struct Type {
-    /// Numeric `LogosType::Kind` discriminant (Void=0, I32=1, ...).
+    /// The kind: a TYPE_KIND_* constant.
     pub kind: u32,
     /// Type name (rodata-backed; empty on values decoded by `type_from_anyval`).
     pub name: &'static str,
@@ -49,56 +49,34 @@ pub struct Type {
 
 impl Type {
     /// Returns `true` if the kind is `Void`.
-    pub fn is_void(&self) -> bool { return self.kind == (0 as u32); }
+    pub fn is_void(&self) -> bool { return self.kind == TYPE_KIND_VOID; }
     /// Returns `true` if the kind is `Bool`.
-    pub fn is_bool(&self) -> bool { return self.kind == (5 as u32); }
+    pub fn is_bool(&self) -> bool { return self.kind == TYPE_KIND_BOOL; }
 
-    /// Returns `true` for fixed-width integer kinds (i8..i128, u8..u128, incl. 24/56-bit).
-    ///
-    /// `usize`/`isize`/`char` are separate kinds and NOT included.
-    pub fn is_integer(&self) -> bool {
-        let k: u32 = self.kind;
-        return k == (1 as u32)  || k == (2 as u32)  || k == (6 as u32)
-            || k == (7 as u32)  || k == (8 as u32)  || k == (9 as u32)
-            || k == (10 as u32) || k == (11 as u32)
-            || k == (12 as u32) || k == (13 as u32)
-            || k == (14 as u32) || k == (15 as u32)
-            || k == (16 as u32) || k == (17 as u32);
-    }
+    /// Returns `true` for integer kinds of every width and signedness, `usize`/`isize` included.
+    pub fn is_integer(&self) -> bool { return kind_is_signed_int(self.kind) || kind_is_unsigned_int(self.kind); }
 
     /// Returns `true` if the kind is `F32` or `F64`.
     pub fn is_float(&self) -> bool {
-        return self.kind == (3 as u32) || self.kind == (4 as u32);
+        return self.kind == TYPE_KIND_F32 || self.kind == TYPE_KIND_F64;
     }
 
-    /// Returns `true` for bool, float, and fixed-width integer kinds (kinds 1..=17).
-    ///
-    /// Excludes `Void`, `usize`/`isize`, `char`, and all compound kinds.
-    pub fn is_primitive(&self) -> bool {
-        let k: u32 = self.kind;
-        return k == (1 as u32)  || k == (2 as u32)  || k == (3 as u32)
-            || k == (4 as u32)  || k == (5 as u32)  || k == (6 as u32)
-            || k == (7 as u32)  || k == (8 as u32)  || k == (9 as u32)
-            || k == (10 as u32) || k == (11 as u32)
-            || k == (12 as u32) || k == (13 as u32)
-            || k == (14 as u32) || k == (15 as u32)
-            || k == (16 as u32) || k == (17 as u32);
-    }
+    /// Returns `true` for bool, float, and integer kinds; not `Void`, `char` or a compound kind.
+    pub fn is_primitive(&self) -> bool { return self.is_integer() || self.is_float() || self.is_bool(); }
 
     /// Returns `true` if the kind is `Struct` or `ZonedStruct`.
     pub fn is_struct(&self) -> bool {
-        return self.kind == (22 as u32) || self.kind == (23 as u32);
+        return self.kind == TYPE_KIND_STRUCT || self.kind == TYPE_KIND_ZONED_STRUCT;
     }
 
     /// Returns `true` if the kind is `Enum`.
-    pub fn is_enum(&self)    -> bool { return self.kind == (24 as u32); }
+    pub fn is_enum(&self)    -> bool { return self.kind == TYPE_KIND_ENUM; }
     /// Returns `true` if the kind is `Array` (`[T; N]`).
-    pub fn is_array(&self)   -> bool { return self.kind == (21 as u32); }
+    pub fn is_array(&self)   -> bool { return self.kind == TYPE_KIND_ARRAY; }
 
     /// Returns `true` if the kind is `Ptr`, `Ref`, or `MutRef`.
     pub fn is_pointer(&self) -> bool {
-        let k: u32 = self.kind;
-        return k == (18 as u32) || k == (19 as u32) || k == (20 as u32);
+        return self.kind == TYPE_KIND_PTR || self.kind == TYPE_KIND_REF || self.kind == TYPE_KIND_MUT_REF;
     }
 
     /// Returns the type's name as a borrowed `Ident`.
@@ -179,12 +157,13 @@ pub extern fn logos_macro_arg(site_id: u64, arg_idx: u64) -> *const u8;
 pub extern fn logos_metaprog_has_impl(trait_ptr: *const u8, trait_len: u64,
                                   ty_ptr: *const u8, ty_len: u64) -> i32;
 
-/// Does the type spelled `type_name` implement the trait `trait_q`, by a concrete impl?
+/// Does the type spelled `type_name` implement the trait `trait_q`?
 ///
-/// The name-keyed form of `has_trait::<T, Tr>()` for a caller that holds a type NAME (`"i64"`,
-/// `"str"`), not a spelled type. `trait_q` is the trait's qualified identity
-/// (`"logos.lang.hash::Hash"`). Only concrete impls of the programs lowered so far are facts: a type
-/// covered by a blanket impl alone answers false.
+/// The name-keyed form of `TypeH::has_trait` (ADR 0059 D4) for a caller that holds a type
+/// spelling (`"i64"`, `"&str"`, `"W<u8>"`). Paths resolve as `type_named` resolves them: in the
+/// hook module's scope, where the hook target's own type parameters shadow items; a name that
+/// resolves to nothing is a compile error at the hook. `trait_q` is a trait path (`"Ord"`,
+/// `"logos.lang.hash::Hash"`).
 ///
 /// Lifetime arguments are dropped before the question (`V<'a>` → `V`): an impl
 /// does not depend on them here, and the compiler reads the name with no
@@ -233,8 +212,8 @@ pub fn value_name_known(name: &str) -> bool {
 
 pub extern fn logos_metaprog_value_type(name_ptr: *const u8, name_len: u64, out_len: *mut u64) -> *const u8;
 
-/// The declared type of a const or static `name` (`value_name_known`), in
-/// source spelling (`i64`, `str`), or "" when no module declares it. The bytes
+/// The declared type of a const or static `name` (resolved as
+/// `field_type_name`), in source spelling (`i64`, `&'static str`). The bytes
 /// are host-owned and live for the rest of the compilation.
 pub fn value_type_name(name: &str) -> &str {
     let mut len: u64 = 0u64;
@@ -247,10 +226,14 @@ pub extern fn logos_metaprog_field_type(ty_ptr: *const u8, ty_len: u64, field_pt
 pub extern fn logos_metaprog_struct_field_count(ty_ptr: *const u8, ty_len: u64) -> i64;
 pub extern fn logos_metaprog_struct_field_name(ty_ptr: *const u8, ty_len: u64, i: i64, out_len: *mut u64) -> *const u8;
 
-/// The declared type of `field` in struct `type_name` (`pkg::Name`, or a bare
-/// `Name` exactly one package declares), in source spelling (`i64`, `str`,
-/// `Vec<Kid>`), or "" when no such struct has the field. Any lowered module,
-/// imported ones included. The bytes are host-owned for the compilation.
+/// The declared type of `field` in struct `type_name`, in source spelling
+/// (`i64`, `&'static str`, `Vec<Kid>`). Any lowered module, imported ones
+/// included. The bytes are host-owned for the compilation.
+///
+/// Every name-keyed query takes a path: `pkg::Name`, `pkg.Name`, or a bare
+/// `Name` exactly one package declares. An unknown or ambiguous name, a key
+/// that is no path (`Vec<u8>`), or a field the struct does not have is a
+/// compile error at the hook, never an empty answer.
 pub fn field_type_name(type_name: &str, field: &str) -> &'static str {
     let mut len: u64 = 0u64;
     let p: *const u8 = unsafe { logos_metaprog_field_type(type_name.as_ptr(), type_name.len() as u64,
@@ -258,12 +241,75 @@ pub fn field_type_name(type_name: &str, field: &str) -> &'static str {
     return unsafe { str_from_raw(p, len as usize) };
 }
 
-/// The number of fields of struct `type_name` (resolved as `field_type_name`), 0 if unknown.
+/// Is `ty` a path (`Name`, `pkg::Name`, `pkg.Name`), the key a name-keyed
+/// query takes, rather than a compound spelling (`Vec<u8>`, `(i64, &str)`, `&str`)?
+pub fn is_type_path(ty: &str) -> bool {
+    let b: &[u8] = ty.as_bytes();
+    if ty.len() == 0 { return false; }
+    let mut i: usize = 0;
+    while i < ty.len() {
+        if !(lt_name_byte(b[i]) || b[i] == 46u8 || b[i] == 58u8) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+/// The referent of a reference spelling (`&str`, `&'a mut T` -> `str`, `T`);
+/// any other spelling as is.
+pub fn type_referent(ty: &str) -> &str {
+    let fb: &[u8] = ty.as_bytes();
+    let n: usize = ty.len();
+    if n == 0 || fb[0] != 38u8 { return ty; }          // '&'
+    let mut i: usize = 1;
+    if i < n && fb[i] == 39u8 {                               // a lifetime
+        while i < n && fb[i] != 32u8 { i = i + 1; }
+        i = i + 1;
+    }
+    if i + 4 <= n && fb[i] == 109u8 && fb[i + 1] == 117u8
+       && fb[i + 2] == 116u8 && fb[i + 3] == 32u8 { i = i + 4; }   // "mut "
+    if i >= n { return ty; }
+    return unsafe { str_from_raw(ty.as_ptr().add(i), n - i) };
+}
+
+/// The number of fields of struct `type_name` (resolved as `field_type_name`);
+/// 0 for a declared type that is no struct.
 pub fn struct_field_count(type_name: &str) -> i64 {
     return unsafe { logos_metaprog_struct_field_count(type_name.as_ptr(), type_name.len() as u64) };
 }
 
-/// The name of field `i` (declaration order) of struct `type_name`, or "".
+pub extern fn logos_metaprog_type_decl_kind(ty_ptr: *const u8, ty_len: u64) -> i32;
+
+/// `type_decl_kind` answers: what declares a type name.
+pub const TYPE_DECL_STRUCT: i32 = 1i32;
+pub const TYPE_DECL_TUPLE_STRUCT: i32 = 2i32;
+pub const TYPE_DECL_UNIT_STRUCT: i32 = 3i32;
+pub const TYPE_DECL_ENUM: i32 = 4i32;
+pub const TYPE_DECL_UNION: i32 = 5i32;
+pub const TYPE_DECL_ALIAS: i32 = 6i32;
+pub const TYPE_DECL_TRAIT: i32 = 7i32;
+/// A language type (`i64`, `bool`, `str`, ...): no item declares it.
+pub const TYPE_DECL_BUILTIN: i32 = 8i32;
+
+/// The kind of the declaration that names `type_name` (resolved as
+/// `field_type_name`, imported modules included), as a TYPE_DECL_* code; a
+/// language type answers TYPE_DECL_BUILTIN.
+pub fn type_decl_kind(type_name: &str) -> i32 {
+    return unsafe { logos_metaprog_type_decl_kind(type_name.as_ptr(), type_name.len() as u64) };
+}
+
+pub extern fn logos_metaprog_type_alias_target(ty_ptr: *const u8, ty_len: u64, out_len: *mut u64) -> *const u8;
+
+/// The target of NON-GENERIC alias `type_name` (`type K = Layout;` -> "Layout"),
+/// in source spelling, the name resolved as `field_type_name`; "" for a
+/// generic alias or a declared name that is no alias.
+pub fn type_alias_target(type_name: &str) -> &'static str {
+    let mut len: u64 = 0u64;
+    let p: *const u8 = unsafe { logos_metaprog_type_alias_target(type_name.as_ptr(), type_name.len() as u64,
+                                                                 &mut len as *mut u64) };
+    return unsafe { str_from_raw(p, len as usize) };
+}
+
+/// The name of field `i` (declaration order) of struct `type_name`.
 pub fn struct_field_name(type_name: &str, i: i64) -> &str {
     let mut len: u64 = 0u64;
     let p: *const u8 = unsafe { logos_metaprog_struct_field_name(type_name.as_ptr(), type_name.len() as u64,
@@ -299,6 +345,9 @@ pub struct QuoteItemBlob {
     pub blobs_blob: *const u8,
     /// Null or packed repeat-cursor payload driving `$x...` repeat expansion.
     pub cursors_blob: *const u8,
+    /// Null or the packed `#v` values (ADR 0059 R2: TypeH, integer, bool, &str/String),
+    /// freed by `logos_qib_free_blobs`.
+    pub values_blob: *const u8,
 }
 
 /// Marker return type for quoted expressions (ABI = `WritStatic`; a single `*const u8`).

@@ -1,0 +1,12 @@
+// ADR 0058 R2 (D3): a struct field of the alias type is defined only inside a `#[define_opaque]` item; a struct
+// literal elsewhere gives the field a concrete type. rustc 1.98.1: error[E0308] mismatched types.
+package tait_field_outside_defining_refused;
+#![feature(type_alias_impl_trait)]
+use logos.std.fmt;
+use logos.mem.collections.vec;
+type D = impl Debug;
+struct H { d: D }
+#[define_opaque(D)]
+fn mk() -> D { 1i32 }
+fn other() -> H { H { d: 7i32 } }
+fn main() { println!("{:?} {:?}", mk(), other().d); }

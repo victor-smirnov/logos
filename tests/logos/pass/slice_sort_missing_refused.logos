@@ -1,0 +1,10 @@
+// Closed squeue row slice_sort_missing_refused (tier 3): `a[..3].sort()` was refused "slice has no method 'sort'":
+// `[T]` had no sort family. It has Rust's: `sort`, `sort_by`, `sort_by_key`, `sort_by_cached_key` (stable, a buffer
+// of `len` elements, logos.mem) and `sort_unstable`, `sort_unstable_by`, `sort_unstable_by_key` (in place, logos.lang).
+// rustc 1.98.1 --edition 2021: exit 3.
+package slice_sort_missing_refused;
+fn main() -> i32 {
+    let mut a: [i64; 4] = [3, 1, 2, 0];
+    a[..3].sort();
+    return a[2] as i32;
+}

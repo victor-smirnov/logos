@@ -31,6 +31,7 @@ use logos.mem.string;
 use logos.mem.collections.vec;
 use logos.lang.option;
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.std.fmt;
 use logos.std.env;
 use logos.std.os;
@@ -56,7 +57,7 @@ fn need(o: Option<Rc<dyn Snapshot>>) -> Rc<dyn Snapshot> {
 
 fn open_dev(path: &str) -> Box<dyn BlockDevice> {
     match file_device_open(path, SEG) {
-        Option::Some(d) => { return box_new(d); }
+        Option::Some(d) => { return Box::new(d); }
         Option::None => { panic("file device: cannot open the file"); }
     }
 }
@@ -190,7 +191,7 @@ impl BlockDevice for CrashDevice {
         println!("op {} write {} {}", self.n, pos, len);
         if self.lose {
             if self.n == self.at { crash_now(); }
-            let c: *mut u8 = alloc(len as usize);
+            let c: *mut u8 = unsafe { alloc(Layout::from_size_align_unchecked(len as usize, 8)) };
             unsafe { copy_bytes(c, src, len as usize); }
             self.pend.push(pos);
             self.pend.push(len);
@@ -208,7 +209,7 @@ impl BlockDevice for CrashDevice {
         while i < self.pend.len() {
             let c: *mut u8 = self.pend.get(i + 2) as *mut u8;
             if !self.inner.write(self.pend.get(i), c as *const u8, self.pend.get(i + 1)) { return false; }
-            dealloc(c);
+            unsafe { dealloc(c, Layout::from_size_align_unchecked(self.pend.get(i + 1) as usize, 8)) };
             i = i + 3;
         }
         self.pend.clear();
@@ -221,7 +222,7 @@ fn crash(path: &str, at: u64, lose: bool) {
         Option::Some(d) => { d }
         Option::None => { panic("file device: cannot open the file"); }
     };
-    let dev: Box<dyn BlockDevice> = box_new(CrashDevice { inner: fd, n: 0u64, at: at, lose: lose, pend: Vec::<u64>::new() });
+    let dev: Box<dyn BlockDevice> = Box::new(CrashDevice { inner: fd, n: 0u64, at: at, lose: lose, pend: Vec::<u64>::new() });
     let mut st: Arc<MemoryStore> = restore(dev);
     // cp1 cools first, so the publication carries a cold table (ADR 0040 B5)
     let cp1: u64 = store_branch_head(&st, "master");

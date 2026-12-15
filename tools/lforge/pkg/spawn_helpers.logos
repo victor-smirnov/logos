@@ -2,6 +2,7 @@
 
 package lforge.spawn_helpers;
 use logos.lang.mem;
+use logos.lang.alloc;
 
 use logos.mem.string;
 use logos.lang.str;
@@ -15,7 +16,7 @@ use lforge.proc;
 // it: ADR 0051 D5 a). Output interleaving is per-line-atomic on line-buffered streams.
 pub fn spawn_job(argv: &Vec<String>, pipe_out: bool) -> Child {
     let n: usize = argv.length();
-    let argv_buf: *mut *const u8 = alloc((n + 1) * 8) as *mut *const u8;
+    let argv_buf: *mut *const u8 = unsafe { alloc(Layout::from_size_align_unchecked((n + 1) * 8, 8)) } as *mut *const u8;
     let mut i: usize = 0;
     unsafe {
         while i < n {
@@ -26,7 +27,7 @@ pub fn spawn_job(argv: &Vec<String>, pipe_out: bool) -> Child {
         argv_buf[n] = 0 as *const u8;
     }
     let child: Child = unsafe { spawn(argv_buf as *const *const u8, false, pipe_out, false) };
-    dealloc(argv_buf as *mut u8);
+    unsafe { dealloc(argv_buf as *mut u8, Layout::from_size_align_unchecked((n + 1) * 8, 8)) };
     return child;
 }
 

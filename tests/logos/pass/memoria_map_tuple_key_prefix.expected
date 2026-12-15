@@ -1,0 +1,49 @@
+tk eq_lit 14: n 49 sum 73304 b 238481
+tk ge_lit 140: n 544 sum 1273751 b 2696523
+tk le_lit 0: n 1535 sum 2729545 b 7665730
+tk eq -210: n 50 sum 74725 b 253519
+tk ge -210: n 3005 sum 4953510 b 15012920
+tk le -210: n 55 sum 524735 b 253529
+tk gt -210: n 2955 sum 4878785 b 14759401
+tk lt -210: n 5 sum 450010 b 10
+tk eq 3: n 0 sum 0 b 0
+tk ge 3: n 1475 sum 2673975 b 7347200
+tk le 3: n 1535 sum 2729545 b 7665730
+tk gt 3: n 1475 sum 2673975 b 7347200
+tk lt 3: n 1535 sum 2729545 b 7665730
+tk eq min: n 5 sum 450010 b 10
+tk ge min: n 3010 sum 5403520 b 15012930
+tk le min: n 5 sum 450010 b 10
+tk gt min: n 3005 sum 4953510 b 15012920
+tk lt min: n 0 sum 0 b 0
+tk eq max: n 5 sum 455010 b 10
+tk ge max: n 5 sum 455010 b 10
+tk le max: n 3010 sum 5403520 b 15012930
+tk gt max: n 0 sum 0 b 0
+tk lt max: n 3005 sum 4948510 b 15012920
+tk eq 0: n 49 sum 73206 b 252972
+tk ge 0: n 1524 sum 2747181 b 7600172
+tk le 0: n 1535 sum 2729545 b 7665730
+tk gt 0: n 1475 sum 2673975 b 7347200
+tk lt 0: n 1486 sum 2656339 b 7412758
+sk eq '': n 4 sum 60
+sk ge '': n 20 sum 328
+sk le '': n 4 sum 60
+sk eq 'a': n 4 sum 64
+sk ge 'a': n 16 sum 268
+sk le 'a': n 8 sum 124
+sk eq 'ab': n 4 sum 68
+sk ge 'ab': n 12 sum 204
+sk le 'ab': n 12 sum 192
+sk eq 'abc': n 4 sum 72
+sk ge 'abc': n 8 sum 136
+sk le 'abc': n 16 sum 264
+sk eq 'abd': n 0 sum 0
+sk ge 'abd': n 4 sum 64
+sk le 'abd': n 16 sum 264
+sk eq 'b': n 4 sum 64
+sk ge 'b': n 4 sum 64
+sk le 'b': n 20 sum 328
+sk eq 'c': n 0 sum 0
+sk ge 'c': n 0 sum 0
+sk le 'c': n 20 sum 328

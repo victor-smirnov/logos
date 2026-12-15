@@ -6,7 +6,7 @@ use logos.mem.string;
 trait Sp { fn v(&self) -> i64; }
 struct A { name: String, x: i64 }
 impl Sp for A { fn v(&self) -> i64 { return self.x; } }
-fn make() -> Box<dyn Sp> { return box_new(A { name: String::from("r"), x: 42 }) as Box<dyn Sp>; }
+fn make() -> Box<dyn Sp> { return Box::new(A { name: String::from("r"), x: 42 }) as Box<dyn Sp>; }
 fn main() -> i32 {
     let b: Box<dyn Sp> = make();
     return b.v() as i32;

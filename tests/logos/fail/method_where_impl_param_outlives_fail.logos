@@ -1,0 +1,15 @@
+// A method's `where A: 'a` on its IMPL's type parameter binds the call: `W::lk(W { a: &p })` cannot be a
+// `&'static` while `p` is a local (was squeue method_where_impl_param_outlives_admitted).
+// rustc 1.98.1 --edition 2021: error[E0597] `p` does not live long enough.
+package method_where_impl_param_outlives_fail;
+use logos.std.fmt;
+static mut G: i64 = 7;
+struct W<A> { a: A }
+impl<A> W<A> {
+    fn lk<'a>(w: W<A>) -> &'a i64 where A: 'a { unsafe { return &*(&raw const G); } }
+}
+fn main() {
+    let p = 5i64;
+    let r: &'static i64 = W::lk(W { a: &p });
+    println!("{}", *r);
+}

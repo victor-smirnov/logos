@@ -1,0 +1,121 @@
+// ADR 0048 R22: a user type as the key of an ordered map. The tree orders the
+// key's `RowKey` bytes, so a struct, a tuple struct, a fieldless enum and a
+// tuple holding a struct key a map once they implement `RowKey`; the scan
+// follows the encoding, and `==`/`>=`/`<=`/both bounds take the key's ops.
+// `Desc` encodes its field inverted: its map scans in descending order, by
+// its own `RowKey`, not by field order, so its impls are written by hand; `P`
+// and `Color` take the derives (`memoria_derive_row_key` checks their order).
+// Expected output: /home/logos/sandbox/r22/struct_key_model.py (brute force).
+package test;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.mem.collections.vec;
+use logos.mem.collections.rowkey;
+use logos.std.wql.wql;
+use logos.lang.result;
+use logos.lang.cmp;
+use logos.lang.clone;
+use logos.std.compiler.metaprog;
+use logos.std.io;
+use logos.std.fmt;
+
+#[derive_row_key] #[derive_ord] #[derive_partial_ord] #[derive_eq] #[derive_partial_eq] #[derive_clone] #[derive_copy]
+pub struct P { pub a: i32, pub b: u32 }
+
+// Descending by its field: the bytes of `!a` (two's complement, sign flipped by i64's encoding).
+pub struct Desc(pub i64);
+impl RowKey for Desc {
+    fn rk_encode(self: &Desc, out: &mut Vec<u8>) { let x: i64 = -1i64 - self.0; x.rk_encode(out); }
+    fn rk_decode(b: &[u8], at: &mut i64) -> Desc { let x: i64 = RowKey::rk_decode(b, at); return Desc(-1i64 - x); }
+}
+impl Clone for Desc { fn clone(&self) -> Desc { return Desc(self.0); } }
+impl Copy for Desc {}
+impl PartialEq for Desc { fn eq(&self, o: &Desc) -> bool { return self.0 == o.0; } }
+impl Eq for Desc {}
+impl Ord for Desc { fn cmp(&self, o: &Desc) -> Ordering { return o.0.cmp(&self.0); } }
+impl PartialOrd for Desc { fn partial_cmp(&self, o: &Desc) -> Option<Ordering> { return Option::Some(self.cmp(o)); } }
+
+#[derive_row_key] #[derive_ord] #[derive_partial_ord] #[derive_eq] #[derive_partial_eq] #[derive_clone] #[derive_copy]
+pub enum Color { Red, Green, Blue }
+fn color_s(c: &Color) -> &str { return match c { Color::Red => { "red" } Color::Green => { "green" } Color::Blue => { "blue" } }; }
+
+container MP { kind ordered_map; entry { key: P, val: u64 } measure max(key); }
+container MD { kind ordered_map; entry { key: Desc, val: u64 } measure max(key); }
+container MC { kind ordered_map; entry { key: Color, val: str } measure max(key); }
+container MT { kind ordered_map; entry { key: (P, u64), val: u64 } measure max(key); }
+
+pub deem p_all(t: &<typeof(MP) as CtrFamily>::Handle) { from t e select (e.key, e.val) }
+pub deem p_eq(t: &<typeof(MP) as CtrFamily>::Handle, k: P) { from t e where e.key == k select e.val }
+pub deem p_ge(t: &<typeof(MP) as CtrFamily>::Handle, lo: P) { from t e where e.key >= lo select e.val }
+pub deem p_le(t: &<typeof(MP) as CtrFamily>::Handle, hi: P) { from t e where e.key <= hi select e.val }
+pub deem p_btw(t: &<typeof(MP) as CtrFamily>::Handle, lo: P, hi: P) { from t e where e.key >= lo && e.key <= hi select e.val }
+pub deem p_lt(t: &<typeof(MP) as CtrFamily>::Handle, hi: P) { from t e where e.key < hi select e.val }
+pub deem p_fa(t: &<typeof(MP) as CtrFamily>::Handle, a: i32) { from t e where e.key.a == a select e.val }
+pub deem d_all(t: &<typeof(MD) as CtrFamily>::Handle) { from t e select (e.key, e.val) }
+pub deem d_ge(t: &<typeof(MD) as CtrFamily>::Handle, lo: Desc) { from t e where e.key >= lo select e.val }
+pub deem c_all(t: &<typeof(MC) as CtrFamily>::Handle) { from t e select e.key }
+pub deem c_le(t: &<typeof(MC) as CtrFamily>::Handle, hi: Color) { from t e where e.key <= hi select e.key }
+pub deem t_all(t: &<typeof(MT) as CtrFamily>::Handle) { from t e select (e.key, e.val) }
+pub deem t_ge(t: &<typeof(MT) as CtrFamily>::Handle, lo: (P, u64)) { from t e where e.key >= lo select e.val }
+
+fn vals(tag: &str, v: &Vec<u64>) {
+    let mut s: String = String::new();
+    s.push_str(tag);
+    let mut i: usize = 0usize;
+    while i < v.len() { s.push_str(" "); s.push_str(format!("{}", v[i]).as_str()); i = i + 1usize; }
+    println_string(&s);
+}
+fn pk(a: i32, b: u32) -> P { return P { a: a, b: b }; }
+
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let mut mp = create_ctr::<typeof(MP)>(&s1, 2u64).unwrap();
+    let ins: [(i32, u32, u64); 7] = [(5i32, 0u32, 10u64), (-3i32, 7u32, 11u64), (-3i32, 0u32, 12u64), (0i32, 4294967295u32, 13u64),
+                                     (-2147483648i32, 1u32, 14u64), (2147483647i32, 0u32, 15u64), (0i32, 0u32, 16u64)];
+    let mut i: usize = 0usize;
+    while i < 7usize { mp.insert(pk(ins[i].0, ins[i].1), ins[i].2).unwrap(); i = i + 1usize; }
+    let all: Vec<(P, u64)> = p_all(&mp).unwrap();
+    i = 0usize;
+    while i < all.len() { println_string(&format!("p {} {} {}", all[i].0.a, all[i].0.b, all[i].1)); i = i + 1usize; }
+    vals("eq(-3,7)", &p_eq(&mp, pk(-3i32, 7u32)).unwrap());
+    vals("eq(-3,1)", &p_eq(&mp, pk(-3i32, 1u32)).unwrap());
+    vals("ge(-3,1)", &p_ge(&mp, pk(-3i32, 1u32)).unwrap());
+    vals("ge(0,0)", &p_ge(&mp, pk(0i32, 0u32)).unwrap());
+    vals("le(0,0)", &p_le(&mp, pk(0i32, 0u32)).unwrap());
+    vals("le(min,0)", &p_le(&mp, pk(-2147483648i32, 0u32)).unwrap());
+    vals("btw(-3,0..0,max)", &p_btw(&mp, pk(-3i32, 0u32), pk(0i32, 4294967295u32)).unwrap());
+    vals("btw(5,0..-3,0)", &p_btw(&mp, pk(5i32, 0u32), pk(-3i32, 0u32)).unwrap());
+    vals("btw(max,0..max,0)", &p_btw(&mp, pk(2147483647i32, 0u32), pk(2147483647i32, 0u32)).unwrap());
+    vals("lt(0,0)", &p_lt(&mp, pk(0i32, 0u32)).unwrap());
+    vals("fa(-3)", &p_fa(&mp, -3i32).unwrap());
+    vals("fa(1)", &p_fa(&mp, 1i32).unwrap());
+
+    let mut md = create_ctr::<typeof(MD)>(&s1, 3u64).unwrap();
+    md.insert(Desc(4i64), 1u64).unwrap(); md.insert(Desc(-9i64), 2u64).unwrap(); md.insert(Desc(0i64), 3u64).unwrap();
+    md.insert(Desc(9223372036854775807i64), 4u64).unwrap(); md.insert(Desc(-9223372036854775808i64), 5u64).unwrap();
+    let dall: Vec<(Desc, u64)> = d_all(&md).unwrap();
+    i = 0usize;
+    while i < dall.len() { println_string(&format!("d {} {}", dall[i].0.0, dall[i].1)); i = i + 1usize; }
+    vals("d ge(0)", &d_ge(&md, Desc(0i64)).unwrap());
+
+    let mut mc = create_ctr::<typeof(MC)>(&s1, 4u64).unwrap();
+    mc.insert(Color::Blue, "b").unwrap(); mc.insert(Color::Red, "r").unwrap();
+    let call: Vec<Color> = c_all(&mc).unwrap();
+    i = 0usize;
+    while i < call.len() { println_string(&format!("c {}", color_s(&call[i]))); i = i + 1usize; }
+    let cle: Vec<Color> = c_le(&mc, Color::Green).unwrap();
+    println_string(&format!("c le(green) {}", cle.len()));
+
+    let mut mt = create_ctr::<typeof(MT)>(&s1, 5u64).unwrap();
+    mt.insert((pk(1i32, 1u32), 9u64), 1u64).unwrap(); mt.insert((pk(-1i32, 5u32), 0u64), 2u64).unwrap();
+    mt.insert((pk(1i32, 1u32), 2u64), 3u64).unwrap(); mt.insert((pk(1i32, 0u32), 18446744073709551615u64), 4u64).unwrap();
+    let tall: Vec<((P, u64), u64)> = t_all(&mt).unwrap();
+    i = 0usize;
+    while i < tall.len() { println_string(&format!("t {} {} {} {}", (tall[i].0).0.a, (tall[i].0).0.b, (tall[i].0).1, tall[i].1)); i = i + 1usize; }
+    vals("t ge((1,1),2)", &t_ge(&mt, (pk(1i32, 1u32), 2u64)).unwrap());
+    return 0i32;
+}

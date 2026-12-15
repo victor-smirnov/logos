@@ -32,13 +32,14 @@
 package generic_chain_write_through_ptr;
 
 use logos.lang.mem;
+use logos.lang.alloc;
 use logos.lang.ptr;
 
 pub struct RcInner<T> { pub strong: i32, pub val: T, }
 pub struct Rc<T> { pub inner: *mut RcInner<T>, }
 
 pub fn test_rc_new<T>(v: T) -> Rc<T> {
-    let p: *mut RcInner<T> = alloc(sizeof::<RcInner<T>>()) as *mut RcInner<T>;
+    let p: *mut RcInner<T> = unsafe { alloc(Layout::new::<RcInner<T>>()) } as *mut RcInner<T>;
     unsafe { (*p).strong = 1; logos.lang.ptr::write(&mut (*p).val as *mut T, v); }
     return Rc::<T> { inner: p };
 }

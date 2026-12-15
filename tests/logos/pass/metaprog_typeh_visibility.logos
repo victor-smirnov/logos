@@ -1,0 +1,63 @@
+// ADR 0059 R1a D1: a field's visibility is reported raw (pub, pub(crate),
+// pub(in path), private), never pre-filtered; field_visible_from answers by the
+// ADR 0054 rule from the scope node's package. A stdlib struct's private field
+// is not visible here, its pub field is; every field of a struct this package
+// declares is.
+package mtv_vis.inner;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.anyval;
+use logos.mem.string;
+use logos.lang.str;
+use logos.lang.num.nonzero;
+extern fn printf(fmt: *const u8, ...) -> i32;
+
+pub struct Vz { pub a: i64, pub(crate) b: i64, c: i64, pub(in mtv_vis) d: i64 }
+
+fn show(em: &mut Emitter, tag: &str, v: &str) {
+    em.buf.push_str("    printf(\"");
+    em.buf.push_str(tag);
+    em.buf.push_str("=[");
+    em.buf.push_str(v);
+    em.buf.push_str("]\\n\".as_ptr());\n");
+}
+
+fn vis_word(k: u32) -> &'static str {
+    if k == VIS_PUB { return "pub"; }
+    if k == VIS_CRATE { return "crate"; }
+    if k == VIS_IN { return "in"; }
+    if k == VIS_PRIVATE { return "private"; }
+    return "?";
+}
+
+#[metaprog_handler("vis")]
+fn vis_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder == (0 as *mut u8) { return; }
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    em.buf.push_str("pub fn report() { unsafe {\n");
+    let h: TypeH = target_type();
+    let v: TypeH = h.field_type(0u64);
+    show(&mut em, "a", vis_word(v.field_vis(0u64)));
+    show(&mut em, "b", vis_word(v.field_vis(1u64)));
+    show(&mut em, "c", vis_word(v.field_vis(2u64)));
+    show(&mut em, "d", vis_word(v.field_vis(3u64)));
+    show(&mut em, "d_scope", v.field_vis_scope(3u64));
+    show(&mut em, "c_scope", v.field_vis_scope(2u64));
+    show(&mut em, "c_here", if v.field_visible_from(2u64, target_offset) { "1" } else { "0" });
+    let s: TypeH = h.field_type(1u64);
+    show(&mut em, "string_f0", s.field_name(0u64));
+    show(&mut em, "string_f0_vis", vis_word(s.field_vis(0u64)));
+    show(&mut em, "string_f0_here", if s.field_visible_from(0u64, target_offset) { "1" } else { "0" });
+    let nz: TypeH = h.field_type(2u64);
+    show(&mut em, "nz_f0_vis", vis_word(nz.field_vis(0u64)));
+    show(&mut em, "nz_f0_here", if nz.field_visible_from(0u64, target_offset) { "1" } else { "0" });
+    em.buf.push_str("} }\n");
+    em.commit();
+    return;
+}
+
+#[vis]
+pub struct Anchor { pub v: Vz, pub s: String, pub nz: NonZero<u32> }
+
+fn main() -> i32 { report(); return 0; }

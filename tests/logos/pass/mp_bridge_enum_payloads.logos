@@ -1,0 +1,59 @@
+// ADR 0059 R0 battery (D1, R1a): enum variants of a generic instance — names,
+// discriminants, payload counts, payload types substituted with the ENUM's own arguments
+// (defect c1: `__variant_payload_types_flat_of__` substituted with the caller's map), and
+// struct-variant field names.
+package mp_bridge_enum_payloads;
+
+use logos.std.compiler.metaprog;
+use logos.mem.string;
+use logos.std.io;
+use logos.lang.cmp;
+
+pub enum E<T> { A(T, u8), B { x: T, y: bool }, C }
+pub struct U { pub e: E<i32>, pub f: E<u16> }
+
+fn check(at: u32) -> i64 {
+    let u: TypeH = type_named("U", at);
+    let e: TypeH = u.field_type(0u64);
+    if e.kind() != TYPE_KIND_ENUM { return 1i64; }
+    if e.variant_count() != 3u64 { return 2i64; }
+    if !str_eq(e.variant_name(0u64), "A") || !str_eq(e.variant_name(2u64), "C") { return 3i64; }
+    if e.variant_disc(0u64) != 0i64 || e.variant_disc(1u64) != 1i64 || e.variant_disc(2u64) != 2i64 { return 4i64; }
+    if e.variant_payload_count(0u64) != 2u64 || e.variant_payload_count(2u64) != 0u64 { return 5i64; }
+    if e.variant_payload(0u64, 0u64).ix != type_named("i32", 0u32).ix { return 6i64; }
+    if e.variant_payload(0u64, 1u64).ix != type_named("u8", 0u32).ix { return 7i64; }
+    if !str_eq(e.variant_field_name(1u64, 0u64), "x") || !str_eq(e.variant_field_name(1u64, 1u64), "y") { return 8i64; }
+    if e.variant_payload(1u64, 0u64).ix != type_named("i32", 0u32).ix { return 9i64; }
+    if !str_eq(e.variant_field_name(0u64, 1u64), "1") { return 10i64; }
+    let f: TypeH = u.field_type(1u64);
+    if f.variant_payload(1u64, 0u64).ix != type_named("u16", 0u32).ix { return 11i64; }
+    if f.generic_head().ix != e.generic_head().ix { return 12i64; }
+    if type_named("E", at).variant_payload(0u64, 0u64).kind() != TYPE_KIND_PARAM { return 13i64; }
+    return 0i64;
+}
+
+#[metaprog_handler("mpb")]
+fn mpb_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder == (0 as *mut u8) { return; }
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    em.buf.push_str("pub fn probe() -> i64 { return ");
+    em.buf.push_i64(check(target_offset));
+    em.buf.push_str("i64; }");
+    em.commit();
+    return;
+}
+
+#[mpb]
+pub struct Anchor { pub a: i64 }
+
+fn main() -> i32 {
+    let code: i64 = probe();
+    if code == 0i64 { return 0i32; }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL mp_bridge_enum_payloads: check ");
+    msg.push_i64(code);
+    eprintln_string(&msg);
+    return 1i32;
+}

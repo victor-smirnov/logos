@@ -1,0 +1,1 @@
+compound assignment to 'c': binary assignment operation `+=` cannot be applied to type `char` (E0368)

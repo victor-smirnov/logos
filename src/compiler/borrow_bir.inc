@@ -18,6 +18,14 @@
 // the reason in `unsupported` and the shadow comparison skips the function.
 // The census of those reasons is the coverage measure (LOGOS_DL_SHADOW=bc).
 
+// A lifetime as the checker labels it: `'a`, whatever the spelling.
+static inline std::string quoted_lt_(std::string_view n) {
+    std::string r(n);
+    if (r == "static") r = "'static";
+    if (!r.empty() && r[0] != '\'') r = "'" + r;
+    return r;
+}
+
 namespace bir {
 
 using LocalId = uint32_t;
@@ -134,6 +142,9 @@ struct Stmt {
     // match arm binds at its own line, but the place is the scrutinee (E0509's
     // span, where rustc puts it).
     uint32_t place_line = 0;
+    // Drop: the old value of an ASSIGNMENT's destination (MIR's drop before
+    // the write). A loan it kills is rustc's E0506, not a scope death.
+    bool     replace = false;
 };
 
 struct Term {
@@ -159,10 +170,12 @@ struct Term {
     // The resolved callee, whose DECLARED signature (decl_ret_type /
     // decl_type) says which argument positions the result borrows from.
     lir_view::FunctionView callee_fn;
+    std::vector<TypeRef> type_args;   // Call in a template: the callee's type arguments as written
     bool trait_decl = false;   // callee_fn is a trait method's `$traitdecl$` signature
     int  recv_bound = -1;      // …reached through the receiver type parameter's bound #recv_bound
     TypeRef              callee_fty;   // indirect call: the fn-pointer's TYPE is its contract
     int8_t               closure_recv = -1;  // ClosureCall: leading origins of args[0]
+    bool                 closure_call = false;   // ClosureCall: args[0] is the callee
                                              // that are the AUTOREF, not the captures
     uint32_t             line = 0;
 };
@@ -191,6 +204,9 @@ struct Body {
     // arguments): the regions a value of that type is known to carry
     // (`F: Foo<&'x i64>`). A closure body inherits its parent's.
     std::map<std::string, std::vector<std::pair<std::string, std::vector<TypeRef>>>> tv_bounds;
+    // Each type parameter of the template and the regions it outlives: `T: 'x` declared, or
+    // implied by a `&'x …T…` in the signature. One universal region per entry (type_test_call_).
+    std::map<std::string, std::set<std::string>> tv_lt;
     std::vector<std::string> unsupported;
     // Two-phase loans: (block, stmt) of the Ref and (block) of the Call that
     // activates it, recorded while lowering the receiver.
@@ -403,10 +419,10 @@ static bool bir_type_carries_loans(TypeRef t, const lir::LProgram& prog, const T
         }
         case LogosType::Kind::Slice:
             if (t.raw_fat()) return false;
-            if (!t.owning_slice()) return statics || t.lifetime() != "'static";
-            return bir_type_carries_loans(t.elem(), prog, ts, depth + 1, seen, statics, static_erased);
-        case LogosType::Kind::TraitObject: return !t.raw_fat() && !(static_erased && t.handle_kind().owning_object());
-        case LogosType::Kind::DstRef: return !t.owning_dst() && !t.raw_fat();
+            return statics || t.lifetime() != "'static";
+        case LogosType::Kind::TraitObject: return !t.raw_fat();
+        case LogosType::Kind::UnsizedDyn: return !static_erased;   // `Box<dyn Tr>`'s object: what it erased
+        case LogosType::Kind::DstRef: return !t.raw_fat();
         case LogosType::Kind::Array: return bir_type_carries_loans(t.elem(), prog, ts, depth + 1, seen, statics, static_erased);
         case LogosType::Kind::Tuple:
             for (auto& e : t.tuple_elems()) if (bir_type_carries_loans(e, prog, ts, depth + 1, seen, statics, static_erased)) return true;
@@ -452,7 +468,7 @@ static bool bir_type_carries_loans(TypeRef t, const lir::LProgram& prog, const T
             eit->second.each_variant([&](lir_view::EnumVariantView v) {
                 v.each_payload_type(prog.type_pool.impl(), [&](TypeRef pt) {
                     if (instance && (pt.kind() == LogosType::Kind::Ref || pt.kind() == LogosType::Kind::MutRef ||
-                                     (pt.kind() == LogosType::Kind::Slice && !pt.owning_slice())))
+                                     pt.kind() == LogosType::Kind::Slice))
                         return;
                     if (!carries && bir_type_carries_loans(pt, prog, ts, depth + 1, seen, statics, no_lts)) carries = true;
                 });
@@ -546,6 +562,36 @@ public:
         fn.each_type_param(note_bounds);
         fn.each_type_param([&](auto tp) { if (tp.is_const() && tp.is_variadic()) const_packs_.emplace(tp.name()); });
         for (auto tp : fn.impl_type_params()) note_bounds(tp);
+        {
+            auto note_lt = [&](lir_view::FnTParamView tp) {
+                if (tp.is_const()) return;
+                auto& out = body_.tv_lt[std::string(tp.name())];
+                for (auto l : tp.lifetime_outlives()) out.insert(quoted_lt_(l));
+            };
+            fn.each_type_param(note_lt);
+            for (auto tp : fn.impl_type_params()) note_lt(tp);
+            for (auto tp : fn.where_param_bounds()) note_lt(tp);
+            // IMPLIED: `&'x U` in a parameter or the result, U mentioning T, gives `T: 'x`.
+            std::function<void(TypeRef, const std::string&, int)> implied = [&](TypeRef t, const std::string& under, int d) {
+                if (!t || d > 16) return;
+                auto k = t.kind();
+                if (k == LogosType::Kind::TypeVar) {
+                    auto it = body_.tv_lt.find(std::string(t.type_var_name()));
+                    if (it != body_.tv_lt.end() && !under.empty()) it->second.insert(under);
+                    return;
+                }
+                std::string u = under;
+                if ((k == LogosType::Kind::Ref || k == LogosType::Kind::MutRef) && !t.lifetime().empty() &&
+                    t.lifetime() != "'_")
+                    u = quoted_lt_(t.lifetime());
+                if (t.pointee()) implied(t.pointee(), u, d + 1);
+                if (t.elem()) implied(t.elem(), u, d + 1);
+                for (auto a : t.type_args()) implied(a, u, d + 1);
+                for (auto e : t.tuple_elems()) implied(e, u, d + 1);
+            };
+            for (auto& pv : fn.params()) implied(pv.decl_type(pool_), "", 0);
+            implied(fn.decl_ret_type(pool_), "", 0);
+        }
         for (auto tp : fn.where_param_bounds()) note_bounds(tp);
         for (auto& [lo, sh] : fn.lifetime_outlives()) {
             if (lo.starts_with("T:")) continue;   // a type parameter's bound (mono, #462): read at the call
@@ -590,6 +636,8 @@ public:
     // with what it was given.
     decltype(bir::Body::tv_bounds) parent_tv_bounds_;
     void set_parent_tv_bounds(const decltype(bir::Body::tv_bounds)& tb) { parent_tv_bounds_ = tb; }
+    decltype(bir::Body::tv_lt) parent_tv_lt_;
+    void set_parent_tv_lt(const decltype(bir::Body::tv_lt)& tl) { parent_tv_lt_ = tl; }
     // ... and its `T: Copy` parameters: `|x: &T| *x` inside `fn f<T: Copy>`
     // copies (#434 is the enclosing fn's bound; the closure has none of its own).
     std::unordered_set<std::string> parent_copy_tvs_;
@@ -600,6 +648,7 @@ public:
     bir::Body build_closure(lir_view::FunctionView cf) {
         body_ = {};
         body_.tv_bounds = parent_tv_bounds_;
+        body_.tv_lt = parent_tv_lt_;
         body_.name = "closure " + std::string(cf.name());
         body_.is_closure = true;
         body_.ret_tied = cf.closure_ret_tied();
@@ -981,7 +1030,8 @@ private:
         switch (e.kind()) {
             case ECode::EnvField: {
                 const uint32_t i = lir_view::EEnvFieldView{e}.index();
-                if (i < cap_locals_.size() && cap_reprs_[i] == 0) return bir::Place{cap_locals_[i], {}};
+                // By reference, bare: an unsized tail's fat reference, read as the value it holds.
+                if (i < cap_locals_.size()) return bir::Place{cap_locals_[i], {}};
                 return std::nullopt;
             }
             case ECode::VarRef: {
@@ -994,6 +1044,7 @@ private:
                 return bir::Place{l, {}};
             }
             case ECode::Deref: {
+                if (auto p = dst_place_(e)) return p;
                 auto inner = lir_view::EDerefView{e}.operand();
                 // `*EnvField{i}` of a field holding a reference: the capture itself.
                 if (inner && inner.kind() == ECode::EnvField) {
@@ -1011,11 +1062,8 @@ private:
             }
             case ECode::FieldRead: {
                 lir_view::EFieldReadView v{e};
-                bir::Place p = place_or_temp(v.receiver());
-                if (TypeRef rt = v.receiver().type(pool_); is_pointer_kind(rt)) {
-                    bir::Proj d(bir::Proj::K::Deref); d.ty = rt.pointee();
-                    p = p.with(std::move(d));
-                }
+                TypeRef rt0 = v.receiver().type(pool_);
+                bir::Place p = is_pointer_kind(rt0) ? deref_of(v.receiver(), rt0.pointee()) : place_or_temp(v.receiver());
                 {   // ⚠ THE FIELD'S TYPE IS RECORDED. The reborrow walk gives up
                     // the moment a step has no type ("unknown: no further
                     // reborrow edges"), so a place like `(*t.0).a` lost its
@@ -1049,12 +1097,9 @@ private:
             case ECode::IndexRead: {
                 lir_view::EIndexReadView v{e};
                 TypeRef rt = v.receiver().type(pool_);
-                bir::Place p = place_or_temp(v.receiver());
-                if (is_pointer_kind(rt) || (rt && rt.kind() == LogosType::Kind::Slice)) {
-                    bir::Proj d(bir::Proj::K::Deref);
-                    d.ty = is_pointer_kind(rt) ? rt.pointee() : TypeRef{};
-                    p = p.with(std::move(d));
-                }
+                bir::Place p = is_pointer_kind(rt) || (rt && rt.kind() == LogosType::Kind::Slice)
+                    ? deref_of(v.receiver(), is_pointer_kind(rt) ? rt.pointee() : TypeRef{})
+                    : place_or_temp(v.receiver());
                 // THE BOUNDS CHECK IS A BORROW OF THE BASE, AND IT SPANS THE
                 // INDEX EXPRESSION. MIR takes a shallow FAKE borrow of the
                 // indexed place for the length read, so
@@ -1091,7 +1136,7 @@ private:
             }
             case ECode::SliceIndex: {
                 lir_view::ESliceIndexView v{e};
-                bir::Place p = place_or_temp(v.slice()).with(bir::Proj(bir::Proj::K::Deref));
+                bir::Place p = deref_of(v.slice());
                 // The same FAKE borrow the IndexRead arm takes, and for the same
                 // reason: `x[1][{ x = yr; 2 }]` reassigns the slice the outer
                 // index reads (rustc E0510). MIR fake-borrows the indexed place
@@ -1116,6 +1161,38 @@ private:
             default:
                 return std::nullopt;
         }
+    }
+    // ── custom-DST field places ──
+    // Sema and mono spell a field of a custom DST reached through its fat
+    // pointer R as arithmetic off R's data half: a sized prefix field is
+    // `*cast(ptr(R) + off)` (a Deref), the unsized tail the fat value
+    // `{ptr(R) + off | dyn_tail_addr(R, off), len(R)}` (a SliceLit). Both carry
+    // the field (DST_FIELD), and the place is `(*R).field`, as in MIR. None
+    // for any other expression; `tail_only`: the tail's fat value alone.
+    std::optional<bir::Place> dst_place_(lir_view::ExprRef e, bool tail_only = false) {
+        const bool tail = e && e.kind() == ECode::SliceLit;
+        auto [field, r] = lir_view::dst_field_of(e);
+        if (field.empty() || (tail_only && !tail)) return std::nullopt;
+        if (!r) {
+            std::fprintf(stderr, "internal compiler error: borrow check: `%s`: a custom-DST field projection "
+                         "of an unknown shape\n", body_.name.c_str());
+            std::abort();
+        }
+        TypeRef rt = r.type(pool_);
+        bir::Proj f(bir::Proj::K::Field, std::string(field));
+        if (!tail) f.ty = e.type(pool_);
+        return deref_of(r, rt ? rt.pointee() : TypeRef{}).with(std::move(f));
+    }
+    // `*E` for a reference-valued E: the tail place itself when E is a
+    // custom-DST tail projection, else E's place (or temporary) dereferenced.
+    // `*E`; `*&*b` of a Box is the place `*b` itself (an unsized Box place is spelled by its reborrow).
+    bir::Place deref_of(lir_view::ExprRef e, TypeRef pointee = {}) {
+        if (auto p = dst_place_(e, /*tail_only=*/true)) return *p;
+        if (lir_view::ExprRef in = lir_view::dst_place_of_fat_ref_(e, pool_))
+            if (auto p = place_of(in)) return *p;
+        bir::Proj d(bir::Proj::K::Deref);
+        d.ty = pointee;
+        return place_or_temp(e).with(std::move(d));
     }
     // Does indexing `base` need MIR's fake borrow of it while the index runs?
     // MEASURED against rustc 1.98.1: `arr[{ arr = [4,5,6]; 1 }]`,
@@ -1279,10 +1356,11 @@ private:
                 if (TypeRef it = v.inner() ? v.inner().type(pool_) : TypeRef{};
                     it && t && it.kind() == t.kind() &&
                     !(v.inner().kind() == ECode::Deref && (v.is_mut() || it.exclusive_borrow())) &&   // ADR 0047 D4: `&*m` too
-                    ((it.kind() == LogosType::Kind::Slice && !it.owning_slice()) ||
-                     (it.kind() == LogosType::Kind::TraitObject && !it.handle_kind().owning_object()) ||
-                     (it.kind() == LogosType::Kind::DstRef && !it.owning_dst()))) {
-                    lower_into(std::move(dest), v.inner());
+                    (it.kind() == LogosType::Kind::Slice || it.kind() == LogosType::Kind::TraitObject ||
+                     it.kind() == LogosType::Kind::DstRef)) {
+                    // `&p.tail` of a custom DST: a borrow of the tail as mutable as the `&` is.
+                    if (auto tp = dst_place_(v.inner(), /*tail_only=*/true)) assign(dest, ref_of(*tp, t.exclusive_borrow(), false));
+                    else lower_into(std::move(dest), v.inner());
                     return;
                 }
                 // Rvalue static promotion (Rust reference, "constant
@@ -1294,7 +1372,10 @@ private:
                 // private copy that took nested arrays and `&"s"`.
                 if (!v.is_mut() && v.inner() && t && t.kind() != LogosType::Kind::Ptr &&
                     const_promote::is_const_value(v.inner(), pool_,
-                        [this](TypeRef st) { return needs_drop(st, prog_, ts_); })) {
+                        [this](TypeRef st) {   // its OWN destructor (value-based, const_promote.hpp)
+                            return st.kind() == LogosType::Kind::Enum ? has_drop_impl(ts_, st, st.enum_name())
+                                                                      : has_drop_impl(ts_, st, st.struct_name());
+                        })) {
                     assign(std::move(dest), bir::Rvalue(bir::Rvalue::K::Use));
                     return;
                 }
@@ -1438,18 +1519,13 @@ private:
                             bir::Rvalue mv(bir::Rvalue::K::Use);
                             mv.ops.push_back(read_place(place_or_temp(src), sty));
                             assign({whole, {}}, std::move(mv));
-                            bir::Proj pf(bir::Proj::K::Field, std::string(only_name));
-                            pf.ty = fr.type(pool_);
-                            bir::LocalId fld = temp(only.type(pool_));
+                            // The struct is cast as a value: what the source held (`Box<S<'a>>`)
+                            // is what the target's object holds (`Box<dyn Tr>`); its raw field
+                            // alone would drop every region.
                             bir::Rvalue cast(bir::Rvalue::K::Op);
                             cast.what = "cast";
-                            cast.ops.push_back(read_place(bir::Place{whole, {}}.with(std::move(pf)), fr.type(pool_)));
-                            assign({fld, {}}, std::move(cast));
-                            bir::Rvalue rv(bir::Rvalue::K::Aggregate);
-                            rv.what = std::string(lir_view::EStructLitView{e}.name());
-                            rv.ops.push_back(read_place({fld, {}}, only.type(pool_)));
-                            rv.field_names.emplace_back(only_name);
-                            assign(dest, std::move(rv));
+                            cast.ops.push_back(read_place({whole, {}}, sty));
+                            assign(dest, std::move(cast));
                             return;
                         }
                     }
@@ -1495,6 +1571,11 @@ private:
             }
             case ECode::SliceLit: {
                 lir_view::ESliceLitView v{e};
+                if (auto tp = dst_place_(e)) {   // the tail's fat reference: a borrow of `(*R).tail`
+                    TypeRef tt = e.type(pool_);
+                    assign(dest, ref_of(*tp, tt && tt.exclusive_borrow(), false));
+                    return;
+                }
                 bir::Rvalue rv(bir::Rvalue::K::Aggregate);
                 rv.what = "slice";
                 rv.ops.push_back(operand(v.base()));
@@ -1571,7 +1652,8 @@ private:
                     // ADR 0053 R8b: a narrow capture's source is its place, through derefs too.
                     auto src = v.capture_source(i);
                     TypeRef leaf = v.capture_field_type(pool_, i);
-                    auto sp = src ? place_of(src) : std::nullopt;
+                    auto sp = !src ? std::nullopt : dst_place_(src, /*tail_only=*/true);
+                    if (src && !sp) sp = place_of(src);
                     if (!sp || (!leaf && !sp->proj.empty())) {
                         unsupported("closure: a capture's source is no binding in scope");
                         assign(dest, bir::Rvalue(bir::Rvalue::K::Use));
@@ -1830,6 +1912,7 @@ private:
                                                          std::string(v.trait_item_method()));
                         it != idx_.by_traitdecl.end())
                         cf = it->second;
+                if (cf && !body_.tv_lt.empty()) t.type_args = v.type_args(pool_);
                 if (cf) {
                     for (auto& pv : cf.params()) ptypes.push_back(pv.type(pool_));
                     t.has_sig = true;
@@ -1893,9 +1976,8 @@ private:
                     if (p0 ? !raw_addr_arg(rcv, p0, t) : !raw_addr_place(rcv, t)) arg_value(rcv);
                 } else if (rcv && sk >= 1 && !is_pointer_kind(rcv.type(pool_))) {
                     TypeRef rty = rcv.type(pool_);
-                    bool fat_ref = rty && ((rty.kind() == LogosType::Kind::TraitObject && !rty.handle_kind().owning_object()) ||
-                                           (rty.kind() == LogosType::Kind::Slice && !rty.owning_slice()) ||
-                                           (rty.kind() == LogosType::Kind::DstRef && !rty.owning_dst()));
+                    bool fat_ref = rty && (rty.kind() == LogosType::Kind::TraitObject || rty.kind() == LogosType::Kind::Slice ||
+                                           rty.kind() == LogosType::Kind::DstRef);
                     if (fat_ref) {
                         // `&dyn Tr`, `&mut [T]`, `&Dst`: the receiver IS a
                         // reference, and a method call REBORROWS it (`&*x`, a
@@ -1904,7 +1986,7 @@ private:
                         // the loan, `let y = x.f1(); x.f2(); use(y);` over `x:
                         // &mut dyn Foo` went unrefused.
                         bool m = sk == 2;
-                        bir::Place p = place_or_temp(rcv).with(bir::Proj(bir::Proj::K::Deref));
+                        bir::Place p = deref_of(rcv);
                         bir::LocalId tmp = synth_ref_temp({}, m);
                         assign({tmp, {}}, ref_of(std::move(p), m, m));
                         if (m)
@@ -1954,6 +2036,7 @@ private:
             case ECode::ClosureCall: {
                 lir_view::EClosureCallView v{e};
                 t.callee = "<closure>";
+                t.closure_call = true;
                 // #434: `f(args)` is `Fn::call(&f, ..)`, `FnMut::call_mut(&mut
                 // f, ..)` or `FnOnce::call_once(f, ..)` — as MIR has it, with
                 // the autoref explicit and, for `&mut`, two-phase. Sema says
@@ -2119,18 +2202,13 @@ private:
             }
             case LogosType::Kind::Slice:
                 if (t.raw_fat()) return;
-                if (!t.owning_slice()) {
-                    std::string lt(t.lifetime());
-                    if (lt.empty() || lt == "'_") elided = true;
-                    else if (lt != "'static") names.insert(lt);
-                }
+                if (std::string lt(t.lifetime()); lt.empty() || lt == "'_") elided = true;
+                else if (lt != "'static") names.insert(lt);
                 lifetimes_in(t.elem(), names, elided, depth + 1);
                 return;
             case LogosType::Kind::TraitObject:
-                if (!t.handle_kind().owning_object() && !t.raw_fat()) elided = true;
-                return;
             case LogosType::Kind::DstRef:
-                if (!t.owning_dst() && !t.raw_fat()) elided = true;
+                if (!t.raw_fat()) elided = true;
                 return;
             case LogosType::Kind::Array:
                 lifetimes_in(t.elem(), names, elided, depth + 1);
@@ -2253,7 +2331,7 @@ private:
             TypeRef p0 = ps.empty() ? TypeRef{} : ps[0].type(pool_);
             bool self_ref = !ps.empty() && ps[0].name() == "self" && p0 &&
                             (p0.kind() == LogosType::Kind::Ref || p0.kind() == LogosType::Kind::MutRef ||
-                             (p0.kind() == LogosType::Kind::DstRef && !p0.owning_dst()));
+                             p0.kind() == LogosType::Kind::DstRef);
             if (self_ref) mask |= 1;
             else for (size_t i : ref_params) mask |= uint64_t(1) << i;
         }
@@ -2332,6 +2410,7 @@ private:
         while (rt && (rt.kind() == LogosType::Kind::Ref || rt.kind() == LogosType::Kind::MutRef ||
                       rt.kind() == LogosType::Kind::Ptr))
             rt = rt.pointee();
+        if (rt && rt.kind() == LogosType::Kind::Struct && v.vtable_index() >= 0) rt = dyn_object_in(rt);   // ADR 0057 D4
         if (!rt || (rt.kind() != LogosType::Kind::TraitObject && rt.kind() != LogosType::Kind::UnsizedDyn &&
                     rt.kind() != LogosType::Kind::TaggedPtr))
             return {};
@@ -2410,7 +2489,7 @@ private:
         if (!p0) return 0;
         if (p0.kind() == LogosType::Kind::MutRef) return 2;
         if (p0.kind() == LogosType::Kind::Ref) return 1;
-        if (p0.kind() == LogosType::Kind::DstRef && !p0.owning_dst()) return p0.mut_ptr() ? 2 : 1;
+        if (p0.kind() == LogosType::Kind::DstRef) return p0.mut_ptr() ? 2 : 1;
         if (p0.kind() == LogosType::Kind::Ptr) return 3;   // `self: *mut Self`
         return 0;
     }
@@ -2476,6 +2555,7 @@ private:
         if (drop_old) {
             bir::Stmt d(bir::Stmt::K::Drop);
             d.dest = dest;
+            d.replace = true;
             emit(std::move(d));
         }
         bir::Rvalue rv(bir::Rvalue::K::Use);
@@ -2498,6 +2578,7 @@ private:
             lower_into(bir::Place{t, {}}, value);
             bir::Stmt d(bir::Stmt::K::Drop);
             d.dest = dest;
+            d.replace = true;
             emit(std::move(d));
             bir::Rvalue rv(bir::Rvalue::K::Use);
             bir::Operand o;
@@ -2997,7 +3078,7 @@ private:
                 // elements are behind it, `(*v)[i]`, borrowed with its strength
                 // (a `&mut [T]` needs no `mut v`).
                 // (Not when the scrutinee already IS the contents: `match *s`.)
-                if (t && t.kind() == LogosType::Kind::Slice && !t.owning_slice() && !t.raw_fat() &&
+                if (t && t.kind() == LogosType::Kind::Slice && !t.raw_fat() &&
                     !(!p.proj.empty() && p.proj.back().k == bir::Proj::K::Deref)) {
                     bir::Proj d(bir::Proj::K::Deref);
                     d.ty = t;
@@ -3386,6 +3467,33 @@ using ClosureReqs = std::map<std::string, std::set<std::pair<uint32_t, uint32_t>
 // The target of a requirement that a capture's loan be 'static (see
 // closure_requirements: a capture returned under a higher-ranked bound).
 constexpr uint32_t kReqStatic = 0xFFFFFFFFu;
+// A TYPE TEST A CLOSURE BODY CANNOT DECIDE: `T: 'r` with 'r the closure's
+// return (kRet), a capture's (kCap) or a parameter's (kParam) region — #i,
+// origin position k. Those regions are the parent's to choose, so rustc
+// propagates the test as a closure region requirement. The parent relates T's
+// region where it builds the closure (return: into the closure value, whose
+// origins reach every literal call's result; a capture: into its operand) and
+// where it calls the literal (return: into the result; a parameter: into the
+// argument). `lit` names the closure of a literal TYPE (closure_literal_id).
+struct TyReq {
+    enum Kind : uint8_t { kRet, kCap, kParam };
+    std::string tv; Kind kind; uint32_t i, k;
+    auto operator<=>(const TyReq&) const = default;
+};
+struct ClosureTyReqs {
+    std::map<std::string, std::set<TyReq>> reqs;
+    std::map<uint32_t, std::string> lit;
+    // The closure a call of `b` calls by its literal type, or "".
+    std::string called(const bir::Body& b, const bir::Term& t) const {
+        if (t.k != bir::Term::K::Call || !t.closure_call || t.args.empty() || !t.args[0].place.valid())
+            return {};
+        const auto& L = b.locals[t.args[0].place.local];
+        TypeRef ct = L.synth_ref ? L.synth_pointee : L.type;
+        while (ct && (ct.kind() == LogosType::Kind::Ref || ct.kind() == LogosType::Kind::MutRef)) ct = ct.pointee();
+        auto it = ct ? lit.find(ct.closure_literal_id()) : lit.end();
+        return it == lit.end() ? std::string() : it->second;
+    }
+};
 
 // ── Facts ────────────────────────────────────────────────────────────────────
 //
@@ -3416,8 +3524,8 @@ public:
     struct Universal { bir::LocalId local; std::string label; };
 
     BirFacts(const bir::Body& b, const lir::LProgram& prog, const TypeSets& ts,
-             const ClosureReqs* creqs = nullptr)
-        : b_(b), prog_(prog), ts_(ts), pool_(prog.type_pool.impl()), creqs_(creqs) {}
+             const ClosureReqs* creqs = nullptr, const ClosureTyReqs* tyreqs = nullptr)
+        : b_(b), prog_(prog), ts_(ts), pool_(prog.type_pool.impl()), creqs_(creqs), tyreqs_(tyreqs) {}
 
     // Fills `db` (whose program is logos_bc.dl) and keeps the loan table for
     // explanations.
@@ -3433,6 +3541,7 @@ public:
     // assignment, 5 a move, 6 a plain read. See why_ and invalidations().
     bool at_return(uint32_t point) const { return return_points_.count(point) != 0; }
     bool at_drop(uint32_t point) const { return drop_points_.count(point) != 0; }
+    bool at_replace(uint32_t point) const { return replace_points_.count(point) != 0; }
     int invalidation_kind(uint32_t loan, uint32_t point) const {
         auto it = why_.find({loan, point});
         if (it == why_.end()) return 0;
@@ -3448,6 +3557,33 @@ public:
             case Access::ReadShallow:   return 6;
         }
         return 0;
+    }
+    // The place the INVALIDATING access touched (null when unknown). rustc's
+    // headline for a conflict names that place, not the loan's: `&*x` then
+    // `free(x)` is "cannot move out of `x`", the loan being of `*x`.
+    const bir::Place* invalidating_place(uint32_t loan, uint32_t point) const {
+        auto it = why_.find({loan, point});
+        return it == why_.end() ? nullptr : &it->second.place;
+    }
+    // `longer` is `shorter` followed by a Deref of a Box (and anything after
+    // it): a loan of the Box's content, met by an access to the Box itself.
+    bool box_content_of(const bir::Place& longer, const bir::Place& shorter) const {
+        if (longer.local != shorter.local || longer.proj.size() <= shorter.proj.size()) return false;
+        for (size_t k = 0; k < shorter.proj.size(); ++k)
+            if (!same_proj(longer.proj[k], shorter.proj[k])) return false;
+        const size_t k = shorter.proj.size();
+        return longer.proj[k].k == bir::Proj::K::Deref &&
+               is_box(k ? longer.proj[k - 1].ty : b_.locals[longer.local].type);
+    }
+    // A loan reaching its datum through a REFERENCE (or a raw pointer); one
+    // through a Box borrows the Box's own content, which its drop frees
+    // (rustc E0597/E0716, not E0713).
+    bool place_has_borrowing_deref(const bir::Place& p) const { return has_borrowing_deref(p); }
+    // The path an E0382 names: through a Box's content, the moved Box
+    // (`eat(b); b.v()` is "borrow of moved value: `b`", not `b.*`).
+    uint32_t moved_path_shown(uint32_t path, uint32_t point) const {
+        auto it = moved_shown_.find({path, point});
+        return it == moved_shown_.end() ? path : it->second;
     }
     std::string point_name(uint32_t p) const { return "p" + std::to_string(p); }
     uint32_t point_line(uint32_t p) const { return p < point_lines_.size() ? point_lines_[p] : 0; }
@@ -3499,6 +3635,11 @@ public:
         auto it = placeholder_owner_.find(origin);
         return it == placeholder_owner_.end() ? nullptr : &it->second;
     }
+    uint32_t origin_pos(bir::LocalId l, uint32_t origin) {
+        const OList& os = local_origins(l);
+        for (uint32_t k = 0; k < os.os.size(); ++k) if (os.os[k] == origin) return k;
+        return ~0u;
+    }
 private:
     // ── origins ──
     // inv: 0 covariant, 1 invariant, 2 contravariant (a reader that only asks
@@ -3514,14 +3655,18 @@ public:
     // E0381 "used binding isn't initialized".
     std::set<std::pair<uint32_t, uint32_t>> maybe_moved_;
     bool maybe_moved(uint32_t path, uint32_t point) const { return maybe_moved_.count({path, point}) > 0; }
+    std::map<std::pair<uint32_t, uint32_t>, uint32_t> moved_shown_;   // see moved_path_shown
+    std::set<uint32_t> box_deref_paths_;   // a path whose last segment is a Box's `*`
     std::set<std::pair<uint32_t, uint32_t>> entry_uninit_;   // (root path, entry point)
     // partial_reinit (path, point) whose uninitialised ancestor may be MOVED
     // (E0382 "assign to part of moved value") rather than never initialised
     // (E0381 "partially assigned binding"); and every point that reports one.
     std::set<std::pair<uint32_t, uint32_t>> partial_moved_;
+    std::map<std::pair<uint32_t, uint32_t>, uint32_t> box_reinit_moved_;   // `*b = v` after `b` moved: E0382 on b
     std::set<uint32_t> partial_points_;
 private:
     const ClosureReqs* creqs_ = nullptr;
+    const ClosureTyReqs* tyreqs_ = nullptr;
     uint32_t fresh_origin() { return n_origins_++; }
     bool in_hidden_field_ = false;
     std::set<uint32_t> def_static_origins_;   // regions a struct definition writes 'static
@@ -3536,6 +3681,146 @@ private:
         def_static_origins_.erase(def_static_origins_.lower_bound(saved), def_static_origins_.end());
     }
     static bool is_static_lt_(std::string_view l) { return l == "'static" || l == "static"; }
+    std::map<std::string, uint32_t> tv_univ_;   // a type parameter's universal region (placeholders)
+    static bool tv_univ_label_(const std::string& l) { return l.size() > 4 && l.starts_with("T:") && l.ends_with(":@"); }
+    // A TYPE TEST AT A CALL: the callee's `U: 'x` (`U: 'static`) with U given a type that
+    // mentions this template's type parameter T requires `T: 'x` of 'x as the call binds it —
+    // where the result holds it, or 'static. rustc decides it on the types, so a parameter no
+    // value carries (`f::<T>(x)`) is tested too. Mono carries an instance's bounds as
+    // ("T:<U>", 'x) (#462); a template callee's are read from its type parameters.
+    // `need_only`: name the parameters a test reaches (tv_needed_) and relate nothing — a
+    // universal region is live at every point, so one is minted only where a test needs it.
+    std::set<std::string> tv_needed_;
+    void type_test_call_(const bir::Term& t, uint32_t p, bool need_only = false) {
+        if ((need_only ? b_.tv_lt.empty() : tv_univ_.empty()) || !t.callee_fn) return;
+        std::set<std::pair<std::string, std::string>> need;
+        for (auto [lo, sh] : t.callee_fn.lifetime_outlives())
+            if (lo.starts_with("T:")) need.emplace(std::string(lo.substr(2)), quoted_lt_(sh));
+        auto add = [&](auto tp) {
+            if (!tp.is_const())
+                for (auto l : tp.lifetime_outlives()) need.emplace(std::string(tp.name()), quoted_lt_(l));
+        };
+        t.callee_fn.each_type_param(add);
+        for (auto tp : t.callee_fn.impl_type_params()) add(tp);
+        for (auto tp : t.callee_fn.where_param_bounds()) add(tp);
+        if (need.empty()) return;
+        // The callee's parameter -> the caller's type: written, else read off the argument and result types.
+        std::map<std::string, TypeRef> m;
+        {
+            size_t i = 0;
+            t.callee_fn.each_type_param([&](auto tp) {
+                if (i < t.type_args.size() && t.type_args[i]) m.emplace(std::string(tp.name()), t.type_args[i]);
+                ++i;
+            });
+        }
+        std::function<void(TypeRef, TypeRef, int)> bind = [&](TypeRef d, TypeRef a, int dep) {
+            if (!d || !a || dep > 16) return;
+            if (d.kind() == LogosType::Kind::TypeVar) { m.emplace(std::string(d.type_var_name()), a); return; }
+            if (d.kind() != a.kind()) return;
+            if (d.pointee() && a.pointee()) bind(d.pointee(), a.pointee(), dep + 1);
+            if (d.elem() && a.elem()) bind(d.elem(), a.elem(), dep + 1);
+            auto da = d.type_args(), aa = a.type_args();
+            for (size_t k = 0; k < da.size() && k < aa.size(); ++k) bind(da[k], aa[k], dep + 1);
+            auto de = d.tuple_elems(), ae = a.tuple_elems();
+            for (size_t k = 0; k < de.size() && k < ae.size(); ++k) bind(de[k], ae[k], dep + 1);
+        };
+        size_t pi = 0;
+        for (auto& pv : t.callee_fn.params()) {
+            if (pi < t.args.size() && t.args[pi].k != bir::Operand::K::Const && t.args[pi].place.valid()) {
+                // An autoref receiver is a typeless synthesised `&`: bind by its pointee.
+                const auto& AL = b_.locals[t.args[pi].place.local];
+                TypeRef dt = pv.decl_type(pool_);
+                if (AL.synth_ref && t.args[pi].place.proj.empty() && dt &&
+                    (dt.kind() == LogosType::Kind::Ref || dt.kind() == LogosType::Kind::MutRef))
+                    bind(dt.pointee(), AL.synth_pointee, 0);
+                else
+                    bind(dt, place_type(t.args[pi].place), 0);
+            }
+            ++pi;
+        }
+        TypeRef rdecl = t.callee_fn.decl_ret_type(pool_);
+        if (t.dest.valid()) bind(rdecl, place_type(t.dest), 0);
+        std::vector<std::string> lret;
+        OList dst;
+        if (t.dest.valid()) {
+            dst = place_origins(t.dest);
+            labels(rdecl, t.callee_fn.ret_type(pool_), lret);
+            if (!dst.exact || lret.size() != dst.os.size()) lret.clear();
+        }
+        std::function<void(TypeRef, std::set<std::string>&, int)> comps = [&](TypeRef ty, std::set<std::string>& out, int dep) {
+            if (!ty || dep > 16) return;
+            if (ty.kind() == LogosType::Kind::TypeVar) {
+                // KEY-IDENTITY: a TYPE-PARAMETER name, scoped to the template whose
+                // signature declared it (tv_lt and tv_univ_ are this body's own).
+                if (need_only ? b_.tv_lt.count(std::string(ty.type_var_name())) != 0
+                              : tv_univ_.count(std::string(ty.type_var_name())) != 0)
+                    out.insert(std::string(ty.type_var_name()));
+                return;
+            }
+            if (ty.pointee()) comps(ty.pointee(), out, dep + 1);
+            if (ty.elem()) comps(ty.elem(), out, dep + 1);
+            for (auto a : ty.type_args()) comps(a, out, dep + 1);
+            for (auto e : ty.tuple_elems()) comps(e, out, dep + 1);
+        };
+        // …and where an argument holds 'x INVARIANTLY (`Cell<&'x u64>`): there 'x IS the argument's region.
+        std::vector<std::pair<std::string, uint32_t>> inv_at;
+        pi = 0;
+        for (auto& pv : t.callee_fn.params()) {
+            if (pi < t.args.size() && t.args[pi].k != bir::Operand::K::Const && t.args[pi].place.valid()) {
+                OList ao = place_origins(t.args[pi].place);
+                std::vector<std::string> pl;
+                labels(pv.decl_type(pool_), place_type(t.args[pi].place), pl);
+                if (ao.exact && pl.size() == ao.os.size())
+                    for (size_t k = 0; k < pl.size(); ++k)
+                        if (ao.inv[k]) inv_at.emplace_back(pl[k], ao.os[k]);
+            }
+            ++pi;
+        }
+        for (auto& [u, l] : need) {
+            auto it = m.find(u);
+            if (it == m.end()) continue;
+            std::set<std::string> xs;
+            comps(it->second, xs, 0);
+            if (need_only && !is_static_lt_(l) &&
+                std::find(lret.begin(), lret.end(), l) == lret.end() &&
+                std::none_of(inv_at.begin(), inv_at.end(), [&](const auto& e) { return e.first == l; }))
+                continue;   // 'x is bound nowhere the caller can see: the test holds
+            for (auto& x : xs) {
+                if (need_only) { tv_needed_.insert(x); continue; }
+                if (is_static_lt_(l)) { subset(tv_univ_[x], named_origin_["'static"], p); continue; }
+                for (size_t j = 0; j < lret.size(); ++j)
+                    if (lret[j] == l) subset(tv_univ_[x], dst.os[j], p);
+                for (auto& [al, ao] : inv_at)
+                    if (al == l) subset(tv_univ_[x], ao, p);
+            }
+        }
+    }
+    // A CLOSURE'S TYPE TESTS (ClosureTyReqs) where this body builds it (`s`) or calls the literal
+    // (`t`). `need_only`: name the type parameters they reach (tv_needed_) and relate nothing.
+    void type_test_closure_(const bir::Stmt* s, const bir::Term* t, uint32_t p, bool need_only) {
+        if (!tyreqs_) return;
+        std::string name;
+        if (s) name = s->rv.what;
+        else name = tyreqs_->called(b_, *t);
+        auto rs = name.empty() ? tyreqs_->reqs.end() : tyreqs_->reqs.find(name);
+        if (rs == tyreqs_->reqs.end()) return;
+        for (const TyReq& r : rs->second) {
+            if (need_only) { if (b_.tv_lt.count(r.tv)) tv_needed_.insert(r.tv); continue; }
+            auto u = tv_univ_.find(r.tv);
+            if (u == tv_univ_.end()) continue;
+            std::vector<uint32_t> to;
+            const bir::Place* at = nullptr;
+            if (s && r.kind == TyReq::kRet) to = place_origins(s->dest).os;   // all reach the result
+            else if (s && r.kind == TyReq::kCap && r.i < s->rv.ops.size()) at = &s->rv.ops[r.i].place;
+            else if (!s && r.kind == TyReq::kRet) at = &t->dest;
+            else if (!s && r.kind == TyReq::kParam && r.i + 1 < t->args.size()) at = &t->args[r.i + 1].place;
+            // A by-reference capture's operand IS the reference: the body's capture regions start one past it.
+            const size_t skip = s && at && at->valid() && at->proj.empty() && b_.locals[at->local].synth_ref;
+            if (at && at->valid())
+                if (OList o = place_origins(*at); r.k + skip < o.os.size()) to.push_back(o.os[r.k + skip]);
+            for (uint32_t o : to) subset(u->second, o, p);
+        }
+    }
     void walk_type(TypeRef t, bool invariant, OList& out, int depth = 0, bool contra = false) {
         if (!t || depth > 16) return;
         const uint8_t pol = invariant ? 1 : contra ? 2 : 0;
@@ -3574,12 +3859,12 @@ private:
                 return;
             }
             case LogosType::Kind::Slice:
-                if (!t.owning_slice() && !t.raw_fat()) {
+                if (!t.raw_fat()) {
                     out.os.push_back(fresh_origin()); out.inv.push_back(pol);
                     if (in_hidden_field_ && is_static_lt_(t.lifetime())) def_static_origins_.insert(out.os.back());
                 }
                 // `&mut [T]` is invariant in T, as `&mut U` is in U.
-                if (!t.raw_fat()) walk_type(t.elem(), invariant || (!t.owning_slice() && t.mut_ptr()), out, depth + 1, contra);
+                if (!t.raw_fat()) walk_type(t.elem(), invariant || t.mut_ptr(), out, depth + 1, contra);
                 return;
             case LogosType::Kind::TraitObject:
                 // An OWNING trait object (`Box<dyn Get>`) erases what it holds,
@@ -3594,10 +3879,13 @@ private:
                 // the bound on what was erased are two regions. With one, `let
                 // d: &dyn Tr = &w;` lost the loans `w` itself holds (`w: B`
                 // borrowing `c`), and `c.bump(); d.g();` went unrefused.
-                if (!t.raw_fat() && !t.handle_kind().owning_object()) { out.os.push_back(fresh_origin()); out.inv.push_back(invariant); }
+                if (!t.raw_fat()) { out.os.push_back(fresh_origin()); out.inv.push_back(invariant); }
+                return;
+            case LogosType::Kind::UnsizedDyn:   // the object of `Box<dyn Tr>`: one origin for what it erased
+                out.os.push_back(fresh_origin()); out.inv.push_back(invariant);
                 return;
             case LogosType::Kind::DstRef:
-                if (!t.owning_dst() && !t.raw_fat()) { out.os.push_back(fresh_origin()); out.inv.push_back(invariant); }
+                if (!t.raw_fat()) { out.os.push_back(fresh_origin()); out.inv.push_back(invariant); }
                 return;
             case LogosType::Kind::Array:
                 walk_type(t.elem(), invariant, out, depth + 1, contra);
@@ -4126,6 +4414,13 @@ private:
         }
         return pl;
     }
+    // A field slot that is no region of the parent's but 'static itself.
+    static constexpr size_t kStaticSlot = SIZE_MAX;
+    std::optional<uint32_t> static_origin_() const {
+        auto st = named_origin_.find("'static");
+        if (st == named_origin_.end()) return std::nullopt;
+        return st->second;
+    }
     bool map_field_type(const ParentLayout& pl, TypeRef ft, std::vector<size_t>& out, int depth = 0) {
         if (!ft || depth > 12) return !ft;
         size_t need = 0; count_only(ft, need);
@@ -4140,16 +4435,24 @@ private:
         if (hit) { for (size_t k = 0; k < hit->second; ++k) out.push_back(hit->first + k); return true; }
         auto by_name = [&](std::string lt) -> bool {
             if (!lt.empty() && lt[0] != '\'') lt = "'" + lt;
+            if (lt == "'static") { out.push_back(kStaticSlot); return true; }
             for (size_t i = 0; i < pl.lifetimes.size(); ++i)
                 if (pl.lifetimes[i] == lt) { out.push_back(i); return true; }
             return false;
         };
         switch (ft.kind()) {
+            // An OWNING object's one region is its bound: the written `+ 'a`, else
+            // rustc's default for a box, 'static — never the struct's lifetime.
+            case LogosType::Kind::TraitObject: return false;
+            case LogosType::Kind::UnsizedDyn:   // `Box<dyn Tr>`'s object
+                if (std::string lt(ft.lifetime()); !lt.empty() && lt != "'_") return by_name(lt);
+                out.push_back(kStaticSlot);
+                return true;
             case LogosType::Kind::Ref: case LogosType::Kind::MutRef:
                 return by_name(std::string(ft.lifetime())) && map_field_type(pl, ft.pointee(), out, depth + 1);
             case LogosType::Kind::Slice:
                 if (ft.raw_fat()) return true;
-                if (!ft.owning_slice() && !by_name(std::string(ft.lifetime()))) return false;
+                if (!by_name(std::string(ft.lifetime()))) return false;
                 return map_field_type(pl, ft.elem(), out, depth + 1);
             case LogosType::Kind::Array:
                 return map_field_type(pl, ft.elem(), out, depth + 1);
@@ -4251,10 +4554,10 @@ private:
                     // out none): its elements are untracked, as behind `*const T`.
                     OList fresh; walk_type(t.elem(), false, fresh);
                     cur = fresh; t = TypeRef{};
-                } else if (k == LogosType::Kind::Slice && !t.owning_slice()) {
+                } else if (k == LogosType::Kind::Slice) {
                     cur.os.erase(cur.os.begin()); cur.inv.erase(cur.inv.begin());
                     t = TypeRef{};   // the unsized [T]: its element list follows
-                } else if (is_std_box(t) && !t.type_args().empty()) {
+                } else if (is_box(t) && !t.type_args().empty()) {
                     t = t.type_args()[0];   // Box<T>'s regions ARE T's
                 } else if (k == LogosType::Kind::Ptr) {
                     cur = {}; cur.exact = true; t = t.pointee();   // raw: untracked
@@ -4288,10 +4591,13 @@ private:
                     size_t total = 0; count_only(t, total);
                     auto slots = field_slots(t, pj.field, &ft);
                     bool ok = slots && total == cur.os.size();
-                    if (ok) for (size_t ix : *slots) if (ix >= cur.os.size()) ok = false;
+                    if (ok) for (size_t ix : *slots) if (ix == kStaticSlot ? !static_origin_() : ix >= cur.os.size()) ok = false;
                     if (ok) {
                         OList sub;
-                        for (size_t ix : *slots) { sub.os.push_back(cur.os[ix]); sub.inv.push_back(cur.inv[ix]); }
+                        for (size_t ix : *slots) {
+                            if (ix == kStaticSlot) { sub.os.push_back(*static_origin_()); sub.inv.push_back(0); continue; }
+                            sub.os.push_back(cur.os[ix]); sub.inv.push_back(cur.inv[ix]);
+                        }
                         cur = sub;
                         t = ft;
                     } else {
@@ -4319,7 +4625,7 @@ private:
             const auto k = t.kind();
             if (pj.k == bir::Proj::K::Deref)
                 t = k == LogosType::Kind::Ref || k == LogosType::Kind::MutRef || k == LogosType::Kind::Ptr ? t.pointee()
-                    : is_std_box(t) && !t.type_args().empty() ? t.type_args()[0] : TypeRef{};
+                    : is_box(t) && !t.type_args().empty() ? t.type_args()[0] : TypeRef{};
             else if (pj.k == bir::Proj::K::Index)
                 t = k == LogosType::Kind::Array || k == LogosType::Kind::Slice ? t.elem() : TypeRef{};
             else if (k == LogosType::Kind::Tuple) {
@@ -4342,7 +4648,6 @@ private:
                 return same_type_modulo_regions(a.pointee(), b.pointee(), depth + 1);
             case K::Slice:
                 return a.mut_ptr() == b.mut_ptr() && a.raw_fat() == b.raw_fat() &&
-                       a.owning_slice() == b.owning_slice() &&
                        same_type_modulo_regions(a.elem(), b.elem(), depth + 1);
             case K::Array:
                 return a.arr_size() == b.arr_size() && same_type_modulo_regions(a.elem(), b.elem(), depth + 1);
@@ -4417,6 +4722,11 @@ private:
         if (slots) {
             OList sub;
             for (size_t ix : *slots) {
+                if (ix == kStaticSlot) {
+                    if (!static_origin_()) return std::nullopt;
+                    sub.os.push_back(*static_origin_()); sub.inv.push_back(0);
+                    continue;
+                }
                 if (ix >= dst.os.size()) return std::nullopt;
                 sub.os.push_back(dst.os[ix]); sub.inv.push_back(dst.inv[ix]);
             }
@@ -4612,7 +4922,7 @@ private:
             }
             case K::Array: case K::Slice:
                 // A borrowed slice (`&'a str`, `&'a [T]`) is a reference.
-                if (in_fn && dst.kind() == K::Slice && dst.slice_owning_kind() == TypeRef::OwningKind::Borrow)
+                if (in_fn && dst.kind() == K::Slice)
                     edge(std::string(src.lifetime()), std::string(dst.lifetime()), dst.mut_ptr() ? uint8_t(1) : pol);
                 rec(src.elem(), dst.elem(), dst.kind() == K::Slice && dst.mut_ptr() ? uint8_t(1) : pol, in_fn);
                 return;
@@ -4733,7 +5043,7 @@ private:
                 for (auto e : t.type_args()) refs_lts_(e, out, d + 1);
                 return;
             case K::Slice:
-                if (t.slice_owning_kind() == TypeRef::OwningKind::Borrow) out.emplace_back(t.lifetime());
+                out.emplace_back(t.lifetime());
                 refs_lts_(t.elem(), out, d + 1); return;
             case K::Array: refs_lts_(t.elem(), out, d + 1); return;
             case K::Tuple: for (auto e : t.tuple_elems()) refs_lts_(e, out, d + 1); return;
@@ -4797,9 +5107,8 @@ private:
         // for &'a T`: the clone of a `&str` is `'a`, not the `&self` autoref).
         if ((dk == LogosType::Kind::Ref || dk == LogosType::Kind::MutRef) && decl.pointee() &&
             decl.pointee().kind() == LogosType::Kind::TypeVar &&
-            ((ak == LogosType::Kind::Slice && !actual.owning_slice() && !actual.raw_fat()) ||
-             (ak == LogosType::Kind::TraitObject && !actual.handle_kind().owning_object() && !actual.raw_fat()) ||
-             (ak == LogosType::Kind::DstRef && !actual.owning_dst() && !actual.raw_fat()))) {
+            (ak == LogosType::Kind::Slice || ak == LogosType::Kind::TraitObject || ak == LogosType::Kind::DstRef) &&
+            !actual.raw_fat()) {
             std::string lt(decl.lifetime());
             out.push_back(lt.empty() || lt == "'_" ? "" : lt);
             std::string nm(decl.pointee().type_var_name());
@@ -4819,7 +5128,7 @@ private:
                 // A borrowed slice is a reference: `&'a [T]` names its region
                 // like `&'a T` does (`Chunks::next -> Option<&'a [T]>` must
                 // take its result from `'a`, not from the `&mut self` autoref).
-                if (!actual.owning_slice() && !actual.raw_fat()) {
+                if (!actual.raw_fat()) {
                     std::string lt(decl.lifetime());
                     out.push_back(lt.empty() || lt == "'_" ? "" : lt);
                 }
@@ -4853,7 +5162,7 @@ private:
                     // it has no elision, so an elided region there is its own
                     // and "?" let `|s: &S<D>| -> &S<dyn Tr> { s }` through.
                     std::string lt(decl.lifetime());
-                    if (actual.owning_dst() || actual.raw_fat()) break;
+                    if (actual.raw_fat()) break;
                     if (lt.empty() || lt == "'_") {
                         if (!label_elided_dst_) break;
                         lt.clear();
@@ -4894,25 +5203,22 @@ private:
                 // `fn f<'a, 'b>(x: &'a mut dyn Tr) -> &'b mut dyn Tr { x }` was
                 // admitted. The bound is not stored when written; rustc's
                 // default object lifetime for `&'a dyn Tr` is `'a`, so both
-                // take the borrow's label. An OWNING one (`Box<dyn Tr>`, one
-                // origin) takes its written `+ 'a` bound, else rustc's default
-                // object lifetime for a box, 'static. As "?" it matched every
-                // source, so `fn nx(&mut self) -> Option<Box<dyn Sh>>` kept
-                // `self` borrowed for as long as the box lived.
-                if (same(dk, ak) && actual.handle_kind().owning_object() && !actual.raw_fat()) {
-                    std::string lt(decl.lifetime());
-                    if (lt.empty()) lt = "'static";
-                    else if (lt == "'_") lt.clear();   // `+ '_`: elided, not the default
-                    out.insert(out.end(), n, lt);
-                    return;
-                }
-                if (!same(dk, ak) || actual.handle_kind().owning_object() || actual.raw_fat()) break;
+                // take the borrow's label.
+                if (!same(dk, ak) || actual.raw_fat()) break;
                 {
                     std::string lt(decl.lifetime());
                     if (lt == "'_") lt.clear();
                     out.insert(out.end(), n, lt);
                 }
                 return;
+            case LogosType::Kind::UnsizedDyn: {   // `Box<dyn Tr>`'s object: its written bound, else 'static
+                if (!same(dk, ak)) break;
+                std::string lt(decl.lifetime());
+                if (lt.empty()) lt = "'static";
+                else if (lt == "'_") lt.clear();
+                out.insert(out.end(), n, lt);
+                return;
+            }
             case LogosType::Kind::Array:
                 if (!same(dk, ak)) break;
                 labels(decl.elem(), actual.elem(), out, depth + 1);
@@ -5064,11 +5370,54 @@ private:
             bool is_self = !indirect && i == 0 && !ps.empty() && ps[0].name() == "self";
             TypeRef d0 = is_self ? pdecl[0] : TypeRef{};
             if (is_self && d0 && (d0.kind() == LogosType::Kind::Ref || d0.kind() == LogosType::Kind::MutRef ||
-                                  (d0.kind() == LogosType::Kind::DstRef && !d0.owning_dst())))
+                                  d0.kind() == LogosType::Kind::DstRef))
                 self_ref = true;
             for (size_t k = 0; k < ao.os.size(); ++k) {
                 srcs.push_back({ao.os[k], pl[k], is_self && k == 0, bool(ao.inv[k])});
                 if (pl[k].empty() || (pl[k][0] == '\'' && pl[k] != "'static")) elided_positions.push_back(srcs.size() - 1);
+            }
+        }
+        // A VALUE PASSED FOR `F: Fn*(..) -> R`, R naming the callee's `'x`: rustc deduces a
+        // closure's signature from the bound, so what it returns (and so what it holds: its
+        // origins reach a literal call's result the same way) must outlive `'x`. Its `T:F:k`
+        // sources also take the label `'x`, and every rule below then binds it. A region
+        // late-bound in the bound (`for<'b> Fn(&'b i64) -> &'b i64`, or elided `Fn(&i64) ->
+        // &i64`) is not the callee's named `'x`: it is fresh per call of F and ties nothing.
+        if (lir_view::FunctionView tf = t.callee_fn; !indirect && tf) {
+            std::map<std::string, std::set<std::string>> out_lts;
+            auto note = [&](std::string_view tp, TypeRef r, const auto& binders) {
+                std::vector<std::string> ls;
+                labels(r, r, ls);
+                for (auto& l : ls)
+                    if (l.size() > 1 && l[0] == '\'' && l != "'_" && l[1] != '%' &&
+                        std::none_of(binders.begin(), binders.end(), [&](auto h) { return quoted_lt_(h) == l; }))
+                        out_lts[std::string(tp)].insert(l);
+            };
+            auto bounds = [&](lir_view::FnTParamView tp) {   // a template callee's own
+                tp.each_bound([&](lir_view::FnTraitBoundView b) {
+                    if (TypeRef r = b.is_fn_family() ? b.fn_ret(pool_) : TypeRef{}) note(tp.name(), r, b.hrtb_binders());
+                });
+            };
+            tf.each_type_param(bounds);
+            for (auto tp : tf.impl_type_params()) bounds(tp);
+            for (auto tp : tf.where_param_bounds()) bounds(tp);
+            tf.each_infer_subst([&](lir_view::LParamView pv) {   // an instance's: "F:b.." (FN_BOUND_RETS)
+                std::vector<std::string_view> parts;
+                for (std::string_view n = pv.name();;) {
+                    auto c = n.find(':');
+                    parts.push_back(n.substr(0, c));
+                    if (c == std::string_view::npos) break;
+                    n.remove_prefix(c + 1);
+                }
+                if (TypeRef r = pv.type(pool_))
+                    note(parts[0], r, std::vector<std::string_view>(parts.begin() + 1, parts.end()));
+            }, lir_schema::decl_keys::FN_BOUND_RETS);
+            for (size_t si = 0, n = out_lts.empty() ? 0 : srcs.size(); si < n; ++si) {
+                const std::string lb = srcs[si].label;
+                auto it = lb.starts_with("T:") && lb.rfind(':') > 1 ? out_lts.find(lb.substr(2, lb.rfind(':') - 2))
+                                                                    : out_lts.end();
+                if (it != out_lts.end())
+                    for (auto& l : it->second) srcs.push_back({srcs[si].origin, l, false, false});
             }
         }
         // Several input lifetimes, no `&self`, and an elided result: Rust
@@ -5407,7 +5756,7 @@ private:
             if (pj.k == bir::Proj::K::Field) {
                 seg = pj.field;
                 t = pj.ty ? pj.ty : field_type_(t, pj.field);
-            } else if (pj.k == bir::Proj::K::Deref && is_std_box(t)) {
+            } else if (pj.k == bir::Proj::K::Deref && is_box(t)) {
                 seg = "*";
                 t = pj.ty ? pj.ty : (t.type_args().empty() ? TypeRef{} : t.type_args()[0]);
             } else if (pj.k == bir::Proj::K::Index && pj.const_index >= 0 && !pj.from_end && t &&
@@ -5435,6 +5784,7 @@ private:
             }
             std::string child = key + "." + seg;
             id = intern_path(child, id, p.local);
+            if (pj.k == bir::Proj::K::Deref) box_deref_paths_.insert(id);
             key = std::move(child);
         }
         return id;
@@ -5465,6 +5815,7 @@ private:
     // what "returns a reference to a local" means.
     std::set<uint32_t> return_points_;
     std::set<uint32_t> drop_points_;   // points of a `Drop` statement
+    std::set<uint32_t> replace_points_;   // those whose Drop is an assignment's (Stmt::replace)
     void access(uint32_t p, const bir::Place& pl, Access k, int32_t self_loan = -1) {
         accesses_.push_back({p, pl, k, self_loan});
     }
@@ -5657,13 +6008,12 @@ private:
             if (longer.proj[k].k == bir::Proj::K::Deref) return false;
         return true;
     }
-    // The same, but a deref of an OWNING fat pointer (`Box<dyn Tr>`, `Box<[T]>`, a
-    // boxed DST) is part of its owner: the owner's storage ending ends the pointee.
+    // The same, but a Box's deref is part of its owner: the owner's storage ending ends the pointee.
     bool extends_without_borrowing_deref(const bir::Place& longer, const bir::Place& shorter) const {
         if (longer.proj.size() < shorter.proj.size()) return false;
         for (size_t k = shorter.proj.size(); k < longer.proj.size(); ++k)
-            if (longer.proj[k].k == bir::Proj::K::Deref &&
-                !is_owning_fat(k ? longer.proj[k - 1].ty : b_.locals[longer.local].type)) return false;
+            if (TypeRef t = k ? longer.proj[k - 1].ty : b_.locals[longer.local].type;
+                longer.proj[k].k == bir::Proj::K::Deref && !is_box(t)) return false;   // a Box frees its content
         return true;
     }
     void invalidations() {
@@ -5762,20 +6112,6 @@ private:
         if (TypeRef t = look(ts_.struct_by_name)) return t;
         return look(ts_.spec_by_name);
     }
-    // The stdlib `Box<T>`. Its built-in `*b` is an OWNING step (ADR 0028): a
-    // place under it is part of `b` for moves, initialisation and writes.
-    static bool is_std_box(TypeRef t) { return is_stdlib_box_type(t); }
-    // An owning fat pointer (`Box<dyn Tr>`, `Box<[T]>`, a boxed DST) owns its
-    // pointee as a `Box` does: `&mut *b` needs `mut b` (E0596).
-    static bool is_owning_fat(TypeRef t) {
-        if (!t) return false;
-        switch (t.kind()) {
-            case LogosType::Kind::TraitObject: return t.handle_kind().owning_object();
-            case LogosType::Kind::Slice:       return t.owning_slice();
-            case LogosType::Kind::DstRef:      return t.owning_dst();
-            default:                           return false;
-        }
-    }
     // Does the place go through a deref that does not own its target (a
     // reference or a raw pointer), as opposed to only through boxes?
     // The references a place is reached through, read off its types: bit 0 a
@@ -5799,13 +6135,15 @@ private:
                 // strength is the borrow's own.
                 else if (t.handle_kind().borrowed()) out |= t.handle_kind().mut ? 2u : 1u;
                 // A borrowed `&[T]` / `&mut [T]` (the fat Slice kind) likewise.
-                else if (t.kind() == LogosType::Kind::Slice && !t.owning_slice() && !t.raw_fat()) {
+                else if (t.kind() == LogosType::Kind::Slice && !t.raw_fat()) {
                     out |= t.mut_ptr() ? 2u : 1u;
                     t = pj.ty ? pj.ty : t;
                     continue;
                 }
-                else if (t.kind() == LogosType::Kind::Ptr) return out & 4u;   // raw: outside the borrow system (a static's address is spelled as one)
-                else if (!is_std_box(t)) return out;
+                // A `&Dst` / `&mut Dst` likewise.
+                else if (t.kind() == LogosType::Kind::DstRef && !t.raw_fat()) out |= t.mut_ptr() ? 2u : 1u;
+                else if (t.kind() == LogosType::Kind::Ptr || t.raw_fat()) return out & 4u;   // raw (thin or fat): outside the borrow system (a static's address is spelled as one)
+                else if (!is_box(t)) return out;
                 t = pj.ty ? pj.ty : (t.kind() == LogosType::Kind::Struct
                                          ? (t.type_args().empty() ? TypeRef{} : t.type_args()[0])
                                          : t.pointee());
@@ -5829,11 +6167,12 @@ private:
         for (auto& pj : p.proj) {
             if (!t) return hit;
             if (pj.k == bir::Proj::K::Deref) {
-                if (!is_std_box(t)) return hit;
+                if (!is_box(t)) return hit;
                 t = pj.ty ? pj.ty : (t.type_args().empty() ? TypeRef{} : t.type_args()[0]);
                 hit = false;   // the Box's content is its own owner
             } else if (pj.k == bir::Proj::K::Field) {
-                std::string owner = t.kind() == LogosType::Kind::Struct ? std::string(t.struct_name())
+                std::string owner = t.kind() == LogosType::Kind::Struct || t.kind() == LogosType::Kind::DstRef
+                                        ? std::string(t.struct_name())
                                   : t.kind() == LogosType::Kind::Enum   ? std::string(t.enum_name())
                                                                         : std::string();
                 if (!owner.empty() && has_drop_impl(ts_, t, owner)) hit = true;
@@ -5849,7 +6188,7 @@ private:
         bool synth = b_.locals[p.local].synth_ref;
         for (auto& pj : p.proj) {
             if (pj.k == bir::Proj::K::Deref) {
-                if (synth || !(is_std_box(t) || is_owning_fat(t))) return true;
+                if (synth || !is_box(t)) return true;
                 t = pj.ty ? pj.ty : (t.type_args().empty() ? TypeRef{} : t.type_args()[0]);
             } else if (pj.k == bir::Proj::K::Field) {
                 t = pj.ty ? pj.ty : field_type_(t, pj.field);
@@ -5872,9 +6211,8 @@ private:
         if (!t) return false;
         switch (t.kind()) {
             case LogosType::Kind::Ref: case LogosType::Kind::MutRef: return true;
-            case LogosType::Kind::Slice:       return !t.owning_slice() && !t.raw_fat();
-            case LogosType::Kind::TraitObject: return !t.handle_kind().owning_object() && !t.raw_fat();
-            case LogosType::Kind::DstRef:      return !t.owning_dst() && !t.raw_fat();
+            case LogosType::Kind::Slice: case LogosType::Kind::TraitObject: case LogosType::Kind::DstRef:
+                return !t.raw_fat();
             default: return false;
         }
     }
@@ -6050,17 +6388,23 @@ private:
             return false;
         };
         std::set<std::pair<uint32_t, uint32_t>> seen;
+        auto note_moved = [&](uint32_t y, uint32_t q) {
+            maybe_moved_.insert({y, q});
+            uint32_t r = y;
+            while (box_deref_paths_.count(r) && on_entry(moved_exit, q, paths_[r].second)) r = paths_[r].second;
+            if (r != y) moved_shown_.emplace(std::pair{y, q}, r);
+        };
         for (auto& [xb, q] : accessed)
             subtree(xb, [&](uint32_t y) {
                 if (on_entry(uninit_exit, q, y) && seen.emplace(y, q).second) {
                     row("path_maybe_uninitialized_on_entry", {pa(y), pt(q)});
-                    if (on_entry(moved_exit, q, y)) maybe_moved_.insert({y, q});
+                    if (on_entry(moved_exit, q, y)) note_moved(y, q);
                 }
             });
         for (auto& [x, q] : accessed_shallow)   // the path itself, no subtree
             if (on_entry(uninit_exit, q, x) && seen.emplace(x, q).second) {
                 row("path_maybe_uninitialized_on_entry", {pa(x), pt(q)});
-                if (on_entry(moved_exit, q, x)) maybe_moved_.insert({x, q});
+                if (on_entry(moved_exit, q, x)) note_moved(x, q);
             }
         for (auto& [x, q] : assigned)
             if (paths_[x].second == ~0u && on_entry(init_exit, q, x))
@@ -6071,6 +6415,9 @@ private:
                     row("partial_reinit", {pa(x), pt(q)});
                     partial_points_.insert(q);
                     if (on_entry(moved_exit, q, a)) partial_moved_.insert({x, q});
+                    uint32_t r = x;   // only Box derefs up to the moved ancestor: rustc reports a use of it
+                    while (r != a && box_deref_paths_.count(r)) r = paths_[r].second;
+                    if (r == a && on_entry(moved_exit, q, a)) box_reinit_moved_.emplace(std::pair{x, q}, a);
                     break;
                 }
         for (uint32_t v : drop_vars) {
@@ -6215,8 +6562,9 @@ void BirFacts::emit(dl::Database& db, dl::Symbols& syms) {
                                    inv || t.kind() == LogosType::Kind::MutRef);
                         return;
                     case LogosType::Kind::Slice:
-                        if (!t.owning_slice() && !t.raw_fat()) out.push_back(claim);
-                        if (!t.raw_fat()) claim_mask(t.elem(), claim, out, depth + 1, inv);
+                        if (t.raw_fat()) return;
+                        out.push_back(claim);
+                        claim_mask(t.elem(), claim, out, depth + 1, inv);
                         return;
                     case LogosType::Kind::TraitObject:
                         // A BORROWED trait object's two regions — the borrow and
@@ -6228,16 +6576,15 @@ void BirFacts::emit(dl::Database& db, dl::Symbols& syms) {
                         // bound then bridged `x: &'a mut dyn Tr` into a `-> &'b
                         // mut dyn Tr` result. A WRITTEN bound is not stored; the
                         // corpus writes five, all equal to the borrow's own
-                        // region. An owning one's single region is its bound,
-                        // which defaults to 'static: no claim there.
+                        // region.
                         if (t.raw_fat()) return;
-                        if (!t.handle_kind().owning_object()) { out.push_back(claim); out.push_back(claim); }
-                        else out.push_back(false);
+                        out.insert(out.end(), 2, claim);
                         return;
+                    case LogosType::Kind::UnsizedDyn: out.push_back(claim); return;   // `Box<dyn Tr>`'s bound
                     // A borrowed DST (`&Foo` with an unsized tail) is a reference
                     // whose one region walk_type counts: it claims as `&T` does.
                     case LogosType::Kind::DstRef:
-                        if (!t.owning_dst() && !t.raw_fat()) out.push_back(claim);
+                        if (!t.raw_fat()) out.push_back(claim);
                         return;
                     case LogosType::Kind::Array: claim_mask(t.elem(), claim, out, depth + 1, inv); return;
                     // A RAW POINTER has no region of its own, and its pointee's
@@ -6384,6 +6731,26 @@ void BirFacts::emit(dl::Database& db, dl::Symbols& syms) {
             row("universal_region", {o(no)});
             us.push_back({no, "'static", true, false});
         }
+        // A TYPE PARAMETER'S REGION: what `T: 'x` speaks of. rustc relates it only by
+        // type tests (the bounds declared or implied, a callee's `U: 'x` and `U: 'static`
+        // at a call), never by loan flow; type_test_call_ is its only source of subsets.
+        if (!b_.tv_lt.empty())
+            for (const auto& blk : b_.blocks)
+                if (blk.term.k == bir::Term::K::Call) type_test_call_(blk.term, 0, true);
+        if (!b_.tv_lt.empty())
+            for (const auto& blk : b_.blocks) {
+                for (const auto& s : blk.stmts)
+                    if (s.k == bir::Stmt::K::Assign && s.rv.k == bir::Rvalue::K::Aggregate && !s.rv.what.empty())
+                        type_test_closure_(&s, nullptr, 0, true);
+                if (blk.term.k == bir::Term::K::Call) type_test_closure_(nullptr, &blk.term, 0, true);
+            }
+        for (auto& x : tv_needed_) {
+            uint32_t no = fresh_origin();
+            tv_univ_[x] = no;
+            placeholder_owner_.emplace(no, Universal{bir::kNoLocal, "T:" + x + ":@"});
+            row("universal_region", {o(no)});
+            us.push_back({no, "T:" + x + ":@", true, false});
+        }
         // USER TYPE ASCRIPTION: `let z: Covariant<'short> = c;` makes z's region
         // EQUAL to the declared `'short` (rustc relates the annotation
         // invariantly), so `c`'s `'long` reaching `z` must outlive `'short`.
@@ -6478,6 +6845,7 @@ void BirFacts::emit(dl::Database& db, dl::Symbols& syms) {
         // type (an `Option<&i64>` capture is unclaimed by variance alone).
         auto claims = [](const U& u) {
             if (u.capture) return true;
+            if (tv_univ_label_(u.label)) return true;
             return u.claim && u.label != "?" && u.label != "~" && !u.label.starts_with("T:");
         };
         uint32_t next_loan = 1000000;   // placeholder loans never meet a real loan's id
@@ -6504,6 +6872,20 @@ void BirFacts::emit(dl::Database& db, dl::Symbols& syms) {
             self_outer = self_l != bir::kNoLocal ? elision_src : UINT32_MAX;
         }
         auto related = [&](const U& a, const U& b) {   // may a's data flow into b?
+            // A type parameter's region is related by its bounds alone — never both ways to an
+            // unnamed region, which would BRIDGE (the known relation is transitive).
+            if (tv_univ_label_(a.label)) {
+                if (b.label.size() < 2 || b.label[0] != '\'') return false;
+                // In a closure the captures are known to relate (the parent decides) and so would
+                // BRIDGE; a closure's own regions are the parent's to relate T to (ClosureTyReqs).
+                if (b_.is_closure && placeholder_owner(b.origin) && placeholder_owner(b.origin)->local != bir::kNoLocal)
+                    return false;
+                const auto& own = b_.tv_lt.at(a.label.substr(2, a.label.size() - 4));
+                for (auto& x : own)
+                    if (x == b.label || x == "'static" || outl.count({x, b.label})) return true;
+                return false;
+            }
+            if (tv_univ_label_(b.label)) return false;
             // ⚠ A CLOSURE PARAMETER'S REGION IS BOUND BY THE CALL; A CAPTURE'S
             // IS THE PARENT FRAME'S. That asymmetry IS E0521: the parent chose
             // the capture's region before any call existed, so nothing the call
@@ -6965,6 +7347,8 @@ void BirFacts::emit(dl::Database& db, dl::Symbols& syms) {
                                     subset(oa.os[0], ob.os[k], p);
                             }
                     }
+                    if (s.rv.k == bir::Rvalue::K::Aggregate && !s.rv.what.empty())
+                        type_test_closure_(&s, nullptr, p, false);
                     write_place(s.dest, p);
                     break;
                 }
@@ -6992,6 +7376,7 @@ void BirFacts::emit(dl::Database& db, dl::Symbols& syms) {
                            s.dest.proj.empty() && !bir_drop_observes_borrow(b_.locals[s.dest.local].type, prog_, ts_)
                                ? Access::DropNoGlue : Access::WriteDeep);
                     drop_points_.insert(p);
+                    if (s.replace) replace_points_.insert(p);
                     if (s.dest.proj.empty()) row("var_dropped_at", {var(s.dest.local), pt(p)});
                     else use_place(s.dest, p);
                     if (!has_borrowing_deref(s.dest)) {
@@ -7063,6 +7448,8 @@ void BirFacts::emit(dl::Database& db, dl::Symbols& syms) {
                             fnptr_generality(rt, dt, 0, false, own_free_lts(), false, t.line, rt, dt, true);
                     }
                 }
+                type_test_call_(t, p);
+                type_test_closure_(nullptr, &t, p, false);
                 // Two-phase activations happen here.
                 for (uint32_t i = 0; i < loans_.size(); ++i)
                     if (loans_[i].activation == p) access(p, loans_[i].place, Access::WriteDeep, int32_t(i));
@@ -7562,7 +7949,7 @@ static void closure_requirements(const bir::Body& b, ClosureReqs& out) {
 
 static void bir_check_body(bir::Body& body, const lir::LProgram& prog,
                            const TypeSets& ts, BirVerdict& v,
-                           const ClosureReqs* creqs = nullptr) {
+                           const ClosureReqs* creqs = nullptr, ClosureTyReqs* tyreqs = nullptr) {
     BirSlowTimer slow_timer_(body);
     const char* dump = std::getenv("LOGOS_BIR_DUMP");
     bool want_dump = dump && body.name.find(dump) != std::string::npos;
@@ -7570,7 +7957,7 @@ static void bir_check_body(bir::Body& body, const lir::LProgram& prog,
 
     dl::Symbols* syms = nullptr;
     const dl::Program& rules_full = bc_rules(syms);
-    BirFacts facts(body, prog, ts, creqs);
+    BirFacts facts(body, prog, ts, creqs, tyreqs);
     bool emitted = false;
     // One database per program per thread, cleared between functions: the
     // rules are planned and the relations' memory allocated once.
@@ -7662,13 +8049,19 @@ static void bir_check_body(bir::Body& body, const lir::LProgram& prog,
             const uint32_t at = facts.point_line(P);
             std::string msg;
             const unsigned ik = facts.invalidation_kind(L, P);
+            // A conflict over a BOX'S CONTENT names the Box when the access
+            // touched the Box itself: `&*x` then `free(x)` is rustc's "cannot
+            // move out of `x`", the loan being of `*x`. A death (ik 3, a drop)
+            // keeps the borrowed place (`*bx` does not live long enough).
+            const bir::Place* ap = facts.invalidating_place(L, P);
+            const std::string an = ap && facts.box_content_of(loan.place, *ap) ? facts.place_str(*ap) : nm;
             // E0510: a FAKE borrow was hit — the program changed what an index
             // is reading, or what a match is testing, while that was going on.
             // rustc names the construct, not the borrow.
             if (loan.fake && (ik == 4 || ik == 2)) {
                 const char* where = loan.fake == 1 ? "indexing expression" : "match guard";
-                msg = ik == 4 ? std::format("cannot assign '{}' in {}", nm, where)
-                              : std::format("cannot mutably borrow '{}' in {}", nm, where);
+                msg = ik == 4 ? std::format("cannot assign '{}' in {}", an, where)
+                              : std::format("cannot mutably borrow '{}' in {}", an, where);
                 v.add(at, std::format("line {}: {}", at, msg));
                 continue;
             }
@@ -7676,13 +8069,13 @@ static void bir_check_body(bir::Body& body, const lir::LProgram& prog,
                 case 1:
                     // A new SHARED borrow only conflicts with a mutable loan.
                     msg = std::format("cannot borrow '{}' as immutable because it is also "
-                                      "borrowed as mutable", nm);
+                                      "borrowed as mutable", an);
                     break;
                 case 2:
                     msg = loan.mut_
-                        ? std::format("cannot borrow '{}' as mutable more than once at a time", nm)
+                        ? std::format("cannot borrow '{}' as mutable more than once at a time", an)
                         : std::format("cannot borrow '{}' as mutable because it is also "
-                                      "borrowed as immutable", nm);
+                                      "borrowed as immutable", an);
                     break;
                 case 3: {
                     // A loan killed by a StorageDead in a block that RETURNS was
@@ -7722,13 +8115,14 @@ static void bir_check_body(bir::Body& body, const lir::LProgram& prog,
                                           "used after '{}' goes out of scope", nm, nm);
                     break;
                 }
-                case 4:  msg = std::format("cannot assign to '{}' because it is borrowed", nm); break;
+                case 4:  msg = std::format("cannot assign to '{}' because it is borrowed", an); break;
                 case 5:
                     // A DESTRUCTOR running over a value while a reborrow of
                     // what it points at is live (`fn f(s: S) -> &mut i64 {
                     // return s.url; }` with `impl Drop for S`): rustc E0713.
-                    msg = facts.at_drop(P) && std::any_of(loan.place.proj.begin(), loan.place.proj.end(),
-                                                          [](const bir::Proj& pj) { return pj.k == bir::Proj::K::Deref; })
+                    msg = facts.at_replace(P)
+                        ? std::format("cannot assign to '{}' because it is borrowed", an)
+                        : facts.at_drop(P) && facts.place_has_borrowing_deref(loan.place)
                         ? std::format("borrow may still be in use when destructor runs: '{}' (E0713)", nm)
                         // A DROP of a still-borrowed value: rustc's E0716 for a
                         // temporary, E0597 for a named local — the drop is the
@@ -7739,14 +8133,14 @@ static void bir_check_body(bir::Body& body, const lir::LProgram& prog,
                         : facts.at_drop(P)
                         ? std::format("'{}' does not live long enough: it is borrowed here and "
                                       "used after '{}' goes out of scope", nm, nm)
-                        : std::format("cannot move out of '{}' because it is borrowed", nm);
+                        : std::format("cannot move out of '{}' because it is borrowed", an);
                     break;
-                case 6:  msg = std::format("cannot use '{}' because it was mutably borrowed", nm); break;
+                case 6:  msg = std::format("cannot use '{}' because it was mutably borrowed", an); break;
                 default:
                     msg = loan.mut_
-                        ? std::format("cannot use '{}' because it was mutably borrowed", nm)
+                        ? std::format("cannot use '{}' because it was mutably borrowed", an)
                         : std::format("cannot borrow '{}' as mutable because it is also "
-                                      "borrowed as immutable", nm);
+                                      "borrowed as immutable", an);
             }
             v.add(at, std::format("line {}: {}", at, msg));
         }
@@ -7773,7 +8167,8 @@ static void bir_check_body(bir::Body& body, const lir::LProgram& prog,
             auto row = R.row(i);
             const uint32_t x = num(sym(row[0])), q = num(sym(row[1]));
             v.add(facts.point_line(q), facts.maybe_moved(x, q)
-                ? std::format("use of moved value: '{}' at line {}", facts.path_str(x), facts.point_line(q))
+                ? std::format("use of moved value: '{}' at line {}", facts.path_str(facts.moved_path_shown(x, q)),
+                              facts.point_line(q))
                 : std::format("used binding '{}' isn't initialized at line {}", facts.path_str(x),
                               facts.point_line(q)));
         }
@@ -7857,6 +8252,27 @@ static void bir_check_body(bir::Body& body, const lir::LProgram& prog,
             const BirFacts::Universal* ub = facts.placeholder_owner(num(sym(row[1])));
             const bool la_ok = ua && ua->local != bir::kNoLocal && ua->local < body.locals.size();
             const bool lb_ok = ub && ub->local != bir::kNoLocal && ub->local < body.locals.size();
+            if (ua && ua->label.starts_with("T:") && ua->label.ends_with(":@") && ub) {
+                const std::string x = ua->label.substr(2, ua->label.size() - 4);
+                // The closure's return, capture or parameter region is the parent's: the
+                // test goes to the parent (ClosureTyReqs).
+                if (body.is_closure && tyreqs && lb_ok && body.locals[ub->local].kind != bir::LocalKind::User) {
+                    const bir::LocalId l = ub->local;
+                    const auto& L = body.locals[l];
+                    const uint32_t k = facts.origin_pos(l, num(sym(row[1])));
+                    const TyReq::Kind kd = L.kind == bir::LocalKind::Return ? TyReq::kRet
+                                         : L.is_capture ? TyReq::kCap : TyReq::kParam;
+                    if (k != ~0u && (kd != TyReq::kParam || l > body.n_captures)) {
+                        tyreqs->reqs[body.name.substr(8)].insert(
+                            {x, kd, kd == TyReq::kParam ? l - 1 - body.n_captures : l - 1, k});
+                        continue;
+                    }
+                }
+                v.add(line, std::format(
+                    "the parameter type '{}' may not live long enough: the call requires `{}: {}` (line {})", x, x,
+                    ub->label.size() > 1 && ub->label[1] != '%' ? ub->label : std::string("'_"), line));
+                continue;
+            }
             if (la_ok && lb_ok && body.is_closure &&
                 !body.locals[ua->local].is_capture && body.locals[ub->local].is_capture) {
                 v.add(line, std::format(
@@ -7973,7 +8389,10 @@ static void bir_check_body(bir::Body& body, const lir::LProgram& prog,
         for (size_t i = 0; i < R.size(); ++i) {
             auto row = R.row(i);
             const uint32_t x = num(sym(row[0])), q = num(sym(row[1]));
-            if (facts.partial_moved_.count({x, q}))
+            if (auto bm = facts.box_reinit_moved_.find({x, q}); bm != facts.box_reinit_moved_.end())
+                v.add(facts.point_line(q), std::format("use of moved value: '{}' at line {}",
+                                               facts.path_str(bm->second), facts.point_line(q)));
+            else if (facts.partial_moved_.count({x, q}))
                 v.add(facts.point_line(q), std::format("assign to part of moved value '{}' at line {}",
                                                facts.path_str(x), facts.point_line(q)));
             else {
@@ -8026,6 +8445,7 @@ static BirVerdict bir_check(lir_view::FunctionView fn, const lir::LProgram& prog
     for (size_t qi = 0; qi < queue.size(); ++qi) {
         BirBuilder cb(prog, ts, idx, flows);
         cb.set_parent_tv_bounds(body.tv_bounds);
+        cb.set_parent_tv_lt(body.tv_lt);
         cb.set_parent_copy_tvs(builder.copy_tvs());
         // The literal's body function, by the block they share: a miss is a
         // literal no lowering gave a function — a compiler defect.
@@ -8055,8 +8475,32 @@ static BirVerdict bir_check(lir_view::FunctionView fn, const lir::LProgram& prog
     }
     ClosureReqs reqs;
     for (size_t i = cbodies.size(); i-- > 0;) closure_requirements(cbodies[i], reqs);
-    bir_check_body(body, prog, ts, v, &reqs);
-    for (auto& cbody : cbodies) bir_check_body(cbody, prog, ts, v, &reqs);
+    // A closure's type tests go to the body that builds or calls it, so the deepest is checked first.
+    ClosureTyReqs tyreqs;
+    for (const bir::Body* b : [&] { std::vector<const bir::Body*> all{&body};
+                                    for (auto& c : cbodies) all.push_back(&c); return all; }())
+        for (auto& blk : b->blocks)
+            for (auto& s : blk.stmts)
+                if (s.k == bir::Stmt::K::Assign && s.rv.k == bir::Rvalue::K::Aggregate && !s.rv.what.empty() &&
+                    s.dest.proj.empty() && b->locals[s.dest.local].type)
+                    if (uint32_t id = b->locals[s.dest.local].type.closure_literal_id()) tyreqs.lit[id] = s.rv.what;
+    // …and a closure another one builds or calls is checked before it.
+    std::map<std::string, size_t> by_name;
+    for (size_t i = 0; i < cbodies.size(); ++i) by_name[cbodies[i].name.substr(8)] = i;
+    std::vector<uint8_t> seen(cbodies.size(), 0);
+    std::function<void(size_t)> check = [&](size_t i) {
+        if (seen[i]) return;
+        seen[i] = 1;
+        auto dep = [&](const std::string& n) { if (auto it = by_name.find(n); it != by_name.end()) check(it->second); };
+        for (auto& blk : cbodies[i].blocks) {
+            for (auto& s : blk.stmts)
+                if (s.k == bir::Stmt::K::Assign && s.rv.k == bir::Rvalue::K::Aggregate) dep(s.rv.what);
+            dep(tyreqs.called(cbodies[i], blk.term));
+        }
+        bir_check_body(cbodies[i], prog, ts, v, &reqs, &tyreqs);
+    };
+    for (size_t i = 0; i < cbodies.size(); ++i) check(i);
+    bir_check_body(body, prog, ts, v, &reqs, &tyreqs);
     std::sort(v.errors.begin(), v.errors.end());
     v.errors.erase(std::unique(v.errors.begin(), v.errors.end()), v.errors.end());
     return v;

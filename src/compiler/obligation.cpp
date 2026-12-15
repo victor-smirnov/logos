@@ -2,6 +2,7 @@
 #include "obligation.hpp"
 
 #include <algorithm>
+#include <unordered_set>
 
 namespace logos::compiler::obl {
 
@@ -61,7 +62,8 @@ void ImplTable::of_head(std::string_view trait, TypeRef self, std::vector<uint32
     };
     out.insert(out.end(), o.wild.begin(), o.wild.end());
     if (std::string h = head_key(self); !h.empty()) add(h);
-    if (self && self.kind() == K::Slice) add(std::string(1, static_cast<char>(static_cast<int>(K::Ref) + 1)));
+    if (self && self.kind() == K::Slice)   // a `&[E]` meets the `&T` impls, a `&mut [E]` the `&mut T` ones
+        add(std::string(1, static_cast<char>(static_cast<int>(self.mut_ptr() ? K::MutRef : K::Ref) + 1)));
     // ADR 0043 D1: a trait object meets the impls of its form (`Box<T>`, `&T`, `&mut T`).
     if (self && self.kind() == K::TraitObject && !self.raw_fat()) {
         if (self.handle_kind().owning_object()) add(std::string(1, static_cast<char>(static_cast<int>(K::Struct) + 1)) + "Box");
@@ -108,11 +110,7 @@ static bool same_type(TypeRef a, TypeRef b) {
 
 TypeRef object_form_slot(TypeRef c, TypeRef p) {
     if (!c || !p || c.kind() != K::TraitObject || c.raw_fat()) return {};
-    const auto own = c.handle_kind().owning_kind();
-    if (own == TypeRef::OwningKind::Box && p.kind() == K::Struct && p.type_args().size() == 1 &&
-        type_is_lang_item(p, "owned_box"))
-        return p.type_args()[0];
-    if (own == TypeRef::OwningKind::Borrow && p.kind() == (c.handle_kind().mut_object() ? K::MutRef : K::Ref))
+    if (p.kind() == (c.handle_kind().mut_object() ? K::MutRef : K::Ref))
         return p.pointee();
     return {};
 }
@@ -134,7 +132,7 @@ bool unify(TypeRef c, TypeRef p, const std::vector<std::string>& generics, Subst
         s.emplace(std::move(n), c);
         return true;
     }
-    // ADR 0043 D1: `Box<dyn Tr>` is `Box<T>` at T = `dyn Tr`; `&dyn Tr` is `&T`, `&mut dyn Tr` `&mut T`.
+    // ADR 0047: `&dyn Tr` is `&T`, `&mut dyn Tr` `&mut T`.
     if (TypeRef inner = object_form_slot(c, p); inner && t_env && t_env->unsized_dyn_of)
         return unify(t_env->unsized_dyn_of(c), inner, generics, s, pack);
     if (p.kind() != c.kind()) return false;   // `[T]` and `&[T]` are two types, as in Rust
@@ -220,6 +218,23 @@ bool mentions_generic(TypeRef t, const std::vector<std::string>& g) {
     return mentions_generic(t.closure_ret(), g);
 }
 
+// `v` occurs in `t` under `s` (heads_unify's generics `vars`).
+static bool occurs_(std::string_view v, TypeRef t, const std::vector<std::string>& vars, const Subst& s) {
+    for (int n = 0; t && (t.kind() == K::TypeVar || t.kind() == K::ConstVar) && n < 64; ++n) {
+        if (!is_generic(vars, t.type_var_name())) return false;
+        if (t.type_var_name() == v) return true;
+        auto it = s.find(std::string(t.type_var_name()));
+        if (it == s.end()) return false;
+        t = it->second;
+    }
+    if (!t) return false;
+    if (occurs_(v, t.pointee(), vars, s) || occurs_(v, t.elem(), vars, s) || occurs_(v, t.closure_ret(), vars, s)) return true;
+    for (auto x : t.type_args()) if (occurs_(v, x, vars, s)) return true;
+    for (auto x : t.tuple_elems()) if (occurs_(v, x, vars, s)) return true;
+    for (auto x : t.closure_params()) if (occurs_(v, x, vars, s)) return true;
+    return false;
+}
+
 bool heads_unify(TypeRef a, TypeRef b, const std::vector<std::string>& vars, Subst& s) {
     auto var = [&](TypeRef t) {
         return t && (t.kind() == K::TypeVar || t.kind() == K::ConstVar) && is_generic(vars, t.type_var_name());
@@ -236,9 +251,12 @@ bool heads_unify(TypeRef a, TypeRef b, const std::vector<std::string>& vars, Sub
     b = resolve(b);
     if (!a || !b) return false;
     if (var(a) && var(b) && a.type_var_name() == b.type_var_name()) return true;
-    if (var(a)) { s[std::string(a.type_var_name())] = b; return true; }
-    if (var(b)) { s[std::string(b.type_var_name())] = a; return true; }
+    // The occurs check: `T = &T` has no finite solution (`Borrow<T> for T` and `Borrow<T> for &T`
+    // do not overlap).
+    if (var(a)) { if (occurs_(a.type_var_name(), b, vars, s)) return false; s[std::string(a.type_var_name())] = b; return true; }
+    if (var(b)) { if (occurs_(b.type_var_name(), a, vars, s)) return false; s[std::string(b.type_var_name())] = a; return true; }
     if (a.kind() != b.kind()) return false;
+    auto str_elem = [](TypeRef t) { return t.elem() && TypeRef(t.elem()).kind() == K::Str; };
     auto all = [&](auto xs, auto ys) {
         if (xs.size() != ys.size()) return false;
         for (size_t i = 0; i < xs.size(); ++i)
@@ -251,10 +269,13 @@ bool heads_unify(TypeRef a, TypeRef b, const std::vector<std::string>& vars, Sub
     case K::Ref:
     case K::MutRef:
         return heads_unify(a.pointee(), b.pointee(), vars, s);
+    // `str` is a slice whose element is the `Str` byte unit, which is no type:
+    // `[E]` does not unify with `str` (rustc: `str` and `[u8]` are distinct).
     case K::Slice:
-        return a.mut_ptr() == b.mut_ptr() && heads_unify(a.elem(), b.elem(), vars, s);
+        return a.mut_ptr() == b.mut_ptr() && str_elem(a) == str_elem(b) &&
+               heads_unify(a.elem(), b.elem(), vars, s);
     case K::UnsizedSlice:
-        return heads_unify(a.elem(), b.elem(), vars, s);
+        return str_elem(a) == str_elem(b) && heads_unify(a.elem(), b.elem(), vars, s);
     case K::Array:
         if (a.arr_size_var().empty() && b.arr_size_var().empty() && a.arr_size() != b.arr_size()) return false;
         return heads_unify(a.elem(), b.elem(), vars, s);
@@ -370,7 +391,7 @@ struct Solver {
             if (k == K::MutRef && self.pointee() && !fn)
                 return select(l.fn_mut, self.pointee(), args).holds();
             // `Box<F>: Fn*` when `F: Fn*` (Rust's `impl<F: Fn + ?Sized> Fn for Box<F>`).
-            if (is_stdlib_box_type(self) && !self.type_args().empty() && self.type_args()[0])
+            if (is_box(self) && !self.type_args().empty() && self.type_args()[0])
                 return select(trait, self.type_args()[0], args).holds();
             return std::nullopt;
         }
@@ -379,10 +400,11 @@ struct Solver {
         return std::nullopt;
     }
 
-    // Self against an impl's pattern; a `&[E]` against `&T` binds T = `[E]`.
+    // Self against an impl's pattern; a `&[E]` against `&T` (`&mut [E]` against
+    // `&mut T`) binds T = `[E]`.
     bool unify_self(TypeRef self, const ImplFact& f, Subst& s) const {
         if (unify(self, f.self, f.generics, s, f.pack)) return true;
-        if (self.kind() == K::Slice && f.self.kind() == K::Ref && env.unsized_of) {
+        if (self.kind() == K::Slice && f.self.kind() == (self.mut_ptr() ? K::MutRef : K::Ref) && env.unsized_of) {
             s.clear();
             if (TypeRef us = env.unsized_of(self)) return unify(us, f.self.pointee(), f.generics, s, f.pack);
         }
@@ -588,6 +610,19 @@ struct Solver {
 };
 
 }  // namespace
+
+bool bounds_imply(const Env& env, const std::vector<std::string>& bounds, std::string_view trait) {
+    std::vector<std::string> work(bounds.begin(), bounds.end());
+    std::unordered_set<std::string> seen;
+    while (!work.empty()) {
+        std::string id = std::move(work.back());
+        work.pop_back();
+        if (!seen.insert(id).second) continue;
+        if (id == trait || (id == env.lang.copy && trait == env.lang.clone)) return true;
+        if (env.supertraits) for (auto& s : env.supertraits(id)) work.push_back(s);
+    }
+    return false;
+}
 
 Selection select(const ImplTable& table, const Env& env, std::string_view trait, TypeRef self,
                  const std::vector<TypeRef>& args, const FnSig* sig) {

@@ -736,6 +736,7 @@ private:
     // later (macro arguments, ADR 0030 R0) can give its nodes their real lines.
     std::set<std::string> raw_caps_;
     std::string        cur_rule_group_; // current rule's group tag (empty = none)
+    std::string        cur_rule_name_;  // current rule (for generator errors)
     std::string        cur_fold_var_;   // name of the fold accumulator variable (for $0)
     std::string        fold_init_cap_;  // cap name to initialise the next fold REP from
 
@@ -1172,7 +1173,7 @@ private:
             w.line("bool  try_token(TK kind);");
             w.line("Token expect_token(TK kind, std::string_view what);");
             if (grammar_uses_gt_type(g_))
-                w.line("bool  try_token_gt(); // GT_TYPE pseudo-token: also splits SHR (>>) into two GTs");
+                w.line("bool  try_token_gt(); // GT_TYPE pseudo-token: also splits `>>` / `>=` / `>>=` after their leading `>`");
             if (grammar_uses_lt_type(g_))
                 w.line("bool  try_token_lt(); // LT_TYPE pseudo-token: also splits SHL (<<) into two LTs");
             if (grammar_uses_raw_group(g_)) {
@@ -1333,13 +1334,18 @@ private:
             w.line("next_token(); return true;");
             w.dedent();
             w.line("}");
-            w.line("if (t.kind == TK::SHR) {");
+            // rustc's `break_and_eat(Gt)`: a compound token that STARTS with `>`
+            // closes the list and leaves its rest as the next token, unglued:
+            // `>>` -> `>` `>`, `>=` -> `>` `=`, `>>=` -> `>` `>=`.
+            w.line("TK rest = t.kind == TK::SHR ? TK::GT : t.kind == TK::GE ? TK::ASSIGN");
+            w.line("        : t.kind == TK::SHR_EQ ? TK::GE : TK::Eof;");
+            w.line("if (rest != TK::Eof) {");
             w.indent();
             w.line("if (t.line > furthest_.line || (t.line == furthest_.line && t.text.data() >= furthest_.text.data()))");
             w.line("    furthest_ = t;");
             w.line("next_token();");
-            w.line("la_ = Token{TK::GT, t.text.substr(1, 1), t.line};");
-            w.line("last_end_ = static_cast<uint32_t>(t.text.data() + 1 - source_.data());  // half of `>>`");
+            w.line("la_ = Token{rest, t.text.substr(1), t.line};");
+            w.line("last_end_ = static_cast<uint32_t>(t.text.data() + 1 - source_.data());  // the leading `>`");
             w.line("have_la_ = true;");
             w.line("return true;");
             w.dedent();
@@ -1958,14 +1964,17 @@ private:
 
                 if (!float_tok.empty()) {
                     // Longest-match: decimal-only → if next is '.' followed by digit, it's a float.
-                    // But NOT if the token started right after a '.': that's a tuple index (t.1.0).
+                    // But NOT if the token started right after a lone '.': that's a tuple index
+                    // (t.1.0); after `..` it is a range bound (`0.0..1.5`).
+                    w.line("const bool tuple_index = start > 0 && source_[start - 1] == '.' &&");
+                    w.line("    !(start > 1 && source_[start - 2] == '.');");
                     if (hex || bin || oct) {
                         w.line("if (base == 10 && pos_ < source_.size() && source_[pos_] == '.'");
                     } else {
                         w.line("if (pos_ < source_.size() && source_[pos_] == '.'");
                     }
                     w.line("    && pos_+1 < source_.size() && std::isdigit(source_[pos_+1])");
-                    w.line("    && !(start > 0 && source_[start - 1] == '.')) {");
+                    w.line("    && !tuple_index) {");
                     w.indent();
                     w.line("++pos_; // consume '.'");
                     w.line("while (pos_ < source_.size() && (std::isdigit(source_[pos_]) || source_[pos_] == '_')) ++pos_;");
@@ -1987,6 +1996,19 @@ private:
                     w.fmt("return {{TK::{}, source_.substr(start, pos_ - start), start_line_}};", float_tok);
                     w.dedent();
                     w.line("}");
+                    // A FLOAT whose fraction is optional (`\.([0-9]...)?`) takes a trailing '.' as
+                    // rustc's lexer: `3.` is a float unless a '.' (`3..4`) or an identifier start
+                    // (`3.max(4)`, `3.e5`) follows.
+                    if (float_pat.find("\\.([0-9]") != std::string_view::npos) {
+                        w.line(hex || bin || oct
+                                   ? "if (base == 10 && pos_ < source_.size() && source_[pos_] == '.' && !tuple_index"
+                                   : "if (pos_ < source_.size() && source_[pos_] == '.' && !tuple_index");
+                        w.line("    && !(pos_+1 < source_.size() && (source_[pos_+1] == '.' || source_[pos_+1] == '_' ||");
+                        w.line("                                    std::isalpha((unsigned char)source_[pos_+1])))) {");
+                        w.line("    ++pos_;");
+                        w.fmt("    return {{TK::{}, source_.substr(start, pos_ - start), start_line_}};", float_tok);
+                        w.line("}");
+                    }
                     // Bare-mantissa exponent FLOAT (no decimal point): `5e9`,
                     // `5e-11`, `2E+3` → FLOAT. Only base-10 decimal integers
                     // upgrade; requires `e`/`E` then (optional sign and) a digit.
@@ -2342,6 +2364,7 @@ private:
     void emit_rule(CodeWriter& w, const Rule& rule) {
         lc_ = 0;  // reset label counter for this rule
         cur_rule_group_ = rule.group;
+        cur_rule_name_  = rule.name;
 
         // Packrat wrapper.  Key is the logical position of the next
         // token-to-lex — NOT `pos_` directly, because `pos_` points past
@@ -3279,6 +3302,60 @@ private:
         w.line("}");
     }
 
+    static bool is_spread(const ActionField& f) { return f.name.rfind("...$", 0) == 0; }
+
+    // `...$N` (a map spread): $N must be a rule whose every alternative builds a
+    // map (an action, no spread of its own), and no key may be set twice: not
+    // by the outer map, not by two spreads. A violation is a generator error,
+    // never a silent overwrite. Returns the slots the spreads may add.
+    // A field's key code as emit_action resolves it: the rule's group first.
+    int32_t field_code(const std::string& group, const std::string& name) const {
+        if (!group.empty())
+            for (const auto& f : g_.fields) if (f.group == group && f.name == name) return f.code;
+        for (const auto& f : g_.fields) if (f.group.empty() && f.name == name) return f.code;
+        return -1;
+    }
+
+    int check_spreads(const Action& action, const std::vector<Item>& seq) {
+        // By KEY CODE, not name: %fields shares slots (NAME_VAR reuses WHERE's
+        // 38), and two names on one code would overwrite each other.
+        std::map<int32_t, std::string> taken;
+        for (const auto& f : action.fields)
+            if (!is_spread(f)) taken[field_code(cur_rule_group_, f.name)] = f.name;
+        int slots = 0;
+        for (const auto& f : action.fields) {
+            if (!is_spread(f)) continue;
+            size_t idx = size_t(f.expr.index);
+            if (idx == 0 || idx > seq.size())
+                schema_error(std::format("rule '{}': `{}` names no item of the sequence", cur_rule_name_, f.name));
+            const Item& it = seq[idx - 1];
+            const Rule* r = nullptr;
+            if (it.kind == int32_t(ast::RULE_REF) && it.grammar_alias.empty())
+                for (const auto& rr : g_.rules) if (rr.name == it.name) r = &rr;
+            if (!r)
+                schema_error(std::format("rule '{}': `{}` is not a rule of this grammar, so not a map", cur_rule_name_, f.name));
+            int most = 0;
+            std::map<int32_t, std::string> keys;
+            for (const auto& a : r->alts) {
+                if (!a.action)
+                    schema_error(std::format("rule '{}': `{}` spreads '{}', whose alternative has no map action", cur_rule_name_, f.name, r->name));
+                for (const auto& sf : a.action->fields) {
+                    if (is_spread(sf) || sf.name == "CODE")
+                        schema_error(std::format("rule '{}': `{}` spreads '{}', which sets `{}`", cur_rule_name_, f.name, r->name, sf.name));
+                    keys[field_code(r->group, sf.name)] = sf.name;
+                }
+                most = std::max(most, int(a.action->fields.size()));
+            }
+            for (const auto& [code, nm] : keys)
+                if (auto t = taken.find(code); t != taken.end())
+                    schema_error(std::format("rule '{}': `{}` sets `{}` (key {}), which this map already sets as `{}`",
+                                             cur_rule_name_, f.name, nm, code, t->second));
+            taken.insert(keys.begin(), keys.end());
+            slots += most - 1;   // the spread entry itself was counted as one field
+        }
+        return slots;
+    }
+
     void emit_action(CodeWriter& w, const Action& action,
                      const std::vector<std::string>& captures,
                      const std::vector<Item>& seq,
@@ -3287,9 +3364,12 @@ private:
         // numeric-key TOMs (%fields/%nodes) or typed schema nodes (%schema),
         // never both.
         if (g_.schema_mode()) {
+            for (const auto& f : action.fields)
+                if (is_spread(f)) schema_error(std::format("`{}`: a map spread is not supported in schema mode", f.name));
             emit_schema_action(w, action, captures, seq, out_cap);
             return;
         }
+        const int spread_slots = check_spreads(action, seq);
         const bool has_raw_line_field = std::any_of(g_.fields.begin(), g_.fields.end(),
             [](const auto& f) { return f.group.empty() && f.name == "RAW_LINE"; });
         auto raw_line_cap = [&](const auto& field) -> std::string {
@@ -3306,12 +3386,31 @@ private:
             if (!raw_line_cap(field).empty()) raw_line_stamps += has_raw_off_field ? 2 : 1;
         const bool has_span_field = std::any_of(g_.fields.begin(), g_.fields.end(),
             [](const auto& f) { return f.group.empty() && f.name == "SRC_SPAN"; });
-        int slot_count = int(action.fields.size()) + 2 + raw_line_stamps
+        int slot_count = int(action.fields.size()) + spread_slots + 2 + raw_line_stamps
                        + (has_span_field ? 1 : 0); // +1 CODE, +1 SRC_LINE, +RAW_LINE, +SRC_SPAN
         w.fmt("auto* node = logos::writ::WritAccess::raw_tiny_map(doc_, {}).get();", slot_count);
 
         for (const auto& field : action.fields) {
             const auto& expr = field.expr;
+            if (is_spread(field)) {
+                // `...$N`: copy the captured sub-rule node's keys (check_spreads
+                // proved them disjoint from this map's); its own auto-stamped
+                // CODE / SRC_LINE / SRC_SPAN / RAW_* stay behind.
+                const std::string& cap = captures[size_t(expr.index)];
+                w.fmt("if ({}.is_pointer()) {{", cap);
+                w.fmt("    const auto* sp_ = reinterpret_cast<const logos::writ::TinyObjectMap*>({}.resolve());", cap);
+                w.fmt("    for (uint8_t k_ = 0; k_ < logos::writ::TinyObjectMap::MAX_KEYS; ++k_) {{");
+                std::string skip = std::format("k_ == {}::CODE.code || k_ == {}::SRC_LINE.code", ast_ns_, ast_ns_);
+                for (const char* auto_f : {"SRC_SPAN", "RAW_LINE", "RAW_OFF"})
+                    if (std::any_of(g_.fields.begin(), g_.fields.end(),
+                                    [&](const auto& f) { return f.group.empty() && f.name == auto_f; }))
+                        skip += std::format(" || k_ == {}::{}.code", ast_ns_, auto_f);
+                w.fmt("        if (!sp_->has_key(k_) || {}) continue;", skip);
+                w.fmt("        node->put(k_, sp_->get(k_), logos::writ::WritAccess::arena(doc_)).get();");
+                w.fmt("    }}");
+                w.fmt("}}");
+                continue;
+            }
             // Resolve field name: prefer the rule's group, fall back to global.
             std::string field_const;
             bool found_in_group = false;

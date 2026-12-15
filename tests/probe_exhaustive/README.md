@@ -65,3 +65,20 @@ None. P01, a by-value `self` moved out of a borrow through a bound, and P02, a `
     tests/probe_exhaustive/probegen.py --emit rm_rmb_proj_ref                # both texts of one program
 
 `LOGOSC`, `LOGOS_LIB_DIR` and `RUSTC` override the toolchain, as in dyn_exhaustive. When `build/` may be rebuilt during a run, measure a copy.
+
+## The `rcv_*` family: declared receiver types (ADR 0057 G0)
+
+`rcvgen.py` generates methods whose receiver is a declared type, `self: R[Self]`, and calls them at every receiver site. The oracle is rustc 1.98.1 with `RUSTC_BOOTSTRAP=1` and `#![feature(arbitrary_self_types, derive_coerce_pointee)]`. Logos accepts the attribute and ignores it (DIVERGENCES A5). The family has its own ledger, `rcv_failures.ledger`, and its own digests, `corpus.rcv_<tier>.sha256`. lt runs it as `logos_28_probe_exhaustive_rcv_{smoke,full,refuse}`. Program id: `rcv_<decl>_<wrap>_<site>_<shadow>_<ctx>`.
+
+| axis | values |
+|---|---|
+| `decl` | `inh` (inherent), `trm` (trait method), `trd` (trait default body), `tsz` (`where Self: Sized`) |
+| `wrap` | `box`, `rc`, `arc`, `pinm` (`Pin<&mut _>`), `pinb` (`Pin<Box<_>>`), `rbox` (`&Box`), `rrc` (`&Rc`), `bbox` (`Box<Box>`), `deref` (user `Deref`), `recv` (user `Receiver`), `hdl` (`#[derive(CoercePointee)]` with `Receiver`); invalid: `vec`, `di32` (`D<i32>`), `ptr` (`*const Self`), `tpar` (a method type parameter) |
+| `site` | `own`, `ref` (`(&r).m()`), `boxed` (`Box<R[S]>`), `plain` (`S`), `dyn` (`R[dyn Tr]`), `gen` (`T: Tr`), `path` (`S::m(r)` / `Tr::m(r)`), `twice` |
+| `shadow` | `none`; a same-named method on the wrapper by value (`sv`), by `&` (`sr`), by `&mut` (`sm`), as a trait method on a std wrapper and inherent on a user one; `st`, a trait method on a user wrapper |
+| `ctx` | `conc` (in `main`), `gfn` (in a generic `fn go<U>`) |
+
+- The full tier is the product after `redundant()` and `infeasible()`; smoke is all-pairs. `hdl` at `dyn` is infeasible until ADR 0055 R4p.
+- The refuse tier has one template per rule: E0307 (two), E0801, E0658, E0053, E0034 (by value and by `&`), E0038 (no `DispatchFromDyn`; `&Box<Self>`), E0382, E0507, E0599 (a second receiver step; a plain value) and E0119. Each template's rustc code is written by hand in `NEG` and checked on every run.
+- Valgrind, definite leaks included, runs on the `dyn` and `twice` cells that agree.
+- A ledger row's third column is the row that closes it: ADR 0057 R1, R2, R3 or R4, or ADR 0055 R4p.

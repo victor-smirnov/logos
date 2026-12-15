@@ -274,7 +274,7 @@ writ_map ::= '{' (writ_entry (',' writ_entry)* ','?)? '}' ; a brace-delimited, c
 
 ### `grammar.writ.type-literal` — Writ embedded type literal `<type: T>`
 
-A Writ value may embed a Logos Type as a first-class value via `'<' 'type' ':' simple_type '>'`, producing a WRIT_TYPE_LIT node carrying the rendered type T. Any simple_type is accepted, including generic instantiations (e.g. Vec&lt;u8&gt;, Result&lt;T,E&gt;); it renders back as `<type: T>`.
+A Writ value may embed a Logos Type as a first-class value via `'<' 'type' ':' type_ref '>'`, producing a WRIT_TYPE_LIT node carrying the rendered type T. Any type_ref is accepted, including generic instantiations (e.g. Vec&lt;u8&gt;, Result&lt;T,E&gt;) and tuples (e.g. (i64, u64), a tuple key column); the closing `>` may be the second half of a `>>` that also closes a generic (`<type:Vec<(i64, u64)>>`); it renders back as `<type: T>`.
 
 **Divergence:** No Rust analogue; type-as-value embedding.
 

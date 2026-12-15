@@ -28,6 +28,11 @@
 #     "`return` value lowered to no value".
 #  3. good/ (the same module with the call defined): builds, rc 0 — the
 #     derive-driven metaprog round itself is not what refuses.
+#  4. hcallee/: the undefined call is in another file's fn that a metaprog
+#     HANDLER calls. That body runs in this round, so the round reports the
+#     call with its location. CONTROL, measured: the binary before the fix
+#     stubbed the callee to a trap and the handler died on it, rc 132 (SIGILL),
+#     with no diagnostic.
 set -uo pipefail
 
 LOGOSC="${1:?logosc}"
@@ -73,6 +78,14 @@ fi
 
 emit tests/logos/mround_dangling/good/mround-dangling-good.module "$WORK/libgood.a"; rc=$?
 [ "$rc" = "0" ] || { bad "good/: the defined twin did not build (rc=$rc)"; tail -5 "$WORK/libgood.a.log"; }
+
+emit tests/logos/mround_dangling/hcallee/mround-dangling-hcallee.module "$WORK/libhcallee.a"; rc=$?
+[ "$rc" = "1" ] || bad "hcallee/: rc=$rc, want 1 (a located error)"
+grep -qF "b.logos:3:8: error [fn helper2]: call to undefined function 'no_such_fn'" "$WORK/libhcallee.a.log" \
+    || { bad "hcallee/: no located 'call to undefined function' error"; tail -5 "$WORK/libhcallee.a.log"; }
+if grep -q "internal:\|deferred to a trap" "$WORK/libhcallee.a.log"; then
+    bad "hcallee/: the round lowered the callee"
+fi
 
 if [ "$fail" = "0" ]; then
     echo "mround_dangling: the undefined callee is refused with its location; the twin builds"

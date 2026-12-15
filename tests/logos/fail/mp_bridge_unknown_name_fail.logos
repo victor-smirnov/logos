@@ -1,0 +1,17 @@
+// ADR 0059 R0 battery (R1a): an unknown name is a compile error at the hook, never a zero answer (D4; today `type_decl_kind` answered UNKNOWN and the name queries answered "").
+package mp_bridge_unknown_name_fail;
+
+use logos.std.compiler.metaprog;
+
+#[metaprog_handler("mpb")]
+fn mpb_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder == (0 as *mut u8) { return; }
+    let _n: u64 = type_named("NoSuchTypeAnywhere", target_offset).size();
+    return;
+}
+
+#[mpb]
+pub struct Anchor { pub a: i64 }
+
+fn main() -> i32 { return 0i32; }

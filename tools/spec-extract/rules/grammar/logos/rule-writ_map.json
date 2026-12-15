@@ -304,7 +304,7 @@
       "id": "grammar.writ.type-literal",
       "domain": "grammar",
       "title": "Writ embedded type literal `<type: T>`",
-      "statement": "A Writ value may embed a Logos Type as a first-class value via `'<' 'type' ':' simple_type '>'`, producing a WRIT_TYPE_LIT node carrying the rendered type T. Any simple_type is accepted, including generic instantiations (e.g. Vec<u8>, Result<T,E>); it renders back as `<type: T>`.",
+      "statement": "A Writ value may embed a Logos Type as a first-class value via `'<' 'type' ':' type_ref '>'`, producing a WRIT_TYPE_LIT node carrying the rendered type T. Any type_ref is accepted, including generic instantiations (e.g. Vec<u8>, Result<T,E>) and tuples (e.g. (i64, u64), a tuple key column); the closing `>` may be the second half of a `>>` that also closes a generic (`<type:Vec<(i64, u64)>>`); it renders back as `<type: T>`.",
       "evidence": [
         "tools/peg_gen_cpp/grammars/logos.peg#L2941-L2948",
         "src/compiler/sema_render.cpp#L1526-L1531"

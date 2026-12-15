@@ -1,0 +1,5 @@
+// `&S<[i32; 2]>` at `&S<[i64]>`: the slice-tail unsize keeps the element type. rustc 1.98.1: E0308.
+package slice_tail_unsize_elem_mismatch_fail;
+use logos.mem.boxed;
+struct S<T: ?Sized> { a: i64, t: T }
+fn main() -> i32 { let q: S<[i32; 2]> = S { a: 10, t: [1, 2] }; let r: &S<[i64]> = &q; return r.a as i32; }

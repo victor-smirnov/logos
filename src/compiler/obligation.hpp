@@ -145,9 +145,8 @@ private:
     std::unordered_map<std::string, OfTrait> by_trait_;
 };
 
-// ADR 0043 D1: the pattern's `T` slot when `pattern` is the form of the trait
-// object `concrete` (`Box<T>` for `Box<dyn Tr>`, `&T` / `&mut T` for a borrowed
-// one), which then binds T to `dyn Tr`; null otherwise.
+// ADR 0047: the pattern's `T` slot when `pattern` is the form of the borrowed trait
+// object `concrete` (`&T` / `&mut T`), which then binds T to `dyn Tr`; null otherwise.
 TypeRef object_form_slot(TypeRef concrete, TypeRef pattern);
 
 // Unify a concrete (or partly generic) type with an impl pattern, binding the
@@ -187,6 +186,11 @@ bool mentions_generic(TypeRef t, const std::vector<std::string>& generics);
 
 Selection select(const ImplTable& table, const Env& env, std::string_view trait, TypeRef self,
                  const std::vector<TypeRef>& args, const FnSig* sig = nullptr);
+
+// A type parameter bounded by `bounds` (identities) holds `trait`: a bound, a
+// supertrait of one (env.supertraits), or Clone through Copy (Rust's `trait
+// Copy: Clone`; the stdlib declaration names no supertrait).
+bool bounds_imply(const Env& env, const std::vector<std::string>& bounds, std::string_view trait);
 
 // Every impl that answers `self: trait<args>` (its pattern unifies, its own
 // bounds hold), each with its substitution: the caller picks among overloads.

@@ -1034,7 +1034,7 @@ pub fn incr_rowid_text(t: &ElTypes, row_ty: &str, v: &str, ty_out: &mut String,
     // is absent from the enumeration above, and an identity without it would
     // call two rows that differ only there one row — the defect the row
     // identity exists to close, accepted silently.
-    if i != struct_field_count(row_ty) { return false; }
+    if !is_type_path(row_ty) || i != struct_field_count(row_ty) { return false; }
     ty_out.push_str(")");
     ex_out.push_str(")");
     return true;

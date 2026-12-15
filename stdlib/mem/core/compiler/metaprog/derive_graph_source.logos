@@ -59,25 +59,33 @@ fn gs_sv<'a>(s: SView) -> &'a str {
     return unsafe { str_from_raw(s.ptr, s.len as usize) };
 }
 
-fn gs_is(s: SView, w: &str) -> bool {
-    return str_eq(gs_sv(s), w);
+// The field classes are read from the type handles (ADR 0059 R6), not from the
+// field's written spelling: an alias field (`type N = i64; x: N`) is the class
+// of its target, and a nested walker is named by the struct's declaration.
+
+// `&str` / `&'a str`: a reference whose pointee is `str`.
+fn gs_ref_str(t: TypeH, h_str: TypeH) -> bool {
+    let k: u32 = t.kind();
+    return (k == TYPE_KIND_SLICE || k == TYPE_KIND_REF) && t.ref_pointee().ix == h_str.ix;
 }
 
-// A borrowed `str` type node (`&str`, `&'a str`): REF_TYPE (129) over a POINTEE
-// (key 18) named `str`. Such a node has no NAME of its own.
-fn gs_ref_str(view: &OView, t: WAny) -> bool {
-    if t.is_null() || (view.ast_node_code(t) & (0xFFFF as u64)) != (129 as u64) { return false; }
-    let p: WAny = view.tiny_map_get(t, 18 as u8);
-    return !p.is_null() && gs_is(view.ast_node_name(p), "str");
+// A `Vec<_>` instance.
+fn gs_is_vec(t: TypeH, h_vec: TypeH) -> bool {
+    let k: u32 = t.kind();
+    return (k == TYPE_KIND_STRUCT || k == TYPE_KIND_ENUM) && t.arg_count() > (0 as u64)
+        && t.generic_head().ix == h_vec.ix;
 }
 
-// The first type argument NODE of a field's generic type (`Vec<T>` → T).
-fn gs_arg0(view: &OView, fld: WAny) -> WAny {
-    let ty: WAny = view.ast_type_child(fld);
-    if ty.is_null() { return ty; }
-    let items: WAny = view.tiny_map_get(ty, 2 as u8);
-    if items.is_null() || view.array_len(items) == (0 as u64) { return items; }
-    return view.array_get(items, 0 as u64);
+// The walker a struct-typed value recurses into: `__gs_walk_<declared name>`.
+// A type with no declaration (a scalar the classes above do not take) keeps its
+// spelling, and the call names a fn nobody emitted, as before.
+fn gs_walker(t: TypeH, out: &mut String) {
+    let dp: &str = t.decl_path();
+    let nm: &str = if dp.len() > 0 { dp } else { t.spelling() };
+    let mut b: i64 = nm.len() as i64;
+    while b > 0i64 && str_byte_at(nm, b - 1i64) != 58u8 { b = b - 1i64; }
+    out.push_str("__gs_walk_");
+    while b < nm.len() as i64 { out.push_u8(str_byte_at(nm, b)); b = b + 1i64; }
 }
 
 #[metaprog_handler("derive_graph_source")]
@@ -110,38 +118,42 @@ fn derive_graph_source_hook(target_offset: u32) -> () {
     // that owns them; the only runtime content is the field NAME (as a binding
     // via `#f` and as its own label via `##f`) and, for a Vec, the element type.
     let mut flds: Vec<ExprBlob> = Vec::<ExprBlob>::new();
+    let tt: TypeH = target_type();
+    let h_str: TypeH = type_named("str", target_offset);
+    let h_vec: TypeH = type_named("logos.mem.collections.vec.Vec", target_offset);
     let nf: u64 = view.ast_struct_field_count(item);
     let mut i: u64 = 0 as u64;
     while i < nf {
         let fld: WAny = view.ast_struct_field(item, i);
         let fsv: SView = view.ast_field_name(fld);
         let f: Ident = Ident { ptr: fsv.ptr, len: fsv.len };
-        let tname: SView = view.ast_field_type_name(fld);
-        if gs_is(tname, "i64") {
+        let ft: TypeH = tt.field_type(i);
+        let fk: u32 = ft.kind();
+        if fk == TYPE_KIND_I64 {
             flds.push(quote_block! {
                 out.push((id, ##f, -1i64, (&v.#f as *const i64) as i64, "i64", 0i64, v.#f, ""));
             });
-        } else if gs_is(tname, "bool") {
+        } else if fk == TYPE_KIND_BOOL {
             flds.push(quote_block! {
                 out.push((id, ##f, -1i64, (&v.#f as *const bool) as i64, "bool", 0i64,
                           if v.#f { 1i64 } else { 0i64 }, ""));
             });
-        } else if gs_is(tname, "str") {
+        } else if ft.ix == h_str.ix {
             flds.push(quote_block! {
                 out.push((id, ##f, -1i64, (&v.#f as *const str) as i64, "str", 0i64, 0i64, v.#f));
             });
-        } else if gs_ref_str(&view, view.ast_type_child(fld)) {
+        } else if gs_ref_str(ft, h_str) {
             flds.push(quote_block! {
                 out.push((id, ##f, -1i64, (&v.#f as *const &str) as i64, "str", 0i64, 0i64, v.#f));
             });
-        } else if gs_is(tname, "f64") {
+        } else if fk == TYPE_KIND_F64 {
             // vi = IEEE-754 bits (kind "f64"), same contract as the Writ
             // walker: exact, Hash/Eq-sound; consume via f64_from_bits.
             flds.push(quote_block! {
                 out.push((id, ##f, -1i64, (&v.#f as *const f64) as i64, "f64", 0i64,
                           f64_to_bits(v.#f) as i64, ""));
             });
-        } else if gs_is(tname, "Vec") && gs_ref_str(&view, gs_arg0(&view, fld)) {
+        } else if gs_is_vec(ft, h_vec) && gs_ref_str(ft.arg(0 as u64), h_str) {
             flds.push(quote_block! {
                 {
                     let __vid: i64 = (&v.#f as *const Vec<&str>) as i64;
@@ -155,7 +167,8 @@ fn derive_graph_source_hook(target_offset: u32) -> () {
                     }
                 }
             });
-        } else if gs_is(tname, "Vec") {
+        } else if gs_is_vec(ft, h_vec) {
+            let et: TypeH = ft.arg(0 as u64);
             let at: SView = view.ast_field_type_arg0_name(fld);
             let a: Ident = Ident { ptr: at.ptr, len: at.len };
             // The ELEMENT statement — a leaf row for a scalar element, a
@@ -163,20 +176,19 @@ fn derive_graph_source_hook(target_offset: u32) -> () {
             // element place in every case, so only the row (or the callee)
             // differs, and each of the three is spelled whole.
             let mut elem: ExprBlob = quote_block! { };
-            if gs_is(at, "i64") {
+            if et.kind() == TYPE_KIND_I64 {
                 elem = quote_block! {
                     out.push((__vid, "", __k as i64, (&__s[__k] as *const i64) as i64, "i64", 0i64,
                               __s[__k], ""));
                 };
-            } else if gs_is(at, "str") {
+            } else if et.ix == h_str.ix {
                 elem = quote_block! {
                     out.push((__vid, "", __k as i64, (&__s[__k] as *const str) as i64, "str", 0i64,
                               0i64, __s[__k]));
                 };
             } else {
                 let mut ws: String = String::new();
-                ws.push_str("__gs_walk_");
-                ws.push_str(gs_sv(at));
+                gs_walker(et, &mut ws);
                 let wel: Ident = Ident::new(ws.as_str());
                 elem = quote_block! { #wel(&__s[__k], __vid, "", __k as i64, out); };
             }
@@ -218,8 +230,7 @@ fn derive_graph_source_hook(target_offset: u32) -> () {
             // names a fn nobody emitted, and the unknown-fn error names the
             // missing derive.
             let mut ns: String = String::new();
-            ns.push_str("__gs_walk_");
-            ns.push_str(gs_sv(tname));
+            gs_walker(ft, &mut ns);
             let wsub: Ident = Ident::new(ns.as_str());
             flds.push(quote_block! { #wsub(&v.#f, id, ##f, -1i64, out); });
         }

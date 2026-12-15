@@ -84,7 +84,7 @@ fn main() -> i64 {
         let mut cnt: i64 = 0i64;
         let p: *mut i64 = &mut cnt;
         {
-            let b: Box<dyn Speak> = box_new(Tracked { c: p, v: 5i64 });
+            let b: Box<dyn Speak> = Box::new(Tracked { c: p, v: 5i64 });
             if b.say() != 5i64 { return 3; }
         }   // b dropped here -> Tracked::drop via vtable[0]
         if cnt != 1i64 { return 4; }
@@ -187,7 +187,7 @@ fn main() -> i64 {
         let mut cnt2: i64 = 0i64;
         let p2: *mut i64 = &mut cnt2;
         {
-            let bd: Box<dyn Speak> = box_new(DConcrete { c: p2, x: 8i64, y: 9i64 });
+            let bd: Box<dyn Speak> = Box::new(DConcrete { c: p2, x: 8i64, y: 9i64 });
             if bd.say() != 17i64 { return 28; }
         }
         if cnt2 != 1i64 { return 38; }   // owning Box<dyn> drop ran concrete glue

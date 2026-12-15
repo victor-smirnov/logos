@@ -1,0 +1,52 @@
+// quote_item! `#( s1 s2 … )*`: a statement group's body is a SEQUENCE, emitted
+// whole and in order every iteration (Rust quote!), spliced into the enclosing
+// statement list so its bindings stay in scope after the group.
+package main;
+
+use logos.std.compiler.metaprog;
+use logos.mem.collections.vec;
+use logos.std.fmt;
+
+fn gen() -> QuoteItemBlob {
+    let mut f: Vec<Ident> = Vec::<Ident>::new(); f.push(Ident::new("a")); f.push(Ident::new("ccc"));
+    let mut g: Vec<Ident> = Vec::<Ident>::new(); g.push(Ident::new("bb")); g.push(Ident::new("d"));
+    let mut x: Vec<Vec<Ident>> = Vec::<Vec<Ident>>::new();
+    let mut x0: Vec<Ident> = Vec::<Ident>::new(); x0.push(Ident::new("a")); x0.push(Ident::new("bb"));
+    let mut x1: Vec<Ident> = Vec::<Ident>::new(); x1.push(Ident::new("ccc")); x1.push(Ident::new("d"));
+    x.push(x0); x.push(x1);
+    return quote_item! {
+        fn three(p: u32, q: u32) -> u32 { return p * 10u32 + q; }
+        fn s_seq() -> u32 {
+            let mut t: u32 = 0u32;
+            #( let #f: u32 = ##f.len() as u32; t = t * 10u32 + #f; )*
+            return t * 10u32 + a;
+        }
+        fn s_inner_first() -> u32 {
+            let mut t: u32 = 0u32;
+            #( #( let #x: u32 = ##x.len() as u32; )* t = t * 100u32 + three(#( #x ),*); )*
+            return t;
+        }
+        fn s_inner_seq() -> u32 {
+            let mut t: u32 = 0u32;
+            #( #( let #x: u32 = ##x.len() as u32; t = t * 10u32 + #x; )* )*
+            return t;
+        }
+        fn s_cursorless() -> u32 {
+            let mut t: u32 = 0u32;
+            #( t = t + 100u32; let #f: u32 = ##f.len() as u32; t = t + #f; )*
+            return t;
+        }
+        fn s_two_cursors() -> u32 {
+            let mut t: u32 = 0u32;
+            #( t = t * 10u32 + (##f.len() as u32); t = t * 10u32 + (##g.len() as u32); )*
+            return t;
+        }
+    };
+}
+
+metacall gen();
+
+fn main() -> i32 {
+    println!("{} {} {} {} {}", s_seq(), s_inner_first(), s_inner_seq(), s_cursorless(), s_two_cursors());
+    return 0;
+}

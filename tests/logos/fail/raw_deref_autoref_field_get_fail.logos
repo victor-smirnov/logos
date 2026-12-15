@@ -1,0 +1,11 @@
+// dangerous_implicit_autorefs through a field projection: `(*p).v.get(0)` peels `.v` to the raw deref `*p`, and
+// `get` is `#[rustc_no_implicit_autorefs]`. rustc 1.98.1 --edition 2021: error.
+package raw_deref_autoref_field_get_fail;
+struct S { v: Vec<i64> }
+fn f(p: *const S) -> i64 { unsafe { (*p).v.get(0) } }
+fn main() -> i32 {
+    let mut v: Vec<i64> = Vec::new();
+    v.push(1);
+    let s = S { v: v };
+    return f(&s) as i32;
+}

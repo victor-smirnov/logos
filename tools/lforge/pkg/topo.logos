@@ -4,6 +4,7 @@
 
 package lforge.topo;
 use logos.lang.mem;
+use logos.lang.alloc;
 
 use logos.mem.string;
 use logos.lang.str;
@@ -43,7 +44,7 @@ pub fn topo_order(targets: &Vec<Target>, externals: &Vec<ExternalLib>) -> Result
         let n: usize = targets.length();
 
     // state: 0 = unvisited, 1 = visiting (on stack), 2 = done.
-    let state: *mut u8 = alloc(n);
+    let state: *mut u8 = alloc(Layout::from_size_align_unchecked(n, 8));
     let mut s_init: usize = 0;
     while s_init < n { state[s_init] = 0 as u8; s_init = s_init + 1; }
 
@@ -53,8 +54,8 @@ pub fn topo_order(targets: &Vec<Target>, externals: &Vec<ExternalLib>) -> Result
     let mut err_buf: String = String::new();
     let mut have_err: bool = false;
     // Iterative DFS using an explicit stack of (target_idx, dep_cursor).
-    let mut work_idx: *mut usize = alloc(n * 8) as *mut usize;
-    let mut work_cur: *mut usize = alloc(n * 8) as *mut usize;
+    let mut work_idx: *mut usize = alloc(Layout::from_size_align_unchecked(n * 8, 8)) as *mut usize;
+    let mut work_cur: *mut usize = alloc(Layout::from_size_align_unchecked(n * 8, 8)) as *mut usize;
     let mut top: usize = 0;
 
     let mut start: usize = 0;
@@ -117,9 +118,9 @@ pub fn topo_order(targets: &Vec<Target>, externals: &Vec<ExternalLib>) -> Result
         start = start + 1;
     }
 
-    dealloc(state);
-    dealloc(work_idx as *mut u8);
-    dealloc(work_cur as *mut u8);
+    dealloc(state, Layout::from_size_align_unchecked(n, 8));
+    dealloc(work_idx as *mut u8, Layout::from_size_align_unchecked(n * 8, 8));
+    dealloc(work_cur as *mut u8, Layout::from_size_align_unchecked(n * 8, 8));
     if have_err {
         return Result::Err(ManifestError { message: err_buf });
     }

@@ -52,11 +52,14 @@ pub fn ACC_RANGE() -> i32 { return 2i32; }
 // a range over the same column — so preferring it is sound without uniqueness.
 // When multiplicity becomes declarable, this is the field it refines.
 pub fn CARD_ONE() -> i32  { return 0i32; }
-pub fn CARD_PART() -> i32 { return 1i32; }
-pub fn CARD_ALL() -> i32  { return 2i32; }
+// ADR 0048 R21: a range bounded at both ends is narrower than a one-sided one.
+pub fn CARD_SPAN() -> i32 { return 1i32; }
+pub fn CARD_PART() -> i32 { return 2i32; }
+pub fn CARD_ALL() -> i32  { return 3i32; }
 
 pub fn ap_card_name(c: i32) -> &'static str {
     if c == CARD_ONE()  { return "one key"; }
+    if c == CARD_SPAN() { return "a bounded range"; }
     if c == CARD_PART() { return "a range"; }
     return "every row";
 }
@@ -64,6 +67,7 @@ pub fn ap_card_name(c: i32) -> &'static str {
 /// The cardinality an operation answering `cmp` admits.
 pub fn ap_card_of_cmp(cmp: &str) -> i32 {
     if str_eq(cmp, "eq") { return CARD_ONE(); }
+    if str_eq(cmp, "between") { return CARD_SPAN(); }
     if str_eq(cmp, "ge") || str_eq(cmp, "le")
         || str_eq(cmp, "gt") || str_eq(cmp, "lt") { return CARD_PART(); }
     return CARD_ALL();
@@ -71,6 +75,7 @@ pub fn ap_card_of_cmp(cmp: &str) -> i32 {
 
 pub fn ap_kind_of_cmp(cmp: &str) -> i32 {
     if str_eq(cmp, "eq") { return ACC_POINT(); }
+    if str_eq(cmp, "between") { return ACC_RANGE(); }
     if str_eq(cmp, "ge") || str_eq(cmp, "le")
         || str_eq(cmp, "gt") || str_eq(cmp, "lt") { return ACC_RANGE(); }
     return ACC_SCAN();

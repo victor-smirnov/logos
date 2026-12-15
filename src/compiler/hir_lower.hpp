@@ -132,8 +132,9 @@ public:
     // A name bound OUTSIDE the body being lowered (a parameter; the caller's
     // locals around a fragment).
     void set_local_probe(std::function<bool(std::string_view)> f) { local_ = std::move(f); }
-    // A const's integer value by name (a range pattern's `LO ..= HI` bound).
-    void set_const_int(std::function<std::optional<int64_t>(std::string_view)> f) { const_int_ = std::move(f); }
+    // A const's value by name as literal text, `-` first when negative (a range
+    // pattern's `LO ..= HI` bound): an integer, or a float spelled with a `.`.
+    void set_const_bound(std::function<std::optional<std::string>(std::string_view)> f) { const_bound_ = std::move(f); }
     // A constant integer expression's value (an asm! `const` operand).
     void set_const_expr(std::function<std::optional<int64_t>(writ::TinyMapView)> f) { const_expr_ = std::move(f); }
     // Entering (true) and leaving (false) a block: its own items and `use`s
@@ -222,7 +223,7 @@ private:
     std::function<std::string(std::string_view)> val_res_;
     std::function<void(writ::TinyMapView, bool)> block_scope_;
     std::function<bool(std::string_view)>        local_;
-    std::function<std::optional<int64_t>(std::string_view)> const_int_;
+    std::function<std::optional<std::string>(std::string_view)> const_bound_;
     std::function<std::optional<int64_t>(writ::TinyMapView)> const_expr_;
 
     writ::Writ        doc_;

@@ -198,7 +198,10 @@ pub fn core_desugar_subsume<'d>(p: &mut CProgram<'d>, h: &'d Writ, err: &mut Str
 /// delete's projection is that name, an update's the old name, the new key
 /// and the new value. An insert keeps its own `select`, which must answer
 /// every row; an upsert needs a unique key to replace a value at.
-pub fn core_desugar_dml<'d>(p: &mut CProgram<'d>, h: &'d Writ, key_unique: bool, err: &mut String) -> bool {
+///
+/// A tree target (ADR 0048 R25; `tree` 1 unlabelled, 2 labelled) names a row
+/// by its node: a delete's projection is `child`, an update's `(child, label)`.
+pub fn core_desugar_dml<'d>(p: &mut CProgram<'d>, h: &'d Writ, key_unique: bool, positional: bool, tree: i32, err: &mut String) -> bool {
     let mut kind: i32 = 0i32;
     let mut v: &str = "";
     let mut cols: Vec<&str> = Vec::<&str>::new();
@@ -217,11 +220,62 @@ pub fn core_desugar_dml<'d>(p: &mut CProgram<'d>, h: &'d Writ, key_unique: bool,
             err.push_str(if kind == DML_INSERT() { "deem: `insert into`" } else { "deem: `upsert into`" });
             err.push_str(" reads every row of its query: `select first` and `find` answer one");
         }
+        if all && kind == DML_UPSERT() && positional {
+            err.push_str("deem: `upsert into` replaces the value at a key, and a positional target (ordered by `pos`) has none — insert appends, update sets a position (ADR 0048 R24)");
+            return false;
+        }
+        if all && kind == DML_UPSERT() && tree > 0i32 {
+            err.push_str("deem: `upsert into` replaces the value at a key, and a tree has none — insert adds a leaf, update sets a node's label (ADR 0048 R25)");
+            return false;
+        }
         if all && kind == DML_UPSERT() && !key_unique {
             err.push_str("deem: `upsert into` replaces the value at a key, and the target holds many values per key — insert the pair, or update the rows");
             return false;
         }
         return all;
+    }
+    // ADR 0048 R25: a tree names its rows by node.
+    if tree > 0i32 && kind == DML_DELETE() {
+        p.entry.clause.head = gp_field(h, v, "child").any();
+        return true;
+    }
+    if tree > 0i32 {
+        if tree == 1i32 {
+            err.push_str("deem: `update` on an unlabelled tree has no column to set: `parent` and `child` are its structure (ADR 0048 R25)");
+            return false;
+        }
+        if cols.len() != 1 || !str_eq(cols[0], "label") {
+            err.push_str("deem: `update` on a tree sets its `label`; `parent` and `child` are its structure, not columns a node owns (ADR 0048 R25)");
+            return false;
+        }
+        let mut ta: SExprArr = h.make::<SExprArr>();
+        ta.set_arg(0i64, gp_field(h, v, "child").any());
+        ta.set_arg(1i64, exprs[0]);
+        ta.count = 2i32;
+        let tt: STuple = h.make::<STuple>();
+        tt.items = WRef::<SExprArr>::from_any(ta.as_ref());
+        p.entry.clause.head = WRef::<SExpr>::from_any(tt.as_ref()).any();
+        return true;
+    }
+    // ADR 0048 R24: a positional target names its rows by position.
+    if positional && kind == DML_DELETE() {
+        p.entry.clause.head = gp_field(h, v, "pos").any();
+        return true;
+    }
+    if positional {
+        if cols.len() != 1 || str_eq(cols[0], "pos") {
+            err.push_str(if cols.len() == 1 { "deem: `update` on a positional target sets its value; `pos` is the row's position, not a column it owns (ADR 0048 R24)" }
+                         else { "deem: `update` on a positional target sets its one value column (ADR 0048 R24)" });
+            return false;
+        }
+        let mut pa: SExprArr = h.make::<SExprArr>();
+        pa.set_arg(0i64, gp_field(h, v, "pos").any());
+        pa.set_arg(1i64, exprs[0]);
+        pa.count = 2i32;
+        let pt: STuple = h.make::<STuple>();
+        pt.items = WRef::<SExprArr>::from_any(pa.as_ref());
+        p.entry.clause.head = WRef::<SExpr>::from_any(pt.as_ref()).any();
+        return true;
     }
     if kind == DML_DELETE() {
         if key_unique {

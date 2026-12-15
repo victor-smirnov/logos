@@ -10,7 +10,8 @@
 // and `write`.
 package logos.mem.bt.device;
 
-use logos.lang.mem;              // alloc / dealloc / copy_bytes — the segments
+use logos.lang.mem;              // copy_bytes — the segments
+use logos.lang.alloc;
 use logos.mem.collections.vec;   // Vec — the segment table
 
 /// A block device: a growable array of bytes addressed by position, made of
@@ -47,7 +48,7 @@ impl BlockDevice for RamDevice {
     fn segment(self: &RamDevice) -> u64 { return self.seg; }
     fn size(self: &RamDevice) -> u64 { return (self.segs.len() as u64) * self.seg; }
     fn grow(self: &mut RamDevice) -> bool {
-        let p: *mut u8 = alloc(self.seg as usize);
+        let p: *mut u8 = unsafe { alloc(ram_segment_layout(self.seg)) };
         if p == (0 as *mut u8) { return false; }
         self.segs.push(p as u64);
         return true;
@@ -65,6 +66,11 @@ impl BlockDevice for RamDevice {
     fn barrier(self: &mut RamDevice) -> bool { return true; }
 }
 
+// A segment: `segment` bytes at malloc's alignment, which the blocks in it rely on.
+fn ram_segment_layout(segment: u64) -> Layout {
+    unsafe { return Layout::from_size_align_unchecked(segment as usize, 16); }
+}
+
 fn ram_at(d: &RamDevice, pos: u64) -> *mut u8 {
     return (d.segs.get((pos / d.seg) as usize) + pos % d.seg) as *mut u8;
 }
@@ -73,6 +79,6 @@ impl Drop for RamDevice {
     fn drop(self: &mut RamDevice) {
         let n: usize = self.segs.len();
         let mut i: usize = 0;
-        while i < n { dealloc(self.segs.get(i) as *mut u8); i = i + 1; }
+        while i < n { unsafe { dealloc(self.segs.get(i) as *mut u8, ram_segment_layout(self.seg)); } i = i + 1; }
     }
 }

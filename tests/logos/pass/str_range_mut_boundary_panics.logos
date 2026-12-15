@@ -1,0 +1,8 @@
+// `&mut st[2..]` over "a\u{e9}b" splits the two-byte char: the `&mut str` getter checks the char boundary as the
+// shared one does (squeue string_deref_mut_refused's battery). rustc 1.98.1 --edition 2021: prints `b`, panics,
+// exit 101 (Logos: abort).
+package str_range_mut_boundary_panics;
+use logos.std.fmt; use logos.mem.string;
+fn k(x: usize) -> usize { return x; }
+fn run() -> i32 { let mut st = String::from("a\u{e9}b"); println!("b"); let r = &mut st[k(2)..]; r.make_ascii_uppercase(); println!("{}", st); return 7; }
+fn main() -> i32 { return run(); }

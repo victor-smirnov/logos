@@ -7,6 +7,7 @@
 package logos.lang.cmp;
 
 use logos.lang.option;
+use logos.lang.clone;   // Copy, Clone for Ordering
 use logos.lang.arith;
 
 /// The result of a total-order comparison between two values.
@@ -112,6 +113,22 @@ impl PartialEq for Ordering {
         }
     }
 }
+// The rest of Rust's `#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]`
+// on Ordering (Hash is in logos.lang.hash). Order is declaration order:
+// Less < Equal < Greater (Rust's discriminants -1, 0, 1).
+impl Copy for Ordering {}
+impl Clone for Ordering { fn clone(&self) -> Ordering { return *self; } }
+impl Eq for Ordering {}
+/// The discriminant Rust gives the variant: -1, 0, 1.
+pub fn ordering_rank(o: Ordering) -> i8 {
+    match o { Ordering::Less => { return -1i8; } Ordering::Equal => { return 0i8; } Ordering::Greater => { return 1i8; } }
+}
+impl Ord for Ordering {
+    fn cmp(&self, other: &Self) -> Ordering { return ordering_rank(*self).cmp(&ordering_rank(*other)); }
+}
+impl PartialOrd for Ordering {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
+}
 /// Trait for types that form a total order.
 /// Float types are intentionally excluded: `NaN` breaks totality.
 #[lang = "ord"]
@@ -190,6 +207,33 @@ impl<T: PartialOrd, const N: usize> PartialOrd for [T; N] {
         return Option::Some(Ordering::Equal);
     }
 }
+/// Lexicographic order of two slices (Rust's `impl<T: PartialOrd> PartialOrd for [T]`):
+/// the first pair of elements that is not `Equal` decides, else the lengths do.
+/// The lowering of `<` / `<=` / `>` / `>=` over slices (`slice_lt` ..).
+pub fn slice_partial_cmp<T: PartialOrd>(a: &[T], b: &[T]) -> Option<Ordering> {
+    let n: usize = if a.len() < b.len() { a.len() } else { b.len() };
+    let mut i: usize = 0usize;
+    while i < n {
+        match a[i].partial_cmp(&b[i]) {
+            Option::Some(Ordering::Equal) => {}
+            r => { return r; }
+        }
+        i = i + 1usize;
+    }
+    return a.len().partial_cmp(&b.len());
+}
+pub fn slice_lt<T: PartialOrd>(a: &[T], b: &[T]) -> bool {
+    match slice_partial_cmp::<T>(a, b) { Option::Some(Ordering::Less) => { return true; } _ => { return false; } }
+}
+pub fn slice_le<T: PartialOrd>(a: &[T], b: &[T]) -> bool {
+    match slice_partial_cmp::<T>(a, b) {
+        Option::Some(Ordering::Less) => { return true; }
+        Option::Some(Ordering::Equal) => { return true; }
+        _ => { return false; }
+    }
+}
+pub fn slice_gt<T: PartialOrd>(a: &[T], b: &[T]) -> bool { return slice_lt::<T>(b, a); }
+pub fn slice_ge<T: PartialOrd>(a: &[T], b: &[T]) -> bool { return slice_le::<T>(b, a); }
 impl<T: Ord, const N: usize> Ord for [T; N] {
     fn cmp(&self, other: &Self) -> Ordering {
         let mut i: usize = 0usize;

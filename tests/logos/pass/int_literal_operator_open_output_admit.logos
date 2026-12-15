@@ -1,0 +1,82 @@
+// An operator over a deferred operator's open `Output` waits for it as rustc's obligation `?R: Op<Rhs>`
+// (lit_operator_open_self_, judged by lit_project_ops_ once x is fixed): every arithmetic, bit, shift and
+// comparison operator, a compound assignment, a literal on the left, `r + r`, a chain, a call argument,
+// primitive `Output`s that differ (i64 / i32), struct `Output`s (W / V) with an operator impl and a destructor,
+// a struct `PartialEq<i32>` (mono borrows the scalar operand), and a float. Stdout and exit = the rustc twin
+// (rustc 1.98.1 --edition 2021). Locks squeue int_literal_operator_output_method_admitted /
+// int_literal_operator_open_output_operand_refused (closed).
+package int_literal_operator_open_output_admit;
+use logos.lang.ops;
+use logos.std.fmt;
+struct S;
+impl Add<u8> for S { type Output = i64; fn add(self, x: u8) -> i64 { x as i64 + 100 } }
+impl Add<u16> for S { type Output = i32; fn add(self, x: u16) -> i32 { x as i32 + 200 } }
+struct T;
+impl Sub<u8> for T { type Output = W; fn sub(self, x: u8) -> W { W { v: x as i32 + 10 } } }
+impl Sub<u16> for T { type Output = V; fn sub(self, x: u16) -> V { V { v: x as i32 + 20 } } }
+struct W { v: i32 }
+struct V { v: i32 }
+impl Drop for V { fn drop(&mut self) { println!("drop V {}", self.v); } }
+impl Mul<i32> for W { type Output = i32; fn mul(self, x: i32) -> i32 { self.v * x } }
+impl Mul<i32> for V { type Output = i32; fn mul(self, x: i32) -> i32 { self.v * x + 1000 } }
+impl PartialEq<i32> for W { fn eq(&self, o: &i32) -> bool { self.v == *o } }
+impl PartialEq<i32> for V { fn eq(&self, o: &i32) -> bool { self.v + 1 == *o } }
+impl AddAssign<i32> for W { fn add_assign(&mut self, x: i32) { self.v = self.v + x; } }
+impl AddAssign<i32> for V { fn add_assign(&mut self, x: i32) { self.v = self.v + x * 2; } }
+struct F;
+impl Add<f32> for F { type Output = f64; fn add(self, x: f32) -> f64 { x as f64 + 0.5 } }
+impl Add<f64> for F { type Output = f64; fn add(self, x: f64) -> f64 { x + 0.25 } }
+fn half(a: i32) -> i32 { a / 2 }
+fn ops() {
+    let x = 3;
+    let r = S + x;
+    let a = r + 2;
+    let b = r - 2;
+    let c = r * 2;
+    let d = r / 2;
+    let e = r % 7;
+    let f = r & 6;
+    let g = r | 8;
+    let h = r ^ 5;
+    let i = r << 2;
+    let j = r >> 1;
+    let k = 1 + r;
+    let l = r + r;
+    let m = (r + 1) * 3 - 4;
+    let n = half(r + 1);
+    let lt = r < 300;
+    let eq = r == 203;
+    let ge = r >= 204;
+    let mut s = r;
+    s += 5;
+    s <<= 1;
+    let _z: u16 = x;
+    println!("{} {} {} {} {} {} {} {} {} {}", a, b, c, d, e, f, g, h, i, j);
+    println!("{} {} {} {} {} {} {} {}", k, l, m, n, lt, eq, ge, s);
+}
+fn structs() {
+    let y = 4;
+    let r = T - y;
+    let q = r * 3;
+    let p = T - y;
+    let b = p == 25;
+    let mut s = T - y;
+    s += 4;
+    let _z: u16 = y;
+    println!("{} {} {}", q, b, s.v);
+}
+fn floats() -> f64 {
+    let x = 1.5;
+    let r = F + x;
+    let q = r * 2.0 + 1.0;
+    let b = r < 2.0;
+    let _z: f64 = x;
+    println!("{} {}", q, b);
+    return q;
+}
+fn main() -> i32 {
+    ops();
+    structs();
+    let q = floats();
+    return q as i32;
+}

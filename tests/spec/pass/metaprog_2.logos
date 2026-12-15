@@ -91,7 +91,7 @@ trait Counted { unsafe fn total(self: *const Self) -> i32; }
 #[datatype] struct TagNode { val: i32 }
 
 impl Counted for TagNode {
-    pub unsafe fn total(self: *const TagNode) -> i32 { return self.val; }
+    unsafe fn total(self: *const TagNode) -> i32 { return self.val; }
 }
 
 unsafe fn dispatch_node(o: *const u8) -> i32 {

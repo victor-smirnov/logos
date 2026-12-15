@@ -124,7 +124,7 @@
       "id": "trait.impl.default-method-visibility",
       "domain": "trait",
       "title": "Default trait methods inherit trait visibility",
-      "statement": "A default trait method registered into an impl is marked public (inheriting trait accessibility); all newly-registered overloads of that method are marked pub, not only the first.",
+      "statement": "A default trait method registered into an impl takes the trait's visibility (ADR 0054 D3); every newly-registered overload of that method does, not only the first.",
       "evidence": [
         "src/compiler/sema_collect.cpp#L3601-L3608"
       ],

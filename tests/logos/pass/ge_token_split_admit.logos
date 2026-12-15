@@ -1,0 +1,35 @@
+// A compound token that starts with `>` closes a generic list and leaves its rest
+// (rustc's break_and_eat): `>=` -> `>` `=`, `>>=` -> `>` `>=`, `>>>=` -> `>` `>` `>=`,
+// in a let annotation, a const / static type, a generic parameter list (`type A<T>=`),
+// a fn-pointer return type, a `&` / `dyn` type, a negative const argument (squeue
+// ge_token_after_type_args_refused, closed). A comparison / shift-assign keeps its token.
+// Rust twin (same lines) checked with rustc 1.98.1 --edition 2021.
+package ge_token_split_admit;
+use logos.std.fmt;
+
+const C:Option<i64>=Some(5);
+static S:Option<i64>=Some(6);
+type A<T>=Vec<T>;
+fn id(v: Vec<i64>) -> Vec<i64> { v }
+struct N<const K: i64>;
+impl<const K: i64> N<K> { fn k(&self) -> i64 { K } }
+
+fn main() -> i32 {
+    let mut v:Vec<i64>=Vec::new();
+    v.push(4);
+    let w:Vec<Vec<i64>>=Vec::new();
+    let x:Vec<Vec<Vec<i64>>>=Vec::new();
+    let mut a:A<i64>=Vec::new();
+    a.push(1);
+    let f:fn(Vec<i64>)->Vec<i64>=id;
+    let n:N<-1>=N::<-1>;
+    let r:&Vec<i64>=&v;
+    let b:Box<dyn Fn(i64)->i64>=Box::new(|y: i64| y * 2);
+    println!("{} {} {} {} {} {} {} {} {}", v[0], w.len(), x.len(), C.unwrap(), S.unwrap(), a.len(), f(vec![7])[0], n.k(), r[0] + b(4));
+    let p = 3i64;
+    let mut q = 8i64;
+    q>>=1;
+    let c = p>=2;
+    println!("{} {}", q, c);
+    return 0;
+}

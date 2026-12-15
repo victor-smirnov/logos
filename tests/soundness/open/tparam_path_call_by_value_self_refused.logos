@@ -1,0 +1,10 @@
+// SOUNDNESS QUEUE row tparam_path_call_by_value_self_refused (tier 3, `refuses`). A trait method with a by-value `self` called through its type parameter's path, `T::lk(t)` under `T: Tk`, is refused: "call to undefined static method 'T::lk'". The `&self` form `T::lk(&t)` compiles.
+// rustc 1.98.1 --edition 2021: prints 7, exit 0.
+// Found by the battery of trait_method_outlives_at_generic_dispatch_admitted (r01c). Not of that class (no outlives bound is involved); rowed as a new defect, reason 3, its own cost.
+package tparam_path_call_by_value_self_refused;
+use logos.std.fmt;
+trait Tk { fn lk(self) -> i64; }
+struct S;
+impl Tk for S { fn lk(self) -> i64 { 7 } }
+fn go<T: Tk>(t: T) -> i64 { T::lk(t) }
+fn main() { println!("{}", go(S)); }

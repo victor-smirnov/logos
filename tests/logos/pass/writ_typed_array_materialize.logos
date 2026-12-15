@@ -1,6 +1,6 @@
 // Parsed typed arrays materialize for reads + render (writ: the walker
 // replaces the legacy dispatch-table path).
-package writ_typed_array_materialize;
+package writ_typed_array_materialize; use logos.lang.ops;
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
 use logos.mem.writ.parser;
