@@ -1,0 +1,1 @@
+type '[N]' does not implement trait 'PartialEq'

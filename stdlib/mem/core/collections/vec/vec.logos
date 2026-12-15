@@ -647,6 +647,27 @@ impl<T> FromIterator<T> for Vec<T> {
     }
 }
 
+// A Vec against a slice or an array (Rust's `impl<T: PartialEq<U>, U> PartialEq<&[U]> for Vec<T>` and its
+// `[U]`, `[U; N]`, `&[U; N]` forms; the slice / array on the left of a Vec too).
+impl<'b, T: PartialEq<U>, U> PartialEq<&'b [U]> for Vec<T> {
+    fn eq(&self, other: &&'b [U]) -> bool { return slice_eq_by(self.as_slice(), *other); }
+}
+impl<T: PartialEq<U>, U> PartialEq<[U]> for Vec<T> {
+    fn eq(&self, other: &[U]) -> bool { return slice_eq_by(self.as_slice(), other); }
+}
+impl<T: PartialEq<U>, U, const N: usize> PartialEq<[U; N]> for Vec<T> {
+    fn eq(&self, other: &[U; N]) -> bool { let o: &[U] = other; return slice_eq_by(self.as_slice(), o); }
+}
+impl<'b, T: PartialEq<U>, U, const N: usize> PartialEq<&'b [U; N]> for Vec<T> {
+    fn eq(&self, other: &&'b [U; N]) -> bool { let o: &[U] = *other; return slice_eq_by(self.as_slice(), o); }
+}
+impl<'a, T: PartialEq<U>, U> PartialEq<Vec<U>> for &'a [T] {
+    fn eq(&self, other: &Vec<U>) -> bool { return slice_eq_by(*self, other.as_slice()); }
+}
+impl<T: PartialEq<U>, U> PartialEq<Vec<U>> for [T] {
+    fn eq(&self, other: &Vec<U>) -> bool { return slice_eq_by(self, other.as_slice()); }
+}
+
 // Element-wise equality (Rust's `impl<T: PartialEq<U>, U> PartialEq<Vec<U>> for Vec<T>`).
 impl<T: PartialEq> PartialEq for Vec<T> {
     fn eq(&self, other: &Vec<T>) -> bool {

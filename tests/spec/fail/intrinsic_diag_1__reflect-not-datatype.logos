@@ -1,9 +1,0 @@
-// @rule intrinsic.reflect.datatype
-package reflect_not_dt;
-
-use logos.lang.writ.wstatic;
-
-fn main() -> i32 { unsafe {
-    let info: WritStatic = reflect::<i32>();
-    return 0;
-} }

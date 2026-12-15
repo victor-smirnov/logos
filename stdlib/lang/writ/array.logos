@@ -283,6 +283,26 @@ impl WArray<WAny> {
     /// Returns the number of elements.
     pub fn len(self: &WArray<WAny>) -> i64 { return unsafe { array_len(self as *const WArray<WAny>) }; }
 
+    /// Replaces element `i` with `v` (Rust `v[i] = x`). Panics when `i` is out of
+    /// bounds (ADR 0062 R6; Writ/C++ ObjectArray::set).
+    pub fn set(self: &mut WArray<WAny>, i: i64, v: WAny) {
+        if i < 0i64 || i >= self.len { panic("WArray::set: index out of bounds"); }
+        unsafe { *(array_buf_mut(self as *mut WArray<WAny>).add(i as usize)) = v; }
+    }
+
+    /// Removes the last element and returns it, or None when empty (Rust `Vec::pop`;
+    /// Writ/C++ ObjectArray::pop_back). The freed slot reads null.
+    pub fn pop(self: &mut WArray<WAny>) -> Option<WAny> {
+        if self.len == 0i64 { return Option::None; }
+        unsafe {
+            let slot: *zoned mut WAny = array_buf_mut(self as *mut WArray<WAny>).add((self.len - 1i64) as usize);
+            let v: WAny = *slot;
+            *slot = WAny::null();
+            self.len = self.len - 1i64;
+            return Option::Some(v);
+        }
+    }
+
     // Bind the zone FIRST (no move); `self as *mut` (the cast) is the last use.
     /// Returns a mutable cursor onto element `i`: the element slot plus this array's zone,
     /// so a nested child can grow in the same arena and a Pod reads/replaces in place.

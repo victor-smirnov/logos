@@ -1,0 +1,39 @@
+// A field of the place `*r` is read through the borrow `r` (`(*r).f` is `r.f`), so an unsized tail keeps its
+// metadata in a generic body at T = dyn Tr / [i64]; the autoderef step of a user `Deref` (`q.t` of `D<S<T>>`)
+// is the same read. It printed garbage or crashed (SIGSEGV) before; rustc prints the lines below.
+package deref_place_field_unsized_tail;
+use logos.mem.boxed; use logos.std.fmt; use logos.lang.mem; use logos.lang.ops;
+trait Tr { fn get(&self) -> i64; fn bump(&mut self); }
+struct A { x: i64 }
+impl Tr for A { fn get(&self) -> i64 { self.x } fn bump(&mut self) { self.x += 1; } }
+struct S<T: ?Sized> { tag: i64, t: T }
+struct D<T: ?Sized> { bx: Box<T> }
+impl<T: ?Sized> Deref for D<T> { type Target = T; fn deref(&self) -> &T { &*self.bx } }
+fn rd<T: ?Sized>(s: &S<T>) {
+    let a: &T = &s.t;
+    let b: &T = &(*s).t;
+    println!("{} {}", size_of_val(a), size_of_val(b));
+}
+fn wr<T: ?Sized + Tr>(s: &mut S<T>) {
+    (*s).tag += 10;
+    (*s).t.bump();
+    let b: &mut T = &mut (*s).t;
+    b.bump();
+    println!("{} {} {}", (*s).tag, (*s).t.get(), size_of_val(&(*s).t));
+}
+fn via<T: ?Sized>(q0: Box<S<T>>) {
+    let q = D { bx: q0 };
+    let r: &T = &q.t;
+    let s: &T = &(*q).t;
+    println!("{} {} {}", size_of_val(r), size_of_val(s), q.tag);
+}
+fn main() {
+    let mut q: Box<S<dyn Tr>> = Box::new(S { tag: 7, t: A { x: 1 } });
+    rd(&*q);
+    wr(&mut *q);
+    println!("{} {}", q.tag, q.t.get());
+    let v: Box<S<[i64]>> = Box::new(S { tag: 7, t: [1i64, 2, 3] });
+    rd(&*v);
+    via(v);
+    via(q);
+}

@@ -1,4 +1,4 @@
-// #723: `has_trait_named` (#340) answers for an impl a `#[derive_*]` handler is synthesizing in the
+// #723: `TypeH::has_trait` (#340) answers for an impl a `#[derive_*]` handler is synthesizing in the
 // same round exactly as for a hand-written one. A derive handler declares the trait it implements
 // (`#[metaprog_handler("derive_eq", "logos.lang.cmp::Eq")]`), and every target of it is a pending fact.
 // Bits: Hash Eq PartialEq Copy Clone Ord. `Eq` is a marker over `PartialEq` (Rust's shape), so each
@@ -27,12 +27,12 @@ fn htn_hook(target_offset: u32) -> () {
     em.buf.push_str("pub fn caps_");
     unsafe { em.buf.push_bytes(name.ptr, name.len as usize); }
     em.buf.push_str("() -> i32 { return 1");
-    em.buf.push_str(if has_trait_named("logos.lang.hash::Hash", nm) { "1" } else { "0" });
-    em.buf.push_str(if has_trait_named("logos.lang.cmp::Eq", nm) { "1" } else { "0" });
-    em.buf.push_str(if has_trait_named("logos.lang.cmp::PartialEq", nm) { "1" } else { "0" });
-    em.buf.push_str(if has_trait_named("logos.lang.clone::Copy", nm) { "1" } else { "0" });
-    em.buf.push_str(if has_trait_named("logos.lang.clone::Clone", nm) { "1" } else { "0" });
-    em.buf.push_str(if has_trait_named("logos.lang.cmp::Ord", nm) { "1" } else { "0" });
+    em.buf.push_str(if type_named(nm, target_scope()).has_trait("logos.lang.hash::Hash") { "1" } else { "0" });
+    em.buf.push_str(if type_named(nm, target_scope()).has_trait("logos.lang.cmp::Eq") { "1" } else { "0" });
+    em.buf.push_str(if type_named(nm, target_scope()).has_trait("logos.lang.cmp::PartialEq") { "1" } else { "0" });
+    em.buf.push_str(if type_named(nm, target_scope()).has_trait("logos.lang.clone::Copy") { "1" } else { "0" });
+    em.buf.push_str(if type_named(nm, target_scope()).has_trait("logos.lang.clone::Clone") { "1" } else { "0" });
+    em.buf.push_str(if type_named(nm, target_scope()).has_trait("logos.lang.cmp::Ord") { "1" } else { "0" });
     em.buf.push_str("i32; }");
     em.commit();
     return;

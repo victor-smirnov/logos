@@ -76,7 +76,7 @@ namespace fs = std::filesystem;
 // Matched on the PACKAGE precisely (not a substring of a mangled symbol): the
 // fn/struct/enum/trait views carry `package()`/`pkg()` directly, so we test the
 // package == "logos.std.wql" or has the "logos.std.wql." prefix (a sub-package
-// like logos.std.wql.ir / .optimize / .wql). This will NOT match an unrelated
+// like logos.mem.writ.el_ir / .optimize / .wql). This will NOT match an unrelated
 // package that merely embeds the substring.
 static bool is_wql_internal_pkg(std::string_view pkg) {
     static constexpr std::string_view kRoot = "logos.std.wql";
@@ -870,6 +870,7 @@ static bool compile_to_object(std::vector<writ::Writ>& asts,
                                const std::string& docs_path = "",
                                int opt_level = 0,
                                bool overflow_checks = true,
+                               bool rtti = true,
                                const std::string& target_cpu = "generic",
                                std::vector<std::optional<EmitProvenance>>*
                                    provenance_out = nullptr,
@@ -1309,6 +1310,19 @@ static bool compile_to_object(std::vector<writ::Writ>& asts,
                 ref_from(key, "field", f.type(pool));
             }
             af << rec << "]\n";
+            // ADR 0065 W6: a pub schema's declaration, the build baseline of its evolution.
+            // `code=N|name@key:presence:type|..` (a type name may hold `,` and `;`, never `|`);
+            // `--abi-diff` judges a change by schema_evolves, not as a layout change.
+            if (sd.is_schema()) {
+                std::string srec = "wschema\t" + key + "\tcode=" + std::to_string(sd.schema_code());
+                for (auto f : sd.schema_fields()) {
+                    TypeRef ft = f.type(pool);
+                    srec += "|" + std::string(f.name()) + "@" + std::to_string(f.key()) + ":" +
+                            std::to_string(schema_field_presence(ft, f.has_default(), f.retired())) + ":" +
+                            (ft ? type_doc_name(ft) : std::string());
+                }
+                af << srec << "\n";
+            }
         }
         // Enums (templates included): variant name + payload types (a payload
         // type change, e.g. Some(i32)→Some(i64), changes the layout).
@@ -1902,6 +1916,7 @@ static bool compile_to_object(std::vector<writ::Writ>& asts,
     LowerEmitOpts lopts;
     lopts.opt_level = opt_level;    // honor -O from the CLI (0 = skip opt pipeline)
     lopts.overflow_checks = overflow_checks;  // honor -C overflow-checks=off
+    lopts.rtti = rtti;                        // honor -C rtti=off
     lopts.target_cpu = target_cpu;            // honor -C target-cpu=
     lopts.function_sections = true; // per-fn sections for --gc-sections
     PhaseTimer _pt_codegen("mlir+llvm+object");
@@ -2473,6 +2488,7 @@ bool emit_module(const ModuleManifest& manifest,
                                    : std::string{},
                                /*opt_level=*/opts.opt_level,
                                /*overflow_checks=*/opts.overflow_checks,
+                               /*rtti=*/opts.rtti,
                                /*target_cpu=*/opts.target_cpu,
                                /*provenance_out=*/&synth_prov,
                                /*units_path=*/opts.emit_units

@@ -1,10 +1,10 @@
 // P4-pm-07 regression: `b"foo"` patterns lower to PatSlice over PatInt
 // byte sub-patterns, reusing the array-prefix slice codegen.
-// Scrutinee must be `[u8; N]` with N == literal length.
-// Dynamic `&[u8]` scrutinees still need length-check + memcmp.
+// The pattern has type `&[u8; N]` (Rust): it matches a `&[u8; N]` of that N
+// or a `&[u8]` (an exact-length match), never an array value.
 package byte_string_pattern;
 
-fn classify(x: [u8; 3]) -> i32 {
+fn classify(x: &[u8; 3]) -> i32 {
     match x {
         b"foo" => { return 1; }
         b"bar" => { return 2; }
@@ -12,9 +12,25 @@ fn classify(x: [u8; 3]) -> i32 {
     }
 }
 
+fn classify_slice(x: &[u8]) -> i32 {
+    match x {
+        b"foo" => { return 1; }
+        b"quux" => { return 2; }
+        b"" => { return 3; }
+        _      => { return 0; }
+    }
+}
+
 fn main() -> i32 {
-    if classify([102u8, 111u8, 111u8]) != 1 { return 1; }  // "foo"
-    if classify([98u8, 97u8, 114u8])   != 2 { return 2; }  // "bar"
-    if classify([97u8, 98u8, 99u8])    != 0 { return 3; }  // "abc"
+    if classify(&[102u8, 111u8, 111u8]) != 1 { return 1; }  // "foo"
+    if classify(&[98u8, 97u8, 114u8])   != 2 { return 2; }  // "bar"
+    if classify(&[97u8, 98u8, 99u8])    != 0 { return 3; }  // "abc"
+    if classify_slice(b"foo") != 1 { return 4; }
+    if classify_slice(b"quux") != 2 { return 5; }
+    if classify_slice(b"") != 3 { return 6; }
+    if classify_slice(b"fo") != 0 { return 7; }
+    if classify_slice(b"fooo") != 0 { return 8; }
+    let v: [u8; 4] = *b"quux";
+    if classify_slice(&v[..]) != 2 { return 9; }
     return 0;
 }

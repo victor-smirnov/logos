@@ -80,11 +80,11 @@ use logos.mem.string;             // String
 use logos.lang.num.float;         // f64_to_bits — FsKey f64 content-hash
 use logos.lang.str;               // str_eq / str_cmp / str_contains / str_starts_with / …
 use logos.lang.arith;             // wrapping_mul — the FNV mix wraps by design
-use logos.std.wql.ir;             // SExpr family + WRef (the shared IR)
+use logos.mem.writ.el_ir;             // SExpr family + WRef (the shared IR)
 use logos.std.wql.el;             // EL_TY_* / OP_* / builtin registry / agg rule table
 use logos.std.wql.optimize;       // simplify_sexpr / simplify_rexpr_ref + TermList analysis
-use logos.std.wql.trama;          // TStmt family + chain_array / next_of_stmt / ttext_str
-use logos.std.wql.trama_parser;   // parse_tpl — the reused generated template parser
+use logos.mem.writ.trama;          // TStmt family + chain_array / next_of_stmt / ttext_str
+use logos.mem.writ.trama_parser;   // parse_tpl — the reused generated template parser
 use logos.std.wql.plan;           // RQuery / RQProgram — the surface query plan views
 use logos.std.wql.wql_surface_parser;  // parse_program — the reused generated query parser
 use logos.std.wql.lower;          // lower_rquery_to_rexpr — the reused PLAN→ALGEBRA lowering

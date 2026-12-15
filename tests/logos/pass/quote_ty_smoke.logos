@@ -11,20 +11,20 @@ fn main() -> i32 { unsafe {
     let ti: Type = quote_ty! { i32 };
     if !ti.is_integer() { return 71; }
     if  ti.is_struct()  { return 72; }
-    if ti.size != (4 as i64) { return 73; }
+    if ti.size() != (4 as i64) { return 73; }
 
     let tb: Type = quote_ty! { Box };
     if !tb.is_struct() { return 74; }
-    if tb.size != (8 as i64) { return 75; }
+    if tb.size() != (8 as i64) { return 75; }
 
     // Multi-token type expr inside the braces (slice).
     let ts: Type = quote_ty! { &[u8] };
-    if ts.size <= (0 as i64) { return 76; }
+    if ts.size() <= (0 as i64) { return 76; }
 
     // Equivalence with type_of::<T>().
     let to: Type = type_of::<Box>();
-    if to.size != tb.size { return 77; }
-    if to.kind != tb.kind { return 78; }
+    if to.size() != tb.size() { return 77; }
+    if to.kind() != tb.kind() { return 78; }
 
     return 0;
 } }

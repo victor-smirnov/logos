@@ -1,0 +1,8 @@
+exit: 0
+stdout:
+abc abc defg hi 0
+[1, 2, 3] [1, 2, 3] [4, 5] 0
+defg
+2 5
+41 [1, 2]
+[] 0

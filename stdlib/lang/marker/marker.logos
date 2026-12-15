@@ -37,6 +37,12 @@ pub trait Sized {}
 #[lang = "unpin"]
 pub auto trait Unpin {}
 
+/// `T: Unsize<U>` (`core::marker::Unsize`): `T` unsizes to `U`. Built in, with rustc's cases: a type to a
+/// `dyn Tr` it implements, `[T; N]` to `[T]`, a struct to the same struct whose last field unsizes, and a
+/// `dyn` to a supertrait's `dyn`. There are no impls; the compiler answers it (ADR 0055 D5).
+#[lang = "unsize"]
+pub trait Unsize<T: ?Sized> {}
+
 // Fst — a FIXED-SIZE, RELOCATION-SAFE value: statically sized, byte-movable,
 // and free of ABSOLUTE REFERENCES (raw pointers, references, fat views, code
 // pointers). The marker for values that may live inside relocatable,

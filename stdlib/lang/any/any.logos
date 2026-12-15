@@ -4,7 +4,7 @@
 // a blanket `impl<T> Any for T`, and `&dyn Any` downcasting.
 //
 // TypeId is the nominal type UID the compiler already computes for every type
-// via `type_of::<T>().uid` — a 64-bit hash of the canonical (named) type
+// via `type_of::<T>().uid()` — a 64-bit hash of the canonical (named) type
 // string, so distinct nominal types differ even at identical layout (unlike
 // the structural `type_hash`). This matches Rust's `TypeId` semantics.
 //

@@ -5,7 +5,7 @@ use logos.std.compiler.metaprog;
 
 fn leaf<T>() -> u64 {
     let t: Type = type_of::<T>();
-    return (t.kind as u64) + (1 as u64);
+    return (t.kind() as u64) + (1 as u64);
 }
 
 fn sfold() -> u64 { return 1 as u64; }

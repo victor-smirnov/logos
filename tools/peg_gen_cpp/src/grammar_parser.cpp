@@ -4,6 +4,7 @@
 #include "grammar_ast.hpp"
 
 #include <charconv>
+#include <map>
 #include <fstream>
 #include <format>
 #include <print>
@@ -41,6 +42,7 @@ enum class TK {
     LParen,         // (
     RParen,         // )
     Arrow,          // <-
+    ThinArrow,      // ->  (value mode: a rule's C++ type follows)
     Slash,          // /  (alternative separator in rules)
     Question,       // ?
     Star,           // *
@@ -88,6 +90,49 @@ public:
     }
 
     bool at_end() { return peek().kind == TK::Eof; }
+
+    // Value mode: raw C++ text. Both require that no token is buffered.
+    bool buffered() const { return la_count_ > 0; }
+    // A rule's type: the text up to the next `<-` (not consumed), trimmed.
+    std::string_view raw_type() {
+        size_t start = pos_;
+        while (pos_ < src_.size() && !(cur() == '<' && cur(1) == '-')) eat();
+        return trim(src_.substr(start, pos_ - start));
+    }
+    // An action: a balanced `{ … }` block; returns the text inside the braces.
+    // Strings, character literals and comments may hold braces.
+    std::string_view raw_block(size_t& line) {
+        skip_ws_and_comments();
+        line = line_;
+        if (cur() != '{') return {};
+        eat();
+        size_t start = pos_;
+        int depth = 1;
+        while (pos_ < src_.size()) {
+            char c = cur();
+            if (c == '"' || c == '\'') {
+                eat();
+                while (pos_ < src_.size() && cur() != c) { if (cur() == '\\') eat(); eat(); }
+                eat();
+            } else if (c == '/' && cur(1) == '/') {
+                while (pos_ < src_.size() && cur() != '\n') eat();
+            } else if (c == '/' && cur(1) == '*') {
+                eat(); eat();
+                while (pos_ < src_.size() && !(cur() == '*' && cur(1) == '/')) eat();
+                eat(); eat();
+            } else if (c == '{') { ++depth; eat(); }
+            else if (c == '}') {
+                if (--depth == 0) { std::string_view body = src_.substr(start, pos_ - start); eat(); return body; }
+                eat();
+            } else eat();
+        }
+        return {};
+    }
+    static std::string_view trim(std::string_view s) {
+        while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.remove_prefix(1);
+        while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.remove_suffix(1);
+        return s;
+    }
     std::string_view source_name() const { return name_; }
 
     // The `// …` comment trailing `t` on the same line, without its `//` and
@@ -237,6 +282,9 @@ private:
             eat();
             if (cur() == '>') { eat(); return make(TK::FatArrow, start, ln, cn); }
             return make(TK::Equals, start, ln, cn);
+        case '-':
+            if (cur(1) == '>') { eat(); eat(); return make(TK::ThinArrow, start, ln, cn); }
+            break;
         case '<':
             eat();
             if (cur() == '-') { eat(); return make(TK::Arrow, start, ln, cn); }
@@ -300,6 +348,7 @@ public:
         // Pre-allocate section arrays.
         auto imports = doc_.make_array(4).get();
         auto exports = doc_.make_array(4).get();
+        auto memo    = doc_.make_array(8).get();
         auto fields  = doc_.make_array(16).get();
         auto nodes   = doc_.make_array(16).get();
         auto tokens  = doc_.make_array(32).get();
@@ -316,17 +365,20 @@ public:
             if      (kw == "%meta")    parse_meta(root);
             else if (kw == "%import")  imports.push_back(parse_import().to_anyval()).get();
             else if (kw == "%export")  parse_export(exports);
+            else if (kw == "%memo")    parse_export(memo);
             else if (kw == "%fields")  parse_name_decls(fields, /*is_field_keys=*/true);
             else if (kw == "%nodes")   parse_name_decls(nodes);
             else if (kw == "%tokens")  parse_tokens(tokens);
             else if (kw == "%prec")    parse_prec(prec);
             else if (kw == "%rules")   parse_rules(rules);
             else if (kw == "%schema")  parse_schema(root, schema);
+            else if (kw == "%header")  parse_header(root);
             else error(t, std::format("unknown directive '{}'", kw));
         }
 
         root.put("imports", imports.to_anyval()).get();
         root.put("exports", exports.to_anyval()).get();
+        root.put("memo",    memo.to_anyval()).get();
         root.put("fields",  fields.to_anyval()).get();
         root.put("nodes",   nodes.to_anyval()).get();
         root.put("tokens",  tokens.to_anyval()).get();
@@ -342,6 +394,7 @@ public:
 
 private:
     Lexer    lex_;
+    bool     value_mode_ = false;   // %meta mode: "value"
     Writ doc_;
 
     // ── Error helpers ─────────────────────────────────────────────────────
@@ -411,7 +464,7 @@ private:
 
     void parse_meta(MapView& root) {
         expect(TK::LBrace, "{");
-        auto meta = make_tm(8);
+        auto meta = make_tm(10);
         meta.put(ast::CODE, AnyVal::from_value(ast::META_INFO)).get();
 
         while (lex_.peek().kind == TK::Ident) {
@@ -431,10 +484,30 @@ private:
             // names so two generated parsers can coexist in one module.
             else if (k == "package")   meta.put(ast::PACKAGE,   ref).get();
             else if (k == "prefix")    meta.put(ast::GPREFIX,   ref).get();
+            else if (k == "quiet")     meta.put(ast::QUIET,     ref).get();
+            else if (k == "arena_initial") meta.put(ast::ARENA_INITIAL, ref).get();
+            else if (k == "mode") {
+                if (unquote(val.text) != "ast" && unquote(val.text) != "value")
+                    error(val, "mode is \"ast\" (the default) or \"value\"");
+                value_mode_ = unquote(val.text) == "value";
+                meta.put(ast::MODE, ref).get();
+            }
+            else if (k == "state")     meta.put(ast::STATE,     ref).get();
             else error(key, std::format("unknown meta key '{}'", k));
         }
         expect(TK::RBrace, "}");
         root.put("meta", meta.to_anyval()).get();
+    }
+
+    // ── Section: %header (value mode) ────────────────────────────────────
+    // `%header { … }`: C++ placed in the generated header before the parser
+    // class — the types and helpers the rules' actions use.
+    void parse_header(MapView& root) {
+        if (lex_.buffered()) error(lex_.peek(), "internal: a token is buffered before %header");
+        size_t line = 0;
+        std::string_view body = lex_.raw_block(line);
+        if (body.data() == nullptr) error(lex_.peek(), "expected a `{ … }` C++ block after %header");
+        root.put("header", make_str(body).to_anyval()).get();
     }
 
     // ── Section: %import ─────────────────────────────────────────────────
@@ -605,6 +678,8 @@ private:
     // the bitmap is accepted by the grammar, emitted as a `put` by the
     // generator, and SILENTLY DISCARDED at runtime — the node simply never
     // carries the field, with no diagnostic anywhere.
+    std::map<int64_t, std::string> node_codes_;   // %nodes code → its name (duplicates refused)
+
     void parse_name_decls(ArrayView& out, bool is_field_keys = false) {
         expect(TK::LBrace, "{");
         while (lex_.peek().kind == TK::Ident) {
@@ -643,6 +718,17 @@ private:
                     "dropped at runtime. Reuse a slot via `group` instead.",
                     name.text, parse_int(num.text), TINY_MAP_MAX_KEYS - 1,
                     TINY_MAP_MAX_KEYS));
+            }
+
+            // A node CODE is the node's identity: every walker tests it. Two names on
+            // one code make each walker's test hold for both (fields may share a key
+            // by design: a key is a slot, not an identity).
+            if (!is_field_keys) {
+                const int64_t code = parse_int(num.text);
+                auto [it, fresh] = node_codes_.try_emplace(code, std::string(name.text));
+                if (!fresh)
+                    error(num, std::format("node code {} of '{}' is already the code of '{}': "
+                                           "a node code names one node", code, name.text, it->second));
             }
 
             auto node = make_tm(5);
@@ -751,6 +837,14 @@ private:
             group_name = std::string(gn.text);
             expect(TK::Colon, ":");
         }
+        std::string_view rtype;
+        if (lex_.peek().kind == TK::ThinArrow) {
+            Token ta = lex_.next();
+            if (!value_mode_) error(ta, "a rule type (`-> T`) needs `%meta mode: \"value\"`");
+            if (lex_.buffered()) error(ta, "internal: a token is buffered before a rule type");
+            rtype = lex_.raw_type();
+            if (rtype.empty()) error(ta, "expected a C++ type after `->`");
+        }
         expect(TK::Arrow, "<-");
 
         auto alts = doc_.make_array(4).get();
@@ -767,6 +861,7 @@ private:
             auto gs = make_str(group_name);
             node.put(ast::GROUP_NAME, gs.to_anyval()).get();
         }
+        if (!rtype.empty()) node.put(ast::RTYPE, make_str(rtype).to_anyval()).get();
         return node;
     }
 
@@ -779,6 +874,7 @@ private:
             if (pk == TK::Slash || pk == TK::FatArrow || pk == TK::RBrace) break;
             // Stop if this ident is the start of the next rule (ident followed by <- or :group tag).
             if (pk == TK::Ident && (lex_.peek(1).kind == TK::Arrow ||
+                                    lex_.peek(1).kind == TK::ThinArrow ||
                                     lex_.peek(1).kind == TK::Colon)) break;
 
             auto item = parse_item();
@@ -788,7 +884,14 @@ private:
 
         Map action{};
         bool has_action = false;
-        if (try_eat(TK::FatArrow)) {
+        std::string_view code;
+        size_t code_line = 0;
+        if (value_mode_ && lex_.peek().kind == TK::FatArrow) {
+            Token fa = lex_.next();
+            if (lex_.buffered()) error(fa, "internal: a token is buffered before an action");
+            code = lex_.raw_block(code_line);
+            if (code.data() == nullptr) error(fa, "expected a `{ … }` C++ block after `=>`");
+        } else if (try_eat(TK::FatArrow)) {
             action = parse_action();
             has_action = true;
         }
@@ -797,6 +900,10 @@ private:
         node.put(ast::CODE, AnyVal::from_value(ast::ALT)).get();
         node.put(ast::SEQ,  seq.to_anyval()).get();
         if (has_action) node.put(ast::ACTION, action.to_anyval()).get();
+        if (code.data() != nullptr) {
+            node.put(ast::CODE_TEXT, make_str(code).to_anyval()).get();
+            node.put(ast::CODE_LINE, AnyVal::from_value(int32_t(code_line))).get();
+        }
         return node;
     }
 
@@ -870,7 +977,7 @@ private:
         // IDENT or alias::name
         // Key rule: if this ident is followed by <-, it's the next rule definition — stop.
         if (t.kind == TK::Ident) {
-            if (lex_.peek(1).kind == TK::Arrow) return std::nullopt;
+            if (lex_.peek(1).kind == TK::Arrow || lex_.peek(1).kind == TK::ThinArrow) return std::nullopt;
             lex_.next();
 
             std::string_view grammar_alias;

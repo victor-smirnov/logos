@@ -132,11 +132,10 @@ const uint8_t* logos_metaprog_gensym(const uint8_t* pref, uint64_t pref_len,
     metaprog_unavailable("logos_metaprog_gensym");
 }
 
+// ADR 0059 D2: the scope a hook's own type text resolves at.
 __attribute__((weak))
-int32_t logos_metaprog_has_impl(const uint8_t* trait, uint64_t trait_len,
-                                const uint8_t* ty, uint64_t ty_len) {
-    (void)trait; (void)trait_len; (void)ty; (void)ty_len;
-    metaprog_unavailable("logos_metaprog_has_impl");
+uint32_t logos_metaprog_target_scope(void) {
+    metaprog_unavailable("logos_metaprog_target_scope");
 }
 
 // #729: the value-name table a query handler consults. JIT-bound in the
@@ -194,6 +193,30 @@ __attribute__((weak))
 uint32_t logos_metaprog_type_of_node(uint32_t node) { (void)node; metaprog_unavailable("logos_metaprog_type_of_node"); }
 
 __attribute__((weak))
+uint32_t logos_metaprog_fn_open(const uint8_t* p, uint64_t len) {
+    (void)p; (void)len;
+    metaprog_unavailable("logos_metaprog_fn_open");
+}
+
+__attribute__((weak))
+uint32_t logos_metaprog_method_open(uint32_t h, const uint8_t* p, uint64_t len) {
+    (void)h; (void)p; (void)len;
+    metaprog_unavailable("logos_metaprog_method_open");
+}
+
+__attribute__((weak))
+int64_t logos_metaprog_fn_query(uint32_t rec, uint32_t op, uint64_t i) {
+    (void)rec; (void)op; (void)i;
+    metaprog_unavailable("logos_metaprog_fn_query");
+}
+
+__attribute__((weak))
+const uint8_t* logos_metaprog_fn_text(uint32_t rec, uint32_t op, uint64_t i, uint64_t j, uint64_t* out_len) {
+    (void)rec; (void)op; (void)i; (void)j; (void)out_len;
+    metaprog_unavailable("logos_metaprog_fn_text");
+}
+
+__attribute__((weak))
 uint32_t logos_metaprog_slot_type(uint64_t uid) {
     (void)uid;
     metaprog_unavailable("logos_metaprog_slot_type");
@@ -203,6 +226,13 @@ __attribute__((weak))
 uint32_t logos_metaprog_type_named(const uint8_t* p, uint64_t len, uint32_t scope_node) {
     (void)p; (void)len; (void)scope_node;
     metaprog_unavailable("logos_metaprog_type_named");
+}
+
+__attribute__((weak))
+int32_t logos_metaprog_type_has_trait_args(uint32_t h, const uint8_t* p, uint64_t len,
+                                           const uint32_t* args, uint64_t n) {
+    (void)h; (void)p; (void)len; (void)args; (void)n;
+    metaprog_unavailable("logos_metaprog_type_has_trait_args");
 }
 
 __attribute__((weak))

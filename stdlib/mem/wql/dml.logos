@@ -227,12 +227,20 @@ fn dml_ascends_strictly<K: Ord, V>(rows: &Vec<(K, V)>) -> bool {
 fn dml_run_ascends<K: Ord, V, M: DmlMap<K, V>>(t: &M, rows: &Vec<(K, V)>, ord: &Vec<usize>) -> bool {
     let os: &[usize] = ord.as_slice();
     let rs: &[(K, V)] = rows.as_slice();
-    let id: bool = os.len() == 0;
-    let mut p: usize = 0;
     let mut i: usize = 0;
+    if os.len() == 0 {
+        // Its own loop: for a fixed-width entry `dml_fits` is a constant and
+        // the loop folds away.
+        while i < rs.len() {
+            if !t.dml_fits(&rs[i].0, &rs[i].1) { return false; }
+            i = i + 1;
+        }
+        return true;
+    }
+    let mut p: usize = 0;
     while i < rs.len() {
-        let r: usize = if id { i } else { os[i] };
-        if !id && i > 0 && !(rs[p].0 < rs[r].0) { return false; }
+        let r: usize = os[i];
+        if i > 0 && !(rs[p].0 < rs[r].0) { return false; }
         if !t.dml_fits(&rs[r].0, &rs[r].1) { return false; }
         p = r;
         i = i + 1;

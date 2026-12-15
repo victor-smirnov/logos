@@ -1,0 +1,30 @@
+// Impls of one type told apart by its SHAPE (`B<T, A>`, `B<[T], A>`, `B<str, A>`), which do not overlap
+// (`T: Sized`): a method call takes the impl whose target the receiver is (`str` is not `[T]`), and a
+// method without `self` (`mk`) is two symbols, not "duplicate function"; `B::<[i64]>::mk()` binds the
+// impl's `T` through its target (T = i64), so neither `Sized` nor a bound is asked of `[i64]`.
+// Found by `Default` / `Clone` for `Box<T>`, `Box<[T]>` and `Box<str>`.
+// rustc 1.98.1 --edition 2021: exit 57 (12345 % 256).
+package impl_methods_by_target_shape;
+trait Mk { fn mk() -> Self; }
+trait Dup { fn dup(&self) -> i64; }
+trait Al { }
+struct G { }
+impl Al for G { }
+struct B<T: ?Sized, A: Al = G> { n: i64, p: *const T, a: A }
+impl<T: Mk, A: Al> Dup for B<T, A> { fn dup(&self) -> i64 { return 1; } }
+impl<T, A: Al> Dup for B<[T], A> { fn dup(&self) -> i64 { return 2; } }
+impl<A: Al> Dup for B<str, A> { fn dup(&self) -> i64 { return 3; } }
+impl<T: Mk> Mk for B<T> { fn mk() -> B<T> { return B { n: 4, p: 0 as *const T, a: G {} }; } }
+impl<T> Mk for B<[T]> { fn mk() -> B<[T]> { let v: &[T] = &[]; return B { n: 5, p: v as *const [T], a: G {} }; } }
+impl Mk for i64 { fn mk() -> i64 { return 0; } }
+fn main() -> i32 {
+    let s: &str = "ab";
+    let v: [i64; 2] = [1, 2];
+    let a: B<i64> = B { n: 0, p: 0 as *const i64, a: G {} };
+    let b: B<[i64]> = B { n: 0, p: &v[..] as *const [i64], a: G {} };
+    let c: B<str> = B { n: 0, p: s as *const str, a: G {} };
+    let m1: B<i64> = B::<i64>::mk();
+    let m2: B<[i64]> = B::<[i64]>::mk();
+    let r: i64 = a.dup() * 10000 + b.dup() * 1000 + c.dup() * 100 + m1.n * 10 + m2.n;
+    return (r % 256) as i32;
+}

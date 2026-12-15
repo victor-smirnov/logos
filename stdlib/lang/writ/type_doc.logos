@@ -2,12 +2,19 @@
 //
 // A schema-107 tiny map in the program image:
 //   0 kind   TYPE_KIND_* (the codes `TypeH::kind` answers)
-//   1 uid    first 8 bytes of the type UID
+//   1 uid    the nominal TypeId uid's low 64 bits; key 10 holds the high 64 (ADR 0060 R6 S0, R8)
 //   2 name   the resolved type's spelling (`<type:Gap>` over `type Gap = u64` names `u64`)
 //   3 size, 4 align   bytes, a sized type only
 //   5 elems  tuple components; an array's or slice's element; a reference's or pointer's pointee
 //   6 args   a nominal type's generic arguments
-//   7 len    an array's static length
+//   7 len    an array's static length; a generic constructor's (`generic_of`) arity
+//   8 fields a struct's fields, each { 0 name, 1 and 2 its type's uid, low and high half }: a reference (logos.lang.rtti type_by_uid
+//            answers its document), never a nested document, since a type may contain itself
+//   9 annotations  a struct's annotations, each { "type": path, <field>: value, .. }
+//  10 uid_hi the uid's high 64 bits: the uid is the 128-bit TypeId, as rustc's TypeId { t: (u64, u64) }
+//  11 schema a schema's declaration (ADR 0065 W6): { 0 code (the instance's wire code), 1 fields }, each field
+//            { 0 name, 1 key (its wire code 0..51), 2 presence (SCHEMA_*), 3 type name, 4 and 5 the type's uid };
+//            the input of `schema_compat` (logos.lang.writ.schema_evo)
 // Logos design (ADR 0060); the precedent is Zig's `@typeInfo`, a comptime type's facts as a value.
 
 package logos.lang.writ.type_doc;
@@ -19,6 +26,19 @@ use logos.lang.writ.wstring;
 
 /// The schema code of a type document.
 pub const W_TYPE_DOC: u64 = 107u64;
+
+/// A schema field's presence (type document key 11, ADR 0065 W6).
+pub const SCHEMA_REQUIRED: u32 = 0u32;
+/// `Option<T>`: absent is `None`.
+pub const SCHEMA_OPTIONAL: u32 = 1u32;
+/// `#[default(c)]`: absent reads `c`.
+pub const SCHEMA_DEFAULT: u32 = 2u32;
+/// `WAny`: null is its absence.
+pub const SCHEMA_DYNAMIC: u32 = 3u32;
+/// `#[retired]`: declared only to keep its code taken.
+pub const SCHEMA_RETIRED: u32 = 4u32;
+
+fn uid128(lo: WAny, hi: WAny) -> u128 { return ((hi.as_u64() as u128) << 64u32) | (lo.as_u64() as u128); }
 
 /// A view of one type document.
 pub struct TypeDoc { pub v: WAny }
@@ -35,7 +55,8 @@ impl TypeDoc {
     fn at(self, k: u8) -> WAny { return unsafe { (&*(self.v.resolve() as *const WMap<Wu6, WAny>)).get(k) }; }
     fn has(self, k: u8) -> bool { return unsafe { (&*(self.v.resolve() as *const WMap<Wu6, WAny>)).contains(k) }; }
     pub fn kind(self) -> u32 { return self.at(0u8).as_u64() as u32; }
-    pub fn uid(self) -> u64 { return self.at(1u8).as_u64(); }
+    /// The 128-bit TypeId uid (`type_of::<T>().uid()`).
+    pub fn uid(self) -> u128 { return uid128(self.at(1u8), self.at(10u8)); }
     pub fn name<'a>(self) -> &'a str { return self.at(2u8).as_wstr(); }
     /// False for an unsized type (`str`, `[T]`, `dyn Tr`): it has no size or align.
     pub fn is_sized(self) -> bool { return self.has(3u8); }
@@ -47,4 +68,39 @@ impl TypeDoc {
     pub fn arg(self, i: u64) -> TypeDoc { return TypeDoc::of(self.at(6u8).as_array().get(i as i64)); }
     /// An array's static length; 0 for any other type.
     pub fn len(self) -> u64 { return self.at(7u8).as_u64(); }
+    /// True when the document carries `len`: an array, or a generic constructor (its arity).
+    pub fn has_len(self) -> bool { return self.has(7u8); }
+    pub fn field_count(self) -> u64 { return if self.has(8u8) { self.at(8u8).as_array().len() as u64 } else { 0u64 }; }
+    pub fn field_name<'a>(self, i: u64) -> &'a str { return self.field(i, 0u8).as_wstr(); }
+    /// The uid of field `i`'s type.
+    pub fn field_type_uid(self, i: u64) -> u128 { return uid128(self.field(i, 1u8), self.field(i, 2u8)); }
+    fn field(self, i: u64, k: u8) -> WAny {
+        let f: WAny = self.at(8u8).as_array().get(i as i64);
+        return unsafe { (&*(f.resolve() as *const WMap<Wu6, WAny>)).get(k) };
+    }
+    pub fn annotation_count(self) -> u64 { return if self.has(9u8) { self.at(9u8).as_array().len() as u64 } else { 0u64 }; }
+    /// Annotation `i`, a string-keyed map: "type" its path, then its arguments by field name.
+    pub fn annotation(self, i: u64) -> WAny { return self.at(9u8).as_array().get(i as i64); }
+    /// A schema's document (ADR 0065 W6): key 11 is present.
+    pub fn is_schema(self) -> bool { return self.has(11u8); }
+    /// The schema's wire code (a generic instance's own).
+    pub fn schema_code(self) -> u64 { return self.sch(0u8).as_u64(); }
+    pub fn schema_field_count(self) -> u64 {
+        return if self.has(11u8) { self.sch(1u8).as_array().len() as u64 } else { 0u64 };
+    }
+    pub fn schema_field_name<'a>(self, i: u64) -> &'a str { return self.sfield(i, 0u8).as_wstr(); }
+    /// Field `i`'s wire code (its TOM key).
+    pub fn schema_field_key(self, i: u64) -> u8 { return self.sfield(i, 1u8).as_u64() as u8; }
+    /// Field `i`'s presence: SCHEMA_REQUIRED, _OPTIONAL, _DEFAULT, _DYNAMIC or _RETIRED.
+    pub fn schema_field_presence(self, i: u64) -> u32 { return self.sfield(i, 2u8).as_u64() as u32; }
+    /// Field `i`'s type, by its resolved name (type document key 2).
+    pub fn schema_field_type_name<'a>(self, i: u64) -> &'a str { return self.sfield(i, 3u8).as_wstr(); }
+    pub fn schema_field_type_uid(self, i: u64) -> u128 { return uid128(self.sfield(i, 4u8), self.sfield(i, 5u8)); }
+    fn sch(self, k: u8) -> WAny {
+        return unsafe { (&*(self.at(11u8).resolve() as *const WMap<Wu6, WAny>)).get(k) };
+    }
+    fn sfield(self, i: u64, k: u8) -> WAny {
+        let f: WAny = self.sch(1u8).as_array().get(i as i64);
+        return unsafe { (&*(f.resolve() as *const WMap<Wu6, WAny>)).get(k) };
+    }
 }

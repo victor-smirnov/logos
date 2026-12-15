@@ -172,7 +172,7 @@ fn main() -> i64 {
     {
         if "ab".len() != 2 { return 42; }              // STRING
         if r#"a"b"#.len() != 3 { return 43; }          // raw with interior quote
-        let bs: [u8; 3] = b"a\n\x41";                      // byte string, escapes decode
+        let bs: [u8; 3] = *b"a\n\x41";                      // byte string, escapes decode
         if bs[0] != 97u8 { return 44; }
         if bs[1] != 10u8 { return 45; }
         if bs[2] != 65u8 { return 46; }

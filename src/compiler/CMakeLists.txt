@@ -53,7 +53,7 @@ add_custom_command(
 # particular they never call SEXPRARR_MAX()/RQAGG_MAX() — the fan caps are
 # grammar-time literals in the .peg, which is exactly why linking is free.
 set(WQL_GRAMMAR    ${CMAKE_SOURCE_DIR}/stdlib/mem/wql/grammars/wql.peg)
-set(EL_GRAMMAR     ${CMAKE_SOURCE_DIR}/stdlib/mem/wql/grammars/el.peg)
+set(EL_GRAMMAR     ${CMAKE_SOURCE_DIR}/stdlib/mem/core/writ/grammars/el.peg)
 set(WQL_PARSER_HPP ${CMAKE_CURRENT_BINARY_DIR}/wql_surface_parser.hpp)
 set(WQL_PARSER_CPP ${CMAKE_CURRENT_BINARY_DIR}/wql_surface_parser.cpp)
 set(EL_PARSER_HPP  ${CMAKE_CURRENT_BINARY_DIR}/el_parser.hpp)
@@ -63,6 +63,7 @@ add_custom_command(
     OUTPUT  ${WQL_PARSER_HPP} ${WQL_PARSER_CPP} ${EL_PARSER_HPP} ${EL_PARSER_CPP}
     COMMAND $<TARGET_FILE:peg_gen_cpp>
             ${WQL_GRAMMAR}
+            --import-dir ${CMAKE_SOURCE_DIR}/stdlib/mem/core/writ/grammars
             --out-dir ${CMAKE_CURRENT_BINARY_DIR}
     DEPENDS peg_gen_cpp ${WQL_GRAMMAR} ${EL_GRAMMAR}
     COMMENT "Generating wql_surface_parser + el_parser from wql.peg (imports el.peg)"
@@ -102,7 +103,6 @@ add_executable(logosc
     mono_scan.cpp
     obligation.cpp
     mono_const_arg.cpp
-    reflection_emit.cpp
     hir_lower.cpp
     sema.cpp
     sema_collect.cpp

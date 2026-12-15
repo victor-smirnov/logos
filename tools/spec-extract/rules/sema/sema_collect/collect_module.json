@@ -300,7 +300,7 @@
       "id": "trait.writ.type-code-marks-writ-family",
       "domain": "trait",
       "title": "#[type_code] on trait marks Writ-datatype family",
-      "statement": "A `#[type_code]` annotation pending on a trait item flags the trait `is_writ` at collection, identifying it as part of the Writ-datatype family that `reflect::<T>()` and reflection emission consult.",
+      "statement": "A `#[type_code]` annotation pending on a trait item flags the trait `is_writ` at collection, identifying it as part of the Writ-datatype family.",
       "evidence": [
         "src/compiler/sema_collect.cpp#L1882-L1892"
       ],

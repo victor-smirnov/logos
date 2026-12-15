@@ -119,8 +119,8 @@ fn main() -> i64 {
         let lc: char = 'A';             if (lc as i64) != 65i64 { return 7; }
         let lstr: &str = "hi";           if lstr.len() != 2 { return 7; }
         let lbool: bool = true;         if lbool != true { return 7; }
-        // byte string -> [u8; N]
-        let bs: [u8; 3] = b"a\nb";      // 'a', newline, 'b'
+        // byte string: `&[u8; N]`, `*` copies the array out
+        let bs: [u8; 3] = *b"a\nb";      // 'a', newline, 'b'
         if bs[0] != 97u8 { return 7; }
         if bs[1] != 10u8 { return 7; }  // \n
         if bs[2] != 98u8 { return 7; }

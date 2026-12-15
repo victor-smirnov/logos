@@ -1,0 +1,6 @@
+// An operator over `&'a T` with no bound naming its trait is refused (rustc E0369). Neighbour of
+// pass/operator_on_bounded_ref_subject.
+package operator_on_unbounded_ref_subject_fail;
+use logos.lang.ops;
+fn s<'a, T: Copy>(a: &'a T, b: &'a T) -> T { return a + b; }
+fn main() -> i32 { return s(&3i32, &4i32); }

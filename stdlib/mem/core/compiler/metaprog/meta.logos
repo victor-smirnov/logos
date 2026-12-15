@@ -127,44 +127,44 @@ pub fn fold_to_type<T...>(init: Type, f: fn(Type, Type) -> Type) -> Type {
     return acc;
 }
 
-// ── Kind predicates (over the `t.kind` tag) ────────────────────────────
+// ── Kind predicates (over `t.kind()`) ────────────────────────────
 //
 // Over the TYPE_KIND_* constants generated from the compiler's LogosType::Kind
 // (type_kind.logos). Exposed as `fn(Type) -> bool` so user code can feed them
 // into any of the B-folds above.
 
 /// Returns `true` iff `t` is the `Void` kind.
-pub fn is_void(t: Type) -> bool { return t.kind == TYPE_KIND_VOID; }
+pub fn is_void(t: Type) -> bool { return t.kind() == TYPE_KIND_VOID; }
 
 /// Returns `true` iff `t` is the `bool` kind.
-pub fn is_bool_kind(t: Type) -> bool { return t.kind == TYPE_KIND_BOOL; }
+pub fn is_bool_kind(t: Type) -> bool { return t.kind() == TYPE_KIND_BOOL; }
 
 /// Returns `true` iff `t` is any integer kind (signed/unsigned, every width, `usize`/`isize`).
-pub fn is_integer(t: Type) -> bool { return kind_is_signed_int(t.kind) || kind_is_unsigned_int(t.kind); }
+pub fn is_integer(t: Type) -> bool { return kind_is_signed_int(t.kind()) || kind_is_unsigned_int(t.kind()); }
 
 /// Returns `true` iff `t` is `f32` or `f64`.
 pub fn is_float_kind(t: Type) -> bool {
-    return t.kind == TYPE_KIND_F64 || t.kind == TYPE_KIND_F32;
+    return t.kind() == TYPE_KIND_F64 || t.kind() == TYPE_KIND_F32;
 }
 
 /// Returns `true` iff `t` is a primitive scalar kind (integer, float, `bool` or `char`; not `Void`).
-pub fn is_primitive_kind(t: Type) -> bool { return is_integer(t) || is_float_kind(t) || is_bool_kind(t) || t.kind == TYPE_KIND_CHAR; }
+pub fn is_primitive_kind(t: Type) -> bool { return is_integer(t) || is_float_kind(t) || is_bool_kind(t) || t.kind() == TYPE_KIND_CHAR; }
 
 /// Returns `true` iff `t` is a struct or zoned-struct kind.
 pub fn is_struct(t: Type) -> bool {
-    return t.kind == TYPE_KIND_STRUCT || t.kind == TYPE_KIND_ZONED_STRUCT;
+    return t.kind() == TYPE_KIND_STRUCT || t.kind() == TYPE_KIND_ZONED_STRUCT;
 }
 
 /// Returns `true` iff `t` is the `Enum` kind.
-pub fn is_enum(t: Type) -> bool { return t.kind == TYPE_KIND_ENUM; }
+pub fn is_enum(t: Type) -> bool { return t.kind() == TYPE_KIND_ENUM; }
 
 /// Returns `true` iff `t` is `Ptr`, `Ref`, or `MutRef`.
 pub fn is_pointer(t: Type) -> bool {
-    return t.kind == TYPE_KIND_PTR || t.kind == TYPE_KIND_REF || t.kind == TYPE_KIND_MUT_REF;
+    return t.kind() == TYPE_KIND_PTR || t.kind() == TYPE_KIND_REF || t.kind() == TYPE_KIND_MUT_REF;
 }
 
 /// Returns `true` iff `t` is the `Array` kind.
-pub fn is_array(t: Type) -> bool { return t.kind == TYPE_KIND_ARRAY; }
+pub fn is_array(t: Type) -> bool { return t.kind() == TYPE_KIND_ARRAY; }
 
 /// Counts pack members for which `pred` returns `true`.
 pub fn count_if<T...>(pred: fn(Type) -> bool) -> i64 {
@@ -339,9 +339,9 @@ pub fn schema_pack<_H, T...>() -> u64 {   // _H: type-level only (schema_code::<
 /// stops there, breaking cycles on self-referential types.
 pub fn schema_code<_T>() -> u64 {   // _T: type-level only (type_of::<_T>())
     let t: Type = type_of::<_T>();
-    let mut h: u64 = schema_mix(0x5c4 as u64, t.kind as u64);
-    h = schema_mix(h, t.size as u64);
-    h = schema_mix(h, t.align as u64);
+    let mut h: u64 = schema_mix(0x5c4 as u64, t.kind() as u64);
+    h = schema_mix(h, t.size() as u64);
+    h = schema_mix(h, t.align() as u64);
     if t.is_struct() {
         // Recurse into the field types (descend through the splice).
         let fs = field_types_of::<_T>();

@@ -173,7 +173,7 @@ use logos.mem.string;
 use logos.mem.collections.vec;   // Vec — the chain's per-slot facts
 use logos.lang.writ.container;    // Writ
 use logos.lang.writ.anyval;       // WAny
-use logos.std.wql.ir;             // SExpr / WRef
+use logos.mem.writ.el_ir;             // SExpr / WRef
 use logos.std.wql.el;             // ElTypes
 use logos.std.wql.codegen;        // plan_trace / string_as_str — the ONE decision channel
 use logos.std.wql.params;         // MacroParams — the rel registry (sizes, streaming)
@@ -192,9 +192,25 @@ use logos.std.wql.typing;         // type_clause — the planner's and the emitt
 // join-order derivation needs is the source text, the row var, the predicate, the
 // two pin flags and the recorded strategy — copied in rather than reached for, so
 // this module cannot accidentally depend on an emitter detail.
+/// ADR 0059 X12 — what each floatable side's size IS, beside the text the
+/// ground prints (`szs`): a rel's measured binding (`r`), a source's `len()`
+/// (`n`), or a filtered size the planner built as code (`x`). The emitter makes
+/// the size bindings from this record; the text stays the ground's.
+pub fn SZK_NONE() -> i32 { return 0i32; }
+pub fn SZK_REL()  -> i32 { return 1i32; }
+pub fn SZK_SRC()  -> i32 { return 2i32; }
+pub fn SZK_FIX()  -> i32 { return 3i32; }
+pub struct SzFacts<'d> { pub k: [i32; 4], pub r: [i64; 4], pub n: [&'d str; 4], pub x: [ExprBlob; 4] }
+pub fn sz_facts_none<'d>() -> SzFacts<'d> {
+    let z: ExprBlob = quote_expr! { () };
+    return SzFacts { k: [0i32; 4], r: [-1i64; 4], n: ["", "", "", ""], x: [z, z, z, z] };
+}
+
 pub struct JCh<'d> {
     pub n:     i64,
     pub src:   Vec<&'d str>,
+    /// Each slot's registry index (`CAtom.reg`; -1: none, a traversal).
+    pub rel:   Vec<i64>,
     pub var:   Vec<&'d str>,
     pub onw:   Vec<i64>,
     pub anti:  Vec<bool>,
@@ -207,6 +223,7 @@ pub struct JCh<'d> {
     /// Per slot, the size the slot DELIVERS under its own filter when a declared
     /// count reporter answers it ("" = none; ADR 0048 R11.0).
     pub fsz: Vec<String>,
+    pub fsz_e: Vec<ExprBlob>,
 }
 
 /// A chain of `n` steps: `n + 1` slots, each at its default.
@@ -214,13 +231,14 @@ pub fn jch_new<'a>(n: i64) -> JCh<'a> {
     let m: i64 = n + 1i64;
     return JCh { n: n,
                  src:  str_vec(m),
+                 rel:  vec![-1i64; m as usize],
                  var:  str_vec(m),
                  onw:  vec![0i64; m as usize],
                  anti: vec![false; m as usize],
                  edge: vec![false; m as usize],
                  strat: vec![0i32; m as usize],
                  sel:   vec![-1i64; m as usize],
-                 sground: vec![0i64; m as usize], outer_any: false, fsz: Vec::<String>::new() };
+                 sground: vec![0i64; m as usize], outer_any: false, fsz: Vec::<String>::new(), fsz_e: Vec::<ExprBlob>::new() };
 }
 
 // ── The decision ──────────────────────────────────────────────────────────
@@ -331,10 +349,9 @@ fn jo_ground<'a>(g: i32, ax: i32) -> JoinOrder<'a> {
 /// compare. Such a side reports no size here, exactly like a STREAMED source
 /// (whose length costs draining the iterator, the one thing streaming exists to
 /// avoid).
-fn size_expr_of(prm: &MacroParams, src: &str, out: &mut String, at: &mut i64) -> bool {
+fn size_expr_of(prm: &MacroParams, ri: i64, src: &str, out: &mut String, at: &mut i64) -> bool {
     *at = -1i64;
-    if prep_size_reason(prm, src) != SZ_OK() { return false; }
-    let ri: i64 = prm.rel_find_src(src);
+    if prep_size_reason(prm, ri) != SZ_OK() { return false; }
     if ri >= 0i64 {
         *at = ri;
         out.push_str("(");
@@ -397,13 +414,13 @@ fn size_expr_of(prm: &MacroParams, src: &str, out: &mut String, at: &mut i64) ->
 /// holds rather than a new one: `reg_native` sets it on exactly the sources whose
 /// operations arrive from a natspec, which is exactly the set that can carry a
 /// `size <rel> = <fn>;` line. A parse-side `rel` block is everything else.
-fn prep_size_reason(prm: &MacroParams, src: &str) -> i32 {
+fn prep_size_reason(prm: &MacroParams, ri: i64) -> i32 {
     // ⚠ A SURVIVOR OF ADR 0025 S2f/S2g, AND ON PURPOSE — do not rewrite this to
     // the plan's node. S1's gate correction: `rel_stream` is the PLAN'S DECISION
     // that this source may be consumed in place, and a source consumed in place
     // has no length to report at any price. That is a statement about the SIZE
     // AXIS, not about the emitted scan's shape, so it does not follow the shape
-    // readings that moved to `rel_src_unmaterialized`. Reading the node here
+    // readings that moved to `ri_unmaterialized`. Reading the node here
     // would answer "a buffer exists" for a container source that reports its
     // size perfectly well.
     // ⚠ AN INVARIANT SINCE 2026-10-04, NOT A SIZE CLASS: the order axis reaches
@@ -413,11 +430,10 @@ fn prep_size_reason(prm: &MacroParams, src: &str) -> i32 {
     // no streamed source is classified here. CONTROL: a panic here, in
     // `run_size_expr_of` and at the old `WG_NO_SIZE` refusal left all 309
     // wql/deem tests green. `SZ_STREAMS` and `WG_NO_SIZE` left the vocabulary.
-    if prm.rel_src_streams(src) {
+    if prm.ri_streams(ri) {
         logos.lang.panic::panic("wql!: a streamed source reached the order axis's size facts");
         return SZ_DERIVED();
     }
-    let ri: i64 = prm.rel_find_src(src);
     if ri >= 0i64 && string_as_str(&prm.rel_size_at[ri as usize]).len() == 0 {
         if prm.rel_native[ri as usize] { return SZ_DERIVED(); }
         return SZ_LOCAL();
@@ -480,18 +496,18 @@ fn prep_size_reason(prm: &MacroParams, src: &str) -> i32 {
 /// costs a traversal does not declare `size`, and `size_expr_of` then reports it
 /// unmeasured. What reaches THIS function is structural — a slice parameter or a
 /// `Vec` the prelude materialized, both answering `len()` from a field — and
-/// nothing else can reach here (`rel_src_streams` is the invariant below).
+/// nothing else can reach here (`ri_streams` is the invariant below).
 ///
 /// ⚠ REPEATS ARE ELIMINATED SEPARATELY, and that is a different property from this
-/// one: `rexpr_walk::push_size_bindings_4` binds one fact per distinct expression
+/// one: `rexpr_walk::size_bindings_e` binds one fact per distinct expression
 /// TEXT, at both decision points, so a self-join asks its source's length once
 /// rather than once per position. That removes the multiplier; it does not weaken the
 /// O(1) requirement on the single read.
-fn run_size_expr_of(prm: &MacroParams, src: &str, out: &mut String) -> bool {
+fn run_size_expr_of(prm: &MacroParams, ri: i64, src: &str, out: &mut String) -> bool {
     // ⚠ SURVIVOR, same correction as `prep_size_reason` above: the question is
     // whether `(src).len()` is a legal O(1) expression over this name, which is
     // the PLAN'S DECISION about consumption, not the emitted scan's shape.
-    if prm.rel_src_streams(src) {
+    if prm.ri_streams(ri) {
         // an invariant: see `prep_size_reason`
         logos.lang.panic::panic("wql!: a streamed source reached the order axis's run-time size");
         return false;
@@ -899,7 +915,7 @@ fn derive_orders<'d>(c: &JCh<'d>, t: &ElTypes<'d>, h: &Writ, szs: &mut [String; 
 /// evaluated in `run`, not in `prepare`.
 pub fn decide_join_orders<'d>(c: &JCh<'d>, has_sort: bool, key_tn: &str, key_kv: &str, t: &ElTypes<'d>,
                           prm: &MacroParams<'d>, h: &Writ,
-                          szs: &mut [String; 4], ats: &mut [i64; 4]) -> JoinOrder<'d> {
+                          szs: &mut [String; 4], ats: &mut [i64; 4], sf: &mut SzFacts<'d>) -> JoinOrder<'d> {
     let mut jo: JoinOrder<'d> = jo_ground(WG_UNSET(), AX_NONE());
     let base_var: &str = c.var[0];
     let s0_var: &str = c.var[1];
@@ -965,7 +981,7 @@ pub fn decide_join_orders<'d>(c: &JCh<'d>, has_sort: bool, key_tn: &str, key_kv:
         if und {
             jo = jo_ground(WG_UNDECIDED(), AX_REFUSED());
         } else {
-            jo = decide_over_set(c, t, prm, h, szs, ats);
+            jo = decide_over_set(c, t, prm, h, szs, ats, sf);
         }
     }
     jo_report(&jo, c, base_var, s0_var);
@@ -988,6 +1004,7 @@ pub struct JoinPlan<'d> {
     pub jo:      JoinOrder<'d>,
     pub szs:     [String; 4],
     pub ats:     [i64; 4],
+    pub szf:     SzFacts<'d>,
     pub key_tn:  String,
     pub key_kv:  String,
 }
@@ -1018,7 +1035,7 @@ pub fn jch_from_core<'d>(cl: &CClause<'d>) -> JCh<'d> {
         }
         match &bs[i] {
             CLit::Atom(a) => {
-                c.src[s] = a.name; c.var[s] = a.var;
+                c.src[s] = a.name; c.rel[s] = a.reg; c.var[s] = a.var;
                 if s > 0 {
                     c.onw[s] = if a.neg || a.outer != 0i32 { if a.conds.len() > 0 { a.conds.get(0).raw() } else { 0i64 } } else { next_on };
                     c.anti[s] = a.neg;
@@ -1049,11 +1066,12 @@ pub fn jch_from_core<'d>(cl: &CClause<'d>) -> JCh<'d> {
 pub fn join_plan_none<'a>() -> JoinPlan<'a> {
     return JoinPlan { decided: false, jo: jo_ground(WG_UNSET(), AX_NONE()),
                       szs: [String::new(), String::new(), String::new(), String::new()],
+                      szf: sz_facts_none(),
                       ats: [-1i64; 4], key_tn: String::from_str("i64"), key_kv: String::from_str("i64") };
 }
 
 pub fn plan_join_order<'d>(cl: &CClause<'d>, scan: bool, sort_key: WAny, prm: &MacroParams<'d>, h: &Writ,
-                           fsz: Vec<String>) -> JoinPlan<'d> {
+                           fsz: Vec<String>, fsz_e: Vec<ExprBlob>) -> JoinPlan<'d> {
     let mut jp: JoinPlan = join_plan_none();
     if !scan { return jp; }
     let mut ty: ElTypes = type_clause(prm.view, prm, cl, false);
@@ -1068,11 +1086,13 @@ pub fn plan_join_order<'d>(cl: &CClause<'d>, scan: bool, sort_key: WAny, prm: &M
     }
     let mut jc: JCh = jch_from_core(cl);
     jc.fsz = fsz;
+    jc.fsz_e = fsz_e;
     let mut szs: [String; 4] = [String::new(), String::new(), String::new(), String::new()];
     let mut ats: [i64; 4] = [-1i64; 4];
+    let mut sf: SzFacts = sz_facts_none();
     let jo: JoinOrder = decide_join_orders(&jc, has_sort, string_as_str(&jp.key_tn), string_as_str(&jp.key_kv), &ty, prm, h,
-                                           &mut szs, &mut ats);
-    jp.jo = jo; jp.szs = szs; jp.ats = ats;
+                                           &mut szs, &mut ats, &mut sf);
+    jp.jo = jo; jp.szs = szs; jp.ats = ats; jp.szf = sf;
     jp.decided = true;
     return jp;
 }
@@ -1087,7 +1107,7 @@ pub fn plan_join_order<'d>(cl: &CClause<'d>, scan: bool, sort_key: WAny, prm: &M
 /// emission. What is recorded now is the OPERANDS those sentences were built from,
 /// on `jo.w`, and the sentences are built once, at the edge, by `why::why_render`.
 fn decide_over_set<'d>(c: &JCh<'d>, t: &ElTypes<'d>, prm: &MacroParams<'d>, h: &Writ,
-                   szs: &mut [String; 4], ats: &mut [i64; 4]) -> JoinOrder<'d> {
+                   szs: &mut [String; 4], ats: &mut [i64; 4], sf: &mut SzFacts<'d>) -> JoinOrder<'d> {
     // How many floatable sources, and is that within the plan's fact table?
     let m: usize = (c.n + 1i64) as usize;
     let mut nfl: usize = 0;
@@ -1132,13 +1152,18 @@ fn decide_over_set<'d>(c: &JCh<'d>, t: &ElTypes<'d>, prm: &MacroParams<'d>, h: &
     let mut i: usize = 0;
     while i < nfl {
         szs[i].clear();
-        rsn[i] = prep_size_reason(prm, c.src[fl[i]]);
-        if !size_expr_of(prm, c.src[fl[i]], &mut szs[i], &mut ats[i]) { okp = false; }
+        rsn[i] = prep_size_reason(prm, c.rel[fl[i]]);
+        sf.n[i] = c.src[fl[i]];
+        if !size_expr_of(prm, c.rel[fl[i]], c.src[fl[i]], &mut szs[i], &mut ats[i]) { okp = false; }
         else if fl[i] < c.fsz.len() && c.fsz[fl[i]].len() > 0 {
             // ADR 0048 R11.0: the filtered rows, from the count reporter.
             szs[i].clear();
             szs[i].push_str(string_as_str(&c.fsz[fl[i]]));
             ats[i] = -1i64;
+            sf.k[i] = SZK_FIX(); sf.x[i] = c.fsz_e[fl[i]];
+        } else {
+            sf.r[i] = ats[i];
+            sf.k[i] = if ats[i] >= 0i64 { SZK_REL() } else { SZK_SRC() };
         }
         i = i + 1;
     }
@@ -1149,7 +1174,8 @@ fn decide_over_set<'d>(c: &JCh<'d>, t: &ElTypes<'d>, prm: &MacroParams<'d>, h: &
         while i2 < nfl {
             szs[i2].clear();
             ats[i2] = -1i64;
-            if !run_size_expr_of(prm, c.src[fl[i2]], &mut szs[i2]) { okr = false; }
+            sf.k[i2] = SZK_SRC(); sf.r[i2] = -1i64; sf.n[i2] = c.src[fl[i2]];
+            if !run_size_expr_of(prm, c.rel[fl[i2]], c.src[fl[i2]], &mut szs[i2]) { okr = false; }
             i2 = i2 + 1;
         }
         if !okr {
@@ -1243,7 +1269,7 @@ fn jo_decline(jo: &mut JoinOrder, g: i32, ax: i32, szs: &mut [String; 4], ats: &
 ///
 /// ⚠ THE DEDUP IS PERFORMED HERE, ONCE, BY THE DECISION. A self-join binds the same
 /// source at two or three positions and repeating its ground once per position is
-/// noise a reader has to diff — the same reason `push_size_bindings_4` binds one fact
+/// noise a reader has to diff — the same reason `size_bindings_e` binds one fact
 /// per distinct expression TEXT. Doing it in the renderer instead would have been a
 /// second computation over the same array, which is a second place to drift.
 fn why_sides<'d>(w: &mut Why<'d>, c: &JCh<'d>, fl: &Vec<usize>, nfl: usize, rsn: &[i32; 4]) {

@@ -1,0 +1,11 @@
+// A result at the trait's `'a` through `&dyn Get<'_>` is data of `y`'s borrow (E0597).
+// rustc 1.98.1 --edition 2021 refuses it too.
+package dyn_trait_lifetime_arg_result_fail;
+use logos.std.fmt;
+trait Store<'a> { fn put(&mut self, x: &'a i64); fn get(&self) -> i64; }
+struct V<'a> { r: Option<&'a i64> }
+impl<'a> Store<'a> for V<'a> { fn put(&mut self, x: &'a i64) { self.r = Some(x); } fn get(&self) -> i64 { match self.r { Some(p) => *p, None => 0 } } }
+trait Get<'a> { fn at(&self) -> &'a i64; }
+struct G<'a> { p: &'a i64 }
+impl<'a> Get<'a> for G<'a> { fn at(&self) -> &'a i64 { self.p } }
+fn main() { let r; { let y = 5i64; let g = G { p: &y }; let d: &dyn Get<'_> = &g; r = d.at(); } println!("{}", r); }

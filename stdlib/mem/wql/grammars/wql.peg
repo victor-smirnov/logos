@@ -55,7 +55,7 @@
 // `SExpr` root handle wired into the plan node's `WRef<SExpr>` edge. Imported as
 // `el`; each `<- el::expr` rule lowers to a cross-grammar embed call: scan the raw
 // sub-range up to the next STRUCTURAL STOP and hand it to
-// `logos.std.wql.el_parser::parse_expr(sub, doc)` into the SHARED arena.
+// `logos.mem.writ.el_parser::parse_expr(sub, doc)` into the SHARED arena.
 //
 // A WQL clause body does NOT end at a `}}`-style tag close (as Trama's does) — it
 // ends at the next structural KEYWORD (rel/where/select/join/anti/group/by/
@@ -105,7 +105,7 @@
 %export { program rel_list }
 
 // ── CROSS-GRAMMAR EL EMBEDDING ─────────────────────────────────────────────
-%import "logos.std.wql.el_parser" as el
+%import "logos.mem.writ.el_parser" as el
 
 // ── SCHEMA-EMISSION binding ────────────────────────────────────────────────
 // The RQuery plan schemas live in `plan`; their `WRef<SExpr>` edge fields
@@ -132,7 +132,7 @@
 //   limit_n         — `INTEGER?` capture, token-text decoded to i64 (0 if absent)
 %schema {
     use:      "logos.std.wql.plan"
-    use:      "logos.std.wql.ir"
+    use:      "logos.mem.writ.el_ir"
     arena:    external
     ref_wrap: "WRef"
 
@@ -529,7 +529,7 @@
     // REJECTS a bind-less last step). Steps never start with IDENT, so the
     // optional binder is unambiguous without lookahead. Lowered to a join
     // chain over the native edge relation in lower.logos.
-    gstep <- DOT IDENT IDENT?
+    gstep <- DOT field_name IDENT?
              => { CODE: "RQGStep", is_key: true, key: $2, binder: $3, has_binder: $3 }
            / LBRACK STAR RBRACK IDENT?
              => { CODE: "RQGStep", is_elem: true, binder: $4, has_binder: $4 }
@@ -591,7 +591,12 @@
     on_clause <- KW_ON on_body
 
     // One `.field` path segment / the ≥1 segment list (RQPathSegArr fan-out).
-    path_seg  <- DOT IDENT => { CODE: "RQPathSeg", name: $2 }
+    path_seg  <- DOT field_name => { CODE: "RQPathSeg", name: $2 }
+    // A FIELD NAME after `.` may be any word, clause keywords included
+    // (`.left`, `.order`): deem's clause words are CONTEXTUAL keywords, like
+    // Rust's `union`/`default` — a Logos struct may name a field `left`, and
+    // after DOT only a field is meant. A token alias, so it captures the text.
+    field_name <- IDENT / KW_REL / KW_EQREL / KW_SUBSUME / KW_FROM / KW_WHERE / KW_SELECT / KW_ANTI / KW_LEFT / KW_FULL / KW_JOIN / KW_ON / KW_GROUP / KW_BY / KW_AGGREGATE / KW_HAVING / KW_DISTINCT / KW_FIRST / KW_FIND / KW_ORDER / KW_DESC / KW_LIMIT / KW_INSERT / KW_INTO / KW_UPSERT / KW_DELETE / KW_UPDATE / KW_SET
     path_segs <- path_seg path_seg* => { CODE: "RQPathSegArr", segs: $... }
 
     // The step list (≥ 1) → RQJoinStepArr fan-out (the agg_list pattern; every

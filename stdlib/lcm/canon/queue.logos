@@ -1,0 +1,128 @@
+// logos.lcm.canon.queue — the Queue kind's semantics (ADR 0020 §4): not a rel,
+// a pure delta source. A queue holds a LOG of Z-set batches; a consumer keeps
+// a version (the last batch it read) and asks for the change since it. That is
+// `Versioned` (logos.mem.collections.zset) with `Version = u64`, the door a
+// DBSP circuit reads its sources through; the ADR's `poll` / `subscribe` are
+// `delta_since` with the consumer's cursor. There is no integrated state to
+// scan: `delta_since(0)` sums the whole log.
+//
+// Storage: any persistent Z-set (`ZStore`, a `str -> i64` family). Batch `s`
+// holds row `r` at weight `w` under the bytes of `(s, r)` (`RowKey`, order-
+// preserving), so a batch's rows lie together, after every earlier batch, and
+// the change since `v` is ONE descent to `(v + 1)` and a walk. The version is
+// the weight of the row `0u64`, whose 8 bytes sort before every batch row.
+// `push_batch` writes the batch's rows and the version's +1 in one
+// `zset_apply`, checked whole before the first write.
+//
+// `QueueClass<L, T>` is the family a `container … { kind queue; entry { … } }`
+// declaration names (ADR 0020 §4): `CtrFamily` with `Handle = Queue<L::Handle,
+// T>` over the `str -> i64` family `L` (`QueueLog`). Its stored bytes are `L`'s, so its
+// `family_id` and `format_hash` are `L`'s.
+package logos.lcm.canon.queue;
+
+use logos.lang.marker;            // PhantomData
+use logos.lang.hash;
+use logos.lang.cmp;
+use logos.lang.clone;
+use logos.lang.result;
+use logos.lang.option;
+use logos.lang.slice;
+use logos.lcm.canon.metaclass;    // ZStore
+use logos.lcm.canon.zset;         // zset_apply, ZError
+use logos.mem.collections.rowkey; // RowKey, row_bytes, rows_sorted
+use logos.mem.collections.zset;   // ZSet, Delta, Versioned
+use logos.mem.collections.vec;
+use logos.lang.rc;                // Rc — the snapshot a family opens in
+use logos.mem.bt.map;             // Snapshot
+use logos.mem.bt.resolution;      // CtrError
+
+/// A queue of `T` rows over the Z-set store `M`.
+pub struct Queue<M, T> {
+    m: M,
+    _t: PhantomData<T>,
+}
+
+impl<M: ZStore, T: RowKey + Hash + Eq + Clone> Queue<M, T> {
+    /// The queue kept in `m` — empty when `m` is, else the log `m` holds.
+    pub static fn over(m: M) -> Queue<M, T> {
+        return Queue::<M, T> { m: m, _t: PhantomData {} };
+    }
+
+    /// The store, given back.
+    pub fn into_store(self) -> M { return self.m; }
+
+    /// The number of batches pushed: the version a consumer that has read
+    /// everything holds. 0 for an empty queue.
+    pub fn version(&self) -> u64 {
+        return self.m.z_weight(row_bytes::<u64>(&0u64).as_slice()) as u64;
+    }
+
+    /// Appends `d` as the next batch and returns its version. An empty `d` is
+    /// a batch too: the version moves. Refused whole (nothing written) when a
+    /// row is longer than the store admits.
+    pub fn push_batch(&mut self, d: &Delta<T>) -> Result<u64, ZError> {
+        let s: u64 = self.version() + 1u64;
+        let mut enc: Vec<(Vec<u8>, i64)> = Vec::new();
+        enc.push((row_bytes::<u64>(&0u64), 1i64));
+        let mut it = d.iter();
+        loop {
+            match it.next() {
+                Option::Some(rw) => {
+                    let mut b: Vec<u8> = row_bytes::<u64>(&s);
+                    rw.0.rk_encode(&mut b);
+                    enc.push((b, rw.1));
+                }
+                Option::None => { break; }
+            }
+        }
+        zset_apply::<M>(&mut self.m, &rows_sorted(&enc))?;
+        return Result::Ok(s);
+    }
+
+    /// The change since version `v`: every batch after `v`, summed.
+    pub fn delta_since(&self, v: u64) -> Delta<T> {
+        let mut raw: Vec<(Vec<u8>, i64)> = Vec::new();
+        self.m.z_entries_from(row_bytes::<u64>(&(v + 1u64)).as_slice(), &mut raw);
+        let mut out: Delta<T> = ZSet::<T>::new();
+        let mut i: usize = 0;
+        while i < raw.len() {
+            let b: &[u8] = raw[i].0.as_slice();
+            let mut at: i64 = 8i64;   // past the batch's version
+            let r: T = T::rk_decode(b, &mut at);
+            out.insert(r, raw[i].1);
+            i = i + 1;
+        }
+        return out;
+    }
+}
+
+impl<M: ZStore, T: RowKey + Hash + Eq + Clone> Versioned for Queue<M, T> {
+    type Row = T;
+    type Version = u64;
+    fn delta_since(self: &Queue<M, T>, v: &u64) -> Delta<T> { return Queue::<M, T>::delta_since(self, *v); }
+    fn version(self: &Queue<M, T>) -> u64 { return Queue::<M, T>::version(self); }
+}
+
+/// The log family every declared queue keeps its batches in: one format
+/// whatever the row type.
+pub type QueueLog = CtrClass<@{ "kind": "ordered_map", "key": "str", "value": <type:i64> }>;
+
+/// The family of a declared queue of `T` rows, its log kept in the
+/// `str -> i64` family `L` (a declaration names `QueueLog`).
+pub struct QueueClass<L, T> { _l: PhantomData<L>, _t: PhantomData<T> }
+
+impl<L: CtrFamily, T: RowKey + Hash + Eq + Clone> CtrFamily for QueueClass<L, T> where L::Handle: ZStore {
+    type Handle = Queue<L::Handle, T>;
+    fn family_id() -> u64 { return L::family_id(); }
+    fn format_hash() -> u64 { return L::format_hash(); }
+    fn create(snap: &Rc<dyn Snapshot>, ctr_id: u64) -> Result<Self::Handle, CtrError> {
+        return Result::Ok(Queue::over(L::create(snap, ctr_id)?));
+    }
+    fn open(snap: &Rc<dyn Snapshot>, ctr_id: u64) -> Result<Self::Handle, CtrError> {
+        return Result::Ok(Queue::over(L::open(snap, ctr_id)?));
+    }
+    fn open_read(snap: &Rc<dyn Snapshot>, ctr_id: u64) -> Result<CtrRead<Self::Handle>, CtrError> {
+        let r: CtrRead<L::Handle> = L::open_read(snap, ctr_id)?;
+        return Result::Ok(CtrRead::new(Queue::over(r.into_inner())));
+    }
+}

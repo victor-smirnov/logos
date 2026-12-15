@@ -130,7 +130,7 @@ use logos.lang.writ.anyval;
 use logos.lang.writ.array;
 use logos.lang.writ.wmap;
 use logos.lang.writ.wstring;
-use logos.std.wql.ir;
+use logos.mem.writ.el_ir;
 use logos.std.wql.wql;
 use logos.std.wql.writ_graph;
 use logos.mem.deem;
@@ -425,7 +425,7 @@ fn main() -> i32 {
     r3.set("left", d3.link(&*left));
     r3.set("right", d3.link(&*right));
     right.set("back", d3.link(&*r3));   // closes the cycle
-    r3.set("meta", unsafe { WAny::ref_to((meta.m as i64) as *const u8) });
+    r3.set("meta", unsafe { WAny::ref_to((meta.m as *const WMap<Wu6, WAny> as i64) as *const u8) });
     r3.set("arr", d3.link(&*arr));
     let rv3: WAny = d3.link(&*r3);
     d3.set_root(rv3);
@@ -564,7 +564,7 @@ fn main() -> i32 {
     let m5: Meta = d5.make::<Meta>();
     m5.alpha = 11i64;
     m5.beta = 22i64;
-    let rv5: WAny = unsafe { WAny::ref_to((m5.m as i64) as *const u8) };
+    let rv5: WAny = unsafe { WAny::ref_to((m5.m as *const WMap<Wu6, WAny> as i64) as *const u8) };
     if !rv5.is_tinymap() { return 95i32; }              // setup, not the subject
     d5.set_root(rv5);
 

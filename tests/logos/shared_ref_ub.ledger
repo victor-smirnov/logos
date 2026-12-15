@@ -145,10 +145,25 @@ stdlib/lcm/rt/sync/sync.logos	RwLock	axis_rwlock
 # to its container is `#[borrow_carrying]` — a borrow-checker fact, pinned by
 # fail/bc_row_ref_return_dangle and its admit twin. Freeze-ness and borrow
 # carrying are different questions; this ledger answers only the first.
+#
+# — `WritImage` (logos.lang.writ.objdata, ADR 0062 R4c) APPEARS here
+# for the same reason as `WritObjectData` beside it: it owns a `Writ` BY VALUE (the
+# exact-fit arena holding the document image) and `Writ` is an INTERIOR root.
+# REVIEWED and intended: the `doc` field is private, and `as_ptr()` hands out a
+# pointer into that arena, so a `&WritImage` must not earn noalias+readonly.
+# `CopyMemo` (lang.writ.compactify, ADR 0062 R6) owns its scratch `Writ` BY VALUE: the
+# src -> dst map of a clone walk. REVIEWED and intended: private, held only behind a
+# `*mut CopyMemo` for the walk's duration, never as a `&CopyMemo`.
+# — `Datatype` (logos.mem.writ.datatype, ADR 0062 R11f) APPEARS: it holds
+# the parsed declaration's `Rc<Writ>` and a node handle into it, and the predicate
+# reaches the `Writ` root through it. REVIEWED and intended: a `&Datatype` only reads
+# (spellings, parameters), and not earning noalias+readonly costs nothing here.
 # FORMAT: `<repo-relative path>\t<Name>\t<axis id | ->`  (TAB-separated)
 TRANSITIVE
 stdlib/lang/cell/cell.logos	LazyCell	axis_lazycell
 stdlib/lang/cell/cell.logos	OnceCellTakeGuard	-
+stdlib/lang/writ/compactify.logos	CopyMemo	-
+stdlib/lang/writ/objdata.logos	WritImage	-
 stdlib/lang/writ/objdata.logos	WritObjectData	-
 stdlib/lang/writ/row.logos	RowBuf	-
 stdlib/mem/bt/memstore.logos	CtrInstance	-
@@ -158,6 +173,7 @@ stdlib/mem/bt/version/reference.logos	RefStore	-
 stdlib/mem/bt/version/reference.logos	RefWs	-
 stdlib/mem/core/any/anybox.logos	AnyBox	-
 stdlib/mem/core/sync/arc.logos	ArcInner	-
+stdlib/mem/core/writ/datatype.logos	Datatype	-
 stdlib/mem/wql/deem/tpl.logos	Tpl	-
 stdlib/mem/wql/params.logos	MacroParams	-
 stdlib/std/io/bytes/bytes.logos	BytesInner	-
@@ -272,13 +288,20 @@ stdlib/lang/writ/parameter.logos	1
 stdlib/lang/writ/tmpl.logos	1
 stdlib/lang/writ/typed_arr.logos	2
 stdlib/lang/writ/typed_value.logos	1
+# — `stdlib/lang/writ/wmap.logos` 4 -> 3 (ADR 0065 W1). The removed match was
+# `make_schema_h`'s `{ m: m as *const WMap<..>, z: ...get() as *mut u8 }`: two casts of two
+# fields on one line, not a laundering. `m` is now the borrowed `&'w WMap` itself.
+# — `stdlib/lang/writ/wmap.logos` 3 -> 4 (ADR 0065 W3). The new site is
+# `Writ::dict`: `om_new(self as *const Writ as *mut Writ, ..)`, the same shape and
+# reason as `Writ::map` beside it — REVIEWED: `Writ` is non-Freeze (UnsafeCell
+# allocator), and the arena allocation through `&self` is its interior mutability.
 stdlib/lang/writ/wmap.logos	4
 stdlib/lang/writ/wstring.logos	1
 stdlib/mem/core/collections/set/set.logos	1
 stdlib/mem/core/collections/vec/vec.logos	1
 stdlib/mem/core/sync/arc.logos	7
 stdlib/mem/core/writ/parser.logos	1
-stdlib/mem/core/writ/wbs.logos	2
+stdlib/mem/core/writ/wbs.logos	1
 stdlib/mem/wql/plan.logos	8
 stdlib/std/io/http/parse.logos	1
 stdlib/std/io/http/serialize.logos	1

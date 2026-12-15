@@ -1062,7 +1062,8 @@ pub fn AA_CMP() -> i32        { return 7i32; }   // the comparison is one a sour
 pub fn AA_COVER() -> i32      { return 8i32; }   // a declared operation covers it
 pub fn AA_EXACT() -> i32      { return 9i32; }   // the chosen operation is exact for it
 pub fn AA_MAY_DROP() -> i32   { return 10i32; }  // the filter belongs to this source alone
-pub fn AA_N() -> i32          { return 11i32; }
+pub fn AA_ONE_READ() -> i32   { return 11i32; }  // the program reads this source at one place
+pub fn AA_N() -> i32          { return 12i32; }
 
 pub fn AR_UNSET() -> i32           { return 0i32; }   // no filter reached this rel
 pub fn AR_SCAN_ALL() -> i32        { return 1i32; }
@@ -1078,6 +1079,7 @@ pub fn AR_EXACT_DROP() -> i32      { return 10i32; }
 pub fn AR_EXACT_KEEP() -> i32      { return 11i32; }
 pub fn AR_SUPERSET() -> i32        { return 12i32; }
 pub fn AR_EXACT_CONJ() -> i32      { return 13i32; }   // exact for ONE conjunct of the filter (ADR 0026 F1)
+pub fn AR_SCAN_SHARED() -> i32     { return 14i32; }   // the source is read at more than one place
 
 /// The facts and the rule they entailed for one rel; packed with `jg_pack`'s
 /// layout (`ag_pack`) to travel in the plan's per-rel arrays.
@@ -1115,6 +1117,7 @@ pub fn ag_render(r: i32) -> &'static str {
     if r == AR_EXACT_KEEP()     { return "an operation exact for that comparison, but the filter ranges over more than this source, so it stays"; }
     if r == AR_SUPERSET()       { return "a covering operation; its rows are a superset, so the filter stays"; }
     if r == AR_EXACT_CONJ()     { return "an operation exact for ONE conjunct of the filter — the narrowest one; the other conjuncts still test each row, so the filter stays"; }
+    if r == AR_SCAN_SHARED()    { return "the query reads this source at more than one place and an access path is one for all of them — narrowing it for one would narrow the others"; }
     return "no filter reaches this rel";
 }
 
@@ -1132,6 +1135,7 @@ pub fn ar_name(r: i32) -> &'static str {
     if r == AR_EXACT_KEEP()     { return "exact_keep"; }
     if r == AR_SUPERSET()       { return "superset"; }
     if r == AR_EXACT_CONJ()     { return "exact_conj"; }
+    if r == AR_SCAN_SHARED()    { return "scan_shared"; }
     return "unset";
 }
 
@@ -1147,6 +1151,7 @@ fn aa_code(a: i32) -> &'static str {
     if a == AA_COVER()    { return "cover"; }
     if a == AA_EXACT()    { return "exact"; }
     if a == AA_MAY_DROP() { return "may_drop"; }
+    if a == AA_ONE_READ() { return "one_read"; }
     return "?";
 }
 

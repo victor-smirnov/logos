@@ -1,0 +1,6 @@
+// `b"ab"` is a `&[u8; 2]`, no `&[u8; 3]` (rustc E0308).
+package byte_string_length_mismatch;
+fn main() -> i32 {
+    let x: &[u8; 3] = b"ab";
+    return x[0] as i32;
+}

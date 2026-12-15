@@ -43,6 +43,14 @@ void Mono::ensure_blanket_tmpl_index() {
 // loop that instantiates structs drains it, or a method body cloned in that
 // loop's last round calls a method that is never instantiated.
 void Mono::drain_deferred_methods_() {
+    // A method instance a call named at impl parameters Self leaves open (open_param_instance_)
+    // whose struct instance was not yet emitted: queued again once it is.
+    if (!deferred_named_methods_.empty()) {
+        std::vector<MethodWorkItem> wait;
+        for (auto& it : deferred_named_methods_)
+            (struct_emitted(it.concrete_struct, it.struct_pkg) ? method_worklist_ : wait).push_back(std::move(it));
+        deferred_named_methods_ = std::move(wait);
+    }
     if (deferred_method_enqueues_.empty()) return;
     stats_.defer_rescans += deferred_method_enqueues_.size();
     std::vector<std::pair<std::string, std::string>> still;
@@ -186,13 +194,20 @@ void Mono::fill_vtables_() {
         if (!td) continue;
         std::vector<std::string> slots;
         // ADR 0052 C3a: a closure, fn item or fn pointer implements the Fn traits
-        // by a built-in impl, and a `dyn Fn*` handle by std's forwarding impls
-        // (`&F`, `&mut F`, `Box<F>`); mlir-gen emits their slots as shims.
-        const auto sk = TypeRef(d.self).kind();
-        const HandleKind sh = TypeRef(d.self).handle_kind();
-        const bool fn_value = sk == LogosType::Kind::Closure || LogosType::is_fn_value_kind(sk) ||
-                              (sh.fn != TypeRef::FnFamily::Unstated && sh.form != HandleKind::Form::Raw &&
-                               (sh.trait_object() || sh.form == HandleKind::Form::OwnBox));   // `Box<dyn Fn*>` (ADR 0055 D3)
+        // by a built-in impl, a `dyn Fn*` handle and any `&F`, `&mut F`, `Box<F>`
+        // of such an F by std's forwarding impls (fn_forward_target); mlir-gen
+        // emits their slots as shims.
+        auto callable = [](TypeRef t, auto& self) -> bool {
+            if (!t) return false;
+            const auto sk = t.kind();
+            const HandleKind sh = t.handle_kind();
+            if (sk == LogosType::Kind::Closure || LogosType::is_fn_value_kind(sk) ||
+                (sh.fn != TypeRef::FnFamily::Unstated && sh.form != HandleKind::Form::Raw &&
+                 (sh.trait_object() || sh.form == HandleKind::Form::OwnBox)))   // `Box<dyn Fn*>` (ADR 0055 D3)
+                return true;
+            return self(fn_forward_target(t), self);
+        };
+        const bool fn_value = callable(TypeRef(d.self), callable);
         if (fn_value && (d.trait == lang_item_identity("fn") || d.trait == lang_item_identity("fn_mut") ||
                          d.trait == lang_item_identity("fn_once"))) {
             for (auto& [owner, mname] : td.vtable_method_order()) slots.push_back("$fnshim$" + std::string(mname));
@@ -469,8 +484,6 @@ lir::LProgram Mono::run(lir::LProgram&& in, int /*max_depth*/) {
     out_.impls               = std::move(in_.impls);
     out_.dispatch_entries    = std::move(in_.dispatch_entries);
     out_.inst_annotations    = std::move(in_.inst_annotations);
-    out_.reflection_globals  = std::move(in_.reflection_globals);
-    out_.reflect_requests    = std::move(in_.reflect_requests);
     out_.type_pool           = std::move(in_.type_pool);
 
     if (has_prev_out_) {

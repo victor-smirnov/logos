@@ -1,8 +1,8 @@
 exit: 0
 stdout:
 objects: 8 104 5008 120008 200792
-docs: entries 5 level 1
-fork: entries 4 level 2
+docs: entries 5 level 2
+fork: entries 4 level 1
 emptied: entries 0 level 0
 blobs: entries 8 level 2
 blobs replaced: entries 8 level 1

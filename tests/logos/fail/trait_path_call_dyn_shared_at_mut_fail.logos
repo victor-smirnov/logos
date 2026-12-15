@@ -1,0 +1,8 @@
+// `M::bump(t)` at `fn bump(&mut self)` with `t: &dyn M`: a shared object at `&mut Self` (rustc E0308).
+package trait_path_call_dyn_shared_at_mut_fail;
+use logos.std.fmt;
+trait M { fn bump(&mut self) -> i64; }
+struct C { n: i64 }
+impl M for C { fn bump(&mut self) -> i64 { self.n += 1; self.n } }
+fn go(t: &dyn M) -> i64 { M::bump(t) }
+fn main() { let mut c = C { n: 0 }; println!("{}", go(&mut c)); }

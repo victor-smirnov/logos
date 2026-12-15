@@ -1,0 +1,7 @@
+// A const item of another type in a method turbofish, `s.m::<L>()` with `L: i64` at `m<const N: usize>`: rustc E0308.
+package const_generic_arg_method_type_fail;
+const L: i64 = 9;
+trait Tr<const C: usize> { fn v(&self) -> usize; }
+struct S;
+impl S { fn m<const N: usize>(&self) -> usize { return N; } }
+fn main() -> i32 { let s = S; return s.m::<L>() as i32; }

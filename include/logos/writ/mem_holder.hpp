@@ -70,38 +70,46 @@ public:
     // owns that initial ref and must release it via unref()). Defaults to the
     // never-move MultiChunk arena.
     [[nodiscard]] static logos::expected<MemHolder*>
-    make(size_t arena_capacity = 4096, ArenaMode mode = ArenaMode::MultiChunk) noexcept {
-        LOGOS_TRY(auto arena, Arena::make(mode, arena_capacity));
-        auto* h = new (std::nothrow) MemHolder(std::move(arena));
-        if (!h) [[unlikely]] return std::unexpected(logos::err(ErrCode::out_of_memory));
-        h->ref_count_.store(1, std::memory_order_relaxed);
-        return h;
+    make(size_t arena_capacity = 4096, ArenaMode mode = ArenaMode::MultiChunk,
+         std::pmr::memory_resource* res = nullptr, size_t front = 0) noexcept {
+        LOGOS_TRY(auto arena, Arena::make(mode, arena_capacity, res, front));
+        return adopt(std::move(arena));
     }
 
     // Wrap a rigid single-segment blob (a compactify() dump) as a fresh holder
     // (refcount 1). Self-relative pointers in the blob resolve in place.
     [[nodiscard]] static logos::expected<MemHolder*>
-    from_bytes(const void* data, size_t size, ArenaMode mode = ArenaMode::GrowableSingleChunk) noexcept {
-        LOGOS_TRY(auto arena, Arena::from_bytes(data, size, mode));
-        auto* h = new (std::nothrow) MemHolder(std::move(arena));
-        if (!h) [[unlikely]] return std::unexpected(logos::err(ErrCode::out_of_memory));
-        h->ref_count_.store(1, std::memory_order_relaxed);
-        return h;
+    from_bytes(const void* data, size_t size, ArenaMode mode = ArenaMode::GrowableSingleChunk,
+               std::pmr::memory_resource* res = nullptr) noexcept {
+        LOGOS_TRY(auto arena, Arena::from_bytes(data, size, mode, res));
+        return adopt(std::move(arena));
     }
 
     // The same over borrowed read-only bytes (Arena::over_bytes), no copy.
     [[nodiscard]] static logos::expected<MemHolder*>
-    over_bytes(const void* data, size_t size, std::shared_ptr<const void> keep, ArenaMode mode) noexcept {
-        LOGOS_TRY(auto arena, Arena::over_bytes(data, size, std::move(keep), mode));
-        auto* h = new (std::nothrow) MemHolder(std::move(arena));
-        if (!h) [[unlikely]] return std::unexpected(logos::err(ErrCode::out_of_memory));
+    over_bytes(const void* data, size_t size, std::shared_ptr<const void> keep, ArenaMode mode,
+               std::pmr::memory_resource* res = nullptr) noexcept {
+        LOGOS_TRY(auto arena, Arena::over_bytes(data, size, std::move(keep), mode, res));
+        return adopt(std::move(arena));
+    }
+
+    // A holder for `arena`, itself allocated from the arena's resource (refcount 1).
+    [[nodiscard]] static logos::expected<MemHolder*> adopt(Arena&& arena) noexcept {
+        std::pmr::memory_resource* r = arena.resource();
+        void* m = resource_allocate(r, sizeof(MemHolder), alignof(MemHolder));
+        if (!m) [[unlikely]] return std::unexpected(logos::err(ErrCode::out_of_memory));
+        auto* h = new (m) MemHolder(std::move(arena));
         h->ref_count_.store(1, std::memory_order_relaxed);
         return h;
     }
 
     void ref() noexcept { ref_count_.fetch_add(1, std::memory_order_relaxed); }
     void unref() noexcept {
-        if (ref_count_.fetch_sub(1, std::memory_order_acq_rel) == 1) delete this;
+        if (ref_count_.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+            std::pmr::memory_resource* r = arena_.resource();   // read before the arena dies
+            this->~MemHolder();
+            r->deallocate(this, sizeof(MemHolder), alignof(MemHolder));
+        }
     }
     int32_t use_count() const noexcept { return ref_count_.load(std::memory_order_relaxed); }
 

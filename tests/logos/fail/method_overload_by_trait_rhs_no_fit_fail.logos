@@ -1,0 +1,7 @@
+// `impl<T> PartialEq<i32> for V<T>` and `PartialEq for V<T>`, called with a `&u8` place: no impl's Rhs fits (rustc E0277).
+package method_overload_by_trait_rhs_no_fit_fail;
+use logos.lang.cmp;
+struct V<T> { n: i32, t: T }
+impl<T> PartialEq<i32> for V<T> { fn eq(&self, other: &i32) -> bool { return self.n == *other; } }
+impl<T> PartialEq for V<T> { fn eq(&self, other: &V<T>) -> bool { return self.n == other.n; } }
+fn main() -> i32 { let a = V { n: 5, t: 0u8 }; let b: u8 = 5; if a.eq(&b) { return 1; } return 0; }

@@ -21,8 +21,10 @@ use logos.lang.alloc;
 use logos.lang.drop;
 use logos.lang.clone;
 use logos.lang.ops;
+use logos.lang.marker;
 use logos.lang.option;
 use logos.lang.result;
+use logos.lang.pin;
 
 // Control block (Rust parity — `RcBox`): strong + weak counters precede the
 // value in one heap block. `weak` counts the live Weak handles PLUS one
@@ -60,6 +62,8 @@ pub struct Weak<T: ?Sized> {
 }
 impl<T: ?Sized, U: ?Sized> DispatchFromDyn<Rc<U>> for Rc<T> {}
 impl<T: ?Sized, U: ?Sized> DispatchFromDyn<Weak<U>> for Weak<T> {}
+impl<T: ?Sized + Unsize<U>, U: ?Sized> CoerceUnsized<Rc<U>> for Rc<T> {}
+impl<T: ?Sized + Unsize<U>, U: ?Sized> CoerceUnsized<Weak<U>> for Weak<T> {}
 
 /// Creates a new `Rc<T>` owning `val` in a fresh single-block heap allocation (strong = 1).
 pub fn rc_new<T>(val: T) -> Rc<T> {
@@ -174,6 +178,8 @@ impl<T: ?Sized> Rc<T> {
 impl<T> Rc<T> {
     /// Creates a new `Rc` owning `val` (Rust's `Rc::new`).
     pub fn new(val: T) -> Rc<T> { return rc_new::<T>(val); }
+    /// Pins a new `Rc` owning `val` (Rust's `Rc::pin`): an `Rc` never moves its value.
+    pub fn pin(val: T) -> Pin<Rc<T>> { return unsafe { Pin::new_unchecked(rc_new::<T>(val)) }; }
 
     /// The value, if this is the only strong handle; else the handle back (Rust's
     /// `Rc::try_unwrap`). Outstanding `Weak`s then fail to upgrade.

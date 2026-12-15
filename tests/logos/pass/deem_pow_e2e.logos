@@ -40,6 +40,7 @@ fn fault_of(b: i64, e: i64) -> i32 {
             match e {
                 ElError::Overflow      => { return 2i32; }
                 ElError::Parse         => { return 3i32; }
+                ElError::Index         => { return 3i32; }
                 ElError::DivByZero     => { return 3i32; }
                 ElError::Underflow     => { return 3i32; }
                 ElError::RetractAbsent => { return 3i32; }

@@ -193,7 +193,9 @@ via user `==` (where-clauses-blanket-eq).
   + `Self::Baz`/`Self::Qux` facets) — G160-1 + G160-2. KEPT a reshaped
   `enum-variant-self-and-paths-b160` with `Self::Bar` + explicit paths.
 - `match/issue-46920-byte-array-patterns.rs` (`&[u8]`/`&[u8; N]` facets) — G160-4.
-  KEPT the by-value `[u8; 5]` facet as `byte-array-patterns-b160`.
+  KEPT the by-value `[u8; 5]` facet as `byte-array-patterns-b160`. (squeue
+  byte_string_literal_slice_let_refused): `b"…"` is `&[u8; N]` as in Rust, the by-value facet
+  is gone (rustc E0308) and the original's `&[u8]` / `&[u8; 5]` const facets are restored.
 - `mir/mir_augmented_assignments.rs` (Shl/ShrAssign<u8|u16> facets) — G160-5.
   KEPT the Int-RHS compound-assign facets as `mir-augmented-assignments-b160`.
 - `destructuring-assignment/tuple_destructure.rs` (`((a,b))=` nested-paren facet)

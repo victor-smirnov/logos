@@ -1,0 +1,17 @@
+// ADR 0055 R4b: a method call through `Pin<&dyn P<Out = i64>>` — Pin's Deref target is the object
+// `dyn P<Out = i64>`, its binding copied by fat_pointee_any_ (R4a read the bindings' range from two
+// temporaries: "cannot create std::vector larger than max_size()"). rustc 1.98.1 twin: `5 / 6`.
+package a55_r4b_pin_dyn_assoc_binding;
+use logos.std.fmt; use logos.lang.pin;
+trait P { type Out; fn get(&self) -> Self::Out; }
+struct S { n: i64 }
+impl P for S { type Out = i64; fn get(&self) -> i64 { self.n } }
+fn main() {
+    let s = S { n: 5 };
+    let r: &dyn P<Out = i64> = &s;
+    let p: Pin<&dyn P<Out = i64>> = unsafe { Pin::new_unchecked(r) };
+    println!("{}", p.get());
+    let t = S { n: 6 };
+    let q: Pin<&dyn P<Out = i64>> = unsafe { Pin::new_unchecked(&t as &dyn P<Out = i64>) };
+    println!("{}", q.get());
+}

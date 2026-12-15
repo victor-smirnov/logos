@@ -1,0 +1,36 @@
+// ADR 0065 W2: `#[default(expr)] f: T = N`. An absent field reads as the
+// default; the default is never stored (`make` writes nothing), and a stored
+// value wins. A field with a default is not required by view_checked.
+package test;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wstring;
+use logos.lang.writ.wmap;
+use logos.lang.str;
+
+const RETRIES: i64 = 3;
+
+schema Opts : code(0x0007000000000000) {
+    #[default(RETRIES * 2)] retries: i64 = 0,
+    #[default(-1)] floor: i32 = 1,
+    #[default(0.5)] ratio: f64 = 2,
+    #[default(true)] strict: bool = 3,
+    #[default("utf8")] enc: &str = 4,
+}
+
+fn main() -> i32 {
+    let h: Writ = writ_new(256i64);
+    let o: Opts = h.make::<Opts>();
+    if o.retries != 6i64 { return 1i32; }
+    if o.floor != -1i32 { return 2i32; }
+    if o.ratio != 0.5 { return 3i32; }
+    if !o.strict { return 4i32; }
+    if !str_eq(o.enc, "utf8") { return 5i32; }
+    if o.m.size() != 0i64 { return 6i32; }            // defaults are never stored
+    o.retries = 9i64;
+    o.strict = false;
+    if o.retries != 9i64 { return 7i32; }
+    if o.strict { return 8i32; }
+    if o.m.view_checked::<Opts>().is_none() { return 9i32; }
+    return 0i32;
+}

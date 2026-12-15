@@ -16,6 +16,7 @@ pub extern fn logos_metaprog_type_of_node(node: u32) -> u32;
 pub extern fn logos_metaprog_type_named(p: *const u8, len: u64, scope_node: u32) -> u32;
 pub extern fn logos_metaprog_slot_type(uid: u64) -> u32;
 pub extern fn logos_metaprog_type_has_trait(h: u32, p: *const u8, len: u64) -> i32;
+pub extern fn logos_metaprog_type_has_trait_args(h: u32, p: *const u8, len: u64, args: *const u32, n: u64) -> i32;
 pub extern fn logos_metaprog_type_query(op: u32, h: u32, i: u64, j: u64) -> i64;
 pub extern fn logos_metaprog_type_text(op: u32, h: u32, i: u64, j: u64, out_len: *mut u64) -> *const u8;
 
@@ -63,6 +64,13 @@ pub fn type_of_node(node: u32) -> TypeH {
 /// code refuses there (an unknown, private or ambiguous name, `typeof`) is a
 /// compile error at the hook. A declaration path (`decl_path`) is spelled as a
 /// type path by `type_path`. Logos design (ADR 0059 D2, R1c).
+pub extern fn logos_metaprog_target_scope() -> u32;
+
+/// The scope node the hook's own type text resolves at: its target (the target's type parameters and the
+/// module's imports in scope), else the hook module's root; 0 outside a hook. `type_named(t, target_scope())`
+/// resolves `t` as `has_impl` does. Logos design (ADR 0059 D2).
+pub fn target_scope() -> u32 { return unsafe { logos_metaprog_target_scope() }; }
+
 pub fn type_named(path: &str, scope_node: u32) -> TypeH {
     return TypeH { ix: unsafe { logos_metaprog_type_named(path.as_ptr(), path.len() as u64, scope_node) } };
 }
@@ -164,20 +172,29 @@ impl TypeH {
     pub fn param_index(self) -> u64 { return q(24u32, self, 0u64, 0u64) as u64; }
     /// The number of bounds a type parameter declares.
     pub fn param_bound_count(self) -> u64 { return q(25u32, self, 0u64, 0u64) as u64; }
-    /// `type_of::<T>().uid` of this type: its identity across compiles.
-    pub fn stable_id(self) -> u64 { return q(26u32, self, 0u64, 0u64) as u64; }
+    /// `type_of::<T>().uid()` of this type: its identity across compiles.
+    pub fn stable_id(self) -> u128 { return self.doc_uid(); }
     // ADR 0060 R2: the parts of this type's document (`type_doc`), by the run-time document's rules.
-    pub fn doc_uid(self) -> u64 { return q(27u32, self, 0u64, 0u64) as u64; }
+    /// The 128-bit TypeId uid, `type_of::<T>().uid()` (R8).
+    pub fn doc_uid(self) -> u128 { return ((q(27u32, self, 1u64, 0u64) as u64 as u128) << 64u32) | (q(27u32, self, 0u64, 0u64) as u64 as u128); }
     pub fn doc_elem_count(self) -> u64 { return q(28u32, self, 0u64, 0u64) as u64; }
     pub fn doc_elem(self, i: u64) -> TypeH { return qh(29u32, self, i, 0u64); }
     pub fn doc_arg_count(self) -> u64 { return q(30u32, self, 0u64, 0u64) as u64; }
     pub fn doc_arg(self, i: u64) -> TypeH { return qh(31u32, self, i, 0u64); }
     pub fn doc_sized(self) -> bool { return q(32u32, self, 0u64, 0u64) != 0i64; }
+    /// A struct or enum whose bare name, written at `scope_node` (a node of the hook's module, as for
+    /// `type_named`), does not name it: spell its path there. False for every other type.
+    pub fn needs_path(self, scope_node: u32) -> bool { return q(33u32, self, scope_node as u64, 0u64) != 0i64; }
     pub fn doc_name(self) -> &'static str { return qt(8u32, self, 0u64, 0u64); }
     /// The diagnostic spelling (`W<u8>`, `&'static str`).
     pub fn spelling(self) -> &'static str { return qt(0u32, self, 0u64, 0u64); }
     /// The declaring package and name of a struct or enum (`pkg::Name`); "" for any other type.
     pub fn decl_path(self) -> &'static str { return qt(1u32, self, 0u64, 0u64); }
+    /// A struct's annotations as a Writ image whose root is its type document's key 9 (ADR 0060 R6 S3); empty when none.
+    pub fn annotations_image(self) -> &'static str { return qt(9u32, self, 0u64, 0u64); }
+    /// A schema's declaration at this instance as a Writ image whose root is its type document's key 11
+    /// (ADR 0065 W6: code, fields with key, presence and type); empty for a type that is no schema.
+    pub fn schema_image(self) -> &'static str { return qt(10u32, self, 0u64, 0u64); }
     /// The name of field `i` (`0`, `1`, ... for a tuple struct).
     pub fn field_name(self, i: u64) -> &'static str { return qt(2u32, self, i, 0u64); }
     /// The package a restricted field `i` is visible in ("" for `pub` and `pub(crate)`).
@@ -197,5 +214,18 @@ impl TypeH {
     /// bounds and their supertraits.
     pub fn has_trait(self, trait_path: &str) -> bool {
         return unsafe { logos_metaprog_type_has_trait(self.ix, trait_path.as_ptr(), trait_path.len() as u64) } != 0i32;
+    }
+
+    /// Does this type implement `trait_path` at exactly the arguments `args`
+    /// (`Self: Tr<A, B>`)? `has_trait` holds for an impl at any arguments;
+    /// this one is the full bound, answered as `has_trait` answers. Every type
+    /// parameter of the trait takes an argument: a count that differs is an
+    /// error, never "any".
+    pub fn has_trait_args(self, trait_path: &str, args: &[TypeH]) -> bool {
+        let mut ix: Vec<u32> = Vec::new();
+        let mut i: usize = 0;
+        while i < args.len() { ix.push(args[i].ix); i = i + 1; }
+        return unsafe { logos_metaprog_type_has_trait_args(self.ix, trait_path.as_ptr(), trait_path.len() as u64,
+                                                           ix.as_ptr(), ix.len() as u64) } != 0i32;
     }
 }

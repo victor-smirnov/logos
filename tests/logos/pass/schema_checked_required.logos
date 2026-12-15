@@ -1,0 +1,27 @@
+// ADR 0065 W2: a non-Option field without a default is REQUIRED. view_checked
+// refuses a document of the right schema code that lacks one (serde: a missing
+// field is an error); the trusted `view` still binds it.
+package test;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wstring;
+use logos.lang.writ.wmap;
+use logos.lang.str;
+
+schema Get : code(0x0008000000000000) { key: i64 = 0, name: &str = 1, hint: Option<i64> = 2, any: WAny = 3 }
+
+fn main() -> i32 {
+    let h: Writ = writ_new(256i64);
+    let g: Get = h.make::<Get>();
+    if g.m.view_checked::<Get>().is_some() { return 1i32; }    // key, name missing
+    g.key = 4i64;
+    if g.m.view_checked::<Get>().is_some() { return 2i32; }    // name missing
+    g.name = "k";
+    match g.m.view_checked::<Get>() {                          // hint and any are not required
+        Option::Some(v) => { if v.key != 4i64 { return 3i32; } },
+        Option::None => { return 4i32; },
+    }
+    let t: Get = h.make::<Get>();
+    if t.m.view::<Get>().key != 0i64 { return 5i32; }          // trusted view: unchecked
+    return 0i32;
+}

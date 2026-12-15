@@ -7,12 +7,13 @@ package test;
 
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
-use logos.std.wql.ir;
+use logos.mem.writ.el_ir;
 use logos.std.wql.catalog_macro;
 use logos.mem.deem;
 use logos.lang.result;
 use logos.mem.string;
 use logos.lang.str;
+use logos.lang.writ.wmap;
 
 pub schema Emp : code(0x0B14_0000_0000_0001) {
     name: &str = 0,
@@ -44,7 +45,7 @@ fn main() -> i32 {
     let e: Emp = d.make::<Emp>();
     e.name = "Ann";
     e.age = 42i64;
-    let ew: i64 = e.m as i64;
+    let ew: i64 = e.m as *const WMap<Wu6, WAny> as i64;
     let eany: WAny = unsafe { WAny::ref_to(ew as *const u8) };
 
     // COMPILES with `twice` unregistered — deferred to render (unification).

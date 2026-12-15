@@ -390,6 +390,22 @@ std::string SemaChecker::render_expr_src(TinyMapView node) {
         return s;
     }
 
+    case la::SCHEMA_LIT: {   // ADR 0065 W4: `@S{ f: e, .. }` / nested `@{ f: e }`
+        std::string s = "@";
+        if (node.has_key(la::TYPE)) s += render_type_src(map_of(node.get(la::TYPE.code)));
+        s += "{ ";
+        if (node.has_key(la::ITEMS)) {
+            auto items = arr_of(node.get(la::ITEMS.code));
+            for (uint64_t i = 0; i < items.size(); ++i) {
+                auto fi = map_of(items.get(i));
+                if (i) s += ", ";
+                s += std::string(str_of(fi.get(la::NAME.code)));
+                if (code_of(fi) == la::FIELD_INIT) s += ": " + render_expr_src(map_of(fi.get(la::VALUE.code)));
+            }
+        }
+        s += " }";
+        return s;
+    }
     case la::STRUCT_LIT: {
         std::string s;
         if (node.has_key(la::NAME))
@@ -693,17 +709,18 @@ std::string SemaChecker::render_expr_src(TinyMapView node) {
             std::string tag = cfg_str_tag_(resolve_column_type_(tnode));   // the slot rule (ADR 0060 U1)
             if (!tag.empty()) return "\"" + tag + "\"";
             std::string sub;
-            if (tnode.has_key(la::NAME) && !tnode.has_key(la::ITEMS)) {
+            if (tnode.has_key(la::NAME) && !tnode.has_key(la::ITEMS) && !tnode.has_key(la::QUAL_PARTS)) {
                 auto tn = std::string(str_of(tnode.get(la::NAME.code)));
                 auto pit = current_type_params_.find(tn);
                 if (pit != current_type_params_.end() && pit->second &&
                     TypeRef(pit->second).kind() != LogosType::Kind::TypeVar &&
                     TypeRef(pit->second).kind() != LogosType::Kind::ConstVar)
-                    sub = type_str(pit->second);
+                    sub = type_doc_name(pit->second);
             }
-            // The slot rule (ADR 0060 U1): a row tuple renders, resolved as a slot is.
+            // The slot rule (ADR 0060 U1): a row tuple renders, resolved as a slot is,
+            // spelled by its document's name (Q5).
             if (sub.empty() && !dump_syntactic_types_)
-                if (TypeRef st = resolve_column_type_(tnode)) sub = type_str(st, /*source_form=*/true);
+                if (TypeRef st = resolve_column_type_(tnode)) sub = type_doc_name(st);
             return "<type:" + (sub.empty() ? render_type_src(tnode) : sub) + ">";
         }
         // The resolved form a WritStatic carries (VALUE = the spelling).
@@ -2181,6 +2198,8 @@ std::string SemaChecker::render_item_src(TinyMapView node) {
             if (node.has_key(la::VALUE))   // a column pair (ADR 0048 R9.3), each `c` or `c.N` (R20)
                 s += std::format("({}, {})", rel_col_text_(map_of(node.get(la::FIELD.code))),
                                  rel_col_text_(map_of(node.get(la::VALUE.code))));
+            else if (node.has_key(la::INDEX) && str_of(node.get(la::INDEX.code)) == "cell")
+                s += std::string(str_of(node.get(la::FIELD.code))) + " cell";   // ADR 0020 §10 step 5
             else
                 s += rel_col_text_(node, true);
         }
@@ -2428,7 +2447,7 @@ std::string SemaChecker::render_writ_val_inner_(TinyMapView node) {
             // path. Sized types keep the `<type:T>` form.
             std::string tag = cfg_str_tag_(vt);
             if (!tag.empty()) return "\"" + tag + "\"";
-            return "<type:" + (vt ? type_str(vt) : render_type_src(tnode)) + ">";
+            return "<type:" + (vt ? type_doc_name(vt) : render_type_src(tnode)) + ">";
         }
         // The resolved form a WritStatic carries (VALUE = the spelling).
         if (node.has_key(la::VALUE)) return "<type:" + std::string(str_of(node.get(la::VALUE.code))) + ">";

@@ -17,6 +17,11 @@
 package test;
 
 use logos.lcm.canon.container_item;
+use logos.lang.writ.anyval;
+use logos.lang.writ.static_view;
+use logos.lang.writ.wstatic;
+use logos.lang.writ.dview;         // DView, a column type
+use logos.lang.writ.objdata;       // WritObjectData, a column type
 use logos.lcm.canon.spec;
 use logos.lcm.canon.canon;
 use logos.lcm.canon.mir;
@@ -24,7 +29,19 @@ use logos.lang.writ.container;
 use logos.mem.string;
 use logos.std.io;
 
-fn show(name: &str, spec: &str, codec: &str) {
+
+// ADR 0060 D4: a spec literal's document.
+fn sd(d: WritStatic) -> WAny { return wview2_from_ptr(d.ptr).root(); }
+
+// ADR 0060 D4: a codec as its type's document ("" = none).
+fn codec_doc(k: &str) -> WAny {
+    if k.len() == 0 { return WAny::null(); }
+    let d: WritStatic = @{ "OrdU64": <type:logos.mem.bt.keycodec.OrdU64>, "OrdRow": <type:logos.mem.bt.keycodec.OrdRow> };
+    let v: WView2 = wview2_from_ptr(d.ptr);
+    return v.map_get(v.root(), k);
+}
+
+fn show(name: &str, spec: WAny, codec: WAny) {
     let facts: Writ = container_facts(name, spec);
     let verd: Writ = canon_verdicts(&facts);
     let mir: Writ = mir_of(name, spec, codec, &verd);
@@ -33,14 +50,14 @@ fn show(name: &str, spec: &str, codec: &str) {
 }
 
 fn main() -> i32 {
-    show("Vec", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=vector|entry=val:u64:0|pkg=p", "");
-    show("Map", "pub=1|generics=<K, V>|gnames=K,V|backing=u8|backing_pkg=|kind=ordered_map|entry=key:K:1,val:V:1|measures=max(key)|pkg=p", "");
-    show("Set", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:i64:0,val:():0|measures=max(key)|pkg=p", "");
-    show("Names", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:str:0,val:str:0|measures=count,max(key)|pkg=p", "");
-    show("Views", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:DView:0,val:DView:0|measures=max(key)|pkg=p", "");
-    show("Docs", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:u64:0,val:WritObjectData:0|measures=max(key)|pkg=p", "");
-    show("Offsets", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:u64:0,val:str:0|measures=sum(key)|pkg=p|value=unbounded", "OrdU64");
-    show("Tags", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=multimap|entry=keys.key:u64:0,values.val:u64:0|measures=keys.max(key),values.count|pkg=p|streams=keys,values|ops=keys.seek(max(key)),keys.insert,values.select(count)", "");
-    show("Bad", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=multimap|entry=keys.key:u64:0,values.val:u64:0|measures=keys.max(key),values.count|pkg=p|streams=keys,values|ops=keys.seek(max(key)),keys.select(max(key)),values.select(count)", "");
+    show("Vec", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "vector", "entry": [{ "name": "val", "type": <type:u64> }], "pkg": "p" }), codec_doc(""));
+    show("Map", sd(@{ "pub": true, "generics": "<K, V>", "gnames": "K,V", "backing": "u8", "backing_pkg": "", "kind": "ordered_map", "entry": [{ "name": "key", "type": { "param": 0 } }, { "name": "val", "type": { "param": 1 } }], "measures": "max(key)", "pkg": "p" }), codec_doc(""));
+    show("Set", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "ordered_map", "entry": [{ "name": "key", "type": <type:i64> }, { "name": "val", "type": <type:()> }], "measures": "max(key)", "pkg": "p" }), codec_doc(""));
+    show("Names", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "ordered_map", "entry": [{ "name": "key", "type": <type:str> }, { "name": "val", "type": <type:str> }], "measures": "count,max(key)", "pkg": "p" }), codec_doc(""));
+    show("Views", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "ordered_map", "entry": [{ "name": "key", "type": <type:DView> }, { "name": "val", "type": <type:DView> }], "measures": "max(key)", "pkg": "p" }), codec_doc(""));
+    show("Docs", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "ordered_map", "entry": [{ "name": "key", "type": <type:u64> }, { "name": "val", "type": <type:WritObjectData> }], "measures": "max(key)", "pkg": "p" }), codec_doc(""));
+    show("Offsets", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "ordered_map", "entry": [{ "name": "key", "type": <type:u64> }, { "name": "val", "type": <type:str> }], "measures": "sum(key)", "pkg": "p", "value": "unbounded" }), codec_doc("OrdU64"));
+    show("Tags", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "multimap", "entry": [{ "stream": "keys", "name": "key", "type": <type:u64> }, { "stream": "values", "name": "val", "type": <type:u64> }], "measures": "keys.max(key),values.count", "pkg": "p", "streams": "keys,values", "ops": "keys.seek(max(key)),keys.insert,values.select(count)" }), codec_doc(""));
+    show("Bad", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "multimap", "entry": [{ "stream": "keys", "name": "key", "type": <type:u64> }, { "stream": "values", "name": "val", "type": <type:u64> }], "measures": "keys.max(key),values.count", "pkg": "p", "streams": "keys,values", "ops": "keys.seek(max(key)),keys.select(max(key)),values.select(count)" }), codec_doc(""));
     return 0i32;
 }

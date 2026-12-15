@@ -2,7 +2,7 @@
 //
 // `Sku` is a NAMED type: a struct the module declares with no type parameters.
 // The EL carries its values as `Sku` — never normalized — and asks its impls
-// (`has_trait_named`, #340) what each operation needs:
+// (`TypeH::has_trait`, #340) what each operation needs:
 //   • `join … on l.sku == p.sku` — a HASH join keyed `Sku` (Hash + Eq + Copy);
 //   • `group by l.sku` — the frame's key vector is `Vec<Sku>` (Eq + Copy);
 //   • `select distinct l.sku` — a `Vec<Sku>` answer (== + Copy).
@@ -11,7 +11,7 @@
 // (`cannot cast 'Sku' to 'i64'`). The refusals for a missing impl are the
 // wql_named_* / wql_group_named_key_no_eq fail fixtures.
 //
-// The impls are DERIVED: `has_trait_named` sees an impl a `#[derive_*]` handler
+// The impls are DERIVED: `TypeH::has_trait` sees an impl a `#[derive_*]` handler
 // synthesizes in the same round (#723); they were hand-written until then.
 package test;
 use logos.std.wql.wql;

@@ -32,7 +32,7 @@ use logos.lang.writ.anyval;
 use logos.lang.writ.array;
 use logos.lang.writ.wmap;
 use logos.lang.writ.wstring;
-use logos.std.wql.ir;
+use logos.mem.writ.el_ir;
 use logos.std.wql.wql;
 use logos.mem.deem;
 use logos.lang.result;

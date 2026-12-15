@@ -174,6 +174,21 @@ static void materialise_vtables(mlir::ModuleOp mod) {
                         auto gsym = m.substr(VTREF_PFX.size());
                         if (!mod.lookupSymbol<mlir::LLVM::GlobalOp>(gsym)) continue;
                         mlir::Value ga = b.create<mlir::LLVM::AddressOfOp>(loc, ptr_t, gsym);
+                        // The super vtable's address point, after its type-document slot (ADR 0060 R7).
+                        ga = b.create<mlir::LLVM::GEPOp>(loc, ptr_t, ptr_t, ga, llvm::ArrayRef<mlir::LLVM::GEPArg>{int32_t(1)});
+                        arr = b.create<mlir::LLVM::InsertValueOp>(
+                            loc, arr, ga, llvm::ArrayRef<int64_t>{(int64_t)i});
+                        continue;
+                    }
+                    // ADR 0060 R7: the type document's address, `__logos_tydoc__<offset>:<global>`.
+                    static constexpr llvm::StringRef TYDOC_PFX = "__logos_tydoc__";
+                    if (m.starts_with(TYDOC_PFX)) {
+                        auto [off_s, gsym] = m.substr(TYDOC_PFX.size()).split(':');
+                        int64_t off = 0;
+                        off_s.getAsInteger(10, off);
+                        if (!mod.lookupSymbol<mlir::LLVM::GlobalOp>(gsym)) continue;
+                        mlir::Value ga = b.create<mlir::LLVM::AddressOfOp>(loc, ptr_t, gsym);
+                        ga = b.create<mlir::LLVM::GEPOp>(loc, ptr_t, b.getI8Type(), ga, llvm::ArrayRef<mlir::LLVM::GEPArg>{int32_t(off)});
                         arr = b.create<mlir::LLVM::InsertValueOp>(
                             loc, arr, ga, llvm::ArrayRef<int64_t>{(int64_t)i});
                         continue;
@@ -251,7 +266,8 @@ std::unique_ptr<llvm::Module> lower_to_llvm_ir(lir::LProgram& prog, const LowerE
                                 opts.overflow_checks,
                                 target_cpu_has_bmi2(opts.target_cpu),
                                 opts.target_cpu,
-                                opts.shard_index, opts.shard_count);
+                                opts.shard_index, opts.shard_count, /*metaprog_round=*/false,
+                                /*body_roots=*/nullptr, opts.rtti);
     if (std::getenv("LOGOS_DUMP_MLIR")) mlir_module->dump();
     if (!mlir_module) {
         std::fprintf(stderr, "logosc: MLIR generation failed\n");

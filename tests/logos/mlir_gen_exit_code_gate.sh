@@ -417,10 +417,15 @@ fi
 # mlir_gen_stmt.cpp 16 -> 18.
 #, added (ADR 0056 R3, a struct unsize copies its other fields): `gen_cast_value_` reports a
 # Struct -> Struct cast whose source or target has no instance or layout. mlir_gen_expr.cpp 24 -> 25.
+#, added (ADR 0060 R6 S2, a Type value is its document's address): `type_value_` reports a `Type`
+# struct with no layout or no field `d`; the `__type_value_of__` / `__generic_value_of__` intercepts report a
+# call without its type argument or without its (name, arity) literals. mlir_gen_expr.cpp 25 -> 29.
+#, added (ADR 0060 R7, `type_of_val`): the `typeof_val` intercept reports a `Type` struct with no
+# layout or no field `d`. mlir_gen_expr.cpp 29 -> 31.
 REPORT_PIN=$(cat <<'REPORTS'
 mlir_gen.cpp 8
 mlir_gen_dyn.cpp 10
-mlir_gen_expr.cpp 25
+mlir_gen_expr.cpp 31
 mlir_gen_fn.cpp 1
 mlir_gen_impl.hpp 11
 mlir_gen_stmt.cpp 18

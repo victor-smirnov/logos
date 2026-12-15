@@ -111,7 +111,9 @@
 #   intrinsic `str_from_raw` (logos.lang.str), intercepted beside it inside the guard.
 # 17 -> 18, ADR 0055 R2b (D6): `drop_in_place_glue`, `ptr::drop_in_place`'s body, inside the guard
 #   beside `sizeof_val`.
-#GUARD sema_expr_callee_eq_in_lower_call_guard 18
+#, ADR 0060 R7: 18 -> 19 — `typeof_val`, `type_of_val`'s body intrinsic, is matched beside
+#   `sizeof_val` INSIDE the bare-name intercept guard (a user fn of that name shadows it).
+#GUARD sema_expr_callee_eq_in_lower_call_guard 19
 # 2026-09-29, ADR 0030 S4.5: 66 -> 68 — `slice_from_raw_mut` (intercept + flag), inside the
 #   type-intrinsic guard beside `slice_from_raw`.
 # 2026-10-14, #745: 68 -> 65 — the three `slice_from_raw`/`slice_from_raw_mut` tests left for
@@ -369,7 +371,15 @@
 # 96 -> 97, ADR 0055 R2b (D6): collect_struct_needs_from_expr's `c.callee() == "drop_in_place_glue"`, the
 #   intrinsic `ptr::drop_in_place`'s body calls (its ECall carries the bare name, as `sizeof_val`'s); it demands the
 #   unsized instance whose prefix the drop glue lays out. The `__dyn_drop_in_place__` pseudo-callee arm went with R2b.
-#SCAN mono_clone.cpp 97 403dff55
+# 97 -> 76, ADR 0060 R6 S2 (D7, a Type value is a view of its document): the five-field `Type` builder
+#   and its recovery are deleted: the `"uid"`/`"name"` StructLit field tests (7), the `__type_uid_of__` tests inside
+#   them, the three copied `recover` lambdas' `__typelist_nth__`/`__typelist_head__` tests, `__type_kind_of__` and
+#   `__type_name_of__`. One recovery (type_value_type_) asks `__type_value_of__` and the two pack callees;
+#   collect_struct_needs_from_expr and `__apply_generic__` ask `__type_value_of__` / `__generic_value_of__`, the
+#   ECalls sema's own intrinsic lowering builds (bare names, as `sizeof_val`'s).
+#, ADR 0060 R7 (`type_of_val`): 76 -> 77, roster 83b4229d -> 8629ae0e — `typeof_val`, the
+#   intrinsic `type_of_val`'s stdlib body calls (as sizeof_val), asks its sized pointee's layout.
+#SCAN mono_clone.cpp 77 8629ae0e
 # 2026-09-27, ADR 0030 L0 slice 2a: UnsafeCell / PhantomPinned / Box / Rc / Arc / the atomic Ordering
 # are asked by lang identity (type_is_lang_item[_exact]); the bare-name tests leave: mono_impl.hpp 15 -> 14
 # (is_stdlib_box).
@@ -558,7 +568,9 @@
 # 135 -> 136, ADR 0055 R2b (D6): `callee == "drop_in_place_glue"`, the stdlib intrinsic intercept
 #   beside `sizeof_val` inside lower_call's intrinsic guard: `ptr::drop_in_place<T: ?Sized>`'s body, the
 #   compiler's drop glue of `*p` by the pointee's metadata (a user fn of that name is a function).
-#SCAN sema_expr.cpp 136 995034bb
+#, ADR 0060 R7 (`type_of_val`): 136 -> 137, roster 995034bb -> a2a779cf — the `typeof_val`
+#   intercept, inside the guard beside `sizeof_val`.
+#SCAN sema_expr.cpp 137 a2a779cf
 # sema_impl.hpp 29 -> 32, 2026-09-07s. THREE new comparisons of a trait name
 # against a literal, all inside `typevar_only_fn_once` / `callable_is_fn_once`,
 # the predicate that answers "is this callable consumed by its call?":
@@ -766,6 +778,9 @@ sema_expr.cpp	current_type_bounds_	D	1	std::string(TypeRef(tv).type_var_name())
 # 2026-10-09: expect_type asks whether a projection's base is one of THIS fn's own type
 # parameters (an opaque `T::Item`, rustc E0308) — a type-parameter name in the signature scope.
 sema_expr.cpp	current_type_params_	D	1	std::string(TypeRef(TypeRef(expected).assoc_base()).type_var_name())
+#: expect_type asks whether a call's formal is one of THIS fn's own type parameters (a rigid `T`,
+# rustc E0308 for `h::<T>(&t)`) — a type-parameter name in the signature scope.
+sema_expr.cpp	current_type_params_	D	1	std::string(TypeRef(expected).type_var_name())
 #: ADR 0052 R4 pointee_width_ asks whether a pointee's type parameter is `?Sized` in the signature scope.
 sema_expr.cpp	current_type_relaxed_sized_	D	1	std::string(TypeRef(t).type_var_name())
 sema_expr.cpp	infer_solved_	D	1	std::string(TypeRef(t).type_var_name())
@@ -792,7 +807,8 @@ sema_impl.hpp	tait_rec_	D	1	std::string(t.struct_name())
 sema_impl.hpp	current_type_bounds_	D	2	std::string(TypeRef(t).type_var_name())
 #, ADR 0052 R5b: 2 -> 1, `fn_bound_fits_` (a closure against a `dyn Fn*` by the bound set) deleted with the
 # erased-closure model; the remaining read is typevar_only_fn_once's.
-sema_impl.hpp	current_type_bounds_	D	1	std::string(TypeRef(tv).type_var_name())
+#: 1 -> 0, op_output_type_ keys through where_subject_key_ (a parameter's name, or a where subject's
+# region-erased spelling), its KEY-IDENTITY ground at the helper; squeue operator_on_bounded_ref_subject_refused.
 
 # ── FACT 5 (task #106) — BARE ENTITY NAME IN CALL-ARGUMENT POSITION ─────────
 # One row per CALLEE: how many nominal-entity-shaped string literals it is
@@ -894,10 +910,22 @@ sema_impl.hpp	current_type_bounds_	D	1	std::string(TypeRef(tv).type_var_name())
 # hoist (`.root()` typed `make_synth_datatype("AnyVal")`) is gone: one lowering (lower_match_core) keeps the
 # statement copy, the root helper's return type with that fallback.
 #ARGSCAN make_synth_datatype 1 f40e89e1
-#ARGSCAN make_synth_enum 10 c24a7b9e
+#, ADR 0065 W4: roster c24a7b9e -> 9a02981e, count 10 -> 11 — the schema literal names `WAny` as set_root's argument type.
+#ARGSCAN make_synth_enum 11 9a02981e
 #ARGSCAN make_synth_generic_struct 14 c908e29d
 #, ADR 0056 R1 (D2): roster 06543857 -> a6441c02, count 42 unchanged — Writ's zone struct `Allocator` is renamed `WritZone` (sema_stmt to_wany/from_wany lowering); `Allocator` is core's trait.
-#ARGSCAN make_synth_struct 42 a6441c02
+#, ADR 0060 R6 S2: roster a6441c02 -> 5cc8a995, count 42 -> 41 — the four `Type` struct-literal
+#   builders (type_of, quote_ty!, its antiquot elements, generic_of) leave; type_value_ (sema_impl.hpp) and
+#   generic_of name `Type` once each as the intrinsic call's result type.
+#, ADR 0060 R6 S3: roster 5cc8a995 -> 9ec88ff9, count 41 -> 39 — lower_intrinsic_reflect names
+#   `WritStatic` once: its datatype, writ-trait and fallback branches (three `hs_type`s) are one reflect_of.
+#, ADR 0060 R7 (`type_of_val`): roster 9ec88ff9 -> d00ab94d, count 39 -> 40 — the `typeof_val`
+#   intercept names `Type` (logos.std.compiler.metaprog) as its result type, as type_value_ does.
+#, ADR 0065 W3: roster d00ab94d -> 912b0420, count 40 -> 41 — a schema field read names
+#   `WSlot` (logos.lang.writ.wmap, now in synth_owner_pkg_) as the type of `m.slot(KEY)`, as `WSchemaH`.
+#, ADR 0065 W4: roster 912b0420 -> 6c5f0f7c, count 41 -> 43 — the schema literal `@S{..}` names `Writ`
+#   (its hidden document, `writ_new`'s result) and `WritZone` (the view's allocator for the root's to_wany); both in synth_owner_pkg_.
+#ARGSCAN make_synth_struct 43 6c5f0f7c
 #ARGSCAN make_typevar 3 7a506430
 #ARGSCAN mk 1 bd8ed301
 #ARGSCAN pick 1 616dd64d
@@ -980,6 +1008,7 @@ sema_expr.cpp	current_type_bounds_	D	1	type_str(base)
 sema_expr.cpp	current_type_bounds_	D	1	is_tv ? std::string(TypeRef(pointee).type_var_name()) : type_str(pointee)
 sema_expr.cpp	current_type_bounds_	D	1	TypeRef(call_expected).struct_name().to_string()
 sema_expr.cpp	current_type_bounds_	D	1	type_str(proj)
+sema_expr.cpp	current_type_bounds_	D	1	std::string(t.type_var_name())
 # 2026-09-29, ADR 0030 S7.1 (C-LIT): integer inference variables are keyed by their own minted name `?lK`
 # (mint_lit_var_, a program-wide counter) — no entity, no package; the same shape as the `?iN` rows.
 sema_expr.cpp	lit_more_values_	D	1	std::string(TypeRef(var).type_var_name())

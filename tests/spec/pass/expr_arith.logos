@@ -183,9 +183,9 @@ fn main() -> i64 {
     if (3.9f64 as i64) != 3i64 { return 40; }
 
     // @rule expr.cast.byte-string-to-array
-    // b"..." lowers to an array literal of type [u8; N].
+    // b"..." is a `&[u8; N]` (Rust); `*` copies the array out.
     {
-        let bs_arr: [u8; 3] = b"abc";
+        let bs_arr: [u8; 3] = *b"abc";
         if bs_arr[0] != 97u8 { return 41; }   // 'a'
         if bs_arr[1] != 98u8 { return 42; }   // 'b'
         if bs_arr[2] != 99u8 { return 43; }   // 'c'

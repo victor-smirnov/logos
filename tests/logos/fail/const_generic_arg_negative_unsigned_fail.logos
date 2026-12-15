@@ -1,0 +1,5 @@
+// A literal written negative for an unsigned const parameter, `f::<-1>()` at `N: usize`, is refused (rustc E0600);
+// it read 2^64 - 1. The same rule holds at a method turbofish, a struct argument and an impl header.
+package const_generic_arg_negative_unsigned_fail;
+fn f<const N: usize>() -> usize { return N; }
+fn main() -> i32 { return (f::<-1>() > 100) as i32; }

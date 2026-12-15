@@ -1,0 +1,48 @@
+// ADR 0065 W4: `@S{ f: e, .. }` builds a document of schema S, checked as a
+// struct literal is. Its value is the view of a new document whose Writ is a
+// temporary — extended to the block in a `let` initializer, living to the end
+// of the statement as a call argument (Rust's rule for `S { m: &Writ::new() }`).
+// A nested literal, `@{ f: e }` typed by its field or `@T{..}`, is built in its
+// parent's document. Optional fields may be left out.
+package test;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wstring;
+use logos.lang.writ.wmap;
+use logos.lang.str;
+
+schema Point : code(0x0005000000000000) { x: i64 = 0, y: i64 = 1, label: &str = 2 }
+schema Seg : code(0x0006000000000000) { a: Point = 0, b: Point = 1, w: Option<i64> = 2 }
+schema Box<T: WritField> : code(0x0007000000000000) { val: T = 0 }
+
+fn sum(p: Point) -> i64 { return p.x + p.y; }
+fn id(p: Point) -> Point { return p; }
+
+fn main() -> i32 {
+    let p = @Point{ x: 1, y: 2, label: "start" };
+    if p.x != 1i64 { return 1i32; }
+    if p.y != 2i64 { return 2i32; }
+    if !str_eq(p.label, "start") { return 3i32; }
+    if sum(@Point{ x: 10, y: 20, label: "t" }) != 30i64 { return 4i32; }
+    let y = 7i64;
+    let s = @Seg{ a: @{ x: 3, y, label: "a" }, b: @Point{ x: 4, y: 5, label: "b" } };
+    if s.a.x != 3i64 { return 5i32; }
+    if s.a.y != 7i64 { return 6i32; }
+    if s.b.y != 5i64 { return 7i32; }
+    if s.w.is_some() { return 8i32; }
+    let s2 = @Seg{ a: @{ x: 1, y: 2, label: "q" }, b: @{ x: 0, y: 0, label: "" }, w: Some(5i64) };
+    if s2.w.unwrap() != 5i64 { return 9i32; }
+    let b = @Box<i64>{ val: 5 };
+    if b.val != 5i64 { return 10i32; }
+    let c = @Box<Point>{ val: @{ x: 9, y: 1, label: "n" } };
+    if c.val.x != 9i64 { return 11i32; }
+    // One document per evaluation, dropped at the end of its statement.
+    let mut t: i64 = 0;
+    let mut i: i64 = 0;
+    while i < 1000i64 {
+        t = t + id(@Point{ x: i, y: 1, label: "x" }).x;
+        i = i + 1;
+    }
+    if t != 499500i64 { return 12i32; }
+    return 0i32;
+}

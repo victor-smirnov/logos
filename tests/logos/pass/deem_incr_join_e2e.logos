@@ -446,6 +446,7 @@ fn assertions(t: &mut Tally) -> i32 {
                 ElError::Overflow   => { return 54i32; }
                 ElError::DivByZero  => { return 55i32; }
                 ElError::Parse      => { return 55i32; }
+                ElError::Index      => { return 55i32; }
                 ElError::SrcUnknown => { return 56i32; }
             }
         }
@@ -462,6 +463,7 @@ fn assertions(t: &mut Tally) -> i32 {
                 ElError::Overflow   => { return 85i32; }
                 ElError::DivByZero  => { return 86i32; }
                 ElError::Parse      => { return 86i32; }
+                ElError::Index      => { return 86i32; }
                 ElError::SrcUnknown => { return 87i32; }
             }
         }
@@ -477,6 +479,7 @@ fn assertions(t: &mut Tally) -> i32 {
                 ElError::Overflow   => { return 95i32; }
                 ElError::DivByZero  => { return 95i32; }
                 ElError::Parse      => { return 95i32; }
+                ElError::Index      => { return 95i32; }
                 ElError::SrcUnknown => { return 95i32; }
             }
         }

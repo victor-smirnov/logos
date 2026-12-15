@@ -15,7 +15,7 @@
 // target node's raw WAny ref straight into the parent's map slot (NO WRef built).
 package wref_field_pkg;
 
-use logos.std.wql.ir;            // WRef<S> generic + schema machinery
+use logos.mem.writ.el_ir;            // WRef<S> generic + schema machinery
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
 use logos.lang.writ.wmap;
@@ -30,7 +30,7 @@ schema enum WFNode : category(0x0057_0000_0000_0000) {
 // no archive.
 schema WFHolder : code(0x0058_0000_0000_0000) { edge: WRef<WFNode> = 0 }
 
-impl WFLeaf { fn as_ref(self: &WFLeaf) -> WAny { return unsafe { WAny::ref_to((self.m as i64) as *const u8) }; } }
+impl WFLeaf<'_> { fn as_ref(self: Self) -> WAny { return unsafe { WAny::ref_to((self.m as *const WMap<Wu6, WAny> as i64) as *const u8) }; } }
 
 // READ-ONLY consumer: reads the `WRef<WFNode>` field, binds the target view,
 // constructs NO `WRef<WFNode>`.

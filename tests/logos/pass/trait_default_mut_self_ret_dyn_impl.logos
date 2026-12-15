@@ -1,0 +1,15 @@
+// Closed squeue row trait_default_mut_self_ret_dyn_impl_refused: a trait's second default spelling `Self`
+// (`fn me_m(&mut self) -> &mut Self`), inherited by `impl Look for dyn Tr`, takes Self = `dyn Tr` (was "unknown
+// type 'Self'"); `.look()` on the `&mut dyn Tr` it returns autoderefs to `dyn Tr` and borrows it `&` (was
+// "trait 'Tr' has no method 'look'"). rustc 1.98.1 --edition 2021: exit 3.
+package trait_default_mut_self_ret_dyn_impl;
+use logos.mem.boxed;
+trait Tr { fn get(&self) -> i64; }
+struct A { x: i64 }
+impl Tr for A { fn get(&self) -> i64 { self.x } }
+trait Look { fn look(&self) -> i64; fn me(&self) -> &Self { self } fn me_m(&mut self) -> &mut Self { self } }
+impl Look for dyn Tr { fn look(&self) -> i64 { self.get() } }
+fn main() -> i32 {
+    let mut q: Box<dyn Tr> = Box::new(A { x: 3 });
+    return q.me_m().look() as i32;
+}

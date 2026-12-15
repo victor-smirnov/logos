@@ -1,0 +1,298 @@
+// Logos project — https://github.com/victor-smirnov/logos
+//
+// ADR 0062 R11f: a datatype declaration (`memoria::Map<memoria::BigInt,
+// memoria::Varchar>`), the twin of logos::writ::datatype::Datatype: the tree is
+// datatype.peg's (logos.mem.writ.datatype_parser); an integer stays its token
+// until checked and spelled here; to_string / to_cxx_string spell it as Memoria's
+// Hermes DatatypeView did (a type's hash is the hash of its to_cxx_string).
+package logos.mem.writ.datatype;
+use logos.lang.ops;
+use logos.lang.rc;
+use logos.lang.str;
+use logos.mem.string;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.array;
+use logos.lang.writ.wmap;
+use logos.lang.writ.wstring;
+use logos.mem.writ.datatype_parser;
+
+fn node_of<'a>(v: WAny) -> &'a WMap<Wu6, WAny> {
+    return unsafe { &*(v.resolve() as *const WMap<Wu6, WAny>) };
+}
+
+fn field(v: WAny, key: u8) -> WAny {
+    if !v.is_tinymap() { return WAny::null(); }
+    return node_of(v).get(key);
+}
+
+fn code_of(v: WAny) -> i64 {
+    let c: WAny = field(v, F_CODE);
+    if c.is_null() || !c.is_int() { return -1i64; }
+    return c.as_i64();
+}
+
+fn is(v: WAny, code: i32) -> bool { return code_of(v) == code as i64; }
+
+fn text<'a>(v: WAny, key: u8) -> &'a str {
+    let s: WAny = field(v, key);
+    if s.is_null() || !s.is_string() { return ""; }
+    return s.as_string().as_str();
+}
+
+fn item_count(v: WAny, key: u8) -> i64 {
+    let a: WAny = field(v, key);
+    if a.is_null() || !a.is_array() { return 0i64; }
+    return a.as_array().len();
+}
+
+fn item(v: WAny, key: u8, i: i64) -> WAny { return field(v, key).as_array().get(i); }
+
+// An integer token's kind, by suffix, as Hermes read it: signedness, width, spelling.
+struct IntKind { suffix: &'static str, signed: bool, bits: u64, spelled: &'static str }
+
+fn int_kind(tok: &str) -> IntKind {
+    let kinds: [IntKind; 12] = [
+        IntKind { suffix: "ull", signed: false, bits: 64u64, spelled: "ull" },
+        IntKind { suffix: "ul", signed: false, bits: 64u64, spelled: "ull" },
+        IntKind { suffix: "_u64", signed: false, bits: 64u64, spelled: "ull" },
+        IntKind { suffix: "_u32", signed: false, bits: 32u64, spelled: "u" },
+        IntKind { suffix: "_u16", signed: false, bits: 16u64, spelled: "_u16" },
+        IntKind { suffix: "_u8", signed: false, bits: 8u64, spelled: "_u8" },
+        IntKind { suffix: "ll", signed: true, bits: 64u64, spelled: "ll" },
+        IntKind { suffix: "_s64", signed: true, bits: 64u64, spelled: "ll" },
+        IntKind { suffix: "_s32", signed: true, bits: 32u64, spelled: "" },
+        IntKind { suffix: "_s16", signed: true, bits: 16u64, spelled: "_s16" },
+        IntKind { suffix: "_s8", signed: true, bits: 8u64, spelled: "_s8" },
+        IntKind { suffix: "u", signed: false, bits: 32u64, spelled: "u" },
+    ];
+    let mut i: usize = 0;
+    while i < 12 {
+        let k: IntKind = kinds[i];
+        if tok.len() > k.suffix.len() && tok.ends_with(k.suffix) { return k; }
+        i = i + 1;
+    }
+    return IntKind { suffix: "", signed: true, bits: 32u64, spelled: "" };
+}
+
+// The canonical spelling of an integer token, or None when Hermes refused it.
+fn spell_int(tok: &str) -> Option<String> {
+    let kind: IntKind = int_kind(tok);
+    let mut body: &str = str_get_range(tok, 0, tok.len() - kind.suffix.len());
+    let mut neg: bool = false;
+    if body.starts_with("-") {
+        if !kind.signed { return None; }        // an unsigned literal has no sign
+        neg = true;
+        body = str_get_range_from(body, 1);
+    }
+    if body.len() == 0 { return None; }
+    let mut base: u64 = 10u64;
+    if !kind.signed {
+        if body.starts_with("0x") { base = 16u64; body = str_get_range_from(body, 2); }
+        else if body.starts_with("0b") { base = 2u64; body = str_get_range_from(body, 2); }
+        else if body.len() > 1 && str_byte_at(body, 0i64) == 48u8 { base = 8u64; body = str_get_range_from(body, 1); }
+    }
+    else if body.starts_with("0x") || body.starts_with("0b") {
+        return None;                            // signed literals are decimal
+    }
+    if body.len() == 0 { return None; }
+
+    let max: u64 = 0xFFFFFFFFFFFFFFFFu64;
+    let mut v: u64 = 0u64;
+    let n: i64 = body.len() as i64;
+    let mut i: i64 = 0;
+    while i < n {
+        let c: u8 = str_byte_at(body, i);
+        let mut d: u64 = 99u64;
+        if c >= 48u8 && c <= 57u8 { d = (c - 48u8) as u64; }
+        else if c >= 97u8 && c <= 102u8 { d = (c - 87u8) as u64; }
+        else if c >= 65u8 && c <= 70u8 { d = (c - 55u8) as u64; }
+        if d >= base { return None; }
+        if v > (max - d) / base { return None; }
+        v = v * base + d;
+        i = i + 1;
+    }
+    let mut limit: u64 = max;
+    if kind.signed {
+        limit = (1u64 << (kind.bits - 1u64)) - 1u64;
+        if neg { limit = limit + 1u64; }
+    }
+    else if kind.bits < 64u64 {
+        limit = (1u64 << kind.bits) - 1u64;
+    }
+    if v > limit { return None; }
+
+    let mut out: String = String::new();
+    if neg && v != 0u64 { out.push_str("-"); }
+    out.push_str(v.to_string().as_str());
+    out.push_str(kind.spelled);
+    return Some(out);
+}
+
+// Every integer of the tree is one Hermes accepted.
+fn ints_valid(v: WAny) -> bool {
+    if v.is_null() { return true; }
+    if v.is_array() {
+        let a: &WArray<WAny> = v.as_array();
+        let n: i64 = a.len();
+        let mut i: i64 = 0;
+        while i < n {
+            if !ints_valid(a.get(i)) { return false; }
+            i = i + 1;
+        }
+        return true;
+    }
+    if !v.is_tinymap() { return true; }
+    if is(v, N_P_INT) || is(v, N_A_INT) { return spell_int(text(v, F_VALUE)).is_some(); }
+    return ints_valid(field(v, F_NAME)) && ints_valid(field(v, F_PARAMS)) && ints_valid(field(v, F_TAIL))
+        && ints_valid(field(v, F_ITEMS)) && ints_valid(field(v, F_PTRS)) && ints_valid(field(v, F_REFS));
+}
+
+fn spell_bool(v: WAny) -> &'static str {
+    let b: WAny = field(v, F_VALUE);
+    if b.is_bool() { if b.as_bool() { return "true"; } return "false"; }
+    if b.is_int() && b.as_i64() != 0i64 { return "true"; }
+    return "false";
+}
+
+fn spell_value(out: &mut String, v: WAny) {
+    if is(v, N_P_BOOL) || is(v, N_A_BOOL) { out.push_str(spell_bool(v)); }
+    else { out.push_str(spell_int(text(v, F_VALUE)).unwrap().as_str()); }
+}
+
+fn spell_name(out: &mut String, name: WAny) {
+    if is(name, N_BASIC) { out.push_str(text(name, F_NAME)); return; }
+    let n: i64 = item_count(name, F_ITEMS);
+    let mut i: i64 = 0;
+    while i < n {
+        if i > 0i64 { out.push_str("::"); }
+        out.push_str(text(item(name, F_ITEMS, i), F_NAME));
+        i = i + 1;
+    }
+}
+
+fn has(v: WAny, key: u8) -> bool { return !field(v, key).is_null(); }
+
+fn spell_quals(out: &mut String, q: WAny) {
+    let mut c: bool = has(q, F_CONST);
+    let mut vol: bool = has(q, F_VOLATILE);
+    let mut refs: i64 = 0;
+    let n: i64 = item_count(q, F_PTRS);
+    let mut i: i64 = 0;
+    while i < n {
+        let p: WAny = item(q, F_PTRS, i);
+        if is(p, N_PTR) {
+            if has(p, F_CONST) { out.push_str(" const"); }
+            if has(p, F_VOLATILE) { out.push_str(" volatile"); }
+            out.push_str("*");
+        }
+        i = i + 1;
+    }
+    let r: WAny = field(q, F_REFS);
+    if r.is_tinymap() {
+        c = c || has(r, F_CONST);
+        vol = vol || has(r, F_VOLATILE);
+        refs = item_count(r, F_ITEMS);
+    }
+    if c { out.push_str(" const"); }
+    if vol { out.push_str(" volatile"); }
+    while refs > 0i64 { out.push_str("&"); refs = refs - 1; }
+}
+
+fn spell(out: &mut String, dt: WAny, cxx: bool) {
+    spell_name(out, field(dt, F_NAME));
+    let ps: WAny = field(dt, F_PARAMS);
+    if ps.is_tinymap() {
+        out.push_str("<");
+        let n: i64 = item_count(ps, F_ITEMS);
+        let mut i: i64 = 0;
+        while i < n {
+            if i > 0i64 { if cxx { out.push_str(", "); } else { out.push_str(","); } }
+            let p: WAny = item(ps, F_ITEMS, i);
+            if is(p, N_DATATYPE) { spell(out, p, cxx); } else { spell_value(out, p); }
+            i = i + 1;
+        }
+        out.push_str(">");
+    }
+    let tail: WAny = field(dt, F_TAIL);
+    if is(tail, N_CTOR) {
+        let n: i64 = item_count(tail, F_ITEMS);
+        if !cxx && n > 0i64 {
+            out.push_str("(");
+            let mut i: i64 = 0;
+            while i < n {
+                if i > 0i64 { out.push_str(","); }
+                spell_value(out, item(tail, F_ITEMS, i));
+                i = i + 1;
+            }
+            out.push_str(")");
+        }
+    }
+    else if is(tail, N_QUALS) { spell_quals(out, tail); }
+}
+
+pub struct Datatype {
+    doc: Rc<Writ>,
+    node: WAny,
+}
+
+impl Datatype {
+    // Refused: a text outside the grammar, an integer outside its kind's range, a
+    // signed integer not in decimal, a sign on an unsigned one.
+    pub fn parse(text: &str) -> Result<Datatype, String> {
+        let doc: Rc<Writ> = Rc::new(parse_datatype(text));
+        let root: WAny = doc.deref().root();
+        if root.is_null() {
+            let mut m: String = String::from("datatype: not a datatype declaration: ");
+            m.push_str(text);
+            return Err(m);
+        }
+        if !ints_valid(root) {
+            let mut m: String = String::from("datatype: an integer parameter out of its kind: ");
+            m.push_str(text);
+            return Err(m);
+        }
+        // The node lives in the Rc's Writ, which does not move with the Rc: the
+        // handle is re-made from its word so the move of `doc` ends the borrow.
+        let word: i64 = root.raw();
+        return Ok(Datatype { doc: doc, node: unsafe { WAny::ref_to(word as *const u8) } });
+    }
+
+    // The tree datatype.peg built (the root of a parsed text, or a type parameter).
+    pub fn node(&self) -> WAny { return self.node; }
+
+    // Type parameters joined by ",", constructor arguments kept.
+    pub fn to_string(&self) -> String { let mut s: String = String::new(); spell(&mut s, self.node, false); return s; }
+    // Type parameters joined by ", ", constructor arguments dropped.
+    pub fn to_cxx_string(&self) -> String { let mut s: String = String::new(); spell(&mut s, self.node, true); return s; }
+    pub fn name(&self) -> String { let mut s: String = String::new(); spell_name(&mut s, field(self.node, F_NAME)); return s; }
+
+    pub fn param_count(&self) -> i64 { return item_count(field(self.node, F_PARAMS), F_ITEMS); }
+    pub fn param_is_type(&self, i: i64) -> bool {
+        return i < self.param_count() && is(item(field(self.node, F_PARAMS), F_ITEMS, i), N_DATATYPE);
+    }
+    // The i-th parameter when it is a type (param_is_type).
+    pub fn param_type(&self, i: i64) -> Datatype {
+        let mut p: WAny = WAny::null();
+        if self.param_is_type(i) { p = item(field(self.node, F_PARAMS), F_ITEMS, i); }
+        return Datatype { doc: self.doc.clone(), node: p };
+    }
+    // The i-th parameter when it is a value, spelled: `true`, `5u`, `-3ll`.
+    pub fn param_value(&self, i: i64) -> String {
+        let mut s: String = String::new();
+        if i < self.param_count() && !self.param_is_type(i) { spell_value(&mut s, item(field(self.node, F_PARAMS), F_ITEMS, i)); }
+        return s;
+    }
+
+    pub fn constructor_size(&self) -> i64 {
+        let t: WAny = field(self.node, F_TAIL);
+        if !is(t, N_CTOR) { return 0i64; }
+        return item_count(t, F_ITEMS);
+    }
+    pub fn has_constructor(&self) -> bool { return self.constructor_size() > 0i64; }
+    pub fn constructor_arg(&self, i: i64) -> String {
+        let mut s: String = String::new();
+        if i < self.constructor_size() { spell_value(&mut s, item(field(self.node, F_TAIL), F_ITEMS, i)); }
+        return s;
+    }
+}

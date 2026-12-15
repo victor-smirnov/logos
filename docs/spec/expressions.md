@@ -40,7 +40,7 @@
 
 ### `expr.literal.kinds` — Primary literal forms
 
-The primary/atom literal forms, identical in both `primary_expr` (normal expression position) and `primary_expr_ns` (struct-lit-suppressed position used in `if`/`while` conditions etc.): `RAW_STRING`/`STRING` -&gt; `LIT_STR`, `BYTE_STRING` -&gt; `LIT_BYTES`, `CHAR_LIT` -&gt; `LIT_CHAR`, `KW_TRUE`/`KW_FALSE` -&gt; `LIT_BOOL`, `FLOAT` -&gt; `LIT_FLOAT`, `INTEGER` -&gt; `LIT_INT`. A `BYTE_STRING` literal lowers at sema to a `[u8; N]` array literal of its decoded bytes (escapes `\n \t \r \0 \\ \" \x..` supported, matching the `PAT_BYTES` decoder).
+The primary/atom literal forms, identical in both `primary_expr` (normal expression position) and `primary_expr_ns` (struct-lit-suppressed position used in `if`/`while` conditions etc.): `RAW_STRING`/`STRING` -&gt; `LIT_STR`, `BYTE_STRING` -&gt; `LIT_BYTES`, `CHAR_LIT` -&gt; `LIT_CHAR`, `KW_TRUE`/`KW_FALSE` -&gt; `LIT_BOOL`, `FLOAT` -&gt; `LIT_FLOAT`, `INTEGER` -&gt; `LIT_INT`. A `BYTE_STRING` literal lowers at sema to `&'static [u8; N]` (Rust): a promoted borrow of the `[u8; N]` array literal of its decoded bytes (escapes `\n \t \r \0 \\ \" \x..` supported, matching the `PAT_BYTES` decoder).
 
 *Source:* `tools/peg_gen_cpp/grammars/logos.peg#L2822-L2834`, `tools/peg_gen_cpp/grammars/logos.peg#L2624-L2632`
 
@@ -3993,7 +3993,7 @@ When the struct is generic, the concrete type arguments of `T` are substituted i
 
 ### `intrinsic.reflect.has-trait-of` — has_trait_of::&lt;Trait&gt;(t: Type) -&gt; bool folds at monomorphization
 
-`has_trait_of::<Trait>(t)` (callee __has_trait_of__) folds to a `bool` literal during monomorphization. The concrete type T is recovered from t's `Type` struct-literal `uid` field, which must be a `__type_uid_of__::<T>()` call; T is substituted with the active type substitution. The result is `true` iff T (named by its concrete struct name, enum name, or type_str, truncated at any `$G` generic-instantiation suffix) has an impl of Trait, computed recursively over concrete and blanket impls (mono_has_impl_recursive); absent T or an empty trait name yields `false`.
+`has_trait_of::<Trait>(t)` (callee __has_trait_of__) folds to a `bool` literal during monomorphization. The concrete type T is recovered from t's producer, which must be `__type_value_of__::<T>()` (or a typelist pack element); T is substituted with the active type substitution. The result is `true` iff T has an impl of Trait, computed recursively over concrete and blanket impls; absent T or an empty trait name yields `false`.
 
 *Divergence:* A6
 
@@ -4009,7 +4009,7 @@ When the struct is generic, the concrete type arguments of `T` are substituted i
 
 ### `intrinsic.reflect.typelist-head-nth` — typelist_head/nth::&lt;L&gt;(i) -&gt; Type folds to a Type struct literal
 
-`typelist_head::<L>()` and `typelist_nth::<L>(i)` (callees __typelist_head__/__typelist_nth__) fold to a single `Type { kind, name, size, align, uid }` struct literal (intrinsic.reflect.type-struct-shape) describing element idx of L's type-arg pack: head uses idx=0; nth requires its argument to be a literal int. A missing type argument, a non-literal nth index, or an index outside `[0, pack.size())` is a fatal compile-time error (abort with diagnostic).
+`typelist_head::<L>()` and `typelist_nth::<L>(i)` (callees __typelist_head__/__typelist_nth__) fold to one `Type` value (intrinsic.reflect.type-struct-shape) viewing element idx of L's type-arg pack: head uses idx=0; nth requires its argument to be a literal int. A missing type argument, a non-literal nth index, or an index outside `[0, pack.size())` is a fatal compile-time error (abort with diagnostic).
 
 *Divergence:* A6
 
@@ -4017,9 +4017,9 @@ When the struct is generic, the concrete type arguments of `T` are substituted i
 
 *Source:* `src/compiler/mono_clone.cpp#L1672-L1731`
 
-### `intrinsic.reflect.type-struct-shape` — Reflected Type value layout {kind,name,size,align,uid}
+### `intrinsic.reflect.type-struct-shape` — Reflected Type value: a view of the type's document
 
-A reflected `Type` value materialized by a folding reflection intrinsic is the struct literal `Type { kind: u32, name: &[u8], size: i64, align: i64, uid: u64 }`: `kind` = the TypeRef's `LogosType::Kind` discriminant, `name` = its canonical type string, `size`/`align` = its target layout (`size_of`/`align_of`), and `uid` = `type_hash_64bit(type_hash_23(type_id_canon(T)))`. Producing `uid` also registers `uid -> T` in a mono-wide table so a later `__type_uid_of__`-keyed lookup can recover T from the uid.
+A `Type` value is `Type { d: *const u8 }`, the address of T's type document (ADR 0060 D1/D7: the schema-107 map `<type:T>` lowers to, also in the program's registry), written `__type_value_of__::<T>()` in LIR; mono substitutes T and mlir-gen emits the document. `kind()`, `uid()`, `name()`, `size()`, `align()`, `arity()` read the document (keys 0, 1, 2, 3, 4, 7); `size()`/`align()` answer 0 for an unsized type, `name()` is the resolved type in rustc display form. A generic constructor (`generic_of`) is `__generic_value_of__(name, arity)`: a document { kind Generic, uid, name, len = arity }. A null `d` (`type_from_anyval` of a non-document) answers 0/empty.
 
 *Divergence:* A6
 
@@ -4029,7 +4029,7 @@ A reflected `Type` value materialized by a folding reflection intrinsic is the s
 
 ### `intrinsic.reflect.reify-type` — reify_type(t: Type) -&gt; Type recovers a source TypeRef and re-emits Type
 
-`reify_type(t)` (callee __reify_type__) recovers a concrete TypeRef from a direct Type-producer argument and re-emits a fresh `Type` struct literal for it. Supported argument shapes, after chasing a VarRef argument through recorded let-initializers (mono.reflect.varref-let-chase): (1) a `Call` to `__typelist_head__`/`__typelist_nth__` — the indexed pack element becomes T (same index rules as intrinsic.reflect.typelist-head-nth); (2) a `StructLit` whose `uid` field is a call to `__type_uid_of__::<T>()` — T is substituted directly. A missing argument, or any other (unsupported) shape, is a fatal compile-time error naming the accepted producer forms.
+`reify_type(t)` (callee __reify_type__) recovers a concrete TypeRef from a direct Type-producer argument and re-emits a fresh `Type` value for it. Supported argument shapes, after chasing a VarRef argument through recorded let-initializers (mono.reflect.varref-let-chase): (1) a `Call` to `__typelist_head__`/`__typelist_nth__` — the indexed pack element becomes T (same index rules as intrinsic.reflect.typelist-head-nth); (2) a `__type_value_of__::<T>()` call — T is substituted directly. A missing argument, or any other (unsupported) shape, is a fatal compile-time error naming the accepted producer forms.
 
 *Divergence:* A6
 
@@ -4059,7 +4059,7 @@ When type_apply's `args` operand is (after let-chase) itself a call to a Type-ar
 
 ### `intrinsic.reflect.apply-generic` — apply_generic(g: Type, args) instantiates a generic constructor
 
-`__apply_generic__(g, args)` instantiates the generic constructor described by Type value `g` (produced by `generic_of`) applying `args`, routed through the same struct-allocation path as intrinsic.reflect.type-apply. The template name is recovered from g's `Type` struct-literal `name` field, which must be a (possibly-quoted) string literal; both `g` and `args` are first chased through VarRef let-bindings (mono.reflect.varref-let-chase). `g` not resolving to such a StructLit, or `args` not being an ArrLit, is a fatal compile-time error.
+`__apply_generic__(g, args)` instantiates the generic constructor described by Type value `g` (produced by `generic_of`) applying `args`, routed through the same struct-allocation path as intrinsic.reflect.type-apply. The template name is the first argument of g's producer `__generic_value_of__(name, arity)`, a (possibly-quoted) string literal; both `g` and `args` are first chased through VarRef let-bindings (mono.reflect.varref-let-chase). `g` not resolving to such a call, or `args` not being an ArrLit, is a fatal compile-time error.
 
 *Divergence:* A6
 
@@ -4125,17 +4125,17 @@ args_of::&lt;T&gt;(), type_refs_of, tuple_elems_of, typelist_tail, and field_typ
 
 *Source:* `src/compiler/mono_clone.cpp#L2828-L2869`
 
-### `intrinsic.reflect.writ-trait` — reflect on a writ trait registers a reflect request
+### `intrinsic.reflect.writ-trait` — reflect on a writ trait (removed)
 
-`reflect::<Tr>()` where Tr names a writ trait (is_writ) registers a reflect request for `pkg::Tr` and evaluates to a `WritStatic` reflection of that trait/datatype.
+Removed by ADR 0060 R6 S3: a trait is no type and has no type document; `reflect::<Tr>()` takes a type argument as `type_of` does (intrinsic.reflect.datatype).
 
 *Divergence:* Logos addition (Writ reflection intrinsic).
 
 *Source:* `src/compiler/sema_expr.cpp#L4851-L4876`
 
-### `intrinsic.reflect.datatype` — reflect on a concrete datatype
+### `intrinsic.reflect.datatype` — reflect answers T's type document
 
-`reflect::<T>()` requires exactly one type argument. A bare TypeVar T is deferred to mono. Otherwise T must be a concrete (non-generic, no type-args) ZonedStruct datatype; it registers a reflect request for `pkg::T` and yields a `WritStatic`.
+`reflect::<T>()` requires exactly one type argument and yields a `WritStatic` over T's type document, the one `<type:T>` and `type_of::<T>()` answer (ADR 0060 D7), with a struct's fields and annotations (intrinsic.reflect.typeinfo-rodata). Any type is accepted; a type parameter is substituted by mono, so in a generic body each instance gets its instance's document.
 
 *Source:* `src/compiler/sema_expr.cpp#L4877-L4899`
 
@@ -4147,9 +4147,9 @@ Type-trait/type-introspection intrinsics taking type-args are not evaluated at s
 
 *Source:* `src/compiler/sema_expr.cpp#L5014-L5017`, `src/compiler/sema_expr.cpp#L5079-L5087`, `src/compiler/sema_expr.cpp#L5142-L5146`
 
-### `intrinsic.reflect.typeinfo-rodata` — reflect requests TypeInfo rodata
+### `intrinsic.reflect.typeinfo-rodata` — reflect's document carries fields and annotations
 
-`reflect::<T>() -> WritStatic` is a compile-time request that registers T for reflection so a TypeInfo global is emitted; the expression resolves to the address of that emitted TypeInfo rodata.
+`reflect::<T>() -> WritStatic` resolves to the static image of T's type document (ADR 0060 D1). A struct's document carries key 8 `fields`, each `{ 0 name, 1 and 2 its type's 128-bit uid, low and high half }` (a reference by uid, never a nested document, so a type that contains itself has a finite document), and key 9 `annotations`, each a string-keyed map `{"type": path, <field>: value, ..}`. Every field type's document joins the run-time registry (logos.lang.rtti), transitively, so `type_by_uid` answers a field's type. A metaprogram's `type_doc(h)` builds the same keys (D2).
 
 *Divergence:* Logos addition.
 
@@ -4157,9 +4157,9 @@ Type-trait/type-introspection intrinsics taking type-args are not evaluated at s
 
 ## `type_of` (`intrinsic.type-of`)
 
-### `intrinsic.type-of.type-struct` — type_of constructs a Type reflection struct
+### `intrinsic.type-of.type-struct` — type_of yields a view of T's type document
 
-`type_of::<T>()` requires exactly one type argument and yields a `Type` struct literal with fields {kind: u32 (from __type_kind_of__), name: &[u8] (from __type_name_of__), size: i64 (size_of T), align: i64 (align_of T), uid: u64 (type_uid of T)}. Each component is concretized at mono.
+`type_of::<T>()` requires exactly one type argument and yields the `Type` value `__type_value_of__::<T>()`, a view of T's document (intrinsic.reflect.type-struct-shape); under a type parameter mono substitutes T, so each instance views its own document, the one `<type:T>` gives.
 
 *Divergence:* Logos addition (type reflection).
 
@@ -4307,13 +4307,13 @@ The predicates is_ptr / is_ref / is_mut_ref / is_struct / is_zoned / is_enum / i
 
 ### `intrinsic.generic-of.value` — generic_of yields a Type descriptor
 
-`generic_of::<X>()` evaluates to a `Type` struct literal with kind = Generic, name = X, size = X's type-parameter arity (count of declared type params), align = 0, and a uid = FNV-1a hash of "generic:" ++ X.
+`generic_of::<X>()` evaluates to a `Type` value viewing the document { kind = Generic, name = X, len = X's type-parameter arity (count of declared type params), uid = FNV-1a hash of "generic:" ++ X }, no size or align: `arity()` answers the arity, `size()` and `align()` 0.
 
 *Source:* `src/compiler/sema_expr.cpp#L4552-L4573`
 
 ### `intrinsic.generic-of.unapplied-ctor` — generic_of yields a handle for an unapplied generic constructor
 
-`generic_of::<X>()` yields a Type-shaped value-handle for the unapplied generic constructor X (struct or enum) with kind=Generic, name=X, size=arity, and UID = FNV-1a of "generic:X".
+`generic_of::<X>()` yields a Type value-handle for the unapplied generic constructor X (struct or enum): its document has kind=Generic, name=X, len=arity (`arity()`), and UID = FNV-1a of "generic:X".
 
 *Divergence:* Logos addition.
 
@@ -4669,7 +4669,7 @@ When the `Ordering` argument of an `_ord` atomic is not a compile-time `Ordering
 
 ### `intrinsic.metaprog.reify-type` — reify_type round-trips a Type value at mono time
 
-`reify_type(t: Type) -> Type` takes exactly 1 argument and lowers to the `__reify_type__` mono intercept, which substitutes the argument and re-emits a fresh `Type` struct literal from its uid. Wrong arity is an error.
+`reify_type(t: Type) -> Type` takes exactly 1 argument and lowers to the `__reify_type__` mono intercept, which recovers T from the argument's producer and re-emits a fresh `Type` value for it. Wrong arity is an error.
 
 *Divergence:* Logos addition: type-reflection metaprogramming intrinsic.
 
@@ -4829,7 +4829,7 @@ A callee not matching any recognized type-intrinsic name yields no lowering here
 
 ### `intrinsic.concat-bytes.macro` — concat_bytes! byte-array concatenation
 
-`concat_bytes!(…)` concatenates byte-string literals (`b"…"`), byte-char literals (`b'X'`), and integer literals in range 0..=255 (decimal/0x/0o/0b, suffix-allowed) at compile time, yielding a `[u8; N]` array literal. Out-of-range integers, dangling/unknown escapes, and unsupported args are compile errors.
+`concat_bytes!(…)` concatenates byte-string literals (`b"…"`), byte-char literals (`b'X'`), and integer literals in range 0..=255 (decimal/0x/0o/0b, suffix-allowed) at compile time, yielding a `&'static [u8; N]` (Rust), a promoted borrow of the array literal. Out-of-range integers, dangling/unknown escapes, and unsupported args are compile errors.
 
 *Source:* `src/compiler/sema_expr.cpp#L18326-L18331`, `src/compiler/sema_expr.cpp#L17922-L18084`
 

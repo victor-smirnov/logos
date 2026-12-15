@@ -59,6 +59,13 @@ struct ConstResolver {
     // resolve to a const-evaluable item.
     virtual writ::TinyMapView lookup_const(std::string_view name,
                                              writ::MemHolder** out_holder) = 0;
+    // The same, for a name written in the doc `at`: a const's initializer
+    // names what is in scope WHERE IT IS WRITTEN (`pub const D = C + 2`
+    // read from another package names its own package's C).
+    virtual writ::TinyMapView lookup_const_at(std::string_view name, writ::MemHolder* /*at*/,
+                                                writ::MemHolder** out_holder) {
+        return lookup_const(name, out_holder);
+    }
 };
 
 // Evaluate one AST expression node. `holder` is the doc that owns `node`.

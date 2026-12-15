@@ -353,3 +353,104 @@ impl WritObjectData {
         return false;
     }
 }
+
+// ── the document image (ADR 0062 D6, R4c) ─────────────────────────────────────
+//
+// WritImage: a WHOLE document as one contiguous, position-independent byte run —
+// the arena image Writ/C++ writes and reads (`WritCtr::from_bytes` /
+// `over_bytes`): an untagged 8-byte header at offset 0 holding the root as an
+// at-rest word (0 null, a Pod word, or a Ref self-relative to the header), then
+// the tagged objects. Unlike a WritObjectData the root keeps its in-band tag, so
+// the run is readable with no out-of-band data — by `wimage_root`, `WView2`, or
+// Writ/C++. Deterministic like a WritObjectData (zeroed, one segment), not canonical.
+
+/// An owned document image: `len` bytes at `as_ptr()`, 8-aligned, `len % 8 == 0`.
+pub struct WritImage {
+    doc: Writ,
+    len: i64,
+}
+
+impl WritImage {
+    pub fn len(self: &WritImage) -> i64 { return self.len; }
+    pub fn as_ptr(self: &WritImage) -> *const u8 {
+        let seg: *mut Segment = unsafe { (*self.doc.allocator.get()).head };
+        return unsafe { ((seg as i64) + (sizeof::<Segment>() as i64)) as *const u8 };
+    }
+}
+
+/// Writes the document rooted at `v` as a [WritImage]. Errors are [compactify]'s:
+/// too deep, unknown tag, OOM.
+pub fn wimage_write(v: WAny) -> Result<WritImage, CloneRefusal> {
+    // Pass 1 measures; pass 2 copies into an exact single segment, header first.
+    let scratch: Writ = writ_new(4096i64);
+    match try_compactify(&scratch, v) {
+        Result::Ok(_)  => { }
+        Result::Err(e) => { return Result::Err(e); }
+    }
+    let exact: i64 = unsafe { arena_used(&scratch) } + 32i64;
+    let d: Writ = writ_new(exact);
+    unsafe {
+        let a: *mut WritZone = d.allocator.get();
+        let seg: *mut Segment = (*a).head;
+        memset(((seg as i64) + (sizeof::<Segment>() as i64)) as *mut u8, 0i32, seg.cap);
+        let hdr: *mut u8 = allocator_alloc(a, 8i64, 8i64);
+        let base: i64 = (seg as i64) + (sizeof::<Segment>() as i64);
+        if (hdr as i64) != base { panic("writ image: the header is not the arena's first allocation"); }
+        let root: WAny = match try_compactify(&d, v) {
+            Result::Ok(r)  => { r }
+            Result::Err(e) => { return Result::Err(e); }
+        };
+        if (*a).head != (*a).current { panic("writ image: the document did not fit one segment"); }
+        let w: i64 = root.raw();
+        if w == 0i64 || (w & 1i64) == 1i64 { *(hdr as *mut i64) = w; }
+        else { *(hdr as *mut i64) = w - (hdr as i64); }
+        let len: i64 = (seg.used + 7i64) & (0i64 - 8i64);
+        return Result::Ok(WritImage { doc: d, len: len });
+    }
+}
+
+/// A container owning a copy of the document image `bytes` (Writ/C++
+/// `WritCtr::from_bytes`): the image is the head segment's first allocation, its
+/// root is the container's root, and the container grows past it like any other.
+/// None on OOM, or when `bytes` is not a whole number of 8-byte words.
+/// Unsafe: `bytes` must be a document image (`WritImage`, a Writ/C++ head chunk);
+/// it is not validated.
+pub unsafe fn writ_from_bytes(bytes: &[u8]) -> Option<Writ> {
+    let n: i64 = bytes.len() as i64;
+    if n < 8i64 || n % 8i64 != 0i64 { return Option::None; }
+    let d: Writ = writ_new(if n > 4096i64 { n } else { 4096i64 });
+    let p: *mut u8 = allocator_alloc(d.allocator.get(), n, 8i64);
+    if p.is_null() { return Option::None; }
+    copy_nonoverlapping(bytes.as_ptr(), p, n as usize);
+    d.set_root(wimage_root(p as *const u8));
+    return Option::Some(d);
+}
+
+/// A document image read in place over borrowed bytes, no copy (Writ/C++
+/// `WritCtr::over_bytes`): the view cannot outlive `'a`, and nothing allocates.
+pub struct WImageRef<'a> { root: WAny, bytes: &'a [u8] }
+
+impl<'a> WImageRef<'a> {
+    /// The image's root.
+    pub fn root(self: &WImageRef<'a>) -> WAny { return self.root; }
+    /// The image's length in bytes.
+    pub fn len(self: &WImageRef<'a>) -> usize { return self.bytes.len(); }
+}
+
+/// The view of the document image `bytes` in place. None when `bytes` is not 8-aligned
+/// or not a whole number of 8-byte words.
+/// Unsafe: `bytes` must be a document image; it is not validated.
+pub unsafe fn writ_over_bytes<'a>(bytes: &'a [u8]) -> Option<WImageRef<'a>> {
+    let n: usize = bytes.len();
+    if n < 8 || n % 8 != 0 || (bytes.as_ptr() as i64) % 8i64 != 0i64 { return Option::None; }
+    return Option::Some(WImageRef { root: wimage_root(bytes.as_ptr()), bytes: bytes });
+}
+
+/// The root of the document image at `p` (8-aligned, header at offset 0), read in
+/// place: navigation from it never leaves the image.
+pub unsafe fn wimage_root(p: *const u8) -> WAny {
+    let w: i64 = *(p as *const i64);
+    if w == 0i64 { return WAny::null(); }
+    if (w & 1i64) == 1i64 { return WAny::Pod(w as u64); }
+    return WAny::ref_to(((p as i64) + w) as *const u8);
+}

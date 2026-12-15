@@ -45,6 +45,7 @@ use logos.lang.str;
 use logos.lang.num.float;   // f64_to_bits — f64 leaves ride vi as IEEE bits
 use logos.lang.arith;             // wrapping_mul — FNV mixes wrap by design
 use logos.mem.collections.vec;
+use logos.mem.collections.set;     // HashSet — GraphWalk's expand-once set
 use logos.lang.stream;             // BatchStream / RowsBatch / RowMajor / Rewind (ADR 0025)
 use logos.lang.option;             // Option — the cursor's pull answers with one
 
@@ -97,9 +98,29 @@ pub trait GraphSource {
     rel edge(parent: i64, key: str, idx: i64, child: i64,
              kind: str, tag: i64, vi: i64, vs: str);
 }
+/// A native object graph walked THROUGH ITS VTABLE (ADR 0016 M4, the dyn half).
+/// `#[derive_graph_source]` implements it for each annotated struct; a
+/// `Box<X>` field (`X` a derived struct or `dyn GraphWalk`) is walked by this
+/// call, and the child's `struct` row carries `tag` = the low half of the
+/// concrete type's `TypeId` (statically typed children keep tag 0). An `Rc<X>`
+/// field is walked the same way; `seen` (the node ids already expanded) makes a
+/// shared node emit one edge row per reference but expand once.
+pub trait GraphWalk {
+    fn gs_walk<'a>(&'a self, parent: i64, key: &'static str, idx: i64,
+                   seen: &mut HashSet<i64>, out: &mut Vec<WritEdgeRow<'a>>);
+}
+
 impl GraphSource for Writ {
     rel edge = writ_graph_edges;
 }
+
+/// A native node's id (`#[derive_graph_source]`): FNV(address, salt). The
+/// address alone collides — a first field shares its struct's address — so a
+/// struct salts with its TypeId's low half, a scalar with GS_LEAF, a Vec node
+/// with GS_ARR (at one address only one non-struct node can live).
+pub const GS_LEAF: i64 = 1i64;
+pub const GS_ARR: i64 = 2i64;
+pub fn gs_node_id(addr: i64, salt: i64) -> i64 { return wg_fnv2(addr, salt); }
 
 fn wg_fnv2(a: i64, b: i64) -> i64 {
     let mut hh: u64 = 14695981039346656037u64;

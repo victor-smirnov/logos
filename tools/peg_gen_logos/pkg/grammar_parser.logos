@@ -336,7 +336,12 @@ fn perror(msg: &str) -> ! {
 // Consume a token, requiring it to be `kind`; abort otherwise.
 fn expect(lex: &mut Lexer, kind: i32, what: &str) -> Token {
     let t: Token = lex.next();
-    if t.kind != kind { perror(what); }
+    if t.kind != kind {
+        // Where: a grammar error without its position is a search through the file.
+        let mut m: String = String::from(what);
+        m.push_str(" at line "); m.push_i64(t.line); m.push_str(":"); m.push_i64(t.col);
+        perror(m.as_str());
+    }
     return t;
 }
 
@@ -457,8 +462,11 @@ fn parse_action_expr(doc: &Writ, lex: &mut Lexer, src: &str) -> *const WMap<Wu6,
         return node as *const WMap<Wu6, WAny>;
     }
     if t.kind == TK_STRING {
+        // A QUOTED value is a string, not a symbolic name: INDEX = 1 marks it
+        // (as peg_gen_cpp's grammar parser does).
         let node: &mut WMap<Wu6, WAny> = node_with_code(doc, STR_LIT);
         node.set(VALUE, wstr(doc, unquote(txt)));
+        node.set(INDEX, WAny::from(1i64 as i56));
         return node as *const WMap<Wu6, WAny>;
     }
     perror("unexpected token in action expression");
@@ -748,6 +756,30 @@ fn parse_name_decls(doc: &Writ, lex: &mut Lexer, src: &str, out: &mut WArray<WAn
     expect(lex, TK_RBRACE, "expected '}'");
 }
 
+// A node CODE is the node's identity (every walker tests it): two names on one code
+// are refused, as peg_gen_cpp refuses them. Fields may share a key (a slot).
+fn refuse_duplicate_node_codes(nodes: &WArray<WAny>) {
+    let n: i64 = nodes.len();
+    let mut i: i64 = 0i64;
+    while i < n {
+        let a: &WMap<Wu6, WAny> = unsafe { &*(nodes.get(i).resolve() as *const WMap<Wu6, WAny>) };
+        let mut j: i64 = i + 1i64;
+        while j < n {
+            let b: &WMap<Wu6, WAny> = unsafe { &*(nodes.get(j).resolve() as *const WMap<Wu6, WAny>) };
+            if a.get(VALUE).as_i64() == b.get(VALUE).as_i64() {
+                let mut m: String = String::from("node code of '");
+                m.push_str(b.get(NAME).as_string().as_str());
+                m.push_str("' is already the code of '");
+                m.push_str(a.get(NAME).as_string().as_str());
+                m.push_str("': a node code names one node");
+                perror(m.as_str());
+            }
+            j = j + 1i64;
+        }
+        i = i + 1i64;
+    }
+}
+
 // %schema { use: "mod.path"  S { field: "type", ... } ... }
 //
 // Turns on SCHEMA-EMISSION mode: each `S { ... }` entry declares that the
@@ -896,6 +928,8 @@ fn parse_meta(doc: &Writ, lex: &mut Lexer, src: &str, root: &mut WMap<WString, W
         else if str_eq(k, "output") { meta.set(OUTPUT, wstr(doc, sv)); }
         else if str_eq(k, "package") { meta.set(PACKAGE, wstr(doc, sv)); }
         else if str_eq(k, "prefix") { meta.set(GPREFIX, wstr(doc, sv)); }
+        else if str_eq(k, "quiet") { meta.set(QUIET, wstr(doc, sv)); }
+        else if str_eq(k, "arena_initial") { meta.set(ARENA_INITIAL, wstr(doc, sv)); }
         else { perror("unknown meta key"); }
     }
     expect(lex, TK_RBRACE, "expected '}'");
@@ -916,6 +950,7 @@ pub fn parse_grammar_string(src: &str) -> Writ {
     // The section arrays are built up front, then attached to the root.
     let imports: &mut WArray<WAny> = doc.array(4i64);
     let exports: &mut WArray<WAny> = doc.array(4i64);
+    let memo:    &mut WArray<WAny> = doc.array(8i64);
     let fields:  &mut WArray<WAny> = doc.array(16i64);
     let nodes:   &mut WArray<WAny> = doc.array(16i64);
     let tokens:  &mut WArray<WAny> = doc.array(32i64);
@@ -944,14 +979,19 @@ pub fn parse_grammar_string(src: &str) -> Writ {
             imports.push(wnode(imp));
         } else if str_eq(kw, "%export") {
             parse_export(&doc, &mut lex, src, exports);
+        } else if str_eq(kw, "%memo") {
+            parse_export(&doc, &mut lex, src, memo);
         } else if str_eq(kw, "%fields") {
             parse_name_decls(&doc, &mut lex, src, fields);
         } else if str_eq(kw, "%nodes") {
             parse_name_decls(&doc, &mut lex, src, nodes);
+            refuse_duplicate_node_codes(nodes);
         } else if str_eq(kw, "%tokens") {
             parse_tokens(&doc, &mut lex, src, tokens);
         } else if str_eq(kw, "%prec") {
             parse_prec(&doc, &mut lex, src, prec);
+            // Neither backend generates %prec (no operator node would be built).
+            perror("%prec has no code generator (no operator node is built); write precedence as a cascade of fold rules (`$0`)");
         } else if str_eq(kw, "%rules") {
             parse_rules(&doc, &mut lex, src, rules);
         } else if str_eq(kw, "%schema") {
@@ -963,6 +1003,7 @@ pub fn parse_grammar_string(src: &str) -> Writ {
 
     root.set("imports", warr(imports as *const WArray<WAny>));
     root.set("exports", warr(exports as *const WArray<WAny>));
+    root.set("memo",    warr(memo as *const WArray<WAny>));
     root.set("fields",  warr(fields as *const WArray<WAny>));
     root.set("nodes",   warr(nodes as *const WArray<WAny>));
     root.set("tokens",  warr(tokens as *const WArray<WAny>));

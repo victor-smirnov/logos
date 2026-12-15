@@ -69,6 +69,7 @@ inline constexpr Key LABEL{"LABEL", 47};
 inline constexpr Key SUPERS{"SUPERS", 48};
 inline constexpr Key LO_NEG{"LO_NEG", 49};
 inline constexpr Key HI_NEG{"HI_NEG", 50};
+inline constexpr Key FROZEN{"FROZEN", 48};  // A2 (const fn via metacall): the bytes of a compile-time value of a pointer-free aggregate type, stamped by the driver on the site node of a metacall whose thunk froze that value (an explicit `metacall` node, or a const initializer that runs code). Sema reads the value from these bytes at every read; the node keeps its code and children, so its type is lowered as before. Reuses SUPERS — only a trait item / `impl A + B` type carries SUPERS, never an expression.
 inline constexpr Key SLOT_UID{"SLOT_UID", 13};  // ADR 0060: on a packed WRIT_TYPE_LIT of a WritStatic value AST (sema resolve_wstatic_value), the slot type's document uid as a decimal string; the metaprog host maps it back to the type (cfg_slot_type). Reuses the key-13 slot, which that packed node never carries.
 inline constexpr Key KEY{"KEY", 12};  // map key in WRIT_ENTRY / PAT_WRIT_MAP_ENTRY, MAP_COMP / WRIT_MAP_COMP, slot ident in CFG_SLOT_TYPE. Reuses LHS — none of those nodes carries an LHS (ADR 0030 H0 freed code 51 for SRC_SPAN).
 inline constexpr Key SRC_SPAN{"SRC_SPAN", 51};  // ADR 0030 H0: position of EVERY node — file-relative byte offset of its first token << 23 | its length in bytes (23 bits, saturating), stamped by peg_gen (a fragment parse adds its set_first_offset base). Line/column/end are derived from it; SRC_LINE stays until its readers move. A global key: no node code may use 51 for anything else.
@@ -249,7 +250,8 @@ inline constexpr Code GENOS_DEF{"GENOS_DEF", 196};  // genos declaration (trait 
 inline constexpr Code BLOCK_STMT{"BLOCK_STMT", 197};  // bare scoping block { stmts... }; BODY = block
 inline constexpr Code METACALL{"METACALL", 198};  // metacall <call_expr>; VALUE = inner call AST
 inline constexpr Code TEMPLATE_DECL{"TEMPLATE_DECL", 199};  // `template <decl>` — declaration-as-data; VALUE = wrapped item AST
-inline constexpr Code ARR_LEN{"ARR_LEN", 200};  // array length, ONE node shape for every position and every form
+inline constexpr Code ARR_LEN{"ARR_LEN", 279};  // array length, ONE node shape for every position and every form
+inline constexpr Code SCHEMA_LIT{"SCHEMA_LIT", 280};  // ADR 0065 W4: `@S{ f: e, … }` — a document of schema S, checked against S as a struct literal is (E0063 missing, E0560 unknown); TYPE = S (absent for the nested `@{ f: e }` that takes its schema from the field it is written to); ITEMS = FIELD_INITs. The value is the view `S<'tmp>` of a new document whose Writ is a temporary of the enclosing statement, extended in a `let` initializer (as `S { m: &Writ::new() }` in Rust); a nested literal is built in its parent's document.
 inline constexpr Code QUOTE_ITEM{"QUOTE_ITEM", 200};  // quote_item! { item* } — typed AST literal; ITEMS = array of item nodes
 inline constexpr Code QUOTE_EXPR{"QUOTE_EXPR", 201};  // quote_expr! { expr } — typed AST literal; VALUE = expr node (root carries schema_type_code)
 inline constexpr Code REPEAT_GROUP{"REPEAT_GROUP", 202};  // #(body)sep* inside quote_*! body; VALUE=body expr, OP=sep code (0=none, 1=comma, 2=&&)

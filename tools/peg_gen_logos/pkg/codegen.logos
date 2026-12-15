@@ -8,10 +8,9 @@
 // SCOPE (this phase): the writ.peg feature set — %meta / %export / %fields /
 // %nodes / %tokens / %rules with alternation, OPT (?), REP (* / +), GROUP ( ),
 // TOKEN_REF, RULE_REF, LITERAL, and => actions ($1/$2…, $..., STR_LIT, INT_LIT,
-// BOOL_LIT). NOT emitted (writ.peg has none): %prec / Pratt, %import / cross-
-// grammar refs, raw-group pseudo-tokens, LOOKAHEAD/NEG_AHEAD, $0 fold. These are
-// flagged inline in the emitted source as `// TODO:` comments rather than silently
-// dropped.
+// BOOL_LIT), and later %import embeds, lookahead and `$0` folds. A construct the
+// backend cannot generate (%prec, an unrecognised regex shape, an item or action
+// kind it has no emitter for) is a generator error, never a TODO comment.
 //
 // EMITTED-CODE DESIGN. Logos has no `goto`, so the C++ goto-fail backtracking is
 // re-expressed structurally: every rule alternative is emitted as a separate
@@ -62,6 +61,7 @@ pub struct ActionField {
     pub index: i64,
     pub sval:  String,
     pub ival:  i64,
+    pub quoted: bool,   // STR_LIT written in quotes: outside CODE, a string value
 }
 
 // One grammar item (rule/token ref, literal, or a quantified/grouped wrapper).
@@ -297,6 +297,7 @@ pub struct Codegen {
     pub pclass:  String,    // parser struct name (WritParser)
 
     pub exports: Vec<String>,
+    pub memo: Vec<String>,          // %memo; empty → memoize by fan-in >= 2
     pub imports: Vec<ImportDecl>,   // %import "path" as alias — cross-grammar parsers
     pub fields:  Vec<NameDecl>,
     pub nodes:   Vec<NameDecl>,
@@ -351,7 +352,7 @@ pub struct Codegen {
     pub ref_wrap:    String,   // edge-wrapper type for `ref T` fields (default "WRef")
 
     // The emitted `package` name. Defaults to `output` (the file basename), but
-    // `%meta { package: "logos.std.wql.el_parser" }` overrides it so the generated
+    // `%meta { package: "logos.mem.writ.el_parser" }` overrides it so the generated
     // parser can be a properly-qualified, importable stdlib member (the file is
     // still written as `<output>.logos`). Bare package names are NOT importable by
     // the module loader — a qualified `package` is required to `use` the parser.
@@ -372,7 +373,7 @@ pub struct Codegen {
 pub fn codegen_new() -> Codegen {
     return Codegen {
         name: String::new(), output: String::new(), pclass: String::new(),
-        exports: Vec::<String>::new(), imports: Vec::<ImportDecl>::new(),
+        exports: Vec::<String>::new(), memo: Vec::<String>::new(), imports: Vec::<ImportDecl>::new(),
         fields: Vec::<NameDecl>::new(),
         nodes: Vec::<NameDecl>::new(), tokens: Vec::<TokenDecl>::new(),
         rules: Vec::<Rule>::new(), alts: Vec::<Alt>::new(), items: Vec::<Item>::new(),
@@ -478,8 +479,8 @@ fn is_token_alias(cg: &Codegen, name: &str) -> bool {
 }
 
 // A rule is NULLABLE if it can succeed while consuming no input AND producing a
-// null value — i.e. some alt's every item matches the empty string (an OPT `?`, a
-// REP `*` with min 0, or a LOOKAHEAD/NEG_AHEAD, which never consume). Such a rule
+// null value — i.e. some alt's every item cannot fail (an OPT `?` or a REP `*`
+// with min 0; a lookahead never consumes but can fail, see alt_is_nullable). Such a rule
 // ALWAYS succeeds; its `rule_R` returns NULLP as a *legitimate value* (e.g. an
 // absent `if_tail` → a null `alt` edge), NOT as a failure. Callers must therefore
 // NOT treat a NULLP result from a nullable rule as a parse failure — the raw
@@ -506,8 +507,9 @@ fn rule_is_nullable(cg: &Codegen, name: &str) -> bool {
     return false;
 }
 
-// An alt matches empty iff every item is an OPT / REP(min 0) / lookahead (none of
-// which consume input on the empty path).
+// An alt always succeeds iff every item is an OPT / REP(min 0). A lookahead is
+// zero-width but CAN fail, so a lookahead-only alt does not make the rule
+// infallible (its NULLP is then a miss).
 fn alt_is_nullable(cg: &Codegen, alt_idx: usize) -> bool {
     let n: usize = cg.alts.borrow(alt_idx).seq.len();
     if n == 0 { return true; }
@@ -516,8 +518,7 @@ fn alt_is_nullable(cg: &Codegen, alt_idx: usize) -> bool {
         let it: usize = cg.alts.borrow(alt_idx).seq.get(i);
         let k: i64 = cg.items.borrow(it).kind;
         let mn: i64 = cg.items.borrow(it).min;
-        let nullable_item: bool = k == OPT || k == LOOKAHEAD || k == NEG_AHEAD
-            || (k == REP && mn == 0i64);
+        let nullable_item: bool = k == OPT || (k == REP && mn == 0i64);
         if !nullable_item { return false; }
         i = i + 1;
     }
@@ -558,6 +559,20 @@ fn alt_refs_rule(cg: &Codegen, alt_idx: usize, target: &str) -> bool {
 // rules referenced once do not. Drives selective packrat memoization — only
 // high-fan-in rules carry a memo cache, matching the C++ generator's policy of
 // memoizing the ~12 expr/type rules (it hardcodes names; we derive from structure).
+// The grammar's %memo set when it declares one (as peg_gen_cpp), else every
+// non-token-alias rule of fan-in >= 2.
+fn rule_memoized(cg: &Codegen, rname: &str) -> bool {
+    if cg.memo.len() > 0 {
+        let mut i: usize = 0;
+        while i < cg.memo.len() {
+            if str_eq(cg.memo.borrow(i).as_str(), rname) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+    return !is_token_alias(cg, rname) && rule_fanin(cg, rname) >= 2;
+}
+
 fn rule_fanin(cg: &Codegen, target: &str) -> usize {
     let mut cnt: usize = 0;
     let nr: usize = cg.rules.len();
@@ -604,16 +619,30 @@ fn is_raw_group_name(name: &str) -> bool {
 }
 
 // True if any number token's regex pattern lists the `usize`/`isize` suffix.
-fn grammar_has_usize_suffix(cg: &Codegen) -> bool {
+// The grammar's INTEGER-shaped regex (a number shape without `\.`), or "".
+fn int_regex(cg: &Codegen) -> &str {
     let n: usize = cg.tokens.len();
     let mut i: usize = 0;
     while i < n {
         let t: &TokenDecl = cg.tokens.borrow(i);
-        if t.kind == TOKEN_REGEX && str_contains(t.pattern.as_str(), "usize") { return true; }
+        if t.kind == TOKEN_REGEX && regex_shape(t.pattern.as_str()) == 2i64
+            && !str_contains(unquote_slash(t.pattern.as_str()), "\\.") { return t.pattern.as_str(); }
         i = i + 1;
     }
-    return false;
+    return "";
 }
+
+// The number lexer's features, read off the INTEGER regex as peg_gen_cpp reads
+// them (pat_has_int_suffix / pat_has_hex / pat_has_bin / pat_has_oct).
+fn grammar_has_usize_suffix(cg: &Codegen) -> bool {
+    let p: &str = int_regex(cg);
+    return str_contains(p, "i8") || str_contains(p, "i16") || str_contains(p, "i32") || str_contains(p, "i64")
+        || str_contains(p, "u8") || str_contains(p, "u16") || str_contains(p, "u32") || str_contains(p, "u64")
+        || str_contains(p, "usize") || str_contains(p, "isize") || str_contains(p, "ull") || str_contains(p, "_u");
+}
+fn int_has_hex(p: &str) -> bool { return str_contains(p, "a-f") || str_contains(p, "a-F"); }
+fn int_has_bin(p: &str) -> bool { return str_contains(p, "0[bB]") || str_contains(p, "0b"); }
+fn int_has_oct(p: &str) -> bool { return str_contains(p, "0[oO]") || str_contains(p, "0o"); }
 
 // True if the grammar declares a token named `name`.
 fn tok_present(cg: &Codegen, name: &str) -> bool {
@@ -876,6 +905,7 @@ fn read_action_field(fname: String, ev: WAny) -> ActionField {
     let mut index: i64 = 0i64;
     let mut sval: String = String::new();
     let mut ival: i64 = 0i64;
+    let mut quoted: bool = false;
     if !ev.is_null() && ev.is_tinymap() {
         let en: &WMap<Wu6, WAny> = as_tinymap(ev);
         ekind = fld_int(en, CODE);
@@ -883,6 +913,7 @@ fn read_action_field(fname: String, ev: WAny) -> ActionField {
             index = fld_int(en, INDEX);
         } else if ekind == STR_LIT {
             sval = fld_str(en, VALUE);
+            quoted = fld_int(en, INDEX) == 1i64;
         } else if ekind == INT_LIT {
             ival = fld_int(en, VALUE);
         } else if ekind == BOOL_LIT {
@@ -891,7 +922,7 @@ fn read_action_field(fname: String, ev: WAny) -> ActionField {
             if !bv.is_null() && bv.is_int() { ival = bv.as_i64(); }
         }
     }
-    return ActionField { name: fname, ekind: ekind, index: index, sval: sval, ival: ival };
+    return ActionField { name: fname, ekind: ekind, index: index, sval: sval, ival: ival, quoted: quoted };
 }
 
 fn read_grammar(cg: &mut Codegen, grammar: &Writ) {
@@ -922,6 +953,18 @@ fn read_grammar(cg: &mut Codegen, grammar: &Writ) {
         while i < arr.len() {
             let e: WAny = arr.get(i);
             if !e.is_null() && e.is_string() { cg.exports.push(String::from(e.as_string().as_str())); }
+            i = i + 1i64;
+        }
+    }
+
+    // %memo — array of rule names.
+    let mmv: WAny = rootm.get("memo");
+    if !mmv.is_null() && mmv.is_array() {
+        let arr: &WArray<WAny> = mmv.as_array();
+        let mut i: i64 = 0i64;
+        while i < arr.len() {
+            let e: WAny = arr.get(i);
+            if !e.is_null() && e.is_string() { cg.memo.push(String::from(e.as_string().as_str())); }
             i = i + 1i64;
         }
     }
@@ -1120,6 +1163,27 @@ fn skip_is_ws_class(inner: &str) -> bool {
     return seen == 15i64;
 }
 
+// Whether a %skip pattern of the grammar starts with `//` (`second` = 47) or
+// `/*` (42), bare or escaped: the lexer skips only the comments the grammar
+// declares, as peg_gen_cpp's does.
+fn grammar_skips_comment(cg: &Codegen, second: u8) -> bool {
+    let mut i: usize = 0;
+    while i < cg.tokens.len() {
+        let t: &TokenDecl = cg.tokens.borrow(i);
+        if t.kind == TOKEN_SKIP {
+            let inner: &str = unquote_slash(t.pattern.as_str());
+            let n: i64 = inner.len() as i64;
+            if n >= 2i64 && str_byte_at(inner, 0i64) == 47u8 && str_byte_at(inner, 1i64) == second { return true; }
+            if n >= 4i64 && str_byte_at(inner, 0i64) == 92u8 && str_byte_at(inner, 1i64) == 47u8 {
+                if second == 47u8 && str_byte_at(inner, 2i64) == 92u8 && str_byte_at(inner, 3i64) == 47u8 { return true; }
+                if second == 42u8 && ((str_byte_at(inner, 2i64) == 92u8 && str_byte_at(inner, 3i64) == 42u8) || str_byte_at(inner, 2i64) == 42u8) { return true; }
+            }
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
 fn validate_skips(cg: &Codegen) {
     let mut i: usize = 0;
     while i < cg.tokens.len() {
@@ -1147,8 +1211,29 @@ fn validate_skips(cg: &Codegen) {
     }
 }
 
+// A %memo name that is no rule of the grammar memoizes nothing: refused.
+fn validate_memo(cg: &Codegen) {
+    let mut i: usize = 0;
+    while i < cg.memo.len() {
+        let mut found: bool = false;
+        let mut r: usize = 0;
+        while r < cg.rules.len() {
+            if str_eq(cg.rules.borrow(r).name.as_str(), cg.memo.borrow(i).as_str()) { found = true; break; }
+            r = r + 1;
+        }
+        if !found {
+            let mut m: String = String::from("%memo names '");
+            m.push_str(cg.memo.borrow(i).as_str());
+            m.push_str("', which is no rule of this grammar");
+            panic(m.as_str());
+        }
+        i = i + 1;
+    }
+}
+
 fn emit_all(cg: &mut Codegen) -> String {
     validate_skips(cg);
+    validate_memo(cg);
     let mut w: CodeWriter = code_writer_new();
     emit_prologue(cg, &mut w);
     emit_token_consts(cg, &mut w);
@@ -1352,6 +1437,15 @@ fn emit_runtime(cg: &mut Codegen, w: &mut CodeWriter) {
     w.line("}");
     w.blank();
     w.line("fn lx_is_digit(c: u8) -> bool { return c >= 48u8 && c <= 57u8; }");
+    // A digit of a 0x / 0b / 0o literal (peg_gen_cpp: isxdigit, 0-1, 0-7).
+    let radix_re: String = String::from(int_regex(cg));
+    if int_has_hex(radix_re.as_str()) || int_has_bin(radix_re.as_str()) || int_has_oct(radix_re.as_str()) {
+        w.line("fn lx_is_digit_in(c: u8, base: i64) -> bool {");
+        w.line("    if base == 16i64 { return lx_is_digit(c) || (c >= 97u8 && c <= 102u8) || (c >= 65u8 && c <= 70u8); }");
+        w.line("    if base == 2i64 { return c == 48u8 || c == 49u8; }");
+        w.line("    return c >= 48u8 && c <= 55u8;");
+        w.line("}");
+    }
     w.line("fn lx_is_alpha(c: u8) -> bool { return (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) || c == 95u8; }");
     w.line("fn lx_is_alnum(c: u8) -> bool { return lx_is_alpha(c) || lx_is_digit(c); }");
     w.line("fn lx_is_hex(c: u8) -> bool { return lx_is_digit(c) || (c >= 65u8 && c <= 70u8) || (c >= 97u8 && c <= 102u8); }");
@@ -1399,22 +1493,29 @@ fn emit_runtime(cg: &mut Codegen, w: &mut CodeWriter) {
     w.line("        if self.peek().kind == kind { self.next(); return true; }");
     w.line("        return false;");
     w.line("    }");
-    w.line("    // Consume a trailing numeric type suffix (i/u/s/f/d + digits), conservatively.");
-    w.line("    fn scan_num_suffix(self: &mut Self) {");
+    // Number suffixes, as peg_gen_cpp lexes them (emit_int_suffix_matching): an
+    // EXACT list, longest first — a loose letter scan read `9lives` as `9li`.
+    w.line("    fn lit_at(self: &Self, s: &str) -> bool {");
+    w.line("        let n: i64 = s.len() as i64; let mut i: i64 = 0i64;");
+    w.line("        while i < n { if self.cur(i) != unsafe { s.as_ptr()[i] } { return false; } i = i + 1i64; }");
+    w.line("        return true;");
+    w.line("    }");
+    w.line("    fn scan_int_suffix(self: &mut Self, start: i64) {");
     if grammar_has_usize_suffix(cg) {
-        // Only grammars whose INTEGER pattern lists `usize`/`isize` get the
-        // whole-word match (the loose scan below stops at 'z'); for grammars
-        // without it (e.g. writ.peg) emitting this would over-consume `100usize`.
-        w.line("        let s0: u8 = self.cur(0i64);");
-        w.line("        if (s0 == 117u8 || s0 == 105u8) && self.cur(1i64) == 115u8 && self.cur(2i64) == 105u8 && self.cur(3i64) == 122u8 && self.cur(4i64) == 101u8 {");
-        w.line("            self.pos = self.pos + 5i64; return;");
-        w.line("        }");
+        w.line("        // A digit-run-trailing '_' before s/u starts a _sNN/_uNN suffix: give it back.");
+        w.line("        if self.pos > start && self.cur(-1i64) == 95u8 && (self.cur(0i64) == 115u8 || self.cur(0i64) == 117u8) { self.pos = self.pos - 1i64; }");
+        w.line("        let sfx: [&str; 25] = [\"usize\", \"isize\", \"_u64\", \"_u32\", \"_u16\", \"_u8\", \"_s64\", \"_s32\", \"_s16\", \"_s8\",");
+        w.line("            \"i128\", \"i64\", \"i56\", \"i32\", \"i24\", \"i16\", \"i8\", \"u128\", \"u64\", \"u56\", \"u32\", \"u24\", \"u16\", \"u8\", \"ull\"];");
+        w.line("        let mut k: usize = 0;");
+        w.line("        while k < 25 { if self.lit_at(sfx[k]) { self.pos = self.pos + (sfx[k].len() as i64); return; } k = k + 1; }");
+        w.line("        if self.lit_at(\"ul\") || self.lit_at(\"ll\") { self.pos = self.pos + 2i64; return; }");
+        w.line("        // A single C-style 'u' only when no identifier character follows.");
+        w.line("        if self.cur(0i64) == 117u8 && !lx_is_alnum(self.cur(1i64)) && self.cur(1i64) != 36u8 { self.pos = self.pos + 1i64; }");
     }
-    w.line("        // Other suffixes: i/u/s/f/d/l + digits (i8…i128, u8…u128, f32/f64, ull/ul/ll/u, _u8…_s64).");
-    w.line("        while self.pos < (self.src.len() as i64) {");
-    w.line("            let sc: u8 = self.cur(0i64);");
-    w.line("            if sc == 105u8 || sc == 117u8 || sc == 115u8 || sc == 102u8 || sc == 100u8 || sc == 108u8 || lx_is_digit(sc) { self.pos = self.pos + 1i64; } else { break; }");
-    w.line("        }");
+    w.line("    }");
+    w.line("    fn scan_flt_suffix(self: &mut Self) {");
+    w.line("        if self.lit_at(\"f32\") || self.lit_at(\"f64\") { self.pos = self.pos + 3i64; }");
+    w.line("        else if self.cur(0i64) == 102u8 || self.cur(0i64) == 100u8 { self.pos = self.pos + 1i64; }");
     w.line("    }");
     emit_pseudo_helpers(cg, w);
     // Token-stream cache wrapper around the real scanner (lex_one_raw). On a cache
@@ -1549,7 +1650,9 @@ fn emit_runtime(cg: &mut Codegen, w: &mut CodeWriter) {
         w.line("fn mk_node(doc: &Writ, code: i32, cap: i64) -> &mut WMap<Wu6, WAny> {");
         w.line("    let node: &mut WMap<Wu6, WAny> = doc.tinymap(cap);");
         w.line("    node.set(F_CODE, WAny::from(code as i56));");
-        w.line("    node.set_schema_type_code(code as u64);");
+        // The schema code is the AST category's, as peg_gen_cpp stamps it
+        // (logos::writ::schema::ast: CAT_AST = 1 << 48, the code below).
+        w.line("    node.set_schema_type_code((1u64 << 48u64) | (code as u32 as u64));");
         w.line("    return node;");
         w.line("}");
         w.blank();
@@ -1666,7 +1769,9 @@ fn emit_kw_embed_helper(cg: &mut Codegen, w: &mut CodeWriter) {
     w.line("// keyword-delimited embed's stop set — every alpha-keyword token.");
     w.line("fn embed_at_kw(src: &str, p: i64, len: i64) -> bool {");
     w.line("    let before: u8 = if p > 0i64 { str_byte_at(src, p - 1i64) } else { 32u8 };");
-    w.line("    if lx_is_alnum(before) { return false; }");
+    // After `.` a keyword is a FIELD (`r.left`, `x.order`): deem's clause
+    // words are contextual, and a field access is never a clause boundary.
+    w.line("    if lx_is_alnum(before) || before == 46u8 { return false; }");
     // One `kw_try` block per keyword literal: match the bytes + a trailing word
     // boundary; return true on a hit.
     let n: usize = cg.tokens.len();
@@ -1871,6 +1976,11 @@ fn emit_one_raw_group(w: &mut CodeWriter, kind: &str, open_tok: &str) {
     w.line("                    let mut j: i64 = t.start + 1i64;");
     w.line("                    let mut nl2: i64 = 0i64;");
     w.line("                    while j < (self.src.len() as i64) && unsafe { self.src.as_ptr()[j] } != 96u8 {");
+    // An escape inside the region (`\{ \} \` \\`) is one char: an escaped backtick does not close it.
+    w.line("                        if unsafe { self.src.as_ptr()[j] } == 92u8 && j + 1i64 < (self.src.len() as i64) {");
+    w.line("                            let ex: u8 = unsafe { self.src.as_ptr()[j + 1i64] };");
+    w.line("                            if ex == 123u8 || ex == 125u8 || ex == 96u8 || ex == 92u8 { j = j + 2i64; continue; }");
+    w.line("                        }");
     w.line("                        if unsafe { self.src.as_ptr()[j] } == 10u8 { nl2 = nl2 + 1i64; }");
     w.line("                        j = j + 1i64;");
     w.line("                    }");
@@ -1896,12 +2006,11 @@ fn emit_one_raw_group(w: &mut CodeWriter, kind: &str, open_tok: &str) {
 }
 
 // The lex_one body — skip whitespace/comments, then match literals + regex tokens.
-// Targets the writ.peg token set; unrecognised regex shapes emit a TODO and fall
-// through to TK_INVALID.
+// Targets the writ.peg token set; an unrecognised regex shape is refused.
 fn emit_lex_one(cg: &mut Codegen, w: &mut CodeWriter) {
     if cg.uses_raw_text { emit_lex_one_template(cg, w); return; }
     w.line("    fn lex_one_raw(self: &mut Self) -> Token {");
-    w.line("        // Skip whitespace and // line / /* */ block comments.");
+    w.line("        // Skip whitespace and the comments the grammar's %skip declares.");
     w.line("        loop {");
     w.line("            let c: u8 = self.cur(0i64);");
     w.line("            if c == 32u8 || c == 9u8 || c == 13u8 || c == 10u8 {");
@@ -1909,6 +2018,9 @@ fn emit_lex_one(cg: &mut Codegen, w: &mut CodeWriter) {
     w.line("                self.pos = self.pos + 1i64;");
     // Line-comment skip — but NOT when it begins a doc comment the grammar tokenizes
     // (DOC_LINE `///`, DOC_INNER `//!`), so those reach the doc matcher below.
+    let skip_line: bool = grammar_skips_comment(cg, 47u8);
+    let skip_block: bool = grammar_skips_comment(cg, 42u8);
+    if skip_line {
     let mut linec: String = String::new();
     linec.push_str("            } else if c == 47u8 && self.cur(1i64) == 47u8");
     // `///`(exactly 3) is a doc line; `////`+ is a plain comment (skip it). So only
@@ -1918,6 +2030,8 @@ fn emit_lex_one(cg: &mut Codegen, w: &mut CodeWriter) {
     linec.push_str(" {");
     w.line(linec.as_str());
     w.line("                while self.pos < (self.src.len() as i64) && self.cur(0i64) != 10u8 { self.pos = self.pos + 1i64; }");
+    }
+    if skip_block {
     // Block-comment skip — but NOT a doc block (DOC_BLOCK `/**`+[^*/], DOC_BLOCK_INNER `/*!`).
     let mut blockc: String = String::new();
     blockc.push_str("            } else if c == 47u8 && self.cur(1i64) == 42u8");
@@ -1932,6 +2046,7 @@ fn emit_lex_one(cg: &mut Codegen, w: &mut CodeWriter) {
     w.line("                    else if self.cur(0i64) == 42u8 && self.cur(1i64) == 47u8 { self.pos = self.pos + 2i64; bdepth = bdepth - 1i64; }");
     w.line("                    else { if self.cur(0i64) == 10u8 { self.line = self.line + 1i64; } self.pos = self.pos + 1i64; }");
     w.line("                }");
+    }
     w.line("            } else { break; }");
     w.line("        }");
     w.line("        if self.pos >= (self.src.len() as i64) { return Token { kind: TK_EOF, start: self.pos, len: 0i64, line: self.line }; }");
@@ -2475,8 +2590,8 @@ fn emit_lex_doc_char(cg: &mut Codegen, w: &mut CodeWriter) {
 }
 
 // Emit hand-coded matchers for the regex tokens, recognised by pattern shape.
-// Covers writ.peg: STRING ("…"), INTEGER, FLOAT, IDENT. Unrecognised shapes get
-// a TODO comment (so the gap is visible in the generated source).
+// Covers writ.peg: STRING ("…"), INTEGER, FLOAT, IDENT. An unrecognised shape is
+// a generator error.
 fn emit_lex_regex(cg: &mut Codegen, w: &mut CodeWriter) {
     w.line("        // Regex tokens (matched by hand-coded recognisers).");
     let n: usize = cg.tokens.len();
@@ -2512,7 +2627,9 @@ fn emit_lex_regex(cg: &mut Codegen, w: &mut CodeWriter) {
             if shape == 1i64 { emit_lex_string(w, t.name.as_str(), pat); }
             else if shape == 2i64 {
                 if !emitted_num {
-                    emit_lex_number(w, int_name.as_str(), flt_name.as_str());
+                    let ip: String = String::from(int_regex(cg));
+                    emit_lex_number(w, int_name.as_str(), flt_name.as_str(),
+                                    int_has_hex(ip.as_str()), int_has_bin(ip.as_str()), int_has_oct(ip.as_str()));
                     emitted_num = true;
                 }
             }
@@ -2524,8 +2641,12 @@ fn emit_lex_regex(cg: &mut Codegen, w: &mut CodeWriter) {
                 w.l3("        // RAW-TEXT token ", t.name.as_str(), " handled by the template lexer.");
             }
             else {
-                w.l4("        // TODO: regex token ", t.name.as_str(), " = ", pat);
-                w.line("        //       (unrecognised pattern shape — add a hand-coded matcher)");
+                // A construct this backend cannot generate is a generator ERROR,
+                // never a TODO comment in a lexer that then silently skips it.
+                let mut m: String = String::from("token ");
+                m.push_str(t.name.as_str()); m.push_str(" = "); m.push_str(pat);
+                m.push_str(": no matcher for this pattern shape (this backend has no regex engine; add a hand-coded matcher)");
+                panic(m.as_str());
             }
         }
         i = i + 1;
@@ -2656,7 +2777,7 @@ fn emit_lex_string(w: &mut CodeWriter, name: &str, pat: &str) {
 // emitted per number-shaped token and consumes the maximal run, tagging it with
 // THIS token's kind. For writ.peg FLOAT precedes nothing problematic because the
 // INTEGER matcher declines a fractional run — see note in emit_lex_regex).
-fn emit_lex_number(w: &mut CodeWriter, int_name: &str, flt_name: &str) {
+fn emit_lex_number(w: &mut CodeWriter, int_name: &str, flt_name: &str, hex: bool, bin: bool, oct: bool) {
     // Effective kinds: if one is missing, both branches use the present one.
     let mut ik: String = String::new();
     let mut fk: String = String::new();
@@ -2666,34 +2787,59 @@ fn emit_lex_number(w: &mut CodeWriter, int_name: &str, flt_name: &str) {
     if flt_name.len() > 0 { fk.push_str("TK_"); fk.push_str(flt_name); }
     else { fk.push_str(ik.as_str()); }
 
-    w.line("        // NUMBER (chooses FLOAT vs INTEGER by a '.' / exponent in the run).");
-    w.line("        if lx_is_digit(c) || (c == 45u8 && (lx_is_digit(self.cur(1i64)) || self.cur(1i64) == 46u8)) || (c == 46u8 && lx_is_digit(self.cur(1i64))) {");
-    w.line("            if self.cur(0i64) == 45u8 { self.pos = self.pos + 1i64; }");
-    w.line("            // Radix-prefixed integers: 0x.. 0b.. 0o.. (always INTEGER).");
-    w.line("            if self.cur(0i64) == 48u8 && (self.cur(1i64) == 120u8 || self.cur(1i64) == 88u8 || self.cur(1i64) == 98u8 || self.cur(1i64) == 66u8 || self.cur(1i64) == 111u8 || self.cur(1i64) == 79u8) {");
-    w.line("                self.pos = self.pos + 2i64;");
-    w.line("                while self.pos < (self.src.len() as i64) && (lx_is_hex(self.cur(0i64)) || self.cur(0i64) == 95u8) { self.pos = self.pos + 1i64; }");
-    w.line("                self.scan_num_suffix();");
-    w.l3("                return Token { kind: ", ik.as_str(), ", start: start, len: self.pos - start, line: sl };");
-    w.line("            }");
-    w.line("            // Decimal integer part.");
+    // As peg_gen_cpp lexes a number (emit_regex_tokens, INTEGER/FLOAT): an
+    // optional '-', a decimal run; a fraction only when a digit follows the '.'
+    // and the number is no tuple index (`t.1.0`); an exponent only when a digit
+    // follows; `2f32` is FLOAT; else an integer suffix. A radix prefix only where
+    // the INTEGER regex has one, and no FLOAT shape at all without a FLOAT token
+    // (peg_gen_cpp: `1.5` is then INTEGER `1` and a stray '.'). No leading '.'.
+    w.line("        // NUMBER (as peg_gen_cpp: FLOAT by a fraction, an exponent or an f32/f64 suffix).");
+    w.line("        if lx_is_digit(c) || (c == 45u8 && lx_is_digit(self.cur(1i64))) {");
+    w.line("            if c == 45u8 { self.pos = self.pos + 1i64; }");
+    if hex || bin || oct {
+        w.line("            let mut base: i64 = 10i64;");
+        w.line("            if self.cur(0i64) == 48u8 {");
+        if hex { w.line("                if self.cur(1i64) == 120u8 || self.cur(1i64) == 88u8 { base = 16i64; self.pos = self.pos + 2i64; }"); }
+        if bin { w.line("                if base == 10i64 && (self.cur(1i64) == 98u8 || self.cur(1i64) == 66u8) { base = 2i64; self.pos = self.pos + 2i64; }"); }
+        if oct { w.line("                if base == 10i64 && (self.cur(1i64) == 111u8 || self.cur(1i64) == 79u8) { base = 8i64; self.pos = self.pos + 2i64; }"); }
+        w.line("            }");
+        w.line("            if base != 10i64 {");
+        w.line("                while self.pos < (self.src.len() as i64) && (lx_is_digit_in(self.cur(0i64), base) || self.cur(0i64) == 95u8) { self.pos = self.pos + 1i64; }");
+        w.line("                self.scan_int_suffix(start);");
+        w.l3("                return Token { kind: ", ik.as_str(), ", start: start, len: self.pos - start, line: sl };");
+        w.line("            }");
+    }
     w.line("            while self.pos < (self.src.len() as i64) && (lx_is_digit(self.cur(0i64)) || self.cur(0i64) == 95u8) { self.pos = self.pos + 1i64; }");
-    w.line("            let mut is_float: bool = false;");
-    // A number starting right after a `.` is a tuple-index continuation (`t.1.0` =>
-    // `1` `.` `0`, not the float `1.0`), so don't extend it into a float there.
-    w.line("            if self.cur(0i64) == 46u8 && lx_is_digit(self.cur(1i64)) && (start == 0i64 || unsafe { self.src.as_ptr()[start - 1i64] } != 46u8) {");
-    w.line("                is_float = true;");
+    if flt_name.len() == 0 {
+        w.line("            self.scan_int_suffix(start);");
+        w.l3("            return Token { kind: ", ik.as_str(), ", start: start, len: self.pos - start, line: sl };");
+        w.line("        }");
+        return;
+    }
+    w.line("            let tuple_index: bool = start > 0i64 && unsafe { self.src.as_ptr()[start - 1i64] } == 46u8 && !(start > 1i64 && unsafe { self.src.as_ptr()[start - 2i64] } == 46u8);");
+    w.line("            if self.cur(0i64) == 46u8 && lx_is_digit(self.cur(1i64)) && !tuple_index {");
     w.line("                self.pos = self.pos + 1i64;");
     w.line("                while self.pos < (self.src.len() as i64) && (lx_is_digit(self.cur(0i64)) || self.cur(0i64) == 95u8) { self.pos = self.pos + 1i64; }");
+    w.line("                if self.cur(0i64) == 101u8 || self.cur(0i64) == 69u8 {");
+    w.line("                    self.pos = self.pos + 1i64;");
+    w.line("                    if self.cur(0i64) == 43u8 || self.cur(0i64) == 45u8 { self.pos = self.pos + 1i64; }");
+    w.line("                    while self.pos < (self.src.len() as i64) && (lx_is_digit(self.cur(0i64)) || self.cur(0i64) == 95u8) { self.pos = self.pos + 1i64; }");
+    w.line("                }");
+    w.line("                self.scan_flt_suffix();");
+    w.l3("                return Token { kind: ", fk.as_str(), ", start: start, len: self.pos - start, line: sl };");
     w.line("            }");
-    w.line("            if self.cur(0i64) == 101u8 || self.cur(0i64) == 69u8 {");
-    w.line("                is_float = true;");
+    w.line("            if (self.cur(0i64) == 101u8 || self.cur(0i64) == 69u8) && (lx_is_digit(self.cur(1i64)) || ((self.cur(1i64) == 43u8 || self.cur(1i64) == 45u8) && lx_is_digit(self.cur(2i64)))) {");
     w.line("                self.pos = self.pos + 1i64;");
     w.line("                if self.cur(0i64) == 43u8 || self.cur(0i64) == 45u8 { self.pos = self.pos + 1i64; }");
     w.line("                while self.pos < (self.src.len() as i64) && (lx_is_digit(self.cur(0i64)) || self.cur(0i64) == 95u8) { self.pos = self.pos + 1i64; }");
+    w.line("                self.scan_flt_suffix();");
+    w.l3("                return Token { kind: ", fk.as_str(), ", start: start, len: self.pos - start, line: sl };");
     w.line("            }");
-    w.line("            self.scan_num_suffix();");
-    w.l3("            if is_float { return Token { kind: ", fk.as_str(), ", start: start, len: self.pos - start, line: sl }; }");
+    w.line("            if (self.lit_at(\"f32\") || self.lit_at(\"f64\")) && !lx_is_alnum(self.cur(3i64)) {");
+    w.line("                self.pos = self.pos + 3i64;");
+    w.l3("                return Token { kind: ", fk.as_str(), ", start: start, len: self.pos - start, line: sl };");
+    w.line("            }");
+    w.line("            self.scan_int_suffix(start);");
     w.l3("            return Token { kind: ", ik.as_str(), ", start: start, len: self.pos - start, line: sl };");
     w.line("        }");
 }
@@ -2758,7 +2904,7 @@ fn emit_rule(cg: &mut Codegen, w: &mut CodeWriter, ridx: usize) {
     // Token-alias rules (single-token, no action) are cheap — emit a plain
     // dispatcher. All other rules get packrat memoization: the alt dispatch moves
     // to rule_<name>_impl and rule_<name> is a memo wrapper keyed by position.
-    let memoize: bool = !is_token_alias(cg, rname.as_str()) && rule_fanin(cg, rname.as_str()) >= 2;
+    let memoize: bool = rule_memoized(cg, rname.as_str());
     let mut dispatch_name: String = String::new();
     dispatch_name.push_str("rule_"); dispatch_name.push_str(rname.as_str());
     if memoize { dispatch_name.push_str("_impl"); }
@@ -3027,11 +3173,7 @@ fn emit_item(cg: &mut Codegen, w: &mut CodeWriter, item_idx: usize, capn: usize,
         let sub: usize = item_sub(cg, item_idx);
         emit_lookahead(cg, w, sub, cap.as_str(), true, "lex.reset(sp, sln); return NULLP;");
     } else {
-        let mut tl: String = String::new();
-        tl.push_str("let "); tl.push_str(cap.as_str());
-        tl.push_str(": *const u8 = NULLP; // TODO: unsupported item kind ");
-        tl.push_i64(kind);
-        w.line(tl.as_str());
+        refuse_kind("unsupported item kind ", kind);
     }
 }
 
@@ -3439,11 +3581,7 @@ fn emit_group_item(cg: &mut Codegen, w: &mut CodeWriter, item_idx: usize, cap: &
         let sub: usize = item_sub(cg, item_idx);
         emit_lookahead(cg, w, sub, gcap.as_str(), true, "lex.reset(gsp, gsln); break;");
     } else {
-        let mut tl: String = String::new();
-        tl.push_str("let "); tl.push_str(gcap.as_str());
-        tl.push_str(": *const u8 = NULLP; // TODO: item kind "); tl.push_i64(kind);
-        tl.push_str(" in group alt");
-        w.line(tl.as_str());
+        refuse_kind("unsupported item kind in a group alternative: ", kind);
     }
 }
 
@@ -3538,8 +3676,8 @@ fn emit_inline_subitem(cg: &mut Codegen, w: &mut CodeWriter, sub: usize, dst: &s
         w.line(cond.as_str());
         let _ = sp_var; let _ = sln_var; let _ = parent_arrcap;
     } else {
-        w.l2("// TODO: OPT over unsupported item kind for ", dst);
         let _ = parent_arrcap;
+        refuse_kind("`?` over an unsupported item kind: ", kind);
     }
 }
 
@@ -3654,12 +3792,15 @@ fn emit_inline_subitem_break(cg: &mut Codegen, w: &mut CodeWriter, sub: usize, d
         cl.push_str(": *const u8 = wstr_p(doc, \""); cl.push_str(iname.as_str()); cl.push_str("\");");
         w.line(cl.as_str());
     } else {
-        let mut tl: String = String::new();
-        tl.push_str("let "); tl.push_str(dst); tl.push_str(": *const u8 = NULLP; // TODO REP over kind ");
-        tl.push_i64(kind);
-        w.line(tl.as_str());
-        w.line("break;");
+        refuse_kind("repetition over an unsupported item kind: ", kind);
     }
+}
+
+// A construct this backend cannot generate: a generator ERROR naming it.
+fn refuse_kind(what: &str, kind: i64) -> ! {
+    let mut m: String = String::from(what);
+    m.push_i64(kind);
+    panic(m.as_str());
 }
 
 // ── Action emission ─────────────────────────────────────────────────────────
@@ -4107,8 +4248,16 @@ fn emit_action(cg: &mut Codegen, w: &mut CodeWriter, alt_idx: usize, group: &str
         let index: i64 = cg.alts.borrow(alt_idx).fields.borrow(fi).index;
         let sval: String = String::from(cg.alts.borrow(alt_idx).fields.borrow(fi).sval.as_str());
         let ival: i64 = cg.alts.borrow(alt_idx).fields.borrow(fi).ival;
+        let quoted: bool = cg.alts.borrow(alt_idx).fields.borrow(fi).quoted;
+        if ekind == CAPTURE && (index < 1i64 || index > seq_len as i64) {
+            // `$N` past the alternative's items would read an undeclared `capN`.
+            let mut m: String = String::from("field ");
+            m.push_str(fname.as_str()); m.push_str(" takes $"); m.push_i64(index);
+            m.push_str(", but the alternative has "); m.push_u64(seq_len as u64); m.push_str(" item(s)");
+            panic(m.as_str());
+        }
         if !str_eq(fname.as_str(), "CODE") {
-            emit_action_field(w, "node", "cap", fname.as_str(), ekind, index, sval.as_str(), ival);
+            emit_action_field(w, "node", "cap", fname.as_str(), ekind, index, sval.as_str(), ival, quoted);
         }
         fi = fi + 1;
     }
@@ -4120,7 +4269,7 @@ fn emit_action(cg: &mut Codegen, w: &mut CodeWriter, alt_idx: usize, group: &str
 // One action field. `cap_stem` is the capture-variable stem ("cap" for rule-level
 // $n → cap<n>); the node variable is `node_var`.
 fn emit_action_field(w: &mut CodeWriter, node_var: &str, cap_stem: &str, fname: &str,
-                     ekind: i64, index: i64, sval: &str, ival: i64) {
+                     ekind: i64, index: i64, sval: &str, ival: i64, quoted: bool) {
     let mut fc: String = String::new();
     fc.push_str("F_"); fc.push_str(fname);
     if ekind == CAPTURE {
@@ -4132,6 +4281,12 @@ fn emit_action_field(w: &mut CodeWriter, node_var: &str, cap_stem: &str, fname: 
         let mut l: String = String::new();
         l.push_str(node_var); l.push_str(".set("); l.push_str(fc.as_str());
         l.push_str(", WAny::ref_to(rcap as *const WArray<WAny> as *const u8));");
+        w.line(l.as_str());
+    } else if ekind == STR_LIT && quoted {
+        // A quoted value (`NAME: "long double"`) is a string, as peg_gen_cpp emits it.
+        let mut l: String = String::new();
+        l.push_str(node_var); l.push_str(".set("); l.push_str(fc.as_str());
+        l.push_str(", unsafe { WAny::ref_to(wstr_p(doc, \""); l.push_str(sval); l.push_str("\")) });");
         w.line(l.as_str());
     } else if ekind == STR_LIT {
         let mut l: String = String::new();
@@ -4151,7 +4306,9 @@ fn emit_action_field(w: &mut CodeWriter, node_var: &str, cap_stem: &str, fname: 
         if ival != 0i64 { l.push_str(", WAny::from(1u8));"); } else { l.push_str(", WAny::from(0u8));"); }
         w.line(l.as_str());
     } else {
-        w.l2("// TODO: unsupported action expr for field ", fname);
+        let mut m: String = String::from("unsupported action expression for field ");
+        m.push_str(fname);
+        panic(m.as_str());
     }
 }
 
@@ -4185,8 +4342,9 @@ fn emit_group_action(cg: &mut Codegen, w: &mut CodeWriter, galt: usize, cap: &st
         let index: i64 = cg.alts.borrow(galt).fields.borrow(fi).index;
         let sval: String = String::from(cg.alts.borrow(galt).fields.borrow(fi).sval.as_str());
         let ival: i64 = cg.alts.borrow(galt).fields.borrow(fi).ival;
+        let quoted: bool = cg.alts.borrow(galt).fields.borrow(fi).quoted;
         if !str_eq(fname.as_str(), "CODE") {
-            emit_group_action_field(w, fname.as_str(), ekind, index, sval.as_str(), ival, cap, id, foldv.as_str());
+            emit_group_action_field(w, fname.as_str(), ekind, index, sval.as_str(), ival, quoted, cap, id, foldv.as_str());
         }
         fi = fi + 1;
     }
@@ -4197,7 +4355,7 @@ fn emit_group_action(cg: &mut Codegen, w: &mut CodeWriter, galt: usize, cap: &st
     w.line(rl.as_str());
 }
 
-fn emit_group_action_field(w: &mut CodeWriter, fname: &str, ekind: i64, index: i64, sval: &str, ival: i64, cap: &str, id: i64, fold_var: &str) {
+fn emit_group_action_field(w: &mut CodeWriter, fname: &str, ekind: i64, index: i64, sval: &str, ival: i64, quoted: bool, cap: &str, id: i64, fold_var: &str) {
     let mut fc: String = String::new();
     fc.push_str("F_"); fc.push_str(fname);
     if ekind == FOLD_CAPTURE {
@@ -4216,6 +4374,12 @@ fn emit_group_action_field(w: &mut CodeWriter, fname: &str, ekind: i64, index: i
         let mut l: String = String::new();
         l.push_str("gnode.set("); l.push_str(fc.as_str());
         l.push_str(", WAny::ref_to(rcap as *const WArray<WAny> as *const u8));");
+        w.line(l.as_str());
+    } else if ekind == STR_LIT && quoted {
+        // A quoted value (`NAME: "long double"`) is a string, as peg_gen_cpp emits it.
+        let mut l: String = String::new();
+        l.push_str("gnode.set("); l.push_str(fc.as_str());
+        l.push_str(", unsafe { WAny::ref_to(wstr_p(doc, \""); l.push_str(sval); l.push_str("\")) });");
         w.line(l.as_str());
     } else if ekind == STR_LIT {
         let mut l: String = String::new();
@@ -4282,11 +4446,24 @@ fn emit_public_entries(cg: &mut Codegen, w: &mut CodeWriter) {
             w.line("    *out_root = WAny::ref_to(root);");
             w.line("    return lex.far.line;");
             w.line("}");
+            // The _far_at twin: the furthest BYTE instead of the line — the end
+            // of the furthest token consumed (0 when none was): a one-line input
+            // (a path, a key) reports a column, as the C++ furthest_text() does.
+            w.l3("pub fn parse_", e.as_str(), "_far_at(src: &str, doc: &Writ, out_root: &mut WAny) -> i64 {");
+            w.line("    let mut lex: Lexer = lexer_new(src);");
+            w.l3("    let root: *const u8 = rule_", e.as_str(), "(&mut lex, doc);");
+            w.line("    if !lex.at_eof() { *out_root = WAny::ref_to(NULLP); } else { *out_root = WAny::ref_to(root); }");
+            w.line("    return lex.far.start + lex.far.len;");
+            w.line("}");
         } else {
             w.l3("pub fn parse_", e.as_str(), "(src: &str) -> Writ {");
             w.line("    let doc: Writ = writ_new(1048576i64);");
             w.line("    let mut lex: Lexer = lexer_new(src);");
             w.l3("    let root: *const u8 = rule_", e.as_str(), "(&mut lex, &doc);");
+            // The whole input, as the schema entries above: a partial match
+            // (`A const` matching `A`) is a failed parse — a null root, which
+            // the C++ backend's callers get from checking at_eof().
+            w.line("    if !lex.at_eof() { return doc; }");
             w.line("    doc.set_root(WAny::ref_to(root));");
             w.line("    return doc;");
             w.line("}");

@@ -1,0 +1,11 @@
+// ADR 0062 R7e-2: trama! indexes only a collection (`[T; N]`, `[T]`, `Vec<T>`);
+// an integer field is refused with its type named, as rustc's E0608.
+package test;
+use logos.std.wql.trama_render;
+use logos.std.wql.el;
+use logos.mem.string;
+use logos.lang.str;
+use logos.lang.result;
+struct S { pub n: i64, pub xs: [i64; 2] }
+resource r = trama!(s: &S){`{{ s.n[0] }} {{ s.xs["k"] }}`};
+fn main() -> i32 { return 0i32; }

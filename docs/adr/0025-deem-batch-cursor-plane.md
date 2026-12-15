@@ -605,7 +605,12 @@ The single-pass proof and the `rel_stream`/`rel_iter`/`is_slice` booleans are
 deleted in favor of typed uses: consuming a non-`Rewind` stream twice cannot be
 spelled; the plan inserts `Drain` and says why. (S2j landed the second clause —
 the plan inserts the `Drain` and `explain()` says why, and the proof is gone. The
-first clause, the UNSPELLABILITY, is what remains.)
+first clause, the UNSPELLABILITY, is what remains.) ⚠ CLOSED, ADR 0025
+criteria §1: the property is HELD BY THE PLAN (no non-`Rewind` binding pulled in two
+passes across the 312 glob dumps). The TYPE-level unspellability is refused, as
+Rust has none for `&mut Iterator` pulls. The drain-as-one-packet-stream item is
+refused with ground: one packet, no pull removed, and the indexed arm stays for the
+other landings.
 
 ## 5. Memoria mapping: the cursor moves by LEAVES
 
@@ -817,6 +822,7 @@ exactly two properties:
    immutability. It is the only Send shape. One walk core, two constructors —
    the owned form wraps the borrowed one plus the pin token, never a second
    implementation.
+   ⚠ AS LANDED (F3, closed): the emitted stream surface is `<q>_stream(…) -> Result<Buffer<E>, ElError>`, an OWNED buffer that carries no borrow; the borrow-carrying return below is the design, not the artifact.
    ⚠ A STREAMING QUERY OUTPUT IS NOT AUTOMATICALLY THIS CASE. A stream a
    `deem` RETURNS crosses the query FN's boundary, not the caller's scope: as
    a borrow-carrying return value tied to the source arguments
@@ -842,14 +848,26 @@ RECLAMATION is per-store and NOT part of the contract: MemoryStore's CoW
 per-block RC is its memory management substrate and stays (structural sharing
 is runtime- and data-dependent — BC cannot express it); disk stores do NOT use
 CoW RC as the primary mechanism — they combine an ARC block cache with a
-tracing GC. Residency-during-use is the **ARC + BC pair**: BC yields
+tracing GC. Residency-during-use WILL BE the **ARC + BC pair**: BC yields
 deterministic pin windows (batch borrow = pin; Drop/advance = unpin — a leaked
 pin is unspellable), ARC evicts only among unpinned pages. One pin pair per
 batch, i.e. per leaf — never per row or per access. Both pin parts are
 METHODS ON THE GENERALIZED `dyn Snapshot` (§7b) — a uniform call whose body
-is a no-op in MemoryStore — so the emitted query code is not merely one shape
-for all stores: it is one CODE, store-agnostic, with no per-store
+is a no-op in MemoryStore — so the emitted query code will be not merely one
+shape for all stores but one CODE, store-agnostic, with no per-store
 substitution left on the query side.
+
+⚠ DECLARED, NOT CALLED (ADR 0025 criteria 4b). The four methods
+exist (`stdlib/mem/bt/map.logos`: `snap_pin`/`snap_unpin`/`leaf_pin`/
+`leaf_unpin`, empty defaults) and nothing calls them: every `Snapshot`
+implementor keeps the default and no store that evicts exists, so a caller
+would invoke empty bodies that no test could observe except through a fake
+store. The caller lands WITH the first store that overrides `leaf_pin`: the
+`leaf_pin` on each leaf advance of the family leaf walk (`__ctr_brows_*`'s
+walk), the `leaf_unpin` on the next advance and in its Drop; `snap_pin` with
+the owned cursor (rung 3), which is refused for S5. Until then a borrowed
+cursor's residency is the borrow of its handle, which the borrow checker
+enforces.
 
 **Requirements this puts on the Memoria API (none exists today):**
 
@@ -1188,7 +1206,7 @@ With batch streams both halves of composition exist on this plane:
 * CONSUMING a stream: a `deem` source parameter whose type is a batch stream —
   the S4c path as it stands (membership-checked, planned as non-`Rewind`,
   non-`SizedStream`).
-* RETURNING a stream: `deem q(m: &Hs…) -> Result<QStream, ElError>` over a
+* RETURNING a stream (⚠ AS LANDED, F3: `<q>_stream(…) -> Result<Buffer<E>, ElError>`, an OWNED buffer with no borrow; the rest of this bullet is the design): `deem q(m: &Hs…) -> Result<QStream, ElError>` over a
   generated `#[borrow_carrying]` stream type — a borrow-carrying return tied to
   the source arguments. Pipelines within one scope are rung 1–2 (zero counting,
   §7); only an ESCAPING stream is rung 3.
@@ -1471,7 +1489,10 @@ scan shape; every other cell is declared, not silently absent.
     node builds at the internal seams (S2j/S3b), so the output seam and the
     internal seams materialize into one type, not two.
   * **The Vec surface is NOT migrated, and the measurement is what says so.**
-    Corpus delta over the 165-dump snapshot: PURE ADDITION — as a line multiset,
+    Corpus delta over the 165-dump snapshot: PURE ADDITION (⚠ SCOPE, ADR 0025
+    F8: a property of THIS landing, the buffered surface, measured against its own
+    snapshot — not of S5 as a round; S5's later stages moved existing dumps, e.g.
+    R-A rewrote `emit_simple`'s slice-param scans, 1166 → 1017 indexed walks) — as a line multiset,
     ZERO baseline lines disappeared; 486 `*_stream` entries appeared; all 505
     `*_run` entries unchanged; +567,879 bytes (+8.0%). That is why the codegen
     byte-pin `logos_09_slice_scan_codegen` needed no re-golden, and why
@@ -1523,7 +1544,8 @@ scan shape; every other cell is declared, not silently absent.
     * **CENSUS, PREDICTED THEN MEASURED.** Registry 7171/3488/36 → **7172/3489/36**
       (+1/+1/0), predicted before the reconfigure and measured identical: one
       fixture with its `.expected`, no new gate, because a pull count is not
-      visible to an artifact grep. Corpus: **PURE ADDITION** — `diff -rq` against
+      visible to an artifact grep. Corpus: **PURE ADDITION** (of this fixture's
+      landing only, ADR 0025 F8) — `diff -rq` against
       the re-baselined 166-dump snapshot lists ONLY the new dump, so no existing
       dump moved a byte and the codegen byte-pin needed no re-golden
       (7,649,796 → 7,672,649 = +22,853, exactly the new dump, residual 0).

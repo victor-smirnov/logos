@@ -1,9 +1,0 @@
-// SOUNDNESS QUEUE row trait_default_generic_impl_nongeneric_self_refused (tier 3, `refuses`). A default method of a generic trait implemented over all its arguments for a non-generic type, `impl<A> Tr<A> for S {}`, is lowered with `Self` = `S<A>`: `S.lk(5i64)` is refused, "expected &S<i64>, got &S".
-// rustc 1.98.1 --edition 2021: prints 7, exit 0.
-// Found by the battery of squeue method_where_impl_param_outlives_admitted (a07, r07); the same on base 1263062d9. Rowed with reason 3, its own cost: the default-method path builds Self from the impl's parameters where the self type takes none.
-package trait_default_generic_impl_nongeneric_self_refused;
-use logos.std.fmt;
-struct S;
-trait Tr<A> { fn lk(&self, a: A) -> i64 { return 7; } }
-impl<A> Tr<A> for S {}
-fn main() { println!("{}", S.lk(5i64)); }

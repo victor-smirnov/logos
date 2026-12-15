@@ -13,7 +13,8 @@
 //     measures:   [ { stream, mfn, arg } ],
 //     streams:    [ { idx, name } ],
 //     ops:        [ { stream, verb, ahead, ainner } ],
-//     statistics: [ { name } ] }
+//     statistics: [ { name } ],
+//     parts:      [ { role, name } ] }   // `part <role> <Name>;` (ADR 0020 §5 C2)
 //
 // `stream` "" is the anonymous stream of a body without `stream` blocks;
 // `codec_ty` is 0 without a `codec` clause. A handle is valid in this compile only.
@@ -108,6 +109,7 @@ fn decl_doc(r: u32) -> Writ {
     root.set("streams", &*rows_into(&doc, r, 6u32, "name", 9u32, "", 0u32, "", 0u32, "", 0u32));
     root.set("statistics", &*rows_into(&doc, r, 7u32, "name", 8u32, "", 0u32, "", 0u32, "", 0u32));
     root.set("gnames", &*rows_into(&doc, r, 8u32, "name", 7u32, "", 0u32, "", 0u32, "", 0u32));
+    root.set("parts", &*rows_into(&doc, r, 11u32, "role", 19u32, "name", 20u32, "", 0u32, "", 0u32));
     doc.set_root(WAny::from(&*root));
     return doc;
 }

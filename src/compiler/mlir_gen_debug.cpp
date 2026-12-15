@@ -519,7 +519,8 @@ void MLIRGenImpl::collect_enum_meta(TypeRef t) {
         if (te->niche.kind == TaggedEnumInfo::Niche::NullPtr) {
             rec = "{\"kind\":\"niche_nullptr\",\"none\":\"" +
                   json_esc(name_of(te->niche.none_disc)) + "\",\"some\":\"" +
-                  json_esc(name_of(te->niche.some_disc)) + "\",\"some_f\":" +
+                  json_esc(name_of(te->niche.some_disc)) + "\",\"null_off\":" +
+                  std::to_string(te->niche.null_off) + ",\"some_f\":" +
                   field_json(te->niche.some_disc) + "}";
         } else {  // LowBit
             rec = "{\"kind\":\"niche_lowbit\",\"ptr_n\":\"" +

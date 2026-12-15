@@ -14,7 +14,7 @@ use logos.lang.str;
 use logos.mem.string;
 use logos.std.wql.params;          // MacroParams: the source registry the decision reads
 use logos.std.wql.core;            // the core: the clauses a decision reads
-use logos.std.wql.ir;              // SExpr
+use logos.mem.writ.el_ir;              // SExpr
 use logos.lang.writ.anyval;        // WAny::view
 use logos.std.wql.codegen;         // sexpr_over_group_names, check_operators
 use logos.std.wql.optimize;        // simplify_sexpr, sexpr_const, is_identity_sel
@@ -66,24 +66,23 @@ pub struct DScan<'d> {
 
 /// A slice parameter with no registry identity — read through a `SliceStream`
 /// wrap (ADR 0025 R-A). THE one copy of this predicate.
-pub fn dp_slice_stream_src(prm: &MacroParams, src: &str) -> bool {
-    if prm.rel_find_src(src) >= 0i64 { return false; }
+pub fn dp_slice_stream_src(prm: &MacroParams, rel: i64, src: &str) -> bool {
+    if rel >= 0i64 { return false; }
     return prm.is_source(src);
 }
 
 /// The entry scan's shape, from the facts the access plan left on the
 /// registry. `has_sort`: the query writes an `order by`.
-pub fn plan_entry_scan<'d>(prm: &MacroParams<'d>, src: &'d str, has_sort: bool) -> DScan<'d> {
-    let elided: bool = has_sort && prm.rel_src_ord_noop(src);
+pub fn plan_entry_scan<'d>(prm: &MacroParams<'d>, rel: i64, src: &'d str, has_sort: bool) -> DScan<'d> {
+    let elided: bool = has_sort && prm.ri_ord_noop(rel);
     let sorts: bool = has_sort && !elided;
-    let slice: bool = dp_slice_stream_src(prm, src);
-    let rel: i64 = prm.rel_find_src(src);
+    let slice: bool = dp_slice_stream_src(prm, rel, src);
     let mut arm: DScanArm = DScanArm::Indexed;
     if sorts {
         arm = if slice { DScanArm::SortSlice } else { DScanArm::SortIndexed };
-    } else if prm.rel_src_unmaterialized(src) {
+    } else if prm.ri_unmaterialized(rel) {
         if rel >= 0i64 && prm.rel_batch[rel as usize] {
-            arm = if prm.rel_src_ord_rev(src) { DScanArm::BatchRev } else { DScanArm::BatchFwd };
+            arm = if prm.ri_ord_rev(rel) { DScanArm::BatchRev } else { DScanArm::BatchFwd };
         } else {
             arm = DScanArm::RowPull;
         }
@@ -159,6 +158,8 @@ pub enum DForm {
 pub struct DSimple<'d> {
     pub form: DForm,
     pub src: &'d str,
+    /// The source's registry index (`CAtom.reg`), -1 for none.
+    pub rel: i64,
     pub row_ty: &'d str,
     pub var: &'d str,
     pub pred: WAny,
@@ -180,7 +181,7 @@ pub struct DSimple<'d> {
 // `limit 0` empties it; identity needs a single bare source, no distinct or
 // limit, and a select that is the row variable (or `find`). `cond` is the
 // rule's one `where` (null = none).
-fn dp_fold_entry<'d>(ru: &CRule<'d>, src: &'d str, row_ty: &'d str, var: &'d str, cond: WAny, single: bool,
+fn dp_fold_entry<'d>(ru: &CRule<'d>, src: &'d str, rel: i64, row_ty: &'d str, var: &'d str, cond: WAny, single: bool,
                  h: &'d Writ) -> DSimple<'d> {
     let find: bool = match &ru.env.mode { CMode::Find => { true } CMode::All => { false } CMode::First => { false } };
     let mut empty: bool = false;
@@ -245,7 +246,7 @@ fn dp_fold_entry<'d>(ru: &CRule<'d>, src: &'d str, row_ty: &'d str, var: &'d str
               && (find || is_identity_sel(WRef::<SExpr>::from_any(ru.clause.head), var)) {
         form = DForm::Identity;
     }
-    return DSimple { form: form, src: src, row_ty: row_ty, var: var, pred: pred, having: having,
+    return DSimple { form: form, src: src, rel: rel, row_ty: row_ty, var: var, pred: pred, having: having,
                      sel: ru.clause.head, sort_key: sort_key, sort_desc: ru.env.desc,
                      distinct: ru.env.distinct, has_limit: has_limit, limit_n: limit_n,
                      limit_is_param: limit_is_param, limit_param: limit_param };
@@ -258,14 +259,14 @@ fn dp_base(ru: &CRule) -> Option<CAtomRef> {
     match &bs[0] {
         CLit::Atom(a) => {
             if a.neg || a.conds.len() > 0 { return Option::None; }
-            return Option::Some(CAtomRef { name: a.name, row_ty: a.row_ty, var: a.var });
+            return Option::Some(CAtomRef { name: a.name, reg: a.reg, row_ty: a.row_ty, var: a.var });
         }
         CLit::Trav(_t) => { return Option::None; }
         CLit::Cond(_c) => { return Option::None; }
     }
 }
 
-struct CAtomRef<'d> { name: &'d str, row_ty: &'d str, var: &'d str }
+struct CAtomRef<'d> { name: &'d str, reg: i64, row_ty: &'d str, var: &'d str }
 
 /// The planned core's entry as a single-source query, or None when it is not
 /// one (a join, a traversal, a group). `where_retired`: an exact access op
@@ -291,7 +292,7 @@ pub fn plan_entry_simple(p: &CProgram, where_retired: bool, h: &Writ) -> Option<
     }
     let find: bool = match &ru.env.mode { CMode::Find => { true } CMode::All => { false } CMode::First => { false } };
     if where_retired && !find { cond = WAny::null(); }
-    return Option::Some(dp_fold_entry(ru, base.name, base.row_ty, base.var, cond, true, h));
+    return Option::Some(dp_fold_entry(ru, base.name, base.reg, base.row_ty, base.var, cond, true, h));
 }
 
 /// The planned core's entry as a GROUP (an aggregate over a base atom and any
@@ -316,7 +317,7 @@ pub fn plan_entry_group(p: &CProgram, h: &Writ) -> Option<DSimple> {
         }
         i = i + 1;
     }
-    return Option::Some(dp_fold_entry(ru, base.name, base.row_ty, base.var, cond, false, h));
+    return Option::Some(dp_fold_entry(ru, base.name, base.reg, base.row_ty, base.var, cond, false, h));
 }
 
 /// The planned core's entry as a JOIN CHAIN (a base atom and at least one
@@ -344,7 +345,7 @@ pub fn plan_entry_chain(p: &CProgram, h: &Writ) -> Option<DSimple> {
         i = i + 1;
     }
     if steps == 0i64 { return Option::None; }
-    return Option::Some(dp_fold_entry(ru, base.name, base.row_ty, base.var, cond, false, h));
+    return Option::Some(dp_fold_entry(ru, base.name, base.reg, base.row_ty, base.var, cond, false, h));
 }
 
 /// The arm runs the sort phases.
@@ -449,8 +450,11 @@ pub struct DNest<'d> {
     pub base_src: &'d str,
     pub base_ty:  &'d str,
     pub base_var: &'d str,
+    /// The registry index of each source (`CAtom.reg`; -1: none, a traversal).
+    pub base_rel: i64,
     pub n:    i64,
     pub src:  Vec<&'d str>,
+    pub rel:  Vec<i64>,
     pub ty:   Vec<&'d str>,
     pub var:  Vec<&'d str>,
     pub anti: Vec<bool>,
@@ -465,17 +469,17 @@ pub struct DNest<'d> {
 }
 
 pub fn dnest_new<'a>() -> DNest<'a> {
-    return DNest { base_src: "", base_ty: "", base_var: "", n: 0i64,
-                    src: Vec::<&str>::new(), ty: Vec::<&str>::new(), var: Vec::<&str>::new(),
+    return DNest { base_src: "", base_ty: "", base_var: "", base_rel: -1i64, n: 0i64,
+                    src: Vec::<&str>::new(), rel: Vec::<i64>::new(), ty: Vec::<&str>::new(), var: Vec::<&str>::new(),
                     anti: Vec::<bool>::new(), outer: Vec::<i32>::new(), onw: Vec::<i64>::new(), edge: Vec::<bool>::new(),
                     byval: Vec::<bool>::new(), jstrat: Vec::<i32>::new(), jsel: Vec::<i64>::new(),
                     jground: Vec::<i64>::new() };
 }
 
 // Append one step (the decision fields as the plan left them on the node).
-pub fn dn_push<'d>(ch: &mut DNest<'d>, src: &'d str, ty: &'d str, var: &'d str, anti: bool, onw: i64, edge: bool,
+pub fn dn_push<'d>(ch: &mut DNest<'d>, src: &'d str, rel: i64, ty: &'d str, var: &'d str, anti: bool, onw: i64, edge: bool,
            byval: bool, jstrat: i32, jsel: i64, jground: i64) {
-    ch.src.push(src); ch.ty.push(ty); ch.var.push(var); ch.anti.push(anti); ch.onw.push(onw);
+    ch.src.push(src); ch.rel.push(rel); ch.ty.push(ty); ch.var.push(var); ch.anti.push(anti); ch.onw.push(onw);
     ch.outer.push(0i32);
     ch.edge.push(edge); ch.byval.push(byval); ch.jstrat.push(jstrat); ch.jsel.push(jsel);
     ch.jground.push(jground);
@@ -504,10 +508,10 @@ pub fn plan_nest<'d>(cl: &CClause<'d>) -> DNest<'d> {
         match &bs[i] {
             CLit::Atom(a) => {
                 if i == 0 {
-                    ch.base_src = a.name; ch.base_ty = a.row_ty; ch.base_var = a.var;
+                    ch.base_src = a.name; ch.base_rel = a.reg; ch.base_ty = a.row_ty; ch.base_var = a.var;
                 } else {
                     let onw: i64 = if a.neg || a.outer != 0i32 { if a.conds.len() > 0 { a.conds.get(0).raw() } else { 0i64 } } else { next_on };
-                    dn_push(&mut ch, a.name, a.row_ty, a.var, a.neg, onw, false, false,
+                    dn_push(&mut ch, a.name, a.reg, a.row_ty, a.var, a.neg, onw, false, false,
                             a.strat, a.jsel as i64, a.ground);
                     let last: usize = ch.outer.len() - 1;
                     ch.outer[last] = a.outer;
@@ -515,7 +519,7 @@ pub fn plan_nest<'d>(cl: &CClause<'d>) -> DNest<'d> {
             }
             CLit::Trav(t) => {
                 let eon: i64 = if t.neg || t.outer != 0i32 { if t.conds.len() > 0 { t.conds.get(0).raw() } else { 0i64 } } else { next_on };
-                dn_push(&mut ch, t.name, t.row_ty, t.var, t.neg, eon, true,
+                dn_push(&mut ch, t.name, -1i64, t.row_ty, t.var, t.neg, eon, true,
                         el_ret_class(t.row_ty) >= 0i32, 0i32, -1i64, 0i64);
                 let last: usize = ch.outer.len() - 1;
                 ch.outer[last] = t.outer;
@@ -809,7 +813,7 @@ fn lit_copy<'d>(l: &CLit<'d>) -> CLit<'d> {
             let mut path: Vec<&str> = Vec::<&str>::new();
             let mut k3: usize = 0;
             while k3 < t.path.len() { path.push(t.path.get(k3)); k3 = k3 + 1; }
-            return CLit::Trav(CTrav { name: t.name, base: t.base, path: path, var: t.var, row_ty: t.row_ty, neg: t.neg, outer: t.outer, conds: cs2 });
+            return CLit::Trav(CTrav { name: t.name, base: t.base, path: path, var: t.var, row_ty: t.row_ty, neg: t.neg, outer: t.outer, conds: cs2, slice: t.slice });
         }
         CLit::Cond(c) => {
             let site: CSite = match &c.site { CSite::Where => CSite::Where, CSite::On => CSite::On };
@@ -960,16 +964,18 @@ fn vec_elem_carried(t: &ElTypes, ftn: &str) -> bool {
     let e: &str = unsafe { str_from_raw(ftn.as_ptr().add(4), ftn.len() - 5) };
     let cls: i32 = el_class_lookup(e);
     if cls == EL_TY_INT() || cls == EL_TY_BOOL() { return true; }
-    return cls < 0i32 && t.is_named(e) && has_trait_named("logos.lang.cmp::Eq", e)
-        && has_trait_named("logos.lang.hash::Hash", e) && has_trait_named("logos.lang.clone::Clone", e);
+    return cls < 0i32 && t.is_named(e) && type_of_text(e).has_trait("logos.lang.cmp::Eq")
+        && type_of_text(e).has_trait("logos.lang.hash::Hash") && type_of_text(e).has_trait("logos.lang.clone::Clone");
 }
 
-pub fn incr_rowid_text(t: &ElTypes, row_ty: &str, v: &str, ty_out: &mut String,
-                   ex_out: &mut String, owned: &mut bool, zrow: bool) -> bool {
+pub fn incr_rowid(t: &ElTypes, row_ty: &str, v: &str, ty_out: &mut String,
+                   ex_out: &mut ExprBlob, owned: &mut bool, zrow: bool) -> bool {
     if row_ty.len() == 0 { return false; }
     if !t.type_stamped(row_ty) { return false; }
+    let vi: Ident = Ident::new(v);
+    let ve: ExprBlob = quote_expr! { #vi };
+    let mut xs: Vec<ExprBlob> = Vec::new();
     ty_out.push_str("(");
-    ex_out.push_str("(");
     let mut i: i64 = 0i64;
     while true {
         let e: i64 = t.type_field_at(row_ty, i);
@@ -977,50 +983,46 @@ pub fn incr_rowid_text(t: &ElTypes, row_ty: &str, v: &str, ty_out: &mut String,
         let ftn: &str = t.binding_ty_name_at(e);
         let col: &str = t.binding_col_at(e);
         if ftn.len() == 0 || col.len() == 0 { return false; }
-        if i > 0i64 { ty_out.push_str(", "); ex_out.push_str(", "); }
+        let ci: Ident = Ident::new(col);
+        let fe: ExprBlob = quote_expr! { #(ve).#ci };
+        if i > 0i64 { ty_out.push_str(", "); }
         if str_eq(ftn, "String") {
             ty_out.push_str("String");
-            ex_out.push_str("("); ex_out.push_str(v); ex_out.push_str(".");
-            ex_out.push_str(col); ex_out.push_str(").as_str().to_string()");
+            xs.push(quote_expr! { (#(fe)).as_str().to_string() });
             *owned = true;
         } else {
             let cls: i32 = el_class_lookup(ftn);
             if cls == EL_TY_STR() {
                 ty_out.push_str("String");
-                ex_out.push_str("("); ex_out.push_str(v); ex_out.push_str(".");
-                ex_out.push_str(col); ex_out.push_str(").to_string()");
+                xs.push(quote_expr! { (#(fe)).to_string() });
                 *owned = true;
             } else if cls == EL_TY_FLT() {
                 ty_out.push_str("u64");
-                ex_out.push_str("f64_canon_bits(("); ex_out.push_str(v); ex_out.push_str(".");
-                ex_out.push_str(col); ex_out.push_str(") as f64)");
+                xs.push(quote_expr! { f64_canon_bits((#(fe)) as f64) });
             } else if cls == EL_TY_INT() || cls == EL_TY_BOOL() {
                 ty_out.push_str(ftn);
-                ex_out.push_str(v); ex_out.push_str("."); ex_out.push_str(col);
+                xs.push(fe);
             } else if cls < 0i32 && t.is_named(ftn)
-                      && has_trait_named("logos.lang.cmp::Eq", ftn)
-                      && (!zrow || has_trait_named("logos.lang.hash::Hash", ftn)) {
+                      && type_of_text(ftn).has_trait("logos.lang.cmp::Eq")
+                      && (!zrow || type_of_text(ftn).has_trait("logos.lang.hash::Hash")) {
                 // A NAMED field joins the identity under Rust's bounds for a
                 // set element: `Eq` (an identity must be reflexive), and
                 // `Copy` (held by value) or `Clone` (copied, so the store owns
                 // it and its own copies clone). The impls are asked of the
-                // registry (`has_trait_named`, #340/#723), as join_sel asks
+                // registry (`type_of_text`, #340/#723), as join_sel asks
                 // them of a key; without them the row keeps the footprint.
                 ty_out.push_str(ftn);
-                if has_trait_named("logos.lang.clone::Copy", ftn) {
-                    ex_out.push_str(v); ex_out.push_str("."); ex_out.push_str(col);
-                } else if has_trait_named("logos.lang.clone::Clone", ftn) {
-                    ex_out.push_str("("); ex_out.push_str(v); ex_out.push_str(".");
-                    ex_out.push_str(col); ex_out.push_str(").clone()");
+                if type_of_text(ftn).has_trait("logos.lang.clone::Copy") {
+                    xs.push(fe);
+                } else if type_of_text(ftn).has_trait("logos.lang.clone::Clone") {
+                    xs.push(quote_expr! { (#(fe)).clone() });
                     *owned = true;
                 } else {
                     return false;
                 }
-            } else if zrow && str_eq(ftn, "Vec") && vec_elem_carried(t, host_field_type(&oview_module_ast(), row_ty, col)) {
-                // the stamp spells a Vec field bare: its element from the host
-                ty_out.push_str(host_field_type(&oview_module_ast(), row_ty, col));
-                ex_out.push_str("("); ex_out.push_str(v); ex_out.push_str(".");
-                ex_out.push_str(col); ex_out.push_str(").clone()");
+            } else if zrow && vec_elem_carried(t, ftn) {
+                ty_out.push_str(ftn);
+                xs.push(quote_expr! { (#(fe)).clone() });
                 *owned = true;
             } else {
                 return false;
@@ -1036,7 +1038,8 @@ pub fn incr_rowid_text(t: &ElTypes, row_ty: &str, v: &str, ty_out: &mut String,
     // identity exists to close, accepted silently.
     if !is_type_path(row_ty) || i != struct_field_count(row_ty) { return false; }
     ty_out.push_str(")");
-    ex_out.push_str(")");
+    // one field is the bare value, as `(T)` is `T`
+    *ex_out = quote_expr! { ( #(#xs),* ) };
     return true;
 }
 

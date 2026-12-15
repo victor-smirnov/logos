@@ -1,0 +1,19 @@
+// Closed SOUNDNESS QUEUE row struct_ref_field_niche_unused_run (tier 1). A reference field inside a struct is
+// the niche of an `Option` around the struct, as rustc's: `Option<{i64, &i64}>`, `Option<{&i64, i64}>` and
+// `Option<{*const i64, &G}>` are 16 bytes (the null value of the `&` field is the `None`). The layout law's
+// `nonnull_word` finds a never-null word at any depth (struct, tuple, closure, array, a variant of several
+// fields); before, only a single pointer payload or a `#[non_null]` wrapper had one, and each such Option
+// cost a word. rustc 1.98.1 --edition 2021 (`std::process::exit`): exit 0, as here.
+package struct_ref_field_niche_unused_run;
+use logos.lang.mem; use logos.lang.option;
+struct Pa<'a> { a: i64, r: &'a i64 }
+struct Pb<'a> { r: &'a i64, a: i64 }
+struct G;
+struct Pc<'a> { p: *const i64, g: &'a G }
+fn main() -> i32 {
+    let mut bad: i32 = 0;
+    if size_of::<Option<Pa<'static>>>() != 16 { bad = bad + 1; }
+    if size_of::<Option<Pb<'static>>>() != 16 { bad = bad + 2; }
+    if size_of::<Option<Pc<'static>>>() != 16 { bad = bad + 4; }
+    return bad;
+}

@@ -15,16 +15,19 @@
 #     probe descended twice and binary-searched the leaf a second time.
 #   PRICE — what the query costs ON TOP of the direct call, per probe:
 #     (Ir(query) - Ir(find)) / P is at most CEIL_OVER instructions. It is not 0
-#     and the gap is named: the landing computes the row's ORDINAL (`seek_key`
-#     sums the left siblings' counts per level; `find` does not), and a query
-#     walks a cursor and returns a `Vec`.
+#     and the gap is named: a query walks a cursor and returns a `Vec`. The
+#     landing's ORDINAL is no longer part of it: the point
+#     landing descends as `find` does (`seek_key_local`, no `count_prefix` per
+#     level) and keeps leaf-local coordinates, resolving the ordinal only if a
+#     re-landing asks (pass/ctr_point_landing_local). 2139 -> 970 Ir/probe.
 #     The price was a RATIO (query / find <= 1.45) . A ratio
 #     moves when the DIRECT path improves: binary-searching the leaf and the
 #     branch made `find` 4.8x cheaper (48.9M -> 10.1M Ir) and the query 2.8x
 #     cheaper (61.1M -> 22.3M), and the ratio went 1.24 -> 2.20 while the
 #     query's own overhead stayed at exactly 3048 Ir/probe (the ordinal scan
 #     and the walk did not change). The overhead is the quantity the claim is
-#     about. CEIL_OVER = 3100 is stricter than the ratio it replaces: 1.45
+#     about. CEIL_OVER was 3100 (the 3048 of that day); 1050 now, over the
+#     measured 970. 3100 was stricter than the ratio it replaced: 1.45
 #     over the old `find` allowed 5536 Ir/probe. The CONTROL below adds a
 #     whole re-descent per probe and so reds this clause too.
 #     History of the ratio: 1.60 at landing; 1.32 once branch scans resolved
@@ -38,7 +41,7 @@ LOGOSC="${1:?logosc path}"
 FIXTURE="${2:?fixture .logos}"
 LIB_DIR="${3:?stdlib archive dir}"
 EXTRACTOR="${4:?callgrind_calls.py path}"
-CEIL_OVER=3100
+CEIL_OVER=1050
 
 for f in "$LOGOSC" "$FIXTURE" "$EXTRACTOR"; do
     if [ ! -e "$f" ]; then echo "FAIL(2): missing input: $f"; exit 2; fi
@@ -84,7 +87,7 @@ python3 "$EXTRACTOR" "$TMPD/cg.out" > "$TMPD/edges"
 # ADR 0030 S9b), so the owner patterns admit an optional `$M<hash>`.
 edge() { awk -F'\t' -v ca="$1" -v ce="$2" '$2 ~ ca && $3 ~ ce { n += $1 } END { print n + 0 }' "$TMPD/edges"; }
 
-LANDINGS=$(edge '__ctr_bat_' '__seek_key__f__')
+LANDINGS=$(edge '__ctr_bat_' '__seek_key(_local)?__f__')
 ADV_CALLS=$(edge 'LeafWalk([$]M[0-9a-f]+)?__advance' '.')
 REDESCENTS=$(edge 'LeafWalk([$]M[0-9a-f]+)?__advance' '__seek__f__')
 DIRECT=$(edge '__find__f__' 'bt_descend_find')

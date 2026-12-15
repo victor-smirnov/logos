@@ -142,7 +142,7 @@ is generic (natspec `rel_mod`), so the compiler does not break — the VOCABULAR
 REASON stands: this is a separate SHIPPED public capability, not part of the Datalog
 arc: five fixtures use `Tpl` and never mention `Query` (`query_rtval_ops_e2e`, `query_tpl_udf_e2e`,
 `query_trama_arith_err_e2e`, `query_trama_dynamic_e2e`, `query_trama_typecheck_e2e`).
-`stdlib/mem/wql/trama.logos` and `trama_render.logos` both describe themselves as the STATIC sibling of
+`stdlib/mem/core/writ/trama.logos` and `trama_render.logos` both describe themselves as the STATIC sibling of
 "the `Tpl::compile` runtime (logos.std.deem)" — co-designed, not superseded. The static tier never
 replaced runtime templating and has no plan to.
 
@@ -181,7 +181,7 @@ the eight deem files above (`stdlib/mem/wql/rexpr_walk.logos`'s single `QEnv` me
 The residue inside `deem.logos` is NOT measured here.
 
 Outside `tests/` and outside the deem package there are ZERO real uses: every hit in
-`stdlib/mem/wql/{catalog_macro,el,lower,mapping_item,plan_walker,rexpr_walk,trama,trama_render}.logos`, `stdlib/mem/core/wql/writ_graph.logos`,
+`stdlib/mem/wql/{catalog_macro,el,lower,mapping_item,plan_walker,rexpr_walk,trama_render}.logos`, `stdlib/mem/core/writ/trama.logos`, `stdlib/mem/core/wql/writ_graph.logos`,
 `tools/peg_gen_cpp/CMakeLists.txt` and `tools/peg_gen_cpp/oracle/run_wql.sh` is a COMMENT.
 (`resolve_source` in `plan_walker.logos` is a local definition with a different signature, not a
 reference to `stdlib/mem/wql/deem/check.logos`'s.) `catalog_macro.logos` really does `use logos.mem.deem`, but only for
@@ -2834,7 +2834,9 @@ GONE-FILE  stdlib/lcm/deem/facthistory.logos  deleted at P5: FactHistory, the ep
 #     `static mut` + a container-family deem + a native-source deem fails at
 #     `logosc-metaprog: jit add_module: Duplicate definition of symbol 'test$…'`
 #     — two metaprog rounds re-add the module's static to the JIT. It FORCED the
-#     T6 fixture split (which was the correct seam regardless). Not fixed here.
+#     T6 fixture split (which was the correct seam regardless). FIXED
+#     (`m6_prev_jit_globals`, `src/compiler/main.cpp`), pinned by
+#     `pass/deem_static_mut_family_native_one_module`.
 #
 # ADR 0025 S3 moved these by +4 / +4 / +1, and the delta was PREDICTED before
 # the gate was run: three fixtures (`pass/deem_order_elision`, and the two
@@ -7628,9 +7630,126 @@ GONE-FILE  stdlib/lcm/deem/facthistory.logos  deleted at P5: FactHistory, the ep
 #                ALL 14105 -> 14107 (+2), NOIMPORTED 9545 -> 9547 (+2), TIERCOMMIT 167 -> 167 (+0) — ADR 0060 U1/Q5 slot class: +pass writ_type_slot_const_and_path, +fail writ_type_slot_path_unknown_fail.
 #                ALL 14107 -> 14108 (+1), NOIMPORTED 9547 -> 9548 (+1), TIERCOMMIT 167 -> 167 (+0) — ADR 0060 Q4: +pass container_decl_named_imported (an imported container's record).
 #                ALL 14108 -> 14110 (+2), NOIMPORTED 9548 -> 9550 (+2), TIERCOMMIT 167 -> 167 (+0) — ADR 0060 cfg_slot_type: +pass metaprog_cfg_slot_type, +fail metaprog_cfg_slot_type_unknown_fail.
-REGISTRY-ALL         14110
-REGISTRY-NOIMPORTED  9550
-REGISTRY-TIERCOMMIT  167
+#                ALL 14110 -> 14110 (+0), NOIMPORTED 9550 -> 9550 (+0), TIERCOMMIT 167 -> 167 (+0) — ADR 0060 R3+R4: pass canon_noncanonical_col_refused renamed canon_col_type_document (R4b vocabulary deleted; column types are documents, identity by uid).
+#                ALL 14110 -> 14112 (+2), NOIMPORTED 9550 -> 9552 (+2), TIERCOMMIT 167 -> 167 (+0) — ADR 0059 R3 fn_sig: +pass metaprog_fn_sig, +fail metaprog_fn_sig_unknown_fail.
+#                ALL 14112 -> 14113 (+1), NOIMPORTED 9552 -> 9553 (+1), TIERCOMMIT 167 -> 167 (+0) — ADR 0060 R6 S0: +pass writ_type_doc_uid_is_typeid.
+#                ALL 14113 -> 14115 (+2), NOIMPORTED 9553 -> 9555 (+2), TIERCOMMIT 167 -> 167 (+0) — (merged over main c8e4f45a0 at 14113/9553/167) ADR 0059 R4/R6: +pass batch_entry_alias_fields (adapter fields by handle, generic header), +pass derive_graph_source_vec_path_elem (Vec element spliced from its handle).
+#                ALL 14115 -> 14116 (+1), NOIMPORTED 9555 -> 9556 (+1), TIERCOMMIT 167 -> 167 (+0) — ADR 0060 R6 S1: +pass rtti_type_registry.
+#                ALL 14116 -> 14117 (+1), NOIMPORTED 9556 -> 9557 (+1), TIERCOMMIT 167 -> 167 (+0) — ADR 0059 R5 hook channel: +pass metaprog_deem_hook_param_uids.
+#                ALL 14117 -> 14118 (+1), NOIMPORTED 9557 -> 9558 (+1), TIERCOMMIT 167 -> 167 (+0) — deem R5 census fixes: +pass metaprog_source_rels_trait_scope.
+#                ALL 14118 -> 14119 (+1), NOIMPORTED 9558 -> 9559 (+1), TIERCOMMIT 167 -> 167 (+0) — TypeH::needs_path: +pass metaprog_type_needs_path.
+#                ALL 14119 -> 14120 (+1), NOIMPORTED 9559 -> 9560 (+1), TIERCOMMIT 167 -> 167 (+0) — ADR 0060 R6 S2 full view: +pass metaprog_type_value_doc.
+#                ALL 14120 -> 14121 (+1), NOIMPORTED 9560 -> 9561 (+1), TIERCOMMIT 167 -> 167 (+0) — metaprog handle keyed by its type, regions included: +pass metaprog_typeh_region_identity.
+#                ALL 14121 -> 14122 (+1), NOIMPORTED 9561 -> 9562 (+1), TIERCOMMIT 167 -> 167 (+0) — ADR 0060 R6 S3, fields and annotations in the type document: +pass metaprog_type_doc_fields (spec fail intrinsic_diag_1 renamed reflect-not-datatype -> reflect-arity, +0).
+#                ALL 14122 -> 14123 (+1), NOIMPORTED 9562 -> 9563 (+1), TIERCOMMIT 167 -> 167 (+0) — ADR 0059 R5 S9 a circuit is stored by RowKey/Hash+Eq: +pass memoria_circuit_stored_rowkey_scalars.
+#                ALL 14123 -> 14126 (+3), NOIMPORTED 9563 -> 9566 (+3), TIERCOMMIT 167 -> 167 (+0) — ADR 0059 U3 DML semantics from the target's DML trait: +pass deem_dml_unique_not_key, +pass deem_dml_positional_not_pos, +fail deem_dml_not_a_target_fail.
+#                ALL 14126 -> 14127 (+1), NOIMPORTED 9566 -> 9567 (+1), TIERCOMMIT 167 -> 167 (+0) — merge main R7 (type_of_val, +pass rtti_type_of_val_dyn) over deem U3.
+#                ALL 14127 -> 14128 (+1), NOIMPORTED 9567 -> 9568 (+1), TIERCOMMIT 167 -> 167 (+0) — ADR 0060 R9 -C rtti=off: +pass rtti_off_nortti.
+#                ALL 14128 -> 14130 (+2), NOIMPORTED 9568 -> 9570 (+2), TIERCOMMIT 167 -> 167 (+0) — ADR 0059 has_trait_args: +pass metaprog_typeh_has_trait_args, +fail metaprog_typeh_has_trait_args_arity_fail.
+#                ALL 14133 -> 14134 (+1), NOIMPORTED 9573 -> 9574 (+1), TIERCOMMIT 167 -> 167 (+0) — a qualified TypeH under `<type:…>` in a WritStatic value: +pass quote_item_writ_type_qualified.
+#                ALL 14137 -> 14141 (+4), NOIMPORTED 9577 -> 9581 (+4), TIERCOMMIT 168 -> 168 (+0) — ADR 0062 R0 Logos Writ defects: +pass writ_r0_check_admits, writ_r0_equal_by_value, writ_r0_float_hash_bits, writ_r0_tinymap_key_bound.
+#                ALL 14141 -> 14142 (+1), NOIMPORTED 9581 -> 9582 (+1), TIERCOMMIT 168 -> 169 (+1) — node code 200 collision: +lint peg_node_code_refusals (tier_commit).
+#                ALL 14142 -> 14144 (+2), NOIMPORTED 9582 -> 9584 (+2), TIERCOMMIT 169 -> 171 (+2) — peg_gen_cpp unit tests registered: +lint peg_gen_cpp_unit, peg_gen_cpp_roundtrip (tier_commit).
+#                ALL 14144 -> 14148 (+4), NOIMPORTED 9584 -> 9588 (+4), TIERCOMMIT 171 -> 170 (-1) — ADR 0059 D5 fragment kind: +pass quote_fragment_kind_admits, +fail quote_fragment_type_in_expr_position_fail, quote_fragment_type_in_quote_expr_fail, quote_fragment_type_in_expr_cursor_fail, quote_fragment_expr_in_type_position_fail; squeue row quote_type_fragment_in_expr_position_admitted closed.
+#                ALL 14148 -> 14149 (+1), NOIMPORTED 9588 -> 9589 (+1), TIERCOMMIT 170 -> 171 (+1) — peg generators refuse instead of TODO comments: +lint peg_codegen_refusals (tier_commit).
+#                ALL 14149 -> 14150 (+1), NOIMPORTED 9589 -> 9590 (+1), TIERCOMMIT 171 -> 172 (+1) — peg_gen_cpp run-time PEG semantics: +lint peg_gen_cpp_semantics (tier_commit).
+#                ALL 14150 -> 14152 (+2), NOIMPORTED 9590 -> 9592 (+2), TIERCOMMIT 172 -> 172 (+0) — ADR 0062 R1 Writ cross-implementation battery: +pass writ_xparity_corpus, +writ writ_xparity_text (tier_full).
+#                ALL 14152 -> 14153 (+1), NOIMPORTED 9592 -> 9593 (+1), TIERCOMMIT 172 -> 172 (+0) — ADR 0062 R2 Writ binary format = Writ/C++ binary_codec: +pass writ_wbs_write_too_deep_refused.
+#                ALL 14153 -> 14154 (+1), NOIMPORTED 9593 -> 9594 (+1), TIERCOMMIT 172 -> 172 (+0) — ADR 0062 R3 Writ semantics in C++: +pass writ_r3_equal_hash_by_value.
+#                ALL 14154 -> 14157 (+3), NOIMPORTED 9594 -> 9597 (+3), TIERCOMMIT 172 -> 172 (+0) — ADR 0059 gap (b) tuple-index antiquote: +pass quote_tuple_index_antiquote, +fail quote_tuple_index_signed_item_fail, quote_tuple_index_signed_expr_fail.
+#                ALL 14157 -> 14159 (+2), NOIMPORTED 9597 -> 9599 (+2), TIERCOMMIT 172 -> 172 (+0) — ADR 0059 gaps (d)+(e) Writ repetition in a quote: +pass quote_writ_repeat_and_optional, +fail quote_writ_repeat_outside_quote_fail.
+#                ALL 14159 -> 14160 (+1), NOIMPORTED 9599 -> 9600 (+1), TIERCOMMIT 172 -> 172 (+0) — ADR 0059 gap (c) `||` repetition separator: +pass quote_expr_repeat_oror.
+#                ALL 14160 -> 14161 (+1), NOIMPORTED 9600 -> 9601 (+1), TIERCOMMIT 172 -> 172 (+0) — ADR 0059 gap (g) integer value antiquotes at the width edges: +pass quote_value_int_extremes.
+#                ALL 14161 -> 14162 (+1), NOIMPORTED 9601 -> 9602 (+1), TIERCOMMIT 172 -> 172 (+0) — ADR 0062 R4c Writ/Logos reads Writ/C++ document images: +pass writ_xparity_cxx_images.
+#                ALL 14162 -> 14163 (+1), NOIMPORTED 9602 -> 9603 (+1), TIERCOMMIT 172 -> 172 (+0) — ADR 0062 R9 pluggable memory resource in Writ/C++: +writ writ_exerciser_memory_resource (tier_full).
+#                ALL 14163 -> 14164 (+1), NOIMPORTED 9603 -> 9604 (+1), TIERCOMMIT 172 -> 172 (+0) — ADR 0062 R6 Writ/Logos mutators: +pass writ_r6_mutators.
+#                ALL 14164 -> 14165 (+1), NOIMPORTED 9604 -> 9605 (+1), TIERCOMMIT 172 -> 172 (+0) — ADR 0062 R6b sharing-preserving clone: +pass writ_r6_clone_shares.
+#                ALL 14165 -> 14167 (+2), NOIMPORTED 9605 -> 9607 (+2), TIERCOMMIT 172 -> 172 (+0) — ADR 0062 R6d image bytes + seal: +pass writ_r6_image_bytes, writ_r6_seal_panics.
+#                ALL 14167 -> 14168 (+1), NOIMPORTED 9607 -> 9608 (+1), TIERCOMMIT 172 -> 172 (+0) — ADR 0062 R7a Writ/C++ accessors: +writ writ_exerciser_accessors.
+#                ALL 14168 -> 14169 (+1), NOIMPORTED 9608 -> 9609 (+1), TIERCOMMIT 172 -> 172 (+0) — ADR 0062 R7b Writ/C++ tiny-map records: +writ writ_exerciser_records.
+#                ALL 14169 -> 14170 (+1), NOIMPORTED 9609 -> 9610 (+1), TIERCOMMIT 172 -> 172 (+0) — ADR 0062 R7d Writ/C++ lifecycle: +writ writ_exerciser_lifecycle.
+#                ALL 14170 -> 14172 (+2), NOIMPORTED 9610 -> 9612 (+2), TIERCOMMIT 172 -> 172 (+0) — ADR 0062 R7e path search: +pass writ_r7_path_search, +writ writ_exerciser_path.
+#                ALL 14172 -> 14174 (+2), NOIMPORTED 9612 -> 9614 (+2), TIERCOMMIT 172 -> 172 (+0) — ADR 0062 R7f-2 image check: +pass writ_r7_image_check, +writ writ_exerciser_image_check.
+#                ALL 14174 -> 14175 (+1), NOIMPORTED 9614 -> 9615 (+1), TIERCOMMIT 172 -> 172 (+0) — ADR 0062 R8 Writ/C++ package: +writ writ_consumer_package.
+#                ALL 14175 -> 14176 (+1), NOIMPORTED 9615 -> 9616 (+1), TIERCOMMIT 172 -> 172 (+0) — ADR 0062 R10a Trama/EL syntax to Writ: +pass qual_path_loads_its_package.
+#                ALL 14176 -> 14179 (+3), NOIMPORTED 9616 -> 9619 (+3), TIERCOMMIT 172 -> 172 (+0) — ADR 0062 R10b-1 Trama parser in Writ/C++: +pass writ_r10_trama_parse, +pass value_macros_keep_bytes, +writ writ_exerciser_trama.
+#                ALL 14179 -> 14181 (+2), NOIMPORTED 9619 -> 9621 (+2), TIERCOMMIT 172 -> 172 (+0) — ADR 0062 R10b-2 Trama render in Writ/C++: +pass writ_r10_trama_render, +writ writ_exerciser_trama_render.
+#                ALL 14181 -> 14184 (+3), NOIMPORTED 9621 -> 9624 (+3), TIERCOMMIT 172 -> 172 (+0) — ADR 0062 R7e-2a EL indexing `base[i]`: +pass trama_index_typed, +fail wql_index_refused_fail, +fail trama_index_not_collection_fail.
+#                ALL 14184 -> 14186 (+2), NOIMPORTED 9624 -> 9626 (+2), TIERCOMMIT 172 -> 174 (+2) — two squeue rows (deem's X4a quote quirks): quote_antiquote_times_antiquote_refused, quote_paren_repeat_tuple_refused.
+#                ALL 14186 -> 14187 (+1), NOIMPORTED 9626 -> 9627 (+1), TIERCOMMIT 174 -> 174 (+0) — ADR 0059 X4c: +fail wql_str_lit_unknown_escape_fail.
+#                ALL 14187 -> 14188 (+1), NOIMPORTED 9627 -> 9628 (+1), TIERCOMMIT 174 -> 174 (+0) — ADR 0062 R7e-2b-2 trama! twin of X4: +fail trama_str_lit_unknown_escape_fail.
+#                ALL 14188 -> 14190 (+2), NOIMPORTED 9628 -> 9630 (+2), TIERCOMMIT 174 -> 174 (+0) — EL cross-backend diff: +pass writ_el_parse_diff, +writ writ_exerciser_el.
+#                ALL 14190 -> 14192 (+2), NOIMPORTED 9630 -> 9632 (+2), TIERCOMMIT 174 -> 174 (+0) — ADR 0062 R11f datatype declarations: +pass writ_datatype_parse_diff, +writ writ_exerciser_datatype.
+#                ALL 14192 -> 14194 (+2), NOIMPORTED 9632 -> 9634 (+2), TIERCOMMIT 174 -> 174 (+0) — ADR 0062 R11g user datatypes: +pass writ_r11g_stringify_refusal, +writ writ_exerciser_user_datatype.
+#                ALL 14194 -> 14195 (+1), NOIMPORTED 9634 -> 9635 (+1), TIERCOMMIT 174 -> 172 (-2) — the two quote-grammar squeue rows CLOSE: −2 squeue (tier_commit), +pass quote_antiquote_times_antiquote_refused, quote_paren_repeat_tuple_refused, quote_paren_repeat_and_product.
+#                ALL 14195 -> 14196 (+1), NOIMPORTED 9635 -> 9636 (+1), TIERCOMMIT 172 -> 172 (+0) — ADR 0063 C3 consumer gate: +writ memoria_consumer.
+#                ALL 14196 -> 14197 (+1), NOIMPORTED 9636 -> 9637 (+1), TIERCOMMIT 172 -> 172 (+0) — the meta-JIT static redefinition fixed: +pass deem_static_mut_family_native_one_module.
+#                ALL 14197 -> 14203 (+6), NOIMPORTED 9637 -> 9643 (+6), TIERCOMMIT 172 -> 170 (-2) — ADR 0055 R4a (rebased on the meta-JIT fix): +pass a55_r4a_coerce_unsized_impls, a55_r4a_generic_param_deref, a55_r4a_pin_dyn_object_method, +fail a55_r4a_pin_box_unsize_unimplemented_fail, a55_r4a_cell_ref_unsize_unimplemented_fail, a55_r4a_pin_dyn_sized_method_fail; two squeue rows closed (−2 tier_commit) into +pass pin_box_unsize_coercion_refused, pin_rc_self_field_read_refused (non-imported, the registered count unchanged by a row→fixture move).
+#                ALL 14203 -> 14204 (+1), NOIMPORTED 9643 -> 9644 (+1), TIERCOMMIT 170 -> 170 (+0) — ADR 0055 R4a: +pass a55_r4a_cell_unsized_tail.
+#                ALL 14204 -> 14207 (+3), NOIMPORTED 9644 -> 9647 (+3), TIERCOMMIT 170 -> 170 (+0) — ADR 0055 R4b one unsize obligation: +pass a55_r4b_typaram_unsize_obligation, +fail a55_r4b_typaram_unsize_unbounded_fail, a55_r4b_typaram_rc_unsize_unbounded_fail.
+#                ALL 14207 -> 14208 (+1), NOIMPORTED 9647 -> 9648 (+1), TIERCOMMIT 170 -> 170 (+0) — ADR 0025 4b the elided sort checks its source at debug tier: +pass deem_order_decl_lying_source_panics.
+#                ALL 14208 -> 14209 (+1), NOIMPORTED 9648 -> 9649 (+1), TIERCOMMIT 170 -> 170 (+0) — ADR 0055 R4b one unsize entry (rebased on deem's 4b): +pass a55_r4b_pin_dyn_assoc_binding.
+#                ALL 14209 -> 14209 (+0), NOIMPORTED 9649 -> 9649 (+0), TIERCOMMIT 170 -> 169 (-1) — ADR 0055 R4b payload unsize: −1 squeue (tier_commit), +pass some_ref_into_option_dyn_let_refused.
+#                ALL 14209 -> 14210 (+1), NOIMPORTED 9649 -> 9650 (+1), TIERCOMMIT 169 -> 169 (+0) — repr(transparent) admits 1-ZST fields beside its one (ADR 0055 R4p prerequisite): +pass repr_transparent_one_zst_beside.
+#                ALL 14210 -> 14211 (+1), NOIMPORTED 9650 -> 9651 (+1), TIERCOMMIT 169 -> 170 (+1) — ADR 0062 R13 pooled documents: +peg_gen_cpp_pooled (tier_commit).
+#                ALL 14211 -> 14212 (+1), NOIMPORTED 9651 -> 9652 (+1), TIERCOMMIT 170 -> 171 (+1) — peg_gen_cpp value mode: +peg_gen_cpp_value (tier_commit).
+#                ALL 14212 -> 14213 (+1), NOIMPORTED 9652 -> 9653 (+1), TIERCOMMIT 171 -> 171 (+0) — ADR 0016 M4 dynamic half: +pass derive_graph_source_dyn_fields.
+#                ALL 14213 -> 14215 (+2), NOIMPORTED 9653 -> 9655 (+2), TIERCOMMIT 171 -> 170 (-1) — struct-field niche: −1 squeue struct_ref_field_niche_unused_run (tier_commit), +pass struct_ref_field_niche_unused_run, niche_never_null_word_shapes, niche_word_after_held_enum.
+#                ALL 14215 -> 14222 (+7), NOIMPORTED 9655 -> 9662 (+7), TIERCOMMIT 170 -> 170 (+0) — dyn object lifetime: +1 pass dyn_object_lifetime_admit, +6 fail dyn_object_lifetime_*_fail (one moved from squeue), +1 squeue trait_path_call_dyn_self_refused.
+#                ALL 14222 -> 14223 (+1), NOIMPORTED 9662 -> 9663 (+1), TIERCOMMIT 170 -> 170 (+0) — ADR 0016 M4 Rc/DAG: +pass derive_graph_source_rc_shared.
+#                ALL 14223 -> 14225 (+2), NOIMPORTED 9663 -> 9665 (+2), TIERCOMMIT 170 -> 170 (+0) — FnOnce capture drop elaboration: +2 pass (closure_once_body_moved_capture_leaks moved from squeue, closure_once_capture_drop_elaboration), squeue row enum_payload_static_move_leaks_past_diverging_branch replaces it.
+#                ALL 14225 -> 14226 (+1), NOIMPORTED 9665 -> 9666 (+1), TIERCOMMIT 170 -> 170 (+0) — deem clause words are contextual after `.` (rebased on d498f840b): +pass graph_keyword_field_names.
+#                ALL 14226 -> 14227 (+1), NOIMPORTED 9666 -> 9667 (+1), TIERCOMMIT 170 -> 169 (-1) — diverging-branch path moves: +2 pass (enum_payload_static_move_leaks_past_diverging_branch moved from squeue, diverging_branch_path_moves_drop_rest); squeue -1 (tier commit 170 -> 169).
+#                ALL 14227 -> 14230 (+3), NOIMPORTED 9667 -> 9670 (+3), TIERCOMMIT 169 -> 168 (-1) — inherent impl coherence: +1 pass local_inherent_impl_targets, +3 fail (foreign_type_inherent_impl_fail moved from squeue, primitive_, type_param_), squeue -1.
+#                ALL 14230 -> 14232 (+2), NOIMPORTED 9670 -> 9672 (+2), TIERCOMMIT 168 -> 168 (+0) — the cross-backend parser oracles join lt: +peg_gen_cpp_el_oracle, peg_gen_cpp_wql_oracle (tier_full).
+#                ALL 14232 -> 14238 (+6), NOIMPORTED 9672 -> 9678 (+6), TIERCOMMIT 168 -> 167 (-1) — ADR 0057 R2: +3 pass (receiver_chain_valid_receivers, trait_param_as_assoc_type_only, deref_place_field_unsized_tail), +4 fail (invalid_self_type_fail moved from squeue, self_type_not_reaching_self_, generic_self_type_, receiver_beside_deref_), squeue -1.
+#                ALL 14238 -> 14239 (+1), NOIMPORTED 9678 -> 9679 (+1), TIERCOMMIT 167 -> 167 (+0) — ADR 0057 R2: +3 pass (receiver_chain_valid_receivers, trait_param_as_assoc_type_only, deref_place_field_unsized_tail), +5 fail (invalid_self_type_fail moved from squeue, self_type_not_reaching_self_, generic_self_type_, receiver_beside_deref_, trait_param_as_assoc_type_mismatch_), squeue -1.
+#                ALL 14239 -> 14240 (+1), NOIMPORTED 9679 -> 9680 (+1), TIERCOMMIT 167 -> 167 (+0) — ADR 0057 R2: +4 pass (receiver_chain_valid_receivers, trait_param_as_assoc_type_only, trait_param_as_assoc_type_unsized, deref_place_field_unsized_tail), +5 fail (invalid_self_type_fail moved from squeue, self_type_not_reaching_self_, generic_self_type_, receiver_beside_deref_, trait_param_as_assoc_type_mismatch_), squeue -1.
+#                ALL 14240 -> 14244 (+4), NOIMPORTED 9680 -> 9684 (+4), TIERCOMMIT 167 -> 166 (-1) — registry +4 (pass/tparam_path_call_by_value_self + four fail neighbours, the squeue program moved out of open/), tier_commit -1 (squeue row closed); door +1 nonglob (pass/tparam_path_call_by_value_self).
+#                ALL 14244 -> 14245 (+1), NOIMPORTED 9684 -> 9685 (+1), TIERCOMMIT 166 -> 166 (+0) — registry +1 (fail/bodiless_trait_fn_pattern_fail).
+#                ALL 14245 -> 14246 (+1), NOIMPORTED 9685 -> 9686 (+1), TIERCOMMIT 166 -> 166 (+0) — pass/dyn_method_call_not_summarised_by_namesake.
+#                ALL 14246 -> 14249 (+3), NOIMPORTED 9686 -> 9689 (+3), TIERCOMMIT 166 -> 166 (+0) — pass/trait_path_call_dyn_self + fail/trait_path_call_dyn_region_short_fail, trait_path_call_dyn_shared_at_mut_fail; squeue trait_path_call_dyn_self_refused closed, dyn_trait_lifetime_arg_store_admitted added (open 0 net).
+#                ALL 14249 -> 14250 (+1), NOIMPORTED 9689 -> 9690 (+1), TIERCOMMIT 166 -> 166 (+0) — ADR 0020 §10.3 the point landing keeps leaf-local coordinates: +pass ctr_point_landing_local.
+#                ALL 14250 -> 14252 (+2), NOIMPORTED 9690 -> 9692 (+2), TIERCOMMIT 166 -> 167 (+1) — ADR 0020 §10 step 4, the ingestion gate: +pass deem_ingest_dense, +logos_09_ctr_ingest_dense (tier_commit).
+#                ALL 14252 -> 14258 (+6), NOIMPORTED 9692 -> 9698 (+6), TIERCOMMIT 167 -> 166 (-1) — squeue dyn_trait_lifetime_arg_store_admitted closed: pass/dyn_trait_lifetime_arg_legal + 6 fail/dyn_trait_lifetime_arg_*_fail (one moved from tests/soundness/open).
+#                ALL 14258 -> 14259 (+1), NOIMPORTED 9698 -> 9699 (+1), TIERCOMMIT 166 -> 165 (-1) — squeue box_closure_ref_as_dyn_fn_ice closed: pass/box_closure_ref_as_dyn_fn (moved from tests/soundness/open) + pass/dyn_fn_forwarding_impls.
+#                ALL 14259 -> 14263 (+4), NOIMPORTED 9699 -> 9703 (+4), TIERCOMMIT 165 -> 165 (+0) — squeue array_len_imported_const_ice closed: pass/array_len_imported_const (moved from tests/soundness/open), pass/array_len_const_in_scope, pass/array_len_imported_const_def_site, fail/array_len_unknown_name_fail; squeue const_item_as_turbofish_const_arg_refused added (open 0 net).
+#                ALL 14263 -> 14267 (+4), NOIMPORTED 9703 -> 9707 (+4), TIERCOMMIT 165 -> 164 (-1) — squeue const_generic_dyn_raw_deref_arg_ice closed: pass/const_generic_dyn_raw_deref_arg (moved from tests/soundness/open), pass/fat_borrow_place_to_ref_param_generic, fail/fat_borrow_place_generic_{move_while_borrowed,mut_twice,outlives}_fail.
+#                ALL 14267 -> 14271 (+4), NOIMPORTED 9707 -> 9711 (+4), TIERCOMMIT 164 -> 165 (+1) — squeue const_item_as_turbofish_const_arg_refused closed: pass/const_item_as_turbofish_const_arg (moved from tests/soundness/open), pass/const_item_as_generic_const_arg, pass/const_initializer_read_where_written; squeue const_generic_arg_type_unchecked_admitted + trait_const_param_in_default_body_refused added (open +1 net).
+#                ALL 14271 -> 14279 (+8), NOIMPORTED 9711 -> 9719 (+8), TIERCOMMIT 165 -> 164 (-1) — squeue const_generic_arg_type_unchecked_admitted closed: fail/const_generic_arg_type_mismatch_fail (moved from tests/soundness/open) + 7 fail neighbours (not door: fail/), pass/const_generic_arg_matching_types (door +1 nonglob).
+#                ALL 14279 -> 14281 (+2), NOIMPORTED 9719 -> 9721 (+2), TIERCOMMIT 164 -> 163 (-1) — squeue trait_const_param_in_default_body_refused closed: pass/trait_const_param_in_default_body (moved from tests/soundness/open), pass/trait_const_param_default_body_battery, fail/trait_const_param_in_impl_method_fail (not door).
+#                ALL 14282 -> 14283 (+1), NOIMPORTED 9722 -> 9723 (+1), TIERCOMMIT 163 -> 162 (-1) — squeue generic_method_on_impl_with_fixed_self_arg_refused closed: pass/generic_method_on_impl_with_fixed_self_arg (moved from tests/soundness/open), pass/generic_method_on_fixed_self_arg_battery (door +2 nonglob); rebased on deem's 50dd0ea19 (+1 glob).
+#                ALL 14283 -> 14290 (+7), NOIMPORTED 9723 -> 9730 (+7), TIERCOMMIT 162 -> 163 (+1) — squeue operator_ref_operand_impls_refused closed: pass/operator_ref_operand_impls (moved from tests/soundness/open), pass/operator_ref_operand_battery, pass/compound_assign_ref_operand (door +3 nonglob); fail/deref_compound_* x3 (not door); squeue operator_on_bounded_ref_subject_refused + method_among_same_trait_bounds_refused added.
+#                ALL 14296 -> 14299 (+3), NOIMPORTED 9736 -> 9739 (+3), TIERCOMMIT 163 -> 163 (+0) — squeue operator_on_bounded_ref_subject_refused: +pass/operator_on_bounded_ref_subject (moved from soundness/open), +pass/operator_on_bounded_ref_subject_battery (nonglob), +fail/operator_on_unbounded_ref_subject_fail (not door).
+#                ALL 14299 -> 14302 (+3), NOIMPORTED 9739 -> 9742 (+3), TIERCOMMIT 163 -> 162 (-1) — squeue auto_copy_struct_fails_copy_bound_refused: +pass/auto_copy_struct_satisfies_copy_bound (moved from soundness/open, tier -1), +pass/auto_copy_struct_satisfies_copy_bound_battery (nonglob), +2 fail (not door).
+#                ALL 14302 -> 14304 (+2), NOIMPORTED 9742 -> 9744 (+2), TIERCOMMIT 162 -> 162 (+0) — auto-Copy generic instance in sema's move classifier: +pass/auto_copy_generic_instance_vec_get (nonglob), +fail/auto_copy_generic_instance_vec_get_non_copy_fail (not door).
+#                ALL 14304 -> 14305 (+1), NOIMPORTED 9744 -> 9745 (+1), TIERCOMMIT 162 -> 162 (+0) — +logos_09_join_side_access_path (a join step narrows on its own conjunct; a self-joined source on none).
+#                ALL 14305 -> 14307 (+2), NOIMPORTED 9745 -> 9747 (+2), TIERCOMMIT 162 -> 161 (-1) — squeue method_among_same_trait_bounds_refused: +pass/method_among_same_trait_bounds (moved from soundness/open, tier -1), +pass/method_among_same_trait_bounds_battery (nonglob), +fail/method_among_same_trait_bounds_no_fit_fail (not door).
+#                ALL 14307 -> 14310 (+3), NOIMPORTED 9747 -> 9750 (+3), TIERCOMMIT 161 -> 160 (-1) — squeue where_clause_concrete_self_operator_refused: +pass/where_clause_concrete_self_operator (moved from soundness/open, tier -1), +pass/where_clause_concrete_self_operator_battery (nonglob), +2 fail (not door).
+#                ALL 14310 -> 14313 (+3), NOIMPORTED 9750 -> 9753 (+3), TIERCOMMIT 160 -> 159 (-1) — squeue ref_str_impl_by_value_self_refused: +pass/ref_str_impl_by_value_self (moved from soundness/open, tier -1), +pass/ref_str_impl_by_value_self_battery (nonglob), +2 fail (not door).
+#                ALL 14313 -> 14315 (+2), NOIMPORTED 9753 -> 9755 (+2), TIERCOMMIT 159 -> 158 (-1) — squeue generic_unsized_ref_eq_refused: +pass/generic_unsized_ref_eq (moved from soundness/open, tier -1), +pass/generic_unsized_ref_eq_battery (nonglob), +fail/generic_unsized_ref_eq_elem_fail (not door).
+#                ALL 14315 -> 14316 (+1), NOIMPORTED 9755 -> 9756 (+1), TIERCOMMIT 158 -> 158 (+0) — ADR 0020 §7 open() checks the container's format: +pass/memoria_open_wrong_format_refused (nonglob).
+#                ALL 14316 -> 14323 (+7), NOIMPORTED 9756 -> 9763 (+7), TIERCOMMIT 158 -> 156 (-2) — squeue slice_compare_mixed_rhs_refused + trait_default_generic_impl_nongeneric_self_refused.
+#                ALL 14323 -> 14324 (+1), NOIMPORTED 9763 -> 9764 (+1), TIERCOMMIT 156 -> 156 (+0) — ADR 0020 §7 format_hash as a fact: +pass/canon_catalog_formats (nonglob).
+#                ALL 14324 -> 14327 (+3), NOIMPORTED 9764 -> 9767 (+3), TIERCOMMIT 156 -> 156 (+0) — const_ctor_call_init_refused closed (pass +5: const_init_runs_code_battery, const_ctor_call_init, metacall_aggregate_return, const_bare_fn_call and const_initializer_static_call from fail/; fail -2).
+#                ALL 14327 -> 14329 (+2), NOIMPORTED 9767 -> 9769 (+2), TIERCOMMIT 156 -> 156 (+0) — ADR 0020 §4 Queue as a delta source: +pass/canon_queue_delta_source, +pass/ctr_handle_projection_bounded_impl (both nonglob).
+#                ALL 14329 -> 14333 (+4), NOIMPORTED 9769 -> 9773 (+4), TIERCOMMIT 156 -> 155 (-1) — boxed_str_clone_from_impls_refused closed (pass +5: boxed_str_clone_from_impls, boxed_str_slice_clone_from_battery, impl_param_named_like_trait_param, impl_methods_by_target_shape, raw_str_ptr_struct_field; squeue open -1).
+#                ALL 14333 -> 14335 (+2), NOIMPORTED 9773 -> 9775 (+2), TIERCOMMIT 155 -> 155 (+0) — a family's trait items by the qualified path: +pass/ctr_family_qualified_static_call, +fail/ctr_family_qualified_wrong_trait.
+#                ALL 14335 -> 14340 (+5), NOIMPORTED 9775 -> 9780 (+5), TIERCOMMIT 155 -> 154 (-1) — pass +2, fail +4, squeue open -1: byte_string_literal_slice_let_refused closed.
+#                ALL 14340 -> 14346 (+6), NOIMPORTED 9780 -> 9786 (+6), TIERCOMMIT 154 -> 154 (+0) — ADR 0020 §4 `kind queue`: +pass/canon_queue_kind_decl, +pass/generic_static_call_partial_infer, +pass/qualified_call_through_generic_alias, +fail/canon_queue_state_refused, +fail/canon_queue_row_float_refused, +fail/canon_queue_not_a_rel.
+#                ALL 14346 -> 14349 (+3), NOIMPORTED 9786 -> 9789 (+3), TIERCOMMIT 154 -> 153 (-1) — pass +2, fail +2, squeue open -1: trait_default_mut_self_ret_dyn_impl_refused closed.
+#                ALL 14349 -> 14354 (+5), NOIMPORTED 9789 -> 9794 (+5), TIERCOMMIT 153 -> 153 (+0) — pass +1, fail +4: ADR 0065 W1 tests (schema_view_region, schema_str_field_outlives_writ_fail, schema_str_field_writ_dropped_fail, schema_view_outlives_writ_fail, schema_view_elided_return_e0106_fail).
+#                ALL 14354 -> 14355 (+1), NOIMPORTED 9794 -> 9795 (+1), TIERCOMMIT 153 -> 153 (+0) — a CtrClass alias named in a library reaches the consumer's factory: +pass/ctr_family_alias_from_library.
+#                ALL 14355 -> 14362 (+7), NOIMPORTED 9795 -> 9802 (+7), TIERCOMMIT 153 -> 153 (+0) — pass +4, fail +3, pub_lib +1: ADR 0065 W2 tests (schema_option_field, schema_default_field, schema_checked_required, schema_default_pkg; schema_default_mistyped_fail, schema_option_default_fail, schema_field_unknown_attr_fail).
+#                ALL 14362 -> 14367 (+5), NOIMPORTED 9802 -> 9807 (+5), TIERCOMMIT 153 -> 153 (+0) — pass +3, fail +2: ADR 0065 W3 tests (schema_nested_field, schema_array_of_schema, schema_nested_foreign_doc_panics; schema_seq_elem_outlives_writ_fail, schema_nested_view_outlives_writ_fail).
+#                ALL 14367 -> 14370 (+3), NOIMPORTED 9807 -> 9810 (+3), TIERCOMMIT 153 -> 153 (+0) — pass +1, fail +2: ADR 0020 §4.1 weighted sampling (ctr_weighted_sample; canon_sample_weight_signed, ctr_weighted_str_key_fail).
+#                ALL 14370 -> 14377 (+7), NOIMPORTED 9810 -> 9817 (+7), TIERCOMMIT 153 -> 153 (+0) — pass +1, fail +6: ADR 0065 W4 tests (schema_typed_literal; schema_lit_{missing_field,unknown_field,mistyped_field,returned,stmt_temp,into_view}_fail).
+#                ALL 14377 -> 14381 (+4), NOIMPORTED 9817 -> 9821 (+4), TIERCOMMIT 153 -> 153 (+0) — pass +1, fail +3: ADR 0065 W5 tests (schema_assoc_type_field; schema_assoc_field_unbound_fail, schema_where_unsatisfied_fail, schema_generic_field_unbound_fail).
+#                ALL 14381 -> 14381 (+0), NOIMPORTED 9821 -> 9821 (+0), TIERCOMMIT 153 -> 153 (+0) — pass +1, fail -1: ADR 0020 §4.1 weighted maps over every key shape (+ctr_weighted_sample_keys; -ctr_weighted_str_key_fail, the refusal it pinned is gone).
+#                ALL 14381 -> 14392 (+11), NOIMPORTED 9821 -> 9832 (+11), TIERCOMMIT 153 -> 153 (+0) — pass +3, fail +5: ADR 0065 W6 tests (schema_type_doc, schema_evolution, schema_retired_literal_omits; schema_retired_{read,write,literal,default,reuse}_fail); hrpc +3: hrpc_exerciser_{session,local,streaming} registered in lt (none ran before).
+REGISTRY-ALL         14392
+REGISTRY-NOIMPORTED  9832
+REGISTRY-TIERCOMMIT  153
 RENAMED-FIXTURE  tests/imported/fail/regions/regions-creating-enums.logos  tests/imported/pass/regions/regions-creating-enums.logos: `&Ast::Num(3i64)` (no Box in the imported shape) is a promoted constant once const promotion takes enum values; rustc 1.98.1 compiles it, exit 0
 RENAMED-FIXTURE  tests/imported/admit/regions/outlives-with-missing.logos  tests/imported/fail/regions/outlives-with-missing.logos  2026-09-13f: the bc_admits row it carried (lifereg.R17) was CLOSED, so the program leaves the admit shelf and becomes an ordinary fail fixture pinning the undeclared where SUBJECT refused as an unknown type
 RENAMED-FIXTURE  tests/imported/admit/lifetimes/constructor-lifetime-early-binding-error.logos  tests/imported/fail/lifetimes/constructor-lifetime-early-binding-error.logos  2026-09-13f: the bc_admits row it carried (lifereg.R17) was CLOSED, so the program leaves the admit shelf and becomes an ordinary fail fixture pinning a constructor turbofish's lifetime-argument count
@@ -11107,3 +11226,14 @@ the loop shape, the reads and the break are the same tokens in the same order
 (`slice_scan_shape.golden` differs in that one path).
 Re-goldened: `slice_scan_shape.golden`; the needle moved in
 `wql_shadowed_column_gate.sh` (it accepts either spelling).
+
+## 8l. Row types by handle — the emitted row type's SPELLING moved, re-golden
+
+ADR 0059 X13b: the query emitter splices row, column, key and accumulator types
+by handle (`cty`) instead of re-parsing their spelling, and a type handle prints
+its module path: `SliceStream<Row>` is `SliceStream<test.Row>`, `&Row` is
+`&test.Row`. Measured equal: it names the same declaration, and the loop shape,
+the reads and the break are the same tokens in the same order
+(`slice_scan_shape.golden` differs in those two lines); `--gen-dir` over 698
+fixtures gives identical return codes. Re-goldened: `slice_scan_shape.golden`;
+needles moved in `join_order_gate.sh` and `join_order_multi_gate.sh`.

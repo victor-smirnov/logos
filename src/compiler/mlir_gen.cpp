@@ -225,6 +225,8 @@ mlir::OwningOpRef<mlir::ModuleOp> MLIRGenImpl::generate(const LProgram& prog) {
                 grow(it->second.prefixed_align, pl.prefixed().align);
             }
         }
+        // Phase 1b: exact payloads and niches, inner enums first.
+        finalize_enum_niches_(prog);
         // Phase 2: set every tagged enum's identified-struct body ONCE, now
         // that all payload_bytes/_align are final (an identified LLVM struct
         // body is set-once — this is why register_tagged_enum defers it). The
@@ -624,25 +626,6 @@ mlir::OwningOpRef<mlir::ModuleOp> MLIRGenImpl::generate(const LProgram& prog) {
     emit_tag_dispatch_tables(mod, prog);
     pt.tick("pass1c tag_dispatch");
 
-    // Pass 1d: emit TypeInfo rodata globals for reflect::<T>() and annotated types.
-    {
-        auto i8 = builder_.getIntegerType(8);
-        builder_.setInsertionPointToEnd(mod.getBody());
-        for (auto& rg : prog.reflection_globals) {
-            std::string rg_symbol(rg.symbol());
-            std::string_view rg_blob = rg.blob();
-            // Avoid duplicate emission (e.g. stdlib pre-compiled + current TU).
-            if (mod.lookupSymbol(rg_symbol)) continue;
-            auto arr_type = mlir::LLVM::LLVMArrayType::get(i8, rg_blob.size());
-            auto blob_attr = builder_.getStringAttr(
-                llvm::StringRef(rg_blob.data(), rg_blob.size()));
-            // WeakODR: multiple TUs can emit the same symbol; linker keeps one.
-            builder_.create<mlir::LLVM::GlobalOp>(
-                loc_, arr_type, /*isConstant=*/true, mlir::LLVM::Linkage::WeakODR,
-                rg_symbol, blob_attr);
-        }
-    }
-    pt.tick("pass1d reflection_globals");
 
     // Pass 1e: §6.2 statics (S25) — emit one llvm.mlir.global per `static`
     // item + the @__logos_static_init runtime initializer.
@@ -814,6 +797,7 @@ mlir::OwningOpRef<mlir::ModuleOp> MLIRGenImpl::generate(const LProgram& prog) {
         }
     }
     pt.tick("pass3 dispatch init");
+    emit_rtti_registry_(mod);   // ADR 0060 R6 S1: after every body, so every literal is collected
 
     // Pass 3b: §6.2 statics (S25) — call @__logos_static_init at main's
     // prologue (before the dispatch-init calls so statics are live for any
@@ -1896,7 +1880,8 @@ mlir::OwningOpRef<mlir::ModuleOp> mlir_gen(mlir::MLIRContext& ctx,
                                             int shard_index,
                                             int shard_count,
                                             bool metaprog_round,
-                                            const std::vector<std::string>* body_roots) noexcept
+                                            const std::vector<std::string>* body_roots,
+                                            bool rtti) noexcept
 {
     auto t0 = std::chrono::steady_clock::now();
     MLIRGenImpl gen(ctx);
@@ -1904,6 +1889,7 @@ mlir::OwningOpRef<mlir::ModuleOp> mlir_gen(mlir::MLIRContext& ctx,
     gen.set_body_roots(body_roots);
     gen.set_debug_info(debug_info);
     gen.set_overflow_checks(overflow_checks);
+    gen.set_rtti(rtti);
     gen.set_target_bmi2(target_has_bmi2);
     gen.set_target_cpu(target_cpu);
     gen.set_main_source(main_source);

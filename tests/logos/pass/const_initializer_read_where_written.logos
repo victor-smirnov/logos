@@ -1,0 +1,18 @@
+// A const's initializer is evaluated where it is WRITTEN, in every const position of an importer: alpha's
+// `pub const WIDTH: usize = SPAN + 2` over alpha's private SPAN = 3, read by a package that declares its own
+// SPAN = 100 (it read 102): a struct's const argument, this package's const over it, a pattern, a metacall
+// length. rustc (`mod alpha { .. } use alpha::*;`): 5 6 1 10 6.
+package main;
+use logos.std.fmt;
+use alpha;
+const SPAN: usize = 100;
+const M: usize = WIDTH + 1;
+struct W<const N: usize> { a: [i32; N] }
+fn main() {
+    let w: W<WIDTH> = W { a: [0i32; 5] };
+    let g = [0u8; M];
+    let x: usize = 5;
+    let m = match x { WIDTH => 1, _ => 0 };
+    let arr = [1i32; metacall { WIDTH * 2 }];
+    println!("{} {} {} {} {}", w.a.len(), g.len(), m, arr.len(), M);
+}

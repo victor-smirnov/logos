@@ -285,6 +285,8 @@ private:
                                  std::string key);
     // Mono's half of the niche rule (see SemaChecker::sema_niche_arm).
     logos::compiler::layout::ArmDesc mono_niche_arm(TypeRef t);
+    // `layout::nonnull_word` over mono's registry: the offset of a never-null word inside `t`, or -1.
+    int mono_nonnull_word_(TypeRef t);
     // ADR 0055 D2: the metadata of a pointer to `t`, by the layout law over `struct_tail_`, the last field
     // of the struct instance `t` names (a custom-DST pointer names its pointee's) after substitution (null: none).
     logos::compiler::layout::Meta pointee_meta_(TypeRef t);
@@ -512,12 +514,6 @@ private:
     // Name → TypeRef for the auto-trait shape predicates (see .cpp).
     TypeRef mono_typeref_by_name_(const std::string& n);
 
-    // Reverse uid → TypeRef table populated when a metaprog `Type` value
-    // is emitted. Drives `reify_type` and (later) `quote_ty!` antiquot
-    // reification: read the uid out of a const-folded `Type` struct lit,
-    // recover the source TypeRef from this map.
-    std::unordered_map<uint64_t, TypeRef> uid_to_type_;
-
     // var name → unsubstituted RHS ExprRef of its `let` binding. Lets
     // __reify_type__/__type_apply__ trace a Type-typed VarRef back to the
     // producer expression at compile time. Populated by subst_stmt's Let
@@ -639,8 +635,12 @@ private:
         SubstMap                subst;
         PackMap                 packs;
         int                     depth;
+        // The instance's name when the call fixed it (a method at impl parameters Self leaves open,
+        // `select_trait_item_`); empty: the struct instance's own method name.
+        std::string             dest_name = {};
     };
     std::vector<MethodWorkItem> method_worklist_;
+    std::vector<MethodWorkItem> deferred_named_methods_;   // named items awaiting their struct instance
     StrSet done_methods_;              // "ConcreteStruct__method" markers
 
     // L1.2: concrete-struct-name → its TypeRef. Populated during
@@ -754,6 +754,12 @@ private:
     // A stdlib fn mlir_gen calls on its own (writ_runtime_fns.hpp), by package and declared name.
     void enqueue_pkg_fn_(std::string_view pkg, std::string_view base);
     void drain_free_fn_queue();
+
+    // ADR 0060 D7: a `Type` value is __type_value_of__::<T>(), the view of T's document (mlir-gen emits it).
+    // type_value_type_ answers the T a producer expression views (through `let` bindings, a pack element
+    // __typelist_nth__/__typelist_head__ included); null for any other shape.
+    TypeRef type_value_type_(lir_view::ExprRef er, const SubstMap& s);
+    lir_view::ExprRef type_value_expr_(TypeRef t, TypeRef type_t);
 
     // ── Type substitution (large — defined in mono_subst.cpp) ────────────
     TypeRef subst_type(TypeRef tv, const SubstMap& s) noexcept;
@@ -1022,48 +1028,8 @@ public:
         return result;
     }
 
-    // Walk a type tree and append a "<name>$M<module_id>" tag for EVERY nominal
-    // (struct/enum) node that belongs to a non-stdlib module. Recurses through
-    // every composite child (ptr/ref/array/slice/tuple/generic-args/closure) so
-    // a nested module type — e.g. the `Widget` in `Box<pkg::Widget>` — still
-    // contributes its module identity even when the outer type is stdlib.
-    static void collect_module_tags(TypeRef t, std::string& out) {
-        if (!t) return;
-        switch (t.kind()) {
-        case LogosType::Kind::Struct:
-        case LogosType::Kind::ZonedStruct: {
-            std::string suf = type_module_suffix(t.struct_name(), t.pkg_name());
-            if (!suf.empty()) { out += "|"; out += std::string(t.struct_name()); out += suf; }
-            break;
-        }
-        case LogosType::Kind::Enum: {
-            std::string suf = type_module_suffix(t.enum_name(), t.pkg_name());
-            if (!suf.empty()) { out += "|"; out += std::string(t.enum_name()); out += suf; }
-            break;
-        }
-        default: break;
-        }
-        if (t.pointee())     collect_module_tags(t.pointee(), out);
-        if (t.elem())        collect_module_tags(t.elem(), out);
-        for (auto a : t.type_args())     collect_module_tags(a, out);
-        for (auto e : t.tuple_elems())   collect_module_tags(e, out);
-        for (auto p : t.closure_params()) collect_module_tags(p, out);
-        if (t.closure_ret()) collect_module_tags(t.closure_ret(), out);
-    }
-
-    // Canonical type-identity STRING for nominal runtime UID hashing
-    // (`type_uid::<T>()` → Any / type_id / quote_ty reification). It is type_str
-    // PLUS a module fingerprint: every non-stdlib MODULE type anywhere in the
-    // tree contributes a "<name>$M<module_id>" tag, so two modules' same-named
-    // `pkg::Type` (incl. when nested, e.g. `Box<pkg::Widget>`) hash to DISTINCT
-    // runtime UIDs and cross-module Any/downcast can't confuse them (Cat C
-    // coexistence). stdlib (`logos.*`) + no-module compiles ⇒ no tags ⇒
-    // byte-identical to type_str (UIDs unchanged).
-    static std::string type_id_canon(TypeRef t) {
-        std::string s = type_str(t);
-        collect_module_tags(t, s);
-        return s;
-    }
+    // The nominal runtime UID's canonical string (ADR 0060 R6 S0: shared with type documents, sema.cpp).
+    static std::string type_id_canon(TypeRef t) { return logos::compiler::type_id_canon(t); }
 private:
 
     // ── Expression/statement cloning (large — defined in mono_clone.cpp) ─
@@ -1111,7 +1077,10 @@ private:
     // drain_method_worklist. Returns false when method `m`'s impl_type_params
     // bounds are not satisfied under substitution `s`.
     bool method_bound_ok(lir_view::FunctionView m, const SubstMap& s);
-    void complete_impl_subst_(lir_view::FunctionView m, SubstMap& s);
+    bool impl_param_open_(lir_view::FunctionView m, const SubstMap& s) const;
+    std::string open_param_instance_(TypeRef rt, lir_view::FunctionView fn, const std::string& base_inst,
+                                     const SubstMap& binds, bool* open = nullptr);
+    void complete_impl_subst_(lir_view::FunctionView m, SubstMap& s, bool assoc_only = false);
     bool bound_holds_(lir_view::FnTraitBoundView b, TypeRef concrete, const SubstMap& s);
     std::string drop_symbol_(TypeRef ty, const std::string& cname);
     void fill_drop_symbols_();
@@ -1323,8 +1292,8 @@ private:
     // structural mismatch or conflicting TypeVar bindings; succeeds with
     // partial binding when the concrete side has TypeVars (binds pattern's
     // TypeVar to concrete's TypeVar).
-    static bool unify_impl_target(TypeRef c, TypeRef p,
-                                  SubstMap& bindings) noexcept {
+    bool unify_impl_target(TypeRef c, TypeRef p,
+                           SubstMap& bindings) noexcept {
         if (!c || !p) return false;
         // ConstVar (`impl<const CFG: WritStatic> … for Node<CFG>`) binds by
         // name exactly like a TypeVar — falling through to the kind-equality
@@ -1358,7 +1327,22 @@ private:
         case LogosType::Kind::MutRef:
             return unify_impl_target(c.pointee(), p.pointee(), bindings);
         case LogosType::Kind::Array:
-            if (p.arr_size() != c.arr_size()) return false;
+            // `[U; N]` against `[i64; 2]`: the const parameter N binds to the length, as a type
+            // parameter binds to its argument (Rust's `impl<.., const N: usize> PartialEq<[U; N]>`).
+            if (!p.arr_size_var().empty() && c.arr_size_var().empty()) {
+                const std::string nv(p.arr_size_var());
+                if (auto it = bindings.find(nv); it != bindings.end()) {
+                    auto cv = TypeRef(it->second).const_val();
+                    if (!cv || uint64_t(*cv) != c.arr_size()) return false;
+                } else {
+                    LogosTypeBuilder nl;
+                    nl.kind = LogosType::Kind::IntLit;
+                    nl.const_val = int64_t(c.arr_size());
+                    bindings[nv] = out_.type_pool.alloc(nl);
+                }
+                return unify_impl_target(c.elem(), p.elem(), bindings);
+            }
+            if (p.arr_size() != c.arr_size() || p.arr_size_var() != c.arr_size_var()) return false;
             return unify_impl_target(c.elem(), p.elem(), bindings);
         case LogosType::Kind::Struct:
         case LogosType::Kind::ZonedStruct: {

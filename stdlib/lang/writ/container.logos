@@ -76,6 +76,13 @@ impl Writ {
     /// check every handle -> reference resolver makes (#437): a `Slot` / `WAny` does
     /// not record its container, and resolved through the wrong one it would read
     /// the other arena with this one's lifetime (use after free in safe code).
+    /// Forbids further allocation (Writ/C++ `seal`): an allocation in the container
+    /// panics until `unseal`. Reading, and replacing a value in place, stay legal.
+    pub fn seal(self: &Writ) { unsafe { (*self.allocator.get()).sealed = true; } }
+    /// Admits allocation again after `seal`.
+    pub fn unseal(self: &Writ) { unsafe { (*self.allocator.get()).sealed = false; } }
+    /// Whether the container is sealed.
+    pub fn is_sealed(self: &Writ) -> bool { return unsafe { (*self.allocator.get()).sealed }; }
     pub fn owns(self: &Writ, p: *const u8) -> bool {
         return unsafe { allocator_owns(self.allocator.get() as *const WritZone, p) };
     }

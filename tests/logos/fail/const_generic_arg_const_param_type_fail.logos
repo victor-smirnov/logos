@@ -1,0 +1,5 @@
+// A const parameter of another type forwarded, `f::<K>()` with `K: i64` at `f<const N: usize>`: rustc E0308.
+package const_generic_arg_const_param_type_fail;
+fn f<const N: usize>() -> usize { return N; }
+fn h<const K: i64>() -> usize { return f::<K>(); }
+fn main() -> i32 { return h::<4>() as i32; }

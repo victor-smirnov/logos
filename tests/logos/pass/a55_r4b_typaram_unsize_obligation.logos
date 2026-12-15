@@ -1,0 +1,23 @@
+// ADR 0055 R4b: one unsize obligation (unsize_obligation_) for a reference's and a struct's unsize.
+// A type parameter's `T: Tr` holds by its bound (`T: Tr`, a supertrait's) or by an impl for every
+// type (`impl<A> Hax for A`): `&T`, `Box<T>`, `Rc<T>` to their `dyn` forms. rustc 1.98.1 twin: same output.
+package a55_r4b_typaram_unsize_obligation;
+use logos.mem.boxed; use logos.lang.rc; use logos.std.fmt;
+trait Hax { fn h(&self) -> i64 { 7 } }
+impl<A> Hax for A {}
+trait Base { fn b(&self) -> i64; }
+trait Sub: Base { fn s(&self) -> i64; }
+struct S { n: i64 }
+impl Base for S { fn b(&self) -> i64 { self.n } }
+impl Sub for S { fn s(&self) -> i64 { self.n + 1 } }
+fn by_blanket_ref<T: 'static>(x: &T) -> i64 { let d: &dyn Hax = x; return d.h(); }
+fn by_blanket_box<T: 'static>(x: Box<T>) -> Box<dyn Hax> { return x; }
+fn by_bound_rc<T: Sub + 'static>(x: Rc<T>) -> Rc<dyn Sub> { return x; }
+fn by_super_box<T: Sub + 'static>(x: Box<T>) -> Box<dyn Base> { return x; }
+fn main() {
+    println!("{}", by_blanket_ref(&3i64));
+    println!("{}", by_blanket_box(Box::new(1i64)).h());
+    let r = by_bound_rc(Rc::new(S { n: 10 }));
+    println!("{} {}", r.s(), r.b());
+    println!("{}", by_super_box(Box::new(S { n: 20 })).b());
+}

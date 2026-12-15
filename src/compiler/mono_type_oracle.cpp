@@ -24,7 +24,8 @@ MonoTypeOracle::MonoTypeOracle(std::unique_ptr<Mono> m) : m_(std::move(m)) {}
 MonoTypeOracle::~MonoTypeOracle() = default;
 
 bool MonoTypeOracle::holds(lir::LProgram& prog, TypeRef self, std::string_view trait,
-                           const std::map<std::string, std::vector<std::string>>& bounds) {
+                           const std::map<std::string, std::vector<std::string>>& bounds,
+                           const std::vector<TypeRef>& args) {
     Lend lend(m_->out_, prog);
     TypeModuleScope tms(&m_->out_.pkg_module_ids);
     LangItemsScope lis(&m_->out_.lang_items);
@@ -37,7 +38,7 @@ bool MonoTypeOracle::holds(lir::LProgram& prog, TypeRef self, std::string_view t
     };
     // A type parameter here is a declaration's, with its bounds: not an open variable.
     env.is_open = [](TypeRef) { return false; };
-    return obl::select(m_->obl_table_now_(), env, trait, self, {}).holds();
+    return obl::select(m_->obl_table_now_(), env, trait, self, args).holds();
 }
 
 std::optional<std::pair<uint64_t, uint64_t>> MonoTypeOracle::layout(lir::LProgram& prog, TypeRef t) {
@@ -78,13 +79,6 @@ TypeRef MonoTypeOracle::subst(lir::LProgram& prog, TypeRef t,
     SubstMap m;
     for (auto& [k, v] : s) m[k] = v;
     return m_->subst_type(t, m);
-}
-
-uint64_t MonoTypeOracle::stable_id(lir::LProgram& prog, TypeRef t) {
-    Lend lend(m_->out_, prog);
-    TypeModuleScope tms(&m_->out_.pkg_module_ids);
-    LangItemsScope lis(&m_->out_.lang_items);
-    return type_hash_64bit(type_hash_23(Mono::type_id_canon(t)));
 }
 
 bool MonoTypeOracle::is_unsized(lir::LProgram& prog, TypeRef t) {

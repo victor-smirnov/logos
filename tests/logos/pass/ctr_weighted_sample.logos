@@ -1,0 +1,155 @@
+// ADR 0020 §4.1 — `measure sum(w)` over a map's value column is a weight
+// (Canon's `can_sample`): each branch row keeps its subtree's weight sum,
+// `sample(r)` draws the entry whose interval of the cumulative weight holds
+// `r`, `total_weight()` is the root's sum. Checked against a model (a weight
+// per key, scanned in key order) over a multi-level tree, after inserts in a
+// scattered order, removals and re-weighting; zero weights are never drawn.
+// Then through the batch writers (`pack`): a batch insert that grows the tree
+// and two removals by position, each carrying the weight column.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.lang.result;
+use logos.lang.option;
+use logos.mem.collections.vec;
+use logos.std.fmt;
+
+container W { kind ordered_map; entry { key: u64, w: u64 } measure max(key); measure sum(w); }
+
+const N: u64 = 3000u64;   // the single-entry phase's keys
+const M: u64 = 5500u64;   // the key space after the batch
+
+// the model's draw: the first key whose cumulative weight passes r
+fn model_draw(m: &Vec<u64>, r: u64) -> u64 {
+    let mut rem: u64 = r;
+    let mut k: u64 = 0u64;
+    while k < M {
+        let w: u64 = m.get(k as usize);
+        if rem < w { return k; }
+        rem = rem - w;
+        k = k + 1u64;
+    }
+    return M;   // past the total
+}
+fn model_total(m: &Vec<u64>) -> u64 {
+    let mut t: u64 = 0u64;
+    let mut k: u64 = 0u64;
+    while k < M { t = t + m.get(k as usize); k = k + 1u64; }
+    return t;
+}
+
+// Drop the live keys at ranks [from, to) from the model.
+fn rm_ranks(m: &mut Vec<u64>, live: &mut Vec<bool>, from: u64, to: u64) {
+    let mut rank: u64 = 0u64;
+    let mut k: u64 = 0u64;
+    while k < M {
+        if live.get(k as usize) {
+            if rank >= from && rank < to { live.set(k as usize, false); m.set(k as usize, 0u64); }
+            rank = rank + 1u64;
+        }
+        k = k + 1u64;
+    }
+}
+
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let s: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let mut t = create_ctr::<typeof(W)>(&s, 1u64).unwrap();
+    let mut m: Vec<u64> = Vec::<u64>::new();
+    let mut live: Vec<bool> = Vec::<bool>::new();   // the model's key set (a weight may be 0)
+    let mut k: u64 = 0u64;
+    while k < M { m.push(0u64); live.push(false); k = k + 1u64; }
+    // scattered insertion order (1777 is prime to N)
+    let mut i: u64 = 0u64;
+    while i < N {
+        let key: u64 = (i * 1777u64) % N;
+        let w: u64 = (key * 7u64) % 13u64;   // a 0 every 13 keys
+        t.insert(key, w).unwrap();
+        m.set(key as usize, w);
+        live.set(key as usize, true);
+        i = i + 1u64;
+    }
+    // remove every 5th key, re-weight every 11th
+    k = 0u64;
+    while k < N {
+        if k % 5u64 == 0u64 {
+            let _r: bool = t.remove(k).unwrap();
+            m.set(k as usize, 0u64);
+            live.set(k as usize, false);
+        } else if k % 11u64 == 0u64 {
+            let _r2: bool = t.remove(k).unwrap();
+            t.insert(k, 100u64).unwrap();
+            m.set(k as usize, 100u64);
+        }
+        k = k + 1u64;
+    }
+    {
+        let tot: u64 = t.total_weight();
+        let mut bad: u64 = 0u64;
+        let mut r: u64 = 0u64;
+        while r < tot + 3u64 {
+            let c = t.sample(r);
+            let want: u64 = model_draw(&m, r);
+            if want == M {
+                if c.valid() { bad = bad + 1u64; }
+            } else if !c.valid() || c.key() != want || c.value() != m.get(want as usize) || c.pos() != t.rank_of(want) {
+                bad = bad + 1u64;
+            }
+            r = r + 37u64;
+        }
+        println!("size {} total_weight {} model {} mismatches {} violations {}", t.size(), tot, model_total(&m), bad, t.tree_violations());
+    }
+    // the batch: keys N..M ascending past the tree's last key
+    let mut bf = t.make_buffer();
+    k = N;
+    while k < M {
+        let w: u64 = k % 7u64;
+        bf.push(k, w);
+        m.set(k as usize, w);
+        live.set(k as usize, true);
+        k = k + 1u64;
+    }
+    if !t.insert_batch(&bf).unwrap() { println!("batch refused"); return 1i32; }
+    {
+        let tot: u64 = t.total_weight();
+        let mut bad: u64 = 0u64;
+        let mut r: u64 = 0u64;
+        while r < tot + 3u64 {
+            let c = t.sample(r);
+            let want: u64 = model_draw(&m, r);
+            if want == M {
+                if c.valid() { bad = bad + 1u64; }
+            } else if !c.valid() || c.key() != want || c.value() != m.get(want as usize) || c.pos() != t.rank_of(want) {
+                bad = bad + 1u64;
+            }
+            r = r + 37u64;
+        }
+        println!("size {} total_weight {} model {} mismatches {} violations {}", t.size(), tot, model_total(&m), bad, t.tree_violations());
+    }
+    // removal by position: ranks [100, 900) and [3000, 3600)
+    rm_ranks(&mut m, &mut live, 100u64, 900u64);
+    let _a: bool = t.remove_range(100u64, 900u64).unwrap();
+    rm_ranks(&mut m, &mut live, 3000u64, 3600u64);
+    let _b: bool = t.remove_range(3000u64, 3600u64).unwrap();
+    {
+        let tot: u64 = t.total_weight();
+        let mut bad: u64 = 0u64;
+        let mut r: u64 = 0u64;
+        while r < tot + 3u64 {
+            let c = t.sample(r);
+            let want: u64 = model_draw(&m, r);
+            if want == M {
+                if c.valid() { bad = bad + 1u64; }
+            } else if !c.valid() || c.key() != want || c.value() != m.get(want as usize) || c.pos() != t.rank_of(want) {
+                bad = bad + 1u64;
+            }
+            r = r + 37u64;
+        }
+        println!("size {} total_weight {} model {} mismatches {} violations {}", t.size(), tot, model_total(&m), bad, t.tree_violations());
+    }
+    return 0i32;
+}

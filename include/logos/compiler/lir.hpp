@@ -210,6 +210,7 @@ struct EWritLit {
     // [u64 size][bytes] and returns WritStatic{ptr=global+8}. `root` and
     // capture-related fields are ignored on this path.
     std::string                              static_blob;
+    uint8_t                                  frag = 0;   // ADR 0059 D5: an ExprBlob's fragment kind, the top byte of the blob's size prefix
 };
 
 // ── Expression node payloads ──────────────────────────────────────────────
@@ -756,9 +757,9 @@ struct LAnnotationInstance {
 // program graph point into type_pool or into the string arena — do not
 // outlive LProgram.
 
-// LInstAnnotation / LDispatchEntry / LReflectGlobal: Stage E — migrated to
-// Writ mirrors. See lir_view::InstAnnotView / DispatchEntryView /
-// ReflectGlobalView (built via DeclBuilder). The C++ structs are gone.
+// LInstAnnotation / LDispatchEntry: Stage E — migrated to Writ mirrors. See
+// lir_view::InstAnnotView / DispatchEntryView (built via DeclBuilder). The C++
+// structs are gone.
 
 } // namespace logos::compiler::lir
 namespace logos::compiler { struct LirMirrorTable; }
@@ -851,12 +852,6 @@ struct LProgram {
     // Each entry: { source_file, joined_doc_text }. Append-only; downstream
     // rustdoc-style tooling consumes this directly. (Stage E: decl mirrors)
     std::vector<lir_view::ModuleInnerDocView> module_inner_docs;
-
-    // Populated by sema when reflect::<T>() is lowered; consumed by reflection_emit pass.
-    lir_view::ObjectMapRef reflect_requests; // Stage E: fqn-set as ObjectMap (null values)
-
-    // Populated by reflection_emit pass; consumed by mlir_gen.
-    std::vector<lir_view::ReflectGlobalView> reflection_globals;  // Stage E: decl mirrors
 
     // Phase 7 slice 12: trigger-name → handler-fn-name. Hook fns annotated
     // `#[metaprog_handler("trigger")]` register here; user items carrying
@@ -966,9 +961,8 @@ struct LProgram {
         std::string tparams;     // the item's own type-param list, verbatim
         std::vector<std::pair<std::string, std::string>> params;  // (name, type src), in order
         std::string query_text;  // the raw query body
-        std::string class_spec;  // the class DECLARATION, serialized — the
-                                 // binding needs its facts, and through them
-                                 // Canon's verdicts, at instantiation
+        std::string class_path;  // the class declaration's path, `pkg::Name`:
+                                 // its column types are handles (ADR 0060 R3)
         bool        is_pub = false;
         std::string file; int line = 0;   // the site, for diagnostics
     };
@@ -1389,8 +1383,8 @@ struct SemaOptions {
 // ADR 0059 R1c: a round's checker, kept after sema_lower for its metaprogram's type queries: a name
 // resolves as written code at that point resolves it (Logos design, ADR 0059 D2; the precedent is
 // C++26 P2996, whose `^^T` names T in the reflecting context). Queries run on the creating thread.
-// ADR 0059 R3: one relation a source type offers (stdlib metaprog source_rels), the facts the
-// natspec spells, with the types resolved: column types and reporters' return types at the source
+// ADR 0059 R3: one relation a source type offers (stdlib metaprog source_rels), its facts with the
+// types resolved: column types and reporters' return types at the source
 // type the question names. A null `ret` = the fn does not resolve.
 struct SourceRelRec {
     struct Fn  { std::string fn; TypeRef ret = nullptr; bool iter = false, batch = false; };
@@ -1406,6 +1400,15 @@ struct SourceRelRec {
     std::vector<Rep> ndv, aggs;
 };
 
+// ADR 0059 R3: a fn's signature as sema checked it (stdlib metaprog fn_sig / method_sig).
+struct FnSigRec {
+    std::string pkg, name;                       // the fn's package and declared name
+    bool is_method = false;
+    std::vector<TypeRef> params;                 // a method's receiver first
+    TypeRef ret = nullptr;
+    std::vector<std::pair<std::string, std::vector<std::string>>> generics;   // name, bound trait identities
+    std::vector<std::pair<TypeRef, std::string>> where;                       // a concrete subject's bound
+};
 struct ContainerDeclRec;
 class SemaResolver {
 public:
@@ -1417,15 +1420,20 @@ public:
     TypeRef type_at(writ::TinyMapView node, const writ::MemHolder* file, const std::vector<std::string>& tparams,
                     const lir_view::ObjectMapRef* lang, std::vector<std::string>& errs);
     // The identity (`pkg::Name`) of the trait `path` (`Ord`, `pkg::Ord`, `pkg.Ord`) names there; "" after an error.
-    std::string trait_at(std::string_view path, const writ::MemHolder* file, std::vector<std::string>& errs);
+    // `arity`, when given, receives the trait's type-parameter count.
+    std::string trait_at(std::string_view path, const writ::MemHolder* file, std::vector<std::string>& errs,
+                         size_t* arity = nullptr);
     // The declaration (`pkg::Name`) the path `node` names there, an alias itself (not its target): a type,
     // trait or alias, or with `value` a const or static; "" after an error.
     std::string item_at(writ::TinyMapView node, const writ::MemHolder* file, bool value, std::vector<std::string>& errs);
     // The relations the source type `site` offers; empty when it implements no source trait.
-    std::vector<SourceRelRec> source_rels(TypeRef site, std::vector<std::string>& errs);
+    // `refused`: a declaration its types refuse (left out of the record, which stays sound).
+    std::vector<SourceRelRec> source_rels(TypeRef site, std::vector<std::string>& errs, std::vector<std::string>& refused);
     // ADR 0060 Q4: the declaration record of the container `pkg::Name` an import declares (its columns resolved
     // in the declaring package); false after an error.
     bool container_decl(const std::string& key, ContainerDeclRec& out, std::vector<std::string>& errs);
+    // ADR 0059 R3: the free fn `pkg::name` (`self` null), or the method `name` of the type `self`; false after an error.
+    bool fn_sig(const std::string& path, TypeRef self, FnSigRec& out, std::vector<std::string>& errs);
 private:
     std::unique_ptr<Impl> impl_;
 };
@@ -1445,9 +1453,5 @@ lir::LProgram sema_lower(const std::vector<writ::Writ>& asts,
                           SemaOptions opts = {},
                           const std::vector<bool>& is_lazy = {},
                           const std::vector<std::string>& module_ids = {});
-
-// Build TypeInfo rodata blobs for types in reflect_requests and annotated datatypes.
-// Populates prog.reflection_globals with LReflectGlobal entries.
-lir::LProgram reflection_emit(lir::LProgram prog);
 
 } // namespace logos::compiler

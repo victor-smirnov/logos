@@ -29,8 +29,6 @@ fn check(at: u32) -> i64 {
     let h: TypeH = type_named("H", at);
     if !h.field_type(0u64).has_trait("Pod2") { return 5i64; }
     if h.field_type(1u64).has_trait("Pod2") { return 6i64; }
-    if !has_trait_named("Tag", "i64") || has_trait_named("Tag", "NoOrd") { return 7i64; }
-    if has_trait_named("Send", "Pinned") { return 8i64; }
     if !type_named("i64", 0u32).has_trait("mp_bridge_has_trait_candidates::Tag") { return 9i64; }
     return 0i64;
 }

@@ -108,7 +108,7 @@ std::unique_ptr<SemaCheckerSnapshot> read_back(writ::AnyVal root, const Codec& c
 // R5j: LR_TYPES holds every type the archive is the home of (by TYPE_RID), LR_INDEX
 // maps a bucket key to them, LR_DEPS names the archives its producer adopted from.
 // LR_DEPS and LSEC SR_DEPS are [name, digest]* (ADR 0046 D4).
-enum LirRootKey : uint8_t { LR_ASTS = 1, LR_TYPES, LR_WREG, LR_WCFG, LR_WPAR, LR_PROBE, LR_INDEX, LR_DEPS, LR_SEMA, LR_VERSION };
+enum LirRootKey : uint8_t { LR_ASTS = 1, LR_TYPES, LR_WREG, LR_WCFG, LR_WPAR, LR_PROBE, LR_INDEX, LR_DEPS, LR_SEMA, LR_VERSION, LR_WSLOT };
 inline constexpr int64_t kLirVersion = 3;   // 2: ADR 0059 R2 (A) Writ scalars hash by value; 3: TB_FN_RET
 inline constexpr uint8_t kLirVectors = 12;
 inline constexpr uint8_t LF_OPS = kLirVectors + 1;

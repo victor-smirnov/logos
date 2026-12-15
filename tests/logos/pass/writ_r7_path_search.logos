@@ -1,0 +1,62 @@
+// ADR 0062 R7e: path search (Hermes Value::search) in Writ/Logos; the cases and
+// answers are the ones writ_exerciser_path checks on the Writ/C++ side. R7e-2b:
+// a path is EL (both sides parse with the parser generated from el.peg), so an
+// EL expression outside the path subset is an error at its node, and a text the
+// grammar rejects an error at the end of the furthest token parsed.
+package writ_r7_path_search; use logos.lang.ops;
+use logos.std.fmt;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.mem.writ.parser;
+use logos.mem.writ.stringify;
+use logos.mem.writ.path;
+use logos.lang.rc;
+use logos.lang.result;
+use logos.lang.option;
+use logos.mem.string;
+use logos.lang.str;
+
+fn show(root: WAny, p: &str) {
+    match search(root, p) {
+        Result::Ok(Option::Some(v)) => { println!("{} = {}", p, stringify(v).as_str()); }
+        Result::Ok(Option::None) => { println!("{} = none", p); }
+        Result::Err(at) => { println!("{} = error at {}", p, at); }
+    }
+}
+
+fn main() -> i32 {
+    let rc: Rc<Writ> = writ_rc(8192);
+    let h: &Writ = rc.deref();
+    let root: WAny = parse(h, include_str!("writ_r7_path_search.sdn"));
+    show(root, "code");
+    show(root, "quiz.sport.q1.question");
+    show(root, "quiz.sport.q1.options[2]");
+    show(root, "list[0].k_2");
+    show(root, "list[1]");
+    show(root, "missing");
+    show(root, "code.deeper");
+    show(root, "list[9]");
+    show(root, "");
+    show(root, ".code");
+    show(root, "list[]");
+    show(root, "list[0");
+    show(root, "quiz..sport");
+    show(root, "9lives");
+    show(root, "code + 1");
+    show(root, "list[0 + 1]");
+    show(root, "list[\"k\"]");
+    show(root, "len(list)");
+    show(root, "list[0u8].k_2");
+    show(root, "list[-1]");
+    show(root, "2f32");
+    show(root, "1e5x");
+    show(root, "9lives.x");
+    show(root, "list[99999999999999999999]");
+    show(root, "quiz[\"odd key\"]");
+    show(root, "quiz[\"sp\\x6Frt\"].q1.options[1]");
+    show(root, "quiz[\"sport\"][\"q1\"].question");
+    show(root, "code[\"x\"]");
+    show(root, "list[0][\"k_2\"]");
+    show(root, "quiz[\"a\\qb\"]");
+    return 0;
+}

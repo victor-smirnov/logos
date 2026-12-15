@@ -325,6 +325,15 @@ unsafe fn array_cmp(a: *const WArray<WAny>, b: *const WArray<WAny>) -> i32 {
     return 0;
 }
 
+/// The Writ order of two values of the number class (ints, decimals, floats): −1, 0
+/// or 1 by exact value, equal values of different classes ordered int < decimal < float.
+/// `mem.writ.equal` asks it for decimals, so 1.0 and 1.00 are one value.
+pub fn writ_num_order(a: WAny, b: WAny) -> i32 { return unsafe { num_cmp(&any_num(a), &any_num(b)) }; }
+
+/// The Writ order of two values: −1, 0 or 1, the order `writ_order` gives their views.
+/// Panics on a map or another unordered object (ADR 0048 OQ15: maps are never keys).
+pub fn writ_value_order(a: WAny, b: WAny) -> i32 { return unsafe { any_order(a, b) }; }
+
 /// The Writ order of two views: −1, 0 or 1. Total; see the module header.
 pub fn writ_order(a: &DView, b: &DView) -> i32 {
     let ca: i32 = class_of(a);

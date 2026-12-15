@@ -8,7 +8,7 @@ pub const C: WritStatic = @{ "key": <type:(str, i64)>, "q": <type:logos.lang.cmp
 
 fn check(off: u32) -> i64 {
     let s: TypeH = type_named("i16", off);   // no slot carries i16
-    if cfg_slot_type(s.doc_uid()).ix == s.ix { return 1i64; }
+    if cfg_slot_type(s.doc_uid() as u64).ix == s.ix { return 1i64; }
     return 0i64;
 }
 

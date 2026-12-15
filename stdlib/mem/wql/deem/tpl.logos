@@ -19,11 +19,11 @@ use logos.mem.string;             // String
 use logos.lang.num.float;         // f64_to_bits — FsKey f64 content-hash
 use logos.lang.str;               // str_eq / str_cmp / str_contains / str_starts_with / …
 use logos.lang.arith;             // wrapping_mul — the FNV mix wraps by design
-use logos.std.wql.ir;             // SExpr family + WRef (the shared IR)
+use logos.mem.writ.el_ir;             // SExpr family + WRef (the shared IR)
 use logos.std.wql.el;             // EL_TY_* / OP_* / builtin registry / agg rule table
 use logos.std.wql.optimize;       // simplify_sexpr / simplify_rexpr_ref + TermList analysis
-use logos.std.wql.trama;          // TStmt family + chain_array / next_of_stmt / ttext_str
-use logos.std.wql.trama_parser;   // parse_tpl — the reused generated template parser
+use logos.mem.writ.trama;          // TStmt family + chain_array / next_of_stmt / ttext_str
+use logos.mem.writ.trama_parser;   // parse_tpl — the reused generated template parser
 use logos.std.wql.plan;           // RQuery / RQProgram — the surface query plan views
 use logos.std.wql.wql_surface_parser;  // parse_program — the reused generated query parser
 use logos.std.wql.lower;          // lower_rquery_to_rexpr — the reused PLAN→ALGEBRA lowering
@@ -208,7 +208,7 @@ fn field_read<'d>(cat: &SchemaCatalog<'d>, w: WAny, fname: &'d str) -> RtVal<'d>
 // `QPlan.agg_argu` / `self.agg_argu`; and the sort COMPARATOR, which ranks
 // already-evaluated keys and keeps `QPlan.sordw`. Those are comparisons over
 // values, not evaluations of expressions.
-fn eval_sexpr<'d>(e: SExpr, cat: &SchemaCatalog<'d>, env: &QEnv<'d>, lb: *const RBinds<'d>,
+fn eval_sexpr<'d>(e: SExpr<'d>, cat: &SchemaCatalog<'d>, env: &QEnv<'d>, lb: *const RBinds<'d>,
               scratch: &'d Writ) -> RtVal<'d> {
     match e {
         SExpr::Lit(l) => {
@@ -1103,6 +1103,10 @@ fn check_expr(e: SExpr, cat: &SchemaCatalog, env: &QEnv, strict: bool,
             chk_fail(chk, "`as` is not supported in a template expression", "", "", "", "");
             return ct(CT_UNKNOWN);
         }
+        SExpr::Index(_) => {
+            chk_fail(chk, "indexing is not supported in a template expression", "", "", "", "");
+            return ct(CT_UNKNOWN);
+        }
         SExpr::Un(u) => {
             let at: CTy = check_expr(u.arg_expr(), cat, env, strict, lb, chk, reg);
             if chk.failed { return ct(CT_UNKNOWN); }
@@ -1363,7 +1367,7 @@ fn chk_fail_p(chk: *mut Chk, a: &str, b: &str, d: &str, e: &str, f: &str) {
 }
 
 // An SExpr view from a raw arena word (the provenance-laundering idiom).
-fn sx_of(w: i64) -> SExpr { return unsafe { WAny::ref_to(w as *const u8) }.view::<SExpr>(); }
+fn sx_of<'w>(w: i64) -> SExpr<'w> { return unsafe { WAny::ref_to(w as *const u8) }.view::<SExpr>(); }
 
 // Evaluate an EL expression at a query BOUNDARY (filter predicate, projection
 // cell, join/group key, aggregate arg). If the evaluation produced a math error
@@ -1376,7 +1380,7 @@ fn sx_of(w: i64) -> SExpr { return unsafe { WAny::ref_to(w as *const u8) }.view:
 // sites ever passed true, which is why one expression had two values. The claim
 // is a property of the expression and now rides on its nodes (`SBin.ordw`), so
 // every boundary evaluates the same expression the same way.
-fn eval_sx<'d>(e: SExpr, cat: &SchemaCatalog<'d>, env: &QEnv<'d>, lb: *const RBinds<'d>,
+fn eval_sx<'d>(e: SExpr<'d>, cat: &SchemaCatalog<'d>, env: &QEnv<'d>, lb: *const RBinds<'d>,
            scratch: &'d Writ, chk: *mut Chk) -> RtVal<'d> {
     let v: RtVal = eval_sexpr(e, cat, env, lb, scratch);
     if rt_is_err(v) {

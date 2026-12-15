@@ -1,0 +1,69 @@
+// ADR 0060 R6 S2 (D7): a `Type` value is a view of its type's document. `type_of::<T>()` in a generic body gives
+// each instance the document `<type:T>` gives (writ_equal), for a builtin, a local struct, a generic instance,
+// a tuple, an array and a reference; its methods read the document (name in rustc display form, size/align,
+// an array's len); the registry holds the document under its uid; a pack element (`tuple_elems_of`) and a
+// `quote_ty!` value are views too; `generic_of` is a document of kind Generic whose `arity()` is the parameter
+// count; `type_from_anyval` of a non-document is a null Type answering zeros.
+// Expected by hand: every check holds -> exit 0. Each check has its own code (1..19, 20+i per type).
+package metaprog_type_value_doc;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.type_doc;
+use logos.lang.writ.static_view;
+use logos.lang.writ.wstatic;
+use logos.lang.writ.anyval;
+use logos.mem.writ.equal;
+use logos.lang.str;
+use logos.lang.rtti;
+
+pub struct P { pub a: u64 }
+pub struct Wrap<X> { pub x: X }
+
+fn view_of<_T>() -> Type { return type_of::<_T>(); }   // _T: type-level only
+
+fn same(t: Type, d: WAny, code: i32) -> i32 {
+    if !writ_equal(t.doc().v, d) { return code; }
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let w: WritStatic = @{ "u": <type:u64>, "p": <type:P>, "g": <type:Wrap<i32>>, "t": <type:(u64, i32)>, "a": <type:[u8; 4]>, "r": <type:&P>, "i": <type:i32> };
+    let v: WView2 = wview2_from_ptr(w.ptr);
+    let mut rc: i32 = same(view_of::<u64>(), v.map_get(v.root(), "u"), 20i32);
+    if rc == 0i32 { rc = same(view_of::<P>(), v.map_get(v.root(), "p"), 21i32); }
+    if rc == 0i32 { rc = same(view_of::<Wrap<i32>>(), v.map_get(v.root(), "g"), 22i32); }
+    if rc == 0i32 { rc = same(view_of::<(u64, i32)>(), v.map_get(v.root(), "t"), 23i32); }
+    if rc == 0i32 { rc = same(view_of::<[u8; 4]>(), v.map_get(v.root(), "a"), 24i32); }
+    if rc == 0i32 { rc = same(view_of::<&P>(), v.map_get(v.root(), "r"), 25i32); }
+    if rc != 0i32 { return rc; }
+
+    let u: Type = type_of::<u64>();
+    if !str_eq(u.name(), "u64") || u.size() != 8i64 || u.align() != 8i64 || u.kind() != TYPE_KIND_U64 { return 1i32; }
+    let t: Type = type_of::<(u64, i32)>();
+    if !str_eq(t.name(), "(u64, i32)") || t.size() != 16i64 || t.align() != 8i64 || !t.is_some() { return 2i32; }
+    let a: Type = type_of::<[u8; 4]>();
+    if a.arity() != 4i64 || a.size() != 4i64 || !a.is_array() { return 3i32; }
+    if !str_eq(type_of::<P>().name(), "metaprog_type_value_doc.P") || !type_of::<P>().is_struct() { return 4i32; }
+    if view_of::<P>().uid() != type_of::<P>().uid() || view_of::<P>().uid() == view_of::<Wrap<i32>>().uid() { return 5i32; }
+
+    // The registry holds a Type value's document under its uid.
+    let found: Option<TypeDoc> = type_by_uid(type_of::<Wrap<i32>>().uid());
+    if found.is_none() || !writ_equal(found.unwrap().v, type_of::<Wrap<i32>>().doc().v) { return 6i32; }
+
+    // A pack element and a quote_ty! value view the same documents.
+    let es = tuple_elems_of::<(u64, i32)>();
+    if !writ_equal(es[1].doc().v, v.map_get(v.root(), "i")) || es[0].uid() != u.uid() { return 7i32; }
+    let q: Type = unsafe { quote_ty! { (u64, i32) } };
+    if !writ_equal(q.doc().v, t.doc().v) { return 8i32; }
+
+    // A generic constructor: kind Generic, its arity, no layout.
+    let g: Type = generic_of::<Wrap>();
+    if g.kind() != TYPE_KIND_GENERIC || g.arity() != 1i64 || g.size() != 0i64 || !str_eq(g.name(), "Wrap") { return 9i32; }
+    if g.uid() == 0u128 || g.uid() == view_of::<Wrap<i32>>().uid() { return 10i32; }
+
+    // type_from_anyval: a document is viewed, anything else is null and answers zeros.
+    let d: Type = type_from_anyval(v.map_get(v.root(), "p"));
+    if !d.is_some() || d.uid() != type_of::<P>().uid() { return 11i32; }
+    let n: Type = type_from_anyval(WAny::null());
+    if n.is_some() || n.kind() != 0u32 || n.uid() != 0u128 || n.size() != 0i64 || !str_eq(n.name(), "") { return 12i32; }
+    return 0i32;
+}

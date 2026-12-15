@@ -1,0 +1,15 @@
+// `&'b (dyn Tk7 + 'b)` passed where `&(dyn Tk7 + 'static)` is asked: the object bound 'b does not outlive 'static.
+// rustc 1.98.1 --edition 2021: error[E0521]: borrowed data escapes outside of function.
+package dyn_object_lifetime_coerce_to_static_fail;
+use logos.std.fmt;
+static mut G: i64 = 7;
+static P: i64 = 5;
+fn g<'a>() -> &'a i64 { unsafe { &*(&raw const G) } }
+struct W<A> { a: A }
+trait Tk7 { fn lk<'a>(&self) -> &'a i64 where Self: 'a; fn v(&self) -> i64; }
+impl<A> Tk7 for W<A> { fn lk<'a>(&self) -> &'a i64 where Self: 'a { g() } fn v(&self) -> i64 { 3 } }
+struct B<'c> { c: &'c i64 }
+impl<'c> Tk7 for B<'c> { fn lk<'a>(&self) -> &'a i64 where Self: 'a { g() } fn v(&self) -> i64 { *self.c } }
+fn need(t: &(dyn Tk7 + 'static)) -> i64 { t.v() }
+fn go<'b>(t: &'b (dyn Tk7 + 'b)) -> i64 { need(t) }
+fn main() { let w = W { a: &P }; println!("{}", go(&w)); }

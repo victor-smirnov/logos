@@ -27,7 +27,7 @@ fn main() -> i32 { unsafe {
     if found != (2 as i64) { return 71; }
 
     // count is u32 → size 4
-    if types[found as usize].size != (4 as i64) { return 72; }
+    if types[found as usize].size() != (4 as i64) { return 72; }
 
     // Negative case.
     let bogus: &str = "missing";

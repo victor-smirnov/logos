@@ -1,0 +1,10 @@
+exit: 0
+stdout:
+[{"k": 7}, {"k": 7}, "same", "same"]
+map once true
+string once true
+in dst true true
+not src true
+equal strings stay two true
+cycle true first 1
+cycle in dst true

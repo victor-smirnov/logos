@@ -12,10 +12,10 @@ fn main() -> i32 { unsafe {
     if is_integer(type_of::<char>()) { return 3; }
     if !is_primitive_kind(type_of::<char>()) { return 4; }
     if !is_primitive_kind(type_of::<usize>()) { return 5; }
-    if !name_eq(kind_name(type_of::<usize>().kind), "usize") { return 6; }
-    if !name_eq(kind_name(type_of::<isize>().kind), "isize") { return 7; }
-    if !name_eq(kind_name(type_of::<char>().kind), "char") { return 8; }
-    if !name_eq(kind_name(type_of::<(i32, u8)>().kind), "Tuple") { return 9; }
+    if !name_eq(kind_name(type_of::<usize>().kind()), "usize") { return 6; }
+    if !name_eq(kind_name(type_of::<isize>().kind()), "isize") { return 7; }
+    if !name_eq(kind_name(type_of::<char>().kind()), "char") { return 8; }
+    if !name_eq(kind_name(type_of::<(i32, u8)>().kind()), "Tuple") { return 9; }
     if count_if::<u8, usize, isize, char, bool>(is_integer) != 3 { return 10; }
     return 0;
 } }

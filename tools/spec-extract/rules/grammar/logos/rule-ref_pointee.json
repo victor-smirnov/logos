@@ -124,17 +124,6 @@
       ]
     },
     {
-      "id": "pat.lit.bytes-rejected",
-      "domain": "pat",
-      "title": "Byte-string pattern rejected",
-      "statement": "A byte-string-literal pattern parses (PAT_BYTES) but sema currently rejects it, pending &[u8]-equality-matching codegen.",
-      "evidence": [
-        "tools/peg_gen_cpp/grammars/logos.peg#L2260-L2263",
-        "tools/peg_gen_cpp/grammars/logos.peg#L2200-L2203"
-      ],
-      "uncertainty": "Rejection is stated as provisional (\"until codegen ... lands\"); reflects current compiler behavior, not necessarily a permanent restriction."
-    },
-    {
       "id": "pat.lit.integer",
       "domain": "pat",
       "title": "Integer literal patterns",

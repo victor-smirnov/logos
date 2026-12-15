@@ -31,7 +31,8 @@ public:
     // `self: trait` (an identity); a type variable holds what its `bounds`
     // (identities, by parameter name) imply, and Sized.
     bool holds(lir::LProgram& prog, TypeRef self, std::string_view trait,
-               const std::map<std::string, std::vector<std::string>>& bounds);
+               const std::map<std::string, std::vector<std::string>>& bounds,
+               const std::vector<TypeRef>& args = {});
     // {size, align} of a sized type without type variables; nullopt when the layout engine declines.
     std::optional<std::pair<uint64_t, uint64_t>> layout(lir::LProgram& prog, TypeRef t);
     // `t` with type variables replaced by name.
@@ -39,8 +40,6 @@ public:
     // A struct or enum declaration of the round's sema program, by `pkg::Name`.
     lir_view::StructView struct_decl(std::string_view path);
     lir_view::EnumView enum_decl(std::string_view path);
-    // type_of::<T>().uid of `t` (ADR 0059 stable_id).
-    uint64_t stable_id(lir::LProgram& prog, TypeRef t);
     // `t` has no static size: a pointer to it carries metadata (ADR 0055 pointee_meta).
     bool is_unsized(lir::LProgram& prog, TypeRef t);
     // The pointee of a slice or custom-DST reference: `&[T]` gives `[T]` (the obligation env's

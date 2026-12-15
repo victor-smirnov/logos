@@ -323,7 +323,7 @@ struct ArmDesc {
 struct VariantDesc {
     int64_t  disc      = 0;
     unsigned n_payload = 0;   // non-`()` payload fields
-    ArmDesc  arm{};           // meaningful when n_payload == 1
+    ArmDesc  arm{};           // one field: its arm; several: `nonnull_word_arm` of their word
 };
 
 enum class NicheKind : uint8_t { None, NullPtr, LowBit };
@@ -351,8 +351,8 @@ inline Niche classify_niche(bool zoned, std::span<const VariantDesc> vs) noexcep
     const VariantDesc* none_v = nullptr;
     const VariantDesc* some_v = nullptr;
     for (auto& v : vs) {
-        if (v.n_payload == 0)      none_v = &v;
-        else if (v.n_payload == 1) some_v = &v;
+        if (v.n_payload == 0) none_v = &v;
+        else                  some_v = &v;   // several fields: `arm` names their never-null word
     }
     if (none_v && some_v &&
         (some_v->arm.kind == ArmKind::Ref ||
@@ -483,6 +483,67 @@ inline ArmDesc arm_desc_of_kind(TypeRef t, uint64_t pointee_align,
         a.kind = ArmKind::Int; a.int_bits = bits; a.int_signed = sgn;
     }
     return a;
+}
+
+// ── rustc's null-pointer niche AT ANY DEPTH ─────────────────────────────────
+// The offset of a word inside a value of type `t` that its type says is never null: a reference or fn
+// pointer, a fat handle's never-null half, a `#[non_null]` wrapper's pointer, and in a struct, tuple,
+// closure or array the first member's such word at that member's offset. rustc takes a niche from any
+// field: `Option<(i64, &T)>` and `Option<{i64, &T}>` are 16 bytes. -1: none. A union has none (its
+// bytes are any member's), and so has an enum (its payload words are another variant's in its
+// sibling; its tag's spare values are not a niche here). The engine answers four questions:
+//   e.layout(t) -> L                           its layout of `t`
+//   e.members(t, std::vector<TypeRef>&, Shape&) -> bool   a struct's field types, substituted, and its
+//                                              `agg_shape` (false: no such struct)
+//   e.non_null(t) -> bool                      a `#[non_null]` struct
+//   e.dyn_tail(t) -> bool                      `t` names a struct whose tail is `dyn` (read for a raw DST pointer)
+template <class E>
+int nonnull_word(TypeRef t, E& e, int depth = 0) {
+    using K = LogosType::Kind;
+    if (!t || depth > 32) return -1;
+    const K k = t.kind();
+    if (int w = nonnull_fat_word(t, e.dyn_tail(t)); w >= 0) return w;
+    if (k == K::Ref || k == K::MutRef || k == K::FnPtr) return 0;
+    auto product = [&](auto&& elems) {
+        Agg a;
+        for (TypeRef m : elems) {
+            const uint64_t at = a.place(e.layout(m));
+            if (int w = nonnull_word(m, e, depth + 1); w >= 0) return int(at) + w;
+        }
+        return -1;
+    };
+    switch (k) {
+    case K::Tuple:   return product(t.tuple_elems());
+    case K::Closure: return product(t.closure_captures());
+    case K::Array:   return t.arr_size() > 0 ? nonnull_word(t.elem(), e, depth + 1) : -1;
+    case K::Struct: case K::ZonedStruct: {
+        if (e.non_null(t) && nonnull_wrapper_size(e.layout(t).size)) return 0;
+        std::vector<TypeRef> ms;
+        Shape shape = Shape::Product;
+        if (!e.members(t, ms, shape) || shape == Shape::Union || ms.empty()) return -1;
+        if (shape == Shape::Transparent) return nonnull_word(ms[0], e, depth + 1);
+        return product(ms);
+    }
+    default: return -1;
+    }
+}
+
+// A payload that is no pointer itself but holds a never-null word at `w` (`Some((i64, &T))`, or a
+// variant of several fields) is a null-pointer arm whose null word is at `w`.
+inline ArmDesc nonnull_word_arm(ArmDesc a, int w) noexcept {
+    if (a.kind == ArmKind::Other && w >= 0) { a.kind = ArmKind::NonNullWrapper; a.null_off = uint32_t(w); }
+    return a;
+}
+
+// The never-null word of a variant's payload fields, laid out as `EnumPayload` lays them: in order,
+// each at its alignment. `words[i]`: `nonnull_word` of field i.
+inline int payload_nonnull_word(std::span<const L> fields, std::span<const int> words) noexcept {
+    Agg a;
+    for (size_t i = 0; i < fields.size(); ++i) {
+        const uint64_t at = a.place(fields[i]);
+        if (i < words.size() && words[i] >= 0) return int(at) + words[i];
+    }
+    return -1;
 }
 
 // ── THE C-LIKE DISCRIMINANT'S LAYOUT, FROM ITS DECLARED BACKING KIND ────────

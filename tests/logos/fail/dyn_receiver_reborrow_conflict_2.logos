@@ -1,0 +1,9 @@
+// The reborrow of a `&mut dyn Tr` receiver is a loan of `*r`: rustc E0502.
+package dyn_receiver_reborrow_conflict_2;
+trait Tr { fn get(&self) -> i64; fn put(&mut self, v: i64); }
+struct A { x: i64 }
+impl Tr for A { fn get(&self) -> i64 { self.x } fn put(&mut self, v: i64) { self.x = v; } }
+trait Look { fn look(&self) -> i64; fn me(&self) -> &Self { self } fn me_m(&mut self) -> &mut Self { self } }
+impl Look for dyn Tr { fn look(&self) -> i64 { self.get() } }
+impl Look for [i64] { fn look(&self) -> i64 { self.len() as i64 } }
+fn main() -> i32 { let mut a = A { x: 3 }; let r: &mut dyn Tr = &mut a; let s = r.me(); r.put(2); return s.look() as i32; }

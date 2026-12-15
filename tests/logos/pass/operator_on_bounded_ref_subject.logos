@@ -1,0 +1,8 @@
+// Closed squeue row operator_on_bounded_ref_subject_refused: `a + b` at `a, b: &'a T` under `where &'a T:
+// Add<&'a T, Output = T>` was refused "cannot add `&'a T` to `&'a T`": a fn's where clause recorded a bare name's or
+// a projection's bounds only, so a reference subject's never reached the body, and the operator asked a bare
+// parameter's. rustc 1.98.1 --edition 2021: exit 7.
+package operator_on_bounded_ref_subject;
+use logos.lang.ops;
+fn s<'a, T: Copy>(a: &'a T, b: &'a T) -> T where &'a T: Add<&'a T, Output = T> { return a + b; }
+fn main() -> i32 { return s(&3i32, &4i32); }

@@ -262,8 +262,8 @@ def need_row(c):
     w = c["wrap"]
     if w == "hdl":
         return "R4p"  # ADR 0055 D8 / R4p: #[derive_coerce_pointee]
-    if w in INVALID or w == "recv":
-        return "R2"   # D1 Receiver, D2 validity
+    if w in INVALID:
+        return "R2"   # D2 validity (a user `Receiver` cell is R3's or R4's since D1 landed)
     if w == "deref" or c["site"] == "boxed" or c["shadow"] != "none":
         return "R3"   # D3 Receiver steps and shadowing
     if c["site"] == "dyn":

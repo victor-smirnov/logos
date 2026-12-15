@@ -6,7 +6,7 @@ use logos.std.compiler.metaprog;
 
 fn is_struct_like(t: Type) -> bool { return is_struct(t); }
 
-fn size_proj(t: Type) -> i64 { return t.size; }
+fn size_proj(t: Type) -> i64 { return t.size(); }
 
 pub struct Wide { pub a: i64, pub b: i64, pub c: i64, }
 pub struct Tiny { pub x: i32, }

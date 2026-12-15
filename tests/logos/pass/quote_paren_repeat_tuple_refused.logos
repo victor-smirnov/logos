@@ -1,0 +1,22 @@
+// SOUNDNESS QUEUE row quote_paren_repeat_tuple_refused (tier 3). In a quote, `( #(#xs),* )` (a
+// parenthesised comma repetition, the tuple of the spliced items) is read as a paren around the group
+// and splices null; only `( #(#xs),*, )` builds the tuple. Rust's `( $($x),* )` is the tuple (or the
+// paren for one item). Written by hand, got() = (1, 20).1 = 20 and main exits 0.
+// Found by deem (ADR 0059 X4a quote conversion); rowed: the quote grammar's paren vs
+// tuple decision around a repetition, outside X4a.
+package quote_paren_repeat_tuple_refused;
+use logos.std.compiler.metaprog;
+use logos.mem.collections.vec;
+
+#[metaprog_handler("ex")]
+fn ex_hook(t: u32) -> () {
+    let mut xs: Vec<ExprBlob> = Vec::<ExprBlob>::new();
+    xs.push(quote_expr! { 1i64 }); xs.push(quote_expr! { 20i64 });
+    let e: ExprBlob = quote_expr! { ( #(#xs),* ).1 };
+    let blob: QuoteItemBlob = quote_item! { fn got() -> i64 { return #(e); } };
+    unsafe { logos_emit_item_blob_subst(&blob); }
+    return;
+}
+#[ex]
+struct Anchor;
+fn main() -> i32 { return (got() - 20i64) as i32; }

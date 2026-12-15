@@ -1,0 +1,9 @@
+exit: 0
+stdout:
+["a", "B", "c"]
+popped "c"
+["a", "B"] len 2
+[]
+removed "zero"
+<Tiny> {3: "three", 7: "seven"} size 2
+<Tiny> {1: "one", 3: "three", 7: "seven"}

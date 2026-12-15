@@ -1,0 +1,7 @@
+// A generic struct instance whose fields at its arguments are Copy (`G<i64>`) is Copy for sema's move classifier too:
+// `Vec<G<i64>>::get` (by value, DIVERGENCES A17) was refused "element type `G<i64>` is not `Copy`" while `let h = g;`
+// copied it and `T: Copy` held. Neighbour of pass/auto_copy_struct_satisfies_copy_bound. Logos's own oracle: exit 10.
+package auto_copy_generic_instance_vec_get;
+struct G<T> { v: T }
+struct P { v: i64 }
+fn main() -> i32 { let mut a: Vec<G<i64>> = Vec::new(); a.push(G { v: 3 }); let mut b: Vec<P> = Vec::new(); b.push(P { v: 4 }); let x = a.get(0); let y = b.get(0); return (x.v + y.v + a.get(0).v) as i32; }

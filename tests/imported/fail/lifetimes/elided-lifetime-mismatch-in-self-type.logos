@@ -1,4 +1,4 @@
-// rustc lifetimes/elided-lifetime-mismatch-in-self-type.rs — upstream E0308 mismatched `self` parameter type
+// rustc lifetimes/elided-lifetime-mismatch-in-self-type.rs — upstream E0308; rustc 1.98.1 says E0307 (the receiver `&Pair<u8, i64>` does not reach Self), as logosc does 
 // imported batch B167 @ da5114692c9ebe46b869488c5f34f92eb10b98c1 (rust 1.100.0)
 // shelf: fail · was lifereg.R18
 package elided_lifetime_mismatch_in_self_type;

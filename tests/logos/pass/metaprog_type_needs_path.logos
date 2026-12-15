@@ -1,0 +1,40 @@
+// ADR 0059: `TypeH::needs_path(scope_node)`: a struct or enum whose bare name, written at that node of the hook's
+// module, does not name it (Logos design; the rule of sema's native-source column spelling). Local and imported
+// (`use logos.std.compiler.metaprog` -> TypeH) declarations need no path; a declaration of a package this file
+// does not import does (logos.lang.cell.BorrowError), and so does one whose bare name a local declaration of the
+// same name shadows; a non-nominal type never does; at scope 0 every nominal does.
+// Expected by hand: every check holds -> probe() == 0 -> exit 0. Each check has its own code (1..7).
+package metaprog_type_needs_path;
+use logos.std.compiler.metaprog;
+
+pub struct Local { pub a: i64 }
+pub struct BorrowError { pub b: i64 }
+
+fn check(off: u32) -> i64 {
+    if type_named("Local", off).needs_path(off) { return 1i64; }
+    if type_named("TypeH", off).needs_path(off) { return 2i64; }
+    if !type_named("logos.lang.cell.Cell<i64>", off).needs_path(off) { return 3i64; }
+    if type_named("BorrowError", off).needs_path(off) { return 4i64; }
+    if !type_named("logos.lang.cell.BorrowError", off).needs_path(off) { return 5i64; }
+    if type_named("i64", off).needs_path(off) || type_named("&Local", off).needs_path(off) { return 6i64; }
+    if !type_named("Local", off).needs_path(0u32) { return 7i64; }
+    return 0i64;
+}
+
+#[metaprog_handler("tnp")]
+fn tnp_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder == (0 as *mut u8) { return; }
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    em.buf.push_str("pub fn probe() -> i64 { return ");
+    em.buf.push_i64(check(target_offset));
+    em.buf.push_str("i64; }");
+    em.commit();
+    return;
+}
+
+#[tnp]
+pub struct Anchor { pub a: i64 }
+
+fn main() -> i32 { return probe() as i32; }

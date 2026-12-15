@@ -3,6 +3,9 @@
 #pragma once
 
 #include <new>
+#include <memory>
+#include <optional>
+#include <span>
 #include <cstring>
 #include <string_view>
 #include <type_traits>
@@ -34,8 +37,10 @@ public:
 
     // Create an empty document (root = null) in a fresh holder.
     [[nodiscard]] static logos::expected<WritCtr>
-    make(size_t capacity = 4096, ArenaMode mode = ArenaMode::MultiChunk) noexcept {
-        LOGOS_TRY(auto* h, MemHolder::make(capacity, mode));     // refcount 1
+    make(size_t capacity = 4096, ArenaMode mode = ArenaMode::MultiChunk,
+         std::pmr::memory_resource* res = nullptr,              // res nullptr = the default resource
+         size_t front = 0) noexcept {                           // bytes reserved before the image (Chunk::front)
+        LOGOS_TRY(auto* h, MemHolder::make(capacity, mode, res, front)); // refcount 1
         auto hr = init_header(h);
         if (!hr) { h->unref(); return std::unexpected(std::move(hr.error())); }
         return WritCtr(h, *hr);
@@ -44,16 +49,36 @@ public:
     // Load a document from a rigid single-segment blob (a compactify() dump). The
     // DocumentHeader is at offset 0 of the blob.
     [[nodiscard]] static logos::expected<WritCtr>
-    from_bytes(const void* data, size_t size, ArenaMode mode = ArenaMode::GrowableSingleChunk) noexcept {
-        LOGOS_TRY(auto* h, MemHolder::from_bytes(data, size, mode));   // refcount 1
+    from_bytes(const void* data, size_t size, ArenaMode mode = ArenaMode::GrowableSingleChunk,
+               std::pmr::memory_resource* res = nullptr) noexcept {
+        LOGOS_TRY(auto* h, MemHolder::from_bytes(data, size, mode, res));   // refcount 1
         auto* hdr = reinterpret_cast<DocumentHeader*>(h->arena().head().data());
         return WritCtr(h, hdr);
     }
 
+    // A received message (Hermes HermesCtr::from_buffer): the document image starts
+    // `header_size` bytes into `buffer`, which the document now owns. Read in place, no
+    // copy; growth appends chunks and never writes into it. Refused when the image is
+    // not 8-aligned or shorter than its header.
+    template <typename D>
+    [[nodiscard]] static logos::expected<WritCtr>
+    from_buffer(std::unique_ptr<uint8_t[], D> buffer, size_t size, size_t header_size,
+                std::pmr::memory_resource* res = nullptr) noexcept {
+        if (size < header_size + sizeof(DocumentHeader)
+            || reinterpret_cast<uintptr_t>(buffer.get() + header_size) % alignof(DocumentHeader) != 0)
+            return std::unexpected(logos::err(ErrCode::bad_image));
+        const uint8_t* image = buffer.get() + header_size;
+        std::shared_ptr<const void> keep(std::move(buffer));
+        return over_bytes(image, size - header_size, std::move(keep), ArenaMode::MultiChunk, res);
+    }
+    // The smallest document image (Hermes minimum_ctr_size()).
+    static constexpr size_t minimum_ctr_size() noexcept { return sizeof(DocumentHeader); }
+
     // The same over borrowed read-only bytes, no copy (a mapped archive member).
     [[nodiscard]] static logos::expected<WritCtr>
-    over_bytes(const void* data, size_t size, std::shared_ptr<const void> keep, ArenaMode mode) noexcept {
-        LOGOS_TRY(auto* h, MemHolder::over_bytes(data, size, std::move(keep), mode));
+    over_bytes(const void* data, size_t size, std::shared_ptr<const void> keep, ArenaMode mode,
+               std::pmr::memory_resource* res = nullptr) noexcept {
+        LOGOS_TRY(auto* h, MemHolder::over_bytes(data, size, std::move(keep), mode, res));
         auto* hdr = reinterpret_cast<DocumentHeader*>(h->arena().head().data());
         return WritCtr(h, hdr);
     }
@@ -113,6 +138,9 @@ public:
     AnyVal root()           const noexcept { auto* h = live_header(); return h ? h->root : AnyVal{}; }
     void   set_root(AnyVal v) noexcept { if (auto* h = live_header()) h->root = v; }
     Object root_object()    const noexcept { auto* h = live_header(); return h ? Object(h->root, holder_) : Object{}; }
+    // The root as Hermes HermesCtr::root(): nullopt when the document has none (a null
+    // root word: Writ does not tell an unset root from a null one).
+    MaybeObject maybe_root() const noexcept { Object o = root_object(); if (o.is_null()) return std::nullopt; return o; }
 
     // Seal the arena: forbid further allocations (the document becomes immutable).
     void seal() noexcept { holder_->arena().seal(); }
@@ -137,6 +165,13 @@ public:
     // wrapper rather than the raw pointer — use .offset()/.put()/.to_anyval()).
     [[nodiscard]] logos::expected<TinyMapView> make_tiny_map_view(uint64_t cap = 4) noexcept {
         LOGOS_TRY(auto* m, TinyObjectMap::create(arena(), cap));
+        return TinyMapView(m, holder_);
+    }
+    // A fresh tiny map made the document's root: a record's home (Hermes
+    // `TinyObjectBase(HermesCtr&)`; `R rec(*ctr.make_root_tiny_map())`).
+    [[nodiscard]] logos::expected<TinyMapView> make_root_tiny_map(uint64_t cap = 4) noexcept {
+        LOGOS_TRY(auto* m, TinyObjectMap::create(arena(), cap));
+        AnyVal a; a.set_ref(m); set_root(a);
         return TinyMapView(m, holder_);
     }
     [[nodiscard]] logos::expected<ArrayView> make_array(uint64_t cap = 4) noexcept {
@@ -193,6 +228,16 @@ public:
 
     // The single-segment blob bytes (valid only when this doc is single-chunk, e.g.
     // a compactify() result): {head().data(), head().used}.
+    // A single-chunk document's image, with the bytes reserved before it (Hermes
+    // span(): a message header is written into the front, then the whole block sent);
+    // nullopt for a document in more than one chunk.
+    std::optional<std::span<uint8_t>> framed_span() const noexcept {
+        Arena& a = holder_->arena();
+        if (a.chunk_count() != 1) return std::nullopt;
+        return std::span<uint8_t>(a.head().framed(), a.head().front + a.head().used);
+    }
+    // Bytes the document holds from its memory resource (Hermes memory_size()).
+    size_t memory_size() const noexcept { return holder_->arena().memory_size(); }
     const uint8_t* blob_data() const noexcept { return holder_->arena().head().data(); }
     size_t         blob_size() const noexcept { return holder_->arena().head().used; }
 

@@ -32,7 +32,7 @@ package logos.std.wql.optimize;
 
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
-use logos.std.wql.ir;
+use logos.mem.writ.el_ir;
 use logos.std.wql.el;      // OP_* operator ids
 use logos.lang.str;        // str_eq (identity-projection name match, Phase 3)
 
@@ -394,6 +394,7 @@ pub fn simplify_sexpr(e: SExpr, h: &Writ) -> WRef<SExpr> {
         SExpr::Comp(cp) => { return WRef::<SExpr>::from_any(cp.as_ref()); }
         // `x as T` is not folded (a constant conversion is the host's to do).
         SExpr::Cast(c)  => { return WRef::<SExpr>::from_any(c.as_ref()); }
+        SExpr::Index(ix) => { return WRef::<SExpr>::from_any(ix.as_ref()); }
     }
 }
 
@@ -484,6 +485,7 @@ pub fn refs_mask(e: SExpr, new_var: &str) -> i32 {
         SExpr::Bin(b)  => { return refs_mask(b.lhs_expr(), new_var) | refs_mask(b.rhs_expr(), new_var); }
         SExpr::Un(u)   => { return refs_mask(u.arg_expr(), new_var); }
         SExpr::Cast(c) => { return refs_mask(c.arg_expr(), new_var); }
+        SExpr::Index(ix) => { return refs_mask(ix.base_expr(), new_var) | refs_mask(ix.index_expr(), new_var); }
         SExpr::Cond(c) => {
             return refs_mask(c.cond_expr(), new_var)
                  | refs_mask(c.then_expr(), new_var)

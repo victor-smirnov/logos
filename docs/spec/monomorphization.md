@@ -1355,11 +1355,11 @@ When lowering a generic const's value expression, the const's type parameters ar
 
 Source: `src/compiler/sema_decl.cpp#L1564-L1572` · `src/compiler/sema_decl.cpp#L1596`
 
-### `const.def.initializer-const-evaluable` — Const/static initializer must be const-evaluable
+### `const.def.initializer-const-evaluable` — A const initializer is a const context
 
-A const/static initializer must be one of: a literal (int/bool/str/float/char/bytes/wstatic); a WritStatic literal (writ map/array/str/int/float/bool/null); a `metacall fn(...)`; a CAST/PAREN/UNARY of a const-evaluable operand; a BINOP whose both operands are const-evaluable; an array/tuple literal (deferred to a later, more specific check); a struct literal all of whose field-init values are const-evaluable (field-shorthand rejected); a VAR_REF to an already-collected module const/static or to a known free fn (fn-pointer constant); or `&X` where X is a VAR_REF to a module const or otherwise const-evaluable. Any other form (notably a bare fn call) is rejected, because it would silently inline at every read site rather than produce a compile-time constant.
+A `const` initializer is evaluated at compile time. Literals and arithmetic over them, constructors (struct / tuple / array / enum literals, tuple-struct and variant constructors), names of consts and statics, `&X`, fn items and closure literals are values. An operand that runs code (a fn, method or static call) is evaluated once, at compile time, as `metacall (operand)`: the largest operand whose value a metacall returns (a scalar, a `&str`, or a value with no pointer in its own bytes), under the borrows and constructors written around it (`&mk(7)`, `Some(&f(1))`); every read builds the value anew from the frozen bytes (a `Cell`'s `set` on a read changes a temporary; a destructor runs per read). Refused: such an operand whose value holds a pointer (`Vec::new()`), and a call in a generic const. A `static`'s initializer runs once, at startup.
 
-> **Divergence:** A2 — const-evaluable bare fn calls are not supported; the escape hatch is explicit `metacall fn(...)` (Rust would allow `const fn`).
+> **Divergence:** A2 — a plain `fn` plays `const fn`; compile-time evaluation is a metacall (Rust: `const fn` under the const evaluator). A compile-time value holding a pointer is not yet frozen (Rust: `const V: Vec<i64> = Vec::new();`).
 
 Related: `const.def.no-self-reference`
 
@@ -1730,7 +1730,7 @@ Source: `src/compiler/mono_clone.cpp#L1544-L1584`
 
 ### `mono.intrinsic.has-trait-of` — has-trait-of recovers T from a reflected Type value then resolves the trait
 
-`__has_trait_of__(trait, t: Type)` recovers the concrete T from t's StructLit `uid` field (itself produced by a `__type_uid_of__` call), chasing VarRef aliases up to 8 hops via type_let_inits_ to locate the StructLit, and then performs the same impl-table recursion as __has_trait__ to yield lit_bool.
+`__has_trait_of__(trait, t: Type)` recovers the concrete T from t's producer (a `__type_value_of__::<T>()` call, or a `__typelist_head__`/`__typelist_nth__` pack element), chasing VarRef aliases up to 8 hops via type_let_inits_, and then performs the same impl-table recursion as __has_trait__ to yield lit_bool.
 
 > **Divergence:** Logos reflection extension (Type-method form).
 
@@ -1770,9 +1770,9 @@ Source: `src/compiler/mono_clone.cpp#L1146-L1184`
 
 Source: `src/compiler/mono_clone.cpp#L1438-L1449`
 
-### `mono.intrinsic.type-kind-of` — type-kind-of yields the kind discriminant of substituted T
+### `mono.intrinsic.type-kind-of` — type-kind-of: removed (ADR 0060 R6 S2)
 
-`__type_kind_of__` is replaced by lit_int equal to the LogosType::Kind discriminant of the concrete substituted first type-arg (0 if type_args is empty).
+Removed by ADR 0060 R6 S2: a `Type`'s kind is its document's key 0 (intrinsic.reflect.type-struct-shape); no lowering emits `__type_kind_of__`.
 
 > **Divergence:** Logos reflection extension.
 
@@ -1786,9 +1786,9 @@ Each predicate yields lit_bool computed from the Kind of the concrete substitute
 
 Source: `src/compiler/mono_clone.cpp#L1482-L1529`
 
-### `mono.intrinsic.type-name-of` — type-name-of yields the canonical type string of T
+### `mono.intrinsic.type-name-of` — type-name-of: removed (ADR 0060 R6 S2)
 
-`__type_name_of__` is replaced by lit_str equal to the canonical `type_str(T)` of the concrete substituted first type-arg (empty string if type_args is empty).
+Removed by ADR 0060 R6 S2: a `Type`'s name is its document's key 2 (intrinsic.reflect.type-struct-shape); no lowering emits `__type_name_of__`.
 
 > **Divergence:** Logos reflection extension.
 
@@ -1796,7 +1796,7 @@ Source: `src/compiler/mono_clone.cpp#L1450-L1457`
 
 ### `mono.intrinsic.type-uid-of` — type-uid-of yields the two 64-bit halves of the nominal type UID
 
-`__type_uid_of__` is replaced by lit_int equal to the low 64 bits of the nominal TypeUID = type_hash_64bit(type_hash_23(type_id_canon(T))) for concrete substituted T (0 if type_args is empty or T is null); the uid `->` T mapping is recorded (uid_to_type_) for later reification (e.g. quote_ty!). `__type_uid_hi_of__` yields the high 64 bits, type_hash_hi64(type_hash_23(type_id_canon(T))), computed from the same canonical-name hash input so the two halves agree.
+`__type_uid_of__` is replaced by lit_int equal to the low 64 bits of the nominal TypeUID = type_hash_64bit(type_hash_23(type_id_canon(T))) for concrete substituted T (0 if type_args is empty or T is null). `__type_uid_hi_of__` yields the high 64 bits, type_hash_hi64(type_hash_23(type_id_canon(T))), computed from the same canonical-name hash input so the two halves agree.
 
 > **Divergence:** Logos reflection extension.
 
@@ -1826,9 +1826,9 @@ Source: `src/compiler/mono_clone.cpp#L1755-L1762` · `src/compiler/mono_clone.cp
 
 ## `reflect_of` (`mono.reflect-of`)
 
-### `mono.reflect-of.zoned-request` — reflect_of on a non-generic zoned struct registers a reflect request
+### `mono.reflect-of.zoned-request` — reflect_of substitutes its type argument
 
-When reflect_of(T) monomorphizes to a ZonedStruct with no type arguments, the struct's fully-qualified name (pkg::name) is recorded as a reflect request for the emitted program.
+reflect_of(T) monomorphizes by substituting T; mlir-gen builds the substituted type's document (ADR 0060 R6 S3: there are no reflect requests).
 
 Source: `src/compiler/mono_clone.cpp#L988-L1001`
 

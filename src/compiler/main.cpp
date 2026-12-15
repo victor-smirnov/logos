@@ -32,6 +32,7 @@
 #include <logos/compiler/lir_mirror.hpp>  // lir_mirror_macro_arg_get (metacall shim)
 #include <logos/compiler/rule_ir.hpp>    // logos_rule_ir (compiler-parsed rule IR handoff)
 #include <logos/compiler/mono.hpp>
+#include <logos/writ/schema_evo.hpp>
 #include <logos/writ/compat.hpp>
 
 #include <logos/writ/compat.hpp>
@@ -181,6 +182,26 @@ const char*                          g_current_hook_name = nullptr;
 // Each blob is laid out as `[u64 size][bytes]`; the shim returns
 // `&blob[8]` (past the size prefix) to match the ExprBlob/WritStatic ABI.
 const logos::compiler::lir_view::ObjectMapRef* g_macro_args = nullptr;
+
+// ADR 0059 D5: an ExprBlob's FRAGMENT KIND rides the top byte of its `[u64 size]` prefix: 0
+// untagged, 1 an expression (parse_expr / parse_block / quote_expr! / quote_block!), 2 a type
+// (parse_type / quote_type!). The producer sets it; a splice refuses a fragment its
+// placeholder's position cannot take. Every reader of the prefix masks it.
+constexpr uint64_t kBlobSizeMask = (uint64_t(1) << 56) - 1;
+constexpr uint8_t  kFragExpr = 1, kFragType = 2;
+static uint64_t blob_size_(const uint8_t* p) { uint64_t s = 0; std::memcpy(&s, p - 8, 8); return s & kBlobSizeMask; }
+static uint8_t  blob_frag_(const uint8_t* p) { uint64_t s = 0; std::memcpy(&s, p - 8, 8); return uint8_t(s >> 56); }
+static uint64_t blob_prefix_(uint64_t size, uint8_t frag) { return size | (uint64_t(frag) << 56); }
+// Why a fragment of kind `frag` cannot fill a placeholder node of code `code`; empty when it can.
+// An antiquote in an expression parses as VAR_REF, in a type as TYPE_REF.
+static std::string frag_misfit_(uint8_t frag, int32_t code) {
+    namespace la = logos::compiler::ast;
+    if (frag == kFragType && code == la::VAR_REF.code)
+        return "a type fragment (parse_type / quote_type!) is spliced where an expression goes";
+    if (frag == kFragExpr && code == la::TYPE_REF.code)
+        return "an expression fragment (parse_expr / parse_block / quote_expr! / quote_block!) is spliced where a type goes";
+    return {};
+}
 
 // `--dump-metaprog` provenance tracking. When the metaprog driver is
 // about to invoke a hook or metacall thunk, it sets g_current_emit_ctx
@@ -1236,13 +1257,13 @@ static int render_deem_plan_chunks(const logos::compiler::lir::LProgram& prog,
         chunk += esc_lit(p.query_text);
         chunk += "\", \"";
         chunk += esc_lit(family);
-        chunk += "\", \"";
-        chunk += esc_lit(p.class_spec);
         // The deem declaration's own package: the item it lowers to lives there
         // (Rust: a macro-emitted item belongs where it was declared), not in
         // this chunk's logos.gen.
         chunk += "\", \"";
         chunk += esc_lit(p.package);
+        chunk += "\", \"";
+        chunk += esc_lit(p.class_path);
         chunk += "\");\n";
         if (logos_emit_source(chunk.c_str())) ++emitted;
     }
@@ -1355,9 +1376,31 @@ extern "C" void logos_emit_unit_pop() {
 //   RECEIVER; FIELD_READ `x.#f` -> FIELD; CALL `#f(args)` -> CALLEE (its ARGS
 //   then a bare list, see unwrap_call_args); `E::#v` (variant pattern or
 //   literal carrying NAME) -> FIELD; anything else -> NAME.
+// A Writ string literal's VALUE: the text quoted and escaped.
+static std::string writ_str_quoted_(std::string_view t) {
+    std::string q = "\"";
+    for (char c : t)
+        q += c == '"' ? "\\\"" : c == '\\' ? "\\\\" : c == '\n' ? "\\n" : c == '\t' ? "\\t"
+           : c == '\r' ? "\\r" : c == '\0' ? "\\0" : std::string(1, c);
+    return q + '"';
+}
+// An Ident at a Writ value (`#( "k": #names ),*` in a quote, ADR 0059 gaps d/e)
+// is the Writ string of its text: VALUE quoted, the node a WRIT_STR.
+static bool writ_ident_string_(logos::writ::Writ& doc, uint32_t off, std::string_view text) {
+    namespace la = logos::compiler::ast;
+    auto se = doc.make_string(writ_str_quoted_(text));
+    if (!se) return false;
+    auto t = logos::writ::TinyMapView(logos::writ::arena_offset_t(off), doc.holder());
+    (void)t.put(la::VALUE.code, logos::writ::AnyVal::from_offset(logos::writ::WritAccess::base(doc), se->offset()));
+    t = logos::writ::TinyMapView(logos::writ::arena_offset_t(off), doc.holder());
+    (void)t.put(la::CODE.code, logos::writ::AnyVal::from_value<int32_t>(la::WRIT_STR.code));
+    t = logos::writ::TinyMapView(logos::writ::arena_offset_t(off), doc.holder());
+    t.remove(la::NAME_VAR.code);
+    return true;
+}
 static uint8_t antiquote_ident_slot(int32_t nc, bool has_name, bool has_qual) {
     namespace la = logos::compiler::ast;
-    if (nc == la::LIT_STR.code || nc == la::REL_BIND.code) return la::VALUE.code;
+    if (nc == la::LIT_STR.code || nc == la::REL_BIND.code || nc == la::WRIT_ANTIQUOT.code) return la::VALUE.code;
     if (nc == la::STATIC_CALL.code) return la::RECEIVER.code;
     if (nc == la::FIELD_READ.code) return la::FIELD.code;
     if (nc == la::CALL.code && !has_qual) return la::CALLEE.code;
@@ -1403,10 +1446,24 @@ static AqValue aq_read_(const uint8_t* p, uint8_t tag) {
     }
     return v;
 }
+// ADR 0059 gap (b): `x.#i` with an unsigned integer is a tuple index (as Rust's
+// `syn::Index`): its decimal text, the node's FIELD under TUPLE_INDEX.
+static bool aq_tuple_index_(const AqValue& v, std::string& dec, std::string& why) {
+    namespace lc = logos::compiler;
+    const unsigned ki = unsigned(v.tag - lc::kAqInt0);
+    if (v.tag < lc::kAqInt0 || ki >= std::size(lc::kAqIntKinds) || lc::kAqIntKinds[ki].is_signed) {
+        why = "a field selector `x.#i` takes an Ident or an unsigned integer (a tuple index)";
+        return false;
+    }
+    unsigned __int128 m = v.bits;
+    dec.clear();
+    do { dec.insert(dec.begin(), char('0' + int(m % 10))); m /= 10; } while (m);
+    return true;
+}
 // The node a value becomes; 0 with `why` on a refusal. `params`: the generic
 // parameters declared around the splice (null: some are antiquoted — unknown).
 static uint32_t aq_node_(logos::writ::Writ& doc, const AqValue& v, const std::vector<std::string>* params,
-                         std::string& why, bool writ);
+                         std::string& why, bool writ, bool tyarg = false);
 
 // UnitGraph §1.2 — the DECLARING form. `unit_key` names the compile unit the
 // emitted items belong to; an emitter that already computed a family identity
@@ -1704,9 +1761,22 @@ extern "C" int32_t logos_emit_item_blob_subst_in(const void* blob_ptr,
         int32_t enc = nv.as_value<int32_t>();
         if (enc >= 0 && (enc & 0x1000000)) {   // ADR 0059 R2: a value antiquote
             const uint32_t vi = uint32_t(enc & 0xFFFFFF);
+            if (vi < values.size() && ctom.get(la::CODE.code).as_value<int32_t>() == la::FIELD_READ.code) {
+                std::string dec;
+                if (!aq_tuple_index_(values[vi], dec, subst_why)) { subst_failed = true; return true; }
+                auto se = doc.make_string(dec);
+                if (!se) { subst_failed = true; return true; }
+                auto t = logos::writ::TinyMapView(arena_offset_t(child_off), doc.holder());
+                (void)t.put(la::FIELD.code, AnyVal::from_offset(WritAccess::base(doc), se->offset()));
+                t = logos::writ::TinyMapView(arena_offset_t(child_off), doc.holder());
+                (void)t.put(la::CODE.code, AnyVal::from_value<int32_t>(la::TUPLE_INDEX.code));
+                t.remove(la::NAME_VAR.code);
+                return false;   // the receiver is substituted as any child
+            }
             const uint32_t n = vi < values.size()
                 ? aq_node_(doc, values[vi], aq_params_unknown ? nullptr : &aq_params, subst_why,
-                           ctom.get(la::CODE.code).as_value<int32_t>() == la::WRIT_ANTIQUOT.code) : 0;
+                           ctom.get(la::CODE.code).as_value<int32_t>() == la::WRIT_ANTIQUOT.code,
+                           ctom.get(la::CODE.code).as_value<int32_t>() == la::TYPE_REF.code) : 0;
             if (!n) { subst_failed = true; return true; }
             replace_in_parent(n);
             return true;
@@ -1727,6 +1797,10 @@ extern "C" int32_t logos_emit_item_blob_subst_in(const void* blob_ptr,
                 (unsigned long long)bidx);
             subst_why = std::format("spliced blob #{} is empty (its parse failed)", bidx);
             subst_failed = true; return true;
+        }
+        if (AnyVal cv = ctom.get(la::CODE.code); cv.is_value()) {
+            subst_why = frag_misfit_(blob_frag_(blob->blobs_blob + be.offset), cv.as_value<int32_t>());
+            if (!subst_why.empty()) { subst_failed = true; return true; }
         }
         auto inner_e = logos::writ::from_bytes_copy(
             blob->blobs_blob + be.offset, be.size);
@@ -1798,6 +1872,10 @@ extern "C" int32_t logos_emit_item_blob_subst_in(const void* blob_ptr,
                 "logos_emit_item_blob_subst: blob cursor %d pod %llu empty\n",
                 cidx, (unsigned long long)iter);
             subst_failed = true; return 0;
+        }
+        if (AnyVal cv = ntom.get(la::CODE.code); cv.is_value()) {
+            subst_why = frag_misfit_(blob_frag_(pod.ptr), cv.as_value<int32_t>());
+            if (!subst_why.empty()) { subst_failed = true; return 0; }
         }
         auto inner_e = logos::writ::from_bytes_copy(pod.ptr, pod.len);
         if (!inner_e) {
@@ -1884,6 +1962,13 @@ extern "C" int32_t logos_emit_item_blob_subst_in(const void* blob_ptr,
                                     nc = tom.get(la::CODE.code).as_value<int32_t>();
                                 const uint8_t slot = antiquote_ident_slot(nc, tom.has_key(la::NAME.code),
                                                                           tom.has_key(la::QUAL_PARTS.code));
+                                if (nc == la::WRIT_ANTIQUOT.code) {
+                                    if (!writ_ident_string_(doc, off, std::string_view(
+                                            reinterpret_cast<const char*>(pod.ptr), pod.len))) subst_failed = true;
+                                    dbase = WritAccess::base(doc);
+                                    tom = logos::writ::TinyMapView(arena_offset_t(off), doc.holder());
+                                    return;
+                                }
                                 if (slot == la::CALLEE.code) {
                                     unwrap_call_args(doc, off);
                                     dbase = WritAccess::base(doc);
@@ -2524,6 +2609,12 @@ extern "C" int32_t logos_emit_item_blob_subst_in(const void* blob_ptr,
                     nc = tom.get(la::CODE.code).as_value<int32_t>();
                 const uint8_t target_slot = antiquote_ident_slot(nc, tom.has_key(la::NAME.code),
                                                                  tom.has_key(la::QUAL_PARTS.code));
+                if (nc == la::WRIT_ANTIQUOT.code) {
+                    if (!writ_ident_string_(doc, off, std::string_view(
+                            reinterpret_cast<const char*>(idp.ptr), idp.len))) { subst_failed = true; return; }
+                    dbase = WritAccess::base(doc);
+                    tom = logos::writ::TinyMapView(arena_offset_t(off), doc.holder());
+                } else {
                 if (target_slot == la::CALLEE.code) {
                     unwrap_call_args(doc, off);
                     dbase = WritAccess::base(doc);
@@ -2534,6 +2625,7 @@ extern "C" int32_t logos_emit_item_blob_subst_in(const void* blob_ptr,
                 dbase = WritAccess::base(doc);
                 tom = logos::writ::TinyMapView(arena_offset_t(off), doc.holder());
                 tom.remove(la::NAME_VAR.code);
+                }
             }
         }
         // `pub(#v)` visibility antiquote — consume BEFORE walking children.
@@ -3223,10 +3315,8 @@ extern "C" const uint8_t* logos_qib_pack_blobs(
     for (uint64_t i = 0; i < n; ++i) {
         const uint8_t* p = arr[i];
         if (p) {
-            uint64_t sz = 0;
-            std::memcpy(&sz, p - 8, 8);
-            sizes[i] = sz;
-            total_body += sz;
+            sizes[i] = blob_size_(p);
+            total_body += 8 + sizes[i];   // the prefix too: it carries the fragment kind
         }
     }
     uint64_t total = hdr_bytes + total_body;
@@ -3239,8 +3329,9 @@ extern "C" const uint8_t* logos_qib_pack_blobs(
         entries[i].offset = byte_off;
         entries[i].size   = sizes[i];
         if (arr[i] && sizes[i] > 0) {
-            std::memcpy(buf + byte_off, arr[i], sizes[i]);
-            byte_off += sizes[i];
+            std::memcpy(buf + byte_off, arr[i] - 8, 8 + sizes[i]);
+            entries[i].offset = byte_off + 8;
+            byte_off += 8 + sizes[i];
         }
     }
     return buf;
@@ -3301,12 +3392,7 @@ extern "C" const uint8_t* logos_qib_pack_cursors(
     auto depth_of = [&](uint64_t i) -> uint8_t {
         return depths ? depths[i] : 1;
     };
-    auto blob_size_of = [](const BlobRefPod& b) -> uint64_t {
-        if (!b.ptr) return 0;
-        uint64_t sz = 0;
-        std::memcpy(&sz, b.ptr - 8, 8);
-        return sz;
-    };
+    auto blob_size_of = [](const BlobRefPod& b) -> uint64_t { return b.ptr ? blob_size_(b.ptr) : 0; };
 
     uint64_t hdr_bytes = 8 + n * sizeof(CursorHdr);
     // First pass: per-cursor OUTER count, total pods, total inner_counts
@@ -3329,7 +3415,7 @@ extern "C" const uint8_t* logos_qib_pack_cursors(
             outer_counts[i] = v->len;
             total_pods += v->len;
             for (uint64_t j = 0; j < v->len; ++j)
-                total_str += blob_size_of(v->ptr[j]);
+                total_str += 8 + blob_size_of(v->ptr[j]);
         } else if (depth_of(i) == 2) {
             const auto* vv = reinterpret_cast<const VecVecPod*>(arr[i]);
             if (!vv) continue;
@@ -3393,8 +3479,16 @@ extern "C" const uint8_t* logos_qib_pack_cursors(
             const auto* v = reinterpret_cast<const VecBlobPod*>(arr[i]);
             if (!v) continue;
             for (uint64_t j = 0; j < v->len; ++j) {
-                IdentPod src{v->ptr[j].ptr, blob_size_of(v->ptr[j])};
-                emit_pod(pods, j, src);
+                // the prefix rides along (its top byte is the fragment kind): the pod points past it
+                const uint8_t* p = v->ptr[j].ptr;
+                const uint64_t sz = blob_size_of(v->ptr[j]);
+                pods[j].len = sz;
+                pods[j].ptr = nullptr;
+                if (p && sz > 0) {
+                    std::memcpy(buf + str_off, p - 8, 8 + sz);
+                    pods[j].ptr = buf + str_off + 8;
+                    str_off += 8 + sz;
+                }
             }
             pod_off += v->len * sizeof(IdentPod);
         } else if (depth_of(i) >= 2) {
@@ -3627,6 +3721,8 @@ struct MpTargetScope {
     ~MpTargetScope() { g_mp_target = {}; }
 };
 using MpParams = std::vector<std::pair<std::string, std::vector<std::string>>>;
+// Owners whose parameters no declaration view answers: a fn signature (`fn:pkg::name`), ADR 0059 R3.
+static std::unordered_map<std::string, MpParams> g_mp_owner_params;
 static MpParams mp_params_(lc::MonoTypeOracle* o, const std::string& owner);
 static std::string mp_target_path_();
 static std::set<std::string> g_mp_texts;                   // answers' bytes, host-owned
@@ -3646,8 +3742,10 @@ static lc::TypeRef mp_adopt_(lc::TypeRef t) {
 static uint32_t mp_handle_(lc::TypeRef t, std::string_view owner) {
     if (!t) return 0;
     lc::TypeRef a = mp_adopt_(t);
-    auto uid = g_mp_pool.uid_of(a);
-    std::string key(reinterpret_cast<const char*>(uid.bytes), sizeof uid.bytes);
+    // A handle is the type itself, keyed by its interned node: the uid ignores regions (as TypeId does), and a
+    // `&str` keyed by it answered for the `&'static str` a hook had asked first (its spelling leaked into code).
+    const void* node = a.addr();
+    std::string key(reinterpret_cast<const char*>(&node), sizeof node);
     const bool tv = lc::type_contains_typevar(a);
     if (tv) { key += '\0'; key += owner; }
     auto [it, fresh] = g_mp_type_ix.try_emplace(std::move(key), static_cast<uint32_t>(g_mp_types.size()));
@@ -3712,9 +3810,9 @@ static uint32_t mp_member_(lc::MonoTypeOracle* o, const MpType& h, lc::TypeRef m
     return mp_handle_(s.empty() ? m : o->subst(*g_mp_prog, m, s), h.owner);
 }
 // The identity (`pkg::Name`) of the trait `path` names in the hook module (ADR 0059 R1c); "" after reporting.
-static std::string mp_trait_(const char* q, std::string_view path) {
+static std::string mp_trait_(const char* q, std::string_view path, size_t* arity = nullptr) {
     std::vector<std::string> errs;
-    std::string id = g_mp_resolver ? g_mp_resolver->trait_at(path, mp_hook_file_(), errs) : std::string();
+    std::string id = g_mp_resolver ? g_mp_resolver->trait_at(path, mp_hook_file_(), errs, arity) : std::string();
     if (!g_mp_resolver) errs.push_back("type queries run only in a metaprogram hook");
     for (auto& e : errs) logos_metaprog_error(std::format("{}: `{}`: {}", q, path, e).c_str());
     return errs.empty() ? id : std::string();
@@ -3789,17 +3887,26 @@ static MpParams mp_params_(lc::MonoTypeOracle* o, const std::string& owner) {
         });
     else if (owner == mp_target_path_())
         out = mp_target_ast_params_();
+    else if (auto it = g_mp_owner_params.find(owner); it != g_mp_owner_params.end())
+        out = it->second;
     return out;
 }
 // `t: trait` (a resolved identity) for a handle's type, its parameters bound by their owner's declaration.
-static bool mp_has_trait_(lc::MonoTypeOracle* o, const MpType& h, const std::string& trait) {
+// `args` empty: the trait at any arguments (has_trait); else exactly those (has_trait_args).
+static bool mp_has_trait_(lc::MonoTypeOracle* o, const MpType& h, const std::string& trait,
+                          const std::vector<lc::TypeRef>& args = {}) {
     for (auto& [tr, target] : g_mp_pending_impls)
-        if (tr == trait && (target == lc::type_str(h.t, true) || target == metaprog_simple_name_(mp_decl_path_(h.t))))
-            return true;
+        if (tr == trait && (target == lc::type_str(h.t, true) || target == metaprog_simple_name_(mp_decl_path_(h.t)))) {
+            if (args.empty()) return true;
+            // A derive's promise names no arguments: answering would be a guess.
+            logos_metaprog_error(std::format("has_trait_args: `{}: {}` is a derive pending in this round; "
+                                             "its arguments are not known yet", lc::type_str(h.t, true), trait).c_str());
+            return false;
+        }
     std::map<std::string, std::vector<std::string>> bounds;
     if (!h.owner.empty())
         for (auto& [n, bs] : mp_params_(o, h.owner)) bounds[n] = bs;
-    return o->holds(*g_mp_prog, h.t, trait, bounds);
+    return o->holds(*g_mp_prog, h.t, trait, bounds, args);
 }
 static const MpType* mp_get_(const char* q, uint32_t h) {
     if (h == 0) return nullptr;   // the error that produced it is reported
@@ -3978,7 +4085,7 @@ static uint32_t mp_type_tree_(logos::writ::Writ& doc, lc::TypeRef t, const std::
 }
 
 static uint32_t aq_node_(logos::writ::Writ& doc, const AqValue& v, const std::vector<std::string>* params,
-                         std::string& why, bool writ) {
+                         std::string& why, bool writ, bool tyarg) {
     namespace la = lc::ast;
     MpNodes b{doc};
     if (v.tag == lc::kAqTypeH) {
@@ -3993,19 +4100,17 @@ static uint32_t aq_node_(logos::writ::Writ& doc, const AqValue& v, const std::ve
     }
     if (v.tag == lc::kAqBool)
         return b.mk(writ ? la::WRIT_BOOL.code : la::LIT_BOOL.code, {}, {{la::VALUE.code, logos::writ::AnyVal::from_value(uint8_t(v.bits != 0))}});
-    if (v.tag == lc::kAqStr) {
-        std::string q = "\"";
-        for (char c : v.text)
-            q += c == '"' ? "\\\"" : c == '\\' ? "\\\\" : c == '\n' ? "\\n" : c == '\t' ? "\\t"
-               : c == '\r' ? "\\r" : c == '\0' ? "\\0" : std::string(1, c);
-        return b.mk(writ ? la::WRIT_STR.code : la::LIT_STR.code, {{la::VALUE.code, b.s(q + '"')}});
-    }
+    if (v.tag == lc::kAqStr)
+        return b.mk(writ ? la::WRIT_STR.code : la::LIT_STR.code, {{la::VALUE.code, b.s(writ_str_quoted_(v.text))}});
     const auto& ik = lc::kAqIntKinds[v.tag - lc::kAqInt0];
     const bool neg = ik.is_signed && (v.bits >> 127);
     unsigned __int128 mag = neg ? ~v.bits + 1 : v.bits;
     std::string dec;
     do { dec.insert(dec.begin(), char('0' + int(mag % 10))); mag /= 10; } while (mag);
     if (writ) return b.mk(neg ? la::WRIT_NEG_INT.code : la::WRIT_INT.code, {{la::VALUE.code, b.s(dec)}});   // no width
+    // A const generic argument: unsuffixed, as the parser reads `f::<2>` / `f::<-2>`.
+    if (tyarg) return neg ? b.mk(la::LIT_INT.code, {{la::VALUE.code, b.s(dec)}}, {{la::LO_NEG.code, logos::writ::AnyVal::from_value(uint8_t(1))}})
+                          : b.mk(la::LIT_INT.code, {{la::VALUE.code, b.s(dec)}});
     return b.mk(la::LIT_INT.code, {{la::VALUE.code, b.s((neg ? "-" : "") + dec + ik.suffix)}});
 }
 
@@ -4063,6 +4168,73 @@ extern "C" uint32_t logos_metaprog_slot_type(uint64_t uid) {
     }
     return mp_handle_(it->second, std::string());
 }
+// ── ADR 0059 R3: fn signatures (stdlib metaprog fn_sig / method_sig) ──
+static std::vector<std::pair<lc::FnSigRec, std::string>> g_mp_fns;   // the record, its parameters' owner
+static uint32_t mp_fn_open_(const char* q, const std::string& path, lc::TypeRef self) {
+    if (!mp_oracle_(q)) return 0;
+    if (!g_mp_resolver) { logos_metaprog_error(std::format("{}: runs only in a metaprogram hook", q).c_str()); return 0; }
+    lc::FnSigRec r;
+    std::vector<std::string> errs;
+    if (!g_mp_resolver->fn_sig(path, self, r, errs)) {
+        for (auto& e : errs) logos_metaprog_error(e.c_str());
+        if (errs.empty()) logos_metaprog_error(std::format("{}: `{}` did not resolve", q, path).c_str());
+        return 0;
+    }
+    for (auto& t : r.params) t = mp_adopt_(t);
+    r.ret = mp_adopt_(r.ret);
+    for (auto& w : r.where) w.first = mp_adopt_(w.first);
+    std::string owner = "fn:" + r.pkg + "::" + (self ? lc::type_str(self) + "::" : std::string()) + r.name;
+    g_mp_owner_params[owner] = r.generics;
+    g_mp_fns.emplace_back(std::move(r), std::move(owner));
+    return uint32_t(g_mp_fns.size());
+}
+// `path`: `pkg::name`, or a bare name of the hook's package.
+extern "C" uint32_t logos_metaprog_fn_open(const uint8_t* p, uint64_t len) {
+    std::string path(reinterpret_cast<const char*>(p), len);
+    if (path.find("::") == std::string::npos) path = mp_hook_pkg_() + "::" + path;
+    return mp_fn_open_("fn_sig", path, nullptr);
+}
+extern "C" uint32_t logos_metaprog_method_open(uint32_t h, const uint8_t* p, uint64_t len) {
+    const MpType* m = mp_get_("method_sig", h);
+    return m ? mp_fn_open_("method_sig", std::string(reinterpret_cast<const char*>(p), len), m->t) : 0;
+}
+extern "C" int64_t logos_metaprog_fn_query(uint32_t rec, uint32_t op, uint64_t i) {
+    if (rec == 0 || rec > g_mp_fns.size()) return 0;
+    const auto& [r, owner] = g_mp_fns[rec - 1];
+    auto h = [&, &owner = owner](lc::TypeRef t) -> int64_t {
+        return t ? mp_handle_(t, lc::type_contains_typevar(t) ? owner : std::string()) : 0;
+    };
+    auto loud = [&](const char* what) -> int64_t {
+        logos_metaprog_error(std::format("fn_sig: {} {} is out of range", what, i).c_str());
+        return 0;
+    };
+    switch (op) {
+    case 0: return int64_t(r.params.size());
+    case 1: return i < r.params.size() ? h(r.params[i]) : loud("parameter");
+    case 2: return h(r.ret);
+    case 3: return r.is_method;
+    case 4: return int64_t(r.generics.size());
+    case 5: return i < r.generics.size() ? int64_t(r.generics[i].second.size()) : loud("generic");
+    case 6: return int64_t(r.where.size());
+    case 7: return i < r.where.size() ? h(r.where[i].first) : loud("where-clause");
+    }
+    return 0;
+}
+// Text answers: 0 name, 1 pkg, 2 generic i's name, 3 generic i's bound j (trait identity), 4 where-clause i's trait.
+extern "C" const uint8_t* logos_metaprog_fn_text(uint32_t rec, uint32_t op, uint64_t i, uint64_t j, uint64_t* out_len) {
+    static const std::string none;
+    if (rec == 0 || rec > g_mp_fns.size()) return metaprog_answer_(&none, out_len);
+    const auto& r = g_mp_fns[rec - 1].first;
+    const std::string* s = &none;
+    switch (op) {
+    case 0: s = &r.name; break;
+    case 1: s = &r.pkg; break;
+    case 2: if (i < r.generics.size()) s = &r.generics[i].first; break;
+    case 3: if (i < r.generics.size() && j < r.generics[i].second.size()) s = &r.generics[i].second[j]; break;
+    case 4: if (i < r.where.size()) s = &r.where[i].second; break;
+    }
+    return metaprog_answer_(s, out_len);
+}
 // "" = the container item running now; else `pkg::Name`. 0 after reporting a miss.
 extern "C" uint32_t logos_metaprog_ctr_open(const uint8_t* p, uint64_t len) {
     std::string k = len ? std::string(reinterpret_cast<const char*>(p), len) : mp_target_path_();
@@ -4096,6 +4268,7 @@ extern "C" int64_t logos_metaprog_ctr_query(uint32_t rec, uint32_t op, uint64_t 
     case 7: return int64_t(r.statistics.size());
     case 8: return int64_t(r.gnames.size());
     case 9: return r.codec_ty ? mp_handle_(r.codec_ty, {}) : 0;
+    case 11: return int64_t(r.parts.size());
     case 10: { auto it = g_mp_ctr_ix.find(mp_target_path_()); return it != g_mp_ctr_ix.end() && it->second == rec ? g_mp_target.offset : 0; }
     }
     return 0;
@@ -4122,6 +4295,8 @@ extern "C" const uint8_t* logos_metaprog_ctr_text(uint32_t rec, uint32_t op, uin
     case 16: s = at(r.ops, [](auto& x) -> auto& { return x.verb; }); break;
     case 17: s = at(r.ops, [](auto& x) -> auto& { return x.ahead; }); break;
     case 18: s = at(r.ops, [](auto& x) -> auto& { return x.ainner; }); break;
+    case 19: s = at(r.parts, [](auto& x) -> auto& { return x.first; }); break;
+    case 20: s = at(r.parts, [](auto& x) -> auto& { return x.second; }); break;
     }
     return metaprog_answer_(s, out_len);
 }
@@ -4129,9 +4304,11 @@ extern "C" const uint8_t* logos_metaprog_ctr_text(uint32_t rec, uint32_t op, uin
 static std::vector<std::vector<lc::SourceRelRec>> g_mp_srcs(1);   // 0: after a reported error
 extern "C" uint32_t logos_metaprog_src_open(uint32_t h) {
     if (h == 0 || h >= g_mp_types.size()) return 0;
-    std::vector<std::string> errs;
+    std::vector<std::string> errs, refused;
     if (!g_mp_resolver) errs.push_back("type queries run only in a metaprogram hook");
-    auto rels = g_mp_resolver ? g_mp_resolver->source_rels(g_mp_types[h].t, errs) : std::vector<lc::SourceRelRec>{};
+    auto rels = g_mp_resolver ? g_mp_resolver->source_rels(g_mp_types[h].t, errs, refused) : std::vector<lc::SourceRelRec>{};
+    // A refused declaration is left out of a record that stays sound: the plan goes on, the compile fails.
+    for (auto& e : refused) logos_metaprog_error(std::format("source_rels: {}", e).c_str());
     for (auto& e : errs) logos_metaprog_error(std::format("source_rels: {}", e).c_str());
     if (!errs.empty()) return 0;
     g_mp_srcs.push_back(std::move(rels));
@@ -4279,6 +4456,29 @@ extern "C" int32_t logos_metaprog_type_has_trait(uint32_t h, const uint8_t* p, u
     std::string k = mp_trait_("has_trait", std::string_view(reinterpret_cast<const char*>(p), len));
     return !k.empty() && mp_has_trait_(o, *m, k) ? 1 : 0;
 }
+// `h: Trait<args..>`: every type argument given, none read as "any" (ADR 0059 has_trait_args).
+extern "C" int32_t logos_metaprog_type_has_trait_args(uint32_t h, const uint8_t* p, uint64_t len,
+                                                     const uint32_t* args, uint64_t n) {
+    const MpType* m = mp_get_("has_trait_args", h);
+    auto* o = m ? mp_oracle_("has_trait_args") : nullptr;
+    if (!o) return 0;
+    std::string_view path(reinterpret_cast<const char*>(p), len);
+    size_t arity = 0;
+    std::string k = mp_trait_("has_trait_args", path, &arity);
+    if (k.empty()) return 0;
+    if (n != arity) {
+        logos_metaprog_error(std::format("has_trait_args: `{}` takes {} type argument(s), {} given", path, arity, n).c_str());
+        return 0;
+    }
+    std::vector<lc::TypeRef> ts;
+    for (uint64_t i = 0; i < n; ++i) {
+        const MpType* a = mp_get_("has_trait_args", args[i]);
+        if (!a) return 0;
+        ts.push_back(a->t);
+    }
+    if (ts.empty()) return mp_has_trait_(o, *m, k) ? 1 : 0;
+    return mp_has_trait_(o, *m, k, ts) ? 1 : 0;
+}
 // Integer answers of a handle (ops: TYPE_Q_* of stdlib metaprog/typeh.logos); a
 // handle answer is a handle index.
 extern "C" int64_t logos_metaprog_type_query(uint32_t op, uint32_t h, uint64_t i, uint64_t j) {
@@ -4288,7 +4488,8 @@ extern "C" int64_t logos_metaprog_type_query(uint32_t op, uint32_t h, uint64_t i
         "tuple_elem", "array_elem", "array_len", "ref_pointee", "ref_mut", "generic_head", "arg_count",
         "arg", "field_count", "field_type", "field_vis", "field_visible_from", "variant_count",
         "variant_disc", "variant_payload_count", "variant_payload", "param_index", "param_bound_count",
-        "stable_id", "doc_uid", "doc_elem_count", "doc_elem", "doc_arg_count", "doc_arg", "doc_sized"};
+        "stable_id", "doc_uid", "doc_elem_count", "doc_elem", "doc_arg_count", "doc_arg", "doc_sized",
+        "needs_path"};
     const char* q = op < std::size(kName) ? kName[op] : "type query";
     const MpType* m = mp_get_(q, h);
     if (!m) return 0;
@@ -4403,21 +4604,47 @@ extern "C" int64_t logos_metaprog_type_query(uint32_t op, uint32_t h, uint64_t i
         auto* o = mp_oracle_(q);
         if (!o) return 0;
         auto ps = mp_params_(o, m->owner);
+        // A container named by path (container_decl_named, ADR 0060 R3): its record has the
+        // parameters' names, not their bounds.
+        if (ps.empty())
+            if (auto ci = g_mp_ctr_ix.find(m->owner); ci != g_mp_ctr_ix.end()) {
+                const auto& gn = g_mp_ctrs[ci->second - 1].gnames;
+                auto gi = std::find(gn.begin(), gn.end(), t.type_var_name());
+                if (gi == gn.end()) return loud(std::format("is no parameter of `{}`", m->owner));
+                if (op == 25) return loud(std::format("bounds of a parameter of container `{}` named by path are not recorded", m->owner));
+                return gi - gn.begin();
+            }
         auto it = std::find_if(ps.begin(), ps.end(), [&](auto& p) { return p.first == t.type_var_name(); });
         if (it == ps.end()) return loud(std::format("is no parameter of `{}`", m->owner));
         return op == 24 ? it - ps.begin() : static_cast<int64_t>(it->second.size());
     }
-    case 26: {
-        auto* o = mp_oracle_(q);
-        return o ? static_cast<int64_t>(o->stable_id(*g_mp_prog, t)) : 0;
-    }
     // ADR 0060 R2: the parts of t's document (type_doc), by the run-time document's rules.
-    case 27: { auto uid = g_mp_pool.uid_of(t); int64_t u = 0; std::memcpy(&u, uid.bytes, sizeof u); return u; }
+    case 26:   // stable_id: the same uid (R8 folded its second producer, MonoTypeOracle::stable_id)
+    case 27: return int64_t(i ? lc::type_doc_uid_hi(t) : lc::type_doc_uid(t));   // the TypeId uid, low half (i = 0) or high (R8)
     case 28: return int64_t(lc::type_doc_elems(t).size());
     case 29: { auto es = lc::type_doc_elems(t); return i < es.size() ? mp_handle_(es[i], m->owner) : loud(std::format("has no element {}", i)); }
     case 30: return int64_t(t.type_args().size());
     case 31: { auto as = t.type_args(); return i < as.size() ? mp_handle_(as[i], m->owner) : loud(std::format("has no argument {}", i)); }
     case 32: return lc::type_doc_sized(t, is_unsized);
+    case 33: {
+        // Does a struct or enum need its package path where node `i` of the hook's module stands?
+        // Its bare name, resolved there as written code resolves it, names some other declaration or
+        // none. At scope 0 (no file) every bare name does.
+        if (!nominal) return 0;
+        auto* file = mp_hook_file_();
+        if (!g_mp_resolver || !file) return loud("is asked outside a metaprogram hook");
+        if (i >= file->arena().head().used) return loud(std::format("{} is no node of the hook's module", i));
+        if (i == 0) return 1;
+        const std::string decl = mp_decl_path_(t);
+        const std::string bare(metaprog_simple_name_(decl));
+        lc::LogosParser parser(bare);
+        logos::writ::Writ doc = parser.parse_type_ref();
+        if (doc.is_null() || !parser.at_eof()) return 1;
+        std::vector<std::string> errs;
+        lc::TypeRef b = g_mp_resolver->type_at(logos::writ::as_tinymap(doc.root(), doc.holder()), file, {},
+                                               &g_mp_prog->lang_items, errs);
+        return !errs.empty() || !b || mp_decl_path_(b) != decl;
+    }
     }
     logos_metaprog_error(std::format("type query: unknown op {}", op).c_str());
     return 0;
@@ -4428,7 +4655,7 @@ extern "C" const uint8_t* logos_metaprog_type_text(uint32_t op, uint32_t h, uint
     using K = lc::LogosType::Kind;
     static constexpr const char* kName[] = {"spelling", "decl_path", "field_name", "field_vis_scope",
                                             "variant_name", "variant_field_name", "param_owner", "param_bound",
-                                            "doc_name"};
+                                            "doc_name", "annotations", "schema"};
     const char* q = op < std::size(kName) ? kName[op] : "type text";
     const MpType* m = mp_get_(q, h);
     if (!m) return metaprog_answer_(nullptr, out_len);
@@ -4441,6 +4668,42 @@ extern "C" const uint8_t* logos_metaprog_type_text(uint32_t op, uint32_t h, uint
     case 0: return mp_text_(lc::type_str(t, true), out_len);
     case 1: return mp_text_(mp_decl_path_(t), out_len);
     case 8: return mp_text_(lc::type_doc_name(t), out_len);   // a type document's name (ADR 0060 D1)
+    case 9: {   // a struct's annotations, its type document's key 9, as a Writ image; empty when it has none (R6 S3)
+        auto* o = mp_oracle_(q);
+        if (!o) return metaprog_answer_(nullptr, out_len);
+        if (t.kind() != K::Struct && t.kind() != K::ZonedStruct) return loud("is no struct");
+        auto doc = logos::writ::make_doc_single_chunk().get();
+        const logos::writ::AnyVal root = lc::type_doc_annotations(doc, o->struct_decl(mp_decl_path_(t)));
+        if (root.is_null()) return mp_text_(std::string(), out_len);
+        logos::writ::WritAccess::set_root_offset(doc, root);
+        auto packed = compactify(doc).get();
+        auto& ar = logos::writ::WritAccess::arena(packed);
+        return mp_text_(std::string(reinterpret_cast<const char*>(ar.head().data()), ar.total_used()), out_len);
+    }
+    case 10: {   // a schema's type document key 11 at this instance, as a Writ image; empty for no schema (ADR 0065 W6)
+        auto* o = mp_oracle_(q);
+        if (!o) return metaprog_answer_(nullptr, out_len);
+        if (t.kind() != K::Struct) return mp_text_(std::string(), out_len);
+        const std::string path = mp_decl_path_(t);
+        auto sd = o->struct_decl(path);
+        if (!sd || !sd.is_schema()) return mp_text_(std::string(), out_len);
+        auto ps = mp_decl_params_(o, path);
+        auto as = t.type_args();
+        std::vector<std::pair<std::string, lc::TypeRef>> s;
+        for (size_t k = 0; k < ps.size() && k < as.size(); ++k) s.emplace_back(ps[k], as[k]);
+        const auto* pool = g_mp_prog->type_pool.impl();
+        auto doc = logos::writ::make_doc_single_chunk().get();
+        const logos::writ::AnyVal root = lc::type_doc_schema(
+            doc, sd, lc::schema_instance_code_of(t, sd.schema_code(), sd.pkg()),
+            [&](lc::lir_view::SchemaFieldView f) {
+                lc::TypeRef ft = f.type(pool);
+                return s.empty() ? ft : o->subst(*g_mp_prog, ft, s);
+            });
+        logos::writ::WritAccess::set_root_offset(doc, root);
+        auto packed = compactify(doc).get();
+        auto& ar = logos::writ::WritAccess::arena(packed);
+        return mp_text_(std::string(reinterpret_cast<const char*>(ar.head().data()), ar.total_used()), out_len);
+    }
     case 2: case 3: {
         auto* o = mp_oracle_(q);
         if (!o) return metaprog_answer_(nullptr, out_len);
@@ -4476,15 +4739,13 @@ extern "C" const uint8_t* logos_metaprog_type_text(uint32_t op, uint32_t h, uint
     logos_metaprog_error(std::format("type text: unknown op {}", op).c_str());
     return metaprog_answer_(nullptr, out_len);
 }
-// ADR 0059 D4: has_impl is has_trait on the handle of the type spelled `ty`.
-extern "C" int32_t logos_metaprog_has_impl(const uint8_t* trait, uint64_t trait_len,
-                                           const uint8_t* ty, uint64_t ty_len) {
-    // At the hook target (its parameters in scope), else at the hook module's root.
+// The node a hook's type text resolves at: the hook target (its type parameters in scope, the module's
+// imports), else the hook module's root; 0 outside a hook. ADR 0059 D2 (stdlib metaprog target_scope).
+extern "C" uint32_t logos_metaprog_target_scope() {
     uint32_t at = g_mp_target.valid ? g_mp_target.offset : 0;
     if (auto* f = mp_hook_file_(); !at && f && (*g_asts)[g_user_root_idx].root().is_ref())
         at = uint32_t((*g_asts)[g_user_root_idx].root().resolve() - f->base());
-    uint32_t h = mp_type_text_("has_impl", std::string_view(reinterpret_cast<const char*>(ty), ty_len), at);
-    return h ? logos_metaprog_type_has_trait(h, trait, trait_len) : 0;
+    return at;
 }
 
 static std::vector<std::unique_ptr<std::string>> g_gensym_buf;
@@ -4528,6 +4789,17 @@ extern "C" const uint8_t* logos_metacall_freeze2(uint64_t root_word) {
     if (!buf) return nullptr;
     std::memcpy(buf, &size, 8);
     std::memcpy(buf + 8, data, size);
+    return buf + 8;
+}
+
+// A2 metacall of a pointer-free aggregate: the thunk passes the value's address and
+// size; copy the bytes into a malloc'd [u64 size][bytes] buffer (ptr past the prefix,
+// the WritStatic wire shape) before the value goes out of scope.
+extern "C" const uint8_t* logos_metacall_bytes(const uint8_t* p, uint64_t n) {
+    auto* buf = static_cast<uint8_t*>(std::malloc(8 + n));
+    if (!buf) return nullptr;
+    std::memcpy(buf, &n, 8);
+    if (n) std::memcpy(buf + 8, p, n);
     return buf + 8;
 }
 
@@ -4579,7 +4851,7 @@ extern "C" const uint8_t* logos_quote_expr_subst(
     struct SpanView {
         const IdentPod* slots;         // inline array of IdentPods
         uint64_t count;
-        uint64_t kind;                 // 0=ident, 1=expr_blob
+        uint64_t kind;                 // 0=ident, 1=expr_blob, 2=Vec<ExprBlob>, 3=value, 4=Vec<TypeH>, 5=Ident cursor
         const IdentPod* at(uint64_t i) const { return &slots[i]; }
     };
     // `[IdentSpan; N]` lays out inline as `[N x %IdentSpan]`.
@@ -4616,6 +4888,8 @@ extern "C" const uint8_t* logos_quote_expr_subst(
             "logos_quote_expr_subst: wrapper VALUE not pointer\n");
         return nullptr;
     }
+    const uint8_t out_frag = wrapper.get(la::OP.code).is_value()
+        ? uint8_t(wrapper.get(la::OP.code).as_value<int32_t>()) : 0;   // lower_quote_expr's fragment kind
     uint32_t src_root_off =
         static_cast<uint32_t>(expr_av.to_offset(src_base).value());
 
@@ -4682,11 +4956,10 @@ extern "C" const uint8_t* logos_quote_expr_subst(
                     // kind=2 (Vec<ExprBlob>) — a cursor BY KIND: count 1 and
                     //   even 0 are legitimate fold lengths (the -1 sentinel
                     //   below distinguishes "no cursor found").
-                    // kind=0 (Ident) — scalar and 1-element Vec cursors pack
-                    //   identically (count=1), so count > 1 stays the only
-                    //   safe discriminator.
-                    if (sp.kind == 2 || sp.kind == 4) return sp.count;
-                    if (sp.kind == 0 && sp.count > 1) return sp.count;
+                    // kind=5 (an Ident cursor, [Ident; N] or Vec<Ident>) — by
+                    //   kind too: a 0/1-length one is an optional (gaps d/e).
+                    //   kind=0 is a scalar Ident.
+                    if (sp.kind == 2 || sp.kind == 4 || sp.kind == 5) return sp.count;
                 }
             }
         }
@@ -4723,7 +4996,7 @@ extern "C" const uint8_t* logos_quote_expr_subst(
             int32_t idx = iv.as_value<int32_t>();
             if (idx >= 0 && static_cast<uint64_t>(idx) < idents_count) {
                 auto sp = get_span(idx);
-                if (sp.kind == 2 || sp.kind == 4 || (sp.kind == 0 && sp.count > 1)) out.push_back(sp.count);
+                if (sp.kind == 2 || sp.kind == 4 || sp.kind == 5) out.push_back(sp.count);
             }
         }
         for (uint8_t k = 0; k < TinyObjectMap::MAX_KEYS; ++k) {
@@ -4808,10 +5081,11 @@ extern "C" const uint8_t* logos_quote_expr_subst(
     // copy_node_raw recursion (their bytes back the src_base pointer).
     std::vector<logos::writ::Writ> inner_blob_docs;
 
-    // Expand REPEAT_GROUP body into a left-leaning BinOp tree of "&&".
+    // Expand REPEAT_GROUP body into a left-leaning BinOp tree of `op`
+    // ("&&" for `&&*`, "||" for `||*`, gap c).
     // For N==0 returns 0 (caller treats as null). For N==1 returns the
-    // single substituted body. For N>=2 builds (((b0 && b1) && b2)...).
-    auto expand_andand = [&](uint32_t body_off, uint64_t n) -> uint32_t {
+    // single substituted body. For N>=2 builds (((b0 op b1) op b2)...).
+    auto expand_andand = [&](uint32_t body_off, uint64_t n, std::string_view op) -> uint32_t {
         if (n == 0) return 0;
         cursor_i = 0;
         uint32_t acc = copy_expr(body_off);
@@ -4828,7 +5102,7 @@ extern "C" const uint8_t* logos_quote_expr_subst(
             };
             (void)bin().put(la::CODE.code,
                 AnyVal::from_value<int32_t>(la::BINOP.code));
-            auto op_e = dst_doc.make_string( std::string_view("&&"));
+            auto op_e = dst_doc.make_string(op);
             if (!op_e) return 0;
             uint32_t op_off = static_cast<uint32_t>(
                 op_e->offset().value());
@@ -4850,6 +5124,8 @@ extern "C" const uint8_t* logos_quote_expr_subst(
     // applying placeholder substitution and REPEAT_GROUP expansion.
     copy_expr = [&](uint32_t src_off) -> uint32_t {
         auto src_tom = logos::writ::TinyMapView(arena_offset_t(src_off), src_doc.holder());
+        std::string tuple_idx;   // `x.#i` with an unsigned integer: the index's text (gap b)
+        bool writ_str_set = false;   // an Ident at a Writ value became its string (gaps d/e)
         int32_t cd = 0;
         if (src_tom.has_key(la::CODE.code)) {
             AnyVal cav = src_tom.get(la::CODE.code);
@@ -4865,7 +5141,7 @@ extern "C" const uint8_t* logos_quote_expr_subst(
                 if (!sav.is_null() && !sav.is_pointer())
                     sep = sav.as_value<int32_t>();
             }
-            if (sep != 2) {
+            if (sep != 2 && sep != 3) {
                 std::fprintf(stderr,
                     "logos_quote_expr_subst: REPEAT_GROUP sep %d not implemented\n",
                     sep);
@@ -4884,7 +5160,7 @@ extern "C" const uint8_t* logos_quote_expr_subst(
                     "or an empty one in value position\n");
                 return 0;
             }
-            return expand_andand(body_off, n);
+            return expand_andand(body_off, n, sep == 3 ? std::string_view("||") : std::string_view("&&"));
         }
 
         // 5c Option B: ExprBlob splice. Detect placeholders whose span kind=1
@@ -4909,7 +5185,14 @@ extern "C" const uint8_t* logos_quote_expr_subst(
                     && static_cast<uint64_t>(idx0) < idents_count) {
                     SpanView sp0 = get_span(idx0);
                     // ADR 0059 R2: a value antiquote (3); R2b: a Vec<TypeH> cursor (4), its element at cursor_i.
-                    if (sp0.kind == 3 || sp0.kind == 4) {
+                    if (sp0.kind == 3 && cd == la::FIELD_READ.code) {   // `x.#i`: a tuple index (gap b)
+                        std::string why;
+                        if (!aq_tuple_index_(aq_read_(reinterpret_cast<const uint8_t*>(sp0.slots), uint8_t(sp0.count)),
+                                             tuple_idx, why)) {
+                            logos_metaprog_error(("quote_expr!: " + why).c_str());
+                            return 0;
+                        }
+                    } else if (sp0.kind == 3 || sp0.kind == 4) {
                         std::string why;
                         const auto* p = reinterpret_cast<const uint8_t*>(sp0.slots);
                         const uint64_t i = cursor_i >= 0 ? uint64_t(cursor_i) : 0;
@@ -4945,8 +5228,11 @@ extern "C" const uint8_t* logos_quote_expr_subst(
                                 "logos_quote_expr_subst: ExprBlob splice — null ptr\n");
                             return 0;
                         }
-                        uint64_t blob_size = 0;
-                        std::memcpy(&blob_size, blob_data - 8, 8);
+                        if (std::string why = frag_misfit_(blob_frag_(blob_data), cd); !why.empty()) {
+                            logos_metaprog_error(("quote_expr!: " + why).c_str());
+                            return 0;
+                        }
+                        uint64_t blob_size = blob_size_(blob_data);
                         auto inner_e = logos::writ::from_bytes_copy(
                             blob_data, blob_size);
                         if (!inner_e) {
@@ -5016,8 +5302,16 @@ extern "C" const uint8_t* logos_quote_expr_subst(
         //   - 100 (ObjectArray):  copy_array (handles REPEAT_GROUP splice)
         //   - else (98 TOM or untagged AST node): recurse copy_expr
         bool callee_set = false;
+        // `( #(#xs),* )` (paren_expr's TUPLE_LIT, OP 1): Rust's `( $($x),* )` —
+        // `()` for no item, the item for one, a tuple for two or more.
+        bool paren_rep = false;
+        if (cd == la::TUPLE_LIT.code && src_tom.has_key(la::OP.code)) {
+            AnyVal pv = src_tom.get(la::OP.code);
+            paren_rep = !pv.is_null() && !pv.is_pointer() && pv.as_value<int32_t>() == 1;
+        }
         for (uint8_t k = 0; k < TinyObjectMap::MAX_KEYS; ++k) {
             if (!src_tom.has_key(k)) continue;
+            if (paren_rep && k == la::OP.code) continue;
             // A TEMPLATE node's position is a line of the macro's own file,
             // which the expansion is not in; it takes the invocation's (sema
             // inherits the enclosing line inside a fragment), as rustc points
@@ -5029,6 +5323,12 @@ extern "C" const uint8_t* logos_quote_expr_subst(
             // for `#(field):val` antiquot) → resolve and emit NAME(string).
             // VAR_REF is short-circuited above; here we cover FIELD_INIT and
             // any future node that adopts the same antiquot convention.
+            if (k == la::NAME_VAR.code && !tuple_idx.empty()) {
+                auto se = dst_doc.make_string(tuple_idx);
+                if (!se) return 0;
+                (void)dst_tom().put(la::FIELD.code, AnyVal::from_offset(WritAccess::base(dst_doc), se->offset()));
+                continue;
+            }
             if (k == la::NAME_VAR.code && !av.is_null() && !av.is_pointer()) {
                 int32_t idx = av.as_value<int32_t>();
                 if (idx < 0
@@ -5042,6 +5342,14 @@ extern "C" const uint8_t* logos_quote_expr_subst(
                 uint64_t i = (sp.count == 1) ? 0
                     : (cursor_i >= 0 ? static_cast<uint64_t>(cursor_i) : 0);
                 if (i >= sp.count) return 0;
+                if (cd == la::WRIT_ANTIQUOT.code) {   // an Ident at a Writ value: its text as a Writ string
+                    auto se = dst_doc.make_string(writ_str_quoted_(std::string_view(
+                        reinterpret_cast<const char*>(sp.at(i)->ptr), sp.at(i)->len)));
+                    if (!se) return 0;
+                    (void)dst_tom().put(la::VALUE.code, AnyVal::from_offset(WritAccess::base(dst_doc), se->offset()));
+                    writ_str_set = true;
+                    continue;
+                }
                 uint32_t name_off = str_for_ident(sp.at(i));
                 if (name_off == 0) return 0;
                 // Where the substituted text lands: antiquote_ident_slot, the
@@ -5077,6 +5385,15 @@ extern "C" const uint8_t* logos_quote_expr_subst(
             } else if (tc == 100) {
                 uint32_t new_off = copy_array(child_off);
                 if (new_off == 0) return 0;
+                if (paren_rep && k == la::ITEMS.code) {
+                    auto items = ArrayView(arena_offset_t(new_off), dst_doc.holder());
+                    if (items.size() == 0) continue;   // `()`: the unit literal has no ITEMS
+                    if (items.size() == 1) {
+                        AnyVal e0 = items.get(0);
+                        if (!e0.is_pointer()) return 0;
+                        return static_cast<uint32_t>(e0.to_offset(WritAccess::base(dst_doc)).value());
+                    }
+                }
                 (void)dst_tom().put(k,
                     AnyVal::from_offset(WritAccess::base(dst_doc), arena_offset_t(new_off)));
             } else {
@@ -5086,6 +5403,10 @@ extern "C" const uint8_t* logos_quote_expr_subst(
                     AnyVal::from_offset(WritAccess::base(dst_doc), arena_offset_t(new_off)));
             }
         }
+        if (!tuple_idx.empty())
+            (void)dst_tom().put(la::CODE.code, AnyVal::from_value<int32_t>(la::TUPLE_INDEX.code));
+        if (writ_str_set)
+            (void)dst_tom().put(la::CODE.code, AnyVal::from_value<int32_t>(la::WRIT_STR.code));
         if (callee_set) unwrap_call_args(dst_doc, dst_off);
         return dst_off;
     };
@@ -5160,8 +5481,7 @@ extern "C" const uint8_t* logos_quote_expr_subst(
                 "logos_quote_expr_subst: stmt-list splice — null ptr\n");
             return -1;
         }
-        uint64_t blob_size = 0;
-        std::memcpy(&blob_size, blob_data - 8, 8);
+        uint64_t blob_size = blob_size_(blob_data);
         auto inner_e = logos::writ::from_bytes_copy(blob_data, blob_size);
         if (!inner_e) {
             std::fprintf(stderr,
@@ -5320,7 +5640,7 @@ extern "C" const uint8_t* logos_quote_expr_subst(
 
     uint8_t* buf = static_cast<uint8_t*>(std::malloc(8 + used));
     if (!buf) return nullptr;
-    uint64_t sz = used;
+    uint64_t sz = blob_prefix_(used, out_frag);
     std::memcpy(buf, &sz, 8);
     std::memcpy(buf + 8, data, used);
     return buf + 8;
@@ -5443,7 +5763,7 @@ extern "C" const uint8_t* logos_parse_as(const uint8_t* s, uint64_t len,
     size_t used = packed_arena.total_used();
     uint8_t* buf = static_cast<uint8_t*>(std::malloc(8 + used));
     if (!buf) return nullptr;
-    uint64_t sz = used;
+    uint64_t sz = blob_prefix_(used, rule_id == 1 ? kFragType : rule_id == 2 || rule_id == 4 ? kFragExpr : 0);
     std::memcpy(buf, &sz, 8);
     std::memcpy(buf + 8, data, used);
     return buf + 8;
@@ -5607,7 +5927,6 @@ static bool bind_metaprog_host_externs(logos::jit::Jit& jit, const char* who) {
         && bind("logos_qib_pack_values",           reinterpret_cast<void*>(&logos_qib_pack_values))
         && bind("logos_qib_free_cursors",          reinterpret_cast<void*>(&logos_qib_free_cursors))
         && bind("logos_metaprog_gensym",           reinterpret_cast<void*>(&logos_metaprog_gensym))
-        && bind("logos_metaprog_has_impl",         reinterpret_cast<void*>(&logos_metaprog_has_impl))
         && bind("logos_metaprog_value_known",      reinterpret_cast<void*>(&logos_metaprog_value_known))
         && bind("logos_metaprog_value_type",       reinterpret_cast<void*>(&logos_metaprog_value_type))
         && bind("logos_metaprog_field_type",       reinterpret_cast<void*>(&logos_metaprog_field_type))
@@ -5618,8 +5937,14 @@ static bool bind_metaprog_host_externs(logos::jit::Jit& jit, const char* who) {
         && bind("logos_metaprog_target_type",      reinterpret_cast<void*>(&logos_metaprog_target_type))
         && bind("logos_metaprog_type_of_node",     reinterpret_cast<void*>(&logos_metaprog_type_of_node))
         && bind("logos_metaprog_type_named",       reinterpret_cast<void*>(&logos_metaprog_type_named))
+        && bind("logos_metaprog_target_scope",     reinterpret_cast<void*>(&logos_metaprog_target_scope))
         && bind("logos_metaprog_slot_type",        reinterpret_cast<void*>(&logos_metaprog_slot_type))
+        && bind("logos_metaprog_fn_open",          reinterpret_cast<void*>(&logos_metaprog_fn_open))
+        && bind("logos_metaprog_method_open",      reinterpret_cast<void*>(&logos_metaprog_method_open))
+        && bind("logos_metaprog_fn_query",         reinterpret_cast<void*>(&logos_metaprog_fn_query))
+        && bind("logos_metaprog_fn_text",          reinterpret_cast<void*>(&logos_metaprog_fn_text))
         && bind("logos_metaprog_type_has_trait",   reinterpret_cast<void*>(&logos_metaprog_type_has_trait))
+        && bind("logos_metaprog_type_has_trait_args", reinterpret_cast<void*>(&logos_metaprog_type_has_trait_args))
         && bind("logos_metaprog_type_query",       reinterpret_cast<void*>(&logos_metaprog_type_query))
         && bind("logos_metaprog_type_text",        reinterpret_cast<void*>(&logos_metaprog_type_text))
         && bind("logos_metaprog_ctr_open",         reinterpret_cast<void*>(&logos_metaprog_ctr_open))
@@ -5629,6 +5954,7 @@ static bool bind_metaprog_host_externs(logos::jit::Jit& jit, const char* who) {
         && bind("logos_metaprog_src_query",        reinterpret_cast<void*>(&logos_metaprog_src_query))
         && bind("logos_metaprog_src_text",         reinterpret_cast<void*>(&logos_metaprog_src_text))
         && bind("logos_metacall_freeze2",          reinterpret_cast<void*>(&logos_metacall_freeze2))
+        && bind("logos_metacall_bytes",            reinterpret_cast<void*>(&logos_metacall_bytes))
         && bind("logos_metaprog_test_module_blob", reinterpret_cast<void*>(&logos_metaprog_test_module_blob))
         && bind("logos_test_make_bin_op_blob",     reinterpret_cast<void*>(&logos_test_make_bin_op_blob))
         && bind("logos_quote_expr_subst",          reinterpret_cast<void*>(&logos_quote_expr_subst))
@@ -5890,6 +6216,9 @@ int run_metaprog_dispatch(
     // (without re-emitting the body), then accumulated as new
     // emissions are observed.
     StrSet m6_prev_emitted_fns;
+    // M6.3 for globals: a strong global defined by an earlier round is
+    // declared, not redefined (a `static mut` in every round's module).
+    StrSet m6_prev_jit_globals;
     // ⚠ THE OTHER HALF OF M6.3, without which it silently returns wrong output.
     //
     // m6_prev_emitted_fns says "a function of this LINK NAME was emitted into
@@ -6329,8 +6658,6 @@ int run_metaprog_dispatch(
         for (auto& n : m6_prev_emitted_fns) meta_prog.binary_symbols.emplace(n);
         stat_step(_t2, "meta item-sites + re-sema", iter);
         auto _t3 = std::chrono::steady_clock::now();
-        meta_prog = reflection_emit(std::move(meta_prog));
-        stat_step(_t3, "reflection", iter);
         {
             // M6.2: thread prev iter's mono output for incremental clone.
             // ONLY when the sema cache provides shared TypePool + pools
@@ -6554,6 +6881,16 @@ int run_metaprog_dispatch(
             stats->add_count("  meta module: fns", fns, iter);
             stats->add_count("  meta module: DEFINED fns", defs, iter);
             stats->add_count("  meta module: basic blocks", bbs, iter);
+        }
+        for (auto& G : meta_llvm->globals()) {
+            if (G.isDeclaration() || !G.hasExternalLinkage()) continue;
+            std::string gn = G.getName().str();
+            if (m6_prev_jit_globals.count(gn)) {
+                G.setInitializer(nullptr);
+                G.setComdat(nullptr);
+            } else {
+                m6_prev_jit_globals.insert(std::move(gn));
+            }
         }
         if (!m6_meta_jit->add_module(std::move(meta_llvm), std::move(meta_llvm_ctx_ptr))) {
             std::fprintf(stderr, "logosc-metaprog: jit add_module: %s\n",
@@ -7206,7 +7543,30 @@ static int abi_diff(const std::string& old_path, const std::string& new_path) {
         // sym: a dropped external symbol can't be linked → break.
         // schema: a dropped format version → break.
         // (future cats type/vtable: removal/incompatible-change → break.)
-        return cat == "sym" || cat == "schema" || cat == "type" || cat == "vtable";
+        return cat == "sym" || cat == "schema" || cat == "type" || cat == "vtable" || cat == "wschema";
+    };
+    // ADR 0065 W6: a `wschema` record's detail, `code=N|name@key:presence:type|..`, as a SchemaShape.
+    auto wschema_shape = [](const std::string& d) {
+        logos::writ::SchemaShape s;
+        size_t p = 0;
+        auto next = [&]() {
+            size_t q = d.find('|', p);
+            std::string part = d.substr(p, q == std::string::npos ? std::string::npos : q - p);
+            p = q == std::string::npos ? d.size() + 1 : q + 1;
+            return part;
+        };
+        std::string head = next();
+        if (head.rfind("code=", 0) != 0) return s;
+        s.valid = true;
+        s.code = std::strtoull(head.c_str() + 5, nullptr, 10);
+        while (p <= d.size()) {
+            std::string f = next();
+            size_t at = f.find('@'), c1 = f.find(':', at), c2 = f.find(':', c1 + 1);
+            if (at == std::string::npos || c1 == std::string::npos || c2 == std::string::npos) { s.valid = false; return s; }
+            s.fields.push_back({f.substr(0, at), uint8_t(std::strtoul(f.c_str() + at + 1, nullptr, 10)),
+                                uint32_t(std::strtoul(f.c_str() + c1 + 1, nullptr, 10)), f.substr(c2 + 1)});
+        }
+        return s;
     };
     auto change_breaks = [](const std::string& cat, const std::string& oldd, const std::string& newd) {
         if (cat == "schema") {
@@ -7230,6 +7590,12 @@ static int abi_diff(const std::string& old_path, const std::string& new_path) {
         }
         if (it->second != det) {
             std::string rec = k.first + " " + k.second + "  (" + det + " -> " + it->second + ")";
+            if (k.first == "wschema") {   // ADR 0065 W6: an evolution, judged by its rules
+                auto why = logos::writ::schema_evolves(wschema_shape(det), wschema_shape(it->second));
+                for (auto& w : why) rec += "\n      " + w;
+                (why.empty() ? changed_compat : changed_break).push_back(rec);
+                continue;
+            }
             (change_breaks(k.first, det, it->second) ? changed_break : changed_compat).push_back(rec);
         }
     }
@@ -7268,6 +7634,7 @@ static void print_usage(std::FILE* out) {
 "  -o <file>              output path (default: output.o)\n"
 "  -O0 | -O1 | -O2 | -O3  optimization level (default: -O0)\n"
 "  -C overflow-checks=off integer +/-/* wrap silently instead of trapping (default: on)\n"
+"  -C rtti=off            no run-time type registry entries or vtable type documents (default: on)\n"
 "  -C target-cpu=native   emit code for the host CPU (AVX/AVX2/AVX-512; default: generic)\n"
 "  -C codegen-units=N     --emit-module at -O1+: N units (over LOGOS_EMIT_SHARDS; default: physical cores)\n"
 "  -g, --debug            emit DWARF debug info\n"
@@ -7366,6 +7733,8 @@ int main(int argc, char** argv) {
     std::vector<std::pair<std::string, std::string>> externs;
     int opt_level = 0;
     bool overflow_checks = true;   // -C overflow-checks=off → wrapping int arith
+    int  debug_assertions = -1;    // -C debug-assertions=on|off; unset = on at -O0 (rustc)
+    bool rtti = true;              // -C rtti=off → ADR 0060 R9
     int codegen_units = 0;               // -C codegen-units=N (ADR 0051 Rn+1)
     std::string target_cpu = "generic";  // -C target-cpu=native → host CPU (AVX…)
     bool no_system = false;
@@ -7542,6 +7911,18 @@ int main(int argc, char** argv) {
             std::string_view v = std::string_view(argv[++i]).substr(16);
             overflow_checks = !(v == "off" || v == "no" || v == "0" || v == "false");
         }
+        // `-C debug-assertions=on|off`, rustc's flag and default: on iff -O0 when
+        // unset. Sets the bare cfg `debug_assertions` (`cfg!(debug_assertions)`).
+        else if (arg == "-C" && i + 1 < argc &&
+                 std::string_view(argv[i + 1]).substr(0, 17) == "debug-assertions=") {
+            std::string_view v = std::string_view(argv[++i]).substr(17);
+            debug_assertions = !(v == "off" || v == "no" || v == "0" || v == "false");
+        }
+        // `-C rtti=off` (ADR 0060 R9; precedent C++ -fno-rtti, per unit): no registry entries, no vtable documents.
+        else if (arg == "-C" && i + 1 < argc && std::string_view(argv[i + 1]).substr(0, 5) == "rtti=") {
+            std::string_view v = std::string_view(argv[++i]).substr(5);
+            rtti = !(v == "off" || v == "no" || v == "0" || v == "false");
+        }
         else if (std::string_view(arg).substr(0, 18) == "--overflow-checks=") {
             std::string_view v = std::string_view(arg).substr(18);
             overflow_checks = !(v == "off" || v == "no" || v == "0" || v == "false");
@@ -7563,8 +7944,8 @@ int main(int argc, char** argv) {
         }
         // Phase 2-4: cfg feature flags. `--cfg feature=foo` sets feature
         // `foo`; multiple flags accumulate. Also accepts bare flag form
-        // `--cfg key_or_bare_name` (currently no-op — cfg-key flags like
-        // `unix` come from compile-target metadata, not user args). The
+        // `--cfg bare_name`, which sets that cfg name (as rustc; target keys
+        // like `unix` still come from compile-target metadata). The
         // form `--cfg key=value` (non-feature) is reserved for future
         // use (e.g. `--cfg target_pointer_width=32` cross-compilation).
         else if (arg == "--cfg" && i + 1 < argc) {
@@ -7581,6 +7962,9 @@ int main(int argc, char** argv) {
             return EXIT_USAGE;
         }
     }
+
+    if (debug_assertions < 0 ? opt_level == 0 : debug_assertions != 0)
+        cfg_flags.push_back("debug_assertions");
 
     if (print_system_libdir) {
         auto sys = resolve_system_lib_dir();
@@ -7743,6 +8127,7 @@ int main(int argc, char** argv) {
         mopts.extra_lib_files = explicit_lib_files;
         mopts.opt_level = opt_level;
         mopts.overflow_checks = overflow_checks;
+        mopts.rtti = rtti;
         mopts.target_cpu = target_cpu;
         mopts.pipeline_meta = pipeline_meta;
         mopts.pipeline_notify = pipeline_notify;
@@ -8487,8 +8872,6 @@ int main(int argc, char** argv) {
             // archive_paths via build_jit_from_module, so binary_symbols
             // covers everything mlir_gen would otherwise re-emit.
             mc_prog.binary_symbols = binary_symbols;
-            mc_prog = logos::compiler::reflection_emit(std::move(mc_prog));
-            mc_stat_step(_mc_t, "reflection", mi);
             // Reachability prune: the metacall JIT only executes the thunks,
             // so monomorphize from those roots only. Without this, mono clones
             // the whole user program (test fns + their iterator
@@ -8685,6 +9068,35 @@ int main(int argc, char** argv) {
                     continue;
                 }
 
+                // A2: a pointer-free aggregate comes back as its bytes. The node keeps its
+                // code and children (sema lowers them for the type) and gets FROZEN = bytes;
+                // sema reads the value from them at every read.
+                if (site.ret_tag() == RT::Bytes) {
+                    auto blob_ptr = reinterpret_cast<const uint8_t* (*)()>(sym)();
+                    if (!blob_ptr) {
+                        if (mc_diags.empty())
+                            std::fprintf(stderr, "logosc: metacall value thunk returned null\n");
+                        for (const auto& d : mc_diags) std::fprintf(stderr, "error: %s\n", d.c_str());
+                        g_metaprog_diags = prev_mc_diags;
+                        return 1;
+                    }
+                    auto& doc = asts[site.ast_idx()];
+                    auto str_exp = doc.make_string(std::string(reinterpret_cast<const char*>(blob_ptr),
+                                                               blob_size_(blob_ptr)));
+                    if (!str_exp) {
+                        std::fprintf(stderr, "logosc: metacall splice: make_string OOM\n");
+                        return 1;
+                    }
+                    auto tom = logos::writ::TinyMapView(logos::writ::arena_offset_t(site.expr_offset()),
+                                                        doc.holder());
+                    if (auto r = tom.put(logos::compiler::ast::FROZEN.code, str_exp->to_anyval()); !r) {
+                        std::fprintf(stderr, "logosc: metacall splice: FROZEN put failed\n");
+                        return 1;
+                    }
+                    any_spliced = true;
+                    continue;
+                }
+
                 int64_t  i_val = 0;
                 uint64_t u_val = 0;
                 double   f_val = 0.0;
@@ -8729,8 +9141,7 @@ int main(int argc, char** argv) {
                         g_metaprog_diags = prev_mc_diags;
                         return 1;
                     }
-                    uint64_t size = 0;
-                    std::memcpy(&size, blob_ptr - 8, 8);
+                    uint64_t size = blob_size_(blob_ptr);
                     blob_bytes.assign(reinterpret_cast<const char*>(blob_ptr), size);
                     is_writ_blob = true;
                     break;
@@ -8747,12 +9158,12 @@ int main(int argc, char** argv) {
                         g_metaprog_diags = prev_mc_diags;
                         return 1;
                     }
-                    uint64_t size = 0;
-                    std::memcpy(&size, blob_ptr - 8, 8);
+                    uint64_t size = blob_size_(blob_ptr);
                     blob_bytes.assign(reinterpret_cast<const char*>(blob_ptr), size);
                     is_writ_blob = true;
                     break;
                 }
+                case RT::Bytes:
                 case RT::ItemBlob:
                     // Handled above via early-continue; unreachable here.
                     std::fprintf(stderr, "logosc: internal: ItemBlob fell through\n");
@@ -9264,10 +9675,6 @@ int main(int argc, char** argv) {
 
     prog.binary_symbols = binary_symbols;
 
-    // ── Step 2b+: Reflection TypeInfo emission (pre-mono, concrete types only)
-    prog = logos::compiler::reflection_emit(std::move(prog));
-    report("reflection_emit");
-
     // ── Step 2b++: PRE-mono borrow check (P2-10) ─────────────────
     // Monomorphization drops generic templates (replacing them with concrete
     // specializations), so a generic fn that is NEVER instantiated would never
@@ -9559,6 +9966,7 @@ int main(int argc, char** argv) {
         lopts.emit_llvm         = emit_llvm;
         lopts.emit_llvm_opt     = emit_llvm_opt;
         lopts.overflow_checks   = overflow_checks;
+        lopts.rtti              = rtti;
         lopts.target_cpu        = target_cpu;
         lopts.debug_info        = debug_g;
         lopts.source_path       = input_path ? input_path : "";

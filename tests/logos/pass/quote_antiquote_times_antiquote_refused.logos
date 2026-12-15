@@ -1,0 +1,21 @@
+// SOUNDNESS QUEUE row quote_antiquote_times_antiquote_refused (tier 3). In a quote, `#(a) * #(b)` (two
+// ExprBlob antiquotes multiplied) reads `#(a) *` as the REPETITION `#(..)*` of a group instead of the
+// product; quote authors write `((#(a)) * #(b))`. Rust's macro_rules has the `*` ambiguity only inside a
+// `$( … )*` group, never after a single `$a`. Written by hand, got() = 6 * 7 = 42 and main exits 0.
+// Found by deem (ADR 0059 X4a quote conversion); rowed: the quote grammar's antiquote vs
+// repetition decision, outside X4a.
+package quote_antiquote_times_antiquote_refused;
+use logos.std.compiler.metaprog;
+
+#[metaprog_handler("ex")]
+fn ex_hook(t: u32) -> () {
+    let a: ExprBlob = quote_expr! { 6i64 };
+    let b: ExprBlob = quote_expr! { 7i64 };
+    let e: ExprBlob = quote_expr! { #(a) * #(b) };
+    let blob: QuoteItemBlob = quote_item! { fn got() -> i64 { return #(e); } };
+    unsafe { logos_emit_item_blob_subst(&blob); }
+    return;
+}
+#[ex]
+struct Anchor;
+fn main() -> i32 { return (got() - 42i64) as i32; }

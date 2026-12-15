@@ -1,0 +1,414 @@
+// logos.std.wql.natsrc — a deem plan's native source relations as records (ADR 0059 R5).
+//
+// What the natspec text carried, read from the types: each param's type comes as
+// a handle from sema (`param_uids`, cfg_slot_type), its relations from
+// `source_rels(h)`, a `#[deem_source]` override's facts from `fn_sig`. One record
+// per (param, rel). Logos design (ADR 0059 D3), no precedent elsewhere.
+package logos.std.wql.natsrc;
+
+use logos.lang.str;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.container;
+use logos.lang.writ.wmap;
+use logos.lang.writ.array;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wstring;
+use logos.mem.string;
+use logos.mem.collections.vec;
+
+/// A reporter: its fn (empty = none), its return type, whether it streams
+/// (`Iterator`) or batches (`BatchStream`).
+pub struct NatF { pub f: String, pub ret: TypeH, pub rett: String, pub iter: bool, pub batch: bool }
+/// `tyt` / `rett`: the type as the registry's text carries it (`nat_text`).
+pub struct NatCol { pub name: String, pub ty: TypeH, pub tyt: String }
+pub struct NatOp { pub col: String, pub cmp: String, pub exact: bool, pub f: NatF }
+pub struct NatRep { pub col: String, pub f: NatF }
+
+/// One native relation of one param.
+pub struct NatRel {
+    pub reg: String,          // registered rel name: the param, or `param_rel` for a multi-rel type
+    pub param: String,
+    pub rel: String,
+    pub mods: Vec<String>,    // packages the emitted chunk imports (materialiser's, the type's)
+    pub modl: String,         // the same, comma-joined (native_use_text's list)
+    pub mat: NatF,
+    pub ordered: bool, pub bidir: bool, pub randacc: bool, pub rowmajor: bool,
+    pub cols: Vec<NatCol>,
+    pub ops: Vec<NatOp>,
+    pub ord: String,          // the ordered column; empty unless `ordered`
+    pub uniq: Vec<String>,
+    pub size: NatF,
+    pub ndv: Vec<NatRep>,
+    pub aggs: Vec<NatRep>,
+    pub est_cols: Vec<String>,
+    pub est_coll: String,     // the same, comma-joined
+    pub est: NatF,
+}
+
+fn wtext(v: WAny) -> String { return String::from(v.as_wstr()); }
+fn th(v: WAny) -> TypeH { return TypeH { ix: v.as_i64() as u32 }; }
+
+fn nat_f(m: &WMap<WString, WAny>, scope: u32) -> NatF {
+    let r: TypeH = th(m.get("ret"));
+    return NatF { f: wtext(m.get("fn")), ret: r, rett: nat_text(r, scope), iter: m.get("iter").as_bool(), batch: m.get("batch").as_bool() };
+}
+fn no_f() -> NatF { return NatF { f: String::new(), ret: TypeH { ix: 0u32 }, rett: String::new(), iter: false, batch: false }; }
+
+// The struct and enum components of `h` (bare name, package, whether the file at
+// `scope` must write its path), by its structure.
+fn nominals(h: TypeH, bare: &mut Vec<String>, pkg: &mut Vec<String>, need: &mut Vec<bool>, scope: u32, depth: i64) {
+    if h.ix == 0u32 || depth > 16i64 { return; }
+    let k: u32 = h.kind();
+    let mut i: u64 = 0u64;
+    if k == TYPE_KIND_STRUCT || k == TYPE_KIND_ENUM {
+        let d: &str = h.decl_path();
+        let p: String = decl_pkg(d);
+        let b: &str = unsafe { str_from_raw(((d.as_ptr() as i64) + (p.len() as i64) + (if p.len() > 0 { 2i64 } else { 0i64 })) as *const u8,
+                                            d.len() - p.len() - (if p.len() > 0 { 2usize } else { 0usize })) };
+        bare.push(String::from(b)); pkg.push(p); need.push(h.needs_path(scope));
+        while i < h.arg_count() { nominals(h.arg(i), bare, pkg, need, scope, depth + 1i64); i = i + 1u64; }
+    } else if k == TYPE_KIND_TUPLE {
+        while i < h.tuple_len() { nominals(h.tuple_elem(i), bare, pkg, need, scope, depth + 1i64); i = i + 1u64; }
+    } else if k == TYPE_KIND_REF || k == TYPE_KIND_MUT_REF || k == TYPE_KIND_SLICE {
+        nominals(h.ref_pointee(), bare, pkg, need, scope, depth + 1i64);
+    } else if k == TYPE_KIND_ARRAY {
+        nominals(h.array_elem(), bare, pkg, need, scope, depth + 1i64);
+    }
+}
+
+/// `h` as the registry's text carries it: its source form, a struct or enum the
+/// file at `scope` cannot name bare (`needs_path`) written as its path, since the
+/// text is read again in that file's scope (ADR 0059 R1c).
+pub fn nat_text(h: TypeH, scope: u32) -> String {
+    if h.ix == 0u32 { return String::new(); }
+    let t: &str = h.spelling();
+    let mut bare: Vec<String> = Vec::<String>::new();
+    let mut pkg: Vec<String> = Vec::<String>::new();
+    let mut need: Vec<bool> = Vec::<bool>::new();
+    nominals(h, &mut bare, &mut pkg, &mut need, scope, 0i64);
+    let mut out: String = String::new();
+    let n: i64 = t.len() as i64;
+    let mut i: i64 = 0i64;
+    while i < n {
+        let c: u8 = str_byte_at(t, i);
+        let idc: bool = c == 95u8 || (c >= 48u8 && c <= 57u8) || (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8);
+        let prev: u8 = if i > 0i64 { str_byte_at(t, i - 1i64) } else { 32u8 };
+        let lead: bool = idc && !(c >= 48u8 && c <= 57u8) && prev != 39u8 && prev != 46u8 && prev != 58u8
+                         && !(prev == 95u8 || (prev >= 48u8 && prev <= 57u8) || (prev >= 65u8 && prev <= 90u8) || (prev >= 97u8 && prev <= 122u8));
+        if !lead { out.push_str(unsafe { str_from_raw(((t.as_ptr() as i64) + i) as *const u8, 1usize) }); i = i + 1i64; continue; }
+        let mut j: i64 = i;
+        while j < n {
+            let d: u8 = str_byte_at(t, j);
+            if !(d == 95u8 || (d >= 48u8 && d <= 57u8) || (d >= 65u8 && d <= 90u8) || (d >= 97u8 && d <= 122u8)) { break; }
+            j = j + 1i64;
+        }
+        let id: &str = unsafe { str_from_raw(((t.as_ptr() as i64) + i) as *const u8, (j - i) as usize) };
+        let mut q: usize = 0;
+        while q < bare.len() {
+            if str_eq(bare.borrow(q).as_str(), id) && *need.borrow(q) {
+                out.push_str(pkg.borrow(q).as_str()); out.push_str(".");
+                break;
+            }
+            q = q + 1;
+        }
+        out.push_str(id);
+        i = j;
+    }
+    return out;
+}
+
+// The return type with `&`/`&mut` peeled, as the producer predicates ask it.
+fn ret_base(h: TypeH) -> TypeH {
+    let mut t: TypeH = h;
+    while t.ix != 0u32 && (t.kind() == TYPE_KIND_REF || t.kind() == TYPE_KIND_MUT_REF) { t = t.ref_pointee(); }
+    return t;
+}
+
+// The top-level pieces of a param list, split at commas outside brackets.
+pub fn param_pieces<'d>(params: &'d str) -> Vec<&'d str> {
+    let mut out: Vec<&str> = Vec::<&str>::new();
+    let n: i64 = params.len() as i64;
+    let mut depth: i64 = 0i64;
+    let mut s0: i64 = 0i64;
+    let mut i: i64 = 0i64;
+    while i <= n {
+        let c: u8 = if i < n { str_byte_at(params, i) } else { 44u8 };
+        if c == 60u8 || c == 40u8 || c == 91u8 { depth = depth + 1i64; }        // < ( [
+        else if (c == 62u8 && (i == 0i64 || str_byte_at(params, i - 1i64) != 45u8)) || c == 41u8 || c == 93u8 { depth = depth - 1i64; }   // > (not ->) ) ]
+        else if c == 44u8 && depth == 0i64 {                                    // ,
+            let piece: &str = str_trim(unsafe { str_from_raw(((params.as_ptr() as i64) + s0) as *const u8, (i - s0) as usize) });
+            if piece.len() > 0 { out.push(piece); }
+            s0 = i + 1i64;
+        }
+        i = i + 1i64;
+    }
+    return out;
+}
+/// A piece's name, before its `:`.
+pub fn piece_name<'d>(pc: &'d str) -> &'d str {
+    let n: i64 = pc.len() as i64;
+    let mut i: i64 = 0i64;
+    while i < n && str_byte_at(pc, i) != 58u8 { i = i + 1i64; }
+    return str_trim(unsafe { str_from_raw(pc.as_ptr(), i as usize) });
+}
+
+// `list`'s comma-separated entry `k` ("" past the end).
+fn list_at<'d>(list: &'d str, k: i64) -> &'d str {
+    let n: i64 = list.len() as i64;
+    let mut i: i64 = 0i64;
+    let mut at: i64 = 0i64;
+    let mut s0: i64 = 0i64;
+    while i <= n {
+        if i == n || str_byte_at(list, i) == 44u8 {
+            if at == k { return unsafe { str_from_raw(((list.as_ptr() as i64) + s0) as *const u8, (i - s0) as usize) }; }
+            at = at + 1i64;
+            s0 = i + 1i64;
+        }
+        i = i + 1i64;
+    }
+    return "";
+}
+fn dec(s: &str) -> u64 {
+    let mut v: u64 = 0u64;
+    let mut i: i64 = 0i64;
+    while i < s.len() as i64 { v = v * 10u64 + ((str_byte_at(s, i) - 48u8) as u64); i = i + 1i64; }
+    return v;
+}
+
+// A reporter's facts from its signature (a `#[deem_source]` override).
+fn sig_f(path: &str, scope: u32) -> NatF {
+    let s: FnSig = fn_sig(path);
+    let r: TypeH = ret_base(s.ret());
+    return NatF { f: String::from(s.name()), ret: s.ret(), rett: nat_text(s.ret(), scope),
+                  iter: r.has_trait("logos.lang.iter::Iterator") || r.has_trait("logos.lang.stream::BatchStream"),
+                  batch: r.has_trait("logos.lang.stream::BatchStream") };
+}
+
+// `decl` (`pkg::Name`)'s package, or "".
+fn decl_pkg(decl: &str) -> String {
+    let n: i64 = decl.len() as i64;
+    let mut i: i64 = n - 2i64;
+    while i >= 0i64 {
+        if str_byte_at(decl, i) == 58u8 && str_byte_at(decl, i + 1i64) == 58u8 {
+            return String::from(unsafe { str_from_raw(decl.as_ptr(), i as usize) });
+        }
+        i = i - 1i64;
+    }
+    return String::new();
+}
+
+fn reps(a: &WArray<WAny>, scope: u32) -> Vec<NatRep> {
+    let mut out: Vec<NatRep> = Vec::<NatRep>::new();
+    let mut i: i64 = 0i64;
+    while i < a.len() {
+        let m: &WMap<WString, WAny> = a.get(i).as_map();
+        out.push(NatRep { col: wtext(m.get("col")), f: nat_f(m.get("f").as_map(), scope) });
+        i = i + 1i64;
+    }
+    return out;
+}
+fn names(a: &WArray<WAny>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::<String>::new();
+    let mut i: i64 = 0i64;
+    while i < a.len() { out.push(wtext(a.get(i).as_map().get("name"))); i = i + 1i64; }
+    return out;
+}
+
+/// The native relations of a plan's params: `params` the post-fusion param list,
+/// `uids` / `srcs` sema's per-param type uids and `#[deem_source]` overrides
+/// (comma lists in param order; uid 0 = did not resolve, "" = no override),
+/// `cur_pkg` the consuming package.
+pub fn nat_rels(params: &str, uids: &str, srcs: &str, cur_pkg: &str, skip: &str, scope: u32) -> Vec<NatRel> {
+    let mut out: Vec<NatRel> = Vec::<NatRel>::new();
+    let ps: Vec<&str> = param_pieces(params);
+    let mut p: i64 = 0i64;
+    while p < ps.len() as i64 {
+        let u: u64 = dec(list_at(uids, p));
+        let pname: &str = piece_name(ps.get(p as usize));
+        if u != 0u64 && !str_eq(pname, skip) {
+            let h: TypeH = cfg_slot_type(u);
+            let ovr: &str = list_at(srcs, p);
+            let d: Writ = source_rels(h);
+            let rels: &WArray<WAny> = d.root().as_map().get("rels").as_array();
+            let mut k: i64 = 0i64;
+            while k < rels.len() {
+                let e: &WMap<WString, WAny> = rels.get(k).as_map();
+                let mut reg: String = String::from(pname);
+                if rels.len() != 1i64 { reg.push_str("_"); reg.push_str(wtext(e.get("rel")).as_str()); }
+                let mut mat: NatF = nat_f(e.get("mat").as_map(), scope);
+                let mut ordered: bool = e.get("ordered").as_bool();
+                let mut bidir: bool = e.get("bidir").as_bool();
+                let mut randacc: bool = e.get("randacc").as_bool();
+                let mut rowmajor: bool = e.get("rowmajor").as_bool();
+                let mut mods: Vec<String> = Vec::<String>::new();
+                let mut i: i64 = 0i64;
+                let mut mpkg: String = wtext(e.get("module"));
+                if ovr.len() > 0 {
+                    mat = sig_f(ovr, scope);
+                    let r: TypeH = ret_base(mat.ret);
+                    ordered = r.has_trait("logos.lang.stream::OrderedBy");
+                    bidir = r.has_trait("logos.lang.stream::Bidirectional");
+                    randacc = r.has_trait("logos.lang.stream::RandomAccess");
+                    rowmajor = r.has_trait("logos.lang.stream::RowMajor");
+                    mpkg = String::new();
+                }
+                if mpkg.len() > 0 && !str_eq(mpkg.as_str(), cur_pkg) { mods.push(String::from(mpkg.as_str())); }
+                let tpkg: String = decl_pkg(h.decl_path());
+                if tpkg.len() > 0 && !str_eq(tpkg.as_str(), cur_pkg) && !str_eq(tpkg.as_str(), mpkg.as_str()) { mods.push(tpkg); }
+                let mut modl: String = String::new();
+                i = 0i64;
+                while i < mods.len() as i64 { if i > 0i64 { modl.push_str(","); } modl.push_str(mods.borrow(i as usize).as_str()); i = i + 1i64; }
+                let mut cols: Vec<NatCol> = Vec::<NatCol>::new();
+                let ca: &WArray<WAny> = e.get("cols").as_array();
+                i = 0i64;
+                while i < ca.len() {
+                    let c: &WMap<WString, WAny> = ca.get(i).as_map();
+                    // Deem's column vocabulary: a borrowed `str` is the column type `str`.
+                    let mut ct: TypeH = th(c.get("ty"));
+                    if ct.ix != 0u32 && (ct.kind() == TYPE_KIND_REF || ct.kind() == TYPE_KIND_SLICE) && !ct.ref_mut() && ct.ref_pointee().kind() == TYPE_KIND_STR { ct = ct.ref_pointee(); }
+                    cols.push(NatCol { name: wtext(c.get("name")), ty: ct, tyt: nat_text(ct, scope) });
+                    i = i + 1i64;
+                }
+                let mut ops: Vec<NatOp> = Vec::<NatOp>::new();
+                let oa: &WArray<WAny> = e.get("ops").as_array();
+                i = 0i64;
+                while i < oa.len() {
+                    let o: &WMap<WString, WAny> = oa.get(i).as_map();
+                    ops.push(NatOp { col: wtext(o.get("col")), cmp: wtext(o.get("cmp")), exact: o.get("exact").as_bool(), f: nat_f(o.get("f").as_map(), scope) });
+                    i = i + 1i64;
+                }
+                let ord: String = if ordered { wtext(e.get("ord")) } else { String::new() };
+                let est: &WMap<WString, WAny> = e.get("est").as_map();
+                let ecols: Vec<String> = names(est.get("cols").as_array());
+                let mut ecoll: String = String::new();
+                i = 0i64;
+                while i < ecols.len() as i64 { if i > 0i64 { ecoll.push_str(","); } ecoll.push_str(ecols.borrow(i as usize).as_str()); i = i + 1i64; }
+                let size: NatF = nat_f(e.get("size").as_map(), scope);
+                let ndv: Vec<NatRep> = reps(e.get("ndv").as_array(), scope);
+                let aggs: Vec<NatRep> = reps(e.get("aggs").as_array(), scope);
+                let estf: NatF = nat_f(est.get("f").as_map(), scope);
+                out.push(NatRel { reg: reg, param: String::from(pname), rel: wtext(e.get("rel")), mods: mods, modl: modl, mat: mat,
+                                  ordered: ordered, bidir: bidir, randacc: randacc, rowmajor: rowmajor,
+                                  cols: cols, ops: ops, ord: ord, uniq: names(e.get("uniq").as_array()),
+                                  size: size, ndv: ndv,
+                                  aggs: aggs, est_cols: ecols, est_coll: ecoll,
+                                  est: estf });
+                k = k + 1i64;
+            }
+        }
+        p = p + 1i64;
+    }
+    return out;
+}
+
+/// What a hook was handed to build its records from: the post-fusion params,
+/// sema's per-param uids and overrides, and a param to leave out (a statement's
+/// target, whose query does not read it; "" for none).
+pub struct NatSrc<'d> { pub params: &'d str, pub uids: &'d str, pub srcs: &'d str, pub skip: &'d str }
+
+/// The type of parameter `pn` (&-stripped, as `param_uids` carries it); a
+/// handle of 0 when it has none or sema did not resolve it.
+pub fn nat_param_h(ns: &NatSrc, pn: &str) -> TypeH {
+    let ps: Vec<&str> = param_pieces(ns.params);
+    let mut p: usize = 0;
+    while p < ps.len() {
+        if str_eq(piece_name(ps.get(p)), pn) {
+            let u: u64 = dec(list_at(ns.uids, p as i64));
+            return if u == 0u64 { TypeH { ix: 0u32 } } else { cfg_slot_type(u) };
+        }
+        p = p + 1;
+    }
+    return TypeH { ix: 0u32 };
+}
+
+/// The records of `ns` in the module `view` reads.
+pub fn nat_of(view: &OView, ns: &NatSrc) -> Vec<NatRel> {
+    let mut pkg: String = String::new();
+    view.module_package_append(&mut pkg);
+    return nat_rels(ns.params, ns.uids, ns.srcs, pkg.as_str(), ns.skip, view_scope(view));
+}
+
+/// The one-row `__unit` relation a FROM-less `select` reads (lower.logos).
+pub fn nat_unit() -> NatRel {
+    let mut mods: Vec<String> = Vec::<String>::new();
+    mods.push(String::from("logos.std.wql.unit"));
+    let mut cols: Vec<NatCol> = Vec::<NatCol>::new();
+    cols.push(NatCol { name: String::from("u"), ty: type_named("i64", 0u32), tyt: String::from("i64") });
+    return NatRel { reg: String::from("__unit"), param: String::new(), rel: String::from("__unit"), mods: mods,
+                    modl: String::from("logos.std.wql.unit"),
+                    mat: NatF { f: String::from("wql_unit_rows"), ret: TypeH { ix: 0u32 }, rett: String::new(), iter: false, batch: false },
+                    ordered: false, bidir: false, randacc: false, rowmajor: false, cols: cols,
+                    ops: Vec::<NatOp>::new(), ord: String::new(), uniq: Vec::<String>::new(), size: no_f(),
+                    ndv: Vec::<NatRep>::new(), aggs: Vec::<NatRep>::new(), est_cols: Vec::<String>::new(), est_coll: String::new(), est: no_f() };
+}
+
+/// `v` holds `x`.
+pub fn nat_has(v: &Vec<String>, x: &str) -> bool {
+    let mut i: usize = 0;
+    while i < v.len() { if str_eq(v.borrow(i).as_str(), x) { return true; } i = i + 1; }
+    return false;
+}
+/// `r` has a column `col`.
+pub fn nat_has_col(r: &NatRel, col: &str) -> bool {
+    let mut i: usize = 0;
+    while i < r.cols.len() { if str_eq(r.cols.borrow(i).name.as_str(), col) { return true; } i = i + 1; }
+    return false;
+}
+
+/// The records of param `pn`, by index; -1 when it has none.
+pub fn nat_find(rs: &Vec<NatRel>, pn: &str) -> i64 {
+    let mut k: usize = 0;
+    while k < rs.len() { if str_eq(rs.borrow(k).param.as_str(), pn) { return k as i64; } k = k + 1; }
+    return -1i64;
+}
+
+/// The type written `t` where the item's file stands (`scope`), as the
+/// registry's text carries it (`nat_text`); a borrowed `str` is `str`.
+pub fn named_text(t: &str, scope: u32) -> String {
+    let mut h: TypeH = type_named(t, scope);
+    if h.ix != 0u32 && (h.kind() == TYPE_KIND_REF || h.kind() == TYPE_KIND_SLICE) && !h.ref_mut() && h.ref_pointee().kind() == TYPE_KIND_STR { h = h.ref_pointee(); }
+    return nat_text(h, scope);
+}
+
+/// The scope a hook's records resolve in: the root of the module `view` reads.
+pub fn view_scope(view: &OView) -> u32 { return (view.root().raw() - view.base_ptr() as i64) as u32; }
+
+fn id_byte(c: u8) -> bool { return c == 95u8 || (c >= 48u8 && c <= 57u8) || (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8); }
+fn word_in(w: &str, list: &str) -> bool {
+    let n: i64 = list.len() as i64; let m: i64 = w.len() as i64;
+    let mut i: i64 = 0i64;
+    while i + m <= n {
+        let pre: bool = i > 0i64 && id_byte(str_byte_at(list, i - 1i64));
+        let post: bool = i + m < n && id_byte(str_byte_at(list, i + m));
+        if !pre && !post && str_eq(unsafe { str_from_raw(((list.as_ptr() as i64) + i) as *const u8, m as usize) }, w) { return true; }
+        i = i + 1i64;
+    }
+    return false;
+}
+/// Some identifier of `t` is a word of `list` (an item's type parameters).
+pub fn mentions_word(t: &str, list: &str) -> bool {
+    let n: i64 = t.len() as i64;
+    let mut i: i64 = 0i64;
+    while i < n {
+        let mut j: i64 = i;
+        while j < n && id_byte(str_byte_at(t, j)) { j = j + 1i64; }
+        if j > i && word_in(unsafe { str_from_raw(((t.as_ptr() as i64) + i) as *const u8, (j - i) as usize) }, list) { return true; }
+        i = if j > i { j } else { i + 1i64 };
+    }
+    return false;
+}
+
+/// A signature type as the EL's UDF table names it (`fn_sig`): a borrowed `str`
+/// is `str`; a type with no name of its own (unit, tuple, array, slice, a
+/// pointer or other reference, a fn, one not resolved yet) is "", out of the
+/// lattice; any other its registry text.
+pub fn sig_text(h: TypeH, scope: u32) -> String {
+    if h.ix == 0u32 { return String::new(); }
+    let k: u32 = h.kind();
+    if (k == TYPE_KIND_REF || k == TYPE_KIND_SLICE) && !h.ref_mut() && h.ref_pointee().kind() == TYPE_KIND_STR { return String::from("str"); }
+    if k == TYPE_KIND_VOID || k == TYPE_KIND_ERROR || k == TYPE_KIND_PTR || k == TYPE_KIND_REF || k == TYPE_KIND_MUT_REF
+       || k == TYPE_KIND_ARRAY || k == TYPE_KIND_TUPLE || k == TYPE_KIND_SLICE || k == TYPE_KIND_FN_PTR || k == TYPE_KIND_FN_ITEM {
+        return String::new();
+    }
+    return nat_text(h, scope);
+}

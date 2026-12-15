@@ -1,0 +1,362 @@
+memoria::AllocationMap
+memoria::BigInt
+memoria::Boolean
+memoria::Double
+memoria::Hermes
+memoria::Integer
+memoria::Map<memoria::BigInt, memoria::BigInt>
+memoria::Map<memoria::BigInt, memoria::Varchar>
+memoria::Map<memoria::UID256, memoria::CowBlockID<memoria::UID256> >
+memoria::Map<memoria::UID256, memoria::CowBlockID<memoria::UID256>>
+memoria::Map<memoria::UID256, memoria::CowBlockID<memoria::UID64> >
+memoria::Map<memoria::UID256, memoria::CowBlockID<memoria::UID64>>
+memoria::Map<memoria::UID256, memoria::SnapshotMetadataDT<memoria::CoreApiProfileDT> >
+memoria::Map<memoria::UID256, memoria::SnapshotMetadataDT<memoria::CoreApiProfileDT>>
+memoria::Map<memoria::UID256, memoria::UID256>
+memoria::Map<memoria::UID256, memoria::UID64>
+memoria::Map<memoria::Varchar, memoria::Varchar>
+memoria::Multimap<memoria::BigInt, memoria::UTinyInt>
+memoria::Multimap<memoria::UBigInt, memoria::UBigInt>
+memoria::Multimap<memoria::UUID, memoria::UTinyInt>
+memoria::Multimap<memoria::Varchar, memoria::Varchar>
+memoria::Own<memoria::hermes::ArrayView<memoria::BigInt>, (memoria::OwningKind)3>
+memoria::Own<memoria::hermes::ArrayView<memoria::Double>, (memoria::OwningKind)3>
+memoria::Own<memoria::hermes::ArrayView<memoria::Integer>, (memoria::OwningKind)3>
+memoria::Own<memoria::hermes::ArrayView<memoria::Own<memoria::hermes::ObjectView, (memoria::OwningKind)4> >, (memoria::OwningKind)3>
+memoria::Own<memoria::hermes::ArrayView<memoria::Real>, (memoria::OwningKind)3>
+memoria::Own<memoria::hermes::ArrayView<memoria::SmallInt>, (memoria::OwningKind)3>
+memoria::Own<memoria::hermes::ArrayView<memoria::TinyInt>, (memoria::OwningKind)3>
+memoria::Own<memoria::hermes::ArrayView<memoria::UBigInt>, (memoria::OwningKind)3>
+memoria::Own<memoria::hermes::ArrayView<memoria::UInteger>, (memoria::OwningKind)3>
+memoria::Own<memoria::hermes::ArrayView<memoria::USmallInt>, (memoria::OwningKind)3>
+memoria::Own<memoria::hermes::ArrayView<memoria::UTinyInt>, (memoria::OwningKind)3>
+memoria::Own<memoria::hermes::DatatypeView, (memoria::OwningKind)3>
+memoria::Own<memoria::hermes::MapView<memoria::BigInt, memoria::Own<memoria::hermes::ObjectView, (memoria::OwningKind)4> >, (memoria::OwningKind)3>
+memoria::Own<memoria::hermes::MapView<memoria::Double, memoria::Own<memoria::hermes::ObjectView, (memoria::OwningKind)4> >, (memoria::OwningKind)3>
+memoria::Own<memoria::hermes::MapView<memoria::Integer, memoria::Own<memoria::hermes::ObjectView, (memoria::OwningKind)4> >, (memoria::OwningKind)3>
+memoria::Own<memoria::hermes::MapView<memoria::Real, memoria::Own<memoria::hermes::ObjectView, (memoria::OwningKind)4> >, (memoria::OwningKind)3>
+memoria::Own<memoria::hermes::MapView<memoria::UBigInt, memoria::Own<memoria::hermes::ObjectView, (memoria::OwningKind)4> >, (memoria::OwningKind)3>
+memoria::Own<memoria::hermes::MapView<memoria::UTinyInt, memoria::Own<memoria::hermes::ObjectView, (memoria::OwningKind)4> >, (memoria::OwningKind)3>
+memoria::Own<memoria::hermes::MapView<memoria::Varchar, memoria::Own<memoria::hermes::ObjectView, (memoria::OwningKind)4> >, (memoria::OwningKind)3>
+memoria::Own<memoria::hermes::ParameterView, (memoria::OwningKind)3>
+memoria::Own<memoria::hermes::TypedValueView, (memoria::OwningKind)3>
+memoria::Real
+memoria::Sequence<2ull>
+memoria::Sequence<2ul>
+memoria::Sequence<4ull>
+memoria::Sequence<4ul>
+memoria::Set<memoria::FixedArray<16> >
+memoria::Set<memoria::UUID>
+memoria::Set<memoria::Varchar>
+memoria::SmallInt
+memoria::TinyInt
+memoria::UBigInt
+memoria::Uid256
+memoria::Uid64
+memoria::UInteger
+memoria::USmallInt
+memoria::UTinyInt
+memoria::Varchar
+memoria::Vector<memoria::UTinyInt>
+memoria::Vector<memoria::Varchar>
+long double
+unsigned long int
+unsigned long long
+unsigned long
+unsigned int
+unsigned short int
+unsigned short
+unsigned char
+unsigned
+signed long long
+signed long int
+signed long
+signed int
+signed short int
+signed short
+signed char
+signed
+char
+short int
+short
+int
+long int
+long long
+long
+double
+float
+bool
+A
+memoria::A
+a::b::C
+_x9
+struct A
+class a::B
+union U
+Varchar
+memoria::Map
+T<true>
+T<false>
+T<5>
+T<5u>
+T<5ul>
+T<5ull>
+T<5ll>
+T<5_u8>
+T<5_u16>
+T<5_u32>
+T<5_u64>
+T<5_s8>
+T<5_s16>
+T<5_s32>
+T<5_s64>
+T<0>
+T<0u>
+T<0ul>
+T<0ull>
+T<0ll>
+T<0_u8>
+T<0_u16>
+T<0_u32>
+T<0_u64>
+T<0_s8>
+T<0_s16>
+T<0_s32>
+T<0_s64>
+T<123>
+T<123u>
+T<123ul>
+T<123ull>
+T<123ll>
+T<123_u8>
+T<123_u16>
+T<123_u32>
+T<123_u64>
+T<123_s8>
+T<123_s16>
+T<123_s32>
+T<123_s64>
+T<0x1F>
+T<0x1Fu>
+T<0x1Ful>
+T<0x1Full>
+T<0x1Fll>
+T<0x1F_u8>
+T<0x1F_u16>
+T<0x1F_u32>
+T<0x1F_u64>
+T<0x1F_s8>
+T<0x1F_s16>
+T<0x1F_s32>
+T<0x1F_s64>
+T<0b101>
+T<0b101u>
+T<0b101ul>
+T<0b101ull>
+T<0b101ll>
+T<0b101_u8>
+T<0b101_u16>
+T<0b101_u32>
+T<0b101_u64>
+T<0b101_s8>
+T<0b101_s16>
+T<0b101_s32>
+T<0b101_s64>
+T<017>
+T<017u>
+T<017ul>
+T<017ull>
+T<017ll>
+T<017_u8>
+T<017_u16>
+T<017_u32>
+T<017_u64>
+T<017_s8>
+T<017_s16>
+T<017_s32>
+T<017_s64>
+T<-5>
+T<-5ll>
+T<-5_s8>
+T<-5_s16>
+T<-5_s32>
+T<-5_s64>
+T<4294967295u>
+T<4294967296u>
+T<255_u8>
+T<256_u8>
+T<18446744073709551615ull>
+T<(int)4>
+T<(memoria::OwningKind)3>
+T<(unsigned long)7>
+T<(A)5u>
+T<( int )4>
+T<B>
+T<a::B>
+T<B<C>>
+T<B<C<D>>>
+T<B<C<D> >>
+T<unsigned long>
+T<#ref>
+T<A, B>
+T<A,B>
+T< A , B >
+T<A,true,5u,(int)3>
+T<>
+T<A,>
+T< >
+D(10)
+D(10, 2)
+D("s")
+D('s')
+D(1.5)
+D(1.5d)
+D(1.5f)
+D(true)
+D(null)
+D([1, 2])
+D({a: 1})
+D({"a": 1})
+D(-3)
+D(5u)
+D(A)
+D(@A = 1)
+D(?p)
+D(x)
+D()
+D( )
+T<A>(1)
+T<A>(1) const
+D(1)*
+A*
+A *
+T<A*>
+A**
+A **
+T<A**>
+Aconst*
+A const*
+T<Aconst*>
+A* const
+A * const
+T<A* const>
+Aconst
+A const
+T<Aconst>
+Avolatile
+A volatile
+T<Avolatile>
+Aconst volatile
+A const volatile
+T<Aconst volatile>
+Avolatile const
+A volatile const
+T<Avolatile const>
+A&
+A &
+T<A&>
+A&&
+A &&
+T<A&&>
+Aconst&
+A const&
+T<Aconst&>
+A*&
+A *&
+T<A*&>
+A* const volatile *
+A * const volatile *
+T<A* const volatile *>
+Aconst volatile&&
+A const volatile&&
+T<Aconst volatile&&>
+A&&&
+A &&&
+T<A&&&>
+  A  
+A ::B
+A:: B
+A<B>  
+A /* c */
+A // c
+Ä
+1A
+A-B
+A<B
+A>
+::A
+A::
+std::vector<unsigned long>
+std::map<int, std::basic_string<char>>
+Foo<(bool)1>
+Foo<true>(false)
+T<+5>
+T<+5ll>
+T<-5u>
+T<+5u>
+T<-5ull>
+T<4294967296>
+T<2147483647>
+T<2147483648>
+T<-2147483648>
+T<-2147483649>
+T<9223372036854775807ll>
+T<9223372036854775808ll>
+T<-9223372036854775808ll>
+T<18446744073709551616ull>
+T<08u>
+T<08>
+T<00u>
+T<00>
+T<-0>
+T<-017>
+T<0x>
+T<0xu>
+T<0x100_u8>
+T<0xFFFF_u16>
+T<0x10000_u16>
+T<127_s8>
+T<128_s8>
+T<-128_s8>
+T<32768_s16>
+T<0b2u>
+T<0B1u>
+T<0X1Fu>
+T<0x1fu>
+T<5U>
+T<5ULL>
+T<5_u7>
+long long int
+unsigned long long int
+long unsigned int
+unsigned int long
+short unsigned
+long long long
+int int
+unsignedlong
+longint
+intx
+D(1.0)
+D(1.50)
+D(1e5)
+D(1.5e3)
+D(1.5e3d)
+D(-1.5)
+D(+1.5)
+D(.5)
+D(1.)
+D(1.5D)
+D(0.1)
+D(0.1d)
+D(3.14159265358979)
+D(3.14159265358979d)
+D("a\"b")
+D('a\'b')
+D("ä")
+D("")
+D("a b")
+D(true, false)
+D(1,)
+D(,1)
+T<A> (1)
+A<B<C>>()

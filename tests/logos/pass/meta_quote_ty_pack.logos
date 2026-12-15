@@ -23,11 +23,11 @@ unsafe fn triple_via_pack<A, B, C>() -> Type {
 fn main() -> i32 { unsafe {
     let p = pair_via_pack::<i32, bool>();
     let direct_p = type_of::<Pair<i32, bool>>();
-    if p.uid != direct_p.uid { return 1; }
+    if p.uid() != direct_p.uid() { return 1; }
 
     let t = triple_via_pack::<i32, bool, u8>();
     let direct_t = type_of::<Triple<i32, bool, u8>>();
-    if t.uid != direct_t.uid { return 2; }
+    if t.uid() != direct_t.uid() { return 2; }
 
     return 0;
 } }

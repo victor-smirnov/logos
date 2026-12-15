@@ -14,6 +14,7 @@
 #pragma once
 
 #include <logos/compiler/lir_schema.hpp>
+#include <functional>
 #include <cstring>
 #include <logos/compiler/sema.hpp>  // TypeRef, TypePoolImpl
 #include <logos/writ/compat.hpp>
@@ -1124,6 +1125,26 @@ struct AnnotInstanceView {
     }
 };
 
+// ADR 0065 W6: a SCHEMA_FIELDS element (schema_field_keys).
+struct SchemaFieldView {
+    DeclRef self;
+    std::string_view name() const noexcept {
+        return detail::read_string(self, lir_schema::schema_field_keys::SF_NAME.code);
+    }
+    uint8_t key() const noexcept {
+        return static_cast<uint8_t>(detail::read_i64(self, lir_schema::schema_field_keys::SF_KEY.code));
+    }
+    TypeRef type(const TypePoolImpl* pool) const noexcept {
+        return self.decl_type(lir_schema::schema_field_keys::SF_TYPE.code, pool);
+    }
+    bool has_default() const noexcept {
+        return detail::read_i64(self, lir_schema::schema_field_keys::SF_DECLARED.code) == 1;
+    }
+    bool retired() const noexcept {
+        return detail::read_i64(self, lir_schema::schema_field_keys::SF_DECLARED.code) == 2;
+    }
+};
+
 // LStructDef decl view (Code::Struct map; struct_keys).
 struct StructView {
     DeclRef self;
@@ -1247,6 +1268,23 @@ struct StructView {
             auto a = arr->get(k); auto b = arr->get(k + 1);
             out.emplace_back(a.is_null() ? std::string_view{} : a.as_ptr<const writ::ArenaString>()->view(),
                              b.is_null() ? std::string_view{} : b.as_ptr<const writ::ArenaString>()->view());
+        }
+        return out;
+    }
+
+    // ── ADR 0065 W6: a schema's declaration ──
+    bool is_schema() const noexcept { return detail::read_bool(self, lir_schema::struct_keys::IS_SCHEMA.code); }
+    uint64_t schema_code() const noexcept {
+        return static_cast<uint64_t>(detail::read_i64(self, lir_schema::struct_keys::SCHEMA_CODE.code));
+    }
+    std::vector<SchemaFieldView> schema_fields() const noexcept {
+        std::vector<SchemaFieldView> out;
+        auto av = self.mirror()->get(lir_schema::struct_keys::SCHEMA_FIELDS.code);
+        if (av.is_null()) return out;
+        auto* arr = av.as_ptr<const writ::ObjectArray>();
+        for (uint64_t k = 0; k < arr->size(); ++k) {
+            auto el = arr->get(k);
+            if (!el.is_null()) out.push_back(SchemaFieldView{detail::make_sub_ref<DeclRef>(self, el)});
         }
         return out;
     }
@@ -1604,7 +1642,7 @@ struct ImplView {
     }
 };
 
-// ── Stage E: LInstAnnotation / LDispatchEntry / LReflectGlobal decl views ─────
+// ── Stage E: LInstAnnotation / LDispatchEntry decl views ─────
 
 // LInstAnnotation { canonical_name, mangled_name: Varchar; type_code: u64;
 //   struct_type: RelPtr<LogosType>; is_root_pin, is_pub_reexport: bool }.
@@ -1654,18 +1692,6 @@ struct DispatchEntryView {
     }
 };
 
-// LReflectGlobal { symbol: Varchar; blob: Varchar (raw bytes) }.
-struct ReflectGlobalView {
-    DeclRef self;
-    std::string_view symbol() const noexcept {
-        return detail::read_string(self, lir_schema::reflect_keys::SYMBOL.code);
-    }
-    // Raw bytes of the TypeInfo blob, length-prefixed (NUL-safe).
-    std::string_view blob() const noexcept {
-        return detail::read_string(self, lir_schema::reflect_keys::BLOB.code);
-    }
-};
-
 // ── Stage E: metaprog / metacall driver tables decl views ────────────────────
 
 // MetacallSite return-type discriminator (hoisted out of the old
@@ -1675,7 +1701,8 @@ struct ReflectGlobalView {
 namespace logos::compiler::lir {
 enum class MetacallRetTag : int32_t {
     Bool, I8, I16, I24, I32, I56, I64, U8, U16, U24, U32, U56, U64,
-    F32, F64, Str, WritStatic, Writ, ExprBlob, ItemBlob
+    F32, F64, Str, WritStatic, Writ, ExprBlob, ItemBlob,
+    Bytes   // a pointer-free aggregate, frozen as its bytes (the site node gets FROZEN)
 };
 } // namespace logos::compiler::lir
 namespace logos::compiler::lir_view {
@@ -2751,6 +2778,7 @@ struct EWritLitView {
     bool     has_captures()        const noexcept { return detail::read_bool(self, hl::HAS_CAPTURES.code); }
     uint32_t capture_param_count() const noexcept { return detail::read_u32(self, hl::CAPTURE_PARAM_COUNT.code); }
     std::string_view static_blob() const noexcept { return detail::read_string(self, hl::STATIC_BLOB.code); }
+    uint8_t  frag()                const noexcept { return uint8_t(detail::read_u32(self, hl::FRAG.code)); }
     template <class F> void each_capture_expr(F&& f) const noexcept {
         detail::for_each_expr(self, hl::CAPTURE_EXPRS.code, std::forward<F>(f));
     }
@@ -3598,3 +3626,14 @@ struct ObjectMapRef {
 };
 
 } // namespace logos::compiler::lir_view
+
+namespace logos::compiler {
+// ADR 0060 R6 S3: a struct's annotations, a type document's key 9: `[{"type": path, <field>: value, ..}]`, built in
+// `doc`; null when it has none. One builder for the document mlir-gen emits and the one a metaprogram builds (D2).
+writ::AnyVal type_doc_annotations(writ::Writ& doc, lir_view::StructView sd);
+// ADR 0065 W6: a schema's type document key 11, `{0 code, 1 fields: [{0 name, 1 key, 2 presence, 3 type name,
+// 4 uid low, 5 uid high}]}`, in `doc`; null for a struct that is no schema. `code` is the instance's wire code and
+// `field_type` gives a field's type at the instance. One builder for mlir-gen's document and a metaprogram's (D2).
+writ::AnyVal type_doc_schema(writ::Writ& doc, lir_view::StructView sd, uint64_t code,
+                             const std::function<TypeRef(lir_view::SchemaFieldView)>& field_type);
+} // namespace logos::compiler

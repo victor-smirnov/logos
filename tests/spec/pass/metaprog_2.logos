@@ -105,14 +105,14 @@ fn main() -> i32 { unsafe {
     // standalone intrinsics: size==sizeof, align==align_of, and uid is the
     // registered identity (same T => same uid, distinct T => distinct uid).
     let ti: Type = type_of::<i64>();
-    if ti.size != sizeof::<i64>() as i64 { return 1; }
-    if ti.align != align_of::<i64>() as i64 { return 1; }
-    if ti.size != 8i64 { return 1; }
+    if ti.size() != sizeof::<i64>() as i64 { return 1; }
+    if ti.align() != align_of::<i64>() as i64 { return 1; }
+    if ti.size() != 8i64 { return 1; }
     let ti2: Type = type_of::<i64>();
-    if ti.uid != ti2.uid { return 1; }          // same type => same uid
+    if ti.uid() != ti2.uid() { return 1; }          // same type => same uid
     let tb: Type = type_of::<bool>();
-    if ti.uid == tb.uid { return 1; }           // distinct types => distinct uid
-    if tb.size != sizeof::<bool>() as i64 { return 1; }
+    if ti.uid() == tb.uid() { return 1; }           // distinct types => distinct uid
+    if tb.size() != sizeof::<bool>() as i64 { return 1; }
 
     // @rule metaprog.enum-intrinsic.variant-count-of
     // i64 count of variants; 0 for a non-enum or empty enum.
@@ -144,11 +144,11 @@ fn main() -> i32 { unsafe {
     let d_bool = type_of::<bool>();
     let d_u8 = type_of::<u8>();
     let d_i64 = type_of::<i64>();
-    if pts[0].uid != d_i32.uid  { return 5; }   // Pair.0
-    if pts[1].uid != d_bool.uid { return 5; }   // Pair.1
-    if pts[2].uid != d_u8.uid   { return 5; }   // Triple.0
-    if pts[3].uid != d_u8.uid   { return 5; }   // Triple.1
-    if pts[4].uid != d_i64.uid  { return 5; }   // Triple.2
+    if pts[0].uid() != d_i32.uid()  { return 5; }   // Pair.0
+    if pts[1].uid() != d_bool.uid() { return 5; }   // Pair.1
+    if pts[2].uid() != d_u8.uid()   { return 5; }   // Triple.0
+    if pts[3].uid() != d_u8.uid()   { return 5; }   // Triple.1
+    if pts[4].uid() != d_i64.uid()  { return 5; }   // Triple.2
 
     // @rule metaprog.variadic.tuple-all-eq
     // tuple_all_eq::<T>(a,b) on a concrete tuple expands to the && of

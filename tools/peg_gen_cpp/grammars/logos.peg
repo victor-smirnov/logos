@@ -12,8 +12,16 @@
     version:   "0.3"
     namespace: "logos::compiler"
     output:    "logos_parser"
+    // logosc's metaprogram paths address AST nodes by flat offsets into the first chunk
+    // (View::offset refuses a node past it).
+    arena_initial: "64M"
 }
 
+// Packrat-memoized rules: the expression precedence ladder and types are
+// re-entered at one position through many alternatives; `block_stmt` tries
+// `match_stmt SEMI` before `stmt`, which reaches `match_stmt` again.
+%memo { expr log_expr cmp_expr add_expr mul_expr cast_expr unary_expr atom primary_expr
+        type_ref simple_type match_stmt }
 %export { module type_param_list type_ref expr wstatic_lit_type block param_list macro_args matches_args vec_repeat_args }
 
 // ── AST field keys ────────────────────────────────────────────────────────
@@ -71,6 +79,8 @@
     SUPERS         = 48
     LO_NEG         = 49
     HI_NEG         = 50
+    FROZEN         = 48    // A2 (const fn via metacall): the bytes of a compile-time value of a pointer-free aggregate type, stamped by the driver on the site node of a metacall whose thunk froze that value (an explicit `metacall` node, or a const initializer that runs code). Sema reads the value from these bytes at every read; the node keeps its code and children, so its type is lowered as before. Reuses SUPERS — only a trait item / `impl A + B` type carries SUPERS, never an expression.
+    SLOT_UID       = 13    // ADR 0060: on a packed WRIT_TYPE_LIT of a WritStatic value AST (sema resolve_wstatic_value), the slot type's document uid as a decimal string; the metaprog host maps it back to the type (cfg_slot_type). Reuses the key-13 slot, which that packed node never carries.
     KEY            = 12    // map key in WRIT_ENTRY / PAT_WRIT_MAP_ENTRY, MAP_COMP / WRIT_MAP_COMP, slot ident in CFG_SLOT_TYPE. Reuses LHS — none of those nodes carries an LHS (ADR 0030 H0 freed code 51 for SRC_SPAN).
     SRC_SPAN       = 51    // ADR 0030 H0: position of EVERY node — file-relative byte offset of its first token << 23 | its length in bytes (23 bits, saturating), stamped by peg_gen (a fragment parse adds its set_first_offset base). Line/column/end are derived from it; SRC_LINE stays until its readers move. A global key: no node code may use 51 for anything else.
     RAW_PTR        = 9     // ADR 0028: SLICE_TYPE came from `*const/*mut [T]`, not `&[T]`. Reuses THEN — a type node never carries a then-branch.
@@ -280,7 +290,8 @@
     BLOCK_STMT                  = 197   // bare scoping block { stmts... }; BODY = block
     METACALL                    = 198   // metacall <call_expr>; VALUE = inner call AST
     TEMPLATE_DECL               = 199   // `template <decl>` — declaration-as-data; VALUE = wrapped item AST
-    ARR_LEN                     = 200   // array length, ONE node shape for every position and every form
+    ARR_LEN                     = 279   // array length, ONE node shape for every position and every form
+    SCHEMA_LIT                  = 280   // ADR 0065 W4: `@S{ f: e, … }` — a document of schema S, checked against S as a struct literal is (E0063 missing, E0560 unknown); TYPE = S (absent for the nested `@{ f: e }` that takes its schema from the field it is written to); ITEMS = FIELD_INITs. The value is the view `S<'tmp>` of a new document whose Writ is a temporary of the enclosing statement, extended in a `let` initializer (as `S { m: &Writ::new() }` in Rust); a nested literal is built in its parent's document.
     QUOTE_ITEM                  = 200   // quote_item! { item* } — typed AST literal; ITEMS = array of item nodes
     QUOTE_EXPR                  = 201   // quote_expr! { expr } — typed AST literal; VALUE = expr node (root carries schema_type_code)
     REPEAT_GROUP                = 202   // #(body)sep* inside quote_*! body; VALUE=body expr, OP=sep code (0=none, 1=comma, 2=&&)
@@ -377,6 +388,7 @@
     KW_QUOTE_ITEM = "quote_item"
     KW_QUOTE_EXPR = "quote_expr"
     KW_QUOTE_TY   = "quote_ty"
+    KW_QUOTE_TYPE = "quote_type"
     KW_TEMPLATE = "template"
     KW_PACKAGE  = "package"
     KW_INSTANTIATE = "instantiate"
@@ -908,6 +920,11 @@
                => { CODE: TYPE_ALIAS, NAME: $2, TYPE_PARAMS: $3, TYPE: $5 }
                 / KW_TYPE IDENT ASSIGN type_ref SEMI
                => { CODE: TYPE_ALIAS, NAME: $2, TYPE: $4 }
+            // `type #id [<G>] = T;` — the alias NAME antiquot, as const_def's
+            // (valid only inside quote_item! bodies): a `container … { kind queue }`
+            // declaration names its family this way (ADR 0020 §4).
+                / pub_vis KW_TYPE HASH IDENT type_param_list? ASSIGN type_ref SEMI
+               => { CODE: TYPE_ALIAS, IS_PUB: 1, VIS: $1, NAME_VAR: $4, TYPE_PARAMS: $5, TYPE: $7 }
 
     // ── Enum definition ──────────────────────────────────────────
     // enum Color { Red, Green = 5, Blue }
@@ -1311,6 +1328,13 @@
                => { CODE: IMPL_BLOCK, TYPE_PARAMS: $2, TYPE: $3, WHERE: $4, ITEMS: $... }
                 / KW_IMPL simple_type where_clause? LBRACE impl_item_or_doc* RBRACE
                => { CODE: IMPL_BLOCK, TYPE: $2, WHERE: $3, ITEMS: $... }
+                // An inherent impl of any type (Rust's `impl dyn Tr`, `impl [T]`, `impl &S`, `impl (A, B)`,
+                // `impl *const T`): sema judges the target (E0116 / E0390). Last, so every path form above
+                // is claimed first.
+                / KW_IMPL type_param_list type_ref where_clause? LBRACE impl_item_or_doc* RBRACE
+               => { CODE: IMPL_BLOCK, TYPE_PARAMS: $2, TYPE: $3, WHERE: $4, ITEMS: $... }
+                / KW_IMPL type_ref where_clause? LBRACE impl_item_or_doc* RBRACE
+               => { CODE: IMPL_BLOCK, TYPE: $2, WHERE: $3, ITEMS: $... }
 
     // impl_item: method, associated type, associated constant — or a source-rel
     // binding (ADR 0016 §6) / access operation (ADR 0024 S6). Those two are
@@ -1470,10 +1494,23 @@
                   / IDENT COLON type_ref COMMA?
                  => { CODE: SCHEMA_FIELD_DEF, NAME: $1, TYPE: $3 }
 
-    pub_schema_def <- pub_vis KW_SCHEMA IDENT type_param_list? code_clause? LBRACE schema_field* RBRACE
-                   => { CODE: SCHEMA_DEF, IS_PUB: 1, VIS: $1, NAME: $3, TYPE_PARAMS: $4, CODE_EXPR: $5, FIELDS: $7 }
-    schema_def     <- KW_SCHEMA IDENT type_param_list? code_clause? LBRACE schema_field* RBRACE
-                   => { CODE: SCHEMA_DEF, NAME: $2, TYPE_PARAMS: $3, CODE_EXPR: $4, FIELDS: $6 }
+    // ADR 0065 W2: an attribute on a schema field (`#[default(expr)]`) is its own
+    // item of FIELDS, attaching to the next field as a struct field's does; its
+    // argument is an expression (a const of the field's type), which the
+    // annotation grammar's literal list cannot spell (`-1`, `1 << 4`).
+    // ADR 0065 W6: `#[retired]` (no argument) keeps a removed field's code taken.
+    schema_field_attr <- HASH LBRACKET IDENT LPAREN expr RPAREN RBRACKET
+                      => { CODE: ANNOTATION, NAME: $3, VALUE: $5 }
+                       / HASH LBRACKET IDENT RBRACKET
+                      => { CODE: ANNOTATION, NAME: $3 }
+    schema_item <- schema_field_attr / schema_field
+
+    // ADR 0065 W5: a `where` clause, before the body as a struct's
+    // (`schema Get<C: Ctr> : code(..) where C::Key: WritField { .. }`).
+    pub_schema_def <- pub_vis KW_SCHEMA IDENT type_param_list? code_clause? where_clause? LBRACE schema_item* RBRACE
+                   => { CODE: SCHEMA_DEF, IS_PUB: 1, VIS: $1, NAME: $3, TYPE_PARAMS: $4, CODE_EXPR: $5, WHERE: $6, FIELDS: $8 }
+    schema_def     <- KW_SCHEMA IDENT type_param_list? code_clause? where_clause? LBRACE schema_item* RBRACE
+                   => { CODE: SCHEMA_DEF, NAME: $2, TYPE_PARAMS: $3, CODE_EXPR: $4, WHERE: $5, FIELDS: $7 }
 
     // schema enum: a closed union over concrete schemas. `category(expr)` (a
     // contextual-keyword clause, same shape as `code(...)`) is optional.
@@ -1555,6 +1592,13 @@
            => { CODE: REL_OP, REL_KW: $1, TYPE_NAME: $2, FIELD: $4, INDEX: $6, OP: $7, NAME_VAR: $10, RET_TYPE: $11 }
             / IDENT IDENT_ANY DOT IDENT_ANY DOT INTEGER IDENT ASSIGN IDENT_ANY IDENT_ANY? SEMI
            => { CODE: REL_OP, REL_KW: $1, TYPE_NAME: $2, FIELD: $4, INDEX: $6, OP: $7, NAME: $9, RET_TYPE: $10 }
+            // `op <rel>.<c> cell <cmp> = <fn> [exact];` (ADR 0020 §10 step 5): the EL's
+            // `cell(x.c, N) == v`, a positional cell of a row column, N the fn's first
+            // argument. The word rides INDEX, so sema reads the text `c.cell`.
+            / IDENT IDENT_ANY DOT IDENT_ANY IDENT IDENT ASSIGN HASH IDENT IDENT_ANY? SEMI
+           => { CODE: REL_OP, REL_KW: $1, TYPE_NAME: $2, FIELD: $4, INDEX: $5, OP: $6, NAME_VAR: $9, RET_TYPE: $10 }
+            / IDENT IDENT_ANY DOT IDENT_ANY IDENT IDENT ASSIGN IDENT_ANY IDENT_ANY? SEMI
+           => { CODE: REL_OP, REL_KW: $1, TYPE_NAME: $2, FIELD: $4, INDEX: $5, OP: $6, NAME: $8, RET_TYPE: $9 }
             // `op <rel>.(<c1>, <c2>) <cmp> = <fn> [exact];` (ADR 0048 R9.3): an
             // operation keyed on a column PAIR; the second column rides VALUE. Each is
             // a `rel_col` node, so `c.N` names a component (R20, OQ58).
@@ -1636,7 +1680,7 @@
     // validated by Canon at decl time, never by the grammar).
     container_clause <- doc_line_decl / doc_block_decl
                       / container_stream / container_ops
-                      / container_entry / container_measure_arg / container_cols / container_word
+                      / container_entry / container_measure_arg / container_cols / container_part / container_word
     container_stream_clause <- doc_line_decl / doc_block_decl
                       / container_ops
                       / container_entry / container_measure_arg / container_cols / container_word
@@ -1657,6 +1701,9 @@
     // `statistics (c1, …, cD);` (ADR 0048 R11.2): a column list under ARGS.
     container_cols   <- IDENT LPAREN rel_col_list? RPAREN SEMI
                      => { CODE: CONTAINER_CLAUSE, REL_KW: $1, ARGS: $3 }
+    // `part <role> <Name>;` (ADR 0020 §5 C2): a part named by its declaration.
+    container_part   <- IDENT IDENT IDENT SEMI
+                     => { CODE: CONTAINER_CLAUSE, REL_KW: $1, NAME: $2, VALUE: $3 }
     container_word   <- IDENT IDENT SEMI
                      => { CODE: CONTAINER_CLAUSE, REL_KW: $1, NAME: $2 }
                       / IDENT INTEGER SEMI
@@ -2507,6 +2554,9 @@
     clen_unary  <- MINUS clen_unary => { CODE: UNARY, OP: $1, VALUE: $2 }
                  / clen_primary
     clen_primary <- LPAREN clen_bitor RPAREN     => { CODE: PAREN_EXPR, VALUE: $2 }
+                  // `pkg.path::C` — a const of that package (VALUE = the first segment,
+                  // QUAL_PARTS = the rest), as the value path `pkg.path::C` reads it.
+                  / IDENT path_dot_ident+ COLONCOLON IDENT => { CODE: ARR_LEN, VALUE: $1, QUAL_PARTS: $2, NAME: $4 }
                   / IDENT COLONCOLON IDENT        => { CODE: ARR_LEN, VALUE: $1, NAME: $3 }
                   / INTEGER                       => { CODE: ARR_LEN, SIZE: $1 }
                   / IDENT                         => { CODE: ARR_LEN, NAME: $1 }
@@ -3695,6 +3745,7 @@
                      / quote_item_expr
                      / quote_expr_expr
                      / quote_block_expr
+                     / quote_type_expr
                      / quote_ty_expr
                      // Function-style macros in OPERAND position (`if
                      // cfg!(unix) && … {}`, `while m!(x) {}`). Mirrors
@@ -3725,11 +3776,15 @@
                      / IDENT DOTDOTDOT => { CODE: PACK_EXPAND, NAME: $1 }
                      / HASH LPAREN expr RPAREN AND STAR
                            => { CODE: REPEAT_GROUP, VALUE: $3, OP: 2 }
+                     / HASH LPAREN expr RPAREN OR STAR
+                           => { CODE: REPEAT_GROUP, VALUE: $3, OP: 3 }
                      / HASH LPAREN expr RPAREN COMMA STAR
                            => { CODE: REPEAT_GROUP, VALUE: $3, OP: 1 }
                      / HASH LPAREN expr (COMMA expr)+ RPAREN COMMA STAR
                            => { CODE: REPEAT_GROUP, ITEMS: $..., OP: 1 }
-                     / HASH LPAREN expr RPAREN STAR
+                     // `#(a) * #(b)` is a product: a `*` an operand follows is the operator,
+                     // not the separator-less repeat (Rust's quote! reads `#a * #b` the same way).
+                     / HASH LPAREN expr RPAREN STAR !unary_expr_ns
                            => { CODE: REPEAT_GROUP, VALUE: $3, OP: 0 }
                      / HASH LPAREN expr RPAREN
                            => { CODE: VAR_REF, NAME_VAR: $3 }
@@ -3915,6 +3970,7 @@
                   / quote_item_expr
                   / quote_expr_expr
                   / quote_block_expr
+                  / quote_type_expr
                   / quote_ty_expr
 
                   // Function-style macros: `name!(...)` / `name![...]` /
@@ -3961,11 +4017,15 @@
                   / IDENT DOTDOTDOT => { CODE: PACK_EXPAND, NAME: $1 }
                   / HASH LPAREN expr RPAREN AND STAR
                         => { CODE: REPEAT_GROUP, VALUE: $3, OP: 2 }
+                  / HASH LPAREN expr RPAREN OR STAR
+                        => { CODE: REPEAT_GROUP, VALUE: $3, OP: 3 }
                   / HASH LPAREN expr RPAREN COMMA STAR
                         => { CODE: REPEAT_GROUP, VALUE: $3, OP: 1 }
                   / HASH LPAREN expr (COMMA expr)+ RPAREN COMMA STAR
                         => { CODE: REPEAT_GROUP, ITEMS: $..., OP: 1 }
-                  / HASH LPAREN expr RPAREN STAR
+                  // `#(a) * #(b)` is a product: a `*` an operand follows is the operator,
+                  // not the separator-less repeat (Rust's quote! reads `#a * #b` the same way).
+                  / HASH LPAREN expr RPAREN STAR !unary_expr
                         => { CODE: REPEAT_GROUP, VALUE: $3, OP: 0 }
                   / HASH LPAREN expr RPAREN
                         => { CODE: VAR_REF, NAME_VAR: $3 }
@@ -4138,12 +4198,28 @@
                / AT KW_TRUE    => { CODE: WRIT_BOOL, VALUE: true }
                / AT KW_FALSE   => { CODE: WRIT_BOOL, VALUE: false }
                / AT KW_NULL    => { CODE: WRIT_NULL }
+               // ADR 0065 W4: a schema literal. After every `@`-form above, so `@{"k": v}`,
+               // `@{}` and `@<K,V>{…}` keep their meaning; `@{ f: e }` (an IDENT key, which
+               // `writ_entry` refuses) is the nested form, typed by its field.
+               / AT LBRACE field_init (COMMA field_init)* COMMA? RBRACE
+                 => { CODE: SCHEMA_LIT, ITEMS: $... }
+               / AT simple_type LBRACE (field_init (COMMA field_init)* COMMA?)? RBRACE
+                 => { CODE: SCHEMA_LIT, TYPE: $2, ITEMS: $... }
 
-    writ_map <- LBRACE (writ_entry (COMMA writ_entry)* COMMA?)? RBRACE
+    writ_map <- LBRACE (writ_map_elem (COMMA writ_map_elem)* COMMA?)? RBRACE
                => { CODE: WRIT_MAP, ITEMS: $... }
 
-    writ_array <- LBRACKET (writ_val (COMMA writ_val)* COMMA?)? RBRACKET
+    writ_array <- LBRACKET (writ_arr_elem (COMMA writ_arr_elem)* COMMA?)? RBRACKET
                  => { CODE: WRIT_ARRAY, ITEMS: $... }
+
+    // quote_*! bodies (ADR 0059 D5, gaps d/e): `#( v ),*` repeats an element or an
+    // entry; over a 0/1-length cursor it is an optional entry (as `quote!`'s `#(#opt)*`).
+    writ_arr_elem <- HASH LPAREN writ_val RPAREN COMMA STAR
+                  => { CODE: REPEAT_GROUP, VALUE: $3, OP: 1 }
+                   / writ_val
+    writ_map_elem <- HASH LPAREN writ_entry RPAREN COMMA STAR
+                  => { CODE: REPEAT_GROUP, VALUE: $3, OP: 1 }
+                   / writ_entry
 
     // key can be a quoted string, integer, or negative integer (for TinyObjectMap-style maps)
     writ_entry <- STRING COLON writ_val
@@ -4269,8 +4345,18 @@
                  => { CODE: CLOSURE_EXPR, VALUE: $2 }
 
     // ── Parenthesised expression ──────────────────────────────────
-    paren_expr <- LPAREN expr RPAREN
+    // `( #(#xs),* )` in a quote is Rust's `( $($x),* )`: the substituter makes
+    // it `()` for no item, the item itself for one, a tuple for two or more
+    // (OP 1 on the TUPLE_LIT is that collapse rule; `( #(#xs),*, )` stays a tuple).
+    paren_expr <- LPAREN paren_comma_repeat RPAREN
+               => { CODE: TUPLE_LIT, ITEMS: $..., OP: 1 }
+                / LPAREN expr RPAREN
                => { CODE: PAREN_EXPR, VALUE: $2 }
+
+    paren_comma_repeat <- HASH LPAREN expr RPAREN COMMA STAR
+                       => { CODE: REPEAT_GROUP, VALUE: $3, OP: 1 }
+                        / HASH LPAREN expr (COMMA expr)+ RPAREN COMMA STAR
+                       => { CODE: REPEAT_GROUP, ITEMS: $..., OP: 1 }
 
     // ── quote_item! { item* } — typed AST literal ─────────────────
     // Slice 4 of metaprog-quote (~/.claude/plans/metaprog-quote.md):
@@ -4315,6 +4401,18 @@
     // braces — splice it AS the body (`while c #(inner)`), never inside one.
     quote_block_expr <- KW_QUOTE_BLOCK BANG block
                     => { CODE: QUOTE_EXPR, VALUE: $3 }
+
+    // ── quote_type! { type } — a TYPE fragment for codegen (ADR 0059 D5) ──
+    // The type-position twin of `quote_expr!` / `quote_block!`: same lowering
+    // (QUOTE_EXPR), same ExprBlob result, spliced as `#(t)` in a type position.
+    // It lets one variable hold either form of a type a template needs, e.g.
+    //     let kid: ExprBlob = if kstr { quote_type! { &'k str } } else { quote_type! { #kh } };
+    // with no spelling re-parsed. Not `quote_ty!`: that one is a runtime `Type`
+    // VALUE (reflection), this one is code.
+    // OP 2 marks the fragment a TYPE (ADR 0059 D5): the blob carries it, and a splice
+    // refuses it where an expression goes.
+    quote_type_expr <- KW_QUOTE_TYPE BANG LBRACE type_ref RBRACE
+                    => { CODE: QUOTE_EXPR, VALUE: $4, OP: 2 }
 
     // ── quote_ty! { type } — typed Type literal (Slice 1 of quote_ty epic) ──
     // MVP: body is a single type expression; sema resolves it to a TypeRef

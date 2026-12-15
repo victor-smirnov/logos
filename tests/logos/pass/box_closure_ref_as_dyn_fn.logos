@@ -1,0 +1,11 @@
+// Closed squeue row box_closure_ref_as_dyn_fn_ice: `&Box<{closure}>` to `&dyn Fn(i64) -> i64`
+// was an internal error (the vtable of `Box<{closure}>: Fn` had no call slots). std's forwarding impls
+// (`impl<F: Fn + ?Sized> Fn for Box<F>`, `&F`, `&mut F`) answer it at any F (mono fill_vtables_ by
+// fn_forward_target; mlir fn_trait_shim_). rustc 1.98.1 --edition 2021: exit 3.
+package box_closure_ref_as_dyn_fn;
+use logos.mem.boxed;
+fn main() -> i32 {
+    let f = Box::new(|v: i64| v + 1);
+    let g: &dyn Fn(i64) -> i64 = &f;
+    return (g(2)) as i32;
+}

@@ -1,0 +1,14 @@
+// ADR 0059 D5: the converse. A static `quote_expr!` is an EXPRESSION fragment; spliced
+// as a parameter's type it is refused.
+package quote_fragment_expr_in_type_position_fail;
+use logos.std.compiler.metaprog;
+#[metaprog_handler("pk")]
+fn pk_hook(t: u32) -> () {
+    let e: ExprBlob = quote_expr! { 1i64 };
+    let b: QuoteItemBlob = quote_item! { fn fv(x: #(e)) -> i64 { return 0i64; } };
+    unsafe { logos_emit_item_blob_subst(&b); }
+    return;
+}
+#[pk]
+pub struct Anchor { pub a: i64 }
+fn main() -> i32 { return 0i32; }

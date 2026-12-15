@@ -157,7 +157,9 @@ want '^\[plan\] t -> __ctr_bfrom_[A-Za-z0-9]+ \[a range\] on key   \(an operatio
 want '^\[plan\] t -> __ctr_bupto_[A-Za-z0-9]+ \[a range\] on key   \(an operation EXACT' 2 "key <= hi (struct, enum)"
 want '^\[plan\] t -> __ctr_bupto_[A-Za-z0-9]+ \[a range\] on key   \(a covering' 1 "key < hi, filter kept"
 want '^\[plan\] t -> __ctr_bbtw_[A-Za-z0-9]+ \[a bounded range\] on key   \(an operation EXACT' 1 "lo <= key <= hi"
-want '^\[plan\] t -> scan \[every row\]   \(the filter names a column' 1 "key.a == x is a filter (no field access path)"
+# `e.key.a` is a field OF the key column, not a column: the walker names a
+# column only by a field of the bare row variable, so neither side is one.
+want '^\[plan\] t -> scan \[every row\]   \(neither side of the filter is a column' 1 "key.a == x is a filter (no field access path)"
 want '^\[plan\] t -> scan \[every row\]   \(the query asks for every row' 4 "the four full scans"
 if [ "$fail" -ne 0 ]; then grep '^\[plan\] t -> ' "$E" | sort | uniq -c; exit 1; fi
 echo "PASS: every sequence query reached its declared producer"

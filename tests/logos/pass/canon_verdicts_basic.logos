@@ -12,13 +12,21 @@ package test;
 
 use logos.lcm.canon.canon;
 use logos.lcm.canon.container_item;
+use logos.lang.writ.static_view;
+use logos.lang.writ.wstatic;
 use logos.lcm.canon.spec;         // container_facts — the fact builder under test
+use logos.lang.writ.compactify;
+use logos.mem.string;
 use logos.lang.writ.container;
 use logos.lang.writ.wmap;
 use logos.lang.writ.array;
 use logos.lang.writ.anyval;
 use logos.lang.writ.wstring;
 use logos.lang.str;
+
+
+// ADR 0060 D4: a spec literal's document.
+fn sd(d: WritStatic) -> WAny { return wview2_from_ptr(d.ptr).root(); }
 
 fn fact_ctr(doc: &Writ, arr: &mut WArray<WAny>, name: &str, kind: &str) {
     let m: &mut WMap<WString, WAny> = doc.map(8i64);
@@ -30,6 +38,18 @@ fn fact_ctr(doc: &Writ, arr: &mut WArray<WAny>, name: &str, kind: &str) {
     arr.push(WAny::from(&*m));
 }
 
+// ADR 0060 D4: a fact column's type, as its document (a parameter: its marker).
+fn fact_type(doc: &Writ, ty: &str, prm: bool) -> WAny {
+    if prm {
+        let mk: &mut WMap<WString, WAny> = doc.map(2i64);
+        mk.set("param", 0i64);
+        return WAny::from(&*mk);
+    }
+    let d: WritStatic = @{ "i64": <type:i64>, "u64": <type:u64>, "str": <type:str>, "Blob": <type:logos.mem.string.String> };
+    let v: WView2 = wview2_from_ptr(d.ptr);
+    return clone(doc, v.map_get(v.root(), ty));
+}
+
 fn fact_col(doc: &Writ, arr: &mut WArray<WAny>, ctr: &str, idx: i64, name: &str,
             ty: &str, prm: bool) {
     let m: &mut WMap<WString, WAny> = doc.map(8i64);
@@ -38,6 +58,7 @@ fn fact_col(doc: &Writ, arr: &mut WArray<WAny>, ctr: &str, idx: i64, name: &str,
     m.set("name", name);
     m.set("ty", ty);
     m.set("param", prm);
+    m.set("type", fact_type(doc, ty, prm));
     arr.push(WAny::from(&*m));
 }
 
@@ -267,6 +288,7 @@ fn main() -> i32 {
         root.set("cols", &*cols);
         let props: &mut WArray<WAny> = da.array(4i64);
         hir_width_props(&da, props, cols);   // the HIR width words (ADR 0048 R4)
+        hir_native_props(&da, props, cols);   // rel_native (ADR 0060 R4)
         root.set("props", &*props);
         let meas: &mut WArray<WAny> = da.array(3i64);
         fact_meas(&da, meas, "Vector", "count", "");
@@ -303,6 +325,7 @@ fn main() -> i32 {
         root.set("cols", &*cols);
         let props: &mut WArray<WAny> = db.array(4i64);
         hir_width_props(&db, props, cols);   // the HIR width words (ADR 0048 R4)
+        hir_native_props(&db, props, cols);   // rel_native (ADR 0060 R4)
         root.set("props", &*props);
         let meas: &mut WArray<WAny> = db.array(1i64);
         fact_meas(&db, meas, "Map", "count", "");
@@ -323,7 +346,7 @@ fn main() -> i32 {
     // ── doc C: the real fact builder feeds Canon (M2→M3 seam) ──────────
     let dc: Writ = container_facts(
         "Vector",
-        "pub=1|generics=<T>|gnames=T|backing=VecCtr<T>|backing_pkg=|kind=vector|entry=elem:T:1|measures=count");
+        sd(@{ "pub": true, "generics": "<T>", "gnames": "T", "backing": "VecCtr<T>", "backing_pkg": "", "kind": "vector", "entry": [{ "name": "elem", "type": { "param": 0 } }], "measures": "count" }));
     let vc: Writ = canon_verdicts(&dc);
     if !vd_ok(&vc) { return 30i32; }
     if vd_count(&vc, "caps") != 2i64 { return 31i32; }
@@ -358,6 +381,7 @@ fn main() -> i32 {
         root.set("cols", &*cols);
         let props: &mut WArray<WAny> = dd.array(4i64);
         hir_width_props(&dd, props, cols);   // the HIR width words (ADR 0048 R4)
+        hir_native_props(&dd, props, cols);   // rel_native (ADR 0060 R4)
         root.set("props", &*props);
         let meas: &mut WArray<WAny> = dd.array(3i64);
         fact_meas(&dd, meas, "VecS", "count", "");

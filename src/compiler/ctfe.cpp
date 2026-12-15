@@ -289,7 +289,7 @@ do_eval(TinyMapView node, MemHolder* h, ConstResolver* resolver) noexcept {
         AnyVal name_av = node.get(la::NAME.code);
         std::string_view name = str_of(name_av, h);
         MemHolder* tgt_holder = h;
-        auto tgt_node = resolver->lookup_const(name, &tgt_holder);
+        auto tgt_node = resolver->lookup_const_at(name, h, &tgt_holder);
         if (!tgt_node.is_null())
             return do_eval(tgt_node, tgt_holder, resolver);
     }

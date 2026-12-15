@@ -57,7 +57,7 @@ use logos.lang.writ.anyval;
 use logos.lang.writ.array;
 use logos.lang.writ.wmap;
 use logos.lang.writ.wstring;
-use logos.std.wql.ir;
+use logos.mem.writ.el_ir;
 use logos.std.wql.wql;            // the deem handler
 use logos.std.wql.writ_graph;
 use logos.mem.deem;
@@ -180,7 +180,7 @@ fn main() -> i32 {
     root.set("left", d.link(&*left));
     root.set("right", d.link(&*right));
     right.set("back", d.link(&*root));   // the cycle
-    root.set("meta", unsafe { WAny::ref_to((meta.m as i64) as *const u8) });
+    root.set("meta", unsafe { WAny::ref_to((meta.m as *const WMap<Wu6, WAny> as i64) as *const u8) });
     let rootv: WAny = WAny::from(&*root);
     d.set_root(rootv);
 

@@ -1,0 +1,17 @@
+// An array length names the const in scope as a value path does, and reads its initializer where it
+// is written: alpha's `pub const WIDTH: usize = SPAN + 2` with alpha's private SPAN = 3, not this
+// package's SPAN = 100 (it read 102). Bare after `use alpha;`, qualified `alpha::WIDTH`, in the
+// type and the fill position. rustc (`mod alpha { const SPAN: usize = 3; pub const WIDTH: usize =
+// SPAN + 2; } use alpha::*;`): 5 5 5 5.
+package main;
+use logos.std.fmt;
+use alpha;
+const SPAN: usize = 100;
+fn main() {
+    let a = [1i32; WIDTH];
+    let b: [i32; alpha::WIDTH] = [2i32; 5];
+    let c = [3i32; alpha::WIDTH];
+    let d: [i32; WIDTH] = [4i32; 5];
+    println!("{} {} {} {}", a.len(), b.len(), c.len(), d.len());
+    println!("{}", SPAN);
+}

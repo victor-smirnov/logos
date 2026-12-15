@@ -1,0 +1,17 @@
+// Closed squeue row slice_compare_mixed_rhs_refused: `Vec<i64> == &[i64]`, `&[i64] == &[i64; 2]` and
+// `&[i64] == [i64; 1]` were refused — lang.cmp / vec had no `PartialEq<Rhs>` impls over a slice's, an array's or a
+// Vec's right-hand side (Rust's), and `a == b` over two types selected only nominal non-generic impls. rustc: exit 7.
+package slice_compare_mixed_rhs;
+fn main() -> i32 {
+    let v = vec![1i64, 2];
+    let x = [1i64, 2];
+    let s: &[i64] = &x;
+    let y = [1i64, 2];
+    let z = [1i64];
+    let t: &[i64] = &z;
+    let mut r = 0;
+    if v == s { r += 1; }
+    if s == &y { r += 2; }
+    if t == z { r += 4; }
+    return r;
+}

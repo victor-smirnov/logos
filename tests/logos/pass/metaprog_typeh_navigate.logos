@@ -103,9 +103,12 @@ fn nav_hook(target_offset: u32) -> () {
     show(&mut em, "a_elem", a.array_elem().spelling());
     show_n(&mut em, "a_len", a.array_len());
     show_b(&mut em, "a_elem_float", a.array_elem().is_float());
-    em.buf.push_str("} }\npub const P_UID: u64 = ");
-    em.buf.push_u64(type_named("P", target_offset).stable_id());
-    em.buf.push_str("u64;\n");
+    let u: u128 = type_named("P", target_offset).stable_id();
+    em.buf.push_str("} }\npub const P_UID: u128 = ((");
+    em.buf.push_u64((u >> 64u32) as u64);
+    em.buf.push_str("u64 as u128) << 64u32) | (");
+    em.buf.push_u64(u as u64);
+    em.buf.push_str("u64 as u128);\n");
     em.commit();
     return;
 }
@@ -123,7 +126,7 @@ fn main() -> i32 {
         printf("run_holder_align=[%llu]\n".as_ptr(), align_of::<Holder>() as u64);
         printf("run_w_size=[%llu]\n".as_ptr(), size_of::<W<u8>>() as u64);
         printf("run_e_size=[%llu]\n".as_ptr(), size_of::<E<P>>() as u64);
-        printf("p_uid_eq=[%d]\n".as_ptr(), if P_UID == type_of::<P>().uid { 1i32 } else { 0i32 });
+        printf("p_uid_eq=[%d]\n".as_ptr(), if P_UID == type_of::<P>().uid() { 1i32 } else { 0i32 });
     }
     return 0;
 }

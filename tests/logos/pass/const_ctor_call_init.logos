@@ -1,0 +1,11 @@
+// `const C: Cell<i64> = Cell::new(5);` — the initializer runs code, so it is evaluated at compile time
+// (A2: `metacall`), and its value is frozen as its bytes; each read of `C` is a fresh value, so
+// `C.set(9)` sets a temporary. rustc 1.98.1 --edition 2021 (`const fn`): exit 5.
+// Was squeue const_ctor_call_init_refused (found by the static/const initializer battery).
+package const_ctor_call_init;
+use logos.lang.cell;
+const C: Cell<i64> = Cell::new(5);
+fn main() -> i32 {
+    C.set(9);
+    return C.get() as i32;
+}

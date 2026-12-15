@@ -332,7 +332,7 @@
       "id": "trait.writ-tag.type-code-routes-reflect",
       "domain": "trait",
       "title": "#[type_code] trait tags a Writ-tagged datatype family",
-      "statement": "A trait annotated `#[type_code]` is a Writ-tagged datatype family (is_writ); `reflect::<T>()` for such a trait routes through the Writ reflection path instead of the plain trait path.",
+      "statement": "A trait annotated `#[type_code]` is a Writ-tagged datatype family (is_writ); a trait is no type, so `reflect::<T>()` does not take one (ADR 0060 R6 S3).",
       "evidence": [
         "src/compiler/sema_impl.hpp#L2671-L2674"
       ],

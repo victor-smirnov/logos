@@ -1,0 +1,16 @@
+// SOUNDNESS QUEUE row const_ptr_value_init_refused (tier 3, `refuses`). `const V: Vec<i64> = mk();` is refused
+// "its value of type `Vec<i64>` holds a pointer, which a compile-time value cannot carry": a const initializer
+// that runs code is evaluated at compile time (A2, metacall) and frozen as its bytes, and a pointer in those
+// bytes points into the compile-time JIT. rustc's const evaluator keeps a pointer's provenance (a dangling
+// `NonNull` here; a promoted allocation for `&[1, 2]`) and re-emits it. rustc 1.98.1 --edition 2021
+// (`const fn`): compiles, exit 3.
+// Found by the battery of squeue const_ctor_call_init_refused (closed); rowed with reason 2: a
+// pointer in a frozen value needs relocation (which allocation it points into, re-emitted as a global).
+package const_ptr_value_init_refused;
+fn mk() -> Vec<i64> { return Vec::new(); }
+const V: Vec<i64> = mk();
+fn main() -> i32 {
+    let mut v = V;
+    v.push(3);
+    return v.len() as i32 + 2;
+}

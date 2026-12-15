@@ -1,0 +1,6 @@
+// `self` by value in an impl for the unsized `[i64]` stays refused (rustc E0277). Neighbour of
+// pass/ref_str_impl_by_value_self.
+package unsized_slice_impl_by_value_self_fail;
+trait T { fn m(self) -> i64; }
+impl T for [i64] { fn m(self) -> i64 { return 1; } }
+fn main() -> i32 { return 0; }

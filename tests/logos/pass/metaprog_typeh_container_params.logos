@@ -39,7 +39,6 @@ fn probe(target_offset: u32, tag: &str) {
     show_b(&mut em, tag, "ord", k.has_trait("Ord"));
     show_b(&mut em, tag, "pord", k.has_trait("PartialOrd"));
     show_b(&mut em, tag, "tr", k.has_trait("Tr"));
-    show_b(&mut em, tag, "named_ord", has_trait_named("Ord", "K"));
     em.buf.push_str("} }\n");
     em.commit();
 }

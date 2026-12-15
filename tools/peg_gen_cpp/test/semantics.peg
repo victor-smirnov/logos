@@ -1,0 +1,21 @@
+// peg_gen_cpp_semantics: run-time PEG semantics of a generated C++ parser
+// (test/semantics_test.cpp). Each rule exercises one behaviour.
+%meta { name: "sem" namespace: "sem" output: "sem_parser" }
+%export { plus_null nullable_tail zero_width }
+// IDENT and SRC_LINE: the C++ backend's lexer and node builder assume both.
+%tokens { A = "a"  B = "b"  C = "c"  IDENT = /[a-zA-Z_][a-zA-Z0-9_]*/  %skip = /[ \t\r\n]+/ }
+%fields { CODE = 0  VALUE = 1  SRC_LINE = 2 }
+%nodes { DONE = 1 }
+%rules {
+    // `(A B)` has no action, so each iteration's value is null: `+` counts the
+    // iterations, not the non-null values.
+    plus_null <- (A B)+ C => { CODE: DONE }
+
+    // `tail` always succeeds (its only item is `?`); absent, its null value is
+    // a match, not a miss.
+    nullable_tail <- A tail C => { CODE: DONE, VALUE: $2 }
+    tail <- B?
+
+    // `(&A)*` matches zero-width: the repetition must stop, not loop forever.
+    zero_width <- (&A)* A => { CODE: DONE }
+}

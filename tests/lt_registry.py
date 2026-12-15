@@ -67,8 +67,65 @@ SINGLETONS = {
           'lint;tier_full'),
     ],
     'src/writ': [  # src/writ/CMakeLists.txt
+        # ADR 0062 R1 (D5): Writ/Logos corpus read by Writ/C++, every known difference listed.
+        T('writ_xparity_text',
+          ['{build}/src/writ/writ_xparity_text', '{src}/tests/logos/pass/writ_xparity_corpus.expected',
+           '{src}/tests/writ_xparity/expected_red.txt', '{src}/tests/writ_xparity/cxx_images.hex',
+           '{src}/tests/logos/pass/writ_xparity_cxx_images.expected'],
+          'writ;cpp;tier_full'),
         T('writ_exerciser_smoke',
           ['{build}/src/writ/writ_exerciser_smoke'],
+          'writ;cpp;tier_full'),
+        T('writ_exerciser_memory_resource',
+          ['{build}/src/writ/writ_exerciser_memory_resource'],
+          'writ;cpp;tier_full'),
+        T('writ_exerciser_accessors',
+          ['{build}/src/writ/writ_exerciser_accessors'],
+          'writ;cpp;tier_full'),
+        T('writ_exerciser_records',
+          ['{build}/src/writ/writ_exerciser_records'],
+          'writ;cpp;tier_full'),
+        T('writ_exerciser_lifecycle',
+          ['{build}/src/writ/writ_exerciser_lifecycle'],
+          'writ;cpp;tier_full'),
+        T('writ_consumer_package',
+          ['{src}/tests/writ_consumer/run.sh', '{src}', '{build}'],
+          'writ;cpp;tier_full', timeout=600),
+        T('writ_exerciser_image_check',
+          ['{build}/src/writ/writ_exerciser_image_check', '{src}/tests/logos/pass/writ_r7_image_check.expected'],
+          'writ;cpp;tier_full'),
+        T('writ_exerciser_trama',
+          ['{build}/src/writ/writ_exerciser_trama', '{src}/tests/logos/pass/writ_r10_trama_parse.tpl',
+           '{src}/tests/logos/pass/writ_r10_trama_parse.expected'],
+          'writ;cpp;tier_full'),
+        T('writ_exerciser_datatype',
+          ['{build}/src/writ/writ_exerciser_datatype', '{src}/tests/logos/pass/writ_datatype_parse_diff.dt',
+           '{src}/tests/logos/pass/writ_datatype_parse_diff.expected', '{src}/tests/logos/pass/writ_datatype_hermes.tsv'],
+          'writ;cpp;tier_full'),
+        T('writ_exerciser_user_datatype',
+          ['{build}/src/writ/writ_exerciser_user_datatype'],
+          'writ;cpp;tier_full'),
+        T('writ_exerciser_el',
+          ['{build}/src/writ/writ_exerciser_el', '{src}/tests/logos/pass/writ_el_parse_diff.el',
+           '{src}/tests/logos/pass/writ_el_parse_diff.expected'],
+          'writ;cpp;tier_full'),
+        # CROSS-BACKEND PARSER ORACLES: the parser peg_gen_cpp generates (logosc's
+        # compile-time deem!/EL parse) and the one peg_gen_logos generates (the
+        # committed runtime parser) must build identical trees over one corpus.
+        # They were opt-in cmake targets and rotted unseen.
+        T('peg_gen_cpp_el_oracle',
+          ['bash', '{src}/tools/peg_gen_cpp/oracle/run.sh', '{build}'],
+          'peg;cpp;tier_full', timeout=600),
+        T('peg_gen_cpp_wql_oracle',
+          ['bash', '{src}/tools/peg_gen_cpp/oracle/run_wql.sh', '{build}'],
+          'peg;cpp;tier_full', timeout=600),
+        T('writ_exerciser_trama_render',
+          ['{build}/src/writ/writ_exerciser_trama_render', '{src}/tests/logos/pass/writ_r10_trama_render.logos',
+           '{src}/tests/logos/pass/writ_r10_trama_render.sdn', '{src}/tests/logos/pass/writ_r10_trama_render.expected'],
+          'writ;cpp;tier_full'),
+        T('writ_exerciser_path',
+          ['{build}/src/writ/writ_exerciser_path', '{src}/tests/logos/pass/writ_r7_path_search.sdn',
+           '{src}/tests/logos/pass/writ_r7_path_search.expected'],
           'writ;cpp;tier_full'),
         T('writ_exerciser_containers',
           ['{build}/src/writ/writ_exerciser_containers'],
@@ -95,6 +152,18 @@ SINGLETONS = {
           ['{build}/src/writ/writ_exerciser_producer'],
           'writ;cpp;tier_full'),
     ],
+    'src/hrpc': [  # src/hrpc/CMakeLists.txt — fixed localhost ports, disjoint per exerciser (session 57000+, streaming 57010+)
+        # ADR 0065 W6: SESSION_START schema exchange over the writ_xparity corpus's schema documents.
+        T('hrpc_exerciser_session',
+          ['{build}/src/hrpc/hrpc_exerciser_session', '{src}/tests/writ_xparity/cxx_images.hex'],
+          'hrpc;cpp;tier_full'),
+        T('hrpc_exerciser_local',
+          ['{build}/src/hrpc/hrpc_exerciser_local'],
+          'hrpc;cpp;tier_full'),
+        T('hrpc_exerciser_streaming',
+          ['{build}/src/hrpc/hrpc_exerciser_streaming'],
+          'hrpc;cpp;tier_full'),
+    ],
     'src/jit': [  # src/jit/CMakeLists.txt
         T('jit_smoke',
           ['{build}/src/jit/exerciser_jit_smoke'],
@@ -113,6 +182,12 @@ SINGLETONS = {
           'dl;cpp;tier_commit', skip_rc=77),
     ],
     'tools/peg_gen_cpp': [  # tools/peg_gen_cpp/CMakeLists.txt
+        # ADR 0063 C3: Memoria/C++ builds against this build's Writ/C++ package and its
+        # unit tests pass. No Memoria checkout or vcpkg tree: SKIPPED (rc 77), never a pass.
+        # processors = the ninja -j it is handed (lt stays the one scheduler).
+        T('memoria_consumer',
+          ['{bash}', '{tsrc}/memoria_consumer_gate.sh', '{build}', '16'],
+          'writ;memoria;tier_full', timeout=3600, processors=16, skip_rc=77),
         T('peg_ast_header_fresh',
           ['{cmake}', '-DPEG={build}/tools/peg_gen_cpp/peg_gen_cpp', '-DGRAMMAR={src}/tools/peg_gen_cpp/grammars/logos.peg', '-DHEADER={src}/include/logos/compiler/ast.hpp', '-DWORK={build}/tools/peg_gen_cpp/ast_fresh_check', '-P', '{src}/tools/peg_gen_cpp/check_ast_header.cmake'],
           'lint;tier_full'),
@@ -120,11 +195,27 @@ SINGLETONS = {
         T('peg_spread_refusals',
           ['{bash}', '{src}/tests/peg/spread/run.sh', '{build}/tools/peg_gen_cpp/peg_gen_cpp', '{src}/tests/peg/spread'],
           'lint;tier_commit'),
+        # A %nodes code names one node: a duplicate is a generator error (ARR_LEN/QUOTE_ITEM 200).
+        T('peg_node_code_refusals',
+          ['{bash}', '{src}/tests/peg/nodes/run.sh', '{build}/tools/peg_gen_cpp/peg_gen_cpp', '{build}/bin/peg_gen_logos',
+           '{src}/tools/peg_gen_cpp/grammars', '{src}/stdlib/mem/wql/grammars', '{src}/tools/peg_gen_logos/schema_test'],
+          'lint;tier_commit'),
+        # The generator's own unit tests and the generated writ_parser roundtrip
+        # (built by the peg_gen_cpp CMake targets, unregistered ).
+        # A construct a generator cannot generate is an error, not a `// TODO` comment.
+        T('peg_codegen_refusals',
+          ['{bash}', '{src}/tests/peg/refusals/run.sh', '{build}/tools/peg_gen_cpp/peg_gen_cpp', '{build}/bin/peg_gen_logos'],
+          'lint;tier_commit'),
+        T('peg_gen_cpp_unit', ['{build}/tools/peg_gen_cpp/peg_gen_cpp_test'], 'lint;tier_commit'),
+        T('peg_gen_cpp_semantics', ['{build}/tools/peg_gen_cpp/peg_gen_cpp_semantics'], 'lint;tier_commit'),
+        T('peg_gen_cpp_roundtrip', ['{build}/tools/peg_gen_cpp/peg_gen_cpp_roundtrip'], 'lint;tier_commit'),
+        T('peg_gen_cpp_pooled', ['{build}/tools/peg_gen_cpp/peg_gen_cpp_pooled'], 'writ;cpp;lint;tier_commit'),
+        T('peg_gen_cpp_value', ['{build}/tools/peg_gen_cpp/peg_gen_cpp_value'], 'writ;cpp;lint;tier_commit'),
         T('peg_schema_mirror_el',
-          ['{build}/tools/peg_gen_cpp/peg_gen_cpp', '{src}/stdlib/mem/wql/grammars/el.peg', '--check-schema', '{src}/stdlib/mem/wql/ir.logos'],
+          ['{build}/tools/peg_gen_cpp/peg_gen_cpp', '{src}/stdlib/mem/core/writ/grammars/el.peg', '--check-schema', '{src}/stdlib/mem/core/writ/el_ir.logos'],
           'lint;tier_full'),
         T('peg_schema_mirror_wql',
-          ['{build}/tools/peg_gen_cpp/peg_gen_cpp', '{src}/stdlib/mem/wql/grammars/wql.peg', '--check-schema', '{src}/stdlib/mem/wql/plan.logos', '--check-schema', '{src}/stdlib/mem/wql/ir.logos'],
+          ['{build}/tools/peg_gen_cpp/peg_gen_cpp', '{src}/stdlib/mem/wql/grammars/wql.peg', '--import-dir', '{src}/stdlib/mem/core/writ/grammars', '--check-schema', '{src}/stdlib/mem/wql/plan.logos', '--check-schema', '{src}/stdlib/mem/core/writ/el_ir.logos'],
           'lint;tier_full'),
     ],
     'tests/logos': [  # tests/logos/CMakeLists.txt
@@ -330,6 +421,16 @@ SINGLETONS = {
         T('logos_09_seq_access_path',
           ['{tsrc}/seq_access_path_gate.sh', '{logosc}', '{tsrc}/pass/memoria_deem_sequence.logos', '{tsrc}/pass/memoria_deem_sequence_rank.logos', '{tsrc}/pass/memoria_deem_count_keyless.logos', '{tsrc}/pass/memoria_map_key_count.logos', '{tsrc}/pass/memoria_multimap_key_count.logos', '{tsrc}/pass/memoria_multimap_merge_dup.logos', '{tsrc}/pass/deem_source_count_no_order.logos', '{tsrc}/pass/memoria_map_tuple_key_prefix.logos', '{tsrc}/pass/memoria_map_tuple_key_compound.logos', '{tsrc}/pass/memoria_map_between.logos', '{tsrc}/pass/memoria_map_struct_key.logos', '{tbin}/facts'],
           'logos;pass;suite_semantic_core;tier_full', timeout=120, env=LIB, fixtures_required=['logos_facts_memoria_deem_sequence', 'logos_facts_memoria_deem_sequence_rank', 'logos_facts_memoria_deem_count_keyless', 'logos_facts_memoria_map_key_count', 'logos_facts_memoria_multimap_key_count', 'logos_facts_memoria_multimap_merge_dup', 'logos_facts_deem_source_count_no_order', 'logos_facts_memoria_map_tuple_key_prefix', 'logos_facts_memoria_map_tuple_key_compound', 'logos_facts_memoria_map_between', 'logos_facts_memoria_map_struct_key']),
+        # ROW-CELL ACCESS-PATH gate (ADR 0020 §10 step 5): `cell(e.val, N) == v` over a table
+        # is planned onto the table's `op entry.val cell eq` (probe or walk, decided at run time).
+        T('logos_09_row_cell_access_path',
+          ['{tsrc}/row_cell_access_path_gate.sh', '{logosc}', '{tsrc}/pass/memoria_row_cell_access.logos', '{tbin}/facts'],
+          'logos;pass;suite_semantic_core;tier_full', timeout=120, env=LIB, fixtures_required=['logos_facts_memoria_row_cell_access']),
+        # JOIN-SIDE ACCESS-PATH gate: a join step's own `where` conjunct picks its access path;
+        # a source the query reads twice (a self-join) is narrowed for neither read.
+        T('logos_09_join_side_access_path',
+          ['{tsrc}/join_side_access_path_gate.sh', '{logosc}', '{tsrc}/pass/deem_join_where_other_side.logos', '{tbin}/facts'],
+          'logos;pass;suite_semantic_core;tier_full', timeout=120, env=LIB, fixtures_required=['logos_facts_deem_join_where_other_side']),
         # TREE ACCESS-PATH gate (ADR 0048 R10): each query over a tree family is planned
         # onto its declared producer (child point/range; parent run and counts from R10.2).
         T('logos_09_tree_access_path',
@@ -345,7 +446,7 @@ SINGLETONS = {
         T('logos_09_seq_count_descent',
           ['{tsrc}/seq_count_descent_gate.sh', '{logosc}', '{tsrc}/pass/memoria_seq_count_descent.logos', '{libdir}', '{tsrc}/callgrind_calls.py'],
           'logos;pass;suite_semantic_core;tier_full', timeout=600, env=LIB),
-        # AGG (keyed, keyless) + PAIR-OP + ESTIMATE + COMPONENT-OP declarations (ADR 0048 R9.3/R9.3b/R11.3/R19) reach the natspec; agg's reader state pinned.
+        # AGG (keyed, keyless) + PAIR-OP + ESTIMATE + COMPONENT-OP declarations (ADR 0048 R9.3/R9.3b/R11.3/R19) reach the source_rels record; agg's reader state pinned.
         T('logos_09_source_agg_natspec',
           ['{tsrc}/source_agg_gate.sh', '{logosc}', '{tsrc}/source_agg/agg_count.logos', '{tsrc}/source_agg/agg_count_sized.logos', '{tsrc}/pass/source_op_pair_eq.logos', '{tsrc}/source_agg/agg_keyless.logos', '{tsrc}/pass/source_estimate_box.logos', '{tsrc}/pass/source_op_tuple_component.logos', '{tsrc}/pass/source_op_pair_component.logos', '{tsrc}/pass/source_op_between.logos'],
           'logos;pass;suite_semantic_core;tier_full', timeout=180, env=LIB),
@@ -425,7 +526,7 @@ SINGLETONS = {
           'logos;pass;suite_semantic_core;tier_full', timeout=120, env=LIB),
         # ADR 0025 S1 GATE 2 — THE MEMORIA SCAN'S ASYMPTOTICS (§5), MEASURED.
         T('logos_09_ctr_leaf_descent',
-          ['{tsrc}/ctr_leaf_descent_gate.sh', '{logosc}', '{tsrc}/pass/ctr_leaf_descent_count.logos', '{libdir}', '{tsrc}/callgrind_calls.py', 'bt_seek_at', 'bt_cur_next'],
+          ['{tsrc}/ctr_leaf_descent_gate.sh', '{logosc}', '{tsrc}/pass/ctr_leaf_descent_count.logos', '{libdir}', '{tsrc}/callgrind_calls.py', 'bt_seek_at_n', 'bt_cur_next'],   # the descent is the core; `bt_seek_at` is its N = 1 wrapper
           'logos;pass;suite_semantic_core;tier_full', timeout=600, env=LIB),
         # ADR 0031 R0 — the Deem CORE of every surface shape, compared as text with a
         # hand-written golden (LOGOS_DEEM_DUMP=core).
@@ -525,6 +626,11 @@ SINGLETONS = {
         # no per-row lookup, a refused one goes row by row (callgrind call counts).
         T('logos_09_ctr_dml_bulk_insert',
           ['{tsrc}/dml_bulk_insert_gate.sh', '{logosc}', '{tsrc}/pass/deem_dml_bulk_insert.logos', '{libdir}', '{tsrc}/callgrind_calls.py'],
+          'logos;pass;suite_semantic_core;tier_commit', timeout=600, env=LIB),
+        # INGESTION gate (ADR 0020 §10 step 4): dense i64 rows in key order through `insert into`,
+        # Ir/row by a difference of two sizes against a ratchet ceiling; C++ Memoria is the floor.
+        T('logos_09_ctr_ingest_dense',
+          ['{tsrc}/ctr_ingest_dense_gate.sh', '{logosc}', '{tsrc}/pass/deem_ingest_dense.logos', '{libdir}', '{tsrc}/callgrind_calls.py'],
           'logos;pass;suite_semantic_core;tier_commit', timeout=600, env=LIB),
         # JOIN-ORDER gate (ADR 0024 S4): the emitted fn carries BOTH join orders and one
         T('logos_09_join_order_either_side',
@@ -962,7 +1068,7 @@ PASS_ARCHIVE_USERS = [
     # LOCAL_PUBLIB_USERS
     ({"pub_module_internal_use", "pub_module_type_internal", "pub_cross_package",
       "pkg_multifile", "pub_reexport", "pub_enum_trait_cross_pkg", "tuple_field_pub_cross_pkg",
-      "pub_static_cross_module", "pub_dyn_cross_module", "wql_wref_field_pkg",
+      "pub_static_cross_module", "pub_dyn_cross_module", "wql_wref_field_pkg", "schema_default_pkg",
       "use_item_reexported", "pkg_one_segment_call", "extern_pub_cross_pkg", "const_static_pub_cross_pkg",
       "const_static_qualified_path", "non_exhaustive_cross_module", "pub_reexport_qualified_path",
       "ufcs_trait_path_not_imported", "trait_impl_twin_method_vis", "vis_type_private_reachable_ok",
@@ -984,7 +1090,8 @@ PASS_ARCHIVE_USERS = [
       "qualified_impl_target_shadowed", "renamed_impl_target_shadowed",
       "qualified_impl_target_shadowed_enum", "renamed_impl_target_shadowed_enum",
       "renamed_impl_target_with_bare_import", "block_local_use", "block_local_use_shadows_import",
-      "block_local_pub_use", "cross_pkg_const_one_import"}, ["COEX_BIN"]),
+      "block_local_pub_use", "cross_pkg_const_one_import", "array_len_imported_const_def_site",
+      "const_initializer_read_where_written"}, ["COEX_BIN"]),
     # LOCAL_COEX2_USERS — same-pkg-same-name TYPE coexistence across two modules
     ({"coex_from_a", "coex_from_b"}, ["COEX2A_BIN", "COEX2B_BIN"]),
     # LOCAL_LAZY_PKG_USERS — Phase 6 lazy-mode archive
@@ -1016,10 +1123,12 @@ PASS_ARCHIVE_USERS = [
 #   `_O2` suffix: the optimisation level IS the test (#343).
 #   `test_harness_` prefix: logosc's --test mode.
 #   `_debuginfo_g` suffix: compiled with -g (a debug-info failure is the test).
+#   `_nortti` suffix: compiled `-C rtti=off` (ADR 0060 R9).
 PASS_APPEND_RULES = [
     (re.compile(r"_O2$"), ["-O2"]),
     (re.compile(r"^test_harness_"), ["--test"]),
     (re.compile(r"_debuginfo_g$"), ["-g"]),   # the fixture is compiled with debug info
+    (re.compile(r"_nortti$"), ["-C", "rtti=off"]),   # ADR 0060 R9: the general RTTI switched off
 ]
 
 # `logos_fail_extra_args`, same shape. (FAIL_METAPROG_USERS maps to no flags.)

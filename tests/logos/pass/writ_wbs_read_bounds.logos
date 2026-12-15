@@ -1,6 +1,6 @@
-// REGRESSION: wbs_read must be BOUNDS-CHECKED. A truncated / malformed HBS2
-// byte stream must return a null WAny (clean error) instead of reading past the
-// caller-supplied buffer (OOB read / SIGSEGV).
+// REGRESSION: wbs_read must be BOUNDS-CHECKED. A truncated / malformed stream
+// (the Writ binary format, ADR 0062 D2) must return None (clean error) instead
+// of reading past the caller-supplied buffer (OOB read / SIGSEGV).
 //
 // Before the fix, rd_str took a length straight from the stream and copied that
 // many bytes with no check against `len`, walking off the end of the buffer.
@@ -17,11 +17,10 @@ use logos.lang.rc;
 use logos.mem.string;
 use logos.lang.str;
 
-// wbs_read over `bad` must return null and must not crash.
+// wbs_read over `bad` must refuse (None) and must not crash.
 unsafe fn expect_null(h: &Writ, bad: &Vec<u8>) -> bool {
     let bs: &[u8] = bad.as_slice();
-    let v: WAny = wbs_read(h, bs.as_ptr(), bad.len() as i64);
-    return v.is_null();
+    return wbs_read(h, bs.as_ptr(), bad.len() as i64).is_none();
 }
 
 // valid value -> wbs_write -> wbs_read must reconstruct an equal value.
@@ -29,7 +28,7 @@ unsafe fn roundtrip(h: &Writ, text: &str) -> bool {
     let v1: WAny = parse(h, text);
     let bytes: Vec<u8> = wbs_write(v1);
     let bs: &[u8] = bytes.as_slice();
-    let v2: WAny = wbs_read(h, bs.as_ptr(), bytes.len() as i64);
+    let v2: WAny = wbs_read(h, bs.as_ptr(), bytes.len() as i64).unwrap();
     return writ_equal(v1, v2);
 }
 
@@ -39,7 +38,7 @@ fn main() -> i32 { unsafe {
 
     // (1) The original repro: string lead + a ~2^56 declared length, no payload.
     let mut a: Vec<u8> = Vec::new();
-    a.push(0x30u8);                                   // string lead
+    a.push(2u8); a.push(130u8);                       // Ref, STRING
     a.push(255u8);                                    // vlen marker 248+7 -> 7 bytes
     a.push(0xFFu8); a.push(0xFFu8); a.push(0xFFu8); a.push(0xFFu8);
     a.push(0xFFu8); a.push(0xFFu8); a.push(0x00u8);   // huge length, no payload
@@ -47,17 +46,17 @@ fn main() -> i32 { unsafe {
 
     // (2) String lead + small length but truncated payload (claims 5, gives 2).
     let mut b: Vec<u8> = Vec::new();
-    b.push(0x30u8); b.push(5u8); b.push(0x68u8); b.push(0x69u8);
+    b.push(2u8); b.push(130u8); b.push(5u8); b.push(0x68u8); b.push(0x69u8);
     if !expect_null(h, &b) { return 2; }
 
-    // (3) i64 lead with fewer than 8 payload bytes.
+    // (3) Pod kind with fewer than 8 word bytes.
     let mut c: Vec<u8> = Vec::new();
-    c.push(0x10u8); c.push(1u8); c.push(2u8);
+    c.push(1u8); c.push(1u8); c.push(2u8);
     if !expect_null(h, &c) { return 3; }
 
     // (4) Array lead declaring a huge count with no elements.
     let mut d: Vec<u8> = Vec::new();
-    d.push(0x40u8); d.push(255u8);
+    d.push(2u8); d.push(100u8); d.push(255u8);       // Ref, ARRAY
     d.push(0xFFu8); d.push(0xFFu8); d.push(0xFFu8); d.push(0xFFu8);
     d.push(0xFFu8); d.push(0xFFu8); d.push(0x7Fu8);   // count ~2^55
     if !expect_null(h, &d) { return 4; }
@@ -66,14 +65,27 @@ fn main() -> i32 { unsafe {
     let e: Vec<u8> = Vec::new();
     if !expect_null(h, &e) { return 5; }
 
-    // (6) Unknown lead byte.
+    // (6) Unknown kind byte.
     let mut f: Vec<u8> = Vec::new();
     f.push(0x7Fu8);
     if !expect_null(h, &f) { return 6; }
+    // (6a) A type code the format has no body for.
+    let mut f2: Vec<u8> = Vec::new();
+    f2.push(2u8); f2.push(200u8);
+    if !expect_null(h, &f2) { return 8; }
+    // (6b) Bytes left after the value.
+    let mut f3: Vec<u8> = Vec::new();
+    f3.push(0u8); f3.push(0u8);
+    if !expect_null(h, &f3) { return 9; }
+    // (6c) A Pod word without its low tag bit.
+    let mut f4: Vec<u8> = Vec::new();
+    f4.push(1u8); f4.push(0u8); f4.push(0u8); f4.push(0u8); f4.push(0u8);
+    f4.push(0u8); f4.push(0u8); f4.push(0u8); f4.push(0u8);
+    if !expect_null(h, &f4) { return 18; }
 
     // (7) Map lead with huge entry count.
     let mut g: Vec<u8> = Vec::new();
-    g.push(0x41u8); g.push(255u8);
+    g.push(2u8); g.push(101u8); g.push(255u8);       // Ref, MAP
     g.push(0xFFu8); g.push(0xFFu8); g.push(0xFFu8); g.push(0xFFu8);
     g.push(0xFFu8); g.push(0xFFu8); g.push(0x7Fu8);
     if !expect_null(h, &g) { return 7; }

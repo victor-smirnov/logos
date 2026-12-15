@@ -27,6 +27,8 @@ use logos.lang.writ.anyval;
 use logos.lang.writ.array;
 use logos.lang.writ.wstring;
 use logos.std.io;
+use logos.lang.any;
+use logos.lang.arith;
 
 #[derive_graph_source]
 pub struct Db { pub host: &'static str, pub port: i64, pub load: f64 }
@@ -102,7 +104,7 @@ fn main() -> i32 {
     //
     // `expect_rows` is that oracle. It reaches NOTHING in logos.std.wql,
     // logos.mem.deem or the emitted engine: every column is either a literal
-    // written here or an address this fixture takes itself. Taking an address
+    // written here or an address this fixture takes itself (hashed with a salt by its own FNV loop, `nid`). Taking an address
     // is not an algorithm — there is no second implementation of `&x` to share
     // — so `&c.db as *const Db` spelled here and spelled in
     // `derive_graph_source_hook` are the same fact arrived at independently,
@@ -169,22 +171,32 @@ fn row_eq(a: WritEdgeRow, b: WritEdgeRow) -> bool {
 //   Cfg  -> replicas (kind "arr", a NODE) -> two i64 elements at idx 0 and 1
 // Scalar leaves carry idx -1; Vec elements carry their POSITION and an empty
 // key. Both facts are asserted here and by nothing else in the tree.
+// Node ids: FNV-1a over (address, salt), folded HERE by its own loop — salt =
+// the struct's TypeId low half, 1 for a scalar leaf, 2 for a Vec node. The
+// address alone is not an id: `name` sits at Cfg's address and `host` at Db's.
+fn nid(a: i64, salt: i64) -> i64 {
+    let mut h: u64 = 14695981039346656037u64;
+    h = wrapping_mul(h ^ (a as u64), 1099511628211u64);
+    h = wrapping_mul(h ^ (salt as u64), 1099511628211u64);
+    return h as i64;
+}
+
 fn expect_rows(c: &Cfg) -> Vec<WritEdgeRow> {
-    let idc: i64 = (c as *const Cfg) as i64;
-    let idd: i64 = (&c.db as *const Db) as i64;
-    let vid: i64 = (&c.replicas as *const Vec<i64>) as i64;
+    let idc: i64 = nid((c as *const Cfg) as i64, type_id_of::<Cfg>().lo as i64);
+    let idd: i64 = nid((&c.db as *const Db) as i64, type_id_of::<Db>().lo as i64);
+    let vid: i64 = nid((&c.replicas as *const Vec<i64>) as i64, 2i64);
     let s = c.replicas.as_slice();
     let mut e: Vec<WritEdgeRow> = Vec::<WritEdgeRow>::new();
     e.push((0i64, "", -1i64, idc, "struct", 0i64, 0i64, ""));
-    e.push((idc, "name", -1i64, (&c.name as *const &str) as i64, "str", 0i64, 0i64, "prod"));
+    e.push((idc, "name", -1i64, nid((&c.name as *const &str) as i64, 1i64), "str", 0i64, 0i64, "prod"));
     e.push((idc, "db", -1i64, idd, "struct", 0i64, 0i64, ""));
-    e.push((idd, "host", -1i64, (&c.db.host as *const &str) as i64, "str", 0i64, 0i64, "h1"));
-    e.push((idd, "port", -1i64, (&c.db.port as *const i64) as i64, "i64", 0i64, 5432i64, ""));
+    e.push((idd, "host", -1i64, nid((&c.db.host as *const &str) as i64, 1i64), "str", 0i64, 0i64, "h1"));
+    e.push((idd, "port", -1i64, nid((&c.db.port as *const i64) as i64, 1i64), "i64", 0i64, 5432i64, ""));
     // 0.75f64 == 0x3FE8000000000000.
-    e.push((idd, "load", -1i64, (&c.db.load as *const f64) as i64, "f64", 0i64,
+    e.push((idd, "load", -1i64, nid((&c.db.load as *const f64) as i64, 1i64), "f64", 0i64,
             4604930618986332160i64, ""));
     e.push((idc, "replicas", -1i64, vid, "arr", 0i64, 0i64, ""));
-    e.push((vid, "", 0i64, (&s[0] as *const i64) as i64, "i64", 0i64, 9001i64, ""));
-    e.push((vid, "", 1i64, (&s[1] as *const i64) as i64, "i64", 0i64, 9002i64, ""));
+    e.push((vid, "", 0i64, nid((&s[0] as *const i64) as i64, 1i64), "i64", 0i64, 9001i64, ""));
+    e.push((vid, "", 1i64, nid((&s[1] as *const i64) as i64, 1i64), "i64", 0i64, 9002i64, ""));
     return e;
 }

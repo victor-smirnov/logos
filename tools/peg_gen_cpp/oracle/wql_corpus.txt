@@ -119,3 +119,8 @@ from o o select o.amt * 100i64
 from o o group by o.dept aggregate n = count() select key * 1000000i64 + n
 from o o select 0.0f64
 from o o where o.x > 9223372036854775807 select o.x
+from o o where o.left > 1 select o.order
+from o o select o.left order by o.order desc
+from g .left .n x select x.vi
+from g .order x select x.vi
+from a x join x.left y select y.from

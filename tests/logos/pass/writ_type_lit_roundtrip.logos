@@ -33,8 +33,8 @@ fn main() -> i32 { unsafe {
     let t: Type = type_from_anyval(inner);
 
     // i32 → LogosType::Kind::I32 = 1 (cf. logos.std.compiler.metaprog.kind_name).
-    if t.kind != (1 as u32) { return 3; }
-    if t.uid == (0 as u64)  { return 4; }
+    if t.kind() != (1 as u32) { return 3; }
+    if t.uid() == 0u128  { return 4; }
 
     // Hand-walk the TOM to confirm key 2 carries an "i32" WritString.
     // (Surfacing this onto t.name itself is blocked on the fat-ptr field
@@ -51,8 +51,8 @@ fn main() -> i32 { unsafe {
     // Empty-fallback path: a non-Type AnyVal returns kind=0.
     let other: WAny = v.map_get(root, "missing");
     let empty: Type = type_from_anyval(other);
-    if empty.kind != (0 as u32) { return 9; }
-    if empty.uid != (0 as u64)  { return 10; }
+    if empty.kind() != (0 as u32) { return 9; }
+    if empty.uid() != 0u128  { return 10; }
 
     return 0;
 } }

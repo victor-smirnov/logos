@@ -1,0 +1,17 @@
+// An operator over a where-clause subject that mentions a parameter: `&'a T + &'a T`, the HRTB `for<'x> &'x T`, a
+// struct `V` with `impl Add<&V> for &V` (the trait call), `&'a T * T`, `^`, `-`, at i32 / f64 / i64 / u8 / i16.
+// rustc: 7 3.75 32 / 42 9 7.
+package operator_on_bounded_ref_subject_battery;
+use logos.std.fmt; use logos.lang.ops;
+struct V { x: i64 }
+impl<'a, 'b> Add<&'a V> for &'b V { type Output = V; fn add(self: &'b V, r: &'a V) -> V { return V { x: self.x + r.x * 10 }; } }
+fn s1<'a, T: Copy>(a: &'a T, b: &'a T) -> T where &'a T: Add<&'a T, Output = T> { return a + b; }
+fn s2<T>(a: &T, b: &T) -> T where for<'x> &'x T: Add<&'x T, Output = T> { return a + b; }
+fn s3<'a, T: Copy>(a: &'a T, b: T) -> T where &'a T: Mul<T, Output = T> { return a * b; }
+fn s4<'a, T: Copy>(a: &'a T, b: &'a T) -> T where &'a T: BitXor<&'a T, Output = T> { return a ^ b; }
+fn s5<'a, T: Copy>(a: &'a T, b: &'a T) -> T where &'a T: Sub<&'a T, Output = T> { return a - b; }
+fn main() {
+    let v = V { x: 2 }; let w = V { x: 3 };
+    println!("{} {} {}", s1(&3i32, &4i32), s2(&1.5f64, &2.25f64), s2(&v, &w).x);
+    println!("{} {} {}", s3(&6i64, 7i64), s4(&12u8, &5u8), s5(&10i16, &3i16));
+}

@@ -20,9 +20,10 @@ use logos.lang.str;
 use logos.lang.option;
 use logos.mem.string;
 use logos.mem.collections.vec;
-use logos.std.wql.ir;      // SExpr and its nodes, WRef, list_get
+use logos.mem.writ.el_ir;      // SExpr and its nodes, WRef, list_get
 use logos.std.wql.plan;    // RQuery and the program schemas
 use logos.std.wql.el;      // OP_* codes
+use logos.std.wql.natsrc;  // named_text — a column type as the item's file resolves it
 
 extern fn getenv(name: *const u8) -> *const u8;
 extern fn write(fd: i32, buf: *const u8, n: i64) -> i64;
@@ -98,6 +99,8 @@ pub struct CTrav<'d> {
     pub neg: bool,
     pub outer: i32,
     pub conds: Vec<WAny>,
+    /// The final segment is read through `.as_slice()` (`typing::resolve_trav`).
+    pub slice: bool,
 }
 
 /// Where a condition was written — what a diagnostic about it names, and the
@@ -327,7 +330,7 @@ fn lower_steps<'d>(lx: &CLower<'d>, steps: WAny, body: &mut Vec<CLit<'d>>) {
             let mut k: i64 = 0i64;
             while k < pa.len() { path.push(pa.seg_at(k).name); k = k + 1i64; }
             body.push(CLit::Trav(CTrav { name: st.src_name, base: st.base_var, path: path, var: st.var_name,
-                                         row_ty: st.row_ty, neg: st.is_anti, outer: outer, conds: conds }));
+                                         row_ty: st.row_ty, neg: st.is_anti, outer: outer, conds: conds, slice: false }));
         } else {
             body.push(CLit::Atom(CAtom { src: src_of(lx, st.src_name), reg: -1i64, name: st.src_name, var: st.var_name,
                                          row_ty: st.row_ty, neg: st.is_anti, outer: outer, conds: conds,
@@ -409,7 +412,7 @@ pub fn lower_query<'d>(lx: &CLower<'d>, q: WAny, env: &mut CEnvelope<'d>) -> CCl
 // A DML statement's query (ADR 0020 §4.3): an insert's own; a delete's or an
 // update's reads the target under its var, filtered by the predicate. Its
 // projection is the statement's, `crewrite::core_desugar_dml`'s to write.
-fn lower_dml<'d>(lx: &CLower<'d>, d: RQDml, env: &mut CEnvelope<'d>) -> CClause<'d> {
+fn lower_dml<'d>(lx: &CLower<'d>, d: RQDml<'d>, env: &mut CEnvelope<'d>) -> CClause<'d> {
     if d.kind == DML_INSERT() || d.kind == DML_UPSERT() { return lower_query(lx, d.query_any(), env); }
     let mut body: Vec<CLit> = Vec::<CLit>::new();
     body.push(base_atom(lx, d.target, d.var_name, ""));
@@ -438,7 +441,9 @@ fn render_rel_ty(t: RQTy, out: &mut String) {
     out.push_str(if t.tuple { ")" } else { ">" });
 }
 
-pub fn lower_program(root: WAny, h: &Writ) -> CProgram {
+/// `scope`: the item's file (column types resolve there, `type_named`);
+/// `tparams`: the item's type parameters, which a column may name as written.
+pub fn lower_program<'d>(root: WAny, h: &'d Writ, scope: u32, tparams: &str) -> CProgram<'d> {
     let lx: CLower = CLower { names: prog_rel_names(root) };
     let names: &Vec<&str> = &lx.names;
     let prog: RQProgram = root.view::<RQProgram>();
@@ -453,15 +458,15 @@ pub fn lower_program(root: WAny, h: &Writ) -> CProgram {
             while c < ca.len() {
                 let col: RQRelCol = ca.col_at(c);
                 let mut cty: &str = col.ty_name;
-                if !col.ty.any().is_null() {
-                    // A type node (#744): rendered once, interned in the
-                    // handler's arena, which outlives the core.
-                    let mut tx: String = String::new();
-                    render_rel_ty(col.ty.any().view::<RQTy>(), &mut tx);
-                    let ws: &WString = h.wstring(string_as_str(&tx));
-                    let wv: &str = ws.as_str();
-                    cty = unsafe { str_from_raw(wv.as_ptr(), wv.len()) };
-                }
+                let mut tx: String = String::from(cty);
+                if !col.ty.any().is_null() { tx = String::new(); render_rel_ty(col.ty.any().view::<RQTy>(), &mut tx); }
+                // The type the written one names in the item's file (an alias is
+                // its target, ADR 0059 R5), interned in the handler's arena,
+                // which outlives the core. A type parameter stays as written.
+                if !mentions_word(tx.as_str(), tparams) { tx = named_text(tx.as_str(), scope); }
+                let ws: &WString = h.wstring(string_as_str(&tx));
+                let wv: &str = ws.as_str();
+                cty = unsafe { str_from_raw(wv.as_ptr(), wv.len()) };
                 cols.push(CCol { name: col.name, ty: cty });
                 c = c + 1i64;
             }
@@ -730,6 +735,7 @@ pub fn expr_text(e: SExpr, out: &mut String) {
         SExpr::Comp(cp) => { out.push_str("[comprehension over "); out.push_str(cp.var); out.push_str("]"); }
         SExpr::Tuple(t) => { out.push_str("("); expr_args(t.items_arr(), out); out.push_str(")"); }
         SExpr::Cast(c) => { out.push_str("("); expr_text(c.arg_expr(), out); out.push_str(" as "); out.push_str(c.ty); out.push_str(")"); }
+        SExpr::Index(ix) => { expr_text(ix.base_expr(), out); out.push_str("["); expr_text(ix.index_expr(), out); out.push_str("]"); }
     }
 }
 
@@ -886,13 +892,6 @@ pub fn core_planned_done(p: &CProgram, name: &str) {
         core_text(p, name, &mut s);
         unsafe { write(2i32, s.as_ptr(), s.len() as i64); }
     }
-}
-
-/// Lower, verify, and dump when asked. The one entry point the handler calls.
-pub fn core_build<'d>(root: WAny, name: &'d str, h: &'d Writ) -> CProgram<'d> {
-    let p: CProgram = lower_program(root, h);
-    core_finish(&p, name);
-    return p;
 }
 
 /// Verify a lowered (and desugared) core, and dump it when asked.

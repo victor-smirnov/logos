@@ -1,6 +1,6 @@
 # Deem
 
-> Scope: Deem — Logos's native query facility over Writ data. Two surfaces share one Writ-schema IR (SExpr scalar tier + RExpr relational/graph tier): the STATIC `deem` LANGUAGE ITEM (`pub? deem q(params) { query }` — metacall → native fn, sqlx-style prepared statement; the historical `deem!` macro is RETIRED, its spelling errors with the replacement written out), which since P5 is the ONLY query surface, and the runtime TEMPLATE engine (`Tpl`, specced in `docs/spec/trama.md`). The DYNAMIC `Query::compile(text,&cat)?.run(&env)?` query API was deleted at P5 with the interpreter (`deem.exec.dynamic-api`). This spec is ALSO the canonical home of EL (rule domain `el.*`), the CEL-class expression sublanguage embedded by both Deem clauses and Trama (`docs/spec/trama.md` links these `el.*` ids). Deem ships/versions with the language but is a metaprogramming/stdlib surface, so it has its own spec. Source layers: `stdlib/mem/wql/grammars/{wql,el}.peg` (PEG surfaces, schema-emission mode), `stdlib/mem/wql/*.logos` (engine — ABI-excluded internals), `stdlib/mem/wql/deem/deem.logos` (package `logos.mem.deem`, ABI-carried: `SchemaCatalog`, `QEnv`, `RtVal`, `QError` — the runtime binding types the template engine `stdlib/mem/wql/deem/tpl.logos` reads; no query API), ADR 0012 (`docs/adr/0012-writ-query-language.md`) + ADR 0012-queue2 (`docs/adr/0012-queue2-interpreter.md`; the design of the deleted interpreter, whose template half survives). Each rule's `id` is its permanent linkable address; the domain is `deem` for the query surface and `el` for the shared expression language.
+> Scope: Deem — Logos's native query facility over Writ data. Two surfaces share one Writ-schema IR (SExpr scalar tier + RExpr relational/graph tier): the STATIC `deem` LANGUAGE ITEM (`pub? deem q(params) { query }` — metacall → native fn, sqlx-style prepared statement; the historical `deem!` macro is RETIRED, its spelling errors with the replacement written out), which since P5 is the ONLY query surface, and the runtime TEMPLATE engine (`Tpl`, specced in `docs/spec/trama.md`). The DYNAMIC `Query::compile(text,&cat)?.run(&env)?` query API was deleted at P5 with the interpreter (`deem.exec.dynamic-api`). This spec is ALSO the canonical home of EL (rule domain `el.*`), the CEL-class expression sublanguage embedded by both Deem clauses and Trama (`docs/spec/trama.md` links these `el.*` ids). Deem ships/versions with the language but is a metaprogramming/stdlib surface, so it has its own spec. Source layers: `stdlib/mem/wql/grammars/wql.peg + stdlib/mem/core/writ/grammars/el.peg` (PEG surfaces, schema-emission mode), `stdlib/mem/wql/*.logos` (engine — ABI-excluded internals), `stdlib/mem/wql/deem/deem.logos` (package `logos.mem.deem`, ABI-carried: `SchemaCatalog`, `QEnv`, `RtVal`, `QError` — the runtime binding types the template engine `stdlib/mem/wql/deem/tpl.logos` reads; no query API), ADR 0012 (`docs/adr/0012-writ-query-language.md`) + ADR 0012-queue2 (`docs/adr/0012-queue2-interpreter.md`; the design of the deleted interpreter, whose template half survives). Each rule's `id` is its permanent linkable address; the domain is `deem` for the query surface and `el` for the shared expression language.
 
 ## Surfaces and execution model
 
@@ -118,7 +118,7 @@ The four shapes are distinguished by PEG ordered choice — join, then aggregate
 
 *Divergence:* SQL/LINQ `WHERE` / `.filter(…)`.
 
-*Evidence:* `stdlib/mem/wql/grammars/wql.peg` (`where_clause`, `where_body`); `stdlib/mem/wql/ir.logos` (`RFilter`)
+*Evidence:* `stdlib/mem/wql/grammars/wql.peg` (`where_clause`, `where_body`); `stdlib/mem/core/writ/el_ir.logos` (`RFilter`)
 
 ### `deem.clause.group-by` — `group by K`
 
@@ -134,7 +134,7 @@ The four shapes are distinguished by PEG ordered choice — join, then aggregate
 
 *Divergence:* SQL aggregate list with explicit output aliasing (`name=fn(arg)` vs `fn(arg) AS name`).
 
-*Evidence:* `stdlib/mem/wql/grammars/wql.peg` (`agg_list`, `agg_item`); `RQAgg`/`RAgg` `stdlib/mem/wql/grammars/wql.peg` (`%schema` entry `RQAgg`), `stdlib/mem/wql/ir.logos` (`RAgg`)
+*Evidence:* `stdlib/mem/wql/grammars/wql.peg` (`agg_list`, `agg_item`); `RQAgg`/`RAgg` `stdlib/mem/wql/grammars/wql.peg` (`%schema` entry `RQAgg`), `stdlib/mem/core/writ/el_ir.logos` (`RAgg`)
 
 ### `deem.clause.having` — `having H`
 
@@ -142,7 +142,7 @@ The four shapes are distinguished by PEG ordered choice — join, then aggregate
 
 *Divergence:* SQL `HAVING`; exists only on the aggregate shape.
 
-*Evidence:* `stdlib/mem/wql/grammars/wql.peg` (`having_clause`, `having_body`); lowering note `stdlib/mem/wql/ir.logos` (the ORDER/LIMIT/DISTINCT tier comment above `RSort`), `stdlib/mem/wql/lower.logos` (`lower_aggr`)
+*Evidence:* `stdlib/mem/wql/grammars/wql.peg` (`having_clause`, `having_body`); lowering note `stdlib/mem/core/writ/el_ir.logos` (the ORDER/LIMIT/DISTINCT tier comment above `RSort`), `stdlib/mem/wql/lower.logos` (`lower_aggr`)
 
 ### `deem.clause.select` — `select S`
 
@@ -150,7 +150,7 @@ The four shapes are distinguished by PEG ordered choice — join, then aggregate
 
 *Divergence:* SQL `SELECT`; a single projection expression (scalar or tuple), NOT a comma-separated column list — multiple columns are a `select (a,b,…)` tuple (see `deem.project.tuple`).
 
-*Evidence:* `stdlib/mem/wql/grammars/wql.peg` (`sel_body`); `stdlib/mem/wql/ir.logos` (`RProj`); emission `stdlib/mem/wql/rexpr_walk.logos` (`emit_rexpr`, `emit_simple`)
+*Evidence:* `stdlib/mem/wql/grammars/wql.peg` (`sel_body`); `stdlib/mem/core/writ/el_ir.logos` (`RProj`); emission `stdlib/mem/wql/rexpr_walk.logos` (`emit_rexpr`, `emit_simple`)
 
 ### `deem.select.distinct` — `select distinct S`
 
@@ -158,7 +158,7 @@ The four shapes are distinguished by PEG ordered choice — join, then aggregate
 
 *Divergence:* SQL `SELECT DISTINCT`.
 
-*Evidence:* `stdlib/mem/wql/grammars/wql.peg` (`KW_DISTINCT?` in `simple_query`/`join_query`/`aggr_query`); `stdlib/mem/wql/ir.logos` (`RDistinct`); dedup `stdlib/mem/wql/rexpr_walk.logos` (`push_guarded_frag`)
+*Evidence:* `stdlib/mem/wql/grammars/wql.peg` (`KW_DISTINCT?` in `simple_query`/`join_query`/`aggr_query`); `stdlib/mem/core/writ/el_ir.logos` (`RDistinct`); dedup `stdlib/mem/wql/rexpr_walk.logos` (`push_guarded_frag`)
 
 ### `deem.select.first` — `select first S`
 
@@ -174,7 +174,7 @@ The four shapes are distinguished by PEG ordered choice — join, then aggregate
 
 *Divergence:* SQL `ORDER BY`, restricted to a SINGLE sort key (RESTRICTION; no `ORDER BY a, b` — compose a tuple key or reorder).
 
-*Evidence:* `stdlib/mem/wql/grammars/wql.peg` (`order_clause`, `order_body`); `stdlib/mem/wql/ir.logos` (`RSort`); emission `stdlib/mem/wql/rexpr_walk.logos` (`peel_sort`, `sort_perm_frag`)
+*Evidence:* `stdlib/mem/wql/grammars/wql.peg` (`order_clause`, `order_body`); `stdlib/mem/core/writ/el_ir.logos` (`RSort`); emission `stdlib/mem/wql/rexpr_walk.logos` (`peel_sort`, `sort_perm_frag`)
 
 ### `deem.select.limit` — `limit N | param`
 
@@ -182,7 +182,7 @@ The four shapes are distinguished by PEG ordered choice — join, then aggregate
 
 *Divergence:* SQL `LIMIT` (no `OFFSET`, RESTRICTION); the param form is the prepared-statement bind.
 
-*Evidence:* `stdlib/mem/wql/grammars/wql.peg` (`KW_LIMIT? IDENT? INTEGER?` in `simple_query`/`join_query`/`aggr_query`); `stdlib/mem/wql/ir.logos` (`RLimit`); emission `stdlib/mem/wql/rexpr_walk.logos` (`peel_limit`, `limit_expr`, `check_limit_param`)
+*Evidence:* `stdlib/mem/wql/grammars/wql.peg` (`KW_LIMIT? IDENT? INTEGER?` in `simple_query`/`join_query`/`aggr_query`); `stdlib/mem/core/writ/el_ir.logos` (`RLimit`); emission `stdlib/mem/wql/rexpr_walk.logos` (`peel_limit`, `limit_expr`, `check_limit_param`)
 
 ### `deem.select.result-ty` — `: RTy` result-type annotation
 
@@ -208,7 +208,7 @@ A trailing `: <ResultTy>` names the result element type explicitly (a type-name 
 
 *Divergence:* EXTENSION — multi-column projection is a first-class Logos tuple (matches Rust iterator `.map(|r| (a,b))`), unlike SQL's flat column list.
 
-*Evidence:* `stdlib/mem/wql/grammars/el.peg` (`primary` STuple alternative, `tuple_body`); `stdlib/mem/wql/ir.logos` (`STuple`); type emission `stdlib/mem/wql/codegen.logos` (`push_tuple_ty`); non-select rejection `stdlib/mem/wql/codegen.logos` (`reject_tuple`)
+*Evidence:* `stdlib/mem/core/writ/grammars/el.peg` (`primary` STuple alternative, `tuple_body`); `stdlib/mem/core/writ/el_ir.logos` (`STuple`); type emission `stdlib/mem/wql/codegen.logos` (`push_tuple_ty`); non-select rejection `stdlib/mem/wql/codegen.logos` (`reject_tuple`)
 
 ### `deem.project.find-borrow` — `find` returns `Option<&Row>`
 
@@ -226,7 +226,7 @@ A join step introduces a new source `src` bound to `var` with a required `on` pr
 
 *Divergence:* SQL `[NOT EXISTS] JOIN … ON`, restricted to the equi/theta forms below (no outer joins).
 
-*Evidence:* `stdlib/mem/wql/grammars/wql.peg` (`join_step`, `join_steps`); `stdlib/mem/wql/ir.logos` (`RJoin`, `RAnti`)
+*Evidence:* `stdlib/mem/wql/grammars/wql.peg` (`join_step`, `join_steps`); `stdlib/mem/core/writ/el_ir.logos` (`RJoin`, `RAnti`)
 
 ### `deem.join.cascade-hash` — join-strategy cascade by key-type capability
 
@@ -268,7 +268,7 @@ A traversal step ranges a new `var` over a COLLECTION FIELD PATH of an already-b
 
 *Divergence:* EXTENSION — the graph "edge follow" step (ADR 0012 graph data model: `SField` ⊂ `REdge` ⊂ `RFix` is the same edge primitive at three iteration depths); no SQL analogue (closest is `UNNEST`/lateral join).
 
-*Evidence:* `stdlib/mem/wql/grammars/wql.peg` (`join_step`, `path_segs`, `path_seg`, `on_clause`); `stdlib/mem/wql/ir.logos` (`REdge`); emission `stdlib/mem/wql/rexpr_walk.logos` (`collect_chain`, `analyze_chain`, `step_wrap`)
+*Evidence:* `stdlib/mem/wql/grammars/wql.peg` (`join_step`, `path_segs`, `path_seg`, `on_clause`); `stdlib/mem/core/writ/el_ir.logos` (`REdge`); emission `stdlib/mem/wql/rexpr_walk.logos` (`collect_chain`, `analyze_chain`, `step_wrap`)
 
 ### `deem.edge.always-nested-loop` — traversal is always nested-loop
 
@@ -276,7 +276,7 @@ An `REdge` source depends on outer row vars (no build-once index exists), so tra
 
 *Divergence:* no analogue; an execution-strategy consequence of the correlated source.
 
-*Evidence:* `stdlib/mem/wql/ir.logos` (`REdge`); `stdlib/mem/wql/join_sel.logos` (`traversal_step_sel`); `stdlib/mem/wql/rexpr_walk.logos` (`analyze_chain`)
+*Evidence:* `stdlib/mem/core/writ/el_ir.logos` (`REdge`); `stdlib/mem/wql/join_sel.logos` (`traversal_step_sel`); `stdlib/mem/wql/rexpr_walk.logos` (`analyze_chain`)
 
 ### `deem.edge.anti-traversal` — anti-traversal
 
@@ -284,7 +284,7 @@ An `REdge` source depends on outer row vars (no build-once index exists), so tra
 
 *Divergence:* EXTENSION — anti-semantics over a correlated collection.
 
-*Evidence:* `stdlib/mem/wql/ir.logos` (`REdge`, field `is_anti`); grammar `stdlib/mem/wql/grammars/wql.peg` (`join_step`)
+*Evidence:* `stdlib/mem/core/writ/el_ir.logos` (`REdge`, field `is_anti`); grammar `stdlib/mem/wql/grammars/wql.peg` (`join_step`)
 
 ### `deem.edge.path-classification` — traversal form ordered before classic
 
@@ -357,7 +357,7 @@ Native Logos objects are deliberately UNTAGGED (types are known statically or vi
 
 ### `deem.source.trait` — `trait { rel … }` declares a source vocabulary
 
-A trait may declare `rel` members (`rel edge(parent: i64, …);` — a column type must implement `Hash`, checked by sema once every impl is collected; a column typed by a trait type parameter is checked at the impl); an impl binds each rel to a MATERIALIZER (`rel edge = writ_graph_edges;`, `fn(&T) -> Vec<RowTuple>`). A deem param typed by an implementing type carries the trait's relations: a single-rel vocabulary is addressable as the param itself (`from g …`), a multi-rel one is param-prefixed (`from e_trace t …`). The walker is source-type-blind — which params carry relations, their columns, and the materializer all arrive as compiler-computed data (the natspec).
+A trait may declare `rel` members (`rel edge(parent: i64, …);` — a column type must implement `Hash`, checked by sema once every impl is collected; a column typed by a trait type parameter is checked at the impl); an impl binds each rel to a MATERIALIZER (`rel edge = writ_graph_edges;`, `fn(&T) -> Vec<RowTuple>`). A deem param typed by an implementing type carries the trait's relations: a single-rel vocabulary is addressable as the param itself (`from g …`), a multi-rel one is param-prefixed (`from e_trace t …`). The walker is source-type-blind — which params carry relations, their columns, and the materializer all arrive as compiler-computed data (the `source_rels` record, ADR 0059 D3).
 
 The mechanism is OPEN: any user type may implement a source trait. The stdlib declares `Writ` (`impl GraphSource for Writ`, `rel edge = writ_graph_edges;`) and the `mem` collections `HashMap` and `BTreeMap` (`deem.source.members`) — the `IncrRec`/`EngineState` instance was withdrawn with the interpreter, see `deem.source.engine-state` below.
 
@@ -365,7 +365,7 @@ The mechanism is OPEN: any user type may implement a source trait. The stdlib de
 
 ### `deem.source.members` — what an impl declares about its relation
 
-An impl of a source trait states, per relation, what the planner may rely on; every member is a declaration the source makes about itself, checked against the relation's columns by sema and carried to the planner in the natspec:
+An impl of a source trait states, per relation, what the planner may rely on; every member is a declaration the source makes about itself, checked against the relation's columns by sema and carried to the planner in the `source_rels` record; a declaration the types refuse (`order` over a materializer that is not `OrderedBy`, a count reporter that does not return an unsigned integer, an `estimate` of the wrong arity or result) is an error where a plan reads the record:
 
 - A column that may be absent is typed `Option<T>` — there is no `nullable` keyword. `Option<T>` is `Hash`/`Eq`/`Copy` when `T` is, so it projects, groups (`None` is a group of its own) and joins, with `None == None` as Rust's `Eq` for `Option` says (not SQL's NULL, which equals nothing).
 - `rel <rel> = <fn>;` — the materializer, `fn(&T) -> Vec<RowTuple>` (or an `Iterator` / `BatchStream` of rows). The relation has the columns its trait declares — any number, up to the rel limit of `deem.datalog.rel-columns`; a `kind ordered_map` Canon family has two because its b+tree leaf is a (key, val) pair, and a wider relation is a source trait of its own.
@@ -377,7 +377,7 @@ An impl of a source trait states, per relation, what the planner may rely on; ev
 
 *Divergence:* none in Rust terms (a declaration the type cannot express, stated by the implementor as an invariant — `unique` broken by the source is a logic error, as a non-total `Ord` is for a `BTreeMap`); Datalog/SQL analogue: declared keys and access paths.
 
-*Evidence:* `src/compiler/sema_collect.cpp` (the impl-member leads `rel`/`op`/`size`/`order`/`distinct`/`unique`), `src/compiler/sema_expr.cpp` (`native_source_spec`); `stdlib/mem/wql/plan_walker.logos` (`register_native_rels`), `stdlib/mem/wql/rexpr_walk.logos` (`build_phase_frag`, `step_wrap` — the unique index); `stdlib/mem/core/collections/btree/btree.logos`, `stdlib/mem/core/collections/hashmap/hashmap.logos` (stdlib instances); `tests/logos/pass/deem_source_wide_e2e.logos`, `tests/logos/pass/deem_source_unique_e2e.logos`, `tests/logos/pass/deem_source_option_col_e2e.logos`, `tests/logos/pass/deem_source_unique_violated_abort.logos`, `tests/logos/pass/deem_order_elision.logos`, `tests/logos/pass/deem_source_size.logos`, `tests/logos/pass/deem_source_size_asked_once.logos`, `tests/logos/fail/deem_source_unique_bad_col.logos`, `tests/logos/fail/canon_ordered_map_three_cols_fail.logos`
+*Evidence:* `src/compiler/sema_collect.cpp` (the impl-member leads `rel`/`op`/`size`/`order`/`distinct`/`unique`), `src/compiler/sema.cpp` (`mp_source_rels_`); `stdlib/mem/core/compiler/metaprog/source_rels.logos`, `stdlib/mem/wql/natsrc.logos` (`nat_rels`), `stdlib/mem/wql/plan_walker.logos` (`register_native_rels`), `stdlib/mem/wql/rexpr_walk.logos` (`build_phase_frag`, `step_wrap` — the unique index); `stdlib/mem/core/collections/btree/btree.logos`, `stdlib/mem/core/collections/hashmap/hashmap.logos` (stdlib instances); `tests/logos/pass/deem_source_wide_e2e.logos`, `tests/logos/pass/deem_source_unique_e2e.logos`, `tests/logos/pass/deem_source_option_col_e2e.logos`, `tests/logos/pass/deem_source_unique_violated_abort.logos`, `tests/logos/pass/deem_order_elision.logos`, `tests/logos/pass/deem_source_size.logos`, `tests/logos/pass/deem_source_size_asked_once.logos`, `tests/logos/fail/deem_source_unique_bad_col.logos`, `tests/logos/fail/canon_ordered_map_three_cols_fail.logos`
 
 ### `deem.source.engine-state` — WITHDRAWN at P5
 
@@ -741,7 +741,7 @@ Every template root name must resolve to a `QEnv` binding and every `e.field` to
 
 ### `deem.exec.lenient-null` — WITHDRAWN at P5
 
-Withdrawn with the interpreter (census §5 C3). Erased bindings — `bind_source_erased` / `bind_node_erased`, which typed a binding `dyn` and gave its rows CEL-style `Null` propagation — were removed, and no query surface has a `dyn` column: a `deem` item's rel columns are stamped concretely (`SemaChecker::native_source_spec`) and must implement `Hash`, and an item whose source parameter carries an erased Writ slot (`&WAny`, `&[WAny]`) is REFUSED, naming the ground (`SemaChecker::enrich_deem_params`, `names_erased_writ_slot_` in `src/compiler/sema_expr.cpp`; doors `tests/logos/fail/deem_erased_source_fail.logos`, `tests/logos/fail/deem_erased_node_fail.logos`). The one lenient route left is in the template engine: a `WAny`-typed field on a strict schema (`FK_ANY`, checked `CT_DYN`) reads as `RtVal::Null` when absent and `Null` propagates through EL operators there (`stdlib/mem/wql/deem/tpl.logos`: `field_read`, `eval_sexpr`); that is a template rule, `trama.dynamic.*`.
+Withdrawn with the interpreter (census §5 C3). Erased bindings — `bind_source_erased` / `bind_node_erased`, which typed a binding `dyn` and gave its rows CEL-style `Null` propagation — were removed, and no query surface has a `dyn` column: a `deem` item's rel columns are stamped concretely (`SemaChecker::mp_source_rels_`) and must implement `Hash`, and an item whose source parameter carries an erased Writ slot (`&WAny`, `&[WAny]`) is REFUSED, naming the ground (`SemaChecker::enrich_deem_params`, `names_erased_writ_slot_` in `src/compiler/sema_expr.cpp`; doors `tests/logos/fail/deem_erased_source_fail.logos`, `tests/logos/fail/deem_erased_node_fail.logos`). The one lenient route left is in the template engine: a `WAny`-typed field on a strict schema (`FK_ANY`, checked `CT_DYN`) reads as `RtVal::Null` when absent and `Null` propagates through EL operators there (`stdlib/mem/wql/deem/tpl.logos`: `field_read`, `eval_sexpr`); that is a template rule, `trama.dynamic.*`.
 
 ### `deem.exec.lenient-bool-one` — a bool is worth ONE wherever a lenient value is read as a number
 
@@ -760,7 +760,7 @@ Withdrawn with the interpreter. It stated that the dynamic join cascade was deci
 ## Expression Language (EL)
 
 <a id="expression-language-el"></a>
-EL is the CEL-class scalar expression sublanguage embedded by every Deem clause body (where/select/on/group-key/aggregate-arg/having/order/find) AND by Trama (`{{ … }}` / `{% if/for/set … %}`); its only coupling to Trama is the `expr: WRef<SExpr>` edge. `docs/spec/trama.md` links these `el.*` rule ids; the shared-sublanguage anchor is this section, `docs/spec/deem.md#expression-language-el` (this file — it was `wql.md` before the rename). EL is a strict PROFILE of the one IR (P1: subsets are profiles, not forks); its grammar is `stdlib/mem/wql/grammars/el.peg`, its shared types (operator ids + value-type lattice) `stdlib/mem/wql/el.logos`, its IR `stdlib/mem/wql/ir.logos`.
+EL is the CEL-class scalar expression sublanguage embedded by every Deem clause body (where/select/on/group-key/aggregate-arg/having/order/find) AND by Trama (`{{ … }}` / `{% if/for/set … %}`); its only coupling to Trama is the `expr: WRef<SExpr>` edge. `docs/spec/trama.md` links these `el.*` rule ids; the shared-sublanguage anchor is this section, `docs/spec/deem.md#expression-language-el` (this file — it was `wql.md` before the rename). EL is a strict PROFILE of the one IR (P1: subsets are profiles, not forks); its grammar is `stdlib/mem/core/writ/grammars/el.peg`, its shared types (operator ids + value-type lattice) `stdlib/mem/wql/el.logos`, its IR `stdlib/mem/core/writ/el_ir.logos`.
 
 ### `el.grammar.precedence` — the CEL precedence chain
 
@@ -768,7 +768,7 @@ EL parses a fixed CEL-precedence chain: `ternary → || → && → ==/!= → <=/
 
 *Divergence:* the CEL operator precedence and associativity exactly (`?:` lowest, postfix field access highest).
 
-*Evidence:* `stdlib/mem/wql/grammars/el.peg` (`expr`, `ternary`, `or`, `and`, `equality`, `compare`, `bor`, `bxor`, `band`, `shift`, `add`, `mul`, `cast`, `unary`, `postfix`, `primary`)
+*Evidence:* `stdlib/mem/core/writ/grammars/el.peg` (`expr`, `ternary`, `or`, `and`, `equality`, `compare`, `bor`, `bxor`, `band`, `shift`, `add`, `mul`, `cast`, `unary`, `postfix`, `primary`)
 
 ### `el.op.ternary` — conditional `c ? t : e`
 
@@ -776,7 +776,7 @@ EL parses a fixed CEL-precedence chain: `ternary → || → && → ==/!= → <=/
 
 *Divergence:* CEL conditional `?:`; the branches must be type-compatible (strict, no CEL dynamic-widening).
 
-*Evidence:* `stdlib/mem/wql/grammars/el.peg` (`ternary`); emission `stdlib/mem/wql/codegen.logos` (`emit_sexpr_as`, `check_cond_branches`); fold `stdlib/mem/wql/optimize.logos` (`simplify_sexpr`)
+*Evidence:* `stdlib/mem/core/writ/grammars/el.peg` (`ternary`); emission `stdlib/mem/wql/codegen.logos` (`emit_sexpr_as`, `check_cond_branches`); fold `stdlib/mem/wql/optimize.logos` (`simplify_sexpr`)
 
 ### `el.op.logical` — `||` and `&&`
 
@@ -784,7 +784,7 @@ EL parses a fixed CEL-precedence chain: `ternary → || → && → ==/!= → <=/
 
 *Divergence:* CEL logical or/and.
 
-*Evidence:* `stdlib/mem/wql/grammars/el.peg` (`or`, `and`); ids `stdlib/mem/wql/el.logos` (`OP_OR`, `OP_AND`); emission `stdlib/mem/wql/codegen.logos` (`emit_binop`)
+*Evidence:* `stdlib/mem/core/writ/grammars/el.peg` (`or`, `and`); ids `stdlib/mem/wql/el.logos` (`OP_OR`, `OP_AND`); emission `stdlib/mem/wql/codegen.logos` (`emit_binop`)
 
 ### `el.op.equality` — `==` and `!=`
 
@@ -792,7 +792,7 @@ EL parses a fixed CEL-precedence chain: `ternary → || → && → ==/!= → <=/
 
 *Divergence:* CEL equality; f64 equality is permitted in EL expressions generally (but see `el.restrict.f64-key` for keyed positions).
 
-*Evidence:* `stdlib/mem/wql/grammars/el.peg` (`equality`); ids `stdlib/mem/wql/el.logos` (`OP_EQ`, `OP_NE`); emission `stdlib/mem/wql/codegen.logos` (`emit_binop`)
+*Evidence:* `stdlib/mem/core/writ/grammars/el.peg` (`equality`); ids `stdlib/mem/wql/el.logos` (`OP_EQ`, `OP_NE`); emission `stdlib/mem/wql/codegen.logos` (`emit_binop`)
 
 ### `el.op.compare` — `< <= > >=`
 
@@ -800,7 +800,7 @@ EL parses a fixed CEL-precedence chain: `ternary → || → && → ==/!= → <=/
 
 *Divergence:* CEL relational comparisons.
 
-*Evidence:* `stdlib/mem/wql/grammars/el.peg` (`compare`); ids `stdlib/mem/wql/el.logos` (`OP_LT`, `OP_LE`, `OP_GT`, `OP_GE`); emission `stdlib/mem/wql/codegen.logos` (`emit_binop`)
+*Evidence:* `stdlib/mem/core/writ/grammars/el.peg` (`compare`); ids `stdlib/mem/wql/el.logos` (`OP_LT`, `OP_LE`, `OP_GT`, `OP_GE`); emission `stdlib/mem/wql/codegen.logos` (`emit_binop`)
 
 ### `el.op.arith` — `+ - * / %`
 
@@ -808,7 +808,7 @@ EL parses a fixed CEL-precedence chain: `ternary → || → && → ==/!= → <=/
 
 *Divergence:* CEL arithmetic; `%` is integer/float modulo (float `%` is a valid operator but does not const-fold).
 
-*Evidence:* `stdlib/mem/wql/grammars/el.peg` (`add`, `mul`); ids `stdlib/mem/wql/el.logos` (`OP_ADD`, `OP_SUB`, `OP_MUL`, `OP_DIV`, `OP_MOD`); emission `stdlib/mem/wql/codegen.logos` (`emit_sexpr_as`, `el_int_op_fn`, `emit_binop`); fold `stdlib/mem/wql/optimize.logos` (`simplify_bin`, `fold_arith_ii`, `fold_arith_ff`)
+*Evidence:* `stdlib/mem/core/writ/grammars/el.peg` (`add`, `mul`); ids `stdlib/mem/wql/el.logos` (`OP_ADD`, `OP_SUB`, `OP_MUL`, `OP_DIV`, `OP_MOD`); emission `stdlib/mem/wql/codegen.logos` (`emit_sexpr_as`, `el_int_op_fn`, `emit_binop`); fold `stdlib/mem/wql/optimize.logos` (`simplify_bin`, `fold_arith_ii`, `fold_arith_ff`)
 
 ### `el.op.bitwise` — `& | ^ << >>`
 
@@ -816,7 +816,7 @@ EL parses a fixed CEL-precedence chain: `ternary → || → && → ==/!= → <=/
 
 *Divergence:* EXTENSION over CEL — Rust's bitwise operators and precedence.
 
-*Evidence:* `stdlib/mem/wql/grammars/el.peg` (`bor`, `bxor`, `band`, `shift`); ids `stdlib/mem/wql/el.logos` (`OP_BAND`, `OP_SHL`, `el_is_bit_op`, `el_shamt`); emission `stdlib/mem/wql/codegen.logos` (`emit_binop`, `el_int_bits`); export `stdlib/mem/wql/dl_export.logos` (`dx_bit_ty`, `dx_wrap_width`); `tests/logos/pass/deem_bitwise_e2e.logos`, `tests/logos/fail/deem_bitwise_ty_fail.logos`
+*Evidence:* `stdlib/mem/core/writ/grammars/el.peg` (`bor`, `bxor`, `band`, `shift`); ids `stdlib/mem/wql/el.logos` (`OP_BAND`, `OP_SHL`, `el_is_bit_op`, `el_shamt`); emission `stdlib/mem/wql/codegen.logos` (`emit_binop`, `el_int_bits`); export `stdlib/mem/wql/dl_export.logos` (`dx_bit_ty`, `dx_wrap_width`); `tests/logos/pass/deem_bitwise_e2e.logos`, `tests/logos/fail/deem_bitwise_ty_fail.logos`
 
 ### `el.op.unary` — `!` and unary `-`
 
@@ -824,7 +824,7 @@ EL parses a fixed CEL-precedence chain: `ternary → || → && → ==/!= → <=/
 
 *Divergence:* CEL logical-not and numeric negation.
 
-*Evidence:* `stdlib/mem/wql/grammars/el.peg` (`unary`); ids `stdlib/mem/wql/el.logos` (`OP_NOT`, `OP_NEG`); emission `stdlib/mem/wql/codegen.logos` (`emit_sexpr_as`); fold `stdlib/mem/wql/optimize.logos` (`simplify_un`)
+*Evidence:* `stdlib/mem/core/writ/grammars/el.peg` (`unary`); ids `stdlib/mem/wql/el.logos` (`OP_NOT`, `OP_NEG`); emission `stdlib/mem/wql/codegen.logos` (`emit_sexpr_as`); fold `stdlib/mem/wql/optimize.logos` (`simplify_un`)
 
 ### `el.op.field` — postfix `.field` access
 
@@ -832,7 +832,7 @@ EL parses a fixed CEL-precedence chain: `ternary → || → && → ==/!= → <=/
 
 *Divergence:* CEL field selection; EXPLICITLY no implicit projection (P2 rejects JMESPath-style implicit map projection) and no safe-navigation `?.` (D4 strict — optionality only via `Option`-typed fields).
 
-*Evidence:* `stdlib/mem/wql/grammars/el.peg` (`postfix`, `primary`); `SField` `stdlib/mem/wql/ir.logos` (`SField`); emission `stdlib/mem/wql/codegen.logos` (`emit_sexpr_as`, `root_ident_name`, `field_ty_name`, `tuple_component_ty`); `tests/logos/pass/wql_tuple_index_e2e.logos`, `tests/logos/fail/wql_tuple_index_range_fail.logos`
+*Evidence:* `stdlib/mem/core/writ/grammars/el.peg` (`postfix`, `primary`); `SField` `stdlib/mem/core/writ/el_ir.logos` (`SField`); emission `stdlib/mem/wql/codegen.logos` (`emit_sexpr_as`, `root_ident_name`, `field_ty_name`, `tuple_component_ty`); `tests/logos/pass/wql_tuple_index_e2e.logos`, `tests/logos/fail/wql_tuple_index_range_fail.logos`
 
 ### `el.primary.literals` — int / float / bool / string literals
 
@@ -840,7 +840,7 @@ Primary literals are integer (`SLit` int, token→i64 decode), float (`FLOAT = [
 
 *Divergence:* CEL literals; the numeric split (int vs float by a literal `.`) is Rust/Logos-conformant.
 
-*Evidence:* `stdlib/mem/wql/grammars/el.peg` (`FLOAT`, `INTEGER`, `STRING`, `TRUE`, `FALSE`, `primary`); `SLit` `stdlib/mem/wql/ir.logos` (`SLit`); literal-type inference `stdlib/mem/wql/codegen.logos` (`infer_ty_name`)
+*Evidence:* `stdlib/mem/core/writ/grammars/el.peg` (`FLOAT`, `INTEGER`, `STRING`, `TRUE`, `FALSE`, `primary`); `SLit` `stdlib/mem/core/writ/el_ir.logos` (`SLit`); literal-type inference `stdlib/mem/wql/codegen.logos` (`infer_ty_name`)
 
 ### `el.primary.param` — bound parameter `$name`
 
@@ -848,7 +848,7 @@ Primary literals are integer (`SLit` int, token→i64 decode), float (`FLOAT = [
 
 *Divergence:* CEL has no `$` param; this is a Deem/EL prepared-argument extension, retired on the deem surface (`deem.surface.scalar-param`).
 
-*Evidence:* `stdlib/mem/wql/grammars/el.peg` (`primary`, `DOLLAR`); `SParam` `stdlib/mem/wql/ir.logos` (`SParam`); readers `stdlib/mem/wql/codegen.logos` (`emit_sexpr_as`), `stdlib/mem/wql/deem/tpl.logos` (`eval_sexpr`, `check_expr` `SExpr::Param` arms)
+*Evidence:* `stdlib/mem/core/writ/grammars/el.peg` (`primary`, `DOLLAR`); `SParam` `stdlib/mem/core/writ/el_ir.logos` (`SParam`); readers `stdlib/mem/wql/codegen.logos` (`emit_sexpr_as`), `stdlib/mem/wql/deem/tpl.logos` (`eval_sexpr`, `check_expr` `SExpr::Param` arms)
 
 ### `el.primary.call` — function/filter call
 
@@ -856,7 +856,7 @@ Primary literals are integer (`SLit` int, token→i64 decode), float (`FLOAT = [
 
 *Divergence:* CEL function/method calls; D6 canon is Logos-style calls (`upper(x)` / `x.upper()`), the jinja pipe `|` is Trama-only sugar.
 
-*Evidence:* `stdlib/mem/wql/grammars/el.peg` (`primary`, `arglist`); `SCall`/`SExprArr` `stdlib/mem/wql/ir.logos` (`SCall`, `SExprArr`); emission `stdlib/mem/wql/codegen.logos` (`emit_call`, `emit_udf_call`)
+*Evidence:* `stdlib/mem/core/writ/grammars/el.peg` (`primary`, `arglist`); `SCall`/`SExprArr` `stdlib/mem/core/writ/el_ir.logos` (`SCall`, `SExprArr`); emission `stdlib/mem/wql/codegen.logos` (`emit_call`, `emit_udf_call`)
 
 ### `el.primary.paren-tuple` — grouping vs tuple `(a,b,…)`
 
@@ -864,7 +864,7 @@ Primary literals are integer (`SLit` int, token→i64 decode), float (`FLOAT = [
 
 *Divergence:* EXTENSION — CEL has no tuple; the tuple projection is a Logos tuple (see `deem.project.tuple`), legal only in a `select` position.
 
-*Evidence:* `stdlib/mem/wql/grammars/el.peg` (`primary`, `tuple_body`); `STuple` `stdlib/mem/wql/ir.logos` (`STuple`)
+*Evidence:* `stdlib/mem/core/writ/grammars/el.peg` (`primary`, `tuple_body`); `STuple` `stdlib/mem/core/writ/el_ir.logos` (`STuple`)
 
 ### `el.comprehension` — `[expr for v in src if guard]`
 
@@ -872,7 +872,7 @@ Primary literals are integer (`SLit` int, token→i64 decode), float (`FLOAT = [
 
 *Divergence:* EXTENSION — Logos/Python comprehension syntax over CEL semantics (ADR 0012: "comprehension = the Datalog bridge", one comprehension = one rule) rather than CEL's `e.map(x,f)` macros.
 
-*Evidence:* `stdlib/mem/wql/grammars/el.peg` (`comprehension`, `comp_plan`, `comp_source`); `SComp` `stdlib/mem/wql/ir.logos` (`SComp`); emission `stdlib/mem/wql/codegen.logos` (`emit_comp`)
+*Evidence:* `stdlib/mem/core/writ/grammars/el.peg` (`comprehension`, `comp_plan`, `comp_source`); `SComp` `stdlib/mem/core/writ/el_ir.logos` (`SComp`); emission `stdlib/mem/wql/codegen.logos` (`emit_comp`)
 
 ### `el.builtins` — len / upper / lower / contains / starts_with / min / max / substr / to_string
 

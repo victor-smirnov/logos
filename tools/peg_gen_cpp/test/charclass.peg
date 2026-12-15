@@ -1,0 +1,13 @@
+// peg_gen_cpp_semantics, second grammar: character-class tokens (/[...]+/,
+// /[^...]+/) and no IDENT token (ADR 0062 R12: Memoria's uid.peg has neither IDENT
+// nor a token shape the backend matched before).
+%meta { name: "cls" namespace: "cls" output: "cls_parser" }
+%export { group }
+%tokens { LT = "<"  GT = ">"  HEX = /[0-9a-fA-F]+/  TEXT = /[^<>]+/ }
+%fields { CODE = 0  ITEMS = 1  VALUE = 2  SRC_LINE = 3 }
+%nodes { GROUP = 0  HEXN = 1  TEXTN = 2 }
+%rules {
+    group <- LT part+ GT     => { CODE: GROUP, ITEMS: $... }
+    part  <- HEX             => { CODE: HEXN, VALUE: $1 }
+           / TEXT            => { CODE: TEXTN, VALUE: $1 }
+}

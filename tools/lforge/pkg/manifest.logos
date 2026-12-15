@@ -117,7 +117,17 @@ fn wio_get(root: WAny, key: &str) -> WAny {
 pub fn parse_manifest(text: &str) -> Result<Manifest, ManifestError> {
     let ctr: Rc<Writ> = writ_rc(32768);
     let h: &Writ = ctr.deref();
-    let root: WAny = parse(h, text);
+    let root: WAny = match writ_parse(h, text) {
+        Result::Ok(v) => { v }
+        Result::Err(e) => {
+            let mut m: String = String::new();
+            m.push_str("manifest: ");
+            m.push_str(e.msg);
+            m.push_str(" at byte ");
+            m.push_str(e.pos.to_string().as_str());
+            return Result::Err(err_msg(m.as_str()));
+        }
+    };
     if !root.is_map() {
         return Result::Err(err_msg("manifest: top-level value must be a map"));
     }

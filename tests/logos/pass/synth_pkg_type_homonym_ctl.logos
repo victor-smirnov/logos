@@ -12,7 +12,7 @@ struct ZqType9 { pub k: i64 }
 fn main() -> i32 {
     let u: ZqType9 = ZqType9 { k: 4294967296i64 };
     let ti = type_of::<i64>();
-    println!("k={} sz={}", u.k, ti.size);
+    println!("k={} sz={}", u.k, ti.size());
     if u.k == 4294967296i64 { return 20i32; }
     return 1i32;
 }

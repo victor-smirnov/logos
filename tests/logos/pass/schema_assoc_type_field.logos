@@ -1,0 +1,87 @@
+// ADR 0065 W5: a schema field of a projected type (`C::Key`), over a
+// `CtrClass<CFG>`-shaped class: a zero-field struct keyed by a configuration
+// document, whose per-CFG impl names the associated types. The projection
+// resolves at monomorphization, as a generic schema's parameter does; a body
+// generic over C reads and writes the field under `C::Key: WritField` (the
+// schema's `where` is not implied at a use, as a Rust struct's is not).
+package test;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wstring;
+use logos.lang.writ.wmap;
+use logos.lang.str;
+use logos.lang.writ.wstatic;
+
+trait Ctr { type Key; type Val; }
+struct Cls<const CFG: WritStatic> {}
+impl Ctr for Cls<@{ "kind": "ordered_map", "key": "i64", "value": "str" }> { type Key = i64; type Val = &'static str; }
+impl Ctr for Cls<@{ "kind": "ordered_map", "key": "str", "value": "i64" }> { type Key = &'static str; type Val = i64; }
+
+type ById = Cls<@{ "kind": "ordered_map", "key": "i64", "value": "str" }>;
+type ByName = Cls<@{ "kind": "ordered_map", "key": "str", "value": "i64" }>;
+
+schema Get<C: Ctr> : code(0x0009000000000000) where C::Key: WritField { key: C::Key = 0 }
+schema Put<C: Ctr> : code(0x000A000000000000) where C::Key: WritField, C::Val: WritField {
+    key: C::Key = 0,
+    val: Option<C::Val> = 1,
+}
+schema Batch<C: Ctr> : code(0x000B000000000000) where C::Key: WritField { keys: WSeq<C::Key> = 0 }
+
+// The neighbour: a field typed by a parameter, written in a generic body
+// (before W5 the write carried no trait item, and mono stopped on it).
+schema Wrap<T: WritField> : code(0x000C000000000000) { val: T = 0 }
+fn set_val<T: WritField>(w: Wrap<T>, v: T) { w.val = v; }
+
+// Generic over the class: the field reads and writes through `<C::Key as WritField>`.
+fn key_of<C: Ctr>(g: Get<C>) -> C::Key where C::Key: WritField { return g.key; }
+fn rekey<C: Ctr>(g: Get<C>, k: C::Key) where C::Key: WritField { g.key = k; }
+fn has_val<C: Ctr>(p: Put<C>) -> bool where C::Key: WritField, C::Val: WritField { return p.val.is_some(); }
+
+fn main() -> i32 {
+    let h: Writ = writ_new(512i64);
+    let g = h.make::<Get<ById>>();
+    g.key = 7;
+    if g.key != 7i64 { return 1i32; }
+    if key_of(g) != 7i64 { return 2i32; }
+    rekey(g, 1152921504606846976i64);              // wide: boxed through the view's zone
+    if g.key != 1152921504606846976i64 { return 3i32; }
+
+    let n = h.make::<Get<ByName>>();
+    n.key = "alice";
+    if !str_eq(key_of(n), "alice") { return 4i32; }
+
+    // The typed literal over a projected field.
+    let l = @Get<ByName>{ key: "bob" };
+    if !str_eq(l.key, "bob") { return 5i32; }
+
+    let p = @Put<ById>{ key: 3 };
+    if has_val(p) { return 6i32; }
+    p.val = Some("three");
+    if !has_val(p) { return 7i32; }
+    if !str_eq(p.val.unwrap(), "three") { return 8i32; }
+    let q = h.make::<Put<ByName>>();
+    q.key = "k";
+    q.val = Some(4i64);
+    if q.val.unwrap() != 4i64 { return 9i32; }
+    let b = h.make::<Batch<ByName>>();
+    let s = h.seq::<&str>(2i64);
+    s.push("x");
+    b.keys = s;
+    if !str_eq(b.keys.get(0i64), "x") { return 10i32; }
+
+    // One code per instance (as `Box<i64>` / `Box<u64>`): a Get<ById> document
+    // does not bind as a Get<ByName>.
+    let any_g: WAny = unsafe { WAny::ref_to(g.m as *const WMap<Wu6, WAny> as *const u8) };
+    match any_g.view_checked::<Get<ById>>() {
+        Option::Some(v) => { if v.key != 1152921504606846976i64 { return 11i32; } }
+        Option::None => { return 12i32; }
+    }
+    match any_g.view_checked::<Get<ByName>>() {
+        Option::Some(v) => { return 13i32; }
+        Option::None => { }
+    }
+    let w = h.make::<Wrap<i64>>();
+    set_val(w, 9i64);
+    if w.val != 9i64 { return 14i32; }
+    return 0i32;
+}

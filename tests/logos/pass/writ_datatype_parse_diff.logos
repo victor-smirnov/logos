@@ -1,0 +1,36 @@
+// ADR 0062 R11f: datatype declarations (one per line of writ_datatype_parse_diff.dt, the inputs of
+// writ_datatype_hermes.tsv) parsed by the peg_gen_logos parser and spelled by logos.mem.writ.datatype;
+// writ_exerciser_datatype does the same with peg_gen_cpp's parser and logos::writ::datatype and must print
+// the same lines. Each line: the tree, then to_string and to_cxx_string (or <refused>), or <parse-error>.
+package writ_datatype_parse_diff; use logos.lang.ops;
+use logos.std.fmt;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.mem.writ.stringify;
+use logos.mem.writ.datatype_parser;
+use logos.mem.writ.datatype;
+use logos.lang.str;
+use logos.mem.string;
+
+fn main() -> i32 {
+    let all: &str = include_str!("writ_datatype_parse_diff.dt");
+    let n: i64 = all.len() as i64;
+    let mut p: i64 = 0;
+    while p < n {
+        let mut q: i64 = p;
+        while q < n && str_byte_at(all, q) != 10u8 { q = q + 1; }
+        let t: &str = unsafe { str_from_raw((all.as_ptr() as i64 + p) as *const u8, (q - p) as usize) };
+        let doc: Writ = parse_datatype(t);
+        let root: WAny = doc.root();
+        if root.is_null() { println!("<parse-error>"); }
+        else {
+            println!("{}", stringify(root).as_str());
+            match Datatype::parse(t) {
+                Ok(dt) => { println!("  {}", dt.to_string().as_str()); println!("  {}", dt.to_cxx_string().as_str()); }
+                Err(_) => { println!("  <refused>"); }
+            }
+        }
+        p = q + 1;
+    }
+    return 0;
+}

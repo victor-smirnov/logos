@@ -359,8 +359,6 @@ NOT_GATES = {
     "run_wql.sh":              "peg_gen_cpp WQL cross-backend oracle; same",
     "regen.sh":                "REGENERATES the checked-in WQL/Trama parsers; a "
                                "producer, not a verdict",
-    "trama_run.sh":            "peg_gen_logos Trama behaviour oracle; same as "
-                               "run.sh",
     # Measurement instruments. They REPORT a number that is expected to move; the
     # properties of theirs that do NOT move are asserted inside them (exit 2).
     "criterion1_materialization_instrument.sh":

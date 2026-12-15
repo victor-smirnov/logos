@@ -192,7 +192,7 @@
       "id": "metaprog.quote.quote-ty",
       "domain": "metaprog",
       "title": "quote_ty! typed Type literal",
-      "statement": "`quote_ty! { type_ref }` parses a single type expression as its body and produces a QUOTE_TY node; sema resolves it to a TypeRef and emits the same `Type{kind, name, size}` struct literal that `type_of::<T>()` produces.",
+      "statement": "`quote_ty! { type_ref }` parses a single type expression as its body and produces a QUOTE_TY node; sema resolves it to a TypeRef and emits the same `Type` value (a view of T's document) that `type_of::<T>()` produces.",
       "evidence": [
         "tools/peg_gen_cpp/grammars/logos.peg#L3123-L3129"
       ]

@@ -97,11 +97,9 @@ fn ak_sseq_at(sts: &Vec<AkStream>) -> i64 {
 }
 
 // literal splices: "<n>u32" / "<n>u64" / "<n>i64" as expr fragments
-fn ak_lit(n: i64, suffix: &str) -> ExprBlob {
-    let mut s: String = fmt_display_to_string(&n);
-    s.push_str(suffix);
-    return parse_expr(s.as_str());
-}
+fn ak_u32(n: i64) -> ExprBlob { let v: u32 = n as u32; return quote_expr! { #v }; }
+fn ak_u64(n: i64) -> ExprBlob { let v: u64 = n as u64; return quote_expr! { #v }; }
+fn ak_usize(n: i64) -> ExprBlob { let v: usize = n as usize; return quote_expr! { #v }; }
 
 // Ident is a BORROWING view; these names are built in locals that drop
 // before the quote blobs pack their bytes — leak the backing for the
@@ -131,7 +129,7 @@ fn ak_row_exprs(sts: &Vec<AkStream>, ss: i64) -> Vec<ExprBlob> {
     let mut s: i64 = 0i64;
     while s < sts.length() as i64 {
         if s != ss {
-            let sl: ExprBlob = ak_lit(s, "usize");
+            let sl: ExprBlob = ak_usize(s);
             let re: ExprBlob = if sts.borrow(s as usize).kind == AK_VLE {
                 quote_expr! { d.cols.borrow(#sl).spans.lens.length() as u64 }
             } else {
@@ -155,8 +153,8 @@ fn ak_pos(ss: i64, dord: i64, off: i64) -> ExprBlob {
         }
         return quote_expr! { i0 + 1u64 };
     }
-    let ssu: ExprBlob = ak_lit(ss, "u32");
-    let dsym: ExprBlob = ak_lit(dord, "u64");
+    let ssu: ExprBlob = ak_u32(ss);
+    let dsym: ExprBlob = ak_u64(dord);
     if off == 0i64 {
         return quote_expr! {
             pkd_ssrle_adopt((*a).get::<u8>(#ssu)).rank_eq(alg_entry_anchor(a, #ssu, i0), #dsym)
@@ -230,8 +228,8 @@ fn ak_rows_arr(rowexprs: &Vec<ExprBlob>) -> ExprBlob {
 
 fn ak_ins_price(kind: u32, s: i64, ss: i64, dord: i64,
                 rowexprs: &Vec<ExprBlob>) -> ExprBlob {
-    let slu: ExprBlob = ak_lit(s, "u32");
-    let sli: ExprBlob = ak_lit(s, "usize");
+    let slu: ExprBlob = ak_u32(s);
+    let sli: ExprBlob = ak_usize(s);
     if kind == AK_SSRLE {
         let rows_arr: ExprBlob = ak_rows_arr(rowexprs);
         return quote_expr! {
@@ -276,8 +274,8 @@ fn ak_ins_price(kind: u32, s: i64, ss: i64, dord: i64,
 
 fn ak_ins_commit(kind: u32, s: i64, ss: i64, dord: i64,
                  rowexprs: &Vec<ExprBlob>) -> ExprBlob {
-    let slu: ExprBlob = ak_lit(s, "u32");
-    let sli: ExprBlob = ak_lit(s, "usize");
+    let slu: ExprBlob = ak_u32(s);
+    let sli: ExprBlob = ak_usize(s);
     if kind == AK_SSRLE {
         let rows_arr: ExprBlob = ak_rows_arr(rowexprs);
         return quote_expr! {
@@ -327,7 +325,7 @@ fn ak_ins_commit(kind: u32, s: i64, ss: i64, dord: i64,
 }
 
 fn ak_del_price(kind: u32, s: i64, ss: i64, dord: i64) -> ExprBlob {
-    let slu: ExprBlob = ak_lit(s, "u32");
+    let slu: ExprBlob = ak_u32(s);
     if kind == AK_SSRLE {
         return quote_expr! {
             {
@@ -360,7 +358,7 @@ fn ak_del_price(kind: u32, s: i64, ss: i64, dord: i64) -> ExprBlob {
 }
 
 fn ak_del_commit(kind: u32, s: i64, ss: i64, dord: i64) -> ExprBlob {
-    let slu: ExprBlob = ak_lit(s, "u32");
+    let slu: ExprBlob = ak_u32(s);
     if kind == AK_SSRLE {
         return quote_expr! {
             {
@@ -397,8 +395,8 @@ fn ak_del_commit(kind: u32, s: i64, ss: i64, dord: i64) -> ExprBlob {
 }
 
 fn ak_set_price(kind: u32, s: i64, ss: i64, dord: i64) -> ExprBlob {
-    let slu: ExprBlob = ak_lit(s, "u32");
-    let sli: ExprBlob = ak_lit(s, "usize");
+    let slu: ExprBlob = ak_u32(s);
+    let sli: ExprBlob = ak_usize(s);
     if kind == AK_VLE {
         // ADR 0027 S11: one sized UPDATE of the slot range, priced net of the
         // bytes it replaces (same, smaller or larger), not a remove + insert
@@ -421,8 +419,8 @@ fn ak_set_price(kind: u32, s: i64, ss: i64, dord: i64) -> ExprBlob {
 }
 
 fn ak_set_commit(kind: u32, s: i64, ss: i64, dord: i64) -> ExprBlob {
-    let slu: ExprBlob = ak_lit(s, "u32");
-    let sli: ExprBlob = ak_lit(s, "usize");
+    let slu: ExprBlob = ak_u32(s);
+    let sli: ExprBlob = ak_usize(s);
     let pos: ExprBlob = ak_pos(ss, dord, 0i64);
     if kind == AK_VLE {
         // ADR 0027 S11: the update priced above, committed in one step
@@ -539,27 +537,19 @@ pub fn alg_kernel_family(name: &str, spec: &str) -> ItemList {
 /// transition (ET_NOOP/ET_INS/ET_SET/ET_DEL). UPSERT is the special case
 /// `if hit { ET_SET } else { ET_INS }`.
 pub fn alg_kernel_with_entry(name: &str, spec: &str, decide_src: &str) -> ItemList {
+    return alg_kernel_with_entry_frag(name, spec, parse_expr(decide_src));   // the user's own text, verbatim
+}
+
+/// `alg_kernel_with_entry` over a decision fragment (Canon's emitters build it by quote).
+pub fn alg_kernel_with_entry_frag(name: &str, spec: &str, decide: ExprBlob) -> ItemList {
     let mut out: ItemList = alg_kernel_family(name, spec);
-    let decide: ExprBlob = parse_expr(decide_src);
     let we: Ident = ak_name(name, "_with_entry");
-    let ins_c: ExprBlob = {
-        let mut sc: String = String::new();
-        sc.push_str(name);
-        sc.push_str("_entry_ins(a, i0, &(*d))");
-        parse_expr(sc.as_str())
-    };
-    let set_c: ExprBlob = {
-        let mut sc: String = String::new();
-        sc.push_str(name);
-        sc.push_str("_entry_set(a, i0, &(*d))");
-        parse_expr(sc.as_str())
-    };
-    let del_c: ExprBlob = {
-        let mut sc: String = String::new();
-        sc.push_str(name);
-        sc.push_str("_entry_del(a, i0, &(*d))");
-        parse_expr(sc.as_str())
-    };
+    let ins_f: Ident = ak_name(name, "_entry_ins");
+    let ins_c: ExprBlob = quote_expr! { #ins_f(a, i0, &(*d)) };
+    let set_f: Ident = ak_name(name, "_entry_set");
+    let set_c: ExprBlob = quote_expr! { #set_f(a, i0, &(*d)) };
+    let del_f: Ident = ak_name(name, "_entry_del");
+    let del_c: ExprBlob = quote_expr! { #del_f(a, i0, &(*d)) };
     let db: QuoteItemBlob = quote_item! {
         use logos.mem.pkd;
         use logos.mem.bt.alg;

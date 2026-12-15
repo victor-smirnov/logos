@@ -1,0 +1,53 @@
+// ADR 0062 R3: integer equality is by exact value, and the hash reaches every kind
+// equality reads. Before: `writ_equal` compared integers by their 64 bits
+// (`as_i64`), so u64 2^63 equalled i64 -2^63 (1); `writ_hash` hashed a decimal, tiny
+// map, parameter or row by its type code alone, so two tiny maps of one schema with
+// different values collided (4), as did two parameters (5) and two rows (6).
+// The exit codes are distinct by case.
+package writ_r3_equal_hash_by_value;
+use logos.lang.ops;
+use logos.lang.rc;
+use logos.lang.writ.container;
+use logos.lang.writ.allocator;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+use logos.lang.writ.wstring;
+use logos.lang.writ.decimal;
+use logos.lang.writ.parameter;
+use logos.lang.writ.row;
+use logos.mem.writ.equal;
+use logos.mem.writ.hashing;
+
+fn tiny(h: &Writ, x: i64) -> WAny {
+    let t: &mut WMap<Wu6, WAny> = h.tinymap(2i64);
+    t.set_schema_type_code(7u64);
+    t.set(0u8, h.int(x));
+    return WAny::from(&*t);
+}
+
+fn row(h: &Writ, x: i64) -> WAny {
+    let mut b: WRowBuilder = h.row_builder(8i64);
+    b.set(2i64, x);
+    return WAny::from(&*h.row_finish(&b));
+}
+
+fn main() -> i32 { unsafe {
+    let rc: Rc<Writ> = writ_rc(65536);
+    let h: &Writ = rc.deref();
+    let ap: *mut WritZone = h.allocator.get();
+
+    if writ_equal(box_u64(ap, 9223372036854775808u64), h.int(-9223372036854775807i64 - 1i64)) { return 1; }
+    if !writ_equal(box_u64(ap, 7u64), h.int(7i64)) { return 2; }
+
+    let d1: WAny = h.decimal(10u64, 1u32, false);
+    let d2: WAny = h.decimal(100u64, 2u32, false);
+    if !writ_equal(d1, d2) || writ_hash(d1) != writ_hash(d2) { return 3; }
+    if writ_hash(d1) == writ_hash(h.decimal(11u64, 1u32, false)) { return 7; }
+
+    if writ_hash(tiny(h, 1i64)) == writ_hash(tiny(h, 2i64)) { return 4; }
+    if writ_hash(tiny(h, 1i64)) != writ_hash(tiny(h, 1i64)) { return 8; }
+    if writ_hash(h.parameter("p", h.int(1i64))) == writ_hash(h.parameter("p", h.int(2i64))) { return 5; }
+    if writ_hash(row(h, 1i64)) == writ_hash(row(h, 2i64)) { return 6; }
+    if writ_hash(row(h, 1i64)) != writ_hash(row(h, 1i64)) { return 9; }
+    return 0;
+} }

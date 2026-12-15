@@ -54,12 +54,12 @@
     {
       "id": "const.def.initializer-const-evaluable",
       "domain": "const",
-      "title": "Const/static initializer must be const-evaluable",
-      "statement": "A const/static initializer must be one of: a literal (int/bool/str/float/char/bytes/wstatic); a WritStatic literal (writ map/array/str/int/float/bool/null); a `metacall fn(...)`; a CAST/PAREN/UNARY of a const-evaluable operand; a BINOP whose both operands are const-evaluable; an array/tuple literal (deferred to a later, more specific check); a struct literal all of whose field-init values are const-evaluable (field-shorthand rejected); a VAR_REF to an already-collected module const/static or to a known free fn (fn-pointer constant); or `&X` where X is a VAR_REF to a module const or otherwise const-evaluable. Any other form (notably a bare fn call) is rejected, because it would silently inline at every read site rather than produce a compile-time constant.",
+      "title": "A const initializer is a const context",
+      "statement": "A `const` initializer is evaluated at compile time. Literals and arithmetic over them, constructors (struct / tuple / array / enum literals, tuple-struct and variant constructors), names of consts and statics, `&X`, fn items and closure literals are values. An operand that runs code (a fn, method or static call) is evaluated once, at compile time, as `metacall (operand)`: the largest operand whose value a metacall returns (a scalar, a `&str`, or a value with no pointer in its own bytes), under the borrows and constructors written around it (`&mk(7)`, `Some(&f(1))`); every read builds the value anew from the frozen bytes (a `Cell`'s `set` on a read changes a temporary; a destructor runs per read). Refused: such an operand whose value holds a pointer (`Vec::new()`), and a call in a generic const. A `static`'s initializer runs once, at startup.",
       "evidence": [
         "src/compiler/sema_collect.cpp#L2218-L2327"
       ],
-      "divergence": "A2 — const-evaluable bare fn calls are not supported; the escape hatch is explicit `metacall fn(...)` (Rust would allow `const fn`).",
+      "divergence": "A2 \u2014 a plain `fn` plays `const fn`; compile-time evaluation is a metacall (Rust: `const fn` under the const evaluator). A compile-time value holding a pointer is not yet frozen (Rust: `const V: Vec<i64> = Vec::new();`).",
       "related": [
         "const.def.no-self-reference"
       ]

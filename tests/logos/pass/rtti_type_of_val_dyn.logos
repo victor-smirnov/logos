@@ -1,0 +1,60 @@
+// ADR 0060 R7: `type_of_val(&dyn Tr)` answers the value's dynamic type, read through its vtable (the
+// document's address sits before the address point, as the Itanium C++ ABI's type_info pointer). Three
+// impls of one trait through one `&dyn Shape` give three documents, each writ_equal to its `<type:T>`
+// and the uid of `type_of::<T>()`; after an upcast to the supertrait, through `Box<dyn>`, and through a
+// generic `?Sized` body the same. A sized `&T` answers `type_of::<T>()`. Method dispatch is unchanged.
+// Expected by hand: every check holds -> exit 0. Each check has its own code (1..9).
+package rtti_type_of_val_dyn;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.anyval;
+use logos.lang.writ.static_view;
+use logos.lang.writ.wstatic;
+use logos.mem.writ.equal;
+use logos.mem.boxed;
+use logos.lang.str;
+
+pub trait Named { fn tag(&self) -> i64; }
+pub trait Shape: Named { fn area(&self) -> i64; }
+
+pub struct Sq { pub s: i64 }
+pub struct Rect { pub w: i64, pub h: i64 }
+pub struct Dot {}
+
+impl Named for Sq { fn tag(&self) -> i64 { return 1i64; } }
+impl Named for Rect { fn tag(&self) -> i64 { return 2i64; } }
+impl Named for Dot { fn tag(&self) -> i64 { return 3i64; } }
+impl Shape for Sq { fn area(&self) -> i64 { return self.s * self.s; } }
+impl Shape for Rect { fn area(&self) -> i64 { return self.w * self.h; } }
+impl Shape for Dot { fn area(&self) -> i64 { return 0i64; } }
+
+fn up(s: &dyn Shape) -> &dyn Named { return s; }
+fn generic_uid<T: ?Sized>(v: &T) -> u128 { return type_of_val(v).uid(); }
+
+fn main() -> i32 {
+    let d: WritStatic = @{ "0": <type:Sq>, "1": <type:Rect>, "2": <type:Dot> };
+    let v: WView2 = wview2_from_ptr(d.ptr);
+    let keys: [&str; 3] = ["0", "1", "2"];
+    let a: Sq = Sq { s: 3i64 };
+    let b: Rect = Rect { w: 2i64, h: 5i64 };
+    let c: Dot = Dot {};
+    let shapes: [&dyn Shape; 3] = [&a, &b, &c];
+    let uids: [u128; 3] = [type_of::<Sq>().uid(), type_of::<Rect>().uid(), type_of::<Dot>().uid()];
+    let areas: [i64; 3] = [9i64, 10i64, 0i64];
+    let mut i: usize = 0;
+    while i < 3 {
+        let s: &dyn Shape = shapes[i];
+        let t: Type = type_of_val(s);
+        if !t.is_some() { return 1i32; }
+        if !writ_equal(t.doc().v, v.map_get(v.root(), keys[i])) { return 2i32; }
+        if t.uid() != uids[i] { return 3i32; }
+        if type_of_val(up(s)).uid() != uids[i] { return 4i32; }      // the super vtable's document
+        if generic_uid(s) != uids[i] { return 5i32; }                   // through a `?Sized` body
+        if s.area() != areas[i] || up(s).tag() != (i as i64) + 1i64 { return 6i32; }
+        i = i + 1;
+    }
+    let bx: Box<dyn Shape> = Box::new(Rect { w: 1i64, h: 1i64 });
+    if type_of_val(&*bx).uid() != uids[1] { return 7i32; }
+    if type_of_val(&a).uid() != uids[0] || generic_uid(&b) != uids[1] { return 8i32; }   // sized: type_of::<T>()
+    if !str_eq(type_of_val(shapes[2]).name(), type_of::<Dot>().name()) { return 9i32; }
+    return 0i32;
+}

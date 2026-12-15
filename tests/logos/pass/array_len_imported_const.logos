@@ -1,0 +1,10 @@
+// Closed squeue row array_len_imported_const_ice: `[7i32; WG_BATCH_CAP]`, a const of another
+// package named bare after `use`, was an internal error at mono (the length looked in this package only and
+// was carried symbolically). The length names the const in scope as a value path does (resolve_const_key).
+// rustc 1.98.1 --edition 2021: exit 7.
+package array_len_imported_const;
+use logos.std.wql.writ_graph;
+fn main() -> i32 {
+    let a = [7i32; WG_BATCH_CAP];
+    return a[63];
+}

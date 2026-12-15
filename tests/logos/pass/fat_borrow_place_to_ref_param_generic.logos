@@ -1,0 +1,24 @@
+// A fat borrow place (`&dyn Tr`, `&*p` of a `*const dyn Tr`) given to an `&T` / `&mut T` parameter at
+// `T: ?Sized` from a GENERIC caller (type or const parameter) is the reference copied, or reborrowed for
+// `&mut`; it was a BIR ICE there and ran only in a non-generic caller. rustc: 4 4 4 4 / 4 / 5.
+package fat_borrow_place_to_ref_param_generic;
+use logos.std.fmt;
+trait Ts { fn v(&self) -> i64; fn inc(&mut self); }
+struct S { a: i64 }
+impl Ts for S { fn v(&self) -> i64 { self.a } fn inc(&mut self) { self.a += 1; } }
+fn sz<T: ?Sized>(_x: &T) -> usize { 4 }
+fn keep_mut<T: ?Sized>(x: &mut T) -> &mut T { x }
+struct H<const C: i64> { p: *mut dyn Ts }
+impl<const C: i64> H<C> { fn lay(&self) -> usize { unsafe { sz(&*self.p) } } }
+fn by_ref<U>(r: &dyn Ts, _u: U) -> usize { return sz(r) ; }
+fn reb<U>(r: &dyn Ts, _u: U) -> usize { return sz(&*r); }
+fn raw<const C: i64>(p: *const dyn Ts) -> usize { return unsafe { sz(&*p) }; }
+fn twice<U>(r: &mut dyn Ts, _u: U) -> i64 { let k = keep_mut(r); k.inc(); r.inc(); return r.v(); }
+fn main() {
+    let mut s = S { a: 2 };
+    let h = H::<5> { p: &mut s as *mut dyn Ts };
+    println!("{} {} {} {}", h.lay(), by_ref(&s, 1i32), reb(&s, 'c'), raw::<3>(&s as *const dyn Ts));
+    println!("{}", twice(&mut s, 0u8));
+    let mut t = S { a: 3 };
+    println!("{}", twice(&mut t, 0u8));
+}

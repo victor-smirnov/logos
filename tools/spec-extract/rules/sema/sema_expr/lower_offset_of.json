@@ -135,7 +135,7 @@
       "id": "intrinsic.concat-bytes.macro",
       "domain": "intrinsic",
       "title": "concat_bytes! byte-array concatenation",
-      "statement": "`concat_bytes!(…)` concatenates byte-string literals (`b\"…\"`), byte-char literals (`b'X'`), and integer literals in range 0..=255 (decimal/0x/0o/0b, suffix-allowed) at compile time, yielding a `[u8; N]` array literal. Out-of-range integers, dangling/unknown escapes, and unsupported args are compile errors.",
+      "statement": "`concat_bytes!(…)` concatenates byte-string literals (`b\"…\"`), byte-char literals (`b'X'`), and integer literals in range 0..=255 (decimal/0x/0o/0b, suffix-allowed) at compile time, yielding a `&'static [u8; N]` (Rust), a promoted borrow of the array literal. Out-of-range integers, dangling/unknown escapes, and unsupported args are compile errors.",
       "evidence": [
         "src/compiler/sema_expr.cpp#L18326-L18331",
         "src/compiler/sema_expr.cpp#L17922-L18084"

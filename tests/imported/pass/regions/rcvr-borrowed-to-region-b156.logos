@@ -2,13 +2,13 @@
 // Original path: tests/ui/regions/rcvr-borrowed-to-region.rs
 // A trait impl ON A REFERENCE TYPE (`impl get for &i64`): calling `.get()` on a
 // `&i64` borrows the receiver to the reference impl and derefs it.
-// Modifications: isize → i64; named lifetime dropped; `self: Self` written as
+// Modifications (the trait declares rustc's receiver again; a declared `self: <type>` there is E0307): isize → i64; named lifetime dropped; `self: Self` written as
 // the explicit `self: &i64` (Logos rejects bare `Self` for a `&T` impl target —
 // see G156-8); the `Box`/`6.into()` case dropped (no auto-Box); assert_eq! →
 // early-return sentinel.
 package rcvr_borrowed_to_region_b156;
 
-trait Get { fn get(self: &i64) -> i64; }
+trait Get { fn get(self) -> i64; }
 
 impl Get for &i64 {
     fn get(self: &i64) -> i64 { return *self; }

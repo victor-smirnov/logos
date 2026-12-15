@@ -39,11 +39,11 @@
 // the eight expected values as literals, derived here:
 //
 //   parent = 0, key = "", idx = -1   the triple above, by the ruling.
-//   child  = the STRUCT'S OWN ADDRESS. A native struct has no Writ handle, so
-//            the derive uses `(v as *const T) as i64` for every struct node,
-//            root included. `addr_of` below recomputes that from the same `&c`
-//            the materializer was handed — an address the test owns, not a
-//            value copied off a run.
+//   child  = FNV-1a over (the STRUCT'S ADDRESS, its TypeId's low half). A
+//            native struct has no Writ handle; the address alone is not unique
+//            (a first field shares it), so the derive salts it with the type.
+//            `addr_of` below folds that BY HAND from the same `&c` the
+//            materializer was handed — its own FNV loop, not gs_node_id.
 //   kind   = "struct"  the derive's node class (wg_kind's nine arms are Writ
 //            tag arms and never produce it; a native object is not a Writ node).
 //   tag    = 0, vi = 0, vs = ""   canonical fillers: a native object carries no
@@ -56,14 +56,10 @@
 // ⚠ WHY `child` IS NOT COMPARED ACROSS PRODUCERS, and this is a real asymmetry:
 // the triple is shared, the CHILD ID RULE IS NOT. A Writ root that is not a
 // container takes the synthetic FNV(0, 0) = 590684067820433389; a derive root
-// takes its address. Leg (E) asserts they DIFFER and states the argument for
-// why that holds today rather than by luck: FNV(0,0) ≈ 5.9e17, while an x86-64
-// user-space address is < 2^47 ≈ 1.4e14 (< 1.4e17 even with 5-level paging), so
-// no struct address can land on it. That is machine-dependent, not a proof, and
-// it is asserted here so the day it stops being true is a red test and not a
-// silently merged pair of nodes. (#[derive_graph_source] only reads
-// ast_struct_field_count, so the id is always an address — there is no arm that
-// could produce a synthetic id.)
+// takes FNV(address, TypeId.lo). Leg (E) asserts they DIFFER. Both are 64-bit
+// hashes now, so this is a non-collision of two inputs, not a disjointness of
+// id spaces: a native graph and a Writ graph never share one edge relation, so
+// a chance collision across them merges nothing.
 //
 // Exit 0 iff every assertion holds. Codes: 1x leg A (x = the column ordinal in
 // (parent, key, idx, child, kind, tag, vi, vs)), 2x leg B, 3x leg C, 4x leg D,
@@ -79,6 +75,8 @@ use logos.lang.result;
 use logos.lang.str;
 use logos.mem.collections.vec;
 use logos.mem.deem;
+use logos.lang.any;
+use logos.lang.arith;
 
 #[derive_graph_source]
 pub struct Cfg { pub n: i64 }
@@ -98,7 +96,12 @@ pub deem w_all(g: &Writ) {
 // The materializer's own address rule, recomputed from the same borrow the
 // materializer was handed. `&c` is the argument in both cases.
 fn addr_of(v: &Cfg) -> i64 {
-    return (v as *const Cfg) as i64;
+    let a: u64 = (v as *const Cfg) as i64 as u64;
+    let b: u64 = type_id_of::<Cfg>().lo as i64 as u64;
+    let mut h: u64 = 14695981039346656037u64;
+    h = wrapping_mul(h ^ a, 1099511628211u64);
+    h = wrapping_mul(h ^ b, 1099511628211u64);
+    return h as i64;
 }
 
 // Producer 2 (leg C) is the DYNAMIC Writ walker. It used to be reached as
@@ -193,10 +196,6 @@ fn main() -> i32 {
     if w.3 != synth        { return 50i32; }   // the Writ side does take it
     if r.3 == synth        { return 51i32; }   // the derive side cannot reach it
     if f.3 == synth        { return 52i32; }
-    // the argument, asserted rather than assumed: a user-space address is far
-    // below the synthetic id, so the two id spaces cannot meet on this machine.
-    if r.3 <= 0i64         { return 53i32; }
-    if r.3 >= synth        { return 54i32; }
 
     return 0i32;
 }

@@ -27,6 +27,7 @@ use logos.lang.clone;
 use logos.lang.option;
 use logos.lang.result;
 use logos.lang.ops;
+use logos.lang.pin;
 
 // ── Internal heap block ───────────────────────────────────────────────────────
 
@@ -59,6 +60,8 @@ pub struct Weak<T: ?Sized> {
 }
 impl<T: ?Sized, U: ?Sized> DispatchFromDyn<Arc<U>> for Arc<T> {}
 impl<T: ?Sized, U: ?Sized> DispatchFromDyn<Weak<U>> for Weak<T> {}
+impl<T: ?Sized + Unsize<U>, U: ?Sized> CoerceUnsized<Arc<U>> for Arc<T> {}
+impl<T: ?Sized + Unsize<U>, U: ?Sized> CoerceUnsized<Weak<U>> for Weak<T> {}
 
 // logos-core 2.4 (b): `Arc<T>` carries a raw `*mut ArcInner<T>` field that
 // would otherwise make the structural derivation reject it from `Send` /
@@ -244,6 +247,8 @@ impl<T: ?Sized> Arc<T> {
 impl<T> Arc<T> {
     /// Creates a new `Arc` owning `val` (Rust's `Arc::new`).
     pub fn new(val: T) -> Arc<T> { return arc_new::<T>(val); }
+    /// Pins a new `Arc` owning `val` (Rust's `Arc::pin`): an `Arc` never moves its value.
+    pub fn pin(val: T) -> Pin<Arc<T>> { return unsafe { Pin::new_unchecked(arc_new::<T>(val)) }; }
 
     /// The value, if this is the only strong handle; else the handle back (Rust's
     /// `Arc::try_unwrap`).

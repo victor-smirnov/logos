@@ -44,7 +44,7 @@
       "id": "metaprog.type-intrinsic.type-reflection-value",
       "domain": "metaprog",
       "title": "Type reflection value shape and uid",
-      "statement": "A reflected `Type` value (yielded by __apply_generic__/__tuple_type_apply__/__array_type_apply__) is the struct literal `Type{kind:u32=T.kind(), name:&[u8]=type_str(T), size:i64=size_of(T), align:i64=align_of(T), uid:u64}` where `uid = type_hash_64bit(type_hash_23(type_id_canon(T)))`; T is registered into out_.type_pool and uid_to_type_[uid]=T so a later __type_uid_of__ lookup on that uid recovers T.",
+      "statement": "A reflected `Type` value yielded by __apply_generic__/__tuple_type_apply__/__array_type_apply__ is `__type_value_of__::<T>()` for the instantiated T (intrinsic.reflect.type-struct-shape); T is registered into out_.type_pool and its layouts demanded, since its document carries them.",
       "evidence": ["src/compiler/mono_clone.cpp#L2213-L2238", "src/compiler/mono_clone.cpp#L2364-L2387"],
       "divergence": "A6",
       "testability": "transitive"

@@ -16,7 +16,7 @@ impl Foo {
 }
 
 trait Trait {
-    fn val(self: &Foo) -> i64;
+    fn val(&self) -> i64;
 }
 
 impl Trait for Foo {

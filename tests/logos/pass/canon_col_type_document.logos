@@ -1,0 +1,83 @@
+// canon_col_type_document — ADR 0060 D4/R4 control. A column's type reaches
+// Canon as its type document, so there is no spelling to keep canonical (ADR
+// 0059 R4b's vocabulary is gone): `<type:(str,i32)>`, written without the
+// space, is the type `(str, i32)`. Canon asks the document, and knows a type it
+// names (DView, String) by uid, not by how a caller spelled it.
+// Expected by hand:
+//   1  the facts name the key `(str, i32)` (the document's name)
+//   2  the MIR has no "not canonical" row
+//   3  the key's facts document is a 2-tuple whose components are str and i32
+//   4  a DView key column is DView by uid, and String is not
+//   5  that column's width word is variable_width (a struct, not fixed)
+//   6  the (str, i32) key is ordered; a DView value is not a key-ordered type
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.spec;
+use logos.lcm.canon.canon;
+use logos.lcm.canon.mir;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+use logos.lang.writ.array;
+use logos.lang.writ.wstring;
+use logos.lang.writ.static_view;
+use logos.lang.writ.wstatic;
+use logos.mem.string;
+use logos.lang.str;
+use logos.lcm.canon.tydoc;
+use logos.lang.writ.dview;
+use logos.lang.writ.type_doc;
+use logos.std.compiler.metaprog;   // TYPE_KIND_*
+use logos.std.io;
+
+fn fail(n: i64) -> i32 {
+    let mut msg: String = String::from("FAIL canon_col_type_document: check ");
+    msg.push_i64(n);
+    eprintln_string(&msg);
+    return 1i32;
+}
+
+// ADR 0060 D4: a spec literal's document.
+fn sd(d: WritStatic) -> WAny { return wview2_from_ptr(d.ptr).root(); }
+
+fn mir_text(spec: WAny) -> String {
+    let facts: Writ = container_facts("Pair", spec);
+    let verd: Writ = canon_verdicts(&facts);
+    let mir: Writ = mir_of("Pair", spec, WAny::null(), &verd);
+    return mir_print(&mir);
+}
+
+fn has(hay: &str, needle: &str) -> bool {
+    let n: i64 = hay.len() as i64;
+    let k: i64 = needle.len() as i64;
+    let mut i: i64 = 0i64;
+    while i + k <= n {
+        if str_eq(unsafe { cf_sub(hay, i, i + k) }, needle) { return true; }
+        i = i + 1i64;
+    }
+    return false;
+}
+
+fn main() -> i32 {
+    let spec: WAny = sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "ordered_map",
+                           "entry": [{ "name": "key", "type": <type:(str,i32)> }, { "name": "val", "type": <type:str> }],
+                           "measures": "max(key)", "pkg": "p" });
+    let facts: Writ = container_facts("Pair", spec);
+    let k0: WAny = facts.root().as_map().get("cols").as_array().get(0i64);
+    if !str_eq(k0.as_map().get("ty").as_wstr(), "(str, i32)") { return fail(1i64); }
+    if has(mir_text(spec).as_str(), "not canonical") { return fail(2i64); }
+    let kt: WAny = k0.as_map().get("type");
+    if td_tuple_arity(kt) != 2i64 { return fail(3i64); }
+    if td_kind(td_elem(kt, 0i64)) != TYPE_KIND_STR || td_kind(td_elem(kt, 1i64)) != TYPE_KIND_I32 { return fail(3i64); }
+
+    let vspec: WAny = sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "ordered_map",
+                            "entry": [{ "name": "key", "type": <type:DView> }, { "name": "val", "type": <type:DView> }],
+                            "measures": "max(key)", "pkg": "p" });
+    let vf: Writ = container_facts("Views", vspec);
+    let d0: WAny = vf.root().as_map().get("cols").as_array().get(0i64).as_map().get("type");
+    if !td_is(d0, "DView") || td_is(d0, "String") { return fail(4i64); }
+    if td_fixed_width(d0) { return fail(5i64); }
+    if !td_key_ordered(kt, WAny::null()) || td_key_ordered(d0, WAny::null()) { return fail(6i64); }
+    return 0i32;
+}

@@ -28,6 +28,10 @@ pub fn alpha_ping_tid() -> u64 { return type_id_of::<Ping>().lo; }
 // its OWN LIMIT (current-package-first).
 pub const LIMIT: i32 = 10;
 pub fn alpha_limit() -> i32 { return LIMIT; }
+// An array length naming WIDTH from another package (pass/array_len_imported_const_def_site)
+// reads its initializer HERE: SPAN is alpha's (private), not the importer's same-named const.
+const SPAN: usize = 3;
+pub const WIDTH: usize = SPAN + 2;
 // Same-named statics in two packages: each package reads its own.
 pub static COUNT: i32 = 3;
 pub fn alpha_count() -> i32 { return COUNT; }

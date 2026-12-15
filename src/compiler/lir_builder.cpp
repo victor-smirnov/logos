@@ -399,8 +399,9 @@ lir_view::ExprRef LirBuilder::writ_lit_v(lir::EWritLit lit, TypeRef ty) {
     auto cty   = std::move(lit.capture_types);
     auto cpc   = lit.capture_param_count;
     auto blob  = std::move(lit.static_blob);
+    auto frag  = lit.frag;
     return direct(prog_, ty,
-        [&](auto& p, TypeRef t){ return lir_mirror_emit_writ_lit(p, t, root, hc, cex, cty, cpc, blob); });
+        [&](auto& p, TypeRef t){ return lir_mirror_emit_writ_lit(p, t, root, hc, cex, cty, cpc, blob, frag); });
 }
 
 lir_view::ExprRef LirBuilder::match_expr_v(lir::EMatchExpr me, TypeRef ty) {

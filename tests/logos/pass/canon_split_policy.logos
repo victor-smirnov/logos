@@ -10,6 +10,10 @@ package test;
 
 use logos.lcm.canon.canon;
 use logos.lcm.canon.spec;   // hir_width_props
+use logos.lang.writ.static_view;
+use logos.lang.writ.wstatic;
+use logos.lang.writ.compactify;
+use logos.mem.string;
 use logos.lang.writ.container;
 use logos.lang.writ.wmap;
 use logos.lang.writ.array;
@@ -27,6 +31,18 @@ fn fact_ctr(doc: &Writ, arr: &mut WArray<WAny>, name: &str, kind: &str) {
     arr.push(WAny::from(&*m));
 }
 
+// ADR 0060 D4: a fact column's type, as its document (a parameter: its marker).
+fn fact_type(doc: &Writ, ty: &str, prm: bool) -> WAny {
+    if prm {
+        let mk: &mut WMap<WString, WAny> = doc.map(2i64);
+        mk.set("param", 0i64);
+        return WAny::from(&*mk);
+    }
+    let d: WritStatic = @{ "i64": <type:i64>, "u64": <type:u64>, "str": <type:str>, "Blob": <type:logos.mem.string.String> };
+    let v: WView2 = wview2_from_ptr(d.ptr);
+    return clone(doc, v.map_get(v.root(), ty));
+}
+
 fn fact_col(doc: &Writ, arr: &mut WArray<WAny>, ctr: &str, idx: i64, name: &str,
             ty: &str, prm: bool) {
     let m: &mut WMap<WString, WAny> = doc.map(8i64);
@@ -35,6 +51,7 @@ fn fact_col(doc: &Writ, arr: &mut WArray<WAny>, ctr: &str, idx: i64, name: &str,
     m.set("name", name);
     m.set("ty", ty);
     m.set("param", prm);
+    m.set("type", fact_type(doc, ty, prm));
     arr.push(WAny::from(&*m));
 }
 

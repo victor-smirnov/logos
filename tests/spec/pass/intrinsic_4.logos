@@ -33,7 +33,7 @@ pub const CfgB: WritStatic = @{ "name": "B" };
 // reflect.deferred-fold-after-subst: a generic body whose intrinsic call
 // is preserved through sema and folded only after T is substituted, so
 // each instantiation yields its OWN concrete value.
-fn kind_of<T>() -> u32 { return type_of::<T>().kind; }
+fn kind_of<T>() -> u32 { return type_of::<T>().kind(); }
 
 fn main() -> i64 { unsafe {
 
@@ -51,9 +51,9 @@ fn main() -> i64 { unsafe {
 
     // @rule intrinsic.concat-bytes.macro
     // concat_bytes!() folds byte-strings, byte-chars and 0..=255 ints into
-    // a fixed [u8; N] array at compile time.
+    // a `&'static [u8; N]` at compile time.
     {
-        let b: [u8; 5] = concat_bytes!(b"hi", 0x21, b'!', 33);
+        let b: [u8; 5] = *concat_bytes!(b"hi", 0x21, b'!', 33);
         if b[0] != 104u8 { return 4; }   // 'h'
         if b[1] != 105u8 { return 5; }   // 'i'
         if b[2] != 33u8  { return 6; }   // 0x21 = '!'
@@ -111,8 +111,8 @@ fn main() -> i64 { unsafe {
         let ki: u32 = kind_of::<i64>();
         let ks: u32 = kind_of::<Plain>();
         if ki == ks { return 18; }                       // integer kind != struct kind
-        if ki != type_of::<i64>().kind { return 19; }    // matches the direct fold
-        if ks != type_of::<Plain>().kind { return 20; }
+        if ki != type_of::<i64>().kind() { return 19; }    // matches the direct fold
+        if ks != type_of::<Plain>().kind() { return 20; }
     }
 
     // @rule intrinsic.wstatic-hash-of.u64
@@ -145,7 +145,7 @@ fn main() -> i64 { unsafe {
         let ua: u64 = type_uid::<LA>();
         let ub: u64 = type_uid::<LB>();    // same layout, different nominal type
         if ua == ub { return 27; }         // nominal differs despite layout-equal
-        if ua != type_of::<LA>().uid { return 28; }  // equals type_of(..).uid
+        if ((type_uid_hi::<LA>() as u128) << 64u32) | (ua as u128) != type_of::<LA>().uid() { return 28; }  // type_of(..).uid() = (hi, lo)
         if ua == 0u64 { return 29; }
     }
 
@@ -167,11 +167,11 @@ fn main() -> i64 { unsafe {
     // match sizeof/align_of, name is canonical, uid matches type_uid.
     {
         let t: Type = type_of::<i32>();
-        if t.size != sizeof::<i32>() as i64 { return 32; }
-        if t.align != align_of::<i32>() as i64 { return 33; }
-        if t.uid != type_uid::<i32>() { return 34; }
-        if t.name.len() == 0 { return 35; }       // canonical name non-empty
-        if !name_eq(t.name, "i32") { return 36; }
+        if t.size() != sizeof::<i32>() as i64 { return 32; }
+        if t.align() != align_of::<i32>() as i64 { return 33; }
+        if t.uid() as u64 != type_uid::<i32>() { return 34; }
+        if t.name().len() == 0 { return 35; }       // canonical name non-empty
+        if !name_eq(t.name(), "i32") { return 36; }
     }
 
     // @rule intrinsic.args-of.type-arg-array
@@ -179,8 +179,8 @@ fn main() -> i64 { unsafe {
     // empty for non-generic T.
     {
         let args = args_of::<Pair<i32, bool>>();
-        if args[0].uid != type_of::<i32>().uid { return 37; }
-        if args[1].uid != type_of::<bool>().uid { return 38; }
+        if args[0].uid() != type_of::<i32>().uid() { return 37; }
+        if args[1].uid() != type_of::<bool>().uid() { return 38; }
         let none = args_of::<Plain>();   // non-generic -> [Type; 0]
         let _ = none;
     }
@@ -213,12 +213,12 @@ fn main() -> i64 { unsafe {
         if typelist_len::<Pair<i32, bool>>() != 2i64 { return 46; }
         if typelist_len::<i32>() != 0i64 { return 47; }
         let h: Type = typelist_head::<Triple<i32, bool, u8>>();
-        if h.uid != type_of::<i32>().uid { return 48; }
+        if h.uid() != type_of::<i32>().uid() { return 48; }
         let n1: Type = typelist_nth::<Triple<i32, bool, u8>>(1i64);
-        if n1.uid != type_of::<bool>().uid { return 49; }
+        if n1.uid() != type_of::<bool>().uid() { return 49; }
         let tl = typelist_tail::<Triple<i32, bool, u8>>();   // [Type; N-1]
-        if tl[0].uid != type_of::<bool>().uid { return 50; }
-        if tl[1].uid != type_of::<u8>().uid { return 51; }
+        if tl[0].uid() != type_of::<bool>().uid() { return 50; }
+        if tl[1].uid() != type_of::<u8>().uid() { return 51; }
     }
 
     // @rule intrinsic.tuple-all-eq.chain-expand
@@ -245,9 +245,9 @@ fn main() -> i64 { unsafe {
     // non-tuple T.
     {
         let es = tuple_elems_of::<(i32, bool, u8)>();
-        if es[0].uid != type_of::<i32>().uid { return 57; }
-        if es[1].uid != type_of::<bool>().uid { return 58; }
-        if es[2].uid != type_of::<u8>().uid { return 59; }
+        if es[0].uid() != type_of::<i32>().uid() { return 57; }
+        if es[1].uid() != type_of::<bool>().uid() { return 58; }
+        if es[2].uid() != type_of::<u8>().uid() { return 59; }
     }
 
     // @rule intrinsic.field-count-of.struct-field-count
@@ -266,9 +266,9 @@ fn main() -> i64 { unsafe {
         let names = field_names_of::<Record>();
         // field 2 is `count: u32` -> name "count", size 4.
         if !name_eq(names[2], "count") { return 62; }
-        if types[2].size != 4i64 { return 63; }
+        if types[2].size() != 4i64 { return 63; }
         if !name_eq(names[0], "id") { return 64; }
-        if types[0].size != sizeof::<i64>() as i64 { return 65; }
+        if types[0].size() != sizeof::<i64>() as i64 { return 65; }
     }
 
     return 0;

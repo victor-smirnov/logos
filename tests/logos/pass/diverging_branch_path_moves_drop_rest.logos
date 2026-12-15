@@ -1,0 +1,55 @@
+// A branch that moves part of a local (an enum payload, a field, a tuple element, `*b`) and leaves the function
+// or the loop does not make the other exits skip that part: 22 shapes (return, tail arms, match, guards, loops
+// with break, nested ifs, `if` values). stdout is the rustc 1.98.1 --edition 2021 twin's.
+package diverging_branch_path_moves_drop_rest;
+use logos.std.fmt; use logos.mem.boxed;
+struct D { n: i64 }
+impl Drop for D { fn drop(&mut self) { println!("drop {}", self.n); } }
+fn eat(d: D) { println!("eat {}", d.n); }
+struct P { a: D, b: D }
+enum E { A(D, D), B(D), C }
+fn f_e01(c: bool) -> i64 { let s = Some(D { n: 1 }); if c { if let Some(d) = s { eat(d); } return 1; } 2 }
+fn main_e01() { println!("{}", f_e01(false)); println!("{}", f_e01(true)); }
+fn f_e02(c: bool) -> i64 { let s = Some(D { n: 1 }); if c { if let Some(d) = s { eat(d); } 1 } else { 2 } }
+fn main_e02() { println!("{}", f_e02(false)); println!("{}", f_e02(true)); }
+fn f_e03(k: i64) -> i64 { let s = Some(D { n: 1 }); match k { 0 => { if let Some(d) = s { eat(d); } return 0; } 1 => { println!("one"); } _ => {} } 9 }
+fn main_e03() { println!("{}", f_e03(0)); println!("{}", f_e03(1)); println!("{}", f_e03(2)); }
+fn f_e04(c: bool) { let p = P { a: D { n: 1 }, b: D { n: 2 } }; if c { eat(p.a); return; } println!("tail"); }
+fn main_e04() { f_e04(false); f_e04(true); }
+fn f_e05(c: bool) { let t = (D { n: 1 }, D { n: 2 }); if c { eat(t.0); return; } println!("tail"); }
+fn main_e05() { f_e05(false); f_e05(true); }
+fn f_e06(c: bool) { let e = E::A(D { n: 1 }, D { n: 2 }); if c { if let E::A(x, _) = e { eat(x); } return; } println!("tail"); }
+fn main_e06() { f_e06(false); f_e06(true); }
+fn f_e07(c: bool) { let s = Some(D { n: 1 }); for i in 0..2 { if c && i == 1 { if let Some(d) = s { eat(d); } return; } println!("i {}", i); } println!("tail"); }
+fn main_e07() { f_e07(false); f_e07(true); }
+fn f_e08(c: bool) { let s = Some(D { n: 1 }); loop { if c { if let Some(d) = s { eat(d); } break; } break; } println!("tail"); }
+fn main_e08() { f_e08(false); f_e08(true); }
+fn f_e09(c: bool, e: bool) { let s = Some(D { n: 1 }); if c { if e { if let Some(d) = s { eat(d); } return; } println!("mid"); } println!("tail"); }
+fn main_e09() { f_e09(false, false); f_e09(true, false); f_e09(true, true); }
+fn f_e10(c: bool) -> Option<i64> { let s = Some(D { n: 1 }); if c { if let Some(d) = s { eat(d); } return None; } Some(2) }
+fn main_e10() { println!("{:?}", f_e10(false)); println!("{:?}", f_e10(true)); }
+fn f_e11(c: bool) { let s = Some(D { n: 1 }); if c { if let Some(d) = s { eat(d); } } else { return; } println!("tail"); }
+fn main_e11() { f_e11(false); f_e11(true); }
+fn f_e12(c: bool) { let p = P { a: D { n: 1 }, b: D { n: 2 } }; if c { eat(p.a); return; } else { eat(p.b); } println!("tail"); }
+fn main_e12() { f_e12(false); f_e12(true); }
+fn f_e13(c: bool) { let b = Box::new(D { n: 1 }); if c { let d = *b; eat(d); return; } println!("tail"); }
+fn main_e13() { f_e13(false); f_e13(true); }
+fn f_e14(c: bool) { let s = Some(D { n: 1 }); let r = match c { true => { if let Some(d) = s { eat(d); } return; } false => 5 }; println!("r {}", r); }
+fn main_e14() { f_e14(false); f_e14(true); }
+fn f_e15(c: bool) { let e = E::B(D { n: 3 }); match e { E::B(d) if c => { eat(d); return; } _ => {} } println!("tail"); }
+fn main_e15() { f_e15(false); f_e15(true); }
+fn f_e16(k: i64) { let s = Some(D { n: 1 }); if k == 0 { if let Some(d) = s { eat(d); } return; } else if k == 1 { if let Some(d) = s { println!("keep {}", d.n); } } println!("tail"); }
+fn main_e16() { f_e16(0); f_e16(1); f_e16(2); }
+fn f_e17(c: bool) { let h = P { a: D { n: 1 }, b: D { n: 2 } }; while true { if c { eat(h.a); break; } else { break; } } println!("tail"); }
+fn main_e17() { f_e17(false); f_e17(true); }
+fn f_e18(c: bool) { let s = Some(D { n: 1 }); let mut i = 0; while i < 3 { i += 1; if c && i == 2 { if let Some(d) = s { eat(d); } break; } } println!("tail"); }
+fn main_e18() { f_e18(false); f_e18(true); }
+fn f_e19(k: i64) { let e = E::A(D { n: 1 }, D { n: 2 }); loop { match k { 0 => { if let E::A(x, _) = e { eat(x); } break; } 1 => { return; } _ => break } } println!("tail"); }
+fn main_e19() { f_e19(0); f_e19(1); f_e19(2); }
+fn f_e20(c: bool) { let h = P { a: D { n: 1 }, b: D { n: 2 } }; loop { if c { eat(h.a); return; } break; } println!("tail"); }
+fn main_e20() { f_e20(false); f_e20(true); }
+fn f_e21(c: bool) -> i64 { let s = Some(D { n: 1 }); let v = if c { if let Some(d) = s { eat(d); } return 0; } else { 4 }; v }
+fn main_e21() { println!("{}", f_e21(false)); println!("{}", f_e21(true)); }
+fn f_e22(c: bool, e: bool) { let s = Some(D { n: 1 }); let t = Some(D { n: 2 }); if c { if let Some(d) = s { eat(d); } if e { return; } if let Some(x) = t { eat(x); } } println!("tail"); }
+fn main_e22() { f_e22(false, false); f_e22(true, true); f_e22(true, false); }
+fn main() { println!("e01"); main_e01(); println!("e02"); main_e02(); println!("e03"); main_e03(); println!("e04"); main_e04(); println!("e05"); main_e05(); println!("e06"); main_e06(); println!("e07"); main_e07(); println!("e08"); main_e08(); println!("e09"); main_e09(); println!("e10"); main_e10(); println!("e11"); main_e11(); println!("e12"); main_e12(); println!("e13"); main_e13(); println!("e14"); main_e14(); println!("e15"); main_e15(); println!("e16"); main_e16(); println!("e17"); main_e17(); println!("e18"); main_e18(); println!("e19"); main_e19(); println!("e20"); main_e20(); println!("e21"); main_e21(); println!("e22"); main_e22(); }

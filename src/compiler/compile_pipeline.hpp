@@ -3,7 +3,7 @@
 //
 //   LProgram → mlir_gen → MLIR→LLVM lowering → opt → object file
 //
-// Pre-pass divergences (reflection_emit, metacall-thunk-drop, per-file
+// Pre-pass divergences (metacall-thunk-drop, per-file
 // filter, etc.) stay with the caller; the helper just covers the MLIR/LLVM
 // stretch that was duplicated character-for-character between the two
 // pipelines.
@@ -60,6 +60,8 @@ struct LowerEmitOpts {
                                     // pipeline (honors opt_level), then return 0
     bool overflow_checks   = true;  // trap on int +/-/* overflow; false = wrapping
                                     // (`-C overflow-checks=off`, vectorizable arith)
+    bool rtti              = true;  // `-C rtti=off` (ADR 0060 R9): the unit registers no type document and
+                                    // its vtables carry none; explicit `<type:T>` / type_of values remain
     std::string target_cpu = "generic"; // backend CPU (`-C target-cpu=`); "native"
                                     // = host CPU (enables AVX/AVX2/AVX-512)
     // When set, the LLVM module is moved into *jit_module_out instead of

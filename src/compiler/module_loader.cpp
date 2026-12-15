@@ -130,6 +130,79 @@ static bool file_opts_out_of_implicit_prelude(const writ::WritView& ast) {
     return false;
 }
 
+// The expanded texts outlive their parse (a parsed document may view its source).
+static std::vector<std::string>& schema_expanded_texts() { static std::vector<std::string> v; return v; }
+
+// ADR 0065 W3: every schema view is a `SchemaView<'w>` — the marker through which
+// stdlib makes it a `WritField` (a nested schema field, a sequence element, a
+// generic schema's argument). The impl is written as source right after the
+// schema's own text, on its line, so it lives in the schema's scope and the
+// file's line numbers are unchanged (as the `#[global_allocator]` shims are).
+// The trait is named by its path (an impl header's qualified trait is the
+// dotted `pkg.Trait`), so a schema file need not import its module.
+// Returns the expanded text, or empty when the file declares no schema.
+static std::string schema_view_impls(const writ::WritView& ast, const std::string& src) {
+    auto holder = ast.holder();
+    auto str = [&](TinyMapView n, auto key) {
+        return n.has_key(key) && n.get(key).is_pointer() ? StringView(n.get(key), holder).view() : std::string_view();
+    };
+    struct Site { size_t at; std::string text; };
+    std::vector<Site> sites;
+    std::function<void(AnyVal, int)> walk = [&](AnyVal v, int depth) {
+        if (depth > 256 || v.is_null() || !v.is_pointer()) return;
+        const auto tc = writ::TypeTag::read_before(v.resolve()).type_code();
+        if (tc == writ::type_hash::Array) {
+            auto a = ArrayView(v, holder);
+            for (uint64_t i = 0; i < a.size(); ++i) walk(a.get(i), depth + 1);
+            return;
+        }
+        if (tc != writ::type_hash::TinyObjectMap) return;
+        auto n = TinyMapView(v, holder);
+        const int32_t c = n.has_key(la::CODE) ? n.get(la::CODE).as_value<int32_t>() : -1;
+        if (c == la::QUOTE_ITEM.code || c == la::QUOTE_EXPR.code || c == la::QUOTE_TY.code || c == la::REPEAT_GROUP.code)
+            return;
+        if ((c == la::SCHEMA_DEF.code || c == la::SCHEMA_ENUM_DEF.code) && n.has_key(la::SRC_SPAN)) {
+            const uint64_t sp = n.get(la::SRC_SPAN).as_i56();
+            const size_t end = std::min<size_t>((sp >> 23) + (sp & ((1u << 23) - 1)), src.size());
+            std::string name(str(n, la::NAME));
+            std::string params, args;
+            if (n.has_key(la::TYPE_PARAMS) && n.get(la::TYPE_PARAMS).is_pointer()) {
+                AnyVal tpv = n.get(la::TYPE_PARAMS);
+                if (writ::TypeTag::read_before(tpv.resolve()).type_code() == writ::type_hash::TinyObjectMap) {
+                    auto tm = TinyMapView(tpv, holder);
+                    tpv = tm.has_key(la::ITEMS) ? tm.get(la::ITEMS) : AnyVal{};
+                }
+                if (!tpv.is_null() && tpv.is_pointer()) {
+                    auto tps = ArrayView(tpv, holder);
+                    for (uint64_t i = 0; i < tps.size(); ++i) {
+                        if (!tps.get(i).is_pointer()) continue;
+                        auto tp = TinyMapView(tps.get(i), holder);
+                        if (!tp.has_key(la::CODE) || tp.get(la::CODE).as_value<int32_t>() != la::TYPE_PARAM.code) continue;
+                        std::string pn(str(tp, la::NAME));
+                        if (pn.empty()) continue;
+                        params += ", " + pn;
+                        args += ", " + pn;
+                    }
+                }
+            }
+            if (!name.empty())
+                sites.push_back({end, std::format(" impl<'w{}> logos.lang.writ.wmap.SchemaView<'w> for {}<'w{}> {{}}",
+                                                  params, name, args)});
+            return;
+        }
+        for (uint8_t k = 0; k < writ::TinyObjectMap::MAX_KEYS; ++k)
+            if ((n.bitmap() & (1ull << k)) && k != la::CODE.code) walk(n.get(k), depth + 1);
+    };
+    auto root = ast.root_object().as_tiny_map();
+    for (uint8_t k = 0; k < writ::TinyObjectMap::MAX_KEYS; ++k)
+        if ((root.bitmap() & (1ull << k)) && k != la::CODE.code) walk(root.get(k), 1);
+    if (sites.empty()) return {};
+    std::sort(sites.begin(), sites.end(), [](const Site& a, const Site& b) { return a.at > b.at; });
+    std::string text = src;
+    for (auto& st : sites) text.insert(st.at, st.text);
+    return text;
+}
+
 // `#[global_allocator]` (ADR 0056 D3), rustc's builtin macro, expanded as rustc expands it: the
 // module defining `#[global_allocator] static G: T` gets strong definitions of the four `__logos_*`
 // shims, each calling logos.lang.alloc's `__rg_*` on `&G` (sema checks the static, its type and
@@ -240,6 +313,12 @@ bool global_allocator_expanded(std::string_view name, uint32_t line) {
 // §B-coex: each entry is (package, from_module). `from_module` is the module
 // named by `use pkg from <module>;` (empty = no `from` → default resolution).
 using UseRef = std::pair<std::string, std::string>;
+// The `from` slot of a dep a package-qualified path names (`pkg.path::f()`,
+// `pkg.path.Type`) rather than a `use`: as in Rust, an absolute path reaches a
+// dependency's package without an import. The dotted path is a package or an
+// item of one, which only the indexes tell; one that names neither is dropped,
+// and sema reports the path.
+static constexpr std::string_view kQualPathDep = "\x02";
 static std::vector<UseRef> extract_uses(const writ::WritView& ast,
                                         std::string_view implicit_prelude = {},
                                         bool scan_bodies = true) {
@@ -287,6 +366,26 @@ static std::vector<UseRef> extract_uses(const writ::WritView& ast,
             c == la::REPEAT_GROUP.code)
             return;
         if (c == la::USE.code || c == la::USE_VARIANTS.code) { use_avs.push_back(v); return; }
+        if (n.has_key(la::QUAL_PARTS)) {   // RECEIVER (a call) or NAME: the first segment
+            AnyVal hv = n.has_key(la::RECEIVER) ? n.get(la::RECEIVER) : n.has_key(la::NAME) ? n.get(la::NAME) : AnyVal{};
+            AnyVal pv = n.get(la::QUAL_PARTS);
+            if (!hv.is_null() && hv.is_pointer() && !pv.is_null() && pv.is_pointer() &&
+                writ::TypeTag::read_before(hv.resolve()).type_code() == writ::type_hash::WritString &&
+                writ::TypeTag::read_before(pv.resolve()).type_code() == writ::type_hash::Array) {
+                std::string dotted(StringView(hv, holder).view());
+                auto parts = ArrayView(pv, holder);
+                for (uint64_t i = 0; i < parts.size(); ++i) {
+                    AnyVal part = parts.get(i);
+                    if (part.is_null() || !part.is_pointer()) continue;
+                    auto pm = TinyMapView(part, holder);
+                    AnyVal nv = pm.has_key(la::NAME) ? pm.get(la::NAME) : AnyVal{};
+                    if (nv.is_null() || !nv.is_pointer()) continue;
+                    dotted += '.';
+                    dotted += StringView(nv, holder).view();
+                }
+                result.emplace_back(std::move(dotted), std::string(kQualPathDep));
+            }
+        }
         const uint64_t bits = n.bitmap();
         for (uint8_t k = 0; k < writ::TinyObjectMap::MAX_KEYS; ++k)
             if ((bits & (1ull << k)) && k != la::CODE.code) body_uses(n.get(k), depth + 1);
@@ -2154,6 +2253,22 @@ std::vector<ParsedModule> load_modules(
                 return {};
             }
         }
+        // ADR 0065 W3: a schema's `SchemaView` impl (schema_view_impls). Only a
+        // file that spells `schema` is walked.
+        if (source.find("schema") != std::string::npos)
+            if (std::string text = schema_view_impls(ast, source); !text.empty()) {
+                LogosParser expanded(text);
+                auto east = expanded.parse_module();
+                if (east.is_null() || !expanded.at_eof()) {
+                    std::fprintf(stderr, "module_loader: schema view expansion failed for '%s' at line %u\n%s\n",
+                                 canonical.c_str(), expanded.furthest_line(),
+                                 std::getenv("LOGOS_SCHEMA_EXPAND_DUMP") ? text.c_str() : "");
+                    return {};
+                }
+                ast = std::move(east);
+                SourceMap::global().add(canonical, text);
+                schema_expanded_texts().push_back(std::move(text));
+            }
         // Only a file that spells the attribute is walked; one that does not and still yields one
         // (an expansion's) is refused by sema (global_allocator_expanded).
         if (auto gas = source.find("global_allocator") == std::string::npos ? std::vector<GlobalAllocSite>()
@@ -2489,6 +2604,14 @@ std::vector<ParsedModule> load_modules(
 
     // Visit every file belonging to a package, post-order on dependencies.
     visit_package = [&](const std::string& pkg, const std::string& from_module) {
+        if (from_module == kQualPathDep) {   // a package, or an item of its owner package; else nothing
+            if (index.count(pkg) || binary_index.count(pkg)) { visit_package(pkg, {}); return; }
+            if (auto dot = pkg.rfind('.'); dot != std::string::npos) {
+                const std::string owner = pkg.substr(0, dot);
+                if (owner != root_pkg && (index.count(owner) || binary_index.count(owner))) visit_package(owner, {});
+            }
+            return;
+        }
         // §B-coex: a no-`from` load keeps the bare pkg key (unchanged behavior); a
         // `from <M>` load keys by (M, pkg) so `use pkg from A;` and `from B;` BOTH
         // load (distinct modules sharing a package name).

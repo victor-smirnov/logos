@@ -228,7 +228,7 @@ pub fn JC_NOFACT() -> i64 { return -2i64; }
 
 /// Are the sizes a table of `nfl` positions needs actual facts? -1 is this
 /// compiler's spelling of "this number was never asked for" — written by
-/// `rexpr_walk::push_size_bindings_4` into every slot past `nfl` and by a deferred
+/// `rexpr_walk::size_bindings_e` into every slot past `nfl` and by a deferred
 /// `prepare` into every fact field it has — so a NEGATIVE size is not a small
 /// relation, it is the absence of a measurement.
 ///

@@ -47,9 +47,10 @@ use logos.lang.marker;
 /// Auto-`!Sync` and invariant in `T`; aliasing discipline is the caller's `unsafe` obligation.
 #[repr(transparent)]
 #[lang = "unsafe_cell"]
-pub struct UnsafeCell<T> {
+pub struct UnsafeCell<T: ?Sized> {
     value: T,
 }
+impl<T: CoerceUnsized<U>, U> CoerceUnsized<UnsafeCell<U>> for UnsafeCell<T> {}
 
 impl<T> UnsafeCell<T> {
     /// Creates a new `UnsafeCell` wrapping `value`.
@@ -62,7 +63,9 @@ impl<T> UnsafeCell<T> {
     pub fn into_inner(self: UnsafeCell<T>) -> T {
         return self.value;
     }
+}
 
+impl<T: ?Sized> UnsafeCell<T> {
     /// Returns a raw `*mut T` to the wrapped value — writable despite taking `&self`.
     ///
     /// Writing while any `&T`/`&mut T` derived from this cell is live, or racing
@@ -77,7 +80,9 @@ impl<T> UnsafeCell<T> {
     pub fn get_mut(&mut self) -> &mut T {
         return &mut self.value;
     }
+}
 
+impl<T> UnsafeCell<T> {
     /// Returns `*mut T` like `get`, but from a raw `*const Self` — no reference is
     /// materialised, so it is usable while the interior is uninitialised.
     pub fn raw_get(this: *const UnsafeCell<T>) -> *mut T {
@@ -103,9 +108,10 @@ impl<T> UnsafeCell<T> {
 
 /// Provides safe interior mutability for `Copy` types via by-value `get`/`set`.
 #[repr(transparent)]
-pub struct Cell<T> {
+pub struct Cell<T: ?Sized> {
     inner: UnsafeCell<T>,
 }
+impl<T: CoerceUnsized<U>, U> CoerceUnsized<Cell<U>> for Cell<T> {}
 
 impl<T> Cell<T> {
     /// Creates a new `Cell` containing `value`.
@@ -117,7 +123,9 @@ impl<T> Cell<T> {
     pub fn into_inner(self: Cell<T>) -> T {
         return self.inner.into_inner();
     }
+}
 
+impl<T: ?Sized> Cell<T> {
     /// Returns a raw `*mut T` to the underlying value.
     pub fn as_ptr(&self) -> *mut T {
         return self.inner.get();
@@ -217,13 +225,14 @@ pub struct BorrowMutError {}
 
 /// Wraps a value with runtime-checked dynamic borrowing via `Ref`/`RefMut` guards.
 /// Guards hold raw pointers, not lifetimes — a guard must not outlive its cell.
-pub struct RefCell<T> {
+pub struct RefCell<T: ?Sized> {
     state: UnsafeCell<i32>,
     value: UnsafeCell<T>,
 }
+impl<T: CoerceUnsized<U>, U> CoerceUnsized<RefCell<U>> for RefCell<T> {}
 
 /// Guards a shared borrow of a `RefCell` value; access through `Deref` (`&*r`), released on drop.
-pub struct Ref<T> {
+pub struct Ref<T: ?Sized> {
     value: *const T,
     state: *mut i32,
 }
@@ -235,7 +244,7 @@ pub struct Ref<T> {
 /// would keep it past its end. `_inv` carries the variance, as Rust's
 /// `PhantomData<&'b mut T>` marker does; behind a pointer, so it does not make
 /// `RefMut` non-Freeze (the UnsafeCell is the cell's, not the guard's).
-pub struct RefMut<T> {
+pub struct RefMut<T: ?Sized> {
     value: *mut T,
     state: *mut i32,
     _inv: PhantomData<*mut UnsafeCell<T>>,
@@ -255,6 +264,32 @@ impl<T> RefCell<T> {
         return self.value.into_inner();
     }
 
+    /// Replaces the wrapped value with `t`, returning the old value.
+    /// Panics if the value is currently borrowed.
+    pub fn replace(&self, t: T) -> T {
+        let mut g: RefMut<T> = self.borrow_mut();
+        unsafe {
+            let old: T = logos.lang.ptr::read(g.value as *const T);   // #463
+            logos.lang.ptr::write(g.value, t);
+            return old;
+        }
+    }
+
+    /// Swaps the wrapped values of two cells.
+    /// Panics if either cell is currently borrowed, or if `self` and `other` are the same cell.
+    pub fn swap(&self, other: &RefCell<T>) {
+        let mut a: RefMut<T> = self.borrow_mut();
+        let mut b: RefMut<T> = other.borrow_mut();
+        unsafe {
+            let tmp: T = logos.lang.ptr::read(a.value as *const T);   // #463
+            logos.lang.ptr::write(a.value, logos.lang.ptr::read(b.value as *const T));
+            logos.lang.ptr::write(b.value, tmp);
+        }
+    }
+}
+
+// The borrow API holds for an unsized `T` (`RefCell<dyn Tr>` behind a pointer), as rustc's `impl<T: ?Sized>`.
+impl<T: ?Sized> RefCell<T> {
     /// Returns a raw `*mut T` to the underlying value, bypassing borrow tracking.
     pub fn as_ptr(&self) -> *mut T {
         return self.value.get();
@@ -326,44 +361,21 @@ impl<T> RefCell<T> {
             };
         }
     }
-
-    /// Replaces the wrapped value with `t`, returning the old value.
-    /// Panics if the value is currently borrowed.
-    pub fn replace(&self, t: T) -> T {
-        let mut g: RefMut<T> = self.borrow_mut();
-        unsafe {
-            let old: T = logos.lang.ptr::read(g.value as *const T);   // #463
-            logos.lang.ptr::write(g.value, t);
-            return old;
-        }
-    }
-
-    /// Swaps the wrapped values of two cells.
-    /// Panics if either cell is currently borrowed, or if `self` and `other` are the same cell.
-    pub fn swap(&self, other: &RefCell<T>) {
-        let mut a: RefMut<T> = self.borrow_mut();
-        let mut b: RefMut<T> = other.borrow_mut();
-        unsafe {
-            let tmp: T = logos.lang.ptr::read(a.value as *const T);   // #463
-            logos.lang.ptr::write(a.value, logos.lang.ptr::read(b.value as *const T));
-            logos.lang.ptr::write(b.value, tmp);
-        }
-    }
 }
 
 // Rust's `Deref for Ref` / `Deref + DerefMut for RefMut`: `cell.borrow().x`,
 // `*cell.borrow_mut() += 1`, `g.method()` reach the borrowed value.
-impl<T> Deref<T> for Ref<T> {
+impl<T: ?Sized> Deref<T> for Ref<T> {
     fn deref(&self) -> &T { unsafe { return &*self.value; } }
 }
-impl<T> Deref<T> for RefMut<T> {
+impl<T: ?Sized> Deref<T> for RefMut<T> {
     fn deref(&self) -> &T { unsafe { return &*self.value; } }
 }
-impl<T> DerefMut<T> for RefMut<T> {
+impl<T: ?Sized> DerefMut<T> for RefMut<T> {
     fn deref_mut(&mut self) -> &mut T { unsafe { return &mut *self.value; } }
 }
 
-impl<T> Drop for Ref<T> {
+impl<T: ?Sized> Drop for Ref<T> {
     fn drop(self: &mut Ref<T>) {
         unsafe {
             *self.state = *self.state - 1i32;
@@ -371,7 +383,7 @@ impl<T> Drop for Ref<T> {
     }
 }
 
-impl<T> Drop for RefMut<T> {
+impl<T: ?Sized> Drop for RefMut<T> {
     fn drop(self: &mut RefMut<T>) {
         unsafe {
             *self.state = 0i32;

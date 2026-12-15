@@ -19,6 +19,7 @@
 package logos.lcm.canon.rowtable;
 
 use logos.lang.marker;
+use logos.lang.cmp;
 use logos.lcm.canon.writcell;
 use logos.lcm.canon.rowindex;   // RowIndex (S12(b))
 use logos.lcm.canon.metaclass;
@@ -31,6 +32,7 @@ use logos.lang.writ.objdata;
 use logos.lang.writ.row;
 use logos.lang.writ.anyval;       // W_ROW
 use logos.lang.writ.container;    // Writ, writ_new
+use logos.lang.writ.wstring;      // a string cell (CellKey)
 use logos.lang.writ.compactify;   // try_clone
 use logos.lang.rc;
 use logos.mem.boxed;
@@ -667,6 +669,11 @@ impl<'a, K: Copy, M: WritMap<K>> OrderedMapSource<K, TableRow<'a, K, M>> for Clu
     op entry.key eq = clustered_rows_eq exact;
     op entry.key ge = clustered_rows_ge exact;
     op entry.key le = clustered_rows_le exact;
+    op entry.val cell eq = clustered_rows_cell_eq exact;
+    op entry.val cell ge = clustered_rows_cell_ge exact;
+    op entry.val cell gt = clustered_rows_cell_gt exact;
+    op entry.val cell le = clustered_rows_cell_le exact;
+    op entry.val cell lt = clustered_rows_cell_lt exact;
     size entry = clustered_size;
     unique entry = key;
     order entry = key;
@@ -683,7 +690,153 @@ impl<'a, M: WritMap<u64>> OrderedMapSource<u64, TableRow<'a, u64, M>> for HeapTa
     op entry.key eq = heap_rows_eq exact;
     op entry.key ge = heap_rows_ge exact;
     op entry.key le = heap_rows_le exact;
+    op entry.val cell eq = heap_rows_cell_eq exact;
+    op entry.val cell ge = heap_rows_cell_ge exact;
+    op entry.val cell gt = heap_rows_cell_gt exact;
+    op entry.val cell le = heap_rows_cell_le exact;
+    op entry.val cell lt = heap_rows_cell_lt exact;
     size entry = heap_size;
     unique entry = key;
     order entry = key;
 }
+
+// ── ADR 0020 §10 step 5: a cell as an access path ───────────────────────────
+//
+// `where cell(e.val, N) == v` names column N of the row. A table answers it by
+// `op entry.val cell eq`, deciding at run time: with an index attached on N, by
+// the index (its identities sorted, so the rows still arrive in key order);
+// without one, by a key walk that reads each row's cell. Exact either way. A
+// null cell, a dead or an unknown column holds no value.
+
+/// A value a cell is compared with: an integer or a string.
+pub enum CellVal { I(i64), S(String) }
+impl CellVal {
+    /// The value as an index's lookup key, in `w`.
+    fn any(self: &CellVal, w: &Writ) -> WAny {
+        return match self { CellVal::I(x) => w.int(*x), CellVal::S(x) => WAny::from(w.wstring(x.as_str())) };
+    }
+    /// Whether cell `c` holds this value.
+    fn holds(self: &CellVal, c: WAny) -> bool {
+        return match self {
+            CellVal::I(x) => c.is_int() && c.as_i64() == *x,
+            CellVal::S(x) => c.is_string() && c.as_string().as_str() == x.as_str(),
+        };
+    }
+    /// Whether cell `c` holds a value of this one's type standing in `cmp`
+    /// (`CELL_*`) to it: `cell cmp self`. A null or another type meets nothing.
+    fn meets(self: &CellVal, c: WAny, cmp: i32) -> bool {
+        if cmp == CELL_EQ() { return self.holds(c); }
+        let o: Ordering = match self {
+            CellVal::I(x) => { if !c.is_int() { return false; } c.as_i64().cmp(x) }
+            CellVal::S(x) => { if !c.is_string() { return false; } c.as_string().as_str().cmp(x.as_str()) }
+        };
+        return match o {
+            Ordering::Less => cmp == CELL_LT() || cmp == CELL_LE(),
+            Ordering::Equal => cmp == CELL_LE() || cmp == CELL_GE(),
+            Ordering::Greater => cmp == CELL_GT() || cmp == CELL_GE(),
+        };
+    }
+}
+/// The comparison of a cell with a value, the cell on the left (`cell_cmp`).
+pub fn CELL_EQ() -> i32 { return 0i32; }
+pub fn CELL_GE() -> i32 { return 1i32; }
+pub fn CELL_GT() -> i32 { return 2i32; }
+pub fn CELL_LE() -> i32 { return 3i32; }
+pub fn CELL_LT() -> i32 { return 4i32; }
+/// The types a cell is compared with.
+pub trait CellKey { fn cell_val(self: Self) -> CellVal; }
+impl CellKey for i64 { fn cell_val(self: i64) -> CellVal { return CellVal::I(self); } }
+impl CellKey for String { fn cell_val(self: String) -> CellVal { return CellVal::S(self); } }
+
+fn col_live(t: &TableMetadata, col: i64) -> bool {
+    return match t.column(col) { Option::Some(c) => c.live, Option::None => false };
+}
+
+fn read_meets<'a>(r: &RowRead<'a>, col: i64, v: &CellVal, cmp: i32) -> bool {
+    return r.contains(col) && v.meets(r.get(col), cmp);
+}
+
+impl<'a, K: Copy, M: WritMap<K>> TableRow<'a, K, M> {
+    /// Whether cell `col` of the row holds `v` (the EL's `cell(r, col) == v`).
+    pub fn cell_is(self: &TableRow<'a, K, M>, col: i64, v: &i64) -> bool { return self.cell_holds(col, &CellVal::I(*v), CELL_EQ()); }
+    /// The same over a string view: `cell(r, col) == "abc"`.
+    pub fn cell_is_str(self: &TableRow<'a, K, M>, col: i64, v: &str) -> bool { return self.cell_holds(col, &CellVal::S(String::from(v)), CELL_EQ()); }
+    /// `cell(r, col) <cmp> v`, `cmp` a `CELL_*` (the EL's `<`, `<=`, `>`, `>=`).
+    pub fn cell_cmp(self: &TableRow<'a, K, M>, col: i64, v: &i64, cmp: i32) -> bool { return self.cell_holds(col, &CellVal::I(*v), cmp); }
+    pub fn cell_cmp_str(self: &TableRow<'a, K, M>, col: i64, v: &str, cmp: i32) -> bool { return self.cell_holds(col, &CellVal::S(String::from(v)), cmp); }
+    fn cell_holds(self: &TableRow<'a, K, M>, col: i64, v: &CellVal, cmp: i32) -> bool {
+        let t: TableMetaRef = match table_meta(ms_of(self.m.wm_snap()), self.m.wm_ctr_id()) {
+            Result::Ok(r) => r,
+            Result::Err(e) => { panic(e.message.as_str()) }
+        };
+        if !col_live(t.get(), col) { return false; }
+        return read_meets(&self.read(), col, v, cmp);
+    }
+}
+
+/// `(key, row)` whose cell `col` holds `v`, in key order: the index's
+/// identities (`ix`), or a key walk filtered by the cell.
+pub struct CellRows<'a, K, M: WritMap<K>> { m: &'a M, hit: Vec<K>, i: usize, ks: Option<M::Keys>, col: i64, v: CellVal, cmp: i32, ix: bool }
+impl<'a, K: Copy, M: WritMap<K>> Iterator for CellRows<'a, K, M> {
+    type Item = (K, TableRow<'a, K, M>);
+    fn next(self: &mut CellRows<'a, K, M>) -> Option<(K, TableRow<'a, K, M>)> {
+        match &mut self.ks {
+            Option::None => {
+                if self.i >= self.hit.len() { return Option::None; }
+                let k: K = self.hit[self.i];
+                self.i = self.i + 1;
+                return Option::Some((k, TableRow { m: self.m, k: k }));
+            }
+            Option::Some(ks) => {
+                loop {
+                    match ks.next() {
+                        Option::None => { return Option::None; }
+                        Option::Some(k) => {
+                            let held: bool = match read_of(self.m, k) { Option::Some(r) => read_meets(&r, self.col, &self.v, self.cmp), Option::None => false };
+                            if held { return Option::Some((k, TableRow { m: self.m, k: k })); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+impl<'a, K: Copy, M: WritMap<K>> OrderedBy<K> for CellRows<'a, K, M> { }
+impl<'a, K, M: WritMap<K>> CellRows<'a, K, M> {
+    /// True when an index answered (the rows are its identities), false for the key walk.
+    pub fn probed(self: &Self) -> bool { return self.ix; }
+}
+
+fn cell_rows<'a, K: Copy + Ord, M: WritMap<K>>(m: &'a M, ixs: &Vec<Box<dyn RowIndex<K>>>, t: &TableMetadata, col: i64, v: CellVal, cmp: i32) -> CellRows<'a, K, M> {
+    if !col_live(t, col) { return CellRows { m: m, hit: Vec::new(), i: 0, ks: Option::None, col: col, v: v, cmp: cmp, ix: false }; }
+    match ixs_on(ixs, col) {
+        Option::Some(x) => {
+            let w: Writ = writ_new(256i64);
+            let a: WAny = v.any(&w);
+            let mut hit: Vec<K> = if cmp == CELL_EQ() { ixs[x].ix_lookup(a) }
+                                  else { ixs[x].ix_from(a, cmp == CELL_GE() || cmp == CELL_GT(), cmp == CELL_GT() || cmp == CELL_LT()) };
+            hit.sort();
+            return CellRows { m: m, hit: hit, i: 0, ks: Option::None, col: col, v: v, cmp: cmp, ix: true };
+        }
+        Option::None => { return CellRows { m: m, hit: Vec::new(), i: 0, ks: Option::Some(m.wm_keys()), col: col, v: v, cmp: cmp, ix: false }; }
+    }
+}
+
+fn clustered_cell<'a, K: Copy + Ord, M: WritMap<K>, V: CellKey>(t: &'a ClusteredTable<K, M>, col: i64, v: V, cmp: i32) -> CellRows<'a, K, M> {
+    let r: TableMetaRef = t.meta();
+    return cell_rows(&t.m, &t.ixs, r.get(), col, v.cell_val(), cmp);
+}
+fn heap_cell<'a, M: WritMap<u64>, V: CellKey>(t: &'a HeapTable<M>, col: i64, v: V, cmp: i32) -> CellRows<'a, u64, M> {
+    let r: TableMetaRef = t.meta();
+    return cell_rows(&t.m, &t.ixs, r.get(), col, v.cell_val(), cmp);
+}
+pub fn clustered_rows_cell_eq<'a, K: Copy + Ord, M: WritMap<K>, V: CellKey>(t: &'a ClusteredTable<K, M>, col: i64, v: V) -> CellRows<'a, K, M> { return clustered_cell(t, col, v, CELL_EQ()); }
+pub fn clustered_rows_cell_ge<'a, K: Copy + Ord, M: WritMap<K>, V: CellKey>(t: &'a ClusteredTable<K, M>, col: i64, v: V) -> CellRows<'a, K, M> { return clustered_cell(t, col, v, CELL_GE()); }
+pub fn clustered_rows_cell_gt<'a, K: Copy + Ord, M: WritMap<K>, V: CellKey>(t: &'a ClusteredTable<K, M>, col: i64, v: V) -> CellRows<'a, K, M> { return clustered_cell(t, col, v, CELL_GT()); }
+pub fn clustered_rows_cell_le<'a, K: Copy + Ord, M: WritMap<K>, V: CellKey>(t: &'a ClusteredTable<K, M>, col: i64, v: V) -> CellRows<'a, K, M> { return clustered_cell(t, col, v, CELL_LE()); }
+pub fn clustered_rows_cell_lt<'a, K: Copy + Ord, M: WritMap<K>, V: CellKey>(t: &'a ClusteredTable<K, M>, col: i64, v: V) -> CellRows<'a, K, M> { return clustered_cell(t, col, v, CELL_LT()); }
+pub fn heap_rows_cell_eq<'a, M: WritMap<u64>, V: CellKey>(t: &'a HeapTable<M>, col: i64, v: V) -> CellRows<'a, u64, M> { return heap_cell(t, col, v, CELL_EQ()); }
+pub fn heap_rows_cell_ge<'a, M: WritMap<u64>, V: CellKey>(t: &'a HeapTable<M>, col: i64, v: V) -> CellRows<'a, u64, M> { return heap_cell(t, col, v, CELL_GE()); }
+pub fn heap_rows_cell_gt<'a, M: WritMap<u64>, V: CellKey>(t: &'a HeapTable<M>, col: i64, v: V) -> CellRows<'a, u64, M> { return heap_cell(t, col, v, CELL_GT()); }
+pub fn heap_rows_cell_le<'a, M: WritMap<u64>, V: CellKey>(t: &'a HeapTable<M>, col: i64, v: V) -> CellRows<'a, u64, M> { return heap_cell(t, col, v, CELL_LE()); }
+pub fn heap_rows_cell_lt<'a, M: WritMap<u64>, V: CellKey>(t: &'a HeapTable<M>, col: i64, v: V) -> CellRows<'a, u64, M> { return heap_cell(t, col, v, CELL_LT()); }

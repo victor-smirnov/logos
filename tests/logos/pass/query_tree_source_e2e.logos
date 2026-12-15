@@ -67,7 +67,7 @@ use logos.lang.writ.wmap;
 use logos.lang.writ.wstring;
 use logos.mem.writ.parser;
 use logos.lang.rc;
-use logos.std.wql.ir;
+use logos.mem.writ.el_ir;
 use logos.std.wql.wql;            // the deem handler
 use logos.std.wql.writ_graph;
 use logos.mem.deem;

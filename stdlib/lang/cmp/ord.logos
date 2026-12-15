@@ -23,7 +23,7 @@ pub enum Ordering {
 impl Ordering {
     // Rust's `Ordering::reverse` — swap Less <-> Greater, Equal stays.
     /// Returns the reversed ordering: `Less` <-> `Greater`, `Equal` unchanged.
-    pub fn reverse(self: Ordering) -> Ordering {
+    #[inline] pub fn reverse(self: Ordering) -> Ordering {
         match self {
             Ordering::Less    => { return Ordering::Greater; }
             Ordering::Equal   => { return Ordering::Equal; }
@@ -34,34 +34,34 @@ impl Ordering {
     // Rust's `Ordering::is_lt` / `is_le` / `is_eq` / `is_ne` / `is_gt`
     // / `is_ge` predicate accessors.
     /// Returns `true` if the ordering is `Less`.
-    pub fn is_lt(self: Ordering) -> bool {
+    #[inline] pub fn is_lt(self: Ordering) -> bool {
         match self { Ordering::Less => { return true; } _ => { return false; } }
     }
     /// Returns `true` if the ordering is `Less` or `Equal`.
-    pub fn is_le(self: Ordering) -> bool {
+    #[inline] pub fn is_le(self: Ordering) -> bool {
         match self { Ordering::Greater => { return false; } _ => { return true; } }
     }
     /// Returns `true` if the ordering is `Equal`.
-    pub fn is_eq(self: Ordering) -> bool {
+    #[inline] pub fn is_eq(self: Ordering) -> bool {
         match self { Ordering::Equal => { return true; } _ => { return false; } }
     }
     /// Returns `true` if the ordering is not `Equal`.
-    pub fn is_ne(self: Ordering) -> bool {
+    #[inline] pub fn is_ne(self: Ordering) -> bool {
         match self { Ordering::Equal => { return false; } _ => { return true; } }
     }
     /// Returns `true` if the ordering is `Greater`.
-    pub fn is_gt(self: Ordering) -> bool {
+    #[inline] pub fn is_gt(self: Ordering) -> bool {
         match self { Ordering::Greater => { return true; } _ => { return false; } }
     }
     /// Returns `true` if the ordering is `Greater` or `Equal`.
-    pub fn is_ge(self: Ordering) -> bool {
+    #[inline] pub fn is_ge(self: Ordering) -> bool {
         match self { Ordering::Less => { return false; } _ => { return true; } }
     }
 
     // Rust's `Ordering::then` — chain two orderings (this then other).
     // If self is Equal, return other; otherwise return self unchanged.
     /// Returns `other` if `self` is `Equal`, else `self`; chains lexicographic comparisons.
-    pub fn then(self: Ordering, other: Ordering) -> Ordering {
+    #[inline] pub fn then(self: Ordering, other: Ordering) -> Ordering {
         match self {
             Ordering::Equal => { return other; }
             Ordering::Less  => { return Ordering::Less; }
@@ -72,7 +72,7 @@ impl Ordering {
     // Rust's `Ordering::then_with` — same as `.then` but lazy: only
     // calls the fallback when self is Equal.
     /// Returns `f()` if `self` is `Equal`, else `self`; lazy variant of `then`.
-    pub fn then_with(self: Ordering, f: fn() -> Ordering) -> Ordering {
+    #[inline] pub fn then_with(self: Ordering, f: fn() -> Ordering) -> Ordering {
         match self {
             Ordering::Equal => { return f(); }
             Ordering::Less  => { return Ordering::Less; }
@@ -105,7 +105,7 @@ pub fn cmp_opt_is_ge(o: Option<Ordering>) -> bool {
 
 // Rust core derives these for Ordering: `a.cmp(&b) == Ordering::Less`.
 impl PartialEq for Ordering {
-    fn eq(&self, other: &Ordering) -> bool {
+    #[inline] fn eq(&self, other: &Ordering) -> bool {
         match self {
             Ordering::Less => { match other { Ordering::Less => { return true; } _ => { return false; } } }
             Ordering::Equal => { match other { Ordering::Equal => { return true; } _ => { return false; } } }
@@ -117,17 +117,17 @@ impl PartialEq for Ordering {
 // on Ordering (Hash is in logos.lang.hash). Order is declaration order:
 // Less < Equal < Greater (Rust's discriminants -1, 0, 1).
 impl Copy for Ordering {}
-impl Clone for Ordering { fn clone(&self) -> Ordering { return *self; } }
+impl Clone for Ordering { #[inline] fn clone(&self) -> Ordering { return *self; } }
 impl Eq for Ordering {}
 /// The discriminant Rust gives the variant: -1, 0, 1.
 pub fn ordering_rank(o: Ordering) -> i8 {
     match o { Ordering::Less => { return -1i8; } Ordering::Equal => { return 0i8; } Ordering::Greater => { return 1i8; } }
 }
 impl Ord for Ordering {
-    fn cmp(&self, other: &Self) -> Ordering { return ordering_rank(*self).cmp(&ordering_rank(*other)); }
+    #[inline] fn cmp(&self, other: &Self) -> Ordering { return ordering_rank(*self).cmp(&ordering_rank(*other)); }
 }
 impl PartialOrd for Ordering {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
+    #[inline] fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
 }
 /// Trait for types that form a total order.
 /// Float types are intentionally excluded: `NaN` breaks totality.
@@ -152,21 +152,21 @@ pub trait Ord: Eq + PartialOrd {
     }
 }
 
-impl Ord for i8  { fn cmp(&self, other: &Self) -> Ordering { if *self < *other { return Ordering::Less; } if *self > *other { return Ordering::Greater; } return Ordering::Equal; } }
+impl Ord for i8  { #[inline] fn cmp(&self, other: &Self) -> Ordering { if *self < *other { return Ordering::Less; } if *self > *other { return Ordering::Greater; } return Ordering::Equal; } }
 impl PartialOrd for i8 {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
+    #[inline] fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
 }
-impl Ord for i16 { fn cmp(&self, other: &Self) -> Ordering { if *self < *other { return Ordering::Less; } if *self > *other { return Ordering::Greater; } return Ordering::Equal; } }
+impl Ord for i16 { #[inline] fn cmp(&self, other: &Self) -> Ordering { if *self < *other { return Ordering::Less; } if *self > *other { return Ordering::Greater; } return Ordering::Equal; } }
 impl PartialOrd for i16 {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
+    #[inline] fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
 }
-impl Ord for i32 { fn cmp(&self, other: &Self) -> Ordering { if *self < *other { return Ordering::Less; } if *self > *other { return Ordering::Greater; } return Ordering::Equal; } }
+impl Ord for i32 { #[inline] fn cmp(&self, other: &Self) -> Ordering { if *self < *other { return Ordering::Less; } if *self > *other { return Ordering::Greater; } return Ordering::Equal; } }
 impl PartialOrd for i32 {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
+    #[inline] fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
 }
-impl Ord for i64 { fn cmp(&self, other: &Self) -> Ordering { if *self < *other { return Ordering::Less; } if *self > *other { return Ordering::Greater; } return Ordering::Equal; } }
+impl Ord for i64 { #[inline] fn cmp(&self, other: &Self) -> Ordering { if *self < *other { return Ordering::Less; } if *self > *other { return Ordering::Greater; } return Ordering::Equal; } }
 impl PartialOrd for i64 {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
+    #[inline] fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
 }
 // By-reference Ord, Rust's `impl<A: Ord> Ord for &A`: a reference compares as its
 // referent does, so the elements of a by-ref iterator (`v.iter().max()`) are Ord
@@ -247,65 +247,65 @@ impl<T: Ord, const N: usize> Ord for [T; N] {
         return Ordering::Equal;
     }
 }
-impl Ord for char { fn cmp(&self, other: &Self) -> Ordering { if *self < *other { return Ordering::Less; } if *self > *other { return Ordering::Greater; } return Ordering::Equal; } }
+impl Ord for char { #[inline] fn cmp(&self, other: &Self) -> Ordering { if *self < *other { return Ordering::Less; } if *self > *other { return Ordering::Greater; } return Ordering::Equal; } }
 impl PartialOrd for char {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
+    #[inline] fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
 }
-impl Ord for u8  { fn cmp(&self, other: &Self) -> Ordering { if *self < *other { return Ordering::Less; } if *self > *other { return Ordering::Greater; } return Ordering::Equal; } }
+impl Ord for u8  { #[inline] fn cmp(&self, other: &Self) -> Ordering { if *self < *other { return Ordering::Less; } if *self > *other { return Ordering::Greater; } return Ordering::Equal; } }
 impl PartialOrd for u8 {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
+    #[inline] fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
 }
-impl Ord for u16 { fn cmp(&self, other: &Self) -> Ordering { if *self < *other { return Ordering::Less; } if *self > *other { return Ordering::Greater; } return Ordering::Equal; } }
+impl Ord for u16 { #[inline] fn cmp(&self, other: &Self) -> Ordering { if *self < *other { return Ordering::Less; } if *self > *other { return Ordering::Greater; } return Ordering::Equal; } }
 impl PartialOrd for u16 {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
+    #[inline] fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
 }
-impl Ord for u32 { fn cmp(&self, other: &Self) -> Ordering { if *self < *other { return Ordering::Less; } if *self > *other { return Ordering::Greater; } return Ordering::Equal; } }
+impl Ord for u32 { #[inline] fn cmp(&self, other: &Self) -> Ordering { if *self < *other { return Ordering::Less; } if *self > *other { return Ordering::Greater; } return Ordering::Equal; } }
 impl PartialOrd for u32 {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
+    #[inline] fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
 }
-impl Ord for u64 { fn cmp(&self, other: &Self) -> Ordering { if *self < *other { return Ordering::Less; } if *self > *other { return Ordering::Greater; } return Ordering::Equal; } }
+impl Ord for u64 { #[inline] fn cmp(&self, other: &Self) -> Ordering { if *self < *other { return Ordering::Less; } if *self > *other { return Ordering::Greater; } return Ordering::Equal; } }
 impl PartialOrd for u64 {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
+    #[inline] fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
 }
-impl Ord for usize { fn cmp(&self, other: &Self) -> Ordering { if *self < *other { return Ordering::Less; } if *self > *other { return Ordering::Greater; } return Ordering::Equal; } }
+impl Ord for usize { #[inline] fn cmp(&self, other: &Self) -> Ordering { if *self < *other { return Ordering::Less; } if *self > *other { return Ordering::Greater; } return Ordering::Equal; } }
 impl PartialOrd for usize {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
+    #[inline] fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
 }
-impl Ord for isize { fn cmp(&self, other: &Self) -> Ordering { if *self < *other { return Ordering::Less; } if *self > *other { return Ordering::Greater; } return Ordering::Equal; } }
+impl Ord for isize { #[inline] fn cmp(&self, other: &Self) -> Ordering { if *self < *other { return Ordering::Less; } if *self > *other { return Ordering::Greater; } return Ordering::Equal; } }
 impl PartialOrd for isize {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
+    #[inline] fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
 }
 // The 128-bit and packed widths. `<` / `>` on all six realize the TYPE'S OWN
 // order — the signed widths compare signed, the unsigned ones unsigned, and both
 // halves of a 128-bit value participate — measured over each type's own
 // {MIN, 0, MAX} ladder by `wql_el_cmp_measured`, which is also what pins the
 // lattice's `self_ord` row for them.
-impl Ord for u128 { fn cmp(&self, other: &Self) -> Ordering { if *self < *other { return Ordering::Less; } if *self > *other { return Ordering::Greater; } return Ordering::Equal; } }
+impl Ord for u128 { #[inline] fn cmp(&self, other: &Self) -> Ordering { if *self < *other { return Ordering::Less; } if *self > *other { return Ordering::Greater; } return Ordering::Equal; } }
 impl PartialOrd for u128 {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
+    #[inline] fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
 }
-impl Ord for i128 { fn cmp(&self, other: &Self) -> Ordering { if *self < *other { return Ordering::Less; } if *self > *other { return Ordering::Greater; } return Ordering::Equal; } }
+impl Ord for i128 { #[inline] fn cmp(&self, other: &Self) -> Ordering { if *self < *other { return Ordering::Less; } if *self > *other { return Ordering::Greater; } return Ordering::Equal; } }
 impl PartialOrd for i128 {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
+    #[inline] fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
 }
-impl Ord for u56  { fn cmp(&self, other: &Self) -> Ordering { if *self < *other { return Ordering::Less; } if *self > *other { return Ordering::Greater; } return Ordering::Equal; } }
+impl Ord for u56  { #[inline] fn cmp(&self, other: &Self) -> Ordering { if *self < *other { return Ordering::Less; } if *self > *other { return Ordering::Greater; } return Ordering::Equal; } }
 impl PartialOrd for u56 {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
+    #[inline] fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
 }
-impl Ord for i56  { fn cmp(&self, other: &Self) -> Ordering { if *self < *other { return Ordering::Less; } if *self > *other { return Ordering::Greater; } return Ordering::Equal; } }
+impl Ord for i56  { #[inline] fn cmp(&self, other: &Self) -> Ordering { if *self < *other { return Ordering::Less; } if *self > *other { return Ordering::Greater; } return Ordering::Equal; } }
 impl PartialOrd for i56 {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
+    #[inline] fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
 }
-impl Ord for u24  { fn cmp(&self, other: &Self) -> Ordering { if *self < *other { return Ordering::Less; } if *self > *other { return Ordering::Greater; } return Ordering::Equal; } }
+impl Ord for u24  { #[inline] fn cmp(&self, other: &Self) -> Ordering { if *self < *other { return Ordering::Less; } if *self > *other { return Ordering::Greater; } return Ordering::Equal; } }
 impl PartialOrd for u24 {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
+    #[inline] fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
 }
-impl Ord for i24  { fn cmp(&self, other: &Self) -> Ordering { if *self < *other { return Ordering::Less; } if *self > *other { return Ordering::Greater; } return Ordering::Equal; } }
+impl Ord for i24  { #[inline] fn cmp(&self, other: &Self) -> Ordering { if *self < *other { return Ordering::Less; } if *self > *other { return Ordering::Greater; } return Ordering::Equal; } }
 impl PartialOrd for i24 {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
+    #[inline] fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
 }
 impl Ord for bool {
-    fn cmp(&self, other: &Self) -> Ordering {
+    #[inline] fn cmp(&self, other: &Self) -> Ordering {
         // false < true
         if !*self && *other { return Ordering::Less; }
         if *self && !*other { return Ordering::Greater; }
@@ -313,12 +313,12 @@ impl Ord for bool {
     }
 }
 impl PartialOrd for bool {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
+    #[inline] fn partial_cmp(&self, other: &Self) -> Option<Ordering> { return Option::Some(self.cmp(other)); }
 }
 // `()` has one value, so every comparison is Equal (Rust `impl Ord for ()`).
-impl Ord for () { fn cmp(&self, _other: &Self) -> Ordering { return Ordering::Equal; } }
+impl Ord for () { #[inline] fn cmp(&self, _other: &Self) -> Ordering { return Ordering::Equal; } }
 impl PartialOrd for () {
-    fn partial_cmp(&self, _other: &Self) -> Option<Ordering> { return Option::Some(Ordering::Equal); }
+    #[inline] fn partial_cmp(&self, _other: &Self) -> Option<Ordering> { return Option::Some(Ordering::Equal); }
 }
 // `str` orders byte-lexicographically (Rust parity: `Ord for str`). The native
 // `<`/`>` relationals already lower to the byte-lexicographic `str_cmp`, so

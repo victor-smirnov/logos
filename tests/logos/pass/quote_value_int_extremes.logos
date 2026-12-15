@@ -1,0 +1,24 @@
+// ADR 0059 gap (g): an integer value antiquote splices its exact value with
+// its suffix at the edges of each width: i64::MIN (else 1), a negative (else
+// 2), i128::MAX (else 3), u128::MAX (else 4), u8::MAX (else 6). Each is
+// compared against the literal written by hand; exit 0.
+package quote_value_int_extremes;
+use logos.std.compiler.metaprog;
+fn mn() -> ExprBlob { let v: i64 = -9223372036854775807i64 - 1i64; return quote_expr! { #v }; }
+fn neg() -> ExprBlob { let v: i64 = -5i64; return quote_expr! { #v }; }
+fn big() -> ExprBlob { let v: i128 = 170141183460469231731687303715884105727i128; return quote_expr! { #v }; }
+fn ubig() -> ExprBlob { let v: u128 = 340282366920938463463374607431768211455u128; return quote_expr! { #v }; }
+fn u8m() -> ExprBlob { let v: u8 = 255u8; return quote_expr! { #v }; }
+fn main() -> i32 { unsafe {
+    let a: i64 = metacall mn();
+    if a != -9223372036854775807i64 - 1i64 { return 1i32; }
+    let b: i64 = metacall neg();
+    if b != -5i64 { return 2i32; }
+    let c: i128 = metacall big();
+    if c != 170141183460469231731687303715884105727i128 { return 3i32; }
+    let d: u128 = metacall ubig();
+    if d != 340282366920938463463374607431768211455u128 { return 4i32; }
+    let f: u8 = metacall u8m();
+    if f != 255u8 { return 6i32; }
+    return 0i32;
+} }

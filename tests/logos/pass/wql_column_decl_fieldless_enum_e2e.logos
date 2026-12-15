@@ -26,7 +26,7 @@
 // (it is copied out of the first row). Without them the query is refused at the
 // clause, naming the missing impl (wql_group_named_key_no_eq_fail); before, it
 // was admitted through the discriminant with no capability checked. The impls
-// are DERIVED (#723: `has_trait_named` sees same-round derives; they were
+// are DERIVED (#723: `TypeH::has_trait` sees same-round derives; they were
 // hand-written until then). The old
 // type-preservation gap (`select r.e` yielding `Vec<i64>`) closes with this.
 //

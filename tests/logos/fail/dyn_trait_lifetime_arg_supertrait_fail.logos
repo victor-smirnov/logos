@@ -1,0 +1,13 @@
+// A supertrait's method through `dyn Sub<'_>` (`Sub<'b>: Store<'b>`) binds Store's `'a` to the object's `'b` region (E0597).
+// rustc 1.98.1 --edition 2021 refuses it too.
+package dyn_trait_lifetime_arg_supertrait_fail;
+use logos.std.fmt;
+trait Store<'a> { fn put(&mut self, x: &'a i64); fn get(&self) -> i64; }
+struct V<'a> { r: Option<&'a i64> }
+impl<'a> Store<'a> for V<'a> { fn put(&mut self, x: &'a i64) { self.r = Some(x); } fn get(&self) -> i64 { match self.r { Some(p) => *p, None => 0 } } }
+trait Get<'a> { fn at(&self) -> &'a i64; }
+struct G<'a> { p: &'a i64 }
+impl<'a> Get<'a> for G<'a> { fn at(&self) -> &'a i64 { self.p } }
+trait Sub<'b>: Store<'b> { fn twice(&self) -> i64; }
+impl<'b> Sub<'b> for V<'b> { fn twice(&self) -> i64 { 2 * self.get() } }
+fn main() { let mut v = V { r: None }; { let y = 9i64; let s: &mut dyn Sub<'_> = &mut v; s.put(&y); } println!("{}", v.twice()); }

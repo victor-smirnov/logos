@@ -20,6 +20,9 @@
 //     VLE; the key code is vle, sum64 (a sum(key) measure) or fse64.
 package test;
 
+use logos.lang.writ.anyval;
+use logos.lang.writ.static_view;
+use logos.lang.writ.wstatic;
 use logos.lcm.canon.spec;
 use logos.lcm.canon.canon;
 use logos.lcm.canon.mir;
@@ -28,9 +31,21 @@ use logos.lang.writ.container;
 use logos.mem.string;
 use logos.std.io;
 
-fn show(name: &str, spec: &str, policy: &str, cow: bool) { show_c(name, spec, "", policy, cow); }
 
-fn show_c(name: &str, spec: &str, codec: &str, policy: &str, cow: bool) {
+// ADR 0060 D4: a spec literal's document.
+fn sd(d: WritStatic) -> WAny { return wview2_from_ptr(d.ptr).root(); }
+
+// ADR 0060 D4: a codec as its type's document ("" = none).
+fn codec_doc(k: &str) -> WAny {
+    if k.len() == 0 { return WAny::null(); }
+    let d: WritStatic = @{ "OrdU64": <type:logos.mem.bt.keycodec.OrdU64>, "OrdRow": <type:logos.mem.bt.keycodec.OrdRow> };
+    let v: WView2 = wview2_from_ptr(d.ptr);
+    return v.map_get(v.root(), k);
+}
+
+fn show(name: &str, spec: WAny, policy: &str, cow: bool) { show_c(name, spec, codec_doc(""), policy, cow); }
+
+fn show_c(name: &str, spec: WAny, codec: WAny, policy: &str, cow: bool) {
     let verd: Writ = canon_verdicts(&container_facts(name, spec));
     let lir: Writ = lir_of(&mir_of(name, spec, codec, &verd), policy, cow, 4096i64, 2048i64);
     let mut t: String = String::new();
@@ -42,16 +57,16 @@ fn show_c(name: &str, spec: &str, codec: &str, policy: &str, cow: bool) {
 }
 
 fn main() -> i32 {
-    show("Vec", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=vector|entry=val:u64:0|measures=count|pkg=p", "fast", true);
-    show("Ledger", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:u64:0,val:u64:0|measures=max(key)|pkg=p", "fast", true);
-    show("Notes", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:i64:0,val:str:0|measures=max(key)|pkg=p", "volume", true);
-    show("Set", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:i32:0,val:():0|measures=max(key)|pkg=p", "volume", false);
-    show("Names", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:str:0,val:u64:0|measures=max(key)|pkg=p", "volume", true);
-    show("Node", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=node|entry=key:u64:0,val:str:0|pkg=p", "volume", false);
-    show("Branch", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=branch|entry=key:u16:0|pkg=p", "fast", false);
-    show_c("Offsets", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:u64:0,val:str:0|measures=sum(key)|pkg=p|value=unbounded", "OrdU64", "volume", true);
-    show_c("Top", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:u64:0,val:str:0|measures=max(key)|pkg=p|value=unbounded", "OrdU64", "volume", true);
-    show_c("Rows", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:str:0,val:str:0|measures=max(key)|pkg=p|value=unbounded", "OrdRow", "volume", true);
-    show("Tags", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=multimap|entry=keys.key:u64:0,values.val:u64:0|measures=keys.max(key),values.count|pkg=p|streams=keys,values|ops=keys.seek(max(key)),keys.insert,values.select(count)", "volume", true);
+    show("Vec", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "vector", "entry": [{ "name": "val", "type": <type:u64> }], "measures": "count", "pkg": "p" }), "fast", true);
+    show("Ledger", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "ordered_map", "entry": [{ "name": "key", "type": <type:u64> }, { "name": "val", "type": <type:u64> }], "measures": "max(key)", "pkg": "p" }), "fast", true);
+    show("Notes", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "ordered_map", "entry": [{ "name": "key", "type": <type:i64> }, { "name": "val", "type": <type:str> }], "measures": "max(key)", "pkg": "p" }), "volume", true);
+    show("Set", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "ordered_map", "entry": [{ "name": "key", "type": <type:i32> }, { "name": "val", "type": <type:()> }], "measures": "max(key)", "pkg": "p" }), "volume", false);
+    show("Names", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "ordered_map", "entry": [{ "name": "key", "type": <type:str> }, { "name": "val", "type": <type:u64> }], "measures": "max(key)", "pkg": "p" }), "volume", true);
+    show("Node", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "node", "entry": [{ "name": "key", "type": <type:u64> }, { "name": "val", "type": <type:str> }], "pkg": "p" }), "volume", false);
+    show("Branch", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "branch", "entry": [{ "name": "key", "type": <type:u16> }], "pkg": "p" }), "fast", false);
+    show_c("Offsets", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "ordered_map", "entry": [{ "name": "key", "type": <type:u64> }, { "name": "val", "type": <type:str> }], "measures": "sum(key)", "pkg": "p", "value": "unbounded" }), codec_doc("OrdU64"), "volume", true);
+    show_c("Top", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "ordered_map", "entry": [{ "name": "key", "type": <type:u64> }, { "name": "val", "type": <type:str> }], "measures": "max(key)", "pkg": "p", "value": "unbounded" }), codec_doc("OrdU64"), "volume", true);
+    show_c("Rows", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "ordered_map", "entry": [{ "name": "key", "type": <type:str> }, { "name": "val", "type": <type:str> }], "measures": "max(key)", "pkg": "p", "value": "unbounded" }), codec_doc("OrdRow"), "volume", true);
+    show("Tags", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "multimap", "entry": [{ "stream": "keys", "name": "key", "type": <type:u64> }, { "stream": "values", "name": "val", "type": <type:u64> }], "measures": "keys.max(key),values.count", "pkg": "p", "streams": "keys,values", "ops": "keys.seek(max(key)),keys.insert,values.select(count)" }), "volume", true);
     return 0i32;
 }

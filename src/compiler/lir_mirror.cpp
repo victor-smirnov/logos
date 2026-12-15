@@ -442,7 +442,8 @@ public:
                                                    const ExprVec& capture_exprs,
                                                    const std::vector<TypeRef>& capture_types,
                                                    uint32_t capture_param_count,
-                                                   std::string_view static_blob) {
+                                                   std::string_view static_blob,
+                                                   uint8_t frag) {
         auto root_av = hv_av(root);
         auto cap_ex  = expr_array(capture_exprs);
         auto cap_ty  = type_array(capture_types);
@@ -456,6 +457,7 @@ public:
         put(map_off, hl::CAPTURE_TYPES,         cap_ty);
         put(map_off, hl::CAPTURE_PARAM_COUNT,   put_u32(capture_param_count));
         if (!static_blob.empty()) put(map_off, hl::STATIC_BLOB, blob_av);
+        if (frag) put(map_off, hl::FRAG, put_u32(frag));
         if (ty) put(map_off, ec::TYPE, type_av(ty));
         return map_off;
     }
@@ -2061,6 +2063,22 @@ void DeclArrayBuilder::push_field(const lir::LField& fld) {
 void DeclArrayBuilder::push_annotation(const lir::LAnnotationInstance& ai) {
     owner_->em.array_push(arr_, owner_->em.annot_av(ai));
 }
+void lir_mirror_put_schema(DeclBuilder& sd, uint64_t code, const std::vector<LSchemaField>& fields) {
+    namespace stk = lir_schema::struct_keys;
+    namespace sfk = lir_schema::schema_field_keys;
+    sd.flag(stk::IS_SCHEMA, true);
+    sd.i64_if(stk::SCHEMA_CODE, static_cast<int64_t>(code));
+    if (fields.empty()) return;
+    auto fa = sd.array(stk::SCHEMA_FIELDS);
+    for (auto& f : fields) {
+        auto e = fa.submap(writ::schema::lir_stmt(lir_schema::stmt::Count + lir_schema::SCHEMA_FIELD_SUBMAP), 4);
+        e.str_always(sfk::SF_NAME, f.name);
+        e.i64(sfk::SF_KEY, f.key);
+        e.type(sfk::SF_TYPE, f.type);
+        e.i64_if(sfk::SF_DECLARED, f.declared);
+    }
+}
+
 DeclBuilder DeclArrayBuilder::submap(uint64_t schema_code, uint64_t cap) {
     auto sub = owner_->em.make_map(schema_code, cap);
     owner_->em.array_push(arr_, owner_->em.mref_addr(sub));
@@ -2275,10 +2293,10 @@ const uint8_t* lir_mirror_emit_index_read(lir::LProgram& prog, TypeRef ty, lir_v
     LirMirrorEmitter em(ctr, *prog.mirror_table, prog.type_pool);
     return em.emit_index_read_direct(ty, receiver, index);
 }
-const uint8_t* lir_mirror_emit_writ_lit(lir::LProgram& prog, TypeRef ty, const lir::WritValPtr& root, bool has_captures, const std::vector<lir_view::ExprRef>& capture_exprs, const std::vector<TypeRef>& capture_types, uint32_t capture_param_count, std::string_view static_blob) {
+const uint8_t* lir_mirror_emit_writ_lit(lir::LProgram& prog, TypeRef ty, const lir::WritValPtr& root, bool has_captures, const std::vector<lir_view::ExprRef>& capture_exprs, const std::vector<TypeRef>& capture_types, uint32_t capture_param_count, std::string_view static_blob, uint8_t frag) {
     auto& ctr = prog.type_pool.ctr_or_init();
     LirMirrorEmitter em(ctr, *prog.mirror_table, prog.type_pool);
-    return em.emit_writ_lit_direct(ty, root, has_captures, capture_exprs, capture_types, capture_param_count, static_blob);
+    return em.emit_writ_lit_direct(ty, root, has_captures, capture_exprs, capture_types, capture_param_count, static_blob, frag);
 }
 const uint8_t* lir_mirror_emit_deref(lir::LProgram& prog, TypeRef ty, lir_view::ExprRef operand, std::string_view dst_field) {
     auto& ctr = prog.type_pool.ctr_or_init();
@@ -2868,6 +2886,19 @@ void lir_mirror_set_root_slot(lir::LProgram& prog, const uint8_t* stmt_addr, uin
     LOGOS_ASSERT(boxed.has_value(), "LIR-MIRROR-002", "i64 anyval put failed");
     auto r = tom.put(lir_schema::stmt_keys::ROOT_SLOT.code, *boxed);
     LOGOS_ASSERT(r.has_value(), "LIR-MIRROR-007", "set_root_slot put failed (stmt map full)");
+}
+} // namespace logos::compiler
+
+namespace logos::compiler {
+void lir_mirror_set_if_then(lir::LProgram& prog, const uint8_t* stmt_addr, lir_view::BlockRef then_block) {
+    if (!stmt_addr || !then_block) return;
+    auto& ctr = prog.type_pool.ctr_or_init();
+    auto tom = writ::TinyMapView(
+        reinterpret_cast<writ::TinyObjectMap*>(const_cast<uint8_t*>(stmt_addr)), ctr.holder());
+    writ::AnyVal av;
+    av.set_ref(then_block.addr());
+    auto r = tom.put(lir_schema::stmt_keys::THEN_BLOCK.code, av);
+    LOGOS_ASSERT(r.has_value(), "LIR-MIRROR-007", "set_if_then put failed");
 }
 } // namespace logos::compiler
 

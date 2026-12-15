@@ -1,0 +1,47 @@
+// A generic impl's static call in a generic body whose arguments bind only
+// some of the impl's parameters: `Q::over(x)` with `x: L` is `Q<L, _>`, the
+// `_` solved by a later use (here the return type). The unbound parameters
+// used to stay the CALLEE's own names (`Q<M, T>`): `M` reached the backend
+// unresolved, and `T` resolved only because the caller had a parameter named
+// `T` too — so a caller whose `T` means something else bound the wrong type.
+//
+// Expected by hand: mk wraps 5 in Q<u64, i64> → w() = 5; swapped (its `T` is
+// the store, its `M` the row) wraps 7 in Q<u64, bool> → w() = 7, and its row
+// type is bool (size 1), not the store's u64.
+package test;
+
+use logos.lang.marker;
+use logos.lang.result;
+use logos.lang.mem;
+use logos.mem.string;
+use logos.std.io;
+
+pub trait St { fn w(&self) -> u64; }
+impl St for u64 { fn w(&self) -> u64 { return *self; } }
+
+pub struct Q<M, T> { m: M, _t: PhantomData<T> }
+impl<M: St, T> Q<M, T> {
+    pub static fn over(m: M) -> Q<M, T> { return Q::<M, T> { m: m, _t: PhantomData {} }; }
+    pub fn w(&self) -> u64 { return self.m.w(); }
+}
+pub struct Rd<H> { h: H }
+impl<H> Rd<H> { pub static fn new(h: H) -> Rd<H> { return Rd::<H> { h: h }; } }
+
+fn mk<L: St, T>(x: L) -> Result<Rd<Q<L, T>>, u32> { return Result::Ok(Rd::new(Q::over(x))); }
+fn swapped<T: St, M>(x: T) -> Rd<Q<T, M>> { let q = Q::over(x); return Rd::new(q); }
+fn row_size<M, T>(_q: &Q<M, T>) -> usize { return size_of::<T>(); }
+
+fn run_all() -> i32 {
+    let a: Rd<Q<u64, i64>> = mk::<u64, i64>(5u64).unwrap();
+    if a.h.w() != 5u64 { return 2i32; }
+    let b: Rd<Q<u64, bool>> = swapped::<u64, bool>(7u64);
+    if b.h.w() != 7u64 || row_size(&b.h) != 1 { return 3i32; }
+    println_string(&String::from("mk: 5, swapped: 7 with a 1-byte row"));
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let rc: i32 = run_all();
+    if rc != 0i32 { eprintln_string(&String::from("FAIL generic_static_call_partial_infer")); return 1i32; }
+    return 0i32;
+}

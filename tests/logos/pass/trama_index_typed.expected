@@ -1,0 +1,10 @@
+exit: 0
+stdout:
+[arr] p1 b 6 c d
+[vec] 10 31 3
+[slice] x/8
+[past] error: Index
+[neg] error: Index
+[vpast] error: Index
+[once] 80
+[calls] 2

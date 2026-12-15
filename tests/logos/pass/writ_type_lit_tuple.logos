@@ -17,7 +17,7 @@ fn show(v: &WView2, root: WAny, key: &str) -> i32 {
         let slot: WAny = v.map_get(root, key);
         if slot.is_null() || !slot.is_ref() { return 1i32; }
         let t: Type = type_from_anyval(slot);
-        if t.kind == (0 as u32) || t.uid == (0 as u64) { return 2i32; }
+        if t.kind() == (0 as u32) || t.uid() == 0u128 { return 2i32; }
         let nav: WAny = v.tiny_map_get(slot, 2 as u8);
         if nav.is_null() || !nav.is_ref() { return 3i32; }
         let sv: SView2 = v.get_str_view(nav);

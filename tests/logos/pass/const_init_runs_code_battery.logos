@@ -1,0 +1,51 @@
+// A const initializer that runs code is evaluated once, at compile time (A2: a plain fn plays
+// `const fn`, the evaluation is a metacall): a scalar, a &str, a struct / tuple / array / enum without
+// pointers (frozen as its bytes), under borrows and constructors (`&mk(4)`, `Some(&f(4))`), a const
+// naming a const, a value with a destructor (each read is a fresh value, dropped), a `Cell` (each
+// read is a fresh temporary: `C.set(9)` changes nothing). rustc 1.98.1 (`const fn`): the stdout below.
+package const_init_runs_code_battery;
+use logos.lang.cell; use logos.std.fmt;
+struct W { a: i64, b: i64 }
+fn mk(v: i64) -> W { return W { a: v, b: v * 2 }; }
+fn f(v: i64) -> i64 { return v * 3; }
+fn name() -> &'static str { return "abc"; }
+struct D { a: i64 }
+static mut DROPS: i64 = 0;
+impl Drop for D { fn drop(&mut self) { unsafe { DROPS += self.a; } } }
+fn mkd(a: i64) -> D { return D { a: a }; }
+enum E { A(i64), B(W) }
+fn mke(v: i64) -> E { if v > 0 { return E::B(mk(v)); } return E::A(v); }
+const C: Cell<i64> = Cell::new(5);
+const W1: W = mk(7);
+const K: i64 = f(7);
+const R: &W = &mk(4);
+const T: (i64, W) = (3, mk(1));
+const O: Option<i64> = Some(f(2));
+const A: [i64; 3] = [f(1), f(2), f(3)];
+const S: &str = name();
+const N: u8 = f(5) as u8;
+const K2: i64 = f(K);
+const DD: D = mkd(10);
+const P: Option<&i64> = Some(&f(4));
+const EE: E = mke(2);
+const SUM: i64 = f(1) + f(2) * 2;
+fn main() -> i32 {
+    C.set(9);
+    println!("{}", C.get());
+    let c = C; c.set(11); println!("{} {}", c.get(), C.get());
+    println!("{} {}", W1.a, W1.b);
+    println!("{}", K);
+    println!("{} {}", R.a, R.b);
+    println!("{} {}", T.0, T.1.b);
+    match O { Some(x) => println!("{}", x), None => println!("none") }
+    println!("{} {} {}", A[0], A[1], A[2]);
+    println!("{}", S);
+    println!("{}", N);
+    println!("{}", K2);
+    { let _x = DD; } { let _y = DD; }
+    println!("{}", unsafe { DROPS });
+    match P { Some(r) => println!("{}", *r), None => println!("none") }
+    match EE { E::A(x) => println!("A {}", x), E::B(w) => println!("B {} {}", w.a, w.b) }
+    println!("{}", SUM);
+    return 0;
+}

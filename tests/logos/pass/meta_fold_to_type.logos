@@ -8,7 +8,7 @@ use logos.std.compiler.metaprog;
 
 // Pick the wider of two numeric Types by `size`.
 fn wider(a: Type, b: Type) -> Type {
-    if b.size > a.size { return b; }
+    if b.size() > a.size() { return b; }
     return a;
 }
 
@@ -18,15 +18,15 @@ fn pick_right(_a: Type, b: Type) -> Type { return b; }
 fn main() -> i32 { unsafe {
     // Widest of {i32 (4), i64 (8), u8 (1)} starting from u8 → i64.
     let w = fold_to_type::<i32, i64, u8>(type_of::<u8>(), wider);
-    if w.kind != (2 as u32) { return 1; }   // i64 = kind 2
+    if w.kind() != (2 as u32) { return 1; }   // i64 = kind 2
 
     // Last-element fold — should pick u8.
     let last = fold_to_type::<i32, i64, u8>(type_of::<bool>(), pick_right);
-    if last.kind != (6 as u32) { return 2; }  // u8 = kind 6
+    if last.kind() != (6 as u32) { return 2; }  // u8 = kind 6
 
     // Singleton pack — init is overwritten with the only member.
     let single = fold_to_type::<u8>(type_of::<bool>(), pick_right);
-    if single.kind != (6 as u32) { return 3; }  // u8 = kind 6
+    if single.kind() != (6 as u32) { return 3; }  // u8 = kind 6
 
     return 0;
 } }

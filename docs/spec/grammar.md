@@ -218,7 +218,7 @@ quote_expr_expr ::= 'quote_expr' '!' '{' expr '}' ; body is a single expression 
 
 ### `grammar.metaprog.quote-ty` — quote_ty! macro
 
-quote_ty_expr ::= 'quote_ty' '!' '{' type_ref '}' ; body is a single type expression producing a first-class Type literal (same Type{kind,name,size} shape as type_of::&lt;T&gt;()).
+quote_ty_expr ::= 'quote_ty' '!' '{' type_ref '}' ; body is a single type expression producing a first-class Type value (the same view of T's document type_of::&lt;T&gt;() gives).
 
 **Divergence:** No Rust analogue.
 

@@ -5,7 +5,7 @@
 // synthesized `str_eq` guard. rustc 1.98.1 twin exits 0.
 package const_patterns_structural;
 const K: [u8; 3] = [102u8, 111u8, 111u8];
-const B: [u8; 3] = b"bar";
+const B: [u8; 3] = *b"bar";
 const S: &str = "a\"b\n";
 fn c(x: [u8; 3]) -> i32 { match x { K => { return 1; } B => { return 2; } _ => { return 0; } } }
 fn d(s: &str) -> i32 { match s { S => { return 1; } "zz" => { return 2; } _ => { return 0; } } }

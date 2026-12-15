@@ -23,7 +23,7 @@
 // Package name and build TIER are different things (the rest of
 // `logos.std.wql.*` lives under `stdlib/mem/`, BELOW Canon — which is how Canon
 // may import the query surface in the first place). This module CONSUMES Canon
-// (`container_facts`, `canon_verdicts`, `parse_container_spec`), so it must be
+// (`container_facts`, `canon_verdicts`, `spec_doc_of_decl`), so it must be
 // built after logos-lcm, and lcm is the earliest tier where that holds. The mem
 // tier, where the rest of Deem lives, is built before logos-lcm: the facts this
 // binder validates against would not exist yet.
@@ -37,17 +37,19 @@
 package logos.std.wql.deem_bind;
 
 use logos.std.compiler.metaprog;      // ItemList, item_list_new, error, Emitter
-use logos.lcm.canon.spec;             // ContainerSpec / parse_container_spec /
+use logos.lcm.canon.spec;             // spec_doc_of_decl /
                                       // container_facts / cf_sub — Canon
                                       // SUPPLIES the facts this binder checks
 use logos.lcm.canon.canon;            // canon_verdicts — the JUDGE (ADR 0020 §5)
 use logos.lang.writ.container;        // Writ — the fact document
 use logos.lang.writ.anyval;           // WAny — its root
+use logos.lang.writ.wmap;             // the declaration's `pkg`
+use logos.lang.writ.wstring;          // WString
 use logos.lang.str;                   // str_byte_at
 use logos.mem.string;                 // String — the package, NUL-terminated
 use logos.std.wql.wql_surface_parser; // NOT used here — these three carry the
 use logos.std.wql.plan;               // MODULE-GRAPH edge for the query
-use logos.std.wql.ir;                 // vocabulary into the binding path, the
+use logos.mem.writ.el_ir;                 // vocabulary into the binding path, the
                                       // way container_item carried it before
                                       // the binder moved out of Canon.
 
@@ -93,12 +95,12 @@ pub struct PlanCmp<'d> { pub col: &'d str, pub op: i32, pub why: &'d str,
 //
 // Today it does exactly what the driver did: re-emit the query as an ordinary
 // `deem` over the family handle, whose materializer is the family's own
-// full-scan projection. `spec` is the class declaration, carried so the facts
-// — and through them the verdicts — are available; slice 3.1 starts reading
-// them. A leading `-` on `name` marks a non-pub query (the params.logos
+// full-scan projection. `class_path` names the class declaration, whose
+// document (container_decl_named) gives the facts and through them the
+// verdicts. A leading `-` on `name` marks a non-pub query (the params.logos
 // convention).
-pub fn __deem_bind<'d>(name: &str, params: &str, query: &str, family: &str,
-                   spec: &'d str, decl_pkg: &str) -> ItemList {
+pub fn __deem_bind(name: &str, params: &str, query: &str, family: &str,
+                   decl_pkg: &str, class_path: &str) -> ItemList {
     let out: ItemList = item_list_new();
     if name.len() == 0 || family.len() == 0 {
         error("deem bind: empty query name or family (driver seam regression?)");
@@ -113,15 +115,11 @@ pub fn __deem_bind<'d>(name: &str, params: &str, query: &str, family: &str,
     let priv0: bool = str_byte_at(name, 0i64) == 45u8;
     let vis_name: &str = if priv0 { unsafe { cf_sub(name, 1i64, name.len() as i64) } } else { name };
 
-    let nc: &str = spec_noncanonical_col(spec);
-    if nc.len() > 0 {
-        let mut m: String = String::from_str("deem bind: ICE — a class column type is not canonical (ADR 0059 R4b): `");
-        m.push_str(nc);
-        m.push_str("`");
-        error(m.as_str());
-        return out;
-    }
-    let facts: Writ = container_facts_in_program(family, spec);
+    // ADR 0059 D3: the facts read the class declaration's document.
+    let dk: Writ = container_decl_named(class_path);
+    let sdoc: Writ = writ_new(16384i64);
+    let sd: WAny = spec_doc_of_decl(&sdoc, &dk, &Vec::<TypeH>::new());
+    let facts: Writ = container_facts(family, sd);
     let froot: WAny = facts.root();
     if froot.is_null() || !froot.is_map() {
         error("deem bind: the class spec did not reconstruct into facts (spec drift?)");
@@ -129,11 +127,6 @@ pub fn __deem_bind<'d>(name: &str, params: &str, query: &str, family: &str,
     }
     let verd: Writ = canon_verdicts(&facts);
 
-    let mut cs: ContainerSpec<'d> = container_spec_new();
-    if !parse_container_spec(spec, &mut cs) {
-        error("deem bind: malformed class spec (driver seam regression?)");
-        return out;
-    }
 
     // ── the join: what the query DEMANDS ⋈ what the class CAN ─────────────
     // A strategy names the narrowing a specialized producer applies. `scan` is
@@ -181,7 +174,7 @@ pub fn __deem_bind<'d>(name: &str, params: &str, query: &str, family: &str,
     };
     let mut pkgz: String = String::new();
     // The root package has no name; the class's package stands in for it.
-    pkgz.push_str(if decl_pkg.len() > 0 { decl_pkg } else { cs.pkg });
+    pkgz.push_str(if decl_pkg.len() > 0 { decl_pkg } else { dk.root().as_map().get("pkg").as_wstr() });
     pkgz.push_u8(0u8);
     unsafe { logos_emit_item_blob_subst_pkg(&item, pkgz.as_ptr()); }
     return out;

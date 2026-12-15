@@ -175,14 +175,9 @@ fn scan_names(s: &str) -> NameList {
 }
 
 // ── Blob emission — one "schema" entry per requested schema ────────────────
-// Emits `{ "kind": "schema", "name": "…", "code": N, "fields": […] }` into the
-// @-literal body. Returns false when a diagnostic was raised.
-//
-// ⚠ It writes into a `String`, NOT into an Emitter: what is being composed here
-// is the WRIT DOCUMENT, which is reified whole (`parse_wstatic`) and spliced
-// into a quoted item — so no part of this file is a source chunk. See the
-// handler below for why the document itself cannot be quoted.
-fn emit_schema_entry(buf: &mut String, view: &OView, nm: &str) -> bool {
+// Pushes the quoted entry `{ "kind": "schema", "name": "…", "code": N,
+// "fields": […] }` onto `es`. Returns false when a diagnostic was raised.
+fn emit_schema_entry(es: &mut Vec<ExprBlob>, view: &OView, nm: &str) -> bool {
     let decl: WAny = find_decl_by_name(view, nm);
     if decl.is_null() {
         let mut m: String = String::new();
@@ -220,11 +215,8 @@ fn emit_schema_entry(buf: &mut String, view: &OView, nm: &str) -> bool {
         return false;
     }
 
-    buf.push_str("{\"kind\": \"schema\", \"name\": \"");
-    buf.push_str(nm);
-    buf.push_str("\", \"code\": ");
-    buf.push_u64(code.v);
-    buf.push_str(", \"fields\": [");
+    let cv: u64 = code.v;
+    let mut fs: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     let nf: u64 = view.ast_struct_field_count(decl);
     let mut i: u64 = 0 as u64;
     while i < nf {
@@ -238,31 +230,18 @@ fn emit_schema_entry(buf: &mut String, view: &OView, nm: &str) -> bool {
             if kl.ok { key = kl.v; }
         }
         let ft: FieldTy = classify_field_type(view, fld);
-        if i > (0 as u64) { buf.push_str(", "); }
-        buf.push_str("{\"name\": \"");
-        buf.push_str(fname);
-        buf.push_str("\", \"key\": ");
-        buf.push_u64(key);
-        buf.push_str(", \"ty\": \"");
-        buf.push_str(ft.ty);
-        buf.push_str("\"");
-        if str_eq(ft.ty, "edge") {
-            buf.push_str(", \"target\": \"");
-            buf.push_str(ft.target);
-            buf.push_str("\"");
-        }
+        let fty: &str = ft.ty;
+        let mut tg: Vec<Ident> = Vec::<Ident>::new();
+        if str_eq(ft.ty, "edge") { tg.push(Ident::new(ft.target)); }
         // The field's OWN type name, when the class representative is not it.
         // See `FieldTy`: this is the only surviving carrier of the width and
         // the signedness the class collapses.
-        if ft.src.len() > 0 && !str_eq(ft.src, ft.ty) {
-            buf.push_str(", \"src\": \"");
-            buf.push_str(ft.src);
-            buf.push_str("\"");
-        }
-        buf.push_str("}");
+        let mut sr: Vec<Ident> = Vec::<Ident>::new();
+        if ft.src.len() > 0 && !str_eq(ft.src, ft.ty) { sr.push(Ident::new(ft.src)); }
+        fs.push(quote_expr! { @{ "name": #fname, "key": #key, "ty": #fty, #( "target": #tg ),*, #( "src": #sr ),* } });
         i = i + (1 as u64);
     }
-    buf.push_str("]}");
+    es.push(quote_expr! { @{ "kind": "schema", "name": #nm, "code": #cv, "fields": [ #(#fs),* ] } });
     return true;
 }
 
@@ -299,44 +278,20 @@ pub fn schema_catalog(name: &str, s: &str) -> ItemList {
     let view: OView = oview_module_ast();
 
     // ── the DOCUMENT, then the ITEM AROUND IT (ADR 0024 S5) ────────────────
-    // The blob's SHAPE is a runtime value — N entries, each with M fields, and
-    // an extra `"target"` on the edge ones — so it cannot ride a static `@{…}`
-    // quote template. `emit_cfg_doc_multimap` (Canon's container_item) hit the
-    // same wall first and set the shape this follows: compose the document
-    // SOURCE, reify it ONCE with `parse_wstatic`, and splice the LIT_WSTATIC
-    // into a quoted item.
-    //
-    // ⚠ WHY NOT A REPEAT INSIDE THE `@{…}`, since that is the obvious idea and
-    // it does not work — both halves were probed, not assumed:
-    //   * `@{"entries": [ #( #ns ),* ]}` in a quote → `syntax error near '['`.
-    //   * even a scalar `@{"entries": #nm}` → `syntax error near ':'`.
-    // A quoted `@{…}` admits exactly ONE antiquote position, the `<type:#(t)>`
-    // TYPE slot container_item's fixed-shape cfg consts use; a VALUE inside the
-    // document has no antiquote at all. So the document is data that travels as
-    // its own source, the way mapping_item's string literal does — and the item
-    // around it (name, return type, body, the `from_static` call) is structure.
+    // The document is quoted (ADR 0059 gaps d/e): N entries, each with M
+    // fields, repeat as `#( … ),*` over quoted entry fragments, and a field's
+    // optional `"target"` / `"src"` repeats over a 0/1-length cursor.
     //
     // ⚠ A `use` inside the quote is NOT the chunk's old self-contained use-list
     // reappearing: `SchemaCatalog` and `WritStatic` are named by the emitted
     // body, and a quote's own imports are how a quote says that.
-    let mut doc: String = String::new();
-    doc.push_str("@{\"v\": 1, \"entries\": [");
+    let mut es: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     let mut i: usize = 0;
     while i < req.n {
-        if i > 0 { doc.push_str(", "); }
-        if !emit_schema_entry(&mut doc, &view, req.names[i]) { return out; }
+        if !emit_schema_entry(&mut es, &view, req.names[i]) { return out; }
         i = i + 1;
     }
-    doc.push_str("]}");
-
-    let blob: ExprBlob = parse_wstatic(doc.as_str());
-    if blob.ptr == (0 as *const u8) {
-        // A null blob would otherwise splice as NOTHING and the item would
-        // simply not appear — the silent-empty anti-diagnostic. Composed from
-        // reflected identifiers, so this means a seam regression, not user error.
-        error("schema_catalog!: the reflected catalog document did not parse (reflection seam regression?)");
-        return out;
-    }
+    let blob: ExprBlob = quote_expr! { @{ "v": 1, "entries": [ #(#es),* ] } };
     let nm: Ident = Ident::new(name);
     let q: QuoteItemBlob = quote_item! {
         use logos.mem.deem;

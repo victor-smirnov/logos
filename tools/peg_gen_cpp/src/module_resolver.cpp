@@ -87,12 +87,12 @@ static std::string package_of(const fs::path& p) {
 }
 
 // `%import "<spec>"` names EITHER a sibling file OR — as wql.peg does with
-// "logos.std.wql.el_parser" — the `%meta package:` of a grammar beside it.
+// "logos.mem.writ.el_parser" — the `%meta package:` of a grammar beside it.
 // peg_gen_logos never has to resolve this (it only re-emits the string as a
 // qualified call target and lets logosc's module system find it), so the two
 // generators had drifted: C++ joined the spec onto the directory verbatim and
-// looked for a file literally named `logos.std.wql.el_parser`.
-static fs::path resolve_import(const fs::path& dir, const std::string& spec) {
+// looked for a file literally named `logos.mem.writ.el_parser`.
+static fs::path resolve_import_in(const fs::path& dir, const std::string& spec) {
     fs::path direct = dir / spec;
     if (fs::exists(direct)) return direct;
     if (fs::exists(direct.string() + ".peg")) return direct.string() + ".peg";
@@ -107,9 +107,17 @@ static fs::path resolve_import(const fs::path& dir, const std::string& spec) {
 
 // ── DFS topological resolver ──────────────────────────────────────────────
 
+static fs::path resolve_import(const fs::path& dir, const std::string& spec, const std::vector<fs::path>& extra) {
+    if (fs::path p = resolve_import_in(dir, spec); !p.empty()) return p;
+    for (const auto& d : extra)
+        if (fs::path p = resolve_import_in(d, spec); !p.empty()) return p;
+    return {};
+}
+
 class Resolver {
 public:
-    explicit Resolver(std::vector<ResolvedModule>& out) : output_(out) {}
+    Resolver(std::vector<ResolvedModule>& out, const std::vector<fs::path>& import_dirs)
+        : output_(out), import_dirs_(import_dirs) {}
 
     bool visit(const fs::path& path, const std::string& alias) {
         std::string canonical;
@@ -145,11 +153,11 @@ public:
         auto imports = collect_imports(*grammar);
         fs::path parent = path.parent_path();
         for (const auto& imp : imports) {
-            fs::path imp_path = resolve_import(parent, imp.path);
+            fs::path imp_path = resolve_import(parent, imp.path, import_dirs_);
             if (imp_path.empty()) {
                 std::println(stderr,
                     "peg_gen: cannot resolve %import \"{}\" from '{}': neither a "
-                    "sibling file nor the `package:` of any .peg beside it",
+                    "sibling file nor the `package:` of any .peg beside it or in an --import-dir",
                     imp.path, path.string());
                 return false;
             }
@@ -169,6 +177,7 @@ public:
 
 private:
     std::vector<ResolvedModule>&  output_;
+    const std::vector<fs::path>&  import_dirs_;
     std::unordered_set<std::string> in_progress_;
     std::unordered_set<std::string> processed_;
 };
@@ -176,9 +185,9 @@ private:
 // ── Public API ────────────────────────────────────────────────────────────
 
 std::optional<std::vector<ResolvedModule>>
-resolve_modules(const std::string& root_path) {
+resolve_modules(const std::string& root_path, const std::vector<fs::path>& import_dirs) {
     std::vector<ResolvedModule> result;
-    Resolver resolver(result);
+    Resolver resolver(result, import_dirs);
 
     if (!resolver.visit(fs::path(root_path), /*alias=*/""))
         return std::nullopt;

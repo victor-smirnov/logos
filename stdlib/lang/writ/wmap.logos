@@ -26,8 +26,10 @@ use logos.lang.writ.array;       // WArray<WAny> + WAny::from(&Array) — for ne
 use logos.lang.hash;                // fnv1a_bytes
 use logos.lang.str;                 // str, str_eq
 use logos.lang.cell;
+use logos.lang.marker;              // PhantomData (WSlot)
 use logos.lang.ptr;                 // byte_add
 use logos.lang.panic;               // panic — over-capacity insert is a bounds violation
+use logos.lang.slice;               // slice_from_raw (a bytes field)
 
 /// Stores one open-addressing slot: two at-rest `WAny` words (key @0, val @8).
 #[pinned]
@@ -406,10 +408,10 @@ impl WMap<Wu6, WAny> {
         return unsafe { *(self.data.add(pos)) };
     }
 
-    /// Inserts or updates `key → val`; `key >= 52` is a silent no-op.
-    /// Panics when a NEW key would exceed the fixed capacity (over-capacity insert = bounds error).
+    /// Inserts or updates `key → val`.
+    /// Panics on `key >= 52` and when a NEW key would exceed the fixed capacity (bounds errors).
     pub fn set(self: &mut WMap<Wu6, WAny>, key: u8, val: WAny) {
-        if key >= 52u8 { return; }
+        if key >= 52u8 { panic("tiny map: key >= 52 (keys are 0..51)"); }
         unsafe {
             let bitmap: u64 = self.header & WTV_BITMAP_MASK;
             let kb: u64  = 1u64 << (key as u64);
@@ -430,6 +432,49 @@ impl WMap<Wu6, WAny> {
                 self.header = (bitmap | kb) | cap_bits | size_bits;
             }
             *(buf.add(pos)) = val;
+        }
+    }
+
+    /// Returns the value at `key` as a slot of this map's document (null when absent):
+    /// what a schema field is read from (`WritField::from_slot`).
+    pub fn slot<'w>(self: &'w WMap<Wu6, WAny>, key: u8) -> WSlot<'w> {
+        return unsafe { WSlot::assume(self.get(key)) };
+    }
+    /// The same, carrying the document's allocator `z` (a schema view's): a
+    /// nested view, sequence or map read from it can be written through.
+    pub fn slot_in<'w>(self: &'w WMap<Wu6, WAny>, key: u8, z: *mut u8) -> WSlot<'w> {
+        return unsafe { WSlot::assume_in(self.get(key), z) };
+    }
+
+    /// Returns `true` if every key whose bit is set in `mask` is present.
+    pub fn contains_all(self: &WMap<Wu6, WAny>, mask: u64) -> bool {
+        return (self.header & WTV_BITMAP_MASK & mask) == mask;
+    }
+
+    /// Stores `val` at `key`, or removes `key` when `val` is null: a schema
+    /// field's absence and a null value are one state (ADR 0065 W2).
+    pub fn put(self: &mut WMap<Wu6, WAny>, key: u8, val: WAny) {
+        if val.is_null() { self.remove(key); } else { self.set(key, val); }
+    }
+
+    /// Removes `key` and returns its value, or None when absent (Rust
+    /// `HashMap::remove`; Writ/C++ TinyObjectMap::remove). The later values shift
+    /// down one slot; the freed slot reads null.
+    pub fn remove(self: &mut WMap<Wu6, WAny>, key: u8) -> Option<WAny> {
+        if !self.contains(key) { return Option::None; }
+        unsafe {
+            let bitmap: u64 = self.header & WTV_BITMAP_MASK;
+            let kb: u64  = 1u64 << (key as u64);
+            let pos: usize = popcount_u64(bitmap & (kb - 1u64)) as usize;
+            let size: usize = ((self.header >> 58u64) & 0x3Fu64) as usize;
+            let cap: usize  = ((self.header >> 52u64) & 0x3Fu64) as usize;
+            let buf: *zoned mut WAny = self.data;
+            let v: WAny = *(buf.add(pos));
+            let mut i: usize = pos;
+            while i + 1 < size { *(buf.add(i)) = *(buf.add(i + 1)); i = i + 1; }
+            *(buf.add(size - 1)) = WAny::null();
+            self.header = (bitmap & !kb) | ((cap as u64) << 52u64) | (((size - 1) as u64) << 58u64);
+            return Option::Some(v);
         }
     }
 }
@@ -460,27 +505,30 @@ impl Writ {
     // which `make::<S>()` reinterprets (retype) to the typed view `S`.
     /// Allocates a schema-stamped TOM as a `WSchemaH` carrying the arena allocator.
     /// `make::<S>()` retypes the result to the typed view `S` (identical layout).
-    pub fn make_schema_h(self: &Writ, cap: i64, code: u64) -> WSchemaH {
-        let m: &mut WMap<Wu6, WAny> = self.tinymap(cap);
+    pub fn make_schema_h<'w>(self: &'w Writ, cap: i64, code: u64) -> WSchemaH<'w> {
+        let m: &'w mut WMap<Wu6, WAny> = self.tinymap(cap);
         m.set_schema_type_code(code);
-        return WSchemaH { m: m as *const WMap<Wu6, WAny>, z: self.allocator.get() as *mut u8 };
+        return WSchemaH { m: m, z: self.allocator.get() as *mut u8 };
     }
 }
 
 // ADR 0011 — the runtime shape of a schema view: a TOM pointer + the arena
 // allocator (for boxing wide values on write). The compiler's schema view type
 // `S` has this exact layout; `make::<S>()` reinterprets a WSchemaH as S.
-/// Carries the runtime shape of a schema view: TOM pointer + arena allocator (ADR 0011).
-/// The compiler's view type `S` has this exact layout; `make::<S>()` retypes `WSchemaH` to `S`.
-pub struct WSchemaH {
-    /// The underlying TOM (`WMap<Wu6, WAny>`) header.
-    pub m: *const WMap<Wu6, WAny>,
+// ADR 0065 W1: the TOM is borrowed for `'w`, the region of the `Writ` that
+// owns it, so a view and every borrowed value read through it (a `&str` field)
+// cannot outlive the document (Cap'n Proto's `Reader<'a>`).
+/// Carries the runtime shape of a schema view: TOM reference + arena allocator (ADR 0011).
+/// The compiler's view type `S<'w>` has this exact layout; `make::<S>()` retypes `WSchemaH<'w>` to `S<'w>`.
+pub struct WSchemaH<'w> {
+    /// The underlying TOM (`WMap<Wu6, WAny>`) header, borrowed from the document.
+    pub m: &'w WMap<Wu6, WAny>,
     /// Arena allocator for boxing wide values on write.
     pub z: *mut u8,
 }
 
 // ADR 0011 — WritField: the WAny↔T conversion behind schema field access. The
-// schema field-read/write sugar desugars to `T::from_wany(get(key))` /
+// schema field-read/write sugar desugars to `T::from_slot(m.slot(key))` /
 // `set(key, v.to_wany(z))`. Promoting the (formerly hardcoded) per-type switch to
 // a trait makes field types EXTENSIBLE (a user type becomes schema-storable by
 // implementing WritField) and is the seam that lets GENERIC schemas resolve their
@@ -489,50 +537,267 @@ pub struct WSchemaH {
 // conversions ignore it.
 /// Converts schema field values between `WAny` and `Self` (the seam behind schema field sugar).
 /// Implementing it makes a type schema-storable; generic schemas resolve it at monomorphization.
-pub trait WritField {
-    /// Materialises `Self` from a stored `WAny`.
-    fn from_wany(v: WAny) -> Self;
+// ADR 0065 W1: `'w` is the document's region. A field type that borrows from
+// the document (`&'w str`) names it, so a read through a view `S<'w>` yields a
+// value that cannot outlive the `Writ` (Cap'n Proto's `FromPointerReader<'a>`).
+/// A value stored in a document, with the document's region `'w`: what a schema
+/// field or a sequence element is read from (Cap'n Proto's `PointerReader<'a>`).
+/// The at-rest word is self-relative, so the slot carries the materialised value,
+/// not a reference to the word.
+pub struct WSlot<'w> {
+    /// The stored value (null when absent).
+    pub v: WAny,
+    /// The document's arena allocator, for a view read from the slot to write
+    /// through (null: the reader has none, and such a view is read-only for wide values).
+    pub z: *mut u8,
+    _r: PhantomData<&'w WAny>,
+}
+
+impl<'w> WSlot<'w> {
+    /// A slot of a value whose region the caller vouches for.
+    pub unsafe fn assume(v: WAny) -> WSlot<'w> { return WSlot { v: v, z: 0 as *mut u8, _r: PhantomData {} }; }
+    /// The same, carrying the document's allocator `z`.
+    pub unsafe fn assume_in(v: WAny, z: *mut u8) -> WSlot<'w> { return WSlot { v: v, z: z, _r: PhantomData {} }; }
+    /// Returns `true` if nothing is stored here.
+    pub fn is_null(self: WSlot<'w>) -> bool { return self.v.is_null(); }
+}
+
+pub trait WritField<'w> {
+    /// Materialises `Self` from a value stored in the document (a map field or an array element).
+    fn from_slot(s: WSlot<'w>) -> Self;
     /// Lowers `self` to a `WAny`; wide values box into allocator `z` (inline impls ignore it).
     fn to_wany(self: Self, z: *mut WritZone) -> WAny;
 }
 
-impl WritField for bool {
-    fn from_wany(v: WAny) -> bool { return v.as_bool(); }
+impl<'w> WritField<'w> for bool {
+    fn from_slot(s: WSlot<'w>) -> bool { return s.v.as_bool(); }
     fn to_wany(self: bool, z: *mut WritZone) -> WAny { return WAny::from(self); }
 }
-impl WritField for i64 {
-    fn from_wany(v: WAny) -> i64 { return v.as_i64(); }
+impl<'w> WritField<'w> for i64 {
+    fn from_slot(s: WSlot<'w>) -> i64 { return s.v.as_i64(); }
     fn to_wany(self: i64, z: *mut WritZone) -> WAny { return unsafe { make_int(z, self) }; }
 }
-// Rust shape: the field type is the borrowed `&'a str` (a by-value `str` has no size);
-// the slice points into the WAny's arena, so its region is the impl's own.
-impl<'a> WritField for &'a str {
-    fn from_wany(v: WAny) -> &'a str { return v.as_wstr(); }
-    fn to_wany(self: &'a str, z: *mut WritZone) -> WAny {
+// Rust shape: the field type is the borrowed `&'w str` (a by-value `str` has no size);
+// the slice points into the document's arena, so its region is the document's.
+impl<'w> WritField<'w> for &'w str {
+    fn from_slot(s: WSlot<'w>) -> &'w str { return s.v.as_wstr(); }
+    fn to_wany(self: &'w str, z: *mut WritZone) -> WAny {
         return unsafe { WAny::ref_to(wstring_in_alloc(z, self) as *const u8) };
     }
 }
-impl WritField for WAny {
-    fn from_wany(v: WAny) -> WAny { return v; }
+impl<'w> WritField<'w> for WAny {
+    fn from_slot(s: WSlot<'w>) -> WAny { return s.v; }
     fn to_wany(self: WAny, z: *mut WritZone) -> WAny { return self; }
 }
 // Inline-fitting integers (WAny::from has a Pod ctor; allocator unused).
-impl WritField for i8  { fn from_wany(v: WAny) -> i8  { return v.as_i64() as i8;  } fn to_wany(self: i8,  z: *mut WritZone) -> WAny { return WAny::from(self); } }
-impl WritField for u8  { fn from_wany(v: WAny) -> u8  { return v.as_u64() as u8;  } fn to_wany(self: u8,  z: *mut WritZone) -> WAny { return WAny::from(self); } }
-impl WritField for i16 { fn from_wany(v: WAny) -> i16 { return v.as_i64() as i16; } fn to_wany(self: i16, z: *mut WritZone) -> WAny { return WAny::from(self); } }
-impl WritField for u16 { fn from_wany(v: WAny) -> u16 { return v.as_u64() as u16; } fn to_wany(self: u16, z: *mut WritZone) -> WAny { return WAny::from(self); } }
-impl WritField for i24 { fn from_wany(v: WAny) -> i24 { return v.as_i64() as i24; } fn to_wany(self: i24, z: *mut WritZone) -> WAny { return WAny::from(self); } }
-impl WritField for u24 { fn from_wany(v: WAny) -> u24 { return v.as_u64() as u24; } fn to_wany(self: u24, z: *mut WritZone) -> WAny { return WAny::from(self); } }
-impl WritField for i56 { fn from_wany(v: WAny) -> i56 { return v.as_i64() as i56; } fn to_wany(self: i56, z: *mut WritZone) -> WAny { return WAny::from(self); } }
+impl<'w> WritField<'w> for i8  { fn from_slot(s: WSlot<'w>) -> i8  { return s.v.as_i64() as i8;  } fn to_wany(self: i8,  z: *mut WritZone) -> WAny { return WAny::from(self); } }
+impl<'w> WritField<'w> for u8  { fn from_slot(s: WSlot<'w>) -> u8  { return s.v.as_u64() as u8;  } fn to_wany(self: u8,  z: *mut WritZone) -> WAny { return WAny::from(self); } }
+impl<'w> WritField<'w> for i16 { fn from_slot(s: WSlot<'w>) -> i16 { return s.v.as_i64() as i16; } fn to_wany(self: i16, z: *mut WritZone) -> WAny { return WAny::from(self); } }
+impl<'w> WritField<'w> for u16 { fn from_slot(s: WSlot<'w>) -> u16 { return s.v.as_u64() as u16; } fn to_wany(self: u16, z: *mut WritZone) -> WAny { return WAny::from(self); } }
+impl<'w> WritField<'w> for i24 { fn from_slot(s: WSlot<'w>) -> i24 { return s.v.as_i64() as i24; } fn to_wany(self: i24, z: *mut WritZone) -> WAny { return WAny::from(self); } }
+impl<'w> WritField<'w> for u24 { fn from_slot(s: WSlot<'w>) -> u24 { return s.v.as_u64() as u24; } fn to_wany(self: u24, z: *mut WritZone) -> WAny { return WAny::from(self); } }
+impl<'w> WritField<'w> for i56 { fn from_slot(s: WSlot<'w>) -> i56 { return s.v.as_i64() as i56; } fn to_wany(self: i56, z: *mut WritZone) -> WAny { return WAny::from(self); } }
 // Wide / boxing integers + floats (need the arena allocator z).
-impl WritField for i32   { fn from_wany(v: WAny) -> i32   { return v.as_i64() as i32;   } fn to_wany(self: i32,   z: *mut WritZone) -> WAny { return unsafe { make_int(z, self as i64) }; } }
-impl WritField for isize { fn from_wany(v: WAny) -> isize { return v.as_i64() as isize; } fn to_wany(self: isize, z: *mut WritZone) -> WAny { return unsafe { make_int(z, self as i64) }; } }
-impl WritField for u32   { fn from_wany(v: WAny) -> u32   { return v.as_u64() as u32;   } fn to_wany(self: u32,   z: *mut WritZone) -> WAny { return unsafe { box_u64(z, self as u64) }; } }
-impl WritField for u56   { fn from_wany(v: WAny) -> u56   { return v.as_u64() as u56;   } fn to_wany(self: u56,   z: *mut WritZone) -> WAny { return unsafe { box_u64(z, self as u64) }; } }
-impl WritField for u64   { fn from_wany(v: WAny) -> u64   { return v.as_u64();          } fn to_wany(self: u64,   z: *mut WritZone) -> WAny { return unsafe { box_u64(z, self) }; } }
-impl WritField for usize { fn from_wany(v: WAny) -> usize { return v.as_u64() as usize; } fn to_wany(self: usize, z: *mut WritZone) -> WAny { return unsafe { box_u64(z, self as u64) }; } }
-impl WritField for f32   { fn from_wany(v: WAny) -> f32   { return v.as_f32();          } fn to_wany(self: f32,   z: *mut WritZone) -> WAny { return unsafe { box_f32(z, self) }; } }
-impl WritField for f64   { fn from_wany(v: WAny) -> f64   { return v.as_f64();          } fn to_wany(self: f64,   z: *mut WritZone) -> WAny { return unsafe { box_f64(z, self) }; } }
+impl<'w> WritField<'w> for i32   { fn from_slot(s: WSlot<'w>) -> i32   { return s.v.as_i64() as i32;   } fn to_wany(self: i32,   z: *mut WritZone) -> WAny { return unsafe { make_int(z, self as i64) }; } }
+impl<'w> WritField<'w> for isize { fn from_slot(s: WSlot<'w>) -> isize { return s.v.as_i64() as isize; } fn to_wany(self: isize, z: *mut WritZone) -> WAny { return unsafe { make_int(z, self as i64) }; } }
+impl<'w> WritField<'w> for u32   { fn from_slot(s: WSlot<'w>) -> u32   { return s.v.as_u64() as u32;   } fn to_wany(self: u32,   z: *mut WritZone) -> WAny { return unsafe { box_u64(z, self as u64) }; } }
+impl<'w> WritField<'w> for u56   { fn from_slot(s: WSlot<'w>) -> u56   { return s.v.as_u64() as u56;   } fn to_wany(self: u56,   z: *mut WritZone) -> WAny { return unsafe { box_u64(z, self as u64) }; } }
+impl<'w> WritField<'w> for u64   { fn from_slot(s: WSlot<'w>) -> u64   { return s.v.as_u64();          } fn to_wany(self: u64,   z: *mut WritZone) -> WAny { return unsafe { box_u64(z, self) }; } }
+impl<'w> WritField<'w> for usize { fn from_slot(s: WSlot<'w>) -> usize { return s.v.as_u64() as usize; } fn to_wany(self: usize, z: *mut WritZone) -> WAny { return unsafe { box_u64(z, self as u64) }; } }
+impl<'w> WritField<'w> for f32   { fn from_slot(s: WSlot<'w>) -> f32   { return s.v.as_f32();          } fn to_wany(self: f32,   z: *mut WritZone) -> WAny { return unsafe { box_f32(z, self) }; } }
+impl<'w> WritField<'w> for f64   { fn from_slot(s: WSlot<'w>) -> f64   { return s.v.as_f64();          } fn to_wany(self: f64,   z: *mut WritZone) -> WAny { return unsafe { box_f64(z, self) }; } }
+
+// ADR 0065 W2: an `Option<T>` field. Absent (or null) reads as `None`; `None`
+// lowers to the null `WAny`, which the field write (`WMap::put`) stores as an
+// absent key (protobuf 3 `optional`, Cap'n Proto: presence is the key itself).
+impl<'w, T: WritField<'w>> WritField<'w> for Option<T> {
+    fn from_slot(s: WSlot<'w>) -> Option<T> {
+        if s.v.is_null() { return Option::None; }
+        return Option::Some(T::from_slot(s));
+    }
+    fn to_wany(self: Option<T>, z: *mut WritZone) -> WAny {
+        return match self { Option::Some(v) => v.to_wany(z), Option::None => WAny::null() };
+    }
+}
+
+// ── ADR 0065 W3: composite field types ─────────────────────────────────────
+
+// The one check every composite write makes: the stored value is a Ref, and a
+// Ref is meaningful only inside its own arena. A view, sequence or map built
+// in another document (or bound without an allocator) is refused, not linked.
+fn w3_same_doc(have: *mut u8, z: *mut WritZone) {
+    if have == (0 as *mut u8) || have != (z as *mut u8) {
+        panic("schema field write: the value belongs to another document (or to a read-only view); build it in this one");
+    }
+}
+
+/// Implemented by every schema view `S<'w>`: the compiler declares it with the
+/// schema. It makes a schema a `WritField` (a nested field, a sequence element,
+/// a generic schema's argument) through the impl below.
+pub trait SchemaView<'w> { }
+
+// A schema view's layout is `WSchemaH<'w>` ({m, z}); the conversion is through it.
+impl<'w, S: SchemaView<'w>> WritField<'w> for S {
+    fn from_slot(s: WSlot<'w>) -> S {
+        let h: WSchemaH<'w> = WSchemaH { m: unsafe { &*(s.v.resolve() as *const WMap<Wu6, WAny>) }, z: s.z };
+        return unsafe { logos.lang.ptr::read(&h as *const WSchemaH<'w> as *const S) };
+    }
+    fn to_wany(self: S, z: *mut WritZone) -> WAny {
+        let h: WSchemaH<'w> = unsafe { logos.lang.ptr::read(&self as *const S as *const WSchemaH<'w>) };
+        w3_same_doc(h.z, z);
+        return WAny::from(h.m);
+    }
+}
+
+/// A sequence field `xs: WSeq<T> = N`: a typed view over a heterogeneous Writ
+/// array in the document, `'w`-bound (FlatBuffers' `Vector<'a, T>`). An absent
+/// field reads as an empty sequence.
+pub struct WSeq<'w, T> {
+    a: *mut WArray<WAny>,
+    z: *mut u8,
+    _r: PhantomData<&'w T>,
+}
+
+impl<'w, T: WritField<'w>> WSeq<'w, T> {
+    /// Returns the number of elements.
+    pub fn len(self: WSeq<'w, T>) -> i64 {
+        if self.a == (0 as *mut WArray<WAny>) { return 0i64; }
+        return unsafe { warray_len(self.a as *const WArray<WAny>) };
+    }
+    /// Returns `true` if there are no elements.
+    pub fn is_empty(self: WSeq<'w, T>) -> bool { return self.len() == 0i64; }
+    /// Returns element `i`. Panics when `i` is out of bounds.
+    pub fn get(self: WSeq<'w, T>, i: i64) -> T {
+        if i < 0i64 || i >= self.len() { panic("WSeq::get: index out of bounds"); }
+        return T::from_slot(unsafe { WSlot::assume_in(array_get_unchecked(self.a as *const WArray<WAny>, i), self.z) });
+    }
+    /// Appends `v`, growing in the document's arena.
+    /// Panics on a sequence read without an allocator or never created.
+    pub fn push(self: WSeq<'w, T>, v: T) {
+        if self.a == (0 as *mut WArray<WAny>) || self.z == (0 as *mut u8) {
+            panic("WSeq::push: a read-only or absent sequence (create it with Writ::seq)");
+        }
+        let w: WAny = v.to_wany(self.z as *mut WritZone);
+        unsafe { warray_push_in(self.a, self.z, w); }
+    }
+}
+
+impl<'w, T: WritField<'w>> WritField<'w> for WSeq<'w, T> {
+    fn from_slot(s: WSlot<'w>) -> WSeq<'w, T> {
+        return WSeq { a: s.v.resolve() as *mut WArray<WAny>, z: s.z, _r: PhantomData {} };
+    }
+    fn to_wany(self: WSeq<'w, T>, z: *mut WritZone) -> WAny {
+        w3_same_doc(self.z, z);
+        return unsafe { WAny::ref_to(self.a as *const u8) };
+    }
+}
+
+/// A string-keyed map field `m: WDict<V> = N`: a typed view over a Writ map in
+/// the document, `'w`-bound. An absent field reads as an empty map.
+pub struct WDict<'w, V> {
+    d: *mut WMap<WString, WAny>,
+    z: *mut u8,
+    _r: PhantomData<&'w V>,
+}
+
+impl<'w, V: WritField<'w>> WDict<'w, V> {
+    /// Returns the number of entries.
+    pub fn len(self: WDict<'w, V>) -> i64 {
+        if self.d == (0 as *mut WMap<WString, WAny>) { return 0i64; }
+        return unsafe { (*self.d).count };
+    }
+    /// Returns `true` if `key` is present.
+    pub fn contains(self: WDict<'w, V>, key: &str) -> bool {
+        if self.d == (0 as *mut WMap<WString, WAny>) { return false; }
+        return unsafe { !om_get(self.d as *const WMap<WString, WAny>, key).is_null() };
+    }
+    /// Returns the value at `key`, or `None` when absent.
+    pub fn get(self: WDict<'w, V>, key: &str) -> Option<V> {
+        if self.d == (0 as *mut WMap<WString, WAny>) { return Option::None; }
+        let v: WAny = unsafe { om_get(self.d as *const WMap<WString, WAny>, key) };
+        if v.is_null() { return Option::None; }
+        return Option::Some(V::from_slot(unsafe { WSlot::assume_in(v, self.z) }));
+    }
+    /// Inserts or updates `key → v` in the document's arena.
+    /// Panics on a map read without an allocator or never created.
+    pub fn set(self: WDict<'w, V>, key: &str, v: V) {
+        if self.d == (0 as *mut WMap<WString, WAny>) || self.z == (0 as *mut u8) {
+            panic("WDict::set: a read-only or absent map (create it with Writ::dict)");
+        }
+        let w: WAny = v.to_wany(self.z as *mut WritZone);
+        unsafe { om_set(self.d, self.z as *mut WritZone, key, w); }
+    }
+    /// Returns the slot count, for iteration over `0..slots()` with `key_at` / `val_at`.
+    pub fn slots(self: WDict<'w, V>) -> i64 {
+        if self.d == (0 as *mut WMap<WString, WAny>) { return 0i64; }
+        return unsafe { (*self.d).cap };
+    }
+    /// Returns the key at slot `i`, or `None` for an empty slot.
+    pub fn key_at(self: WDict<'w, V>, i: i64) -> Option<&'w str> {
+        let k: WAny = unsafe { (*self.d).key_at(i) };
+        if k.is_null() { return Option::None; }
+        return Option::Some(k.as_wstr());
+    }
+    /// Returns the value at slot `i`, or `None` for an empty slot.
+    pub fn val_at(self: WDict<'w, V>, i: i64) -> Option<V> {
+        let v: WAny = unsafe { (*self.d).val_at(i) };
+        if v.is_null() { return Option::None; }
+        return Option::Some(V::from_slot(unsafe { WSlot::assume_in(v, self.z) }));
+    }
+}
+
+impl<'w, V: WritField<'w>> WritField<'w> for WDict<'w, V> {
+    fn from_slot(s: WSlot<'w>) -> WDict<'w, V> {
+        return WDict { d: s.v.resolve() as *mut WMap<WString, WAny>, z: s.z, _r: PhantomData {} };
+    }
+    fn to_wany(self: WDict<'w, V>, z: *mut WritZone) -> WAny {
+        w3_same_doc(self.z, z);
+        return unsafe { WAny::ref_to(self.d as *const u8) };
+    }
+}
+
+impl Writ {
+    /// Creates an empty sequence of capacity `cap` in this document (for a `WSeq<T>` field).
+    pub fn seq<'w, T: WritField<'w>>(self: &'w Writ, cap: i64) -> WSeq<'w, T> {
+        let z: *mut u8 = self.allocator.get() as *mut u8;
+        return WSeq { a: unsafe { warray_new_in(z, cap) }, z: z, _r: PhantomData {} };
+    }
+    /// Creates an empty string-keyed map with at least `cap` slots in this document (for a `WDict<V>` field).
+    pub fn dict<'w, V: WritField<'w>>(self: &'w Writ, cap: i64) -> WDict<'w, V> {
+        let d: *mut WMap<WString, WAny> = unsafe { om_new(self as *const Writ as *mut Writ, round_pow2(cap)) };
+        return WDict { d: d, z: self.allocator.get() as *mut u8, _r: PhantomData {} };
+    }
+}
+
+// A bytes field `b: &[u8] = N`: stored as a typed `u8[]` array (wire code 2101),
+// read as a slice of the document's arena. An absent field reads as empty.
+impl<'w> WritField<'w> for &'w [u8] {
+    fn from_slot(s: WSlot<'w>) -> &'w [u8] {
+        if s.v.is_null() { return unsafe { slice_from_raw::<u8>(1 as *const u8, 0usize) }; }
+        let a: *const WArray<u8> = s.v.resolve() as *const WArray<u8>;
+        return unsafe { slice_from_raw::<u8>(a.data as *const u8, a.len as usize) };
+    }
+    fn to_wany(self: &'w [u8], z: *mut WritZone) -> WAny {
+        unsafe {
+            let n: i64 = self.len() as i64;
+            let hdr: *mut WArray<u8> = alloc_tagged(z, sizeof::<WArray<u8>>() as i64, 2101u64) as *mut WArray<u8>;
+            let buf: *mut u8 = allocator_alloc(z, if n == 0i64 { 1i64 } else { n }, 1i64) as *mut u8;
+            let mut i: i64 = 0i64;
+            while i < n { *(buf.add(i as usize)) = self[i as usize]; i = i + 1i64; }
+            hdr.len = n;
+            hdr.cap = n;
+            hdr.data = buf;
+            return WAny::ref_to(hdr as *const u8);
+        }
+    }
+}
+
+/// Reads field `key` of `m`, or `d` when the key is absent: a schema field
+/// with `#[default(expr)]` (ADR 0065 W2). The default is never stored.
+pub fn schema_field_or<'w, T: WritField<'w>>(m: &'w WMap<Wu6, WAny>, key: u8, d: T) -> T {
+    if m.contains(key) { return T::from_slot(m.slot(key)); }
+    return d;
+}
 
 impl WAny {
     /// Wraps a tiny map as a heterogeneous `WAny` value (a Ref to its header).

@@ -1,0 +1,1 @@
+quote_item!: a type fragment (parse_type / quote_type!) is spliced where an expression goes

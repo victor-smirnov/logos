@@ -1,0 +1,28 @@
+// ADR 0055 R4a: `UnsafeCell<T: ?Sized>`, `Cell<T: ?Sized>`, `RefCell<T: ?Sized>` (and `Ref` / `RefMut`) as
+// core's, so `Box<Cell<S>>` / `Box<RefCell<S>>` coerce to `Box<Cell<dyn Tr>>` / `Box<RefCell<dyn Tr>>` by the
+// struct-tail `Unsize` (the last field, through `UnsafeCell`), and the unsized-receiver API (`get_mut`, `as_ptr`,
+// `borrow`, `borrow_mut`, `try_borrow_mut`) answers through it. Before, "type argument 'dyn Tr' ... requires
+// `Sized`". rustc 1.98.1 twin: the same output.
+package a55_r4a_cell_unsized_tail;
+use logos.lang.cell; use logos.mem.boxed; use logos.std.fmt;
+trait Tr { fn m(&self) -> i64; fn bump(&mut self); }
+struct S { a: i64 }
+impl Tr for S { fn m(&self) -> i64 { self.a } fn bump(&mut self) { self.a += 1; } }
+impl Drop for S { fn drop(&mut self) { println!("drop {}", self.a); } }
+fn cell() {
+    let c: Box<Cell<S>> = Box::new(Cell::new(S { a: 1 }));
+    let mut d: Box<Cell<dyn Tr>> = c;
+    d.get_mut().bump();
+    println!("{}", d.get_mut().m());
+    let r: &Cell<dyn Tr> = &*d;
+    println!("{}", unsafe { (*r.as_ptr()).m() });
+}
+fn refcell() {
+    let c: Box<RefCell<S>> = Box::new(RefCell::new(S { a: 10 }));
+    let d: Box<RefCell<dyn Tr>> = c;
+    d.borrow_mut().bump();
+    println!("{}", d.borrow().m());
+    { let g = d.borrow(); println!("{}", d.try_borrow_mut().is_err()); println!("{}", g.m()); }
+    println!("{}", d.try_borrow_mut().is_ok());
+}
+fn main() { cell(); refcell(); println!("end"); }

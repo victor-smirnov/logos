@@ -42,6 +42,6 @@ fn main() -> i32 { unsafe {
 
     let p = quote_ty! { ($h10, $tb) };
     let direct = type_of::<(i32, bool)>();
-    if p.uid != direct.uid { return 1; }
+    if p.uid() != direct.uid() { return 1; }
     return 0;
 } }

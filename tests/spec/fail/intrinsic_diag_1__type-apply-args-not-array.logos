@@ -9,6 +9,6 @@ fn get_args() -> [Type; 2] { return [type_of::<i32>(), type_of::<bool>()]; }
 
 fn main() -> i32 { unsafe {
     let t = type_apply("Pair", get_args());
-    if t.uid == 0u64 { return 1; }
+    if t.uid() == 0u128 { return 1; }
     return 0;
 } }

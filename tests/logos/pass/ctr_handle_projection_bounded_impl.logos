@@ -1,0 +1,40 @@
+// A generic impl with a bound (`impl<M: ZStore> Ver for W<M>`) called through
+// a bound (`gen<S: Ver>`) at `W<Handle>`, where `Handle` is a container
+// family's `<typeof(ZRows) as CtrFamily>::Handle`. Mono's first pass runs
+// before the factory drain emits the family's `impl CtrFamily`, so the
+// projection inside `W<…>` is unresolved there; the bound's method was then an
+// ICE ("resolves to no impl at the concrete receiver"). The receiver is not
+// concrete while it holds an unresolved projection: the call waits for the
+// pass after the drain. Expected by hand: 7, then 1 (one entry inserted).
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.mem.string;
+use logos.std.io;
+
+container ZRows { kind ordered_map; entry { key: str, val: i64 } measure max(key); }
+
+pub trait Ver { fn ver(self: &Self) -> u64; }
+pub struct W<M> { m: M }
+impl<M: ZStore> Ver for W<M> {
+    fn ver(self: &W<M>) -> u64 { return 7u64; }
+}
+fn gen<S: Ver>(s: &S) -> u64 { return s.ver(); }
+
+fn main() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut h = create_ctr::<typeof(ZRows)>(&s1, 1u64).unwrap();
+    h.insert("a", 1i64).unwrap();
+    let w: W<<typeof(ZRows) as CtrFamily>::Handle> = W { m: h };
+    let mut out: String = String::new();
+    out.push_i64(gen(&w) as i64);
+    out.push_str(" ");
+    out.push_i64(w.m.z_weight("a".as_bytes()));
+    println_string(&out);
+    return 0i32;
+}

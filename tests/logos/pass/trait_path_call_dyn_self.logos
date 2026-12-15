@@ -1,0 +1,41 @@
+// A trait item called by path at a borrowed object or slice, `Self` inferred from the fat reference:
+// `Tk7::lk(t)` with `t: &(dyn Tk7 + 'static)` (the squeue program), `<dyn Tk7 as Tk7>::lk(t)` with the item's
+// own region instantiated, `&mut dyn`, a supertrait's item, `&[i64]`, `&*Box<dyn A>`. rustc 1.98.1 prints the same.
+package trait_path_call_dyn_self;
+use logos.std.fmt;
+use logos.mem.boxed;
+static G: i64 = 7;
+static P: i64 = 5;
+trait Tk7 { fn lk<'a>(&self) -> &'a i64 where Self: 'a; }
+struct W<A> { a: A }
+impl<A> Tk7 for W<A> { fn lk<'a>(&self) -> &'a i64 where Self: 'a { &G } }
+trait Tk { fn lk<'a>(&'a self) -> &'a i64; }
+struct S { v: i64 }
+impl Tk for S { fn lk<'a>(&'a self) -> &'a i64 { &self.v } }
+trait L { fn n(&self) -> usize; }
+impl L for [i64] { fn n(&self) -> usize { self.len() } }
+trait M { fn bump(&mut self) -> i64; }
+struct C { n: i64 }
+impl M for C { fn bump(&mut self) -> i64 { self.n += 1; self.n } }
+trait A { fn a(&self) -> i64; }
+trait B: A { fn b(&self) -> i64; }
+impl A for C { fn a(&self) -> i64 { 1 } }
+impl B for C { fn b(&self) -> i64 { 2 } }
+fn go(t: &(dyn Tk7 + 'static)) -> &'static i64 { Tk7::lk(t) }
+fn go_q(t: &(dyn Tk7 + 'static)) -> &'static i64 { <dyn Tk7 as Tk7>::lk(t) }
+fn go_lk<'b>(t: &'b dyn Tk) -> &'b i64 { Tk::lk(t) }
+fn go_m(t: &mut dyn M) -> i64 { M::bump(t); M::bump(t) }
+fn go_s(t: &dyn B) -> i64 { A::a(t) + B::b(t) * 10 }
+fn main() {
+    let w = W { a: &P };
+    println!("{} {}", *go(&w), *go_q(&w));
+    let s = S { v: 4 };
+    println!("{}", *go_lk(&s));
+    let v = [1i64, 2, 3];
+    let sl: &[i64] = &v;
+    println!("{} {}", L::n(sl), <[i64] as L>::n(sl));
+    let mut c = C { n: 0 };
+    println!("{} {}", go_m(&mut c), go_s(&c));
+    let b: Box<dyn A> = Box::new(C { n: 0 });
+    println!("{}", A::a(&*b));
+}

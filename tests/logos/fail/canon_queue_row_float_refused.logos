@@ -1,0 +1,16 @@
+// ADR 0020 §4: a queue stores each row as order-preserving bytes (RowKey), so
+// every row column needs an order; a float has none (as in Rust).
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.lcm.canon.queue;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.lang.rc;
+use logos.lang.result;
+
+container Events { kind queue; entry { id: u64, w: f64 } }
+
+fn main() -> i32 { return 0i32; }

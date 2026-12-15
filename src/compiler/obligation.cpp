@@ -354,6 +354,8 @@ struct Solver {
             if (k == K::Tuple) return all_hold(trait, self.tuple_elems());
             if (k == K::Array) return all_hold(trait, {self.elem()});
             if (k == K::Closure && self.closure_literal_id()) return all_hold(trait, self.closure_captures());
+            if ((k == K::Struct || k == K::ZonedStruct || k == K::Enum) && env.nominal_copy && env.nominal_copy(self))
+                return true;
             return std::nullopt;
         }
         // ADR 0053 D6: a closure is Clone iff every capture field is (rustc's builtin

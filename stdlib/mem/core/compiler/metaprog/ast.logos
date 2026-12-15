@@ -14,6 +14,7 @@ package logos.std.compiler.metaprog;
 use logos.lang.writ.wstatic;    // WritStatic — the quote/metacall splice handle ({ptr})
 use logos.lang.writ.anyval;     // WAny
 use logos.lang.writ.wmap;       // WMap<Wu6,WAny> (for schema_type_code on type_from_anyval)
+use logos.lang.writ.type_doc;   // TypeDoc — the document a Type views (ADR 0060 D7)
 use logos.lang.writ.wstring;
 use logos.mem.string;
 use logos.mem.collections.vec;
@@ -30,35 +31,49 @@ pub struct Item {
     pub raw: WAny,
 }
 
-/// Type-level value handle produced by `type_of::<T>()`.
+/// Type-level value handle produced by `type_of::<T>()`: a view of the type's document (ADR 0060 D7).
 ///
-/// `kind` is a TYPE_KIND_* constant (generated from the compiler's `LogosType::Kind`);
-/// `name`/`size`/`align`/`uid` are filled by the compiler when materialising a `Type` literal.
+/// `d` is the document's address (a schema-107 map, `<type:T>`'s value), or null for a value
+/// `type_from_anyval` could not decode; every accessor answers zero/empty on null.
 pub struct Type {
-    /// The kind: a TYPE_KIND_* constant.
-    pub kind: u32,
-    /// Type name (rodata-backed; empty on values decoded by `type_from_anyval`).
-    pub name: &'static str,
-    /// Size of the type in bytes.
-    pub size: i64,
-    /// Alignment of the type in bytes.
-    pub align: i64,
-    /// Compiler-assigned unique type id.
-    pub uid: u64,
+    /// The type document's address.
+    pub d: *const u8,
 }
+impl Copy for Type {}
+
+/// The type of the value `v` points to: its dynamic type behind a `&dyn Tr` (read through the vtable,
+/// as C++ `typeid` reads a polymorphic object's), else `type_of::<T>()` (ADR 0060 R7).
+pub fn type_of_val<T: ?Sized>(v: &T) -> Type { return typeof_val(v); }
 
 impl Type {
+    /// The document this value views; a panic on a null value.
+    pub fn doc(self) -> TypeDoc { return TypeDoc::of(unsafe { WAny::ref_to(self.d) }); }
+    /// True when the value views a document (`type_from_anyval` answers null for anything else).
+    pub fn is_some(self) -> bool { return self.d != (0 as *const u8); }
+    /// The kind: a TYPE_KIND_* constant.
+    pub fn kind(self) -> u32 { return if self.is_some() { self.doc().kind() } else { 0u32 }; }
+    /// The nominal TypeId uid (`TypeId`, Writ schema codes and the document carry the same one).
+    pub fn uid(self) -> u128 { return if self.is_some() { self.doc().uid() } else { 0u128 }; }
+    /// The resolved type in rustc display form (`std::any::type_name`'s spelling).
+    pub fn name(self) -> &'static str { return if self.is_some() { self.doc().name() } else { "" }; }
+    /// Size in bytes; 0 for an unsized type or a generic constructor.
+    pub fn size(self) -> i64 { return if self.is_some() && self.doc().is_sized() { self.doc().size() as i64 } else { 0i64 }; }
+    /// Alignment in bytes; 0 for an unsized type or a generic constructor.
+    pub fn align(self) -> i64 { return if self.is_some() && self.doc().is_sized() { self.doc().align() as i64 } else { 0i64 }; }
+    /// A generic constructor's (`generic_of`) parameter count; an array's length otherwise.
+    pub fn arity(self) -> i64 { return if self.is_some() && self.doc().has_len() { self.doc().len() as i64 } else { 0i64 }; }
+
     /// Returns `true` if the kind is `Void`.
-    pub fn is_void(&self) -> bool { return self.kind == TYPE_KIND_VOID; }
+    pub fn is_void(&self) -> bool { return self.kind() == TYPE_KIND_VOID; }
     /// Returns `true` if the kind is `Bool`.
-    pub fn is_bool(&self) -> bool { return self.kind == TYPE_KIND_BOOL; }
+    pub fn is_bool(&self) -> bool { return self.kind() == TYPE_KIND_BOOL; }
 
     /// Returns `true` for integer kinds of every width and signedness, `usize`/`isize` included.
-    pub fn is_integer(&self) -> bool { return kind_is_signed_int(self.kind) || kind_is_unsigned_int(self.kind); }
+    pub fn is_integer(&self) -> bool { return kind_is_signed_int(self.kind()) || kind_is_unsigned_int(self.kind()); }
 
     /// Returns `true` if the kind is `F32` or `F64`.
     pub fn is_float(&self) -> bool {
-        return self.kind == TYPE_KIND_F32 || self.kind == TYPE_KIND_F64;
+        return self.kind() == TYPE_KIND_F32 || self.kind() == TYPE_KIND_F64;
     }
 
     /// Returns `true` for bool, float, and integer kinds; not `Void`, `char` or a compound kind.
@@ -66,22 +81,22 @@ impl Type {
 
     /// Returns `true` if the kind is `Struct` or `ZonedStruct`.
     pub fn is_struct(&self) -> bool {
-        return self.kind == TYPE_KIND_STRUCT || self.kind == TYPE_KIND_ZONED_STRUCT;
+        return self.kind() == TYPE_KIND_STRUCT || self.kind() == TYPE_KIND_ZONED_STRUCT;
     }
 
     /// Returns `true` if the kind is `Enum`.
-    pub fn is_enum(&self)    -> bool { return self.kind == TYPE_KIND_ENUM; }
+    pub fn is_enum(&self)    -> bool { return self.kind() == TYPE_KIND_ENUM; }
     /// Returns `true` if the kind is `Array` (`[T; N]`).
-    pub fn is_array(&self)   -> bool { return self.kind == TYPE_KIND_ARRAY; }
+    pub fn is_array(&self)   -> bool { return self.kind() == TYPE_KIND_ARRAY; }
 
     /// Returns `true` if the kind is `Ptr`, `Ref`, or `MutRef`.
     pub fn is_pointer(&self) -> bool {
-        return self.kind == TYPE_KIND_PTR || self.kind == TYPE_KIND_REF || self.kind == TYPE_KIND_MUT_REF;
+        return self.kind() == TYPE_KIND_PTR || self.kind() == TYPE_KIND_REF || self.kind() == TYPE_KIND_MUT_REF;
     }
 
     /// Returns the type's name as a borrowed `Ident`.
     pub fn ident(&self) -> Ident {
-        return Ident::new(self.name);
+        return Ident::new(self.name());
     }
 }
 
@@ -153,45 +168,6 @@ pub extern fn logos_metaprog_gensym(pref_ptr: *const u8, pref_len: u64,
                                 out_len: *mut u64) -> *const u8;
 
 pub extern fn logos_macro_arg(site_id: u64, arg_idx: u64) -> *const u8;
-
-pub extern fn logos_metaprog_has_impl(trait_ptr: *const u8, trait_len: u64,
-                                  ty_ptr: *const u8, ty_len: u64) -> i32;
-
-/// Does the type spelled `type_name` implement the trait `trait_q`?
-///
-/// The name-keyed form of `TypeH::has_trait` (ADR 0059 D4) for a caller that holds a type
-/// spelling (`"i64"`, `"&str"`, `"W<u8>"`). Paths resolve as `type_named` resolves them: in the
-/// hook module's scope, where the hook target's own type parameters shadow items; a name that
-/// resolves to nothing is a compile error at the hook. `trait_q` is a trait path (`"Ord"`,
-/// `"logos.lang.hash::Hash"`).
-///
-/// Lifetime arguments are dropped before the question (`V<'a>` → `V`): an impl
-/// does not depend on them here, and the compiler reads the name with no
-/// region in scope (a source's value handle, `{Fam}Value<'a>`, ADR 0027 S5(d2)).
-pub fn has_trait_named(trait_q: &str, type_name: &str) -> bool {
-    let mut nm: Vec<u8> = Vec::new();
-    let n: usize = type_name.len();
-    let p: *const u8 = type_name.as_ptr();
-    let mut i: usize = 0;
-    while i < n {
-        let c: u8 = unsafe { *p.byte_add(i) };
-        if c == 39u8 {
-            i = i + 1;
-            while i < n && lt_name_byte(unsafe { *p.byte_add(i) }) { i = i + 1; }
-            while i < n && (unsafe { *p.byte_add(i) } == 32u8 || unsafe { *p.byte_add(i) } == 44u8) { i = i + 1; }
-            continue;
-        }
-        // `<>` left empty, or `, >` left trailing, by a dropped argument.
-        if c == 62u8 {
-            while nm.len() > 0 && (nm.get(nm.len() - 1) == 32u8 || nm.get(nm.len() - 1) == 44u8) { nm.pop(); }
-            if nm.len() > 0 && nm.get(nm.len() - 1) == 60u8 { nm.pop(); i = i + 1; continue; }
-        }
-        nm.push(c);
-        i = i + 1;
-    }
-    return unsafe { logos_metaprog_has_impl(trait_q.as_ptr(), trait_q.len() as u64,
-                                            nm.as_ptr(), nm.len() as u64) } != 0i32;
-}
 
 fn lt_name_byte(c: u8) -> bool {
     return (c >= 97u8 && c <= 122u8) || (c >= 65u8 && c <= 90u8) || (c >= 48u8 && c <= 57u8) || c == 95u8;
@@ -409,44 +385,11 @@ impl Ident {
 
 // ── `<type:T>` decode (schema_type_code=107 TOM) — writ ──────────
 
-/// Decodes a `<type:T>` node handle (`WAny` Ref to a schema-107 TOM) into a `Type`.
-///
-/// Returns a zero-filled `Type` if `val` is not a Ref to a schema-107 TinyObjectMap.
-/// Only `kind` and `uid` are decoded; `name`/`size`/`align` stay empty/zero.
+/// Views a `<type:T>` node handle (`WAny` Ref to a schema-107 map) as a `Type`; a null `Type` for anything else.
 pub fn type_from_anyval(val: WAny) -> Type {
-    unsafe {
-        if !val.is_ref() || val.is_null() {
-            return Type { kind: 0 as u32, name: "", size: 0, align: 0, uid: 0 as u64 };
-        }
-        let obj: *const u8 = val.resolve();
-        if obj == (0 as *const u8) {
-            return Type { kind: 0 as u32, name: "", size: 0, align: 0, uid: 0 as u64 };
-        }
-        let tom: *const WMap<Wu6, WAny> = obj as *const WMap<Wu6, WAny>;
-        if (&*tom).schema_type_code() != (107 as u64) {
-            return Type { kind: 0 as u32, name: "", size: 0, align: 0, uid: 0 as u64 };
-        }
-
-        let kind_av: WAny = (&*tom).get(0 as u8);
-        let uid_av:  WAny = (&*tom).get(1 as u8);
-
-        let mut kind: u32 = 0 as u32;
-        if kind_av.is_pod() {
-            kind = kind_av.as_u24() as u32;
-        }
-
-        let mut uid: u64 = 0 as u64;
-        if uid_av.is_ref() && !uid_av.is_null() {
-            // uid is a zone-boxed u64 record; resolve + read the 8-byte payload.
-            let uobj: *const u64 = uid_av.resolve() as *const u64;
-            uid = *uobj;
-        }
-
-        // name (key 2) intentionally left empty — synthesising a &[u8] slice with
-        // stable storage from user code needs the fat-ptr-inline ABI (see the
-        // legacy note); compiler-built Type literals emit name into rodata.
-        return Type { kind: kind, name: "", size: 0, align: 0, uid: uid };
-    }
+    if !val.is_ref() || val.is_null() || !val.is_tinymap() { return Type { d: 0 as *const u8 }; }
+    if unsafe { (&*(val.resolve() as *const WMap<Wu6, WAny>)).schema_type_code() } != W_TYPE_DOC { return Type { d: 0 as *const u8 }; }
+    return Type { d: val.resolve() };
 }
 
 // ── OView convenience accessors (writ) ─────────────────────────────────

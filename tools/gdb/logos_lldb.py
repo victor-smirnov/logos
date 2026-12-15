@@ -193,11 +193,19 @@ def enum_summary(valobj, internal_dict):
                     return "%s(%s)" % (v["n"], ", ".join(parts))
             return "<%s #%d>" % (valobj.GetType().GetName(), disc)
         if kind == "niche_nullptr":
-            word = _u(_read_mem(proc, addr, 8))
+            word = _u(_read_mem(proc, addr + rec.get("null_off", 0), 8))
             if word == 0:
                 return rec["none"]
             f = rec.get("some_f", [])
-            return "%s(%s)" % (rec["some"], _render_typed(proc, addr, f[0]) if f else "0x%x" % word)
+            if not f:
+                return "%s(0x%x)" % (rec["some"], word)
+            parts, off = [], 0
+            for fn in f:
+                sz, al = _type_size_align(fn)
+                off = (off + al - 1) // al * al
+                parts.append(_render_typed(proc, addr + off, fn))
+                off += sz
+            return "%s(%s)" % (rec["some"], ", ".join(parts))
         if kind == "niche_lowbit":
             word = _u(_read_mem(proc, addr, 8))
             if word & 1:

@@ -132,7 +132,7 @@ add_custom_command(
             --emit-module ${PUB_LIB_MANIFEST} -L ${STDLIB_BIN_DIR}
             -o ${PUB_LIB_BIN}
     # -L stdlib + DEPENDS on the stdlib archives: a pub_lib member (wref_field_pkg,
-    # the cross-CU WRef mono-bug regression) `use`s logos.std.wql.ir + logos.lang.writ.*,
+    # the cross-CU WRef mono-bug regression) `use`s logos.mem.writ.el_ir + logos.lang.writ.*,
     # so the fixture must build AFTER the stdlib and see it (matches coex2a/2b). Without
     # this a clean build schedules libpub_lib before liblogos-* -> module-loader misses.
     DEPENDS logosc ${PUB_LIB_MANIFEST} ${PUB_LIB_SOURCES} ${LOGOS_STDLIB_ARCHIVES}

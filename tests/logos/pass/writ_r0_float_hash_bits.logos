@@ -1,0 +1,23 @@
+// ADR 0062 R0 (U4): writ_hash hashes a float by its bits, -0 as +0, one NaN. Before,
+// `as_f64() as u64` truncated: 0.5 and 0.7 (both 0) collided. By hand: 0.5 vs 0.7
+// differ (else 2), 1.5 vs 1.25 differ (else 3), -0.0 == +0.0 (else 4), two NaNs of
+// different payload hash equal (else 5), f32 1.5 == f64 1.5 (else 6); exit 0.
+package writ_r0_float_hash_bits;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.num.float;
+use logos.lang.writ.allocator;
+use logos.mem.writ.hashing;
+
+fn main() -> i32 { unsafe {
+    let w: Writ = writ_new(4096i64);
+    let z: *mut WritZone = w.allocator.get();
+    if writ_hash(box_f64(z, 0.5f64)) == writ_hash(box_f64(z, 0.7f64)) { return 2; }
+    if writ_hash(box_f64(z, 1.5f64)) == writ_hash(box_f64(z, 1.25f64)) { return 3; }
+    if writ_hash(box_f64(z, 0.0f64)) != writ_hash(box_f64(z, -0.0f64)) { return 4; }
+    let n1: f64 = f64_from_bits(0x7FF8000000000001u64);
+    let n2: f64 = f64_from_bits(0xFFF8000000000000u64);
+    if writ_hash(box_f64(z, n1)) != writ_hash(box_f64(z, n2)) { return 5; }
+    if writ_hash(box_f32(z, 1.5f32)) != writ_hash(box_f64(z, 1.5f64)) { return 6; }
+    return 0;
+} }

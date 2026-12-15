@@ -351,7 +351,7 @@ impl<'a, R> BatchStream for SliceStream<'a, R> {
 }
 
 // Row-major: the batch is `&[R]`, the caller's own slice (§2). This is what makes
-// `batch_row_text` spell the row as `bb[j]` instead of `bb.<col>_at(j)`.
+// `batch_row_e` spell the row as `bb[j]` instead of `bb.<col>_at(j)`.
 impl<'a, R> RowMajor for SliceStream<'a, R> {}
 
 // Re-presenting the same slice is free — the rows are the caller's and were never

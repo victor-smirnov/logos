@@ -8,5 +8,5 @@ pub struct Foo<const CFG: WritStatic> { pub x: i32, }
 
 fn main() -> i32 { unsafe {
     let v: u32 = 1u32;
-    return type_of::<Foo<@{"k": #v}>>().uid as i32;
+    return type_of::<Foo<@{"k": #v}>>().uid() as i32;
 } }

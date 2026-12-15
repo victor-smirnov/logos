@@ -97,7 +97,7 @@ fn main() -> i64 {
     // type_of::<T>()); the resolved type's uid matches.
     // @rule grammar.metaprog.quote-ty
     let qt: Type = quote_ty! { i32 };
-    if qt.uid != type_of::<i32>().uid { return 6; }
+    if qt.uid() != type_of::<i32>().uid() { return 6; }
 
     // ── grammar.metaprog.quote-expr ───────────────────────────────
     // quote_expr! { expr } reifies a single expression as an ExprBlob;

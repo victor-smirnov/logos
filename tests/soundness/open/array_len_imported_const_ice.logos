@@ -1,9 +1,0 @@
-// SOUNDNESS QUEUE row array_len_imported_const_ice (tier 3, `refuses`). An array length that is a const of another package, named bare after `use` of that package, is an internal error at mono ("array fill literal reached emission with an unbound length").
-// rustc 1.98.1 --edition 2021: exit 7 (the twin: `mod g { pub const CAP: usize = 64; } use g::*; fn main() { std::process::exit([7i32; CAP][63]) }`).
-// Found by the logos_30 XDEF probes (a `pub const D: usize = C;` of package `a.b` read as `[x; D]` from `x` and from another module); a literal `pub const D: usize = 4` fails the same way, so it is no visibility defect. Rowed with reason 3, its own cost: the const's value is not bound where mono expands the fill.
-package array_len_imported_const_ice;
-use logos.std.wql.writ_graph;
-fn main() -> i32 {
-    let a = [7i32; WG_BATCH_CAP];
-    return a[63];
-}

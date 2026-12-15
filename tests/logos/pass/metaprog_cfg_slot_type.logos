@@ -12,9 +12,9 @@ pub const C: WritStatic = @{ "key": <type:(str, i64)>, "q": <type:logos.lang.cmp
 
 fn check(off: u32) -> i64 {
     let o: TypeH = type_named("logos.lang.cmp.Ordering", off);
-    if cfg_slot_type(o.doc_uid()).ix != o.ix { return 1i64; }
+    if cfg_slot_type(o.doc_uid() as u64).ix != o.ix { return 1i64; }
     let u: TypeH = type_named("u64", off);
-    if cfg_slot_type(u.doc_uid()).ix != u.ix { return 2i64; }
+    if cfg_slot_type(u.doc_uid() as u64).ix != u.ix { return 2i64; }
     return 0i64;
 }
 

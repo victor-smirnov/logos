@@ -110,6 +110,67 @@ const W_TYPED_ARR_HI: u64 = 2110u64;
 const W_TYPED_MAP_LO: u64 = 3101u64;
 const W_TYPED_MAP_HI: u64 = 3104u64;
 
+// ── Sharing (ADR 0062 R6) ────────────────────────────────────────────────────
+// The src -> dst map of Writ/C++ DeepCopyState, keyed by the SOURCE object address
+// and valued by its copy: an object is copied ONCE, and a second reference to it — a
+// shared subtree, or a cycle back to an ancestor — resolves to the existing copy.
+// Every arm maps its copy right after allocating it and BEFORE descending into its
+// children, so a cycle meets its mapped (still filling) ancestor rather than
+// recursing to the depth cap. Open addressing with linear probing, in a scratch
+// container dropped with the walk: the map's bytes never enter `dst`.
+struct CopyMemo { zone: Writ, slots: *mut i64, cap: i64, n: i64 }
+
+fn memo_new() -> CopyMemo {
+    return CopyMemo { zone: writ_new(4096i64), slots: 0i64 as *mut i64, cap: 0i64, n: 0i64 };
+}
+
+// Objects are 8-aligned: drop the three zero bits, fold the high ones down.
+fn memo_hash(a: i64) -> i64 { return (a >> 3i64) ^ (a >> 17i64); }
+
+unsafe fn memo_get(m: *mut CopyMemo, src: *const u8) -> *const u8 {
+    if m.cap == 0i64 { return 0i64 as *const u8; }
+    let mask: i64 = m.cap - 1i64;
+    let mut i: i64 = memo_hash(src as i64) & mask;
+    while true {
+        let k: i64 = *(m.slots.add((2i64 * i) as usize));
+        if k == (src as i64) { return *(m.slots.add((2i64 * i + 1i64) as usize)) as *const u8; }
+        if k == 0i64 { return 0i64 as *const u8; }
+        i = (i + 1i64) & mask;
+    }
+    return 0i64 as *const u8;
+}
+
+unsafe fn memo_insert(m: *mut CopyMemo, src: i64, dst: i64) {
+    let mask: i64 = m.cap - 1i64;
+    let mut i: i64 = memo_hash(src) & mask;
+    while *(m.slots.add((2i64 * i) as usize)) != 0i64 { i = (i + 1i64) & mask; }
+    *(m.slots.add((2i64 * i) as usize)) = src;
+    *(m.slots.add((2i64 * i + 1i64) as usize)) = dst;
+    m.n = m.n + 1i64;
+}
+
+// Maps `src` to its copy `dst`; false when the scratch container is out of memory.
+unsafe fn memo_put(m: *mut CopyMemo, src: *const u8, dst: *const u8) -> bool {
+    if 2i64 * (m.n + 1i64) > m.cap {
+        let ncap: i64 = if m.cap == 0i64 { 256i64 } else { m.cap * 2i64 };
+        let ns: *mut i64 = allocator_alloc(m.zone.allocator.get(), ncap * 16i64, 8i64) as *mut i64;
+        if ns.is_null() { return false; }
+        let mut i: i64 = 0i64;
+        while i < 2i64 * ncap { *(ns.add(i as usize)) = 0i64; i = i + 1i64; }
+        let os: *mut i64 = m.slots;
+        let ocap: i64 = m.cap;
+        m.slots = ns; m.cap = ncap; m.n = 0i64;
+        i = 0i64;
+        while i < ocap {
+            let k: i64 = *(os.add((2i64 * i) as usize));
+            if k != 0i64 { memo_insert(m, k, *(os.add((2i64 * i + 1i64) as usize))); }
+            i = i + 1i64;
+        }
+    }
+    memo_insert(m, src as i64, dst as i64);
+    return true;
+}
+
 // ── Entry points ──────────────────────────────────────────────────────────────
 
 /// Deep-copies `v` (and everything it transitively references) into `dst`, returning
@@ -119,7 +180,8 @@ const W_TYPED_MAP_HI: u64 = 3104u64;
 /// copied bit-for-bit under their original tag; strings/arrays/maps/typed payloads
 /// are rebuilt and re-anchored in `dst`. The result NEVER aliases `v`'s arena.
 pub fn try_compactify(dst: &Writ, v: WAny) -> Result<WAny, CloneRefusal> {
-    return unsafe { compactify_d(dst, v, 0i64) };
+    let mut m: CopyMemo = memo_new();
+    return unsafe { compactify_d(dst, v, 0i64, &mut m as *mut CopyMemo) };
 }
 
 /// Deep-copies `v` into arena `dst`, returning the new independent root — or a
@@ -148,12 +210,20 @@ pub fn clone(dst: &Writ, v: WAny) -> WAny { return compactify(dst, v); }
 
 // ── The walk ──────────────────────────────────────────────────────────────────
 
-unsafe fn compactify_d(dst: &Writ, v: WAny, depth: i64) -> Result<WAny, CloneRefusal> {
+unsafe fn compactify_d(dst: &Writ, v: WAny, depth: i64, memo: *mut CopyMemo) -> Result<WAny, CloneRefusal> {
     if depth > COMPACTIFY_MAX_DEPTH { return refuse_depth(); }
     if v.is_null() { return Result::Ok(WAny::null()); }
     if v.is_pod()  { return Result::Ok(v); }           // i56 / bool / exact-width — position-independent
     let p: *const u8 = v.resolve();
-    return compactify_obj(dst, p, w_type_code(p), depth);
+    let seen: *const u8 = memo_get(memo, p);
+    if !seen.is_null() { return Result::Ok(WAny::ref_to(seen)); }
+    return copy_obj(dst, p, w_type_code(p), depth, memo);
+}
+
+// Maps `src` to `obj` and yields `obj` as a Ref; the OOM refusal when the map cannot grow.
+unsafe fn mapped(memo: *mut CopyMemo, src: *const u8, obj: *const u8) -> Result<WAny, CloneRefusal> {
+    if !memo_put(memo, src, obj) { return refuse_oom(); }
+    return Result::Ok(WAny::ref_to(obj));
 }
 
 // The arena-OBJECT arm of the walk, with the type code supplied by the CALLER
@@ -174,6 +244,11 @@ unsafe fn compactify_d(dst: &Writ, v: WAny, depth: i64) -> Result<WAny, CloneRef
 /// supplies `tc` instead of the walker reading `obj[-1]`, so a TAGLESS object
 /// (`WritObjectData`) is copyable without touching the byte before it.
 pub unsafe fn compactify_obj(dst: &Writ, p: *const u8, tc: u64, depth: i64) -> Result<WAny, CloneRefusal> {
+    let mut m: CopyMemo = memo_new();
+    return copy_obj(dst, p, tc, depth, &mut m as *mut CopyMemo);
+}
+
+unsafe fn copy_obj(dst: &Writ, p: *const u8, tc: u64, depth: i64, memo: *mut CopyMemo) -> Result<WAny, CloneRefusal> {
     if depth > COMPACTIFY_MAX_DEPTH { return refuse_depth(); }
 
     let hp: *mut Writ = dst as *const Writ as *mut Writ;
@@ -186,12 +261,12 @@ pub unsafe fn compactify_obj(dst: &Writ, p: *const u8, tc: u64, depth: i64) -> R
         let obj: *mut u8 = alloc_tagged(ap, 8i64, tc);
         if obj.is_null() { return refuse_oom(); }
         *(obj as *mut u64) = *(p as *const u64);
-        return Result::Ok(WAny::ref_to(obj as *const u8));
+        return mapped(memo, p, obj as *const u8);
     }
 
     if tc == W_STRING {
         let hs: &WString = &*(p as *const WString);
-        return Result::Ok(WAny::from(dst.wstring(hs.as_str())));
+        return mapped(memo, p, WAny::from(dst.wstring(hs.as_str())).resolve());
     }
 
     if tc == W_ARRAY {
@@ -200,9 +275,10 @@ pub unsafe fn compactify_obj(dst: &Writ, p: *const u8, tc: u64, depth: i64) -> R
         let mut cap: i64 = 8i64;
         while cap < n { cap = cap * 2i64; }
         let na: &mut WArray<WAny> = dst.array(cap);
+        if !memo_put(memo, p, na as *const WArray<WAny> as *const u8) { return refuse_oom(); }
         let mut i: i64 = 0i64;
         while i < n {
-            match compactify_d(dst, a.get(i), depth + 1i64) {
+            match compactify_d(dst, a.get(i), depth + 1i64, memo) {
                 Result::Ok(w)  => { na.push(w); }
                 Result::Err(e) => { return Result::Err(e); }
             }
@@ -218,18 +294,39 @@ pub unsafe fn compactify_obj(dst: &Writ, p: *const u8, tc: u64, depth: i64) -> R
         let mut slots: i64 = 8i64;
         while slots < m.len() * 2i64 { slots = slots * 2i64; }
         let nm: &mut WMap<WString, WAny> = dst.map(slots);
+        if !memo_put(memo, p, nm as *const WMap<WString, WAny> as *const u8) { return refuse_oom(); }
         let cap: i64 = m.slots();
         let mut i: i64 = 0i64;
         while i < cap {
             let k: WAny = m.key_at(i);
             if !k.is_null() {
                 let ks: &WString = &*(k.resolve() as *const WString);
-                match compactify_d(dst, m.val_at(i), depth + 1i64) {
+                match compactify_d(dst, m.val_at(i), depth + 1i64, memo) {
                     Result::Ok(w)  => { nm.set(ks.as_str(), w); }
                     Result::Err(e) => { return Result::Err(e); }
                 }
             }
             i = i + 1i64;
+        }
+        return Result::Ok(WAny::from(&*nm));
+    }
+
+    // A bitmap-indexed tiny map (a schema node, a `<type:T>` document): its
+    // schema code is its class and is kept; keys are the u6 slots present.
+    if tc == W_TINYMAP {
+        let m: &WMap<Wu6, WAny> = &*(p as *const WMap<Wu6, WAny>);
+        let nm: &mut WMap<Wu6, WAny> = dst.tinymap(m.cap());
+        nm.set_schema_type_code(m.schema_type_code());
+        if !memo_put(memo, p, nm as *const WMap<Wu6, WAny> as *const u8) { return refuse_oom(); }
+        let mut k: u8 = 0u8;
+        while k < 64u8 {
+            if m.contains(k) {
+                match compactify_d(dst, m.get(k), depth + 1i64, memo) {
+                    Result::Ok(w)  => { nm.set(k, w); }
+                    Result::Err(e) => { return Result::Err(e); }
+                }
+            }
+            k = k + 1u8;
         }
         return Result::Ok(WAny::from(&*nm));
     }
@@ -242,6 +339,7 @@ pub unsafe fn compactify_obj(dst: &Writ, p: *const u8, tc: u64, depth: i64) -> R
         // Header BEFORE the element buffer — the root-first allocation law above.
         let hdr: *mut u8 = alloc_tagged(ap, 24i64, tc);
         if hdr.is_null() { return refuse_oom(); }
+        if !memo_put(memo, p, hdr as *const u8) { return refuse_oom(); }
         let mut buf: *mut u8 = 0i64 as *mut u8;
         if bytes > 0i64 {
             buf = writ_alloc_bytes(hp, bytes);
@@ -269,6 +367,7 @@ pub unsafe fn compactify_obj(dst: &Writ, p: *const u8, tc: u64, depth: i64) -> R
         // Header BEFORE the key/value buffers — the root-first allocation law above.
         let hdr: *mut u8 = alloc_tagged(ap, 32i64, tc);
         if hdr.is_null() { return refuse_oom(); }
+        if !memo_put(memo, p, hdr as *const u8) { return refuse_oom(); }
         let mut kbuf: i64 = 0i64;
         let mut vbuf: i64 = 0i64;
         if n > 0i64 {
@@ -287,7 +386,7 @@ pub unsafe fn compactify_obj(dst: &Writ, p: *const u8, tc: u64, depth: i64) -> R
             }
             i = 0i64;
             while i < n {
-                match compactify_d(dst, wc_at(svals + i * 8i64), depth + 1i64) {
+                match compactify_d(dst, wc_at(svals + i * 8i64), depth + 1i64, memo) {
                     Result::Ok(c2) => { store_at_rest(vbuf + i * 8i64, c2); }
                     Result::Err(e) => { return Result::Err(e); }
                 }
@@ -309,9 +408,10 @@ pub unsafe fn compactify_obj(dst: &Writ, p: *const u8, tc: u64, depth: i64) -> R
         let nslots: i64 = if tc == W_TYPEDVALUE { 3i64 } else { 2i64 };
         let obj: *mut u8 = alloc_tagged(ap, nslots * 8i64, tc);
         if obj.is_null() { return refuse_oom(); }
+        if !memo_put(memo, p, obj as *const u8) { return refuse_oom(); }
         let mut f: i64 = 0i64;
         while f < nslots {
-            match compactify_d(dst, wc_at((p as i64) + f * 8i64), depth + 1i64) {
+            match compactify_d(dst, wc_at((p as i64) + f * 8i64), depth + 1i64, memo) {
                 Result::Ok(c)  => { store_at_rest((obj as i64) + f * 8i64, c); }
                 Result::Err(e) => { return Result::Err(e); }
             }
@@ -338,6 +438,7 @@ pub unsafe fn compactify_obj(dst: &Writ, p: *const u8, tc: u64, depth: i64) -> R
         let nvals: i64 = r.count();
         let obj: *mut u8 = alloc_tagged(ap, 8i64 * (natoms + nvals), tc);
         if obj.is_null() { return refuse_oom(); }
+        if !memo_put(memo, p, obj as *const u8) { return refuse_oom(); }
         let mut k: i64 = 0i64;
         while k < natoms {
             *(((obj as i64) + k * 8i64) as *mut u64) = *(((p as i64) + k * 8i64) as *const u64);
@@ -347,7 +448,7 @@ pub unsafe fn compactify_obj(dst: &Writ, p: *const u8, tc: u64, depth: i64) -> R
         let dv: i64 = (obj as i64) + natoms * 8i64;
         let mut i: i64 = 0i64;
         while i < nvals {
-            match compactify_d(dst, wc_at(sv + i * 8i64), depth + 1i64) {
+            match compactify_d(dst, wc_at(sv + i * 8i64), depth + 1i64, memo) {
                 Result::Ok(c)  => { store_at_rest(dv + i * 8i64, c); }
                 Result::Err(e) => { return Result::Err(e); }
             }
@@ -362,7 +463,7 @@ pub unsafe fn compactify_obj(dst: &Writ, p: *const u8, tc: u64, depth: i64) -> R
         if obj.is_null() { return refuse_oom(); }
         *(obj as *mut u64) = *(p as *const u64);
         *(((obj as i64) + 8i64) as *mut u64) = *(((p as i64) + 8i64) as *const u64);
-        return Result::Ok(WAny::ref_to(obj as *const u8));
+        return mapped(memo, p, obj as *const u8);
     }
 
     // Anything else — REFUSE. Returning `v` here (what this walker used to do)

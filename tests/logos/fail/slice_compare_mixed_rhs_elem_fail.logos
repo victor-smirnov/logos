@@ -1,0 +1,4 @@
+// `Vec<i64> == &[i32]`: no `i64: PartialEq<i32>` (rustc E0277 "can't compare `i64` with `i32`").
+package slice_compare_mixed_rhs_elem_fail;
+use logos.lang.cmp;
+fn main() -> i32 { let v = vec![1i64, 2]; let s: &[i32] = &[1i32, 2]; if v == s { return 1; } return 0; }

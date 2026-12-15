@@ -132,8 +132,8 @@
     {
       "id": "mono.reflect-of.zoned-request",
       "domain": "mono",
-      "title": "reflect_of on a non-generic zoned struct registers a reflect request",
-      "statement": "When reflect_of(T) monomorphizes to a ZonedStruct with no type arguments, the struct's fully-qualified name (pkg::name) is recorded as a reflect request for the emitted program.",
+      "title": "reflect_of substitutes its type argument",
+      "statement": "reflect_of(T) monomorphizes by substituting T; mlir-gen builds the substituted type's document (ADR 0060 R6 S3: there are no reflect requests).",
       "evidence": [
         "src/compiler/mono_clone.cpp#L988-L1001"
       ],

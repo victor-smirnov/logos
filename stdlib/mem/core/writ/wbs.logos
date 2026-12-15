@@ -1,74 +1,92 @@
 // Logos Writ stdlib — mem.writ.wbs
 //
-// HBS2 — binary serialization of a Writ document: doc ⇄ bytes. The Writ
-// port of writ.wbs_write / wbs_read, simplified to a self-contained value
-// stream (no zone-id dedup yet — every reference is written by value).
+// The Writ binary format (ADR 0062 D2): a value ⇄ bytes, the SAME format as
+// Writ/C++ `binary_encode` / `binary_decode` (src/writ/binary_codec.cpp), so a value
+// written by either side reads back on the other. A self-describing depth-first
+// stream, independent of the arena layout; it inlines each Ref's pointee (a tree
+// codec: shared subgraphs are written once per reference).
 //
-// Each value = a lead byte + payload, dispatching on WAny::type_code:
-//   0x00 null   0x01 false   0x02 true
-//   0x10 i56    → 8-byte i64 LE
-//   0x30 string → vlen(len) + UTF-8 bytes
-//   0x40 array  → vlen(count) + count values
-//   0x41 map    → vlen(count) + count × ( vlen(klen) + key bytes + value )
-//
-// write builds a Vec<u8>; read reconstructs into a caller-supplied Writ arena
-// (new strings/arrays/maps are allocated there) and returns the root WAny.
-
+// A value is a kind byte and a payload:
+//   0 null
+//   1 Pod  → its 8-byte word, little-endian (code and payload as in memory)
+//   2 Ref  → vlen(type code) + the body of that kind:
+//     STRING  130   vlen(len) + bytes
+//     ARRAY   100   vlen(n) + n values
+//     MAP     101   vlen(n) + n × (vlen(klen) + key bytes + value), keys in byte order (U1)
+//     TINYMAP  98   vlen(cap) + vlen(size) + vlen(schema code) + size × (key u8 + value), keys ascending
+//     DECIMAL 102   spec u32 + coefficient u64
+//     I64 26 / U64 27 / F32 30 / F64 31   the 8 raw bytes of the box
+//     ROW      97   the row's M presence atoms (8 bytes each, M from atom 0's span)
+//                   + one value per present column, in column-ID order
+//     TYPEDVALUE 4115   type name value + params value + init value
+//     PARAMETER  127    name value + value
+//     ARRAY_* 2101..2110   vlen(n) + n raw elements
+//     MAP_*   3101..3104   vlen(n) + n × (raw key + value)
+// A type document (ADR 0060) is a schema-107 tiny map and travels as one.
+// A kind this format has no body for is refused by the writer (a panic), never
+// written as a tag with no body; the reader refuses a malformed stream with None.
 package logos.mem.writ.wbs;
-
 use logos.lang.writ.container;     // Writ, alloc_tagged, writ_alloc_bytes
 use logos.lang.writ.allocator;     // WritZone
-use logos.lang.writ.anyval;        // WAny, WA_I56, w_type_code
+use logos.lang.writ.anyval;        // WAny, w_type_code, W_* codes
 use logos.lang.writ.array;         // WArray<WAny>
-use logos.lang.writ.wmap;          // WMap<WString, WAny>
+use logos.lang.writ.wmap;          // WMap<WString, WAny>, WMap<Wu6, WAny>
 use logos.lang.writ.wstring;       // WString
-use logos.lang.writ.typed_value;   // WTypedValue (@Name(params)=init, wire 4115)
-use logos.lang.str;                   // str, str_from_raw
-use logos.lang.vlen;                  // vlen_read, vlen_prefix_size
-use logos.lang.ptr;                   // byte_add
-use logos.mem.collections.vec;        // Vec<u8>
+use logos.lang.writ.decimal;       // WDecimal
+use logos.lang.writ.parameter;     // WParameter
+use logos.lang.writ.typed_value;   // WTypedValue
+use logos.lang.writ.row;           // WRow, row_atoms_for_span
+use logos.lang.str;                // str, str_from_raw, str_cmp
+use logos.lang.vlen;               // vlen_read, vlen_prefix_size
+use logos.lang.ptr;                // byte_add
+use logos.mem.collections.vec;     // Vec
 
-// Maximum nesting depth for the recursive (de)serializers. Both walkers recurse
-// once per array/map level; an untrusted HBS2 stream can encode a nested array
-// in as little as 2 bytes per level (0x40 0x01 …), so byte-length bounds alone do
-// NOT bound recursion depth — a ~400 KB "depth bomb" would exhaust the native C
-// stack (SIGSEGV) despite every per-read bounds check passing. Past this cap the
-// reader sets `err` (→ clean null) and the writer emits a `null` byte for the
-// too-deep subtree, keeping both walks total on adversarial input. Mirrors the
-// 4096 cap used by the compactify / clone / equal tree walkers; >> real nesting.
+// Nesting bound of both walkers: a stream can nest an array in 2 bytes per level,
+// so byte bounds alone do not bound recursion. Past it the reader refuses and the
+// writer panics (a document that deep is not a document either side reads back).
 const WBS_MAX_DEPTH: i64 = 4096i64;
+
+const K_NULL: u8 = 0u8;
+const K_POD: u8 = 1u8;
+const K_REF: u8 = 2u8;
+
+const T_I64: u64 = 26u64;
+const T_U64: u64 = 27u64;
+const T_F32: u64 = 30u64;
+const T_F64: u64 = 31u64;
+const T_STRING: u64 = 130u64;
+const T_ARRAY: u64 = 100u64;
+const T_MAP: u64 = 101u64;
+const T_TINYMAP: u64 = 98u64;
+const T_DECIMAL: u64 = 102u64;
+const T_PARAMETER: u64 = 127u64;
+const T_TYPEDVALUE: u64 = 4115u64;
+const T_ROW: u64 = 97u64;
 
 // ── write ──────────────────────────────────────────────────────────────────
 unsafe fn put_vlen(out: &mut Vec<u8>, value: u64) {
     if value < 249u64 { out.push(value as u8); return; }
     let mut n: u32 = 0u32; let mut v: u64 = value;
     while v > 0u64 { v = v >> 8u64; n = n + 1u32; }
-    if n > 7u32 { n = 7u32; }
+    if n > 7u32 { panic("wbs_write: a length or code past 2^56"); }
     out.push((248u32 + n) as u8);
     let mut i: u32 = 0u32; let mut rem: u64 = value;
     while i < n { out.push((rem & 0xFFu64) as u8); rem = rem >> 8u64; i = i + 1u32; }
-}
-unsafe fn put_i64(out: &mut Vec<u8>, x: i64) {
-    let mut i: i64 = 0i64;
-    while i < 8i64 { out.push(((x >> (i * 8i64)) & 0xFFi64) as u8); i = i + 1i64; }
 }
 unsafe fn put_bytes(out: &mut Vec<u8>, p: *const u8, n: usize) {
     let mut i: usize = 0;
     while i < n { out.push(*p.byte_add(i)); i = i + 1; }
 }
-unsafe fn put_f64(out: &mut Vec<u8>, x: f64) {
-    let tmp: f64 = x;
-    let p: *const u8 = &tmp as *const f64 as *const u8;   // reinterpret bytes (no bitcast)
-    let mut i: usize = 0;
-    while i < 8 { out.push(*p.byte_add(i)); i = i + 1; }
+unsafe fn put_u64(out: &mut Vec<u8>, x: u64) {
+    let mut i: u64 = 0u64;
+    while i < 8u64 { out.push(((x >> (i * 8u64)) & 0xFFu64) as u8); i = i + 1u64; }
 }
 unsafe fn put_str(out: &mut Vec<u8>, s: &str) {
     put_vlen(out, s.len() as u64);
     put_bytes(out, s.as_ptr(), s.len());
 }
 
-// Element byte-width for a typed dense array wire code (2101..2110) — matches
-// mem.writ.stringify::typed_elem_width / mem.writ.equal::elem_width.
+// Element byte width of a typed dense array (2101..2110).
 unsafe fn typed_elem_width(tc: u64) -> i64 {
     if tc == 2101u64 || tc == 2105u64 { return 1i64; }                  // U8 / I8
     if tc == 2102u64 || tc == 2106u64 { return 2i64; }                  // U16 / I16
@@ -76,104 +94,136 @@ unsafe fn typed_elem_width(tc: u64) -> i64 {
     return 8i64;                                                        // U64 / I64 / F64
 }
 
-// Serialize a typed dense array {size_:u64@0, cap_:u64@8, data_:RelPtr@16} + its
-// raw position-independent element blob: lead 0x50, tc(vlen), size(vlen), bytes.
+// An at-rest WAny word at `slot` (self-relative when a Ref) as a value.
+unsafe fn word_at(slot: i64) -> WAny {
+    let w: i64 = *(slot as *const i64);
+    if w == 0i64 { return WAny::null(); }
+    if (w & 1i64) == 1i64 { return WAny::Pod(w as u64); }
+    return WAny::ref_to((slot + w) as *const u8);
+}
+
+// Typed dense array {size:u64@0, cap:u64@8, data:RelPtr@16}: vlen(n) + raw elements.
 unsafe fn write_typed_array(out: &mut Vec<u8>, p: *const u8, tc: u64) {
     let size: u64 = *(p as *const u64);
     let dfield: i64 = (p as i64) + 16i64;
-    let elems: i64 = dfield + *(dfield as *const i64);   // RelativePtr: (&data_)+offset
-    out.push(0x50u8);
-    put_vlen(out, tc);
+    let elems: i64 = dfield + *(dfield as *const i64);
     put_vlen(out, size);
     put_bytes(out, elems as *const u8, (size as usize) * (typed_elem_width(tc) as usize));
 }
 
-// Serialize a typed dense (int-keyed) map {size_:i64@0, cap_:i64@8, keys_:RelPtr@16,
-// vals_:RelPtr@24}: lead 0x51, mtc(vlen), size(vlen), then per entry raw key bytes
-// (kw) + the value written recursively (values are at-rest WAny words there).
+// Typed dense map {size:i64@0, cap:i64@8, keys:RelPtr@16, vals:RelPtr@24}:
+// vlen(n) + n × (raw key + value). Keys are kept sorted by the map itself.
 unsafe fn write_typed_map(out: &mut Vec<u8>, p: *const u8, tc: u64, depth: i64) {
     let size: i64 = *(p as *const i64);
     let kfield: i64 = (p as i64) + 16i64;
     let keys: i64 = kfield + *(kfield as *const i64);
     let vfield: i64 = (p as i64) + 24i64;
     let vals: i64 = vfield + *(vfield as *const i64);
-    let kw: i64 = if tc == 3101u64 || tc == 3102u64 { 4i64 } else { 8i64 };  // I32/U32 vs I64/U64
-    out.push(0x51u8);
-    put_vlen(out, tc);
+    let kw: i64 = if tc == 3101u64 || tc == 3102u64 { 4i64 } else { 8i64 };
     put_vlen(out, size as u64);
     let mut i: i64 = 0i64;
     while i < size {
         put_bytes(out, (keys + i * kw) as *const u8, kw as usize);
-        // value: at-rest WAny word at vals[i], self-relative to its slot → value form.
-        let vslot: i64 = vals + i * 8i64;
-        let w: i64 = *(vslot as *const i64);
-        let vh: WAny =
-            if w == 0i64 { WAny::null() }
-            else if (w & 1i64) == 1i64 { WAny::Pod(w as u64) }
-            else { unsafe { WAny::ref_to((vslot + w) as *const u8) } };
-        write_val(out, vh, depth + 1i64);
+        write_val(out, word_at(vals + i * 8i64), depth + 1i64);
         i = i + 1i64;
     }
 }
 
-unsafe fn write_val(out: &mut Vec<u8>, v: WAny, depth: i64) {
-    // Depth guard: past the cap, emit a `null` byte for the too-deep subtree
-    // instead of recursing, so a pathologically deep tree serializes to bounded
-    // bytes rather than overflowing the stack.
-    if depth > WBS_MAX_DEPTH { out.push(0u8); return; }
-    if v.is_null() { out.push(0u8); return; }
-    if v.is_bool() { out.push(if v.as_bool() { 2u8 } else { 1u8 }); return; }
-    if v.is_float() { out.push(0x18u8); put_f64(out, v.as_f64()); return; }
-    if v.is_int()   { out.push(0x10u8); put_i64(out, v.as_i64()); return; }   // i56 Pod or boxed i64
-    if v.is_string() {
-        let hs: &WString = &*(v.resolve() as *const WString);
-        out.push(0x30u8); put_str(out, hs.as_str()); return;
+// String-keyed map: entries in key byte order (U1), so both sides write one byte
+// sequence for one map whatever their slot order.
+unsafe fn write_map(out: &mut Vec<u8>, m: &WMap<WString, WAny>, depth: i64) {
+    let mut order: Vec<i64> = Vec::new();
+    let mut i: i64 = 0i64;
+    while i < m.slots() {
+        if !m.key_at(i).is_null() {
+            // insertion sort by key bytes
+            let ki: &str = (&*(m.key_at(i).resolve() as *const WString)).as_str();
+            let mut at: i64 = order.len() as i64;
+            while at > 0i64 {
+                let prev: i64 = order.get((at - 1i64) as usize);
+                let kp: &str = (&*(m.key_at(prev).resolve() as *const WString)).as_str();
+                if str_cmp(kp, ki) <= 0i32 { break; }
+                at = at - 1i64;
+            }
+            order.insert(at as usize, i);
+        }
+        i = i + 1i64;
     }
-    if v.is_array() {
-        let a: &WArray<WAny> = &*(v.resolve() as *const WArray<WAny>);
-        out.push(0x40u8); put_vlen(out, a.len() as u64);
+    put_vlen(out, order.len() as u64);
+    let mut j: usize = 0;
+    while j < order.len() {
+        let s: i64 = order.get(j);
+        put_str(out, (&*(m.key_at(s).resolve() as *const WString)).as_str());
+        write_val(out, m.val_at(s), depth + 1i64);
+        j = j + 1;
+    }
+}
+
+unsafe fn write_val(out: &mut Vec<u8>, v: WAny, depth: i64) {
+    if depth > WBS_MAX_DEPTH { panic("wbs_write: nesting deeper than 4096"); }
+    if v.is_null() { out.push(K_NULL); return; }
+    if v.is_pod() { out.push(K_POD); put_u64(out, v.raw() as u64); return; }
+    let p: *const u8 = v.resolve();
+    let tc: u64 = w_type_code(p);
+    out.push(K_REF);
+    put_vlen(out, tc);
+    if tc == T_STRING { put_str(out, (&*(p as *const WString)).as_str()); return; }
+    if tc == T_ARRAY {
+        let a: &WArray<WAny> = &*(p as *const WArray<WAny>);
+        put_vlen(out, a.len() as u64);
         let mut i: i64 = 0i64;
         while i < a.len() { write_val(out, a.get(i), depth + 1i64); i = i + 1i64; }
         return;
     }
-    if v.is_map() {
-        let m: &WMap<WString, WAny> = &*(v.resolve() as *const WMap<WString, WAny>);
-        out.push(0x41u8); put_vlen(out, m.len() as u64);
-        let mut i: i64 = 0i64;
-        while i < m.slots() {
-            let k: WAny = m.key_at(i);
-            if !k.is_null() {
-                let ks: &WString = &*(k.resolve() as *const WString);
-                put_str(out, ks.as_str());
-                write_val(out, m.val_at(i), depth + 1i64);
-            }
-            i = i + 1i64;
+    if tc == T_MAP { write_map(out, &*(p as *const WMap<WString, WAny>), depth); return; }
+    if tc == T_TINYMAP {
+        let t: &WMap<Wu6, WAny> = &*(p as *const WMap<Wu6, WAny>);
+        put_vlen(out, t.cap() as u64);
+        put_vlen(out, t.size() as u64);
+        put_vlen(out, t.schema_type_code());
+        let mut k: u8 = 0u8;
+        while k < 52u8 {
+            if t.contains(k) { out.push(k); write_val(out, t.get(k), depth + 1i64); }
+            k = k + 1u8;
         }
         return;
     }
-    // Typed containers produced by `parse` / typed casts (and rendered faithfully
-    // by stringify / compared structurally by writ_equal) — serialize with full
-    // fidelity so the WRITE→READ cycle stays identity for them too. WITHOUT these
-    // arms they reach the terminal `out.push(0u8)` below and silently corrupt to
-    // `null` (round-trip data loss), including as subtrees of a supported map/array.
-    if v.is_ref() {
-        let p: *const u8 = v.resolve();
-        let tcv: u64 = w_type_code(p);
-        if tcv >= 2101u64 && tcv <= 2110u64 { write_typed_array(out, p, tcv); return; }
-        if tcv >= 3101u64 && tcv <= 3104u64 { write_typed_map(out, p, tcv, depth); return; }
-        if tcv == 4115u64 {                      // typed value: @Name(params)=init
-            let tv: &WTypedValue = &*(p as *const WTypedValue);
-            out.push(0x52u8);
-            put_str(out, tv.type_name_str());
-            write_val(out, tv.params(), depth + 1i64);
-            write_val(out, tv.init(),   depth + 1i64);
-            return;
-        }
+    if tc == T_DECIMAL {
+        let d: &WDecimal = &*(p as *const WDecimal);
+        put_bytes(out, &d.spec as *const u32 as *const u8, 4);
+        put_u64(out, d.coeff);
+        return;
     }
-    out.push(0u8);
+    if tc == T_I64 || tc == T_U64 || tc == T_F32 || tc == T_F64 { put_bytes(out, p, 8); return; }
+    if tc == T_TYPEDVALUE {
+        let t: &WTypedValue = &*(p as *const WTypedValue);
+        write_val(out, t.type_name(), depth + 1i64);
+        write_val(out, t.params(), depth + 1i64);
+        write_val(out, t.init(), depth + 1i64);
+        return;
+    }
+    if tc == T_PARAMETER {
+        let q: &WParameter = &*(p as *const WParameter);
+        write_val(out, q.name(), depth + 1i64);
+        write_val(out, q.value(), depth + 1i64);
+        return;
+    }
+    if tc >= 2101u64 && tc <= 2110u64 { write_typed_array(out, p, tc); return; }
+    if tc >= 3101u64 && tc <= 3104u64 { write_typed_map(out, p, tc, depth); return; }
+    if tc == T_ROW {
+        let rw: &WRow = &*(p as *const WRow);
+        let m: i64 = rw.atoms();
+        put_bytes(out, p, (m * 8i64) as usize);
+        let n: i64 = rw.count();
+        let mut i: i64 = 0i64;
+        while i < n { write_val(out, word_at((p as i64) + (m + i) * 8i64), depth + 1i64); i = i + 1i64; }
+        return;
+    }
+    panic("wbs_write: a Writ kind the binary format has no body for");
 }
 
-/// Serializes `v` (and its transitive references) to a fresh byte buffer.
+/// Serializes `v` (and everything it references) in the Writ binary format.
+/// Panics on a kind the format cannot carry and on nesting deeper than 4096.
 pub fn wbs_write(v: WAny) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
     unsafe { write_val(&mut out, v, 0i64); }
@@ -181,198 +231,278 @@ pub fn wbs_write(v: WAny) -> Vec<u8> {
 }
 
 // ── read ───────────────────────────────────────────────────────────────────
-// Every reader is BOUNDS-CHECKED against `end` (= the caller-supplied buffer
-// length) and short-circuits via the shared `err` flag when a read would run
-// past the buffer. This makes wbs_read total on truncated / hostile input: it
-// returns a null WAny (clean error) instead of dereferencing off the end (OOB
-// read / SIGSEGV). `err`, once set, is never cleared — read_val checks it up
-// front so a poisoned stream unwinds without further reads or allocations.
-unsafe fn rd_u8(data: *const u8, pos: *mut i64, end: i64, err: *mut bool) -> u8 {
-    if *pos + 1i64 > end { *err = true; return 0u8; }
-    let b: u8 = *data.byte_add(*pos as usize); *pos = *pos + 1i64; return b;
+// Every read is bounds-checked against `end` and poisons the shared `err` flag
+// when it would pass the buffer; once set, every reader returns at once.
+struct Rd {
+    data: *const u8,
+    pos: i64,
+    end: i64,
+    err: bool,
 }
-unsafe fn rd_vlen(data: *const u8, pos: *mut i64, end: i64, err: *mut bool) -> u64 {
-    // Need the marker byte before we can size the prefix.
-    if *pos + 1i64 > end { *err = true; return 0u64; }
-    let p: *const u8 = data.byte_add(*pos as usize);
+
+unsafe fn rd_u8(r: &mut Rd) -> u8 {
+    if r.err || r.pos + 1i64 > r.end { r.err = true; return 0u8; }
+    let b: u8 = *r.data.byte_add(r.pos as usize); r.pos = r.pos + 1i64; return b;
+}
+unsafe fn rd_vlen(r: &mut Rd) -> u64 {
+    if r.err || r.pos + 1i64 > r.end { r.err = true; return 0u64; }
+    let p: *const u8 = r.data.byte_add(r.pos as usize);
     let psize: i64 = vlen_prefix_size(p) as i64;
-    if *pos + psize > end { *err = true; return 0u64; }
+    if r.pos + psize > r.end { r.err = true; return 0u64; }
     let v: u64 = vlen_read(p);
-    *pos = *pos + psize;
+    r.pos = r.pos + psize;
     return v;
 }
-unsafe fn rd_i64(data: *const u8, pos: *mut i64, end: i64, err: *mut bool) -> i64 {
-    if *pos + 8i64 > end { *err = true; return 0i64; }
-    let mut x: i64 = 0i64; let mut i: i64 = 0i64;
-    while i < 8i64 { x = x | (((*data.byte_add((*pos + i) as usize)) as i64) << (i * 8i64)); i = i + 1i64; }
-    *pos = *pos + 8i64; return x;
+// A count of items each at least `min_bytes` long: bounded by the bytes left,
+// before any (untrusted) allocation.
+unsafe fn rd_count(r: &mut Rd, min_bytes: i64) -> i64 {
+    let n: u64 = rd_vlen(r);
+    if r.err { return 0i64; }
+    if n > ((r.end - r.pos) / min_bytes) as u64 { r.err = true; return 0i64; }
+    return n as i64;
 }
-unsafe fn rd_f64(data: *const u8, pos: *mut i64, end: i64, err: *mut bool) -> f64 {
-    if *pos + 8i64 > end { *err = true; return 0.0f64; }
-    let mut tmp: f64 = 0.0f64;
-    let dp: *mut u8 = &mut tmp as *mut f64 as *mut u8;
-    let mut i: usize = 0;
-    while i < 8 { *dp.byte_add(i) = *data.byte_add(*pos as usize + i); i = i + 1; }
-    *pos = *pos + 8i64;
-    return tmp;
+unsafe fn rd_take(r: &mut Rd, n: i64) -> *const u8 {
+    if r.err || n < 0i64 || r.pos + n > r.end { r.err = true; return 0i64 as *const u8; }
+    let p: *const u8 = r.data.byte_add(r.pos as usize);
+    r.pos = r.pos + n;
+    return p;
 }
-unsafe fn rd_str<'a>(data: *const u8, pos: *mut i64, end: i64, err: *mut bool) -> &'a str {
-    let len: i64 = rd_vlen(data, pos, end, err) as i64;
-    // A length taken straight from the stream is untrusted: reject negative
-    // (from a >i63 vlen) or a payload that overruns the buffer BEFORE building
-    // a str that would later be copied off the end.
-    if *err || len < 0i64 || *pos + len > end { *err = true; return str_from_raw(data, 0); }
-    let p: *const u8 = data.byte_add(*pos as usize);
-    *pos = *pos + len;
+unsafe fn rd_u64(r: &mut Rd) -> u64 {
+    let p: *const u8 = rd_take(r, 8i64);
+    if r.err { return 0u64; }
+    let mut x: u64 = 0u64; let mut i: u64 = 0u64;
+    while i < 8u64 { x = x | ((*p.byte_add(i as usize) as u64) << (i * 8u64)); i = i + 1u64; }
+    return x;
+}
+unsafe fn rd_str<'a>(r: &mut Rd) -> &'a str {
+    let len: i64 = rd_count(r, 1i64);
+    let p: *const u8 = rd_take(r, len);
+    if r.err { return str_from_raw(r.data, 0); }
     return str_from_raw(p, len as usize);
 }
 
-unsafe fn read_val(h: &Writ, data: *const u8, pos: *mut i64, end: i64, err: *mut bool, depth: i64) -> WAny {
-    if *err { return WAny::ref_to(0i64 as *const u8); }
-    // Depth guard: a deeply nested stream must not recurse without bound (byte
-    // bounds alone don't cap depth — 2 bytes/level suffices). Past the cap, poison
-    // the stream so it unwinds to a clean null instead of a stack overflow.
-    if depth > WBS_MAX_DEPTH { *err = true; return WAny::ref_to(0i64 as *const u8); }
-    let lead: u8 = rd_u8(data, pos, end, err);
-    if *err { return WAny::ref_to(0i64 as *const u8); }
-    if lead == 0u8    { return WAny::ref_to(0i64 as *const u8); }
-    if lead == 1u8    { return WAny::from(false); }
-    if lead == 2u8    { return WAny::from(true); }
-    if lead == 0x10u8 {                                       // i64 (Pod if it fits, else boxed)
-        let x: i64 = rd_i64(data, pos, end, err);
-        if *err { return WAny::ref_to(0i64 as *const u8); }
-        return h.int(x);
+unsafe fn null_v() -> WAny { return WAny::null(); }
+
+fn bits_set(x: u64) -> i64 {
+    let mut v: u64 = x; let mut n: i64 = 0i64;
+    while v != 0u64 { v = v & (v - 1u64); n = n + 1i64; }
+    return n;
+}
+
+// The highest set bit's index; -1 for 0.
+fn top_bit(x: u64) -> i64 {
+    let mut b: i64 = -1i64; let mut v: u64 = x;
+    while v != 0u64 { v = v >> 1u64; b = b + 1i64; }
+    return b;
+}
+
+// A self-relative at-rest word for `val` stored at `slot`.
+unsafe fn store_word(slot: i64, val: WAny) {
+    let vw: i64 = val.raw();
+    if vw == 0i64 || (vw & 1i64) == 1i64 { *(slot as *mut i64) = vw; }
+    else { *(slot as *mut i64) = vw - slot; }
+}
+
+unsafe fn read_val(h: &Writ, r: &mut Rd, depth: i64) -> WAny {
+    if r.err { return null_v(); }
+    if depth > WBS_MAX_DEPTH { r.err = true; return null_v(); }
+    let kind: u8 = rd_u8(r);
+    if r.err { return null_v(); }
+    if kind == K_NULL { return null_v(); }
+    if kind == K_POD {
+        let w: u64 = rd_u64(r);
+        if r.err { return null_v(); }
+        if (w & 1u64) != 1u64 { r.err = true; return null_v(); }    // a Pod word has its low bit set
+        return WAny::Pod(w);
     }
-    if lead == 0x18u8 {                                       // f64 (boxed)
-        let x: f64 = rd_f64(data, pos, end, err);
-        if *err { return WAny::ref_to(0i64 as *const u8); }
-        return h.float(x);
-    }
-    if lead == 0x30u8 {
-        let s: &str = rd_str(data, pos, end, err);
-        if *err { return WAny::ref_to(0i64 as *const u8); }
+    if kind != K_REF { r.err = true; return null_v(); }
+    let tc: u64 = rd_vlen(r);
+    if r.err { return null_v(); }
+    let hp: *mut Writ = h as *const Writ as *mut Writ;
+    let ap: *mut WritZone = hp.allocator.get();
+    if tc == T_STRING {
+        let s: &str = rd_str(r);
+        if r.err { return null_v(); }
         return WAny::from(h.wstring(s));
     }
-    if lead == 0x40u8 {
-        let cnt: i64 = rd_vlen(data, pos, end, err) as i64;
-        // Each element is >= 1 byte, so a count exceeding the remaining bytes
-        // is malformed — reject before a huge (untrusted) arena allocation.
-        if *err || cnt < 0i64 || cnt > end - *pos { *err = true; return WAny::ref_to(0i64 as *const u8); }
-        let a: &mut WArray<WAny> = h.array(if cnt < 1i64 { 1i64 } else { cnt });
+    if tc == T_ARRAY {
+        let n: i64 = rd_count(r, 1i64);
+        if r.err { return null_v(); }
+        let a: &mut WArray<WAny> = h.array(if n < 1i64 { 1i64 } else { n });
         let mut i: i64 = 0i64;
-        while i < cnt {
-            let ev: WAny = read_val(h, data, pos, end, err, depth + 1i64);
-            if *err { return WAny::ref_to(0i64 as *const u8); }
-            a.push(ev); i = i + 1i64;
+        while i < n {
+            let e: WAny = read_val(h, r, depth + 1i64);
+            if r.err { return null_v(); }
+            a.push(e); i = i + 1i64;
         }
         return WAny::from(&*a);
     }
-    if lead == 0x41u8 {
-        let cnt: i64 = rd_vlen(data, pos, end, err) as i64;
-        // Each entry is >= 2 bytes (key vlen + value lead); bound conservatively
-        // by remaining bytes before allocating.
-        if *err || cnt < 0i64 || cnt > end - *pos { *err = true; return WAny::ref_to(0i64 as *const u8); }
-        let m: &mut WMap<WString, WAny> = h.map(if cnt < 1i64 { 1i64 } else { cnt });
+    if tc == T_MAP {
+        let n: i64 = rd_count(r, 2i64);
+        if r.err { return null_v(); }
+        let m: &mut WMap<WString, WAny> = h.map(if n < 1i64 { 1i64 } else { n });
         let mut i: i64 = 0i64;
-        while i < cnt {
-            let key: &str = rd_str(data, pos, end, err);
-            if *err { return WAny::ref_to(0i64 as *const u8); }
-            let val: WAny = read_val(h, data, pos, end, err, depth + 1i64);
-            if *err { return WAny::ref_to(0i64 as *const u8); }
-            m.set(key, val);
+        while i < n {
+            let k: &str = rd_str(r);
+            let v: WAny = read_val(h, r, depth + 1i64);
+            if r.err { return null_v(); }
+            let before: i64 = m.len();
+            m.set(k, v);
+            if m.len() != before + 1i64 { r.err = true; return null_v(); }   // a key twice
             i = i + 1i64;
         }
         return WAny::from(&*m);
     }
-    if lead == 0x50u8 {                                      // typed dense array (2101..2110)
-        let tc: u64 = rd_vlen(data, pos, end, err);
-        let size: i64 = rd_vlen(data, pos, end, err) as i64;
-        if *err { return WAny::ref_to(0i64 as *const u8); }
-        if tc < 2101u64 || tc > 2110u64 { *err = true; return WAny::ref_to(0i64 as *const u8); }
-        let w: i64 = typed_elem_width(tc);
-        // Each element is >= 1 byte, so `size` can't exceed the remaining bytes;
-        // reject before a huge (untrusted) arena allocation and before size*w overflows.
-        if size < 0i64 || size > end - *pos { *err = true; return WAny::ref_to(0i64 as *const u8); }
-        let nbytes: i64 = size * w;
-        if nbytes < 0i64 || *pos + nbytes > end { *err = true; return WAny::ref_to(0i64 as *const u8); }
-        let hp: *mut Writ = h as *const Writ as *mut Writ;
-        let ap: *mut WritZone = hp.allocator.get();
-        let mut buf: i64 = 0i64;
-        if nbytes > 0i64 {
-            buf = writ_alloc_bytes(hp, nbytes) as i64;
-            let mut j: i64 = 0i64;
-            while j < nbytes { *((buf + j) as *mut u8) = *data.byte_add((*pos + j) as usize); j = j + 1i64; }
+    if tc == T_TINYMAP {
+        let cap: u64 = rd_vlen(r);
+        let size: u64 = rd_vlen(r);
+        let scode: u64 = rd_vlen(r);
+        if r.err || cap > 52u64 || size > cap { r.err = true; return null_v(); }
+        let t: &mut WMap<Wu6, WAny> = h.tinymap(cap as i64);
+        t.set_schema_type_code(scode);
+        let mut i: u64 = 0u64;
+        while i < size {
+            let k: u8 = rd_u8(r);
+            if r.err || k >= 52u8 || t.contains(k) { r.err = true; return null_v(); }
+            let v: WAny = read_val(h, r, depth + 1i64);
+            if r.err { return null_v(); }
+            t.set(k, v);
+            i = i + 1u64;
         }
-        *pos = *pos + nbytes;
+        return WAny::from(&*t);
+    }
+    if tc == T_DECIMAL {
+        let sp: *const u8 = rd_take(r, 4i64);
+        if r.err { return null_v(); }
+        let spec: u32 = (*sp as u32) | ((*sp.byte_add(1) as u32) << 8u32)
+                      | ((*sp.byte_add(2) as u32) << 16u32) | ((*sp.byte_add(3) as u32) << 24u32);
+        let coeff: u64 = rd_u64(r);
+        if r.err { return null_v(); }
+        return h.decimal(coeff, spec & 0xFFFu32, (spec >> 31u32) != 0u32);
+    }
+    if tc == T_I64 || tc == T_U64 || tc == T_F32 || tc == T_F64 {
+        let b: *const u8 = rd_take(r, 8i64);
+        if r.err { return null_v(); }
+        let o: *mut u8 = alloc_tagged(ap, 8i64, tc);
+        let mut i: usize = 0;
+        while i < 8 { *o.byte_add(i) = *b.byte_add(i); i = i + 1; }
+        return WAny::ref_to(o as *const u8);
+    }
+    if tc == T_TYPEDVALUE {
+        let name: WAny = read_val(h, r, depth + 1i64);
+        let params: WAny = read_val(h, r, depth + 1i64);
+        let init: WAny = read_val(h, r, depth + 1i64);
+        if r.err || !name.is_string() { r.err = true; return null_v(); }
+        return h.typed_value((&*(name.resolve() as *const WString)).as_str(), params, init);
+    }
+    if tc == T_PARAMETER {
+        let name: WAny = read_val(h, r, depth + 1i64);
+        let value: WAny = read_val(h, r, depth + 1i64);
+        if r.err || !name.is_string() { r.err = true; return null_v(); }
+        return h.parameter((&*(name.resolve() as *const WString)).as_str(), value);
+    }
+    if tc >= 2101u64 && tc <= 2110u64 {
+        let w: i64 = typed_elem_width(tc);
+        let n: i64 = rd_count(r, w);
+        let src: *const u8 = rd_take(r, n * w);
+        if r.err { return null_v(); }
+        let mut buf: i64 = 0i64;
+        if n > 0i64 {
+            buf = writ_alloc_bytes(hp, n * w) as i64;
+            let mut j: i64 = 0i64;
+            while j < n * w { *((buf + j) as *mut u8) = *src.byte_add(j as usize); j = j + 1i64; }
+        }
         let hdr: *mut u8 = alloc_tagged(ap, 24i64, tc);
-        *(hdr as *mut u64) = size as u64;
-        *(((hdr as i64) + 8i64) as *mut u64) = size as u64;
+        *(hdr as *mut u64) = n as u64;
+        *(((hdr as i64) + 8i64) as *mut u64) = n as u64;
         let df: i64 = (hdr as i64) + 16i64;
         if buf == 0i64 { *(df as *mut i64) = 0i64; } else { *(df as *mut i64) = buf - df; }
         return WAny::ref_to(hdr as *const u8);
     }
-    if lead == 0x51u8 {                                      // typed dense (int-keyed) map (3101..3104)
-        let tc: u64 = rd_vlen(data, pos, end, err);
-        let size: i64 = rd_vlen(data, pos, end, err) as i64;
-        if *err { return WAny::ref_to(0i64 as *const u8); }
-        if tc < 3101u64 || tc > 3104u64 { *err = true; return WAny::ref_to(0i64 as *const u8); }
-        // Each entry is >= kw+1 bytes (raw key + value lead); bound `size` by
-        // remaining bytes before allocating the key/value buffers.
-        if size < 0i64 || size > end - *pos { *err = true; return WAny::ref_to(0i64 as *const u8); }
+    if tc >= 3101u64 && tc <= 3104u64 {
         let kw: i64 = if tc == 3101u64 || tc == 3102u64 { 4i64 } else { 8i64 };
-        let hp: *mut Writ = h as *const Writ as *mut Writ;
-        let ap: *mut WritZone = hp.allocator.get();
-        // Writ segments never move (growth appends), so kbuf/vbuf stay valid across
-        // the nested read_val allocations below — fill them incrementally.
+        let n: i64 = rd_count(r, kw + 1i64);
+        if r.err { return null_v(); }
+        // Writ segments never move, so the buffers stay valid across the nested reads.
         let mut kbuf: i64 = 0i64;
         let mut vbuf: i64 = 0i64;
-        if size > 0i64 {
-            kbuf = writ_alloc_bytes(hp, size * kw) as i64;
-            vbuf = writ_alloc_bytes(hp, size * 8i64) as i64;
+        if n > 0i64 {
+            kbuf = writ_alloc_bytes(hp, n * kw) as i64;
+            vbuf = writ_alloc_bytes(hp, n * 8i64) as i64;
         }
         let mut i: i64 = 0i64;
-        while i < size {
+        while i < n {
+            let kb: *const u8 = rd_take(r, kw);
+            if r.err { return null_v(); }
             let mut b: i64 = 0i64;
-            while b < kw { *((kbuf + i * kw + b) as *mut u8) = rd_u8(data, pos, end, err); b = b + 1i64; }
-            if *err { return WAny::ref_to(0i64 as *const u8); }
-            let val: WAny = read_val(h, data, pos, end, err, depth + 1i64);
-            if *err { return WAny::ref_to(0i64 as *const u8); }
-            let slot: i64 = vbuf + i * 8i64;
-            let vw: i64 = val.raw();
-            if vw == 0i64 || (vw & 1i64) == 1i64 { *(slot as *mut i64) = vw; }
-            else { *(slot as *mut i64) = vw - slot; }        // lower Ref → self-relative
+            while b < kw { *((kbuf + i * kw + b) as *mut u8) = *kb.byte_add(b as usize); b = b + 1i64; }
+            let v: WAny = read_val(h, r, depth + 1i64);
+            if r.err { return null_v(); }
+            store_word(vbuf + i * 8i64, v);
             i = i + 1i64;
         }
         let hdr: *mut u8 = alloc_tagged(ap, 32i64, tc);
-        *(hdr as *mut i64) = size;
-        *(((hdr as i64) + 8i64) as *mut i64) = size;
+        *(hdr as *mut i64) = n;
+        *(((hdr as i64) + 8i64) as *mut i64) = n;
         let kf: i64 = (hdr as i64) + 16i64;
         let vf: i64 = (hdr as i64) + 24i64;
         if kbuf == 0i64 { *(kf as *mut i64) = 0i64; *(vf as *mut i64) = 0i64; }
         else { *(kf as *mut i64) = kbuf - kf; *(vf as *mut i64) = vbuf - vf; }
         return WAny::ref_to(hdr as *const u8);
     }
-    if lead == 0x52u8 {                                      // typed value: @Name(params)=init
-        let name: &str = rd_str(data, pos, end, err);
-        if *err { return WAny::ref_to(0i64 as *const u8); }
-        let params: WAny = read_val(h, data, pos, end, err, depth + 1i64);
-        if *err { return WAny::ref_to(0i64 as *const u8); }
-        let init: WAny = read_val(h, data, pos, end, err, depth + 1i64);
-        if *err { return WAny::ref_to(0i64 as *const u8); }
-        return h.typed_value(name, params, init);
+    if tc == T_ROW {
+        // Atom 0 carries the span; the span sizes the bitmap. A row is canonical:
+        // its span is its highest present column + 1 (0 when empty) and no bit
+        // sits at or above it, so a popcount over the atoms is its value count.
+        let a0p: *const u8 = rd_take(r, 8i64);
+        if r.err { return null_v(); }
+        let mut a0: u64 = 0u64; let mut b: u64 = 0u64;
+        while b < 8u64 { a0 = a0 | ((*a0p.byte_add(b as usize) as u64) << (b * 8u64)); b = b + 1u64; }
+        let span: i64 = ((a0 >> 48u64) & 0xFFFFu64) as i64;
+        let m: i64 = row_atoms_for_span(span);
+        let rest: *const u8 = rd_take(r, (m - 1i64) * 8i64);
+        if r.err { return null_v(); }
+        let mut n: i64 = 0i64;
+        let mut top: i64 = -1i64;
+        let mut k: i64 = 0i64;
+        while k < m {
+            let mut w: u64 = 0u64;
+            if k == 0i64 { w = a0 & 0x0000FFFFFFFFFFFFu64; }
+            else {
+                let mut j: u64 = 0u64;
+                while j < 8u64 { w = w | ((*rest.byte_add(((k - 1i64) * 8i64 + (j as i64)) as usize) as u64) << (j * 8u64)); j = j + 1u64; }
+            }
+            n = n + bits_set(w);
+            if w != 0u64 { top = if k == 0i64 { top_bit(w) } else { 48i64 + (k - 1i64) * 64i64 + top_bit(w) }; }
+            k = k + 1i64;
+        }
+        if top + 1i64 != span { r.err = true; return null_v(); }
+        if n > (r.end - r.pos) { r.err = true; return null_v(); }
+        // The row object first; its value slots stay put while the values are read.
+        let obj: *mut u8 = alloc_tagged(ap, 8i64 * (m + n), T_ROW);
+        let mut c: i64 = 0i64;
+        while c < 8i64 { *obj.byte_add(c as usize) = *a0p.byte_add(c as usize); c = c + 1i64; }
+        while c < m * 8i64 { *obj.byte_add(c as usize) = *rest.byte_add((c - 8i64) as usize); c = c + 1i64; }
+        let mut i: i64 = 0i64;
+        while i < n {
+            let v: WAny = read_val(h, r, depth + 1i64);
+            if r.err { return null_v(); }
+            store_word((obj as i64) + (m + i) * 8i64, v);
+            i = i + 1i64;
+        }
+        return WAny::ref_to(obj as *const u8);
     }
-    // Unknown lead byte — malformed stream, not a value.
-    *err = true;
-    return WAny::ref_to(0i64 as *const u8);
+    // A type code the format has no body for: malformed (or a newer stream).
+    r.err = true;
+    return null_v();
 }
 
-/// Reconstructs a document from `len` bytes at `data` into arena `h`, returning the
-/// root `WAny` (new strings/arrays/maps allocated in `h`).
-/// Returns a null `WAny` on a truncated/malformed stream instead of reading OOB.
-pub fn wbs_read(h: &Writ, data: *const u8, len: i64) -> WAny {
-    let mut pos: i64 = 0i64;
-    let mut err: bool = false;
-    let v: WAny = unsafe { read_val(h, data, &mut pos as *mut i64, len, &mut err as *mut bool, 0i64) };
-    if err { return unsafe { WAny::ref_to(0i64 as *const u8) }; }
-    return v;
+/// Reads one value in the Writ binary format from `len` bytes at `data` into
+/// arena `h`. None when the stream is malformed, truncated, nests deeper than
+/// 4096, or has bytes left after the value.
+pub fn wbs_read(h: &Writ, data: *const u8, len: i64) -> Option<WAny> {
+    let mut r: Rd = Rd { data: data, pos: 0i64, end: len, err: false };
+    let v: WAny = unsafe { read_val(h, &mut r, 0i64) };
+    if r.err || r.pos != len { return Option::None; }
+    return Option::Some(v);
 }

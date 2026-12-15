@@ -2,6 +2,7 @@
 //
 // mlir_gen_types.cpp — Type conversion, struct/enum/class registration.
 
+#include <functional>
 #include "mlir_gen_impl.hpp"
 #include <format>
 #include <set>
@@ -1093,7 +1094,123 @@ lay::ArmDesc MLIRGenImpl::niche_arm_desc(TypeRef t) {
         }
     }
     const bool raw_dst = k == K::DstRef && TypeRef(t).raw_fat();
-    return lay::arm_desc_of_kind(t, pointee_align, nonnull_wrapper, raw_dst && pointee_meta_(struct_tail_(t)) == lay::Meta::VTable);
+    auto a = lay::arm_desc_of_kind(t, pointee_align, nonnull_wrapper, raw_dst && pointee_meta_(struct_tail_(t)) == lay::Meta::VTable);
+    return lay::nonnull_word_arm(a, a.kind == lay::ArmKind::Other ? nonnull_word_(t) : -1);
+}
+
+int MLIRGenImpl::nonnull_word_(TypeRef t) {
+    struct Engine {
+        MLIRGenImpl& g;
+        std::unordered_set<std::string> seen;
+        lay::L layout(TypeRef x) { auto l = g.aggregate_member_layout(x, seen); return { l.size, l.align }; }
+        bool members(TypeRef x, std::vector<TypeRef>& out, lay::Shape& shape) {
+            auto sv = g.struct_instance_(x);
+            if (!sv.valid()) return false;
+            auto fields = sv.fields();
+            for (auto f : fields) out.push_back(f.type(g.pool_impl()));
+            shape = lay::agg_shape(sv.repr_transparent(), sv.is_union(), fields.size());
+            return true;
+        }
+        bool non_null(TypeRef x) { auto sv = g.struct_instance_(x); return sv.valid() && sv.non_null(); }
+        bool dyn_tail(TypeRef x) { return g.pointee_meta_(g.struct_tail_(x)) == lay::Meta::VTable; }
+    } e{*this, {}};
+    return lay::nonnull_word(t, e);
+}
+
+// Every tagged enum's payload and niche, each after the enums its payloads hold by value (through
+// structs, tuples, closures, arrays): an enum's size reads theirs, and its never-null word sits at an
+// offset theirs decide. Registration ran in program order, when a held enum could still be a stub.
+void MLIRGenImpl::finalize_enum_niches_(const LProgram& prog) {
+    using K = LogosType::Kind;
+    std::unordered_map<const TaggedEnumInfo*, int> state;   // 1: on the stack, 2: done
+    std::function<void(lir_view::EnumView)> fin;
+    std::function<void(TypeRef, int)> held = [&](TypeRef t, int depth) {
+        if (!t || depth > 32) return;
+        switch (t.kind()) {
+        case K::Enum:
+            if (auto* te = resolve_tagged_enum(std::string(t.enum_name()), t))
+                if (auto* ev = find_enum_decl(te->name, t)) fin(*ev);
+            return;
+        case K::Tuple: case K::Closure:
+            for (TypeRef e : tuple_like_elems_(t)) held(e, depth + 1);
+            return;
+        case K::Array: held(t.elem(), depth + 1); return;
+        case K::Struct: case K::ZonedStruct:
+            if (auto sv = struct_instance_(t); sv.valid())
+                for (auto f : sv.fields()) held(f.type(pool_impl()), depth + 1);
+            return;
+        default: return;
+        }
+    };
+    fin = [&](lir_view::EnumView ed) {
+        if (!ed.has_payload()) return;
+        auto it = tagged_enums_.find(tagged_enum_key(ed.pkg(), ed.name()));
+        if (it == tagged_enums_.end()) return;
+        int& st = state[&it->second];
+        if (st) return;
+        st = 1;
+        ed.each_variant([&](lir_view::EnumVariantView v) {
+            v.each_payload_type(pool_impl(), [&](TypeRef pt) { held(pt, 0); });
+        });
+        std::optional<Layout> backing;
+        if (auto bt = ed.backing_type(pool_impl())) backing = lay::backing_layout(TypeRef(bt).kind());
+        auto pl = enum_payload_of(ed, backing);
+        it->second.payload_bytes  = pl.payload().size;
+        it->second.payload_align  = pl.payload().align;
+        it->second.prefixed_bytes = pl.prefixed().size;
+        it->second.prefixed_align = pl.prefixed().align;
+        classify_enum_niche_(it->second);
+        st = 2;
+    };
+    for (auto& ed : prog.enums) fin(ed);
+}
+
+// The niche of a registered tagged enum, from its variants' payload types. Asked again after every
+// enum is registered (`finalize_enum_niches_`): a payload's never-null word sits at an offset that the
+// layouts of the enums held before it decide, and those may still be stubs at registration.
+void MLIRGenImpl::classify_enum_niche_(TaggedEnumInfo& info) {
+    info.niche = {};
+    if (info.prefixed) return;   // the primitive representation has no niche
+    std::vector<lay::VariantDesc> vds;
+    vds.reserve(info.variants.size());
+    for (auto& vp : info.variants) {
+        lay::VariantDesc vd;
+        vd.disc = vp.disc;
+        vd.n_payload = static_cast<unsigned>(vp.logos_types.size());
+        if (vd.n_payload == 1) vd.arm = niche_arm_desc(vp.logos_types[0]);
+        else if (vd.n_payload > 1) {
+            std::vector<lay::L> fls; std::vector<int> fws;
+            std::unordered_set<std::string> seen;
+            for (TypeRef pt : vp.logos_types) {
+                auto l = aggregate_member_layout(pt, seen);
+                fls.push_back({ l.size, l.align });
+                fws.push_back(nonnull_word_(pt));
+            }
+            vd.arm = lay::nonnull_word_arm({}, lay::payload_nonnull_word(fls, fws));
+        }
+        vds.push_back(vd);
+    }
+    auto n = lay::classify_niche(info.zoned, vds);
+    info.niche.packed = n.packed;
+    switch (n.kind) {
+    case lay::NicheKind::None:
+        info.niche.kind = TaggedEnumInfo::Niche::NoNiche;
+        break;
+    case lay::NicheKind::NullPtr:
+        info.niche.kind      = TaggedEnumInfo::Niche::NullPtr;
+        info.niche.none_disc = n.none_disc;
+        info.niche.some_disc = n.some_disc;
+        info.niche.null_off  = n.null_off;
+        break;
+    case lay::NicheKind::LowBit:
+        info.niche.kind       = TaggedEnumInfo::Niche::LowBit;
+        info.niche.ptr_disc   = n.ptr_disc;
+        info.niche.val_disc   = n.val_disc;
+        info.niche.val_bits   = n.val_bits;
+        info.niche.val_signed = n.val_signed;
+        info.niche.val_raw    = n.val_raw;
+        break;
+    }
 }
 lay::Meta MLIRGenImpl::pointee_meta_(TypeRef t) {
     return lay::pointee_meta(t, [this](TypeRef s) { return struct_tail_(s); });
@@ -1172,40 +1289,7 @@ void MLIRGenImpl::register_tagged_enum(lir_view::EnumView ed) {
     // payload's spare values instead of carrying a disc word. That is a
     // LAYOUT question (`sizeof(Option<&T>) == 8`, not 16), so the rule is in
     // layout_law.hpp with the accumulation rules and sema asks the same one.
-    // The engine supplies only the per-arm description; `classify_niche`
-    // decides. The primitive representation has no niche.
-    if (!info.prefixed) {
-        std::vector<lay::VariantDesc> vds;
-        vds.reserve(info.variants.size());
-        for (auto& vp : info.variants) {
-            lay::VariantDesc vd;
-            vd.disc = vp.disc;
-            vd.n_payload = static_cast<unsigned>(vp.logos_types.size());
-            if (vd.n_payload == 1) vd.arm = niche_arm_desc(vp.logos_types[0]);
-            vds.push_back(vd);
-        }
-        auto n = lay::classify_niche(info.zoned, vds);
-        info.niche.packed = n.packed;
-        switch (n.kind) {
-        case lay::NicheKind::None:
-            info.niche.kind = TaggedEnumInfo::Niche::NoNiche;
-            break;
-        case lay::NicheKind::NullPtr:
-            info.niche.kind      = TaggedEnumInfo::Niche::NullPtr;
-            info.niche.none_disc = n.none_disc;
-            info.niche.some_disc = n.some_disc;
-            info.niche.null_off  = n.null_off;
-            break;
-        case lay::NicheKind::LowBit:
-            info.niche.kind       = TaggedEnumInfo::Niche::LowBit;
-            info.niche.ptr_disc   = n.ptr_disc;
-            info.niche.val_disc   = n.val_disc;
-            info.niche.val_bits   = n.val_bits;
-            info.niche.val_signed = n.val_signed;
-            info.niche.val_raw    = n.val_raw;
-            break;
-        }
-    }
+    classify_enum_niche_(info);
     // ⚠ NAMED ON THE IDENTITY. `getIdentified` uniques BY NAME, so two packages'
     // same-named payload enums used to receive THE SAME identified struct — and
     // an identified struct's body is set-once, so the second enum's layout was

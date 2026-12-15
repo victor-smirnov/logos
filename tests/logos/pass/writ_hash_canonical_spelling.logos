@@ -15,23 +15,23 @@ use logos.lang.writ.wstatic;
 pub struct Foo<const CFG: WritStatic> { pub x: i32, }
 
 fn main() -> i32 { unsafe {
-    let i16a: u64 = type_of::<Foo<@{"n": 16}>>().uid;
-    if type_of::<Foo<@{"n": 0x10}>>().uid != i16a { return 1; }
-    if type_of::<Foo<@{"n": 1_6}>>().uid != i16a { return 2; }
-    if type_of::<Foo<@{"n": 0b1_0000}>>().uid != i16a { return 3; }
-    if type_of::<Foo<@{"n": 16u32}>>().uid != i16a { return 4; }
-    if type_of::<Foo<@{"n": 17}>>().uid == i16a { return 5; }
-    let m16: u64 = type_of::<Foo<@{"n": -16}>>().uid;
-    if type_of::<Foo<@{"n": -0x10}>>().uid != m16 { return 6; }
+    let i16a: u128 = type_of::<Foo<@{"n": 16}>>().uid();
+    if type_of::<Foo<@{"n": 0x10}>>().uid() != i16a { return 1; }
+    if type_of::<Foo<@{"n": 1_6}>>().uid() != i16a { return 2; }
+    if type_of::<Foo<@{"n": 0b1_0000}>>().uid() != i16a { return 3; }
+    if type_of::<Foo<@{"n": 16u32}>>().uid() != i16a { return 4; }
+    if type_of::<Foo<@{"n": 17}>>().uid() == i16a { return 5; }
+    let m16: u128 = type_of::<Foo<@{"n": -16}>>().uid();
+    if type_of::<Foo<@{"n": -0x10}>>().uid() != m16 { return 6; }
     if m16 == i16a { return 7; }
-    if type_of::<Foo<@{"n": -0}>>().uid != type_of::<Foo<@{"n": 0}>>().uid { return 8; }
-    let f1: u64 = type_of::<Foo<@{"f": 1.0}>>().uid;
-    if type_of::<Foo<@{"f": 1.00}>>().uid != f1 || type_of::<Foo<@{"f": 1_0.0e-1}>>().uid != f1 { return 9; }
-    if type_of::<Foo<@{"f": 0.0}>>().uid != type_of::<Foo<@{"f": 0.00}>>().uid { return 10; }
-    if type_of::<Foo<@{"f": 0.0}>>().uid == type_of::<Foo<@{"f": 5.0e-324}>>().uid { return 14; }
-    if type_of::<Foo<@{"f": 1.0e999}>>().uid != type_of::<Foo<@{"f": 2.0e999}>>().uid { return 11; }
-    let sq: u64 = type_of::<Foo<@{"s": "\q"}>>().uid;
-    if type_of::<Foo<@{"s": "\\q"}>>().uid != sq || type_of::<Foo<@{"s": r"\q"}>>().uid != sq { return 12; }
-    if type_of::<Foo<@{"s": "a"}>>().uid == type_of::<Foo<@{"s": "b"}>>().uid { return 13; }
+    if type_of::<Foo<@{"n": -0}>>().uid() != type_of::<Foo<@{"n": 0}>>().uid() { return 8; }
+    let f1: u128 = type_of::<Foo<@{"f": 1.0}>>().uid();
+    if type_of::<Foo<@{"f": 1.00}>>().uid() != f1 || type_of::<Foo<@{"f": 1_0.0e-1}>>().uid() != f1 { return 9; }
+    if type_of::<Foo<@{"f": 0.0}>>().uid() != type_of::<Foo<@{"f": 0.00}>>().uid() { return 10; }
+    if type_of::<Foo<@{"f": 0.0}>>().uid() == type_of::<Foo<@{"f": 5.0e-324}>>().uid() { return 14; }
+    if type_of::<Foo<@{"f": 1.0e999}>>().uid() != type_of::<Foo<@{"f": 2.0e999}>>().uid() { return 11; }
+    let sq: u128 = type_of::<Foo<@{"s": "\q"}>>().uid();
+    if type_of::<Foo<@{"s": "\\q"}>>().uid() != sq || type_of::<Foo<@{"s": r"\q"}>>().uid() != sq { return 12; }
+    if type_of::<Foo<@{"s": "a"}>>().uid() == type_of::<Foo<@{"s": "b"}>>().uid() { return 13; }
     return 0;
 } }

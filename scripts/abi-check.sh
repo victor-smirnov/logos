@@ -13,7 +13,9 @@
 #                    without ever looking at the change (observed repeatedly,
 #                    and the reason this script regenerates for you now).
 #   2. VERDICT     — qualify the change vs a base ref as ABI-preserving/breaking
-#                    (logosc --abi-diff; removals are BREAKING).
+#                    (logosc --abi-diff; removals are BREAKING; a changed
+#                    `wschema` record is judged by the schema evolution rules,
+#                    ADR 0065 W6: compatible unless schema_evolves refuses it).
 #   3. BUMP GATE   — if the ABI broke, the version (CMakeLists project VERSION)
 #                    must have a higher major or minor than the base; else fail.
 #   4. CLOSURE     — checks 1-3 all read the spec and can only speak about what
@@ -268,8 +270,38 @@ if [ "$canary_same" != 0 ]; then
     echo "          GATE BROKEN, not the tree."
     exit 1
 fi
+# (c)/(d) ADR 0065 W6: A SCHEMA'S EVOLUTION IS JUDGED BY ITS RULES, not as a
+#     layout change, through the same `--abi-diff`. (c) a base whose first
+#     `wschema` record has one more REQUIRED field (code 51) than this build: the
+#     build dropped a required field without #[retired] -> BREAKING. (d) a base
+#     whose first `wschema` record with a field that is not required lacks that
+#     field: the build ADDED an optional field -> PRESERVING. Without (d), a differ
+#     that read every changed schema as breaking would satisfy (c).
+awk 'BEGIN{FS=OFS="\t"} /^wschema\t/ && !done {$3 = $3 "|__abi_canary@51:0:i64"; done=1} {print}' \
+    "$SPEC" > "$workdir/canary_schema_break.abi"
+awk 'BEGIN{FS=OFS="\t"} /^wschema\t/ && !done && $3 ~ /\|[^|]*@[0-9]+:[123]:[^|]*/ {
+         sub(/\|[^|]*@[0-9]+:[123]:[^|]*/, "", $3); done=1 } {print}' \
+    "$SPEC" > "$workdir/canary_schema_add.abi"
+if cmp -s "$workdir/canary_schema_break.abi" "$SPEC" || cmp -s "$workdir/canary_schema_add.abi" "$SPEC"; then
+    echo "::error:: CANARY 'schema' could not be BUILT — no wschema record (or none with a"
+    echo "          field that is not required) to derive it from. GATE BROKEN."
+    exit 1
+fi
+"$LOGOSC" --abi-diff "$workdir/canary_schema_break.abi" "$SPEC" > "$workdir/canary_schema_break.out" 2>&1
+canary_schema_break=$?
+"$LOGOSC" --abi-diff "$workdir/canary_schema_add.abi" "$SPEC" > "$workdir/canary_schema_add.out" 2>&1
+canary_schema_add=$?
+if [ "$canary_schema_break" != 1 ] || ! grep -q 'was dropped' "$workdir/canary_schema_break.out" \
+   || [ "$canary_schema_add" != 0 ]; then
+    echo "::error:: CANARY 'schema' NOT CAUGHT — a dropped required field came back"
+    echo "          verdict=$canary_schema_break, an added optional field verdict=$canary_schema_add:"
+    sed -n '1,12p' "$workdir/canary_schema_break.out" "$workdir/canary_schema_add.out"
+    echo "          --abi-diff does not judge schema evolution. GATE BROKEN, not the tree."
+    exit 1
+fi
 echo "abi-check: canaries caught — a planted removal reads BREAKING(1), an"
-echo "           identical surface reads PRESERVING(0); the differ is live."
+echo "           identical surface reads PRESERVING(0), a dropped required schema field"
+echo "           BREAKING(1), an added optional one PRESERVING(0); the differ is live."
 
 "$LOGOSC" --abi-diff "$base_spec" "$SPEC"
 verdict=$?

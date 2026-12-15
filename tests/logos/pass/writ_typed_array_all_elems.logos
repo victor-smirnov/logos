@@ -96,7 +96,7 @@ pub fn main() -> i32 { unsafe {
 
     // ── f32 (error offset 90) — WritStringify casts f32 → i64 ─────────────
     let a_f32: WritStatic = @<F32>[1, 2, 3];
-    rc = check(&a_f32, "<F32> [1, 2, 3]", 90);
+    rc = check(&a_f32, "<F32> [1.0, 2.0, 3.0]", 90);
     if rc != 0 { return rc; }
 
     let e_f32: WritStatic = @<F32>[];
@@ -105,7 +105,7 @@ pub fn main() -> i32 { unsafe {
 
     // ── f64 (error offset 100) — WritStringify casts f64 → i64 ────────────
     let a_f64: WritStatic = @<F64>[10, 20, 30];
-    rc = check(&a_f64, "<F64> [10, 20, 30]", 100);
+    rc = check(&a_f64, "<F64> [10.0, 20.0, 30.0]", 100);
     if rc != 0 { return rc; }
 
     let e_f64: WritStatic = @<F64>[];

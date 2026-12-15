@@ -70,7 +70,22 @@ PROPS = {
 # with Str-as-element): fat_kind 796 -> 798, str_split 97 -> 98: reflected_kind (sema.hpp, the one kind every metaprog
 # producer reflects) and the `[T]` arm of the array_elem query (main.cpp).
 PINS = {
-    "owning": 95, "fat_kind": 798, "fat_ctor": 81, "fat_bits": 151, "box_pred": 5, "str_split": 98, "dst_pred": 0, "per_class": 33,
+# str_split 98 -> 99 (ADR 0060 R6 S1): is_doc_str_leaf (sema.hpp), the type document's `str` leaf, over reflected_kind:
+# `str` and its internal Str unit (`&str`'s element) document as one leaf; before, the unit was a sized `str` doc with str's uid.
+# str_split 99 -> 85 (ADR 0059 R5 hook channel): the three rule-IR hook signature checks (deem item,
+# mapping item, retired deem!) were five-to-seven is_str_type lines each; one is_rule_ir_hook_sig_ (sema_expr.cpp) now.
+# ADR 0055 R4a (CoerceUnsized impls read structurally): per_class 33 -> 23 (struct_unsize_shape_ok's
+# field-kind arms; the user-struct admit keeps its own until R4p), fat_kind 792 -> 796 (unsize_shape_ and the
+# pre-D1 built-in pointer case of coerce_unsized_any_, deleted with the kinds by R5; unsize_changed_arg's pointer
+# argument). Lowered to the measured counts: fat_kind 798 and str_split 85 had not followed earlier falls (792, 77).
+# Then fat_kind 796 -> 799, fat_ctor 81 -> 83, fat_bits 151 -> 152: fat_ref_pointee_ (sema_expr.cpp), the one pointee query of a pre-D1
+# `&dyn Tr` / `&[T]` / `&S<dyn>` that Pin's generic Deref target needs (`Pin<&mut dyn Tr>`: rcvgen
+# rcv_tsz_pinm_dyn_sv_gfn, the object candidate); probe_method_'s DstRef step reads it too. R5 deletes it with the kinds.
+# ADR 0055 R4b (one unsize entry unsize_coerce_): per_class 23 -> 18 (coerce_dyn_upcast, coerce_arg_to_dyn,
+# try_dst_unsize_coerce_ deleted; coerce_unsized_any_ reads every pre-D1 pointer form by fat_pointee_any_).
+# R4b step 3 (the enum payload's three unsize arms one unsize_payload_to_hint_): fat_kind 799 -> 798.
+# (an inherited default's Self is the header type for every unnamed target, not a kind list): fat_kind 798 -> 797.
+    "owning": 95, "fat_kind": 797, "fat_ctor": 83, "fat_bits": 152, "box_pred": 5, "str_split": 77, "dst_pred": 0, "per_class": 18,
 }
 BASES = ("src/compiler", "include/logos/compiler")
 EXTS = (".cpp", ".hpp", ".inc", ".h")

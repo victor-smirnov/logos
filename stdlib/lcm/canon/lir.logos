@@ -17,6 +17,7 @@ use logos.mem.string;              // String
 use logos.mem.fmt;                 // fmt_display_to_string
 use logos.lcm.canon.vocab;
 use logos.lcm.canon.mir;
+use logos.lcm.canon.tydoc;         // a key type's questions, of its document (ADR 0060 D4)
 
 pub const LIR_NODES:  &str = "nodes";
 pub const LIR_SLOTS:  &str = "slots";
@@ -62,13 +63,10 @@ pub const KEY_CODE_SUM64:    &str = "sum64";
 // until D6 traits (R5/R7). A DView key compares under the Writ order (R5b);
 // another VLE key as bytes; a signed integer key in its own domain; every
 // other FSE key as its u64 cell.
-fn key_cmp_of(ty: &str, enc: &str) -> &'static str {
-    if str_eq(ty, "DView") { return CMP_WRIT; }
+fn key_cmp_of(t: WAny, enc: &str) -> &'static str {
+    if td_is(t, "DView") { return CMP_WRIT; }
     if str_eq(enc, ENC_VLE) { return CMP_BYTES; }
-    if str_eq(ty, "i8") || str_eq(ty, "i16") || str_eq(ty, "i32") || str_eq(ty, "i64")
-        || str_eq(ty, "isize") {
-        return CMP_I64;
-    }
+    if td_signed_int(t) { return CMP_I64; }
     return CMP_U64;
 }
 
@@ -141,7 +139,7 @@ pub fn lir_of(mir: &Writ, policy: &str, cow: bool, leaf_bytes: i64, branch_bytes
     let leaf: bool = vec || str_eq(fam, KIND_ORDERED_MAP) || str_eq(fam, KIND_NODE);
     let branch: bool = vec || str_eq(fam, KIND_ORDERED_MAP) || str_eq(fam, KIND_BRANCH);
     let mut kname: &str = "";
-    let mut kty: &str = "";
+    let mut kty: WAny = WAny::null();
     let mut kenc: &str = ENC_NONE;
     let mut vname: &str = "";
     let mut venc: &str = ENC_NONE;
@@ -151,7 +149,7 @@ pub fn lir_of(mir: &Writ, policy: &str, cow: bool, leaf_bytes: i64, branch_bytes
         let c: &WMap<WString, WAny> = mir_row(cols, i);
         if str_eq(mir_s(c, MK_ROLE), "key") {
             kname = mir_s(c, K_NAME);
-            kty = mir_s(c, K_TY);
+            kty = c.get(K_TYPE);
             kenc = mir_s(c, MK_ENC);
         } else {
             vname = mir_s(c, K_NAME);
@@ -193,7 +191,7 @@ pub fn lir_of(mir: &Writ, policy: &str, cow: bool, leaf_bytes: i64, branch_bytes
     let mm: bool = str_eq(fam, KIND_MULTIMAP);
     if str_eq(fam, FAM_UNBOUNDED) || mm {
         let bytes: bool = if mm { str_eq(kenc, ENC_VLE) }
-                          else { str_eq(mir_s(mir.root().as_map().get(MIR_SURFACE).as_map(), MK_CODEC), "OrdRow") };
+                          else { td_is(mir.root().as_map().get(MIR_SURFACE).as_map().get(MK_CODEC_TYPE), "OrdRow") };
         push_node(&doc, nodes, ROLE_LEAF, header, leaf_bytes, SPLIT_BTFL);
         let mut si: i64 = 0i64;
         while si < cols.len() {

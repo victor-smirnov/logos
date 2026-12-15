@@ -1,0 +1,1 @@
+schema 'P' field 'old': a #[retired] field takes no #[default] (it is never read)

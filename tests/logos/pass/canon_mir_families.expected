@@ -32,8 +32,8 @@ Names: ordered_map, sequence
   search rank(count) monotone single
   cfg {"kind":"ordered_map","key":"str","value":"str"}
 Views: ordered_map, sequence
-  col key: DView key vle
-  col val: DView value vle
+  col key: logos.lang.writ.dview.DView key vle
+  col val: logos.lang.writ.dview.DView value vle
   measure max(key) = Max: commutative idempotent ordered
   measure count = Count (implicit): commutative group ordered
   search seek(max(key)) monotone single
@@ -42,7 +42,7 @@ Views: ordered_map, sequence
   cfg {"kind":"ordered_map","key":"str","value":"str","dview":"1"}
 Docs: ordered_map, sequence
   col key: u64 key fse
-  col val: WritObjectData value vle
+  col val: logos.lang.writ.objdata.WritObjectData value vle
   measure max(key) = Max: commutative idempotent ordered
   measure count = Count (implicit): commutative group ordered
   search seek(max(key)) monotone single
@@ -55,7 +55,7 @@ Offsets: ordered_map/unbounded, interleaved
   measure sum(key) = SumU64: commutative group ordered
   search seek(sum(key)) monotone single
   search range(sum(key)) monotone two
-  cfg {"kind":"ordered_map","key":<type:u64>,"value":"str","bound":"unbounded","codec":<type:OrdU64>,"measure":"sum"}
+  cfg {"kind":"ordered_map","key":<type:u64>,"value":"str","bound":"unbounded","codec":<type:logos.mem.bt.keycodec.OrdU64>,"measure":"sum"}
 Tags: multimap, interleaved
   col keys.key: u64 key fse
   col values.val: u64 value fse

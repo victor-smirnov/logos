@@ -221,7 +221,7 @@ struct TaggedEnumInfo {
         bool    packed    = false;       // kind != NoNiche (enum is just its payload word)
         int64_t none_disc = 0;           // NullPtr: the null variant
         int64_t some_disc = 0;           // NullPtr: the pointer variant
-        uint32_t null_off = 0;           // NullPtr: the null word's offset (8: a raw `dyn`'s vtable)
+        uint32_t null_off = 0;           // NullPtr: the null word's offset (8: a raw `dyn`'s vtable; a `&` field's)
         int64_t ptr_disc  = 0;           // LowBit: the low-bit-0 pointer arm
         int64_t val_disc  = 0;           // LowBit: the low-bit-1 value arm
         uint32_t val_bits = 0;           // LowBit: value arm's bit width (for read sign/zero-extend)
@@ -268,6 +268,7 @@ public:
     // rustc release-mode arithmetic. Explicit wrapping_add/sub/mul are
     // unaffected (always unchecked). Set before generate().
     void set_overflow_checks(bool v) { overflow_checks_ = v; }
+    void set_rtti(bool v) { rtti_ = v; }
     // Resolved backend target CPU has BMI2 → pdep_u64/pext_u64 lower to the
     // inline hardware intrinsic instead of the rt cpuid-dispatch fallback.
     void set_target_bmi2(bool v) { target_has_bmi2_ = v; }
@@ -365,6 +366,7 @@ private:
     size_t                            method_lower_misses_ = 0;
     std::string                       last_method_miss_;
     bool                              overflow_checks_ = true;  // trap on int +/-/* overflow (off = wrapping)
+    bool                              rtti_ = true;   // ADR 0060 R9: off = no registry entries, no vtable documents
     bool                              target_has_bmi2_ = false; // target cpu has BMI2 (pdep/pext inline)
     std::string                       main_source_;      // primary input path (CU file + fallback)
     int                               shard_index_ = -1;  // <0 = emit every body
@@ -821,6 +823,20 @@ private:
     // rodata bytes (size prefix included for the static path), value is the
     // emitted global symbol name.
     std::unordered_map<std::string, std::string> writ_lit_global_cache_;
+    // ADR 0060 R6 S1: every type document of the unit's Writ literals as its own self-contained image,
+    // keyed by its bytes (one registry entry per distinct document); emit_rtti_registry_ emits them.
+    std::map<std::string, std::string> rtti_docs_;   // image bytes -> symbol
+    void rtti_collect_(std::string_view blob);
+    // ADR 0060 R6 S3: t's document in `doc`, with this module's layouts and struct decls; each field type it
+    // names is queued, and rtti_collect_ registers it as a document of its own (a field refers to it by uid).
+    logos::writ::AnyVal type_doc_(TypeRef t, logos::writ::Writ& doc, std::unordered_map<const void*, uint32_t>& memo);
+    std::vector<TypeRef> rtti_fields_;
+    std::unordered_set<const void*> rtti_seen_;
+    std::string static_blob_global_(const std::string& prefixed);
+    // ADR 0060 D7: a `Type` value, the address of t's document (a generic constructor's when t is null).
+    mlir::Value type_value_(TypeRef t, std::string_view gname, int64_t arity, TypeRef ret_type);
+    std::string type_image_(TypeRef t, std::string_view gname, int64_t arity, int64_t* root_rel);
+    void emit_rtti_registry_(mlir::ModuleOp mod);
 
     // vtable_key → the link names of the vtable's method slots (mono's
     // LProgram::vtables record, ADR 0030 S9 row 8).
@@ -1566,6 +1582,12 @@ private:
     // `#[non_null]` 8-byte wrapper? what does its pointee align to?); the
     // eligibility DECISION is the shared law's.
     logos::compiler::layout::ArmDesc niche_arm_desc(TypeRef t);
+    // `layout::nonnull_word` over mlir-gen's registry: the offset of a never-null word inside `t`, or -1.
+    int nonnull_word_(TypeRef t);
+    // The niche of one registered tagged enum (`layout::classify_niche` over its variants).
+    void classify_enum_niche_(TaggedEnumInfo& info);
+    // Every tagged enum's niche, again, each after the enums its payloads hold by value.
+    void finalize_enum_niches_(const LProgram& prog);
     // ADR 0055 D2: the metadata of a pointer to `t`, by the layout law over `struct_tail_`, the last field
     // of the struct instance `t` names (a custom-DST pointer names its pointee's; fields substituted; null: none).
     logos::compiler::layout::Meta pointee_meta_(TypeRef t);

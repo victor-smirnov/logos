@@ -146,6 +146,8 @@ impl WAny {
 pub const WA_I56:  u8 = 1u8;
 /// Pod type code: inline boolean.
 pub const WA_BOOL: u8 = 2u8;
+/// Pod type code: an external reference, `(arena_id << 32) | obj_id` (Writ/C++ EXTERNAL_REF_CODE).
+pub const W_EXTERNAL_REF: u8 = 110u8;
 
 // Exact-width inline integer Pod codes — the legacy WritTag values (so a narrow
 // int keeps its precise type through a round-trip, and `type_code()` already emits
@@ -264,6 +266,19 @@ impl WAny {
     pub fn is_i56(self: WAny)  -> bool { return self.is_pod() && self.pod_code() == WA_I56; }
     /// Returns `true` iff an inline Pod tagged `WA_BOOL`.
     pub fn is_bool(self: WAny) -> bool { return self.is_pod() && self.pod_code() == WA_BOOL; }
+    /// Creates an external reference (ADR 0062 R6; Writ/C++ `external_ref_av`): a Pod
+    /// niche naming object `obj_id` of arena `arena_id` (its low 24 bits) — a logical
+    /// id, never a pointer, so every copy carries it verbatim. Resolving it is the
+    /// C++ arena pool's (multi-arena loader), not the data model's.
+    pub fn external_ref(arena_id: u32, obj_id: u32) -> WAny {
+        return WAny::pod((((arena_id & 0xFFFFFFu32) as i64) << 32i64) | (obj_id as i64), W_EXTERNAL_REF);
+    }
+    /// Whether this is an external reference.
+    pub fn is_external_ref(self: WAny) -> bool { return self.is_pod() && self.pod_code() == W_EXTERNAL_REF; }
+    /// An external reference's arena id (24 bits).
+    pub fn ext_arena_id(self: WAny) -> u32 { return (((self.raw() as u64) >> 40u64) & 0xFFFFFFu64) as u32; }
+    /// An external reference's object id.
+    pub fn ext_obj_id(self: WAny) -> u32 { return (((self.raw() as u64) >> 8u64) & 0xFFFFFFFFu64) as u32; }
     /// Returns `true` iff an inline Pod tagged `WT_I8`.
     pub fn is_i8(self: WAny)   -> bool { return self.is_pod() && self.pod_code() == WT_I8;  }
     /// Returns `true` iff an inline Pod tagged `WT_U8`.

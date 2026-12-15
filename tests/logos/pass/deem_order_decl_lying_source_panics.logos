@@ -1,0 +1,53 @@
+// ADR 0025 4b — A LYING `order` DECLARATION, CAUGHT AT DEBUG TIER.
+// `order entry = key;` elides the `order by` sort on the source's word. This
+// source keeps its word when `lie` is false and breaks it when `lie` is true
+// (keys 0 1 3 2 4). Under `debug_assertions` (on at -O0, as rustc) the emitted
+// scan checks each row's key against the previous one (`el::el_order_step`)
+// and panics on the lie; without the check the query answers 0 1 3 2 4 and
+// `main` returns 3. Expected: exit 134 (a panic aborts) after the honest leg passed.
+package test;
+use logos.std.wql.source;
+use logos.std.wql.wql;
+use logos.mem.bt.map;
+use logos.mem.collections.vec;
+use logos.lang.iter;
+use logos.lang.stream;
+use logos.lang.option;
+use logos.lang.result;
+
+pub struct Ticks { pub n: i64, pub lie: bool }
+pub struct TicksIter { pub n: i64, pub i: i64, pub lie: bool }
+
+impl Iterator for TicksIter {
+    type Item = (i64, i64);
+    fn next(self: &mut TicksIter) -> Option<(i64, i64)> {
+        if self.i >= self.n { return Option::None; }
+        let mut k: i64 = self.i;
+        if self.lie && k == 2i64 { k = 3i64; } else if self.lie && k == 3i64 { k = 2i64; }
+        self.i = self.i + 1i64;
+        return Option::Some((k, k * 10i64));
+    }
+}
+
+impl OrderedBy<i64> for TicksIter { }
+
+pub fn ticks_rows(t: &Ticks) -> TicksIter {
+    return TicksIter { n: t.n, i: 0i64, lie: t.lie };
+}
+
+impl OrderedMapSource<i64, i64> for Ticks {
+    rel entry = ticks_rows;
+    order entry = key;
+}
+
+pub deem tick_asc(t: &Ticks) { from t e select (e.key, e.val) order by e.key }
+
+fn main() -> i32 {
+    let ok: Vec<(i64, i64)> = match tick_asc(&Ticks { n: 5i64, lie: false })
+    { Result::Ok(v) => { v } Result::Err(_e) => { return 1i32; } };
+    let mut j: usize = 0;
+    while j < 5 { if ok.get(j).0 != (j as i64) { return 2i32; } j = j + 1; }
+    let _bad: Vec<(i64, i64)> = match tick_asc(&Ticks { n: 5i64, lie: true })
+    { Result::Ok(v) => { v } Result::Err(_e) => { return 4i32; } };
+    return 3i32;
+}

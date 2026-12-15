@@ -313,6 +313,7 @@ inline constexpr Key CAPTURE_EXPRS       {"CAPTURE_EXPRS",       3};   // Array<
 inline constexpr Key CAPTURE_TYPES       {"CAPTURE_TYPES",       4};   // Array<RelPtr<LogosType>>
 inline constexpr Key CAPTURE_PARAM_COUNT {"CAPTURE_PARAM_COUNT", 5};   // u32
 inline constexpr Key STATIC_BLOB         {"STATIC_BLOB",         6};   // Varchar — pre-serialised Writ blob (metacall WritStatic splice). When non-empty: root/has_captures/etc are unused; codegen emits blob bytes directly into rodata with [u64 size][bytes] layout.
+inline constexpr Key FRAG                {"FRAG",                7};   // u32 (sparse) — ADR 0059 D5: a quote's fragment kind, the top byte of that size prefix
 } // namespace writ_lit_keys
 
 // Keys for WritVal mirror maps (WVNull / WVBool / WVInt / WVFloat / WVStr /
@@ -527,7 +528,7 @@ enum class Code : int32_t {
     Impl      = DECL_BASE + 6,
     InstAnnot     = DECL_BASE + 7,
     DispatchEntry = DECL_BASE + 8,
-    ReflectGlobal = DECL_BASE + 9,
+    // DECL_BASE + 9 was ReflectGlobal (reflect::<T>()'s TypeInfo blob; ADR 0060 R6 S3: the type document).
     MetaprogHandler = DECL_BASE + 10,
     MetaprogTarget  = DECL_BASE + 11,
     MetacallSite    = DECL_BASE + 12,
@@ -597,12 +598,6 @@ inline constexpr Key FN_SYMBOL      {"FN_SYMBOL",      4};  // Varchar
 inline constexpr Key IMPL_TYPE_NAME {"IMPL_TYPE_NAME", 5};  // Varchar
 inline constexpr Key TYPE_CODE      {"TYPE_CODE",      6};  // u64
 } // namespace dispatch_keys
-
-// ── LReflectGlobal (Code::ReflectGlobal) decl keys — OWN key space ───────────
-namespace reflect_keys {
-inline constexpr Key SYMBOL {"SYMBOL", 1};  // Varchar
-inline constexpr Key BLOB   {"BLOB",   2};  // Varchar (raw bytes; length-prefixed → NUL-safe)
-} // namespace reflect_keys
 
 // ── Declaration sparse keys (shared across decl kinds; grows per kind) ───────
 namespace decl_keys {
@@ -821,7 +816,22 @@ inline constexpr Key SPEC_PATTERNS     {"SPEC_PATTERNS",     27}; // Array<RelPt
 inline constexpr Key NO_AUTO_DROP      {"NO_AUTO_DROP",      28}; // bool (sparse)
 // A struct's parameter variances, as decl_keys::VARIANCES.
 inline constexpr Key VARIANCES {"VARIANCES", 29};  // Varchar (sparse)
+// ADR 0065 W6: a schema's declaration, for its type document's key 11 (and the
+// ABI spec's `wschema` record). SCHEMA_CODE is the instance's wire code (mono
+// folds a generic instance's arguments in); SCHEMA_FIELDS the declared fields.
+inline constexpr Key IS_SCHEMA     {"IS_SCHEMA",     30};  // bool (sparse)
+inline constexpr Key SCHEMA_CODE   {"SCHEMA_CODE",   31};  // i64 (sparse)
+inline constexpr Key SCHEMA_FIELDS {"SCHEMA_FIELDS", 32};  // Array<RelPtr<schema_field sub-map>>
 } // namespace struct_keys
+
+// SCHEMA_FIELDS element keys (own space). Schema code Count+18. ADR 0065 W6.
+namespace schema_field_keys {
+inline constexpr Key SF_NAME     {"SF_NAME",     1};  // Varchar
+inline constexpr Key SF_KEY      {"SF_KEY",      2};  // i64 — the TOM key (wire code) 0..51
+inline constexpr Key SF_TYPE     {"SF_TYPE",     3};  // RelPtr<LogosType>
+inline constexpr Key SF_DECLARED {"SF_DECLARED", 4};  // i64 (sparse): 1 = `#[default]`, 2 = `#[retired]`
+} // namespace schema_field_keys
+inline constexpr uint64_t SCHEMA_FIELD_SUBMAP = 18;   // stmt::Count + 18
 
 // LStructDef FIELD sub-map keys (own space — element schema of FIELDS).
 namespace field_keys {

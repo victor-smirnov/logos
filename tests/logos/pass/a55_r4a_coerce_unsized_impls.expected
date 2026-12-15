@@ -1,0 +1,23 @@
+exit: 0
+stdout:
+pin box 1
+pin move 2
+drop S3
+pin arg 3
+pin ret 4
+drop S4
+pin upcast 5
+pin rc 6
+pin arc 7
+cell 8
+refcell 9
+nonnull 10
+pin slice 3
+drop S10
+drop S9
+drop S8
+drop S7
+drop S6
+drop S5
+drop S2
+drop S1

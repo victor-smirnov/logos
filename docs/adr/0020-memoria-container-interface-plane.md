@@ -1,6 +1,6 @@
 # ADR 0020 — Memoria: the container-interface plane of Deem, and Canon, its design orchestrator
 
-- Status: PARTIALLY IMPLEMENTED (checked). Accepted (user; pair-designed, `1c6faaf23`). Landed: §10 steps 1–3 — the `container` item (`8b059e933`, `e596b3600`; `SemaChecker::reconstruct_container_def`), Canon verdicts (`6255d860a`, `stdlib/lcm/canon/canon.logos`), verdict-driven projection (`1082b58be`), kinds `vector`, `ordered_map` (`c8cca71a8`), `multimap` (`a3cc020e8`), `node` / `branch`, measure `sum` (ADR 0027 S14, `0d7ece9d6`) in `stdlib/lcm/canon/vocab.logos`, the parity gate measured not-equal, ceiling 1.45x (`87f40c9b6`, `tests/logos/ctr_point_parity_gate.sh`); step 4 in part — `apply_delta` over a Z-set of rows (ADR 0039 M9, `9ab7cbebc`, `stdlib/lcm/canon/zset.logos`), `delta_since` (M5, `27a81b955`); step 5 in part — indexes as library wrappers read as Deem sources (ADR 0027 S12, `2ed7ee07a`, `0ed3bd314`, `stdlib/lcm/canon/rowindex.logos`), with no planner rewrite into probes. The wave-0 implementation strategy is superseded by ADR 0021. Open: Queue, AssocMemory, Index as an access path, the DML statement layer and the ingestion gate, `freq` / sampling, the `format_hash` fact, `#[derive_rel_source]`, composition verdicts, the placement decision.
+- Status: PARTIALLY IMPLEMENTED (checked). Accepted (user; pair-designed, `1c6faaf23`). Landed: §10 steps 1–3 — the `container` item (`8b059e933`, `e596b3600`; `SemaChecker::reconstruct_container_def`), Canon verdicts (`6255d860a`, `stdlib/lcm/canon/canon.logos`), verdict-driven projection (`1082b58be`), kinds `vector`, `ordered_map` (`c8cca71a8`), `multimap` (`a3cc020e8`), `node` / `branch`, measure `sum` (ADR 0027 S14, `0d7ece9d6`) in `stdlib/lcm/canon/vocab.logos`, the parity gate measured not-equal, ceiling 1.45x (`87f40c9b6`, `tests/logos/ctr_point_parity_gate.sh`); step 4 in part — `apply_delta` over a Z-set of rows (ADR 0039 M9, `9ab7cbebc`, `stdlib/lcm/canon/zset.logos`), `delta_since` (M5, `27a81b955`); step 4 further — the DML statements `insert into` / `delete from` / `update … set` / `upsert into`, first over an `ordered_map` (`eed173950`, `d5e6af2d3`, `e9f2e0c11`), now over every kind through the `DmlMap` / `DmlBag` / `DmlSeq` impls a `container` item emits (`stdlib/mem/wql/dml.logos`, `stdlib/lcm/canon/container_item.logos`) and the ingestion gate `logos_09_ctr_ingest_dense`, 37 Ir/row against the C++ floor 43 (`23504b58b` … `78f80c32e`); step 5 in part — indexes as library wrappers read as Deem sources (ADR 0027 S12, `2ed7ee07a`, `0ed3bd314`, `stdlib/lcm/canon/rowindex.logos`), and as an access path — `where cell(e.val, N) == v` routed to a table's `op entry.val cell eq`, probe or walk decided at run time, and its order comparisons `cell ge|gt|le|lt` (`pass/memoria_row_cell_access`, `logos_09_row_cell_access_path`). §7 in part — the format check at `open` and `format_hash` as a fact, with the store catalog's format queries (`logos.lcm.canon.catalog`). The wave-0 implementation strategy is superseded by ADR 0021. Step 4 further — Queue as a delta source over a persistent Z-set, and `kind queue` on a declaration with Canon's not-a-rel verdict (`logos.lcm.canon.queue`). §4.1 `freq` / weighted sampling — `measure sum(<value>)` as a weight, `sample(r)` over every key shape (`pass/ctr_weighted_sample`, `pass/ctr_weighted_sample_keys`). Open: AssocMemory, `#[derive_rel_source]`, composition verdicts, the placement decision.
 - Date: 2026-07-13
 - Builds on: ADR 0016 (mappings first-class; since c246699b/e8689a51 the whole
   query surface is language items — `deem`/`mapping`/`rel`; `deem!` retired,
@@ -207,6 +207,24 @@ classical Datalog semantics — so it enters plans as an explicit
 operator/source profile, not as a change to rel semantics. Staging: `freq`
 is the natural SECOND measure for the Vector first load — it forces open
 question §9.1 (heterogeneous measures) early, where the design risk sits.
+
+*As built.* The attribute is a declared measure:
+`measure sum(w)` over an `ordered_map`'s value column is a weight. Canon's
+`canon_weight` turns it into `can_sample(C, w)` when `w` is an unsigned
+integer; a signed or float weight is refused as `sample_weight`. The family
+carries `"weight"` in its CFG document, so a weighted map is its own format.
+Its branch keeps a fourth column, the subtree weight sum, as the second
+stream of `BtBranch<K, 2>`; the ops cores are generic over the stream count.
+`total_weight()` reads the root. `sample(r)` (`bt_seek_weight`) descends by
+cumulative weight and returns the cursor of the entry whose interval holds
+`r`; a zero weight is never drawn. The batch writers (`pack`: splice,
+remove, range removal, merges) keep the weight column too: a weighted
+branch is a four-column node, and a row's weight is read off its child (a
+leaf's value sum, a branch's weight sum). Every key shape takes the
+weight: a `str` key, a tuple key (whose handle answers `sample(r)` as the
+drawn `(key, value)`), a user-type key. Fixtures: pass/ctr_weighted_sample
+(single inserts, a batch, removals by key and by position, each checked
+against a model) and pass/ctr_weighted_sample_keys (`str` and tuple keys).
 
 **Dense domains — hypercube encoding (associative memory 2).** Column
 domains need not be enumerable: AM2's domains are (pseudo-)continuum, and a
@@ -432,7 +450,7 @@ available, chosen per ALTER kind:
 - **eager rewrite** via the §4.3 pipe: CTAS into the new format + swap —
   bulk speed (hundreds of MB/core) makes a full rewrite cheap;
 - **lazy per-block**: the registry already supports format coexistence
-  (`format_hash`) [2026-10-11: no format registry and no `format_hash` exist; see the note in §7]; blocks upgrade on CoW touch — fit for metadata-only
+  (`format_hash`) [no format registry and no `format_hash` exist; see the note in §7.: `format_hash` exists, a hash of the stored schema bytes; per-block coexistence does not]; blocks upgrade on CoW touch — fit for metadata-only
   changes (add column with default).
 
 **Static/dynamic tiers.** Statically declared managed tables are schema
@@ -551,6 +569,8 @@ is itself EDB, queryable by Deem; the loop closes.
   `format_hash` is a first-class fact from day one, so format-compatibility
   questions ("which formats does this build read; what migrates on store
   upgrade") are Deem queries over the registry.
+- **A container's format is checked at `open`.** A family publishes its CFG document into every root it makes (`ctr_publish_meta_static`), and that document's content hash is the family identity (`@hs`). `open` / `open_read` of every generated family now compares the root's system document with its own byte for byte (`meta_is`, `stdlib/mem/bt/meta.logos`) and answers `Err(CtrError::WrongFormat)` (Resolution Retry) on a mismatch, before taking a hold. Before, a u64→u64 map opened as u32→u8 answered `get(3) = 184`, the low byte of 3000. Measured on the way: the check first admitted every pair, because the CFG spliced into a factory chunk is the RESOLVED value AST (`{NAME, VALUE, SLOT_UID}`, no TYPE) and `lower_writ_val` lowered such a slot as an anonymous type (uid 0, no name) — every family's stored document was one byte string, so the store's self-description named no column type either. The slot now finds its type by uid (`cfg_slot_type_of`, filled where the resolved form is minted). Fixture `pass/memoria_open_wrong_format_refused`: seven refusals (value width, a generic's key or value width, a vector against a map either way, `open_read`), a twin declaration and the right family reopen after them.
+- **`format_hash` is a fact.** A format is the schema document a family writes into a root; `format_hash` is FNV-1a-64 over those bytes — the bytes `open` compares, so equal hashes is "this family opens that container", up to a collision. It is not `family_id` (`@hs`), which the compiler hashes over the declaration's AST and nothing can recompute from a store. Two sides carry it: the store, from bytes alone (`MemorySnapshot::ctr_format_hash`), and the build (`CtrFamily::format_hash`, emitted beside `family_id` over the same CFG blob). `store_catalog(ms, families)` (`logos.lcm.canon.catalog`) writes both into one fact document — `stored {id, kind, format}`, `formats {name, format}` — and the two format questions are Deem queries over it: `catalog_reads` (which stored container this build reads, and with which family) and `catalog_unread` (which it does not — what a store upgrade has to migrate). Fixture `pass/canon_catalog_formats`: a twin and a generic at `<u64, u64>` share Ledger's format (the name is not in the document); a narrower map and a vector at another width are unread. Left: the catalog persisted in the store (today it is built on demand from `container_ids`), per-block format coexistence (lazy migration, §4).
 
 ## 8. Non-goals
 
@@ -611,12 +631,191 @@ is itself EDB, queryable by Deem; the loop closes.
    left siblings' counts per level; `find` does not), and a query returns a
    `Vec`. A range or full scan pays the same one descent per leaf
    (`logos_09_ctr_leaf_descent`: 3·leaves + 2).
+   **(deem, User approved): the ORDINAL is out of the point
+   landing.** The gate had since moved to a per-probe overhead (2139 Ir/probe
+   over `find`, ceiling 3100). The landing now descends as `find` does
+   (`bt_cur_find_key` / `seek_key_local`: no `count_prefix` per level) and its
+   walk keeps LEAF-LOCAL coordinates with an unresolved offset, resolved by
+   one rank descent only when a re-landing (`Landed::seek_key`) or a pull
+   beyond the landed leaf needs it; a key whose lower bound falls past the
+   leaf keeps the ranked landing (its empty bound is an ordinal). The backward
+   pull keeps the landed leaf as the forward one does since #362. Measured:
+   970 Ir/probe, ceiling 1050; `ctr_leaf_descent` 3·leaves + 1. What remains
+   is the walk and the `Vec`. `pass/ctr_point_landing_local` holds the
+   re-landing and backward paths (controls: offset without `- pidx` → exit 6;
+   a local-coordinate seek → exit 5).
 4. Map + Queue; write plane as Z-set batch apply (bulk path first) + the
    DML statement layer (§4.3). **Ingestion gate** (second load-bearing
    benchmark, peer of the parity gate): dense-data CTAS throughput, MB/s per
    core, oracle baseline = C++ Memoria.
+   **(deem): the ingestion gate landed, 2.3x the floor.**
+   `logos_09_ctr_ingest_dense` (`ctr_ingest_dense_gate.sh` over
+   `pass/deem_ingest_dense`): dense `i64 -> i64` rows `2k -> k` in key order
+   into an empty `ordered_map` through `insert into`, compiled at -O2 (as the
+   stdlib archives and the C++ Release build are), priced in Ir per row under
+   callgrind as the difference of the deem's inclusive cost at N and N/2
+   (200000 / 100000). The C++ floor is measured the same way over
+   `examples/ingest_map.cpp` (`Map<BigInt, BigInt>::append`, the same rows):
+   **43 Ir/row** on the current build (`~/cxx/mbuild-writ`, memoria-writ
+   `2891c4598`). The "291 against about 321" of slice 2 was a -O0 program
+   (logosc's default) against an older C++ build (`~/cxx/mbuild`,
+, 321 today). Logos at -O2: **100 Ir/row, 2.3x the floor**
+   (301 at -O0). The ceiling is a ratchet on Logos' own number (105) until
+   the gap closes; the target is the floor. The gate also asserts the bulk
+   path (one `dml_put_run`, read in place, no `dml_has`). Control: the bulk
+   path disabled in `dml_insert` → red (4448 Ir/row, `put_run=0`, 200000
+   lookups; at -O2 a lookup is `dml_insert → bt_descend_find`, `dml_has`
+   being inlined).
+   Where the 100 go: the leaf build `pk_pack_leaves` 57 (of which
+   `commit_insert_vals` 20, `pk_leaf_new_like` 15), `dml_insert`'s checks
+   around it 33 (with an out-of-line `i64::cmp` per row, 10: the `Ord for
+   i64` impl lives in another archive and is not inlined), the query 10. The
+   CTAS surface (`create … from`, §4.4) is not part of this gate.
+   **100 → 73 Ir/row (1.7x), ceiling 76.** (a) The primitive `Ord`,
+   `PartialOrd`, `PartialEq`, `Clone` impls and `Ordering`'s methods are
+   `#[inline]`, as in Rust core: a generic instance in another archive
+   inlines them (82). (b) `dml_run_ascends` checks the identity order in its
+   own loop, which folds away for a fixed-width entry (73). What remains:
+   the leaf build ~56 (931 leaves at ~12k Ir each, through the general
+   `PdtBuf` price / prepare / commit path; the copy itself ~9), the query ~9.
+   **73 → 37 Ir/row (0.85x the floor), ceiling 40.** An FSE leaf's geometry
+   is a function of its row count alone, so `pk_pack_leaves` builds the
+   first full leaf through the general path and every later full leaf as
+   its region clone (`pk_clone_region`, the `pk_private` copy) with the
+   cells overwritten (`PdtBuf::fill_cells`) and the index rebuilt. Oracle:
+   both builds of every full leaf compared (geometry, cells, index,
+   recursively) across the ctr/btree/deem/wql corpus (L0+L1, 12.5k tests);
+   controls: a skipped value fill is caught; a skipped reindex cannot be, as no
+   pack-family column is indexed (`btss_fmt_slot` and `interp` describe MAX /
+   UNORDERED, `indexed = false`; an index is SUM only), so `reindex` is a
+   no-op on both paths until a family with a SUM leaf column packs. Left: the leaf build ~20 (the
+   copy ~9, the block clone ~6), `dml_insert`'s checks, the query ~9.
+   **Queue as a delta source.** `Queue<M, T>`
+   (`logos.lcm.canon.queue`) is §4's Queue semantics: no rel, a log of Z-set
+   batches read as the change since a consumer's version — `impl Versioned`
+   (`Version = u64`), the door a circuit reads a source through; `poll` /
+   `subscribe` are `delta_since` at the consumer's cursor. The log lives in any
+   persistent Z-set (`ZStore`): batch `s` holds row `r` under the bytes of
+   `(s, r)`, so the change since `v` is one descent to `(v + 1)`
+   (`ZStore::z_entries_from`, emitted beside `z_entries` over `seek_key`) and
+   a walk; the version is the weight of the row `0u64`, and `push_batch` writes
+   the rows and the version's +1 in one `zset_apply`, checked whole. Fixture
+   `pass/canon_queue_delta_source`: four batches (a retraction, an empty
+   batch), every `since`, and a fork that pushes while its committed parent
+   stays (control: the lower bound `v` instead of `v + 1` → the version row is
+   read as a row, trap). On the way, a compiler defect: a bounded generic impl
+   (`impl<M: ZStore> … for W<M>`) at `W<<typeof(C) as CtrFamily>::Handle>`
+   was an ICE in mono's first pass, which runs before the factory drain emits
+   the family — the receiver counted as concrete with an unresolved projection
+   inside it (`pass/ctr_handle_projection_bounded_impl`).
+   **`kind queue`.** `container N { kind queue; entry { … } }`
+   declares a queue. Canon judges it: capability `delta_source` and no
+   `can_scan` — the "not a rel" verdict; a `measure` / `stream` / `ops` is
+   refused (`queue_state`), and so is a row column with no order
+   (`queue_row`: rows are stored as `RowKey` bytes). The declaration emits
+   `pub type N = QueueClass<Log, Row>`: `QueueClass` is a `CtrFamily` whose
+   handle is `Queue<Log::Handle, Row>`, `Log` the `str -> i64` family
+   `QueueLog` of `logos.lcm.canon.queue`, `Row` the entry's tuple (`str` → `String`). So
+   `create_ctr::<N>` / `open_ctr` / `open_ctr_read` give a queue, a Deem query
+   over it is refused (no source trait), and its `format_hash` is the log's.
+   Fixtures `pass/canon_queue_kind_decl`, `fail/canon_queue_state_refused`,
+   `fail/canon_queue_row_float_refused`, `fail/canon_queue_not_a_rel`.
+   Compiler defects on the way: a type CONTAINING a factory marker whose
+   family is owed (`QueueClass<CtrClass<CFG>, T>`) was judged before the drain
+   (bounds, deem parameters, a mismatch) instead of waiting; a deferred static
+   call in a generic body kept the callee's own parameter names for what its
+   arguments did not bind (`pass/generic_static_call_partial_infer`); and
+   `<A as Tr>::f()` through `type A = S<X, Y>` dropped the alias's arguments
+   (`pass/qualified_call_through_generic_alias`); and a `CtrClass<@{…}>`
+   alias in an imported module reached the consumer's factory drain without
+   its CFG document (a metaprog round's loan of the sema cache dropped it)
+   and without its `<type:..>` slot types (the archive did not carry them) —
+   both now carried, so the library names `QueueLog`
+   (`pass/ctr_family_alias_from_library`).
 5. Second wave (Index as access path; composition — where Canon starts
    earning its keep) + the implementation-placement decision.
+   **Index as an access path.** A table's column is named in a
+   query by the EL builtin `cell(e.val, N)`, positional as Writ rows are; its
+   type is the value it is compared with (an integer or a string), so a
+   comparison is its only position (`!=` and any other use are refused by
+   name). The
+   planner reads `cell(x.c, N) == v` as column `c.cell` and routes it to the
+   source's `op entry.val cell eq = <fn> exact;` (grammar: the word rides
+   INDEX, the text `c.cell`), called `fn(handle, N, v)`. The decision between
+   probe and scan is the LIBRARY's, at run time (`clustered_rows_cell_eq` /
+   `heap_rows_cell_eq`, `stdlib/lcm/canon/rowtable.logos`): an index attached
+   on N is probed and its identities sorted, so the rows still arrive in key
+   order; without one, a key walk reads each cell. A null cell, a dead or an
+   unknown column holds no value. Where the op cannot drop the filter (a join,
+   another conjunct, a string literal) the comparison is the row's own
+   `TableRow::cell_is`. A producer may take a value parameter its handle does
+   not bind: the return type must resolve at the source's type, nothing more.
+   Fixture `pass/memoria_row_cell_access` (probe and walk agree with a model
+   read by key; the branch taken is observed); gate
+   `logos_09_row_cell_access_path` (control: the planner match removed — the
+   gate fails, the fixture passes on the filter).
+
+   **A range over a cell, and a join side.** `<`, `<=`, `>`, `>=`
+   over a cell, the cell on either side, route to `op entry.val cell
+   ge|gt|le|lt` (`clustered_rows_cell_*`, `heap_rows_cell_*`): an attached
+   index answers through `RowIndex::ix_from(v, up, strict)` (the unique index
+   walks `(v, id)` keys from or up to `v`, the multi index its value runs),
+   the identities sorted; without one the walk reads each cell by
+   `CellVal::meets`. A null cell or a cell of another type meets no order; a
+   residual comparison is the row's `cell_cmp` / `cell_cmp_str`. Two bounds
+   narrow by one (F1) and filter by the other. `!=` stays refused: over a
+   cell that holds none it has no answer a filter could keep. A join step's
+   own conjuncts now pick its access path too (`plan_narrow_sides`), and a
+   source the query reads twice is narrowed for no read — an access path is
+   one per source, so a self-join's narrowing had answered for both sides
+   (`scan_shared`, gate `logos_09_join_side_access_path`). Control for the
+   range: the probe's `strict` forced off — the fixture fails (code 31).
+   Left: composition; placement.
+
+   **Composition: a part named by its declaration (detail,;
+   pre-approved row, «одобряю ADR 0020»).** What exists: a
+   container already owns parts — the labelled tree's label vector (ADR 0048
+   R8, the root's PARTS slot), the queue's `str -> i64` log (`QueueLog`), the
+   multimap's streams — but each is fixed by its kind, and no declaration
+   names another. `container_decl_named(pkg::Name)` gives any container
+   declared in the compile (ADR 0060 Q4), so a handler can read a part's
+   declaration without a new compiler seam. One decision in the emitter is
+   Canon's by §5 and is not yet: a `str -> i64` map is a persistent Z-set
+   (`impl ZStore`) by the test `kstr && i64` in `emit_cow_map`.
+
+   Rows, each a commit with its fixtures:
+   - **C1: the Z-set capability.** Canon gives `z_store` to an `ordered_map`
+     whose entry is exactly `(str, i64)`; the emitter writes `impl ZStore` by
+     that verdict. Three premises, each a rule: kind `ordered_map`, a `str`
+     key, an `i64` value and no other column. No fixture changes (the
+     verdict replaces the test one for one).
+   - **C2: the clause.** `part <role> <Name>;` in a container body (grammar:
+     one alternative of `container_clause`). Sema records shape only — a
+     role word and a container name, once per role; which roles exist, which
+     kinds take them and what each asks of its part are Canon's verdicts. A
+     bare `Name` is the declaring package's; `pkg::Name` (or `pkg.Name`)
+     another's. The declaration document carries `parts: [ { role, path } ]`.
+   - **C3: the verdict.** A role is data in Canon's vocabulary: `(role, owner
+     kind, capability)` rows; today one, `(log, queue, z_store)`. Canon judges
+     the part by its own facts, and a refusal is a derivation:
+     `part_role` (no such role, or not for the owner's kind),
+     `part_missing` ("`Store` cannot serve as `Events`'s `log`: it has no
+     `z_store` because its value `w` is `u64`; a Z-set weight is `i64`") —
+     one reason per failed premise.
+   - **C4: the emission.** A queue with `part log Store;` is
+     `QueueClass<Store, Row>`: its stored bytes are `Store`'s, the same
+     container opens as either. Without the clause it stays
+     `QueueClass<QueueLog, Row>`.
+   - Fixtures, expectations by hand first: `pass/ctr_queue_part_log` (rows
+     pushed through the queue read back through `Store` as `(row bytes,
+     weight)`; `delta_since` as with `QueueLog`; equal `format_hash`); fail
+     fixtures for a `u64` value, a vector part, a tuple key, an unknown role,
+     `part log` on an `ordered_map`, an undeclared name, a duplicate role.
+   - Not in this row: the labelled tree's labels as a named part (it needs a
+     handle over a part family, not a type alias), a part's part (the closure
+     is one level until a second role asks for more), an import alias as the
+     part's name.
+   - Budget: compiler about +60, stdlib about +170, tests about +150.
 
 pkd order of work, re-derived by §2: multi-column/columnar leaf first
 (pushdown + Map), branch prefix-sums/rank second (§2.5), SSRLE later (a

@@ -1,0 +1,20 @@
+// ADR 0059 D5: a fragment carries its kind. A TYPE fragment (`parse_type`) spliced as
+// `#(t)` where an expression goes is refused when the quote is substituted; before
+// the kind tag it compiled and `fv` returned garbage (squeue row
+// quote_type_fragment_in_expr_position_admitted, closed here).
+package quote_fragment_type_in_expr_position_fail;
+use logos.std.compiler.metaprog;
+#[metaprog_handler("pk")]
+fn pk_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder == (0 as *mut u8) { return; }
+    let t: ExprBlob = parse_type("i64");
+    let b: QuoteItemBlob = quote_item! {
+        fn fv(x: i64) -> i64 { return #(t); }
+    };
+    unsafe { logos_emit_item_blob_subst(&b); }
+    return;
+}
+#[pk]
+pub struct Anchor { pub a: i64 }
+fn main() -> i32 { let _r: i64 = fv(40i64); return 0i32; }

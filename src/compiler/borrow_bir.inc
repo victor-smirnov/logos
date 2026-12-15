@@ -173,6 +173,10 @@ struct Term {
     std::vector<TypeRef> type_args;   // Call in a template: the callee's type arguments as written
     bool trait_decl = false;   // callee_fn is a trait method's `$traitdecl$` signature
     int  recv_bound = -1;      // …reached through the receiver type parameter's bound #recv_bound
+    // A call through a trait object's vtable: the trait's `$traitdecl$` signature, read for
+    // its `Self: 'x` only (dyn_self_outlives_); the call's flow is related as before.
+    lir_view::FunctionView dyn_decl;
+    bir::Place dyn_obj;   // …its receiver when that is a borrowed object the call reborrows (`&*t`)
     TypeRef              callee_fty;   // indirect call: the fn-pointer's TYPE is its contract
     int8_t               closure_recv = -1;  // ClosureCall: leading origins of args[0]
     bool                 closure_call = false;   // ClosureCall: args[0] is the callee
@@ -1815,7 +1819,7 @@ private:
             }
             case ECode::ReflectOf:
                 // `EReflectOf{T}` has no sub-expressions at all — codegen lowers
-                // it to the ADDRESS OF A STATIC (`__logos_reflect__<hash>` plus
+                // it to the ADDRESS OF A STATIC (its type document's image plus
                 // an offset), so it borrows nothing from the function and is a
                 // constant here. The empty `Use` the refusal already wrote was
                 // the right lowering; only the refusal beside it was wrong, and
@@ -1891,8 +1895,10 @@ private:
         auto ref_param_gap = [&](lir_view::ExprRef a, TypeRef pt) {
             if (!a || !pt) return false;
             bool ref_param = pt.kind() == LogosType::Kind::Ref || pt.kind() == LogosType::Kind::MutRef;
+            // A fat borrow (`&[T]`, `&dyn Tr`) IS a reference: a place of one is the
+            // reference copied (an `&T` parameter at `T: ?Sized` in a generic caller).
             if (ref_param && !is_pointer_kind(a.type(pool_)) && a.type(pool_) &&
-                a.type(pool_).kind() != LogosType::Kind::Slice && place_of(a)) {
+                a.type(pool_).kind() != LogosType::Kind::Slice && !a.type(pool_).fat_borrow() && place_of(a)) {
                 unsupported("call: a place for a reference parameter without a borrow node");
                 return true;
             }
@@ -1951,6 +1957,15 @@ private:
                     // Deref::deref(&'a self) -> &'a Target.
                     t.has_sig = true;
                     t.sig_to_result = 1;
+                } else if (v.vtable_index() >= 0) {
+                    t.dyn_decl = resolve_dyn_decl_(v);
+                    // Through the vtable no body's summary applies, least of all a same-named method's of
+                    // another trait (resolve_method_flow's by-name fallback): the trait's declared signature
+                    // says what the result borrows.
+                    if (t.dyn_decl) {
+                        t.has_sig = true;
+                        t.sig_to_result = signature_mask(t.dyn_decl);
+                    }
                 }
                 lir_view::ExprRef rcv = v.receiver();
                 int sk = self_kind(v);
@@ -1987,6 +2002,10 @@ private:
                         // &mut dyn Foo` went unrefused.
                         bool m = sk == 2;
                         bir::Place p = deref_of(rcv);
+                        if (t.dyn_decl && !p.proj.empty() && p.proj.back().k == bir::Proj::K::Deref) {
+                            t.dyn_obj = p;
+                            t.dyn_obj.proj.pop_back();
+                        }
                         bir::LocalId tmp = synth_ref_temp({}, m);
                         assign({tmp, {}}, ref_of(std::move(p), m, m));
                         if (m)
@@ -2209,6 +2228,10 @@ private:
             case LogosType::Kind::TraitObject:
             case LogosType::Kind::DstRef:
                 if (!t.raw_fat()) elided = true;
+                for (auto& lt : dyn_trait_lts(t)) {
+                    if (lt.empty() || lt == "'_" || lt == "_") elided = true;
+                    else if (lt != "'static" && lt != "static") names.insert(lt[0] == '\'' ? lt : "'" + lt);
+                }
                 return;
             case LogosType::Kind::Array:
                 lifetimes_in(t.elem(), names, elided, depth + 1);
@@ -3879,10 +3902,14 @@ private:
                 // the bound on what was erased are two regions. With one, `let
                 // d: &dyn Tr = &w;` lost the loans `w` itself holds (`w: B`
                 // borrowing `c`), and `c.bump(); d.g();` went unrefused.
-                if (!t.raw_fat()) { out.os.push_back(fresh_origin()); out.inv.push_back(invariant); }
+                if (!t.raw_fat()) {   // the object's region, then each trait lifetime's, invariant
+                    out.os.push_back(fresh_origin()); out.inv.push_back(invariant);
+                    for (size_t k = dyn_trait_lts(t).size(); k; --k) { out.os.push_back(fresh_origin()); out.inv.push_back(true); }
+                }
                 return;
             case LogosType::Kind::UnsizedDyn:   // the object of `Box<dyn Tr>`: one origin for what it erased
                 out.os.push_back(fresh_origin()); out.inv.push_back(invariant);
+                for (size_t k = dyn_trait_lts(t).size(); k; --k) { out.os.push_back(fresh_origin()); out.inv.push_back(true); }
                 return;
             case LogosType::Kind::DstRef:
                 if (!t.raw_fat()) { out.os.push_back(fresh_origin()); out.inv.push_back(invariant); }
@@ -4083,6 +4110,7 @@ private:
                 case K::Slice: case K::TraitObject: case K::DstRef:
                     if (norm(f.lifetime()) == name) { if (inv) bad = true; else co = true; }
                     if (f.kind() == K::Slice) walk(f.elem(), inv, d + 1);
+                    for (auto& l : dyn_trait_lts(f)) if (norm(l) == name) bad = true;   // a trait's lifetime argument is invariant
                     return;
                 case K::Ptr: walk(f.pointee(), inv || f.mut_ptr(), d + 1); return;
                 case K::Array: walk(f.elem(), inv, d + 1); return;
@@ -4191,6 +4219,7 @@ private:
                 case K::Slice: case K::TraitObject: case K::DstRef:
                     if (inv && norm(f.lifetime()) == name) hit = true;
                     if (f.kind() == K::Slice) walk(f.elem(), inv, d + 1);
+                    for (auto& l : dyn_trait_lts(f)) if (norm(l) == name) hit = true;   // a trait's lifetime argument is invariant
                     return;
                 case K::Ptr: walk(f.pointee(), inv || f.mut_ptr(), d + 1); return;
                 case K::Array: walk(f.elem(), inv, d + 1); return;
@@ -4443,11 +4472,24 @@ private:
         switch (ft.kind()) {
             // An OWNING object's one region is its bound: the written `+ 'a`, else
             // rustc's default for a box, 'static — never the struct's lifetime.
-            case LogosType::Kind::TraitObject: return false;
-            case LogosType::Kind::UnsizedDyn:   // `Box<dyn Tr>`'s object
-                if (std::string lt(ft.lifetime()); !lt.empty() && lt != "'_") return by_name(lt);
-                out.push_back(kStaticSlot);
+            case LogosType::Kind::TraitObject: {
+                // A BORROWED object `&'s (dyn Tr<'a> + 'b)`: the borrow, the bound (`+ 'b`, else
+                // rustc's default, the borrow's), then the trait's lifetimes — walk_type's order.
+                if (!ft.handle_kind().borrowed()) return false;   // not owning, not raw
+                std::string lt(ft.lifetime());
+                if (lt.empty() || lt == "'_") return false;
+                auto la = ft.lifetime_args();
+                std::string ob = la.empty() || la[0].empty() ? lt : la[0];
+                if (!by_name(lt) || !by_name(ob)) return false;
+                for (auto& l : dyn_trait_lts(ft)) if (!by_name(l)) return false;
                 return true;
+            }
+            case LogosType::Kind::UnsizedDyn: {   // `Box<dyn Tr>`'s object, then the trait's lifetimes
+                if (std::string lt(ft.lifetime()); !lt.empty() && lt != "'_") { if (!by_name(lt)) return false; }
+                else out.push_back(kStaticSlot);
+                for (auto& l : dyn_trait_lts(ft)) if (!by_name(l)) return false;
+                return true;
+            }
             case LogosType::Kind::Ref: case LogosType::Kind::MutRef:
                 return by_name(std::string(ft.lifetime())) && map_field_type(pl, ft.pointee(), out, depth + 1);
             case LogosType::Kind::Slice:
@@ -5201,14 +5243,22 @@ private:
                 // what was erased. With no case the switch fell through, both
                 // became "?", and "?" is related to everything — so
                 // `fn f<'a, 'b>(x: &'a mut dyn Tr) -> &'b mut dyn Tr { x }` was
-                // admitted. The bound is not stored when written; rustc's
-                // default object lifetime for `&'a dyn Tr` is `'a`, so both
-                // take the borrow's label.
+                // admitted. The bound is the written `+ 'b` (lifetime_args[0]),
+                // else rustc's default object lifetime: `&'a dyn Tr` is `+ 'a`.
                 if (!same(dk, ak) || actual.raw_fat()) break;
                 {
                     std::string lt(decl.lifetime());
                     if (lt == "'_") lt.clear();
-                    out.insert(out.end(), n, lt);
+                    auto ol = decl.lifetime_args();
+                    std::string ob = ol.empty() || ol[0].empty() ? lt : ol[0];
+                    if (!ob.empty() && ob[0] != '\'') ob = "'" + ob;
+                    auto tl = dyn_trait_lts(decl);
+                    for (size_t k = 0; k < n; ++k) {
+                        std::string l = k == 0 ? lt : k == 1 ? ob : k - 2 < tl.size() ? tl[k - 2] : std::string("?");
+                        if (l == "'_" || l == "_") l.clear();
+                        if (k >= 2 && !l.empty() && l[0] != '\'') l = "'" + l;
+                        out.push_back(l);
+                    }
                 }
                 return;
             case LogosType::Kind::UnsizedDyn: {   // `Box<dyn Tr>`'s object: its written bound, else 'static
@@ -5216,7 +5266,13 @@ private:
                 std::string lt(decl.lifetime());
                 if (lt.empty()) lt = "'static";
                 else if (lt == "'_") lt.clear();
-                out.insert(out.end(), n, lt);
+                auto tl = dyn_trait_lts(decl);
+                for (size_t k = 0; k < n; ++k) {
+                    std::string l = k == 0 ? lt : k - 1 < tl.size() ? tl[k - 1] : std::string("?");
+                    if (k >= 1 && (l == "'_" || l == "_")) l.clear();
+                    if (k >= 1 && !l.empty() && l[0] != '\'') l = "'" + l;
+                    out.push_back(l);
+                }
                 return;
             }
             case LogosType::Kind::Array:
@@ -5291,6 +5347,125 @@ private:
                 for (auto a : t.type_args()) if (mentions_type_var_(a, name, d + 1)) return true;
                 return false;
         }
+    }
+    // The origin of the first trait object's lifetime bound among a value of type `t`'s
+    // origins (walk_type's order), from `base`; false when `t` holds none.
+    bool dyn_bound_origin_(TypeRef t, size_t& at, int depth = 0, TypeRef* obj = nullptr) {
+        if (!t || depth > 16) return false;
+        const HandleKind h = t.handle_kind();
+        if (h.borrowed() && h.trait_object()) { ++at; if (obj) *obj = t; return true; }   // the borrow's region, then the bound
+        if (h.form == HandleKind::Form::Pointee) { if (obj) *obj = t; return true; }      // `Box<dyn Tr>`'s object: its bound
+        switch (t.kind()) {
+            case LogosType::Kind::Ref: case LogosType::Kind::MutRef:
+                ++at;
+                return dyn_bound_origin_(t.pointee(), at, depth + 1, obj);
+            case LogosType::Kind::Struct:
+                if (struct_lifetime_count(t) == 0)
+                    for (auto a : t.type_args()) {
+                        if (dyn_bound_origin_(a, at, depth + 1, obj)) return true;
+                        size_t n = 0; count_only(a, n); at += n;
+                    }
+                return false;
+            default: return false;
+        }
+    }
+    // A CALL THROUGH A VTABLE meets the trait method's `Self: 'x` (rustc E0521): Self is the
+    // object, whose regions are its lifetime bound, so the bound outlives 'x where the
+    // result holds 'x, or 'static. `fn go<'b>(t: &(dyn Tk + 'b)) -> &'static i64 { t.lk() }`
+    // with `fn lk<'a>(&self) -> &'a i64 where Self: 'a` needs `'b: 'static`.
+    void dyn_self_outlives_(const bir::Term& t, const OList& dst, uint32_t p) {
+        if (!t.dyn_decl || t.args.empty() || t.args[0].k == bir::Operand::K::Const || !t.args[0].place.valid())
+            return;
+        std::set<std::string> need;
+        for (auto [lo, sh] : t.dyn_decl.lifetime_outlives())
+            if (lo == "T:Self") need.insert(quoted_lt_(sh));
+        if (need.empty()) return;
+        const bir::Place& rp = t.dyn_obj.valid() ? t.dyn_obj : t.args[0].place;
+        const auto& R = b_.locals[rp.local];
+        TypeRef rt = R.synth_ref && rp.proj.empty() ? R.synth_pointee : place_type(rp);
+        size_t at = R.synth_ref && rp.proj.empty() ? 1 : 0;
+        OList ro = place_origins(rp);
+        if (!dyn_bound_origin_(rt, at)) return;
+        uint32_t bound = UINT32_MAX;
+        if (ro.exact && at < ro.os.size()) bound = ro.os[at];
+        else if (!rp.proj.empty() && rp.proj.back().k == bir::Proj::K::Field) {
+            // A field of a struct that declares its lifetimes (`h.d`, `d: &'a dyn Tr`):
+            // the bound is the struct's region its definition names there.
+            bir::Place bp = rp;
+            bp.proj.pop_back();
+            TypeRef bt = place_type(bp);
+            OList bo = place_origins(bp);
+            TypeRef ft = bt && bt.kind() == LogosType::Kind::Struct ? field_type_(bt, rp.proj.back().field) : TypeRef{};
+            std::vector<std::string> fl;
+            size_t fat = 0;
+            if (ft && bo.exact && dyn_bound_origin_(ft, fat)) labels(ft, ft, fl);
+            if (fat < fl.size()) {
+                std::string want = concrete_struct_name(bt);
+                auto it = struct_def_find(ts_.struct_by_name, bt, want);
+                if (it != ts_.struct_by_name.end()) {
+                    size_t i = 0;
+                    for (auto lp : it->second.lifetime_params()) {
+                        if (quoted_lt_(lp) == fl[fat] && i < bo.os.size() && i < struct_lifetime_count(bt))
+                            bound = bo.os[i];
+                        ++i;
+                    }
+                }
+                if (is_static_lt_(fl[fat])) bound = named_origin_["'static"];
+            }
+        }
+        if (bound == UINT32_MAX) return;
+        std::vector<std::string> lret;
+        TypeRef rdecl = t.dyn_decl.decl_ret_type(pool_);
+        labels(rdecl, rdecl, lret);
+        for (auto& l : need) {
+            if (is_static_lt_(l)) { subset(bound, named_origin_["'static"], p); continue; }
+            if (dst.exact && lret.size() == dst.os.size())
+                for (size_t j = 0; j < lret.size(); ++j)
+                    if (lret[j] == l) subset(bound, dst.os[j], p);
+        }
+    }
+    // A CALL THROUGH A VTABLE binds the trait's lifetimes to the regions the object type gives
+    // them (`s: &mut dyn Store<'a>`, walk_type's trait regions after the bound): an argument at
+    // the trait's `'a` (`fn put(&mut self, x: &'a i64)`) outlives the object's `'a`, and a result
+    // at it is that region's data. rustc E0597 for `s.put(&local)` in `fill<'a>`.
+    void dyn_trait_lts_(const bir::Term& t, const OList& dst, uint32_t p) {
+        if (!t.dyn_decl || t.args.empty() || t.args[0].k == bir::Operand::K::Const || !t.args[0].place.valid())
+            return;
+        auto tlp = t.dyn_decl.impl_lifetimes();   // the trait's own lifetimes, in order (sema)
+        if (tlp.empty()) return;
+        const bir::Place& rp = t.dyn_obj.valid() ? t.dyn_obj : t.args[0].place;
+        const auto& R = b_.locals[rp.local];
+        TypeRef rt = R.synth_ref && rp.proj.empty() ? R.synth_pointee : place_type(rp);
+        size_t at = R.synth_ref && rp.proj.empty() ? 1 : 0;
+        TypeRef obj;
+        if (!dyn_bound_origin_(rt, at, 0, &obj) || !obj || dyn_trait_lts(obj).size() != tlp.size()) return;
+        OList ro = place_origins(rp);
+        if (!ro.exact || at + tlp.size() >= ro.os.size()) return;
+        std::map<std::string, uint32_t> region;
+        for (size_t k = 0; k < tlp.size(); ++k)
+            if (!tlp[k].empty()) region[quoted_lt_(tlp[k])] = ro.os[at + 1 + k];   // "": unspelled here
+        // The object's trait regions are the ones the call stores through: they stay live to it.
+        // Its reborrow (`&mut *s`) is the last use of `s` otherwise, and with `s` dead the subset
+        // that ties them to the unsized value's regions (`&mut v` cast) no longer holds there.
+        use_var(rp.local, p);
+        auto ps = t.dyn_decl.params();
+        for (size_t i = 1; i < t.args.size() && i < ps.size(); ++i) {
+            const auto& a = t.args[i];
+            if (a.k == bir::Operand::K::Const || !a.place.valid()) continue;
+            OList ao = place_origins(a.place);
+            std::vector<std::string> pl;
+            labels(ps[i].decl_type(pool_), place_type(a.place), pl);
+            if (!ao.exact || pl.size() != ao.os.size()) continue;
+            for (size_t k = 0; k < pl.size(); ++k)
+                if (auto it = region.find(pl[k]); it != region.end()) subset(ao.os[k], it->second, p);
+        }
+        if (!dst.exact) return;
+        std::vector<std::string> lret;
+        TypeRef rdecl = t.dyn_decl.decl_ret_type(pool_);
+        labels(rdecl, rdecl, lret);
+        if (lret.size() != dst.os.size()) return;
+        for (size_t j = 0; j < lret.size(); ++j)
+            if (auto it = region.find(lret[j]); it != region.end()) subset(it->second, dst.os[j], p);
     }
     // Loans in the arguments flow into the call's result where the callee's
     // declared signature says so (Rust: written lifetimes by name, elided
@@ -6578,9 +6753,11 @@ void BirFacts::emit(dl::Database& db, dl::Symbols& syms) {
                         // corpus writes five, all equal to the borrow's own
                         // region.
                         if (t.raw_fat()) return;
-                        out.insert(out.end(), 2, claim);
+                        out.insert(out.end(), 2 + dyn_trait_lts(t).size(), claim);
                         return;
-                    case LogosType::Kind::UnsizedDyn: out.push_back(claim); return;   // `Box<dyn Tr>`'s bound
+                    case LogosType::Kind::UnsizedDyn:   // `Box<dyn Tr>`'s bound, and the trait's lifetimes
+                        out.insert(out.end(), 1 + dyn_trait_lts(t).size(), claim);
+                        return;
                     // A borrowed DST (`&Foo` with an unsized tail) is a reference
                     // whose one region walk_type counts: it claims as `&T` does.
                     case LogosType::Kind::DstRef:
@@ -7276,6 +7453,35 @@ void BirFacts::emit(dl::Database& db, dl::Symbols& syms) {
                                         src.inv.erase(src.inv.begin());
                                     }
                                 }
+                                // `&'r X` unsized to `&'r (dyn Tr + 'o)`: the borrow stays the
+                                // borrow, and what X holds goes behind the bound 'o (X: 'o). The
+                                // loan of X itself is not erased into 'o: `go(&w)` with
+                                // `go(t: &'b (dyn Tr + 'static))` borrows `w` for 'b only.
+                                const TypeRef ud_ = s.rv.k == bir::Rvalue::K::Op && s.rv.what == "cast" &&
+                                                    s.dest.proj.empty() ? TypeRef(b_.locals[s.dest.local].type) : TypeRef{};
+                                const TypeRef us_ = ud_ ? place_type(op.place) : TypeRef{};
+                                if (ud_ && ud_.handle_kind().borrowed() && ud_.handle_kind().trait_object() && us_ &&
+                                    (us_.kind() == LogosType::Kind::Ref || us_.kind() == LogosType::Kind::MutRef) &&
+                                    src.exact && dst.exact && dst.os.size() == 2 + dyn_trait_lts(ud_).size() &&
+                                    !src.os.empty()) {
+                                    OList b0, d0, in, d1;
+                                    b0.os = {src.os[0]}; b0.inv = {src.inv[0]};
+                                    d0.os = {dst.os[0]}; d0.inv = {dst.inv[0]};
+                                    relate(b0, d0, p);
+                                    in.os.assign(src.os.begin() + 1, src.os.end());
+                                    in.inv.assign(src.inv.begin() + 1, src.inv.end());
+                                    in.exact = false;
+                                    d1.os = {dst.os[1]}; d1.inv = {dst.inv[1]};
+                                    if (!in.os.empty()) relate(in, d1, p);
+                                    // `X: Tr<'t>` names X's regions in the impl the vtable is
+                                    // taken from; with no impl at hand every region X holds is
+                                    // taken as 't, both ways (the trait argument is invariant).
+                                    // `&mut V<'x>` as `&mut dyn Store<'t>` makes 'x and 't one, so
+                                    // what `put` stores through the object outlives `v`'s uses.
+                                    for (size_t k = 2; k < dst.os.size(); ++k)
+                                        for (auto so : in.os) { subset(so, dst.os[k], p); subset(dst.os[k], so, p); }
+                                    continue;
+                                }
                                 if (s.rv.k == bir::Rvalue::K::Use || unsize) relate(src, dst, p);
                                 else if (auto sub = aggregate_slot(s, size_t(&op - s.rv.ops.data()), dst)) relate(src, *sub, p);
                                 else { src.exact = false; relate(src, dst, p); }
@@ -7450,6 +7656,7 @@ void BirFacts::emit(dl::Database& db, dl::Symbols& syms) {
                 }
                 type_test_call_(t, p);
                 type_test_closure_(nullptr, &t, p, false);
+                dyn_trait_lts_(t, t.dest.valid() ? place_origins(t.dest) : OList{}, p);
                 // Two-phase activations happen here.
                 for (uint32_t i = 0; i < loans_.size(); ++i)
                     if (loans_[i].activation == p) access(p, loans_[i].place, Access::WriteDeep, int32_t(i));
@@ -7469,6 +7676,7 @@ void BirFacts::emit(dl::Database& db, dl::Symbols& syms) {
                                     if (auto it = named_origin_.find(ls[k]); it != named_origin_.end())
                                         subset(it->second, dst.os[k], p);
                     }
+                    dyn_self_outlives_(t, dst, p);
                     if (!relate_call(t, dst, p))
                     for (size_t ai = 0; ai < t.args.size(); ++ai) {
                         const auto& a = t.args[ai];

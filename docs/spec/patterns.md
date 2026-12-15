@@ -20,15 +20,15 @@ Inside `b"..."` the recognized escapes are `\n`=0x0A, `\t`=0x09, `\r`=0x0D, `\0`
 
 ### `pat.bytes.length-must-match-array` — Byte-string pattern length must equal scrutinee array length
 
-For a `[u8; N]` scrutinee, the byte-string literal's byte count must equal N; a mismatch is an error.
+For a `&[u8; N]` scrutinee, the byte-string literal's byte count must equal N; a mismatch is an error.
 
 *Source: src/compiler/sema_stmt.cpp#L4040-L4044*
 
-### `pat.bytes.ref-array-autoderef` — Byte-string pattern sees through a reference to an array
+### `pat.bytes.ref-array-autoderef` — Byte-string pattern matches through one shared reference
 
-A byte-string pattern matches against `&[u8; N]` or `&mut [u8; N]` by peeling exactly one reference layer (default binding modes auto-deref the reference), so the pattern operates on the underlying array.
+A byte-string pattern compares the bytes behind its `&[u8; N]` / `&[u8]` scrutinee: the reference is the pattern's own type, not a default-binding-mode layer, so a `&mut [u8; N]` is not peeled.
 
-*Source: src/compiler/sema_stmt.cpp#L4025-L4033*
+*Source: src/compiler/sema_stmt.cpp*
 
 ### `pat.bytes.reserved-lexer-pending` — Byte-string pattern reserved but not lexer-wired
 
@@ -36,13 +36,11 @@ A byte-string literal in match-arm pattern position (PAT_BYTES) is a reserved no
 
 *Source: tools/peg_gen_cpp/grammars/logos.peg#L285*
 
-### `pat.bytes.scrutinee-must-be-u8-array` — Byte-string pattern requires `[u8; N]` scrutinee
+### `pat.bytes.scrutinee-must-be-u8-array` — Byte-string pattern requires a `&[u8; N]` or `&[u8]` scrutinee
 
-A byte-string pattern requires the scrutinee (after peeling a single `&`/`&mut` reference) to be a fixed-size array `[u8; N]`; otherwise it is an error. Dynamic `&[u8]` slice scrutinees are not supported.
+A byte-string pattern `b"..."` has type `&[u8; N]` (Rust): its scrutinee must be a `&[u8; N]` or a `&[u8]`. An array value `[u8; N]`, a `&mut`, or any other type is an error (rustc E0308). Against a `&[u8]` the match is exact-length.
 
-**Divergence from Rust:** Rust permits byte-string patterns against `&[u8]`/`&[u8; N]`; Logos requires fixed `[u8; N]` and rejects dynamic slices.
-
-*Source: src/compiler/sema_stmt.cpp#L4025-L4050*
+*Source: src/compiler/sema_stmt.cpp*
 
 ### `pat.bytes.slice-of-int-subpatterns` — Byte-string pattern lowers to a fixed slice pattern of integer sub-patterns
 
@@ -97,12 +95,6 @@ The value of an integer-literal pattern must be representable in the scrutinee's
 `true` and `false` match the corresponding boolean values.
 
 *Source: tools/peg_gen_cpp/grammars/logos.peg#L2208-L2211; tools/peg_gen_cpp/grammars/logos.peg#L2268-L2271*
-
-### `pat.lit.bytes-rejected` — Byte-string pattern rejected
-
-A byte-string-literal pattern parses (PAT_BYTES) but sema currently rejects it, pending &[u8]-equality-matching codegen.
-
-*Source: tools/peg_gen_cpp/grammars/logos.peg#L2200-L2203; tools/peg_gen_cpp/grammars/logos.peg#L2260-L2263*
 
 ### `pat.lit.integer` — Integer literal patterns
 

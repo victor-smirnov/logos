@@ -1,0 +1,11 @@
+// ADR 0065 W4: a key the schema does not declare is E0560.
+package test;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wstring;
+use logos.lang.writ.wmap;
+use logos.lang.str;
+
+schema Point : code(0x0005000000000000) { x: i64 = 0, y: i64 = 1, label: &str = 2 }
+
+fn main() -> i32 { let p = @Point{ x: 1, y: 2, label: "a", z: 3 }; return 0i32; }

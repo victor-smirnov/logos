@@ -1,0 +1,63 @@
+// ADR 0059 has_trait_args: `T: Tr<A..>` asked with the trait's arguments, as
+// the solver answers the full bound. has_trait (no arguments) holds for an impl
+// at ANY arguments; the digits where the two differ are the point.
+// Digits: X:Tr<i64> X:Tr<u8> Y:Tr<i64> Y:Tr<String> X:Two<u8,bool>
+// X:Two<bool,u8> Z:Tr<()> Z:Tr<i64> X:has_trait(Tr) W:Tr<W>.
+package metaprog_typeh_has_trait_args;
+use logos.lang.clone;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.anyval;
+use logos.mem.string;
+use logos.lang.str;
+extern fn printf(fmt: *const u8, ...) -> i32;
+
+pub trait Tr<A> {}
+pub trait Two<A, B> {}
+pub struct X { pub a: i64 }
+pub struct Y { pub a: i64 }
+pub struct Z { pub a: i64 }
+pub struct W { pub a: i64 }
+impl Tr<i64> for X {}
+impl<T: Copy> Tr<T> for Y {}
+impl Two<u8, bool> for X {}
+impl Tr<()> for Z {}
+impl Tr<W> for W {}
+
+fn d(em: &mut Emitter, b: bool) { em.buf.push_str(if b { "1" } else { "0" }); }
+
+#[metaprog_handler("hta")]
+fn hta_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder == (0 as *mut u8) { return; }
+    let at: u32 = target_scope();
+    let x: TypeH = type_named("X", at);
+    let y: TypeH = type_named("Y", at);
+    let z: TypeH = type_named("Z", at);
+    let w: TypeH = type_named("W", at);
+    let i64t: TypeH = type_named("i64", at);
+    let u8t: TypeH = type_named("u8", at);
+    let boolt: TypeH = type_named("bool", at);
+    let strt: TypeH = type_named("String", at);
+    let unit: TypeH = type_named("()", at);
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    em.buf.push_str("pub fn probe() -> i64 { return 1");
+    d(&mut em, x.has_trait_args("Tr", &[i64t]));
+    d(&mut em, x.has_trait_args("Tr", &[u8t]));
+    d(&mut em, y.has_trait_args("Tr", &[i64t]));
+    d(&mut em, y.has_trait_args("Tr", &[strt]));
+    d(&mut em, x.has_trait_args("Two", &[u8t, boolt]));
+    d(&mut em, x.has_trait_args("Two", &[boolt, u8t]));
+    d(&mut em, z.has_trait_args("Tr", &[unit]));
+    d(&mut em, z.has_trait_args("Tr", &[i64t]));
+    d(&mut em, x.has_trait("Tr"));
+    d(&mut em, w.has_trait_args("Tr", &[w]));
+    em.buf.push_str("i64; }");
+    em.commit();
+    return;
+}
+
+#[hta]
+pub struct Anchor { pub a: i64 }
+
+fn main() -> i32 { unsafe { printf("%lld\n".as_ptr(), probe()); } return 0; }

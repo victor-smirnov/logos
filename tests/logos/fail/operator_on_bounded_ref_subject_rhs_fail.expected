@@ -1,0 +1,1 @@
+cannot add `i32` to `&'a T`

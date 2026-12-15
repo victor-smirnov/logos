@@ -238,7 +238,7 @@ Inside the body of a `quote_*!` macro, `#ident` is an antiquotation placeholder 
 
 ### `metaprog.quote.typed-ast-literals` — quote_item!/quote_expr!/quote_ty! are typed AST literals
 
-`quote_item! { item* }` (QUOTE_ITEM), `quote_expr! { expr }` (QUOTE_EXPR), and `quote_ty! { type }` (QUOTE_TY) are typed AST-literal forms yielding, respectively, an item list, a single expression AST (root carries a schema_type_code), and a Type AST. Inside a quote body, `#(body)sep*` (REPEAT_GROUP) repeats `body` with separator `sep` in {none, comma, `&&`}. `$ident` in type position (ANTIQUOT_TYPE) is legal only inside `quote_ty!` and refers to a Type-valued binding; `$ident...` in a type-argument list (ANTIQUOT_PACK) is legal only inside `quote_ty!` and refers to an `Array<Type>`-valued binding.
+`quote_item! { item* }` (QUOTE_ITEM), `quote_expr! { expr }` (QUOTE_EXPR), and `quote_ty! { type }` (QUOTE_TY) are typed AST-literal forms yielding, respectively, an item list, a single expression AST (root carries a schema_type_code), and a Type AST. Inside a quote body, `#(body)sep*` (REPEAT_GROUP) repeats `body` with separator `sep` in {none, comma, `&&`, `||`}; the `&&` and `||` forms fold left into a BinOp chain and need a non-empty cursor. `$ident` in type position (ANTIQUOT_TYPE) is legal only inside `quote_ty!` and refers to a Type-valued binding; `$ident...` in a type-argument list (ANTIQUOT_PACK) is legal only inside `quote_ty!` and refers to an `Array<Type>`-valued binding.
 
 **Testability:** behavioral
 
@@ -258,7 +258,7 @@ Inside the body of a `quote_*!` macro, `#ident` is an antiquotation placeholder 
 
 ### `metaprog.quote.quote-ty` — quote_ty! typed Type literal
 
-`quote_ty! { type_ref }` parses a single type expression as its body and produces a QUOTE_TY node; sema resolves it to a TypeRef and emits the same `Type{kind, name, size}` struct literal that `type_of::<T>()` produces.
+`quote_ty! { type_ref }` parses a single type expression as its body and produces a QUOTE_TY node; sema resolves it to a TypeRef and emits the same `Type` value (a view of T's document) that `type_of::<T>()` produces.
 
 **Source:** `tools/peg_gen_cpp/grammars/logos.peg#L3123-L3129`
 
@@ -334,7 +334,7 @@ Antiquots and repetition groups are recognized only within the supported carrier
 
 ### `metaprog.quote-expr.subst-runtime` — quote_expr! with antiquots substitutes at runtime via logos_quote_expr_subst
 
-`quote_expr!` containing N>0 antiquots lowers to a block that binds the static template blob and one `IdentSpan { ptr, count, kind }` per placeholder, then calls `logos_quote_expr_subst(template_ptr, size, &spans[0], N) -> *const u8` and wraps the result as `ExprBlob { ptr }`. Span kind is 0 for Ident slots, 1 for ExprBlob slots, 2 for `Vec<ExprBlob>` cursors, 3 for a value antiquote, 4 for `Vec<TypeH>` cursors.
+`quote_expr!` containing N>0 antiquots lowers to a block that binds the static template blob and one `IdentSpan { ptr, count, kind }` per placeholder, then calls `logos_quote_expr_subst(template_ptr, size, &spans[0], N) -> *const u8` and wraps the result as `ExprBlob { ptr }`. Span kind is 0 for a scalar Ident slot, 1 for ExprBlob slots, 2 for `Vec<ExprBlob>` cursors, 3 for a value antiquote, 4 for `Vec<TypeH>` cursors, 5 for Ident cursors (`[Ident; N]`, `Vec<Ident>`; a cursor by kind, so a 0- or 1-length one still repeats).
 
 **Divergence:** A3/A6
 
@@ -460,7 +460,7 @@ Each repetition-cursor antiquot site contributes a `*const u8` (the address of a
 
 ### `metaprog.quote-ty.reify-type-to-struct` — quote_ty! reifies a type into a runtime Type value
 
-`quote_ty! { T }` evaluates to a value of struct type `Type` whose fields are { kind: u32 = `__type_kind_of__::<T>()`, name: &[u8] = `__type_name_of__::<T>()`, size: i64 = `size_of::<T>()`, align: i64 = `align_of::<T>()`, uid: u64 = `__type_uid_of__::<T>()` }.
+`quote_ty! { T }` evaluates to a value of struct type `Type`, a view of T's type document (ADR 0060 R6 S2): `kind() -> u32`, `name()`, `size() -> i64`, `align() -> i64`, `uid() -> u128`, the 128-bit TypeId uid (ADR 0060 R8).
 
 **Divergence:** A6 (Logos addition; metaprog reflection intrinsic)
 
@@ -504,7 +504,7 @@ An ANTIQUOT_TYPE `$x` inside `quote_ty!` lowers to a variable reference of type 
 
 ### `metaprog.quote-ty.generic-inst-antiquot` — quote_ty! generic instantiation with antiquot args lowers to __type_apply__
 
-`quote_ty! { Foo<args...> }` with at least one `$ident` antiquot among the args lowers to `__type_apply__("Foo", [elems])`, where each elem is a var-ref (for `$x`) or a reified `Type` struct literal (for a concrete type arg). Lifetime args and pack-expand args in this position are rejected ("lifetime / pack args not yet supported").
+`quote_ty! { Foo<args...> }` with at least one `$ident` antiquot among the args lowers to `__type_apply__("Foo", [elems])`, where each elem is a var-ref (for `$x`) or a `__type_value_of__::<T>()` value (for a concrete type arg). Lifetime args and pack-expand args in this position are rejected ("lifetime / pack args not yet supported").
 
 **Divergence:** A6 (Logos addition)
 
@@ -594,9 +594,9 @@ A `metacall { ... }` block must terminate with a tail expression (no trailing se
 
 **Source:** `src/compiler/sema_expr.cpp#L17366-L17389`
 
-### `metaprog.metacall.return-type` — metacall result type must be primitive scalar, WritStatic, Writ, or ExprBlob
+### `metaprog.metacall.return-type` — metacall result type must be a scalar, &str, a value without pointers, WritStatic, Writ, or ExprBlob
 
-The type produced by a metacall operand must be a primitive scalar (bool; integer kinds i8/i16/i24/i32/i56/i64 and u8/u16/u24/u32/u56/u64; f32/f64; integer/float literal types), a &str / `Slice<u8>`, WritStatic, Writ (incl. `Rc<Writ>`), or ExprBlob. Any other result type is a compile error.
+The type produced by a metacall operand must be a primitive scalar (bool; integer kinds i8/i16/i24/i32/i56/i64 and u8/u16/u24/u32/u56/u64; f32/f64; integer/float literal types), a &str / `Slice<u8>`, a value with no pointer, reference, fn pointer or trait object in its own bytes (an array, tuple, struct or enum of scalars: frozen as its bytes, rebuilt at every read), WritStatic, Writ (incl. `Rc<Writ>`), or ExprBlob. Any other result type is a compile error.
 
 **Divergence:** A1/A6: WritStatic/Writ/ExprBlob returns are Logos additions.
 
@@ -1266,7 +1266,7 @@ __array_type_apply__(elem, size) requires elem to resolve via type-producer-reco
 
 ### `metaprog.type-intrinsic.type-reflection-value` — Type reflection value shape and uid
 
-A reflected `Type` value (yielded by __apply_generic__/__tuple_type_apply__/__array_type_apply__) is the struct literal `Type{kind:u32=T.kind(), name:&[u8]=type_str(T), size:i64=size_of(T), align:i64=align_of(T), uid:u64}` where `uid = type_hash_64bit(type_hash_23(type_id_canon(T)))`; T is registered into out_.type_pool and uid_to_type_[uid]=T so a later __type_uid_of__ lookup on that uid recovers T.
+A reflected `Type` value yielded by __apply_generic__/__tuple_type_apply__/__array_type_apply__ is `__type_value_of__::<T>()` for the instantiated T (intrinsic.reflect.type-struct-shape); T is registered into out_.type_pool and its layouts demanded, since its document carries them.
 
 **Divergence:** A6
 

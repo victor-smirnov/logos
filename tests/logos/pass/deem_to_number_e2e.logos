@@ -45,6 +45,7 @@ fn fault_of(s: &'static str) -> i32 {
         Result::Err(e) => {
             match e {
                 ElError::Parse         => { return 1i32; }
+                ElError::Index         => { return 1i32; }
                 ElError::Overflow      => { return 2i32; }
                 ElError::DivByZero     => { return 3i32; }
                 ElError::Underflow     => { return 3i32; }

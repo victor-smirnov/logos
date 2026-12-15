@@ -94,6 +94,10 @@ struct Env {
     std::function<bool(TypeRef tv, std::string_view trait, const std::vector<TypeRef>& args)> param_holds;
     // An auto trait's structural answer; nullopt when `trait` is not an auto trait.
     std::function<std::optional<bool>(TypeRef self, std::string_view trait)> auto_trait;
+    // A nominal type's Copy verdict as the move classifier reads it (DIVERGENCES A16:
+    // a struct of Copy fields with no Drop is Copy; an explicit `impl Copy` too). Unset,
+    // or false, leaves the impl table to answer.
+    std::function<bool(TypeRef self)> nominal_copy;
     // Apply a substitution of an impl's generics (the phase's pool allocates).
     std::function<TypeRef(TypeRef t, const Subst& s)> subst;
     // Rename lifetimes (a generic associated type's own, to the projection's arguments).

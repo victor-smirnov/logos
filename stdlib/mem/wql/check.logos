@@ -11,11 +11,12 @@ use logos.lang.writ.anyval;       // WAny
 use logos.lang.str;
 use logos.mem.string;
 use logos.mem.collections.vec;
-use logos.std.wql.ir;             // SExpr and its nodes
+use logos.mem.writ.el_ir;             // SExpr and its nodes
 use logos.std.wql.params;         // MacroParams (is_scalar)
 use logos.std.wql.optimize;       // name_refs
 use logos.std.wql.codegen;        // string_as_str
 use logos.std.wql.el;          // string_as_str
+use logos.std.wql.srcloc;      // query_src_of
 use logos.std.wql.core;           // the core
 use logos.std.wql.dplan;          // clause_group_pure
 
@@ -106,7 +107,7 @@ fn ns_name_ok(nm: &str, sc: &NameScope, prm: &MacroParams, clause: &str) -> bool
     return false;
 }
 
-fn ns_expr_ok(e: SExpr, sc: &mut NameScope, prm: &MacroParams, clause: &str) -> bool {
+fn ns_expr_ok<'d>(e: SExpr<'d>, sc: &mut NameScope<'d>, prm: &MacroParams, clause: &str) -> bool {
     match e {
         SExpr::Var(v) => { return ns_name_ok(v.name, sc, prm, clause); }
         SExpr::Field(f) => {
@@ -117,6 +118,22 @@ fn ns_expr_ok(e: SExpr, sc: &mut NameScope, prm: &MacroParams, clause: &str) -> 
         SExpr::Bin(b)  => { return ns_expr_ok(b.lhs_expr(), sc, prm, clause) && ns_expr_ok(b.rhs_expr(), sc, prm, clause); }
         SExpr::Un(u)   => { return ns_expr_ok(u.arg_expr(), sc, prm, clause); }
         SExpr::Cast(c) => { return ns_expr_ok(c.arg_expr(), sc, prm, clause); }
+        // Indexing is EL (ADR 0062 R7e-2) but not Deem's: refused here, at its
+        // position, so no plan stage downstream ever meets an SIndex (they ICE).
+        SExpr::Index(ix) => {
+            let msg: &str = "wql!: indexing (`base[i]`) is not supported in a Deem plan";
+            // Located at the index when the walker holds the query; without one
+            // (a check run before the walker sets it) the host's item line.
+            if prm.src_root.is_null() { error(msg); }
+            else {
+                let q: QSrc = query_src_of(prm);
+                let loc: QueryLoc = qsrc_resolve(&q, ix.soff);
+                let mut out: String = qloc_prefix(&loc);
+                out.push_str(msg);
+                error_located(out.as_str());
+            }
+            return false;
+        }
         SExpr::Cond(c) => {
             return ns_expr_ok(c.cond_expr(), sc, prm, clause)
                 && ns_expr_ok(c.then_expr(), sc, prm, clause)

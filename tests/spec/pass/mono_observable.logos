@@ -64,11 +64,11 @@ impl<T: Copy> W<T> {
 // `<type:T>` inside the const value resolves to the const's own type-param T,
 // re-resolving to the concrete type-arg per use-site (i32 vs i64 distinct).
 const TY<T>: WritStatic = @{ "t": <type:T> };
-unsafe fn slot_uid<const W: WritStatic>() -> u64 {
+unsafe fn slot_uid<const W: WritStatic>() -> u128 {
     let v: WView2 = wview2_from_ptr(W.ptr);
     let inner: WAny = v.map_get(v.root(), "t");
     let t: Type = type_from_anyval(inner);
-    return t.uid;
+    return t.uid();
 }
 
 fn main() -> i64 {
@@ -148,10 +148,10 @@ fn main() -> i64 {
     // so `<type:T>` resolves to the parameter; concrete instantiation happens per
     // use-site, so TY<i32> and TY<i64> reify distinct concrete-type identities.
     unsafe {
-        let ui: u64 = slot_uid::<TY<i32>>();
-        let uj: u64 = slot_uid::<TY<i64>>();
-        if ui == (0 as u64) { return 13; }   // T-slot resolved to a concrete type (i32)
-        if uj == (0 as u64) { return 14; }   // T-slot resolved to a concrete type (i64)
+        let ui: u128 = slot_uid::<TY<i32>>();
+        let uj: u128 = slot_uid::<TY<i64>>();
+        if ui == 0u128 { return 13; }   // T-slot resolved to a concrete type (i32)
+        if uj == 0u128 { return 14; }   // T-slot resolved to a concrete type (i64)
         if ui == uj { return 15; }           // per-instantiation: i32 != i64
     }
 

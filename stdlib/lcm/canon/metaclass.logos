@@ -48,6 +48,9 @@ pub trait ZStore {
     fn z_set(self: &mut Self, row: &[u8], w: i64) -> Result<(), StoreError>;
     /// Appends every (row bytes, weight), in row order.
     fn z_entries(self: &Self, out: &mut Vec<(Vec<u8>, i64)>);
+    /// Appends every (row bytes, weight) whose bytes are `>= lo`, in row
+    /// order: one descent, then the rows (a queue's `delta_since`).
+    fn z_entries_from(self: &Self, lo: &[u8], out: &mut Vec<(Vec<u8>, i64)>);
 }
 
 /// Typed wrapper over a container configuration document. Zero-field: the
@@ -77,6 +80,10 @@ pub struct CtrClass<const CFG: WritStatic> {}
 pub trait CtrFamily {
     type Handle;
     fn family_id() -> u64;
+    /// The format hash of the schema document the family writes into every
+    /// root (ADR 0020 §7) — `MemorySnapshot::ctr_format_hash` of a container
+    /// it made. `family_id` hashes the declaration, this the stored bytes.
+    fn format_hash() -> u64;
     /// The snapshot arrives ERASED as `&Rc<dyn Snapshot>`: the handle CLONES
     /// the Rc — a container holds its PARENT snapshot alive (the ownership
     /// chain Ctr ──Rc→ Snapshot ──Arc→ Store).
@@ -99,6 +106,8 @@ pub trait CtrFamily {
 pub struct CtrRead<H> { h: H }
 impl<H> CtrRead<H> {
     pub static fn new(h: H) -> CtrRead<H> { return CtrRead::<H> { h: h }; }
+    /// The handle, still read-only in the hold it was opened under (its Drop releases it).
+    pub fn into_inner(self) -> H { return self.h; }
 }
 impl<H> Deref<H> for CtrRead<H> {
     fn deref(&self) -> &H { return &self.h; }

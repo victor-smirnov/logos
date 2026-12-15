@@ -1,0 +1,8 @@
+// `Receiver` is implemented for every `Deref` type by the blanket impl, so a second impl for a `Deref` type
+// conflicts (rustc E0119). The impl spells `Target` as an associated type, as Rust does.
+package receiver_beside_deref_fail;
+use logos.mem.boxed; use logos.lang.ops;
+struct D<T: ?Sized> { v: Box<T> }
+impl<T: ?Sized> Deref for D<T> { type Target = T; fn deref(&self) -> &T { &*self.v } }
+impl<T: ?Sized> Receiver for D<T> { type Target = T; }
+fn main() -> i32 { return 0; }

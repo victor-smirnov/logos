@@ -5,7 +5,7 @@
 //
 // The hand-written recursive-descent EL PARSER that used to live here is RETIRED
 // (ADR 0012 peg-frontend Phase 4). EL parsing is now done by the peg_gen_logos-
-// GENERATED parser `logos.std.wql.el_parser::parse_expr`, which produces the same
+// GENERATED parser `logos.mem.writ.el_parser::parse_expr`, which produces the same
 // self-describing SExpr/RExpr IR (Option B: every leaf carries its textual NAME
 // as a `str` schema field — `SField.name`, `SParam.name`, `SVar.name`,
 // `SCall.fn_name`, `RScan.src_name`). Value-TYPES (str/bool/int) are supplied
@@ -24,6 +24,9 @@ use logos.lang.cmp;     // i64 checked_add/sub/mul/div/rem/neg
 use logos.lang.arith;   // wrapping_* — the 128-bit towers detect overflow on the wrapped result
 use logos.mem.collections.zset;   // Delta — StoredCircuit
 use logos.lang.num.float;  // f64_data_key / f64_canon_bits / f64_from_bits — the canonical f64 sum
+// el_str_unescape / el_hex_digit: the EL literal core lives in Writ (ADR 0062
+// R7e-2b-2, Writ path search decodes `a["k"]` keys with it); re-exported here.
+pub use logos.mem.writ.el_lit.{el_str_unescape, el_hex_digit};
 
 // ── Operator ids (CEL canon; stable across backends) ──────────────────────
 // SBin op ids.
@@ -121,7 +124,46 @@ pub fn OP_NEG() -> i32 { return 2i32; }   // unary -
 /// `deem_incr_diff_harness`, `deem_incr_join_e2e`,
 /// `deem_incr_static_retract_e2e`), i.e. it charged every CALLER a new arm for a
 /// condition no caller can cause. This enum is the caller's error surface.
-pub enum ElError { Overflow, DivByZero, Underflow, RetractAbsent, SrcUnknown, Parse }
+pub enum ElError { Overflow, DivByZero, Underflow, RetractAbsent, SrcUnknown, Parse, Index }
+
+/// An SIndex reached a Deem plan stage: check.logos refuses indexing in a Deem
+/// plan at its position, so this is an internal error, loud (never a default).
+pub fn el_sindex_ice() {
+    logos.lang.panic::panic("ICE: SIndex past typecheck — check.logos refuses indexing in a Deem plan (ADR 0062 R7e-2)");
+}
+
+/// THE `order` DECLARATION'S PREMISE, CHECKED (ADR 0025 4b). A sort elided on
+/// a source's ordered column (`order <rel> = <c>;`, or a family's key) trusts
+/// the source: a source that lies gives an unsorted answer, never UB — Rust's
+/// `Ord` contract. Under `cfg!(debug_assertions)` the emitted scan calls this
+/// once per row, before the `where`; a key out of the declared direction panics,
+/// as Rust's sort does on a detected `Ord` violation. Incomparable keys (NaN)
+/// pass: the declaration is about order, not totality.
+pub fn el_order_step<K: PartialOrd>(prev: &mut Option<K>, k: K, desc: bool) {
+    let mut bad: bool = false;
+    match &*prev {
+        Option::Some(p) => { bad = if desc { k > *p } else { k < *p }; }
+        Option::None => { }
+    }
+    if bad { logos.lang.panic::panic("deem: an ordered source delivered a row out of its declared order (the elided `order by` would be wrong)"); }
+    *prev = Option::Some(k);
+}
+
+/// `base[i]` over a collection of `len` elements: the checked position (Rust
+/// indexing, with the panic a returned `Index`). A negative or past-the-end `i`
+/// is `Index`.
+pub fn el_index(len: usize, i: i64) -> Result<usize, ElError> {
+    if i < 0i64 || (i as u64) >= (len as u64) { return Result::Err(ElError::Index); }
+    return Result::Ok(i as usize);
+}
+
+/// `base[i]` as emitted: the base is evaluated ONCE (Rust's order), borrowed as
+/// a slice, and the element borrowed out of it; a temporary base lives to the
+/// end of the enclosing expression, as in Rust.
+pub fn el_at<'a, T>(xs: &'a [T], i: i64) -> Result<&'a T, ElError> {
+    let k: usize = el_index(xs.len(), i)?;
+    return Result::Ok(&xs[k]);
+}
 
 /// A circuit whose state is a function of its sources' integrals (ADR 0039
 /// M8, D9). A workspace keeps those integrals and the output's as one Z-set of
@@ -465,6 +507,10 @@ pub fn BFN_TO_NUMBER()   -> i32 { return 13i32; }
 // `pow(b, e)` — Soufflé's `**`, checked as Rust's `i64::checked_pow` (an
 // exponent outside u32 or a result outside i64 is `ElError::Overflow`)
 pub fn BFN_POW()         -> i32 { return 14i32; }
+// `cell(x.c, N)` — positional cell N of row column `c` (a table's `TableRow`),
+// ADR 0020 §10 step 5. Only an operand of `==`: its type is the other operand's
+// (an integer or a string), and the comparison is `TableRow::cell_is` (codegen).
+pub fn BFN_CELL()        -> i32 { return 15i32; }
 
 // Resolve a call name → builtin id (BFN_*). Unknown ⇒ BFN_UNKNOWN.
 pub fn builtin_of_name(name: &str) -> i32 {
@@ -482,6 +528,7 @@ pub fn builtin_of_name(name: &str) -> i32 {
     if str_eq(name, "to_string")   { return BFN_TO_STRING(); }
     if str_eq(name, "to_number")   { return BFN_TO_NUMBER(); }
     if str_eq(name, "pow")         { return BFN_POW(); }
+    if str_eq(name, "cell")        { return BFN_CELL(); }
     return BFN_UNKNOWN();
 }
 
@@ -492,6 +539,7 @@ pub fn builtin_arity(bfn: i32) -> i64 {
     if bfn == BFN_IS_SOME() || bfn == BFN_IS_NONE()                { return 1i64; }
     if bfn == BFN_UNWRAP_OR()                                      { return 2i64; }
     if bfn == BFN_MIN() || bfn == BFN_MAX() || bfn == BFN_POW()    { return 2i64; }
+    if bfn == BFN_CELL()                                           { return 2i64; }
     if bfn == BFN_SUBSTR()                                         { return 3i64; }
     if bfn == BFN_TO_STRING() || bfn == BFN_TO_NUMBER()            { return 1i64; }
     return 0i64;
@@ -849,6 +897,14 @@ pub fn el_ty_has_ident(t: ElTy) -> bool { return t.ident == EL_ID_OK(); }
 /// READ sites (`reflect::resolve_alias_name`).
 pub fn el_ty(name: &str) -> ElTy { return el_ty_complete(el_ty_stored_of(name)); }
 
+/// `name` is an integer of one of the machine widths 8/16/32/64 (`isize` and
+/// `usize` included), signed or not as `signed` asks (`any`: either).
+pub fn el_machine_int(name: &str, any: bool, signed: bool) -> bool {
+    let t: ElTy = el_ty(name);
+    return t.cls == EL_TY_INT() && (t.bits == 8i64 || t.bits == 16i64 || t.bits == 32i64 || t.bits == 64i64)
+        && (any || t.signed == signed);
+}
+
 /// The type admitted at index `i`, complete. The enumeration `el_ty` scans.
 pub fn el_ty_at<'a>(i: i64) -> ElTy<'a> { return el_ty_complete(el_ty_stored(i)); }
 
@@ -1027,63 +1083,7 @@ pub fn el_class_lookup(name: &str) -> i32 { return el_ty(name).cls; }
 /// STRICT classification: an out-of-lattice name is reported, not guessed.
 pub fn el_ret_class(name: &str) -> i32 { return el_class_lookup(name); }
 
-// ── A STRING LITERAL'S VALUE ─────────────────────────────────────────────
-fn el_hex_digit(c: u8) -> i64 {
-    if c >= 48u8 && c <= 57u8  { return (c as i64) - 48i64; }
-    if c >= 97u8 && c <= 102u8 { return (c as i64) - 87i64; }
-    if c >= 65u8 && c <= 70u8  { return (c as i64) - 55i64; }
-    return -1i64;
-}
 
-/// The VALUE of an EL string literal from its SPELLING (the text between the
-/// quotes, which is what both generated EL parsers store: they process no
-/// escapes). Rust's escape set: `\n \r \t \\ \0 \' \"`, `\xHH` (≤ 0x7F) and
-/// `\u{H…}`. An escape outside the set is kept as written, backslash and all —
-/// the host compiler is the one that refuses it when the literal is emitted.
-/// Code generation re-emits the spelling (`codegen::emit_str_spelling`); this is
-/// for the evaluators that need the value itself.
-pub fn el_str_unescape(s: &str, out: &mut String) {
-    let sb: &[u8] = s.as_bytes();
-    let n: usize = s.len();
-    let mut i: usize = 0;
-    while i < n {
-        let c: u8 = sb[i];
-        if c != 92u8 || i + 1 >= n { out.push_u8(c); i = i + 1; continue; }
-        let e: u8 = sb[i + 1];
-        if e == 110u8 { out.push_u8(10u8); i = i + 2; continue; }   // \n
-        if e == 114u8 { out.push_u8(13u8); i = i + 2; continue; }   // \r
-        if e == 116u8 { out.push_u8(9u8);  i = i + 2; continue; }   // \t
-        if e == 48u8  { out.push_u8(0u8);  i = i + 2; continue; }   // \0
-        if e == 92u8 || e == 39u8 || e == 34u8 { out.push_u8(e); i = i + 2; continue; }
-        if e == 120u8 && i + 3 < n {                                 // \xHH
-            let h1: i64 = el_hex_digit(sb[i + 2]);
-            let h2: i64 = el_hex_digit(sb[i + 3]);
-            if h1 >= 0i64 && h2 >= 0i64 && h1 * 16i64 + h2 <= 127i64 {
-                out.push_u8((h1 * 16i64 + h2) as u8);
-                i = i + 4;
-                continue;
-            }
-        }
-        if e == 117u8 && i + 2 < n && sb[i + 2] == 123u8 {   // \u{…}
-            let mut j: usize = i + 3;
-            let mut cp: i64 = 0i64;
-            let mut nd: i64 = 0i64;
-            while j < n && el_hex_digit(sb[j]) >= 0i64 && nd < 6i64 {
-                cp = cp * 16i64 + el_hex_digit(sb[j]);
-                nd = nd + 1i64;
-                j = j + 1;
-            }
-            if nd > 0i64 && j < n && sb[j] == 125u8 && cp <= 1114111i64
-               && (cp < 55296i64 || cp > 57343i64) {
-                out.push_char(cp as u32);
-                i = j + 1;
-                continue;
-            }
-        }
-        out.push_u8(c);
-        i = i + 1;
-    }
-}
 
 // ── THE NUMERIC NORMALIZATION, in one place ───────────────────────────────
 /// The cast the emitter must wrap a value of type `name` in so it lands in the
@@ -1685,7 +1685,7 @@ pub fn el_vec_key_ok(name: &str) -> bool {
 // The trait half of "may this type key an index" — `HashMap<K, V>` needs
 // `K: Hash + Eq`, the tree tier `K: Ord` — is no longer a list here: it is asked
 // of the impls themselves (`join_sel::join_key_caps_named` through metaprog's
-// `has_trait_named`, #340), so a type gains its row by gaining the impl and loses
+// `TypeH::has_trait`, #340), so a type gains its row by gaining the impl and loses
 // it by losing the impl, with nothing to edit here.
 //
 // What is left is NOT a trait fact. The emitted index BORROWS the row's bytes, and
@@ -1961,21 +1961,15 @@ pub fn agg_acc_ty(arg_ty_name: &str) -> &'static str {
 /// extrema are 0 and 2^64-1 and they are writable as u64 literals — which is
 /// exactly the "right by construction" the typing is for. `greatest` is the seed
 /// for `min` and `least` is the seed for `max`.
-pub fn agg_acc_least(acc: &str) -> &str {
-    if str_eq(acc, "u64") { return "0u64"; }
-    return "-9223372036854775808i64";
+/// The value is the rule; the literal's spelling in `acc`'s type is the value
+/// antiquote's job (rexpr_walk `acc_lit_e`).
+pub fn agg_acc_least(acc: &str) -> i128 {
+    if str_eq(acc, "u64") { return 0i128; }
+    return -9223372036854775808i128;
 }
-pub fn agg_acc_greatest(acc: &str) -> &str {
-    if str_eq(acc, "u64") { return "18446744073709551615u64"; }
-    return "9223372036854775807i64";
-}
-/// The ZERO of `acc` — `sum`'s seed and `count`'s.
-pub fn agg_acc_zero(acc: &str) -> &str {
-    if str_eq(acc, "u64") { return "0u64"; }
-    if str_eq(acc, "f64") { return "0.0f64"; }
-    if str_eq(acc, "i128") { return "0i128"; }
-    if str_eq(acc, "u128") { return "0u128"; }
-    return "0i64";
+pub fn agg_acc_greatest(acc: &str) -> i128 {
+    if str_eq(acc, "u64") { return 18446744073709551615i128; }
+    return 9223372036854775807i128;
 }
 
 // ── ElTypes — the name→value-type dictionary (the type seam, Option B) ─────
@@ -2220,6 +2214,8 @@ impl<'d> ElTypes<'d> {
         if el_is_generic_spelling(ty) { return EL_TY_NAMED(); }
         // `(A, B)` likewise: a tuple is no lattice class either.
         if ty.len() > 2 && ty.as_bytes()[0] == 40u8 { return EL_TY_NAMED(); }
+        // `[T]` / `[T; N]` likewise: a collection (indexed with `[i]`, ADR 0062 R7e-2).
+        if ty.len() > 2 && ty.as_bytes()[0] == 91u8 { return EL_TY_NAMED(); }
         // A non-generic alias is its target, transitively (`type K = Layout;`).
         let tgt: &str = type_alias_target(ty);
         if tgt.len() > 0 { return self.class_of_name(tgt); }

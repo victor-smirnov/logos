@@ -8,7 +8,7 @@
       "id": "metaprog.quote-ty.reify-type-to-struct",
       "domain": "metaprog",
       "title": "quote_ty! reifies a type into a runtime Type value",
-      "statement": "`quote_ty! { T }` evaluates to a value of struct type `Type` whose fields are { kind: u32 = __type_kind_of__::<T>(), name: &[u8] = __type_name_of__::<T>(), size: i64 = size_of::<T>(), align: i64 = align_of::<T>(), uid: u64 = __type_uid_of__::<T>() }.",
+      "statement": "`quote_ty! { T }` evaluates to the `Type` value `__type_value_of__::<T>()` (intrinsic.reflect.type-struct-shape).",
       "evidence": [
         "src/compiler/sema_expr.cpp#L16357-L16383",
         "src/compiler/sema_expr.cpp#L16179"
@@ -66,7 +66,7 @@
       "id": "metaprog.quote-ty.generic-inst-antiquot",
       "domain": "metaprog",
       "title": "quote_ty! generic instantiation with antiquot args lowers to __type_apply__",
-      "statement": "`quote_ty! { Foo<args...> }` with at least one `$ident` antiquot among the args lowers to `__type_apply__(\"Foo\", [elems])`, where each elem is a var-ref (for `$x`) or a reified `Type` struct literal (for a concrete type arg). Lifetime args and pack-expand args in this position are rejected (\"lifetime / pack args not yet supported\").",
+      "statement": "`quote_ty! { Foo<args...> }` with at least one `$ident` antiquot among the args lowers to `__type_apply__(\"Foo\", [elems])`, where each elem is a var-ref (for `$x`) or a `__type_value_of__::<T>()` value (for a concrete type arg). Lifetime args and pack-expand args in this position are rejected (\"lifetime / pack args not yet supported\").",
       "evidence": [
         "src/compiler/sema_expr.cpp#L16299-L16355"
       ],

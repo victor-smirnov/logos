@@ -22,7 +22,7 @@ fn main() -> i32 { unsafe {
 
     // stringify
     let s: String = stringify(v1);
-    if !s.eq_str("42@I64") { return 2; }
+    if !s.eq_str("@I64 = 42") { return 2; }
     // equal
     if !writ_equal(v1, v2) { return 3; }
     if writ_equal(v1, v3)  { return 4; }
@@ -34,6 +34,6 @@ fn main() -> i32 { unsafe {
     let ch: &Writ = c.deref();
     if !writ_equal(v1, ch.root()) { return 7; }
     let cs: String = stringify(ch.root());
-    if !cs.eq_str("42@I64") { return 8; }
+    if !cs.eq_str("@I64 = 42") { return 8; }
     return 0;
 } }

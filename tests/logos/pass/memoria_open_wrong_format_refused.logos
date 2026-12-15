@@ -1,0 +1,113 @@
+// ADR 0020 §7: a container's format identity is its family's CFG document,
+// which the family publishes into the container's root. `open` of a container
+// written in another family's format answers Err(CtrError::WrongFormat).
+// Before, it opened and read the other layout's bytes: a u64→u64 map opened as
+// u32→u8 answered get(3) = 184, the low byte of 3000.
+//
+// Expected by hand: each refusal below names a pair of families whose leaf
+// layouts differ (value width; key width under one generic declaration; a
+// vector against a map); the twin declaration (same kind, entry, measures)
+// is the same CFG document, so it opens and reads the map's values; a refused
+// open takes no hold, so the right family opens the container after it.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.pkd;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.bt.resolution;
+use logos.mem.sync;
+use logos.lang.str;
+use logos.mem.string;
+use logos.mem.fmt;
+use logos.std.io;
+
+container Ledger {
+    kind ordered_map;
+    entry { key: u64, val: u64 }
+    measure max(key);
+}
+// The same declaration under another name: one family (twin dedup).
+container LedgerTwin {
+    kind ordered_map;
+    entry { key: u64, val: u64 }
+    measure max(key);
+}
+container Narrow {
+    kind ordered_map;
+    entry { key: u32, val: u8 }
+    measure max(key);
+}
+pub container GM<K, V> {
+    kind ordered_map;
+    entry { key: K, val: V }
+    measure max(key);
+}
+pub container Vec64<T> {
+    kind vector;
+    entry { elem: T }
+    measure count;
+}
+
+fn refused<T>(r: Result<T, CtrError>) -> bool {
+    match r {
+        Result::Err(CtrError::WrongFormat) => { return true; }
+        _ => { return false; }
+    }
+}
+
+fn run_all() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    {
+        let mut l = create_ctr::<typeof(Ledger)>(&s1, 1u64).unwrap();
+        let mut i: u64 = 0u64;
+        while i < 50u64 { l.insert(i, i * 1000u64).unwrap(); i = i + 1u64; }
+    }
+    {
+        let mut g = create_ctr::<typeof(GM::<u64, u64>)>(&s1, 2u64).unwrap();
+        g.insert(7u64, 70u64).unwrap();
+    }
+    {
+        let mut v = create_ctr::<typeof(Vec64::<u64>)>(&s1, 3u64).unwrap();
+        v.append(5u64).unwrap();
+    }
+
+    if !refused(open_ctr::<typeof(Narrow)>(&s1, 1u64)) { return 1i32; }
+    if !refused(open_ctr_read::<typeof(Narrow)>(&s1, 1u64)) { return 2i32; }
+    if !refused(open_ctr::<typeof(GM::<u32, u64>)>(&s1, 2u64)) { return 3i32; }
+    if !refused(open_ctr::<typeof(GM::<u64, u8>)>(&s1, 2u64)) { return 4i32; }
+    if !refused(open_ctr::<typeof(Ledger)>(&s1, 3u64)) { return 5i32; }
+    if !refused(open_ctr::<typeof(Vec64::<u32>)>(&s1, 3u64)) { return 6i32; }
+    if !refused(open_ctr::<typeof(Vec64::<u64>)>(&s1, 1u64)) { return 7i32; }
+
+    // The twin is the same format; the refusals took no hold.
+    let t = match open_ctr::<typeof(LedgerTwin)>(&s1, 1u64) { Result::Ok(t) => { t } Result::Err(_e) => { return 8i32; } };
+    if t.get_or(3u64, 0u64) != 3000u64 { return 9i32; }
+    drop(t);
+    let g = match open_ctr::<typeof(GM::<u64, u64>)>(&s1, 2u64) { Result::Ok(g) => { g } Result::Err(_e) => { return 10i32; } };
+    if g.get_or(7u64, 0u64) != 70u64 { return 11i32; }
+    let v = match open_ctr::<typeof(Vec64::<u64>)>(&s1, 3u64) { Result::Ok(v) => { v } Result::Err(_e) => { return 12i32; } };
+    if v.size() != 1u64 { return 13i32; }
+
+    let e: CtrError = CtrError::WrongFormat;
+    let mut m: String = String::new();
+    m.push_str("7 opens refused: "); m.push_str(e.name());
+    m.push_str(" ("); m.push_str(e.resolution().name()); m.push_str(")");
+    println_string(&m);
+    println_string(&String::from("twin, generic and vector reopen in their own format"));
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 {
+        return 0i32;
+    }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL open_wrong_format_refused: diagnostic code ");
+    msg.push_i64(code as i64);
+    eprintln_string(&msg);
+    return 1i32;
+}

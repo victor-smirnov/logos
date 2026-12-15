@@ -1,0 +1,24 @@
+// The qualified call `<typeof(C) as Tr>::f()` waits for the metaclass drain
+// only while the family is owed. Once the drain has emitted `impl CtrFamily`,
+// a trait the family does not implement is the program's own E0277 — not a
+// factory diagnostic claiming the CtrFamily impl is missing.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.lang.rc;
+use logos.lang.result;
+use logos.lang.default;
+
+container Pairs { kind ordered_map; entry { key: u64, val: u64 } measure max(key); }
+
+fn main() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let _a = <typeof(Pairs) as CtrFamily>::create(&s1, 1u64);
+    let _d = <typeof(Pairs) as Default>::default();
+    return 0i32;
+}

@@ -1,0 +1,6 @@
+// `&[1, 2]` is no `&[u8; 3]`: the literal behind the borrow keeps its length (rustc E0308).
+package array_lit_length_mismatch_behind_ref;
+fn main() -> i32 {
+    let x: &[u8; 3] = &[1u8, 2u8];
+    return x[0] as i32;
+}

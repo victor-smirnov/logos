@@ -1,0 +1,51 @@
+// ADR 0060 R6 S0 (D7, one identity): a type document's uid (key 1) is the type's nominal TypeId uid, the one
+// `type_of::<T>().uid` gives, for a builtin, a local struct, a tuple and a stdlib generic instance; and the
+// compile-time document (`type_doc(h)`, through TypeH::doc_uid) carries the same uid. Before S0 the document
+// carried the type pool's structural uid and none of these held.
+// R8: the uid is the full 128-bit TypeId, both halves (type_uid / type_uid_hi), at run time and compile time; a
+// uid that agrees in the low 64 bits and differs in the high 64 finds no document in the registry.
+// Expected by hand: every check holds -> exit 0. Each check has its own code (1..8).
+package writ_type_doc_uid_is_typeid;
+use logos.lang.writ.type_doc;
+use logos.lang.writ.anyval;
+use logos.lang.writ.static_view;
+use logos.lang.writ.wstatic;
+use logos.std.compiler.metaprog;
+use logos.mem.collections.vec;
+use logos.lang.rtti;
+
+pub struct P { pub a: u64 }
+
+#[metaprog_handler("tdu")]
+fn tdu_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder == (0 as *mut u8) { return; }
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    let u: u128 = type_named("P", target_offset).doc_uid();
+    em.buf.push_str("pub fn ct_uid() -> u128 { return ((");
+    em.buf.push_u64((u >> 64u32) as u64);
+    em.buf.push_str("u64 as u128) << 64u32) | (");
+    em.buf.push_u64(u as u64);
+    em.buf.push_str("u64 as u128); }");
+    em.commit();
+    return;
+}
+
+#[tdu]
+pub struct Anchor { pub a: i64 }
+
+fn main() -> i32 {
+    let d: WritStatic = @{ "a": <type:u64>, "b": <type:P>, "c": <type:(u64, i32)>, "d": <type:Vec<u64>> };
+    let v: WView2 = wview2_from_ptr(d.ptr);
+    if TypeDoc::of(v.map_get(v.root(), "a")).uid() != type_of::<u64>().uid() { return 1i32; }
+    if TypeDoc::of(v.map_get(v.root(), "b")).uid() != type_of::<P>().uid() { return 2i32; }
+    if TypeDoc::of(v.map_get(v.root(), "c")).uid() != type_of::<(u64, i32)>().uid() { return 3i32; }
+    if TypeDoc::of(v.map_get(v.root(), "d")).uid() != type_of::<Vec<u64>>().uid() { return 4i32; }
+    if ct_uid() != type_of::<P>().uid() { return 5i32; }
+    let u: u128 = type_of::<P>().uid();
+    if u != (((type_uid_hi::<P>() as u128) << 64u32) | (type_uid::<P>() as u128)) { return 6i32; }
+    if type_by_uid(u).is_none() { return 7i32; }
+    if type_by_uid(u ^ (1u128 << 64u32)).is_some() { return 8i32; }   // same low half, another high half
+    return 0i32;
+}

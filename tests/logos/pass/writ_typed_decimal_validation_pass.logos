@@ -16,12 +16,12 @@ fn main() -> i32 { unsafe {
     let v1: WAny = parse(h, "@Decimal(10,2)=\"123.45\"");
     if v1.is_null() { return 1; }
     let s1: String = stringify(v1);
-    if !s1.eq_str("\"123.45\"@Decimal(10,2)") { return 2; }
+    if !s1.eq_str("@Decimal(10, 2) = \"123.45\"") { return 2; }
 
-    let v2: WAny = parse(h, "\"123.45\"@Decimal(10,2)");
+    let v2: WAny = parse(h, "@Decimal(10, 2) = \"123.45\"");
     if v2.is_null() { return 3; }
     let s2: String = stringify(v2);
-    if !s2.eq_str("\"123.45\"@Decimal(10,2)") { return 4; }
+    if !s2.eq_str("@Decimal(10, 2) = \"123.45\"") { return 4; }
 
     // Scale below the ceiling is fine; zero & negative values too.
     if parse(h, "@Decimal(10,2)=\"1\"").is_null() { return 5; }

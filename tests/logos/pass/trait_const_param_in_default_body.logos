@@ -1,0 +1,10 @@
+// Closed squeue row trait_const_param_in_default_body_refused: a trait's const parameter read in a
+// default method body, `trait Tr<const C: usize> { fn v(&self) -> usize { C } }` with `impl Tr<9> for S {}`, was
+// refused "undefined variable 'C'": the default body's lowering binds C to the impl's argument (IntLit 9), and
+// the value read took a ConstVar only. rustc 1.98.1 --edition 2021: prints `9`.
+package trait_const_param_in_default_body;
+use logos.std.fmt;
+trait Tr<const C: usize> { fn v(&self) -> usize { return C; } }
+struct S;
+impl Tr<9> for S {}
+fn main() { let s = S; println!("{}", s.v()); }

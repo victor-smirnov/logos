@@ -57,6 +57,14 @@ pub const GPREFIX:    u8 = 24u8;  // META_INFO: prefix for module-GLOBAL emitted
 // them and stays the single source of truth.
 pub const FKEY:       u8 = 25u8;  // SCHEMA_FIELD: explicit TOM key (`field: "ty" = N`)
 pub const TYPE_CODE:  u8 = 26u8;  // SCHEMA_DECL: ADR-0011 `code(0x…)` type code
+pub const QUIET:      u8 = 29u8;
+pub const ARENA_INITIAL: u8 = 30u8;  // META_INFO: the C++ backend's first document chunk (`arena_initial: "4096"`); unused here
+// Value mode is the C++ backend's (`%meta mode: "value"`, C++ actions); keys kept aligned, unused here.
+pub const MODE: u8 = 31u8;
+pub const RTYPE: u8 = 32u8;
+pub const CODE_TEXT: u8 = 33u8;
+pub const CODE_LINE: u8 = 34u8;
+pub const STATE: u8 = 35u8;
 
 // ---------------------------------------------------------------------------
 // Node type discriminants  (stored as value of CODE field)

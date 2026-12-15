@@ -1,0 +1,18 @@
+// `#[repr(transparent)]` admits, beside its one non-trivial field, fields of size 0 and alignment 1:
+// `PhantomData<T>`, `()`, a field-less struct (rustc E0690 counts only the others). The wrapper keeps the
+// field's size and alignment. rustc 1.98.1 --edition 2021 twin: exit 42.
+package repr_transparent_one_zst_beside;
+use logos.lang.marker; use logos.lang.mem;
+struct Mark {}
+#[repr(transparent)]
+struct W<T> { v: i64, _p: PhantomData<T>, _u: (), _m: Mark }
+#[repr(transparent)]
+struct P<T> { _p: PhantomData<T>, p: *const T }
+fn main() -> i32 {
+    let w: W<u8> = W { v: 40, _p: PhantomData, _u: (), _m: Mark {} };
+    let x: i64 = 2;
+    let p: P<i64> = P { _p: PhantomData, p: &x as *const i64 };
+    if size_of::<W<u8>>() != 8 || align_of::<W<u8>>() != 8 { return 1; }
+    if size_of::<P<i64>>() != 8 { return 2; }
+    return (w.v + unsafe { *p.p }) as i32;
+}

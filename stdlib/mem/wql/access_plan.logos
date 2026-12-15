@@ -28,6 +28,7 @@ use logos.mem.string;
 use logos.std.wql.params;    // MacroParams — rel names, the declared op table
 use logos.std.wql.codegen;   // plan_trace / string_as_str — the ONE decision channel (S4a)
 use logos.std.wql.el;          // string_as_str
+use logos.std.compiler.metaprog;   // ExprBlob — the narrowing constants and the reporter call (ADR 0059 X12)
 use logos.std.wql.why;       // AccessGround — the access path's ground as rules over facts (E2)
 
 // ── Access kinds ──────────────────────────────────────────────────────────
@@ -426,13 +427,14 @@ pub fn AG_REP_ROW() -> &'static str  { return "re-bound: the projection names a 
 // column" is the answer a person debugging a slow query actually needs, and it
 // is exactly the answer a decision recorded only on success cannot give.
 pub struct AccessPlan {
-    /// ADR 0048 R9.3 — the reporter call answering the entry aggregate, "" = none.
-    pub agg_call: String,
+    /// ADR 0048 R9.3 — the reporter call answering the entry aggregate, held iff `agg_has`.
+    pub agg_call: ExprBlob,
+    pub agg_has: bool,
     pub kind: Vec<i32>,
     pub card: Vec<i32>,
     pub op: Vec<i64>,   // index into the flat op table, or -1 = scan
     pub fnm: Vec<String>,   // the operation implementing it
-    pub arg: Vec<String>,   // the narrowing constant, typed by the column
+    pub arg: Vec<NarrowArgs>,   // the narrowing constants, typed by the column (code)
     pub col: Vec<String>,
     pub cmp: Vec<String>,   // the DEMAND this access answers
     pub exact: Vec<bool>,  // its rows are precisely the demand's matches
@@ -551,12 +553,13 @@ pub struct AccessPlan {
 
 pub fn access_plan_new(n: i64) -> AccessPlan {
     let mut ap: AccessPlan = AccessPlan {
-        agg_call: String::new(),
+        agg_call: quote_expr! { () },
+        agg_has: false,
         kind: Vec::<i32>::new(),
         card: Vec::<i32>::new(),
         op: Vec::<i64>::new(),
         fnm: Vec::<String>::new(),
-        arg: Vec::<String>::new(),
+        arg: Vec::<NarrowArgs>::new(),
         col: Vec::<String>::new(),
         cmp: Vec::<String>::new(),
         exact: Vec::<bool>::new(),
@@ -584,7 +587,7 @@ pub fn access_plan_new(n: i64) -> AccessPlan {
         ap.card.push(CARD_ALL());
         ap.op.push(-1i64);
         ap.fnm.push(String::new());
-        ap.arg.push(String::new());
+        ap.arg.push(narrow_none());
         ap.col.push(String::new());
         ap.cmp.push(String::new());
         ap.exact.push(false);
@@ -820,13 +823,13 @@ pub fn access_plan_ask_size(ap: &mut AccessPlan, prm: &MacroParams) {
 
 impl AccessPlan {
     /// Record the chosen operation for rel `ri`.
-    pub fn choose(self: &mut AccessPlan, ri: i64, oi: i64, fnm: &str, arg: &str,
+    pub fn choose(self: &mut AccessPlan, ri: i64, oi: i64, fnm: &str, arg: NarrowArgs,
                   col: &str, cmp: &str, op_cmp: &str, exact: bool, g: &AccessGround) {
         if ri < 0i64 || ri >= self.n { return; }
         let r: usize = ri as usize;
         self.op[r]    = oi;
         self.fnm[r] = String::from_str(fnm);
-        self.arg[r] = String::from_str(arg);
+        self.arg[r] = arg;
         self.col[r] = String::from_str(col);
         self.cmp[r] = String::from_str(cmp);
         self.kind[r]  = ap_kind_of_cmp(op_cmp);

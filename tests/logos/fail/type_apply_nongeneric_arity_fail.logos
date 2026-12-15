@@ -39,6 +39,6 @@ pub struct Marked { pub a: i32, }
 
 fn main() -> i32 { unsafe {
     let t = type_apply("Marked", [type_of::<i32>()]);
-    if t.uid == (0 as u64) { return 1i32; }
+    if t.uid() == 0u128 { return 1i32; }
     return 0i32;
 } }

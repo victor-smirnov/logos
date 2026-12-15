@@ -1,5 +1,6 @@
 // Logos project — https://github.com/victor-smirnov/logos
 
+#include <logos/writ/user_datatype.hpp>
 #include <logos/writ/clone.hpp>
 #include <logos/writ/type_tag.hpp>
 #include <logos/writ/type_codes.hpp>
@@ -10,8 +11,10 @@
 #include <logos/writ/typed_array.hpp>
 #include <logos/writ/map.hpp>
 #include <logos/writ/compound_types.hpp>
+#include <logos/writ/row.hpp>
 
 #include <cstring>
+#include <vector>
 
 namespace logos::writ {
 
@@ -44,11 +47,26 @@ AnyVal deep_copy_anyval(AnyVal src_av, DeepCopyState& dedup) noexcept {
     if (src_av.is_null()) return AnyVal::null();
     if (src_av.is_pod())  return src_av;                   // Pod: position-independent
     void* dst = deep_copy_object(src_av.resolve(), dedup); // Ref: recurse the pointee
+    if (!dst) { dedup.failed = true; return AnyVal::null(); }
     AnyVal r; r.set_ref(dst); return r;
+}
+
+namespace {
+void* copy_object(const uint8_t* src_obj, DeepCopyState& dedup) noexcept;
 }
 
 void* deep_copy_object(const uint8_t* src_obj, DeepCopyState& dedup) noexcept {
     if (void* d = dedup.resolve(src_obj)) return d;        // already copied (cycle/shared)
+    if (dedup.depth >= DeepCopyState::kCopyMaxDepth) { dedup.failed = true; return nullptr; }
+    ++dedup.depth;
+    void* d = copy_object(src_obj, dedup);
+    --dedup.depth;
+    if (!d) dedup.failed = true;
+    return d;
+}
+
+namespace {
+void* copy_object(const uint8_t* src_obj, DeepCopyState& dedup) noexcept {
     if (dedup.pre)
         if (void* d = dedup.pre(dedup.pre_ctx, src_obj, dedup)) { dedup.map(src_obj, d); return d; }
 
@@ -126,6 +144,19 @@ void* deep_copy_object(const uint8_t* src_obj, DeepCopyState& dedup) noexcept {
         d->init      = deep_copy_anyval(in, dedup);
         return d;
     }
+    case tc::ROW: {
+        // The presence atoms are plain bits; every value slot is re-anchored.
+        auto* s = reinterpret_cast<const Row*>(src_obj);
+        const int64_t m = s->atoms(), n = s->count();
+        std::vector<uint64_t> atoms(s->atom_words(), s->atom_words() + m);
+        std::vector<AnyVal> vals(s->slots(), s->slots() + n);    // by-value re-anchor
+        auto r = Row::create(dst, atoms.data(), m);
+        if (!r) return nullptr;
+        Row* d = *r;
+        dedup.map(src_obj, d);
+        for (int64_t i = 0; i < n; ++i) d->slots()[i] = deep_copy_anyval(vals[i], dedup);
+        return d;
+    }
     case tc::PARAMETER: {
         auto* s = reinterpret_cast<const Parameter*>(src_obj);
         AnyVal nm = s->name, vl = s->value;
@@ -154,14 +185,24 @@ void* deep_copy_object(const uint8_t* src_obj, DeepCopyState& dedup) noexcept {
     case tc::MAP_I64: return clone_typed_map<int64_t>(src_obj, dedup);
     case tc::MAP_U64: return clone_typed_map<uint64_t>(src_obj, dedup);
     default:
+        // A registered user datatype: its bytes (ADR 0062 R11g).
+        if (const UserDatatype* dt = find_user_datatype(code)) {
+            auto a = dst.allocate(dt->size, 8, TypeTag{code});
+            if (!a) return nullptr;
+            std::memcpy(*a, src_obj, dt->size);
+            dedup.map(src_obj, *a);
+            return *a;
+        }
         return nullptr;   // unknown tag — caller treats a null dst as a copy failure
     }
 }
+} // namespace
 
 logos::expected<ClonedDoc> clone(AnyVal root) noexcept {
     LOGOS_TRY(auto* holder, MemHolder::make());
     DeepCopyState dedup(holder);
     AnyVal new_root = deep_copy_anyval(root, dedup);
+    if (dedup.failed) { holder->unref(); return std::unexpected(logos::err(ErrCode::too_deep)); }
     return ClonedDoc{holder, new_root};
 }
 
@@ -176,8 +217,25 @@ logos::expected<WritCtr> compactify_root(AnyVal root) noexcept {
     DeepCopyState dedup(dst.holder());
     AnyVal new_root = deep_copy_anyval(root, dedup);
     dst.set_root(new_root);
+    if (dedup.failed) return std::unexpected(logos::err(ErrCode::too_deep));
+    if (auto pr = dst.arena().pad_to_word(); !pr) return std::unexpected(std::move(pr.error()));                  // an image is whole words (U6)
     if (dst.arena().chunk_count() != 1) [[unlikely]]
         return std::unexpected(logos::err(ErrCode::out_of_memory));
+    return dst;
+}
+
+logos::expected<WritCtr> compactify(const WritCtr& src, const CompactifyOpts& opts) noexcept {
+    const size_t estimate = src.arena().total_used() * 2 + 4096;
+    LOGOS_TRY(auto dst, WritCtr::make(estimate, opts.growable ? ArenaMode::MultiChunk : ArenaMode::GrowableSingleChunk,
+                                      opts.res, opts.growable ? 0 : opts.front));
+    DeepCopyState dedup(dst.holder());
+    dst.set_root(deep_copy_anyval(src.root(), dedup));
+    if (dedup.failed) return std::unexpected(logos::err(ErrCode::too_deep));
+    if (!opts.growable) {
+        if (auto pr = dst.arena().pad_to_word(); !pr) return std::unexpected(std::move(pr.error()));              // an image is whole words (U6)
+        if (dst.arena().chunk_count() != 1) [[unlikely]]
+            return std::unexpected(logos::err(ErrCode::out_of_memory));
+    }
     return dst;
 }
 
@@ -192,9 +250,11 @@ logos::expected<WritCtr> compactify(const WritCtr& src, DeepCopyState::Pre pre, 
     dedup.pre_ctx = pre_ctx;
     AnyVal new_root = deep_copy_anyval(src.root(), dedup);
     dst.set_root(new_root);
+    if (dedup.failed) return std::unexpected(logos::err(ErrCode::too_deep));
 
     // The pre-size must have prevented every realloc (a realloc would have dangled
     // the dst container pointers held across recursion). One chunk == no realloc.
+    if (auto pr = dst.arena().pad_to_word(); !pr) return std::unexpected(std::move(pr.error()));                  // an image is whole words (U6)
     if (dst.arena().chunk_count() != 1) [[unlikely]]
         return std::unexpected(logos::err(ErrCode::out_of_memory));
     return dst;

@@ -108,7 +108,7 @@ edge() {   # edge CALLER_RE CALLEE_RE  -> summed count, or "" if no such edge
 
 PUT_RUN=$(edge 'dml[$]dml_insert__g' '__dml_put_run__f__')
 ADD_RUN=$(edge 'dml[$]dml_bag_insert__g' '__dml_add_run__f__')
-BTSS=$(edge '__insert_run__f__' 'pack[$]btss_batch_insert_src__g')
+BTSS=$(edge '__insert_run__f__' 'pack[$]btss_batch_insert_src(_w)?__g')
 INPLACE=$(edge '__dml_put_run__f__' '__insert_run__f__')
 STAGED=$(edge '__insert_batch__f__' '__insert_run__f__')
 BTFL=$(edge '__insert_batch__f__' 'btfl[$]btfl_batch_insert__g')

@@ -4,6 +4,7 @@
 
 #include "mangled_name.hpp"
 #include "writ_runtime_fns.hpp"
+#include <logos/writ/clone.hpp>
 #include "mlir_gen_impl.hpp"
 #include "llvm_compat.hpp"
 
@@ -2951,6 +2952,19 @@ mlir::Value MLIRGenImpl::gen_expr_kind(lir_view::ECallView v, TypeRef ret_logos_
             return s.substr(1, s.size() - 2);
         return s;
     };
+    // ADR 0060 D7: a `Type` value, T's document (mono substituted T); a generic constructor's by name.
+    if (match_intr("__type_value_of__")) {
+        auto tas = v.type_args(pool_impl());
+        if (tas.empty() || !tas[0]) { bug_printf("__type_value_of__ without a type argument"); return nullptr; }
+        return type_value_(tas[0], {}, 0, ret_logos_type);
+    }
+    if (match_intr("__generic_value_of__")) {
+        if (arg_refs.size() != 2 || arg_refs[0].kind() != ec::Code::LitStr || arg_refs[1].kind() != ec::Code::LitInt) {
+            bug_printf("__generic_value_of__ wants (name literal, arity literal)"); return nullptr;
+        }
+        return type_value_(nullptr, strip_quotes(lir_view::ELitStrView{arg_refs[0]}.value()),
+                           lir_view::ELitIntView{arg_refs[1]}.value(), ret_logos_type);
+    }
     // vtable_of::<Trait, T>() -> *const u8 : address of the static vtable for
     // `impl Trait for T`. arg[0] = trait name (lit_str); type_args[0] = concrete T.
     if (match_intr("__vtable_of__")) {
@@ -3497,6 +3511,29 @@ mlir::Value MLIRGenImpl::gen_expr_kind(lir_view::ECallView v, TypeRef ret_logos_
         auto sa = size_align_of_val_(rt, meta);
         if (!sa) return bug_null("size_of_val: no layout for `{}`", type_str(rt));
         return bare_intrinsic == "alignof_val" ? sa->second : sa->first;
+    }
+    // ADR 0060 R7: `type_of_val`. A `dyn`'s document is slot -1 of its vtable (ensure_vtable_global), as
+    // the Itanium C++ ABI's type_info; a sized pointee's is type_of::<T>()'s.
+    if (bare_intrinsic == "typeof_val" && arg_les.size() == 1) {
+        TypeRef rt = arg_les[0].type(pool_impl());
+        if (!rt) return nullptr;
+        if (rt.kind() != LogosType::Kind::TraitObject)
+            return type_value_(rt.pointee() ? TypeRef(rt.pointee()) : rt, {}, 0, ret_logos_type);
+        auto v = gen_expr(arg_les[0]);
+        if (!v) return nullptr;
+        if (v.getType() != ptr_type()) v = spill_to_alloca(v);
+        llvm::SmallVector<mlir::LLVM::GEPArg> i1{int32_t(0), int32_t(1)}, back{int32_t(-1)};
+        auto vt = builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(),
+            builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), dyn_llvm_type(), v, i1)).getResult();
+        mlir::Value d = builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(),
+            builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), ptr_type(), vt, back)).getResult();
+        auto sit = ret_logos_type && TypeRef(ret_logos_type).kind() == LogosType::Kind::Struct ? find_struct_it(ret_logos_type) : struct_types_.end();
+        if (sit == struct_types_.end() || !sit->second.llvm_type) return bug_null("typeof_val: the `Type` struct has no layout");
+        auto alloca = create_entry_alloca(sit->second.llvm_type);
+        auto gep = gep_field(alloca, sit->second, "d");
+        if (!gep) return bug_null("typeof_val: `Type` has no field `d`");
+        builder_.create<mlir::LLVM::StoreOp>(loc_, d, gep);
+        return alloca;
     }
     // ADR 0055 D6: `ptr::drop_in_place`'s body, rustc's drop glue of `*p` by the pointee's metadata.
     if (bare_intrinsic == "drop_in_place_glue" && arg_les.size() == 1) {
@@ -6540,38 +6577,13 @@ mlir::Value MLIRGenImpl::coerce_to_wany_raw(mlir::Value v, TypeRef t) {
 }
 
 mlir::Value MLIRGenImpl::gen_expr_kind(lir_view::EReflectOfView v, TypeRef) {
+    // ADR 0060 D7 (R6 S3): `reflect::<T>()` is T's document as a WritStatic over its static image.
     auto i8 = builder_.getIntegerType(8);
-
-    // Compute symbol name deterministically from fqn (same formula as reflection_emit).
-    std::string fqn;
-    if (TypeRef et = v.type(pool_impl())) {
-        auto pkg = et.pkg_name();
-        auto sn  = et.struct_name();
-        fqn = pkg.empty() ? std::string(sn) : std::string(pkg) + "::" + std::string(sn);
-    }
-    auto hash = logos::compiler::type_hash_23(fqn);
-    static const char hexc[] = "0123456789abcdef";
-    std::string sym_name = "__logos_reflect__";
-    for (auto b : hash) { sym_name += hexc[b >> 4]; sym_name += hexc[b & 0xF]; }
-
-    auto parent_mod = builder_.getBlock()->getParent()->getParentOfType<mlir::ModuleOp>();
-    // Forward-declare the global as external if not already in the module.
-    // reflection_emit emitted the real WeakODR global earlier in the same module.
-    if (!parent_mod.lookupSymbol(sym_name)) {
-        auto save_pt = builder_.saveInsertionPoint();
-        builder_.setInsertionPointToStart(parent_mod.getBody());
-        auto arr_type = mlir::LLVM::LLVMArrayType::get(i8, 1);
-        builder_.create<mlir::LLVM::GlobalOp>(
-            loc_, arr_type, /*isConstant=*/true, mlir::LLVM::Linkage::External,
-            sym_name, mlir::Attribute{});
-        builder_.restoreInsertionPoint(save_pt);
-    }
-
-    // ptr = address_of(global) + 8  (past size prefix, pointing to Writ payload)
-    auto global_ptr = builder_.create<mlir::LLVM::AddressOfOp>(loc_, ptr_type(), sym_name);
+    int64_t root_rel = 0;
+    const std::string sym = type_image_(v.type(pool_impl()), {}, 0, &root_rel);
+    mlir::Value global_ptr = builder_.create<mlir::LLVM::AddressOfOp>(loc_, ptr_type(), sym);
     mlir::Value offset8 = builder_.create<mlir::arith::ConstantIntOp>(loc_, 8, 64);
-    auto blob_ptr = builder_.create<mlir::LLVM::GEPOp>(
-        loc_, ptr_type(), i8, global_ptr, mlir::ValueRange{offset8});
+    mlir::Value blob_ptr = builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), i8, global_ptr, mlir::ValueRange{offset8});
 
     // Return WritStatic { ptr: blob_ptr } as an alloca.
     //
@@ -6599,6 +6611,205 @@ mlir::Value MLIRGenImpl::gen_expr_kind(lir_view::EReflectOfView v, TypeRef) {
     if (!gep) return blob_ptr;
     builder_.create<mlir::LLVM::StoreOp>(loc_, blob_ptr, gep);
     return alloca;
+}
+
+// An annotation argument as a Writ value: an enum value by its `Enum::Variant` text.
+static AnyVal annot_value_(logos::writ::Writ& doc, lir_view::AnnotValueView v) {
+    using AK = lir::LAnnotationValue::Kind;
+    switch (static_cast<AK>(v.kind())) {
+    case AK::Int:   return doc.box<int64_t>(v.i()).get();
+    case AK::Float: return doc.box<double>(v.f()).get();
+    case AK::Bool:  return AnyVal::from_value<uint8_t>(v.i() != 0 ? 1u : 0u, 37);
+    case AK::Str:   return doc.make_string(v.s()).get().to_anyval();
+    case AK::Enum:  return doc.make_string(std::string(v.enum_name()) + "::" + std::string(v.enum_variant())).get().to_anyval();
+    case AK::Array: {
+        std::vector<AnyVal> items;
+        v.each_arr([&](lir_view::AnnotValueView x) { items.push_back(annot_value_(doc, x)); });
+        const uint32_t a = doc.make_array(uint64_t(items.size())).get().offset().value();
+        for (auto& x : items) logos::writ::ArrayView(arena_offset_t(a), doc.holder()).push_back(x).get();
+        return ptr_anyval(WritAccess::base(doc) + a);
+    }
+    }
+    return AnyVal{};
+}
+
+AnyVal type_doc_annotations(logos::writ::Writ& doc, lir_view::StructView sd) {
+    if (!sd || sd.annotations_empty()) return AnyVal::null();
+    std::vector<AnyVal> maps;
+    sd.each_annotation([&](lir_view::AnnotInstanceView inst) {
+        std::vector<std::pair<std::string, AnyVal>> kv{
+            {"type", doc.make_string(inst.ann_fqn().empty() ? inst.ann_name() : inst.ann_fqn()).get().to_anyval()}};
+        inst.each_kv([&](lir_view::AnnotKvView e) { kv.push_back({std::string(e.key_name()), annot_value_(doc, e.value())}); });
+        const uint32_t m = doc.make_object_map(3).get().offset().value();
+        for (auto& [k, x] : kv) logos::writ::MapView(arena_offset_t(m), doc.holder()).put(k, x).get();
+        maps.push_back(ptr_anyval(WritAccess::base(doc) + m));
+    });
+    const uint32_t a = doc.make_array(uint64_t(maps.size())).get().offset().value();
+    for (auto& x : maps) logos::writ::ArrayView(arena_offset_t(a), doc.holder()).push_back(x).get();
+    return ptr_anyval(WritAccess::base(doc) + a);
+}
+
+AnyVal type_doc_schema(logos::writ::Writ& doc, lir_view::StructView sd, uint64_t code,
+                       const std::function<TypeRef(lir_view::SchemaFieldView)>& field_type) {
+    if (!sd || !sd.is_schema()) return AnyVal::null();
+    std::vector<AnyVal> fs;
+    for (auto f : sd.schema_fields()) {
+        TypeRef ft = field_type(f);
+        std::vector<std::pair<uint8_t, AnyVal>> kv{
+            {0, doc.make_string(f.name()).get().to_anyval()},
+            {1, AnyVal::from_value<uint32_t>(f.key())},
+            {2, AnyVal::from_value<uint32_t>(schema_field_presence(ft, f.has_default(), f.retired()))},
+            {3, doc.make_string(ft ? type_doc_name(ft) : std::string()).get().to_anyval()},
+            {4, doc.box<uint64_t>(ft ? type_doc_uid(ft) : 0).get()},
+            {5, doc.box<uint64_t>(ft ? type_doc_uid_hi(ft) : 0).get()}};
+        const uint32_t m = doc.make_tiny_map_view(uint8_t(kv.size())).get().offset().value();
+        for (auto& [k, x] : kv) logos::writ::TinyMapView(arena_offset_t(m), doc.holder()).put(k, x).get();
+        fs.push_back(logos::writ::TinyMapView(arena_offset_t(m), doc.holder()).to_anyval());
+    }
+    const uint32_t a = doc.make_array(uint64_t(fs.size())).get().offset().value();
+    for (auto& x : fs) logos::writ::ArrayView(arena_offset_t(a), doc.holder()).push_back(x).get();
+    const AnyVal codev = doc.box<uint64_t>(code).get();
+    const uint32_t m = doc.make_tiny_map_view(2).get().offset().value();
+    logos::writ::TinyMapView(arena_offset_t(m), doc.holder()).put(0, codev).get();
+    logos::writ::TinyMapView(arena_offset_t(m), doc.holder()).put(1, ptr_anyval(WritAccess::base(doc) + a)).get();
+    return logos::writ::TinyMapView(arena_offset_t(m), doc.holder()).to_anyval();
+}
+
+// ADR 0060 D1: T's document { 0 kind, 1 uid, 2 name, 3 size, 4 align, 5 elems, 6 args, 7 len, 8 fields,
+// 9 annotations }; size and align for a sized type only; one document per type in `doc`, shared by reference
+// (memo). A field is { 0 name, 1 its type's uid }: a reference, as Zig's StructField.type, never a nested
+// document (a type may contain itself); `field(ft)` hears each field type, whose document the registry gets too.
+template <class ThickFn, class LayoutFn, class DeclFn, class FieldFn>
+static AnyVal build_type_doc(TypeRef t, logos::writ::Writ& doc, std::unordered_map<const void*, uint32_t>& memo,
+                             ThickFn thick, LayoutFn layout, DeclFn decl, FieldFn field, const TypePoolImpl* pool) {
+    using K = LogosType::Kind;
+    if (auto it = memo.find(t.addr()); it != memo.end())
+        return logos::writ::TinyMapView(arena_offset_t(it->second), doc.holder()).to_anyval();
+    std::vector<TypeRef> elems = type_doc_elems(t), args = t.type_args();
+    auto arr = [&](const std::vector<TypeRef>& ts) -> AnyVal {
+        std::vector<AnyVal> subs;
+        for (TypeRef e : ts) subs.push_back(e ? build_type_doc(e, doc, memo, thick, layout, decl, field, pool) : AnyVal::null());   // build FIRST (may realloc)
+        const uint32_t a_off = doc.make_array(uint64_t(subs.size())).get().offset().value();
+        for (auto& sv : subs) logos::writ::ArrayView(arena_offset_t(a_off), doc.holder()).push_back(sv).get();
+        return ptr_anyval(WritAccess::base(doc) + a_off);
+    };
+    const bool sized = type_doc_sized(t, thick);
+    const uint64_t uid64 = type_doc_uid(t);   // ADR 0060 R6 S0: the TypeId uid
+    std::vector<std::pair<uint8_t, AnyVal>> kv{
+        {0, AnyVal::from_value<uint32_t>(uint32_t(reflected_kind(t)))},
+        {1, doc.box<uint64_t>(uid64).get()},
+        {2, doc.make_string(type_doc_name(t)).get().to_anyval()}};
+    const AnyVal uid_hi = doc.box<uint64_t>(type_doc_uid_hi(t)).get();   // R8: key 10, the uid's high half
+    if (sized) {
+        const auto l = layout(t);
+        kv.push_back({3, doc.box<uint64_t>(l.size).get()});
+        kv.push_back({4, doc.box<uint64_t>(l.align).get()});
+    }
+    if (!elems.empty()) kv.push_back({5, arr(elems)});
+    if (!args.empty()) kv.push_back({6, arr(args)});
+    if (t.kind() == K::Array) kv.push_back({7, doc.box<uint64_t>(t.arr_size()).get()});
+    if (lir_view::StructView sd = t.kind() == K::Struct || t.kind() == K::ZonedStruct ? decl(t) : lir_view::StructView{}) {
+        std::vector<AnyVal> fs;
+        for (auto f : sd.fields()) {
+            TypeRef ft = f.type(pool);
+            auto fm = doc.make_tiny_map_view(3).get();
+            const uint32_t f_off = fm.offset().value();
+            const AnyVal name = doc.make_string(f.name()).get().to_anyval(), uid = doc.box<uint64_t>(ft ? type_doc_uid(ft) : 0).get(),
+                         hi = doc.box<uint64_t>(ft ? type_doc_uid_hi(ft) : 0).get();
+            logos::writ::TinyMapView(arena_offset_t(f_off), doc.holder()).put(0, name).get();
+            logos::writ::TinyMapView(arena_offset_t(f_off), doc.holder()).put(1, uid).get();
+            logos::writ::TinyMapView(arena_offset_t(f_off), doc.holder()).put(2, hi).get();
+            fs.push_back(logos::writ::TinyMapView(arena_offset_t(f_off), doc.holder()).to_anyval());
+            if (ft) field(ft);
+        }
+        if (!fs.empty()) {
+            const uint32_t a_off = doc.make_array(uint64_t(fs.size())).get().offset().value();
+            for (auto& x : fs) logos::writ::ArrayView(arena_offset_t(a_off), doc.holder()).push_back(x).get();
+            kv.push_back({8, ptr_anyval(WritAccess::base(doc) + a_off)});
+        }
+        if (AnyVal an = type_doc_annotations(doc, sd); !an.is_null()) kv.push_back({9, an});
+    }
+    kv.push_back({10, uid_hi});
+    // ADR 0065 W6: a schema's declaration (code, fields), the evolution check's input.
+    if (lir_view::StructView sd = t.kind() == K::Struct ? decl(t) : lir_view::StructView{}; sd && sd.is_schema())
+        kv.push_back({11, type_doc_schema(doc, sd, sd.schema_code(),
+                                          [&](lir_view::SchemaFieldView f) { return f.type(pool); })});
+    auto mv = doc.make_tiny_map_view(uint8_t(kv.size())).get();
+    mv.set_schema_type_code(logos::writ::type_hash::Type);
+    const uint32_t m_off = mv.offset().value();
+    for (auto& [k, av] : kv) logos::writ::TinyMapView(arena_offset_t(m_off), doc.holder()).put(k, av).get();
+    memo.emplace(t.addr(), m_off);
+    return logos::writ::TinyMapView(arena_offset_t(m_off), doc.holder()).to_anyval();
+}
+
+// One rodata global per distinct `[8-byte LE size][image]` (content-keyed: one address per image).
+std::string MLIRGenImpl::static_blob_global_(const std::string& prefixed) {
+    if (auto cit = writ_lit_global_cache_.find(prefixed); cit != writ_lit_global_cache_.end()) return cit->second;
+    auto global_name = "__writ_lit_" + std::to_string(writ_lit_counter_++);
+    auto parent_mod  = builder_.getBlock()->getParent()->getParentOfType<mlir::ModuleOp>();
+    mlir::OpBuilder::InsertionGuard guard(builder_);
+    builder_.setInsertionPointToStart(parent_mod.getBody());
+    auto arr_type = mlir::LLVM::LLVMArrayType::get(builder_.getIntegerType(8), prefixed.size());
+    auto g = builder_.create<mlir::LLVM::GlobalOp>(loc_, arr_type, /*isConstant=*/true, mlir::LLVM::Linkage::Internal,
+        global_name, builder_.getStringAttr(llvm::StringRef(prefixed.data(), prefixed.size())));
+    g.setUnnamedAddr(mlir::LLVM::UnnamedAddr::Global);
+    writ_lit_global_cache_[prefixed] = global_name;
+    return global_name;
+}
+
+// ADR 0060 D7: a `Type` value `{ d: *const u8 }`, the address of T's document in a static image (the
+// registry holds it too), or of a generic constructor's { kind Generic, uid, name, len = arity } when t is null.
+mlir::Value MLIRGenImpl::type_value_(TypeRef t, std::string_view gname, int64_t arity, TypeRef ret_type) {
+    int64_t root_rel = 0;
+    const std::string sym = type_image_(t, gname, arity, &root_rel);
+    auto i8 = builder_.getIntegerType(8);
+    mlir::Value base = builder_.create<mlir::LLVM::AddressOfOp>(loc_, ptr_type(), sym);
+    mlir::Value off = builder_.create<mlir::arith::ConstantIntOp>(loc_, 8 + root_rel, 64);
+    mlir::Value d = builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), i8, base, mlir::ValueRange{off});
+    auto sit = ret_type && TypeRef(ret_type).kind() == LogosType::Kind::Struct ? find_struct_it(ret_type) : struct_types_.end();
+    if (sit == struct_types_.end() || !sit->second.llvm_type) {
+        bug_printf("type_value_: the `Type` struct has no layout (logos.std.compiler.metaprog not lowered)");
+        return nullptr;
+    }
+    auto alloca = create_entry_alloca(sit->second.llvm_type);
+    auto gep = gep_field(alloca, sit->second, "d");
+    if (!gep) { bug_printf("type_value_: `Type` has no field `d`"); return nullptr; }
+    builder_.create<mlir::LLVM::StoreOp>(loc_, d, gep);
+    return alloca;
+}
+
+// The static image of t's document (a generic constructor's when t is null), `[8-byte LE size][image]`, its
+// global's symbol; `root_rel` the at-rest root word, the document's offset from the image start.
+std::string MLIRGenImpl::type_image_(TypeRef t, std::string_view gname, int64_t arity, int64_t* root_rel) {
+    auto doc = logos::writ::make_doc_single_chunk().get();
+    AnyVal root;
+    if (t) {
+        std::unordered_map<const void*, uint32_t> memo;
+        root = type_doc_(t, doc, memo);
+    } else {
+        uint64_t uid = 1469598103934665603ull;   // FNV-1a over "generic:" + name, the constructor's identity
+        for (char c : std::string("generic:") + std::string(gname)) { uid ^= uint8_t(c); uid *= 1099511628211ull; }
+        std::vector<std::pair<uint8_t, AnyVal>> kv{
+            {0, AnyVal::from_value<uint32_t>(uint32_t(LogosType::Kind::Generic))},
+            {1, doc.box<uint64_t>(uid).get()},
+            {2, doc.make_string(std::string(gname)).get().to_anyval()},
+            {7, doc.box<uint64_t>(uint64_t(arity)).get()}};
+        auto mv = doc.make_tiny_map_view(uint8_t(kv.size())).get();
+        mv.set_schema_type_code(logos::writ::type_hash::Type);
+        const uint32_t m_off = mv.offset().value();
+        for (auto& [k, av] : kv) logos::writ::TinyMapView(arena_offset_t(m_off), doc.holder()).put(k, av).get();
+        root = logos::writ::TinyMapView(arena_offset_t(m_off), doc.holder()).to_anyval();
+    }
+    WritAccess::set_root_offset(doc, root);
+    auto packed = logos::writ::compactify(doc).get();
+    auto& arena = WritAccess::arena(packed);
+    std::string blob(reinterpret_cast<const char*>(arena.head().data()), arena.total_used());
+    if (t) rtti_collect_(blob);
+    std::memcpy(root_rel, blob.data(), sizeof *root_rel);   // the at-rest root word at image offset 0, self-relative (WView2::root)
+    std::string prefixed(8, '\0');
+    for (int k = 0; k < 8; ++k) prefixed[k] = char((uint64_t(blob.size()) >> (k * 8)) & 0xFF);
+    prefixed += blob;
+    return static_blob_global_(prefixed);
 }
 
 mlir::Value MLIRGenImpl::gen_expr_kind(lir_view::EWritLitView v, TypeRef ret_type) {
@@ -6652,8 +6863,9 @@ mlir::Value MLIRGenImpl::gen_expr_kind(lir_view::EWritLitView v, TypeRef ret_typ
     };
 
     if (auto sb = v.static_blob(); !sb.empty()) {
+        rtti_collect_(std::string_view(reinterpret_cast<const char*>(sb.data()), sb.size()));
         auto i8 = builder_.getIntegerType(8);
-        auto size_le = static_cast<uint64_t>(sb.size());
+        auto size_le = static_cast<uint64_t>(sb.size()) | (uint64_t(v.frag()) << 56);   // ADR 0059 D5: the fragment kind
         std::string prefixed(8, '\0');
         for (int k = 0; k < 8; ++k)
             prefixed[k] = static_cast<char>((size_le >> (k * 8)) & 0xFF);
@@ -6683,48 +6895,15 @@ mlir::Value MLIRGenImpl::gen_expr_kind(lir_view::EWritLitView v, TypeRef ret_typ
         return materialize_static(global_name);
     }
 
-    // ADR 0060 D1: { 0 kind, 1 uid, 2 name, 3 size, 4 align, 5 elems, 6 args, 7 len }; size and
-    // align for a sized type only; one document per type in the literal, shared by reference.
     std::unordered_map<const void*, uint32_t> type_docs;
     std::function<AnyVal(TypeRef, logos::writ::Writ&)> type_doc = [&](TypeRef t, logos::writ::Writ& doc) -> AnyVal {
-        using K = LogosType::Kind;
-        if (auto it = type_docs.find(t.addr()); it != type_docs.end())
-            return logos::writ::TinyMapView(arena_offset_t(it->second), doc.holder()).to_anyval();
-        std::vector<TypeRef> elems = type_doc_elems(t), args = t.type_args();
-        auto arr = [&](const std::vector<TypeRef>& ts) -> AnyVal {
-            std::vector<AnyVal> subs;
-            for (TypeRef e : ts) subs.push_back(e ? type_doc(e, doc) : AnyVal::null());   // build FIRST (may realloc)
-            const uint32_t a_off = doc.make_array(uint64_t(subs.size())).get().offset().value();
-            for (auto& s : subs) logos::writ::ArrayView(arena_offset_t(a_off), doc.holder()).push_back(s).get();
-            return ptr_anyval(WritAccess::base(doc) + a_off);
-        };
-        const bool sized = type_doc_sized(t, [&](TypeRef x) { return pointee_meta_(x) != logos::compiler::layout::Meta::Thin; });
-        auto uid = prog_->type_pool.uid_of(t);
-        uint64_t uid64 = 0;
-        std::memcpy(&uid64, uid.bytes, sizeof(uid64));
-        std::vector<std::pair<uint8_t, AnyVal>> kv{
-            {0, AnyVal::from_value<uint32_t>(uint32_t(reflected_kind(t)))},
-            {1, doc.box<uint64_t>(uid64).get()},
-            {2, doc.make_string(type_doc_name(t)).get().to_anyval()}};
-        if (sized) {
-            Layout l = layout_of(t);
-            kv.push_back({3, doc.box<uint64_t>(l.size).get()});
-            kv.push_back({4, doc.box<uint64_t>(l.align).get()});
-        }
-        if (!elems.empty()) kv.push_back({5, arr(elems)});
-        if (!args.empty()) kv.push_back({6, arr(args)});
-        if (t.kind() == K::Array) kv.push_back({7, doc.box<uint64_t>(t.arr_size()).get()});
-        auto mv = doc.make_tiny_map_view(uint8_t(kv.size())).get();
-        mv.set_schema_type_code(logos::writ::type_hash::Type);
-        const uint32_t m_off = mv.offset().value();
-        for (auto& [k, av] : kv) logos::writ::TinyMapView(arena_offset_t(m_off), doc.holder()).put(k, av).get();
-        type_docs.emplace(t.addr(), m_off);
-        return logos::writ::TinyMapView(arena_offset_t(m_off), doc.holder()).to_anyval();
+        return type_doc_(t, doc, type_docs);
     };
     const WritTypeDocs docs{pool_impl(), type_doc};
     struct DocsScope { const WritTypeDocs* prev; ~DocsScope() { t_writ_type_docs = prev; } } docs_scope{t_writ_type_docs};
     t_writ_type_docs = &docs;
     auto [blob, param_slots] = build_writ_zone(v);
+    rtti_collect_(std::string_view(reinterpret_cast<const char*>(blob.data()), blob.size()));
     bool has_captures = v.has_captures();
     std::vector<TypeRef> capture_types;
     v.each_capture_type(pool_impl(), [&](TypeRef t){ capture_types.push_back(t); });
@@ -7044,6 +7223,79 @@ mlir::Value MLIRGenImpl::gen_expr_kind(lir_view::EWritLitView v, TypeRef ret_typ
     auto build_call = builder_.create<mlir::func::CallOp>(loc_, build_fn, mlir::ValueRange(build_args));
     if (build_call.getNumResults() == 0) return nullptr;
     return build_call.getResult(0);
+}
+
+// ADR 0060 R6 S1: each type document (schema 107) reachable in a literal's image, compacted alone into an
+// image of its own. The copy's `pre` hook sees every object once; nothing is substituted.
+AnyVal MLIRGenImpl::type_doc_(TypeRef t, logos::writ::Writ& doc, std::unordered_map<const void*, uint32_t>& memo) {
+    return build_type_doc(t, doc, memo, [&](TypeRef x) { return pointee_meta_(x) != logos::compiler::layout::Meta::Thin; },
+                          [&](TypeRef x) { return layout_of(x); }, [&](TypeRef x) { return struct_instance_(x); },
+                          [&](TypeRef x) { rtti_fields_.push_back(x); }, pool_impl());
+}
+
+void MLIRGenImpl::rtti_collect_(std::string_view blob) {
+    namespace w = logos::writ;
+    if (!rtti_) { rtti_fields_.clear(); return; }   // R9: `-C rtti=off` registers nothing
+    if (blob.empty()) return;
+    auto src = w::WritCtr::from_bytes(blob.data(), blob.size());
+    if (!src) return;
+    std::vector<const uint8_t*> docs;
+    auto pre = +[](void* ctx, const uint8_t* obj, w::DeepCopyState&) -> void* {
+        if (w::TypeTag::read_before(obj).type_code() == w::type_hash::TinyObjectMap &&
+            reinterpret_cast<const w::TinyObjectMap*>(obj)->schema_type_code() == w::type_hash::Type)
+            static_cast<std::vector<const uint8_t*>*>(ctx)->push_back(obj);
+        return nullptr;
+    };
+    if (!w::compactify(*src, pre, &docs)) return;
+    for (const uint8_t* d : docs) {
+        auto one = w::compactify_root(ptr_anyval(d));
+        if (!one) continue;
+        std::string bytes(reinterpret_cast<const char*>(one->blob_data()), one->blob_size());
+        if (rtti_docs_.count(bytes)) continue;
+        const uint64_t h = type_hash_64bit(type_hash_23(bytes));
+        rtti_docs_.emplace(std::move(bytes), std::format("__logos_tydoc__{:016x}", h));
+    }
+    // R6 S3: each field type the documents name, a document of its own (a field refers to it by uid).
+    while (!rtti_fields_.empty()) {
+        const TypeRef ft = rtti_fields_.back();
+        rtti_fields_.pop_back();
+        if (!rtti_seen_.insert(ft.addr()).second) continue;
+        auto fd = w::make_doc_single_chunk().get();
+        std::unordered_map<const void*, uint32_t> memo;
+        WritAccess::set_root_offset(fd, type_doc_(ft, fd, memo));
+        auto packed = w::compactify(fd).get();
+        auto& ar = WritAccess::arena(packed);
+        rtti_collect_(std::string_view(reinterpret_cast<const char*>(ar.head().data()), ar.total_used()));
+    }
+}
+// One WeakODR image per document, `[8-byte LE size][image]` as a literal's; its address in the section
+// `logos_tydocs`, which the run-time library (logos.lang.rtti, rt/rtti.c) walks between __start_/__stop_.
+// A document two units both hold is one symbol after linking; its section entries may repeat (rtti dedups).
+void MLIRGenImpl::emit_rtti_registry_(mlir::ModuleOp mod) {
+    if (rtti_docs_.empty()) return;
+    mlir::OpBuilder::InsertionGuard guard(builder_);
+    auto i8 = builder_.getIntegerType(8);
+    for (auto& [bytes, sym] : rtti_docs_) {
+        builder_.setInsertionPointToEnd(mod.getBody());
+        if (!mod.lookupSymbol(sym)) {
+            std::string prefixed(8, '\0');
+            for (int k = 0; k < 8; ++k) prefixed[k] = char((uint64_t(bytes.size()) >> (k * 8)) & 0xFF);
+            prefixed += bytes;
+            builder_.create<mlir::LLVM::GlobalOp>(
+                loc_, mlir::LLVM::LLVMArrayType::get(i8, prefixed.size()), /*isConstant=*/true,
+                mlir::LLVM::Linkage::WeakODR, sym, builder_.getStringAttr(llvm::StringRef(prefixed.data(), prefixed.size())),
+                /*alignment=*/8);
+        }
+        const std::string ent = sym + "__ent";
+        if (mod.lookupSymbol(ent)) continue;
+        auto g = builder_.create<mlir::LLVM::GlobalOp>(loc_, ptr_type(), /*isConstant=*/true,
+                                                       mlir::LLVM::Linkage::WeakODR, ent, mlir::Attribute{}, /*alignment=*/8);
+        g.setSection("logos_tydocs");
+        auto* blk = builder_.createBlock(&g.getInitializerRegion());
+        builder_.setInsertionPointToStart(blk);
+        mlir::Value a = builder_.create<mlir::LLVM::AddressOfOp>(loc_, ptr_type(), sym);
+        builder_.create<mlir::LLVM::ReturnOp>(loc_, mlir::ValueRange{a});
+    }
 }
 
 } // namespace logos::compiler

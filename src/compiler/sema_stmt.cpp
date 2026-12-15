@@ -936,6 +936,7 @@ lir_view::StmtRef SemaChecker::lower_stmt_inner(TinyMapView stmt) {
         auto write_once = [&](lir::LExprPtr p, TypeRef el, lir::LExprPtr r,
                               const std::string& bop) -> lir_view::StmtRef {
             r = compound_rhs_first(std::move(r), el, rhs_node, true);
+            if (r) compound_operand_(render_place_node(ptr_node), bop, el, r);   // the operand's judgment, as every place's
             TypeRef ptt = expr_type(p);
             std::string nm = std::format("__rtmp_{}", destruct_counter_++);
             register_stmt_temp(nm, ptt, std::move(p), false);
@@ -967,8 +968,8 @@ lir_view::StmtRef SemaChecker::lower_stmt_inner(TinyMapView stmt) {
         // wrappers; deref_mut treated as side-effect-free, as in the rest of
         // the deref family). Adversarial #2 p06. A `Deref`-only step is not a
         // write place (E0594).
-        if (TypeRef(pt).kind() == LogosType::Kind::Struct ||
-            TypeRef(pt).kind() == LogosType::Kind::ZonedStruct) {
+        if (TypeRef(pt).kind() == LogosType::Kind::Struct || TypeRef(pt).kind() == LogosType::Kind::ZonedStruct ||
+            TypeRef(pt).kind() == LogosType::Kind::TypeVar) {   // `**p op= v` at `P: DerefMut<T>`, by its bound
             bool deref_only = false;
             auto wcall = emit_generic_deref_call(std::move(ptr), /*want_mut=*/true,
                                                  &deref_only);
@@ -986,6 +987,7 @@ lir_view::StmtRef SemaChecker::lower_stmt_inner(TinyMapView stmt) {
                                                      /*want_mut=*/true);
                 if (rcall && tgt) {
                     auto cur_val = builder().deref(std::move(*rcall), tgt);
+                    if (rhs) compound_operand_(render_place_node(ptr_node), base_op, tgt, rhs);
                     if (base_op != "<<" && base_op != ">>") widen_int_expr(rhs, tgt, builder());
                     auto binop = builder().bin_op(base_op, std::move(cur_val),
                                                   std::move(rhs), tgt);
@@ -1022,6 +1024,7 @@ lir_view::StmtRef SemaChecker::lower_stmt_inner(TinyMapView stmt) {
         }
         if (eval_once) return write_once(std::move(ptr), elem, std::move(rhs), base_op);
         rhs = compound_rhs_first(std::move(rhs), elem, rhs_node, false);
+        if (rhs) compound_operand_(render_place_node(ptr_node), base_op, elem, rhs);
         // Build *p (read) op rhs.  Need to read ptr twice — clone the var-ref
         // by re-lowering.
         auto ptr_again = lower_mut_place(ptr_node);
@@ -2465,7 +2468,16 @@ void SemaChecker::compound_operand_(std::string_view what, std::string_view op, 
     }
     const bool scalar = is_integer_kind(k) || k == K::IntLit || k == K::F32 || k == K::F64 || k == K::FloatLit ||
                         k == K::Bool || k == K::TypeVar;
-    const TypeRef rt = rhs ? expr_type(rhs) : TypeRef(nullptr);
+    TypeRef rt = rhs ? expr_type(rhs) : TypeRef(nullptr);
+    // `x op= &y` at a primitive place is core's `OpAssign<&T> for T` (forward_ref_op_assign), a
+    // shift's `ShlAssign<&C>` too: a SHARED reference to the place's type (to any integer, for a
+    // shift count) is read through, as the binary operators read one (T2-26).
+    if (k != K::TypeVar && scalar && rt && TypeRef(rt).kind() == K::Ref && TypeRef(rt).pointee() &&
+        (shift ? is_integer(TypeRef(rt).pointee()) : types_equal(TypeRef(rt).pointee(), pt))) {
+        TypeRef inner = TypeRef(rt).pointee();
+        rhs = builder().deref(std::move(rhs), inner);
+        rt = inner;
+    }
     // A shift's count is any integer type (Rust's `ShlAssign<Rhs>` for every integer `Rhs`).
     if (shift && is_integer(pt) && rt && is_integer(rt)) return;
     expect_type(rhs, pt, CoercePos::Operand,
@@ -2914,6 +2926,15 @@ lir_view::StmtRef SemaChecker::lower_assign_to(std::string_view name, TinyMapVie
     // `x = f(x)` is safe) and BEFORE the store.
     bool drop_old = false;
     std::optional<lir_view::StmtRef> partial_drop;   // the old value's parts not moved out
+    // The old value's drop; an FnOnce body's upvar (adopt_upvar_) is an env field, moved out to drop.
+    auto old_value_drop = [&]() {
+        VarInfo i{var_type, true};
+        const VarInfo* vi = lookup_var_info(name);
+        if (vi && vi->upvar) { i.slot = vi->slot; filling_upvar_ = std::string(name); }
+        auto d = make_drop_stmt(std::string(name), i);
+        filling_upvar_.clear();
+        return d;
+    };
     {
         std::string nm(name);
         bool droppable = var_type &&
@@ -2925,7 +2946,7 @@ lir_view::StmtRef SemaChecker::lower_assign_to(std::string_view name, TinyMapVie
             for (auto& mv : moved_vars_)
                 if (mv.size() > pre.size() && mv.compare(0, pre.size(), pre) == 0) { moved = true; break; }
             // ... whose parts still there drop before the write (rustc's drop elaboration): `x.f` stays skipped.
-            if (moved && droppable && !decl_uninit_vars_.count(nm)) partial_drop = make_drop_stmt(nm, VarInfo{var_type, true});
+            if (moved && droppable && !decl_uninit_vars_.count(nm)) partial_drop = old_value_drop();
         }
         // A declared-uninit var (`let mut x: T;`) gets a RUNTIME drop flag in
         // mlir-gen that decides drop-before-replace EXACTLY (drops the old value
@@ -2969,7 +2990,7 @@ lir_view::StmtRef SemaChecker::lower_assign_to(std::string_view name, TinyMapVie
         lir::SLet tl; tl.name = tn; tl.type = rt; tl.is_mut = false; tl.value = std::move(rhs);
         blk.push_back(make_stmt_emit(node_line_, std::move(tl)));
         if (reinit_flag.empty()) blk.push_back(*partial_drop);
-        else if (auto d = make_drop_stmt(std::string(name), VarInfo{var_type, true})) {
+        else if (auto d = old_value_drop()) {
             lir::SIf sif;
             sif.cond  = builder().var_ref(reinit_flag, prim(LogosType::Kind::Bool));
             sif.then_ = lir_mirror_block(*cur_prog_, {*d});
@@ -4230,31 +4251,17 @@ lir::Pattern SemaChecker::build_pattern_bytes(TinyMapView pnode, TypeRef scrut_t
     } else {
         error(std::format("byte-string pattern: malformed literal '{}'", sv));
     }
-    // G160-4: a byte-string pattern over a `&[u8; N]` / `&mut [u8; N]` scrutinee
-    // — peel the reference (default binding modes auto-deref the `&array`, so
-    // the pattern just needs to see through the ref).
-    TypeRef bs_scrut = scrut_type;
-    if (bs_scrut && (TypeRef(bs_scrut).kind() == LogosType::Kind::Ref ||
-                     TypeRef(bs_scrut).kind() == LogosType::Kind::MutRef) &&
-        TypeRef(bs_scrut).pointee() &&
-        TypeRef(TypeRef(bs_scrut).pointee()).kind() == LogosType::Kind::Array)
-        bs_scrut = TypeRef(bs_scrut).pointee();
-    if (bs_scrut && TypeRef(bs_scrut).kind() != LogosType::Kind::Error) {
-        auto sk = TypeRef(bs_scrut).kind();
-        bool ok = false;
-        if (sk == LogosType::Kind::Array && TypeRef(bs_scrut).elem() &&
-            TypeRef(bs_scrut).elem().kind() == LogosType::Kind::U8) {
-            ok = true;
-            size_t n = (size_t)TypeRef(bs_scrut).arr_size();
-            if (n != bytes.size())
-                error(std::format(
-                    "byte-string pattern: literal length {} does not match "
-                    "scrutinee array length {}", bytes.size(), n));
-        }
-        if (!ok)
-            error(std::format(
-                "byte-string pattern requires `[u8; N]` scrutinee, got '{}'",
-                type_display(scrut_type)));  // report the original (pre-peel) type
+    // Rust: the pattern has type `&'static [u8; N]`, or `&[u8]` over a `&[u8]` scrutinee (an
+    // exact-length match) — never an array value or a `&mut` (E0308).
+    if (TypeRef st = scrut_type; st && st.kind() != LogosType::Kind::Error &&
+        !types_equal(st, make_ref(false, make_array(u8_t(), bytes.size()))) && !types_equal(st, bytes_slice_t())) {
+        TypeRef arr = st.kind() == LogosType::Kind::Ref ? builtin_deref(st) : TypeRef();
+        if (arr && arr.kind() == LogosType::Kind::Array && types_equal(arr.elem(), u8_t()))
+            error(std::format("byte-string pattern: literal length {} does not match "
+                              "scrutinee array length {}", bytes.size(), (size_t)arr.arr_size()));
+        else
+            error(std::format("byte-string pattern has type `&[u8; {}]`: scrutinee '{}' is neither "
+                              "`&[u8; {}]` nor `&[u8]`", bytes.size(), type_display(scrut_type), bytes.size()));
     }
     std::vector<lir::Pattern> prefix;
     for (auto b : bytes) {
@@ -5913,6 +5920,16 @@ lir::Pattern SemaChecker::build_pattern_impl(TinyMapView pnode, TypeRef scrut_ty
         // byte string is the array pattern of its bytes, an array literal the
         // array pattern of its (constant) elements.
         if (cval && code_of(cval) == la::LIT_BYTES) return build_pattern_bytes(cval, scrut_type);
+        // `*b"…"`: the array of its bytes — an array pattern over the array place the
+        // default binding mode reaches.
+        if (cval && code_of(cval) == la::DEREF && cval.has_key(la::VALUE) &&
+            code_of(map_of(cval.get(la::VALUE.code))) == la::LIT_BYTES) {
+            TypeRef at = scrut_type;
+            while (at && (at.kind() == LogosType::Kind::Ref || at.kind() == LogosType::Kind::MutRef) && at.pointee())
+                at = at.pointee();
+            return build_pattern_bytes(map_of(cval.get(la::VALUE.code)),
+                                       at && at.kind() == LogosType::Kind::Array ? make_ref(false, at) : scrut_type);
+        }
         if (cval && code_of(cval) == la::ARR_LIT && cval.has_key(la::ITEMS)) {
             TypeRef at = scrut_type;
             while (at && (TypeRef(at).kind() == LogosType::Kind::Ref ||
@@ -5922,7 +5939,7 @@ lir::Pattern SemaChecker::build_pattern_impl(TinyMapView pnode, TypeRef scrut_ty
             std::vector<lir::Pattern> elems;
             bool ok = true;
             for (uint64_t k = 0; k < items.size() && ok; ++k) {
-                auto r = ctfe::eval_expr(map_of(items.get(k)), holder_);
+                auto r = ctfe_eval_const(map_of(items.get(k)), holder_);
                 if (!r || r->kind == LogosType::Kind::Slice || r->kind == LogosType::Kind::F32 ||
                     r->kind == LogosType::Kind::F64 || r->kind == LogosType::Kind::FloatLit) { ok = false; break; }
                 lir::Pattern ep;
@@ -5962,7 +5979,7 @@ lir::Pattern SemaChecker::build_pattern_impl(TinyMapView pnode, TypeRef scrut_ty
             }
         }
         if (cval) {
-            auto r = ctfe::eval_expr(cval, holder_);
+            auto r = ctfe_eval_const(cval, holder_);
             if (r) {
                 auto cv = std::move(r).value();
                 using K = LogosType::Kind;
@@ -7425,6 +7442,11 @@ std::optional<lir_view::StmtRef> SemaChecker::try_schema_field_write(
         return make_stmt_emit(node_line_, std::move(es));
     }
     uint8_t key   = ssi->schema_keys[found];
+    if (schema_retired_(*ssi, found)) {
+        schema_retired_error_(sname, field_name, key);
+        lir::SExprStmt es; es.expr = error_expr();
+        return make_stmt_emit(node_line_, std::move(es));
+    }
     TypeRef ftype = ssi->schema_fields[found].type;
     // ADR 0011 generics — substitute the template field type with the receiver's
     // concrete type-args (Box<i64> → T becomes i64). At a generic use-site (Box<T>)
@@ -7439,9 +7461,26 @@ std::optional<lir_view::StmtRef> SemaChecker::try_schema_field_write(
         }
     }
 
+    // ADR 0065 W4: a schema literal as the value is typed by the field (`@{ x: 1 }`)
+    // and, inside another literal, built in that literal's document. Outside one
+    // it would be a new document, and a ref into it cannot be stored here (W3).
+    if (code_of(val_node) == la::SCHEMA_LIT) {
+        if (schema_lit_cur_w_.empty()) {
+            error(std::format("schema write '{}.{}': a schema literal here is a new document, which "
+                              "this one cannot reference; build the value in this document "
+                              "(`h.make::<S>()`), or write the whole document as one literal",
+                              recv_name, field_name));
+            lir::SExprStmt es; es.expr = error_expr();
+            return make_stmt_emit(node_line_, std::move(es));
+        }
+        schema_lit_expect_ = ftype;
+        schema_lit_parent_w_ = schema_lit_cur_w_;
+    }
     lir::LExprPtr val = lower_expr(val_node);
+    // A literal's field (W4) is written through a hidden local: name the literal.
+    const std::string recv_disp = recv_name.starts_with("__slv_") ? "@" + sname + "{..}" : recv_name;
     expect_type(val, ftype, CoercePos::PlaceWrite,
-                std::format("schema write '{}.{}':", recv_name, field_name));
+                std::format("schema write '{}.{}':", recv_disp, field_name));
     track_write_move(val);
 
     // Build a WAny from the typed value via `WritField::to_wany(self, z)` — the
@@ -7458,19 +7497,38 @@ std::optional<lir_view::StmtRef> SemaChecker::try_schema_field_write(
         // BARE `T__to_wany` — mono retargets T→concrete at instantiation (do NOT
         // resolve, there is no `T__to_wany`). Concrete: resolve `<typename>__to_wany`.
         std::string sym;
-        if (TypeRef(ftype).kind() == K::TypeVar) {
-            sym = std::string(TypeRef(ftype).type_var_name()) + "__to_wany";
+        std::optional<lir::TraitItemRef> ti;
+        bool schema_ft = false;
+        if (TypeRef(ftype).kind() == K::Struct && !TypeRef(ftype).struct_name().empty()) {
+            auto [fpkg, fsi] = find_struct_by_name(std::string(TypeRef(ftype).struct_name()));
+            schema_ft = fsi && (fsi->is_schema || fsi->is_schema_enum);
+        }
+        if (TypeRef(ftype).kind() == K::TypeVar || TypeRef(ftype).kind() == K::AssocType) {
+            // ADR 0065 W5: `<F as WritField>::to_wany`, F a type parameter or a
+            // projection; mono names the impl at instantiation, by the trait item.
+            if (!schema_field_bound_holds_(ftype, sname, field_name)) {
+                lir::SExprStmt es; es.expr = error_expr();
+                return make_stmt_emit(node_line_, std::move(es));
+            }
+            ti = trait_item_ref_("logos.lang.writ.wmap::WritField", "to_wany", ftype);
+            sym = (TypeRef(ftype).kind() == K::TypeVar ? std::string(TypeRef(ftype).type_var_name()) : ti->trait) +
+                  "__to_wany";
+        } else if (schema_ft) {
+            // ADR 0065 W3: a nested schema view — stdlib's `impl<S: SchemaView>
+            // WritField for S`, dispatched on the field's type (as the read).
+            sym = std::string(TypeRef(ftype).struct_name()) + "__to_wany";
+            ti = trait_item_ref_("logos.lang.writ.wmap::WritField", "to_wany", ftype);
         } else {
             std::string tn = writfield_type_name(ftype);
             if (tn.empty()) {
                 error(std::format("schema write '{}.{}': field type '{}' is not a WritField "
-                                  "(no T→WAny conversion)", recv_name, field_name, type_display(ftype)));
+                                  "(no T→WAny conversion)", recv_disp, field_name, type_display(ftype)));
                 lir::SExprStmt es; es.expr = error_expr();
                 return make_stmt_emit(node_line_, std::move(es));
             }
             std::string base = tn + "__to_wany";
             sym = base;
-            for (auto* c : methods_of_(ftype, "to_wany"))   // by identity, as from_wany
+            for (auto* c : methods_of_(ftype, "to_wany"))   // by identity, as from_slot
                 if (c && c->param_types.size() == 2) {
                     sym = symbol_of_(*c); break;
                 }
@@ -7486,21 +7544,32 @@ std::optional<lir_view::StmtRef> SemaChecker::try_schema_field_write(
         // type-args so mono binds the impl's type-param (e.g. S→SExpr) rather than
         // leaving the bare `WRef$G1$S` template unresolved.
         std::vector<TypeRef> targs;
-        if (TypeRef(ftype).kind() == K::Struct || TypeRef(ftype).kind() == K::ZonedStruct)
+        if (TypeRef(ftype).kind() == K::Struct || TypeRef(ftype).kind() == K::ZonedStruct ||
+            TypeRef(ftype).kind() == K::Enum)
             for (auto ta : TypeRef(ftype).type_args()) targs.push_back(ta);
-        wany_val = builder().call(sym, std::move(targs), std::move(args), wany);
+        wany_val = ti ? builder().call(sym, {}, std::move(args), wany, &*ti)
+                      : builder().call(sym, std::move(targs), std::move(args), wany);
     }
 
     // (&mut * p.m).set(key, wany).  m is *const WMap<Wu6,WAny>; reinterpret to &mut.
     TypeRef wmap = make_synth_generic_struct("WMap", {make_synth_struct("Wu6"), make_synth_enum("WAny")});
     // With the binding's slot: a closure body's capture rewrite matches name AND slot.
     auto recv_expr = builder().var_ref(recv_name, rt, lookup_slot(recv_name));
-    auto m_ptr = builder().field_read(std::move(recv_expr), "m", make_ptr(false, wmap));
-    auto m_mut = builder().cast(std::move(m_ptr), make_ref(true, wmap));
+    // `m` is `&'w WMap`; the TOM is written in place through the arena (Writ is
+    // interior-mutable), as the view always did: via its address.
+    auto m_shr = builder().field_read(std::move(recv_expr), "m", make_ref(false, wmap));
+    auto m_mut = builder().cast(builder().cast(std::move(m_shr), make_ptr(false, wmap)),
+                                make_ref(true, wmap));
     std::vector<lir::LExprPtr> sargs;
     sargs.push_back(builder().lit_int(static_cast<int64_t>(key), prim(LogosType::Kind::U8)));
     sargs.push_back(std::move(wany_val));
-    auto setcall = method_call_named_(std::move(m_mut), "set",
+    // An `Option` field (or a generic field, which may be one) stores through
+    // `put`: `None` is the null WAny and removes the key, so the field's absence
+    // and `None` are one state (ADR 0065 W2). A `WAny` field keeps `set`: a
+    // stored null is a value there (a parse tree's empty slot).
+    const bool opt_like = (TypeRef(ftype).kind() == K::Enum && TypeRef(ftype).enum_name() == "Option") ||
+                          TypeRef(ftype).kind() == K::TypeVar || TypeRef(ftype).kind() == K::AssocType;
+    auto setcall = method_call_named_(std::move(m_mut), opt_like ? "put" : "set",
                                          std::move(sargs), -1, void_t());
     lir::SExprStmt es; es.expr = std::move(setcall);
     return make_stmt_emit(node_line_, std::move(es));
@@ -7522,7 +7591,8 @@ lir_view::StmtRef SemaChecker::lower_deref_write_(TinyMapView ptr_node, TinyMapV
         ? lower_mut_place(ptr_node)
         : error_expr();
     if (ptr && (TypeRef(expr_type(ptr)).kind() == LogosType::Kind::Struct ||
-                TypeRef(expr_type(ptr)).kind() == LogosType::Kind::ZonedStruct)) {
+                TypeRef(expr_type(ptr)).kind() == LogosType::Kind::ZonedStruct ||
+                TypeRef(expr_type(ptr)).kind() == LogosType::Kind::TypeVar)) {   // `**p = v` at `P: DerefMut<T>`
         TypeRef st = expr_type(ptr);
         bool deref_only = false;
         if (auto dc = emit_generic_deref_call(std::move(ptr), /*want_mut=*/true,
@@ -9110,7 +9180,9 @@ lir_view::StmtRef SemaChecker::lower_schema_enum_match(TinyMapView node,
     auto [epkg, esi] = struct_of(TypeRef(scrut_type));
     TypeRef wmap      = make_synth_generic_struct("WMap", {make_synth_struct("Wu6"),
                                                      make_synth_enum("WAny")});
-    TypeRef wmap_cptr = make_ptr(false, wmap);
+    // ADR 0065 W1: the scrutinee's `m` is `&'w WMap`; the arm views take it as
+    // is, so they hold the scrutinee's region.
+    TypeRef wmap_ref  = make_ref(false, wmap);
     TypeRef u64t      = prim(LogosType::Kind::U64);
 
     auto lower_body_into = [&](TinyMapView body, bool is_expr,
@@ -9126,14 +9198,14 @@ lir_view::StmtRef SemaChecker::lower_schema_enum_match(TinyMapView node,
     std::vector<lir_view::StmtRef> outer;
     // let __sm = <scrut>.m;
     std::string sm = "__se_m_" + std::to_string(tmp_var_count_++);
-    define(sm, wmap_cptr);
-    { lir::SLet l; l.name = sm; l.type = wmap_cptr; l.is_mut = false;
-      l.value = builder().field_read(std::move(scrut), "m", wmap_cptr);
+    define(sm, wmap_ref);
+    { lir::SLet l; l.name = sm; l.type = wmap_ref; l.is_mut = false;
+      l.value = builder().field_read(std::move(scrut), "m", wmap_ref);
       outer.push_back(make_stmt_emit(node_line_, std::move(l))); }
-    // let __code = (&* __sm).schema_type_code();
+    // let __code = __sm.schema_type_code();
     std::string codev = "__se_code_" + std::to_string(tmp_var_count_++);
     define(codev, u64t);
-    { auto mref = builder().cast(builder().var_ref(sm, wmap_cptr), make_ref(false, wmap));
+    { auto mref = builder().var_ref(sm, wmap_ref);
       auto call = method_call_named_(std::move(mref), "schema_type_code", {}, -1, u64t);
       lir::SLet l; l.name = codev; l.type = u64t; l.is_mut = false; l.value = std::move(call);
       outer.push_back(make_stmt_emit(node_line_, std::move(l))); }
@@ -9224,7 +9296,7 @@ lir_view::StmtRef SemaChecker::lower_schema_enum_match(TinyMapView node,
             define(a.binding, a.vty);
             lir::SLet bl; bl.name = a.binding; bl.type = a.vty; bl.is_mut = false;
             std::vector<std::pair<std::string, lir::LExprPtr>> flds;
-            flds.emplace_back("m", builder().var_ref(sm, wmap_cptr));
+            flds.emplace_back("m", builder().var_ref(sm, wmap_ref));
             bl.value = builder().struct_lit(std::string(TypeRef(a.vty).struct_name()),
                                             std::move(flds), a.vty);
             tb.push_back(make_stmt_emit(node_line_, std::move(bl)));

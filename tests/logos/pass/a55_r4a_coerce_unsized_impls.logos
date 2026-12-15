@@ -1,0 +1,44 @@
+// ADR 0055 R4a (D5 amended): a struct coerces by its lang `CoerceUnsized` impl, read structurally. The impls
+// whose changing field is itself a struct (`Pin<P>`, `Cell<T>`, `RefCell<T>`) were refused on main (E0308): the
+// structural rule saw a struct field, not a pointer. `Pin<Box<_>>` at a let, an argument, a return and an
+// upcast; `Pin<Rc<_>>`, `Pin<Arc<_>>` (`Rc::pin` / `Arc::pin`, new); `Cell<&_>` / `RefCell<&_>` to `&dyn`;
+// `NonNull` to `dyn`; `Pin<Box<[i64; 3]>>` to `Pin<Box<[i64]>>`. stdout = the rustc twin.
+package a55_r4a_coerce_unsized_impls;
+use logos.std.fmt; use logos.mem.boxed; use logos.lang.pin; use logos.lang.cell; use logos.lang.ptr;
+use logos.lang.rc; use logos.mem.sync;
+trait Tr { fn v(&self) -> i64; }
+trait Sub: Tr { fn w(&self) -> i64; }
+struct S(i64);
+impl Tr for S { fn v(&self) -> i64 { self.0 } }
+impl Sub for S { fn w(&self) -> i64 { self.0 * 10 } }
+impl Drop for S { fn drop(&mut self) { println!("drop S{}", self.0); } }
+fn take_pin(p: Pin<Box<dyn Tr>>) -> i64 { p.v() }
+fn mk(n: i64) -> Pin<Box<dyn Tr>> { Box::pin(S(n)) }
+fn main() {
+    let p: Pin<Box<dyn Tr>> = Box::pin(S(1));
+    println!("pin box {}", p.v());
+    let q: Pin<Box<S>> = Box::pin(S(2));
+    let q2: Pin<Box<dyn Tr>> = q;
+    println!("pin move {}", q2.v());
+    println!("pin arg {}", take_pin(Box::pin(S(3))));
+    println!("pin ret {}", mk(4).v());
+    let up: Pin<Box<dyn Sub>> = Box::pin(S(5));
+    let up2: Pin<Box<dyn Tr>> = up;
+    println!("pin upcast {}", up2.v());
+    let pr: Pin<Rc<dyn Tr>> = Rc::pin(S(6));
+    println!("pin rc {}", pr.v());
+    let pa: Pin<Arc<dyn Tr>> = Arc::pin(S(7));
+    println!("pin arc {}", pa.v());
+    let s8 = S(8);
+    let c: Cell<&dyn Tr> = Cell::new(&s8);
+    println!("cell {}", c.get().v());
+    let s9 = S(9);
+    let r: RefCell<&dyn Tr> = RefCell::new(&s9);
+    println!("refcell {}", r.borrow().v());
+    let mut s10 = S(10);
+    let n: NonNull<dyn Tr> = NonNull::from_mut(&mut s10);
+    println!("nonnull {}", unsafe { n.as_ref() }.v());
+    let arr: Box<[i64; 3]> = Box::new([1, 2, 3]);
+    let pin_arr: Pin<Box<[i64]>> = Pin::new(arr);
+    println!("pin slice {}", pin_arr.len());
+}

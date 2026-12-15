@@ -1,0 +1,10 @@
+// A package-qualified call reaches a package of another library that no `use` names: the path alone loads it, as
+// `std::collections::HashMap::new()` does in Rust without an import. ADR 0062 R10 moved the generated EL parser into
+// logos.mem.writ, and wql's generated parser calls it as `logos.mem.writ.el_parser::parse_expr_at`.
+package qual_path_loads_its_package;
+use logos.std.fmt;
+fn main() -> i32 {
+    let p: i64 = logos.mem.writ.el_ir::el_lit_poison();
+    println!("{}", p == -9223372036854775807 - 1);
+    return 0;
+}

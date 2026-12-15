@@ -1,40 +1,45 @@
 // Imported from rust-lang/rust@4b0c9d76ae7d387229caea55cfa73c280b08b8a7
 // Original path: tests/ui/match/issue-46920-byte-array-patterns.rs
-// Modifications: kept the fixed-size-array facet `match x: [u8; 5] { b"hello"
-//   => .. }` AND the `&[u8; 5]` ref facet (G160-4, closed 2026-05-23 — a
-//   byte-string pattern now auto-derefs a `&[u8; N]` scrutinee); the `&[u8]`
-//   dynamic-slice + module-const facets stay dropped (module consts
-//   unsupported); assert_eq! -> early-return sentinels; byte literals written
-//   numerically when building the input arrays.
-// Tests a byte-string literal pattern `b"hello"` matched against a fixed-size
-//   `[u8; 5]` array, by value AND through a `&[u8; 5]` reference.
+// Modifications: assert_eq! -> early-return sentinels; a `b"hello"` literal arm
+//   beside the const one. The by-value `[u8; 5]` facet an earlier import invented
+//   is gone: rustc refuses it (E0308, the pattern is `&[u8; 5]`).
+// Tests byte-string consts (`&'static [u8]`, `&'static [u8; 5]`) and literals
+//   as patterns over a `&[u8]` and a `&[u8; 5]` scrutinee.
 package byte_array_patterns_b160;
 
-fn match_array(x: [u8; 5]) -> bool {
+const CURSOR_PARTITION_LABEL: &'static [u8] = b"partition";
+const CURSOR_EVENT_TYPE_LABEL: &'static [u8] = b"event_type";
+const BYTE_PATTERN: &'static [u8; 5] = b"hello";
+
+fn match_slice(x: &[u8]) -> u32 {
     match x {
-        b"hello" => { return true; }
-        _ => { return false; }
+        CURSOR_PARTITION_LABEL => 0,
+        CURSOR_EVENT_TYPE_LABEL => 1,
+        _ => 2,
     }
 }
 
-fn match_ref(x: &[u8; 5]) -> bool {
+fn match_array(x: &[u8; 5]) -> bool {
     match x {
-        b"hello" => { return true; }
-        _ => { return false; }
+        BYTE_PATTERN => true,
+        _ => false
+    }
+}
+
+fn match_literal(x: &[u8; 5]) -> bool {
+    match x {
+        b"hello" => true,
+        _ => false
     }
 }
 
 fn main() -> i32 {
-    // b"hello" == [104, 101, 108, 108, 111]
-    let yes: [u8; 5] = [104u8, 101u8, 108u8, 108u8, 111u8];
-    if match_array(yes) != true { return 1i32; }
-    // b"hella"
-    let no: [u8; 5] = [104u8, 101u8, 108u8, 108u8, 97u8];
-    if match_array(no) != false { return 2i32; }
-    // &[u8; 5] ref form (G160-4)
-    let yes2: [u8; 5] = [104u8, 101u8, 108u8, 108u8, 111u8];
-    if match_ref(&yes2) != true { return 3i32; }
-    let no2: [u8; 5] = [104u8, 101u8, 108u8, 108u8, 97u8];
-    if match_ref(&no2) != false { return 4i32; }
-    return 0i32;
+    if match_slice(b"abcde") != 2 { return 1; }
+    if match_slice(b"event_type") != 1 { return 2; }
+    if match_slice(b"partition") != 0 { return 3; }
+    if !match_array(b"hello") { return 4; }
+    if match_array(b"hella") { return 5; }
+    if !match_literal(b"hello") { return 6; }
+    if match_literal(b"hella") { return 7; }
+    return 0;
 }

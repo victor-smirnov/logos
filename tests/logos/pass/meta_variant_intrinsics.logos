@@ -38,11 +38,11 @@ fn main() -> i32 { unsafe {
     let direct_bool = type_of::<bool>();
     let direct_u8 = type_of::<u8>();
     let direct_i64 = type_of::<i64>();
-    if pts[0].uid != direct_i32.uid { return 10; }
-    if pts[1].uid != direct_bool.uid { return 11; }
-    if pts[2].uid != direct_u8.uid { return 12; }
-    if pts[3].uid != direct_u8.uid { return 13; }
-    if pts[4].uid != direct_i64.uid { return 14; }
+    if pts[0].uid() != direct_i32.uid() { return 10; }
+    if pts[1].uid() != direct_bool.uid() { return 11; }
+    if pts[2].uid() != direct_u8.uid() { return 12; }
+    if pts[3].uid() != direct_u8.uid() { return 13; }
+    if pts[4].uid() != direct_i64.uid() { return 14; }
 
     return 0;
 } }

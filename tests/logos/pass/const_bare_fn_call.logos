@@ -1,0 +1,9 @@
+// A bare fn call as a `pub const` initializer is evaluated once, at compile time (A2: implicit
+// `metacall`), not inlined at every read. rustc 1.98.1 (`const fn`): exit 42.
+package const_bare_fn_call;
+
+fn compute() -> i32 { return 42; }
+
+pub const X: i32 = compute();
+
+fn main() -> i32 { return X; }

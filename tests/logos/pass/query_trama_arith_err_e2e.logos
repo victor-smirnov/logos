@@ -8,12 +8,13 @@ package test;
 
 use logos.lang.writ.container;
 use logos.lang.writ.anyval;
-use logos.std.wql.ir;
+use logos.mem.writ.el_ir;
 use logos.std.wql.catalog_macro;
 use logos.mem.deem;
 use logos.lang.result;
 use logos.mem.string;
 use logos.lang.str;
+use logos.lang.writ.wmap;
 
 pub schema E : code(0x0DFE_0000_0000_0001) { x: i64 = 0 }
 resource cat = schema_catalog!{ E };
@@ -31,7 +32,7 @@ fn main() -> i32 {
     let d: Writ = writ_new(4096i64);
     let e0: E = d.make::<E>(); e0.x = 4000000000i64;   // 4e9: 4e9*4e9 overflows i64
     let mut env: QEnv = QEnv::new();
-    env.bind_node("e", unsafe { WAny::ref_to((e0.m as i64) as *const u8) });
+    env.bind_node("e", unsafe { WAny::ref_to((e0.m as *const WMap<Wu6, WAny> as i64) as *const u8) });
 
     // math errors → render-time QError (outcome 1)
     if outcome("v = {{ e.x / 0 }}", &c, &env) != 1i32 { return 1i32; }              // div-zero

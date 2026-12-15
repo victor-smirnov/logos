@@ -7,6 +7,9 @@
 // u64 multimap, then the SSRLE structure stream over the two.
 package test;
 
+use logos.lang.writ.anyval;
+use logos.lang.writ.static_view;
+use logos.lang.writ.wstatic;
 use logos.lcm.canon.spec;
 use logos.lcm.canon.canon;
 use logos.lcm.canon.mir;
@@ -20,12 +23,24 @@ use logos.mem.pkd.pdtbuf;
 use logos.mem.string;
 use logos.std.io;
 
-fn check(snap: &mut MemorySnapshot, name: &str, spec: &str, codec: &str) {
+
+// ADR 0060 D4: a spec literal's document.
+fn sd(d: WritStatic) -> WAny { return wview2_from_ptr(d.ptr).root(); }
+
+// ADR 0060 D4: a codec as its type's document ("" = none).
+fn codec_doc(k: &str) -> WAny {
+    if k.len() == 0 { return WAny::null(); }
+    let d: WritStatic = @{ "OrdU64": <type:logos.mem.bt.keycodec.OrdU64>, "OrdRow": <type:logos.mem.bt.keycodec.OrdRow> };
+    let v: WView2 = wview2_from_ptr(d.ptr);
+    return v.map_get(v.root(), k);
+}
+
+fn check(snap: &mut MemorySnapshot, name: &str, spec: WAny, codec: WAny) {
     let verd: Writ = canon_verdicts(&container_facts(name, spec));
     let lir: Writ = lir_of(&mir_of(name, spec, codec, &verd), "volume", true, 4096i64, 2048i64);
     let want: String = lir_kernel_spec(&lir, "leaf");
     let kc: &str = lir_family_s(&lir, LK_KEY_CODE);
-    let mut t: Btfl<2, CowProfile> = if codec.len() == 0 {
+    let mut t: Btfl<2, CowProfile> = if codec.is_null() {
         btfl_create::<2, CowProfile>(snap, 4096u32, 2048u32)
     } else {
         let mut codes: Vec<u64> = Vec::<u64>::new();
@@ -53,9 +68,9 @@ fn check(snap: &mut MemorySnapshot, name: &str, spec: &str, codec: &str) {
 
 fn main() -> i32 {
     let mut snap: MemorySnapshot = MemorySnapshot::with_id(93u64);
-    check(&mut snap, "Top", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:u64:0,val:str:0|measures=max(key)|pkg=p|value=unbounded", "OrdU64");
-    check(&mut snap, "Offsets", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:u64:0,val:str:0|measures=sum(key)|pkg=p|value=unbounded", "OrdU64");
-    check(&mut snap, "Rows", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=ordered_map|entry=key:str:0,val:str:0|measures=max(key)|pkg=p|value=unbounded", "OrdRow");
-    check(&mut snap, "Tags", "pub=1|generics=|gnames=|backing=u8|backing_pkg=|kind=multimap|entry=keys.key:u64:0,values.val:u64:0|measures=keys.max(key),values.count|pkg=p|streams=keys,values|ops=keys.seek(max(key)),keys.insert,values.select(count)", "");
+    check(&mut snap, "Top", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "ordered_map", "entry": [{ "name": "key", "type": <type:u64> }, { "name": "val", "type": <type:str> }], "measures": "max(key)", "pkg": "p", "value": "unbounded" }), codec_doc("OrdU64"));
+    check(&mut snap, "Offsets", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "ordered_map", "entry": [{ "name": "key", "type": <type:u64> }, { "name": "val", "type": <type:str> }], "measures": "sum(key)", "pkg": "p", "value": "unbounded" }), codec_doc("OrdU64"));
+    check(&mut snap, "Rows", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "ordered_map", "entry": [{ "name": "key", "type": <type:str> }, { "name": "val", "type": <type:str> }], "measures": "max(key)", "pkg": "p", "value": "unbounded" }), codec_doc("OrdRow"));
+    check(&mut snap, "Tags", sd(@{ "pub": true, "generics": "", "gnames": "", "backing": "u8", "backing_pkg": "", "kind": "multimap", "entry": [{ "stream": "keys", "name": "key", "type": <type:u64> }, { "stream": "values", "name": "val", "type": <type:u64> }], "measures": "keys.max(key),values.count", "pkg": "p", "streams": "keys,values", "ops": "keys.seek(max(key)),keys.insert,values.select(count)" }), codec_doc(""));
     return 0i32;
 }

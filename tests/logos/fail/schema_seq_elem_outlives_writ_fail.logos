@@ -1,0 +1,20 @@
+// ADR 0065 W3: a sequence read through a view is WSeq<'w, T>; an element of a
+// borrowed type (&'w str) holds the document's region and cannot outlive it.
+package test;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wstring;
+use logos.lang.writ.wmap;
+use logos.lang.str;
+
+schema Names : code(0x0005000000000000) { xs: WSeq<&str> = 0 }
+
+fn first() -> &'static str {
+    let h: Writ = writ_new(1024i64);
+    let n: Names = h.make::<Names>();
+    n.xs = h.seq::<&str>(1i64);
+    n.xs.push("a");
+    return n.xs.get(0i64);
+}
+
+fn main() -> i32 { let s: &str = first(); return s.len() as i32; }

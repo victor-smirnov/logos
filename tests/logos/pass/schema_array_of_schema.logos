@@ -1,0 +1,53 @@
+// ADR 0065 W3: sequence, map and bytes fields, and a generic schema at a schema.
+// `WSeq<T>` is a typed view over a Writ array (FlatBuffers' Vector<'a, T>), `WDict<V>`
+// over a string-keyed Writ map, `&[u8]` a typed u8[] array read as a slice. An
+// absent one reads empty. `Box<Point>` is a WritField through SchemaView.
+package test;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wstring;
+use logos.lang.writ.wmap;
+use logos.lang.str;
+
+schema Point : code(0x0005000000000000) { x: i64 = 0, label: &str = 1 }
+schema Batch : code(0x0006000000000000) {
+    ids: WSeq<i64> = 0,
+    pts: WSeq<Point> = 1,
+    tags: WDict<&str> = 2,
+    blob: &[u8] = 3,
+    names: WSeq<&str> = 4,
+}
+schema Box<T: WritField> : code(0x0007000000000000) { val: T = 0 }
+
+fn main() -> i32 {
+    let h: Writ = writ_new(4096i64);
+    let b: Batch = h.make::<Batch>();
+    if b.ids.len() != 0i64 { return 1i32; }           // absent reads empty
+    if b.blob.len() != 0usize { return 2i32; }
+    b.ids = h.seq::<i64>(2i64);
+    let ids: WSeq<i64> = b.ids;
+    ids.push(7i64); ids.push(8i64); ids.push(1i64 << 60i64);
+    if b.ids.len() != 3i64 { return 3i32; }
+    if b.ids.get(2i64) != 1i64 << 60i64 { return 4i32; }
+    b.pts = h.seq::<Point>(1i64);
+    let p: Point = h.make::<Point>();
+    p.x = 42i64; p.label = "p0";
+    b.pts.push(p);
+    if b.pts.get(0i64).x != 42i64 { return 5i32; }
+    if !str_eq(b.pts.get(0i64).label, "p0") { return 6i32; }
+    b.tags = h.dict::<&str>(4i64);
+    b.tags.set("env", "prod");
+    match b.tags.get("env") { Option::Some(v) => { if !str_eq(v, "prod") { return 7i32; } }, Option::None => { return 8i32; } }
+    if b.tags.get("nope").is_some() { return 9i32; }
+    let raw: [u8; 4] = [1u8, 2u8, 250u8, 0u8];
+    b.blob = &raw[..];
+    if b.blob.len() != 4usize { return 10i32; }
+    if b.blob[2] != 250u8 { return 11i32; }
+    b.names = h.seq::<&str>(1i64);
+    b.names.push("a"); b.names.push("bc");
+    if !str_eq(b.names.get(1i64), "bc") { return 12i32; }
+    let bx: Box<Point> = h.make::<Box<Point>>();
+    bx.val = p;
+    if bx.val.x != 42i64 { return 13i32; }
+    return 0i32;
+}

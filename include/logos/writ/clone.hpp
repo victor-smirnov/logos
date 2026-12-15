@@ -32,6 +32,13 @@ public:
     using Pre = void* (*)(void* ctx, const uint8_t* src, DeepCopyState& st);
     Pre pre = nullptr;
     void* pre_ctx = nullptr;
+    // Nesting of the copy in progress; past kCopyMaxDepth an object is not copied
+    // (deep_copy_object returns nullptr, as Writ/Logos compactify refuses past
+    // COMPACTIFY_MAX_DEPTH) and `failed` is set: a chain that deep would exhaust the
+    // native stack. clone / compactify report `failed` as ErrCode::too_deep.
+    static constexpr int kCopyMaxDepth = 4096;
+    int  depth  = 0;
+    bool failed = false;
 
     Arena&     arena()  noexcept { return dst_->arena(); }
     MemHolder* holder() noexcept { return dst_; }
@@ -102,5 +109,14 @@ struct ClonedDoc {
 // needed — the root may live in any arena, e.g. a metacall JIT's Rc<Writ>).
 // Clone once to measure the live set, then copy right-sized.
 [[nodiscard]] logos::expected<WritCtr> compactify_root(AnyVal root) noexcept;
+
+// Hermes compactify(make_immutable, header_size) (ADR 0062 R7d). `front` bytes are
+// reserved before the image in its single chunk, for a message header the caller
+// writes through framed_span(); `growable` copies into a never-move multi-chunk
+// document instead (the mutable variant: live views survive later growth). `res`: the
+// resource the result is made with (nullptr = the default; pooled.hpp's compact_small
+// passes the document pool's).
+struct CompactifyOpts { size_t front = 0; bool growable = false; std::pmr::memory_resource* res = nullptr; };
+[[nodiscard]] logos::expected<WritCtr> compactify(const WritCtr& src, const CompactifyOpts& opts) noexcept;
 
 } // namespace logos::writ

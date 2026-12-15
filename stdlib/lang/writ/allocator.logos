@@ -88,13 +88,15 @@ pub struct WritZone {
     pub current:  *mut Segment,   // segment we bump into
     /// Default data capacity in bytes for newly appended segments.
     pub seg_size: i64,            // default capacity for appended segments
+    /// No allocation is admitted while set (`Writ::seal`; Writ/C++ Arena::seal).
+    pub sealed:   bool,
 }
 
 /// Creates an allocator with an initial segment of `seg_size` data bytes.
 /// On OOM the returned allocator has a null `head` (`allocator_alloc` then returns null).
 pub unsafe fn allocator_new(seg_size: i64) -> WritZone {
     let seg: *mut Segment = segment_make(seg_size);
-    return WritZone { head: seg, current: seg, seg_size: seg_size };
+    return WritZone { head: seg, current: seg, seg_size: seg_size, sealed: false };
 }
 
 // Append a fresh segment with at least `min_cap` data bytes after `current`,
@@ -136,6 +138,9 @@ pub unsafe fn allocator_alloc(a: *mut WritZone, size: i64, align: i64) -> *mut u
     // whose single contiguous malloc fails) SIGSEGVs instead of returning null and
     // letting the caller's refusal channel report it.
     if seg.is_null() { return null_mut::<u8>(); }
+    // A sealed container is shared immutable: growing it is a contract violation,
+    // loud as Writ/C++ WRIT-ARENA-002, never a quiet null read as OOM.
+    if a.sealed { panic("Writ: an allocation in a sealed container"); }
     // seg_data inlined (one fewer non-inlined call/alloc); align-down via bitmask
     // `& -al` (== `& ~(al-1)`, two's-complement) instead of `/al*al` — `al` is a
     // power of two (floored to 2), so this is identical arithmetic minus an idiv.

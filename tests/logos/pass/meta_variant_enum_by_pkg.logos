@@ -14,8 +14,8 @@ fn main() -> i32 {
     if c[0] != 1 { return 2; }
     if c[1] != 2 { return 3; }
     let p = variant_payload_types_flat_of::<Ordering>();
-    if p[0].uid != type_of::<u32>().uid { return 4; }
-    if p[2].uid != type_of::<u16>().uid { return 5; }
+    if p[0].uid() != type_of::<u32>().uid() { return 4; }
+    if p[2].uid() != type_of::<u16>().uid() { return 5; }
     if variant_count_of::<logos.lang.cmp.Ordering>() != 3 { return 6; }
     return 0;
 }

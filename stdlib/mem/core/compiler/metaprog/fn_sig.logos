@@ -1,0 +1,64 @@
+// logos.std.compiler.metaprog — a fn's signature as sema checked it (ADR 0059 R3).
+//
+// The parameter and return types of a free fn (`fn_sig`) or a method (`method_sig`) as handles, its generic
+// parameters with their bounds (trait identities, `pkg::Trait`), and its where-clauses on a concrete subject.
+// A generic parameter's handle is TYPE_KIND_PARAM, owned by the fn (`param_index` answers its position).
+// Local and imported fns alike. Logos design (ADR 0059 D3), no precedent elsewhere. Valid in a metaprogram hook;
+// a path naming no fn, or an overload set, is a compile error at the hook.
+
+package logos.std.compiler.metaprog;
+
+use logos.lang.str;
+
+pub extern fn logos_metaprog_fn_open(p: *const u8, len: u64) -> u32;
+pub extern fn logos_metaprog_method_open(h: u32, p: *const u8, len: u64) -> u32;
+pub extern fn logos_metaprog_fn_query(rec: u32, op: u32, i: u64) -> i64;
+pub extern fn logos_metaprog_fn_text(rec: u32, op: u32, i: u64, j: u64, out_len: *mut u64) -> *const u8;
+
+/// A checked fn signature; `rec` 0 after an error (reported at the hook).
+pub struct FnSig { pub rec: u32 }
+impl Copy for FnSig {}
+
+/// The free fn `path`: `pkg::name`, or a bare name of the hook's package.
+pub fn fn_sig(path: &str) -> FnSig {
+    return FnSig { rec: unsafe { logos_metaprog_fn_open(path.as_ptr(), path.len() as u64) } };
+}
+/// The method `name` of the struct or enum `h` (an instance or its declaration).
+pub fn method_sig(h: TypeH, name: &str) -> FnSig {
+    return FnSig { rec: unsafe { logos_metaprog_method_open(h.ix, name.as_ptr(), name.len() as u64) } };
+}
+
+impl FnSig {
+    fn q(self, op: u32, i: u64) -> i64 { return unsafe { logos_metaprog_fn_query(self.rec, op, i) }; }
+    fn t(self, op: u32, i: u64, j: u64) -> &'static str {
+        let mut len: u64 = 0u64;
+        let p: *const u8 = unsafe { logos_metaprog_fn_text(self.rec, op, i, j, &mut len as *mut u64) };
+        return unsafe { str_from_raw(p, len as usize) };
+    }
+    /// The declared name.
+    pub fn name(self) -> &'static str { return self.t(0u32, 0u64, 0u64); }
+    /// The declaring package.
+    pub fn pkg(self) -> &'static str { return self.t(1u32, 0u64, 0u64); }
+    /// The number of parameters, a method's receiver included.
+    pub fn param_count(self) -> u64 { return self.q(0u32, 0u64) as u64; }
+    /// Parameter `i`'s type (a method's receiver is parameter 0).
+    pub fn param(self, i: u64) -> TypeH { return TypeH { ix: self.q(1u32, i) as u32 }; }
+    /// The return type (`()` for none).
+    pub fn ret(self) -> TypeH { return TypeH { ix: self.q(2u32, 0u64) as u32 }; }
+    /// A method (of an impl), not a free fn.
+    pub fn is_method(self) -> bool { return self.q(3u32, 0u64) != 0i64; }
+    /// The number of generic parameters, an impl's first for a method.
+    pub fn generic_count(self) -> u64 { return self.q(4u32, 0u64) as u64; }
+    /// Generic parameter `i`'s name.
+    pub fn generic_name(self, i: u64) -> &'static str { return self.t(2u32, i, 0u64); }
+    /// The number of bounds of generic parameter `i` (where-clauses on it included).
+    pub fn bound_count(self, i: u64) -> u64 { return self.q(5u32, i) as u64; }
+    /// Bound `j` of generic parameter `i`: a trait identity, `pkg::Trait`.
+    pub fn bound(self, i: u64, j: u64) -> &'static str { return self.t(3u32, i, j); }
+    /// The number of where-clauses on a concrete subject (`where u64: Tr`).
+    pub fn where_count(self) -> u64 { return self.q(6u32, 0u64) as u64; }
+    /// Where-clause `i`'s subject.
+    pub fn where_type(self, i: u64) -> TypeH { return TypeH { ix: self.q(7u32, i) as u32 }; }
+    /// Where-clause `i`'s trait identity.
+    pub fn where_trait(self, i: u64) -> &'static str { return self.t(4u32, i, 0u64); }
+}

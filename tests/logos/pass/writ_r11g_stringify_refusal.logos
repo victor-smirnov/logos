@@ -1,0 +1,43 @@
+// ADR 0062 R11g: a value of a type with no text is refused. try_stringify returns
+// why, in Writ/C++ try_stringify's words; stringify panics on it, an abort (exit 134, as Rust's
+// ToString panics on a Display error; C++ aborts too). The image: the root slot at 0 holds a Ref to
+// the object at 16, whose tag byte at 15 is 200, a code Writ does not lay out.
+package writ_r11g_stringify_refusal; use logos.lang.ops;
+use logos.std.fmt;
+use logos.lang.writ.anyval;
+use logos.lang.writ.objdata;
+use logos.mem.writ.stringify;
+use logos.mem.collections.vec;
+use logos.lang.option;
+use logos.lang.result;
+use logos.mem.string;
+use logos.lang.str;
+
+fn put(b: &mut Vec<u8>, off: i64, w: u64) {
+    let mut i: i64 = 0i64;
+    while i < 8i64 { b.set((off + i) as usize, ((w >> ((i * 8i64) as u64)) & 255u64) as u8); i = i + 1i64; }
+}
+
+fn main() -> i32 {
+    let mut u: Vec<u8> = Vec::new();
+    let mut i: i64 = 0i64;
+    while i < 24i64 { u.push(0u8); i = i + 1i64; }
+    put(&mut u, 0i64, 16u64);
+    u.set(15usize, 200u8);
+    put(&mut u, 16i64, 42u64);
+    let v = match unsafe { writ_over_bytes(u.as_slice()) } {
+        Option::Some(v) => v,
+        Option::None => { return 2; }
+    };
+    match try_stringify(WAny::from(true)) {
+        Result::Ok(s) => { println!("known: {}", s.as_str()); }
+        Result::Err(why) => { println!("known refused: {}", why.as_str()); }
+    }
+    match try_stringify(v.root()) {
+        Result::Ok(s) => { println!("unknown written: {}", s.as_str()); }
+        Result::Err(why) => { println!("unknown: {}", why.as_str()); }
+    }
+    println!("stringify:");
+    println!("{}", stringify(v.root()).as_str());
+    return 0;
+}

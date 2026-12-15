@@ -25,6 +25,7 @@ pub struct Pin<P> {
     pointer: P,
 }
 impl<P: DispatchFromDyn<U>, U> DispatchFromDyn<Pin<U>> for Pin<P> {}
+impl<P: CoerceUnsized<U>, U> CoerceUnsized<Pin<U>> for Pin<P> {}
 
 // Rust-conformant: Pin<P> is Copy only when P is (refs yes, Box NO). The
 // earlier blanket `impl<P> Copy` made Pin<Box<T>> Copy — a "move" of it
@@ -113,18 +114,15 @@ impl<T: Unpin> Pin<&mut T> {
 
 // ── Deref: a pinned pointer reads like its target ────────────────────────────
 
-impl<T> Deref<T> for Pin<&T> {
-    fn deref(self: &Pin<&T>) -> &T { return &*self.pointer; }
-}
-
-impl<T> Deref<T> for Pin<&mut T> {
-    fn deref(self: &Pin<&mut T>) -> &T { return &*self.pointer; }
+// As rustc: one impl over every pointer (`&T`, `&mut T`, `Box<T>`, `Rc<T>`, ...), any pointee.
+impl<P: Deref<T>, T: ?Sized> Deref<T> for Pin<P> {
+    fn deref(self: &Pin<P>) -> &T { return &*self.pointer; }
 }
 
 // DerefMut only when the target is Unpin (Rust's conditional impl) — for
 // !Unpin targets the only mutable access is unsafe get_unchecked_mut.
-impl<T: Unpin> DerefMut<T> for Pin<&mut T> {
-    fn deref_mut(self: &mut Pin<&mut T>) -> &mut T { return &mut *self.pointer; }
+impl<P: DerefMut<T>, T: ?Sized + Unpin> DerefMut<T> for Pin<P> {
+    fn deref_mut(self: &mut Pin<P>) -> &mut T { return &mut *self.pointer; }
 }
 
 // Pin<Box<T>> (heap-pinning, Rust's alloc Box::pin) lives in the mem tier

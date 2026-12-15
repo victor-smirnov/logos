@@ -14,7 +14,7 @@ cmake_minimum_required(VERSION 3.28)
 # not and owe no bump). Authorised: the library API has no users outside Logos.
 # `scripts/abi-check.sh`'s BUMP GATE compares MAJOR.MINOR against the base ref,
 # so the MINOR is what has to move.
-project(logos VERSION 0.154.0 LANGUAGES CXX C ASM)
+project(logos VERSION 0.169.0 LANGUAGES CXX C ASM)
 
 # ── Version & parallel-install slot ──────────────────────────────────────
 # Single source of truth: project(VERSION) above + the pre-release marker
@@ -446,6 +446,9 @@ install(PROGRAMS tools/gdb/logos-gdb tools/gdb/logos-lldb
 # beside logosc in the slot tree; exposed on PATH as an alternatives slave so it
 # always tracks the selected logosc, and finds its sibling logosc via /proc/self/exe.
 install(PROGRAMS ${CMAKE_BINARY_DIR}/bin/lforge DESTINATION ${LOGOS_TREE_RELDIR}/bin)
+
+# Writ/C++ as an installed library with a CMake package (ADR 0062 R8).
+include(cmake/LogosWritPackage.cmake)
 
 # Versioned PATH symlink bin/logosc-<SLOT> -> ../lib/logos/<SLOT>/bin/logosc.
 # Staged as a real symlink + install(DIRECTORY) so it is TRACKED by BOTH CPack

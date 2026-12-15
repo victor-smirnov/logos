@@ -1,0 +1,86 @@
+// ADR 0062 R10b: one template, one data, one text on both sides. Each resource is rendered here by the
+// function `trama!` compiles it to, over typed data; writ_exerciser_trama_render cuts the same bodies out of
+// this file and renders them with the Writ/C++ interpreter over writ_r10_trama_render.sdn, which holds the
+// same data, and must print this fixture's .expected. Bodies are backtick bodies, one per resource.
+package writ_r10_trama_render;
+use logos.std.wql.trama_render;
+use logos.std.wql.el;
+use logos.std.fmt;
+use logos.mem.string;
+use logos.lang.str;
+use logos.lang.result;
+
+struct Item  { pub name: &'static str, pub qty: i64, pub price: f64 }
+struct Order { pub store: &'static str, pub items: [Item; 3], pub total: i64, pub vip: bool, pub note: &'static str }
+struct Nums  { pub a: i64, pub b: i64, pub big: i64, pub zero: i64, pub f: f64, pub g: f64, pub tags: [i64; 4] }
+struct Words { pub s: &'static str, pub t: &'static str, pub empty: &'static str, pub num: &'static str, pub bad: &'static str }
+
+resource receipt = trama!(o: &Order){`=== {{ upper(o.store) }} ===
+{% for it in o.items -%}
+  {{ it.name }} x{{ it.qty }} @ {{ it.price }} = {{ it.price * (it.qty as f64) }}
+{% endfor -%}
+total: {{ o.total }}{% if o.vip %} (vip){% endif %}
+shipping: {% if o.total >= 100 %}free{% elif o.total >= 50 %}flat{% else %}std{% endif %}
+{%- if o.note %} note: {{ o.note }}{% endif %}`};
+
+resource arith = trama!(n: &Nums){`{{ n.a + n.b * 2 }} {{ n.a / n.b }} {{ n.a % n.b }} {{ -n.a }} {{ (n.a - n.b) * 3 }} {{ n.a > n.b ? "gt" : "le" }} {{ n.a == 7 }} {{ n.a != 7 && n.b < 3 || n.zero == 0 }} {{ n.f * 2.5 }} {{ n.a as f64 / 4.0 }} {{ n.f + n.g }} {{ n.g / 3.0 }} {{ n.f * 1000000.0 }} {{ 1.0 / 8.0 }} {{ n.a & 6 }} {{ n.a | 8 }} {{ n.a ^ 5 }} {{ n.a << 3 }} {{ n.a >> 1 }} {{ pow(n.b, 10) }} {{ min(n.a, n.b) }} {{ max(n.b, 5) }} {{ 1.5 + 2 }}`};
+
+resource words = trama!(w: &Words){`[{{ w.s + "-" + w.t }}] {{ len(w.s) }} {{ lower(w.t) }} {{ upper(w.s) }} {{ contains(w.s, "ll") }} {{ starts_with(w.t, "Wo") }} [{{ substr(w.s, 1, 3) }}] [{{ substr(w.s, 2, 99) }}] [{{ substr(w.s, 9, 1) }}] {{ to_string(n_of(w.num)) }} {{ to_number(w.num) + 1 }}{% if w.empty %} nonempty{% else %} empty{% endif %}{% if len(w.t) %} t{% endif %} {{ "[a\tb\x41\u{e9}\\\u{1F600}]" }}`};
+
+resource scopes = trama!(n: &Nums){`{% set k = n.a * 10 %}{{ k }};{% for x in n.tags %}{% set y = x + k %}{{ y }}{% if x > 2 %}+{% else %}-{% endif %},{% endfor %}{{ k + 1 }}`};
+
+resource texts = trama!(w: &Words){`a\{b\}c \` d\\e {lone} { {{ w.s }} }
+  lines  {%- if w.s %}  trimmed  {%- endif %}  kept
+x  {{- w.t -}}  y {{ "\"q\"" }}`};
+
+resource indexed = trama!(o: &Order){`{{ o.items[0].name }} {{ o.items[2].qty * 2 }}{% for it in o.items %}{% if it.qty > o.items[0].qty %} {{ it.name }}{% endif %}{% endfor %}`};
+resource ixnums = trama!(n: &Nums){`{{ n.tags[3] }} {{ n.tags[n.b] + n.tags[0] }}`};
+resource ixpast = trama!(o: &Order){`{{ o.items[3].name }}`};
+resource ixneg  = trama!(n: &Nums){`{{ n.tags[0 - n.b] }}`};
+resource overflow = trama!(n: &Nums){`ok {{ n.a }} then {{ n.big * n.big }}`};
+resource divzero  = trama!(n: &Nums){`{{ n.a / n.zero }}`};
+resource remzero  = trama!(n: &Nums){`{{ n.a % n.zero }}`};
+resource negmin   = trama!(n: &Nums){`{{ -(0 - n.big - n.big - 2) }}`};
+resource badnum   = trama!(w: &Words){`{{ to_number(w.bad) }}`};
+resource bigpow   = trama!(n: &Nums){`{{ pow(n.big, 3) }}`};
+resource shift    = trama!(n: &Nums){`{{ n.a << 64 }}`};
+
+fn n_of(s: &str) -> i64 { return s.len() as i64; }
+
+fn show(name: &str, r: Result<String, ElError>) {
+    match r {
+        Result::Ok(s) => { println!("[{}] {}", name, s.as_str()); }
+        Result::Err(e) => {
+            let w: &str = match e { ElError::Overflow => "Overflow", ElError::DivByZero => "DivByZero", ElError::Underflow => "Underflow",
+                                    ElError::RetractAbsent => "RetractAbsent", ElError::SrcUnknown => "SrcUnknown", ElError::Parse => "Parse", ElError::Index => "Index" };
+            println!("[{}] error: {}", name, w);
+        }
+    }
+}
+
+fn main() -> i32 {
+    let o1: Order = Order { store: "acme", items: [Item { name: "Bolt", qty: 4, price: 0.25 }, Item { name: "Washer", qty: 12, price: 0.1 },
+                            Item { name: "Nut", qty: 8, price: 1.5 }], total: 120, vip: true, note: "fragile" };
+    let o2: Order = Order { store: "Bob's", items: [Item { name: "A", qty: 1, price: 10.0 }, Item { name: "B", qty: 0, price: 2.75 },
+                            Item { name: "C", qty: 3, price: 0.3 }], total: 60, vip: false, note: "" };
+    let n: Nums = Nums { a: 7, b: 2, big: 4611686018427387904, zero: 0, f: 0.1, g: 0.2, tags: [1, 2, 3, 5] };
+    let w: Words = Words { s: "hello", t: "World", empty: "", num: "41", bad: "4x" };
+    show("receipt1", receipt(&o1));
+    show("receipt2", receipt(&o2));
+    show("arith", arith(&n));
+    show("words", words(&w));
+    show("scopes", scopes(&n));
+    show("texts", texts(&w));
+    show("indexed", indexed(&o1));
+    show("ixnums", ixnums(&n));
+    show("ixpast", ixpast(&o1));
+    show("ixneg", ixneg(&n));
+    show("overflow", overflow(&n));
+    show("divzero", divzero(&n));
+    show("remzero", remzero(&n));
+    show("negmin", negmin(&n));
+    show("badnum", badnum(&w));
+    show("bigpow", bigpow(&n));
+    show("shift", shift(&n));
+    return 0;
+}

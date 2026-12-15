@@ -15,7 +15,7 @@ use logos.mem.string;
 use logos.mem.collections.vec;
 use logos.std.wql.core;
 use logos.std.wql.codegen;         // string_as_str
-use logos.std.wql.ir;              // SExpr
+use logos.mem.writ.el_ir;              // SExpr
 use logos.std.wql.el;              // OP_*
 use logos.std.wql.params;          // RelSet, MacroParams
 use logos.lang.writ.container;     // Writ
@@ -109,7 +109,7 @@ pub fn subsume_rule<'d>(p: &CProgram<'d>, r: i64, src: i64, neg: bool, h: &'d Wr
 /// The dominance clause as the scope checker reads it: `from r a join r b
 /// where P` — the names `P` may read are a rel body's, and a diagnostic names
 /// the `where` the user wrote.
-pub fn subsume_scope_rule<'d>(p: &CProgram<'d>, r: i64, h: &Writ) -> CRule<'d> {
+pub fn subsume_scope_rule<'d>(p: &CProgram<'d>, r: i64, h: &'d Writ) -> CRule<'d> {
     let rel: &CRel = &p.rels.as_slice()[r as usize];
     let (a, b, pred): (&str, &str, WAny) = match &rel.sub {
         Option::Some(s) => { (s.a, s.b, s.pred) }
@@ -201,7 +201,12 @@ pub fn core_desugar_subsume<'d>(p: &mut CProgram<'d>, h: &'d Writ, err: &mut Str
 ///
 /// A tree target (ADR 0048 R25; `tree` 1 unlabelled, 2 labelled) names a row
 /// by its node: a delete's projection is `child`, an update's `(child, label)`.
-pub fn core_desugar_dml<'d>(p: &mut CProgram<'d>, h: &'d Writ, key_unique: bool, positional: bool, tree: i32, err: &mut String) -> bool {
+///
+/// The columns' roles are the target's declarations (ADR 0059 U3), not their
+/// names: `kc` names a row (the unique key, the position, the node: `unique`
+/// or `order` declares it), `vc` is the value (the label of a tree).
+pub fn core_desugar_dml<'d>(p: &mut CProgram<'d>, h: &'d Writ, key_unique: bool, positional: bool, tree: i32,
+                            kc: &str, vc: &str, err: &mut String) -> bool {
     let mut kind: i32 = 0i32;
     let mut v: &str = "";
     let mut cols: Vec<&str> = Vec::<&str>::new();
@@ -221,7 +226,8 @@ pub fn core_desugar_dml<'d>(p: &mut CProgram<'d>, h: &'d Writ, key_unique: bool,
             err.push_str(" reads every row of its query: `select first` and `find` answer one");
         }
         if all && kind == DML_UPSERT() && positional {
-            err.push_str("deem: `upsert into` replaces the value at a key, and a positional target (ordered by `pos`) has none — insert appends, update sets a position (ADR 0048 R24)");
+            err.push_str("deem: `upsert into` replaces the value at a key, and a positional target (ordered by `"); err.push_str(kc);
+            err.push_str("`) has none — insert appends, update sets a position (ADR 0048 R24)");
             return false;
         }
         if all && kind == DML_UPSERT() && tree > 0i32 {
@@ -236,7 +242,7 @@ pub fn core_desugar_dml<'d>(p: &mut CProgram<'d>, h: &'d Writ, key_unique: bool,
     }
     // ADR 0048 R25: a tree names its rows by node.
     if tree > 0i32 && kind == DML_DELETE() {
-        p.entry.clause.head = gp_field(h, v, "child").any();
+        p.entry.clause.head = gp_field(h, v, kc).any();
         return true;
     }
     if tree > 0i32 {
@@ -244,12 +250,13 @@ pub fn core_desugar_dml<'d>(p: &mut CProgram<'d>, h: &'d Writ, key_unique: bool,
             err.push_str("deem: `update` on an unlabelled tree has no column to set: `parent` and `child` are its structure (ADR 0048 R25)");
             return false;
         }
-        if cols.len() != 1 || !str_eq(cols[0], "label") {
-            err.push_str("deem: `update` on a tree sets its `label`; `parent` and `child` are its structure, not columns a node owns (ADR 0048 R25)");
+        if cols.len() != 1 || !str_eq(cols[0], vc) {
+            err.push_str("deem: `update` on a tree sets its `"); err.push_str(vc);
+            err.push_str("`; `parent` and `child` are its structure, not columns a node owns (ADR 0048 R25)");
             return false;
         }
         let mut ta: SExprArr = h.make::<SExprArr>();
-        ta.set_arg(0i64, gp_field(h, v, "child").any());
+        ta.set_arg(0i64, gp_field(h, v, kc).any());
         ta.set_arg(1i64, exprs[0]);
         ta.count = 2i32;
         let tt: STuple = h.make::<STuple>();
@@ -259,17 +266,19 @@ pub fn core_desugar_dml<'d>(p: &mut CProgram<'d>, h: &'d Writ, key_unique: bool,
     }
     // ADR 0048 R24: a positional target names its rows by position.
     if positional && kind == DML_DELETE() {
-        p.entry.clause.head = gp_field(h, v, "pos").any();
+        p.entry.clause.head = gp_field(h, v, kc).any();
         return true;
     }
     if positional {
-        if cols.len() != 1 || str_eq(cols[0], "pos") {
-            err.push_str(if cols.len() == 1 { "deem: `update` on a positional target sets its value; `pos` is the row's position, not a column it owns (ADR 0048 R24)" }
-                         else { "deem: `update` on a positional target sets its one value column (ADR 0048 R24)" });
+        if cols.len() != 1 || str_eq(cols[0], kc) {
+            if cols.len() == 1 {
+                err.push_str("deem: `update` on a positional target sets its value; `"); err.push_str(kc);
+                err.push_str("` is the row's position, not a column it owns (ADR 0048 R24)");
+            } else { err.push_str("deem: `update` on a positional target sets its one value column (ADR 0048 R24)"); }
             return false;
         }
         let mut pa: SExprArr = h.make::<SExprArr>();
-        pa.set_arg(0i64, gp_field(h, v, "pos").any());
+        pa.set_arg(0i64, gp_field(h, v, kc).any());
         pa.set_arg(1i64, exprs[0]);
         pa.count = 2i32;
         let pt: STuple = h.make::<STuple>();
@@ -279,11 +288,11 @@ pub fn core_desugar_dml<'d>(p: &mut CProgram<'d>, h: &'d Writ, key_unique: bool,
     }
     if kind == DML_DELETE() {
         if key_unique {
-            p.entry.clause.head = gp_field(h, v, "key").any();
+            p.entry.clause.head = gp_field(h, v, kc).any();
         } else {
             let mut da: SExprArr = h.make::<SExprArr>();
-            da.set_arg(0i64, gp_field(h, v, "key").any());
-            da.set_arg(1i64, gp_field(h, v, "val").any());
+            da.set_arg(0i64, gp_field(h, v, kc).any());
+            da.set_arg(1i64, gp_field(h, v, vc).any());
             da.count = 2i32;
             let dt: STuple = h.make::<STuple>();
             dt.items = WRef::<SExprArr>::from_any(da.as_ref());
@@ -291,16 +300,17 @@ pub fn core_desugar_dml<'d>(p: &mut CProgram<'d>, h: &'d Writ, key_unique: bool,
         }
         return true;
     }
-    let mut nk: WAny = gp_field(h, v, "key").any();
-    let mut nv: WAny = gp_field(h, v, "val").any();
+    let mut nk: WAny = gp_field(h, v, kc).any();
+    let mut nv: WAny = gp_field(h, v, vc).any();
     let mut seen_k: bool = false;
     let mut seen_v: bool = false;
     let mut i: usize = 0;
     while i < cols.len() {
         let c: &str = cols[i];
-        let ek: bool = str_eq(c, "key");
-        if !ek && !str_eq(c, "val") {
-            err.push_str("deem: `update` sets the target's columns, `key` and `val`; `");
+        let ek: bool = str_eq(c, kc);
+        if !ek && !str_eq(c, vc) {
+            err.push_str("deem: `update` sets the target's columns, `"); err.push_str(kc);
+            err.push_str("` and `"); err.push_str(vc); err.push_str("`; `");
             err.push_str(c); err.push_str("` is not one");
             return false;
         }
@@ -313,8 +323,8 @@ pub fn core_desugar_dml<'d>(p: &mut CProgram<'d>, h: &'d Writ, key_unique: bool,
     }
     let mut arr: SExprArr = h.make::<SExprArr>();
     let mut a: i64 = 0i64;
-    arr.set_arg(a, gp_field(h, v, "key").any()); a = a + 1i64;
-    if !key_unique { arr.set_arg(a, gp_field(h, v, "val").any()); a = a + 1i64; }
+    arr.set_arg(a, gp_field(h, v, kc).any()); a = a + 1i64;
+    if !key_unique { arr.set_arg(a, gp_field(h, v, vc).any()); a = a + 1i64; }
     arr.set_arg(a, nk); a = a + 1i64;
     arr.set_arg(a, nv); a = a + 1i64;
     arr.count = a as i32;
@@ -398,6 +408,7 @@ pub fn sexpr_fallible(w: WRef<SExpr>) -> bool {
         SExpr::Tuple(t) => { return sexpr_arr_fallible(t.items); }
         SExpr::Cond(c) => { return sexpr_fallible(c.c) || sexpr_fallible(c.t) || sexpr_fallible(c.e); }
         SExpr::Cast(c) => { return sexpr_fallible(c.arg); }
+        SExpr::Index(_) => { el_sindex_ice(); return true; }
         SExpr::Comp(_c) => { return true; }
         _ => { return false; }
     }
@@ -561,7 +572,7 @@ pub fn ms_sel_item(sel: WRef<SExpr>, ci: i64, ncols: i64) -> SExpr {
 
 // `v.f` → (v, f); anything else → ("", "").
 pub struct MsCol<'d> { pub var: &'d str, pub fld: &'d str }
-pub fn ms_col_ref<'a>(e: SExpr) -> MsCol<'a> {
+pub fn ms_col_ref<'a>(e: SExpr<'a>) -> MsCol<'a> {
     match e {
         SExpr::Field(f) => {
             let br: WRef<SExpr> = f.base;
@@ -639,6 +650,7 @@ pub fn mt_reads_only(e: SExpr, atoms: &Vec<MtAtom>, inc: &Vec<bool>) -> bool {
         SExpr::Bin(b) => { return mt_reads_only(b.lhs.any().view::<SExpr>(), atoms, inc) && mt_reads_only(b.rhs.any().view::<SExpr>(), atoms, inc); }
         SExpr::Un(u) => { return mt_reads_only(u.arg.any().view::<SExpr>(), atoms, inc); }
         SExpr::Cast(c) => { return mt_reads_only(c.arg.any().view::<SExpr>(), atoms, inc); }
+        SExpr::Index(_) => { el_sindex_ice(); return false; }
         SExpr::Cond(c) => {
             return mt_reads_only(c.c.any().view::<SExpr>(), atoms, inc) && mt_reads_only(c.t.any().view::<SExpr>(), atoms, inc)
                 && mt_reads_only(c.e.any().view::<SExpr>(), atoms, inc);
@@ -1018,7 +1030,7 @@ fn fresh_atom<'d>(src: CSrc<'d>, name: &'d str, var: &'d str) -> CLit<'d> {
                               conds: Vec::<WAny>::new(), strat: 0i32, jsel: -1i32, ground: 0i64 });
 }
 
-fn on_cond<'a>(e: WRef<SExpr>) -> CLit<'a> { return CLit::Cond(CCond { e: e.any(), site: CSite::On }); }
+fn on_cond<'a>(e: WRef<SExpr<'a>>) -> CLit<'a> { return CLit::Cond(CCond { e: e.any(), site: CSite::On }); }
 
 // The magic rule for an occurrence whose SIPS visit came after `order[0..upto)`.
 fn cm_magic_body<'d>(cl: &CClause<'d>, names: &Vec<&'d str>, lit: &Vec<usize>, atoms: &Vec<MtAtom<'d>>, order: &Vec<usize>, upto: usize,
@@ -1097,7 +1109,7 @@ fn cm_magic_body<'d>(cl: &CClause<'d>, names: &Vec<&'d str>, lit: &Vec<usize>, a
                     let mut pk: usize = 0;
                     while pk < tv.path.len() { path.push(dv(tv.path.get(pk))); pk = pk + 1; }
                     body.push(CLit::Trav(CTrav { name: dv(tv.name), base: dv(tv.base), path: path, var: dv(tv.var), row_ty: "",
-                                                 neg: false, outer: 0i32, conds: Vec::<WAny>::new() }));
+                                                 neg: false, outer: 0i32, conds: Vec::<WAny>::new(), slice: tv.slice }));
                 }
                 _ => { logos.lang.panic::panic("ICE: core magic: a traversal atom is not a traversal literal"); }
             }
@@ -1283,7 +1295,7 @@ fn clause_copy<'d>(cl: &CClause<'d>) -> CClause<'d> {
                 let mut k3: usize = 0;
                 while k3 < t.path.len() { path.push(dv(t.path.get(k3))); k3 = k3 + 1; }
                 body.push(CLit::Trav(CTrav { name: dv(t.name), base: dv(t.base), path: path, var: dv(t.var), row_ty: dv(t.row_ty),
-                                             neg: t.neg, outer: t.outer, conds: cs2 }));
+                                             neg: t.neg, outer: t.outer, conds: cs2, slice: t.slice }));
             }
             CLit::Cond(c) => {
                 let site: CSite = match &c.site { CSite::Where => CSite::Where, CSite::On => CSite::On };
@@ -1492,9 +1504,9 @@ fn gp_str_lit(h: &Writ, v: &str) -> WRef<SExpr> {
     return WRef::<SExpr>::from_any(n.as_ref());
 }
 
-struct GpC { ok: bool, extra: WRef<SExpr>, last: String, err: String }
+struct GpC<'w> { ok: bool, extra: WRef<SExpr<'w>>, last: String, err: String }
 
-fn gpc_fail(msg: &str) -> GpC {
+fn gpc_fail<'w>(msg: &str) -> GpC<'w> {
     return GpC { ok: false, extra: WRef::<SExpr>::from_any(WAny::null()), last: String::new(), err: String::from_str(msg) };
 }
 
@@ -1511,12 +1523,12 @@ fn gp_inj_find(inj: &GpInj, nm: &str) -> Option<usize> {
 
 fn i64_col(nm: &str) -> CCol { return CCol { name: nm, ty: "i64" }; }
 
-fn gp_rule<'d>(head: WRef<SExpr>, body: Vec<CLit<'d>>) -> CRule<'d> {
+fn gp_rule<'d>(head: WRef<SExpr<'d>>, body: Vec<CLit<'d>>) -> CRule<'d> {
     return CRule { clause: CClause { head: head.any(), body: body, group: Option::None, gpath: Option::None }, env: envelope_new() };
 }
 
 // One step of a chain: the atom and its `on`.
-fn gp_step<'d>(out: &mut Vec<CLit<'d>>, src: &'d str, var: &'d str, on: WRef<SExpr>) {
+fn gp_step<'d>(out: &mut Vec<CLit<'d>>, src: &'d str, var: &'d str, on: WRef<SExpr<'d>>) {
     out.push(fresh_atom(CSrc::Param(src), src, var));
     out.push(on_cond(on));
 }
@@ -1537,7 +1549,7 @@ fn gp_magic_seed<'d>(inj: &mut GpInj<'d>, src: &'d str, body: CRule<'d>) {
 
 // The seed rule of one `**` site: the path prefix, projecting the node the
 // `**` stands on.
-fn gp_seed_body<'d>(src: &'d str, h: &Writ, steps: Vec<CLit<'d>>, extra: WRef<SExpr>, prev: &'d str) -> CRule<'d> {
+fn gp_seed_body<'d>(src: &'d str, h: &'d Writ, steps: Vec<CLit<'d>>, extra: WRef<SExpr<'d>>, prev: &'d str) -> CRule<'d> {
     let mut body: Vec<CLit> = Vec::<CLit>::new();
     body.push(fresh_atom(CSrc::Param(src), src, "__ga"));
     let mut st: Vec<CLit> = steps;
@@ -1577,7 +1589,7 @@ fn gp_reach_rel<'d, 'b>(inj: &mut GpInj<'d>, src: &'d str, h: &Writ) -> &'b str 
 // The chain of one graph path into `out` and its residual predicate. `stop`
 // >= 0 builds only the PREFIX [0, stop) — a `**` site's seed body; the
 // prefix's own `**` hops join reach without seeding it again.
-fn gp_build<'d>(src: &'d str, gp: &Vec<CPathStep<'d>>, h: &Writ, inj: &mut GpInj<'d>, stop: i64) -> GpC {
+fn gp_build<'d>(src: &'d str, gp: &Vec<CPathStep<'d>>, h: &'d Writ, inj: &mut GpInj<'d>, stop: i64) -> GpC<'d> {
     let n: usize = if stop >= 0i64 { stop as usize } else { gp.len() };
     if gp.len() < 1 { return gpc_fail("wql!: a graph path needs at least one step"); }
     let mut extra: WRef<SExpr> = gp_bin(h, OP_EQ(), gp_field(h, "__ga", "parent"), make_int_lit(h, WG_ROOT_PARENT));

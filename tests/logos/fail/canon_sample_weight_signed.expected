@@ -1,0 +1,1 @@
+container W: sample_weight: the weight `w: i64` (`measure sum(w)`, a column that is not the key) is drawn by cumulative sum, so it is an unsigned integer

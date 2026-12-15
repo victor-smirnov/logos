@@ -1,0 +1,10 @@
+// ADR 0065 W5: a field typed by a parameter is written in a generic body only
+// under `T: WritField` (rustc E0277), the class of the projected field.
+package test;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+
+schema W<T> : code(0x0009000000000000) { val: T = 0 }
+fn set_val<T>(w: W<T>, v: T) { w.val = v; }
+fn main() -> i32 { let h: Writ = writ_new(256i64); let w = h.make::<W<i64>>(); set_val(w, 3i64); return 0i32; }

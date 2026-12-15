@@ -1,0 +1,6 @@
+// `W<T>: PartialEq<[u8; N]>` against `[i64; 2]`: the impl's Rhs is no fit (rustc E0308).
+package impl_param_only_in_trait_args_rhs_fail;
+use logos.lang.cmp;
+struct W<T> { t: T, n: usize }
+impl<T, const N: usize> PartialEq<[u8; N]> for W<T> { fn eq(&self, o: &[u8; N]) -> bool { return self.n == N; } }
+fn main() -> i32 { let w = W { t: 0u8, n: 2 }; if w == [1i64, 2] { return 1; } return 0; }

@@ -99,6 +99,12 @@ private:
     friend class DeclBuilder;
 };
 
+// ADR 0065 W6: a schema's declaration into a struct mirror (IS_SCHEMA,
+// SCHEMA_CODE, SCHEMA_FIELDS). One writer for sema's declaration and mono's
+// instance clone. `declared`: 0, or 1 = `#[default]`, 2 = `#[retired]`.
+struct LSchemaField { std::string name; uint8_t key = 0; TypeRef type = nullptr; int64_t declared = 0; };
+void lir_mirror_put_schema(DeclBuilder& sd, uint64_t code, const std::vector<LSchemaField>& fields);
+
 // Side table populated by lir_mirror_emit. Read-only after emit completes.
 // Forward maps only: C++ node pointer → its TinyObjectMap mirror ADDRESS in the
 // TypePool arena. Stage D removed the reverse (mirror→node) maps — every consumer
@@ -217,7 +223,7 @@ const uint8_t* lir_mirror_emit_unary        (lir::LProgram& prog, TypeRef ty, st
 const uint8_t* lir_mirror_emit_bin_op       (lir::LProgram& prog, TypeRef ty, std::string_view op, lir_view::ExprRef lhs, lir_view::ExprRef rhs);
 const uint8_t* lir_mirror_emit_field_read   (lir::LProgram& prog, TypeRef ty, lir_view::ExprRef receiver, std::string_view field);
 const uint8_t* lir_mirror_emit_index_read   (lir::LProgram& prog, TypeRef ty, lir_view::ExprRef receiver, lir_view::ExprRef index);
-const uint8_t* lir_mirror_emit_writ_lit   (lir::LProgram& prog, TypeRef ty, const lir::WritValPtr& root, bool has_captures, const std::vector<lir_view::ExprRef>& capture_exprs, const std::vector<TypeRef>& capture_types, uint32_t capture_param_count, std::string_view static_blob = {});
+const uint8_t* lir_mirror_emit_writ_lit   (lir::LProgram& prog, TypeRef ty, const lir::WritValPtr& root, bool has_captures, const std::vector<lir_view::ExprRef>& capture_exprs, const std::vector<TypeRef>& capture_types, uint32_t capture_param_count, std::string_view static_blob = {}, uint8_t frag = 0);
 const uint8_t* lir_mirror_emit_deref        (lir::LProgram& prog, TypeRef ty, lir_view::ExprRef operand, std::string_view dst_field = {});
 const uint8_t* lir_mirror_emit_cast         (lir::LProgram& prog, TypeRef ty, lir_view::ExprRef operand, std::string_view writ_build_fn);
 const uint8_t* lir_mirror_emit_slice_lit    (lir::LProgram& prog, TypeRef ty, lir_view::ExprRef base, lir_view::ExprRef len, std::string_view dst_field = {});
@@ -234,6 +240,8 @@ const uint8_t* lir_mirror_emit_tuple_index  (lir::LProgram& prog, TypeRef ty, li
 const uint8_t* lir_mirror_emit_env_field    (lir::LProgram& prog, TypeRef ty, uint32_t index);
 // ADR 0029 S3.2: stamp a string-rooted write with its root binding's slot.
 void lir_mirror_set_root_slot(lir::LProgram& prog, const uint8_t* stmt_addr, uint32_t slot);
+// An `if` statement's then-block, replaced in place (an FnOnce body's drop of an upvar it does not own).
+void lir_mirror_set_if_then(lir::LProgram& prog, const uint8_t* stmt_addr, lir_view::BlockRef then_block);
 // … and an AddrOf with the slot of the binding it borrows (VAR_SLOT).
 void lir_mirror_set_var_slot(lir::LProgram& prog, const uint8_t* expr_addr, uint32_t slot);
 // ADR 0029 S3.2 R2: rewrite a closure body's references to its captures into

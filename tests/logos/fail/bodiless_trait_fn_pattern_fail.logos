@@ -1,0 +1,12 @@
+// Parameters of trait methods without a body are names or `_` (rustc: "patterns aren't allowed in functions
+// without bodies"; E0642 for a pattern or `ref`, none for `mut`). `mut self`, `mut x`, `(a, b)` were admitted.
+package bodiless_trait_fn_pattern_fail;
+trait T {
+    fn a(mut self);
+    fn b(&self, mut x: i64);
+    fn c((a, b): (i64, i64));
+    fn d(ref x: i64);
+    fn ok(&mut self, _: i64, y: i64);
+    fn body(mut self, mut x: i64) where Self: Sized { x += 1; }
+}
+fn main() {}

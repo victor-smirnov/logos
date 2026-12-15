@@ -21,6 +21,9 @@ use logos.mem.string;              // String
 use logos.mem.fmt;                 // fmt_display_to_string
 use logos.lcm.canon.vocab;
 use logos.lcm.canon.spec;
+use logos.lcm.canon.tydoc;         // a column type's questions, of its document (ADR 0060 D4)
+use logos.lang.writ.type_doc;      // TypeDoc
+use logos.lang.writ.compactify;    // clone, a column's document into the MIR
 use logos.lcm.canon.hir;           // hir_derive — the HIR rules' decisions (ADR 0048 R4)
 
 // ── sections and keys ───────────────────────────────────────────────────────
@@ -51,6 +54,7 @@ pub const MK_DVIEW:    &str = "dview";
 pub const MK_WRIT:     &str = "writ";
 pub const MK_BOUND:    &str = "bound";
 pub const MK_CODEC:    &str = "codec";
+pub const MK_CODEC_TYPE: &str = "codec_type";   // ADR 0060 D4: the codec's type document
 
 pub const FAM_UNBOUNDED:    &str = "ordered_map/unbounded";
 
@@ -235,17 +239,8 @@ fn layout_of<'a>(verdicts: &'a Writ, ctr: &str, stream: &str) -> &'a str {
 /// Its form, implicit measures, searches and column encodings are the HIR
 /// rules' decisions (ADR 0048 R4); their conflicts are its error rows. A rule
 /// that fails to run is an ICE row.
-pub fn mir_of(name: &str, spec: &str, codec: &str, verdicts: &Writ) -> Writ {
-    return mir_of_(name, spec, codec, verdicts, container_facts(name, spec));
-}
-
-/// `mir_of` inside the compiler: its facts follow each column type through
-/// its aliases (`container_facts_in_program`).
-pub fn mir_of_in_program(name: &str, spec: &str, codec: &str, verdicts: &Writ) -> Writ {
-    return mir_of_(name, spec, codec, verdicts, container_facts_in_program(name, spec));
-}
-
-fn mir_of_(name: &str, spec: &str, codec: &str, verdicts: &Writ, facts: Writ) -> Writ {
+pub fn mir_of(name: &str, spec: WAny, codec: WAny, verdicts: &Writ) -> Writ {
+    let facts: Writ = container_facts(name, spec);
     return match hir_derive(&facts) {
         Result::Ok(d) => { mir_build(name, spec, codec, verdicts, &d, "") }
         Result::Err(e) => {
@@ -273,11 +268,11 @@ fn hir_enc_of<'a>(d: &'a Writ, stream: &str, col: &str) -> &'a str {
     return "";
 }
 
-fn mir_build(name: &str, spec: &str, codec: &str, verdicts: &Writ, d: &Writ, ice: &str) -> Writ {
+fn mir_build(name: &str, spec: WAny, codec: WAny, verdicts: &Writ, d: &Writ, ice: &str) -> Writ {
     let doc: Writ = writ_new(65536i64);
     let root: &mut WMap<WString, WAny> = doc.map(10i64);
     let mut cs: ContainerSpec = container_spec_new();
-    let parsed: bool = parse_container_spec(spec, &mut cs);
+    let parsed: bool = parse_spec_doc(spec, &mut cs);
     let vec_k: bool = parsed && str_eq(cs.kind, KIND_VECTOR);
     let map_k: bool = parsed && str_eq(cs.kind, KIND_ORDERED_MAP);
     let mm_k: bool = parsed && str_eq(cs.kind, KIND_MULTIMAP);
@@ -300,8 +295,8 @@ fn mir_build(name: &str, spec: &str, codec: &str, verdicts: &Writ, d: &Writ, ice
         r.set(MK_OVER, if f.len() == 1i64 { mir_s(mir_row(f, 0i64), H_OVER) } else { "" });
         // A labelled tree's label part (R8): the column the HIR made a vector part.
         let lp: bool = hir_rows(d, H_PARTS).len() > 0i64;
-        r.set(K_LABEL, if lp { label_part(cs.label, false) } else { "" });
-        r.set(K_LABEL_TY, if lp { label_part(cs.label, true) } else { "" });
+        r.set(K_LABEL, if lp { col_name(cs.labelc) } else { "" });
+        r.set(K_LABEL_TY, if lp { col_ty_text(cs.labelc, cs.gnames) } else { "" });
         // A vector's statistic (R11.2): Canon judged its columns.
         r.set(K_STATISTICS, if vec_k || map_k || mm_k { cs.statistics } else { "" });
         ctr.push(WAny::from(&*r));
@@ -309,14 +304,6 @@ fn mir_build(name: &str, spec: &str, codec: &str, verdicts: &Writ, d: &Writ, ice
     root.set(MIR_CONTAINER, &*ctr);
     let errs: &mut WArray<WAny> = doc.array(2i64);
     if ice.len() > 0 { err_row(&doc, errs, ERR_CONTAINER_ITEM, ice); }
-    // ADR 0059 R4b: a caller of the analysis spells its columns in Canon's vocabulary.
-    let nc: &str = spec_noncanonical_col(spec);
-    if nc.len() > 0 {
-        let mut m: String = String::from_str("a column type is not canonical (ADR 0059 R4b): `");
-        m.push_str(nc);
-        m.push_str("`");
-        err_row(&doc, errs, ERR_CONTAINER_ITEM, m.as_str());
-    }
     {
         let he: &WArray<WAny> = hir_rows(d, H_ERRORS);
         let mut i: i64 = 0i64;
@@ -361,36 +348,30 @@ fn mir_build(name: &str, spec: &str, codec: &str, verdicts: &Writ, d: &Writ, ice
             r.set(K_NAME, "");
             strs.push(WAny::from(&*r));
         }
-        // columns: "stream.name:ty:p" or "name:ty:p"
-        let mut kty: &str = "";
-        let mut vty: &str = "";
-        {
-            let ce: i64 = cs.entry.len() as i64;
-            let mut a: i64 = 0i64;
+        // columns: the spec document's rows, each typed by its document
+        let mut kd: WAny = WAny::null();
+        let mut vd: WAny = WAny::null();
+        if parsed {
+            let ea: &WArray<WAny> = cs.cols.as_array();
             let mut idx: i64 = 0i64;
-            while a < ce {
-                let b: i64 = cf_next_comma(cs.entry, a, ce);
-                let c1: i64 = cf_find(cs.entry, a, 58u8);
-                let mut c2: i64 = b - 1i64;
-                while c2 > a && str_byte_at(cs.entry, c2) != 58u8 { c2 = c2 - 1i64; }
-                if c1 < 0i64 || c1 >= b || c2 <= c1 { break; }
-                let dot: i64 = cf_dot(cs.entry, a, c1);
-                let st: &str = if dot >= 0i64 { unsafe { cf_sub(cs.entry, a, dot) } } else { "" };
-                let nm: &str = unsafe { cf_sub(cs.entry, if dot >= 0i64 { dot + 1i64 } else { a }, c1) };
-                let ty: &str = unsafe { cf_sub(cs.entry, c1 + 1i64, c2) };
+            while idx < ea.len() {
+                let c: WAny = ea.get(idx);
+                let st: &str = col_stream(c);
+                let nm: &str = col_name(c);
+                let ty: &str = col_ty_text(c, cs.gnames);
                 let key: bool = ((map_k || node_k) && idx == 0i64) || (mm_k && str_eq(st, first_stream));
-                if map_k && idx == 0i64 { kty = ty; }
-                if (map_k && idx == 1i64) || vec_k { vty = ty; }
+                if map_k && idx == 0i64 { kd = col_type(c); }
+                if (map_k && idx == 1i64) || vec_k { vd = col_type(c); }
                 let r: &mut WMap<WString, WAny> = doc.map(8i64);
                 r.set(K_STREAM, st);
                 r.set(K_IDX, idx);
                 r.set(K_NAME, nm);
                 r.set(K_TY, ty);
+                r.set(K_TYPE, clone(&doc, col_type(c)));
                 r.set(MK_ROLE, if seq_k { "symbol" } else if key { "key" } else { "value" });
                 r.set(MK_ENC, hir_enc_of(d, st, nm));
                 cols.push(WAny::from(&*r));
                 idx = idx + 1i64;
-                a = b + 1i64;
             }
         }
         // measures: the declared ones, then the subtree count a positional
@@ -457,10 +438,12 @@ fn mir_build(name: &str, spec: &str, codec: &str, verdicts: &Writ, d: &Writ, ice
             }
         }
         // surface flags, carried until R5/R7 replace them
-        surf.set(MK_DVIEW, map_k && !unbounded && str_eq(kty, "DView") && str_eq(vty, "DView"));
-        surf.set(MK_WRIT, map_k && str_eq(vty, "WritObjectData"));
+        surf.set(MK_DVIEW, map_k && !unbounded && td_is(kd, "DView") && td_is(vd, "DView"));
+        surf.set(MK_WRIT, map_k && td_is(vd, "WritObjectData"));
         surf.set(MK_BOUND, if unbounded { "unbounded" } else { "" });
-        surf.set(MK_CODEC, if unbounded { codec } else { "" });
+        let cdoc: bool = unbounded && td_doc(codec);
+        surf.set(MK_CODEC, if cdoc { TypeDoc::of(codec).name() } else { "" });
+        if cdoc { surf.set(MK_CODEC_TYPE, clone(&doc, codec)); }
     }
     root.set(MIR_STREAMS, &*strs);
     root.set(MIR_COLS, &*cols);
@@ -478,11 +461,10 @@ fn mir_build(name: &str, spec: &str, codec: &str, verdicts: &Writ, d: &Writ, ice
 
 fn push_q(out: &mut String, s: &str) { out.push_str("\""); out.push_str(s); out.push_str("\""); }
 fn push_kv(out: &mut String, k: &str, v: &str) { out.push_str(","); push_q(out, k); out.push_str(":"); push_q(out, v); }
-fn push_ty(out: &mut String, ty: &str) {
-    // `str`, or a type holding it (a tuple key `(str, i64)`): not a value
-    // type, so its spelling is a string, as the emitter writes it.
-    // R22: a user type named from its package (`pkg.Name`) rides as a string, as a str tuple does.
-    if str_eq(ty, "str") || ty_has_str(ty) || cf_find(ty, 0i64, 46u8) >= 0i64 { push_q(out, ty); return; }
+fn push_ty(out: &mut String, c: &WMap<WString, WAny>) {
+    // A bare `str` is the VLE tag; every other column rides a slot (ADR 0060 R3).
+    let ty: &str = mir_s(c, K_TY);
+    if td_str(c.get(K_TYPE)) { push_q(out, "str"); return; }
     out.push_str("<type:"); out.push_str(ty); out.push_str(">");
 }
 
@@ -595,17 +577,17 @@ pub fn mir_cfg_text(mir: &Writ) -> String {
         return out;
     }
     // the ordered maps
-    let kty: &str = mir_s(mir_row(cols, 0i64), K_TY);
-    let vty: &str = mir_s(mir_row(cols, 1i64), K_TY);
     let writ: bool = mir_b(surf, MK_WRIT);
     out.push_str("{\"kind\":\"ordered_map\",\"key\":");
     if mir_b(surf, MK_DVIEW) {
         out.push_str("\"str\",\"value\":\"str\",\"dview\":\"1\"}");
         return out;
     }
-    push_ty(&mut out, kty);
+    push_ty(&mut out, mir_row(cols, 0i64));
     out.push_str(",\"value\":");
-    if writ { push_q(&mut out, "str"); } else { push_ty(&mut out, vty); }
+    if writ { push_q(&mut out, "str"); } else { push_ty(&mut out, mir_row(cols, 1i64)); }
+    // ADR 0020 §4.1: a weight — `sum` over the value column.
+    if cols.len() > 1i64 && has_measure(mir_rows(mir, MIR_MEASURES), "", MFN_SUM, mir_s(mir_row(cols, 1i64), K_NAME)) { push_kv(&mut out, "weight", "1"); }
     if str_eq(fam, FAM_UNBOUNDED) {
         push_kv(&mut out, "bound", mir_s(surf, MK_BOUND));
         out.push_str(",\"codec\":<type:");

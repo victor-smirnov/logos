@@ -1,0 +1,14 @@
+// Closed squeue row generic_unsized_ref_eq_refused: `same(a, b)` at `fn same<T: PartialEq + ?Sized>(a: &T,
+// b: &T)` with `T = [i64]` was refused "type '[i64]' does not implement trait 'PartialEq'": slice `==` was a builtin
+// lowering only, with no `impl<T: PartialEq> PartialEq for [T]` (Rust's). lang.cmp now has it, and `Eq for [T]`.
+// rustc 1.98.1 --edition 2021: exit 1.
+package generic_unsized_ref_eq;
+fn same<T: PartialEq + ?Sized>(a: &T, b: &T) -> bool { a == b }
+fn main() -> i32 {
+    let x = [1i64, 2];
+    let y = [1i64, 2];
+    let a: &[i64] = &x;
+    let b: &[i64] = &y;
+    if same(a, b) { return 1; }
+    return 0;
+}

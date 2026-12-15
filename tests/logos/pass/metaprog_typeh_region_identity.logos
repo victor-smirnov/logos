@@ -1,0 +1,40 @@
+// A metaprog handle is the type itself, regions included: a hook that reached `&'static str` first (a fn's
+// return through fn_sig) and asks `&str` after gets a handle of its own whose spelling is `&str`; before, the
+// handle index was keyed by the uid, which ignores regions as TypeId does, so `&str` answered with the
+// `&'static str` handle and its spelling leaked into generated code (deem circuit `let key: &'static str`).
+// The uid stays region-blind: both handles share it. Logos design (ADR 0059).
+// Expected by hand: every check holds -> probe() == 0 -> exit 0. Each check has its own code (1..5).
+package metaprog_typeh_region_identity;
+use logos.std.compiler.metaprog;
+use logos.lang.str;
+
+pub fn name(k: u64) -> &'static str { if k == 0u64 { return "zero"; } return "many"; }
+
+fn check(off: u32) -> i64 {
+    let st: TypeH = fn_sig("metaprog_typeh_region_identity::name").ret();   // `&'static str` minted first
+    let plain: TypeH = type_named("&str", off);
+    if st.ix == 0u32 || plain.ix == 0u32 { return 1i64; }
+    if st.ix == plain.ix { return 2i64; }
+    if !str_eq(plain.spelling(), "&str") { return 3i64; }
+    if !str_eq(st.spelling(), "&'static str") { return 4i64; }
+    if st.doc_uid() != plain.doc_uid() { return 5i64; }
+    return 0i64;
+}
+
+#[metaprog_handler("rgn")]
+fn rgn_hook(target_offset: u32) -> () {
+    let view: OView = oview_module_ast();
+    if view.holder == (0 as *mut u8) { return; }
+    let mut em: Emitter = Emitter::new();
+    em.emit_target_pkg(&view);
+    em.buf.push_str("pub fn probe() -> i64 { return ");
+    em.buf.push_i64(check(target_offset));
+    em.buf.push_str("i64; }");
+    em.commit();
+    return;
+}
+
+#[rgn]
+pub struct Anchor { pub a: i64 }
+
+fn main() -> i32 { if name(1u64).len() != 4usize { return 9i32; } return probe() as i32; }

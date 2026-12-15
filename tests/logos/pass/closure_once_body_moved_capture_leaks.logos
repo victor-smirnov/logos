@@ -1,0 +1,38 @@
+// An FnOnce body that moves a by-value capture on some paths only (`if c { eat(s); }`), or only part of it
+// (`let d = *b;` over a captured `Box`), drops what is left at the end of `call_once`, as rustc's drop
+// elaboration of the body does. rustc 1.98.1 --edition 2021: `start`, `in 2`, `drops 1 live 0`, exit 3.
+// Closed squeue row closure_once_body_moved_capture_leaks: the body owns the captures it moves as
+// locals (sema adopt_upvar_), so their per-path flags and partial-move skips are a local's.
+package closure_once_body_moved_capture_leaks;
+use logos.mem.boxed; use logos.std.fmt; use logos.lang.alloc; use logos.std.alloc;
+struct Counting;
+static mut GN: usize = 0;
+static mut GD: usize = 0;
+static mut DROPS: i64 = 0;
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 { unsafe { GN += 1; System.alloc(l) } }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { unsafe { GD += 1; System.dealloc(p, l) } }
+}
+fn live() -> isize { unsafe { GN as isize - GD as isize } }
+#[global_allocator]
+static GA: Counting = Counting;
+struct D { n: i64 }
+impl Drop for D { fn drop(&mut self) { unsafe { DROPS += 1; } } }
+fn eat(d: D) { println!("eat {}", d.n); }
+fn run<F: FnOnce()>(f: F) { f(); }
+fn go(c: bool) {
+    let s = D { n: 1 };
+    run(move || { if c { eat(s); } });
+}
+fn main() -> i32 {
+    go(false);
+    println!("start");
+    let l0 = live();
+    let b: Box<D> = Box::new(D { n: 2 });
+    run(move || { let d = *b; println!("in {}", d.n); });
+    let l1 = live();
+    let d = unsafe { DROPS };
+    println!("drops {} live {}", d - 1, l1 - l0);
+    if d == 2 && l1 == l0 { return 3; }
+    return 7;
+}

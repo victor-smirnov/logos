@@ -1,0 +1,8 @@
+// A reassignment and a tuple element judge the length too (rustc E0308).
+package array_lit_length_mismatch_reassign;
+fn main() -> i32 {
+    let mut x: [u8; 3] = [0u8; 3];
+    x = [1u8, 2u8];
+    let t: ([u8; 3], i32) = ([1u8, 2u8], 1);
+    return x[0] as i32 + t.1;
+}

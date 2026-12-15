@@ -1,0 +1,47 @@
+// ADR 0052 C3a: std's forwarding impls `impl<F: Fn* + ?Sized> Fn* for &F / &mut F / Box<F>`
+// reach a `dyn Fn*` object at any F (a closure, a fn item, a `dyn Fn*` handle, nested):
+// each slot calls F's own through the pointer the handle holds; a Box's `call_once`
+// consumes it (F's `call_once`, then the block is freed); an uncalled one drops by its glue.
+package dyn_fn_forwarding_impls;
+use logos.mem.boxed; use logos.std.fmt;
+struct D { x: i64 }
+impl Drop for D { fn drop(&mut self) { println!("drop {}", self.x); } }
+fn dbl(v: i64) -> i64 { return v * 2; }
+fn ap_mut(g: &mut dyn FnMut(i64) -> i64, v: i64) -> i64 { return g(v); }
+fn main() {
+    let f = Box::new(|v: i64| v + 1);
+    let g: &dyn Fn(i64) -> i64 = &f;
+    println!("box closure {}", g(2));
+    let c = |v: i64| v + 10;
+    let r = &c;
+    let g2: &dyn Fn(i64) -> i64 = &r;
+    println!("ref closure {}", g2(2));
+    let mut n: i64 = 0;
+    let mut cm = |v: i64| { n += v; n };
+    let mut rm = &mut cm;
+    println!("mut ref {} {}", ap_mut(&mut rm, 2), ap_mut(&mut rm, 3));
+    let fi = Box::new(dbl);
+    let g3: &dyn Fn(i64) -> i64 = &fi;
+    println!("box fn item {}", g3(4));
+    let bd: Box<dyn Fn(i64) -> i64> = Box::new(|v: i64| v + 100);
+    let rb = &bd;
+    let g4: &dyn Fn(i64) -> i64 = &rb;
+    println!("ref box dyn {}", g4(7));
+    let mut m: i64 = 1;
+    let mut fm = Box::new(move |v: i64| { m += v; m });
+    println!("box mut {} {}", ap_mut(&mut fm, 2), ap_mut(&mut fm, 4));
+    let d = D { x: 1 };
+    let once = Box::new(move |v: i64| { let e = d; v + e.x });
+    let o: Box<dyn FnOnce(i64) -> i64> = Box::new(once);
+    println!("box once {}", o(5));
+    let d2 = D { x: 2 };
+    let shared = Box::new(move |v: i64| { let e = &d2; v + e.x });
+    let o2: Box<dyn FnOnce(i64) -> i64> = Box::new(shared);
+    println!("box once of fn {}", o2(5));
+    let d3 = D { x: 3 };
+    let unused = Box::new(move |v: i64| { let e = &d3; v + e.x });
+    let o3: Box<dyn Fn(i64) -> i64> = Box::new(unused);
+    println!("uncalled {}", 0);
+    drop(o3);
+    println!("end");
+}

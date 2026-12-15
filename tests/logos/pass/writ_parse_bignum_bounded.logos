@@ -7,8 +7,8 @@
 //
 // The fix guards all three accumulation sites:
 //   - parse_number  (scalar): overflow → best-effort f64 (float path)
-//   - typed-map integer key  : saturates to i64::MAX (accum_digit_sat)
-//   - typed-array element    : saturates to i64::MAX (accum_digit_sat)
+//   - typed-map integer key  : refused, outside the key type (ADR 0062 R4b)
+//   - typed-array element    : refused, outside the element type
 // This test drives all three and asserts they return WITHOUT crashing, and that
 // ordinary in-range integers still parse to the exact value.
 package writ_parse_bignum_bounded; use logos.lang.ops;
@@ -33,13 +33,11 @@ fn main() -> i32 {
     let bneg: WAny = parse(h, "-99999999999999999999999999");
     if bneg.is_null() { return 2; }
 
-    // 3) Typed-map integer key overflow (accum_digit_sat path). Must not crash.
-    let m: WAny = parse(h, "<I64,AnyVal>{99999999999999999999999999: 1}");
-    if m.raw() == 12345678i64 { return 3; }   // touch it; any non-crash is a pass
+    // 3) Typed-map integer key overflow: refused, no crash.
+    if writ_parse(h, "<I64,AnyVal>{99999999999999999999999999: 1}").is_ok() { return 3; }
 
-    // 4) Typed-array element overflow (accum_digit_sat path). Must not crash.
-    let a: WAny = parse(h, "<I64>[99999999999999999999999999]");
-    if a.raw() == 12345678i64 { return 4; }
+    // 4) Typed-array element overflow: refused, no crash.
+    if writ_parse(h, "<I64>[99999999999999999999999999]").is_ok() { return 4; }
 
     // 5) In-range integers must still parse to the EXACT value (guard is inert
     //    below the overflow threshold).

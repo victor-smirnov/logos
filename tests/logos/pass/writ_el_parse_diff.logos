@@ -1,0 +1,29 @@
+// ADR 0059 X4 / ADR 0062: EL expressions (one per line of writ_el_parse_diff.el) parsed by the peg_gen_logos parser
+// (logos.mem.writ.el_parser); writ_exerciser_el parses the same corpus with the parser peg_gen_cpp generates from the
+// same el.peg and must print the same trees. The last lines are malformed: both sides must refuse them.
+package writ_el_parse_diff; use logos.lang.ops;
+use logos.std.fmt;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.mem.writ.stringify;
+use logos.mem.writ.el_parser;
+use logos.lang.rc;
+use logos.lang.str;
+use logos.mem.string;
+
+fn main() -> i32 {
+    let all: &str = include_str!("writ_el_parse_diff.el");
+    let n: i64 = all.len() as i64;
+    let mut p: i64 = 0;
+    while p < n {
+        let mut q: i64 = p;
+        while q < n && str_byte_at(all, q) != 10u8 { q = q + 1; }
+        let t: &str = unsafe { str_from_raw((all.as_ptr() as i64 + p) as *const u8, (q - p) as usize) };
+        let rc: Rc<Writ> = writ_rc(65536);
+        let h: &Writ = rc.deref();
+        let root: WAny = parse_expr(t, h);
+        if root.is_null() { println!("<parse-error>"); } else { println!("{}", stringify(root).as_str()); }
+        p = q + 1;
+    }
+    return 0;
+}

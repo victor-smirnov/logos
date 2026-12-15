@@ -1,0 +1,37 @@
+// `<A as Tr>::f()` where `type A = S<u64, bool>` and the impl is generic:
+// the alias's arguments are the impl's, bound through the impl's Self
+// pattern — as `S::<u64, bool>::f()` gives them. They were inferred from the
+// call's arguments instead (there are none), and the call was refused (E0282).
+// The impl lists its parameters in the other order than S does.
+//
+// Expected by hand: X = bool (1 byte), Y = u64 (8 bytes) → 1 8.
+package test;
+
+use logos.lang.marker;
+use logos.lang.mem;
+use logos.mem.string;
+use logos.std.io;
+
+pub trait Tr { fn sizes() -> (usize, usize); }
+pub struct S<P, Q> { _p: PhantomData<P>, _q: PhantomData<Q> }
+impl<X, Y> Tr for S<Y, X> {
+    fn sizes() -> (usize, usize) { return (size_of::<X>(), size_of::<Y>()); }
+}
+
+type A = S<u64, bool>;
+
+fn run_all() -> i32 {
+    let (x, y) = <A as Tr>::sizes();
+    let mut out: String = String::new();
+    out.push_i64(x as i64);
+    out.push_str(" ");
+    out.push_i64(y as i64);
+    println_string(&out);
+    return if x == 1 && y == 8 { 0i32 } else { 2i32 };
+}
+
+fn main() -> i32 {
+    let rc: i32 = run_all();
+    if rc != 0i32 { eprintln_string(&String::from("FAIL qualified_call_through_generic_alias")); return 1i32; }
+    return 0i32;
+}

@@ -1,0 +1,23 @@
+// Inherent impls a crate may write (rustc admits each): its own struct, enum, generic struct (whole or at one
+// argument), a struct declared below the impl, through a type alias, and its own trait's object (`impl dyn Tr`).
+package local_inherent_impl_targets;
+use logos.std.fmt;
+struct L { n: i64 }
+enum LE { A, B }
+trait Tr { fn t(&self) -> i64; }
+impl Tr for L { fn t(&self) -> i64 { self.n } }
+struct G<T> { v: T }
+impl L { fn z(&self) -> i64 { self.n } }
+impl LE { fn z(&self) -> i64 { match self { LE::A => 5, LE::B => 6 } } }
+impl dyn Tr { fn z(&self) -> i64 { self.t() + 1 } }
+impl<T> G<T> { fn k(&self) -> i64 { 7 } }
+impl G<i64> { fn z(&self) -> i64 { self.v } }
+type A = L;
+impl A { fn y(&self) -> i64 { self.n + 10 } }
+impl Later { fn z(&self) -> i64 { 24 } }
+struct Later;
+fn main() {
+    let l = L { n: 4 };
+    let d: &dyn Tr = &l;
+    println!("{} {} {} {} {} {} {}", l.z(), LE::A.z(), d.z(), G { v: 1 }.k(), G { v: 8i64 }.z(), l.y(), Later.z());
+}

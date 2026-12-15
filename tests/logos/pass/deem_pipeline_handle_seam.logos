@@ -67,13 +67,13 @@ pub deem q1(m: &<typeof(Led) as CtrFamily>::Handle) {
 // ── SEAM 2'S INSTRUMENT ────────────────────────────────────────────────────
 // Incremented in the source iterator's `next()` and NOWHERE else.
 //
-// ⚠ IT IS A POINTER TO A LOCAL, NOT A `static mut`, AND THE REASON IS A
-// RECORDED DEFECT: a module holding a `static mut`, a family deem AND a
-// native-source deem does not compile — `logosc-metaprog: jit add_module:
-// Duplicate definition of symbol 'test$PULLED'` — the same metaprog/JIT defect
-// `pass/deem_order_desc_elision` records at its own split. This fixture needs
-// all three in ONE module (that IS the arm: a handle-fed chain), so the counter
-// moves off the module surface instead of the fixture being split in half.
+// It is a pointer to a local, not a `static mut`, because a module holding a
+// `static mut`, a family deem AND a native-source deem did not compile
+// (`jit add_module: Duplicate definition of symbol 'test$PULLED'`). That
+// defect is FIXED (`m6_prev_jit_globals`; pinned by
+// `pass/deem_static_mut_family_native_one_module`); the pointer stays, as a
+// counter off the module surface works either way.
+//
 pub struct SeamSrc<'a> { pub rows: &'a [(u64, u64)], pub ctr: *mut i64 }
 
 pub struct SeamIter<'a> { pub rows: &'a [(u64, u64)], pub i: usize, pub ctr: *mut i64 }

@@ -215,6 +215,9 @@ pub trait RowIndex<K> {
     fn ix_admits(self: &Self, v: WAny, id: K) -> bool;
     /// The identities holding cell `v`, in the index's order.
     fn ix_lookup(self: &Self, v: WAny) -> Vec<K>;
+    /// The identities whose cell is `>= v` (`up`) or `<= v`, `strict` leaving
+    /// out `v` itself, in the index's order — a range over the column.
+    fn ix_from(self: &Self, v: WAny, up: bool, strict: bool) -> Vec<K>;
     fn ix_add(self: &mut Self, v: WAny, id: K) -> Result<(), TableError>;
     fn ix_drop(self: &mut Self, v: WAny, id: K) -> Result<(), TableError>;
 }
@@ -239,6 +242,22 @@ impl<V: IndexValue, I: IndexId, M: KeySet<(V, I)>> RowIndex<I> for UniqueIndex<V
         }
         return out;
     }
+    fn ix_from(self: &Self, v: WAny, up: bool, strict: bool) -> Vec<I> {
+        let mut out: Vec<I> = Vec::new();
+        match V::from_cell(v) {
+            Option::Some(x) => {
+                let mut ks = if up { self.m.ks_keys_ge((x.clone(), I::id_min())) } else { self.m.ks_keys_le((x.clone(), I::id_max())) };
+                loop {
+                    match ks.next() {
+                        Option::Some(k) => { if !(strict && k.0 == x) { out.push(k.1); } }
+                        Option::None => { break; }
+                    }
+                }
+            }
+            Option::None => {}
+        }
+        return out;
+    }
     fn ix_add(self: &mut Self, v: WAny, id: I) -> Result<(), TableError> {
         match V::from_cell(v) { Option::Some(x) => { return self.add(x, id); } Option::None => { return Result::Ok(()); } }
     }
@@ -257,6 +276,28 @@ impl<V: IndexValue, I: IndexId, M: BytesMap<V>> RowIndex<I> for MultiIndex<V, I,
     fn ix_admits(self: &Self, _v: WAny, _id: I) -> bool { return true; }
     fn ix_lookup(self: &Self, v: WAny) -> Vec<I> {
         return match V::from_cell(v) { Option::Some(x) => self.lookup(x), Option::None => Vec::new() };
+    }
+    fn ix_from(self: &Self, v: WAny, up: bool, strict: bool) -> Vec<I> {
+        let mut out: Vec<I> = Vec::new();
+        match V::from_cell(v) {
+            Option::Some(x) => {
+                let mut ks = if up { self.m.bm_keys_ge(x.clone()) } else { self.m.bm_keys_le(x.clone()) };
+                loop {
+                    match ks.next() {
+                        Option::Some(k) => {
+                            if !(strict && k == x) {
+                                let b: Vec<u8> = self.run(k);
+                                let mut at: usize = 0;
+                                while at < b.len() { out.push(I::id_at(&b, at)); at = at + 8; }
+                            }
+                        }
+                        Option::None => { break; }
+                    }
+                }
+            }
+            Option::None => {}
+        }
+        return out;
     }
     fn ix_add(self: &mut Self, v: WAny, id: I) -> Result<(), TableError> {
         match V::from_cell(v) { Option::Some(x) => { return self.add(x, id); } Option::None => { return Result::Ok(()); } }

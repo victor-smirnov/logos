@@ -1,0 +1,12 @@
+// `metacall` of a fn returning a struct without pointers: the value is computed at compile time and
+// frozen as its bytes; each read builds it anew (A2/A6). The tuple's literal takes its declared type.
+package metacall_aggregate_return;
+struct Pair { a: i64, b: i64 }
+fn make_pair(x: i64) -> Pair { return Pair { a: x, b: x * 10 }; }
+fn mk_t() -> (u8, i64) { return (3u8, 40); }
+fn main() -> i32 {
+    let p: Pair = metacall make_pair(2);
+    let q = metacall make_pair(1);
+    let t = metacall mk_t();
+    return (p.a + p.b + q.b + t.1) as i32 + t.0 as i32;
+}

@@ -32,13 +32,13 @@
 //   the whole source before it can sort it. `PULLED` is asserted for both.
 //
 // ⚠ THE COMPANION FIXTURE IS `pass/deem_order_desc_elision`, which holds the
-// ADMIT half over a family walk. They are apart for a mechanical reason worth
-// recording rather than working around silently: a module holding a `static
-// mut`, a container-family deem AND a native-source deem fails to compile with
-// `logosc-metaprog: jit add_module: Duplicate definition of symbol 'test$…'` —
-// two metaprog rounds re-add the module's static to the JIT. Minimal repro:
-// that exact trio, nothing else. It is a metaprog/JIT defect independent of
-// S3, and the split here is a fixture boundary, not a fix.
+// ADMIT half over a family walk. They were split because a module holding a
+// `static mut`, a container-family deem AND a native-source deem failed to
+// compile (`jit add_module: Duplicate definition of symbol 'test$…'`: every
+// metaprog round redefined the static in the shared meta-JIT). FIXED
+// (`m6_prev_jit_globals`); the trio in one module is
+// `pass/deem_static_mut_family_native_one_module`. The split stays: it is the
+// correct seam regardless.
 package test;
 use logos.std.wql.source;      // the query plane's source vocabulary (#342)
 

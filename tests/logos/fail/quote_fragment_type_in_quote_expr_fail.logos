@@ -1,0 +1,17 @@
+// ADR 0059 D5: `quote_type!` with an antiquote is built by the substitution shim, which
+// tags its result a TYPE from the quote; spliced into a `quote_expr!` where an
+// expression goes it is refused.
+package quote_fragment_type_in_quote_expr_fail;
+use logos.std.compiler.metaprog;
+#[metaprog_handler("pk")]
+fn pk_hook(t: u32) -> () {
+    let h: TypeH = type_named("i64", t);
+    let ty: ExprBlob = quote_type! { #h };
+    let e: ExprBlob = quote_expr! { #(ty) + 1i64 };
+    let b: QuoteItemBlob = quote_item! { fn fv() -> i64 { return #(e); } };
+    unsafe { logos_emit_item_blob_subst(&b); }
+    return;
+}
+#[pk]
+pub struct Anchor { pub a: i64 }
+fn main() -> i32 { return 0i32; }

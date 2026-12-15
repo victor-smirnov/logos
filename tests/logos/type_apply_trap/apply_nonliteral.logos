@@ -24,6 +24,6 @@ fn nm() -> &'static str { return "Pair"; }
 
 fn main() -> i32 { unsafe {
     let t = type_apply(nm(), [type_of::<i32>(), type_of::<bool>()]);
-    if t.uid == (0 as u64) { return 1i32; }
+    if t.uid() == 0u128 { return 1i32; }
     return 0i32;
 } }

@@ -116,7 +116,7 @@
       "id": "grammar.metaprog.quote-ty",
       "domain": "grammar",
       "title": "quote_ty! macro",
-      "statement": "quote_ty_expr ::= 'quote_ty' '!' '{' type_ref '}' ; body is a single type expression producing a first-class Type literal (same Type{kind,name,size} shape as type_of::<T>()).",
+      "statement": "quote_ty_expr ::= 'quote_ty' '!' '{' type_ref '}' ; body is a single type expression producing a first-class Type value (the same view of T's document type_of::<T>() gives).",
       "evidence": [
         "tools/peg_gen_cpp/grammars/logos.peg#L3068-L3069"
       ],

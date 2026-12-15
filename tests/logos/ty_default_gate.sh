@@ -9,11 +9,18 @@
 # the fallback, so the sensor is proven live on every run.
 set -u
 LOGOSC="$1"; TSRC="$2"; FACTS="$3"
-n=$(ls -d "$FACTS"/*/ 2>/dev/null | wc -l)
+# The population is the pass fixtures that exist, not the facts directories: a
+# fixture deleted or renamed leaves its old directory behind (`zz_probe_comp`).
+traces=()
+for f in "$TSRC"/pass/*.logos; do
+    t="$FACTS/$(basename "$f" .logos)/plan.err"
+    [ -f "$t" ] && traces+=("$t")
+done
+n=${#traces[@]}
 if [ "$n" -lt 4000 ]; then
     echo "FAIL: $n fixture trace(s) under $FACTS, floor 4000 — the census went vacuous"; exit 1
 fi
-hits=$(grep -l "^\[plan\] ty-default " "$FACTS"/*/plan.err 2>/dev/null)
+hits=$(grep -l "^\[plan\] ty-default " "${traces[@]}" 2>/dev/null)
 if [ -n "$hits" ]; then
     echo "FAIL: a pass fixture reads a name as the i64 baseline:"
     for f in $hits; do echo "  $(basename "$(dirname "$f")"): $(grep -h '^\[plan\] ty-default ' "$f" | sort -u | sed 's/\[plan\] ty-default //; s/ —.*//' | tr '\n' ' ')"; done

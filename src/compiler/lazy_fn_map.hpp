@@ -3,6 +3,7 @@
 
 #include <logos/compiler/str_map.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -47,6 +48,9 @@ public:
         o.m_.clear();
         archived_ = std::exchange(o.archived_, 0);
         src_ = std::move(o.src_);
+        pool_ = std::exchange(o.pool_, nullptr);
+        loaded_ = std::move(o.loaded_);
+        o.loaded_.clear();
         erased_ = std::move(o.erased_);
         o.erased_.clear();
         return *this;
@@ -87,6 +91,21 @@ public:
         if (src_) src_->keys([&](std::string_view k) { (void)materialize(k); });
     }
     const Source* source() const { return src_.get(); }
+    // The pool this map's archive entries are read into. The Source is shared by every checker that
+    // installs the snapshot, so it is bound again at each load: a lookup from a kept round checker
+    // (a metaprogram hook's query) read into the pool the last installer bound, freed by then.
+    void bind(TypePool* pool) { pool_ = pool; }
+    // Entries read since `load_mark()` leave again: their types are in a pool that dies before the map
+    // is handed on (a kept round checker's scratch), and the next holder reads them into its own.
+    size_t load_mark() const { return loaded_.size(); }
+    void unload_since(size_t mark) {
+        for (size_t i = mark; i < loaded_.size(); ++i)
+            if (auto it = m_.find(loaded_[i]); it != m_.end() && it->second.from_archive) {
+                --archived_;
+                m_.erase(it);
+            }
+        loaded_.resize(std::min(mark, loaded_.size()));
+    }
     void attach(std::shared_ptr<const Source> s) {
         src_ = std::move(s);
         if (src_) m_.reserve(m_.size() + src_->count());   // a materialization never rehashes
@@ -97,13 +116,17 @@ private:
     iterator materialize(std::string_view k) const {
         if (auto it = m_.find(k); it != m_.end() || !src_ || erased_.count(k)) return it;
         V v;
+        if (pool_) src_->bind(pool_);
         if (!src_->load(k, v)) return m_.end();
         ++archived_;
+        loaded_.emplace_back(k);
         return m_.emplace(std::string(k), std::move(v)).first;
     }
     mutable Map m_;
     mutable size_t archived_ = 0;   // entries with from_archive
     std::shared_ptr<const Source> src_;
+    TypePool* pool_ = nullptr;
+    mutable std::vector<std::string> loaded_;   // archive keys in load order (load_mark)
     StrSet erased_;   // archive keys the program erased
 };
 

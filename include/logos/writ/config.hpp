@@ -18,6 +18,14 @@ enum class ErrCode : uint64_t {
     field_dropped  = 0x0001'0004,  // TinyObjectMap::put could not store the field
                                    // (key past the bitmap, or map at capacity).
                                    // Previously reported as SUCCESS.
+    unencodable    = 0x0001'0005,  // binary_encode: a kind the binary format has no
+                                   // body for, or nesting past the depth bound
+    bad_image      = 0x0001'0006,  // a document image shorter than its header, or
+                                   // not 8-aligned (WritCtr::from_buffer)
+    too_deep       = 0x0001'0007,  // a copy nested past DeepCopyState::kCopyMaxDepth,
+                                   // or an object it could not copy
+    unknown_type   = 0x0001'0008,  // a user datatype code nobody registered
+                                   // (user_datatype.hpp, ADR 0062 R11g)
 };
 
 // Strong offset type — kept for SERIALIZATION (a compacted single-segment blob is

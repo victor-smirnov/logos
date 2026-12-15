@@ -7,10 +7,10 @@
 // Tests a generic method whose where-clause `A: Foo<B>` discharges through impls.
 package where_clause_method_substitution_b146;
 
-trait FooT<T> { fn dummy(self: &X, arg: T) { } }
+trait FooT<T> { fn dummy(&self, arg: T) { } }
 
 trait BarT<A> {
-    fn method<B>(self: &i64) where A: FooT<B>;
+    fn method<B>(&self) where A: FooT<B>;
 }
 
 struct S { _z: i64 }

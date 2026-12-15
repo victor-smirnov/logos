@@ -45,11 +45,11 @@ pub trait PartialOrd: PartialEq {
 // `*self == *other` returns false when either side is NaN. These
 // can't impl Eq (no total order on NaN) but PartialEq is enough for
 // the common `assert_eq!(a, b)` driver pattern.
-impl PartialEq for f32 { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
-impl PartialEq for f64 { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for f32 { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for f64 { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 // IEEE order: a NaN on either side is incomparable.
 impl PartialOrd for f32 {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+    #[inline] fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         if *self < *other { return Option::Some(Ordering::Less); }
         if *self > *other { return Option::Some(Ordering::Greater); }
         if *self == *other { return Option::Some(Ordering::Equal); }
@@ -57,7 +57,7 @@ impl PartialOrd for f32 {
     }
 }
 impl PartialOrd for f64 {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+    #[inline] fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         if *self < *other { return Option::Some(Ordering::Less); }
         if *self > *other { return Option::Some(Ordering::Greater); }
         if *self == *other { return Option::Some(Ordering::Equal); }
@@ -65,30 +65,30 @@ impl PartialOrd for f64 {
     }
 }
 
-impl PartialEq for i32 { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for i32 { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for i32 {}
-impl PartialEq for i64 { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for i64 { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for i64 {}
-impl PartialEq for u32 { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for u32 { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for u32 {}
-impl PartialEq for u64 { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for u64 { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for u64 {}
-impl PartialEq for u8 { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for u8 { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for u8 {}
-impl PartialEq for i8 { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for i8 { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for i8 {}
-impl PartialEq for u16 { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for u16 { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for u16 {}
-impl PartialEq for i16 { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for i16 { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for i16 {}
-impl PartialEq for bool { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for bool { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for bool {}
 // `()` has one value: every two units are equal (Rust `impl PartialEq for ()`).
-impl PartialEq for () { fn eq(&self, _other: &Self) -> bool { return true; } }
+impl PartialEq for () { #[inline] fn eq(&self, _other: &Self) -> bool { return true; } }
 impl Eq for () {}
-impl PartialEq for usize { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for usize { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for usize {}
-impl PartialEq for isize { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for isize { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for isize {}
 // THE 128-BIT AND PACKED WIDTHS. These were held out by a comment claiming that
 // `impl Eq for u128 { *self == *other }` SEGFAULTS AT THE CALL. It does not, and
@@ -98,19 +98,19 @@ impl Eq for isize {}
 // true and exits 0. The exercise is `wql_el_cmp_measured` — it calls `eqv::<K>`,
 // a generic that can only reach the value through the trait method, on every
 // lattice type including these six, and it is where a real one would surface.
-impl PartialEq for u128 { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for u128 { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for u128 {}
-impl PartialEq for i128 { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for i128 { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for i128 {}
-impl PartialEq for u56 { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for u56 { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for u56 {}
-impl PartialEq for i56 { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for i56 { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for i56 {}
-impl PartialEq for u24 { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for u24 { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for u24 {}
-impl PartialEq for i24 { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for i24 { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for i24 {}
-impl PartialEq for char { fn eq(&self, other: &Self) -> bool { return *self == *other; } }
+impl PartialEq for char { #[inline] fn eq(&self, other: &Self) -> bool { return *self == *other; } }
 impl Eq for char {}
 impl PartialEq for str {
     fn eq(&self, other: &Self) -> bool {
@@ -175,6 +175,36 @@ impl<T: PartialEq, const N: usize> PartialEq for [T; N] {
     }
 }
 impl<T: Eq, const N: usize> Eq for [T; N] {}
+
+// Rust's `impl<T: PartialEq> PartialEq for [T]`: `[T]` meets a `PartialEq` bound (`fn same<T:
+// PartialEq + ?Sized>(a: &T, b: &T)` at `T = [i64]`), comparing as `slice_eq` does.
+impl<T: PartialEq> PartialEq for [T] {
+    fn eq(&self, other: &Self) -> bool { return slice_eq(self, other); }
+}
+impl<T: Eq> Eq for [T] {}
+
+/// `a[i] == b[i]` for every `i` of two equally long slices of possibly different element types (Rust's
+/// `[T]: PartialEq<[U; N]>`, `Vec<T>: PartialEq<&[U]>`, … all compare through `T: PartialEq<U>`).
+pub fn slice_eq_by<T: PartialEq<U>, U>(a: &[T], b: &[U]) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut i: usize = 0;
+    while i < a.len() {
+        if !a[i].eq(&b[i]) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+// A slice against an array, by value or by reference (Rust's `impl<T: PartialEq<U>, U, const N: usize>
+// PartialEq<[U; N]> for [T]` and its `&[T]` / `&[U; N]` forms).
+impl<T: PartialEq<U>, U, const N: usize> PartialEq<[U; N]> for [T] {
+    fn eq(&self, other: &[U; N]) -> bool { let o: &[U] = other; return slice_eq_by(self, o); }
+}
+impl<'a, T: PartialEq<U>, U, const N: usize> PartialEq<[U; N]> for &'a [T] {
+    fn eq(&self, other: &[U; N]) -> bool { let o: &[U] = other; return slice_eq_by(*self, o); }
+}
+impl<'a, 'b, T: PartialEq<U>, U, const N: usize> PartialEq<&'b [U; N]> for &'a [T] {
+    fn eq(&self, other: &&'b [U; N]) -> bool { let o: &[U] = *other; return slice_eq_by(*self, o); }
+}
 
 /// Element-wise equality of two slices (Rust's `impl PartialEq for [T]`): equal
 /// lengths and `a[i] == b[i]` for every `i`. The lowering of `==` / `!=` over

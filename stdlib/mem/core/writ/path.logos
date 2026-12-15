@@ -1,0 +1,87 @@
+// logos.mem.writ.path — path search over a writ value tree (ADR 0062 R7e, Hermes
+// Value::search). A path is an EL expression (ADR 0062 R7e-2b, User:
+// "путь = EL"), parsed by the generated EL parser (el.peg); search walks its IR
+// over the path subset: a root name, `.key` steps, `[n]` integer indices and
+// `["key"]` map keys, a key that is no identifier (`a.b[2].c`, `m["a b"]`). Writ/C++ writ::search parses with the C++ parser generated from
+// the same grammar and walks the same subset.
+//
+// Answers: a text the grammar rejects is Err(the end of the furthest token the
+// parser consumed, 0 when none); an EL expression outside the subset (`a + 1`,
+// `f(x)`, a key with an escape outside Rust's set) is Err(its node's offset); a path that does not resolve
+// (absent key, index out of range, a step into the wrong kind) is Ok(None).
+
+package logos.mem.writ.path;
+
+use logos.lang.writ.container;  // Writ, writ_new
+use logos.lang.writ.anyval;     // WAny
+use logos.lang.writ.array;      // WArray<WAny>
+use logos.lang.writ.wmap;       // WMap<WString, WAny>
+use logos.lang.writ.wstring;    // WString
+use logos.mem.writ.el_ir;       // SExpr
+use logos.mem.writ.el_parser;   // parse_expr_far_at
+use logos.mem.writ.el_lit;      // el_str_unescape
+use logos.mem.string;
+use logos.lang.str;
+use logos.lang.result;
+use logos.lang.option;
+
+// One step's answer: Err(offset) outside the subset, Ok(None) unresolved.
+fn walk(v: WAny, e: SExpr) -> Result<Option<WAny>, i64> {
+    match e {
+        SExpr::Field(f) => {
+            let mut cur: WAny = v;
+            let bref: WRef<SExpr> = f.base;
+            if !bref.any().is_null() {
+                match walk(v, f.base_expr())? {
+                    Option::Some(b) => { cur = b; }
+                    Option::None => { return Result::Ok(Option::None); }
+                }
+            }
+            if !cur.is_map() { return Result::Ok(Option::None); }
+            let got: WAny = cur.as_map().get(f.name);
+            if got.is_null() { return Result::Ok(Option::None); }
+            return Result::Ok(Option::Some(got));
+        }
+        SExpr::Index(ix) => {
+            let k: SExpr = ix.index_expr();
+            let mut idx: i64 = -1i64;
+            match k {
+                SExpr::Lit(l) => {
+                    if l.val.is_string() {          // `a["k"]`: a map key, its literal's value
+                        let mut key: String = String::new();
+                        if !el_str_unescape(l.val.as_wstr(), &mut key) { return Result::Err(k.soff()); }
+                        match walk(v, ix.base_expr())? {
+                            Option::Some(b) => {
+                                if !b.is_map() { return Result::Ok(Option::None); }
+                                let got: WAny = b.as_map().get(key.as_str());
+                                if got.is_null() { return Result::Ok(Option::None); }
+                                return Result::Ok(Option::Some(got));
+                            }
+                            Option::None => { return Result::Ok(Option::None); }
+                        }
+                    }
+                    if l.val.is_int() { idx = l.val.as_i64(); }
+                }
+                _ => { }
+            }
+            // A literal past i64 is poisoned to i64::MIN: negative, so refused too.
+            if idx < 0i64 { return Result::Err(k.soff()); }
+            match walk(v, ix.base_expr())? {
+                Option::Some(b) => {
+                    if b.is_array() && idx < b.as_array().len() { return Result::Ok(Option::Some(b.as_array().get(idx))); }
+                    return Result::Ok(Option::None);
+                }
+                Option::None => { return Result::Ok(Option::None); }
+            }
+        }
+        _ => { return Result::Err(e.soff()); }
+    }
+}
+
+pub fn search(v: WAny, path: &str) -> Result<Option<WAny>, i64> {
+    let doc: Writ = writ_new(4096i64);
+    let mut root: WAny = WAny::null();
+    let far: i64 = parse_expr_far_at(path, &doc, &mut root);
+    if root.is_null() { return Result::Err(far); }
+    return walk(v, root.view::<SExpr>());
+}

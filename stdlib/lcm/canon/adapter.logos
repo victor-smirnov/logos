@@ -29,33 +29,22 @@ use logos.mem.bt.map;              // the adapter traits (hub — also carries
                                    // the module edge for the emitted impls)
 use logos.mem.string;
 
-// the encodable integer set (u64-castable cells; bool excluded in v0 —
-// its cast verdict rides the Canon column rules, not this adapter)
-fn ad_is_int(t: &SView) -> bool {
-    let names: [&str; 10] = ["u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64",
-                            "usize", "isize"];
-    let mut i: usize = 0;
-    while i < 10 {
-        if sview_eq_str(t, names[i]) {
-            return true;
-        }
-        i = i + 1;
-    }
-    return false;
+// The field classes are read from the type handles (ADR 0059 R4), not from the
+// written spelling: an alias field (`type Id = u64; id: Id`) is its target's
+// class. The encodable integer set: u64-castable cells; bool excluded in v0 (its
+// cast verdict rides the Canon column rules, not this adapter).
+fn ad_is_int(t: TypeH) -> bool {
+    let k: u32 = t.kind();
+    return k == TYPE_KIND_U8 || k == TYPE_KIND_U16 || k == TYPE_KIND_U32 || k == TYPE_KIND_U64
+        || k == TYPE_KIND_I8 || k == TYPE_KIND_I16 || k == TYPE_KIND_I32 || k == TYPE_KIND_I64
+        || k == TYPE_KIND_USIZE || k == TYPE_KIND_ISIZE;
 }
 
-fn sview_eq_str(v: &SView, s: &str) -> bool {
-    if v.len != s.len() as u64 {
-        return false;
-    }
-    let mut i: u64 = 0u64;
-    while i < v.len {
-        if unsafe { *v.ptr.add(i as usize) } != str_byte_at(s, i as i64) {
-            return false;
-        }
-        i = i + 1u64;
-    }
-    return true;
+// `str`, or a reference to it (`&str`, `&'a str`).
+fn ad_is_str(t: TypeH) -> bool {
+    let k: u32 = t.kind();
+    if k == TYPE_KIND_STR { return true; }
+    return (k == TYPE_KIND_REF || k == TYPE_KIND_SLICE) && t.ref_pointee().kind() == TYPE_KIND_STR;
 }
 
 fn ad_err(prefix: &str, nm: &SView, field: &SView, detail: &str) {
@@ -72,14 +61,6 @@ fn ad_err(prefix: &str, nm: &SView, field: &SView, detail: &str) {
     msg.push_str(prefix);
     msg.push_str(detail);
     error(msg.as_str());
-}
-
-// A borrowed `str` type node (`&str`, `&'a str`): REF_TYPE (129) over a POINTEE
-// (key 18) named `str`. Such a node has no NAME of its own.
-fn ad_ref_str(view: &OView, t: WAny) -> bool {
-    if t.is_null() || (view.ast_node_code(t) & (0xFFFF as u64)) != (129 as u64) { return false; }
-    let p: WAny = view.tiny_map_get(t, 18 as u8);
-    return !p.is_null() && sview_eq_str(&view.ast_node_name(p), "str");
 }
 
 #[metaprog_handler("batch_entry")]
@@ -106,26 +87,35 @@ fn batch_entry_hook(target_offset: u32) -> () {
     let f1: WAny = view.ast_struct_field(item, 1u64);
     let f0n: SView = view.ast_field_name(f0);
     let f1n: SView = view.ast_field_name(f1);
-    let f0t: SView = view.ast_field_type_name(f0);
-    let f1t: SView = view.ast_field_type_name(f1);
+    let tt: TypeH = target_type();
+    let t0: TypeH = tt.field_type(0u64);
+    let t1: TypeH = tt.field_type(1u64);
+    let h_vec: TypeH = type_named("logos.mem.collections.vec.Vec", target_offset);
 
-    if !ad_is_int(&f0t) {
+    if !ad_is_int(t0) {
         ad_err("the KEY field must be an integer type (u8..u64 / i8..i64 / usize / isize)",
                &nm_sv, &f0n, "");
         return;
     }
     let kf: Ident = Ident { ptr: f0n.ptr, len: f0n.len };
+    // The item's generic header, carried as the standard derives carry it.
+    let sh: DeriveShape = derive_shape_of(&view, item);
+    let lparams: Vec<Ident> = sh.lparams;
+    let tparams: Vec<Ident> = sh.tparams;
+    let cparams: Vec<Ident> = sh.cparams;
+    let ctypes: Vec<Ident> = sh.ctypes;
+    let gargs: Vec<Ident> = sh.gargs;
     let vf: Ident = Ident { ptr: f1n.ptr, len: f1n.len };
 
-    if ad_is_int(&f1t) {
+    if ad_is_int(t1) {
         // fast map entry
         let blob: QuoteItemBlob = quote_item! {
             use logos.mem.bt.map;
-            impl BatchMapEntry for #nm {
-                fn key_cell(self: &#nm) -> u64 {
+            impl<#( #lparams ),*, #( const #cparams: #ctypes ),*, #( #tparams ),*> BatchMapEntry for #nm<#( #gargs ),*> {
+                fn key_cell(self: &Self) -> u64 {
                     return self.#kf as u64;
                 }
-                fn val_cell(self: &#nm) -> u64 {
+                fn val_cell(self: &Self) -> u64 {
                     return self.#vf as u64;
                 }
             }
@@ -133,15 +123,15 @@ fn batch_entry_hook(target_offset: u32) -> () {
         unsafe { logos_emit_item_blob_subst(&blob); }
         return;
     }
-    if sview_eq_str(&f1t, "str") || ad_ref_str(&view, view.ast_type_child(f1)) {
+    if ad_is_str(t1) {
         // volume map entry
         let blob: QuoteItemBlob = quote_item! {
             use logos.mem.bt.map;
-            impl BatchMapEntryVol for #nm {
-                fn key_cell(self: &#nm) -> u64 {
+            impl<#( #lparams ),*, #( const #cparams: #ctypes ),*, #( #tparams ),*> BatchMapEntryVol for #nm<#( #gargs ),*> {
+                fn key_cell(self: &Self) -> u64 {
                     return self.#kf as u64;
                 }
-                fn val_str(self: &#nm) -> &str {
+                fn val_str(self: &Self) -> &str {
                     return self.#vf;
                 }
             }
@@ -149,9 +139,8 @@ fn batch_entry_hook(target_offset: u32) -> () {
         unsafe { logos_emit_item_blob_subst(&blob); }
         return;
     }
-    if sview_eq_str(&f1t, "Vec") {
-        let a0: SView = view.ast_field_type_arg0_name(f1);
-        if !sview_eq_str(&a0, "u64") {
+    if t1.arg_count() > 0u64 && t1.generic_head().ix == h_vec.ix {
+        if t1.arg(0u64).kind() != TYPE_KIND_U64 {
             ad_err("a multimap value run must be Vec<u64> (generic element types land with 8c)",
                    &nm_sv, &f1n, "");
             return;
@@ -160,11 +149,11 @@ fn batch_entry_hook(target_offset: u32) -> () {
         let blob: QuoteItemBlob = quote_item! {
             use logos.mem.bt.map;
             use logos.mem.collections.vec;
-            impl BatchMmEntry for #nm {
-                fn key_cell(self: &#nm) -> u64 {
+            impl<#( #lparams ),*, #( const #cparams: #ctypes ),*, #( #tparams ),*> BatchMmEntry for #nm<#( #gargs ),*> {
+                fn key_cell(self: &Self) -> u64 {
                     return self.#kf as u64;
                 }
-                fn val_run(self: &#nm, out: &mut Vec<u64>) {
+                fn val_run(self: &Self, out: &mut Vec<u64>) {
                     let mut i: usize = 0;
                     while i < self.#vf.length() {
                         out.push(self.#vf.get(i));

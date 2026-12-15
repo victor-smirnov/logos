@@ -1,0 +1,7 @@
+# ADR 0062 R1-R5: every known Writ/Logos vs Writ/C++ difference, `<id> <column> <reason>`.
+# writ_xparity_text fails on a difference not listed here AND on a listed row that no
+# longer differs, so this file is always the true list.
+#
+# Since R5 there is none: both sides read and write one SDN text, one binary format
+# and one document image for every corpus value, with one equality, order, hash and
+# check.

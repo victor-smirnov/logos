@@ -1,0 +1,58 @@
+// The object lifetime bound of a `dyn` type is its own region, apart from the reference's (`&'r (dyn Tr + 'o)`),
+// with rustc's defaults (`&'r dyn Tr` is `+ 'r`, `Box<dyn Tr>` is `+ 'static`), its implied `'o: 'r`, and the
+// trait method's `where Self: 'a` read as `'o: 'a`. Shapes rustc 1.98.1 admits; same output (p.rs twin).
+package dyn_object_lifetime_admit;
+use logos.std.fmt;
+static mut G: i64 = 7;
+static P: i64 = 5;
+fn g<'a>() -> &'a i64 { unsafe { &*(&raw const G) } }
+struct W<A> { a: A }
+trait Tk7 { fn lk<'a>(&self) -> &'a i64 where Self: 'a; fn v(&self) -> i64; }
+impl<A> Tk7 for W<A> { fn lk<'a>(&self) -> &'a i64 where Self: 'a { g() } fn v(&self) -> i64 { 3 } }
+struct B<'c> { c: &'c i64 }
+impl<'c> Tk7 for B<'c> { fn lk<'a>(&self) -> &'a i64 where Self: 'a { g() } fn v(&self) -> i64 { *self.c } }
+trait Tq<'q> { fn m(&self) -> &'q i64; }
+impl<'q> Tq<'q> for B<'q> { fn m(&self) -> &'q i64 { self.c } }
+struct H<'a> { d: &'a (dyn Tk7 + 'static) }
+struct Hb<'a> { d: &'a dyn Tk7 }
+fn s04<'b>(t: &'b (dyn Tk7 + 'static)) -> &'static i64 { t.lk() }
+fn s06(t: &(dyn Tk7 + 'static)) -> &'static i64 { t.lk() }
+fn s07(t: Box<dyn Tk7>) -> &'static i64 { t.lk() }
+fn s08<'b>(t: &'b dyn Tk7) -> &'b i64 { t.lk() }
+fn s09<'a, 'b: 'a>(t: &'a (dyn Tk7 + 'b)) -> &'a i64 { t.lk() }
+fn s10<'a, 'b>(t: &'a (dyn Tk7 + 'b)) -> &'a i64 { t.lk() }
+fn s12<'b>(t: &(dyn Tk7 + 'b)) -> i64 { let r = t.lk(); *r }
+fn s15<'b>(t: &'static (dyn Tk7 + 'b)) -> &'static i64 { t.lk() }
+fn s16<'b>(t: &'b (dyn Tk7 + 'b)) -> &'b i64 { t.lk() }
+fn s17<'b>(t: &(dyn Tk7 + 'b)) -> &'b i64 { t.lk() }
+fn s19<'a>(h: Hb<'a>) -> &'a i64 { h.d.lk() }
+fn s20<'a, 'b>(x: &'a (dyn Tk7 + 'b), y: &'b i64) -> &'a i64 { let _ = x.v(); y }
+fn s21<'b>(x: &'b i64) -> Box<dyn Tk7 + 'b> { Box::new(W { a: x }) }
+fn s22<'b>(t: &'b (dyn Tk7 + 'b)) -> &'b (dyn Tk7 + 'b) { t }
+fn s23<'b>(t: &'b (dyn Tk7 + 'static)) -> &'b dyn Tk7 { t }
+fn s24<'q>(t: &dyn Tq<'q>) -> &'q i64 { t.m() }
+fn s25<'b>(t: &'b B<'b>) -> &'b (dyn Tk7 + 'b) { t }
+fn s26<'a, 'b>(t: &'a B<'b>) -> &'a (dyn Tk7 + 'a) { t }
+fn s27<'a>(h: H<'a>) -> &'static i64 { h.d.lk() }
+fn s28<'b>(t: &(dyn Tk7 + 'b)) -> &'b i64 { let x: &'b i64 = t.lk(); x }
+fn s29<'b>(t: &mut (dyn Tk7 + 'b)) -> i64 { let y = t.v(); let z = t.v(); y + z }
+fn main() {
+    let w = W { a: &P };
+    println!("{} {} {} {}", *s04(&w), *s06(&w), *s07(Box::new(W { a: &P })), *s08(&w));
+    println!("{} {} {}", *s09(&w), *s10(&w), s12(&w));
+    static WW: W<i64> = W { a: 1 };
+    println!("{} {} {}", *s15(&WW), *s16(&w), *s17(&w));
+    println!("{}", *s19(Hb { d: &w }));
+    let q = 9;
+    println!("{} {}", *s20(&w, &q), s21(&q).v());
+    println!("{} {}", s22(&w).v(), s23(&w).v());
+    let b = B { c: &q };
+    println!("{} {} {}", *s24(&b), s25(&b).v(), s26(&b).v());
+    println!("{} {}", *s27(H { d: &w }), *s28(&w));
+    let mut w2 = W { a: &P };
+    println!("{}", s29(&mut w2));
+    let mut c = 4;
+    { let bc = B { c: &c }; let d: &dyn Tk7 = &bc; println!("{}", d.v()); }
+    c = 5;
+    println!("{}", c);
+}

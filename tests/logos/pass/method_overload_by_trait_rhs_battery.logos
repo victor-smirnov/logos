@@ -1,0 +1,27 @@
+// Same-named methods of one trait's impls at several `Rhs` on one receiver, chosen by the argument: a
+// generic struct (`impl<T> PartialEq<i32> for V<T>` beside `impl<T> PartialEq for V<T>`), a `&[T]` with
+// `Q<&[T]>` and `Q<[T; N]>`, and a `&[T]` impl beside a blanket `impl<T: Q> Q for &T` whose provided
+// `nq` calls `self.q(o)`. Each check that holds counts one; rustc: all 12 → exit 12.
+package method_overload_by_trait_rhs_battery;
+use logos.lang.cmp;
+struct V<T> { n: i32, t: T }
+impl<T> PartialEq<i32> for V<T> { fn eq(&self, other: &i32) -> bool { return self.n == *other; } fn ne(&self, other: &i32) -> bool { return self.n != *other; } }
+impl<T> PartialEq for V<T> { fn eq(&self, other: &V<T>) -> bool { return self.n == other.n; } fn ne(&self, other: &V<T>) -> bool { return self.n != other.n; } }
+trait Q<R: ?Sized> { fn q(&self, o: &R) -> bool; fn nq(&self, o: &R) -> bool { return !self.q(o); } }
+impl<'a, T> Q<&'a [T]> for &'a [T] { fn q(&self, o: &&'a [T]) -> bool { return self.len() == o.len(); } }
+impl<'a, T, const N: usize> Q<[T; N]> for &'a [T] { fn q(&self, o: &[T; N]) -> bool { return self.len() == N; } }
+trait K<R: ?Sized = Self> { fn k(&self, o: &R) -> bool; fn nk(&self, o: &R) -> bool { return !self.k(o); } }
+impl K for i64 { fn k(&self, o: &i64) -> bool { return *self == *o; } }
+impl<'a, T: K + ?Sized> K for &'a T { fn k(&self, o: &&'a T) -> bool { return (**self).k(*o); } }
+impl<'a, T, const N: usize> K<[T; N]> for &'a [T] { fn k(&self, o: &[T; N]) -> bool { return self.len() == N; } }
+fn main() -> i32 {
+    let mut r = 0;
+    let a = V { n: 5, t: 0u8 }; let b = V { n: 5, t: 0u8 };
+    if a.eq(&5) { r += 1; } if a.ne(&6) { r += 1; } if a.eq(&b) { r += 1; } if !a.ne(&b) { r += 1; } if a == 5 { r += 1; }
+    let x = [1i64, 2]; let s: &[i64] = &x;
+    if s.q(&s) { r += 1; } if !s.nq(&[3i64, 4]) { r += 1; } if s.nq(&[3i64]) { r += 1; }
+    if s.k(&[3i64, 4]) { r += 1; } if s.nk(&[3i64]) { r += 1; }
+    let c = 5i64; let rc = &c;
+    if rc.k(&&5i64) { r += 1; } if rc.nk(&&6i64) { r += 1; }
+    return r;
+}

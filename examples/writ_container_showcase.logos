@@ -192,7 +192,7 @@ fn main() -> i32 {
     let blob: Vec<u8> = wbs_write(doc);
     say("HBS bytes", blob.len() as i64);
     let arena2: Writ = writ_new(4096i64);
-    let back: WAny = wbs_read(&arena2, blob.as_slice().as_ptr(), blob.len() as i64);
+    let back: WAny = wbs_read(&arena2, blob.as_slice().as_ptr(), blob.len() as i64).unwrap();
     yn("HBS round-trips (equal)", equal(doc, back));
 
     let arena3: Writ = writ_new(4096i64);             // one big segment

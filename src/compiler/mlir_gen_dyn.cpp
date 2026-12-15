@@ -972,8 +972,10 @@ mlir::Value MLIRGenImpl::build_inline_vtable(std::string_view trait_name,
                                                const std::vector<TypeRef>& trait_args) {
     std::string sym = ensure_vtable_global(trait_name, type_name, concrete_ty, trait_pkg, trait_args);
     if (sym.empty()) return nullptr;
-    // AddressOf the `[N x ptr]` global → a `ptr` to the table (the vtable ptr).
-    return builder_.create<mlir::LLVM::AddressOfOp>(loc_, ptr_type(), sym);
+    // AddressOf the `[N x ptr]` global, then its address point: element 1, after the type document.
+    mlir::Value g = builder_.create<mlir::LLVM::AddressOfOp>(loc_, ptr_type(), sym);
+    llvm::SmallVector<mlir::LLVM::GEPArg> one{int32_t(1)};
+    return builder_.create<mlir::LLVM::GEPOp>(loc_, ptr_type(), ptr_type(), g, one);
 }
 
 std::string MLIRGenImpl::ensure_vtable_global(std::string_view trait_name,
@@ -1003,7 +1005,18 @@ std::string MLIRGenImpl::ensure_vtable_global(std::string_view trait_name,
     // enable Rc<dyn>/Arc<dyn> to compute the RcInner layout for clone/drop.
     auto layout = concrete_ty ? layout_of(concrete_ty) : Layout{0, 1};
     std::vector<std::string> slots;
-    slots.reserve(vit->second.size() + 3);
+    slots.reserve(vit->second.size() + 4);
+    // ADR 0060 R7: slot -1, before the address point, is T's type document (type_of_val), as the
+    // Itanium C++ ABI keeps the type_info pointer at a negative vtable offset; every index at and
+    // after the address point is Rust's. `__logos_tydoc__<offset>:<global>`, the document's address.
+    // R9: a unit compiled `-C rtti=off` leaves the slot null (the layout does not depend on the flag).
+    if (concrete_ty && rtti_) {
+        int64_t root_rel = 0;
+        const std::string dsym = type_image_(concrete_ty, {}, 0, &root_rel);
+        slots.push_back(std::format("__logos_tydoc__{}:{}", 8 + root_rel, dsym));
+    } else {
+        slots.push_back(std::string());
+    }
     slots.push_back(emit_drop_in_place_glue(type_name, concrete_ty));
     slots.push_back("__logos_lit__" + std::to_string(layout.size));
     slots.push_back("__logos_lit__" + std::to_string(layout.align));
@@ -1019,7 +1032,7 @@ std::string MLIRGenImpl::ensure_vtable_global(std::string_view trait_name,
         sit != trait_upcast_supers_.end()) {
         for (auto& super : sit->second) {
             std::string ssym = ensure_vtable_global(super, type_name, concrete_ty);
-            slots.push_back(ssym.empty() ? std::string() : "__logos_vtref__" + ssym);
+            slots.push_back(ssym.empty() ? std::string() : "__logos_vtref__" + ssym);   // its address point
         }
     }
     auto& methods = slots;
@@ -1038,7 +1051,9 @@ std::string MLIRGenImpl::ensure_vtable_global(std::string_view trait_name,
     if (auto git = dyn_vtable_globals_.find(key); git != dyn_vtable_globals_.end()) {
         sym = git->second;
     } else {
-        sym = type_item_symbol_(concrete_ty, key, "$vtable");
+        // R9: a vtable without its document is another symbol, so a linked program never merges the two
+        // and a `dyn` answers by the unit that built its vtable.
+        sym = type_item_symbol_(concrete_ty, key, rtti_ ? "$vtable" : "$vtable$nortti");
         if (!parent_mod.lookupSymbol(sym)) {
             auto arr_type = mlir::LLVM::LLVMArrayType::get(ptr_type(), n ? n : 1);
             mlir::OpBuilder::InsertionGuard guard(builder_);
@@ -1520,6 +1535,41 @@ mlir::Value MLIRGenImpl::closure_fnptr_thunk_(TypeRef closure_t) {
 std::string MLIRGenImpl::fn_trait_shim_(TypeRef self_t, std::string_view method) {
     DebugScopeSuspend _dbg(this);
     using CM = lir_schema::expr::CallMode;
+    if (TypeRef inner = fn_forward_target(self_t)) {
+        // `&F`, `&mut F`, `Box<F>` (std's forwarding impls): F's own shim at the pointer the
+        // handle holds (a Box's `ptr`, its first field). `&F` calls `F::call`, `&mut F`
+        // `F::call_mut`, a Box the same method; `call_once` consumes the Box: F's `call_once`
+        // took the value, then the block is freed.
+        const bool boxed = is_box(self_t);
+        const std::string_view im = boxed ? method : TypeRef(self_t).kind() == LogosType::Kind::Ref ? "call" : "call_mut";
+        auto [it, fresh] = fn_shims_.try_emplace("w" + type_symbol_code(self_t) + std::string(method),
+                                                 "__logos_fnshim$" + std::to_string(fn_shims_.size()));
+        if (!fresh) return it->second;
+        const std::string inner_sym = fn_trait_shim_(inner, im);
+        TypeRef leaf = inner;
+        while (TypeRef n = fn_forward_target(leaf)) leaf = n;
+        const HandleKind lh = TypeRef(leaf).handle_kind();
+        const bool lobj = lh.fn != TypeRef::FnFamily::Unstated;
+        FnSig sig = fn_sig(lobj ? TypeRef(lh.object).type_args() : TypeRef(leaf).closure_params(),
+                           lobj ? object_binding(lh.object, "Output") : TypeRef(leaf).closure_ret(), 1);
+        auto mod = builder_.getBlock()->getParent()->getParentOfType<mlir::ModuleOp>();
+        mlir::OpBuilder::InsertionGuard guard(builder_);
+        builder_.setInsertionPointToEnd(mod.getBody());
+        auto fn = builder_.create<mlir::LLVM::LLVMFuncOp>(loc_, it->second, llvm_fn_type(sig));
+        fn.setLinkage(mlir::LLVM::Linkage::Private);
+        builder_.setInsertionPointToStart(fn.addEntryBlock(builder_));
+        const bool saved_in_llvm = in_llvm_func_;
+        in_llvm_func_ = true;
+        mlir::Value p = builder_.create<mlir::LLVM::LoadOp>(loc_, ptr_type(), fn.getArgument(0));
+        llvm::SmallVector<mlir::Value> args{p};
+        for (size_t i = 1; i < fn.getNumArguments(); ++i) args.push_back(fn.getArgument(i));
+        mlir::Value callee = builder_.create<mlir::LLVM::AddressOfOp>(loc_, ptr_type(), inner_sym);
+        mlir::Value r = emit_indirect_call(callee, sig, args);
+        if (boxed && method == "call_once") free_box_block_(p, inner);
+        builder_.create<mlir::LLVM::ReturnOp>(loc_, r ? mlir::ValueRange{r} : mlir::ValueRange{});
+        in_llvm_func_ = saved_in_llvm;
+        return it->second;
+    }
     const HandleKind h = TypeRef(self_t).handle_kind();
     const bool object = h.fn != TypeRef::FnFamily::Unstated;
     const bool closure = TypeRef(self_t).kind() == LogosType::Kind::Closure;

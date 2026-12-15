@@ -77,6 +77,9 @@ struct EmitModuleOptions {
     // Threaded to the lowering tail so package/stdlib arithmetic honors the policy.
     bool overflow_checks = true;
 
+    // `-C rtti=off` (ADR 0060 R9): the archive's units register no type document; its vtables carry none.
+    bool rtti = true;
+
     // Backend target CPU (`-C target-cpu=`); "native" = host CPU (AVX…).
     std::string target_cpu = "generic";
 };

@@ -28,6 +28,7 @@ namespace logos::hrpc {
 enum class ErrCode : uint64_t {
     transport_error = 0x0002'0001,  // TCP connect / read / write failure
     out_of_memory   = 0x0002'0002,  // arena or container allocation failed
+    schema_refused  = 0x0002'0003,  // SESSION_START: the server refused a client schema (ADR 0065 W6)
 };
 
 // ---------------------------------------------------------------------------

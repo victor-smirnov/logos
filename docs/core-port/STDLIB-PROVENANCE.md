@@ -404,7 +404,7 @@ for completeness but no Rust port is meaningful.
 - `stdlib/std-new/time/{time.logos,datetime/datetime.logos}` — `Duration`/`Instant`/`SystemTime` + calendar `DateTime`.
 
 ### Rt (C/asm shims)
-- `stdlib/rt/{atomic_ops.S,fiber_ctx.S,env.c,fmt_native.c,fs_meta.c,metaprog_stubs.c,test_recovery.c,thread_uring.c}` — assembly + C shims linked into runtime. No core equivalent.
+- `stdlib/rt/{atomic_ops.S,fiber_ctx.S,env.c,fmt_native.c,fs_meta.c,metaprog_stubs.c,rtti.c,test_recovery.c,thread_uring.c}` — assembly + C shims linked into runtime. No core equivalent.
 
 ## Coretest coverage summary (file count)
 

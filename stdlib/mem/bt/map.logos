@@ -127,8 +127,12 @@ pub trait Snapshot {
     // The defaults are the MemoryStore column of the §7 table: existence is
     // already the wrapper hold (`remove` keeps the entry until the last
     // wrapper closes), and handles ARE addresses — no eviction, so residency
-    // is a no-op. A disk store (SWMR/OLTP) overrides: GC root / epoch for
+    // is a no-op. A disk store (SWMR/OLTP) will override: GC root / epoch for
     // the first part, cache-page pin (the ARC + BC pair) for the second.
+    //
+    // ⚠ DECLARED, NOT CALLED: nothing calls these four yet. The caller lands
+    // with the first store that overrides `leaf_pin` (ADR 0025 §7, "DECLARED,
+    // NOT CALLED").
 
     /// Pins this snapshot's existence beyond the borrow chain — the OWNED
     /// cursor's part (§7 rung 3). Borrowed cursors never call it: their
@@ -323,6 +327,16 @@ pub trait BtLeaf<K, VIn, VOut> {
     fn new_sibling<S: BlockStore>(self: &Self, s: &S, snp: u64) -> Self;
     fn block(self: &Self) -> *mut u8;
     fn count(self: &Self) -> u32;
+    /// Entry `i`'s weight — a weighted family's value (ADR 0020 §4.1,
+    /// `measure sum(w)`); 0 for every other leaf.
+    fn weight_at(self: &Self, i: u32) -> u64 { return 0u64; }
+    /// The sum of the leaf's weights: its branch row's second stream.
+    fn weight_total(self: &Self) -> u64 {
+        let mut t: u64 = 0u64;
+        let mut i: u32 = 0u32;
+        while i < self.count() { t = t + self.weight_at(i); i = i + 1u32; }
+        return t;
+    }
     fn key_at(self: &Self, i: u32) -> K;
     fn val_at(self: &Self, i: u32) -> VOut;
     /// First index whose key is `>= key` (or `count()` if none).

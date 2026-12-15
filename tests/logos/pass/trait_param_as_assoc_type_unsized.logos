@@ -1,0 +1,11 @@
+// A `?Sized` trait parameter spelled as an associated type in the impl's body takes an unsized type, as the
+// header spelling does: `Deref`'s `type Target = str;`, and `type N = [i64];` for `Name<N: ?Sized>` (rustc's
+// `type N: ?Sized;`). It was refused "the type `[i64]` is unsized" before.
+package trait_param_as_assoc_type_unsized;
+use logos.std.fmt; use logos.lang.ops; use logos.mem.string;
+struct W { s: String }
+impl Deref for W { type Target = str; fn deref(&self) -> &str { self.s.as_str() } }
+trait Name<N: ?Sized> { fn name(&self) -> i64; }
+impl Name for W { type N = [i64]; fn name(&self) -> i64 { 3 } }
+fn n<T: Name<[i64]>>(t: &T) -> i64 { t.name() }
+fn main() { let w = W { s: String::from("abc") }; println!("{} {} {}", w.len(), (*w).len(), n(&w)); }

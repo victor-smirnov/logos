@@ -1,0 +1,9 @@
+// ADR 0065 W2: an Option field takes no #[default]: its absence is None.
+package test;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+
+schema Bad : code(0x0009000000000000) { #[default(1)] o: Option<i64> = 0 }
+
+fn main() -> i32 { return 0i32; }

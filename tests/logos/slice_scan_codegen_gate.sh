@@ -250,7 +250,7 @@ fi
 # last one is not decoration — binding the row BY VALUE is what made this shape
 # refuse non-`Copy` rows (E0507) and outlive borrowed sort keys (E0597), so it
 # is pinned by its text and not merely by the diff.
-for tok in 'SliceStream::<Row>::new(rows)' 'next_batch(' '__bn0' 'let r: &Row = (&((__bb0))[(__bj0 as usize)]);'; do
+for tok in 'SliceStream::<test.Row>::new(rows)' 'next_batch(' '__bn0' 'let r: &test.Row = (&((__bb0))[(__bj0 as usize)]);'; do
     if ! grep -qF -- "$tok" "$GOLDEN"; then
         echo "FAIL(1): $GOLDEN is missing the batch-scan token '$tok'."
         echo "         The slice arm rides ADR 0025 §1's shape as of R-A; a golden"

@@ -4,8 +4,8 @@ package meta_fold_i64_probe;
 
 use logos.std.compiler.metaprog;
 
-fn add_size(acc: i64, t: Type) -> i64 { return acc + t.size; }
-fn size_proj(t: Type) -> i64 { return t.size; }
+fn add_size(acc: i64, t: Type) -> i64 { return acc + t.size(); }
+fn size_proj(t: Type) -> i64 { return t.size(); }
 
 fn main() -> i32 { unsafe {
     // total size via fold_i64: i32(4)+i64(8)+u8(1)+bool(1) = 14

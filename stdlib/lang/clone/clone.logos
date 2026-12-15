@@ -15,34 +15,37 @@ package logos.lang.clone;
 pub trait Clone {
     /// Returns a duplicate of `*self`, independent of the original.
     fn clone(&self) -> Self;
+    /// Overwrites `*self` with a duplicate of `source` (Rust's `Clone::clone_from`); an impl may reuse
+    /// `self`'s resources instead.
+    fn clone_from(&mut self, source: &Self) { *self = source.clone(); }
 }
 
 /// Marker trait for types that can be duplicated by a plain bitwise copy.
 #[lang = "copy"]
 pub trait Copy {}
 
-impl Clone for i8    { fn clone(&self) -> i8    { return *self; } }
-impl Clone for i16   { fn clone(&self) -> i16   { return *self; } }
-impl Clone for i32   { fn clone(&self) -> i32   { return *self; } }
-impl Clone for i64   { fn clone(&self) -> i64   { return *self; } }
-impl Clone for u8    { fn clone(&self) -> u8    { return *self; } }
-impl Clone for u16   { fn clone(&self) -> u16   { return *self; } }
-impl Clone for u32   { fn clone(&self) -> u32   { return *self; } }
-impl Clone for u64   { fn clone(&self) -> u64   { return *self; } }
-impl Clone for i128  { fn clone(&self) -> i128  { return *self; } }
-impl Clone for u128  { fn clone(&self) -> u128  { return *self; } }
-impl Clone for usize { fn clone(&self) -> usize { return *self; } }
-impl Clone for isize { fn clone(&self) -> isize { return *self; } }
-impl Clone for f32   { fn clone(&self) -> f32   { return *self; } }
-impl Clone for f64   { fn clone(&self) -> f64   { return *self; } }
-impl Clone for bool  { fn clone(&self) -> bool  { return *self; } }
-impl Clone for char  { fn clone(&self) -> char  { return *self; } }
-impl Clone for u24   { fn clone(&self) -> u24   { return *self; } }
-impl Clone for i24   { fn clone(&self) -> i24   { return *self; } }
-impl Clone for u56   { fn clone(&self) -> u56   { return *self; } }
-impl Clone for i56   { fn clone(&self) -> i56   { return *self; } }
+impl Clone for i8    { #[inline] fn clone(&self) -> i8    { return *self; } }
+impl Clone for i16   { #[inline] fn clone(&self) -> i16   { return *self; } }
+impl Clone for i32   { #[inline] fn clone(&self) -> i32   { return *self; } }
+impl Clone for i64   { #[inline] fn clone(&self) -> i64   { return *self; } }
+impl Clone for u8    { #[inline] fn clone(&self) -> u8    { return *self; } }
+impl Clone for u16   { #[inline] fn clone(&self) -> u16   { return *self; } }
+impl Clone for u32   { #[inline] fn clone(&self) -> u32   { return *self; } }
+impl Clone for u64   { #[inline] fn clone(&self) -> u64   { return *self; } }
+impl Clone for i128  { #[inline] fn clone(&self) -> i128  { return *self; } }
+impl Clone for u128  { #[inline] fn clone(&self) -> u128  { return *self; } }
+impl Clone for usize { #[inline] fn clone(&self) -> usize { return *self; } }
+impl Clone for isize { #[inline] fn clone(&self) -> isize { return *self; } }
+impl Clone for f32   { #[inline] fn clone(&self) -> f32   { return *self; } }
+impl Clone for f64   { #[inline] fn clone(&self) -> f64   { return *self; } }
+impl Clone for bool  { #[inline] fn clone(&self) -> bool  { return *self; } }
+impl Clone for char  { #[inline] fn clone(&self) -> char  { return *self; } }
+impl Clone for u24   { #[inline] fn clone(&self) -> u24   { return *self; } }
+impl Clone for i24   { #[inline] fn clone(&self) -> i24   { return *self; } }
+impl Clone for u56   { #[inline] fn clone(&self) -> u56   { return *self; } }
+impl Clone for i56   { #[inline] fn clone(&self) -> i56   { return *self; } }
 // `()` is Copy + Clone as in Rust; its clone is the unit value itself.
-impl Clone for ()    { fn clone(&self) -> ()    { return (); } }
+impl Clone for ()    { #[inline] fn clone(&self) -> ()    { return (); } }
 
 impl Copy for i8    {}
 impl Copy for i16   {}

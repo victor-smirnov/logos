@@ -1,0 +1,23 @@
+// A bounded ordered map's value is a cell: an integer, bool, char, a float, str, (), DView or
+// WritObjectData. A struct value, pub or private, an enum, a tuple and a String have no cell
+// layout yet: each is refused at its declaration with `column_layout`, naming the value and its
+// type. Before, a struct or String value failed in generated code ("<type:test>: not a known
+// type") and a tuple value was taken for a str cell. Logos design (Canon has no Rust analog;
+// Rust's BTreeMap<K, V> holds any V, a layout question recorded in ADR 0059 U4).
+// Expected by hand: four column_layout errors, one per container.
+package test;
+
+use logos.lcm.canon.container_item;
+
+pub struct Q { pub a: i32, pub b: u32 }
+struct P { a: i32 }
+pub enum Col { R, G }
+
+container MQ { kind ordered_map; entry { key: i64, val: Q } measure max(key); }
+container MP { kind ordered_map; entry { key: i64, val: P } measure max(key); }
+container MT { kind ordered_map; entry { key: i64, val: (i64, i64) } measure max(key); }
+container ME { kind ordered_map; entry { key: i64, val: Col } measure max(key); }
+
+fn main() -> i32 {
+    return 0i32;
+}

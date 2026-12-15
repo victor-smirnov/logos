@@ -1,0 +1,23 @@
+// A branch that moves an enum payload (`if let Some(d) = s { eat(d); }`) and then returns does not make the
+// function's other exits skip that payload: `s` drops on every path that did not move it, as in rustc.
+// rustc 1.98.1 --edition 2021: `drops 3`, exit 3. Closed squeue row enum_payload_static_move_leaks_past_diverging_branch
+//: a frame's every-path moves are per branch, as moved_vars_ is (sema JoinBuilder).
+package enum_payload_static_move_leaks_past_diverging_branch;
+use logos.std.fmt;
+static mut DROPS: i64 = 0;
+struct D { n: i64 }
+impl Drop for D { fn drop(&mut self) { unsafe { DROPS += 1; } } }
+fn eat(d: D) { println!("eat {}", d.n); }
+fn run<F: FnOnce()>(f: F) { f(); }
+fn h1(c: bool) -> i64 { let s = Some(D { n: 1 }); if c { if let Some(d) = s { eat(d); } return 1; } 2 }
+fn h3(c: bool) { let s = Some(D { n: 3 }); if c { if let Some(d) = s { eat(d); } return; } }
+fn g1(c: bool) { run(move || { let s = Some(D { n: 4 }); if c { if let Some(d) = s { eat(d); } } }); }
+fn main() -> i32 {
+    h1(false);
+    h3(false);
+    g1(false);
+    let d = unsafe { DROPS };
+    println!("drops {}", d);
+    if d == 3 { return 3; }
+    return 7;
+}

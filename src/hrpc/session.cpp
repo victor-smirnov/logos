@@ -18,6 +18,7 @@
 
 #include <logos/hrpc/session.hpp>
 #include <logos/writ/binary_codec.hpp>
+#include <logos/writ/clone.hpp>
 #include <logos/reactor/scheduler.hpp>
 #include <logos/verification/assert.hpp>
 
@@ -68,11 +69,13 @@ logos::expected<void> Session::start() noexcept {
         // Send SESSION_START to server, then block until run() receives the ack.
         // The run() fiber must already be spawned before calling start().
         LOGOS_TRY(auto meta, ConnectionMetadata::make(1024 * 1024));
+        LOGOS_TRY_VOID(put_schemas(meta));
         LOGOS_TRY_VOID(send_message(MessageType::SessionStart, 0, nullptr, 0, &meta.doc));
 
         ngt_mutex_.lock();
         ngt_cv_.wait(ngt_mutex_, [this] { return negotiated_; });
         ngt_mutex_.unlock();
+        if (!refusal_.empty()) return std::unexpected(logos::err(ErrCode::schema_refused));
     }
     // Server side: no-op. Negotiation is handled by run() when it receives
     // the client's SESSION_START and sends back the ack automatically.
@@ -332,21 +335,74 @@ logos::expected<void> Session::handle_message(const MessageHeader& hdr,
 // handle_session_start()
 // ---------------------------------------------------------------------------
 
+// ADR 0065 W6: this side's schema documents, copied into the metadata as SCHEMAS.
+logos::expected<void> Session::add_schema(logos::writ::TypeDoc doc, AnyVal root) noexcept {
+    auto shape = logos::writ::schema_shape(doc);
+    if (!shape.valid) return std::unexpected(logos::err(ErrCode::schema_refused));
+    schema_docs_.push_back(root);
+    schema_shapes_.push_back(std::move(shape));
+    return {};
+}
+
+logos::expected<void> Session::put_schemas(ConnectionMetadata& meta) noexcept {
+    if (schema_docs_.empty()) return {};
+    LOGOS_TRY(auto arr, meta.doc.make_array(schema_docs_.size()));
+    logos::writ::DeepCopyState dedup(meta.doc.holder());
+    for (AnyVal d : schema_docs_) {
+        AnyVal c = logos::writ::deep_copy_anyval(d, dedup);
+        if (dedup.failed) return std::unexpected(logos::err(ErrCode::out_of_memory));
+        LOGOS_TRY_VOID(arr.push_back(c));
+    }
+    return meta.map.put(keys::SCHEMAS, arr.to_anyval());
+}
+
 logos::expected<void> Session::handle_session_start(const MessageHeader& /*hdr*/,
-                                                     Writ /*payload*/) noexcept {
+                                                     Writ payload) noexcept {
     if (side_ == SessionSide::Server) {
-        // Acknowledge: send our own SESSION_START.
+        // Compare each client schema with ours of the same schema code.
+        std::string why;
+        if (payload.live_header()) {
+            auto peer = ConnectionMetadata::from_doc(std::move(payload));
+            auto arr = logos::writ::as_array(peer.map.get(keys::SCHEMAS), peer.doc.holder());
+            for (uint64_t i = 0; i < arr.size(); ++i) {
+                auto theirs = logos::writ::schema_shape(logos::writ::TypeDoc::of(arr.get(i)));
+                if (!theirs.valid) { why += "a SESSION_START schema is not a schema document\n"; continue; }
+                for (auto& ours : schema_shapes_) {
+                    if (ours.code != theirs.code) continue;
+                    for (auto& r : logos::writ::schema_compat(ours, theirs))
+                        why += "schema " + std::to_string(ours.code) + ": " + r + "\n";
+                }
+            }
+        }
+        // Acknowledge: send our own SESSION_START, with the refusal if any.
         LOGOS_TRY(auto meta, ConnectionMetadata::make(1024 * 1024));
+        LOGOS_TRY_VOID(put_schemas(meta));
+        if (!why.empty()) {
+            LOGOS_TRY(auto s, meta.doc.make_string(why));
+            LOGOS_TRY_VOID(meta.map.put(keys::REFUSED, s.to_anyval()));
+        }
         LOGOS_TRY_VOID(send_message(MessageType::SessionStart, 0, nullptr, 0, &meta.doc));
 
-        logos::reactor::LockGuard lock(ngt_mutex_);
-        negotiated_ = true;
-        ngt_cv_.notify_all();
+        {
+            logos::reactor::LockGuard lock(ngt_mutex_);
+            refusal_ = why;
+            negotiated_ = true;
+            ngt_cv_.notify_all();
+        }
+        if (!why.empty()) { handle_session_close(); return std::unexpected(logos::err(ErrCode::schema_refused)); }
     } else {
-        // Client received server's acknowledgment.
+        // Client received server's acknowledgment: a refusal ends the session.
+        std::string why;
+        if (payload.live_header()) {
+            auto peer = ConnectionMetadata::from_doc(std::move(payload));
+            if (peer.map.has_key(keys::REFUSED))
+                why = std::string(logos::writ::as_string(peer.map.get(keys::REFUSED), peer.doc.holder()).view());
+        }
         logos::reactor::LockGuard lock(ngt_mutex_);
+        refusal_ = why;
         negotiated_ = true;
         ngt_cv_.notify_all();
+        if (!why.empty()) return std::unexpected(logos::err(ErrCode::schema_refused));
     }
     return {};
 }
@@ -379,8 +435,10 @@ logos::expected<void> Session::handle_call(const MessageHeader& hdr,
         return send_return(hdr.call_id, std::move(err_resp));
     }
 
-    // Move the handler out of the registry for this call.
-    HandlerFn handler_fn = std::move(*handler_fn_ptr);
+    // The handler stays in the registry (a node container: the pointer is stable)
+    // and serves every call to its endpoint. Moving it out left the registry
+    // holding an empty function, and the endpoint's second call jumped to null.
+    HandlerFn* handler_fn = handler_fn_ptr;
 
     Request request = Request::from_doc(std::move(payload));
 
@@ -420,8 +478,8 @@ logos::expected<void> Session::handle_call(const MessageHeader& hdr,
 
     // Spawn handler fiber.
     Scheduler::current()->spawn(
-        [this, handler_fn = std::move(handler_fn), actx, call_id]() mutable {
-            Response rs = handler_fn(actx->ctx);
+        [this, handler_fn, actx, call_id]() mutable {
+            Response rs = (*handler_fn)(actx->ctx);
             send_return(call_id, std::move(rs));  // best-effort, connection dies if this fails
 
             std::lock_guard lock(contexts_mutex_);

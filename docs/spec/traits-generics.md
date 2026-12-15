@@ -1829,7 +1829,7 @@ A `Copy` bound is satisfied without an explicit `impl Copy` for the bitwise-copy
 
 ### `trait.writ.type-code-marks-writ-family` — #[type_code] on trait marks Writ-datatype family
 
-A `#[type_code]` annotation pending on a trait item flags the trait `is_writ` at collection, identifying it as part of the Writ-datatype family that `reflect::<T>()` and reflection emission consult.
+A `#[type_code]` annotation pending on a trait item flags the trait `is_writ` at collection, identifying it as part of the Writ-datatype family.
 
 **Divergence.** A6: Writ reflection fabric, Logos-only.
 
@@ -1839,7 +1839,7 @@ A `#[type_code]` annotation pending on a trait item flags the trait `is_writ` at
 
 ### `trait.writ-tag.type-code-routes-reflect` — #[type_code] trait tags a Writ-tagged datatype family
 
-A trait annotated `#[type_code]` is a Writ-tagged datatype family (is_writ); `reflect::<T>()` for such a trait routes through the Writ reflection path instead of the plain trait path.
+A trait annotated `#[type_code]` is a Writ-tagged datatype family (is_writ); a trait is no type, so `reflect::<T>()` does not take one (ADR 0060 R6 S3).
 
 *Source:* `src/compiler/sema_impl.hpp#L2671-L2674`
 

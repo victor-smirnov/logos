@@ -1,0 +1,5 @@
+exit: 0
+stdout:
+22 22 [a\\b \{c \n "# "## end]
+7 [x\y"q"7]
+5 ["a\n"]

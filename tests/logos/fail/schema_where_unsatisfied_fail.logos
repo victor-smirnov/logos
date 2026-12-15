@@ -1,0 +1,13 @@
+// ADR 0065 W5: a schema's `where` holds at every mention of an instance,
+// as a struct's does: `Get<M>` with `M::Key = NotF` is refused (rustc E0277).
+package test;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+
+trait Ctr { type Key; }
+struct NotF { a: i64 }
+struct M {}
+impl Ctr for M { type Key = NotF; }
+schema Get<C: Ctr> : code(0x0009000000000000) where C::Key: WritField { key: C::Key = 0 }
+fn main() -> i32 { let h: Writ = writ_new(256i64); let g = h.make::<Get<M>>(); return 0i32; }

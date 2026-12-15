@@ -1,4 +1,4 @@
-// Malformed @Type forms parse to null (writ): missing '=', unclosed
+// Malformed @Type forms are refused by writ_parse (writ): missing '=', unclosed
 // params, missing name.
 package writ_typed_datatype_values_errors; use logos.lang.ops;
 use logos.lang.writ.container;
@@ -9,11 +9,11 @@ use logos.lang.rc;
 fn main() -> i32 { unsafe {
     let rc: Rc<Writ> = writ_rc(8192);
     let h: &Writ = rc.deref();
-    if !parse(h, "@I64 42").is_null() { return 1; }            // no '='
-    if !parse(h, "\"12\"@Decimal(10,2").is_null() { return 2; } // unclosed '('
-    if !parse(h, "@=1").is_null() { return 3; }                 // no name
-    if !parse(h, "@I64(=1").is_null() { return 4; }             // bad params
+    if writ_parse(h, "@I64 42").is_ok() { return 1; }            // no '='
+    if writ_parse(h, "\"12\"@Decimal(10,2").is_ok() { return 2; } // unclosed '('
+    if writ_parse(h, "@=1").is_ok() { return 3; }                 // no name
+    if writ_parse(h, "@I64(=1").is_ok() { return 4; }             // bad params
     // A good form still parses after errors.
-    if parse(h, "@I64=1").is_null() { return 5; }
+    if writ_parse(h, "@I64=1").is_err() { return 5; }
     return 0;
 } }

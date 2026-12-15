@@ -1,0 +1,12 @@
+// ADR 0065 W4: as a call argument the document lives to the end of the statement (E0716), as `id(&temp())` in Rust.
+package test;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wstring;
+use logos.lang.writ.wmap;
+use logos.lang.str;
+
+schema Point : code(0x0005000000000000) { x: i64 = 0, y: i64 = 1, label: &str = 2 }
+
+fn id(p: Point) -> Point { return p; }
+fn main() -> i32 { let v = id(@Point{ x: 1, y: 2, label: "a" }); if v.x != 1i64 { return 1i32; } return 0i32; }

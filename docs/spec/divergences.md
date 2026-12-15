@@ -50,9 +50,9 @@ Registered: `docs/DIVERGENCES.md` §A row **A1** (replaced). 15 rule(s).
 - **Rule**: In the block and parenthesized-expr forms, every VAR_REF must resolve to a name introduced inside the operand (LET/FOR/FOR_EACH binding, or a match-arm pattern binding), a module-level const, or a known function (concrete or generic). A reference to an enclosing-scope runtime local is a compile error, since the metacall is evaluated at compile time with no access to surrounding locals.
 - **Source**: `src/compiler/sema_expr.cpp#L17196-L17302`
 
-### `metaprog.metacall.return-type` — metacall result type must be primitive scalar, WritStatic, Writ, or ExprBlob
+### `metaprog.metacall.return-type` — metacall result type must be a scalar, &str, a value without pointers, WritStatic, Writ, or ExprBlob
 - **Divergence**: A1/A6: WritStatic/Writ/ExprBlob returns are Logos additions.
-- **Rule**: The type produced by a metacall operand must be a primitive scalar (bool; integer kinds i8/i16/i24/i32/i56/i64 and u8/u16/u24/u32/u56/u64; f32/f64; integer/float literal types), a &str / Slice&lt;u8&gt;, WritStatic, Writ (incl. Rc&lt;Writ&gt;), or ExprBlob. Any other result type is a compile error.
+- **Rule**: The type produced by a metacall operand must be a primitive scalar (bool; integer kinds i8/i16/i24/i32/i56/i64 and u8/u16/u24/u32/u56/u64; f32/f64; integer/float literal types), a &str / Slice&lt;u8&gt;, a value with no pointer, reference, fn pointer or trait object in its own bytes (an array, tuple, struct or enum of scalars: frozen as its bytes, rebuilt at every read), WritStatic, Writ (incl. Rc&lt;Writ&gt;), or ExprBlob. Any other result type is a compile error.
 - **Source**: `src/compiler/sema_expr.cpp#L17408-L17424`
 
 ### `metaprog.metacall.runtime-passthrough` — metacall lowers as a runtime pass-through until driver-side splice
@@ -89,9 +89,9 @@ Registered: `docs/DIVERGENCES.md` §A row **A1** (replaced). 15 rule(s).
 
 Registered: `docs/DIVERGENCES.md` §A row **A2** (replaced). 1 rule(s).
 
-### `const.def.initializer-const-evaluable` — Const/static initializer must be const-evaluable
-- **Divergence**: A2 — const-evaluable bare fn calls are not supported; the escape hatch is explicit `metacall fn(...)` (Rust would allow `const fn`).
-- **Rule**: A const/static initializer must be one of: a literal (int/bool/str/float/char/bytes/wstatic); a WritStatic literal (writ map/array/str/int/float/bool/null); a `metacall fn(...)`; a CAST/PAREN/UNARY of a const-evaluable operand; a BINOP whose both operands are const-evaluable; an array/tuple literal (deferred to a later, more specific check); a struct literal all of whose field-init values are const-evaluable (field-shorthand rejected); a VAR_REF to an already-collected module const/static or to a known free fn (fn-pointer constant); or `&X` where X is a VAR_REF to a module const or otherwise const-evaluable. Any other form (notably a bare fn call) is rejected, because it would silently inline at every read site rather than produce a compile-time constant.
+### `const.def.initializer-const-evaluable` — A const initializer is a const context
+- **Divergence**: A2 — a plain `fn` plays `const fn`; compile-time evaluation is a metacall (Rust: `const fn` under the const evaluator). A compile-time value holding a pointer is not yet frozen (Rust: `const V: Vec<i64> = Vec::new();`).
+- **Rule**: A `const` initializer is evaluated at compile time. Literals and arithmetic over them, constructors (struct / tuple / array / enum literals, tuple-struct and variant constructors), names of consts and statics, `&X`, fn items and closure literals are values. An operand that runs code (a fn, method or static call) is evaluated once, at compile time, as `metacall (operand)`: the largest operand whose value a metacall returns (a scalar, a `&str`, or a value with no pointer in its own bytes), under the borrows and constructors written around it (`&mk(7)`, `Some(&f(1))`); every read builds the value anew from the frozen bytes (a `Cell`'s `set` on a read changes a temporary; a destructor runs per read). Refused: such an operand whose value holds a pointer (`Vec::new()`), and a call in a generic const. A `static`'s initializer runs once, at startup.
 - **Source**: `src/compiler/sema_collect.cpp#L2218-L2327`
 
 ## A3 — `macro_rules!`/proc-macros/`#[derive]` → `metaprog` handlers + `quote_*!`
@@ -273,17 +273,17 @@ Registered: `docs/DIVERGENCES.md` §A row **A6** (addition). 84 rule(s).
 
 ### `intrinsic.reflect.apply-generic` — apply_generic(g: Type, args) instantiates a generic constructor
 - **Divergence**: A6
-- **Rule**: `__apply_generic__(g, args)` instantiates the generic constructor described by Type value `g` (produced by `generic_of`) applying `args`, routed through the same struct-allocation path as intrinsic.reflect.type-apply. The template name is recovered from g's `Type` struct-literal `name` field, which must be a (possibly-quoted) string literal; both `g` and `args` are first chased through VarRef let-bindings (mono.reflect.varref-let-chase). `g` not resolving to such a StructLit, or `args` not being an ArrLit, is a fatal compile-time error.
+- **Rule**: `__apply_generic__(g, args)` instantiates the generic constructor described by Type value `g` (produced by `generic_of`) applying `args`, routed through the same struct-allocation path as intrinsic.reflect.type-apply. The template name is the first argument of g's producer `__generic_value_of__(name, arity)`, a (possibly-quoted) string literal; both `g` and `args` are first chased through VarRef let-bindings (mono.reflect.varref-let-chase). `g` not resolving to such a call, or `args` not being an ArrLit, is a fatal compile-time error.
 - **Source**: `src/compiler/mono_clone.cpp#L2090-L2151`
 
 ### `intrinsic.reflect.has-trait-of` — has_trait_of::&lt;Trait&gt;(t: Type) -&gt; bool folds at monomorphization
 - **Divergence**: A6
-- **Rule**: `has_trait_of::<Trait>(t)` (callee __has_trait_of__) folds to a `bool` literal during monomorphization. The concrete type T is recovered from t's `Type` struct-literal `uid` field, which must be a `__type_uid_of__::<T>()` call; T is substituted with the active type substitution. The result is `true` iff T (named by its concrete struct name, enum name, or type_str, truncated at any `$G` generic-instantiation suffix) has an impl of Trait, computed recursively over concrete and blanket impls (mono_has_impl_recursive); absent T or an empty trait name yields `false`.
+- **Rule**: `has_trait_of::<Trait>(t)` (callee __has_trait_of__) folds to a `bool` literal during monomorphization. The concrete type T is recovered from t's producer, which must be `__type_value_of__::<T>()` (or a typelist pack element); T is substituted with the active type substitution. The result is `true` iff T has an impl of Trait, computed recursively over concrete and blanket impls; absent T or an empty trait name yields `false`.
 - **Source**: `src/compiler/mono_clone.cpp#L1617-L1652`
 
 ### `intrinsic.reflect.reify-type` — reify_type(t: Type) -&gt; Type recovers a source TypeRef and re-emits Type
 - **Divergence**: A6
-- **Rule**: `reify_type(t)` (callee __reify_type__) recovers a concrete TypeRef from a direct Type-producer argument and re-emits a fresh `Type` struct literal for it. Supported argument shapes, after chasing a VarRef argument through recorded let-initializers (mono.reflect.varref-let-chase): (1) a `Call` to `__typelist_head__`/`__typelist_nth__` — the indexed pack element becomes T (same index rules as intrinsic.reflect.typelist-head-nth); (2) a `StructLit` whose `uid` field is a call to `__type_uid_of__::<T>()` — T is substituted directly. A missing argument, or any other (unsupported) shape, is a fatal compile-time error naming the accepted producer forms.
+- **Rule**: `reify_type(t)` (callee __reify_type__) recovers a concrete TypeRef from a direct Type-producer argument and re-emits a fresh `Type` value for it. Supported argument shapes, after chasing a VarRef argument through recorded let-initializers (mono.reflect.varref-let-chase): (1) a `Call` to `__typelist_head__`/`__typelist_nth__` — the indexed pack element becomes T (same index rules as intrinsic.reflect.typelist-head-nth); (2) a `__type_value_of__::<T>()` call — T is substituted directly. A missing argument, or any other (unsupported) shape, is a fatal compile-time error naming the accepted producer forms.
 - **Source**: `src/compiler/mono_clone.cpp#L1741-L1835`
 
 ### `intrinsic.reflect.type-apply` — type_apply(name, args: [Type;N]) -&gt; Type instantiates a struct template
@@ -296,14 +296,14 @@ Registered: `docs/DIVERGENCES.md` §A row **A6** (addition). 84 rule(s).
 - **Rule**: When type_apply's `args` operand is (after let-chase) itself a call to a Type-array-producing intrinsic, its element TypeRefs are spliced directly into the template instantiation instead of requiring an ArrLit shape: `__type_refs_of__` contributes its full (substituted) type-argument list, one per struct member; `__args_of__::<T>()` contributes T's own type_args; `__typelist_tail__::<T>()` contributes T's pack excluding index 0; `__tuple_elems_of__::<T>()` contributes T's tuple element types when T is a Tuple (otherwise contributes none). This splice runs before, and independent of, the mono ArrLit-folding pass.
 - **Source**: `src/compiler/mono_clone.cpp#L1878-L1967`
 
-### `intrinsic.reflect.type-struct-shape` — Reflected Type value layout {kind,name,size,align,uid}
+### `intrinsic.reflect.type-struct-shape` — Reflected Type value: a view of the type's document
 - **Divergence**: A6
-- **Rule**: A reflected `Type` value materialized by a folding reflection intrinsic is the struct literal `Type { kind: u32, name: &[u8], size: i64, align: i64, uid: u64 }`: `kind` = the TypeRef's `LogosType::Kind` discriminant, `name` = its canonical type string, `size`/`align` = its target layout (`size_of`/`align_of`), and `uid` = `type_hash_64bit(type_hash_23(type_id_canon(T)))`. Producing `uid` also registers `uid -> T` in a mono-wide table so a later `__type_uid_of__`-keyed lookup can recover T from the uid.
+- **Rule**: A `Type` value is `Type { d: *const u8 }`, the address of T's type document (ADR 0060 D1/D7: the schema-107 map `<type:T>` lowers to, also in the program's registry), written `__type_value_of__::<T>()` in LIR; mono substitutes T and mlir-gen emits the document. `kind()`, `uid()`, `name()`, `size()`, `align()`, `arity()` read the document (keys 0, 1, 2, 3, 4, 7); `size()`/`align()` answer 0 for an unsized type, `name()` is the resolved type in rustc display form. A generic constructor (`generic_of`) is `__generic_value_of__(name, arity)`: a document { kind Generic, uid, name, len = arity }. A null `d` (`type_from_anyval` of a non-document) answers 0/empty.
 - **Source**: `src/compiler/mono_clone.cpp#L1716-L1730`, `src/compiler/mono_clone.cpp#L1810-L1833`, `src/compiler/mono_clone.cpp#L2074-L2083`
 
 ### `intrinsic.reflect.typelist-head-nth` — typelist_head/nth::&lt;L&gt;(i) -&gt; Type folds to a Type struct literal
 - **Divergence**: A6
-- **Rule**: `typelist_head::<L>()` and `typelist_nth::<L>(i)` (callees __typelist_head__/__typelist_nth__) fold to a single `Type { kind, name, size, align, uid }` struct literal (intrinsic.reflect.type-struct-shape) describing element idx of L's type-arg pack: head uses idx=0; nth requires its argument to be a literal int. A missing type argument, a non-literal nth index, or an index outside `[0, pack.size())` is a fatal compile-time error (abort with diagnostic).
+- **Rule**: `typelist_head::<L>()` and `typelist_nth::<L>(i)` (callees __typelist_head__/__typelist_nth__) fold to one `Type` value (intrinsic.reflect.type-struct-shape) viewing element idx of L's type-arg pack: head uses idx=0; nth requires its argument to be a literal int. A missing type argument, a non-literal nth index, or an index outside `[0, pack.size())` is a fatal compile-time error (abort with diagnostic).
 - **Source**: `src/compiler/mono_clone.cpp#L1672-L1731`
 
 ### `intrinsic.reflect.typelist-len` — typelist_len::&lt;L&gt;() -&gt; i64 folds to the pack arity
@@ -443,7 +443,7 @@ Registered: `docs/DIVERGENCES.md` §A row **A6** (addition). 84 rule(s).
 
 ### `metaprog.quote-ty.generic-inst-antiquot` — quote_ty! generic instantiation with antiquot args lowers to __type_apply__
 - **Divergence**: A6 (Logos addition)
-- **Rule**: `quote_ty! { Foo<args...> }` with at least one `$ident` antiquot among the args lowers to `__type_apply__("Foo", [elems])`, where each elem is a var-ref (for `$x`) or a reified `Type` struct literal (for a concrete type arg). Lifetime args and pack-expand args in this position are rejected ("lifetime / pack args not yet supported").
+- **Rule**: `quote_ty! { Foo<args...> }` with at least one `$ident` antiquot among the args lowers to `__type_apply__("Foo", [elems])`, where each elem is a var-ref (for `$x`) or a `__type_value_of__::<T>()` value (for a concrete type arg). Lifetime args and pack-expand args in this position are rejected ("lifetime / pack args not yet supported").
 - **Source**: `src/compiler/sema_expr.cpp#L16299-L16355`
 
 ### `metaprog.quote-ty.pack-splice` — quote_ty! generic pack-splice lowers to __type_apply__ with runtime array
@@ -453,7 +453,7 @@ Registered: `docs/DIVERGENCES.md` §A row **A6** (addition). 84 rule(s).
 
 ### `metaprog.quote-ty.reify-type-to-struct` — quote_ty! reifies a type into a runtime Type value
 - **Divergence**: A6 (Logos addition; metaprog reflection intrinsic)
-- **Rule**: `quote_ty! { T }` evaluates to a value of struct type `Type` whose fields are { kind: u32 = __type_kind_of__::&lt;T&gt;(), name: &[u8] = __type_name_of__::&lt;T&gt;(), size: i64 = size_of::&lt;T&gt;(), align: i64 = align_of::&lt;T&gt;(), uid: u64 = __type_uid_of__::&lt;T&gt;() }.
+- **Rule**: `quote_ty! { T }` evaluates to a value of struct type `Type`, a view of T's type document (ADR 0060 R6 S2): kind() -> u32, name(), size() -> i64, align() -> i64, uid() -> u128, the 128-bit TypeId uid (ADR 0060 R8).
 - **Source**: `src/compiler/sema_expr.cpp#L16357-L16383`, `src/compiler/sema_expr.cpp#L16179`
 
 ### `metaprog.quote-ty.tuple-antiquot` — quote_ty! tuple with antiquot lowers to __tuple_type_apply__
@@ -483,7 +483,7 @@ Registered: `docs/DIVERGENCES.md` §A row **A6** (addition). 84 rule(s).
 
 ### `metaprog.type-intrinsic.type-reflection-value` — Type reflection value shape and uid
 - **Divergence**: A6
-- **Rule**: A reflected `Type` value (yielded by __apply_generic__/__tuple_type_apply__/__array_type_apply__) is the struct literal `Type{kind:u32=T.kind(), name:&[u8]=type_str(T), size:i64=size_of(T), align:i64=align_of(T), uid:u64}` where `uid = type_hash_64bit(type_hash_23(type_id_canon(T)))`; T is registered into out_.type_pool and uid_to_type_[uid]=T so a later __type_uid_of__ lookup on that uid recovers T.
+- **Rule**: A reflected `Type` value yielded by __apply_generic__/__tuple_type_apply__/__array_type_apply__ is `__type_value_of__::<T>()` for the instantiated T (intrinsic.reflect.type-struct-shape); T is registered into out_.type_pool and its layouts demanded, since its document carries them.
 - **Source**: `src/compiler/mono_clone.cpp#L2213-L2238`, `src/compiler/mono_clone.cpp#L2364-L2387`
 
 ### `metaprog.variadic.tuple-all-eq` — __tuple_all_eq__::&lt;T&gt;(a, b) expands to an &&-chain of elementwise eq
@@ -518,7 +518,7 @@ Registered: `docs/DIVERGENCES.md` §A row **A6** (addition). 84 rule(s).
 
 ### `trait.writ.type-code-marks-writ-family` — #[type_code] on trait marks Writ-datatype family
 - **Divergence**: A6: Writ reflection fabric, Logos-only.
-- **Rule**: A `#[type_code]` annotation pending on a trait item flags the trait `is_writ` at collection, identifying it as part of the Writ-datatype family that `reflect::<T>()` and reflection emission consult.
+- **Rule**: A `#[type_code]` annotation pending on a trait item flags the trait `is_writ` at collection, identifying it as part of the Writ-datatype family.
 - **Source**: `src/compiler/sema_collect.cpp#L1882-L1892`
 
 ### `type.antiquot.quote-ty-only` — Type antiquotation
@@ -1253,7 +1253,7 @@ Untagged divergence notes whose text marks a Logos-only capability (Writ fabric,
 
 ### `grammar.metaprog.quote-ty` — quote_ty! macro
 - **Divergence**: No Rust analogue.
-- **Rule**: quote_ty_expr ::= 'quote_ty' '!' '{' type_ref '}' ; body is a single type expression producing a first-class Type literal (same Type{kind,name,size} shape as type_of::&lt;T&gt;()).
+- **Rule**: quote_ty_expr ::= 'quote_ty' '!' '{' type_ref '}' ; body is a single type expression producing a first-class Type value (the same view of T's document type_of::&lt;T&gt;() gives).
 - **Source**: `tools/peg_gen_cpp/grammars/logos.peg#L3068-L3069`
 
 ### `grammar.writ.capture-placeholders` — Writ runtime capture placeholders
@@ -1328,7 +1328,7 @@ Untagged divergence notes whose text marks a Logos-only capability (Writ fabric,
 
 ### `intrinsic.generic-of.unapplied-ctor` — generic_of yields a handle for an unapplied generic constructor
 - **Divergence**: Logos addition.
-- **Rule**: `generic_of::<X>()` yields a Type-shaped value-handle for the unapplied generic constructor X (struct or enum) with kind=Generic, name=X, size=arity, and UID = FNV-1a of "generic:X".
+- **Rule**: `generic_of::<X>()` yields a Type value-handle for the unapplied generic constructor X (struct or enum): its document has kind=Generic, name=X, len=arity (`arity()`), and UID = FNV-1a of "generic:X".
 - **Source**: `src/compiler/sema_expr.cpp#L5615-L5619`
 
 ### `intrinsic.get-annotation.option-result` — get_annotation yields the annotation instance as Option&lt;A&gt;
@@ -1378,12 +1378,12 @@ Untagged divergence notes whose text marks a Logos-only capability (Writ fabric,
 
 ### `intrinsic.metaprog.reify-type` — reify_type round-trips a Type value at mono time
 - **Divergence**: Logos addition: type-reflection metaprogramming intrinsic.
-- **Rule**: `reify_type(t: Type) -> Type` takes exactly 1 argument and lowers to the `__reify_type__` mono intercept, which substitutes the argument and re-emits a fresh `Type` struct literal from its uid. Wrong arity is an error.
+- **Rule**: `reify_type(t: Type) -> Type` takes exactly 1 argument and lowers to the `__reify_type__` mono intercept, which recovers T from the argument's producer and re-emits a fresh `Type` value for it. Wrong arity is an error.
 - **Source**: `src/compiler/sema_expr.cpp#L3139-L3154`
 
 ### `intrinsic.metaprog.type-apply` — type_apply / apply_generic instantiate a type-level template
 - **Divergence**: Logos addition: type-level composition metaprogramming intrinsics.
-- **Rule**: `type_apply(name: &[u8], args: [Type; N]) -> Type` and `apply_generic(g: Type, args: [Type; N]) -> Type` each take exactly 2 arguments and lower to the `__type_apply__` / `__apply_generic__` mono intercepts, which recover concrete TypeRefs from each element and emit a fresh `Type` struct literal for `Name<T0,...>`. Wrong arity is an error.
+- **Rule**: `type_apply(name: &[u8], args: [Type; N]) -> Type` and `apply_generic(g: Type, args: [Type; N]) -> Type` each take exactly 2 arguments and lower to the `__type_apply__` / `__apply_generic__` mono intercepts, which recover concrete TypeRefs from each element and emit a fresh `Type` value for `Name<T0,...>`. Wrong arity is an error.
 - **Source**: `src/compiler/sema_expr.cpp#L3156-L3184`
 
 ### `intrinsic.reflect.deferred-fold-after-subst` — Type-introspection intrinsics fold after substitution at mono
@@ -1391,14 +1391,14 @@ Untagged divergence notes whose text marks a Logos-only capability (Writ fabric,
 - **Rule**: Type-trait/type-introspection intrinsics taking type-args are not evaluated at sema; each lowers to a magic `__<name>__` call carrying its type-args, and is folded to a concrete value only after monomorphization substitutes those type-args. Inside a generic body where T is still a type variable the call is preserved (never frozen to 'TypeVar' semantics).
 - **Source**: `src/compiler/sema_expr.cpp#L5014-L5017`, `src/compiler/sema_expr.cpp#L5079-L5087`, `src/compiler/sema_expr.cpp#L5142-L5146`
 
-### `intrinsic.reflect.typeinfo-rodata` — reflect requests TypeInfo rodata
+### `intrinsic.reflect.typeinfo-rodata` — reflect's document carries fields and annotations
 - **Divergence**: Logos addition.
-- **Rule**: `reflect::<T>() -> WritStatic` is a compile-time request that registers T for reflection so a TypeInfo global is emitted; the expression resolves to the address of that emitted TypeInfo rodata.
+- **Rule**: `reflect::<T>() -> WritStatic` resolves to the static image of T's type document (ADR 0060 D1). A struct's document carries key 8 `fields`, each `{ 0 name, 1 and 2 its type's 128-bit uid, low and high half }` (a reference by uid, never a nested document, so a type that contains itself has a finite document), and key 9 `annotations`, each a string-keyed map `{"type": path, <field>: value, ..}`. Every field type's document joins the run-time registry (logos.lang.rtti), transitively, so `type_by_uid` answers a field's type. A metaprogram's `type_doc(h)` builds the same keys (D2).
 - **Source**: `src/compiler/sema_expr.cpp#L5781-L5784`
 
-### `intrinsic.reflect.writ-trait` — reflect on a writ trait registers a reflect request
+### `intrinsic.reflect.writ-trait` — reflect on a writ trait (removed)
 - **Divergence**: Logos addition (Writ reflection intrinsic).
-- **Rule**: `reflect::<Tr>()` where Tr names a writ trait (is_writ) registers a reflect request for `pkg::Tr` and evaluates to a `WritStatic` reflection of that trait/datatype.
+- **Rule**: Removed by ADR 0060 R6 S3: a trait is no type and has no type document; `reflect::<Tr>()` takes a type argument as `type_of` does (intrinsic.reflect.datatype).
 - **Source**: `src/compiler/sema_expr.cpp#L4851-L4876`
 
 ### `intrinsic.slice-from-raw.ptr-len` — slice_from_raw builds a slice fat pointer
@@ -1461,9 +1461,9 @@ Untagged divergence notes whose text marks a Logos-only capability (Writ fabric,
 - **Rule**: `type_hash::<T>()` requires one type argument and yields `u64`: a structural FNV-1a-64 hash of T's layout — primitives map to fixed codes; struct/tuple/array/ptr hash a tag plus the recursive hashes of constituents, with NO struct/field names. Two structurally identical layouts hash equal; generic instances hash through their substituted args (Foo&lt;i32&gt; != Foo&lt;u32&gt;).
 - **Source**: `src/compiler/sema_expr.cpp#L5073-L5087`
 
-### `intrinsic.type-of.type-struct` — type_of constructs a Type reflection struct
+### `intrinsic.type-of.type-struct` — type_of yields a view of T's type document
 - **Divergence**: Logos addition (type reflection).
-- **Rule**: `type_of::<T>()` requires exactly one type argument and yields a `Type` struct literal with fields {kind: u32 (from __type_kind_of__), name: &[u8] (from __type_name_of__), size: i64 (size_of T), align: i64 (align_of T), uid: u64 (type_uid of T)}. Each component is concretized at mono.
+- **Rule**: `type_of::<T>()` requires exactly one type argument and yields the `Type` value `__type_value_of__::<T>()`, a view of T's document (intrinsic.reflect.type-struct-shape); under a type parameter mono substitutes T, so each instance views its own document, the one `<type:T>` gives.
 - **Source**: `src/compiler/sema_expr.cpp#L5142-L5183`
 
 ### `intrinsic.type-refs-of.pack-array` — type_refs_of reflects a type pack
@@ -1733,7 +1733,7 @@ Untagged divergence notes whose text marks a Logos-only capability (Writ fabric,
 
 ### `mono.intrinsic.has-trait-of` — has-trait-of recovers T from a reflected Type value then resolves the trait
 - **Divergence**: Logos reflection extension (Type-method form).
-- **Rule**: `__has_trait_of__(trait, t: Type)` recovers the concrete T from t's StructLit `uid` field (itself produced by a `__type_uid_of__` call), chasing VarRef aliases up to 8 hops via type_let_inits_ to locate the StructLit, and then performs the same impl-table recursion as __has_trait__ to yield lit_bool.
+- **Rule**: `__has_trait_of__(trait, t: Type)` recovers the concrete T from t's producer (a `__type_value_of__::<T>()` call, or a `__typelist_head__`/`__typelist_nth__` pack element), chasing VarRef aliases up to 8 hops via type_let_inits_, and then performs the same impl-table recursion as __has_trait__ to yield lit_bool.
 - **Source**: `src/compiler/mono_clone.cpp#L1585-L1616`
 
 ### `mono.intrinsic.is-same` — is-same compares two substituted types for equality
@@ -1746,9 +1746,9 @@ Untagged divergence notes whose text marks a Logos-only capability (Writ fabric,
 - **Rule**: `__type_hash_of__` is replaced by lit_int equal to compute_type_hash(T), a structural FNV-1a-64 hash of the substituted T that bears no struct/field names and recurses into field types (layout-stable identity).
 - **Source**: `src/compiler/mono_clone.cpp#L1438-L1449`
 
-### `mono.intrinsic.type-kind-of` — type-kind-of yields the kind discriminant of substituted T
+### `mono.intrinsic.type-kind-of` — type-kind-of: removed (ADR 0060 R6 S2)
 - **Divergence**: Logos reflection extension.
-- **Rule**: `__type_kind_of__` is replaced by lit_int equal to the LogosType::Kind discriminant of the concrete substituted first type-arg (0 if type_args is empty).
+- **Rule**: Removed by ADR 0060 R6 S2: a `Type`'s kind is its document's key 0 (intrinsic.reflect.type-struct-shape); no lowering emits `__type_kind_of__`.
 - **Source**: `src/compiler/mono_clone.cpp#L1419-L1427`
 
 ### `mono.intrinsic.type-kind-predicates` — Type-trait predicates evaluate on the substituted type's kind
@@ -1756,14 +1756,14 @@ Untagged divergence notes whose text marks a Logos-only capability (Writ fabric,
 - **Rule**: Each predicate yields lit_bool computed from the Kind of the concrete substituted first type-arg (Kind::Error if type_args is empty): __is_ptr__/__is_ref__/__is_mut_ref__/__is_struct__/__is_zoned__/__is_enum__/__is_tuple__/__is_slice__/__is_array__/__is_bool__ test an exact Kind match; __is_integer__ is true for {I8,I16,I24,I32,I56,I64,I128,U8,U16,U24,U32,U56,U64,U128}; __is_float__ for {F32,F64}; __is_signed__ for the I* subset; __is_unsigned__ for the U* subset; __is_primitive__ for Bool | floating | integer.
 - **Source**: `src/compiler/mono_clone.cpp#L1482-L1529`
 
-### `mono.intrinsic.type-name-of` — type-name-of yields the canonical type string of T
+### `mono.intrinsic.type-name-of` — type-name-of: removed (ADR 0060 R6 S2)
 - **Divergence**: Logos reflection extension.
-- **Rule**: `__type_name_of__` is replaced by lit_str equal to the canonical `type_str(T)` of the concrete substituted first type-arg (empty string if type_args is empty).
+- **Rule**: Removed by ADR 0060 R6 S2: a `Type`'s name is its document's key 2 (intrinsic.reflect.type-struct-shape); no lowering emits `__type_name_of__`.
 - **Source**: `src/compiler/mono_clone.cpp#L1450-L1457`
 
 ### `mono.intrinsic.type-uid-of` — type-uid-of yields the two 64-bit halves of the nominal type UID
 - **Divergence**: Logos reflection extension.
-- **Rule**: `__type_uid_of__` is replaced by lit_int equal to the low 64 bits of the nominal TypeUID = type_hash_64bit(type_hash_23(type_id_canon(T))) for concrete substituted T (0 if type_args is empty or T is null); the uid -&gt; T mapping is recorded (uid_to_type_) for later reification (e.g. quote_ty!). `__type_uid_hi_of__` yields the high 64 bits, type_hash_hi64(type_hash_23(type_id_canon(T))), computed from the same canonical-name hash input so the two halves agree.
+- **Rule**: `__type_uid_of__` is replaced by lit_int equal to the low 64 bits of the nominal TypeUID = type_hash_64bit(type_hash_23(type_id_canon(T))) for concrete substituted T (0 if type_args is empty or T is null). `__type_uid_hi_of__` yields the high 64 bits, type_hash_hi64(type_hash_23(type_id_canon(T))), computed from the same canonical-name hash input so the two halves agree.
 - **Source**: `src/compiler/mono_clone.cpp#L1458-L1481`
 
 ### `mono.intrinsic.wstatic-hash-of` — wstatic-hash-of yields the byte-hash of CFG
@@ -2227,11 +2227,6 @@ Untagged behavioral differences from Rust that are neither marked as additions n
 - **Divergence**: Disambiguation by identifier capitalization is a Logos convention, not a Rust rule.
 - **Rule**: In a USE_VARIANTS group `use pkg.X.{...};`, the bracketed target `X` is classified by its first character: lowercase-leading `X` is treated as a grouped sub-package import (each member becomes `pkg.X.<member>`); uppercase-leading `X` is treated as an enum-variant import, importing the enclosing package `pkg` as a wildcard so the type is in scope. This relies on the convention that enum/type names are capitalized.
 - **Source**: `src/compiler/module_loader.cpp#L167-L204`
-
-### `pat.bytes.scrutinee-must-be-u8-array` — Byte-string pattern requires `[u8; N]` scrutinee
-- **Divergence**: Rust permits byte-string patterns against `&[u8]`/`&[u8; N]`; Logos requires fixed `[u8; N]` and rejects dynamic slices.
-- **Rule**: A byte-string pattern requires the scrutinee (after peeling a single `&`/`&mut` reference) to be a fixed-size array `[u8; N]`; otherwise it is an error. Dynamic `&[u8]` slice scrutinees are not supported.
-- **Source**: `src/compiler/sema_stmt.cpp#L4025-L4050`
 
 ### `pat.range.scrutinee-integer` — Range pattern requires integer scrutinee
 - **Divergence**: Logos char ranges are handled separately (PAT_CHAR_RANGE); PAT_RANGE is integer-only.

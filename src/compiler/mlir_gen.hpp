@@ -46,7 +46,8 @@ mlir::OwningOpRef<mlir::ModuleOp> mlir_gen(mlir::MLIRContext& ctx,
                                             int shard_index = -1,
                                             int shard_count = 1,
                                             bool metaprog_round = false,
-                                            const std::vector<std::string>* body_roots = nullptr) noexcept;
+                                            const std::vector<std::string>* body_roots = nullptr,
+                                            bool rtti = true) noexcept;
 
 // Every symbol that `op` and the ops nested in it name in their attributes.
 // The one notion of "a symbol use" for pruning: a call, a function constant, an

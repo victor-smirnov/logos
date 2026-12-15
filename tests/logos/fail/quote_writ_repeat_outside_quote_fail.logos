@@ -1,0 +1,6 @@
+// ADR 0059 D5 (gaps d/e): `#( … ),*` in a Writ literal is a quote repetition; in a
+// literal no quote substitutes it is refused. Twin: pass/quote_writ_repeat_and_optional.
+package quote_writ_repeat_outside_quote_fail;
+use logos.lang.writ.wstatic;
+const C: WritStatic = @{ "cols": [ #(#xs),* ] };
+fn main() -> i32 { return 0i32; }

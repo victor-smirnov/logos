@@ -1,0 +1,19 @@
+// ADR 0062 R0: a tiny-map key >= 52 is a bounds error (panic, an abort), not a silent
+// drop. By hand: key 51 is stored (else 2), "stored" prints; key 52 aborts before
+// "dropped" can print (exit 134, stdout "stored" only).
+package writ_r0_tinymap_key_bound;
+use logos.std.fmt;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+
+fn main() -> i32 {
+    let w: Writ = writ_new(4096i64);
+    let t: &mut WMap<Wu6, WAny> = w.tinymap(4i64);
+    t.set(51u8, WAny::from(1 as i56));
+    if !t.contains(51u8) { return 2; }
+    println!("stored");
+    t.set(52u8, WAny::from(2 as i56));
+    println!("dropped");
+    return 0;
+}

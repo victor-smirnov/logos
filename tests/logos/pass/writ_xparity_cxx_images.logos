@@ -1,0 +1,67 @@
+// ADR 0062 R4c: Writ/Logos reads the document images Writ/C++ writes. Each line of
+// tests/writ_xparity/cxx_images.hex (embedded by include_str!, written by writ_xparity_text --write-cxx-images
+// from the C++ documents of the corpus values) is `<id>\t<hex>`: the bytes are copied
+// to an 8-aligned buffer and read in place from the header (`wimage_root`), and the
+// fixture prints `<id>\t<text>` (R7f: after Writ/Logos check_image passes it). writ_xparity_text compares each text with the
+// corpus's Writ/Logos text for the same id.
+package writ_xparity_cxx_images; use logos.lang.ops;
+use logos.mem.writ.image_check;
+use logos.lang.slice;
+use logos.std.fmt;
+use logos.lang.writ.anyval;
+use logos.lang.writ.objdata;      // wimage_root
+use logos.mem.writ.stringify;
+use logos.mem.collections.vec;
+use logos.mem.string;
+use logos.lang.str;
+use logos.lang.result;
+use logos.lang.ptr;
+
+fn nibble(c: u8) -> u64 {
+    if c >= 48u8 && c <= 57u8 { return (c - 48u8) as u64; }
+    return (c - 87u8) as u64;
+}
+
+fn main() -> i32 {
+    let s: &str = include_str!("../../writ_xparity/cxx_images.hex");
+    let n: usize = s.len();
+    let mut pos: usize = 0;
+    let mut lines: i64 = 0i64;
+    while pos < n {
+        let id_start: usize = pos;
+        while pos < n && str_byte_at(s, pos as i64) != 9u8 { pos = pos + 1; }
+        let id: &str = unsafe { str_from_raw(s.as_ptr().byte_add(id_start), pos - id_start) };
+        pos = pos + 1;
+        let hex_start: usize = pos;
+        while pos < n && str_byte_at(s, pos as i64) != 10u8 { pos = pos + 1; }
+        let hex_len: usize = pos - hex_start;
+        pos = pos + 1;
+        lines = lines + 1i64;
+        // A C++ document held in more than one chunk has no single image.
+        if hex_len % 16 != 0 { println!("{}\t(not an image)", id); continue; }
+        let mut words: Vec<u64> = Vec::new();
+        let mut i: usize = 0;
+        while i < hex_len {
+            let mut w: u64 = 0u64;
+            let mut b: usize = 0;
+            while b < 8 {
+                let hi: u64 = nibble(str_byte_at(s, (hex_start + i + b * 2) as i64));
+                let lo: u64 = nibble(str_byte_at(s, (hex_start + i + b * 2 + 1) as i64));
+                w = w | (((hi << 4u64) | lo) << ((b as u64) * 8u64));
+                b = b + 1;
+            }
+            words.push(w);
+            i = i + 16;
+        }
+        // R7f: the C++ image passes Writ/Logos check_image before it is read.
+        match check_image(unsafe { slice_from_raw(words.as_ptr() as *const u8, words.len() * 8) }) {
+            Option::None => { }
+            Option::Some(f) => { println!("{}\t(refused: {} {})", id, f.path.as_str(), f.what); continue; }
+        }
+        let root: WAny = unsafe { wimage_root(words.as_ptr() as *const u8) };
+        let t: String = stringify(root);
+        println!("{}\t{}", id, t.as_str());
+    }
+    if lines == 0i64 { return 101i32; }
+    return 0i32;
+}

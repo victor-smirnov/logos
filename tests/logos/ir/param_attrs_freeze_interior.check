@@ -56,7 +56,7 @@
 ; stdlib, every one of which would be told to LLVM as never-written if the arena
 ; and root ever lost their UnsafeCell wrappers.
 ; AXIS axis_writ
-; CHECK-DAG: define {{.*}}@{{[^(]*}}axis_writ{{[^(]*}}(ptr noundef align 8 dereferenceable(32) %0)
+; CHECK-DAG: define {{.*}}@{{[^(]*}}axis_writ{{[^(]*}}(ptr noundef align 8 dereferenceable(40) %0)
 ;
 ; Mutex and RwLock have NO `&T` call site in the tree today — every method takes
 ; `self: *mut Mutex<T>`. These two lines are the standing gate for the day one

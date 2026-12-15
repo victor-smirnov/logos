@@ -22,7 +22,7 @@ DERIVED	_stream	KEEP	-	one-shot streaming door
 # ── EMITTER: the tier's own functions (D10). Deleted when the row replacing
 #    them lands (I5); the recursion helpers shared with one-shot stay.
 EMITTER	emit_scc_fn	KEEP	-	one-shot SCC fixpoint; its `incr` arm (`_scc<c>_i`) went at I5
-EMITTER	incr_rowid_text	KEEP	-	a row as its owned field tuple: the circuit keys its input Z-sets by it (circuit.logos) — was DELETE I5, corrected when the tier went
+EMITTER	incr_rowid	KEEP	-	a row as its owned field tuple: the circuit keys its input Z-sets by it (circuit.logos) — was DELETE I5, corrected when the tier went
 #
 # ── FIXTURE: every file that opens a handle. Pass fixtures move to `step` at the
 #    row that admits their shape; refusal fixtures are re-derived.

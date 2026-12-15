@@ -1,0 +1,13 @@
+// ADR 0065 W5: a body generic over C reads a `C::Key` field only under
+// `C::Key: WritField`; the schema's `where` is not implied at a use (rustc E0277).
+package test;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+
+trait Ctr { type Key; }
+struct M {}
+impl Ctr for M { type Key = i64; }
+schema Get<C: Ctr> : code(0x0009000000000000) where C::Key: WritField { key: C::Key = 0 }
+fn key_of<C: Ctr>(g: Get<C>) -> C::Key { return g.key; }
+fn main() -> i32 { let h: Writ = writ_new(256i64); let g = h.make::<Get<M>>(); g.key = 7; if key_of(g) != 7i64 { return 1i32; } return 0i32; }

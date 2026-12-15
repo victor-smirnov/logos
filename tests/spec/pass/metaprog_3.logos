@@ -206,9 +206,9 @@ fn main() -> i32 { unsafe {
     // kind/size/align/uid equal those of type_of::<T>() / sizeof.
     let qt: Type = quote_ty! { i32 };
     let dt: Type = type_of::<i32>();
-    if qt.kind != dt.kind { return 101i32; }
-    if qt.uid != dt.uid { return 102i32; }
-    if qt.size != sizeof::<i32>() as i64 { return 103i32; }
+    if qt.kind() != dt.kind() { return 101i32; }
+    if qt.uid() != dt.uid() { return 102i32; }
+    if qt.size() != sizeof::<i32>() as i64 { return 103i32; }
 
     // @rule metaprog.quote-ty.antiquot-type-var
     // `$x` inside quote_ty! lowers to a var-ref of type `Type` (the in-scope
@@ -218,14 +218,14 @@ fn main() -> i32 { unsafe {
     let tb: Type = type_of::<bool>();
     let qp: Type = quote_ty! { MPair<$ti, $tb> };
     let dp: Type = type_of::<MPair<i32, bool>>();
-    if qp.uid != dp.uid { return 111i32; }
+    if qp.uid() != dp.uid() { return 111i32; }
 
     // @rule metaprog.quote-ty.tuple-antiquot
     // A tuple with at least one antiquot element builds the tuple Type via
     // per-element producers (mixed literal/antiquot permitted).
     let qtuple: Type = quote_ty! { ($ti, bool) };
     let dtuple: Type = type_of::<(i32, bool)>();
-    if qtuple.uid != dtuple.uid { return 121i32; }
+    if qtuple.uid() != dtuple.uid() { return 121i32; }
 
     // @rule metaprog.format.literal-string-checked
     // @rule metaprog.format.placeholder-trait-dispatch

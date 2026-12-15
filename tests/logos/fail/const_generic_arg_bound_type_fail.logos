@@ -1,0 +1,8 @@
+// A const item of another type in a bound, `T: Tr<L>` with `L: i64` at `trait Tr<const C: usize>`: rustc E0308.
+package const_generic_arg_bound_type_fail;
+const L: i64 = 9;
+trait Tr<const C: usize> { fn v(&self) -> usize; }
+struct S;
+impl Tr<9> for S { fn v(&self) -> usize { return 1; } }
+fn b<T: Tr<L>>(t: &T) -> usize { return t.v(); }
+fn main() -> i32 { let s = S; return b(&s) as i32; }

@@ -1,0 +1,12 @@
+// `&dyn Tk7` with the reference elided: the default object lifetime is the reference's own (anonymous) region,
+// which does not outlive 'static. rustc 1.98.1 --edition 2021: error: lifetime may not live long enough.
+package dyn_object_lifetime_elided_ref_default_fail;
+use logos.std.fmt;
+static mut G: i64 = 7;
+static P: i64 = 5;
+fn g<'a>() -> &'a i64 { unsafe { &*(&raw const G) } }
+struct W<A> { a: A }
+trait Tk7 { fn lk<'a>(&self) -> &'a i64 where Self: 'a; fn ls(&self) -> &'static i64 where Self: 'static; }
+impl<A> Tk7 for W<A> { fn lk<'a>(&self) -> &'a i64 where Self: 'a { g() } fn ls(&self) -> &'static i64 where Self: 'static { g() } }
+fn go(t: &dyn Tk7) -> &'static i64 { t.lk() }
+fn main() { let w = W { a: &P }; let r = go(&w); println!("{}", *r); }

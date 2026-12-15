@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include <logos/writ/schema_evo.hpp>
 #include <logos/hrpc/common.hpp>
 #include <mutex>
 #include <logos/hrpc/schema.hpp>
@@ -57,6 +58,18 @@ public:
     // --- Configuration ---
 
     EndpointRegistry& endpoints() noexcept { return endpoints_; }
+
+    // A schema this side reads and writes (ADR 0065 W6): its type document
+    // (`<type:S>`, key 11), which must outlive start(). The client sends its
+    // schemas in SESSION_START; the server compares each with its own of the same
+    // schema code (logos/writ/schema_evo.hpp schema_compat) and refuses the
+    // session, with the reasons, if any pair is incompatible. A schema only one
+    // side declares is not compared. Call before start() / run().
+    logos::expected<void> add_schema(logos::writ::TypeDoc doc, AnyVal root) noexcept;
+
+    // Why the server refused this session's schemas (client: its reasons; server:
+    // what it sent); empty when it did not.
+    const std::string& refusal() const noexcept { return refusal_; }
 
     // --- Session lifecycle ---
 
@@ -153,6 +166,13 @@ private:
     CallID call_id_cnt_;
 
     bool closed_ = false;
+
+    // ADR 0065 W6: this side's schema documents and their shapes.
+    std::vector<AnyVal>                   schema_docs_;
+    std::vector<logos::writ::SchemaShape> schema_shapes_;
+    std::string                           refusal_;
+
+    logos::expected<void> put_schemas(ConnectionMetadata& meta) noexcept;
 };
 
 } // namespace logos::hrpc

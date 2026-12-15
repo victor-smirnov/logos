@@ -22,10 +22,10 @@ fn wq_hook(t: u32) -> () {
     let tu: TypeH = type_named("Bar", t);
     let nm: &str = "pk";
     let blob: QuoteItemBlob = quote_item! {
-        fn spliced_uid() -> u64 { unsafe {
-            return type_of::<Foo<@{"home": #home, "n": #n, "f": #(b), "t": <type:#ty>, "u": <type:#tu>}>>().uid;
+        fn spliced_uid() -> u128 { unsafe {
+            return type_of::<Foo<@{"home": #home, "n": #n, "f": #(b), "t": <type:#ty>, "u": <type:#tu>}>>().uid();
         } }
-        fn entries_uid() -> u64 { unsafe { return type_of::<Foo<@{"entries": #nm}>>().uid; } }
+        fn entries_uid() -> u128 { unsafe { return type_of::<Foo<@{"entries": #nm}>>().uid(); } }
     };
     unsafe { logos_emit_item_blob_subst(&blob); }
     return;
@@ -35,10 +35,10 @@ fn wq_hook(t: u32) -> () {
 pub struct S {}
 
 fn main() -> i32 { unsafe {
-    let hand: u64 = type_of::<Foo<@{"home": "", "n": 0x10, "f": true, "t": <type:i64>, "u": <type:Bar>}>>().uid;
-    let hand_e: u64 = type_of::<Foo<@{"entries": "pk"}>>().uid;
-    let other: u64 = type_of::<Foo<@{"home": "", "n": 17, "f": true, "t": <type:i64>, "u": <type:Bar>}>>().uid;
-    if hand == 0 as u64 { return 1; }
+    let hand: u128 = type_of::<Foo<@{"home": "", "n": 0x10, "f": true, "t": <type:i64>, "u": <type:Bar>}>>().uid();
+    let hand_e: u128 = type_of::<Foo<@{"entries": "pk"}>>().uid();
+    let other: u128 = type_of::<Foo<@{"home": "", "n": 17, "f": true, "t": <type:i64>, "u": <type:Bar>}>>().uid();
+    if hand == 0u128 { return 1; }
     if spliced_uid() != hand { return 2; }
     if entries_uid() != hand_e { return 3; }
     if spliced_uid() == other { return 4; }

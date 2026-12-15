@@ -1,0 +1,71 @@
+// ADR 0059 D5 (gaps d and e): inside a quote, a Writ array element and a Writ map
+// entry repeat as `#( … ),*`; an Ident there is the Writ string of its text; over a
+// 0/1-length cursor the entry is optional (as `quote!`'s `#(#opt)*`). Each spliced
+// document equals its hand-written literal and not a near neighbour.
+// By hand: the columns in order (else 2), not reordered (else 3); "home" present
+// (else 4), absent (else 5); the quote_expr! path the same (else 6), its optional
+// entry over a 1- and a 0-length cursor too (else 7); exit 0.
+package quote_writ_repeat_and_optional;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.static_view;
+use logos.lang.writ.wstatic;
+use logos.lang.writ.anyval;
+use logos.mem.writ.equal;
+use logos.mem.collections.vec;
+
+#[metaprog_handler("pk")]
+fn pk_hook(t: u32) -> () {
+    let mut ns: Vec<Ident> = Vec::<Ident>::new();
+    ns.push(Ident::new("a"));
+    ns.push(Ident::new("b\"q"));
+    ns.push(Ident::new("c"));
+    let mut ts: Vec<TypeH> = Vec::<TypeH>::new();
+    ts.push(type_named("i64", t));
+    ts.push(type_named("u8", t));
+    ts.push(type_named("bool", t));
+    let mut home: Vec<Ident> = Vec::<Ident>::new();
+    home.push(Ident::new("pkg.x"));
+    let none: Vec<Ident> = Vec::<Ident>::new();
+    let kd: Ident = Ident::new("multi");
+    let a: QuoteItemBlob = quote_item! {
+        pub const COLS: WritStatic = @{ "kind": #kd, "cols": [ #( { "name": #ns, "ty": <type:#ts> } ),* ] };
+        pub const OPT1: WritStatic = @{ "kind": "m", #( "home": #home ),* };
+        pub const OPT0: WritStatic = @{ "kind": "m", #( "home": #none ),* };
+    };
+    unsafe { logos_emit_item_blob_subst(&a); }
+    let e: ExprBlob = quote_expr! { @{ "names": [ #(#ns),* ] } };
+    let e1: ExprBlob = quote_expr! { @{ "kind": "m", #( "home": #home ),* } };
+    let e0: ExprBlob = quote_expr! { @{ "kind": "m", #( "home": #none ),* } };
+    let b: QuoteItemBlob = quote_item! {
+        pub const NAMES: WritStatic = #(e);
+        pub const XOPT1: WritStatic = #(e1);
+        pub const XOPT0: WritStatic = #(e0);
+    };
+    unsafe { logos_emit_item_blob_subst(&b); }
+    return;
+}
+
+#[pk]
+pub struct S {}
+
+const COLS_L: WritStatic = @{ "kind": "multi", "cols": [ { "name": "a", "ty": <type:i64> }, { "name": "b\"q", "ty": <type:u8> }, { "name": "c", "ty": <type:bool> } ] };
+const COLS_W: WritStatic = @{ "kind": "multi", "cols": [ { "name": "c", "ty": <type:bool> }, { "name": "b\"q", "ty": <type:u8> }, { "name": "a", "ty": <type:i64> } ] };
+const OPT1_L: WritStatic = @{ "kind": "m", "home": "pkg.x" };
+const OPT0_L: WritStatic = @{ "kind": "m" };
+const NAMES_L: WritStatic = @{ "names": [ "a", "b\"q", "c" ] };
+
+fn eq(x: WritStatic, y: WritStatic) -> bool {
+    let a: WView2 = wview2_from_ptr(x.ptr);
+    let b: WView2 = wview2_from_ptr(y.ptr);
+    return writ_equal(a.root(), b.root());
+}
+
+fn main() -> i32 {
+    if !eq(COLS, COLS_L) { return 2i32; }
+    if eq(COLS, COLS_W) { return 3i32; }
+    if !eq(OPT1, OPT1_L) { return 4i32; }
+    if !eq(OPT0, OPT0_L) || eq(OPT1, OPT0_L) { return 5i32; }
+    if !eq(NAMES, NAMES_L) { return 6i32; }
+    if !eq(XOPT1, OPT1_L) || !eq(XOPT0, OPT0_L) { return 7i32; }
+    return 0i32;
+}

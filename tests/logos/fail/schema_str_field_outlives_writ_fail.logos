@@ -1,0 +1,19 @@
+// ADR 0065 W1: a `&str` read from a schema view borrows the view's document
+// (`<&'w str as WritField<'w>>::from_slot`), so it cannot outlive the Writ.
+// Before W1 the read's region was unbounded and this returned a dangling str.
+package test;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wstring;
+use logos.lang.writ.wmap;
+use logos.lang.str;
+
+schema Person : code(0x0004000000000000) { name: &str = 0, age: i64 = 1 }
+
+fn name_of<'w>() -> &'w str {
+    let h: Writ = writ_new(256i64);
+    let p: Person = h.make::<Person>();
+    p.name = "Ada";
+    return p.name;
+}
+fn main() -> i32 { return name_of().len() as i32; }

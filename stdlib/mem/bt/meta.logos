@@ -72,6 +72,7 @@ use logos.lang.slice;             // as_ptr on the slot views
 use logos.lang.writ.anyval;       // w_type_code — the CtrRef tag
 use logos.lang.writ.container;    // w_write_tag
 use logos.mem.collections.vec;    // Vec — a client document carried across an emptying
+use logos.lang.hash;              // fnv1a_bytes — format_hash
 
 /// The `[u64 len]` header ahead of the document bytes (the rodata blob shape).
 pub const META_PREFIX: u32 = 8u32;
@@ -116,6 +117,38 @@ pub fn meta_ptr(node: *mut u8) -> *const u8 {
 
 /// The SYSTEM document as a Writ reader. Only call when `meta_present`.
 pub fn meta_doc(node: *mut u8) -> WView2 { return wview2_from_ptr(meta_ptr(node)); }
+
+/// Is `node`'s SYSTEM document byte for byte `doc`, a family's compile-time
+/// CFG blob? That blob's content hash is the family's identity (`@hs`), and the
+/// family publishes it into every root it makes, so equal bytes is "this
+/// container was written in this family's format" (ADR 0020 §7). A null `doc`
+/// (a schema-less family) has no format to compare and answers true.
+pub fn meta_is(node: *mut u8, doc: *const u8) -> bool {
+    if doc == (0 as *const u8) { return true; }
+    let n: u64 = unsafe { writ_static_size(doc) };
+    if meta_size(node) != n { return false; }
+    let m: *const u8 = meta_ptr(node);
+    let mut i: u64 = 0u64;
+    while i < n {
+        if unsafe { *m.byte_add(i as usize) != *doc.byte_add(i as usize) } { return false; }
+        i = i + 1u64;
+    }
+    return true;
+}
+
+/// A format's hash (ADR 0020 §7): FNV-1a-64 over a CFG blob's bytes, the
+/// bytes `meta_is` compares — equal hashes is "this family opens that
+/// container", up to a collision. 0 for a null `doc` (no format).
+pub fn format_hash_of(doc: *const u8) -> u64 {
+    if doc == (0 as *const u8) { return 0u64; }
+    return unsafe { fnv1a_bytes(doc, writ_static_size(doc)) };
+}
+
+/// The format hash of `node`'s SYSTEM document; 0 when it carries none.
+pub fn meta_format_hash(node: *mut u8) -> u64 {
+    if !meta_present(node) { return 0u64; }
+    return unsafe { fnv1a_bytes(meta_ptr(node), meta_size(node)) };
+}
 
 /// The USER document's length in bytes; 0 when the client stored none.
 pub fn user_meta_size(node: *mut u8) -> u64 {

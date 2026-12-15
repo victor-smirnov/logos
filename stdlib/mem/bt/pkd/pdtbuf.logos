@@ -1771,6 +1771,21 @@ impl PdtBuf {
         }
     }
 
+    /// Overwrites every row of FSE `column` from `cells` (one cell per row,
+    /// `cells.len() == size()`). No resize, no reindex — `set` over the whole
+    /// column; the caller reindexes.
+    pub fn fill_cells(self: &mut PdtBuf, column: u32, cells: &[u64]) {
+        if (cells.len() as u64) != self.size() { panic("PdtBuf::fill_cells: cell count != size"); }
+        if cells.len() == 0usize { return; }
+        self.set(column, 0u64, cells[0]);     // set's checks, once
+        unsafe {
+            let a: *mut PkdAlloc = self.alc();
+            let m: *mut PdtMeta = (*a).get::<PdtMeta>(PDT_SLOT_METADATA);
+            let base: *mut u64 = (*a).get::<u64>(PDT_LAST_HEADER_BLOCK + (*m).dim_blocks_total * column);
+            copy_bytes(base as *mut u8, cells.as_ptr() as *const u8, cells.len() * 8);
+        }
+    }
+
     /// Fills row `row` across ALL columns from a per-column callback-free
     /// vector (the general shape: no per-column unrolling at any call site).
     pub fn set_row(self: &mut PdtBuf, row: u64, vals: &Vec<u64>) {

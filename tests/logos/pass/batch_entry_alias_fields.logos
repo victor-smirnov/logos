@@ -1,0 +1,47 @@
+// batch_entry_alias_fields — ADR 0059 R4: #[batch_entry] reads its fields'
+// classes from their type handles, so an alias field is its target's class.
+// Before, the adapter compared the written spelling and refused `id: Id`; and
+// it emitted its impl without the item's generic header, so `Tag<'a>` failed E0726.
+// Expected by hand:
+//   Cnt (Id, Hits = i32)        → BatchMapEntry:    key_cell 7, val_cell 3
+//   Tag (Id, &str)              → BatchMapEntryVol: key_cell 9, val_str "ab"
+//   Run (Id, Ids = Vec<u64>)    → BatchMmEntry:     key_cell 4, val_run 5 then 6
+// exit 0; checks 1..6 return their number on a miss.
+package test;
+
+use logos.lcm.canon.adapter;
+use logos.mem.bt.map;
+use logos.mem.collections.vec;
+use logos.lang.str;
+use logos.std.compiler.metaprog;
+
+type Id = u64;
+type Hits = i32;
+type Ids = Vec<u64>;
+
+#[batch_entry]
+struct Cnt { id: Id, hits: Hits }
+
+#[batch_entry]
+struct Tag<'a> { id: Id, note: &'a str }
+
+#[batch_entry]
+struct Run { id: Id, ids: Ids }
+
+fn main() -> i32 {
+    let c: Cnt = Cnt { id: 7u64, hits: 3i32 };
+    if c.key_cell() != 7u64 { return 1; }
+    if c.val_cell() != 3u64 { return 2; }
+    let t: Tag = Tag { id: 9u64, note: "ab" };
+    if t.key_cell() != 9u64 || !str_eq(t.val_str(), "ab") { return 3; }
+    let mut v: Vec<u64> = Vec::<u64>::new();
+    v.push(5u64);
+    v.push(6u64);
+    let r: Run = Run { id: 4u64, ids: v };
+    if r.key_cell() != 4u64 { return 4; }
+    let mut out: Vec<u64> = Vec::<u64>::new();
+    r.val_run(&mut out);
+    if out.len() != 2 { return 5; }
+    if out.get(0) != 5u64 || out.get(1) != 6u64 { return 6; }
+    return 0;
+}

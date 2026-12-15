@@ -52,13 +52,13 @@ fn main() -> i32 { unsafe {
     let mut total: i64 = 0;
     let mut fi: usize = 0;
     while fi < nf {
-        total = total + ts[fi].size;
+        total = total + ts[fi].size();
         fi = fi + 1;
     }
     if total != 13i64 { return 1; }
-    if ts[0].size != 4i64 { return 1; }   // a: i32, declaration order
-    if ts[1].size != 8i64 { return 1; }   // b: i64
-    if ts[2].size != 1i64 { return 1; }   // c: bool
+    if ts[0].size() != 4i64 { return 1; }   // a: i32, declaration order
+    if ts[1].size() != 8i64 { return 1; }   // b: i64
+    if ts[2].size() != 1i64 { return 1; }   // c: bool
 
     // @rule intrinsic.fmt.tuple-debug-synth
     // Debug of a tuple: open '(', element Debug renderings separated by ", ",
@@ -93,15 +93,15 @@ fn main() -> i32 { unsafe {
     if  tuple_all_eq::<(i32, i32)>(&ea, &ec) { return 4; }
 
     // @rule intrinsic.generic-of.value
-    // generic_of::<X>() => Type with kind=Generic, name=X, size=arity, align=0,
+    // generic_of::<X>() => Type with kind=Generic, name=X, arity() = arity, size = align = 0,
     // uid = FNV-1a("generic:" ++ X). Check kind, arity and name.
     let g = generic_of::<Pair>();
-    if g.kind != 37u32 { return 5; }   // Kind::Generic == 37
-    if g.size != 2i64  { return 5; }   // arity of Pair<A,B>
-    if g.align != 0i64 { return 5; }
-    if g.name.len() != 4 { return 5; }
-    if g.name[0] != 80u8  { return 5; }  // 'P'
-    if g.name[3] != 114u8 { return 5; }  // 'r'
+    if g.kind() != 37u32 { return 5; }   // Kind::Generic == 37
+    if g.arity() != 2i64 { return 5; }   // arity of Pair<A,B>
+    if g.align() != 0i64 { return 5; }
+    if g.name().len() != 4 { return 5; }
+    if g.name()[0] != 80u8  { return 5; }  // 'P'
+    if g.name()[3] != 114u8 { return 5; }  // 'r'
 
     // @rule intrinsic.type-code-of.signature
     // type_code_of::<T>() requires exactly one type arg and yields a u64.
@@ -122,17 +122,17 @@ fn main() -> i32 { unsafe {
     if tc_foo_bool == 200u64 { return 8; }
     if tc_foo_bool == 0u64   { return 8; }
 
-    // @rule intrinsic.reflect.writ-trait
-    // reflect::<T>() yields a WritStatic reflection; root is a non-null map
-    // carrying "name"/"kind" keys (kind==2 datatype for ZPlain).
+    // @rule intrinsic.reflect.datatype
+    // reflect::<T>() yields a WritStatic over T's type document; its kind (key 0)
+    // is TYPE_KIND_ZONED_STRUCT for the datatype ZPlain.
     let info: WritStatic = reflect::<ZPlain>();
     let wv: WView2 = wview2_from_ptr(info.ptr);
     let root: WAny = wv.root();
     if root.is_null() { return 9; }
     if !root.is_ref() { return 9; }
-    let kind_av: WAny = wv.map_get(root, "kind");
+    let kind_av: WAny = wv.tiny_map_get(root, 0u8);
     if kind_av.is_null() { return 9; }
-    if wv.get_int(kind_av) != 2i64 { return 9; }
+    if wv.get_int(kind_av) != TYPE_KIND_ZONED_STRUCT as i64 { return 9; }
 
     // @rule intrinsic.get-annotation.value
     // get_annotation::<T, A>() => Some(A{..}) reconstructed field-by-field when

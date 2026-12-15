@@ -1,0 +1,77 @@
+// deem_join_where_other_side — a `where` conjunct on the JOINED side's column
+// must not narrow the base. `from a x join b y ... where y.key == k` read
+// `y.key` as the base's own `key` column (the matcher checked the column NAME
+// against the base rel, never the row variable) and seeked `a` at k: 1 row for
+// 10. The base narrows on its own variable only (`x.key == k` still seeks), and
+// the joined side on its own: `y.key == k` seeks `b`. A SELF-join reads one
+// source twice and an access path is one per source, so neither side narrows:
+// `self_at` narrowed `a` for x and with it y (1 row for 10).
+package test;
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.std.wql.wql;
+use logos.std.wql.dml;
+use logos.mem.collections.vec;
+use logos.lang.result;
+use logos.lang.option;
+use logos.std.io;
+use logos.std.fmt;
+
+container A { kind ordered_map; entry { key: i64, val: i64 } measure max(key); }
+container B { kind ordered_map; entry { key: i64, val: i64 } measure max(key); }
+pub struct Row { pub k: i64, pub v: i64 }
+
+pub deem fill_a(t: &mut <typeof(A) as CtrFamily>::Handle, src: &[Row]) { insert into t from src r select (r.k, r.v) }
+pub deem fill_b(t: &mut <typeof(B) as CtrFamily>::Handle, src: &[Row]) { insert into t from src r select (r.k, r.v) }
+// Every x paired with the y whose key is k: x is NOT constrained by the filter.
+pub deem own_at(a: &<typeof(A) as CtrFamily>::Handle, b: &<typeof(B) as CtrFamily>::Handle, k: i64) {
+    from a x join b y on x.val == y.val where x.key == k select (x.key, y.key)
+}
+pub deem cross_at(a: &<typeof(A) as CtrFamily>::Handle, b: &<typeof(B) as CtrFamily>::Handle, k: i64) {
+    from a x join b y on x.val == y.val where y.key == k select (x.key, y.key)
+}
+pub deem self_at(a: &<typeof(A) as CtrFamily>::Handle, k: i64) {
+    from a x join a y on x.val == y.val where x.key == k select (x.key, y.key)
+}
+pub deem self_at_y(a: &<typeof(A) as CtrFamily>::Handle, k: i64) {
+    from a x join a y on x.val == y.val where y.key == k select (x.key, y.key)
+}
+
+fn main() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let snap: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    let mut a = create_ctr::<typeof(A)>(&snap, 1u64).unwrap();
+    let mut b = create_ctr::<typeof(B)>(&snap, 2u64).unwrap();
+    let mut rs: Vec<Row> = Vec::<Row>::new();
+    let mut i: i64 = 0i64;
+    while i < 10i64 { rs.push(Row { k: i, v: 1i64 }); i = i + 1i64; }
+    let _ = fill_a(&mut a, rs.as_slice());
+    let _ = fill_b(&mut b, rs.as_slice());
+    // by hand: 10 x-rows (all val 1) joined with the one y-row of key 3 = 10
+    let r = cross_at(&a, &b, 3i64).unwrap();
+    println(format!("cross rows {}", r.len()).as_str());
+    if r.len() != 10usize { return 1; }
+    let mut i: usize = 0;
+    while i < r.len() { if r[i].1 != 3i64 { return 2; } i = i + 1; }
+    // by hand: the one x-row of key 3 joined with all 10 y-rows = 10
+    let o = own_at(&a, &b, 3i64).unwrap();
+    println(format!("own rows {}", o.len()).as_str());
+    if o.len() != 10usize { return 3; }
+    i = 0;
+    while i < o.len() { if o[i].0 != 3i64 { return 4; } i = i + 1; }
+    // by hand: a self-join is the same 10 pairs from either side
+    let s = self_at(&a, 3i64).unwrap();
+    println(format!("self rows {}", s.len()).as_str());
+    if s.len() != 10usize { return 5; }
+    i = 0;
+    while i < s.len() { if s[i].0 != 3i64 { return 6; } i = i + 1; }
+    let sy = self_at_y(&a, 3i64).unwrap();
+    println(format!("self y rows {}", sy.len()).as_str());
+    if sy.len() != 10usize { return 7; }
+    i = 0;
+    while i < sy.len() { if sy[i].1 != 3i64 { return 8; } i = i + 1; }
+    return 0;
+}

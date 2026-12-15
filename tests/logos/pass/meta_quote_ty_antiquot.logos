@@ -16,25 +16,25 @@ fn main() -> i32 { unsafe {
     // Pure antiquot: both args spliced.
     let p1 = quote_ty! { Pair<$ti, $tb> };
     let direct = type_of::<Pair<i32, bool>>();
-    if p1.uid != direct.uid { return 1; }
+    if p1.uid() != direct.uid() { return 1; }
 
     // Mixed: first antiquot, second literal.
     let p2 = quote_ty! { Pair<$ti, bool> };
-    if p2.uid != direct.uid { return 2; }
+    if p2.uid() != direct.uid() { return 2; }
 
     // Mixed: first literal, second antiquot.
     let p3 = quote_ty! { Pair<i32, $tb> };
-    if p3.uid != direct.uid { return 3; }
+    if p3.uid() != direct.uid() { return 3; }
 
     // Three-arg with mixed positions.
     let tu = type_of::<u8>();
     let q = quote_ty! { Trio<$ti, bool, $tu> };
     let direct3 = type_of::<Trio<i32, bool, u8>>();
-    if q.uid != direct3.uid { return 4; }
+    if q.uid() != direct3.uid() { return 4; }
 
     // No antiquots — falls back to original quote_ty! path.
     let q2 = quote_ty! { Pair<i32, bool> };
-    if q2.uid != direct.uid { return 5; }
+    if q2.uid() != direct.uid() { return 5; }
 
     return 0;
 } }

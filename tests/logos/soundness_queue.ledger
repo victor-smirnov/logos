@@ -288,9 +288,9 @@
 
 # ── found by the batteries of squeue zero_length_array_const_index_admitted, string_deref_mut_refused, slice_range_receiver_mut_method_refused, box_slice_range_index_moves_refused (closed; programs by shape vs rustc)
 
-# ── found by the static/const initializer battery of squeue static_{fn_item,closure,variant_ctor,ctor_call}_init_refused (closed; 61 cells: 31 shapes x static / static mut / const vs rustc)
-# `const C: Cell<i64> = Cell::new(5);` (and a user fn) is refused: B-ca-03 refuses a const that calls a fn, and `metacall` returns scalars only (rustc exit 5)
-const_ctor_call_init_refused 3 tests/soundness/open/const_ctor_call_init_refused refuses
+# ── found by the battery of squeue const_ctor_call_init_refused (closed; 15 shapes vs rustc)
+# `const V: Vec<i64> = mk();` is refused: a const initializer that runs code is frozen as its bytes, and a pointer in them needs relocation (rustc exit 3)
+const_ptr_value_init_refused 3 tests/soundness/open/const_ptr_value_init_refused refuses
 
 # ── found by the batteries of squeue addr_of_box_dst_to_ref_box_param_refused, box_dst_field_write_refused, box_slice_addr_of_typed_as_slice_refused, box_slice_field_deref_coerce_refused, slice_tail_dst_unsize_refused, slice_sort_missing_refused (closed; 94 programs by shape vs rustc)
 
@@ -302,7 +302,6 @@ const_ctor_call_init_refused 3 tests/soundness/open/const_ctor_call_init_refused
 
 # ── found by the promotion battery of squeue const_enum_value_borrow_not_promoted_refused (closed; 120 hand programs by value kind vs rustc)
 # `let o: Option<&dyn Tr> = Some(&x);` fails in mlir_gen: the variant constructor's argument is not unsized to `&dyn Tr` under the expectation (rustc exit 6)
-some_ref_into_option_dyn_let_refused 3 tests/soundness/open/some_ref_into_option_dyn_let_refused refuses
 
 # ── found by the batteries of squeue ge_token_after_type_args_refused, float_range_pattern_refused, str_ref_as_ref_str_refused (closed; 108 hand programs by shape vs rustc)
 
@@ -310,60 +309,22 @@ some_ref_into_option_dyn_let_refused 3 tests/soundness/open/some_ref_into_option
 
 # ── found by the batteries of squeue borrow_identity_ref_impls_refused, into_boxed_slice_missing_refused, const_generic_unit_struct_value_refused (closed; 69 hand programs by shape vs rustc)
 
-# ── found by the battery of squeue int_literal_operator_open_output_shift_assign_count_refused (closed; 75 hand programs by shape vs rustc)
-# an operator in a generic body whose impl is a where-clause predicate on a concrete type (`where S: Add<C, Output = i64>`, `x + c`) is refused; rustc exit 3
-where_clause_concrete_self_operator_refused 3 tests/soundness/open/where_clause_concrete_self_operator_refused refuses
-# trait-form operators over a reference operand (`a.add(&b)`, `a.shl(&n)`) are refused: no forward-ref impls (`Add<&i64> for i64`); rustc exit 13
-operator_ref_operand_impls_refused 3 tests/soundness/open/operator_ref_operand_impls_refused refuses
 
 # ── found by the battery of squeue boxed_str_method_refused (closed; 43 hand programs by shape vs rustc)
-# `Box<str>` has no `Clone` and no `From<&str>` (rustc's alloc has both); `b.clone()` is refused; rustc exit 3
-boxed_str_clone_from_impls_refused 3 tests/soundness/open/boxed_str_clone_from_impls_refused refuses
-# an inherent impl of a foreign type (`impl Box<str>`, `impl String`, `impl i64`) is admitted; rustc E0116
-foreign_type_inherent_impl_admitted 2 tests/soundness/open/foreign_type_inherent_impl_admitted admits
-# `impl T for &str { fn m(self) }` is refused in its body: `self` reads as unsized `str` (E0277); rustc exit 5
-ref_str_impl_by_value_self_refused 3 tests/soundness/open/ref_str_impl_by_value_self_refused refuses
 
 # ── found by the battery of squeue box_slice_eq_compares_pointers (closed; 109 hand programs by shape vs rustc)
-# `Vec<i64> == &[i64]`, `&[i64] == &[i64; 2]`, `&[i64] == [i64; 1]` (rustc's `PartialEq<Rhs>` impls over slices) are refused; rustc exit 7
-slice_compare_mixed_rhs_refused 3 tests/soundness/open/slice_compare_mixed_rhs_refused refuses
-# `fn same<T: PartialEq + ?Sized>(a: &T, b: &T) -> bool { a == b }` at `T = [i64]` is refused; rustc exit 1
-generic_unsized_ref_eq_refused 3 tests/soundness/open/generic_unsized_ref_eq_refused refuses
-# `let b: &[u8] = b"ab";` is refused: "expected &[u8], got [u8; 2]"; rustc exit 2
-byte_string_literal_slice_let_refused 3 tests/soundness/open/byte_string_literal_slice_let_refused refuses
-
-# ── found by ADR 0055 R2a's probes (Box never collapses)
-# `&Box<{closure}>` to `&dyn Fn(i64) -> i64` is an internal error: the vtable has no call slots (no `Fn for Box<F>`); rustc exit 3
-box_closure_ref_as_dyn_fn_ice 3 tests/soundness/open/box_closure_ref_as_dyn_fn_ice refuses
 
 # ── found by ADR 0055 R1's battery (references into `*q` of a Box, the `inv_*` loan axis)
-# a trait's second default spelling `Self` (`-> &mut Self`) inherited by `impl Look for dyn Tr`: "unknown type 'Self'"; rustc exit 3
-trait_default_mut_self_ret_dyn_impl_refused 3 tests/soundness/open/trait_default_mut_self_ret_dyn_impl_refused refuses
 
 # ── ADR 0056 G0: the survey's two neighbours, re-measured on main dbc5f92bf (rustc 1.98.1 by a run)
-# a `&` field inside a struct is never the niche of `Option<..>`: `Option<{i64, &i64}>` etc. are 24 bytes, rustc 16; rustc exit 0
-struct_ref_field_niche_unused_run 1 tests/soundness/open/struct_ref_field_niche_unused_run run 7
 
-# ── found by the logos_30 XDEF probes (a body checked where it is written)
-# `[7i32; WG_BATCH_CAP]`, a const of another package named bare after `use`, is an internal error at mono; rustc exit 7
-array_len_imported_const_ice 3 tests/soundness/open/array_len_imported_const_ice refuses
 
 # ── ADR 0056 R2a
 # `Layout::for_value::<dyn Tr>(r)` / `for_value_raw::<dyn Tr>(p)` refused (`dyn Tr` read as `&dyn Tr`); `for_value_raw(p)` cannot infer T; rustc exit 0
 layout_of_dyn_type_argument_refused 3 tests/soundness/open/layout_of_dyn_type_argument_refused refuses
 
-# `sz(&*self.p)` with `p: *mut dyn Tr<C>` in a const-generic impl is a BIR ICE; without the const parameter it runs; rustc exit 0
-const_generic_dyn_raw_deref_arg_ice 3 tests/soundness/open/const_generic_dyn_raw_deref_arg_ice refuses
-
-# ── ADR 0057 G0: the survey's rows and the `rcv_*` family's neighbours, measured on main e089e3c36
-# `self: D<i32>` in `impl S` (no Receiver chain to Self) is admitted and callable as `S::m(d)`; rustc E0307 (ADR 0057 R2)
-invalid_self_type_admitted 2 tests/soundness/open/invalid_self_type_admitted admits
-# `self.n` through `Pin<Rc<S>>`: "no field `n` on type `T`" (E0609); `Pin<Box<S>>` reads; rustc exit 0 (ADR 0055 R6)
-pin_rc_self_field_read_refused 3 tests/soundness/open/pin_rc_self_field_read_refused refuses
-
 # ── ADR 0057 R1's battery (b28): `Pin<Box<S>>` into `Pin<Box<dyn Tr>>`
 # `let b: Pin<Box<dyn Tr>> = Box::pin(S { .. })`: "type mismatch"; rustc unsizes through Pin's CoerceUnsized, exit 0 (ADR 0055 R4)
-pin_box_unsize_coercion_refused 3 tests/soundness/open/pin_box_unsize_coercion_refused refuses
 
 # ── the std iterator / collection trait battery (closed vec_into_iter_not_debug_not_send; 273 cells vs rustc 1.98.1)
 # the adapters (`map`, `skip`, `chain`, ...) and `Bytes` / `Lines` / split are neither Clone nor Debug; rustc prints `Skip { iter: Map { .. }, n: 1 }`, exit 3
@@ -381,23 +342,6 @@ std_enum_derives_missing 3 tests/soundness/open/std_enum_derives_missing refuses
 # a `#[global_allocator]` static a metacall's quote_item! produces is refused loudly ("produced by an expansion is not supported yet"); rustc accepts the proc-macro form, and the static written directly prints `true`, exit 3
 global_allocator_from_expansion_refused 3 tests/soundness/open/global_allocator_from_expansion_refused refuses
 
-# ── ADR 0056 R3 (`Box<T, A>` with a printing allocator)
-# a method with its own type parameter on an impl whose self type fixes or defaults a struct argument (`impl<A> F<A, i32>`, `impl<T> Tr for W<T>` at `W<T, U = i64>`) is never instantiated ("call to undeclared"); rustc prints `5 13`, `4 10 11`, exit 3
-generic_method_on_impl_with_fixed_self_arg_refused 3 tests/soundness/open/generic_method_on_impl_with_fixed_self_arg_refused refuses
-
-# ── outlives bounds on inherited parameters (the battery of method_where_impl_param_outlives_admitted)
-# a default method of `trait Tr<A>` under `impl<A> Tr<A> for S {}` (S not generic) is lowered with Self = `S<A>`: `S.lk(5i64)` is refused, "expected &S<i64>, got &S"; rustc prints 7, exit 0
-trait_default_generic_impl_nongeneric_self_refused 3 tests/soundness/open/trait_default_generic_impl_nongeneric_self_refused refuses
-
-# ── a trait method's outlives bounds (the battery of trait_method_outlives_at_generic_dispatch_admitted)
-# a trait method's `where Self: 'a` at a `dyn` receiver is not checked: `go<'b>(t: &(dyn Tk7 + 'b)) -> &'static i64 { t.lk() }` compiles; rustc E0521. The borrowed TraitObject's one region slot loses the object lifetime (owner ADR 0055 R5c)
-dyn_object_lifetime_lost_at_trait_method_outlives_admitted 1 tests/soundness/open/dyn_object_lifetime_lost_at_trait_method_outlives_admitted admits
-# `T::lk(t)` with a by-value `self` under `T: Tk` is refused "call to undefined static method 'T::lk'"; rustc prints 7, exit 0
-tparam_path_call_by_value_self_refused 3 tests/soundness/open/tparam_path_call_by_value_self_refused refuses
-
-# ── ADR 0055 R2c (`*b` move battery)
-# an FnOnce body that moves a by-value capture on some paths only (`if c { eat(s); }`) or only part of it (`let d = *b;` over a captured Box) never drops the rest; rustc prints `start`, `in 2`, `drops 1 live 0`, exit 3; here `drops 0 live 1`, exit 7
-closure_once_body_moved_capture_leaks 2 tests/soundness/open/closure_once_body_moved_capture_leaks run 7
 
 # ── ADR 0059 D5a fixtures (Canon keys naming another package's types; owner: sema resolving entry types at the declaration)
 # a Canon key naming another package's PUB alias is refused: Canon's R22 qualifier spells it with the container's package ("no declaration named"); expected exit 0
@@ -424,5 +368,5 @@ metaprog_type_named_in_metacall_refused 3 tests/soundness/open/metaprog_type_nam
 # a `where` clause on ANY quoted fn, `quote_item! { fn g<A>(x: A) -> i64 where A: Clone { return 7i64; } }`, is refused "quote_item!: `#(expr)` — expected Ident or ExprBlob" with no `#` in the source: NAME_VAR reuses WHERE's key 38 (%fields, MAX_KEYS 52 all taken), so the substitution reads the where clause as a name antiquote; written code prints 7, exit 7
 quote_item_fn_where_clause_refused 3 tests/soundness/open/quote_item_fn_where_clause_refused refuses
 
-# TOTAL 35
-# SYNC-HASH bda0e582801c66a54ebf880d0fd49155
+# TOTAL 13
+# SYNC-HASH fab26aab5872a04f77de2bd37b36d1d2

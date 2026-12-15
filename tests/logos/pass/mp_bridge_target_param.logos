@@ -28,7 +28,7 @@ fn check(at: u32) -> i64 {
     if type_named("K", at).ix != k.ix { return 11i64; }
     if k.param_bound_count() != 1u64 { return 12i64; }
     if !str_eq(k.param_bound(0u64), "logos.lang.cmp::Ord") { return 13i64; }
-    if t.stable_id() == 0u64 { return 14i64; }
+    if t.stable_id() == 0u128 { return 14i64; }
     return 0i64;
 }
 

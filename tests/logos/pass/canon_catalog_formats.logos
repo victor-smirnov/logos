@@ -1,0 +1,146 @@
+// ADR 0020 §7: `format_hash` is a fact, and the format questions are Deem
+// queries over it. A store answers each container's format from its root's
+// bytes (`ctr_format_hash`); a build answers each family's from its CFG blob
+// (`CtrFamily::format_hash`); `store_catalog` puts both in one fact document,
+// and `catalog_reads` / `catalog_unread` (logos.lcm.canon.catalog) ask which
+// stored containers this build reads and which it does not.
+//
+// Expected by hand: the twin and the generic instantiated at <u64, u64> are
+// the same CFG document as Ledger (same kind, entry, measure; the name is not
+// in it), so all three read containers 1 and 2; container 3 is read by
+// Vec64<u64> alone; Narrow (4) and Vec64<u32> (5) are formats this build does
+// not name — unread, with their kinds read from the store.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.lcm.canon.catalog;
+use logos.mem.pkd;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.lang.str;
+use logos.mem.string;
+use logos.mem.fmt;
+use logos.mem.collections.vec;
+use logos.lang.writ.container;
+use logos.std.wql.wql;
+use logos.std.io;
+
+container Ledger {
+    kind ordered_map;
+    entry { key: u64, val: u64 }
+    measure max(key);
+}
+container LedgerTwin {
+    kind ordered_map;
+    entry { key: u64, val: u64 }
+    measure max(key);
+}
+container Narrow {
+    kind ordered_map;
+    entry { key: u32, val: u8 }
+    measure max(key);
+}
+pub container GM<K, V> {
+    kind ordered_map;
+    entry { key: K, val: V }
+    measure max(key);
+}
+pub container Vec64<T> {
+    kind vector;
+    entry { elem: T }
+    measure count;
+}
+
+fn fh<C: CtrFamily>() -> u64 { return C::format_hash(); }
+
+fn ms_of(s: &Rc<dyn Snapshot>) -> &MemorySnapshot {
+    return memory_snapshot_of(&**s);
+}
+
+fn run_all() -> i32 {
+    let mut store: Arc<MemoryStore> = store_new();
+    let s1: Rc<dyn Snapshot> = store_fork_rc(&mut store);
+    {
+        let mut l = create_ctr::<typeof(Ledger)>(&s1, 1u64).unwrap();
+        l.insert(3u64, 3000u64).unwrap();
+        let _g = create_ctr::<typeof(GM::<u64, u64>)>(&s1, 2u64).unwrap();
+        let mut v = create_ctr::<typeof(Vec64::<u64>)>(&s1, 3u64).unwrap();
+        v.append(5u64).unwrap();
+        let _n = create_ctr::<typeof(Narrow)>(&s1, 4u64).unwrap();
+        let _w = create_ctr::<typeof(Vec64::<u32>)>(&s1, 5u64).unwrap();
+    }
+    let ms: &MemorySnapshot = ms_of(&s1);
+
+    // The two sides agree, and differ where the format does.
+    let led: u64 = fh::<typeof(Ledger)>();
+    if led == 0u64 || led != ms.ctr_format_hash(1u64) { return 1i32; }
+    if fh::<typeof(LedgerTwin)>() != led { return 2i32; }
+    if fh::<typeof(Narrow)>() != ms.ctr_format_hash(4u64) || fh::<typeof(Narrow)>() == led { return 3i32; }
+    if fh::<typeof(Vec64::<u64>)>() != ms.ctr_format_hash(3u64) { return 4i32; }
+    if ms.ctr_format_hash(5u64) == ms.ctr_format_hash(3u64) { return 5i32; }
+
+    let mut fams: Vec<(&str, u64)> = Vec::<(&str, u64)>::new();
+    fams.push(("Ledger", led));
+    fams.push(("LedgerTwin", fh::<typeof(LedgerTwin)>()));
+    fams.push(("GM<u64, u64>", fh::<typeof(GM::<u64, u64>)>()));
+    fams.push(("Vec64<u64>", fh::<typeof(Vec64::<u64>)>()));
+    let cat: Writ = store_catalog(ms, &fams);
+
+    let reads: Vec<(i64, &str)> = match catalog_reads(&cat)
+    { Result::Ok(v) => { v } Result::Err(_e) => { return 6i32; } };
+    let unread: Vec<(i64, &str)> = match catalog_unread(&cat)
+    { Result::Ok(v) => { v } Result::Err(_e) => { return 7i32; } };
+
+    // Print in a fixed order (id, then the build's family order) so the
+    // output does not depend on the engine's row order.
+    let mut seen: usize = 0;
+    let mut id: i64 = 1i64;
+    while id <= 5i64 {
+        let mut line: String = String::new();
+        line.push_str("container "); line.push_i64(id); line.push_str(":");
+        let mut any: bool = false;
+        let mut f: usize = 0;
+        while f < fams.len() {
+            let nm: &str = fams.get(f).0;
+            let mut i: usize = 0;
+            while i < reads.len() {
+                let r: (i64, &str) = reads.get(i);
+                if r.0 == id && str_eq(r.1, nm) {
+                    line.push_str(" "); line.push_str(nm); line.push_str(";");
+                    any = true; seen = seen + 1;
+                }
+                i = i + 1;
+            }
+            f = f + 1;
+        }
+        let mut u: usize = 0;
+        while u < unread.len() {
+            let r: (i64, &str) = unread.get(u);
+            if r.0 == id {
+                if any { return 8i32; }
+                line.push_str(" unread ("); line.push_str(r.1); line.push_str(")");
+                any = true;
+            }
+            u = u + 1;
+        }
+        if !any { return 9i32; }
+        println_string(&line);
+        id = id + 1i64;
+    }
+    if seen != reads.len() || unread.len() != 2 { return 10i32; }
+    return 0i32;
+}
+
+fn main() -> i32 {
+    let code: i32 = run_all();
+    if code == 0i32 {
+        return 0i32;
+    }
+    let mut msg: String = String::new();
+    msg.push_str("FAIL canon_catalog_formats: diagnostic code ");
+    msg.push_i64(code as i64);
+    eprintln_string(&msg);
+    return 1i32;
+}

@@ -48,7 +48,7 @@ Overloaded `push` / `set` for i64 / bool / str / &HString / &Array / &HMap.
 |---|---|---|
 | stringify | mem.writ.stringify | doc → JSON-ish text |
 | parse | mem.writ.parser | JSON-ish text → doc |
-| hbs_write / hbs_read | mem.writ.hbs | doc ⇄ bytes (lead-byte + vlen) |
+| wbs_write / wbs_read | mem.writ.wbs | doc ⇄ bytes, the Writ/C++ binary_codec format (ADR 0062 D2) |
 | compactify / clone | lang.writ.compactify | doc → fresh-arena copy (copying GC, design §6) |
 | equal | lang.writ.equal | structural (deep) equality by value, cross-arena |
 

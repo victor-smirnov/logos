@@ -1,0 +1,40 @@
+// ADR 0059 R2: a TypeH spliced under `<type:…>` in a WritStatic VALUE (a const, not a
+// type argument) splices the type's qualified path; the literal reads the whole path,
+// not its first segment ("<type:pkg>: not a known type" before). The spliced document
+// is the type's own: equal to type_of::<T>()'s, and not to a neighbour's.
+// By hand: "k" is Anchor's document (else 2), not Other's (else 3); "g" is
+// Wrap<Anchor>'s (else 4); exit 0.
+package quote_writ_type_qualified;
+use logos.std.compiler.metaprog;
+use logos.lang.writ.static_view;
+use logos.lang.writ.wstatic;
+use logos.lang.writ.anyval;
+use logos.mem.writ.equal;
+use logos.lang.rtti;
+
+pub struct Anchor { pub a: i64 }
+pub struct Other { pub a: i64 }
+pub struct Wrap<X> { pub x: X }
+
+#[metaprog_handler("pk")]
+fn pk_hook(t: u32) -> () {
+    let h: TypeH = type_named("Anchor", target_scope());
+    let g: TypeH = type_named("Wrap<Anchor>", target_scope());
+    let b: QuoteItemBlob = quote_item! {
+        pub const DOCX: WritStatic = @{ "k": <type:#h>, "g": <type:#g> };
+    };
+    unsafe { logos_emit_item_blob_subst(&b); }
+    return;
+}
+
+#[pk]
+pub struct S {}
+
+fn main() -> i32 {
+    let w: WritStatic = DOCX;
+    let v: WView2 = wview2_from_ptr(w.ptr);
+    if !writ_equal(type_of::<Anchor>().doc().v, v.map_get(v.root(), "k")) { return 2i32; }
+    if writ_equal(type_of::<Other>().doc().v, v.map_get(v.root(), "k")) { return 3i32; }
+    if !writ_equal(type_of::<Wrap<Anchor>>().doc().v, v.map_get(v.root(), "g")) { return 4i32; }
+    return 0i32;
+}

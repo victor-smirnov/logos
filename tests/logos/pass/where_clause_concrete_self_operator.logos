@@ -1,0 +1,10 @@
+// Closed squeue row where_clause_concrete_self_operator_refused: `x + c` at x: S, c: C under `where S:
+// Add<C, Output = i64>` was refused "cannot add `C` to `S`": op_output_type_ answered a type parameter's or a
+// parameter-mentioning subject's bounds, not a concrete subject's, though the predicate is in the body's environment
+// (Rust's param-env candidate). rustc 1.98.1 --edition 2021: exit 3.
+package where_clause_concrete_self_operator;
+use logos.lang.ops;
+struct S;
+fn ad<C>(x: S, c: C) -> i64 where S: Add<C, Output = i64> { return x + c; }
+impl Add<u8> for S { type Output = i64; fn add(self, x: u8) -> i64 { return x as i64; } }
+fn main() -> i32 { let p: u8 = 3; return ad(S, p) as i32; }

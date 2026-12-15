@@ -1,0 +1,106 @@
+// logos.mem.writ.schema_evo — evolution of a schema, compared over its type documents (ADR 0065 W6).
+//
+// A schema's type document (`<type:S>`, `type_of::<S>().doc()`) carries its declaration as key 11:
+// the wire code and the fields, each with its own code (TOM key), presence and type name. Two
+// documents of one schema compare by field CODE (the wire key); a field's name is not on the wire, so
+// a rename is compatible.
+//
+// `schema_compat(a, b)`: peers holding `a` and `b` can read each other's documents (SESSION_START,
+// ADR 0064 D5). Every reason it finds, empty when compatible:
+//   - the schema codes differ;
+//   - a code declared on both sides (a retired field included) with two types: a reused code;
+//   - a field required on one side (no `Option`, no `#[default]`, not `WAny`) whose code the other side
+//     does not declare, has retired, or declares as not required: a document from that side may lack it.
+// Both directions are checked: adding a required field, making an optional field required, and
+// removing (retiring) a required field are each refused.
+//
+// `schema_evolves(old, nw)`: a build's schema against its baseline. `schema_compat`, plus every code
+// `old` declares must still be declared by `nw`, live or `#[retired]`, so a removed field's code is
+// never given to another field later (protobuf's `reserved`).
+//
+// Writ/C++ has the same rules in `logos/writ/schema_evo.hpp` (ADR 0062 parity), reason for reason;
+// the writ_xparity battery compares the two.
+
+package logos.mem.writ.schema_evo;
+
+use logos.lang.writ.type_doc;
+use logos.lang.str;
+use logos.mem.string;
+use logos.mem.collections.vec;
+
+// The index of the field whose wire code is `key`, or -1.
+fn field_of(d: TypeDoc, key: u8) -> i64 {
+    let n: u64 = d.schema_field_count();
+    let mut i: u64 = 0u64;
+    while i < n {
+        if d.schema_field_key(i) == key { return i as i64; }
+        i = i + 1u64;
+    }
+    return -1i64;
+}
+
+fn required(d: TypeDoc, i: i64) -> bool {
+    return i >= 0i64 && d.schema_field_presence(i as u64) == SCHEMA_REQUIRED;
+}
+
+fn code_prefix(key: u8) -> String {
+    let mut s: String = String::new();
+    s.push_str("code "); s.push_u64(key as u64); s.push_str(": `");
+    return s;
+}
+
+/// The reasons peers holding `a` and `b` cannot read each other's documents; empty when they can.
+pub fn schema_compat(a: TypeDoc, b: TypeDoc) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    if !a.is_schema() || !b.is_schema() {
+        let mut s: String = String::new();
+        s.push_str("not a schema document");
+        out.push(s);
+        return out;
+    }
+    if a.schema_code() != b.schema_code() {
+        let mut s: String = String::new();
+        s.push_str("schema code "); s.push_u64(a.schema_code());
+        s.push_str(" != "); s.push_u64(b.schema_code());
+        out.push(s);
+    }
+    let mut key: u8 = 0u8;
+    while key < 52u8 {
+        let ia: i64 = field_of(a, key);
+        let ib: i64 = field_of(b, key);
+        if ia >= 0i64 && ib >= 0i64
+            && !str_eq(a.schema_field_type_name(ia as u64), b.schema_field_type_name(ib as u64)) {
+            let mut s: String = code_prefix(key);
+            s.push_str(a.schema_field_name(ia as u64)); s.push_str("` is ");
+            s.push_str(a.schema_field_type_name(ia as u64)); s.push_str(", `");
+            s.push_str(b.schema_field_name(ib as u64)); s.push_str("` is ");
+            s.push_str(b.schema_field_type_name(ib as u64));
+            out.push(s);
+        } else if required(a, ia) != required(b, ib) {
+            let mut s: String = code_prefix(key);
+            s.push_str(if required(a, ia) { a.schema_field_name(ia as u64) } else { b.schema_field_name(ib as u64) });
+            s.push_str("` is required by one side, and the other may not write it");
+            out.push(s);
+        }
+        key = key + 1u8;
+    }
+    return out;
+}
+
+/// The reasons `nw` is no compatible evolution of `old` (a build against its baseline); empty when it is.
+pub fn schema_evolves(old: TypeDoc, nw: TypeDoc) -> Vec<String> {
+    let mut out: Vec<String> = schema_compat(old, nw);
+    if !old.is_schema() || !nw.is_schema() { return out; }
+    let n: u64 = old.schema_field_count();
+    let mut i: u64 = 0u64;
+    while i < n {
+        if field_of(nw, old.schema_field_key(i)) < 0i64 {
+            let mut s: String = code_prefix(old.schema_field_key(i));
+            s.push_str(old.schema_field_name(i));
+            s.push_str("` was dropped; a removed field stays declared #[retired]");
+            out.push(s);
+        }
+        i = i + 1u64;
+    }
+    return out;
+}

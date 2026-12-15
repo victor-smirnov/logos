@@ -1,0 +1,3 @@
+// `*r += true` at `r: &mut bool` was admitted (the `*p op= v` path judged no operand); rustc E0368.
+package deref_compound_bool_place_fail;
+fn main() -> i32 { let mut m: i64 = 5; let mut q = false; let r = &mut q; *r += true; return m as i32; }

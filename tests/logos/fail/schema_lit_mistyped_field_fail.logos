@@ -1,0 +1,11 @@
+// ADR 0065 W4: a value is checked against its field's type.
+package test;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wstring;
+use logos.lang.writ.wmap;
+use logos.lang.str;
+
+schema Point : code(0x0005000000000000) { x: i64 = 0, y: i64 = 1, label: &str = 2 }
+
+fn main() -> i32 { let p = @Point{ x: "no", y: 2, label: "a" }; return 0i32; }

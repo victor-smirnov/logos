@@ -5,7 +5,7 @@
 // the negative explanation of `hash` is exactly `[Eq]`. Pinned by
 // `join_ground_facts_gate.sh` on the facts channel (`LOGOS_TRACE_PLAN=facts`);
 // this file pins that the loop tier answers correctly. The impls are derived
-// (#723: `has_trait_named` sees same-round derives).
+// (#723: `TypeH::has_trait` sees same-round derives).
 package test;
 
 use logos.std.wql.wql;

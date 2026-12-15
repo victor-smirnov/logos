@@ -9,9 +9,9 @@ use logos.lang.rc;
 fn main() -> i32 { unsafe {
     let rc: Rc<Writ> = writ_rc(8192);
     let h: &Writ = rc.deref();
-    if parse(h, "<U64>[1]").is_null() { return 1; }                    // fine
-    if !parse(h, "<I32,AnyVal>{\"a\":1}").is_null() { return 2; }      // string key in int map
-    if !parse(h, "<I32>[\"x\"]").is_null() { return 3; }               // string element
-    if parse(h, "<I32>[1,2]").is_null() { return 4; }                  // recovery
+    if writ_parse(h, "<U64>[1]").is_err() { return 1; }                    // fine
+    if writ_parse(h, "<I32,AnyVal>{\"a\":1}").is_ok() { return 2; }      // string key in int map
+    if writ_parse(h, "<I32>[\"x\"]").is_ok() { return 3; }               // string element
+    if writ_parse(h, "<I32>[1,2]").is_err() { return 4; }                  // recovery
     return 0;
 } }

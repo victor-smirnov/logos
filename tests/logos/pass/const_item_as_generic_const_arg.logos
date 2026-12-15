@@ -1,0 +1,28 @@
+// A const item in a generic-argument slot is the const argument it denotes, in every slot: a fn's, a method's and
+// an associated fn's turbofish, a glob-imported const, a braced expression, a struct's type argument, an impl
+// header's trait argument, `<S as Tr<L>>::f()`, a bound, a where clause, `dyn Tr<L>`, `impl Tr<L>`.
+// rustc (the import a `mod`): 9 64 9 18 / 109 10 / 9 / 9 10 11 12.
+package const_item_as_generic_const_arg;
+use logos.std.fmt;
+use logos.std.wql.writ_graph;
+const L: usize = 9;
+trait Tr<const C: usize> { fn f() -> usize; }
+struct S;
+impl Tr<L> for S { fn f() -> usize { return L + 100; } }
+impl S { fn m<const N: usize>(&self) -> usize { return N; } fn g<const N: usize>() -> usize { return N * 2; } }
+fn f<const N: usize>() -> usize { return N; }
+struct W<const N: usize> { a: [u8; N] }
+trait Tv<const C: usize> { fn v(&self) -> usize; }
+impl Tv<L> for S { fn v(&self) -> usize { return L; } }
+fn by_bound<T: Tv<L>>(t: &T) -> usize { return t.v(); }
+fn by_where<T>(t: &T) -> usize where T: Tv<L> { return t.v() + 1; }
+fn by_dyn(t: &dyn Tv<L>) -> usize { return t.v() + 2; }
+fn by_impl(t: &impl Tv<L>) -> usize { return t.v() + 3; }
+fn main() {
+    let s = S;
+    println!("{} {} {} {}", f::<L>(), f::<WG_BATCH_CAP>(), s.m::<L>(), S::g::<L>());
+    println!("{} {}", <S as Tr<L>>::f(), f::<{ L + 1 }>());
+    let w = W::<L> { a: [0u8; 9] };
+    println!("{}", w.a.len());
+    println!("{} {} {} {}", by_bound(&s), by_where(&s), by_dyn(&s), by_impl(&s));
+}

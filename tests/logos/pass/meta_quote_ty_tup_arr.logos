@@ -14,28 +14,28 @@ fn main() -> i32 { unsafe {
     // Pure antiquot tuple.
     let p1 = quote_ty! { ($ti, $tb) };
     let direct2 = type_of::<(i32, bool)>();
-    if p1.uid != direct2.uid { return 1; }
+    if p1.uid() != direct2.uid() { return 1; }
 
     // Mixed tuple: literal + antiquot.
     let p2 = quote_ty! { (i32, $tb) };
-    if p2.uid != direct2.uid { return 2; }
+    if p2.uid() != direct2.uid() { return 2; }
 
     // Three-elem tuple, mixed.
     let p3 = quote_ty! { ($ti, bool, $tu) };
     let direct3 = type_of::<(i32, bool, u8)>();
-    if p3.uid != direct3.uid { return 3; }
+    if p3.uid() != direct3.uid() { return 3; }
 
     // Array antiquot.
     let a1 = quote_ty! { [$ti; 4] };
     let direct_a = type_of::<[i32; 4]>();
-    if a1.uid != direct_a.uid { return 4; }
+    if a1.uid() != direct_a.uid() { return 4; }
 
     // No antiquots — falls back to original quote_ty! path.
     let p4 = quote_ty! { (i32, bool) };
-    if p4.uid != direct2.uid { return 5; }
+    if p4.uid() != direct2.uid() { return 5; }
 
     let a2 = quote_ty! { [i32; 4] };
-    if a2.uid != direct_a.uid { return 6; }
+    if a2.uid() != direct_a.uid() { return 6; }
 
     return 0;
 } }

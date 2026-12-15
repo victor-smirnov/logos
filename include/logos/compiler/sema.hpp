@@ -671,6 +671,18 @@ struct HandleKind {
 // a smart handle's object (`Rc<dyn Tr>`), else the first among a struct's arguments
 // (`Pin<Box<dyn Tr>>`); null when none.
 TypeRef dyn_object_in(TypeRef t) noexcept;
+// A trait object's TRAIT lifetime arguments (`dyn Store<'a>`'s `'a`), the pair and the pointee
+// (`Box<dyn Tr>`'s object) alike: `lifetime_args[1..]`, after the bound slot [0] ("" unless
+// written). Regions only: types_equal ignores lifetime_args, so `dyn Store<'a>` and `<'b>` are
+// one type to sema and two regions to the borrow checker, as a struct's lifetime arguments are.
+// Empty for any other type (the smart struct's lifetime_args are its own).
+inline std::vector<std::string> dyn_trait_lts(TypeRef o) {
+    if (!o) return {};
+    const HandleKind h = o.handle_kind();
+    if (!h.trait_object() && h.form != HandleKind::Form::Pointee) return {};
+    auto la = o.lifetime_args();
+    return la.size() > 1 ? std::vector<std::string>(la.begin() + 1, la.end()) : std::vector<std::string>{};
+}
 inline bool TypeRef::exclusive_borrow() const noexcept {
     switch (kind()) {
         case LogosType::Kind::MutRef: return true;
@@ -1027,6 +1039,11 @@ std::vector<std::string> collect_fn_names_for_dump(writ::MemHolder* holder,
 // Concrete struct name: plain structs → struct_name; generic insts → "Pair__i32__bool".
 // Used by mono and mlir_gen to look up instantiated struct definitions.
 std::string concrete_struct_name(TypeRef t);
+// ADR 0011 / 0065 W6: a schema instance's wire code — a generic instance folds
+// its concrete name into the variant bits; a non-generic schema keeps `base`.
+// One formula for sema (make / view_checked / match) and mono (the instance's
+// type document).
+uint64_t schema_instance_code_of(TypeRef inst_type, uint64_t base_code, std::string_view pkg);
 // ADR 0030 S9 row 8: THE type encoder — a type's spelling inside a link symbol
 // (a generic instance's arguments, a function signature's parameters). Sema and
 // mono both spell through it; nothing else composes a type into a symbol.
@@ -1063,6 +1080,25 @@ const lir_view::ObjectMapRef* get_type_module_map_ref();
 // package-less type. Every producer AND consumer of a struct/enum mangled name
 // routes through this, so def==use by construction.
 std::string type_module_suffix(std::string_view name, std::string_view pkg);
+// The canonical string of a type's nominal runtime UID (type_str plus module tags) and that UID's low 64 bits,
+// the uid `type_of::<T>().uid`, TypeId and a type document carry (ADR 0060 R6 S0).
+std::string type_id_canon(TypeRef t);
+uint64_t type_doc_uid(TypeRef t);
+// The type a resolved `<type:T>` slot of a CFG value AST names, by its uid: the
+// resolved form carries {NAME, VALUE, SLOT_UID} and no TYPE, so a literal lowered
+// from it (a factory chunk's spliced CFG) finds its type here. Null when unknown.
+TypeRef cfg_slot_type_of(uint64_t uid);
+// Every `<type:..>` slot this process lowered or read from an archive, by uid; noting one feeds g_type_slot_sink.
+const std::unordered_map<uint64_t, TypeRef>& cfg_slot_types();
+void cfg_slot_type_note(uint64_t uid, TypeRef t);
+// ADR 0060 R8: the high 64 bits of the 128-bit TypeId uid (type_uid_hi::<T>()); type_doc_uid is the low half.
+uint64_t type_doc_uid_hi(TypeRef t);
+// ADR 0065 W6: a schema field's presence, its type document's value (key 11):
+// 0 required, 1 optional (`Option<T>`), 2 defaulted (`#[default]`), 3 dynamic
+// (`WAny`: null is its absence), 4 retired (`#[retired]`). Computed on the
+// instance's field type, so `Box<Option<i64>>`'s `val` is optional.
+enum : uint8_t { kSchemaRequired = 0, kSchemaOptional = 1, kSchemaDefault = 2, kSchemaDynamic = 3, kSchemaRetired = 4 };
+uint8_t schema_field_presence(TypeRef ftype, bool has_default, bool retired);
 
 // `impl … for [E; N]` keys: `$array$<E>$<N>`, where a bare type-parameter
 // element spells `T` and a const-parameter length spells `N`. The TARGET key of
@@ -1083,6 +1119,16 @@ bool type_is_lang_item(TypeRef t, std::string_view lang);
 // ADR 0055 D3: rustc's `Ty::is_box`. `Box<T>` is the lang struct `owned_box` for every `T`, an
 // unsized one included: the one question "is it a Box".
 inline bool is_box(TypeRef t) { return type_is_lang_item(t, "owned_box"); }
+// ADR 0052 C3a: what a FORWARDING callable forwards to: std's `impl<F: Fn* + ?Sized> Fn* for &F`,
+// `for &mut F` and `for Box<F>` call `F` through the pointer the handle holds. The sized pointee
+// `F` of `&F`, `&mut F` or `Box<F>`, else null; a `dyn Fn*` handle (`&dyn Fn`, `Box<dyn Fn>`) is not
+// one: it calls through its own vtable. Callers recurse (`&Box<F>`, `&&F`).
+inline TypeRef fn_forward_target(TypeRef t) {
+    if (!t || t.handle_kind()) return {};
+    if (t.kind() == LogosType::Kind::Ref || t.kind() == LogosType::Kind::MutRef) return t.pointee();
+    if (is_box(t) && !t.type_args().empty()) return t.type_args()[0];
+    return {};
+}
 // ADR 0052 W4/R3b: in an unsize `src` -> `tgt` of one generic struct (`S<A, u8>` -> `S<dyn Tr, u8>`,
 // `RcInner<S<A>>` -> `RcInner<S<dyn Tr>>`), the `dyn` argument the unsize changes and the sized one
 // it replaces, at any depth. False when no argument changes so.
@@ -1567,6 +1613,7 @@ struct ContainerDeclRec {
     std::vector<Col> cols;
     std::vector<Meas> measures;
     std::vector<Op> ops;
+    std::vector<std::pair<std::string, std::string>> parts;   // (role, name), ADR 0020 §5 C2
     TypeRef codec_ty = nullptr;
 };
 extern std::function<void(const ContainerDeclRec&)> g_container_decl_sink;
@@ -1575,12 +1622,30 @@ extern std::function<void(uint64_t uid, TypeRef t)> g_type_slot_sink;
 
 // ADR 0060 D1: a type document's `elems` (key 5): a tuple's components, else an array's or slice's
 // element, else a reference's or pointer's pointee. One rule for the run-time document (mlir-gen) and
-// the compile-time one (metaprog type_doc).
+// the compile-time one (metaprog type_doc). `str` is a leaf, as rustc's primitive. Its internal element,
+// the Str unit (`&str`'s element), is no type of the language and is documented AS `str`: it already
+// spells `str` and carries str's uid; here it has no elems, and type_doc_sized makes it unsized.
+// Both reflect as Kind::Str (reflected_kind): the one `str` leaf of a document.
+inline bool is_doc_str_leaf(TypeRef t) { return t && reflected_kind(t) == LogosType::Kind::Str; }
 inline std::vector<TypeRef> type_doc_elems(TypeRef t) {
+    if (is_doc_str_leaf(t)) return {};
     std::vector<TypeRef> e = t.tuple_elems();
     if (e.empty())
         if (TypeRef x = t.elem() ? t.elem() : t.pointee()) e = {x};
     return e;
+}
+
+// Does `t` mention sema's unresolved Error anywhere (`<error>::Handle`, an alias over a `typeof(C)` whose
+// config const a later round emits, is a projection whose BASE is Error)?
+inline bool type_contains_error(TypeRef t) noexcept {
+    if (!t) return false;
+    if (t.kind() == LogosType::Kind::Error) return true;
+    if (t.kind() == LogosType::Kind::AssocType && type_contains_error(t.assoc_base())) return true;
+    for (auto a : t.type_args()) if (type_contains_error(a)) return true;
+    if (t.pointee() && type_contains_error(t.pointee())) return true;
+    if (t.elem() && type_contains_error(t.elem())) return true;
+    for (auto e : t.tuple_elems()) if (type_contains_error(e)) return true;
+    return false;
 }
 
 // Does `t` mention a type variable (or sema's unresolved Error) anywhere?
@@ -1596,10 +1661,13 @@ inline bool type_contains_typevar(TypeRef t) noexcept {
 }
 
 // ADR 0060: a type document carries size/align iff this holds; one rule for mlir-gen and the metaprog host.
-// A tuple is sized iff every component is (a `(str, i64)` row is not); otherwise the caller's unsized test.
+// A tuple is sized iff every component is (a `(str, i64)` row is not); a VALUE argument (`Foo<@{..}>`, `Foo<3>`)
+// has no layout; otherwise the caller's unsized test.
 template <class Unsized>
 inline bool type_doc_sized(TypeRef t, const Unsized& unsized) {
-    if (type_contains_typevar(t) || t.kind() == LogosType::Kind::Never) return false;
+    using K = LogosType::Kind;
+    if (type_contains_typevar(t) || t.kind() == K::Never || is_doc_str_leaf(t)) return false;
+    if (t.kind() == K::WStaticLit || t.kind() == K::CfgSlotType || t.kind() == K::ConstVar || t.kind() == K::IntLit) return false;
     std::vector<TypeRef> e = t.tuple_elems();
     if (!e.empty()) {
         for (TypeRef x : e) if (!type_doc_sized(x, unsized)) return false;

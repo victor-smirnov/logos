@@ -1,0 +1,39 @@
+// The owning unsized boxes as rustc's alloc has them: `Clone` for `Box<str, A>` and `Box<[T], A>`,
+// `From<&str> for Box<str>`, `From<&[T]> for Box<[T]>` (`.into()` too), `Default` for both (empty, no
+// block), and `Clone::clone_from` (the trait's default: `*self = source.clone()`), over non-Copy
+// elements and the empty string. rustc 1.98.1 --edition 2021: the stdout below.
+package boxed_str_slice_clone_from_battery;
+use logos.mem.string;
+use logos.mem.collections.vec;
+use logos.mem.boxed;
+use logos.std.fmt;
+fn total(b: &Box<[String]>) -> usize { let mut n: usize = 0; for s in b.iter() { n = n + s.len(); } return n; }
+fn main() -> i32 {
+    let b: Box<str> = String::from("abc").into_boxed_str();
+    let c: Box<str> = b.clone();
+    let d: Box<str> = Box::<str>::from("defg");
+    let e: Box<str> = "hi".into();
+    let s: Box<[i64]> = vec![1, 2, 3].into_boxed_slice();
+    let t: Box<[i64]> = s.clone();
+    let u: Box<[i64]> = Box::<[i64]>::from(&[4i64, 5][..]);
+    let e2: Box<str> = Box::<str>::default();
+    let s2: Box<[i64]> = Box::<[i64]>::default();
+    println!("{} {} {} {} {}", b, c, d, e, e2.len());
+    println!("{:?} {:?} {:?} {}", s, t, u, s2.len());
+    let mut m: Box<str> = Box::from("x");
+    m.clone_from(&d);
+    println!("{}", m);
+    let w: Box<[String]> = vec![String::from("ab"), String::from("cde")].into_boxed_slice();
+    let w2: Box<[String]> = w.clone();
+    drop(w);
+    println!("{} {}", w2.len(), total(&w2));
+    let mut k: i64 = 1;
+    k.clone_from(&41);
+    let mut v: Vec<i64> = vec![9];
+    v.clone_from(&vec![1, 2]);
+    println!("{} {:?}", k, v);
+    let z: Box<str> = Box::from("");
+    let z2: Box<str> = z.clone();
+    println!("[{}] {}", z2, z2.len());
+    return 0;
+}

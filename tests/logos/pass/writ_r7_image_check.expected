@@ -1,0 +1,10 @@
+exit: 0
+stdout:
+user datum, no hook: sound
+user datum, refusing hook: $: user datum refused
+user datum, accepting hook: sound
+12 bytes: $: image not whole words
+0 bytes: $: image not whole words
+chain of 4096: sound
+chain of 4097: sound
+chain of 4098: path of 12292 bytes: nesting deeper than 4096

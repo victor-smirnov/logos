@@ -1,0 +1,80 @@
+// deem_dml_positional_not_pos — ADR 0059 U3: a hand-written positional target
+// whose position column is `ix` (declared `order row = ix`, not named `pos`)
+// implements DmlSeq: an insert appends in query order, a delete and an update
+// name rows by `ix`. Before U3 the statement read the column name `pos` and
+// took the target for a multimap (DmlBag).
+package test;
+use logos.std.wql.wql;
+use logos.std.wql.dml;
+use logos.mem.collections.vec;
+use logos.mem.string;
+use logos.lang.result;
+use logos.lang.option;
+use logos.lang.iter;
+use logos.lang.stream;            // OrderedBy
+use logos.mem.bt.resolution;
+use logos.std.io;
+use logos.std.fmt;
+
+pub trait SqSource { rel row(ix: i64, v: i64); }
+struct Sq { pub vals: Vec<i64> }
+// The rows in position order: an `OrderedBy` walk, as `order row = ix` declares.
+pub struct SqRows { q: *const Sq, at: usize }
+impl Iterator for SqRows {
+    type Item = (i64, i64);
+    fn next(self: &mut SqRows) -> Option<(i64, i64)> {
+        unsafe {
+            let vs: &Vec<i64> = &(*self.q).vals;
+            if self.at >= vs.len() { return Option::None; }
+            let r: (i64, i64) = (self.at as i64, vs.get(self.at));
+            self.at = self.at + 1;
+            return Option::Some(r);
+        }
+    }
+}
+impl OrderedBy<i64> for SqRows { }
+pub fn sq_rows(q: &Sq) -> SqRows { return SqRows { q: q as *const Sq, at: 0 }; }
+impl SqSource for Sq {
+    rel row = sq_rows;
+    order row = ix;
+}
+impl DmlSeq<i64> for Sq {
+    fn dml_size(self: &Self) -> u64 { return self.vals.len() as u64; }
+    fn dml_fits(self: &Self, v: &i64) -> bool { return true; }
+    fn dml_append_run(self: &mut Self, vals: &Vec<i64>) -> Result<(), StoreError> {
+        let mut i: usize = 0;
+        while i < vals.len() { self.vals.push(vals.get(i)); i = i + 1; }
+        return Result::Ok(());
+    }
+    fn dml_remove_range(self: &mut Self, from: u64, to: u64) -> Result<(), StoreError> {
+        let mut keep: Vec<i64> = Vec::new();
+        let mut i: usize = 0;
+        while i < self.vals.len() { if (i as u64) < from || (i as u64) >= to { keep.push(self.vals.get(i)); } i = i + 1; }
+        self.vals = keep;
+        return Result::Ok(());
+    }
+    fn dml_set(self: &mut Self, pos: u64, v: &i64) -> Result<(), StoreError> { self.vals.set(pos as usize, *v); return Result::Ok(()); }
+}
+pub struct A { pub k: i64 }
+pub deem add(q: &mut Sq, src: &[A]) { insert into q from src a select a.k }
+pub deem cut(q: &mut Sq, at: i64) { delete from q e where e.ix == at }
+pub deem scale(q: &mut Sq, at: i64) { update q e set v = e.v * 10 where e.ix == at }
+
+fn n(x: Result<u64, DmlError>) -> i64 { return match x { Result::Ok(c) => c as i64, Result::Err(_) => -1i64 }; }
+fn show(q: &Sq) {
+    let mut s: String = String::from("vals");
+    let mut i: usize = 0;
+    while i < q.vals.len() { s.push_str(" "); s.push_i64(q.vals.get(i)); i = i + 1; }
+    println!("{}", s);
+}
+
+fn main() -> i32 {
+    let mut q: Sq = Sq { vals: Vec::new() };
+    let mut s: Vec<A> = Vec::new();
+    s.push(A { k: 5 }); s.push(A { k: 6 }); s.push(A { k: 7 });
+    println!("add {}", n(add(&mut q, s.as_slice())));
+    println!("cut {}", n(cut(&mut q, 1i64)));
+    println!("scale {}", n(scale(&mut q, 0i64)));
+    show(&q);
+    return 0i32;
+}

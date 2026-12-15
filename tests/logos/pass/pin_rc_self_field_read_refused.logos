@@ -1,0 +1,13 @@
+// CLOSED by ADR 0055 R4a (one `impl<P: Deref<T>> Deref<T> for Pin<P>`, as rustc; the target through
+// the bound); was SOUNDNESS QUEUE row pin_rc_self_field_read_refused (tier 3, `refuses`). A field read through a
+// `Pin<Rc<S>>` (`self.n` in `fn m(self: Pin<Rc<Self>>)`) is refused, "no field `n` on type `T`" (E0609):
+// Pin's `Deref` to `<P as Deref>::Target` is not normalized at the field step. `Pin<Box<S>>` reads.
+// rustc 1.98.1 --edition 2021: compiles, prints `4`, exit 0.
+// Found by ADR 0057 R1's battery (b22, dispatch through `Pin<Rc<dyn Tr>>`); main e089e3c36
+// refuses the concrete call the same; rowed with reason 2, doors in series: ADR 0055 R6 (D6, the probe
+// walks `builtin_deref` then `Deref`), whose generic user-Deref class this is.
+package pin_rc_self_field_read_refused;
+use logos.lang.rc; use logos.lang.pin; use logos.std.fmt;
+struct S { n: i64 }
+impl S { fn m(self: Pin<Rc<Self>>) -> i64 { self.n } }
+fn main() { let r = Rc::new(S { n: 4 }); let p: Pin<Rc<S>> = unsafe { Pin::new_unchecked(r) }; println!("{}", p.m()); }

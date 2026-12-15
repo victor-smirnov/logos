@@ -94,7 +94,7 @@ check_step q String "loop join"
 if [ "$fail" -ne 0 ]; then
     echo ""
     echo "  The tier is \`join_sel::step_cascade\`, whose \`hash\` conjunct is"
-    echo "  \`self_ident == EL_ID_OK && el_index_key_borrow_ok(name) && has_trait_named(Hash/Eq, name)\`."
+    echo "  \`self_ident == EL_ID_OK && el_index_key_borrow_ok(name) && type_of_text(name).has_trait(Hash/Eq)\`."
     echo "  A widened type that reports \`loop join\` has lost its \`Hash\`/\`Eq\` instance,"
     echo "  or the name-keyed trait query no longer answers; one that reports \`hash join on i64\`"
     echo "  is being indexed in the CLASS REPRESENTATIVE, which drops the high bits"

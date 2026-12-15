@@ -16,7 +16,7 @@ use logos.lang.writ.anyval;
 use logos.lang.str;
 use logos.mem.string;
 use logos.mem.collections.vec;
-use logos.std.wql.ir;
+use logos.mem.writ.el_ir;
 use logos.std.wql.el;
 use logos.std.wql.params;
 use logos.std.wql.core;
@@ -50,7 +50,7 @@ pub fn core_typecheck<'d>(p: &CProgram<'d>, prm: &MacroParams<'d>, h: &Writ,
     return true;
 }
 
-fn sx(w: WAny) -> SExpr { return w.view::<SExpr>(); }
+fn sx<'w>(w: WAny) -> SExpr<'w> { return w.view::<SExpr>(); }
 
 fn cond_where(cl: &CClause) -> WAny {
     let bs: &[CLit] = cl.body.as_slice();
@@ -326,6 +326,7 @@ fn first_var_read(e: SExpr, vars: &Vec<&str>) -> i64 {
         SExpr::Bin(b)  => { let l: i64 = first_var_read(b.lhs_expr(), vars); if l >= 0i64 { return l; } return first_var_read(b.rhs_expr(), vars); }
         SExpr::Un(u)   => { return first_var_read(u.arg_expr(), vars); }
         SExpr::Cast(c) => { return first_var_read(c.arg_expr(), vars); }
+        SExpr::Index(_) => { el_sindex_ice(); return -1i64; }
         SExpr::Cond(c) => {
             let a: i64 = first_var_read(c.cond_expr(), vars); if a >= 0i64 { return a; }
             let t: i64 = first_var_read(c.then_expr(), vars); if t >= 0i64 { return t; }
@@ -364,7 +365,7 @@ fn rel_proj_calls_ok(proj: SExpr, ri: usize, prm: &MacroParams, view: &OView, ty
                 let mut k: i64 = 0i64;
                 while k < nc {
                     let c: SExpr = items.arg_at(k);
-                    if !wide_lit_fits(c, resolve_alias_name(view, prm.relc_ty[(off + k) as usize])) {
+                    if !wide_lit_fits(c, prm.relc_ty[(off + k) as usize]) {
                         if !check_calls(c, ty, "wql!: rel `select`") { return false; }
                     }
                     k = k + 1i64;
@@ -374,7 +375,7 @@ fn rel_proj_calls_ok(proj: SExpr, ri: usize, prm: &MacroParams, view: &OView, ty
         }
         _ => { }
     }
-    if nc == 1i64 && wide_lit_fits(proj, resolve_alias_name(view, prm.relc_ty[off as usize])) { return true; }
+    if nc == 1i64 && wide_lit_fits(proj, prm.relc_ty[off as usize]) { return true; }
     return check_calls(proj, ty, "wql!: rel `select`");
 }
 
@@ -387,7 +388,7 @@ fn rel_proj_calls_ok(proj: SExpr, ri: usize, prm: &MacroParams, view: &OView, ty
 /// order is partial: no least upper bound.
 fn lattice_value_ok(view: &OView, prm: &MacroParams, ri: usize) -> bool {
     let voff: i64 = prm.rel_coff[ri];
-    let vcty: &str = resolve_alias_name(view, prm.relc_ty[(voff + prm.rel_ccnt[ri] - 1i64) as usize]);
+    let vcty: &str = prm.relc_ty[(voff + prm.rel_ccnt[ri] - 1i64) as usize];
     let vct: ElTy = el_ty(vcty);
     if vct.cls == EL_TY_INT() || vct.cls == EL_TY_BOOL() || str_eq(vcty, "str") { return true; }
     let mut miss: &str = "";
@@ -507,6 +508,7 @@ fn outer_row_free(e: SExpr, ty: &ElTypes) -> bool {
         SExpr::Bin(b) => { return outer_row_free(b.lhs_expr(), ty) && outer_row_free(b.rhs_expr(), ty); }
         SExpr::Un(u) => { return outer_row_free(u.arg_expr(), ty); }
         SExpr::Cast(c) => { return outer_row_free(c.arg_expr(), ty); }
+        SExpr::Index(_) => { el_sindex_ice(); return false; }
         SExpr::Cond(c) => { return outer_row_free(c.cond_expr(), ty) && outer_row_free(c.then_expr(), ty) && outer_row_free(c.else_expr(), ty); }
         SExpr::Call(c) => {
             let args: SExprArr = c.args_arr();
@@ -584,7 +586,7 @@ fn group_key_ok(key_opt: SExpr, ty: &ElTypes, key_ty: &str) -> bool {
         ty_error(ty, key_opt, string_as_str(&mni));
         return false;
     }
-    if !key_norm_ok_in(string_as_str(&key_tn3s), key_ty, sx_soff(key_opt), ty, "wql!: `group by`") { return false; }
+    if !key_norm_ok_in(string_as_str(&key_tn3s), key_ty, key_opt.soff(), ty, "wql!: `group by`") { return false; }
     // A NAMED key (a declared struct/enum) groups by its own `==`: the frame is a
     // linear scan over `__g_key: Vec<K>`, so it needs equality and a key that can
     // be copied out of the row — asked of the impls, and the missing one named.
@@ -747,10 +749,9 @@ fn rel_select_comp_ok(comp: SExpr, rel_name: &str, col_name: &str, col_ty: &str,
         ty_error(t, comp, string_as_str(&m1));
         return false;
     }
-    // ⚠ THE DECLARED COLUMN TYPE IS A SPELLING, and the component's type was
-    // resolved through the module's aliases when it was stamped — so the column's
-    // is resolved too before the two are compared (`type Ratio = f64;`).
-    let want: &str = resolve_alias_name(view, col_ty);
+    // The column type was resolved when the rel was registered (an alias is its
+    // target, `type Ratio = f64;`), as the component's was when it was stamped.
+    let want: &str = col_ty;
     if !int_lit_fits(comp, want) {
         let mut m3: String = String::new();
         m3.push_str("wql!: rel '");

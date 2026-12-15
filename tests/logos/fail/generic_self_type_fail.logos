@@ -1,0 +1,6 @@
+// `self: P` with P a method type parameter is rustc's E0801, its `Deref<Target = Self>` bound notwithstanding.
+package generic_self_type_fail;
+use logos.lang.ops;
+struct S { n: i64 }
+impl S { fn m<P: Deref<Target = Self>>(self: P) -> i64 { 1 } }
+fn main() -> i32 { return 0; }

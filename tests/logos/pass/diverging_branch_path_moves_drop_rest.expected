@@ -1,0 +1,157 @@
+exit: 0
+stdout:
+e01
+drop 1
+2
+eat 1
+drop 1
+1
+e02
+drop 1
+2
+eat 1
+drop 1
+1
+e03
+eat 1
+drop 1
+0
+one
+drop 1
+9
+drop 1
+9
+e04
+tail
+drop 1
+drop 2
+eat 1
+drop 1
+drop 2
+e05
+tail
+drop 1
+drop 2
+eat 1
+drop 1
+drop 2
+e06
+tail
+drop 1
+drop 2
+eat 1
+drop 1
+drop 2
+e07
+i 0
+i 1
+tail
+drop 1
+i 0
+eat 1
+drop 1
+e08
+tail
+drop 1
+eat 1
+drop 1
+tail
+e09
+tail
+drop 1
+mid
+tail
+drop 1
+eat 1
+drop 1
+e10
+drop 1
+Some(2)
+eat 1
+drop 1
+None
+e11
+drop 1
+eat 1
+drop 1
+tail
+e12
+eat 2
+drop 2
+tail
+drop 1
+eat 1
+drop 1
+drop 2
+e13
+tail
+drop 1
+eat 1
+drop 1
+e14
+r 5
+drop 1
+eat 1
+drop 1
+e15
+tail
+drop 3
+eat 3
+drop 3
+e16
+eat 1
+drop 1
+keep 1
+drop 1
+tail
+tail
+drop 1
+e17
+tail
+drop 1
+drop 2
+eat 1
+drop 1
+tail
+drop 2
+e18
+tail
+drop 1
+eat 1
+drop 1
+tail
+e19
+eat 1
+drop 1
+tail
+drop 2
+drop 1
+drop 2
+tail
+drop 1
+drop 2
+e20
+tail
+drop 1
+drop 2
+eat 1
+drop 1
+drop 2
+e21
+drop 1
+4
+eat 1
+drop 1
+0
+e22
+tail
+drop 2
+drop 1
+eat 1
+drop 1
+drop 2
+eat 1
+drop 1
+eat 2
+drop 2
+tail

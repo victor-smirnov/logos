@@ -28,7 +28,7 @@ fn main() -> i32 { unsafe {
     let mut total: i64 = 0;
     let mut i: usize = 0;
     while i < n {
-        total = total + ts[i].size;
+        total = total + ts[i].size();
         i = i + 1;
     }
     if total != (13 as i64) { return 75; }

@@ -151,7 +151,7 @@ Neighbours closed (each wrong on main before R2a; fixtures `pass/a55_r2a_*`, std
 - a Box's drop reached no loan through its `*`: `let r = &q.b; q = Box::new(..); *r` with a SIZED `Box<C>` was admitted, a use after free (rustc E0506; `extends_without_borrowing_deref` asked only the collapsed owning kinds). `fail/a55_r2a_box_reassign_while_content_borrowed_fail`.
 
 The census (base vs R2a over the 15152 `.logos` of tests, stdlib, conuco, examples, bench, tools) differs in 46 files and flips no verdict but the three new `pass/a55_r2a_*` (refused on main). The rest are mangled names in the emitted MLIR and refusal texts: 12 `fail/*.expected` follow the struct unsize's E0277 (`the trait bound `N: Tr` is not satisfied — required for the unsize from `Box<N>` to `Box<dyn Tr>``), the arg mismatch of an aggregate (`expected (Box<dyn Shape>, i64), got (Box<Sq>, i64)`), E0599 for `a43_sized_box_impl_not_dyn_fail`, the operator text for `dst_compare_no_impl_fail`, and `'q'` for `'*q'` in the two return-a-local fixtures (`&*q` of a `Box<dyn Tr>` / `Box<S<dyn Tr>>` is `Deref::deref(&q)` until R3's builtin deref). Through `Box<S<dyn Tr>>` the owning-DST paths were re-keyed to the Box: a field of `*b` is `*b.ptr` as a custom-DST reference (`box_dst_star_`), moved paths `b.*.f`, drop elaboration of a partial / conditional move, re-initialisation, a closure's narrow capture of a prefix field or the unsized tail, and `drop_in_place` of a declared custom DST.
-Rowed: box_closure_ref_as_dyn_fn_ice (`&Box<{closure}>` to `&dyn Fn`: no `Fn for Box<F>`; main fails the same way). Noted, not rowed: `match *b { r => }` binding an unsized place by value is admitted (rustc E0277); `Rc::from(vec)` into `Rc<[T]>` is refused on main too.
+Rowed: box_closure_ref_as_dyn_fn_ice (`&Box<{closure}>` to `&dyn Fn`: no `Fn for Box<F>`; main fails the same way). Closed: std's forwarding impls (`&F`, `&mut F`, `Box<F>` at any `F: Fn*`) answer the vtable (pass/box_closure_ref_as_dyn_fn, pass/dyn_fn_forwarding_impls). Noted, not rowed: `match *b { r => }` binding an unsized place by value is admitted (rustc E0277); `Rc::from(vec)` into `Rc<[T]>` is refused on main too.
 
 | verdict (full) | after R0 | after R2a |
 |---|---|---|
@@ -433,6 +433,99 @@ The fat-pair builder of D2 is the one lowering of `from_raw_parts` and `metadata
 
 **U for User.**
 - U-PM1. **Resolved (User): keep the Logos names as stdlib wrappers.** **Keep the Logos names `slice_from_raw` / `str_from_raw` / `dst_from_raw_parts` / `vtable_of` as stdlib wrappers, or rewrite the 287 + 86 call lines to the Rust names** (`slice::from_raw_parts`, `ptr::from_raw_parts`; `str::from_raw_parts` is unstable `str_from_raw_parts` on master)? Recommendation: keep the wrappers in R5m, so the row touches no call site, and rename later if wanted.
+
+## R4 detail
+
+**Census** (a probe on the success path of `try_struct_unsize_coerce`; lt over 14154 tests, every corpus but the generators logos_26–33, plus a stdlib rebuild). It counted structs that today coerce only by the structural rule:
+- Lang structs: `Box` 1800, `Rc` 252, `Arc` 31, `rc::Weak` 2.
+- User structs:
+  - `MyRc` in `pass/custom_dst_smartptr_{generic_methods,owning_drop,tail_dispatch}` and `fail/unsized_local_binds_place_dropped_after_free`;
+  - `R8` / `R64` / `RD` in `pass/layout_clike_enum_backing` (an explicit `as`);
+  - `QR_*` written by the layout-gate oracle.
+  
+  rustc refuses each one without `derive(CoercePointee)`. So the user-struct admit stays until R4p, as the rows table says. It becomes one named function, `user_struct_unsize_admit_`, and R4p deletes it.
+
+**Measured against rustc 1.98.1.** These run under rustc and are refused by Logos today:
+- `Pin<Box<S>>` to `Pin<Box<dyn Tr>>` (at a `let`, and via `Box::pin`);
+- `Cell<&S>` to `Cell<&dyn Tr>`.
+
+The structural rule cannot express either, because the changing field is itself a struct (`Box<S>`, `UnsafeCell<&S>`). Neighbours, missing from stdlib: `Rc::pin` / `Arc::pin`, and `From<&T>` / `From<&mut T>` for `NonNull<T>`.
+
+**R4 splits into two rows.**
+
+R4a covers `CoerceUnsized` as an impl query, for structs:
+- stdlib gets the lang traits `Unsize` (`core::marker`, built in, no impls) and `CoerceUnsized` (`core::ops`);
+- stdlib gets rustc's struct impls: `Box`, `Rc`, `rc::Weak`, `Arc`, `sync::Weak`, `NonNull` (`T: ?Sized + Unsize<U>`), `Pin<P>` (`P: CoerceUnsized<Q>`), `Cell`, `RefCell`, `UnsafeCell` (`T: CoerceUnsized<U>`);
+- `coerce_unsized_(src, tgt)` reads the lang impl structurally, as `dispatch_from_dyn_` does. A parameter bounded by `Unsize<X>` is an unsize candidate (target `dyn` / `[T]` / a struct tail). A parameter bounded by `CoerceUnsized<X>` recurses. Every other argument is equal;
+- the 8 call sites of `struct_unsize_shape_ok` ask `coerce_unsized_`. Non-lang structs keep the structural shape rule as `user_struct_unsize_admit_`;
+- `try_struct_unsize_coerce` coerces the changing field through the same entry (a field that is a `CoerceUnsized` struct recurses), rather than a bare cast. This is what lets `Pin<Box<_>>` and `Cell<&_>` coerce;
+- the E0277 obligations of the unsize stay where they are;
+- the neighbours above are added.
+
+Moved from R4 to R4p: the `coerce_unsized_info` self-check of an impl (rustc E0374 / E0375 / E0377 / E0277, measured). Only the derive's output and refused user impls can violate it; the lang impls cannot.
+
+R4a budget: compiler +130 −70; stdlib +60.
+
+R4a gate:
+- logos_27 and logos_31 smoke, full and refuse;
+- new pass fixtures for `Pin<Box>`, `Pin<Rc>`, `Cell<&>`, `RefCell<&>` and `NonNull` to `dyn`, with outputs equal to rustc's;
+- a fail fixture: `Cell<S>` to `Cell<dyn Tr>` (E0308 in rustc; `S` is not `CoerceUnsized`).
+
+The reference and raw-pointer impls are not declared until D1 (R5). `&dyn`, `&[T]` and `&S<dyn>` are kinds of their own today, so a `CoerceUnsized<&U> for &T` impl would not be read. R4b keeps them built in, behind the one entry.
+
+R4b: one `unsize(src, dst)` (rustc's three cases plus the upcast), and one coercion entry that every site calls. It deletes `try_dst_unsize_coerce_`, the per-class arms of `coerce_arg_to_dyn` and `unsize_payload_to_hint_`, `struct_unsize_shape_ok`, and the per-class cast arms. Budget: compiler +210 −580, the rest of R4's.
+
+## R4a record
+
+**Done.** `coerce_unsized_(src, tgt)` reads the lang `CoerceUnsized` impl structurally (the self pattern binds `src`, the trait argument `tgt`; a parameter on both sides is equal; one bounded `Unsize<X>` goes to `unsize_shape_`; one bounded `CoerceUnsized<X>` recurses through `coerce_unsized_any_`, whose pre-D1 pointer case is built in by kind). Stdlib has the lang traits `Unsize` / `CoerceUnsized` and rustc's impls for `Box`, `Rc`, `rc::Weak`, `Arc`, `sync::Weak`, `NonNull`, `Pin`, `UnsafeCell`, `Cell`, `RefCell`. `struct_unsize_shape_ok` is deleted; the user-struct field rule is `user_struct_unsize_admit_` until R4p. The struct-tail `Unsize` reads the declared last field (a pointer field does not unsize: logos_31 `bbdyn_reasg_conc_vec` stays REFUSES, the first gate had it CRASH).
+
+**Neighbours closed in the row** (each measured against rustc 1.98.1):
+- Pin's `Deref` / `DerefMut` are one `impl<P: Deref<T>, T: ?Sized> Deref<T> for Pin<P>` as core's (the `Pin<&T>` / `Pin<&mut T>` / `Pin<Box<T>>` impls deleted), with core's `Deref` / `DerefMut` for `&T` / `&mut T`. The impl's `T` is fixed through the bound (`impl_deref_target_`, `deref_target_of_`); `*p` at `P: Deref<T>` goes through the bound (`bound_deref_call_`).
+- `fat_ref_pointee_`: the pointee of a pre-D1 `&dyn Tr` / `&[T]` / `&S<dyn>`, so `Pin<&mut dyn Tr>` reaches the object's own methods (rcvgen `rcv_tsz_pinm_dyn_sv_gfn` had turned ADMITS: the blanket `Sh for Pin<&mut T>` answered where rustc's object candidate refuses, and without `where Self: Sized` printed 1 where rustc prints 5). R5 deletes it with the kinds.
+- `UnsafeCell` / `Cell` / `RefCell` / `Ref` / `RefMut` take `T: ?Sized` with the unsized-receiver API in `impl<T: ?Sized>` blocks, so `Box<Cell<S>>` / `Box<RefCell<S>>` coerce to `Box<Cell<dyn Tr>>` / `Box<RefCell<dyn Tr>>`. The gate's planned fail fixture "`Cell<S>` to `Cell<dyn Tr>` refused" was wrong behind a pointer: rustc compiles it; it is the pass fixture `a55_r4a_cell_unsized_tail`.
+- `Rc::pin`, `Arc::pin`; `unsize_changed_arg` takes a `&S` source's pointee for a `&dyn` target (`Cell<&S>`'s vtable).
+- `self.deref()` at `self: &mut Container` is now `<&mut Container as Deref>::deref` (rustc types it `&Container`): imported `issue-81365-9` / `-10` keep E0506, the place named is `self`.
+
+**Closed squeue rows:** `pin_box_unsize_coercion_refused`, `pin_rc_self_field_read_refused` (programs landed as pass fixtures).
+
+**Fixtures:** pass `a55_r4a_coerce_unsized_impls`, `a55_r4a_generic_param_deref`, `a55_r4a_pin_dyn_object_method`, `a55_r4a_cell_unsized_tail` (outputs equal to their rustc twins); fail `a55_r4a_pin_box_unsize_unimplemented_fail`, `a55_r4a_cell_ref_unsize_unimplemented_fail` (E0277), `a55_r4a_pin_dyn_sized_method_fail`. Each control-reverted red.
+
+**Budget:** declared compiler +130 −70, stdlib +60; measured compiler +276 −68 (+233 −55 without comments, 1.8×), stdlib +94 −55. The overrun is the neighbours: the generic Pin Deref's bound-driven target and deref call (~+90), `fat_ref_pointee_` (+25), the `?Sized` cell family (stdlib +35). fat_kind_lint: per_class 33 → 23; fat_kind 798 → 799, fat_ctor 81 → 83, fat_bits 151 → 152 (the pre-D1 `unsize_shape_` / `coerce_unsized_any_` / `fat_ref_pointee_`, R5 deletes them); str_split re-pinned at its measured 77.
+
+**ABI:** +2 vtable lines (`Unsize`, `CoerceUnsized`), additive.
+
+## R4b record
+
+**Done, in three commits** (0cbe2da74, 14b76a004, c808b759c):
+- One unsize obligation, `unsize_obligation_(pointee, dyn)`, for a reference's and a struct's unsize. It is carved out of `ref_arg_satisfies_dyn_impl_`, which now calls it, and out of the struct path's loop. A type parameter or projection holds by its bounds, else by impl selection (rustc's `impl<A> Hax for A`). Then come the object's `+ Send` / `+ Sync` (`auto_obligations_`).
+  - It closed an admit: `Box<T>` / `Rc<T>` to `Box<dyn Tr>` / `Rc<dyn Tr>` with only `T: 'static` compiled. The struct loop skipped a type-parameter pointee; now it is E0277 `T: Tr`, as rustc.
+  - `&T` to `&dyn Hax` by a blanket impl now coerces (it was refused).
+- One unsize entry, `unsize_coerce_(e, pt)`, at every coercion site and at `as`. `coerce_dyn_upcast`, `coerce_arg_to_dyn` and `try_dst_unsize_coerce_` are deleted.
+  - A struct coerces by its impl (`try_struct_unsize_coerce`).
+  - A reference or raw pointer coerces by `coerce_unsized_any_`, whose form rule is rustc's. It covers every pre-D1 fat kind through `fat_pointee_any_`.
+  - `unsize_shape_` reads pointees only: a `&dyn Sb` pointee is a sized implementor (`&&dyn Sb` is no `&dyn Su`).
+  - A deref coercion is not chained with an unsize.
+  - An `{integer}` array element takes the slice's (C-LIT). A slice target stays the array decay's (`try_coerce_array_ref_to_slice`): a thin `&[T; N]` cast straight to `*const [T]` has no lowering until D1.
+- The enum payload's three unsize arms under a hint (two literal paths) are one `unsize_payload_to_hint_` over the entry. This closed squeue `some_ref_into_option_dyn_let_refused` (`let o: Option<&dyn Tr> = Some(&x)`, exit 6 as rustc).
+- R4a's `fat_ref_pointee_` copied a `dyn`'s bindings from two temporaries' `begin()` / `end()` (`std::length_error` on `Pin<&dyn P<Out = i64>>`). `fat_pointee_any_` reads one view.
+
+**Fixtures** (rustc twins equal, control-reverted red):
+- pass: `a55_r4b_typaram_unsize_obligation`, `a55_r4b_pin_dyn_assoc_binding`, `some_ref_into_option_dyn_let_refused`;
+- fail: `a55_r4b_typaram_unsize_unbounded_fail`, `a55_r4b_typaram_rc_unsize_unbounded_fail`.
+
+**Budget:** declared compiler +210 −580; measured +135 −206 over the three commits. The −580 counted the cast machinery's per-kind lowering of `&dyn` / `&[T]` / `&S<dyn>` (mlir-gen's fat casts, the slice decay, the E0607 / E0277 cast diagnostics) as R4b's. Those are the pre-D1 kinds' own lowering, so they go with the kinds in R5, not behind the one entry. fat_kind_lint: per_class 23 → 18, fat_kind 799 → 798.
+
+## R5c object-lifetime half record
+
+Landed ahead of the rest of R5c (D1 for dyn), because it needs no new representation of the pointer, only a field.
+
+- Carrier: a borrowed `TraitObject` holds its written `+ 'o` in `lifetime_args[0]`, apart from the reference region in `lifetime`. It is written only where it differs from the borrow's region. Empty is rustc's default: `&'r dyn Tr` is `+ 'r`; `Box<dyn Tr>`'s object stays the `UnsizedDyn` bound, empty meaning `'static`. The DYN_TYPE arm, the `&` / `&mut` canonicalisations (through `dyn_binds_`, which carries it from its source), `subst_type_sema` and the region minting keep it. The pool's intern equality for `TraitObject` compares it, otherwise `alloc` returned the bound-less twin. Mono erases it with the other regions.
+- Well-formedness: `&'r (dyn Tr + 'o)` implies `'o: 'r` (`compute_fn_lifetime_outlives`).
+- BIR: a borrowed object's second origin is labelled by its bound (`labels`). An unsizing cast `&'r X -> &'r (dyn Tr + 'o)` relates the borrow to the borrow and X's own regions to the bound, not the loan of X. A vtable call reads the trait method's `Self: 'x` from its `$traitdecl$` signature (`dyn_self_outlives_`): the receiver's bound outlives the result's `'x`, or `'static`. The receiver is the object the call reborrows (`&*t`), a field of a struct that declares its lifetimes (`h.d`), or a `Box` / `Rc` handle.
+
+Battery (rustc 1.98.1 vs logosc, 45 programs written by hand; two of them, `&Box<dyn Tk7>` receivers, are E0308 in both from a test error in `main`): 45 agree. Base 0ea0907c6, measured over the first 25: 11 admitted what rustc refuses (the row, `where Self: 'static`, `Box<dyn Tk7 + 'b>`, the elided `&dyn Tk7`, `'b` returned at `'a`, `&mut (dyn Tk7 + 'b)`, `&'b mut dyn Tk7`, a struct field `h.d.lk()`, `<dyn Tk7>::lk(t)`, a typed `let`, `+ '_`). The other 20 were not run on base; three of them are the row's recorded neighbours: `need(t)` at `+ 'static` (E0521) and the widened return were admitted, `'b: 'a` implied by `&'a (dyn Tk7 + 'b)` was refused ("variance mismatch"). Fixtures: fail/dyn_object_lifetime_*_fail (6), pass/dyn_object_lifetime_admit (26 shapes rustc admits). New row: squeue `trait_path_call_dyn_self_refused` (`Tk7::lk(t)` over a `&dyn Tk7`; `&?Self` does not unify with a TraitObject, owner R5c).
+
+Left to R5c: `TraitObject` as a pointer, `DYN_MUT_BORROW_BIT`, `OwningKind`; a `Box<dyn Tr>` reached through `&T` with `T = dyn Tr` still takes the borrow's region as its bound (the `'static` of a written `Box<dyn Tr>` is not carried through a type argument), which can refuse, never admit.
 
 ## Gate and deletions
 

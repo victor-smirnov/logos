@@ -9,6 +9,6 @@ fn get_name(s: &str) -> &str { return s; }
 
 fn main() -> i32 { unsafe {
     let t = type_apply(get_name("Pair"), [type_of::<i32>(), type_of::<bool>()]);
-    if t.uid == 0u64 { return 1; }
+    if t.uid() == 0u128 { return 1; }
     return 0;
 } }

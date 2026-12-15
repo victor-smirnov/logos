@@ -92,8 +92,8 @@
     {
       "id": "mono.intrinsic.type-kind-of",
       "domain": "mono",
-      "title": "type-kind-of yields the kind discriminant of substituted T",
-      "statement": "`__type_kind_of__` is replaced by lit_int equal to the LogosType::Kind discriminant of the concrete substituted first type-arg (0 if type_args is empty).",
+      "title": "type-kind-of: removed (ADR 0060 R6 S2)",
+      "statement": "Removed by ADR 0060 R6 S2: a `Type`'s kind is its document's key 0 (intrinsic.reflect.type-struct-shape); no lowering emits `__type_kind_of__`.",
       "evidence": [
         "src/compiler/mono_clone.cpp#L1419-L1427"
       ],
@@ -123,8 +123,8 @@
     {
       "id": "mono.intrinsic.type-name-of",
       "domain": "mono",
-      "title": "type-name-of yields the canonical type string of T",
-      "statement": "`__type_name_of__` is replaced by lit_str equal to the canonical `type_str(T)` of the concrete substituted first type-arg (empty string if type_args is empty).",
+      "title": "type-name-of: removed (ADR 0060 R6 S2)",
+      "statement": "Removed by ADR 0060 R6 S2: a `Type`'s name is its document's key 2 (intrinsic.reflect.type-struct-shape); no lowering emits `__type_name_of__`.",
       "evidence": [
         "src/compiler/mono_clone.cpp#L1450-L1457"
       ],
@@ -134,7 +134,7 @@
       "id": "mono.intrinsic.type-uid-of",
       "domain": "mono",
       "title": "type-uid-of yields the two 64-bit halves of the nominal type UID",
-      "statement": "`__type_uid_of__` is replaced by lit_int equal to the low 64 bits of the nominal TypeUID = type_hash_64bit(type_hash_23(type_id_canon(T))) for concrete substituted T (0 if type_args is empty or T is null); the uid -> T mapping is recorded (uid_to_type_) for later reification (e.g. quote_ty!). `__type_uid_hi_of__` yields the high 64 bits, type_hash_hi64(type_hash_23(type_id_canon(T))), computed from the same canonical-name hash input so the two halves agree.",
+      "statement": "`__type_uid_of__` is replaced by lit_int equal to the low 64 bits of the nominal TypeUID = type_hash_64bit(type_hash_23(type_id_canon(T))) for concrete substituted T (0 if type_args is empty or T is null). `__type_uid_hi_of__` yields the high 64 bits, type_hash_hi64(type_hash_23(type_id_canon(T))), computed from the same canonical-name hash input so the two halves agree. A `Type` document's uid (key 1) is the same low half (ADR 0060 R6 S0).",
       "evidence": [
         "src/compiler/mono_clone.cpp#L1458-L1481"
       ],
@@ -184,7 +184,7 @@
       "id": "mono.intrinsic.has-trait-of",
       "domain": "mono",
       "title": "has-trait-of recovers T from a reflected Type value then resolves the trait",
-      "statement": "`__has_trait_of__(trait, t: Type)` recovers the concrete T from t's StructLit `uid` field (itself produced by a `__type_uid_of__` call), chasing VarRef aliases up to 8 hops via type_let_inits_ to locate the StructLit, and then performs the same impl-table recursion as __has_trait__ to yield lit_bool.",
+      "statement": "`__has_trait_of__(trait, t: Type)` recovers the concrete T from t's producer (a `__type_value_of__::<T>()` call, or a `__typelist_head__`/`__typelist_nth__` pack element), chasing VarRef aliases up to 8 hops via type_let_inits_, and then performs the same impl-table recursion as __has_trait__ to yield lit_bool.",
       "evidence": [
         "src/compiler/mono_clone.cpp#L1585-L1616"
       ],

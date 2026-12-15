@@ -19,6 +19,7 @@
 
 #include <string>
 #include <vector>
+#include <filesystem>
 #include <optional>
 #include <logos/writ/view.hpp>
 #include <logos/writ/compat.hpp>
@@ -33,8 +34,11 @@ struct ResolvedModule {
 
 // Resolve all imports starting from root_path.
 // Returns modules in topological order (root grammar last).
-// Returns nullopt if any import cannot be resolved or a cycle is detected.
+// Returns nullopt if any import cannot be resolved or a cycle is detected. An
+// %import is looked for beside the importing grammar, then in each of
+// `import_dirs` in order (--import-dir: a grammar imported by package from another
+// directory, as wql.peg imports el.peg from the Writ stdlib, ADR 0062 R10).
 std::optional<std::vector<ResolvedModule>>
-resolve_modules(const std::string& root_path);
+resolve_modules(const std::string& root_path, const std::vector<std::filesystem::path>& import_dirs = {});
 
 } // namespace logos::peg_gen

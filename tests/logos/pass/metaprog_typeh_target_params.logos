@@ -1,12 +1,13 @@
 // ADR 0059 R1a: a hook target's own type parameters are in scope at the hook,
-// as they are inside the item in Rust: `type_named("Q")` and the name-keyed
-// `has_trait_named(.., "Q")` give the PARAM, and has_trait answers in the
+// as they are inside the item in Rust: `type_named("Q")` gives the PARAM, and has_trait answers in the
 // target's parameter environment. The bounds are the inline ones and the
 // where-clauses alike, on a type item (from LIR) and on an item LIR keeps no
 // declaration for (a fn here; a container the same way, with a parameter
 // shadowing a module item: metaprog_typeh_container_params; Logos reads a fn's
 // `<K>` naming a module type as a specialisation). A target with no parameters
 // reads the module's items: `Z`, a struct.
+// `target_scope()` (ADR 0059 D2) is that scope, the hook's own target: a hook
+// that is not handed `target_offset` (wql's deem) resolves its text there too.
 // rustc's answers are the oracle (trailer); the hooks' are printed.
 package metaprog_typeh_target_params;
 use logos.std.compiler.metaprog;
@@ -42,8 +43,7 @@ fn probe(target_offset: u32, tag: &str, name: &str) {
     show_b(&mut em, tag, "ord", k.has_trait("Ord"));
     show_b(&mut em, tag, "pord", k.has_trait("PartialOrd"));
     show_b(&mut em, tag, "tr", k.has_trait("Tr"));
-    show_b(&mut em, tag, "named_ord", has_trait_named("Ord", name));
-    show_b(&mut em, tag, "named_tr", has_trait_named("Tr", name));
+    show_b(&mut em, tag, "scope", target_scope() == target_offset && type_named(name, target_scope()).ix == k.ix);
     em.buf.push_str("} }\n");
     em.commit();
 }

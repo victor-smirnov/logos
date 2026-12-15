@@ -1,0 +1,7 @@
+// `a + 5i32` at `a: &'a T` under `where &'a T: Add<&'a T>` is refused (rustc E0308): the bound takes a `&'a T`
+// only. It compiled (exit 8 at T := i32) from a2c038fe1 until the right operand was matched. Neighbour of
+// pass/operator_on_bounded_ref_subject.
+package operator_on_bounded_ref_subject_rhs_fail;
+use logos.lang.ops;
+fn s<'a, T: Copy>(a: &'a T, b: &'a T) -> T where &'a T: Add<&'a T, Output = T> { return a + 5i32; }
+fn main() -> i32 { return s(&3i32, &4i32); }

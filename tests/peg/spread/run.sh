@@ -11,7 +11,7 @@ mk() {   # $1 = case name, $2 = the %rules body
 %export { top }
 %fields { CODE = 0  NAME = 1  NAME_VAR = 2  WHERE = 2  TYPE = 3  VALUE = 4  SRC_LINE = 5 }
 %nodes { ITEM = 1 }
-%tokens { HASH = "#"  COLON = ":"  IDENT = /[a-z]+/  %skip = /[ \\t\\n]+/ }
+%tokens { HASH = "#"  COLON = ":"  IDENT = /[a-zA-Z_][a-zA-Z0-9_]*/  %skip = /[ \\t\\n]+/ }
 %rules {
 $2
 }

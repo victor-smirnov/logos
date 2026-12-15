@@ -1,25 +1,18 @@
 //
-// Typed wrappers over the WritStatic TypeInfo blobs emitted by reflect::<T>().
+// Typed views over a type's document, as `reflect::<T>()` answers it (ADR 0060 D1/D7: the one document
+// `<type:T>` and `type_of::<T>()` answer too): kind, uid, name, fields and annotations.
 //
 // Usage:
-//   use std.reflect;
-//   let info: TypeInfo = TypeInfo::of::<MyPoint>();
-//   let name: StringView = info.name();
+//   let info: TypeInfo = TypeInfo::make::<MyPoint>();
 //   let fields: FieldsView = info.fields();
 //   let i: u64 = 0;
 //   while i < fields.len() {
-//       let f: FieldInfo = fields.get(i);
-//       ...
+//       let f: FieldInfo = fields.get(i);   // f.name(), f.type_uid() (logos.lang.rtti type_by_uid gets its document)
 //       i = i + 1;
 //   }
 //
-// STEP 5 (cut-over): reflect::<T>() emits the TypeInfo blob in Writ format, so
-// the reads go through the writ reader WView2 (lang.writ.static_view) rather
-// than the legacy WritView. The public API (WritStatic handle in, StringView
-// out) is unchanged. The node handle is stashed in the view structs as the raw
-// WAny word (i64) — a plain value, sidestepping the borrow-checker treating the
-// Ref raw-ptr as a borrow of a local — and rebuilt via wany_from_word on use.
-// (Mirrors the original arr_bits:u32 workaround, now i64 for the 8-byte WAny.)
+// The node handles are stashed in the view structs as the raw WAny word (i64), a plain value the borrow checker
+// does not read as a borrow of a local, and rebuilt via wany_from_word on use.
 
 package logos.mem.any;
 
@@ -27,6 +20,7 @@ use logos.lang.writ.wstatic;     // WritStatic (reflect::<T>() return type), Str
 use logos.lang.writ.static_view;  // WView2 / wview2_from_ptr / wany_from_word / SView2
 use logos.lang.writ.anyval;       // WAny
 use logos.lang.str;
+use logos.std.compiler.metaprog;  // TYPE_KIND_ZONED_STRUCT, the document's kind codes
 
 // Convert a writ SView2 to the public StringView (same {ptr,len} shape).
 fn sview2_to_stringview(sv: SView2) -> StringView {
@@ -35,7 +29,7 @@ fn sview2_to_stringview(sv: SView2) -> StringView {
 
 // ── TypeInfo ─────────────────────────────────────────────────────────────────
 
-/// Typed view over the static reflection blob emitted by `reflect::<T>()`.
+/// Typed view over the type document `reflect::<T>()` answers.
 pub struct TypeInfo {
     inner: WritStatic,
 }
@@ -48,73 +42,50 @@ impl TypeInfo {
         return TypeInfo { inner: reflect::<_T>() };
     }
 
-    /// Returns the type's unqualified name; the declaring package is read via `pkg`.
+    fn key(self: &TypeInfo, k: u8) -> WAny {
+        let v: WView2 = wview2_from_ptr(self.inner.ptr);
+        return v.tiny_map_get(v.root(), k);
+    }
+
+    /// Returns the type's name in rustc display form, a nominal type by its qualified path.
     pub fn name(self: &TypeInfo) -> StringView {
-        let v: WView2 = wview2_from_ptr(self.inner.ptr);
-        let av: WAny = v.map_get(v.root(), "name");
-        return sview2_to_stringview(v.get_str_view(av));
+        return sview2_to_stringview(wview2_from_ptr(self.inner.ptr).get_str_view(self.key(2u8)));
     }
 
-    /// Returns the name of the package the type is declared in.
-    pub fn pkg(self: &TypeInfo) -> StringView {
+    /// Returns the type's 128-bit uid, the one `type_of::<T>().uid()` and `TypeId` carry.
+    pub fn uid(self: &TypeInfo) -> u128 {
         let v: WView2 = wview2_from_ptr(self.inner.ptr);
-        let av: WAny = v.map_get(v.root(), "pkg");
-        return sview2_to_stringview(v.get_str_view(av));
+        return ((v.get_u64(self.key(10u8)) as u128) << 64u32) | (v.get_u64(self.key(1u8)) as u128);
     }
 
-    /// Returns the compiler-assigned unique type code for this type.
-    pub fn type_code(self: &TypeInfo) -> u64 {
-        let v: WView2 = wview2_from_ptr(self.inner.ptr);
-        let av: WAny = v.map_get(v.root(), "type_code");
-        return v.get_u64(av);
+    /// Returns the type-kind code, `TYPE_KIND_*`.
+    pub fn kind(self: &TypeInfo) -> u32 {
+        return wview2_from_ptr(self.inner.ptr).get_u64(self.key(0u8)) as u32;
     }
 
-    /// Returns the type-kind code: `1` = plain struct, `2` = datatype (zoned struct), `3` = trait.
-    pub fn kind(self: &TypeInfo) -> i64 {
-        let v: WView2 = wview2_from_ptr(self.inner.ptr);
-        let av: WAny = v.map_get(v.root(), "kind");
-        return v.get_int(av);
-    }
-
-    /// Returns `true` if the reflected type is a datatype (zoned struct), i.e. `kind() == 2`.
+    /// Returns `true` if the reflected type is a datatype (zoned struct).
     pub fn is_datatype(self: &TypeInfo) -> bool {
-        return self.kind() == 2;
+        return self.kind() == TYPE_KIND_ZONED_STRUCT;
     }
 
-    /// Returns `true` for DataPlain types: no relative-pointer (zone-offset) fields,
-    /// directly or transitively.
-    pub fn is_data_plain(self: &TypeInfo) -> bool {
-        let v: WView2 = wview2_from_ptr(self.inner.ptr);
-        let av: WAny = v.map_get(v.root(), "is_data_plain");
-        return v.get_bool(av);
-    }
-
-    /// Returns a view over the type's field descriptors.
+    /// Returns a view over the type's fields (empty for a type with none).
     pub fn fields(self: &TypeInfo) -> FieldsView {
-        let v: WView2 = wview2_from_ptr(self.inner.ptr);
-        let av: WAny = v.map_get(v.root(), "fields");
-        return FieldsView { info: self.inner, arr_bits: av.raw() };
+        return FieldsView { info: self.inner, arr_bits: self.key(8u8).raw() };
     }
 
     /// Returns a view over the annotation instances attached to the type.
     pub fn annotations(self: &TypeInfo) -> AnnotationsView {
-        let v: WView2 = wview2_from_ptr(self.inner.ptr);
-        let av: WAny = v.map_get(v.root(), "annotations");
-        return AnnotationsView { info: self.inner, arr_bits: av.raw() };
+        return AnnotationsView { info: self.inner, arr_bits: self.key(9u8).raw() };
     }
 
     /// Returns the number of fields, without constructing a `FieldsView`.
     pub fn field_count(self: &TypeInfo) -> u64 {
-        let v: WView2 = wview2_from_ptr(self.inner.ptr);
-        let av: WAny = v.map_get(v.root(), "fields");
-        return v.array_len(av);
+        return wview2_from_ptr(self.inner.ptr).array_len(self.key(8u8));
     }
 
     /// Returns the number of annotation instances, without constructing an `AnnotationsView`.
     pub fn annotation_count(self: &TypeInfo) -> u64 {
-        let v: WView2 = wview2_from_ptr(self.inner.ptr);
-        let av: WAny = v.map_get(v.root(), "annotations");
-        return v.array_len(av);
+        return wview2_from_ptr(self.inner.ptr).array_len(self.key(9u8));
     }
 }
 
@@ -145,7 +116,7 @@ impl FieldsView {
 
 // ── FieldInfo ─────────────────────────────────────────────────────────────────
 
-/// Descriptor of a single struct field: its name and the name of its type.
+/// Descriptor of a single struct field: its name and its type's uid.
 pub struct FieldInfo {
     info:     WritStatic,
     map_bits: i64,
@@ -155,16 +126,15 @@ impl FieldInfo {
     /// Returns the field's name.
     pub fn name(self: &FieldInfo) -> StringView {
         let v: WView2 = wview2_from_ptr(self.info.ptr);
-        let av: WAny = v.map_get(wany_from_word(self.map_bits), "name");
+        let av: WAny = v.tiny_map_get(wany_from_word(self.map_bits), 0u8);
         return sview2_to_stringview(v.get_str_view(av));
     }
 
-    /// Returns the name of the field's type (primitives as spelled, named types by bare name);
-    /// types the emitter cannot name read as `"?"`.
-    pub fn type_name(self: &FieldInfo) -> StringView {
+    /// Returns the uid of the field's type: a reference, whose document `type_by_uid` answers.
+    pub fn type_uid(self: &FieldInfo) -> u128 {
         let v: WView2 = wview2_from_ptr(self.info.ptr);
-        let av: WAny = v.map_get(wany_from_word(self.map_bits), "type_name");
-        return sview2_to_stringview(v.get_str_view(av));
+        let f: WAny = wany_from_word(self.map_bits);
+        return ((v.get_u64(v.tiny_map_get(f, 2u8)) as u128) << 64u32) | (v.get_u64(v.tiny_map_get(f, 1u8)) as u128);
     }
 }
 

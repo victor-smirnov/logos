@@ -28,7 +28,7 @@ fn main() -> i32 { unsafe {
     let rc2: Rc<Writ> = writ_rc(32768);
     let h2: &Writ = rc2.deref();
     let ws: &[u8] = wire.as_slice();
-    let dst: WAny = wbs_read(h2, ws.as_ptr(), wire.len() as i64);
+    let dst: WAny = wbs_read(h2, ws.as_ptr(), wire.len() as i64).unwrap();
     if dst.is_null() { return 2; }
 
     // 4. Structural equality + identical render.

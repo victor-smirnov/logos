@@ -127,8 +127,8 @@ fn main() -> i64 {
             let inner: WAny = v.map_get(v.root(), "t");
             if inner.is_null() { return 17; }
             let t: Type = type_from_anyval(inner);
-            if t.kind != (1 as u32) { return 18; }
-            if t.uid == (0 as u64) { return 19; }
+            if t.kind() != (1 as u32) { return 18; }
+            if t.uid() == 0u128 { return 19; }
         }
 
         // @rule expr.writ.neg-int

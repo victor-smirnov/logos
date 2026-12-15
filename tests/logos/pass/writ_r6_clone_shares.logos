@@ -1,0 +1,66 @@
+// ADR 0062 R6: try_clone keeps sharing, as Writ/C++ deep_copy (DeepCopyState). An
+// object two slots reference is copied ONCE — both copied slots name one object —
+// and a cycle (an array holding itself) clones into a cycle instead of descending
+// to the depth cap. The copies live in the destination, never in the source.
+package writ_r6_clone_shares; use logos.lang.ops;
+use logos.std.fmt;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.array;
+use logos.lang.writ.wmap;
+use logos.lang.writ.wstring;
+use logos.lang.writ.compactify;
+use logos.mem.writ.stringify;
+use logos.lang.rc;
+use logos.lang.result;
+use logos.mem.string;
+use logos.lang.str;
+
+fn main() -> i32 {
+    let src: Rc<Writ> = writ_rc(8192);
+    let s: &Writ = src.deref();
+    let dstc: Rc<Writ> = writ_rc(8192);
+    let d: &Writ = dstc.deref();
+
+    // A shared subtree: one map referenced from two slots, and one string from two.
+    let shared: &mut WMap<WString, WAny> = s.map(8i64);
+    shared.set("k", 7i64);
+    let word: WAny = WAny::from(s.wstring("same"));
+    let top: &mut WArray<WAny> = s.array(4i64);
+    top.push(WAny::from(&*shared)); top.push(WAny::from(&*shared));
+    top.push(word); top.push(word);
+    let c: WAny = match try_clone(d, WAny::from(&*top)) {
+        Result::Ok(w) => w,
+        Result::Err(_) => { return 1; }
+    };
+    let ca: &WArray<WAny> = c.as_array();
+    println!("{}", stringify(c).as_str());
+    println!("map once {}", ca.get(0i64).resolve() == ca.get(1i64).resolve());
+    println!("string once {}", ca.get(2i64).resolve() == ca.get(3i64).resolve());
+    println!("in dst {} {}", d.owns(ca.get(0i64).resolve()), d.owns(ca.get(2i64).resolve()));
+    println!("not src {}", !s.owns(ca.get(0i64).resolve()));
+
+    // Distinct but equal objects stay distinct: sharing follows identity, not value.
+    let pair: &mut WArray<WAny> = s.array(2i64);
+    pair.push(WAny::from(s.wstring("x"))); pair.push(WAny::from(s.wstring("x")));
+    let cp: WAny = match try_clone(d, WAny::from(&*pair)) {
+        Result::Ok(w) => w,
+        Result::Err(_) => { return 2; }
+    };
+    println!("equal strings stay two {}", cp.as_array().get(0i64).resolve() != cp.as_array().get(1i64).resolve());
+
+    // A cycle: an array whose second element is the array itself.
+    let ring: &mut WArray<WAny> = s.array(2i64);
+    ring.push(1i64);
+    // A raw Ref: a WAny from `&*ring` would hold a shared borrow across the push.
+    let self_ref: WAny = unsafe { WAny::ref_to(&*ring as *const WArray<WAny> as *const u8) };
+    ring.push(self_ref);
+    let cr: WAny = match try_clone(d, WAny::from(&*ring)) {
+        Result::Ok(w) => w,
+        Result::Err(e) => { println!("cycle refused depth={}", e.is_depth()); return 3; }
+    };
+    let cra: &WArray<WAny> = cr.as_array();
+    println!("cycle {} first {}", cra.get(1i64).resolve() == cr.resolve(), cra.get(0i64).as_i64());
+    println!("cycle in dst {}", d.owns(cr.resolve()) && !s.owns(cr.resolve()));
+    return 0;
+}

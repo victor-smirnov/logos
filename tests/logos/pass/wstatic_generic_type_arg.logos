@@ -22,13 +22,13 @@ fn main() -> i32 { unsafe {
     let d: Type = type_of::<Bag<@{"v": <type:Vec<u64>>}>>();  // different again
     let e: Type = type_of::<Bag<@{"v": <type:u8>}>>();        // primitive — distinct from Vec<u8>
 
-    if a.uid == 0 as u64 { return 1; }
-    if a.uid != b.uid    { return 2; }
-    if a.uid == c.uid    { return 3; }
-    if a.uid == d.uid    { return 4; }
-    if c.uid == d.uid    { return 5; }
-    if a.uid == e.uid    { return 6; }
-    if c.uid == e.uid    { return 7; }
+    if a.uid() == 0u128 { return 1; }
+    if a.uid() != b.uid()    { return 2; }
+    if a.uid() == c.uid()    { return 3; }
+    if a.uid() == d.uid()    { return 4; }
+    if c.uid() == d.uid()    { return 5; }
+    if a.uid() == e.uid()    { return 6; }
+    if c.uid() == e.uid()    { return 7; }
 
     // Constructibility — proves the new AST shape doesn't break codegen.
     let f: Bag<@{"v": <type:Vec<u8>>}> = Bag::<@{"v": <type:Vec<u8>>}> { x: 11 };

@@ -29,7 +29,7 @@ fn main() -> i32 { unsafe {
 
     let sa: String = stringify(a);
     let sb: String = stringify(b);
-    if !sa.eq_str("42@I64") { return 7; }
+    if !sa.eq_str("@I64 = 42") { return 7; }
     if !sa.eq_str(sb.as_str()) { return 8; }
     return 0;
 } }

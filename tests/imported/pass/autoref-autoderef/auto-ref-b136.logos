@@ -11,7 +11,7 @@ struct Foo {
 }
 
 trait Stuff {
-    fn getme(self: &Foo) -> i64;
+    fn getme(&self) -> i64;
 }
 
 impl Stuff for Foo {

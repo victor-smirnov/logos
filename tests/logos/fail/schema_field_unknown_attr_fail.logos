@@ -1,0 +1,9 @@
+// ADR 0065 W2: a schema field takes #[default(expr)] only; another attribute is refused.
+package test;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+
+schema Bad : code(0x0009000000000000) { #[serde(rename)] r: i64 = 0 }
+
+fn main() -> i32 { return 0i32; }

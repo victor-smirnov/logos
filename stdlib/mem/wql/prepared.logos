@@ -125,6 +125,7 @@
 package logos.std.wql.prepared;
 
 use logos.mem.string;    // String
+use logos.std.compiler.metaprog;   // ExprBlob — the `prepare` body's pieces (ADR 0059 X12)
 use logos.std.wql.why;   // Why — the justification as a RECORD, and its one renderer
 
 // ── What the emitter carries into the shell ────────────────────────────────
@@ -196,18 +197,15 @@ pub struct Prepared<'d> {
     pub deferred: bool,
     pub nfl:      i64,
     pub ncand:    i64,
-    pub sz0:      &'d str,
-    pub sz1:      &'d str,
-    pub sz2:      &'d str,
-    pub sz3:      &'d str,
-    pub measure:  &'d str,
-    pub tbl:      &'d str,
+    pub pre:      Vec<ExprBlob>,   // ADR 0059 X12: `prepare`'s measurements + size bindings, as code
+    pub tbl:      ExprBlob,        // the `JCTable` literal, held iff `has_tbl`
+    pub has_tbl:  bool,
     pub w:        Why<'d>,
 }
 
 pub fn prep_off<'a>() -> Prepared<'a> {
     return Prepared { on: false, dynamic: false, deferred: false, nfl: 0i64, ncand: 0i64,
-                      sz0: "", sz1: "", sz2: "", sz3: "", measure: "", tbl: "",
+                      pre: Vec::<ExprBlob>::new(), tbl: quote_expr! { () }, has_tbl: false,
                       w: why_new() };
 }
 
@@ -215,7 +213,7 @@ pub fn prep_off<'a>() -> Prepared<'a> {
 /// the compiler already fixed, and `w` records what fixed it.
 pub fn prep_fixed(w: Why) -> Prepared {
     return Prepared { on: true, dynamic: false, deferred: false, nfl: 0i64, ncand: 1i64,
-                      sz0: "", sz1: "", sz2: "", sz3: "", measure: "", tbl: "", w: w };
+                      pre: Vec::<ExprBlob>::new(), tbl: quote_expr! { () }, has_tbl: false, w: w };
 }
 
 /// The same, for a ground whose whole content is its CODE — a scan, a head row, an
@@ -232,11 +230,9 @@ pub fn prep_ground<'a>(g: i32, ax: i32) -> Prepared<'a> {
     return prep_fixed(why_of(g, ax));
 }
 
-pub fn prep_dyn<'d>(nfl: i64, ncand: i64, sz0: &'d str, sz1: &'d str, sz2: &'d str, sz3: &'d str,
-                measure: &'d str, tbl: &'d str, w: Why<'d>) -> Prepared<'d> {
+pub fn prep_dyn<'d>(nfl: i64, ncand: i64, pre: Vec<ExprBlob>, tbl: ExprBlob, w: Why<'d>) -> Prepared<'d> {
     return Prepared { on: true, dynamic: true, deferred: false, nfl: nfl, ncand: ncand,
-                      sz0: sz0, sz1: sz1, sz2: sz2, sz3: sz3,
-                      measure: measure, tbl: tbl, w: w };
+                      pre: pre, tbl: tbl, has_tbl: true, w: w };
 }
 
 /// The DEFERRED half (ADR 0024 S4j): `prepare` measures nothing and decides
@@ -245,11 +241,9 @@ pub fn prep_dyn<'d>(nfl: i64, ncand: i64, sz0: &'d str, sz1: &'d str, sz2: &'d s
 /// the lengths of bindings the prelude already made, which is precisely what makes
 /// the deferral affordable. The TABLE is still carried: `run` needs it to price the
 /// candidates, and it is the only account `explain()` can give of what will be.
-pub fn prep_deferred<'d>(nfl: i64, ncand: i64, sz0: &'d str, sz1: &'d str, sz2: &'d str, sz3: &'d str,
-                     tbl: &'d str, w: Why<'d>) -> Prepared<'d> {
+pub fn prep_deferred<'d>(nfl: i64, ncand: i64, tbl: ExprBlob, w: Why<'d>) -> Prepared<'d> {
     return Prepared { on: true, dynamic: false, deferred: true, nfl: nfl, ncand: ncand,
-                      sz0: sz0, sz1: sz1, sz2: sz2, sz3: sz3,
-                      measure: "", tbl: tbl, w: w };
+                      pre: Vec::<ExprBlob>::new(), tbl: tbl, has_tbl: true, w: w };
 }
 
 // ── WHAT A DEFERRED PLAN DOES NOT HOLD (ADR 0024 S4m) ────────────────────────

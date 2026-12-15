@@ -1,0 +1,7 @@
+// Closed squeue row byte_string_literal_slice_let_refused: `b"ab"` is `&'static [u8; 2]` (Rust), so it
+// unsizes to `&[u8]` at a let. rustc 1.98.1 --edition 2021: exit 2.
+package byte_string_literal_slice_let;
+fn main() -> i32 {
+    let b: &[u8] = b"ab";
+    return b.len() as i32;
+}

@@ -91,7 +91,7 @@ FIELDS(A::StructInfo, F(fields), F(type_params), F(lifetime_params), F(lifetime_
        F(is_annotation_type), F(must_use), F(def), F(is_tuple_struct), F(no_auto_drop),
        F(self_describing), F(rel_ptr), F(pinned), F(zone_mut), F(zoned2), F(borrow_carrying),
        F(non_null), F(is_union), F(repr_transparent), F(base_name), F(spec_patterns), F(doc),
-       F(is_schema), F(schema_type_code), F(schema_fields), F(schema_keys), F(is_schema_enum),
+       F(is_schema), F(schema_type_code), F(schema_fields), F(schema_keys), F(schema_defaults), F(schema_retired), F(is_schema_enum),
        F(schema_variants));
 FIELDS(A::OwnerId, F(nominal), F(ref), F(shape));
 FIELDS(A::FuncInfo, F(param_types), F(ret_type), F(owner_id), F(def), F(method_name), F(reg_seq),
@@ -143,7 +143,7 @@ FIELDS(A::MappingInfo, F(src_param_name), F(src_param_type), F(body_text), F(nre
        F(scalars));
 FIELDS(A::ImplKey, F(trait_def), F(target));
 FIELDS(A::AssocKey, F(trait_def), F(targs), F(target), F(name));
-// wstatic_registry and synth_field_name_pool are handled outside the list.
+// wstatic_registry, wstatic_cfgs and synth_field_name_pool are handled outside the list.
 FIELDS(SemaCheckerSnapshot, F(structs), F(datatypes), F(struct_specs_sema), F(explicit_type_codes),
        F(enums), F(funcs), F(func_overloads), F(generic_funcs), F(generic_overloads), FK(decl_symbols, NK_KEYS),
        FK(impl_self_by_node, NK_KEYS), FK(impl_items_by_node, NK_KEYS), FK(impl_unsized_self, NK_KEYS), F(type_aliases),
@@ -177,7 +177,7 @@ CHECK_COUNT(A::ImplInfo, 0); CHECK_COUNT(A::ImplItems, 0); CHECK_COUNT(A::TypeAl
 CHECK_COUNT(A::GenericConstEntry, 0); CHECK_COUNT(A::AssocConstEntry, 1); CHECK_COUNT(A::BlanketImpl, 0);
 CHECK_COUNT(A::TraitRelCol, 0); CHECK_COUNT(A::TraitRelSig, 0); CHECK_COUNT(A::OpaqueDef, 0); CHECK_COUNT(A::SourceRelOp, 0);
 CHECK_COUNT(A::SourceRelBind, 0); CHECK_COUNT(A::MappingInfo, 0); CHECK_COUNT(A::ImplKey, 0);
-CHECK_COUNT(A::AssocKey, 0); CHECK_COUNT(SemaCheckerSnapshot, 2);
+CHECK_COUNT(A::AssocKey, 0); CHECK_COUNT(SemaCheckerSnapshot, 3);
 #undef CHECK_COUNT
 
 // ── Shape traits ────────────────────────────────────────────────────────
@@ -1784,6 +1784,15 @@ void SemaChecker::persist_install_(const std::vector<writ::Writ>& asts, lir::LPr
             prog.wstatic_cfgs.try_emplace(std::strtoull(std::string(k).c_str(), nullptr, 10),
                                           std::string(v.template as_ptr<const writ::ArenaString>()->view()));
         });
+        // A CFG document's `<type:..>` slots: the factory asks for them by uid, and no collect walks them here.
+        pairs(sp::LR_WSLOT, [&](std::string_view k, writ::AnyVal t) {
+            const uint64_t uid = std::strtoull(std::string(k).c_str(), nullptr, 10);
+            if (!lir_installed_slots_.insert(uid).second) return;
+            auto* dst = writ::deep_copy_object(t.resolve(), lir_in_for_(*a, prog));
+            if (!dst) sp::fn_ice("cannot copy a CFG slot type");
+            writ::AnyVal r; r.set_ref(dst);
+            cfg_slot_type_note(uid, TypeRef(prog.type_pool.arena(), r, prog.type_pool.impl()));
+        });
         pairs(sp::LR_WPAR, [&](std::string_view k, writ::AnyVal v) {
             parametric_wstatic_.try_emplace(std::strtoull(std::string(k).c_str(), nullptr, 10),
                                             std::string(v.template as_ptr<const writ::ArenaString>()->view()));
@@ -1829,8 +1838,8 @@ static_assert(sp::kLirVectors == 12);
 // The rest of an LProgram: lowering an AST R4d persists must not touch it (opaque_hidden is
 // the sema section's).
 std::vector<size_t> lir_side_state(const lir::LProgram& p) {
-    return {p.trait_decls.size(), p.method_templates.size(), p.closure_bodies.size(), p.reflect_requests.size(),
-            p.reflection_globals.size(), p.metaprog_handlers.size(), p.metaprog_targets.size(),
+    return {p.trait_decls.size(), p.method_templates.size(), p.closure_bodies.size(),
+            p.metaprog_handlers.size(), p.metaprog_targets.size(),
             p.pending_trait_facts.size(), p.metacall_sites.size(), p.pending.size(), p.factory_demands.size(),
             p.deem_plans.size(), p.cfg_classes.size(), p.deem_plan_insts.size(), p.macro_arg_blobs.size(),
             p.opaque_impls.size(), p.vtables.size(),
@@ -1969,7 +1978,7 @@ std::string SemaChecker::lir_finish_(lir::LProgram& prog) {
     }
     LirOut& o = *lir_out_;
     auto& doc = o.doc;
-    auto root = *doc.make_tiny_map_view(10);
+    auto root = *doc.make_tiny_map_view(11);
     (void)root.put(sp::LR_ASTS, ref_av(o.asts.ptr()));
     if (!o.sema.is_null()) (void)root.put(sp::LR_SEMA, o.sema);
     auto wreg = *doc.make_array(2), wcfg = *doc.make_array(2), wpar = *doc.make_array(2);
@@ -1997,6 +2006,18 @@ std::string SemaChecker::lir_finish_(lir::LProgram& prog) {
     (void)root.put(sp::LR_WREG, ref_av(wreg.ptr()));
     (void)root.put(sp::LR_WCFG, ref_av(wcfg.ptr()));
     (void)root.put(sp::LR_WPAR, ref_av(wpar.ptr()));
+    auto wslot = *doc.make_array(2);
+    std::vector<std::pair<uint64_t, TypeRef>> slots;
+    for (auto& [uid, t] : cfg_slot_types())
+        if (t && !lir_installed_slots_.count(uid)) slots.emplace_back(uid, t);
+    std::sort(slots.begin(), slots.end(), [](auto& a, auto& b) { return a.first < b.first; });
+    for (auto& [uid, t] : slots) {
+        void* d = writ::deep_copy_object(t.addr(), *o.ds);
+        if (!d) lir_ice("cannot copy a CFG slot type");
+        (void)wslot.push_back(str(std::to_string(uid)));
+        (void)wslot.push_back(ref_av(d));
+    }
+    (void)root.put(sp::LR_WSLOT, ref_av(wslot.ptr()));
     (void)root.put(sp::LR_PROBE, str(sp::producer_probe()));
     // R5j: every type this archive is the home of, with its TYPE_RID and fingerprint, and the index.
     auto types = *doc.make_array(std::max<size_t>(1, o.types.own.size()));

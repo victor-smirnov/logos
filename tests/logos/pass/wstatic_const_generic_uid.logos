@@ -34,11 +34,11 @@ fn main() -> i32 { unsafe {
     let c: Type = type_of::<Foo<@{"k": 2}>>();   // different value → different uid
     let d: Type = type_of::<Foo<@{"k2": 1}>>();  // different key   → different uid
 
-    if a.uid == 0 as u64 { return 1; }
-    if a.uid != b.uid    { return 2; }
-    if a.uid == c.uid    { return 3; }
-    if a.uid == d.uid    { return 4; }
-    if c.uid == d.uid    { return 5; }
+    if a.uid() == 0u128 { return 1; }
+    if a.uid() != b.uid()    { return 2; }
+    if a.uid() == c.uid()    { return 3; }
+    if a.uid() == d.uid()    { return 4; }
+    if c.uid() == d.uid()    { return 5; }
 
     // Construct an instance and round-trip the field — proves codegen
     // didn't reject the new kind on the construction path.

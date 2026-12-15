@@ -1,1 +1,1 @@
-quote_item!: `#(expr)` — a literal splices into an expression position only
+quote_item!: `#(expr)` — a literal splices into an expression position, or an integer into a const generic argument

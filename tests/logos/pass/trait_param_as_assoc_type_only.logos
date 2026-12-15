@@ -1,0 +1,15 @@
+// A trait parameter Rust declares as an associated type, spelled only in the impl's body (`impl Conv for S
+// { type Out = i64; }`, no argument in the header) is the impl's trait argument, as with one argument written.
+package trait_param_as_assoc_type_only;
+use logos.std.fmt;
+trait Conv<Out> { fn conv(&self) -> Out; }
+struct S { n: i64 }
+struct W { n: i64 }
+impl Conv for S { type Out = i64; fn conv(&self) -> i64 { self.n * 2 } }
+impl Conv for W { type Out = bool; fn conv(&self) -> bool { self.n > 0 } }
+fn twice<T: Conv<i64>>(t: &T) -> i64 { t.conv() + t.conv() }
+// No method names `U`: the body's `type U` is the only spelling of the argument.
+trait Unit<U> {}
+impl Unit for S { type U = i64; }
+fn unit<T: Unit<i64>>(t: &T) -> i64 { 1 }
+fn main() { println!("{} {} {} {}", S { n: 3 }.conv(), W { n: 1 }.conv(), twice(&S { n: 4 }), unit(&S { n: 0 })); }

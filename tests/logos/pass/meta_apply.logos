@@ -13,17 +13,17 @@ fn main() -> i32 { unsafe {
 
     // kind matches the direct producer (Struct kind tag).
     let direct = type_of::<Pair<i32, bool>>();
-    if t.kind != direct.kind { return 11; }
-    if t.uid != direct.uid { return 12; }
+    if t.kind() != direct.kind() { return 11; }
+    if t.uid() != direct.uid() { return 12; }
 
     // Distinct ordering yields distinct uid
     let t2 = type_apply("Pair", [type_of::<bool>(), type_of::<i32>()]);
-    if t.uid == t2.uid { return 13; }
+    if t.uid() == t2.uid() { return 13; }
 
     // Three-arg template
     let t3 = type_apply("Trio", [type_of::<i32>(), type_of::<bool>(), type_of::<u8>()]);
     let direct3 = type_of::<Trio<i32, bool, u8>>();
-    if t3.uid != direct3.uid { return 14; }
+    if t3.uid() != direct3.uid() { return 14; }
 
     // let-bound array, let-bound elements: tracing VarRef back to its
     // initializer at mono time.
@@ -31,11 +31,11 @@ fn main() -> i32 { unsafe {
     let tb  = type_of::<bool>();
     let xs: [Type; 2] = [ti, tb];
     let t4  = type_apply("Pair", xs);
-    if t4.uid != direct.uid { return 15; }
+    if t4.uid() != direct.uid() { return 15; }
 
     // Round-trip via reify_type on a let-bound Type.
     let r = reify_type(ti);
-    if r.uid != ti.uid { return 16; }
+    if r.uid() != ti.uid() { return 16; }
 
     return 0;
 } }

@@ -35,13 +35,15 @@ use logos.lang.writ.container;
 use logos.lang.writ.anyval;
 use logos.lang.writ.wstring;
 use logos.std.compiler.metaprog;   // OView, oview_module_ast
-use logos.std.wql.ir;
+use logos.mem.writ.el_ir;
 use logos.std.wql.plan;
 use logos.std.wql.el;              // OP_*
+use logos.std.wql.natsrc;          // NatRel — the native source records (ADR 0059 R5)
 use logos.std.wql.params;          // MacroParams
 use logos.std.wql.reflect;         // find_struct_decl / resolve_alias_name / reflect_field_*
 use logos.std.wql.lower;           // null_sref
 use logos.std.wql.oracle_rt;       // wql_f64_hex (a float literal's spelling)
+use logos.std.wql.codegen;         // oracle_cell_e — one dump cell (shared with the UDF call log)
 use logos.std.wql.core;            // the Deem core (ADR 0031): what this exporter reads
 
 extern fn getenv(name: *const u8) -> *const u8;
@@ -53,22 +55,21 @@ extern fn mkdir(path: *const u8, mode: i32) -> i32;
 fn dx_view(s: &String) -> &str { return unsafe { str_from_raw(s.as_ptr(), s.len()) }; }
 
 // A Logos type name as a Soufflé attribute type ("" = outside the fragment).
+// The EL lattice's row of `tn` (a borrowed `&str` is its `str`).
+fn dx_el(tn: &str) -> ElTy { return el_ty(if str_eq(tn, "&str") { "str" } else { tn }); }
+
 fn dl_ty(tn: &str) -> &str {
-    if str_eq(tn, "isize") || str_eq(tn, "bool") { return "number"; }
-    // `i<N>` up to 64 bits and `u<N>` below 64 hold in Soufflé's 64-bit
-    // `number` (the odd widths too: i24, u56, …)
-    let w: i64 = dx_int_width(tn);
-    if w > 0i64 {
-        if str_byte_at(tn, 0i64) == 105u8 && w <= 64i64 { return "number"; }   // 'i'
-        if str_byte_at(tn, 0i64) == 117u8 && w < 64i64 { return "number"; }    // 'u'
-    }
-    if str_eq(tn, "str") || str_eq(tn, "String") || str_eq(tn, "&str") { return "symbol"; }
+    let t: ElTy = dx_el(tn);
+    // `bool`, `i<N>` up to 64 bits and `u<N>` below 64 hold in Soufflé's 64-bit
+    // `number` (the odd widths too: i24, u56)
+    if t.cls == EL_TY_BOOL() || (t.cls == EL_TY_INT() && (if t.signed { t.bits <= 64i64 } else { t.bits < 64i64 })) { return "number"; }
+    if t.cls == EL_TY_STR() { return "symbol"; }
     // Soufflé's 64-bit `unsigned`: its arithmetic wraps where Deem's is checked,
     // and a call that returned Err is outside the comparison
-    if str_eq(tn, "u64") || str_eq(tn, "usize") { return "unsigned"; }
+    if t.cls == EL_TY_INT() && !t.signed && t.bits == 64i64 { return "unsigned"; }
     // Soufflé's 64-bit `float` is an IEEE double, as f64 is; f32 arithmetic
     // rounds to single precision, so an f32 column stays opaque
-    if str_eq(tn, "f64") { return "float"; }
+    if t.cls == EL_TY_FLT() && t.bits == 64i64 { return "float"; }
     // `Option<T>` over a number / symbol / unsigned: the ADT `Opt_<t>`
     let inner: &str = dx_option_inner(tn);
     if inner.len() > 0 {
@@ -78,23 +79,6 @@ fn dl_ty(tn: &str) -> &str {
         if str_eq(it, "unsigned") { return "Opt_unsigned"; }
     }
     return "";
-}
-
-// A rel column declared through an alias of `Option<T>` (`type ONote =
-// Option<i64>;`, #744): a spelling with the same export type and dump kind
-// (the alias's own spelling lives in a local String): 1-5 by the carried
-// kind (i b s S U), 0 for anything else.
-fn dx_alias_opt_kind(view: &OView, tn: &str) -> i32 {
-    let mut sp: String = String::new();
-    if !resolve_alias_spelling(view, tn, &mut sp) { return 0i32; }
-    if dl_ty(dx_view(&sp)).len() == 0 { return 0i32; }
-    let k: &str = dx_kind(dx_option_inner(dx_view(&sp)));
-    if str_eq(k, "i") { return 1i32; }
-    if str_eq(k, "b") { return 2i32; }
-    if str_eq(k, "s") { return 3i32; }
-    if str_eq(k, "S") { return 4i32; }
-    if str_eq(k, "U") { return 5i32; }
-    return 0i32;
 }
 
 // `T` of a type spelled `Option<T>`, else "".
@@ -167,7 +151,7 @@ fn dx_is_pred_op(op: i32) -> bool {
 // `c ? t : e` as a fresh variable bound in each disjunct,
 // `(c, v = t ; !c, v = e)` (no UDF atom inside, as for `||`); with `konst`
 // the values are 1 and 0 — a predicate read as a bool value.
-fn dx_cond_bind<'d>(out: &mut String, c: SExpr, t: SExpr, e: SExpr, konst: bool, env: &DxEnv<'d>, cl: &mut DxClause<'d>) -> bool {
+fn dx_cond_bind<'d>(out: &mut String, c: SExpr<'d>, t: SExpr<'d>, e: SExpr<'d>, konst: bool, env: &DxEnv<'d>, cl: &mut DxClause<'d>) -> bool {
     let mut v: String = String::new();
     v.push_str("v_cond"); v.push_i64(cl.nudf);
     cl.nudf = cl.nudf + 1i64;
@@ -297,31 +281,47 @@ fn dx_kind(tn: &str) -> &str {
         if str_eq(ik, "S") { return "oS"; }
         if str_eq(ik, "U") { return "oU"; }
     }
-    if str_eq(tn, "bool") { return "b"; }
-    if str_eq(tn, "str") || str_eq(tn, "&str") { return "s"; }
-    if str_eq(tn, "String") { return "S"; }
-    if str_eq(dl_ty(tn), "number") { return "i"; }
-    if str_eq(dl_ty(tn), "unsigned") { return "U"; }
-    if str_eq(dl_ty(tn), "float") { return "F"; }
-    if str_eq(tn, "f32") { return "f"; }
-    if str_eq(tn, "u64") || str_eq(tn, "usize") { return "u"; }
-    if str_eq(tn, "i128") { return "W"; }
-    if str_eq(tn, "u128") { return "V"; }
+    let t: ElTy = dx_el(tn);
+    if t.cls == EL_TY_BOOL() { return "b"; }
+    if t.cls == EL_TY_STR() { return if t.canon { "s" } else { "S" }; }   // `str` / `String`
+    if str_eq(dt, "number") { return "i"; }
+    if str_eq(dt, "unsigned") { return "U"; }
+    if str_eq(dt, "float") { return "F"; }
+    if t.cls == EL_TY_FLT() { return "f"; }
+    if t.cls == EL_TY_INT() && t.bits == 128i64 { return if t.signed { "W" } else { "V" }; }
     return "z";
 }
 
-// One dump cell: `wql_oracle_<k>(__od, <expr>);`
-fn dx_cell(out: &mut String, kind: &str, expr: &str) {
+// One dump cell `wql_oracle_<k>(__od, <e>)`; an Option (`o<k>`) as Soufflé's ADT.
+fn dx_cell(kind: &str, e: ExprBlob) -> ExprBlob {
     if kind.len() == 2 && kind.as_bytes()[0] == 111u8 {                             // 'o': Option<T>, Soufflé's ADT
-        out.push_str("match &("); out.push_str(expr);
         let ik: &str = dx_slice(kind, 1, 2);
         let br: &str = dx_opt_branch(ik);
-        out.push_str(") { Option::Some(__oc) => { wql_oracle_str(__od, \"$Some"); out.push_str(br); out.push_str("(\"); ");
-        dx_cell(out, ik, "(*__oc)");
-        out.push_str("wql_oracle_str(__od, \")\"); } Option::None => { wql_oracle_str(__od, \"$None"); out.push_str(br); out.push_str("\"); } } ");
-        return;
+        let mut so: String = String::from_str("$Some"); so.push_str(br); so.push_str("(");
+        let mut sn: String = String::from_str("$None"); sn.push_str(br);
+        let s1: &str = so.as_str();
+        let s2: &str = sn.as_str();
+        let inner: ExprBlob = dx_cell(ik, quote_expr! { (*__oc) });
+        return quote_expr! {
+            match &(#(e)) {
+                Option::Some(__oc) => { wql_oracle_str(__od, #s1); #(inner); wql_oracle_str(__od, ")"); }
+                Option::None => { wql_oracle_str(__od, #s2); }
+            }
+        };
     }
-    oracle_cell_text(out, kind, expr);
+    return oracle_cell_e(kind, e);
+}
+
+// `<ddir>/<a><b>`: a dump file's path.
+fn dx_path(ddir: &str, a: &str, b: &str) -> String {
+    let mut p: String = String::new();
+    p.push_str(ddir); p.push_str("/"); p.push_str(a); p.push_str(b);
+    return p;
+}
+
+// One relation's file over ONE row: open, the cell, newline, close.
+fn dx_one_row(path: &str, cell: ExprBlob) -> ExprBlob {
+    return quote_expr! { { let __od: i32 = wql_oracle_open(#path); #(cell); wql_oracle_nl(__od); wql_oracle_close(__od); } };
 }
 
 // Soufflé's interpreter builds relations up to arity 22 (`interpreter/Util.h`,
@@ -445,9 +445,10 @@ fn dx_col_ty<'d>(env: &DxEnv<'d>, si: usize, col: &str) -> &'d str {
 }
 // Why a read of an opaque column is refused, by the type's family.
 fn dx_opaque_why(tn: &str) -> &'static str {
-    if str_eq(tn, "f64") || str_eq(tn, "f32") { return "reads a float column"; }
-    if str_eq(tn, "u64") || str_eq(tn, "usize") { return "reads a u64 column"; }
-    if str_eq(tn, "i128") || str_eq(tn, "u128") { return "reads a 128-bit column"; }
+    let t: ElTy = dx_el(tn);
+    if t.cls == EL_TY_FLT() { return "reads a float column"; }
+    if t.cls == EL_TY_INT() && t.bits == 64i64 && !t.signed { return "reads a u64 column"; }
+    if t.cls == EL_TY_INT() && t.bits == 128i64 { return "reads a 128-bit column"; }
     return "reads a column of a named type";
 }
 
@@ -620,7 +621,7 @@ fn dx_push_var(out: &mut String, v: &str, c: &str) {
 }
 
 // An EL term. Returns false outside the fragment.
-fn dx_term<'d>(out: &mut String, e: SExpr, env: &DxEnv<'d>, cl: &mut DxClause<'d>) -> bool {
+fn dx_term<'d>(out: &mut String, e: SExpr<'d>, env: &DxEnv<'d>, cl: &mut DxClause<'d>) -> bool {
     match e {
         SExpr::Lit(l) => {
             let v: WAny = l.val;
@@ -794,6 +795,7 @@ fn dx_term<'d>(out: &mut String, e: SExpr, env: &DxEnv<'d>, cl: &mut DxClause<'d
             out.push_str(")");
             return true;
         }
+        SExpr::Index(_) => { el_sindex_ice(); return false; }
         SExpr::Cast(c) => {
             // a cast that keeps the value: an integer widened within Soufflé's
             // `number`, or an integer of at most 32 bits to f64 (`to_float`
@@ -931,7 +933,7 @@ fn dx_mixed_sign(l: SExpr, r: SExpr, env: &DxEnv, cl: &DxClause) -> bool {
 }
 
 // A predicate as constraints, conjunct by conjunct.
-fn dx_pred<'d>(e: SExpr, env: &DxEnv<'d>, cl: &mut DxClause<'d>) -> bool { return dx_pred_p(e, env, cl, false); }
+fn dx_pred<'d>(e: SExpr<'d>, env: &DxEnv<'d>, cl: &mut DxClause<'d>) -> bool { return dx_pred_p(e, env, cl, false); }
 
 // A predicate as constraints, `neg` its polarity (under a `!`): `&&` / `||`
 // are a conjunction and Soufflé's body disjunction `( … ; … )` (De Morgan
@@ -939,7 +941,7 @@ fn dx_pred<'d>(e: SExpr, env: &DxEnv<'d>, cl: &mut DxClause<'d>) -> bool { retur
 // `= 1` / `= 0`, `contains(h, n)` is Soufflé's `contains(n, h)`. A UDF atom
 // may not stand inside a disjunct: Deem evaluates the right side of `||` only
 // when the left is false, and the atom would bind the clause outside it.
-fn dx_pred_p<'d>(e: SExpr, env: &DxEnv<'d>, cl: &mut DxClause<'d>, neg: bool) -> bool {
+fn dx_pred_p<'d>(e: SExpr<'d>, env: &DxEnv<'d>, cl: &mut DxClause<'d>, neg: bool) -> bool {
     match e {
         SExpr::Un(u) => {
             if u.op != OP_NOT() { return dx_no(cl, "predicate form (call, not, bool column, …)"); }
@@ -1054,7 +1056,7 @@ fn dx_pred_p<'d>(e: SExpr, env: &DxEnv<'d>, cl: &mut DxClause<'d>, neg: bool) ->
 
 // `l || r` (or `!(l && r)`): one disjunct per side, each a conjunction of
 // constraints rendered apart from the clause body, no UDF atom inside.
-fn dx_disj<'d>(l: SExpr, r: SExpr, env: &DxEnv<'d>, cl: &mut DxClause<'d>, neg: bool) -> bool {
+fn dx_disj<'d>(l: SExpr<'d>, r: SExpr<'d>, env: &DxEnv<'d>, cl: &mut DxClause<'d>, neg: bool) -> bool {
     let saved: String = String::from_str(dx_view(&cl.body));
     let saved_udf: bool = cl.udf_ok;
     cl.udf_ok = false;
@@ -1226,7 +1228,7 @@ fn dx_whole_row(sel: SExpr, env: &DxEnv, cl: &DxClause) -> i64 {
     }
 }
 
-fn dx_head<'d>(name: &str, sel: SExpr, arity: i64, env: &DxEnv<'d>, cl: &mut DxClause<'d>, out: &mut String) -> bool {
+fn dx_head<'d>(name: &str, sel: SExpr<'d>, arity: i64, env: &DxEnv<'d>, cl: &mut DxClause<'d>, out: &mut String) -> bool {
     out.push_str(name);
     out.push_str("(");
     let wr: i64 = dx_whole_row(sel, env, cl);
@@ -1751,7 +1753,7 @@ fn dx_names_any(e: SExpr, ov: &Vec<&str>) -> bool {
 
 // A head term of one clause: `some[i]` says whether optional variable `i` is
 // matched in it.
-fn dx_oterm<'d>(out: &mut String, e: SExpr, env: &DxEnv<'d>, cl: &mut DxClause<'d>, ov: &Vec<&str>, some: &Vec<bool>) -> bool {
+fn dx_oterm<'d>(out: &mut String, e: SExpr<'d>, env: &DxEnv<'d>, cl: &mut DxClause<'d>, ov: &Vec<&str>, some: &Vec<bool>) -> bool {
     let i: i64 = dx_opt_col(e, ov);
     if i >= 0i64 {
         let br: &str = dx_opt_branch(dx_term_kind(e, env, cl));
@@ -1822,7 +1824,7 @@ fn dx_outer_atom<'d>(p: &CProgram, cl: &mut DxClause<'d>, env: &DxEnv<'d>, a: &C
 // 1 left kept, 2 right kept) and the absent side's columns, filled with a
 // constant of their type, keep one tuple per joined row; each aggregate's
 // argument is a value column, computed where the optional columns are known.
-struct DxOAgg<'d> { pub on: bool, pub kes: Vec<SExpr>, pub vals: Vec<SExpr>, pub lvars: Vec<&'d str>, pub lsrc: Vec<i64> }
+struct DxOAgg<'d> { pub on: bool, pub kes: Vec<SExpr<'d>>, pub vals: Vec<SExpr<'d>>, pub lvars: Vec<&'d str>, pub lsrc: Vec<i64> }
 fn dx_oagg_none<'a>() -> DxOAgg<'a> {
     return DxOAgg { on: false, kes: Vec::<SExpr>::new(), vals: Vec::<SExpr>::new(), lvars: Vec::<&str>::new(), lsrc: Vec::<i64>::new() };
 }
@@ -1839,7 +1841,7 @@ fn dx_fill(t: &str) -> &str {
 
 // The Soufflé type of a term over the outer entry's variables: `unwrap_or` is
 // its column's, a bare optional column `Opt_<t>`; "" outside the fragment.
-fn dx_oterm_ty<'d>(e: SExpr, env: &DxEnv<'d>, cl: &DxClause, ov: &Vec<&str>) -> &'d str {
+fn dx_oterm_ty<'d>(e: SExpr<'d>, env: &DxEnv<'d>, cl: &DxClause, ov: &Vec<&str>) -> &'d str {
     if dx_opt_call(e, ov).0 == BFN_UNWRAP_OR() { return dx_opt_arg_ty(e, env, cl); }
     if dx_opt_col(e, ov) >= 0i64 {
         let t: &str = dx_term_ty(e, env, cl);
@@ -1857,7 +1859,7 @@ fn dx_oterm_ty<'d>(e: SExpr, env: &DxEnv<'d>, cl: &DxClause, ov: &Vec<&str>) -> 
 // replaced by `!<mname>(<mvars>)`, and for a right-kept `full` clause the
 // partner is the driving atom.
 fn dx_outer_clause<'d>(p: &CProgram, c: &CClause<'d>, head: &str, arity: i64, env: &DxEnv<'d>, oi: usize, ov: &Vec<&str>,
-                   some: &Vec<bool>, mname: &str, mvars: &str, ag: &DxOAgg, out: &mut String, why: &mut String) -> bool {
+                   some: &Vec<bool>, mname: &str, mvars: &str, ag: &DxOAgg<'d>, out: &mut String, why: &mut String) -> bool {
     let mut cl: DxClause = dx_new_clause();
     let r: i32 = dx_outer_body(p, c, env, oi, ov, some, mname, mvars, &mut cl, why);
     if r < 0i32 { return false; }
@@ -2103,7 +2105,7 @@ fn dx_param_atoms(cl: &mut DxClause) {
 // declared once and dumped as a one-row relation. The dump is PREPENDED: the
 // rest of it ends with the run and the answer's write, and a const's value is
 // in scope of the generated fn anyway (the query names it).
-fn dx_consts(out: &mut String, dump: &mut String, ddir: &str) {
+fn dx_consts(out: &mut String, dump: &mut Vec<ExprBlob>, ddir: &str) {
     let txt: &str = dx_view(out);
     let mut names: Vec<&str> = Vec::<&str>::new();
     let tb: &[u8] = txt.as_bytes();
@@ -2128,22 +2130,22 @@ fn dx_consts(out: &mut String, dump: &mut String, ddir: &str) {
         }
     }
     let mut decls: String = String::new();
-    let mut pre: String = String::new();
+    let mut pre: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     let mut q: usize = 0;
     while q < names.len() {
         let ct: &str = dx_const_ty(names[q]);
         decls.push_str(".decl __c_"); decls.push_str(names[q]); decls.push_str("(v: ");
         decls.push_str(dl_ty(ct)); decls.push_str(")\n.input __c_"); decls.push_str(names[q]); decls.push_str("\n");
-        pre.push_str("    { let __od: i32 = wql_oracle_open(\""); pre.push_str(ddir); pre.push_str("/__c_");
-        pre.push_str(names[q]); pre.push_str(".facts\"); ");
-        dx_cell(&mut pre, dx_kind(ct), names[q]);
-        pre.push_str("wql_oracle_nl(__od); wql_oracle_close(__od); }\n");
+        let mut cn: String = String::from_str("__c_"); cn.push_str(names[q]);
+        let pth: String = dx_path(ddir, cn.as_str(), ".facts");
+        let cid: Ident = Ident::new(names[q]);
+        pre.push(dx_one_row(pth.as_str(), dx_cell(dx_kind(ct), quote_expr! { #cid })));
         q = q + 1;
     }
     out.push_str(dx_view(&decls));
-    pre.push_str(dx_view(dump));
-    dump.clear();
-    dump.push_str(dx_view(&pre));
+    let mut d: usize = 0;
+    while d < dump.len() { pre.push(dump[d]); d = d + 1; }
+    *dump = pre;
 }
 
 // A grouped aggregate (Deem's `group by K aggregate a = f(e), …`), as
@@ -2577,7 +2579,7 @@ fn dx_out_cols_o(sel: SExpr, env: &DxEnv, cl: &DxClause, ov: &Vec<&str>, out: &m
     return n;
 }
 
-fn dx_opt_arg_ty<'d>(e: SExpr, env: &DxEnv<'d>, cl: &DxClause) -> &'d str {
+fn dx_opt_arg_ty<'d>(e: SExpr<'d>, env: &DxEnv<'d>, cl: &DxClause) -> &'d str {
     match e { SExpr::Call(c) => { return dx_term_ty(c.args_arr().arg_at(0i64), env, cl); } _ => { return ""; } }
 }
 
@@ -2589,7 +2591,7 @@ fn dx_opt_branch(k: &str) -> &str {
 }
 
 // The dump kind of an output item (`o<k>` for an optional column).
-fn dx_item_kind<'d>(e: SExpr, env: &DxEnv<'d>, cl: &DxClause, ov: &Vec<&str>) -> &'d str {
+fn dx_item_kind<'d>(e: SExpr<'d>, env: &DxEnv<'d>, cl: &DxClause, ov: &Vec<&str>) -> &'d str {
     if dx_opt_call(e, ov).0 == BFN_UNWRAP_OR() {
         match e { SExpr::Call(c) => { return dx_term_kind(c.args_arr().arg_at(0i64), env, cl); } _ => { return ""; } }
     }
@@ -2608,7 +2610,7 @@ fn dx_item_kind<'d>(e: SExpr, env: &DxEnv<'d>, cl: &DxClause, ov: &Vec<&str>) ->
 // A column's Soufflé type when a term may read it ("" when opaque).
 fn dl_col_ty_known(tn: &str) -> &str { if dx_w128(tn) { return "symbol"; } return dl_ty(tn); }
 
-fn dx_term_ty<'d>(e: SExpr, env: &DxEnv<'d>, cl: &DxClause) -> &'d str {
+fn dx_term_ty<'d>(e: SExpr<'d>, env: &DxEnv<'d>, cl: &DxClause) -> &'d str {
     if dx_opt_arg_branch(e, env, cl).len() > 0 {
         match e { SExpr::Call(c) => { if builtin_of_name(c.fn_name) == BFN_UNWRAP_OR() { return dx_opt_inner_ty(dx_term_ty(c.args_arr().arg_at(0i64), env, cl)); } } _ => { } }
     }
@@ -2635,6 +2637,7 @@ fn dx_term_ty<'d>(e: SExpr, env: &DxEnv<'d>, cl: &DxClause) -> &'d str {
             return "number";
         }
         SExpr::Cast(c) => { return dl_ty(c.ty); }
+        SExpr::Index(_) => { el_sindex_ice(); return ""; }
         SExpr::Bin(b) => {
             if dx_is_pred_op(b.op) { return "number"; }
             // a literal adapts (Soufflé's numeric constants are polymorphic);
@@ -2688,7 +2691,7 @@ fn dx_term_ty<'d>(e: SExpr, env: &DxEnv<'d>, cl: &DxClause) -> &'d str {
 
 // A term's dump kind (see dx_kind): literals by their value, arithmetic as
 // integers, a column or a parameter by its Logos type.
-fn dx_term_kind<'d>(e: SExpr, env: &DxEnv<'d>, cl: &DxClause) -> &'d str {
+fn dx_term_kind<'d>(e: SExpr<'d>, env: &DxEnv<'d>, cl: &DxClause) -> &'d str {
     if dx_opt_arg_branch(e, env, cl).len() > 0 {
         match e {
             SExpr::Call(c) => {
@@ -2903,53 +2906,21 @@ fn dx_slice(s: &str, a: usize, b: usize) -> &str {
     return unsafe { str_from_raw(s.as_ptr().add(a), b - a) };
 }
 
-fn dx_natives<'d>(natspec: &'d str, env: &mut DxEnv<'d>, prm: &MacroParams, out: &mut String,
-              dump: &mut String, ddir: &str, nparams: &mut Vec<&'d str>, nn: &mut usize) -> bool {
-    let nb: &[u8] = natspec.as_bytes();
-    let n: usize = nb.len();
-    let mut i: usize = 0;
-    while i < n {
-        let s0: usize = i;
-        while i < n && nb[i] != 61u8 { i = i + 1; }                                  // '='
-        let reg: &str = dx_slice(natspec, s0, i);
-        i = i + 1;
-        let s1: usize = i;
-        while i < n && nb[i] != 33u8 && nb[i] != 35u8
-              && nb[i] != 64u8 && nb[i] != 58u8 { i = i + 1; }
-        let mat: &str = dx_slice(natspec, s1, i);
-        let mut iter: bool = false;
-        if i < n && nb[i] == 33u8 { iter = true; }                                   // '!' flags: a stream producer
-        let mut marg2: &str = "";
-        while i < n && nb[i] != 58u8 {                                               // to ':'
-            if nb[i] == 35u8 {                                                       // '#'
-                let a0: usize = i + 1;
-                let mut a1: usize = a0;
-                while a1 < n && nb[a1] != 64u8 && nb[a1] != 58u8 { a1 = a1 + 1; }
-                marg2 = dx_slice(natspec, a0, a1);
-                i = a1;
-            } else { i = i + 1; }
-        }
-        i = i + 1;                                                                   // ':'
-        let s3: usize = i;
-        while i < n && nb[i] != 40u8 { i = i + 1; }                                  // '('
-        let marg: &str = dx_slice(natspec, s3, i);
-        i = i + 1;
+fn dx_natives<'d>(nat: &'d Vec<NatRel>, env: &mut DxEnv<'d>, prm: &MacroParams, out: &mut String,
+              dump: &mut Vec<ExprBlob>, ddir: &str, nparams: &mut Vec<&'d str>, nn: &mut usize) -> bool {
+    let mut q: usize = 0;
+    while q < nat.len() {
+        let nr: &'d NatRel = nat.borrow(q);
+        q = q + 1;
+        let reg: &'d str = nr.reg.as_str();
+        let mat: &'d str = nr.mat.f.as_str();
+        let marg: &'d str = nr.param.as_str();
+        let iter: bool = nr.mat.batch || nr.mat.iter || nr.ordered || nr.bidir || nr.randacc;
         let mut cn: Vec<&str> = Vec::<&str>::new();
         let mut ct: Vec<&str> = Vec::<&str>::new();
-        let mut nc: usize = 0;
-        loop {
-            let c0: usize = i;
-            while i < n && nb[i] != 32u8 { i = i + 1; }
-            let cname: &str = dx_slice(natspec, c0, i);
-            i = i + 1;
-            let t0: usize = i;
-            i = natspec_col_ty_end(natspec, i as i64, n as i64) as usize;
-            cn.push(cname); ct.push(dx_slice(natspec, t0, i)); nc = nc + 1;
-            if i >= n || nb[i] == 41u8 { break; }
-            i = i + 1;
-        }
-        while i < n && nb[i] != 59u8 { i = i + 1; }                                  // rest of the entry
-        i = i + 1;
+        let nc: usize = nr.cols.len();
+        let mut c: usize = 0;
+        while c < nc { cn.push(nr.cols.borrow(c).name.as_str()); ct.push(nr.cols.borrow(c).tyt.as_str()); c = c + 1; }
         nparams.push(marg); *nn = *nn + 1;
         // left out of the fragment, with the reason `dx_atom` will give
         let mut skw: &str = "";
@@ -2959,7 +2930,6 @@ fn dx_natives<'d>(natspec: &'d str, env: &mut DxEnv<'d>, prm: &MacroParams, out:
         // the oracle build), and recording rows inside the deem's own pull
         // would see only what a narrowed or early-stopping scan reads.
         if iter { skw = "native source is a stream producer (a second drain is observable)"; }
-        else if marg2.len() > 0 { skw = "native source takes a narrowing argument"; }
         else if nc > DX_MAX_ARITY() { skw = "a source wider than Soufflé's interpreter arity (22)"; }
         if skw.len() > 0 {
             env.skn.push(reg); env.skw.push(skw); env.nsk = env.nsk + 1;
@@ -2980,18 +2950,24 @@ fn dx_natives<'d>(natspec: &'d str, env: &mut DxEnv<'d>, prm: &MacroParams, out:
         dx_env_add(env, reg, cn, ct);
         let ei: usize = env.n - 1;
         // the dump: the materializer again, its rows as facts
-        dump.push_str("    { let __nv = "); dump.push_str(mat); dump.push_str("("); dump.push_str(marg);
-        dump.push_str("); let __od: i32 = wql_oracle_open(\""); dump.push_str(ddir); dump.push_str("/");
-        dump.push_str(reg); dump.push_str(".facts\"); let mut __oi: usize = 0; while __oi < __nv.len() { let __nr = __nv.borrow(__oi); ");
+        let mut cs: Vec<ExprBlob> = Vec::<ExprBlob>::new();
         k = 0;
         while k < nc {
-            if k > 0 { dump.push_str("wql_oracle_tab(__od); "); }
-            let mut fx: String = String::new();
-            if nc == 1 { fx.push_str("(*__nr)"); } else { fx.push_str("(__nr)."); fx.push_i64(k as i64); }
-            dx_cell(dump, dx_kind(env.ctys[ei][k]), dx_view(&fx));
+            if k > 0 { cs.push(quote_expr! { wql_oracle_tab(__od) }); }
+            let ku: u64 = k as u64;
+            let fx: ExprBlob = if nc == 1 { quote_expr! { (*__nr) } } else { quote_expr! { (__nr).#ku } };
+            cs.push(dx_cell(dx_kind(env.ctys[ei][k]), fx));
             k = k + 1;
         }
-        dump.push_str("wql_oracle_nl(__od); __oi = __oi + 1; } wql_oracle_close(__od); }\n");
+        let pth: String = dx_path(ddir, reg, ".facts");
+        let ps: &str = pth.as_str();
+        let mf: Ident = Ident::new(mat);
+        let ma: Ident = Ident::new(marg);
+        dump.push(quote_expr! {
+            { let __nv = #mf(#ma); let __od: i32 = wql_oracle_open(#ps); let mut __oi: usize = 0;
+              while __oi < __nv.len() { let __nr = __nv.borrow(__oi); #( #cs; )* wql_oracle_nl(__od); __oi = __oi + 1; }
+              wql_oracle_close(__od); }
+        });
         let _ = prm;
     }
     return true;
@@ -3012,7 +2988,7 @@ fn dx_natives<'d>(natspec: &'d str, env: &mut DxEnv<'d>, prm: &MacroParams, out:
 // `ps` is the parent's environment index; `cf`/`ck` the fields and traversal
 // kinds from the source down to the parent (empty for the source itself).
 fn dx_children<'d>(view: &'d OView, src: &str, c: &DxCols<'d>, env: &mut DxEnv<'d>, out: &mut String,
-               dump: &mut String, ddir: &str, ps: i64, cf: &Vec<&str>, ck: &Vec<i32>) {
+               dump: &mut Vec<ExprBlob>, ddir: &str, ps: i64, cf: &Vec<&str>, ck: &Vec<i32>) {
     let mut f: usize = 0;
     while f < c.coll.len() {
         let el: &str = c.celem[f];
@@ -3055,61 +3031,86 @@ fn dx_children<'d>(view: &'d OView, src: &str, c: &DxCols<'d>, env: &mut DxEnv<'
             let mut q2: usize = 0;
             while q2 < cf.len() { lf.push(cf[q2]); lk.push(ck[q2]); q2 = q2 + 1; }
             lf.push(c.coll[f]); lk.push(c.ckind[f]);
-            dump.push_str("    { let __od: i32 = wql_oracle_open(\"");
-            dump.push_str(ddir); dump.push_str("/"); dump.push_str(dx_view(&nm));
-            dump.push_str(".facts\"); ");
             let depth: usize = lf.len();
-            let mut t: usize = 1;
-            while t <= depth { dump.push_str("let mut __c"); dump.push_i64(t as i64); dump.push_str(": i64 = 0i64; "); t = t + 1; }
-            dump.push_str("let mut __o0: usize = 0; while __o0 < ("); dump.push_str(src); dump.push_str(").len() { ");
-            let mut row: String = String::new();
-            row.push_str("("); row.push_str(src); row.push_str(")[__o0]");
+            // the names of each level: `__c<t>` counts its elements, `__o<t>`
+            // walks them, `__v<t>` holds a Vec field's slice view
+            let mut nk: Vec<String> = Vec::<String>::new();
+            let mut t: usize = 0;
+            while t <= depth {
+                let mut c1: String = String::from_str("__c"); c1.push_i64(t as i64); nk.push(c1);
+                let mut o1: String = String::from_str("__o"); o1.push_i64(t as i64); nk.push(o1);
+                let mut v1: String = String::from_str("__v"); v1.push_i64(t as i64); nk.push(v1);
+                t = t + 1;
+            }
+            // the row at each level: `(src)[__o0]`, then `(seq_t)[__o<t>]`
+            let sid: Ident = Ident::new(src);
+            let o0: Ident = Ident::new(nk[1].as_str());
+            let mut rows: Vec<ExprBlob> = Vec::<ExprBlob>::new();
+            let mut seqs: Vec<ExprBlob> = Vec::<ExprBlob>::new();   // [t-1]: level t's sequence
+            let mut vdecl: Vec<bool> = Vec::<bool>::new();
+            rows.push(quote_expr! { (#sid)[#o0] });
             let mut t2: usize = 1;
             while t2 <= depth {
-                let mut seq: String = String::new();
-                if lk[t2 - 1] == 1i32 {
-                    // a Vec field is read through its slice view (`reflect::field_traversal_kind`)
-                    dump.push_str("let __v"); dump.push_i64(t2 as i64); dump.push_str(" = (");
-                    dump.push_str(dx_view(&row)); dump.push_str("."); dump.push_str(lf[t2 - 1]);
-                    dump.push_str(").as_slice(); ");
-                    seq.push_str("__v"); seq.push_i64(t2 as i64);
-                } else {
-                    seq.push_str("("); seq.push_str(dx_view(&row)); seq.push_str("."); seq.push_str(lf[t2 - 1]); seq.push_str(")");
-                }
-                dump.push_str("let mut __o"); dump.push_i64(t2 as i64); dump.push_str(": usize = 0; while __o"); dump.push_i64(t2 as i64);
-                dump.push_str(" < ("); dump.push_str(dx_view(&seq)); dump.push_str(").len() { ");
-                row.clear();
-                row.push_str("("); row.push_str(dx_view(&seq)); row.push_str(")[__o"); row.push_i64(t2 as i64); row.push_str("]");
+                let pr: ExprBlob = rows[t2 - 1];
+                let fid: Ident = Ident::new(lf[t2 - 1]);
+                // a Vec field is read through its slice view (`reflect::field_traversal_kind`)
+                if lk[t2 - 1] == 1i32 { let vi: Ident = Ident::new(nk[3 * t2 + 2].as_str()); seqs.push(quote_expr! { #vi }); vdecl.push(true); }
+                else { seqs.push(quote_expr! { (#(pr).#fid) }); vdecl.push(false); }
+                let sq: ExprBlob = seqs[t2 - 1];
+                let oi: Ident = Ident::new(nk[3 * t2 + 1].as_str());
+                rows.push(quote_expr! { (#(sq))[#oi] });
                 t2 = t2 + 1;
             }
             // the row: the parent's id, this element's id, its columns
-            let mut pid: String = String::new();
-            if depth == 1 { pid.push_str("__o0"); } else { pid.push_str("__c"); pid.push_i64((depth - 1) as i64); }
-            dx_cell(dump, "i", dx_view(&pid));
+            let mut cs: Vec<ExprBlob> = Vec::<ExprBlob>::new();
+            let pid: Ident = if depth == 1 { o0 } else { Ident::new(nk[3 * (depth - 1)].as_str()) };
+            cs.push(dx_cell("i", quote_expr! { #pid }));
+            let row: ExprBlob = rows[depth];
             let mut k3: usize = 1;
             while k3 < cn.len() {
-                dump.push_str("wql_oracle_tab(__od); ");
+                cs.push(quote_expr! { wql_oracle_tab(__od) });
                 if str_eq(cn[k3], "__k") {
-                    let mut kid: String = String::new();
-                    kid.push_str("__c"); kid.push_i64(depth as i64);
-                    dx_cell(dump, "i", dx_view(&kid));
+                    let kid: Ident = Ident::new(nk[3 * depth].as_str());
+                    cs.push(dx_cell("i", quote_expr! { #kid }));
+                } else if byval {
+                    cs.push(dx_cell(dx_kind(ct[k3]), row));
                 } else {
-                    let mut ex: String = String::new();
-                    ex.push_str(dx_view(&row));
-                    if !byval { ex.push_str("."); ex.push_str(cn[k3]); }
-                    dx_cell(dump, dx_kind(ct[k3]), dx_view(&ex));
+                    let cid: Ident = Ident::new(cn[k3]);
+                    cs.push(dx_cell(dx_kind(ct[k3]), quote_expr! { #(row).#cid }));
                 }
                 k3 = k3 + 1;
             }
-            dump.push_str("wql_oracle_nl(__od); ");
-            // close the loops, innermost first: each level counts its elements
+            // the loops, built innermost first: each level counts its elements
+            let mut body: ExprBlob = quote_block! { #( #cs; )* wql_oracle_nl(__od); };
             let mut t3: usize = depth;
             while t3 >= 1 {
-                dump.push_str("__c"); dump.push_i64(t3 as i64); dump.push_str(" = __c"); dump.push_i64(t3 as i64); dump.push_str(" + 1i64; ");
-                dump.push_str("__o"); dump.push_i64(t3 as i64); dump.push_str(" = __o"); dump.push_i64(t3 as i64); dump.push_str(" + 1; } ");
+                let ci: Ident = Ident::new(nk[3 * t3].as_str());
+                let oi: Ident = Ident::new(nk[3 * t3 + 1].as_str());
+                let sq: ExprBlob = seqs[t3 - 1];
+                let lp: ExprBlob = quote_block! {
+                    let mut #oi: usize = 0;
+                    while #oi < (#(sq)).len() { #(body); #ci = #ci + 1i64; #oi = #oi + 1; }
+                };
+                if vdecl[t3 - 1] {
+                    let vi: Ident = Ident::new(nk[3 * t3 + 2].as_str());
+                    let pr: ExprBlob = rows[t3 - 1];
+                    let fid: Ident = Ident::new(lf[t3 - 1]);
+                    body = quote_block! { let #vi = (#(pr).#fid).as_slice(); #(lp); };
+                } else {
+                    body = lp;
+                }
                 t3 = t3 - 1;
             }
-            dump.push_str("__o0 = __o0 + 1; } wql_oracle_close(__od); }\n");
+            let mut cds: Vec<ExprBlob> = Vec::<ExprBlob>::new();
+            let mut t4: usize = 1;
+            while t4 <= depth { let ci: Ident = Ident::new(nk[3 * t4].as_str()); cds.push(quote_block! { let mut #ci: i64 = 0i64; }); t4 = t4 + 1; }
+            let pth: String = dx_path(ddir, dx_view(&nm), ".facts");
+            let pp: &str = pth.as_str();
+            dump.push(quote_expr! {
+                { let __od: i32 = wql_oracle_open(#pp); #( #cds; )*
+                  let mut #o0: usize = 0; while #o0 < (#sid).len() { #(body); #o0 = #o0 + 1; }
+                  wql_oracle_close(__od); }
+            });
             dx_env_add_rows(env, "", cn, ct, byval, ps, c.coll[f]);
             if sub {
                 let me: i64 = (env.n - 1) as i64;
@@ -3126,8 +3127,8 @@ fn dx_is_native_param(nparams: &Vec<&str>, nn: usize, nm: &str) -> bool {
     return false;
 }
 
-pub fn dl_render<'d>(view: &'d OView, p: &CProgram<'d>, prm: &MacroParams<'d>, natspec: &'d str, out: &mut String, dump: &mut String,
-                 ddir: &'d str, incrows: &mut String, incsnap: &mut String, why: &mut String,
+pub fn dl_render<'d>(view: &'d OView, p: &CProgram<'d>, prm: &MacroParams<'d>, nat: &'d Vec<NatRel>, out: &mut String, dump: &mut Vec<ExprBlob>,
+                 ddir: &'d str, incrows: &mut Vec<ExprBlob>, incsnap: &mut Vec<ExprBlob>, why: &mut String,
                  has_coll: &mut bool) -> bool {
     let mut env: DxEnv<'d> = DxEnv { n: 0, src: Vec::<&str>::new(), cn: Vec::<usize>::new(), cnames: Vec::<Vec<&str>>::new(),
                                  ctys: Vec::<Vec<&str>>::new(), scalars: Vec::<&str>::new(), stys: Vec::<&str>::new(),
@@ -3156,7 +3157,7 @@ pub fn dl_render<'d>(view: &'d OView, p: &CProgram<'d>, prm: &MacroParams<'d>, n
     // native sources first: their params are not scalars
     let mut nparams: Vec<&str> = Vec::<&str>::new();
     let mut nn: usize = 0;
-    if !dx_natives(natspec, &mut env, prm, out, dump, ddir, &mut nparams, &mut nn) { return dx_set(why, "native source spec"); }
+    if !dx_natives(nat, &mut env, prm, out, dump, ddir, &mut nparams, &mut nn) { return dx_set(why, "native source spec"); }
     // params
     let mut i: usize = 0;
     while i < prm.n as usize {
@@ -3181,37 +3182,39 @@ pub fn dl_render<'d>(view: &'d OView, p: &CProgram<'d>, prm: &MacroParams<'d>, n
             }
             out.push_str(")\n.input "); out.push_str(prm.names[i]); out.push_str("\n");
             // the input's dump: one line per row, fields in declaration order
-            dump.push_str("    { let __od: i32 = wql_oracle_open(\"");
-            dump.push_str(ddir); dump.push_str("/"); dump.push_str(prm.names[i]);
-            dump.push_str(".facts\"); let mut __oi: usize = 0; while __oi < (");
-            dump.push_str(prm.names[i]); dump.push_str(").len() { ");
-            if nested { dx_cell(dump, "i", "__oi"); }
+            let pn: Ident = Ident::new(prm.names[i]);
+            let mut cs: Vec<ExprBlob> = Vec::<ExprBlob>::new();
+            if nested { cs.push(dx_cell("i", quote_expr! { __oi })); }
             let mut kc: usize = 0;
             while kc < c.n {
                 let fk: &str = dx_kind(c.tys[kc]);
                 if fk.len() == 0 { return dx_set(why, "input column type"); }
-                if kc > 0 || nested { dump.push_str("wql_oracle_tab(__od); "); }
-                let mut fx: String = String::new();
-                fx.push_str("("); fx.push_str(prm.names[i]); fx.push_str(")[__oi].");
-                fx.push_str(c.names[kc]);
-                dx_cell(dump, fk, dx_view(&fx));
+                if kc > 0 || nested { cs.push(quote_expr! { wql_oracle_tab(__od) }); }
+                let fid: Ident = Ident::new(c.names[kc]);
+                cs.push(dx_cell(fk, quote_expr! { (#pn)[__oi].#fid }));
                 kc = kc + 1;
             }
-            dump.push_str("wql_oracle_nl(__od); __oi = __oi + 1; } wql_oracle_close(__od); }\n");
+            let pth: String = dx_path(ddir, prm.names[i], ".facts");
+            let ps: &str = pth.as_str();
+            dump.push(quote_expr! {
+                { let __od: i32 = wql_oracle_open(#ps); let mut __oi: usize = 0;
+                  while __oi < (#pn).len() { #( #cs; )* wql_oracle_nl(__od); __oi = __oi + 1; }
+                  wql_oracle_close(__od); }
+            });
             // the incremental log's row writer: the same cells, signed (a row
             // with collections keeps no log: see `nested`)
-            incrows.push_str("{ let mut __oi: usize = 0; while __oi < (");
-            incrows.push_str(prm.names[i]); incrows.push_str(").len() { wql_oracle_str(__od, __osg); ");
+            let mut rs: Vec<ExprBlob> = Vec::<ExprBlob>::new();
             let mut kr: usize = 0;
             while kr < c.n {
-                incrows.push_str("wql_oracle_tab(__od); ");
-                let mut fr: String = String::new();
-                fr.push_str("("); fr.push_str(prm.names[i]); fr.push_str(")[__oi].");
-                fr.push_str(c.names[kr]);
-                dx_cell(incrows, dx_kind(c.tys[kr]), dx_view(&fr));
+                rs.push(quote_expr! { wql_oracle_tab(__od) });
+                let fid: Ident = Ident::new(c.names[kr]);
+                rs.push(dx_cell(dx_kind(c.tys[kr]), quote_expr! { (#pn)[__oi].#fid }));
                 kr = kr + 1;
             }
-            incrows.push_str("wql_oracle_nl(__od); __oi = __oi + 1; } }\n");
+            incrows.push(quote_expr! {
+                { let mut __oi: usize = 0;
+                  while __oi < (#pn).len() { wql_oracle_str(__od, __osg); #( #rs; )* wql_oracle_nl(__od); __oi = __oi + 1; } }
+            });
             let mut en: Vec<&str> = Vec::<&str>::new();
             let mut et: Vec<&str> = Vec::<&str>::new();
             if nested { en.push("__i"); et.push("i64"); }
@@ -3233,11 +3236,10 @@ pub fn dl_render<'d>(view: &'d OView, p: &CProgram<'d>, prm: &MacroParams<'d>, n
             env.sltys.push(prm.tys[i]);
             let sk: &str = dx_kind(prm.tys[i]);
             if sk.len() == 0 { return dx_set(why, "scalar parameter type"); }
-            dump.push_str("    { let __od: i32 = wql_oracle_open(\"");
-            dump.push_str(ddir); dump.push_str("/__p_"); dump.push_str(prm.names[i]);
-            dump.push_str(".facts\"); ");
-            dx_cell(dump, sk, prm.names[i]);
-            dump.push_str("wql_oracle_nl(__od); wql_oracle_close(__od); }\n");
+            let mut fnm: String = String::from_str("__p_"); fnm.push_str(prm.names[i]);
+            let pth: String = dx_path(ddir, fnm.as_str(), ".facts");
+            let sid: Ident = Ident::new(prm.names[i]);
+            dump.push(dx_one_row(pth.as_str(), dx_cell(sk, quote_expr! { #sid })));
             env.ns = env.ns + 1;
         }
         i = i + 1;
@@ -3254,9 +3256,7 @@ pub fn dl_render<'d>(view: &'d OView, p: &CProgram<'d>, prm: &MacroParams<'d>, n
         let cols: &[CCol] = rel.cols.as_slice();
         let mut k: usize = 0;
         while k < rel.cols.len() {
-            let ak: i32 = dx_alias_opt_kind(view, cols[k].ty);
-            let cty: &str = if ak == 1i32 { "Option<i64>" } else if ak == 2i32 { "Option<bool>" } else if ak == 3i32 { "Option<str>" }
-                           else if ak == 4i32 { "Option<String>" } else if ak == 5i32 { "Option<u64>" } else { cols[k].ty };
+            let cty: &str = cols[k].ty;   // resolved where the core is lowered (an alias is its target)
             let ty: &str = dl_col_ty(cty);
             if k > 0 { out.push_str(", "); }
             out.push_str(cols[k].name); out.push_str(": "); out.push_str(ty);
@@ -3381,56 +3381,72 @@ pub fn dl_render<'d>(view: &'d OView, p: &CProgram<'d>, prm: &MacroParams<'d>, n
     else if lim.has { if lim.param.len() > 0 { out.push_str("// limit param "); out.push_str(lim.param); }
                       else { out.push_str("// limit "); out.push_i64(lim.n); }
                       out.push_str("\n"); }
-    // the answer's dump: `__r` is `_run`'s Result; an Err leaves a marker
-    dump.push_str("    match __r {\n        Result::Ok(__ov) => {\n            wql_oracle_unlink(\"");
-    dump.push_str(ddir); dump.push_str("/deem.err\");\n            { let __od: i32 = wql_oracle_open(\"");
-    // `first` answers an Option: zero or one row, the loop runs at most once
-    if lim.first { dump.push_str(ddir); dump.push_str("/deem.out\"); if __ov.is_some() { let __orow = __ov.as_ref().unwrap(); "); }
-    // (a whole row may be the source slice itself — an identity projection —
-    // which indexes, as a Vec does)
-    else if wr >= 0i64 { dump.push_str(ddir); dump.push_str("/deem.out\"); let mut __oi: usize = 0; while __oi < __ov.len() { let __orow = &__ov[__oi]; "); }
-    else { dump.push_str(ddir); dump.push_str("/deem.out\"); let mut __oi: usize = 0; while __oi < __ov.len() { let __orow = __ov.borrow(__oi); "); }
+    let mut cs: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     let mut a: i64 = 0i64;
     while a < arity {
-        let mut ox: String = String::new();
         let mut kd: &str = "";
+        let mut ox: ExprBlob = quote_expr! { (*__orow) };
         if wr >= 0i64 {
             // a whole row: its fields, by name
-            ox.push_str("(*__orow)."); ox.push_str(env.cnames[wr as usize][a as usize]);
+            let fid: Ident = Ident::new(env.cnames[wr as usize][a as usize]);
+            ox = quote_expr! { (*__orow).#fid };
             kd = dx_kind(env.ctys[wr as usize][a as usize]);
         } else {
             let item: SExpr = if arity == 1i64 { sel.view::<SExpr>() } else { dx_tuple_item(sel.view::<SExpr>(), a) };
             kd = dx_item_kind(item, &env, &cl0, &ov);
-            if arity == 1i64 { ox.push_str("(*__orow)"); }
-            else { ox.push_str("(__orow)."); ox.push_i64(a); }
+            if arity > 1i64 { let au: u64 = a as u64; ox = quote_expr! { (__orow).#au }; }
         }
         if kd.len() == 0 { return dx_set(why, "output column type"); }
-        if a > 0i64 { dump.push_str("wql_oracle_tab(__od); "); }
-        dx_cell(dump, kd, dx_view(&ox));
+        if a > 0i64 { cs.push(quote_expr! { wql_oracle_tab(__od) }); }
+        cs.push(dx_cell(kd, ox));
         a = a + 1i64;
     }
-    if lim.first { dump.push_str("wql_oracle_nl(__od); } wql_oracle_close(__od); }\n"); }
-    else { dump.push_str("wql_oracle_nl(__od); __oi = __oi + 1; } wql_oracle_close(__od); }\n"); }
+    // `first` answers an Option: zero or one row, the loop runs at most once
+    // (a whole row may be the source slice itself — an identity projection —
+    // which indexes, as a Vec does)
+    let mut rows: ExprBlob = quote_block! { };
+    if lim.first { rows = quote_block! { if __ov.is_some() { let __orow = __ov.as_ref().unwrap(); #( #cs; )* wql_oracle_nl(__od); } }; }
+    else if wr >= 0i64 { rows = quote_block! { let mut __oi: usize = 0; while __oi < __ov.len() { let __orow = &__ov[__oi]; #( #cs; )* wql_oracle_nl(__od); __oi = __oi + 1; } }; }
+    else { rows = quote_block! { let mut __oi: usize = 0; while __oi < __ov.len() { let __orow = __ov.borrow(__oi); #( #cs; )* wql_oracle_nl(__od); __oi = __oi + 1; } }; }
     // the snapshot writer: the same cells over `__ov`
-    incsnap.push_str("{ let mut __oi: usize = 0; while __oi < __ov.len() { let __orow = __ov.borrow(__oi); ");
+    let mut ss: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     let mut a2: i64 = 0i64;
     while a2 < arity {
-        if a2 > 0i64 { incsnap.push_str("wql_oracle_tab(__od); "); }
-        let mut ox2: String = String::new();
+        if a2 > 0i64 { ss.push(quote_expr! { wql_oracle_tab(__od) }); }
         if wr >= 0i64 {
-            ox2.push_str("(*__orow)."); ox2.push_str(env.cnames[wr as usize][a2 as usize]);
-            dx_cell(incsnap, dx_kind(env.ctys[wr as usize][a2 as usize]), dx_view(&ox2));
+            let fid: Ident = Ident::new(env.cnames[wr as usize][a2 as usize]);
+            ss.push(dx_cell(dx_kind(env.ctys[wr as usize][a2 as usize]), quote_expr! { (*__orow).#fid }));
         } else {
             let item2: SExpr = if arity == 1i64 { sel.view::<SExpr>() } else { dx_tuple_item(sel.view::<SExpr>(), a2) };
-            if arity == 1i64 { ox2.push_str("(*__orow)"); } else { ox2.push_str("(__orow)."); ox2.push_i64(a2); }
-            dx_cell(incsnap, dx_item_kind(item2, &env, &cl0, &ov), dx_view(&ox2));
+            let au: u64 = a2 as u64;
+            let ox2: ExprBlob = if arity == 1i64 { quote_expr! { (*__orow) } } else { quote_expr! { (__orow).#au } };
+            ss.push(dx_cell(dx_item_kind(item2, &env, &cl0, &ov), ox2));
         }
         a2 = a2 + 1i64;
     }
-    incsnap.push_str("wql_oracle_nl(__od); __oi = __oi + 1; } }\n");
-    dump.push_str("            return Result::Ok(__ov);\n        }\n        Result::Err(__oe) => {\n            wql_oracle_unlink(\"");
-    dump.push_str(ddir); dump.push_str("/deem.out\");\n            wql_oracle_close(wql_oracle_open(\"");
-    dump.push_str(ddir); dump.push_str("/deem.err\"));\n            return Result::Err(__oe);\n        }\n    }\n");
+    incsnap.push(quote_expr! {
+        { let mut __oi: usize = 0;
+          while __oi < __ov.len() { let __orow = __ov.borrow(__oi); #( #ss; )* wql_oracle_nl(__od); __oi = __oi + 1; } }
+    });
+    // the answer's dump: `__r` is `_run`'s Result; an Err leaves a marker
+    let po: String = dx_path(ddir, "deem", ".out");
+    let pe: String = dx_path(ddir, "deem", ".err");
+    let pos: &str = po.as_str();
+    let pes: &str = pe.as_str();
+    dump.push(quote_expr! {
+        match __r {
+            Result::Ok(__ov) => {
+                wql_oracle_unlink(#pes);
+                { let __od: i32 = wql_oracle_open(#pos); #(rows); wql_oracle_close(__od); }
+                return Result::Ok(__ov);
+            }
+            Result::Err(__oe) => {
+                wql_oracle_unlink(#pos);
+                wql_oracle_close(wql_oracle_open(#pes));
+                return Result::Err(__oe);
+            }
+        }
+    });
     if !dx_rule(p, entry, "__out", arity, &env, out, why) { return false; }
     dx_consts(out, dump, ddir);
     return true;
@@ -3440,7 +3456,7 @@ pub fn dl_render<'d>(view: &'d OView, p: &CProgram<'d>, prm: &MacroParams<'d>, n
 /// the fragment, and `<dir>/<name>.skip` (one line, the reason) when it is not:
 /// the gate counts which deems it could check and why it could not check the
 /// rest.
-pub fn dl_export<'d>(view: &'d OView, core: &CProgram<'d>, name: &str, natspec: &'d str, prm: &mut MacroParams<'d>) {
+pub fn dl_export<'d>(view: &'d OView, core: &CProgram<'d>, name: &str, nat: &'d Vec<NatRel>, prm: &mut MacroParams<'d>) {
     let mut ev: String = String::new();
     ev.push_str("LOGOS_DEEM_ORACLE");
     ev.push_u8(0u8);
@@ -3455,13 +3471,13 @@ pub fn dl_export<'d>(view: &'d OView, core: &CProgram<'d>, name: &str, natspec: 
     ddir.push_str("/");
     ddir.push_str(name);
     let mut text: String = String::new();
-    let mut dump: String = String::new();
-    let mut incrows: String = String::new();
-    let mut incsnap: String = String::new();
+    let mut dump: Vec<ExprBlob> = Vec::<ExprBlob>::new();
+    let mut incrows: Vec<ExprBlob> = Vec::<ExprBlob>::new();
+    let mut incsnap: Vec<ExprBlob> = Vec::<ExprBlob>::new();
     text.push_str("// deem "); text.push_str(name); text.push_str("\n");
     let mut why: String = String::new();
     let mut has_coll: bool = false;
-    if !dl_render(view, core, prm, natspec, &mut text, &mut dump, dx_view(&ddir), &mut incrows, &mut incsnap, &mut why, &mut has_coll) {
+    if !dl_render(view, core, prm, nat, &mut text, &mut dump, dx_view(&ddir), &mut incrows, &mut incsnap, &mut why, &mut has_coll) {
         // outside the fragment: `<dir>/<name>.skip` names the first construct
         // that put it there, so the gate can count what the oracle cannot see
         if why.len() == 0 { why.push_str("unnamed"); }
@@ -3486,7 +3502,7 @@ pub fn dl_export<'d>(view: &'d OView, core: &CProgram<'d>, name: &str, natspec: 
     let mut nslice: usize = 0;
     let mut pi: usize = 0;
     while pi < prm.n as usize { if prm.is_slice[pi] { nslice = nslice + 1; } pi = pi + 1; }
-    if nslice == 1 && prm.n == 1 && natspec.len() == 0 && !has_coll {
+    if nslice == 1 && prm.n == 1 && nat.len() == 0 && !has_coll {
         prm.oracle_dir = String::from_str(dx_view(&ddir));
         prm.oracle_inc_rows = incrows;
         prm.oracle_inc_snap = incsnap;

@@ -35,6 +35,7 @@ use logos.lang.clone;
 use logos.lang.mem;
 use logos.lang.alloc;
 use logos.lang.ops;
+use logos.lang.marker;
 
 // ───────────────────────────────────────────────────────────────────
 // Free fns
@@ -248,6 +249,7 @@ pub struct NonNull<T: ?Sized> {
     ptr: *const T,
 }
 impl<T: ?Sized, U: ?Sized> DispatchFromDyn<NonNull<U>> for NonNull<T> {}
+impl<T: ?Sized + Unsize<U>, U: ?Sized> CoerceUnsized<NonNull<U>> for NonNull<T> {}
 
 impl<T: ?Sized> NonNull<T> {
     /// Creates a `NonNull` from `ptr`; returns `None` if `ptr` is null.

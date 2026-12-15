@@ -1,0 +1,25 @@
+// ADR 0055 R4a: a method call on `Pin<&mut dyn Tr>` / `Pin<&dyn Tr>`. Pin's one generic
+// `impl<P: Deref<T>> Deref<T> for Pin<P>` targets `dyn Tr` through the pre-D1 fat reference
+// `&mut dyn Tr` (fat_ref_pointee_), so the object's own method `m(self: Pin<&mut Self>)` is the
+// inherent candidate at the step `Pin<&mut dyn Tr>` and wins over the blanket `Sh for Pin<&mut T>`
+// (rustc's object candidates). Before, the target stayed the impl's open `T` and `Sh::m` answered 1.
+// rustc 1.98.1 twin: prints `5 / 6 / drop 6 / drop 5 / end`.
+package a55_r4a_pin_dyn_object_method;
+use logos.std.fmt; use logos.lang.pin;
+struct S { n: i64 }
+impl Drop for S { fn drop(&mut self) { println!("drop {}", self.n); } }
+trait Tr { fn m(self: Pin<&mut Self>) -> i64; fn r(&self) -> i64; }
+impl Tr for S { fn m(self: Pin<&mut S>) -> i64 { self.n } fn r(&self) -> i64 { self.n } }
+trait Sh { fn m(self) -> i64; }
+impl<'a, T: ?Sized> Sh for Pin<&'a mut T> { fn m(self) -> i64 { 1 } }
+fn go<U>(u: U) {
+    let mut d0 = S { n: 5 };
+    let d1: &mut dyn Tr = &mut d0;
+    let d: Pin<&mut dyn Tr> = unsafe { Pin::new_unchecked(d1) };
+    println!("{}", d.m());
+    let e0 = S { n: 6 };
+    let e1: &dyn Tr = &e0;
+    let e: Pin<&dyn Tr> = unsafe { Pin::new_unchecked(e1) };
+    println!("{}", e.r());
+}
+fn main() { go(0i64); println!("end"); }

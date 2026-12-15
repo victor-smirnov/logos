@@ -1,0 +1,126 @@
+// ADR 0020 §4.1 — a weighted map over a `str` key, a tuple key and a struct key: the
+// branch's weight column rides the same node as the separators of either
+// kind (VLE bytes, a tuple key's row), so `sample(r)` draws by cumulative
+// weight in key order (the tuple handle answers the drawn (key, value)). Before, both shapes were refused at the declaration.
+// Checked against a model over 1500 keys, with removals.
+package test;
+
+use logos.lcm.canon.container_item;
+use logos.lcm.canon.metaclass;
+use logos.mem.bt.map;
+use logos.mem.bt.memstore;
+use logos.mem.sync;
+use logos.mem.string;
+use logos.lang.result;
+use logos.lang.option;
+use logos.mem.collections.vec;
+use logos.std.fmt;
+use logos.mem.collections.rowkey;
+use logos.lang.cmp;
+use logos.lang.clone;
+use logos.std.compiler.metaprog;
+
+#[derive_row_key] #[derive_ord] #[derive_partial_ord] #[derive_eq] #[derive_partial_eq] #[derive_clone] #[derive_copy]
+pub struct P { pub a: i32, pub b: u32 }
+
+container S { kind ordered_map; entry { key: str, w: u64 } measure max(key); measure sum(w); }
+container T { kind ordered_map; entry { key: (i64, u64), w: u32 } measure max(key); measure sum(w); }
+container U { kind ordered_map; entry { key: P, w: u64 } measure max(key); measure sum(w); }
+
+// key k as a P, in key order (a = k / 100 - 7, b = k % 100)
+fn pk(k: u64) -> P { return P { a: (k / 100u64) as i32 - 7i32, b: (k % 100u64) as u32 }; }
+
+const N: u64 = 1500u64;
+
+// "k" + four digits: byte order is numeric order
+fn skey(k: u64) -> String {
+    let mut s: String = String::new();
+    s.push_str("k");
+    let mut d: u64 = 1000u64;
+    while d > 0u64 {
+        let c: u8 = 48u8 + ((k / d) % 10u64) as u8;
+        s.push_bytes(&c as *const u8, 1usize);
+        d = d / 10u64;
+    }
+    return s;
+}
+fn wt(k: u64) -> u64 { return (k * 5u64) % 9u64; }   // a 0 every 9 keys
+
+// the first live key whose cumulative weight passes r; N past the total
+fn model_draw(m: &Vec<u64>, r: u64) -> u64 {
+    let mut rem: u64 = r;
+    let mut k: u64 = 0u64;
+    while k < N {
+        let w: u64 = m.get(k as usize);
+        if rem < w { return k; }
+        rem = rem - w;
+        k = k + 1u64;
+    }
+    return N;
+}
+fn model_total(m: &Vec<u64>) -> u64 {
+    let mut t: u64 = 0u64;
+    let mut k: u64 = 0u64;
+    while k < N { t = t + m.get(k as usize); k = k + 1u64; }
+    return t;
+}
+
+fn main() -> i32 {
+    let mut st: Arc<MemoryStore> = store_new();
+    let s: Rc<dyn Snapshot> = store_fork_rc(&mut st);
+    let mut a = create_ctr::<typeof(S)>(&s, 1u64).unwrap();
+    let mut b = create_ctr::<typeof(T)>(&s, 2u64).unwrap();
+    let mut u = create_ctr::<typeof(U)>(&s, 3u64).unwrap();
+    let mut m: Vec<u64> = Vec::<u64>::new();
+    let mut i: u64 = 0u64;
+    while i < N {
+        let k: u64 = (i * 997u64) % N;   // scattered
+        let ks: String = skey(k);
+        a.insert(ks.as_str(), wt(k)).unwrap();
+        b.insert((k as i64 - 700i64, k), wt(k) as u32).unwrap();
+        u.insert(pk(k), wt(k)).unwrap();
+        m.push(0u64);
+        i = i + 1u64;
+    }
+    i = 0u64;
+    while i < N { m.set(i as usize, wt(i)); i = i + 1u64; }
+    // remove every 4th key from both
+    i = 0u64;
+    while i < N {
+        if i % 4u64 == 0u64 {
+            let ks: String = skey(i);
+            let _x: bool = a.remove(ks.as_str()).unwrap();
+            let _y: bool = b.remove(&(i as i64 - 700i64, i)).unwrap();
+            let _z: bool = u.remove(&pk(i)).unwrap();
+            m.set(i as usize, 0u64);
+        }
+        i = i + 1u64;
+    }
+    let tot: u64 = model_total(&m);
+    let mut bad: u64 = 0u64;
+    let mut r: u64 = 0u64;
+    while r < tot + 3u64 {
+        let want: u64 = model_draw(&m, r);
+        let ca = a.sample(r);
+        let cb: Option<((i64, u64), u32)> = b.sample(r);
+        let cu: Option<(P, u64)> = u.sample(r);
+        if want == N {
+            if ca.valid() || cb.is_some() || cu.is_some() { bad = bad + 1u64; }
+        } else {
+            let ks: String = skey(want);
+            if !ca.valid() || !str_eq(ca.key(), ks.as_str()) || ca.value() != m.get(want as usize) { bad = bad + 1u64; }
+            match cb {
+                Option::Some(e) => { if e.0.1 != want || e.1 as u64 != m.get(want as usize) { bad = bad + 1u64; } }
+                Option::None => { bad = bad + 1u64; }
+            }
+            match cu {
+                Option::Some(e) => { if e.0 != pk(want) || e.1 != m.get(want as usize) { bad = bad + 1u64; } }
+                Option::None => { bad = bad + 1u64; }
+            }
+        }
+        r = r + 13u64;
+    }
+    println!("str: size {} total {} | tuple: size {} total {} | struct: size {} total {} | model {} mismatches {}",
+             a.size(), a.total_weight(), b.size(), b.total_weight(), u.size(), u.total_weight(), tot, bad);
+    return 0i32;
+}

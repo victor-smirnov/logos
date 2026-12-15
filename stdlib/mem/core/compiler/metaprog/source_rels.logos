@@ -1,6 +1,6 @@
 // logos.std.compiler.metaprog — the relations a source type offers (ADR 0059 D3).
 //
-// The facts a deem plan reads instead of the natspec: a source type's rels as
+// The facts a deem plan reads about a source type: a source type's rels as
 // its source impls declare them, every type a `TypeH` resolved at that type (a
 // trait-parameter column is the impl's argument for it). Logos design (ADR 0059
 // D3), no precedent elsewhere. Valid in a metaprogram hook.

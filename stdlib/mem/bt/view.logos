@@ -388,6 +388,11 @@ impl ColMut {
         let mut b: PdtBuf = self.buf();
         b.set_row(row, vals);
     }
+    /// Overwrite every row of FSE column `column` (no reindex).
+    pub fn fill_cells(self: &mut ColMut, column: u32, cells: &[u64]) {
+        let mut b: PdtBuf = self.buf();
+        b.fill_cells(column, cells);
+    }
     /// Rebuild the column's internal index after direct cell writes.
     pub fn reindex(self: &mut ColMut) {
         let mut b: PdtBuf = self.buf();

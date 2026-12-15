@@ -1,0 +1,13 @@
+// A trait method's `where Self: 'a` at a `dyn` receiver: Self is the object, so its lifetime bound `'b` must outlive
+// the `'static` the result is returned at (was squeue dyn_object_lifetime_lost_at_trait_method_outlives_admitted).
+// rustc 1.98.1 --edition 2021: error: lifetime may not live long enough (`'b` must outlive `'static`).
+package dyn_object_lifetime_at_trait_method_outlives_fail;
+use logos.std.fmt;
+static mut G: i64 = 7;
+static P: i64 = 5;
+fn g<'a>() -> &'a i64 { unsafe { &*(&raw const G) } }
+struct W<A> { a: A }
+trait Tk7 { fn lk<'a>(&self) -> &'a i64 where Self: 'a; }
+impl<A> Tk7 for W<A> { fn lk<'a>(&self) -> &'a i64 where Self: 'a { g() } }
+fn go<'b>(t: &(dyn Tk7 + 'b)) -> &'static i64 { t.lk() }
+fn main() { let w = W { a: &P }; let r = go(&w); println!("{}", *r); }

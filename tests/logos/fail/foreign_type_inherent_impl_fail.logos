@@ -1,0 +1,6 @@
+// An inherent impl of a type defined outside the crate (`impl Box<str>`) is refused, as rustc's E0116.
+// Closed squeue row foreign_type_inherent_impl_admitted: coherence at impl collection.
+package foreign_type_inherent_impl_fail;
+use logos.mem.string;
+impl Box<str> { fn z(&self) -> i32 { return 1; } }
+fn main() -> i32 { let b: Box<str> = String::from("a").into_boxed_str(); return b.z(); }

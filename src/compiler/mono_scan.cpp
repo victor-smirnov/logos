@@ -1561,6 +1561,18 @@ std::string Mono::select_trait_item_(std::string_view trait, TypeRef self, std::
                     for (auto a : targs) if (!a || contains_typevar(a)) concrete = false;
                     if (!concrete) continue;
                 }
+                // An impl parameter Self leaves open (`impl<T, const N: usize> PartialEq<[U; N]> for
+                // W<T>`): bound by the trait arguments, its instance is the struct's method at those too.
+                if (generic && !flat && !prim) {
+                    bool open = false;
+                    std::string name = open_param_instance_(
+                        rt, fn, method_instance_name(concrete_struct_name(rt), pkg, base, method, sym), tb, &open);
+                    if (open) continue;
+                    if (!name.empty()) {
+                        if (best.empty()) best = name; else if (best != name) ambiguous = true;
+                        continue;
+                    }
+                }
                 std::string name = generic && !flat && !prim
                                        ? method_instance_name(concrete_struct_name(rt), pkg, base, method, sym)
                                    : !targs.empty() ? mangle(std::string(sym), targs)
@@ -1758,6 +1770,51 @@ TypeRef Mono::dst_struct_(TypeRef t) {
                                         std::string(t.pkg_name()));
 }
 
+// The instance of a struct template's method `fn` at the struct `rt` whose impl parameters Self
+// leaves open (`impl<T, const N: usize> PartialEq<[U; N]> for W<T>`'s N) are bound in `binds` (the
+// trait arguments of a call, or the enclosing instance's substitution): `base_inst` with those
+// arguments, enqueued under that name. Empty when no parameter is open; `*open` when one is unbound.
+std::string Mono::open_param_instance_(TypeRef rt, lir_view::FunctionView fn, const std::string& base_inst,
+                                       const SubstMap& binds, bool* open) {
+    if (open) *open = false;
+    if (!rt || !fn) return {};
+    const auto rk = TypeRef(rt).kind();
+    if (rk != LogosType::Kind::Struct && rk != LogosType::Kind::ZonedStruct) return {};
+    TypeRef pat = fn.impl_target_pattern(out_.type_pool.impl());
+    SubstMap full;
+    if (pat && !unify_impl_target(rt, pat, full)) return {};
+    // A parameter the others' bounds fix (`impl<A, I: Iterator<Item = A>>`) is Self's, not open; the
+    // call's trait arguments come first, the completion only for what they leave.
+    SubstMap fixed = full;
+    complete_impl_subst_(fn, fixed, /*assoc_only=*/true);
+    std::vector<TypeRef> extra;
+    bool any = false;
+    for (auto tp : fn.impl_type_params()) {
+        const std::string tn(tp.name());
+        if (full.count(tn)) continue;
+        auto it = binds.find(tn);
+        if (it == binds.end() || !it->second || contains_typevar(it->second)) {
+            if (auto f = fixed.find(tn); f != fixed.end() && f->second && !contains_typevar(f->second)) continue;
+            if (open) *open = true;
+            return {};
+        }
+        any = true;
+        full[tn] = it->second;
+        extra.push_back(it->second);
+    }
+    if (!any) return {};
+    std::string name = mangle(base_inst, extra);
+    if (done_methods_.insert(name).second) {
+        record_needed_struct(rt);
+        std::string base{TypeRef(rt).struct_name()};
+        if (auto p = base.find("$G"); p != std::string::npos) base = base.substr(0, p);
+        if (auto p = base.find("$M"); p != std::string::npos) base = base.substr(0, p);
+        method_worklist_.push_back({concrete_struct_name(rt), std::string(TypeRef(rt).pkg_name()), base,
+                                    std::string(fn.method_base()), fn, std::move(full), {}, depth_, name});
+    }
+    return name;
+}
+
 std::string Mono::exact_method_instance(TypeRef recv_t, std::string_view method,
                                         std::string_view tmpl_name) {
     TypeRef rt = recv_t;
@@ -1828,15 +1885,19 @@ void Mono::drain_method_worklist() {
         if (!target)
             for (auto& sd : out_.structs)
                 if (sd.name() == item.concrete_struct) { target = &sd; break; }
-        if (!target) continue;
+        if (!target) {
+            if (!item.dest_name.empty()) deferred_named_methods_.push_back(std::move(item));
+            continue;
+        }
 
         // Build pkg-qualified dest_name preserving the template's sig suffix
         // (`__f__sig` / `__g__sig`). With unification, the method template's
         // name is `[pkg.]Base__method__[fg]__sig`; the cloned method should
         // be `[pkg.]Concrete__method__[fg]__sig`.
-        std::string dest_name = method_instance_name(item.concrete_struct, item.struct_pkg,
-                                                     item.base_struct, item.method_name,
-                                                     tmpl.name());
+        std::string dest_name = !item.dest_name.empty()
+                                    ? item.dest_name
+                                    : method_instance_name(item.concrete_struct, item.struct_pkg,
+                                                           item.base_struct, item.method_name, tmpl.name());
         bool exists = false;
         target->each_method([&](lir_view::FunctionView m) {
             if (m.name() == dest_name) exists = true;
@@ -1848,6 +1909,7 @@ void Mono::drain_method_worklist() {
         if (in_fn_index_now_().nongeneric.count(dest_name)) continue;
 
         complete_impl_subst_(tmpl, item.subst);
+        if (impl_param_open_(tmpl, item.subst)) continue;
         if (!method_bound_ok(tmpl, item.subst)) continue;
 
         depth_ = item.depth;

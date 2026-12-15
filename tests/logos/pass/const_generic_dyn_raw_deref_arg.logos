@@ -1,0 +1,21 @@
+// Closed squeue row const_generic_dyn_raw_deref_arg_ice: in an impl over a const parameter,
+// `sz(&*self.p)` with `p: *mut dyn Tr<C>` and `fn sz<T: ?Sized>(_: &T)` was a BIR ICE ("a place for a
+// reference parameter without a borrow node"). The class: any fat borrow (`&dyn Tr`) PLACE given to an
+// `&T` parameter in a GENERIC caller; a fat borrow is a reference (borrow_bir lower_call ref_param_gap).
+// rustc 1.98.1 --edition 2021: prints `24`.
+package const_generic_dyn_raw_deref_arg;
+use logos.std.fmt;
+
+trait Tr<const C: i64> { fn v(&self) -> i64; }
+struct S { a: i64, b: i64, c: i32 }
+impl<const C: i64> Tr<C> for S { fn v(&self) -> i64 { self.a + C } }
+struct H<const C: i64> { p: *mut dyn Tr<C> }
+fn sz<T: ?Sized>(_x: &T) -> usize { 24 }
+impl<const C: i64> H<C> {
+    fn lay(&mut self) -> usize { unsafe { sz(&*self.p) } }
+}
+fn main() {
+    let mut s = S { a: 1, b: 2, c: 3 };
+    let mut h = H::<5> { p: &mut s as *mut dyn Tr<5> };
+    println!("{}", h.lay());
+}

@@ -47,13 +47,13 @@ fn main() -> i32 { unsafe {
     let ta:  Type = type_of::<FooA>();
     let ta2: Type = type_of::<Foo<CfgA>>();
     let ta3: Type = type_of::<Foo<@{"k": 17}>>();
-    if ta.uid == 0 as u64 { return 1; }
-    if ta.uid != ta2.uid  { return 2; }
-    if ta.uid != ta3.uid  { return 3; }
+    if ta.uid() == 0u128 { return 1; }
+    if ta.uid() != ta2.uid()  { return 2; }
+    if ta.uid() != ta3.uid()  { return 3; }
 
     // Two distinct cfgs ⇒ two distinct types via alias.
     let tb: Type = type_of::<FooB>();
-    if ta.uid == tb.uid   { return 4; }
+    if ta.uid() == tb.uid()   { return 4; }
 
     // Runtime extraction works through alias.
     if read_k::<CfgA>() != 17 { return 5; }

@@ -30,7 +30,11 @@ fn lf_get(root: WAny, key: &str) -> WAny {
 pub fn parse_lockfile(text: &str) -> Vec<LockEntry> {
     let ctr: Rc<Writ> = writ_rc(32768);
     let h: &Writ = ctr.deref();
-    let root: WAny = parse(h, text);
+    // A missing, empty or malformed lockfile pins nothing: the build re-resolves.
+    let root: WAny = match writ_parse(h, text) {
+        Result::Ok(v) => { v }
+        Result::Err(_) => { return Vec::<LockEntry>::new(); }
+    };
     if !root.is_map() { return Vec::<LockEntry>::new(); }
     let pinned_av: WAny = lf_get(root, "pinned");
     if !pinned_av.is_array() { return Vec::<LockEntry>::new(); }

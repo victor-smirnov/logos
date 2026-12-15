@@ -1,0 +1,9 @@
+// @rule intrinsic.reflect.datatype
+package reflect_arity;
+
+use logos.lang.writ.wstatic;
+
+fn main() -> i32 { unsafe {
+    let info: WritStatic = reflect::<i32, u8>();
+    return 0;
+} }

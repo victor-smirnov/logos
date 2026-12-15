@@ -11,7 +11,7 @@ use logos.lang.writ.anyval;
 use logos.lang.str;
 use logos.mem.string;
 use logos.mem.collections.vec;
-use logos.std.wql.ir;             // SExpr, RExpr
+use logos.mem.writ.el_ir;             // SExpr, RExpr
 use logos.std.wql.el;             // ElTypes
 use logos.std.wql.params;         // MacroParams
 use logos.std.wql.core;           // CProgram, CClause, CLit (ADR 0031 R4.0)
@@ -23,12 +23,9 @@ use logos.std.wql.optimize;       // simplify_sexpr
 // tuple-component bindings `emit_sexpr`/`infer_ty` read for the positional
 // `var.k` access — the rel counterpart of `stamp_types_from_schema`.
 //
-// ⚠ `view` IS HERE FOR THE SAME REASON IT IS IN `stamp_types_from_schema`: a
-// declared type NAME is a SPELLING until it is resolved through the module's
-// aliases, and `el` — which answers every question asked about it — holds no
-// module view. Every name recorded on an `ElTypes` goes through
-// `reflect::resolve_alias_name` at the point it is read, so a rel column declared
-// `Score` is an i64 to the licence, the width check and the lattice alike.
+// A rel column's type is resolved when the rel is registered (`type_named`, an
+// alias is its target), so a column declared `Score` is an i64 to the licence,
+// the width check and the lattice alike.
 pub fn stamp_rel_columns<'d>(ty: &mut ElTypes<'d>, view: &'d OView, prm: &MacroParams<'d>,
                          ri: i64, var_name: &'d str) -> bool {
     if ri < 0i64 { return false; }
@@ -40,7 +37,7 @@ pub fn stamp_rel_columns<'d>(ty: &mut ElTypes<'d>, view: &'d OView, prm: &MacroP
         let cn0: &str = prm.relc_name[off];
         // The column's DECLARED type, which for a native source came from the
         // impl's trait args (ADR 0024 S2/S3) — not just its four-value class.
-        let tn0: &str = resolve_alias_name(view, prm.relc_ty[off]);
+        let tn0: &str = prm.relc_ty[off];
         ty.set_ty_named(cn0, tn0);
         ty.rel_bind_named(var_name, cn0, COL_WHOLE(), tn0);
         return true;
@@ -48,7 +45,7 @@ pub fn stamp_rel_columns<'d>(ty: &mut ElTypes<'d>, view: &'d OView, prm: &MacroP
     let mut k: usize = 0;
     while k < nc {
         let cn: &str = prm.relc_name[off + k];
-        let tnk: &str = resolve_alias_name(view, prm.relc_ty[off + k]);
+        let tnk: &str = prm.relc_ty[off + k];
         ty.set_ty_named(cn, tnk);
         ty.rel_bind_named(var_name, cn, k as i64, tnk);
         k = k + 1;
@@ -78,7 +75,7 @@ pub fn apply_scalar_params<'d>(ty: &mut ElTypes<'d>, view: &OView, prm: &MacroPa
 /// params are not in the binding table (only scalar ones are), so without this
 /// the variable typed as the `i64` baseline and the head's arithmetic with it
 /// (E4.4). Recorded in the same table the emitter reads.
-pub fn stamp_comp_vars(e: SExpr, ty: &mut ElTypes, prm: &MacroParams) {
+pub fn stamp_comp_vars<'d>(e: SExpr<'d>, ty: &mut ElTypes<'d>, prm: &MacroParams) {
     match e {
         SExpr::Comp(cp) => {
             let mut src: &str = "";
@@ -211,6 +208,7 @@ fn collect_opt(ty: &mut ElTypes, e: SExpr) {
         SExpr::Bin(b) => { collect_opt(ty, b.lhs_expr()); collect_opt(ty, b.rhs_expr()); }
         SExpr::Un(u) => { collect_opt(ty, u.arg_expr()); }
         SExpr::Cast(c) => { collect_opt(ty, c.arg_expr()); }
+        SExpr::Index(ix) => { collect_opt(ty, ix.base_expr()); collect_opt(ty, ix.index_expr()); }
         SExpr::Cond(c) => { collect_opt(ty, c.cond_expr()); collect_opt(ty, c.then_expr()); collect_opt(ty, c.else_expr()); }
         SExpr::Call(c) => {
             let args: SExprArr = c.args_arr();
@@ -306,6 +304,7 @@ fn resolve_trav<'d>(t: &mut CTrav<'d>, bvars: &Vec<&str>, btys: &Vec<&str>, view
     strs.push(buf);
     t.name = unsafe { str_from_raw(bp, bn) };
     t.row_ty = elem;
+    t.slice = kind == 1i32;
 }
 
 fn resolve_clause<'d>(cl: &mut CClause<'d>, nrels: usize, view: &'d OView, prm: &MacroParams<'d>, strs: &mut Vec<String>) {
@@ -391,7 +390,7 @@ fn bind_clause(cl: &mut CClause, prm: &MacroParams) {
 
 /// Record the type of every bare name `e` reads that `ty` does not know:
 /// a row variable of `vars` (its row type from `tys`), else a const or static.
-pub fn stamp_free_names(e: SExpr, ty: &mut ElTypes, vars: &Vec<&str>, tys: &Vec<&str>) {
+pub fn stamp_free_names<'d>(e: SExpr<'d>, ty: &mut ElTypes<'d>, vars: &Vec<&str>, tys: &Vec<&str>) {
     match e {
         SExpr::Field(f) => {
             let br: WRef<SExpr> = f.base;
@@ -404,6 +403,7 @@ pub fn stamp_free_names(e: SExpr, ty: &mut ElTypes, vars: &Vec<&str>, tys: &Vec<
         SExpr::Bin(b) => { stamp_free_names(b.lhs_expr(), ty, vars, tys); stamp_free_names(b.rhs_expr(), ty, vars, tys); }
         SExpr::Un(u) => { stamp_free_names(u.arg_expr(), ty, vars, tys); }
         SExpr::Cast(c) => { stamp_free_names(c.arg_expr(), ty, vars, tys); }
+        SExpr::Index(ix) => { stamp_free_names(ix.base_expr(), ty, vars, tys); stamp_free_names(ix.index_expr(), ty, vars, tys); }
         SExpr::Cond(c) => {
             stamp_free_names(c.cond_expr(), ty, vars, tys);
             stamp_free_names(c.then_expr(), ty, vars, tys);
@@ -531,7 +531,7 @@ fn agg_has_arg(a: &CAgg) -> bool {
     match &a.arg { Option::Some(_x) => { return true; } Option::None => { return false; } }
 }
 
-fn agg_arg(a: &CAgg) -> SExpr {
+fn agg_arg<'w>(a: &CAgg) -> SExpr<'w> {
     match &a.arg { Option::Some(x) => { return x.view::<SExpr>(); } Option::None => { } }
     logos.lang.panic::panic("ICE: an aggregate with no argument has no argument type (ADR 0031 R4.2)");
     return WAny::null().view::<SExpr>();
@@ -662,8 +662,8 @@ fn acc_tys<'d>(aggs: &Vec<CAgg>, t: &ElTypes, h: &Writ,
             // i128 or u128 running sum, rounded to f64 once (`el_avg_q[u]`)
             let ae: SExpr = simplify_sexpr(agg_arg(&ags[i]), h).any().view::<SExpr>();
             let et: &str = infer_emit_ty(ae, t);
-            acc[i] = if str_eq(et, "u8") || str_eq(et, "u16") || str_eq(et, "u32") || str_eq(et, "u64")
-                        || str_eq(et, "u128") || str_eq(et, "usize") { "u128" } else { "i128" };
+            let ett: ElTy = el_ty(et);
+            acc[i] = if ett.cls == EL_TY_INT() && !ett.signed && (el_machine_int(et, false, false) || ett.bits == 128i64) { "u128" } else { "i128" };
         } else if agg_flt[i] {
             acc[i] = "f64";
         } else if !agg_has_arg(&ags[i]) {
@@ -736,7 +736,7 @@ fn resolve_aggs<'d>(view: &'d OView, aggs: &Vec<CAgg>,
                 error(string_as_str(&m));
                 return false;
             }
-            if fn_param_count(view, d_init) != 0i64 {
+            if fn_sig(string_as_str(&nm_init)).param_count() != 0u64 {
                 let mut m1: String = String::new();
                 m1.push_str("wql!: user aggregate '");
                 m1.push_str(name);
@@ -748,7 +748,7 @@ fn resolve_aggs<'d>(view: &'d OView, aggs: &Vec<CAgg>,
                 error(string_as_str(&m1));
                 return false;
             }
-            let acc_ty: &str = fn_ret_type_name(view, d_init);
+            let acc_ty: &str = sig_name(fn_sig(string_as_str(&nm_init)).ret(), view);
             if acc_ty.len() == 0 {
                 let mut m2: String = String::new();
                 m2.push_str("wql!: user aggregate '");
@@ -759,7 +759,7 @@ fn resolve_aggs<'d>(view: &'d OView, aggs: &Vec<CAgg>,
                 error(string_as_str(&m2));
                 return false;
             }
-            if fn_param_count(view, d_step) != 2i64 {
+            if fn_sig(string_as_str(&nm_step)).param_count() != 2u64 {
                 let mut m3: String = String::new();
                 m3.push_str("wql!: user aggregate '");
                 m3.push_str(name);
@@ -777,7 +777,7 @@ fn resolve_aggs<'d>(view: &'d OView, aggs: &Vec<CAgg>,
             let mut has_fin: bool = false;
             let mut ret_ty: &str = acc_ty;
             if !d_fin.is_null() {
-                if fn_param_count(view, d_fin) != 1i64 {
+                if fn_sig(string_as_str(&nm_fin)).param_count() != 1u64 {
                     let mut m4: String = String::new();
                     m4.push_str("wql!: user aggregate '");
                     m4.push_str(name);
@@ -788,7 +788,7 @@ fn resolve_aggs<'d>(view: &'d OView, aggs: &Vec<CAgg>,
                     return false;
                 }
                 has_fin = true;
-                ret_ty = fn_ret_type_name(view, d_fin);
+                ret_ty = sig_name(fn_sig(string_as_str(&nm_fin)).ret(), view);
             }
             let cls: i32 = el_ret_class(ret_ty);
             if cls < 0i32 || str_eq(ret_ty, "String") {

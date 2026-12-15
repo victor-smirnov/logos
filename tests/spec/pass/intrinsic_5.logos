@@ -43,18 +43,18 @@ struct Pad { a: i32, b: i64 }
 fn ordinary_add(p: i32, q: i32) -> i32 { return p + q; }
 
 // type_refs_of over a pack inside a generic fn.
-unsafe fn pack_first_uid<A, B>() -> u64 {
+unsafe fn pack_first_uid<A, B>() -> u128 {
     let ts = type_refs_of::<A, B>();
-    return ts[0].uid;
+    return ts[0].uid();
 }
 
 fn main() -> i64 { unsafe {
     // @rule intrinsic.generic-of.unapplied-ctor
     let g = generic_of::<Pair>();
-    if g.kind != (37 as u32) { return 1; }      // Kind::Generic == 37
-    if g.size != (2 as i64) { return 2; }       // size carries arity = 2
-    if g.name.len() != 4 { return 3; }          // name == "Pair"
-    if g.name[0] != (80 as u8) { return 4; }    // 'P'
+    if g.kind() != (37 as u32) { return 1; }      // Kind::Generic == 37
+    if g.arity() != (2 as i64) { return 2; }      // arity() = 2
+    if g.name().len() != 4 { return 3; }          // name == "Pair"
+    if g.name()[0] != (80 as u8) { return 4; }    // 'P'
 
     // @rule intrinsic.variant-reflect.enum-family
     if variant_count_of::<Empty>() != (0 as i64) { return 6; }
@@ -68,14 +68,14 @@ fn main() -> i64 { unsafe {
     if counts[1] != (2 as i64) { return 12; }
     if counts[2] != (3 as i64) { return 13; }
     let pts = variant_payload_types_flat_of::<Mixed>();
-    if pts[0].uid != type_of::<i32>().uid { return 14; }
-    if pts[4].uid != type_of::<i64>().uid { return 15; }
+    if pts[0].uid() != type_of::<i32>().uid() { return 14; }
+    if pts[4].uid() != type_of::<i64>().uid() { return 15; }
 
     // @rule intrinsic.type-refs-of.pack-array
     let ts = type_refs_of::<i32, bool>();
-    if ts[0].uid != type_of::<i32>().uid { return 16; }
-    if ts[1].uid != type_of::<bool>().uid { return 17; }
-    if pack_first_uid::<u8, i64>() != type_of::<u8>().uid { return 18; }
+    if ts[0].uid() != type_of::<i32>().uid() { return 16; }
+    if ts[1].uid() != type_of::<bool>().uid() { return 17; }
+    if pack_first_uid::<u8, i64>() != type_of::<u8>().uid() { return 18; }
 
     // @rule intrinsic.sizeof.byte-size
     if sizeof::<i64>() != (8 as usize) { return 19; }

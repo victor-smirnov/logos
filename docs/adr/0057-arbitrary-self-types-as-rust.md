@@ -231,6 +231,31 @@ Not a row of this ADR. A sema change elsewhere moved the `rcv_*` ledger. `Tr::m(
 - Added: 6 cells `rcv_{trm,trd,tsz}_vec_path_none_{conc,gfn}`, ADMITS R2. They are the E0307 `self: Vec<Self>` class that their `rcv_inh_vec_path_none_*` siblings were already admitting. The call now resolves, so the invalid declaration is no longer hidden behind a refused call. Squeue row `invalid_self_type_admitted`, closed by R2.
 - Ledger by row now: R2 / R3 / ADR 0055 R4p = 165 / 135 / 144 = 444 (R1 0, R4 0). It was 159 / 289 / 48 / 144 = 640.
 
+## R2 record
+
+**Landed**:
+- **D1 `Receiver`.** `#[lang = "receiver"] pub trait Receiver<Target: ?Sized> {}` in logos.lang.ops, with the blanket `impl<P: ?Sized + Deref<T>, T: ?Sized> Receiver<T> for P`, as on master. `Target` is a trait parameter, as `Deref`'s is. A user `impl Receiver for D<T> { type Target = T; }` beside `impl Deref for D<T>` is E0119 by the blanket.
+- **D2 validity.** A declared `self: R` (inherent, trait declaration, trait impl, default body) is recorded at collection and checked once every impl is known. `check_receivers_` walks `R` by `deref_target_of_` (`&`, `&mut`, a fat borrow, Box, a `Deref` impl) and by a `Receiver` impl's `Target` until `R` is `Self`. Otherwise E0307. A method's own type parameter is E0801.
+- **Not landed: E0658 for raw-pointer receivers (U1 reopened).** U1 assumed no program declares `self: *const Self`. The census says otherwise. stdlib declares them in the `#[tag_dispatch]` and DST protocols (`dst_len(self: *const Self)`, `Rc`'s `*mut Rc<T>` helpers). Outside stdlib there are 100 sites in 18+ files, among them deliberate pass tests (`s8_probe_raw_self_not_autoref`, `raw_ptr_user_is_null_wins`) and `examples/writ_container_showcase`. So the walk steps through a raw pointer, as `arbitrary_self_types_pointers` does. The 9 `ptr` cells stay R2 rows until User rules on U1 again.
+- **Not landed: E0053.** `_self_shape_artefact` stays. The refuse tier's `rcvneg_e0053_mismatch` is already BOTH_REFUSE.
+
+**Neighbours, closed in the row:**
+- **A trait parameter spelled only in the impl's body.** `impl Deref for D<T> { type Target = T; }`, with no argument in the header, had no trait argument. The mapping ran only inside `if (header names some)`. So a generic user `Deref`'s Target was read off `deref`'s return type at the impl's own `T`, and a bound `S: Unit<bool>` held vacuously.
+- **`(*r).f` lost an unsized tail's metadata.** The place `*r` of `r: &S<T>` in a generic body, at T = dyn Tr or [i64], read `size_of_val(&(*s).t)` as garbage, or crashed with SIGSEGV; this happens on main too. The autoderef step of a user `Deref` (`q.t` of `D<S<T>>`) built the same place. Both now read through the borrow, as `r.f` does.
+- **The old "mismatched `self` parameter type" check** now owns only the region half. A different type (`self: &Pair<u8, i64>` in `impl Pair<i64, i64>`) is E0307, as rustc 1.98.1 says.
+- **13 imported pass fixtures had rewritten rustc's receiver** in a trait declaration (`&self` as `self: &Foo`, `self` as `self: X`). rustc refuses that with E0307. They carry rustc's `&self` / `self` again.
+
+**Ledgers:**
+- **rcv: 444 → 271.**
+  - 210 CLOSED: every user-`Receiver` cell, and the E0307 cells.
+  - 35 NEW ADMITS R3: the shadowed cells, where rustc says E0034, were masked until the receiver resolved.
+  - `need_row` now gives a `recv` cell to R3 / R4.
+  - Now R2 9 (`ptr`, U1), R3 107, R4 11, R4p 144.
+- **box (logos_31): 1667 → 371.**
+  - 1296 METHOD rows CLOSED; none NEW.
+
+**ABI:** one line added, `vtable logos.lang.ops.Receiver slots=[]`. Additions only, so no bump.
+
 ## Open questions (resolved as rustc)
 
 - Q1. Stable receivers (`Box`, `Rc`, `Arc`, `Pin<P>`, their nestings) are parity, not part of the feature. They work without the feature in both compilers.

@@ -1,0 +1,29 @@
+// Impl parameters only a trait argument names (`impl<T, const N: usize> PartialEq<[i64; N]> for W<T>`,
+// `impl<const N: usize> … for V`, `impl<T, U> PartialEq<Option<U>> for O<T>`): Self is the type as written
+// (`V`, not `V<N>`, in a provided method), the method is instantiated at the call's N / U, and a
+// provided `ne` / `nq` reaches it. Each check that holds counts one; rustc: exit 8 (`o == None` is false).
+package impl_param_only_in_trait_args_battery;
+use logos.lang.cmp;
+use logos.lang.option;
+struct W<T> { t: T, n: i64 }
+impl<T, const N: usize> PartialEq<[i64; N]> for W<T> { fn eq(&self, o: &[i64; N]) -> bool { return o.len() as i64 == self.n; } }
+impl<T> PartialEq for W<T> { fn eq(&self, o: &W<T>) -> bool { return self.n == o.n; } }
+struct V { n: i64 }
+impl<const N: usize> PartialEq<[i64; N]> for V { fn eq(&self, o: &[i64; N]) -> bool { return N as i64 == self.n; } }
+trait Q<R: ?Sized> { fn q(&self, o: &R) -> bool; fn nq(&self, o: &R) -> bool { let me: &Self = self; return !me.q(o); } }
+struct X { n: usize }
+impl<const N: usize> Q<[u8; N]> for X { fn q(&self, o: &[u8; N]) -> bool { return self.n == N; } }
+struct O<T> { t: T }
+impl<T, U> PartialEq<Option<U>> for O<T> { fn eq(&self, o: &Option<U>) -> bool { return o.is_some(); } }
+fn main() -> i32 {
+    let mut r = 0;
+    let a = W { t: 0u8, n: 2 };
+    if a == [1i64, 2] { r += 1; } if a != [1i64] { r += 1; } if a == a { r += 1; }
+    let v = V { n: 2 };
+    if v == [1i64, 2] { r += 1; } if v != [1i64] { r += 1; }
+    let x = X { n: 2 };
+    if !x.nq(&[0u8, 0]) { r += 1; } if x.nq(&[0u8]) { r += 1; }
+    let o = O { t: 0u8 };
+    if o == Some(1i64) { r += 1; } if o == None::<bool> { r += 1; }
+    return r;
+}

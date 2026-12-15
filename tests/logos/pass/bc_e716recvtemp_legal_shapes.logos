@@ -69,7 +69,7 @@ fn f2() -> i64 {
 }
 
 // (3) the method returns a STRUCT BY VALUE — gate (i), and the shape of
-//     `WRef<S>::any(&self) -> WAny` in stdlib/mem/wql/ir.logos.
+//     `WRef<S>::any(&self) -> WAny` in stdlib/mem/core/writ/el_ir.logos.
 fn f3() -> i64 {
     let w: W = mk().any();
     return w.y;

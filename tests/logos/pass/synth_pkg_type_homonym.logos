@@ -45,7 +45,7 @@ struct Type { pub k: i64 }
 fn main() -> i32 {
     let u: Type = Type { k: 4294967296i64 };
     let ti = type_of::<i64>();
-    println!("k={} sz={}", u.k, ti.size);
+    println!("k={} sz={}", u.k, ti.size());
     if u.k == 4294967296i64 { return 20i32; }
     return 1i32;
 }

@@ -1,0 +1,8 @@
+// ADR 0065 W6: a #[retired] field's code stays taken; another field reusing it is a duplicate key.
+package test;
+use logos.lang.writ.container;
+use logos.lang.writ.anyval;
+use logos.lang.writ.wmap;
+
+schema P : code(0x0005000000000000) { x: i64 = 0, #[retired] old: i64 = 1, n: i64 = 1 }
+fn main() -> i32 { return 0i32; }

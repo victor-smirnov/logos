@@ -1050,6 +1050,12 @@ impl MemorySnapshot {
         return meta_doc(e.root);
     }
 
+    /// Container `ctr_id`'s format hash (`meta_format_hash`, ADR 0020 §7); 0
+    /// when it carries no schema document.
+    pub fn ctr_format_hash(self: &MemorySnapshot, ctr_id: u64) -> u64 {
+        return meta_format_hash(self.root_of(ctr_id).root);
+    }
+
     /// Does `ctr_id` carry a schema document? (A container created through a
     /// raw engine path — no family — does not.)
     pub fn has_ctr_meta(self: &MemorySnapshot, ctr_id: u64) -> bool {

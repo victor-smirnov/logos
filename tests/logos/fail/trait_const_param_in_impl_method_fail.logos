@@ -1,0 +1,7 @@
+// A trait's const parameter is in scope in its default bodies only: an impl's own method reading `C` names nothing
+// (rustc E0425). Neighbour of pass/trait_const_param_in_default_body.
+package trait_const_param_in_impl_method_fail;
+trait Tr<const C: usize> { fn v(&self) -> usize; }
+struct S;
+impl Tr<9> for S { fn v(&self) -> usize { return C; } }
+fn main() -> i32 { let s = S; return s.v() as i32; }
